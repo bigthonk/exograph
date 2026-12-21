@@ -1,8 +1,9 @@
 # exo_graph_rt
 
-This is the native Rattle port of the graph core of `rattle/rust/crates/exo_graph` (issue #10).
-It covers the facts, the compressed sparse rows and the binary codec. The Bazel target and crate
-name are `exo_graph_rt`. The folder is `exo_graph`, so from `rattle/`:
+This is the native Rattle port of `rattle/rust/crates/exo_graph` (issue #10), module for module:
+the facts, the linker (with its world, imports and text helpers), the compressed sparse rows,
+the queries and the binary codec. The Bazel target and crate name are `exo_graph_rt`. The folder
+is `exo_graph`, so from `rattle/`:
 
 ```
 bazel build //rt/crates/exo_graph:exo_graph_rt          # proves the crate
@@ -18,9 +19,16 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | File | What it holds |
 |---|---|
 | `src/facts.rt` | The input types (`SymFact`, `RefFact`, `DepFact`, `BlobFacts`, `TreeEntry`, `Snapshot`, `Edge`, `InputError`) and `normalise`, which sorts blobs and paths and rejects duplicates. |
-| `src/csr.rt` | `Primary` (the arrays that define a graph), `Graph`, `assemble`, `finish`, the derived rows and the accessors. |
+| `src/text.rt` | The byte-slice helpers of the twin's `text.rs`: `join`, `child`, `split_alias`, `name_parts`, `qname_tail`, `trim` and the rest. |
+| `src/world.rt` | The twin's `world.rs`: files in path order, the symbols and linked references of each, and the sorted indexes by directory, base name, name and qualified-name tail. |
+| `src/imports.rt` | The twin's `imports.rs`: what each file's imports bring into scope, per language (Rust, Python, JavaScript and TypeScript, Go, Java, C and C++, C#, Ruby). |
+| `src/linker.rt` | The twin's `linker.rs`: `link`, `link_normal`, `FUZZY_CAP` and the tiers. |
+| `src/csr.rt` | `Primary` (the arrays that define a graph), `Graph`, `Graph::build`, `assemble`, `finish`, the derived rows and the accessors. |
+| `src/queries.rt` | The twin's `queries.rs`: `definitions`, `counterparts`, `walk`, `references`, `callers`, `callees`, `ref_count`, `outline`, `symbols_in_span`, `enclosing_symbol`, `neighbours`, the map tool's readers, `normal_name`, `in_dir`, and the accessors `string_opt`, `file_by_path`, `symbol_local_id`, `site_edges`, `resolver` and `dir_name`. |
 | `src/codec.rt` | `encode`, `decode`, `DecodeError`, `FORMAT_VERSION`. |
-| `src/tests.rt` | Differential tests in the Rust dialect, all `#[unconfined]`. |
+| `src/tests.rt` | Differential tests of the graph and the codec, in the Rust dialect, all `#[unconfined]`. |
+| `src/linker_tests.rt` | Differential tests of the linker in every language family, and the text helpers against `str`. |
+| `src/query_tests.rt` | `compare_queries`: every query asked of both graphs. |
 | `src/fixtures.rt` | The twin's reference fixtures, copied for the tests. |
 | `specs/Lib.antt` | `le32`, `Le32At`, and FNV-1a as `fnv`. |
 | `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `KeysBelow`, `Splits`, `ValuesOf`. |
@@ -34,8 +42,11 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 ## Proved
 
 The proved build exits 0. Every function outside the tests is `#[total]`, so each one ends
-and never panics, indexes out of bounds or overflows. That includes `normalise`, `assemble`,
-`finish`, `encode` and `decode`.
+and never panics, indexes out of bounds or overflows. That includes `normalise`, `link`, every
+per-language import rule, `assemble`, `finish`, every query, `encode` and `decode`. Every loop
+has a measure in `proofs/Invariants.antt`: the walks are bounded by their limits and by the bit
+set of symbols seen, and the twin's open `loop`s that climb a path are bounded by the path's
+length (see Differences).
 
 - **Decode is total.** `decode` is `#[total]` on any `&[u8]`. Bytes that are corrupt, cut short or
   inconsistent give `Err(DecodeError::…)` and never a panic.
@@ -131,41 +142,67 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 
 ## Differences from the twin
 
-- **Scope.** This crate ports the graph core: facts, `normalise`, CSR assembly, the derived rows,
-  the accessors and the codec. These stay in Rust, in `//rust/crates/exo_graph`:
-  - the linker (`link`, `Resolver`, `FUZZY_CAP`), the queries (`definitions`, `counterparts`,
-    `walk`, `references`), `imports`, `text`, `world` and `reference_rows`;
-  - the accessors `string_opt`, `file_by_path`, `symbol_local_id` and `resolver`.
-
-  `site_edges` is split into `site_targets` and `site_tiers`.
-- **`Graph::build(snapshot, facts, edges)`** takes the linker's edges as an argument. The twin
-  calls `link` inside `build`. The edges must be in the linker's `(src_file, src_ref)` order,
-  as `exo_graph::link` returns them. One pass attaches them to the sites, as in the twin's
-  `assemble`, so an edge out of that order is dropped. Each native `Edge` stores its tier as a `u8` (2 to 4) where the twin
-  stores a `Resolver`. The tests convert `exo_graph::link`'s output.
+- **Small enums are numbers.** The twin's private `Family`, `Kind` and `RefKind` are `u8`
+  constants in `world.rt` (`FAMILY_*`, `KIND_*`, `REF_*`). A definition (`Def`) is the word
+  `file * 2 ^ 32 + local`, so sorting definitions orders them by path and file order exactly as
+  the twin's derived `Ord` on `(file, local)` does. This keeps the code to `u8` and `u64`
+  comparisons, which the default tactic proves without derived-`Ord` goals.
+- **A resolver is its tier.** The twin's public `Resolver` enum is the tier `u8` (2 import, 3
+  unique name, 4 fuzzy) in `Edge.tier`, `WalkEdge.resolver`, `site_edges` and `resolver()`;
+  `tier_label` gives the twin's `label()` text. The tests compare each with `Resolver::tier()`.
+- **`Graph::build(snapshot, facts)`** links and builds, as the twin's does. `build_with_edges`
+  also takes edges found elsewhere, which the tests use to check that the twin's edges give the
+  same graph. The edges must be in the linker's `(src_file, src_ref)` order: one pass attaches
+  them to the sites, so an edge out of that order is dropped.
+- **Bounded loops.** Where the twin climbs a path with an open `loop` (`rust_src_root`,
+  Python's roots) or reads a `ByLine` until it is empty (`definitions`, `counterparts`,
+  `edges_at`), the native loop also stops after one more round than the path has bytes or the
+  list has nodes. Each round shortens the path or reads a node, so the bound never decides.
+  `go_package_files` tests `start < len - 1` for the twin's `start + 1 < len`.
 - **Defensive branches.** Where the twin indexes and could panic, the native code uses `.get()` or
   saturating arithmetic with a fallback that the invariants make unreachable. The counts are
   clamped to the twin's limits: below `2^32 - 1` for files, symbols, sites and strings, and at
-  most `2^32 - 1` for edges and string bytes. None of these changes a result for any input the
-  twin accepts. The differential tests check that on small inputs, not at the limits themselves.
-- **Size.** `csr.rt` is close to a thousand lines. If it grows further, split it at
-  `finish`: the derived rows (`finish`, `reverse_rows`, `edge_pairs`, `split_rows`,
-  `values_of` and the other `*_rows` functions) would move to `src/rows.rt`, and assembly and
-  the accessors would stay.
+  most `2^32 - 1` for edges and string bytes. `DirEdge.files` saturates. None of these changes a
+  result for any input the twin accepts. The differential tests check that on small inputs, not
+  at the limits themselves.
+- **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
+  reads them.
+- **Size.** The crate is about 4,800 lines of code. `csr.rt` and `queries.rt` are each near a
+  thousand. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
+  `world`, `imports`, `linker`) depends only on `facts`, and the graph, queries and codec need
+  only `link_normal` from it. Within `csr.rt`, the derived rows (`finish`, `reverse_rows`,
+  `edge_pairs`, `split_rows`, `values_of` and the other `*_rows` functions) would move to
+  `src/rows.rt`.
 
 ## Differential tests
 
-`src/tests.rt` builds each input with both crates and compares them:
+Each input is built by both crates. `compare` (`src/tests.rt`) checks:
 
-- the encoded bytes;
+- the native linker's edges against `exo_graph::link`, edge for edge and in order;
+- the encoded bytes, and that `build_with_edges` with the twin's edges gives the same bytes;
 - every count, row and accessor, including the `file`, `symbol` and `site` records, and each
-  directory's name (`dir_file`, through the twin's `dir_name`);
+  directory's name;
 - every error.
+
+`compare_all` adds `compare_queries` (`src/query_tests.rt`): `string_opt`, `file_by_path`,
+`dir_name`, `outline`, `symbols_in_span`, `enclosing_symbol`, `file_dependencies` and
+`file_dependents` with several limits, `top_files` for every directory, `dir_dependencies`,
+`site_edges` and `resolver` for every site, `definitions` for every symbol's name and qualified
+name (as written with `.`, `::` and spaces, with and without kinds and limits), and from each
+start node `symbol_local_id`, `counterparts`, `ref_count`, `references`, `callers` and
+`callees` at several depths and limits, and `neighbours` at several hops and caps, then walks
+from every node at once.
 
 | Test | What it checks |
 |---|---|
-| `hand_written_inputs_build_the_twins_graph` | 6 hand-written snapshots. One uses hostile names and paths: non-ASCII, NUL, empty names, `..` and `//`. |
-| `generated_inputs_build_the_twins_graph` | 200 generated snapshots (xorshift). |
+| `hand_written_inputs_build_the_twins_graph` | 6 hand-written snapshots, with all queries. One uses hostile names and paths: non-ASCII, NUL, empty names, `..` and `//`. |
+| `generated_inputs_build_the_twins_graph` | 200 generated Python and Rust snapshots (xorshift), with all queries. |
+| `generated_inputs_in_every_language_link_as_the_twin_does` | 320 generated trees across the eight language families, with manifests (`Cargo.toml`, `go.mod`, `package.json`) and imports of each shape the rules read, with all queries. |
+| `the_twins_hand_written_linker_inputs_link_as_the_twin_does` | The inputs of the twin's own linker and query tests (kinds, qualified names, `self` calls, crates by package name, Go paths without `go.mod`, re-exports followed and not followed, files without a language). |
+| `hostile_names_and_paths_link_as_the_twin_does` | The twin's hostile-names input: 50 odd names as symbols, references and packages in 12 languages and paths. |
+| `a_wide_hop_walks_as_the_twin_does` | More callers than `MAX_FRONTIER`: walks and neighbours at every interesting limit. |
+| `counterparts_are_capped_as_the_twin_caps_them` | More definitions of one C prototype than `MAX_COUNTERPARTS`. |
+| `links_in_every_language_do_not_depend_on_input_order` | 48 multi-language trees, each shuffled 4 times. |
 | `the_same_input_in_any_order_builds_the_same_bytes` | Shuffled facts and tree entries. |
 | `input_that_a_key_forbids_is_the_twins_error` | Duplicate paths, blobs and local ids. |
 | `a_graph_survives_encoding_and_decoding` | Round trip, and the twin decodes the native bytes. |
@@ -173,13 +210,17 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 | `bytes_cut_short_or_changed_anywhere_agree_with_the_twin` | Every truncation and many byte flips. |
 | `counts_that_do_not_fit_the_length_agree_with_the_twin` | Header counts against the body length. |
 | `a_damaged_body_with_a_good_checksum_agrees_with_the_twin` | Changes resealed with a valid checksum. |
+| `name_and_directory_helpers_agree_with_the_twin` | `normal_name` and `in_dir` on odd names and directories. |
+| `text_helpers_agree_with_str` | The twin's `text.rs` tests: splitting, trimming and `starts_like_a_variable` against `str`. |
 | `none_is_the_largest_word` | `NONE = u32::MAX`. |
-| `every_reference_fixture_builds_the_twins_graph` | The twin's 19 reference fixtures, each also decoded and re-encoded. |
+| `every_reference_fixture_builds_the_twins_graph` | The twin's 19 reference fixtures, with all queries, each also decoded and re-encoded. |
 
 `src/fixtures.rt` is a copy of the twin's `reference_rows.rs`, which is private to that crate.
 The copy drops only the `#[rustfmt::skip]` attributes, because Rattle does not parse them. The
-crate's rule sets `const_eval = True` for these constants. The tests do not cover edges that a caller passes out of the linker's
-order, because the twin's `build` never takes edges.
+crate's rule sets `const_eval = True` for these constants. The twin's private `text` helpers
+are tested against `str`, as the twin's own tests do. The twin's `Unicode` tables are rustc's
+and Rattle's are version 17, so `starts_like_a_variable` could differ on letters added since;
+the tests use none.
 
 ## Library gaps
 

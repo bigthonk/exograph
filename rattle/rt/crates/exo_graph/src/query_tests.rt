@@ -1,0 +1,231 @@
+//! Differential checks of the queries: every reader of `queries` asked the same questions
+//! of the native graph and of the twin's, which must give the same answers.
+#![dialect(Rust)]
+
+use crate::csr::Graph;
+use crate::queries::{in_dir, normal_name, Direction, WalkEdge};
+
+#[unconfined]
+fn same_walk(native: &[WalkEdge], twin: &[exo_graph::WalkEdge]) -> bool {
+    if native.len() != twin.len() {
+        return false;
+    }
+    let mut k = 0;
+    while k < native.len() {
+        let a = &native[k];
+        let b = &twin[k];
+        if a.site != b.site || a.from != b.from || a.to != b.to || a.resolver != b.resolver.tier() || a.depth != b.depth {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Names a caller might pass to `definitions`, built from the graph's own strings.
+#[unconfined]
+fn asked_names(twin: &exo_graph::Graph) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for fixed in ["", "  ", "::", ".", "->x", "a::", " f ", "f", "new", "Client::price", "A->step", "no_such_name"] {
+        names.push(String::from(fixed));
+    }
+    let mut node = 0;
+    while node < twin.symbol_count() && node < 60 {
+        let sym = twin.symbol(node).unwrap();
+        let name = String::from(twin.string(sym.name));
+        let qname = String::from(twin.string(sym.qname));
+        names.push(qname.replace('.', "::"));
+        names.push(format!(" {} ", qname));
+        names.push(name);
+        names.push(qname);
+        node += 1;
+    }
+    names
+}
+
+/// The nodes to start walks from: all of a small graph, an even spread of a large one.
+#[unconfined]
+fn sample(count: u32, most: u32) -> Vec<u32> {
+    let mut nodes = Vec::new();
+    let step = if count > most { count / most } else { 1 };
+    let mut node = 0;
+    while node < count + 2 {
+        nodes.push(node);
+        node += step;
+    }
+    nodes
+}
+
+/// Every query, asked of both graphs. `most` bounds how many nodes start walks.
+#[unconfined]
+pub(crate) fn compare_queries(native: &Graph, twin: &exo_graph::Graph, most: u32) {
+    // Strings and files.
+    let mut id = 0;
+    while id < native.string_count() + 3 {
+        assert_eq!(native.string_opt(id), twin.string_opt(id));
+        id += 1;
+    }
+    assert_eq!(native.string_opt(u32::MAX), twin.string_opt(u32::MAX));
+    let mut file = 0;
+    while file < native.file_count() + 2 {
+        let path = String::from(twin.path(file));
+        assert_eq!(native.file_by_path(path.as_str()), twin.file_by_path(path.as_str()));
+        assert_eq!(native.dir_name(file), twin.dir_name(file));
+        for limit in [0usize, 1, 2, 100] {
+            assert_eq!(native.outline(file, limit), twin.outline(file, limit));
+            assert!(native.file_dependencies(file, limit) == twin.file_dependencies(file, limit));
+            assert!(native.file_dependents(file, limit) == twin.file_dependents(file, limit));
+        }
+        for (first, last) in [(0u32, 1u32), (1, 1), (1, 3), (2, 1), (2, 2), (1, 100), (5, u32::MAX)] {
+            assert_eq!(native.symbols_in_span(file, first, last, 100), twin.symbols_in_span(file, first, last, 100));
+            assert_eq!(native.symbols_in_span(file, first, last, 1), twin.symbols_in_span(file, first, last, 1));
+        }
+        let mut line = 0;
+        while line < 8 {
+            assert_eq!(native.enclosing_symbol(file, line), twin.enclosing_symbol(file, line));
+            line += 1;
+        }
+        file += 1;
+    }
+    for path in ["", "nope", "a.py", "src/lib.rs"] {
+        assert_eq!(native.file_by_path(path), twin.file_by_path(path));
+    }
+
+    // The map tool.
+    for limit in [0usize, 1, 2, 100] {
+        let a = native.top_files(None, limit);
+        let b = twin.top_files(None, limit);
+        assert_eq!(a.len(), b.len());
+        let mut k = 0;
+        while k < a.len() {
+            assert_eq!((a[k].file, a[k].in_degree), (b[k].file, b[k].in_degree));
+            k += 1;
+        }
+        let a = native.dir_dependencies(limit);
+        let b = twin.dir_dependencies(limit);
+        assert_eq!(a.len(), b.len());
+        let mut k = 0;
+        while k < a.len() {
+            assert_eq!((a[k].from_dir, a[k].to_dir, a[k].files), (b[k].from_dir, b[k].to_dir, b[k].files));
+            k += 1;
+        }
+    }
+    let mut dirs: Vec<String> = Vec::new();
+    for fixed in ["", "/", "src", "src/", "/src/", "x", "nope", "a.py"] {
+        dirs.push(String::from(fixed));
+    }
+    let mut dir = 0;
+    while dir < twin.dir_count() {
+        dirs.push(String::from(twin.dir_name(dir)));
+        dir += 1;
+    }
+    for dir in &dirs {
+        let a = native.top_files(Some(dir.as_str()), 100);
+        let b = twin.top_files(Some(dir.as_str()), 100);
+        assert_eq!(a.len(), b.len());
+        let mut k = 0;
+        while k < a.len() {
+            assert_eq!((a[k].file, a[k].in_degree), (b[k].file, b[k].in_degree));
+            k += 1;
+        }
+    }
+
+    // Sites and their edges.
+    let mut site = 0;
+    while site < native.site_count() + 2 {
+        let (targets, tiers) = native.site_edges(site);
+        let (twin_targets, twin_tiers) = twin.site_edges(site);
+        assert!(targets == twin_targets && tiers == twin_tiers);
+        for target in twin_targets {
+            assert_eq!(native.resolver(site, *target), twin.resolver(site, *target).map(|r| r.tier()));
+        }
+        assert_eq!(native.resolver(site, u32::MAX), twin.resolver(site, u32::MAX).map(|r| r.tier()));
+        site += 1;
+    }
+
+    // Definitions by name.
+    for name in &asked_names(twin) {
+        let name = name.as_str();
+        for limit in [0usize, 1, 100] {
+            assert_eq!(native.definitions(name, &[], limit), twin.definitions(name, &[], limit));
+        }
+        assert_eq!(native.definitions(name, &["function"], 100), twin.definitions(name, &["function"], 100));
+        assert_eq!(native.definitions(name, &["method", "class"], 100), twin.definitions(name, &["method", "class"], 100));
+        assert_eq!(normal_name(name), exo_graph::normal_name(name));
+    }
+
+    // Walks from each node, and from all of them at once.
+    let nodes = sample(native.symbol_count(), most);
+    for node in &nodes {
+        let node = *node;
+        assert_eq!(native.symbol_local_id(node), twin.symbol_local_id(node));
+        assert_eq!(native.counterparts(node), twin.counterparts(node));
+        assert_eq!(native.ref_count(node), twin.ref_count(node));
+        let start = [node];
+        for limit in [0usize, 1, 3, 100] {
+            assert!(same_walk(&native.references(&start, limit), &twin.references(&start, limit)));
+        }
+        for depth in [0u32, 1, 2, 6] {
+            for limit in [1usize, 3, 100] {
+                assert!(same_walk(&native.callers(&start, depth, limit), &twin.callers(&start, depth, limit)));
+                assert!(same_walk(&native.callees(&start, depth, limit), &twin.callees(&start, depth, limit)));
+            }
+        }
+        for hops in [0u32, 1, 2, 9] {
+            for cap in [0usize, 1, 3, 100] {
+                let a = native.neighbours(node, hops, cap);
+                let b = twin.neighbours(node, hops, cap);
+                assert_eq!(a.len(), b.len());
+                let mut k = 0;
+                while k < a.len() {
+                    assert_eq!((a[k].symbol, a[k].depth), (b[k].symbol, b[k].depth));
+                    k += 1;
+                }
+            }
+        }
+    }
+    let mut every: Vec<u32> = Vec::new();
+    let mut node = 0;
+    while node < native.symbol_count() {
+        every.push(node);
+        // Twice, and out of order: the walk takes each start once.
+        every.push(native.symbol_count() - 1 - node);
+        node += 1;
+    }
+    for depth in [1u32, 3, 5] {
+        for limit in [10usize, 1000] {
+            assert!(same_walk(&native.callers(&every, depth, limit), &twin.callers(&every, depth, limit)));
+            assert!(same_walk(&native.callees(&every, depth, limit), &twin.callees(&every, depth, limit)));
+            assert!(same_walk(
+                &native.walk(&every, Direction::Out, false, depth, limit),
+                &twin.walk(&every, exo_graph::Direction::Out, false, depth, limit)
+            ));
+        }
+    }
+}
+
+#[unconfined]
+fn helper_strings() -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for fixed in [
+        "", " ", "a", "A::b", "A.b", "A->b", "::A::b::", "..a..", " a::b ", "a:b", "a-b", "a->", "->", "::", ":::",
+        "\u{a0}x\u{2003}", "é::ü", "中->文", "a\u{0}b", "src", "src/", "/src/", "src/a.rs", "srcx/a.rs", "lib",
+    ] {
+        all.push(String::from(fixed));
+    }
+    all
+}
+
+#[test]
+#[unconfined]
+fn name_and_directory_helpers_agree_with_the_twin() {
+    let all = helper_strings();
+    for name in &all {
+        let name = name.as_str();
+        assert_eq!(normal_name(name), exo_graph::normal_name(name));
+        assert_eq!(in_dir(name, None), exo_graph::in_dir(name, None));
+        for dir in &all {
+            assert_eq!(in_dir(name, Some(dir.as_str())), exo_graph::in_dir(name, Some(dir.as_str())));
+        }
+    }
+}

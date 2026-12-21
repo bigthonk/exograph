@@ -1,0 +1,609 @@
+//! Differential tests of the linker: inputs in every language family, with manifests and
+//! imports of each shape the twin's `imports.rs` reads, linked by both crates. The inputs of
+//! the twin's own linker and query tests are copied here as inputs only: what they must
+//! give is whatever the twin gives.
+#![dialect(Rust)]
+
+use crate::tests::{by_hand, compare, compare_all, hand, manifest, shuffled, Hand, Rng};
+use crate::text::{join, name_parts, qname_has_tail, qname_tail, split_alias, split_all, split_colons, starts_like_a_variable, trim};
+
+/// One language: its name, an extension, paths a tree may have, and names that its
+/// references may be written as.
+struct Lang {
+    lang: &'static str,
+    paths: &'static [&'static str],
+    imports: &'static [&'static str],
+    calls: &'static [&'static str],
+}
+
+const RUST: Lang = Lang {
+    lang: "rust",
+    paths: &["src/lib.rs", "src/main.rs", "src/util.rs", "src/util/mod.rs", "src/util/deep.rs", "src/a/b.rs", "crates/my-util/src/lib.rs", "crates/my-util/src/x.rs", "other/lib.rs", "src/bin/tool.rs"],
+    imports: &["crate::util", "crate::util::helper", "crate::util::*", "self::deep::run", "super::helper", "super::super::x", "util::Parser", "my_util::round", "my_util::x::run as go", "serde::Value", "std::fmt", "crate::a::b::c::d", "deep"],
+    calls: &["helper", "util::helper", "crate::util::helper", "Parser::new", "self.run", "self.step", "run", "round", "my_util::round", "Value::new", "client.price", "Math.round", "twice!", ".render", "go", "a::b::c"],
+};
+
+const PYTHON: Lang = Lang {
+    lang: "python",
+    paths: &["a.py", "b.py", "pkg/__init__.py", "pkg/mod.py", "pkg/sub/deep.py", "src/app/main.py", "src/app/util.py", "x/__init__.py"],
+    imports: &["pkg", "pkg.mod", "pkg.mod as m", ".mod", "..pkg", ".", "app.util", "pkg.mod.run", "os.path", "b", "pkg.*", ".mod.run as r", "x"],
+    calls: &["run", "m.run", "pkg.mod.run", "mod.run", "util.helper", "self.step", "r", "path.join", "helper", "A.f"],
+};
+
+const JS: Lang = Lang {
+    lang: "typescript",
+    paths: &["a.ts", "b.ts", "lib/index.ts", "lib/x.tsx", "lib/y.js", "packages/ui/src/index.ts", "packages/ui/button.ts", "c.d.ts", "m.mts", "package.json"],
+    imports: &["./b#f", "./b#*", "./lib#run", "./lib/x.js#X", "./lib/y#default as Y", "../a#f", "@acme/ui#Button", "@acme/ui/button#Button", "react#useState", "./m.mjs#g", ".#run", "./nope#q", "./c#*"],
+    calls: &["f", "run", "X", "Y.go", "Button", "useState", "g", "ns.f", "this.step", "q"],
+};
+
+const GO: Lang = Lang {
+    lang: "go",
+    paths: &["main.go", "x/store/store.go", "x/store/open.go", "fmt/print.go", "internal/db/db.go", "go.mod"],
+    imports: &["example.test/acme/x/store", "fmt", "example.test/acme/internal/db as d", "x/store", "acme.dev/app/internal/db", "lib/pq as _", "example.test/acme/x/store as ."],
+    calls: &["store.Open", "fmt.Println", "d.Query", "db.Query", "Open", "Println", "Query"],
+};
+
+const JAVA: Lang = Lang {
+    lang: "java",
+    paths: &["src/main/java/com/acme/App.java", "src/main/java/com/acme/util/Strings.java", "src/main/java/com/acme/util/Lists.java", "B.java"],
+    imports: &["com.acme.util.Strings", "com.acme.util.*", "com.acme.util.Strings.trim", "java.util.List", "B"],
+    calls: &["Strings.trim", "trim", "step", "this.step", "List.of", "Lists.empty", "new"],
+};
+
+const C: Lang = Lang {
+    lang: "c",
+    paths: &["x/a.c", "x/a.h", "y/b.c", "include/lib/api.h", "src/api.c", "api.h"],
+    imports: &["a.h", "<stdio.h>", "../include/lib/api.h", "lib/api.h", "api.h", "../../out.h"],
+    calls: &["run", "stop", "api_open", "printf", "s.run"],
+};
+
+const CSHARP: Lang = Lang {
+    lang: "c_sharp",
+    paths: &["A.cs", "B.cs", "Lib/C.cs"],
+    imports: &["Acme.Util", "Acme.Util as U", "Acme.Util.Strings", "U2 as Acme.Util.Strings", "System"],
+    calls: &["Strings.Trim", "Trim", "U.Strings.Trim", "Step", "this.Step"],
+};
+
+const RUBY: Lang = Lang {
+    lang: "ruby",
+    paths: &["app.rb", "lib/helper.rb", "lib/acme/thing.rb", "vendor/thing.rb"],
+    imports: &["helper", "./lib/helper", "acme/thing", "thing", "json", "../x"],
+    calls: &["Helper.round", "round", "Thing.new", "step", "self.step"],
+};
+
+#[unconfined]
+fn lang_of(k: usize) -> &'static Lang {
+    match k % 8 {
+        0 => &RUST,
+        1 => &PYTHON,
+        2 => &JS,
+        3 => &GO,
+        4 => &JAVA,
+        5 => &C,
+        6 => &CSHARP,
+        _ => &RUBY,
+    }
+}
+
+const KINDS: [&str; 9] = ["function", "method", "class", "struct", "module", "const", "macro", "trait", "var"];
+const QNAMES: [&str; 18] = [
+    "run", "helper", "Parser", "Parser.new", "Client.price", "A.step", "B.step", "step", "round", "util", "store",
+    "Strings.trim", "Acme.Util", "Acme.Util.Strings.Trim", "f", "Button", "Open", "Helper.round",
+];
+
+/// A tree in one language family, with manifests, imports and calls that the twin's linker
+/// resolves through each rule.
+#[unconfined]
+fn generated_in(rng: &mut Rng, lang: &Lang) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+    let mut files: Vec<Hand> = Vec::new();
+    let mut used: Vec<&str> = Vec::new();
+    let file_count = 1 + rng.below(6);
+    let mut f = 0;
+    while f < file_count {
+        let path = lang.paths[rng.below(lang.paths.len())];
+        f += 1;
+        if used.contains(&path) {
+            continue;
+        }
+        used.push(path);
+        if path.ends_with("Cargo.toml") || path.ends_with("go.mod") || path.ends_with("package.json") {
+            continue;
+        }
+        let mut syms = Vec::new();
+        let mut k = 0;
+        let sym_count = rng.below(6);
+        while k < sym_count {
+            syms.push((KINDS[rng.below(KINDS.len())], QNAMES[rng.below(QNAMES.len())]));
+            k += 1;
+        }
+        let mut refs = Vec::new();
+        let mut k = 0;
+        let ref_count = rng.below(7);
+        while k < ref_count {
+            let enclosing = if sym_count > 0 && rng.below(4) > 0 { Some(rng.below(sym_count + 1) as u32) } else { None };
+            let which = rng.below(10);
+            if which < 4 {
+                refs.push(("import", lang.imports[rng.below(lang.imports.len())], None));
+            } else if which < 9 {
+                refs.push(("call", lang.calls[rng.below(lang.calls.len())], enclosing));
+            } else {
+                refs.push(("type", QNAMES[rng.below(QNAMES.len())], enclosing));
+            }
+            k += 1;
+        }
+        // A file of another family now and then: languages do not link to each other.
+        let file_lang = if rng.below(12) == 0 { "python" } else { lang.lang };
+        files.push(hand(path, file_lang, &syms, &refs));
+    }
+    // Manifests that name packages of the tree, and some that name nothing in it.
+    if lang.lang == "rust" {
+        files.push(manifest("Cargo.toml", "cargo", "app"));
+        if rng.below(2) == 0 {
+            files.push(manifest("crates/my-util/Cargo.toml", "cargo", "my-util"));
+        }
+    } else if lang.lang == "go" && rng.below(2) == 0 {
+        files.push(manifest("go.mod", "go", "example.test/acme"));
+    } else if lang.lang == "typescript" && rng.below(2) == 0 {
+        files.push(manifest("packages/ui/package.json", "npm", "@acme/ui"));
+    }
+    by_hand(&files)
+}
+
+#[test]
+#[unconfined]
+fn generated_inputs_in_every_language_link_as_the_twin_does() {
+    let mut rng = Rng(0xfeed_0000_1234_5678);
+    let mut round = 0;
+    while round < 320 {
+        let (snapshot, facts) = generated_in(&mut rng, lang_of(round));
+        compare_all(&snapshot, &facts, 12);
+        round += 1;
+    }
+}
+
+#[unconfined]
+fn repeated(piece: &str, count: usize) -> String {
+    let mut out = String::new();
+    let mut k = 0;
+    while k < count {
+        out.push_str(piece);
+        k += 1;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn links_in_every_language_do_not_depend_on_input_order() {
+    let mut rng = Rng(0x0dd5_eed5_0000_0077);
+    let mut round = 0;
+    while round < 48 {
+        let (snapshot, facts) = generated_in(&mut rng, lang_of(round));
+        let first = compare(&snapshot, &facts);
+        let mut turn = 0;
+        while turn < 4 {
+            let (s, f) = shuffled(&snapshot, &facts, &mut rng);
+            assert!(compare(&s, &f) == first);
+            turn += 1;
+        }
+        round += 1;
+    }
+}
+
+/// The hand-written inputs of the twin's linker tests (`tests.rs`), without what they
+/// assert: here the twin's answer is the one to match.
+#[unconfined]
+fn twin_linker_inputs() -> Vec<Vec<Hand>> {
+    let mut all = Vec::new();
+    all.push(vec![hand(
+        "a.rs",
+        "rust",
+        &[
+            ("function", "run"),
+            ("struct", "Client"),
+            ("method", "Client.price"),
+            ("const", "LIMIT"),
+            ("macro", "twice"),
+            ("function", "twice"),
+            ("var", "state"),
+            ("trait", "Shape"),
+        ],
+        &[
+            ("call", "price", Some(0)),
+            ("call", "LIMIT", Some(0)),
+            ("call", "state", Some(0)),
+            ("call", "twice!", Some(0)),
+            ("call", "twice", Some(0)),
+            ("type", "Client", Some(0)),
+            ("type", "run", Some(0)),
+            ("type", "Shape", Some(0)),
+            ("call", "Client", Some(0)),
+            ("call", "Shape", Some(0)),
+        ],
+    )]);
+    all.push(vec![hand(
+        "a.rs",
+        "rust",
+        &[
+            ("function", "run"),
+            ("struct", "Client"),
+            ("method", "Client.price"),
+            ("struct", "Other"),
+            ("method", "Other.price"),
+            ("struct", "Widget"),
+            ("const", "Client.LIMIT"),
+            ("method", "Deep.render"),
+        ],
+        &[
+            ("call", "Client::price", Some(0)),
+            ("call", "Other.price", Some(0)),
+            ("call", "Client::LIMIT", Some(0)),
+            ("call", "Widget::new", Some(0)),
+            ("call", "client.price", Some(0)),
+            ("call", "view.render", Some(0)),
+            ("call", "Math.render", Some(0)),
+            ("call", "view::render", Some(0)),
+            ("call", ".render", Some(0)),
+        ],
+    )]);
+    all.push(vec![
+        hand(
+            "a.py",
+            "python",
+            &[
+                ("class", "A"),
+                ("method", "A.run"),
+                ("method", "A.step"),
+                ("class", "B"),
+                ("method", "B.step"),
+                ("method", "B.only"),
+                ("function", "A.run.inner"),
+            ],
+            &[
+                ("call", "self.step", Some(1)),
+                ("call", "self.only", Some(1)),
+                ("call", "self.step", Some(6)),
+                ("call", "step", Some(1)),
+                ("call", "self.step", None),
+                ("call", "self.step", Some(99)),
+            ],
+        ),
+        hand("B.java", "java", &[("class", "B"), ("method", "B.run"), ("method", "B.step")], &[("call", "step", Some(1)), ("call", "this.step", Some(1))]),
+    ]);
+    all.push(vec![
+        manifest("Cargo.toml", "cargo", "app"),
+        manifest("crates/my-util/Cargo.toml", "cargo", "my-util"),
+        hand("crates/my-util/src/lib.rs", "rust", &[("function", "round")], &[]),
+        hand("other/lib.rs", "rust", &[("function", "round")], &[]),
+        hand(
+            "src/main.rs",
+            "rust",
+            &[("function", "main")],
+            &[
+                ("import", "my_util::round", None),
+                ("call", "round", Some(0)),
+                ("call", "my_util::round", Some(0)),
+                ("import", "serde::round as other_round", None),
+                ("call", "other_round", Some(0)),
+                ("call", "serde::round", Some(0)),
+            ],
+        ),
+    ]);
+    all.push(vec![
+        hand(
+            "main.go",
+            "go",
+            &[("module", "main"), ("function", "main")],
+            &[
+                ("import", "example.test/acme/x/store", None),
+                ("import", "fmt", None),
+                ("call", "store.Open", Some(1)),
+                ("call", "fmt.Println", Some(1)),
+            ],
+        ),
+        hand("x/store/store.go", "go", &[("module", "store"), ("function", "Open")], &[]),
+        hand("fmt/print.go", "go", &[("module", "fmt"), ("function", "Println")], &[]),
+    ]);
+    // `export * from` followed three files on, and then one file too far.
+    for defined_in in ["e.ts", "g.ts"] {
+        let mut files = vec![hand("a.ts", "typescript", &[("function", "run")], &[("import", "./b#f", None), ("call", "f", Some(0))])];
+        for (path, next) in [("b.ts", "./c#*"), ("c.ts", "./d#*"), ("d.ts", "./e#*"), ("e.ts", "./g#*"), ("g.ts", "")] {
+            let syms: &[(&str, &str)] = if path == defined_in { &[("function", "f")] } else { &[] };
+            let refs: &[(&'static str, &'static str, Option<u32>)] = if next.is_empty() { &[] } else { &[("import", next, None)] };
+            files.push(hand(path, "typescript", syms, refs));
+        }
+        all.push(files);
+    }
+    all.push(vec![
+        hand("notes.txt", "", &[("function", "f")], &[("call", "f", None), ("import", "f", None)]),
+        hand("a.py", "python", &[("function", "f")], &[("route", "f", Some(0)), ("client_url", "f", Some(0)), ("call", "f", Some(0))]),
+    ]);
+    all.push(vec![hand("a.py", "python", &[("function", "again")], &[("call", "again", Some(0))])]);
+    // More files that end with an include's or a require's path than are read (4).
+    let mut c = vec![hand("src/main.c", "c", &[("function", "main")], &[("import", "util.h", None), ("call", "helper", Some(0))])];
+    let mut ruby = vec![hand("app.rb", "ruby", &[("function", "main")], &[("import", "thing", None), ("call", "round", Some(0))])];
+    for dir in ["a", "b", "c", "d", "e", "f"] {
+        c.push(hand(&format!("{dir}/util.h"), "c", &[("function", "helper")], &[]));
+        ruby.push(hand(&format!("{dir}/thing.rb"), "ruby", &[("function", "round")], &[]));
+    }
+    all.push(c);
+    all.push(ruby);
+    // A Python package under `src/`, imported from the top of the tree.
+    all.push(vec![
+        hand(
+            "main.py",
+            "python",
+            &[("function", "main")],
+            &[("import", "app.util", None), ("import", "app.util as u", None), ("call", "util.helper", Some(0)), ("call", "u.helper", Some(0)), ("call", "app.util.helper", Some(0))],
+        ),
+        hand("src/app/util.py", "python", &[("function", "helper")], &[]),
+        hand("lib/util.py", "python", &[("function", "helper")], &[]),
+    ]);
+    all.push(vec![
+        hand("a.py", "python", &[("function", "a")], &[("call", "z", Some(0)), ("call", "y", Some(0))]),
+        hand("b.py", "python", &[("function", "b")], &[("call", "z", Some(0))]),
+        hand("y.py", "python", &[("function", "y")], &[]),
+        hand("z.py", "python", &[("function", "z")], &[("call", "z", Some(0))]),
+    ]);
+    all
+}
+
+#[test]
+#[unconfined]
+fn the_twins_hand_written_linker_inputs_link_as_the_twin_does() {
+    for files in &twin_linker_inputs() {
+        let (snapshot, facts) = by_hand(files);
+        compare_all(&snapshot, &facts, 64);
+    }
+}
+
+/// The twin's `hostile_names_and_paths_do_not_panic` input: odd names in every place, in
+/// every language, built and queried by both crates.
+#[unconfined]
+fn hostile_input() -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+    let mut names: Vec<String> = Vec::new();
+    for name in [
+        "", ".", "..", "::", "!", "a!", "!!", " as ", "a as ", " as b", "#", "a#", "#b", "./#*", "../../..", "/", "//",
+        "a//b", "<>", "<", ">", "-", "->", "?.", "é", "é.ü", "中::文", "\u{a0}", "a\u{2003}as\u{2003}b", "self",
+        "self.", "this.x", ".x", "x.", "*", "a.*", "a::*", "crate", "crate::", "super::super::super", "self::self",
+        "new", "A::new", "\u{0}", "a\u{0}b", "😀.😀", "𝒶.b",
+    ] {
+        names.push(String::from(name));
+    }
+    names.push(repeated(".", 2000));
+    names.push(repeated("a::", 700));
+    names.push(repeated("../", 900));
+    let langs = ["rust", "python", "typescript", "javascript", "go", "java", "c", "cpp", "c_sharp", "ruby", "", "cobol"];
+    let paths = ["", "/", "a", "a/", "/a", "a//b", "src/lib.rs", "src/a/mod.rs", "é/ü.py", "lib/x.rb", "x/__init__.py", "Cargo.toml"];
+    let mut snapshot = exo_graph::Snapshot::default();
+    let mut facts = Vec::new();
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut index = 0;
+    while index < paths.len() {
+        let blob = index as u64;
+        let lang = langs[index % langs.len()];
+        snapshot.entries.push(exo_graph::TreeEntry {
+            path: String::from(paths[index]),
+            blob,
+            lang: if lang.is_empty() { None } else { Some(String::from(lang)) },
+        });
+        let mut out = exo_graph::BlobFacts { blob, ..exo_graph::BlobFacts::default() };
+        let mut local = 0;
+        while local < names.len() {
+            let kinds = ["function", "method", "module", "class", "macro", "nonsense", ""];
+            let parent = rng.next() as u32;
+            let kind = String::from(kinds[rng.below(kinds.len())]);
+            let qname = names[rng.below(names.len())].clone() + "." + &names[local];
+            let start_line = rng.next() as u32;
+            let end_line = rng.next() as u32;
+            out.syms.push(exo_graph::SymFact {
+                local_id: local as u32,
+                parent: Some(parent),
+                kind,
+                name: names[local].clone(),
+                qname,
+                start_line,
+                end_line,
+                ..exo_graph::SymFact::default()
+            });
+            let kinds = ["call", "import", "type", "route", ""];
+            let local_id = rng.next() as u32 | (1 << (local % 31));
+            let kind = String::from(kinds[rng.below(kinds.len())]);
+            let name = names[rng.below(names.len())].clone();
+            let enclosing = Some(rng.next() as u32 % 60);
+            let line = rng.next() as u32;
+            out.refs.push(exo_graph::RefFact { local_id, kind, name, enclosing, line, ..exo_graph::RefFact::default() });
+            local += 1;
+        }
+        let mut local = 0;
+        for eco in ["cargo", "go", "npm", "gem"] {
+            let package = names[rng.below(names.len())].clone();
+            out.deps.push(exo_graph::DepFact {
+                local_id: local,
+                ecosystem: String::from(eco),
+                role: String::from("provides"),
+                package,
+                ..exo_graph::DepFact::default()
+            });
+            local += 1;
+        }
+        // Reference ids are random: keep the first of any two that are equal.
+        out.refs.sort_unstable_by_key(|r| r.local_id);
+        out.refs.dedup_by_key(|r| r.local_id);
+        facts.push(out);
+        index += 1;
+    }
+    (snapshot, facts)
+}
+
+#[test]
+#[unconfined]
+fn hostile_names_and_paths_link_as_the_twin_does() {
+    let (snapshot, facts) = hostile_input();
+    compare_all(&snapshot, &facts, 24);
+}
+
+/// The twin's `a_wide_hop_is_followed_from_every_symbol_it_reached` input: more callers of
+/// one function than a walk starts from.
+#[unconfined]
+fn wide_input() -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+    let count = crate::queries::MAX_FRONTIER + 6;
+    let function = |local: usize, name: String, line: u32| exo_graph::SymFact {
+        local_id: local as u32,
+        kind: String::from("function"),
+        qname: name.clone(),
+        name,
+        start_line: line,
+        end_line: line + 1,
+        ..exo_graph::SymFact::default()
+    };
+    let call = |local: usize, name: String, enclosing: usize, line: u32| exo_graph::RefFact {
+        local_id: local as u32,
+        kind: String::from("call"),
+        name,
+        enclosing: Some(enclosing as u32),
+        line,
+        ..exo_graph::RefFact::default()
+    };
+    let mut blob = exo_graph::BlobFacts { blob: 1, ..exo_graph::BlobFacts::default() };
+    blob.syms.push(function(0, String::from("leaf"), 1));
+    let mut i = 0;
+    while i < count {
+        let line = 4 + 3 * i as u32;
+        blob.syms.push(function(i + 1, format!("f{i:04}"), line));
+        blob.refs.push(call(i, String::from("leaf"), i + 1, line + 1));
+        i += 1;
+    }
+    let line = 4 + 3 * count as u32;
+    blob.syms.push(function(count + 1, String::from("first_user"), line));
+    blob.refs.push(call(count, String::from("f0000"), count + 1, line + 1));
+    blob.syms.push(function(count + 2, String::from("last_user"), line + 3));
+    blob.refs.push(call(count + 1, format!("f{:04}", count - 1), count + 2, line + 4));
+    let snapshot = exo_graph::Snapshot {
+        entries: vec![exo_graph::TreeEntry { path: String::from("wide.py"), blob: 1, lang: Some(String::from("python")) }],
+    };
+    (snapshot, vec![blob])
+}
+
+#[test]
+#[unconfined]
+fn a_wide_hop_walks_as_the_twin_does() {
+    let (snapshot, facts) = wide_input();
+    compare_all(&snapshot, &facts, 8);
+    let twin = exo_graph::Graph::build(&snapshot, &facts).unwrap();
+    let native = crate::csr::Graph::build(&crate::tests::native_snapshot(&snapshot), &crate::tests::native_facts(&facts)).ok().unwrap();
+    let leaf = [0u32];
+    let count = crate::queries::MAX_FRONTIER + 6;
+    for limit in [1usize, 64, 200, crate::queries::MAX_FRONTIER, count, count + 1, count + 2, count + 100] {
+        let a = native.callers(&leaf, 2, limit);
+        let b = twin.callers(&leaf, 2, limit);
+        assert_eq!(a.len(), b.len());
+        let mut k = 0;
+        while k < a.len() {
+            assert_eq!((a[k].site, a[k].from, a[k].to, a[k].resolver, a[k].depth), (b[k].site, b[k].from, b[k].to, b[k].resolver.tier(), b[k].depth));
+            k += 1;
+        }
+    }
+    for (hops, cap) in [(2u32, count + 1), (1, usize::MAX), (2, 7), (0, 7), (2, 0)] {
+        let a = native.neighbours(0, hops, cap);
+        let b = twin.neighbours(0, hops, cap);
+        assert_eq!(a.len(), b.len());
+        let mut k = 0;
+        while k < a.len() {
+            assert_eq!((a[k].symbol, a[k].depth), (b[k].symbol, b[k].depth));
+            k += 1;
+        }
+    }
+    // A start list longer than the frontier is cut where the twin cuts it.
+    let mut every: Vec<u32> = Vec::new();
+    let mut node = 0;
+    while node < native.symbol_count() {
+        every.push(node);
+        node += 1;
+    }
+    let a = native.callees(&every, 2, 5000);
+    let b = twin.callees(&every, 2, 5000);
+    assert_eq!(a.len(), b.len());
+}
+
+/// The twin's `counterparts_are_capped_and_only_for_c` input: more definitions of one
+/// prototype than a walk steps to.
+#[test]
+#[unconfined]
+fn counterparts_are_capped_as_the_twin_caps_them() {
+    let mut names: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < crate::queries::MAX_COUNTERPARTS + 9 {
+        names.push(format!("impl{i:02}.c"));
+        i += 1;
+    }
+    let mut files = vec![hand("api.h", "c", &[("function", "f")], &[("call", "f", Some(0))])];
+    for name in &names {
+        files.push(hand(name, "c", &[("function", "f")], &[("call", "f", Some(0))]));
+    }
+    files.push(hand("f.py", "python", &[("function", "f")], &[]));
+    let (snapshot, mut facts) = by_hand(&files);
+    facts[0].syms[0].signature = Some(String::from("int f(void);"));
+    facts[3].syms[0].signature = Some(String::from("int f(void);"));
+    compare_all(&snapshot, &facts, 64);
+}
+
+// ---- The text helpers, against `str` (the twin's `text.rs` tests) ----
+
+#[unconfined]
+fn s(bytes: &[u8]) -> &str {
+    core::str::from_utf8(bytes).unwrap()
+}
+
+#[test]
+#[unconfined]
+fn text_helpers_agree_with_str() {
+    let b = |text: &'static str| text.as_bytes();
+    assert_eq!(s(&join(b("a/b"), b("../c/./d")).unwrap()), "a/c/d");
+    assert_eq!(s(&join(b(""), b("x")).unwrap()), "x");
+    assert!(join(b("a"), b("../../x")).is_none());
+    let (parts, is_macro) = name_parts(b("a::b.c->d"));
+    assert!(parts.len() == 4 && s(parts[0]) == "a" && s(parts[3]) == "d" && !is_macro);
+    let (parts, is_macro) = name_parts(b("println!"));
+    assert!(parts.len() == 1 && s(parts[0]) == "println" && is_macro);
+    let (path, alias) = split_alias(b("a::b as c"));
+    assert!(s(path) == "a::b" && s(alias.unwrap()) == "c");
+    let (path, alias) = split_alias(b("a as b as c"));
+    assert!(s(path) == "a" && s(alias.unwrap()) == "b as c");
+    let (path, alias) = split_alias(b(" a  as  b "));
+    assert!(s(path) == "a" && s(alias.unwrap()) == "b");
+    assert!(qname_has_tail(b("Client.price"), b("Client"), b("price")));
+    assert!(qname_has_tail(b("acme.Client.price"), b("Client"), b("price")));
+    assert!(!qname_has_tail(b("MyClient.price"), b("Client"), b("price")));
+    assert!(!qname_has_tail(b("price"), b("Client"), b("price")));
+    assert_eq!(s(qname_tail(b("acme.Client.price"), b("price")).unwrap()), "Client.price");
+    assert!(qname_tail(b("price"), b("price")).is_none());
+    assert!(qname_tail(b("xprice"), b("price")).is_none());
+    assert_eq!(s(qname_tail(b(".price"), b("price")).unwrap()), ".price");
+    for case in ["", "a", "a::b", "::a::", "a:::b", "a::::b", ":", "::", "a:b", "x/y//z/", "/"] {
+        let want: Vec<&str> = case.split("::").filter(|p| !p.is_empty()).collect();
+        let got: Vec<&str> = split_colons(case.as_bytes()).into_iter().map(s).collect();
+        assert_eq!(got, want);
+        let want: Vec<&str> = case.split('/').collect();
+        let got: Vec<&str> = split_all(case.as_bytes(), b'/').into_iter().map(s).collect();
+        assert_eq!(got, want);
+    }
+    for case in ["a!", "a!!", "!", "", "a.b!", "..a", "a->b?.c::d", "-", "a-b"] {
+        let want_macro = case.ends_with('!');
+        let want: Vec<&str> = case.trim_end_matches('!').split(['.', ':', '>', '-', '?']).filter(|p| !p.is_empty()).collect();
+        let (got, is_macro) = name_parts(case.as_bytes());
+        let got: Vec<&str> = got.into_iter().map(s).collect();
+        assert_eq!((got, is_macro), (want, want_macro));
+    }
+    for case in [
+        "", " ", " a ", "\t\n a b \r\n", "\u{a0}x\u{2003}", "\u{3000}\u{85}é\u{1680}\u{2028}\u{2029}\u{202f}\u{205f}", "é",
+        "\u{200b}x\u{200b}", "\u{2000}\u{200a}y", "  as  ",
+    ] {
+        assert_eq!(s(trim(case.as_bytes())), case.trim());
+    }
+    for case in ["a", "_x", "é", "ß", "client", "A", "É", "1", "", "中", "𝒶", "𝒜"] {
+        let want = case.starts_with(|c: char| c.is_lowercase() || c == '_');
+        assert_eq!(starts_like_a_variable(case.as_bytes()), want);
+    }
+}

@@ -1,0 +1,536 @@
+//! The facts of one snapshot as the linker reads them: files in path order, the symbols and
+//! references of each, and the lookups by path, directory, file name, name and
+//! qualified-name tail, as in the Rust twin's `world.rs`. Everything is a sorted list
+//! searched by bisection; nothing is hashed, so nothing depends on an iteration order.
+//!
+//! The twin's small enums are numbers here: a language family, a symbol kind and a
+//! reference kind are each a `u8` constant, and a definition (`Def`) is the word
+//! `file * 2 ^ 32 + local`, so that sorting definitions sorts them by path and then by
+//! file order, as the twin's derived order does.
+
+use crate::facts::Normal;
+use crate::text::{basename, dirname, lower_bound, owned, qname_tail};
+
+// Languages that can refer to each other's definitions (the twin's `Family`).
+pub const FAMILY_NONE: u8 = 0;
+pub const FAMILY_JS: u8 = 1;
+pub const FAMILY_C: u8 = 2;
+pub const FAMILY_RUST: u8 = 3;
+pub const FAMILY_PYTHON: u8 = 4;
+pub const FAMILY_GO: u8 = 5;
+pub const FAMILY_JAVA: u8 = 6;
+pub const FAMILY_CSHARP: u8 = 7;
+pub const FAMILY_RUBY: u8 = 8;
+
+// Symbol kinds (the twin's `Kind`).
+pub const KIND_FUNCTION: u8 = 0;
+pub const KIND_METHOD: u8 = 1;
+pub const KIND_CLASS: u8 = 2;
+pub const KIND_STRUCT: u8 = 3;
+pub const KIND_ENUM: u8 = 4;
+pub const KIND_INTERFACE: u8 = 5;
+pub const KIND_TRAIT: u8 = 6;
+pub const KIND_MODULE: u8 = 7;
+pub const KIND_TYPE: u8 = 8;
+pub const KIND_CONST: u8 = 9;
+pub const KIND_VAR: u8 = 10;
+pub const KIND_FIELD: u8 = 11;
+pub const KIND_MACRO: u8 = 12;
+pub const KIND_OTHER: u8 = 13;
+
+// Reference kinds that are linked (the twin's `RefKind`).
+pub const REF_CALL: u8 = 0;
+pub const REF_IMPORT: u8 = 1;
+pub const REF_TYPE: u8 = 2;
+
+/// The reference's `detect::family`.
+#[total]
+pub fn family(lang: &[u8]) -> u8 {
+    if lang == b"javascript".as_slice() || lang == b"typescript".as_slice() || lang == b"tsx".as_slice() {
+        FAMILY_JS
+    } else if lang == b"c".as_slice() || lang == b"cpp".as_slice() {
+        FAMILY_C
+    } else if lang == b"rust".as_slice() {
+        FAMILY_RUST
+    } else if lang == b"python".as_slice() {
+        FAMILY_PYTHON
+    } else if lang == b"go".as_slice() {
+        FAMILY_GO
+    } else if lang == b"java".as_slice() {
+        FAMILY_JAVA
+    } else if lang == b"c_sharp".as_slice() {
+        FAMILY_CSHARP
+    } else if lang == b"ruby".as_slice() {
+        FAMILY_RUBY
+    } else {
+        FAMILY_NONE
+    }
+}
+
+#[total]
+pub fn parse_kind(kind: &[u8]) -> u8 {
+    if kind == b"function".as_slice() {
+        KIND_FUNCTION
+    } else if kind == b"method".as_slice() {
+        KIND_METHOD
+    } else if kind == b"class".as_slice() {
+        KIND_CLASS
+    } else if kind == b"struct".as_slice() {
+        KIND_STRUCT
+    } else if kind == b"enum".as_slice() {
+        KIND_ENUM
+    } else if kind == b"interface".as_slice() {
+        KIND_INTERFACE
+    } else if kind == b"trait".as_slice() {
+        KIND_TRAIT
+    } else if kind == b"module".as_slice() {
+        KIND_MODULE
+    } else if kind == b"type".as_slice() {
+        KIND_TYPE
+    } else if kind == b"const".as_slice() {
+        KIND_CONST
+    } else if kind == b"var".as_slice() {
+        KIND_VAR
+    } else if kind == b"field".as_slice() {
+        KIND_FIELD
+    } else if kind == b"macro".as_slice() {
+        KIND_MACRO
+    } else {
+        KIND_OTHER
+    }
+}
+
+/// Classes, structs, enums, interfaces, traits and types.
+#[total]
+pub fn is_type_kind(kind: u8) -> bool {
+    kind == KIND_CLASS
+        || kind == KIND_STRUCT
+        || kind == KIND_ENUM
+        || kind == KIND_INTERFACE
+        || kind == KIND_TRAIT
+        || kind == KIND_TYPE
+}
+
+/// A definition at a path: a file's place in path order and a `sym.local_id`, as one word.
+pub type Def = u64;
+
+#[total]
+pub fn def(file: u32, local: u32) -> Def {
+    (file as u64) * 4294967296 + local as u64
+}
+
+#[total]
+pub fn def_file(def: Def) -> u32 {
+    (def / 4294967296 % 4294967296) as u32
+}
+
+#[total]
+pub fn def_local(def: Def) -> u32 {
+    (def % 4294967296) as u32
+}
+
+#[derive(Copy, Clone, Drop)]
+pub struct LinkFile<'a> {
+    pub path: &'a [u8],
+    pub lang: &'a [u8],
+    pub family: u8,
+    /// Index into `World::syms` and `World::refs`: this file's content.
+    pub slot: usize,
+    /// A number per directory, for comparing directories without comparing strings.
+    pub dir: u32,
+}
+
+#[derive(Copy, Clone, Drop)]
+pub struct LinkSym<'a> {
+    pub kind: u8,
+    pub name: &'a [u8],
+    pub qname: &'a [u8],
+}
+
+/// A `call`, `import` or `type` reference. The other kinds are not linked.
+#[derive(Copy, Clone, Drop)]
+pub struct LinkRef<'a> {
+    pub local_id: u32,
+    pub kind: u8,
+    pub name: &'a [u8],
+    pub enclosing: Option<u32>,
+}
+
+/// Values by key: the keys in order, and for each the run of its values in order.
+#[derive(Drop)]
+pub struct Index<'a> {
+    pub keys: Vec<&'a [u8]>,
+    starts: Vec<usize>,
+    values: Vec<Def>,
+}
+
+impl<'a> Index<'a> {
+    #[total]
+    fn build(pairs: Vec<(&'a [u8], Def)>) -> Index<'a> {
+        let mut pairs = pairs;
+        pairs.sort_unstable();
+        let mut keys: Vec<&'a [u8]> = Vec::new();
+        let mut starts: Vec<usize> = Vec::new();
+        let mut values: Vec<Def> = Vec::with_capacity(pairs.len());
+        for pair in &pairs {
+            let new_key = match keys.last() {
+                Some(last) => *last != pair.0,
+                None => true,
+            };
+            if new_key {
+                keys.push(pair.0);
+                starts.push(values.len());
+            }
+            values.push(pair.1);
+        }
+        starts.push(values.len());
+        Index { keys, starts, values }
+    }
+
+    /// The values of the key at `position` in `keys`.
+    #[total]
+    pub fn at(&self, position: usize) -> &[Def] {
+        let start = match self.starts.get(position) {
+            Some(start) => *start,
+            None => return &[],
+        };
+        let end = match self.starts.get(position.saturating_add(1)) {
+            Some(end) => *end,
+            None => return &[],
+        };
+        match self.values.get(start..end) {
+            Some(values) => values,
+            None => &[],
+        }
+    }
+
+    #[total]
+    pub fn get(&self, key: &[u8]) -> &[Def] {
+        let position = lower_bound(&self.keys, key);
+        match self.keys.get(position) {
+            Some(found) => {
+                if *found == key {
+                    self.at(position)
+                } else {
+                    &[]
+                }
+            }
+            None => &[],
+        }
+    }
+}
+
+/// The part of a list in file order that is in `file`.
+#[total]
+pub fn defs_in_file(defs: &[Def], file: u32) -> &[Def] {
+    let mut low: usize = 0;
+    let mut high: usize = defs.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if def_file(defs[mid]) < file {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    let mut end = low;
+    while end < defs.len() && def_file(defs[end]) == file {
+        end += 1;
+    }
+    match defs.get(low..end) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+/// A package the tree's own manifests provide: its name, and the directory of the manifest.
+#[derive(Drop)]
+pub struct Package<'a> {
+    pub name: Vec<u8>,
+    pub dir: &'a [u8],
+}
+
+#[derive(Drop)]
+pub struct World<'a> {
+    /// In path order.
+    pub files: Vec<LinkFile<'a>>,
+    /// The symbols of each content, in `local_id` order.
+    syms: Vec<Vec<LinkSym<'a>>>,
+    /// The linked references of each content, in `local_id` order.
+    refs: Vec<Vec<LinkRef<'a>>>,
+    /// Files directly in a directory, in path order; the local part of each `Def` is 0.
+    pub by_dir: Index<'a>,
+    /// Files by their last path segment.
+    pub by_base: Index<'a>,
+    /// Definitions by name, in path and file order.
+    pub by_name: Index<'a>,
+    /// Definitions by the last two parts of their qualified name: `Client.price`.
+    pub by_tail: Index<'a>,
+    pub cargo: Vec<Package<'a>>,
+    pub go: Vec<Package<'a>>,
+    pub npm: Vec<Package<'a>>,
+}
+
+/// The reference kind of a `ref.kind`, when it is one that is linked.
+#[total]
+fn ref_kind(kind: &[u8]) -> Option<u8> {
+    if kind == b"call".as_slice() {
+        Some(REF_CALL)
+    } else if kind == b"import".as_slice() {
+        Some(REF_IMPORT)
+    } else if kind == b"type".as_slice() {
+        Some(REF_TYPE)
+    } else {
+        None
+    }
+}
+
+impl<'a> World<'a> {
+    #[total]
+    pub fn new(normal: &Normal<'a>) -> World<'a> {
+        let mut syms: Vec<Vec<LinkSym<'a>>> = Vec::with_capacity(normal.blobs.len());
+        let mut refs: Vec<Vec<LinkRef<'a>>> = Vec::with_capacity(normal.blobs.len());
+        for blob in &normal.blobs {
+            let mut list: Vec<LinkSym<'a>> = Vec::with_capacity(blob.syms.len());
+            for sym in &blob.syms {
+                list.push(LinkSym {
+                    kind: parse_kind(sym.kind.as_bytes()),
+                    name: sym.name.as_bytes(),
+                    qname: sym.qname.as_bytes(),
+                });
+            }
+            syms.push(list);
+            let mut list: Vec<LinkRef<'a>> = Vec::new();
+            for reference in &blob.refs {
+                match ref_kind(reference.kind.as_bytes()) {
+                    Some(kind) => list.push(LinkRef {
+                        local_id: reference.local_id,
+                        kind,
+                        name: reference.name.as_bytes(),
+                        enclosing: reference.enclosing,
+                    }),
+                    None => {}
+                }
+            }
+            refs.push(list);
+        }
+
+        let mut dir_pairs: Vec<(&'a [u8], Def)> = Vec::with_capacity(normal.files.len());
+        let mut base_pairs: Vec<(&'a [u8], Def)> = Vec::with_capacity(normal.files.len());
+        let mut name_pairs: Vec<(&'a [u8], Def)> = Vec::new();
+        let mut tail_pairs: Vec<(&'a [u8], Def)> = Vec::new();
+        let mut cargo: Vec<Package<'a>> = Vec::new();
+        let mut go: Vec<Package<'a>> = Vec::new();
+        let mut npm: Vec<Package<'a>> = Vec::new();
+        let mut index: u32 = 0;
+        for file in &normal.files {
+            let path = file.path.as_bytes();
+            let here = def(index, 0);
+            dir_pairs.push((dirname(path), here));
+            base_pairs.push((basename(path), here));
+            match syms.get(file.slot) {
+                Some(list) => {
+                    let mut local: u32 = 0;
+                    for sym in list {
+                        let at = def(index, local);
+                        name_pairs.push((sym.name, at));
+                        match qname_tail(sym.qname, sym.name) {
+                            Some(tail) => tail_pairs.push((tail, at)),
+                            None => {}
+                        }
+                        local = local.saturating_add(1);
+                    }
+                }
+                None => {}
+            }
+            // In path order, then in the manifest's own order.
+            match normal.blobs.get(file.slot) {
+                Some(blob) => {
+                    for dep in &blob.deps {
+                        if dep.role.as_str() != "provides" {
+                            continue;
+                        }
+                        let package = dep.package.as_bytes();
+                        let dir = dirname(path);
+                        if dep.ecosystem.as_str() == "cargo" {
+                            cargo.push(Package { name: dashes_to_underscores(package), dir });
+                        } else if dep.ecosystem.as_str() == "go" {
+                            go.push(Package { name: owned(package), dir });
+                        } else if dep.ecosystem.as_str() == "npm" {
+                            npm.push(Package { name: owned(package), dir });
+                        }
+                    }
+                }
+                None => {}
+            }
+            index = index.saturating_add(1);
+        }
+        let by_dir = Index::build(dir_pairs);
+        let mut files: Vec<LinkFile<'a>> = Vec::with_capacity(normal.files.len());
+        for file in &normal.files {
+            let path = file.path.as_bytes();
+            let lang: &'a [u8] = match file.lang {
+                Some(lang) => lang.as_bytes(),
+                None => &[],
+            };
+            let dir = lower_bound(&by_dir.keys, dirname(path));
+            files.push(LinkFile {
+                path,
+                lang,
+                family: family(lang),
+                slot: file.slot,
+                dir: if dir < 4294967295 { dir as u32 } else { 4294967295 },
+            });
+        }
+        World {
+            files,
+            syms,
+            refs,
+            by_dir,
+            by_base: Index::build(base_pairs),
+            by_name: Index::build(name_pairs),
+            by_tail: Index::build(tail_pairs),
+            cargo,
+            go,
+            npm,
+        }
+    }
+
+    #[total]
+    pub fn syms_of(&self, file: u32) -> &[LinkSym<'a>] {
+        let slot = match self.files.get(file as usize) {
+            Some(file) => file.slot,
+            None => return &[],
+        };
+        match self.syms.get(slot) {
+            Some(list) => list.as_slice(),
+            None => &[],
+        }
+    }
+
+    #[total]
+    pub fn refs_of(&self, file: u32) -> &[LinkRef<'a>] {
+        let slot = match self.files.get(file as usize) {
+            Some(file) => file.slot,
+            None => return &[],
+        };
+        match self.refs.get(slot) {
+            Some(list) => list.as_slice(),
+            None => &[],
+        }
+    }
+
+    #[total]
+    pub fn kind_of(&self, def: Def) -> u8 {
+        match self.syms_of(def_file(def)).get(def_local(def) as usize) {
+            Some(sym) => sym.kind,
+            None => KIND_OTHER,
+        }
+    }
+
+    #[total]
+    pub fn qname_of(&self, def: Def) -> &'a [u8] {
+        match self.syms_of(def_file(def)).get(def_local(def) as usize) {
+            Some(sym) => sym.qname,
+            None => &[],
+        }
+    }
+
+    #[total]
+    pub fn family_of(&self, file: u32) -> u8 {
+        match self.files.get(file as usize) {
+            Some(file) => file.family,
+            None => FAMILY_NONE,
+        }
+    }
+
+    #[total]
+    pub fn path_of(&self, file: u32) -> &'a [u8] {
+        match self.files.get(file as usize) {
+            Some(file) => file.path,
+            None => &[],
+        }
+    }
+
+    #[total]
+    pub fn dir_number(&self, file: u32) -> u32 {
+        match self.files.get(file as usize) {
+            Some(file) => file.dir,
+            None => 4294967295,
+        }
+    }
+
+    /// The file at a path.
+    #[total]
+    pub fn file(&self, path: &[u8]) -> Option<u32> {
+        let files = self.files.as_slice();
+        let mut low: usize = 0;
+        let mut high: usize = files.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if files[mid].path < path {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        match files.get(low) {
+            Some(file) => {
+                if file.path == path && low < 4294967295 {
+                    Some(low as u32)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Those of `candidates` that are files, in the order given.
+    #[total]
+    pub fn existing(&self, candidates: &[Vec<u8>]) -> Vec<u32> {
+        let mut found: Vec<u32> = Vec::new();
+        for path in candidates {
+            match self.file(path) {
+                Some(file) => found.push(file),
+                None => {}
+            }
+        }
+        found
+    }
+
+    /// Files whose path ends with the given path, at a directory boundary.
+    #[total]
+    pub fn files_ending_with(&self, tail: &[u8]) -> Vec<u32> {
+        let mut found: Vec<u32> = Vec::new();
+        for at in self.by_base.get(basename(tail)) {
+            let file = def_file(*at);
+            let path = self.path_of(file);
+            if path == tail || at_boundary(path, tail) {
+                found.push(file);
+            }
+        }
+        found
+    }
+}
+
+/// True when `path` is longer than `tail`, ends with it, and has a `/` just before it.
+#[total]
+pub fn at_boundary(path: &[u8], tail: &[u8]) -> bool {
+    if path.len() <= tail.len() || !path.ends_with(tail) {
+        return false;
+    }
+    match path.get(path.len() - tail.len() - 1) {
+        Some(byte) => *byte == 47,
+        None => false,
+    }
+}
+
+#[total]
+fn dashes_to_underscores(name: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(name.len());
+    for byte in name {
+        out.push(if *byte == 45 { 95 } else { *byte });
+    }
+    out
+}

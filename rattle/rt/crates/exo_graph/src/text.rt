@@ -1,0 +1,410 @@
+//! Names and paths as byte slices: the string helpers of the linker, as in the Rust twin's
+//! `text.rs` (`join`, `child`, `name_parts`, `split_alias`, `qname_has_tail`, `basename`,
+//! `dirname`). Every input is the bytes of a `str`, and every cut is made at an ASCII byte,
+//! so each piece is valid UTF-8 again.
+
+/// `s[from..to]`, or nothing when the range is not inside `s`.
+#[total]
+pub fn sub(s: &[u8], from: usize, to: usize) -> &[u8] {
+    match s.get(from..to) {
+        Some(part) => part,
+        None => &[],
+    }
+}
+
+/// The last place of `byte` in `s`.
+#[total]
+pub fn rfind_byte(s: &[u8], byte: u8) -> Option<usize>
+    ensures { (i : ℕ) → result ≡ Some i → i < length s.now }
+{
+    let mut i = s.len();
+    while i > 0 {
+        i -= 1;
+        if s[i] == byte {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The first place `pattern` occurs in `s`. An empty pattern is never found.
+#[total]
+pub fn find_seq(s: &[u8], pattern: &[u8]) -> Option<usize> {
+    if pattern.len() == 0 || pattern.len() > s.len() {
+        return None;
+    }
+    let mut i = 0;
+    while i + pattern.len() <= s.len() {
+        if sub(s, i, i + pattern.len()) == pattern {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[total]
+pub fn contains_seq(s: &[u8], pattern: &[u8]) -> bool {
+    match find_seq(s, pattern) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The last path segment.
+#[total]
+pub fn basename(path: &[u8]) -> &[u8] {
+    match rfind_byte(path, 47) {
+        Some(at) => sub(path, at + 1, path.len()),
+        None => path,
+    }
+}
+
+/// The directory of a path, without a trailing slash; empty for a top-level file.
+#[total]
+pub fn dirname(path: &[u8]) -> &[u8] {
+    match rfind_byte(path, 47) {
+        Some(at) => sub(path, 0, at),
+        None => &[],
+    }
+}
+
+#[total]
+pub fn owned(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(s.len());
+    out.extend_from_slice(s);
+    out
+}
+
+#[total]
+pub fn concat(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::with_capacity(a.len().saturating_add(b.len()));
+    out.extend_from_slice(a);
+    out.extend_from_slice(b);
+    out
+}
+
+/// `dir/name`, or `name` at the top level.
+#[total]
+pub fn child(dir: &[u8], name: &[u8]) -> Vec<u8> {
+    if dir.len() == 0 {
+        return owned(name);
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(dir.len().saturating_add(name.len()).saturating_add(1));
+    out.extend_from_slice(dir);
+    out.push(47);
+    out.extend_from_slice(name);
+    out
+}
+
+/// The pieces of `s` between occurrences of `byte`, as `str::split` gives them: empty
+/// pieces included, one piece for an empty input.
+#[total]
+pub fn split_all(s: &[u8], byte: u8) -> Vec<&[u8]> {
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < s.len() {
+        if s[i] == byte {
+            parts.push(sub(s, start, i));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    parts.push(sub(s, start, s.len()));
+    parts
+}
+
+/// The pieces of `s` between occurrences of `byte` that are not empty.
+#[total]
+pub fn split_parts(s: &[u8], byte: u8) -> Vec<&[u8]> {
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for part in split_all(s, byte) {
+        if part.len() > 0 {
+            parts.push(part);
+        }
+    }
+    parts
+}
+
+/// The pieces of `s` between occurrences of `::`, read left to right, that are not empty:
+/// `a:::b` gives `a` and `:b`, as `str::split("::")` does.
+#[total]
+pub fn split_colons(s: &[u8]) -> Vec<&[u8]> {
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i + 1 < s.len() {
+        if s[i] == 58 && s[i + 1] == 58 {
+            if i > start {
+                parts.push(sub(s, start, i));
+            }
+            i += 2;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < s.len() {
+        parts.push(sub(s, start, s.len()));
+    }
+    parts
+}
+
+#[total]
+pub fn join_parts(parts: &[&[u8]], separator: u8) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut first = true;
+    for part in parts {
+        if !first {
+            out.push(separator);
+        }
+        out.extend_from_slice(part);
+        first = false;
+    }
+    out
+}
+
+/// `a/b` + `../c/./d` = `a/c/d`. `None` when the path climbs out of the tree.
+#[total]
+pub fn join(dir: &[u8], rel: &[u8]) -> Option<Vec<u8>> {
+    let mut parts = split_parts(dir, 47);
+    for part in split_all(rel, 47) {
+        if part.len() == 0 || part == b".".as_slice() {
+            continue;
+        }
+        if part == b"..".as_slice() {
+            match parts.pop() {
+                Some(_) => {}
+                None => return None,
+            }
+        } else {
+            parts.push(part);
+        }
+    }
+    Some(join_parts(&parts, 47))
+}
+
+#[total]
+pub fn trim_start_byte(s: &[u8], byte: u8) -> &[u8] {
+    let mut start = 0;
+    while start < s.len() && s[start] == byte {
+        start += 1;
+    }
+    sub(s, start, s.len())
+}
+
+#[total]
+pub fn trim_end_byte(s: &[u8], byte: u8) -> &[u8] {
+    let mut end = s.len();
+    while end > 0 && s[end - 1] == byte {
+        end -= 1;
+    }
+    sub(s, 0, end)
+}
+
+/// The length of the white-space character `s` starts with (Unicode `White_Space`, the set
+/// `str::trim` removes), or 0.
+#[total]
+fn space_at_start(s: &[u8]) -> usize {
+    if s.len() == 0 {
+        return 0;
+    }
+    let a = s[0];
+    if (a >= 9 && a <= 13) || a == 32 {
+        return 1;
+    }
+    if s.len() < 2 {
+        return 0;
+    }
+    let b = s[1];
+    if a == 194 && (b == 133 || b == 160) {
+        return 2;
+    }
+    if s.len() < 3 {
+        return 0;
+    }
+    let c = s[2];
+    let three = if a == 225 && b == 154 {
+        c == 128
+    } else if a == 226 && b == 128 {
+        (c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175
+    } else if a == 226 && b == 129 {
+        c == 159
+    } else if a == 227 && b == 128 {
+        c == 128
+    } else {
+        false
+    };
+    if three { 3 } else { 0 }
+}
+
+/// The length of the white-space character `s` ends with, or 0.
+#[total]
+fn space_at_end(s: &[u8]) -> usize {
+    let n = s.len();
+    if n >= 1 && space_at_start(sub(s, n - 1, n)) == 1 {
+        return 1;
+    }
+    if n >= 2 && space_at_start(sub(s, n - 2, n)) == 2 {
+        return 2;
+    }
+    if n >= 3 && space_at_start(sub(s, n - 3, n)) == 3 {
+        return 3;
+    }
+    0
+}
+
+/// `str::trim` over the bytes of a `str`.
+#[total]
+pub fn trim(s: &[u8]) -> &[u8] {
+    let mut start: usize = 0;
+    while start < s.len() {
+        let step = space_at_start(sub(s, start, s.len()));
+        // A step is never longer than what is left.
+        if step == 0 || step > s.len() - start {
+            break;
+        }
+        start += step;
+    }
+    let mut end: usize = s.len();
+    while end > start {
+        let step = space_at_end(sub(s, start, end));
+        if step == 0 || step > end - start {
+            break;
+        }
+        end -= step;
+    }
+    sub(s, start, end)
+}
+
+/// `path as alias` split at the first ` as `.
+#[total]
+pub fn split_alias(name: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match find_seq(name, b" as ".as_slice()) {
+        Some(at) => (trim(sub(name, 0, at)), Some(trim(sub(name, at.saturating_add(4), name.len())))),
+        None => (trim(name), None),
+    }
+}
+
+#[total]
+fn is_name_separator(byte: u8) -> bool {
+    byte == 46 || byte == 58 || byte == 62 || byte == 45 || byte == 63
+}
+
+/// The parts of a reference name: `a::b.c->d` gives `a`, `b`, `c`, `d`; and whether it is a
+/// macro call (`name!`).
+#[total]
+pub fn name_parts(name: &[u8]) -> (Vec<&[u8]>, bool) {
+    let is_macro = name.len() > 0 && name[name.len() - 1] == 33;
+    let name = trim_end_byte(name, 33);
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < name.len() {
+        if is_name_separator(name[i]) {
+            if i > start {
+                parts.push(sub(name, start, i));
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < name.len() {
+        parts.push(sub(name, start, name.len()));
+    }
+    (parts, is_macro)
+}
+
+/// True when `s` ends with `.` followed by `tail`.
+#[total]
+pub fn ends_with_dotted(s: &[u8], tail: &[u8]) -> bool {
+    if s.len() <= tail.len() || !s.ends_with(tail) {
+        return false;
+    }
+    match s.get(s.len() - tail.len() - 1) {
+        Some(byte) => *byte == 46,
+        None => false,
+    }
+}
+
+/// True when the last two parts of `qname` are `owner` and `name`.
+#[total]
+pub fn qname_has_tail(qname: &[u8], owner: &[u8], name: &[u8]) -> bool {
+    if !ends_with_dotted(qname, name) {
+        return false;
+    }
+    let rest = sub(qname, 0, qname.len().saturating_sub(name.len()).saturating_sub(1));
+    rest == owner || ends_with_dotted(rest, owner)
+}
+
+/// The part of a qualified name that is its owner's last part and its own name
+/// (`Client.price` of `acme.Client.price`), when `qname` ends with `.name`.
+#[total]
+pub fn qname_tail<'a>(qname: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
+    if !ends_with_dotted(qname, name) {
+        return None;
+    }
+    let owner_end = qname.len().saturating_sub(name.len()).saturating_sub(1);
+    let start = match rfind_byte(sub(qname, 0, owner_end), 46) {
+        Some(dot) => dot + 1,
+        None => 0,
+    };
+    Some(sub(qname, start, qname.len()))
+}
+
+/// The first character of the bytes of a `str`.
+#[total]
+fn first_char(s: &[u8]) -> Option<char> {
+    if s.len() == 0 {
+        return None;
+    }
+    let a = s[0] as u32;
+    if a < 128 {
+        return char::from_u32(a);
+    }
+    let extra: usize = if a >= 240 { 3 } else if a >= 224 { 2 } else { 1 };
+    let mut code: u32 = if a >= 240 { a % 8 } else if a >= 224 { a % 16 } else { a % 32 };
+    let mut i: usize = 1;
+    while i <= extra {
+        let next = match s.get(i) {
+            Some(next) => *next as u32,
+            None => return None,
+        };
+        code = (code % 67108864) * 64 + next % 64;
+        i += 1;
+    }
+    char::from_u32(code)
+}
+
+/// True for a name that reads like a variable or a field: it starts with a lowercase letter
+/// or an underscore.
+#[total]
+pub fn starts_like_a_variable(s: &[u8]) -> bool {
+    match first_char(s) {
+        Some(c) => c.is_lowercase() || c == '_',
+        None => false,
+    }
+}
+
+/// The first index of a sorted list whose entry is not less than `key`.
+#[total]
+pub fn lower_bound(sorted: &[&[u8]], key: &[u8]) -> usize {
+    let mut low: usize = 0;
+    let mut high: usize = sorted.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if sorted[mid] < key {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+/// True when `a` and `b` hold the same bytes.
+#[total]
+pub fn same(a: &[u8], b: &[u8]) -> bool {
+    a == b
+}

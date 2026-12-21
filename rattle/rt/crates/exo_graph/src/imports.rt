@@ -1,0 +1,922 @@
+//! What each file's imports bring into scope, resolved against the paths of the tree: the
+//! per-language half of the linker, as in the Rust twin's `imports.rs`. Building one file's
+//! imports reads paths, names and manifests only, never another file's imports.
+//!
+//! Where the twin walks up a path with an unbounded `loop`, these loops run at most one
+//! more time than the path has bytes: each step shortens the path or ends the loop, so the
+//! bound is never what stops them.
+
+use crate::text::{
+    basename, child, concat, dirname, join, join_parts, owned, rfind_byte, split_alias, split_all, split_colons,
+    split_parts, sub, trim_end_byte, trim_start_byte,
+};
+use crate::world::{
+    def, def_file, Def, LinkRef, Package, World, FAMILY_C, FAMILY_CSHARP, FAMILY_GO, FAMILY_JAVA, FAMILY_JS,
+    FAMILY_PYTHON, FAMILY_RUBY, FAMILY_RUST, KIND_MODULE, REF_IMPORT,
+};
+
+/// What a name brought in by an import stands for.
+#[derive(Drop)]
+pub enum Target {
+    /// A named thing defined in one of these files.
+    Item(Vec<u32>, Vec<u8>),
+    /// The files themselves: `local.x` is `x` in them.
+    Module(Vec<u32>),
+}
+
+/// What an import reference points at. Looked up after every file's imports are known.
+#[derive(Drop)]
+pub enum EdgeTarget {
+    /// The definitions of this name in these files.
+    Item(Vec<u32>, Vec<u8>),
+    /// The `module` symbol of this name in these files: where a module is declared.
+    ModuleDecl(Vec<u32>, Vec<u8>),
+    Defs(Vec<Def>),
+}
+
+/// A local name (possibly dotted, as in Python's `import a.b`) and what it stands for.
+#[derive(Drop)]
+pub struct Named {
+    pub local: Vec<u8>,
+    pub target: Target,
+}
+
+/// What one import reference (by `local_id`) names.
+#[derive(Drop)]
+pub struct ImportEdge {
+    pub local_id: u32,
+    pub target: EdgeTarget,
+}
+
+/// The imports of one file, resolved against the tree.
+#[derive(Drop)]
+pub struct Imports {
+    pub named: Vec<Named>,
+    /// Files whose definitions are visible without a qualifier, in order, each once.
+    pub globs: Vec<u32>,
+    /// Local names bound by imports that lead outside the tree, in order. A reference
+    /// through one of them is to code this repository does not hold, and gets no edge.
+    external: Vec<Vec<u8>>,
+    pub edges: Vec<ImportEdge>,
+}
+
+impl Imports {
+    #[total]
+    pub fn is_external(&self, name: &[u8]) -> bool {
+        let external = self.external.as_slice();
+        let mut low: usize = 0;
+        let mut high: usize = external.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if external[mid].as_slice() < name {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        match external.get(low) {
+            Some(found) => found.as_slice() == name,
+            None => false,
+        }
+    }
+}
+
+#[derive(Drop)]
+pub enum RustPath {
+    /// A named item in one of these module files.
+    Item(Vec<u32>, Vec<u8>),
+    /// A module: its files, and where it is declared (the parent's files and its name).
+    Module(Vec<u32>, Option<(Vec<u32>, Vec<u8>)>),
+    /// Everything in these module files.
+    Glob(Vec<u32>),
+}
+
+#[total]
+pub fn build_imports(world: &World<'_>, file: u32) -> Imports {
+    let mut imports = Imports { named: Vec::new(), globs: Vec::new(), external: Vec::new(), edges: Vec::new() };
+    let refs = world.refs_of(file);
+    // A content without a linked reference has no imports at all.
+    if refs.len() == 0 {
+        return imports;
+    }
+    let family = world.family_of(file);
+    for reference in refs {
+        if reference.kind != REF_IMPORT {
+            continue;
+        }
+        if family == FAMILY_RUST {
+            import_rust(world, file, reference, &mut imports);
+        } else if family == FAMILY_PYTHON {
+            import_python(world, file, reference, &mut imports);
+        } else if family == FAMILY_JS {
+            import_js(world, file, reference, &mut imports);
+        } else if family == FAMILY_GO {
+            import_go(world, reference, &mut imports);
+        } else if family == FAMILY_JAVA {
+            import_java(world, reference, &mut imports);
+        } else if family == FAMILY_C {
+            import_c(world, file, reference, &mut imports);
+        } else if family == FAMILY_CSHARP {
+            import_csharp(world, reference, &mut imports);
+        } else if family == FAMILY_RUBY {
+            import_ruby(world, file, reference, &mut imports);
+        }
+    }
+    if family == FAMILY_CSHARP {
+        // Files of the same namespace see each other without a `using`.
+        for sym in world.syms_of(file) {
+            if sym.kind != KIND_MODULE {
+                continue;
+            }
+            for at in world.by_name.get(sym.name) {
+                if world.kind_of(*at) == KIND_MODULE && def_file(*at) != file {
+                    imports.globs.push(def_file(*at));
+                }
+            }
+        }
+    }
+    imports.globs.sort_unstable();
+    imports.globs.dedup();
+    imports.external.sort_unstable();
+    imports.external.dedup();
+    imports
+}
+
+#[total]
+fn one(file: u32) -> Vec<u32> {
+    let mut files: Vec<u32> = Vec::with_capacity(1);
+    files.push(file);
+    files
+}
+
+#[total]
+fn or_alias(alias: Option<&[u8]>, name: &[u8]) -> Vec<u8> {
+    match alias {
+        Some(alias) => owned(alias),
+        None => owned(name),
+    }
+}
+
+/// True when `a` and the bytes of a literal are the same.
+#[total]
+fn is(a: &[u8], literal: &[u8]) -> bool {
+    a == literal
+}
+
+/// The package whose name is the import path or a prefix of it at a `/`: the longest, and
+/// of several equally long the last.
+#[total]
+fn package_for<'w, 'a>(packages: &'w [Package<'a>], path: &[u8]) -> Option<&'w Package<'a>> {
+    let mut best: Option<&'w Package<'a>> = None;
+    for package in packages {
+        let name = package.name.as_slice();
+        let matches = path == name || (path.len() > name.len() && path.starts_with(name) && byte_at(path, name.len()) == 47);
+        if !matches {
+            continue;
+        }
+        let longer = match best {
+            Some(best) => name.len() >= best.name.len(),
+            None => true,
+        };
+        if longer {
+            best = Some(package);
+        }
+    }
+    best
+}
+
+/// The byte at `at`, or 0 past the end.
+#[total]
+fn byte_at(s: &[u8], at: usize) -> u8 {
+    match s.get(at) {
+        Some(byte) => *byte,
+        None => 0,
+    }
+}
+
+// ---- Rust ----
+
+/// The `src` directory of the crate a file belongs to.
+#[total]
+fn rust_src_root(world: &World<'_>, file: u32) -> Vec<u8> {
+    let path = world.path_of(file);
+    let mut dir = dirname(path);
+    for _step in 0..path.len().saturating_add(1) {
+        match world.file(&child(dir, b"Cargo.toml".as_slice())) {
+            Some(_) => return child(dir, b"src".as_slice()),
+            None => {}
+        }
+        if dir.len() == 0 {
+            break;
+        }
+        dir = dirname(dir);
+    }
+    // No manifest in the tree: the outermost `src` directory on the path.
+    let mut prefix: Vec<u8> = Vec::new();
+    for part in split_all(dirname(path), 47) {
+        prefix = child(&prefix, part);
+        if is(part, b"src".as_slice()) {
+            return prefix;
+        }
+    }
+    owned(dirname(path))
+}
+
+/// The directory that holds a file's child modules.
+#[total]
+fn rust_self_dir(world: &World<'_>, file: u32) -> Vec<u8> {
+    let path = world.path_of(file);
+    let name = basename(path);
+    if is(name, b"mod.rs".as_slice()) || is(name, b"lib.rs".as_slice()) || is(name, b"main.rs".as_slice()) {
+        return owned(dirname(path));
+    }
+    let stem = if name.ends_with(b".rs".as_slice()) { sub(name, 0, name.len().saturating_sub(3)) } else { name };
+    child(dirname(path), stem)
+}
+
+/// True when `dir` has a module file: `dir.rs` or `dir/mod.rs`.
+#[total]
+fn rust_is_module(world: &World<'_>, dir: &[u8]) -> bool {
+    match world.file(&concat(dir, b".rs".as_slice())) {
+        Some(_) => true,
+        None => match world.file(&child(dir, b"mod.rs".as_slice())) {
+            Some(_) => true,
+            None => false,
+        },
+    }
+}
+
+/// The files of the module whose children live in `dir`.
+#[total]
+fn rust_module_files(world: &World<'_>, dir: &[u8], src_root: &[u8]) -> Vec<u32> {
+    let mut candidates: Vec<Vec<u8>> = Vec::with_capacity(2);
+    if dir == src_root {
+        candidates.push(child(dir, b"lib.rs".as_slice()));
+        candidates.push(child(dir, b"main.rs".as_slice()));
+    } else {
+        candidates.push(concat(dir, b".rs".as_slice()));
+        candidates.push(child(dir, b"mod.rs".as_slice()));
+    }
+    world.existing(&candidates)
+}
+
+/// The leading `super`s of `parts`.
+#[total]
+fn supers(parts: &[&[u8]]) -> usize {
+    let mut count: usize = 0;
+    for part in parts {
+        if !is(part, b"super".as_slice()) {
+            break;
+        }
+        count = count.saturating_add(1);
+    }
+    count
+}
+
+#[total]
+fn tail_of<'p, 'b>(parts: &'p [&'b [u8]], from: usize) -> &'p [&'b [u8]] {
+    match parts.get(from..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+#[total]
+pub fn rust_path(world: &World<'_>, file: u32, parts: &[&[u8]]) -> Option<RustPath> {
+    let first: &[u8] = match parts.first() {
+        Some(first) => first,
+        None => return None,
+    };
+    let mut rest = tail_of(parts, 1);
+    let mut src_root = rust_src_root(world, file);
+    let mut dir: Vec<u8>;
+    if is(first, b"crate".as_slice()) {
+        dir = owned(&src_root);
+    } else if is(first, b"self".as_slice()) {
+        dir = rust_self_dir(world, file);
+    } else if is(first, b"super".as_slice()) {
+        dir = owned(dirname(&rust_self_dir(world, file)));
+        let count = supers(rest);
+        let mut k: usize = 0;
+        while k < count {
+            dir = owned(dirname(&dir));
+            k += 1;
+        }
+        rest = tail_of(rest, count);
+    } else {
+        let own = rust_self_dir(world, file);
+        if rust_is_module(world, &child(&own, first)) {
+            // A child module of this file.
+            rest = parts;
+            dir = own;
+        } else {
+            let mut package_dir: Option<&[u8]> = None;
+            for package in &world.cargo {
+                if package.name.as_slice() == first {
+                    package_dir = Some(package.dir);
+                    break;
+                }
+            }
+            match package_dir {
+                Some(at) => {
+                    // Another crate of the same tree.
+                    src_root = child(at, b"src".as_slice());
+                    dir = owned(&src_root);
+                }
+                None => return None,
+            }
+        }
+    }
+    // Descend through module files as far as the path goes.
+    let mut used: usize = 0;
+    while used < rest.len() {
+        let next = child(&dir, rest[used]);
+        if !rust_is_module(world, &next) {
+            break;
+        }
+        dir = next;
+        used += 1;
+    }
+    let left = tail_of(rest, used);
+    let files = rust_module_files(world, &dir, &src_root);
+    let last: &[u8] = match left.last() {
+        Some(last) => last,
+        None => {
+            if files.len() == 0 {
+                return None;
+            }
+            // Where the module is declared: `mod name;` in its parent.
+            let declared = match rest.last() {
+                Some(name) => {
+                    if used > 0 {
+                        Some((rust_module_files(world, dirname(&dir), &src_root), owned(name)))
+                    } else {
+                        None
+                    }
+                }
+                None => None,
+            };
+            return Some(RustPath::Module(files, declared));
+        }
+    };
+    if files.len() == 0 {
+        return None;
+    }
+    if left.len() == 1 && is(last, b"*".as_slice()) {
+        return Some(RustPath::Glob(files));
+    }
+    if left.len() <= 2 {
+        return Some(RustPath::Item(files, owned(last)));
+    }
+    None
+}
+
+#[total]
+fn import_rust(world: &World<'_>, file: u32, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let (path, alias) = split_alias(reference.name);
+    let parts = split_colons(path);
+    let last: &[u8] = match parts.last() {
+        Some(last) => last,
+        None => return,
+    };
+    let local = or_alias(alias, last);
+    match rust_path(world, file, &parts) {
+        Some(RustPath::Item(files, name)) => {
+            imports.edges.push(ImportEdge {
+                local_id: reference.local_id,
+                target: EdgeTarget::Item(files.clone(), name.clone()),
+            });
+            imports.named.push(Named { local, target: Target::Item(files, name) });
+        }
+        Some(RustPath::Module(files, declared)) => {
+            match declared {
+                Some((parent_files, name)) => imports.edges.push(ImportEdge {
+                    local_id: reference.local_id,
+                    target: EdgeTarget::ModuleDecl(parent_files, name),
+                }),
+                None => {}
+            }
+            imports.named.push(Named { local, target: Target::Module(files) });
+        }
+        Some(RustPath::Glob(files)) => {
+            imports.globs.extend_from_slice(&files);
+        }
+        None => {
+            if !is(last, b"*".as_slice()) {
+                imports.external.push(local);
+            }
+            match parts.first() {
+                Some(first) => {
+                    if !is(first, b"crate".as_slice()) && !is(first, b"self".as_slice()) && !is(first, b"super".as_slice()) {
+                        imports.external.push(owned(first));
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+// ---- Python ----
+
+/// The file of the module `parts` under `root`: `root/a/b.py` or `root/a/b/__init__.py`.
+#[total]
+fn python_module(world: &World<'_>, root: &[u8], parts: &[&[u8]]) -> Option<u32> {
+    if parts.len() == 0 {
+        return world.file(&child(root, b"__init__.py".as_slice()));
+    }
+    let path = child(root, &join_parts(parts, 47));
+    match world.file(&concat(&path, b".py".as_slice())) {
+        Some(found) => Some(found),
+        None => world.file(&child(&path, b"__init__.py".as_slice())),
+    }
+}
+
+#[total]
+fn import_python(world: &World<'_>, file: u32, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let (path, alias) = split_alias(reference.name);
+    let after_dots = trim_start_byte(path, 46);
+    let dots = path.len().saturating_sub(after_dots.len());
+    let parts = split_parts(after_dots, 46);
+    let own_dir = dirname(world.path_of(file));
+    // Where the first part may live: a relative import says exactly; an absolute one is
+    // tried from the file's own directory outwards, then under `src`.
+    let mut roots: Vec<&[u8]> = Vec::new();
+    if dots > 0 {
+        let mut dir = own_dir;
+        let mut up: usize = 1;
+        while up < dots {
+            dir = dirname(dir);
+            up += 1;
+        }
+        roots.push(dir);
+    } else {
+        let mut dir = own_dir;
+        for _step in 0..own_dir.len().saturating_add(1) {
+            roots.push(dir);
+            if dir.len() == 0 {
+                break;
+            }
+            dir = dirname(dir);
+        }
+        roots.push(b"src".as_slice());
+    }
+    let (last, module): (&[u8], &[&[u8]]) = match parts.split_last() {
+        Some((last, module)) => (last, module),
+        None => return,
+    };
+    for root in &roots {
+        if is(last, b"*".as_slice()) {
+            match python_module(world, root, module) {
+                Some(found) => {
+                    imports.globs.push(found);
+                    return;
+                }
+                None => {}
+            }
+            continue;
+        }
+        // `from a import b` where `b` is a module, or `import a.b`.
+        match python_module(world, root, &parts) {
+            Some(found) => {
+                let local = match alias {
+                    Some(alias) => owned(alias),
+                    None => join_parts(&parts, 46),
+                };
+                imports.named.push(Named { local, target: Target::Module(one(found)) });
+                // The bare last part is also how `from a import b` names it.
+                if alias.is_none() && parts.len() > 1 {
+                    imports.named.push(Named { local: owned(last), target: Target::Module(one(found)) });
+                }
+                return;
+            }
+            None => {}
+        }
+        // `from a.b import c` where `c` is defined in the module `a.b`.
+        if dots > 0 || module.len() > 0 {
+            match python_module(world, root, module) {
+                Some(found) => {
+                    imports.edges.push(ImportEdge {
+                        local_id: reference.local_id,
+                        target: EdgeTarget::Item(one(found), owned(last)),
+                    });
+                    imports.named.push(Named { local: or_alias(alias, last), target: Target::Item(one(found), owned(last)) });
+                    return;
+                }
+                None => {}
+            }
+        }
+    }
+    if !is(last, b"*".as_slice()) {
+        imports.external.push(or_alias(alias, last));
+    }
+    if alias.is_none() {
+        match parts.first() {
+            Some(first) => imports.external.push(owned(first)),
+            None => {}
+        }
+    }
+}
+
+// ---- JavaScript and TypeScript ----
+
+/// The extensions a module specifier may leave out, in the order they are tried.
+#[total]
+fn js_extension(k: usize) -> &'static [u8] {
+    match k {
+        0 => b".ts".as_slice(),
+        1 => b".tsx".as_slice(),
+        2 => b".d.ts".as_slice(),
+        3 => b".mts".as_slice(),
+        4 => b".cts".as_slice(),
+        5 => b".js".as_slice(),
+        6 => b".jsx".as_slice(),
+        7 => b".mjs".as_slice(),
+        _ => b".cjs".as_slice(),
+    }
+}
+
+const JS_EXTENSION_COUNT: usize = 9;
+
+/// `./x.js` in TypeScript source names `x.ts`: what is written, and what is there.
+#[total]
+fn js_rewrite(k: usize) -> (&'static [u8], &'static [u8]) {
+    match k {
+        0 => (b".js".as_slice(), b".ts".as_slice()),
+        1 => (b".js".as_slice(), b".tsx".as_slice()),
+        2 => (b".mjs".as_slice(), b".mts".as_slice()),
+        3 => (b".cjs".as_slice(), b".cts".as_slice()),
+        _ => (b".jsx".as_slice(), b".tsx".as_slice()),
+    }
+}
+
+const JS_REWRITE_COUNT: usize = 5;
+
+#[total]
+fn js_file(world: &World<'_>, path: &[u8]) -> Option<u32> {
+    match world.file(path) {
+        Some(found) => return Some(found),
+        None => {}
+    }
+    for k in 0..JS_REWRITE_COUNT {
+        let (written, real) = js_rewrite(k);
+        if path.ends_with(written) {
+            let stem = sub(path, 0, path.len().saturating_sub(written.len()));
+            match world.file(&concat(stem, real)) {
+                Some(found) => return Some(found),
+                None => {}
+            }
+        }
+    }
+    for k in 0..JS_EXTENSION_COUNT {
+        match world.file(&concat(path, js_extension(k))) {
+            Some(found) => return Some(found),
+            None => {}
+        }
+    }
+    let index = child(path, b"index".as_slice());
+    for k in 0..JS_EXTENSION_COUNT {
+        match world.file(&concat(&index, js_extension(k))) {
+            Some(found) => return Some(found),
+            None => {}
+        }
+    }
+    None
+}
+
+#[total]
+fn js_module(world: &World<'_>, file: u32, specifier: &[u8]) -> Option<u32> {
+    let own_dir = dirname(world.path_of(file));
+    if specifier.starts_with(b"./".as_slice())
+        || specifier.starts_with(b"../".as_slice())
+        || is(specifier, b".".as_slice())
+        || is(specifier, b"..".as_slice())
+    {
+        return match join(own_dir, specifier) {
+            Some(path) => js_file(world, &path),
+            None => None,
+        };
+    }
+    // A package of the same tree, by the name its package.json provides.
+    let package = match package_for(&world.npm, specifier) {
+        Some(package) => package,
+        None => return None,
+    };
+    let name = package.name.as_slice();
+    let dir = package.dir;
+    let rest = trim_start_byte(sub(specifier, name.len(), specifier.len()), 47);
+    if rest.len() == 0 {
+        match js_file(world, &child(dir, b"index".as_slice())) {
+            Some(found) => return Some(found),
+            None => {}
+        }
+        match js_file(world, &child(dir, b"src/index".as_slice())) {
+            Some(found) => return Some(found),
+            None => {}
+        }
+        return js_file(world, &child(dir, b"lib/index".as_slice()));
+    }
+    match js_file(world, &child(dir, rest)) {
+        Some(found) => Some(found),
+        None => js_file(world, &child(&child(dir, b"src".as_slice()), rest)),
+    }
+}
+
+#[total]
+fn import_js(world: &World<'_>, file: u32, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let (path, alias) = split_alias(reference.name);
+    let (specifier, item): (&[u8], Option<&[u8]>) = match rfind_byte(path, 35) {
+        Some(at) => (sub(path, 0, at), Some(sub(path, at + 1, path.len()))),
+        None => (path, None),
+    };
+    let mut local: Option<&[u8]> = match alias {
+        Some(alias) => Some(alias),
+        None => item,
+    };
+    match local {
+        Some(name) => {
+            if is(name, b"*".as_slice()) || is(name, b"default".as_slice()) {
+                local = None;
+            }
+        }
+        None => {}
+    }
+    let found = match js_module(world, file, specifier) {
+        Some(found) => found,
+        None => {
+            match local {
+                Some(local) => imports.external.push(owned(local)),
+                None => {}
+            }
+            return;
+        }
+    };
+    let item = match item {
+        Some(item) => item,
+        None => return,
+    };
+    let whole = is(item, b"*".as_slice()) || is(item, b"default".as_slice());
+    match local {
+        Some(local) => {
+            if whole {
+                // A namespace or default import: `ns.name` is `name` in that file.
+                imports.named.push(Named { local: owned(local), target: Target::Module(one(found)) });
+            } else {
+                imports.edges.push(ImportEdge {
+                    local_id: reference.local_id,
+                    target: EdgeTarget::Item(one(found), owned(item)),
+                });
+                imports.named.push(Named { local: owned(local), target: Target::Item(one(found), owned(item)) });
+            }
+        }
+        None => {
+            // `export * from "./x"`: everything there is visible through this file.
+            if is(item, b"*".as_slice()) {
+                imports.globs.push(found);
+            }
+        }
+    }
+}
+
+// ---- Go ----
+
+/// The Go files directly in a directory.
+#[total]
+fn go_files(world: &World<'_>, dir: &[u8]) -> Vec<u32> {
+    let mut files: Vec<u32> = Vec::new();
+    for at in world.by_dir.get(dir) {
+        let is_go = match world.files.get(def_file(*at) as usize) {
+            Some(file) => is(file.lang, b"go".as_slice()),
+            None => false,
+        };
+        if is_go {
+            files.push(def_file(*at));
+        }
+    }
+    files
+}
+
+#[total]
+fn go_package_files(world: &World<'_>, import_path: &[u8]) -> Vec<u32> {
+    // Inside a module the tree declares.
+    match package_for(&world.go, import_path) {
+        Some(package) => {
+            let rest = sub(import_path, package.name.len(), import_path.len());
+            return go_files(world, &child(package.dir, trim_start_byte(rest, 47)));
+        }
+        None => {}
+    }
+    // No go.mod in the tree: the longest tail of the import path that is a directory with
+    // Go files, at least two parts long so `fmt` is never a match.
+    let parts = split_all(import_path, 47);
+    let mut start: usize = 0;
+    while start < parts.len().saturating_sub(1) {
+        let tail = join_parts(tail_of(&parts, start), 47);
+        let files = go_files(world, &tail);
+        if files.len() > 0 {
+            return files;
+        }
+        start += 1;
+    }
+    Vec::new()
+}
+
+#[total]
+fn import_go(world: &World<'_>, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let (path, alias) = split_alias(reference.name);
+    let files = go_package_files(world, path);
+    // The package clause is what the import points at, and gives the local name.
+    let mut package: Option<Def> = None;
+    for file in &files {
+        let mut local: u32 = 0;
+        for sym in world.syms_of(*file) {
+            if sym.kind == KIND_MODULE {
+                package = Some(def(*file, local));
+                break;
+            }
+            local = local.saturating_add(1);
+        }
+        if package.is_some() {
+            break;
+        }
+    }
+    let local = match alias {
+        Some(alias) => {
+            if is(alias, b"_".as_slice()) {
+                return;
+            }
+            if is(alias, b".".as_slice()) {
+                imports.globs.extend_from_slice(&files);
+                return;
+            }
+            owned(alias)
+        }
+        None => match package {
+            Some(package) => match world.syms_of(def_file(package)).get(crate::world::def_local(package) as usize) {
+                Some(sym) => owned(sym.name),
+                None => owned(basename(path)),
+            },
+            None => owned(basename(path)),
+        },
+    };
+    if files.len() == 0 {
+        imports.external.push(local);
+        return;
+    }
+    match package {
+        Some(package) => {
+            let mut defs: Vec<Def> = Vec::with_capacity(1);
+            defs.push(package);
+            imports.edges.push(ImportEdge { local_id: reference.local_id, target: EdgeTarget::Defs(defs) });
+        }
+        None => {}
+    }
+    imports.named.push(Named { local, target: Target::Module(files) });
+}
+
+// ---- Java ----
+
+#[total]
+fn import_java(world: &World<'_>, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let parts = split_parts(reference.name, 46);
+    let (last, package): (&[u8], &[&[u8]]) = match parts.split_last() {
+        Some((last, package)) => (last, package),
+        None => return,
+    };
+    if is(last, b"*".as_slice()) {
+        // Every class of the package: the files of any directory that ends with it.
+        let tail = join_parts(package, 47);
+        let keys = world.by_dir.keys.as_slice();
+        for position in 0..keys.len() {
+            let dir = keys[position];
+            if dir == tail.as_slice() || crate::world::at_boundary(dir, &tail) {
+                for at in world.by_dir.at(position) {
+                    let is_java = match world.files.get(def_file(*at) as usize) {
+                        Some(file) => is(file.lang, b"java".as_slice()),
+                        None => false,
+                    };
+                    if is_java {
+                        imports.globs.push(def_file(*at));
+                    }
+                }
+            }
+        }
+        return;
+    }
+    let files = world.files_ending_with(&concat(&join_parts(&parts, 47), b".java".as_slice()));
+    if files.len() > 0 {
+        imports.edges.push(ImportEdge { local_id: reference.local_id, target: EdgeTarget::Item(files.clone(), owned(last)) });
+        imports.named.push(Named { local: owned(last), target: Target::Item(files, owned(last)) });
+        return;
+    }
+    // `import static a.b.C.member;`
+    if package.len() >= 2 {
+        let files = world.files_ending_with(&concat(&join_parts(package, 47), b".java".as_slice()));
+        if files.len() > 0 {
+            imports.edges.push(ImportEdge { local_id: reference.local_id, target: EdgeTarget::Item(files.clone(), owned(last)) });
+            imports.named.push(Named { local: owned(last), target: Target::Item(files, owned(last)) });
+            return;
+        }
+    }
+    imports.external.push(owned(last));
+}
+
+// ---- C and C++ ----
+
+#[total]
+fn import_c(world: &World<'_>, file: u32, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let name = trim_end_byte(trim_start_byte(reference.name, 60), 62);
+    let own_dir = dirname(world.path_of(file));
+    match join(own_dir, name) {
+        Some(path) => match world.file(&path) {
+            Some(found) => {
+                imports.globs.push(found);
+                return;
+            }
+            None => {}
+        },
+        None => {}
+    }
+    // Through an include path the tree does not spell out: by the path's tail.
+    let tail = match join(b"".as_slice(), name) {
+        Some(tail) => tail,
+        None => return,
+    };
+    let mut found = world.files_ending_with(&tail);
+    found.truncate(4);
+    imports.globs.extend_from_slice(&found);
+}
+
+// ---- C# ----
+
+/// The files that declare a namespace, in path order.
+#[total]
+fn namespace_files(world: &World<'_>, namespace: &[u8]) -> Vec<u32> {
+    let mut files: Vec<u32> = Vec::new();
+    for at in world.by_name.get(namespace) {
+        if world.kind_of(*at) == KIND_MODULE {
+            files.push(def_file(*at));
+        }
+    }
+    files.dedup();
+    files
+}
+
+#[total]
+fn import_csharp(world: &World<'_>, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let (path, alias) = split_alias(reference.name);
+    let files = namespace_files(world, path);
+    if files.len() > 0 {
+        match alias {
+            Some(alias) => imports.named.push(Named { local: owned(alias), target: Target::Module(files) }),
+            None => imports.globs.extend_from_slice(&files),
+        }
+        return;
+    }
+    // `using Alias = Namespace.Type;` and `using static Namespace.Type;`
+    match rfind_byte(path, 46) {
+        Some(dot) => {
+            let item = sub(path, dot + 1, path.len());
+            let files = namespace_files(world, sub(path, 0, dot));
+            if files.len() > 0 {
+                imports.edges.push(ImportEdge { local_id: reference.local_id, target: EdgeTarget::Item(files.clone(), owned(item)) });
+                imports.named.push(Named { local: or_alias(alias, item), target: Target::Item(files, owned(item)) });
+            }
+        }
+        None => {}
+    }
+}
+
+// ---- Ruby ----
+
+#[total]
+fn import_ruby(world: &World<'_>, file: u32, reference: &LinkRef<'_>, imports: &mut Imports) {
+    let name = reference.name;
+    let with_extension = if name.ends_with(b".rb".as_slice()) { owned(name) } else { concat(name, b".rb".as_slice()) };
+    if byte_at(name, 0) == 46 && name.len() > 0 {
+        let own_dir = dirname(world.path_of(file));
+        match join(own_dir, &with_extension) {
+            Some(path) => match world.file(&path) {
+                Some(found) => imports.globs.push(found),
+                None => {}
+            },
+            None => {}
+        }
+        return;
+    }
+    // On the load path: `lib/` first, then any file the path's tail names.
+    let on_path = match world.file(&child(b"lib".as_slice(), &with_extension)) {
+        Some(found) => Some(found),
+        None => world.file(&with_extension),
+    };
+    match on_path {
+        Some(found) => {
+            imports.globs.push(found);
+            return;
+        }
+        None => {}
+    }
+    let mut found = world.files_ending_with(&with_extension);
+    found.truncate(4);
+    imports.globs.extend_from_slice(&found);
+}
