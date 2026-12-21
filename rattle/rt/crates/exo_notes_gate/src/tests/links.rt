@@ -554,3 +554,87 @@ fn evidence_ends_with_other_repo_ids_are_the_twins() {
     }
     assert!(evidence.iter().all(|c| *c > 0), "{evidence:?}");
 }
+
+/// A link row's commit as the index holds it: the reference stores the digits padded
+/// with a `0` to whole bytes, so 39 and 63 digits end at a commit, as 40 and 64 do,
+/// and 38, 41 and 62 in the repository. A note added to the root anchors one file at
+/// each; its links, out of the note and into the code, agree with the twin's.
+#[test]
+#[unconfined]
+#[partial]
+fn padded_commits_are_the_twins() {
+    let dir = std::env::temp_dir().join(format!("exo_notes_gate_rt_pads_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    write_root(&dir);
+    let mut body = String::from("# Pads\n\n");
+    for n in [38usize, 39, 40, 41, 62, 63, 64] {
+        body.push_str(&format!(
+            "- [fact] Pinned at code://example.test/acme/payments/src/pad{n}.rs#L2@{} #stated (2026-01-01)\n",
+            "ab".repeat(32).get(..n).unwrap()
+        ));
+    }
+    std::fs::write(dir.join("vaults/team/platform/misc/pads.md"), &body).unwrap();
+    let config = config();
+    let state = exo_write::store::RootState::new();
+    let root = exo_write::store::Root::open(&dir, &config, &state).unwrap();
+    let mut world = exo_notes::build::World::new(&config);
+    exo_notes::load::load_root(&root, &mut world).unwrap();
+    let index = world.index().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let bytes = exo_notes::codec::encode(&index);
+    let mut docs = documents();
+    docs.push((String::from("team/platform"), String::from("misc/pads.md"), body.into_bytes()));
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let asks = [
+        Subject::Note(Some("team/platform"), String::from("misc/pads.md"), None),
+        Subject::Code(String::from(REPO), Some(String::from("src")), None),
+    ];
+    // Ends of the note's anchors at whole commits, and in the repository.
+    let mut ends = [0usize; 2];
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let mut mine_docs: Vec<Document> = Vec::new();
+        for (vault, path, b) in &docs {
+            mine_docs.push(Document { vault: vault.clone().into_bytes(), path: path.clone().into_bytes(), bytes: b.clone() });
+        }
+        let snap = Snapshot::bind(exo_notes_rt::codec::decode(&bytes).unwrap(), &mine_docs, vec![REPO.as_bytes().to_vec()]);
+        let gate = match &reach_rt {
+            Some(r) => Gate::new(snap, r),
+            None => Gate::refused(snap),
+        };
+        for subject in &asks {
+            let what = format!("{chain} {subject:?}");
+            let mine = links(&gate, &subject_rt(subject), true, true, true);
+            let twin = exo_notes::links::links(&rs, &subject_rs(subject), true, true, true);
+            match (&mine, &twin) {
+                (Ok(ls), Ok(ls_rs)) => {
+                    let a: Vec<String> = ls.iter().map(link_text).collect();
+                    let b: Vec<String> = ls_rs.iter().map(link_text_rs).collect();
+                    assert_eq!(a, b, "{what}");
+                    for l in ls {
+                        let pad = match &l.to {
+                            LinkEnd::Code(c) => text(&c.path).starts_with("src/pad"),
+                            _ => false,
+                        };
+                        let repo = match (&l.to, &l.anchor) {
+                            (LinkEnd::Repo(_), Some(a)) => text(&a.path).starts_with("src/pad"),
+                            _ => false,
+                        };
+                        if l.kind.code() == LinkKind::Anchor.code() && pad {
+                            ends[0] += 1;
+                        }
+                        if l.kind.code() == LinkKind::Anchor.code() && repo {
+                            ends[1] += 1;
+                        }
+                    }
+                }
+                (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what}"),
+                _ => panic!("{what}: one answers, the other fails"),
+            }
+        }
+    }
+    // Four whole commits to three abbreviations, wherever the note shows.
+    assert!(ends[0] > 0 && ends[0] * 3 == ends[1] * 4, "{ends:?}");
+}

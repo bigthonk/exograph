@@ -44,6 +44,10 @@ parts g = g.snap.index.parts
 abbrev pub string : Parts → ℕ → List ℕ
 string p id = at p.strings.text p.strings.ends id
 
+-- The string with id `id`, or none for the id that names none (`NONE`, 2^32 - 1).
+abbrev pub opt_str : Parts → ℕ → Option (List ℕ)
+opt_str p id = cond (eqb id 4294967295) None (Some (string p id))
+
 -- ---- The decision
 
 abbrev pub eq_bytes : List ℕ → List ℕ → Bool
@@ -270,12 +274,12 @@ ServedAt g l =
 abbrev pub Shown : Gate → NoteLoc → Type 0
 Shown g l = (admits g.read l.vault ≡ true) × (PlaceOf g l ⊎ ServedAt g l)
 
--- The columns of a link row, as `anchor_at` writes them.
+-- The columns of a link row, as `anchor_at` writes them (the fragment none for `NONE`).
 abbrev pub AnchorCols : Parts → LinkRow → AnchorAt → Type 0
 AnchorCols p k a =
     (a.anchor ≡ string p k.raw) × (a.line ≡ k.line) × (a.repo ≡ string p k.repo)
     × (a.repo_known ≡ k.repo_known) × (a.path ≡ string p k.path) × (a.commit ≡ string p k.commit)
-    × ((f : List ℕ) → a.fragment ≡ Some f → f ≡ string p k.fragment)
+    × (a.fragment ≡ opt_str p k.fragment)
 
 -- An anchor a query answers with is the columns of a link of a note the gate shows.
 abbrev pub AnchorOf : Gate → AnchorAt → Type 0
@@ -460,10 +464,6 @@ abbrev pub column_symbol : Option (List ℕ) → Option (List ℕ)
 column_symbol None = None
 column_symbol (Some t) = elim (span_text t) [ | Some _ ↦ None | None ↦ Some t ]
 
--- The string with id `id`, or none for the id that names none (`NONE`, 2^32 - 1).
-abbrev pub opt_str : Parts → ℕ → Option (List ℕ)
-opt_str p id = cond (eqb id 4294967295) None (Some (string p id))
-
 -- A link row's commit in full: the digits written, padded with a `0` to whole bytes,
 -- when they are 40 or 64 digits.
 abbrev pub padded : List ℕ → List ℕ
@@ -526,7 +526,8 @@ NoteReadEnd g r e =
 
 -- The end of a `code` or `commit` read (0 or 1): in code, at the anchor that its row's
 -- target spells: its repository, path, lines and symbol, and its commit when the commit
--- is a whole id (`Oid::from_hex` gives one), else only the repository.
+-- is a whole id (`Oid::from_hex` gives one), else only the repository. (`CodeEnd`
+-- follows from `end_at`, which makes no note end; it is stated for the reader.)
 abbrev pub CodeReadEnd : Gate → ReadRow → LinkEnd → Type 0
 CodeReadEnd g r e =
     (r.kind < 2) × CodeEnd e × (a : Anchor) × Spells g (string (parts g) r.target) a
@@ -538,7 +539,7 @@ CodeReadEnd g r e =
 -- - an anchor link's is a link row of that line: its anchor is the row's columns, and
 --   it ends at the code the row names (`row_end`);
 -- - a relation link's is a relation row of that line: its name is the row's type, and
---   it ends at a place of the note the row points at;
+--   it ends at a place of the note the row points at, with the row's line id;
 -- - an evidence link's is the observation row of that line and a row of the read-set of
 --   that line's write, which the gate shows: it ends at the note a `note` read names or
 --   at the code a `code` or `commit` read's target spells.
@@ -549,7 +550,7 @@ RowOf g LinkKind.Anchor id line e name anchor =
     × (e ≡ row_end (parts g) k) × (name ≡ None)
 RowOf g LinkKind.Relation id line e name anchor =
     (k : RelRow) × In (parts g).rels k × (k.note ≡ id) × (k.line ≡ line)
-    × ((n : NoteLoc) × (e ≡ types.Note n) × NoteAt g k.to_note n)
+    × ((n : NoteLoc) × (e ≡ types.Note n) × NoteAt g k.to_note n × (n.line_id ≡ opt_str (parts g) k.to_line_id))
     × (name ≡ Some (string (parts g) k.type_)) × (anchor ≡ None)
 RowOf g LinkKind.Evidence id line e name anchor =
     (o : ObsRow) × In (parts g).obs o × (o.note ≡ id) × (o.line ≡ line)

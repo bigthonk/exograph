@@ -699,6 +699,7 @@ fn evidence_link(gate: &Gate, note: VNote, line: u32, read: &ReadRow, detailed: 
 fn pointed_at(gate: &Gate, note: VNote, line_id: Option<&[u8]>) -> Option<NoteLoc>
     ensures { (l : _) → result ≡ Some l → specs.Shown gate.now l }
     ensures note { (l : _) → result ≡ Some l → specs.NoteAt gate.now note.id l }
+    ensures line_id { (l : _) → result ≡ Some l → l.line_id ≡ specs.opt_now (λ s. s.now) line_id }
 {
     let id = match line_id {
         Some(id) => id,
