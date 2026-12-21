@@ -4031,8 +4031,12 @@ fn load_agrees_with_the_twin() {
         b"---\ntype: topic\n---\n# Topic\n\n- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\n",
     );
     write_file(&vaults.join("person").join("not a vault"), b"no\n");
+    write_file(&vaults.join("person").join("sam"), b"no\n");
     std::fs::create_dir_all(vaults.join("person").join(".hidden")).unwrap();
     std::fs::create_dir_all(vaults.join("team").join("Bad")).unwrap();
+    std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(dir.join("elsewhere"), vaults.join("team").join("core")).unwrap();
+    std::fs::write(vaults.join("agent"), b"no\n").unwrap();
     let mut big: Vec<u8> = Vec::new();
     let mut n = 0usize;
     while n < 8388609 {
@@ -4057,7 +4061,8 @@ fn load_agrees_with_the_twin() {
         assert!(ours_vaults[i].1 == twin_vaults[i].1);
         i += 1;
     }
-    assert!(ours_skipped >= 2);
+    assert!(ours_skipped >= 4);
+    assert!(ours_unlistable == 1);
 
     let mut ours = build::World::new(&config);
     let mut theirs = exo_notes::build::World::new(&config);
@@ -4073,5 +4078,32 @@ fn load_agrees_with_the_twin() {
     assert!(ours.has_vault("org"));
     assert!(ours.has_vault("person/alex"));
     assert!(!ours.has_vault("team/Bad"));
+    assert!(!ours.has_vault("person/sam"));
+    assert!(!ours.has_vault("team/core"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // `org` as a file is not a vault.
+    let dir = std::env::temp_dir().join(format!("exo_notes_rt_load_org_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("vaults")).unwrap();
+    std::fs::write(dir.join("vaults").join("org"), b"no\n").unwrap();
+    let root = exo_write::store::Root::open(&dir, &config, &state).unwrap();
+    let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&root);
+    let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
+    assert!(ours_vaults.len() == 0);
+    assert!(ours_vaults.len() == twin_vaults.len());
+    assert!(ours_skipped == twin_skipped);
+    assert!(ours_unlistable == twin_unlistable);
+    let mut ours = build::World::new(&config);
+    let mut theirs = exo_notes::build::World::new(&config);
+    match (load::load_root(&root, &mut ours), exo_notes::load::load_root(&root, &mut theirs)) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.skipped_vaults == b.skipped_vaults);
+            assert!(a.unlistable_kinds == b.unlistable_kinds);
+        }
+        _ => assert!(false),
+    }
+    same_world(&mut ours, &mut theirs);
+    assert!(!ours.has_vault("org"));
     let _ = std::fs::remove_dir_all(&dir);
 }

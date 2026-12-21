@@ -9,11 +9,11 @@
 
 pub mod build;
 pub mod bytes;
-pub mod load;
 pub mod codec;
 pub mod codes;
 pub mod drift;
 pub mod header;
+pub mod load;
 pub mod resolve;
 pub mod rows;
 pub mod run;

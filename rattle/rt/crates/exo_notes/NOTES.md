@@ -277,11 +277,12 @@ differential tests against `//rust/crates/exo_notes`:
   `i64::MAX`, so the duplicate is dropped, the past-the-end place is skipped, and
   the ordinal is clamped.
 - `vaults_on_disk` and `load_root` agree with the twin on an empty root and on a
-  root with `org`, `person/alex`, a file that is not a vault, a dot name, a name
-  that is not a vault id, an oversize note and a symbolic link. The vault ids,
-  the skipped and unlistable counts, and the world's index match. `load.rt` is
-  unconfined, like `build.rt`. There is no contract that the loaded world equals
-  the twin's.
+  root with `org`, `person/alex`, a name that is not a vault id, a valid id that
+  is a file, a valid id that is a symbolic link, a dot name, `vaults/agent` as a
+  file, an oversize note and a note that is a symbolic link. A second root has
+  `vaults/org` as a file, so `org` is left out. The vault ids, the skipped and
+  unlistable counts, and the world's index match. `load.rt` is unconfined, like
+  `build.rt`. There is no contract that the loaded world equals the twin's.
 
 ## Open goals
 
