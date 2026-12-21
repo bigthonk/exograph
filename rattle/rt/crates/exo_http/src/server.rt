@@ -130,7 +130,7 @@ impl Stopper {
 
 /// A bound listener, not yet serving.
 ///
-/// No `Debug`: the listener's own `Debug` may do IO, and this crate is confined.
+/// No `Debug`: derived `Debug` on `TcpListener` is not total.
 /// `#[partial]`: closing a `TcpListener` may block, so the derived drop is not total.
 #[partial]
 #[derive(Drop)]
