@@ -239,6 +239,20 @@ fn requests_carry_what_each_tool_reads() {
         }
         _ => panic!("not links"),
     }
+    // The twin's links reads "src/" and "/src" as "src", and "/" as the repository.
+    for (path, want) in [("/src/", Some("src")), ("src", Some("src")), ("//a/b//", Some("a/b")), ("/", None), ("///", None)] {
+        let text = format!(r#"{{"repo":"r/a","path":"{path}"}}"#);
+        match validate("links", &text).ok().unwrap().request {
+            Request::Links(links) => match links.subject {
+                LinksSubject::Code { path: got, .. } => match want {
+                    Some(want) => assert_eq!(got, Some(want.to_string()), "{path}"),
+                    None => assert_eq!(got, None, "{path}"),
+                },
+                _ => panic!("not a code subject"),
+            },
+            _ => panic!("not links"),
+        }
+    }
     match validate("history", r#"{"op":"blame","repo":["r"],"path":"p","first_parent":false}"#) {
         Err(e) => assert_eq!(e.field, Some("first_parent".to_string())),
         Ok(_) => panic!("accepted"),

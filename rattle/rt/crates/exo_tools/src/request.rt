@@ -262,6 +262,34 @@ fn text(doc: &Doc, at: usize, key: &str) -> Option<String> {
     }
 }
 
+/// A directory argument as the twin's `links` reads it: `"src/"` and `"/src"` name
+/// `"src"`, and a text of slashes alone (`"/"`) names the whole repository: `None`.
+fn directory(doc: &Doc, at: usize, key: &str) -> Option<String> {
+    let given = match doc.str_of(at, key) {
+        Some(given) => given,
+        None => return None,
+    };
+    let bytes = given.as_bytes();
+    let mut first = bytes.len();
+    let mut end = 0usize;
+    for (i, byte) in bytes.iter().enumerate() {
+        if *byte != b'/' {
+            if first == bytes.len() {
+                first = i;
+            }
+            end = i.saturating_add(1);
+        }
+    }
+    if first >= end {
+        return None;
+    }
+    // `/` is one byte that no longer character holds, so both ends are boundaries.
+    match given.get(first..end) {
+        Some(kept) => Some(String::from(kept)),
+        None => None,
+    }
+}
+
 /// An array-of-strings argument, in the caller's order; items that are no string are
 /// left out (the twin's `Call::strings`).
 fn strings(doc: &Doc, at: usize, key: &str) -> Option<Vec<String>> {
@@ -698,7 +726,7 @@ fn holds(items: &Vec<String>, wanted: &str) -> bool {
 /// repositories when they are named, and leaves them out when no kind is named.
 pub fn links(doc: &Doc, at: usize) -> Result<Request, ToolError> {
     let subject = match (text(doc, at, "repo"), text(doc, at, "note")) {
-        (Some(repo), _) => LinksSubject::Code { repo, path: text(doc, at, "path"), symbol: text(doc, at, "symbol") },
+        (Some(repo), _) => LinksSubject::Code { repo, path: directory(doc, at, "path"), symbol: text(doc, at, "symbol") },
         (None, Some(note)) => LinksSubject::Note { note, vault: text(doc, at, "vault"), line_id: text(doc, at, "line_id") },
         (None, None) => return Err(ToolError::invalid("repo|note", "give exactly one subject: repo, or note")),
     };

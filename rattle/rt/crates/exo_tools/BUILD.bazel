@@ -30,6 +30,7 @@ rattle_library(
         "//rust/crates/exo_cli",
         "//rust/crates/exo_config",
         "//rust/crates/exo_git",
+        "//rust/crates/exo_history",
         "//rust/crates/exo_tools",
     ],
     visibility = ["//visibility:public"],

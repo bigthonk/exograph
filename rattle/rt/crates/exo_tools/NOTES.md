@@ -61,8 +61,10 @@ panic, and do no IO. The same holds for `fit::finish`, the cursor encoder and ch
 
 The recursions have sizes in `proofs/Invariants.antt`:
 
-- the schema walk is mutually recursive, has `requires { depth ≤ 32 }`, and has
-  measure `2*(33-depth)` for the helpers and `2*(33-depth)+1` for `walk`;
+- the schema walk is mutually recursive, with measure `2*(33-depth)+1` for `walk`
+  and `2*(33-depth)` for `walk_array` and `walk_object`. The helpers have
+  `requires { depth ≤ 32 }`. `walk` returns an `internal` error past depth 32,
+  because a helper at depth 32 calls it at 33;
 - the arena walks (`write_at`, `len_at`, `copy_at`, `sort_all`, and the cut's
   `longest_list`, `string_lens` and `shorten`) stop at `MAX_DEPTH` = 128.
 
@@ -91,6 +93,13 @@ The recursions have sizes in `proofs/Invariants.antt`:
   cannot be cut that far is the twin's `invalid_argument` on `arguments`.
 - `ToolError::to_text`: `ensures bounded { length result ≤ 262144 }`. This is the
   error answer, cut as `exo_mcp::ToolError::to_json` cuts it.
+- `error::capped`: `ensures bounded { length result ≤ 262144 }`. It passes an error
+  answer through, or swaps one over the cap for a fixed `internal` error.
+- `run`, which is what leaves the crate, returns JSON text and not a value:
+  `ensures answer { (text : List ℕ) → result ≡ Some (Ok text) → length text ≤ 262144 }`
+  and the same for `Some (Err text)`. An answer is `finish`'s text. A refusal is
+  `to_text`'s. An executor error is printed by `exo_mcp` and goes through `capped`.
+  `run` is unconfined and partial, so the bound holds whenever it returns.
 
 ### Smaller contracts
 
@@ -99,7 +108,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 - `base64url_decode`: `None` for empty input, and for input whose length is 1 mod 4.
 - `sextet_of`: `Some s` only for `s < 64`.
 - `pow10`: `1 ≤ result`.
-- `schema::walk`, `walk_array` and `walk_object` require `depth ≤ 32`. Every call
+- `schema::walk_array` and `walk_object` require `depth ≤ 32`. Every call
   establishes this.
 
 ## Tests
@@ -116,33 +125,52 @@ Unit tests (`src/tests.rt`):
 - the heads digest against the twin's;
 - pages against the twin's `support::page`;
 - schema defaults and messages;
-- the request each tool builds;
+- the request each tool builds, including `links` trimming `/` from `path` as the
+  twin does;
 - search plans;
 - the answer cut.
 
 Differential tests (`src/differential.rt`), with test_deps on `//rust/crates/exo_tools`,
-`exo_cli`, `exo_config` and `exo_git`:
+`exo_cli`, `exo_config`, `exo_git` and `exo_history`:
 
-- **Corpus.** 19 valid calls across the eight tools. Each member of each call is
-  removed, and set to each of 84 hostile or borderline values, for 48 member names
-  (the schema's names and others). Then 6,000 random two-member changes are added.
-  That makes about 82,000 calls.
+- **Corpus.** It starts from 19 valid calls across the eight tools. For 48 member
+  names (the schema's names and others), each member of each call is removed, then
+  set to each of 84 hostile or borderline values and to 31 values at and just past
+  the contract's limits. The limit values are:
+  - path globs of 64 and 65 segments, some padded with empty and `.` segments;
+  - strings at and past each `maxLength`;
+  - arrays at and past each `maxItems`, including 51 observations, 51 relations,
+    21 sources, and an observation text of 2,001 characters.
+
+  Nine more calls cover the `links` symbol refusals, `links` paths, and search plans
+  with non-date `When` arguments. Then 6,000 random two-member changes are added.
+  That makes about 111,000 calls.
 - **`validation_agrees_with_exo_mcp_on_the_corpus`.** The native schema walk and rules
   against `exo_mcp`'s `validate_arguments` and `rules::check`. It compares the
   validated arguments or the error JSON, and requires more than 1,000 calls accepted
-  and more than 1,000 refused.
+  and more than 1,000 refused. It also requires each of these refusals at least once:
+  the 65-segment path glob, `maxLength`, `maxItems`, a repeated item, an enum, and a
+  pattern.
 - **`every_call_answers_as_the_twin_answers`.** It compares `crate::run`, whose executor
   is the twin, with the twin's pipeline (`exo_mcp` validation, then `Tools::run`) on
   a root on disk with two configured, unfetched repositories. Answers or errors must
   print alike. `status` answers name the session, so they are compared by their keys.
-  It requires more than 5,000 calls compared. `note_append` calls that pass
-  validation are skipped, because they write and their answer holds a random id.
+  `note_append` calls that pass validation are skipped, because they write and their
+  answer holds a random id. For each `search` call the twin answers, the native
+  `plan::plan` is run, with dates judged by `exo_history`'s `WhenDate::parse` as the
+  twin judges them. Its skipped scopes must equal the `skipped` list of the twin's
+  answer. The test requires:
+  - more than 5,000 calls compared;
+  - more than 300 calls for each of the eight tools;
+  - more than 150 plans compared (198 now);
+  - at least 3 refusals of repository kinds for a symbol subject.
 - **`note_append_refuses_as_the_twin_refuses`.** It covers those refusals.
 - **`the_answer_cut_agrees_with_exo_cli`.** `fit::finish` against `exo_cli`'s fit.
 - **`an_error_answer_prints_as_exo_mcp_prints_it`.** `ToolError::to_text` against
   `exo_mcp`'s `to_json`. It runs on every native refusal in the corpus, and on
-  messages and fields past the cap with escapes and two-, three- and four-byte
-  characters at the cut.
+  messages and fields past the cap with escapes and with `é`, `€` and `😀` (two,
+  three and four bytes) at the cut. It also checks `capped` leaves each answer as it
+  is.
 - **`the_catalog_is_the_contract`.** See above.
 
 A one-character change to one rules message failed both corpus tests, so the corpus
@@ -158,11 +186,11 @@ reaches the rules.
 - **The shell is `#[unconfined]` and `#[partial]`:** `run`, `from_value`, `from_map`,
   `to_value`, `to_mcp`, `digest`, `cursor_scope`, `decode_cursor`, and the
   `Executor::execute` method. They call Rust-dialect crates (`exo_json`, `exo_mcp`,
-  `exo_hash`), which confined code cannot call. `run` returns the cut answer as an
-  `exo_json::Value`, not as the proved text. Its print equals `finish`'s text, but
-  that is tested, not proved.
-- **Errors from the executor** pass through as `exo_mcp::ToolError`. They are bounded
-  by `exo_mcp`'s `to_json`, not by `ToolError::to_text`.
+  `exo_hash`), which confined code cannot call. `run` may therefore panic or fail to
+  return. When it returns, its text is bounded (see above).
+- **The search plan has no functional contract.** It is compared with the twin only
+  on the 198 corpus calls that the twin answers, because the twin's `Plan` is
+  private.
 - **Left to the executor, as in the twin's call order:**
   - checks that need a regex engine, an anchor or vault parser, or a date
     classifier: the validity of a `regex` query, the parse of an anchor string, and
@@ -175,11 +203,13 @@ reaches the rules.
   message and field are cut, `to_text` returns a fixed `internal` error. Only a code
   of about 256 KiB could cause that, and every code is a constant. The twin would
   return the oversized body.
-- **No functional contracts, only totality and the differential tests,** for:
+- **No functional contracts** for:
   - the schema walk against the JSON Schema semantics;
   - the rules;
   - the plan;
   - the base64url round trip, which is a test.
+
+  These have totality proofs plus the differential tests.
 
 ## Library gaps
 

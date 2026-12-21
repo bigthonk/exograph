@@ -192,6 +192,111 @@ fn keys_of(v: &Value) -> Vec<String> {
     out
 }
 
+/// Calls no one-member change of a base makes.
+const EXTRA_CALLS: [(&str, &str); 9] = [
+    ("links", r#"{"repo":"example.test/acme/tiny","symbol":"add","kind":["schema"]}"#),
+    ("links", r#"{"repo":"example.test/acme/tiny","symbol":"add","kind":["package","anchor"]}"#),
+    ("links", r#"{"repo":"example.test/acme/tiny","symbol":"add","kind":["route"]}"#),
+    ("links", r#"{"repo":"example.test/acme/tiny","symbol":"add","kind":["anchor","evidence"]}"#),
+    ("links", r#"{"repo":"example.test/acme/tiny","symbol":"add"}"#),
+    ("links", r#"{"repo":"example.test/acme/tiny","path":"/"}"#),
+    ("links", r#"{"repo":"example.test/acme/tiny","path":"/src/"}"#),
+    ("search", r#"{"query":"x","scope":["code","notes","commits","diffs"],"since":"yesterday","until":"2024-01-01","lang":["rust"]}"#),
+    ("search", r#"{"query":"x","scope":["code","notes","commits","diffs"],"as_of":"main","group_by":"author","vault":["org"]}"#),
+];
+
+/// A JSON string of `n` copies of `unit`.
+#[unconfined]
+#[partial]
+fn repeated(unit: &str, n: usize) -> Value {
+    let mut text = String::new();
+    for _ in 0..n {
+        text.push_str(unit);
+    }
+    Value::from(text.as_str())
+}
+
+/// A path glob of `n` segments `a`, joined by `glue` (`"/"`, or `"/./"` and `"//"`,
+/// whose empty and `.` segments do not count), after `lead`.
+#[unconfined]
+#[partial]
+fn glob(lead: &str, n: usize, glue: &str) -> Value {
+    let mut text = String::from(lead);
+    for i in 0..n {
+        if i > 0 {
+            text.push_str(glue);
+        }
+        text.push('a');
+    }
+    Value::from(text.as_str())
+}
+
+/// The items of a generated array.
+#[derive(Clone, Copy)]
+enum Item {
+    Same,
+    Numbered,
+    Observation,
+    Relation,
+    Source,
+}
+
+/// An array of `n` items of the kind `item`, the `i`th told apart by `i` where the
+/// kind has room for it.
+#[unconfined]
+#[partial]
+fn array_of(n: usize, item: Item) -> Value {
+    let mut out = Vec::new();
+    for i in 0..n {
+        let one = match item {
+            Item::Same => Value::from("a"),
+            Item::Numbered => Value::from(format!("a{i}").as_str()),
+            Item::Observation => exo_json::parse(&format!(
+                r#"{{"category":"decision","text":"t{i}","provenance":"stated","sources":[{{"title":"s"}}]}}"#
+            ))
+            .unwrap(),
+            Item::Relation => exo_json::parse(&format!(r#"{{"type":"relates_to","target":"n{i}.md"}}"#)).unwrap(),
+            Item::Source => exo_json::parse(&format!(r#"{{"title":"s{i}"}}"#)).unwrap(),
+        };
+        out.push(one);
+    }
+    Value::Array(out)
+}
+
+/// Values at and just past the contract's limits: path globs of 64 and 65 segments,
+/// strings at and past each `maxLength`, arrays at and past each `maxItems`.
+#[unconfined]
+#[partial]
+fn long_values() -> Vec<Value> {
+    let mut out = Vec::new();
+    for n in [64usize, 65] {
+        out.push(glob("", n, "/"));
+        out.push(glob("//./", n, "/./"));
+        out.push(glob("", n, "//"));
+    }
+    for n in [200usize, 201, 1024, 1025, 2000, 2001, 4097] {
+        out.push(repeated("a", n));
+    }
+    out.push(repeated("é", 1025));
+    for n in [20usize, 21, 50, 51, 201] {
+        out.push(array_of(n, Item::Same));
+        out.push(array_of(n, Item::Numbered));
+    }
+    out.push(array_of(50, Item::Observation));
+    out.push(array_of(51, Item::Observation));
+    out.push(array_of(50, Item::Relation));
+    out.push(array_of(51, Item::Relation));
+    for (text, sources) in [(2000usize, 20usize), (2001, 1), (1, 21)] {
+        let mut one = Map::new();
+        one.insert("category", "decision");
+        one.insert("text", repeated("t", text));
+        one.insert("provenance", "stated");
+        one.insert("sources", array_of(sources, Item::Source));
+        out.push(Value::Array(vec![Value::Object(one)]));
+    }
+    out
+}
+
 #[unconfined]
 #[partial]
 fn corpus() -> Vec<(String, Map)> {
@@ -207,6 +312,7 @@ fn corpus() -> Vec<(String, Map)> {
     for k in KEYS {
         keys.push(k);
     }
+    let long = long_values();
     for (tool, text) in BASES {
         let base = match exo_json::parse(text).unwrap() {
             Value::Object(map) => map,
@@ -223,6 +329,17 @@ fn corpus() -> Vec<(String, Map)> {
                 changed.insert(*key, exo_json::parse(value).unwrap());
                 calls.push((tool.to_string(), changed));
             }
+            for value in &long {
+                let mut changed = base.clone();
+                changed.insert(*key, value.clone());
+                calls.push((tool.to_string(), changed));
+            }
+        }
+    }
+    for (tool, text) in EXTRA_CALLS {
+        match exo_json::parse(text).unwrap() {
+            Value::Object(map) => calls.push((tool.to_string(), map)),
+            _ => unreachable!(),
         }
     }
     // Two members at a time, chosen by a fixed sequence.
@@ -394,6 +511,16 @@ fn the_catalog_is_the_contract() {
     }
 }
 
+/// Refusals of the schema and the rules the corpus must make at least once.
+const REFUSALS: [&str; 6] = [
+    "a path glob has at most 64 segments, and this one has 65",
+    "characters long, and is",
+    "item(s), and has",
+    "must not repeat an item",
+    "must be one of",
+    "must match the pattern",
+];
+
 #[unconfined]
 #[partial]
 #[test]
@@ -402,6 +529,7 @@ fn validation_agrees_with_exo_mcp_on_the_corpus() {
     let theirs = exo_mcp::Catalog::contract().unwrap();
     let mut accepted = 0usize;
     let mut refused = 0usize;
+    let mut seen = [0usize; 6];
     for (tool, args) in corpus() {
         let twin = twin_validate(&theirs, &tool, &args);
         let mut given = Doc::new();
@@ -430,8 +558,67 @@ fn validation_agrees_with_exo_mcp_on_the_corpus() {
         } else {
             refused += 1;
         }
+        for (i, needle) in REFUSALS.iter().enumerate() {
+            if native_text.contains(needle) {
+                seen[i] += 1;
+            }
+        }
     }
     assert!(accepted > 1000 && refused > 1000, "accepted {accepted}, refused {refused}");
+    for (i, needle) in REFUSALS.iter().enumerate() {
+        assert!(seen[i] > 0, "no call was refused with {needle}");
+    }
+}
+
+/// Whether a `When` argument is a date, as the twin's search asks it.
+#[unconfined]
+#[partial]
+fn is_date(text: &Option<String>) -> bool {
+    match text {
+        Some(text) => exo_history::when::WhenDate::parse(text.trim()).is_some(),
+        None => false,
+    }
+}
+
+/// The native plan of a `search` call the twin answered agrees with the `skipped`
+/// list of the twin's answer (absent when nothing was skipped). Whether a `When`
+/// argument is a date is `exo_history`'s `WhenDate::parse`, as the twin asks it.
+#[unconfined]
+#[partial]
+fn same_plan(ours: &crate::schema::Catalog, args: &Map, answer: &Value) {
+    let mut given = Doc::new();
+    let given_at = crate::from_map(args, &mut given);
+    let request = match crate::handle(ours, "search", &given, given_at) {
+        Some(Ok(validated)) => match validated.request {
+            crate::request::Request::Search(request) => request,
+            _ => panic!("not a search request"),
+        },
+        _ => panic!("the twin answered a call the native crate refused"),
+    };
+    let dates = crate::plan::Dates {
+        since: is_date(&request.since),
+        until: is_date(&request.until),
+        as_of: is_date(&request.as_of),
+    };
+    let plan = crate::plan::plan(&request, dates);
+    let mut native = Vec::new();
+    for (scope, filter) in &plan.skipped {
+        let mut one = Map::new();
+        one.insert("filter", *filter);
+        one.insert("scope", scope.name());
+        native.push(Value::Object(one));
+    }
+    let mut twin = match answer.get("skipped") {
+        Some(skipped) => skipped.clone(),
+        None => Value::Array(Vec::new()),
+    };
+    twin.sort_all_keys();
+    assert_eq!(
+        exo_json::to_string(&Value::Array(native)),
+        exo_json::to_string(&twin),
+        "{}",
+        exo_json::to_string(&Value::Object(args.clone()))
+    );
 }
 
 #[unconfined]
@@ -445,6 +632,9 @@ fn every_call_answers_as_the_twin_answers() {
     let mut twin_tools = exo_tools::Tools::new();
     let mut native_tools = exo_tools::Tools::new();
     let mut compared = 0usize;
+    let mut plans = 0usize;
+    let mut symbol_kinds = 0usize;
+    let mut per_tool: Vec<(String, usize)> = Vec::new();
     for (tool, args) in corpus() {
         // note_append writes, and its answer holds the session's random id: it is
         // compared until the twin would write, which is where every refusal is.
@@ -462,17 +652,48 @@ fn every_call_answers_as_the_twin_answers() {
         };
         let mut executor = Twin { tools: &mut native_tools, root: &dir, config: &config };
         let native = crate::run(&mut executor, &ours, &tool, &args).unwrap();
-        let (twin_text, native_text) = (outcome_text(&twin), outcome_text(&native));
-        if tool == "status" && twin.is_ok() && native.is_ok() {
+        let native_text = match &native {
+            Ok(text) => text.clone(),
+            Err(text) => text.clone(),
+        };
+        let twin_text = outcome_text(&twin);
+        assert_eq!(twin.is_ok(), native.is_ok(), "{tool} {}", exo_json::to_string(&Value::Object(args.clone())));
+        if tool == "status" && twin.is_ok() {
             // The answer names the session; everything else is compared through the
             // keys it has.
-            assert_eq!(keys_of(twin.as_ref().unwrap()), keys_of(native.as_ref().unwrap()));
-            continue;
+            let native_value = exo_json::parse(&native_text).unwrap();
+            assert_eq!(keys_of(twin.as_ref().unwrap()), keys_of(&native_value));
+        } else {
+            assert_eq!(native_text, twin_text, "{tool} {}", exo_json::to_string(&Value::Object(args.clone())));
         }
-        assert_eq!(native_text, twin_text, "{tool} {}", exo_json::to_string(&Value::Object(args.clone())));
+        if tool == "search" {
+            if let Ok(answer) = &twin {
+                same_plan(&ours, &args, answer);
+                plans += 1;
+            }
+        }
+        if native_text.contains("edges are recorded for files, not symbols") {
+            symbol_kinds += 1;
+        }
+        let mut counted = false;
+        for entry in per_tool.iter_mut() {
+            if entry.0 == tool {
+                entry.1 += 1;
+                counted = true;
+            }
+        }
+        if !counted {
+            per_tool.push((tool.clone(), 1));
+        }
         compared += 1;
     }
     assert!(compared > 5000, "compared {compared}");
+    assert_eq!(per_tool.len(), 8, "{per_tool:?}");
+    for (tool, n) in &per_tool {
+        assert!(*n > 300, "{tool}: compared {n}");
+    }
+    assert!(plans > 150, "plans {plans}");
+    assert!(symbol_kinds >= 3, "symbol kinds {symbol_kinds}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -501,8 +722,8 @@ fn note_append_refuses_as_the_twin_refuses() {
         let mut executor = Twin { tools: &mut native_tools, root: &native_dir, config: &config };
         let native = crate::run(&mut executor, &ours, &tool, &args).unwrap();
         assert_eq!(twin.is_ok(), native.is_ok(), "{}", exo_json::to_string(&Value::Object(args.clone())));
-        if twin.is_err() {
-            assert_eq!(outcome_text(&native), outcome_text(&twin), "{}", exo_json::to_string(&Value::Object(args.clone())));
+        if let (Err(_), Err(native_text)) = (&twin, &native) {
+            assert_eq!(*native_text, outcome_text(&twin), "{}", exo_json::to_string(&Value::Object(args.clone())));
             refused += 1;
         }
     }
@@ -574,11 +795,15 @@ fn an_error_answer_prints_as_exo_mcp_prints_it() {
     for _ in 0..140_000 {
         accents.push('é');
     }
+    let mut euro = String::from("xy");
+    for _ in 0..90_000 {
+        euro.push('€');
+    }
     let mut wide = String::from("ab");
     for _ in 0..70_000 {
         wide.push('😀');
     }
-    for message in [long.as_str(), accents.as_str(), wide.as_str()] {
+    for message in [long.as_str(), accents.as_str(), euro.as_str(), wide.as_str()] {
         errors.push(ToolError::new("internal", message));
         errors.push(ToolError::invalid("path", message));
         errors.push(ToolError {
@@ -589,6 +814,7 @@ fn an_error_answer_prints_as_exo_mcp_prints_it() {
     }
     for e in &errors {
         let text = e.to_text();
+        assert_eq!(crate::error::capped(text.clone()), text);
         assert!(text.len() <= crate::error::ANSWER_MAX_BYTES);
         assert_eq!(text, exo_json::to_string(&crate::to_mcp(e).to_json()), "{}", e.code);
     }

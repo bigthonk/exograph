@@ -60,11 +60,21 @@ impl ToolError {
         if whole.len() <= ANSWER_MAX_BYTES {
             return whole;
         }
-        let cut = body(self.code.as_str(), self.field.as_ref(), self.message.as_str(), true);
-        if cut.len() <= ANSWER_MAX_BYTES {
-            return cut;
-        }
-        String::from("{\"error\":{\"code\":\"internal\",\"message\":\"internal: an error answer over the cap\"}}")
+        capped(body(self.code.as_str(), self.field.as_ref(), self.message.as_str(), true))
+    }
+}
+
+/// The error answer that stands in for one over the cap.
+pub const OVER_CAP: &str = "{\"error\":{\"code\":\"internal\",\"message\":\"internal: an error answer over the cap\"}}";
+
+/// `text`, an error answer, if it is within [`ANSWER_MAX_BYTES`]; [`OVER_CAP`] if not.
+pub fn capped(text: String) -> String
+    ensures bounded { length result ≤ 262144 }
+{
+    if text.len() <= ANSWER_MAX_BYTES {
+        text
+    } else {
+        String::from(OVER_CAP)
     }
 }
 
