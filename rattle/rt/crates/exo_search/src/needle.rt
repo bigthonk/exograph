@@ -348,8 +348,12 @@ impl Needle {
         None
     }
 
-    /// Whether the literal occurs in `hay`.
-    pub fn is_match(&self, hay: &str) -> bool {
+    /// Whether the literal occurs in `hay`: exactly when the needle occurs somewhere in
+    /// it.
+    pub fn is_match(&self, hay: &str) -> bool
+        ensures sound { result ≡ true → (q : ℕ) × specs.Occurs self.now hay.now q }
+        ensures complete { (q : ℕ) → specs.Occurs self.now hay.now q → result ≡ true }
+    {
         match self.find(hay.as_bytes(), 0) {
             Some(_) => true,
             None => false,

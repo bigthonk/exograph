@@ -65,12 +65,13 @@ from Order use sorted-unique
 from Lines use
     below-last, last-of-push, reported-moves, reported-push, rising-push, holds-at, reported-pass, get-or-at, lf-nolf, nolf-less, starts-moves, starts-push, starts-within, within-push,
     found-from-length, found-push, keeps-push, lf-feed, lf-le-length, lf-other, lf-take-at, lf-take-split,
-    lf-take-step, positive-push
-from Rattle.exo_search_rt.specs use Accepts, AllLineStarts, AtFor, Reported, Rising, TermAt, FoundAt, FoundFrom, Within, LineEnd, LineHolds, LineNext, LineStart, NoLf, StartsMatch,
+    lf-take-step, positive-push, covers-pass, covers-moves, covers-all, found-none, found-from-conv, all-found-conv, still-push, at-push, line-same,
+    end-unique, inside-not-start
+from Rattle.exo_search_rt.specs use Covers, AllFound, TermHit, TermHits, Accepts, AllLineStarts, AtFor, Reported, Rising, TermAt, FoundAt, FoundFrom, Within, LineEnd, LineHolds, LineNext, LineStart, NoLf, StartsMatch,
     TermHolds, lf_count, line_of
 from native.List use length-take_of_le
 from native.List use take-length
-from Needle use span-snoc, spelling-head, set-keeps-true, encode-width, spell_lo-last, lead-snoc, all_le-grow, all_le-snoc, spell-state-eq, walk-step, anchor-sem
+from Needle use span-snoc, spelling-head, set-keeps-true, encode-width, spell_lo-last, lead-snoc, all_le-grow, all_le-snoc, spell-state-eq, walk-step, anchor-sem, occurs-le
 from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
 from Rattle.core.specs.Text.Utf8 use encode
 from native.List use take_of_length-le, length-append
@@ -1322,7 +1323,8 @@ lines-needle_pass-matches-init known =
   let o = known.args.found.old in
   let zero-lf : 0 ≡ lf_count (take 0 text) = refl in
   ( omega, omega, omega, zero-lf, take-length o
-  , found-from-length (λ p. p ≤ length text) text known.args.bit o )
+  , found-from-length (λ p. Occurs known.args.needle.now text p) text known.args.bit o
+  , (λ p lt occ. absurd (omega (lt))) )
 
 pub lines-needle_pass-eol-init {𝓁} : needs.lines-needle_pass-eol-init-goal {𝓁}
 lines-needle_pass-eol-init known =
@@ -1345,11 +1347,34 @@ lines-needle_pass-eol-init known =
     ap length push ∙ length-append known.matches.found [ x ] in
   let sat : known.saturating_u32.result ≡ line_of text s =
     known.saturating_u32.ensures.value ∙ ap (λ l. min (l + 1) 4294967295) lineq in
-  let one : FoundAt (λ p. p ≤ length text) text known.args.bit x = (refl, (s, fe.1, sat)) in
+  let N = known.args.needle.now in
+  let occ : Occurs N text s = known.find.ensures.sound s known.in-Some.is in
+  let one : FoundAt (λ p. Occurs N text p) text known.args.bit x = (refl, (s, occ, sat)) in
+  let top : get_elem? known.borrow-push.new (length known.matches.found) ≡ Some x =
+    at-push known.matches.found known.borrow-push.new x push in
+  let mark : get_elem? known.borrow-push.new (length known.matches.found)
+      ≡ Some (min (known.line.result + 1) 4294967295, known.args.bit) =
+    top ∙ ap (λ v. Some (v, known.args.bit)) known.saturating_u32.ensures.value in
+  let cov : (p : ℕ) → p ≤ s → Occurs N text p
+      → (i : ℕ) × (length o ≤ i) × (get_elem? known.borrow-push.new i ≡ Some (line_of text p, known.args.bit)) =
+    λ p le occp.
+      let cases : (p < at) ⊎ ((at ≤ p) × (p < s)) ⊎ (p ≡ s) = omega (le) in
+      elim cases [
+      | inl lt ↦
+          let c = inv.6 p lt occp in
+          (c.0, c.1, still-push known.matches.found known.borrow-push.new x c.0 _ push c.2)
+      | inr (inl mid) ↦ absurd (cc (known.find.ensures.first s p known.in-Some.is mid.0 mid.1 occp))
+      | inr (inr ps) ↦
+          ( length known.matches.found, inv.2
+          , subst (λ q. get_elem? known.borrow-push.new (length known.matches.found) ≡ Some (line_of text q, known.args.bit))
+              (sym ps) (top ∙ ap (λ v. Some (v, known.args.bit)) sat) )
+      ] in
   ( omega (lineq, le-s, len-s), fe.0, omega, fe.1, omega (inv.2, grown), lineq
   , keeps-push o known.matches.found known.borrow-push.new x push inv.2 inv.4
-  , found-push (λ p. p ≤ length text) text known.args.bit (length o) known.matches.found known.borrow-push.new x
-      push inv.5 one )
+  , found-push (λ p. Occurs N text p) text known.args.bit (length o) known.matches.found known.borrow-push.new x
+      push inv.5 one
+  , (length known.matches.found, inv.2, mark)
+  , cov )
 
 pub lines-needle_pass-eol-preserved {𝓁} : needs.lines-needle_pass-eol-preserved-goal {𝓁}
 lines-needle_pass-eol-preserved known =
@@ -1362,8 +1387,21 @@ lines-needle_pass-eol-preserved known =
   let other = lf-other v known.if-text-ne10.is in
   let at-k : lf_count (take known.k.result text) ≡ lf_count (take (k + 1) text) =
     ap (λ j. lf_count (take j text)) known.k.is in
+  let N = known.args.needle.now in
+  let same-lf : lf_count (take known.k.result text) ≡ known.line.result = omega (inv.5, at-k, step, other) in
+  let cov : (p : ℕ) → p ≤ known.k.result → Occurs N text p
+      → (i : ℕ) × (length known.args.found.old ≤ i) × (get_elem? known.borrow-push.new i ≡ Some (line_of text p, known.args.bit)) =
+    λ p le occp.
+      let cases : (p ≤ k) ⊎ (p ≡ known.k.result) = omega (le, known.k.is) in
+      elim cases [
+      | inl lo ↦ inv.9 p lo occp
+      | inr pk ↦
+          let lp : line_of text p ≡ min (known.line.result + 1) 4294967295 =
+            ap (λ q. line_of text q) pk ∙ ap (λ n. min (n + 1) 4294967295) same-lf in
+          (inv.8.0, inv.8.1, inv.8.2 ∙ ap (λ v. Some (v, known.args.bit)) (sym lp))
+      ] in
   ( inv.0, inv.1, omega (inv.2, known.k.is), omega (lt, known.k.is), inv.4
-  , omega (inv.5, at-k, step, other), inv.6, inv.7 )
+  , omega (inv.5, at-k, step, other), inv.6, inv.7, inv.8, cov )
 
 pub lines-needle_pass-matches-preserved {𝓁} : needs.lines-needle_pass-matches-preserved-goal {𝓁}
 lines-needle_pass-matches-preserved known =
@@ -1381,7 +1419,37 @@ lines-needle_pass-matches-preserved known =
         let feed = lf-feed way.element-text.value way.if-text-ne10.is in
         omega (known.line-2.is, inv.5, at-k, step, feed)
     ] in
-  ( omega (known.line-2.is, known.at.is, inv.0, inv.2), omega (known.at.is, lt), omega (inv.4), fed, inv.6, inv.7 )
+  ( omega (known.line-2.is, known.at.is, inv.0, inv.2), omega (known.at.is, lt), omega (inv.4), fed, inv.6, inv.7
+  , (λ p plt occp. inv.9 p (omega (plt, known.at.is)) occp) )
+
+-- Every occurrence has its line: before the last search start by the invariant, after
+-- it by `find`'s `complete`, or on the line the last match was on.
+pub lines-needle_pass-returns-clause-complete {𝓁} : needs.lines-needle_pass-returns-clause-complete-goal {𝓁}
+lines-needle_pass-returns-clause-complete known p occ =
+  let N = known.args.needle.now in
+  let text = known.args.text.now in
+  let o = known.args.found.old in
+  let bit = known.args.bit in
+  let inv = known.matches.invariant in
+  let le : p ≤ length text = occurs-le N text p occ in
+  let r : (i : ℕ) × (length o ≤ i) × (get_elem? known.after-matches.found i ≡ Some (line_of text p, bit)) =
+    elim known.after-matches.branch [
+    | inl way ↦
+        let cases : (p < known.matches.at) ⊎ (known.matches.at ≤ p) = omega in
+        let c : (i : ℕ) × (length o ≤ i) × (get_elem? known.matches.found i ≡ Some (line_of text p, bit)) =
+          elim cases [
+          | inl lt ↦ inv.6 p lt occ
+          | inr ge ↦ absurd (cc (way.find.ensures.complete way.in-None.is p ge occ))
+          ] in
+        (c.0, c.1, subst (λ l. get_elem? l c.0 ≡ Some (line_of text p, bit)) (sym way.found-is) c.2)
+    | inr (inl way) ↦
+        let c = way.eol.invariant.9 p (omega (le, way.if-k-len-2.is, way.len-3.ensures.value)) occ in
+        (c.0, c.1, subst (λ l. get_elem? l c.0 ≡ Some (line_of text p, bit)) (sym way.found-is) c.2)
+    | inr (inr way) ↦
+        let c = inv.6 p (omega (le, way.matches-test.is, known.len.ensures.value)) occ in
+        (c.0, c.1, subst (λ l. get_elem? l c.0 ≡ Some (line_of text p, bit)) (sym way.found-is) c.2)
+    ] in
+  (r.0, r.1, subst (λ l. get_elem? l r.0 ≡ Some (line_of text p, bit)) (sym known.end-found) r.2)
 
 pub matcher-impl-Matcher-whole_pass-matches-init {𝓁} : needs.matcher-impl-Matcher-whole_pass-matches-init-goal {𝓁}
 matcher-impl-Matcher-whole_pass-matches-init known =
@@ -1487,55 +1555,38 @@ matcher-impl-Matcher-match_text-terms-preserved known =
   let terms = known.args.self.now.terms in
   let text = known.args.text.now in
   let term = known.in-Some.field-0.now in
-  let prog = term.regex.program in
   let old = known.terms.found in
+  let new = known.borrow-term_pass-2.new in
   let at : get_elem? terms known.terms.i ≡ Some term =
     grind (known.get.ensures.value, known.in-Some.is, known.deref.ensures.value) in
-  let rep : Reported (λ pr. pr.0) terms text known.if-line_safe.found =
-    elim known.if-line_safe.branch [
-    | inl way ↦
-        let r : Reported (λ pr. pr.0) terms text way.match-needle.found =
-          elim way.match-needle.branch [
-          | inl w2 ↦
-              let same : w2.as_bytes.result.now ≡ text = w2.as_bytes.ensures.same in
-              let ff : FoundFrom (λ p. p ≤ length text) text w2.term_bit.result (length old) w2.borrow-needle_pass.new =
-                subst (λ t. FoundFrom (λ p. p ≤ length t) t w2.term_bit.result (length old) w2.borrow-needle_pass.new)
-                  same w2.needle_pass.ensures.lines in
-              let conv : (p : ℕ) → p ≤ length text → TermAt term text p = λ p h.
-                subst (λ n. AtFor n prog text p) (sym w2.in-Some-needle.is) h in
-              subst (λ f. Reported (λ pr. pr.0) terms text f) (sym w2.found-is)
-                (reported-pass terms text known.terms.i term (λ p. p ≤ length text) w2.term_bit.result old
-                  w2.borrow-needle_pass.new at conv w2.needle_pass.ensures.keeps inv.3 ff)
-          | inr w2 ↦
-              let conv : (p : ℕ) → StartsMatch prog text p → TermAt term text p = λ p h.
-                subst (λ n. AtFor n prog text p) (sym w2.in-None-needle.is) (inl h) in
-              subst (λ f. Reported (λ pr. pr.0) terms text f) (sym w2.found-is)
-                (reported-pass terms text known.terms.i term (λ p. StartsMatch prog text p) w2.term_bit-in-None.result old
-                  w2.borrow-whole_pass-in-None.new at conv w2.whole_pass.ensures.keeps inv.3 w2.whole_pass.ensures.lines)
-          ] in
-        subst (λ f. Reported (λ pr. pr.0) terms text f) (sym way.found-is) r
-    | inr way ↦
-        let conv : (p : ℕ) → LineHolds (TermHolds term.needle prog) text p → TermAt term text p = λ p h.
-          holds-at term.needle prog text p h in
-        let r : Reported (λ pr. pr.0) terms text way.if-not-is_empty.found =
-          elim way.if-not-is_empty.branch [
-          | inl w2 ↦
-              subst (λ f. Reported (λ pr. pr.0) terms text f) (sym w2.found-is)
-                (reported-pass terms text known.terms.i term (λ p. LineHolds (TermHolds term.needle prog) text p)
-                  w2.term_bit-then-not-is_empty.result old w2.borrow-required_pass-then-not-is_empty.new at conv
-                  w2.required_pass.ensures.keeps inv.3 w2.required_pass.ensures.lines)
-          | inr w2 ↦
-              subst (λ f. Reported (λ pr. pr.0) terms text f) (sym w2.found-is)
-                (reported-pass terms text known.terms.i term (λ p. LineHolds (TermHolds term.needle prog) text p)
-                  w2.term_bit-else-not-is_empty.result old w2.borrow-line_pass-else-not-is_empty.new at conv
-                  w2.line_pass.ensures.keeps inv.3 w2.line_pass.ensures.lines)
-          ] in
-        subst (λ f. Reported (λ pr. pr.0) terms text f) (sym way.found-is) r
-    ] in
+  let tp = known.term_pass.ensures in
+  let rep : Reported (λ pr. pr.0) terms text new =
+    reported-pass terms text known.terms.i term (λ p. TermAt term text p) known.term_bit.result old new at
+      (λ p h. h) tp.keeps inv.3 tp.lines in
+  let cov0 = covers-pass terms text known.terms.i term known.term_bit.result old new at tp.keeps inv.4 tp.complete in
+  let cov : Covers (λ pr. pr.0) (take known.i.result terms) text new =
+    subst (λ j. Covers (λ pr. pr.0) (take j terms) text new) (sym known.i.is) cov0 in
   ( omega (known.terms-test.is, known.len.ensures.value, known.i.is)
   , omega (grown, inv.1, known.i.is)
   , positive-push known.terms.term_lines known.borrow-push.new x push inv.2 pos
-  , rep )
+  , rep, cov )
+
+-- A term whose pass added no line hits nothing.
+pub matcher-impl-Matcher-match_text-returns-then-lines-eq0-clause-none {𝓁}
+    : needs.matcher-impl-Matcher-match_text-returns-then-lines-eq0-clause-none-goal {𝓁}
+matcher-impl-Matcher-match_text-returns-then-lines-eq0-clause-none known none =
+  let terms = known.args.self.now.terms in
+  let text = known.args.text.now in
+  let term = known.in-Some.field-0.now in
+  let old = known.terms.found in
+  let new = known.borrow-term_pass-2.new in
+  let at : get_elem? terms known.terms.i ≡ Some term =
+    grind (known.get.ensures.value, known.in-Some.is, known.deref.ensures.value) in
+  let tp = known.term_pass.ensures in
+  let same : length new ≡ length old =
+    omega (known.lines.is, known.if-lines-eq0.is, known.len-2.ensures.value, known.len-before.ensures.value, tp.grows) in
+  (known.terms.i, term, at,
+   λ p hit. found-none (λ q. TermHit term text q) text known.term_bit.result old new p tp.complete same hit)
 
 -- ---- Lines as next_line cuts them (lines.rt)
 
@@ -1598,7 +1649,7 @@ matcher-impl-Matcher-line_pass-lines-init known =
   let zero-lf : 0 ≡ lf_count (take 0 text) = refl in
   let first : LineStart text 0 = (omega, λ pos. absurd (omega (pos))) in
   ( known.as_bytes-bytes.ensures.same, omega, (λ _. (first, zero-lf)), omega, take-length o
-  , found-from-length P text known.args.bit o )
+  , found-from-length P text known.args.bit o, (λ p lt _. absurd (omega (lt))) )
 
 pub matcher-impl-Matcher-line_pass-lines-preserved {𝓁} : needs.matcher-impl-Matcher-line_pass-lines-preserved-goal {𝓁}
 matcher-impl-Matcher-line_pass-lines-preserved known =
@@ -1618,14 +1669,24 @@ matcher-impl-Matcher-line_pass-lines-preserved known =
   let line = known.next_line.ensures.line end next known.in-Some.is in
   let le : LineEnd text start end = subst (λ t. LineEnd t start end) bt line.0 in
   let ln : LineNext text start next = subst (λ t. LineNext t start next) bt line.1 in
+  let ins : NoLf text start (next - 1) =
+    subst (λ t. NoLf t start (next - 1)) bt (known.next_line.ensures.inside end next known.in-Some.is) in
   let num-new : known.number.result ≡ lf_count (take start text) + 1 = omega (known.number.is, here.1) in
   let P : ℕ → Type 0 = λ p. LineHolds (TermHolds known.args.term.now.needle known.args.term.now.regex.program) text p in
+  let H : ℕ → Type 0 = λ p. LineHolds (TermHits known.args.term.now.needle known.args.term.now.regex.program) text p in
+  let C : List (ℕ × ℕ) → Type 0 = λ f.
+    (p : ℕ) → p < next → H p → (i : ℕ) × (length o ≤ i) × (get_elem? f i ≡ Some (line_of text p, bit)) in
+  -- The line at `start` is hit only where `line_at_matches` says so: its end is `end`.
+  let at-start : H start → known.line_at_matches.result ≡ true = λ h.
+    let e : (h.1).0 ≡ end = end-unique text start (h.1).0 end (h.1).1 le in
+    let hits = subst (λ j. TermHits known.args.term.now.needle known.args.term.now.regex.program (between text start j)) e (h.1).2 in
+    known.line_at_matches.ensures.complete hits some.0 (omega (some.0, some.1, some.3, lens)) in
   let after : next < length bytes → LineStart text next × (known.number.result ≡ lf_count (take next text)) =
     λ nlt.
       let n2 = ln (omega (nlt, lens)) in
       ((omega (some.3, lens), λ _. n2.0), omega (n2.1, num-new)) in
   let fnd = known.if-line_at_matches.found in
-  let facts : (length o ≤ length fnd) × (take (length o) fnd ≡ o) × FoundFrom P text bit (length o) fnd =
+  let facts : (length o ≤ length fnd) × (take (length o) fnd ≡ o) × FoundFrom P text bit (length o) fnd × C fnd =
     elim known.if-line_at_matches.branch [
     | inl way ↦
         let x : ℕ × ℕ = (way.saturating_u32.result, bit) in
@@ -1636,17 +1697,53 @@ matcher-impl-Matcher-line_pass-lines-preserved known =
         let sat : way.saturating_u32.result ≡ line_of text start =
           way.saturating_u32.ensures.value ∙ ap (λ l. min l 4294967295) num-new in
         let one : FoundAt P text bit x = (refl, (start, (here.0, (end, le, hold)), sat)) in
+        let cov : C way.borrow-push.new = λ p lt h.
+          let cases : (p < start) ⊎ ((p ≡ start) ⊎ (start < p)) = omega in
+          elim cases [
+          | inl before ↦
+              let r = inv.6 p before h in
+              (r.0, r.1, still-push known.lines.found way.borrow-push.new x r.0 (line_of text p, bit) push r.2)
+          | inr (inl same) ↦
+              let v : ◌≡◌ {A = ℕ × ℕ} x (line_of text p, bit) = ap (λ l. (l, bit)) (sat ∙ ap (λ q. line_of text q) (sym same)) in
+              ( length known.lines.found, inv.3
+              , at-push known.lines.found way.borrow-push.new x push ∙ ap (λ y. Some y) v )
+          | inr (inr past) ↦ absurd (cc (inside-not-start text start next p ins past lt h.0))
+          ] in
         let r : (length o ≤ length way.borrow-push.new) × (take (length o) way.borrow-push.new ≡ o)
-            × FoundFrom P text bit (length o) way.borrow-push.new =
+            × FoundFrom P text bit (length o) way.borrow-push.new × C way.borrow-push.new =
           ( omega (inv.3, grown), keeps-push o known.lines.found way.borrow-push.new x push inv.3 inv.4
-          , found-push P text bit (length o) known.lines.found way.borrow-push.new x push inv.5 one ) in
-        subst (λ f. (length o ≤ length f) × (take (length o) f ≡ o) × FoundFrom P text bit (length o) f)
+          , found-push P text bit (length o) known.lines.found way.borrow-push.new x push inv.5 one, cov ) in
+        subst (λ f. (length o ≤ length f) × (take (length o) f ≡ o) × FoundFrom P text bit (length o) f × C f)
           (sym way.found-is) r
     | inr way ↦
-        subst (λ f. (length o ≤ length f) × (take (length o) f ≡ o) × FoundFrom P text bit (length o) f)
-          (sym way.found-is) (inv.3, inv.4, inv.5)
+        let cov : C known.lines.found = λ p lt h.
+          let cases : (p < start) ⊎ ((p ≡ start) ⊎ (start < p)) = omega in
+          elim cases [
+          | inl before ↦ inv.6 p before h
+          | inr (inl same) ↦ absurd (cc (sym way.if-line_at_matches.is ∙ at-start (subst H same h)))
+          | inr (inr past) ↦ absurd (cc (inside-not-start text start next p ins past lt h.0))
+          ] in
+        subst (λ f. (length o ≤ length f) × (take (length o) f ≡ o) × FoundFrom P text bit (length o) f × C f)
+          (sym way.found-is) (inv.3, inv.4, inv.5, cov)
     ] in
-  (bt, omega (some.3), after, facts.0, facts.1, facts.2)
+  (bt, omega (some.3), after, facts.0, facts.1, facts.2, facts.3)
+
+-- Every line the term is proved to accept is found: each is before `start` at the end.
+pub matcher-impl-Matcher-line_pass-returns-clause-complete {𝓁} : needs.matcher-impl-Matcher-line_pass-returns-clause-complete-goal {𝓁}
+matcher-impl-Matcher-line_pass-returns-clause-complete known p h =
+  let o = known.args.found.old in
+  let text = known.args.text.now in
+  let bit = known.args.bit in
+  let inv = known.lines.invariant in
+  let lens : length known.as_bytes-bytes.result.now ≡ length text = ap length inv.0 in
+  let plt : p < length text = ((h.1).1).0 in
+  let past : length text ≤ known.lines.start =
+    elim known.after-lines.branch [
+    | inl way ↦ omega (lens, way.next_line.ensures.none way.in-None.is)
+    | inr way ↦ omega (lens, way.lines-test.is, known.len.ensures.value)
+    ] in
+  let r = inv.6 p (omega (plt, past)) h in
+  (r.0, r.1, subst (λ l. get_elem? l r.0 ≡ Some (line_of text p, bit)) (sym known.end-found) r.2)
 
 -- ---- required_pass tries only line starts (matcher.rt)
 
@@ -1867,8 +1964,66 @@ matcher-impl-Matcher-match_text-found-preserved known =
           omega (le, ne, eq-pr)
       | inr (inr way) ↦ absurd (omega (at_bound F f2 hqr, way.same-test.is, known.len-4.ensures.value))
       ] in
+  let merged : (k : ℕ) (pr2 : ℕ × ℕ) → k < f2 → get_elem? F k ≡ Some pr2
+      → (j : ℕ) × (m : _) × (get_elem? known.borrow-push-2.new j ≡ Some m) × (m.line ≡ pr2.0) =
+    λ k pr2 lt h.
+      elim (sinv.4 k pr2 lt h) [
+      | inl c ↦ (c.0, c.1, still-push known.found.lines known.borrow-push-2.new _ c.0 c.1 push c.2, c.3)
+      | inr e ↦ (_, _, last-new, sym e)
+      ] in
   ( sinv.0, rep-lines, rising, (λ z. absurd (omega (z, sinv.1)))
-  , (λ _. (_, last-new, pr, hpr, sym on-line)), bound )
+  , (λ _. (_, last-new, pr, hpr, sym on-line)), bound, inv.6, merged )
+
+-- The merge starts with every hit covered by the sorted pairs and no pair merged yet.
+pub matcher-impl-Matcher-match_text-found-init {𝓁} : needs.matcher-impl-Matcher-match_text-found-init-goal {𝓁}
+matcher-impl-Matcher-match_text-found-init known =
+  let tinv = known.terms.invariant in
+  let terms = known.args.self.now.terms in
+  let text = known.args.text.now in
+  let e1 : known.deref_mut.result.old ≡ known.terms.found = grind (known.deref_mut.ensures.before) in
+  let e2 : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = grind (known.deref_mut.ensures.after) in
+  let done : length terms ≤ known.terms.i =
+    elim known.after-terms.branch [
+    | inl way ↦
+        absurd (grind (way.get.ensures.value, way.in-None.is, way.terms-test.is, known.len.ensures.value,
+          way.deref.ensures.value))
+    | inr way ↦ omega (way.terms-test.is, known.len.ensures.value)
+    ] in
+  let rep-old : Reported (λ pr. pr.0) terms text known.deref_mut.result.old =
+    subst (λ l. Reported (λ pr. pr.0) terms text l) (sym e1) tinv.3 in
+  let cov-old : Covers (λ pr. pr.0) terms text known.deref_mut.result.old =
+    subst (λ l. Covers (λ pr. pr.0) terms text l) (sym e1)
+      (covers-all (λ pr. pr.0) terms text known.terms.found known.terms.i done tinv.4) in
+  let cov-new = covers-moves (λ pr. pr.0) terms text known.deref_mut.result.old known.deref_mut.result.new
+    known.sort_unstable.ensures.moves cov-old in
+  let cov : Covers (λ pr. pr.0) terms text known.borrow-deref_mut.new =
+    subst (λ l. Covers (λ pr. pr.0) terms text l) e2 cov-new in
+  let empty : known.new-lines.result ≡ [] = known.new-lines.ensures.value in
+  ( omega
+  , (λ k x h. absurd (omega (at_bound known.new-lines.result k h, ap length empty)))
+  , (λ i j a b lt ha hb. absurd (omega (at_bound known.new-lines.result i ha, ap length empty)))
+  , (λ _. empty)
+  , (λ z. absurd (omega (z)))
+  , (λ pr qr z. absurd (omega (z)))
+  , cov
+  , (λ k pr lt h. absurd (omega (lt))) )
+
+-- Every pair is merged, so every hit has its line in the merged lines.
+pub matcher-impl-Matcher-match_text-returns-clause-complete {𝓁} : needs.matcher-impl-Matcher-match_text-returns-clause-complete-goal {𝓁}
+matcher-impl-Matcher-match_text-returns-clause-complete known matched is i t ht p hit =
+  let inv = known.found.invariant in
+  let F = known.borrow-deref_mut.new in
+  let done : length F ≤ known.found.f =
+    elim known.after-found.branch [
+    | inl way ↦
+        absurd (grind (way.get-2.ensures.value, way.in-None-get.is, way.found-test.is, known.len-3.ensures.value,
+          way.deref-2.ensures.value))
+    | inr way ↦ omega (way.found-test.is, known.len-3.ensures.value)
+    ] in
+  let c = inv.6 i t ht p hit in
+  let m = inv.7 c.0 c.1 (omega (at_bound F c.0 c.2, done)) c.2 in
+  let ml : known.found.lines ≡ matched.lines = cc is in
+  (m.0, m.1, subst (λ l. get_elem? l m.0 ≡ Some m.1) ml m.2, m.3 ∙ c.3)
 
 -- ---- Needles (needle.rt)
 

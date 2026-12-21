@@ -7,7 +7,8 @@
 //! the text from its start to its end (`specs.Accepts`): `whole_pass` reports the
 //! lines of such match starts, `line_pass` and `required_pass` lines in which the
 //! program accepts a match, and `match_text` merges them into rising lines that some
-//! pass reported; each says so in its contract. Compiling is total
+//! pass reported; each says so in its contract. For a literal term the passes are also
+//! complete: every line that holds its needle is reported (`complete`). Compiling is total
 //! too: a refused pattern is printed with the engine's total `Error::text`, the text
 //! its `Display` writes. The query is read by
 //! `query::expressions`, a literal is searched for by `Needle`, and lines are found by
@@ -451,23 +452,36 @@ impl Matcher {
     /// `exo_regex_rt`'s `find_at_with` from the line's start, whose `accepts` contract
     /// says the compiled program accepts the match it returns. False when the bounds are
     /// not a range of the text (they always are: both are next to an ASCII byte or an
-    /// end of the text).
+    /// end of the text, so the needle, which reads bytes, gets the same line as the
+    /// regex). `complete`: true on every line in which the needle occurs.
     fn line_at_matches(term: &Term, scratch: &mut Scratch, text: &str, start: usize, end: usize) -> bool
         ensures holds {
             result ≡ true
             → specs.TermHolds term.now.needle term.now.regex.program (specs.between text.now start end)
         }
+        ensures complete {
+            specs.TermHits term.now.needle term.now.regex.program (specs.between text.now start end)
+            → start ≤ end → end ≤ length text.now → result ≡ true
+        }
     {
-        let line = match text.get(start..end) {
-            Some(line) => line,
-            None => return false,
-        };
         match &term.needle {
-            Some(needle) => needle.is_match(line),
-            None => match term.regex.find_at_with(scratch, line, 0) {
-                Some(_) => true,
+            Some(needle) => match text.as_bytes().get(start..end) {
+                Some(line) => match needle.find(line, 0) {
+                    Some(_) => true,
+                    None => false,
+                },
                 None => false,
             },
+            None => {
+                let line = match text.get(start..end) {
+                    Some(line) => line,
+                    None => return false,
+                };
+                match term.regex.find_at_with(scratch, line, 0) {
+                    Some(_) => true,
+                    None => false,
+                }
+            }
         }
     }
 
@@ -501,7 +515,13 @@ impl Matcher {
     ///
     /// `lines`: the merged lines strictly ascend, and each is a line some expression's
     /// pass reported (`specs.TermAt`): for a regular expression, the line of a match
-    /// start its compiled program accepts, or a line in which it accepts a match.
+    /// start its compiled program accepts, or a line in which it accepts a match; for a
+    /// literal, the line of a position where its needle occurs, or a line it occurs in.
+    ///
+    /// `complete`: no hit is dropped. Every position some term hits (`specs.TermHit`:
+    /// for a literal, where its needle occurs, or a line start whose line holds it) has
+    /// its line among the merged lines (`specs.Covers`). `none`: `None` only when some
+    /// term hits nowhere. Regular expressions have no `TermHit` yet (NOTES, open goals).
     pub fn match_text(&self, text: &str) -> Option<TextMatch>
         ensures some {
             (matched : _) → result ≡ Some matched
@@ -511,6 +531,14 @@ impl Matcher {
             (matched : _) → result ≡ Some matched
             → specs.Rising (λ m. m.line) matched.lines
               × specs.Reported (λ m. m.line) self.now.terms text.now matched.lines
+        }
+        ensures complete {
+            (matched : _) → result ≡ Some matched → specs.Covers (λ m. m.line) self.now.terms text.now matched.lines
+        }
+        ensures none {
+            result ≡ None
+            → (i : ℕ) × (term : _) × (specs.get_elem? self.now.terms i ≡ Some term)
+              × ((p : ℕ) → specs.TermHit term text.now p → false ≡ true)
         }
     {
         let mut scratch = Scratch::new();
@@ -523,17 +551,7 @@ impl Matcher {
                 None => break 'terms,
             };
             let before = found.len();
-            if term.line_safe {
-                match &term.needle {
-                    // The literal fast path: plain Rattle, total.
-                    Some(needle) => needle_pass(needle, text.as_bytes(), term_bit(i), &mut found),
-                    None => Matcher::whole_pass(term, &mut scratch, text, term_bit(i), &mut found),
-                }
-            } else if !term.required.is_empty() {
-                Matcher::required_pass(term, &mut scratch, text, term_bit(i), &mut found);
-            } else {
-                Matcher::line_pass(term, &mut scratch, text, term_bit(i), &mut found);
-            }
+            Matcher::term_pass(term, &mut scratch, text, term_bit(i), &mut found);
             let lines = found.len() - before;
             if lines == 0 {
                 return None;
@@ -570,18 +588,63 @@ impl Matcher {
         Some(TextMatch { lines, term_lines })
     }
 
+    /// The pass `match_text` runs for `term`, adding its lines to `found`. `lines`: every
+    /// pair added is the line of a `p` that the pass proves (`specs.TermAt`).
+    /// `complete`: every `p` that the term hits (`specs.TermHit`) has its line among the
+    /// pairs added.
+    fn term_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
+        ensures grows { length found.old ≤ length found.new }
+        ensures keeps { take (length found.old) found.new ≡ found.old }
+        ensures lines {
+            specs.FoundFrom (λ p. specs.TermAt term.now text.now p) text.now bit (length found.old) found.new
+        }
+        ensures complete {
+            specs.AllFound (λ p. specs.TermHit term.now text.now p) text.now bit (length found.old) found.new
+        }
+    {
+        if term.line_safe {
+            match &term.needle {
+                // The literal fast path: plain Rattle, total.
+                Some(needle) => needle_pass(needle, text.as_bytes(), bit, found),
+                None => Matcher::whole_pass(term, scratch, text, bit, found),
+            }
+        } else {
+            match &term.needle {
+                // `new` gives required literals only to a term with no needle.
+                Some(_) => Matcher::line_pass(term, scratch, text, bit, found),
+                None => {
+                    if term.required.is_empty() {
+                        Matcher::line_pass(term, scratch, text, bit, found);
+                    } else {
+                        Matcher::required_pass(term, scratch, text, bit, found);
+                    }
+                }
+            }
+        }
+    }
+
     /// The definition, applied directly: the expression on every line.
     ///
     /// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
     /// for a line start `p` whose line (to its end as `next_line` cuts it) the term
-    /// accepts: for a regular expression, the compiled program accepts a match in it
-    /// (`specs.TermHolds`).
+    /// accepts: for a regular expression, the compiled program accepts a match in it;
+    /// for a literal, its needle occurs in it (`specs.TermHolds`).
+    ///
+    /// `complete`: every line start whose line the term is proved to hit
+    /// (`specs.TermHits`: for a literal, its needle occurs in it) has its pair added.
+    /// `line_at_matches` is true on such a line, no line starts inside the one
+    /// `next_line` cuts (`inside`), and a line has one end (`end-unique`).
     fn line_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
         ensures grows { length found.old ≤ length found.new }
         ensures keeps { take (length found.old) found.new ≡ found.old }
         ensures lines {
             specs.FoundFrom
               (λ p. specs.LineHolds (specs.TermHolds term.now.needle term.now.regex.program) text.now p)
+              text.now bit (length found.old) found.new
+        }
+        ensures complete {
+            specs.AllFound
+              (λ p. specs.LineHolds (specs.TermHits term.now.needle term.now.regex.program) text.now p)
               text.now bit (length found.old) found.new
         }
     {
