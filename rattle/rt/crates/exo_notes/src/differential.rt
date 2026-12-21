@@ -3,6 +3,7 @@
 //! own `build` from small vaults, encoded by its own `encode`, and read back here.
 
 use exo_notes::codec as twin_codec;
+use exo_notes::resolve as twin_resolve;
 use exo_notes::rows as twin_rows;
 use exo_notes::strings::Strings as TwinStrings;
 
@@ -2106,4 +2107,145 @@ fn duplicate_vaults_are_refused_alike() {
         skipped: 0,
     });
     tables_refuse_alike(&ours, &theirs);
+}
+
+/// The twin's resolver fixture, plus a title whose lowercase is not ASCII.
+#[unconfined]
+fn fill_resolvers(ours: &mut crate::resolve::Resolver, theirs: &mut twin_resolve::Resolver) {
+    let paths: [&[u8]; 9] = [
+        b"notes/pricing-review.md",
+        b"notes/standup.md",
+        b"people/sam.md",
+        b"projects/pricing.md",
+        b"projects/standup.md",
+        b"sources/reviews/pricing-review.md",
+        b"sources/sam.md",
+        b"notes/cafe.md",
+        b"notes/istanbul.md",
+    ];
+    let titles: [&[u8]; 9] = [
+        b"Pricing review",
+        b"Standup",
+        b"Sam Field",
+        b"Pricing",
+        b"Standup",
+        b"Pricing review",
+        b"Interview with Sam",
+        "café".as_bytes(),
+        "İstanbul".as_bytes(),
+    ];
+    let mut i = 0usize;
+    while i < 9 {
+        ours.add(paths[i], titles[i]);
+        theirs.add(
+            core::str::from_utf8(paths[i]).unwrap(),
+            core::str::from_utf8(titles[i]).unwrap(),
+        );
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn same_indices(ours: &[usize], theirs: &[usize]) {
+    assert!(ours.len() == theirs.len());
+    let n = ours.len();
+    let mut i = 0usize;
+    while i < n && i < ours.len() && i < theirs.len() {
+        assert!(ours[i] == theirs[i]);
+        i += 1;
+    }
+}
+
+#[unconfined]
+fn resolve_agrees(ours: &crate::resolve::Resolver, theirs: &twin_resolve::Resolver, target: &[u8], sources: bool) {
+    let text = core::str::from_utf8(target).unwrap();
+    match (ours.resolve(target, sources), theirs.resolve(text, sources)) {
+        (Some(a), Some(b)) => {
+            assert!(a == b);
+            assert!(bytes_eq(ours.path(a), theirs.path(b).as_bytes()));
+        }
+        (None, None) => {}
+        _ => assert!(false),
+    }
+    same_indices(&ours.candidates(target), &theirs.candidates(text));
+}
+
+#[test]
+#[unconfined]
+fn resolve_agrees_with_the_twin() {
+    let mut ours = crate::resolve::Resolver::new();
+    let mut theirs = twin_resolve::Resolver::new();
+    fill_resolvers(&mut ours, &mut theirs);
+    assert!(ours.len() == theirs.len());
+    assert!(ours.is_empty() == theirs.is_empty());
+    assert!(ours.len() == 9);
+
+    let targets: [&[u8]; 22] = [
+        b"projects/pricing.md",
+        b"projects/pricing",
+        b"./projects/pricing.md",
+        b"/projects/pricing.md",
+        b"  Pricing  ",
+        b"Sam Field",
+        b"pricing",
+        b"sam",
+        b"Standup",
+        b"Pricing#Open questions",
+        b"projects/pricing.md#L3",
+        b"",
+        b"   ",
+        b"#Heading",
+        b"pricing.md",
+        b"Projects/pricing.md",
+        b"pricing review",
+        b"Pricing review",
+        b"pricing-review",
+        b"notes/pricing-review.md",
+        "CAFÉ".as_bytes(),
+        "i\u{307}stanbul".as_bytes(),
+    ];
+    let mut t = 0usize;
+    while t < 22 {
+        resolve_agrees(&ours, &theirs, targets[t], false);
+        resolve_agrees(&ours, &theirs, targets[t], true);
+        t += 1;
+    }
+
+    same_indices(&ours.titled(b"Standup"), &theirs.titled("Standup"));
+    same_indices(&ours.titled(b"Nothing"), &theirs.titled("Nothing"));
+    same_indices(
+        &ours.titled_ignoring_case(b"standup"),
+        &theirs.titled_ignoring_case("standup"),
+    );
+    same_indices(
+        &ours.titled_ignoring_case(b"PRICING"),
+        &theirs.titled_ignoring_case("PRICING"),
+    );
+    same_indices(
+        &ours.titled_ignoring_case("CAFÉ".as_bytes()),
+        &theirs.titled_ignoring_case("CAFÉ"),
+    );
+    same_indices(
+        &ours.titled_ignoring_case("i\u{307}stanbul".as_bytes()),
+        &theirs.titled_ignoring_case("i\u{307}stanbul"),
+    );
+
+    assert!(ours.by_path(b"sources/sam.md") == theirs.by_path("sources/sam.md"));
+    assert!(ours.by_path(b"missing.md") == theirs.by_path("missing.md"));
+    let sam = match ours.by_path(b"sources/sam.md") {
+        Some(i) => i,
+        None => {
+            assert!(false);
+            return;
+        }
+    };
+    assert!(codes::layer_code(ours.layer(sam)) == twin_rows::layer_code(theirs.layer(sam)));
+    assert!(bytes_eq(ours.path(99), theirs.path(99).as_bytes()));
+    assert!(codes::layer_code(ours.layer(99)) == twin_rows::layer_code(theirs.layer(99)));
+
+    // A second note with the same path: both keep the last index.
+    ours.add(b"notes/standup.md", b"Standup again");
+    theirs.add("notes/standup.md", "Standup again");
+    assert!(ours.by_path(b"notes/standup.md") == theirs.by_path("notes/standup.md"));
+    resolve_agrees(&ours, &theirs, b"notes/standup.md", false);
 }
