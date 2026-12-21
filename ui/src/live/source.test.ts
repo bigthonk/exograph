@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createLiveSource, liveBackendServed, resolveLiveSource } from './source';
 import type { LiveEvent } from './types';
@@ -32,6 +32,10 @@ const NEWER = {
   ms: 9,
   transport: 'stdio',
 };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('the live source', () => {
   it('loads GET /api/trace once that route is in the contract', async () => {
@@ -67,7 +71,6 @@ describe('the live source', () => {
     const url = typeof first === 'string' ? first : first instanceof URL ? first.href : first?.url;
     expect(url).toBe('/api/trace?limit=100');
     controller.abort();
-    vi.unstubAllGlobals();
   });
 
   it('loads the trace page oldest first, then continues from the newest cursor', async () => {

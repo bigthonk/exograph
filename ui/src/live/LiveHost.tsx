@@ -7,6 +7,8 @@ import { useLocation } from 'react-router';
 
 import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
+import { useKeyboard } from '../keyboard/context';
+import { isCharacterKey } from '../keyboard/keys';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import { useOverlay } from '../keyboard/useOverlay';
 import { liveBackendServed } from './source';
@@ -22,6 +24,7 @@ export function LiveHost({
   onSelect?: (event: LiveEvent) => void;
 }) {
   const { signOut } = useSession();
+  const { characterKeys } = useKeyboard();
   const { pathname } = useLocation();
   const served = source !== undefined || liveBackendServed();
   const trace = useLiveTrace(served ? source : undefined);
@@ -45,15 +48,24 @@ export function LiveHost({
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      event.preventDefault();
-      setOpen(false);
+      if (event.defaultPrevented) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+        return;
+      }
+      // useOverlay quiets the frame's character keys, including the t that opened
+      // the drawer. The spec still toggles the drawer with t on the atlas.
+      if (event.key === 't' && characterKeys && onAtlas && isCharacterKey(event)) {
+        event.preventDefault();
+        setOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [open]);
+  }, [open, characterKeys, onAtlas]);
 
   useEffect(() => {
     if (trace.status !== 'denied') return;

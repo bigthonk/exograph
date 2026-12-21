@@ -58,5 +58,6 @@ describe('a trace page', () => {
       getToken: () => 't',
     });
     expect(refused.kind).toBe('refused');
+    if (refused.kind === 'refused') expect(refused.message).toBe('The server answered 403.');
   });
 });

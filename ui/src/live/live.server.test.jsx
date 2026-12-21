@@ -23,6 +23,40 @@ const BUDGET_MS = 500;
 const BIN =
   process.env.EXOGRAPH_BIN ??
   (process.env.CARGO_TARGET_DIR ? join(process.env.CARGO_TARGET_DIR, 'debug/exograph') : '');
+// Without a binary named the test is skipped; a binary named but missing is a failure,
+// so a wrong path cannot pass as a skip.
+const HAVE_BIN = Boolean(BIN);
+
+/**
+ * A tools/call answer, from JSON or from an SSE `data:` line. The drawer records a
+ * failed call too, so the test has to see that the call itself succeeded.
+ * @param {unknown} frame
+ * @param {string} label
+ */
+function expectToolOk(frame, label) {
+  if (typeof frame !== 'object' || frame === null) throw new Error(`${label} returned no answer`);
+  if ('error' in frame && frame.error)
+    throw new Error(`${label} failed: ${JSON.stringify(frame.error)}`);
+  const result = 'result' in frame ? frame.result : undefined;
+  if (typeof result === 'object' && result !== null && 'isError' in result && result.isError) {
+    throw new Error(`${label} failed: ${JSON.stringify(result)}`);
+  }
+}
+
+/** @param {string} text */
+function jsonRpc(text) {
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{')) return JSON.parse(trimmed);
+  // An SSE answer can open with an empty `data:` line that primes the stream.
+  for (const line of trimmed.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    const data = line.slice(5).trim();
+    if (!data) continue;
+    const frame = JSON.parse(data);
+    if (typeof frame === 'object' && frame !== null && 'id' in frame) return frame;
+  }
+  throw new Error(`no JSON-RPC answer in ${trimmed.slice(0, 200)}`);
+}
 
 const CONFIG = `schema = 2
 organisation = "larkspur"
@@ -262,72 +296,76 @@ function renderLive(baseUrl, token) {
 }
 
 describe('the live drawer against a real UI server', () => {
-  it('shows a stdio call and an HTTP call in under 500 ms', async () => {
-    if (!BIN || !existsSync(BIN)) {
-      throw new Error('Set EXOGRAPH_BIN or CARGO_TARGET_DIR to the exograph binary.');
-    }
-    rootDir = mkdtempSync(join(tmpdir(), 'i34-live-'));
-    mkdirSync(join(rootDir, 'vaults/org'), { recursive: true });
-    writeFileSync(join(rootDir, 'exograph.toml'), CONFIG);
-    writeFileSync(join(rootDir, 'vaults/org/handbook.md'), NOTE);
-    const synced = await run(['sync', '--root', rootDir, '--no-fetch']);
-    expect(synced.code, synced.stderr).toBe(0);
+  it.skipIf(!HAVE_BIN)(
+    'shows a stdio call and an HTTP call in under 500 ms',
+    async () => {
+      if (!existsSync(BIN)) throw new Error(`no exograph binary at ${BIN}`);
+      rootDir = mkdtempSync(join(tmpdir(), 'i34-live-'));
+      mkdirSync(join(rootDir, 'vaults/org'), { recursive: true });
+      writeFileSync(join(rootDir, 'exograph.toml'), CONFIG);
+      writeFileSync(join(rootDir, 'vaults/org/handbook.md'), NOTE);
+      const synced = await run(['sync', '--root', rootDir, '--no-fetch']);
+      expect(synced.code, synced.stderr).toBe(0);
 
-    const ui = await startUi(rootDir);
-    renderLive(ui.baseUrl, ui.token);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /trace/i }));
-    await screen.findByText('No calls yet. Live firing starts when an agent uses this memory.');
+      const ui = await startUi(rootDir);
+      renderLive(ui.baseUrl, ui.token);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      await screen.findByText('No calls yet. Live firing starts when an agent uses this memory.');
 
-    const agent = new StdioAgent(rootDir);
-    await agent.start();
-    await agent.call('search', { query: 'Thursday', scope: ['notes'] });
-    const stdioAt = performance.now();
-    const log = await screen.findByRole('log', { name: 'Live trace' });
-    await waitFor(() => {
-      expect(log).toHaveTextContent('search');
-      expect(log).toHaveTextContent('Thursday');
-    });
-    expect(performance.now() - stdioAt).toBeLessThan(BUDGET_MS);
+      const agent = new StdioAgent(rootDir);
+      await agent.start();
+      const searched = await agent.call('search', { query: 'Thursday', scope: ['notes'] });
+      expectToolOk(searched, 'stdio search');
+      const stdioAt = performance.now();
+      const log = await screen.findByRole('log', { name: 'Live trace' });
+      await waitFor(() => {
+        expect(log).toHaveTextContent('search');
+        expect(log).toHaveTextContent('Thursday');
+      });
+      expect(performance.now() - stdioAt).toBeLessThan(BUDGET_MS);
 
-    const issued = await run([
-      'credential',
-      'issue',
-      '--root',
-      rootDir,
-      '--as',
-      'agent:alice-assistant',
-    ]);
-    expect(issued.code, issued.stderr).toBe(0);
-    const credential = JSON.parse(issued.stdout);
-    if (!credential.token) throw new Error('credential issue printed no token');
+      const issued = await run([
+        'credential',
+        'issue',
+        '--root',
+        rootDir,
+        '--as',
+        'agent:alice-assistant',
+      ]);
+      expect(issued.code, issued.stderr).toBe(0);
+      const credential = JSON.parse(issued.stdout);
+      if (!credential.token) throw new Error('credential issue printed no token');
 
-    const httpAddr = await startHttp(rootDir);
-    const init = await mcpPost(httpAddr, credential.token, undefined, {
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'live-http', version: '0.2' },
-      },
-    });
-    await mcpPost(httpAddr, credential.token, init.session ?? undefined, {
-      jsonrpc: '2.0',
-      method: 'notifications/initialized',
-    });
-    await mcpPost(httpAddr, credential.token, init.session ?? undefined, {
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/call',
-      params: { name: 'read', arguments: { note: 'handbook.md', vault: 'org' } },
-    });
-    const httpAt = performance.now();
-    await waitFor(() => {
-      expect(log).toHaveTextContent('read');
-      expect(log).toHaveTextContent('handbook');
-    });
-    expect(performance.now() - httpAt).toBeLessThan(BUDGET_MS);
-  }, 90_000);
+      const httpAddr = await startHttp(rootDir);
+      const init = await mcpPost(httpAddr, credential.token, undefined, {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'live-http', version: '0.2' },
+        },
+      });
+      await mcpPost(httpAddr, credential.token, init.session ?? undefined, {
+        jsonrpc: '2.0',
+        method: 'notifications/initialized',
+      });
+      const read = await mcpPost(httpAddr, credential.token, init.session ?? undefined, {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'read', arguments: { note: 'handbook.md', vault: 'org' } },
+      });
+      expectToolOk(jsonRpc(read.text), 'HTTP read');
+      const httpAt = performance.now();
+      await waitFor(() => {
+        expect(log).toHaveTextContent('read');
+        expect(log).toHaveTextContent('handbook');
+      });
+      expect(performance.now() - httpAt).toBeLessThan(BUDGET_MS);
+    },
+    90_000,
+  );
 });

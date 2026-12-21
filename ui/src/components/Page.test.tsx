@@ -1,28 +1,67 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { Page } from './Page';
 
+/** A container with a focused field, as a dialog or the trace drawer holds focus. */
+function focusedIn(attributes: Record<string, string>): HTMLInputElement {
+  const container = document.createElement('div');
+  for (const [name, value] of Object.entries(attributes)) container.setAttribute(name, value);
+  const field = document.createElement('input');
+  field.setAttribute('aria-label', 'Search commands');
+  container.append(field);
+  document.body.append(container);
+  field.focus();
+  return field;
+}
+
+function heading(name: string) {
+  return screen.getByRole('heading', { name, level: 1 });
+}
+
 describe('a view heading', () => {
-  it('takes focus after the first view, and leaves an open dialog focused', () => {
-    const first = render(<Page title="Atlas">first</Page>);
-    first.unmount();
+  beforeAll(() => {
+    // The first view, on load, does not take focus; every later one does.
+    render(<Page title="Atlas">first</Page>).unmount();
+  });
 
-    const second = render(<Page title="Search">second</Page>);
-    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toHaveFocus();
-    second.unmount();
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
 
-    const dialog = document.createElement('div');
-    dialog.setAttribute('role', 'dialog');
-    const field = document.createElement('input');
-    field.setAttribute('aria-label', 'Search commands');
-    dialog.append(field);
-    document.body.append(dialog);
-    field.focus();
+  it('takes focus after a route change', () => {
+    render(<Page title="Search">second</Page>);
+    expect(heading('Search')).toHaveFocus();
+  });
 
+  it('leaves focus in an open modal dialog, such as the palette', () => {
+    const field = focusedIn({ role: 'dialog', 'aria-modal': 'true' });
     render(<Page title="Activity">third</Page>);
     expect(field).toHaveFocus();
-    expect(screen.getByRole('heading', { name: 'Activity', level: 1 })).not.toHaveFocus();
-    dialog.remove();
+    expect(heading('Activity')).not.toHaveFocus();
+  });
+
+  it('does not take focus while a modal dialog is open, even with focus outside it', () => {
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.append(modal);
+    const outside = focusedIn({});
+    render(<Page title="Review">fourth</Page>);
+    expect(outside).toHaveFocus();
+  });
+
+  it('leaves focus in the trace drawer, which is not modal', () => {
+    const field = focusedIn({ 'data-overlay': '' });
+    render(<Page title="Status">fifth</Page>);
+    expect(field).toHaveFocus();
+    expect(heading('Status')).not.toHaveFocus();
+  });
+
+  it('takes focus from a control outside any overlay', () => {
+    const field = focusedIn({});
+    render(<Page title="Inspector">sixth</Page>);
+    expect(field).not.toHaveFocus();
+    expect(heading('Inspector')).toHaveFocus();
   });
 });

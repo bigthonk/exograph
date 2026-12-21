@@ -4,6 +4,16 @@ import { useEffect, useRef, type ReactNode } from 'react';
 let shownBefore = false;
 
 /**
+ * Whether a modal dialog is open, or focus is in a dialog or an overlay that marks
+ * itself with `data-overlay` (the trace drawer, which is not modal).
+ */
+function overlayHoldsFocus(): boolean {
+  if (document.querySelector('[role="dialog"][aria-modal="true"]')) return true;
+  const active = document.activeElement;
+  return active instanceof Element && active.closest('[role="dialog"], [data-overlay]') !== null;
+}
+
+/**
  * A view's frame: its one h1 (the sidebar title, and the document's), a line under it,
  * and its content, in a column of at most 1120px padded 24px, 16px below 768px (design
  * spec, section 4). After a route change the h1 takes focus (section 7).
@@ -27,12 +37,9 @@ export function Page({
     document.title = `${title} · Exograph`;
   }, [title]);
   useEffect(() => {
-    // A view can finish loading after a dialog has opened, for example a lazy atlas
-    // under Cmd+K. The heading must not take focus back from that dialog.
-    const active = document.activeElement;
-    const inDialog = active instanceof Element && active.closest('[role="dialog"]') !== null;
-    const dialogOpen = document.querySelector('[role="dialog"]') !== null;
-    if (shownBefore && !dialogOpen && !inDialog) heading.current?.focus();
+    // A view can finish loading after a dialog or overlay has opened, for example a
+    // lazy atlas under Cmd+K. The heading must not take focus back from it.
+    if (shownBefore && !overlayHoldsFocus()) heading.current?.focus();
     shownBefore = true;
   }, []);
   return (

@@ -1,9 +1,10 @@
 // The trace drawer in the signed-in frame: design spec 8.6, 9, 11 and 13.8.
 
+import { useState, type ReactNode } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
 import { KeyboardContext } from '../keyboard/context';
@@ -13,6 +14,29 @@ import { createFixtureSource, finishedCall, FIXTURE_EVENTS } from './fixture';
 import { LiveHost } from './LiveHost';
 import type { LiveSource } from './types';
 
+/** The frame quiets character keys while a registered overlay is open. */
+function FrameKeyboard({ children }: { children: ReactNode }) {
+  const [overlays, setOverlays] = useState(0);
+  return (
+    <KeyboardContext.Provider
+      value={{
+        characterKeys: true,
+        setCharacterKeys: () => undefined,
+        overlayOpen: overlays > 0,
+        openKeyboardMap: () => undefined,
+        registerOverlay: () => {
+          setOverlays((n) => n + 1);
+          return () => {
+            setOverlays((n) => n - 1);
+          };
+        },
+      }}
+    >
+      {children}
+    </KeyboardContext.Provider>
+  );
+}
+
 function renderHost(
   source: LiveSource | null = createFixtureSource({ delayMs: 0, gapMs: 0 }),
   path = '/atlas',
@@ -21,22 +45,19 @@ function renderHost(
     <ThemeProvider>
       <SessionProvider client={fakeClient()}>
         <MemoryRouter initialEntries={[path]}>
-          <KeyboardContext.Provider
-            value={{
-              characterKeys: true,
-              setCharacterKeys: () => undefined,
-              overlayOpen: false,
-              openKeyboardMap: () => undefined,
-            }}
-          >
+          <FrameKeyboard>
             <LiveHost {...(source ? { source } : {})} />
-          </KeyboardContext.Provider>
+          </FrameKeyboard>
         </MemoryRouter>
       </SessionProvider>
     </ThemeProvider>,
   );
   return source;
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('the live trace drawer', () => {
   it('starts collapsed, with the latest visible call on the handle', async () => {
@@ -147,6 +168,10 @@ describe('the live trace drawer', () => {
     await screen.findByRole('button', { name: /trace/i });
     await user.keyboard('t');
     expect(await screen.findByRole('log', { name: 'Live trace' })).toBeInTheDocument();
+    await user.keyboard('t');
+    expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+    await user.keyboard('t');
+    expect(await screen.findByRole('log', { name: 'Live trace' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /trace/i })).toBeInTheDocument();
@@ -228,7 +253,6 @@ describe('the live trace drawer', () => {
     );
     renderHost(null);
     expect(await screen.findByRole('button', { name: /trace/i })).toBeInTheDocument();
-    vi.unstubAllGlobals();
   });
 
   it('keeps the paused session when another session arrives', async () => {
