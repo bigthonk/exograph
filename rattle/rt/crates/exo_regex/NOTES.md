@@ -319,8 +319,9 @@ Changes from the twin's code, none of them visible from outside:
    compiles to no code, which matches the empty span; and a `Repeat` with `min > max`
    matches nothing here, and compiles to `max` copies. The lowering builds an `Alt` only
    from two or more branches, and the parser refuses `{m,n}` with `m > n`, but no
-   contract says so; the checker of property 13 refuses both shapes rather than assume
-   they never come.
+   contract says so; the checker of property 13 refuses both shapes wherever they would
+   be compiled, rather than assume they never come (under `{0}` nothing is compiled, and
+   the empty span is what the node means there).
 13. **What a search reports, the pattern matches.** `Regex` keeps the lowered tree it
    was compiled from (`hir`), with the ghost invariant `specs.CompiledFrom hir program`.
    `find`, `find_at` and `find_at_with` ensure `specs.HirMatches program.classes text
