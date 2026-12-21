@@ -18,8 +18,8 @@
 //!   of strict DER, the validity times included (all but a `signature_algorithm` of
 //!   None), and it fails closed on extensions (`specs/Extensions.antt`);
 //! - `verify_signature` answers what RSASSA-PKCS1-v1_5 and RSASSA-PSS verification
-//!   (exo_rsa_rt's specs) and FIPS 186-5 ECDSA verification (exo_ecdsa_rt's `verifies`,
-//!   given that the curve's p is prime) answer (`specs/Sig.antt`);
+//!   (exo_rsa_rt's specs) and FIPS 186-5 ECDSA verification (exo_ecdsa_rt's `verifies`)
+//!   answer (`specs/Sig.antt`);
 //! - `matches_dns_name` and `matches_ip` compute the byte-level RFC 6125 matching of
 //!   `specs/Name.antt`.
 

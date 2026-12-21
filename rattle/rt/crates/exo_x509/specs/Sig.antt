@@ -2,14 +2,14 @@
 -- Under an RSA key the answer is RFC 8017's verification operation with the algorithm's
 -- hash (FIPS 180-4), as exo_rsa_rt states it. Under an EC key it is FIPS 186-5's ECDSA
 -- verification (exo_ecdsa_rt's `verifies`) of the algorithm's digest of the message, on
--- the point of the SEC 1 key and the (r, s) of the strict-DER signature. exo_ecdsa_rt
--- proves that given `Inverts` (the curve's p is prime), so the EC answer is stated under
--- that hypothesis too.
+-- the point of the SEC 1 key and the (r, s) of the strict-DER signature, with no
+-- hypothesis: exo_ecdsa_rt proves its curves' p prime (`inverts`) and states its verdict
+-- outright.
 
 from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, true, ℕ, ⊤, ◌∷◌, ◌≡◌, ◌⊎◌
 from Rattle.core.specs.Numbers.Bits use of_big_endian
 from Rattle.exo_der_rt.specs use expect, oid, read, small_unsigned
-from Rattle.exo_ecdsa_rt.specs use Inverts, Point, Which, be, der_signature, key_of, p256, p384, verifies
+from Rattle.exo_ecdsa_rt.specs use Point, Which, be, der_signature, key_of, p256, p384, verifies
 from Rattle.exo_rsa_rt.specs use Acceptable, IsKeyOf, Key, Pkcs1Verifies, PssVerifies, hash_len, hash_of
 from Rattle.exo_x509_rt.specs.Extensions use OptIs
 from Rattle.exo_rsa_rt.types use Hash, Sha256, Sha384, Sha512
@@ -62,12 +62,11 @@ ec_which P256 = p256
 ec_which P384 = p384
 
 -- FIPS 186-5's answer for an ECDSA algorithm under the key point `q`: the algorithm's
--- digest of `m`, and the signature `s` strict DER of (r, t), checked by `verifies` when p
--- is prime.
+-- digest of `m`, and the signature `s` strict DER of (r, t), checked by `verifies`.
 abbrev pub EcVerdict : sig-SignatureAlgorithm → cert-Curve → Point → List ℕ → List ℕ → Bool → Type 0
 EcVerdict alg c q m s b =
     (r t : List ℕ) × (der_signature s ≡ Some (r, t))
-      × (Inverts (ec_which c) → verifies (ec_which c) q (hash_of (hash_of_alg alg) m) (be r) (be t) ≡ b)
+      × (verifies (ec_which c) q (hash_of (hash_of_alg alg) m) (be r) (be t) ≡ b)
 
 -- `Ok` under an EC key: an ECDSA algorithm, key bytes that are a point on the curve
 -- (SEC 1, uncompressed), and a signature that FIPS 186-5 accepts.
