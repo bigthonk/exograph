@@ -53,6 +53,7 @@ pub mod Digits
 pub mod Keys
 pub mod Flat
 pub mod Tokens
+pub mod Lex
 pub mod Nest
 pub mod Read
 pub from Rattle.exo_config_rt.crate.proofs.Digits use
@@ -65,6 +66,16 @@ pub from Rattle.exo_config_rt.crate.proofs.Flat use
     document-impl-Builder-a-document-returns-clause-flat,
     document-impl-Builder-a-document-loop-self-preserved,
     strings-slice-returns-clause-sliced
+pub from Rattle.exo_config_rt.crate.proofs.Lex use
+    lexer-starts_with-returns-clause-prefix,
+    lexer-literal_string_end-returns-then-bytes-eq39-clause-closed,
+    lexer-literal_string_end-returns-then-bytes-eq10-clause-closed,
+    lexer-literal_string_end-loop-at-preserved,
+    lexer-byte_at-returns-clause-got, lexer-next_token-returns-clause-equals, lexer-next_token-returns-clause-newline,
+    lexer-next_token-returns-clause-space_equals, lexer-next_token-returns-clause-space_quote,
+    lexer-next_token-returns-clause-key, lexer-next_token-returns-clause-literal, lexer-next_token-returns-clause-moves,
+    lexer-next_token-loop-end-preserved, lexer-next_token-loop-end-in-Atom-preserved,
+    lexer-lex-loop-at-init, lexer-lex-loop-at-preserved, lexer-lex-returns-clause-flat
 pub from Rattle.exo_config_rt.crate.proofs.Tokens use
     events-impl-Parser-a-next-returns-clause-ended, events-impl-Parser-a-next_if-returns-clause-taken_space,
     events-impl-Parser-a-next_if-returns-clause-taken_equals,

@@ -35,6 +35,7 @@ const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 
 fn starts_with(bytes: &[u8], at: usize, text: &[u8]) -> bool
     ensures { (result ≡ true) → (at ≤ length bytes.now) }
+    ensures prefix { result ≡ true → take (length text.now) (drop at bytes.now) ≡ text.now }
 {
     match bytes.get(at..at.saturating_add(text.len())) {
         Some(part) => part == text,
@@ -42,12 +43,20 @@ fn starts_with(bytes: &[u8], at: usize, text: &[u8]) -> bool
     }
 }
 
-fn byte_at(bytes: &[u8], at: usize) -> Option<u8> {
-    bytes.get(at).copied()
+fn byte_at(bytes: &[u8], at: usize) -> Option<u8>
+    ensures got { result ≡ specs.nth_byte bytes.now at }
+{
+    match bytes.get(at) {
+        Some(b) => Some(*b),
+        None => None,
+    }
 }
 
 /// True for the bytes that end an atom.
-fn starts_a_token(b: u8) -> bool {
+fn starts_a_token(b: u8) -> bool
+    ensures bare { specs.bare_byte b ≡ true → result ≡ false }
+    ensures space { b ≡ 32 → result ≡ true }
+{
     matches!(
         b,
         b'.' | b'=' | b',' | b'[' | b']' | b'{' | b'}' | b' ' | b'\t' | b'#' | b'\r' | b'\n'
@@ -57,6 +66,10 @@ fn starts_a_token(b: u8) -> bool {
 /// The end of the literal string that opens at `start`.
 fn literal_string_end(bytes: &[u8], start: usize) -> usize
     ensures { (start < length bytes.now → start < result) × (result ≤ length bytes.now) }
+    ensures closed {
+        (text rest : _) → drop start bytes.now ≡ 39 ∷ (text ++ (39 ∷ rest)) → specs.AllBytes specs.text_byte text
+          → result ≡ start + length text + 2
+    }
 {
     let mut at = match start.checked_add(1) {
         Some(at) => at,
@@ -154,9 +167,114 @@ fn basic_string_end(bytes: &[u8], start: usize) -> usize
     bytes.len()
 }
 
+/// The token that starts at `at`, inside `bytes`.
+fn next_token(bytes: &[u8], at: usize) -> Token
+    requires { at < length bytes.now }
+    ensures moves {
+        (result.span.start ≡ at) × (at < result.span.end) × (result.span.end ≤ length bytes.now)
+    }
+    ensures key {
+        (key rest : _) → drop at bytes.now ≡ key ++ (32 ∷ rest) → 0 < length key
+          → specs.AllBytes specs.bare_byte key
+          → result ≡ specs.token_at types.lexer-TokenKind.Atom at (at + length key)
+    }
+    ensures space_equals {
+        (rest : _) → drop at bytes.now ≡ 32 ∷ (61 ∷ rest)
+          → result ≡ specs.token_at types.lexer-TokenKind.Whitespace at (at + 1)
+    }
+    ensures space_quote {
+        (rest : _) → drop at bytes.now ≡ 32 ∷ (39 ∷ rest)
+          → result ≡ specs.token_at types.lexer-TokenKind.Whitespace at (at + 1)
+    }
+    ensures equals {
+        (rest : _) → drop at bytes.now ≡ 61 ∷ rest
+          → result ≡ specs.token_at types.lexer-TokenKind.Equals at (at + 1)
+    }
+    ensures literal {
+        (text rest : _) → drop at bytes.now ≡ 39 ∷ (text ++ (39 ∷ (10 ∷ rest)))
+          → specs.AllBytes specs.text_byte text
+          → result ≡ specs.token_at types.lexer-TokenKind.LiteralString at (at + length text + 2)
+    }
+    ensures newline {
+        (rest : _) → drop at bytes.now ≡ 10 ∷ rest
+          → result ≡ specs.token_at types.lexer-TokenKind.Newline at (at + 1)
+    }
+{
+    let b = bytes[at];
+    let kind = match b {
+        b'.' => TokenKind::Dot,
+        b'=' => TokenKind::Equals,
+        b',' => TokenKind::Comma,
+        b'[' => TokenKind::LeftSquare,
+        b']' => TokenKind::RightSquare,
+        b'{' => TokenKind::LeftCurly,
+        b'}' => TokenKind::RightCurly,
+        b'\n' => TokenKind::Newline,
+        b' ' | b'\t' => TokenKind::Whitespace,
+        b'#' => TokenKind::Comment,
+        b'\r' => TokenKind::Newline,
+        b'\'' => {
+            if starts_with(bytes, at, b"'''") {
+                TokenKind::MlLiteralString
+            } else {
+                TokenKind::LiteralString
+            }
+        }
+        b'"' => {
+            if starts_with(bytes, at, b"\"\"\"") {
+                TokenKind::MlBasicString
+            } else {
+                TokenKind::BasicString
+            }
+        }
+        _ => TokenKind::Atom,
+    };
+    let end = match kind {
+        TokenKind::Whitespace => {
+            let mut end = at.saturating_add(1);
+            while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
+                end += 1;
+            }
+            end
+        }
+        TokenKind::Comment => {
+            let mut end = at.saturating_add(1);
+            while end < bytes.len() && bytes[end] != b'\r' && bytes[end] != b'\n' {
+                end += 1;
+            }
+            end
+        }
+        TokenKind::Newline => {
+            if b == b'\r' && matches!(byte_at(bytes, at + 1), Some(b'\n')) {
+                at + 2
+            } else {
+                at + 1
+            }
+        }
+        TokenKind::LiteralString => literal_string_end(bytes, at),
+        TokenKind::MlLiteralString => ml_string_end(bytes, at, b'\'', false),
+        TokenKind::BasicString => basic_string_end(bytes, at),
+        TokenKind::MlBasicString => ml_string_end(bytes, at, b'"', true),
+        TokenKind::Atom => {
+            let mut end = at.saturating_add(1);
+            while end < bytes.len() && !starts_a_token(bytes[end]) {
+                end += 1;
+            }
+            end
+        }
+        _ => at + 1,
+    };
+    Token {
+        kind,
+        span: Span::new(at, end),
+    }
+}
+
 /// The tokens of `input`, the last one [`TokenKind::Eof`]. A byte order mark at the
 /// start is skipped. Every span starts and ends between characters.
-pub fn lex(input: &str) -> Vec<Token> {
+pub fn lex(input: &str) -> Vec<Token>
+    ensures flat { specs.Lexes input.now result }
+{
     let bytes = input.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;
@@ -164,75 +282,9 @@ pub fn lex(input: &str) -> Vec<Token> {
         at = BOM.len();
     }
     while at < bytes.len() {
-        let start = at;
-        let b = bytes[at];
-        let kind = match b {
-            b'.' => TokenKind::Dot,
-            b'=' => TokenKind::Equals,
-            b',' => TokenKind::Comma,
-            b'[' => TokenKind::LeftSquare,
-            b']' => TokenKind::RightSquare,
-            b'{' => TokenKind::LeftCurly,
-            b'}' => TokenKind::RightCurly,
-            b'\n' => TokenKind::Newline,
-            b' ' | b'\t' => TokenKind::Whitespace,
-            b'#' => TokenKind::Comment,
-            b'\r' => TokenKind::Newline,
-            b'\'' => {
-                if starts_with(bytes, at, b"'''") {
-                    TokenKind::MlLiteralString
-                } else {
-                    TokenKind::LiteralString
-                }
-            }
-            b'"' => {
-                if starts_with(bytes, at, b"\"\"\"") {
-                    TokenKind::MlBasicString
-                } else {
-                    TokenKind::BasicString
-                }
-            }
-            _ => TokenKind::Atom,
-        };
-        at = match kind {
-            TokenKind::Whitespace => {
-                let mut end = at.saturating_add(1);
-                while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
-                    end += 1;
-                }
-                end
-            }
-            TokenKind::Comment => {
-                let mut end = at.saturating_add(1);
-                while end < bytes.len() && bytes[end] != b'\r' && bytes[end] != b'\n' {
-                    end += 1;
-                }
-                end
-            }
-            TokenKind::Newline => {
-                if b == b'\r' && byte_at(bytes, at + 1) == Some(b'\n') {
-                    at + 2
-                } else {
-                    at + 1
-                }
-            }
-            TokenKind::LiteralString => literal_string_end(bytes, at),
-            TokenKind::MlLiteralString => ml_string_end(bytes, at, b'\'', false),
-            TokenKind::BasicString => basic_string_end(bytes, at),
-            TokenKind::MlBasicString => ml_string_end(bytes, at, b'"', true),
-            TokenKind::Atom => {
-                let mut end = at.saturating_add(1);
-                while end < bytes.len() && !starts_a_token(bytes[end]) {
-                    end += 1;
-                }
-                end
-            }
-            _ => at + 1,
-        };
-        tokens.push(Token {
-            kind,
-            span: Span::new(start, at),
-        });
+        let token = next_token(bytes, at);
+        at = token.span.end;
+        tokens.push(token);
     }
     tokens.push(Token {
         kind: TokenKind::Eof,

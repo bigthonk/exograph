@@ -10,9 +10,9 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,712 lines of code (unit tests inside source files counted as code)
+The crate is 6,767 lines of code (unit tests inside source files counted as code)
 besides the tests in `src/tests.rt` (1,170), the differential tests (839) and the
-corpus (1,287). The specs are 820 lines and the proofs 4,101. A later
+corpus (1,287). The specs are 824 lines and the proofs 4,799. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -22,7 +22,7 @@ the typed config (`raw`, `plain`, `config`, `init`).
 `bazel build //rt/crates/exo_config:exo_config_rt` proves the library theorem and
 the tests theorem. No goal uses `proved = False`.
 
-- **Totality.** The crate is `#![total]`, and 228 of its 233 functions outside
+- **Totality.** The crate is `#![total]`, and 229 of its 234 functions outside
   the tests are total: they end, do no IO, and discharge every index, slice, cast
   and overflow. The five `#[partial]` ones do IO (see "Not total"). Loops have
   invariants and measures in `proofs/Invariants.antt`. Recursion of `on_array` and
@@ -146,7 +146,23 @@ the tests theorem. No goal uses `proved = False`.
   part of `parse_toml` after the lexer, ensures (`flat`)
   `specs.Lexes input.now tokens.now → result ≡ Ok table → specs.Parses input.now table`:
   when the tokens are those of the lines (`flat_tokens`), an `Ok` table holds what
-  the lines say. It is auto-proved from two layers.
+  the lines say. It is auto-proved from two layers. `lex` ensures (`flat`)
+  `specs.Lexes input.now result`, so `parse_toml` itself ensures (`parses`)
+  `result ≡ Ok table → specs.Parses input.now table`, with no premise.
+  - *The lexer.* `next_token`, the body of `lex`'s loop, says which token starts
+    at `at` when the bytes from `at` are a key and a space (`key`), a space and
+    `=` or `'` (`space_equals`, `space_quote`), `=` (`equals`), a literal string
+    and a line feed (`literal`), or a line feed (`newline`), and that the token
+    starts at `at` and ends after it, within the bytes (`moves`). That rests on
+    `starts_with` (`prefix`), `byte_at` (`got`), `starts_a_token` (`bare`,
+    `space`), `literal_string_end` (`closed`) and loop invariants for the
+    white-space, comment and atom scans. `lex`'s loop keeps "the tokens are the
+    first `i` of `flat_tokens lines 0` and `at` is where token `i` starts";
+    `lex_step` (`proofs/Lex.antt`) splits `i` into line `i / 6` and token `i % 6`
+    of it and turns `next_token`'s clauses into "the token is token `i`". The text
+    of lines does not start with a byte order mark (`no_bom`), and the loop ends
+    at token `6 n`, the end (`start_below`). The hand answers are in
+    `proofs/Lex.antt`.
   - *The event parser.* `parse_events` ensures (`flat`) that the tokens of lines
     give the events of lines (`flat_events`), span for span. `Parser::document`'s
     loop keeps "at `6 d`, `d ≤ length lines`, the events of the first `d` lines
@@ -168,8 +184,11 @@ the tests theorem. No goal uses `proved = False`.
     for the `BTreeMap`. The hand answers are in `proofs/Flat.antt`.
   Plants: `newline` pushing a `Whitespace` event and `key_val_sep` pushing
   `span.before()` were each refused (`pushed`), and so was `key_value` claiming
-  `at + 5`. `lines_of_the_flat_subset` (`src/tests.rt`) runs the whole reader on
-  such lines, and the lexer test of the same name checks their tokens.
+  `at + 5`. In the lexer, `=` giving a `Comma` (`equals`), the end token at
+  `Span::new(0, at)` (`lex`'s `flat`) and `literal_string_end` returning `at + 2`
+  after the quote were each refused. `lines_of_the_flat_subset` (`src/tests.rt`)
+  runs the whole reader on such lines, and the lexer test of the same name checks
+  their tokens.
 - **Agreement with the twin** is checked, not proved. `src/differential.rt`
   compares the TOML dump (integers by radix and digits, floats by their stored
   text, plus spans, `of_tables`, and the table flags) and a full typed dump
@@ -325,12 +344,6 @@ No goal uses `proved = False`. These are things the contracts do not say:
   holds, not that a file with good settings is returned. `schema` goes through
   the same reader; no contract of `Config::parse` names it beyond `schema = 2`
   being required.
-- **The lexer is not proved to give the tokens of the subset.** `parse_tokens`
-  takes `specs.Lexes text tokens` as a premise; `lex` has no contract that its
-  tokens are `flat_tokens lines 0` for `render lines`, so `parse_toml` itself
-  states only the depth. `lexer::tests::lines_of_the_flat_subset` compares the
-  kinds and spans of two such lines and of the empty text with `flat_tokens`, and
-  `tests::lines_of_the_flat_subset` runs the whole reader on three lines.
 - **`Parses` is soundness only, and only for the subset.** It says what an `Ok`
   table holds, not that the lines give `Ok` (a repeated key is refused, and
   nothing proves that distinct keys are accepted), and it says nothing of text
