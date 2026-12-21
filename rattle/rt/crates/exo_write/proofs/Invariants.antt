@@ -11,12 +11,13 @@ from Rattle.exo_write_rt.crate.given use
     validate-count_matches-given, insert-rendered-given, core-is_old_with_runs_inserted-given,
     core-insert_block-given, authors-owners_line-given, authors-chain_line-given,
     authors-owner_texts-given, authors-owners_of_pairs-given, authors-stray_owner-given, authors-in_chain-given,
+    types-same_texts-given, types-same_owners-given,
     logline-grown-given, store-impl-RootState-new-given, writelog-impl-LineReader-R-fill-given,
     writelog-impl-LineReader-R-next_line-given, logjson-impl-Reader-a-after_space-given, logjson-impl-Reader-a-hex4-given, logjson-impl-Reader-a-ident-given, logjson-impl-Reader-a-skip_digits-given, logjson-impl-Reader-a-skip_string_body-given, logjson-impl-Reader-a-string_body-given, logjson-impl-Reader-a-strings-given, logjson-impl-Reader-a-tools-given, logjson-impl-Reader-a-u64-given, logjson-impl-Reader-a-list-given, logjson-impl-Reader-a-record-given, logjson-impl-Reader-a-skip_value-given
 from Rattle.exo_write_rt.specs use
     in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
     split_slash, split_from, any_bad, any_dash, any_hidden, rendered, owners_text, owners_from,
-    map_entries, owner_go, owner_pairs, inserts, OwnerEntry, chain_line
+    map_entries, owner_go, owner_pairs, inserts, OwnerEntry, chain_line, texts_eq, owners_eq
 from std.List use ◌++◌
 from Rattle.std.specs.Collections.BTree use Each
 from Rattle.exo_access_rt.specs.Access use has_text
@@ -104,6 +105,22 @@ authors-stray_owner = record {
 abbrev pub authors-in_chain {𝓁} : authors-in_chain-given {𝓁, _}
 authors-in_chain = record {
   loop-id = λ now. has_text now.chain.now now.name.now ≡ has_text now.id-iterator now.name.now;
+}
+
+-- What is left of the one list against what is left of the other answers as the whole
+-- lists do: every text passed so far was the same.
+abbrev pub types-same_texts {𝓁} : types-same_texts-given {𝓁, _}
+types-same_texts = record {
+  loop-x = λ now. texts_eq now.a.now now.b.now ≡ texts_eq now.x-iterator now.rest.now;
+}
+
+abbrev pub types-same_owners {𝓁} : types-same_owners-given {𝓁, _}
+types-same_owners = record {
+  loop-key = λ now.
+    (owners_eq (map_entries now.a.now) (map_entries now.b.now)
+      ≡ owners_eq now.key-iterator.left now.theirs.left)
+    × (now.key-iterator.len ≡ length now.key-iterator.left)
+    × (now.theirs.len ≡ length now.theirs.left);
 }
 
 abbrev pub authors-owners_line {𝓁} : authors-owners_line-given {𝓁, _}

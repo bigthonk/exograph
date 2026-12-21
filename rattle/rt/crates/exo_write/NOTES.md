@@ -26,7 +26,8 @@ of pull requests to main, each opened after the previous one merges.
 | 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan`, the author comparisons and `in_write_order` `#[total]` after `exo_vault_rt`'s total derives (#176) | done (#188) |
 | 6 | `authors::parse_record`/`render_record`, `writelog::LineReader` and the users of `store`'s mutexes `#[total]`; author records read back what they write, field by field; `locate`'s base, with `canonicalize` and `symlink_metadata` behind contracts at the IO edge | done (#227) |
 | 7 | Functional contracts for `exo_notes_rt`: `author_id`, `implicit_author`, `owners_line`, `Author::actor_name`, `Config::agent`, `Config::legacy_kind` | done (#244) |
-| 8 | The author round trip past the text: H-id and H-decode discharged (`id_of_salted`, `decode_v2`, the owners line read byte by byte, and the map its pairs build) | this PR |
+| 8 | The author round trip past the text: H-id and H-decode discharged (`id_of_salted`, `decode_v2`, the owners line read byte by byte, and the map its pairs build) | done (#267) |
+| 9 | Functional contracts for `exo_notes_rt`: `same_author` and `same_fields` (`specs.same_author`, `specs.same_fields`) | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -201,7 +202,8 @@ they are `#[total]` too.
   turns as entries. Each turn takes exactly one entry while any is left, so the last
   turn takes the last one and the result is the same (`exo_notes_rt`'s copy of the
   function does the same).
-- `types::same_author` and `authors::same_fields` are `#[total]`: they compare
+- `types::same_author` and `authors::same_fields` are `#[total]` (and since step 9 state
+  their answer, `specs/Same.antt`): they compare
   `AuthorKind`, `Option<Trust>` and `AuthorOrigin` through `types::same_kind`,
   `same_opt_trust` and `same_origin`, matches with the derived `==`'s answers. This
   crate's own derived `PartialEq` does not promise to end, and the types derive
@@ -318,7 +320,7 @@ say what they return (`specs/Config.antt`):
   - `implicit_author` defaulting to `mixed`;
   - `name_of` splitting on `>` (the build: the hand answer no longer checks).
 
-### Step 8 (this PR)
+### Step 8 (#267)
 
 `exo_access_rt` now states its round trips (#225): `Chain::parse` reads back the text
 of a chain (`texts.chain_text`), `to_strings` and `actor` say what they give, and
@@ -399,6 +401,46 @@ hypotheses are discharged. Only H-text, which waits on `exo_vault_rt`, is left.
   - `decode_v2` taking the actor from `for_whom`;
   - `in_chain` answering `false` on a match;
   - `owners_of_pairs` refusing an agent rather than a non-agent.
+
+### Step 9 (this PR)
+
+`exo_notes_rt` picks an observation row's author with `same_author` (`Authors::place`)
+and a record with `same_fields` (`implicit_or_record`), so both now state their answer
+(`specs/Same.antt`):
+
+- `same_author(a, b) ≡ specs.same_author a b` and `same_fields(a, b) ≡ specs.same_fields
+  a b`. The spec is the `&&` of one comparison per field, in the code's order. Texts
+  compare with `text_eq` (as `str ==` does). The chain compares with `texts_eq`
+  (`list_eq text_eq`), and the owners' entries with `owners_eq` (`list_eq entry_eq`,
+  agent then owner). The enums compare by variant (`kind_eq`, `identity_trust_eq`,
+  `opt_trust_eq`, `origin_eq`), and an optional text with `opt_text_eq`. Each is true
+  exactly when the two sides are the same value: `text_eq-eq` in core's
+  `Lemmas.Text.Pattern` and `Decides-list_eq` in the std lemmas
+  (`compiler/lemmas/std/specs/Lemmas/Comparisons.antt`). A caller that wants that
+  equality needs those lemmas, which `specs/Same.antt` does not restate.
+- `String`'s `==` states no contract (see the library gaps), and neither, through it,
+  does `==` on `Vec<String>`, `Option<String>` or `BTreeMap<String, String>`. The fields
+  are therefore compared by new helpers in `types`, each with a contract:
+  - `same_text` (`as_str() ==`);
+  - `same_opt_text`;
+  - `same_texts`, a `for` loop over one slice and `split_first` on the other;
+  - `same_owners`, a `for` loop over one map's `iter()` and `next()` on the other's.
+  The loop invariants say that what is left compares as the whole does. For the map,
+  they also say that each iterator's `len` is the length of what it has left: `Reads`
+  ends with `len ≡ 0 ⊎ left ≡ []`, and the invariant turns that into `left ≡ []`.
+  `same_kind`, `same_trust`, `same_opt_trust` and `same_origin` (matches) state theirs
+  too. Every goal is proved by the default tactic; there are no hand answers.
+- The answers are those of the derived `==` they replace, field by field: `String ==`
+  is `as_str() ==` (`string.rt`), and `==` on a `Vec`, an `Option` or a `BTreeMap`
+  compares lengths and then entries in order.
+- The new test `same_author_and_same_fields_compare_every_field` changes one field at a
+  time, 20 ways (among them an owner's value, an extra or missing entry, a chain one
+  shorter or longer, `None` against `Some`). It checks both functions both ways round.
+- Planted bugs, each failing the trial:
+  - `same_owners` comparing only keys;
+  - `same_texts` answering `true` when the second list is longer;
+  - `same_author` without the origin;
+  - `same_opt_text` taking `None` as equal to `Some`.
 
 ## Proved
 
@@ -519,6 +561,11 @@ goal is closed with `proved = False`, and there is no axiom.
   - in `entry_at`, a `NotFound` returned as `Err`;
   - in `locate`, a missing vault answered under `vaults_dir` rather than `vault_dir`.
 
+- **Author comparisons** (`specs/Same.antt`, step 9): `same_author ≡ specs.same_author`
+  and `same_fields ≡ specs.same_fields`, field by field, through `same_text`,
+  `same_texts`, `same_opt_text`, `same_owners` and the enum matches, each with its own
+  contract.
+
 ## Open goals
 
 - Every function of the library that does no IO is `#[total]`, or total when it may
@@ -625,6 +672,8 @@ note's is not among these (A1).
 - `<[String]>::contains` states its answer through `T-PartialEq.eq`, and `String`'s
   `eq` (`library/std/src/string.rt`) states no contract of its own, so
   `authors::in_chain` compares `as_str()`s in a loop instead (contract: `has_text`).
+  For the same reason `same_author` and `same_fields` compare their texts, lists and
+  maps with `types::same_text`, `same_texts`, `same_opt_text` and `same_owners` (step 9).
 - A `PathBuf`'s `Deref` to `Path` gives only `lends`, which the tactic does not take
   to the bytes; `PathBuf::as_path` states `result.bytes.now ≡ self.now.bytes`.
 - `NoteDate`'s `Display` is `#[total]` but does not state that it never fails, so a

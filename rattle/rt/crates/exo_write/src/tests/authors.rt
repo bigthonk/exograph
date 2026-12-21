@@ -72,6 +72,53 @@ fn example_v2() -> Author {
     }
 }
 
+/// `same_author` is false when any one field differs, `same_fields` when any but the id
+/// and the origin does; both are true of an author and its copy.
+#[test]
+fn same_author_and_same_fields_compare_every_field() {
+    let base = example_v2();
+    assert!(crate::types::same_author(&base, &base.clone()));
+    assert!(same_fields(&base, &base.clone()));
+    let changes: Vec<(bool, fn(&mut Author))> = vec![
+        (true, |a| a.id = "6907aef3".into()),
+        (true, |a| a.origin = AuthorOrigin::Implicit),
+        (false, |a| a.kind = AuthorKind::Mixed),
+        (false, |a| a.actor = "agent:review-bot2".into()),
+        (false, |a| {
+            a.chain.pop();
+        }),
+        (false, |a| a.chain.push("agent:more".into())),
+        (false, |a| a.chain[0] = "person:alicf".into()),
+        (false, |a| a.chain.clear()),
+        (false, |a| {
+            a.owners.insert("agent:review-bot".into(), "team:ops".into());
+        }),
+        (false, |a| {
+            a.owners.insert("agent:zz".into(), "team:ops".into());
+        }),
+        (false, |a| {
+            a.owners.remove("agent:alice-assistant");
+        }),
+        (false, |a| a.owners.clear()),
+        (false, |a| a.identity_trust = IdentityTrust::Local),
+        (false, |a| a.model = None),
+        (false, |a| a.model = Some("anthropic/claude-opus-5-4".into())),
+        (false, |a| a.model_trust = Some(Trust::Configured)),
+        (false, |a| a.model_trust = None),
+        (false, |a| a.harness = None),
+        (false, |a| a.harness = Some(String::new())),
+        (false, |a| a.harness_trust = None),
+    ];
+    for (n, (fields_same, change)) in changes.into_iter().enumerate() {
+        let mut other = base.clone();
+        change(&mut other);
+        assert!(!crate::types::same_author(&base, &other), "change {n}");
+        assert!(!crate::types::same_author(&other, &base), "change {n}");
+        assert_eq!(same_fields(&base, &other), fields_same, "change {n}");
+        assert_eq!(same_fields(&other, &base), fields_same, "change {n}");
+    }
+}
+
 #[test]
 fn the_contract_record_reads_and_writes_byte_for_byte() {
     assert_eq!(format!("{:?}", parse_record("6907aef2", EXAMPLE_V2.as_bytes())), format!("{:?}", Ok::<_, String>(example_v2())));

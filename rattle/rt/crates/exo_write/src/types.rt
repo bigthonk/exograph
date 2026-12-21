@@ -94,7 +94,9 @@ impl AuthorOrigin {
 
 /// Whether two identity trusts are the same (`IdentityTrust` has no `PartialEq`).
 #[total]
-pub fn same_trust(a: IdentityTrust, b: IdentityTrust) -> bool {
+pub fn same_trust(a: IdentityTrust, b: IdentityTrust) -> bool
+    ensures { result ≡ specs.identity_trust_eq a b }
+{
     match (a, b) {
         (IdentityTrust::Credential, IdentityTrust::Credential) => true,
         (IdentityTrust::Local, IdentityTrust::Local) => true,
@@ -106,7 +108,9 @@ pub fn same_trust(a: IdentityTrust, b: IdentityTrust) -> bool {
 /// derived one does not promise to end (`AuthorKind` derives `Debug`, which a
 /// `#[total]` mark on the type would not cover).
 #[total]
-pub fn same_kind(a: AuthorKind, b: AuthorKind) -> bool {
+pub fn same_kind(a: AuthorKind, b: AuthorKind) -> bool
+    ensures { result ≡ specs.kind_eq a b }
+{
     match (a, b) {
         (AuthorKind::Human, AuthorKind::Human) => true,
         (AuthorKind::Ai, AuthorKind::Ai) => true,
@@ -118,7 +122,9 @@ pub fn same_kind(a: AuthorKind, b: AuthorKind) -> bool {
 
 /// Whether two optional trusts are the same, as [`same_kind`] for `Option<Trust>`.
 #[total]
-pub fn same_opt_trust(a: Option<Trust>, b: Option<Trust>) -> bool {
+pub fn same_opt_trust(a: Option<Trust>, b: Option<Trust>) -> bool
+    ensures { result ≡ specs.opt_trust_eq a b }
+{
     match (a, b) {
         (None, None) => true,
         (Some(Trust::Configured), Some(Trust::Configured)) => true,
@@ -129,11 +135,79 @@ pub fn same_opt_trust(a: Option<Trust>, b: Option<Trust>) -> bool {
 
 /// Whether two origins are the same, as [`same_kind`] for `AuthorOrigin`.
 #[total]
-pub fn same_origin(a: AuthorOrigin, b: AuthorOrigin) -> bool {
+pub fn same_origin(a: AuthorOrigin, b: AuthorOrigin) -> bool
+    ensures { result ≡ specs.origin_eq a b }
+{
     match (a, b) {
         (AuthorOrigin::Record, AuthorOrigin::Record) => true,
         (AuthorOrigin::Implicit, AuthorOrigin::Implicit) => true,
         _ => false,
+    }
+}
+
+/// Whether two texts are the same, as `str ==` compares them (`String`'s `==` states no
+/// contract).
+#[total]
+pub fn same_text(a: &String, b: &String) -> bool
+    ensures { result ≡ specs.text_eq a.now b.now }
+{
+    a.as_str() == b.as_str()
+}
+
+/// Whether two optional texts are the same.
+#[total]
+pub fn same_opt_text(a: &Option<String>, b: &Option<String>) -> bool
+    ensures { result ≡ specs.opt_text_eq a.now b.now }
+{
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => x.as_str() == y.as_str(),
+        _ => false,
+    }
+}
+
+/// Whether two lists of texts are the same: as long, and the same text at each place.
+#[total]
+pub fn same_texts(a: &[String], b: &[String]) -> bool
+    ensures { result ≡ specs.texts_eq a.now b.now }
+{
+    let mut rest = b;
+    for x in a {
+        match rest.split_first() {
+            Some((y, more)) => {
+                if x.as_str() != y.as_str() {
+                    return false;
+                }
+                rest = more;
+            }
+            None => return false,
+        }
+    }
+    match rest.split_first() {
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// Whether two maps of texts are the same: the same entries, in key order.
+#[total]
+pub fn same_owners(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> bool
+    ensures { result ≡ specs.owners_eq (specs.map_entries a.now) (specs.map_entries b.now) }
+{
+    let mut theirs = b.iter();
+    for (key, value) in a.iter() {
+        match theirs.next() {
+            Some((k, v)) => {
+                if key.as_str() != k.as_str() || value.as_str() != v.as_str() {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    match theirs.next() {
+        Some(_) => false,
+        None => true,
     }
 }
 
@@ -161,16 +235,18 @@ pub struct Author {
 /// `PartialEq`: `IdentityTrust` has none, and a hand-written one in plain Rattle owes
 /// the laws of an equivalence.)
 #[total]
-pub fn same_author(a: &Author, b: &Author) -> bool {
-    a.id == b.id
+pub fn same_author(a: &Author, b: &Author) -> bool
+    ensures { result ≡ specs.same_author a.now b.now }
+{
+    same_text(&a.id, &b.id)
         && same_kind(a.kind, b.kind)
-        && a.actor == b.actor
-        && a.chain == b.chain
-        && a.owners == b.owners
+        && same_text(&a.actor, &b.actor)
+        && same_texts(a.chain.as_slice(), b.chain.as_slice())
+        && same_owners(&a.owners, &b.owners)
         && same_trust(a.identity_trust, b.identity_trust)
-        && a.model == b.model
+        && same_opt_text(&a.model, &b.model)
         && same_opt_trust(a.model_trust, b.model_trust)
-        && a.harness == b.harness
+        && same_opt_text(&a.harness, &b.harness)
         && same_opt_trust(a.harness_trust, b.harness_trust)
         && same_origin(a.origin, b.origin)
 }
