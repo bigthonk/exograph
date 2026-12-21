@@ -569,7 +569,7 @@ impl Parser<'_> {
 mod tests {
     use super::*;
     use crate::fold::fold_str;
-    use crate::trigram::tests::{Rng, tri};
+    use crate::trigram_tests::{Rng, tri};
 
     fn lit(s: &str) -> TrigramQuery {
         TrigramQuery::literal(s)

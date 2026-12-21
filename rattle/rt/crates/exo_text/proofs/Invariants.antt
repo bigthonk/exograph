@@ -8,7 +8,9 @@ from Rattle.exo_text_rt.crate.given use
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
-    digits-read_number-given
+    digits-read_number-given, trigram-impl-TrigramQuery-literal-given, trigram-impl-TrigramQuery-limited-given,
+    trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
+    trigram-impl-TrigramQuery-accepts_at-size-type
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
 from Rattle.exo_text_rt.specs.Store use decimal
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
@@ -209,4 +211,28 @@ digits-read_number = record {
       × (run_value now.value (drop now.at now.args.chars.now) ≡ run_value 0 (drop now.args.pos now.args.chars.now))
       × (now.at + run_len (drop now.at now.args.chars.now) ≡ now.args.pos + run_len (drop now.args.pos now.args.chars.now));
   loop-at-measure = λ now. length now.chars - now.at;
+}
+
+abbrev pub trigram-impl-TrigramQuery-literal {𝓁} : trigram-impl-TrigramQuery-literal-given {𝓁, _}
+trigram-impl-TrigramQuery-literal = record {
+  loop-c = λ now. ⊤;
+  loop-i = λ now. now.i ≤ length now.folded;
+}
+
+-- Every recursive reading of a query stops at depth 80 (`MAX_QUERY_DEPTH`).
+abbrev pub trigram-impl-TrigramQuery-terms_at-size {𝓁} : trigram-impl-TrigramQuery-terms_at-size-type {𝓁}
+trigram-impl-TrigramQuery-terms_at-size _ depth = 80 - depth
+
+abbrev pub trigram-impl-TrigramQuery-well_formed_at-size {𝓁} : trigram-impl-TrigramQuery-well_formed_at-size-type {𝓁}
+trigram-impl-TrigramQuery-well_formed_at-size _ depth = 80 - depth
+
+abbrev pub trigram-impl-TrigramQuery-accepts_at-size {𝓁} : trigram-impl-TrigramQuery-accepts_at-size-type {𝓁}
+trigram-impl-TrigramQuery-accepts_at-size _ _ depth = 80 - depth
+
+abbrev pub trigram-impl-TrigramQuery-limited {𝓁} : trigram-impl-TrigramQuery-limited-given {𝓁, _}
+trigram-impl-TrigramQuery-limited = record {
+  loop-part = λ now. ⊤;
+  loop-i = λ now. (length now.picked ≡ now.n) × (now.count ≤ now.i);
+  loop-tri = λ now. now.i + length now.tri-iterator ≡ length now.picked;
+  loop-part-2 = λ now. ⊤;
 }

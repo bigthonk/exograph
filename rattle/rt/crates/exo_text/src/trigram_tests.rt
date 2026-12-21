@@ -1,0 +1,208 @@
+#![dialect(Rust)]
+//! The tests of `trigram.rt`, ported from //rust/crates/exo_text/src/trigram.rs. They are
+//! in Rattle's Rust dialect, where a failed assertion panics.
+
+use crate::trigram::*;
+
+pub(crate) fn tri(s: &str) -> TrigramQuery {
+    TrigramQuery::Tri(s.to_string())
+}
+
+/// A small deterministic generator for the property tests (xorshift64*).
+pub(crate) struct Rng(pub u64);
+
+impl Rng {
+    pub(crate) fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    pub(crate) fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+
+    pub(crate) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+        &items[self.below(items.len())]
+    }
+}
+
+#[test]
+fn literals_become_folded_windows() {
+    assert_eq!(TrigramQuery::literal(""), TrigramQuery::All);
+    assert_eq!(TrigramQuery::literal("ab"), TrigramQuery::All);
+    assert_eq!(TrigramQuery::literal("aBc"), tri("abc"));
+    assert_eq!(
+        TrigramQuery::literal("Ice_"),
+        TrigramQuery::And(vec![tri("ce_"), tri("ice")]),
+        "sorted, folded"
+    );
+    assert_eq!(
+        TrigramQuery::literal("aaaa"),
+        tri("aaa"),
+        "repeats collapse"
+    );
+    assert_eq!(TrigramQuery::literal("ΣΟΣ"), tri("σοσ"));
+    assert_eq!(TrigramQuery::literal("a\0b"), tri("a b"));
+}
+
+#[test]
+fn and_or_normal_form() {
+    let a = tri("aaa");
+    let b = tri("bbb");
+    assert_eq!(TrigramQuery::and(vec![]), TrigramQuery::All);
+    assert_eq!(TrigramQuery::or(vec![]), TrigramQuery::All);
+    assert_eq!(
+        TrigramQuery::and(vec![TrigramQuery::All, a.clone()]),
+        a.clone()
+    );
+    assert_eq!(
+        TrigramQuery::or(vec![TrigramQuery::All, a.clone()]),
+        TrigramQuery::All
+    );
+    assert_eq!(
+        TrigramQuery::and(vec![
+            b.clone(),
+            TrigramQuery::and(vec![a.clone(), b.clone()])
+        ]),
+        TrigramQuery::And(vec![a.clone(), b.clone()])
+    );
+    assert_eq!(
+        TrigramQuery::or(vec![
+            b.clone(),
+            TrigramQuery::or(vec![a.clone(), b.clone()])
+        ]),
+        TrigramQuery::Or(vec![a.clone(), b.clone()])
+    );
+    let mixed = TrigramQuery::and(vec![
+        TrigramQuery::or(vec![a.clone(), b.clone()]),
+        tri("ccc"),
+    ]);
+    assert_eq!(mixed.terms(), 3);
+    assert_eq!(
+        mixed,
+        TrigramQuery::And(vec![tri("ccc"), TrigramQuery::Or(vec![a, b])]),
+        "a trigram sorts before a disjunction"
+    );
+}
+
+#[test]
+fn accepts_is_the_reference_semantics() {
+    let q = TrigramQuery::and(vec![
+        TrigramQuery::literal("price"),
+        TrigramQuery::or(vec![
+            TrigramQuery::literal("quote"),
+            TrigramQuery::literal("claim"),
+        ]),
+    ]);
+    assert!(q.accepts("fn PRICE(q: Quote)"));
+    assert!(q.accepts("claim price"));
+    assert!(!q.accepts("price only"));
+    assert!(!q.accepts("quote only"));
+    assert!(TrigramQuery::All.accepts(""));
+    assert!(TrigramQuery::literal("STRASSE").accepts("ſtraſſe"));
+}
+
+#[test]
+fn limiting_only_weakens() {
+    let long: String = ('a'..='z').chain('0'..='9').collect();
+    let q = TrigramQuery::literal(&long);
+    assert_eq!(q.terms(), 34);
+    let small = q.clone().limited(5);
+    assert_eq!(small.terms(), 5);
+    if let (TrigramQuery::And(all), TrigramQuery::And(kept)) = (&q, &small) {
+        assert!(kept.iter().all(|k| all.contains(k)));
+        assert_eq!(kept.first(), all.first());
+        assert_eq!(kept.last(), all.last());
+    } else {
+        panic!("both are conjunctions");
+    }
+    assert_eq!(q.clone().limited(34), q);
+    assert_eq!(q.clone().limited(0), TrigramQuery::All);
+    assert_eq!(q.clone().limited(1).terms(), 1);
+
+    let either = TrigramQuery::or(vec![
+        TrigramQuery::literal("abcd"),
+        TrigramQuery::literal("wxyz"),
+    ]);
+    assert_eq!(
+        either.clone().limited(3),
+        TrigramQuery::All,
+        "a branch cannot be dropped"
+    );
+    let both = TrigramQuery::and(vec![either.clone(), TrigramQuery::literal("mnopq")]);
+    assert_eq!(both.terms(), 7);
+    let cut = both.limited(4);
+    assert_eq!(
+        cut,
+        TrigramQuery::literal("mnopq"),
+        "the disjunction is dropped whole when it does not fit"
+    );
+}
+
+#[test]
+fn keys_pack_three_characters_in_string_order() {
+    assert_eq!(key_of_str("abc"), Some(tri_key('a', 'b', 'c')));
+    assert_eq!(key_of_str("ab"), None);
+    assert_eq!(key_of_str("abcd"), None);
+    assert_eq!(key_of_str(""), None);
+    let top = char::MAX;
+    assert_eq!(key_chars(tri_key(top, top, top)), Some([top, top, top]));
+    assert_eq!(key_chars(tri_key('a', '語', '🙂')), Some(['a', '語', '🙂']));
+    assert_eq!(key_chars(u64::MAX), None);
+    assert_eq!(key_chars(0xD800), None, "a surrogate is not a character");
+    let mut rng = Rng(7);
+    let alphabet: Vec<char> = "aZ_\n é語🙂\u{10FFFF}\0".chars().collect();
+    for _ in 0..2000 {
+        let s: String = (0..3).map(|_| *rng.pick(&alphabet)).collect();
+        let t: String = (0..3).map(|_| *rng.pick(&alphabet)).collect();
+        let (ks, kt) = (key_of_str(&s).unwrap(), key_of_str(&t).unwrap());
+        assert_eq!(s.cmp(&t), ks.cmp(&kt), "{s:?} {t:?}");
+    }
+}
+
+#[test]
+fn text_keys_are_the_windows_a_literal_asks_for() {
+    assert!(text_keys("").is_empty());
+    assert!(text_keys("ab").is_empty());
+    assert_eq!(text_keys("ABC"), [key_of_str("abc").unwrap()]);
+    assert_eq!(text_keys("aaaaa").len(), 1);
+    let keys = text_keys("Ice_");
+    assert_eq!(
+        keys,
+        [key_of_str("ce_").unwrap(), key_of_str("ice").unwrap()]
+    );
+    // A document holds a query's trigram exactly when its keys hold the key.
+    let mut rng = Rng(99);
+    let alphabet: Vec<char> = "abAB \n\0éÉſsK\u{212A}σς語".chars().collect();
+    for _ in 0..500 {
+        let text: String = (0..rng.below(20)).map(|_| *rng.pick(&alphabet)).collect();
+        let probe: String = (0..3).map(|_| fold_char(*rng.pick(&alphabet))).collect();
+        let held = text_keys(&text).contains(&key_of_str(&probe).unwrap());
+        assert_eq!(held, tri(&probe).accepts(&text), "{text:?} {probe:?}");
+    }
+}
+
+#[test]
+fn deep_queries_are_read_with_a_bound() {
+    let mut q = tri("abc");
+    for i in 0..(MAX_QUERY_DEPTH * 3) {
+        // Built by hand: the constructors would flatten nothing here anyway.
+        q = if i % 2 == 0 {
+            TrigramQuery::Or(vec![q, tri("xyz")])
+        } else {
+            TrigramQuery::And(vec![q, tri("xyz")])
+        };
+    }
+    assert!(!q.is_well_formed());
+    assert_eq!(q.terms(), usize::MAX);
+    assert!(q.clone().limited(MAX_TERMS).terms() <= 1, "only what is in reach");
+    assert_eq!(
+        TrigramQuery::Or(vec![q.clone(), tri("xyz")]).limited(MAX_TERMS),
+        TrigramQuery::All
+    );
+    let _ = q.accepts("abc");
+    assert!(!tri("ab").is_well_formed());
+    assert!(TrigramQuery::literal("abcdef").is_well_formed());
+}

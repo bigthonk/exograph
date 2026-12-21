@@ -394,7 +394,7 @@ mod tests {
     use crate::plan::{Pattern, SearchMode, plan, regex_query};
     use crate::run_tests::resum;
     use crate::store::tests::temp_dir;
-    use crate::trigram::tests::{Rng, tri};
+    use crate::trigram_tests::{Rng, tri};
     use crate::verify_tests::Words;
     use crate::verify::{Texts, verify};
 
