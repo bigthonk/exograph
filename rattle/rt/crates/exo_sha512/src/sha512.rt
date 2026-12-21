@@ -1,0 +1,520 @@
+//! SHA-512 and SHA-384 (FIPS 180-4, sections 6.4 and 6.5).
+
+use std::marker::Model;
+
+ghost { from native.List use take };
+
+/// The length of a SHA-512 digest in bytes.
+pub const SHA512_LEN: usize = 64;
+
+/// The length of a SHA-384 digest in bytes.
+pub const SHA384_LEN: usize = 48;
+
+const BLOCK: usize = 128;
+
+pub const INIT_512: [u64; 8] = [
+    0x6a09e667f3bcc908,
+    0xbb67ae8584caa73b,
+    0x3c6ef372fe94f82b,
+    0xa54ff53a5f1d36f1,
+    0x510e527fade682d1,
+    0x9b05688c2b3e6c1f,
+    0x1f83d9abfb41bd6b,
+    0x5be0cd19137e2179,
+];
+
+pub const INIT_384: [u64; 8] = [
+    0xcbbb9d5dc1059ed8,
+    0x629a292a367cd507,
+    0x9159015a3070dd17,
+    0x152fecd8f70e5939,
+    0x67332667ffc00b31,
+    0x8eb44a8768581511,
+    0xdb0c2e0d64f98fa7,
+    0x47b5481dbefa4fa4,
+];
+
+const K: [u64; 80] = [
+    0x428a2f98d728ae22,
+    0x7137449123ef65cd,
+    0xb5c0fbcfec4d3b2f,
+    0xe9b5dba58189dbbc,
+    0x3956c25bf348b538,
+    0x59f111f1b605d019,
+    0x923f82a4af194f9b,
+    0xab1c5ed5da6d8118,
+    0xd807aa98a3030242,
+    0x12835b0145706fbe,
+    0x243185be4ee4b28c,
+    0x550c7dc3d5ffb4e2,
+    0x72be5d74f27b896f,
+    0x80deb1fe3b1696b1,
+    0x9bdc06a725c71235,
+    0xc19bf174cf692694,
+    0xe49b69c19ef14ad2,
+    0xefbe4786384f25e3,
+    0x0fc19dc68b8cd5b5,
+    0x240ca1cc77ac9c65,
+    0x2de92c6f592b0275,
+    0x4a7484aa6ea6e483,
+    0x5cb0a9dcbd41fbd4,
+    0x76f988da831153b5,
+    0x983e5152ee66dfab,
+    0xa831c66d2db43210,
+    0xb00327c898fb213f,
+    0xbf597fc7beef0ee4,
+    0xc6e00bf33da88fc2,
+    0xd5a79147930aa725,
+    0x06ca6351e003826f,
+    0x142929670a0e6e70,
+    0x27b70a8546d22ffc,
+    0x2e1b21385c26c926,
+    0x4d2c6dfc5ac42aed,
+    0x53380d139d95b3df,
+    0x650a73548baf63de,
+    0x766a0abb3c77b2a8,
+    0x81c2c92e47edaee6,
+    0x92722c851482353b,
+    0xa2bfe8a14cf10364,
+    0xa81a664bbc423001,
+    0xc24b8b70d0f89791,
+    0xc76c51a30654be30,
+    0xd192e819d6ef5218,
+    0xd69906245565a910,
+    0xf40e35855771202a,
+    0x106aa07032bbd1b8,
+    0x19a4c116b8d2d0c8,
+    0x1e376c085141ab53,
+    0x2748774cdf8eeb99,
+    0x34b0bcb5e19b48a8,
+    0x391c0cb3c5c95a63,
+    0x4ed8aa4ae3418acb,
+    0x5b9cca4f7763e373,
+    0x682e6ff3d6b2b8a3,
+    0x748f82ee5defb2fc,
+    0x78a5636f43172f60,
+    0x84c87814a1f0ab72,
+    0x8cc702081a6439ec,
+    0x90befffa23631e28,
+    0xa4506cebde82bde9,
+    0xbef9a3f7b2c67915,
+    0xc67178f2e372532b,
+    0xca273eceea26619c,
+    0xd186b8c721c0c207,
+    0xeada7dd6cde0eb1e,
+    0xf57d4f7fee6ed178,
+    0x06f067aa72176fba,
+    0x0a637dc5a2c898a6,
+    0x113f9804bef90dae,
+    0x1b710b35131c471b,
+    0x28db77f523047d84,
+    0x32caab7b40c72493,
+    0x3c9ebe0a15c9bebc,
+    0x431d67c49c100d4c,
+    0x4cc5d4becb3e42b6,
+    0x597f299cfc657e2a,
+    0x5fcb6fab3ad6faec,
+    0x6c44198c4a475817,
+];
+
+/// The state shared by SHA-512 and SHA-384, which differ only in the initial value and
+/// the length of the output.
+///
+/// A contract sees `(state, pending, total)`: the eight chaining words, the message bytes
+/// of the block being filled, and the count of message bytes modulo 2^64.
+#[derive(Drop)]
+struct Engine {
+    state: [u64; 8],
+    /// The bytes of the block being filled; `buf[..filled]` is message data.
+    buf: [u8; BLOCK],
+    /// Always below `BLOCK` between calls.
+    filled: usize,
+    /// Message bytes taken so far, modulo 2^64. FIPS 180-4 counts bits modulo 2^128;
+    /// the count written at the end is this number times 8, as a 128-bit number.
+    total: u64,
+    ghost within: { filled < 128 },
+}
+
+impl Model for Engine {
+    ghost Value = { List ℕ × List ℕ × ℕ };
+    ghost Engine = { λ state buf filled total. (state, take filled buf, total) };
+}
+
+impl Clone for Engine {
+    #[total]
+    fn clone(&self) -> Engine {
+        Engine {
+            state: self.state,
+            buf: self.buf,
+            filled: self.filled,
+            total: self.total,
+        }
+    }
+}
+
+impl Engine {
+    #[total]
+    fn new(init: [u64; 8]) -> Engine
+        ensures { result ≡ (init, [], 0) }
+    {
+        Engine {
+            state: init,
+            buf: [0u8; BLOCK],
+            filled: 0,
+            total: 0,
+        }
+    }
+
+    #[total]
+    fn update(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.absorb specs.sha512_compress self.old bytes.now }
+        ensures streaming {
+            (rest : List ℕ) →
+                specs.absorb specs.sha512_compress self.new rest
+                    ≡ specs.absorb specs.sha512_compress self.old (bytes.now ++ rest)
+        }
+    {
+        self.total = self.total.wrapping_add(bytes.len() as u64);
+        let mut i = 0;
+        while i < bytes.len() {
+            self.push_byte(bytes[i]);
+            i += 1;
+        }
+    }
+
+    /// Pads the message and returns the eight words of the final state.
+    #[total]
+    fn finish(mut self) -> [u64; 8]
+        ensures { specs.words_be result ≡ specs.finish specs.sha512_compress self }
+    {
+        // The length in bits as a 128-bit big-endian number (FIPS 180-4, 5.1.2). A u64
+        // times 8 is below 2^67, so the product does not wrap.
+        let bits = (self.total as u128) * 8;
+        let zeros = if self.filled < 112 { 111 - self.filled } else { 239 - self.filled };
+        self.push_byte(0x80);
+        let mut j = 0;
+        while j < zeros {
+            self.push_byte(0);
+            j += 1;
+        }
+        let length = bits.to_be_bytes();
+        let mut i = 0;
+        while i < 16 {
+            self.push_byte(length[i]);
+            i += 1;
+        }
+        // The last push filled a block, so `filled` is 0 and `state` is final.
+        self.state
+    }
+
+    /// Puts one byte in the block and compresses when the block is full. Does not count
+    /// the byte in `total`, so padding uses it too.
+    #[total]
+    fn push_byte(&mut self, b: u8)
+        ensures { self.new ≡ specs.push specs.sha512_compress self.old b }
+    {
+        let i = self.filled;
+        self.buf[i] = b;
+        if i + 1 == BLOCK {
+            compress(&mut self.state, &self.buf);
+            self.filled = 0;
+        } else {
+            self.filled = i + 1;
+        }
+    }
+}
+
+/// The first `N` bytes of the big-endian encoding of `state`. SHA-512 uses 64, SHA-384 48.
+#[total]
+fn digest512(state: &[u64; 8]) -> [u8; SHA512_LEN]
+    ensures { result ≡ specs.words_be state.now }
+{
+    let w0 = state[0].to_be_bytes();
+    let w1 = state[1].to_be_bytes();
+    let w2 = state[2].to_be_bytes();
+    let w3 = state[3].to_be_bytes();
+    let w4 = state[4].to_be_bytes();
+    let w5 = state[5].to_be_bytes();
+    let w6 = state[6].to_be_bytes();
+    let w7 = state[7].to_be_bytes();
+    [
+        w0[0], w0[1], w0[2], w0[3], w0[4], w0[5], w0[6], w0[7],
+        w1[0], w1[1], w1[2], w1[3], w1[4], w1[5], w1[6], w1[7],
+        w2[0], w2[1], w2[2], w2[3], w2[4], w2[5], w2[6], w2[7],
+        w3[0], w3[1], w3[2], w3[3], w3[4], w3[5], w3[6], w3[7],
+        w4[0], w4[1], w4[2], w4[3], w4[4], w4[5], w4[6], w4[7],
+        w5[0], w5[1], w5[2], w5[3], w5[4], w5[5], w5[6], w5[7],
+        w6[0], w6[1], w6[2], w6[3], w6[4], w6[5], w6[6], w6[7],
+        w7[0], w7[1], w7[2], w7[3], w7[4], w7[5], w7[6], w7[7],
+    ]
+}
+
+#[total]
+fn digest384(state: &[u64; 8]) -> [u8; SHA384_LEN]
+    ensures { result ≡ specs.finish384_words state.now }
+{
+    let w0 = state[0].to_be_bytes();
+    let w1 = state[1].to_be_bytes();
+    let w2 = state[2].to_be_bytes();
+    let w3 = state[3].to_be_bytes();
+    let w4 = state[4].to_be_bytes();
+    let w5 = state[5].to_be_bytes();
+    [
+        w0[0], w0[1], w0[2], w0[3], w0[4], w0[5], w0[6], w0[7],
+        w1[0], w1[1], w1[2], w1[3], w1[4], w1[5], w1[6], w1[7],
+        w2[0], w2[1], w2[2], w2[3], w2[4], w2[5], w2[6], w2[7],
+        w3[0], w3[1], w3[2], w3[3], w3[4], w3[5], w3[6], w3[7],
+        w4[0], w4[1], w4[2], w4[3], w4[4], w4[5], w4[6], w4[7],
+        w5[0], w5[1], w5[2], w5[3], w5[4], w5[5], w5[6], w5[7],
+    ]
+}
+
+/// A SHA-512 computation in progress: `new`, any number of `update`s, then `finalize`.
+#[derive(Drop)]
+pub struct Sha512 {
+    engine: Engine,
+}
+
+impl Model for Sha512 {
+    ghost Value = { List ℕ × List ℕ × ℕ };
+    ghost Sha512 = { λ engine. engine };
+}
+
+impl Clone for Sha512 {
+    #[total]
+    fn clone(&self) -> Sha512 {
+        Sha512 { engine: self.engine.clone() }
+    }
+}
+
+impl Default for Sha512 {
+    #[total]
+    fn default() -> Sha512 {
+        Sha512::new()
+    }
+}
+
+impl Sha512 {
+    /// The state before any input.
+    #[total]
+    pub fn new() -> Sha512
+        ensures { result ≡ (types.sha512-INIT_512, [], 0) }
+    {
+        Sha512 {
+            engine: Engine::new(INIT_512),
+        }
+    }
+
+    /// Appends `bytes` to the message.
+    #[total]
+    pub fn update(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.absorb specs.sha512_compress self.old bytes.now }
+        ensures streaming {
+            (rest : List ℕ) →
+                specs.absorb specs.sha512_compress self.new rest
+                    ≡ specs.absorb specs.sha512_compress self.old (bytes.now ++ rest)
+        }
+    {
+        self.engine.update(bytes);
+    }
+
+    /// The digest of everything given to `update`.
+    #[total]
+    pub fn finalize(self) -> [u8; SHA512_LEN]
+        ensures { result ≡ specs.finish specs.sha512_compress self }
+    {
+        digest512(&self.engine.finish())
+    }
+}
+
+/// A SHA-384 computation in progress: `new`, any number of `update`s, then `finalize`.
+#[derive(Drop)]
+pub struct Sha384 {
+    engine: Engine,
+}
+
+impl Model for Sha384 {
+    ghost Value = { List ℕ × List ℕ × ℕ };
+    ghost Sha384 = { λ engine. engine };
+}
+
+impl Clone for Sha384 {
+    #[total]
+    fn clone(&self) -> Sha384 {
+        Sha384 { engine: self.engine.clone() }
+    }
+}
+
+impl Default for Sha384 {
+    #[total]
+    fn default() -> Sha384 {
+        Sha384::new()
+    }
+}
+
+impl Sha384 {
+    /// The state before any input.
+    #[total]
+    pub fn new() -> Sha384
+        ensures { result ≡ (types.sha512-INIT_384, [], 0) }
+    {
+        Sha384 {
+            engine: Engine::new(INIT_384),
+        }
+    }
+
+    /// Appends `bytes` to the message.
+    #[total]
+    pub fn update(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.absorb specs.sha512_compress self.old bytes.now }
+        ensures streaming {
+            (rest : List ℕ) →
+                specs.absorb specs.sha512_compress self.new rest
+                    ≡ specs.absorb specs.sha512_compress self.old (bytes.now ++ rest)
+        }
+    {
+        self.engine.update(bytes);
+    }
+
+    /// The digest of everything given to `update`: the first six words of the state.
+    #[total]
+    pub fn finalize(self) -> [u8; SHA384_LEN]
+        ensures { result ≡ specs.finish384 specs.sha512_compress self }
+    {
+        digest384(&self.engine.finish())
+    }
+}
+
+/// SHA-512 of `bytes`.
+#[total]
+pub fn sha512(bytes: &[u8]) -> [u8; SHA512_LEN]
+    ensures { result ≡ specs.sha512 bytes.now }
+{
+    let mut h = Sha512::new();
+    h.update(bytes);
+    h.finalize()
+}
+
+/// SHA-384 of `bytes`.
+#[total]
+pub fn sha384(bytes: &[u8]) -> [u8; SHA384_LEN]
+    ensures { result ≡ specs.sha384 bytes.now }
+{
+    let mut h = Sha384::new();
+    h.update(bytes);
+    h.finalize()
+}
+
+#[total]
+fn small_sigma0(x: u64) -> u64
+    ensures { result ≡ specs.sha512_s0 x }
+{
+    x.rotate_right(1) ^ x.rotate_right(8) ^ (x >> 7)
+}
+
+#[total]
+fn small_sigma1(x: u64) -> u64
+    ensures { result ≡ specs.sha512_s1 x }
+{
+    x.rotate_right(19) ^ x.rotate_right(61) ^ (x >> 6)
+}
+
+#[total]
+fn big_sigma0(x: u64) -> u64
+    ensures { result ≡ specs.sha512_S0 x }
+{
+    x.rotate_right(28) ^ x.rotate_right(34) ^ x.rotate_right(39)
+}
+
+#[total]
+fn big_sigma1(x: u64) -> u64
+    ensures { result ≡ specs.sha512_S1 x }
+{
+    x.rotate_right(14) ^ x.rotate_right(18) ^ x.rotate_right(41)
+}
+
+#[total]
+fn ch(x: u64, y: u64, z: u64) -> u64
+    ensures { result ≡ specs.ch x y z }
+{
+    (x & y) ^ (!x & z)
+}
+
+#[total]
+fn maj(x: u64, y: u64, z: u64) -> u64
+    ensures { result ≡ specs.maj x y z }
+{
+    (x & y) ^ (x & z) ^ (y & z)
+}
+
+/// The message schedule of one block (FIPS 180-4 section 6.4.2, step 1).
+#[total]
+fn schedule(block: &[u8; BLOCK]) -> [u64; 80]
+    ensures { result ≡ specs.sha512_schedule block.now 80 }
+{
+    let mut w = [0u64; 80];
+    let mut t = 0;
+    'words: while t < 16 {
+        w[t] = u64::from_be_bytes([
+            block[8 * t],
+            block[8 * t + 1],
+            block[8 * t + 2],
+            block[8 * t + 3],
+            block[8 * t + 4],
+            block[8 * t + 5],
+            block[8 * t + 6],
+            block[8 * t + 7],
+        ]);
+        t += 1;
+    }
+    'expand: while t < 80 {
+        w[t] = small_sigma1(w[t - 2])
+            .wrapping_add(w[t - 7])
+            .wrapping_add(small_sigma0(w[t - 15]))
+            .wrapping_add(w[t - 16]);
+        t += 1;
+    }
+    w
+}
+
+/// The compression function: folds one block into `state`.
+#[total]
+fn compress(state: &mut [u64; 8], block: &[u8; BLOCK])
+    ensures { state.new ≡ specs.sha512_compress state.old block.now }
+{
+    let w = schedule(block);
+    let mut a = state[0];
+    let mut b = state[1];
+    let mut c = state[2];
+    let mut d = state[3];
+    let mut e = state[4];
+    let mut f = state[5];
+    let mut g = state[6];
+    let mut h = state[7];
+    let mut t = 0;
+    'rounds: while t < 80 {
+        let t1 = h
+            .wrapping_add(big_sigma1(e))
+            .wrapping_add(ch(e, f, g))
+            .wrapping_add(K[t])
+            .wrapping_add(w[t]);
+        let t2 = big_sigma0(a).wrapping_add(maj(a, b, c));
+        h = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(t1);
+        d = c;
+        c = b;
+        b = a;
+        a = t1.wrapping_add(t2);
+        t += 1;
+    }
+    state[0] = state[0].wrapping_add(a);
+    state[1] = state[1].wrapping_add(b);
+    state[2] = state[2].wrapping_add(c);
+    state[3] = state[3].wrapping_add(d);
+    state[4] = state[4].wrapping_add(e);
+    state[5] = state[5].wrapping_add(f);
+    state[6] = state[6].wrapping_add(g);
+    state[7] = state[7].wrapping_add(h);
+}

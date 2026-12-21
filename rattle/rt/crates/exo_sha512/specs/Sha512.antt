@@ -1,0 +1,85 @@
+-- SHA-512 and SHA-384 as FIPS 180-4 sections 4.1.3, 4.2.3, 5.3.5, 5.3.4, 6.4 and 6.5
+-- define them, over ℕ modulo 2^64. The twins of src/sha512.rt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, [], bit_xor, cond, ltb, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌∷◌, ◌++◌
+from Rattle.core.specs.Numbers.Bits use of_big_endian
+from Rattle.exo_sha512_rt.types use sha512-INIT_512, sha512-INIT_384, sha512-K
+from Rattle.exo_sha512_rt.specs.Stream use absorb, finish, finish384, fips
+from Rattle.exo_sha512_rt.specs.Words use add64, ch, maj, rotr
+from native.List use get_or, take
+
+abbrev pub sha512_s0 : ℕ → ℕ
+sha512_s0 x = bit_xor (bit_xor (rotr x 1) (rotr x 8)) (x / 2 ^ 7)
+
+abbrev pub sha512_s1 : ℕ → ℕ
+sha512_s1 x = bit_xor (bit_xor (rotr x 19) (rotr x 61)) (x / 2 ^ 6)
+
+abbrev pub sha512_S0 : ℕ → ℕ
+sha512_S0 x = bit_xor (bit_xor (rotr x 28) (rotr x 34)) (rotr x 39)
+
+abbrev pub sha512_S1 : ℕ → ℕ
+sha512_S1 x = bit_xor (bit_xor (rotr x 14) (rotr x 18)) (rotr x 41)
+
+-- Word `t` of a block, big-endian.
+abbrev pub block_word : List ℕ → ℕ → ℕ
+block_word block t = of_big_endian [
+    get_or block (8 * t) 0, get_or block (8 * t + 1) 0, get_or block (8 * t + 2) 0, get_or block (8 * t + 3) 0,
+    get_or block (8 * t + 4) 0, get_or block (8 * t + 5) 0, get_or block (8 * t + 6) 0, get_or block (8 * t + 7) 0
+  ]
+
+-- Word `t` of the schedule, from the words before it.
+abbrev pub sha512_next : List ℕ → ℕ → List ℕ → ℕ
+sha512_next block t ws =
+    cond (ltb t 16) (block_word block t) (
+      add64 (add64 (add64 (sha512_s1 (get_or ws (t - 2) 0)) (get_or ws (t - 7) 0))
+        (sha512_s0 (get_or ws (t - 15) 0))) (get_or ws (t - 16) 0))
+
+-- The first `t` words of the message schedule.
+unfoldable pub sha512_schedule : List ℕ → ℕ → List ℕ
+sha512_schedule _ zero = []
+sha512_schedule block (suc t) =
+    let ws = sha512_schedule block t in ws ++ [ sha512_next block t ws ]
+
+-- The working variables a to h.
+abbrev pub Vars : Type 0
+Vars = ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ × ℕ
+
+abbrev pub sha512_round : List ℕ → ℕ → Vars → Vars
+sha512_round w t v =
+    let t1 = add64 (add64 (add64 (add64 v.7 (sha512_S1 v.4)) (ch v.4 v.5 v.6)) (get_or sha512-K t 0)) (get_or w t 0) in
+    let t2 = add64 (sha512_S0 v.0) (maj v.0 v.1 v.2) in
+    (add64 t1 t2, v.0, v.1, v.2, add64 v.3 t1, v.4, v.5, v.6)
+
+-- The first `t` rounds.
+unfoldable pub sha512_rounds : List ℕ → ℕ → Vars → Vars
+sha512_rounds _ zero v = v
+sha512_rounds w (suc t) v = sha512_round w t (sha512_rounds w t v)
+
+abbrev pub sha512_start : List ℕ → Vars
+sha512_start st = (get_or st 0 0, get_or st 1 0, get_or st 2 0, get_or st 3 0, get_or st 4 0, get_or st 5 0, get_or st 6 0, get_or st 7 0)
+
+-- One block into the words.
+abbrev pub sha512_compress : List ℕ → List ℕ → List ℕ
+sha512_compress st block =
+    let v = sha512_rounds (sha512_schedule block 80) 80 (sha512_start st) in [
+      add64 (get_or st 0 0) v.0, add64 (get_or st 1 0) v.1, add64 (get_or st 2 0) v.2, add64 (get_or st 3 0) v.3,
+      add64 (get_or st 4 0) v.4, add64 (get_or st 5 0) v.5, add64 (get_or st 6 0) v.6, add64 (get_or st 7 0) v.7
+    ]
+
+-- What `sha512` returns: a fresh state, the message, then the padding.
+abbrev pub sha512 : List ℕ → List ℕ
+sha512 msg = finish sha512_compress (absorb sha512_compress (sha512-INIT_512, [], 0) msg)
+
+-- What `sha384` returns: the same, with the SHA-384 initial value, first 48 bytes.
+abbrev pub sha384 : List ℕ → List ℕ
+sha384 msg = finish384 sha512_compress (absorb sha512_compress (sha512-INIT_384, [], 0) msg)
+
+-- SHA-512 as FIPS 180-4 writes it.
+abbrev pub sha512_fips : List ℕ → List ℕ
+sha512_fips msg = fips sha512_compress sha512-INIT_512 msg
+
+-- SHA-384 as FIPS 180-4 writes it.
+abbrev pub sha384_fips : List ℕ → List ℕ
+sha384_fips msg = take 48 (fips sha512_compress sha512-INIT_384 msg)

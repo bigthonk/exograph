@@ -1,0 +1,15 @@
+//! exo_sha512_rt: the native Rattle rewrite of `//rust/crates/exo_sha512`.
+//!
+//! SHA-512 and SHA-384 (FIPS 180-4, sections 6.4 and 6.5). Nothing here panics on any
+//! input: every index is bounded by a loop condition or a fixed array length, and all
+//! hash arithmetic is `wrapping_*`.
+#![targets("x86_64-linux")]
+
+mod sha512;
+
+pub use sha512::{SHA384_LEN, SHA512_LEN, Sha384, Sha512, sha384, sha512};
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod differential;
