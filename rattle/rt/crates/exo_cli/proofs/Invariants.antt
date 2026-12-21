@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_cli_rt.crate.given use
+    args-allowed-given, args-client_names-given, args-contains_name-given, args-dash_to_space-given,
+    args-parse_args-given, args-quote_debug-given, args-utf8_args-given, clients-impl-Client-parse-given,
+    clients-shell_quote-given
+from native.List use length
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ⊤
+
+abbrev pub args-allowed {𝓁} : args-allowed-given {𝓁, _}
+args-allowed = record {
+  loop-i = λ now. now.i ≤ length now.commands.now;
+  loop-i-measure = λ now. length now.commands - now.i;
+}
+
+abbrev pub args-client_names {𝓁} : args-client_names-given {𝓁, _}
+args-client_names = record {
+  loop-i = λ now. now.i ≤ 4;
+  loop-i-measure = λ now. 4 - now.i;
+}
+
+abbrev pub args-contains_name {𝓁} : args-contains_name-given {𝓁, _}
+args-contains_name = record {
+  loop-i = λ now. now.i ≤ length now.names.now;
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub args-dash_to_space {𝓁} : args-dash_to_space-given {𝓁, _}
+args-dash_to_space = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub args-quote_debug {𝓁} : args-quote_debug-given {𝓁, _}
+args-quote_debug = record {
+  loop-chars = λ now. ⊤;
+  loop-chars-measure = λ now. length now.chars;
+}
+
+abbrev pub args-utf8_args {𝓁} : args-utf8_args-given {𝓁, _}
+args-utf8_args = record {
+  loop-arg = λ now. ⊤;
+}
+
+abbrev pub args-parse_args {𝓁} : args-parse_args-given {𝓁, _}
+args-parse_args = record {
+  loop-at = λ now. now.at ≤ length now.args-2.now;
+  loop-at-measure = λ now. length now.args-2 - now.at;
+  loop-at-then-eq = λ now. now.at ≤ length now.args-2.now;
+  loop-at-then-eq-measure = λ now. length now.args-2 - now.at;
+}
+
+abbrev pub clients-impl-Client-parse {𝓁} : clients-impl-Client-parse-given {𝓁, _}
+clients-impl-Client-parse = record {
+  loop-i = λ now. now.i ≤ 4;
+  loop-i-measure = λ now. 4 - now.i;
+}
+
+abbrev pub clients-shell_quote {𝓁} : clients-shell_quote-given {𝓁, _}
+clients-shell_quote = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-chars = λ now. ⊤;
+  loop-chars-measure = λ now. length now.chars;
+}

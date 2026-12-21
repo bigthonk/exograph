@@ -1,0 +1,9 @@
+-- The definitions that the contracts of src/ use. A clause names these as `specs.NAME`.
+
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use Bool, List, cond, eqb, false, true, [], ◌∷◌
+
+-- An argument that starts with `-` (byte 45) is spelled as an option.
+abbrev pub looks_like_option : List ℕ → Bool
+looks_like_option [] = false
+looks_like_option (b ∷ _) = cond (eqb b 45) true false

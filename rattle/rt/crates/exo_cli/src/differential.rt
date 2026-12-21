@@ -1,0 +1,205 @@
+//! Differential tests: this crate and `//rust/crates/exo_cli` parse the same
+//! arguments to the same command or the same error. The twin's crate root is a `.rs`
+//! file, so these tests are unconfined and in the Rust dialect.
+
+#![dialect(Rust)]
+
+use crate::args::{parse_args, Command, Who};
+
+fn owned(args: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for arg in args {
+        out.push(arg.to_string());
+    }
+    out
+}
+
+fn same_who(ours: &Who, theirs: &exo_cli::Who) -> bool {
+    ours.agent.as_deref() == theirs.agent.as_deref()
+        && ours.as_.as_deref() == theirs.as_.as_deref()
+        && ours.for_ == theirs.for_
+}
+
+fn same_command(ours: &Command, theirs: &exo_cli::Command) -> bool {
+    match (ours, theirs) {
+        (Command::Version, exo_cli::Command::Version) => true,
+        (Command::Help, exo_cli::Command::Help) => true,
+        (Command::Serve { root, who }, exo_cli::Command::Serve { root: r, who: w }) => {
+            root == r && same_who(who, w)
+        }
+        (Command::Sync { root, fetch, repo }, exo_cli::Command::Sync { root: r, fetch: f, repo: p }) => {
+            root == r && fetch == f && repo == p
+        }
+        (
+            Command::Call { root, who, tool, args },
+            exo_cli::Command::Call { root: r, who: w, tool: t, args: a },
+        ) => root == r && same_who(who, w) && tool == t && args == a,
+        (
+            Command::ServeHttp { root, addr, allow_remote, allowed_hosts },
+            exo_cli::Command::ServeHttp { root: r, addr: a, allow_remote: m, allowed_hosts: h },
+        ) => root == r && addr == a && allow_remote == m && allowed_hosts == h,
+        (
+            Command::CredentialIssue { root, who, expires },
+            exo_cli::Command::CredentialIssue { root: r, who: w, expires: e },
+        ) => root == r && same_who(who, w) && expires == e,
+        (Command::CredentialRevoke { root, id }, exo_cli::Command::CredentialRevoke { root: r, id: i }) => {
+            root == r && id == i
+        }
+        (Command::CredentialList { root }, exo_cli::Command::CredentialList { root: r }) => root == r,
+        (
+            Command::Init { root, name, org, repos, clients, no_clients },
+            exo_cli::Command::Init {
+                root: r,
+                name: n,
+                org: o,
+                repos: p,
+                clients: c,
+                no_clients: k,
+            },
+        ) => root == r && name == n && org == o && repos == p && clients == c && no_clients == k,
+        _ => false,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_parse(args: &[&str], default_root: Option<&str>) {
+    let ours_root = default_root.map(std::path::PathBuf::from);
+    let theirs_root = default_root.map(std::path::PathBuf::from);
+    let text = owned(args);
+    let ours = parse_args(&text, ours_root);
+    let theirs = exo_cli::parse_args(&text, theirs_root);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => assert!(same_command(&a, &b)),
+        (Err(a), Err(b)) => assert!(a == b),
+        _ => assert!(false),
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn differential_parser_matches_the_rust_twin() {
+    let cases: &[&[&str]] = &[
+        &[],
+        &["--help"],
+        &["-h"],
+        &["help"],
+        &["--version"],
+        &["-V"],
+        &["index"],
+        &["credential"],
+        &["credential", "mint"],
+        &["credential", "--help"],
+        &["serve"],
+        &["serve", "--root"],
+        &["serve", "--root", "/r"],
+        &["serve", "--root", "/r", "--verbose"],
+        &["serve", "--root", "/r", "--verbose=1"],
+        &["serve", "--root", "/r", "-x"],
+        &["serve", "--root", "/r", "extra"],
+        &["serve", "--root=/r"],
+        &["serve", "--root", "/r", "--agent", "claude-code"],
+        &["serve", "--root", "/r", "--as", "agent:juno", "--for", "person:alice"],
+        &["serve", "--root", "/r", "--http", "127.0.0.1:8080"],
+        &["serve", "--root", "/r", "--allow-remote"],
+        &["serve", "--root", "/r", "--http", "127.0.0.1:1", "--agent", "a"],
+        &["sync", "--root", "/r"],
+        &["sync", "--root", "/r", "--no-fetch", "--repo", "github.com/a/b"],
+        &["sync", "--root", "/r", "--as", "person:a"],
+        &["call", "--root", "/r"],
+        &["call", "--root", "/r", "status"],
+        &["call", "--root", "/r", "read", "--weird"],
+        &["call", "--root", "/r", "--", "--tool"],
+        &["call", "--root", "/r", "a", "{}", "c"],
+        &["call", "--root", "/r", "--bogus", "status"],
+        &["init", "--root", "/r", "--no-clients"],
+        &["init", "--root", "/r", "--client", "vim"],
+        &["init", "--root", "/r", "--client", "cursor", "--no-clients"],
+        &["credential", "issue", "--root", "/r"],
+        &["credential", "issue", "--root", "/r", "--as", "agent:bot", "--expires", "30d"],
+        &["credential", "revoke", "--root", "/r"],
+        &["credential", "revoke", "--root", "/r", "0123456789ab"],
+        &["credential", "list", "--root", "/r"],
+        &["credential", "list"],
+    ];
+    let mut i = 0;
+    while i < cases.len() {
+        same_parse(cases[i], None);
+        same_parse(cases[i], Some("/home/a/exograph"));
+        i += 1;
+    }
+}
+
+fn owned_os(args: &[&str]) -> Vec<std::ffi::OsString> {
+    let mut out = Vec::new();
+    for arg in args {
+        out.push(std::ffi::OsString::from(*arg));
+    }
+    out
+}
+
+/// Both programs see the same arguments and the same empty input. The exit code and
+/// both streams have to match.
+#[partial]
+#[unconfined]
+fn same_run(args: &[&str]) {
+    let mut ours_out = Vec::new();
+    let mut ours_err = Vec::new();
+    let ours = crate::run_main(
+        owned_os(args),
+        None,
+        crate::Platform {
+            tools: crate::NoTools,
+            runner: crate::NoRunner,
+            shutdown: crate::NoSignals,
+        },
+        &b""[..],
+        &mut ours_out,
+        &mut ours_err,
+    );
+    let mut theirs_out = Vec::new();
+    let mut theirs_err = Vec::new();
+    let theirs = exo_cli::run_main(
+        owned_os(args),
+        None,
+        exo_cli::Platform {
+            tools: exo_cli::NoTools,
+            runner: exo_cli::NoRunner,
+            shutdown: exo_cli::NoSignals,
+        },
+        &b""[..],
+        &mut theirs_out,
+        &mut theirs_err,
+    );
+    assert!(ours == theirs);
+    assert!(ours_out == theirs_out);
+    assert!(ours_err == theirs_err);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn differential_output_matches_the_rust_twin() {
+    let cases: &[&[&str]] = &[
+        &["--help"],
+        &["-h"],
+        &["help"],
+        &["--version"],
+        &["-V"],
+        &[],
+        &["index"],
+        &["credential"],
+        &["credential", "mint"],
+        &["serve", "--root", "/no/such/root"],
+        &["serve", "--root", "/r", "--verbose"],
+        &["sync"],
+        &["call", "--root", "/r"],
+        &["init", "--root", "/r", "--client", "vim"],
+    ];
+    let mut i = 0;
+    while i < cases.len() {
+        same_run(cases[i]);
+        i += 1;
+    }
+}

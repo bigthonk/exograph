@@ -1,0 +1,487 @@
+#![dialect(Rust)]
+
+//! `exograph serve`: the stdio server and the HTTP server, wired to `exo_mcp`.
+//!
+//! Both give `exo_mcp` a [`SessionTools`] over whatever [`ToolSource`] the program was
+//! started with. What the reference's servers do besides (the indexer thread, the
+//! commit timer of hosted mode) belongs to the crates that index and write; see
+//! NOTES.md.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
+
+use exo_access::{Caller, DirStore, Error, Org, OsRandom, Result};
+use exo_config::Config;
+use exo_http::policy::AllowedHost;
+use exo_http::{Server, Stopper};
+use exo_mcp::http::{Host, Hosted, Settings};
+use exo_mcp::stdio::{self, End};
+use exo_mcp::{Catalog, ServerInfo};
+
+use crate::status::VERSION;
+use crate::tools::{SessionTools, ToolSet, ToolSource, root_texts, without_root};
+
+/// The name of `serverInfo`.
+pub const SERVER_NAME: &str = "exograph";
+
+/// How often the expired exchanged credentials are removed (the reference's
+/// `PRUNE_EVERY`).
+pub const PRUNE_EVERY: Duration = Duration::from_secs(600);
+
+/// The time, in Unix seconds.
+#[unconfined]
+pub fn now_unix() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(since) => i64::try_from(since.as_secs()).unwrap_or(i64::MAX),
+        Err(_) => 0,
+    }
+}
+
+/// The eight tools of the contract, shared by every session.
+#[unconfined]
+pub fn contract_catalog() -> Result<Arc<Catalog>> {
+    match Catalog::contract() {
+        Ok(catalog) => Ok(Arc::new(catalog)),
+        Err(e) => Err(Error::internal(format!("the tool schemas could not be read: {}", e.message))),
+    }
+}
+
+/// What `serverInfo` says.
+#[unconfined]
+pub fn server_info() -> ServerInfo {
+    ServerInfo::new(SERVER_NAME, VERSION)
+}
+
+/// A writer that puts `exograph: ` before each line it is given, and writes a line
+/// only when it is whole.
+pub struct Prefixed<'a, W: Write> {
+    inner: &'a mut W,
+    line: Vec<u8>,
+}
+
+impl<'a, W: Write> Prefixed<'a, W> {
+    #[unconfined]
+    pub fn new(inner: &'a mut W) -> Prefixed<'a, W> {
+        Prefixed { inner, line: Vec::new() }
+    }
+}
+
+impl<W: Write> Write for Prefixed<'_, W> {
+    #[unconfined]
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        for byte in bytes {
+            self.line.push(*byte);
+            if *byte == b'\n' {
+                let mut whole = Vec::with_capacity(self.line.len().saturating_add(10));
+                whole.extend_from_slice(b"exograph: ");
+                whole.extend_from_slice(&self.line);
+                self.line.clear();
+                self.inner.write_all(&whole)?;
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    #[unconfined]
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Serves the eight tools to one MCP client over `input` and `output` until the input
+/// ends. `caller` is fixed for the whole session. One line per event goes to `log`,
+/// each starting `exograph: `.
+///
+/// `Ok` when the client closed the input. A client that opens with anything but a
+/// request ends the session with `internal: the MCP handshake failed: ...`.
+#[unconfined]
+pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
+    root_dir: &Path,
+    config: Config,
+    caller: Option<Caller>,
+    source: &S,
+    input: R,
+    output: &mut W,
+    log: &mut L,
+) -> Result<()> {
+    let catalog = contract_catalog()?;
+    source.start_serving(root_dir, &config);
+    let set = source.open(root_dir, &config);
+    let mut log = Prefixed::new(log);
+    let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
+    let mut tools = SessionTools::new(catalog, root_dir, config, set);
+    let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
+    source.stop_serving();
+    match ended {
+        End::Closed => Ok(()),
+        End::Fatal(why) => Err(Error::internal(why)),
+        End::Io(e) => Err(Error::internal(format!("the MCP service stopped: {e}"))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HTTP
+// ---------------------------------------------------------------------------
+
+/// Where the lines of a running HTTP server go. Many threads write to one.
+pub trait Log: Send + Sync + 'static {
+    /// One line, without `exograph: ` and without a line end.
+    #[unconfined]
+    fn line(&self, text: &str);
+}
+
+/// Standard error, each line starting `exograph: `. A line that cannot be written is
+/// dropped.
+#[derive(Clone, Copy, Default)]
+pub struct StderrLog;
+
+impl Log for StderrLog {
+    #[unconfined]
+    fn line(&self, text: &str) {
+        let mut whole = String::with_capacity(text.len().saturating_add(11));
+        whole.push_str("exograph: ");
+        whole.push_str(text);
+        whole.push('\n');
+        let _ = std::io::stderr().lock().write_all(whole.as_bytes());
+    }
+}
+
+/// What tells a running HTTP server to stop: SIGTERM and SIGINT in the reference.
+///
+/// Rust's std cannot wait for a signal, and Rattle's can only through its own
+/// `std::signal::Signals`, which must be made before any thread starts. So the value
+/// is made by `main` and handed in. See NOTES.md, "Signals".
+pub trait Shutdown: Send + 'static {
+    /// Blocks until the server should stop, and gives the name of what asked, such as
+    /// `SIGTERM`. `None` when nothing will ever ask: the server then runs until the
+    /// process is killed.
+    #[unconfined]
+    fn wait(&mut self) -> Option<String>;
+}
+
+/// Nothing asks: the default disposition of SIGTERM and SIGINT ends the process.
+#[derive(Clone, Copy, Default)]
+pub struct NoSignals;
+
+impl Shutdown for NoSignals {
+    #[unconfined]
+    fn wait(&mut self) -> Option<String> {
+        None
+    }
+}
+
+/// The addresses `addr` names. `refused` when one is not a loopback address and
+/// `allow_remote` is false.
+#[unconfined]
+pub fn bind_addresses(addr: &str, allow_remote: bool) -> Result<Vec<SocketAddr>> {
+    let mut addrs: Vec<SocketAddr> = Vec::new();
+    match addr.to_socket_addrs() {
+        Ok(found) => {
+            for one in found {
+                addrs.push(one);
+            }
+        }
+        Err(e) => return Err(Error::invalid("http", format!("{addr:?} is not an address: {e}"))),
+    }
+    if addrs.is_empty() {
+        return Err(Error::invalid("http", format!("{addr:?} names no address")));
+    }
+    if !allow_remote {
+        for one in &addrs {
+            if !one.ip().is_loopback() {
+                return Err(Error::refused(format!(
+                    "{one} is not a loopback address; pass --allow-remote to serve on it, and terminate TLS in front of the server"
+                )));
+            }
+        }
+    }
+    Ok(addrs)
+}
+
+/// The values of `--allowed-host`.
+#[unconfined]
+pub fn allowed_hosts(values: &[String]) -> Result<Vec<AllowedHost>> {
+    let mut hosts = Vec::with_capacity(values.len());
+    for value in values {
+        match AllowedHost::parse(value.trim()) {
+            Some(host) => hosts.push(host),
+            None => {
+                return Err(Error::invalid(
+                    "allowed-host",
+                    format!("{value:?} is not a host name, IP address or host:port"),
+                ));
+            }
+        }
+    }
+    Ok(hosts)
+}
+
+/// What `exo_mcp`'s HTTP transport needs from this program: the clock, the
+/// credentials of the root, `exograph.toml` read again for each request, and the tools
+/// of each new session.
+pub struct CliHost<S: ToolSource, L: Log> {
+    root_dir: PathBuf,
+    roots: Vec<String>,
+    catalog: Arc<Catalog>,
+    source: S,
+    log: L,
+}
+
+impl<S: ToolSource, L: Log> CliHost<S, L> {
+    #[unconfined]
+    pub fn new(root_dir: &Path, catalog: Arc<Catalog>, source: S, log: L) -> CliHost<S, L> {
+        CliHost { root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), catalog, source, log }
+    }
+}
+
+impl<S: ToolSource, L: Log> Host for CliHost<S, L> {
+    type Tools = SessionTools<S::Set>;
+    type Store = DirStore;
+    type Random = OsRandom;
+
+    #[unconfined]
+    fn now(&self) -> i64 {
+        now_unix()
+    }
+
+    #[unconfined]
+    fn store(&self) -> DirStore {
+        DirStore::new(&self.root_dir)
+    }
+
+    #[unconfined]
+    fn random(&self) -> OsRandom {
+        OsRandom
+    }
+
+    #[unconfined]
+    fn org(&self) -> std::result::Result<Org, String> {
+        match Config::load(&self.root_dir) {
+            Ok(config) => Ok(config.org),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    #[unconfined]
+    fn open(&self) -> SessionTools<S::Set> {
+        match Config::load(&self.root_dir) {
+            Ok(config) => {
+                let set = self.source.open(&self.root_dir, &config);
+                SessionTools::new(self.catalog.clone(), &self.root_dir, config, set)
+            }
+            Err(e) => SessionTools::broken(self.catalog.clone(), &self.root_dir, &e.to_string()),
+        }
+    }
+
+    #[unconfined]
+    fn log(&self, line: &str) {
+        self.log.line(line);
+    }
+
+    #[unconfined]
+    fn public_text(&self, text: &str) -> String {
+        without_root(text, &self.roots)
+    }
+}
+
+#[unconfined]
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Set when the server is over, so that the prune timer ends with it.
+struct Over {
+    done: Mutex<bool>,
+    changed: Condvar,
+}
+
+/// Waits `period`, or until the server is over. True when it is over.
+#[unconfined]
+fn wait_over(over: &Over, period: Duration) -> bool {
+    let started = std::time::Instant::now();
+    let mut done = lock(&over.done);
+    loop {
+        if *done {
+            return true;
+        }
+        let left = period.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return false;
+        }
+        done = match over.changed.wait_timeout(done, left) {
+            Ok((guard, _)) => guard,
+            Err(poisoned) => poisoned.into_inner().0,
+        };
+    }
+}
+
+/// A bound HTTP server that has not started to serve.
+pub struct HttpServer<S: ToolSource, L: Log> {
+    server: Server,
+    hosted: Arc<Hosted<CliHost<S, L>>>,
+    allow_remote: bool,
+    root_dir: PathBuf,
+    config: Config,
+}
+
+impl<S: ToolSource, L: Log> HttpServer<S, L> {
+    /// Checks `addr` and the allowed hosts, removes the exchanged credentials that are
+    /// over, and binds. Nothing is served yet.
+    #[unconfined]
+    pub fn bind(
+        root_dir: &Path,
+        config: &Config,
+        addr: &str,
+        allow_remote: bool,
+        allowed: &[String],
+        source: S,
+        log: L,
+    ) -> Result<HttpServer<S, L>> {
+        let addrs = bind_addresses(addr, allow_remote)?;
+        let extra = allowed_hosts(allowed)?;
+        let catalog = contract_catalog()?;
+        let mut bound: Option<Server> = None;
+        let mut failure: Option<std::io::Error> = None;
+        for one in &addrs {
+            match Server::bind(*one) {
+                Ok(server) => {
+                    bound = Some(server);
+                    break;
+                }
+                Err(e) => failure = Some(e),
+            }
+        }
+        let server = match bound {
+            Some(server) => server,
+            None => {
+                let e = match failure {
+                    Some(e) => e,
+                    None => std::io::Error::other("no address"),
+                };
+                return Err(Error::io(format!("listen on {addr}"), e));
+            }
+        };
+        let host = CliHost::new(root_dir, catalog, source, log);
+        let settings = Settings::contract(server_info(), server.local_addr().ip(), &extra);
+        let hosted = Arc::new(Hosted::new(host, settings));
+        let removed = hosted.prune();
+        if removed > 0 {
+            hosted.host().log.line(&format!("removed {removed} expired exchanged credentials"));
+        }
+        Ok(HttpServer { server, hosted, allow_remote, root_dir: root_dir.to_path_buf(), config: config.clone() })
+    }
+
+    /// The address bound, with the port the system chose for port 0.
+    #[unconfined]
+    pub fn local_addr(&self) -> SocketAddr {
+        self.server.local_addr()
+    }
+
+    /// Asks a running [`HttpServer::run`] to return, as a signal would: new requests
+    /// are refused, the calls in flight get their grace, the accept loop ends.
+    #[unconfined]
+    pub fn stopper(&self) -> HttpStopper<S, L> {
+        HttpStopper { hosted: self.hosted.clone(), stopper: self.server.stopper() }
+    }
+
+    /// Serves on this thread until `shutdown` says to stop (or a [`HttpStopper`] does).
+    /// Beside it run the thread that waits for `shutdown`, the ten-minute timer that
+    /// removes expired exchanged credentials, and whatever the tool source keeps
+    /// running while it serves ([`ToolSource::start_serving`]).
+    #[unconfined]
+    pub fn run<D: Shutdown>(self, shutdown: D) {
+        // `HttpServer` has a written `Drop`, so the fields are named together.
+        let HttpServer { server, hosted, allow_remote, root_dir, config } = self;
+        let local = server.local_addr();
+        let source = &hosted.host().source;
+        source.start_serving(&root_dir, &config);
+        let role = source.open(&root_dir, &config).role();
+        hosted.host().log.line(&format!(
+            "serving {} as {role} over HTTP at http://{local}/mcp",
+            root_dir.display(),
+        ));
+        let over = Arc::new(Over { done: Mutex::new(false), changed: Condvar::new() });
+
+        let waiting = HttpStopper { hosted: hosted.clone(), stopper: server.stopper() };
+        let mut shutdown = shutdown;
+        std::thread::spawn(move || {
+            if let Some(name) = shutdown.wait() {
+                waiting.hosted.host().log.line(&format!("{name}: stopping"));
+                waiting.stop();
+            }
+        });
+
+        let pruned = hosted.clone();
+        let timer_over = over.clone();
+        let timer = std::thread::spawn(move || {
+            while !wait_over(&timer_over, PRUNE_EVERY) {
+                let removed = pruned.prune();
+                if removed > 0 {
+                    pruned.host().log.line(&format!("removed {removed} expired exchanged credentials"));
+                }
+            }
+        });
+
+        server.serve(exo_http::Config::contract(allow_remote), hosted.clone());
+
+        *lock(&over.done) = true;
+        over.changed.notify_all();
+        let _ = timer.join();
+        hosted.host().source.stop_serving();
+    }
+}
+
+/// Stops one [`HttpServer`].
+pub struct HttpStopper<S: ToolSource, L: Log> {
+    hosted: Arc<Hosted<CliHost<S, L>>>,
+    stopper: Stopper,
+}
+
+impl<S: ToolSource, L: Log> HttpStopper<S, L> {
+    /// True when every call in flight finished within its grace.
+    #[unconfined]
+    pub fn stop(&self) -> bool {
+        self.hosted.shutdown(&self.stopper)
+    }
+}
+
+/// `exograph serve --http`: binds, serves, and returns when `shutdown` stops it.
+#[unconfined]
+pub fn serve_http<S: ToolSource, L: Log, D: Shutdown>(
+    root_dir: &Path,
+    config: &Config,
+    addr: &str,
+    allow_remote: bool,
+    allowed: &[String],
+    source: S,
+    log: L,
+    shutdown: D,
+) -> Result<()> {
+    let server = HttpServer::bind(root_dir, config, addr, allow_remote, allowed, source, log)?;
+    server.run(shutdown);
+    Ok(())
+}
+
+impl<S: ToolSource, L: Log> Drop for CliHost<S, L> {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl<S: ToolSource, L: Log> Drop for HttpServer<S, L> {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl<S: ToolSource, L: Log> Drop for HttpStopper<S, L> {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
