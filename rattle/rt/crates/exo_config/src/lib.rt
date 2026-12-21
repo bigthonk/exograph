@@ -19,6 +19,12 @@
 //! white space), so the builder's key reader meets only keys, dots and white space,
 //! which is proved, not checked.
 //!
+//! For lines `key = 'text'` (a bare key, a literal string of printable ASCII), the
+//! part of `parse_toml` after the lexer ensures that an `Ok` table holds each
+//! line's string under its key and no other key (`specs.Parses`), given that the
+//! tokens are the lines' tokens. `parse_events` and the builder each prove their
+//! half; the lexer's half is checked by tests (NOTES.md, "Open goals").
+//!
 //! A `Config` from `parse` carries the table it was read from as a ghost
 //! (`Config::document`, a `Seen<Table>` that takes no space at run time). A
 //! successful `Config::parse` ensures that that table has an `organisation` key
