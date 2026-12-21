@@ -13,16 +13,15 @@ which parts are plain Rattle with contracts, what is proved, and what is not.
 
 The crate mixes the two dialects, as Rattle allows (`tests/dialect/README.md`). Its root,
 `src/lib.rt`, is plain Rattle, so the crate is confined: no function in it does IO, and
-confined callers (such as `exo_mcp_rt`) can call it. The matcher, the compiler and the
-lowering of a syntax tree are plain Rattle with contracts, and everything they call is
+confined callers (such as `exo_mcp_rt`) can call it. The parser, the lowering, the
+compiler and the matcher are plain Rattle with contracts, and everything they call is
 plain Rattle too: the class sets, the Unicode lookups, the syntax tree's helpers and the
-error constructors are `#[total]`, with no contract beyond that. The constant tables
-they read are not plain. The parser, the error type
-and the tables are the twin's code, carried over in `.rt` files that say
-`#![dialect(Rust)]` (proved free of undefined behaviour and of IO, no contracts; only
-`parse::is_meta_character` is marked `#[total]`), and
-so are `Debug` and `PartialEq` for the lowered tree (`show.rt`). `hir::lower` and
-`lower_with` call the parser and are plain but not `#[total]`.
+error constructors are `#[total]`, with no contract beyond that. Every function from
+the text of a pattern to its matches is `#[total]`, `Regex::new` included. The error
+type (its message and `Display`) and the constant tables are the twin's code, carried
+over in `.rt` files that say `#![dialect(Rust)]` (proved free of undefined behaviour and
+of IO, no contracts), and so are `Debug` and `PartialEq` for the syntax tree and the
+lowered tree (`show.rt`).
 
 | File | Dialect | What |
 |---|---|---|
@@ -32,15 +31,16 @@ so are `Debug` and `PartialEq` for the lowered tree (`show.rt`). `hir::lower` an
 | `src/utf8.rt` | plain, contracts | `decode`, `decode_before`, `is_continuation`, `next_boundary` |
 | `src/ranges.rt` | plain, contracts | binary searches over range tables and `(start, id)` partitions |
 | `src/word.rt` | plain, contracts | `is_word`, `is_word_ascii`, the general-category bits, from the tables |
+| `src/parse.rt` | plain, contracts | the parser: `Config`, `parse_with`, `Parser` |
 | `src/hir.rt` | plain, contracts | the lowering: `Hir`, `Look`, `Lowering`, `lower_with` |
 | `src/class.rt` | plain, `#[total]` | `ClassSet`: canonical ranges, the set operations, case folding |
 | `src/unicode.rt` | plain, `#[total]` | property names and values, the Perl classes, from the tables |
-| `src/ast.rt` | plain, `#[total]` helpers | the syntax tree's types |
+| `src/ast.rt` | plain, `#[total]` | the syntax tree's types and helpers |
 | `src/raise.rt` | plain, `#[total]` | `Error::new`, `with_aux`, `limit`, so that total code can build an error |
-| `src/show.rt` | Rust | `Debug` for `Hir` and `Look`, `PartialEq` for `Hir` and `Lowered`, written out as the derives would |
-| `src/{parse,error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
+| `src/show.rt` | Rust | `Debug` for `Hir`, `Look` and the syntax tree's node types, `PartialEq` for `Hir`, `Lowered` and the node types, written out as the derives would |
+| `src/{error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
 | `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, three answers to open goals |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
@@ -73,8 +73,7 @@ Changes from the twin's code, none of them visible from outside:
   points instead of calling `char::is_ascii_alphanumeric`.
 - `next_boundary` (`lib.rs`) moved to `utf8.rt`, and takes the bytes.
 - `hir.rt`, `class.rt`, `unicode.rt` and `ast.rt` became plain Rattle, with
-  `#[total]` on every function except `hir::lower` and `lower_with` (which call the
-  parser), and the types that total code drops derive `Drop`. Loops over tables, over
+  `#[total]` on every function, and the types that total code drops derive `Drop`. Loops over tables, over
   `ClassSet` ranges and over syntax nodes index them (`for i in 0..xs.len()`);
   `for item in items` stays where it raised no goal (`Flags::apply`, `ast.rt`); `Vec::with_capacity`
   and `vec![..]` became `Vec::new` and `push`; additions that could pass `u32::MAX` in
@@ -89,6 +88,21 @@ Changes from the twin's code, none of them visible from outside:
   dialect code, and total code does not compare trees (`Look` still derives
   `PartialEq`, `Lowered` still derives `Debug`). Each is field by field as the derive
   is; the differential tests compare the `Debug` text with the twin's.
+- `parse.rt` became plain Rattle, with `#[total]` on every function. `Parser` holds
+  `pos ≤ length chars` as a ghost field (its invariant). `parse_decimal` takes the
+  error kind to give when there is no digit, where the twin's `parse_repetition_count`
+  compared the kind of the error it got (`ErrorKind`'s `==` is dialect code) and
+  rebuilt it with another kind; the error is the same. Flag items are compared with
+  `same_flag_item` (a `match`). The heights (`height + 1`), span ends (`open + 1`),
+  digit counts and the byte offset of each character are `saturating_add`s where the
+  twin adds; none can reach the maximum (a height or a position is at most the length
+  of the pattern, which is far below `u32::MAX` under any pattern limit that memory
+  allows), so the results are the same.
+- The syntax tree's node types (`Ast`, `Repetition`, `Group`, `ClassBracketed`,
+  `ClassSetNode`, `ClassSetItem`) are `#[total]` types, so that the parser can drop and
+  clone them; as for `Hir`, `show.rt` writes their `Debug` and `PartialEq` out, field by
+  field, and the differential tests compare the `Debug` text of every table pattern's
+  tree with the twin's.
 - `Error::new`, `with_aux` and `limit` moved from `error.rt` to `raise.rt`, plain and
   `#[total]`, so that the lowering and `with_config` can build errors; `ErrorInner` is
   `pub(crate)` for it. The error text is unchanged.
@@ -106,8 +120,10 @@ Changes from the twin's code, none of them visible from outside:
    and any text, no index is out of range, no arithmetic overflows, and every loop ends.
    `Regex::is_match`, `is_match_with`, `find`, `find_at`, `find_at_with`, `find_iter`,
    `Matches::next`, `count_matches`, `Match::as_str`, `start`, `end`, `len`, `is_empty`,
-   `range`, `escape` and `is_meta_character` are `#[total]` too. A search cannot hang or
-   abort, whatever the pattern.
+   `range`, `escape` and `is_meta_character` are `#[total]` too, and so are
+   `Regex::new`, `with_config`, `as_str`, `program_len`, every method of
+   `RegexBuilder`, `parse`, `parse_with`, `lower` and `lower_with`. Neither building a
+   regex nor searching with it can hang or abort, whatever the pattern and the text.
 2. **No catastrophic backtracking.** There is no backtracking to bound. The measures in
    `proofs/Invariants.antt` prove the two halves of the linear-time argument:
    - `add_thread` (the closure over empty moves): measure
@@ -154,8 +170,7 @@ Changes from the twin's code, none of them visible from outside:
    within the limit, the same holds of the new one. `compile` starts from the empty
    program, for which both hold. `emit_repeat`'s truncation of an empty body is covered by the same relation.
 6. **Lowering terminates, never panics, and refers only to classes it made.** Every
-   function of `class.rt` and `unicode.rt` and every method of `hir::Lowering` is
-   `#[total]` (`lower_with`, which calls the parser first, is not). The recursion over
+   function of `hir.rt`, `class.rt` and `unicode.rt` is `#[total]`. The recursion over
    the syntax tree has the sizes `2 × ast_size + 1` (`Lowering::lower`),
    `2 × repetition_size + 2`, `2 × group_size + 2` and `2 × ast_sizes + 2` (the methods
    that pass a node's children on to `lower`); over bracketed classes,
@@ -165,15 +180,27 @@ Changes from the twin's code, none of them visible from outside:
    `i` below its length (`specs.ClassesBelow`); `lower_with` ensures the same of the
    `Lowered` it returns, so every class index of a lowered pattern is in range. The
    loops in `concat` and `alternation` keep it for the parts collected so far
-   (`specs.ListBelow`), which stays true as later parts add classes.
-7. **`find_iter` ends.** `Matches` gives `Iterator`'s `next_gives` and `remaining`
+   (`specs.ListBelow`), which stays true as later parts add classes. `ast_size` counts
+   the nodes of bracketed classes too, and is also the size by which a syntax tree is
+   dropped and cloned.
+7. **The parser terminates and never panics.** Every function of `parse.rt` is
+   `#[total]`. Nothing recurses: open groups and classes are on explicit stacks. Every
+   method that takes the parser by `&mut` ensures `specs.Moved` (the characters stay,
+   and the position never moves back), and the methods that read an item (`bump`,
+   `parse_primitive`, `parse_escape`, `parse_group_open`, `parse_class`, the
+   repetitions, a class item or range) ensure `specs.Advances`: if there was a
+   character to read, an `Ok` result has moved past it. So every turn of every loop
+   reads at least one character, and `specs.left` (`length chars - pos`) is the
+   measure of each, the parser's invariant `pos ≤ length chars` keeping it honest.
+   `parse_with` ensures that it accepts no pattern longer than `pattern_limit`.
+8. **`find_iter` ends.** `Matches` gives `Iterator`'s `next_gives` and `remaining`
    (`specs.matches_gives`, `specs.matches_remaining`): each match that `next` returns
    lowers `matches_left = 2 × (length text + 1 - at) + (0 if the last match ended at
    at, else 1)`. A match either moves `at` forward, or is the one empty match allowed
    where the last match did not end; after an empty match where the last one ended,
    `next` moves on by `next_boundary`, which moves forward. So a `for` loop over
    `find_iter` is total: `count_matches` is one.
-8. **Memory safety and no IO in the rest.** The dialect files are proved free of
+9. **Memory safety and no IO in the rest.** The dialect files are proved free of
    undefined behaviour, as in the twin, and, under the plain root, of IO; their checked
    operations abort rather than corrupt.
 
@@ -185,7 +212,10 @@ lets the program grow one past its limit (`>` for `>=`), a `next` that forgets w
 the last match ended (`last_end = None`), which could return the same empty match
 forever, and leaving out `remaining`, after which the loop in `count_matches` is
 refused. A `Hir::Class` one past the last class in `Lowering::class`, and a
-`lower_with` that returns no classes, fail the build at `ClassesBelow`. A planted change of behaviour (`$` under `m` before `\r` instead of `\n`)
+`lower_with` that returns no classes, fail the build at `ClassesBelow`. A `|` that does
+not move past itself fails at the parser loop's measure (`items-smaller`), a `bump` that
+does not move fails at `Advances`, and a `parse_with` without its limit check fails at
+its `limit` clause. A planted change of behaviour (`$` under `m` before `\r` instead of `\n`)
 fails the differential tests. So does a wrap of the generation counter that skips
 resetting the marks.
 
@@ -251,11 +281,13 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   only marked extra first bytes would match the same and only skip less.
 - **The compiler against the matcher.** `Compiled` is what the matcher could rely on, but
   `vm::search` is total on any program and does not take it as a `requires`.
-- **The parser** is dialect code: memory-safe, no IO, no contracts. Its termination (no
-  recursion, explicit stacks) is argued in the twin's notes, not proved, and
-  `lower_with`, which calls it, is therefore not `#[total]`, though everything it
-  calls after the parser is. Moving `parse.rt` to plain Rattle is the next step of the
-  series (see "Plan").
+- **The parser against the syntax.** No contract says which tree a pattern parses to,
+  that every span lies within the pattern, or that the nesting limit is kept (the
+  heights are checked as in the twin). The differential tests compare every table
+  pattern's tree with the twin's, and 4,000 random strings of syntax characters agree
+  on acceptance and on every error.
+- **The saturating additions never saturate.** That a height or a position stays far
+  below the maximum is argued above, not proved.
 - **The lowering against the twin's** is tested (the `Debug` text of every table
   pattern's lowered form), not proved: no contract says which set a class stands for.
 - **`ClassSet`'s invariant** (sorted, disjoint, not touching) and the set laws of its
@@ -271,10 +303,9 @@ a series of pull requests, each after the previous one merges:
 
 1. (#87, merged) a plain root, so that the crate is confined; `compile.rt` total with
    `Compiled`; `find_iter` ends.
-2. (this one) `hir.rt`, `class.rt`, `unicode.rt`, `ast.rt`: lowering total over the
+2. (#102) `hir.rt`, `class.rt`, `unicode.rt`, `ast.rt`: lowering total over the
    syntax tree, with every class index in range.
-3. `parse.rt`: the parser total (its loops are already explicit stacks), and with it
-   `lower_with`.
+3. (this one) `parse.rt`: the parser total, and with it `lower_with` and `Regex::new`.
 4. Matching: a spec of `Hir` matching, and the matcher's result, work bound and character
    boundaries against it.
 
@@ -300,6 +331,8 @@ a series of pull requests, each after the previous one merges:
   goals about their `==`; both are written out in a dialect module (`show.rt`).
   A derived `==` on a plain enum, called from total code, leaves goals too; a `match`
   does not.
+- `ErrorKind`'s derived `==` is dialect code (loose), which total code can't call, nor
+  `Error::kind`; the parser passes the kind it wants instead of comparing.
 - `for x in &vec` over a field of a dialect type (`classes[i].ranges`, while `ClassSet`
   was dialect code) left `remaining` goals of the slice iterator; an index loop has none.
 
@@ -309,11 +342,11 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `hir` 595, `vm` 421, `compile` 404, `lib` 390, `ast` 375, `class` 348, `unicode` 236, `utf8` 106, `word` 70, `ranges` 45, `raise` 31 | 3,021 |
-| dialect code: `parse` 1,441, `tables` 1,226 (generated), `error` 360, `show` 112 | 3,139 |
+| plain Rattle: `parse` 1,576, `hir` 597, `vm` 421, `lib` 406, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 106, `word` 70, `ranges` 45, `raise` 31 | 4,630 |
+| dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
 | tests: the twin's 3,239 (1,723 generated) and `differential.rt` 399 | 3,638 |
-| specs (`specs/Lib.antt`) | 170 |
-| proofs (`proofs/Invariants.antt` 209, `proofs/Compile.antt` 164, `proofs/Lib.antt` 85, `proofs/Classes.antt` 44) | 502 |
+| specs (`specs/Lib.antt`) | 188 |
+| proofs (`proofs/Invariants.antt` 351, `proofs/Compile.antt` 164, `proofs/Lib.antt` 85, `proofs/Classes.antt` 44) | 644 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
@@ -324,8 +357,8 @@ in about four seconds.
 Over the thousand-line guide, as the twin is. The cut the twin's notes give fits here
 too, and it puts the verified code in the smallest crate: `exo_unicode` (`tables`,
 `unicode`, `class`, `ranges`, `word`), `exo_regex_syntax` (`ast`, `parse`, `error`), and
-`exo_regex` (`hir`, `compile`, `vm`, `utf8`, `lib`). Until the parser is plain, a
-split would only shorten rebuilds, which take under two minutes now.
+`exo_regex` (`hir`, `compile`, `vm`, `utf8`, `lib`). A split would only shorten
+rebuilds, which take under two minutes now.
 
 ## Commands
 
