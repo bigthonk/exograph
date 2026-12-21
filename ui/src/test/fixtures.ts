@@ -1,7 +1,7 @@
 // Made-up answers for tests, shaped as the contract says.
 
 import type { ApiClient } from '../api/client';
-import type { Session, StatusResult, ToolName } from '../api/generated';
+import type { GetRouteName, Session, StatusResult, ToolName } from '../api/generated';
 import { TOOLS } from '../api/generated';
 
 export const SESSION: Session = {
@@ -34,12 +34,15 @@ export const STATUS: StatusResult = {
   },
 };
 
-/** A client that answers from `answers`, and records the calls made. */
+/**
+ * A client that answers from `answers`, by tool or read route, and records the calls
+ * made (a read route's query as its `args`).
+ */
 export function fakeClient(
-  answers: Partial<Record<ToolName, unknown>> = {},
+  answers: Partial<Record<ToolName | GetRouteName, unknown>> = {},
   session: Session | Error = SESSION,
-): ApiClient & { calls: Array<{ tool: ToolName; args: unknown }> } {
-  const calls: Array<{ tool: ToolName; args: unknown }> = [];
+): ApiClient & { calls: Array<{ tool: ToolName | GetRouteName; args: unknown }> } {
+  const calls: Array<{ tool: ToolName | GetRouteName; args: unknown }> = [];
   return {
     calls,
     session: () => (session instanceof Error ? Promise.reject(session) : Promise.resolve(session)),
@@ -48,6 +51,12 @@ export function fakeClient(
       return tool in answers
         ? Promise.resolve(answers[tool] as never)
         : Promise.reject(new Error(`no answer for ${tool}`));
+    },
+    get: (route, query) => {
+      calls.push({ tool: route, args: query });
+      return route in answers
+        ? Promise.resolve(answers[route] as never)
+        : Promise.reject(new Error(`no answer for ${route}`));
     },
   };
 }
