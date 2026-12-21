@@ -6,16 +6,21 @@ from RattleGenerated.Prelude use ThisTarget
 mod Verdict ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_ecdsa_rt.crate.needs use
+    verify_raw-returns-in-Err-clause-repeated-goal,
+    verify_raw-returns-in-Err-2-clause-repeated-goal,
+    verify_raw-returns-then-is_zero-clause-repeated-goal,
+    verify_raw-returns-then-is_zero-2-clause-repeated-goal, verify_raw-returns-clause-repeated-goal,
     verify-returns-clause-repeated-goal, verify-returns-clause-verdict-goal,
     verify_raw-returns-clause-verdict-goal, verify_raw-returns-in-Err-2-clause-verdict-goal,
-    verify_raw-returns-in-Err-clause-verdict-goal, verify_raw-returns-then-is_zero-2-clause-verdict-goal,
+    verify_raw-returns-in-Err-clause-verdict-goal,
+    verify_raw-returns-then-is_zero-2-clause-verdict-goal,
     verify_raw-returns-then-is_zero-clause-verdict-goal
 from Rattle.exo_ecdsa_rt.crate.proofs.Curves use inverts
 from Rattle.exo_ecdsa_rt.crate.proofs.Multiples use verifies-rep
 from Rattle.exo_ecdsa_rt.crate.proofs.Verify use
-    verify-returns-clause-sec1, verify_raw-returns-clause-sec1, verify_raw-returns-in-Err-2-clause-sec1,
-    verify_raw-returns-in-Err-clause-sec1, verify_raw-returns-then-is_zero-2-clause-sec1,
-    verify_raw-returns-then-is_zero-clause-sec1
+    verify-returns-clause-sec1, verify_raw-returns-clause-sec1,
+    verify_raw-returns-in-Err-2-clause-sec1, verify_raw-returns-in-Err-clause-sec1,
+    verify_raw-returns-then-is_zero-2-clause-sec1, verify_raw-returns-then-is_zero-clause-sec1
 from Rattle.exo_ecdsa_rt.specs.Ecdsa use Point, Which, base, verifies
 from Rattle.exo_ecdsa_rt.specs.Multiples use AssocOn, verifies_rep
 from Prim.Native.Nat use ℕ
@@ -54,3 +59,23 @@ to-rep {A} {c} {q} {d} {r} {s} hg hq v =
 pub verify-returns-clause-repeated {𝓁} : verify-returns-clause-repeated-goal {𝓁}
 verify-returns-clause-repeated known r s hd P rep hg hq =
   to-rep hg hq (verify-returns-clause-sec1 known r s hd P rep (inverts _))
+
+pub verify_raw-returns-in-Err-clause-repeated {𝓁} : verify_raw-returns-in-Err-clause-repeated-goal {𝓁}
+verify_raw-returns-in-Err-clause-repeated known P rep hg hq =
+  to-rep hg hq (verify_raw-returns-in-Err-clause-sec1 known P rep (inverts _))
+
+pub verify_raw-returns-in-Err-2-clause-repeated {𝓁} : verify_raw-returns-in-Err-2-clause-repeated-goal {𝓁}
+verify_raw-returns-in-Err-2-clause-repeated known P rep hg hq =
+  to-rep hg hq (verify_raw-returns-in-Err-2-clause-sec1 known P rep (inverts _))
+
+pub verify_raw-returns-then-is_zero-clause-repeated {𝓁} : verify_raw-returns-then-is_zero-clause-repeated-goal {𝓁}
+verify_raw-returns-then-is_zero-clause-repeated known P rep hg hq =
+  to-rep hg hq (verify_raw-returns-then-is_zero-clause-sec1 known P rep (inverts _))
+
+pub verify_raw-returns-then-is_zero-2-clause-repeated {𝓁} : verify_raw-returns-then-is_zero-2-clause-repeated-goal {𝓁}
+verify_raw-returns-then-is_zero-2-clause-repeated known P rep hg hq =
+  to-rep hg hq (verify_raw-returns-then-is_zero-2-clause-sec1 known P rep (inverts _))
+
+pub verify_raw-returns-clause-repeated {𝓁} : verify_raw-returns-clause-repeated-goal {𝓁}
+verify_raw-returns-clause-repeated known P rep hg hq =
+  to-rep hg hq (verify_raw-returns-clause-sec1 known P rep (inverts _))

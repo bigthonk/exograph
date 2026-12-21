@@ -42,7 +42,10 @@ pub from Rattle.exo_ecdsa_rt.crate.proofs.Verify use
 pub from Rattle.exo_ecdsa_rt.crate.proofs.Verdict use
     verify_raw-returns-in-Err-clause-verdict, verify_raw-returns-in-Err-2-clause-verdict,
     verify_raw-returns-then-is_zero-clause-verdict, verify_raw-returns-then-is_zero-2-clause-verdict,
-    verify_raw-returns-clause-verdict, verify-returns-clause-verdict, verify-returns-clause-repeated
+    verify_raw-returns-clause-verdict, verify-returns-clause-verdict, verify-returns-clause-repeated,
+    verify_raw-returns-in-Err-clause-repeated, verify_raw-returns-in-Err-2-clause-repeated,
+    verify_raw-returns-then-is_zero-clause-repeated, verify_raw-returns-then-is_zero-2-clause-repeated,
+    verify_raw-returns-clause-repeated
 pub from Rattle.exo_ecdsa_rt.crate.proofs.Elems use point-sub-returns
 pub from Rattle.exo_ecdsa_rt.crate.proofs.ScalarLoop use
     point-scalar_mul-loop-i-init, point-scalar_mul-loop-bit-init, point-scalar_mul-loop-bit-preserved,

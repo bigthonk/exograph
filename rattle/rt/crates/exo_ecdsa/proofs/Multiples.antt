@@ -73,7 +73,7 @@ order-pos p256 = omega only
 order-pos p384 = omega only
 
 -- Verification with double-and-add is verification with repeated additions, given
--- associativity on the multiples of G and of Q.
+-- `AssocOn` for G and for Q.
 pub verifies-rep : (c : Which) (q : Point) (digest : List ℕ) (r s : ℕ)
     → AssocOn c (base c) → AssocOn c q → verifies c q digest r s ≡ verifies_rep c q digest r s
 verifies-rep c q digest r s hg hq =

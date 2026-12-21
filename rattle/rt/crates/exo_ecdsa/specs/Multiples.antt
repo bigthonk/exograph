@@ -13,7 +13,8 @@ abbrev pub rep : Which → ℕ → Point → Point
 rep c zero p = infinity
 rep c (suc k) p = add c (rep c k p) p
 
--- The group law is associative on the multiples of P: iP + (jP + P) = (iP + jP) + P.
+-- Adding P to a sum of multiples of P is associative: iP + (jP + P) = (iP + jP) + P. A
+-- special case of associativity of the group law, which is not proved.
 abbrev pub AssocOn : Which → Point → Type 0
 AssocOn c p = (i j : ℕ) → add c (rep c i p) (add c (rep c j p) p) ≡ add c (add c (rep c i p) (rep c j p)) p
 

@@ -15,8 +15,8 @@ Pocklington certificates that the prover checks, and Fermat's little theorem is 
 so `specs.Inverts c` (a^(p-2) inverts every nonzero a modulo p), which the group-law
 proofs take, holds of both curves (`proofs/Curves.antt`, `inverts`). Together:
 `from_sec1(curve, key)` then `verify_raw(.., digest, r, s)` returns `Ok` exactly when
-`specs.verifies_raw c key digest r s` is true. And where the group law is associative on
-the multiples of G and of the key's point, the spec's double-and-add `mul` is repeated
+`specs.verifies_raw c key digest r s` is true. And where adding G (or the key's point) to a
+sum of its multiples is associative, the spec's double-and-add `mul` is repeated
 addition, so the verdict is FIPS 186-5's with u1 G and u2 Q as sums (`repeated`). The
 contracts:
 
@@ -26,6 +26,7 @@ PublicKey::from_sec1   ensures ok  { result ≡ Ok k → k's curve is `curve` ×
 verify_raw             ensures verdict { Rep c (key's Jacobian point) P
                                          → (result ≡ Err BadSignature ↔ verifies c P digest (be r) (be s) ≡ false) }
                        ensures sec1    { the same, with a hypothesis Inverts c (kept for callers) }
+                       ensures repeated { the same under AssocOn c (base c) and AssocOn c P, for verifies_rep }
 verify                 ensures verdict { der_signature sig ≡ Some (r, s) → the same, for r and s }
                        ensures sec1    { the same, with a hypothesis Inverts c (kept for callers) }
                        ensures repeated { der_signature sig ≡ Some (r, s) → Rep c (key's point) P
@@ -36,7 +37,8 @@ verify                 ensures verdict { der_signature sig ≡ Some (r, s) → t
 `sec1` is the contract before this change, which exo_x509_rt applies; `verdict` is
 `sec1` with `inverts` (`proofs/Verdict.antt`). `verifies_rep` (`specs/Multiples.antt`) is
 `verifies` with `rep c k P = P + ... + P` (k times) for `mul`, and `AssocOn c P` is
-associativity on the multiples of P: iP + (jP + P) = (iP + jP) + P for all i and j.
+associativity of adding P to a sum of multiples of P: iP + (jP + P) = (iP + jP) + P for
+all i and j (a special case of associativity).
 
 (`KeyAt c p x y z bytes`: `key_of c bytes ≡ some P` and the Jacobian (x, y, z) represents P,
 `specs/Verify.antt`.) What that rests on, each proved:
@@ -58,7 +60,7 @@ associativity on the multiples of P: iP + (jP + P) = (iP + jP) + P for all i and
   second. `Curves.antt` concludes `prime-p`, `prime-n`, `inverts` (the `Inverts`
   hypothesis for both curves) and `inverts-n` (likewise modulo n: the spec's u1 and u2
   divide by s).
-- **Double-and-add is repeated addition, given associativity on the multiples**
+- **Double-and-add is repeated addition, given `AssocOn`**
   (`proofs/Multiples.antt`). Under `AssocOn c P`, iP + jP = (i + j)P (`hom`), so each
   ladder step keeps a + k p, and `mul c k P ≡ rep c k P` for every k below 2^400
   (`mul-rep`); so `verifies ≡ verifies_rep` under `AssocOn` for G and Q (`verifies-rep`).
@@ -148,8 +150,8 @@ generic over the limb count, and u1 G and u2 Q are two ladders in place of one S
 - **Associativity of the group law.** That the spec's `mul` (double-and-add, the
   textbook definition of k P that FIPS 186-5 uses, and what the code is proved to
   compute) is P + ... + P rests on associativity; it is proved here under exactly
-  `AssocOn c G` and `AssocOn c Q`: iP + (jP + P) = (iP + jP) + P for all i, j, on the
-  multiples of G and of the key's point Q, and nothing more (`mul-rep`, `verifies-rep`,
+  `AssocOn c G` and `AssocOn c Q`: iP + (jP + P) = (iP + jP) + P for all i, j, for P
+  the base point G and the key's point Q, and nothing more (`mul-rep`, `verifies-rep`,
   the `repeated` clause). Associativity itself is not proved: in affine coordinates it is
   a polynomial identity of high degree over the field, with many cases (a point at
   infinity, equal or opposite points, a sum that meets a third point), beyond `omega`
@@ -157,8 +159,8 @@ generic over the limb count, and u1 G and u2 Q are two ladders in place of one S
   or a proof through the Picard group. `verdict` does not depend on it; it is about the
   meaning of `mul`. The KAT theorems check `mul` against OpenSSL on 10 points.
 - **The curves are groups of order n.** n G = O is checked by computation on both curves
-  (`Kat.antt`); that every point on the curve has order dividing n (Hasse, the group
-  order) is not proved, and is not needed by any contract.
+  (`Kat.antt`); that the group of points has exactly n elements (cofactor 1, SEC 2's
+  point count) is not proved, and is not needed by any contract.
 
 ## Differences from the twin
 
@@ -194,7 +196,7 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
   over Rattle's `library/*/specs`, `library/*/proofs` and `antt/lib`: two hits, neither
   applies). AnTT's `solver` library has trial-division primality (`NormNum/Prime.antt`),
   which reaches about 10^15 and is not importable; this crate proves Fermat and
-  Pocklington itself (about 450 lines) and would move them to a shared library.
+  Pocklington itself (about 570 lines) and would move them to a shared library.
 - **Another crate's proofs are not importable**, only its specs: the byte lemmas of
   exo_bignum_rt (`proofs/Bytes.antt`) are copied, with attribution.
 - AnTT's step limit (50,000,000 a declaration, fixed in a crate) is below one P-384
