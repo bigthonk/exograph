@@ -70,7 +70,7 @@ fn tag(
 }
 
 /// Encrypts `data` in place and returns the tag over `aad` and the ciphertext.
-/// A message that needs more than `2^32` blocks returns `TooLong` and leaves `data` as it was.
+/// A message that needs more than `2^32 - 1` blocks returns `TooLong` and leaves `data` as it was.
 #[total]
 pub fn seal(
     key: &[u8; KEY_LEN],
@@ -101,7 +101,7 @@ pub fn seal(
 
 /// Checks `received` against `aad` and the ciphertext in `data`, then decrypts `data` in
 /// place. The tags are compared in constant time. A tag that differs returns `BadTag`.
-/// A matching tag on a message that needs more than `2^32` blocks returns `TooLong`.
+/// A matching tag on a message that needs more than `2^32 - 1` blocks returns `TooLong`.
 /// On either error `data` is left as it was.
 #[total]
 pub fn open(
