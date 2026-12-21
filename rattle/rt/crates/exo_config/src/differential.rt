@@ -319,7 +319,8 @@ fn differential_reference_corpus()
     assert!(n > 500);
 }
 
-/// Defaults of a minimal schema-2 file, and the same defaults on the twin.
+/// Defaults of a minimal schema-2 file, and the same defaults on the twin. Then the
+/// settings tables `Config::from_table`'s contract is about.
 #[test]
 #[partial]
 #[unconfined]
@@ -343,6 +344,40 @@ fn differential_defaults()
             assert!(c.commit_seconds == exo_config::DEFAULT_COMMIT_SECONDS);
         }
         Err(_) => assert!(false),
+    }
+
+    // Each settings table absent, empty, or set, in every combination: the same
+    // answer from both crates, and the default wherever the table is missing.
+    let tables = [
+        ("[index]\n", "[index]\nmax_text_bytes = 7\n"),
+        ("[fetch]\n", "[fetch]\npoll_seconds = 8\n"),
+        ("[hosted]\n", "[hosted]\ncommit_seconds = 9\n"),
+    ];
+    let mut pick = 0;
+    while pick < 27 {
+        let mut doc = String::from("schema = 2\norganisation = \"alex\"\n");
+        let mut way = pick;
+        let mut missing = [false; 3];
+        let mut t = 0;
+        while t < 3 {
+            match way % 3 {
+                0 => missing[t] = true,
+                1 => doc.push_str(tables[t].0),
+                _ => doc.push_str(tables[t].1),
+            }
+            way /= 3;
+            t += 1;
+        }
+        same_doc(&doc);
+        match Config::parse(&doc) {
+            Ok(c) => {
+                assert!(!missing[0] || c.max_text_bytes == DEFAULT_MAX_TEXT_BYTES);
+                assert!(!missing[1] || c.poll_seconds == DEFAULT_POLL_SECONDS);
+                assert!(!missing[2] || c.commit_seconds == DEFAULT_COMMIT_SECONDS);
+            }
+            Err(_) => assert!(false),
+        }
+        pick += 1;
     }
 }
 
@@ -552,6 +587,101 @@ fn differential_nesting_limit()
     deep.push('\n');
     same_doc(&deep);
     assert_deeper_than_limit(&deep);
+}
+
+/// `n` segments of `name`, joined by dots.
+#[partial]
+fn dotted_key(name: char, n: usize) -> String {
+    let mut key = String::new();
+    let mut i = 0;
+    while i < n {
+        if i > 0 {
+            key.push('.');
+        }
+        key.push(name);
+        i += 1;
+    }
+    key
+}
+
+/// The deepest document the builder can make, `inline` inline tables deep in the value.
+/// Headers `[[h]]` to `[[h. … .h]]` (80 segments) make 80 arrays of tables, one in
+/// another. Under the last, an 80-segment dotted key holds `inline` nested inline
+/// tables, and each holds an 80-segment dotted key. With `inline` at 80 the finished
+/// table is `TABLE_DEPTH_LIMIT` tables and arrays deep, the root included.
+#[partial]
+fn deepest_doc(inline: usize) -> String {
+    let mut doc = String::new();
+    let mut n = 1;
+    while n <= 80 {
+        doc.push_str("[[");
+        doc.push_str(&dotted_key('h', n));
+        doc.push_str("]]\n");
+        n += 1;
+    }
+    doc.push_str(&dotted_key('k', 80));
+    doc.push_str(" = ");
+    let mut level = 0;
+    while level < inline {
+        doc.push('{');
+        doc.push_str(&dotted_key('c', 80));
+        doc.push_str(" = ");
+        level += 1;
+    }
+    doc.push('1');
+    level = 0;
+    while level < inline {
+        doc.push('}');
+        level += 1;
+    }
+    doc.push('\n');
+    doc
+}
+
+/// The document above reaches the depth bound of `parse_toml` exactly: both crates
+/// accept it, with the same tree, and the native tree is `TABLE_DEPTH_LIMIT` deep. One
+/// more inline table, one more segment in the dotted key, and one more header
+/// segment are each refused by both.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_depth_bound()
+    panics_only_if { ⊤ }
+{
+    let doc = deepest_doc(80);
+    same_doc(&doc);
+    match parse_toml(&doc) {
+        Ok(table) => assert!(table_depth(&table) + 1 == document::TABLE_DEPTH_LIMIT),
+        Err(_) => assert!(false),
+    }
+    assert!(exo_config::parse_toml(&doc).is_ok());
+
+    // Shallower values, and the next nesting past the limit.
+    for inline in [0, 1, 79, 81] {
+        let doc = deepest_doc(inline);
+        same_doc(&doc);
+        assert!(parse_toml(&doc).is_ok() == (inline <= 80));
+    }
+
+    // An 81-segment dotted key under the deepest header, and one of 80.
+    let mut longer = deepest_doc(0);
+    longer.push_str(&dotted_key('m', 81));
+    longer.push_str(" = 1\n");
+    same_doc(&longer);
+    assert!(parse_toml(&longer).is_err());
+    let mut eighty = deepest_doc(0);
+    eighty.push_str(&dotted_key('m', 80));
+    eighty.push_str(" = 1\n");
+    same_doc(&eighty);
+    assert!(parse_toml(&eighty).is_ok());
+
+    // An 81-segment array-of-tables header.
+    let mut header = deepest_doc(0);
+    header.push_str("[[");
+    header.push_str(&dotted_key('h', 81));
+    header.push_str("]]\n");
+    same_doc(&header);
+    assert!(parse_toml(&header).is_err());
 }
 
 /// The writer quotes strings the same way, and the quoted text parses back.

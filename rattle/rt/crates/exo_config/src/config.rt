@@ -10,8 +10,9 @@ use exo_write::{AgentMeta, AuthorKind};
 
 use crate::document;
 use crate::plain::check_plain;
-use crate::raw::{RawConfig, read_config};
-use crate::value::Value;
+use crate::raw::read_config;
+use crate::error::TomlError;
+use crate::value::{Table, Value};
 
 /// The index schema version the reference reads and writes. It is not the config's
 /// `schema`, which is 2.
@@ -209,10 +210,15 @@ fn declared_schema(text: &str) -> Option<i64> {
     }
 }
 
+/// What `Config::parse` answers when the text is not TOML or its tables are not a
+/// configuration. A file of another schema is answered about its schema.
 #[partial]
-fn read_raw(text: &str) -> std::result::Result<RawConfig, crate::error::TomlError> {
-    let table = document::parse(text)?;
-    read_config(&table)
+#[unconfined]
+fn toml_refusal(text: &str, e: TomlError) -> Error {
+    match declared_schema(text) {
+        Some(2) | None => Error::config(format!("exograph.toml: {}", e.render(text))),
+        Some(schema) => other_schema(schema),
+    }
 }
 
 impl Config {
@@ -233,17 +239,36 @@ impl Config {
     #[partial]
     #[unconfined]
     pub fn parse(text: &str) -> Result<Config> {
-        let raw = match read_raw(text) {
-            Ok(raw) => raw,
-            Err(e) => {
-                return Err(match declared_schema(text) {
-                    Some(2) | None => {
-                        Error::config(format!("exograph.toml: {}", e.render(text)))
-                    }
-                    Some(schema) => other_schema(schema),
-                });
-            }
+        let table = match document::parse(text) {
+            Ok(table) => table,
+            Err(e) => return Err(toml_refusal(text, e)),
         };
+        Config::from_table(text, &table)
+    }
+
+    /// The configuration in `table`, the parsed `text`. A missing `[index]`, `[fetch]`
+    /// or `[hosted]` table gives the default of its setting.
+    #[partial]
+    #[unconfined]
+    fn from_table(text: &str, table: &Table) -> Result<Config>
+        ensures defaults {
+            (config : _) → result ≡ Ok config →
+                (specs.TableLacks specs.index_key table.now
+                    → config.max_text_bytes ≡ specs.default_max_text_bytes)
+                × (specs.TableLacks specs.fetch_key table.now
+                    → config.poll_seconds ≡ specs.default_poll_seconds)
+                × (specs.TableLacks specs.hosted_key table.now
+                    → config.commit_seconds ≡ specs.default_commit_seconds)
+        }
+    {
+        let raw = match read_config(table) {
+            Ok(raw) => raw,
+            Err(e) => return Err(toml_refusal(text, e)),
+        };
+        // Read before `raw` is taken apart below.
+        let max_text_bytes = default_max_text_bytes(raw.max_text_bytes);
+        let poll_seconds = default_poll_seconds(raw.poll_seconds);
+        let commit_seconds = default_commit_seconds(raw.commit_seconds);
         if raw.schema != 2 {
             return Err(other_schema(i64::from(raw.schema)));
         }
@@ -414,7 +439,6 @@ impl Config {
             }
         }
 
-        let commit_seconds = default_commit_seconds(raw.commit_seconds);
         if commit_seconds == 0 {
             return Err(Error::config(
                 "[hosted] commit_seconds must be at least 1".to_string(),
@@ -424,8 +448,8 @@ impl Config {
         let org = build_org(&people, &agents)?;
         Ok(Config {
             principal,
-            max_text_bytes: default_max_text_bytes(raw.max_text_bytes),
-            poll_seconds: default_poll_seconds(raw.poll_seconds),
+            max_text_bytes,
+            poll_seconds,
             commit_seconds,
             repos,
             people,

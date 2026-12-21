@@ -5,7 +5,8 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
 from Rattle.exo_config_rt.types use datetime-Datetime, error-Span, value-Integer
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], ◌∷◌
+    Bool, List, None, Option, Some, false, ⊤, [], ◌∷◌, ◌≡◌
+from Rattle.core.specs.Traits.Cmp use text_eq
 from std.Logic use inl, inr, ◌⊎◌
 
 -- Defaults of a schema-2 file that omits the optional tables.
@@ -131,3 +132,60 @@ abbrev pub Table-fields : TableM →
     (List (List ℕ × EntryM) × (Bool × (Bool × (Bool × Unit {0})))) ⊎ ⊥
 Table-fields (make_table entries implicit dotted inline) =
     inl (entries_list entries, (implicit, (dotted, (inline, tt))))
+
+-- The table depth that `parse_toml` promises. A path from the root table down to a
+-- value passes at most this many tables and arrays, the root included. It is
+-- `1 + 2 × 80 + 79 + 80 × 80`: a header of 80 segments, each an array of tables
+-- (two levels a segment), a dotted key of 80 segments under it (79 tables), and a
+-- value of 80 nested inline tables, each holding a dotted key of 80 segments (80
+-- levels a table). See NOTES.md, "What the depth limit bounds".
+abbrev pub table_depth_limit : ℕ
+table_depth_limit = 6640
+
+-- `ValueWithin n value`: every path of tables and arrays down from `value` has at
+-- most `n` of them, `value` included. A scalar has none, so it is within any bound.
+abbrev mutual
+  pub ValueWithin : ℕ → ValueM → Type 0
+  ValueWithin _ (VString _) = ⊤
+  ValueWithin _ (VInteger _) = ⊤
+  ValueWithin _ (VFloat _) = ⊤
+  ValueWithin _ (VBoolean _) = ⊤
+  ValueWithin _ (VDatetime _) = ⊤
+  ValueWithin n (VArray array) = ArrayWithin n array
+  ValueWithin n (VTable table) = TableWithin n table
+
+  pub ArrayWithin : ℕ → ArrayM → Type 0
+  ArrayWithin zero _ = ⊥
+  ArrayWithin (suc n) (make_array items _) = ItemsWithin n items
+
+  pub TableWithin : ℕ → TableM → Type 0
+  TableWithin zero _ = ⊥
+  TableWithin (suc n) (make_table entries _ _ _) = EntriesWithin n entries
+
+  pub ItemsWithin : ℕ → Items → Type 0
+  ItemsWithin _ items_nil = ⊤
+  ItemsWithin n (items_cons (make_item _ value) rest) = ValueWithin n value × ItemsWithin n rest
+
+  pub EntriesWithin : ℕ → Entries → Type 0
+  EntriesWithin _ entries_nil = ⊤
+  EntriesWithin n (entries_cons _ (make_entry _ (make_item _ value)) rest) =
+      ValueWithin n value × EntriesWithin n rest
+
+-- The bytes of the root keys whose tables hold a setting with a default.
+abbrev pub index_key : List ℕ
+index_key = 105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []
+
+abbrev pub fetch_key : List ℕ
+fetch_key = 102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []
+
+abbrev pub hosted_key : List ℕ
+hosted_key = 104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []
+
+-- No entry has the key `name`.
+abbrev pub KeyAbsent : List ℕ → Entries → Type 0
+KeyAbsent _ entries_nil = ⊤
+KeyAbsent name (entries_cons key _ rest) = (text_eq key name ≡ false) × KeyAbsent name rest
+
+-- The table has no key `name`.
+abbrev pub TableLacks : List ℕ → TableM → Type 0
+TableLacks name (make_table entries _ _ _) = KeyAbsent name entries

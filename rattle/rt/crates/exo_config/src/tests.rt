@@ -934,3 +934,92 @@ fn an_existing_config_is_never_replaced() {
     let missing = Config::load(&dir.0.join("nowhere")).unwrap_err().to_string();
     assert!(missing.starts_with("read "), "{missing}");
 }
+
+/// `levels` tables, one in another, around `true`. With `arrays`, every second level
+/// is a one-item array instead.
+#[partial]
+fn nested(levels: usize, arrays: bool) -> Value {
+    let mut value = Value::Boolean(true);
+    let mut i = 0;
+    while i < levels {
+        let item = crate::value::Item {
+            span: crate::error::Span::default(),
+            value,
+        };
+        value = if arrays && i % 2 == 1 {
+            Value::Array(crate::value::Array {
+                items: vec![item],
+                of_tables: false,
+            })
+        } else {
+            let mut table = crate::value::Table::default();
+            table.entries.insert(
+                "a".to_string(),
+                crate::value::Entry {
+                    key_span: crate::error::Span::default(),
+                    item,
+                },
+            );
+            Value::Table(table)
+        };
+        i += 1;
+    }
+    value
+}
+
+/// The check behind the depth bound of `parse_toml` counts every table and array on
+/// a path, and looks at every entry and item.
+#[test]
+#[partial]
+#[unconfined]
+fn depth_check_counts_tables_and_arrays() {
+    let limit = document::TABLE_DEPTH_LIMIT;
+    for arrays in [false, true] {
+        assert!(document::value_within(&nested(0, arrays), 0));
+        assert!(document::value_within(&nested(3, arrays), 3));
+        assert!(!document::value_within(&nested(3, arrays), 2));
+        assert!(document::value_within(&nested(limit, arrays), limit));
+        assert!(!document::value_within(&nested(limit + 1, arrays), limit));
+        // With arrays, the outermost level is a table when the count is odd.
+        let levels = if arrays { limit - 1 } else { limit };
+        match &nested(levels, arrays) {
+            Value::Table(table) => {
+                assert!(document::table_within(table, levels));
+                assert!(!document::table_within(table, levels - 1));
+            }
+            _ => assert!(false),
+        }
+    }
+    assert!(!document::table_within(&crate::value::Table::default(), 0));
+    assert!(document::table_within(&crate::value::Table::default(), 1));
+
+    // The deep value is the last entry of a table, and the last item of an array.
+    let mut wide = crate::value::Table::default();
+    for (key, levels) in [("a", 1), ("b", 0), ("c", 5)] {
+        wide.entries.insert(
+            key.to_string(),
+            crate::value::Entry {
+                key_span: crate::error::Span::default(),
+                item: crate::value::Item {
+                    span: crate::error::Span::default(),
+                    value: nested(levels, true),
+                },
+            },
+        );
+    }
+    assert!(document::table_within(&wide, 6));
+    assert!(!document::table_within(&wide, 5));
+    let mut items = Vec::new();
+    for levels in [0, 2, 4] {
+        items.push(crate::value::Item {
+            span: crate::error::Span::default(),
+            value: nested(levels, false),
+        });
+    }
+    let array = Value::Array(crate::value::Array {
+        items,
+        of_tables: false,
+    });
+    assert!(document::value_within(&array, 5));
+    assert!(!document::value_within(&array, 4));
+}

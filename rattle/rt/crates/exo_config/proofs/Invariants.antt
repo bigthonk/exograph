@@ -10,6 +10,8 @@ from Rattle.exo_config_rt.crate.given use
     document-impl-Builder-a-on_inline_table-given,
     document-impl-Builder-a-on_key-given,
     document-impl-Builder-a-on_table-given,
+    document-table_within-given,
+    document-value_within-given,
     error-impl-TomlError-render-given,
     error-nth_line-given,
     error-push_spaces-given,
@@ -33,6 +35,7 @@ from Rattle.exo_config_rt.crate.given use
     lexer-ml_string_end-given,
     plain-walk-given,
     raw-read_agents-given,
+    raw-read_config-given,
     raw-read_legacy-given,
     raw-read_people-given,
     scalar-impl-Raw-a-datetime_or_number-given,
@@ -50,11 +53,13 @@ from Rattle.exo_config_rt.crate.given use
     value-impl-Clone-for-Table-clone-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
+    EntriesWithin, ItemsWithin, KeyAbsent, entries_of, fetch_key, hosted_key, index_key, items_of,
     size_array, size_entry, size_item, size_table, size_value
+from native.List use drop
 from Rattle.exo_config_rt.contracts use value-Item-Value as Item
 from Rattle.exo_config_rt.types use events-Parser
 use Rattle.exo_config_rt.types as types
-from RattleGenerated.Prelude use List, [], ◌∷◌, ◌+◌
+from RattleGenerated.Prelude use List, None, [], ◌∷◌, ◌+◌
 from RattleOwnership.References use MutValue, RefValue
 from std.List use IsSuffix
 
@@ -374,6 +379,17 @@ plain-walk = record {
   loop-child = λ now. ⊤;
 }
 
+-- The entries still to read are a suffix of the root's. A setting stays `None` while
+-- the root has no key for its table.
+abbrev pub raw-read_config {𝓁} : raw-read_config-given {𝓁, _}
+raw-read_config = record {
+  loop-key = λ now.
+    IsSuffix now.key-iterator.left now.fields_of-root.entries
+    × (KeyAbsent index_key (entries_of now.fields_of-root.entries) → now.raw.max_text_bytes ≡ None)
+    × (KeyAbsent fetch_key (entries_of now.fields_of-root.entries) → now.raw.poll_seconds ≡ None)
+    × (KeyAbsent hosted_key (entries_of now.fields_of-root.entries) → now.raw.commit_seconds ≡ None);
+}
+
 abbrev pub raw-read_people {𝓁} : raw-read_people-given {𝓁, _}
 raw-read_people = record {
   loop-key = λ now. ⊤;
@@ -393,4 +409,32 @@ raw-read_legacy = record {
 abbrev pub value-impl-Clone-for-Table-clone {𝓁} : value-impl-Clone-for-Table-clone-given {𝓁, _}
 value-impl-Clone-for-Table-clone = record {
   loop-key = λ now. IsSuffix now.key-iterator.left now.fields_of-self.entries;
+}
+
+-- `value_within` steps from a table or an array to one of its values.
+abbrev pub document-value_within-size {𝓁} : given.document-value_within-size-type {𝓁}
+document-value_within-size value _ = size_value value.now
+
+-- The entries still to check are a suffix of the table's, the iterator counts them,
+-- and once they are within `limit - 1`, all of them are. The items from `at` on are the same for an array.
+abbrev pub document-value_within {𝓁} : document-value_within-given {𝓁, _}
+document-value_within = record {
+  loop-entry = λ now.
+    IsSuffix now.entry-iterator.left now.fields_of-table.entries
+    × (now.entry-iterator.len ≡ length now.entry-iterator.left)
+    × (EntriesWithin (now.limit - 1) (entries_of now.entry-iterator.left)
+        → EntriesWithin (now.limit - 1) (entries_of now.fields_of-table.entries));
+  loop-at = λ now.
+    (now.at ≤ length now.fields_of-array.items)
+    × (ItemsWithin (now.limit - 1) (items_of (drop now.at now.fields_of-array.items))
+        → ItemsWithin (now.limit - 1) (items_of now.fields_of-array.items));
+  loop-at-measure = λ now. length now.fields_of-array.items - now.at;
+}
+
+abbrev pub document-table_within {𝓁} : document-table_within-given {𝓁, _}
+document-table_within = record {
+  loop-entry = λ now.
+    (now.entry-iterator.len ≡ length now.entry-iterator.left)
+    × (EntriesWithin (now.limit - 1) (entries_of now.entry-iterator.left)
+        → EntriesWithin (now.limit - 1) (entries_of now.fields_of-table.entries));
 }
