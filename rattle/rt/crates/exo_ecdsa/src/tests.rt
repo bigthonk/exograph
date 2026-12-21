@@ -332,6 +332,47 @@ fn addition_special_cases() {
     }
 }
 
+/// The group law that the code computes is associative, as `proofs/Assoc.antt` proves of
+/// the spec's: (a + b) + c and a + (b + c) are one point for a, b and c among the point at
+/// infinity, G, 2G, 3G, 0xdeadbeef G, a test key's point and their negations, so that the
+/// sums meet equal points, opposite points and the point at infinity.
+#[test]
+#[partial]
+fn addition_is_associative() {
+    for (curve, name) in [(Curve::P256, "P256"), (Curve::P384, "P384")] {
+        let ctx = context(curve);
+        let g = ctx.generator();
+        let two = ctx.double(&g);
+        let three = ctx.add(&two, &g);
+        let kg = match ctx.scalar_mul(&h("deadbeef"), &g) {
+            Some(point) => point,
+            None => panic!("a test scalar is too long"),
+        };
+        let mut q = ctx.infinity();
+        for (c, k, _, _) in vectors::VALID {
+            if *c == name {
+                q = key(curve, k).q.clone();
+                break;
+            }
+        }
+        assert!(!ctx.is_infinity(&q));
+        let mut points = Vec::new();
+        for a in [ctx.infinity(), g, two, three, kg, q] {
+            points.push(ctx.negate(&a));
+            points.push(a);
+        }
+        for a in points.iter() {
+            for b in points.iter() {
+                for c in points.iter() {
+                    let left = ctx.add(&ctx.add(a, b), c);
+                    let right = ctx.add(a, &ctx.add(b, c));
+                    assert_eq!(ctx.affine(&left), ctx.affine(&right));
+                }
+            }
+        }
+    }
+}
+
 /// The constants of `point.rt` are the curves' own: G is on the curve, both moduli are
 /// odd, and the order's length is the curve's size.
 #[test]

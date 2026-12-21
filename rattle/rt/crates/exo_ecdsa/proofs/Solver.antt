@@ -1,0 +1,20 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A copy of the modules of AnTT's `solver` library (antt/lib/solver/src) that `ring` and
+-- `combination` need, since a crate's proofs cannot mount that library.
+pub mod Algebra
+pub mod Exponent
+pub mod Facts
+pub mod FieldLaws
+pub mod Groebner
+pub mod Ideal
+pub mod Inverse
+pub mod Laws
+pub mod Numbers
+pub mod Poly
+pub mod Ring
+pub mod RingLaws
+pub mod SemifieldLaws
+pub mod Settings
+pub mod Value

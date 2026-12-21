@@ -15,9 +15,9 @@ Pocklington certificates that the prover checks, and Fermat's little theorem is 
 so `specs.Inverts c` (a^(p-2) inverts every nonzero a modulo p), which the group-law
 proofs take, holds of both curves (`proofs/Curves.antt`, `inverts`). Together:
 `from_sec1(curve, key)` then `verify_raw(.., digest, r, s)` returns `Ok` exactly when
-`specs.verifies_raw c key digest r s` is true. And where adding G (or the key's point) to a
-sum of its multiples is associative, the spec's double-and-add `mul` is repeated
-addition, so the verdict is FIPS 186-5's with u1 G and u2 Q as sums (`repeated`). The
+`specs.verifies_raw c key digest r s` is true. And the group law is proved associative on
+the curves' points, so the spec's double-and-add `mul` is repeated addition, and the
+verdict is FIPS 186-5's with u1 G and u2 Q as sums for every key's point (`repeated`). The
 contracts:
 
 ```
@@ -26,19 +26,21 @@ PublicKey::from_sec1   ensures ok  { result ≡ Ok k → k's curve is `curve` ×
 verify_raw             ensures verdict { Rep c (key's Jacobian point) P
                                          → (result ≡ Err BadSignature ↔ verifies c P digest (be r) (be s) ≡ false) }
                        ensures sec1    { the same, with a hypothesis Inverts c (kept for callers) }
-                       ensures repeated { the same under AssocOn c (base c) and AssocOn c P, for verifies_rep }
+                       ensures repeated { the same for verifies_rep, given Good c P (P is on the curve) }
 verify                 ensures verdict { der_signature sig ≡ Some (r, s) → the same, for r and s }
                        ensures sec1    { the same, with a hypothesis Inverts c (kept for callers) }
-                       ensures repeated { der_signature sig ≡ Some (r, s) → Rep c (key's point) P
-                                          → AssocOn c (base c) → AssocOn c P
+                       ensures repeated { der_signature sig ≡ Some (r, s) → Rep c (key's point) P → Good c P
                                           → (result ≡ Err BadSignature ↔ verifies_rep c P digest (be r) (be s) ≡ false) }
 ```
 
 `sec1` is the contract before this change. exo_x509_rt applied it until #193 and now
 applies `verdict`, which is `sec1` with `inverts` (`proofs/Verdict.antt`). `verifies_rep` (`specs/Multiples.antt`) is
-`verifies` with `rep c k P = P + ... + P` (k times) for `mul`, and `AssocOn c P` is
-associativity of adding P to a sum of multiples of P: iP + (jP + P) = (iP + jP) + P for
-all i and j (a special case of associativity).
+`verifies` with `rep c k P = P + ... + P` (k times) for `mul`. `Good c P` (same file) says
+that P is the point at infinity or has coordinates below p that satisfy the curve's
+equation; `key-good` there proves that `key_of` gives only such points, so the point of
+every key that `from_sec1` accepts is one (its `KeyAt`). Until this change `repeated` took,
+in place of `Good c P`, the hypotheses `AssocOn c (base c)` and `AssocOn c P`
+(iP + (jP + P) = (iP + jP) + P for all i and j), which are now proved (`assoc-on`).
 
 (`KeyAt c p x y z bytes`: `key_of c bytes ≡ some P` and the Jacobian (x, y, z) represents P,
 `specs/Verify.antt`.) What that rests on, each proved:
@@ -60,10 +62,41 @@ all i and j (a special case of associativity).
   second. `Curves.antt` concludes `prime-p`, `prime-n`, `inverts` (the `Inverts`
   hypothesis for both curves) and `inverts-n` (likewise modulo n: the spec's u1 and u2
   divide by s).
-- **Double-and-add is repeated addition, given `AssocOn`**
-  (`proofs/Multiples.antt`). Under `AssocOn c P`, iP + jP = (i + j)P (`hom`), so each
-  ladder step keeps a + k p, and `mul c k P ≡ rep c k P` for every k below 2^400
-  (`mul-rep`); so `verifies ≡ verifies_rep` under `AssocOn` for G and Q (`verifies-rep`).
+- **Double-and-add is repeated addition** (`proofs/Multiples.antt`, `Assoc.antt`). Under
+  `AssocOn c P`, iP + jP = (i + j)P (`hom`), so each ladder step keeps a + k p, and
+  `mul c k P ≡ rep c k P` for every k below 2^400 (`mul-rep`); so `verifies ≡ verifies_rep`
+  under `AssocOn` for G and Q (`verifies-rep`). `AssocOn c P` holds of every `Good` point
+  (`assoc-on`: its multiples are `Good`, and the law is associative on them), and G is
+  `Good` (by computation), so `verifies ≡ verifies_rep` for every `Good` key point
+  (`verifies-good`).
+- **The group law is associative** (`proofs/Assoc.antt`, with `Fp.antt`, `Slopes.antt`,
+  `AssocIds.antt` and a copy of AnTT's `solver` library in `proofs/Solver/`):
+  `assoc c inv P Q R` is P + (Q + R) = (P + Q) + R for `Good` P, Q and R under the spec's
+  `add`, in every case, with no hypothesis beyond `Inverts c` (proved). The proof works in
+  the integers modulo p as a ring for the solver: `Fp.antt` makes the numbers below p
+  (`Fin p`) a `Ring`, its laws by congruences, and `e` maps the spec's `+`, `*` and
+  `sub_mod` to the ring's. A slope s through (x1, y1) and (x2, y2) satisfies R1,
+  s (x2 - x1) = y2 - y1, and R2, s (y1 + y2) = x1^2 + x1 x2 + x2^2 - 3: the chord's
+  slope by the curve's equations, the tangent's by its definition. `add-is` says that the
+  spec's sum of two points on the curve is the point at infinity when they are opposite
+  (x2 = x1, y2 = -y1), and otherwise the point (s^2 - x1 - x2, s (x1 - x3) - y1) of a
+  slope that satisfies R1 and R2 with an inverse of x2 - x1 or of y1 + y2, and `add-by`
+  that every such slope gives the spec's sum. From these: sums are on the curve
+  (`good-add`), P + Q = Q + P (`comm`), -(P + Q) = -P + -Q (`neg-add`), P + (-P) = O, and
+  (P + Q) + (-Q) = P (`cancel-r`). The last needs P + Q ≠ Q, which holds because b^2 is
+  not 4 modulo p, so the curve is not singular (`nonsingular`, by computation). Then
+  associativity: where P + Q, Q + R, (P + Q) + R or P + (Q + R) is the point at infinity,
+  it follows from those laws; otherwise it is a polynomial identity. With y2 and y3 given
+  by R1 of the slopes l (of P + Q) and n (of Q + R), R2 of l and of n are quadratics
+  monic in x2 and in x3, so one identity serves chords and tangents for the inner sums.
+  The outer slopes m (of (P + Q) + R) and r (of P + (Q + R)) are each given by R1 or by
+  R2 with an inverse of its denominator (whichever exists): four identities, each for x
+  and for y (`AssocIds.antt`). Each is a combination of R2 of l and of n, with
+  denominators cleared, whose factors a script computes (python-flint, below; 6,474
+  terms in all) and the solver's `combination` checks; the small identities of
+  `Slopes.antt` are found by the solver's `ideal` (a Gröbner basis search) or written
+  out. The associativity modules check in about 5 s (`antt check --no-cache`, with the
+  solver's copy).
 - **Totality of the library.** The crate is `#![total]`: every library function is
   proved not to panic, overflow, divide by zero, shift too far, index or slice out of
   bounds, or run forever, on every input. (The test modules, `tests.rt`,
@@ -114,7 +147,11 @@ all i and j (a special case of associativity).
   of 200 ladder steps, each part its own declaration, and joins them with the lemmas of
   `proofs/Ladder.antt` (`run-add`, `run-part`, `verifies-by`).
 
-The proofs are not vacuous: a certificate with a wrong witness (a = 4 for P-256's p,
+The proofs are not vacuous: one changed coefficient in a factor of `AssocIds.antt`
+(`y-tangent-tangent`) is refused by the build, as is `assoc` given the wrong point's
+`Good`; during development a spec whose chord gave x3 = s^2 - 2 x1 (for s^2 - x1 - x2)
+was refused at `add-is`, and the solver refuses an identity that does not follow (an
+extra 1 in the curve equation of a sum). A certificate with a wrong witness (a = 4 for P-256's p,
 whose (p - 1) / 2 power is 1) is refused by the build, as is a certificate for 91; a false
 `verdict` clause (`≡ true` for `≡ false`) is refused at every return point of
 `verify_raw`. Earlier, with a planted bug (on_curve computing 2x + y for 3x, or
@@ -130,7 +167,9 @@ and were also checked alone with `antt check --no-cache`.
   refused for another digest, another key and flipped bits; truncation; (r, n - s);
   r and s out of range; bad keys; eight DER malformations; k G against OpenSSL; the
   special cases of addition), plus the constants and exo_bignum_rt's arithmetic by hand
-  modulo both curves' p and n.
+  modulo both curves' p and n, and associativity of the code's addition on 12 points
+  per curve (the point at infinity, G, 2G, 3G, 0xdeadbeef G, a test key's point and
+  their negations: all 1,728 triples, so that sums meet equal and opposite points).
 - `src/differential.rt`: the same inputs give the same answers as the Rust twin
   (`//rust/crates/exo_ecdsa`): `verify` on every vector with each signature byte's
   bit 0 or bit 7 flipped, each digest byte's bit 6 flipped, and the digest at every
@@ -141,23 +180,12 @@ and were also checked alone with `antt check --no-cache`.
   `//rust/crates/exo_bignum` modulo both curves' p and n: products, sums, differences,
   inverses, powers, reductions, and which inputs are accepted.
 
-All 16 tests pass; the test binary runs in about 15 s (14.7 s; the six-limb version on
+All 17 tests pass; the test binary runs in about 15 s (14.7 s; the six-limb version on
 main before this change took 10.6 s on the same machine: exo_bignum_rt's arithmetic is
 generic over the limb count, and u1 G and u2 Q are two ladders in place of one Shamir pass).
 
 ## Open goals: what is not proved, and why
 
-- **Associativity of the group law.** That the spec's `mul` (double-and-add, the
-  textbook definition of k P that FIPS 186-5 uses, and what the code is proved to
-  compute) is P + ... + P rests on associativity; it is proved here under exactly
-  `AssocOn c G` and `AssocOn c Q`: iP + (jP + P) = (iP + jP) + P for all i, j, for P
-  the base point G and the key's point Q, and nothing more (`mul-rep`, `verifies-rep`,
-  the `repeated` clause). Associativity itself is not proved: in affine coordinates it is
-  a polynomial identity of high degree over the field, with many cases (a point at
-  infinity, equal or opposite points, a sum that meets a third point), beyond `omega`
-  on monomials in steps; it would want a ring solver for crates (see the library gaps)
-  or a proof through the Picard group. `verdict` does not depend on it; it is about the
-  meaning of `mul`. The KAT theorems check `mul` against OpenSSL on 10 points.
 - **The curves are groups of order n.** n G = O is checked by computation on both curves
   (`Kat.antt`); that the group of points has exactly n elements (cofactor 1, SEC 2's
   point count) is not proved, and is not needed by any contract.
@@ -188,9 +216,12 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 ## Rattle library gaps
 
 - **No ring or field solver for crates.** AnTT's `solver` library (`antt/lib/solver`)
-  is not among the libraries a crate's proofs can import, so the polynomial identities
-  of the Jacobian formulas are done by `omega` (which multiplies products out into at
-  most 64 monomials) in steps, with congruences modulo p by hand (`proofs/Cong.antt`).
+  is not among the libraries a crate's proofs can import. `proofs/Solver/` is a copy of
+  its 19 modules (2,840 lines, Apache-2.0, unchanged but for their module paths), which
+  associativity needs; the polynomial identities of the Jacobian formulas were done
+  before it, by `omega` (which multiplies products out into at most 64 monomials) in
+  steps, with congruences modulo p by hand (`proofs/Cong.antt`). The copy would go if the
+  library were importable.
 - **No Fermat's little theorem, primality certificates or elliptic-curve lemmas** in a
   library that crates can import (`grep -RnliE 'montgomery|elliptic|jacobian|fermat|pratt'`
   over Rattle's `library/*/specs`, `library/*/proofs` and `antt/lib`: two hits, neither
@@ -204,11 +235,12 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 
 ## Size
 
-The library is about 650 lines of code (`lib.rt`, `der.rt`, `point.rt`), under the
-thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 950 lines.
-Specs are about 470 lines, proofs about 4,000 (of which `Kat.antt` and `Certs.antt`,
-generated, are 920 and 450; primality and Fermat are about 570, the reduction of `mul`
-to repeated addition 85, the hypothesis-free clauses 60).
+The library is about 680 lines of code (`lib.rt`, `der.rt`, `point.rt`), under the
+thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 1,000 lines.
+Specs are about 510 lines, proofs about 7,900 (of which `Kat.antt`, `Certs.antt` and
+`AssocIds.antt`, generated, are 920, 450 and 2,950; primality and Fermat are about 570,
+the reduction of `mul` to repeated addition 85, associativity 820 besides its generated
+identities, the hypothesis-free clauses 80), and the solver's copy 2,840.
 
 ## Files
 
@@ -224,7 +256,7 @@ to repeated addition 85, the hypothesis-free clauses 60).
 | `specs/Jacobian.antt` | `jdbl`, `jadd` and `Rep`: Jacobian coordinates against affine points |
 | `specs/Verify.antt` | `ParamsAre`, `CtxOf`, `KeyAt`: what the contracts say about constants and keys |
 | `specs/Primality.antt` | `Prime` |
-| `specs/Multiples.antt` | `rep` (k P as k additions), `AssocOn`, `verifies_rep` |
+| `specs/Multiples.antt` | `rep` (k P as k additions), `AssocOn`, `verifies_rep`, `Good` and `key-good` |
 | `proofs/Cong.antt`, `Field.antt` | Congruences modulo p, and facts about the curves' p |
 | `proofs/Dbl.antt`, `Add.antt`, `Group.antt` | The Jacobian formulas compute the group law |
 | `proofs/Scalar.antt`, `Bits.antt`, `ScalarLoop.antt`, `Invariants*` | `scalar_mul` computes `mul` |
@@ -235,6 +267,11 @@ to repeated addition 85, the hypothesis-free clauses 60).
 | `proofs/Pocklington.antt`, `Certs.antt` | Pocklington's criterion and its checker; the certificates (generated) |
 | `proofs/Curves.antt` | p and n are prime; `inverts` (the `Inverts` hypothesis, discharged) |
 | `proofs/Multiples.antt` | `mul` is repeated addition under `AssocOn`; so is `verifies` |
+| `proofs/Fp.antt` | The integers modulo p as a ring for the solver |
+| `proofs/Slopes.antt` | The group law's small identities, in any commutative ring |
+| `proofs/AssocIds.antt` | The identities of associativity (generated) |
+| `proofs/Assoc.antt` | The spec's `add` in the ring; commutativity, negation, associativity; `assoc-on` |
+| `proofs/Solver.antt`, `Solver/` | A copy of AnTT's `solver` library (`ring`, `ideal`, `combination`) |
 | `proofs/Verdict.antt` | The `verdict` and `repeated` clauses of `verify` and `verify_raw` |
 
 ## Regenerating `proofs/Certs.antt`
@@ -354,6 +391,188 @@ TOP = [0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff,
        0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973]
 for N in TOP: cert(N)
 print("\n".join(out))
+```
+
+## Regenerating `proofs/AssocIds.antt`
+
+`proofs/AssocIds.antt` is written by the Python script below (`pip install python-flint`,
+then `python3 -I gen_assoc.py > proofs/AssocIds.antt`). For each identity it divides the
+difference of the two sides by R2 of n (in x3) and then by R2 of l (in x2), both monic,
+asserts that nothing is left, and prints the quotients as the factors of `combination`.
+The prover checks each combination, so a wrong factor fails the build.
+
+```python
+# Writes proofs/AssocIds.antt: the polynomial identities of associativity. Needs python-flint.
+import itertools, sys
+import flint
+
+NAMES = ['x3', 'x2', 'n', 'l', 'y1', 'x1']
+CTX = flint.fmpz_mpoly_ctx.get(tuple(NAMES), 'lex')
+
+class E:
+    # An expression: its AnTT text and its polynomial. prec: 9 atom, 7 power, 6 product, 5 sum.
+    def __init__(self, text, poly, prec): self.text, self.poly, self.prec = text, poly, prec
+    def wrap(self, need): return self.text if self.prec >= need else f'({self.text})'
+    def __add__(self, o): o = lift(o); return E(f'{self.wrap(5)} + {o.wrap(6)}', self.poly + o.poly, 5)
+    def __sub__(self, o): o = lift(o); return E(f'{self.wrap(5)} - {o.wrap(6)}', self.poly - o.poly, 5)
+    def __mul__(self, o): o = lift(o); return E(f'{self.wrap(6)} * {o.wrap(7)}', self.poly * o.poly, 6)
+    def __pow__(self, k): return E(f'{self.wrap(8)} ^ {k}', self.poly ** k, 7)
+
+def lift(o): return o if isinstance(o, E) else E(f'nat {o}', CTX.from_dict({}) + o, 9)
+
+def join(terms, width=96, indent='          '):
+    # the terms of a sum, a line at a time
+    lines, line = [], ''
+    for t in terms:
+        if line and len(line) + len(t) + 3 > width:
+            lines.append(line + ' +')
+            line = t
+        else:
+            line = f'{line} + {t}' if line else t
+    if line: lines.append(line)
+    return f'\n{indent}'.join(lines)
+
+def poly_text(p):
+    def mono(m, c):
+        parts = [n if e == 1 else f'{n} ^ {e}' for n, e in zip(NAMES, m) if e]
+        if c != 1 or not parts: parts.insert(0, f'nat {c}')
+        return ' * '.join(parts)
+    pos = [mono(m, int(c)) for m, c in zip(p.monoms(), p.coeffs()) if int(c) > 0]
+    neg = [mono(m, -int(c)) for m, c in zip(p.monoms(), p.coeffs()) if int(c) < 0]
+    P, N = join(pos), join(neg)
+    if not neg: return f'({P})' if pos else '𝟘'
+    return f'(𝟘 - ({N}))' if not pos else f'(({P}) - ({N}))'
+
+x3, x2, n, l, y1, x1 = [E(k, g, 9) for k, g in zip(NAMES, CTX.gens())]
+# P1 = (x1, y1); the slope l through P1 and P2 and n through P2 and P3 give y2 and y3;
+# R2 of l and n are the relations of x2 and x3, monic in them.
+y2 = y1 + l * (x2 - x1)
+y3 = y2 + n * (x3 - x2)
+x4 = l ** 2 - x1 - x2      # P1 + P2
+y4 = l * (x1 - x4) - y1
+x5 = n ** 2 - x2 - x3      # P2 + P3
+y5 = n * (x2 - x5) - y2
+G12 = (l * (y1 + y2), x1 ** 2 + x1 * x2 + x2 ** 2 - 3)
+G23 = (n * (y2 + y3), x2 ** 2 + x2 * x3 + x3 ** 2 - 3)
+
+def slope(xa, ya, xb, yb, kind):
+    # numerator and denominator: the chord's (R1), or the tangent's (R2)
+    if kind == 'chord': return yb - ya, xb - xa
+    return xa ** 2 + xa * xb + xb ** 2 - 3, ya + yb
+
+def identity(coord, km, kr):
+    Nm, Dm = slope(x4, y4, x3, y3, km)
+    Nr, Dr = slope(x1, y1, x5, y5, kr)
+    if coord == 'x':
+        a = (Nm ** 2 - x4 * Dm ** 2 - x3 * Dm ** 2) * Dr ** 2
+        b = (Nr ** 2 - x1 * Dr ** 2 - x5 * Dr ** 2) * Dm ** 2
+    else:
+        a = (Nm * (x4 * Dm ** 2 - (Nm ** 2 - x4 * Dm ** 2 - x3 * Dm ** 2)) - y4 * Dm ** 3) * Dr ** 3
+        b = (Nr * (x1 * Dr ** 2 - (Nr ** 2 - x1 * Dr ** 2 - x5 * Dr ** 2)) - y1 * Dr ** 3) * Dm ** 3
+    f12 = G12[0].poly - G12[1].poly
+    f23 = G23[0].poly - G23[1].poly
+    q23, rest = divmod(a.poly - b.poly, f23)
+    q12, rest = divmod(rest, f12)
+    assert rest == 0 and q23 * f23 + q12 * f12 == a.poly - b.poly
+    name = f'{coord}-{km}-{kr}'
+    return (f'''  pub {name} : (x1 y1 x2 x3 l n : R)
+      → {G12[0].text} ≡ {G12[1].text}
+      → {G23[0].text} ≡ {G23[1].text}
+      → {a.text}
+        ≡ {b.text}
+  {name} x1 y1 x2 x3 l n h12 h23 =
+    combination
+      (ap₂ ◌+◌ (ap (λ z. {poly_text(q12)} * z) h12)
+        (ap (λ z. {poly_text(q23)} * z) h23))
+      (reify atoms) tt
+''', len(q12.monoms()) + len(q23.monoms()))
+
+def wrapper(km, kr):
+    Nm, Dm = slope(x4, y4, x3, y3, km)
+    Nr, Dr = slope(x1, y1, x5, y5, kr)
+    ndm = 'i * (x3 - x4) ≡ 𝟙' if km == 'chord' else 'i * (y4 + y3) ≡ 𝟙'
+    ndr = 'j * (x5 - x1) ≡ 𝟙' if kr == 'chord' else 'j * (y1 + y5) ≡ 𝟙'
+    rm = 'rm1' if km == 'chord' else 'rm2'
+    rr = 'rr1' if kr == 'chord' else 'rr2'
+    nm = f'{km}-{kr}'
+    return f'''  -- P1 + (P2 + P3) = (P1 + P2) + P3 with the slope of (P1 + P2) + P3 a {km} and that of
+  -- P1 + (P2 + P3) a {kr}: (xu, yu) and (xv, yv) are one point.
+  pub assoc-{nm} : (x1 y1 x2 y2 x3 y3 l n m r x4 y4 x5 y5 xu yu xv yv i j : R)
+      → l * (x2 - x1) ≡ y2 - y1 → l * (y1 + y2) ≡ x1 * x1 + x1 * x2 + x2 * x2 - nat 3
+      → x4 ≡ l * l - (x1 + x2) → y4 ≡ l * (x1 - x4) - y1
+      → n * (x3 - x2) ≡ y3 - y2 → n * (y2 + y3) ≡ x2 * x2 + x2 * x3 + x3 * x3 - nat 3
+      → x5 ≡ n * n - (x2 + x3) → y5 ≡ n * (x2 - x5) - y2
+      → m * (x3 - x4) ≡ y3 - y4 → m * (y4 + y3) ≡ x4 * x4 + x4 * x3 + x3 * x3 - nat 3
+      → xu ≡ m * m - (x4 + x3) → yu ≡ m * (x4 - xu) - y4
+      → r * (x5 - x1) ≡ y5 - y1 → r * (y1 + y5) ≡ x1 * x1 + x1 * x5 + x5 * x5 - nat 3
+      → xv ≡ r * r - (x1 + x5) → yv ≡ r * (x1 - xv) - y1
+      → {ndm} → {ndr}
+      → (xu ≡ xv) × (yu ≡ yv)
+  assoc-{nm} x1 y1 x2 y2 x3 y3 l n m r x4 y4 x5 y5 xu yu xv yv i j
+      rl1 rl2 hx4 hy4 rn1 rn2 hx5 hy5 rm1 rm2 hxu hyu rr1 rr2 hxv hyv ndm ndr =
+    let h12 : {G12[0].text} ≡ {G12[1].text} =
+      ideal (given R & rl1 & rl2) (reify atoms) found tt in
+    let h23 : {G23[0].text} ≡ {G23[1].text} =
+      ideal (given R & rl1 & rn1 & rn2) (reify atoms) found tt in
+    let em : m * ({Dm.text}) ≡ {Nm.text} =
+      ideal (given R & rl1 & rn1 & hx4 & hy4 & {rm}) (reify atoms) found tt in
+    let im : i * ({Dm.text}) ≡ 𝟙 =
+      ideal (given R & rl1 & rn1 & hx4 & hy4 & ndm) (reify atoms) found tt in
+    let er : r * ({Dr.text}) ≡ {Nr.text} =
+      ideal (given R & rl1 & rn1 & hx5 & hy5 & {rr}) (reify atoms) found tt in
+    let ir : j * ({Dr.text}) ≡ 𝟙 =
+      ideal (given R & rl1 & rn1 & hx5 & hy5 & ndr) (reify atoms) found tt in
+    let ex = cancel-x A m r i j ({Nm.text}) ({Dm.text}) ({Nr.text}) ({Dr.text}) x1 x3 ({x4.text}) ({x5.text})
+      em im er ir (x-{nm} x1 y1 x2 x3 l n h12 h23) in
+    let ey = cancel-y A m r i j ({Nm.text}) ({Dm.text}) ({Nr.text}) ({Dr.text}) x1 y1 x3 ({x4.text}) ({y4.text}) ({x5.text})
+      em im er ir (y-{nm} x1 y1 x2 x3 l n h12 h23) in
+    let ux : xu ≡ xv = ideal (given R & hx4 & hx5 & hxu & hxv & ex) (reify atoms) found tt in
+    (ux, ideal (given R & rl1 & hx4 & hy4 & hx5 & hy5 & hxu & hyu & hxv & hyv & ux & ey) (reify atoms) found tt)
+'''
+
+HEAD = '''-- The polynomial identities of associativity (proofs/Assoc.antt), in any commutative
+-- ring. Generated by the script in NOTES.md; do not edit by hand.
+--
+-- P1 = (x1, y1); l is the slope through P1 and P2, n through P2 and P3. Both chords and
+-- tangents satisfy R1 and R2 (proofs/Slopes.antt); R1 gives y2 and y3, and R2 of l and of
+-- n are relations of x2 and of x3 that are monic in them, so that one identity serves
+-- chords and tangents alike. The slope m of (P1 + P2) + P3 is its R1 or R2 with an
+-- inverse of the denominator, and so is r of P1 + (P2 + P3): four cases. For each, with
+-- the denominators cleared, `x-…` and `y-…` say that the two sums have one x and one y,
+-- each a combination of R2 of l and of n whose factors the script computes
+-- (`combination` checks them); `assoc-…` restates them for points and slopes.
+
+from Rattle.exo_ecdsa_rt.crate.proofs.Slopes use cancel-x, cancel-y
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Algebra use Ring
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Facts use found, ◌&◌
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Ideal use Ideals, combination, given, ideal, of_ring
+from Rattle.exo_ecdsa_rt.crate.proofs.Solver.Ring use atoms
+from std.Path use ap, ap₂, ◌≡◌
+
+mod _ {ℓ} {R : Type ℓ} (A : Ring R) where
+  infixl 65 ◌+◌ ◌-◌
+  infixl 70 ◌*◌
+  infixr 75 ◌^◌
+  open A use neg, ◌-◌
+  open A.semiring use 𝟘, 𝟙, ◌+◌, ◌*◌, ◌^◌, nat
+
+  instance abbrev of_a_ring : Ideals R
+  of_a_ring = of_ring A
+
+'''
+
+if __name__ == '__main__':
+    out, total = HEAD, 0
+    cases = list(itertools.product(['chord', 'tangent'], repeat=2))
+    for km, kr in cases:
+        for coord in 'xy':
+            text, size = identity(coord, km, kr)
+            out += text + '\n'
+            total += size
+    for km, kr in cases:
+        out += wrapper(km, kr) + '\n'
+    sys.stdout.write(out.rstrip('\n') + '\n')
+    print(f'{total} terms', file=sys.stderr)
 ```
 
 ## Regenerating `proofs/Kat.antt`

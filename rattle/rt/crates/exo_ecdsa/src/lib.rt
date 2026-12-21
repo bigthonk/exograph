@@ -12,8 +12,8 @@
 //! modulo p or n. On top of them, `from_sec1` is proved to compute SEC 1's `key_of`, and
 //! `verify_raw` to accept exactly when the spec's `verifies` (FIPS 186-5, 6.4.2) is
 //! true (`specs/Ecdsa.antt`). The proofs show the curves' p and n prime by Pocklington
-//! certificates; that the spec's double-and-add is repeated addition rests on
-//! associativity of the group law, which is not proved (`NOTES.md`).
+//! certificates, and the group law associative on the curve's points, so that the spec's
+//! double-and-add is repeated addition (`NOTES.md`).
 
 #![targets("x86_64-linux")]
 #![total]
@@ -117,8 +117,9 @@ impl PublicKey {
 /// a key, checked when it was made, is never refused here, and a strict DER signature
 /// (r, s) is accepted exactly when `specs.verifies` accepts it (`verdict`). `sec1` says the
 /// same under the hypothesis `specs.Inverts`, now proved, and is kept for callers that
-/// pass it. `repeated` restates `verdict` with u1 G and u2 Q as repeated additions, given
-/// `specs.AssocOn` (associativity of adding G, or the key's point, to a sum of its multiples).
+/// pass it. `repeated` restates `verdict` with u1 G and u2 Q as repeated additions, for a
+/// key's point on the curve (`specs.Good`, which `specs.key_of` gives): the group law is
+/// proved associative there.
 pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<(), EcdsaError>
     ensures strict { specs.der_signature signature_der.now ≡ None → result ≡ Err types.BadSignature }
     ensures key_kept { result ≢ Err types.BadKey }
@@ -141,8 +142,7 @@ pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<()
         (r s : List ℕ) → specs.der_signature signature_der.now ≡ Some (r, s)
         → (P : specs.Point)
         → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
-        → specs.AssocOn (specs.which key.now.ctx.curve) (specs.base (specs.which key.now.ctx.curve))
-        → specs.AssocOn (specs.which key.now.ctx.curve) P
+        → specs.Good (specs.which key.now.ctx.curve) P
         → ((result ≡ Err types.BadSignature)
            ↔ (specs.verifies_rep (specs.which key.now.ctx.curve) P digest.now (specs.be r) (specs.be s) ≡ false))
     }
@@ -157,7 +157,8 @@ pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<()
 /// under `key` (FIPS 186-5, section 6.4.2). Its contract: never `BadKey`, and refused
 /// exactly when `specs.verifies` is false of the key's point (`verdict`; `sec1` is the
 /// same under the hypothesis `specs.Inverts`, now proved, kept for callers that pass it).
-/// `repeated`: the same with u1 G and u2 Q as repeated additions, given `specs.AssocOn`.
+/// `repeated`: the same with u1 G and u2 Q as repeated additions, for a key's point on the
+/// curve (`specs.Good`).
 pub fn verify_raw(key: &PublicKey, digest: &[u8], r: &[u8], s: &[u8]) -> Result<(), EcdsaError>
     ensures key_kept { result ≢ Err types.BadKey }
     ensures sec1 {
@@ -176,8 +177,7 @@ pub fn verify_raw(key: &PublicKey, digest: &[u8], r: &[u8], s: &[u8]) -> Result<
     ensures repeated {
         (P : specs.Point)
         → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
-        → specs.AssocOn (specs.which key.now.ctx.curve) (specs.base (specs.which key.now.ctx.curve))
-        → specs.AssocOn (specs.which key.now.ctx.curve) P
+        → specs.Good (specs.which key.now.ctx.curve) P
         → ((result ≡ Err types.BadSignature)
            ↔ (specs.verifies_rep (specs.which key.now.ctx.curve) P digest.now (specs.be r.now) (specs.be s.now) ≡ false))
     }
