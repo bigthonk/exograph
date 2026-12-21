@@ -264,8 +264,18 @@ fn parse_agrees_with_the_twin() {
 #[test]
 #[unconfined]
 fn pure_pieces_agree_with_the_twin() {
-    assert!(parse_request_line(b"POST /mcp HTTP/1.1").is_ok());
-    assert!(exo_http::parse::parse_request_line(b"POST /mcp HTTP/1.1").is_ok());
+    match (parse_request_line(b"POST /mcp HTTP/1.1"), exo_http::parse::parse_request_line(b"POST /mcp HTTP/1.1")) {
+        (Ok((method, target, version)), Ok((twin_method, twin_target, twin_version))) => {
+            assert!(method.as_str() == twin_method.as_str());
+            assert!(target.as_str() == twin_target.as_str());
+            match (version, twin_version) {
+                (Version::Http11, exo_http::parse::Version::Http11) => {}
+                (Version::Http10, exo_http::parse::Version::Http10) => {}
+                _ => assert!(false),
+            }
+        }
+        _ => assert!(false),
+    }
     match (parse_request_line(b"GET / HTTP/2.0"), exo_http::parse::parse_request_line(b"GET / HTTP/2.0")) {
         (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
         _ => assert!(false),
@@ -348,6 +358,8 @@ fn response_bytes_agree_with_the_twin() {
     same_event(Some("a\nb"), Some("data"), Some("id"), None);
     same_event(Some("ok"), Some("data"), Some("a\rb"), None);
     same_event(Some("ok"), Some("data"), Some("a\0b"), None);
+    same_event(Some("a\0b"), Some("data"), Some("id"), None);
+    same_event(Some("ok"), Some("data"), Some("a\nb"), None);
 }
 
 #[unconfined]

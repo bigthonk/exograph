@@ -57,8 +57,6 @@ server tests start the server on `127.0.0.1:0` and speak to it over a loopback s
 
 - `Handler`, `Ticket` and `Stream` require `Drop`, because a native type is linear unless
   it can be dropped. The twin's dialect drops every type.
-- `Ticket` and `Stream` do not require `Send`. They are created and used on the
-  connection's own thread, as in the twin.
 - `scan_line` clamps a `scanned` count that is past the end of the slice, so the prover
   can see the loop index stays in range. The twin starts at `scanned` and its loop stops
   at the end of the slice, so both give the same answer for every count.

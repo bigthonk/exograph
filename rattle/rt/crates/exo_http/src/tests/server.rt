@@ -605,7 +605,10 @@ fn bytes_that_are_not_http_harm_nothing() {
                 return;
             }
         };
-        let _ = stream.set_read_timeout(Some(WAIT));
+        if stream.set_read_timeout(Some(WAIT)).is_err() {
+            assert!(false);
+            return;
+        }
         let _ = stream.write_all(&junk);
         let mut answer = Vec::new();
         let _ = stream.read_to_end(&mut answer);
@@ -739,7 +742,10 @@ fn a_client_that_leaves_a_stream_frees_its_place() {
                 return;
             }
         };
-        let _ = next.set_read_timeout(Some(WAIT));
+        if next.set_read_timeout(Some(WAIT)).is_err() {
+            assert!(false);
+            return;
+        }
         let _ = next.write_all(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
         let mut answer = Vec::new();
         let _ = next.read_to_end(&mut answer);
@@ -881,7 +887,10 @@ fn connections_beyond_the_cap_are_closed_and_places_come_back() {
                 return;
             }
         };
-        let _ = next.set_read_timeout(Some(WAIT));
+        if next.set_read_timeout(Some(WAIT)).is_err() {
+            assert!(false);
+            return;
+        }
         let _ = next.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n");
         let mut buf = [0u8; 64];
         if let Ok(got) = next.read(&mut buf) {
@@ -974,7 +983,10 @@ fn a_stopped_server_takes_no_more_connections() {
     match TcpStream::connect_timeout(&server.addr, Duration::from_secs(2)) {
         Err(_) => {}
         Ok(mut stream) => {
-            let _ = stream.set_read_timeout(Some(WAIT));
+            if stream.set_read_timeout(Some(WAIT)).is_err() {
+                assert!(false);
+                return;
+            }
             let _ = stream.write_all(b"GET / HTTP/1.1\r\n\r\n");
             let mut buf = [0u8; 16];
             match stream.read(&mut buf) {
