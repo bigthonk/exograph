@@ -176,11 +176,12 @@ is `#[total]` and equals its spec in `specs/Keys.antt`:
 
 **The ServerHello is a TLS 1.3 ServerHello (section 4.1.3).** Besides the key share,
 `server_hello_key` states that the random is not the HelloRetryRequest value (this
-client does not answer a HelloRetryRequest, so one is refused), that no extension type
-repeats (`distinct`, section 4.2: `wire::extensions` refuses repeats, `same`'s `differ`
-clause and a loop invariant over the types read so far), and that one extension is
-supported_versions (43) with the body `03 04`, TLS 1.3 (section 4.2.1). The proof of
-`server_hello` carries the supported_versions extension's place through its loop.
+client does not answer a HelloRetryRequest, so one is refused; `same`'s `differ`
+clause gives it), that no extension type repeats (`distinct`, section 4.2:
+`wire::extensions` refuses repeats, and a loop invariant over the types read so far
+proves its `distinct` clause), and that one extension is supported_versions (43) with
+the body `03 04`, TLS 1.3 (section 4.2.1). The proof of `server_hello` carries the
+supported_versions extension's place through its loop.
 
 **Each logged message is a whole handshake message of the type the state machine
 took (section 4).** `handshake`'s `framed` clause, on `Ok d`: `specs.handshake_message k m`
@@ -209,8 +210,8 @@ available). `wire::message`'s `body` / `framed` clauses and `keys::finished_mac`
 ghost invariant `keyed`: its read and write keys' key and IV are always
 `specs.write_key` / `specs.write_iv` of its current read and write secrets. With
 `connect_with`'s `keyed` clause, every record after the handshake is protected under
-the keys of the application traffic secrets, and after a KeyUpdate under those of the
-next secret (`post_handshake_messages` sets the secret to `keys::next_traffic_secret`
+the key and IV of the application traffic secrets, and after a KeyUpdate under those
+of the next secret (`post_handshake_messages` sets the secret to `keys::next_traffic_secret`
 and the keys to `Keys::new` of it; a loop invariant carries `keyed`). `Keys::seal`,
 `open` and `next_nonce` have a `kept` clause (the key and IV stay, also on `Err`), and so
 does `send_protected_alert`, which `fail` uses.
@@ -327,9 +328,12 @@ and the buffer only grows to its bound, and `fill` reads at most
   would change the public type. `run_handshake`'s contract states the failure.
 - `post_handshake_messages` does not state how many KeyUpdates it applied, so no
   contract says that the read secret after `recv` is `next_traffic_secret` applied
-  n times to the server's application secret; `keyed` says only that the keys match
-  whatever the secret is. The code is the plain one, and the KeyUpdate differential
-  tests compare the records with the twin's.
+  n times to the server's application secret, nor the write secret after an update
+  that the server requested; `keyed` says only that the key and IV match whatever the
+  secret is. Nor does a clause say that the sequence number restarts at 0 after a
+  KeyUpdate (section 5.3; `Keys::new` gives `sequence ≡ 0`, but `TlsStream` states
+  nothing about it). The code is the plain one, and the KeyUpdate differential tests
+  compare the records with the twin's.
 
 Closed in part 5 (this PR): the ServerHello extras (HelloRetryRequest random, distinct
 extensions, supported_versions) are in `server_hello_key`, and the message headers are
