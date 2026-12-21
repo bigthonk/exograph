@@ -8,15 +8,16 @@ from Prim.Native.Nat use suc, zero
 from Rattle.exo_diff_rt.specs use
     apply_go, apply_hunks, check_hunk, check_hunks_go, hunk_new_lines, hunk_new_start,
     hunk_old_lines, hunk_old_start, in_order, in_order_go, line_at, lines_eq, lines_eq_go,
-    reconstructs, same_bytes_go, split_lines, tail_ok
+    reconstructs, same_bytes, same_bytes_go, split_lines, tail_ok
 from RattleGenerated.Prelude use
     Bool, List, None, Some, [], cond, drop, eqb, false, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
     ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
 from native.List use drop-drop, drop-eq-get_or-cons, get_or, lengths, take-append-drop, take_of_length-le
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.exo_diff_rt.crate.needs use
-    checked_diff-returns-clause-applies-goal, checked_diff-returns-clause-ordered-goal
-from Rattle.exo_diff_rt.crate.proofs use same_bytes_go_eq
+    checked_diff-returns-clause-applies-goal, checked_diff-returns-clause-ordered-goal,
+    checked_diff-returns-clause-applied-goal
+from Rattle.exo_diff_rt.crate.proofs use same_bytes_go_eq, reconstructs_nil_same
 
 -- What the checker knows of a hunk it accepts.
 abbrev HunkFits : List (List ℕ) → List (List ℕ) → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ × ℕ → Type 0
@@ -237,36 +238,28 @@ reconstructs_applies old new hs r =
         order_walk (length hs + 1) a b 0 1 1 1 1 hs short (omega) (omega) (inl (one, one)) w0 in
     (applied, ordered)
 
-pub checked_diff-returns-clause-applies {𝓁} : checked_diff-returns-clause-applies-goal {𝓁}
-checked_diff-returns-clause-applies known =
+-- The algorithm's hunks reconstruct, and so do the cleared ones of equal contents.
+pub checked_diff-returns-clause-applied {𝓁} : checked_diff-returns-clause-applied-goal {𝓁}
+unfolding same_bytes
+checked_diff-returns-clause-applied known =
     let old = known.args.old.now in
     let new = known.args.new.now in
-    let r : reconstructs old new known.if-not-hunks_apply.diff-hunks ≡ true =
-      elim known.if-not-hunks_apply.branch [
-      | inl way ↦
-          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is)
-            way.whole_file_hunks-hunks.ensures.value
-      | inr way ↦
-          let kept : reconstructs old new known.after-if-same_bytes.diff-hunks ≡ true =
-            subst (λ hs. reconstructs old new hs ≡ true) known.deref.ensures.value
-              (sym known.hunks_apply.ensures.value ∙ way.if-not-hunks_apply.is) in
-          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is) kept
-      ] in
-    (reconstructs_applies old new known.if-not-hunks_apply.diff-hunks r).0
+    elim known.after-if-same_bytes.branch [
+    | inl way ↦
+        let same : same_bytes old new ≡ true = sym known.same_bytes.ensures.value ∙ way.if-same_bytes.is in
+        subst (λ hs. reconstructs old new hs ≡ true) (sym (way.diff-hunks-is ∙ way.new-hunks.ensures.value))
+          (reconstructs_nil_same old new same)
+    | inr way ↦
+        subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is)
+          known.diff_lines_limited-diff.ensures.applied
+    ]
+
+pub checked_diff-returns-clause-applies {𝓁} : checked_diff-returns-clause-applies-goal {𝓁}
+checked_diff-returns-clause-applies known =
+    (reconstructs_applies known.args.old.now known.args.new.now known.after-if-same_bytes.diff-hunks
+      (checked_diff-returns-clause-applied known)).0
 
 pub checked_diff-returns-clause-ordered {𝓁} : checked_diff-returns-clause-ordered-goal {𝓁}
 checked_diff-returns-clause-ordered known =
-    let old = known.args.old.now in
-    let new = known.args.new.now in
-    let r : reconstructs old new known.if-not-hunks_apply.diff-hunks ≡ true =
-      elim known.if-not-hunks_apply.branch [
-      | inl way ↦
-          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is)
-            way.whole_file_hunks-hunks.ensures.value
-      | inr way ↦
-          let kept : reconstructs old new known.after-if-same_bytes.diff-hunks ≡ true =
-            subst (λ hs. reconstructs old new hs ≡ true) known.deref.ensures.value
-              (sym known.hunks_apply.ensures.value ∙ way.if-not-hunks_apply.is) in
-          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is) kept
-      ] in
-    (reconstructs_applies old new known.if-not-hunks_apply.diff-hunks r).1
+    (reconstructs_applies known.args.old.now known.args.new.now known.after-if-same_bytes.diff-hunks
+      (checked_diff-returns-clause-applied known)).1

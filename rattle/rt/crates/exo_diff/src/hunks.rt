@@ -57,8 +57,8 @@ pub enum Cut {
     Lines,
     /// `max_work` steps were not enough.
     Work,
-    /// 2^31 lines or more, or a defect in this crate. A reconstruction failure replaces
-    /// the hunks with one hunk covering each file whole.
+    /// 2^31 lines or more, or a failed index or size check in the passes. With 2^31
+    /// lines or more, the one hunk covers each file whole.
     Internal,
 }
 
@@ -67,8 +67,8 @@ pub enum Cut {
 pub struct LineDiff {
     pub hunks: Vec<LineHunk>,
     /// `None` when `hunks` are the reference's hunks. Otherwise `hunks` is at most one
-    /// hunk. A `Lines` or `Work` cut covers everything between the common start and the
-    /// common end. A reconstruction fallback covers each file whole.
+    /// hunk, covering everything between the common start and the common end, or each
+    /// file whole when `intern` cannot number the lines.
     pub cut: Option<Cut>,
     /// Steps spent, out of `Limits::max_work`.
     pub work: u64,
@@ -81,6 +81,11 @@ pub(crate) struct RawHunk {
     pub(crate) b1: usize,
     pub(crate) a0: usize,
     pub(crate) a1: usize,
+}
+
+impl Model for RawHunk {
+    ghost Value = { ℕ × ℕ × ℕ × ℕ };
+    ghost RawHunk = { λ b0 b1 a0 a1. (b0, b1, a0, a1) };
 }
 
 /// Git's test for binary content: a NUL byte in the first 8000 bytes.
@@ -115,6 +120,9 @@ pub fn count_lines(bytes: &[u8]) -> u64
 
 /// [`diff_lines`] under the given limits, saying whether a limit cut it.
 pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
+    requires { length old.now < 4294967295 }
+    requires { length new.now < 4294967295 }
+    ensures applied { specs.reconstructs old.now new.now result.hunks ≡ true }
     ensures bounded { result.work ≤ limits.max_work }
     ensures lines_cut { result.cut ≡ Some types.Lines → result.work ≡ 0 }
     ensures work_cut { result.cut ≡ Some types.Work → result.work ≡ limits.max_work }
@@ -135,7 +143,8 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
         }
     };
     let mut hunks = Vec::with_capacity(raw.len());
-    for h in &raw {
+    for k in 0..raw.len() {
+        let h = raw[k];
         hunks.push(LineHunk {
             old_start: clamp(h.b0.saturating_add(1)),
             old_lines: clamp(h.b1.saturating_sub(h.b0)),
@@ -146,13 +155,21 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     LineDiff { hunks, cut, work }
 }
 
-fn clamp(n: usize) -> u32 {
+fn clamp(n: usize) -> u32
+    ensures { result ≡ specs.clamp32 n }
+{
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 /// One hunk replacing `b` old lines by `a` new lines after `prefix` common lines; none
 /// when both are 0.
-fn whole(prefix: usize, b: usize, a: usize) -> Vec<RawHunk> {
+fn whole(prefix: usize, b: usize, a: usize) -> Vec<RawHunk>
+    ensures none { a ≡ 0 → b ≡ 0 → result ≡ [] }
+    ensures one {
+        (a ≢ 0) ⊎ (b ≢ 0) → prefix + b < 2 ^ 64 → prefix + a < 2 ^ 64 →
+            result ≡ [ (prefix, prefix + b, prefix, prefix + a) ]
+    }
+{
     if a == 0 && b == 0 {
         return Vec::new();
     }
@@ -182,6 +199,10 @@ pub(crate) fn raw_diff(
     ensures lines_fit {
         (m : ℕ) → max_lines ≡ Some m → result.1 ≢ Some types.Lines →
             specs.fits_after_ends input.now.before input.now.after m
+    }
+    ensures fits {
+        specs.raw_ok (specs.same_at input.now.before input.now.after) (length input.now.before)
+            (length input.now.after) 0 0 0 result.0
     }
 {
     let (before, after) = (&input.before, &input.after);
@@ -251,10 +272,13 @@ fn mark(
     budget: &mut Budget,
 ) -> Result<(), Stop>
     requires {
-        specs.diff_ready removed.old added.old region.b0 region.b1 region.a0 region.a1
+        specs.diff_ready removed.old added.old input.now.before input.now.after region.b0 region.b1 region.a0 region.a1
     }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+    ensures paired {
+        result ≡ Ok tt → specs.kept removed.new input.now.before 0 ≡ specs.kept added.new input.now.after 0
+    }
 {
     histogram::diff(
         &input.before,
@@ -277,15 +301,20 @@ fn mark(
 
 /// The runs of marked lines, paired up: imara-diff's `HunkIter`. Unchanged lines pair
 /// one to one, so both sides are walked together.
-pub(crate) fn hunks_of(removed: &[bool], added: &[bool]) -> Vec<RawHunk> {
+pub(crate) fn hunks_of(removed: &[bool], added: &[bool]) -> Vec<RawHunk>
+    ensures fits {
+        (B A : List ℕ) → specs.kept removed.now B 0 ≡ specs.kept added.now A 0 →
+            specs.raw_ok (specs.same_at B A) (length removed.now) (length added.now) 0 0 0 result
+    }
+{
     let mut out = Vec::new();
     let (mut i, mut j) = (0usize, 0usize);
     loop {
         let (b0, a0) = (i, j);
-        while i < removed.len() && elem(removed, i).unwrap_or(false) {
+        while i < removed.len() && removed[i] {
             i += 1;
         }
-        while j < added.len() && elem(added, j).unwrap_or(false) {
+        while j < added.len() && added[j] {
             j += 1;
         }
         if i > b0 || j > a0 {

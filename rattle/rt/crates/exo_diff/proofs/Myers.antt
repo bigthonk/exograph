@@ -8,27 +8,32 @@ mod Myers ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero
 from RattleLanguage.Target use address_space
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], cond, drop, false, length, refl, take, true, ℕ, ⊤,
+    Bool, List, None, Some, [], cond, drop, eqb, false, length, refl, take, true, ℕ, ⊤,
     ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, Ok, Err, Result, ◌%◌
 from native.List use
-    drop-set-add, drop-set_of_lt, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right,
-    get_or-drop, length-append, length-drop, length-eq-zero_iff, length-set, replicate, set, take, take-suc,
-    take_of_length-le
+    drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right,
+    get_or-eq_default, get_or_irrel, length-append, length-eq-zero_iff, length-set, replicate, set, take
+from native.Bool use eqb-eq-false_iff
+from std.List use append-nil
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from std.Option use some-injective
 from Rattle.exo_diff_rt.crate.proofs use get_or_some
 from native.Nat use mod-eq_of_lt
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.exo_diff_rt.specs use
-    box_fresh, box_pairs, chain, diff_ready, falses, frontier, in_box, increasing, indices_in, leaf, mapped,
-    run_false, run_true, same_below, same_from, set_at, trimmed, unmarked_at
-from Rattle.exo_diff_rt.crate.proofs.Post use
-    at_set_eq, at_set_ne, falses_append, falses_at_false, falses_false_span, falses_mark, falses_true_span
+    box_fresh, box_pairs, chain, diff_ready, frontier, gap_from, gaps_marked, in_box, increasing, indices_in,
+    kept, leaf, mapped, run_false, run_true, same_below, same_from, seg, set_at, toks_at, trimmed, unmarked_at, win
+from Rattle.exo_diff_rt.crate.proofs.Post use at_set_eq, at_set_ne
+from Rattle.exo_diff_rt.crate.proofs.Keep use
+    seg_cons, seg_snoc, win_add, win_false_span, win_frame, win_one, win_split, win_true_span, win_zero
 from Rattle.exo_diff_rt.crate.proofs.Histogram use
-    Side, chain_snoc, chain_unsnoc, falses_same_from, frontier_done, frontier_leaf, leaf_of_sides, pop_split,
+    Side, chain_snoc, chain_unsnoc, frontier_done, frontier_leaf, glue3, leaf_of_sides, pop_split,
     ready_fresh, side_fill, side_keep
 from Rattle.exo_diff_rt.crate.needs use
     myers-impl-Myers-run-loop-s-init-goal, myers-impl-Myers-run-loop-s-in-Some-preserved-goal,
+    myers-impl-Myers-run-loop-stack-init-goal, myers-impl-Myers-run-loop-s-in-Some-2-preserved-goal,
+    myers-diff-loop-r-init-goal, myers-diff-loop-r-preserved-goal, myers-diff-loop-r-2-preserved-goal,
+    myers-prune-loop-i-2-init-goal,
     myers-impl-Myers-run-loop-s-preserved-goal, myers-impl-Myers-run-loop-stack-preserved-goal,
     myers-impl-Myers-run-returns-clause-paired-goal, myers-prune-loop-i-2-preserved-goal,
     myers-diff-run-requires-goal, myers-diff-loop-i-5-init-goal, myers-diff-loop-i-5-preserved-goal,
@@ -36,23 +41,119 @@ from Rattle.exo_diff_rt.crate.needs use
     myers-diff-returns-then-b0-b1-clause-paired-goal, myers-diff-returns-then-a0-a1-clause-paired-goal
 
 -- A common line taken off the front of the box widens the gap before it on both sides.
-pub chain_extend : {R : Type 0} (S : List R) (b0 b1 a0 a1 : R → ℕ) (pb pa eb ea : ℕ) →
-    chain S b0 b1 a0 a1 pb pa eb ea → chain S b0 b1 a0 a1 pb pa (eb + 1) (ea + 1)
-chain_extend [] b0 b1 a0 a1 pb pa eb ea c =
+pub chain_extend : {R : Type 0} (S : List R) (b0 b1 a0 a1 : R → ℕ) (B A : List ℕ) (pb pa eb ea : ℕ) →
+    get_or B eb 0 ≡ get_or A ea 0 →
+    chain S b0 b1 a0 a1 B A pb pa eb ea → chain S b0 b1 a0 a1 B A pb pa (eb + 1) (ea + 1)
+chain_extend [] b0 b1 a0 a1 B A pb pa eb ea same c =
     let c0 : pb ≤ eb = c.0 in
     let c1 : pa ≤ ea = c.1 in
     let c2 : eb - pb ≡ ea - pa = c.2 in
     let x0 : pb ≤ eb + 1 = omega in
     let x1 : pa ≤ ea + 1 = omega in
     let x2 : (eb + 1) - pb ≡ (ea + 1) - pa = omega in
-    (x0, x1, x2)
-chain_extend (q ∷ qs) b0 b1 a0 a1 pb pa eb ea c =
-    (c.0, c.1, c.2, c.3, c.4, chain_extend qs b0 b1 a0 a1 (b1 q) (a1 q) eb ea c.5)
+    let nb : (eb + 1) - pb ≡ (eb - pb) + 1 = omega in
+    let na : (ea + 1) - pa ≡ (ea - pa) + 1 = omega in
+    let pb2 : pb + (eb - pb) ≡ eb = omega in
+    let pa2 : pa + (ea - pa) ≡ ea = omega in
+    let last : get_or B (pb + (eb - pb)) 0 ≡ get_or A (pa + (ea - pa)) 0 =
+      ap (λ i. get_or B i 0) pb2 ∙ same ∙ ap (λ i. get_or A i 0) (sym pa2) in
+    let x3 : seg B pb ((eb + 1) - pb) ≡ seg A pa ((ea + 1) - pa) =
+      ap (λ n. seg B pb n) nb ∙ seg_snoc B pb (eb - pb)
+        ∙ ap (λ Z. Z ++ [ get_or B (pb + (eb - pb)) 0 ]) c.3
+        ∙ ap (λ y. seg A pa (ea - pa) ++ [ y ]) last
+        ∙ sym (seg_snoc A pa (ea - pa)) ∙ ap (λ n. seg A pa n) (sym na) in
+    (x0, x1, x2, x3)
+chain_extend (q ∷ qs) b0 b1 a0 a1 B A pb pa eb ea same c =
+    (c.0, c.1, c.2, c.3, c.4, c.5, chain_extend qs b0 b1 a0 a1 B A (b1 q) (a1 q) eb ea same c.6)
+
+-- A common line taken off the end of the box widens the gap after it on both sides.
+pub box_shrink : (b0 b1 a0 a1 : ℕ) (B A : List ℕ) (fb fa : ℕ) → b0 < b1 → a0 < a1 →
+    get_or B (b1 - 1) 0 ≡ get_or A (a1 - 1) 0 →
+    in_box b0 b1 a0 a1 B A fb fa → in_box b0 (b1 - 1) a0 (a1 - 1) B A fb fa
+box_shrink b0 b1 a0 a1 B A fb fa lb la same bx =
+    let y0 : b0 ≤ b1 - 1 = omega in
+    let y1 : a0 ≤ a1 - 1 = omega in
+    let f0 : b1 ≤ fb = bx.2 in
+    let f1 : a1 ≤ fa = bx.3 in
+    let g : fb - b1 ≡ fa - a1 = bx.4 in
+    let y2 : b1 - 1 ≤ fb = omega in
+    let y3 : a1 - 1 ≤ fa = omega in
+    let y4 : fb - (b1 - 1) ≡ fa - (a1 - 1) = omega in
+    let nb : fb - (b1 - 1) ≡ (fb - b1) + 1 = omega in
+    let na : fa - (a1 - 1) ≡ (fa - a1) + 1 = omega in
+    let sb : (b1 - 1) + 1 ≡ b1 = omega in
+    let sa : (a1 - 1) + 1 ≡ a1 = omega in
+    let y5 : seg B (b1 - 1) (fb - (b1 - 1)) ≡ seg A (a1 - 1) (fa - (a1 - 1)) =
+      ap (λ n. seg B (b1 - 1) n) nb ∙ seg_cons B (b1 - 1) (fb - b1)
+        ∙ ap (λ i. get_or B (b1 - 1) 0 ∷ seg B i (fb - b1)) sb
+        ∙ ap (λ Z. get_or B (b1 - 1) 0 ∷ Z) bx.5
+        ∙ ap (λ y. y ∷ seg A a1 (fa - a1)) same
+        ∙ ap (λ i. get_or A (a1 - 1) 0 ∷ seg A i (fa - a1)) (sym sa)
+        ∙ sym (seg_cons A (a1 - 1) (fa - a1)) ∙ ap (λ n. seg A (a1 - 1) n) (sym na) in
+    (y0, y1, y2, y3, y4, y5)
+
+pub myers-impl-Myers-run-loop-stack-init {𝓁} : myers-impl-Myers-run-loop-stack-init-goal {𝓁}
+unfolding seg
+myers-impl-Myers-run-loop-stack-init known =
+    let B = known.args.self.old.t1.now in
+    let A = known.args.self.old.t2.now in
+    let R = known.args.whole in
+    let req = known.requires in
+    let bb : R.lo1 ≤ R.hi1 = req.2 in
+    let aa : R.lo2 ≤ R.hi2 = req.3 in
+    let e0 : R.lo1 ≡ R.lo2 = req.1 in
+    let pre : seg B 0 R.lo1 ≡ seg A 0 R.lo2 = req.4 in
+    let z1 : R.lo1 - 0 ≡ R.lo1 = omega in
+    let z2 : R.lo2 - 0 ≡ R.lo2 = omega in
+    let pre2 : seg B 0 (R.lo1 - 0) ≡ seg A 0 (R.lo2 - 0) =
+      ap (λ n. seg B 0 n) z1 ∙ pre ∙ ap (λ n. seg A 0 n) (sym z2) in
+    let w1 : R.hi1 - R.hi1 ≡ 0 = omega in
+    let w2 : R.hi2 - R.hi2 ≡ 0 = omega in
+    let nil : seg B R.hi1 (R.hi1 - R.hi1) ≡ seg A R.hi2 (R.hi2 - R.hi2) =
+      ap (λ n. seg B R.hi1 n) w1 ∙ ap (λ n. seg A R.hi2 n) (sym w2) in
+    let p0 : 0 ≤ R.lo1 = omega in
+    let q0 : 0 ≤ R.lo2 = omega in
+    let d0 : R.lo1 - 0 ≡ R.lo2 - 0 = omega in
+    let p1 : R.hi1 ≤ R.hi1 = omega in
+    let q1 : R.hi2 ≤ R.hi2 = omega in
+    let d1 : R.hi1 - R.hi1 ≡ R.hi2 - R.hi2 = omega in
+    let ch : chain (R ∷ []) (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) B A 0 0 R.hi1 R.hi2 =
+      (p0, q0, d0, bb, aa, pre2, (p1, q1, d1, nil)) in
+    let ch2 = subst (λ l. chain l (λ q. q.lo1) (λ q. q.hi1) (λ q. q.lo2) (λ q. q.hi2) B A 0 0 R.hi1 R.hi2)
+      (sym known.vec!from_array-stack.ensures.value) ch in
+    let bud : known.args.budget.old.left ≤ known.args.budget.old.left = omega in
+    (bud, (R.hi1, R.hi2, req.0, ch2))
+
+pub myers-impl-Myers-run-loop-s-in-Some-2-preserved {𝓁} : myers-impl-Myers-run-loop-s-in-Some-2-preserved-goal {𝓁}
+myers-impl-Myers-run-loop-s-in-Some-2-preserved known =
+    let T1 = known.args.self.old.t1.now in
+    let T2 = known.args.self.old.t2.now in
+    let inv = known.loop-s-in-Some-2.invariant in
+    let lo1 = known.loop-s-in-Some.s-lo1 in
+    let lo2 = known.loop-s-in-Some.s-lo2 in
+    let hi1 = known.loop-s-in-Some-2.s-hi1 in
+    let hi2 = known.loop-s-in-Some-2.s-hi2 in
+    let lt1 : lo1 < hi1 = known.if-lo1-hi1-in-Some.is in
+    let lt2 : lo2 < hi2 = known.if-lo2-hi2-then-lo1-hi1.is in
+    let o1 : known.in_ok-old_at.field-0 ≡ hi1 - 1 =
+      grind (known.checked_sub.ensures.value, known.ok_or-old_at.ensures.value, known.in_ok-old_at.is) in
+    let o2 : known.in_ok-new_at.field-0 ≡ hi2 - 1 =
+      grind (known.checked_sub-then-lo2-hi2.ensures.value, known.ok_or-new_at.ensures.value, known.in_ok-new_at.is) in
+    let x1 : get_or T1 (hi1 - 1) 0 ≡ known.in_ok-elem-3.field-0 =
+      ap (λ k. get_or T1 k 0) (sym o1)
+        ∙ get_or_some T1 _ _ (known.elem-then-lo2-hi2-2.ensures.got _ known.in_ok-elem-3.is) in
+    let x2 : get_or T2 (hi2 - 1) 0 ≡ known.in_ok-elem-4.field-0 =
+      ap (λ k. get_or T2 k 0) (sym o2)
+        ∙ get_or_some T2 _ _ (known.elem-then-lo2-hi2-3.ensures.got _ known.in_ok-elem-4.is) in
+    let same : get_or T1 (hi1 - 1) 0 ≡ get_or T2 (hi2 - 1) 0 = x1 ∙ known.if-elem-elem-then-lo2-hi2.is ∙ sym x2 in
+    (inv.0, inv.1, inv.2, inv.3, box_shrink lo1 hi1 lo2 hi2 T1 T2 inv.0 inv.1 lt1 lt2 same inv.4)
 
 -- ---- `Myers::run`
 
 pub myers-impl-Myers-run-loop-s-init {𝓁} : myers-impl-Myers-run-loop-s-init-goal {𝓁}
 myers-impl-Myers-run-loop-s-init known =
+    let T1 = known.args.self.old.t1.now in
+    let T2 = known.args.self.old.t2.now in
     let inv = known.loop-stack.invariant in
     let S = known.loop-stack.stack in
     let q = known.in-Some.field-0 in
@@ -60,14 +161,16 @@ myers-impl-Myers-run-loop-s-init known =
     let rest : known.borrow-pop.new ≡ take (length S - 1) S = known.pop.ensures.rest in
     let fb = inv.1.0 in
     let fa = inv.1.1 in
-    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 fb fa) (pop_split S q got) inv.1.3 in
-    let un = chain_unsnoc (take (length S - 1) S) q (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 fb fa ch in
-    let ch2 = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 q.lo1 q.lo2) (sym rest) un.0 in
+    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa) (pop_split S q got) inv.1.3 in
+    let un = chain_unsnoc (take (length S - 1) S) q (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa ch in
+    let ch2 = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 q.lo1 q.lo2) (sym rest) un.0 in
     let same : known.loop-stack.budget.left ≤ known.loop-stack.budget.left = omega in
     (same, (fb, fa, inv.1.2, ch2, un.1))
 
 pub myers-impl-Myers-run-loop-s-in-Some-preserved {𝓁} : myers-impl-Myers-run-loop-s-in-Some-preserved-goal {𝓁}
 myers-impl-Myers-run-loop-s-in-Some-preserved known =
+    let T1 = known.args.self.old.t1.now in
+    let T2 = known.args.self.old.t2.now in
     let inv = known.loop-s-in-Some.invariant in
     let lo1 = known.loop-s-in-Some.s-lo1 in
     let lo2 = known.loop-s-in-Some.s-lo2 in
@@ -84,14 +187,22 @@ myers-impl-Myers-run-loop-s-in-Some-preserved known =
     let bx = inv.4 in
     let e1 : known.in_ok-lo1.field-0 ≤ hi1 = omega in
     let e2 : known.in_ok-lo2.field-0 ≤ hi2 = omega in
-    let box : in_box known.in_ok-lo1.field-0 hi1 known.in_ok-lo2.field-0 hi2 fb fa = (e1, e2, bx.2, bx.3, bx.4) in
-    let wide = chain_extend known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 lo1 lo2 inv.3 in
-    let ch1 = subst (λ m. chain known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 m (lo2 + 1)) (sym n1) wide in
-    let ch2 = subst (λ m. chain known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 known.in_ok-lo1.field-0 m) (sym n2) ch1 in
+    let box : in_box known.in_ok-lo1.field-0 hi1 known.in_ok-lo2.field-0 hi2 T1 T2 fb fa = (e1, e2, bx.2, bx.3, bx.4, bx.5) in
+    let x1 : get_or T1 lo1 0 ≡ known.in_ok-elem.field-0 =
+      get_or_some T1 lo1 _ (known.elem.ensures.got _ known.in_ok-elem.is) in
+    let x2 : get_or T2 lo2 0 ≡ known.in_ok-elem-2.field-0 =
+      get_or_some T2 lo2 _ (known.elem-then-lo2-hi2.ensures.got _ known.in_ok-elem-2.is) in
+    let same : get_or T1 lo1 0 ≡ get_or T2 lo2 0 = x1 ∙ known.if-elem-elem.is ∙ sym x2 in
+    let wide = chain_extend known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 lo1 lo2 same inv.3 in
+    let ch1 = subst (λ m. chain known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 m (lo2 + 1)) (sym n1) wide in
+    let ch2 = subst (λ m. chain known.loop-s.stack (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 known.in_ok-lo1.field-0 m) (sym n2) ch1 in
     (fb, fa, inv.2, ch2, box)
 
 pub myers-impl-Myers-run-loop-s-preserved {𝓁} : myers-impl-Myers-run-loop-s-preserved-goal {𝓁}
+unfolding seg
 myers-impl-Myers-run-loop-s-preserved known =
+    let T1 = known.args.self.old.t1.now in
+    let T2 = known.args.self.old.t2.now in
     let inv0 = known.loop-s.invariant in
     let inv = known.loop-s-in-Some-2.invariant in
     let S = known.loop-s.stack in
@@ -126,17 +237,22 @@ myers-impl-Myers-run-loop-s-preserved known =
     let a3 : m1 ≤ m1 = omega in
     let a4 : m2 ≤ m2 = omega in
     let a5 : m1 - m1 ≡ m2 - m2 = omega in
-    let left_box : in_box lo1 m1 lo2 m2 m1 m2 = (a1, a2, a3, a4, a5) in
-    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 m1 m2)
+    let w1 : m1 - m1 ≡ 0 = omega in
+    let w2 : m2 - m2 ≡ 0 = omega in
+    let nil : seg T1 m1 (m1 - m1) ≡ seg T2 m2 (m2 - m2) = ap (λ n. seg T1 m1 n) w1 ∙ ap (λ n. seg T2 m2 n) (sym w2) in
+    let left_box : in_box lo1 m1 lo2 m2 T1 T2 m1 m2 = (a1, a2, a3, a4, a5, nil) in
+    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 m1 m2)
       (sym known.push.ensures.value)
-      (chain_snoc S _ (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 m1 m2 inv.3 left_box) in
+      (chain_snoc S _ (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 m1 m2 inv.3 left_box) in
     let b1 : m1 ≤ hi1 = omega in
     let b2 : m2 ≤ hi2 = omega in
-    let right_box : in_box m1 hi1 m2 hi2 fb fa = (b1, b2, bx.2, bx.3, bx.4) in
+    let right_box : in_box m1 hi1 m2 hi2 T1 T2 fb fa = (b1, b2, bx.2, bx.3, bx.4, bx.5) in
     (bud, (fb, fa, inv.2, ch, right_box))
 
 pub myers-impl-Myers-run-loop-stack-preserved {𝓁} : myers-impl-Myers-run-loop-stack-preserved-goal {𝓁}
 myers-impl-Myers-run-loop-stack-preserved known =
+    let T1 = known.args.self.old.t1.now in
+    let T2 = known.args.self.old.t2.now in
     let inv_stack = known.loop-stack.invariant in
     let inv0 = known.loop-s.invariant in
     let inv = known.loop-s-in-Some-2.invariant in
@@ -154,56 +270,75 @@ myers-impl-Myers-run-loop-stack-preserved known =
     let k3 = inv0.0 in
     let k4 = inv_stack.0 in
     let bud : known.borrow-spend.new.left ≤ known.args.budget.old.left = omega in
-    let done : leaf m1 after.mark1 m2 after.mark2 lo1 hi1 lo2 hi2 =
+    let done : leaf m1 after.mark1 m2 after.mark2 T1 T2 lo1 hi1 lo2 hi2 =
       elim after.branch [
       | inl way ↦
-          let l : leaf m1 m1 m2 way.borrow-fill.new lo1 hi1 lo2 hi2 =
-            leaf_of_sides m1 m1 m2 way.borrow-fill.new lo1 hi1 lo2 hi2
-              (side_keep m1 lo1 hi1 way.if-lo1-hi1-in-Some-2.is)
-              (side_fill m2 way.borrow-fill.new lo2 hi2 bx.1 (way.fill.ensures.filled way.in_ok-fill.is)) in
-          let l2 = subst (λ x. leaf m1 x m2 way.borrow-fill.new lo1 hi1 lo2 hi2) (sym way.mark1-is) l in
-          subst (λ x. leaf m1 after.mark1 m2 x lo1 hi1 lo2 hi2) (sym way.mark2-is) l2
+          let l : leaf m1 m1 m2 way.borrow-fill.new T1 T2 lo1 hi1 lo2 hi2 =
+            leaf_of_sides m1 m1 m2 way.borrow-fill.new T1 T2 lo1 hi1 lo2 hi2
+              (side_keep m1 T1 lo1 hi1 way.if-lo1-hi1-in-Some-2.is)
+              (side_fill m2 way.borrow-fill.new T2 lo2 hi2 bx.1 (way.fill.ensures.filled way.in_ok-fill.is)) in
+          let l2 = subst (λ x. leaf m1 x m2 way.borrow-fill.new T1 T2 lo1 hi1 lo2 hi2) (sym way.mark1-is) l in
+          subst (λ x. leaf m1 after.mark1 m2 x T1 T2 lo1 hi1 lo2 hi2) (sym way.mark2-is) l2
       | inr way ↦
-          let l : leaf m1 way.borrow-fill-then-lo2-hi2.new m2 m2 lo1 hi1 lo2 hi2 =
-            leaf_of_sides m1 way.borrow-fill-then-lo2-hi2.new m2 m2 lo1 hi1 lo2 hi2
-              (side_fill m1 way.borrow-fill-then-lo2-hi2.new lo1 hi1 bx.0
+          let l : leaf m1 way.borrow-fill-then-lo2-hi2.new m2 m2 T1 T2 lo1 hi1 lo2 hi2 =
+            leaf_of_sides m1 way.borrow-fill-then-lo2-hi2.new m2 m2 T1 T2 lo1 hi1 lo2 hi2
+              (side_fill m1 way.borrow-fill-then-lo2-hi2.new T1 lo1 hi1 bx.0
                 (way.fill-then-lo2-hi2.ensures.filled way.in_ok-fill-2.is))
-              (side_keep m2 lo2 hi2 way.if-lo2-hi2-in-Some.is) in
-          let l2 = subst (λ x. leaf m1 x m2 m2 lo1 hi1 lo2 hi2) (sym way.mark1-is) l in
-          subst (λ x. leaf m1 after.mark1 m2 x lo1 hi1 lo2 hi2) (sym way.mark2-is) l2
+              (side_keep m2 T2 lo2 hi2 way.if-lo2-hi2-in-Some.is) in
+          let l2 = subst (λ x. leaf m1 x m2 m2 T1 T2 lo1 hi1 lo2 hi2) (sym way.mark1-is) l in
+          subst (λ x. leaf m1 after.mark1 m2 x T1 T2 lo1 hi1 lo2 hi2) (sym way.mark2-is) l2
       ] in
-    let moved : frontier after.mark1 after.mark2 lo1 lo2 =
-      frontier_leaf m1 after.mark1 m2 after.mark2 lo1 hi1 lo2 hi2 fb fa inv.2 bx done in
+    let moved : frontier after.mark1 after.mark2 T1 T2 lo1 lo2 =
+      frontier_leaf m1 after.mark1 m2 after.mark2 T1 T2 lo1 hi1 lo2 hi2 fb fa inv.2 bx done in
     (bud, (lo1, lo2, moved, inv.3))
 
 pub myers-impl-Myers-run-returns-clause-paired {𝓁} : myers-impl-Myers-run-returns-clause-paired-goal {𝓁}
 myers-impl-Myers-run-returns-clause-paired known _ =
+    let T1 = known.args.self.old.t1.now in
+    let T2 = known.args.self.old.t2.now in
     let inv = known.loop-stack.invariant in
     let S = known.loop-stack.stack in
     let none : length S ≡ 0 = known.pop.ensures.some known.in-None.is in
     let empty : S ≡ [] = (length-eq-zero_iff S).0 none in
     let fb = inv.1.0 in
     let fa = inv.1.1 in
-    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) 0 0 fb fa) empty inv.1.3 in
-    let g : fb - 0 ≡ fa - 0 = ch.2 in
-    let e : fb ≡ fa = omega in
-    let both = frontier_done known.loop-stack.mark1 known.loop-stack.mark2 fb fa inv.1.2 e in
-    ap falses known.end-mark1 ∙ both ∙ sym (ap falses known.end-mark2)
+    let ch = subst (λ l. chain l (λ x. x.lo1) (λ x. x.hi1) (λ x. x.lo2) (λ x. x.hi2) T1 T2 0 0 fb fa) empty inv.1.3 in
+    let both = frontier_done known.loop-stack.mark1 known.loop-stack.mark2 T1 T2 fb fa inv.1.2 ch.3 in
+    ap (λ m. kept m T1 0) known.end-mark1 ∙ both ∙ sym (ap (λ m. kept m T2 0) known.end-mark2)
 
 -- ---- `prune`
 
--- Marking an unmarked line past `lo` leaves one fewer unmarked line past `lo`.
-pub falses_drop_mark : (xs : List Bool) (lo p : ℕ) → lo ≤ p → p < length xs → get_or xs p false ≡ false →
-    falses (drop lo (set xs p true)) + 1 ≡ falses (drop lo xs)
-falses_drop_mark xs lo p le lt f =
-    let e : p ≡ lo + (p - lo) = omega in
-    let moved : drop lo (set xs p true) ≡ set (drop lo xs) (p - lo) true =
-      ap (λ k. drop lo (set xs k true)) e ∙ drop-set-add lo xs (p - lo) true in
-    let dl : length (drop lo xs) ≡ length xs - lo = length-drop lo xs in
-    let lt2 : p - lo < length (drop lo xs) = omega in
-    let f2 : get_or (drop lo xs) (p - lo) false ≡ false =
-      get_or-drop lo xs (p - lo) false ∙ ap (λ k. get_or xs k false) (sym e) ∙ f in
-    ap (λ l. falses l + 1) moved ∙ falses_mark (drop lo xs) (p - lo) lt2 f2
+-- The gap before the `j + 1`th place starts just past the `j`th.
+gap_suc : (idx : List ℕ) (lo j : ℕ) → gap_from idx lo (suc j) ≡ get_or idx j 0 + 1
+gap_suc idx lo j =
+    let ne : suc j ≢ 0 = λ e. omega in
+    let f : eqb (suc j) 0 ≡ false = (eqb-eq-false_iff (suc j) 0).1 ne in
+    let d : suc j - 1 ≡ j = omega in
+    ap (λ c. cond c lo (get_or idx (suc j - 1) 0 + 1)) f ∙ ap (λ k. get_or idx k 0 + 1) d
+
+-- The gap before the `j`th place starts no later than `i` when every place is below `i`.
+gap_le : (idx : List ℕ) (lo i j : ℕ) → indices_in idx lo i → lo ≤ i → j ≤ length idx → gap_from idx lo j ≤ i
+gap_le idx lo i zero ins li le = li
+gap_le idx lo i (suc j) ins li le =
+    let lt : j < length idx = omega in
+    let b : get_or idx j 0 < i = (ins j lt).1 in
+    let g0 : get_or idx j 0 + 1 ≤ i = omega in
+    subst (λ x. x ≤ i) (sym (gap_suc idx lo j)) g0
+
+-- A place pushed on the end leaves the gaps before the earlier places where they were.
+gap_from_snoc : (idx : List ℕ) (v lo j : ℕ) → j ≤ length idx → gap_from (idx ++ [ v ]) lo j ≡ gap_from idx lo j
+gap_from_snoc idx v lo zero le = refl
+gap_from_snoc idx v lo (suc j) le =
+    let lt : j < length idx = omega in
+    gap_suc (idx ++ [ v ]) lo j ∙ ap (λ x. x + 1) (get_or-append idx [ v ] 0 j lt) ∙ sym (gap_suc idx lo j)
+
+-- The gap after a pushed place starts just past it.
+gap_from_last : (idx : List ℕ) (v lo : ℕ) → gap_from (idx ++ [ v ]) lo (suc (length idx)) ≡ v + 1
+gap_from_last idx v lo =
+    let le : length idx ≤ length idx = omega in
+    let z : length idx - length idx ≡ 0 = omega in
+    gap_suc (idx ++ [ v ]) lo (length idx)
+      ∙ ap (λ x. x + 1) (get_or-append_right idx [ v ] 0 (length idx) le ∙ ap (λ k. get_or [ v ] k 0) z)
 
 -- A place pushed on the end of a list of places.
 pub snoc_cases : (xs : List ℕ) (v j : ℕ) → j < length xs + 1 →
@@ -219,16 +354,37 @@ snoc_cases xs v j lt =
         inr (e, get_or-append_right xs [ v ] 0 j le ∙ ap (λ k. get_or [ v ] k 0) z)
     ]
 
-abbrev PInv : List Bool → ℕ → List Bool → List ℕ → List ℕ → ℕ → Type 0
-PInv orig from c toks idx i =
+abbrev PInv : List Bool → List ℕ → ℕ → List Bool → List ℕ → List ℕ → ℕ → Type 0
+PInv orig t from c toks idx i =
     (length toks ≡ length idx) × (length c ≡ length orig) × same_below orig c from × same_from orig c i
     × indices_in idx from i × increasing idx × unmarked_at c idx 0
-    × (falses (drop from c) ≡ falses (drop i c) + length idx)
+    × gaps_marked c t idx from i × toks_at toks idx t
+
+pub myers-prune-loop-i-2-init {𝓁} : myers-prune-loop-i-2-init-goal {𝓁}
+myers-prune-loop-i-2-init known =
+    let orig = known.args.changed.old in
+    let t = known.args.file.now in
+    let from = known.args.from in
+    let gm : gaps_marked orig t [] from from =
+      λ j jl.
+        let e : j ≡ 0 = omega in
+        subst (λ k. win orig t (gap_from [] from k) (from - gap_from [] from k) ≡ []) (sym e)
+          (win_zero orig t from from refl) in
+    let p : PInv orig t from orig [] [] from =
+      (refl, refl, λ k l. refl, λ k l. refl,
+       λ j jl. let never : ⊥ = omega in absurd never,
+       λ j k jk kl. let never : ⊥ = omega in absurd never,
+       λ j z jl. let never : ⊥ = omega in absurd never,
+       gm,
+       λ j jl. let never : ⊥ = omega in absurd never) in
+    let p1 = subst (λ x. PInv orig t from orig x [] from) (sym known.new.ensures.value) p in
+    subst (λ x. PInv orig t from orig known.new.result x from) (sym known.new-2.ensures.value) p1
 
 pub myers-prune-loop-i-2-preserved {𝓁} : myers-prune-loop-i-2-preserved-goal {𝓁}
 myers-prune-loop-i-2-preserved known =
     let inv = known.loop-i-2.invariant in
     let orig = known.args.changed.old in
+    let t = known.args.file.now in
     let from = known.args.from in
     let c = known.loop-i-2.changed in
     let toks = known.loop-i-2.out-tokens in
@@ -246,9 +402,9 @@ myers-prune-loop-i-2-preserved known =
     let ci : get_or c i false ≡ false =
       let ii : i ≤ i = omega in
       inv.3 i ii ∙ req.1 i fi it in
-    let fstep : falses (drop i c) ≡ falses (drop (i + 1) c) + 1 = falses_at_false c i il ci in
     let ins : indices_in idx from i = inv.4 in
-    let step : PInv orig from known.if-drop.changed known.if-drop.out-tokens known.if-drop.out-indices (i + 1) =
+    let gm : gaps_marked c t idx from i = inv.7 in
+    let step : PInv orig t from known.if-drop.changed known.if-drop.out-tokens known.if-drop.out-indices (i + 1) =
       elim known.if-drop.branch [
       | inl way ↦
           let c2 = way.borrow-put.new in
@@ -273,25 +429,52 @@ myers-prune-loop-i-2-preserved known =
               let b = ins j jl in
               let ne : i ≢ get_or idx j 0 = λ same. let b2 : get_or idx j 0 < i = b.1 in omega in
               at_set_ne c c2 i (get_or idx j 0) true e ne ∙ inv.6 j z jl in
-          let fm : falses (drop from (set c i true)) + 1 ≡ falses (drop from c) =
-            falses_drop_mark c from i fi il ci in
-          let fm2 : falses (drop from c2) ≡ falses (drop from (set c i true)) = ap (λ l. falses (drop from l)) e in
-          let past : i < i + 1 = omega in
-          let fr : falses (drop (i + 1) c2) ≡ falses (drop (i + 1) c) =
-            ap (λ l. falses (drop (i + 1) l)) e ∙ ap falses (drop-set_of_lt (i + 1) c i true past) in
-          let cnt : falses (drop from c) ≡ falses (drop i c) + length idx = inv.7 in
-          let cnt2 : falses (drop from c2) ≡ falses (drop (i + 1) c2) + length idx = omega in
-          let p0 : PInv orig from c2 toks idx (i + 1) = (inv.0, l2, below, after, ins2, inv.5, un, cnt2) in
-          let p1 = subst (λ x. PInv orig from x toks idx (i + 1)) (sym way.changed-is) p0 in
-          let p2 = subst (λ x. PInv orig from known.if-drop.changed x idx (i + 1)) (sym way.out-tokens-is) p1 in
-          subst (λ x. PInv orig from known.if-drop.changed known.if-drop.out-tokens x (i + 1)) (sym way.out-indices-is) p2
+          let gm2 : gaps_marked c2 t idx from (i + 1) =
+            λ j jl.
+              let gl : gap_from idx from j ≤ i = gap_le idx from i j ins fi jl in
+              let old : win c t (gap_from idx from j) (get_or idx j i - gap_from idx from j) ≡ [] = gm j jl in
+              let cs : (j < length idx) ⊎ (length idx ≤ j) = omega in
+              elim cs [
+              | inl lt ↦
+                  let e1 : get_or idx j (i + 1) ≡ get_or idx j i = get_or_irrel idx (i + 1) i lt in
+                  let e2 : get_or idx j i ≡ get_or idx j 0 = get_or_irrel idx i 0 lt in
+                  let bi : get_or idx j 0 < i = (ins j lt).1 in
+                  let fr : win c2 t (gap_from idx from j) (get_or idx j i - gap_from idx from j)
+                      ≡ win c t (gap_from idx from j) (get_or idx j i - gap_from idx from j) =
+                    win_frame c c2 t (gap_from idx from j) (get_or idx j i - gap_from idx from j)
+                      (λ k a b. let ne : i ≢ k = λ same. omega in at_set_ne c c2 i k true e ne) in
+                  ap (λ x. win c2 t (gap_from idx from j) (x - gap_from idx from j)) e1 ∙ fr ∙ old
+              | inr ge ↦
+                  let e1 : get_or idx j (i + 1) ≡ i + 1 = get_or-eq_default idx (i + 1) ge in
+                  let e0 : get_or idx j i ≡ i = get_or-eq_default idx i ge in
+                  let ii : i ≤ i + 1 = omega in
+                  let sp = win_split c2 t (gap_from idx from j) i (i + 1) gl ii in
+                  let fr : win c2 t (gap_from idx from j) (i - gap_from idx from j)
+                      ≡ win c t (gap_from idx from j) (i - gap_from idx from j) =
+                    win_frame c c2 t (gap_from idx from j) (i - gap_from idx from j)
+                      (λ k a b. let ne : i ≢ k = λ same. omega in at_set_ne c c2 i k true e ne) in
+                  let first : win c2 t (gap_from idx from j) (i - gap_from idx from j) ≡ [] =
+                    fr ∙ ap (λ x. win c t (gap_from idx from j) (x - gap_from idx from j)) (sym e0) ∙ old in
+                  let second : win c2 t i ((i + 1) - i) ≡ [] =
+                    win_true_span c2 t i (i + 1) ii
+                      (λ k a b. let ki : k ≡ i = omega in
+                        ap (λ x. get_or c2 x false) ki ∙ at_set_eq c c2 i true e il) in
+                  ap (λ x. win c2 t (gap_from idx from j) (x - gap_from idx from j)) e1 ∙ sp
+                    ∙ ap (λ Z. Z ++ win c2 t i ((i + 1) - i)) first ∙ second
+              ] in
+          let p0 : PInv orig t from c2 toks idx (i + 1) = (inv.0, l2, below, after, ins2, inv.5, un, gm2, inv.8) in
+          let p1 = subst (λ x. PInv orig t from x toks idx (i + 1)) (sym way.changed-is) p0 in
+          let p2 = subst (λ x. PInv orig t from known.if-drop.changed x idx (i + 1)) (sym way.out-tokens-is) p1 in
+          subst (λ x. PInv orig t from known.if-drop.changed known.if-drop.out-tokens x (i + 1)) (sym way.out-indices-is) p2
       | inr way ↦
           let v = way.in_ok-map_err.field-0 in
           let v_is : v ≡ i =
             grind (way.try_from.ensures.value, way.map_err.ensures.value, way.in_ok-map_err.is) in
+          let x = way.in_ok-elem-4.field-0 in
+          let x_is : get_or t i 0 ≡ x = get_or_some t i x (way.elem-else-drop.ensures.got x way.in_ok-elem-4.is) in
           let t2 = way.borrow-push-else-drop.new in
           let x2 = way.borrow-push-else-drop-2.new in
-          let te : t2 ≡ toks ++ [ way.in_ok-elem-4.field-0 ] = way.push-else-drop.ensures.value in
+          let te : t2 ≡ toks ++ [ x ] = way.push-else-drop.ensures.value in
           let xe : x2 ≡ idx ++ [ v ] = way.push-else-drop-2.ensures.value in
           let lt2 : length t2 ≡ length toks + 1 = ap length te ∙ length-append toks _ in
           let lx2 : length x2 ≡ length idx + 1 = ap length xe ∙ length-append idx _ in
@@ -360,15 +543,147 @@ myers-prune-loop-i-2-preserved known =
               | inl o ↦ ap (λ k. get_or c k false) o.1 ∙ inv.6 j z o.0
               | inr n ↦ ap (λ k. get_or c k false) (n.1 ∙ v_is) ∙ ci
               ] in
-          let cnt : falses (drop from c) ≡ falses (drop i c) + length idx = inv.7 in
-          let cnt2 : falses (drop from c) ≡ falses (drop (i + 1) c) + length x2 = omega in
-          let p0 : PInv orig from c t2 x2 (i + 1) = (lens, lc, inv.2, after, ins2, inc, un, cnt2) in
-          let p1 = subst (λ x. PInv orig from x t2 x2 (i + 1)) (sym way.changed-is) p0 in
-          let p2 = subst (λ x. PInv orig from known.if-drop.changed x x2 (i + 1)) (sym way.out-tokens-is) p1 in
-          subst (λ x. PInv orig from known.if-drop.changed known.if-drop.out-tokens x (i + 1)) (sym way.out-indices-is) p2
+          let gm2 : gaps_marked c t x2 from (i + 1) =
+            λ j jl.
+              let jl2 : j ≤ length idx + 1 = omega in
+              let cs : (j ≤ length idx) ⊎ (j ≡ suc (length idx)) = omega in
+              elim cs [
+              | inl le ↦
+                  let eg : gap_from x2 from j ≡ gap_from idx from j =
+                    ap (λ l. gap_from l from j) xe ∙ gap_from_snoc idx v from j le in
+                  let ee : get_or x2 j (i + 1) ≡ get_or idx j i =
+                    let c3 : (j < length idx) ⊎ (j ≡ length idx) = omega in
+                    elim c3 [
+                    | inl lt ↦
+                        ap (λ l. get_or l j (i + 1)) xe ∙ get_or-append idx [ v ] (i + 1) j lt
+                          ∙ get_or_irrel idx (i + 1) i lt
+                    | inr eq ↦
+                        let jx : j < length x2 = omega in
+                        let ge : length idx ≤ j = omega in
+                        get_or_irrel x2 (i + 1) 0 jx ∙ (elim (at j jx) [
+                          | inl o ↦ let never : ⊥ = let a : j < length idx = o.0 in omega in absurd never
+                          | inr n ↦ n.1
+                          ]) ∙ v_is ∙ sym (get_or-eq_default idx i ge)
+                    ] in
+                  ap (λ x. win c t (gap_from x2 from j) (x - gap_from x2 from j)) ee
+                    ∙ ap (λ g. win c t g (get_or idx j i - g)) eg ∙ gm j le
+              | inr eq ↦
+                  let eg : gap_from x2 from j ≡ i + 1 =
+                    ap (λ k. gap_from x2 from k) eq ∙ ap (λ l. gap_from l from (suc (length idx))) xe
+                      ∙ gap_from_last idx v from ∙ ap (λ k. k + 1) v_is in
+                  let ge : length x2 ≤ j = omega in
+                  let ee : get_or x2 j (i + 1) ≡ i + 1 = get_or-eq_default x2 (i + 1) ge in
+                  ap (λ x. win c t (gap_from x2 from j) (x - gap_from x2 from j)) ee
+                    ∙ ap (λ g. win c t g ((i + 1) - g)) eg ∙ win_zero c t (i + 1) (i + 1) refl
+              ] in
+          let ta : toks_at t2 x2 t =
+            λ j jl.
+              elim (at j jl) [
+              | inl o ↦
+                  let lt : j < length toks = omega in
+                  ap (λ l. get_or l j 0) te ∙ get_or-append toks [ x ] 0 j lt ∙ inv.8 j o.0
+                    ∙ ap (λ k. get_or t k 0) (sym o.1)
+              | inr n ↦
+                  let ge : length toks ≤ j = omega in
+                  let z : j - length toks ≡ 0 = omega in
+                  ap (λ l. get_or l j 0) te ∙ get_or-append_right toks [ x ] 0 j ge ∙ ap (λ k. get_or [ x ] k 0) z
+                    ∙ sym x_is ∙ ap (λ k. get_or t k 0) (sym (n.1 ∙ v_is))
+              ] in
+          let p0 : PInv orig t from c t2 x2 (i + 1) = (lens, lc, inv.2, after, ins2, inc, un, gm2, ta) in
+          let p1 = subst (λ y. PInv orig t from y t2 x2 (i + 1)) (sym way.changed-is) p0 in
+          let p2 = subst (λ y. PInv orig t from known.if-drop.changed y x2 (i + 1)) (sym way.out-tokens-is) p1 in
+          subst (λ y. PInv orig t from known.if-drop.changed known.if-drop.out-tokens y (i + 1)) (sym way.out-indices-is) p2
       ] in
-    subst (λ m. PInv orig from known.if-drop.changed known.if-drop.out-tokens known.if-drop.out-indices m)
+    subst (λ m. PInv orig t from known.if-drop.changed known.if-drop.out-tokens known.if-drop.out-indices m)
       (sym stepped) step
+
+-- A common line taken off the front of the trimmed box.
+trim_front : (B A : List ℕ) (b0 b1 a0 a1 c0 c1 d0 d1 : ℕ) → c0 < c1 → d0 < d1 → get_or B c0 0 ≡ get_or A d0 0 →
+    trimmed B A b0 b1 a0 a1 c0 c1 d0 d1 → trimmed B A b0 b1 a0 a1 (c0 + 1) c1 (d0 + 1) d1
+trim_front B A b0 b1 a0 a1 c0 c1 d0 d1 lc ld same t =
+    let c : chain {R = ℕ} [] (λ x. x) (λ x. x) (λ x. x) (λ x. x) B A b0 a0 c0 d0 = (t.0, t.1, t.6, t.8) in
+    let w = chain_extend {R = ℕ} [] (λ x. x) (λ x. x) (λ x. x) (λ x. x) B A b0 a0 c0 d0 same c in
+    let y2 : c0 + 1 ≤ c1 = omega in
+    let y3 : d0 + 1 ≤ d1 = omega in
+    (w.0, w.1, y2, y3, t.4, t.5, w.2, t.7, w.3, t.9)
+
+-- A common line taken off the end of the trimmed box.
+trim_back : (B A : List ℕ) (b0 b1 a0 a1 c0 c1 d0 d1 : ℕ) → c0 < c1 → d0 < d1 →
+    get_or B (c1 - 1) 0 ≡ get_or A (d1 - 1) 0 →
+    trimmed B A b0 b1 a0 a1 c0 c1 d0 d1 → trimmed B A b0 b1 a0 a1 c0 (c1 - 1) d0 (d1 - 1)
+trim_back B A b0 b1 a0 a1 c0 c1 d0 d1 lc ld same t =
+    let bx : in_box c0 c1 d0 d1 B A b1 a1 = (t.2, t.3, t.4, t.5, t.7, t.9) in
+    let y = box_shrink c0 c1 d0 d1 B A b1 a1 lc ld same bx in
+    (t.0, t.1, y.0, y.1, y.2, y.3, t.6, y.4, t.8, y.5)
+
+pub myers-diff-loop-r-init {𝓁} : myers-diff-loop-r-init-goal {𝓁}
+unfolding seg
+myers-diff-loop-r-init known =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
+    let R = known.args.region in
+    let f = known.requires in
+    let b : R.b0 ≤ R.b1 = f.0 in
+    let a : R.a0 ≤ R.a1 = f.1 in
+    let x0 : R.b0 ≤ R.b0 = omega in
+    let y0 : R.a0 ≤ R.a0 = omega in
+    let x1 : R.b1 ≤ R.b1 = omega in
+    let y1 : R.a1 ≤ R.a1 = omega in
+    let d0 : R.b0 - R.b0 ≡ R.a0 - R.a0 = omega in
+    let d1 : R.b1 - R.b1 ≡ R.a1 - R.a1 = omega in
+    let z1 : R.b0 - R.b0 ≡ 0 = omega in
+    let z2 : R.a0 - R.a0 ≡ 0 = omega in
+    let z3 : R.b1 - R.b1 ≡ 0 = omega in
+    let z4 : R.a1 - R.a1 ≡ 0 = omega in
+    let s0 : seg B R.b0 (R.b0 - R.b0) ≡ seg A R.a0 (R.a0 - R.a0) =
+      ap (λ n. seg B R.b0 n) z1 ∙ ap (λ n. seg A R.a0 n) (sym z2) in
+    let s1 : seg B R.b1 (R.b1 - R.b1) ≡ seg A R.a1 (R.a1 - R.a1) =
+      ap (λ n. seg B R.b1 n) z3 ∙ ap (λ n. seg A R.a1 n) (sym z4) in
+    (x0, y0, b, a, x1, y1, d0, d1, s0, s1)
+
+pub myers-diff-loop-r-preserved {𝓁} : myers-diff-loop-r-preserved-goal {𝓁}
+myers-diff-loop-r-preserved known =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
+    let R = known.args.region in
+    let c0 = known.loop-r.r-b0 in
+    let d0 = known.loop-r.r-a0 in
+    let tr = known.loop-r.invariant in
+    let lc : c0 < R.b1 = known.if-b0-b1.is in
+    let ld : d0 < R.a1 = known.if-a0-a1.is in
+    let n1 : known.in_ok-b0.field-0 ≡ c0 + 1 =
+      grind (known.checked_add.ensures.value, known.ok_or-b0.ensures.value, known.in_ok-b0.is) in
+    let n2 : known.in_ok-a0.field-0 ≡ d0 + 1 =
+      grind (known.checked_add-then-elem-elem.ensures.value, known.ok_or-a0.ensures.value, known.in_ok-a0.is) in
+    let x1 : get_or B c0 0 ≡ known.in_ok-elem.field-0 =
+      get_or_some B c0 _ (known.elem.ensures.got _ known.in_ok-elem.is) in
+    let x2 : get_or A d0 0 ≡ known.in_ok-elem-2.field-0 =
+      get_or_some A d0 _ (known.elem-then-a0-a1.ensures.got _ known.in_ok-elem-2.is) in
+    let w = trim_front B A R.b0 R.b1 R.a0 R.a1 c0 R.b1 d0 R.a1 lc ld (x1 ∙ known.if-elem-elem.is ∙ sym x2) tr in
+    let w1 = subst (λ m. trimmed B A R.b0 R.b1 R.a0 R.a1 m R.b1 (d0 + 1) R.a1) (sym n1) w in
+    subst (λ m. trimmed B A R.b0 R.b1 R.a0 R.a1 known.in_ok-b0.field-0 R.b1 m R.a1) (sym n2) w1
+
+pub myers-diff-loop-r-2-preserved {𝓁} : myers-diff-loop-r-2-preserved-goal {𝓁}
+myers-diff-loop-r-2-preserved known =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
+    let R = known.args.region in
+    let c0 = known.loop-r.r-b0 in
+    let d0 = known.loop-r.r-a0 in
+    let c1 = known.loop-r-2.r-b1 in
+    let d1 = known.loop-r-2.r-a1 in
+    let tr = known.loop-r-2.invariant in
+    let lc : c0 < c1 = known.if-b0-b1-2.is in
+    let ld : d0 < d1 = known.if-a0-a1-then-b0-b1.is in
+    let o1 : known.in_ok-old_at.field-0 ≡ c1 - 1 =
+      grind (known.checked_sub.ensures.value, known.ok_or-old_at.ensures.value, known.in_ok-old_at.is) in
+    let o2 : known.in_ok-new_at.field-0 ≡ d1 - 1 =
+      grind (known.checked_sub-then-a0-a1.ensures.value, known.ok_or-new_at.ensures.value, known.in_ok-new_at.is) in
+    let x1 : get_or B (c1 - 1) 0 ≡ known.in_ok-elem-3.field-0 =
+      ap (λ k. get_or B k 0) (sym o1) ∙ get_or_some B _ _ (known.elem-then-a0-a1-2.ensures.got _ known.in_ok-elem-3.is) in
+    let x2 : get_or A (d1 - 1) 0 ≡ known.in_ok-elem-4.field-0 =
+      ap (λ k. get_or A k 0) (sym o2) ∙ get_or_some A _ _ (known.elem-then-a0-a1-3.ensures.got _ known.in_ok-elem-4.is) in
+    trim_back B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 lc ld (x1 ∙ known.if-elem-elem-then-a0-a1.is ∙ sym x2) tr
 
 -- ---- `diff`: the kept lines marked back on the whole sides
 
@@ -378,148 +693,155 @@ got_flag xs i x at =
     let e : Some (get_or xs i false) ≡ Some x = sym (get_elem?-eq-get_or xs false lt) ∙ at in
     (some-injective _ x e, lt)
 
-take_step : (m : List Bool) (i : ℕ) → i < length m →
-    falses (take (i + 1) m) ≡ falses (take i m) + falses [ get_or m i false ]
-take_step m i lt =
+-- The place after the `i`th (or `hi` past the last) lies after it.
+place_next : (idx : List ℕ) (lo hi i : ℕ) → indices_in idx lo hi → increasing idx → i < length idx →
+    get_or idx i 0 < get_or idx (i + 1) hi
+place_next idx lo hi i ins inc lt =
+    let c : (i + 1 < length idx) ⊎ (length idx ≤ i + 1) = omega in
+    elim c [
+    | inl l2 ↦
+        let ii : i < i + 1 = omega in
+        let a : get_or idx i 0 < get_or idx (i + 1) 0 = inc i (i + 1) ii l2 in
+        let b : get_or idx (i + 1) hi ≡ get_or idx (i + 1) 0 = get_or_irrel idx hi 0 l2 in
+        omega
+    | inr ge ↦
+        let a : get_or idx i 0 < hi = (ins i lt).1 in
+        let b : get_or idx (i + 1) hi ≡ hi = get_or-eq_default idx hi ge in
+        omega
+    ]
+
+-- The gap after the `i`th place starts just past it.
+gap_next : (idx : List ℕ) (lo i : ℕ) → gap_from idx lo (i + 1) ≡ get_or idx i 0 + 1
+gap_next idx lo i =
     let e : i + 1 ≡ suc i = omega in
-    ap (λ j. falses (take j m)) e ∙ ap falses (take-suc m i false lt) ∙ falses_append (take i m) [ get_or m i false ]
-
-take_true : (m : List Bool) (i : ℕ) → i < length m → get_or m i false ≡ true →
-    falses (take (i + 1) m) ≡ falses (take i m)
-unfolding falses
-take_true m i lt t =
-    let s = take_step m i lt in
-    let one : falses [ get_or m i false ] ≡ 0 = ap (λ b. falses [ b ]) t in
-    omega
-
-take_false : (m : List Bool) (i : ℕ) → i < length m → get_or m i false ≡ false →
-    falses (take (i + 1) m) ≡ falses (take i m) + 1
-unfolding falses
-take_false m i lt f =
-    let s = take_step m i lt in
-    let one : falses [ get_or m i false ] ≡ 1 = ap (λ b. falses [ b ]) f in
-    omega
+    ap (λ j. gap_from idx lo j) e ∙ gap_suc idx lo i
 
 -- Before any mark is copied, the box holds the kept places.
-mapped_init : (xs : List Bool) (lo hi : ℕ) (idx : List ℕ) (marks : List Bool) → length marks ≡ length idx →
-    indices_in idx lo hi → increasing idx → unmarked_at xs idx 0 →
-    falses (drop lo xs) ≡ falses (drop hi xs) + length idx → mapped xs xs lo hi idx marks 0
-unfolding falses
-mapped_init xs lo hi idx marks lm ins inc un cnt =
+mapped_init : (xs : List Bool) (t : List ℕ) (lo hi : ℕ) (idx toks : List ℕ) (marks : List Bool) →
+    length marks ≡ length idx → indices_in idx lo hi → increasing idx → length toks ≡ length idx →
+    gaps_marked xs t idx lo hi → toks_at toks idx t → unmarked_at xs idx 0 →
+    mapped xs xs t lo hi idx toks marks 0
+unfolding win
+mapped_init xs t lo hi idx toks marks lm ins inc lt gm ta un =
     let z : 0 ≤ length idx = omega in
-    let t0 : falses (take 0 marks) ≡ 0 = refl in
-    let c2 : falses (drop lo xs) ≡ falses (drop hi xs) + (length idx - 0) + falses (take 0 marks) = omega in
-    (refl, λ k lt. refl, λ k le. refl, ins, inc, lm, z, un, c2)
+    (refl, λ k l. refl, λ k l. refl, ins, inc, lm, z, lt, gm, ta, un, gm 0 z)
+
+-- The `i`th place takes its mark: the side changes there only, to the mark.
+mapped_step : (xs ys ys2 : List Bool) (t : List ℕ) (lo hi : ℕ) (idx toks : List ℕ) (marks : List Bool) (i : ℕ) →
+    mapped xs ys t lo hi idx toks marks i → i < length idx → length ys2 ≡ length ys →
+    ((k : ℕ) → get_or idx i 0 ≢ k → get_or ys2 k false ≡ get_or ys k false) →
+    get_or ys2 (get_or idx i 0) false ≡ get_or marks i false →
+    mapped xs ys2 t lo hi idx toks marks (i + 1)
+mapped_step xs ys ys2 t lo hi idx toks marks i m lt len other here =
+    let p = get_or idx i 0 in
+    let b = m.3 i lt in
+    let pl : lo ≤ p = b.0 in
+    let ph : p < hi = b.1 in
+    let N = get_or idx (i + 1) hi in
+    let pn : p < N = place_next idx lo hi i m.3 m.4 lt in
+    let ei : get_or idx i hi ≡ p = get_or_irrel idx hi 0 lt in
+    let below : same_below xs ys2 lo =
+      λ k kl. let ne : p ≢ k = λ same. omega in other k ne ∙ m.1 k kl in
+    let above : same_from xs ys2 N =
+      λ k kl.
+        let ne : p ≢ k = λ same. omega in
+        let kl2 : get_or idx i hi ≤ k = omega in
+        other k ne ∙ m.2 k kl2 in
+    let le : i + 1 ≤ length idx = omega in
+    let pN : p ≤ N = omega in
+    let sp1 : win ys2 t lo (N - lo) ≡ win ys2 t lo (p - lo) ++ win ys2 t p (N - p) = win_split ys2 t lo p N pl pN in
+    let en : N - p ≡ 1 + (N - (p + 1)) = omega in
+    let sp2 : win ys2 t p (N - p) ≡ win ys2 t p 1 ++ win ys2 t (p + 1) (N - (p + 1)) =
+      ap (λ n. win ys2 t p n) en ∙ win_add ys2 t p 1 (N - (p + 1)) in
+    let first : win ys2 t lo (p - lo) ≡ win marks toks 0 i =
+      win_frame ys ys2 t lo (p - lo) (λ k a c. let ne : p ≢ k = λ same. omega in other k ne)
+        ∙ ap (λ x. win ys t lo (x - lo)) (sym ei) ∙ m.11 in
+    let mid : win ys2 t p 1 ≡ win marks toks i 1 =
+      win_one ys2 t p ∙ ap (λ c. cond c [] [ get_or t p 0 ]) here
+        ∙ ap (λ y. cond (get_or marks i false) [] [ y ]) (sym (m.9 i lt)) ∙ sym (win_one marks toks i) in
+    let gi : gap_from idx lo (i + 1) ≡ p + 1 = gap_next idx lo i in
+    let g : win xs t (gap_from idx lo (i + 1)) (N - gap_from idx lo (i + 1)) ≡ [] = m.8 (i + 1) le in
+    let last : win ys2 t (p + 1) (N - (p + 1)) ≡ [] =
+      win_frame xs ys2 t (p + 1) (N - (p + 1))
+        (λ k a c.
+          let ne : p ≢ k = λ same. omega in
+          let kl : get_or idx i hi ≤ k = omega in
+          other k ne ∙ m.2 k kl)
+        ∙ ap (λ q. win xs t q (N - q)) (sym gi) ∙ g in
+    let z : 0 + i ≡ i = omega in
+    let ws : win marks toks 0 (i + 1) ≡ win marks toks 0 i ++ win marks toks i 1 =
+      win_add marks toks 0 i 1 ∙ ap (λ q. win marks toks 0 i ++ win marks toks q 1) z in
+    let c11 : win ys2 t lo (N - lo) ≡ win marks toks 0 (i + 1) =
+      sp1 ∙ ap (λ Z. win ys2 t lo (p - lo) ++ Z) (sp2 ∙ ap (λ Z. win ys2 t p 1 ++ Z) last ∙ append-nil _)
+        ∙ ap (λ Z. Z ++ win ys2 t p 1) first ∙ ap (λ Z. win marks toks 0 i ++ Z) mid ∙ sym ws in
+    (len ∙ m.0, below, above, m.3, m.4, m.5, le, m.7, m.8, m.9, m.10, c11)
 
 -- An unchanged kept line stays unchanged on the whole side.
-mapped_skip : (xs ys : List Bool) (lo hi : ℕ) (idx : List ℕ) (marks : List Bool) (i : ℕ) →
-    mapped xs ys lo hi idx marks i → i < length idx → get_or marks i false ≡ false →
-    mapped xs ys lo hi idx marks (i + 1)
-mapped_skip xs ys lo hi idx marks i m lt f =
-    let lm : length marks ≡ length idx = m.5 in
-    let ltm : i < length marks = omega in
-    let st = take_false marks i ltm f in
-    let le : i + 1 ≤ length idx = omega in
-    let un : unmarked_at ys idx (i + 1) =
-      λ j jl jn.
-        let jl2 : i ≤ j = omega in
-        m.7 j jl2 jn in
-    let old : falses (drop lo ys) ≡ falses (drop hi ys) + (length idx - i) + falses (take i marks) = m.8 in
-    let c2 : falses (drop lo ys) ≡ falses (drop hi ys) + (length idx - (i + 1)) + falses (take (i + 1) marks) =
-      omega in
-    (m.0, m.1, m.2, m.3, m.4, m.5, le, un, c2)
+mapped_skip : (xs ys : List Bool) (t : List ℕ) (lo hi : ℕ) (idx toks : List ℕ) (marks : List Bool) (i : ℕ) →
+    mapped xs ys t lo hi idx toks marks i → i < length idx → get_or marks i false ≡ false →
+    mapped xs ys t lo hi idx toks marks (i + 1)
+mapped_skip xs ys t lo hi idx toks marks i m lt f =
+    let ei : get_or idx i hi ≡ get_or idx i 0 = get_or_irrel idx hi 0 lt in
+    let pl : get_or idx i hi ≤ get_or idx i 0 = omega in
+    let z : 0 ≤ i = omega in
+    let here : get_or ys (get_or idx i 0) false ≡ get_or marks i false =
+      m.2 (get_or idx i 0) pl ∙ m.10 i z lt ∙ sym f in
+    mapped_step xs ys ys t lo hi idx toks marks i m lt refl (λ k ne. refl) here
 
--- A changed kept line is marked at its place on the whole side, which was unmarked.
-mapped_mark : (xs ys ys2 : List Bool) (lo hi : ℕ) (idx : List ℕ) (marks : List Bool) (i : ℕ) →
-    mapped xs ys lo hi idx marks i → i < length idx → get_or marks i false ≡ true →
+-- A changed kept line is marked at its place on the whole side.
+mapped_mark : (xs ys ys2 : List Bool) (t : List ℕ) (lo hi : ℕ) (idx toks : List ℕ) (marks : List Bool) (i : ℕ) →
+    mapped xs ys t lo hi idx toks marks i → i < length idx → get_or marks i false ≡ true →
     get_or idx i 0 < length ys → ys2 ≡ set ys (get_or idx i 0) true →
-    mapped xs ys2 lo hi idx marks (i + 1)
-mapped_mark xs ys ys2 lo hi idx marks i m lt t pl e =
-    let b = m.3 i lt in
-    let pl0 : lo ≤ get_or idx i 0 = b.0 in
-    let ph : get_or idx i 0 < hi = b.1 in
-    let lm : length marks ≡ length idx = m.5 in
-    let ltm : i < length marks = omega in
-    let st = take_true marks i ltm t in
-    let ii : i ≤ i = omega in
-    let pf : get_or ys (get_or idx i 0) false ≡ false = m.7 i ii lt in
-    let len2 : length ys2 ≡ length xs = ap length e ∙ length-set ys (get_or idx i 0) true ∙ m.0 in
-    let below : same_below xs ys2 lo =
-      λ k kl.
-        let ne : get_or idx i 0 ≢ k = λ same. omega in
-        at_set_ne ys ys2 (get_or idx i 0) k true e ne ∙ m.1 k kl in
-    let above : same_from xs ys2 hi =
-      λ k kl.
-        let ne : get_or idx i 0 ≢ k = λ same. omega in
-        at_set_ne ys ys2 (get_or idx i 0) k true e ne ∙ m.2 k kl in
-    let un : unmarked_at ys2 idx (i + 1) =
-      λ j jl jn.
-        let il : i < j = omega in
-        let gt : get_or idx i 0 < get_or idx j 0 = m.4 i j il jn in
-        let ne : get_or idx i 0 ≢ get_or idx j 0 = λ same. omega in
-        let jl2 : i ≤ j = omega in
-        at_set_ne ys ys2 (get_or idx i 0) (get_or idx j 0) true e ne ∙ m.7 j jl2 jn in
-    let fm : falses (drop lo (set ys (get_or idx i 0) true)) + 1 ≡ falses (drop lo ys) =
-      falses_drop_mark ys lo (get_or idx i 0) pl0 pl pf in
-    let fm2 : falses (drop lo ys2) ≡ falses (drop lo (set ys (get_or idx i 0) true)) =
-      ap (λ l. falses (drop lo l)) e in
-    let fr : falses (drop hi ys2) ≡ falses (drop hi ys) =
-      ap (λ l. falses (drop hi l)) e ∙ ap falses (drop-set_of_lt hi ys (get_or idx i 0) true ph) in
-    let old : falses (drop lo ys) ≡ falses (drop hi ys) + (length idx - i) + falses (take i marks) = m.8 in
-    let le : i + 1 ≤ length idx = omega in
-    let c2 : falses (drop lo ys2) ≡ falses (drop hi ys2) + (length idx - (i + 1)) + falses (take (i + 1) marks) =
-      omega in
-    (len2, below, above, m.3, m.4, m.5, le, un, c2)
+    mapped xs ys2 t lo hi idx toks marks (i + 1)
+mapped_mark xs ys ys2 t lo hi idx toks marks i m lt tr pl e =
+    let len : length ys2 ≡ length ys = ap length e ∙ length-set ys (get_or idx i 0) true in
+    mapped_step xs ys ys2 t lo hi idx toks marks i m lt len
+      (λ k ne. at_set_ne ys ys2 (get_or idx i 0) k true e ne)
+      (at_set_eq ys ys2 (get_or idx i 0) true e pl ∙ sym tr)
 
--- With every mark copied, the box holds as many unchanged lines as the marks.
-mapped_done : (xs ys : List Bool) (lo hi : ℕ) (idx : List ℕ) (marks : List Bool) (n : ℕ) →
-    mapped xs ys lo hi idx marks n → length idx ≤ n →
-    falses (drop lo ys) ≡ falses (drop hi ys) + falses marks
-mapped_done xs ys lo hi idx marks n m le =
+-- With every mark copied, the box keeps the lines the marks keep.
+mapped_done : (xs ys : List Bool) (t : List ℕ) (lo hi : ℕ) (idx toks : List ℕ) (marks : List Bool) (n : ℕ) →
+    mapped xs ys t lo hi idx toks marks n → length idx ≤ n →
+    win ys t lo (hi - lo) ≡ kept marks toks 0
+mapped_done xs ys t lo hi idx toks marks n m le =
     let lm : length marks ≡ length idx = m.5 in
-    let ml : length marks ≤ n = omega in
-    let all : falses (take n marks) ≡ falses marks = ap falses (take_of_length-le marks {i = n} ml) in
-    let c : falses (drop lo ys) ≡ falses (drop hi ys) + (length idx - n) + falses (take n marks) = m.8 in
-    omega
+    let ni : n ≤ length idx = m.6 in
+    let eh : get_or idx n hi ≡ hi = get_or-eq_default idx hi le in
+    let em : n ≡ length marks - 0 = omega in
+    ap (λ x. win ys t lo (x - lo)) (sym eh) ∙ m.11 ∙ ap (λ k. win marks toks 0 k) em
 
 -- Pruning, then copying paired marks, leaves the trimmed box paired.
-kept_leaf : (rem rem1 rem2 add add1 add2 : List Bool) (c0 c1 d0 d1 : ℕ) (i1 i2 : List ℕ) (m1 m2 : List Bool)
-    (n1 n2 : ℕ) →
+kept_leaf : (rem rem1 rem2 add add1 add2 : List Bool) (B A : List ℕ) (c0 c1 d0 d1 : ℕ) (i1 i2 k1 k2 : List ℕ)
+    (m1 m2 : List Bool) (n1 n2 : ℕ) →
     (length rem1 ≡ length rem) × same_below rem rem1 c0 × same_from rem rem1 c1 →
     (length add1 ≡ length add) × same_below add add1 d0 × same_from add add1 d1 →
-    mapped rem1 rem2 c0 c1 i1 m1 n1 → length i1 ≤ n1 →
-    mapped add1 add2 d0 d1 i2 m2 n2 → length i2 ≤ n2 →
-    falses m1 ≡ falses m2 → leaf rem rem2 add add2 c0 c1 d0 d1
-kept_leaf rem rem1 rem2 add add1 add2 c0 c1 d0 d1 i1 i2 m1 m2 n1 n2 pr pa mr e1 ma e2 bal =
-    let dr = mapped_done rem1 rem2 c0 c1 i1 m1 n1 mr e1 in
-    let da = mapped_done add1 add2 d0 d1 i2 m2 n2 ma e2 in
+    mapped rem1 rem2 B c0 c1 i1 k1 m1 n1 → length i1 ≤ n1 →
+    mapped add1 add2 A d0 d1 i2 k2 m2 n2 → length i2 ≤ n2 →
+    kept m1 k1 0 ≡ kept m2 k2 0 → leaf rem rem2 add add2 B A c0 c1 d0 d1
+kept_leaf rem rem1 rem2 add add1 add2 B A c0 c1 d0 d1 i1 i2 k1 k2 m1 m2 n1 n2 pr pa mr e1 ma e2 bal =
+    let dr = mapped_done rem1 rem2 B c0 c1 i1 k1 m1 n1 mr e1 in
+    let da = mapped_done add1 add2 A d0 d1 i2 k2 m2 n2 ma e2 in
     let l1 : length rem2 ≡ length rem = mr.0 ∙ pr.0 in
     let l2 : length add2 ≡ length add = ma.0 ∙ pa.0 in
     let sb : same_below rem rem2 c0 = λ k kl. mr.1 k kl ∙ pr.1 k kl in
-    let sf : same_from rem rem2 c1 = λ k kl. mr.2 k kl ∙ pr.2 k kl in
+    let h1 : get_or i1 n1 c1 ≡ c1 = get_or-eq_default i1 c1 e1 in
+    let h2 : get_or i2 n2 d1 ≡ d1 = get_or-eq_default i2 d1 e2 in
+    let sf : same_from rem rem2 c1 = λ k kl. let kk : get_or i1 n1 c1 ≤ k = omega in mr.2 k kk ∙ pr.2 k kl in
     let sba : same_below add add2 d0 = λ k kl. ma.1 k kl ∙ pa.1 k kl in
-    let sfa : same_from add add2 d1 = λ k kl. ma.2 k kl ∙ pa.2 k kl in
-    let pairs : falses (drop c0 rem2) + falses (drop d1 add2) ≡ falses (drop d0 add2) + falses (drop c1 rem2) =
-      omega in
-    (l1, l2, sb, sf, sba, sfa, pairs)
+    let sfa : same_from add add2 d1 = λ k kl. let kk : get_or i2 n2 d1 ≤ k = omega in ma.2 k kk ∙ pa.2 k kl in
+    (l1, l2, sb, sf, sba, sfa, dr ∙ bal ∙ sym da)
 
--- The lines trimmed off a fresh box are unchanged, as many at each end of both sides.
-leaf_trim : (rem rem2 add add2 : List Bool) (b0 b1 a0 a1 c0 c1 d0 d1 : ℕ) →
-    box_fresh rem add b0 b1 a0 a1 → trimmed b0 b1 a0 a1 c0 c1 d0 d1 →
-    leaf rem rem2 add add2 c0 c1 d0 d1 → leaf rem rem2 add add2 b0 b1 a0 a1
-leaf_trim rem rem2 add add2 b0 b1 a0 a1 c0 c1 d0 d1 f t l =
-    let lr : length rem2 ≡ length rem = l.0 in
-    let la : length add2 ≡ length add = l.1 in
+-- The lines trimmed off a fresh box are unchanged and the same on both sides.
+leaf_trim : (rem rem2 add add2 : List Bool) (B A : List ℕ) (b0 b1 a0 a1 c0 c1 d0 d1 : ℕ) →
+    box_fresh rem add b0 b1 a0 a1 → trimmed B A b0 b1 a0 a1 c0 c1 d0 d1 →
+    leaf rem rem2 add add2 B A c0 c1 d0 d1 → leaf rem rem2 add add2 B A b0 b1 a0 a1
+leaf_trim rem rem2 add add2 B A b0 b1 a0 a1 c0 c1 d0 d1 f t l =
     let t0 : b0 ≤ c0 = t.0 in
     let t1 : a0 ≤ d0 = t.1 in
     let t2 : c0 ≤ c1 = t.2 in
     let t3 : d0 ≤ d1 = t.3 in
     let t4 : c1 ≤ b1 = t.4 in
     let t5 : d1 ≤ a1 = t.5 in
-    let t6 : c0 - b0 ≡ d0 - a0 = t.6 in
-    let t7 : b1 - c1 ≡ a1 - d1 = t.7 in
-    let fb : b1 ≤ length rem = f.2 in
-    let fa : a1 ≤ length add = f.3 in
     let below_r : same_below rem rem2 b0 = λ k kl. let k2 : k < c0 = omega in l.2 k k2 in
     let from_r : same_from rem rem2 b1 = λ k kl. let k2 : c1 ≤ k = omega in l.3 k k2 in
     let below_a : same_below add add2 a0 = λ k kl. let k2 : k < d0 = omega in l.4 k k2 in
@@ -540,25 +862,38 @@ leaf_trim rem rem2 add add2 b0 b1 a0 a1 c0 c1 d0 d1 f t l =
       λ k lo hi.
         let k2 : a0 ≤ k = omega in
         l.5 k lo ∙ f.5 k k2 hi in
-    let c0l : c0 ≤ length rem2 = omega in
-    let b1l : b1 ≤ length rem2 = omega in
-    let d0l : d0 ≤ length add2 = omega in
-    let a1l : a1 ≤ length add2 = omega in
-    let hr : falses (drop b0 rem2) ≡ falses (drop c0 rem2) + (c0 - b0) = falses_false_span rem2 b0 c0 t0 c0l head_r in
-    let tr : falses (drop c1 rem2) ≡ falses (drop b1 rem2) + (b1 - c1) = falses_false_span rem2 c1 b1 t4 b1l tail_r in
-    let ha : falses (drop a0 add2) ≡ falses (drop d0 add2) + (d0 - a0) = falses_false_span add2 a0 d0 t1 d0l head_a in
-    let ta : falses (drop d1 add2) ≡ falses (drop a1 add2) + (a1 - d1) = falses_false_span add2 d1 a1 t5 a1l tail_a in
-    let inner : falses (drop c0 rem2) + falses (drop d1 add2) ≡ falses (drop d0 add2) + falses (drop c1 rem2) = l.6 in
-    let pairs : falses (drop b0 rem2) + falses (drop a1 add2) ≡ falses (drop a0 add2) + falses (drop b1 rem2) =
-      omega in
-    (lr, la, below_r, from_r, below_a, from_a, pairs)
+    let c0b : c0 ≤ b1 = omega in
+    let d0a : d0 ≤ a1 = omega in
+    let sr : win rem2 B b0 (b1 - b0) ≡ win rem2 B b0 (c0 - b0) ++ (win rem2 B c0 (c1 - c0) ++ win rem2 B c1 (b1 - c1)) =
+      win_split rem2 B b0 c0 b1 t0 c0b ∙ ap (λ Z. win rem2 B b0 (c0 - b0) ++ Z) (win_split rem2 B c0 c1 b1 t2 t4) in
+    let sa : win add2 A a0 (a1 - a0) ≡ win add2 A a0 (d0 - a0) ++ (win add2 A d0 (d1 - d0) ++ win add2 A d1 (a1 - d1)) =
+      win_split add2 A a0 d0 a1 t1 d0a ∙ ap (λ Z. win add2 A a0 (d0 - a0) ++ Z) (win_split add2 A d0 d1 a1 t3 t5) in
+    let h0 : win rem2 B b0 (c0 - b0) ≡ win add2 A a0 (d0 - a0) =
+      win_false_span rem2 B b0 c0 t0 head_r ∙ t.8 ∙ sym (win_false_span add2 A a0 d0 t1 head_a) in
+    let h2 : win rem2 B c1 (b1 - c1) ≡ win add2 A d1 (a1 - d1) =
+      win_false_span rem2 B c1 b1 t4 tail_r ∙ t.9 ∙ sym (win_false_span add2 A d1 a1 t5 tail_a) in
+    let pairs : win rem2 B b0 (b1 - b0) ≡ win add2 A a0 (a1 - a0) =
+      sr ∙ glue3 _ _ _ _ _ _ h0 l.6 h2 ∙ sym sa in
+    (l.0, l.1, below_r, from_r, below_a, from_a, pairs)
 
 pub myers-diff-run-requires {𝓁} : myers-diff-run-requires-goal {𝓁}
 myers-diff-run-requires known =
+    let f1 = known.in_ok-file1.field-0 in
+    let f2 = known.in_ok-file2.field-0 in
     let n1 = known.len.result in
     let n2 = known.len-2.result in
+    let d3 : known.deref-3.result.now ≡ f1.tokens = known.deref-3.ensures.value in
+    let d4 : known.deref-4.result.now ≡ f2.tokens = known.deref-4.ensures.value in
+    let B = known.deref-3.result.now in
+    let A = known.deref-4.result.now in
+    let lB : length B ≡ n1 = ap length d3 ∙ sym known.len.ensures.value in
+    let lA : length A ≡ n2 = ap length d4 ∙ sym known.len-2.ensures.value in
     let z1 : 0 + 0 ≤ n1 = omega in
     let z2 : 0 + 0 ≤ n2 = omega in
+    let g1 : length B ≤ n1 - 0 = omega in
+    let g2 : length A ≤ n2 - 0 = omega in
+    let suf : drop (n1 - 0) B ≡ drop (n2 - 0) A =
+      drop_of_length-le B g1 ∙ sym (drop_of_length-le A g2) in
     let dm1 = known.deref_mut-5.result.old in
     let dm2 = known.deref_mut-6.result.old in
     let v1 : replicate n1 false ≡ dm1 =
@@ -567,11 +902,11 @@ myers-diff-run-requires known =
       sym (known.deref_mut-6.ensures.before ∙ known.vec!from_zero-mark2.ensures.elements) in
     let e1 : n1 - 0 ≡ n1 = omega in
     let e2 : n2 - 0 ≡ n2 = omega in
-    let r0 = ready_fresh n1 n2 0 0 z1 z2 in
-    let r1 = subst (λ x. diff_ready x (replicate n2 false) 0 (n1 - 0) 0 (n2 - 0)) v1 r0 in
-    let r2 = subst (λ x. diff_ready dm1 x 0 (n1 - 0) 0 (n2 - 0)) v2 r1 in
-    let r3 = subst (λ m. diff_ready dm1 dm2 0 m 0 (n2 - 0)) e1 r2 in
-    subst (λ m. diff_ready dm1 dm2 0 n1 0 m) e2 r3
+    let r0 = ready_fresh B A n1 n2 0 0 lB lA z1 z2 refl suf in
+    let r1 = subst (λ x. diff_ready x (replicate n2 false) B A 0 (n1 - 0) 0 (n2 - 0)) v1 r0 in
+    let r2 = subst (λ x. diff_ready dm1 x B A 0 (n1 - 0) 0 (n2 - 0)) v2 r1 in
+    let r3 = subst (λ m. diff_ready dm1 dm2 B A 0 m 0 (n2 - 0)) e1 r2 in
+    subst (λ m. diff_ready dm1 dm2 B A 0 n1 0 m) e2 r3
 
 pub myers-diff-loop-i-5-init {𝓁} : myers-diff-loop-i-5-init-goal {𝓁}
 myers-diff-loop-i-5-init known =
@@ -587,8 +922,8 @@ myers-diff-loop-i-5-init known =
       let e : known.len.result ≡ length file.tokens = known.len.ensures.value in
       let f : length file.tokens ≡ length file.indices = kept.0 in
       sym (ap length a) ∙ b ∙ ap length c ∙ d ∙ e ∙ f in
-    mapped_init known.borrow-prune.new known.loop-r.r-b0 known.loop-r-2.r-b1 file.indices marks lm
-      kept.4 kept.5 kept.6 kept.7
+    mapped_init known.borrow-prune.new known.args.before.now known.loop-r.r-b0 known.loop-r-2.r-b1 file.indices
+      file.tokens marks lm kept.4 kept.5 kept.0 kept.7 kept.8 kept.6
 
 pub myers-diff-loop-i-6-init {𝓁} : myers-diff-loop-i-6-init-goal {𝓁}
 myers-diff-loop-i-6-init known =
@@ -604,18 +939,20 @@ myers-diff-loop-i-6-init known =
       let e : known.len-2.result ≡ length file.tokens = known.len-2.ensures.value in
       let f : length file.tokens ≡ length file.indices = kept.0 in
       sym (ap length a) ∙ b ∙ ap length c ∙ d ∙ e ∙ f in
-    mapped_init known.borrow-prune-2.new known.loop-r.r-a0 known.loop-r-2.r-a1 file.indices marks lm
-      kept.4 kept.5 kept.6 kept.7
+    mapped_init known.borrow-prune-2.new known.args.after.now known.loop-r.r-a0 known.loop-r-2.r-a1 file.indices
+      file.tokens marks lm kept.4 kept.5 kept.0 kept.7 kept.8 kept.6
 
 pub myers-diff-loop-i-5-preserved {𝓁} : myers-diff-loop-i-5-preserved-goal {𝓁}
 myers-diff-loop-i-5-preserved known =
     let inv = known.loop-i-5.invariant in
     let xs = known.borrow-prune.new in
+    let T = known.args.before.now in
     let ys = known.loop-i-5.removed in
     let c0 = known.loop-r.r-b0 in
     let c1 = known.loop-r-2.r-b1 in
     let file = known.in_ok-file1.field-0 in
     let idx = file.indices in
+    let toks = file.tokens in
     let marks = known.borrow-deref_mut-5.new in
     let i = known.loop-i-5.i in
     let it : i < known.len.result = known.loop-i-5-test.is in
@@ -630,7 +967,7 @@ myers-diff-loop-i-5-preserved known =
       subst (λ l. get_elem? l i ≡ Some known.in_ok-elem-9.field-0) known.deref-5.ensures.value
         (known.elem-6.ensures.got known.in_ok-elem-9.field-0 known.in_ok-elem-9.is) in
     let mg = got_flag marks i known.in_ok-elem-9.field-0 mi in
-    let step : mapped xs known.if-elem.removed c0 c1 idx marks (i + 1) =
+    let step : mapped xs known.if-elem.removed T c0 c1 idx toks marks (i + 1) =
       elim known.if-elem.branch [
       | inl way ↦
           let t : get_or marks i false ≡ true = mg.0 ∙ way.if-elem.is in
@@ -643,24 +980,26 @@ myers-diff-loop-i-5-preserved known =
           let wr : way.borrow-put.new ≡ set ys p true = way.put-then-elem.ensures.written way.in_ok-put-3.is in
           let pl : get_or idx i 0 < length ys = omega in
           let e : way.borrow-put.new ≡ set ys (get_or idx i 0) true = wr ∙ ap (λ q. set ys q true) (sym pg) in
-          let m2 = mapped_mark xs ys way.borrow-put.new c0 c1 idx marks i inv lti t pl e in
-          subst (λ l. mapped xs l c0 c1 idx marks (i + 1)) (sym way.removed-is) m2
+          let m2 = mapped_mark xs ys way.borrow-put.new T c0 c1 idx toks marks i inv lti t pl e in
+          subst (λ l. mapped xs l T c0 c1 idx toks marks (i + 1)) (sym way.removed-is) m2
       | inr way ↦
           let f : get_or marks i false ≡ false = mg.0 ∙ way.if-elem.is in
-          let m2 = mapped_skip xs ys c0 c1 idx marks i inv lti f in
-          subst (λ l. mapped xs l c0 c1 idx marks (i + 1)) (sym way.removed-is) m2
+          let m2 = mapped_skip xs ys T c0 c1 idx toks marks i inv lti f in
+          subst (λ l. mapped xs l T c0 c1 idx toks marks (i + 1)) (sym way.removed-is) m2
       ] in
-    subst (λ m. mapped xs known.if-elem.removed c0 c1 idx marks m) (sym stepped) step
+    subst (λ m. mapped xs known.if-elem.removed T c0 c1 idx toks marks m) (sym stepped) step
 
 pub myers-diff-loop-i-6-preserved {𝓁} : myers-diff-loop-i-6-preserved-goal {𝓁}
 myers-diff-loop-i-6-preserved known =
     let inv = known.loop-i-6.invariant in
     let xs = known.borrow-prune-2.new in
+    let T = known.args.after.now in
     let ys = known.loop-i-6.added in
     let d0 = known.loop-r.r-a0 in
     let d1 = known.loop-r-2.r-a1 in
     let file = known.in_ok-file2.field-0 in
     let idx = file.indices in
+    let toks = file.tokens in
     let marks = known.borrow-deref_mut-6.new in
     let i = known.loop-i-6.i in
     let it : i < known.len-2.result = known.loop-i-6-test.is in
@@ -675,7 +1014,7 @@ myers-diff-loop-i-6-preserved known =
       subst (λ l. get_elem? l i ≡ Some known.in_ok-elem-11.field-0) known.deref-6.ensures.value
         (known.elem-7.ensures.got known.in_ok-elem-11.field-0 known.in_ok-elem-11.is) in
     let mg = got_flag marks i known.in_ok-elem-11.field-0 mi in
-    let step : mapped xs known.if-elem-2.added d0 d1 idx marks (i + 1) =
+    let step : mapped xs known.if-elem-2.added T d0 d1 idx toks marks (i + 1) =
       elim known.if-elem-2.branch [
       | inl way ↦
           let t : get_or marks i false ≡ true = mg.0 ∙ way.if-elem-2.is in
@@ -690,19 +1029,21 @@ myers-diff-loop-i-6-preserved known =
           let pl : get_or idx i 0 < length ys = omega in
           let e : way.borrow-put-then-elem.new ≡ set ys (get_or idx i 0) true =
             wr ∙ ap (λ q. set ys q true) (sym pg) in
-          let m2 = mapped_mark xs ys way.borrow-put-then-elem.new d0 d1 idx marks i inv lti t pl e in
-          subst (λ l. mapped xs l d0 d1 idx marks (i + 1)) (sym way.added-is) m2
+          let m2 = mapped_mark xs ys way.borrow-put-then-elem.new T d0 d1 idx toks marks i inv lti t pl e in
+          subst (λ l. mapped xs l T d0 d1 idx toks marks (i + 1)) (sym way.added-is) m2
       | inr way ↦
           let f : get_or marks i false ≡ false = mg.0 ∙ way.if-elem-2.is in
-          let m2 = mapped_skip xs ys d0 d1 idx marks i inv lti f in
-          subst (λ l. mapped xs l d0 d1 idx marks (i + 1)) (sym way.added-is) m2
+          let m2 = mapped_skip xs ys T d0 d1 idx toks marks i inv lti f in
+          subst (λ l. mapped xs l T d0 d1 idx toks marks (i + 1)) (sym way.added-is) m2
       ] in
-    subst (λ m. mapped xs known.if-elem-2.added d0 d1 idx marks m) (sym stepped) step
+    subst (λ m. mapped xs known.if-elem-2.added T d0 d1 idx toks marks m) (sym stepped) step
 
 -- Nothing left of the old side: the new side's lines are added.
 pub myers-diff-returns-then-b0-b1-clause-paired {𝓁} : myers-diff-returns-then-b0-b1-clause-paired-goal {𝓁}
 myers-diff-returns-then-b0-b1-clause-paired known ok =
     let R = known.args.region in
+    let B = known.args.before.now in
+    let A = known.args.after.now in
     let rem = known.args.removed.old in
     let add = known.args.added.old in
     let add2 = known.borrow-fill.new in
@@ -710,19 +1051,21 @@ myers-diff-returns-then-b0-b1-clause-paired known ok =
     let c1 = known.loop-r-2.r-b1 in
     let d0 = known.loop-r.r-a0 in
     let d1 = known.loop-r-2.r-a1 in
-    let t : trimmed R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 = known.loop-r-2.invariant in
+    let t : trimmed B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 = known.loop-r-2.invariant in
     let dd : d0 ≤ d1 = t.3 in
-    let sa = side_fill add add2 d0 d1 dd (known.fill.ensures.filled known.in_ok-fill.is) in
-    let sr = side_keep rem c0 c1 known.if-b0-b1-3.is in
-    let inner = leaf_of_sides rem rem add add2 c0 c1 d0 d1 sr sa in
-    let whole = leaf_trim rem rem add add2 R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires t inner in
-    let w2 = subst (λ l. leaf rem l add add2 R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
-    subst (λ l. leaf rem known.args.removed.new add l R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2
+    let sa = side_fill add add2 A d0 d1 dd (known.fill.ensures.filled known.in_ok-fill.is) in
+    let sr = side_keep rem B c0 c1 known.if-b0-b1-3.is in
+    let inner = leaf_of_sides rem rem add add2 B A c0 c1 d0 d1 sr sa in
+    let whole = leaf_trim rem rem add add2 B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires t inner in
+    let w2 = subst (λ l. leaf rem l add add2 B A R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
+    subst (λ l. leaf rem known.args.removed.new add l B A R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2
 
 -- Nothing left of the new side: the old side's lines are removed.
 pub myers-diff-returns-then-a0-a1-clause-paired {𝓁} : myers-diff-returns-then-a0-a1-clause-paired-goal {𝓁}
 myers-diff-returns-then-a0-a1-clause-paired known ok =
     let R = known.args.region in
+    let B = known.args.before.now in
+    let A = known.args.after.now in
     let rem = known.args.removed.old in
     let add = known.args.added.old in
     let rem2 = known.borrow-fill-then-a0-a1.new in
@@ -730,27 +1073,29 @@ myers-diff-returns-then-a0-a1-clause-paired known ok =
     let c1 = known.loop-r-2.r-b1 in
     let d0 = known.loop-r.r-a0 in
     let d1 = known.loop-r-2.r-a1 in
-    let t : trimmed R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 = known.loop-r-2.invariant in
+    let t : trimmed B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 = known.loop-r-2.invariant in
     let cc : c0 ≤ c1 = t.2 in
-    let sr = side_fill rem rem2 c0 c1 cc (known.fill-then-a0-a1.ensures.filled known.in_ok-fill-2.is) in
-    let sa = side_keep add d0 d1 known.if-a0-a1-2.is in
-    let inner = leaf_of_sides rem rem2 add add c0 c1 d0 d1 sr sa in
-    let whole = leaf_trim rem rem2 add add R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires t inner in
-    let w2 = subst (λ l. leaf rem l add add R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
-    subst (λ l. leaf rem known.args.removed.new add l R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2
+    let sr = side_fill rem rem2 B c0 c1 cc (known.fill-then-a0-a1.ensures.filled known.in_ok-fill-2.is) in
+    let sa = side_keep add A d0 d1 known.if-a0-a1-2.is in
+    let inner = leaf_of_sides rem rem2 add add B A c0 c1 d0 d1 sr sa in
+    let whole = leaf_trim rem rem2 add add B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 known.requires t inner in
+    let w2 = subst (λ l. leaf rem l add add B A R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
+    subst (λ l. leaf rem known.args.removed.new add l B A R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2
 
 -- Both sides left: the search pairs the kept lines, and the lines pruned before it are
 -- changed on their own side.
 pub myers-diff-returns-clause-paired {𝓁} : myers-diff-returns-clause-paired-goal {𝓁}
 myers-diff-returns-clause-paired known ok =
     let R = known.args.region in
+    let B = known.args.before.now in
+    let A = known.args.after.now in
     let rem = known.args.removed.old in
     let add = known.args.added.old in
     let c0 = known.loop-r.r-b0 in
     let c1 = known.loop-r-2.r-b1 in
     let d0 = known.loop-r.r-a0 in
     let d1 = known.loop-r-2.r-a1 in
-    let t : trimmed R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 = known.loop-r-2.invariant in
+    let t : trimmed B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1 = known.loop-r-2.invariant in
     let f1 = known.in_ok-file1.field-0 in
     let f2 = known.in_ok-file2.field-0 in
     let k1 = known.prune-file1.ensures.kept f1 known.in_ok-file1.is in
@@ -767,13 +1112,17 @@ myers-diff-returns-clause-paired known ok =
     let z2 : length f2.tokens ≡ length f2.indices = k2.0 in
     let e1 : length f1.indices ≤ n1 = omega in
     let e2 : length f2.indices ≤ n2 = omega in
-    let bal : falses mk1 ≡ falses mk2 =
-      ap falses (sym known.deref_mut-5.ensures.after) ∙ known.run.ensures.paired known.in_ok-run.is
-        ∙ ap falses known.deref_mut-6.ensures.after in
+    let bal : kept mk1 f1.tokens 0 ≡ kept mk2 f2.tokens 0 =
+      ap (λ m. kept m f1.tokens 0) (sym known.deref_mut-5.ensures.after)
+        ∙ ap (λ T. kept known.deref_mut-5.result.new T 0) (sym known.deref-3.ensures.value)
+        ∙ known.run.ensures.paired known.in_ok-run.is
+        ∙ ap (λ T. kept known.deref_mut-6.result.new T 0) known.deref-4.ensures.value
+        ∙ ap (λ m. kept m f2.tokens 0) known.deref_mut-6.ensures.after in
     let inner = kept_leaf rem known.borrow-prune.new known.loop-i-5.removed add known.borrow-prune-2.new
-      known.loop-i-6.added c0 c1 d0 d1 f1.indices f2.indices mk1 mk2 n1 n2 (k1.1, k1.2, k1.3) (k2.1, k2.2, k2.3)
+      known.loop-i-6.added B A c0 c1 d0 d1 f1.indices f2.indices f1.tokens f2.tokens mk1 mk2 n1 n2
+      (k1.1, k1.2, k1.3) (k2.1, k2.2, k2.3)
       known.loop-i-5.invariant e1 known.loop-i-6.invariant e2 bal in
-    let whole = leaf_trim rem known.loop-i-5.removed add known.loop-i-6.added R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1
+    let whole = leaf_trim rem known.loop-i-5.removed add known.loop-i-6.added B A R.b0 R.b1 R.a0 R.a1 c0 c1 d0 d1
       known.requires t inner in
-    let w2 = subst (λ l. leaf rem l add known.loop-i-6.added R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
-    subst (λ l. leaf rem known.args.removed.new add l R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2
+    let w2 = subst (λ l. leaf rem l add known.loop-i-6.added B A R.b0 R.b1 R.a0 R.a1) (sym known.end-removed) whole in
+    subst (λ l. leaf rem known.args.removed.new add l B A R.b0 R.b1 R.a0 R.a1) (sym known.end-added) w2

@@ -81,7 +81,8 @@ pub(crate) fn diff(
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
     ensures paired {
         result ≡ Ok tt →
-            specs.leaf removed.old removed.new added.old added.new region.b0 region.b1 region.a0 region.a1
+            specs.leaf removed.old removed.new added.old added.new before.now after.now
+                region.b0 region.b1 region.a0 region.a1
     }
 {
     let mut r = region;
@@ -215,7 +216,7 @@ fn prune(
             × specs.same_below changed.old changed.new from × specs.same_from changed.old changed.new to
             × specs.indices_in p.indices from to × specs.increasing p.indices
             × specs.unmarked_at changed.new p.indices 0
-            × (specs.falses (drop from changed.new) ≡ specs.falses (drop to changed.new) + length p.indices)
+            × specs.gaps_marked changed.new file.now p.indices from to × specs.toks_at p.tokens p.indices file.now
     }
 {
     let span = to.checked_sub(from).ok_or(Stop::Internal)?;
@@ -404,24 +405,32 @@ impl Myers<'_> {
         mark2: &mut [bool],
         budget: &mut Budget,
     ) -> Result<(), Stop>
-        requires { specs.diff_ready mark1.old mark2.old whole.lo1 whole.hi1 whole.lo2 whole.hi2 }
+        requires {
+            specs.diff_ready mark1.old mark2.old self.old.t1.now self.old.t2.now whole.lo1 whole.hi1 whole.lo2 whole.hi2
+        }
         ensures kept { budget.new.left ≤ budget.old.left }
         ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
-        ensures paired { result ≡ Ok tt → specs.falses mark1.new ≡ specs.falses mark2.new }
+        ensures paired {
+            result ≡ Ok tt → specs.kept mark1.new self.old.t1.now 0 ≡ specs.kept mark2.new self.old.t2.now 0
+        }
     {
+        // The searches only touch `kvec`; reading the tokens through copies of the slices
+        // lets the proofs see they never change.
+        let t1 = self.t1;
+        let t2 = self.t2;
         let mut stack: Vec<Slice> = vec![whole];
         while let Some(start) = stack.pop() {
             let mut s = start;
             loop {
                 budget.spend(1)?;
-                while s.lo1 < s.hi1 && s.lo2 < s.hi2 && elem(self.t1, s.lo1)? == elem(self.t2, s.lo2)? {
+                while s.lo1 < s.hi1 && s.lo2 < s.hi2 && elem(t1, s.lo1)? == elem(t2, s.lo2)? {
                     s.lo1 = s.lo1.checked_add(1).ok_or(Stop::Internal)?;
                     s.lo2 = s.lo2.checked_add(1).ok_or(Stop::Internal)?;
                 }
                 while s.lo1 < s.hi1 && s.lo2 < s.hi2 {
                     let old_at = s.hi1.checked_sub(1).ok_or(Stop::Internal)?;
                     let new_at = s.hi2.checked_sub(1).ok_or(Stop::Internal)?;
-                    if elem(self.t1, old_at)? != elem(self.t2, new_at)? {
+                    if elem(t1, old_at)? != elem(t2, new_at)? {
                         break;
                     }
                     s.hi1 -= 1;

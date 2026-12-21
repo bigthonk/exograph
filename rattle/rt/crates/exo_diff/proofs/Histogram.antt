@@ -10,64 +10,74 @@ from RattleGenerated.Prelude use
     Bool, List, None, Some, [], drop, false, length, refl, take, true, ℕ, ⊤,
     ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, Ok, Err, Result, ◌%◌
 from native.List use
-    ext_get_or, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-drop, length-append,
+    ext_get_or, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, get_or-drop, get_or-take, length-append,
     length-drop, length-eq-zero_iff, set, take-length, take-suc, replicate, length-replicate, get_or-replicate,
     drop-replicate
 from native.Nat use mod-eq_of_lt
 from std.Option use some-injective
 from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.exo_diff_rt.specs use
-    box_pairs, chain, diff_ready, falses, frontier, in_box, leaf, run_false, run_true, same_below, same_from, set_at
+    all_none, box_pairs, chain, diff_ready, falses, frontier, in_box, kept, leaf, run_false, run_true, same_below, same_from,
+    seg, set_at, win
+from Rattle.exo_diff_rt.crate.proofs.Keep use
+    falses_kept, kept_same_from, kept_split, seg_ext, win_false_span, win_true_span, win_zero
+from Rattle.exo_diff_rt.crate.proofs.Anchors use none_rep
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
 from Rattle.exo_diff_rt.crate.proofs.Post use
     at_set_eq, at_set_ne, falses_false_span, falses_past, falses_true_span
 from Rattle.exo_diff_rt.crate.needs use
-    histogram-fill-loop-i-preserved-goal, histogram-diff-loop-r-init-goal, histogram-diff-loop-r-preserved-goal,
+    histogram-fill-loop-i-preserved-goal, histogram-diff-loop-r-init-goal, histogram-diff-loop-stack-init-goal, histogram-diff-loop-r-preserved-goal,
     histogram-diff-loop-stack-preserved-goal, histogram-diff-returns-clause-paired-goal,
-    hunks-raw_diff-mark-result-requires-goal
-
--- ---- Marks that agree past a point count alike there
-
-pub falses_same_from : (xs ys : List Bool) (n : ℕ) → length ys ≡ length xs → same_from xs ys n →
-    falses (drop n ys) ≡ falses (drop n xs)
-falses_same_from xs ys n len same =
-    let lens : length (drop n ys) ≡ length (drop n xs) =
-      length-drop n ys ∙ ap (λ m. m - n) len ∙ sym (length-drop n xs) in
-    let eq : drop n ys ≡ drop n xs =
-      ext_get_or false (drop n ys) (drop n xs) lens
-        (λ i lt.
-          let le : n ≤ n + i = omega in
-          get_or-drop n ys i false ∙ same (n + i) le ∙ sym (get_or-drop n xs i false)) in
-    ap falses eq
+    hunks-raw_diff-mark-result-requires-goal, hunks-mark-postprocess-requires-goal
 
 -- ---- One side of a finished box
 
--- `ys` is `xs` with the box `lo..hi` worked on, and as many unchanged lines at both ends.
-abbrev pub Side : List Bool → List Bool → ℕ → ℕ → Type 0
-Side xs ys lo hi =
-    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys hi × (falses (drop lo ys) ≡ falses (drop hi ys))
+-- `ys` is `xs` with the box `lo..hi` worked on, keeping no line of it.
+abbrev pub Side : List Bool → List Bool → List ℕ → ℕ → ℕ → Type 0
+Side xs ys T lo hi =
+    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys hi × (win ys T lo (hi - lo) ≡ [])
 
-pub side_fill : (xs ys : List Bool) (lo hi : ℕ) → lo ≤ hi →
-    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys hi × run_true ys lo hi → Side xs ys lo hi
-side_fill xs ys lo hi le f = (f.0, f.1, f.2, falses_true_span ys lo hi le f.3)
+pub side_fill : (xs ys : List Bool) (T : List ℕ) (lo hi : ℕ) → lo ≤ hi →
+    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys hi × run_true ys lo hi → Side xs ys T lo hi
+side_fill xs ys T lo hi le f = (f.0, f.1, f.2, win_true_span ys T lo hi le f.3)
 
-pub side_keep : (xs : List Bool) (lo hi : ℕ) → lo ≡ hi → Side xs xs lo hi
-side_keep xs lo hi e = (refl, λ k lt. refl, λ k le. refl, ap (λ m. falses (drop m xs)) e)
+pub side_keep : (xs : List Bool) (T : List ℕ) (lo hi : ℕ) → lo ≡ hi → Side xs xs T lo hi
+side_keep xs T lo hi e = (refl, λ k lt. refl, λ k le. refl, win_zero xs T lo hi e)
 
-pub leaf_of_sides : (rem rem2 add add2 : List Bool) (b0 b1 a0 a1 : ℕ) →
-    Side rem rem2 b0 b1 → Side add add2 a0 a1 → leaf rem rem2 add add2 b0 b1 a0 a1
-leaf_of_sides rem rem2 add add2 b0 b1 a0 a1 r a =
-    let e1 : falses (drop b0 rem2) ≡ falses (drop b1 rem2) = r.3 in
-    let e2 : falses (drop a0 add2) ≡ falses (drop a1 add2) = a.3 in
-    let pairs : falses (drop b0 rem2) + falses (drop a1 add2) ≡ falses (drop a0 add2) + falses (drop b1 rem2) =
-      omega in
-    (r.0, a.0, r.1, r.2, a.1, a.2, pairs)
+pub leaf_of_sides : (rem rem2 add add2 : List Bool) (B A : List ℕ) (b0 b1 a0 a1 : ℕ) →
+    Side rem rem2 B b0 b1 → Side add add2 A a0 a1 → leaf rem rem2 add add2 B A b0 b1 a0 a1
+leaf_of_sides rem rem2 add add2 B A b0 b1 a0 a1 r a = (r.0, a.0, r.1, r.2, a.1, a.2, r.3 ∙ sym a.3)
+
+pub glue3 : (W W2 G G2 K K2 : List ℕ) → W ≡ W2 → G ≡ G2 → K ≡ K2 → W ++ (G ++ K) ≡ W2 ++ (G2 ++ K2)
+glue3 W W2 G G2 K K2 ew eg ek =
+    ap (λ Z. Z ++ (G ++ K)) ew ∙ ap (λ Z. W2 ++ (Z ++ K)) eg ∙ ap (λ Z. W2 ++ (G2 ++ Z)) ek
 
 -- ---- The frontier moves to the start of a finished box
 
-pub frontier_leaf : (rem rem2 add add2 : List Bool) (b0 b1 a0 a1 fb fa : ℕ) →
-    frontier rem add fb fa → in_box b0 b1 a0 a1 fb fa → leaf rem rem2 add add2 b0 b1 a0 a1 →
-    frontier rem2 add2 b0 a0
-frontier_leaf rem rem2 add add2 b0 b1 a0 a1 fb fa f bx l =
+-- What one side keeps from the start of a finished box: the box's lines, the unchanged
+-- lines up to the frontier, and what lies past the frontier.
+side_past : (xs ys : List Bool) (T : List ℕ) (b0 b1 f : ℕ) → (length ys ≡ length xs) →
+    b0 ≤ b1 → b1 ≤ f → f ≤ length xs → run_false xs 0 f → same_from xs ys b1 →
+    kept ys T b0 ≡ win ys T b0 (b1 - b0) ++ (seg T b1 (f - b1) ++ kept xs T f)
+side_past xs ys T b0 b1 f len bb bf fl run sf =
+    let b1l : b1 ≤ length ys = omega in
+    let fl2 : f ≤ length ys = omega in
+    let r1 : kept ys T b0 ≡ win ys T b0 (b1 - b0) ++ kept ys T b1 = kept_split ys T b0 b1 bb b1l in
+    let r2 : kept ys T b1 ≡ win ys T b1 (f - b1) ++ kept ys T f = kept_split ys T b1 f bf fl2 in
+    let gap_run : run_false ys b1 f =
+      λ k lo hi.
+        let z : 0 ≤ k = omega in
+        sf k lo ∙ run k z hi in
+    let r3 : win ys T b1 (f - b1) ≡ seg T b1 (f - b1) = win_false_span ys T b1 f bf gap_run in
+    let r4 : kept ys T f ≡ kept xs T f =
+      kept_same_from xs ys T f len (λ k le. let le2 : b1 ≤ k = omega in sf k le2) in
+    r1 ∙ ap (λ X. win ys T b0 (b1 - b0) ++ X)
+      (r2 ∙ ap (λ Y. Y ++ kept ys T f) r3 ∙ ap (λ Y. seg T b1 (f - b1) ++ Y) r4)
+
+pub frontier_leaf : (rem rem2 add add2 : List Bool) (B A : List ℕ) (b0 b1 a0 a1 fb fa : ℕ) →
+    frontier rem add B A fb fa → in_box b0 b1 a0 a1 B A fb fa → leaf rem rem2 add add2 B A b0 b1 a0 a1 →
+    frontier rem2 add2 B A b0 a0
+frontier_leaf rem rem2 add add2 B A b0 b1 a0 a1 fb fa f bx l =
     let lr : length rem2 ≡ length rem = l.0 in
     let la : length add2 ≡ length add = l.1 in
     let fbl : fb ≤ length rem = f.0 in
@@ -76,7 +86,6 @@ frontier_leaf rem rem2 add add2 b0 b1 a0 a1 fb fa f bx l =
     let aa : a0 ≤ a1 = bx.1 in
     let bf : b1 ≤ fb = bx.2 in
     let af : a1 ≤ fa = bx.3 in
-    let gap : fb - b1 ≡ fa - a1 = bx.4 in
     let b0l : b0 ≤ length rem2 = omega in
     let a0l : a0 ≤ length add2 = omega in
     let rf : run_false rem2 0 b0 =
@@ -87,54 +96,45 @@ frontier_leaf rem rem2 add add2 b0 b1 a0 a1 fb fa f bx l =
       λ k lo hi.
         let h2 : k < fa = omega in
         l.4 k hi ∙ f.3 k lo h2 in
-    let pairs : falses (drop b0 rem2) + falses (drop a1 add2) ≡ falses (drop a0 add2) + falses (drop b1 rem2) =
-      l.6 in
-    let r_end : falses (drop b1 rem2) ≡ falses (drop b1 rem) = falses_same_from rem rem2 b1 lr l.3 in
-    let a_end : falses (drop a1 add2) ≡ falses (drop a1 add) = falses_same_from add add2 a1 la l.5 in
-    let r_run : run_false rem b1 fb =
-      λ k lo hi.
-        let z : 0 ≤ k = omega in
-        f.2 k z hi in
-    let a_run : run_false add a1 fa =
-      λ k lo hi.
-        let z : 0 ≤ k = omega in
-        f.3 k z hi in
-    let r_gap : falses (drop b1 rem) ≡ falses (drop fb rem) + (fb - b1) = falses_false_span rem b1 fb bf fbl r_run in
-    let a_gap : falses (drop a1 add) ≡ falses (drop fa add) + (fa - a1) = falses_false_span add a1 fa af fal a_run in
-    let base : falses (drop fb rem) ≡ falses (drop fa add) = f.4 in
-    let bal : falses (drop b0 rem2) ≡ falses (drop a0 add2) = omega in
+    let sr = side_past rem rem2 B b0 b1 fb lr bb bf fbl f.2 l.3 in
+    let sa = side_past add add2 A a0 a1 fa la aa af fal f.3 l.5 in
+    let bal : kept rem2 B b0 ≡ kept add2 A a0 =
+      sr ∙ glue3 (win rem2 B b0 (b1 - b0)) (win add2 A a0 (a1 - a0)) (seg B b1 (fb - b1)) (seg A a1 (fa - a1))
+             (kept rem B fb) (kept add A fa) l.6 bx.5 f.4
+        ∙ sym sa in
     (b0l, a0l, rf, afr, bal)
 
--- With the frontier at the start, as far in on both sides, both sides have as many
--- unchanged lines.
-pub frontier_done : (rem add : List Bool) (fb fa : ℕ) → frontier rem add fb fa → fb ≡ fa →
-    falses rem ≡ falses add
-frontier_done rem add fb fa f e =
+-- With the frontier at the start, and the same lines before it on both sides, both sides
+-- keep the same lines.
+pub frontier_done : (rem add : List Bool) (B A : List ℕ) (fb fa : ℕ) → frontier rem add B A fb fa →
+    seg B 0 (fb - 0) ≡ seg A 0 (fa - 0) → kept rem B 0 ≡ kept add A 0
+frontier_done rem add B A fb fa f s =
     let z1 : 0 ≤ fb = omega in
     let z2 : 0 ≤ fa = omega in
-    let r : falses (drop 0 rem) ≡ falses (drop fb rem) + (fb - 0) = falses_false_span rem 0 fb z1 f.0 f.2 in
-    let a : falses (drop 0 add) ≡ falses (drop fa add) + (fa - 0) = falses_false_span add 0 fa z2 f.1 f.3 in
-    let base : falses (drop fb rem) ≡ falses (drop fa add) = f.4 in
-    let r0 : falses rem ≡ falses (drop 0 rem) = refl in
-    let a0 : falses add ≡ falses (drop 0 add) = refl in
-    omega
+    let r : kept rem B 0 ≡ win rem B 0 (fb - 0) ++ kept rem B fb = kept_split rem B 0 fb z1 f.0 in
+    let a : kept add A 0 ≡ win add A 0 (fa - 0) ++ kept add A fa = kept_split add A 0 fa z2 f.1 in
+    let rw : win rem B 0 (fb - 0) ≡ seg B 0 (fb - 0) = win_false_span rem B 0 fb z1 f.2 in
+    let aw : win add A 0 (fa - 0) ≡ seg A 0 (fa - 0) = win_false_span add A 0 fa z2 f.3 in
+    r ∙ ap (λ X. X ++ kept rem B fb) (rw ∙ s ∙ sym aw) ∙ ap (λ X. win add A 0 (fa - 0) ++ X) f.4 ∙ sym a
 
 -- ---- The stack of boxes still to diff
 
-pub chain_snoc : {R : Type 0} (S : List R) (q : R) (b0 b1 a0 a1 : R → ℕ) (pb pa eb ea : ℕ) →
-    chain S b0 b1 a0 a1 pb pa (b0 q) (a0 q) → in_box (b0 q) (b1 q) (a0 q) (a1 q) eb ea →
-    chain (S ++ [ q ]) b0 b1 a0 a1 pb pa eb ea
-chain_snoc [] q b0 b1 a0 a1 pb pa eb ea c bx = (c.0, c.1, c.2, bx.0, bx.1, (bx.2, bx.3, bx.4))
-chain_snoc (x ∷ xs) q b0 b1 a0 a1 pb pa eb ea c bx =
-    (c.0, c.1, c.2, c.3, c.4, chain_snoc xs q b0 b1 a0 a1 (b1 x) (a1 x) eb ea c.5 bx)
+pub chain_snoc : {R : Type 0} (S : List R) (q : R) (b0 b1 a0 a1 : R → ℕ) (B A : List ℕ) (pb pa eb ea : ℕ) →
+    chain S b0 b1 a0 a1 B A pb pa (b0 q) (a0 q) → in_box (b0 q) (b1 q) (a0 q) (a1 q) B A eb ea →
+    chain (S ++ [ q ]) b0 b1 a0 a1 B A pb pa eb ea
+chain_snoc [] q b0 b1 a0 a1 B A pb pa eb ea c bx =
+    (c.0, c.1, c.2, bx.0, bx.1, c.3, (bx.2, bx.3, bx.4, bx.5))
+chain_snoc (x ∷ xs) q b0 b1 a0 a1 B A pb pa eb ea c bx =
+    (c.0, c.1, c.2, c.3, c.4, c.5, chain_snoc xs q b0 b1 a0 a1 B A (b1 x) (a1 x) eb ea c.6 bx)
 
-pub chain_unsnoc : {R : Type 0} (S : List R) (q : R) (b0 b1 a0 a1 : R → ℕ) (pb pa eb ea : ℕ) →
-    chain (S ++ [ q ]) b0 b1 a0 a1 pb pa eb ea →
-    chain S b0 b1 a0 a1 pb pa (b0 q) (a0 q) × in_box (b0 q) (b1 q) (a0 q) (a1 q) eb ea
-chain_unsnoc [] q b0 b1 a0 a1 pb pa eb ea c = ((c.0, c.1, c.2), (c.3, c.4, c.5.0, c.5.1, c.5.2))
-chain_unsnoc (x ∷ xs) q b0 b1 a0 a1 pb pa eb ea c =
-    let rest = chain_unsnoc xs q b0 b1 a0 a1 (b1 x) (a1 x) eb ea c.5 in
-    ((c.0, c.1, c.2, c.3, c.4, rest.0), rest.1)
+pub chain_unsnoc : {R : Type 0} (S : List R) (q : R) (b0 b1 a0 a1 : R → ℕ) (B A : List ℕ) (pb pa eb ea : ℕ) →
+    chain (S ++ [ q ]) b0 b1 a0 a1 B A pb pa eb ea →
+    chain S b0 b1 a0 a1 B A pb pa (b0 q) (a0 q) × in_box (b0 q) (b1 q) (a0 q) (a1 q) B A eb ea
+chain_unsnoc [] q b0 b1 a0 a1 B A pb pa eb ea c =
+    ((c.0, c.1, c.2, c.5), (c.3, c.4, c.6.0, c.6.1, c.6.2, c.6.3))
+chain_unsnoc (x ∷ xs) q b0 b1 a0 a1 B A pb pa eb ea c =
+    let rest = chain_unsnoc xs q b0 b1 a0 a1 B A (b1 x) (a1 x) eb ea c.6 in
+    ((c.0, c.1, c.2, c.3, c.4, c.5, rest.0), rest.1)
 
 -- What `pop` leaves, and the box it returns.
 pub pop_split : {R : Type 0} (S : List R) (q : R) → get_elem? S (length S - 1) ≡ Some q →
@@ -197,8 +197,44 @@ histogram-fill-loop-i-preserved known =
 
 -- ---- `histogram::diff`
 
+-- The first box: the whole region, with the frontier at its end.
+pub histogram-diff-loop-stack-init {𝓁} : histogram-diff-loop-stack-init-goal {𝓁}
+unfolding seg
+histogram-diff-loop-stack-init known =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
+    let R = known.args.region in
+    let req = known.requires in
+    let bb : R.b0 ≤ R.b1 = req.2 in
+    let aa : R.a0 ≤ R.a1 = req.3 in
+    let e0 : R.b0 ≡ R.a0 = req.1 in
+    let pre : seg B 0 R.b0 ≡ seg A 0 R.a0 = req.4 in
+    let z1 : R.b0 - 0 ≡ R.b0 = omega in
+    let z2 : R.a0 - 0 ≡ R.a0 = omega in
+    let pre2 : seg B 0 (R.b0 - 0) ≡ seg A 0 (R.a0 - 0) =
+      ap (λ n. seg B 0 n) z1 ∙ pre ∙ ap (λ n. seg A 0 n) (sym z2) in
+    let w1 : R.b1 - R.b1 ≡ 0 = omega in
+    let w2 : R.a1 - R.a1 ≡ 0 = omega in
+    let nil : seg B R.b1 (R.b1 - R.b1) ≡ seg A R.a1 (R.a1 - R.a1) =
+      ap (λ n. seg B R.b1 n) w1 ∙ ap (λ n. seg A R.a1 n) (sym w2) in
+    let p0 : 0 ≤ R.b0 = omega in
+    let q0 : 0 ≤ R.a0 = omega in
+    let d0 : R.b0 - 0 ≡ R.a0 - 0 = omega in
+    let p1 : R.b1 ≤ R.b1 = omega in
+    let q1 : R.a1 ≤ R.a1 = omega in
+    let d1 : R.b1 - R.b1 ≡ R.a1 - R.a1 = omega in
+    let ch : chain (R ∷ []) (λ q. q.b0) (λ q. q.b1) (λ q. q.a0) (λ q. q.a1) B A 0 0 R.b1 R.a1 =
+      (p0, q0, d0, bb, aa, pre2, (p1, q1, d1, nil)) in
+    let ch2 = subst (λ l. chain l (λ q. q.b0) (λ q. q.b1) (λ q. q.a0) (λ q. q.a1) B A 0 0 R.b1 R.a1)
+      (sym known.vec!from_array-stack.ensures.value) ch in
+    let bud : known.args.budget.old.left ≤ known.args.budget.old.left = omega in
+    (bud, (R.b1, R.a1, req.0, ch2),
+      subst (λ l. all_none l) (sym (equal_copies _ _ known.vec!from_elem.ensures.elements)) (none_rep _))
+
 pub histogram-diff-loop-r-init {𝓁} : histogram-diff-loop-r-init-goal {𝓁}
 histogram-diff-loop-r-init known =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
     let inv = known.loop-stack.invariant in
     let S = known.loop-stack.stack in
     let q = known.in-Some.field-0 in
@@ -206,17 +242,19 @@ histogram-diff-loop-r-init known =
     let rest : known.borrow-pop.new ≡ take (length S - 1) S = known.pop.ensures.rest in
     let fb = inv.1.0 in
     let fa = inv.1.1 in
-    let ch : chain (take (length S - 1) S ++ [ q ]) (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 fb fa =
-      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 fb fa) (pop_split S q got) inv.1.3 in
-    let un = chain_unsnoc (take (length S - 1) S) q (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 fb fa ch in
-    let ch2 : chain known.borrow-pop.new (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 q.b0 q.a0 =
-      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 q.b0 q.a0) (sym rest) un.0 in
+    let ch : chain (take (length S - 1) S ++ [ q ]) (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 fb fa =
+      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 fb fa) (pop_split S q got) inv.1.3 in
+    let un = chain_unsnoc (take (length S - 1) S) q (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 fb fa ch in
+    let ch2 : chain known.borrow-pop.new (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 q.b0 q.a0 =
+      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 q.b0 q.a0) (sym rest) un.0 in
     let same : known.loop-stack.budget.left + length known.borrow-pop.new
         ≤ known.loop-stack.budget.left + length known.borrow-pop.new = omega in
-    (inv.0, same, (fb, fa, inv.1.2, ch2, un.1))
+    (inv.0, same, (fb, fa, inv.1.2, ch2, un.1), inv.2)
 
 pub histogram-diff-loop-r-preserved {𝓁} : histogram-diff-loop-r-preserved-goal {𝓁}
 histogram-diff-loop-r-preserved known =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
     let inv = known.loop-r.invariant in
     let S = known.loop-r.stack in
     let r = known.loop-r.r in
@@ -227,10 +265,11 @@ histogram-diff-loop-r-preserved known =
       grind (known.checked_add-in-Some.ensures.value, known.ok_or-b_past.ensures.value, known.in_ok-b_past.is) in
     let ap_is : ap2 ≡ lcs.after_start + lcs.len =
       grind (known.checked_add-in-Some-2.ensures.value, known.ok_or-a_past.ensures.value, known.in_ok-a_past.is) in
-    let c1 : r.b0 ≤ lcs.before_start = known.if-before_start-b0.is in
-    let c2 : bp ≤ r.b1 = known.if-b_past-b1.is in
-    let c3 : r.a0 ≤ lcs.after_start = known.if-after_start-a0.is in
-    let c4 : ap2 ≤ r.a1 = known.if-a_past-a1.is in
+    let st = known.find_lcs-found.ensures.stretch lcs (grind (known.in_ok-found.is, known.in-Some-found.is)) in
+    let c1 : r.b0 ≤ lcs.before_start = st.0 in
+    let c2 : bp ≤ r.b1 = let x : lcs.before_start + lcs.len ≤ r.b1 = st.1 in omega in
+    let c3 : r.a0 ≤ lcs.after_start = st.2 in
+    let c4 : ap2 ≤ r.a1 = let x : lcs.after_start + lcs.len ≤ r.a1 = st.3 in omega in
     let fb = inv.2.0 in
     let fa = inv.2.1 in
     let bx = inv.2.4 in
@@ -257,16 +296,22 @@ histogram-diff-loop-r-preserved known =
     let l1 : lcs.before_start ≤ bp = omega in
     let l2 : lcs.after_start ≤ ap2 = omega in
     let l3 : bp - lcs.before_start ≡ ap2 - lcs.after_start = omega in
-    let left_box : in_box r.b0 lcs.before_start r.a0 lcs.after_start bp ap2 = (c1, c3, l1, l2, l3) in
-    let ch : chain known.borrow-push.new (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 bp ap2 =
-      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 bp ap2) (sym pushed)
-        (chain_snoc S _ (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 bp ap2 inv.2.3 left_box) in
-    let right_box : in_box bp r.b1 ap2 r.a1 fb fa = (c2, c4, b_in, a_in, gap) in
-    (b_ok, s_ok, (fb, fa, inv.2.2, ch, right_box))
+    let lb : bp - lcs.before_start ≡ lcs.len = omega in
+    let la : ap2 - lcs.after_start ≡ lcs.len = omega in
+    let same : seg B lcs.before_start (bp - lcs.before_start) ≡ seg A lcs.after_start (ap2 - lcs.after_start) =
+      ap (λ n. seg B lcs.before_start n) lb ∙ st.4 ∙ ap (λ n. seg A lcs.after_start n) (sym la) in
+    let left_box : in_box r.b0 lcs.before_start r.a0 lcs.after_start B A bp ap2 = (c1, c3, l1, l2, l3, same) in
+    let ch : chain known.borrow-push.new (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 bp ap2 =
+      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 bp ap2) (sym pushed)
+        (chain_snoc S _ (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 bp ap2 inv.2.3 left_box) in
+    let right_box : in_box bp r.b1 ap2 r.a1 B A fb fa = (c2, c4, b_in, a_in, gap, bx.5) in
+    (b_ok, s_ok, (fb, fa, inv.2.2, ch, right_box), known.clear.ensures.emptied known.in_ok-clear.is)
 
 -- A finished box moves the frontier to its start.
 pub histogram-diff-loop-stack-preserved {𝓁} : histogram-diff-loop-stack-preserved-goal {𝓁}
 histogram-diff-loop-stack-preserved known =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
     let inv = known.loop-r.invariant in
     let r = known.loop-r.r in
     let rem = known.loop-stack.removed in
@@ -278,31 +323,31 @@ histogram-diff-loop-stack-preserved known =
     let bx = inv.2.4 in
     let bud0 : known.loop-r.budget.left ≤ known.args.budget.old.left = inv.0 in
     let done : (after.budget.left ≤ known.args.budget.old.left)
-        × leaf rem after.removed add after.added r.b0 r.b1 r.a0 r.a1 =
+        × leaf rem after.removed add after.added B A r.b0 r.b1 r.a0 r.a1 =
       elim after.branch [
       | inl way ↦
           let b : after.budget.left ≤ known.args.budget.old.left =
             subst (λ x. x.left ≤ known.args.budget.old.left) (sym way.budget-is) bud0 in
-          let l : leaf rem rem add way.borrow-fill.new r.b0 r.b1 r.a0 r.a1 =
-            leaf_of_sides rem rem add way.borrow-fill.new r.b0 r.b1 r.a0 r.a1
-              (side_keep rem r.b0 r.b1 way.if-b0-b1.is)
-              (side_fill add way.borrow-fill.new r.a0 r.a1 bx.1 (way.fill.ensures.filled way.in_ok-fill.is)) in
-          let l2 : leaf rem after.removed add way.borrow-fill.new r.b0 r.b1 r.a0 r.a1 =
-            subst (λ x. leaf rem x add way.borrow-fill.new r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
-          (b, subst (λ x. leaf rem after.removed add x r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
+          let l : leaf rem rem add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1 =
+            leaf_of_sides rem rem add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1
+              (side_keep rem B r.b0 r.b1 way.if-b0-b1.is)
+              (side_fill add way.borrow-fill.new A r.a0 r.a1 bx.1 (way.fill.ensures.filled way.in_ok-fill.is)) in
+          let l2 : leaf rem after.removed add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1 =
+            subst (λ x. leaf rem x add way.borrow-fill.new B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
+          (b, subst (λ x. leaf rem after.removed add x B A r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
       | inr way2 ↦
           elim way2 [
           | inl way ↦
               let b : after.budget.left ≤ known.args.budget.old.left =
                 subst (λ x. x.left ≤ known.args.budget.old.left) (sym way.budget-is) bud0 in
-              let l : leaf rem way.borrow-fill-then-a0-a1.new add add r.b0 r.b1 r.a0 r.a1 =
-                leaf_of_sides rem way.borrow-fill-then-a0-a1.new add add r.b0 r.b1 r.a0 r.a1
-                  (side_fill rem way.borrow-fill-then-a0-a1.new r.b0 r.b1 bx.0
+              let l : leaf rem way.borrow-fill-then-a0-a1.new add add B A r.b0 r.b1 r.a0 r.a1 =
+                leaf_of_sides rem way.borrow-fill-then-a0-a1.new add add B A r.b0 r.b1 r.a0 r.a1
+                  (side_fill rem way.borrow-fill-then-a0-a1.new B r.b0 r.b1 bx.0
                     (way.fill-then-a0-a1.ensures.filled way.in_ok-fill-2.is))
-                  (side_keep add r.a0 r.a1 way.if-a0-a1.is) in
-              let l2 : leaf rem after.removed add add r.b0 r.b1 r.a0 r.a1 =
-                subst (λ x. leaf rem x add add r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
-              (b, subst (λ x. leaf rem after.removed add x r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
+                  (side_keep add A r.a0 r.a1 way.if-a0-a1.is) in
+              let l2 : leaf rem after.removed add add B A r.b0 r.b1 r.a0 r.a1 =
+                subst (λ x. leaf rem x add add B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
+              (b, subst (λ x. leaf rem after.removed add x B A r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
           | inr way3 ↦
               elim way3 [
               | inl way ↦
@@ -312,11 +357,11 @@ histogram-diff-loop-stack-preserved known =
                   let b0 : way.borrow-diff-in-None.new.left ≤ known.args.budget.old.left = omega in
                   let b : after.budget.left ≤ known.args.budget.old.left =
                     subst (λ x. x.left ≤ known.args.budget.old.left) (sym way.budget-is) b0 in
-                  let l : leaf rem way.borrow-diff-in-None-2.new add way.borrow-diff-in-None-3.new r.b0 r.b1 r.a0 r.a1 =
+                  let l : leaf rem way.borrow-diff-in-None-2.new add way.borrow-diff-in-None-3.new B A r.b0 r.b1 r.a0 r.a1 =
                     way.diff.ensures.paired way.in_ok-diff.is in
-                  let l2 : leaf rem after.removed add way.borrow-diff-in-None-3.new r.b0 r.b1 r.a0 r.a1 =
-                    subst (λ x. leaf rem x add way.borrow-diff-in-None-3.new r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
-                  (b, subst (λ x. leaf rem after.removed add x r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
+                  let l2 : leaf rem after.removed add way.borrow-diff-in-None-3.new B A r.b0 r.b1 r.a0 r.a1 =
+                    subst (λ x. leaf rem x add way.borrow-diff-in-None-3.new B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
+                  (b, subst (λ x. leaf rem after.removed add x B A r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
               | inr way ↦
                   let k2 : way.borrow-find_lcs.new.left ≤ way.borrow-spend_len.new.left = way.find_lcs-found.ensures.kept in
                   let k3 : way.borrow-spend_len.new.left ≤ known.loop-r.budget.left = way.spend_len.ensures.kept in
@@ -325,23 +370,42 @@ histogram-diff-loop-stack-preserved known =
                     subst (λ x. x.left ≤ known.args.budget.old.left) (sym way.budget-is) b0 in
                   let fa1 = way.fill-then-len-eq0.ensures.filled way.in_ok-fill-3.is in
                   let fr1 = way.fill-then-len-eq0-2.ensures.filled way.in_ok-fill-4.is in
-                  let l : leaf rem way.borrow-fill-then-len-eq0-2.new add way.borrow-fill-then-len-eq0.new r.b0 r.b1 r.a0 r.a1 =
-                    leaf_of_sides rem way.borrow-fill-then-len-eq0-2.new add way.borrow-fill-then-len-eq0.new r.b0 r.b1 r.a0 r.a1
-                      (side_fill rem way.borrow-fill-then-len-eq0-2.new r.b0 r.b1 bx.0 fr1)
-                      (side_fill add way.borrow-fill-then-len-eq0.new r.a0 r.a1 bx.1 fa1) in
-                  let l2 : leaf rem after.removed add way.borrow-fill-then-len-eq0.new r.b0 r.b1 r.a0 r.a1 =
-                    subst (λ x. leaf rem x add way.borrow-fill-then-len-eq0.new r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
-                  (b, subst (λ x. leaf rem after.removed add x r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
+                  let l : leaf rem way.borrow-fill-then-len-eq0-2.new add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1 =
+                    leaf_of_sides rem way.borrow-fill-then-len-eq0-2.new add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1
+                      (side_fill rem way.borrow-fill-then-len-eq0-2.new B r.b0 r.b1 bx.0 fr1)
+                      (side_fill add way.borrow-fill-then-len-eq0.new A r.a0 r.a1 bx.1 fa1) in
+                  let l2 : leaf rem after.removed add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1 =
+                    subst (λ x. leaf rem x add way.borrow-fill-then-len-eq0.new B A r.b0 r.b1 r.a0 r.a1) (sym way.removed-is) l in
+                  (b, subst (λ x. leaf rem after.removed add x B A r.b0 r.b1 r.a0 r.a1) (sym way.added-is) l2)
               ]
           ]
       ] in
-    let moved : frontier after.removed after.added r.b0 r.a0 =
-      frontier_leaf rem after.removed add after.added r.b0 r.b1 r.a0 r.a1 fb fa fr bx done.1 in
-    (done.0, (r.b0, r.a0, moved, inv.2.3))
+    let moved : frontier after.removed after.added B A r.b0 r.a0 =
+      frontier_leaf rem after.removed add after.added B A r.b0 r.b1 r.a0 r.a1 fb fa fr bx done.1 in
+    let none_after : all_none after.occurrences.first =
+      elim after.branch [
+      | inl way ↦ subst (λ l. all_none l) (sym (ap (λ o. o.first) way.occurrences-is)) inv.3
+      | inr way2 ↦
+          elim way2 [
+          | inl way ↦ subst (λ l. all_none l) (sym (ap (λ o. o.first) way.occurrences-is)) inv.3
+          | inr way3 ↦
+              elim way3 [
+              | inl way ↦
+                  subst (λ l. all_none l) (sym (ap (λ o. o.first) way.occurrences-is))
+                    (way.clear.ensures.emptied way.in_ok-clear.is)
+              | inr way ↦
+                  subst (λ l. all_none l) (sym (ap (λ o. o.first) way.occurrences-is))
+                    (way.clear.ensures.emptied way.in_ok-clear.is)
+              ]
+          ]
+      ] in
+    (done.0, (r.b0, r.a0, moved, inv.2.3), none_after)
 
 -- The stack is empty: the frontier is at the start, as far in on both sides.
 pub histogram-diff-returns-clause-paired {𝓁} : histogram-diff-returns-clause-paired-goal {𝓁}
 histogram-diff-returns-clause-paired known _ =
+    let B = known.args.before.now in
+    let A = known.args.after.now in
     let inv = known.loop-stack.invariant in
     let S = known.loop-stack.stack in
     let none : length S ≡ 0 = known.pop.ensures.some known.in-None.is in
@@ -349,53 +413,72 @@ histogram-diff-returns-clause-paired known _ =
     let fb = inv.1.0 in
     let fa = inv.1.1 in
     let ch =
-      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) 0 0 fb fa) empty inv.1.3 in
-    let g : fb - 0 ≡ fa - 0 = ch.2 in
-    let e : fb ≡ fa = omega in
-    let both = frontier_done known.loop-stack.removed known.loop-stack.added fb fa inv.1.2 e in
-    ap falses known.end-removed ∙ both ∙ sym (ap falses known.end-added)
+      subst (λ l. chain l (λ x. x.b0) (λ x. x.b1) (λ x. x.a0) (λ x. x.a1) B A 0 0 fb fa) empty inv.1.3 in
+    let both = frontier_done known.loop-stack.removed known.loop-stack.added B A fb fa inv.1.2 ch.3 in
+    ap (λ m. kept m B 0) known.end-removed ∙ both ∙ sym (ap (λ m. kept m A 0) known.end-added)
 
 -- ---- `raw_diff` starts from unmarked sides with a common prefix and suffix
 
-falses_replicate : (n : ℕ) → falses (replicate n false) ≡ n
-unfolding falses replicate
-falses_replicate zero = refl
-falses_replicate (suc n) =
-    let ih = falses_replicate n in
-    let e : falses (replicate n false) + 1 ≡ suc n = omega in
-    e
+-- Tokens that agree on a prefix, or from a place on, agree as stretches there.
+pub seg_of_take : (B A : List ℕ) (p : ℕ) → take p B ≡ take p A → seg B 0 p ≡ seg A 0 p
+seg_of_take B A p e =
+    seg_ext B A 0 0 p
+      (λ k lt.
+        let z : 0 + k ≡ k = omega in
+        ap (λ i. get_or B i 0) z ∙ sym (get_or-take p B k 0 lt) ∙ ap (λ l. get_or l k 0) e
+          ∙ get_or-take p A k 0 lt ∙ ap (λ i. get_or A i 0) (sym z))
 
-pub ready_fresh : (nb na p s : ℕ) → p + s ≤ nb → p + s ≤ na →
-    diff_ready (replicate nb false) (replicate na false) p (nb - s) p (na - s)
-ready_fresh nb na p s fb fa =
-    let lb : nb - s ≤ length (replicate nb false) = let e = length-replicate nb false in omega in
-    let la : na - s ≤ length (replicate na false) = let e = length-replicate na false in omega in
-    let rb : run_false (replicate nb false) 0 (nb - s) =
-      λ k lo hi.
-        let kl : k < nb = omega in
-        get_or-replicate false false nb kl in
-    let ra : run_false (replicate na false) 0 (na - s) =
-      λ k lo hi.
-        let kl : k < na = omega in
-        get_or-replicate false false na kl in
-    let db : falses (drop (nb - s) (replicate nb false)) ≡ nb - (nb - s) =
-      ap falses (drop-replicate (nb - s) nb false) ∙ falses_replicate (nb - (nb - s)) in
-    let da : falses (drop (na - s) (replicate na false)) ≡ na - (na - s) =
-      ap falses (drop-replicate (na - s) na false) ∙ falses_replicate (na - (na - s)) in
-    let bal : falses (drop (nb - s) (replicate nb false)) ≡ falses (drop (na - s) (replicate na false)) = omega in
+pub seg_of_drop : (B A : List ℕ) (x y n : ℕ) → drop x B ≡ drop y A → seg B x n ≡ seg A y n
+seg_of_drop B A x y n e =
+    seg_ext B A x y n (λ k lt. sym (get_or-drop x B k 0) ∙ ap (λ l. get_or l k 0) e ∙ get_or-drop y A k 0)
+
+-- Unmarked sides whose tokens agree on `p` lines at the start and `s` at the end.
+pub ready_fresh : (B A : List ℕ) (nb na p s : ℕ) → length B ≡ nb → length A ≡ na → p + s ≤ nb → p + s ≤ na →
+    take p B ≡ take p A → drop (nb - s) B ≡ drop (na - s) A →
+    diff_ready (replicate nb false) (replicate na false) B A p (nb - s) p (na - s)
+ready_fresh B A nb na p s lB lA fb fa pre suf =
+    let lrb : length (replicate nb false) ≡ nb = length-replicate nb false in
+    let lra : length (replicate na false) ≡ na = length-replicate na false in
+    let lb : nb - s ≤ length (replicate nb false) = omega in
+    let la : na - s ≤ length (replicate na false) = omega in
+    let rb : run_false (replicate nb false) 0 nb =
+      λ k lo hi. get_or-replicate false false nb hi in
+    let ra : run_false (replicate na false) 0 na =
+      λ k lo hi. get_or-replicate false false na hi in
+    let rb2 : run_false (replicate nb false) 0 (nb - s) = λ k lo hi. let h : k < nb = omega in rb k lo h in
+    let ra2 : run_false (replicate na false) 0 (na - s) = λ k lo hi. let h : k < na = omega in ra k lo h in
+    let rb3 : run_false (replicate nb false) (nb - s) nb = λ k lo hi. let z : 0 ≤ k = omega in rb k z hi in
+    let ra3 : run_false (replicate na false) (na - s) na = λ k lo hi. let z : 0 ≤ k = omega in ra k z hi in
+    let lo_b : nb - s ≤ nb = omega in
+    let lo_a : na - s ≤ na = omega in
+    let kb : kept (replicate nb false) B (nb - s) ≡ seg B (nb - s) (nb - (nb - s)) =
+      ap (λ L. win (replicate nb false) B (nb - s) (L - (nb - s))) lrb
+        ∙ win_false_span (replicate nb false) B (nb - s) nb lo_b rb3 in
+    let ka : kept (replicate na false) A (na - s) ≡ seg A (na - s) (na - (na - s)) =
+      ap (λ L. win (replicate na false) A (na - s) (L - (na - s))) lra
+        ∙ win_false_span (replicate na false) A (na - s) na lo_a ra3 in
+    let sb : nb - (nb - s) ≡ s = omega in
+    let sa : na - (na - s) ≡ s = omega in
+    let ends : seg B (nb - s) s ≡ seg A (na - s) s = seg_of_drop B A (nb - s) (na - s) s suf in
+    let bal : kept (replicate nb false) B (nb - s) ≡ kept (replicate na false) A (na - s) =
+      kb ∙ ap (λ n. seg B (nb - s) n) sb ∙ ends ∙ ap (λ n. seg A (na - s) n) (sym sa) ∙ sym ka in
     let pb : p ≤ nb - s = omega in
     let pa : p ≤ na - s = omega in
-    ((lb, la, rb, ra, bal), refl, pb, pa)
+    ((lb, la, rb2, ra2, bal), refl, pb, pa, seg_of_take B A p pre)
 
 pub hunks-raw_diff-mark-result-requires {𝓁} : hunks-raw_diff-mark-result-requires-goal {𝓁}
 hunks-raw_diff-mark-result-requires known =
-    let nb = length known.args.input.now.before in
-    let na = length known.args.input.now.after in
+    let B = known.args.input.now.before in
+    let A = known.args.input.now.after in
+    let nb = length B in
+    let na = length A in
     let p = known.loop-prefix.prefix in
     let s = known.loop-suffix.suffix in
     let inv = known.loop-suffix.invariant in
     let fit_b : p + s ≤ nb = inv.0 in
     let fit_a : p + s ≤ na = inv.1 in
+    let suf : drop (nb - s) B ≡ drop (na - s) A = inv.2 in
+    let pre : take p B ≡ take p A = known.loop-prefix.invariant.2 in
     let l5 : known.len-5.result ≡ nb = known.len-5.ensures.value in
     let l6 : known.len-6.result ≡ na = known.len-6.ensures.value in
     let s4 : known.saturating_sub-4.result ≡ known.len-5.result - s = known.saturating_sub-4.ensures.value in
@@ -412,8 +495,28 @@ hunks-raw_diff-mark-result-requires known =
     let addv : replicate na false ≡ dm2 =
       sym (known.deref_mut-2.ensures.before ∙ known.vec!from_zero-added.ensures.elements
         ∙ ap (λ n. replicate n false) va) in
-    let r0 = ready_fresh nb na p s fit_b fit_a in
-    let r1 = subst (λ x. diff_ready x (replicate na false) p (nb - s) p (na - s)) remv r0 in
-    let r2 = subst (λ x. diff_ready dm1 x p (nb - s) p (na - s)) addv r1 in
-    let r3 = subst (λ m. diff_ready dm1 dm2 p m p (na - s)) b1e r2 in
-    subst (λ m. diff_ready dm1 dm2 p known.saturating_sub-4.result p m) a1e r3
+    let r0 = ready_fresh B A nb na p s refl refl fit_b fit_a pre suf in
+    let r1 = subst (λ x. diff_ready x (replicate na false) B A p (nb - s) p (na - s)) remv r0 in
+    let r2 = subst (λ x. diff_ready dm1 x B A p (nb - s) p (na - s)) addv r1 in
+    let r3 = subst (λ m. diff_ready dm1 dm2 B A p m p (na - s)) b1e r2 in
+    subst (λ m. diff_ready dm1 dm2 B A p known.saturating_sub-4.result p m) a1e r3
+
+-- `mark` hands the post-processing paired marks: the histogram pass pairs the unchanged
+-- lines, so they count the same.
+pub hunks-mark-postprocess-requires {𝓁} : hunks-mark-postprocess-requires-goal {𝓁}
+hunks-mark-postprocess-requires known =
+    let B = known.deref-3.result.now in
+    let A = known.deref-4.result.now in
+    let rem = known.borrow-diff-2.new in
+    let add = known.borrow-diff-3.new in
+    let d1 : known.deref.result.now ≡ known.args.input.now.before = known.deref.ensures.value in
+    let d2 : known.deref-2.result.now ≡ known.args.input.now.after = known.deref-2.ensures.value in
+    let d3 : known.deref-3.result.now ≡ known.args.input.now.before = known.deref-3.ensures.value in
+    let d4 : known.deref-4.result.now ≡ known.args.input.now.after = known.deref-4.ensures.value in
+    let k : kept rem B 0 ≡ kept add A 0 =
+      ap (λ T. kept rem T 0) (d3 ∙ sym d1) ∙ known.diff.ensures.paired known.in_ok-diff.is
+        ∙ ap (λ T. kept add T 0) (d2 ∙ sym d4) in
+    record {
+      unnamed-1 = falses_kept rem B ∙ ap length k ∙ sym (falses_kept add A);
+      unnamed-2 = k;
+    }

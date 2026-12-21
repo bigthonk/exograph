@@ -39,7 +39,13 @@ struct Occurrences {
 
 impl Occurrences {
     fn populate(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop>
+        requires { specs.all_none self.old.first }
+        requires { b0 ≤ b1 }
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures placed {
+            result ≡ Ok tt →
+                specs.firsts_in self.new.first before.now b0 b1 × specs.nexts_in self.new.next before.now b0 b0 b1
+        }
     {
         let mut i = b1;
         while i > b0 {
@@ -57,7 +63,10 @@ impl Occurrences {
     }
 
     fn clear(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop>
+        requires { specs.firsts_in self.old.first before.now b0 b1 }
+        requires { b0 ≤ b1 }
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures emptied { result ≡ Ok tt → specs.all_none self.new.first }
     {
         for i in b0..b1 {
             let token = elem(before, i)? as usize;
@@ -97,11 +106,13 @@ pub(crate) fn diff(
     budget: &mut Budget,
 ) -> Result<(), Stop>
     requires {
-        specs.diff_ready removed.old added.old region.b0 region.b1 region.a0 region.a1
+        specs.diff_ready removed.old added.old before.now after.now region.b0 region.b1 region.a0 region.a1
     }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
-    ensures paired { result ≡ Ok tt → specs.falses removed.new ≡ specs.falses added.new }
+    ensures paired {
+        result ≡ Ok tt → specs.kept removed.new before.now 0 ≡ specs.kept added.new after.now 0
+    }
 {
     let mut occurrences = Occurrences {
         first: vec![NONE; num_tokens],
@@ -140,13 +151,9 @@ pub(crate) fn diff(
                         fill(removed, r.b0, r.b1)?;
                         break;
                     }
+                    // `find_lcs` keeps the stretch inside `r` (`stretch`).
                     let b_past = lcs.before_start.checked_add(lcs.len).ok_or(Stop::Internal)?;
                     let a_past = lcs.after_start.checked_add(lcs.len).ok_or(Stop::Internal)?;
-                    // `find_lcs` keeps the stretch inside `r`. That rests on `occurrences`
-                    // listing only positions of `r`, which is not proved, so it is checked.
-                    if lcs.before_start < r.b0 || b_past > r.b1 || lcs.after_start < r.a0 || a_past > r.a1 {
-                        return Err(Stop::Internal);
-                    }
                     stack.push(Region {
                         b0: r.b0,
                         b1: lcs.before_start,
@@ -189,8 +196,15 @@ fn find_lcs(
     occ: &Occurrences,
     budget: &mut Budget,
 ) -> Result<Option<Lcs>, Stop>
+    requires { specs.firsts_in occ.now.first before.now r.b0 r.b1 }
+    requires { specs.nexts_in occ.now.next before.now r.b0 r.b0 r.b1 }
+    requires { (r.b0 ≤ r.b1) × (r.a0 ≤ r.a1) }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+    ensures stretch {
+        (l : _) → result ≡ Ok (Some l) →
+            specs.stretch_ok before.now after.now r.b0 r.b1 r.a0 r.a1 l.before_start l.after_start l.len
+    }
 {
     let mut search = LcsSearch {
         lcs: Lcs {
@@ -236,7 +250,21 @@ fn update_lcs(
     occ: &Occurrences,
     budget: &mut Budget,
 ) -> Result<usize, Stop>
+    requires { specs.firsts_in occ.now.first before.now r.b0 r.b1 }
+    requires { specs.nexts_in occ.now.next before.now r.b0 r.b0 r.b1 }
+    requires {
+        (r.a0 ≤ after_pos) × (after_pos < r.a1) × (specs.at_elem after.now after_pos token)
+    }
+    requires {
+        specs.stretch_ok before.now after.now r.b0 r.b1 r.a0 r.a1
+            search.old.lcs.before_start search.old.lcs.after_start search.old.lcs.len
+    }
     ensures ahead { (n : ℕ) → result ≡ Ok n → n > after_pos }
+    ensures stretch {
+        (n : ℕ) → result ≡ Ok n →
+            specs.stretch_ok before.now after.now r.b0 r.b1 r.a0 r.a1
+                search.new.lcs.before_start search.new.lcs.after_start search.new.lcs.len
+    }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
 {

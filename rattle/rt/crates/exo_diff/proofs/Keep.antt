@@ -1,0 +1,310 @@
+-- The unchanged lines of a side, in order: `win` over a stretch, `kept` to the end, and
+-- `seg` for a stretch with nothing marked.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Keep ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, false, length, refl, take, true, ℕ, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌,
+    ◌≤◌, ◌⊎◌, inl, inr
+from native.List use drop-eq-get_or-cons, drop_of_length-le, get_or, get_or-set-ne, get_or-set_same, set
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_diff_rt.specs use falses, kept, run_false, run_true, same_below, same_from, seg, win
+
+-- ---- Cond over a cons
+
+pub cond_cons_app : (c : Bool) (x : ℕ) (X Y : List ℕ) →
+    cond c X (x ∷ X) ++ Y ≡ cond c (X ++ Y) (x ∷ (X ++ Y))
+cond_cons_app true x X Y = refl
+cond_cons_app false x X Y = refl
+
+pub cond_cons_ap : (c : Bool) (x : ℕ) (X Y : List ℕ) → X ≡ Y → cond c X (x ∷ X) ≡ cond c Y (x ∷ Y)
+cond_cons_ap c x X Y e = ap (λ Z. cond c Z (x ∷ Z)) e
+
+-- ---- `win`
+
+pub win_add : (m : List Bool) (t : List ℕ) (q a b : ℕ) → win m t q (a + b) ≡ win m t q a ++ win m t (q + a) b
+unfolding win
+win_add m t q zero b =
+    let e1 : 0 + b ≡ b = omega in
+    let e2 : q + 0 ≡ q = omega in
+    ap (λ n. win m t q n) e1 ∙ ap (λ p. win m t p b) (sym e2)
+win_add m t q (suc a) b =
+    let e1 : suc a + b ≡ suc (a + b) = omega in
+    let e2 : (q + 1) + a ≡ q + suc a = omega in
+    let c = get_or m q false in
+    let x = get_or t q 0 in
+    let step : win m t q (suc (a + b)) ≡ cond c (win m t (q + 1) (a + b)) (x ∷ win m t (q + 1) (a + b)) = refl in
+    ap (λ n. win m t q n) e1 ∙ step
+      ∙ cond_cons_ap c x (win m t (q + 1) (a + b)) (win m t (q + 1) a ++ win m t ((q + 1) + a) b)
+          (win_add m t (q + 1) a b)
+      ∙ sym (cond_cons_app c x (win m t (q + 1) a) (win m t ((q + 1) + a) b))
+      ∙ ap (λ p. cond c (win m t (q + 1) a) (x ∷ win m t (q + 1) a) ++ win m t p b) e2
+
+-- `win` reads only the marks of its own stretch.
+pub win_frame : (m m2 : List Bool) (t : List ℕ) (q n : ℕ) →
+    ((k : ℕ) → q ≤ k → k < q + n → get_or m2 k false ≡ get_or m k false) → win m2 t q n ≡ win m t q n
+unfolding win
+win_frame m m2 t q zero h = refl
+win_frame m m2 t q (suc n) h =
+    let a : q ≤ q = omega in
+    let b : q < q + suc n = omega in
+    let here : get_or m2 q false ≡ get_or m q false = h q a b in
+    let rest : (k : ℕ) → (q + 1) ≤ k → k < (q + 1) + n → get_or m2 k false ≡ get_or m k false =
+      λ k lo hi.
+        let lo2 : q ≤ k = omega in
+        let hi2 : k < q + suc n = omega in
+        h k lo2 hi2 in
+    let x = get_or t q 0 in
+    let W2 = win m2 t (q + 1) n in
+    ap (λ c. cond c W2 (x ∷ W2)) here
+      ∙ cond_cons_ap (get_or m q false) x W2 (win m t (q + 1) n) (win_frame m m2 t (q + 1) n rest)
+
+-- A run of changed lines keeps nothing.
+pub win_true : (m : List Bool) (t : List ℕ) (q n : ℕ) → run_true m q (q + n) → win m t q n ≡ []
+unfolding win
+win_true m t q zero r = refl
+win_true m t q (suc n) r =
+    let a : q ≤ q = omega in
+    let b : q < q + suc n = omega in
+    let here : get_or m q false ≡ true = r q a b in
+    let rest : run_true m (q + 1) ((q + 1) + n) =
+      λ k lo hi.
+        let lo2 : q ≤ k = omega in
+        let hi2 : k < q + suc n = omega in
+        r k lo2 hi2 in
+    let x = get_or t q 0 in
+    let W = win m t (q + 1) n in
+    ap (λ c. cond c W (x ∷ W)) here ∙ win_true m t (q + 1) n rest
+
+-- A run of unchanged lines keeps them all.
+pub win_false : (m : List Bool) (t : List ℕ) (q n : ℕ) → run_false m q (q + n) → win m t q n ≡ seg t q n
+unfolding win seg
+win_false m t q zero r = refl
+win_false m t q (suc n) r =
+    let a : q ≤ q = omega in
+    let b : q < q + suc n = omega in
+    let here : get_or m q false ≡ false = r q a b in
+    let rest : run_false m (q + 1) ((q + 1) + n) =
+      λ k lo hi.
+        let lo2 : q ≤ k = omega in
+        let hi2 : k < q + suc n = omega in
+        r k lo2 hi2 in
+    let x = get_or t q 0 in
+    let W = win m t (q + 1) n in
+    ap (λ c. cond c W (x ∷ W)) here ∙ ap (λ Z. x ∷ Z) (win_false m t (q + 1) n rest)
+
+pub win_true_span : (m : List Bool) (t : List ℕ) (lo hi : ℕ) → lo ≤ hi → run_true m lo hi →
+    win m t lo (hi - lo) ≡ []
+win_true_span m t lo hi le r =
+    let e : hi ≡ lo + (hi - lo) = omega in
+    win_true m t lo (hi - lo) (subst (λ h. run_true m lo h) e r)
+
+pub win_false_span : (m : List Bool) (t : List ℕ) (lo hi : ℕ) → lo ≤ hi → run_false m lo hi →
+    win m t lo (hi - lo) ≡ seg t lo (hi - lo)
+win_false_span m t lo hi le r =
+    let e : hi ≡ lo + (hi - lo) = omega in
+    win_false m t lo (hi - lo) (subst (λ h. run_false m lo h) e r)
+
+-- `win` split at a place inside it.
+pub win_split : (m : List Bool) (t : List ℕ) (lo mid hi : ℕ) → lo ≤ mid → mid ≤ hi →
+    win m t lo (hi - lo) ≡ win m t lo (mid - lo) ++ win m t mid (hi - mid)
+win_split m t lo mid hi a b =
+    let e1 : hi - lo ≡ (mid - lo) + (hi - mid) = omega in
+    let e2 : lo + (mid - lo) ≡ mid = omega in
+    ap (λ n. win m t lo n) e1 ∙ win_add m t lo (mid - lo) (hi - mid)
+      ∙ ap (λ p. win m t lo (mid - lo) ++ win m t p (hi - mid)) e2
+
+pub win_zero : (m : List Bool) (t : List ℕ) (lo hi : ℕ) → lo ≡ hi → win m t lo (hi - lo) ≡ []
+unfolding win
+win_zero m t lo hi e =
+    let z : hi - lo ≡ 0 = omega in
+    ap (λ n. win m t lo n) z
+
+-- ---- `seg`
+
+pub seg_add : (t : List ℕ) (q a b : ℕ) → seg t q (a + b) ≡ seg t q a ++ seg t (q + a) b
+unfolding seg
+seg_add t q zero b =
+    let e1 : 0 + b ≡ b = omega in
+    let e2 : q + 0 ≡ q = omega in
+    ap (λ n. seg t q n) e1 ∙ ap (λ p. seg t p b) (sym e2)
+seg_add t q (suc a) b =
+    let e1 : suc a + b ≡ suc (a + b) = omega in
+    let e2 : (q + 1) + a ≡ q + suc a = omega in
+    ap (λ n. seg t q n) e1
+      ∙ ap (λ Z. get_or t q 0 ∷ Z) (seg_add t (q + 1) a b)
+      ∙ ap (λ p. (get_or t q 0 ∷ seg t (q + 1) a) ++ seg t p b) e2
+
+pub seg_split : (t : List ℕ) (lo mid hi : ℕ) → lo ≤ mid → mid ≤ hi →
+    seg t lo (hi - lo) ≡ seg t lo (mid - lo) ++ seg t mid (hi - mid)
+seg_split t lo mid hi a b =
+    let e1 : hi - lo ≡ (mid - lo) + (hi - mid) = omega in
+    let e2 : lo + (mid - lo) ≡ mid = omega in
+    ap (λ n. seg t lo n) e1 ∙ seg_add t lo (mid - lo) (hi - mid)
+      ∙ ap (λ p. seg t lo (mid - lo) ++ seg t p (hi - mid)) e2
+
+pub seg_length : (t : List ℕ) (q n : ℕ) → length (seg t q n) ≡ n
+unfolding seg
+seg_length t q zero = refl
+seg_length t q (suc n) = let ih = seg_length t (q + 1) n in let e : suc (length (seg t (q + 1) n)) ≡ suc n = omega in e
+
+-- One more line at the end of a stretch.
+pub seg_snoc : (t : List ℕ) (q n : ℕ) → seg t q (n + 1) ≡ seg t q n ++ [ get_or t (q + n) 0 ]
+unfolding seg
+seg_snoc t q n = seg_add t q n 1
+
+-- One more line at the start of a stretch.
+pub seg_cons : (t : List ℕ) (q n : ℕ) → seg t q (n + 1) ≡ get_or t q 0 ∷ seg t (q + 1) n
+unfolding seg
+seg_cons t q n =
+    let e : n + 1 ≡ suc n = omega in
+    ap (λ k. seg t q k) e
+
+-- Equal tokens at each place give equal stretches.
+pub seg_ext : (t u : List ℕ) (p q n : ℕ) → ((k : ℕ) → k < n → get_or t (p + k) 0 ≡ get_or u (q + k) 0) →
+    seg t p n ≡ seg u q n
+unfolding seg
+seg_ext t u p q zero h = refl
+seg_ext t u p q (suc n) h =
+    let z : 0 < suc n = omega in
+    let e0 : p + 0 ≡ p = omega in
+    let f0 : q + 0 ≡ q = omega in
+    let here : get_or t p 0 ≡ get_or u q 0 =
+      ap (λ i. get_or t i 0) (sym e0) ∙ h 0 z ∙ ap (λ i. get_or u i 0) f0 in
+    let rest : (k : ℕ) → k < n → get_or t ((p + 1) + k) 0 ≡ get_or u ((q + 1) + k) 0 =
+      λ k lt.
+        let lt2 : k + 1 < suc n = omega in
+        let a : (p + 1) + k ≡ p + (k + 1) = omega in
+        let b : (q + 1) + k ≡ q + (k + 1) = omega in
+        ap (λ i. get_or t i 0) a ∙ h (k + 1) lt2 ∙ ap (λ i. get_or u i 0) (sym b) in
+    let tail = seg_ext t u (p + 1) (q + 1) n rest in
+    ap (λ y. y ∷ seg t (p + 1) n) here ∙ ap (λ Z. get_or u q 0 ∷ Z) tail
+
+-- The tokens of equal stretches agree place by place.
+pub seg_at : (t u : List ℕ) (p q n : ℕ) → seg t p n ≡ seg u q n → (k : ℕ) → k < n →
+    get_or t (p + k) 0 ≡ get_or u (q + k) 0
+unfolding seg
+seg_at t u p q zero e k lt = let never : ⊥ = omega in absurd never
+seg_at t u p q (suc n) e zero lt =
+    let e0 : p + 0 ≡ p = omega in
+    let f0 : q + 0 ≡ q = omega in
+    let heads : get_or t p 0 ≡ get_or u q 0 = ap (λ l. get_or l 0 0) e in
+    ap (λ i. get_or t i 0) e0 ∙ heads ∙ ap (λ i. get_or u i 0) (sym f0)
+seg_at t u p q (suc n) e (suc k) lt =
+    let tails : seg t (p + 1) n ≡ seg u (q + 1) n = ap (λ l. drop 1 l) e in
+    let lt2 : k < n = omega in
+    let a : (p + 1) + k ≡ p + suc k = omega in
+    let b : (q + 1) + k ≡ q + suc k = omega in
+    ap (λ i. get_or t i 0) (sym a) ∙ seg_at t u (p + 1) (q + 1) n tails k lt2 ∙ ap (λ i. get_or u i 0) b
+
+-- ---- `kept`
+
+pub kept_split : (m : List Bool) (t : List ℕ) (q c : ℕ) → q ≤ c → c ≤ length m →
+    kept m t q ≡ win m t q (c - q) ++ kept m t c
+kept_split m t q c a b = win_split m t q c (length m) a b
+
+pub kept_end : (m : List Bool) (t : List ℕ) (k : ℕ) → length m ≤ k → kept m t k ≡ []
+unfolding win
+kept_end m t k le =
+    let z : length m - k ≡ 0 = omega in
+    ap (λ n. win m t k n) z
+
+-- Marks that agree from `n` on keep the same lines there.
+pub kept_same_from : (xs ys : List Bool) (t : List ℕ) (n : ℕ) → length ys ≡ length xs → same_from xs ys n →
+    kept ys t n ≡ kept xs t n
+kept_same_from xs ys t n len s =
+    ap (λ L. win ys t n (L - n)) len ∙ win_frame xs ys t n (length xs - n) (λ k lo hi. s k lo)
+
+-- Marks that agree in a stretch keep the same lines there.
+pub win_same : (xs ys : List Bool) (t : List ℕ) (lo hi : ℕ) → same_below xs ys hi → same_from xs ys lo →
+    win ys t lo (hi - lo) ≡ win xs t lo (hi - lo)
+win_same xs ys t lo hi sb sf =
+    win_frame xs ys t lo (hi - lo) (λ k a b. sf k a)
+
+-- ---- Counting
+
+count_step : (c : Bool) (F : ℕ) (W : List ℕ) (x : ℕ) → F ≡ length W →
+    cond c F (F + 1) ≡ length (cond c W (x ∷ W))
+count_step true F W x e = e
+count_step false F W x e = let e2 : F + 1 ≡ suc (length W) = omega in e2
+
+falses_win : (m : List Bool) (t : List ℕ) (n q : ℕ) → q + n ≡ length m →
+    falses (drop q m) ≡ length (win m t q n)
+unfolding falses win
+falses_win m t zero q e =
+    let le : length m ≤ q = omega in
+    ap falses (drop_of_length-le m le)
+falses_win m t (suc n) q e =
+    let lt : q < length m = omega in
+    let e2 : (q + 1) + n ≡ length m = omega in
+    let ih = falses_win m t n (q + 1) e2 in
+    let sq : suc q ≡ q + 1 = omega in
+    let d : drop q m ≡ get_or m q false ∷ drop (q + 1) m =
+      drop-eq-get_or-cons m q false lt ∙ ap (λ j. get_or m q false ∷ drop j m) sq in
+    ap falses d ∙ count_step (get_or m q false) (falses (drop (q + 1) m)) (win m t (q + 1) n) (get_or t q 0) ih
+
+-- The unchanged lines a side keeps, counted.
+pub falses_kept : (m : List Bool) (t : List ℕ) → falses m ≡ length (kept m t 0)
+falses_kept m t =
+    let e : 0 + (length m - 0) ≡ length m = omega in
+    falses_win m t (length m - 0) 0 e
+
+-- ---- Sliding a run of marks
+
+-- One line's share of the unchanged lines.
+pub win_one : (m : List Bool) (t : List ℕ) (q : ℕ) → win m t q 1 ≡ cond (get_or m q false) [] [ get_or t q 0 ]
+unfolding win
+win_one m t q = refl
+
+-- A run of marks `s..e` moved one line down to `s + 1..e + 1`, over a line with the
+-- same token as the one it uncovers, keeps the same lines.
+pub slide_keep : (m m2 : List Bool) (t : List ℕ) (s e : ℕ) → s < e → e < length m → length m2 ≡ length m →
+    ((k : ℕ) → k ≢ s → k ≢ e → get_or m2 k false ≡ get_or m k false) →
+    get_or m2 s false ≡ false → get_or m2 e false ≡ true → get_or m e false ≡ false →
+    run_true m s e → get_or t s 0 ≡ get_or t e 0 → kept m2 t 0 ≡ kept m t 0
+slide_keep m m2 t s e se el len other m2s m2e me r ts =
+    let z : 0 ≤ s = omega in
+    let sl : s ≤ length m = omega in
+    let sl2 : s ≤ length m2 = omega in
+    let s1 : s ≤ e + 1 = omega in
+    let el1 : e + 1 ≤ length m = omega in
+    let el2 : e + 1 ≤ length m2 = omega in
+    let k1 : kept m t 0 ≡ win m t 0 (s - 0) ++ (win m t s ((e + 1) - s) ++ kept m t (e + 1)) =
+      kept_split m t 0 s z sl ∙ ap (λ Z. win m t 0 (s - 0) ++ Z) (kept_split m t s (e + 1) s1 el1) in
+    let k2 : kept m2 t 0 ≡ win m2 t 0 (s - 0) ++ (win m2 t s ((e + 1) - s) ++ kept m2 t (e + 1)) =
+      kept_split m2 t 0 s z sl2 ∙ ap (λ Z. win m2 t 0 (s - 0) ++ Z) (kept_split m2 t s (e + 1) s1 el2) in
+    let head : win m2 t 0 (s - 0) ≡ win m t 0 (s - 0) =
+      win_frame m m2 t 0 (s - 0)
+        (λ k a b. let n1 : k ≢ s = λ same. omega in let n2 : k ≢ e = λ same. omega in other k n1 n2) in
+    let tail : kept m2 t (e + 1) ≡ kept m t (e + 1) =
+      ap (λ L. win m2 t (e + 1) (L - (e + 1))) len
+        ∙ win_frame m m2 t (e + 1) (length m - (e + 1))
+            (λ k a b. let n1 : k ≢ s = λ same. omega in let n2 : k ≢ e = λ same. omega in other k n1 n2) in
+    let w1 : (e + 1) - s ≡ (e - s) + 1 = omega in
+    let w2 : (e + 1) - s ≡ 1 + (e - s) = omega in
+    let se2 : s ≤ e = omega in
+    let at_e : s + (e - s) ≡ e = omega in
+    let mid1 : win m t s ((e + 1) - s) ≡ [ get_or t e 0 ] =
+      ap (λ n. win m t s n) w1 ∙ win_add m t s (e - s) 1
+        ∙ ap (λ Z. Z ++ win m t (s + (e - s)) 1) (win_true_span m t s e se2 r)
+        ∙ ap (λ q. win m t q 1) at_e ∙ win_one m t e ∙ ap (λ c. cond c [] [ get_or t e 0 ]) me in
+    let rest : run_true m2 (s + 1) ((s + 1) + (e - s)) =
+      λ k a b.
+        let c : (k ≡ e) ⊎ (k < e) = omega in
+        elim c [
+        | inl ke ↦ ap (λ x. get_or m2 x false) ke ∙ m2e
+        | inr kl ↦
+            let n1 : k ≢ s = λ same. omega in
+            let n2 : k ≢ e = λ same. omega in
+            let lo : s ≤ k = omega in
+            other k n1 n2 ∙ r k lo kl
+        ] in
+    let mid2 : win m2 t s ((e + 1) - s) ≡ [ get_or t e 0 ] =
+      ap (λ n. win m2 t s n) w2 ∙ win_add m2 t s 1 (e - s)
+        ∙ ap (λ Z. win m2 t s 1 ++ Z) (win_true m2 t (s + 1) (e - s) rest)
+        ∙ ap (λ Z. Z ++ []) (win_one m2 t s ∙ ap (λ c. cond c [] [ get_or t s 0 ]) m2s ∙ ap (λ y. [ y ]) ts) in
+    k2 ∙ ap (λ Z. Z ++ (win m2 t s ((e + 1) - s) ++ kept m2 t (e + 1))) head
+      ∙ ap (λ Z. win m t 0 (s - 0) ++ (Z ++ kept m2 t (e + 1))) (mid2 ∙ sym mid1)
+      ∙ ap (λ Z. win m t 0 (s - 0) ++ (win m t s ((e + 1) - s) ++ Z)) tail ∙ sym k1

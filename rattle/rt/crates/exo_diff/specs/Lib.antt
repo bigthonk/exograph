@@ -254,36 +254,57 @@ same_below xs ys n = (k : ℕ) → k < n → get_or ys k false ≡ get_or xs k f
 abbrev pub same_from : List Bool → List Bool → ℕ → Type 0
 same_from xs ys n = (k : ℕ) → n ≤ k → get_or ys k false ≡ get_or xs k false
 
--- The box `b0..b1` by `a0..a1` holds as many unchanged lines on each side.
-abbrev pub box_pairs : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
-box_pairs rem add b0 b1 a0 a1 =
-    falses (drop b0 rem) + falses (drop a1 add) ≡ falses (drop a0 add) + falses (drop b1 rem)
+-- The tokens of the unchanged lines among the `n` lines from `q`: `t` holds a side's
+-- tokens and `m` its change marks. A mark past the end is unset.
+unfoldable pub win : List Bool → List ℕ → ℕ → ℕ → List ℕ
+win m t q zero = []
+win m t q (suc n) = cond (get_or m q false) (win m t (q + 1) n) (get_or t q 0 ∷ win m t (q + 1) n)
+
+-- The tokens of the unchanged lines from `q` to the end of the marks.
+abbrev pub kept : List Bool → List ℕ → ℕ → List ℕ
+kept m t q = win m t q (length m - q)
+
+-- The `n` tokens from `q`.
+unfoldable pub seg : List ℕ → ℕ → ℕ → List ℕ
+seg t q zero = []
+seg t q (suc n) = get_or t q 0 ∷ seg t (q + 1) n
+
+-- The box `b0..b1` by `a0..a1` holds the same unchanged lines, in order, on each side.
+abbrev pub box_pairs : List Bool → List Bool → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+box_pairs rem add B A b0 b1 a0 a1 = win rem B b0 (b1 - b0) ≡ win add A a0 (a1 - a0)
 
 -- A pass over one box: it marks nothing outside it, and leaves the box paired.
-abbrev pub leaf : List Bool → List Bool → List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
-leaf rem rem2 add add2 b0 b1 a0 a1 =
+abbrev pub leaf : List Bool → List Bool → List Bool → List Bool → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+leaf rem rem2 add add2 B A b0 b1 a0 a1 =
     (length rem2 ≡ length rem) × (length add2 ≡ length add)
     × same_below rem rem2 b0 × same_from rem rem2 b1 × same_below add add2 a0 × same_from add add2 a1
-    × box_pairs rem2 add2 b0 b1 a0 a1
+    × box_pairs rem2 add2 B A b0 b1 a0 a1
 
 -- Boxes still to diff, in order: each starts as far past the one before (past `pb`, `pa`
--- for the first) on both sides, and so does `eb`, `ea` after the last.
-abbrev pub chain : {R : Type 0} → List R → (R → ℕ) → (R → ℕ) → (R → ℕ) → (R → ℕ) → ℕ → ℕ → ℕ → ℕ → Type 0
-chain [] b0 b1 a0 a1 pb pa eb ea = (pb ≤ eb) × (pa ≤ ea) × (eb - pb ≡ ea - pa)
-chain (q ∷ qs) b0 b1 a0 a1 pb pa eb ea =
+-- for the first) on both sides, and so does `eb`, `ea` after the last. The lines between
+-- them are the same on both sides.
+abbrev pub chain : {R : Type 0} → List R → (R → ℕ) → (R → ℕ) → (R → ℕ) → (R → ℕ) → List ℕ → List ℕ →
+    ℕ → ℕ → ℕ → ℕ → Type 0
+chain [] b0 b1 a0 a1 B A pb pa eb ea =
+    (pb ≤ eb) × (pa ≤ ea) × (eb - pb ≡ ea - pa) × (seg B pb (eb - pb) ≡ seg A pa (ea - pa))
+chain (q ∷ qs) b0 b1 a0 a1 B A pb pa eb ea =
     (pb ≤ b0 q) × (pa ≤ a0 q) × (b0 q - pb ≡ a0 q - pa) × (b0 q ≤ b1 q) × (a0 q ≤ a1 q)
-    × chain qs b0 b1 a0 a1 (b1 q) (a1 q) eb ea
+    × (seg B pb (b0 q - pb) ≡ seg A pa (a0 q - pa))
+    × chain qs b0 b1 a0 a1 B A (b1 q) (a1 q) eb ea
 
--- A pass that works from the end: past `fb`, `fa` its marks are done and pair up; before
--- them nothing is marked yet.
-abbrev pub frontier : List Bool → List Bool → ℕ → ℕ → Type 0
-frontier rem add fb fa =
+-- A pass that works from the end: past `fb`, `fa` its marks are done and keep the same
+-- lines on both sides; before them nothing is marked yet.
+abbrev pub frontier : List Bool → List Bool → List ℕ → List ℕ → ℕ → ℕ → Type 0
+frontier rem add B A fb fa =
     (fb ≤ length rem) × (fa ≤ length add) × run_false rem 0 fb × run_false add 0 fa
-    × (falses (drop fb rem) ≡ falses (drop fa add))
+    × (kept rem B fb ≡ kept add A fa)
 
--- The box being worked on ends as far before the frontier on both sides.
-abbrev pub in_box : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
-in_box b0 b1 a0 a1 fb fa = (b0 ≤ b1) × (a0 ≤ a1) × (b1 ≤ fb) × (a1 ≤ fa) × (fb - b1 ≡ fa - a1)
+-- The box being worked on ends as far before the frontier on both sides, with the same
+-- lines between.
+abbrev pub in_box : ℕ → ℕ → ℕ → ℕ → List ℕ → List ℕ → ℕ → ℕ → Type 0
+in_box b0 b1 a0 a1 B A fb fa =
+    (b0 ≤ b1) × (a0 ≤ a1) × (b1 ≤ fb) × (a1 ≤ fa) × (fb - b1 ≡ fa - a1)
+    × (seg B b1 (fb - b1) ≡ seg A a1 (fa - a1))
 
 -- A box in bounds with nothing marked in it.
 abbrev pub box_fresh : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
@@ -302,27 +323,43 @@ increasing xs = (j k : ℕ) → j < k → k < length xs → get_or xs j 0 < get_
 abbrev pub unmarked_at : List Bool → List ℕ → ℕ → Type 0
 unmarked_at marks xs i = (j : ℕ) → i ≤ j → j < length xs → get_or marks (get_or xs j 0) false ≡ false
 
+-- Where the lines before the `j`th place start: `lo`, or just past the place before.
+abbrev pub gap_from : List ℕ → ℕ → ℕ → ℕ
+gap_from idx lo j = cond (eqb j 0) lo (get_or idx (j - 1) 0 + 1)
+
+-- Every line of `lo..hi` that is not one of the places `idx` is marked (`end` stands
+-- after the last place).
+abbrev pub gaps_marked : List Bool → List ℕ → List ℕ → ℕ → ℕ → Type 0
+gaps_marked xs t idx lo end =
+    (j : ℕ) → j ≤ length idx → win xs t (gap_from idx lo j) (get_or idx j end - gap_from idx lo j) ≡ []
+
+-- `toks` are the tokens of `t` at the places `idx`.
+abbrev pub toks_at : List ℕ → List ℕ → List ℕ → Type 0
+toks_at toks idx t = (j : ℕ) → j < length idx → get_or toks j 0 ≡ get_or t (get_or idx j 0) 0
+
 -- `c0..c1` by `d0..d1` is the box `b0..b1` by `a0..a1` less as many lines at each end of
--- both sides.
-abbrev pub trimmed : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
-trimmed b0 b1 a0 a1 c0 c1 d0 d1 =
+-- both sides, and the lines taken off are the same on both sides.
+abbrev pub trimmed : List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+trimmed B A b0 b1 a0 a1 c0 c1 d0 d1 =
     (b0 ≤ c0) × (a0 ≤ d0) × (c0 ≤ c1) × (d0 ≤ d1) × (c1 ≤ b1) × (d1 ≤ a1)
     × (c0 - b0 ≡ d0 - a0) × (b1 - c1 ≡ a1 - d1)
+    × (seg B b0 (c0 - b0) ≡ seg A a0 (d0 - a0)) × (seg B c1 (b1 - c1) ≡ seg A d1 (a1 - d1))
 
--- Marking the side `ys` (from `xs`) by `marks`, through the places `idx` in `lo..hi`, has
--- reached the `i`th: the box then holds the unmarked places still to go, and the unmarked
--- ones of the first `i` marks.
-abbrev pub mapped : List Bool → List Bool → ℕ → ℕ → List ℕ → List Bool → ℕ → Type 0
-mapped xs ys lo hi idx marks i =
-    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys hi
+-- Marking the side `ys` (from `xs`, whose tokens are `t`) by `marks`, through the places
+-- `idx` in `lo..hi` with tokens `toks`, has reached the `i`th: the lines up to that place
+-- keep the unmarked ones of the first `i` marks, and the rest is as it was.
+abbrev pub mapped : List Bool → List Bool → List ℕ → ℕ → ℕ → List ℕ → List ℕ → List Bool → ℕ → Type 0
+mapped xs ys t lo hi idx toks marks i =
+    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys (get_or idx i hi)
     × indices_in idx lo hi × increasing idx × (length marks ≡ length idx) × (i ≤ length idx)
-    × unmarked_at ys idx i
-    × (falses (drop lo ys) ≡ falses (drop hi ys) + (length idx - i) + falses (take i marks))
+    × (length toks ≡ length idx) × gaps_marked xs t idx lo hi × toks_at toks idx t × unmarked_at xs idx 0
+    × (win ys t lo (get_or idx i hi - lo) ≡ win marks toks 0 i)
 
--- A diff of the box `b0..b1` by `a0..a1` can start: nothing is marked, its end leaves as
--- many lines on each side, and so does its start.
-abbrev pub diff_ready : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
-diff_ready rem add b0 b1 a0 a1 = frontier rem add b1 a1 × (b0 ≡ a0) × (b0 ≤ b1) × (a0 ≤ a1)
+-- A diff of the box `b0..b1` by `a0..a1` can start: nothing is marked, its end leaves the
+-- same lines on each side, and so does its start.
+abbrev pub diff_ready : List Bool → List Bool → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+diff_ready rem add B A b0 b1 a0 a1 =
+    frontier rem add B A b1 a1 × (b0 ≡ a0) × (b0 ≤ b1) × (a0 ≤ a1) × (seg B 0 b0 ≡ seg A 0 a0)
 
 -- Among the first `n` tokens, equal tokens stand for equal lines.
 abbrev pub sound_upto : List (List ℕ) → List ℕ → ℕ → Type 0
@@ -374,3 +411,76 @@ common_ends b a p s =
 abbrev pub fits_after_ends : List ℕ → List ℕ → ℕ → Type 0
 fits_after_ends b a m =
     (p s : ℕ) × common_ends b a p s × ((((length b - p) - s) + ((length a - p) - s)) ≤ m)
+
+-- ---- Raw hunks pair the unchanged lines
+
+-- `RawHunk` is modeled as a tuple `(b0, b1, a0, a1)`, and a derive reads its fields back
+-- through this.
+abbrev pub hunks-RawHunk-fields : ℕ × ℕ × ℕ × ℕ → (ℕ × (ℕ × (ℕ × (ℕ × Unit {0})))) ⊎ ⊥
+hunks-RawHunk-fields it = inl (it.0, (it.1, (it.2, (it.3, tt))))
+
+-- Entry `x` of `B` and entry `y` of `A` are the same token.
+abbrev pub same_at : List ℕ → List ℕ → ℕ → ℕ → Type 0
+same_at B A x y = get_or B x 0 ≡ get_or A y 0
+
+-- Hunks `(b0, b1, a0, a1)` (0-based, half-open) over sides of `nb` and `na` entries, from
+-- the `k`th hunk with the cursors at `i` and `j`: each starts as far past the cursors on
+-- both sides (strictly past for all but the first hunk), changes something and fits, and
+-- `same` pairs the entries before it with those of the other side, and so for the entries
+-- after the last.
+unfoldable pub raw_ok : (ℕ → ℕ → Type 0) → ℕ → ℕ → ℕ → ℕ → ℕ → List (ℕ × ℕ × ℕ × ℕ) → Type 0
+raw_ok same nb na k i j [] =
+    (i ≤ nb) × (j ≤ na) × (nb - i ≡ na - j) × ((d : ℕ) → d < nb - i → same (i + d) (j + d))
+raw_ok same nb na k i j (h ∷ hs) =
+    (i ≤ h.0) × (j ≤ h.2) × (h.0 - i ≡ h.2 - j) × (0 < k → i < h.0)
+    × (h.0 ≤ h.1) × (h.2 ≤ h.3) × (0 < (h.1 - h.0) + (h.3 - h.2)) × (h.1 ≤ nb) × (h.3 ≤ na)
+    × ((d : ℕ) → d < h.0 - i → same (i + d) (j + d))
+    × raw_ok same nb na (k + 1) h.1 h.3 hs
+
+-- `n` as a `u32`, or `u32::MAX` past it.
+abbrev pub clamp32 : ℕ → ℕ
+clamp32 n = cond (ltb n 4294967296) n 4294967295
+
+-- The `LineHunk` (1-based starts and counts) the line diff makes of a raw hunk.
+abbrev pub line_hunk : ℕ × ℕ × ℕ × ℕ → ℕ × ℕ × ℕ × ℕ
+line_hunk h =
+    (clamp32 (min (h.0 + 1) (2 ^ 64 - 1)), clamp32 (h.1 - h.0), clamp32 (min (h.2 + 1) (2 ^ 64 - 1)), clamp32 (h.3 - h.2))
+
+-- `hunks_of` has walked to `i`, `j` and found the hunks `out`: they end at `pi`, `pj`, the
+-- lines from there to the cursors pair up, the lines past the cursors keep the same tokens
+-- on both sides, and hunks that fit on from `pi`, `pj` complete `out`.
+abbrev pub hunks_walk : List Bool → List Bool → List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ) → ℕ → ℕ → Type 0
+hunks_walk rem add B A out i j =
+    (pi pj : ℕ) × (pi ≤ i) × (pj ≤ j) × (i - pi ≡ j - pj) × (0 < length out → pi < i)
+    × (i ≤ length rem) × (j ≤ length add) × (kept rem B i ≡ kept add A j)
+    × ((d : ℕ) → d < i - pi → same_at B A (pi + d) (pj + d))
+    × ((hs : List (ℕ × ℕ × ℕ × ℕ)) → raw_ok (same_at B A) (length rem) (length add) (length out) pi pj hs →
+        raw_ok (same_at B A) (length rem) (length add) 0 0 0 (out ++ hs))
+
+-- ---- Where the histogram's anchors point
+
+-- `first` names no line: every entry, and every index past its end, is `NONE`.
+abbrev pub all_none : List ℕ → Type 0
+all_none first = (t : ℕ) → get_or first t 4294967295 ≡ 4294967295
+
+-- Each token's entry in `first` is `NONE` or a line of `lo..hi` holding that token.
+abbrev pub firsts_in : List ℕ → List ℕ → ℕ → ℕ → Type 0
+firsts_in first B lo hi =
+    (t : ℕ) → get_or first t 4294967295 ≢ 4294967295 →
+        (lo ≤ get_or first t 4294967295) × (get_or first t 4294967295 < hi)
+        × (get_or B (get_or first t 4294967295) 0 ≡ t)
+
+-- From each line of `from..hi`, `next` leads to `NONE` or to a line of `lo..hi` with the
+-- same token.
+abbrev pub nexts_in : List ℕ → List ℕ → ℕ → ℕ → ℕ → Type 0
+nexts_in next B lo from hi =
+    (p : ℕ) → from ≤ p → p < hi → get_or next p 4294967295 ≢ 4294967295 →
+        (lo ≤ get_or next p 4294967295) × (get_or next p 4294967295 < hi)
+        × (get_or B (get_or next p 4294967295) 0 ≡ get_or B p 0)
+
+-- `n` lines from `s1` in `B` and from `s2` in `A`, inside the box `b0..b1` by `a0..a1`,
+-- with the same tokens. `seg` reads 0 past the end, so this alone does not keep the
+-- stretch within `B` and `A`; the histogram's regions do, as they lie within the sides.
+abbrev pub stretch_ok : List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+stretch_ok B A b0 b1 a0 a1 s1 s2 n =
+    (b0 ≤ s1) × (s1 + n ≤ b1) × (a0 ≤ s2) × (s2 + n ≤ a1) × (seg B s1 n ≡ seg A s2 n)
