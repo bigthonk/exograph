@@ -7,6 +7,8 @@
 ghost { from Rattle.exo_http_rt.types use Whole };
 ghost { from Prim.Native.Nat use suc };
 
+use crate::policy::authority_span;
+
 /// The sizes a request's head may have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
 pub struct Limits {
@@ -23,7 +25,12 @@ pub struct Limits {
 impl Limits {
     /// The server's limits: 8 KiB lines, 100 headers, a 64 KiB head.
     #[total]
-    pub fn standard() -> Limits {
+    pub fn standard() -> Limits
+        ensures {
+            (result.max_request_line ≡ 8192) × (result.max_header_line ≡ 8192)
+            × (result.max_headers ≡ 100) × (result.max_head_bytes ≡ 65536)
+        }
+    {
         Limits {
             max_request_line: 8192,
             max_header_line: 8192,
@@ -148,12 +155,16 @@ impl Headers {
 
     /// Adds a line. `name` is stored in lower case.
     #[total]
-    pub fn push(&mut self, name: &str, value: &[u8]) {
+    pub fn push(&mut self, name: &str, value: &[u8])
+        ensures { self.new.entries ≡ self.old.entries ++ ((specs.in_lowercase name.now, value.now) ∷ []) }
+    {
         self.entries.push((name.to_ascii_lowercase(), value.to_vec()));
     }
 
     #[total]
-    pub fn entries(&self) -> &[(String, Vec<u8>)] {
+    pub fn entries(&self) -> &[(String, Vec<u8>)]
+        ensures { result.now ≡ self.now.entries }
+    {
         &self.entries
     }
 
@@ -165,7 +176,9 @@ impl Headers {
     }
 
     #[total]
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.entries) 0 }
+    {
         self.entries.is_empty()
     }
 
@@ -228,7 +241,14 @@ impl Headers {
 
     /// The first value of this name, when it is visible ASCII, spaces and tabs only.
     #[total]
-    pub fn get_str(&self, name: &str) -> Option<&str> {
+    pub fn get_str(&self, name: &str) -> Option<&str>
+        ensures {
+            elim result [
+              None ↦ specs.text_value (specs.first_value self.now.entries name.now) ≡ None
+            | Some text ↦ specs.text_value (specs.first_value self.now.entries name.now) ≡ Some text.now
+            ]
+        }
+    {
         match self.get(name) {
             Some(value) => ascii_text(value),
             None => None,
@@ -359,71 +379,67 @@ impl Head {
     /// The target's path, not percent-decoded: for `/mcp?x=1` it is `/mcp`, for
     /// `http://host/mcp` it is `/mcp`, for `http://host` it is `/`, for `*` it is `*`.
     #[total]
-    pub fn path(&self) -> &str {
-        let rest = self.after_authority();
-        let path = match rest.find('?') {
-            Some(q) => match rest.get(..q) {
-                Some(part) => part,
-                None => "",
-            },
-            None => rest,
+    pub fn path(&self) -> &str
+        ensures { result.now ≡ specs.path_t self.now.target }
+    {
+        let bytes = self.target.as_bytes();
+        let start = rest_start(bytes);
+        let rest = match bytes.get(start..) {
+            Some(rest) => rest,
+            None => return "/",
         };
-        if path.is_empty() { "/" } else { path }
+        let end = start.saturating_add(query_mark(rest));
+        if end == start {
+            return "/";
+        }
+        match self.target.get(start..end) {
+            Some(path) => path,
+            None => "/",
+        }
     }
 
     /// The target's query, without the `?`.
     #[total]
-    pub fn query(&self) -> Option<&str> {
-        let rest = self.after_authority();
-        match rest.find('?') {
-            Some(q) => rest.get(q.saturating_add(1)..),
-            None => None,
+    pub fn query(&self) -> Option<&str>
+        ensures {
+            elim result [
+              None ↦ specs.query_t self.now.target ≡ None
+            | Some query ↦ specs.query_t self.now.target ≡ Some query.now
+            ]
         }
+    {
+        let bytes = self.target.as_bytes();
+        let start = rest_start(bytes);
+        let rest = bytes.get(start..)?;
+        let mark = find_byte(rest, b'?')?;
+        self.target.get(start.saturating_add(mark).saturating_add(1)..)
     }
 
     /// The authority of an absolute-form target (`host`, `host:port`, with any user
     /// information); `None` for the other forms.
     #[total]
-    pub fn authority(&self) -> Option<&str> {
-        let after = self.after_scheme()?;
-        Some(match after.get(..authority_end(after)) {
-            Some(part) => part,
-            None => "",
-        })
-    }
-
-    #[total]
-    fn after_scheme(&self) -> Option<&str> {
-        if self.target.starts_with('/') || self.target.as_str() == "*" {
-            return None;
+    pub fn authority(&self) -> Option<&str>
+        ensures {
+            elim result [
+              None ↦ specs.target_authority self.now.target ≡ None
+            | Some authority ↦ specs.target_authority self.now.target ≡ Some authority.now
+            ]
         }
-        let at = self.target.find("://")?;
-        self.target.get(at.saturating_add(3)..)
-    }
-
-    #[total]
-    fn after_authority(&self) -> &str {
-        match self.after_scheme() {
-            None => self.target.as_str(),
-            Some(after) => {
-                let rest = match after.get(authority_end(after)..) {
-                    Some(part) => part,
-                    None => "",
-                };
-                if rest.starts_with('/') {
-                    rest
-                } else if rest.is_empty() {
-                    "/"
-                } else {
-                    rest
-                }
-            }
-        }
+    {
+        let (start, end) = authority_span(self.target.as_bytes())?;
+        self.target.get(start..end)
     }
 
     /// The first header of this name (given in lower case), as text.
     #[total]
-    pub fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str>
+        ensures {
+            elim result [
+              None ↦ specs.text_value (specs.first_value self.now.headers.entries name.now) ≡ None
+            | Some text ↦ specs.text_value (specs.first_value self.now.headers.entries name.now) ≡ Some text.now
+            ]
+        }
+    {
         self.headers.get_str(name)
     }
 
@@ -457,9 +473,27 @@ impl Head {
     }
 }
 
+/// Where the rest of the target starts: after the scheme and authority of an absolute
+/// form, else at the start.
 #[total]
-fn authority_end(after_scheme: &str) -> usize {
-    path_start(after_scheme.as_bytes())
+fn rest_start(target: &[u8]) -> usize
+    ensures { result ≡ specs.rest_start target.now }
+{
+    match authority_span(target) {
+        Some((_, end)) => end,
+        None => 0,
+    }
+}
+
+/// Where the path ends: at the first `?`, or at the end.
+#[total]
+fn query_mark(rest: &[u8]) -> usize
+    ensures { result ≡ specs.query_mark rest.now }
+{
+    match find_byte(rest, b'?') {
+        Some(mark) => mark,
+        None => rest.len(),
+    }
 }
 
 /// Where the authority after `://` ends: at the first `/` or `?`, or at the end.
@@ -1203,7 +1237,9 @@ impl Parser {
     }
 
     #[total]
-    pub fn phase(&self) -> Phase {
+    pub fn phase(&self) -> Phase
+        ensures { result ≡ specs.phase_of self.now.failed self.now.state }
+    {
         if self.failed.is_some() {
             return Phase::Failed;
         }
@@ -1223,8 +1259,17 @@ impl Parser {
 
     /// Whether no byte of a next request has been consumed or is waiting.
     #[total]
-    pub fn is_idle(&self) -> bool {
-        self.state == State::RequestLine && self.buffered() == 0 && self.head_bytes == 0
+    pub fn is_idle(&self) -> bool
+        ensures {
+            result ≡ (specs.at_request_line self.now.state && eqb self.now.input.pos (length self.now.input.buf)
+                && eqb self.now.head_bytes 0)
+        }
+    {
+        let at_start = match self.state {
+            State::RequestLine => true,
+            _ => false,
+        };
+        at_start && self.buffered() == 0 && self.head_bytes == 0
     }
 
     /// The next whole request, from a parser at its start state: no partial head, and

@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Room ⦃this_target : ThisTarget⦄ where
+
+-- `has_room` counts the open connections from one source.
+
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.exo_http_rt.crate.needs use server-has_room-loop-entry-preserved-goal
+from Rattle.exo_http_rt.specs use count_source, same_source
+from Rattle.exo_http_rt.types use server-Open, policy-Source
+from std.Path use ap, refl, sym, ◌∙◌
+from RattleGenerated.Prelude use
+    ℕ, List, [], length, true, false, inl, inr, ◌+◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, ◌^◌
+
+-- No more connections come from one source than are open.
+count_le : (l : List server-Open) (s : policy-Source) → count_source l s ≤ length l
+count_le [] s = omega
+count_le (o ∷ os) s =
+  by_bool (same_source o.source s)
+    (λ y.
+      let e : count_source (o ∷ os) s ≡ suc (count_source os s) = rw y refl in
+      omega (e, count_le os s))
+    (λ n.
+      let e : count_source (o ∷ os) s ≡ count_source os s = rw n refl in
+      omega (e, count_le os s))
+
+pub server-has_room-loop-entry-preserved {𝓁} : server-has_room-loop-entry-preserved-goal {𝓁}
+server-has_room-loop-entry-preserved known =
+  let o = known.in-Some-next.field-0.now in
+  let rest = known.borrow-next.new in
+  let s = known.args.source in
+  let whole = known.args.open.now in
+  let step : known.loop-entry.entry-iterator ≡ o ∷ rest =
+    grind (known.next.ensures.value, known.in-Some-next.is) in
+  let inv : known.loop-entry.from + count_source (o ∷ rest) s ≡ count_source whole s =
+    ap (λ l. known.loop-entry.from + count_source l s) (sym step) ∙ known.loop-entry.invariant in
+  let most : count_source whole s ≤ length whole = count_le whole s in
+  elim known.if-same_source.branch [
+    | inl way ↦
+        let same : same_source o.source s ≡ true = sym known.same_source.ensures.value ∙ way.if-same_source.is in
+        let one : count_source (o ∷ rest) s ≡ suc (count_source rest s) = rw same refl in
+        let wide : known.loop-entry.from + 1 < 18446744073709551616 =
+          omega (inv, one, most, known.ranges.open-length, known.wide_words.address_space) in
+        let sat : way.saturating_add-from.result ≡ known.loop-entry.from + 1 =
+          grind (way.saturating_add-from.ensures.value, wide) in
+        omega (way.from-is, sat, inv, one)
+    | inr way ↦
+        let other : same_source o.source s ≡ false = sym known.same_source.ensures.value ∙ way.if-same_source.is in
+        let none : count_source (o ∷ rest) s ≡ count_source rest s = rw other refl in
+        omega (way.from-is, inv, none)
+  ]

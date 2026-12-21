@@ -1,0 +1,698 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Allowed ⦃this_target : ThisTarget⦄ where
+
+-- Allowed hosts against specs/Policy.antt: an `--allowed-host` read and written back,
+-- the address a server is bound to, and the hosts a server answers to.
+
+from Prim.Native.Nat use suc, zero, ◌/◌, ◌%◌, ◌^◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.exo_http_rt.crate.needs use
+    policy-impl-AllowedHost-authority-returns-goal, policy-has_host-returns-then-same_port-goal,
+    policy-has_host-loop-allowed-1-preserved-goal, policy-bearer-returns-clause-token-goal
+from Rattle.exo_http_rt.crate.proofs.Hosts use all_trim, all_drop, all_app, policy-bearer-returns
+from Rattle.exo_http_rt.crate.proofs.Policy use same_host, other_host
+from Rattle.std.specs.System.NetRanges use is_unspecified
+from Rattle.exo_http_rt.specs use
+    all, find_byte, has_byte, authority_t, port_suffix, port, port_acc, host_byte, ipv6_byte, name_host,
+    port_then, split_plain, split_bracketed, bracket_rest, split_t, host_pair, TrimsSpace, has_host, same_port,
+    list_eq, allowed_by, port_fits, bearer_t, bearer_of, bearer_token, bearer_scheme, authorization_name,
+    same_ci, text_byte, trim_ows, drop_ows, ows_byte, count_name, first_value, add_host, add_hosts, served_t, loopback_hosts, ip_host
+from Rattle.exo_http_rt.crate.proofs.Grammar use find_cons
+from Rattle.exo_http_rt.crate.proofs.RoundTrip use find_at, take_front
+from Rattle.exo_http_rt.types use policy-AllowedHost
+from Rattle.core.specs.Lemmas.Numbers.Decimal use is_numeral, value_grows, last_digit
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Numbers.Decimal use AreDigits, value_after, digit
+from Rattle.core.specs.Text.Char use to_ascii_lowercase, is_ascii_digit, is_whitespace, is_ascii_lowercase
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Text.Str.Pattern use Strips, EndIs, nothing, another, drop_last
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
+from native.List use drop, take
+from std.List use reverse, reverse-append, reverse-reverse, reverse-cons
+from native.List use get_or
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from std.List use append_assoc, append-nil
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    ℕ, Bool, List, Option, None, Some, [], cond, ◌⊎◌, eqb, leb, length, ltb, not, true, false, ⊤,
+    inl, inr, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌++◌, ◌∷◌, ◌&&◌, ◌||◌
+
+-- ---- `AllowedHost::authority`
+
+pub policy-impl-AllowedHost-authority-returns {𝓁} : policy-impl-AllowedHost-authority-returns-goal {𝓁}
+unfolding has_byte
+policy-impl-AllowedHost-authority-returns known =
+  let h = known.args.self.now.host in
+  let front : known.if-is_some.out ≡ cond (has_byte h 58) (91 ∷ h ++ (93 ∷ [])) h =
+    elim known.if-is_some.branch [
+      | inl way ↦
+          grind (way.out-is, way.push.ensures.value, way.push_str.ensures.value, way.as_str.ensures.value,
+            way.push-then-is_some.ensures.value, way.if-is_some.is, known.is_some.ensures.value,
+            known.find_byte.ensures.value, known.as_bytes.ensures.same, known.new-out.ensures.value)
+      | inr way ↦
+          grind (way.out-is, way.push_str-else-is_some.ensures.value, way.as_str-else-is_some.ensures.value,
+            way.if-is_some.is, known.is_some.ensures.value,
+            known.find_byte.ensures.value, known.as_bytes.ensures.same, known.new-out.ensures.value)
+    ] in
+  elim known.after-match-port.branch [
+    | inl way ↦
+        let f = way.in-Some.field-0 in
+        let x = cond (has_byte h 58) (91 ∷ h ++ (93 ∷ [])) h in
+        let digits : way.to_string.result ≡ of_natural f = way.to_string.ensures.value in
+        let text : way.as_str-in-Some.result.now ≡ of_natural f = way.as_str-in-Some.ensures.value ∙ digits in
+        let built : known.after-match-port.out ≡ (known.if-is_some.out ++ (58 ∷ [])) ++ of_natural f =
+          grind (way.out-is, way.push-in-Some.ensures.value, way.push_str-in-Some.ensures.value, text) in
+        let joined : (x ++ (58 ∷ [])) ++ of_natural f ≡ authority_t h (Some f) = append_assoc x (58 ∷ []) (of_natural f) in
+        built ∙ ap (λ o. (o ++ (58 ∷ [])) ++ of_natural f) front ∙ joined
+          ∙ ap (λ p. authority_t h p) (sym way.in-Some.is)
+    | inr way ↦
+        let x = cond (has_byte h 58) (91 ∷ h ++ (93 ∷ [])) h in
+        way.out-is ∙ front ∙ sym (append-nil x) ∙ ap (λ p. authority_t h p) (sym way.in-None.is)
+  ]
+
+-- ---- Reading a written authority back
+
+on_opt : {A P : Type 0} (o : Option A) → (o ≡ None → P) → ((a : A) → o ≡ Some a → P) → P
+on_opt None k1 k2 = k1 refl
+on_opt (Some a) k1 k2 = k2 a refl
+
+-- Lower case, once or twice.
+lower_twice : (h : List ℕ) → in_lowercase (in_lowercase h) ≡ in_lowercase h
+lower_twice [] = refl
+lower_twice (x ∷ xs) =
+  let one : to_ascii_lowercase (to_ascii_lowercase x) ≡ to_ascii_lowercase x = grind in
+  ap (λ t. t ∷ in_lowercase (in_lowercase xs)) one ∙ ap (λ t. to_ascii_lowercase x ∷ t) (lower_twice xs)
+
+lower_len : (h : List ℕ) → length (in_lowercase h) ≡ length h
+lower_len [] = refl
+lower_len (x ∷ xs) = ap suc (lower_len xs)
+
+lower_keeps : (p : ℕ → Bool) → ((b : ℕ) → p b ≡ true → p (to_ascii_lowercase b) ≡ true)
+    → (h : List ℕ) → all p h ≡ true → all p (in_lowercase h) ≡ true
+lower_keeps p step [] _ = refl
+lower_keeps p step (x ∷ xs) ok =
+  let here : p x ≡ true = grind only ok in
+  let later : all p xs ≡ true = grind only ok in
+  grind only (step x here, lower_keeps p step xs later)
+
+host_lower : (b : ℕ) → host_byte b ≡ true → host_byte (to_ascii_lowercase b) ≡ true
+host_lower b ok = grind only ok
+
+v6_lower : (b : ℕ) → ipv6_byte b ≡ true → ipv6_byte (to_ascii_lowercase b) ≡ true
+v6_lower b ok = grind only ok
+
+-- A colon is a colon in either case.
+lower_find : (h : List ℕ) → find_byte (in_lowercase h) 58 ≡ find_byte h 58
+lower_find [] = refl
+lower_find (x ∷ xs) =
+  let same : eqb (to_ascii_lowercase x) 58 ≡ eqb x 58 = grind in
+  grind only (find_cons (to_ascii_lowercase x) (in_lowercase xs) 58, find_cons x xs 58, same, lower_find xs)
+
+lower_has : (h : List ℕ) → has_byte (in_lowercase h) 58 ≡ has_byte h 58
+unfolding has_byte
+lower_has h = rw (lower_find h) refl
+
+has_none : (h : List ℕ) (n : ℕ) → find_byte h n ≡ None → has_byte h n ≡ false
+unfolding has_byte
+has_none h n miss = rw miss refl
+
+none_has : (h : List ℕ) (n : ℕ) → has_byte h n ≡ false → find_byte h n ≡ None
+unfolding has_byte
+none_has h n absent =
+  on_opt (find_byte h n) (λ miss. miss)
+    (λ i hit. let yes_has : has_byte h n ≡ true = rw hit refl in absurd (grind only (absent, yes_has)))
+
+-- No byte of a list that passes `p` is a needle that fails it.
+all_miss : (p : ℕ → Bool) (xs : List ℕ) (needle : ℕ) → all p xs ≡ true → p needle ≡ false → find_byte xs needle ≡ None
+all_miss p [] needle _ _ = refl
+all_miss p (x ∷ xs) needle ok fails =
+  let here : p x ≡ true = grind only ok in
+  let differs : eqb x needle ≡ false = grind only (here, fails) in
+  let later = all_miss p xs needle (grind only ok) fails in
+  grind only (find_cons x xs needle, differs, later)
+
+-- Before the first needle there is none.
+find_take : (a : List ℕ) (n i : ℕ) → find_byte a n ≡ Some i → find_byte (take i a) n ≡ None
+find_take [] n i hit = absurd (grind only hit)
+find_take (x ∷ xs) n i hit =
+  by_bool (eqb x n)
+    (λ here.
+      let first : i ≡ 0 = grind only (hit, find_cons x xs n, here) in
+      rw first refl)
+    (λ there.
+      on_opt (find_byte xs n)
+        (λ none. absurd (grind only (hit, find_cons x xs n, there, none)))
+        (λ j at.
+          let next : i ≡ suc j = grind only (hit, find_cons x xs n, there, at) in
+          let inner = find_take xs n j at in
+          rw next (grind only (find_cons x (take j xs) n, there, inner))))
+
+drop_past : (h tail : List ℕ) (b : ℕ) → drop (length h + 1) (h ++ (b ∷ tail)) ≡ tail
+drop_past [] tail b = refl
+drop_past (x ∷ xs) tail b =
+  let k : length (x ∷ xs) + 1 ≡ suc (length xs + 1) = omega in
+  ap (λ j. drop j (x ∷ (xs ++ (b ∷ tail)))) k ∙ drop_past xs tail b
+
+-- ---- Ports
+
+port_digits : (a : ℕ) (ds : List ℕ) → AreDigits ds → value_after a ds ≤ 65535
+    → port_acc a ds ≡ Some (value_after a ds)
+port_digits a [] _ _ = refl
+port_digits a (b ∷ bs) are fit =
+  let next = a * 10 + (b - 48) in
+  let grow : next ≤ value_after next bs = value_grows next bs in
+  let is_digit : is_ascii_digit b ≡ true = grind only are.0 in
+  let small : ltb 65535 (a * 10 + (b - 0x30)) ≡ false = grind only (grow, fit) in
+  rw is_digit (rw small (port_digits next bs are.1 fit))
+
+port_from : (ds : List ℕ) → ds ≢ [] → port ds ≡ port_acc 0 ds
+port_from [] e = absurd (e refl)
+port_from (d ∷ ds) _ = refl
+
+-- A port written in decimal reads back.
+port_back : (n : ℕ) → n ≤ 65535 → port (of_natural n) ≡ Some n
+port_back n fit =
+  let num = is_numeral n in
+  port_from (of_natural n) num.0 ∙ port_digits 0 (of_natural n) num.1 (omega only (num.2, fit)) ∙ ap Some num.2
+
+port_bound : (a : ℕ) (ds : List ℕ) (n : ℕ) → port_acc a ds ≡ Some n → a ≤ 65535 → n ≤ 65535
+port_bound a [] n got small = let same : a ≡ n = grind only got in omega only (same, small)
+port_bound a (b ∷ bs) n got small =
+  by_bool (is_ascii_digit b)
+    (λ d. by_bool (ltb 65535 (a * 10 + (b - 0x30)))
+      (λ big. absurd (grind only (got, d, big)))
+      (λ ok. port_bound (a * 10 + (b - 0x30)) bs n (grind only (got, d, ok)) (grind only ok)))
+    (λ nd. absurd (grind only (got, nd)))
+
+port_ok : (ds : List ℕ) (n : ℕ) → port ds ≡ Some n → n ≤ 65535
+port_ok [] n got = absurd (grind only got)
+port_ok (d ∷ ds) n got = port_bound 0 (d ∷ ds) n got omega
+
+-- ---- What `split_t` gives
+
+abbrev PortOk : Option ℕ → Type 0
+PortOk None = ⊤
+PortOk (Some n) = n ≤ 65535
+
+-- A host and port as `split_t` gives them: a name of host bytes in lower case, which
+-- is an IPv6 address if it holds a colon, and a port up to 65535.
+abbrev Named : List ℕ → Option ℕ → Type 0
+Named h p =
+  (0 < length h) × (all host_byte h ≡ true) × (in_lowercase h ≡ h)
+    × (has_byte h 58 ≡ true → all ipv6_byte h ≡ true) × PortOk p
+
+lowered : (hb : List ℕ) (q : Option ℕ) (h : List ℕ) (p : Option ℕ)
+    → name_host hb q ≡ Some (h, p) → PortOk q → (has_byte hb 58 ≡ true → all ipv6_byte hb ≡ true)
+    → Named h p
+lowered hb q h p got fits v6 =
+  by_bool (eqb (length hb) 0 || not (all host_byte hb))
+    (λ bad. absurd (grind only (got, bad)))
+    (λ good.
+      let named : name_host hb q ≡ Some (in_lowercase hb, q) = rw good refl in
+      let same : Some (in_lowercase hb, q) ≡ Some (h, p) = sym named ∙ got in
+      let hs : in_lowercase hb ≡ h = grind only same in
+      let ps : q ≡ p = grind only same in
+      let long : 0 < length hb = grind only good in
+      let hosts : all host_byte hb ≡ true = grind only good in
+      let it : Named (in_lowercase hb) q =
+        (omega only (lower_len hb, long), lower_keeps host_byte host_lower hb hosts, lower_twice hb,
+         λ colon. lower_keeps ipv6_byte v6_lower hb (v6 (sym (lower_has hb) ∙ colon)), fits) in
+      subst (λ y. Named y p) hs (subst (λ z. Named (in_lowercase hb) z) ps it))
+
+then_inv : (hb ds h : List ℕ) (p : Option ℕ) → port_then hb ds ≡ Some (h, p)
+    → (has_byte hb 58 ≡ true → all ipv6_byte hb ≡ true) → Named h p
+then_inv hb ds h p got v6 =
+  on_opt (port ds)
+    (λ none. absurd (grind only (got, none)))
+    (λ n at.
+      let named : port_then hb ds ≡ name_host hb (Some n) = rw at refl in
+      lowered hb (Some n) h p (sym named ∙ got) (port_ok ds n at) v6)
+
+plain_inv : (a h : List ℕ) (p : Option ℕ) → split_plain a ≡ Some (h, p) → Named h p
+plain_inv a h p got =
+  on_opt (find_byte a 58)
+    (λ miss.
+      let named : split_plain a ≡ name_host a None = rw miss refl in
+      lowered a None h p (sym named ∙ got) tt (λ colon. absurd (grind only (colon, has_none a 58 miss))))
+    (λ colon at.
+      let named : split_plain a ≡ port_then (take colon a) (drop (colon + 1) a) = rw at refl in
+      let none : has_byte (take colon a) 58 ≡ false = has_none (take colon a) 58 (find_take a 58 colon at) in
+      then_inv (take colon a) (drop (colon + 1) a) h p (sym named ∙ got) (λ c. absurd (grind only (c, none))))
+
+bracket_inv : (hb tail h : List ℕ) (p : Option ℕ) → all ipv6_byte hb ≡ true
+    → bracket_rest hb tail ≡ Some (h, p) → Named h p
+bracket_inv hb [] h p v6 got = lowered hb None h p got tt (λ _. v6)
+bracket_inv hb (c ∷ ds) h p v6 got =
+  by_bool (eqb c 58)
+    (λ colon.
+      let named : bracket_rest hb (c ∷ ds) ≡ port_then hb ds = rw colon refl in
+      then_inv hb ds h p (sym named ∙ got) (λ _. v6))
+    (λ other. absurd (grind only (got, other)))
+
+bracketed_inv : (rest h : List ℕ) (p : Option ℕ) → split_bracketed rest ≡ Some (h, p) → Named h p
+bracketed_inv rest h p got =
+  on_opt (find_byte rest 93)
+    (λ miss. absurd (grind only (got, miss)))
+    (λ close at.
+      let hb = take close rest in
+      by_bool (eqb close 0 || not (has_byte hb 58) || not (all ipv6_byte hb))
+        (λ bad. absurd (grind only (got, at, bad)))
+        (λ good.
+          let named : split_bracketed rest ≡ bracket_rest hb (drop (close + 1) rest) = rw at (rw good refl) in
+          bracket_inv hb (drop (close + 1) rest) h p (grind only good) (sym named ∙ got)))
+
+named_of : (x h : List ℕ) (p : Option ℕ) → split_t x ≡ Some (h, p) → Named h p
+named_of [] h p got = absurd (grind only got)
+named_of (b ∷ rest) h p got =
+  by_bool (eqb b 91)
+    (λ bracket.
+      let named : split_t (b ∷ rest) ≡ split_bracketed rest = rw bracket refl in
+      bracketed_inv rest h p (sym named ∙ got))
+    (λ plain.
+      let named : split_t (b ∷ rest) ≡ split_plain (b ∷ rest) = rw plain refl in
+      plain_inv (b ∷ rest) h p (sym named ∙ got))
+
+-- ---- What `authority_t` writes, read back
+
+name_ok : (h : List ℕ) (q : Option ℕ) → 0 < length h → all host_byte h ≡ true → in_lowercase h ≡ h
+    → name_host h q ≡ Some (h, q)
+name_ok h q long hosts lower =
+  let good : (eqb (length h) 0 || not (all host_byte h)) ≡ false = grind only (long, hosts) in
+  rw good (ap (λ x. Some (x, q)) lower)
+
+suffix_bracket : (h : List ℕ) (p : Option ℕ) → Named h p → bracket_rest h (port_suffix p) ≡ Some (h, p)
+suffix_bracket h None named = name_ok h None named.0 named.1 named.2
+suffix_bracket h (Some n) named = rw (port_back n named.4) (name_ok h (Some n) named.0 named.1 named.2)
+
+suffix_plain : (h : List ℕ) (p : Option ℕ) → Named h p → has_byte h 58 ≡ false
+    → split_plain (h ++ port_suffix p) ≡ Some (h, p)
+suffix_plain h None named plain =
+  rw (append-nil h) (rw (none_has h 58 plain) (name_ok h None named.0 named.1 named.2))
+suffix_plain h (Some n) named plain =
+  rw (find_at h (of_natural n) 58 (none_has h 58 plain))
+    (rw (take_front h (58 ∷ of_natural n))
+      (rw (drop_past h (of_natural n) 58)
+        (rw (port_back n named.4) (name_ok h (Some n) named.0 named.1 named.2))))
+
+cons_view : {P : Type 0} (h : List ℕ) → 0 < length h → ((x : ℕ) (xs : List ℕ) → h ≡ x ∷ xs → P) → P
+cons_view [] long k = absurd (omega only long)
+cons_view (x ∷ xs) long k = k x xs refl
+
+named_back : (h : List ℕ) (p : Option ℕ) → Named h p → split_t (authority_t h p) ≡ Some (h, p)
+named_back h p named =
+  by_bool (has_byte h 58)
+    (λ colon.
+      let v6 : all ipv6_byte h ≡ true = named.3 colon in
+      let tail = port_suffix p in
+      let shape : authority_t h p ≡ 91 ∷ (h ++ (93 ∷ tail)) =
+        rw colon (ap (λ t. 91 ∷ t) (append_assoc h (93 ∷ []) tail)) in
+      let found : find_byte (h ++ (93 ∷ tail)) 93 ≡ Some (length h) =
+        find_at h tail 93 (all_miss ipv6_byte h 93 v6 refl) in
+      let good : (eqb (length h) 0 || not (has_byte h 58) || not (all ipv6_byte h)) ≡ false =
+        grind only (named.0, colon, v6) in
+      rw shape (rw found (rw (take_front h (93 ∷ tail)) (rw (drop_past h tail 93) (rw good (suffix_bracket h p named))))))
+    (λ plain.
+      let tail = port_suffix p in
+      let shape : authority_t h p ≡ h ++ tail = rw plain refl in
+      let read : split_plain (h ++ tail) ≡ Some (h, p) = suffix_plain h p named plain in
+      let first : (x : ℕ) (xs : List ℕ) → h ≡ x ∷ xs → split_t (h ++ tail) ≡ Some (h, p) =
+        λ x xs is.
+          let host : host_byte x ≡ true = grind only (named.1, is) in
+          let plain_first : eqb x 91 ≡ false = grind only host in
+          let step : split_t (h ++ tail) ≡ split_plain (h ++ tail) = rw is (rw plain_first refl) in
+          step ∙ read in
+      rw shape (cons_view h named.0 first))
+
+-- Serialize, then parse: any host and port that `split_t` gives are written by
+-- `authority_t` so that `split_t` gives them back.
+pub authority_round_trip : (x h : List ℕ) (p : Option ℕ)
+    → split_t x ≡ Some (h, p) → split_t (authority_t h p) ≡ Some (h, p)
+authority_round_trip x h p got = named_back h p (named_of x h p got)
+
+-- ---- Trimming leaves a written authority as it is
+
+-- A text that starts with an ASCII byte starts with that character.
+first_byte : (c : ℕ) (rest : List ℕ) (b : ℕ) (r : List ℕ) → encode c ++ rest ≡ b ∷ r → b < 128 → c ≡ b
+first_byte c rest b r e small =
+  by_bool (ltb c 0x80)
+    (λ one. let is : encode c ≡ c ∷ [] = encode_ascii (grind only one) in grind only (e, is))
+    (λ big. absurd (
+      by_bool (ltb c 0x800)
+        (λ two. grind only (e, big, two, small))
+        (λ more. by_bool (ltb c 0x10000)
+          (λ three. grind only (e, big, more, three, small))
+          (λ four. grind only (e, big, more, four, small)))))
+
+-- A text that ends with an ASCII byte ends with that character.
+last_byte : (c : ℕ) (rest f : List ℕ) (l : ℕ) → rest ++ encode c ≡ f ++ (l ∷ []) → l < 128 → c ≡ l
+last_byte c rest f l e small =
+  let turned : reverse (encode c) ++ reverse rest ≡ l ∷ reverse f =
+    sym (reverse-append rest (encode c)) ∙ ap reverse e ∙ reverse-append f (l ∷ []) in
+  by_bool (ltb c 0x80)
+    (λ one. let is : encode c ≡ c ∷ [] = encode_ascii (grind only one) in grind only (turned, is))
+    (λ big. absurd (
+      by_bool (ltb c 0x800)
+        (λ two. grind only (turned, big, two, small))
+        (λ more. by_bool (ltb c 0x10000)
+          (λ three. grind only (turned, big, more, three, small))
+          (λ four. grind only (turned, big, more, four, small)))))
+
+start_same : {w : List ℕ} (m : List ℕ) → Strips (EndIs IsFirst (λ c. is_whitespace c ≡ true)) drop w m
+    → (b : ℕ) (r : List ℕ) → w ≡ b ∷ r → b < 128 → is_whitespace b ≡ false → m ≡ w
+start_same _ nothing b r wb small kept = refl
+start_same _ (another text len earlier found) b r wb small kept =
+  let same : text ≡ _ = start_same text earlier b r wb small kept in
+  let at : encode found.0 ++ found.1 ≡ b ∷ r = sym found.2.1 ∙ same ∙ wb in
+  let is_b : found.0 ≡ b = first_byte found.0 found.1 b r at small in
+  absurd (grind only (found.3, is_b, kept))
+
+end_same : {m : List ℕ} (t : List ℕ) → Strips (EndIs IsLast (λ c. is_whitespace c ≡ true)) drop_last m t
+    → (f : List ℕ) (l : ℕ) → m ≡ f ++ (l ∷ []) → l < 128 → is_whitespace l ≡ false → t ≡ m
+end_same _ nothing f l mf small kept = refl
+end_same _ (another text len earlier found) f l mf small kept =
+  let same : text ≡ _ = end_same text earlier f l mf small kept in
+  let at : found.1 ++ encode found.0 ≡ f ++ (l ∷ []) = sym found.2.1 ∙ same ∙ mf in
+  let is_l : found.0 ≡ l = last_byte found.0 found.1 f l at small in
+  absurd (grind only (found.3, is_l, kept))
+
+trims_same : (w t : List ℕ) (b : ℕ) (r f : List ℕ) (l : ℕ)
+    → w ≡ b ∷ r → w ≡ f ++ (l ∷ []) → b < 128 → is_whitespace b ≡ false → l < 128 → is_whitespace l ≡ false
+    → TrimsSpace w t → t ≡ w
+trims_same w t b r f l wb wl bs bw ls lw tr =
+  let mid : tr.0 ≡ w = start_same tr.0 tr.1.0 b r wb bs bw in
+  end_same t tr.2.0 f l (mid ∙ wl) ls lw ∙ mid
+
+snoc_view : (h : List ℕ) → 0 < length h → (f : List ℕ) × (l : ℕ) × (h ≡ f ++ (l ∷ []))
+snoc_view [] long = absurd (omega only long)
+snoc_view (x ∷ []) _ = ([], x, refl)
+snoc_view (x ∷ (y ∷ ys)) _ =
+  let rest = snoc_view (y ∷ ys) omega in
+  (x ∷ rest.0, rest.1, ap (λ t. x ∷ t) rest.2)
+
+all_last : (p : ℕ → Bool) (f : List ℕ) (l : ℕ) → all p (f ++ (l ∷ [])) ≡ true → p l ≡ true
+all_last p [] l ok = grind only ok
+all_last p (x ∷ xs) l ok = all_last p xs l (grind only ok)
+
+auth_first : (h : List ℕ) (p : Option ℕ) → Named h p
+    → (b : ℕ) × (r : List ℕ) × (authority_t h p ≡ b ∷ r) × (b < 128) × (is_whitespace b ≡ false)
+auth_first h p named =
+  by_bool (has_byte h 58)
+    (λ colon. (91, (h ++ (93 ∷ [])) ++ port_suffix p, rw colon refl, omega, refl))
+    (λ plain. cons_view h named.0 (λ x xs is.
+        let host : host_byte x ≡ true = grind only (named.1, is) in
+        (x, xs ++ port_suffix p, rw plain (rw is refl), grind only host, grind only host)))
+
+auth_last : (h : List ℕ) (p : Option ℕ) → Named h p
+    → (f : List ℕ) × (l : ℕ) × (authority_t h p ≡ f ++ (l ∷ [])) × (l < 128) × (is_whitespace l ≡ false)
+auth_last h (Some n) named =
+  let x = cond (has_byte h 58) (91 ∷ (h ++ (93 ∷ []))) h in
+  let front = cond (ltb n 10) [] (of_natural (n / 10)) in
+  let shape : authority_t h (Some n) ≡ (x ++ (58 ∷ front)) ++ (digit (n % 10) ∷ []) =
+    ap (λ t. x ++ (58 ∷ t)) (last_digit n) ∙ sym (append_assoc x (58 ∷ front) (digit (n % 10) ∷ [])) in
+  (x ++ (58 ∷ front), digit (n % 10), shape, omega, grind)
+auth_last h None named =
+  by_bool (has_byte h 58)
+    (λ colon. (91 ∷ h, 93, rw colon (append-nil (91 ∷ (h ++ (93 ∷ [])))), omega, refl))
+    (λ plain.
+      let end = snoc_view h named.0 in
+      let host : host_byte end.1 ≡ true = all_last host_byte end.0 end.1 (subst (λ y. all host_byte y ≡ true) end.2 named.1) in
+      (end.0, end.1, rw plain (append-nil h ∙ end.2), grind only host, grind only host))
+
+trims_authority : (h : List ℕ) (p : Option ℕ) → Named h p → (t : List ℕ) → TrimsSpace (authority_t h p) t
+    → t ≡ authority_t h p
+trims_authority h p named t tr =
+  let a = auth_first h p named in
+  let z = auth_last h p named in
+  trims_same (authority_t h p) t a.0 a.1 z.0 z.1 a.2 z.2 a.3 a.4 z.3 z.4 tr
+
+-- The round trip on the contracts: for any allowed host that `AllowedHost::parse` can
+-- give (after trimming some text to `trimmed`), `AllowedHost::parse` of what
+-- `AllowedHost::authority` writes for it gives the same host and port.
+pub parse_authority_round_trip : (trimmed again : List ℕ) (a : policy-AllowedHost)
+    → host_pair (Some a) ≡ split_t trimmed
+    → TrimsSpace (authority_t a.host a.port) again
+    → split_t again ≡ host_pair (Some a)
+parse_authority_round_trip trimmed again a parsed tr =
+  let named = named_of trimmed a.host a.port (sym parsed) in
+  ap split_t (trims_authority a.host a.port named again tr) ∙ named_back a.host a.port named
+
+-- ---- `has_host`
+
+pub policy-has_host-returns-then-same_port {𝓁} : policy-has_host-returns-then-same_port-goal {𝓁}
+policy-has_host-returns-then-same_port known =
+  let a = known.in-Some.field-0.now in
+  let w = known.args.wanted.now in
+  let step : known.loop-allowed-1.allowed-iterator ≡ a ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let named : list_eq a.host w.host ≡ true =
+    same_host a.host w.host
+      (ap (λ t. text_eq t w.host) (sym known.as_str.ensures.value)
+        ∙ ap (λ t. text_eq known.as_str.result.now t) (sym known.as_str-2.ensures.value)
+        ∙ sym known.eq.ensures.value ∙ known.if-eq.is) in
+  let ports : same_port a.port w.port ≡ true = sym known.same_port.ensures.value ∙ known.if-same_port.is in
+  let hit : has_host (a ∷ known.borrow-next.new) w ≡ true = rw named (rw ports refl) in
+  sym (known.loop-allowed-1.invariant ∙ ap (λ it. has_host it w) step ∙ hit)
+
+pub policy-has_host-loop-allowed-1-preserved {𝓁} : policy-has_host-loop-allowed-1-preserved-goal {𝓁}
+policy-has_host-loop-allowed-1-preserved known =
+  let a = known.in-Some.field-0.now in
+  let w = known.args.wanted.now in
+  let step : known.loop-allowed-1.allowed-iterator ≡ a ∷ known.borrow-next.new =
+    grind (known.next.ensures.value, known.in-Some.is) in
+  let text : known.as_str.result.now ≡ a.host = known.as_str.ensures.value in
+  let text2 : known.as_str-2.result.now ≡ w.host = known.as_str-2.ensures.value in
+  let nope : (list_eq a.host w.host && same_port a.port w.port) ≡ false =
+    elim known.not-then-eq.branch [
+      | inl way ↦
+          let other : list_eq a.host w.host ≡ false =
+            other_host a.host w.host
+              (ap (λ t. text_eq t w.host) (sym text) ∙ ap (λ t. text_eq known.as_str.result.now t) (sym text2)
+                ∙ sym known.eq.ensures.value ∙ way.if-eq.is) in
+          rw other refl
+      | inr way ↦
+          let unfit : same_port a.port w.port ≡ false = sym way.same_port.ensures.value ∙ way.if-same_port.is in
+          grind only unfit
+    ] in
+  let miss : has_host (a ∷ known.borrow-next.new) w ≡ has_host known.borrow-next.new w = rw nope refl in
+  known.loop-allowed-1.invariant ∙ ap (λ it. has_host it w) step ∙ miss
+
+-- ---- Leaving out an equal entry changes no answer
+
+list_same : (xs ys : List ℕ) → list_eq xs ys ≡ true → xs ≡ ys
+list_same [] [] _ = refl
+list_same [] (_ ∷ _) e = absurd (grind only e)
+list_same (_ ∷ _) [] e = absurd (grind only e)
+list_same (x ∷ xs) (y ∷ ys) e =
+  let head : x ≡ y = grind only e in
+  let tail : xs ≡ ys = list_same xs ys (grind only e) in
+  grind only (head, tail)
+
+port_same : (a b : Option ℕ) → same_port a b ≡ true → a ≡ b
+port_same None None _ = refl
+port_same None (Some _) e = absurd (grind only e)
+port_same (Some _) None e = absurd (grind only e)
+port_same (Some p) (Some q) e = ap Some (grind only e)
+
+allowed_append : (hs ys : List policy-AllowedHost) (h : List ℕ) (p : Option ℕ)
+    → allowed_by (hs ++ ys) h p ≡ (allowed_by hs h p || allowed_by ys h p)
+unfolding allowed_by
+allowed_append [] ys h p = refl
+allowed_append (b ∷ rest) ys h p = grind only (allowed_append rest ys h p)
+
+-- An entry equal to one already there allows nothing new.
+allowed_dup : (hs : List policy-AllowedHost) (a : policy-AllowedHost) (h : List ℕ) (p : Option ℕ)
+    → has_host hs a ≡ true → allowed_by (a ∷ []) h p ≡ true → allowed_by hs h p ≡ true
+unfolding allowed_by
+allowed_dup [] a h p found _ = absurd (grind only found)
+allowed_dup (b ∷ rest) a h p found one =
+  by_bool (list_eq b.host a.host && same_port b.port a.port)
+    (λ equal.
+      let hosts : b.host ≡ a.host = list_same b.host a.host (grind only equal) in
+      let ports : b.port ≡ a.port = port_same b.port a.port (grind only equal) in
+      let named : list_eq b.host h ≡ true = rw hosts (grind only one) in
+      let fits : port_fits b.port p ≡ true = rw ports (grind only one) in
+      rw named (rw fits refl))
+    (λ other.
+      let later : allowed_by rest h p ≡ true = allowed_dup rest a h p (grind only (found, other)) one in
+      grind only later)
+
+allowed_add : (hs : List policy-AllowedHost) (a : policy-AllowedHost) (h : List ℕ) (p : Option ℕ)
+    → allowed_by (add_host hs a) h p ≡ (allowed_by hs h p || allowed_by (a ∷ []) h p)
+allowed_add hs a h p =
+  by_bool (has_host hs a)
+    (λ found.
+      let kept : add_host hs a ≡ hs = rw found refl in
+      by_bool (allowed_by (a ∷ []) h p)
+        (λ one. rw kept (rw one (grind only (allowed_dup hs a h p found one))))
+        (λ none. rw kept (rw none (grind))))
+    (λ fresh.
+      let grown : add_host hs a ≡ hs ++ (a ∷ []) = rw fresh refl in
+      rw grown (allowed_append hs (a ∷ []) h p))
+
+allowed_adds : (hs xs : List policy-AllowedHost) (h : List ℕ) (p : Option ℕ)
+    → allowed_by (add_hosts hs xs) h p ≡ (allowed_by hs h p || allowed_by xs h p)
+unfolding allowed_by
+allowed_adds hs [] h p = grind
+allowed_adds hs (a ∷ xs) h p =
+  let later = allowed_adds (add_host hs a) xs h p in
+  let added = allowed_add hs a h p in
+  grind only (later, added)
+
+-- A server answers to a host and port exactly when one of the loopback names, its own
+-- address unless that is the unspecified address, or one of `extra` allows them:
+-- leaving out repeated entries changes no answer.
+pub served_allows : (local : ℕ ⊎ ℕ) (extra : List policy-AllowedHost) (h : List ℕ) (p : Option ℕ)
+    → allowed_by (served_t local extra) h p
+      ≡ (allowed_by loopback_hosts h p
+          || (not (is_unspecified local) && allowed_by (ip_host local ∷ []) h p)
+          || allowed_by extra h p)
+served_allows local extra h p =
+  by_bool (is_unspecified local)
+    (λ any.
+      let outer = allowed_adds loopback_hosts extra h p in
+      rw any (grind only outer))
+    (λ bound.
+      let outer = allowed_adds (add_host loopback_hosts (ip_host local)) extra h p in
+      let inner = allowed_add loopback_hosts (ip_host local) h p in
+      rw bound (grind only (outer, inner)))
+
+-- ---- What `bearer` takes
+
+-- `drop_ows` leaves nothing, or a first byte that is not a space or tab.
+drop_head : (z : List ℕ)
+    → (drop_ows z ≡ []) ⊎ ((c : ℕ) × (cs : List ℕ) × (drop_ows z ≡ c ∷ cs) × (ows_byte c ≡ false))
+drop_head [] = inl refl
+drop_head (b ∷ bs) =
+  by_bool (ows_byte b)
+    (λ blank. rw blank (drop_head bs))
+    (λ kept. rw kept (inr (b, bs, refl, kept)))
+
+drop_snoc : (a : List ℕ) (c : ℕ) → ows_byte c ≡ false → (w : List ℕ) × (drop_ows (a ++ (c ∷ [])) ≡ w ++ (c ∷ []))
+drop_snoc [] c kept = ([], rw kept refl)
+drop_snoc (x ∷ xs) c kept =
+  by_bool (ows_byte x)
+    (λ blank. let r = drop_snoc xs c kept in (r.0, rw blank r.1))
+    (λ other. (x ∷ xs, rw other refl))
+
+drop_keep : (z : List ℕ) → ows_byte (get_or z 0 0) ≡ false → drop_ows z ≡ z
+drop_keep [] _ = refl
+drop_keep (c ∷ cs) kept = rw kept refl
+
+-- A trimmed value is empty, or starts with a byte that is not a space or tab.
+trim_first : (x : List ℕ) → (trim_ows x ≡ []) ⊎ (ows_byte (get_or (trim_ows x) 0 0) ≡ false)
+trim_first x =
+  elim (drop_head x) [
+    | inl e ↦ inl (rw e refl)
+    | inr f ↦
+        let w = drop_snoc (reverse f.1) f.0 f.3 in
+        let shape : trim_ows x ≡ f.0 ∷ reverse w.0 =
+          ap (λ y. reverse (drop_ows (reverse y))) f.2
+            ∙ ap (λ y. reverse (drop_ows y)) (reverse-cons f.0 f.1)
+            ∙ ap reverse w.1 ∙ reverse-append w.0 (f.0 ∷ []) in
+        inr (rw shape f.3)
+  ]
+
+-- ... and ends with one.
+trim_last : (x : List ℕ) → (trim_ows x ≡ []) ⊎ (ows_byte (get_or (reverse (trim_ows x)) 0 0) ≡ false)
+trim_last x =
+  let y = drop_ows x in
+  let back : reverse (trim_ows x) ≡ drop_ows (reverse y) = reverse-reverse (drop_ows (reverse y)) in
+  elim (drop_head (reverse y)) [
+    | inl e ↦ inl (ap reverse e)
+    | inr f ↦ inr (rw (back ∙ f.2) f.3)
+  ]
+
+token_of_trim : (x : List ℕ) → all text_byte x ≡ true → eqb (length (trim_ows x)) 0 ≡ false
+    → bearer_token (trim_ows x) ≡ true
+token_of_trim x text full =
+  let texts : all text_byte (trim_ows x) ≡ true = all_trim text_byte x text in
+  elim (trim_first x) [
+    | inl e ↦ absurd (grind only (full, ap length e))
+    | inr first ↦
+        elim (trim_last x) [
+          | inl e ↦ absurd (grind only (full, ap length e))
+          | inr last ↦ grind only (full, texts, first, last)
+        ]
+  ]
+
+-- Every token `bearer_t` gives is a `bearer_token`.
+bearer_t_token : (fields : List (List ℕ × List ℕ)) (t : List ℕ) → bearer_t fields ≡ Some t → bearer_token t ≡ true
+bearer_t_token fields t got =
+  by_bool (eqb (count_name fields authorization_name) 1)
+    (λ one.
+      on_opt (first_value fields authorization_name)
+        (λ none. absurd (grind only (got, one, none)))
+        (λ v first.
+          by_bool (all text_byte v)
+            (λ text.
+              let sel : bearer_t fields ≡ bearer_of v = rw (one, first, text) refl in
+              on_opt (find_byte v 32)
+                (λ miss.
+                  let gone : bearer_of v ≡ None = rw miss refl in
+                  absurd (grind only (sym sel ∙ got, gone)))
+                (λ sp at.
+                  let rest = trim_ows (drop (sp + 1) v) in
+                  let pick : bearer_of v ≡ cond (same_ci (take sp v) bearer_scheme && not (eqb (length rest) 0)) (Some rest) None =
+                    rw at refl in
+                  let gave : cond (same_ci (take sp v) bearer_scheme && not (eqb (length rest) 0)) (Some rest) None ≡ Some t =
+                    sym pick ∙ sym sel ∙ got in
+                  by_bool (same_ci (take sp v) bearer_scheme && not (eqb (length rest) 0))
+                    (λ ok.
+                      let is : rest ≡ t = grind only (gave, ok) in
+                      subst (λ y. bearer_token y ≡ true) is
+                        (token_of_trim (drop (sp + 1) v) (all_drop text_byte (sp + 1) v text) (grind only ok)))
+                    (λ bad. absurd (grind only (gave, bad)))))
+            (λ other. absurd (grind only (got, one, first, other)))))
+    (λ many. absurd (grind only (got, many)))
+
+token_clause : {S : Type 0} (get : S → List ℕ) (fields : List (List ℕ × List ℕ)) (r : Option S)
+    → elim r [ None ↦ bearer_t fields ≡ None | Some t ↦ bearer_t fields ≡ Some (get t) ]
+    → elim r [ None ↦ ⊤ | Some t ↦ bearer_token (get t) ≡ true ]
+token_clause get fields None _ = tt
+token_clause get fields (Some t) got = bearer_t_token fields (get t) got
+
+pub policy-bearer-returns-clause-token {𝓁} : policy-bearer-returns-clause-token-goal {𝓁}
+policy-bearer-returns-clause-token known =
+  token_clause (λ t. t.now) known.args.head.now.headers.entries known.after-if-eq_ignore_ascii_case.value
+    (policy-bearer-returns known)
+
+-- A `bearer_token` is its own trim.
+trim_keeps : (t : List ℕ) → bearer_token t ≡ true → trim_ows t ≡ t
+trim_keeps t ok =
+  let a : drop_ows t ≡ t = drop_keep t (grind only ok) in
+  let b : drop_ows (reverse t) ≡ reverse t = drop_keep (reverse t) (grind only ok) in
+  ap (λ y. reverse (drop_ows (reverse y))) a ∙ ap reverse b ∙ reverse-reverse t
+
+-- A scheme that is `bearer` in some case is six letters.
+scheme_letters : (s target : List ℕ) → in_lowercase s ≡ target → all is_ascii_lowercase target ≡ true
+    → (all text_byte s ≡ true) × (find_byte s 32 ≡ None)
+scheme_letters [] [] _ _ = (refl, refl)
+scheme_letters [] (_ ∷ _) e _ = absurd (grind only e)
+scheme_letters (_ ∷ _) [] e _ = absurd (grind only e)
+scheme_letters (x ∷ xs) (y ∷ ys) e lower =
+  let head : to_ascii_lowercase x ≡ y = grind only e in
+  let tail : in_lowercase xs ≡ ys = grind only e in
+  let later = scheme_letters xs ys tail (grind only lower) in
+  let letter : is_ascii_lowercase y ≡ true = grind only lower in
+  let text : text_byte x ≡ true = grind only (head, letter) in
+  let other : eqb x 32 ≡ false = grind only (head, letter) in
+  (grind only (text, later.0), grind only (find_cons x xs 32, other, later.1))
+
+-- And `bearer` takes every `bearer_token`: the one `Authorization` field
+-- `Bearer <token>`, with the scheme in any case.
+pub bearer_takes : (fields : List (List ℕ × List ℕ)) (s t : List ℕ)
+    → count_name fields authorization_name ≡ 1
+    → first_value fields authorization_name ≡ Some (s ++ (32 ∷ t))
+    → same_ci s bearer_scheme ≡ true
+    → bearer_token t ≡ true
+    → bearer_t fields ≡ Some t
+bearer_takes fields s t one first named ok =
+  let lowered : in_lowercase s ≡ in_lowercase bearer_scheme = list_same (in_lowercase s) (in_lowercase bearer_scheme) named in
+  let letters = scheme_letters s (in_lowercase bearer_scheme) lowered refl in
+  let tokens : all text_byte t ≡ true = grind only ok in
+  let text : all text_byte (s ++ (32 ∷ t)) ≡ true = all_app text_byte s (32 ∷ t) letters.0 (grind only tokens) in
+  let trimmed : trim_ows t ≡ t = trim_keeps t ok in
+  let full : eqb (length t) 0 ≡ false = grind only ok in
+  rw (one, first, text) (rw (find_at s t 32 letters.1) (rw (take_front s (32 ∷ t)) (rw (drop_past s t 32)
+    (rw trimmed (rw named (rw full refl))))))

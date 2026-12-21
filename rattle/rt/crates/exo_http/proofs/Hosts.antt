@@ -14,7 +14,7 @@ from Rattle.exo_http_rt.crate.needs use
     parse-path_start-returns-then-b-eq63-goal, parse-path_start-returns-in-None-goal,
     parse-path_start-loop-rest-preserved-goal,
     policy-after_scheme-returns-in-None-goal, policy-after_scheme-returns-then-slashes-goal,
-    policy-after_scheme-loop-rest-preserved-goal, policy-target_authority-returns-goal,
+    policy-after_scheme-loop-rest-preserved-goal,
     policy-split_bracketed-returns-in_err-host-goal, policy-split_bracketed-returns-in_err-after-goal,
     policy-split_bracketed-returns-then-not-all_ipv6-goal, policy-split_bracketed-returns-goal,
     policy-split_plain-returns-in_err-digits-goal, policy-name_host-returns-in-Err-goal,
@@ -197,7 +197,7 @@ missed_get : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} {result : Optio
 missed_get {Fits = Fits} {Picks = Picks} got is = subst (λ it. Gets Fits Picks it) is got
 
 -- A range that fits gives the part it picks.
-slice_some : {A : Type 0} {Fits : Type 0} (now : A → List ℕ) (want : List ℕ) (spec : Option (List ℕ))
+pub slice_some : {A : Type 0} {Fits : Type 0} (now : A → List ℕ) (want : List ℕ) (spec : Option (List ℕ))
     (r : Option A)
     → Gets Fits (λ part. now part ≡ want) r → Fits → spec ≡ Some want
     → elim r [ None ↦ spec ≡ None | Some part ↦ spec ≡ Some (now part) ]
@@ -293,51 +293,6 @@ policy-after_scheme-loop-rest-preserved known =
   known.loop-rest.invariant ∙ ap after_sep step ∙ skip
 
 -- ---- `target_authority`
-
-target_at : (b : ℕ) (rest after : List ℕ)
-    → (eqb b 47 || (eqb b 42 && eqb (length rest) 0)) ≡ false
-    → after_sep (b ∷ rest) ≡ Some after
-    → target_authority (b ∷ rest) ≡ Some (take (path_start after) after)
-target_at b rest after plain found = rw (plain, found) refl
-
-pub policy-target_authority-returns {𝓁} : policy-target_authority-returns-goal {𝓁}
-unfolding after_sep
-policy-target_authority-returns known =
-  let after = known.in_ok-after.field-0.now in
-  let found : after_sep known.args.target.now ≡ Some after =
-    grind (known.after_scheme-after.ensures.value, known.in_ok-after.is) in
-  let spec : target_authority known.args.target.now ≡ Some (take (path_start after) after) =
-    elim known.after-match-split_first.branch [
-      | inl way ↦
-          let b = way.in-Some.field-0.0.now in
-          let tail = way.in-Some.field-0.1.now in
-          let step : known.args.target.now ≡ b ∷ tail = grind (known.split_first.ensures.value, way.in-Some.is) in
-          let star : eqb b 42 ≡ true = grind only way.in_42.is in
-          let slash : eqb b 47 ≡ false = grind only way.in_42.is in
-          let long : eqb (length tail) 0 ≡ false = sym way.is_empty.ensures.value ∙ way.if-is_empty.is in
-          let plain : (eqb b 47 || (eqb b 42 && eqb (length tail) 0)) ≡ false = rw (slash, star, long) refl in
-          subst (λ t. target_authority t ≡ Some (take (path_start after) after)) (sym step)
-            (target_at b tail after plain (subst (λ t. after_sep t ≡ Some after) step found))
-      | inr way ↦ elim way.match-split_first.branch [
-          | inl w ↦
-              let b = w.in-Some.field-0.0.now in
-              let tail = w.in-Some.field-0.1.now in
-              let step : known.args.target.now ≡ b ∷ tail = grind (known.split_first.ensures.value, w.in-Some.is) in
-              let other : (eqb b 47 ≡ false) × (eqb b 42 ≡ false) = grind (w.in_default.is) in
-              let plain : (eqb b 47 || (eqb b 42 && eqb (length tail) 0)) ≡ false = rw (other.0, other.1) refl in
-              subst (λ t. target_authority t ≡ Some (take (path_start after) after)) (sym step)
-                (target_at b tail after plain (subst (λ t. after_sep t ≡ Some after) step found))
-          | inr w ↦
-              let size : length known.args.target.now ≡ 0 =
-                grind (known.split_first.ensures.value, w.in-None.is) in
-              let ended : known.args.target.now ≡ [] = empty_of_length known.args.target.now size in
-              let gone : after_sep [] ≡ Some after = subst (λ t. after_sep t ≡ Some after) ended found in
-              absurd (grind only gone)
-        ]
-    ] in
-  slice_some (λ part. part.now) (take known.path_start.result after) (target_authority known.args.target.now)
-    known.get.result known.get.ensures.value known.path_start.ensures.fits
-    (spec ∙ ap (λ n. Some (take n after)) (sym known.path_start.ensures.value))
 
 -- ---- `name_host`, `split_plain` and `split_bracketed`
 

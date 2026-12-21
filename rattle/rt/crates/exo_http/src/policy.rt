@@ -16,6 +16,7 @@ pub fn bearer(head: &Head) -> Option<&str>
         | Some token ↦ specs.bearer_t head.now.headers.entries ≡ Some token.now
         ]
     }
+    ensures token { elim result [ None ↦ ⊤ | Some token ↦ specs.bearer_token token.now ≡ true ] }
 {
     let value = match head.headers.one("authorization") {
         One::Single(value) => value,
@@ -27,9 +28,6 @@ pub fn bearer(head: &Head) -> Option<&str>
     let token = trim_ows(text.get(space.saturating_add(1)..)?);
     if scheme.eq_ignore_ascii_case(b"bearer") && !token.is_empty() { ascii_text(token) } else { None }
 }
-
-/// The loopback names every hosted server answers to, whatever its flags.
-const LOOPBACK_NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 
 /// A name the `Host` of a request may give: a host name or IP address, lower-case, an
 /// IPv6 address without its brackets, and the one port it must come with, or `None` for
@@ -46,30 +44,39 @@ impl AllowedHost {
     /// address. `None` for anything else, such as a path, a scheme, user information or
     /// a wildcard.
     #[total]
-    pub fn parse(value: &str) -> Option<AllowedHost> {
+    pub fn parse(value: &str) -> Option<AllowedHost>
+        ensures {
+            (trimmed : List ℕ) × specs.TrimsSpace value.now trimmed
+            × (specs.host_pair result ≡ specs.split_t trimmed)
+        }
+    {
         split_authority(value.trim())
     }
 
     /// `ip`, on any port.
     #[total]
-    pub fn ip(ip: IpAddr) -> AllowedHost {
+    pub fn ip(ip: IpAddr) -> AllowedHost
+        ensures { result ≡ specs.ip_host ip }
+    {
         AllowedHost { host: ip.to_string(), port: None }
     }
 
     /// As a `Host` header would write it: an IPv6 address in brackets, then the port.
     #[total]
-    pub fn authority(&self) -> String {
+    pub fn authority(&self) -> String
+        ensures { result ≡ specs.authority_t self.now.host self.now.port }
+    {
         let mut out = String::new();
-        if self.host.contains(':') {
+        if find_byte(self.host.as_bytes(), b':').is_some() {
             out.push('[');
-            out.push_str(&self.host);
+            out.push_str(self.host.as_str());
             out.push(']');
         } else {
-            out.push_str(&self.host);
+            out.push_str(self.host.as_str());
         }
         if let Some(port) = self.port {
             out.push(':');
-            out.push_str(&port.to_string());
+            out.push_str(port.to_string().as_str());
         }
         out
     }
@@ -204,21 +211,56 @@ fn parse_port(digits: &[u8]) -> Option<u16>
 /// address it is bound to unless that is the wildcard address, and `extra`, the
 /// `--allowed-host` values.
 #[total]
-pub fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost> {
+pub fn hosts_served(local: IpAddr, extra: &[AllowedHost]) -> Vec<AllowedHost>
+    ensures { result ≡ specs.served_t local extra.now }
+{
     let mut hosts: Vec<AllowedHost> = Vec::new();
-    for name in LOOPBACK_NAMES {
-        hosts.push(AllowedHost { host: name.to_string(), port: None });
-    }
-    let bound = AllowedHost::ip(local);
-    if !local.is_unspecified() && !hosts.contains(&bound) {
-        hosts.push(bound);
+    hosts.push(AllowedHost { host: String::from("localhost"), port: None });
+    hosts.push(AllowedHost { host: String::from("127.0.0.1"), port: None });
+    hosts.push(AllowedHost { host: String::from("::1"), port: None });
+    if !local.is_unspecified() {
+        add_host(&mut hosts, AllowedHost::ip(local));
     }
     for host in extra {
-        if !hosts.contains(host) {
-            hosts.push(host.clone());
-        }
+        add_host(&mut hosts, AllowedHost { host: String::from(host.host.as_str()), port: host.port });
     }
     hosts
+}
+
+/// Adds `host` unless an equal one is there already.
+#[total]
+fn add_host(hosts: &mut Vec<AllowedHost>, host: AllowedHost)
+    ensures { hosts.new ≡ specs.add_host hosts.old host }
+{
+    if !has_host(hosts, &host) {
+        hosts.push(host);
+    }
+}
+
+/// Whether one of `hosts` has the same host and the same port as `wanted`.
+#[total]
+fn has_host(hosts: &[AllowedHost], wanted: &AllowedHost) -> bool
+    ensures { result ≡ specs.has_host hosts.now wanted.now }
+{
+    for allowed in hosts {
+        if allowed.host.as_str() == wanted.host.as_str() && same_port(allowed.port, wanted.port) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn same_port(a: Option<u16>, b: Option<u16>) -> bool
+    ensures { result ≡ specs.same_port a b }
+{
+    match a {
+        None => b.is_none(),
+        Some(p) => match b {
+            Some(q) => p == q,
+            None => false,
+        },
+    }
 }
 
 /// Whether `authority` (a `Host` value, or the authority of an absolute-form target)
@@ -273,7 +315,9 @@ pub enum Refusal {
 impl Refusal {
     /// The message of the reference's `403` body (contract 3.3, code `refused`).
     #[total]
-    pub fn message(self) -> &'static str {
+    pub fn message(self) -> &'static str
+        ensures { result.now ≡ specs.refusal_message self }
+    {
         match self {
             Refusal::Origin => {
                 "a request with an Origin header is not served: no browser client is supported"
@@ -323,6 +367,20 @@ fn target_authority(target: &[u8]) -> Option<&[u8]>
         ]
     }
 {
+    let (start, end) = authority_span(target)?;
+    target.get(start..end)
+}
+
+/// Where the authority of an absolute-form target starts and ends: after the first
+/// `://`, up to the first `/` or `?`. `None` for an origin-form target, for `*`, and for
+/// a target with no `://`.
+#[total]
+pub(crate) fn authority_span(target: &[u8]) -> Option<(usize, usize)>
+    ensures { result ≡ specs.authority_span target.now }
+    ensures fits {
+        elim result [ None ↦ ⊤ | Some span ↦ (span.0 ≤ span.1) × (span.1 ≤ length target.now) ]
+    }
+{
     match target.split_first() {
         Some((&b'/', _)) => return None,
         Some((&b'*', tail)) => {
@@ -333,7 +391,8 @@ fn target_authority(target: &[u8]) -> Option<&[u8]>
         _ => {}
     }
     let after = after_scheme(target)?;
-    after.get(..path_start(after))
+    let start = target.len().saturating_sub(after.len());
+    Some((start, start.saturating_add(path_start(after))))
 }
 
 /// What follows the first `://`.

@@ -48,7 +48,18 @@ impl Config {
     /// an answer, a connection beyond the cap closed as it comes in. `allow_remote`
     /// adds the cap of 32 connections from one source.
     #[total]
-    pub fn contract(allow_remote: bool) -> Config {
+    pub fn contract(allow_remote: bool) -> Config
+        ensures {
+            (result.limits.max_request_line ≡ 8192) × (result.limits.max_header_line ≡ 8192)
+            × (result.limits.max_headers ≡ 100) × (result.limits.max_head_bytes ≡ 65536)
+            × (specs.nanos result.head_timeout ≡ 10 * 10 ^ 9)
+            × (result.body_timeout ≡ None) × (result.write_timeout ≡ None)
+            × (result.max_connections ≡ 128) × (result.max_per_source ≡ specs.source_cap allow_remote)
+            × (result.max_requests ≡ 1000) × (specs.nanos result.ping_every ≡ 15 * 10 ^ 9)
+            × (result.refuse_with_503 ≡ false) × (result.send_date ≡ true)
+            × (specs.nanos result.linger ≡ 500 * 10 ^ 6)
+        }
+    {
         Config {
             limits: Limits::standard(),
             head_timeout: Duration::from_secs(10),
@@ -154,12 +165,16 @@ impl Server {
 
     /// The address bound, with the port the system chose for port 0.
     #[total]
-    pub fn local_addr(&self) -> SocketAddr {
+    pub fn local_addr(&self) -> SocketAddr
+        ensures { result ≡ self.now.local }
+    {
         self.local
     }
 
     #[total]
-    pub fn stopper(&self) -> Stopper {
+    pub fn stopper(&self) -> Stopper
+        ensures { result.wake ≡ specs.wake_t self.now.local }
+    {
         let mut wake = self.local;
         if wake.ip().is_unspecified() {
             match wake {
@@ -251,7 +266,9 @@ pub(crate) fn forget_closed(open: &mut Vec<Open>) {
 
 /// Whether one more connection from `source` is within the limits.
 #[total]
-pub(crate) fn has_room(open: &[Open], source: Source, total: usize, per_source: Option<usize>) -> bool {
+pub(crate) fn has_room(open: &[Open], source: Source, total: usize, per_source: Option<usize>) -> bool
+    ensures { result ≡ specs.has_room_t open.now source total per_source }
+{
     if open.len() >= total {
         return false;
     }
@@ -260,12 +277,29 @@ pub(crate) fn has_room(open: &[Open], source: Source, total: usize, per_source: 
         Some(most) => {
             let mut from = 0usize;
             for entry in open {
-                if entry.source == source {
+                if same_source(entry.source, source) {
                     from = from.saturating_add(1);
                 }
             }
             from < most
         }
+    }
+}
+
+/// `Source`'s `==`, written out so that its contract can be stated.
+#[total]
+fn same_source(a: Source, b: Source) -> bool
+    ensures { result ≡ specs.same_source a b }
+{
+    match a {
+        Source::V4(x) => match b {
+            Source::V4(y) => x == y,
+            Source::V6(_) => false,
+        },
+        Source::V6(x) => match b {
+            Source::V4(_) => false,
+            Source::V6(y) => x == y,
+        },
     }
 }
 
@@ -569,7 +603,9 @@ fn write_events<S: EventStream>(stream: &TcpStream, mut events: S, chunked: bool
 }
 
 #[total]
-fn frame(event: &Event, chunked: bool, out: &mut Vec<u8>) {
+fn frame(event: &Event, chunked: bool, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.framed_event chunked event.now }
+{
     if chunked {
         let mut bytes = Vec::new();
         encode_event(event, &mut bytes);

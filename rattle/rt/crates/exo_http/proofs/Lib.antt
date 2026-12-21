@@ -7,6 +7,10 @@ pub mod Policy
 pub mod RoundTrip
 pub mod Date
 pub mod Hosts
+pub mod Allowed
+pub mod Span
+pub mod Trim
+pub mod Room
 
 from Prim.Native.Nat use suc, zero, ◌^◌
 from RattleTyping.Ranges use length_in

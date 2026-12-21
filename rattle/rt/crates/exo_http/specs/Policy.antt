@@ -8,13 +8,18 @@
 -- The policy twins state the `Host` and port rules of contract 7.4 on bytes.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌^◌
-from Rattle.exo_http_rt.specs.Rfc9112 use all, decimal_digits, hex_digits, list_eq, first_value, count_name, trim_ows, find_byte, has_byte
-from Rattle.std.specs.System.Net use segments_of
+from Rattle.exo_http_rt.specs.Rfc9112 use all, decimal_digits, hex_digits, list_eq, first_value, count_name, trim_ows, find_byte, has_byte, ows_byte, encode_chunk
+from Rattle.std.specs.System.Net use segments_of, ip_text, SocketV4, SocketV6
+from Rattle.std.specs.System.NetRanges use is_unspecified, ip_of, with_ip, is_v4
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.core.specs.Text.Str.Pattern use Trims
+from Rattle.core.specs.Text.Char use is_whitespace
 from native.List use get_or
 from std.List use reverse
 from Rattle.core.specs.Text.Str use in_lowercase
 from Rattle.core.specs.Text.Char use is_ascii_alphanumeric, is_ascii_digit, is_ascii_hexdigit
-from Rattle.exo_http_rt.types use response-Event, policy-AllowedHost, policy-Refusal, Origin, Host, parse-Version, Http10, Http11
+from Rattle.exo_http_rt.types use response-Event, policy-AllowedHost, policy-Refusal, Origin, Host, parse-Version, Http10, Http11,
+    policy-Source, V4, V6, server-Open
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, not, take, true,
     inl, inr, ◌++◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌, ◌⊎◌
@@ -190,6 +195,15 @@ bearer_of v =
         (Some (trim_ows (drop (sp + 1) v))) None
   ]
 
+-- What `bearer` takes as a token: one or more text bytes, the first and the last of them
+-- neither a space nor a tab. That is wider than RFC 6750's
+-- `b64token = 1*( ALPHA / DIGIT / "-" / "." / "_" / "~" / "+" / "/" ) *"="`: a token may
+-- hold any visible ASCII byte, and spaces and tabs inside it, as the twin's does.
+abbrev pub bearer_token : List ℕ → Bool
+bearer_token t =
+  not (eqb (length t) 0) && all text_byte t
+    && not (ows_byte (get_or t 0 0)) && not (ows_byte (get_or (reverse t) 0 0))
+
 -- The token of the one `Authorization` field, when its value is text.
 abbrev pub bearer_t : List (List ℕ × List ℕ) → Option (List ℕ)
 bearer_t fields =
@@ -275,6 +289,44 @@ target_authority (b ∷ rest) =
   cond (eqb b 47 || (eqb b 42 && eqb (length rest) 0)) None
     (elim (after_sep (b ∷ rest)) [ None ↦ None | Some after ↦ Some (take (path_start after) after) ])
 
+-- Where that authority starts and ends in the target.
+abbrev pub authority_span : List ℕ → Option (ℕ × ℕ)
+authority_span [] = None
+authority_span (b ∷ rest) =
+  cond (eqb b 47 || (eqb b 42 && eqb (length rest) 0)) None
+    (elim (after_sep (b ∷ rest)) [
+       None ↦ None
+     | Some after ↦
+         Some (length (b ∷ rest) - length after, length (b ∷ rest) - length after + path_start after)
+     ])
+
+-- ---- The path and query of a target (RFC 9112 section 3.2, RFC 3986 section 3)
+
+-- Where the target goes on after the scheme and authority of an absolute form; the whole
+-- of any other form.
+abbrev pub rest_start : List ℕ → ℕ
+rest_start t = elim (authority_span t) [ None ↦ 0 | Some span ↦ span.1 ]
+
+-- Where a path ends: at the first `?`, or at the end.
+abbrev pub query_mark : List ℕ → ℕ
+query_mark rest = elim (find_byte rest 63) [ None ↦ length rest | Some q ↦ q ]
+
+-- The path: up to the first `?`, and `/` when that is empty. RFC 9110 section 4.2.3
+-- reads an empty path of an absolute form as `/`; the twin also gives `/` for any other
+-- target with nothing before its `?` (`?x`, or an empty target), and so does this.
+abbrev pub path_t : List ℕ → List ℕ
+path_t t =
+  cond (eqb (query_mark (drop (rest_start t) t)) 0) (47 ∷ [])
+    (take (query_mark (drop (rest_start t) t)) (drop (rest_start t) t))
+
+-- The query: what follows the first `?`, if there is one.
+abbrev pub query_t : List ℕ → Option (List ℕ)
+query_t t =
+  elim (find_byte (drop (rest_start t) t) 63) [
+    None ↦ None
+  | Some q ↦ Some (drop (q + 1) (drop (rest_start t) t))
+  ]
+
 -- ---- The refusal (contract 7.4)
 
 -- Exactly one `Host` field, of text, that names one of `hosts`.
@@ -322,3 +374,132 @@ v6_name s =
   hex_digits (get_or s 0 0) ++ (58 ∷ []) ++ hex_digits (get_or s 1 0) ++ (58 ∷ [])
     ++ hex_digits (get_or s 2 0) ++ (58 ∷ []) ++ hex_digits (get_or s 3 0)
     ++ (58 ∷ 58 ∷ 47 ∷ 54 ∷ 52 ∷ [])
+
+-- ---- Allowed hosts, read from a flag and written back
+
+-- `str::trim`: the text without the white space (Unicode `White_Space`) at either end.
+abbrev pub TrimsSpace : List ℕ → List ℕ → Type 0
+TrimsSpace whole rest = Trims is_whitespace whole rest
+
+-- As a `Host` field gives a name: one with a colon (an IPv6 address) in brackets, then
+-- `:` and the port in decimal, if there is one (RFC 9110 section 7.2, RFC 3986 section 3.2.2).
+abbrev pub port_suffix : Option ℕ → List ℕ
+port_suffix None = []
+port_suffix (Some n) = 58 ∷ of_natural n
+
+abbrev pub authority_t : List ℕ → Option ℕ → List ℕ
+authority_t host p = cond (has_byte host 58) (91 ∷ (host ++ (93 ∷ []))) host ++ port_suffix p
+
+-- `ip` on any port.
+abbrev pub ip_host : ℕ ⊎ ℕ → policy-AllowedHost
+ip_host a = record { host = ip_text a; port = None }
+
+-- ---- The hosts a server answers to
+
+abbrev pub same_port : Option ℕ → Option ℕ → Bool
+same_port None None = true
+same_port None (Some q) = false
+same_port (Some p) None = false
+same_port (Some p) (Some q) = eqb p q
+
+-- Whether `hosts` has an entry with the same host and the same port.
+abbrev pub has_host : List policy-AllowedHost → policy-AllowedHost → Bool
+has_host [] a = false
+has_host (b ∷ rest) a = (list_eq b.host a.host && same_port b.port a.port) || has_host rest a
+
+abbrev pub add_host : List policy-AllowedHost → policy-AllowedHost → List policy-AllowedHost
+add_host hosts a = cond (has_host hosts a) hosts (hosts ++ (a ∷ []))
+
+abbrev pub add_hosts : List policy-AllowedHost → List policy-AllowedHost → List policy-AllowedHost
+add_hosts hosts [] = hosts
+add_hosts hosts (a ∷ more) = add_hosts (add_host hosts a) more
+
+-- `localhost`, `127.0.0.1` and `::1`, on any port.
+abbrev pub loopback_hosts : List policy-AllowedHost
+loopback_hosts =
+  record { host = 108 ∷ 111 ∷ 99 ∷ 97 ∷ 108 ∷ 104 ∷ 111 ∷ 115 ∷ 116 ∷ []; port = None }
+  ∷ record { host = 49 ∷ 50 ∷ 55 ∷ 46 ∷ 48 ∷ 46 ∷ 48 ∷ 46 ∷ 49 ∷ []; port = None }
+  ∷ record { host = 58 ∷ 58 ∷ 49 ∷ []; port = None }
+  ∷ []
+
+-- The hosts a server bound to `local` answers to: the loopback names, then `local` on
+-- any port unless it is the unspecified address (`0.0.0.0` or `::`), then `extra`, each
+-- left out if an equal entry is there already.
+abbrev pub served_t : ℕ ⊎ ℕ → List policy-AllowedHost → List policy-AllowedHost
+served_t local extra =
+  add_hosts (cond (is_unspecified local) loopback_hosts (add_host loopback_hosts (ip_host local))) extra
+
+-- ---- Small accessors
+
+-- A field value as text: `None` unless every byte is text (tab, or 0x20 to 0x7e).
+abbrev pub text_value : Option (List ℕ) → Option (List ℕ)
+text_value None = None
+text_value (Some v) = cond (all text_byte v) (Some v) None
+
+-- The `403` body of each refusal (contract 3.3, code `refused`).
+abbrev pub refusal_message : policy-Refusal → List ℕ
+refusal_message Origin =
+  97 ∷ 32 ∷ 114 ∷ 101 ∷ 113 ∷ 117 ∷ 101 ∷ 115 ∷ 116 ∷ 32 ∷ 119 ∷ 105 ∷ 116 ∷ 104 ∷ 32 ∷ 97 ∷ 110 ∷ 32 ∷ 79 ∷ 114 ∷ 105 ∷ 103 ∷ 105 ∷ 110 ∷ 32 ∷ 104 ∷ 101 ∷ 97 ∷ 100 ∷ 101 ∷ 114 ∷ 32 ∷ 105 ∷ 115 ∷ 32 ∷ 110 ∷ 111 ∷ 116 ∷ 32 ∷ 115 ∷ 101 ∷ 114 ∷ 118 ∷ 101 ∷ 100 ∷ 58 ∷ 32 ∷ 110 ∷ 111 ∷ 32 ∷ 98 ∷ 114 ∷ 111 ∷ 119 ∷ 115 ∷ 101 ∷ 114 ∷ 32 ∷ 99 ∷ 108 ∷ 105 ∷ 101 ∷ 110 ∷ 116 ∷ 32 ∷ 105 ∷ 115 ∷ 32 ∷ 115 ∷ 117 ∷ 112 ∷ 112 ∷ 111 ∷ 114 ∷ 116 ∷ 101 ∷ 100 ∷ []
+refusal_message Host =
+  116 ∷ 104 ∷ 101 ∷ 32 ∷ 72 ∷ 111 ∷ 115 ∷ 116 ∷ 32 ∷ 111 ∷ 102 ∷ 32 ∷ 116 ∷ 104 ∷ 105 ∷ 115 ∷ 32 ∷ 114 ∷ 101 ∷ 113 ∷ 117 ∷ 101 ∷ 115 ∷ 116 ∷ 32 ∷ 105 ∷ 115 ∷ 32 ∷ 110 ∷ 111 ∷ 116 ∷ 32 ∷ 97 ∷ 32 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ 32 ∷ 116 ∷ 104 ∷ 105 ∷ 115 ∷ 32 ∷ 115 ∷ 101 ∷ 114 ∷ 118 ∷ 101 ∷ 114 ∷ 32 ∷ 97 ∷ 110 ∷ 115 ∷ 119 ∷ 101 ∷ 114 ∷ 115 ∷ 32 ∷ 116 ∷ 111 ∷ 59 ∷ 32 ∷ 116 ∷ 104 ∷ 101 ∷ 32 ∷ 111 ∷ 112 ∷ 101 ∷ 114 ∷ 97 ∷ 116 ∷ 111 ∷ 114 ∷ 32 ∷ 97 ∷ 100 ∷ 100 ∷ 115 ∷ 32 ∷ 110 ∷ 97 ∷ 109 ∷ 101 ∷ 115 ∷ 32 ∷ 119 ∷ 105 ∷ 116 ∷ 104 ∷ 32 ∷ 45 ∷ 45 ∷ 97 ∷ 108 ∷ 108 ∷ 111 ∷ 119 ∷ 101 ∷ 100 ∷ 45 ∷ 104 ∷ 111 ∷ 115 ∷ 116 ∷ []
+
+abbrev pub content_type_name : List ℕ
+content_type_name = 99 ∷ 111 ∷ 110 ∷ 116 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 116 ∷ 121 ∷ 112 ∷ 101 ∷ []
+
+abbrev pub text_plain : List ℕ
+text_plain = 116 ∷ 101 ∷ 120 ∷ 116 ∷ 47 ∷ 112 ∷ 108 ∷ 97 ∷ 105 ∷ 110 ∷ 59 ∷ 32 ∷ 99 ∷ 104 ∷ 97 ∷ 114 ∷ 115 ∷ 101 ∷ 116 ∷ 61 ∷ 117 ∷ 116 ∷ 102 ∷ 45 ∷ 56 ∷ []
+
+abbrev pub application_json : List ℕ
+application_json = 97 ∷ 112 ∷ 112 ∷ 108 ∷ 105 ∷ 99 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ 47 ∷ 106 ∷ 115 ∷ 111 ∷ 110 ∷ []
+
+-- The headers of an event stream, as rmcp sends them.
+abbrev pub event_headers : List (List ℕ × List ℕ)
+event_headers =
+  (content_type_name, 116 ∷ 101 ∷ 120 ∷ 116 ∷ 47 ∷ 101 ∷ 118 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 115 ∷ 116 ∷ 114 ∷ 101 ∷ 97 ∷ 109 ∷ [])
+  ∷ (99 ∷ 97 ∷ 99 ∷ 104 ∷ 101 ∷ 45 ∷ 99 ∷ 111 ∷ 110 ∷ 116 ∷ 114 ∷ 111 ∷ 108 ∷ [], 110 ∷ 111 ∷ 45 ∷ 99 ∷ 97 ∷ 99 ∷ 104 ∷ 101 ∷ [])
+  ∷ (120 ∷ 45 ∷ 97 ∷ 99 ∷ 99 ∷ 101 ∷ 108 ∷ 45 ∷ 98 ∷ 117 ∷ 102 ∷ 102 ∷ 101 ∷ 114 ∷ 105 ∷ 110 ∷ 103 ∷ [], 110 ∷ 111 ∷ [])
+  ∷ []
+
+-- `Response::asks_close`: a field named `connection` (in any case) whose value, trimmed
+-- of white space as `str::trim` trims it, is `close` (in any case). `trim` is stated as
+-- a relation; `proofs/Trim.antt` shows that it trims a text in one way only.
+abbrev pub Closes : (name value : List ℕ) → Type 0
+Closes name value =
+  (same_ci name connection_field ≡ true) × ((t : List ℕ) × TrimsSpace value t × (same_ci t close_token ≡ true))
+
+unfoldable pub AsksClose : List (List ℕ × List ℕ) → Type 0
+AsksClose [] = ⊥
+AsksClose (h ∷ hs) = Closes h.0 h.1 ⊎ AsksClose hs
+
+-- `Config::contract`: 32 connections from one source when remote clients are allowed.
+abbrev pub source_cap : Bool → Option ℕ
+source_cap allow_remote = cond allow_remote (Some 32) None
+
+-- `frame`: an event as the stream writes it, in a chunk when the body is chunked.
+abbrev pub framed_event : Bool → response-Event → List ℕ
+framed_event chunked e = cond chunked (encode_chunk (event_wire e)) (event_wire e)
+
+-- Two sources are the same when they are of one kind with the same octets or segments.
+abbrev pub same_source : policy-Source → policy-Source → Bool
+same_source (V4 a) (V4 b) = list_eq a b
+same_source (V6 a) (V6 b) = list_eq a b
+same_source _ _ = false
+
+-- How many open connections come from `s`.
+abbrev pub count_source : List server-Open → policy-Source → ℕ
+count_source [] s = 0
+count_source (o ∷ os) s = cond (same_source o.source s) (suc (count_source os s)) (count_source os s)
+
+-- Room for one more connection from `s`: fewer than `total` open, and fewer than the
+-- cap from `s`, if there is one.
+abbrev pub has_room_t : List server-Open → policy-Source → ℕ → Option ℕ → Bool
+has_room_t conns s total cap =
+  ltb (length conns) total && elim cap [ None ↦ true | Some most ↦ ltb (count_source conns s) most ]
+
+-- The address a stopper connects to, to wake the accept loop: the bound address, with
+-- the loopback address of its kind when it is bound to the unspecified address.
+abbrev pub wake_t : SocketV4 ⊎ SocketV6 → SocketV4 ⊎ SocketV6
+wake_t local =
+  cond (is_unspecified (ip_of local))
+    (with_ip local (cond (is_v4 local) (inl 2130706433) (inr 1)))
+    local

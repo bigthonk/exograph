@@ -20,8 +20,10 @@ pub struct Event {
 impl Event {
     /// An event with this data and nothing else.
     #[total]
-    pub fn data(data: &str) -> Event {
-        Event { event: None, data: Some(data.to_string()), id: None, retry: None }
+    pub fn data(data: &str) -> Event
+        ensures { (result.event ≡ None) × (result.data ≡ Some data.now) × (result.id ≡ None) × (result.retry ≡ None) }
+    {
+        Event { event: None, data: Some(String::from(data)), id: None, retry: None }
     }
 }
 
@@ -219,27 +221,41 @@ pub struct Response<S: Drop = NoStream> {
 impl<S: Drop> Response<S> {
     /// An empty response.
     #[total]
-    pub fn new(status: u16) -> Response<S> {
+    pub fn new(status: u16) -> Response<S>
+        ensures { (result.status ≡ status) × (result.headers ≡ []) × (result.body ≡ types.Full []) }
+    {
         Response { status, headers: Vec::new(), body: Body::Full(Vec::new()) }
     }
 
     /// The same response with one more header.
     #[total]
-    pub fn header(mut self, name: &str, value: &str) -> Response<S> {
-        self.headers.push((name.to_string(), value.to_string()));
+    pub fn header(mut self, name: &str, value: &str) -> Response<S>
+        ensures {
+            (result.status ≡ self.status) × (result.headers ≡ self.headers ++ ((name.now, value.now) ∷ []))
+            × (result.body ≡ self.body)
+        }
+    {
+        self.headers.push((String::from(name), String::from(value)));
         self
     }
 
     /// The same response with this body.
     #[total]
-    pub fn body(mut self, body: Vec<u8>) -> Response<S> {
+    pub fn body(mut self, body: Vec<u8>) -> Response<S>
+        ensures { (result.status ≡ self.status) × (result.headers ≡ self.headers) × (result.body ≡ types.Full body) }
+    {
         self.body = Body::Full(body);
         self
     }
 
     /// `text/plain; charset=utf-8`, as the reference's `text`.
     #[total]
-    pub fn text(status: u16, body: &str) -> Response<S> {
+    pub fn text(status: u16, body: &str) -> Response<S>
+        ensures {
+            (result.status ≡ status) × (result.headers ≡ ((specs.content_type_name, specs.text_plain) ∷ []))
+            × (result.body ≡ types.Full body.now)
+        }
+    {
         Response::new(status)
             .header("content-type", "text/plain; charset=utf-8")
             .body(body.as_bytes().to_vec())
@@ -247,14 +263,23 @@ impl<S: Drop> Response<S> {
 
     /// `application/json`, as the reference's `json_response`.
     #[total]
-    pub fn json(status: u16, body: Vec<u8>) -> Response<S> {
+    pub fn json(status: u16, body: Vec<u8>) -> Response<S>
+        ensures {
+            (result.status ≡ status) × (result.headers ≡ ((specs.content_type_name, specs.application_json) ∷ []))
+            × (result.body ≡ types.Full body)
+        }
+    {
         Response::new(status).header("content-type", "application/json").body(body)
     }
 
     /// An event stream with rmcp's headers: `text/event-stream`, `cache-control:
     /// no-cache`, `x-accel-buffering: no`.
     #[total]
-    pub fn events(stream: S) -> Response<S> {
+    pub fn events(stream: S) -> Response<S>
+        ensures {
+            (result.status ≡ 200) × (result.headers ≡ specs.event_headers) × (result.body ≡ types.Events stream)
+        }
+    {
         Response { status: 200, headers: Vec::new(), body: Body::Events(stream) }
             .header("content-type", "text/event-stream")
             .header("cache-control", "no-cache")
@@ -263,14 +288,27 @@ impl<S: Drop> Response<S> {
 
     /// Whether the handler asked for the connection to be closed.
     #[total]
-    pub fn asks_close(&self) -> bool {
+    pub fn asks_close(&self) -> bool
+        ensures { result ≡ true → specs.AsksClose self.now.headers }
+        ensures exact { result ≡ false → specs.AsksClose self.now.headers → ⊥ }
+    {
         for (name, value) in &self.headers {
-            if name.eq_ignore_ascii_case("connection") && value.trim().eq_ignore_ascii_case("close") {
+            if closes(name, value) {
                 return true;
             }
         }
         false
     }
+}
+
+/// Whether a field asks for the connection to be closed: `connection: close`, in any
+/// case, with white space around the value.
+#[total]
+fn closes(name: &str, value: &str) -> bool
+    ensures { result ≡ true → specs.Closes name.now value.now }
+    ensures exact { result ≡ false → specs.Closes name.now value.now → ⊥ }
+{
+    name.eq_ignore_ascii_case("connection") && value.trim().eq_ignore_ascii_case("close")
 }
 
 /// How a response's body is delimited on the wire.
