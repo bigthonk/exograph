@@ -199,7 +199,7 @@ are `#[total]` now, with everything they call. The public API is unchanged.
   first part that differs and otherwise lets the shorter list come first; `eq` is
   `cmp == Equal` and `partial_cmp` is `Some(cmp)`. This is the order the derive gives
   (the differential test `query_orders_agree` compares it with the twin's derived one
-  on 3,000 pairs of random trees, a quarter of them equal). `cmp` and `cmp_parts` are
+  on 3,000 pairs of random trees, at least a quarter of them equal). `cmp` and `cmp_parts` are
   `#[total]`, with sizes from `qsize`, the number of nodes of the tree, and
   `cmp_parts` ensures that it is `qcmps`, the model of comparing lists of parts.
   - The model `qcmp`/`qcmps` (`specs/Plan.antt`) is a total order:
@@ -211,7 +211,9 @@ are `#[total]` now, with everything they call. The public API is unchanged.
   - The type is `#[total]`, so its derived `Clone` and `Drop` are proved total too
     (`proofs/Derives.antt`, sizes `qsize`). `Hash` and `Debug` are written out and
     `#[partial]`: a derived `Debug` under a total type is refused, and a derived `Hash`
-    calls back into the hasher, for which no proof is generated. `Hash` writes the
+    calls back into the hasher, for which no totality proof is generated. The
+    written-out `Hash` is still tied to its model: `proofs/Derives.antt` proves that it
+    hashes as `qhash` says. `Hash` writes the
     variant as one byte and then the field (the twin's derive writes it as an `isize`,
     so hash values differ from the twin's; nothing compares them). Its model is
     `qhash`, and its `respects_eq` law (equal queries hash alike) follows from
@@ -414,10 +416,10 @@ These are properties the build does not check yet. The tests run each of these p
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 4,166 |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,168 |
 | Tests (`*_tests.rt`, `differential.rt`) | 3,781 |
 | Specs (`specs/*.antt`) | 799 (of which 257 are `specs/Order.antt`, `TrigramQuery`'s order) |
-| Proofs (`proofs/*.antt`) | 4,649 (of which about 1,400 are the `parse_run` answers and 816 the planner's, in `proofs/Plan.antt`) |
+| Proofs (`proofs/*.antt`) | 4,647 (of which about 1,400 are the `parse_run` answers and 814 the planner's, in `proofs/Plan.antt`) |
 
 A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 108 s after
 the last change to `plan` (248 s from a cold output base with a warm disk cache for the

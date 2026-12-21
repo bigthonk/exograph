@@ -33,12 +33,14 @@ pub const MAX_QUERY_DEPTH: usize = 80;
 /// What a document must contain to be a candidate, in terms of folded trigrams. The
 /// constructors keep it in one normal form, so equal requirements are equal values.
 ///
-/// `Clone` and `Drop` are derived. The comparisons, `Hash` and `Debug` are written out
-/// and behave as the derives would (variants in this order, then the fields; parts
-/// compared as lists): a `Vec`'s derived comparison is total only when its element's is
-/// total for every pair of values, which a recursive comparison can't show, so the
-/// derived `Ord` of this type could not be `#[total]`. `specs/Impls.antt` has the
-/// order, and `proofs/Impls.antt` its laws.
+/// `Clone` and `Drop` are derived. The comparisons, `Hash` and `Debug` are written out.
+/// The comparisons and `Debug` behave as the derives would (variants in this order, then
+/// the fields; parts compared as lists); `Hash` writes the variant as one byte where the
+/// derive writes an `isize`. A `Vec`'s derived comparison is total only when its
+/// element's is total for every pair of values, which a recursive comparison can't
+/// show, so the derived `Ord` of this type could not be `#[total]`. The order's model is
+/// `qcmp` in `specs/Plan.antt`, its laws are in `specs/Order.antt` and
+/// `proofs/Impls.antt`.
 #[total]
 #[derive(Clone, Drop)]
 pub enum TrigramQuery {

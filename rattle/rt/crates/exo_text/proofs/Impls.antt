@@ -1,5 +1,5 @@
 -- The laws that `TrigramQuery`'s written-out comparisons and hash owe
--- (specs/Impls.antt). The order is total (proofs/Order.antt); equality and the partial
+-- (specs/Impls.antt). The order is total (specs/Order.antt); equality and the partial
 -- order follow from it as in the library.
 
 use Rattle.core.specs.Traits.Cmp as cmp
