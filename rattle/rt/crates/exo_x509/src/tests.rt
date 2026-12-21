@@ -1,6 +1,7 @@
 //! The tests of `//rust/crates/exo_x509` (`src/tests.rs`), ported: certificates made by
 //! its `gen/vectors.py` (Python's cryptography and hand-made DER variants) and
-//! github.com's real chain. `differential.rt` checks the same inputs against the twin.
+//! github.com's real chain. `differential.rt` checks the same inputs against the twin, and
+//! `der_reference.rt` ports exo_der's tests to the DER reader.
 //!
 //! In the Rust dialect, as the twin's are. The crate is `#![total]`, so each test is
 //! `#[partial]` (an assertion may panic), and those that check signatures, which call the
@@ -8,6 +9,7 @@
 
 #![dialect(Rust)]
 
+mod der_reference;
 mod differential;
 mod vectors;
 

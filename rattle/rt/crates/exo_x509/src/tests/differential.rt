@@ -139,6 +139,7 @@ fn every_prefix_and_changed_byte_parses_as_the_twin_parses_it() {
         let mut n = 0;
         while n <= der.len() {
             same_parse(&der[..n]);
+            same_der(&der[..n]);
             n += 1;
         }
         let mut i = 0;
@@ -147,6 +148,7 @@ fn every_prefix_and_changed_byte_parses_as_the_twin_parses_it() {
                 let mut d = der.clone();
                 d[i] ^= x;
                 same_parse(&d);
+                same_der(&d);
             }
             i += 1;
         }
@@ -177,6 +179,44 @@ fn random_changes_parse_as_the_twin_parses_them() {
     // Some changes land in signatures or names and still parse, so both sides of the
     // comparison are exercised.
     assert!(parsed > 0);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn purposes_and_key_usages_are_judged_as_the_twin_judges_them() {
+    let client_auth: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x02];
+    let purposes: [Option<Vec<&[u8]>>; 5] = [
+        None,
+        Some(vec![]),
+        Some(vec![client_auth]),
+        Some(vec![client_auth, &crate::oids::ANY_EXT_KEY_USAGE[..]]),
+        Some(vec![&crate::oids::SERVER_AUTH[..]]),
+    ];
+    let bits = [0u16, 0x8000, 0x0400, 0x8400, 0xffff, 0x0080];
+    for v in ALL {
+        let der = unhex(v);
+        let (mut ours, mut theirs) = match (parse(&der), exo_x509::parse(&der)) {
+            (Ok(a), Ok(b)) => (a, b),
+            _ => continue,
+        };
+        assert_eq!(ours.allows_server_auth(), theirs.allows_server_auth());
+        for b in bits {
+            assert_eq!(ours.allows_key_usage(b), theirs.allows_key_usage(b));
+        }
+        for p in purposes.iter() {
+            ours.ext_key_usage = p.clone();
+            theirs.ext_key_usage = p.clone();
+            assert_eq!(ours.allows_server_auth(), theirs.allows_server_auth());
+            for k in [None, Some(0u16), Some(0x8000), Some(0x0600), Some(0xff80)] {
+                ours.key_usage = k;
+                theirs.key_usage = k;
+                for b in bits {
+                    assert_eq!(ours.allows_key_usage(b), theirs.allows_key_usage(b));
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -283,5 +323,24 @@ fn host_names_and_addresses_match_as_the_twin_matches_them() {
                 }
             }
         }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn errors_print_as_the_twin_s_do() {
+    let pairs = [
+        (crate::X509Error::Malformed, exo_x509::X509Error::Malformed),
+        (crate::X509Error::Unsupported, exo_x509::X509Error::Unsupported),
+        (crate::X509Error::UnknownCriticalExtension, exo_x509::X509Error::UnknownCriticalExtension),
+        (crate::X509Error::DuplicateExtension, exo_x509::X509Error::DuplicateExtension),
+        (crate::X509Error::BadSignature, exo_x509::X509Error::BadSignature),
+    ];
+    for (ours, theirs) in pairs {
+        assert_eq!(format!("{ours}"), format!("{theirs}"));
+        assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
+        let boxed: Box<dyn std::error::Error> = Box::new(ours);
+        assert_eq!(boxed.to_string(), theirs.to_string());
     }
 }

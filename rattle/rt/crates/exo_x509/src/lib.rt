@@ -50,3 +50,17 @@ pub enum X509Error {
     /// The signature does not verify under the key.
     BadSignature,
 }
+
+impl std::fmt::Display for X509Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            X509Error::Malformed => "malformed certificate",
+            X509Error::Unsupported => "unsupported algorithm or key in certificate",
+            X509Error::UnknownCriticalExtension => "certificate has an unknown critical extension",
+            X509Error::DuplicateExtension => "certificate repeats an extension",
+            X509Error::BadSignature => "signature does not verify",
+        })
+    }
+}
+
+impl std::error::Error for X509Error {}

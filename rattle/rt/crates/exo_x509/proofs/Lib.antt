@@ -68,7 +68,7 @@ cert-extensions-prove known =
 pub cert-extensions-entries-preserved {𝓁} : cert-extensions-entries-preserved-goal {𝓁}
 cert-extensions-entries-preserved known h =
     known.entries.invariant
-      (step _ 48 _ _ (known.expect-entry.ensures.reads _ known.in_ok-entry.is) known.prove h)
+      (step _ _ _ (known.expect-entry.ensures.reads _ known.in_ok-entry.is) known.prove h)
 
 -- At the end of the loop nothing is left, so the whole list is AllOk; and the list is
 -- the contents of the one TLV in `value`.
@@ -81,7 +81,14 @@ cert-extensions-returns known _ _ tag inner rest h =
     let same : inner ≡ known.in_ok-entries.field-0.now =
         grind_qf (known.expect-entries.ensures.reads _ known.in_ok-entries.is,
                   known.new-outer.ensures.value, h) in
-    (subst AllOk (sym same) all, λ e. grind_qf (e, same, known.is_empty.ensures.value, known.if-is_empty.is))
+    let reads = known.expect-entries.ensures.reads _ known.in_ok-entries.is in
+    let ended : known.borrow-expect.new.rest.now ≡ [] =
+        known.finish.ensures.value known.in_ok-finish.is in
+    ( grind_qf (reads, known.new-outer.ensures.value, h)
+    , grind_qf (reads, known.new-outer.ensures.value, h, ended)
+    , subst AllOk (sym same) all
+    , λ e. grind_qf (e, same, known.is_empty.ensures.value, known.if-is_empty.is)
+    )
 
 -- ---- parse: no field of the TBSCertificate is an unchecked `[3]`
 

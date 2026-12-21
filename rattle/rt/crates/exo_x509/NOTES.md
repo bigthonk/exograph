@@ -29,10 +29,10 @@ refused.
 - **`parse` fails closed** on extensions (`specs/Extensions.antt`). Its contract is
   `result ≡ Ok c → specs.CertFailsClosed der`. For every reading of the input by
   `tlv`, the TBSCertificate (the first TLV inside the outer one) is a run of TLVs that
-  ends exactly at its end (`FieldsOk`), and each field tagged `[3]` holds one TLV whose
-  contents:
+  ends exactly at its end (`FieldsOk`), and each field tagged `[3]` holds exactly one
+  SEQUENCE, with nothing after it, whose contents:
   - are not empty (`SIZE (1..MAX)`);
-  - are a run of TLVs that ends exactly at the end (`AllOk`);
+  - are a run of SEQUENCEs that ends exactly at the end (`AllOk`);
   - consist of entries that are each exactly `OID, [BOOLEAN of 00 or FF], OCTET
     STRING` with nothing after it (`EntryOk`). Where the BOOLEAN is FF (critical), the
     OID is one of the five processed extensions: basicConstraints, keyUsage,
@@ -69,12 +69,12 @@ extensions is weakened (`&& seen.len() > 5`), `EntryOk` no longer proves. If
   and so a `#[total]` `parse`, can't call it (Rattle `docs/REFERENCE.md`, "Contracts":
   "confined code can't call those functions"). exo_der is a `test_deps` of this crate
   instead, and the differential tests compare the two readers and every helper on the
-  same bytes. Every DER failure is `X509Error::Malformed`, which is what exo_x509 turns
-  `DerError` into.
+  same bytes, and exo_der's own tests are ported (`src/tests/der_reference.rt`). Every
+  DER failure is `X509Error::Malformed`, which is what exo_x509 turns `DerError` into.
 - **`days_from_civil`** works on natural numbers. Every year is shifted by one era
   (400 years, 146,097 days), which is then taken back off. exo_der uses signed division
-  for the year before March of year 0. The answer is the same, and the differential
-  tests compare `time` on every value of every test certificate.
+  for the year before March of year 0. The answer is the same. The tests compare
+  `time` with exo_der's on every date of 116 years (see Tests).
 - **Checks that never fire.** They keep the arithmetic or the proof local, and each is
   commented:
   - the guard on the accumulator in `long_length` and `small_unsigned`;
@@ -91,9 +91,6 @@ extensions is weakened (`&& seen.len() > 5`), `EntryOk` no longer proves. If
   is the same.
 - **OIDs** are arrays (`[u8; N]`) rather than `&[u8]` constants.
 - **`Certificate` derives `Drop`** too, as plain Rattle types are linear.
-- **No `Display` or `std::error::Error` impl** for `X509Error`. Formatting goes through
-  a `dyn` writer, which total code can't call. Add them in a `#[partial]` module if a
-  caller needs them.
 
 ## Not proved (open goals and limits)
 
@@ -102,6 +99,10 @@ extensions is weakened (`&& seen.len() > 5`), `EntryOk` no longer proves. If
   of undefined behaviour. Its answer is theirs, and the differential tests check it
   against the twin on 21 certificates against 6 issuers, also with a changed byte in
   the signed part.
+- **Only the `Ok` direction.** The contracts say what an `Ok` implies: the DER reader
+  reads what `tlv` reads, and a returned certificate fails closed. That a certificate
+  which breaks the spec gets an `Err` follows, since `CertFailsClosed` is about every
+  reading. That every well-formed certificate gets an `Ok` (completeness) is not stated.
 - **Duplicate extensions** are refused (`DuplicateExtension`), but that is tested, not
   proved. Proving it would need `AllOk` to carry the ids seen so far.
 - **The `[3]` field only in version 3** is tested, not stated in `CertFailsClosed`.
@@ -132,14 +133,29 @@ extensions is weakened (`&& seen.len() > 5`), `EntryOk` no longer proves. If
 - **`src/tests.rt`**: the twin's 12 tests, ported. They run in the Rust dialect, each
   `#[partial]`, and `#[unconfined]` where they check signatures. Vectors are in
   `src/tests/vectors.rt`, the twin's `src/tests/vectors.rs` copied unchanged.
-- **`src/tests/differential.rt`**: 5 tests against `//rust/crates/exo_x509` and
+- **`src/tests/der_reference.rt`**: exo_der's 10 tests, ported to `src/der.rt` in 8
+  functions. Each input is also checked against exo_der itself. Added cases:
+  - every length byte from 0x80 to 0x86 with every first value;
+  - every one- and two-byte value through every helper;
+  - years 0000 and 0001;
+  - all days 0 to 32 of months 0 to 13 of every UTCTime year and 16 GeneralizedTime
+    years at the edges of eras and centuries, compared with exo_der's `time`. That is
+    the check on the rewritten `days_from_civil`.
+- **`src/tests/differential.rt`**: 7 tests against `//rust/crates/exo_x509` and
   `//rust/crates/exo_der`. Whole results are compared through their `Debug` text.
   - `parse` on all 21 vectors, every prefix and three changes of every byte of six of
     them, and 3,150 changes of 1 to 4 random bytes (fixed xorshift seed);
   - the DER reader, walked into every constructed value, and each DER helper on the
     contents of every value;
   - `verify_signature` on 21 × 6 child and issuer pairs;
-  - host names and IP addresses.
+  - host names and IP addresses;
+  - `allows_server_auth` and `allows_key_usage` on every parsed certificate, with
+    several purposes and key usages;
+  - the `Display` and `Debug` text of every error.
+
+  The prefix and byte-change inputs also go through the DER comparison. The twin's
+  `parse_algorithm` is private, so the RSA-PSS cases in `tests.rt` keep the twin's
+  expected answers, and certificates carry it into the comparison.
 
   Loosening the wildcard rule (`*.com`) on purpose makes two tests fail.
 
@@ -147,12 +163,12 @@ extensions is weakened (`&& seen.len() > 5`), `EntryOk` no longer proves. If
 
 | | Lines |
 |---|---|
-| Code, `src/*.rt` without tests | 1,496 (1,210 without comments and blank lines) |
-| Specs, `specs/*.antt` | 121 |
-| Proofs, `proofs/*.antt` | 234 |
-| Tests, `src/tests.rt`, `src/tests/*.rt` | 902 (47 of them vectors) |
+| Code, `src/*.rt` without tests | 1,510 (1,222 without comments and blank lines) |
+| Specs, `specs/*.antt` | 122 |
+| Proofs, `proofs/*.antt` | 241 |
+| Tests, `src/tests.rt`, `src/tests/*.rt` | 1,221 (47 of them vectors), 27 tests |
 
-The twin's `src/*.rs` without tests is 856 lines. The rest is the DER reader (447 lines,
+The twin's `src/*.rs` without tests is 856 lines (with its Display impl). The rest is the DER reader (447 lines,
 including comments) and the contracts.
 
 If the crate grows, split it at `der.rt` (the reader), which could become its own

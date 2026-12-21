@@ -25,19 +25,20 @@ pub data EntryOk : List ℕ → Type 0 where
     → tlv r1 ≡ Some (1, b, r2) → boolean b ≡ Some critical → tlv r2 ≡ Some (4, body, [])
     → (critical ≡ true → IsKnown id) → EntryOk v
 
--- A run of TLVs that ends exactly at the end of the bytes, each holding an EntryOk.
--- `tlv` is a function, so this is the one way to read the bytes.
+-- A run of SEQUENCEs (tag 0x30) that ends exactly at the end of the bytes, each holding
+-- an EntryOk: a SEQUENCE OF Extension. `tlv` is a function, so this is the one way to
+-- read the bytes.
 pub data AllOk : List ℕ → Type 0 where
   done : AllOk []
-  step : (xs : List ℕ) (tag : ℕ) (v rest : List ℕ) → tlv xs ≡ Some (tag, v, rest) → EntryOk v
-    → AllOk rest → AllOk xs
+  step : (xs v rest : List ℕ) → tlv xs ≡ Some (48, v, rest) → EntryOk v → AllOk rest
+    → AllOk xs
 
--- The `[3]` field's contents: one TLV (the SEQUENCE OF Extension) whose contents are
--- AllOk and not empty (`SIZE (1..MAX)`).
+-- The `[3]` field's contents: exactly one SEQUENCE, with nothing after it, whose
+-- contents are AllOk and not empty (`SIZE (1..MAX)`).
 abbrev pub ExtsOk : List ℕ → Type 0
 ExtsOk v =
     (tag : ℕ) (inner rest : List ℕ) → tlv v ≡ Some (tag, inner, rest)
-      → AllOk inner × (inner ≡ [] → ⊥)
+      → (tag ≡ 48) × (rest ≡ []) × AllOk inner × (inner ≡ [] → ⊥)
 
 -- The fields of a TBSCertificate: a run of TLVs to the end, where each one tagged `[3]`
 -- (0xa3, the extensions) is ExtsOk.
