@@ -11,21 +11,22 @@ beside it.
 
 The pure parts are in plain Rattle, total and with contracts. Matching, the needle,
 and the text types come from `exo_regex_rt` and `exo_text_rt`, which are plain and
-confined. Indexing a commit comes from `exo_code_rt`. The parts that drive
-`exo_code_rt` and the remaining Rust-dialect crates (`exo_git`, `exo_graph`, whose
-roots are `.rs` files, so calling them is unconfined) are in the Rust dialect and are
-`#[partial]` and `#[unconfined]`.
+confined. Indexing a commit comes from `exo_code_rt`, ids and repositories from
+`exo_git_rt`, and the facts and the graph from `exo_graph_rt`: every dependency is a
+native crate, and no Rust twin is left outside the tests. The parts that drive
+`exo_code_rt` and `exo_git_rt`'s repository reads are in the Rust dialect and are
+`#[partial]` and `#[unconfined]`: indexing calls the Rust `exo_syntax` inside
+`exo_code_rt`, and reading a repository does IO.
 
-`exo_git` and `exo_graph` stay the Rust twins, because `exo_code_rt` is built on them:
-its `BlobSource` and `index_commit` take the Rust `exo_git`'s `Oid` and `Repo`, and its
-`build` returns the Rust `exo_graph`'s `Graph`. `exo_git_rt::Oid` is a different type
-with no `Ord`, so `RepoSource`'s `BTreeMap<Oid, Vec<u8>>` would not type-check against
-it either. Both move when `exo_code_rt` moves onto `exo_git_rt` and `exo_graph_rt`.
-The twin's `exo_search` still takes the Rust `exo_code`'s `Inputs` and `BlobSource`,
-so the tests build the twin's inputs with the twin's own `update` over the same files
-(`testkit::twin_inputs`) and compare them with ours on everything the search reads
-(`same_inputs`: files, contents, facts, and each content's size, lines, class and
-language; not the manifest and parse fields).
+`exo_git_rt::Oid` has no `Ord`, so `RepoSource`'s cache is keyed by the id's bytes.
+The twin's `exo_search` takes the Rust `exo_code`, `exo_git` and `exo_graph` types, so
+the tests keep each side on its own crates: `testkit::twin_inputs` builds the twin's
+inputs with the twin's own `update` over the same files, `MemBlobs` serves both crates'
+`BlobSource` from contents keyed by id bytes, ids are converted by hex (`twin_oid`,
+`rt_oid`), and `same_inputs` compares the two sides' inputs on everything the search
+reads (files, contents, every fact row through the twin's row types, and each
+content's size, lines, class and language; not the manifest and parse fields). The
+repository test compares the two graphs by their encodings.
 
 | File | Holds | Dialect |
 |---|---|---|
@@ -163,8 +164,8 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `hits.rt` and `repo.rt` are in the Rust dialect: their arithmetic and indexing are
   checked at run time, and they have no contracts. A spec of `search` as a whole
   (candidates → verified lines → order → page) would need contracts on `exo_code_rt`'s
-  indexing and on `exo_git`, which is still a Rust crate. `repo.rt` also opens files and a git
-  repository, which those twins still own.
+  indexing (which calls the Rust `exo_syntax`) and on `exo_git_rt`'s repository reads.
+  `repo.rt` also opens files and a git repository.
 - **`score_share`** is in the Rust dialect, since it is float arithmetic (`f64` division
   and rounding to four places) that the plain dialect does not model; the tests compare it
   with the twin bit for bit.
@@ -188,8 +189,9 @@ All give the same results on the same inputs; the differential tests check it.
   twin's `sort_by` closure; `group_counts` uses `group_order` (count descending, then key
   by bytes, then index).
 - Types that hold Rust-crate values have hand-written `Debug` impls (see the gaps below);
-  `CodeIndex<S>` is `Debug` when `S` is, and shows its inputs by their sizes, since
-  `exo_code_rt::Inputs` has no `Debug`. `RepoError` and `RepoSearch` do the same.
+  `CodeIndex<S>` is `Debug` when `S` is, and shows its inputs by their sizes and its
+  graph by whether there is one, since `exo_code_rt::Inputs` and `exo_graph_rt`'s
+  `Graph` have no `Debug`. `RepoError` and `RepoSearch` do the same.
   `Matcher` has no `Debug` (the twin's derives one): `Regex::fmt` is not total, so a
   derive is refused, and nothing prints a matcher.
 

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use exo_code_rt::{BlobSource, Inputs, NoCache, Options, RepoIndex, index_commit};
-use exo_git::{Oid, Repo};
+use exo_git_rt::{Oid, Repo};
 use exo_text_rt::index::{IndexError, TrigramDir};
 use exo_text_rt::store::FileSource;
 
@@ -28,7 +28,8 @@ pub const DEFAULT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 #[derive(Drop)]
 pub struct RepoSource {
     pub repo: Repo,
-    cache: BTreeMap<Oid, Vec<u8>>,
+    /// Keyed by the id's bytes: `exo_git_rt::Oid` has no `Ord`.
+    cache: BTreeMap<Vec<u8>, Vec<u8>>,
     cached_bytes: u64,
     cache_budget: u64,
 }
@@ -62,7 +63,7 @@ impl BlobSource for RepoSource {
     #[partial]
     #[unconfined]
     fn size(&mut self, oid: &Oid) -> Result<u64, String> {
-        if let Some(bytes) = self.cache.get(oid) {
+        if let Some(bytes) = self.cache.get(oid.as_bytes()) {
             return Ok(bytes.len() as u64);
         }
         match self.repo.blob_size(oid) {
@@ -74,7 +75,7 @@ impl BlobSource for RepoSource {
     #[partial]
     #[unconfined]
     fn read(&mut self, oid: &Oid) -> Result<Vec<u8>, String> {
-        if let Some(bytes) = self.cache.get(oid) {
+        if let Some(bytes) = self.cache.get(oid.as_bytes()) {
             return Ok(bytes.clone());
         }
         let bytes = match self.repo.blob(oid) {
@@ -86,7 +87,7 @@ impl BlobSource for RepoSource {
         if size <= exo_code_rt::DEFAULT_MAX_TEXT_BYTES {
             if let Some(total) = self.cached_bytes.checked_add(size) {
                 if total <= self.cache_budget {
-                    self.cache.insert(*oid, bytes.clone());
+                    self.cache.insert(oid.as_bytes().to_vec(), bytes.clone());
                     self.cached_bytes = total;
                 }
             }
@@ -99,7 +100,7 @@ impl BlobSource for RepoSource {
 #[partial]
 #[derive(Drop)]
 pub enum RepoError {
-    Git(exo_git::Error),
+    Git(exo_git_rt::Error),
     Io(String),
     Index(IndexError),
 }

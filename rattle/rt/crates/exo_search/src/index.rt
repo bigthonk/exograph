@@ -12,8 +12,8 @@
 #![dialect(Rust)]
 
 use exo_code_rt::{BlobSource, Inputs, TextClass, blob_id};
-use exo_git::Oid;
-use exo_graph::Graph;
+use exo_git_rt::Oid;
+use exo_graph_rt::csr::Graph;
 use exo_text_rt::index::{Batch, IndexError, TrigramIndex};
 use exo_text_rt::store::{MemSource, Source};
 
@@ -147,9 +147,10 @@ impl std::fmt::Debug for BuildStats {
     }
 }
 
-// Written out, as the derive would but for `inputs`: the fields' `Debug` impls are in
-// Rust-dialect crates and may do IO, so this one is unconfined. `exo_code_rt::Inputs` has no `Debug`, so
-// the inputs are shown by their sizes (the twin prints them whole).
+// Written out, as the derive would but for `inputs` and `graph`: the fields' `Debug`
+// impls may do IO, so this one is unconfined. `exo_code_rt::Inputs` and
+// `exo_graph_rt`'s `Graph` have no `Debug`, so the inputs are shown by their sizes and
+// the graph by whether there is one (the twin prints both whole).
 impl<S: Source + std::fmt::Debug> std::fmt::Debug for CodeIndex<S> {
     #[partial]
     #[unconfined]
@@ -159,7 +160,7 @@ impl<S: Source + std::fmt::Debug> std::fmt::Debug for CodeIndex<S> {
             .field("commit", &self.commit)
             .field("inputs.files", &self.inputs.files.len())
             .field("inputs.oids", &self.inputs.oids.len())
-            .field("graph", &self.graph)
+            .field("graph", &self.graph.is_some())
             .field("text", &self.text)
             .finish()
     }

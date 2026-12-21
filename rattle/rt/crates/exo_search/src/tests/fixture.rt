@@ -577,7 +577,7 @@ fn contents_that_cannot_be_read() {
     let files = files_of(&[("a.rs", "fn price() {}\n"), ("b.rs", "fn quote() { price() }\n")]);
     let (mut blobs, inputs) = commit_of(&files, MAX_TEXT);
     let gone = inputs.files[0].oid;
-    let kept = blobs.blobs.remove(&gone).unwrap();
+    let kept = blobs.remove(&gone).unwrap();
     let (batch, stats) = text_batch(&[], &inputs, &mut blobs);
     assert_eq!(stats.added, 1);
     assert_eq!(stats.failed.len(), 1);
@@ -586,9 +586,9 @@ fn contents_that_cannot_be_read() {
     assert_eq!(text.docs().len(), 1);
     assert!(!text.docs().contains(&blob_id(&gone)));
 
-    blobs.blobs.insert(gone, kept);
+    blobs.insert(&gone, kept);
     let (mut blobs, mut index) = opened(&files);
-    blobs.blobs.remove(&gone);
+    blobs.remove(&gone);
     let err = search(&mut index, &mut blobs, &Request::new(pattern("price", SearchMode::Literal, true))).unwrap_err();
     assert_eq!(err.code, "internal");
     assert!(err.message.contains("a.rs"), "{err}");
@@ -1098,8 +1098,8 @@ fn the_index_directory_follows_commits() {
     let on_disk = |inputs: &exo_code_rt::Inputs, blobs: &mut MemBlobs, dir: &exo_text_rt::index::TrigramDir| {
         let mut index = CodeIndex {
             repo: REPO.to_string(),
-            commit: exo_git::Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap(),
-            inputs: inputs.clone(),
+            commit: exo_git_rt::Oid::from_hex("0123456789abcdef0123456789abcdef01234567").unwrap(),
+            inputs: inputs.copy(),
             graph: Some(exo_code_rt::build(inputs).unwrap()),
             text: dir.index().unwrap(),
         };

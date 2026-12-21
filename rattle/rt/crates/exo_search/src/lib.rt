@@ -1,8 +1,8 @@
 //! exo_search_rt: the native Rattle rewrite of `//rust/crates/exo_search` (issue #10),
 //! the code path of the `search` tool. A query becomes a requirement on trigrams
 //! (`exo_text_rt`), the trigram index gives candidate contents, each candidate is read
-//! (`exo_git`) and checked line by line (`exo_regex_rt`, or a substring search for
-//! literals), and the verified lines are tied to symbols (`exo_code_rt`, `exo_graph`),
+//! (`exo_git_rt`) and checked line by line (`exo_regex_rt`, or a substring search for
+//! literals), and the verified lines are tied to symbols (`exo_code_rt`, `exo_graph_rt`),
 //! ordered and paged as the Rust reference does. It gives the same answers as the twin
 //! on the same inputs.
 //!
@@ -22,8 +22,8 @@
 //! | `repo.rt` | `open_search`: a repository and an index directory | Rust, unconfined |
 //!
 //! The crate is `#![total]`. The modules in plain Rattle are total and carry the
-//! contracts; the four in the Rust dialect call the Rust-dialect crates (whose roots
-//! are `.rs` files, so calling them is unconfined) and are `#[partial]` and
+//! contracts; the four in the Rust dialect drive indexing (`exo_code_rt`, which calls
+//! the Rust `exo_syntax`) and repository reads, so they are `#[partial]` and
 //! `#[unconfined]`. See `NOTES.md` for what is proved.
 
 #![targets("x86_64-linux")]

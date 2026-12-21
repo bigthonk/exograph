@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 
 use exo_code::BlobSource as _;
 use exo_code_rt::{BlobSource, Inputs};
-use exo_git::{Kind, Oid, Repo, hash_object, loose_path};
+use exo_git_rt::{Kind, Oid, Repo, hash_object, loose_path};
 use exo_text::plan::query_words as twin_query_words;
 use exo_text_rt::plan::{Pattern, SearchMode};
 use exo_text_rt::rank::{CodeSearch, FileLine, FileMatch, Group, GroupBy, Ranked, SymSpan};
@@ -28,7 +28,7 @@ use exo_text_rt::store::MemSource;
 use exo_text_rt::verify::{LineMatch, TextMatch};
 
 use crate::tests::fixture::{code_fixture, corpus, queries, texts};
-use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern, twin_inputs};
+use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern, rt_oid, twin_inputs, twin_oid};
 use crate::*;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -187,6 +187,117 @@ fn same_class(a: exo_code_rt::TextClass, b: exo_code::TextClass) -> bool {
     )
 }
 
+// The rows of `exo_graph_rt` as the twin's Rust `exo_graph` rows (as exo_code_rt's
+// differential tests do), so that facts compare with the derived `==` of the twin's.
+#[partial]
+#[unconfined]
+fn twin_syms(rows: &[exo_graph_rt::facts::SymFact]) -> Vec<exo_graph::SymFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::SymFact {
+            local_id: row.local_id,
+            parent: row.parent,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            qname: row.qname.clone(),
+            start_line: row.start_line,
+            end_line: row.end_line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+            signature: row.signature.clone(),
+            doc_start: row.doc_start,
+            doc_end: row.doc_end,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_refs(rows: &[exo_graph_rt::facts::RefFact]) -> Vec<exo_graph::RefFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::RefFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            name: row.name.clone(),
+            enclosing: row.enclosing,
+            line: row.line,
+            start_byte: row.start_byte,
+            end_byte: row.end_byte,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_deps(rows: &[exo_graph_rt::facts::DepFact]) -> Vec<exo_graph::DepFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::DepFact {
+            local_id: row.local_id,
+            ecosystem: row.ecosystem.clone(),
+            role: row.role.clone(),
+            package: row.package.clone(),
+            version: row.version.clone(),
+            scope: row.scope.clone(),
+            line: row.line,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_apis(rows: &[exo_graph_rt::facts::ApiFact]) -> Vec<exo_graph::ApiFact> {
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(exo_graph::ApiFact {
+            local_id: row.local_id,
+            kind: row.kind.clone(),
+            role: row.role.clone(),
+            name: row.name.clone(),
+            method: row.method.clone(),
+            source: row.source.clone(),
+            sym: row.sym,
+            line: row.line,
+        });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn facts_agree(native: &exo_graph_rt::facts::BlobFacts, twin: &exo_graph::BlobFacts) -> bool {
+    native.blob == twin.blob
+        && twin_syms(&native.syms) == twin.syms
+        && twin_refs(&native.refs) == twin.refs
+        && twin_deps(&native.deps) == twin.deps
+        && twin_apis(&native.apis) == twin.apis
+}
+
+/// Ids by their hex text, to compare `exo_git_rt` ids with the twin's.
+#[partial]
+#[unconfined]
+fn hexes(oids: &[Oid]) -> Vec<String> {
+    let mut out = Vec::new();
+    for oid in oids {
+        out.push(oid.to_hex());
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn twin_hexes(oids: &[exo_git::Oid]) -> Vec<String> {
+    let mut out = Vec::new();
+    for oid in oids {
+        out.push(oid.to_hex());
+    }
+    out
+}
+
 /// `exo_code_rt`'s inputs of a commit against the twin's `exo_code`'s, which are
 /// another crate's types: the files, the contents, their facts, and what the search
 /// reads of each content's metadata (size, lines, class, language).
@@ -197,11 +308,21 @@ fn same_inputs(a: &Inputs, b: &exo_code::Inputs) {
     let mut i = 0;
     while i < a.files.len() {
         assert!(a.files[i].path == b.files[i].path, "input file path");
-        assert!(a.files[i].oid == b.files[i].oid, "input file oid");
+        assert!(a.files[i].oid.to_hex() == b.files[i].oid.to_hex(), "input file oid");
         i += 1;
     }
-    assert!(a.oids == b.oids, "input oids");
-    assert!(a.facts == b.facts, "input facts");
+    assert!(a.oids.len() == b.oids.len(), "input oids");
+    let mut o = 0;
+    while o < a.oids.len() {
+        assert!(a.oids[o].to_hex() == b.oids[o].to_hex(), "input oid");
+        o += 1;
+    }
+    assert!(a.facts.len() == b.facts.len(), "input facts");
+    let mut f = 0;
+    while f < a.facts.len() {
+        assert!(facts_agree(&a.facts[f], &b.facts[f]), "input facts of a content");
+        f += 1;
+    }
     assert!(a.metas.len() == b.metas.len(), "input metas");
     let mut m = 0;
     while m < a.metas.len() {
@@ -230,7 +351,13 @@ fn both_indexes(
     let graph = exo_code_rt::build(&inputs).unwrap();
     let twin_graph = exo_code::build(&twin_in).unwrap();
     let ours = CodeIndex { repo: REPO.to_string(), commit, inputs, graph: Some(graph), text };
-    let twin = exo_search::CodeIndex { repo: REPO.to_string(), commit, inputs: twin_in, graph: Some(twin_graph), text: twin_text };
+    let twin = exo_search::CodeIndex {
+        repo: REPO.to_string(),
+        commit: twin_oid(&commit),
+        inputs: twin_in,
+        graph: Some(twin_graph),
+        text: twin_text,
+    };
     (blobs, ours, twin)
 }
 
@@ -238,7 +365,12 @@ fn both_indexes(
 #[unconfined]
 fn same_build_stats(a: &BuildStats, b: &exo_search::BuildStats) {
     assert!(a.added == b.added && a.bytes == b.bytes && a.removed == b.removed && a.not_text == b.not_text);
-    assert!(a.failed == b.failed);
+    assert!(a.failed.len() == b.failed.len(), "failed contents");
+    let mut k = 0;
+    while k < a.failed.len() {
+        assert!(a.failed[k].0.to_hex() == b.failed[k].0.to_hex() && a.failed[k].1 == b.failed[k].1, "failed content");
+        k += 1;
+    }
 }
 
 #[partial]
@@ -265,7 +397,7 @@ fn same_stats(a: &SearchStats, b: &exo_search::SearchStats) {
 #[partial]
 #[unconfined]
 fn same_hit(a: &Hit, b: &exo_search::Hit, what: &str) {
-    assert!(a.repo == b.repo && a.path == b.path && a.commit == b.commit, "{what}: place");
+    assert!(a.repo == b.repo && a.path == b.path && a.commit.to_hex() == b.commit.to_hex(), "{what}: place");
     assert!(a.line == b.line, "{what}: line {} against {}", a.line, b.line);
     assert!(a.symbol == b.symbol, "{what}: symbol");
     assert!(a.score.to_bits() == b.score.to_bits(), "{what}: score {} against {}", a.score, b.score);
@@ -597,7 +729,7 @@ fn the_order_and_the_groups_agree() {
         let a = collect(&mut ours, &mut blobs, &query, &matcher).unwrap();
         let b = exo_search::collect(&mut twin, &mut blobs, &twin_query, &twin_matcher).unwrap();
         same_code_search(&a.search, &b.search, &format!("{p:?}"));
-        assert!(a.blobs == b.blobs && a.commit == b.commit, "{p:?}");
+        assert!(hexes(&a.blobs) == twin_hexes(&b.blobs) && a.commit.to_hex() == b.commit.to_hex(), "{p:?}");
         same_stats(&a.stats, &b.stats);
         let searches = [a.search.clone(), twin_search_of_as_ours(&b.search)];
         let twin_pair = twin_searches(&searches);
@@ -942,7 +1074,7 @@ fn text_batches_agree() {
     }
     // A content that cannot be read now.
     let missing = *inputs.oids.first().unwrap();
-    blobs.blobs.remove(&missing);
+    blobs.remove(&missing);
     let (_, sa) = text_batch(&[], &inputs, &mut blobs);
     let (_, sb) = exo_search::text_batch(&[], &twin_in, &mut blobs);
     same_build_stats(&sa, &sb);
@@ -961,7 +1093,7 @@ fn unreadable_contents_fail_alike() {
     let mut failed = 0;
     let mut gone = 0;
     while gone < oids.len() && gone < 4 {
-        let kept = blobs.blobs.remove(&oids[gone]).unwrap();
+        let kept = blobs.remove(&oids[gone]).unwrap();
         for p in queries(0x0BAD_B10B + gone as u64, &files) {
             for fast in [true, false] {
                 let mut request = Request::new(p.clone());
@@ -973,7 +1105,7 @@ fn unreadable_contents_fail_alike() {
                 compare_search(&mut blobs, &mut ours, &mut twin, &request);
             }
         }
-        blobs.blobs.insert(oids[gone], kept);
+        blobs.insert(&oids[gone], kept);
         gone += 1;
     }
     assert!(failed > 0, "no search read a missing content");
@@ -1082,13 +1214,13 @@ fn text_directories_agree() {
     let mut ours_index = CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
+        inputs: inputs.copy(),
         graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
-        commit: Oid::from_hex(COMMIT).unwrap(),
+        commit: exo_git::Oid::from_hex(COMMIT).unwrap(),
         inputs: twin_in.clone(),
         graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
@@ -1114,13 +1246,13 @@ fn text_directories_agree() {
     let mut ours_index = CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
+        inputs: inputs.copy(),
         graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
-        commit: Oid::from_hex(COMMIT).unwrap(),
+        commit: exo_git::Oid::from_hex(COMMIT).unwrap(),
         inputs: twin_in.clone(),
         graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
@@ -1143,13 +1275,13 @@ fn text_directories_agree() {
     let mut ours_index = CodeIndex {
         repo: REPO.to_string(),
         commit: Oid::from_hex(COMMIT).unwrap(),
-        inputs: inputs.clone(),
+        inputs: inputs.copy(),
         graph: Some(exo_code_rt::build(&inputs).unwrap()),
         text: ours_opened.index().unwrap(),
     };
     let mut twin_index = exo_search::CodeIndex {
         repo: REPO.to_string(),
-        commit: Oid::from_hex(COMMIT).unwrap(),
+        commit: exo_git::Oid::from_hex(COMMIT).unwrap(),
         inputs: twin_in.clone(),
         graph: Some(exo_code::build(&twin_in).unwrap()),
         text: twin_opened.index().unwrap(),
@@ -1325,7 +1457,7 @@ fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
     );
     let commit = write_loose(&git, Kind::Commit, commit_body.as_bytes());
     std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-    std::fs::write(git.join("refs").join("heads").join("main"), format!("{commit}\n")).unwrap();
+    std::fs::write(git.join("refs").join("heads").join("main"), format!("{}\n", commit.to_hex())).unwrap();
     (a, b, big)
 }
 
@@ -1360,10 +1492,16 @@ fn repo_search_of_a_checkout_agrees() {
     assert!(ours_debug.starts_with("RepoSearch"), "RepoSearch debug");
     assert!(ours_debug.contains(&format!("{:?}", ours.built)), "RepoSearch debug holds the build");
     assert!(format!("{:?}", ours.built) == format!("{:?}", twin.built), "build debug");
-    assert!(ours.index.commit == twin.index.commit);
+    assert!(ours.index.commit.to_hex() == twin.index.commit.to_hex());
     assert!(ours.index.repo == twin.index.repo);
     same_inputs(&ours.index.inputs, &twin.index.inputs);
-    assert!(ours.index.graph == twin.index.graph, "commit graph");
+    match (&ours.index.graph, &twin.index.graph) {
+        (Some(g), Some(t)) => {
+            assert!(exo_graph_rt::codec::encode(g) == exo_graph::encode(t), "commit graph, as encoded");
+        }
+        (None, None) => {}
+        _ => panic!("commit graph on one side only"),
+    }
     assert!(ours.index.graph.is_some(), "the fixture builds a graph");
 
     let request = Request::new(pattern("price_lookup", SearchMode::Literal, false));
@@ -1372,8 +1510,8 @@ fn repo_search_of_a_checkout_agrees() {
     same_result(&answer, &twin_answer, "fixture search");
     assert!(answer.as_ref().unwrap().total >= 3, "the text files, including the nested one, hold the word");
     assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
-    assert!(ours.source.size(&a).unwrap() == twin.source.size(&a).unwrap());
-    assert!(ours.source.read(&a).unwrap() == twin.source.read(&a).unwrap());
+    assert!(ours.source.size(&a).unwrap() == twin.source.size(&twin_oid(&a)).unwrap());
+    assert!(ours.source.read(&a).unwrap() == twin.source.read(&twin_oid(&a)).unwrap());
     ours.source.clear_cache();
     twin.source.clear_cache();
     assert!(ours.source.cached_bytes() == 0 && twin.source.cached_bytes() == 0);
@@ -1385,16 +1523,16 @@ fn repo_search_of_a_checkout_agrees() {
     // the next one. A content past the text limit is never kept. A later size of a
     // kept content comes from the cache.
     let mut none = RepoSource::new(Repo::open(&root).unwrap(), 0);
-    let mut twin_none = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
-    assert!(none.read(&a).unwrap() == twin_none.read(&a).unwrap());
+    let mut twin_none = exo_search::RepoSource::new(exo_git::Repo::open(&root).unwrap(), 0);
+    assert!(none.read(&a).unwrap() == twin_none.read(&twin_oid(&a)).unwrap());
     assert!(none.cached_bytes() == 0 && twin_none.cached_bytes() == 0);
 
     let a_len = b"fn price_lookup() {}\n".len() as u64;
     let repo = Repo::open(&root).unwrap();
-    let twin_repo = Repo::open(&root).unwrap();
+    let twin_repo = exo_git::Repo::open(&root).unwrap();
     let mut tight = RepoSource::new(repo, a_len);
     let mut twin_tight = exo_search::RepoSource::new(twin_repo, a_len);
-    assert!(tight.read(&a).unwrap() == twin_tight.read(&a).unwrap());
+    assert!(tight.read(&a).unwrap() == twin_tight.read(&twin_oid(&a)).unwrap());
     assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len);
     // Take the object away: a size that still answers came from the cache, and a
     // fresh source cannot size the same id.
@@ -1402,33 +1540,33 @@ fn repo_search_of_a_checkout_agrees() {
     let object = root.join(".git").join("objects").join(&sub).join(&file);
     let saved = std::fs::read(&object).unwrap();
     std::fs::remove_file(&object).unwrap();
-    assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&a).unwrap() == a_len, "size from the cache");
+    assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&twin_oid(&a)).unwrap() == a_len, "size from the cache");
     assert!(tight.read(&a).unwrap() == b"fn price_lookup() {}\n", "read from the cache");
-    assert!(twin_tight.read(&a).unwrap() == b"fn price_lookup() {}\n", "twin read from the cache");
+    assert!(twin_tight.read(&twin_oid(&a)).unwrap() == b"fn price_lookup() {}\n", "twin read from the cache");
     let mut fresh = RepoSource::new(Repo::open(&root).unwrap(), 0);
-    let mut twin_fresh = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
-    match (fresh.size(&a), twin_fresh.size(&a)) {
+    let mut twin_fresh = exo_search::RepoSource::new(exo_git::Repo::open(&root).unwrap(), 0);
+    match (fresh.size(&a), twin_fresh.size(&twin_oid(&a))) {
         (Err(ours_err), Err(twin_err)) => {
             assert!(ours_err == twin_err, "size without the object: {ours_err} against {twin_err}");
         }
         _ => panic!("size of a missing object should fail on both"),
     }
-    match (fresh.read(&a), twin_fresh.read(&a)) {
+    match (fresh.read(&a), twin_fresh.read(&twin_oid(&a))) {
         (Err(ours_err), Err(twin_err)) => {
             assert!(ours_err == twin_err, "read without the object: {ours_err} against {twin_err}");
         }
         _ => panic!("read of a missing object should fail on both"),
     }
     std::fs::write(&object, &saved).unwrap();
-    assert!(tight.read(&b).unwrap() == twin_tight.read(&b).unwrap());
+    assert!(tight.read(&b).unwrap() == twin_tight.read(&twin_oid(&b)).unwrap());
     assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len, "a full budget keeps nothing more");
 
     // A budget with room still does not keep a content past the text limit.
     let mut roomy = RepoSource::new(Repo::open(&root).unwrap(), DEFAULT_CACHE_BYTES);
-    let mut twin_roomy = exo_search::RepoSource::new(Repo::open(&root).unwrap(), exo_search::DEFAULT_CACHE_BYTES);
+    let mut twin_roomy = exo_search::RepoSource::new(exo_git::Repo::open(&root).unwrap(), exo_search::DEFAULT_CACHE_BYTES);
     assert!(roomy.read(&big).unwrap().len() as u64 == exo_code_rt::DEFAULT_MAX_TEXT_BYTES + 1);
     assert!(roomy.cached_bytes() == 0, "a content past the text limit is not kept");
-    assert!(twin_roomy.read(&big).unwrap().len() as u64 == exo_code_rt::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(twin_roomy.read(&twin_oid(&big)).unwrap().len() as u64 == exo_code_rt::DEFAULT_MAX_TEXT_BYTES + 1);
     assert!(twin_roomy.cached_bytes() == 0);
 
     // An unknown revision, and a commit the repository does not have.
@@ -1442,7 +1580,7 @@ fn repo_search_of_a_checkout_agrees() {
     let (mut source, _) = open_repo(&root, "HEAD").unwrap();
     let (mut twin_source, _) = exo_search::open_repo(&root, "HEAD").unwrap();
     let missing_commit = Oid::from_hex("ffffffffffffffffffffffffffffffffffffffff").unwrap();
-    match (commit_inputs(&mut source, &missing_commit), exo_search::commit_inputs(&mut twin_source, &missing_commit)) {
+    match (commit_inputs(&mut source, &missing_commit), exo_search::commit_inputs(&mut twin_source, &twin_oid(&missing_commit))) {
         (Err(ours_err), Err(twin_err)) => {
             assert!(format!("{ours_err}") == format!("{twin_err}"), "missing commit");
             assert!(format!("{ours_err:?}") == format!("{twin_err:?}"), "missing commit debug");

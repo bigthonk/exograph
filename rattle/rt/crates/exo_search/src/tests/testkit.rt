@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use exo_code_rt::{BlobSource, Inputs, Listed, NoCache, Options, update};
-use exo_git::{Kind, Oid, hash_object};
+use exo_git_rt::{Kind, Oid, hash_object};
 use exo_text_rt::plan::{Pattern, SearchMode};
 use exo_text_rt::store::MemSource;
 
@@ -46,48 +46,88 @@ pub(crate) fn pattern(query: &str, mode: SearchMode, case_sensitive: bool) -> Pa
     Pattern { query: query.to_string(), mode, case_sensitive }
 }
 
-/// File contents by id, counting the reads.
+/// File contents by id, counting the reads. Keyed by the id's bytes, so that the
+/// same contents serve this crate (`exo_git_rt` ids) and the twin (Rust `exo_git` ids).
 #[derive(Default)]
 pub(crate) struct MemBlobs {
-    pub blobs: BTreeMap<Oid, Vec<u8>>,
+    pub blobs: BTreeMap<Vec<u8>, Vec<u8>>,
     pub reads: u64,
+}
+
+impl MemBlobs {
+    #[partial]
+    #[unconfined]
+    pub(crate) fn insert(&mut self, oid: &Oid, bytes: Vec<u8>) {
+        self.blobs.insert(oid.as_bytes().to_vec(), bytes);
+    }
+
+    #[partial]
+    #[unconfined]
+    pub(crate) fn remove(&mut self, oid: &Oid) -> Option<Vec<u8>> {
+        self.blobs.remove(oid.as_bytes())
+    }
+
+    #[partial]
+    #[unconfined]
+    fn size_of(&mut self, key: &[u8], hex: String) -> Result<u64, String> {
+        match self.blobs.get(key) {
+            Some(bytes) => Ok(bytes.len() as u64),
+            None => Err(format!("no object {hex}")),
+        }
+    }
+
+    #[partial]
+    #[unconfined]
+    fn read_of(&mut self, key: &[u8], hex: String) -> Result<Vec<u8>, String> {
+        self.reads += 1;
+        match self.blobs.get(key) {
+            Some(bytes) => Ok(bytes.clone()),
+            None => Err(format!("no object {hex}")),
+        }
+    }
 }
 
 impl BlobSource for MemBlobs {
     #[partial]
     #[unconfined]
     fn size(&mut self, oid: &Oid) -> Result<u64, String> {
-        match self.blobs.get(oid) {
-            Some(bytes) => Ok(bytes.len() as u64),
-            None => Err(format!("no object {oid}")),
-        }
+        self.size_of(oid.as_bytes(), oid.to_hex())
     }
 
     #[partial]
     #[unconfined]
     fn read(&mut self, oid: &Oid) -> Result<Vec<u8>, String> {
-        self.reads += 1;
-        match self.blobs.get(oid) {
-            Some(bytes) => Ok(bytes.clone()),
-            None => Err(format!("no object {oid}")),
-        }
+        self.read_of(oid.as_bytes(), oid.to_hex())
     }
 }
 
 /// The same contents for the twin, whose `exo_search` reads through the Rust
-/// `exo_code`'s `BlobSource`.
+/// `exo_code`'s `BlobSource` with Rust `exo_git` ids.
 impl exo_code::BlobSource for MemBlobs {
     #[partial]
     #[unconfined]
-    fn size(&mut self, oid: &Oid) -> Result<u64, String> {
-        BlobSource::size(self, oid)
+    fn size(&mut self, oid: &exo_git::Oid) -> Result<u64, String> {
+        self.size_of(oid.as_bytes(), oid.to_hex())
     }
 
     #[partial]
     #[unconfined]
-    fn read(&mut self, oid: &Oid) -> Result<Vec<u8>, String> {
-        BlobSource::read(self, oid)
+    fn read(&mut self, oid: &exo_git::Oid) -> Result<Vec<u8>, String> {
+        self.read_of(oid.as_bytes(), oid.to_hex())
     }
+}
+
+/// An `exo_git_rt` id as the twin's Rust `exo_git` id, and back.
+#[partial]
+#[unconfined]
+pub(crate) fn twin_oid(oid: &Oid) -> exo_git::Oid {
+    exo_git::Oid::from_hex(&oid.to_hex()).unwrap()
+}
+
+#[partial]
+#[unconfined]
+pub(crate) fn rt_oid(oid: &exo_git::Oid) -> Oid {
+    Oid::from_hex(&oid.to_hex()).unwrap()
 }
 
 /// A commit made of `files` (path to content): the contents, and `exo_code_rt`'s inputs.
@@ -98,7 +138,7 @@ pub(crate) fn commit_of(files: &BTreeMap<String, Vec<u8>>, max_text_bytes: u64) 
     let mut listed: Vec<Listed> = Vec::new();
     for (path, bytes) in files {
         let oid = hash_object(Kind::Blob, bytes);
-        blobs.blobs.insert(oid, bytes.clone());
+        blobs.insert(&oid, bytes.clone());
         listed.push(Listed { path: path.clone(), oid });
     }
     let indexed = update(Inputs::default(), &listed, &mut blobs, &mut NoCache, &Options { max_text_bytes });
@@ -141,8 +181,8 @@ pub(crate) fn twin_inputs(files: &BTreeMap<String, Vec<u8>>, max_text_bytes: u64
     let mut blobs = MemBlobs::default();
     let mut listed: Vec<exo_code::Listed> = Vec::new();
     for (path, bytes) in files {
-        let oid = hash_object(Kind::Blob, bytes);
-        blobs.blobs.insert(oid, bytes.clone());
+        let oid = exo_git::hash_object(exo_git::Kind::Blob, bytes);
+        blobs.blobs.insert(oid.as_bytes().to_vec(), bytes.clone());
         listed.push(exo_code::Listed { path: path.clone(), oid });
     }
     let indexed = exo_code::update(
