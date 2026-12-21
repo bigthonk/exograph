@@ -396,9 +396,9 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `hir` 597, `vm` 502, `lib` 421, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 138, `word` 70, `ranges` 45, `raise` 31 | 4,758 |
+| plain Rattle: `parse` 1,576, `hir` 597, `vm` 504, `lib` 422, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 138, `word` 70, `ranges` 45, `raise` 31 | 4,761 |
 | dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
-| tests: the twin's 3,278 (1,723 generated, 39 added) and `differential.rt` 399 | 3,677 |
+| tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 399 | 3,676 |
 | specs (`specs/Lib.antt`) | 213 |
 | proofs (`proofs/Invariants.antt` 375, `proofs/Lib.antt` 220, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 76, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 917 |
 
