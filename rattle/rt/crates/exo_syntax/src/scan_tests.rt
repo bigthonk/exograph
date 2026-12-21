@@ -317,16 +317,6 @@ impl Tally {
     }
 }
 
-/// [`Tally::all`] without Ruby (see the JavaScript and TypeScript soup).
-#[unconfined]
-fn all_but_ruby(t: &mut Tally, source: &[u8]) {
-    for language in PORTED {
-        if language != "ruby" {
-            t.same(language, source, usize::MAX, usize::MAX);
-        }
-    }
-}
-
 /// A small generator, so that runs repeat.
 struct Rng(u64);
 
@@ -956,10 +946,7 @@ fn same_rows_as_the_twin_on_token_soup() {
 }
 
 /// Soups of JavaScript, TypeScript, and of both with JSX, in a test of their own so
-/// that each stays within the harness's 60 s per test. They are read as every ported
-/// language but Ruby: the Ruby port differs from its twin on some of them (a `?.`
-/// after a word, then a call on a receiver: `await ?.foo.bar(baz)`), which is
-/// recorded in `NOTES.md` for the Ruby scanner's stream.
+/// that each stays within the harness's 60 s per test.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_javascript_and_typescript_soup() {
@@ -967,12 +954,12 @@ fn same_rows_as_the_twin_on_javascript_and_typescript_soup() {
     let mut rng = Rng(0x3C6E_F372_FE94_F82B);
     for round in 0..6000 {
         let source = soup(&mut rng, JS_PIECES, round % 80);
-        all_but_ruby(&mut t, &source);
+        t.all(&source);
         if round % 10 == 0 {
             t.same("javascript", &source, rng.below(4), rng.below(8));
         }
         let source = soup(&mut rng, TS_PIECES, round % 80);
-        all_but_ruby(&mut t, &source);
+        t.all(&source);
         if round % 10 == 0 {
             t.same("typescript", &source, rng.below(4), rng.below(8));
         }
@@ -980,15 +967,119 @@ fn same_rows_as_the_twin_on_javascript_and_typescript_soup() {
         let mut both = soup(&mut rng, JS_PIECES, round % 40);
         both.extend_from_slice(&soup(&mut rng, TS_PIECES, round % 40));
         both.extend_from_slice(&soup(&mut rng, JS_PIECES, round % 20));
-        all_but_ruby(&mut t, &both);
+        t.all(&both);
         if round % 10 == 0 {
             t.same("tsx", &both, rng.below(4), rng.below(8));
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    // Three soups per round, each read as ten of the eleven ported languages, and a
-    // tenth of them again with low caps.
-    assert!(t.cases >= 10 * 3 * 6000 + 3 * 600 && t.rows > t.cases);
+    // Three soups per round, each read as the eleven ported languages, and a tenth of
+    // them again with low caps.
+    assert!(t.cases >= 11 * 3 * 6000 + 3 * 600 && t.rows > t.cases);
+}
+
+/// Unicode's white space other than ASCII's (`White_Space`, as `text::ws_len` reads
+/// it), and four neighbours that are not white space: U+FEFF, U+200B, U+180E, U+2060.
+const UNICODE_SPACES: [&str; 18] = [
+    "\u{85}", "\u{a0}", "\u{1680}", "\u{2000}", "\u{2001}", "\u{2002}", "\u{2005}", "\u{2008}", "\u{200a}",
+    "\u{2028}", "\u{2029}", "\u{202f}", "\u{205f}", "\u{3000}", "\u{feff}", "\u{200b}", "\u{180e}", "\u{2060}",
+];
+
+/// The JavaScript soup that showed the Ruby port's one difference from its twin: in
+/// `..\u{2028} ?.f` the receiver of `.f` compacts to `?`, the twin's own mark of a
+/// receiver too long to be a row, so the twin drops the call and the port kept it as
+/// `?.f`. The soup itself, the input it came down to, and each Unicode space in the
+/// places a receiver can start, each read as the eleven ported languages.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_unicode_space_before_a_receiver() {
+    let mut t = Tally::new();
+    let soup = "1export { a, b as c };\na[0]yield yield* 's'(~ for (const x of xs) {??=module.exports = new A( .5class \u{feff}<A {...p} />import \"side\";\n<A {...p} />await \u{2028} ?.foo.bar(baz)=||super.m(namespace A.B {extends [K in keyof T]asserts x is Treadonly import type { A } from './m';\n<T extends U>export type protected extends : A<B, C>declare module \"m\" {@Component({})\nm(): T;\nabstract asserts x is Tasserts x is TT<T>export as namespace N;\na?: T;\n: number[]as constm(): T;\nasserts x is T: { a: A; b?: B }private interface A<T> extends B, C {extends \"/pkg.Svc/Method\"function f(a, b = 1, ...c) {10nexport * from \"m\";\n--|in ";
+    t.all(soup.as_bytes());
+    t.all(b"await   ?.foo.bar(baz)\n");
+    t.all("..\u{2028} ?.f".as_bytes());
+    let forms = [
+        "..S ?.f", "..S?.f\n", "await S ?.foo.bar(baz)\n", "await S?.foo.bar(baz)\n", "x = S ?.foo(1)\n",
+        "S?.a.b(c)\n", "a S ?.b\n", "a.S?.b\n", "a::S?.b(\"/x\")\n", "foo(S?.bar.baz)\n", "S ?a.b\n", "..S??.f\n",
+        "...S ?.f\n", "a..S ?.f(1)\n", "[..S ?.f]\n",
+    ];
+    for space in UNICODE_SPACES {
+        for form in forms {
+            t.all(form.replace("S", space).as_bytes());
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases == 11 * (3 + 18 * 15) as u64 && t.rows > 0);
+}
+
+/// Unicode spaces, odd characters and bytes, mixed into the fuzz below.
+const ODD_PIECES: &[&str] = &[
+    "\u{85}", "\u{a0}", "\u{1680}", "\u{2000}", "\u{2028}", "\u{2029}", "\u{202f}", "\u{205f}", "\u{3000}",
+    "\u{feff}", "\u{200b}", "\0", "\x01", "\x7f", "\u{80}", "é", "€", "😀", "\u{10ffff}", "\\", "\r", "\x0c", "\x0b",
+];
+
+/// Short tokens of all eleven languages, for the fuzz below: in long pieces such tokens
+/// rarely meet in the orders that matter (a Unicode space, then `?` and `.`).
+const SHORT_PIECES: &[&str] = &[
+    "?", ".", "..", "?.", "&.", "::", ":", ";", ",", "(", ")", "[", "]", "{", "}", "<", ">", "=", "=>", "->", "!", "&",
+    "|", "*", "/", "%", "+", "-", "~", "^", "@", "$", "#", "'", "\"", "`", "\\", "a", "f", "A", "_", "1", "0x", " ",
+    "  ", "\n", "\t", "\u{2028}", "\u{a0}", "\u{3000}", "\u{85}", "é", "def", "do", "end", "class", "fn", "func",
+    "if", "new", "import", "type", "let", "var", "<<", "%w", "/*", "*/", "//", "${", "#{", "?a", ":a",
+];
+
+/// A fuzz of every language at once. Each input mixes pieces of all ten soups (the
+/// twin's eleven languages, TSX sharing the JavaScript and TypeScript pieces) with
+/// Unicode spaces and odd characters; every other input is built from short tokens of
+/// all of them instead. A quarter of the inputs are then cut by random byte edits (an
+/// insertion, a deletion or an overwrite, so some are not UTF-8). Each is read as the
+/// eleven ported languages, and a tenth again as one of them with low caps.
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_a_fuzz_of_all_eleven_languages() {
+    let lists: [&[&str]; 11] = [
+        PY_PIECES, GO_PIECES, JAVA_PIECES, CS_PIECES, C_PIECES, CPP_PIECES, RB_PIECES, RS_PIECES, JS_PIECES, TS_PIECES,
+        ODD_PIECES,
+    ];
+    let rounds = 50000;
+    let mut t = Tally::new();
+    let mut rng = Rng(0xA54F_F53A_5F1D_36F1);
+    let mut edited = 0;
+    for round in 0..rounds {
+        let mut source: Vec<u8> = Vec::new();
+        if round % 2 == 0 {
+            for _ in 0..round % 70 {
+                let list = lists[rng.below(lists.len())];
+                source.extend_from_slice(list[rng.below(list.len())].as_bytes());
+            }
+        } else {
+            for _ in 0..round % 40 {
+                source.extend_from_slice(SHORT_PIECES[rng.below(SHORT_PIECES.len())].as_bytes());
+            }
+        }
+        if round % 4 == 3 && !source.is_empty() {
+            edited += 1;
+            for _ in 0..1 + rng.below(4) {
+                let at = rng.below(source.len());
+                let edit = rng.below(3);
+                let byte = rng.below(256) as u8;
+                if edit == 0 {
+                    source.insert(at, byte);
+                } else if edit == 1 && source.len() > 1 {
+                    source.remove(at);
+                } else {
+                    source[at] = byte;
+                }
+            }
+        }
+        t.all(&source);
+        if round % 10 == 0 {
+            let language = PORTED[rng.below(PORTED.len())];
+            t.same(language, &source, rng.below(4), rng.below(8));
+        }
+    }
+    eprintln!("{} comparisons, {} rows, {edited} inputs edited", t.cases, t.rows);
+    assert!(edited >= rounds / 4 - 20);
+    assert!(t.cases == 11 * rounds as u64 + rounds as u64 / 10 && t.rows > t.cases);
 }
 
 #[test]

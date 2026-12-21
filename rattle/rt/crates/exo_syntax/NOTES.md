@@ -22,7 +22,7 @@ eleventh the JavaScript, TypeScript and TSX scanners: the whole of the twin's li
 is ported, and every language of the twin is extracted. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 59 tests, 49 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 61 tests, 51 of them differential.
 
 ## Public API
 
@@ -485,11 +485,6 @@ claimed:
   spaces and no line end holds only for UTF-8 input, and the proof needs UTF-8 lemmas
   that relate a lead byte to its continuation bytes; not attempted.
 - `trim`: totality only.
-- The Ruby scanner (another stream's port) differs from its twin on some JavaScript
-  token soup: in `await   ?.foo.bar(baz)` the port gives a call `?.foo` where the twin
-  gives `.bar`, which the JavaScript and TypeScript soup test found when it read its
-  soups as Ruby too. That test leaves Ruby out until the Ruby port is fixed; every
-  other test reads every input as Ruby as well.
 - `normalized_route` and `signature_text` turn bytes into a `String` with
   `String::from_utf8`, falling back to empty text as the twin's `string_of` does. That
   the fallback never happens for `&str` input is true but not proved.
@@ -615,7 +610,12 @@ differential tests check the rest. In the code of the scanners:
 - The Ruby scanner owns the `Out` as the others do, and its frames are `Copy`: where
   the twin keeps the name of a call (`full`, a `String`) in a frame, the port keeps
   where its parts are (`N_NAME`: the name; `N_DOTTED`: the receiver, compacted, `.`
-  and the name) and builds the same text where the twin reads it (`full_text`). The
+  and the name) and builds the same text where the twin reads it (`full_text`). A
+  receiver too long to be a row is a flag here, where the twin makes its `full` the
+  text `?` and then tests the text; so `method` also takes a receiver that compacts to
+  `?` (in `..\u{2028} ?.f`, a Unicode space and then `?`) as too long and drops the
+  call, as the twin does (`same_rows_as_the_twin_on_unicode_space_before_a_receiver`).
+  The
   twin's `&mut Frame` from `last_mut` is a copy that is written back; `kind_at` and
   `frame_at` read a frame below the top, which is always there (they give a top-level
   frame otherwise). The main loop sets the twin's `pos` from its own place at the top
@@ -757,15 +757,15 @@ The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
 `exo_manifest`. Issue #10's streams kept each port in its own crate's folder, so this
 crate grew in place; now that the ports are done the split is still the right one (a
-proved build and test run reproves the whole crate after any edit: about 490 s for
-the 36,257 lines of code here, with the standard library cached).
+proved build and test run reproves the whole crate after any edit: about 500 s for
+the 36,267 lines of code here, with the standard library cached).
 
 ## Differential tests
 
 `src/scan_tests.rt` compares `extract` and `extract_capped` with the twin's on the same
 inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. Every
 input is read as a file of every ported language (C, C++, C#, Go, Java, JavaScript,
-Python, Ruby, Rust, TSX and TypeScript), about 3,670,000 comparisons and 130.0 million
+Python, Ruby, Rust, TSX and TypeScript), about 4,240,000 comparisons and 132.6 million
 rows in all. A planted bug (an all-capitals name
 made a `var`) failed three of them; another (a Go `const` made a `var`) failed five; a
 third (a Java interface's constant made a field) failed five; a fourth (a C# enum
@@ -773,7 +773,9 @@ member made a field) failed four; a fifth (a C enumerator made a field) failed s
 sixth (a C++ enumerator made a field) failed seven; a seventh (a Ruby `attr_reader`
 field made a variable) failed seven; an eighth (a Rust struct's field made a
 variable) failed ten; a ninth (a TypeScript enum member made a field) failed
-thirteen.
+thirteen; a tenth (taking out the Ruby fix for a receiver that compacts to `?`)
+failed two, the JavaScript and TypeScript soup and the test of a Unicode space before
+a receiver.
 
 - `same_rows_as_the_twin_on_its_fixtures_and_cases`, `..._on_the_middle_cases` and
   `..._on_the_later_cases` (the first third of the cases, the second and the third, so
@@ -992,9 +994,24 @@ thirteen.
   (interfaces, aliases, enums, namespaces, `declare`, `abstract`, modifiers, every
   kind of type, type parameters and arguments, `as`, `satisfies`, assertions,
   signatures without bodies, decorators with routes, type imports, `export =`), and
-  6,000 of both together read as TSX; a tenth of them with random low caps. They are
-  read as every language but Ruby: the Ruby port differs from its twin on some of them
-  (see "Open goals").
+  6,000 of both together read as TSX; a tenth of them with random low caps. Read as
+  Ruby, one of them (with `..\u{2028} ?.f` in it) showed the Ruby port's one difference
+  from its twin, now fixed (see the next test).
+- `same_rows_as_the_twin_on_unicode_space_before_a_receiver`: that soup, the input it
+  came down to (`..\u{2028} ?.f`), `await   ?.foo.bar(baz)`, and fifteen places a
+  receiver can start (after `..`, `...`, `await`, `=`, `.`, `::`, `(`, a word or
+  nothing) with each of fourteen Unicode spaces and four characters next to them
+  (U+FEFF, U+200B, U+180E, U+2060) in it.
+- `same_rows_as_the_twin_on_a_fuzz_of_all_eleven_languages`: 50,000 inputs. Half mix
+  0 to 69 pieces drawn from all ten soups' lists and from Unicode spaces, controls and
+  characters of one to four bytes; the other half are 0 to 39 short tokens of all the
+  languages (`?`, `.`, `..`, `?.`, `&.`, `::`, brackets, quotes, `#{`, `${`, `/*`,
+  keywords, names, Unicode spaces). A quarter of them get one to four random byte
+  edits (an insertion, a deletion or an overwrite), so some are not UTF-8. Each is read
+  as the eleven languages, and a tenth again as one of them with random low caps. It
+  is a broad check and not a targeted one: with the Ruby fix taken out it still
+  passed, since `..\u{2028} ?.f` takes five tokens in one order; the test above guards
+  that case.
 - `same_errors_as_the_twin_at_the_limits`: text that is not UTF-8, nesting and lines at
   and over the limits, contents of 4 MiB and one byte more, and language names: all
   eleven are ported and agree (`SUPPORTED` and the tests' list are `LANGUAGES`), and
@@ -1239,7 +1256,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 36,257 |
+| Code (`src/*.rt` but tests) | 36,267 |
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
@@ -1251,10 +1268,10 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the ninth (`iface`, `npm`, `pypi`, and helpers in `manifest`) | 1,418 |
 | of which the tenth (`manifest`, `Dep`, the TOML reader, `npm`, `pypi`, `gomod`, `xmlman`, `gem`) | 2,616 |
 | of which the eleventh (`js_lex`, `js_scan`, `ts_scan`, and `extract`'s dispatch) | 5,202 |
-| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 9,324 |
+| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 9,415 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 3,749 |
 
-A proved build and test run of the crate takes about 490 s once the Rattle standard
-library is in the cache (the test binary alone about 420 s), and `exo_syntax_rt.dev`
+A proved build and test run of the crate takes about 500 s once the Rattle standard
+library is in the cache (the test binary alone about 435 s), and `exo_syntax_rt.dev`
 about 10 s.

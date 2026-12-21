@@ -2262,6 +2262,16 @@ impl<'a> R<'a> {
                 recv = (recv_start, recv_end);
             }
         }
+        if !too_long && recv.1 > recv.0 {
+            // The twin marks a receiver too long to be a row by making its text `?`, and
+            // then tests the text: a receiver that compacts to `?` (`?` after a Unicode
+            // space, such as U+2028) is dropped as well.
+            let mut compact = String::new();
+            push_compact(&mut compact, self.out.text(recv.0, recv.1));
+            if compact.as_bytes() == b"?" {
+                too_long = true;
+            }
+        }
         if !too_long {
             let full = self.full_text(N_DOTTED, recv.0, recv.1, u(start), u(end));
             self.add_ref(RefKind::Call, full.as_bytes(), u(start), u(end));
