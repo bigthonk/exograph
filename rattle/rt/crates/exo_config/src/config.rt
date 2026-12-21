@@ -2,6 +2,7 @@
 //! section 0): the reference's `src/store/config.rs`, with the same keys, defaults,
 //! checks in the same order, and messages.
 
+use std::cell::Seen;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -85,6 +86,10 @@ pub struct Config {
     pub legacy: BTreeMap<String, AuthorKind>,
     /// `[people]` and `[agents]` as the access rules read them.
     pub org: Org,
+    /// The table this configuration was read from, for the contracts: they say what
+    /// each setting is in terms of it. A `Seen` takes no space and holds nothing at
+    /// run time.
+    pub document: Seen<Table>,
 }
 
 /// One `[[repo]]` table.
@@ -130,6 +135,7 @@ fn other_schema(schema: i64) -> Error {
 
 fn single_line(key: &str, value: Option<String>) -> Result<String>
     ensures line { (v : _) → result ≡ Ok v → specs.SingleLine v }
+    ensures given { (v : _) → result ≡ Ok v → value ≡ Some v }
 {
     if let Some(v) = value {
         if !v.trim().is_empty() && !v.contains('\n') {
@@ -227,11 +233,27 @@ impl Config {
     /// Parses and validates the text of an `exograph.toml`. Unknown keys are errors.
     ///
     /// A file of another schema is answered about its schema, whatever else it holds.
-    /// The organisation of a configuration is one line, and its repository ids are
-    /// unique.
+    ///
+    /// `config.document` names the table the text parsed to. The contracts say what
+    /// the configuration reads from it: the table is at most `TABLE_DEPTH_LIMIT` deep,
+    /// a missing or empty `[index]`, `[fetch]` or `[hosted]` gives the default, and the
+    /// organisation is the string under `organisation`, on one line. The repository ids
+    /// are unique.
     pub fn parse(text: &str) -> Result<Config>
         ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
         ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
+        ensures read {
+            (config : _) → result ≡ Ok config →
+                specs.TableWithin specs.table_depth_limit config.document.1
+                × (specs.TableUnset specs.index_key config.document.1
+                    → config.max_text_bytes ≡ specs.default_max_text_bytes)
+                × (specs.TableUnset specs.fetch_key config.document.1
+                    → config.poll_seconds ≡ specs.default_poll_seconds)
+                × (specs.TableUnset specs.hosted_key config.document.1
+                    → config.commit_seconds ≡ specs.default_commit_seconds)
+                × ((name : _) → specs.TableString specs.organisation_key name config.document.1
+                    → config.principal ≡ name)
+        }
     {
         let table = match document::parse(text) {
             Ok(table) => table,
@@ -254,6 +276,11 @@ impl Config {
         }
         ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
         ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
+        ensures source { (config : _) → result ≡ Ok config → config.document.1 ≡ table.now }
+        ensures organisation {
+            (config : _) → result ≡ Ok config → (name : _)
+                → specs.TableString specs.organisation_key name table.now → config.principal ≡ name
+        }
     {
         let raw = match read_config(table) {
             Ok(raw) => raw,
@@ -451,6 +478,7 @@ impl Config {
             agents,
             legacy,
             org,
+            document: Seen::of(table),
         })
     }
 

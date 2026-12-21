@@ -58,7 +58,7 @@ from Rattle.exo_config_rt.crate.given use
     value-impl-fmt-Debug-for-Table-fmt-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
-    EntriesWithin, IdFresh, IdsUnique, Nested, open_at, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
+    EntriesWithin, IdFresh, IdsUnique, KeyString, Nested, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
     value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
     size_array, size_entry, size_item, size_table, size_value
 from native.List use drop
@@ -451,7 +451,9 @@ raw-read_config = record {
     IsSuffix now.key-iterator.left now.fields_of-root.entries
     × (KeyUnset index_key (entries_of now.fields_of-root.entries) → now.raw.max_text_bytes ≡ None)
     × (KeyUnset fetch_key (entries_of now.fields_of-root.entries) → now.raw.poll_seconds ≡ None)
-    × (KeyUnset hosted_key (entries_of now.fields_of-root.entries) → now.raw.commit_seconds ≡ None);
+    × (KeyUnset hosted_key (entries_of now.fields_of-root.entries) → now.raw.commit_seconds ≡ None)
+    × ((name text : List ℕ) → KeyString organisation_key name (entries_of now.fields_of-root.entries)
+        → now.raw.organisation ≡ Some text → text ≡ name);
 }
 
 abbrev pub raw-read_people {𝓁} : raw-read_people-given {𝓁, _}
