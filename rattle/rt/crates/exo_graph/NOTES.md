@@ -31,7 +31,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `src/query_tests.rt` | `compare_queries`: every query asked of both graphs. |
 | `src/fixtures.rt` | The twin's reference fixtures, copied for the tests. |
 | `specs/Lib.antt` | `le32`, `Le32At`, and FNV-1a as `fnv`. |
-| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `IdOrNone`, `Each`, `field_of`, `Joins` (an edge joins two files), `RowsAscend`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `Ascending`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`. |
+| `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `IdOrNone`, `Each`, `field_of`, `Joins` (an edge joins two files), `RowsAscend`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `Ascending`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`; the strings and directories `string_spec`, `dir_spec`, `dir_of_file`, `TextBefore`, `Covers`, `DirsNamed`. |
 | `proofs/Invariants.antt` | The loop invariants and measures. |
 | `proofs/Offsets.antt` | Lemmas on `Ascends`: every entry is at most the total, and entries never descend. |
 | `proofs/Rows.antt` | `values_of` and `split_rows`: rows cut from sorted packed pairs. |
@@ -39,6 +39,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `proofs/Transpose.antt` | `reverse_rows` gives the transpose of the forward rows. |
 | `proofs/Packed.antt` | Rows cut from a sorted permutation of any packed pairs (`into_row`, `out_of_row`, `values_below`), and `enclosing_rows`. |
 | `proofs/Derived.antt` | `by_name` holds each symbol once, and the bounds of the directory tables. |
+| `proofs/Dirs.antt` | `string_at`, `dir_of`, `same_text`, `files_by_dir` and `directories`: each file's directory, and the directories numbered in name order. |
 | `proofs/Files.antt` | `file_pairs` and `distinct`: the file pairs an edge joins, each once. `file_rows`: `dep` holds exactly those pairs, each row ascends strictly, and `use` is its transpose. |
 | `proofs/Ids.antt` | `files_ok`, `syms_ok` and `sites_ok`: the ids checks `primary()` makes. |
 | `proofs/Order.antt` | `sorted-unique`: two sorted permutations of a list of words are equal; so are the rows and values cut from them. |
@@ -96,11 +97,15 @@ length (see Differences).
     it names each file once. Through the transpose, `use` row `g` holds exactly the files `f`
     that join `g`.
   - `dirs`: `file_dir` has one entry per file, `dir_file` is no longer than the list of files,
-    every entry of `dir_file` is a file, and every entry of `file_dir` is a directory.
+    every entry of `dir_file` is a file, and every entry of `file_dir` is a directory. And what
+    they mean (`specs.DirsNamed`): with `dir f` the directory of file `f`'s path
+    (`specs.dir_of_file`: the string `str_off[path]..str_off[path + 1]` as `string_at` reads
+    it, cut before its last `/`, or empty), `file_dir[f] = file_dir[g]` exactly when
+    `dir f = dir g`, and `file_dir[f] < file_dir[g]` exactly when `dir f` comes first in byte
+    order (`text_cmp`). `dir_file[d]` is a file whose `file_dir` is `d`. So the directories are
+    numbered in name order, one number per distinct directory.
 
-  `dirs` states shape only: bounds. Every file in directory 0 would meet it too. What it
-  holds is checked against the twin by the differential tests, and stating it is an open goal
-  (below). `enclosing`, `names` and `files` state content.
+  All of these state content as well as shape.
 
   `finish` proves all four from the contracts of `enclosing_rows`, `by_name`, `file_rows` and
   `directories`. `enclosing_rows` and `file_rows` build their rows the way `reverse_rows` does:
@@ -184,8 +189,7 @@ length (see Differences).
   - that a row of the enclosing, reverse or `use` rows names each entry once, or ascends. The
     `dep` rows are proved to (`RowsAscend`); `use`, their transpose, holds the same pairs but
     its order is not stated;
-  - that `by_name` ascends by `(name, node)`, or that `file_dir` and `dir_file` number the
-    directories of the paths in name order.
+  - that `by_name` ascends by `(name, node)`.
 
   The differential tests compare every row with the twin's accessors. For `by_name`, which the twin keeps private, the test checks that it ascends strictly
   by `(name id, node id)` and has one entry per symbol.
@@ -225,6 +229,10 @@ length (see Differences).
 
   `primary()` also checks that there are fewer than `2^32 - 1` files. Both callers already
   ensure that: `decode` rejects `NONE` as a count, and `normalise` stops at `LIMIT`.
+- **Directory names compared as bytes.** `directories` tests `!same_text(a, b)`, which compares
+  `a.as_bytes()` with `b.as_bytes()`, where the twin tests `a != b` on `&str`. Two strings are
+  equal exactly when their bytes are, so the result is the same; the bytes have a contract
+  (Library gaps).
 - **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
   reads them.
 - **Size.** The crate is about 4,800 lines of code. `csr.rt` and `queries.rt` are each near a
@@ -294,7 +302,13 @@ the tests use none.
   tactic does turn it into the lexicographic order for a tuple of words (a probe on
   `(u64, usize)` proved `x.0 < y.0 ⊎ (x.0 ≡ y.0 × x.1 ≤ y.1)` with no answer), but this crate
   sorts packed `u64` words where it can, because `IsSorted` over `nat_cmp` turns directly into
-  `Nondecreasing` and the lemmas of `proofs/Packed.antt` apply.
+  `Nondecreasing` and the lemmas of `proofs/Packed.antt` apply. For `(&str, u32)`
+  (`files_by_dir`) the default tactic likewise gives the byte order of the strings
+  (`text_cmp x.0 y.0 ≢ Greater`) with no answer.
+- `==` on `&str` has no contract a proof can use: the default tactic proves neither direction of
+  `a == b ↔ a.now ≡ b.now`. Comparing `as_bytes()` does have one, through
+  `Lemmas.Text.Pattern.same_bytes`, so `directories` compares neighbouring directories with
+  `same_text`, which does that.
 - The default tactic proves no loop that grows a `Vec` by `push` under a clause about every
   element (`(i v) → get_elem? xs i ≡ Some v → …`). Those loops are answered by hand with
   `pushed` (`proofs/Derived.antt`) and `pushed_at` (`proofs/Pairs.antt`).
