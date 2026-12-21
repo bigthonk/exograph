@@ -1,15 +1,25 @@
 //! exo_graph_rt: the code graph of one snapshot, in native Rattle (issue #10).
 //!
-//! The native twin of `rust/crates/exo_graph`'s `facts`, `csr` and `codec`: the input
-//! records and their normal form, the graph as compressed sparse rows, and its bytes.
-//! The linker and the queries stay in the Rust twin. See `NOTES.md`.
+//! The native twin of `rust/crates/exo_graph`: the input records and their normal form
+//! (`facts`), the linker (`linker`, with `world`, `imports` and `text`), the graph as
+//! compressed sparse rows (`csr`), the walks and summaries over it (`queries`), and its
+//! bytes (`codec`). See `NOTES.md`.
 #![targets("x86_64-linux")]
 
 pub mod codec;
 pub mod csr;
 pub mod facts;
+pub mod imports;
+pub mod linker;
+pub mod queries;
+pub mod text;
+pub mod world;
 
 #[cfg(test)]
 mod fixtures;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod linker_tests;
+#[cfg(test)]
+mod query_tests;

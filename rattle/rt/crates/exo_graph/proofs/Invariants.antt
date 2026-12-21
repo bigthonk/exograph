@@ -3,6 +3,12 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_graph_rt.crate.given use
     csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-zeros-given, csr-offsets-given, csr-rows_of-given, csr-dedup_pairs-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-finish-given, csr-file_pairs-given, csr-all_below-given, csr-edge_pairs-given, csr-enclosing_rows-given, csr-by_name-given, csr-directories-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
+from Rattle.exo_graph_rt.crate.given use
+    text-rfind_byte-given, text-find_seq-given, text-split_all-given, text-split_colons-given, text-trim_start_byte-given,
+    text-trim_end_byte-given, text-trim-given, text-name_parts-given, text-first_char-given, text-lower_bound-given,
+    world-defs_in_file-given, world-impl-World-a-file-given
+from Rattle.exo_graph_rt.crate.given use
+    imports-go_package_files-given, imports-impl-Imports-is_external-given, imports-import_python-given, imports-rust_path-given, linker-insert_sorted-given, queries-contains_sorted-given, queries-impl-Bits-new-given, queries-impl-ByLine-g-next-given, queries-impl-Graph-2-counterparts-given, queries-impl-Graph-2-definitions-given, queries-impl-Graph-2-dir_dependencies-given, queries-impl-Graph-2-edges_at-given, queries-impl-Graph-2-enclosing_symbol-given, queries-impl-Graph-2-name_group-given, queries-impl-Graph-2-neighbours-given, queries-impl-Graph-2-symbols_touching-given, queries-impl-Graph-2-top_files-given, queries-impl-Graph-2-unlisted-given, queries-impl-Graph-2-walk-given, queries-impl-Graph-file_by_path-given, queries-normal_name-given
 from Rattle.exo_graph_rt.specs use Has, InRow, Splits, fnv, fnv_from, key_of, value_of
 from RattleGenerated.Prelude use Some, length, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
 from Prim.Native.Nat use suc
@@ -28,6 +34,8 @@ facts-normal_blob = record {
   loop-k-2-measure = λ now. length now.order - now.k;
   loop-i-3 = λ now. ⊤;
   loop-i-3-measure = λ now. length now.facts.deps - now.i;
+  loop-k-3 = λ now. ⊤;
+  loop-k-3-measure = λ now. length now.order - now.k;
 }
 
 abbrev pub facts-slot_of {𝓁} : facts-slot_of-given {𝓁, _}
@@ -295,4 +303,244 @@ csr-split_rows = record {
   loop-i = λ now. (now.k < now.count) × (now.i-initial ≤ now.i) × (now.i ≤ length now.packed.now)
     × ((j v : ℕ) → get_elem? now.packed.now j ≡ Some v → j < now.i → key_of v ≤ now.k);
   loop-i-measure = λ now. length now.packed - now.i;
+}
+
+-- ---- text, world ----
+
+abbrev pub text-rfind_byte {𝓁} : text-rfind_byte-given {𝓁, _}
+text-rfind_byte = record {
+  loop-i = λ now. now.i ≤ length now.s.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub text-find_seq {𝓁} : text-find_seq-given {𝓁, _}
+text-find_seq = record {
+  loop-i = λ now. (1 ≤ length now.pattern.now) × (now.i + length now.pattern.now ≤ length now.s.now + 1);
+  loop-i-measure = λ now. length now.s + 1 - now.i;
+}
+
+abbrev pub text-split_all {𝓁} : text-split_all-given {𝓁, _}
+text-split_all = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub text-split_colons {𝓁} : text-split_colons-given {𝓁, _}
+text-split_colons = record {
+  loop-i = λ now. now.i ≤ length now.s.now;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub text-trim_start_byte {𝓁} : text-trim_start_byte-given {𝓁, _}
+text-trim_start_byte = record {
+  loop-start = λ now. ⊤;
+  loop-start-measure = λ now. length now.s - now.start;
+}
+
+abbrev pub text-trim_end_byte {𝓁} : text-trim_end_byte-given {𝓁, _}
+text-trim_end_byte = record {
+  loop-end = λ now. now.end ≤ length now.s.now;
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub text-trim {𝓁} : text-trim-given {𝓁, _}
+text-trim = record {
+  loop-start = λ now. now.start ≤ length now.s.now;
+  loop-start-measure = λ now. length now.s - now.start;
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.s.now);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub text-name_parts {𝓁} : text-name_parts-given {𝓁, _}
+text-name_parts = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.name - now.i;
+}
+
+abbrev pub text-first_char {𝓁} : text-first_char-given {𝓁, _}
+text-first_char = record {
+  loop-i = λ now. now.extra ≤ 3;
+  loop-i-measure = λ now. now.extra + 1 - now.i;
+}
+
+abbrev pub text-lower_bound {𝓁} : text-lower_bound-given {𝓁, _}
+text-lower_bound = record {
+  loop-low = λ now. now.high ≤ length now.sorted.now;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub world-defs_in_file {𝓁} : world-defs_in_file-given {𝓁, _}
+world-defs_in_file = record {
+  loop-low = λ now. now.high ≤ length now.defs.now;
+  loop-low-measure = λ now. now.high - now.low;
+  loop-end = λ now. ⊤;
+  loop-end-measure = λ now. length now.defs - now.end;
+}
+
+abbrev pub world-impl-World-a-file {𝓁} : world-impl-World-a-file-given {𝓁, _}
+world-impl-World-a-file = record {
+  loop-low = λ now. now.high ≤ length now.files.now;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+-- ---- imports, linker, queries ----
+
+abbrev pub imports-go_package_files {𝓁} : imports-go_package_files-given {𝓁, _}
+imports-go_package_files = record {
+  loop-start = λ now. ⊤;
+  loop-start-measure = λ now. length now.parts - now.start;
+}
+
+abbrev pub imports-impl-Imports-is_external {𝓁} : imports-impl-Imports-is_external-given {𝓁, _}
+imports-impl-Imports-is_external = record {
+  loop-low = λ now. now.high ≤ length now.external.now;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub imports-import_python {𝓁} : imports-import_python-given {𝓁, _}
+imports-import_python = record {
+  loop-_step = λ now. ⊤;
+  loop-root = λ now. ⊤;
+  loop-up = λ now. ⊤;
+  loop-up-measure = λ now. now.dots - now.up;
+}
+
+abbrev pub imports-rust_path {𝓁} : imports-rust_path-given {𝓁, _}
+imports-rust_path = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.count - now.k;
+  loop-package = λ now. ⊤;
+  loop-used = λ now. ⊤;
+  loop-used-measure = λ now. length now.rest - now.used;
+}
+
+abbrev pub linker-insert_sorted {𝓁} : linker-insert_sorted-given {𝓁, _}
+linker-insert_sorted = record {
+  loop-low = λ now. now.high ≤ length now.sorted.old;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub queries-contains_sorted {𝓁} : queries-contains_sorted-given {𝓁, _}
+queries-contains_sorted = record {
+  loop-low = λ now. now.high ≤ length now.sorted.now;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub queries-impl-Bits-new {𝓁} : queries-impl-Bits-new-given {𝓁, _}
+queries-impl-Bits-new = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.len - now.k;
+}
+
+abbrev pub queries-impl-ByLine-g-next {𝓁} : queries-impl-ByLine-g-next-given {𝓁, _}
+queries-impl-ByLine-g-next = record {
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.nodes - now.at;
+}
+
+abbrev pub queries-impl-Graph-2-counterparts {𝓁} : queries-impl-Graph-2-counterparts-given {𝓁, _}
+queries-impl-Graph-2-counterparts = record {
+  loop-node = λ now. ⊤;
+  loop-read = λ now. ⊤;
+  loop-read-measure = λ now. now.budget;
+}
+
+abbrev pub queries-impl-Graph-2-definitions {𝓁} : queries-impl-Graph-2-definitions-given {𝓁, _}
+queries-impl-Graph-2-definitions = record {
+  loop-found = λ now. ⊤;
+  loop-found-measure = λ now. now.budget;
+  loop-wanted_kind = λ now. ⊤;
+}
+
+abbrev pub queries-impl-Graph-2-dir_dependencies {𝓁} : queries-impl-Graph-2-dir_dependencies-given {𝓁, _}
+queries-impl-Graph-2-dir_dependencies = record {
+  loop-file = λ now. ⊤;
+  loop-file-measure = λ now. now.file_count - now.file;
+  loop-other = λ now. ⊤;
+  loop-pair = λ now. ⊤;
+}
+
+abbrev pub queries-impl-Graph-2-edges_at {𝓁} : queries-impl-Graph-2-edges_at-given {𝓁, _}
+queries-impl-Graph-2-edges_at = record {
+  loop-dst = λ now. ⊤;
+  loop-found = λ now. ⊤;
+  loop-found-measure = λ now. now.budget;
+  loop-key = λ now. ⊤;
+  loop-site = λ now. ⊤;
+}
+
+abbrev pub queries-impl-Graph-2-enclosing_symbol {𝓁} : queries-impl-Graph-2-enclosing_symbol-given {𝓁, _}
+queries-impl-Graph-2-enclosing_symbol = record {
+  loop-node = λ now. ⊤;
+  loop-node-measure = λ now. now.end - now.node;
+}
+
+abbrev pub queries-impl-Graph-2-name_group {𝓁} : queries-impl-Graph-2-name_group-given {𝓁, _}
+queries-impl-Graph-2-name_group = record {
+  loop-low = λ now. now.high ≤ length now.by_name.now;
+  loop-low-measure = λ now. now.high - now.low;
+  loop-end = λ now. ⊤;
+  loop-end-measure = λ now. length now.by_name - now.end;
+}
+
+abbrev pub queries-impl-Graph-2-neighbours {𝓁} : queries-impl-Graph-2-neighbours-given {𝓁, _}
+queries-impl-Graph-2-neighbours = record {
+  loop-depth = λ now. ⊤;
+  loop-depth-measure = λ now. now.hops + 1 - now.depth;
+  loop-dst = λ now. ⊤;
+  loop-node = λ now. ⊤;
+  loop-site = λ now. ⊤;
+  loop-site-2 = λ now. ⊤;
+}
+
+abbrev pub queries-impl-Graph-2-symbols_touching {𝓁} : queries-impl-Graph-2-symbols_touching-given {𝓁, _}
+queries-impl-Graph-2-symbols_touching = record {
+  loop-node = λ now. ⊤;
+  loop-node-measure = λ now. now.end - now.node;
+}
+
+abbrev pub queries-impl-Graph-2-top_files {𝓁} : queries-impl-Graph-2-top_files-given {𝓁, _}
+queries-impl-Graph-2-top_files = record {
+  loop-file = λ now. ⊤;
+  loop-file-measure = λ now. now.file_count - now.file;
+  loop-pair = λ now. ⊤;
+}
+
+abbrev pub queries-impl-Graph-2-unlisted {𝓁} : queries-impl-Graph-2-unlisted-given {𝓁, _}
+queries-impl-Graph-2-unlisted = record {
+  loop-_edge = λ now. ⊤;
+  loop-edge = λ now. ⊤;
+  loop-edge-2 = λ now. ⊤;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.tagged - now.k;
+  loop-a = λ now. (now.a ≤ length now.old.now) × (now.b ≤ length now.fresh);
+  loop-a-measure = λ now. (length now.old - now.a) + (length now.fresh - now.b);
+}
+
+abbrev pub queries-impl-Graph-2-walk {𝓁} : queries-impl-Graph-2-walk-given {𝓁, _}
+queries-impl-Graph-2-walk = record {
+  loop-at = λ now. ⊤;
+  loop-found = λ now. ⊤;
+  loop-found-2 = λ now. ⊤;
+  loop-hop = λ now. now.max_depth ≤ 5;
+  loop-hop-measure = λ now. now.max_depth + 1 - now.hop;
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.named - now.k;
+  loop-key = λ now. ⊤;
+  loop-node = λ now. ⊤;
+  loop-other = λ now. ⊤;
+  loop-other-then-insert = λ now. ⊤;
+  loop-pair = λ now. ⊤;
+}
+
+abbrev pub queries-impl-Graph-file_by_path {𝓁} : queries-impl-Graph-file_by_path-given {𝓁, _}
+queries-impl-Graph-file_by_path = record {
+  loop-low = λ now. now.high ≤ length now.files.now;
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+abbrev pub queries-normal_name {𝓁} : queries-normal_name-given {𝓁, _}
+queries-normal_name = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.trimmed - now.i;
 }

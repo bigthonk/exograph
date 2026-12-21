@@ -38,7 +38,8 @@ pub struct RefFact {
     pub end_byte: u32,
 }
 
-/// A package a manifest names: one `dep` row. Only its `local_id` is read here.
+/// A package a manifest names: one `dep` row. The linker reads the `provides` rows of
+/// `cargo`, `go` and `npm` to find the packages the tree itself holds.
 #[derive(Drop)]
 pub struct DepFact {
     pub local_id: u32,
@@ -50,6 +51,26 @@ pub struct DepFact {
     pub line: Option<u32>,
 }
 
+/// An interface a file declares: one `api` row. The graph does not link these; the tools
+/// read them for `map`'s routes and the edges between repositories.
+#[derive(Drop)]
+pub struct ApiFact {
+    pub local_id: u32,
+    /// `route` or `rpc`.
+    pub kind: String,
+    /// `provides`.
+    pub role: String,
+    /// A normalised route (`/v1/users/{}`) or `package.Service/Method`.
+    pub name: String,
+    /// The HTTP method in upper case.
+    pub method: Option<String>,
+    /// `annotation`, `openapi` or `proto`.
+    pub source: String,
+    /// `local_id` of the handling symbol.
+    pub sym: Option<u32>,
+    pub line: Option<u32>,
+}
+
 /// Everything extracted from one file content.
 #[derive(Drop)]
 pub struct BlobFacts {
@@ -57,6 +78,8 @@ pub struct BlobFacts {
     pub syms: Vec<SymFact>,
     pub refs: Vec<RefFact>,
     pub deps: Vec<DepFact>,
+    /// The `api` rows, in `local_id` order. Not part of the link.
+    pub apis: Vec<ApiFact>,
 }
 
 /// One file of the tree.
@@ -103,6 +126,7 @@ pub struct NormalBlob<'a> {
     /// reference's loader does.
     pub syms: Vec<&'a SymFact>,
     pub refs: Vec<&'a RefFact>,
+    pub deps: Vec<&'a DepFact>,
 }
 
 #[derive(Drop)]
@@ -203,11 +227,20 @@ fn normal_blob<'a>(facts: &'a BlobFacts) -> Result<NormalBlob<'a>, InputError> {
         ids.push(facts.deps[i].local_id);
         i += 1;
     }
-    match order_by_id(&ids) {
-        Some(_order) => {}
+    let order = match order_by_id(&ids) {
+        Some(order) => order,
         None => return Err(InputError::DuplicateLocalId(facts.blob)),
+    };
+    let mut deps: Vec<&'a DepFact> = Vec::with_capacity(order.len());
+    let mut k = 0;
+    while k < order.len() {
+        match facts.deps.get(order[k]) {
+            Some(dep) => deps.push(dep),
+            None => {}
+        }
+        k += 1;
     }
-    Ok(NormalBlob { blob: facts.blob, syms, refs })
+    Ok(NormalBlob { blob: facts.blob, syms, refs, deps })
 }
 
 #[total]
@@ -246,7 +279,7 @@ pub fn normalise<'a>(snapshot: &'a Snapshot, facts: &'a [BlobFacts]) -> Result<N
     }
     by_blob.sort_unstable();
     let mut blobs: Vec<NormalBlob<'a>> = Vec::new();
-    blobs.push(NormalBlob { blob: 0, syms: Vec::new(), refs: Vec::new() });
+    blobs.push(NormalBlob { blob: 0, syms: Vec::new(), refs: Vec::new(), deps: Vec::new() });
     let mut k = 0;
     while k < by_blob.len() {
         if k > 0 && by_blob[k - 1].0 == by_blob[k].0 {

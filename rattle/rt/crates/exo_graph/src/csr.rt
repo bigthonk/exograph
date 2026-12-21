@@ -16,6 +16,7 @@ ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
 
 use crate::codec::ascends_to;
+use crate::linker::link_normal;
 use crate::facts::{normalise, BlobFacts, BlobId, Edge, InputError, Normal, NormalBlob, Snapshot, LIMIT};
 
 /// "No value" in a field that holds a string id, a node id, a line or a byte offset.
@@ -296,12 +297,25 @@ fn dedup_pairs(sorted: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 }
 
 impl Graph {
-    /// Builds the graph of a snapshot from its facts and the edges its linker found.
-    /// `edges` must be in the linker's order, by `(src_file, src_ref)`, as
-    /// `exo_graph::link` returns them: one pass attaches them to the sites, so an edge
-    /// out of that order is dropped.
+    /// Links a snapshot and builds its graph, as the twin's `Graph::build` does.
     #[total]
-    pub fn build(snapshot: &Snapshot, facts: &[BlobFacts], edges: &[Edge]) -> Result<Graph, InputError> {
+    pub fn build(snapshot: &Snapshot, facts: &[BlobFacts]) -> Result<Graph, InputError> {
+        let normal = match normalise(snapshot, facts) {
+            Ok(normal) => normal,
+            Err(error) => return Err(error),
+        };
+        let edges = link_normal(&normal);
+        match assemble(&normal, &edges) {
+            Ok(primary) => Ok(finish(primary)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Builds the graph of a snapshot from its facts and edges found elsewhere. `edges` must
+    /// be in the linker's order, by `(src_file, src_ref)`, as `link` returns them: one pass
+    /// attaches them to the sites, so an edge out of that order is dropped.
+    #[total]
+    pub fn build_with_edges(snapshot: &Snapshot, facts: &[BlobFacts], edges: &[Edge]) -> Result<Graph, InputError> {
         let normal = match normalise(snapshot, facts) {
             Ok(normal) => normal,
             Err(error) => return Err(error),
@@ -951,18 +965,6 @@ impl Graph {
     #[total]
     pub fn sites_in(&self, symbol: u32) -> &[u32] {
         row(&self.enc_off, &self.enc_site, symbol)
-    }
-
-    /// The other files that a file has an edge into, ascending.
-    #[total]
-    pub fn file_dependencies(&self, file: u32) -> &[u32] {
-        row(&self.dep_off, &self.dep_dst, file)
-    }
-
-    /// The other files with an edge into a file, ascending.
-    #[total]
-    pub fn file_dependents(&self, file: u32) -> &[u32] {
-        row(&self.use_off, &self.use_src, file)
     }
 
     /// How many directories hold files.

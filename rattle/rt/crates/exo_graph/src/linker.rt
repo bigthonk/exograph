@@ -1,0 +1,595 @@
+//! The link step: the references of one snapshot resolved to definitions, as in the Rust
+//! twin's `linker.rs`, a pure function of the facts.
+//!
+//! No compiler runs here, so every edge says how it was found (contract 2.1), as its tier:
+//!
+//! | Tier | Resolver | Rule |
+//! |---|---|---|
+//! | 2 | `import` | The name is reached through an import in the same file that resolves to a file in the tree, and exactly one definition there has it |
+//! | 3 | `unique-name` | Exactly one definition of a compatible kind has the name: in the class the reference is in, by its qualified name, in the whole repository, in the same file, or in the same directory |
+//! | 4 | `fuzzy` | Several candidates are left; an edge goes to each of the first `FUZZY_CAP` in path order |
+
+use crate::facts::{normalise, BlobFacts, Edge, InputError, Normal, Snapshot};
+use crate::imports::{build_imports, rust_path, EdgeTarget, Imports, RustPath, Target};
+use crate::text::{contains_seq, join_parts, name_parts, owned, qname_has_tail, rfind_byte, starts_like_a_variable, sub};
+use crate::world::{
+    def_file, def_local, defs_in_file, is_type_kind, Def, LinkRef, World, FAMILY_C, FAMILY_CSHARP, FAMILY_JAVA,
+    FAMILY_NONE, FAMILY_RUBY, FAMILY_RUST, KIND_CLASS, KIND_CONST, KIND_FUNCTION, KIND_MACRO, KIND_METHOD,
+    KIND_MODULE, KIND_STRUCT, KIND_TYPE, REF_CALL, REF_IMPORT, REF_TYPE,
+};
+
+/// A reference with more candidates than this gets edges to the first ones only, in path
+/// and file order.
+pub const FUZZY_CAP: usize = 8;
+
+/// How far a re-export or a transitive include is followed.
+const FOLLOW_DEPTH: usize = 3;
+
+/// Files whose imports one lookup reads when it follows re-exports.
+const FOLLOW_FILES: usize = 64;
+
+/// The tiers: how an edge was found, from the strongest to the weakest.
+pub const TIER_IMPORT: u8 = 2;
+pub const TIER_UNIQUE_NAME: u8 = 3;
+pub const TIER_FUZZY: u8 = 4;
+
+/// The `edge.resolver` text of a tier.
+#[total]
+pub fn tier_label(tier: u8) -> &'static str {
+    if tier == TIER_IMPORT {
+        "import"
+    } else if tier == TIER_UNIQUE_NAME {
+        "unique-name"
+    } else {
+        "fuzzy"
+    }
+}
+
+/// The edges of a snapshot, in key order, one per reference and definition.
+#[total]
+pub fn link(snapshot: &Snapshot, facts: &[BlobFacts]) -> Result<Vec<Edge>, InputError> {
+    match normalise(snapshot, facts) {
+        Ok(normal) => Ok(link_normal(&normal)),
+        Err(error) => Err(error),
+    }
+}
+
+/// An edge as a tuple in the twin's derived order: source file and reference, target file
+/// and symbol, then the tier.
+type EdgeKey = (u32, u32, u32, u32, u8);
+
+#[total]
+pub fn link_normal(normal: &Normal<'_>) -> Vec<Edge> {
+    let world = World::new(normal);
+    // Every file's imports, before any reference is resolved: building one file's reads
+    // paths and names only, never another file's imports.
+    let file_count = clamp32(world.files.len());
+    let mut imports: Vec<Imports> = Vec::with_capacity(world.files.len());
+    for file in 0..file_count {
+        imports.push(build_imports(&world, file));
+    }
+    let linker = Linker { world: &world, imports: &imports };
+    let mut edges: Vec<EdgeKey> = Vec::new();
+    for file in 0..file_count {
+        linker.link_file(file, &mut edges);
+    }
+    edges.sort_unstable();
+    // One edge per pair; the stronger label sorts first and wins.
+    let mut kept: Vec<Edge> = Vec::with_capacity(edges.len());
+    for edge in &edges {
+        let same = match kept.last() {
+            Some(last) => {
+                last.src_file == edge.0 && last.src_ref == edge.1 && last.dst_file == edge.2 && last.dst_sym == edge.3
+            }
+            None => false,
+        };
+        if !same {
+            kept.push(Edge { src_file: edge.0, src_ref: edge.1, dst_file: edge.2, dst_sym: edge.3, tier: edge.4 });
+        }
+    }
+    kept
+}
+
+#[total]
+fn clamp32(count: usize) -> u32 {
+    if count < 4294967295 { count as u32 } else { 4294967295 }
+}
+
+/// Which definitions a reference of one shape can mean.
+#[derive(Copy, Clone, Drop)]
+struct Shape {
+    family: u8,
+    kind: u8,
+    is_macro: bool,
+    /// The language calls a method of the enclosing class without `this.`.
+    implicit_this: bool,
+}
+
+/// What `Linker::narrow` keeps.
+#[derive(Copy, Clone, Drop)]
+enum Filter {
+    /// What the shape allows, for a qualified or an unqualified name.
+    Fits(Shape, bool),
+    /// A method of the family.
+    Method(u8),
+    /// A class or a struct of the family.
+    Constructed(u8),
+}
+
+#[derive(Drop)]
+struct Linker<'w, 'a> {
+    world: &'w World<'a>,
+    imports: &'w [Imports],
+}
+
+/// Definitions, each with the tier it was found at.
+type Found = Vec<(Def, u8)>;
+
+impl<'w, 'a> Linker<'w, 'a> {
+    #[total]
+    fn link_file(&self, file: u32, edges: &mut Vec<EdgeKey>) {
+        let world = self.world;
+        let imports = match self.imports.get(file as usize) {
+            Some(imports) => imports,
+            None => return,
+        };
+        let family = world.family_of(file);
+        for reference in world.refs_of(file) {
+            let found = if reference.kind == REF_IMPORT {
+                self.import_edges(imports, reference)
+            } else if family == FAMILY_NONE {
+                Vec::new()
+            } else {
+                self.resolve(file, reference, imports)
+            };
+            for pair in &found {
+                edges.push((file, reference.local_id, def_file(pair.0), def_local(pair.0), pair.1));
+            }
+        }
+    }
+
+    /// What an import reference itself points at: the first target its file's imports
+    /// recorded for it.
+    #[total]
+    fn import_edges(&self, imports: &Imports, reference: &LinkRef<'_>) -> Found {
+        for edge in &imports.edges {
+            if edge.local_id != reference.local_id {
+                continue;
+            }
+            let defs = match &edge.target {
+                EdgeTarget::Item(files, name) => self.find(files, name),
+                EdgeTarget::ModuleDecl(files, name) => {
+                    let mut modules: Vec<Def> = Vec::new();
+                    for at in &self.find(files, name) {
+                        if self.world.kind_of(*at) == KIND_MODULE {
+                            modules.push(*at);
+                        }
+                    }
+                    modules
+                }
+                EdgeTarget::Defs(defs) => defs.clone(),
+            };
+            return labelled(defs, TIER_IMPORT);
+        }
+        Vec::new()
+    }
+
+    /// The definitions named `name` in `files`. When there is none, names those files
+    /// import or re-export themselves are followed, up to `FOLLOW_DEPTH` files away.
+    #[total]
+    fn find(&self, files: &[u32], name: &[u8]) -> Vec<Def> {
+        let world = self.world;
+        // Files whose imports were read, in order.
+        let mut seen: Vec<u32> = Vec::new();
+        let mut frontier: Vec<(u32, Vec<u8>)> = Vec::with_capacity(files.len());
+        for file in files {
+            frontier.push((*file, owned(name)));
+        }
+        for _round in 0..FOLLOW_DEPTH + 1 {
+            let mut found: Vec<Def> = Vec::new();
+            for entry in &frontier {
+                for at in defs_in_file(world.by_name.get(&entry.1), entry.0) {
+                    found.push(*at);
+                }
+            }
+            if found.len() > 0 {
+                found.sort_unstable();
+                found.dedup();
+                return found;
+            }
+            let mut next: Vec<(u32, Vec<u8>)> = Vec::new();
+            for entry in &frontier {
+                let file = entry.0;
+                let name = &entry.1;
+                if !insert_sorted(&mut seen, file) || seen.len() > FOLLOW_FILES {
+                    continue;
+                }
+                let imports = match self.imports.get(file as usize) {
+                    Some(imports) => imports,
+                    None => continue,
+                };
+                for named in &imports.named {
+                    if named.local != *name {
+                        continue;
+                    }
+                    match &named.target {
+                        Target::Item(files, item) => {
+                            for f in files {
+                                next.push((*f, item.clone()));
+                            }
+                        }
+                        Target::Module(_) => {}
+                    }
+                }
+                for f in &imports.globs {
+                    next.push((*f, name.clone()));
+                }
+            }
+            if next.len() == 0 {
+                break;
+            }
+            frontier = next;
+        }
+        Vec::new()
+    }
+
+    #[total]
+    fn fits(&self, shape: Shape, at: Def, qualified: bool) -> bool {
+        let world = self.world;
+        if world.family_of(def_file(at)) != shape.family {
+            return false;
+        }
+        let kind = world.kind_of(at);
+        if shape.kind == REF_TYPE {
+            return is_type_kind(kind);
+        }
+        if shape.kind == REF_IMPORT {
+            return true;
+        }
+        // A call.
+        if shape.is_macro {
+            return kind == KIND_MACRO;
+        }
+        if kind == KIND_FUNCTION || kind == KIND_CLASS || kind == KIND_STRUCT || kind == KIND_MACRO || kind == KIND_TYPE {
+            true
+        } else if kind == KIND_METHOD {
+            qualified || shape.implicit_this
+        } else if kind == KIND_CONST {
+            qualified
+        } else {
+            false
+        }
+    }
+
+    #[total]
+    fn accepts(&self, filter: Filter, at: Def) -> bool {
+        let world = self.world;
+        match filter {
+            Filter::Fits(shape, qualified) => self.fits(shape, at, qualified),
+            Filter::Method(family) => world.family_of(def_file(at)) == family && world.kind_of(at) == KIND_METHOD,
+            Filter::Constructed(family) => {
+                let kind = world.kind_of(at);
+                world.family_of(def_file(at)) == family && (kind == KIND_CLASS || kind == KIND_STRUCT)
+            }
+        }
+    }
+
+    #[total]
+    fn keep(&self, defs: Vec<Def>, shape: Shape, qualified: bool) -> Vec<Def> {
+        let mut kept: Vec<Def> = Vec::with_capacity(defs.len());
+        for at in &defs {
+            if self.fits(shape, *at, qualified) {
+                kept.push(*at);
+            }
+        }
+        kept
+    }
+
+    /// Among the definitions of one name that `filter` accepts: the one in the reference's
+    /// file, else the only one in the repository, else the one in its directory. Where the
+    /// narrowest of those that has any candidate has several, they are fuzzy.
+    #[total]
+    fn narrow(&self, file: u32, defs: &[Def], filter: Filter) -> Found {
+        let world = self.world;
+        let mut same_file: Vec<Def> = Vec::new();
+        for at in defs_in_file(defs, file) {
+            if self.accepts(filter, *at) {
+                same_file.push(*at);
+            }
+        }
+        if same_file.len() > 0 {
+            return labelled(same_file, TIER_UNIQUE_NAME);
+        }
+        let mut all: Vec<Def> = Vec::new();
+        for at in defs {
+            if self.accepts(filter, *at) {
+                all.push(*at);
+            }
+        }
+        if all.len() <= 1 {
+            return labelled(all, TIER_UNIQUE_NAME);
+        }
+        let dir = world.dir_number(file);
+        let mut same_dir: Vec<Def> = Vec::new();
+        for at in &all {
+            if world.dir_number(def_file(*at)) == dir {
+                same_dir.push(*at);
+            }
+        }
+        if same_dir.len() > 0 {
+            return labelled(same_dir, TIER_UNIQUE_NAME);
+        }
+        labelled(all, TIER_UNIQUE_NAME)
+    }
+
+    #[total]
+    fn resolve(&self, file: u32, reference: &LinkRef<'_>, imports: &Imports) -> Found {
+        let world = self.world;
+        let (parts, is_macro) = name_parts(reference.name);
+        let (last, qualifier): (&[u8], &[&[u8]]) = match parts.split_last() {
+            Some((last, qualifier)) => (last, qualifier),
+            None => return Vec::new(),
+        };
+        let family = world.family_of(file);
+        let implicit_this = family == FAMILY_JAVA || family == FAMILY_CSHARP || family == FAMILY_C || family == FAMILY_RUBY;
+        let self_like = qualifier.len() == 1 && (is_word(qualifier, b"self".as_slice()) || is_word(qualifier, b"this".as_slice()));
+        let shape = Shape { family, kind: reference.kind, is_macro, implicit_this };
+
+        // Tier 2: through an import of this file.
+        if !self_like {
+            match self.through_imports(file, imports, qualifier, last) {
+                Some(defs) => {
+                    let defs = self.keep(defs, shape, true);
+                    if defs.len() > 0 {
+                        return labelled(defs, TIER_IMPORT);
+                    }
+                }
+                None => {}
+            }
+            // A name that an import binds to something outside the tree is not ours.
+            let head: &[u8] = match qualifier.first() {
+                Some(head) => head,
+                None => last,
+            };
+            if imports.is_external(head) {
+                return Vec::new();
+            }
+        }
+
+        // Tier 3 and 4 from here on.
+        let member_call = reference.name.len() > 0 && reference.name[0] == 46;
+        let is_call = reference.kind == REF_CALL;
+        if is_call && !member_call && (self_like || (qualifier.len() == 0 && implicit_this)) {
+            let defs = self.keep(self.in_owner(file, reference.enclosing, last), shape, true);
+            if defs.len() > 0 {
+                return labelled(defs, TIER_UNIQUE_NAME);
+            }
+        }
+        if self_like || member_call {
+            // `self.name()` not found in its own type (inherited, or a trait's), and
+            // `expr.name()`: a method, whichever type has it.
+            if !is_call {
+                return Vec::new();
+            }
+            return self.narrow(file, world.by_name.get(last), Filter::Method(family));
+        }
+        let owner: &[u8] = match qualifier.last() {
+            Some(owner) => owner,
+            None => {
+                return self.narrow(file, world.by_name.get(last), Filter::Fits(shape, false));
+            }
+        };
+        let mut pair: Vec<&[u8]> = Vec::with_capacity(2);
+        pair.push(owner);
+        pair.push(last);
+        let tail = join_parts(&pair, 46);
+        let found = self.narrow(file, world.by_tail.get(&tail), Filter::Fits(shape, true));
+        if found.len() > 0 {
+            return found;
+        }
+        if !is_call {
+            // A type qualified by a namespace this tree does not define.
+            return Vec::new();
+        }
+        // `Type::new(...)` and `Type.new(...)` where no `new` is written out.
+        if last == b"new".as_slice() {
+            let found = self.narrow(file, world.by_name.get(owner), Filter::Constructed(family));
+            if found.len() > 0 {
+                return found;
+            }
+        }
+        // A receiver that reads like a variable or a field (`client.price()`): only a
+        // method can be meant. A path (`a::b()`) or a capitalised name (`Math.round()`)
+        // that matched nothing above names something this tree does not define.
+        if starts_like_a_variable(owner) && !contains_seq(reference.name, b"::".as_slice()) {
+            return self.narrow(file, world.by_name.get(last), Filter::Method(family));
+        }
+        Vec::new()
+    }
+
+    /// Definitions named `name` in the class, struct or trait the reference sits in: its
+    /// enclosing symbol's qualified name, tried from the innermost owner outwards.
+    #[total]
+    fn in_owner(&self, file: u32, enclosing: Option<u32>, name: &[u8]) -> Vec<Def> {
+        let world = self.world;
+        let enclosing = match enclosing {
+            Some(enclosing) => enclosing,
+            None => return Vec::new(),
+        };
+        let sym = match world.syms_of(file).get(enclosing as usize) {
+            Some(sym) => *sym,
+            None => return Vec::new(),
+        };
+        let defs = world.by_name.get(name);
+        if defs.len() == 0 {
+            return Vec::new();
+        }
+        let family = world.family_of(file);
+        let mut owner: &[u8] = sym.qname;
+        // The enclosing symbol is a method: its owner is one part up. Try at most a few
+        // levels, for a function nested in a method.
+        for _level in 0..4 {
+            let mut pair: Vec<&[u8]> = Vec::with_capacity(2);
+            pair.push(owner);
+            pair.push(name);
+            let wanted = join_parts(&pair, 46);
+            let mut same_file: Vec<Def> = Vec::new();
+            let mut anywhere: Vec<Def> = Vec::new();
+            for at in defs {
+                if world.qname_of(*at) != wanted.as_slice() {
+                    continue;
+                }
+                if def_file(*at) == file {
+                    same_file.push(*at);
+                }
+                // `impl Type` in another file of the same language.
+                if world.family_of(def_file(*at)) == family {
+                    anywhere.push(*at);
+                }
+            }
+            if same_file.len() > 0 {
+                return same_file;
+            }
+            if anywhere.len() > 0 {
+                return anywhere;
+            }
+            owner = match rfind_byte(owner, 46) {
+                Some(dot) => sub(owner, 0, dot),
+                None => break,
+            };
+        }
+        Vec::new()
+    }
+
+    /// The definitions a name reaches through the file's imports. `None` when no import
+    /// applies; `Some` (possibly empty) when one does.
+    #[total]
+    fn through_imports(&self, file: u32, imports: &Imports, qualifier: &[&[u8]], last: &[u8]) -> Option<Vec<Def>> {
+        let world = self.world;
+        if qualifier.len() == 0 {
+            for named in &imports.named {
+                if named.local.as_slice() == last {
+                    return Some(match &named.target {
+                        Target::Item(files, item) => self.find(files, item),
+                        Target::Module(files) => self.find(files, last),
+                    });
+                }
+            }
+            if imports.globs.len() == 0 {
+                return None;
+            }
+            let found = self.find(&imports.globs, last);
+            return if found.len() == 0 { None } else { Some(found) };
+        }
+        let dotted = join_parts(qualifier, 46);
+        let mut binding: Option<&Target> = None;
+        for named in &imports.named {
+            if named.local == dotted {
+                binding = Some(&named.target);
+                break;
+            }
+        }
+        if binding.is_none() {
+            let head: &[u8] = match qualifier.first() {
+                Some(head) => head,
+                None => &[],
+            };
+            for named in &imports.named {
+                if named.local.as_slice() == head {
+                    binding = Some(&named.target);
+                    break;
+                }
+            }
+        }
+        match binding {
+            Some(Target::Module(files)) => Some(self.find(files, last)),
+            Some(Target::Item(files, item)) => Some(self.with_tail(self.find(files, last), item, last)),
+            None => {
+                if world.family_of(file) == FAMILY_RUST {
+                    // A path written out in full: `crate::util::round(x)`, `child::f()`.
+                    let mut path: Vec<&[u8]> = Vec::with_capacity(qualifier.len().saturating_add(1));
+                    path.extend_from_slice(qualifier);
+                    path.push(last);
+                    return match rust_path(world, file, &path) {
+                        Some(RustPath::Item(files, name)) => Some(self.find(&files, &name)),
+                        _ => None,
+                    };
+                }
+                if imports.globs.len() == 0 {
+                    return None;
+                }
+                // `Helper.round` where a required or included file defines `Helper`.
+                let owner: &[u8] = match qualifier.last() {
+                    Some(owner) => owner,
+                    None => &[],
+                };
+                let found = self.with_tail(self.find(&imports.globs, last), owner, last);
+                if found.len() == 0 { None } else { Some(found) }
+            }
+        }
+    }
+
+    /// Those of `defs` whose qualified name ends with `owner.name`.
+    #[total]
+    fn with_tail(&self, defs: Vec<Def>, owner: &[u8], name: &[u8]) -> Vec<Def> {
+        let mut kept: Vec<Def> = Vec::new();
+        for at in &defs {
+            if qname_has_tail(self.world.qname_of(*at), owner, name) {
+                kept.push(*at);
+            }
+        }
+        kept
+    }
+}
+
+/// True when the only word of `words` is `literal`.
+#[total]
+fn is_word(words: &[&[u8]], literal: &[u8]) -> bool {
+    match words.first() {
+        Some(word) => *word == literal,
+        None => false,
+    }
+}
+
+/// One candidate keeps the tier it was found at; several are fuzzy, the first `FUZZY_CAP`
+/// in path and file order.
+#[total]
+fn labelled(defs: Vec<Def>, single: u8) -> Found {
+    let mut defs = defs;
+    defs.sort_unstable();
+    defs.dedup();
+    let mut out: Found = Vec::new();
+    if defs.len() == 1 {
+        out.push((defs[0], single));
+        return out;
+    }
+    for at in &defs {
+        if out.len() >= FUZZY_CAP {
+            break;
+        }
+        out.push((*at, TIER_FUZZY));
+    }
+    out
+}
+
+/// Adds `value` to a sorted list. False when it was there.
+#[total]
+fn insert_sorted(sorted: &mut Vec<u32>, value: u32) -> bool {
+    let mut low: usize = 0;
+    let mut high: usize = sorted.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if sorted[mid] < value {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    if low < sorted.len() && sorted[low] == value {
+        return false;
+    }
+    if low <= sorted.len() {
+        sorted.insert(low, value);
+    }
+    true
+}

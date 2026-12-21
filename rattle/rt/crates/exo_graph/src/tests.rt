@@ -9,7 +9,9 @@
 use crate::codec::{decode, encode, fnv1a, DecodeError};
 use crate::csr::{dir_of, FileRec, Graph, SiteRec, SymRec, NONE};
 use crate::fixtures::{Fx, ALL};
-use crate::facts::{BlobFacts, DepFact, Edge, InputError, RefFact, Snapshot, SymFact, TreeEntry};
+use crate::facts::{ApiFact, BlobFacts, DepFact, Edge, InputError, RefFact, Snapshot, SymFact, TreeEntry};
+use crate::linker::link;
+use crate::query_tests::compare_queries;
 
 // ---- Converting the twin's inputs ----
 
@@ -24,7 +26,7 @@ fn opt_string(value: &Option<String>) -> Option<String> {
 
 #[unconfined]
 
-fn native_snapshot(snapshot: &exo_graph::Snapshot) -> Snapshot {
+pub(crate) fn native_snapshot(snapshot: &exo_graph::Snapshot) -> Snapshot {
     let mut entries = Vec::new();
     for entry in &snapshot.entries {
         entries.push(TreeEntry { path: entry.path.clone(), blob: entry.blob, lang: opt_string(&entry.lang) });
@@ -34,7 +36,7 @@ fn native_snapshot(snapshot: &exo_graph::Snapshot) -> Snapshot {
 
 #[unconfined]
 
-fn native_facts(facts: &[exo_graph::BlobFacts]) -> Vec<BlobFacts> {
+pub(crate) fn native_facts(facts: &[exo_graph::BlobFacts]) -> Vec<BlobFacts> {
     let mut out = Vec::new();
     for blob in facts {
         let mut syms = Vec::new();
@@ -78,7 +80,20 @@ fn native_facts(facts: &[exo_graph::BlobFacts]) -> Vec<BlobFacts> {
                 line: dep.line,
             });
         }
-        out.push(BlobFacts { blob: blob.blob, syms, refs, deps });
+        let mut apis = Vec::new();
+        for api in &blob.apis {
+            apis.push(ApiFact {
+                local_id: api.local_id,
+                kind: api.kind.clone(),
+                role: api.role.clone(),
+                name: api.name.clone(),
+                method: opt_string(&api.method),
+                source: api.source.clone(),
+                sym: api.sym,
+                line: api.line,
+            });
+        }
+        out.push(BlobFacts { blob: blob.blob, syms, refs, deps, apis });
     }
     out
 }
@@ -131,18 +146,20 @@ fn same_decode_error(native: DecodeError, twin: exo_graph::DecodeError) -> bool 
 
 // ---- Inputs ----
 
-/// (path, language, [(kind, qualified name)], [(kind, name, enclosing)])
-struct Hand {
-    path: &'static str,
+/// (path, language, [(kind, qualified name)], [(kind, name, enclosing)], and the
+/// (ecosystem, package) pairs the file provides)
+pub(crate) struct Hand {
+    path: String,
     lang: &'static str,
     syms: Vec<(&'static str, &'static str)>,
     refs: Vec<(&'static str, &'static str, Option<u32>)>,
+    provides: Vec<(&'static str, &'static str)>,
 }
 
 #[unconfined]
 
-fn hand(
-    path: &'static str,
+pub(crate) fn hand(
+    path: &str,
     lang: &'static str,
     syms: &[(&'static str, &'static str)],
     refs: &[(&'static str, &'static str, Option<u32>)],
@@ -155,7 +172,15 @@ fn hand(
     for x in refs {
         r.push(*x);
     }
-    Hand { path, lang, syms: s, refs: r }
+    Hand { path: String::from(path), lang, syms: s, refs: r, provides: Vec::new() }
+}
+
+/// A manifest that provides one package.
+#[unconfined]
+pub(crate) fn manifest(path: &str, ecosystem: &'static str, package: &'static str) -> Hand {
+    let mut provides = Vec::new();
+    provides.push((ecosystem, package));
+    Hand { path: String::from(path), lang: "", syms: Vec::new(), refs: Vec::new(), provides }
 }
 
 #[unconfined]
@@ -171,7 +196,7 @@ fn last_part(qname: &str) -> String {
 
 #[unconfined]
 
-fn by_hand(files: &[Hand]) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+pub(crate) fn by_hand(files: &[Hand]) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
     let mut snapshot = exo_graph::Snapshot::default();
     let mut facts = Vec::new();
     let mut index = 0;
@@ -179,7 +204,7 @@ fn by_hand(files: &[Hand]) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
         let file = &files[index];
         let blob = 100 + index as u64;
         let lang = if file.lang.is_empty() { None } else { Some(String::from(file.lang)) };
-        snapshot.entries.push(exo_graph::TreeEntry { path: String::from(file.path), blob, lang });
+        snapshot.entries.push(exo_graph::TreeEntry { path: file.path.clone(), blob, lang });
         let mut out = exo_graph::BlobFacts { blob, ..exo_graph::BlobFacts::default() };
         let mut local = 0;
         while local < file.syms.len() {
@@ -192,6 +217,18 @@ fn by_hand(files: &[Hand]) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
                 start_line: local as u32 + 1,
                 end_line: local as u32 + 1,
                 ..exo_graph::SymFact::default()
+            });
+            local += 1;
+        }
+        let mut local = 0;
+        while local < file.provides.len() {
+            let (ecosystem, package) = file.provides[local];
+            out.deps.push(exo_graph::DepFact {
+                local_id: local as u32,
+                ecosystem: String::from(ecosystem),
+                role: String::from("provides"),
+                package: String::from(package),
+                ..exo_graph::DepFact::default()
             });
             local += 1;
         }
@@ -216,11 +253,11 @@ fn by_hand(files: &[Hand]) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
 }
 
 /// A small generator (xorshift64*), so that every run sees the same inputs.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
     #[unconfined]
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
@@ -229,7 +266,7 @@ impl Rng {
 
     #[unconfined]
 
-    fn below(&mut self, bound: usize) -> usize {
+    pub(crate) fn below(&mut self, bound: usize) -> usize {
         (self.next() % bound as u64) as usize
     }
 
@@ -335,6 +372,19 @@ fn generated(rng: &mut Rng) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) 
             });
             local += 1;
         }
+        // An `api` row now and then: the graph does not read them.
+        if rng.below(3) == 0 {
+            out.apis.push(exo_graph::ApiFact {
+                local_id: 0,
+                kind: String::from("route"),
+                role: String::from("provides"),
+                name: String::from("/v1/users/{}"),
+                method: Some(String::from("GET")),
+                source: String::from("annotation"),
+                sym: Some(0),
+                line: Some(1),
+            });
+        }
         let mut seen = false;
         let mut k = 0;
         while k < facts.len() {
@@ -358,7 +408,7 @@ fn generated(rng: &mut Rng) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) 
 
 #[unconfined]
 
-fn shuffled(
+pub(crate) fn shuffled(
     snapshot: &exo_graph::Snapshot,
     facts: &[exo_graph::BlobFacts],
     rng: &mut Rng,
@@ -462,27 +512,43 @@ fn same_site(native: Option<&SiteRec>, twin: Option<&exo_graph::SiteRec>) -> boo
 /// Both sides build the input; the native graph must equal the twin's, byte for byte and
 /// row for row.
 #[unconfined]
-fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Vec<u8> {
+pub(crate) fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Vec<u8> {
     let twin = exo_graph::Graph::build(snapshot, facts);
     let native_snapshot = native_snapshot(snapshot);
     let native_facts = native_facts(facts);
     let twin = match twin {
         Ok(twin) => twin,
         Err(error) => {
-            match Graph::build(&native_snapshot, &native_facts, &[]) {
+            match Graph::build(&native_snapshot, &native_facts) {
                 Ok(_) => panic!("the twin refused an input that the native build took"),
                 Err(native) => assert!(same_error(&native, &error)),
             }
             return Vec::new();
         }
     };
-    let edges = native_edges(&exo_graph::link(snapshot, facts).unwrap());
-    let native = match Graph::build(&native_snapshot, &native_facts, &edges) {
+    // The native linker finds the twin's edges, in the twin's order.
+    let twin_edges = exo_graph::link(snapshot, facts).unwrap();
+    let native_edges_found = match link(&native_snapshot, &native_facts) {
+        Ok(edges) => edges,
+        Err(_) => panic!("the native linker refused an input that the twin took"),
+    };
+    assert_eq!(native_edges_found.len(), twin_edges.len());
+    let mut k = 0;
+    while k < twin_edges.len() {
+        let (a, b) = (&native_edges_found[k], &twin_edges[k]);
+        assert_eq!((a.src_file, a.src_ref, a.dst_file, a.dst_sym, a.tier), (b.src_file, b.src_ref, b.dst_file, b.dst_sym, b.resolver.tier()));
+        k += 1;
+    }
+    let native = match Graph::build(&native_snapshot, &native_facts) {
         Ok(native) => native,
         Err(_) => panic!("the native build refused an input that the twin took"),
     };
     let bytes = encode(&native);
     assert!(bytes == exo_graph::encode(&twin));
+    // The twin's edges handed in give the same graph.
+    let edges = native_edges(&twin_edges);
+    let handed = Graph::build_with_edges(&native_snapshot, &native_facts, &edges).ok().unwrap();
+    assert!(encode(&handed) == bytes);
     assert_eq!(native.file_count(), twin.file_count());
     assert_eq!(native.symbol_count(), twin.symbol_count());
     assert_eq!(native.site_count(), twin.site_count());
@@ -514,8 +580,8 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
     }
     let mut file = 0;
     while file < native.file_count() + 2 {
-        assert!(native.file_dependencies(file) == twin.file_dependencies(file, usize::MAX));
-        assert!(native.file_dependents(file) == twin.file_dependents(file, usize::MAX));
+        assert!(native.file_dependencies(file, usize::MAX) == twin.file_dependencies(file, usize::MAX));
+        assert!(native.file_dependents(file, usize::MAX) == twin.file_dependents(file, usize::MAX));
         assert_eq!(native.dir_of_file(file), twin.dir_of_file(file));
         assert_eq!(native.file_symbols(file), twin.file_symbols(file));
         assert_eq!(native.file_sites(file), twin.file_sites(file));
@@ -546,6 +612,20 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
         assert!(a < b || (a == b && by_name[k - 1] < by_name[k]));
         k += 1;
     }
+    bytes
+}
+
+/// `compare`, and then every query asked of both graphs (`query_tests`), walks starting
+/// from at most about `most` nodes.
+#[unconfined]
+pub(crate) fn compare_all(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts], most: u32) -> Vec<u8> {
+    let bytes = compare(snapshot, facts);
+    if bytes.is_empty() {
+        return bytes;
+    }
+    let twin = exo_graph::Graph::build(snapshot, facts).unwrap();
+    let native = Graph::build(&native_snapshot(snapshot), &native_facts(facts)).ok().unwrap();
+    compare_queries(&native, &twin, most);
     bytes
 }
 
@@ -613,7 +693,7 @@ fn fixture_input(fx: &Fx) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
 #[unconfined]
 fn hand_written_inputs_build_the_twins_graph() {
     for (snapshot, facts) in hand_inputs() {
-        compare(&snapshot, &facts);
+        compare_all(&snapshot, &facts, 64);
     }
 }
 
@@ -624,7 +704,7 @@ fn generated_inputs_build_the_twins_graph() {
     let mut round = 0;
     while round < 200 {
         let (snapshot, facts) = generated(&mut rng);
-        compare(&snapshot, &facts);
+        compare_all(&snapshot, &facts, 12);
         round += 1;
     }
 }
@@ -746,7 +826,7 @@ fn a_graph_survives_encoding_and_decoding() {
             assert!(encode(&back) == bytes);
         }
     }
-    let empty = Graph::build(&Snapshot { entries: Vec::new() }, &[], &[]).ok().unwrap();
+    let empty = Graph::build(&Snapshot { entries: Vec::new() }, &[]).ok().unwrap();
     let bytes = encode(&empty);
     assert_eq!(bytes.len(), 36 + 4 + 4 + 4 + 4 + 8);
     assert!(agree(&bytes));
@@ -859,7 +939,7 @@ fn none_is_the_largest_word() {
 fn every_reference_fixture_builds_the_twins_graph() {
     for (name, fx) in ALL {
         let (snapshot, facts) = fixture_input(fx);
-        let bytes = compare(&snapshot, &facts);
+        let bytes = compare_all(&snapshot, &facts, 64);
         assert!(!bytes.is_empty(), "{name}");
         assert!(agree(&bytes), "{name}");
     }
