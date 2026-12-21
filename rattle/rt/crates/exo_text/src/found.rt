@@ -1,6 +1,6 @@
 //! What a part of a trigram query evaluates to, and how the parts of `And` and `Or`
-//! combine: the plain-Rattle half of `index`'s evaluation. The rest of `index` reads
-//! runs and is in Rattle's Rust dialect.
+//! combine: the part of `index`'s evaluation that carries contracts. The rest of
+//! `index` reads runs.
 //!
 //! `None` stands for a part that narrows nothing (every document may match it);
 //! `Some(ids)` for exactly those documents, ascending.

@@ -1,7 +1,4 @@
-#![dialect(Rust)]
-// In Rattle's Rust dialect: proved memory-safe, with no contracts (NOTES.md says why).
-// The crate's root is plain Rattle, so every function here that may do file IO, or
-// calls one that may, says `#[unconfined]`.
+// Every function here that may do file IO, or calls one that may, says `#[unconfined]`.
 // Ported from //rust/crates/exo_text/src/store.rs.
 
 //! Sorted runs on disk: the thin IO half of [`crate::run`].
@@ -17,6 +14,9 @@
 //!
 //! Like [`crate::run`], this module knows nothing about what the keys mean.
 
+ghost { use Rattle.exo_text_rt.specs.Store as stwin };
+ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
+
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -30,7 +30,7 @@ use crate::run::{
 pub const DEFAULT_SECTION_LIMIT: u64 = 1 << 30;
 
 /// Why a run could not be read or written.
-#[derive(Debug)]
+#[derive(Debug, Drop)]
 pub enum StoreError {
     /// The operating system refused.
     Io(std::io::Error),
@@ -55,7 +55,7 @@ impl From<std::io::Error> for StoreError {
 }
 
 /// Bytes that can be read at a position.
-pub trait Source {
+pub trait Source: Drop {
     /// The total length.
     #[unconfined]
     fn size(&mut self) -> Result<u64, StoreError>;
@@ -66,7 +66,7 @@ pub trait Source {
 
 /// A run held in memory. Counts what is read from it, for tests of how much a lookup
 /// touches.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Drop)]
 pub struct MemSource {
     pub bytes: Vec<u8>,
     /// The number of `read_at` calls so far.
@@ -106,8 +106,10 @@ impl Source for MemSource {
         match self.bytes.get(start..end) {
             Some(part) => {
                 buf.copy_from_slice(part);
-                self.reads += 1;
-                self.bytes_read += buf.len() as u64;
+                // Counters for the tests. They wrap at the top, as the twin's `+=` does in
+                // a release build (a debug build of the twin panics there instead).
+                self.reads = self.reads.wrapping_add(1);
+                self.bytes_read = self.bytes_read.wrapping_add(buf.len() as u64);
                 Ok(())
             }
             None => Err(StoreError::Run(RunError::Truncated)),
@@ -116,7 +118,7 @@ impl Source for MemSource {
 }
 
 /// A run in a file.
-#[derive(Debug)]
+#[derive(Debug, Drop)]
 pub struct FileSource {
     file: File,
 }
@@ -166,9 +168,10 @@ fn read_section<S: Source>(
 }
 
 /// One open run.
-#[derive(Debug)]
+#[derive(Debug, Drop)]
 pub struct Run<S: Source> {
-    source: S,
+    // The tests count its reads.
+    pub(crate) source: S,
     header: Header,
     layout: Layout,
     limit: u64,
@@ -294,7 +297,7 @@ impl<S: Source> Run<S> {
 }
 
 /// The runs of one index, oldest first.
-#[derive(Debug)]
+#[derive(Debug, Drop)]
 pub struct Stack<S: Source> {
     runs: Vec<Run<S>>,
     kind: u32,
@@ -358,7 +361,8 @@ impl<S: Source> Stack<S> {
     pub fn lookup(&mut self, key: &[u8]) -> Result<Vec<u64>, StoreError> {
         let mut found: Vec<u64> = Vec::new();
         let mut i = 0;
-        while i < self.runs.len() {
+        // `shadows` has an entry per run.
+        while i < self.runs.len() && i < self.shadows.len() {
             let posted = self.runs[i].postings(key)?;
             if !posted.is_empty() {
                 found = union(&found, &difference(&posted, &self.shadows[i]));
@@ -397,8 +401,13 @@ pub use crate::current::{CURRENT_LEN, CURRENT_MAGIC, encode_current, parse_curre
 /// The file name of run number `n`: twenty decimal digits and `.run`, so that names
 /// sort as numbers do. [`crate::current::run_file_digits`] gives the digits, with a
 /// contract.
+///
+/// `order`: the name of a smaller number sorts first, byte by byte.
 #[unconfined]
-pub fn run_file_name(n: u64) -> String {
+pub fn run_file_name(n: u64) -> String
+    ensures { result ≡ stwin.run_name n }
+    ensures order { (m : ℕ) → n < m → m < 2 ^ 64 → rtwin.bytes_lt result (stwin.run_name m) ≡ true }
+{
     let mut name = String::with_capacity(24);
     for d in crate::current::run_file_digits(n) {
         name.push(d as char);
@@ -413,7 +422,7 @@ pub fn run_file_name(n: u64) -> String {
 /// reading the files it opened. Nothing here calls `fsync`: after a power loss the
 /// directory may hold a damaged file, which every reader reports as an error, and the
 /// index is then rebuilt from its documents.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Drop)]
 pub struct RunDir {
     dir: PathBuf,
     kind: u32,
@@ -451,7 +460,8 @@ impl RunDir {
     /// The number of live runs.
     #[unconfined]
     pub fn run_count(&self) -> u64 {
-        self.next - self.first
+        // `first ≤ next` always: `parse_current` checks it, and `push` and `merge` keep it.
+        self.next.saturating_sub(self.first)
     }
 
     #[unconfined]
@@ -532,275 +542,5 @@ impl RunDir {
             n += 1;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::run_tests::{Rng, meaning, random_run, resum};
-    use crate::run::{RunBuilder, encode_run, merge_runs};
-
-    /// A fresh, empty directory under the system's temporary directory.
-    #[unconfined]
-    pub(crate) fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("exo_text-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[unconfined]
-
-    fn is_run_error(result: Result<Run<MemSource>, StoreError>, want: RunError) -> bool {
-        matches!(result, Err(StoreError::Run(e)) if e == want)
-    }
-
-    #[test]
-    #[unconfined]
-    fn a_lookup_reads_the_table_once_and_then_one_list() {
-        let mut builder = RunBuilder::new(1);
-        for id in 0..2000u64 {
-            for k in 0..20u64 {
-                builder.post(format!("key{:05}", (id * 7 + k * 13) % 5000).as_bytes(), id);
-            }
-        }
-        let bytes = builder.encode().unwrap();
-        let total = bytes.len() as u64;
-        let postings_len = run::parse_header(&bytes).unwrap().postings_len;
-        let run = Run::open(MemSource::new(bytes)).unwrap();
-        assert_eq!(run.kind(), 1);
-        assert_eq!(run.ids().len(), 2000);
-        assert!(run.removed().is_empty());
-        assert_eq!(run.key_count(), 5000);
-        let source = run.into_source();
-        assert_eq!(source.reads, 5, "header, removed, ids, table, keys");
-        let opened = source.bytes_read;
-        let mut run = Run::open(source).unwrap();
-        let before = run.source.bytes_read;
-        let posted = run.postings(b"key00013").unwrap();
-        assert!(!posted.is_empty());
-        assert!(run.postings(b"nokey").unwrap().is_empty());
-        let after = run.source.bytes_read;
-        assert_eq!(run.source.reads, 5 + 5 + 1, "one read for the list");
-        assert!(after - before <= 2 * posted.len() as u64 + 2);
-        assert!(postings_len > 40_000);
-        assert_eq!(opened, total - postings_len, "all but the postings");
-        let data = run.read_all().unwrap();
-        let want: Vec<u64> = data
-            .entries
-            .iter()
-            .find(|(k, _)| k == b"key00013")
-            .unwrap()
-            .1
-            .clone();
-        assert_eq!(posted, want);
-    }
-
-    #[test]
-    #[unconfined]
-    fn a_stack_answers_as_its_merge_does() {
-        let mut rng = Rng(2024);
-        for _ in 0..300 {
-            let runs: Vec<RunData> = (0..rng.below(5)).map(|_| random_run(&mut rng, 6)).collect();
-            let files: Vec<Vec<u8>> = runs.iter().map(|r| encode_run(r).unwrap()).collect();
-            let mut stack = mem_stack(&files, 6).unwrap();
-            assert_eq!(stack.len(), runs.len());
-            assert_eq!(stack.is_empty(), runs.is_empty());
-            let merged = merge_runs(6, &runs).unwrap();
-            assert_eq!(stack.merged().unwrap(), merged);
-            assert_eq!(stack.ids(), &merged.ids[..]);
-            let truth = meaning(&runs);
-            let mut keys: Vec<Vec<u8>> = runs
-                .iter()
-                .flat_map(|r| r.entries.iter().map(|(k, _)| k.clone()))
-                .collect();
-            keys.push(b"zz-absent".to_vec());
-            for key in keys {
-                let want: Vec<u64> = truth
-                    .iter()
-                    .filter(|(_, keys)| keys.contains(&key))
-                    .map(|(id, _)| *id)
-                    .collect();
-                assert_eq!(stack.lookup(&key).unwrap(), want);
-            }
-        }
-        let files = [encode_run(&random_run(&mut rng, 6)).unwrap()];
-        assert!(matches!(
-            mem_stack(&files, 7),
-            Err(StoreError::Run(RunError::KindMismatch))
-        ));
-    }
-
-    #[test]
-    #[unconfined]
-    fn opening_checks_what_it_reads() {
-        let mut builder = RunBuilder::new(1);
-        builder.post(b"abc", 1);
-        builder.post(b"abd", 2);
-        builder.post(b"abd", 900);
-        builder.remove(5);
-        let good = builder.encode().unwrap();
-        let open = |bytes: &[u8]| Run::open(MemSource::new(bytes.to_vec()));
-        assert!(open(&good).is_ok());
-        assert!(is_run_error(open(&[]), RunError::Truncated));
-        assert!(is_run_error(open(&good[..50]), RunError::Truncated));
-        assert!(is_run_error(
-            open(&good[..good.len() - 1]),
-            RunError::BadLength
-        ));
-        // Any flipped bit outside the postings is found when the run is opened; one
-        // inside them when the list is read or the run is read whole.
-        let at = run::layout(&run::parse_header(&good).unwrap()).unwrap();
-        for i in 0..good.len() {
-            let mut bad = good.clone();
-            bad[i] ^= 0x10;
-            let opened = open(&bad);
-            if (i as u64) < at.postings_at {
-                assert!(opened.is_err(), "byte {i}");
-            } else {
-                let mut run = opened.unwrap();
-                assert!(run.read_all().is_err(), "byte {i}");
-                // A point read gives an error or a list; it does not panic.
-                let _ = run.postings(b"abc");
-                let _ = run.postings(b"abd");
-            }
-        }
-        // A list naming a document the run does not have, behind valid checksums.
-        let mut bad = good.clone();
-        let last = bad.len() - 1;
-        bad[last] ^= 1;
-        resum(&mut bad);
-        let mut run = open(&bad).unwrap();
-        assert!(matches!(
-            run.postings(b"abd"),
-            Err(StoreError::Run(RunError::BadMembership))
-        ));
-        assert!(run.postings(b"abc").is_ok(), "other lists are still read");
-        // A limit below a section's size.
-        assert!(matches!(
-            Run::open_with_limit(MemSource::new(good.clone()), 4),
-            Err(StoreError::Run(RunError::TooLarge))
-        ));
-    }
-
-    /// Random damage with the checksums repaired: opening and every lookup return,
-    /// with a value or an error.
-    #[test]
-    #[unconfined]
-    fn damaged_runs_never_panic_a_reader() {
-        let mut rng = Rng(31337);
-        let mut builder = RunBuilder::new(1);
-        for id in 0..40u64 {
-            for _ in 0..6 {
-                builder.post(&[b'a' + rng.below(4) as u8, b'a' + rng.below(4) as u8], id);
-            }
-        }
-        builder.remove(77);
-        let good = builder.encode().unwrap();
-        let mut opened = 0;
-        for round in 0..5000 {
-            let mut bad = good.clone();
-            for _ in 0..1 + rng.below(3) {
-                let at = rng.below(bad.len());
-                bad[at] = rng.next() as u8;
-            }
-            if round % 2 == 0 {
-                resum(&mut bad);
-            }
-            if let Ok(mut run) = Run::open(MemSource::new(bad)) {
-                opened += 1;
-                for a in b'a'..b'f' {
-                    for b in b'a'..b'f' {
-                        if let Ok(ids) = run.postings(&[a, b]) {
-                            assert!(run::is_ascending(&ids));
-                        }
-                    }
-                }
-                let _ = run.read_all();
-            }
-        }
-        assert!(opened > 500, "{opened}");
-    }
-
-    #[test]
-    #[unconfined]
-    fn current_files() {
-        let bytes = encode_current(3, 9);
-        assert_eq!(bytes.len(), CURRENT_LEN);
-        assert_eq!(parse_current(&bytes), Some((3, 9)));
-        assert_eq!(parse_current(&encode_current(0, 0)), Some((0, 0)));
-        assert_eq!(parse_current(&encode_current(9, 3)), None);
-        for i in 0..bytes.len() {
-            let mut bad = bytes.clone();
-            bad[i] ^= 4;
-            assert_eq!(parse_current(&bad), None, "byte {i}");
-        }
-        assert_eq!(parse_current(&bytes[..31]), None);
-        assert_eq!(parse_current(&[]), None);
-        assert_eq!(run_file_name(0), "00000000000000000000.run");
-        assert_eq!(run_file_name(42), "00000000000000000042.run");
-        assert_eq!(run_file_name(u64::MAX), "18446744073709551615.run");
-    }
-
-    #[test]
-    #[unconfined]
-    fn a_directory_of_runs() {
-        let dir = temp_dir("rundir");
-        let mut runs = RunDir::open(&dir, 5).unwrap();
-        assert_eq!(runs.run_count(), 0);
-        assert!(runs.stack().unwrap().is_empty());
-        runs.merge().unwrap();
-
-        let mut a = RunBuilder::new(5);
-        a.post(b"x", 1);
-        a.post(b"y", 1);
-        a.post(b"x", 2);
-        runs.push(&a.data()).unwrap();
-        let mut b = RunBuilder::new(5);
-        b.post(b"y", 2);
-        b.remove(1);
-        runs.push(&b.data()).unwrap();
-        assert_eq!(runs.run_count(), 2);
-        assert!(matches!(
-            runs.push(&RunBuilder::new(6).data()),
-            Err(StoreError::Run(RunError::KindMismatch))
-        ));
-
-        // Opened again from disk.
-        let mut again = RunDir::open(&dir, 5).unwrap();
-        assert_eq!(again.run_count(), 2);
-        let mut stack = again.stack().unwrap();
-        assert_eq!(stack.ids(), [2]);
-        assert!(stack.lookup(b"x").unwrap().is_empty());
-        assert_eq!(stack.lookup(b"y").unwrap(), [2]);
-
-        again.merge().unwrap();
-        assert_eq!(again.run_count(), 1);
-        let mut merged = again.stack().unwrap();
-        assert_eq!(merged.ids(), [2]);
-        assert_eq!(merged.lookup(b"y").unwrap(), [2]);
-        assert!(!dir.join(run_file_name(0)).exists(), "old runs are deleted");
-        assert!(!dir.join(run_file_name(1)).exists());
-        let file = std::fs::read(dir.join(run_file_name(2))).unwrap();
-        let mut only = RunBuilder::new(5);
-        only.post(b"y", 2);
-        assert_eq!(file, only.encode().unwrap(), "the merge is the canonical run");
-        // Merging a single clean run writes nothing.
-        again.merge().unwrap();
-        assert_eq!(again.run_count(), 1);
-        assert!(dir.join(run_file_name(2)).exists());
-
-        // The wrong kind, a damaged run and a damaged CURRENT are errors.
-        assert!(RunDir::open(&dir, 6).unwrap().stack().is_err());
-        std::fs::write(dir.join(run_file_name(2)), &file[..file.len() - 1]).unwrap();
-        assert!(again.stack().is_err());
-        std::fs::write(dir.join("CURRENT"), b"junk").unwrap();
-        assert!(matches!(
-            RunDir::open(&dir, 5),
-            Err(StoreError::BadCurrent)
-        ));
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(RunDir::open(&dir, 5).unwrap().stack().unwrap().is_empty());
     }
 }

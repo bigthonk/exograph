@@ -8,9 +8,14 @@ from Rattle.exo_text_rt.crate.given use
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
-    digits-read_number-given
+    digits-read_number-given, trigram-impl-TrigramQuery-literal-given, trigram-impl-TrigramQuery-limited-given,
+    trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
+    trigram-impl-TrigramQuery-accepts_at-size-type, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
+    plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
+    store-impl-Stack-S-new-given, store-run_file_name-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from
-from Rattle.exo_text_rt.specs.Store use decimal
+from Rattle.exo_text_rt.specs.Store use decimal, ascii
+from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
 from Rattle.exo_text_rt.specs.Ids use fnv, varint, ascending, gaps, id_list, rd, last_id, fits64, inter, subset, uni, diff
 from Rattle.exo_text_rt.specs.Run use bytes_lt, Entry, TableOf, keys_of, postings_of, RunData, Valid, Fits, run_bytes, table_from
@@ -191,7 +196,8 @@ verify-match_by_line _ = record {
 
 abbrev pub current-parse_current {𝓁} : current-parse_current-given {𝓁, _}
 current-parse_current = record {
-  loop-k = λ now. (now.k ≤ 8) × (length now.args.bytes.now ≡ 32);
+  loop-k = λ now. (now.k ≤ 8) × (length now.args.bytes.now ≡ 32)
+      × (take now.k now.args.bytes.now ≡ take now.k current-CURRENT_MAGIC);
   loop-k-measure = λ now. 8 - now.k;
 }
 
@@ -209,4 +215,91 @@ digits-read_number = record {
       × (run_value now.value (drop now.at now.args.chars.now) ≡ run_value 0 (drop now.args.pos now.args.chars.now))
       × (now.at + run_len (drop now.at now.args.chars.now) ≡ now.args.pos + run_len (drop now.args.pos now.args.chars.now));
   loop-at-measure = λ now. length now.chars - now.at;
+}
+
+abbrev pub trigram-impl-TrigramQuery-literal {𝓁} : trigram-impl-TrigramQuery-literal-given {𝓁, _}
+trigram-impl-TrigramQuery-literal = record {
+  loop-c = λ now. ⊤;
+  loop-i = λ now. now.i ≤ length now.folded;
+}
+
+-- Every recursive reading of a query stops at depth 80 (`MAX_QUERY_DEPTH`).
+abbrev pub trigram-impl-TrigramQuery-terms_at-size {𝓁} : trigram-impl-TrigramQuery-terms_at-size-type {𝓁}
+trigram-impl-TrigramQuery-terms_at-size _ depth = 80 - depth
+
+abbrev pub trigram-impl-TrigramQuery-well_formed_at-size {𝓁} : trigram-impl-TrigramQuery-well_formed_at-size-type {𝓁}
+trigram-impl-TrigramQuery-well_formed_at-size _ depth = 80 - depth
+
+abbrev pub trigram-impl-TrigramQuery-accepts_at-size {𝓁} : trigram-impl-TrigramQuery-accepts_at-size-type {𝓁}
+trigram-impl-TrigramQuery-accepts_at-size _ _ depth = 80 - depth
+
+abbrev pub trigram-impl-TrigramQuery-limited {𝓁} : trigram-impl-TrigramQuery-limited-given {𝓁, _}
+trigram-impl-TrigramQuery-limited = record {
+  loop-part = λ now. ⊤;
+  loop-i = λ now. (length now.picked ≡ now.n) × (now.count ≤ now.i);
+  loop-tri = λ now. now.i + length now.tri-iterator ≡ length now.picked;
+  loop-part-2 = λ now. ⊤;
+}
+
+-- Ranking's loops need no invariant beyond the facts of their types; each walks a list
+-- to its end.
+abbrev pub rank-corpus_of {𝓁} : rank-corpus_of-given {𝓁, _}
+rank-corpus_of = record {
+  loop-search = λ now. ⊤;
+  loop-search-2 = λ now. ⊤;
+  loop-file = λ now. ⊤;
+  loop-t = λ now. ⊤;
+  loop-t-measure = λ now. length now.term_lines - now.t;
+  loop-n = λ now. ⊤;
+}
+
+abbrev pub rank-file_weight {𝓁} : rank-file_weight-given {𝓁, _}
+rank-file_weight = record {
+  loop-t = λ now. ⊤;
+  loop-t-measure = λ now. length now.file.term_lines - now.t;
+}
+
+abbrev pub rank-rank {𝓁} : rank-rank-given {𝓁, _}
+rank-rank = record {
+  loop-s = λ now. ⊤;
+  loop-s-measure = λ now. length now.searches - now.s;
+  loop-f = λ now. ⊤;
+  loop-f-measure = λ now. length now.search.files - now.f;
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.file.lines - now.i;
+  loop-line = λ now. ⊤;
+}
+
+-- A bracketed class reads one character a turn, up to the end of the pattern.
+abbrev pub plan-impl-Parser-class {𝓁} : plan-impl-Parser-class-given {𝓁, _}
+plan-impl-Parser-class = record {
+  loop-self = λ now. now.self.old.chars ≡ now.args.self.old.chars;
+  loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
+}
+
+-- The repetition operators after an item: each turn reads at least one character.
+abbrev pub plan-impl-Parser-repetition {𝓁} : plan-impl-Parser-repetition-given {𝓁, _}
+plan-impl-Parser-repetition = record {
+  loop-self = λ now. now.self.old.chars ≡ now.args.self.old.chars;
+  loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
+}
+
+-- The braces of `\p{..}`, read one character a turn.
+abbrev pub plan-impl-Parser-escape {𝓁} : plan-impl-Parser-escape-given {𝓁, _}
+plan-impl-Parser-escape = record {
+  loop-self = λ now. now.self.old.chars ≡ now.args.self.old.chars;
+  loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
+}
+
+-- A stack keeps a shadow per run.
+abbrev pub store-impl-Stack-S-new {𝓁} : (generics : _) → store-impl-Stack-S-new-given {𝓁, _} generics
+store-impl-Stack-S-new generics = record {
+  loop-shadows = λ now. length now.shadows ≡ now.for-counter;
+  loop-i = λ now. (now.i ≤ length now.runs) × (length now.shadows ≡ length now.runs);
+}
+
+-- A run file's name: the digits so far, then the ASCII digits still to come.
+abbrev pub store-run_file_name {𝓁} : store-run_file_name-given {𝓁, _}
+store-run_file_name = record {
+  loop-d = λ now. (now.name ++ now.d-iterator ≡ decimal 20 10000000000000000000 now.args.n) × ascii now.d-iterator;
 }

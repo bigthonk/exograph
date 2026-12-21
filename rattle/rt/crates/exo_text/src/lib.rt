@@ -13,16 +13,17 @@
 //! | [`keys`] | Trigram keys | plain Rattle, contracts |
 //! | [`verify`] | Which lines of a text match: the definition of a hit | plain Rattle |
 //! | [`paging`] | The page of a ranked list | plain Rattle, contracts |
-//! | [`current`] | `CURRENT` files and run file names | plain Rattle, contracts |
+//! | [`current`] | `CURRENT` files and run file names | plain Rattle, round trip, canonical, name order |
 //! | [`found`] | How the parts of a trigram query combine | plain Rattle, contracts |
 //! | [`digits`] | The counts of a regex repetition | plain Rattle, contracts |
-//! | [`trigram`] | [`trigram::TrigramQuery`], and the keys again | Rust dialect |
-//! | [`plan`] | From a pattern to the trigrams a match must contain | Rust dialect |
-//! | [`rank`] | Scores, order, paging, group counts | Rust dialect |
-//! | [`store`] | Runs in files: positioned reads, stacks with tombstones, directories | Rust dialect |
-//! | [`index`] | The trigram index | Rust dialect |
+//! | [`trigram`] | [`trigram::TrigramQuery`], and the keys again | plain Rattle, `#[total]` readers |
+//! | [`plan`] | From a pattern to the trigrams a match must contain | plain Rattle |
+//! | [`rank`] | Scores, order, paging, group counts | plain Rattle, `#[total]` |
+//! | [`store`] | Runs in files: positioned reads, stacks with tombstones, directories | plain Rattle, name order |
+//! | [`index`] | The trigram index | plain Rattle |
 //!
-//! NOTES.md lists what each contract proves and what is still open.
+//! Every module is plain Rattle; only the tests (`*_tests.rt`, `differential.rt`) are in
+//! the Rust dialect. NOTES.md lists what each contract proves and what is still open.
 #![targets("x86_64-linux")]
 
 pub mod current;
@@ -46,5 +47,15 @@ mod fold_tests;
 mod run_tests;
 #[cfg(test)]
 mod verify_tests;
+#[cfg(test)]
+mod trigram_tests;
+#[cfg(test)]
+mod rank_tests;
+#[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
+mod store_tests;
+#[cfg(test)]
+mod index_tests;
 #[cfg(test)]
 mod differential;

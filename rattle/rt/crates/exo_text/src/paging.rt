@@ -1,5 +1,4 @@
-//! Paging of a ranked list: the plain-Rattle half of `rank::page`. The rest of `rank`
-//! is in Rattle's Rust dialect.
+//! Paging of a ranked list: the part of `rank::page` that carries a contract.
 
 ghost { from RattleGenerated.Prelude use ltb };
 

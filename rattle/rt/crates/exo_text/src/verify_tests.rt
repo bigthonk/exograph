@@ -4,7 +4,7 @@
 
 use crate::verify::*;
 use crate::fold::fold_str;
-use crate::trigram::tests::Rng;
+use crate::trigram_tests::Rng;
 
 /// Literal words, case-sensitive or compared on folded text: a stand-in for the
 /// regex engine.
