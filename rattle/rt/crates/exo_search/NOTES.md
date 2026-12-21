@@ -143,11 +143,13 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   what `found` held and prove `lines` with `specs.LineHolds`: every pair they add
   carries the term's bit and the number `specs.line_of text p` of a line start `p`
   (`specs.LineStart`: `p` is 0 or just after a line feed), and the line from `p` to
-  its end `end` as `next_line` cuts it (`specs.LineEnd`: no line feed between them, and
-  `end` is the end of the text, a line feed, or a carriage return before one) is one
-  the term accepts (`specs.TermHolds`). For a regular expression that means its
-  compiled program accepts a match inside the line (`specs.LineAccepts`, from
-  `find_at_with`'s `accepts`); for a literal there is no spec of the needle, so only the
+  its end `end` as `next_line` cuts it (`specs.LineEnd`: `p` is inside the text, no line
+  feed between them, and `end` is the end of the text, a line feed with no carriage
+  return just before it in the line, or a carriage return just before a line feed, so
+  only one `end` fits) is one the term accepts (`specs.TermHolds`). For a regular
+  expression that means its compiled program accepts a match from `s` to `e` with
+  `s ≤ e ≤` the line's length (`specs.LineAccepts`, from `find_at_with`'s `offsets` and
+  `accepts`); for a literal there is no spec of the needle, so only the
   line start and end are proved. Each line is tested by `line_at_matches`, which runs
   `find_at_with` from the line's start where the twin runs `is_match`: both run the
   same search from the same place and differ only in where they stop, and
@@ -176,9 +178,13 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **Functional correctness of needle search and word breaks.** `Needle::find` is proved
   in bounds, not proved to find the first match; `query_words` has no spec of word
   breaks. The differential tests compare them with the twin.
-- **The compiled program against the expression.** `exo_regex_rt` does not prove that
-  the compiled program accepts exactly what the expression means (its NOTES list it
-  as open), so this crate's soundness is against the program, and inherits that gap.
+- **The match against the expression.** This crate's contracts state what
+  `find_at_with`'s `accepts` clause gives: the compiled program accepts the match
+  (`specs.Accepts`). `find_at_with` also ensures `pattern`, that the lowered tree the
+  `Regex` keeps matches it (`HirMatches`, `exo_regex_rt` NOTES property 13); that clause
+  is not carried into `StartsMatch` or `LineAccepts`, which would need the specs to
+  take the `Regex` rather than its program. What stays open in `exo_regex_rt` is that
+  the parser and lowering give the tree the pattern's syntax means.
 - **Completeness of the passes.** The passes are proved sound against `exo_regex_rt`
   (every reported line holds a match start the program accepts, or a line it
   accepts a match in), not complete: `find_at_with` is not proved to return the
@@ -227,6 +233,11 @@ All give the same results on the same inputs; the differential tests check it.
   hits with a comparison closure on (share, repository, path, line, index); the
   (repository, path) pair becomes a dense rank first (`dense_ranks`). The tests compare
   the orders on 400 searches made to tie.
+- `line_pass` and `required_pass` test a regular expression on a line with
+  `find_at_with` from the line's start (`line_at_matches`) where the twin calls
+  `is_match`, since `is_match_with` has no contract. Both run `exo_regex_rt`'s
+  `vm::search` from the same place; `is_match_with` stops at the first thread that
+  matches, so the two agree on whether there is a match.
 - `required_pass` counts the line feeds before a start from the last start counted,
   and from the start of the text should a start come before it; the starts ascend
   (sorted with several literals, found in order with one), so the second never runs.

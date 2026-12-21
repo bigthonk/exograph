@@ -40,10 +40,11 @@ abbrev pub AllPositive : List ℕ → Type 0
 AllPositive xs = (i x : ℕ) → get_elem? xs i ≡ Some x → 1 ≤ x
 
 -- `p` is a character boundary of `text` where the compiled program `program` accepts
--- a match, from `p` to some `e`: what `exo_regex_rt`'s `find_at_with` proves of the
--- start of a match it returns (`IsBoundary`, `Accepts`).
+-- a match, from `p` to some `e` in the text: what `exo_regex_rt`'s `find_at_with`
+-- proves of the start of a match it returns (`IsBoundary`, `offsets`, `Accepts`).
 abbrev pub StartsMatch : compile-Program → List ℕ → ℕ → Type 0
-StartsMatch program text p = IsBoundary text p × ((e : ℕ) × Accepts program text p e)
+StartsMatch program text p =
+    IsBoundary text p × ((e : ℕ) × (p ≤ e) × (e ≤ length text) × Accepts program text p e)
 
 -- No line feed in `text` from byte `start` to before byte `end`.
 abbrev pub NoLf : List ℕ → ℕ → ℕ → Type 0
@@ -54,14 +55,16 @@ NoLf text start end = (k : ℕ) → start ≤ k → k < end → get_or text k 0 
 abbrev pub LineStart : List ℕ → ℕ → Type 0
 LineStart text start = (start ≤ length text) × (0 < start → get_or text (start - 1) 0 ≡ 10)
 
--- `end` ends the line of `text` that starts at `start`, as `str::lines` cuts it: no line
--- feed before it, and it is the end of the text, a line feed, or a carriage return just
--- before one.
+-- `end` ends the line of `text` that starts at `start`, as `str::lines` cuts it: the
+-- line starts inside the text, there is no line feed before `end`, and `end` is the end
+-- of the text, a line feed with no carriage return just before it in the line, or a
+-- carriage return just before a line feed. At most one `end` fits a `start`.
 abbrev pub LineEnd : List ℕ → ℕ → ℕ → Type 0
 LineEnd text start end =
-    (start ≤ end) × (end ≤ length text) × NoLf text start end
+    (start < length text) × (start ≤ end) × (end ≤ length text) × NoLf text start end
     × ((end ≡ length text)
-       ⊎ ((get_or text end 0 ≡ 10) ⊎ ((get_or text end 0 ≡ 13) × (get_or text (end + 1) 0 ≡ 10))))
+       ⊎ (((get_or text end 0 ≡ 10) × ((end ≡ start) ⊎ (get_or text (end - 1) 0 ≢ 13)))
+          ⊎ ((get_or text end 0 ≡ 13) × (get_or text (end + 1) 0 ≡ 10))))
 
 -- Where the line after the one at `start` begins, when it is inside the text: just
 -- after a line feed, with exactly one line feed more before it.
@@ -70,10 +73,10 @@ LineNext text start next =
     next < length text
     → (get_or text (next - 1) 0 ≡ 10) × (lf_count (take next text) ≡ lf_count (take start text) + 1)
 
--- The compiled program `program` accepts some match inside `line`: what
--- `find_at_with` proves of a match it returns (`Accepts`).
+-- The compiled program `program` accepts some match inside `line`, from `s` to `e`:
+-- what `find_at_with` proves of a match it returns (`offsets`, `Accepts`).
 abbrev pub LineAccepts : compile-Program → List ℕ → Type 0
-LineAccepts program line = (s : ℕ) × (e : ℕ) × Accepts program line s e
+LineAccepts program line = (s : ℕ) × (e : ℕ) × (s ≤ e) × (e ≤ length line) × Accepts program line s e
 
 -- What a term's test proves of a line it accepts: a regular expression (no needle) has
 -- a match the compiled program accepts in the line; a literal's needle has bounds, not
@@ -83,7 +86,8 @@ TermHolds None program line = LineAccepts program line
 TermHolds (Some _) program line = ⊤
 
 -- `p` starts a line of `text` (`LineStart`), and that line, up to its end as
--- `next_line` cuts it (`LineEnd`), is one of which `Holds`.
+-- `next_line` cuts it (`LineEnd`, which also puts `p` inside the text), is one of which
+-- `Holds`.
 abbrev pub LineHolds : (List ℕ → Type 0) → List ℕ → ℕ → Type 0
 LineHolds Holds text p = LineStart text p × ((end : ℕ) × LineEnd text p end × Holds (between text p end))
 

@@ -1415,7 +1415,7 @@ matcher-impl-Matcher-whole_pass-eol-init known =
   let acc : Accepts prog text m.start m.end =
     subst (λ r. elim r [ | Some w ↦ Accepts prog text w.start w.end | None ↦ ⊤ ])
       known.in-Some.is known.find_at_with.ensures.accepts in
-  let starts : StartsMatch prog text m.start = (bnd.0, (m.end, acc)) in
+  let starts : StartsMatch prog text m.start = (bnd.0, (m.end, off.1, off.2, acc)) in
   let bs : StartsMatch prog text s = subst (λ q. StartsMatch prog text q) (sym se) starts in
   let one : FoundAt (λ p. StartsMatch prog text p) text known.args.bit x = (refl, (s, bs, sat)) in
   ( bt, omega (lineq, le-s, len-s), at-s, omega, s-len, omega (inv.3, grown), lineq
@@ -1547,13 +1547,21 @@ lines-next_line-returns-then-bytes-eq10-clause-line known end next same =
         let back : i - 1 + 1 ≡ i = omega (way.if-end-start.is) in
         let lf : get_or bytes (i - 1 + 1) 0 ≡ 10 = subst (λ j. get_or bytes j 0 ≡ 10) (sym back) gi in
         let body : LineEnd bytes start (i - 1) =
-          ( omega (way.if-end-start.is), omega (lt)
+          ( omega (inv.0, lt), omega (way.if-end-start.is), omega (lt)
           , nolf-less bytes start i (i - 1) (omega) no-i
           , inr (inr (cr, lf)) ) in
         subst (λ j. LineEnd bytes start j) (sym e) body
     | inr way ↦
         let e : known.after-if-end-start.end ≡ i = way.end-is in
-        let body : LineEnd bytes start i = (inv.0, omega (lt), no-i, inr (inl gi)) in
+        let notcr : (i ≡ start) ⊎ (get_or bytes (i - 1) 0 ≢ 13) =
+          elim way.not-then-end-start.branch [
+          | inl w ↦ inl (omega (w.if-end-start.is, inv.0))
+          | inr w ↦
+              let at : get_or bytes (i - 1) 0 ≡ w.element-bytes-2.value =
+                get-or-at bytes (i - 1) w.element-bytes-2.value (omega (lt)) w.element-bytes-2.is in
+              inr (λ h. w.if-bytes-eq13.is (sym at ∙ h))
+          ] in
+        let body : LineEnd bytes start i = (omega (inv.0, lt), inv.0, omega (lt), no-i, inr (inl (gi, notcr))) in
         subst (λ j. LineEnd bytes start j) (sym e) body
     ] in
   let line-end : LineEnd bytes start end = subst (λ j. LineEnd bytes start j) ee at-end in
