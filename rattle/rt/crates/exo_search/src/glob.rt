@@ -9,6 +9,7 @@
 //! Every function here is total, and every index is proved in bounds.
 
 ghost { from native.List use get_elem? };
+ghost { from Rattle.core.specs.Text.Str use IsRange, between };
 
 /// The longest `PathGlob` a tool takes, in characters (tools-v2.json).
 pub const PATH_GLOB_MAX_CHARS: usize = 1024;
@@ -21,7 +22,9 @@ pub const PATH_GLOB_MAX_SEGMENTS: usize = 64;
 /// The twin backtracks to the last `*`; this keeps, for each prefix of the pattern,
 /// whether it matches the text read so far, which needs no measure and gives the same
 /// answer (the differential tests check it).
-pub fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
+pub fn segment_match(pattern: &[u8], text: &[u8]) -> bool
+    ensures { result ≡ specs.seg_match pattern.now text.now }
+{
     let n = pattern.len();
     // `reach[j]`: the first `j` bytes of the pattern match the text read so far.
     let mut reach: Vec<bool> = Vec::new();
@@ -47,23 +50,28 @@ pub fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
 /// and without `.`.
 pub fn segments(s: &str) -> Vec<&str>
     ensures { specs.Segments result }
+    ensures split { specs.split_ok result s.now }
 {
     let bytes = s.as_bytes();
     let mut out: Vec<&str> = Vec::new();
     let mut start = 0;
     'bytes: for i in 0..bytes.len() {
         if bytes[i] == b'/' {
+            prove! { IsRange s.now start i };
             push_segment(&mut out, s, start, i);
             start = i + 1;
         }
     }
+    let end = bytes.len();
+    prove! { IsRange s.now start end };
     push_segment(&mut out, s, start, bytes.len());
     out
 }
 
 /// Whether `b` is a segment: not empty, and not `.`.
 fn keep(b: &[u8]) -> bool
-    ensures { result ≡ true → specs.Segment b.now }
+    ensures { result ≡ specs.keep_seg b.now }
+    ensures segment { result ≡ true → specs.Segment b.now }
 {
     b.len() > 1 || (b.len() == 1 && b[0] != b'.')
 }
@@ -71,7 +79,14 @@ fn keep(b: &[u8]) -> bool
 /// Adds `s[start..end]` to `out` unless it is empty or `.`. Both ends are at a `/` or
 /// at an end of the string, so they are character boundaries; `get` checks it anyway.
 fn push_segment<'a>(out: &mut Vec<&'a str>, s: &'a str, start: usize, end: usize)
+    requires { start ≤ end }
+    requires { end ≤ length s.now }
+    requires { IsRange s.now start end }
     ensures { specs.Segments out.old → specs.Segments out.new }
+    ensures split {
+        specs.bytes_of_refs out.new
+            ≡ specs.bytes_of_refs out.old ++ specs.kept_one (between s.now start end)
+    }
 {
     let segment = match s.get(start..end) {
         Some(segment) => segment,
@@ -83,7 +98,9 @@ fn push_segment<'a>(out: &mut Vec<&'a str>, s: &'a str, start: usize, end: usize
 }
 
 /// The number of segments of a `PathGlob`, as [`PathGlob`] counts them.
-pub fn path_glob_segments(pattern: &str) -> usize {
+pub fn path_glob_segments(pattern: &str) -> usize
+    ensures { result ≡ length (specs.split_segments pattern.now) }
+{
     segments(pattern).len()
 }
 
@@ -99,6 +116,7 @@ pub struct PathGlob {
 fn settle(pat: &[String], at: &mut Vec<bool>)
     requires { length at.old ≡ length pat.now + 1 }
     ensures { length at.new ≡ length pat.now + 1 }
+    ensures row { at.new ≡ specs.settled pat.now at.old }
 {
     'pat: for i in 0..pat.len() {
         if at[i] && pat[i] == "**" {
@@ -109,7 +127,7 @@ fn settle(pat: &[String], at: &mut Vec<bool>)
 
 /// `n` times `false`.
 fn falses(n: usize) -> Vec<bool>
-    ensures { length result ≡ n }
+    ensures { result ≡ specs.falses n }
 {
     let mut out: Vec<bool> = Vec::new();
     'fill: for k in 0..n {
@@ -119,9 +137,11 @@ fn falses(n: usize) -> Vec<bool>
 }
 
 impl PathGlob {
-    pub fn new(pattern: &str) -> PathGlob {
+    pub fn new(pattern: &str) -> PathGlob
+        ensures { result.pat ≡ specs.collapse (specs.split_segments pattern.now) }
+    {
         let mut pat: Vec<String> = Vec::new();
-        for segment in segments(pattern) {
+        'build: for segment in segments(pattern) {
             let repeated = segment == "**" && match pat.last() {
                 Some(last) => last == "**",
                 None => false,
@@ -134,7 +154,9 @@ impl PathGlob {
     }
 
     /// True when the glob matches `path`.
-    pub fn matches(&self, path: &str) -> bool {
+    pub fn matches(&self, path: &str) -> bool
+        ensures { result ≡ specs.glob_match_pat self.now.pat path.now }
+    {
         let pat = &self.pat;
         let done = pat.len();
         // `at[i]`: the first `i` pattern segments can match the path segments read so
@@ -175,6 +197,8 @@ impl PathGlob {
 }
 
 /// [`PathGlob::matches`] for one path.
-pub fn path_glob_match(pattern: &str, path: &str) -> bool {
+pub fn path_glob_match(pattern: &str, path: &str) -> bool
+    ensures { result ≡ specs.glob_match pattern.now path.now }
+{
     PathGlob::new(pattern).matches(path)
 }

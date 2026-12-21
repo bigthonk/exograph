@@ -1,6 +1,11 @@
 -- What the contracts of src/ say, as functions on lists and numbers. A clause names
 -- these as `specs.NAME`.
 
+pub mod Glob
+pub from Glob use *
+pub mod Required
+pub from Required use *
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,

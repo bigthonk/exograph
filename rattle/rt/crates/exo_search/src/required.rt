@@ -1,0 +1,34 @@
+//! Choosing among required literals: the shortest one, and the better of two sets.
+//! These decisions need no regex engine, so they are plain Rattle and total.
+
+/// The length of the shortest literal: what a set of alternatives is worth.
+/// An empty set is worth 0.
+pub fn weakest(literals: &[String]) -> usize
+    ensures { result ≡ specs.shortest literals.now }
+{
+    let mut least: usize = usize::MAX;
+    'each: for literal in literals {
+        if literal.len() < least {
+            least = literal.len();
+        }
+    }
+    if literals.is_empty() { 0 } else { least }
+}
+
+/// Keeps the better of two requirements: the longer shortest literal, then the fewer
+/// alternatives.
+pub fn keep_better(best: &mut Option<Vec<String>>, candidate: Vec<String>)
+    ensures { best.new ≡ specs.kept best.old candidate }
+{
+    let better = match best {
+        Some(held) => {
+            let a = weakest(candidate.as_slice());
+            let b = weakest(held.as_slice());
+            a > b || (a == b && candidate.len() < held.len())
+        }
+        None => true,
+    };
+    if better {
+        *best = Some(candidate);
+    }
+}
