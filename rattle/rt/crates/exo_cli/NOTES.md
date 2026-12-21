@@ -43,7 +43,7 @@ Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_h
    obligation is open: the refusal is the code path above, and the differential corpus
    checks the text against the twin.
 3. **The differential corpus matches the Rust twin.** `differential_parser_matches_the_rust_twin`
-   parses 68 argument lists, each with and without the default root `/home/a/exograph`,
+   parses 71 argument lists, each with and without the default root `/home/a/exograph`,
    and requires the same `Ok` command or the same error text as `exo_cli::parse_args`.
    The lists include control characters, a combining mark, `init` flags, `--allowed-host`,
    flags that take no value, `--for` without `--as`, and `--as` with `--agent`.
@@ -54,7 +54,7 @@ Dependencies stay on the Rust-dialect crates: `exo_access`, `exo_config`, `exo_h
    in each crate, replaces that root's path with `<root>`, and requires the same exit
    code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 36 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
-   tab, newline, return, `\0`, ESC and a combining mark.
+   tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
 
 ## Open goals
 
@@ -139,7 +139,7 @@ tests check it.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 3,448 |
-| Tests (`tests.rt` and `differential.rt`) | 1,897 |
+| Tests (`tests.rt` and `differential.rt`) | 1,903 |
 | Specs (`specs/*.antt`) | 37 |
 | Proofs (`proofs/*.antt`) | 89 |
 
@@ -152,7 +152,7 @@ From `rattle/`, with a private output base, the shared disk cache, and
 - `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 36.2 s after
   the second review fixes, with Rattle's library already in the disk cache. The first
   proved build of this crate took 56.8 s.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed in 46.2 s (the test itself
-  0.8 s): 36 passed, 0 failed.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed in 54.5 s (the test itself
+  0.7 s): 36 passed, 0 failed.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`
