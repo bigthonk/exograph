@@ -262,6 +262,23 @@ fn text(doc: &Doc, at: usize, key: &str) -> Option<String> {
     }
 }
 
+/// The most bytes of a query that are searched for (`exo_text`'s `MAX_QUERY_BYTES`).
+pub const MAX_QUERY_BYTES: usize = 4096;
+
+/// The twin's length rule for a query, which `exo_search`'s `Matcher::new` applies
+/// before it looks at the words or compiles the regex.
+fn query_length(query: &str) -> Result<(), ToolError> {
+    if query.len() <= MAX_QUERY_BYTES {
+        return Ok(());
+    }
+    let why = crate::error::with_number(
+        "the query is ",
+        query.len() as u64,
+        " bytes long; at most 4096 are searched for (a query is matched within single lines)",
+    );
+    Err(ToolError::invalid("query", why.as_str()))
+}
+
 /// A directory argument as the twin's `links` reads it: `"src/"` and `"/src"` name
 /// `"src"`, and a text of slashes alone (`"/"`) names the whole repository: `None`.
 fn directory(doc: &Doc, at: usize, key: &str) -> Option<String> {
@@ -668,6 +685,7 @@ pub fn history(doc: &Doc, at: usize, given: &Doc, given_at: usize) -> Result<Req
             Some(query) => query,
             None => return Err(ToolError::invalid("query", "is required for op pickaxe")),
         };
+        query_length(query.as_str())?;
         regex = match doc.str_of(at, "mode") {
             Some(mode) => mode == "regex",
             None => false,
@@ -860,6 +878,8 @@ pub fn search(doc: &Doc, at: usize) -> Result<Request, ToolError> {
         },
         None => false,
     };
+    // The twin checks the length as it builds the matcher, before anything else.
+    query_length(query.as_str())?;
     let scopes = match strings(doc, at, "scope") {
         Some(named) => named,
         None => {

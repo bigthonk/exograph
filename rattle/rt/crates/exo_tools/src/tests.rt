@@ -239,6 +239,21 @@ fn requests_carry_what_each_tool_reads() {
         }
         _ => panic!("not links"),
     }
+    assert_eq!(
+        refused("links", r#"{"repo":"r/a","symbol":"add","kind":["schema"]}"#),
+        (
+            "kind: schema edges are recorded for files, not symbols: leave symbol out, or ask for kind anchor and evidence".to_string(),
+            Some("kind".to_string())
+        )
+    );
+    // A query past 4096 bytes, for search and for pickaxe, before the other checks.
+    let long = "q".repeat(4097);
+    let why = "query: the query is 4097 bytes long; at most 4096 are searched for (a query is matched within single lines)";
+    let search = format!(r#"{{"query":"{long}"}}"#);
+    assert_eq!(refused("search", &search), (why.to_string(), Some("query".to_string())));
+    let pickaxe = format!(r#"{{"op":"pickaxe","query":"{long}"}}"#);
+    assert_eq!(refused("history", &pickaxe), (why.to_string(), Some("query".to_string())));
+    assert!(validate("search", &format!(r#"{{"query":"{}"}}"#, "q".repeat(4096))).is_ok());
     // The twin's links reads "src/" and "/src" as "src", and "/" as the repository.
     for (path, want) in [("/src/", Some("src")), ("src", Some("src")), ("//a/b//", Some("a/b")), ("/", None), ("///", None)] {
         let text = format!(r#"{{"repo":"r/a","path":"{path}"}}"#);

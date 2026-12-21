@@ -580,6 +580,19 @@ fn is_date(text: &Option<String>) -> bool {
     }
 }
 
+/// The argument refusals the twin makes after a step that reads the config, the
+/// index or a regex engine, which stage 1 therefore leaves to the executor (NOTES.md):
+/// a cursor is checked against the heads, `symbol` outline's path after the config
+/// expands `repo`, `map`'s ref after the config parses `node`, and a query's words and
+/// regex in `exo_search`'s matcher.
+const EXECUTOR_CHECKS: [&str; 5] = [
+    "cursor: ",
+    "path: op outline reads one file",
+    "ref: a ref applies to one repository",
+    "query: not a valid regular expression",
+    "query: the query has",
+];
+
 /// The native plan of a `search` call the twin answered agrees with the `skipped`
 /// list of the twin's answer (absent when nothing was skipped). Whether a `When`
 /// argument is a date is `exo_history`'s `WhenDate::parse`, as the twin asks it.
@@ -634,15 +647,19 @@ fn every_call_answers_as_the_twin_answers() {
     let mut compared = 0usize;
     let mut plans = 0usize;
     let mut symbol_kinds = 0usize;
+    let mut request_refusals = 0usize;
+    let mut executor_refusals = 0usize;
     let mut per_tool: Vec<(String, usize)> = Vec::new();
     for (tool, args) in corpus() {
         // note_append writes, and its answer holds the session's random id: it is
         // compared until the twin would write, which is where every refusal is.
+        let mut past_rules = false;
         let twin = match twin_validate(&theirs, &tool, &args) {
             Ok(validated) => {
                 if tool == "note_append" {
                     continue;
                 }
+                past_rules = true;
                 match twin_tools.run(&tool, &validated, &args, None, None, &dir, &config) {
                     Some(result) => result,
                     None => Err(exo_mcp::ToolError::internal("the twin has no such tool")),
@@ -650,6 +667,37 @@ fn every_call_answers_as_the_twin_answers() {
             }
             Err(e) => Err(e),
         };
+        // What the native stage 1 decides on its own: the twin's executor reads the
+        // request again, so a refusal `handle` missed would still print the twin's
+        // error through `run`.
+        let mut given = Doc::new();
+        let given_at = crate::from_map(&args, &mut given);
+        let handled = crate::handle(&ours, &tool, &given, given_at).unwrap();
+        match (&handled, &twin) {
+            (Err(e), Err(_)) => {
+                assert_eq!(e.to_text(), outcome_text(&twin), "{tool} {}", exo_json::to_string(&Value::Object(args.clone())));
+                if past_rules {
+                    request_refusals += 1;
+                }
+                if e.message.contains("edges are recorded for files, not symbols") {
+                    symbol_kinds += 1;
+                }
+            }
+            (Err(_), Ok(_)) => panic!("handle refused what the twin answered"),
+            (Ok(_), Err(e)) => {
+                if e.code == "invalid_argument" {
+                    let mut listed = false;
+                    for check in EXECUTOR_CHECKS {
+                        if e.message.starts_with(check) {
+                            listed = true;
+                        }
+                    }
+                    assert!(listed, "the twin refused an argument handle accepted: {tool} {}", exo_json::to_string(&Value::Object(args.clone())));
+                    executor_refusals += 1;
+                }
+            }
+            (Ok(_), Ok(_)) => {}
+        }
         let mut executor = Twin { tools: &mut native_tools, root: &dir, config: &config };
         let native = crate::run(&mut executor, &ours, &tool, &args).unwrap();
         let native_text = match &native {
@@ -672,9 +720,6 @@ fn every_call_answers_as_the_twin_answers() {
                 plans += 1;
             }
         }
-        if native_text.contains("edges are recorded for files, not symbols") {
-            symbol_kinds += 1;
-        }
         let mut counted = false;
         for entry in per_tool.iter_mut() {
             if entry.0 == tool {
@@ -694,6 +739,8 @@ fn every_call_answers_as_the_twin_answers() {
     }
     assert!(plans > 150, "plans {plans}");
     assert!(symbol_kinds >= 3, "symbol kinds {symbol_kinds}");
+    assert!(request_refusals > 50, "request refusals {request_refusals}");
+    assert!(executor_refusals > 0, "executor refusals {executor_refusals}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -756,6 +803,7 @@ fn the_answer_cut_agrees_with_exo_cli() {
     many.push_str("]}");
     cases.push(many);
     cases.push(r#"{"small":[1,2,3],"text":"fits"}"#.to_string());
+    let mut refusals = 0usize;
     for case in &cases {
         let mut theirs = exo_json::parse(case).unwrap();
         theirs.sort_all_keys();
@@ -767,7 +815,33 @@ fn the_answer_cut_agrees_with_exo_cli() {
         if twin.is_ok() {
             assert_eq!(doc.to_text(root), exo_json::to_string(&theirs));
         }
+        // `finish` from the start, against what the twin's `Tools::run` makes of the
+        // same answer: the cut text, or its refusal.
+        let twin_text = match twin {
+            Ok(()) => exo_json::to_string(&theirs),
+            Err(size) => exo_json::to_string(
+                &exo_mcp::ToolError::invalid(
+                    "arguments",
+                    &format!(
+                        "the answer is {size} bytes of JSON even with its text and lists cut, more than the {} an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
+                        exo_cli::fit::ANSWER_MAX_BYTES
+                    ),
+                )
+                .to_json(),
+            ),
+        };
+        let (mut fresh, fresh_root) = doc_of(case);
+        crate::sort_all(&mut fresh, fresh_root, 0);
+        let finished = match crate::fit::finish(&mut fresh, fresh_root) {
+            Ok(text) => text,
+            Err(e) => e.to_text(),
+        };
+        assert_eq!(finished, twin_text);
+        if twin.is_err() {
+            refusals += 1;
+        }
     }
+    assert!(refusals > 0, "no case was over the cap");
 }
 
 #[unconfined]

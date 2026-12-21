@@ -156,16 +156,26 @@ Differential tests (`src/differential.rt`), with test_deps on `//rust/crates/exo
   a root on disk with two configured, unfetched repositories. Answers or errors must
   print alike. `status` answers name the session, so they are compared by their keys.
   `note_append` calls that pass validation are skipped, because they write and their
-  answer holds a random id. For each `search` call the twin answers, the native
+  answer holds a random id. The twin's executor reads each request again, so `run`
+  alone would hide a refusal that `handle` missed. The test therefore also compares
+  `handle`'s own verdict with the twin's. A refusal must print as the twin's. If
+  `handle` accepts a call, the twin's executor may refuse an argument only with one
+  of the checks listed under Open as executor-side (`EXECUTOR_CHECKS`). For each
+  `search` call the twin answers, the native
   `plan::plan` is run, with dates judged by `exo_history`'s `WhenDate::parse` as the
   twin judges them. Its skipped scopes must equal the `skipped` list of the twin's
   answer. The test requires:
   - more than 5,000 calls compared;
   - more than 300 calls for each of the eight tools;
   - more than 150 plans compared (198 now);
-  - at least 3 refusals of repository kinds for a symbol subject.
+  - at least 3 refusals by `handle` of repository kinds for a symbol subject;
+  - more than 50 request-stage refusals by `handle`;
+  - at least one executor-side argument refusal.
 - **`note_append_refuses_as_the_twin_refuses`.** It covers those refusals.
-- **`the_answer_cut_agrees_with_exo_cli`.** `fit::finish` against `exo_cli`'s fit.
+- **`the_answer_cut_agrees_with_exo_cli`.** `fit::fit_or_size` against `exo_cli`'s
+  fit, and `fit::finish` against what the twin's `Tools::run` makes of the same
+  answer. That is either the cut text or the twin's refusal of an answer that cannot
+  be cut far enough, and one case must be refused.
 - **`an_error_answer_prints_as_exo_mcp_prints_it`.** `ToolError::to_text` against
   `exo_mcp`'s `to_json`. It runs on every native refusal in the corpus, and on
   messages and fields past the cap with escapes and with `é`, `€` and `😀` (two,
@@ -195,7 +205,21 @@ reaches the rules.
   - checks that need a regex engine, an anchor or vault parser, or a date
     classifier: the validity of a `regex` query, the parse of an anchor string, and
     the parse of the dates `since`, `until` and `as_of`, which requests carry as text;
+  - argument checks that the twin makes only after reading the config, the index, or
+    Unicode case data. The corpus reaches these argument refusals of the executor:
+    - a cursor, checked against the heads;
+    - `symbol` outline's path (glob or directory), checked after the config expands
+      `repo`;
+    - `map`'s `ref` without one repository, checked after the config parses `node`;
+    - a query's regex or its count of different words, which needs Unicode
+      lowercasing.
+
+    Moving one of these into `handle` would change which error wins when a call has
+    two faults.
   - every check that needs the index.
+
+  The length rule for a query (at most 4,096 bytes) is pure, and the twin applies it
+  first. `handle` applies it, for `search` and for `history` op pickaxe.
 
   The native crate does not depend on another stream's rt crate (`exo_regex_rt`), and
   `exo_regex` is Rust-dialect.
