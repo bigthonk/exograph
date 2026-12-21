@@ -1,0 +1,163 @@
+//! Matching a host against a certificate's subjectAltName (RFC 6125, RFC 9525).
+//!
+//! Only subjectAltName is read: the subject's common name is not a fallback, as current
+//! browsers and RFC 9525 say. A wildcard is accepted only as the whole leftmost label
+//! (`*.example.com`), matches exactly one label, and needs at least two labels after it.
+//! Comparison is ASCII and case-insensitive; a host with non-ASCII characters (an
+//! IDN not in its `xn--` form) matches nothing.
+
+use crate::cert::GeneralName;
+use crate::der::same;
+
+/// A byte that may stand in a label: a letter, a digit, `-`, `_` or `*`.
+fn is_label_byte(b: u8) -> bool {
+    (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'-'
+        || b == b'_' || b == b'*'
+}
+
+/// The byte with ASCII upper case made lower.
+fn lower(b: u8) -> u8 {
+    if b >= b'A' && b <= b'Z' { b + 32 } else { b }
+}
+
+/// The length of the label at the start of `rest`: the bytes before the first dot.
+fn label_end(rest: &[u8]) -> usize
+    ensures { result ≤ length rest.now }
+{
+    let mut i = 0;
+    'scan: while i < rest.len() {
+        if rest[i] == b'.' {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// The labels of a DNS name, or None if it is not a plausible one: empty, a label
+/// empty or longer than 63 bytes, a byte outside letters, digits, `-`, `_` and `*`, or
+/// longer than 253 bytes. One trailing dot is dropped.
+fn labels<'a>(name: &'a [u8]) -> Option<Vec<&'a [u8]>> {
+    let name = match name.split_last() {
+        Some((last, front)) => {
+            if *last == b'.' { front } else { name }
+        }
+        None => name,
+    };
+    if name.is_empty() || name.len() > 253 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut rest = name;
+    'labels: loop {
+        let end = label_end(rest);
+        let (label, after) = rest.split_at(end);
+        if label.is_empty() || label.len() > 63 {
+            return None;
+        }
+        for b in label {
+            if !is_label_byte(*b) {
+                return None;
+            }
+        }
+        out.push(label);
+        match after.split_first() {
+            // `after` starts with the dot that ended the label.
+            Some((_, next)) => rest = next,
+            None => return Some(out),
+        }
+    }
+}
+
+/// True when `label` holds a `*`.
+fn has_star(label: &[u8]) -> bool {
+    for b in label {
+        if *b == b'*' {
+            return true;
+        }
+    }
+    false
+}
+
+/// ASCII case-insensitive equality.
+fn label_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    'bytes: while i < a.len() {
+        if lower(a[i]) != lower(b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// True when the dNSName `pattern` from a certificate covers `host`.
+fn dns_matches(pattern: &[u8], host: &[u8]) -> bool {
+    let p = match labels(pattern) {
+        Some(p) => p,
+        None => return false,
+    };
+    let h = match labels(host) {
+        Some(h) => h,
+        None => return false,
+    };
+    // The host itself may not hold a wildcard.
+    for label in &h {
+        if has_star(label) {
+            return false;
+        }
+    }
+    if p.len() != h.len() {
+        return false;
+    }
+    let mut i = 0;
+    'pairs: while i < p.len() {
+        let pl = p[i];
+        if i == 0 && same(pl, b"*") {
+            // `*.com` is refused: a wildcard needs two labels after it.
+            if p.len() < 3 {
+                return false;
+            }
+        } else if has_star(pl) || !label_eq(pl, h[i]) {
+            // Partial wildcards (`f*.example.com`) and wildcards in other labels match
+            // nothing.
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// True when some dNSName of `names` covers `host` (a DNS name, not an IP address).
+pub fn matches_dns_name(names: &[GeneralName], host: &str) -> bool {
+    let host = host.as_bytes();
+    for name in names {
+        match name {
+            GeneralName::Dns(pattern) => {
+                if dns_matches(pattern, host) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// True when some iPAddress of `names` is `ip` (4 or 16 bytes).
+pub fn matches_ip(names: &[GeneralName], ip: &[u8]) -> bool {
+    for name in names {
+        match name {
+            GeneralName::Ip(addr) => {
+                if same(addr, ip) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}

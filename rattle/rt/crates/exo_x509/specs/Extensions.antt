@@ -1,0 +1,56 @@
+-- Failing closed on extensions (RFC 5280, section 4.2): "A certificate-using system MUST
+-- reject the certificate if it encounters a critical extension it does not recognize."
+-- These are the twins that the contracts of `extensions` and `parse` (src/cert.rt) use.
+-- They read the bytes with `tlv` (Der.antt), the spec of the DER reader.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], false, true, ℕ, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.exo_x509_rt.specs.Der use boolean, starts_with, tlv
+
+-- The five extensions that `parse` processes, as OID contents: basicConstraints
+-- (2.5.29.19), keyUsage (2.5.29.15), extKeyUsage (2.5.29.37), subjectAltName (2.5.29.17)
+-- and nameConstraints (2.5.29.30), the bytes of src/oids.rt.
+abbrev pub IsKnown : List ℕ → Type 0
+IsKnown id =
+    (id ≡ [ 85, 29, 19 ]) ⊎ (id ≡ [ 85, 29, 15 ]) ⊎ (id ≡ [ 85, 29, 37 ])
+      ⊎ (id ≡ [ 85, 29, 17 ]) ⊎ (id ≡ [ 85, 29, 30 ])
+
+-- One Extension's contents, `extnID OID, critical BOOLEAN DEFAULT FALSE, extnValue
+-- OCTET STRING`, exactly (the BOOLEAN's contents 00 or FF, nothing after the OCTET
+-- STRING); and if it is marked critical, its OID is one of the five.
+pub data EntryOk : List ℕ → Type 0 where
+  unmarked : (v id r1 body : List ℕ) → tlv v ≡ Some (6, id, r1) → starts_with 1 r1 ≡ false
+    → tlv r1 ≡ Some (4, body, []) → EntryOk v
+  marked : (v id r1 b r2 body : List ℕ) (critical : Bool) → tlv v ≡ Some (6, id, r1)
+    → tlv r1 ≡ Some (1, b, r2) → boolean b ≡ Some critical → tlv r2 ≡ Some (4, body, [])
+    → (critical ≡ true → IsKnown id) → EntryOk v
+
+-- A run of SEQUENCEs (tag 0x30) that ends exactly at the end of the bytes, each holding
+-- an EntryOk: a SEQUENCE OF Extension. `tlv` is a function, so this is the one way to
+-- read the bytes.
+pub data AllOk : List ℕ → Type 0 where
+  done : AllOk []
+  step : (xs v rest : List ℕ) → tlv xs ≡ Some (48, v, rest) → EntryOk v → AllOk rest
+    → AllOk xs
+
+-- The `[3]` field's contents: exactly one SEQUENCE, with nothing after it, whose
+-- contents are AllOk and not empty (`SIZE (1..MAX)`). Stated as "there is such a
+-- reading", so bytes that `tlv` can't read are not ExtsOk.
+abbrev pub ExtsOk : List ℕ → Type 0
+ExtsOk v =
+    (inner : List ℕ) × (tlv v ≡ Some (48, inner, [])) × AllOk inner × (inner ≡ [] → ⊥)
+
+-- The fields of a TBSCertificate: a run of TLVs to the end, where each one tagged `[3]`
+-- (0xa3, the extensions) is ExtsOk.
+pub data FieldsOk : List ℕ → Type 0 where
+  fields_end : FieldsOk []
+  field : (xs : List ℕ) (tag : ℕ) (v rest : List ℕ) → tlv xs ≡ Some (tag, v, rest)
+    → (tag ≡ 163 → ExtsOk v) → FieldsOk rest → FieldsOk xs
+
+-- A certificate fails closed when the input is one SEQUENCE, with nothing after it,
+-- whose first TLV is a SEQUENCE (the TBSCertificate) with FieldsOk fields. Stated as
+-- "there is such a reading", so bytes that `tlv` can't read do not fail closed.
+abbrev pub CertFailsClosed : List ℕ → Type 0
+CertFailsClosed der =
+    (cert tbs rest : List ℕ) × (tlv der ≡ Some (48, cert, [])) × (tlv cert ≡ Some (48, tbs, rest))
+      × FieldsOk tbs

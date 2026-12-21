@@ -1,0 +1,58 @@
+-- What a strict DER reader reads: the twins of src/der.rt's contracts (ITU-T X.690, the
+-- DER subset that X.509 uses). Each function takes the bytes still to read and gives what
+-- the code must return, or None where the code must refuse.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, ltb, take, true, ℕ,
+    ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+
+-- `count` length bytes, big-endian, added to `acc`. The guard on `acc` never fires for the
+-- four bytes that `long_length` allows; the code checks it too, so that its arithmetic is
+-- plainly in range.
+abbrev pub be_take : ℕ → ℕ → List ℕ → Option (ℕ × List ℕ)
+be_take zero acc xs = Some (acc, xs)
+be_take (suc n) acc [] = None
+be_take (suc n) acc (x ∷ xs) = cond (ltb acc 16777216) (be_take n (acc * 256 + x) xs) None
+
+-- A long length is in the shortest form: 1 to 4 bytes, no leading zero byte, and at least
+-- 0x80 (else the short form fits).
+abbrev pub at_least_128 : Option (ℕ × List ℕ) → Option (ℕ × List ℕ)
+at_least_128 None = None
+at_least_128 (Some p) = cond (ltb p.0 128) None (Some p)
+
+abbrev pub long_length : ℕ → List ℕ → Option (ℕ × List ℕ)
+long_length count [] = None
+long_length count (x ∷ xs) =
+    cond (eqb count 0 || ltb 4 count || eqb x 0) None (at_least_128 (be_take count 0 (x ∷ xs)))
+
+-- The length that starts with the byte `first`, and the bytes after it.
+abbrev pub length_of : ℕ → List ℕ → Option (ℕ × List ℕ)
+length_of first xs = cond (ltb first 128) (Some (first, xs)) (long_length (first - 128) xs)
+
+-- The contents and what follows them, once the length is known.
+abbrev pub contents : ℕ → Option (ℕ × List ℕ) → Option (ℕ × List ℕ × List ℕ)
+contents t None = None
+contents t (Some p) = cond (ltb (length p.1) p.0) None (Some (t, take p.0 p.1, drop p.0 p.1))
+
+-- One TLV at the front of `xs`: its tag, its contents and the bytes after it. Tag numbers
+-- of 31 and up (several tag bytes) are refused, as X.509 never uses them.
+abbrev pub tlv : List ℕ → Option (ℕ × List ℕ × List ℕ)
+tlv [] = None
+tlv (t ∷ []) = None
+tlv (t ∷ f ∷ xs) = cond (eqb (t % 32) 31) None (contents t (length_of f xs))
+
+-- What `optional want` does to the bytes still to read: nothing, or it reads one TLV
+-- tagged `want`.
+abbrev pub Skips : ℕ → List ℕ → List ℕ → Type 0
+Skips want old new = (new ≡ old) ⊎ ((v : List ℕ) × (tlv old ≡ Some (want, v, new)))
+
+-- True when `xs` starts with the byte `k`.
+abbrev pub starts_with : ℕ → List ℕ → Bool
+starts_with k [] = false
+starts_with k (x ∷ _) = eqb x k
+
+-- A DER BOOLEAN's contents.
+abbrev pub boolean : List ℕ → Option Bool
+boolean (x ∷ []) = cond (eqb x 0) (Some false) (cond (eqb x 255) (Some true) None)
+boolean _ = None

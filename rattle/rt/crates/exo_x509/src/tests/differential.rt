@@ -1,0 +1,346 @@
+//! Differential tests: the native crate against its Rust-dialect twin,
+//! `//rust/crates/exo_x509`, and its DER reader against `//rust/crates/exo_der`, on the
+//! same inputs. Both crates derive `Debug` for the same names, so a whole result is
+//! compared through its `Debug` text: every field of a certificate, or the error.
+//!
+//! Inputs: the 21 certificates of `vectors.rt`, every prefix of each, three changes of
+//! every byte, and a few thousand changes of several bytes from a fixed pseudo-random
+//! sequence; host names and IP addresses against wildcard and plain patterns.
+
+#![dialect(Rust)]
+
+use super::unhex;
+use super::vectors::*;
+use crate::der::{self, Reader};
+use crate::{GeneralName, matches_dns_name, matches_ip, parse, verify_signature};
+
+const ALL: [&str; 21] = [
+    ROOT_P384,
+    CA_P256,
+    LEAF,
+    ROOT_RSA,
+    LEAF_PSS256,
+    LEAF_PSS512,
+    LEAF_PSS_SALT20,
+    LEAF_SHA1,
+    LEAF_RSA384,
+    LEAF_UNKNOWN_CRITICAL,
+    LEAF_UNKNOWN_NONCRITICAL,
+    DUPLICATE_EXTENSION,
+    INNER_ALG_MISMATCH,
+    V1,
+    PADDED_SERIAL,
+    TRAILING_BYTE,
+    TRUNCATED,
+    GITHUB_LEAF,
+    GITHUB_CA,
+    GITHUB_ROOT_E46,
+    USERTRUST_ECC,
+];
+
+/// The certificates that sign others in `ALL`.
+const ISSUERS: [&str; 6] = [ROOT_P384, CA_P256, ROOT_RSA, GITHUB_CA, GITHUB_ROOT_E46, USERTRUST_ECC];
+
+/// A fixed pseudo-random sequence (xorshift64).
+struct Rng(u64);
+
+impl Rng {
+    #[partial]
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+}
+
+/// `parse` gives the same certificate or the same error as the twin's.
+#[partial]
+#[unconfined]
+fn same_parse(der: &[u8]) -> bool {
+    let ours = format!("{:?}", parse(der));
+    let theirs = format!("{:?}", exo_x509::parse(der));
+    assert_eq!(ours, theirs, "parse of {der:02x?}");
+    ours.starts_with("Ok")
+}
+
+fn twin_name<'a>(name: &GeneralName<'a>) -> exo_x509::GeneralName<'a> {
+    match *name {
+        GeneralName::Dns(d) => exo_x509::GeneralName::Dns(d),
+        GeneralName::Ip(a) => exo_x509::GeneralName::Ip(a),
+        GeneralName::Other => exo_x509::GeneralName::Other,
+    }
+}
+
+/// Every reading of the values in `bytes`, nested ones too, is the same under both
+/// readers, and so is every helper's answer on each value's contents.
+#[partial]
+#[unconfined]
+fn same_der(bytes: &[u8]) {
+    let mut todo: Vec<&[u8]> = vec![bytes];
+    while let Some(data) = todo.pop() {
+        let mut ours = Reader::new(data);
+        let mut theirs = exo_der::Reader::new(data);
+        loop {
+            assert_eq!(ours.is_empty(), theirs.is_empty());
+            assert_eq!(ours.finish().is_ok(), theirs.finish().is_ok());
+            if ours.is_empty() {
+                break;
+            }
+            match (ours.read(), theirs.read()) {
+                (Ok(a), Ok(b)) => {
+                    assert_eq!((a.tag, a.value, a.raw), (b.tag, b.value, b.raw));
+                    same_helpers(a.value);
+                    if a.tag & 0x20 != 0 {
+                        todo.push(a.value);
+                    }
+                }
+                (Err(_), Err(_)) => break,
+                (a, b) => panic!("read: {:?} against {:?}", a.is_ok(), b.is_ok()),
+            }
+        }
+    }
+}
+
+/// The DER helpers give the same answers as exo_der's on `value`.
+#[partial]
+#[unconfined]
+fn same_helpers(value: &[u8]) {
+    assert_eq!(der::unsigned_integer(value).ok(), exo_der::unsigned_integer(value).ok());
+    assert_eq!(der::small_unsigned(value).ok(), exo_der::small_unsigned(value).ok());
+    assert_eq!(der::boolean(value).ok(), exo_der::boolean(value).ok());
+    assert_eq!(der::bit_string_bytes(value).ok(), exo_der::bit_string_bytes(value).ok());
+    assert_eq!(der::bit_string_flags(value).ok(), exo_der::bit_string_flags(value).ok());
+    assert_eq!(der::oid(value).ok(), exo_der::oid(value).ok());
+    for t in [der::tag::UTC_TIME, der::tag::GENERALIZED_TIME, der::tag::OCTET_STRING] {
+        assert_eq!(der::time(t, value).ok(), exo_der::time(t, value).ok(), "time {t} {value:02x?}");
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn every_vector_parses_as_the_twin_parses_it() {
+    for v in ALL {
+        let der = unhex(v);
+        same_parse(&der);
+        same_der(&der);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn every_prefix_and_changed_byte_parses_as_the_twin_parses_it() {
+    for v in [LEAF, LEAF_PSS256, GITHUB_LEAF, ROOT_RSA, LEAF_UNKNOWN_CRITICAL, DUPLICATE_EXTENSION] {
+        let der = unhex(v);
+        let mut n = 0;
+        while n <= der.len() {
+            same_parse(&der[..n]);
+            same_der(&der[..n]);
+            n += 1;
+        }
+        let mut i = 0;
+        while i < der.len() {
+            for x in [0x01u8, 0x80, 0xff] {
+                let mut d = der.clone();
+                d[i] ^= x;
+                same_parse(&d);
+                same_der(&d);
+            }
+            i += 1;
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn random_changes_parse_as_the_twin_parses_them() {
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut parsed = 0;
+    for v in ALL {
+        let der = unhex(v);
+        for _ in 0..150 {
+            let mut d = der.clone();
+            let changes = 1 + rng.next() % 4;
+            for _ in 0..changes {
+                let at = (rng.next() % d.len() as u64) as usize;
+                d[at] = rng.next() as u8;
+            }
+            if same_parse(&d) {
+                parsed += 1;
+            }
+            same_der(&d);
+        }
+    }
+    // Some changes land in signatures or names and still parse, so both sides of the
+    // comparison are exercised.
+    assert!(parsed > 0);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn purposes_and_key_usages_are_judged_as_the_twin_judges_them() {
+    let client_auth: &[u8] = &[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x02];
+    let purposes: [Option<Vec<&[u8]>>; 5] = [
+        None,
+        Some(vec![]),
+        Some(vec![client_auth]),
+        Some(vec![client_auth, &crate::oids::ANY_EXT_KEY_USAGE[..]]),
+        Some(vec![&crate::oids::SERVER_AUTH[..]]),
+    ];
+    let bits = [0u16, 0x8000, 0x0400, 0x8400, 0xffff, 0x0080];
+    for v in ALL {
+        let der = unhex(v);
+        let (mut ours, mut theirs) = match (parse(&der), exo_x509::parse(&der)) {
+            (Ok(a), Ok(b)) => (a, b),
+            _ => continue,
+        };
+        assert_eq!(ours.allows_server_auth(), theirs.allows_server_auth());
+        for b in bits {
+            assert_eq!(ours.allows_key_usage(b), theirs.allows_key_usage(b));
+        }
+        for p in purposes.iter() {
+            ours.ext_key_usage = p.clone();
+            theirs.ext_key_usage = p.clone();
+            assert_eq!(ours.allows_server_auth(), theirs.allows_server_auth());
+            for k in [None, Some(0u16), Some(0x8000), Some(0x0600), Some(0xff80)] {
+                ours.key_usage = k;
+                theirs.key_usage = k;
+                for b in bits {
+                    assert_eq!(ours.allows_key_usage(b), theirs.allows_key_usage(b));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn signatures_verify_as_the_twin_verifies_them() {
+    for child in ALL {
+        let cd = unhex(child);
+        let (ours, theirs) = match (parse(&cd), exo_x509::parse(&cd)) {
+            (Ok(a), Ok(b)) => (a, b),
+            _ => continue,
+        };
+        let (alg, twin_alg) = match (ours.signature_algorithm, theirs.signature_algorithm) {
+            (Some(a), Some(b)) => (a, b),
+            (None, None) => continue,
+            _ => panic!("algorithms differ"),
+        };
+        for issuer in ISSUERS {
+            let id = unhex(issuer);
+            let key = parse(&id).unwrap().public_key;
+            let twin_key = exo_x509::parse(&id).unwrap().public_key;
+            let a = verify_signature(alg, &key, ours.tbs, ours.signature);
+            let b = exo_x509::verify_signature(twin_alg, &twin_key, theirs.tbs, theirs.signature);
+            assert_eq!(format!("{a:?}"), format!("{b:?}"));
+            // A changed byte in the signed part.
+            let mut tbs = ours.tbs.to_vec();
+            tbs[7] ^= 1;
+            let a = verify_signature(alg, &key, &tbs, ours.signature);
+            let b = exo_x509::verify_signature(twin_alg, &twin_key, &tbs, theirs.signature);
+            assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn host_names_and_addresses_match_as_the_twin_matches_them() {
+    let patterns: [&[u8]; 16] = [
+        b"example.test",
+        b"*.wild.example.test",
+        b"*.com",
+        b"f*.part.test",
+        b"a.*.mid.test",
+        b"Trailing.Test.",
+        b"*",
+        b"*.",
+        b".",
+        b"",
+        b"a..b",
+        b"xn--bcher-kva.example",
+        b"under_score.test",
+        b"-dash-.test",
+        b"*.*.test",
+        b"192.0.2.1",
+    ];
+    let hosts = [
+        "", ".", "..", "example", "example.test", "EXAMPLE.test", "example.test.",
+        "example.test..", "www.example.test", "x.wild.example.test", "X-Y.Wild.Example.Test",
+        "wild.example.test", "a.b.wild.example.test", ".wild.example.test", "x.com", "com",
+        "foo.part.test", "fx.part.test", "a.b.mid.test", "trailing.test", "192.0.2.1",
+        "a.b", "a..b", "*.example.test", "xn--bcher-kva.example", "under_score.test",
+        "-dash-.test", "b\u{fc}cher.example", "x.y.test", "github.com", "WWW.GitHub.com.",
+        "api.github.com", "github.com.evil.test",
+    ];
+    let ips: [&[u8]; 5] = [
+        &[192, 0, 2, 1],
+        &[192, 0, 2, 2],
+        &[0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 192, 0, 2, 1],
+        &[],
+    ];
+    for p in patterns {
+        let ours = [GeneralName::Dns(p), GeneralName::Other, GeneralName::Ip(ips[0])];
+        let theirs: Vec<_> = ours.iter().map(twin_name).collect();
+        for h in hosts {
+            assert_eq!(
+                matches_dns_name(&ours, h),
+                exo_x509::matches_dns_name(&theirs, h),
+                "{h} against {p:?}"
+            );
+        }
+        for ip in ips {
+            assert_eq!(matches_ip(&ours, ip), exo_x509::matches_ip(&theirs, ip));
+        }
+    }
+    // A label of 63 bytes and one of 64, and a name of 253 bytes and one of 254.
+    let l63 = "a".repeat(63);
+    let l64 = "a".repeat(64);
+    let n253 = format!("{0}.{0}.{0}.{1}", l63, "b".repeat(61));
+    let n254 = format!("{0}.{0}.{0}.{1}", l63, "b".repeat(62));
+    for name in [l63, l64, n253, n254] {
+        let ours = [GeneralName::Dns(name.as_bytes())];
+        let theirs = [exo_x509::GeneralName::Dns(name.as_bytes())];
+        assert_eq!(matches_dns_name(&ours, &name), exo_x509::matches_dns_name(&theirs, &name));
+    }
+    // The names of the real certificates.
+    for v in ALL {
+        let der = unhex(v);
+        if let (Ok(a), Ok(b)) = (parse(&der), exo_x509::parse(&der)) {
+            if let (Some(ours), Some(theirs)) = (a.subject_alt_names, b.subject_alt_names) {
+                for h in hosts {
+                    assert_eq!(matches_dns_name(&ours, h), exo_x509::matches_dns_name(&theirs, h));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn errors_print_as_the_twin_s_do() {
+    let pairs = [
+        (crate::X509Error::Malformed, exo_x509::X509Error::Malformed),
+        (crate::X509Error::Unsupported, exo_x509::X509Error::Unsupported),
+        (crate::X509Error::UnknownCriticalExtension, exo_x509::X509Error::UnknownCriticalExtension),
+        (crate::X509Error::DuplicateExtension, exo_x509::X509Error::DuplicateExtension),
+        (crate::X509Error::BadSignature, exo_x509::X509Error::BadSignature),
+    ];
+    for (ours, theirs) in pairs {
+        assert_eq!(format!("{ours}"), format!("{theirs}"));
+        assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
+        let boxed: Box<dyn std::error::Error> = Box::new(ours);
+        assert_eq!(boxed.to_string(), theirs.to_string());
+    }
+}

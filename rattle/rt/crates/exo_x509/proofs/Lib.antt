@@ -1,0 +1,179 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], eqb, false, length, true, ℕ, ◌∷◌, ◌≡◌, refl
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.exo_x509_rt.crate.needs use
+    cert-extensions-entries-preserved-goal, cert-extensions-returns-goal, cert-extensions-prove-goal,
+    cert-parse-prove-2-goal, cert-parse-prove-3-goal, cert-parse-prove-4-goal,
+    cert-parse-prove-5-goal, cert-parse-prove-6-goal, cert-parse-prove-7-goal,
+    cert-parse-prove-8-goal, cert-parse-prove-9-goal, cert-parse-prove-10-goal,
+    cert-parse-prove-in-Some-goal, cert-parse-returns-goal
+from Rattle.exo_x509_rt.specs.Der use Skips, boolean, starts_with, tlv
+from Rattle.exo_x509_rt.specs.Extensions use
+    AllOk, EntryOk, ExtsOk, FieldsOk, IsKnown, done, field, fields_end, marked, step, unmarked
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (with_elements)
+
+-- Bytes of length 0 are no bytes.
+pub nil_of_empty : (xs : List ℕ) → eqb (length xs) 0 ≡ true → xs ≡ []
+nil_of_empty [] _ = refl
+nil_of_empty (x ∷ xs) e = grind_qf (e)
+
+-- The entry just read is `OID [BOOLEAN] OCTET STRING`, and if the BOOLEAN is FF, the
+-- refusal before the `prove!` was passed, so the OID is known.
+pub cert-extensions-prove {𝓁} : cert-extensions-prove-goal {𝓁}
+cert-extensions-prove known =
+    let id_is : known.in_ok-id.field-0.now ≡ known.in_ok-expect.field-0.now =
+        known.oid-id.ensures.value _ known.in_ok-id.is in
+    let e_id : tlv known.in_ok-entry.field-0.now
+          ≡ Some (6, known.in_ok-id.field-0.now, known.borrow-expect-3.new.rest.now) =
+        grind_qf (known.expect.ensures.reads _ known.in_ok-expect.is, known.new-ext.ensures.value, id_is) in
+    let ended : known.borrow-expect-4.new.rest.now ≡ [] =
+        known.finish-2.ensures.value known.in_ok-finish-2.is in
+    let e_body : tlv known.borrow-optional.new.rest.now ≡ Some (4, known.in_ok-body.field-0.now, []) =
+        grind_qf (known.expect-body.ensures.reads _ known.in_ok-body.is, ended) in
+    let known_if : known.match-optional.critical ≡ true → IsKnown known.in_ok-id.field-0.now =
+        λ c. elim known.not-then-critical.branch [
+          inl way ↦ absurd (grind_qf (c, way.if-critical.is))
+        | inr way ↦ way.is_known.ensures.value way.if-not-is_known.is
+        ] in
+    elim known.match-optional.branch [
+      inl way ↦
+        let r = known.optional.ensures.reads way.in-Some.field-0
+            (grind_qf (known.in_ok-optional.is, way.in-Some.is)) in
+        let e_bool : tlv known.borrow-expect-3.new.rest.now
+              ≡ Some (1, way.in-Some.field-0.value.now, known.borrow-optional.new.rest.now) =
+            grind_qf (r.0, r.1) in
+        marked _ _ _ _ _ _ way.in_ok-critical.field-0 e_id e_bool
+          (way.boolean-critical.ensures.value _ way.in_ok-critical.is) e_body
+          (λ c. known_if (grind_qf (c, way.critical-is)))
+    | inr way ↦
+        let a = known.optional.ensures.absent (grind_qf (known.in_ok-optional.is, way.in-None.is)) in
+        let e_body2 : tlv known.borrow-expect-3.new.rest.now ≡ Some (4, known.in_ok-body.field-0.now, []) =
+            grind_qf (e_body, a.0) in
+        unmarked _ _ _ _ e_id a.1 e_body2
+    ]
+
+-- The entry just read passed EntryOk, so AllOk after it gives AllOk before it.
+pub cert-extensions-entries-preserved {𝓁} : cert-extensions-entries-preserved-goal {𝓁}
+cert-extensions-entries-preserved known h =
+    known.entries.invariant
+      (step _ _ _ (known.expect-entry.ensures.reads _ known.in_ok-entry.is) known.prove h)
+
+-- At the end of the loop nothing is left, so the whole list is AllOk; and the list is
+-- the contents of the one SEQUENCE in `value`, with nothing after it.
+pub cert-extensions-returns {𝓁} : cert-extensions-returns-goal {𝓁}
+cert-extensions-returns known _ _ =
+    let empty : known.entries.list.rest.now ≡ [] =
+        nil_of_empty _ (sym known.is_empty-2.ensures.value ∙ known.entries-test.is) in
+    let all : AllOk known.in_ok-entries.field-0.now =
+        known.entries.invariant (subst AllOk (sym empty) done) in
+    let ended : known.borrow-expect.new.rest.now ≡ [] =
+        known.finish.ensures.value known.in_ok-finish.is in
+    let one : tlv known.args.value.now ≡ Some (48, known.in_ok-entries.field-0.now, []) =
+        grind_qf (known.expect-entries.ensures.reads _ known.in_ok-entries.is,
+                  known.new-outer.ensures.value, ended) in
+    ( known.in_ok-entries.field-0.now
+    , one
+    , all
+    , λ e. grind_qf (e, known.is_empty.ensures.value, known.if-is_empty.is)
+    )
+
+-- ---- parse: no field of the TBSCertificate is an unchecked `[3]`
+
+-- A field read past that is not `[3]`.
+pub fields_read : (old v new tbs : List ℕ) (tag : ℕ) → tlv old ≡ Some (tag, v, new)
+    → (tag ≡ 163 → ⊥) → (FieldsOk old → FieldsOk tbs) → FieldsOk new → FieldsOk tbs
+fields_read old v new tbs tag e ne prev h = prev (field old tag v new e (λ p. absurd (ne p)) h)
+
+-- An optional field that is not `[3]`, read or absent.
+pub fields_opt : (want : ℕ) (old new tbs : List ℕ) → (want ≡ 163 → ⊥) → Skips want old new
+    → (FieldsOk old → FieldsOk tbs) → FieldsOk new → FieldsOk tbs
+fields_opt want old new tbs ne skips prev h =
+    elim skips [
+      inl same ↦ prev (subst FieldsOk same h)
+    | inr read ↦ fields_read old read.0 new tbs want read.1 ne prev h
+    ]
+
+pub cert-parse-prove-2 {𝓁} : cert-parse-prove-2-goal {𝓁}
+cert-parse-prove-2 known =
+    fields_opt 160 _ _ _ (λ p. grind_qf (p))
+      (known.optional-version_field.ensures.skips _ known.in_ok-version_field.is) known.prove
+
+pub cert-parse-prove-3 {𝓁} : cert-parse-prove-3-goal {𝓁}
+cert-parse-prove-3 known =
+    fields_read _ _ _ _ 2 (known.expect-serial.ensures.reads _ known.in_ok-serial.is)
+      (λ p. grind_qf (p)) known.prove-2
+
+pub cert-parse-prove-4 {𝓁} : cert-parse-prove-4-goal {𝓁}
+cert-parse-prove-4 known =
+    fields_read _ _ _ _ _ (known.read-inner_alg.ensures.reads _ known.in_ok-inner_alg.is)
+      (λ p. grind_qf (p, known.if-tag-ne48-else-not-same.is)) known.prove-3
+
+pub cert-parse-prove-5 {𝓁} : cert-parse-prove-5-goal {𝓁}
+cert-parse-prove-5 known =
+    fields_read _ _ _ _ _ (known.read-issuer.ensures.reads _ known.in_ok-issuer.is)
+      (λ p. grind_qf (p, known.if-tag-ne48-4.is)) known.prove-4
+
+pub cert-parse-prove-6 {𝓁} : cert-parse-prove-6-goal {𝓁}
+cert-parse-prove-6 known =
+    fields_read _ _ _ _ 48 (known.expect-2.ensures.reads _ known.in_ok-expect-2.is)
+      (λ p. grind_qf (p)) known.prove-5
+
+pub cert-parse-prove-7 {𝓁} : cert-parse-prove-7-goal {𝓁}
+cert-parse-prove-7 known =
+    fields_read _ _ _ _ _ (known.read-subject.ensures.reads _ known.in_ok-subject.is)
+      (λ p. grind_qf (p, known.if-tag-ne48-5.is)) known.prove-6
+
+pub cert-parse-prove-8 {𝓁} : cert-parse-prove-8-goal {𝓁}
+cert-parse-prove-8 known =
+    fields_read _ _ _ _ 48 (known.expect-3.ensures.reads _ known.in_ok-expect-3.is)
+      (λ p. grind_qf (p)) known.prove-7
+
+pub cert-parse-prove-9 {𝓁} : cert-parse-prove-9-goal {𝓁}
+cert-parse-prove-9 known =
+    fields_opt 129 _ _ _ (λ p. grind_qf (p))
+      (known.optional-_issuer_uid.ensures.skips _ known.in_ok-_issuer_uid.is) known.prove-8
+
+pub cert-parse-prove-10 {𝓁} : cert-parse-prove-10-goal {𝓁}
+cert-parse-prove-10 known =
+    fields_opt 130 _ _ _ (λ p. grind_qf (p))
+      (known.optional-_subject_uid.ensures.skips _ known.in_ok-_subject_uid.is) known.prove-9
+
+-- The `[3]` field itself: `extensions` returned, so its contents are ExtsOk.
+pub cert-parse-prove-in-Some {𝓁} : cert-parse-prove-in-Some-goal {𝓁}
+cert-parse-prove-in-Some known h =
+    let r = known.optional.ensures.reads known.in-Some.field-0
+        (grind_qf (known.in_ok-optional.is, known.in-Some.is)) in
+    known.prove-10
+      (field _ _ _ _ r.1 (λ _. known.extensions-ext.ensures.value _ known.in_ok-ext.is) h)
+
+-- Nothing is left after the fields, the TBSCertificate is the first TLV inside the
+-- one TLV of the input, and both are SEQUENCEs.
+pub cert-parse-returns {𝓁} : cert-parse-returns-goal {𝓁}
+cert-parse-returns known _ _ =
+    let back : FieldsOk known.borrow-optional-4.new.rest.now → FieldsOk known.in_ok-tbs.field-0.value.now =
+        elim known.match-optional.branch [ inl way ↦ way.prove-in-Some | inr way ↦ way.prove-in-None ] in
+    let empty : known.borrow-optional-4.new.rest.now ≡ [] =
+        known.finish-4.ensures.value known.in_ok-finish-4.is in
+    let top_end : known.borrow-read.new.rest.now ≡ [] =
+        known.finish.ensures.value known.in_ok-finish.is in
+    let e1 : tlv known.args.der.now ≡ Some (48, known.in_ok-cert.field-0.value.now, []) =
+        grind_qf (known.read-cert.ensures.reads _ known.in_ok-cert.is, known.new-top.ensures.value,
+                  top_end, known.if-tag-ne48.is) in
+    let e2 : tlv known.in_ok-cert.field-0.value.now
+          ≡ Some (48, known.in_ok-tbs.field-0.value.now, known.borrow-read-2.new.rest.now) =
+        grind_qf (known.read-tbs.ensures.reads _ known.in_ok-tbs.is, known.new-c.ensures.value,
+                  known.if-tag-ne48-2.is) in
+    ( known.in_ok-cert.field-0.value.now
+    , known.in_ok-tbs.field-0.value.now
+    , known.borrow-read-2.new.rest.now
+    , e1
+    , e2
+    , back (subst FieldsOk (sym empty) fields_end)
+    )
