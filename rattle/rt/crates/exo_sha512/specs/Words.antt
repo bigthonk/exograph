@@ -1,0 +1,23 @@
+-- 64-bit words as the code computes them, each operation as its library contract says.
+
+from RattleGenerated.Prelude use bit_and, bit_xor, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use rotate_right
+
+-- `wrapping_add`
+abbrev pub add64 : ℕ → ℕ → ℕ
+add64 a b = (a + b) % 2 ^ 64
+
+-- `rotate_right`
+abbrev pub rotr : ℕ → ℕ → ℕ
+rotr x n = rotate_right 64 x n
+
+-- `!x`
+abbrev pub not64 : ℕ → ℕ
+not64 x = 2 ^ 64 - 1 - x
+
+-- FIPS 180-4 section 4.1.3
+abbrev pub ch : ℕ → ℕ → ℕ → ℕ
+ch x y z = bit_xor (bit_and x y) (bit_and (not64 x) z)
+
+abbrev pub maj : ℕ → ℕ → ℕ → ℕ
+maj x y z = bit_xor (bit_xor (bit_and x y) (bit_and x z)) (bit_and y z)

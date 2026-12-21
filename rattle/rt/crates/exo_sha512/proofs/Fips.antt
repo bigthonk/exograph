@@ -1,0 +1,314 @@
+-- The streaming hash and the FIPS 180-4 block hash agree, for a message shorter than
+-- 2^64 bytes. The contracts of the code stop at the streaming model; these theorems
+-- are the bridge from that model to `pad`, `blocks` and `fips`.
+
+from RattleGenerated.Prelude use List, ThisTarget
+mod Fips ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.exo_sha512_rt.crate.proofs.Hashing use feed_append, feed_count, length_big_endian, rebuilt
+from Rattle.exo_sha512_rt.specs.Constants use init_384, init_512
+from Rattle.exo_sha512_rt.specs.Sha512 use
+    sha384, sha384_fips, sha512, sha512_compress, sha512_fips
+from Rattle.exo_sha512_rt.specs.Stream use
+    Compress, Hashing, absorb, blocks, feed, finish, finish384, fips, pad, pad_tail, push, words_be,
+    zeros
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use
+    drop, drop-drop, drop_left, length, length-append, length-drop, length-replicate, replicate,
+    take, take_left
+from native.Nat use
+    add-zero, add_assoc, add_comm, add-div_left, div-add-mod, div-eq_of_lt, mod-eq-sub-mul-div,
+    mod-eq_of_lt, mod-lt, mul-add, mul-div-le, mul-mod_right, mul-one, mul-suc, mul-zero, mul_comm,
+    zero-add
+from native.Numerals use add-one
+from std.Bool use cond, false, true
+from std.List use append-nil, append_assoc, ◌++◌, ◌∷◌, []
+from std.Logic use inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+nil_append : (xs : List ℕ) → [] ++ xs ≡ xs
+nil_append _ = refl
+
+-- A one-byte list has length 1. `length` answers `suc zero`, and the numeral 1 is that.
+byte_length : (b : ℕ) → length [ b ] ≡ 1
+byte_length _ = sym (add-one zero) ∙ zero-add 1
+
+positive_128 : zero < 128
+positive_128 = omega
+
+empty_short : length {A = ℕ} [] < 128
+empty_short = omega
+
+short_next : (n : ℕ) → n < 128 → n + 1 ≢ 128 → n + 1 < 128
+short_next n short distinct = omega only (short, distinct)
+
+-- `pending ++ [b]` has one more byte than `pending`.
+grown_by : (pending : List ℕ) (b : ℕ) → length (pending ++ [ b ]) ≡ length pending + 1
+grown_by pending b = length-append pending [ b ] ∙ ap (λ n. length pending + n) (byte_length b)
+
+-- The message length, counted with the new byte apart.
+total_of : (pending : List ℕ) (b : ℕ) (rest : List ℕ)
+    → length pending + length (b ∷ rest) ≡ length (pending ++ [ b ]) + length rest
+total_of pending b rest =
+    ap (λ n. length pending + n) (sym (add-one (length rest)))
+    ∙ ap (λ n. length pending + n) (add_comm (length rest) 1)
+    ∙ sym (add_assoc (length pending) 1 (length rest))
+    ∙ ap (λ n. n + length rest) (sym (grown_by pending b))
+
+-- Feeding bytes compresses every block that `pending ++ bytes` completes, and leaves
+-- the unfinished suffix. The count is not read.
+pub feed_general :
+    (compress : Compress) (state pending : List ℕ) (count : ℕ) (bytes : List ℕ)
+    → length pending < 128
+    → ((feed compress (state, pending, count) bytes).0
+        ≡ blocks compress ((length pending + length bytes) / 128) state (pending ++ bytes))
+      × ((feed compress (state, pending, count) bytes).1
+        ≡ drop (128 * ((length pending + length bytes) / 128)) (pending ++ bytes))
+unfolding feed push blocks
+feed_general compress state pending count [] short =
+    let summed : length pending + length {A = ℕ} [] ≡ length pending = add-zero (length pending) in
+    let none : (length pending + length {A = ℕ} []) / 128 ≡ zero =
+        ap (λ n. n / 128) summed ∙ div-eq_of_lt short in
+    let kept : pending ++ [] ≡ pending = append-nil pending in
+    ( sym (ap (λ n. blocks compress n state (pending ++ [])) none
+        ∙ ap (λ bytes. blocks compress zero state bytes) kept)
+    , sym (ap (λ n. drop (128 * n) (pending ++ [])) none
+        ∙ ap (λ n. drop n (pending ++ [])) (mul-zero 128)
+        ∙ ap (λ bytes. drop zero bytes) kept) )
+feed_general compress state pending count (b ∷ rest) short =
+    let joined : (pending ++ [ b ]) ++ rest ≡ pending ++ (b ∷ rest) =
+        append_assoc pending [ b ] rest in
+    elim (eqb (length pending + 1) 128)
+      as (λ bit. eqb (length pending + 1) 128 ≡ bit
+        → ((feed compress (state, pending, count) (b ∷ rest)).0
+            ≡ blocks compress ((length pending + length (b ∷ rest)) / 128) state
+                (pending ++ (b ∷ rest)))
+          × ((feed compress (state, pending, count) (b ∷ rest)).1
+            ≡ drop (128 * ((length pending + length (b ∷ rest)) / 128))
+                (pending ++ (b ∷ rest)))) [
+      | true ↦ λ same.
+          let full : length pending + 1 ≡ 128 = (eqb-eq-true_iff (length pending + 1) 128).0 same in
+          let block : length (pending ++ [ b ]) ≡ 128 = grown_by pending b ∙ full in
+          let counted : (length pending + length (b ∷ rest)) / 128 ≡ suc (length rest / 128) =
+              ap (λ n. n / 128) (
+                ap (λ n. length pending + n) (sym (add-one (length rest)))
+                ∙ ap (λ n. length pending + n) (add_comm (length rest) 1)
+                ∙ sym (add_assoc (length pending) 1 (length rest))
+                ∙ ap (λ n. n + length rest) full)
+              ∙ add-div_left (length rest) {k = 128} positive_128
+              ∙ add-one (length rest / 128) in
+          let stepped : push compress (state, pending, count) b
+              ≡ (compress state (pending ++ [ b ]), [], count) =
+              grind only same in
+          let later = feed_general compress (compress state (pending ++ [ b ])) [] count rest empty_short in
+          let taken : take 128 (pending ++ (b ∷ rest)) ≡ pending ++ [ b ] =
+              ap (λ bytes. take 128 bytes) (sym joined)
+              ∙ ap (λ n. take n ((pending ++ [ b ]) ++ rest)) (sym block)
+              ∙ take_left (pending ++ [ b ]) rest in
+          let dropped : drop 128 (pending ++ (b ∷ rest)) ≡ rest =
+              ap (λ bytes. drop 128 bytes) (sym joined)
+              ∙ ap (λ n. drop n ((pending ++ [ b ]) ++ rest)) (sym block)
+              ∙ drop_left (pending ++ [ b ]) rest in
+          let rest_count : (length {A = ℕ} [] + length rest) / 128 ≡ length rest / 128 =
+              ap (λ n. n / 128) (zero-add (length rest)) in
+          let width : 128 * suc (length rest / 128) ≡ 128 + 128 * (length rest / 128) =
+              mul-suc 128 (length rest / 128) ∙ add_comm (128 * (length rest / 128)) 128 in
+          ( ap (λ h. (feed compress h rest).0) stepped
+            ∙ later.0
+            ∙ ap (λ n. blocks compress n (compress state (pending ++ [ b ])) ([] ++ rest)) rest_count
+            ∙ ap (λ bytes. blocks compress (length rest / 128)
+                  (compress state (pending ++ [ b ])) bytes) (nil_append rest)
+            ∙ ap (λ bytes. blocks compress (length rest / 128)
+                  (compress state (pending ++ [ b ])) bytes) (sym dropped)
+            ∙ ap (λ piece. blocks compress (length rest / 128) (compress state piece)
+                  (drop 128 (pending ++ (b ∷ rest)))) (sym taken)
+            ∙ ap (λ n. blocks compress n state (pending ++ (b ∷ rest))) (sym counted)
+          , ap (λ h. (feed compress h rest).1) stepped
+            ∙ later.1
+            ∙ ap (λ n. drop (128 * n) ([] ++ rest)) rest_count
+            ∙ ap (λ bytes. drop (128 * (length rest / 128)) bytes) (nil_append rest)
+            ∙ ap (λ bytes. drop (128 * (length rest / 128)) bytes) (sym dropped)
+            ∙ drop-drop (128 * (length rest / 128)) 128 (pending ++ (b ∷ rest))
+            ∙ ap (λ n. drop n (pending ++ (b ∷ rest)))
+                (sym width ∙ ap (λ n. 128 * n) (sym counted)) )
+      | false ↦ λ same.
+          let distinct : length pending + 1 ≢ 128 =
+              (eqb-eq-false_iff (length pending + 1) 128).0 same in
+          let next : length (pending ++ [ b ]) < 128 =
+              subst (λ n. n < 128) (sym (grown_by pending b))
+                (short_next (length pending) short distinct) in
+          let stepped : push compress (state, pending, count) b ≡ (state, pending ++ [ b ], count) =
+              grind only same in
+          let later = feed_general compress state (pending ++ [ b ]) count rest next in
+          ( ap (λ h. (feed compress h rest).0) stepped
+            ∙ later.0
+            ∙ ap (λ n. blocks compress n state ((pending ++ [ b ]) ++ rest))
+                (ap (λ n. n / 128) (sym (total_of pending b rest)))
+            ∙ ap (λ bytes. blocks compress ((length pending + length (b ∷ rest)) / 128) state bytes)
+                joined
+          , ap (λ h. (feed compress h rest).1) stepped
+            ∙ later.1
+            ∙ ap (λ n. drop (128 * n) ((pending ++ [ b ]) ++ rest))
+                (ap (λ n. n / 128) (sym (total_of pending b rest)))
+            ∙ ap (λ bytes. drop (128 * ((length pending + length (b ∷ rest)) / 128)) bytes) joined ) ]
+      refl
+
+zeros_below : (filled : ℕ) → filled < 112 → zeros filled ≡ 111 - filled
+unfolding zeros
+zeros_below filled below =
+    subst (λ bit. cond bit (111 - filled) (239 - filled) ≡ 111 - filled)
+      (sym ((ltb-eq-true_iff filled 112).1 below)) refl
+
+zeros_above : (filled : ℕ) → 112 ≤ filled → zeros filled ≡ 239 - filled
+unfolding zeros
+zeros_above filled above =
+    subst (λ bit. cond bit (111 - filled) (239 - filled) ≡ 239 - filled)
+      (sym ((ltb-eq-false_iff filled 112).1 above)) refl
+
+-- The padding adds one block, or two, counting the bytes already in the block.
+pad_span : (filled : ℕ) → filled < 128
+    → (filled + (1 + zeros filled + 16) ≡ 128) ⊎ (filled + (1 + zeros filled + 16) ≡ 256)
+pad_span filled short =
+    elim (ltb filled 112)
+      as (λ bit. ltb filled 112 ≡ bit
+        → (filled + (1 + zeros filled + 16) ≡ 128) ⊎ (filled + (1 + zeros filled + 16) ≡ 256)) [
+      | true ↦ λ same.
+          let below : filled < 112 = (ltb-eq-true_iff filled 112).0 same in
+          let span : filled + (1 + (111 - filled) + 16) ≡ 128 = omega only below in
+          inl (ap (λ n. filled + (1 + n + 16)) (zeros_below filled below) ∙ span)
+      | false ↦ λ same.
+          let above : 112 ≤ filled = (ltb-eq-false_iff filled 112).0 same in
+          let span : filled + (1 + (239 - filled) + 16) ≡ 256 = omega only (above, short) in
+          inr (ap (λ n. filled + (1 + n + 16)) (zeros_above filled above) ∙ span)
+    ] refl
+
+-- `length (pad msg)` as the message plus the padding bytes.
+pad_sized : (msg : List ℕ)
+    → length (pad msg) ≡ length msg + (1 + zeros (length msg % 128) + 16)
+unfolding pad
+pad_sized msg =
+    let filled = length msg % 128 in
+    let block = 128 ∷ replicate (zeros filled) 0 in
+    let bits = big_endian 16 (8 * length msg) in
+    let block_length : length block ≡ 1 + zeros filled =
+        ap suc (length-replicate (zeros filled) 0)
+        ∙ sym (add-one (zeros filled))
+        ∙ add_comm (zeros filled) 1 in
+    let tail : length (block ++ bits) ≡ 1 + zeros filled + 16 =
+        length-append block bits
+        ∙ ap (λ n. n + length bits) block_length
+        ∙ ap (λ n. (1 + zeros filled) + n) (length_big_endian 16 (8 * length msg)) in
+    length-append (msg ++ block) bits
+    ∙ ap (λ n. n + length bits) (length-append msg block)
+    ∙ ap (λ n. (length msg + length block) + n) (length_big_endian 16 (8 * length msg))
+    ∙ ap (λ n. (length msg + n) + 16) block_length
+    ∙ add_assoc (length msg) (1 + zeros filled) 16
+
+show_256 : 128 * 2 ≡ 256
+show_256 = omega
+
+-- The padded message is a whole number of blocks.
+pub pad_multiple : (msg : List ℕ) → length (pad msg) % 128 ≡ zero
+pad_multiple msg =
+    let filled = length msg % 128 in
+    let short : filled < 128 = mod-lt (length msg) {m = 128} positive_128 in
+    let split : length msg ≡ 128 * (length msg / 128) + filled =
+        sym (div-add-mod (length msg) 128) in
+    let sized = pad_sized msg in
+    elim (pad_span filled short) [
+      | inl one ↦
+          let whole : length (pad msg) ≡ 128 * (length msg / 128 + 1) =
+              sized
+              ∙ ap (λ n. n + (1 + zeros filled + 16)) split
+              ∙ add_assoc (128 * (length msg / 128)) filled (1 + zeros filled + 16)
+              ∙ ap (λ n. 128 * (length msg / 128) + n) one
+              ∙ ap (λ n. 128 * (length msg / 128) + n) (sym (mul-one 128))
+              ∙ sym (mul-add 128 (length msg / 128) 1) in
+          ap (λ n. n % 128) whole ∙ mul-mod_right 128 (length msg / 128 + 1)
+      | inr two ↦
+          let whole : length (pad msg) ≡ 128 * (length msg / 128 + 2) =
+              sized
+              ∙ ap (λ n. n + (1 + zeros filled + 16)) split
+              ∙ add_assoc (128 * (length msg / 128)) filled (1 + zeros filled + 16)
+              ∙ ap (λ n. 128 * (length msg / 128) + n) two
+              ∙ ap (λ n. 128 * (length msg / 128) + n) (sym show_256)
+              ∙ sym (mul-add 128 (length msg / 128) 2) in
+          ap (λ n. n % 128) whole ∙ mul-mod_right 128 (length msg / 128 + 2) ]
+
+-- The FIPS padding is the streaming padding, written after the message.
+pub pad_is_tail : (msg : List ℕ)
+    → pad msg ≡ msg ++ pad_tail (length msg % 128) (length msg)
+unfolding pad pad_tail
+pad_is_tail msg =
+    let filled = length msg % 128 in
+    let block = 128 ∷ replicate (zeros filled) 0 in
+    let bits = big_endian 16 (length msg * 8) in
+    ap (λ n. msg ++ 128 ∷ replicate (zeros filled) 0 ++ big_endian 16 n) (mul_comm 8 (length msg))
+    ∙ append_assoc msg block bits
+    ∙ ap (λ rest. msg ++ rest) (append_assoc [ 128 ] (replicate (zeros filled) 0) bits)
+
+-- The bytes left in the block after the message are `length msg % 128`.
+pending_mod : (msg : List ℕ)
+    → length (drop (128 * (length msg / 128)) msg) ≡ length msg % 128
+pending_mod msg =
+    let within : 128 * (length msg / 128) ≤ length msg = mul-div-le (length msg) 128 in
+    length-drop (128 * (length msg / 128)) msg
+    ∙ sym (mod-eq-sub-mul-div (length msg) 128)
+
+-- A message shorter than 2^64 bytes has the same digest under both descriptions.
+pub finish_is_fips : (compress : Compress) (init msg : List ℕ)
+    → length msg < 2 ^ 64
+    → finish compress (absorb compress (init, [], 0) msg)
+        ≡ words_be (blocks compress (length (pad msg) / 128) init (pad msg))
+unfolding finish absorb
+finish_is_fips compress init msg short =
+    let counted : (zero + length msg) % 2 ^ 64 ≡ length msg =
+        ap (λ n. n % 2 ^ 64) (zero-add (length msg)) ∙ mod-eq_of_lt short in
+    let started : feed compress (init, [], (zero + length msg) % 2 ^ 64) msg
+        ≡ feed compress (init, [], length msg) msg =
+        ap (λ n. feed compress (init, [], n) msg) counted in
+    let h = feed compress (init, [], length msg) msg in
+    let tracked = feed_general compress init [] (length msg) msg empty_short in
+    let words_in : h.0 ≡ blocks compress (length msg / 128) init msg =
+        tracked.0
+        ∙ ap (λ n. blocks compress n init ([] ++ msg)) (ap (λ n. n / 128) (zero-add (length msg)))
+        ∙ ap (λ bytes. blocks compress (length msg / 128) init bytes) (nil_append msg) in
+    let pending_in : h.1 ≡ drop (128 * (length msg / 128)) msg =
+        tracked.1
+        ∙ ap (λ n. drop (128 * n) ([] ++ msg)) (ap (λ n. n / 128) (zero-add (length msg)))
+        ∙ ap (λ bytes. drop (128 * (length msg / 128)) bytes) (nil_append msg) in
+    let filled : length h.1 ≡ length msg % 128 =
+        ap length pending_in ∙ pending_mod msg in
+    let count_in : h.2 ≡ length msg = feed_count compress (init, [], length msg) msg in
+    let tail : pad_tail (length h.1) h.2 ≡ pad_tail (length msg % 128) (length msg) =
+        ap (λ n. pad_tail n h.2) filled ∙ ap (λ n. pad_tail (length msg % 128) n) count_in in
+    let whole : msg ++ pad_tail (length msg % 128) (length msg) ≡ pad msg = sym (pad_is_tail msg) in
+    let fed : feed compress h (pad_tail (length h.1) h.2)
+        ≡ feed compress (init, [], length msg) (pad msg) =
+        ap (λ bytes. feed compress h bytes) tail
+        ∙ ap (λ start. feed compress start (pad_tail (length msg % 128) (length msg))) (rebuilt h)
+        ∙ sym (feed_append compress (init, [], length msg) msg
+            (pad_tail (length msg % 128) (length msg)))
+        ∙ ap (λ bytes. feed compress (init, [], length msg) bytes) whole in
+    let padded = feed_general compress init [] (length msg) (pad msg) empty_short in
+    let blocks_of : (feed compress (init, [], length msg) (pad msg)).0
+        ≡ blocks compress (length (pad msg) / 128) init (pad msg) =
+        padded.0
+        ∙ ap (λ n. blocks compress n init ([] ++ pad msg))
+            (ap (λ n. n / 128) (zero-add (length (pad msg))))
+        ∙ ap (λ bytes. blocks compress (length (pad msg) / 128) init bytes) (nil_append (pad msg)) in
+    ap (λ n. words_be (feed compress (feed compress (init, [], n) msg)
+        (pad_tail (length (feed compress (init, [], n) msg).1)
+          (feed compress (init, [], n) msg).2)).0) counted
+    ∙ ap (λ state. words_be state.0) fed
+    ∙ ap words_be blocks_of
+
+pub sha512_is_fips : (msg : List ℕ) → length msg < 2 ^ 64 → sha512 msg ≡ sha512_fips msg
+unfolding sha512 sha512_fips fips
+sha512_is_fips msg short = finish_is_fips sha512_compress init_512 msg short
+
+pub sha384_is_fips : (msg : List ℕ) → length msg < 2 ^ 64 → sha384 msg ≡ sha384_fips msg
+unfolding sha384 sha384_fips finish384 fips
+sha384_is_fips msg short = ap (take 48) (finish_is_fips sha512_compress init_384 msg short)

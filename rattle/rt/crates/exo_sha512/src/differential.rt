@@ -1,0 +1,174 @@
+//! The native crate and the Rust-dialect twin `//rust/crates/exo_sha512` agree on the
+//! same inputs: one-shot, streaming, SHA-512 and SHA-384.
+
+use super::*;
+
+#[unconfined]
+fn counting(n: usize) -> Vec<u8> {
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i < n {
+        v.push((i % 251) as u8);
+        i += 1;
+    }
+    v
+}
+
+#[unconfined]
+fn same512(msg: &[u8]) {
+    assert_eq!(sha512(msg), exo_sha512::sha512(msg));
+}
+
+#[unconfined]
+fn same384(msg: &[u8]) {
+    assert_eq!(sha384(msg), exo_sha512::sha384(msg));
+}
+
+#[test]
+#[unconfined]
+fn differential_empty_and_short() {
+    same512(b"");
+    same384(b"");
+    same512(b"abc");
+    same384(b"abc");
+    same512(b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu");
+    same384(b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu");
+}
+
+#[test]
+#[unconfined]
+fn differential_counting_lengths() {
+    let mut n = 0;
+    while n <= 300 {
+        let msg = counting(n);
+        same512(&msg);
+        same384(&msg);
+        n += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn differential_streaming_splits() {
+    let msg = counting(300);
+    let mut cut = 0;
+    while cut <= msg.len() {
+        let (a, b) = msg.split_at(cut);
+        let mut native512 = Sha512::new();
+        native512.update(a);
+        native512.update(b);
+        let mut twin512 = exo_sha512::Sha512::new();
+        twin512.update(a);
+        twin512.update(b);
+        assert_eq!(native512.finalize(), twin512.finalize());
+
+        let mut native384 = Sha384::new();
+        native384.update(a);
+        native384.update(b);
+        let mut twin384 = exo_sha512::Sha384::new();
+        twin384.update(a);
+        twin384.update(b);
+        assert_eq!(native384.finalize(), twin384.finalize());
+        cut += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn differential_one_million_a() {
+    let chunk = [b'a'; 1000];
+    let mut native512 = Sha512::new();
+    let mut twin512 = exo_sha512::Sha512::new();
+    let mut native384 = Sha384::new();
+    let mut twin384 = exo_sha512::Sha384::new();
+    let mut i = 0;
+    while i < 1000 {
+        native512.update(&chunk);
+        twin512.update(&chunk);
+        native384.update(&chunk);
+        twin384.update(&chunk);
+        i += 1;
+    }
+    assert_eq!(native512.finalize(), twin512.finalize());
+    assert_eq!(native384.finalize(), twin384.finalize());
+}
+
+#[test]
+#[unconfined]
+fn differential_high_bytes_and_chunks() {
+    let mut msg = Vec::new();
+    let mut i = 0usize;
+    let mut b = 0u8;
+    while i < 400 {
+        msg.push(b);
+        b = b.wrapping_add(37);
+        i += 1;
+    }
+    same512(&msg);
+    same384(&msg);
+
+    let mut native = Sha512::new();
+    let mut twin = exo_sha512::Sha512::new();
+    let mut native384 = Sha384::new();
+    let mut twin384 = exo_sha512::Sha384::new();
+    native.update(&[]);
+    twin.update(&[]);
+    native384.update(&[]);
+    twin384.update(&[]);
+    let mut at = 0;
+    while at < msg.len() {
+        let end = if at + 17 < msg.len() { at + 17 } else { msg.len() };
+        native.update(&msg[at..end]);
+        twin.update(&msg[at..end]);
+        native.update(&[]);
+        twin.update(&[]);
+        native384.update(&msg[at..end]);
+        twin384.update(&msg[at..end]);
+        native384.update(&[]);
+        twin384.update(&[]);
+        at = end;
+    }
+    assert_eq!(native.finalize(), twin.finalize());
+    assert_eq!(native384.finalize(), twin384.finalize());
+
+    let fresh = Sha512::default();
+    let twin_fresh = exo_sha512::Sha512::default();
+    assert_eq!(fresh.finalize(), twin_fresh.finalize());
+    let fresh384 = Sha384::default();
+    let twin_fresh384 = exo_sha512::Sha384::default();
+    assert_eq!(fresh384.finalize(), twin_fresh384.finalize());
+}
+
+#[test]
+#[unconfined]
+fn differential_clone() {
+    let mut native = Sha512::new();
+    native.update(b"ab");
+    let mut native_fork = native.clone();
+    native.update(b"c");
+    native_fork.update(b"d");
+
+    let mut twin = exo_sha512::Sha512::new();
+    twin.update(b"ab");
+    let mut twin_fork = twin.clone();
+    twin.update(b"c");
+    twin_fork.update(b"d");
+
+    assert_eq!(native.finalize(), twin.finalize());
+    assert_eq!(native_fork.finalize(), twin_fork.finalize());
+
+    let mut native384 = Sha384::new();
+    native384.update(b"ab");
+    let mut native_fork384 = native384.clone();
+    native384.update(b"c");
+    native_fork384.update(b"d");
+
+    let mut twin384 = exo_sha512::Sha384::new();
+    twin384.update(b"ab");
+    let mut twin_fork384 = twin384.clone();
+    twin384.update(b"c");
+    twin_fork384.update(b"d");
+
+    assert_eq!(native384.finalize(), twin384.finalize());
+    assert_eq!(native_fork384.finalize(), twin_fork384.finalize());
+}

@@ -1,0 +1,170 @@
+from RattleGenerated.Prelude use List, ThisTarget
+mod Hashing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.exo_sha512_rt.specs.Stream use Compress, Hashing, absorb, feed, pad_tail, push, zeros
+from Rattle.exo_sha512_rt.specs.Sha512 use sha512_next, sha512_round, sha512_rounds, sha512_schedule
+from native.List use
+    drop, drop-length, get_elem?, get_elem?-eq-get_or, get_or, length, length-append,
+    length-take_of_le, replicate, set, set-eq-take-append-cons-drop, take, take-length, take-suc
+from std.Option use some, some-injective
+from native.Nat use add_assoc, le_of_lt, le_of_suc-le-suc, le_refl, mod-add-mod, not-suc-le-zero
+from native.Numerals use add-one
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub feed_nil : (compress : Compress) (h : Hashing) → feed compress h [] ≡ h
+feed_nil _ _ = refl
+
+pub feed_snoc : (compress : Compress) (h : Hashing) (xs : List ℕ) (b : ℕ)
+    → feed compress h (xs ++ [ b ]) ≡ push compress (feed compress h xs) b
+feed_snoc compress h [] b = refl
+feed_snoc compress h (x ∷ xs) b = feed_snoc compress (push compress h x) xs b
+
+pub feed_append : (compress : Compress) (h : Hashing) (xs ys : List ℕ)
+    → feed compress h (xs ++ ys) ≡ feed compress (feed compress h xs) ys
+feed_append compress h [] ys = refl
+feed_append compress h (x ∷ xs) ys = feed_append compress (push compress h x) xs ys
+
+pub replicate_zero_snoc : (n : ℕ) → replicate (suc n) zero ≡ replicate n zero ++ [ zero ]
+unfolding replicate
+replicate_zero_snoc zero = refl
+replicate_zero_snoc (suc n) = ap (λ rest. zero ∷ rest) (replicate_zero_snoc n)
+
+-- Writing `b` at `filled` and then taking `filled + 1` entries is the old prefix plus `b`.
+pub take_snoc_set : (buf : List ℕ) (filled : ℕ) (b : ℕ)
+    → filled < length buf
+    → take (suc filled) (set buf filled b) ≡ take filled buf ++ [ b ]
+take_snoc_set [] filled b below = absurd (not-suc-le-zero below)
+take_snoc_set (x ∷ xs) zero b _ = refl
+take_snoc_set (x ∷ xs) (suc filled) b below =
+    ap (λ rest. x ∷ rest) (take_snoc_set xs filled b (le_of_suc-le-suc below))
+
+pub take_add_one : (xs : List ℕ) (n : ℕ) → n < length xs → take (n + 1) xs ≡ take n xs ++ [ get_or xs n 0 ]
+take_add_one xs n below = ap (λ k. take k xs) (add-one n) ∙ take-suc xs n 0 below
+
+pub pending_length : (buf : List ℕ) (filled : ℕ)
+    → filled < 128 → length buf ≡ 128 → length (take filled buf) ≡ filled
+pending_length buf filled short long =
+    length-take_of_le filled buf (le_of_lt (subst (λ n. filled < n) (sym long) short))
+
+-- A full block is exactly the pending prefix with the new byte.
+pub full_block : (buf : List ℕ) (filled : ℕ) (b : ℕ)
+    → filled + 1 ≡ 128 → length buf ≡ 128
+    → set buf filled b ≡ take filled buf ++ [ b ]
+full_block buf filled b full long =
+    let short : filled < 128 = omega only full in
+    let inside : filled < length buf = subst (λ n. filled < n) (sym long) short in
+    let rewritten = set-eq-take-append-cons-drop buf filled b inside in
+    let at_end : suc filled ≡ 128 = sym (add-one filled) ∙ full in
+    let rest_empty : drop (suc filled) buf ≡ [] =
+        ap (λ n. drop n buf) at_end
+        ∙ ap (λ n. drop n buf) (sym long)
+        ∙ drop-length buf in
+    rewritten ∙ ap (λ rest. take filled buf ++ b ∷ rest) rest_empty
+
+-- One pushed byte leaves fewer than 128 pending bytes when fewer than 128 were pending.
+pub push_short : (compress : Compress) (h : Hashing) (b : ℕ)
+    → length h.1 < 128 → length (push compress h b).1 < 128
+push_short compress h b short = grind only (short, length-append h.1 [ b ])
+
+pub take_all : (xs : List ℕ) → take (length xs) xs ≡ xs
+take_all xs = take-length xs
+
+pub schedule_suc : (block : List ℕ) (t : ℕ)
+    → sha512_schedule block (suc t)
+        ≡ sha512_schedule block t ++ [ sha512_next block t (sha512_schedule block t) ]
+unfolding sha512_schedule
+schedule_suc _ _ = refl
+
+pub rounds_suc : (w : List ℕ) (t : ℕ) (v : _)
+    → sha512_rounds w (suc t) v ≡ sha512_round w t (sha512_rounds w t v)
+unfolding sha512_rounds
+rounds_suc _ _ _ = refl
+
+pub byte_of : (xs : List ℕ) (n v : ℕ)
+    → get_elem? xs n ≡ some v → n < length xs → v ≡ get_or xs n 0
+byte_of xs n v seen inside =
+    some-injective v (get_or xs n 0) (sym seen ∙ get_elem?-eq-get_or xs 0 inside)
+
+-- `push` leaves the byte count alone: padding goes through it too.
+pub push_count : (compress : Compress) (h : Hashing) (b : ℕ) → (push compress h b).2 ≡ h.2
+unfolding push
+push_count _ _ _ = grind
+
+pub feed_count : (compress : Compress) (h : Hashing) (bytes : List ℕ) → (feed compress h bytes).2 ≡ h.2
+feed_count _ _ [] = refl
+feed_count compress h (b ∷ rest) = feed_count compress (push compress h b) rest ∙ push_count compress h b
+
+-- The count rides along. The words and the pending bytes do not read it.
+pub feed_keeps : (compress : Compress) (state pending : List ℕ) (count other : ℕ) (bytes : List ℕ)
+    → ((feed compress (state, pending, count) bytes).0
+        ≡ (feed compress (state, pending, other) bytes).0)
+      × ((feed compress (state, pending, count) bytes).1
+        ≡ (feed compress (state, pending, other) bytes).1)
+unfolding push
+feed_keeps _ _ _ _ _ [] = (refl, refl)
+feed_keeps compress state pending count other (b ∷ rest) =
+    let left = push compress (state, pending, count) b in
+    let right = push compress (state, pending, other) b in
+    let same0 : left.0 ≡ right.0 = grind in
+    let same1 : left.1 ≡ right.1 = grind in
+    let rest_kept = feed_keeps compress left.0 left.1 left.2 right.2 rest in
+    ( rest_kept.0
+        ∙ ap (λ pending_bytes. (feed compress (left.0, pending_bytes, right.2) rest).0) same1
+        ∙ ap (λ words. (feed compress (words, right.1, right.2) rest).0) same0
+    , rest_kept.1
+        ∙ ap (λ pending_bytes. (feed compress (left.0, pending_bytes, right.2) rest).1) same1
+        ∙ ap (λ words. (feed compress (words, right.1, right.2) rest).1) same0 )
+
+-- A hash in progress is its three parts.
+pub rebuilt : (h : Hashing) → (h.0, h.1, h.2) ≡ h
+rebuilt (_, _, _) = refl
+
+-- Two updates are one update of the bytes joined, with the length counted modulo 2^64.
+pub absorb_append : (compress : Compress) (h : Hashing) (xs ys : List ℕ)
+    → absorb compress (absorb compress h xs) ys ≡ absorb compress h (xs ++ ys)
+unfolding absorb
+absorb_append compress h xs ys =
+    let modulus = 2 ^ 64 in
+    let started : Hashing = (h.0, h.1, (h.2 + length xs) % modulus) in
+    let mid : Hashing = feed compress started xs in
+    let counted : (mid.2 + length ys) % modulus ≡ (h.2 + length (xs ++ ys)) % modulus =
+        ap (λ n. (n + length ys) % modulus) (feed_count compress started xs)
+        ∙ mod-add-mod (h.2 + length xs) modulus (length ys)
+        ∙ ap (λ n. n % modulus) (add_assoc h.2 (length xs) (length ys))
+        ∙ ap (λ n. (h.2 + n) % modulus) (sym (length-append xs ys)) in
+    let kept = feed_keeps compress h.0 h.1 ((h.2 + length xs) % modulus)
+        ((h.2 + length (xs ++ ys)) % modulus) xs in
+    let again : feed compress (mid.0, mid.1, (mid.2 + length ys) % modulus) ys
+        ≡ feed compress ((feed compress (h.0, h.1, (h.2 + length (xs ++ ys)) % modulus) xs).0,
+            (feed compress (h.0, h.1, (h.2 + length (xs ++ ys)) % modulus) xs).1,
+            (h.2 + length (xs ++ ys)) % modulus) ys =
+        ap (λ n. feed compress (mid.0, mid.1, n) ys) counted
+        ∙ ap (λ pending. feed compress (mid.0, pending, (h.2 + length (xs ++ ys)) % modulus) ys) kept.1
+        ∙ ap (λ words. feed compress (words,
+            (feed compress (h.0, h.1, (h.2 + length (xs ++ ys)) % modulus) xs).1,
+            (h.2 + length (xs ++ ys)) % modulus) ys) kept.0 in
+    let fed : Hashing = feed compress (h.0, h.1, (h.2 + length (xs ++ ys)) % modulus) xs in
+    again
+    ∙ ap (λ n. feed compress (fed.0, fed.1, n) ys)
+        (sym (feed_count compress (h.0, h.1, (h.2 + length (xs ++ ys)) % modulus) xs))
+    ∙ ap (λ h. feed compress h ys) (rebuilt fed)
+    ∙ sym (feed_append compress (h.0, h.1, (h.2 + length (xs ++ ys)) % modulus) xs ys)
+
+pub length_big_endian : (count n : ℕ) → length (big_endian count n) ≡ count
+unfolding big_endian
+length_big_endian zero _ = refl
+length_big_endian (suc count) n = ap suc (length_big_endian count n)
+
+-- Padding is the 0x80 byte, the zero bytes, and the 16 length bytes, fed in that order.
+pub feed_pad : (compress : Compress) (h : Hashing)
+    → feed compress h (pad_tail (length h.1) h.2)
+        ≡ feed compress
+            (feed compress (push compress h 128) (replicate (zeros (length h.1)) 0))
+            (big_endian 16 (h.2 * 8))
+unfolding pad_tail feed
+feed_pad compress h =
+    feed_append compress (push compress h 128)
+      (replicate (zeros (length h.1)) 0) (big_endian 16 (h.2 * 8))

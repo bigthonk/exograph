@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exo_sha512_rt.crate.given use
+    sha512-compress-given, sha512-impl-Engine-finish-given, sha512-impl-Engine-update-given,
+    sha512-schedule-given
+from Rattle.exo_sha512_rt.specs use
+    feed, sha512_compress, sha512_rounds, sha512_schedule, sha512_start
+from native.List use length, replicate, take
+from std.Path use ◌≡◌
+
+abbrev pub sha512-schedule {𝓁} : sha512-schedule-given {𝓁, _}
+sha512-schedule = record {
+  words = λ now.
+      (now.t ≤ 16)
+      × (length now.w ≡ 80)
+      × (take now.t now.w ≡ sha512_schedule now.block.now now.t);
+  words-measure = λ now. 16 - now.t;
+  expand = λ now.
+      (now.t ≤ 80)
+      × (16 ≤ now.t)
+      × (length now.w ≡ 80)
+      × (take now.t now.w ≡ sha512_schedule now.block.now now.t);
+  expand-measure = λ now. 80 - now.t;
+}
+
+abbrev pub sha512-compress {𝓁} : sha512-compress-given {𝓁, _}
+sha512-compress = record {
+  rounds = λ now.
+      (now.t ≤ 80)
+      × (now.w ≡ sha512_schedule now.block.now 80)
+      × ((now.a, now.b, now.c, now.d, now.e, now.f, now.g, now.h)
+            ≡ sha512_rounds now.w now.t (sha512_start now.args.state.old));
+  rounds-measure = λ now. 80 - now.t;
+}
+
+abbrev pub sha512-impl-Engine-update {𝓁} : sha512-impl-Engine-update-given {𝓁, _}
+sha512-impl-Engine-update = record {
+  loop-i = λ now.
+      (now.i ≤ length now.bytes.now)
+      × (now.fields_of-self.filled < 128)
+      × (now.self.old
+            ≡ feed sha512_compress
+                (now.fields_of-self-initial.state, take now.fields_of-self-initial.filled now.fields_of-self-initial.buf, now.fields_of-self-initial.total)
+                (take now.i now.bytes.now));
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub sha512-impl-Engine-finish {𝓁} : sha512-impl-Engine-finish-given {𝓁, _}
+sha512-impl-Engine-finish = record {
+  loop-j = λ now.
+      (now.j ≤ now.zeros)
+      × (length now.self.1 < 128)
+      × (now.self ≡ feed sha512_compress now.self-initial (replicate now.j 0));
+  loop-j-measure = λ now. now.zeros - now.j;
+  loop-i = λ now.
+      (now.i ≤ 16)
+      × (length now.self.1 < 128)
+      × (now.self ≡ feed sha512_compress now.self-initial (take now.i now.length));
+  loop-i-measure = λ now. 16 - now.i;
+}

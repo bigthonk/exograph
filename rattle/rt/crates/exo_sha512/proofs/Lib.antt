@@ -1,0 +1,369 @@
+from RattleGenerated.Prelude use ThisTarget, ℕ, [], ◌++◌, ◌∷◌, ◌<◌, ◌≤◌, ◌%◌, ◌+◌, ◌*◌, ◌-◌, ◌^◌
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Hashing
+pub mod Fips
+
+from Rattle.core.specs.Lemmas.Auto use with_elements, with_powers
+from Rattle.exo_sha512_rt.crate.needs use
+    sha512-compress-returns-goal, sha512-compress-rounds-init-goal,
+    sha512-compress-rounds-preserved-goal,
+    sha512-impl-Engine-finish-loop-i-preserved-goal, sha512-impl-Engine-finish-loop-j-init-goal,
+    sha512-impl-Engine-finish-loop-j-preserved-goal, sha512-impl-Engine-finish-returns-goal,
+    sha512-impl-Engine-push_byte-returns-goal, sha512-impl-Engine-update-loop-i-preserved-goal,
+    sha512-impl-Engine-update-returns-clause-streaming-goal, sha512-impl-Engine-update-returns-goal,
+    sha512-schedule-expand-preserved-goal, sha512-schedule-words-init-goal,
+    sha512-schedule-words-preserved-goal, sha512-sha512-returns-clause-unnamed-2-goal,
+    sha512-sha384-returns-clause-unnamed-2-goal
+from Rattle.exo_sha512_rt.crate.proofs.Hashing use
+    absorb_append, byte_of, feed_append, feed_nil, feed_pad, feed_snoc, full_block, length_big_endian,
+    pending_length, push_short, replicate_zero_snoc, rounds_suc, schedule_suc, take_add_one, take_all,
+    take_snoc_set
+from Rattle.exo_sha512_rt.crate.proofs.Fips use sha384_is_fips, sha512_is_fips
+from Rattle.exo_sha512_rt.specs.Sha512 use
+    block_word, sha384, sha512, sha512_S0, sha512_S1, sha512_compress, sha512_next, sha512_round,
+    sha512_rounds, sha512_schedule, sha512_start
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.exo_sha512_rt.specs.Stream use absorb, feed, finish, finish384, pad_tail, push, words_be, zeros
+from Rattle.exo_sha512_rt.specs.Words use add64, ch, maj
+from Rattle.exo_sha512_rt.specs.Constants use round_constants
+from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use get_or, get_or-take, length, length-append, length-replicate, length-set, replicate, set, take
+from native.Nat use mod-add-mod
+from native.Numerals use add-one
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, with_powers)
+
+replicate_zero_of_zero : replicate {A = ℕ} 0 0 ≡ []
+unfolding replicate
+replicate_zero_of_zero = refl
+
+pub sha512-schedule-words-init {𝓁} : sha512-schedule-words-init-goal {𝓁}
+unfolding sha512_schedule
+sha512-schedule-words-init known = grind (length-replicate {A = ℕ} 80 0)
+
+pub sha512-schedule-words-preserved {𝓁} : sha512-schedule-words-preserved-goal {𝓁}
+unfolding sha512_schedule sha512_next block_word
+sha512-schedule-words-preserved known =
+    let t = known.words.t in
+    let w = known.words.w in
+    let word = known.from_be_bytes-w.result in
+    let inv = known.words.invariant in
+    let stepped = known.t.is ∙ add-one t in
+    let inside : t < length w = omega only (known.words-test.is, inv.1) in
+    let block = known.args.block.now in
+    let long : length block ≡ 128 = known.ranges.block-length in
+    let b0 = byte_of block (8 * t) known.element-block.value known.element-block.is (omega only (known.words-test.is, long)) in
+    let b1 = byte_of block (8 * t + 1) known.element-block-2.value known.element-block-2.is (omega only (known.words-test.is, long)) in
+    let b2 = byte_of block (8 * t + 2) known.element-block-3.value known.element-block-3.is (omega only (known.words-test.is, long)) in
+    let b3 = byte_of block (8 * t + 3) known.element-block-4.value known.element-block-4.is (omega only (known.words-test.is, long)) in
+    let b4 = byte_of block (8 * t + 4) known.element-block-5.value known.element-block-5.is (omega only (known.words-test.is, long)) in
+    let b5 = byte_of block (8 * t + 5) known.element-block-6.value known.element-block-6.is (omega only (known.words-test.is, long)) in
+    let b6 = byte_of block (8 * t + 6) known.element-block-7.value known.element-block-7.is (omega only (known.words-test.is, long)) in
+    let b7 = byte_of block (8 * t + 7) known.element-block-8.value known.element-block-8.is (omega only (known.words-test.is, long)) in
+    let same : word ≡ sha512_next block t (sha512_schedule block t) =
+        grind (known.from_be_bytes-w.ensures.value, b0, b1, b2, b3, b4, b5, b6, b7, known.words-test.is, long) in
+    ( omega only (known.words-test.is, known.t.is)
+    , length-set w t word ∙ inv.1
+    , ap (λ k. take k (set w t word)) stepped
+      ∙ take_snoc_set w t word inside
+      ∙ ap (λ front. front ++ [ word ]) inv.2
+      ∙ ap (λ next. sha512_schedule known.args.block.now t ++ [ next ]) same
+      ∙ sym (schedule_suc known.args.block.now t)
+      ∙ ap (λ k. sha512_schedule known.args.block.now k) (sym stepped) )
+
+pub sha512-schedule-expand-preserved {𝓁} : sha512-schedule-expand-preserved-goal {𝓁}
+unfolding sha512_schedule sha512_next
+sha512-schedule-expand-preserved known =
+    let t = known.expand.t in
+    let w = known.expand.w in
+    let word = known.wrapping_add-w.result in
+    let inv = known.expand.invariant in
+    let stepped = known.t.is ∙ add-one t in
+    let inside : t < length w = omega only (known.expand-test.is, inv.2) in
+    let sched = sha512_schedule known.args.block.now t in
+    let w0 = byte_of w (t - 2) known.element-w.value known.element-w.is (omega only (known.expand-test.is, inv.1, inv.2))
+        ∙ sym (get_or-take t w (t - 2) 0 (omega only (inv.1, known.expand-test.is)))
+        ∙ ap (λ xs. get_or xs (t - 2) 0) inv.3 in
+    let w1 = byte_of w (t - 7) known.element-w-2.value known.element-w-2.is (omega only (known.expand-test.is, inv.1, inv.2))
+        ∙ sym (get_or-take t w (t - 7) 0 (omega only (inv.1, known.expand-test.is)))
+        ∙ ap (λ xs. get_or xs (t - 7) 0) inv.3 in
+    let w2 = byte_of w (t - 15) known.element-w-3.value known.element-w-3.is (omega only (known.expand-test.is, inv.1, inv.2))
+        ∙ sym (get_or-take t w (t - 15) 0 (omega only (inv.1, known.expand-test.is)))
+        ∙ ap (λ xs. get_or xs (t - 15) 0) inv.3 in
+    let w3 = byte_of w (t - 16) known.element-w-4.value known.element-w-4.is (omega only (known.expand-test.is, inv.1, inv.2))
+        ∙ sym (get_or-take t w (t - 16) 0 (omega only (inv.1, known.expand-test.is)))
+        ∙ ap (λ xs. get_or xs (t - 16) 0) inv.3 in
+    let same : word ≡ sha512_next known.args.block.now t sched =
+        grind (known.small_sigma1.ensures.value, known.small_sigma0.ensures.value,
+          known.wrapping_add.ensures.value, known.wrapping_add-2.ensures.value,
+          known.wrapping_add-w.ensures.value, w0, w1, w2, w3, known.expand-test.is, inv.1) in
+    ( omega only (known.expand-test.is, known.t.is)
+    , omega only (inv.1, known.t.is)
+    , length-set w t word ∙ inv.2
+    , ap (λ k. take k (set w t word)) stepped
+      ∙ take_snoc_set w t word inside
+      ∙ ap (λ front. front ++ [ word ]) inv.3
+      ∙ ap (λ next. sha512_schedule known.args.block.now t ++ [ next ]) same
+      ∙ sym (schedule_suc known.args.block.now t)
+      ∙ ap (λ k. sha512_schedule known.args.block.now k) (sym stepped) )
+
+pub sha512-compress-rounds-init {𝓁} : sha512-compress-rounds-init-goal {𝓁}
+unfolding sha512_rounds
+sha512-compress-rounds-init known = grind
+
+pub sha512-compress-rounds-preserved {𝓁} : sha512-compress-rounds-preserved-goal {𝓁}
+unfolding sha512_rounds sha512_round
+sha512-compress-rounds-preserved known =
+    let inv = known.rounds.invariant in
+    let t = known.rounds.t in
+    let stepped = known.t.is ∙ add-one t in
+    let wide : length known.schedule-w.result ≡ 80 = grind known.schedule-w.ensures.value in
+    let kt = byte_of known.schedule-w.result t known.element-w.value known.element-w.is
+        (omega only (known.rounds-test.is, wide)) in
+    let s1 : known.big_sigma1.result ≡ sha512_S1 known.rounds.e = known.big_sigma1.ensures.value in
+    let s0 : known.big_sigma0.result ≡ sha512_S0 known.rounds.a = known.big_sigma0.ensures.value in
+    let ch_is : known.ch.result ≡ ch known.rounds.e known.rounds.f known.rounds.g = known.ch.ensures.value in
+    let maj_is : known.maj.result ≡ maj known.rounds.a known.rounds.b known.rounds.c = known.maj.ensures.value in
+    let k_is : known.element-value.value ≡ get_or round_constants t 0 =
+        byte_of round_constants t known.element-value.value known.element-value.is
+          (omega only known.rounds-test.is) in
+    let t1_is : known.wrapping_add-t1.result
+        ≡ add64 (add64 (add64 (add64 known.rounds.h (sha512_S1 known.rounds.e))
+              (ch known.rounds.e known.rounds.f known.rounds.g)) (get_or round_constants t 0))
+            (get_or known.schedule-w.result t 0) =
+        grind (known.wrapping_add.ensures.value, known.wrapping_add-2.ensures.value,
+          known.wrapping_add-3.ensures.value, known.wrapping_add-t1.ensures.value,
+          s1, ch_is, k_is, kt) in
+    let t2_is : known.wrapping_add-t2.result
+        ≡ add64 (sha512_S0 known.rounds.a) (maj known.rounds.a known.rounds.b known.rounds.c) =
+        grind (known.wrapping_add-t2.ensures.value, s0, maj_is) in
+    ( omega only (known.rounds-test.is, known.t.is)
+    , inv.1
+    , let stepped_round :
+          (known.wrapping_add-a.result, known.rounds.a, known.rounds.b, known.rounds.c,
+            known.wrapping_add-e.result, known.rounds.e, known.rounds.f, known.rounds.g)
+          ≡ sha512_round known.schedule-w.result t
+              (known.rounds.a, known.rounds.b, known.rounds.c, known.rounds.d,
+                known.rounds.e, known.rounds.f, known.rounds.g, known.rounds.h) =
+        grind (t1_is, t2_is, known.wrapping_add-a.ensures.value, known.wrapping_add-e.ensures.value) in
+      stepped_round
+      ∙ ap (λ v. sha512_round known.schedule-w.result t v) inv.2
+      ∙ sym (rounds_suc known.schedule-w.result t (sha512_start known.args.state.old))
+      ∙ ap (λ k. sha512_rounds known.schedule-w.result k (sha512_start known.args.state.old))
+          (sym stepped) )
+
+pub sha512-compress-returns {𝓁} : sha512-compress-returns-goal {𝓁}
+unfolding sha512_compress
+sha512-compress-returns known =
+    let done : known.rounds.t ≡ 80 = omega only (known.rounds.invariant.0, known.rounds-test.is) in
+    grind (
+      done, known.rounds.invariant, known.schedule-w.ensures.value, known.end-state,
+      known.wrapping_add-state.ensures.value, known.wrapping_add-state-2.ensures.value,
+      known.wrapping_add-state-3.ensures.value, known.wrapping_add-state-4.ensures.value,
+      known.wrapping_add-state-5.ensures.value, known.wrapping_add-state-6.ensures.value,
+      known.wrapping_add-state-7.ensures.value, known.wrapping_add-state-8.ensures.value,
+      known.element-state-9.is, known.element-state-10.is, known.element-state-11.is,
+      known.element-state-12.is, known.element-state-13.is, known.element-state-14.is,
+      known.element-state-15.is)
+
+pub sha512-impl-Engine-push_byte-returns {𝓁} : sha512-impl-Engine-push_byte-returns-goal {𝓁}
+sha512-impl-Engine-push_byte-returns known =
+    elim known.if-i-eq128.branch [
+      | inl way ↦ grind (
+          known.fields_of-self.is, known.invariant_of-self.within, way.if-i-eq128.is,
+          way.compress.ensures.value, known.end-self,
+          full_block known.fields_of-self.buf known.fields_of-self.filled known.args.b
+            way.if-i-eq128.is known.ranges-fields_of-self.self-buf-length,
+          pending_length known.fields_of-self.buf known.fields_of-self.filled
+            known.invariant_of-self.within known.ranges-fields_of-self.self-buf-length)
+      | inr way ↦ grind (
+          known.fields_of-self.is, known.invariant_of-self.within, way.if-i-eq128.is,
+          way.self-filled-is, known.end-self,
+          take_snoc_set known.fields_of-self.buf known.fields_of-self.filled known.args.b
+            (omega only (known.invariant_of-self.within, known.ranges-fields_of-self.self-buf-length)),
+          pending_length known.fields_of-self.buf known.fields_of-self.filled
+            known.invariant_of-self.within known.ranges-fields_of-self.self-buf-length,
+          add-one known.fields_of-self.filled)
+    ]
+
+pub sha512-impl-Engine-finish-loop-j-init {𝓁} : sha512-impl-Engine-finish-loop-j-init-goal {𝓁}
+unfolding feed
+sha512-impl-Engine-finish-loop-j-init known =
+    let pending : length known.args.self.1 ≡ known.fields_of-self.filled =
+        ap (λ h. length h.1) known.fields_of-self.is
+        ∙ pending_length known.fields_of-self.buf known.fields_of-self.filled
+            known.invariant_of-self.within known.ranges-fields_of-self.self-buf-length in
+    let short : length known.args.self.1 < 128 =
+        subst (λ n. n < 128) (sym pending) known.invariant_of-self.within in
+    ( omega
+    , subst (λ h. length h.1 < 128) (sym known.push_byte.ensures.value)
+        (push_short sha512_compress known.args.self 128 short)
+    , sym (feed_nil sha512_compress known.borrow-push_byte.new)
+      ∙ ap (λ bytes. feed sha512_compress known.borrow-push_byte.new bytes) (sym replicate_zero_of_zero) )
+
+pub sha512-impl-Engine-finish-loop-j-preserved {𝓁} : sha512-impl-Engine-finish-loop-j-preserved-goal {𝓁}
+sha512-impl-Engine-finish-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let j = known.loop-j.j in
+    ( omega only (known.loop-j-test.is, known.j.is)
+    , subst (λ h. length h.1 < 128) (sym known.push_byte-2.ensures.value)
+        (push_short sha512_compress known.loop-j.self 0 inv.1)
+    , known.push_byte-2.ensures.value
+      ∙ ap (λ h. push sha512_compress h 0) inv.2
+      ∙ sym (feed_snoc sha512_compress known.borrow-push_byte.new (replicate j 0) 0)
+      ∙ ap (λ bytes. feed sha512_compress known.borrow-push_byte.new bytes)
+          (sym (replicate_zero_snoc j) ∙ ap (λ n. replicate n 0) (sym (add-one j) ∙ sym known.j.is)) )
+
+pub sha512-impl-Engine-finish-loop-i-preserved {𝓁} : sha512-impl-Engine-finish-loop-i-preserved-goal {𝓁}
+sha512-impl-Engine-finish-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let bytes = known.to_be_bytes-length.result in
+    let inside : i < length bytes =
+        omega only (known.loop-i-test.is, known.to_be_bytes-length.range-length) in
+    let got : known.element-length.value ≡ get_or bytes i 0 =
+        byte_of bytes i known.element-length.value known.element-length.is inside in
+    ( omega only (known.loop-i-test.is, known.i.is)
+    , subst (λ h. length h.1 < 128) (sym known.push_byte-3.ensures.value)
+        (push_short sha512_compress known.loop-i.self known.element-length.value inv.1)
+    , known.push_byte-3.ensures.value
+      ∙ ap (λ h. push sha512_compress h known.element-length.value) inv.2
+      ∙ sym (feed_snoc sha512_compress known.loop-j.self (take i bytes) known.element-length.value)
+      ∙ ap (λ piece. feed sha512_compress known.loop-j.self piece)
+          (ap (λ b. take i bytes ++ [ b ]) got
+            ∙ sym (take_add_one bytes i inside)
+            ∙ ap (λ n. take n bytes) (sym known.i.is)) )
+
+pub sha512-impl-Engine-finish-returns {𝓁} : sha512-impl-Engine-finish-returns-goal {𝓁}
+unfolding finish pad_tail zeros feed
+sha512-impl-Engine-finish-returns known =
+    let pending : length known.args.self.1 ≡ known.fields_of-self.filled =
+        ap (λ h. length h.1) known.fields_of-self.is
+        ∙ pending_length known.fields_of-self.buf known.fields_of-self.filled
+            known.invariant_of-self.within known.ranges-fields_of-self.self-buf-length in
+    let zeros_done : known.loop-j.j ≡ known.if-filled-lt112.zeros =
+        omega only (known.loop-j.invariant.0, known.loop-j-test.is) in
+    let length_done : known.loop-i.i ≡ 16 =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+    let bytes = known.to_be_bytes-length.result in
+    let sixteen : length bytes ≡ 16 = known.to_be_bytes-length.range-length in
+    let whole : take 16 bytes ≡ bytes = ap (λ n. take n bytes) (sym sixteen) ∙ take_all bytes in
+    let after_zeros : known.loop-j.self
+        ≡ feed sha512_compress known.borrow-push_byte.new (replicate known.if-filled-lt112.zeros 0) =
+        known.loop-j.invariant.2
+        ∙ ap (λ n. feed sha512_compress known.borrow-push_byte.new (replicate n 0)) zeros_done in
+    let after_length : known.loop-i.self ≡ feed sha512_compress known.loop-j.self bytes =
+        known.loop-i.invariant.2
+        ∙ ap (λ n. feed sha512_compress known.loop-j.self (take n bytes)) length_done
+        ∙ ap (λ piece. feed sha512_compress known.loop-j.self piece) whole in
+    let pushed : known.borrow-push_byte.new ≡ push sha512_compress known.args.self 128 =
+        known.push_byte.ensures.value in
+    let zeros_same : known.if-filled-lt112.zeros ≡ zeros (length known.args.self.1) =
+        elim known.if-filled-lt112.branch [
+          | inl way ↦ way.zeros-is
+              ∙ way.zeros.is
+              ∙ ap (λ n. 111 - n) (sym pending)
+              ∙ sym (grind (ltb-eq-true_iff (length known.args.self.1) 112,
+                    subst (λ n. n < 112) (sym pending) way.if-filled-lt112.is))
+          | inr way ↦ way.zeros-is
+              ∙ way.zeros.is
+              ∙ ap (λ n. 239 - n) (sym pending)
+              ∙ sym (grind (ltb-eq-false_iff (length known.args.self.1) 112,
+                    subst (λ n. 112 ≤ n) (sym pending) way.if-filled-lt112.is))
+        ] in
+    let total_is : known.fields_of-self.total ≡ known.args.self.2 =
+        grind known.fields_of-self.is in
+    let bits_same : bytes ≡ big_endian 16 (known.args.self.2 * 8) =
+        known.to_be_bytes-length.ensures.value
+        ∙ ap (λ n. big_endian 16 n) known.bits.is
+        ∙ ap (λ n. big_endian 16 (n * 8)) total_is in
+    let padded : known.loop-i.self
+        ≡ feed sha512_compress known.args.self (pad_tail (length known.args.self.1) known.args.self.2) =
+        after_length
+        ∙ ap (λ start. feed sha512_compress start bytes) after_zeros
+        ∙ ap (λ start. feed sha512_compress (feed sha512_compress start
+              (replicate known.if-filled-lt112.zeros 0)) bytes) pushed
+        ∙ ap (λ n. feed sha512_compress
+              (feed sha512_compress (push sha512_compress known.args.self 128) (replicate n 0)) bytes)
+            zeros_same
+        ∙ ap (λ piece. feed sha512_compress
+              (feed sha512_compress (push sha512_compress known.args.self 128)
+                (replicate (zeros (length known.args.self.1)) 0)) piece) bits_same
+        ∙ sym (feed_pad sha512_compress known.args.self) in
+    let state_is : known.fields_of-self-2.state ≡ known.loop-i.self.0 =
+        grind (known.fields_of-self-2.is, known.loop-i.self) in
+    ap words_be state_is ∙ ap (λ h. words_be h.0) padded
+
+pub sha512-impl-Engine-update-loop-i-preserved {𝓁} : sha512-impl-Engine-update-loop-i-preserved-goal {𝓁}
+sha512-impl-Engine-update-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let bytes = known.args.bytes.now in
+    let inside : i < length bytes =
+        omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+    let got : known.element-bytes.value ≡ get_or bytes i 0 =
+        byte_of bytes i known.element-bytes.value known.element-bytes.is inside in
+    ( omega only (known.loop-i-test.is, known.i.is, known.len-2.ensures.value)
+    , known.invariant_of-self-2.within
+    , known.push_byte.ensures.value
+      ∙ ap (λ h. push sha512_compress h known.element-bytes.value) inv.2
+      ∙ sym (feed_snoc sha512_compress
+            (known.fields_of-self.state, take known.fields_of-self.filled known.fields_of-self.buf,
+              known.wrapping_add-total.result)
+            (take i bytes) known.element-bytes.value)
+      ∙ ap (λ piece. feed sha512_compress
+            (known.fields_of-self.state, take known.fields_of-self.filled known.fields_of-self.buf,
+              known.wrapping_add-total.result) piece)
+          (ap (λ b. take i bytes ++ [ b ]) got
+            ∙ sym (take_add_one bytes i inside)
+            ∙ ap (λ n. take n bytes) (sym known.i.is)) )
+
+pub sha512-impl-Engine-update-returns {𝓁} : sha512-impl-Engine-update-returns-goal {𝓁}
+unfolding absorb
+sha512-impl-Engine-update-returns known =
+    let done : known.loop-i.i ≡ length known.args.bytes.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len-2.ensures.value) in
+    grind (
+      done, known.loop-i.invariant, known.end-self, known.fields_of-self.is,
+      known.wrapping_add-total.ensures.value, known.len.ensures.value,
+      take_all known.args.bytes.now)
+
+pub sha512-impl-Engine-update-returns-clause-streaming {𝓁} : sha512-impl-Engine-update-returns-clause-streaming-goal {𝓁}
+unfolding absorb
+sha512-impl-Engine-update-returns-clause-streaming known rest =
+    let done : known.loop-i.i ≡ length known.args.bytes.now =
+        omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len-2.ensures.value) in
+    let absorbed : known.args.self.new
+        ≡ absorb sha512_compress known.args.self.old known.args.bytes.now =
+        grind (
+          done, known.loop-i.invariant, known.end-self, known.fields_of-self.is,
+          known.wrapping_add-total.ensures.value, known.len.ensures.value,
+          take_all known.args.bytes.now) in
+    ap (λ state. absorb sha512_compress state rest) absorbed
+    ∙ absorb_append sha512_compress known.args.self.old known.args.bytes.now rest
+
+-- A slice is shorter than 2^64 bytes, so the one-shot digest is the FIPS 180-4 digest.
+pub sha512-sha512-returns-clause-unnamed-2 {𝓁} : sha512-sha512-returns-clause-unnamed-2-goal {𝓁}
+unfolding sha512
+sha512-sha512-returns-clause-unnamed-2 known =
+    let short : length known.args.bytes.now < 2 ^ 64 =
+        omega only (known.ranges.bytes-length, known.wide_words.address_space) in
+    known.finalize.ensures.value
+    ∙ ap (λ state. finish sha512_compress state) known.update.ensures.value
+    ∙ ap (λ state. finish sha512_compress (absorb sha512_compress state known.args.bytes.now))
+        known.new-h.ensures.value
+    ∙ sha512_is_fips known.args.bytes.now short
+
+pub sha512-sha384-returns-clause-unnamed-2 {𝓁} : sha512-sha384-returns-clause-unnamed-2-goal {𝓁}
+unfolding sha384
+sha512-sha384-returns-clause-unnamed-2 known =
+    let short : length known.args.bytes.now < 2 ^ 64 =
+        omega only (known.ranges.bytes-length, known.wide_words.address_space) in
+    known.finalize.ensures.value
+    ∙ ap (λ state. finish384 sha512_compress state) known.update.ensures.value
+    ∙ ap (λ state. finish384 sha512_compress (absorb sha512_compress state known.args.bytes.now))
+        known.new-h.ensures.value
+    ∙ sha384_is_fips known.args.bytes.now short
