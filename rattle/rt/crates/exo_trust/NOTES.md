@@ -11,8 +11,9 @@ are what this crate's are built on:
   strict DER, with no unknown critical extension and no malformed extension entry). It is
   what the input bytes encode (`specs.CertIs`), and `c.der` is the input. Every field is
   tied to the bytes except notBefore, notAfter and a `signature_algorithm` of `None`.
-  `None` means the algorithm is not one exo_x509_rt verifies, and `trusted_path` requires
-  `Some` on every certificate it uses.
+  `None` means the algorithm is not one exo_x509_rt verifies. `trusted_path` requires
+  `Some` on every certificate of the path. It does not read the anchor's own algorithm,
+  since an anchor is trusted by its subject and key.
 - `verify_signature` is total. Its `Ok` means `specs.Verified`: RFC 8017 verification
   (RSASSA-PKCS1-v1_5 or RSASSA-PSS) for an RSA key. For an EC key, it means FIPS 186-5
   ECDSA verification over the given message, under exo_ecdsa_rt's hypothesis `Inverts`
@@ -147,9 +148,9 @@ extends several of these, as described in the next list):
     ignored);
   - or the host is shaped as an address (`ip_shaped`) and some iPAddress equals a 4- or
     16-byte address, byte for byte. `ip_shaped` holds when the host is in brackets, or
-    has a colon, or is one or more digits and dots. So the empty host, or a host with a
-    letter in it, no colon and no brackets, such as `example.com`, is named only through
-    a dNSName.
+    has a colon, or is one or more digits and dots. So nothing names the empty host, and
+    a host with a letter in it, no colon and no brackets, such as `example.com`, is named
+    only through a dNSName.
 
   `parse_host` gains two clauses:
   - `dns`: `Some(Dns d)` has `d` equal to the host's bytes;
