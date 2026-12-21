@@ -1,0 +1,52 @@
+-- A recursive drop or clone ends: each value inside an array or an object is smaller than it.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Sizes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Sequences.Slice use HasAt
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.exo_json_rt.specs use map_size, sizes, size
+from Rattle.exo_json_rt.types use
+    value-Value as Value, value-Value-list as Values, value-Value-list-back, value-Value-list-cons as cons,
+    value-Value-list-nil as nil, value-Value-list-view, value-Value-list-view-back
+from std.List use List
+from std.Path use ap, subst, sym, ◌≡◌
+
+in_list : (items : Values) (index : ℕ) (child : Value)
+    → HasAt (value-Value-list-view items) index child
+    → size child < sizes items + 1
+in_list nil _ _ at = absurd (grind only at)
+in_list (cons _ _) zero _ at = grind only at
+in_list (cons _ rest) (suc index) child at = grind only (in_list rest index child at)
+
+pub in_vector : (all : List Value) (index : ℕ) (child : Value)
+    → HasAt all index child
+    → size child < sizes (value-Value-list-back all) + 1
+in_vector all index child at =
+    in_list (value-Value-list-back all) index child
+      (subst (λ list. HasAt list index child) (sym (value-Value-list-view-back all)) at)
+
+pub value-Value-impl-Drop-drop-drop-value-field-0-ends {𝓁} : needs.value-Value-impl-Drop-drop-drop-value-field-0-ends-goal {𝓁}
+value-Value-impl-Drop-drop-drop-value-field-0-ends known _ limit within =
+    (λ index child at. let whole = ap size known.in-Array.is in
+      let smaller = in_vector known.in-Array.field-0 index child at in
+      (record {}, omega only (whole, smaller, within)), grind, grind)
+
+pub value-Value-impl-Clone-clone-clone-in-Array-ends {𝓁} : needs.value-Value-impl-Clone-clone-clone-in-Array-ends-goal {𝓁}
+value-Value-impl-Clone-clone-clone-in-Array-ends known _ limit within =
+    (λ index child at. let whole = ap size known.in-Array.is in
+      let smaller = in_vector known.in-Array.field-0 index child at in
+      (record {}, omega only (whole, smaller, within)), grind)
+
+pub map-Map-impl-Drop-drop-drop-value-values-ends {𝓁} : needs.map-Map-impl-Drop-drop-drop-value-values-ends-goal {𝓁}
+map-Map-impl-Drop-drop-drop-value-values-ends known _ limit within =
+    (λ index child at. let whole = ap map_size known.fields_of-value.is in
+      let smaller = in_vector known.fields_of-value.values index child at in
+      (record {}, omega only (whole, smaller, within)), grind, grind)
+
+pub map-Map-impl-Clone-clone-clone-2-ends {𝓁} : needs.map-Map-impl-Clone-clone-clone-2-ends-goal {𝓁}
+map-Map-impl-Clone-clone-clone-2-ends known _ limit within =
+    (λ index child at. let whole = ap map_size known.fields_of-value.is in
+      let smaller = in_vector known.fields_of-value.values index child at in
+      (record {}, omega only (whole, smaller, within)), grind)

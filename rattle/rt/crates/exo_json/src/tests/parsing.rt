@@ -1,0 +1,325 @@
+use super::{bad, bad_bytes, keys_are, ok, prints, refuses, same};
+use crate::{ErrorKind, Map, Number, Value, parse, parse_bytes};
+
+#[test]
+fn scalars() {
+    assert!(same(&ok("null"), &Value::Null));
+    assert!(same(&ok("true"), &Value::Bool(true)));
+    assert!(same(&ok("false"), &Value::Bool(false)));
+    assert!(same(&ok("0"), &Value::from(0u64)));
+    assert!(same(&ok("-7"), &Value::from(-7i64)));
+    assert!(same(&ok("\"hi\""), &Value::from("hi")));
+    assert!(same(&ok("\"\""), &Value::from("")));
+}
+
+#[test]
+fn whitespace_around_and_inside() {
+    assert!(prints(&ok(" \t\r\n[ 1 ,\n2 ] \n"), "[1,2]"));
+    assert!(prints(&ok("{ \"a\" : [ ] , \"b\" : { } }"), "{\"a\":[],\"b\":{}}"));
+    // Only the four JSON whitespace bytes count.
+    refuses("\u{a0}1", ErrorKind::UnexpectedByte, 0);
+    refuses("\u{c}1", ErrorKind::UnexpectedByte, 0);
+    refuses("\u{feff}1", ErrorKind::UnexpectedByte, 0);
+}
+
+#[test]
+fn containers() {
+    assert!(same(&ok("[]"), &Value::Array(Vec::new())));
+    assert!(same(&ok("{}"), &Value::Object(Map::new())));
+    let value = ok("{\"a\":[1,{\"b\":null},[[]]],\"c\":{\"d\":{\"e\":\"f\"}}}");
+    assert!(same(&value["a"][0], &Value::from(1)));
+    assert!(same(&value["a"][1]["b"], &Value::Null));
+    assert!(same(&value["a"][2][0], &Value::Array(Vec::new())));
+    assert!(value["c"]["d"]["e"].as_str() == Some("f"));
+}
+
+#[test]
+fn objects_keep_insertion_order() {
+    let value = ok("{\"zebra\":1,\"apple\":2,\"mango\":3}");
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => panic!("an object"),
+    };
+    assert!(keys_are(map, &["zebra", "apple", "mango"]));
+    assert!(prints(&value, "{\"zebra\":1,\"apple\":2,\"mango\":3}"));
+}
+
+#[test]
+fn repeated_key_keeps_first_place_and_last_value() {
+    assert!(prints(&ok("{\"a\":1,\"b\":2,\"a\":3,\"c\":4,\"b\":5,\"a\":6}"), "{\"a\":6,\"b\":5,\"c\":4}"));
+    assert!(prints(&ok("{\"\":1,\"\":2}"), "{\"\":2}"));
+}
+
+#[test]
+fn integers_are_exact() {
+    assert!(ok("9223372036854775807").as_i64() == Some(9223372036854775807));
+    assert!(ok("-9223372036854775808").as_i64() == Some(-9223372036854775807 - 1));
+    assert!(ok("18446744073709551615").as_u64() == Some(18446744073709551615));
+    assert!(ok("9223372036854775808").as_i64() == None);
+    assert!(ok("9223372036854775808").as_u64() == Some(9223372036854775808));
+    assert!(ok("9007199254740993").as_u64() == Some(9_007_199_254_740_993));
+    assert!(ok("-1").as_u64() == None);
+}
+
+#[test]
+fn integers_out_of_range_become_floats() {
+    let above = match ok("18446744073709551616").as_number() {
+        Some(number) => number,
+        None => panic!("a number"),
+    };
+    assert!(above.is_f64() && !above.is_u64());
+    assert!(above.as_f64() == 18446744073709551616.0);
+    let below = match ok("-9223372036854775809").as_number() {
+        Some(number) => number,
+        None => panic!("a number"),
+    };
+    assert!(below.is_f64() && !below.is_i64());
+    assert!(below.as_f64() == -9223372036854775808.0);
+    assert!(ok("123456789012345678901234567890").as_f64() == Some(1.2345678901234568e29));
+}
+
+#[test]
+fn minus_zero_is_a_float() {
+    let zero = match ok("-0").as_number() {
+        Some(number) => number,
+        None => panic!("a number"),
+    };
+    assert!(zero.is_f64());
+    assert!(zero.as_f64().is_sign_negative());
+    assert!(prints(&ok("-0"), "-0.0"));
+    assert!(ok("0").as_u64() == Some(0));
+}
+
+#[test]
+fn floats() {
+    assert!(ok("1.5").as_f64() == Some(1.5));
+    assert!(ok("-0.25").as_f64() == Some(-0.25));
+    assert!(ok("1e2").as_f64() == Some(100.0));
+    assert!(ok("1E+2").as_f64() == Some(100.0));
+    assert!(ok("25e-1").as_f64() == Some(2.5));
+    assert!(ok("0.1e1").as_f64() == Some(1.0));
+    assert!(ok("0e0").as_f64() == Some(0.0));
+    // Written with a fraction or an exponent, so a float and not an integer.
+    assert!(ok("20.0").as_i64() == None);
+    assert!(ok("2e1").as_u64() == None);
+    assert!(ok("20.0").is_number() && ok("20.0").as_i64() == None);
+}
+
+#[test]
+fn floats_round_to_nearest() {
+    assert!(ok("0.1").as_f64() == Some(0.1));
+    assert!(ok("0.30000000000000004").as_f64() == Some(0.30000000000000004));
+    assert!(ok("1.7976931348623157e308").as_f64() == Some(1.7976931348623157e308));
+    assert!(ok("5e-324").as_f64() == Some(f64::from_bits(1)));
+    assert!(ok("2.2250738585072014e-308").as_f64() == Some(2.2250738585072014e-308));
+    // A tie between two floats goes to the even one. serde_json gives ...994.0 here.
+    assert!(ok("9007199254740993.0").as_f64() == Some(9007199254740992.0));
+    // Too small to hold: zero, with its sign.
+    assert!(ok("1e-400").as_f64() == Some(0.0));
+    match ok("-1e-400").as_f64() {
+        Some(value) => assert!(value.is_sign_negative()),
+        None => panic!("a number"),
+    }
+}
+
+#[test]
+fn floats_too_large_are_refused() {
+    refuses("1e309", ErrorKind::NumberOutOfRange, 0);
+    refuses("-1e400", ErrorKind::NumberOutOfRange, 0);
+    refuses("[1, 1.7976931348623159e308]", ErrorKind::NumberOutOfRange, 4);
+    refuses("1e99999999999999999999", ErrorKind::NumberOutOfRange, 0);
+    assert!(ok("0e99999999999999999999").as_f64() == Some(0.0));
+    assert!(ok("1e-99999999999999999999").as_f64() == Some(0.0));
+}
+
+#[test]
+fn number_grammar() {
+    refuses("01", ErrorKind::InvalidNumber, 1);
+    refuses("-01", ErrorKind::InvalidNumber, 2);
+    refuses("00", ErrorKind::InvalidNumber, 1);
+    refuses("-", ErrorKind::UnexpectedEnd, 1);
+    refuses("-a", ErrorKind::InvalidNumber, 1);
+    refuses("--1", ErrorKind::InvalidNumber, 1);
+    refuses("1.", ErrorKind::UnexpectedEnd, 2);
+    refuses("1.e3", ErrorKind::InvalidNumber, 2);
+    refuses("1e", ErrorKind::UnexpectedEnd, 2);
+    refuses("1e+", ErrorKind::UnexpectedEnd, 3);
+    refuses("1e+-2", ErrorKind::InvalidNumber, 3);
+    refuses("[1.]", ErrorKind::InvalidNumber, 3);
+    refuses(".5", ErrorKind::UnexpectedByte, 0);
+    refuses("+1", ErrorKind::UnexpectedByte, 0);
+    refuses("0x10", ErrorKind::TrailingData, 1);
+    refuses("1.2.3", ErrorKind::TrailingData, 3);
+    refuses("1_000", ErrorKind::TrailingData, 1);
+    refuses("NaN", ErrorKind::UnexpectedByte, 0);
+    refuses("Infinity", ErrorKind::UnexpectedByte, 0);
+    refuses("-Infinity", ErrorKind::InvalidNumber, 1);
+    refuses("nan", ErrorKind::InvalidLiteral, 1);
+    refuses("inf", ErrorKind::UnexpectedByte, 0);
+}
+
+#[test]
+fn string_escapes() {
+    assert!(ok("\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"").as_str() == Some("\"\\/\u{8}\u{c}\n\r\t"));
+    assert!(ok("\"\\u0041\\u00e9\\u20AC\\u0000\"").as_str() == Some("A\u{e9}\u{20ac}\u{0}"));
+    assert!(ok("\"\\ud83d\\ude00\"").as_str() == Some("\u{1F600}"));
+    assert!(ok("\"\\uD800\\uDC00\\uDBFF\\uDFFF\"").as_str() == Some("\u{10000}\u{10FFFF}"));
+    assert!(ok("\"a\\u00e9b\\ud83d\\ude00c\"").as_str() == Some("a\u{e9}b\u{1F600}c"));
+    // Raw text passes through, including DEL and the line separators.
+    assert!(ok("\"\u{7f}\u{2028}\u{e9}\u{1F600}\"").as_str() == Some("\u{7f}\u{2028}\u{e9}\u{1F600}"));
+}
+
+#[test]
+fn bad_escapes() {
+    refuses("\"\\x41\"", ErrorKind::InvalidEscape, 2);
+    refuses("\"\\a\"", ErrorKind::InvalidEscape, 2);
+    refuses("\"\\U0041\"", ErrorKind::InvalidEscape, 2);
+    refuses("\"\\\n\"", ErrorKind::InvalidEscape, 2);
+    refuses("\"\\u12g4\"", ErrorKind::InvalidUnicodeEscape, 5);
+    refuses("\"\\u+123\"", ErrorKind::InvalidUnicodeEscape, 3);
+    refuses("\"\\u12\"", ErrorKind::InvalidUnicodeEscape, 5);
+    refuses("\"\\u{41}\"", ErrorKind::InvalidUnicodeEscape, 3);
+}
+
+#[test]
+fn lone_surrogates() {
+    refuses("\"\\ud800\"", ErrorKind::LoneSurrogate, 1);
+    refuses("\"\\udc00\"", ErrorKind::LoneSurrogate, 1);
+    refuses("\"ab\\ud800x\"", ErrorKind::LoneSurrogate, 3);
+    refuses("\"\\ud800\\n\"", ErrorKind::LoneSurrogate, 1);
+    refuses("\"\\ud800\\u0041\"", ErrorKind::LoneSurrogate, 1);
+    refuses("\"\\ud800\\ud800\"", ErrorKind::LoneSurrogate, 1);
+    refuses("\"\\ude00\\ud83d\"", ErrorKind::LoneSurrogate, 1);
+    refuses("\"\\ud83d\\ude0\"", ErrorKind::InvalidUnicodeEscape, 12);
+}
+
+#[test]
+fn control_characters_must_be_escaped() {
+    refuses("\"a\nb\"", ErrorKind::ControlCharacter, 2);
+    refuses("\"\t\"", ErrorKind::ControlCharacter, 1);
+    refuses("\"\u{0}\"", ErrorKind::ControlCharacter, 1);
+    refuses("\"\u{1f}\"", ErrorKind::ControlCharacter, 1);
+    let mut byte: u8 = 0;
+    while byte < 0x20 {
+        let text = [b'"', byte, b'"'];
+        assert!(bad_bytes(&text).kind == ErrorKind::ControlCharacter);
+        byte += 1;
+    }
+}
+
+fn utf8(bytes: &[u8], offset: usize) {
+    let error = bad_bytes(bytes);
+    assert!(error.kind == ErrorKind::InvalidUtf8 && error.offset == offset);
+}
+
+#[test]
+fn invalid_utf8_is_refused() {
+    utf8(b"\"\xff\"", 1);
+    utf8(b"\"ab\x80\"", 3);
+    utf8(b"\"\xc3\"", 1);
+    utf8(b"\"\xc3\\n\"", 1);
+    utf8(b"\"\xc0\xaf\"", 1);
+    utf8(b"\"\xed\xa0\x80\"", 1);
+    utf8(b"\"\xf4\x90\x80\x80\"", 1);
+    utf8(b"\"ok\\n\xe2\x82\"", 5);
+    utf8(b"{\"\xfe\":1}", 2);
+    assert!(bad_bytes(b"\xff").kind == ErrorKind::UnexpectedByte);
+    assert!(bad_bytes(b"1\xff").kind == ErrorKind::TrailingData);
+    match parse_bytes("\"\u{e9}\"".as_bytes()) {
+        Ok(value) => assert!(same(&value, &Value::from("\u{e9}"))),
+        Err(_) => panic!("should parse"),
+    }
+}
+
+#[test]
+fn structure_errors() {
+    refuses("", ErrorKind::UnexpectedEnd, 0);
+    refuses("  ", ErrorKind::UnexpectedEnd, 2);
+    refuses("[1,]", ErrorKind::TrailingComma, 3);
+    refuses("[1 , ]", ErrorKind::TrailingComma, 5);
+    refuses("{\"a\":1,}", ErrorKind::TrailingComma, 7);
+    refuses("[,]", ErrorKind::UnexpectedByte, 1);
+    refuses("[,1]", ErrorKind::UnexpectedByte, 1);
+    refuses("[1,,2]", ErrorKind::UnexpectedByte, 3);
+    refuses("{,}", ErrorKind::KeyMustBeString, 1);
+    refuses("[1 2]", ErrorKind::ExpectedCommaOrClose, 3);
+    refuses("[1}", ErrorKind::ExpectedCommaOrClose, 2);
+    refuses("{\"a\":1]", ErrorKind::ExpectedCommaOrClose, 6);
+    refuses("{\"a\":1 \"b\":2}", ErrorKind::ExpectedCommaOrClose, 7);
+    refuses("{\"a\" 1}", ErrorKind::ExpectedColon, 5);
+    refuses("{\"a\"}", ErrorKind::ExpectedColon, 4);
+    refuses("{\"a\":}", ErrorKind::UnexpectedByte, 5);
+    refuses("{1:2}", ErrorKind::KeyMustBeString, 1);
+    refuses("{a:2}", ErrorKind::KeyMustBeString, 1);
+    refuses("{\"a\":1,2}", ErrorKind::KeyMustBeString, 7);
+    refuses("{null:1}", ErrorKind::KeyMustBeString, 1);
+    refuses("]", ErrorKind::UnexpectedByte, 0);
+    refuses("}", ErrorKind::UnexpectedByte, 0);
+    refuses("'a'", ErrorKind::UnexpectedByte, 0);
+    refuses("// c\n1", ErrorKind::UnexpectedByte, 0);
+}
+
+#[test]
+fn trailing_data() {
+    refuses("1 2", ErrorKind::TrailingData, 2);
+    refuses("[] []", ErrorKind::TrailingData, 3);
+    refuses("{}x", ErrorKind::TrailingData, 2);
+    refuses("null,", ErrorKind::TrailingData, 4);
+    refuses("truex", ErrorKind::TrailingData, 4);
+    refuses("\"a\"\"b\"", ErrorKind::TrailingData, 3);
+    refuses("1\u{0}", ErrorKind::TrailingData, 1);
+    refuses("[1]]", ErrorKind::TrailingData, 3);
+}
+
+#[test]
+fn literals() {
+    refuses("nul", ErrorKind::UnexpectedEnd, 3);
+    refuses("t", ErrorKind::UnexpectedEnd, 1);
+    refuses("fals", ErrorKind::UnexpectedEnd, 4);
+    refuses("nulL", ErrorKind::InvalidLiteral, 3);
+    refuses("True", ErrorKind::UnexpectedByte, 0);
+    refuses("tru e", ErrorKind::InvalidLiteral, 3);
+    refuses("[falsy]", ErrorKind::InvalidLiteral, 5);
+}
+
+#[test]
+fn truncated_input_is_refused_at_every_cut() {
+    let text = "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"query\":\"a\\u00e9\\ud83d\\ude00\\n\",\"limit\":2.5e1,\"deep\":[true,false,null,-0.5,[{}]]}}}";
+    assert!(parse(text).is_ok());
+    let bytes = text.as_bytes();
+    let mut cut = 0;
+    while cut < bytes.len() {
+        let error = bad_bytes(&bytes[..cut]);
+        assert!(error.kind == ErrorKind::UnexpectedEnd);
+        assert!(error.offset == cut);
+        cut += 1;
+    }
+}
+
+#[test]
+fn error_display_and_position() {
+    let text = "{\n  \"a\": [1,\n    oops]\n}";
+    let error = bad(text);
+    assert!(error.kind == ErrorKind::UnexpectedByte);
+    assert!(error.offset == 17);
+    assert!(error.to_string().as_str() == "expected a value at byte 17");
+    assert!(error.line_column(text.as_bytes()) == (3, 5));
+    assert!(bad("").line_column(b"") == (1, 1));
+    assert!(bad("[1,]").line_column(b"[1,]") == (1, 4));
+}
+
+#[test]
+fn a_json_rpc_request() {
+    let value = ok("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"note\":\"a.md\",\"max_lines\":40}}}");
+    assert!(same(&value["jsonrpc"], &Value::from("2.0")));
+    assert!(value["id"].as_i64() == Some(1));
+    match value.pointer("/params/arguments/max_lines") {
+        Some(found) => assert!(found.as_u64() == Some(40)),
+        None => panic!("the pointer should find it"),
+    }
+    assert!(same(&value["params"]["arguments"]["missing"], &Value::Null));
+    match value["params"]["arguments"]["max_lines"].as_number() {
+        Some(number) => assert!(Number::from(40u64).same(&number)),
+        None => panic!("a number"),
+    }
+}

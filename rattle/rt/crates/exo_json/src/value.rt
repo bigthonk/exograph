@@ -1,0 +1,553 @@
+//! The document tree and its accessors.
+
+use std::fmt;
+use std::ops::Index;
+
+use crate::map::Map;
+use crate::number::Number;
+
+/// Any JSON value.
+///
+/// Dropping and cloning a value recurse once per level of nesting. The parser bounds that
+/// depth; code that builds values by hand has to keep them shallow itself.
+#[derive(Clone, Drop)]
+#[total]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Number(Number),
+    String(String),
+    Array(Vec<Value>),
+    Object(Map),
+}
+
+/// What indexing gives for a key or a position that isn't there.
+static NULL: Value = Value::Null;
+
+impl Default for Value {
+    fn default() -> Value {
+        Value::Null
+    }
+}
+
+impl Value {
+    /// The JSON name of this value's type, for error messages.
+    #[total]
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        }
+    }
+
+    #[total]
+    pub fn is_null(&self) -> bool {
+        match self {
+            Value::Null => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn is_bool(&self) -> bool {
+        match self {
+            Value::Bool(_) => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn is_number(&self) -> bool {
+        match self {
+            Value::Number(_) => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn is_string(&self) -> bool {
+        match self {
+            Value::String(_) => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn is_array(&self) -> bool {
+        match self {
+            Value::Array(_) => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn is_object(&self) -> bool {
+        match self {
+            Value::Object(_) => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Value::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    #[total]
+    pub fn as_number(&self) -> Option<Number> {
+        match self {
+            Value::Number(number) => Some(*number),
+            _ => None,
+        }
+    }
+
+    /// The value as an `i64`, if it is an integer that fits. See [`Number::as_i64`].
+    #[total]
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            Value::Number(number) => number.as_i64(),
+            _ => None,
+        }
+    }
+
+    /// The value as a `u64`, if it is an integer that isn't negative.
+    #[total]
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Value::Number(number) => number.as_u64(),
+            _ => None,
+        }
+    }
+
+    /// The value as an `f64`, if it is any number.
+    #[total]
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Value::Number(number) => Some(number.as_f64()),
+            _ => None,
+        }
+    }
+
+    #[total]
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Value::String(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    #[total]
+    pub fn as_array(&self) -> Option<&[Value]> {
+        match self {
+            Value::Array(items) => Some(items.as_slice()),
+            _ => None,
+        }
+    }
+
+    #[total]
+    pub fn as_array_mut(&mut self) -> Option<&mut Vec<Value>> {
+        match self {
+            Value::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    #[total]
+    pub fn as_object(&self) -> Option<&Map> {
+        match self {
+            Value::Object(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    #[total]
+    pub fn as_object_mut(&mut self) -> Option<&mut Map> {
+        match self {
+            Value::Object(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    /// The value of `key`, if this is an object that has it.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        match self {
+            Value::Object(map) => map.get(key),
+            _ => None,
+        }
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        match self {
+            Value::Object(map) => map.get_mut(key),
+            _ => None,
+        }
+    }
+
+    /// The element at `index`, if this is an array that long.
+    #[total]
+    pub fn at(&self, index: usize) -> Option<&Value> {
+        match self {
+            Value::Array(items) => items.get(index),
+            _ => None,
+        }
+    }
+
+    #[total]
+    pub fn at_mut(&mut self, index: usize) -> Option<&mut Value> {
+        match self {
+            Value::Array(items) => items.get_mut(index),
+            _ => None,
+        }
+    }
+
+    /// Looks up an RFC 6901 JSON pointer, such as `/params/arguments/0`. The empty
+    /// pointer is the value itself. In a token `~1` stands for `/` and `~0` for `~`.
+    /// An array index is decimal digits with no sign and no leading zero.
+    pub fn pointer(&self, pointer: &str) -> Option<&Value> {
+        let tokens = pointer_tokens(pointer)?;
+        let mut current = self;
+        for token in tokens.as_slice() {
+            current = match current {
+                Value::Object(map) => map.get(token.as_str())?,
+                Value::Array(items) => items.get(parse_index(token.as_str())?)?,
+                _ => return None,
+            };
+        }
+        Some(current)
+    }
+
+    /// As [`Value::pointer`], for editing in place.
+    pub fn pointer_mut(&mut self, pointer: &str) -> Option<&mut Value> {
+        let tokens = pointer_tokens(pointer)?;
+        let mut current = self;
+        for token in tokens.as_slice() {
+            current = match current {
+                Value::Object(map) => map.get_mut(token.as_str())?,
+                Value::Array(items) => items.get_mut(parse_index(token.as_str())?)?,
+                _ => return None,
+            };
+        }
+        Some(current)
+    }
+
+    /// Moves the value out and leaves `null`.
+    #[total]
+    pub fn take(&mut self) -> Value {
+        std::mem::replace(self, Value::Null)
+    }
+
+    /// Sorts the keys of every object in the tree, in byte order. Without recursion.
+    pub fn sort_all_keys(&mut self) {
+        let mut pending: Vec<&mut Value> = Vec::new();
+        pending.push(self);
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Object(map) => {
+                    map.sort_keys();
+                    for child in map.values_mut() {
+                        pending.push(child);
+                    }
+                }
+                Value::Array(items) => {
+                    for child in items.as_mut_slice() {
+                        pending.push(child);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether two values are equal, as `serde_json`'s `==` with `preserve_order`: objects
+    /// ignore key order, numbers compare as [`Number::same`]. Without recursion.
+    pub fn equals(&self, other: &Value) -> bool {
+        let mut pending: Vec<(&Value, &Value)> = Vec::new();
+        pending.push((self, other));
+        while let Some((left, right)) = pending.pop() {
+            match (left, right) {
+                (Value::Null, Value::Null) => {}
+                (Value::Bool(a), Value::Bool(b)) => {
+                    if *a != *b {
+                        return false;
+                    }
+                }
+                (Value::Number(a), Value::Number(b)) => {
+                    if !a.same(b) {
+                        return false;
+                    }
+                }
+                (Value::String(a), Value::String(b)) => {
+                    if a.as_str() != b.as_str() {
+                        return false;
+                    }
+                }
+                (Value::Array(a), Value::Array(b)) => {
+                    if a.len() != b.len() {
+                        return false;
+                    }
+                    let mut index = 0;
+                    while index < a.len() && index < b.len() {
+                        pending.push((&a[index], &b[index]));
+                        index += 1;
+                    }
+                }
+                (Value::Object(a), Value::Object(b)) => {
+                    if !pair_entries(a, b, &mut pending) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+/// Queues the values of two maps' equal keys for comparison, or says that their keys
+/// differ. Keys are unique and the lengths agree, so matching each of `a`'s keys in `b`
+/// shows that the two sets of keys are the same.
+fn pair_entries<'a>(a: &'a Map, b: &'a Map, pending: &mut Vec<(&'a Value, &'a Value)>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let keys = a.keys();
+    let values = a.values();
+    let mut index = 0;
+    while index < keys.len() && index < values.len() {
+        match b.get(keys[index].as_str()) {
+            Some(theirs) => pending.push((&values[index], theirs)),
+            None => return false,
+        }
+        index += 1;
+    }
+    true
+}
+
+pub(crate) fn maps_equal(a: &Map, b: &Map) -> bool {
+    let mut pending: Vec<(&Value, &Value)> = Vec::new();
+    if !pair_entries(a, b, &mut pending) {
+        return false;
+    }
+    while let Some((left, right)) = pending.pop() {
+        if !left.equals(right) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The tokens of a pointer, with their escapes undone, or `None` if it isn't empty and
+/// doesn't start with `/`.
+fn pointer_tokens(pointer: &str) -> Option<Vec<String>> {
+    let bytes = pointer.as_bytes();
+    let mut tokens: Vec<String> = Vec::new();
+    if bytes.len() == 0 {
+        return Some(tokens);
+    }
+    if bytes[0] != b'/' {
+        return None;
+    }
+    let mut token: Vec<u8> = Vec::new();
+    let mut index = 1;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'/' {
+            tokens.push(text_of(std::mem::take(&mut token))?);
+        } else if byte == b'~' && index + 1 < bytes.len() && bytes[index + 1] == b'1' {
+            token.push(b'/');
+            index += 1;
+        } else if byte == b'~' && index + 1 < bytes.len() && bytes[index + 1] == b'0' {
+            token.push(b'~');
+            index += 1;
+        } else {
+            token.push(byte);
+        }
+        index += 1;
+    }
+    tokens.push(text_of(token)?);
+    Some(tokens)
+}
+
+/// Bytes cut from a `&str` at ASCII bytes, and so still UTF-8.
+fn text_of(bytes: Vec<u8>) -> Option<String> {
+    match String::from_utf8(bytes) {
+        Ok(text) => Some(text),
+        Err(_) => None,
+    }
+}
+
+/// An array index as a pointer writes it: digits, with no sign and no leading zero.
+#[total]
+fn parse_index(token: &str) -> Option<usize> {
+    let bytes = token.as_bytes();
+    if bytes.len() == 0 {
+        return None;
+    }
+    if bytes[0] == b'0' && bytes.len() != 1 {
+        return None;
+    }
+    let mut value: usize = 0;
+    for &byte in bytes {
+        if byte < b'0' || byte > b'9' {
+            return None;
+        }
+        let digit = usize::from(byte - b'0');
+        value = value.checked_mul(10)?.checked_add(digit)?;
+    }
+    Some(value)
+}
+
+/// Prints compact JSON, or pretty JSON for `{:#}`.
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if f.alternate() {
+            f.write_str(crate::print::to_string_pretty(self).as_str())
+        } else {
+            f.write_str(crate::print::to_string(self).as_str())
+        }
+    }
+}
+
+/// `value["key"]` is the member, or `null` if this isn't an object or lacks the key.
+impl Index<&str> for Value {
+    type Output = Value;
+
+    fn index(&self, key: &str) -> &Value {
+        match self.get(key) {
+            Some(value) => value,
+            None => &NULL,
+        }
+    }
+}
+
+/// `value[3]` is the element, or `null` if this isn't an array or is too short.
+impl Index<usize> for Value {
+    type Output = Value;
+
+    fn index(&self, index: usize) -> &Value {
+        match self.at(index) {
+            Some(value) => value,
+            None => &NULL,
+        }
+    }
+}
+
+impl From<()> for Value {
+    #[total]
+    fn from(_unit: ()) -> Value {
+        Value::Null
+    }
+}
+
+impl From<bool> for Value {
+    #[total]
+    fn from(value: bool) -> Value {
+        Value::Bool(value)
+    }
+}
+
+impl From<Number> for Value {
+    #[total]
+    fn from(value: Number) -> Value {
+        Value::Number(value)
+    }
+}
+
+impl From<u64> for Value {
+    #[total]
+    fn from(value: u64) -> Value {
+        Value::Number(Number::from(value))
+    }
+}
+
+impl From<i64> for Value {
+    #[total]
+    fn from(value: i64) -> Value {
+        Value::Number(Number::from(value))
+    }
+}
+
+impl From<u32> for Value {
+    #[total]
+    fn from(value: u32) -> Value {
+        Value::Number(Number::from(value))
+    }
+}
+
+impl From<i32> for Value {
+    #[total]
+    fn from(value: i32) -> Value {
+        Value::Number(Number::from(value))
+    }
+}
+
+impl From<usize> for Value {
+    #[total]
+    fn from(value: usize) -> Value {
+        Value::Number(Number::from(value))
+    }
+}
+
+/// A NaN or an infinity becomes `null`, as in `serde_json`.
+impl From<f64> for Value {
+    #[total]
+    fn from(value: f64) -> Value {
+        match Number::from_f64(value) {
+            Some(number) => Value::Number(number),
+            None => Value::Null,
+        }
+    }
+}
+
+impl From<&str> for Value {
+    fn from(value: &str) -> Value {
+        Value::String(String::from(value))
+    }
+}
+
+impl From<String> for Value {
+    #[total]
+    fn from(value: String) -> Value {
+        Value::String(value)
+    }
+}
+
+impl From<&String> for Value {
+    fn from(value: &String) -> Value {
+        Value::String(value.clone())
+    }
+}
+
+impl From<Map> for Value {
+    #[total]
+    fn from(value: Map) -> Value {
+        Value::Object(value)
+    }
+}
+
+impl<T: Into<Value> + Drop> From<Vec<T>> for Value {
+    fn from(items: Vec<T>) -> Value {
+        let mut out: Vec<Value> = Vec::with_capacity(items.len());
+        for item in items {
+            out.push(item.into());
+        }
+        Value::Array(out)
+    }
+}
+
+/// `None` becomes `null`.
+impl<T: Into<Value>> From<Option<T>> for Value {
+    fn from(value: Option<T>) -> Value {
+        match value {
+            Some(inner) => inner.into(),
+            None => Value::Null,
+        }
+    }
+}

@@ -1,0 +1,355 @@
+use super::{keys_are, ok, prints, same};
+use crate::{FieldError, Map, Number, ObjectBuilder, Value};
+
+fn kind(text: &str, name: &str) {
+    let value = ok(text);
+    assert!(value.type_name() == name);
+    assert!(value.is_null() == (name == "null"));
+    assert!(value.is_bool() == (name == "boolean"));
+    assert!(value.is_number() == (name == "number"));
+    assert!(value.is_string() == (name == "string"));
+    assert!(value.is_array() == (name == "array"));
+    assert!(value.is_object() == (name == "object"));
+}
+
+#[test]
+fn type_names_and_predicates() {
+    kind("null", "null");
+    kind("true", "boolean");
+    kind("1", "number");
+    kind("\"s\"", "string");
+    kind("[]", "array");
+    kind("{}", "object");
+}
+
+#[test]
+fn accessors_return_none_for_other_types() {
+    let text = Value::from("7");
+    assert!(text.as_str() == Some("7"));
+    assert!(text.as_i64() == None);
+    assert!(text.as_u64() == None);
+    assert!(text.as_f64() == None);
+    assert!(text.as_bool() == None);
+    assert!(text.as_number().is_none());
+    assert!(text.as_array().is_none() && text.as_object().is_none());
+    assert!(text.get("a").is_none() && text.at(0).is_none());
+    assert!(Value::from(true).as_bool() == Some(true));
+    assert!(Value::from(0).as_bool() == None);
+    assert!(Value::Null.as_str() == None);
+}
+
+#[test]
+fn number_views() {
+    let small = Number::from(7i64);
+    assert!(small.as_i64() == Some(7) && small.as_u64() == Some(7) && small.as_f64() == 7.0);
+    assert!(small.is_i64() && small.is_u64() && !small.is_f64());
+    let negative = Number::from(-7i64);
+    assert!(negative.as_i64() == Some(-7) && negative.as_u64() == None && negative.as_f64() == -7.0);
+    let large = Number::from(18446744073709551615u64);
+    assert!(large.as_i64() == None && large.as_u64() == Some(18446744073709551615));
+    assert!(large.as_f64() == 18446744073709551616.0);
+    let float = match Number::from_f64(2.0) {
+        Some(number) => number,
+        None => panic!("finite"),
+    };
+    assert!(float.as_i64() == None && float.as_u64() == None && float.as_f64() == 2.0);
+    assert!(float.is_f64());
+    // The same integer is the same number, however it was made.
+    assert!(Number::from(1i64).same(&Number::from(1u64)));
+    assert!(same(&Value::from(1i32), &Value::from(1usize)));
+    assert!(same(&ok("1"), &Value::from(1u32)));
+    // An integer and a float are different numbers, as in serde_json.
+    assert!(!same(&ok("1"), &ok("1.0")));
+    assert!(same(&ok("0.0"), &ok("-0.0")));
+    assert!(same(&ok("1.50"), &ok("15e-1")));
+}
+
+#[test]
+fn conversions() {
+    assert!(same(&Value::from("a"), &Value::String(String::from("a"))));
+    assert!(same(&Value::from(String::from("a")), &Value::from(&String::from("a"))));
+    let mut words: Vec<&str> = Vec::new();
+    words.push("a");
+    words.push("b");
+    assert!(prints(&Value::from(words), "[\"a\",\"b\"]"));
+    assert!(prints(&Value::from(Vec::<Value>::new()), "[]"));
+    assert!(same(&Value::from(None::<i64>), &Value::Null));
+    assert!(same(&Value::from(Some(3)), &Value::from(3)));
+    let mut maybe: Vec<Option<i32>> = Vec::new();
+    maybe.push(Some(1));
+    maybe.push(None);
+    assert!(prints(&Value::from(maybe), "[1,null]"));
+    assert!(same(&Value::from(Number::from(2u64)), &Value::from(2)));
+    assert!(prints(&Value::from(Map::new()), "{}"));
+    assert!(same(&Value::default(), &Value::Null));
+}
+
+#[test]
+fn index_gives_null_for_anything_missing() {
+    let value = ok("{\"a\":[10,{\"b\":\"c\"}]}");
+    assert!(same(&value["a"][0], &Value::from(10)));
+    assert!(same(&value["a"][1]["b"], &Value::from("c")));
+    assert!(same(&value["a"][2], &Value::Null));
+    assert!(same(&value["x"]["y"][3]["z"], &Value::Null));
+    assert!(same(&value[0], &Value::Null));
+    assert!(same(&value["a"]["b"], &Value::Null));
+}
+
+fn points(value: &Value, pointer: &str, expected: &Value) {
+    match value.pointer(pointer) {
+        Some(found) => assert!(same(found, expected)),
+        None => panic!("the pointer should find it"),
+    }
+}
+
+#[test]
+fn pointers() {
+    let value = ok("{\"a\":{\"b\":[10,20,{\"c\":\"d\"}]},\"\":1,\"x/y\":2,\"m~n\":3,\"~1\":4,\" \":5,\"01\":6,\"arr\":[[7]]}");
+    points(&value, "", &value);
+    points(&value, "/a/b/0", &Value::from(10));
+    points(&value, "/a/b/2/c", &Value::from("d"));
+    points(&value, "/", &Value::from(1));
+    points(&value, "/x~1y", &Value::from(2));
+    points(&value, "/m~0n", &Value::from(3));
+    points(&value, "/~01", &Value::from(4));
+    points(&value, "/ ", &Value::from(5));
+    points(&value, "/01", &Value::from(6));
+    points(&value, "/arr/0/0", &Value::from(7));
+    assert!(value.pointer("a").is_none());
+    assert!(value.pointer("/a/b/3").is_none());
+    assert!(value.pointer("/a/b/01").is_none());
+    assert!(value.pointer("/a/b/+1").is_none());
+    assert!(value.pointer("/a/b/-1").is_none());
+    assert!(value.pointer("/a/b/1x").is_none());
+    assert!(value.pointer("/a/b/").is_none());
+    assert!(value.pointer("/a/b/99999999999999999999999999").is_none());
+    assert!(value.pointer("/a/b/0/deeper").is_none());
+    assert!(value.pointer("/missing").is_none());
+    assert!(value.pointer("/a/").is_none());
+}
+
+#[test]
+fn pointer_mut_edits_in_place() {
+    let mut value = ok("{\"a\":{\"b\":[10,20]}}");
+    match value.pointer_mut("/a/b/1") {
+        Some(slot) => *slot = Value::from("x"),
+        None => panic!("found"),
+    }
+    assert!(prints(&value, "{\"a\":{\"b\":[10,\"x\"]}}"));
+    assert!(value.pointer_mut("/a/c").is_none());
+    assert!(value.pointer_mut("nope").is_none());
+    let taken = match value.pointer_mut("/a") {
+        Some(slot) => slot.take(),
+        None => panic!("found"),
+    };
+    assert!(prints(&taken, "{\"b\":[10,\"x\"]}"));
+    assert!(prints(&value, "{\"a\":null}"));
+    match value.pointer_mut("") {
+        Some(slot) => *slot = Value::Null,
+        None => panic!("found"),
+    }
+    assert!(same(&value, &Value::Null));
+}
+
+#[test]
+fn mutable_access() {
+    let mut value = ok("{\"hits\":[1,2,3],\"more\":false}");
+    match value.get_mut("hits") {
+        Some(hits) => match hits.as_array_mut() {
+            Some(items) => items.truncate(1),
+            None => panic!("an array"),
+        },
+        None => panic!("found"),
+    }
+    match value.as_object_mut() {
+        Some(map) => {
+            let _old = map.insert("cut", true);
+        }
+        None => panic!("an object"),
+    }
+    match value.get_mut("more") {
+        Some(slot) => *slot = Value::from(true),
+        None => panic!("found"),
+    }
+    match value.get_mut("hits") {
+        Some(hits) => match hits.at_mut(0) {
+            Some(slot) => *slot = Value::from("one"),
+            None => panic!("found"),
+        },
+        None => panic!("found"),
+    }
+    assert!(prints(&value, "{\"hits\":[\"one\"],\"more\":true,\"cut\":true}"));
+    let mut null = Value::Null;
+    assert!(null.get_mut("a").is_none());
+    assert!(null.at_mut(0).is_none());
+    assert!(null.as_array_mut().is_none() && null.as_object_mut().is_none());
+}
+
+#[test]
+fn map_insert_get_remove() {
+    let mut map = Map::new();
+    assert!(map.is_empty());
+    assert!(map.insert("b", 1).is_none());
+    assert!(map.insert(String::from("a"), "x").is_none());
+    assert!(map.insert("c", Value::Null).is_none());
+    match map.insert("b", 2) {
+        Some(old) => assert!(same(&old, &Value::from(1))),
+        None => panic!("b was there"),
+    }
+    assert!(map.len() == 3);
+    assert!(keys_are(&map, &["b", "a", "c"]));
+    match map.get("b") {
+        Some(found) => assert!(same(found, &Value::from(2))),
+        None => panic!("found"),
+    }
+    assert!(map.contains_key("c") && !map.contains_key("d"));
+    assert!(map.get("d").is_none());
+    match map.get_mut("a") {
+        Some(slot) => *slot = Value::from(false),
+        None => panic!("found"),
+    }
+    match map.remove("b") {
+        Some(old) => assert!(same(&old, &Value::from(2))),
+        None => panic!("b was there"),
+    }
+    assert!(map.remove("b").is_none());
+    assert!(prints(&Value::Object(map.clone()), "{\"a\":false,\"c\":null}"));
+    match map.entry(1) {
+        Some((key, value)) => assert!(key == "c" && value.is_null()),
+        None => panic!("two entries"),
+    }
+    assert!(map.entry(2).is_none());
+}
+
+#[test]
+fn map_from_entries_drops_repeats() {
+    let mut entries: Vec<(String, Value)> = Vec::new();
+    entries.push((String::from("b"), Value::from(1)));
+    entries.push((String::from("a"), Value::from(2)));
+    entries.push((String::from("b"), Value::from(3)));
+    entries.push((String::from("c"), Value::from(4)));
+    entries.push((String::from("a"), Value::from(5)));
+    entries.push((String::from("b"), Value::from(6)));
+    let map = Map::from_entries(entries);
+    assert!(prints(&Value::Object(map), "{\"b\":6,\"a\":5,\"c\":4}"));
+    assert!(Map::from_entries(Vec::new()).is_empty());
+}
+
+#[test]
+fn map_equality_ignores_order() {
+    assert!(same(&ok("{\"a\":1,\"b\":[{\"x\":1,\"y\":2}]}"), &ok("{\"b\":[{\"y\":2,\"x\":1}],\"a\":1}")));
+    assert!(!same(&ok("{\"a\":1,\"b\":2}"), &ok("{\"a\":1,\"b\":3}")));
+    assert!(!same(&ok("{\"a\":1,\"b\":2}"), &ok("{\"a\":1,\"c\":2}")));
+    assert!(!same(&ok("{\"a\":1}"), &ok("{\"a\":1,\"b\":2}")));
+    // Arrays are ordered.
+    assert!(!same(&ok("[1,2]"), &ok("[2,1]")));
+}
+
+#[test]
+fn sorting_keys() {
+    let mut value = ok("{\"b\":1,\"a\":{\"z\":[{\"y\":1,\"x\":2}],\"k\":\"v\"},\"B\":0,\"aa\":0,\"\":0}");
+    value.sort_all_keys();
+    assert!(prints(&value, "{\"\":0,\"B\":0,\"a\":{\"k\":\"v\",\"z\":[{\"x\":2,\"y\":1}]},\"aa\":0,\"b\":1}"));
+    let mut map = Map::new();
+    let _old = map.insert("\u{e9}", 1);
+    let _old = map.insert("z", 2);
+    let _old = map.insert("a", 3);
+    map.sort_keys();
+    assert!(keys_are(&map, &["a", "z", "\u{e9}"]));
+}
+
+#[test]
+fn unknown_keys() {
+    let value = ok("{\"query\":\"x\",\"limit\":3,\"verbose\":true}");
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => panic!("an object"),
+    };
+    assert!(map.unknown_key(&["query", "limit"]) == Some("verbose"));
+    assert!(map.unknown_key(&["query", "limit", "verbose", "extra"]) == None);
+    assert!(map.unknown_key(&[]) == Some("query"));
+}
+
+#[test]
+fn builder() {
+    let mut lines: Vec<i32> = Vec::new();
+    lines.push(1);
+    lines.push(20);
+    let value = ObjectBuilder::new()
+        .field("path", "a.rs")
+        .field("lines", lines)
+        .field_opt("status", Some("A"))
+        .field_opt("old_path", None::<String>)
+        .field("lag_seconds", None::<u64>)
+        .field_if(false, "cut", true)
+        .field_if(true, "more", false)
+        .field("path", "b.rs")
+        .build();
+    assert!(prints(&value, "{\"path\":\"b.rs\",\"lines\":[1,20],\"status\":\"A\",\"lag_seconds\":null,\"more\":false}"));
+    assert!(prints(&ObjectBuilder::new().build(), "{}"));
+    assert!(ObjectBuilder::new().field("a", 1).into_map().len() == 1);
+}
+
+#[test]
+fn typed_fields() {
+    let value = ok("{\"s\":\"x\",\"b\":true,\"i\":-3,\"u\":4,\"f\":1.5,\"a\":[1],\"o\":{\"k\":1},\"n\":null}");
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => panic!("an object"),
+    };
+    assert!(map.req_str("s") == Ok("x"));
+    assert!(map.req_bool("b") == Ok(true));
+    assert!(map.req_i64("i") == Ok(-3));
+    assert!(map.req_i64("u") == Ok(4));
+    assert!(map.req_u64("u") == Ok(4));
+    assert!(map.req_f64("f") == Ok(1.5));
+    assert!(map.req_f64("i") == Ok(-3.0));
+    match map.req_array("a") {
+        Ok(items) => assert!(items.len() == 1),
+        Err(_) => panic!("an array"),
+    }
+    match map.req_object("o") {
+        Ok(inner) => assert!(inner.len() == 1),
+        Err(_) => panic!("an object"),
+    }
+    match map.req("n") {
+        Ok(found) => assert!(found.is_null()),
+        Err(_) => panic!("found"),
+    }
+    assert!(map.opt_str("s") == Ok(Some("x")));
+    assert!(map.opt_str("missing") == Ok(None));
+    assert!(map.opt_str("n") == Ok(None));
+    assert!(map.opt_bool("n") == Ok(None));
+    assert!(map.opt_i64("missing") == Ok(None));
+    assert!(map.opt_u64("u") == Ok(Some(4)));
+    assert!(map.opt_f64("f") == Ok(Some(1.5)));
+    assert!(matches!(map.opt_array("a"), Ok(Some(_))));
+    assert!(matches!(map.opt_object("o"), Ok(Some(_))));
+}
+
+fn field_error<T: Drop>(read: Result<T, FieldError>) -> FieldError {
+    match read {
+        Ok(_) => panic!("should fail"),
+        Err(error) => error,
+    }
+}
+
+#[test]
+fn typed_field_errors() {
+    let value = ok("{\"s\":\"x\",\"i\":-3,\"f\":1.5,\"n\":null}");
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => panic!("an object"),
+    };
+    let missing = field_error(map.req_str("gone"));
+    assert!(missing == FieldError { field: String::from("gone"), expected: "string", found: None });
+    assert!(missing.to_string().as_str() == "missing field `gone`");
+    assert!(field_error(map.req_str("i")).to_string().as_str() == "field `i`: expected string, found number");
+    assert!(field_error(map.opt_bool("s")).found == Some("string"));
+    assert!(field_error(map.req_u64("i")).expected == "non-negative integer");
+    assert!(field_error(map.req_i64("f")).expected == "integer");
+    assert!(field_error(map.req_str("n")).to_string().as_str() == "field `n`: expected string, found null");
+    assert!(field_error(map.req("gone")).to_string().as_str() == "missing field `gone`");
+    assert!(map.req_array("s").is_err() && map.req_object("s").is_err() && map.req_bool("s").is_err());
+    assert!(map.req_f64("s").is_err());
+}

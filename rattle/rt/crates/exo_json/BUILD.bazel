@@ -1,0 +1,25 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_json (issue #10). `bazel build
+# //rt/crates/exo_json` follows this alias. The library itself is `exo_json_rt`, so that
+# the differential tests can link `//rust/crates/exo_json` beside it.
+alias(
+    name = "exo_json",
+    actual = ":exo_json_rt",
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "exo_json_rt",
+    # Differential tests (src/tests/differential.rt) run the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_json"],
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_json_rt_test",
+    size = "small",
+    crate = ":exo_json_rt",
+)
