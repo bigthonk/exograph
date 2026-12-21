@@ -1,0 +1,2645 @@
+-- Lemmas for the glob contracts: segment matching, splitting, settle, and the
+-- flag row of `PathGlob::matches`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, eqb, false, ltb, not, true, ℕ, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use
+    drop, drop-eq-get_or-cons, drop-length, ext_get_or, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none,
+    get_or, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take,
+    length, length-append, length-drop, length-set, length-take_of_le, take, take-append, take-append-drop,
+    take-append_of_le, take-length, take-suc, take_of_length-le
+from native.Nat use add-suc, add-sub_of_le, add-zero, le-suc_iff, le_of_suc-le-suc, le_refl, ne_of_gt, ne_of_lt, not-suc-le-zero, suc-add, suc-ne-zero
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, test_in
+from Rattle.core.specs.Text.Str use IsBoundary, between
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exo_search_rt.specs use
+    any_flag, apply_step, bytes_of_refs, collapse, collapse_acc, collapse_snoc, eq_bytes, falses,
+    glob_exact, glob_from, glob_go, is_starstar, keep_seg, kept_one, reading_ok, rev, rev_acc,
+    row_after, row_from, seg_match, settled, slash, split_acc, split_segments, star,
+    starstar, step_row, step_upto
+from native.List use set
+
+pub and-false-right : (b : Bool) → (b && false) ≡ false
+and-false-right true = refl
+and-false-right false = refl
+
+-- `n + 1` is the successor. The loops count with `+ 1`.
+pub plus-one : (n : ℕ) → n + 1 ≡ suc n
+plus-one n = add-suc n zero ∙ ap suc (add-zero n)
+
+-- ---- Bytes
+
+pub eq_bytes-self : (xs : List ℕ) → eq_bytes xs xs ≡ true
+eq_bytes-self [] = refl
+eq_bytes-self (x ∷ xs) = grind (eq_bytes-self xs)
+
+pub eq_bytes-eq : (xs ys : List ℕ) → eq_bytes xs ys ≡ true → xs ≡ ys
+eq_bytes-eq [] [] _ = refl
+eq_bytes-eq [] (_ ∷ _) h = absurd (grind only h)
+eq_bytes-eq (_ ∷ _) [] h = absurd (grind only h)
+eq_bytes-eq (x ∷ xs) (y ∷ ys) h =
+  let xy : x ≡ y = (eqb-eq-true_iff x y).0 (grind only h) in
+  let rest : xs ≡ ys = eq_bytes-eq xs ys (grind only h) in
+  ap (λ b. b ∷ xs) xy ∙ ap (λ t. y ∷ t) rest
+
+pub starstar-eq : (s : List ℕ) → is_starstar s ≡ true → s ≡ starstar
+starstar-eq s h = eq_bytes-eq s starstar h
+
+pub is_starstar-self : is_starstar starstar ≡ true
+is_starstar-self = eq_bytes-self starstar
+
+pub is_starstar-false : (s : List ℕ) → s ≢ starstar → is_starstar s ≡ false
+is_starstar-false s differ =
+  let ways : (is_starstar s ≡ true) ⊎ (is_starstar s ≡ false) = grind in
+  elim ways [
+    | inl hit ↦ absurd (differ (starstar-eq s hit))
+    | inr miss ↦ miss
+  ]
+
+-- A found element is the one `get_or` returns.
+pub get_or-of-found : {A : Type 0} (l : List A) (i : ℕ) (v d : A)
+    → i < length l
+    → get_elem? l i ≡ Some v
+    → get_or l i d ≡ v
+get_or-of-found l i v d inside found =
+  let named = get_elem?-eq-get_or l d {n = i} inside in
+  grind only (named, found)
+
+pub kept_one-keep : (s : List ℕ) → keep_seg s ≡ true → kept_one s ≡ [ s ]
+kept_one-keep s h = grind only h
+
+pub kept_one-drop : (s : List ℕ) → keep_seg s ≡ false → kept_one s ≡ []
+kept_one-drop s h = grind only h
+
+-- ---- Boundaries of a UTF-8 text
+
+pub boundary-zero : (text : List ℕ) → IsBoundary text 0
+boundary-zero text = (grind, λ _ later _. absurd (not-suc-le-zero later))
+
+pub boundary-end : (text : List ℕ) → IsBoundary text (length text)
+boundary-end text =
+  ( grind
+  , λ byte _ found.
+      absurd (grind only (found, get_elem?-eq-none text {n = length text} (grind)))
+  )
+
+pub boundary-slash : (text : List ℕ) (i : ℕ)
+    → IsUtf8 text
+    → get_elem? text i ≡ Some 47
+    → IsBoundary text i × IsBoundary text (suc i)
+boundary-slash text i utf8 found =
+  (before_ascii text i 47 found (grind), after_ascii text i 47 (test_in utf8) found (grind))
+
+-- ---- Segment matching
+
+pub seg-empty-snoc : (ps : List ℕ) (p : ℕ)
+    → seg_match (ps ++ [ p ]) [] ≡ (seg_match ps [] && eqb p star)
+seg-empty-snoc [] p = grind
+seg-empty-snoc (q ∷ qs) p = grind (seg-empty-snoc qs p)
+
+-- `ps ++ [p]` against one byte.
+seg-extend-nil : (ps : List ℕ) (p c : ℕ)
+    → seg_match (ps ++ [ p ]) (c ∷ [])
+      ≡ cond (eqb p star)
+          (seg_match ps (c ∷ []) || seg_match (ps ++ [ p ]) [])
+          (seg_match ps [] && eqb p c)
+seg-extend-nil [] p c = grind
+seg-extend-nil (q ∷ qs) p c =
+  let ih = seg-extend-nil qs p c in
+  let empty = seg-empty-snoc qs p in
+  let starry : (eqb q star ≡ true) ⊎ (eqb q star ≡ false) = grind in
+  let lasts : (eqb p star ≡ true) ⊎ (eqb p star ≡ false) = grind in
+  elim starry [
+    | inl qstar ↦ elim lasts [
+        | inl pstar ↦ grind (ih, empty, qstar, pstar, seg-empty-snoc (q ∷ qs) p)
+        | inr pplain ↦ grind (ih, empty, qstar, pplain)
+      ]
+    | inr qplain ↦ elim lasts [
+        | inl pstar ↦ grind (ih, empty, qplain, pstar, seg-empty-snoc (q ∷ qs) p)
+        | inr pplain ↦ grind (ih, empty, qplain, pplain, seg-empty-snoc (q ∷ qs) p)
+      ]
+  ]
+
+-- One more text byte, stated on a pattern that ends in `p`. The text induction
+-- calls the same statement on the tail, and the pattern induction calls it on
+-- the shorter pattern.
+seg-extend-cons : (ps : List ℕ) (p b : ℕ) (bs : List ℕ) (c : ℕ)
+    → ((qs : List ℕ) → seg_match (qs ++ [ p ]) (bs ++ [ c ])
+        ≡ cond (eqb p star)
+            (seg_match qs (bs ++ [ c ]) || seg_match (qs ++ [ p ]) bs)
+            (seg_match qs bs && eqb p c))
+    → seg_match (ps ++ [ p ]) ((b ∷ bs) ++ [ c ])
+      ≡ cond (eqb p star)
+          (seg_match ps ((b ∷ bs) ++ [ c ]) || seg_match (ps ++ [ p ]) (b ∷ bs))
+          (seg_match ps (b ∷ bs) && eqb p c)
+seg-extend-cons [] p b bs c later =
+  let ih = later [] in
+  let starry : (eqb p star ≡ true) ⊎ (eqb p star ≡ false) = grind in
+  elim starry [
+    | inl pstar ↦ grind (ih, pstar)
+    | inr pplain ↦ grind (ih, pplain)
+  ]
+seg-extend-cons (q ∷ qs) p b bs c later =
+  let ih-text = later (q ∷ qs) in
+  let ih-pat = seg-extend-cons qs p b bs c later in
+  let starry : (eqb q star ≡ true) ⊎ (eqb q star ≡ false) = grind in
+  let lasts : (eqb p star ≡ true) ⊎ (eqb p star ≡ false) = grind in
+  elim starry [
+    | inl qstar ↦ elim lasts [
+        | inl pstar ↦ grind (ih-text, ih-pat, qstar, pstar)
+        | inr pplain ↦ grind (ih-text, ih-pat, qstar, pplain)
+      ]
+    | inr qplain ↦ elim lasts [
+        | inl pstar ↦ grind (ih-text, ih-pat, qplain, pstar)
+        | inr pplain ↦ grind (ih-text, ih-pat, qplain, pplain)
+      ]
+  ]
+
+pub seg-snoc-prefix : (ps : List ℕ) (p : ℕ) (text : List ℕ) (c : ℕ)
+    → seg_match (ps ++ [ p ]) (text ++ [ c ])
+      ≡ cond (eqb p star)
+          (seg_match ps (text ++ [ c ]) || seg_match (ps ++ [ p ]) text)
+          (seg_match ps text && eqb p c)
+seg-snoc-prefix ps p [] c = seg-extend-nil ps p c
+seg-snoc-prefix ps p (b ∷ bs) c =
+  seg-extend-cons ps p b bs c (λ qs. seg-snoc-prefix qs p bs c)
+
+pub seg-prefix-empty : (pat : List ℕ) (j : ℕ)
+    → j < length pat
+    → seg_match (take (suc j) pat) []
+      ≡ (seg_match (take j pat) [] && eqb (get_or pat j 0) star)
+seg-prefix-empty pat j inside =
+  ap (λ p. seg_match p []) (take-suc pat j 0 inside)
+  ∙ seg-empty-snoc (take j pat) (get_or pat j 0)
+
+pub seg-prefix-snoc : (pat text : List ℕ) (j c : ℕ)
+    → j < length pat
+    → seg_match (take (suc j) pat) (text ++ [ c ])
+      ≡ cond (eqb (get_or pat j 0) star)
+          (seg_match (take j pat) (text ++ [ c ]) || seg_match (take (suc j) pat) text)
+          (seg_match (take j pat) text && eqb (get_or pat j 0) c)
+seg-prefix-snoc pat text j c inside =
+  let grown = take-suc pat j 0 inside in
+  let p = get_or pat j 0 in
+  ap (λ q. seg_match q (text ++ [ c ])) grown
+  ∙ seg-snoc-prefix (take j pat) p text c
+  ∙ ap (λ q. cond (eqb p star)
+        (seg_match (take j pat) (text ++ [ c ]) || seg_match q text)
+        (seg_match (take j pat) text && eqb p c)) (sym grown)
+
+pub seg-nil-snoc : (text : List ℕ) (c : ℕ) → seg_match [] (text ++ [ c ]) ≡ false
+seg-nil-snoc [] _ = refl
+seg-nil-snoc (_ ∷ _) _ = refl
+
+-- `k ≤ suc j` is `k ≤ j` or `k` is the new index.
+pub le-suc-split : (k j : ℕ) → k ≤ suc j → (k ≤ j) ⊎ (k ≡ suc j)
+le-suc-split k j below = (le-suc_iff {m = k} {n = j}).0 below
+
+-- A flag pushed onto a row keeps the flags already there.
+pub flags-snoc : (row : List Bool) (pat text : List ℕ) (j : ℕ) (r : Bool)
+    → length row ≡ suc j
+    → ((k : ℕ) → k ≤ j → get_or row k false ≡ seg_match (take k pat) text)
+    → r ≡ seg_match (take (suc j) pat) text
+    → (k : ℕ) → k ≤ suc j → get_or (row ++ [ r ]) k false ≡ seg_match (take k pat) text
+flags-snoc row pat text j r sized known fresh k below =
+  let split = le-suc-split k j below in
+  elim split [
+    | inl within ↦
+        let inside : k < length row = grind (sized, within) in
+        get_or-append row [ r ] false k inside ∙ known k within
+    | inr last ↦
+        let wide : length row ≤ k = grind (sized, last) in
+        let zero-at : k - length row ≡ zero = grind (sized, last) in
+        let at-end : get_or (row ++ [ r ]) k false ≡ r =
+          get_or-append_right row [ r ] false k wide
+          ∙ ap (λ i. get_or [ r ] i false) zero-at in
+        at-end ∙ fresh ∙ ap (λ i. seg_match (take i pat) text) (sym last)
+  ]
+
+-- The init loop pushes whether the next pattern byte is `*`.
+pub seg-init-step : (pat : List ℕ) (j : ℕ) (seen : Bool) (p : ℕ) (r : Bool)
+    → j < length pat
+    → seen ≡ seg_match (take j pat) []
+    → p ≡ get_or pat j 0
+    → ((seen ≡ true × p ≡ star × r ≡ true) ⊎ (r ≡ false × ((seen ≡ false) ⊎ (p ≢ star))))
+    → r ≡ seg_match (take (suc j) pat) []
+seg-init-step pat j seen p r inside seen-is p-is decision =
+  let stepped = seg-prefix-empty pat j inside in
+  elim decision [
+    | inl hit ↦
+        let starry : eqb (get_or pat j 0) star ≡ true =
+          (eqb-eq-true_iff (get_or pat j 0) star).1 (sym p-is ∙ hit.1) in
+        let yes : seg_match (take (suc j) pat) [] ≡ true =
+          stepped ∙ grind (seen-is, hit.0, starry) in
+        hit.2 ∙ sym yes
+    | inr miss ↦
+        let no : seg_match (take (suc j) pat) [] ≡ false =
+          elim miss.1 [
+            | inl off ↦ stepped ∙ grind (seen-is, off)
+            | inr plain ↦
+                let quiet : eqb (get_or pat j 0) star ≡ false =
+                  (eqb-eq-false_iff (get_or pat j 0) star).1 (λ same. plain (p-is ∙ same)) in
+                stepped ∙ grind (quiet)
+          ] in
+        miss.0 ∙ sym no
+  ]
+
+-- One text byte: a `*` keeps the flag here or the flag before, any other byte
+-- keeps the flag before only when it equals the byte.
+pub seg-row-step : (pat text : List ℕ) (j c : ℕ) (p : ℕ) (here before prior : Bool) (r : Bool)
+    → j < length pat
+    → p ≡ get_or pat j 0
+    → here ≡ seg_match (take j pat) (text ++ [ c ])
+    → before ≡ seg_match (take j pat) text
+    → prior ≡ seg_match (take (suc j) pat) text
+    → ((p ≡ star × r ≡ (here || prior)) ⊎ (p ≢ star × r ≡ (before && eqb p c)))
+    → r ≡ seg_match (take (suc j) pat) (text ++ [ c ])
+seg-row-step pat text j c p here before prior r inside p-is here-is before-is prior-is decision =
+  let stepped = seg-prefix-snoc pat text j c inside in
+  elim decision [
+    | inl starry ↦
+        let yes : eqb (get_or pat j 0) star ≡ true =
+          (eqb-eq-true_iff (get_or pat j 0) star).1 (sym p-is ∙ starry.0) in
+        let same : seg_match (take (suc j) pat) (text ++ [ c ]) ≡ (here || prior) =
+          stepped ∙ grind (yes, here-is, prior-is) in
+        starry.1 ∙ sym same
+    | inr plain ↦
+        let no : eqb (get_or pat j 0) star ≡ false =
+          (eqb-eq-false_iff (get_or pat j 0) star).1 (λ same. plain.0 (p-is ∙ same)) in
+        let same : seg_match (take (suc j) pat) (text ++ [ c ]) ≡ (before && eqb p c) =
+          stepped ∙ grind (no, before-is, p-is) in
+        plain.1 ∙ sym same
+  ]
+
+-- ---- Flags
+
+pub length-falses : (n : ℕ) → length (falses n) ≡ n
+length-falses zero = refl
+length-falses (suc n) = ap suc (length-falses n)
+
+pub falses-snoc : (k : ℕ) → falses k ++ [ false ] ≡ falses (suc k)
+falses-snoc zero = refl
+falses-snoc (suc k) = ap (λ rest. false ∷ rest) (falses-snoc k)
+
+pub length-bytes_of_refs : (xs : List _) → length (bytes_of_refs xs) ≡ length xs
+length-bytes_of_refs [] = refl
+length-bytes_of_refs (_ ∷ xs) = ap suc (length-bytes_of_refs xs)
+
+-- ---- Exact matching and the directory rule
+
+pub exact-empty-go : (pat : List (List ℕ)) → glob_exact pat [] ≡ true → glob_go pat [] ≡ true
+exact-empty-go [] _ = refl
+exact-empty-go (p ∷ ps) h =
+  let starry : is_starstar p ≡ true = grind only h in
+  grind (starry, exact-empty-go ps (grind only (h, starry)))
+
+pub go-empty-exact : (pat : List (List ℕ)) → glob_go pat [] ≡ glob_exact pat []
+go-empty-exact [] = refl
+go-empty-exact (p ∷ ps) = grind (go-empty-exact ps)
+
+pub exact-then-go : (pat xs ys : List (List ℕ))
+    → glob_exact pat xs ≡ true
+    → glob_go pat (xs ++ ys) ≡ true
+exact-then-go [] [] _ _ = refl
+exact-then-go [] (_ ∷ _) _ h = absurd (grind only h)
+exact-then-go (p ∷ ps) [] ys h =
+  let starry : is_starstar p ≡ true = grind only h in
+  let rest : glob_exact ps [] ≡ true = grind only (h, starry) in
+  grind (starry, exact-then-go ps [] ys rest)
+exact-then-go (p ∷ ps) (s ∷ ss) ys h =
+  let ways : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim ways [
+    | inl starry ↦
+        let body : (glob_exact ps (s ∷ ss) || glob_exact (p ∷ ps) ss) ≡ true =
+              grind only (h, starry) in
+        let split : (glob_exact ps (s ∷ ss) ≡ true) ⊎ (glob_exact (p ∷ ps) ss ≡ true) =
+              grind only body in
+        elim split [
+          | inl left ↦ grind (starry, exact-then-go ps (s ∷ ss) ys left)
+          | inr right ↦ grind (starry, exact-then-go (p ∷ ps) ss ys right)
+        ]
+    | inr plain ↦
+        let matched : seg_match p s ≡ true = grind only (h, plain) in
+        let rest : glob_exact ps ss ≡ true = grind only (h, plain) in
+        grind (plain, matched, exact-then-go ps ss ys rest)
+  ]
+
+-- ---- Settle
+
+pub length-settled : (pat : List (List ℕ)) (at : List Bool)
+    → length at ≡ length pat + 1
+    → length (settled pat at) ≡ length at
+length-settled [] at _ = refl
+length-settled (_ ∷ _) [] h = absurd (grind only h)
+length-settled (_ ∷ _) (_ ∷ []) h = absurd (grind only h)
+length-settled (p ∷ ps) (a ∷ b ∷ rest) h =
+  ap suc (length-settled ps ((((a && is_starstar p) || b)) ∷ rest) (grind only h))
+
+-- One settle step at index `i`, on a row that is already settled through `i`.
+abbrev pub settle-at : List (List ℕ) → List Bool → ℕ → List Bool
+settle-at pat at i =
+  cond (get_or at i false && is_starstar (get_or pat i []))
+    (set at (suc i) true)
+    at
+
+-- The row may be longer than the prefix being settled: `PathGlob` keeps one flag
+-- more than the whole pattern, and `settle` walks a prefix of it.
+pub settled-snoc : (ps : List (List ℕ)) (p : List ℕ) (at : List Bool)
+    → length ps + 2 ≤ length at
+    → settled (ps ++ [ p ]) at ≡ settle-at (ps ++ [ p ]) (settled ps at) (length ps)
+settled-snoc [] p (a ∷ b ∷ rest) _ = grind
+settled-snoc [] p [] h = absurd (grind only h)
+settled-snoc [] p (_ ∷ []) h = absurd (grind only h)
+settled-snoc (q ∷ qs) p (a ∷ b ∷ rest) h =
+  let ih = settled-snoc qs p ((((a && is_starstar q) || b)) ∷ rest) (grind only h) in
+  grind (ih)
+settled-snoc (q ∷ qs) p [] h = absurd (grind only h)
+settled-snoc (q ∷ qs) p (_ ∷ []) h = absurd (grind only h)
+
+-- The last element of `xs ++ [x]` is `x`.
+pub get_or-last : {A : Type 0} (xs : List A) (x d : A) → get_or (xs ++ [ x ]) (length xs) d ≡ x
+get_or-last [] x d = refl
+get_or-last (y ∷ ys) x d = get_or-last ys x d
+
+-- ---- Splitting on `/`
+
+pub rev-acc-snoc : (acc xs : List ℕ) (x : ℕ)
+    → rev_acc acc (xs ++ [ x ]) ≡ x ∷ rev_acc acc xs
+rev-acc-snoc acc [] x = refl
+rev-acc-snoc acc (y ∷ ys) x = rev-acc-snoc (y ∷ acc) ys x
+
+pub rev-snoc : (xs : List ℕ) (x : ℕ) → rev (xs ++ [ x ]) ≡ x ∷ rev xs
+rev-snoc xs x = rev-acc-snoc [] xs x
+
+-- Pushing `x` under the accumulator leaves it at the end of the reversed list.
+rev-acc-shift : {A : Type 0} (acc : List A) (x : A) (xs : List A)
+    → rev_acc (acc ++ [ x ]) xs ≡ rev_acc acc xs ++ [ x ]
+rev-acc-shift acc x [] = refl
+rev-acc-shift acc x (y ∷ ys) = rev-acc-shift (y ∷ acc) x ys
+
+pub rev-cons : {A : Type 0} (x : A) (xs : List A) → rev (x ∷ xs) ≡ rev xs ++ [ x ]
+rev-cons x [] = refl
+rev-cons x (y ∷ ys) = rev-acc-shift [ y ] x ys
+
+pub rev-acc-append : (acc xs : List ℕ) → rev_acc acc xs ≡ rev xs ++ acc
+rev-acc-append acc [] = refl
+rev-acc-append acc (x ∷ xs) =
+  rev-acc-append (x ∷ acc) xs
+  ∙ sym (append_assoc (rev xs) [ x ] acc)
+  ∙ ap (λ front. front ++ acc) (sym (rev-cons x xs))
+
+pub rev-rev : (xs : List ℕ) → rev (rev xs) ≡ xs
+rev-rev [] = refl
+rev-rev (x ∷ xs) =
+  ap rev (rev-cons x xs)
+  ∙ rev-snoc (rev xs) x
+  ∙ ap (λ rest. x ∷ rest) (rev-rev xs)
+
+-- No byte of `xs` is `/`.
+abbrev pub no-slash : List ℕ → Type 0
+no-slash xs = (j : ℕ) → j < length xs → get_or xs j 0 ≢ slash
+
+pub no-slash-tail : (b : ℕ) (bs : List ℕ) → no-slash (b ∷ bs) → no-slash bs
+no-slash-tail b bs clear j inside = clear (suc j) (grind only inside)
+
+pub no-slash-head : (b : ℕ) (bs : List ℕ) → no-slash (b ∷ bs) → b ≢ slash
+no-slash-head b bs clear = clear zero (grind)
+
+-- Walking a run with no `/` only lengthens the reversed segment.
+pub split-acc-plain : (cur xs : List ℕ)
+    → no-slash xs
+    → split_acc cur xs ≡ split_acc (rev xs ++ cur) []
+split-acc-plain cur [] _ = refl
+split-acc-plain cur (b ∷ bs) clear =
+  let quiet : eqb b slash ≡ false = (eqb-eq-false_iff b slash).1 (no-slash-head b bs clear) in
+  let stepped : split_acc cur (b ∷ bs) ≡ split_acc (b ∷ cur) bs = grind only quiet in
+  stepped ∙ split-acc-plain (b ∷ cur) bs (no-slash-tail b bs clear)
+  ∙ ap (λ front. split_acc front []) (sym (append_assoc (rev bs) [ b ] cur))
+  ∙ ap (λ front. split_acc (front ++ cur) []) (sym (rev-cons b bs))
+
+pub split-plain : (xs : List ℕ) → no-slash xs → split_segments xs ≡ kept_one xs
+split-plain xs clear =
+  split-acc-plain [] xs clear
+  ∙ ap (λ front. split_acc front []) (append-nil (rev xs))
+  ∙ grind (rev-rev xs)
+
+split-slash-acc : (cur xs ys : List ℕ)
+    → no-slash xs
+    → split_acc cur (xs ++ slash ∷ ys) ≡ kept_one (rev (rev xs ++ cur)) ++ split_segments ys
+split-slash-acc cur [] ys _ =
+  let hit : eqb slash slash ≡ true = (eqb-eq-true_iff slash slash).1 refl in
+  grind only (hit, rev-acc-append [] cur)
+split-slash-acc cur (b ∷ bs) ys clear =
+  let quiet : eqb b slash ≡ false = (eqb-eq-false_iff b slash).1 (no-slash-head b bs clear) in
+  let stepped : split_acc cur (b ∷ bs ++ slash ∷ ys) ≡ split_acc (b ∷ cur) (bs ++ slash ∷ ys) =
+    grind only quiet in
+  stepped ∙ split-slash-acc (b ∷ cur) bs ys (no-slash-tail b bs clear)
+  ∙ ap (λ front. kept_one (rev front) ++ split_segments ys)
+      (sym (append_assoc (rev bs) [ b ] cur) ∙ ap (λ front. front ++ cur) (sym (rev-cons b bs)))
+
+-- A `/` ends the segment in front of it.
+pub split-slash : (xs ys : List ℕ)
+    → no-slash xs
+    → split_segments (xs ++ slash ∷ ys) ≡ kept_one xs ++ split_segments ys
+split-slash [] ys _ = grind
+split-slash (b ∷ bs) ys clear =
+  let quiet : eqb b slash ≡ false = (eqb-eq-false_iff b slash).1 (no-slash-head b bs clear) in
+  let stepped : split_segments (b ∷ bs ++ slash ∷ ys) ≡ split_acc [ b ] (bs ++ slash ∷ ys) =
+    grind only quiet in
+  stepped ∙ split-slash-acc [ b ] bs ys (no-slash-tail b bs clear)
+  ∙ ap (λ front. kept_one (rev front) ++ split_segments ys) (sym (rev-cons b bs))
+  ∙ ap (λ seg. kept_one seg ++ split_segments ys) (rev-rev (b ∷ bs))
+
+drop-append-left : (n : ℕ) (xs ys : List ℕ) → n ≤ length xs → drop n (xs ++ ys) ≡ drop n xs ++ ys
+drop-append-left zero xs ys _ = refl
+drop-append-left (suc n) [] ys h = absurd (grind only h)
+drop-append-left (suc n) (x ∷ xs) ys h = drop-append-left n xs ys (grind only h)
+
+-- The bytes from `start` up to `i`, then the rest.
+pub drop-between : (s : List ℕ) (start i : ℕ)
+    → start ≤ i
+    → i ≤ length s
+    → drop start s ≡ drop start (take i s) ++ drop i s
+drop-between s start i ordered inside =
+  let whole : take i s ++ drop i s ≡ s = take-append-drop i s in
+  let wide : start ≤ length (take i s) = grind (ordered, inside, length-take_of_le i s inside) in
+  sym (ap (λ rest. drop start rest) whole)
+  ∙ drop-append-left start (take i s) (drop i s) wide
+
+-- The bytes of one more segment.
+pub bytes_of_refs-snoc : (xs : List _) (x : _)
+    → bytes_of_refs (xs ++ [ x ]) ≡ bytes_of_refs xs ++ [ x.now ]
+bytes_of_refs-snoc [] x = refl
+bytes_of_refs-snoc (y ∷ ys) x = ap (λ rest. y.now ∷ rest) (bytes_of_refs-snoc ys x)
+
+-- `between` is as long as the range, when the range is inside the text.
+pub length-between : (s : List ℕ) (start end : ℕ)
+    → start ≤ end
+    → end ≤ length s
+    → length (between s start end) ≡ end - start
+length-between s start end ordered inside =
+  length-drop start (take end s)
+  ∙ ap (λ n. n - start) (length-take_of_le end s inside)
+
+-- A run of the text with no `/` is a list with no `/`.
+pub no-slash-between : (s : List ℕ) (start end : ℕ)
+    → start ≤ end
+    → end ≤ length s
+    → ((j : ℕ) → start ≤ j → j < end → get_or s j 0 ≢ slash)
+    → no-slash (between s start end)
+no-slash-between s start end ordered inside clear k within =
+  let sized : length (between s start end) ≡ end - start = length-between s start end ordered inside in
+  let short : k < end - start = grind (within, sized) in
+  let at : start + k < end = grind (short, ordered) in
+  let from-start : start ≤ start + k = grind in
+  let read : get_or (between s start end) k 0 ≡ get_or s (start + k) 0 =
+    get_or-drop start (take end s) k 0
+    ∙ get_or-take end s (start + k) 0 at in
+  rw read (clear (start + k) from-start at)
+
+-- The same, for the rest of the text.
+pub no-slash-drop : (s : List ℕ) (start : ℕ)
+    → start ≤ length s
+    → ((j : ℕ) → start ≤ j → j < length s → get_or s j 0 ≢ slash)
+    → no-slash (drop start s)
+no-slash-drop s start inside clear k within =
+  let sized : length (drop start s) ≡ length s - start = length-drop start s in
+  let short : k < length s - start = grind (within, sized) in
+  let at : start + k < length s = grind (short, inside) in
+  let from-start : start ≤ start + k = grind in
+  rw (get_or-drop start s k 0) (clear (start + k) from-start at)
+
+-- A `/` at `i` splits the rest of the text after `start` into the run before it.
+pub drop-at-slash : (s : List ℕ) (start i : ℕ)
+    → start ≤ i
+    → i < length s
+    → get_or s i 0 ≡ slash
+    → drop start s ≡ between s start i ++ slash ∷ drop (suc i) s
+drop-at-slash s start i ordered inside byte =
+  let wide : i ≤ length s = grind only inside in
+  drop-between s start i ordered wide
+  ∙ ap (λ rest. between s start i ++ rest) (drop-eq-get_or-cons s i 0 inside ∙ ap (λ b. b ∷ drop (suc i) s) byte)
+
+-- The range that runs to the end is the rest of the text.
+pub between-end : (s : List ℕ) (start : ℕ) → between s start (length s) ≡ drop start s
+between-end s start = ap (λ rest. drop start rest) (take-length s)
+
+-- The last segment of a collapsed pattern, or `[]` when the pattern is empty.
+pub last-seg : List (List ℕ) → List ℕ
+last-seg xs = get_or xs (length xs - 1) []
+
+pub last-seg-is : (xs : List (List ℕ)) → last-seg xs ≡ get_or xs (length xs - 1) []
+unfolding last-seg
+last-seg-is xs = refl
+
+pub last-seg-empty : last-seg [] ≡ []
+unfolding last-seg
+last-seg-empty = refl
+
+pub last-seg-snoc : (xs : List (List ℕ)) (s : List ℕ) → last-seg (xs ++ [ s ]) ≡ s
+unfolding last-seg
+last-seg-snoc xs s =
+  let at : length (xs ++ [ s ]) - 1 ≡ length xs =
+    ap (λ n. n - 1) (length-append xs [ s ]) ∙ grind in
+  ap (λ n. get_or (xs ++ [ s ]) n []) at ∙ get_or-last xs s []
+
+-- `collapse_acc` writes the collapsed segments in reverse, so its last segment is
+-- the head of the accumulator once anything has been kept.
+collapse-acc-snoc : (acc xs : List (List ℕ)) (s : List ℕ)
+    → collapse_acc acc (xs ++ [ s ])
+      ≡ cond (is_starstar s && is_starstar (last-seg (collapse_acc acc xs)))
+          (collapse_acc acc xs)
+          (collapse_acc acc xs ++ [ s ])
+unfolding last-seg Rattle.exo_search_rt.specs.Glob.is_starstar Rattle.exo_search_rt.specs.Glob.collapse_acc
+collapse-acc-snoc [] [] s =
+  let both : (is_starstar s && is_starstar (last-seg (collapse_acc [] []))) ≡ false =
+    and-false-right (is_starstar s) in
+  sym (ap (λ b. cond b [] [ s ]) both)
+collapse-acc-snoc (prev ∷ rest) [] s =
+  let ended : last-seg (rev (prev ∷ rest)) ≡ prev =
+    ap last-seg (rev-cons prev rest) ∙ last-seg-snoc (rev rest) prev in
+  let kept : rev (s ∷ prev ∷ rest) ≡ rev (prev ∷ rest) ++ [ s ] = rev-cons s (prev ∷ rest) in
+  grind (ended, kept)
+collapse-acc-snoc [] (x ∷ xs) s = collapse-acc-snoc [ x ] xs s
+collapse-acc-snoc (prev ∷ rest) (x ∷ xs) s =
+  let again = collapse-acc-snoc (prev ∷ rest) xs s in
+  let grown = collapse-acc-snoc (x ∷ prev ∷ rest) xs s in
+  grind (again, grown)
+
+-- One more segment either repeats a trailing `**` or is kept.
+pub collapse_snoc-is : (pat : List (List ℕ)) (s : List ℕ)
+    → collapse_snoc pat s
+      ≡ cond (is_starstar s && is_starstar (last-seg pat)) pat (pat ++ [ s ])
+unfolding last-seg Rattle.exo_search_rt.specs.Glob.collapse_snoc
+collapse_snoc-is pat s = refl
+
+pub collapse-snoc-eq : (xs : List (List ℕ)) (s : List ℕ)
+    → collapse (xs ++ [ s ]) ≡ collapse_snoc (collapse xs) s
+unfolding last-seg Rattle.exo_search_rt.specs.Glob.collapse Rattle.exo_search_rt.specs.Glob.collapse_snoc
+collapse-snoc-eq xs s = collapse-acc-snoc [] xs s
+
+-- One more pattern segment settles the row through that segment.
+
+pub settle-step : (pat : List (List ℕ)) (row initial : List Bool) (i : ℕ) (seg : List ℕ) (flag : Bool)
+    → i < length pat
+    → length row ≡ length pat + 1
+    → length initial ≡ length pat + 1
+    → row ≡ settled (take i pat) initial
+    → get_or row i false ≡ flag
+    → get_or pat i [] ≡ seg
+    → cond (flag && is_starstar seg) (set row (suc i) true) row
+      ≡ settled (take (suc i) pat) initial
+settle-step pat row initial i seg flag inside sized initial-sized already flag-is seg-is =
+  let wide : i ≤ length pat = grind only inside in
+  let taken : length (take i pat) ≡ i = length-take_of_le i pat wide in
+  let grown-seg : take (suc i) pat ≡ take i pat ++ [ seg ] =
+    take-suc pat i [] inside ∙ ap (λ s. take i pat ++ [ s ]) seg-is in
+  let room : length (take i pat) + 2 ≤ length initial = grind (taken, initial-sized, inside) in
+  let stepped = settled-snoc (take i pat) seg initial room in
+  let at-seg : get_or (take i pat ++ [ seg ]) i [] ≡ seg =
+    ap (λ k. get_or (take i pat ++ [ seg ]) k []) (sym taken) ∙ get_or-last (take i pat) seg [] in
+  let same-row : settled (take i pat) initial ≡ row = sym already in
+  sym (ap (λ piece. settled piece initial) grown-seg
+    ∙ stepped
+    ∙ ap (λ k. settle-at (take i pat ++ [ seg ]) (settled (take i pat) initial) k) taken
+    ∙ ap (λ flags. settle-at (take i pat ++ [ seg ]) flags i) same-row
+    ∙ grind (at-seg, flag-is))
+
+-- ---- The flag row of `PathGlob::matches`
+
+pub or-false-right : (b : Bool) → (b || false) ≡ b
+or-false-right true = refl
+or-false-right false = refl
+
+pub and-true-left : (b : Bool) → (true && b) ≡ b
+and-true-left _ = refl
+
+pub get_or-falses : (n k : ℕ) → get_or (falses n) k false ≡ false
+get_or-falses zero k = refl
+get_or-falses (suc n) zero = refl
+get_or-falses (suc n) (suc k) = get_or-falses n k
+
+pub falses-set-head : (n : ℕ) → set (falses (suc n)) 0 true ≡ true ∷ falses n
+falses-set-head n = refl
+
+pub length-apply : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ) (row : List Bool)
+    → length (apply_step pat at seg i row) ≡ length row
+length-apply pat at seg i row =
+  let ways : (get_or at i false ≡ true) ⊎ (get_or at i false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let stars : (is_starstar (get_or pat i []) ≡ true) ⊎ (is_starstar (get_or pat i []) ≡ false) = grind in
+        elim stars [
+          | inl starry ↦ grind (on, starry, length-set row i true)
+          | inr plain ↦
+              let hit : (seg_match (get_or pat i []) seg ≡ true) ⊎ (seg_match (get_or pat i []) seg ≡ false) = grind in
+              elim hit [
+                | inl matched ↦ grind (on, plain, matched, length-set row (suc i) true)
+                | inr missed ↦ grind (on, plain, missed)
+              ]
+        ]
+    | inr off ↦ grind (off)
+  ]
+
+pub length-step_upto : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ)
+    → length (step_upto pat at seg i) ≡ suc (length pat)
+length-step_upto pat at seg zero = length-falses (suc (length pat))
+length-step_upto pat at seg (suc i) =
+  length-apply pat at seg i (step_upto pat at seg i) ∙ length-step_upto pat at seg i
+
+pub length-step_row : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ)
+    → length (step_row pat at seg) ≡ length pat + 1
+length-step_row pat at seg =
+  length-step_upto pat at seg (length pat) ∙ sym (plus-one (length pat))
+
+pub length-row_from : (pat : List (List ℕ)) (row : List Bool) (path : List (List ℕ))
+    → length row ≡ length pat + 1
+    → length (row_from pat row path) ≡ length pat + 1
+length-row_from pat row [] sized = sized
+length-row_from pat row (s ∷ ss) sized =
+  let stepped : length (step_row pat row s) ≡ length pat + 1 = length-step_row pat row s in
+  let settled-len : length (settled pat (step_row pat row s)) ≡ length pat + 1 =
+    length-settled pat (step_row pat row s) stepped ∙ stepped in
+  length-row_from pat (settled pat (step_row pat row s)) ss settled-len
+
+pub length-row_after : (pat : List (List ℕ)) (path : List (List ℕ))
+    → length (row_after pat path) ≡ length pat + 1
+length-row_after pat path =
+  let start : length (true ∷ falses (length pat)) ≡ length pat + 1 =
+    ap suc (length-falses (length pat)) ∙ sym (plus-one (length pat)) in
+  let opened : length (settled pat (true ∷ falses (length pat))) ≡ length pat + 1 =
+    length-settled pat (true ∷ falses (length pat)) start ∙ start in
+  length-row_from pat (settled pat (true ∷ falses (length pat))) path opened
+
+row_from-snoc : (pat : List (List ℕ)) (row : List Bool) (path : List (List ℕ)) (s : List ℕ)
+    → row_from pat row (path ++ [ s ]) ≡ settled pat (step_row pat (row_from pat row path) s)
+row_from-snoc pat row [] s = refl
+row_from-snoc pat row (t ∷ ts) s = row_from-snoc pat (settled pat (step_row pat row t)) ts s
+
+-- Reading a path in two pieces is reading the second piece from the row the first piece left.
+row_from-append : (pat : List (List ℕ)) (row : List Bool) (xs ys : List (List ℕ))
+    → row_from pat row (xs ++ ys) ≡ row_from pat (row_from pat row xs) ys
+row_from-append pat row [] ys = refl
+row_from-append pat row (x ∷ xs) ys =
+  row_from-append pat (settled pat (step_row pat row x)) xs ys
+
+pub row_after-append : (pat seen rest : List (List ℕ))
+    → row_after pat (seen ++ rest) ≡ row_from pat (row_after pat seen) rest
+row_after-append pat seen rest =
+  row_from-append pat (settled pat (true ∷ falses (length pat))) seen rest
+
+pub row_after-snoc : (pat : List (List ℕ)) (seen : List (List ℕ)) (s : List ℕ)
+    → row_after pat (seen ++ [ s ]) ≡ settled pat (step_row pat (row_after pat seen) s)
+row_after-snoc pat seen s =
+  row_from-snoc pat (settled pat (true ∷ falses (length pat))) seen s
+
+pub any_flag-falses : (n : ℕ) → any_flag (falses n) ≡ false
+any_flag-falses zero = refl
+any_flag-falses (suc n) = any_flag-falses n
+
+pub any_flag-true : (row : List Bool) (k : ℕ)
+    → k < length row
+    → get_or row k false ≡ true
+    → any_flag row ≡ true
+any_flag-true [] k inside hit = absurd (not-suc-le-zero inside)
+any_flag-true (b ∷ bs) zero inside hit = grind (hit)
+any_flag-true (b ∷ bs) (suc k) inside hit =
+  let ih = any_flag-true bs k (le_of_suc-le-suc inside) hit in
+  grind (ih)
+
+pub any_flag-set : (row : List Bool) (i : ℕ)
+    → i < length row
+    → any_flag (set row i true) ≡ true
+any_flag-set [] i h = absurd (not-suc-le-zero h)
+any_flag-set (b ∷ bs) zero h = refl
+any_flag-set (b ∷ bs) (suc i) h =
+  let ih = any_flag-set bs i (le_of_suc-le-suc h) in
+  grind (ih)
+
+pub any_flag-false : (row : List Bool) (k : ℕ)
+    → any_flag row ≡ false
+    → k < length row
+    → get_or row k false ≡ false
+any_flag-false [] k quiet h = absurd (not-suc-le-zero h)
+any_flag-false (b ∷ bs) zero quiet h = grind only quiet
+any_flag-false (b ∷ bs) (suc k) quiet h =
+  any_flag-false bs k (grind only quiet) (le_of_suc-le-suc h)
+
+pub settled-quiet : (pat : List (List ℕ)) (at : List Bool)
+    → length at ≡ length pat + 1
+    → any_flag at ≡ false
+    → settled pat at ≡ at
+settled-quiet [] at sized quiet = refl
+settled-quiet (_ ∷ _) [] sized quiet = absurd (grind only sized)
+settled-quiet (_ ∷ _) (_ ∷ []) sized quiet = absurd (grind only sized)
+settled-quiet (p ∷ ps) (a ∷ b ∷ rest) sized quiet =
+  let head : a ≡ false = grind only quiet in
+  let tail-quiet : any_flag (b ∷ rest) ≡ false = grind only quiet in
+  let next : ((a && is_starstar p) || b) ≡ b = grind (head) in
+  let ih = settled-quiet ps (b ∷ rest) (grind only sized) tail-quiet in
+  grind (head, next, ih)
+
+-- The end flag of a settled row of all false stays false.
+quiet-end : (pat : List (List ℕ))
+    → get_or (settled pat (falses (suc (length pat)))) (length pat) false ≡ false
+quiet-end [] = refl
+quiet-end (p ∷ ps) =
+  let row : falses (suc (length (p ∷ ps))) ≡ false ∷ falses (suc (length ps)) = refl in
+  let quiet : any_flag (falses (suc (length ps))) ≡ false = any_flag-falses (suc (length ps)) in
+  let sized : length (falses (suc (length ps))) ≡ length ps + 1 =
+    length-falses (suc (length ps)) ∙ sym (plus-one (length ps)) in
+  let same = settled-quiet ps (falses (suc (length ps))) sized quiet in
+  let tail : get_or (settled ps (falses (suc (length ps)))) (length ps) false ≡ false =
+    ap (λ flags. get_or flags (length ps) false) same ∙ get_or-falses (suc (length ps)) (length ps) in
+  grind (row, tail)
+
+-- A leading `**` that has already matched nothing still reaches the end exactly
+-- when the rest of the pattern can match nothing.
+pub start-end : (pat : List (List ℕ))
+    → get_or (row_after pat []) (length pat) false ≡ glob_go pat []
+start-end [] = refl
+start-end (p ∷ ps) =
+  let stars : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim stars [
+    | inl starry ↦
+        let opened : settled (p ∷ ps) (true ∷ falses (suc (length ps)))
+            ≡ true ∷ settled ps (true ∷ falses (length ps)) = grind (starry) in
+        let tail : get_or (settled ps (true ∷ falses (length ps))) (length ps) false ≡ glob_go ps [] =
+          start-end ps in
+        ap (λ row. get_or row (suc (length ps)) false) opened
+        ∙ tail
+        ∙ grind (starry)
+    | inr plain ↦
+        let opened : settled (p ∷ ps) (true ∷ falses (suc (length ps)))
+            ≡ true ∷ settled ps (falses (suc (length ps))) = grind (plain) in
+        let tail = quiet-end ps in
+        ap (λ row. get_or row (suc (length ps)) false) opened
+        ∙ tail
+        ∙ grind (plain)
+  ]
+
+pub go-extend : (pat xs ys : List (List ℕ))
+    → glob_go pat xs ≡ true
+    → glob_go pat (xs ++ ys) ≡ true
+go-extend [] xs ys h = refl
+go-extend (p ∷ ps) [] ys h =
+  let starry : is_starstar p ≡ true = grind only h in
+  let rest : glob_go ps [] ≡ true = grind only (h, starry) in
+  grind (starry, go-extend ps [] ys rest)
+go-extend (p ∷ ps) (s ∷ ss) ys h =
+  let ways : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim ways [
+    | inl starry ↦
+        let body : (glob_go ps (s ∷ ss) || glob_go (p ∷ ps) ss) ≡ true = grind only (h, starry) in
+        let split : (glob_go ps (s ∷ ss) ≡ true) ⊎ (glob_go (p ∷ ps) ss ≡ true) = grind only body in
+        elim split [
+          | inl left ↦ grind (starry, go-extend ps (s ∷ ss) ys left)
+          | inr right ↦ grind (starry, go-extend (p ∷ ps) ss ys right)
+        ]
+    | inr plain ↦
+        let matched : seg_match p s ≡ true = grind only (h, plain) in
+        let rest : glob_go ps ss ≡ true = grind only (h, plain) in
+        grind (plain, matched, go-extend ps ss ys rest)
+  ]
+
+-- The start row always has its first flag on.
+pub apply-step-idle : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ) (row : List Bool)
+    → get_or at i false ≡ false
+    → apply_step pat at seg i row ≡ row
+apply-step-idle pat at seg i row off = grind (off)
+
+pub apply-step-star : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ) (row : List Bool)
+    → get_or at i false ≡ true
+    → is_starstar (get_or pat i []) ≡ true
+    → apply_step pat at seg i row ≡ set row i true
+apply-step-star pat at seg i row on starry = grind (on, starry)
+
+pub apply-step-hit : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ) (row : List Bool)
+    → get_or at i false ≡ true
+    → is_starstar (get_or pat i []) ≡ false
+    → seg_match (get_or pat i []) seg ≡ true
+    → apply_step pat at seg i row ≡ set row (suc i) true
+apply-step-hit pat at seg i row on plain hit = grind (on, plain, hit)
+
+pub apply-step-miss : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ) (row : List Bool)
+    → get_or at i false ≡ true
+    → is_starstar (get_or pat i []) ≡ false
+    → seg_match (get_or pat i []) seg ≡ false
+    → apply_step pat at seg i row ≡ row
+apply-step-miss pat at seg i row on plain miss = grind (on, plain, miss)
+
+any_flag-set-on : (row : List Bool) (i : ℕ)
+    → any_flag row ≡ true
+    → any_flag (set row i true) ≡ true
+any_flag-set-on [] i alive = grind (alive)
+any_flag-set-on (b ∷ bs) zero alive = refl
+any_flag-set-on (b ∷ bs) (suc i) alive =
+  let ways : (b ≡ true) ⊎ (b ≡ false) = grind in
+  elim ways [
+    | inl on ↦ grind (on)
+    | inr off ↦
+        let tail : any_flag bs ≡ true = grind only (alive, off) in
+        grind (off, any_flag-set-on bs i tail)
+  ]
+
+apply-keeps : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ) (row : List Bool)
+    → any_flag row ≡ true
+    → any_flag (apply_step pat at seg i row) ≡ true
+apply-keeps pat at seg i row alive =
+  let ways : (get_or at i false ≡ true) ⊎ (get_or at i false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let stars : (is_starstar (get_or pat i []) ≡ true) ⊎ (is_starstar (get_or pat i []) ≡ false) = grind in
+        elim stars [
+          | inl starry ↦
+              let written = apply-step-star pat at seg i row on starry in
+              let kept : any_flag (set row i true) ≡ true = any_flag-set-on row i alive in
+              subst (λ flags. any_flag flags ≡ true) (sym written) kept
+          | inr plain ↦
+              let hit : (seg_match (get_or pat i []) seg ≡ true) ⊎ (seg_match (get_or pat i []) seg ≡ false) = grind in
+              elim hit [
+                | inl matched ↦
+                    let written = apply-step-hit pat at seg i row on plain matched in
+                    let kept : any_flag (set row (suc i) true) ≡ true = any_flag-set-on row (suc i) alive in
+                    subst (λ flags. any_flag flags ≡ true) (sym written) kept
+                | inr missed ↦
+                    subst (λ flags. any_flag flags ≡ true)
+                      (sym (apply-step-miss pat at seg i row on plain missed)) alive
+              ]
+        ]
+    | inr off ↦
+        subst (λ flags. any_flag flags ≡ true) (sym (apply-step-idle pat at seg i row off)) alive
+  ]
+
+step-keeps-add : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i k : ℕ)
+    → any_flag (step_upto pat at seg i) ≡ true
+    → any_flag (step_upto pat at seg (i + k)) ≡ true
+step-keeps-add pat at seg i zero alive =
+  subst (λ n. any_flag (step_upto pat at seg n) ≡ true) (sym (add-zero i)) alive
+step-keeps-add pat at seg i (suc k) alive =
+  let later = step-keeps-add pat at seg (suc i) k
+    (apply-keeps pat at seg i (step_upto pat at seg i) alive) in
+  subst (λ n. any_flag (step_upto pat at seg n) ≡ true) (sym (add-suc i k))
+    (subst (λ n. any_flag (step_upto pat at seg n) ≡ true) (suc-add i k) later)
+
+step-keeps : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i n : ℕ)
+    → any_flag (step_upto pat at seg i) ≡ true
+    → i ≤ n
+    → any_flag (step_upto pat at seg n) ≡ true
+step-keeps pat at seg i n alive below =
+  subst (λ m. any_flag (step_upto pat at seg m) ≡ true)
+    (add-sub_of_le below)
+    (step-keeps-add pat at seg i (n - i) alive)
+
+start-head : (pat : List (List ℕ))
+    → get_or (row_after pat []) 0 false ≡ true
+start-head [] = refl
+start-head (p ∷ ps) = refl
+
+-- A step that reaches nothing, from the start row, rejects every continuation.
+dead-start : (pat : List (List ℕ)) (s : List ℕ) (ss : List (List ℕ))
+    → get_or (row_after pat []) (length pat) false ≡ false
+    → any_flag (step_row pat (row_after pat []) s) ≡ false
+    → glob_go pat (s ∷ ss) ≡ false
+dead-start [] s ss off dead = absurd (grind only off)
+dead-start (p ∷ ps) s ss off dead =
+  let stars : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim stars [
+    | inl starry ↦
+        let on : get_or (row_after (p ∷ ps) []) 0 false ≡ true = start-head (p ∷ ps) in
+        let sized : length (falses (suc (length (p ∷ ps)))) ≡ suc (length (p ∷ ps)) =
+          length-falses (suc (length (p ∷ ps))) in
+        let first : step_upto (p ∷ ps) (row_after (p ∷ ps) []) s 1
+            ≡ set (falses (suc (length (p ∷ ps)))) 0 true =
+          grind (on, starry) in
+        let alive1 : any_flag (step_upto (p ∷ ps) (row_after (p ∷ ps) []) s 1) ≡ true =
+          ap any_flag first ∙ any_flag-set (falses (suc (length (p ∷ ps)))) 0 (grind only sized) in
+        let alive = step-keeps (p ∷ ps) (row_after (p ∷ ps) []) s 1 (length (p ∷ ps)) alive1 in
+        absurd (grind only (dead, alive))
+    | inr plain ↦
+        let matched : (seg_match p s ≡ true) ⊎ (seg_match p s ≡ false) = grind in
+        elim matched [
+          | inl hit ↦
+              let on : get_or (row_after (p ∷ ps) []) 0 false ≡ true = start-head (p ∷ ps) in
+              let sized : 1 < length (falses (suc (length (p ∷ ps)))) =
+                rw (length-falses (suc (length (p ∷ ps)))) (grind) in
+              let first : step_upto (p ∷ ps) (row_after (p ∷ ps) []) s 1
+                  ≡ set (falses (suc (length (p ∷ ps)))) 1 true =
+                grind (on, plain, hit) in
+              let alive1 : any_flag (step_upto (p ∷ ps) (row_after (p ∷ ps) []) s 1) ≡ true =
+                ap any_flag first
+                ∙ any_flag-set (falses (suc (length (p ∷ ps)))) 1 sized in
+              let alive = step-keeps (p ∷ ps) (row_after (p ∷ ps) []) s 1 (length (p ∷ ps)) alive1 in
+              absurd (grind only (dead, alive))
+          | inr miss ↦ grind (plain, miss)
+        ]
+  ]
+
+-- Later transitions only turn flags on, so a row that already has one keeps one.
+pub glob_from-nil : (pat : List (List ℕ)) (at : List Bool)
+    → glob_from pat at [] ≡ get_or at (length pat) false
+glob_from-nil pat at = refl
+
+pub glob_from-hit : (pat : List (List ℕ)) (at : List Bool) (s : List ℕ) (ss : List (List ℕ))
+    → get_or at (length pat) false ≡ true
+    → glob_from pat at (s ∷ ss) ≡ true
+glob_from-hit pat at s ss on = grind (on)
+
+pub glob_from-dead : (pat : List (List ℕ)) (at : List Bool) (s : List ℕ) (ss : List (List ℕ))
+    → get_or at (length pat) false ≡ false
+    → any_flag (step_row pat at s) ≡ false
+    → glob_from pat at (s ∷ ss) ≡ false
+glob_from-dead pat at s ss off dead = grind (off, dead)
+
+pub glob_from-step : (pat : List (List ℕ)) (at : List Bool) (s : List ℕ) (ss : List (List ℕ))
+    → get_or at (length pat) false ≡ false
+    → any_flag (step_row pat at s) ≡ true
+    → glob_from pat at (s ∷ ss) ≡ glob_from pat (settled pat (step_row pat at s)) ss
+glob_from-step pat at s ss off reached = grind (off, reached)
+
+pub reading-nil : (pat : List (List ℕ))
+    → reading_ok pat (row_after pat []) [] ≡ true
+reading-nil pat = refl
+
+pub step_upto-zero : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ)
+    → step_upto pat at seg 0 ≡ falses (suc (length pat))
+step_upto-zero pat at seg = refl
+
+pub step_upto-suc : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ)
+    → step_upto pat at seg (suc i) ≡ apply_step pat at seg i (step_upto pat at seg i)
+step_upto-suc pat at seg i = refl
+
+pub bytes_of_refs-nil : bytes_of_refs [] ≡ []
+bytes_of_refs-nil = refl
+
+pub bytes_of_refs-append : (xs ys : List _)
+    → bytes_of_refs (xs ++ ys) ≡ bytes_of_refs xs ++ bytes_of_refs ys
+bytes_of_refs-append [] ys = refl
+bytes_of_refs-append (x ∷ xs) ys =
+  ap (λ rest. x.now ∷ rest) (bytes_of_refs-append xs ys)
+
+-- Reading one more segment keeps the matcher in a reading state.
+reading-from-snoc : (pat : List (List ℕ)) (at : List Bool) (seen : List (List ℕ)) (s : List ℕ)
+    → reading_ok pat at seen ≡ true
+    → get_or (row_from pat at seen) (length pat) false ≡ false
+    → any_flag (step_row pat (row_from pat at seen) s) ≡ true
+    → reading_ok pat at (seen ++ [ s ]) ≡ true
+reading-from-snoc pat at [] s ready off reached = grind (off, reached)
+reading-from-snoc pat at (t ∷ ts) s ready off reached =
+  let head : (not (get_or at (length pat) false) && any_flag (step_row pat at t)) ≡ true =
+    grind only ready in
+  let tail-ready : reading_ok pat (settled pat (step_row pat at t)) ts ≡ true = grind only ready in
+  let ih = reading-from-snoc pat (settled pat (step_row pat at t)) ts s tail-ready off reached in
+  grind (head, ih)
+
+pub reading-snoc : (pat seen : List (List ℕ)) (s : List ℕ)
+    → reading_ok pat (row_after pat []) seen ≡ true
+    → get_or (row_after pat seen) (length pat) false ≡ false
+    → any_flag (step_row pat (row_after pat seen) s) ≡ true
+    → reading_ok pat (row_after pat []) (seen ++ [ s ]) ≡ true
+reading-snoc pat seen s ready off reached =
+  reading-from-snoc pat (row_after pat []) seen s ready off reached
+
+-- ---- Flags mean a match of a pattern prefix, or a `**` that is still open
+
+-- A `**` at `j ≤ k` was reached on a proper prefix, and every segment from `j` to `k`
+-- is a `**`, so the flag stays on.
+held-from : List (List ℕ) → (ℕ → Bool) → ℕ → Bool
+held-from pat prior zero =
+  cond (ltb zero (length pat)) (is_starstar (get_or pat zero []) && prior zero) false
+held-from pat prior (suc k) =
+  cond (ltb (suc k) (length pat)) (is_starstar (get_or pat (suc k) []) && prior (suc k)) false
+  || (held-from pat prior k && is_starstar (get_or pat k []))
+
+-- `front ++ rest` is the path. While `rest` is nonempty, `front` is a proper
+-- prefix. `smaller` is the flag meaning at the fuel below this path.
+or-walk : (List (List ℕ) → ℕ → Bool) → List (List ℕ) → List (List ℕ) → ℕ → Bool
+or-walk _ _ [] _ = false
+or-walk smaller front (t ∷ rest) k =
+  smaller front k || or-walk smaller (front ++ [ t ]) rest k
+
+-- `means-at n` is the flag meaning for paths of length at most `n`. A proper
+-- prefix is shorter, so the walk asks `means-at` at the smaller fuel.
+pub means-at : ℕ → List (List ℕ) → List (List ℕ) → ℕ → Bool
+means-at zero pat [] k = glob_exact (take k pat) []
+means-at zero _ (_ ∷ _) _ = false
+means-at (suc _) pat [] k = glob_exact (take k pat) []
+means-at (suc fuel) pat (s ∷ ss) k =
+  glob_exact (take k pat) (s ∷ ss)
+  || held-from pat (λ j. or-walk (λ front i. means-at fuel pat front i) [] (s ∷ ss) j) k
+
+abbrev means : List (List ℕ) → List (List ℕ) → ℕ → Bool
+means pat path k = means-at (length path) pat path k
+
+ne-suc : (k : ℕ) → k ≢ suc k
+ne-suc zero same = suc-ne-zero zero (sym same)
+ne-suc (suc k) same = ne-suc k (grind only same)
+
+or-true-left : (b : Bool) → (true || b) ≡ true
+or-true-left true = refl
+or-true-left false = refl
+
+or-false-left : (b : Bool) → (false || b) ≡ b
+or-false-left true = refl
+or-false-left false = refl
+
+and-true-right : (b : Bool) → (b && true) ≡ b
+and-true-right true = refl
+and-true-right false = refl
+
+-- A walk whose fronts are no longer than the fuel reads the same flags from
+-- either fuel, once both fuels are large enough for those fronts.
+or-walk-same : (fuel other : ℕ) (pat : List (List ℕ)) (front rest : List (List ℕ)) (k : ℕ)
+    → ((piece : List (List ℕ)) → length piece ≤ fuel → length piece ≤ other
+        → means-at fuel pat piece k ≡ means-at other pat piece k)
+    → length front + length rest ≤ suc fuel
+    → length front + length rest ≤ suc other
+    → or-walk (λ piece i. means-at fuel pat piece i) front rest k
+      ≡ or-walk (λ piece i. means-at other pat piece i) front rest k
+unfolding or-walk
+or-walk-same fuel other pat front [] k _ _ _ = refl
+or-walk-same fuel other pat front (t ∷ rest) k same short-fuel short-other =
+  let here-fuel : length front ≤ fuel = grind only short-fuel in
+  let here-other : length front ≤ other = grind only short-other in
+  let head = same front here-fuel here-other in
+  let grown : length (front ++ [ t ]) ≡ suc (length front) =
+    length-append front [ t ] ∙ plus-one (length front) in
+  let tail-fuel : length (front ++ [ t ]) + length rest ≤ suc fuel =
+    grind (grown, short-fuel) in
+  let tail-other : length (front ++ [ t ]) + length rest ≤ suc other =
+    grind (grown, short-other) in
+  let tail = or-walk-same fuel other pat (front ++ [ t ]) rest k same tail-fuel tail-other in
+  ap (λ b. b || or-walk (λ piece i. means-at fuel pat piece i) (front ++ [ t ]) rest k) head
+  ∙ ap (λ b. means-at other pat front k || b) tail
+
+held-same : (pat : List (List ℕ)) (prior other : ℕ → Bool) (k : ℕ)
+    → ((j : ℕ) → j ≤ k → prior j ≡ other j)
+    → held-from pat prior k ≡ held-from pat other k
+unfolding held-from
+held-same pat prior other zero same =
+  let ways : (ltb zero (length pat) ≡ true) ⊎ (ltb zero (length pat) ≡ false) = grind in
+  elim ways [
+    | inl inside ↦
+        ap (λ b. cond b (is_starstar (get_or pat zero []) && prior zero) false) inside
+        ∙ ap (λ b. is_starstar (get_or pat zero []) && b) (same zero (grind))
+        ∙ sym (ap (λ b. cond b (is_starstar (get_or pat zero []) && other zero) false) inside)
+    | inr outside ↦
+        ap (λ b. cond b (is_starstar (get_or pat zero []) && prior zero) false) outside
+        ∙ sym (ap (λ b. cond b (is_starstar (get_or pat zero []) && other zero) false) outside)
+  ]
+held-same pat prior other (suc k) same =
+  let ih = held-same pat prior other k (λ j below. same j (grind only below)) in
+  let ways : (ltb (suc k) (length pat) ≡ true) ⊎ (ltb (suc k) (length pat) ≡ false) = grind in
+  elim ways [
+    | inl inside ↦
+        ap (λ b. cond b (is_starstar (get_or pat (suc k) []) && prior (suc k)) false
+              || (held-from pat prior k && is_starstar (get_or pat k []))) inside
+        ∙ ap (λ b. (is_starstar (get_or pat (suc k) []) && b)
+              || (held-from pat prior k && is_starstar (get_or pat k [])))
+            (same (suc k) (le_refl (suc k)))
+        ∙ ap (λ b. (is_starstar (get_or pat (suc k) []) && other (suc k))
+              || (b && is_starstar (get_or pat k []))) ih
+        ∙ sym (ap (λ b. cond b (is_starstar (get_or pat (suc k) []) && other (suc k)) false
+              || (held-from pat other k && is_starstar (get_or pat k []))) inside)
+    | inr outside ↦
+        ap (λ b. cond b (is_starstar (get_or pat (suc k) []) && prior (suc k)) false
+              || (held-from pat prior k && is_starstar (get_or pat k []))) outside
+        ∙ ap (λ b. false || (b && is_starstar (get_or pat k []))) ih
+        ∙ sym (ap (λ b. cond b (is_starstar (get_or pat (suc k) []) && other (suc k)) false
+              || (held-from pat other k && is_starstar (get_or pat k []))) outside)
+  ]
+
+walk-at : (fuel other : ℕ) (pat path : List (List ℕ)) (j : ℕ)
+    → ((piece : List (List ℕ)) (i : ℕ) → length piece ≤ fuel → length piece ≤ other
+        → means-at fuel pat piece i ≡ means-at other pat piece i)
+    → length path ≤ suc fuel
+    → length path ≤ suc other
+    → or-walk (λ piece i. means-at fuel pat piece i) [] path j
+      ≡ or-walk (λ piece i. means-at other pat piece i) [] path j
+walk-at fuel other pat path j same short-fuel short-other =
+  or-walk-same fuel other pat [] path j (λ piece a b. same piece j a b)
+    (grind only short-fuel) (grind only short-other)
+
+-- Two fuels that both cover the path give the same flag meaning.
+means-below : (fuel m : ℕ) (pat path : List (List ℕ)) (k : ℕ)
+    → m ≤ fuel
+    → length path ≤ m
+    → means-at m pat path k ≡ means-at fuel pat path k
+unfolding means-at
+means-below zero zero pat [] k _ _ = refl
+means-below zero zero pat (_ ∷ _) k _ short = absurd (not-suc-le-zero short)
+means-below zero (suc _) pat _ k below _ = absurd (not-suc-le-zero below)
+means-below (suc _) zero pat [] k _ _ = refl
+means-below (suc _) zero pat (_ ∷ _) k _ short = absurd (not-suc-le-zero short)
+means-below (suc _) (suc _) pat [] k _ _ = refl
+means-below (suc fuel) (suc m) pat (s ∷ ss) k below short =
+  let m-below : m ≤ fuel = le_of_suc-le-suc below in
+  let rest-short : length ss ≤ m = le_of_suc-le-suc short in
+  let same : (piece : List (List ℕ)) (j : ℕ) → length piece ≤ m → length piece ≤ fuel
+      → means-at m pat piece j ≡ means-at fuel pat piece j =
+    λ piece j under-m under-fuel. means-below fuel m pat piece j m-below under-m in
+  let held = held-same pat
+    (λ j. or-walk (λ piece i. means-at m pat piece i) [] (s ∷ ss) j)
+    (λ j. or-walk (λ piece i. means-at fuel pat piece i) [] (s ∷ ss) j)
+    k (λ j _. walk-at m fuel pat (s ∷ ss) j same short (grind only (short, m-below))) in
+  ap (λ b. glob_exact (take k pat) (s ∷ ss) || b) held
+
+-- Extra fuel does not change the flag meaning, once the fuel covers the path.
+means-stable : (fuel : ℕ) (pat path : List (List ℕ)) (k : ℕ)
+    → length path ≤ fuel
+    → means-at fuel pat path k ≡ means pat path k
+means-stable fuel pat path k short =
+  sym (means-below fuel (length path) pat path k short (le_refl (length path)))
+
+
+-- A transition writes only its own index, or the next one.
+apply-get-later : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i k : ℕ) (row : List Bool)
+    → i < k
+    → suc i < k
+    → get_or (apply_step pat at seg i row) k false ≡ get_or row k false
+apply-get-later pat at seg i k row before next =
+  let ways : (get_or at i false ≡ true) ⊎ (get_or at i false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let stars : (is_starstar (get_or pat i []) ≡ true) ⊎ (is_starstar (get_or pat i []) ≡ false) = grind in
+        elim stars [
+          | inl starry ↦
+              let written : apply_step pat at seg i row ≡ set row i true = grind (on, starry) in
+              ap (λ flags. get_or flags k false) written
+              ∙ get_or-set-ne row i k true false (ne_of_lt before)
+          | inr plain ↦
+              let hit : (seg_match (get_or pat i []) seg ≡ true) ⊎ (seg_match (get_or pat i []) seg ≡ false) = grind in
+              elim hit [
+                | inl matched ↦
+                    let written : apply_step pat at seg i row ≡ set row (suc i) true =
+                      grind (on, plain, matched) in
+                    ap (λ flags. get_or flags k false) written
+                    ∙ get_or-set-ne row (suc i) k true false (ne_of_lt next)
+                | inr missed ↦
+                    let same : apply_step pat at seg i row ≡ row = grind (on, plain, missed) in
+                    ap (λ flags. get_or flags k false) same
+              ]
+        ]
+    | inr off ↦
+        let same : apply_step pat at seg i row ≡ row = grind (off) in
+        ap (λ flags. get_or flags k false) same
+  ]
+
+apply-get-other : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i k : ℕ) (row : List Bool)
+    → i ≢ k
+    → suc i ≢ k
+    → get_or (apply_step pat at seg i row) k false ≡ get_or row k false
+apply-get-other pat at seg i k row not-here not-next =
+  let ways : (get_or at i false ≡ true) ⊎ (get_or at i false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let stars : (is_starstar (get_or pat i []) ≡ true) ⊎ (is_starstar (get_or pat i []) ≡ false) = grind in
+        elim stars [
+          | inl starry ↦
+              let written : apply_step pat at seg i row ≡ set row i true = grind (on, starry) in
+              ap (λ flags. get_or flags k false) written
+              ∙ get_or-set-ne row i k true false not-here
+          | inr plain ↦
+              let hit : (seg_match (get_or pat i []) seg ≡ true) ⊎ (seg_match (get_or pat i []) seg ≡ false) = grind in
+              elim hit [
+                | inl matched ↦
+                    let written : apply_step pat at seg i row ≡ set row (suc i) true =
+                      grind (on, plain, matched) in
+                    ap (λ flags. get_or flags k false) written
+                    ∙ get_or-set-ne row (suc i) k true false not-next
+                | inr missed ↦
+                    let same : apply_step pat at seg i row ≡ row = grind (on, plain, missed) in
+                    ap (λ flags. get_or flags k false) same
+              ]
+        ]
+    | inr off ↦
+        let same : apply_step pat at seg i row ≡ row = grind (off) in
+        ap (λ flags. get_or flags k false) same
+  ]
+
+-- Flags past the transitions already taken are still false.
+upto-fresh : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i k : ℕ)
+    → i < k
+    → get_or (step_upto pat at seg i) k false ≡ false
+upto-fresh pat at seg zero k above = get_or-falses (suc (length pat)) k
+upto-fresh pat at seg (suc i) k above =
+  let earlier : i < k = grind only above in
+  let kept : get_or (step_upto pat at seg i) k false ≡ false = upto-fresh pat at seg i k earlier in
+  apply-get-later pat at seg i k (step_upto pat at seg i) earlier above ∙ kept
+
+-- After the first transition, later ones do not touch flag 0.
+upto-keeps-zero : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ)
+    → get_or (step_upto pat at seg (suc i)) 0 false ≡ get_or (step_upto pat at seg 1) 0 false
+upto-keeps-zero pat at seg zero = refl
+upto-keeps-zero pat at seg (suc i) =
+  apply-get-other pat at seg (suc i) 0 (step_upto pat at seg (suc i))
+    (suc-ne-zero i) (suc-ne-zero (suc i))
+  ∙ upto-keeps-zero pat at seg i
+
+-- Flag 0 of a step is on only when the first pattern segment is a reached `**`.
+step-flag-zero : (p : List ℕ) (ps : List (List ℕ)) (at : List Bool) (seg : List ℕ)
+    → get_or (step_row (p ∷ ps) at seg) 0 false ≡ (get_or at 0 false && is_starstar p)
+step-flag-zero p ps at seg =
+  let kept = upto-keeps-zero (p ∷ ps) at seg (length ps) in
+  let first : step_upto (p ∷ ps) at seg 1 ≡ apply_step (p ∷ ps) at seg 0 (falses (suc (length (p ∷ ps)))) =
+    refl in
+  let ways : (get_or at 0 false ≡ true) ⊎ (get_or at 0 false ≡ false) = grind in
+  let stars : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  let opened : get_or (p ∷ ps) 0 [] ≡ p = refl in
+  kept
+  ∙ ap (λ row. get_or row 0 false) first
+  ∙ elim ways [
+      | inl on ↦
+          elim stars [
+            | inl starry ↦
+                let star-at : is_starstar (get_or (p ∷ ps) 0 []) ≡ true = subst (λ s. is_starstar s ≡ true) (sym opened) starry in
+                let written : apply_step (p ∷ ps) at seg 0 (falses (suc (length (p ∷ ps))))
+                    ≡ set (falses (suc (length (p ∷ ps)))) 0 true = grind (on, star-at) in
+                let inside : 0 < length (falses (suc (length (p ∷ ps)))) = grind in
+                ap (λ row. get_or row 0 false) written
+                ∙ get_or-set_same (falses (suc (length (p ∷ ps)))) 0 true false inside
+                ∙ sym (grind (on, starry))
+            | inr plain ↦
+                let star-at : is_starstar (get_or (p ∷ ps) 0 []) ≡ false = subst (λ s. is_starstar s ≡ false) (sym opened) plain in
+                let hit : (seg_match p seg ≡ true) ⊎ (seg_match p seg ≡ false) = grind in
+                elim hit [
+                  | inl matched ↦
+                      let match-at : seg_match (get_or (p ∷ ps) 0 []) seg ≡ true =
+                        subst (λ s. seg_match s seg ≡ true) (sym opened) matched in
+                      let written : apply_step (p ∷ ps) at seg 0 (falses (suc (length (p ∷ ps))))
+                          ≡ set (falses (suc (length (p ∷ ps)))) 1 true = grind (on, star-at, match-at) in
+                      ap (λ row. get_or row 0 false) written
+                      ∙ get_or-set-ne (falses (suc (length (p ∷ ps)))) 1 0 true false (suc-ne-zero 0)
+                      ∙ get_or-falses (suc (length (p ∷ ps))) 0
+                      ∙ sym (grind (plain))
+                  | inr missed ↦
+                      let match-at : seg_match (get_or (p ∷ ps) 0 []) seg ≡ false =
+                        subst (λ s. seg_match s seg ≡ false) (sym opened) missed in
+                      let same : apply_step (p ∷ ps) at seg 0 (falses (suc (length (p ∷ ps))))
+                          ≡ falses (suc (length (p ∷ ps))) = grind (on, star-at, match-at) in
+                      ap (λ row. get_or row 0 false) same
+                      ∙ get_or-falses (suc (length (p ∷ ps))) 0
+                      ∙ sym (grind (plain))
+                ]
+          ]
+      | inr off ↦
+          let same : apply_step (p ∷ ps) at seg 0 (falses (suc (length (p ∷ ps))))
+              ≡ falses (suc (length (p ∷ ps))) = grind (off) in
+          ap (λ row. get_or row 0 false) same
+          ∙ get_or-falses (suc (length (p ∷ ps))) 0
+          ∙ sym (grind (off))
+    ]
+
+-- Once transition `j` has run, later transitions do not touch flag `j`.
+upto-final : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (j n : ℕ)
+    → get_or (step_upto pat at seg (suc j + n)) j false ≡ get_or (step_upto pat at seg (suc j)) j false
+upto-final pat at seg j zero =
+  subst (λ m. get_or (step_upto pat at seg m) j false ≡ get_or (step_upto pat at seg (suc j)) j false)
+    (sym (add-zero (suc j))) refl
+upto-final pat at seg j (suc n) =
+  let index = suc j + n in
+  let past : j < index = grind in
+  let stepped : step_upto pat at seg (suc index) ≡ apply_step pat at seg index (step_upto pat at seg index) =
+    refl in
+  let same-index : suc j + suc n ≡ suc index = add-suc (suc j) n in
+  subst (λ m. get_or (step_upto pat at seg m) j false ≡ get_or (step_upto pat at seg (suc j)) j false)
+    (sym same-index)
+    (ap (λ row. get_or row j false) stepped
+      ∙ apply-get-other pat at seg index j (step_upto pat at seg index)
+          (ne_of_gt past) (ne_of_gt (grind only past))
+      ∙ upto-final pat at seg j n)
+
+-- A match writes the next flag, and leaves it false when the match does not fire.
+match-writes : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (k : ℕ) (row : List Bool)
+    → get_or row (suc k) false ≡ false
+    → suc k < length row
+    → get_or (apply_step pat at seg k row) (suc k) false
+      ≡ (get_or at k false && not (is_starstar (get_or pat k [])) && seg_match (get_or pat k []) seg)
+match-writes pat at seg k row quiet inside =
+  let ways : (get_or at k false ≡ true) ⊎ (get_or at k false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let stars : (is_starstar (get_or pat k []) ≡ true) ⊎ (is_starstar (get_or pat k []) ≡ false) = grind in
+        elim stars [
+          | inl starry ↦
+              let written : apply_step pat at seg k row ≡ set row k true = grind (on, starry) in
+              ap (λ flags. get_or flags (suc k) false) written
+              ∙ get_or-set-ne row k (suc k) true false (ne-suc k)
+              ∙ quiet
+              ∙ sym (grind (starry))
+          | inr plain ↦
+              let hit : (seg_match (get_or pat k []) seg ≡ true) ⊎ (seg_match (get_or pat k []) seg ≡ false) = grind in
+              elim hit [
+                | inl matched ↦
+                    let written : apply_step pat at seg k row ≡ set row (suc k) true =
+                      grind (on, plain, matched) in
+                    ap (λ flags. get_or flags (suc k) false) written
+                    ∙ get_or-set_same row (suc k) true false inside
+                    ∙ sym (grind (on, plain, matched))
+                | inr missed ↦
+                    let same : apply_step pat at seg k row ≡ row = grind (on, plain, missed) in
+                    ap (λ flags. get_or flags (suc k) false) same ∙ quiet ∙ sym (grind (missed))
+              ]
+        ]
+    | inr off ↦
+        let same : apply_step pat at seg k row ≡ row = grind (off) in
+        ap (λ flags. get_or flags (suc k) false) same ∙ quiet ∙ sym (grind (off))
+  ]
+
+-- A reached `**` turns its own flag on; otherwise the flag stays as it was.
+star-writes : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (i : ℕ) (row : List Bool)
+    → i < length row
+    → get_or (apply_step pat at seg i row) i false
+      ≡ ((get_or at i false && is_starstar (get_or pat i [])) || get_or row i false)
+star-writes pat at seg i row inside =
+  let ways : (get_or at i false ≡ true) ⊎ (get_or at i false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let stars : (is_starstar (get_or pat i []) ≡ true) ⊎ (is_starstar (get_or pat i []) ≡ false) = grind in
+        elim stars [
+          | inl starry ↦
+              let written : apply_step pat at seg i row ≡ set row i true = grind (on, starry) in
+              ap (λ flags. get_or flags i false) written
+              ∙ get_or-set_same row i true false inside
+              ∙ sym (grind (on, starry))
+          | inr plain ↦
+              let hit : (seg_match (get_or pat i []) seg ≡ true) ⊎ (seg_match (get_or pat i []) seg ≡ false) = grind in
+              elim hit [
+                | inl matched ↦
+                    let written : apply_step pat at seg i row ≡ set row (suc i) true =
+                      grind (on, plain, matched) in
+                    ap (λ flags. get_or flags i false) written
+                    ∙ get_or-set-ne row (suc i) i true false (ne_of_gt (grind))
+                    ∙ sym (grind (plain))
+                | inr missed ↦
+                    let same : apply_step pat at seg i row ≡ row = grind (on, plain, missed) in
+                    ap (λ flags. get_or flags i false) same ∙ sym (grind (plain))
+              ]
+        ]
+    | inr off ↦
+        let same : apply_step pat at seg i row ≡ row = grind (off) in
+        ap (λ flags. get_or flags i false) same ∙ sym (grind (off))
+  ]
+
+-- Flag `suc k` of a step: a reached `**` here, or a match of the segment before.
+step-flag-suc : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (k : ℕ)
+    → suc k < length pat
+    → get_or (step_row pat at seg) (suc k) false
+      ≡ ((get_or at (suc k) false && is_starstar (get_or pat (suc k) []))
+        || (get_or at k false && not (is_starstar (get_or pat k [])) && seg_match (get_or pat k []) seg))
+step-flag-suc pat at seg k inside =
+  let room : suc (suc k) ≤ length pat = grind only inside in
+  let reached : suc (suc k) + (length pat - suc (suc k)) ≡ length pat = grind only room in
+  let whole : get_or (step_row pat at seg) (suc k) false
+      ≡ get_or (step_upto pat at seg (length pat)) (suc k) false = refl in
+  let settled-at : get_or (step_upto pat at seg (length pat)) (suc k) false
+      ≡ get_or (step_upto pat at seg (suc (suc k))) (suc k) false =
+    subst (λ m. get_or (step_upto pat at seg m) (suc k) false
+        ≡ get_or (step_upto pat at seg (suc (suc k))) (suc k) false)
+      reached (upto-final pat at seg (suc k) (length pat - suc (suc k))) in
+  let opened : step_upto pat at seg (suc k) ≡ apply_step pat at seg k (step_upto pat at seg k) = refl in
+  let quiet : get_or (step_upto pat at seg k) (suc k) false ≡ false =
+    upto-fresh pat at seg k (suc k) (grind) in
+  let sized : length (step_upto pat at seg k) ≡ suc (length pat) = length-step_upto pat at seg k in
+  let wide : suc k < length (step_upto pat at seg k) = grind (sized, inside) in
+  let sized-next : length (step_upto pat at seg (suc k)) ≡ suc (length pat) =
+    length-step_upto pat at seg (suc k) in
+  let wide-next : suc k < length (step_upto pat at seg (suc k)) = grind (sized-next, inside) in
+  let after-match : get_or (step_upto pat at seg (suc k)) (suc k) false
+      ≡ (get_or at k false && not (is_starstar (get_or pat k [])) && seg_match (get_or pat k []) seg) =
+    ap (λ row. get_or row (suc k) false) opened
+    ∙ match-writes pat at seg k (step_upto pat at seg k) quiet wide in
+  let last : step_upto pat at seg (suc (suc k))
+      ≡ apply_step pat at seg (suc k) (step_upto pat at seg (suc k)) = refl in
+  whole ∙ settled-at ∙ ap (λ row. get_or row (suc k) false) last
+  ∙ star-writes pat at seg (suc k) (step_upto pat at seg (suc k)) wide-next
+  ∙ ap (λ b. (get_or at (suc k) false && is_starstar (get_or pat (suc k) [])) || b) after-match
+
+-- The end flag of a step is on only when the last pattern segment matches.
+step-flag-end : (p : List ℕ) (ps : List (List ℕ)) (at : List Bool) (seg : List ℕ)
+    → get_or (step_row (p ∷ ps) at seg) (suc (length ps)) false
+      ≡ (get_or at (length ps) false
+        && not (is_starstar (get_or (p ∷ ps) (length ps) []))
+        && seg_match (get_or (p ∷ ps) (length ps) []) seg)
+step-flag-end p ps at seg =
+  let last : step_upto (p ∷ ps) at seg (suc (length ps))
+      ≡ apply_step (p ∷ ps) at seg (length ps) (step_upto (p ∷ ps) at seg (length ps)) = refl in
+  let quiet : get_or (step_upto (p ∷ ps) at seg (length ps)) (suc (length ps)) false ≡ false =
+    upto-fresh (p ∷ ps) at seg (length ps) (suc (length ps)) (grind) in
+  let sized : length (step_upto (p ∷ ps) at seg (length ps)) ≡ suc (length (p ∷ ps)) =
+    length-step_upto (p ∷ ps) at seg (length ps) in
+  let wide : suc (length ps) < length (step_upto (p ∷ ps) at seg (length ps)) = grind only sized in
+  ap (λ row. get_or row (suc (length ps)) false) last
+  ∙ match-writes (p ∷ ps) at seg (length ps) (step_upto (p ∷ ps) at seg (length ps)) quiet wide
+
+step-flag-empty : (at : List Bool) (seg : List ℕ)
+    → get_or (step_row [] at seg) 0 false ≡ false
+step-flag-empty at seg = get_or-falses 1 0
+
+-- Settle leaves flag 0 as it was.
+settle-flag-zero : (pat : List (List ℕ)) (at : List Bool)
+    → length at ≡ length pat + 1
+    → get_or (settled pat at) 0 false ≡ get_or at 0 false
+settle-flag-zero [] at sized = refl
+settle-flag-zero (_ ∷ _) [] sized = absurd (grind only sized)
+settle-flag-zero (_ ∷ _) (_ ∷ []) sized = absurd (grind only sized)
+settle-flag-zero (_ ∷ _) (_ ∷ _ ∷ _) _ = refl
+
+-- Settle turns flag `suc k` on when it was already on, or when flag `k` is on
+-- after settle and segment `k` is `**`.
+settle-flag-suc : (pat : List (List ℕ)) (at : List Bool) (k : ℕ)
+    → length at ≡ length pat + 1
+    → suc k ≤ length pat
+    → get_or (settled pat at) (suc k) false
+      ≡ (get_or at (suc k) false
+        || (get_or (settled pat at) k false && is_starstar (get_or pat k [])))
+settle-flag-suc [] at k sized below = absurd (not-suc-le-zero below)
+settle-flag-suc (_ ∷ _) [] k sized _ = absurd (grind only sized)
+settle-flag-suc (_ ∷ _) (_ ∷ []) k sized _ = absurd (grind only sized)
+settle-flag-suc (p ∷ ps) (a ∷ b ∷ rest) zero sized _ =
+  let opened : settled (p ∷ ps) (a ∷ b ∷ rest)
+      ≡ a ∷ settled ps ((((a && is_starstar p) || b)) ∷ rest) = refl in
+  let tail : get_or (settled ps ((((a && is_starstar p) || b)) ∷ rest)) 0 false
+      ≡ ((a && is_starstar p) || b) =
+    settle-flag-zero ps ((((a && is_starstar p) || b)) ∷ rest) (grind only sized) in
+  ap (λ row. get_or row 1 false) opened ∙ tail ∙ grind
+settle-flag-suc (p ∷ ps) (a ∷ b ∷ rest) (suc k) sized below =
+  let opened : settled (p ∷ ps) (a ∷ b ∷ rest)
+      ≡ a ∷ settled ps ((((a && is_starstar p) || b)) ∷ rest) = refl in
+  let ih = settle-flag-suc ps ((((a && is_starstar p) || b)) ∷ rest) k (grind only sized)
+    (le_of_suc-le-suc below) in
+  let tail-zero : get_or (settled ps ((((a && is_starstar p) || b)) ∷ rest)) 0 false
+      ≡ ((a && is_starstar p) || b) =
+    settle-flag-zero ps ((((a && is_starstar p) || b)) ∷ rest) (grind only sized) in
+  ap (λ row. get_or row (suc (suc k)) false) opened ∙ ih ∙ grind
+
+length-snoc : {A : Type 0} (xs : List A) (x : A) → length (xs ++ [ x ]) ≡ suc (length xs)
+length-snoc xs x = length-append xs [ x ] ∙ plus-one (length xs)
+
+-- A proper prefix of `path` is a flag meaning at the fuel below `path`.
+prior : List (List ℕ) → List (List ℕ) → ℕ → Bool
+prior _ [] _ = false
+prior pat (s ∷ ss) k = or-walk (λ front i. means pat front i) [] (s ∷ ss) k
+
+or-walk-means : (fuel : ℕ) (pat front rest : List (List ℕ)) (k : ℕ)
+    → length front + length rest ≤ suc fuel
+    → or-walk (λ piece i. means-at fuel pat piece i) front rest k
+      ≡ or-walk (λ piece i. means pat piece i) front rest k
+unfolding or-walk
+or-walk-means fuel pat front [] k _ = refl
+or-walk-means fuel pat front (t ∷ rest) k short =
+  let here : length front ≤ fuel = grind only short in
+  let head = means-stable fuel pat front k here in
+  let grown : length (front ++ [ t ]) ≡ suc (length front) = length-snoc front t in
+  let tail-short : length (front ++ [ t ]) + length rest ≤ suc fuel = grind (grown, short) in
+  let tail = or-walk-means fuel pat (front ++ [ t ]) rest k tail-short in
+  ap (λ b. b || or-walk (λ piece i. means-at fuel pat piece i) (front ++ [ t ]) rest k) head
+  ∙ ap (λ b. means pat front k || b) tail
+
+means-nil : (pat : List (List ℕ)) (k : ℕ) → means pat [] k ≡ glob_exact (take k pat) []
+unfolding means-at
+means-nil pat k = refl
+
+or-walk-snoc : (pat front rest : List (List ℕ)) (s : List ℕ) (k : ℕ)
+    → or-walk (λ piece i. means pat piece i) front (rest ++ [ s ]) k
+      ≡ (or-walk (λ piece i. means pat piece i) front rest k || means pat (front ++ rest) k)
+unfolding or-walk
+or-walk-snoc pat front [] s k =
+  grind ∙ ap (λ piece. false || means pat piece k) (sym (append-nil front))
+or-walk-snoc pat front (t ∷ rest) s k =
+  let ih = or-walk-snoc pat (front ++ [ t ]) rest s k in
+  let joined : (front ++ [ t ]) ++ rest ≡ front ++ (t ∷ rest) = append_assoc front [ t ] rest in
+  ap (λ b. means pat front k || b) ih
+  ∙ grind
+  ∙ ap (λ piece. or-walk (λ front i. means pat front i) front (t ∷ rest) k || means pat piece k) joined
+
+means-cons : (pat : List (List ℕ)) (s : List ℕ) (ss : List (List ℕ)) (k : ℕ)
+    → means pat (s ∷ ss) k
+      ≡ (glob_exact (take k pat) (s ∷ ss) || held-from pat (prior pat (s ∷ ss)) k)
+unfolding means-at prior
+means-cons pat s ss k =
+  let held = held-same pat
+    (λ j. or-walk (λ piece i. means-at (length ss) pat piece i) [] (s ∷ ss) j)
+    (prior pat (s ∷ ss))
+    k (λ j _. or-walk-means (length ss) pat [] (s ∷ ss) j (grind)) in
+  ap (λ b. glob_exact (take k pat) (s ∷ ss) || b) held
+
+-- Reading one more segment adds the path read so far to the proper prefixes.
+prior-snoc : (pat seen : List (List ℕ)) (s : List ℕ) (k : ℕ)
+    → prior pat (seen ++ [ s ]) k ≡ (prior pat seen k || means pat seen k)
+unfolding prior or-walk
+prior-snoc pat [] s k = grind
+prior-snoc pat (t ∷ ts) s k =
+  or-walk-snoc pat [] (t ∷ ts) s k
+
+exact-empty-nil : glob_exact [] [] ≡ true
+exact-empty-nil = refl
+
+exact-empty-cons : (s : List ℕ) (ss : List (List ℕ)) → glob_exact [] (s ∷ ss) ≡ false
+exact-empty-cons s ss = refl
+
+take-zero : {A : Type 0} (xs : List A) → take 0 xs ≡ []
+take-zero xs = refl
+
+snoc-cons : (seen : List (List ℕ)) (s : List ℕ)
+    → (t : List ℕ) × (ts : List (List ℕ)) × (seen ++ [ s ] ≡ (t ∷ ts))
+snoc-cons [] s = (s, [], refl)
+snoc-cons (t ∷ ts) s = (t, ts ++ [ s ], refl)
+
+means-snoc-empty : (seen : List (List ℕ)) (s : List ℕ) → means [] (seen ++ [ s ]) 0 ≡ false
+unfolding held-from prior snoc-cons
+means-snoc-empty seen s =
+  let cons = snoc-cons seen s in
+  subst (λ path. means [] path 0 ≡ false) (sym cons.2)
+    (means-cons [] cons.0 cons.1 0 ∙ grind)
+
+-- Flag 0 after one more segment, from the meaning of the path so far.
+flag-zero-means : (p : List ℕ) (ps seen : List (List ℕ)) (s : List ℕ)
+    → (means (p ∷ ps) seen 0 && is_starstar p) ≡ means (p ∷ ps) (seen ++ [ s ]) 0
+unfolding means-at snoc-cons held-from or-walk prior
+flag-zero-means p ps [] s =
+  let start : means (p ∷ ps) [] 0 ≡ true = means-nil (p ∷ ps) 0 in
+  let cons = snoc-cons [] s in
+  let next = means-cons (p ∷ ps) s [] 0 in
+  subst (λ path. (means (p ∷ ps) [] 0 && is_starstar p) ≡ means (p ∷ ps) path 0) (sym cons.2)
+    (grind (start, next))
+flag-zero-means p ps (t ∷ ts) s =
+  let before = means-cons (p ∷ ps) t ts 0 in
+  let cons = snoc-cons (t ∷ ts) s in
+  let next = means-cons (p ∷ ps) cons.0 cons.1 0 in
+  let grown = prior-snoc (p ∷ ps) (t ∷ ts) s 0 in
+  subst (λ path. (means (p ∷ ps) (t ∷ ts) 0 && is_starstar p) ≡ means (p ∷ ps) path 0) (sym cons.2)
+    (grind (before, next, grown))
+
+-- A pattern ending in `p` matches the empty path exactly when the prefix does and `p` is `**`.
+exact-snoc-nil : (pre : List (List ℕ)) (p : List ℕ)
+    → glob_exact (pre ++ [ p ]) [] ≡ (glob_exact pre [] && is_starstar p)
+exact-snoc-nil [] p = grind
+exact-snoc-nil (q ∷ qs) p =
+  let ih = exact-snoc-nil qs p in
+  let stars : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim stars [
+    | inl starry ↦ grind (starry, ih)
+    | inr plain ↦ grind (plain)
+  ]
+
+-- Exact match of a pattern that ends in one extra segment.
+snoc-exact : List (List ℕ) → List ℕ → List (List ℕ) → Bool
+snoc-exact [] p [] = is_starstar p
+snoc-exact [] p (s ∷ ss) =
+  cond (is_starstar p) (snoc-exact [] p ss) (seg_match p s && glob_exact [] ss)
+snoc-exact (q ∷ qs) p [] = is_starstar q && snoc-exact qs p []
+snoc-exact (q ∷ qs) p (s ∷ ss) =
+  cond (is_starstar q)
+    (snoc-exact qs p (s ∷ ss) || snoc-exact (q ∷ qs) p ss)
+    (seg_match q s && snoc-exact qs p ss)
+
+exact-snoc : (pre : List (List ℕ)) (p : List ℕ) (path : List (List ℕ))
+    → glob_exact (pre ++ [ p ]) path ≡ snoc-exact pre p path
+unfolding snoc-exact
+exact-snoc [] p [] = grind
+exact-snoc [] p (s ∷ ss) =
+  let stars : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim stars [
+    | inl starry ↦ grind (starry, exact-snoc [] p ss)
+    | inr plain ↦ grind (plain)
+  ]
+exact-snoc (q ∷ qs) p [] =
+  let stars : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim stars [
+    | inl starry ↦ grind (starry, exact-snoc qs p [])
+    | inr plain ↦ grind (plain)
+  ]
+exact-snoc (q ∷ qs) p (s ∷ ss) =
+  let stars : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim stars [
+    | inl starry ↦ grind (starry, exact-snoc qs p (s ∷ ss), exact-snoc (q ∷ qs) p ss)
+    | inr plain ↦ grind (plain, exact-snoc qs p ss)
+  ]
+
+held-suc : (pat : List (List ℕ)) (prior : ℕ → Bool) (k : ℕ)
+    → held-from pat prior (suc k)
+      ≡ (cond (ltb (suc k) (length pat)) (is_starstar (get_or pat (suc k) []) && prior (suc k)) false
+        || (held-from pat prior k && is_starstar (get_or pat k [])))
+unfolding held-from
+held-suc pat prior k = refl
+
+held-or : (pat : List (List ℕ)) (left right : ℕ → Bool) (k : ℕ)
+    → held-from pat (λ j. left j || right j) k
+      ≡ (held-from pat left k || held-from pat right k)
+unfolding held-from
+held-or pat left right zero =
+  let ways : (ltb zero (length pat) ≡ true) ⊎ (ltb zero (length pat) ≡ false) = grind in
+  elim ways [
+    | inl inside ↦ grind (inside)
+    | inr outside ↦ grind (outside)
+  ]
+held-or pat left right (suc k) =
+  let ih = held-or pat left right k in
+  let ways : (ltb (suc k) (length pat) ≡ true) ⊎ (ltb (suc k) (length pat) ≡ false) = grind in
+  elim ways [
+    | inl inside ↦ grind (inside, ih)
+    | inr outside ↦ grind (outside, ih)
+  ]
+
+step-means : (pat seen : List (List ℕ)) (s : List ℕ) (k : ℕ) → Bool
+step-means pat seen s k =
+  cond (ltb (suc k) (length pat))
+    (means pat seen (suc k) && is_starstar (get_or pat (suc k) []))
+    false
+  || (means pat seen k && not (is_starstar (get_or pat k [])) && seg_match (get_or pat k []) s)
+
+or-true-right : (b : Bool) → (b || true) ≡ true
+or-true-right true = refl
+or-true-right false = refl
+
+and-false-left : (b : Bool) → (false && b) ≡ false
+and-false-left _ = refl
+
+-- A pattern that ends in a segment other than `**` matches no empty path.
+exact-plain-nil : (pre : List (List ℕ)) (p : List ℕ)
+    → is_starstar p ≡ false
+    → glob_exact (pre ++ [ p ]) [] ≡ false
+exact-plain-nil [] p plain = grind only plain
+exact-plain-nil (q ∷ qs) p plain =
+  let ways : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim ways [
+    | inl starry ↦ grind (starry, exact-plain-nil qs p plain)
+    | inr plain-q ↦ grind only plain-q
+  ]
+
+-- A plain last segment matches the last path segment, and the prefix matches the rest.
+exact-plain-snoc : (pre : List (List ℕ)) (p : List ℕ) (seen : List (List ℕ)) (s : List ℕ)
+    → is_starstar p ≡ false
+    → glob_exact (pre ++ [ p ]) (seen ++ [ s ]) ≡ (glob_exact pre seen && seg_match p s)
+exact-plain-snoc [] p [] s plain = grind only plain
+exact-plain-snoc [] p (t ∷ []) s plain = grind (plain, exact-empty-cons s [])
+exact-plain-snoc [] p (t ∷ u ∷ ts) s plain =
+  grind (plain, exact-empty-cons u (ts ++ [ s ]))
+exact-plain-snoc (q ∷ qs) p [] s plain =
+  let ways : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim ways [
+    | inl starry ↦
+        grind (starry, exact-plain-snoc qs p [] s plain, exact-plain-nil (q ∷ qs) p plain)
+    | inr plain-q ↦ grind (plain-q, exact-plain-nil qs p plain)
+  ]
+exact-plain-snoc (q ∷ qs) p (t ∷ ts) s plain =
+  let ways : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim ways [
+    | inl starry ↦
+        grind (starry, exact-plain-snoc qs p (t ∷ ts) s plain, exact-plain-snoc (q ∷ qs) p ts s plain)
+    | inr plain-q ↦ grind (plain-q, exact-plain-snoc qs p ts s plain)
+  ]
+
+-- A trailing `**` matches the empty path exactly when the prefix does.
+exact-star-nil : (pre : List (List ℕ)) (p : List ℕ)
+    → is_starstar p ≡ true
+    → glob_exact (pre ++ [ p ]) [] ≡ glob_exact pre []
+exact-star-nil pre p starry = exact-snoc-nil pre p ∙ grind only starry
+
+-- A trailing `**` matches a path when the prefix matches the path, or the whole
+-- pattern matches the path without its last segment.
+exact-star-snoc : (pre : List (List ℕ)) (p : List ℕ) (seen : List (List ℕ)) (s : List ℕ)
+    → is_starstar p ≡ true
+    → glob_exact (pre ++ [ p ]) (seen ++ [ s ])
+      ≡ (glob_exact pre (seen ++ [ s ]) || glob_exact (pre ++ [ p ]) seen)
+exact-star-snoc [] p [] s starry = grind (starry, exact-star-nil [] p starry)
+exact-star-snoc [] p (t ∷ []) s starry =
+  grind (starry, exact-star-snoc [] p [] s starry, exact-empty-cons s [])
+exact-star-snoc [] p (t ∷ u ∷ ts) s starry =
+  grind (starry, exact-star-snoc [] p (u ∷ ts) s starry, exact-empty-cons u (ts ++ [ s ]))
+exact-star-snoc (q ∷ qs) p [] s starry =
+  let ways : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim ways [
+    | inl starry-q ↦
+        grind (starry, starry-q, exact-star-snoc qs p [] s starry, exact-star-nil (q ∷ qs) p starry)
+    | inr plain-q ↦ grind (starry, plain-q, exact-star-nil qs p starry)
+  ]
+exact-star-snoc (q ∷ qs) p (t ∷ ts) s starry =
+  let ways : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim ways [
+    | inl starry-q ↦
+        grind (starry, starry-q, exact-star-snoc qs p (t ∷ ts) s starry,
+          exact-star-snoc (q ∷ qs) p ts s starry)
+    | inr plain-q ↦ grind (starry, plain-q, exact-star-snoc qs p ts s starry)
+  ]
+
+-- A trailing `**` may match nothing, so an exact prefix match stays exact.
+exact-star-stay : (pre : List (List ℕ)) (p : List ℕ) (path : List (List ℕ))
+    → is_starstar p ≡ true
+    → glob_exact pre path ≡ true
+    → glob_exact (pre ++ [ p ]) path ≡ true
+exact-star-stay [] p [] starry _ = grind only starry
+exact-star-stay [] p (_ ∷ _) _ h = absurd (grind only h)
+exact-star-stay (q ∷ qs) p [] starry h =
+  let starry-q : is_starstar q ≡ true = grind only h in
+  let rest : glob_exact qs [] ≡ true = grind only (h, starry-q) in
+  grind (starry-q, exact-star-stay qs p [] starry rest)
+exact-star-stay (q ∷ qs) p (t ∷ ts) starry h =
+  let ways : (is_starstar q ≡ true) ⊎ (is_starstar q ≡ false) = grind in
+  elim ways [
+    | inl starry-q ↦
+        let body : (glob_exact qs (t ∷ ts) || glob_exact (q ∷ qs) ts) ≡ true =
+          grind only (h, starry-q) in
+        let split : (glob_exact qs (t ∷ ts) ≡ true) ⊎ (glob_exact (q ∷ qs) ts ≡ true) =
+          grind only body in
+        elim split [
+          | inl left ↦ grind (starry-q, exact-star-stay qs p (t ∷ ts) starry left)
+          | inr right ↦ grind (starry-q, exact-star-stay (q ∷ qs) p ts starry right)
+        ]
+    | inr plain-q ↦
+        let matched : seg_match q t ≡ true = grind only (h, plain-q) in
+        let rest : glob_exact qs ts ≡ true = grind only (h, plain-q) in
+        grind (plain-q, matched, exact-star-stay qs p ts starry rest)
+  ]
+
+-- A trailing `**` consumes whatever follows an exact match.
+exact-star-more : (pre : List (List ℕ)) (p : List ℕ) (front rest : List (List ℕ))
+    → is_starstar p ≡ true
+    → glob_exact (pre ++ [ p ]) front ≡ true
+    → glob_exact (pre ++ [ p ]) (front ++ rest) ≡ true
+exact-star-more pre p front [] _ h =
+  subst (λ path. glob_exact (pre ++ [ p ]) path ≡ true) (sym (append-nil front)) h
+exact-star-more pre p front (r ∷ rs) starry h =
+  let grown : glob_exact (pre ++ [ p ]) (front ++ [ r ]) ≡ true =
+    subst (λ b. b ≡ true) (sym (exact-star-snoc pre p front r starry))
+      (grind only h) in
+  let ih = exact-star-more pre p (front ++ [ r ]) rs starry grown in
+  subst (λ path. glob_exact (pre ++ [ p ]) path ≡ true)
+    (append_assoc front [ r ] rs) ih
+
+-- An exact match of a prefix is a flag meaning of that prefix.
+means-exact : (pat path : List (List ℕ)) (k : ℕ)
+    → glob_exact (take k pat) path ≡ true
+    → means pat path k ≡ true
+means-exact pat [] k h = subst (λ b. b ≡ true) (sym (means-nil pat k)) h
+means-exact pat (s ∷ ss) k h =
+  subst (λ b. b ≡ true) (sym (means-cons pat s ss k)) (grind only h)
+
+prior-of-means : (pat seen : List (List ℕ)) (s : List ℕ) (k : ℕ)
+    → means pat seen k ≡ true
+    → prior pat (seen ++ [ s ]) k ≡ true
+prior-of-means pat seen s k h =
+  subst (λ b. b ≡ true) (sym (prior-snoc pat seen s k)) (grind only h)
+
+-- A reached `**` holds its flag.
+held-star : (pat : List (List ℕ)) (earlier : ℕ → Bool) (k : ℕ)
+    → k < length pat
+    → is_starstar (get_or pat k []) ≡ true
+    → earlier k ≡ true
+    → held-from pat earlier k ≡ true
+unfolding held-from
+held-star pat earlier zero inside starry hit =
+  let yes : ltb zero (length pat) ≡ true = (ltb-eq-true_iff zero (length pat)).1 inside in
+  grind (yes, starry, hit)
+held-star pat earlier (suc k) inside starry hit =
+  let yes : ltb (suc k) (length pat) ≡ true = (ltb-eq-true_iff (suc k) (length pat)).1 inside in
+  grind (yes, starry, hit)
+
+held-carry : (pat : List (List ℕ)) (earlier : ℕ → Bool) (k : ℕ)
+    → held-from pat earlier k ≡ true
+    → is_starstar (get_or pat k []) ≡ true
+    → held-from pat earlier (suc k) ≡ true
+held-carry pat earlier k held starry =
+  subst (λ b. b ≡ true) (sym (held-suc pat earlier k)) (grind (held, starry))
+
+prior-nil : (pat : List (List ℕ)) (k : ℕ) → prior pat [] k ≡ false
+unfolding prior
+prior-nil pat k = refl
+
+-- With no proper prefix, no `**` is held.
+held-nil : (pat : List (List ℕ)) (k : ℕ) → held-from pat (prior pat []) k ≡ false
+unfolding held-from
+held-nil pat zero = grind (prior-nil pat zero)
+held-nil pat (suc k) = grind (prior-nil pat (suc k), held-nil pat k)
+
+-- The flag meaning is the exact match, or a held `**`.
+means-shown : (pat path : List (List ℕ)) (k : ℕ)
+    → means pat path k ≡ (glob_exact (take k pat) path || held-from pat (prior pat path) k)
+means-shown pat [] k = means-nil pat k ∙ grind (held-nil pat k)
+means-shown pat (s ∷ ss) k = means-cons pat s ss k
+
+-- A proper prefix whose flag `k` is on, where segment `k` is `**`, makes the
+-- prefix through that `**` match the whole path. `known` is the same fact for
+-- every shorter path.
+walk-star : (fuel : ℕ) (pat front rest : List (List ℕ)) (k : ℕ)
+    → ((piece : List (List ℕ)) (j : ℕ) → length piece ≤ fuel → j < length pat
+        → is_starstar (get_or pat j []) ≡ true
+        → held-from pat (prior pat piece) j ≡ true
+        → glob_exact (take (suc j) pat) piece ≡ true)
+    → or-walk (λ piece i. means pat piece i) front rest k ≡ true
+    → length (front ++ rest) ≤ suc fuel
+    → k < length pat
+    → is_starstar (get_or pat k []) ≡ true
+    → glob_exact (take (suc k) pat) (front ++ rest) ≡ true
+unfolding or-walk
+walk-star fuel pat front [] k _ hit _ _ _ = absurd (grind only hit)
+walk-star fuel pat front (t ∷ more) k known hit short inside starry =
+  let ways : (means pat front k ≡ true) ⊎ (means pat front k ≡ false) = grind in
+  elim ways [
+    | inl here ↦
+        let shown = means-shown pat front k in
+        let body : (glob_exact (take k pat) front
+            || held-from pat (prior pat front) k) ≡ true = grind (shown, here) in
+        let split : (glob_exact (take k pat) front ≡ true)
+            ⊎ (held-from pat (prior pat front) k ≡ true) = grind only body in
+        let taken : take (suc k) pat ≡ take k pat ++ [ get_or pat k [] ] =
+          take-suc pat k [] inside in
+        let sized : length (front ++ (t ∷ more)) ≡ length front + length (t ∷ more) =
+          length-append front (t ∷ more) in
+        let room : length front ≤ fuel = grind (sized, short) in
+        elim split [
+          | inl exact ↦
+              let ended : glob_exact (take (suc k) pat) front ≡ true =
+                subst (λ piece. glob_exact piece front ≡ true) (sym taken)
+                  (exact-star-stay (take k pat) (get_or pat k []) front starry exact) in
+              let grown = exact-star-more (take k pat) (get_or pat k []) front (t ∷ more) starry
+                (subst (λ piece. glob_exact piece front ≡ true) taken ended) in
+              subst (λ piece. glob_exact piece (front ++ (t ∷ more)) ≡ true) (sym taken) grown
+          | inr held ↦
+              let ended = known front k room inside starry held in
+              let stayed : glob_exact (take k pat ++ [ get_or pat k [] ]) front ≡ true =
+                subst (λ piece. glob_exact piece front ≡ true) taken ended in
+              let grown = exact-star-more (take k pat) (get_or pat k []) front (t ∷ more) starry stayed in
+              subst (λ piece. glob_exact piece (front ++ (t ∷ more)) ≡ true) (sym taken) grown
+        ]
+    | inr miss ↦
+        let tail : or-walk (λ piece i. means pat piece i) (front ++ [ t ]) more k ≡ true =
+          grind (hit, miss) in
+        let joined : (front ++ [ t ]) ++ more ≡ front ++ (t ∷ more) =
+          append_assoc front [ t ] more in
+        let short-tail : length ((front ++ [ t ]) ++ more) ≤ suc fuel =
+          subst (λ n. n ≤ suc fuel) (sym (ap length joined)) short in
+        let ih = walk-star fuel pat (front ++ [ t ]) more k known tail short-tail inside starry in
+        subst (λ path. glob_exact (take (suc k) pat) path ≡ true) joined ih
+  ]
+
+-- On a path no longer than `fuel`, a held `**` means the pattern through that
+-- `**` matches the path exactly.
+star-held-at : (fuel : ℕ) (pat path : List (List ℕ)) (k : ℕ)
+    → length path ≤ fuel
+    → k < length pat
+    → is_starstar (get_or pat k []) ≡ true
+    → held-from pat (prior pat path) k ≡ true
+    → glob_exact (take (suc k) pat) path ≡ true
+unfolding held-from prior
+star-held-at zero pat [] k _ _ _ held = absurd (grind (held, held-nil pat k))
+star-held-at zero pat (_ ∷ _) k short _ _ _ = absurd (not-suc-le-zero short)
+star-held-at (suc fuel) pat [] k _ _ _ held = absurd (grind (held, held-nil pat k))
+star-held-at (suc fuel) pat (s ∷ ss) zero short inside starry held =
+  let opened : held-from pat (prior pat (s ∷ ss)) zero
+      ≡ cond (ltb zero (length pat))
+          (is_starstar (get_or pat zero []) && prior pat (s ∷ ss) zero) false = refl in
+  let yes : ltb zero (length pat) ≡ true = (ltb-eq-true_iff zero (length pat)).1 inside in
+  let hit : prior pat (s ∷ ss) zero ≡ true = grind (opened, yes, starry, held) in
+  let walked : or-walk (λ piece i. means pat piece i) [] (s ∷ ss) zero ≡ true =
+    grind (hit) in
+  let known : (piece : List (List ℕ)) (j : ℕ) → length piece ≤ fuel → j < length pat
+      → is_starstar (get_or pat j []) ≡ true
+      → held-from pat (prior pat piece) j ≡ true
+      → glob_exact (take (suc j) pat) piece ≡ true =
+    λ piece j under bound starry-j held-j.
+      star-held-at fuel pat piece j under bound starry-j held-j in
+  walk-star fuel pat [] (s ∷ ss) zero known walked (grind only short) inside starry
+star-held-at (suc fuel) pat (s ∷ ss) (suc k) short inside starry held =
+  let opened = held-suc pat (prior pat (s ∷ ss)) k in
+  let yes : ltb (suc k) (length pat) ≡ true = (ltb-eq-true_iff (suc k) (length pat)).1 inside in
+  let body : (cond true (is_starstar (get_or pat (suc k) []) && prior pat (s ∷ ss) (suc k)) false
+      || (held-from pat (prior pat (s ∷ ss)) k && is_starstar (get_or pat k []))) ≡ true =
+    grind (opened, yes, held) in
+  let split : (prior pat (s ∷ ss) (suc k) ≡ true)
+      ⊎ ((held-from pat (prior pat (s ∷ ss)) k ≡ true) × (is_starstar (get_or pat k []) ≡ true)) =
+    grind (body, starry) in
+  elim split [
+    | inl hit ↦
+        let walked : or-walk (λ piece i. means pat piece i) [] (s ∷ ss) (suc k) ≡ true =
+          grind only hit in
+        let known : (piece : List (List ℕ)) (j : ℕ) → length piece ≤ fuel → j < length pat
+            → is_starstar (get_or pat j []) ≡ true
+            → held-from pat (prior pat piece) j ≡ true
+            → glob_exact (take (suc j) pat) piece ≡ true =
+          λ piece j under bound starry-j held-j.
+            star-held-at fuel pat piece j under bound starry-j held-j in
+        walk-star fuel pat [] (s ∷ ss) (suc k) known walked (grind only short) inside starry
+    | inr carried ↦
+        let before : k < length pat = grind only inside in
+        let ended = star-held-at (suc fuel) pat (s ∷ ss) k short before carried.1 carried.0 in
+        let taken : take (suc (suc k)) pat ≡ take (suc k) pat ++ [ get_or pat (suc k) [] ] =
+          take-suc pat (suc k) [] inside in
+        subst (λ piece. glob_exact piece (s ∷ ss) ≡ true) (sym taken)
+          (exact-star-stay (take (suc k) pat) (get_or pat (suc k) []) (s ∷ ss) starry ended)
+  ]
+
+-- A plain segment is held only when its prefix matches exactly.
+held-plain : (pat path : List (List ℕ)) (k : ℕ)
+    → k < length pat
+    → is_starstar (get_or pat k []) ≡ false
+    → held-from pat (prior pat path) k ≡ true
+    → glob_exact (take k pat) path ≡ true
+unfolding held-from
+held-plain pat path zero inside plain held =
+  let yes : ltb zero (length pat) ≡ true = (ltb-eq-true_iff zero (length pat)).1 inside in
+  absurd (grind (yes, plain, held))
+held-plain pat path (suc k) inside plain held =
+  let yes : ltb (suc k) (length pat) ≡ true = (ltb-eq-true_iff (suc k) (length pat)).1 inside in
+  let carried : (held-from pat (prior pat path) k ≡ true)
+      × (is_starstar (get_or pat k []) ≡ true) = grind (yes, plain, held) in
+  let before : k < length pat = grind only inside in
+  star-held-at (length path) pat path k (le_refl (length path)) before carried.1 carried.0
+
+-- A plain segment's flag is the exact match of the prefix before it.
+means-plain : (pat path : List (List ℕ)) (k : ℕ)
+    → k < length pat
+    → is_starstar (get_or pat k []) ≡ false
+    → means pat path k ≡ glob_exact (take k pat) path
+means-plain pat path k inside plain =
+  let shown = means-shown pat path k in
+  let ways : (held-from pat (prior pat path) k ≡ true)
+      ⊎ (held-from pat (prior pat path) k ≡ false) = grind in
+  elim ways [
+    | inl held ↦ grind (shown, held, held-plain pat path k inside plain held)
+    | inr quiet ↦ grind (shown, quiet)
+  ]
+
+-- A nonempty path is an initial run followed by one last segment.
+path-snoc : (path : List (List ℕ))
+    → (path ≡ []) ⊎ ((init : List (List ℕ)) × (last : List ℕ) × (path ≡ init ++ [ last ]))
+path-snoc [] = inl refl
+path-snoc (x ∷ xs) =
+  elim (path-snoc xs) [
+    | inl empty ↦ inr ([], x, ap (λ rest. x ∷ rest) empty ∙ refl)
+    | inr more ↦ inr (x ∷ more.0, more.1, ap (λ rest. x ∷ rest) more.2)
+  ]
+
+-- An exact match through a `**` means the flag before that `**` is on.
+-- The fuel covers the path, so the same fact is available for the path without
+-- its last segment.
+star-means-at : (fuel : ℕ) (pat path : List (List ℕ)) (k : ℕ)
+    → length path ≤ fuel
+    → k < length pat
+    → is_starstar (get_or pat k []) ≡ true
+    → glob_exact (take (suc k) pat) path ≡ true
+    → means pat path k ≡ true
+star-means-at zero pat [] k _ inside starry exact =
+  let taken : take (suc k) pat ≡ take k pat ++ [ get_or pat k [] ] = take-suc pat k [] inside in
+  let ended : glob_exact (take k pat ++ [ get_or pat k [] ]) [] ≡ true =
+    subst (λ piece. glob_exact piece [] ≡ true) taken exact in
+  means-exact pat [] k
+    (subst (λ b. b ≡ true) (exact-star-nil (take k pat) (get_or pat k []) starry) ended)
+star-means-at zero pat (_ ∷ _) k short _ _ _ = absurd (not-suc-le-zero short)
+star-means-at (suc fuel) pat [] k _ inside starry exact =
+  let taken : take (suc k) pat ≡ take k pat ++ [ get_or pat k [] ] = take-suc pat k [] inside in
+  let ended : glob_exact (take k pat ++ [ get_or pat k [] ]) [] ≡ true =
+    subst (λ piece. glob_exact piece [] ≡ true) taken exact in
+  means-exact pat [] k
+    (subst (λ b. b ≡ true) (exact-star-nil (take k pat) (get_or pat k []) starry) ended)
+star-means-at (suc fuel) pat (s ∷ ss) k short inside starry exact =
+  elim (path-snoc (s ∷ ss)) [
+    | inl empty ↦ absurd (grind only empty)
+    | inr cut ↦
+        let init = cut.0 in
+        let last = cut.1 in
+        let shaped : s ∷ ss ≡ init ++ [ last ] = cut.2 in
+        let taken : take (suc k) pat ≡ take k pat ++ [ get_or pat k [] ] =
+          take-suc pat k [] inside in
+        let opened : glob_exact (take k pat ++ [ get_or pat k [] ]) (init ++ [ last ])
+            ≡ (glob_exact (take k pat) (init ++ [ last ])
+              || glob_exact (take k pat ++ [ get_or pat k [] ]) init) =
+          exact-star-snoc (take k pat) (get_or pat k []) init last starry in
+        let hit : (glob_exact (take k pat) (s ∷ ss) ≡ true)
+            ⊎ (glob_exact (take (suc k) pat) init ≡ true) =
+          grind (opened, shaped, taken, exact) in
+        elim hit [
+          | inl whole ↦ means-exact pat (s ∷ ss) k whole
+          | inr before ↦
+              let sized : length (init ++ [ last ]) ≡ suc (length init) = length-snoc init last in
+              let room : length init ≤ fuel = grind (sized, shaped, short) in
+              let earlier = star-means-at fuel pat init k room inside starry before in
+              let reached : prior pat (s ∷ ss) k ≡ true =
+                subst (λ path. prior pat path k ≡ true) (sym shaped)
+                  (prior-of-means pat init last k earlier) in
+              let held = held-star pat (prior pat (s ∷ ss)) k inside starry reached in
+              subst (λ b. b ≡ true) (sym (means-shown pat (s ∷ ss) k)) (grind (held))
+        ]
+  ]
+
+exact-star-means : (pat path : List (List ℕ)) (k : ℕ)
+    → k < length pat
+    → is_starstar (get_or pat k []) ≡ true
+    → glob_exact (take (suc k) pat) path ≡ true
+    → means pat path k ≡ true
+exact-star-means pat path k inside starry exact =
+  star-means-at (length path) pat path k (le_refl (length path)) inside starry exact
+
+-- The star case of `flag-suc-means`.
+star-suc-means : (pat seen : List (List ℕ)) (s : List ℕ) (k : ℕ)
+    → suc k ≤ length pat
+    → is_starstar (get_or pat k []) ≡ true
+    → (step-means pat seen s k || (means pat (seen ++ [ s ]) k && is_starstar (get_or pat k [])))
+      ≡ means pat (seen ++ [ s ]) (suc k)
+unfolding step-means
+star-suc-means pat seen s k below starry =
+  let inside : k < length pat = grind only below in
+  let cons = snoc-cons seen s in
+  let new = cons.0 ∷ cons.1 in
+  let stayed = means-shown pat new k in
+  let ways : (means pat new k ≡ true) ⊎ (means pat new k ≡ false) = grind in
+  let goal : (step-means pat seen s k || (means pat new k && is_starstar (get_or pat k [])))
+      ≡ means pat new (suc k) =
+    elim ways [
+      | inl on ↦
+          let body : (glob_exact (take k pat) new || held-from pat (prior pat new) k) ≡ true =
+            grind (stayed, on) in
+          let split : (glob_exact (take k pat) new ≡ true)
+              ⊎ (held-from pat (prior pat new) k ≡ true) = grind only body in
+          let rhs : means pat new (suc k) ≡ true =
+            elim split [
+              | inl exact ↦
+                  let taken : take (suc k) pat ≡ take k pat ++ [ get_or pat k [] ] =
+                    take-suc pat k [] inside in
+                  let ended : glob_exact (take (suc k) pat) new ≡ true =
+                    subst (λ piece. glob_exact piece new ≡ true) (sym taken)
+                      (exact-star-stay (take k pat) (get_or pat k []) new starry exact) in
+                  means-exact pat new (suc k) ended
+              | inr held ↦
+                  let carried = held-carry pat (prior pat new) k held starry in
+                  subst (λ b. b ≡ true) (sym (means-shown pat new (suc k))) (grind (carried))
+            ] in
+          grind (starry, on, rhs)
+      | inr off ↦
+          let quiet : held-from pat (prior pat new) k ≡ false = grind (stayed, off) in
+          let held-next = held-suc pat (prior pat new) k in
+          let prior-next : prior pat new (suc k) ≡ (prior pat seen (suc k) || means pat seen (suc k)) =
+            subst (λ path. prior pat path (suc k) ≡ (prior pat seen (suc k) || means pat seen (suc k)))
+              cons.2 (prior-snoc pat seen s (suc k)) in
+          let prior-here : prior pat new k ≡ (prior pat seen k || means pat seen k) =
+            subst (λ path. prior pat path k ≡ (prior pat seen k || means pat seen k))
+              cons.2 (prior-snoc pat seen s k) in
+          let no-seen : glob_exact (take (suc k) pat) seen ≡ false =
+            let seen-ways : (glob_exact (take (suc k) pat) seen ≡ true)
+                ⊎ (glob_exact (take (suc k) pat) seen ≡ false) = grind in
+            elim seen-ways [
+              | inl hit ↦
+                  let reached = exact-star-means pat seen k inside starry hit in
+                  let prior-on : prior pat new k ≡ true = grind (prior-here, reached) in
+                  let held-on = held-star pat (prior pat new) k inside starry prior-on in
+                  absurd (grind (quiet, held-on))
+              | inr miss ↦ miss
+            ] in
+          let exact-next : glob_exact (take (suc k) pat) new ≡ false =
+            let taken : take (suc k) pat ≡ take k pat ++ [ get_or pat k [] ] =
+              take-suc pat k [] inside in
+            let opened = exact-star-snoc (take k pat) (get_or pat k []) seen s starry in
+            let exact-k : glob_exact (take k pat) new ≡ false = grind (stayed, off) in
+            subst (λ piece. glob_exact piece new ≡ false) (sym taken)
+              (subst (λ path. glob_exact (take k pat ++ [ get_or pat k [] ]) path ≡ false)
+                cons.2 (grind (opened, exact-k, no-seen))) in
+          let shown-next = means-shown pat new (suc k) in
+          let bounds : (ltb (suc k) (length pat) ≡ true) ⊎ (ltb (suc k) (length pat) ≡ false) = grind in
+          elim bounds [
+            | inl wide ↦
+                let step-on : step-means pat seen s k
+                    ≡ (means pat seen (suc k) && is_starstar (get_or pat (suc k) [])) =
+                  grind (wide, starry) in
+                let rhs : means pat new (suc k)
+                    ≡ (is_starstar (get_or pat (suc k) []) && prior pat new (suc k)) =
+                  grind (shown-next, exact-next, held-next, wide, quiet, starry) in
+                let stars-next : (is_starstar (get_or pat (suc k) []) ≡ true)
+                    ⊎ (is_starstar (get_or pat (suc k) []) ≡ false) = grind in
+                elim stars-next [
+                  | inl star-next ↦
+                      let means-next : (means pat seen (suc k) ≡ true) ⊎ (means pat seen (suc k) ≡ false) =
+                        grind in
+                      elim means-next [
+                        | inl on-next ↦ grind (step-on, rhs, star-next, prior-next, on-next, starry, off)
+                        | inr off-next ↦
+                            let prior-ways : (prior pat seen (suc k) ≡ true)
+                                ⊎ (prior pat seen (suc k) ≡ false) = grind in
+                            elim prior-ways [
+                              | inl prior-yes ↦
+                                  let held-seen = held-star pat (prior pat seen) (suc k)
+                                    (grind only wide) star-next prior-yes in
+                                  let means-yes : means pat seen (suc k) ≡ true =
+                                    subst (λ b. b ≡ true) (sym (means-shown pat seen (suc k)))
+                                      (grind (held-seen)) in
+                                  absurd (grind (off-next, means-yes))
+                              | inr prior-no ↦ grind (step-on, rhs, star-next, prior-next, off-next, prior-no, starry, off)
+                            ]
+                      ]
+                  | inr plain-next ↦ grind (step-on, rhs, plain-next, starry, off)
+                ]
+            | inr tight ↦
+                grind (tight, starry, off, shown-next, exact-next, held-next, quiet)
+          ]
+    ] in
+  subst (λ path. (step-means pat seen s k || (means pat path k && is_starstar (get_or pat k [])))
+      ≡ means pat path (suc k))
+    (sym cons.2) goal
+
+-- The plain case of `flag-suc-means`. A segment other than `**` matches only the
+-- segment just read, and a later `**` stays on only when it was already on.
+plain-suc-means : (pat seen : List (List ℕ)) (s : List ℕ) (k : ℕ)
+    → suc k ≤ length pat
+    → is_starstar (get_or pat k []) ≡ false
+    → (step-means pat seen s k || (means pat (seen ++ [ s ]) k && is_starstar (get_or pat k [])))
+      ≡ means pat (seen ++ [ s ]) (suc k)
+unfolding step-means
+plain-suc-means pat seen s k below plain =
+  let inside : k < length pat = grind only below in
+  let cons = snoc-cons seen s in
+  let new = cons.0 ∷ cons.1 in
+  let taken : take (suc k) pat ≡ take k pat ++ [ get_or pat k [] ] = take-suc pat k [] inside in
+  let seen-plain = means-plain pat seen k inside plain in
+  let on-cons : glob_exact (take k pat ++ [ get_or pat k [] ]) new
+      ≡ (glob_exact (take k pat) seen && seg_match (get_or pat k []) s) =
+    subst (λ path. glob_exact (take k pat ++ [ get_or pat k [] ]) path
+        ≡ (glob_exact (take k pat) seen && seg_match (get_or pat k []) s))
+      cons.2 (exact-plain-snoc (take k pat) (get_or pat k []) seen s plain) in
+  let exact-new : glob_exact (take (suc k) pat) new
+      ≡ (glob_exact (take k pat) seen && seg_match (get_or pat k []) s) =
+    subst (λ piece. glob_exact piece new
+        ≡ (glob_exact (take k pat) seen && seg_match (get_or pat k []) s))
+      (sym taken) on-cons in
+  let shown = means-cons pat cons.0 cons.1 (suc k) in
+  let held-next = held-suc pat (prior pat new) k in
+  let prior-next : prior pat new (suc k) ≡ (prior pat seen (suc k) || means pat seen (suc k)) =
+    subst (λ path. prior pat path (suc k) ≡ (prior pat seen (suc k) || means pat seen (suc k)))
+      cons.2 (prior-snoc pat seen s (suc k)) in
+  let bounds : (ltb (suc k) (length pat) ≡ true) ⊎ (ltb (suc k) (length pat) ≡ false) = grind in
+  let goal : (step-means pat seen s k || (means pat new k && is_starstar (get_or pat k [])))
+      ≡ means pat new (suc k) =
+    elim bounds [
+      | inl wide ↦
+          let step-on : step-means pat seen s k
+              ≡ ((means pat seen (suc k) && is_starstar (get_or pat (suc k) []))
+                || (means pat seen k && seg_match (get_or pat k []) s)) =
+            grind (wide, plain) in
+          let rhs : means pat new (suc k)
+              ≡ (glob_exact (take (suc k) pat) new
+                || (is_starstar (get_or pat (suc k) []) && prior pat new (suc k))) =
+            grind (shown, held-next, wide, plain) in
+          let stars-next : (is_starstar (get_or pat (suc k) []) ≡ true)
+              ⊎ (is_starstar (get_or pat (suc k) []) ≡ false) = grind in
+          elim stars-next [
+            | inl star-next ↦
+                let means-next : (means pat seen (suc k) ≡ true) ⊎ (means pat seen (suc k) ≡ false) =
+                  grind in
+                elim means-next [
+                  | inl on-next ↦
+                      grind (step-on, rhs, exact-new, seen-plain, star-next, prior-next, on-next, plain)
+                  | inr off-next ↦
+                      let prior-ways : (prior pat seen (suc k) ≡ true)
+                          ⊎ (prior pat seen (suc k) ≡ false) = grind in
+                      elim prior-ways [
+                        | inl prior-yes ↦
+                            let held-seen = held-star pat (prior pat seen) (suc k)
+                              (grind only wide) star-next prior-yes in
+                            let means-yes : means pat seen (suc k) ≡ true =
+                              subst (λ b. b ≡ true) (sym (means-shown pat seen (suc k)))
+                                (grind (held-seen)) in
+                            absurd (grind (off-next, means-yes))
+                        | inr prior-no ↦
+                            grind (step-on, rhs, exact-new, seen-plain, star-next, prior-next, off-next, prior-no, plain)
+                      ]
+                ]
+            | inr plain-next ↦
+                grind (step-on, rhs, exact-new, seen-plain, plain-next, prior-next, plain)
+          ]
+      | inr tight ↦
+          let step-on : step-means pat seen s k
+              ≡ (means pat seen k && seg_match (get_or pat k []) s) =
+            grind (tight, plain) in
+          let rhs : means pat new (suc k) ≡ glob_exact (take (suc k) pat) new =
+            grind (shown, held-next, tight, plain) in
+          grind (step-on, rhs, exact-new, seen-plain)
+    ] in
+  subst (λ path. (step-means pat seen s k || (means pat path k && is_starstar (get_or pat k [])))
+      ≡ means pat path (suc k))
+    (sym cons.2) goal
+
+-- One more segment turns the step formula and the settled flag before it into the next meaning.
+flag-suc-means : (pat seen : List (List ℕ)) (s : List ℕ) (k : ℕ)
+    → suc k ≤ length pat
+    → (step-means pat seen s k || (means pat (seen ++ [ s ]) k && is_starstar (get_or pat k [])))
+      ≡ means pat (seen ++ [ s ]) (suc k)
+flag-suc-means pat seen s k below =
+  let stars : (is_starstar (get_or pat k []) ≡ true) ⊎ (is_starstar (get_or pat k []) ≡ false) = grind in
+  elim stars [
+    | inl starry ↦ star-suc-means pat seen s k below starry
+    | inr plain ↦ plain-suc-means pat seen s k below plain
+  ]
+
+-- One more segment keeps flag 0 equal to the flag meaning.
+flag-step-zero : (pat seen : List (List ℕ)) (row : List Bool) (s : List ℕ)
+    → length row ≡ length pat + 1
+    → ((j : ℕ) → j ≤ length pat → get_or row j false ≡ means pat seen j)
+    → get_or (settled pat (step_row pat row s)) 0 false ≡ means pat (seen ++ [ s ]) 0
+flag-step-zero [] seen row s sized same =
+  settle-flag-zero [] (step_row [] row s) (length-step_row [] row s)
+  ∙ step-flag-empty row s
+  ∙ sym (means-snoc-empty seen s)
+flag-step-zero (p ∷ ps) seen row s sized same =
+  let here : get_or row 0 false ≡ means (p ∷ ps) seen 0 = same 0 (grind) in
+  settle-flag-zero (p ∷ ps) (step_row (p ∷ ps) row s) (length-step_row (p ∷ ps) row s)
+  ∙ step-flag-zero p ps row s
+  ∙ ap (λ b. b && is_starstar p) here
+  ∙ flag-zero-means p ps seen s
+
+-- The start row: flag `k` is on exactly when the first `k` segments are all `**`.
+start-flag : (pat : List (List ℕ)) (k : ℕ)
+    → k ≤ length pat
+    → get_or (row_after pat []) k false ≡ glob_exact (take k pat) []
+start-flag [] zero _ = refl
+start-flag [] (suc _) below = absurd (not-suc-le-zero below)
+start-flag (p ∷ ps) zero _ = refl
+start-flag (p ∷ ps) (suc k) below =
+  let stars : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim stars [
+    | inl starry ↦
+        let opened : settled (p ∷ ps) (true ∷ falses (suc (length ps)))
+            ≡ true ∷ settled ps (true ∷ falses (length ps)) = grind (starry) in
+        let ih = start-flag ps k (le_of_suc-le-suc below) in
+        let taken : take (suc k) (p ∷ ps) ≡ p ∷ take k ps = refl in
+        let same : glob_exact (take k ps) [] ≡ glob_exact (p ∷ take k ps) [] =
+          grind (starry) in
+        ap (λ row. get_or row (suc k) false) opened
+        ∙ ih
+        ∙ same
+        ∙ ap (λ piece. glob_exact piece []) (sym taken)
+    | inr plain ↦
+        let opened : settled (p ∷ ps) (true ∷ falses (suc (length ps)))
+            ≡ true ∷ settled ps (false ∷ falses (length ps)) = grind (plain) in
+        let quiet : any_flag (false ∷ falses (length ps)) ≡ false =
+          any_flag-falses (length ps) in
+        let sized : length (false ∷ falses (length ps)) ≡ length ps + 1 =
+          ap suc (length-falses (length ps)) ∙ sym (plus-one (length ps)) in
+        let same = settled-quiet ps (false ∷ falses (length ps)) sized quiet in
+        let tail : get_or (settled ps (false ∷ falses (length ps))) k false ≡ false =
+          ap (λ row. get_or row k false) same ∙ get_or-falses (suc (length ps)) k in
+        let taken : take (suc k) (p ∷ ps) ≡ p ∷ take k ps = refl in
+        let same : false ≡ glob_exact (p ∷ take k ps) [] = grind (plain) in
+        ap (λ row. get_or row (suc k) false) opened
+        ∙ tail
+        ∙ same
+        ∙ ap (λ piece. glob_exact piece []) (sym taken)
+  ]
+
+-- The step flag at `suc k` is the step formula, once the row flags are the meanings.
+step-means-is : (pat seen : List (List ℕ)) (row : List Bool) (s : List ℕ) (k : ℕ)
+    → suc k ≤ length pat
+    → ((j : ℕ) → j ≤ length pat → get_or row j false ≡ means pat seen j)
+    → get_or (step_row pat row s) (suc k) false ≡ step-means pat seen s k
+unfolding step-means
+step-means-is [] seen row s k below same = absurd (not-suc-le-zero below)
+step-means-is (p ∷ ps) seen row s k below same =
+  let wide : (suc k < length (p ∷ ps)) ⊎ (suc k ≡ length (p ∷ ps)) = grind only below in
+  elim wide [
+    | inl inside ↦
+        let here : get_or row k false ≡ means (p ∷ ps) seen k = same k (grind only below) in
+        let next : get_or row (suc k) false ≡ means (p ∷ ps) seen (suc k) = same (suc k) below in
+        let yes : ltb (suc k) (length (p ∷ ps)) ≡ true = (ltb-eq-true_iff (suc k) (length (p ∷ ps))).1 inside in
+        step-flag-suc (p ∷ ps) row s k inside
+        ∙ ap (λ b. (b && is_starstar (get_or (p ∷ ps) (suc k) []))
+            || (get_or row k false && not (is_starstar (get_or (p ∷ ps) k []))
+              && seg_match (get_or (p ∷ ps) k []) s)) next
+        ∙ ap (λ b. (means (p ∷ ps) seen (suc k) && is_starstar (get_or (p ∷ ps) (suc k) []))
+            || (b && not (is_starstar (get_or (p ∷ ps) k []))
+              && seg_match (get_or (p ∷ ps) k []) s)) here
+        ∙ sym (ap (λ b. cond b (means (p ∷ ps) seen (suc k) && is_starstar (get_or (p ∷ ps) (suc k) [])) false
+            || (means (p ∷ ps) seen k && not (is_starstar (get_or (p ∷ ps) k []))
+              && seg_match (get_or (p ∷ ps) k []) s)) yes)
+    | inr end ↦
+        let last : k ≡ length ps = grind only end in
+        let here : get_or row k false ≡ means (p ∷ ps) seen k = same k (grind only below) in
+        let no : ltb (suc k) (length (p ∷ ps)) ≡ false =
+          (ltb-eq-false_iff (suc k) (length (p ∷ ps))).1 (grind only end) in
+        let ended = step-flag-end p ps row s in
+        let moved : get_or (step_row (p ∷ ps) row s) (suc k) false
+            ≡ (get_or row k false && not (is_starstar (get_or (p ∷ ps) k []))
+              && seg_match (get_or (p ∷ ps) k []) s) =
+          subst (λ n. get_or (step_row (p ∷ ps) row s) (suc n) false
+              ≡ (get_or row n false && not (is_starstar (get_or (p ∷ ps) n []))
+                && seg_match (get_or (p ∷ ps) n []) s))
+            (sym last) ended in
+        moved
+        ∙ ap (λ b. b && not (is_starstar (get_or (p ∷ ps) k []))
+            && seg_match (get_or (p ∷ ps) k []) s) here
+        ∙ sym (grind (no))
+  ]
+
+-- One more segment keeps every flag equal to the flag meaning.
+flag-step : (pat seen : List (List ℕ)) (row : List Bool) (s : List ℕ) (k : ℕ)
+    → length row ≡ length pat + 1
+    → k ≤ length pat
+    → ((j : ℕ) → j ≤ length pat → get_or row j false ≡ means pat seen j)
+    → get_or (settled pat (step_row pat row s)) k false ≡ means pat (seen ++ [ s ]) k
+flag-step pat seen row s zero sized below same = flag-step-zero pat seen row s sized same
+flag-step pat seen row s (suc k) sized below same =
+  let sized-step : length (step_row pat row s) ≡ length pat + 1 = length-step_row pat row s in
+  let prev = flag-step pat seen row s k sized (grind only below) same in
+  let stepped = step-means-is pat seen row s k below same in
+  settle-flag-suc pat (step_row pat row s) k sized-step below
+  ∙ ap (λ b. b || (get_or (settled pat (step_row pat row s)) k false
+      && is_starstar (get_or pat k []))) stepped
+  ∙ ap (λ b. step-means pat seen s k || (b && is_starstar (get_or pat k []))) prev
+  ∙ flag-suc-means pat seen s k below
+
+-- Walking the rest of the path keeps every flag equal to the flag meaning.
+flag-from : (pat : List (List ℕ)) (row : List Bool) (seen rest : List (List ℕ)) (k : ℕ)
+    → length row ≡ length pat + 1
+    → k ≤ length pat
+    → ((j : ℕ) → j ≤ length pat → get_or row j false ≡ means pat seen j)
+    → get_or (row_from pat row rest) k false ≡ means pat (seen ++ rest) k
+flag-from pat row seen [] k sized below same =
+  same k below ∙ ap (λ path. means pat path k) (sym (append-nil seen))
+flag-from pat row seen (s ∷ ss) k sized below same =
+  let sized-step : length (step_row pat row s) ≡ length pat + 1 = length-step_row pat row s in
+  let sized-next : length (settled pat (step_row pat row s)) ≡ length pat + 1 =
+    length-settled pat (step_row pat row s) sized-step ∙ sized-step in
+  let next : (j : ℕ) → j ≤ length pat
+      → get_or (settled pat (step_row pat row s)) j false ≡ means pat (seen ++ [ s ]) j =
+    λ j bound. flag-step pat seen row s j sized bound same in
+  let ih = flag-from pat (settled pat (step_row pat row s)) (seen ++ [ s ]) ss k sized-next below next in
+  let joined : (seen ++ [ s ]) ++ ss ≡ seen ++ (s ∷ ss) = append_assoc seen [ s ] ss in
+  ih ∙ ap (λ path. means pat path k) joined
+
+-- The start row means the empty path.
+start-means : (pat : List (List ℕ)) (k : ℕ)
+    → k ≤ length pat
+    → get_or (row_after pat []) k false ≡ means pat [] k
+start-means pat k below = start-flag pat k below ∙ sym (means-nil pat k)
+
+-- Every flag of the row after `path` is the flag meaning of `path`.
+pub flag-after : (pat path : List (List ℕ)) (k : ℕ)
+    → k ≤ length pat
+    → get_or (row_after pat path) k false ≡ means pat path k
+flag-after pat path k below =
+  let start : length (settled pat (true ∷ falses (length pat))) ≡ length pat + 1 =
+    let filled : length (true ∷ falses (length pat)) ≡ length pat + 1 =
+      ap suc (length-falses (length pat)) ∙ sym (plus-one (length pat)) in
+    length-settled pat (true ∷ falses (length pat)) filled ∙ filled in
+  let same : (j : ℕ) → j ≤ length pat
+      → get_or (settled pat (true ∷ falses (length pat))) j false ≡ means pat [] j =
+    λ j bound. start-means pat j bound in
+  flag-from pat (settled pat (true ∷ falses (length pat))) [] path k start below same
+  ∙ ap (λ seen. means pat seen k) (refl)
+
+-- A held flag at the end of the pattern is an exact match.
+held-end : (pat path : List (List ℕ))
+    → held-from pat (prior pat path) (length pat) ≡ true
+    → glob_exact pat path ≡ true
+unfolding held-from prior
+held-end [] path held = absurd (grind only held)
+held-end (p ∷ ps) [] held = absurd (grind (held, held-nil (p ∷ ps) (suc (length ps))))
+held-end (p ∷ ps) (s ∷ ss) held =
+  let opened = held-suc (p ∷ ps) (prior (p ∷ ps) (s ∷ ss)) (length ps) in
+  let tight : ltb (suc (length ps)) (length (p ∷ ps)) ≡ false =
+    (ltb-eq-false_iff (suc (length ps)) (length (p ∷ ps))).1 (grind) in
+  let carried : (held-from (p ∷ ps) (prior (p ∷ ps) (s ∷ ss)) (length ps) ≡ true)
+      × (is_starstar (get_or (p ∷ ps) (length ps) []) ≡ true) =
+    grind (opened, tight, held) in
+  let inside : length ps < length (p ∷ ps) = grind in
+  let ended = star-held-at (length (s ∷ ss)) (p ∷ ps) (s ∷ ss) (length ps)
+    (le_refl (length (s ∷ ss))) inside carried.1 carried.0 in
+  subst (λ piece. glob_exact piece (s ∷ ss) ≡ true) (take-length (p ∷ ps)) ended
+
+-- The flag meaning at the end of the pattern is the exact match.
+pub means-end : (pat path : List (List ℕ))
+    → means pat path (length pat) ≡ glob_exact pat path
+means-end pat [] =
+  means-nil pat (length pat) ∙ ap (λ piece. glob_exact piece []) (take-length pat)
+means-end pat (s ∷ ss) =
+  let shown = means-cons pat s ss (length pat) in
+  let taken : glob_exact (take (length pat) pat) (s ∷ ss) ≡ glob_exact pat (s ∷ ss) =
+    ap (λ piece. glob_exact piece (s ∷ ss)) (take-length pat) in
+  let ways : (held-from pat (prior pat (s ∷ ss)) (length pat) ≡ true)
+      ⊎ (held-from pat (prior pat (s ∷ ss)) (length pat) ≡ false) = grind in
+  elim ways [
+    | inl held ↦
+        let exact = held-end pat (s ∷ ss) held in
+        shown ∙ ap (λ b. b || held-from pat (prior pat (s ∷ ss)) (length pat)) taken
+        ∙ grind (exact, held)
+    | inr quiet ↦
+        shown ∙ ap (λ b. b || held-from pat (prior pat (s ∷ ss)) (length pat)) taken
+        ∙ grind only quiet
+  ]
+
+-- The end flag after `path` is the exact match of `path`.
+pub end-flag : (pat path : List (List ℕ))
+    → get_or (row_after pat path) (length pat) false ≡ glob_exact pat path
+end-flag pat path =
+  flag-after pat path (length pat) (grind) ∙ means-end pat path
+
+-- `glob_go` is false when no prefix of the path matches the pattern exactly.
+go-needs-prefix : (pat path : List (List ℕ))
+    → ((j : ℕ) → j ≤ length path → glob_exact pat (take j path) ≡ false)
+    → glob_go pat path ≡ false
+go-needs-prefix [] path none =
+  absurd (grind only (none zero (grind)))
+go-needs-prefix (p ∷ ps) [] none =
+  let stars : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim stars [
+    | inl starry ↦
+        let rest : glob_exact ps [] ≡ false = grind (none zero (grind), starry) in
+        let empty : List (List ℕ) = [] in
+        let none-ps : ((j : ℕ) → j ≤ length empty → glob_exact ps (take j empty) ≡ false) =
+          λ j _. grind only rest in
+        grind (starry, go-needs-prefix ps [] none-ps)
+    | inr plain ↦ grind only plain
+  ]
+go-needs-prefix (p ∷ ps) (s ∷ ss) none =
+  let stars : (is_starstar p ≡ true) ⊎ (is_starstar p ≡ false) = grind in
+  elim stars [
+    | inl starry ↦
+        let none-ps : ((j : ℕ) → j ≤ length (s ∷ ss) → glob_exact ps (take j (s ∷ ss)) ≡ false) =
+          λ j bound. grind (starry, none j bound) in
+        let left = go-needs-prefix ps (s ∷ ss) none-ps in
+        let none-skip : ((j : ℕ) → j ≤ length ss → glob_exact (p ∷ ps) (take j ss) ≡ false) =
+          λ j bound.
+            let whole : glob_exact (p ∷ ps) (s ∷ take j ss) ≡ false =
+              none (suc j) (grind only bound) in
+            grind (starry, whole) in
+        let right = go-needs-prefix (p ∷ ps) ss none-skip in
+        grind (starry, left, right)
+    | inr plain ↦
+        let hit : (seg_match p s ≡ true) ⊎ (seg_match p s ≡ false) = grind in
+        elim hit [
+          | inl matched ↦
+              let none-ps : ((j : ℕ) → j ≤ length ss → glob_exact ps (take j ss) ≡ false) =
+                λ j bound.
+                  let whole : glob_exact (p ∷ ps) (s ∷ take j ss) ≡ false =
+                    none (suc j) (grind only bound) in
+                  grind (plain, matched, whole) in
+              grind (plain, matched, go-needs-prefix ps ss none-ps)
+          | inr missed ↦ grind (plain, missed)
+        ]
+  ]
+
+-- A step from a row with every flag off reaches nothing.
+upto-dead : (pat : List (List ℕ)) (at : List Bool) (seg : List ℕ) (n : ℕ)
+    → length at ≡ length pat + 1
+    → any_flag at ≡ false
+    → n ≤ length pat
+    → step_upto pat at seg n ≡ falses (suc (length pat))
+upto-dead pat at seg zero _ _ _ = refl
+upto-dead pat at seg (suc n) sized quiet below =
+  let ih = upto-dead pat at seg n sized quiet (grind only below) in
+  let inside : n < length at = grind (below, sized) in
+  let off : get_or at n false ≡ false = any_flag-false at n quiet inside in
+  ap (λ row. apply_step pat at seg n row) ih
+  ∙ apply-step-idle pat at seg n (falses (suc (length pat))) off
+
+-- Reading onward from a dead row never turns a flag on.
+row-stays-dead : (pat : List (List ℕ)) (row : List Bool) (rest : List (List ℕ))
+    → length row ≡ length pat + 1
+    → any_flag row ≡ false
+    → any_flag (row_from pat row rest) ≡ false
+row-stays-dead pat row [] _ quiet = quiet
+row-stays-dead pat row (s ∷ ss) sized quiet =
+  let stepped : step_upto pat row s (length pat) ≡ falses (suc (length pat)) =
+    upto-dead pat row s (length pat) sized quiet (grind) in
+  let dead : any_flag (step_row pat row s) ≡ false =
+    ap any_flag stepped ∙ any_flag-falses (suc (length pat)) in
+  let sized-step : length (step_row pat row s) ≡ length pat + 1 = length-step_row pat row s in
+  let same = settled-quiet pat (step_row pat row s) sized-step dead in
+  let next-quiet : any_flag (settled pat (step_row pat row s)) ≡ false =
+    ap any_flag same ∙ dead in
+  let sized-next : length (settled pat (step_row pat row s)) ≡ length pat + 1 =
+    length-settled pat (step_row pat row s) sized-step ∙ sized-step in
+  row-stays-dead pat (settled pat (step_row pat row s)) ss sized-next next-quiet
+
+-- A proper prefix of a reading left the end flag off.
+reading-from-quiet : (pat : List (List ℕ)) (at : List Bool) (seen : List (List ℕ)) (j : ℕ)
+    → reading_ok pat at seen ≡ true
+    → j < length seen
+    → get_or (row_from pat at (take j seen)) (length pat) false ≡ false
+reading-from-quiet pat at [] j _ inside = absurd (not-suc-le-zero inside)
+reading-from-quiet pat at (s ∷ ss) zero ready _ = grind only ready
+reading-from-quiet pat at (s ∷ ss) (suc j) ready inside =
+  let tail : reading_ok pat (settled pat (step_row pat at s)) ss ≡ true = grind only ready in
+  reading-from-quiet pat (settled pat (step_row pat at s)) ss j tail (grind only inside)
+
+-- While the matcher is still reading, no prefix of what it has read matches exactly.
+quiet-seen : (pat seen : List (List ℕ)) (j : ℕ)
+    → reading_ok pat (row_after pat []) seen ≡ true
+    → j ≤ length seen
+    → get_or (row_after pat seen) (length pat) false ≡ false
+    → glob_exact pat (take j seen) ≡ false
+quiet-seen pat seen j ready bound off =
+  let ways : (j < length seen) ⊎ (j ≡ length seen) = grind only bound in
+  elim ways [
+    | inl early ↦
+        let quiet = reading-from-quiet pat (row_after pat []) seen j ready early in
+        sym (end-flag pat (take j seen)) ∙ quiet
+    | inr ended ↦
+        let exact : glob_exact pat seen ≡ false = sym (end-flag pat seen) ∙ off in
+        let at-length : glob_exact pat (take (length seen) seen) ≡ false =
+          subst (λ piece. glob_exact pat piece ≡ false) (sym (take-length seen)) exact in
+        subst (λ n. glob_exact pat (take n seen) ≡ false) (sym ended) at-length
+  ]
+
+-- After a dead step, every nonempty continuation leaves the end flag off.
+dead-end : (pat : List (List ℕ)) (row : List Bool) (s : List ℕ) (ss : List (List ℕ)) (n : ℕ)
+    → zero < n
+    → length row ≡ length pat + 1
+    → any_flag (step_row pat row s) ≡ false
+    → get_or (row_from pat row (take n (s ∷ ss))) (length pat) false ≡ false
+dead-end pat row s ss zero positive _ _ = absurd (not-suc-le-zero positive)
+dead-end pat row s ss (suc m) _ sized dead =
+  let quiet-step = settled-quiet pat (step_row pat row s) (length-step_row pat row s) dead in
+  let stayed = row-stays-dead pat (step_row pat row s) (take m ss)
+      (length-step_row pat row s) dead in
+  let continued : row_from pat row (take (suc m) (s ∷ ss))
+      ≡ row_from pat (step_row pat row s) (take m ss) =
+    ap (λ flags. row_from pat flags (take m ss)) quiet-step in
+  let sized-from : length (row_from pat (step_row pat row s) (take m ss)) ≡ length pat + 1 =
+    length-row_from pat (step_row pat row s) (take m ss) (length-step_row pat row s) in
+  let inside : length pat < length (row_from pat (step_row pat row s) (take m ss)) =
+    grind (sized-from, plus-one (length pat)) in
+  let off = any_flag-false (row_from pat (step_row pat row s) (take m ss)) (length pat) stayed inside in
+  ap (λ flags. get_or flags (length pat) false) continued ∙ off
+
+-- The matcher, still reading `seen`, returns what `glob_go` returns for the path
+-- read so far followed by the segments still to come.
+pub match-reading : (pat seen rest : List (List ℕ))
+    → reading_ok pat (row_after pat []) seen ≡ true
+    → glob_from pat (row_after pat seen) rest ≡ glob_go pat (seen ++ rest)
+match-reading pat seen [] ready =
+  let ended = end-flag pat seen in
+  let ways : (get_or (row_after pat seen) (length pat) false ≡ true)
+      ⊎ (get_or (row_after pat seen) (length pat) false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let exact : glob_exact pat seen ≡ true = sym ended ∙ on in
+        glob_from-nil pat (row_after pat seen)
+        ∙ on
+        ∙ sym (exact-then-go pat seen [] exact)
+    | inr off ↦
+        let none : ((j : ℕ) → j ≤ length seen → glob_exact pat (take j seen) ≡ false) =
+          λ j bound. quiet-seen pat seen j ready bound off in
+        glob_from-nil pat (row_after pat seen)
+        ∙ off
+        ∙ sym (ap (λ path. glob_go pat path) (append-nil seen) ∙ go-needs-prefix pat seen none)
+  ]
+match-reading pat seen (s ∷ ss) ready =
+  let row = row_after pat seen in
+  let ways : (get_or row (length pat) false ≡ true) ⊎ (get_or row (length pat) false ≡ false) = grind in
+  elim ways [
+    | inl on ↦
+        let exact : glob_exact pat seen ≡ true =
+          sym (end-flag pat seen) ∙ on in
+        glob_from-hit pat row s ss on
+        ∙ sym (exact-then-go pat seen (s ∷ ss) exact)
+    | inr off ↦
+        let alive : (any_flag (step_row pat row s) ≡ true) ⊎ (any_flag (step_row pat row s) ≡ false) = grind in
+        elim alive [
+          | inl reached ↦
+              let grown = reading-snoc pat seen s ready off reached in
+              let next : row_after pat (seen ++ [ s ]) ≡ settled pat (step_row pat row s) =
+                row_after-snoc pat seen s in
+              let ih = match-reading pat (seen ++ [ s ]) ss grown in
+              let joined : (seen ++ [ s ]) ++ ss ≡ seen ++ (s ∷ ss) = append_assoc seen [ s ] ss in
+              glob_from-step pat row s ss off reached
+              ∙ ap (λ flags. glob_from pat flags ss) (sym next)
+              ∙ ih
+              ∙ ap (λ path. glob_go pat path) joined
+          | inr dead ↦
+              let none : ((j : ℕ) → j ≤ length (seen ++ (s ∷ ss))
+                  → glob_exact pat (take j (seen ++ (s ∷ ss))) ≡ false) =
+                λ j bound.
+                  let early : (j ≤ length seen) ⊎ (length seen < j) = grind only bound in
+                  elim early [
+                    | inl before ↦
+                        let piece : take j (seen ++ (s ∷ ss)) ≡ take j seen =
+                          take-append_of_le j seen (s ∷ ss) before in
+                        subst (λ path. glob_exact pat path ≡ false) (sym piece)
+                          (quiet-seen pat seen j ready before off)
+                    | inr after ↦
+                        let counted : length seen ≤ j = grind only after in
+                        let n = j - length seen in
+                        let more : zero < n = grind only after in
+                        let shifted : take j (seen ++ (s ∷ ss)) ≡ take j seen ++ take n (s ∷ ss) =
+                          take-append j seen (s ∷ ss) in
+                        let whole : take j seen ≡ seen = take_of_length-le seen {i = j} counted in
+                        let prefix : take j (seen ++ (s ∷ ss)) ≡ seen ++ take n (s ∷ ss) =
+                          shifted ∙ ap (λ front. front ++ take n (s ∷ ss)) whole in
+                        let row-prefix : row_after pat (seen ++ take n (s ∷ ss))
+                            ≡ row_from pat row (take n (s ∷ ss)) =
+                          row_after-append pat seen (take n (s ∷ ss)) in
+                        let ended : get_or (row_after pat (seen ++ take n (s ∷ ss))) (length pat) false ≡ false =
+                          ap (λ flags. get_or flags (length pat) false) row-prefix
+                          ∙ dead-end pat row s ss n more (length-row_after pat seen) dead in
+                        let quiet-prefix : glob_exact pat (seen ++ take n (s ∷ ss)) ≡ false =
+                          sym (end-flag pat (seen ++ take n (s ∷ ss))) ∙ ended in
+                        subst (λ path. glob_exact pat path ≡ false) (sym prefix) quiet-prefix
+                  ] in
+              glob_from-dead pat row s ss off dead
+              ∙ sym (go-needs-prefix pat (seen ++ (s ∷ ss)) none)
+        ]
+  ]
+

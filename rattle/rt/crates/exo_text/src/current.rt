@@ -1,8 +1,8 @@
-//! The `CURRENT` file of a run directory and the digits of run file names: the
-//! plain-Rattle half of [`crate::store`], which re-exports these. The rest of `store`
-//! does file IO and is in Rattle's Rust dialect.
+//! The `CURRENT` file of a run directory and the digits of run file names: the pure
+//! half of [`crate::store`], which re-exports these. The rest of `store` does file IO.
 
 ghost { use Rattle.exo_text_rt.specs.Store as stwin };
+ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
 
 use crate::ids::fnv1a;
 use crate::run::u64_at;
@@ -31,12 +31,14 @@ pub fn encode_current(first: u64, next: u64) -> Vec<u8>
 /// Reads a `CURRENT` file: `(first, next)`.
 ///
 /// `round_trip`: what [`encode_current`] writes for `first ≤ next` reads back as
-/// `(first, next)`.
+/// `(first, next)`. `canonical`: nothing else does; a file that reads as `(first, next)`
+/// is exactly what `encode_current(first, next)` writes, with `first ≤ next`.
 #[total]
 pub fn parse_current(bytes: &[u8]) -> Option<(u64, u64)>
     ensures round_trip {
         (f n : ℕ) → f ≤ n → n < 2 ^ 64 → bytes.now ≡ stwin.current_bytes f n → result ≡ Some (f, n)
     }
+    ensures canonical { (f n : ℕ) → result ≡ Some (f, n) → (f ≤ n) × (bytes.now ≡ stwin.current_bytes f n) }
 {
     if bytes.len() != CURRENT_LEN {
         return None;
@@ -72,6 +74,9 @@ pub fn parse_current(bytes: &[u8]) -> Option<(u64, u64)>
 #[total]
 pub fn run_file_digits(n: u64) -> Vec<u8>
     ensures { (result ≡ stwin.decimal 20 10000000000000000000 n) × (length result ≡ 20) }
+    ensures order {
+        (m : ℕ) → n < m → m < 2 ^ 64 → rtwin.bytes_lt result (stwin.decimal 20 10000000000000000000 m) ≡ true
+    }
 {
     let mut out: Vec<u8> = Vec::new();
     let mut div: u64 = 10000000000000000000;

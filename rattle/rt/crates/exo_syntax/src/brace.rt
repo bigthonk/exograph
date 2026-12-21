@@ -537,6 +537,22 @@ impl<'a> Toks<'a> {
         run
     }
 
+    /// The run of comments that stands directly before token `tok` and starts before
+    /// byte `limit` (C#: a declaration may start before its first token).
+    #[total]
+    pub fn run_until(&self, out: &Out<'_>, tok: usize, limit: u32) -> Option<DocRun> {
+        let mut run: Option<DocRun> = None;
+        let mut k = self.first_comment_at(tok);
+        'run: while k < self.comments.len() && self.comments[k].before_tok as usize == tok {
+            if self.comments[k].start >= limit {
+                break 'run;
+            }
+            out.see_comment(&mut run, &self.comments[k]);
+            k += 1;
+        }
+        run
+    }
+
     /// The doc span of a declaration whose first token is `i`: the run of comments
     /// directly above it.
     #[total]

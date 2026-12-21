@@ -1,0 +1,22 @@
+-- The required-literal choice of the matcher: the shortest literal, and the better
+-- of two candidate sets. A contract sees a `String` as its bytes.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, min, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+
+-- The length of the shortest string, or 0 when there is none.
+abbrev pub shortest : List (List ℕ) → ℕ
+shortest [] = 0
+shortest (s ∷ ss) = cond (eqb (length ss) 0) (length s) (min (length s) (shortest ss))
+
+-- `candidate` beats `held`: a longer shortest string, or the same length and fewer strings.
+abbrev pub prefers : List (List ℕ) → List (List ℕ) → Bool
+prefers held candidate =
+  ltb (shortest held) (shortest candidate)
+  || (eqb (shortest held) (shortest candidate) && ltb (length candidate) (length held))
+
+-- The set `keep_better` leaves in place.
+abbrev pub kept : Option (List (List ℕ)) → List (List ℕ) → Option (List (List ℕ))
+kept None candidate = Some candidate
+kept (Some held) candidate = cond (prefers held candidate) (Some candidate) (Some held)

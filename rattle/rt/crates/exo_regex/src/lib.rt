@@ -37,6 +37,8 @@ mod compile;
 mod error;
 mod hir;
 mod parse;
+mod raise;
+mod show;
 mod tables;
 mod unicode;
 mod ranges;

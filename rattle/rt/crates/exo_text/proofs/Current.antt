@@ -1,0 +1,94 @@
+-- `parse_current` is canonical: 32 bytes that pass its checks are `current_bytes first next`.
+-- The step it needs, `little_endian (length bs) (of_little_endian bs) ≡ bs` for bytes, is
+-- private to the library (`back`), so `le-back` proves it again here. They cite no goal.
+
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv
+from Rattle.exo_text_rt.specs.Run use le_at, le8
+from Rattle.exo_text_rt.specs.Store use current_body, current_bytes
+from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, leb, length, refl, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌,
+    ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, take-add, take_of_length-le, length-take_of_le, drop-drop, length-drop
+from std.Path use ap, ap₂, subst, sym, ◌∙◌
+
+-- Every element is a byte.
+abbrev pub Bytes : List ℕ → Type 0
+Bytes bs = (i x : ℕ) → get_elem? bs i ≡ Some x → x < 256
+
+pub get-take : {A : Type 0} (xs : List A) (k i : ℕ) (x : A) → get_elem? (take k xs) i ≡ Some x → get_elem? xs i ≡ Some x
+get-take [] zero _ _ found = absurd (cc found)
+get-take [] (suc _) _ _ found = absurd (cc found)
+get-take (_ ∷ _) zero _ _ found = absurd (cc found)
+get-take (_ ∷ _) (suc _) zero _ found = found
+get-take (_ ∷ ys) (suc k) (suc i) x found = get-take ys k i x found
+
+pub get-drop : {A : Type 0} (xs : List A) (k i : ℕ) (x : A) → get_elem? (drop k xs) i ≡ Some x → get_elem? xs (k + i) ≡ Some x
+get-drop xs zero i x found =
+  let e : i ≡ 0 + i = omega in
+  subst (λ j. get_elem? xs j ≡ Some x) e found
+get-drop [] (suc _) _ _ found = absurd (cc found)
+get-drop (y ∷ ys) (suc k) i x found =
+  let e : suc (k + i) ≡ suc k + i = omega in
+  subst (λ j. get_elem? (y ∷ ys) j ≡ Some x) e (get-drop ys k i x found)
+
+-- Eight bytes from the place `at` are bytes.
+pub bytes-window : (bs : List ℕ) (at : ℕ) → Bytes bs → Bytes (take 8 (drop at bs))
+bytes-window bs at small i x found = small (at + i) x (get-drop bs at i x (get-take (drop at bs) 8 i x found))
+
+-- Bytes read as a little-endian number and written back in as many bytes are the same bytes.
+pub le-back : (bs : List ℕ) → Bytes bs → little_endian (length bs) (of_little_endian bs) ≡ bs
+le-back [] _ = refl
+le-back (b ∷ rest) small =
+  let v = of_little_endian rest in
+  let hb : b < 256 = small 0 b refl in
+  let lo : (b + 256 * v) % 256 ≡ b = omega only (hb) in
+  let hi : (b + 256 * v) / 256 ≡ v = omega only (hb) in
+  let tail : little_endian (length rest) ((b + 256 * v) / 256) ≡ rest =
+    ap (little_endian (length rest)) hi ∙ le-back rest (λ i x e. small (suc i) x e) in
+  let unfolds : little_endian (length (b ∷ rest)) (of_little_endian (b ∷ rest))
+      ≡ (b + 256 * v) % 256 ∷ little_endian (length rest) ((b + 256 * v) / 256) = refl in
+  unfolds ∙ ap₂ (λ h t. h ∷ t) lo tail
+
+-- What `le_at 8 at` read from 32 bytes, written back, is the eight bytes it read.
+pub le8-back : (bs : List ℕ) (at v : ℕ) → length bs ≡ 32 → at + 8 ≤ 32 → Bytes bs → le_at 8 at bs ≡ Some v
+    → le8 v ≡ take 8 (drop at bs)
+le8-back bs at v len fits small read =
+  let w = take 8 (drop at bs) in
+  let lb : leb (at + 8) (length bs) ≡ true = grind (len, fits) in
+  let picks : le_at 8 at bs ≡ Some (of_little_endian w) = rw lb refl in
+  let value : of_little_endian w ≡ v = cc (sym picks ∙ read) in
+  let lw : length w ≡ 8 = length-take_of_le 8 (drop at bs) (rw (length-drop at bs) (omega only (len, fits))) in
+  let back : little_endian 8 (of_little_endian w) ≡ w = subst (λ c. little_endian c (of_little_endian w) ≡ w) lw (le-back w (bytes-window bs at small)) in
+  subst (λ u. little_endian 8 u ≡ w) value back
+
+-- 32 bytes are four runs of eight.
+pub quarters : (bs : List ℕ) → length bs ≡ 32
+    → (take 24 bs ≡ (take 8 bs ++ take 8 (drop 8 bs)) ++ take 8 (drop 16 bs)) × (bs ≡ take 24 bs ++ take 8 (drop 24 bs))
+quarters bs len =
+  let a : take 16 bs ≡ take 8 bs ++ take 8 (drop 8 bs) = take-add 8 8 bs in
+  let b : take 24 bs ≡ take 16 bs ++ take 8 (drop 16 bs) = take-add 16 8 bs in
+  let c : take 32 bs ≡ take 24 bs ++ take 8 (drop 24 bs) = take-add 24 8 bs in
+  let whole : take 32 bs ≡ bs = take_of_length-le bs {i = 32} (omega only (len)) in
+  (b ∙ ap (λ h. h ++ take 8 (drop 16 bs)) a, sym whole ∙ c)
+
+-- The bytes `parse_current` accepts as `(first, next)`.
+pub current-canonical : (bs : List ℕ) (first next sum : ℕ) → length bs ≡ 32 → Bytes bs
+    → take 8 bs ≡ current-CURRENT_MAGIC
+    → le_at 8 8 bs ≡ Some first → le_at 8 16 bs ≡ Some next → le_at 8 24 bs ≡ Some sum
+    → sum ≡ fnv FNV_OFFSET (take 24 bs)
+    → bs ≡ current_bytes first next
+current-canonical bs first next sum len small magic rf rn rs summed =
+  let f8 : le8 first ≡ take 8 (drop 8 bs) = le8-back bs 8 first len (omega) small rf in
+  let n8 : le8 next ≡ take 8 (drop 16 bs) = le8-back bs 16 next len (omega) small rn in
+  let s8 : le8 sum ≡ take 8 (drop 24 bs) = le8-back bs 24 sum len (omega) small rs in
+  let parts = quarters bs len in
+  let body : current_body first next ≡ take 24 bs =
+    ap₂ (λ m f. (m ++ f) ++ le8 next) (sym magic) f8
+      ∙ ap (λ t. (take 8 bs ++ take 8 (drop 8 bs)) ++ t) n8
+      ∙ sym parts.0 in
+  let check : le8 (fnv FNV_OFFSET (current_body first next)) ≡ take 8 (drop 24 bs) =
+    ap (λ t. le8 (fnv FNV_OFFSET t)) body ∙ ap le8 (sym summed) ∙ s8 in
+  parts.1 ∙ sym (ap₂ (λ h t. h ++ t) body check)

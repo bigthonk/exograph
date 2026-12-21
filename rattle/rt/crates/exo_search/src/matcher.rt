@@ -17,6 +17,7 @@ use exo_text::verify::{LineMatch, LineMatcher, TextMatch};
 use crate::lines::{count_line_feeds, line_start, needle_pass, next_line, saturating_u32, term_bit};
 use crate::needle::Needle;
 use crate::query::{Expr, Mode, SearchError, expressions};
+use crate::required::{keep_better, weakest};
 
 #[partial]
 #[derive(Clone)]
@@ -180,36 +181,6 @@ pub fn required_literals(source: &str) -> Vec<String> {
             }
         }
         None => Vec::new(),
-    }
-}
-
-/// The length of the shortest literal: what a set of alternatives is worth.
-#[partial]
-#[unconfined]
-fn weakest(literals: &[String]) -> usize {
-    let mut least = usize::MAX;
-    for literal in literals {
-        if literal.len() < least {
-            least = literal.len();
-        }
-    }
-    if literals.is_empty() { 0 } else { least }
-}
-
-/// Keeps the better of two requirements: the longer shortest literal, then the fewer
-/// alternatives.
-#[partial]
-#[unconfined]
-fn keep_better(best: &mut Option<Vec<String>>, candidate: Vec<String>) {
-    let better = match best {
-        Some(held) => {
-            let (a, b) = (weakest(&candidate), weakest(held));
-            a > b || (a == b && candidate.len() < held.len())
-        }
-        None => true,
-    };
-    if better {
-        *best = Some(candidate);
     }
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, createClient } from './client';
-import { ERROR_STATUS, ROUTES, TOOLS } from './generated';
+import { ERROR_STATUS, GET_ROUTES, ROUTES, TOOLS } from './generated';
 
 function respond(status: number, body: unknown) {
   return vi.fn<typeof fetch>(() =>
@@ -116,5 +116,74 @@ describe('what the client refuses to take for an answer', () => {
     });
     await client.session().catch(() => undefined);
     expect(onUnauthorized).toHaveBeenCalledWith('exgui_old');
+  });
+});
+
+describe('the read routes', () => {
+  it('gets /api/<route> with the query in the query string, the token and no body', async () => {
+    const fetch = respond(200, { total: 0, items: [], more: false });
+    const client = createClient({ getToken: () => 'exgui_abc', fetch });
+    await expect(client.get('review', { kind: 'drift', limit: 20 })).resolves.toEqual({
+      total: 0,
+      items: [],
+      more: false,
+    });
+    const [url, init] = fetch.mock.calls[0] ?? [];
+    expect(url).toBe('/api/review?kind=drift&limit=20');
+    expect(init?.method).toBe('GET');
+    expect(init?.body).toBeUndefined();
+    expect(init?.credentials).toBe('omit');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer exgui_abc');
+    expect(new Headers(init?.headers).has('Content-Type')).toBe(false);
+  });
+
+  it('encodes each value and leaves out the ones not given', async () => {
+    const fetch = respond(200, { vaults: [], reefs: [], edges: [], ticks: [], more: false });
+    const client = createClient({ getToken: () => 't', fetch });
+    await client.get('graph', { vault: 'team/platform', folder: 'a b&c' });
+    await client.get('graph');
+    await client.get('graph', { vault: '', cursor: 'eyJ2Ijox+/=' });
+    const urls = fetch.mock.calls.map(([url]) => url);
+    expect(urls).toEqual([
+      '/api/graph?vault=team%2Fplatform&folder=a+b%26c',
+      '/api/graph',
+      '/api/graph?cursor=eyJ2Ijox%2B%2F%3D',
+    ]);
+  });
+
+  it('turns an error body into an ApiError and reports 401, as call does', async () => {
+    const body = { error: { code: 'not_found', message: 'no vault "x" that you can read' } };
+    const client = createClient({ getToken: () => 't', fetch: respond(404, body) });
+    await expect(client.get('graph', { vault: 'x' })).rejects.toMatchObject({
+      status: 404,
+      code: 'not_found',
+      body,
+    });
+    const onUnauthorized = vi.fn();
+    const refused = createClient({
+      getToken: () => 'exgui_old',
+      onUnauthorized,
+      fetch: respond(401, { error: { code: 'refused', message: 'unauthorized' } }),
+    });
+    const error = (await refused.get('review').catch((e: unknown) => e)) as ApiError;
+    expect(error.unauthorized).toBe(true);
+    expect(onUnauthorized).toHaveBeenCalledWith('exgui_old');
+  });
+
+  it('passes the signal on and an abort through untouched', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.reject(new DOMException('aborted', 'AbortError')),
+    );
+    const client = createClient({ getToken: () => 't', fetch });
+    const controller = new AbortController();
+    await expect(client.get('review', {}, { signal: controller.signal })).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+  });
+
+  it('are the routes with a query in the contract, each under /api/', () => {
+    expect([...GET_ROUTES]).toEqual(['graph', 'review', 'trace']);
+    for (const route of GET_ROUTES) expect(ROUTES[route]).toBe(`/api/${route}`);
   });
 });

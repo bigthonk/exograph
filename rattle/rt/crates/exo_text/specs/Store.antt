@@ -6,7 +6,7 @@ from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv
 from Rattle.exo_text_rt.specs.Run use le8
 from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], length, refl, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+    Bool, List, None, Option, Some, [], length, refl, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
 
 -- The first 24 bytes of a `CURRENT` file: everything but its checksum.
 abbrev pub current_body : ℕ → ℕ → List ℕ
@@ -21,3 +21,12 @@ current_bytes first next = current_body first next ++ le8 (fnv FNV_OFFSET (curre
 abbrev pub decimal : ℕ → ℕ → ℕ → List ℕ
 decimal zero _ _ = []
 decimal (suc k) place n = (48 + n / place % 10) ∷ decimal k (place / 10) n
+
+-- The name of run file `n`: its twenty digits and `.run`.
+abbrev pub run_name : ℕ → List ℕ
+run_name n = decimal 20 10000000000000000000 n ++ (46 ∷ 114 ∷ 117 ∷ 110 ∷ [])
+
+-- Every byte is ASCII, so each is the UTF-8 of the character with its value.
+abbrev pub ascii : List ℕ → Type 0
+ascii [] = ⊤
+ascii (x ∷ xs) = (x < 128) × ascii xs

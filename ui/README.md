@@ -58,7 +58,8 @@ loaded page and its palette commands. Everything below its path belongs to it, s
 are built side by side without touching each other.
 
 **Calling the server**: `useToolQuery('search', { query })` in a component, or
-`useApi().call('read', args)`. Arguments and answers are typed from the contract. A
+`useApi().call('read', args)`; a view's read route with `useApi().get('graph', { vault })`
+(`GET /api/graph`, `GET /api/review`). Arguments and answers are typed from the contract. A
 failed call is an `ApiError` with the contract's `code`, `message`, `field` and HTTP
 `status`; a `401` signs the tab out.
 

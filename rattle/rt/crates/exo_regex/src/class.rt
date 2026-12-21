@@ -1,6 +1,7 @@
-#![dialect(Rust)]
 //! Sets of code points as sorted ranges, with the set operations a character class
 //! needs and simple case folding.
+//!
+//! Plain Rattle: every function is `#[total]`.
 
 use crate::tables::CASE_FOLD;
 
@@ -12,18 +13,20 @@ pub const MAX_CODE_POINT: u32 = 0x10FFFF;
 /// The ranges are inclusive, sorted, and neither overlap nor touch, so two equal sets
 /// have equal ranges. A range may cover the surrogates `U+D800..=U+DFFF`; no `char` is
 /// one, so that never shows in a match.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Drop)]
 pub struct ClassSet {
     pub(crate) ranges: Vec<(u32, u32)>,
 }
 
 impl ClassSet {
     /// The empty set.
+    #[total]
     pub fn new() -> ClassSet {
         ClassSet { ranges: Vec::new() }
     }
 
     /// The set of the given ranges, in any order; a range with `lo > hi` is empty.
+    #[total]
     pub fn from_ranges(ranges: &[(u32, u32)]) -> ClassSet {
         let mut set = ClassSet {
             ranges: ranges.to_vec(),
@@ -33,6 +36,7 @@ impl ClassSet {
     }
 
     /// The set of ranges already known to be unordered or overlapping.
+    #[total]
     pub(crate) fn from_vec(ranges: Vec<(u32, u32)>) -> ClassSet {
         let mut set = ClassSet { ranges };
         set.canonicalize();
@@ -40,22 +44,27 @@ impl ClassSet {
     }
 
     /// The set of one character.
+    #[total]
     pub fn single(c: char) -> ClassSet {
-        ClassSet {
-            ranges: vec![(c as u32, c as u32)],
-        }
+        let code = c as u32;
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        ranges.push((code, code));
+        ClassSet { ranges }
     }
 
     /// The ranges: inclusive, sorted, not touching.
+    #[total]
     pub fn ranges(&self) -> &[(u32, u32)] {
         &self.ranges
     }
 
+    #[total]
     pub fn is_empty(&self) -> bool {
         self.ranges.is_empty()
     }
 
     /// The only member of a set of one code point.
+    #[total]
     pub fn as_single(&self) -> Option<char> {
         if self.ranges.len() != 1 {
             return None;
@@ -68,6 +77,7 @@ impl ClassSet {
     }
 
     /// The largest member.
+    #[total]
     pub fn max(&self) -> Option<u32> {
         match self.ranges.last() {
             Some(last) => Some(last.1),
@@ -76,21 +86,25 @@ impl ClassSet {
     }
 
     /// Whether `c` is a member: a binary search over the ranges.
+    #[total]
     pub fn contains(&self, c: char) -> bool {
         self.contains_code(c as u32)
     }
 
+    #[total]
     pub(crate) fn contains_code(&self, c: u32) -> bool {
         crate::ranges::in_ranges(&self.ranges, c)
     }
 
     /// Adds one range.
+    #[total]
     pub fn add(&mut self, lo: u32, hi: u32) {
         self.ranges.push((lo, hi));
         self.canonicalize();
     }
 
     /// Sorts the ranges and joins those that overlap or touch.
+    #[total]
     fn canonicalize(&mut self) {
         let mut sorted = true;
         for i in 0..self.ranges.len() {
@@ -106,7 +120,7 @@ impl ClassSet {
             return;
         }
         self.ranges.sort_unstable();
-        let mut merged: Vec<(u32, u32)> = Vec::with_capacity(self.ranges.len());
+        let mut merged: Vec<(u32, u32)> = Vec::new();
         for i in 0..self.ranges.len() {
             let (lo, hi) = self.ranges[i];
             if lo > hi {
@@ -130,6 +144,7 @@ impl ClassSet {
     }
 
     /// Adds every member of `other`.
+    #[total]
     pub fn union(&mut self, other: &ClassSet) {
         if other.ranges.is_empty() {
             return;
@@ -139,8 +154,9 @@ impl ClassSet {
     }
 
     /// Replaces the set by its complement in `0..=max`. Members above `max` are dropped.
+    #[total]
     pub fn negate(&mut self, max: u32) {
-        let mut out: Vec<(u32, u32)> = Vec::with_capacity(self.ranges.len() + 1);
+        let mut out: Vec<(u32, u32)> = Vec::new();
         let mut next = 0u32;
         let mut done = false;
         for i in 0..self.ranges.len() {
@@ -164,6 +180,7 @@ impl ClassSet {
     }
 
     /// Keeps the members that are also in `other`.
+    #[total]
     pub fn intersect(&mut self, other: &ClassSet) {
         let mut out: Vec<(u32, u32)> = Vec::new();
         let mut i = 0usize;
@@ -186,6 +203,7 @@ impl ClassSet {
     }
 
     /// Drops the members that are in `other`.
+    #[total]
     pub fn difference(&mut self, other: &ClassSet) {
         let mut complement = other.clone();
         complement.negate(MAX_CODE_POINT);
@@ -193,6 +211,7 @@ impl ClassSet {
     }
 
     /// Keeps the members that are in exactly one of the two sets.
+    #[total]
     pub fn symmetric_difference(&mut self, other: &ClassSet) {
         let mut both = self.clone();
         both.intersect(other);
@@ -202,12 +221,13 @@ impl ClassSet {
 
     /// Adds every character that simple case folding (Unicode 16) equates with a
     /// member: `k`, `K` and the Kelvin sign are one class, as are `s`, `S` and `ſ`.
+    #[total]
     pub fn case_fold(&mut self) {
         let mut extra: Vec<(u32, u32)> = Vec::new();
         for i in 0..self.ranges.len() {
             let (lo, hi) = self.ranges[i];
-            for run in CASE_FOLD {
-                let (run_lo, run_hi, stride, delta) = *run;
+            for r in 0..CASE_FOLD.len() {
+                let (run_lo, run_hi, stride, delta) = CASE_FOLD[r];
                 if run_lo > hi {
                     // The table is sorted by `lo`.
                     break;
@@ -223,6 +243,7 @@ impl ClassSet {
     }
 
     /// Adds the other case of every ASCII letter in the set, and nothing else.
+    #[total]
     pub fn case_fold_ascii(&mut self) {
         let mut extra: Vec<(u32, u32)> = Vec::new();
         for i in 0..self.ranges.len() {
@@ -247,6 +268,7 @@ impl ClassSet {
 }
 
 /// The partners, by one run of the folding table, of the code points `lo..=hi`.
+#[total]
 fn fold_run(
     lo: u32,
     hi: u32,
@@ -256,13 +278,16 @@ fn fold_run(
     delta: i32,
     out: &mut Vec<(u32, u32)>,
 ) {
-    let mut first = lo.max(run_lo);
+    let mut first = if lo < run_lo { run_lo } else { lo };
     let last = hi.min(run_hi);
     if first > last {
         return;
     }
     if stride == 2 && (first - run_lo) % 2 == 1 {
-        first += 1;
+        first = match first.checked_add(1) {
+            Some(next) => next,
+            None => return,
+        };
         if first > last {
             return;
         }
@@ -276,14 +301,18 @@ fn fold_run(
         return;
     }
     let mut c = first;
-    while c <= last {
+    'step: while c <= last {
         if let Some(mapped) = shift(c, delta) {
             out.push((mapped, mapped));
         }
-        c += 2;
+        c = match c.checked_add(2) {
+            Some(next) => next,
+            None => break 'step,
+        };
     }
 }
 
+#[total]
 fn shift(c: u32, delta: i32) -> Option<u32> {
     let moved = (c as i64) + (delta as i64);
     if moved < 0 || moved > MAX_CODE_POINT as i64 {
@@ -294,19 +323,25 @@ fn shift(c: u32, delta: i32) -> Option<u32> {
 
 /// The characters that simple case folding equates with `c`, without `c` itself, in
 /// code point order. Empty for a character without case.
+#[total]
 pub fn case_fold_partners(c: char) -> Vec<char> {
     let mut set = ClassSet::single(c);
     set.case_fold();
     let mut out: Vec<char> = Vec::new();
-    for range in set.ranges() {
-        let mut code = range.0;
-        while code <= range.1 {
-            if code != c as u32 {
+    let own = c as u32;
+    for r in 0..set.ranges.len() {
+        let (lo, hi) = set.ranges[r];
+        let mut code = lo;
+        'codes: while code <= hi {
+            if code != own {
                 if let Some(partner) = char::from_u32(code) {
                     out.push(partner);
                 }
             }
-            code += 1;
+            code = match code.checked_add(1) {
+                Some(next) => next,
+                None => break 'codes,
+            };
         }
     }
     out

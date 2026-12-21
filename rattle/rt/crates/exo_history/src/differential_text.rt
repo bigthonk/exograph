@@ -1,0 +1,612 @@
+//! Differential tests of the text parsers: this crate and `//rust/crates/exo_history`
+//! give the same answers on the same inputs. Dates (every day of some years, random
+//! times, the ends of `i64`, mangled strings), globs, attribution labels, trailers,
+//! `.mailmap` and `CODEOWNERS`, over fixtures and random text built from the characters
+//! the parsers treat specially (Unicode spaces and case included).
+
+#![dialect(Rust)]
+
+use crate::tests::Rng;
+
+/// Pieces random text is made of: what the parsers split, trim, match or lowercase.
+const PIECES: [&str; 60] = [
+    "a", "B", "z", "0", "7", " ", "  ", "\t", "\n", "\r\n", "\r", "<", ">", "@", ":", "-", "/", "*",
+    "?", "\\", "#", "[", "]", "^", "\"", "+", ".", "\u{e9}", "\u{a0}", "\u{2003}", "\u{130}", "\u{3a3}",
+    "claude", "Claude Code", "copilot", "[bot]", "bot", "noreply@anthropic.com", "Co-authored-by: ",
+    "Assisted-by: ", "ai-assisted-by: ", "Signed-off-by: ", "(cherry picked from commit ", "**",
+    "gpt-4o", "anthropic/", "devin", "Grace <grace@example.test>", "jules", "windsurf", "codewhisperer",
+    "Jules", "j", "w", "AI", "5", "opus", "cursoragent@cursor.com", "+Copilot@users.noreply.github.com",
+    "dependabot",
+];
+
+/// Every word and address the AI and bot rules list, so that dropping one of them from
+/// either crate would show.
+const AI_WORDS: [&str; 39] = [
+    "aider", "anthropic", "chatgpt", "cline", "codeium", "codewhisperer", "codex", "copilot", "cursor", "gemini",
+    "gpt", "openai", "opencode", "tabnine", "windsurf", "claude", "devin", "jules", "agent", "ai", "assistant",
+    "bot", "code", "fable", "haiku", "integration", "labs", "opus", "sonnet", "amp@ampcode.com",
+    "codex@openai.com", "cursoragent@cursor.com", "noreply@aider.chat", "noreply@anthropic.com",
+    "noreply@openai.com", "noreply@opencode.ai", "[bot]", "Bot", "4",
+];
+
+/// Exact names of kinds and signals, so that their `Some` branches are compared too.
+const NAMES_OF: [&str; 10] = [
+    "human", "ai", "mixed", "unknown", "Human", "co-authored-by", "assisted-by", "ai-assisted-by", "git-ai-note",
+    "signed-off-by",
+];
+
+#[partial]
+fn random_text(rng: &mut Rng, max: usize) -> String {
+    let mut out = String::new();
+    let n = rng.below(max + 1);
+    for _ in 0..n {
+        out.push_str(PIECES[rng.below(PIECES.len())]);
+    }
+    out
+}
+
+// ---- when
+
+#[unconfined]
+#[partial]
+fn same_time(unix: i64) {
+    let ours = crate::when::format_rfc3339(unix);
+    assert_eq!(ours, exo_history::when::format_rfc3339(unix));
+    assert_eq!(crate::when::month_key(unix), exo_history::when::month_key(unix));
+    same_parse(&ours);
+}
+
+#[unconfined]
+#[partial]
+fn same_parse(text: &str) {
+    assert_eq!(crate::when::parse_rfc3339(text), exo_history::when::parse_rfc3339(text));
+    let ours = crate::when::WhenDate::parse(text);
+    let theirs = exo_history::when::WhenDate::parse(text);
+    match (ours, theirs) {
+        (None, None) => {}
+        (Some(crate::when::WhenDate::Date(a)), Some(exo_history::when::WhenDate::Date(b))) => {
+            assert_eq!(a, b);
+            let (o, t) = (crate::when::WhenDate::Date(a), exo_history::when::WhenDate::Date(b));
+            assert_eq!((o.lower_unix(), o.upper_unix()), (t.lower_unix(), t.upper_unix()));
+        }
+        (Some(crate::when::WhenDate::Time(a)), Some(exo_history::when::WhenDate::Time(b))) => {
+            assert_eq!(a, b);
+            let (o, t) = (crate::when::WhenDate::Time(a), exo_history::when::WhenDate::Time(b));
+            assert_eq!((o.lower_unix(), o.upper_unix()), (t.lower_unix(), t.upper_unix()));
+        }
+        _ => panic!("WhenDate::parse differs"),
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_dates_and_times() {
+    // Every day of the years at the ends of four digits and around 1970, at two times.
+    let ranges: [(i64, i64); 3] = [(-62_167_219_200, -62_040_988_800), (-63_158_400, 63_072_000), (253_276_070_400, 253_402_300_800)];
+    for (from, to) in ranges {
+        let mut t = from;
+        while t < to {
+            same_time(t);
+            same_time(t + 86_399);
+            let date = &crate::when::format_rfc3339(t)[..10];
+            same_parse(date);
+            t += 86_400;
+        }
+    }
+    for unix in [i64::MIN, i64::MIN + 1, i64::MAX, i64::MAX - 1, -1, 0, 1, 951_782_400, 4_107_542_400] {
+        same_time(unix);
+    }
+    let mut rng = Rng(0x5eed_da7e);
+    for _ in 0..20_000 {
+        let unix = rng.next() as i64;
+        same_time(unix);
+        same_time(unix / 100_000);
+    }
+    // Mangled times: offsets, fractions, bad fields, leap days, and random text.
+    for text in [
+        "2024-02-29T00:00:00Z", "2023-02-29T00:00:00Z", "1900-02-29", "2000-02-29", "0000-01-01",
+        "9999-12-31T23:59:60Z", "2026-11-30T23:14:05.+01:00", "2026-11-30T23:14:05,5Z",
+        "2026-11-30T23:14:05.123456789-23:59", "2026-11-30T23:14:05+24:00", "2026-11-30t23:14:05z",
+        "2026-11-30T23:14:05+0100", "2026-13-01", "2026-00-10", "2026-01-00", "2026-1-01",
+        "+026-01-01", "2026-11-30T22:14:05Z ", " 2026-11-30", "2026-11-30T24:00:00Z",
+        "2026-11-30T23:14:05+01:00", "2026-11-30T23:14:05+01:60", "2026-11-30T23:14:05-00:59",
+        "2026-11-30T23:14:05+23:59", "2026-11-30T23:14:05.5-12:30", "0000-01-01T00:00:00+23:59",
+        "9999-12-31T23:59:59-23:59", "2026-11-30T23:14:05+1a:00", "2026-11-30T23:14:05+01:0",
+    ] {
+        same_parse(text);
+    }
+    for _ in 0..5_000 {
+        let mut text = crate::when::format_rfc3339((rng.next() % 400_000_000_000) as i64 - 62_000_000_000);
+        let bytes = mutate(&mut rng, &text);
+        text = bytes;
+        same_parse(&text);
+        same_parse(&random_text(&mut rng, 6));
+        // A random offset, valid or not, on a valid time.
+        let mut stamp = String::from(&crate::when::format_rfc3339((rng.next() % 4_000_000_000) as i64)[..19]);
+        stamp.push(if rng.below(2) == 0 { '+' } else { '-' });
+        let (oh, om) = (rng.below(30), rng.below(70));
+        stamp.push_str(&format!("{oh:02}:{om:02}"));
+        same_parse(&stamp);
+    }
+}
+
+/// `text` with one ASCII character replaced by a digit, a sign or a letter.
+#[partial]
+fn mutate(rng: &mut Rng, text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let at = rng.below(chars.len() + 1);
+    let pick = ['0', '9', '+', '-', ':', 'T', 'Z', '.', 'x'][rng.below(9)];
+    let mut out = String::new();
+    for (i, c) in chars.iter().enumerate() {
+        out.push(if i == at { pick } else { *c });
+    }
+    if at == chars.len() && rng.below(2) == 0 {
+        out.push(pick);
+    }
+    out
+}
+
+// ---- lines
+
+#[test]
+#[partial]
+#[unconfined]
+fn lines_agree_with_str_lines() {
+    let mut rng = Rng(0x11_4e5);
+    for _ in 0..5_000 {
+        let text = random_text(&mut rng, 12);
+        let ours = crate::text::lines(&text);
+        let theirs: Vec<&str> = text.lines().collect();
+        assert_eq!(ours, theirs);
+    }
+}
+
+// ---- globs
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_globs() {
+    let parts = [
+        "a", "b", "ab", "*", "**", "?", ".", "", "a*b", "*.rs", "x.rs", "src", "\u{e9}", "\n", "\t", "\\", "#", " ", "A",
+        "Src", "X.RS", "\u{c9}",
+    ];
+    let mut rng = Rng(0x61_0b);
+    for _ in 0..4_000 {
+        let mut pattern = String::new();
+        let mut path = String::new();
+        for _ in 0..rng.below(5) {
+            pattern.push_str(parts[rng.below(parts.len())]);
+            if rng.below(3) > 0 {
+                pattern.push('/');
+            }
+        }
+        for _ in 0..rng.below(5) {
+            path.push_str(parts[rng.below(parts.len())]);
+            if rng.below(3) > 0 {
+                path.push('/');
+            }
+        }
+        assert_eq!(
+            crate::glob::path_glob_match(&pattern, &path),
+            exo_history::glob::path_glob_match(&pattern, &path)
+        );
+        assert_eq!(crate::glob::path_glob_prefix(&pattern), exo_history::glob::path_glob_prefix(&pattern));
+        assert_eq!(crate::glob::segments(&path), exo_history::glob::segments(&path));
+        assert_eq!(
+            crate::glob::path_glob_segments(&pattern),
+            exo_history::glob::path_glob_segments(&pattern)
+        );
+        let (p, t) = (pattern.as_bytes(), path.as_bytes());
+        assert_eq!(crate::glob::segment_match(p, t), exo_history::glob::segment_match(p, t));
+        // One compiled glob against several paths.
+        let ours = crate::glob::PathGlob::new(&pattern);
+        let theirs = exo_history::glob::PathGlob::new(&pattern);
+        for other in [path.as_str(), "src/a.rs", "a/b/x.rs", "", "\u{e9}/ab"] {
+            assert_eq!(ours.matches(other), theirs.matches(other));
+        }
+    }
+}
+
+// ---- attribution
+
+#[unconfined]
+#[partial]
+fn same_signal(ours: &crate::contrib::Signal, theirs: &exo_history::contrib::Signal) -> bool {
+    ours.kind.code() == theirs.kind.code()
+        && ours.name == theirs.name
+        && ours.email == theirs.email
+        && ours.tool == theirs.tool
+        && ours.model == theirs.model
+        && ours.signal == theirs.signal
+        && ours.tier == theirs.tier
+}
+
+#[partial]
+fn kind_of_code(code: u8) -> crate::contrib::AuthorKind {
+    crate::contrib::AuthorKind::from_code(code % 4).unwrap()
+}
+
+#[unconfined]
+#[partial]
+fn twin_kind(code: u8) -> exo_history::contrib::AuthorKind {
+    exo_history::contrib::AuthorKind::from_code(code % 4).unwrap()
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_attribution() {
+    let mut rng = Rng(0xa77_1b);
+    let mut texts: Vec<String> = Vec::new();
+    for piece in PIECES {
+        texts.push(String::from(piece));
+    }
+    for name in NAMES_OF {
+        texts.push(String::from(name));
+    }
+    // Each AI word alone, beside a person's name, beside each ambiguous name, and as
+    // every part of an address.
+    for word in AI_WORDS {
+        for form in [
+            String::from(word),
+            format!("Ada {word}"),
+            format!("{word} Smith"),
+            format!("claude {word}"),
+            format!("jules-{word}"),
+            format!("{word}@example.test"),
+            format!("12+{word}@users.noreply.github.com"),
+            format!("{word}-x+y@example.test"),
+            format!(" {} ", word.to_uppercase()),
+        ] {
+            texts.push(form);
+        }
+    }
+    for _ in 0..3_000 {
+        texts.push(random_text(&mut rng, 5));
+    }
+    for text in &texts {
+        assert_eq!(crate::contrib::tokens(text), exo_history::contrib::tokens(text));
+        assert_eq!(crate::contrib::non_empty(text), exo_history::contrib::non_empty(text));
+        assert_eq!(crate::contrib::parse_person(text), exo_history::contrib::parse_person(text));
+        assert_eq!(crate::contrib::signal_code(text), exo_history::contrib::signal_code(text));
+        assert_eq!(
+            crate::contrib::AuthorKind::parse(text).map(|k| k.code()),
+            exo_history::contrib::AuthorKind::parse(text).map(|k| k.code())
+        );
+    }
+    // Every text as a name and as an address, alone and together.
+    for text in &texts {
+        for (name, email) in [(Some(text.as_str()), None), (None, Some(text.as_str())), (Some(text.as_str()), Some(text.as_str()))] {
+            assert_eq!(crate::contrib::names_an_ai(name, email), exo_history::contrib::names_an_ai(name, email));
+            assert_eq!(
+                crate::contrib::person_kind(name, email).code(),
+                exo_history::contrib::person_kind(name, email).code()
+            );
+        }
+    }
+    for _ in 0..6_000 {
+        let a = &texts[rng.below(texts.len())];
+        let b = &texts[rng.below(texts.len())];
+        let name = if rng.below(4) == 0 { None } else { Some(a.as_str()) };
+        let email = if rng.below(4) == 0 { None } else { Some(b.as_str()) };
+        assert_eq!(crate::contrib::names_an_ai(name, email), exo_history::contrib::names_an_ai(name, email));
+        assert_eq!(
+            crate::contrib::person_kind(name, email).code(),
+            exo_history::contrib::person_kind(name, email).code()
+        );
+        assert_eq!(crate::contrib::tool_matches(a, b), exo_history::contrib::tool_matches(a, b));
+        assert_eq!(crate::contrib::model_matches(a, b), exo_history::contrib::model_matches(a, b));
+    }
+    for code in 0..=255u8 {
+        assert_eq!(
+            crate::contrib::AuthorKind::from_code(code).map(|k| k.code()),
+            exo_history::contrib::AuthorKind::from_code(code).map(|k| k.code())
+        );
+        assert_eq!(crate::contrib::signal_from_code(code), exo_history::contrib::signal_from_code(code));
+    }
+    for code in 0..4u8 {
+        assert_eq!(kind_of_code(code).as_str(), twin_kind(code).as_str());
+        for other in 0..4u8 {
+            assert_eq!(
+                crate::contrib::kind_cmp(kind_of_code(code), kind_of_code(other)),
+                twin_kind(code).cmp(&twin_kind(other))
+            );
+            assert_eq!(
+                crate::contrib::same_kind(kind_of_code(code), kind_of_code(other)),
+                twin_kind(code) == twin_kind(other)
+            );
+        }
+    }
+    // Every list of up to three kinds.
+    for n in 0..4usize {
+        let mut count = 1;
+        for _ in 0..n {
+            count *= 4;
+        }
+        for k in 0..count {
+            let mut ours = Vec::new();
+            let mut theirs = Vec::new();
+            let mut rest = k;
+            for _ in 0..n {
+                ours.push(kind_of_code((rest % 4) as u8));
+                theirs.push(twin_kind((rest % 4) as u8));
+                rest /= 4;
+            }
+            assert_eq!(
+                crate::contrib::combine_kinds(&ours).code(),
+                exo_history::contrib::combine_kinds(&theirs).code()
+            );
+        }
+    }
+}
+
+/// A random signal of any kind, signal and tier, the twin's and ours.
+#[unconfined]
+#[partial]
+fn random_signal(rng: &mut Rng) -> (crate::contrib::Signal, exo_history::contrib::Signal) {
+    let texts = [None, Some("a"), Some("b"), Some(""), Some("ab"), Some("\u{e9}"), Some("B")];
+    let names = ["co-authored-by", "assisted-by", "ai-assisted-by", "git-ai-note"];
+    let code = rng.below(4) as u8;
+    let pick = |rng: &mut Rng| texts[rng.below(texts.len())].map(String::from);
+    let (name, email, tool, model) = (pick(rng), pick(rng), pick(rng), pick(rng));
+    let signal = names[rng.below(4)];
+    let tier = rng.below(4) as u8;
+    let ours = crate::contrib::Signal {
+        kind: kind_of_code(code),
+        name: name.clone(),
+        email: email.clone(),
+        tool: tool.clone(),
+        model: model.clone(),
+        signal,
+        tier,
+    };
+    let theirs = exo_history::contrib::Signal { kind: twin_kind(code), name, email, tool, model, signal, tier };
+    (ours, theirs)
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_the_order_of_signals() {
+    let mut rng = Rng(0x0bd_e125);
+    let mut ours = Vec::new();
+    let mut theirs = Vec::new();
+    for _ in 0..300 {
+        let (a, b) = random_signal(&mut rng);
+        ours.push(a);
+        theirs.push(b);
+    }
+    for i in 0..ours.len() {
+        for j in 0..ours.len() {
+            assert_eq!(crate::contrib::signal_cmp(&ours[i], &ours[j]), theirs[i].cmp(&theirs[j]));
+            assert_eq!(crate::contrib::opt_cmp(&ours[i].name, &ours[j].tool), theirs[i].name.cmp(&theirs[j].tool));
+        }
+    }
+}
+
+// ---- trailers
+
+#[unconfined]
+#[partial]
+fn same_trailers(message: &str) {
+    assert_eq!(crate::trailers::trailer_block(message), exo_history::trailers::trailer_block(message));
+    let ours = crate::trailers::parse_trailers(message);
+    let theirs = exo_history::trailers::parse_trailers(message);
+    assert_eq!(ours.len(), theirs.len());
+    for i in 0..ours.len() {
+        assert!(same_signal(&ours[i], &theirs[i]));
+    }
+    // The order of signals is the twin's derived `Ord`.
+    for i in 0..ours.len() {
+        for j in 0..ours.len() {
+            assert_eq!(crate::contrib::signal_cmp(&ours[i], &ours[j]), theirs[i].cmp(&theirs[j]));
+        }
+    }
+}
+
+/// Lines a message is made of.
+const LINES: [&str; 24] = [
+    "", "", "Body text.", "Co-authored-by: Grace <grace@example.test>",
+    "Co-authored-by: Claude <noreply@anthropic.com>", "co-authored-by: Copilot", "Assisted-by: Claude:claude-3-opus sparse",
+    "Assisted-by: https://example.test/x", "Assisted-by: note: see", "ai-assisted-by: Helper <h@example.test>",
+    "AI-Assisted-By: codex:gpt-5", "Signed-off-by: Ada <ada@example.test>", "  continued <c@example.test>",
+    "\tcontinued", "(cherry picked from commit 0123)", "Reviewed-by: Ada", "Not a trailer: no", "key:",
+    ":value", "Co-authored-by:", "Assisted-by: :", "Co-authored-by: dependabot[bot] <1+dependabot[bot]@users.noreply.github.com>",
+    "Co-authored-by: \u{e9} <\u{e9}@\u{e9}>", "Assisted-by:\u{a0}x:y",
+];
+
+/// The values of the twin's trailer unit tests, each as a co-author and as an assistant.
+const TRAILER_VALUES: [&str; 33] = [
+    "Grace Fixture <grace@example.test>", "Grace", "Claude <noreply@anthropic.com>",
+    "Claude Fable 5.2 <noreply@anthropic.com>", "Claude Code <claude-code@example.test>",
+    "Someone <noreply@anthropic.com>", "Copilot <198982749+Copilot@users.noreply.github.com>",
+    "GitHub Copilot <copilot@github.com>", "Cursor Agent <cursoragent@cursor.com>", "Codex <codex@openai.com>",
+    "Gemini <gemini@example.test>",
+    "devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>",
+    "Devin AI <devin@example.test>", "aider (gpt-4o) <noreply@aider.chat>",
+    "google-labs-jules[bot] <161369871+google-labs-jules[bot]@users.noreply.github.com>", "Claude",
+    "Claude Monet <claude@example.test>", "Devin Smith <devin.smith@example.test>", "Jules Verne <jules@example.test>",
+    "Jane Doe <jane@anthropic.example>", "Curtis Sor <curtis@example.test>", "Example Bot <bot@example.test>",
+    "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>", "Claude:claude-3-opus coccinelle sparse",
+    "Claude Code:anthropic/claude-fable-5-2 [sparse]", "Windsurf <w@windsurf.example>", "Example Bot",
+    "https://example.test/tool", "note: see the thread", "Example Assistant", "codex:gpt-5",
+    "Helper <helper@example.test>", "Copilot",
+];
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_the_trailer_fixtures() {
+    for value in TRAILER_VALUES {
+        for key in ["Co-authored-by: ", "CO-AUTHORED-BY: ", "Assisted-by: ", "ai-assisted-by: ", "Reviewed-by: "] {
+            let mut message = String::from("Fix\n\n");
+            message.push_str(key);
+            message.push_str(value);
+            message.push('\n');
+            same_trailers(&message);
+        }
+    }
+    // Past the cap: 1,100 distinct trailers, and repeats that never reach it.
+    let mut message = String::from("subject\n\n");
+    for i in 0..1_100 {
+        message.push_str("Co-authored-by: n");
+        message.push_str(&i.to_string());
+        message.push_str(" <e@x.test>\n");
+    }
+    same_trailers(&message);
+    let mut message = String::from("subject\n\n");
+    for i in 0..3_000 {
+        message.push_str("Assisted-by: tool");
+        message.push_str(&(i % 300).to_string());
+        message.push_str(":model\n");
+    }
+    same_trailers(&message);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_trailers() {
+    let mut rng = Rng(0x7a11_e5);
+    for _ in 0..4_000 {
+        let mut message = String::from("Subject");
+        for _ in 0..rng.below(9) {
+            message.push_str(if rng.below(5) == 0 { "\r\n" } else { "\n" });
+            message.push_str(LINES[rng.below(LINES.len())]);
+        }
+        if rng.below(2) == 0 {
+            message.push('\n');
+        }
+        same_trailers(&message);
+        same_trailers(&random_text(&mut rng, 12));
+    }
+}
+
+// ---- mailmap
+
+const MAILMAP_LINES: [&str; 16] = [
+    "Proper One <one@example.test>", "<two.new@example.test> <two.old@example.test>",
+    "Proper Three <three.new@example.test> <THREE.old@example.test>",
+    "Proper Four <four.new@example.test> Commit Four <shared@example.test>",
+    "Proper Five <five.new@example.test> commit five <Shared@example.test>",
+    "Other <other@example.test> Commit Four <shared@example.test>", "# comment", "   ", "<>", "Name <>",
+    "\u{130}stanbul <ist@example.test> \u{130}STANBUL <I@example.test>", "<a@example.test> <>",
+    "Six <six@example.test> <one@example.test>", "\u{3a3}igma <s@example.test> \u{3a3}\u{3a3} <sig@example.test>",
+    "<x@example.test> Name <one@example.test>", ">< <",
+];
+
+const PEOPLE: [&str; 10] = [
+    "one@example.test", "ONE@example.test", "two.old@example.test", "shared@example.test", "three.old@example.test",
+    "i@example.test", "sig@example.test", "nobody@example.test", "", "\u{130}@example.test",
+];
+
+const NAMES: [&str; 7] = ["Commit Four", "commit four", "Commit Five", "x", "", "\u{130}stanbul", "\u{3c3}\u{3c3}"];
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_mailmaps() {
+    let mut rng = Rng(0x4a11_4a9);
+    for round in 0..1_500 {
+        let mut text = String::new();
+        for _ in 0..rng.below(10) {
+            text.push_str(MAILMAP_LINES[rng.below(MAILMAP_LINES.len())]);
+            text.push_str(if rng.below(4) == 0 { "\r\n" } else { "\n" });
+        }
+        if round % 3 == 0 {
+            text.push_str(&random_text(&mut rng, 10));
+        }
+        let ours = crate::mailmap::Mailmap::parse(&text);
+        let theirs = exo_history::mailmap::Mailmap::parse(&text);
+        assert_eq!(ours.is_empty(), theirs.is_empty());
+        let a = ours.identities();
+        let b = theirs.identities();
+        assert_eq!(a.len(), b.len());
+        for i in 0..a.len() {
+            assert_eq!(a[i].email, b[i].email);
+            assert_eq!(a[i].canonical_name, b[i].canonical_name);
+            assert_eq!(a[i].canonical_email, b[i].canonical_email);
+        }
+        for email in PEOPLE {
+            for name in NAMES {
+                assert_eq!(ours.resolve(name, email), theirs.resolve(name, email));
+            }
+        }
+        // The addresses and names the file itself names, whatever they are.
+        for line in text.lines() {
+            for outer in line.split('<') {
+                for part in outer.split('>') {
+                    let name = random_text(&mut rng, 2);
+                    assert_eq!(ours.resolve(part.trim(), part), theirs.resolve(part.trim(), part));
+                    assert_eq!(ours.resolve(&name, part.trim()), theirs.resolve(&name, part.trim()));
+                }
+            }
+        }
+    }
+}
+
+// ---- CODEOWNERS
+
+const OWNER_LINES: [&str; 18] = [
+    "*  @everyone", "*.rs @rust @rust", "/docs/ @writers", "docs/* @docs-top", "apps/ @apps", "/src/gen/** @gen",
+    "**/logs @logs", "/vendor/", "a\\ b.md @spaces", "# comment", "[Section] @x", "^[Opt]", "src/?.rs @one",
+    "\\#hash @h #tail", "/a/**/b @ab", "*/x @x2", "**/*.md @md", "\u{e9}/ @accent",
+];
+
+const OWNED_PATHS: [&str; 16] = [
+    "README.md", "src/lib.rs", "docs/guide/a.md", "docs/a.md", "x/apps/y/z.txt", "apps", "src/gen/a/b.rs",
+    "build/logs/x.txt", "build/logs", "vendor/x.rs", "deep/a b.md", "src/a.rs", "#hash", "a/x/y/b", "q/x",
+    "\u{e9}/f",
+];
+
+#[unconfined]
+#[partial]
+fn same_rules(ours: &[crate::owners::OwnerLine], theirs: &[exo_history::owners::OwnerLine]) {
+    assert_eq!(ours.len(), theirs.len());
+    for i in 0..ours.len() {
+        assert_eq!(ours[i].line, theirs[i].line);
+        assert_eq!(ours[i].pattern, theirs[i].pattern);
+        assert_eq!(ours[i].owners, theirs[i].owners);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_codeowners() {
+    let mut rng = Rng(0xc0de_0);
+    for round in 0..1_500 {
+        let mut text = String::new();
+        for _ in 0..rng.below(10) {
+            text.push_str(OWNER_LINES[rng.below(OWNER_LINES.len())]);
+            text.push_str(if rng.below(4) == 0 { "\r\n" } else { "\n" });
+        }
+        if round % 3 == 0 {
+            text.push_str(&random_text(&mut rng, 10));
+        }
+        let ours = crate::owners::parse_codeowners(&text);
+        let theirs = exo_history::owners::parse_codeowners(&text);
+        same_rules(&ours, &theirs);
+        let a = crate::owners::owner_rows(&ours);
+        let b = exo_history::owners::owner_rows(&theirs);
+        assert_eq!(a.len(), b.len());
+        for i in 0..a.len() {
+            assert_eq!((a[i].ord, &a[i].pattern, &a[i].owner), (b[i].ord, &b[i].pattern, &b[i].owner));
+        }
+        for path in OWNED_PATHS {
+            assert_eq!(crate::owners::owners_of(&ours, path), exo_history::owners::owners_of(&theirs, path));
+            assert_eq!(
+                crate::owners::owning_rule(&ours, path).map(|r| r.line),
+                exo_history::owners::owning_rule(&theirs, path).map(|r| r.line)
+            );
+        }
+        let path = random_text(&mut rng, 4);
+        assert_eq!(crate::owners::owners_of(&ours, &path), exo_history::owners::owners_of(&theirs, &path));
+        assert_eq!(
+            crate::owners::owning_rule(&ours, &path).map(|r| r.line),
+            exo_history::owners::owning_rule(&theirs, &path).map(|r| r.line)
+        );
+    }
+}

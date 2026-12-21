@@ -256,7 +256,7 @@ function behind an MCP `tools/call`, for the caller of the request, so what the 
 is what the same caller gets over MCP.
 
 `Handler::run` also records each call it runs, whatever the transport, as one live
-activity event in `index/events-v1.sqlite` (`src/mcp/events/`, contract row 99), handed
+activity event in `index/events-v1.sqlite` (`src/mcp/events/`, contract row 100), handed
 to a recorder thread so that the call never waits. `GET /api/events` (`src/mcp/api/events.rs`)
 streams them to the UI as server-sent events: an `EventHub` polls the file, which every
 server process of the root writes, and each subscription reads from its own cursor,

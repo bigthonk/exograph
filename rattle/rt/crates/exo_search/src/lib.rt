@@ -14,13 +14,15 @@
 //! | `lines.rt` | lines of a text, the whole-text pass of a literal | plain, total |
 //! | `places.rt` | which symbol a line is in, membership, file order | plain, total |
 //! | `order.rt` | paging, the served order of hits and groups | plain, total |
+//! | `required.rt` | the shortest required literal, and the better of two sets | plain, total |
 //! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex` | Rust, unconfined |
 //! | `index.rt` | `CodeIndex`, `text_batch`: the text index of a commit | Rust, unconfined |
 //! | `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
 //! | `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |
+//! | `repo.rt` | `open_search`: a repository and an index directory | Rust, unconfined |
 //!
 //! The crate is `#![total]`. The modules in plain Rattle are total and carry the
-//! contracts; the four in the Rust dialect call the Rust-dialect crates (whose roots
+//! contracts; the five in the Rust dialect call the Rust-dialect crates (whose roots
 //! are `.rs` files, so calling them is unconfined) and are `#[partial]` and
 //! `#[unconfined]`. See `NOTES.md` for what is proved.
 
@@ -37,6 +39,8 @@ mod needle;
 mod order;
 mod places;
 mod query;
+mod repo;
+mod required;
 
 pub use collect::{CodeQuery, Found, SearchStats, annotate, collect, definition_line};
 pub use glob::{
@@ -56,6 +60,10 @@ pub use places::{
 pub use query::{
     DEFAULT_LIMIT, Expr, MAX_LIMIT, MAX_QUERY_BYTES, MAX_QUERY_WORDS, Mode, PatternError, SearchError,
     char_count, expressions, is_word_break, push_decimal, query_words, validate_args,
+};
+pub use repo::{
+    DEFAULT_CACHE_BYTES, RepoError, RepoSearch, RepoSource, commit_inputs, open_repo, open_search,
+    sync_text_dir,
 };
 #[cfg(test)]
 mod tests;

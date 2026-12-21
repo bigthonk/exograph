@@ -1,0 +1,31 @@
+//! Building errors. Plain Rattle, so that total code (the lowering, the parser) can
+//! build them; the rest of `Error` is in `error.rt`, in the Rust dialect.
+
+use crate::error::{Error, ErrorInner, ErrorKind};
+
+impl Error {
+    #[total]
+    pub(crate) fn new(kind: ErrorKind, pattern: &str, start: usize, end: usize) -> Error {
+        Error {
+            inner: Box::new(ErrorInner {
+                kind,
+                pattern: String::from(pattern),
+                start,
+                end,
+                aux: None,
+            }),
+        }
+    }
+
+    #[total]
+    pub(crate) fn with_aux(mut self, start: usize, end: usize) -> Error {
+        self.inner.aux = Some((start, end));
+        self
+    }
+
+    /// An error that is about the whole pattern. The pattern is not kept.
+    #[total]
+    pub(crate) fn limit(kind: ErrorKind) -> Error {
+        Error::new(kind, "", 0, 0)
+    }
+}

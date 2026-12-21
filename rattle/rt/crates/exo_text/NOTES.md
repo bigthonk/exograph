@@ -13,27 +13,37 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `keys` | plain Rattle | `#[total]`, the key layout and its round trip |
 | `verify` | plain Rattle | `#[total]` where the function is not generic, `count_lines` exactly |
 | `paging` | plain Rattle | `#[total]`, `rank::page` exactly |
-| `current` | plain Rattle | `#[total]`, the `CURRENT` file round trip and the run file digits |
+| `current` | plain Rattle | `#[total]`, the `CURRENT` file round trip, its canonical form, and the run file digits and their order |
 | `found` | plain Rattle | `#[total]`, how the index combines `And` and `Or` |
 | `digits` | plain Rattle | `#[total]`, the regex reader's repetition counts exactly |
-| `trigram`, `plan`, `rank`, `store`, `index` | Rust dialect (`#![dialect(Rust)]` in `.rt`) | memory safety only |
+| `trigram` | plain Rattle | no overflow or bad index; the readers (`terms`, `is_well_formed`, `accepts`, …) `#[total]` |
+| `plan` | plain Rattle | no overflow or bad index; the parser's steps and `query_words` `#[total]` |
+| `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
+| `store` | plain Rattle | no overflow or bad index, `Stack`'s shadow per run, the run file name and its order |
+| `index` | plain Rattle | no overflow or bad index |
+
+Every module is plain Rattle. Only the tests are in the Rust dialect: each module's
+tests are in `src/<module>_tests.rt` (where a failed assertion panics), and
+`differential.rt` compares the crate with the twin.
 
 `paging`, `current`, `found` and `digits` are the pure parts of `rank`, `store`, `index`
-and `plan`, split out so that they can carry contracts. The Rust-dialect modules call
-them (`store` re-exports `encode_current`, `parse_current` and the `CURRENT` constants)
-and keep the same public interface.
+and `plan`, split out earlier so that they could carry contracts. `store` re-exports
+`encode_current`, `parse_current` and the `CURRENT` constants, and every module keeps
+the twin's public interface. One field became `pub(crate)`, for the tests only:
+`Run::source`, whose read counters a test checks.
 
-`trigram` keeps its query type and re-exports the key functions, which now live in the
-plain `keys` module. The crate root is plain, so the crate is confined. A module-level
-`#![unconfined]` is rejected there, so every function in `store` and `index` that touches
-the file system carries `#[unconfined]`. So does every test in `differential.rt`,
-because it calls the twin crate, which is unconfined.
+`trigram` keeps its query type and re-exports the key functions, which live in the
+plain `keys` module. The crate is confined. A module-level `#![unconfined]` is rejected
+in a plain crate, so every function in `store` and `index` that touches the file system
+carries `#[unconfined]`. So does every test in `differential.rt`, because it calls the
+twin crate, which is unconfined.
 
 ## What is proved
 
 Specs are in `specs/` (`Ids`, `Run`, `Text`, `Store`, `Found`, `Digits`), loop invariants
-and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt` and
-`proofs/Run.antt`, and the hand-written answers in `proofs/Lib.antt`.
+and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt`, `proofs/Run.antt`,
+`proofs/Names.antt` and `proofs/Current.antt`, and the hand-written answers in
+`proofs/Lib.antt`.
 
 ### The round trips
 
@@ -48,7 +58,18 @@ and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt` and
   as the same run. `encode_run`'s `complete`: every `Valid` run is encoded.
 - **`CURRENT` files**: `parse_current (encode_current first next) ≡ Some (first, next)`
   for `first ≤ next` (`round_trip`), with `encode_current` giving exactly
-  `current_bytes first next`.
+  `current_bytes first next`. `parse_current`'s `canonical`: when it returns
+  `Some (f, n)`, then `f ≤ n` and the input is exactly `current_bytes f n`. So each live
+  range has one `CURRENT` file, and no other 32 bytes are taken for one. The step it
+  needs, `little_endian (length bs) (of_little_endian bs) ≡ bs` for bytes, is private
+  in the library, so `proofs/Current.antt` proves it again (`le-back`, 15 lines).
+- **Run file names sort as numbers do**: `run_file_digits` and `run_file_name` have an
+  `order` clause: for every `m < 2^64` above `n`, the name of `n` is smaller as bytes
+  (`bytes_lt`) than the name of `m`. `run_file_name` is exactly `run_name n`, the twenty
+  digits and `.run`. `proofs/Names.antt` proves the order one decimal place at a time:
+  a generic step (a smaller digit decides, an equal one passes to the rest) and, at each
+  of the twenty places, the two facts about remainders that `omega` gets for a literal
+  divisor.
 
 ### `ids`
 
@@ -110,6 +131,51 @@ and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt` and
   twin `number`, the longest run of digits at `pos` read with the code's saturation at
   `u32::MAX`, and `pos < end ≤ length chars` when it returns `Some (value, end)`.
 
+### The modules ported to plain Rattle in this round
+
+`trigram`, `plan`, `rank`, `store` and `index` were in the Rust dialect, where only
+memory safety is checked. They are plain now: every overflow, index, cast and float
+obligation is discharged, and so is every drop. What that took, beyond `Drop` derives
+and moving the tests out:
+
+- `rank`: the scores are computed on `MaybeNan<f64>`, whose operators have no NaN
+  precondition (`f64`'s have one per operation). A result that is not NaN has the bits
+  that `f64` arithmetic gives, and `FloatCast` from the integers rounds to nearest, as
+  Rust's `as` does, so the scores are bit-for-bit the twin's (the differential tests
+  compare `Debug` output). `plain` turns a `MaybeNan` back into `f64` through its bits.
+  `corpus_of`'s inner loop stops at `term_lines.len()`, which is `terms`. The place
+  counter in `rank` saturates instead of wrapping; it counts one file's lines, so it
+  never gets there. Every function in `rank` is `#[total]`, with measures in
+  `proofs/Invariants.antt`.
+- `plan`: the parser moves through `advance`, which stops at the end of the pattern.
+  Every caller has just seen a character there, so the guard never fires; without it
+  each `pos += 1` would need a "`pos` is inside the pattern" fact across calls. A group
+  saves `depth` before reading its inside and restores it after; reading a group whole
+  leaves the depth as it found it, so this is the old `+= 1` / `-= 1`. `query_words`
+  walks `char_indices` instead of adding up `len_utf8`. `peek`, `advance`, `bump`, `eat`
+  and `number` have contracts on `pos`, which give the measures that make `class`,
+  `repetition` and `escape` `#[total]`.
+- `store`: `Source` requires `Drop`. `Stack::new`'s loop keeps a shadow per run (loop
+  invariant); `lookup`'s loop also stops at the end of `shadows`, which is the end of
+  `runs`. `RunDir::run_count` saturates at zero; `first ≤ next` always holds (it is what
+  `parse_current` checks, and `push` and `merge` keep it), but a type invariant would be
+  needed to say so. `MemSource`'s read counters (public, for the tests) wrap, as the
+  twin's `+=` does in a release build; a debug build of the twin panics there instead.
+- `index`: nothing beyond `Drop` derives.
+- `trigram`: the readers are `#[total]` with sizes `80 - depth`. The constructors
+  (`literal`, `and`, `or`, `limited`) and anything that builds a query (`plan`'s parser,
+  `needs_query`, `index`'s evaluation) are not, because the derived `Ord`/`PartialEq`
+  of a recursive enum, which `BTreeSet<TrigramQuery>` and `sort_by` call, give no
+  `total_if` facts.
+
+Each of these steps keeps the twin's results: the 66 tests ported from the twin and the
+16 differential tests pass, including `plain_ports_agree`, which aims at what changed
+(scores with counts near `u32::MAX` and line totals near `u64::MAX`, `round4` on every
+edge float, 2,000 `CURRENT` files with any numbers (three in four with a valid checksum,
+the rest with one bit flipped), 2,000 pairs of run file names compared with the twin's
+and in byte order, and the regex reader on
+unclosed groups, nesting past the depth limit and broken `\p{`).
+
 ### `fold`, `keys`, `verify`
 
 - `fold_char`: for `c < 128`, the result is `fold_ascii c` (ASCII lower case) and is
@@ -133,31 +199,59 @@ helpers with their own contracts would shorten them.
 ## Open goals
 
 These are properties the build does not check yet. The tests run each of these paths
-(66 ported from the twin, 15 differential against it), but a test only samples inputs.
-For the planner's main property, the tests are `a_planned_requirement_accepts_a_text_built_to_match`
-(texts from a small generator) and `noise_is_read_without_panic`. The latter checks only
-that plans are well formed and stay under the term limit.
+(66 ported from the twin, 16 differential against it), but a test only samples inputs.
 
-- **The rest of the Rust-dialect modules** (`trigram`, `plan`, `rank`, `store`, `index`,
-  about 3,900 lines). Only memory safety is checked there; the pure parts listed above
-  now have contracts. Porting the rest to plain Rattle means discharging every overflow
-  and index obligation in about 170 functions. As far as I checked, the library is not
-  what blocks it: `BTreeMap`, `BTreeSet`, `f64` and `std::fs` all have contracts there.
-  Most important, in order:
-  - `plan`: a plan never demands a trigram that a matching line lacks (the index may
-    over-select candidates but never under-select). This is the property the whole design
-    rests on, because `verify` makes the final decision.
-  - `index`: a tombstoned document never comes back, and a merge keeps the latest posting.
-    `found` gives the combination step of `eval`; the lookups and the recursion are not
-    proved.
-  - `rank`: the order is total and stable. Paging is proved (`paging::page`); the scores
-    are floating point and have no contract.
-  - `store`: `Stack`'s shadowing, `RunDir`'s rename protocol, and the section limit.
-- **`parse_current` is canonical**: that only `current_bytes first next` reads as
-  `(first, next)`. It needs `little_endian 8 (of_little_endian xs) ≡ xs` for a list of
-  eight bytes, which the library proves but does not export (see the library gaps).
-- **Run file names sort as numbers do**: `run_file_digits` is proved to be the twenty
-  digits; that `n < m` makes the digits of `n` smaller as bytes is not proved.
+- **The planner never under-selects**: a plan never demands a trigram that a matching
+  line lacks (the index may over-select candidates but never under-select). This is the
+  property the design rests on, because `verify` makes the final decision. It is not
+  proved. Stated over a semantics `holds q F` ("the folded text `F` has every trigram the
+  query demands"), it needs, in order:
+  1. `holds` itself. `TrigramQuery` is recursive, so its logic type is a ring
+     (`trigram-TrigramQuery`, `-list`, `-list-cons`, `-list-view`); a spec can recurse
+     over it (`abbrev mutual`, as in `tests/prover/derives/rings`), and every loop over
+     `parts` then needs invariants that go between the `Vec`'s list and the ring's list
+     (`-list-view`, `-list-view-back`).
+  2. `accepts_at`: `holds q F → result ≡ true`. Its depth limit only answers `true`, so
+     this is the direction that holds. `str::contains` has a contract (`IsFirstMatch`).
+  3. `and` and `or` through their `BTreeSet`, with their flattening and `from_set`
+     (an empty set gives `All`, a single member is returned unwrapped). For `and`: the
+     flattened set holds the given parts that are neither `All` nor an `And`, and the
+     members of each given `And` (from `BTreeSet::insert`'s `Alters`: "the stored key
+     stays"); when every given part holds, every element of the set holds, and so does
+     `All`, the one element, or the `And` of them. For `or`: a given `All` returns `All`.
+     Otherwise, when some given part holds, either it is not an `Or` or one of its
+     members holds (possibly an `All` inside it); that query has an element of the
+     flattened set equal to it by the derived `Ord`, and the result is that one element
+     or an `Or` containing it. Carrying `holds` across that equality needs the derived
+     `PartialEq`/`Ord` of `TrigramQuery` to mean `≡` (or `holds` to respect them). The
+     derive specs (`library/core/specs/Derive.antt`) give an equivalence
+     (`IsPartialEquivalence`), not `≡`, and I found no lemma that a derived equality
+     over fields with lawful equality is `≡`.
+  4. `literal`: each window `[f i, f (i+1), f (i+2)]` of the folded characters, as
+     UTF-8, lies in any text whose folded form contains the folded literal. `fold_str`
+     needs a contract first (`encode_all (map fold_char (chars text))`); today
+     `fold_char` has one only on ASCII, and `fold_str` none.
+  5. `limited`: the kept parts are parts of the original `And` (or the result is `All`).
+  6. `plan` for `Literal` and `Words` from 2–5, and `needs_query` from a matching
+     semantics for `Needs`. `Regex` mode needs a semantics of the regex syntax the
+     reader accepts, which is a project of its own.
+  The tests that check it are `a_planned_requirement_accepts_a_text_built_to_match`
+  (texts from a small generator) and
+  `literal_plans_accept_every_text_that_contains_the_literal`. `noise_is_read_without_panic`
+  checks only that plans of random patterns are well formed and within the term limit.
+  The differential tests check agreement with the twin, not acceptance:
+  `queries_and_plans_agree` compares `plan`, `expressions`, `regex_query`, `literal`,
+  `accepts` and `limited`; `combined_queries_and_needs_agree` compares query trees,
+  `accepts`, `limited` and `needs_query`; `plain_ports_agree` compares `regex_query`.
+- **`index`**: a tombstoned document never comes back, and a merge keeps the latest
+  posting. `found` gives the combination step of `eval`; the lookups and the recursion
+  are not proved.
+- **`rank`**: the order is total and stable. Paging is proved (`paging::page`); the
+  scores have no functional contract (they are floating point, now free of NaN
+  preconditions).
+- **`store`**: `Stack`'s shadowing as a whole, `RunDir`'s rename protocol, and the section
+  limit. `first ≤ next` in `RunDir` is kept by the code but not stated as a type
+  invariant.
 - **The run round trip needs `Fits`**: `parse_run`'s `round_trip` asks that the numbers
   of the run fit their types. `encode_run`'s `encodes` gives that, so the composition is
   closed, but a `RunData` built in a spec with ids past `2^64` is outside it.
@@ -165,6 +259,7 @@ that plans are well formed and stay under the term limit.
 - **`verify`'s functions as a whole**: `terms_matching`, `match_by_line` and `verify`
   are generic over the matcher traits. Their loops have invariants, but there is no
   functional contract yet.
+- **Totality of the query builders**: see `trigram` above.
 - **The fold beyond ASCII**: see the first library gap below.
 
 ## Rattle library gaps
@@ -182,7 +277,13 @@ that plans are well formed and stay under the term limit.
 - `little_endian (length bytes) (of_little_endian bytes) ≡ bytes` for a list of bytes is
   proved twice in the library (`split_again` in `library/core/proofs/Values/Bits.antt`,
   `back` in `library/core/proofs/Numbers/Integers/Moving.antt`), but neither is `pub`,
-  so a crate cannot cite it. That is what stopped `parse_current`'s `canonical` clause.
+  so a crate cannot cite it. `proofs/Current.antt` proves it again (`le-back`) for
+  `parse_current`'s `canonical` clause.
+- The derived `PartialEq`, `Eq` and `Ord` of a type give laws (an equivalence, a total
+  order) but no lemma that their equality is `≡` when the fields' equalities are. That
+  is step 3 of the planner property above.
+- The derived `Ord` and `PartialEq` of a recursive enum give no `total_if` facts, so a
+  function that puts `TrigramQuery` in a `BTreeSet` or sorts it cannot be `#[total]`.
 - No other gap was hit. The `bytes_lt` helper in `run` compares byte strings by hand,
   so its loop invariant is local to this crate.
 
@@ -190,14 +291,13 @@ that plans are well formed and stay under the term limit.
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Plain code (`lib`, `ids`, `run`, `fold`, `keys`, `verify`, `paging`, `current`, `found`, `digits`) | 1,675 |
-| Rust-dialect code (`trigram`, `plan`, `rank`, `store`, `index`, with their ported tests) | 3,902 |
-| Tests (`*_tests.rt`, `differential.rt`) | 1,831 |
-| Specs (`specs/*.antt`) | 346 |
-| Proofs (`proofs/*.antt`) | 3,132 (of which about 1,400 are the `parse_run` answers) |
+| Code (`src/*.rt` but the tests), all plain Rattle | 3,939 |
+| Tests (`*_tests.rt`, `differential.rt`) | 3,697 |
+| Specs (`specs/*.antt`) | 355 |
+| Proofs (`proofs/*.antt`) | 3,536 (of which about 1,400 are the `parse_run` answers) |
 
-A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 59 s on the
-build machine with a warm disk cache for the dependencies.
+A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 64 s (from a clean output base) on
+the build machine with a warm disk cache for the dependencies.
 
 ## Checking
 

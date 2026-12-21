@@ -1,0 +1,355 @@
+//! The words of notes: tokens, prefix phrases, bm25, and the score share. The twin is
+//! `text.rs`. Text is bytes here. The word index is not in this slice.
+//!
+//! A plain `as f64` is allowed only where the conversion is exact, so a count becomes
+//! an `f64` by the same rounding Rust's `as` uses. Arithmetic that can make a NaN is
+//! done on `MaybeNan`, and a NaN takes the branch the twin takes when a comparison
+//! with a NaN is false.
+
+use crate::strings::bytes_eq;
+use core::num::MaybeNan;
+
+pub const K1: f64 = 1.2;
+pub const B: f64 = 0.75;
+pub const TITLE_WEIGHT: f64 = 4.0;
+
+/// The nearest `f64` to `value`, as Rust's `value as f64`.
+#[total]
+fn usize_to_f64(value: usize) -> f64 {
+    if value <= 9223372036854775807 {
+        return f64::rounded_from(value as i64);
+    }
+    // value / 2 with its last bit kept as a sticky bit, then the exponent raised by one.
+    let half = (value / 2) | (value % 2);
+    let rounded = f64::rounded_from(half as i64);
+    f64::from_bits(rounded.to_bits().wrapping_add(0x10_0000_0000_0000))
+}
+
+/// `value` as an `f64` when it is not a NaN, and `fallback` when it is.
+#[total]
+fn plain_or(value: MaybeNan<f64>, fallback: f64) -> f64 {
+    if value.is_nan() {
+        fallback
+    } else {
+        f64::from_bits(value.to_bits())
+    }
+}
+
+#[total]
+fn copy_bytes(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    let n = s.len();
+    while i < n {
+        out.push(s[i]);
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn push_char(out: &mut Vec<u8>, c: char) {
+    let mut buf: [u8; 4] = [0, 0, 0, 0];
+    let encoded = c.encode_utf8(&mut buf);
+    let bytes = encoded.as_bytes();
+    let mut i = 0usize;
+    let n = bytes.len();
+    while i < n {
+        out.push(bytes[i]);
+        i += 1;
+    }
+}
+
+/// The tokens of a text: runs of letters and digits, in lower case.
+#[total]
+pub fn tokens(text: &[u8]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    match core::str::from_utf8(text) {
+        Ok(parsed) => {
+            let mut current: Vec<u8> = Vec::new();
+            let mut chars = parsed.chars();
+            let mut steps = 0usize;
+            let limit = text.len();
+            while steps < limit {
+                match chars.next() {
+                    Some(c) => {
+                        if c.is_alphanumeric() {
+                            let mut mapped = c.to_lowercase();
+                            let mut n = 0usize;
+                            while n < 3 {
+                                match mapped.next() {
+                                    Some(ch) => push_char(&mut current, ch),
+                                    None => {}
+                                }
+                                n += 1;
+                            }
+                        } else if current.len() > 0 {
+                            out.push(current);
+                            current = Vec::new();
+                        }
+                    }
+                    None => {
+                        if current.len() > 0 {
+                            out.push(current);
+                        }
+                        return out;
+                    }
+                }
+                steps += 1;
+            }
+            if current.len() > 0 {
+                out.push(current);
+            }
+            out
+        }
+        Err(_) => out,
+    }
+}
+
+/// How often the prefix phrase `phrase` occurs in `toks`.
+#[total]
+pub fn phrase_count(toks: &[Vec<u8>], phrase: &[Vec<u8>]) -> usize {
+    let phrase_len = phrase.len();
+    let toks_len = toks.len();
+    if phrase_len == 0 || toks_len < phrase_len {
+        return 0;
+    }
+    let head = phrase_len - 1;
+    let last = toks_len - phrase_len;
+    let mut count = 0usize;
+    let mut at = 0usize;
+    while at <= last {
+        let mut same = true;
+        let mut k = 0usize;
+        while k < head {
+            if !bytes_eq(&toks[at + k], &phrase[k]) {
+                same = false;
+            }
+            k += 1;
+        }
+        if same && toks[at + head].starts_with(&phrase[head]) {
+            count += 1;
+        }
+        at += 1;
+    }
+    count
+}
+
+#[total]
+fn same_phrase(a: &[Vec<u8>], b: &[Vec<u8>]) -> bool {
+    let n = a.len();
+    if n != b.len() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < n {
+        if !bytes_eq(&a[i], &b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[total]
+fn terms_has(out: &[Vec<Vec<u8>>], phrase: &[Vec<u8>]) -> bool {
+    let n = out.len();
+    let mut i = 0usize;
+    while i < n {
+        if same_phrase(&out[i], phrase) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The full-text terms of a `words` query: each word that holds a letter or a digit,
+/// as its tokens, once each.
+#[total]
+pub fn terms(words: &[Vec<u8>]) -> Vec<Vec<Vec<u8>>> {
+    let mut out: Vec<Vec<Vec<u8>>> = Vec::new();
+    let n = words.len();
+    let mut i = 0usize;
+    while i < n {
+        let phrase = tokens(&words[i]);
+        if phrase.len() > 0 && !terms_has(&out, &phrase) {
+            out.push(phrase);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// The lines of a text, as `exo_vault::text::split_lines` splits them.
+#[total]
+pub fn split_lines(text: &[u8]) -> Vec<Vec<u8>> {
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    let n = text.len();
+    if n == 0 {
+        return lines;
+    }
+    let end = if text[n - 1] == b'\n' { n - 1 } else { n };
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i <= end {
+        if i == end || text[i] == b'\n' {
+            let mut line_end = i;
+            if line_end > start && text[line_end - 1] == b'\r' {
+                line_end -= 1;
+            }
+            lines.push(copy_bytes(&text[start..line_end]));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    lines
+}
+
+/// The tokens of a note's title and of its body: the lines after the frontmatter.
+#[total]
+pub fn note_tokens(title: &[u8], text: &[u8], front: usize) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let lines = split_lines(text);
+    let line_count = lines.len();
+    let from = if front < line_count { front } else { line_count };
+    let mut body: Vec<Vec<u8>> = Vec::new();
+    let mut i = from;
+    while i < line_count {
+        let found = tokens(&lines[i]);
+        let found_len = found.len();
+        let mut k = 0usize;
+        while k < found_len {
+            body.push(copy_bytes(&found[k]));
+            k += 1;
+        }
+        i += 1;
+    }
+    (tokens(title), body)
+}
+
+/// What the score of one note is computed from.
+#[derive(Clone, Drop)]
+pub struct NoteTerms {
+    pub freq: Vec<f64>,
+    pub len: f64,
+}
+
+impl NoteTerms {
+    #[total]
+    pub fn of(title: &[Vec<u8>], body: &[Vec<u8>], terms: &[Vec<Vec<u8>>]) -> NoteTerms {
+        let mut freq: Vec<f64> = Vec::new();
+        let term_count = terms.len();
+        let mut i = 0usize;
+        while i < term_count {
+            let title_hits = usize_to_f64(phrase_count(title, &terms[i]));
+            let body_hits = usize_to_f64(phrase_count(body, &terms[i]));
+            let weighted = MaybeNan::<f64>::new(TITLE_WEIGHT) * MaybeNan::<f64>::new(title_hits)
+                + MaybeNan::<f64>::new(body_hits);
+            freq.push(plain_or(weighted, 0.0));
+            i += 1;
+        }
+        let title_len = title.len();
+        let body_len = body.len();
+        let len = if body_len <= 18446744073709551615 - title_len {
+            usize_to_f64(title_len + body_len)
+        } else {
+            // The sum does not fit a `usize`. The twin adds in `usize` and panics in a
+            // debug build. Adding the two rounded lengths is the nearest total answer.
+            plain_or(
+                MaybeNan::<f64>::new(usize_to_f64(title_len))
+                    + MaybeNan::<f64>::new(usize_to_f64(body_len)),
+                f64::INFINITY,
+            )
+        };
+        NoteTerms { freq, len }
+    }
+}
+
+/// The bm25 of each note. The sums are taken in the twin's order.
+#[total]
+pub fn note_scores(notes: &[NoteTerms], held: &[usize], total: usize) -> Vec<f64> {
+    let n = MaybeNan::<f64>::new(usize_to_f64(total));
+    let mut idf: Vec<f64> = Vec::new();
+    let held_count = held.len();
+    let mut h = 0usize;
+    while h < held_count {
+        let held_n = MaybeNan::<f64>::new(usize_to_f64(held[h]));
+        let ratio = (n - held_n + MaybeNan::<f64>::new(0.5)) / (held_n + MaybeNan::<f64>::new(0.5));
+        let v = plain_or(ratio, 0.0).ln();
+        if v > 0.0 {
+            idf.push(v);
+        } else {
+            idf.push(1e-6);
+        }
+        h += 1;
+    }
+    let note_count = notes.len();
+    let avgdl = if note_count == 0 {
+        1.0
+    } else {
+        let mut sum = MaybeNan::<f64>::new(0.0);
+        let mut t = 0usize;
+        while t < note_count {
+            sum += MaybeNan::<f64>::new(notes[t].len);
+            t += 1;
+        }
+        let mean = sum / MaybeNan::<f64>::new(usize_to_f64(note_count));
+        if mean > MaybeNan::<f64>::new(1.0) {
+            plain_or(mean, 1.0)
+        } else {
+            1.0
+        }
+    };
+    let mut out: Vec<f64> = Vec::new();
+    let mut t = 0usize;
+    while t < note_count {
+        let len = MaybeNan::<f64>::new(notes[t].len);
+        let norm = MaybeNan::<f64>::new(K1)
+            * (MaybeNan::<f64>::new(1.0) - MaybeNan::<f64>::new(B)
+                + MaybeNan::<f64>::new(B) * len / MaybeNan::<f64>::new(avgdl));
+        let mut score = MaybeNan::<f64>::new(0.0);
+        let freq_len = notes[t].freq.len();
+        let mut k = 0usize;
+        while k < freq_len {
+            let f = MaybeNan::<f64>::new(notes[t].freq[k]);
+            let w = if k < idf.len() {
+                MaybeNan::<f64>::new(idf[k])
+            } else {
+                MaybeNan::<f64>::new(0.0)
+            };
+            score += w * f * (MaybeNan::<f64>::new(K1) + MaybeNan::<f64>::new(1.0))
+                / (f + norm);
+            k += 1;
+        }
+        if score > MaybeNan::<f64>::new(1e-9) {
+            out.push(plain_or(score, 1e-9));
+        } else {
+            out.push(1e-9);
+        }
+        t += 1;
+    }
+    out
+}
+
+/// A score as a share of the best score, rounded to four decimals.
+#[total]
+pub fn score_share(score: f64, best: f64) -> f64 {
+    if best > 0.0 {
+        // Both infinities make a NaN, and the twin returns 0 for a NaN share.
+        let quotient = MaybeNan::<f64>::new(score) / MaybeNan::<f64>::new(best);
+        if quotient.is_nan() {
+            return 0.0;
+        }
+        let mut share = plain_or(quotient, 0.0);
+        if share < 0.0 {
+            share = 0.0;
+        }
+        if share > 1.0 {
+            share = 1.0;
+        }
+        let scaled = MaybeNan::<f64>::new(share) * MaybeNan::<f64>::new(1e4);
+        plain_or(scaled.round() / MaybeNan::<f64>::new(1e4), 0.0)
+    } else {
+        1.0
+    }
+}

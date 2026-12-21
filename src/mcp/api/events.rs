@@ -18,6 +18,7 @@
 //! next event on. `GET /api/trace` ([`super::trace`]) pages back from where a
 //! stream starts.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use http::{Method, Request, Response, StatusCode, header};
@@ -25,7 +26,7 @@ use http_body_util::BodyExt;
 
 use super::super::events::{Cursor, EventHub, Start, Viewer, sse};
 use super::super::http::Body;
-use super::{ApiCaller, api_error, not_allowed};
+use super::{ApiCaller, api_error, not_allowed, query_args};
 use crate::access::{Caller, credential};
 use crate::error::{Error, Result};
 use crate::store::Config;
@@ -75,13 +76,19 @@ pub(super) async fn serve<B>(
     if request.method() != Method::GET {
         return not_allowed("GET");
     }
-    let query = request.uri().query().unwrap_or("");
-    let own_calls = own_calls(query);
+    let args = match query_args(request.uri().query(), &["from", "own"]) {
+        Ok(args) => args,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
+    let own_calls = match own_calls(&args) {
+        Ok(own) => own,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
     let last_event_id = request
         .headers()
         .get("last-event-id")
         .and_then(|v| v.to_str().ok());
-    let start = match (last_event_id, param(query, "from")) {
+    let start = match (last_event_id, args.get("from").map(String::as_str)) {
         (Some(id), _) => Start::from_last_event_id(Some(id)),
         (None, Some("oldest")) => Start::Oldest,
         (None, Some(text)) => match Cursor::parse(text) {
@@ -122,34 +129,37 @@ pub(super) async fn serve<B>(
     Response::from_parts(parts, body.boxed())
 }
 
-/// `own=1` (or `true`): the caller's own calls through the API are shown too.
-pub(super) fn own_calls(query: &str) -> bool {
-    param(query, "own").is_some_and(|v| v == "1" || v == "true")
-}
-
-/// The value of `name` in a query string, as it is (cursors, numbers and flags need
-/// no decoding).
-pub(super) fn param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
-    query
-        .split('&')
-        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
-        .find(|(key, _)| *key == name)
-        .map(|(_, value)| value)
+/// `own=1` (or `true`): the caller's own calls through the API are shown too. Any
+/// other value is refused, as an unknown parameter is.
+pub(super) fn own_calls(args: &BTreeMap<String, String>) -> Result<bool> {
+    match args.get("own").map(String::as_str) {
+        None => Ok(false),
+        Some("1" | "true") => Ok(true),
+        Some(_) => Err(Error::invalid("own", "own is 1 or true, or left out")),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{own_calls, param};
+    use std::collections::BTreeMap;
+
+    use super::own_calls;
+
+    fn args(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
 
     #[test]
-    fn query_parameters_are_found_by_name() {
-        assert_eq!(param("own=1&from=oldest", "own"), Some("1"));
-        assert_eq!(param("own=1&from=oldest", "from"), Some("oldest"));
-        assert_eq!(param("from=ab-3", "from"), Some("ab-3"));
-        assert_eq!(param("own", "own"), Some(""));
-        assert_eq!(param("", "own"), None);
-        assert_eq!(param("owner=1", "own"), None);
-        assert!(own_calls("own=1") && own_calls("from=oldest&own=true"));
-        assert!(!own_calls("own=0") && !own_calls("own") && !own_calls(""));
+    fn own_is_1_or_true_or_left_out() {
+        assert!(!own_calls(&args(&[])).unwrap());
+        assert!(own_calls(&args(&[("own", "1")])).unwrap());
+        assert!(own_calls(&args(&[("own", "true")])).unwrap());
+        for value in ["0", "yes", "TRUE"] {
+            let refused = own_calls(&args(&[("own", value)])).unwrap_err();
+            assert_eq!(refused.code(), "invalid_argument", "{value}");
+        }
     }
 }

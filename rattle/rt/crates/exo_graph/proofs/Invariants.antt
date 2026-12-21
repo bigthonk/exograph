@@ -2,15 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_graph_rt.crate.given use
-    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-zeros-given, csr-offsets-given, csr-rows_of-given, csr-dedup_pairs-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-finish-given, csr-file_pairs-given, csr-all_below-given, csr-edge_pairs-given, csr-enclosing_rows-given, csr-by_name-given, csr-directories-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
+    csr-values_of-given, csr-split_rows-given, facts-order_by_id-given, facts-normal_blob-given, facts-slot_of-given, facts-normalise-given, csr-id_of-given, csr-all_strings-given, csr-add_blob_strings-given, csr-assemble-given, csr-file_pairs-given, csr-distinct-given, csr-turned-given, csr-all_below-given, csr-edge_pairs-given, csr-enclosed_pairs-given, csr-named_pairs-given, csr-directories-given, csr-files_by_dir-given, csr-dir_of-given, csr-impl-Graph-2-string_id-given, codec-fnv1a-given, codec-put_all-given, codec-put_bytes-given, codec-encode-given, codec-read_u32s-given, codec-ascends_to-given, codec-decode-given, codec-strings_ascend-given, codec-read_syms-given, codec-read_sites-given, codec-targets_ok-given
 from Rattle.exo_graph_rt.crate.given use
     text-rfind_byte-given, text-find_seq-given, text-split_all-given, text-split_colons-given, text-trim_start_byte-given,
     text-trim_end_byte-given, text-trim-given, text-name_parts-given, text-first_char-given, text-lower_bound-given,
     world-defs_in_file-given, world-impl-World-a-file-given
 from Rattle.exo_graph_rt.crate.given use
     imports-go_package_files-given, imports-impl-Imports-is_external-given, imports-import_python-given, imports-rust_path-given, linker-insert_sorted-given, queries-contains_sorted-given, queries-impl-Bits-new-given, queries-impl-ByLine-g-next-given, queries-impl-Graph-2-counterparts-given, queries-impl-Graph-2-definitions-given, queries-impl-Graph-2-dir_dependencies-given, queries-impl-Graph-2-edges_at-given, queries-impl-Graph-2-enclosing_symbol-given, queries-impl-Graph-2-name_group-given, queries-impl-Graph-2-neighbours-given, queries-impl-Graph-2-symbols_touching-given, queries-impl-Graph-2-top_files-given, queries-impl-Graph-2-unlisted-given, queries-impl-Graph-2-walk-given, queries-impl-Graph-file_by_path-given, queries-normal_name-given
-from Rattle.exo_graph_rt.specs use Has, InRow, Splits, fnv, fnv_from, key_of, value_of
-from RattleGenerated.Prelude use Some, length, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from Rattle.exo_graph_rt.specs use AllBelow, Has, InRow, KeysBelow, Nondecreasing, Splits, ValuesBelow, field_of, fnv, fnv_from, key_of, value_of
+from RattleGenerated.Prelude use Some, length, ◌%◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
 from Prim.Native.Nat use suc
 from native.List use get_elem?
 
@@ -62,32 +62,6 @@ csr-id_of = record {
   loop-low-measure = λ now. now.high - now.low;
 }
 
-abbrev pub csr-zeros {𝓁} : csr-zeros-given {𝓁, _}
-csr-zeros = record {
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. now.count + 1 - now.k;
-}
-
-abbrev pub csr-offsets {𝓁} : csr-offsets-given {𝓁, _}
-csr-offsets = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. length now.keys - now.i;
-  loop-k = λ now. 1 ≤ now.k;
-  loop-k-measure = λ now. length now.rows - now.k;
-}
-
-abbrev pub csr-rows_of {𝓁} : csr-rows_of-given {𝓁, _}
-csr-rows_of = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. length now.pairs - now.i;
-}
-
-abbrev pub csr-dedup_pairs {𝓁} : csr-dedup_pairs-given {𝓁, _}
-csr-dedup_pairs = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. length now.sorted - now.i;
-}
-
 abbrev pub csr-all_strings {𝓁} : csr-all_strings-given {𝓁, _}
 csr-all_strings = record {
   loop-slot = λ now. ⊤;
@@ -126,18 +100,30 @@ csr-assemble = record {
   loop-next-2-measure = λ now. length now.edges - now.next;
 }
 
-abbrev pub csr-finish {𝓁} : csr-finish-given {𝓁, _}
-csr-finish = record {
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. length now.file_pairs - now.k;
-}
-
+-- Every pair so far joins two files below the count.
 abbrev pub csr-file_pairs {𝓁} : csr-file_pairs-given {𝓁, _}
 csr-file_pairs = record {
-  loop-site = λ now. ⊤;
+  loop-site = λ now. KeysBelow now.pairs now.file_count × ValuesBelow now.pairs now.file_count;
   loop-site-measure = λ now. now.site_count - now.site;
-  loop-at = λ now. ⊤;
+  loop-at = λ now. KeysBelow now.pairs now.file_count × ValuesBelow now.pairs now.file_count;
   loop-at-measure = λ now. length now.p.fwd_dst - now.at;
+}
+
+-- `out` so far ascends, holds only words of `items`, and none above the last word read.
+abbrev pub csr-distinct {𝓁} : csr-distinct-given {𝓁, _}
+csr-distinct = record {
+  loop-i = λ now. (now.i ≤ length now.items) × Nondecreasing now.out × (length now.out < 4294967296)
+    × ((j v : ℕ) → get_elem? now.out j ≡ Some v → Has now.items v)
+    × ((j v w : ℕ) → get_elem? now.out j ≡ Some v → get_elem? now.items (now.i - 1) ≡ Some w → v ≤ w);
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub csr-turned {𝓁} : csr-turned-given {𝓁, _}
+csr-turned = record {
+  loop-i = λ now. (now.i ≤ length now.pairs.now) × (length now.out ≡ now.i)
+    × ((j v : ℕ) → j < now.i → get_elem? now.pairs.now j ≡ Some v
+        → get_elem? now.out j ≡ Some (value_of v * 4294967296 + key_of v));
+  loop-i-measure = λ now. length now.pairs - now.i;
 }
 
 abbrev pub csr-all_below {𝓁} : csr-all_below-given {𝓁, _}
@@ -169,27 +155,41 @@ csr-edge_pairs = record {
   loop-at-measure = λ now. now.stop - now.at;
 }
 
-abbrev pub csr-enclosing_rows {𝓁} : csr-enclosing_rows-given {𝓁, _}
-csr-enclosing_rows = record {
-  loop-site = λ now. ⊤;
-  loop-site-measure = λ now. now.site_count - now.site;
+-- The pairs so far are sites inside a symbol, and hold every such site before `site`.
+abbrev pub csr-enclosed_pairs {𝓁} : csr-enclosed_pairs-given {𝓁, _}
+csr-enclosed_pairs = record {
+  loop-site = λ now. (now.site ≤ length now.sites.now) × (length now.pairs ≤ now.site)
+    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v
+        → (key_of v < now.sym_count) × (field_of (get_elem? now.sites.now (value_of v)) (λ r. r.enclosing) ≡ Some (key_of v)))
+    × ((s d : ℕ) → s < now.site → field_of (get_elem? now.sites.now s) (λ r. r.enclosing) ≡ Some d → d < now.sym_count
+        → Has now.pairs (d * 4294967296 + s));
+  loop-site-measure = λ now. length now.sites - now.site;
 }
 
-abbrev pub csr-by_name {𝓁} : csr-by_name-given {𝓁, _}
-csr-by_name = record {
-  loop-node = λ now. ⊤;
-  loop-node-measure = λ now. now.sym_count - now.node;
-  loop-k = λ now. ⊤;
-  loop-k-measure = λ now. length now.named - now.k;
+abbrev pub csr-named_pairs {𝓁} : csr-named_pairs-given {𝓁, _}
+csr-named_pairs = record {
+  loop-node = λ now. (now.node ≤ length now.syms.now) × (length now.pairs ≡ now.node)
+    × ((i v : ℕ) → get_elem? now.pairs i ≡ Some v → value_of v ≡ i);
+  loop-node-measure = λ now. length now.syms - now.node;
 }
 
+abbrev pub csr-files_by_dir {𝓁} : csr-files_by_dir-given {𝓁, _}
+csr-files_by_dir = record {
+  loop-file = λ now. (now.file ≤ now.file_count) × (length now.in_dirs ≡ now.file)
+    × ((i : ℕ) (x : _) → get_elem? now.in_dirs i ≡ Some x → x.1 < now.file_count);
+  loop-file-measure = λ now. now.file_count - now.file;
+}
+
+-- Once a place of `in_dirs` is read there is a directory, and every file's number names one.
 abbrev pub csr-directories {𝓁} : csr-directories-given {𝓁, _}
 csr-directories = record {
-  loop-file = λ now. ⊤;
-  loop-file-measure = λ now. now.file_count - now.file;
-  loop-k = λ now. ⊤;
+  loop-k = λ now. (now.k ≤ now.file_count) × (length now.file_dir ≡ now.k)
+    × ((i v : ℕ) → get_elem? now.file_dir i ≡ Some v → v ≡ 0);
   loop-k-measure = λ now. now.file_count - now.k;
-  loop-k-2 = λ now. ⊤;
+  loop-k-2 = λ now. (now.k ≤ length now.in_dirs) × (length now.file_dir ≡ now.file_count)
+    × (length now.dir_file ≤ now.k) × AllBelow now.dir_file now.file_count
+    × ((now.k ≡ 0) ⊎ (0 < length now.dir_file))
+    × (((now.k ≡ 0) × ((i v : ℕ) → get_elem? now.file_dir i ≡ Some v → v ≡ 0)) ⊎ AllBelow now.file_dir (length now.dir_file));
   loop-k-2-measure = λ now. length now.in_dirs - now.k;
 }
 

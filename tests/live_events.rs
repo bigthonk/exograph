@@ -834,6 +834,16 @@ fn the_events_route_wants_a_token_a_get_and_a_cursor() {
         "GET",
     );
     assert_eq!(status, 400);
+    for query in ["?own=yes", "?from=oldest&from=oldest", "?since=1"] {
+        let (status, _, _) = open_stream(
+            &server.addr,
+            Some(&alice),
+            &format!("/api/events{query}"),
+            None,
+            "GET",
+        );
+        assert_eq!(status, 400, "{query}");
+    }
     // Without --ui there is no API at all.
     let plain = HttpServer::start(root.dir());
     let (status, _, _) = open_stream(&plain.addr, Some(&alice), "/api/events", None, "GET");
@@ -1013,7 +1023,16 @@ fn the_trace_route_wants_a_token_a_get_and_a_good_query() {
         headers.iter().any(|(n, v)| n == "allow" && v == "GET"),
         "{headers:?}"
     );
-    for query in ["?before=nonsense", "?limit=0", "?limit=1001", "?limit=ten"] {
+    for query in [
+        "?before=nonsense",
+        "?limit=0",
+        "?limit=1001",
+        "?limit=ten",
+        "?own=0",
+        "?limit=5&limit=6",
+        "?after=ab-1",
+        "?own=",
+    ] {
         let (status, body) = trace(&server.addr, &alice, query);
         assert_eq!(status, 400, "{query}: {body}");
         assert_eq!(body["error"]["code"], "invalid_argument", "{query}: {body}");

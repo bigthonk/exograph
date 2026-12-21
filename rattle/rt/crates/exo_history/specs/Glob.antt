@@ -1,0 +1,18 @@
+-- Path globs (src/glob.rt): what a segment is, and text with no `*`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Some, [], ℕ, ⊤, ◌∷◌, ◌≡◌, ◌≢◌
+from native.List use get_elem?
+from Rattle.core.crate.declarations use str-RefStr-Value
+
+-- A segment of a path or a pattern: not empty, and not `.`.
+abbrev pub Segment : List ℕ → Type 0
+Segment s = (s ≢ []) × (s ≢ 46 ∷ [])
+
+abbrev pub Segments : List str-RefStr-Value → Type 0
+Segments list = (i : ℕ) (s : str-RefStr-Value) → get_elem? list i ≡ Some s → Segment s.now
+
+-- No byte is `*`.
+abbrev pub NoStar : List ℕ → Type 0
+NoStar [] = ⊤
+NoStar (b ∷ bs) = (b ≢ 42) × NoStar bs

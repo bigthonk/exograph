@@ -1,0 +1,46 @@
+-- Attribution kinds (src/contrib.rt): their names, codes and how a commit's kinds combine.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, None, [], cond, eqb, false, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌⊎◌
+from Rattle.exo_history_rt.types use contrib-AuthorKind as AuthorKind, contrib-Signal as Signal
+use Rattle.exo_history_rt.types as types
+
+-- The codec byte of a kind: the position of its variant, the twin's derived order.
+abbrev pub kind_code : AuthorKind → ℕ
+kind_code types.contrib-AuthorKind.Human = 0
+kind_code types.contrib-AuthorKind.Ai = 1
+kind_code types.contrib-AuthorKind.Mixed = 2
+kind_code types.contrib-AuthorKind.Unknown = 3
+
+-- `human`, `ai`, `mixed`, `unknown`.
+abbrev pub kind_name : AuthorKind → List ℕ
+kind_name types.contrib-AuthorKind.Human = 104 ∷ 117 ∷ 109 ∷ 97 ∷ 110 ∷ []
+kind_name types.contrib-AuthorKind.Ai = 97 ∷ 105 ∷ []
+kind_name types.contrib-AuthorKind.Mixed = 109 ∷ 105 ∷ 120 ∷ 101 ∷ 100 ∷ []
+kind_name types.contrib-AuthorKind.Unknown = 117 ∷ 110 ∷ 107 ∷ 110 ∷ 111 ∷ 119 ∷ 110 ∷ []
+
+-- Whether some kind of the list has code `c`.
+abbrev pub has : ℕ → List AuthorKind → Bool
+has c [] = false
+has c (k ∷ ks) = eqb (kind_code k) c || has c ks
+
+-- The kind of a commit given whether an ai, a human and a mixed row are among its rows.
+abbrev pub decide : Bool → Bool → Bool → AuthorKind
+decide ai human mixed =
+  cond (mixed || (ai && human)) types.contrib-AuthorKind.Mixed
+    (cond ai types.contrib-AuthorKind.Ai
+      (cond human types.contrib-AuthorKind.Human types.contrib-AuthorKind.Unknown))
+
+-- The twin's `combine_kinds`.
+abbrev pub combine : List AuthorKind → AuthorKind
+combine ks = decide (has 1 ks) (has 0 ks) (has 2 ks)
+
+-- Every element of a list has the property.
+abbrev pub Each : {A : Type 0} → (A → Type 0) → List A → Type 0
+Each P [] = ⊤
+Each P (x ∷ xs) = P x × Each P xs
+
+-- What a trailer row says: tier 2 names an agent and a model and is ai; tier 3 names no
+-- model.
+abbrev pub TrailerRow : Signal → Type 0
+TrailerRow s = ((s.tier ≡ 2) × (kind_code s.kind ≡ 1) × (s.model ≢ None)) ⊎ ((s.tier ≡ 3) × (s.model ≡ None))

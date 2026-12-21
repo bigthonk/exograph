@@ -1038,3 +1038,96 @@ fn plain_halves_agree() {
         assert_eq!(dbg(&crate::plan::regex_query(source)), dbg(&twin::plan::regex_query(source)), "{source}");
     }
 }
+
+/// What moved to plain Rattle in this round, at its edges: scores on `MaybeNan` with
+/// counts and line totals near the top of their types; `CURRENT` files with any numbers,
+/// most with a valid checksum and some with one bit flipped (the `canonical` clause,
+/// sampled);
+/// run file names and their order (the `order` clause, sampled); and regex readings at
+/// the parser's limits (unclosed groups, nesting past the depth limit, `\p{` without its
+/// brace).
+#[test]
+#[unconfined]
+fn plain_ports_agree() {
+    let mut rng = Rng(29);
+    let edges = edge_values();
+    // Scores where the sums saturate and the casts round.
+    let big_u32 = [0, 1, 7, u32::MAX / 2, u32::MAX - 1, u32::MAX];
+    for round in 0..200 {
+        let (mut ours, mut theirs) = random_searches(&mut rng);
+        for (search_ours, search_theirs) in ours.iter_mut().zip(theirs.iter_mut()) {
+            for (file_ours, file_theirs) in search_ours.files.iter_mut().zip(search_theirs.files.iter_mut()) {
+                let total = edges[rng.below(edges.len())];
+                file_ours.total_lines = total;
+                file_theirs.total_lines = total;
+                for t in 0..file_ours.term_lines.len() {
+                    let v = big_u32[rng.below(big_u32.len())];
+                    file_ours.term_lines[t] = v;
+                    file_theirs.term_lines[t] = v;
+                }
+                let name = big_u32[rng.below(big_u32.len())];
+                let path = big_u32[rng.below(big_u32.len())];
+                file_ours.name_terms = name;
+                file_theirs.name_terms = name;
+                file_ours.path_terms = path;
+                file_theirs.path_terms = path;
+            }
+        }
+        assert_eq!(dbg(&crate::rank::rank(&ours)), dbg(&twin::rank::rank(&theirs)), "round {round}");
+    }
+    for &x in &edge_floats() {
+        assert_eq!(crate::rank::round4(x).to_bits(), twin::rank::round4(x).to_bits(), "{x:?}");
+        let scaled = x * 1.000_01;
+        assert_eq!(crate::rank::round4(scaled).to_bits(), twin::rank::round4(scaled).to_bits(), "{scaled:?}");
+    }
+    // CURRENT files with any first and next and the right magic and checksum, and a
+    // quarter of them with one bit flipped: what parses is exactly what
+    // `encode_current` writes, with first <= next.
+    for _ in 0..2000 {
+        let first = if rng.below(2) == 0 { edges[rng.below(edges.len())] } else { rng.next() };
+        let next = if rng.below(2) == 0 { edges[rng.below(edges.len())] } else { rng.next() };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&crate::store::CURRENT_MAGIC);
+        bytes.extend_from_slice(&first.to_le_bytes());
+        bytes.extend_from_slice(&next.to_le_bytes());
+        let sum = crate::ids::fnv1a(&bytes);
+        bytes.extend_from_slice(&sum.to_le_bytes());
+        if rng.below(4) == 0 {
+            let at = rng.below(bytes.len());
+            bytes[at] ^= 1 << rng.below(8);
+        }
+        let parsed = crate::store::parse_current(&bytes);
+        assert_eq!(parsed, twin::store::parse_current(&bytes));
+        if let Some((f, n)) = parsed {
+            assert!(f <= n);
+            assert_eq!(bytes, crate::store::encode_current(f, n));
+        }
+    }
+    // Run file names: the twin's, and in the numbers' order.
+    for _ in 0..2000 {
+        let a = if rng.below(2) == 0 { edges[rng.below(edges.len())] } else { rng.next() >> rng.below(64) };
+        let b = if rng.below(2) == 0 { edges[rng.below(edges.len())] } else { rng.next() >> rng.below(64) };
+        let (na, nb) = (crate::store::run_file_name(a), crate::store::run_file_name(b));
+        assert_eq!(na, twin::store::run_file_name(a));
+        assert_eq!(nb, twin::store::run_file_name(b));
+        assert_eq!(na.as_bytes().cmp(nb.as_bytes()), a.cmp(&b), "{a} {b}");
+    }
+    // The regex reader at its limits.
+    let mut sources: Vec<String> = vec![
+        "(abc".to_string(), "abc)".to_string(), "(?P<na.me>abcd)".to_string(), "(?P=x)abc".to_string(),
+        "(?<x>abc)".to_string(), "(?imsU:abcd)".to_string(), "(?x:abcd)".to_string(), "(?i)abcd".to_string(),
+        "\\p{Greek".to_string(), "\\pLabcd".to_string(), "\\p".to_string(), "[abc".to_string(), "[]abc]def".to_string(),
+        "[^]x]yyy".to_string(), "[a[b]]ccc".to_string(), "abc\\".to_string(), "\\b{start}abc".to_string(), "abc+?def".to_string(),
+        "abc*?+def".to_string(), "a{2}{0}bcd".to_string(), "abc|".to_string(), "|abc".to_string(), "".to_string(),
+    ];
+    for depth in [31, 32, 33, 40] {
+        sources.push(format!("{}abcd{}", "(".repeat(depth), ")".repeat(depth)));
+        sources.push(format!("{}abcd|efgh{}", "(?:".repeat(depth), ")".repeat(depth)));
+    }
+    for _ in 0..2000 {
+        sources.push(rng.text(&['a', 'b', 'c', '(', ')', '[', ']', '\\', 'p', '{', '}', '?', '|', '*', '+', ',', '1', ':', 'P', '<', '>'], 14));
+    }
+    for source in &sources {
+        assert_eq!(dbg(&crate::plan::regex_query(source)), dbg(&twin::plan::regex_query(source)), "{source}");
+    }
+}

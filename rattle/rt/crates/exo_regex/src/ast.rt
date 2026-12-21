@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! The syntax tree of a pattern: what was written, before flags are applied.
 //!
 //! The tree mirrors the syntax of the `regex` crate one construct to one node. It is
@@ -8,6 +7,8 @@
 //!
 //! A tree from [`crate::parse`] is never nested deeper than the parser's limit, so
 //! walking it by recursion is safe.
+//!
+//! Plain Rattle: the types derive `Drop`, and the helpers are `#[total]`.
 
 /// A range of byte offsets of the pattern.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,7 +18,7 @@ pub struct Span {
 }
 
 /// One node of a pattern.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub enum Ast {
     /// Nothing: an empty pattern, group or alternation branch.
     Empty,
@@ -109,7 +110,7 @@ pub struct ClassPerl {
 }
 
 /// What stands after `\p`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub enum ClassUnicodeKind {
     /// `\pL`
     OneLetter(char),
@@ -123,7 +124,7 @@ pub enum ClassUnicodeKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct ClassUnicode {
     pub span: Span,
     /// Written with `\P`.
@@ -133,6 +134,7 @@ pub struct ClassUnicode {
 
 impl ClassUnicode {
     /// Whether the class is the complement of the property: `\P{..}` or `!=`, not both.
+    #[total]
     pub fn is_negated(&self) -> bool {
         match &self.kind {
             ClassUnicodeKind::NamedValue { not_equal, .. } => self.negated != *not_equal,
@@ -161,6 +163,7 @@ pub enum ClassAsciiKind {
 }
 
 impl ClassAsciiKind {
+    #[total]
     pub fn from_name(name: &str) -> Option<ClassAsciiKind> {
         let kind = match name {
             "alnum" => ClassAsciiKind::Alnum,
@@ -183,6 +186,7 @@ impl ClassAsciiKind {
     }
 
     /// The members, as inclusive ranges of ASCII.
+    #[total]
     pub fn ranges(self) -> &'static [(u32, u32)] {
         match self {
             ClassAsciiKind::Alnum => &[(0x30, 0x39), (0x41, 0x5A), (0x61, 0x7A)],
@@ -204,7 +208,7 @@ impl ClassAsciiKind {
 }
 
 /// `[..]`: the set, and whether it is written with a leading `^`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct ClassBracketed {
     pub span: Span,
     pub negated: bool,
@@ -213,7 +217,7 @@ pub struct ClassBracketed {
 
 /// The content of a bracketed class: items, or two sets joined by an operator.
 /// Operators have one precedence and group to the left: `[a&&b--c]` is `(a&&b)--c`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub enum ClassSetNode {
     Item(ClassSetItem),
     BinaryOp {
@@ -234,7 +238,7 @@ pub enum ClassSetOpKind {
 }
 
 /// One member of a bracketed class.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub enum ClassSetItem {
     /// No item, as on one side of `[a&&]`.
     Empty,
@@ -274,6 +278,7 @@ pub enum RepetitionKind {
 
 impl RepetitionKind {
     /// The least and, if there is one, the greatest number of times.
+    #[total]
     pub fn bounds(self) -> (u32, Option<u32>) {
         match self {
             RepetitionKind::ZeroOrOne => (0, Some(1)),
@@ -286,7 +291,7 @@ impl RepetitionKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Repetition {
     pub kind: RepetitionKind,
     /// False when the operator is followed by `?`. The `U` flag swaps the meaning.
@@ -320,7 +325,23 @@ pub enum FlagItem {
     Flag(Flag),
 }
 
+/// A number for each flag, to compare them in total code: the derived `==` isn't
+/// proved to end.
+#[total]
+fn flag_number(flag: Flag) -> u8 {
+    match flag {
+        Flag::CaseInsensitive => 0,
+        Flag::MultiLine => 1,
+        Flag::DotMatchesNewLine => 2,
+        Flag::SwapGreed => 3,
+        Flag::Unicode => 4,
+        Flag::Crlf => 5,
+        Flag::IgnoreWhitespace => 6,
+    }
+}
+
 /// The state a list of flag items gives to `flag`, if it names it.
+#[total]
 pub fn flag_state(items: &[FlagItem], flag: Flag) -> Option<bool> {
     let mut enable = true;
     let mut state: Option<bool> = None;
@@ -328,7 +349,7 @@ pub fn flag_state(items: &[FlagItem], flag: Flag) -> Option<bool> {
         match item {
             FlagItem::Negation => enable = false,
             FlagItem::Flag(f) => {
-                if *f == flag {
+                if flag_number(*f) == flag_number(flag) {
                     state = Some(enable);
                 }
             }
@@ -337,7 +358,7 @@ pub fn flag_state(items: &[FlagItem], flag: Flag) -> Option<bool> {
     state
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub enum GroupKind {
     /// `(..)`, with its index, from 1.
     Capture(u32),
@@ -347,7 +368,7 @@ pub enum GroupKind {
     NonCapturing(Vec<FlagItem>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
 pub struct Group {
     pub kind: GroupKind,
     pub ast: Box<Ast>,

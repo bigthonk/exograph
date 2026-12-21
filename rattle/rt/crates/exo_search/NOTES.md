@@ -22,14 +22,16 @@ roots are `.rs` files, so calling them is unconfined) are in the Rust dialect an
 | `lines.rt` | lines of a text, the whole-text pass of a literal | plain, total |
 | `places.rt` | which symbol a line is in, membership, the definition line, file order | plain, total |
 | `order.rt` | paging, the served order of hits and groups | plain, total |
+| `required.rt` | the shortest required literal, and the better of two sets | plain, total |
 | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex` | Rust, unconfined |
 | `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | Rust, unconfined |
 | `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
 | `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |
+| `repo.rt` | `open_search`, `sync_text_dir`, `RepoSource` | Rust, unconfined |
 
 The shell files call the plain modules for every decision they make (the expressions,
-the needle pass, which symbol a line is in, file order, the served order, paging), so
-those decisions carry the proofs.
+the needle pass, which symbol a line is in, file order, the served order, paging, and
+which required-literal set to keep), so those decisions carry the proofs.
 
 ## What is proved
 
@@ -38,13 +40,13 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 `unproved` or an axiom.
 
 - **Totality of the plain modules, and so of query parsing.** The crate is `#![total]`.
-  In the six plain modules no function panics, every loop ends (each `while` has a
-  measure in `proofs/Invariants.antt`) and every `+`, `-`, `*`, cast, index and slice is
-  a proof obligation, so nothing overflows and **nothing reads out of bounds** on any
-  input. That covers parsing a query (`query_words`, `expressions`, `validate_args`,
-  `PatternError::message`, `PathGlob::new`, `Needle::of_spellings`) and every lookup in
-  the text: `Needle::find`/`matches_at`, `next_line`, `line_start`, `needle_pass`,
-  `symbol_around`, `definition_line_of`, `segment_match`.
+  In the plain modules no function panics, every loop ends (each `while` and `for` has a
+  measure or an invariant in `proofs/Invariants.antt`) and every `+`, `-`, `*`, cast,
+  index and slice is a proof obligation, so nothing overflows and **nothing reads out of
+  bounds** on any input. That covers parsing a query (`query_words`, `expressions`,
+  `validate_args`, `PatternError::message`, `PathGlob::new`, `Needle::of_spellings`) and
+  every lookup in the text: `Needle::find`/`matches_at`, `next_line`, `line_start`,
+  `needle_pass`, `symbol_around`, `definition_line_of`, `segment_match`.
 - **Query parsing.** `expressions` succeeds only on a query of at most 4096 bytes and
   gives 1 to 64 expressions (`ok`). `validate_args` accepts only a non-empty query, a
   limit from 1 to 200 and a path that is not empty and at most 1024 characters (`ok`),
@@ -57,7 +59,17 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   length of its list; `definition_line_of` stays in the symbol's lines; `dense_ranks` and
   `path_order` give one entry per input and `group_order` at most one per key.
 - **Paths.** `segments` gives only segments that are not empty and not `.`
-  (`specs.Segments`).
+  (`specs.Segments`). `segment_match` is `specs.seg_match`: `*` matches any run of bytes,
+  and every other byte matches itself. `PathGlob::new` stores `specs.collapse` of the
+  pattern segments, and `PathGlob::matches` is `specs.glob_match_pat`: the collapsed
+  pattern matches the path, or a leading run of its segments, by the recursive
+  definition `glob_go`. `path_glob_match` is the same definition on the pattern text.
+- **Required literals.** `weakest` is `specs.shortest` (0 on an empty set, otherwise the
+  length of the shortest string). `keep_better` leaves `specs.kept`: the candidate when
+  there was no set yet, or when its shortest string is longer, or equally long and the
+  set has fewer strings. The loop starts `least` at `usize::MAX`, written in the
+  invariant as `18446744073709551615`, the same 64-bit value the other contracts of
+  this `x86_64-linux` crate use.
 - **Pages.** `page(items, offset, limit)` is `specs.page` (the items from
   `min offset len` to `min (start + limit) len`), and its flag says whether items are
   left after the page.
@@ -79,15 +91,24 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 
 ## Not proved (open goals)
 
-- **Functional correctness of the matching itself.** `Needle::find` is proved in bounds,
-  not proved to find the first match; `segment_match`/`PathGlob::matches` are proved total
-  but have no spec of glob matching; `query_words` has no spec of word breaks. The
-  differential tests compare them with the twin (below).
-- **The shell is proved safe only, not correct.** `matcher.rt`, `index.rt`, `collect.rt`
-  and `hits.rt` are in the Rust dialect: their arithmetic and indexing are checked at
-  run time, and they have no contracts. A spec of `search` as a whole (candidates →
-  verified lines → order → page) would need specs of `exo_text`, `exo_regex` and
-  `exo_code`, which are Rust crates.
+- **Functional correctness of needle search and word breaks.** `Needle::find` is proved
+  in bounds, not proved to find the first match; `query_words` has no spec of word
+  breaks. The differential tests compare them with the twin.
+- **Matcher totality and bounds.** `Matcher::new`, `with_options`, `match_text`,
+  `terms_matching`, `regex_literal` and `required_literals` call `exo_regex`, and
+  `mode_of` reads `exo_text`'s `SearchMode`. Those crates are still the Rust dialect, so
+  a call is unconfined and the functions stay `#[partial]`. A `.rt` module in the Rust
+  dialect cannot carry `ensures`, so these functions have no contracts. `Matcher::terms`
+  and `literal_terms` only read the compiled terms, and they stay in that module with
+  the type. The two choices that do not call the engine, `weakest` and `keep_better`,
+  are plain and proved. Totality of the matcher waits for native `exo_regex` and
+  `exo_text`.
+- **The shell is proved safe only, not correct.** `matcher.rt`, `index.rt`, `collect.rt`,
+  `hits.rt` and `repo.rt` are in the Rust dialect: their arithmetic and indexing are
+  checked at run time, and they have no contracts. A spec of `search` as a whole
+  (candidates → verified lines → order → page) would need specs of `exo_text`,
+  `exo_regex`, `exo_code` and `exo_git`, which are Rust crates. `repo.rt` also opens
+  files and a git repository, which those twins still own.
 - **`score_share`** is in the Rust dialect, since it is float arithmetic (`f64` division
   and rounding to four places) that the plain dialect does not model; the tests compare it
   with the twin bit for bit.
@@ -95,17 +116,13 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   proved sorted; the group order is checked against the twin.
 - **`Needle::new`** calls `exo_regex::case_fold_partners` and so is
   `#[partial] #[unconfined]`; what it builds goes through `of_spellings`, which is total.
-- **`repo.rs` is not ported.** `open_search`, `sync_text_dir` and `RepoSource` open a
-  repository directory on disk; per the issue's design this IO edge stays in the twin.
-  The twin's test that needs it (`the_index_directory_follows_commits`) is left out; the
-  other 32 of its tests are ported.
 
 ## Deliberate differences from the twin
 
 All give the same results on the same inputs; the differential tests check it.
 
-- `segment_match` matches a glob segment by dynamic programming over rows (proved total
-  and in bounds) where the twin backtracks.
+- `segment_match` matches a glob segment by dynamic programming over rows (proved equal
+  to `specs.seg_match`) where the twin backtracks.
 - `Needle` adds its anchor weights and offsets with `saturating_add`, `query_words`
   advances its offset with `saturating_add`: these cannot overflow for texts that fit in
   memory, and saturating makes it provable.
@@ -117,15 +134,19 @@ All give the same results on the same inputs; the differential tests check it.
   twin's `sort_by` closure; `group_counts` uses `group_order` (count descending, then key
   by bytes, then index).
 - Types that hold Rust-crate values have hand-written `Debug` impls (see the gaps below);
-  `CodeIndex<S>` is `Debug` when `S` is.
+  `CodeIndex<S>` is `Debug` when `S` is. `RepoError` and `RepoSearch` do the same.
 
 ## Tests
 
-`bazel test //rt/crates/exo_search:exo_search_rt_test` runs 44 tests:
+`bazel test //rt/crates/exo_search:exo_search_rt_test` runs 48 tests:
 
-- 32 tests ported from the twin (`tests/fixture.rt`, `tests/matcher.rt`,
-  `tests/owed.rt`, `tests/glob.rt`, with `tests/testkit.rt`), run against this crate.
-- 12 differential tests (`tests/differential.rt`) that run the same inputs through this
+- 33 tests ported from the twin (`tests/fixture.rt`, `tests/matcher.rt`,
+  `tests/owed.rt`, `tests/glob.rt`, with `tests/testkit.rt`), run against this crate,
+  including `the_index_directory_follows_commits`. The twin's cargo-only
+  `tests/repo.rs` (`this_repository_at_head`) is not ported: it finds the checkout
+  from `CARGO_MANIFEST_DIR`, and a bazel test runs in the runfiles tree, which has
+  no `.git`. The differential test below writes its own repository instead.
+- 15 differential tests (`tests/differential.rt`) that run the same inputs through this
   crate and through `//rust/crates/exo_search` (`test_deps`) and compare every field of
   every result and error:
   - `searches_of_the_corpus_agree`: every query of a generated corpus (literal, words,
@@ -152,18 +173,59 @@ All give the same results on the same inputs; the differential tests check it.
     `pages_agree`, `text_batches_agree`, `annotations_agree`;
   - `unreadable_contents_fail_alike`: four contents of the corpus gone in turn, every
     query with and without the fast path, so that searches fail with the twin's error.
+  - `text_directories_agree`: `sync_text_dir` of this crate and of the twin, on the same
+    contents, give the same stats, run counts and search answers. A second commit
+    drops the last copy of a content, so `removed` is compared, and a search after
+    that commit agrees. With `max_runs` 2 the second commit leaves two runs. A third
+    commit takes the count past `max_runs`, both sides merge to one run, and a search
+    after the merge agrees. Syncing that commit again adds nothing and removes
+    nothing. A path that is a file fails on both with the same IO reason once the
+    path is set aside (the two directories differ, and the message starts with the
+    path);
+  - `repo_open_errors_agree`: a missing repository fails `open_repo` and `open_search`
+    on both, with the same `Display` and `Debug` of the `Git` error;
+  - `repo_search_of_a_checkout_agrees`: the test writes a small git repository (loose
+    objects, stored zlib) and opens it. `open_search` and `RepoSource` agree on every
+    field of the build, the cache, a cleared cache, and a search of HEAD. The twin's
+    `RepoSearch` has no `Debug`; this crate's hand-written one names the struct and
+    writes `index` and `built`. The opened indexes agree on the repository id, the
+    commit inputs and the graph. The repository holds loose objects and one nested
+    tree. It is not a packfile, and no annotated tag is resolved. The cache keeps
+    nothing at budget 0 and stops when the budget is full. A content past
+    `DEFAULT_MAX_TEXT_BYTES` is read through a source whose budget still has room,
+    and it is not kept. After a kept content's object file is removed, `size` and
+    `read` still answer from the cache. A fresh source cannot size or read that
+    id, and the two error strings agree. An unknown revision and a commit the
+    repository does not have fail on both with the same `Display` and `Debug`. A
+    text directory whose `CURRENT` file is not an index fails on both with the
+    same `Display` and `Debug` of the `Index` error. These branches are not
+    reached by a test: the sum in `checked_add` cannot overflow on contents that
+    fit in memory; `sync_text_dir` fails its later `index`, `commit` or `merge`
+    only if the directory changes under it; `open_search` sets `graph` to `None`
+    only when `exo_code::build` fails, which this fixture does not; and
+    `BuildStats.failed` stays empty on the repository path, because every text
+    content of the fixture can be read. Each test names its directories with the
+    process id and removes only those.
   Errors are compared by code, field, message and `Display`.
 
 ## Proof layout
 
 - `specs/Lib.antt`: `Segment`/`Segments`, `char_count`, `page_start`/`page_end`/`page`,
   `total_key`, and the served order `key_leb`/`key_le`/`KeysSorted`.
+- `specs/Glob.antt`: `seg_match`, `split_segments`, `split_ok`, `bytes_of_refs`,
+  `kept_one`, `collapse`, `collapse_snoc`, `glob_go`, `glob_match`, `glob_match_pat`,
+  `glob_exact`, `settled`, `falses`, `apply_step`, `step_upto`, `step_row`,
+  `row_from`, `row_after`, `any_flag`, `glob_from`, and `reading_ok`. The row is what
+  `PathGlob::matches` keeps.
+- `specs/Required.antt`: `shortest`, `prefers` and `kept`.
 - `proofs/Invariants.antt`: invariants and measures of the loops of `glob`, `lines`,
-  `needle`, `query`, `order` and `places`.
+  `needle`, `query`, `order`, `places` and `required`.
 - `proofs/Order.antt`: `key_le-refl`, `key_le-antisym`, `sorted-tail`, `head-least`,
   `heads-equal`, `sorted-unique`.
-- `proofs/Lib.antt`: lemmas `segments-snoc` and `char_count-le`, the default tactic, and
-  the one answer it leaves (`sort_keys`' `determined` clause).
+- `proofs/Glob.antt`: the flag row means the recursive glob, and a finished reading
+  equals `glob_go`.
+- `proofs/Lib.antt`: lemmas `segments-snoc` and `char_count-le`, the default tactic,
+  the answers for `PathGlob::matches`, `weakest`, and `sort_keys`' `determined` clause.
 
 ## Library gaps and surprises
 
@@ -183,10 +245,16 @@ All give the same results on the same inputs; the differential tests check it.
   `Rattle.core.specs.Lemmas.Lists` (on `Permᴰ`) avoids it.
 - For truncation elimination (`Perm` is a truncated `Permᴰ`), the order is stated with a
   `Bool` (`key_leb … ≡ true`), which is a proposition.
+- A crate whose root is plain Rattle does not print a panic message, so a failed
+  `assert!` in a dialect test exits 132 with empty stderr.
+- `RepoSource` and `RepoError` hold values whose drop may do IO, so each is
+  `#[partial] #[derive(Drop)]`.
 
 ## Build
 
 From `rattle/`: `bazel build //rt/crates/exo_search:exo_search_rt` proves the crate,
 `bazel test //rt/crates/exo_search:exo_search_rt_test` runs the tests, and
-`bazel run //rt/crates/exo_search:exo_search_rt.dev` (and `exo_search_rt.tests.dev`)
-rechecks only what changed.
+`bazel run //rt/crates/exo_search:exo_search_rt.dev` rechecks only what changed.
+
+The proved build after the required-literal move took 23 s with the disk cache warm.
+The test target took 45 s, and the 48 tests ran in 11 s.

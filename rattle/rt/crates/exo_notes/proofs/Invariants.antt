@@ -8,6 +8,7 @@ pub mod Resolve
 pub mod Rows
 pub mod Strings
 pub mod Tables
+pub mod Text
 pub from Bytes use *
 pub from Codec use *
 pub from Drift use *
@@ -16,3 +17,4 @@ pub from Resolve use *
 pub from Rows use *
 pub from Strings use *
 pub from Tables use *
+pub from Text use *

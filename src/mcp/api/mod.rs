@@ -8,6 +8,8 @@
 //! GET  /api/trace       the newest of those calls, newest first, a page at a time
 //! POST /api/<tool>      one of the eight tools: the body is its arguments, the answer
 //!                       its result, a failure the error body of contract 3.3
+//! GET  /api/graph       what the atlas draws: vaults, notes, sources, reefs, edges (graph)
+//! GET  /api/review      the review inbox: defects, drift, unreviewed inferences (review)
 //! GET  anything else    a page of the UI (assets), or the UI's index for its routes
 //! ```
 //!
@@ -25,19 +27,30 @@
 //! 5.2). Its calls run one at a time, the others queued, as in an MCP session. At most
 //! [`MAX_API_SESSIONS`] are kept; one idle for [`API_SESSION_IDLE`] makes room.
 //!
+//! **Read routes.** `GET /api/graph` and `GET /api/review` answer what no tool returns
+//! in one call. Each is a function of a session opened for the request's caller
+//! ([`READ_ROUTES`]), run on a blocking thread like a tool call, with the caller's
+//! vault reach as the tools apply it ([`Ctx::vaults`]). They only read, so they leave
+//! the API session's read-set alone and do not wait for its turn.
+//!
 //! | File | Holds |
 //! |---|---|
 //! | [`assets`] | The UI's files, built into the binary with the `ui` feature, and how they are served |
 //! | [`events`] | `GET /api/events`: live activity as server-sent events, cut to the caller ([`super::events`]) |
+//! | [`graph`] | `GET /api/graph`, the atlas |
+//! | [`review`] | `GET /api/review`, the review inbox |
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
 //! | [`trace`] | `GET /api/trace`: the newest calls the caller may see, paged back by cursor, for the Trace tab ([`super::events`]) |
 
 pub mod assets;
 pub mod events;
+pub mod graph;
 pub mod local;
+pub mod review;
 pub mod trace;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,12 +59,15 @@ use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use rmcp::model::{Implementation, Tool};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
+use super::cursor::HeadKey;
 use super::http::{Body, RequestAccess, json_response};
 use super::server::{CallSlots, Calls, Handler, SessionCalls, Shared, Signal, log};
 use super::{Ctx, TOOL_NAMES, readable_vaults, writable_vaults};
 use crate::error::Error;
 use crate::store::Root;
+use crate::util::{Oid, sha256};
 
 /// The version of `docs/contract/api-v1.json` this server speaks. A change that a UI
 /// built for this version could not read raises it, with a new contract file.
@@ -66,6 +82,16 @@ pub const API_BODY_LIMIT: usize = 4 * 1024 * 1024;
 pub const MAX_API_SESSIONS: usize = 64;
 /// An API session without a call for this long may be dropped to make room for another.
 pub const API_SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
+/// The largest answer of a read route; a longer one is paged, or cut with `cut: true`.
+pub const READ_ANSWER_LIMIT: usize = 256 * 1024;
+/// The most read-route requests answered at once; more wait their turn.
+pub const MAX_RUNNING_READ_ROUTES: usize = 4;
+
+/// A read route: its answer to a query string, for the caller of the session.
+type ReadRoute = fn(&mut Ctx, Option<&str>) -> crate::error::Result<Value>;
+
+/// The read routes, `GET /api/<name>`: one line each.
+const READ_ROUTES: [(&str, ReadRoute); 2] = [("graph", graph::route), ("review", review::route)];
 
 /// Which server the API runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +175,8 @@ pub(crate) struct Api {
     sessions: Mutex<HashMap<String, ApiSession>>,
     /// The root's live activity, for `GET /api/events` and `GET /api/trace`.
     events: super::events::EventHub,
+    /// Places for read-route requests ([`MAX_RUNNING_READ_ROUTES`]).
+    read_places: Arc<Semaphore>,
 }
 
 impl Api {
@@ -171,6 +199,7 @@ impl Api {
             slots,
             tools,
             sessions: Mutex::new(HashMap::new()),
+            read_places: Arc::new(Semaphore::new(MAX_RUNNING_READ_ROUTES)),
         }
     }
 
@@ -195,12 +224,23 @@ impl Api {
             "trace" => return trace::serve(&self.events, &request, caller).await,
             _ => {}
         }
+        if let Some((route, run)) = READ_ROUTES.iter().find(|(route, _)| *route == name) {
+            return match *request.method() {
+                Method::GET => {
+                    let query = request.uri().query().map(str::to_string);
+                    self.read(route, *run, query, caller).await
+                }
+                _ => not_allowed("GET"),
+            };
+        }
         if !TOOL_NAMES.contains(&name) {
+            let reads: Vec<&str> = READ_ROUTES.iter().map(|(route, _)| *route).collect();
             return api_error(
                 StatusCode::NOT_FOUND,
                 &Error::not_found(format!(
                     "no API route {path}; the routes are /api/session, /api/events, \
-                     /api/trace and /api/<tool> for the tools {}",
+                     /api/trace, /api/{{{}}} and /api/<tool> for the tools {}",
+                    reads.join(","),
                     TOOL_NAMES.join(", ")
                 )),
             );
@@ -246,6 +286,55 @@ impl Api {
             )
             .await;
         match outcome {
+            Ok(answer) => json_answer(StatusCode::OK, &answer),
+            Err(error) => api_error(status_of(error.code()), &error),
+        }
+    }
+
+    /// A read route: `run` on a session of its own, opened for the caller with the
+    /// config read for this request, on a blocking thread, once one of
+    /// [`MAX_RUNNING_READ_ROUTES`] places is free. Counted among the server's calls, so
+    /// a closing server waits for it.
+    async fn read(
+        &self,
+        route: &'static str,
+        run: ReadRoute,
+        query: Option<String>,
+        caller: ApiCaller,
+    ) -> Response<Body> {
+        let Some(running) = self.running.enter() else {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &Error::internal("the server is stopping; the request was not answered"),
+            );
+        };
+        let Ok(place) = self.read_places.clone().acquire_owned().await else {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &Error::internal("the server is stopping; the request was not answered"),
+            );
+        };
+        let root = self.root.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _held = (running, place);
+            catch_unwind(AssertUnwindSafe(|| {
+                let mut root = root;
+                root.config.people = caller.access.config().people.clone();
+                root.config.agents = caller.access.config().agents.clone();
+                let who = caller.access.caller().clone();
+                let mut ctx = Ctx::open_as(root, Some(who), false)?;
+                run(&mut ctx, query.as_deref())
+            }))
+            .unwrap_or_else(|_| Err(Error::internal(format!("GET /api/{route} panicked"))))
+        })
+        .await
+        .unwrap_or_else(|join| {
+            Err(Error::internal(format!(
+                "GET /api/{route} did not finish: {join}"
+            )))
+        });
+        // What the client reads names files under the root, not where the root is.
+        match outcome.map_err(|e| super::without_root_paths(&self.root, e)) {
             Ok(answer) => json_answer(StatusCode::OK, &answer),
             Err(error) => api_error(status_of(error.code()), &error),
         }
@@ -421,6 +510,193 @@ async fn without_body(response: Response<Body>) -> Response<Body> {
     )
 }
 
+/// The heads a read route's cursor is checked against, as `links` checks its own: the
+/// indexed head of every tracked ref and the commit each repository's edges were derived
+/// from (a sync that moves them can change drift), and a digest of every note of the
+/// readable vaults as the index holds it (vault, path, checksum). A cursor expires
+/// (`cursor_expired`) once any of them changes, so an offset never lands in a list that
+/// moved under it. Repository heads are the same for every caller, and the digest covers
+/// readable vaults only, so the expiry says nothing of a vault the caller cannot read.
+pub(super) fn index_heads(
+    catalog: &rusqlite::Connection,
+    readable: &[String],
+) -> crate::error::Result<Vec<HeadKey>> {
+    let mut heads = Vec::new();
+    let mut stmt = catalog.prepare(
+        "SELECT r.name, f.ref_name, f.indexed_head FROM repo_ref f
+         JOIN repo r ON r.id = f.repo_id WHERE f.indexed_head IS NOT NULL",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        heads.push(HeadKey::new(
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Oid>(2)?,
+        ));
+    }
+    // A ref name cannot be empty, so these cannot be taken for a tracked ref.
+    let mut stmt =
+        catalog.prepare("SELECT name, derived_head FROM repo WHERE derived_head IS NOT NULL")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        heads.push(HeadKey::new(
+            row.get::<_, String>(0)?,
+            "",
+            row.get::<_, Oid>(1)?,
+        ));
+    }
+    let mut text = Vec::new();
+    let mut stmt =
+        catalog.prepare("SELECT vault, path, checksum FROM note ORDER BY vault, path")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let vault: String = row.get(0)?;
+        if !readable.contains(&vault) {
+            continue;
+        }
+        text.extend_from_slice(vault.as_bytes());
+        text.push(0);
+        text.extend_from_slice(row.get::<_, String>(1)?.as_bytes());
+        text.push(0);
+        text.extend_from_slice(&row.get::<_, Vec<u8>>(2)?);
+        text.push(b'\n');
+    }
+    // A repository id cannot be empty either.
+    heads.extend(Oid::from_bytes(&sha256(&text)).map(|digest| HeadKey::new("", "vault", digest)));
+    Ok(heads)
+}
+
+/// Shrinks a read route's answer that paging alone could not bring under
+/// [`READ_ANSWER_LIMIT`]: halves the largest string or list in it, again and again, and
+/// says `cut: true` (contract 3.2). A value under a key in `keep` (what the page and its
+/// cursor are made of: the paged lists, ids, paths) is never shortened, though what a
+/// kept list holds may be. `internal` when only kept values are left and the answer still
+/// does not fit.
+pub(super) fn fit(answer: &mut Value, keep: &[&str]) -> crate::error::Result<()> {
+    while answer.to_string().len() > READ_ANSWER_LIMIT {
+        if let Some(map) = answer.as_object_mut() {
+            map.insert("cut".into(), Value::Bool(true));
+        }
+        let Some((pointer, _)) = largest(answer, keep, String::new()) else {
+            return Err(Error::internal(format!(
+                "the answer does not fit {READ_ANSWER_LIMIT} bytes"
+            )));
+        };
+        match answer.pointer_mut(&pointer) {
+            Some(Value::String(text)) => {
+                let mut end = text.len() / 2;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+            }
+            Some(Value::Array(items)) => items.truncate(items.len() / 2),
+            _ => return Err(Error::internal("the answer could not be shortened")),
+        }
+    }
+    Ok(())
+}
+
+/// The JSON pointer and size of the largest string or list in `value` that [`fit`] may
+/// shorten: not empty, and not directly under a key in `keep`.
+fn largest(value: &Value, keep: &[&str], at: String) -> Option<(String, usize)> {
+    let mut best: Option<(String, usize)> = None;
+    let mut consider = |found: Option<(String, usize)>| {
+        if let Some(found) = found
+            && best.as_ref().is_none_or(|b| found.1 > b.1)
+        {
+            best = Some(found);
+        }
+    };
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                let here = format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
+                let kept = keep.contains(&key.as_str());
+                let size = match inner {
+                    Value::String(text) => text.len(),
+                    Value::Array(items) if !items.is_empty() => inner.to_string().len(),
+                    _ => 0,
+                };
+                if !kept && size > 0 {
+                    consider(Some((here.clone(), size)));
+                }
+                consider(largest(inner, keep, here));
+            }
+        }
+        Value::Array(items) => {
+            for (i, inner) in items.iter().enumerate() {
+                consider(largest(inner, keep, format!("{at}/{i}")));
+            }
+        }
+        _ => {}
+    }
+    best
+}
+
+/// The parameters of a read route's query string, percent-decoded. `invalid_argument`
+/// for a parameter not in `allowed`, one given twice or empty, or text that does not
+/// decode to UTF-8.
+pub fn query_args(
+    query: Option<&str>,
+    allowed: &[&str],
+) -> crate::error::Result<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
+    for pair in query.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let key = percent_decode(key).ok_or_else(|| {
+            Error::invalid("query", format!("{key:?} is not percent-encoded UTF-8"))
+        })?;
+        let value = percent_decode(value)
+            .ok_or_else(|| Error::invalid(key.as_str(), "is not percent-encoded UTF-8"))?;
+        if !allowed.contains(&key.as_str()) {
+            return Err(Error::invalid(
+                key.as_str(),
+                format!(
+                    "is not a parameter of this route; it takes {}",
+                    allowed.join(", ")
+                ),
+            ));
+        }
+        if value.is_empty() {
+            return Err(Error::invalid(
+                key.as_str(),
+                "is empty; leave it out instead",
+            ));
+        }
+        if out.insert(key.clone(), value).is_some() {
+            return Err(Error::invalid(key.as_str(), "is given more than once"));
+        }
+    }
+    Ok(out)
+}
+
+/// `text` with `%XX` escapes and `+` (a space, in a query) decoded; `None` when an
+/// escape is broken or the bytes are not UTF-8.
+fn percent_decode(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            byte => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// A failure of the API: `status`, and the error body of contract 3.3.
 fn api_error(status: StatusCode, error: &Error) -> Response<Body> {
     json_answer(status, &error.to_json())
@@ -497,6 +773,64 @@ mod tests {
         ] {
             assert!(!is_page(mcp), "{mcp}");
             assert!(!is_api(mcp), "{mcp}");
+        }
+    }
+
+    #[test]
+    fn fit_shortens_the_largest_value_it_may_and_keeps_the_rest() {
+        let note = json!({ "path": "p".repeat(100), "title": "t".repeat(READ_ANSWER_LIMIT) });
+        let mut answer = json!({
+            "vaults": [{ "id": "org", "folders": [{ "path": "", "notes": [note] }],
+                         "sources": vec![json!({ "path": "s.md", "title": "s" }); 30_000] }],
+            "ticks": vec!["2026-01-01"; 10],
+            "cursor": "c".repeat(64),
+            "more": true,
+        });
+        let keep = ["vaults", "folders", "notes", "path", "id", "cursor"];
+        fit(&mut answer, &keep).unwrap();
+        assert!(answer.to_string().len() <= READ_ANSWER_LIMIT);
+        assert_eq!(answer["cut"], true);
+        assert_eq!(answer["cursor"], "c".repeat(64));
+        assert_eq!(
+            answer["ticks"].as_array().unwrap().len(),
+            10,
+            "small values stay"
+        );
+        let kept = &answer["vaults"][0]["folders"][0]["notes"][0];
+        assert_eq!(kept["path"], "p".repeat(100));
+        assert!(kept["title"].as_str().unwrap().len() <= READ_ANSWER_LIMIT / 2);
+
+        // Only kept values left, and still too large: refused, not sent.
+        let mut answer = json!({ "cursor": "c".repeat(READ_ANSWER_LIMIT) });
+        assert_eq!(fit(&mut answer, &keep).unwrap_err().code(), "internal");
+        let mut small = json!({ "title": "t" });
+        fit(&mut small, &keep).unwrap();
+        assert!(small.get("cut").is_none());
+    }
+
+    #[test]
+    fn a_query_string_is_its_parameters_or_refused() {
+        let allowed = ["vault", "as_of"];
+        let args = query_args(Some("vault=team%2Fplatform&as_of=2026-01-02"), &allowed).unwrap();
+        assert_eq!(args["vault"], "team/platform");
+        assert_eq!(args["as_of"], "2026-01-02");
+        assert!(query_args(None, &allowed).unwrap().is_empty());
+        assert!(query_args(Some(""), &allowed).unwrap().is_empty());
+        assert_eq!(
+            query_args(Some("vault=a+b%20c"), &allowed).unwrap()["vault"],
+            "a b c"
+        );
+        for bad in [
+            "other=1",
+            "vault=org&vault=org",
+            "vault=",
+            "vault",
+            "vault=%zz",
+            "vault=%e2%28",
+            "vault=%4",
+        ] {
+            let error = query_args(Some(bad), &allowed).unwrap_err();
+            assert_eq!(error.code(), "invalid_argument", "{bad}");
         }
     }
 

@@ -30,8 +30,8 @@ use serde_json::{Map, Value};
 use super::super::events::hub::MAX_REPLAY;
 use super::super::events::{Cursor, EventHub};
 use super::super::http::Body;
-use super::events::{own_calls, param};
-use super::{ApiCaller, api_error, json_answer, not_allowed, status_of};
+use super::events::own_calls;
+use super::{ApiCaller, api_error, json_answer, not_allowed, query_args, status_of};
 use crate::error::Error;
 
 /// Events a page when the request says no `limit`.
@@ -46,9 +46,15 @@ pub(super) async fn serve<B>(
     if request.method() != Method::GET {
         return not_allowed("GET");
     }
-    let query = request.uri().query().unwrap_or("");
-    let own = own_calls(query);
-    let before = match param(query, "before") {
+    let args = match query_args(request.uri().query(), &["before", "limit", "own"]) {
+        Ok(args) => args,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
+    let own = match own_calls(&args) {
+        Ok(own) => own,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
+    let before = match args.get("before") {
         None => None,
         Some(text) => match Cursor::parse(text) {
             Some(cursor) => Some(cursor),
@@ -60,7 +66,7 @@ pub(super) async fn serve<B>(
             }
         },
     };
-    let limit = match param(query, "limit") {
+    let limit = match args.get("limit") {
         None => DEFAULT_LIMIT,
         Some(text) => match text.parse::<usize>() {
             Ok(n) if (1..=MAX_REPLAY).contains(&n) => n,
