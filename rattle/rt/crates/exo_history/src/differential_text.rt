@@ -19,6 +19,16 @@ const PIECES: [&str; 60] = [
     "dependabot",
 ];
 
+/// Every word and address the AI and bot rules list, so that dropping one of them from
+/// either crate would show.
+const AI_WORDS: [&str; 39] = [
+    "aider", "anthropic", "chatgpt", "cline", "codeium", "codewhisperer", "codex", "copilot", "cursor", "gemini",
+    "gpt", "openai", "opencode", "tabnine", "windsurf", "claude", "devin", "jules", "agent", "ai", "assistant",
+    "bot", "code", "fable", "haiku", "integration", "labs", "opus", "sonnet", "amp@ampcode.com",
+    "codex@openai.com", "cursoragent@cursor.com", "noreply@aider.chat", "noreply@anthropic.com",
+    "noreply@openai.com", "noreply@opencode.ai", "[bot]", "Bot", "4",
+];
+
 /// Exact names of kinds and signals, so that their `Some` branches are compared too.
 const NAMES_OF: [&str; 10] = [
     "human", "ai", "mixed", "unknown", "Human", "co-authored-by", "assisted-by", "ai-assisted-by", "git-ai-note",
@@ -203,6 +213,23 @@ fn twin_agrees_on_attribution() {
     for name in NAMES_OF {
         texts.push(String::from(name));
     }
+    // Each AI word alone, beside a person's name, beside each ambiguous name, and as
+    // every part of an address.
+    for word in AI_WORDS {
+        for form in [
+            String::from(word),
+            format!("Ada {word}"),
+            format!("{word} Smith"),
+            format!("claude {word}"),
+            format!("jules-{word}"),
+            format!("{word}@example.test"),
+            format!("12+{word}@users.noreply.github.com"),
+            format!("{word}-x+y@example.test"),
+            format!(" {} ", word.to_uppercase()),
+        ] {
+            texts.push(form);
+        }
+    }
     for _ in 0..3_000 {
         texts.push(random_text(&mut rng, 5));
     }
@@ -215,6 +242,16 @@ fn twin_agrees_on_attribution() {
             crate::contrib::AuthorKind::parse(text).map(|k| k.code()),
             exo_history::contrib::AuthorKind::parse(text).map(|k| k.code())
         );
+    }
+    // Every text as a name and as an address, alone and together.
+    for text in &texts {
+        for (name, email) in [(Some(text.as_str()), None), (None, Some(text.as_str())), (Some(text.as_str()), Some(text.as_str()))] {
+            assert_eq!(crate::contrib::names_an_ai(name, email), exo_history::contrib::names_an_ai(name, email));
+            assert_eq!(
+                crate::contrib::person_kind(name, email).code(),
+                exo_history::contrib::person_kind(name, email).code()
+            );
+        }
     }
     for _ in 0..6_000 {
         let a = &texts[rng.below(texts.len())];
@@ -304,7 +341,7 @@ const LINES: [&str; 24] = [
 ];
 
 /// The values of the twin's trailer unit tests, each as a co-author and as an assistant.
-const TRAILER_VALUES: [&str; 26] = [
+const TRAILER_VALUES: [&str; 33] = [
     "Grace Fixture <grace@example.test>", "Grace", "Claude <noreply@anthropic.com>",
     "Claude Fable 5.2 <noreply@anthropic.com>", "Claude Code <claude-code@example.test>",
     "Someone <noreply@anthropic.com>", "Copilot <198982749+Copilot@users.noreply.github.com>",
@@ -316,7 +353,9 @@ const TRAILER_VALUES: [&str; 26] = [
     "Claude Monet <claude@example.test>", "Devin Smith <devin.smith@example.test>", "Jules Verne <jules@example.test>",
     "Jane Doe <jane@anthropic.example>", "Curtis Sor <curtis@example.test>", "Example Bot <bot@example.test>",
     "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>", "Claude:claude-3-opus coccinelle sparse",
-    "Claude Code:anthropic/claude-fable-5-2 [sparse]", "Windsurf <w@windsurf.example>",
+    "Claude Code:anthropic/claude-fable-5-2 [sparse]", "Windsurf <w@windsurf.example>", "Example Bot",
+    "https://example.test/tool", "note: see the thread", "Example Assistant", "codex:gpt-5",
+    "Helper <helper@example.test>", "Copilot",
 ];
 
 #[test]

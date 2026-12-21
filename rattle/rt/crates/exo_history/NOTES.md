@@ -258,11 +258,14 @@ tests of the first version, 4 of them differential.
   `format_rfc3339`, `month_key`, `parse_rfc3339`, `WhenDate` and its bounds; 4,000 random
   globs and paths through every function of `glob.rt`; 3,000 random strings (built from
   the characters and words the parsers treat specially: Unicode spaces, `İ`, `Σ`,
-  brackets, `@`, `:`, `*`, the AI names and addresses, and the exact kind and signal
-  names) through every function of `contrib.rs`, 6,000 random pairs through
-  `names_an_ai`, `person_kind`, `tool_matches` and `model_matches`, every code, every
+  brackets, `@`, `:`, `*`), the exact kind and signal names, and every word and address
+  of the AI and bot lists in nine forms each (alone, beside a name, as each part of an
+  address), through `tokens`, `non_empty`, `parse_person`, `signal_code` and
+  `AuthorKind::parse`, and each as a name, an address and both through `names_an_ai` and
+  `person_kind`; 6,000 random pairs through `names_an_ai`, `person_kind`,
+  `tool_matches` and `model_matches`; every code, every
   pair of kinds through `kind_cmp` and `same_kind`, and every list of up to three kinds
-  through `combine_kinds`; every value of the twin's trailer unit tests under five keys,
+  through `combine_kinds`; the values of the twin's trailer unit tests under five keys,
   a block of 1,100 distinct trailers (past the cap) and one of 3,000 repeats, and 8,000
   random messages, through `trailer_block` and `parse_trailers`, with `signal_cmp`
   against the twin's `Ord` on every pair of their signals; 1,500 random `.mailmap` files
