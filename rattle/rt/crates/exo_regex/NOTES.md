@@ -429,8 +429,8 @@ reused across all the patterns of a test, large and small, as the server reuses 
   crate) under all four combinations of `i` and `m`, on all 26 table texts;
 - every error pattern of the table, under two flag sets, and a dozen more for the error
   text's rarer layouts (several lines, ten or more, `\r\n`, a span across lines, a
-  second span before the error's own), where `Error::text` must also be what `Display`
-  writes;
+  second span before the error's own), where `Error::text` itself must also be what
+  the twin's `Display` writes;
 - 1,500 random expressions from the syntax's pieces (groups, flags, classes, Unicode
   properties, assertions, repetitions) on random texts;
 - 2,500 random expressions under random builder options (`unicode`, `crlf`,
@@ -471,7 +471,7 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   `HirMatches` picks the word-ness of a non-ASCII neighbour, so with Unicode on, `\b`
   and `\B` can both hold beside `é` (`é\ba` "matches" "éa" by the spec, and no search
   reports it). Soundness (property 13) is unaffected, since a looser spec only has
-  more matches; completeness (step 9) needs the word characters pinned first, either by a
+  more matches; completeness (step 11) needs the word characters pinned first, either by a
   contract on the Unicode tables or by restricting it to patterns without Unicode word
   assertions.
 - **The thread set as a set.** That `contains` after `clear` is false for every
@@ -576,8 +576,11 @@ a series of pull requests, each after the previous one merges:
   `equal.rt` keeps the impls in the dialect.
   A derived `==` on a plain enum, called from total code, leaves goals too; a `match`
   does not.
-- `ErrorKind`'s derived `==` is dialect code (loose), which total code can't call, nor
-  `Error::kind`; the parser passes the kind it wants instead of comparing.
+- When the parser was ported, `ErrorKind`'s derived `==` and `Error::kind` were dialect
+  code (loose), which total code can't call; the parser passes the kind it wants
+  instead of comparing. `error.rt` is plain now and `Error::kind` is `#[total]`, but a
+  derived `==` on an enum still leaves goals in total code (above), so the parser
+  keeps passing the kind.
 - A derived `Clone`'s contract on a type with fields (`Hir`, `Program`) gives
   `clone ≡ original` only given that the clones of the fields' types are equalities;
   the library has no lemma that bundles them, so the answer for `Regex`'s clone takes

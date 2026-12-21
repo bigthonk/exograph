@@ -11,7 +11,8 @@
 //! Plain Rattle: the types derive `Drop`, and the helpers are `#[total]`. The types
 //! that hold nodes ([`Ast`], [`Repetition`], [`Group`], [`ClassBracketed`],
 //! [`ClassSetNode`], [`ClassSetItem`]) are `#[total]` too, so that total code (the
-//! parser) can drop and clone them; their `Debug` and `PartialEq` are in `show.rt`.
+//! parser) can drop and clone them; their `Debug` is in `show.rt` and their `PartialEq`
+//! in `equal.rt`.
 
 /// A range of byte offsets of the pattern.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,7 +22,7 @@ pub struct Span {
 }
 
 /// One node of a pattern.
-/// `Debug` and `PartialEq` are written out in `show.rt`.
+/// `Debug` is written out in `show.rt`, and `PartialEq` in `equal.rt`.
 #[derive(Clone, Drop)]
 #[total]
 pub enum Ast {
@@ -213,7 +214,7 @@ impl ClassAsciiKind {
 }
 
 /// `[..]`: the set, and whether it is written with a leading `^`.
-/// `Debug` and `PartialEq` are written out in `show.rt`.
+/// `Debug` is written out in `show.rt`, and `PartialEq` in `equal.rt`.
 #[derive(Clone, Drop)]
 #[total]
 pub struct ClassBracketed {
@@ -224,7 +225,7 @@ pub struct ClassBracketed {
 
 /// The content of a bracketed class: items, or two sets joined by an operator.
 /// Operators have one precedence and group to the left: `[a&&b--c]` is `(a&&b)--c`.
-/// `Debug` and `PartialEq` are written out in `show.rt`.
+/// `Debug` is written out in `show.rt`, and `PartialEq` in `equal.rt`.
 #[derive(Clone, Drop)]
 #[total]
 pub enum ClassSetNode {
@@ -247,7 +248,7 @@ pub enum ClassSetOpKind {
 }
 
 /// One member of a bracketed class.
-/// `Debug` and `PartialEq` are written out in `show.rt`.
+/// `Debug` is written out in `show.rt`, and `PartialEq` in `equal.rt`.
 #[derive(Clone, Drop)]
 #[total]
 pub enum ClassSetItem {
@@ -302,7 +303,7 @@ impl RepetitionKind {
     }
 }
 
-/// `Debug` and `PartialEq` are written out in `show.rt`.
+/// `Debug` is written out in `show.rt`, and `PartialEq` in `equal.rt`.
 #[derive(Clone, Drop)]
 #[total]
 pub struct Repetition {
@@ -381,7 +382,7 @@ pub enum GroupKind {
     NonCapturing(Vec<FlagItem>),
 }
 
-/// `Debug` and `PartialEq` are written out in `show.rt`.
+/// `Debug` is written out in `show.rt`, and `PartialEq` in `equal.rt`.
 #[derive(Clone, Drop)]
 #[total]
 pub struct Group {

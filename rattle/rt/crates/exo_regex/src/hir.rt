@@ -49,9 +49,9 @@ pub enum Look {
 }
 
 /// One node of a lowered pattern.
-/// `Debug` and `PartialEq` are written out in `show.rt`: a derived `Debug` isn't covered
-/// by `#[total]`, which the lowering needs to drop a node, and a derived `==` would recur
-/// through `Box` and `Vec` with no proof that it ends.
+/// `Debug` is written out in `show.rt` and `PartialEq` in `equal.rt`: a derived `Debug`
+/// isn't covered by `#[total]`, which the lowering needs to drop a node, and a derived
+/// `==` would recur through `Box` and `Vec` with no proof that it ends.
 #[derive(Clone, Drop)]
 #[total]
 pub enum Hir {
@@ -85,7 +85,7 @@ pub enum Hir {
 }
 
 /// A lowered pattern: the tree and the classes it refers to.
-/// `PartialEq` is written out in `show.rt`, as for [`Hir`].
+/// `PartialEq` is written out in `equal.rt`, as for [`Hir`].
 #[derive(Clone, Debug, Drop)]
 pub struct Lowered {
     pub hir: Hir,
