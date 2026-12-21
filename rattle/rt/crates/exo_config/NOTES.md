@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,671 lines of code besides the tests (1,170), the differential tests
-(839) and the corpus (1,287). The specs are 820 lines and the proofs 4,100. A later
+The crate is 6,712 lines of code besides the tests (1,170), the differential tests
+(839) and the corpus (1,287). The specs are 820 lines and the proofs 4,101. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -165,10 +165,10 @@ the tests theorem. No goal uses `proved = False`.
     `decode_literal_string`, `decode_key`, `raw`, `slice` and `capture_key_value`
     naming what they read (`slice_of`, `literal_text`), and on `lookup-inserted`
     for the `BTreeMap`. The hand answers are in `proofs/Flat.antt`.
-  Plants: `newline` pushing a `Whitespace` event and `key_val_sep` pushing an
-  empty span were each refused (`pushed`), and so was `key_value` claiming
+  Plants: `newline` pushing a `Whitespace` event and `key_val_sep` pushing
+  `span.before()` were each refused (`pushed`), and so was `key_value` claiming
   `at + 5`. `lines_of_the_flat_subset` (`src/tests.rt`) runs the whole reader on
-  such lines.
+  such lines, and the lexer test of the same name checks their tokens.
 - **Agreement with the twin** is checked, not proved. `src/differential.rt`
   compares the TOML dump (integers by radix and digits, floats by their stored
   text, plus spans, `of_tables`, and the table flags) and a full typed dump
@@ -327,7 +327,9 @@ No goal uses `proved = False`. These are things the contracts do not say:
 - **The lexer is not proved to give the tokens of the subset.** `parse_tokens`
   takes `specs.Lexes text tokens` as a premise; `lex` has no contract that its
   tokens are `flat_tokens lines 0` for `render lines`, so `parse_toml` itself
-  states only the depth. `lines_of_the_flat_subset` checks it on examples.
+  states only the depth. `lexer::tests::lines_of_the_flat_subset` compares the
+  kinds and spans of two such lines and of the empty text with `flat_tokens`, and
+  `tests::lines_of_the_flat_subset` runs the whole reader on three lines.
 - **`Parses` is soundness only, and only for the subset.** It says what an `Ok`
   table holds, not that the lines give `Ok` (a repeated key is refused, and
   nothing proves that distinct keys are accepted), and it says nothing of text
@@ -363,4 +365,4 @@ From `rattle/`:
 /home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
 ```
 
-The proved build completed successfully. The test run passed: 53 passed, 0 failed.
+The proved build completed successfully. The test run passed: 55 passed, 0 failed.

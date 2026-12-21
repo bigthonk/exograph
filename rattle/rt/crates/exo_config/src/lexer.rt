@@ -311,6 +311,41 @@ mod tests {
         assert_eq!(first(&kinds("a'b' c")), (Atom, "a'b'"));
     }
 
+    /// Lines of the subset that `specs.Lexes` names: the kinds and spans that
+    /// `specs.flat_tokens` gives, the end at the length of the text.
+    #[partial]
+    #[test]
+    fn lines_of_the_flat_subset() {
+        use TokenKind::*;
+        let mut spans = Vec::new();
+        for token in lex("a = 'x y'\nB-2 = ''\n") {
+            spans.push((token.kind, token.span.start, token.span.end));
+        }
+        assert_eq!(
+            spans,
+            [
+                (Atom, 0, 1),
+                (Whitespace, 1, 2),
+                (Equals, 2, 3),
+                (Whitespace, 3, 4),
+                (LiteralString, 4, 9),
+                (Newline, 9, 10),
+                (Atom, 10, 13),
+                (Whitespace, 13, 14),
+                (Equals, 14, 15),
+                (Whitespace, 15, 16),
+                (LiteralString, 16, 18),
+                (Newline, 18, 19),
+                (Eof, 19, 19),
+            ]
+        );
+        let mut empty = Vec::new();
+        for token in lex("") {
+            empty.push((token.kind, token.span.start, token.span.end));
+        }
+        assert_eq!(empty, [(Eof, 0, 0)]);
+    }
+
     #[partial]
     #[test]
     fn odd_bytes() {

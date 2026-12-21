@@ -176,7 +176,8 @@ document-impl-Builder-a-value-returns-in-Scalar-clause-literal known event item 
     let moved = ap (λ s. s.at) known.end-self ∙ (known.next.ensures.some field known.in-Some.is).0 in
     (fixed, moved, ap (λ s. s.input) known.end-self ∙ input_same)
 
--- The value is the default only when no scalar comes next.
+-- With a literal scalar next, `value` takes its Scalar arm: the default arm and the
+-- `None` arm cannot happen.
 pub document-impl-Builder-a-value-returns-clause-literal : document-impl-Builder-a-value-returns-clause-literal-goal {𝓁}
 document-impl-Builder-a-value-returns-clause-literal known event _ got scalar _ _ _ _ =
     elim known.after-match-next.branch [

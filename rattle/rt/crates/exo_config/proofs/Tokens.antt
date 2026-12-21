@@ -90,9 +90,9 @@ pub push_app : {A : Type 0} (xs ys : List A) (a : A) → (xs ++ (a ∷ [])) ++ y
 push_app [] _ _ = refl
 push_app (x ∷ rest) ys a = ap (λ zs. x ∷ zs) (push_app rest ys a)
 
-pub moved : (ts ts' : List lexer-Token) (i j : ℕ) (t : lexer-Token) → ts ≡ ts' → i ≡ j
+pub shifted : (ts ts' : List lexer-Token) (i j : ℕ) (t : lexer-Token) → ts ≡ ts' → i ≡ j
     → nth_token ts' j ≡ some t → nth_token ts i ≡ some t
-moved ts ts' i j t p q h = subst (λ x. nth_token x i ≡ some t) (sym p) (subst (λ k. nth_token ts' k ≡ some t) (sym q) h)
+shifted ts ts' i j t p q h = subst (λ x. nth_token x i ≡ some t) (sym p) (subst (λ k. nth_token ts' k ≡ some t) (sym q) h)
 
 -- ---- The rest of a line
 
@@ -103,15 +103,15 @@ events-impl-Parser-a-key_value_from-returns-clause-flat known w2 s n r w2_at w2_
     let b = known.borrow-opt_whitespace.new in
     let c = known.borrow-value.new in
     let ka = known.key_val_sep.ensures.kept in
-    let ws = known.opt_whitespace.ensures.took w2 (moved a.tokens.now o.tokens.now a.at o.at w2 ka.1 ka.0 w2_at) w2_kind in
+    let ws = known.opt_whitespace.ensures.took w2 (shifted a.tokens.now o.tokens.now a.at o.at w2 ka.1 ka.0 w2_at) w2_kind in
     let tb : b.tokens.now ≡ o.tokens.now = known.opt_whitespace.ensures.kept.1 ∙ ka.1 in
     let atb : b.at ≡ o.at + 1 = ws.1 ∙ ap (λ x. x + 1) ka.0 in
     let vf = known.value.ensures.flat s known.in_ok-value.field-0
-        (moved b.tokens.now o.tokens.now b.at (o.at + 1) s tb atb s_at) s_kind known.in_ok-value.is in
+        (shifted b.tokens.now o.tokens.now b.at (o.at + 1) s tb atb s_at) s_kind known.in_ok-value.is in
     let tc : c.tokens.now ≡ o.tokens.now = known.value.ensures.kept.1 ∙ tb in
     let two : (o.at + 1) + 1 ≡ o.at + 2 = omega in
     let atc : c.at ≡ o.at + 2 = vf.1 ∙ ap (λ x. x + 1) atb ∙ two in
-    let nf = known.ws_comment_newline.ensures.flat n r (moved c.tokens.now o.tokens.now c.at (o.at + 2) n tc atc n_at) n_kind is_ok in
+    let nf = known.ws_comment_newline.ensures.flat n r (shifted c.tokens.now o.tokens.now c.at (o.at + 2) n tc atc n_at) n_kind is_ok in
     let three : (o.at + 2) + 1 ≡ o.at + 3 = omega in
     let k = event_of_token types.events-EventKind.KeyValSep types.events-Encoding.Bare known.args.eq in
     let w = event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w2 in
@@ -134,10 +134,10 @@ events-impl-Parser-a-rest_of_expression-returns-clause-flat known w1 eq w2 s n r
     let dots = known.opt_dot_keys.ensures.flat w1 eq known.in_ok-opt_dot_keys.field-0 line.0 line.1 line.2 line.3
         known.in_ok-opt_dot_keys.is in
     let ta : a.tokens.now ≡ o.tokens.now = known.opt_dot_keys.ensures.kept.1 in
-    let skip = known.opt_whitespace.ensures.skipped eq (moved a.tokens.now o.tokens.now a.at (o.at + 1) eq ta dots.1 line.2) line.3 in
+    let skip = known.opt_whitespace.ensures.skipped eq (shifted a.tokens.now o.tokens.now a.at (o.at + 1) eq ta dots.1 line.2) line.3 in
     let tb : b.tokens.now ≡ o.tokens.now = known.opt_whitespace.ensures.kept.1 ∙ ta in
     let atb : b.at ≡ o.at + 1 = skip.1 ∙ dots.1 in
-    let taken = known.next_if.ensures.taken_equals eq (moved b.tokens.now o.tokens.now b.at (o.at + 1) eq tb atb line.2) line.3 refl in
+    let taken = known.next_if.ensures.taken_equals eq (shifted b.tokens.now o.tokens.now b.at (o.at + 1) eq tb atb line.2) line.3 refl in
     let tc : c.tokens.now ≡ o.tokens.now = known.next_if.ensures.kept ∙ tb in
     let atc : c.at ≡ o.at + 2 = (known.next_if.ensures.some eq taken).0 ∙ ap (λ x. x + 1) atb ∙ (let p : (o.at + 1) + 1 ≡ o.at + 2 = omega in p) in
     let w = event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w1 in
@@ -145,9 +145,9 @@ events-impl-Parser-a-rest_of_expression-returns-clause-flat known w1 eq w2 s n r
   | inl way ↦
       let same : way.in-Some.field-0 ≡ eq = cc (sym way.in-Some.is ∙ taken) in
       let kv = way.key_value_from.ensures.flat w2 s n r
-          (moved c.tokens.now o.tokens.now c.at (o.at + 2) w2 tc atc line.4) line.5
-          (moved c.tokens.now o.tokens.now (c.at + 1) (o.at + 3) s tc (ap (λ x. x + 1) atc ∙ (let p : (o.at + 2) + 1 ≡ o.at + 3 = omega in p)) line.6) line.7
-          (moved c.tokens.now o.tokens.now (c.at + 2) (o.at + 4) n tc (ap (λ x. x + 2) atc ∙ (let p : (o.at + 2) + 2 ≡ o.at + 4 = omega in p)) line.8) line.9
+          (shifted c.tokens.now o.tokens.now c.at (o.at + 2) w2 tc atc line.4) line.5
+          (shifted c.tokens.now o.tokens.now (c.at + 1) (o.at + 3) s tc (ap (λ x. x + 1) atc ∙ (let p : (o.at + 2) + 1 ≡ o.at + 3 = omega in p)) line.6) line.7
+          (shifted c.tokens.now o.tokens.now (c.at + 2) (o.at + 4) n tc (ap (λ x. x + 2) atc ∙ (let p : (o.at + 2) + 2 ≡ o.at + 4 = omega in p)) line.8) line.9
           (sym way.value-is ∙ is_ok) in
       let events_c : c.events ≡ o.events ++ (w ∷ []) = known.next_if.ensures.same_events ∙ skip.0 ∙ dots.0 in
       let tail = event_of_token types.events-EventKind.KeyValSep types.events-Encoding.Bare way.in-Some.field-0
