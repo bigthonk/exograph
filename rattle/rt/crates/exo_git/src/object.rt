@@ -191,7 +191,7 @@ fn parse_headers(data: &[u8]) -> Result<Headers, Error>
         }
         if line[0] == b' ' {
             if !has_cur {
-                return Err(Error::Corrupt("object: a continuation line before any header"));
+                return Err(Error::corrupt("object: a continuation line before any header"));
             }
             cur_value.push(b'\n');
             cur_value.extend_from_slice(&line[1..]);
@@ -258,16 +258,16 @@ pub fn parse_commit(data: &[u8]) -> Result<Commit, Error>
         if first {
             first = false;
             if name.as_slice() != TREE_FIELD {
-                return Err(Error::Corrupt("commit: does not start with a tree"));
+                return Err(Error::corrupt("commit: does not start with a tree"));
             }
             match Oid::from_hex_bytes(&value) {
                 Some(id) => tree = Some(id),
-                None => return Err(Error::Corrupt("commit: bad tree id")),
+                None => return Err(Error::corrupt("commit: bad tree id")),
             }
         } else if name.as_slice() == PARENT_FIELD {
             match Oid::from_hex_bytes(&value) {
                 Some(id) => parents.push(id),
-                None => return Err(Error::Corrupt("commit: bad parent id")),
+                None => return Err(Error::corrupt("commit: bad parent id")),
             }
         } else if name.as_slice() == AUTHOR_FIELD && author.is_none() {
             author = Some(value);
@@ -281,11 +281,11 @@ pub fn parse_commit(data: &[u8]) -> Result<Commit, Error>
     }
     let tree = match tree {
         Some(t) => t,
-        None => return Err(Error::Corrupt("commit: no tree")),
+        None => return Err(Error::corrupt("commit: no tree")),
     };
     match (author, committer) {
         (Some(author), Some(committer)) => Ok(Commit { tree, parents, author, committer, encoding, extra, message }),
-        _ => Err(Error::Corrupt("commit: no author or no committer")),
+        _ => Err(Error::corrupt("commit: no author or no committer")),
     }
 }
 
@@ -308,12 +308,12 @@ pub fn parse_tag(data: &[u8]) -> Result<Tag, Error>
         if key.as_slice() == OBJECT_FIELD && target.is_none() {
             target = Oid::from_hex_bytes(&value);
             if target.is_none() {
-                return Err(Error::Corrupt("tag: bad object id"));
+                return Err(Error::corrupt("tag: bad object id"));
             }
         } else if key.as_slice() == TYPE_FIELD && target_kind.is_none() {
             target_kind = Kind::from_name(&value);
             if target_kind.is_none() {
-                return Err(Error::Corrupt("tag: unknown type"));
+                return Err(Error::corrupt("tag: unknown type"));
             }
         } else if key.as_slice() == TAG_FIELD && name.is_none() {
             name = Some(value);
@@ -323,7 +323,7 @@ pub fn parse_tag(data: &[u8]) -> Result<Tag, Error>
     }
     match (target, target_kind, name) {
         (Some(target), Some(target_kind), Some(name)) => Ok(Tag { target, target_kind, name, tagger, message }),
-        _ => Err(Error::Corrupt("tag: no object, type or tag header")),
+        _ => Err(Error::corrupt("tag: no object, type or tag header")),
     }
 }
 
@@ -443,26 +443,26 @@ pub fn parse_tree(data: &[u8], hash: HashKind) -> Result<Vec<TreeEntry>, Error>
     while pos < data.len() {
         let space = match find_byte(data, pos, b' ') {
             Some(s) => s,
-            None => return Err(Error::Corrupt("tree: entry without a mode")),
+            None => return Err(Error::corrupt("tree: entry without a mode")),
         };
         if space == pos || space - pos > 7 {
-            return Err(Error::Corrupt("tree: bad mode"));
+            return Err(Error::corrupt("tree: bad mode"));
         }
         let mode = match parse_mode(&data[pos..space]) {
             Some(m) => m,
-            None => return Err(Error::Corrupt("tree: bad mode")),
+            None => return Err(Error::corrupt("tree: bad mode")),
         };
         let nul = match find_byte(data, space + 1, 0) {
             Some(n) => n,
-            None => return Err(Error::Corrupt("tree: entry without a name")),
+            None => return Err(Error::corrupt("tree: entry without a name")),
         };
         if data.len() - (nul + 1) < id_len {
-            return Err(Error::Corrupt("tree: entry cut short"));
+            return Err(Error::corrupt("tree: entry cut short"));
         }
         let id_end = nul + 1 + id_len;
         let oid = match Oid::from_bytes(&data[nul + 1..id_end]) {
             Some(o) => o,
-            None => return Err(Error::Corrupt("tree: entry cut short")),
+            None => return Err(Error::corrupt("tree: entry cut short")),
         };
         entries.push(TreeEntry { name: data[space + 1..nul].to_vec(), mode, oid });
         pos = id_end;

@@ -73,10 +73,10 @@ pub fn parse_pack_header(buf: &[u8]) -> Result<u32, Error>
     ensures bounded { (n : _) → result ≡ Ok n → 12 ≤ length buf.now }
 {
     if buf.len() < 12 {
-        return Err(Error::Corrupt("pack: shorter than its header"));
+        return Err(Error::corrupt("pack: shorter than its header"));
     }
     if buf[0] != b'P' || buf[1] != b'A' || buf[2] != b'C' || buf[3] != b'K' {
-        return Err(Error::Corrupt("pack: no PACK signature"));
+        return Err(Error::corrupt("pack: no PACK signature"));
     }
     let version = u32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]);
     if version != 2 && version != 3 {
@@ -93,7 +93,7 @@ fn byte_at(buf: &[u8], pos: usize) -> Result<u8, Error>
     if pos < buf.len() {
         Ok(buf[pos])
     } else {
-        Err(Error::Corrupt("pack entry: header cut short"))
+        Err(Error::corrupt("pack entry: header cut short"))
     }
 }
 
@@ -113,7 +113,7 @@ pub fn parse_entry_header(buf: &[u8], hash: HashKind) -> Result<EntryHeader, Err
         let b = byte_at(buf, pos)?;
         pos += 1;
         if shift > 57 {
-            return Err(Error::Corrupt("pack entry: size does not fit 64 bits"));
+            return Err(Error::corrupt("pack entry: size does not fit 64 bits"));
         }
         size |= ((b & 0x7f) as u64) << shift;
         shift += 7;
@@ -136,31 +136,31 @@ pub fn parse_entry_header(buf: &[u8], hash: HashKind) -> Result<EntryHeader, Err
             pos += 1;
             distance = match distance.checked_add(1) {
                 Some(d) => d,
-                None => return Err(Error::Corrupt("pack entry: base distance does not fit 64 bits")),
+                None => return Err(Error::corrupt("pack entry: base distance does not fit 64 bits")),
             };
             if distance > (u64::MAX >> 7) {
-                return Err(Error::Corrupt("pack entry: base distance does not fit 64 bits"));
+                return Err(Error::corrupt("pack entry: base distance does not fit 64 bits"));
             }
             distance = (distance << 7) | ((b & 0x7f) as u64);
         }
         if distance == 0 {
-            return Err(Error::Corrupt("pack entry: a delta against itself"));
+            return Err(Error::corrupt("pack entry: a delta against itself"));
         }
         EntryKind::OfsDelta { distance }
     } else if code == 7 {
         let hl = hash.byte_len();
         if pos > buf.len() || buf.len() - pos < hl {
-            return Err(Error::Corrupt("pack entry: header cut short"));
+            return Err(Error::corrupt("pack entry: header cut short"));
         }
         let end = pos + hl;
         let base = match Oid::from_bytes(&buf[pos..end]) {
             Some(id) => id,
-            None => return Err(Error::Corrupt("pack entry: header cut short")),
+            None => return Err(Error::corrupt("pack entry: header cut short")),
         };
         pos = end;
         EntryKind::RefDelta { base }
     } else {
-        return Err(Error::Corrupt("pack entry: unknown type"));
+        return Err(Error::corrupt("pack entry: unknown type"));
     };
     let buf_len = buf.len();
     prove! { (0 < pos) × (pos ≤ buf_len) };
@@ -189,12 +189,12 @@ fn delta_varint(delta: &[u8], pos: &mut usize) -> Result<u64, Error>
     let mut shift: u32 = 0;
     loop {
         if *pos >= delta.len() {
-            return Err(Error::Corrupt("delta: size cut short"));
+            return Err(Error::corrupt("delta: size cut short"));
         }
         let b = delta[*pos];
         *pos += 1;
         if shift > 56 {
-            return Err(Error::Corrupt("delta: size does not fit 64 bits"));
+            return Err(Error::corrupt("delta: size does not fit 64 bits"));
         }
         value |= ((b & 0x7f) as u64) << shift;
         shift += 7;
@@ -226,7 +226,7 @@ pub fn apply_delta(base: &[u8], delta: &[u8], max_result: u64) -> Result<Vec<u8>
 {
     let sizes = delta_sizes(delta)?;
     if sizes.base != base.len() as u64 {
-        return Err(Error::Corrupt("delta: made for a base of another size"));
+        return Err(Error::corrupt("delta: made for a base of another size"));
     }
     if sizes.result > max_result {
         let mut text = String::from("delta: declares a result of ");
@@ -248,7 +248,7 @@ pub fn apply_delta(base: &[u8], delta: &[u8], max_result: u64) -> Result<Vec<u8>
             while i < 4 {
                 if cmd & (1 << i) != 0 {
                     if pos >= delta.len() {
-                        return Err(Error::Corrupt("delta: copy cut short"));
+                        return Err(Error::corrupt("delta: copy cut short"));
                     }
                     offset |= (delta[pos] as u64) << (8 * i);
                     pos += 1;
@@ -259,7 +259,7 @@ pub fn apply_delta(base: &[u8], delta: &[u8], max_result: u64) -> Result<Vec<u8>
             while i < 3 {
                 if cmd & (0x10 << i) != 0 {
                     if pos >= delta.len() {
-                        return Err(Error::Corrupt("delta: copy cut short"));
+                        return Err(Error::corrupt("delta: copy cut short"));
                     }
                     size |= (delta[pos] as u64) << (8 * i);
                     pos += 1;
@@ -271,42 +271,42 @@ pub fn apply_delta(base: &[u8], delta: &[u8], max_result: u64) -> Result<Vec<u8>
             }
             // offset < 2^32 and size ≤ 2^24: the sum cannot overflow a u64.
             if offset > 0xffff_ffff || size > 0x1_000000 {
-                return Err(Error::Corrupt("delta: copy outside its base"));
+                return Err(Error::corrupt("delta: copy outside its base"));
             }
             let end = offset + size;
             if end > base.len() as u64 {
-                return Err(Error::Corrupt("delta: copy outside its base"));
+                return Err(Error::corrupt("delta: copy outside its base"));
             }
             let start = offset as usize;
             let end_us = end as usize;
             let grown = match (out.len() as u64).checked_add(size) {
                 Some(n) => n,
-                None => return Err(Error::Corrupt("delta: writes more than it declares")),
+                None => return Err(Error::corrupt("delta: writes more than it declares")),
             };
             if grown > sizes.result {
-                return Err(Error::Corrupt("delta: writes more than it declares"));
+                return Err(Error::corrupt("delta: writes more than it declares"));
             }
             out.extend_from_slice(&base[start..end_us]);
         } else if cmd != 0 {
             let n = cmd as usize;
             if pos > delta.len() || delta.len() - pos < n {
-                return Err(Error::Corrupt("delta: insert cut short"));
+                return Err(Error::corrupt("delta: insert cut short"));
             }
             let grown = match (out.len() as u64).checked_add(n as u64) {
                 Some(v) => v,
-                None => return Err(Error::Corrupt("delta: writes more than it declares")),
+                None => return Err(Error::corrupt("delta: writes more than it declares")),
             };
             if grown > sizes.result {
-                return Err(Error::Corrupt("delta: writes more than it declares"));
+                return Err(Error::corrupt("delta: writes more than it declares"));
             }
             out.extend_from_slice(&delta[pos..pos + n]);
             pos += n;
         } else {
-            return Err(Error::Corrupt("delta: reserved instruction 0"));
+            return Err(Error::corrupt("delta: reserved instruction 0"));
         }
     }
     if out.len() as u64 != sizes.result {
-        return Err(Error::Corrupt("delta: writes less than it declares"));
+        return Err(Error::corrupt("delta: writes less than it declares"));
     }
     Ok(out)
 }

@@ -13,6 +13,7 @@
 #![dialect(Rust)]
 
 use crate::*;
+use crate::fixtures;
 
 /// A fixed-seed xorshift64, so that every run tests the same inputs.
 struct Rng {
@@ -94,8 +95,12 @@ impl Rng {
 #[unconfined]
 fn same_error(a: &Error, b: &exo_git::Error) -> bool {
     match (a, b) {
-        (Error::Corrupt(x), exo_git::Error::Corrupt(y)) => *x == y.as_str(),
+        (Error::Io(x), exo_git::Error::Io(y)) => x.as_str() == y.as_str(),
+        (Error::NotFound(x), exo_git::Error::NotFound(y)) => x.as_str() == y.as_str(),
+        (Error::Ambiguous(x), exo_git::Error::Ambiguous(y)) => x.as_str() == y.as_str(),
+        (Error::Corrupt(x), exo_git::Error::Corrupt(y)) => x.as_str() == y.as_str(),
         (Error::TooLarge(x), exo_git::Error::TooLarge(y)) => x.as_str() == y.as_str(),
+        (Error::Limit(x), exo_git::Error::Limit(y)) => x.as_str() == y.as_str(),
         (Error::Unsupported(x), exo_git::Error::Unsupported(y)) => x.as_str() == y.as_str(),
         _ => false,
     }
@@ -1209,4 +1214,189 @@ fn ref_names_match_the_twin() {
         }
         check_ref_name(&s);
     }
+}
+
+// ---- The object database
+
+#[partial]
+#[unconfined]
+fn twin_limits(limits: Limits) -> exo_git::Limits {
+    exo_git::Limits {
+        max_object_bytes: limits.max_object_bytes,
+        max_index_bytes: limits.max_index_bytes,
+        max_packs: limits.max_packs,
+        max_delta_depth: limits.max_delta_depth,
+        max_chain_bytes: limits.max_chain_bytes,
+        cache_bytes: limits.cache_bytes,
+        cache_entries: limits.cache_entries,
+        max_packed_refs_bytes: limits.max_packed_refs_bytes,
+        max_refs: limits.max_refs,
+        max_symref_depth: limits.max_symref_depth,
+        max_alternates: limits.max_alternates,
+        max_tag_depth: limits.max_tag_depth,
+        max_tree_depth: limits.max_tree_depth,
+        max_tree_entries: limits.max_tree_entries,
+        max_tree_path_bytes: limits.max_tree_path_bytes,
+        max_rev_steps: limits.max_rev_steps,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_read(
+    a: &Result<Option<(Kind, Vec<u8>)>, Error>,
+    b: &Result<Option<(exo_git::Kind, Vec<u8>)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some((ka, da))), Ok(Some((kb, db)))) => {
+            assert!(same_kind(*ka, *kb) && da == db, "{what}");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_header(
+    a: &Result<Option<(Kind, u64)>, Error>,
+    b: &Result<Option<(exo_git::Kind, u64)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some((ka, sa))), Ok(Some((kb, sb)))) => {
+            assert!(same_kind(*ka, *kb) && sa == sb, "{what}");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn compare_odb(objects: &std::path::Path, limits: Limits, ids: &[Oid], prefixes: &[&str]) {
+    let mut ours = Odb::open(objects, HashKind::Sha1, limits).expect("native odb");
+    let mut theirs = exo_git::Odb::open(objects, exo_git::HashKind::Sha1, twin_limits(limits)).expect("twin odb");
+    assert_eq!(ours.pack_count(), theirs.pack_count(), "pack count");
+    assert_eq!(ours.hash().name(), theirs.hash().name(), "hash");
+    for id in ids {
+        let twin = exo_git::Oid::from_bytes(id.as_bytes()).unwrap();
+        assert_eq!(ours.contains(id).unwrap(), theirs.contains(&twin).unwrap(), "contains {}", id.to_hex());
+        same_read(&ours.read(id), &theirs.read(&twin), &format!("read {}", id.to_hex()));
+        same_read(
+            &ours.read_verified(id),
+            &theirs.read_verified(&twin),
+            &format!("read_verified {}", id.to_hex()),
+        );
+        same_header(&ours.header(id), &theirs.header(&twin), &format!("header {}", id.to_hex()));
+    }
+    for text in prefixes {
+        let p = Prefix::from_hex(text).unwrap();
+        let q = exo_git::Prefix::from_hex(text).unwrap();
+        let a = ours.find_prefix(&p).unwrap();
+        let b = theirs.find_prefix(&q).unwrap();
+        assert_eq!(a.len(), b.len(), "find_prefix {text}");
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert!(same_oid(x, y), "find_prefix {text}");
+        }
+    }
+    assert_eq!(ours.refresh().unwrap(), theirs.refresh().unwrap(), "refresh");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn object_database_matches_the_twin() {
+    let root = std::env::temp_dir().join(format!("exo-git-rt-odb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let objects = root.join("objects");
+    std::fs::create_dir_all(objects.join("pack")).unwrap();
+
+    // The pack git wrote, and every object in it, including the delta.
+    let stem = "pack-611cbef14281bfd9e4dbf1b744aa215e8ab91228";
+    std::fs::write(objects.join("pack").join(format!("{stem}.pack")), fixtures::bytes(fixtures::PACK)).unwrap();
+    std::fs::write(objects.join("pack").join(format!("{stem}.idx")), fixtures::bytes(fixtures::IDX)).unwrap();
+    let mut ids = Vec::new();
+    for (hex, _, _) in fixtures::OBJECTS {
+        ids.push(Oid::from_hex(hex).unwrap());
+    }
+    let missing = Oid::from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+    ids.push(missing);
+    compare_odb(
+        &objects,
+        Limits::DEFAULT,
+        &ids,
+        &["f045", "f045514ab", "aaaa", "21505f08"],
+    );
+
+    // A loose blob beside the pack, and a loose file that is not zlib.
+    let body = b"loose blob\n";
+    let blob = hash_object(Kind::Blob, body);
+    let (sub, file) = loose_path(&blob);
+    std::fs::create_dir_all(objects.join(&sub)).unwrap();
+    let mut raw = format!("blob {}\0", body.len()).into_bytes();
+    raw.extend_from_slice(body);
+    std::fs::write(objects.join(&sub).join(&file), exo_inflate::compress_to_vec(&raw, 6)).unwrap();
+    let bad = Oid::from_hex("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+    let (bad_sub, bad_file) = loose_path(&bad);
+    std::fs::create_dir_all(objects.join(&bad_sub)).unwrap();
+    std::fs::write(objects.join(&bad_sub).join(&bad_file), b"not zlib").unwrap();
+    ids.push(blob);
+    ids.push(bad);
+    compare_odb(&objects, Limits::DEFAULT, &ids, &[&blob.to_hex()[..4]]);
+
+    // A size limit that the loose blob passes and the packed objects do not all pass.
+    let mut tight = Limits::DEFAULT;
+    tight.max_object_bytes = 8;
+    compare_odb(&objects, tight, &ids, &["f045"]);
+
+    // An index that is not an index: open fails the same way.
+    let broken = root.join("broken");
+    std::fs::create_dir_all(broken.join("pack")).unwrap();
+    std::fs::write(broken.join("pack").join(format!("{stem}.idx")), b"not an index").unwrap();
+    std::fs::write(broken.join("pack").join(format!("{stem}.pack")), fixtures::bytes(fixtures::PACK)).unwrap();
+    match (
+        Odb::open(&broken, HashKind::Sha1, Limits::DEFAULT),
+        exo_git::Odb::open(&broken, exo_git::HashKind::Sha1, exo_git::Limits::DEFAULT),
+    ) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "broken index: {a:?} vs {b:?}"),
+        (a, b) => panic!("broken index: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    // An alternate that holds the loose blob, named from an empty objects directory.
+    let alt_root = root.join("alt");
+    let alt_objects = alt_root.join("objects");
+    std::fs::create_dir_all(alt_objects.join(&sub)).unwrap();
+    std::fs::write(
+        alt_objects.join(&sub).join(&file),
+        exo_inflate::compress_to_vec(&raw, 6),
+    )
+    .unwrap();
+    let empty = root.join("empty");
+    std::fs::create_dir_all(empty.join("info")).unwrap();
+    std::fs::write(
+        empty.join("info").join("alternates"),
+        format!("{}\n", alt_objects.display()),
+    )
+    .unwrap();
+    compare_odb(&empty, Limits::DEFAULT, &[blob, missing], &[&blob.to_hex()[..4]]);
+
+    // A pack that appears after open is found by the refresh inside a missing read.
+    let late = root.join("late");
+    std::fs::create_dir_all(late.join("pack")).unwrap();
+    let mut ours = Odb::open(&late, HashKind::Sha1, Limits::DEFAULT).unwrap();
+    let mut theirs = exo_git::Odb::open(&late, exo_git::HashKind::Sha1, exo_git::Limits::DEFAULT).unwrap();
+    let head = Oid::from_hex(fixtures::HEAD).unwrap();
+    let twin_head = exo_git::Oid::from_hex(fixtures::HEAD).unwrap();
+    assert!(ours.read(&head).unwrap().is_none());
+    assert!(theirs.read(&twin_head).unwrap().is_none());
+    std::fs::write(late.join("pack").join(format!("{stem}.pack")), fixtures::bytes(fixtures::PACK)).unwrap();
+    std::fs::write(late.join("pack").join(format!("{stem}.idx")), fixtures::bytes(fixtures::IDX)).unwrap();
+    same_read(&ours.read(&head), &theirs.read(&twin_head), "read after the pack appears");
+    assert_eq!(ours.pack_count(), theirs.pack_count());
+
+    let _ = std::fs::remove_dir_all(&root);
 }

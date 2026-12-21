@@ -8,6 +8,8 @@ from RattleGenerated.Prelude use
     ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, refl
 from native.List use get_elem?, get_or
 from Rattle.exo_git_rt.specs use FieldsWithin, Rising, has_lock, name_cmp, scan
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.std.specs.System.Fs.Clauses use no_claim
 from Rattle.exo_git_rt.crate.given use
     codec-decimal-given, id-impl-Oid-from_bytes-given, id-impl-Oid-from_hex_bytes-given,
     id-impl-Oid-from_sha1-given, id-impl-Prefix-cmp_id-given, id-impl-Prefix-from_hex-given,
@@ -20,7 +22,11 @@ from Rattle.exo_git_rt.crate.given use
     pack-decimal_u32-given, pack-decimal_u64-given, pack-parse_entry_header-given,
     pack-delta_varint-given, pack-apply_delta-given,
     index-impl-Index-parse-given, index-impl-Index-find-given, index-impl-Index-find_prefix-given,
-    index-impl-Index-sorted_offsets-given, index-contains_oid-given
+    index-impl-Index-sorted_offsets-given, index-contains_oid-given,
+    io-read_file-given, io-read_range-given,
+    odb-normalize-given, odb-alternates_lines-given, odb-has_oid-given, odb-has_text-given,
+    odb-sort_oids-given, odb-impl-BaseCache-find-given, odb-impl-BaseCache-put-given,
+    odb-impl-Odb-header_at-given, odb-impl-Odb-loose_prefix-given
 
 -- ---- id.rt
 
@@ -306,4 +312,77 @@ abbrev pub index-contains_oid {𝓁} : index-contains_oid-given {𝓁, _}
 index-contains_oid = record {
   loop-i = λ now. now.i ≤ length now.out.now;
   loop-i-measure = λ now. length now.out - now.i;
+}
+
+-- ---- io.rt
+
+abbrev pub io-read_file {𝓁} : io-read_file-given {𝓁, _}
+io-read_file = record {
+  File-ghosts = record { allows = no_claim };
+  loop-file = λ now. length now.out ≤ now.max;
+}
+
+abbrev pub io-read_range {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → io-read_range-given {𝓁, _} generics
+io-read_range generics = record {
+  loop-filled = λ now. (length now.out ≡ now.len) × (now.filled ≤ now.len);
+}
+
+-- ---- odb.rt
+
+abbrev pub odb-has_text {𝓁} : odb-has_text-given {𝓁, _}
+odb-has_text = record {
+  loop-i = λ now. now.i ≤ length now.items.now;
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub odb-has_oid {𝓁} : odb-has_oid-given {𝓁, _}
+odb-has_oid = record {
+  loop-i = λ now. now.i ≤ length now.items.now;
+  loop-i-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub odb-alternates_lines {𝓁} : odb-alternates_lines-given {𝓁, _}
+odb-alternates_lines = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ now.n) × (now.n ≡ length now.data.now);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub odb-normalize {𝓁} : odb-normalize-given {𝓁, _}
+odb-normalize = record {
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ now.n) × (now.n ≡ length now.bytes.now);
+  loop-i-measure = λ now. now.n - now.i;
+  loop-p = λ now. (now.p ≤ now.parts_len) × (now.parts_len ≡ length now.parts);
+  loop-p-measure = λ now. now.parts_len - now.p;
+}
+
+abbrev pub odb-sort_oids {𝓁} : odb-sort_oids-given {𝓁, _}
+odb-sort_oids = record {
+  loop-i = λ now. (1 ≤ now.i) × (length now.ids.old ≡ length now.ids-initial.old);
+  loop-i-measure = λ now. length now.ids - now.i;
+  loop-j = λ now.
+    (1 ≤ now.i) × (now.j ≤ now.i) × (now.i < length now.ids.old)
+    × (length now.ids.old ≡ length now.ids-initial.old);
+  loop-j-measure = λ now. now.j;
+}
+
+abbrev pub odb-impl-BaseCache-find {𝓁} : odb-impl-BaseCache-find-given {𝓁, _}
+odb-impl-BaseCache-find = record {
+  loop-i = λ now. now.i ≤ length now.self.now.entries;
+  loop-i-measure = λ now. length now.self.entries - now.i;
+}
+
+abbrev pub odb-impl-BaseCache-put {𝓁} : odb-impl-BaseCache-put-given {𝓁, _}
+odb-impl-BaseCache-put = record {
+  loop-self = λ now. ⊤;
+  loop-self-measure = λ now. length now.self.entries;
+}
+
+abbrev pub odb-impl-Odb-header_at {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → odb-impl-Odb-header_at-given {𝓁, _} generics
+odb-impl-Odb-header_at generics = record {
+  loop-cur = λ now. ⊤;
+}
+
+abbrev pub odb-impl-Odb-loose_prefix {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → odb-impl-Odb-loose_prefix-given {𝓁, _} generics
+odb-impl-Odb-loose_prefix generics = record {
+  loop-out = λ now. ⊤;
 }
