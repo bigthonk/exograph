@@ -1,0 +1,186 @@
+-- What a URL's host is, byte by byte: the twins that the contracts of src/host.rt use.
+-- Each function there returns what its namesake here computes.
+--
+-- `host_of` reads text in brackets as IPv6; otherwise as dotted-decimal IPv4 if it is
+-- that; otherwise as IPv6 if it has a colon; otherwise as a DNS name of letters, digits,
+-- `-`, `_` and `.`, 1 to 253 bytes without one trailing dot. Anything else is no host.
+--
+-- `ipv4` and `ipv6` read the text left to right, one byte at a time, keeping what they
+-- have read so far; their arguments name that state.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ,
+    ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌++◌, ◌/◌, ◌||◌, ◌∷◌
+from native.List use drop, get_elem?, replicate, take
+from Rattle.exo_trust_rt.types use Dns, Ip, host-Host
+
+-- ---- Bytes
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+-- A hex digit, either case.
+abbrev pub is_hex : ℕ → Bool
+is_hex c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102) || (leb 65 c && leb c 70)
+
+-- The value of a hex digit.
+abbrev pub hex_val : ℕ → ℕ
+hex_val c = cond (leb c 57) (c - 48) (cond (leb c 70) (c - 55) (c - 87))
+
+-- A letter, a digit, `-`, `.` or `_`.
+abbrev pub is_dns_byte : ℕ → Bool
+is_dns_byte c =
+    (leb 48 c && leb c 57) || (leb 97 c && leb c 122) || (leb 65 c && leb c 90) || eqb c 45
+      || eqb c 46 || eqb c 95
+
+-- ---- Numbers
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (c ∷ cs) = is_digit c && all_digits cs
+
+-- The decimal value of digits, read onto `v`.
+abbrev pub dec_from : ℕ → List ℕ → ℕ
+dec_from v [] = v
+dec_from v (c ∷ cs) = dec_from (v * 10 + (c - 48)) cs
+
+abbrev pub dec_value : List ℕ → ℕ
+dec_value d = dec_from 0 d
+
+abbrev pub starts_zero : List ℕ → Bool
+starts_zero [] = false
+starts_zero (c ∷ cs) = eqb c 48
+
+-- A part of dotted-decimal text: 1 to 3 digits, no leading zero unless the part is `0`
+-- (some parsers read one as octal), and at most 255.
+abbrev pub part_ok : List ℕ → Bool
+part_ok d =
+    not (eqb (length d) 0) && leb (length d) 3 && all_digits d
+      && not (ltb 1 (length d) && starts_zero d) && leb (dec_value d) 255
+
+abbrev pub all_hex : List ℕ → Bool
+all_hex [] = true
+all_hex (c ∷ cs) = is_hex c && all_hex cs
+
+-- The hex value of digits, read onto `v`.
+abbrev pub hex_from : ℕ → List ℕ → ℕ
+hex_from v [] = v
+hex_from v (c ∷ cs) = hex_from (v * 16 + hex_val c) cs
+
+abbrev pub hex_value : List ℕ → ℕ
+hex_value d = hex_from 0 d
+
+-- A group of IPv6 text: 1 to 4 hex digits.
+abbrev pub group_ok : List ℕ → Bool
+group_ok d = not (eqb (length d) 0) && leb (length d) 4 && all_hex d
+
+-- ---- IPv4
+
+-- Dotted-decimal from `rest` on: `out` holds the parts already read, `cur` the digits of
+-- the part being read. Four parts, separated by single dots, and nothing else.
+abbrev pub v4 : List ℕ → List ℕ → List ℕ → Option (List ℕ)
+v4 out cur [] = cond (eqb (length out) 3 && part_ok cur) (Some (out ++ [ dec_value cur ])) None
+v4 out cur (c ∷ cs) =
+    cond (is_digit c) (v4 out (cur ++ [ c ]) cs)
+      (cond (eqb c 46 && ltb (length out) 3 && part_ok cur) (v4 (out ++ [ dec_value cur ]) [] cs)
+        None)
+
+-- The 4 bytes that dotted-decimal text spells (RFC 3986, section 3.2.2's IPv4address:
+-- not the shorter or octal forms some parsers take).
+abbrev pub ipv4 : List ℕ → Option (List ℕ)
+ipv4 s = v4 [] [] s
+
+-- ---- IPv6 (RFC 4291, section 2.2)
+
+-- The address once all groups are read: with a `::` (`gap`), the groups before it, zeros
+-- for at least one group, and the groups after it; without one, exactly 8 groups.
+abbrev pub v6_end : Bool → List ℕ → List ℕ → Option (List ℕ)
+v6_end gap head tail =
+    cond (cond gap (ltb 14 (length head + length tail)) (not (eqb (length head + length tail) 16)))
+      None (Some (head ++ replicate (16 - (length head + length tail)) 0 ++ tail))
+
+-- The address once an IPv4 tail is read (if it was): its 4 bytes are the last 2 groups.
+abbrev pub v6_v4 : Bool → List ℕ → List ℕ → Option (List ℕ) → Option (List ℕ)
+v6_v4 gap head tail None = None
+v6_v4 gap head tail (Some a) = cond gap (v6_end gap head (tail ++ a)) (v6_end gap (head ++ a) tail)
+
+-- IPv6 text from `rest` on: `gap` is whether `::` was read; `head` and `tail` hold the
+-- bytes (two a group, high first) of the groups before and after it; `cur` the bytes of
+-- the group being read; `colon` whether the last byte was a single colon after a group.
+-- A colon ends a group, a second colon right after it is the `::` (once), and a dot
+-- makes the rest of the text, from the start of the group, an IPv4 tail.
+abbrev pub v6 : Bool → List ℕ → List ℕ → List ℕ → Bool → List ℕ → Option (List ℕ)
+v6 gap head tail cur colon [] =
+    cond colon None
+      (cond (eqb (length cur) 0) (v6_end gap head tail)
+        (cond (group_ok cur)
+          (cond gap (v6_end gap head ((tail ++ [ hex_value cur / 256 ]) ++ [ hex_value cur % 256 ]))
+            (v6_end gap ((head ++ [ hex_value cur / 256 ]) ++ [ hex_value cur % 256 ]) tail))
+          None))
+v6 gap head tail cur colon (c ∷ cs) =
+    cond (eqb c 58)
+      (cond (eqb (length cur) 0)
+        (cond (colon && not gap) (v6 true head tail [] false cs) None)
+        (cond (group_ok cur)
+          (cond gap (v6 gap head ((tail ++ [ hex_value cur / 256 ]) ++ [ hex_value cur % 256 ]) [] true cs)
+            (v6 gap ((head ++ [ hex_value cur / 256 ]) ++ [ hex_value cur % 256 ]) tail [] true cs))
+          None))
+      (cond (eqb c 46) (v6_v4 gap head tail (ipv4 (cur ++ (c ∷ cs))))
+        (v6 gap head tail (cur ++ [ c ]) false cs))
+
+-- After a leading colon: a second one is the `::`; a lone one is refused.
+abbrev pub v6_colon : List ℕ → Option (List ℕ)
+v6_colon [] = None
+v6_colon (c ∷ cs) = cond (eqb c 58) (v6 true [] [] [] false cs) None
+
+-- The 16 bytes that IPv6 text spells: eight groups of one to four hex digits, one `::`
+-- standing for one or more zero groups, an IPv4 tail in place of the last two groups,
+-- no zone index.
+abbrev pub ipv6 : List ℕ → Option (List ℕ)
+ipv6 [] = v6 false [] [] [] false []
+ipv6 (c ∷ cs) = cond (eqb c 58) (v6_colon cs) (v6 false [] [] [] false (c ∷ cs))
+
+-- ---- Hosts
+
+abbrev pub has_colon : List ℕ → Bool
+has_colon [] = false
+has_colon (c ∷ cs) = eqb c 58 || has_colon cs
+
+abbrev pub dns_bytes : List ℕ → Bool
+dns_bytes [] = true
+dns_bytes (c ∷ cs) = is_dns_byte c && dns_bytes cs
+
+-- Whether the last byte is a dot, `last` the answer for the empty rest.
+abbrev pub ends_dot_from : Bool → List ℕ → Bool
+ends_dot_from last [] = last
+ends_dot_from last (c ∷ cs) = ends_dot_from (eqb c 46) cs
+
+-- The length without one trailing dot.
+abbrev pub name_len : List ℕ → ℕ
+name_len b = cond (ends_dot_from false b) (length b - 1) (length b)
+
+-- A DNS name as a URL host: letters, digits, `-`, `.` and `_`, 1 to 253 bytes without
+-- one trailing dot.
+abbrev pub dns_ok : List ℕ → Bool
+dns_ok b = dns_bytes b && not (eqb (name_len b) 0) && leb (name_len b) 253
+
+abbrev pub byte_is : Option ℕ → ℕ → Bool
+byte_is None x = false
+byte_is (Some c) x = eqb c x
+
+-- '[' first and ']' last.
+abbrev pub bracketed : List ℕ → Bool
+bracketed b = leb 2 (length b) && byte_is (get_elem? b 0) 91 && byte_is (get_elem? b (length b - 1)) 93
+
+abbrev pub ip_of : Option (List ℕ) → Option host-Host
+ip_of None = None
+ip_of (Some a) = Some (Ip a)
+
+abbrev pub unbracketed : List ℕ → Option (List ℕ) → Option host-Host
+unbracketed b (Some a) = Some (Ip a)
+unbracketed b None = cond (has_colon b) (ip_of (ipv6 b)) (cond (dns_ok b) (Some (Dns b)) None)
+
+-- The host that the text names.
+abbrev pub host_of : List ℕ → Option host-Host
+host_of b = cond (bracketed b) (ip_of (ipv6 (drop 1 (take (length b - 1) b)))) (unbracketed b (ipv4 b))

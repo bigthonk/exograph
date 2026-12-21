@@ -54,6 +54,141 @@ fn same_verify_ders(pem: &str, refs: &[&[u8]], host: &str, now: i64) -> String {
     ours
 }
 
+/// A deterministic pseudo-random sequence (Knuth's MMIX LCG), so failures reproduce.
+struct Lcg(u64);
+
+impl Lcg {
+    #[partial]
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % n
+    }
+}
+
+/// Host-like text: random bytes from an address-heavy alphabet, or random sequences of
+/// IPv4 parts, hex groups, colons, dots and brackets, so that valid and nearly valid
+/// addresses are common.
+#[partial]
+fn random_host(rng: &mut Lcg) -> String {
+    const BYTES: &[u8] = b"0123456789abcdefABCDEFgx:.[]-_%";
+    const PIECES: &[&str] = &[
+        "0", "1", "00", "01", "9", "10", "25", "99", "100", "199", "249", "250", "255", "256",
+        "300", "999", "1000", "a", "ff", "FFFF", "fe80", "db8", "12345", "ffff", "0000", ":",
+        "::", ":::", ".", "..", "[", "]", "g", "x", "-", "%25",
+    ];
+    let mut out = String::new();
+    if rng.below(2) == 0 {
+        let n = rng.below(48);
+        let mut i = 0;
+        while i < n {
+            out.push(BYTES[rng.below(BYTES.len())] as char);
+            i += 1;
+        }
+    } else {
+        let n = rng.below(20);
+        let mut i = 0;
+        while i < n {
+            out.push_str(PIECES[rng.below(PIECES.len())]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Text that is an address in some form: a dotted quad, or eight groups with a run of
+/// them dropped for `::` and maybe an IPv4 tail, sometimes in brackets, sometimes with
+/// one byte changed.
+#[partial]
+fn random_address(rng: &mut Lcg) -> String {
+    const PARTS: &[&str] = &["0", "1", "7", "10", "99", "100", "192", "255", "256", "01", ""];
+    const GROUPS: &[&str] = &["0", "1", "a", "ff", "db8", "2001", "FFFF", "fe80", "00000", "", "g"];
+    let mut out = String::new();
+    if rng.below(3) == 0 {
+        let mut k = 0;
+        while k < 4 {
+            if k > 0 {
+                out.push('.');
+            }
+            out.push_str(PARTS[rng.below(PARTS.len())]);
+            k += 1;
+        }
+    } else {
+        let v4 = rng.below(3) == 0;
+        let groups = if v4 { 6 } else { 8 };
+        let gap_at = rng.below(groups + 3);
+        let gap_len = 1 + rng.below(groups);
+        let mut k = 0;
+        let mut wrote = false;
+        while k < groups {
+            if k == gap_at {
+                out.push_str("::");
+                k += gap_len;
+                wrote = false;
+                continue;
+            }
+            if wrote {
+                out.push(':');
+            }
+            out.push_str(GROUPS[rng.below(GROUPS.len())]);
+            wrote = true;
+            k += 1;
+        }
+        if v4 {
+            if wrote {
+                out.push(':');
+            }
+            let (a, b) = (rng.below(300), rng.below(256));
+            let (c, d) = (rng.below(256), rng.below(256));
+            out.push_str(&format!("{a}.{b}.{c}.{d}"));
+        }
+        if rng.below(4) == 0 {
+            out = format!("[{out}]");
+        }
+    }
+    if rng.below(5) == 0 && !out.is_empty() {
+        let mut b = out.into_bytes();
+        let at = rng.below(b.len());
+        b[at] = b":.0aG]"[rng.below(6)];
+        out = String::from_utf8(b).unwrap();
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn random_hosts_agree_with_the_twin() {
+    let mut rng = Lcg(0x5eed_1234_abcd_0001);
+    let mut ips = 0;
+    let mut names = 0;
+    let mut round = 0;
+    while round < 40000 {
+        let host = if round % 2 == 0 { random_host(&mut rng) } else { random_address(&mut rng) };
+        let ours = parse_host(&host);
+        match &ours {
+            Some(Host::Ip(_)) => ips += 1,
+            Some(Host::Dns(_)) => names += 1,
+            None => {}
+        }
+        assert_eq!(format!("{:?}", ours), format!("{:?}", exo_trust::parse_host(&host)), "{host}");
+        round += 1;
+    }
+    // Names around the 253-byte limit, with and without a trailing dot.
+    let mut len = 248;
+    while len < 258 {
+        let mut name = "a.".repeat(len / 2);
+        name.truncate(len);
+        for host in [name.clone(), format!("{name}."), format!("{name}x"), format!("{name}..")] {
+            let theirs = exo_trust::parse_host(&host);
+            assert_eq!(format!("{:?}", parse_host(&host)), format!("{:?}", theirs), "{host}");
+        }
+        len += 1;
+    }
+    // The generators reach both kinds of host often, so the comparison is not vacuous.
+    assert!(ips > 2000, "{ips} addresses");
+    assert!(names > 2000, "{names} names");
+}
+
 #[unconfined]
 #[partial]
 #[test]
