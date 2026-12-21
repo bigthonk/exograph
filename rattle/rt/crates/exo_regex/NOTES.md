@@ -619,8 +619,11 @@ two ranges or more once two of its ranges are swapped (property 16).
 - **`ClassSet`'s invariant** (sorted, disjoint, not touching) and the set laws of its
   operations: not stated. `compile` checks that every class is sorted instead
   (property 16); that it never refuses one is tested.
-- **Completeness of `partition_id`** (the `(start, id)` search of the Unicode tables) is
-  not stated; only its totality is.
+- **Completeness of the searches in the Unicode tables** is not stated; only their
+  totality is: `partition_id` (the `(start, id)` partitions), and `in_ranges` on the
+  constant tables (`OTHER_ALPHABETIC` in `word.rt` and `unicode.rt`, `WHITE_SPACE`),
+  whose `every` clause needs `SortedRanges` of the table, which nothing states or checks
+  yet. Pinning the word characters beyond ASCII (step 11c) will need it.
 
 ## Plan
 
