@@ -1,6 +1,5 @@
 //! The decimal counts of a regular expression's `{n}`, `{n,}` and `{n,m}`: the
-//! plain-Rattle half of the regex reader in [`crate::plan`], which is in Rattle's Rust
-//! dialect.
+//! part of the regex reader in [`crate::plan`] that carries a functional contract.
 
 ghost { use Rattle.exo_text_rt.specs.Digits as dtwin };
 

@@ -1,6 +1,5 @@
-//! The `CURRENT` file of a run directory and the digits of run file names: the
-//! plain-Rattle half of [`crate::store`], which re-exports these. The rest of `store`
-//! does file IO and is in Rattle's Rust dialect.
+//! The `CURRENT` file of a run directory and the digits of run file names: the pure
+//! half of [`crate::store`], which re-exports these. The rest of `store` does file IO.
 
 ghost { use Rattle.exo_text_rt.specs.Store as stwin };
 ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
