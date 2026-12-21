@@ -85,8 +85,13 @@ with `proved = False` or by weakening a contract.
   hand-written one ignores. Use `Value::equals` / `Map::equals` (keys in any order, as in
   the twin) and `Number::same`. Tests compare printed text, or use these methods.
 - `Map` keeps its keys and values in two lists rather than one list of pairs. So there is
-  no `entries()`, `iter()` or `IntoIterator`. Use `keys()`, `values()`, `values_mut()` and
-  `entry(i)`.
+  no `entries()`, `iter()` or `IntoIterator`, and the accessors return slices rather than
+  iterators: `keys()` is `&[String]` (the twin's yields `&str`), `values_mut()` is
+  `&mut [Value]`, and the new `values()` is `&[Value]`. `entry(i)` gives the pair at an
+  index.
+- `From<Vec<T>> for Value` and `ObjectBuilder::field_if` also ask for `T: Drop` /
+  `V: Drop`. Plain Rattle types are linear unless they derive `Drop`, and both may drop a
+  value they were given.
 - `Map::from_entries` behaves as the twin's: it sorts an index once (O(n log n)), and a
   repeated key keeps its first position and its last value. It splits the entries into
   two lists and calls `Map::from_lists` (crate-private), which the parser also uses to
@@ -99,12 +104,14 @@ with `proved = False` or by weakening a contract.
 
 ## Tests
 
-`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 73 tests: the twin's parsing,
+`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 74 tests: the twin's parsing,
 printing, value and hostile-input tests, and `tests/differential.rt`. That suite calls
 `exo_json` (Rust dialect, a `test_deps` dependency) and checks that both crates give the
-same result for each input: equal parsed values, or the same error kind, offset,
-`Display` and line/column, and the same compact and pretty text. It also covers depth
-limits, number printing, map edits (`insert`, `remove`, `sort_keys`) and JSON pointers.
+same result for each input. Either both accept it, print the same compact and pretty
+text, and this crate's text parses back to an equal value, or both refuse it with the
+same error kind, offset, `Display` and line/column. It also covers depth limits, number
+printing, `Number::as_f64`, map edits (`insert`, `remove`, `sort_keys`) and JSON
+pointers.
 The functions there are `#[unconfined]`, because the Rust-dialect crate's functions are.
 
 ## Where to split
