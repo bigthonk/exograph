@@ -1,0 +1,29 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_pack (issue #10). The crate is called
+# exo_pack_rt so that its differential tests can link the Rust-dialect twin beside it.
+alias(
+    name = "exo_pack",
+    actual = ":exo_pack_rt",
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "exo_pack_rt",
+    deps = [
+        "@rattle//library/std",
+        "//rust/crates/exo_hash",
+        "//rust/crates/exo_inflate",
+    ],
+    test_deps = [
+        "//rust/crates/exo_pack",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_pack_rt_test",
+    size = "medium",
+    crate = ":exo_pack_rt",
+)

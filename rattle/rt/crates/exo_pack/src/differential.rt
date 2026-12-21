@@ -1,0 +1,151 @@
+//! Differential tests: this crate and `//rust/crates/exo_pack` agree on the same packs.
+//! The twin's crate root is a `.rs` file, so it is unconfined, and so are these tests.
+//! Types differ (`Oid`, `Kind`, `Limits`, `PackError`), so fields are compared, and
+//! errors are compared by variant: the twin wraps `exo_git` messages, this crate does not.
+
+#![dialect(Rust)]
+
+use crate::*;
+use crate::vectors::*;
+
+#[unconfined]
+fn unhex(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let hi = (b[i] as char).to_digit(16).unwrap();
+        let lo = (b[i + 1] as char).to_digit(16).unwrap();
+        out.push((hi * 16 + lo) as u8);
+        i += 2;
+    }
+    out
+}
+
+#[unconfined]
+fn twin_limits(limits: &Limits) -> exo_pack::Limits {
+    exo_pack::Limits {
+        max_object_bytes: limits.max_object_bytes,
+        max_delta_depth: limits.max_delta_depth,
+        max_chain_bytes: limits.max_chain_bytes,
+        max_objects: limits.max_objects,
+    }
+}
+
+#[unconfined]
+fn err_kind_ours(e: &PackError) -> u8 {
+    match e {
+        PackError::Corrupt(_) => 1,
+        PackError::TooLarge(_) => 2,
+        PackError::Unsupported(_) => 3,
+    }
+}
+
+#[unconfined]
+fn err_kind_twin(e: &exo_pack::PackError) -> u8 {
+    match e {
+        exo_pack::PackError::Corrupt(_) => 1,
+        exo_pack::PackError::TooLarge(_) => 2,
+        exo_pack::PackError::Unsupported(_) => 3,
+    }
+}
+
+#[unconfined]
+fn same_index(pack: &[u8], limits: &Limits) {
+    let ours = index_pack(pack, limits);
+    let theirs = exo_pack::index_pack(pack, &twin_limits(limits));
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.entries.len(), b.entries.len());
+            assert_eq!(a.checksum, b.checksum);
+            assert_eq!(a.idx_bytes(), b.idx_bytes());
+            assert_eq!(a.name(), b.name());
+            let mut i = 0usize;
+            while i < a.entries.len() {
+                assert_eq!(a.entries[i].oid.as_bytes(), b.entries[i].oid.as_bytes());
+                assert_eq!(a.entries[i].offset, b.entries[i].offset);
+                assert_eq!(a.entries[i].crc32, b.entries[i].crc32);
+                assert_eq!(a.entries[i].kind.name(), b.entries[i].kind.name());
+                i += 1;
+            }
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_twin(&b)),
+        (Ok(_), Err(e)) => panic!("native accepted, twin refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native refused, twin accepted: {e:?}"),
+    }
+}
+
+#[unconfined]
+fn same_merged(pack: &[u8], limits: &Limits) {
+    let ours = index_merged_pack(pack, limits);
+    let theirs = exo_pack::index_merged_pack(pack, &twin_limits(limits));
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.entries.len(), b.entries.len());
+            assert_eq!(a.checksum, b.checksum);
+            assert_eq!(a.idx_bytes(), b.idx_bytes());
+        }
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_twin(&b)),
+        (Ok(_), Err(e)) => panic!("native merged accepted, twin refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native merged refused, twin accepted: {e:?}"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_indexes_the_git_packs() {
+    for pack_hex in [OFS_PACK, REF_PACK] {
+        let pack = unhex(pack_hex);
+        same_index(&pack, &Limits::DEFAULT);
+        same_merged(&pack, &Limits::DEFAULT);
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_refuses_the_same_cuts_and_changes() {
+    let pack = unhex(OFS_PACK);
+    for cut in 0..pack.len() {
+        same_index(&pack[..cut], &Limits::DEFAULT);
+    }
+    let mut i = 0usize;
+    while i < pack.len() {
+        let mut changed = pack.clone();
+        changed[i] ^= 1;
+        same_index(&changed, &Limits::DEFAULT);
+        i += 7;
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_concatenate_agrees() {
+    let ofs = unhex(OFS_PACK);
+    let refs = unhex(REF_PACK);
+    let ours = concatenate(&[&ofs, &refs]).unwrap();
+    let theirs = exo_pack::concatenate(&[&ofs, &refs]).unwrap();
+    assert_eq!(ours, theirs);
+    same_index(&ours, &Limits::DEFAULT);
+    same_merged(&ours, &Limits::DEFAULT);
+    let alone_ours = concatenate(&[&ofs]).unwrap();
+    let alone_theirs = exo_pack::concatenate(&[&ofs]).unwrap();
+    assert_eq!(alone_ours, alone_theirs);
+    assert!(concatenate(&[&ofs, &refs[..refs.len() - 1]]).is_err());
+    assert!(exo_pack::concatenate(&[&ofs, &refs[..refs.len() - 1]]).is_err());
+}
+
+#[test]
+#[unconfined]
+fn twin_bounds_agree() {
+    let pack = unhex(OFS_PACK);
+    let few = Limits {
+        max_objects: 3,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &few);
+    let small = Limits {
+        max_object_bytes: 8,
+        ..Limits::DEFAULT
+    };
+    same_index(&pack, &small);
+}
