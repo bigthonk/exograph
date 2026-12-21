@@ -131,7 +131,7 @@ fn cmp_parts(p: &Vec<TrigramQuery>, q: &Vec<TrigramQuery>) -> Ordering
     }
 }
 
-// The variant's number first, then the fields, as the derive writes them.
+// The variant's number (one byte; the derive writes an `isize`), then the field.
 impl Hash for TrigramQuery {
     #[partial]
     fn hash<H: Hasher>(&self, state: &mut H) {

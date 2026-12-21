@@ -246,10 +246,12 @@ pub enum Needs {
 
 /// The trigram requirement of a [`Needs`] tree, thinned to [`MAX_TERMS`]. Parts nested
 /// deeper than the planner's depth limit count as `Anything`.
+#[total]
 pub fn needs_query(needs: &Needs) -> TrigramQuery {
     needs_at(needs, 0).limited(MAX_TERMS)
 }
 
+#[total]
 fn needs_at(needs: &Needs, depth: usize) -> TrigramQuery {
     match needs {
         Needs::Anything => TrigramQuery::All,

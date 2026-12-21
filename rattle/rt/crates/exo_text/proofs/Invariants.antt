@@ -17,7 +17,8 @@ from Rattle.exo_text_rt.crate.given use
     store-impl-Stack-S-new-given, store-run_file_name-given, store-impl-Stack-S-lookup-given,
     store-impl-Stack-S-merged-given, index-impl-TrigramIndex-S-eval-size-type,
     trigram-TrigramQuery-impl-Clone-clone-size-type, trigram-TrigramQuery-impl-Drop-drop-size-type,
-    trigram-impl-Ord-for-TrigramQuery-cmp-size-type, trigram-cmp_parts-size-type, trigram-cmp_parts-given
+    trigram-impl-Ord-for-TrigramQuery-cmp-size-type, trigram-cmp_parts-size-type, trigram-cmp_parts-given,
+    plan-needs_at-size-type
 from Rattle.core.specs.Traits.Cmp use list_cmp
 from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
@@ -405,6 +406,10 @@ plan-impl-Parser-concat-size = λ self. 3 * (32 - self.old.depth) + 1
 
 abbrev pub plan-impl-Parser-group-size {𝓁} : plan-impl-Parser-group-size-type {𝓁}
 plan-impl-Parser-group-size = λ self. 3 * (32 - self.old.depth)
+
+-- `needs_at` goes one level deeper at each call, and stops at `MAX_DEPTH` (32).
+abbrev pub plan-needs_at-size {𝓁} : plan-needs_at-size-type {𝓁}
+plan-needs_at-size = λ _ depth. 32 - depth
 
 -- Each turn of these loops reads at least one character, and keeps the pattern and
 -- the depth.

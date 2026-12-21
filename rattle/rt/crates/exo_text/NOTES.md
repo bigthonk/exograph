@@ -16,11 +16,11 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `current` | plain Rattle | `#[total]`, the `CURRENT` file round trip, its canonical form, and the run file digits and their order |
 | `found` | plain Rattle | `#[total]`, how the index combines `And` and `Or` |
 | `digits` | plain Rattle | `#[total]`, the regex reader's repetition counts exactly |
-| `trigram` | plain Rattle | no overflow or bad index; the readers (`terms`, `is_well_formed`, `accepts`, …) `#[total]`; the constructors never lose what holds |
-| `plan` | plain Rattle | no overflow or bad index; the parser's steps and `query_words` `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
+| `trigram` | plain Rattle | no overflow or bad index; every function `#[total]` but the written-out `Hash` and `Debug`; `Ord` is a total order; the constructors never lose what holds |
+| `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
-| `store` | plain Rattle | no overflow or bad index, `Stack`'s shadow per run, the run file name and its order |
-| `index` | plain Rattle | no overflow or bad index |
+| `store` | plain Rattle | no overflow or bad index, `Stack`'s shadow per run, the run file name and its order; `#[total]` and confined but for the file system |
+| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined |
 
 Every module is plain Rattle. Only the tests are in the Rust dialect: each module's
 tests are in `src/<module>_tests.rt` (where a failed assertion panics), and
@@ -35,15 +35,23 @@ the twin's public interface. One field became `pub(crate)`, for the tests only:
 `trigram` keeps its query type and re-exports the key functions, which live in the
 plain `keys` module. The crate is confined. A module-level `#![unconfined]` is rejected
 in a plain crate, so every function in `store` and `index` that touches the file system
-carries `#[unconfined]`. So does every test in `differential.rt`, because it calls the
-twin crate, which is unconfined.
+carries `#[unconfined]`: `FileSource`, `RunDir`, `TrigramDir` and the scan helpers that
+the tests use. The rest of `store` and `index` (`MemSource`, `Run`, `Stack`, `Batch`,
+`TrigramIndex`) is `#[total]` and confined. `Source`'s methods are declared confined, and
+`FileSource`'s implementation marks its own `#[unconfined]`, so a generic function such as
+`TrigramIndex::candidates` is confined, and its caller is unconfined only when it
+instantiates it with a `FileSource`. Every test in `differential.rt` is unconfined,
+because it calls the twin crate, which is unconfined.
 
 ## What is proved
 
-Specs are in `specs/` (`Ids`, `Run`, `Text`, `Store`, `Found`, `Digits`, `Plan`), loop
+Specs are in `specs/` (`Ids`, `Run`, `Text`, `Store`, `Found`, `Digits`, `Plan`, `Order`,
+and `Impls`, the models of `TrigramQuery`'s written-out trait impls), loop
 invariants and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt`,
 `proofs/Run.antt`, `proofs/Names.antt` and `proofs/Current.antt`, the hand-written answers
-in `proofs/Lib.antt`, and the planner's lemmas and answers in `proofs/Plan.antt`.
+in `proofs/Lib.antt`, the planner's lemmas and answers in `proofs/Plan.antt`, the laws of
+`TrigramQuery`'s impls in `proofs/Impls.antt`, and the answers about its `Clone`, `Drop`
+and `Hash` in `proofs/Derives.antt`.
 
 ### The round trips
 
@@ -162,11 +170,7 @@ and moving the tests out:
   needed to say so. `MemSource`'s read counters (public, for the tests) wrap, as the
   twin's `+=` does in a release build; a debug build of the twin panics there instead.
 - `index`: nothing beyond `Drop` derives.
-- `trigram`: the readers are `#[total]` with sizes `80 - depth`. The constructors
-  (`literal`, `and`, `or`, `limited`) and anything that builds a query (`plan`'s parser,
-  `needs_query`, `index`'s evaluation) are not, because the derived `Ord`/`PartialEq`
-  of a recursive enum, which `BTreeSet<TrigramQuery>` and `sort_by` call, give no
-  `total_if` facts.
+- `trigram`: the readers are `#[total]` with sizes `80 - depth`.
 
 Each of these steps keeps the twin's results: the 66 tests ported from the twin and the
 17 differential tests pass, including `plain_ports_agree`, which aims at what changed
@@ -175,6 +179,56 @@ edge float, 2,000 `CURRENT` files with any numbers (three in four with a valid c
 the rest with one bit flipped), 2,000 pairs of run file names compared with the twin's
 and in byte order, and the regex reader on
 unclosed groups, nesting past the depth limit and broken `\p{`).
+
+### Totality of the builders, the index and the store
+
+`exo_search_rt` calls `plan`, `Batch` and `TrigramIndex` from total functions, so these
+are `#[total]` now, with everything they call. The public API is unchanged.
+
+- `store` and `index`: every function but the file system's is `#[total]` (see the
+  layout above for confinement). `Stack::new`'s loop is measured by `i`, and the loops of
+  `lookup` and `merged` by `runs.len() - i`, with the length of `runs` kept as an
+  invariant. `TrigramIndex::eval` recurses on the query with size `80 - depth`.
+- `trigram`: the constructors (`literal`, `literal_folded`, `and`, `or`, `from_set`,
+  `limited`) put queries in a `BTreeSet` and sort them, which calls `TrigramQuery`'s
+  `Ord` and `PartialEq`. The derived ones cannot be proved total (see the library gaps:
+  `Vec`'s comparisons are total only when the element's are total on *every* pair, and
+  the element here is the type being defined). So `PartialEq`, `Eq`, `PartialOrd` and
+  `Ord` are written out: `cmp` ranks `All < Tri < And < Or`, compares `Tri`s by their
+  bytes and the parts of `And`s and `Or`s with `cmp_parts`, a loop that stops at the
+  first part that differs and otherwise lets the shorter list come first; `eq` is
+  `cmp == Equal` and `partial_cmp` is `Some(cmp)`. This is the order the derive gives
+  (the differential test `query_orders_agree` compares it with the twin's derived one
+  on 3,000 pairs of random trees, a quarter of them equal). `cmp` and `cmp_parts` are
+  `#[total]`, with sizes from `qsize`, the number of nodes of the tree, and
+  `cmp_parts` ensures that it is `qcmps`, the model of comparing lists of parts.
+  - The model `qcmp`/`qcmps` (`specs/Plan.antt`) is a total order:
+    `specs/Order.antt` proves `qtotal : IsTotalOrder qcmp` with the library's
+    `from_chains` (flipping the arguments reverses the result, and two steps in one
+    direction give a step in that direction), by mutual induction over the ring. It
+    also proves `same_query`: `qcmp p q ≡ Equal → p ≡ q`. `proofs/Impls.antt` gives the
+    laws each impl owes (`PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`) from these.
+  - The type is `#[total]`, so its derived `Clone` and `Drop` are proved total too
+    (`proofs/Derives.antt`, sizes `qsize`). `Hash` and `Debug` are written out and
+    `#[partial]`: a derived `Debug` under a total type is refused, and a derived `Hash`
+    calls back into the hasher, for which no proof is generated. `Hash` writes the
+    variant as one byte and then the field (the twin's derive writes it as an `isize`,
+    so hash values differ from the twin's; nothing compares them). Its model is
+    `qhash`, and its `respects_eq` law (equal queries hash alike) follows from
+    `same_query`. `Debug` gives the derived text, which the differential tests compare.
+  - `plan`: `regex_query` and the reader's recursion (`alternation`, `concat`, `group`)
+    are `#[total]`, with sizes `3 * (32 - depth) + 2`, `+ 1` and `+ 0`: a group's content
+    is read one level deeper, and groups stop at `MAX_DEPTH`. The loops of `alternation`,
+    `concat` and `group` are measured by the characters left. For that, the reader's
+    steps have contracts on what they move: `eat` moves by one when it returns `true`,
+    `number` does not move when it returns `None`, `alternation` and `concat` keep the
+    pattern and the depth and never move back, `group` moves forward, and `class`,
+    `escape` and `repetition` keep the pattern and the depth and never move back
+    (`class` and `escape` move forward when they return a part). `needs_query` recurses
+    with size `32 - depth`.
+
+A wrong `ensures` on `cmp_parts`, a loop that never ends in `Batch::is_empty`, and a
+size off by five in `group` were each planted and each failed the build.
 
 ### The planner never under-selects
 
@@ -207,13 +261,11 @@ build checks.
    result`. Both go through the flattening into a `BTreeSet`: `BTreeSet::insert`'s
    `Alters` says that the set after is the set before with the key put in, or kept when
    an equal key was already there (`insert_every`, `insert_some`). An equal key is equal
-   by the derived `Ord`, and the step that carries `holds` across it is the
-   derived-equality lemma `same_query`: `cmp p q ≡ Equal → p ≡ q` for `TrigramQuery`. The
-   library has no such lemma (see the library gaps), so the crate proves it, by mutual
-   induction with `same_parts` over the ring, from the compiler's unfolding of the derived
-   `cmp` (`trigram-TrigramQuery-impl-Ord-cmp-steps.unfolds`): `And`/`And` and `Or`/`Or`
-   compare the lists of parts, `Tri`/`Tri` the bytes, and different constructors are
-   never `Equal`.
+   by `Ord`, and the step that carries `holds` across it is `same_query`:
+   `qcmp p q ≡ Equal → p ≡ q`, where `qcmp` is the model of `TrigramQuery`'s `cmp`
+   (`specs/Order.antt`, by mutual induction with `same_parts` over the ring:
+   `And`/`And` and `Or`/`Or` compare the lists of parts, `Tri`/`Tri` the bytes, and
+   different constructors are never `Equal`).
 4. `literal`: `fold_str` has a contract now (`Folds text result` in `specs/Text.antt`: the
    text and the result are the UTF-8 of two lists of characters of the same length, and
    each ASCII character folds by `fold_ascii`). `literal(s)` is
@@ -281,7 +333,7 @@ helpers with their own contracts would shorten them.
 ## Open goals
 
 These are properties the build does not check yet. The tests run each of these paths
-(66 ported from the twin, 17 differential against it), but a test only samples inputs.
+(66 ported from the twin, 18 differential against it), but a test only samples inputs.
 
 - **The planner in regex mode, and `needs_query`**: literal and words mode are proved
   (see "The planner never under-selects" above). Regex mode is conditional on a
@@ -315,7 +367,6 @@ These are properties the build does not check yet. The tests run each of these p
 - **`verify`'s functions as a whole**: `terms_matching`, `match_by_line` and `verify`
   are generic over the matcher traits. Their loops have invariants, but there is no
   functional contract yet.
-- **Totality of the query builders**: see `trigram` above.
 - **The fold beyond ASCII**: see the first library gap below.
 
 ## Rattle library gaps
@@ -335,15 +386,27 @@ These are properties the build does not check yet. The tests run each of these p
   `back` in `library/core/proofs/Numbers/Integers/Moving.antt`), but neither is `pub`,
   so a crate cannot cite it. `proofs/Current.antt` proves it again (`le-back`) for
   `parse_current`'s `canonical` clause.
+- `Vec`'s and slices' `PartialEq`, `PartialOrd` and `Ord` are total only when the
+  element's comparison is total on every pair of values (their `total_if`), while
+  `Clone` and `Drop` ask it only of the elements held (`specs.vec.All`). For a type that
+  holds a `Vec` of itself, such as `TrigramQuery`, the derived comparison would need its
+  own totality on every pair before it is proved, so it cannot be proved total. The
+  crate writes `TrigramQuery`'s comparisons out instead (see "Totality of the builders"
+  above), and has to prove their laws itself (`specs/Order.antt`, about 260 lines,
+  mostly generated cases). An element-wise `total_if` for `Vec`'s comparisons, as
+  `Clone` has, would let the derives be used again.
 - The derived `PartialEq`, `Eq` and `Ord` of a type give laws (an equivalence, a total
   order) but no lemma that their equality is `≡` when the fields' equalities are
-  (`library/core/specs/Derive.antt` gives `IsPartialEquivalence`). Step 3 of the planner
-  needs it for `TrigramQuery`, so `proofs/Plan.antt` proves it for that type
-  (`same_query`), from the `Unfolded` record the compiler emits for a derived `Ord`
-  (`trigram-TrigramQuery-impl-Ord-cmp-steps`). A general lemma in the library (for every
-  derived `Ord` over fields whose `cmp` is `Equal` only on `≡`) would replace it.
-- The derived `Ord` and `PartialEq` of a recursive enum give no `total_if` facts, so a
-  function that puts `TrigramQuery` in a `BTreeSet` or sorts it cannot be `#[total]`.
+  (`library/core/specs/Derive.antt` gives `IsPartialEquivalence`). The planner needs it
+  for `TrigramQuery`, whose comparisons are now written out, so `specs/Order.antt`
+  proves it for their model (`same_query`). A general lemma in the library would serve a
+  derived `Ord`.
+- The helpers that `from_chains` users need (`then_chains`, `then_reversed`,
+  `less_first`, …, in the library's `Cmp` lemmas) are private, so `specs/Order.antt`
+  copies them.
+- A type-level `#[total]` covers the standard derives but not `Debug`'s, and a derived
+  `Hash` gets no generated proof; both are written out (and `#[partial]`) for
+  `TrigramQuery`.
 - No other gap was hit. The `bytes_lt` helper in `run` compares byte strings by hand,
   so its loop invariant is local to this crate.
 
@@ -351,13 +414,14 @@ These are properties the build does not check yet. The tests run each of these p
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 3,998 |
-| Tests (`*_tests.rt`, `differential.rt`) | 3,762 |
-| Specs (`specs/*.antt`) | 458 |
-| Proofs (`proofs/*.antt`) | 4,472 (of which about 1,400 are the `parse_run` answers and 866 the planner's, in `proofs/Plan.antt`) |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,166 |
+| Tests (`*_tests.rt`, `differential.rt`) | 3,781 |
+| Specs (`specs/*.antt`) | 799 (of which 257 are `specs/Order.antt`, `TrigramQuery`'s order) |
+| Proofs (`proofs/*.antt`) | 4,649 (of which about 1,400 are the `parse_run` answers and 816 the planner's, in `proofs/Plan.antt`) |
 
-A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 54 s (38 s on a rerun; the output base had served the `.dev` checks) on
-the build machine with a warm disk cache for the dependencies.
+A full proved build and test (`bazel test //rt/crates/exo_text/...`) took 108 s after
+the last change to `plan` (248 s from a cold output base with a warm disk cache for the
+dependencies) on the build machine.
 
 ## Checking
 
