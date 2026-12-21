@@ -290,6 +290,12 @@ struct Post<'a> {
 
 fn find_next_change(changes: &[bool], pos: usize) -> Result<Option<usize>, Stop>
     ensures within { (found : _) → result ≡ Ok found → pos ≤ length changes.now }
+    ensures found {
+        (n : ℕ) → result ≡ Ok (Some n) →
+            (pos + n < length changes.now) × specs.run_false changes.now pos (pos + n)
+            × (specs.mark_at changes.now (pos + n) ≡ true)
+    }
+    ensures clear { result ≡ Ok None → specs.run_false changes.now pos (length changes.now) }
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
 {
     if pos > changes.len() {
@@ -306,6 +312,7 @@ fn find_next_change(changes: &[bool], pos: usize) -> Result<Option<usize>, Stop>
 fn find_hunk_end(changes: &[bool], pos: usize) -> Result<usize, Stop>
     ensures past { (end : ℕ) → result ≡ Ok end → pos ≤ end }
     ensures within { (end : ℕ) → result ≡ Ok end → end ≤ length changes.now }
+    ensures run { (end : ℕ) → result ≡ Ok end → specs.run_true changes.now pos end × specs.ends_at changes.now end }
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
 {
     if pos > changes.len() {
@@ -320,6 +327,11 @@ fn find_hunk_end(changes: &[bool], pos: usize) -> Result<usize, Stop>
 }
 
 fn find_hunk_start(changes: &[bool], pos: usize) -> Result<usize, Stop>
+    ensures run {
+        (start : ℕ) → result ≡ Ok start →
+            (start ≤ pos) × (pos ≤ length changes.now) × specs.run_true changes.now start pos
+            × specs.starts_at changes.now start
+    }
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
 {
     if pos > changes.len() {
@@ -335,7 +347,22 @@ fn find_hunk_start(changes: &[bool], pos: usize) -> Result<usize, Stop>
 impl Post<'_> {
     /// Moves to the next run of changes in the compacted side. False when there is none.
     fn next_hunk(&mut self) -> Result<bool, Stop>
+        requires {
+            specs.post_weak self.old.added.old self.old.removed.now self.old.hunk.a_end self.old.hunk.b_end
+        }
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures strong {
+            result ≡ Ok true →
+                specs.post_strong self.new.added.old self.new.removed.now self.new.hunk.a_start self.new.hunk.a_end
+                self.new.hunk.b_start self.new.hunk.b_end
+        }
+        ensures frame {
+            (b : Bool) → result ≡ Ok b →
+                (self.new.removed ≡ self.old.removed) × (self.new.tokens ≡ self.old.tokens)
+                × (self.new.added.new ≡ self.old.added.new)
+                × (length self.new.added.old ≡ length self.old.added.old)
+                × (specs.falses self.new.added.old ≡ specs.falses self.old.added.old)
+        }
     {
         let off = match find_next_change(self.added, self.hunk.a_end)? {
             Some(off) => off,
@@ -364,11 +391,9 @@ impl Post<'_> {
                 .ok_or(Stop::Internal)?;
             let end = find_hunk_end(self.removed, from)?;
             let next_off = off_before.checked_add(unchanged).ok_or(Stop::Internal)?;
-            // Continuing with neither cursor moved would not end. A finished offset
-            // may sit on an empty removed side, which is a pure insertion.
-            if next_off != off && unchanged == 0 && end <= from {
-                return Err(Stop::Internal);
-            }
+            // One cursor moves, unless the offset is reached: as many unchanged lines
+            // follow the two cursors, so the removed side cannot run out of them first.
+            prove! { (next_off ≡ off) ⊎ ((0 < unchanged) ⊎ (from < end)) };
             off_before = next_off;
             self.hunk.b_start = from;
             self.hunk.b_end = end;
@@ -383,7 +408,25 @@ impl Post<'_> {
 
     /// Moves the run one line down, joining a run it then touches.
     fn slide_down(&mut self) -> Result<bool, Stop>
+        requires {
+            specs.post_strong self.old.added.old self.old.removed.now self.old.hunk.a_start self.old.hunk.a_end
+                self.old.hunk.b_start self.old.hunk.b_end
+        }
+        requires { length self.old.tokens.now ≡ length self.old.added.old }
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures strong {
+            result ≡ Ok true →
+                specs.post_strong self.new.added.old self.new.removed.now self.new.hunk.a_start self.new.hunk.a_end
+                self.new.hunk.b_start self.new.hunk.b_end
+        }
+        ensures quiet { result ≡ Ok false → self.new ≡ self.old }
+        ensures frame {
+            (b : Bool) → result ≡ Ok b →
+                (self.new.removed ≡ self.old.removed) × (self.new.tokens ≡ self.old.tokens)
+                × (self.new.added.new ≡ self.old.added.new)
+                × (length self.new.added.old ≡ length self.old.added.old)
+                × (specs.falses self.new.added.old ≡ specs.falses self.old.added.old)
+        }
         ensures still { result ≡ Ok false → self.new.hunk ≡ self.old.hunk }
     {
         let (start, end) = (self.hunk.a_start, self.hunk.a_end);
@@ -404,7 +447,25 @@ impl Post<'_> {
 
     /// Moves the run one line up, joining a run it then touches.
     fn slide_up(&mut self) -> Result<bool, Stop>
+        requires {
+            specs.post_strong self.old.added.old self.old.removed.now self.old.hunk.a_start self.old.hunk.a_end
+                self.old.hunk.b_start self.old.hunk.b_end
+        }
+        requires { length self.old.tokens.now ≡ length self.old.added.old }
         ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+        ensures strong {
+            result ≡ Ok true →
+                specs.post_strong self.new.added.old self.new.removed.now self.new.hunk.a_start self.new.hunk.a_end
+                self.new.hunk.b_start self.new.hunk.b_end
+        }
+        ensures quiet { result ≡ Ok false → self.new ≡ self.old }
+        ensures frame {
+            (b : Bool) → result ≡ Ok b →
+                (self.new.removed ≡ self.old.removed) × (self.new.tokens ≡ self.old.tokens)
+                × (self.new.added.new ≡ self.old.added.new)
+                × (length self.new.added.old ≡ length self.old.added.old)
+                × (specs.falses self.new.added.old ≡ specs.falses self.old.added.old)
+        }
     {
         let (start, end) = (self.hunk.a_start, self.hunk.a_end);
         if start == 0 || end > self.tokens.len() || start >= end {
@@ -426,6 +487,15 @@ impl Post<'_> {
     }
 
     fn run(&mut self, indents: Option<&mut Indents<'_>>, budget: &mut Budget) -> Result<(), Stop>
+        requires {
+            specs.post_weak self.old.added.old self.old.removed.now self.old.hunk.a_end self.old.hunk.b_end
+        }
+        requires { length self.old.tokens.now ≡ length self.old.added.old }
+        ensures frame {
+            result ≡ Ok tt →
+                (self.new.removed ≡ self.old.removed) × (self.new.added.new ≡ self.old.added.new)
+                × (specs.falses self.new.added.old ≡ specs.falses self.old.added.old)
+        }
         ensures kept { budget.new.left ≤ budget.old.left }
         ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
     {
@@ -517,6 +587,7 @@ pub(crate) fn postprocess(
     lines: &[&[u8]],
     budget: &mut Budget,
 ) -> Result<(), Stop>
+    requires { specs.falses removed.old ≡ specs.falses added.old }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
 {

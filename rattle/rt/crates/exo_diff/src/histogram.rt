@@ -96,8 +96,12 @@ pub(crate) fn diff(
     added: &mut [bool],
     budget: &mut Budget,
 ) -> Result<(), Stop>
+    requires {
+        specs.diff_ready removed.old added.old region.b0 region.b1 region.a0 region.a1
+    }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+    ensures paired { result ≡ Ok tt → specs.falses removed.new ≡ specs.falses added.new }
 {
     let mut occurrences = Occurrences {
         first: vec![NONE; num_tokens],
@@ -136,6 +140,13 @@ pub(crate) fn diff(
                         fill(removed, r.b0, r.b1)?;
                         break;
                     }
+                    let b_past = lcs.before_start.checked_add(lcs.len).ok_or(Stop::Internal)?;
+                    let a_past = lcs.after_start.checked_add(lcs.len).ok_or(Stop::Internal)?;
+                    // `find_lcs` keeps the stretch inside `r`. That rests on `occurrences`
+                    // listing only positions of `r`, which is not proved, so it is checked.
+                    if lcs.before_start < r.b0 || b_past > r.b1 || lcs.after_start < r.a0 || a_past > r.a1 {
+                        return Err(Stop::Internal);
+                    }
                     stack.push(Region {
                         b0: r.b0,
                         b1: lcs.before_start,
@@ -143,9 +154,9 @@ pub(crate) fn diff(
                         a1: lcs.after_start,
                     });
                     r = Region {
-                        b0: lcs.before_start.checked_add(lcs.len).ok_or(Stop::Internal)?,
+                        b0: b_past,
                         b1: r.b1,
-                        a0: lcs.after_start.checked_add(lcs.len).ok_or(Stop::Internal)?,
+                        a0: a_past,
                         a1: r.a1,
                     };
                 }
@@ -157,6 +168,11 @@ pub(crate) fn diff(
 
 pub(crate) fn fill(flags: &mut [bool], from: usize, to: usize) -> Result<(), Stop>
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    ensures filled {
+        result ≡ Ok tt →
+            (length flags.new ≡ length flags.old) × specs.same_below flags.old flags.new from
+            × specs.same_from flags.old flags.new to × specs.run_true flags.new from to
+    }
 {
     for i in from..to {
         put(flags, i, true)?;

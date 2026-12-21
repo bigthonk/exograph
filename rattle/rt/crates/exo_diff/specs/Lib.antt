@@ -145,6 +145,38 @@ reconstructs old new hunks =
     let walked = check_hunks_go (length hunks + 1) a b 0 1 1 hunks in
     cond walked.0 (tail_ok a b walked.1 walked.2) false
 
+-- What hunks make of the lines `a`, from the 1-based old line `at` on: the old lines up to
+-- each hunk's start are kept, the hunk's old lines are dropped, and the hunk's new lines
+-- (lines of `b`) are put in their place. A hunk names its new lines by their position in `b`.
+unfoldable pub apply_go : List (List ℕ) → List (List ℕ) → ℕ → List (ℕ × ℕ × ℕ × ℕ) → List (List ℕ)
+apply_go a b at [] = drop (at - 1) a
+apply_go a b at (h ∷ rest) =
+    take (hunk_old_start h - at) (drop (at - 1) a)
+      ++ (take (hunk_new_lines h) (drop (hunk_new_start h - 1) b)
+        ++ apply_go a b (hunk_old_start h + hunk_old_lines h) rest)
+
+-- The lines of `old` with `hunks` applied.
+unfoldable pub apply_hunks : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ) → List (List ℕ)
+apply_hunks old new hunks = apply_go (split_lines old) (split_lines new) 1 hunks
+
+-- Each hunk changes a line, starts at or after `lo_old` and `lo_new` (1-based), and ends
+-- inside its side (`na` and `nb` lines). The next hunk starts past the end of this one,
+-- with at least one unchanged line between them, so hunks are in order and apart.
+unfoldable pub in_order_go : ℕ → ℕ → ℕ → ℕ → List (ℕ × ℕ × ℕ × ℕ) → Bool
+in_order_go na nb lo_old lo_new [] = true
+in_order_go na nb lo_old lo_new (h ∷ rest) =
+    cond (ltb 0 (hunk_old_lines h + hunk_new_lines h)
+            && leb lo_old (hunk_old_start h) && leb lo_new (hunk_new_start h)
+            && leb (hunk_old_start h - 1 + hunk_old_lines h) na
+            && leb (hunk_new_start h - 1 + hunk_new_lines h) nb)
+      (in_order_go na nb (hunk_old_start h + hunk_old_lines h + 1)
+        (hunk_new_start h + hunk_new_lines h + 1) rest)
+      false
+
+-- `hunks` are in order, apart and inside the lines of `old` and `new`.
+unfoldable pub in_order : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ) → Bool
+in_order old new hunks = in_order_go (length (split_lines old)) (length (split_lines new)) 1 1 hunks
+
 -- The one hunk that replaces every old line by every new line, or none when both are empty.
 abbrev pub whole_hunks : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ)
 whole_hunks old new =
@@ -161,6 +193,175 @@ search_ok dmin kmin kmax dmax =
 -- Element `i` of `xs` is `x`. Clauses cannot name `get_elem?` directly.
 abbrev pub at_elem : {A : Type 0} → List A → ℕ → A → Type 0
 at_elem xs i x = get_elem? xs i ≡ Some x
+
+-- ---- Unchanged lines pair up
+
+-- How many entries are false: unchanged lines, in a side's change marks.
+unfoldable pub falses : List Bool → ℕ
+falses [] = 0
+falses (b ∷ bs) = cond b (falses bs) (falses bs + 1)
+
+-- The mark at `k`, unset past the end. Clauses cannot name `get_or` directly.
+abbrev pub mark_at : List Bool → ℕ → Bool
+mark_at xs k = get_or xs k false
+
+-- Marks `lo..hi` are all unset.
+abbrev pub run_false : List Bool → ℕ → ℕ → Type 0
+run_false xs lo hi = (k : ℕ) → lo ≤ k → k < hi → get_or xs k false ≡ false
+
+-- Marks `lo..hi` are all set.
+abbrev pub run_true : List Bool → ℕ → ℕ → Type 0
+run_true xs lo hi = (k : ℕ) → lo ≤ k → k < hi → get_or xs k false ≡ true
+
+-- A run of marks that ends at `e` cannot grow at its end.
+abbrev pub ends_at : List Bool → ℕ → Type 0
+ends_at xs e = e < length xs → get_or xs e false ≡ false
+
+-- A run of marks that starts at `s` cannot grow at its start.
+abbrev pub starts_at : List Bool → ℕ → Type 0
+starts_at xs s = 0 < s → get_or xs (s - 1) false ≡ false
+
+-- The cursors are in bounds, as many unchanged lines follow each, and both sides have as
+-- many unchanged lines.
+abbrev pub post_paired : List Bool → List Bool → ℕ → ℕ → Type 0
+post_paired added removed a_end b_end =
+    (a_end ≤ length added) × (b_end ≤ length removed)
+    × (falses (drop a_end added) ≡ falses (drop b_end removed)) × (falses added ≡ falses removed)
+
+-- Before `next_hunk`: paired cursors, which are either both at the start or each at the
+-- end of a run.
+abbrev pub post_weak : List Bool → List Bool → ℕ → ℕ → Type 0
+post_weak added removed a_end b_end =
+    post_paired added removed a_end b_end
+    × (((a_end ≡ 0) × (b_end ≡ 0)) ⊎ (ends_at added a_end × ends_at removed b_end))
+
+-- A hunk in step on both sides: paired cursors at the ends of two whole runs of marks.
+abbrev pub post_strong : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+post_strong added removed a_start a_end b_start b_end =
+    post_paired added removed a_end b_end
+    × (a_start ≤ a_end) × (b_start ≤ b_end)
+    × run_true added a_start a_end × run_true removed b_start b_end
+    × ends_at added a_end × ends_at removed b_end
+    × starts_at added a_start × starts_at removed b_start
+
+-- ---- The diff passes leave the unchanged lines paired
+
+-- `ys` agrees with `xs` below `n`.
+abbrev pub same_below : List Bool → List Bool → ℕ → Type 0
+same_below xs ys n = (k : ℕ) → k < n → get_or ys k false ≡ get_or xs k false
+
+-- `ys` agrees with `xs` from `n` on.
+abbrev pub same_from : List Bool → List Bool → ℕ → Type 0
+same_from xs ys n = (k : ℕ) → n ≤ k → get_or ys k false ≡ get_or xs k false
+
+-- The box `b0..b1` by `a0..a1` holds as many unchanged lines on each side.
+abbrev pub box_pairs : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+box_pairs rem add b0 b1 a0 a1 =
+    falses (drop b0 rem) + falses (drop a1 add) ≡ falses (drop a0 add) + falses (drop b1 rem)
+
+-- A pass over one box: it marks nothing outside it, and leaves the box paired.
+abbrev pub leaf : List Bool → List Bool → List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+leaf rem rem2 add add2 b0 b1 a0 a1 =
+    (length rem2 ≡ length rem) × (length add2 ≡ length add)
+    × same_below rem rem2 b0 × same_from rem rem2 b1 × same_below add add2 a0 × same_from add add2 a1
+    × box_pairs rem2 add2 b0 b1 a0 a1
+
+-- Boxes still to diff, in order: each starts as far past the one before (past `pb`, `pa`
+-- for the first) on both sides, and so does `eb`, `ea` after the last.
+abbrev pub chain : {R : Type 0} → List R → (R → ℕ) → (R → ℕ) → (R → ℕ) → (R → ℕ) → ℕ → ℕ → ℕ → ℕ → Type 0
+chain [] b0 b1 a0 a1 pb pa eb ea = (pb ≤ eb) × (pa ≤ ea) × (eb - pb ≡ ea - pa)
+chain (q ∷ qs) b0 b1 a0 a1 pb pa eb ea =
+    (pb ≤ b0 q) × (pa ≤ a0 q) × (b0 q - pb ≡ a0 q - pa) × (b0 q ≤ b1 q) × (a0 q ≤ a1 q)
+    × chain qs b0 b1 a0 a1 (b1 q) (a1 q) eb ea
+
+-- A pass that works from the end: past `fb`, `fa` its marks are done and pair up; before
+-- them nothing is marked yet.
+abbrev pub frontier : List Bool → List Bool → ℕ → ℕ → Type 0
+frontier rem add fb fa =
+    (fb ≤ length rem) × (fa ≤ length add) × run_false rem 0 fb × run_false add 0 fa
+    × (falses (drop fb rem) ≡ falses (drop fa add))
+
+-- The box being worked on ends as far before the frontier on both sides.
+abbrev pub in_box : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+in_box b0 b1 a0 a1 fb fa = (b0 ≤ b1) × (a0 ≤ a1) × (b1 ≤ fb) × (a1 ≤ fa) × (fb - b1 ≡ fa - a1)
+
+-- A box in bounds with nothing marked in it.
+abbrev pub box_fresh : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+box_fresh rem add b0 b1 a0 a1 =
+    (b0 ≤ b1) × (a0 ≤ a1) × (b1 ≤ length rem) × (a1 ≤ length add) × run_false rem b0 b1 × run_false add a0 a1
+
+-- Places, each in `lo..hi`.
+abbrev pub indices_in : List ℕ → ℕ → ℕ → Type 0
+indices_in xs lo hi = (j : ℕ) → j < length xs → (lo ≤ get_or xs j 0) × (get_or xs j 0 < hi)
+
+-- Places in increasing order.
+abbrev pub increasing : List ℕ → Type 0
+increasing xs = (j k : ℕ) → j < k → k < length xs → get_or xs j 0 < get_or xs k 0
+
+-- The places from the `i`th on are unmarked.
+abbrev pub unmarked_at : List Bool → List ℕ → ℕ → Type 0
+unmarked_at marks xs i = (j : ℕ) → i ≤ j → j < length xs → get_or marks (get_or xs j 0) false ≡ false
+
+-- `c0..c1` by `d0..d1` is the box `b0..b1` by `a0..a1` less as many lines at each end of
+-- both sides.
+abbrev pub trimmed : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+trimmed b0 b1 a0 a1 c0 c1 d0 d1 =
+    (b0 ≤ c0) × (a0 ≤ d0) × (c0 ≤ c1) × (d0 ≤ d1) × (c1 ≤ b1) × (d1 ≤ a1)
+    × (c0 - b0 ≡ d0 - a0) × (b1 - c1 ≡ a1 - d1)
+
+-- Marking the side `ys` (from `xs`) by `marks`, through the places `idx` in `lo..hi`, has
+-- reached the `i`th: the box then holds the unmarked places still to go, and the unmarked
+-- ones of the first `i` marks.
+abbrev pub mapped : List Bool → List Bool → ℕ → ℕ → List ℕ → List Bool → ℕ → Type 0
+mapped xs ys lo hi idx marks i =
+    (length ys ≡ length xs) × same_below xs ys lo × same_from xs ys hi
+    × indices_in idx lo hi × increasing idx × (length marks ≡ length idx) × (i ≤ length idx)
+    × unmarked_at ys idx i
+    × (falses (drop lo ys) ≡ falses (drop hi ys) + (length idx - i) + falses (take i marks))
+
+-- A diff of the box `b0..b1` by `a0..a1` can start: nothing is marked, its end leaves as
+-- many lines on each side, and so does its start.
+abbrev pub diff_ready : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+diff_ready rem add b0 b1 a0 a1 = frontier rem add b1 a1 × (b0 ≡ a0) × (b0 ≤ b1) × (a0 ≤ a1)
+
+-- Among the first `n` tokens, equal tokens stand for equal lines.
+abbrev pub sound_upto : List (List ℕ) → List ℕ → ℕ → Type 0
+sound_upto lines tokens n =
+    (k1 k2 : ℕ) → k1 < n → k2 < n → get_or tokens k1 0 ≡ get_or tokens k2 0 →
+      line_at lines k1 ≡ line_at lines k2
+
+-- The first `n` tokens are below `next`.
+abbrev pub below_upto : List ℕ → ℕ → ℕ → Type 0
+below_upto tokens n next = (k : ℕ) → k < n → get_or tokens k 0 < next
+
+-- Equal tokens stand for equal lines.
+abbrev pub tokens_sound : List (List ℕ) → List ℕ → Type 0
+tokens_sound lines tokens = sound_upto lines tokens (length tokens)
+
+-- Each entry of `first` names a line equal to the line at the entry's own index.
+abbrev pub firsts_sound : List (List ℕ) → List ℕ → Type 0
+firsts_sound lines first = (j : ℕ) → j < length first → line_at lines (get_or first j 0) ≡ line_at lines j
+
+-- Entry `j` of `xs` is `j`, for every entry.
+abbrev pub identity : List ℕ → Type 0
+identity xs = (j : ℕ) → j < length xs → get_or xs j 0 ≡ j
+
+-- `lines_b` and `lines_a` agree on their first `p` lines and on their last `s` lines, and
+-- those ends do not overlap on either side: `common_ends` over lines.
+abbrev pub common_line_ends : List (List ℕ) → List (List ℕ) → ℕ → ℕ → Type 0
+common_line_ends b a p s =
+    (p + s ≤ length b) × (p + s ≤ length a)
+    × (take p b ≡ take p a) × (drop (length b - s) b ≡ drop (length a - s) a)
+
+-- Some common ends of the lines leave at most `m` lines between them, both sides together:
+-- `fits_after_ends` over lines.
+abbrev pub lines_fit_after_ends : List (List ℕ) → List (List ℕ) → ℕ → Type 0
+lines_fit_after_ends b a m =
+    (p s : ℕ) × common_line_ends b a p s × ((((length b - p) - s) + ((length a - p) - s)) ≤ m)
+
+-- `xs` with entry `i` replaced by `x`. Clauses cannot name `set` directly.
+abbrev pub set_at : {A : Type 0} → List A → ℕ → A → List A
+set_at xs i x = set xs i x
 
 -- `b` and `a` agree on their first `p` entries and on their last `s` entries, and those
 -- ends do not overlap on either side.

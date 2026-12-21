@@ -1,0 +1,854 @@
+-- Post-processing keeps the two sides' unchanged lines paired, so `next_hunk` always finds
+-- the matching place on the other side.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Post ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleLanguage.Target use address_space
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, false, length, refl, take, true, ℕ, ⊤,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, Ok, Err, Result
+from native.List use
+    drop-eq-get_or-cons, drop_of_length-le, drop-set_of_lt, get_or, get_or-eq_default,
+    get_or-set-ne, get_or-set_same, length-set, set, set-eq-take-append-cons-drop, take-append-drop
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_diff_rt.crate.needs use
+    post-impl-Post-slide_down-returns-clause-strong-goal, post-impl-Post-slide_down-returns-clause-frame-goal,
+    post-impl-Post-slide_up-returns-clause-strong-goal, post-impl-Post-slide_up-returns-clause-frame-goal,
+    post-impl-Post-next_hunk-prove-goal, post-impl-Post-next_hunk-loop-off_before-preserved-goal,
+    post-impl-Post-next_hunk-returns-clause-strong-goal
+from Rattle.exo_diff_rt.specs use
+    ends_at, falses, mark_at, post_paired, post_strong, post_weak, run_false, run_true, set_at, starts_at
+
+-- ---- Unchanged lines after a cursor
+
+drop_suc : (xs : List Bool) (k : ℕ) → drop (suc k) xs ≡ drop (k + 1) xs
+drop_suc xs k =
+    let e : suc k ≡ k + 1 = omega in
+    ap (λ j. drop j xs) e
+
+falses_cons : (xs : List Bool) (k : ℕ) → k < length xs →
+    falses (drop k xs) ≡ cond (get_or xs k false) (falses (drop (k + 1) xs)) (falses (drop (k + 1) xs) + 1)
+unfolding falses
+falses_cons xs k lt =
+    ap falses (drop-eq-get_or-cons xs k false lt)
+      ∙ ap (λ t. falses (get_or xs k false ∷ t)) (drop_suc xs k)
+
+pub falses_past : (xs : List Bool) (k : ℕ) → length xs ≤ k → falses (drop k xs) ≡ 0
+unfolding falses
+falses_past xs k le = ap falses (drop_of_length-le xs le)
+
+pub falses_at_true : (xs : List Bool) (k : ℕ) → get_or xs k false ≡ true →
+    falses (drop k xs) ≡ falses (drop (k + 1) xs)
+falses_at_true xs k t =
+    let c : (k < length xs) ⊎ (length xs ≤ k) = omega in
+    elim c [
+    | inl lt ↦
+        falses_cons xs k lt
+          ∙ ap (λ b. cond b (falses (drop (k + 1) xs)) (falses (drop (k + 1) xs) + 1)) t
+    | inr le ↦
+        let f : get_or xs k false ≡ false = get_or-eq_default xs false le in
+        let bad : false ≡ true = sym f ∙ t in
+        absurd (cc bad)
+    ]
+
+pub falses_at_false : (xs : List Bool) (k : ℕ) → k < length xs → get_or xs k false ≡ false →
+    falses (drop k xs) ≡ falses (drop (k + 1) xs) + 1
+falses_at_false xs k lt f =
+    falses_cons xs k lt
+      ∙ ap (λ b. cond b (falses (drop (k + 1) xs)) (falses (drop (k + 1) xs) + 1)) f
+
+-- An unchanged line at `k` leaves one more after `k` than after `k + 1`, so some.
+pub falses_some : (xs : List Bool) (k : ℕ) → k < length xs → get_or xs k false ≡ false →
+    0 < falses (drop k xs)
+falses_some xs k lt f =
+    let e = falses_at_false xs k lt f in
+    omega
+
+falses_true_n : (xs : List Bool) (n lo : ℕ) → run_true xs lo (lo + n) →
+    falses (drop lo xs) ≡ falses (drop (lo + n) xs)
+falses_true_n xs zero lo r =
+    let e : lo ≡ lo + 0 = omega in
+    ap (λ j. falses (drop j xs)) e
+falses_true_n xs (suc n) lo r =
+    let a : lo ≤ lo = omega in
+    let b : lo < lo + suc n = omega in
+    let here : get_or xs lo false ≡ true = r lo a b in
+    let rest : run_true xs (lo + 1) ((lo + 1) + n) =
+      λ k lo_k k_hi.
+        let a2 : lo ≤ k = omega in
+        let b2 : k < lo + suc n = omega in
+        r k a2 b2 in
+    let e : (lo + 1) + n ≡ lo + suc n = omega in
+    falses_at_true xs lo here ∙ falses_true_n xs n (lo + 1) rest ∙ ap (λ j. falses (drop j xs)) e
+
+-- A run of changed lines has no unchanged lines to count.
+pub falses_true_span : (xs : List Bool) (lo hi : ℕ) → lo ≤ hi → run_true xs lo hi →
+    falses (drop lo xs) ≡ falses (drop hi xs)
+falses_true_span xs lo hi le r =
+    let e : hi ≡ lo + (hi - lo) = omega in
+    let r2 : run_true xs lo (lo + (hi - lo)) = subst (λ h. run_true xs lo h) e r in
+    falses_true_n xs (hi - lo) lo r2 ∙ ap (λ j. falses (drop j xs)) (sym e)
+
+falses_false_n : (xs : List Bool) (n lo : ℕ) → lo + n ≤ length xs → run_false xs lo (lo + n) →
+    falses (drop lo xs) ≡ falses (drop (lo + n) xs) + n
+falses_false_n xs zero lo fit r =
+    let e : lo ≡ lo + 0 = omega in
+    let moved : falses (drop lo xs) ≡ falses (drop (lo + 0) xs) = ap (λ j. falses (drop j xs)) e in
+    omega
+falses_false_n xs (suc n) lo fit r =
+    let a : lo ≤ lo = omega in
+    let b : lo < lo + suc n = omega in
+    let here : get_or xs lo false ≡ false = r lo a b in
+    let lt : lo < length xs = omega in
+    let fit2 : (lo + 1) + n ≤ length xs = omega in
+    let rest : run_false xs (lo + 1) ((lo + 1) + n) =
+      λ k lo_k k_hi.
+        let a2 : lo ≤ k = omega in
+        let b2 : k < lo + suc n = omega in
+        r k a2 b2 in
+    let e : (lo + 1) + n ≡ lo + suc n = omega in
+    let one = falses_at_false xs lo lt here in
+    let more = falses_false_n xs n (lo + 1) fit2 rest in
+    let moved : falses (drop ((lo + 1) + n) xs) ≡ falses (drop (lo + suc n) xs) =
+      ap (λ j. falses (drop j xs)) e in
+    omega
+
+-- A run of unchanged lines counts once each.
+pub falses_false_span : (xs : List Bool) (lo hi : ℕ) → lo ≤ hi → hi ≤ length xs → run_false xs lo hi →
+    falses (drop lo xs) ≡ falses (drop hi xs) + (hi - lo)
+falses_false_span xs lo hi le fit r =
+    let e : hi ≡ lo + (hi - lo) = omega in
+    let r2 : run_false xs lo (lo + (hi - lo)) = subst (λ h. run_false xs lo h) e r in
+    let fit2 : lo + (hi - lo) ≤ length xs = omega in
+    let n = falses_false_n xs (hi - lo) lo fit2 r2 in
+    let moved : falses (drop (lo + (hi - lo)) xs) ≡ falses (drop hi xs) =
+      ap (λ j. falses (drop j xs)) (sym e) in
+    omega
+
+-- ---- Whole sides, and one mark changed
+
+pub falses_append : (s t : List Bool) → falses (s ++ t) ≡ falses s + falses t
+unfolding falses
+falses_append [] t = let e : falses t ≡ 0 + falses t = omega in e
+falses_append (true ∷ s) t = falses_append s t
+falses_append (false ∷ s) t =
+    let ih = falses_append s t in
+    let e : falses (s ++ t) + 1 ≡ (falses s + 1) + falses t = omega in
+    e
+
+falses_set : (xs : List Bool) (k : ℕ) (v : Bool) → k < length xs →
+    falses (set xs k v) + falses (drop k xs) ≡ falses xs + falses (v ∷ drop (k + 1) xs)
+falses_set xs k v lt =
+    let s1 : falses (set xs k v) ≡ falses (take k xs) + falses (v ∷ drop (suc k) xs) =
+      ap falses (set-eq-take-append-cons-drop xs k v lt) ∙ falses_append (take k xs) (v ∷ drop (suc k) xs) in
+    let s2 : falses (v ∷ drop (suc k) xs) ≡ falses (v ∷ drop (k + 1) xs) =
+      ap (λ t. falses (v ∷ t)) (drop_suc xs k) in
+    let s3 : falses xs ≡ falses (take k xs) + falses (drop k xs) =
+      ap falses (sym (take-append-drop k xs)) ∙ falses_append (take k xs) (drop k xs) in
+    omega
+
+-- Clearing a changed mark adds an unchanged line.
+pub falses_clear : (xs : List Bool) (k : ℕ) → get_or xs k false ≡ true →
+    falses (set xs k false) ≡ falses xs + 1
+unfolding falses
+falses_clear xs k t =
+    let c : (k < length xs) ⊎ (length xs ≤ k) = omega in
+    elim c [
+    | inl lt ↦
+        let s = falses_set xs k false lt in
+        let here = falses_at_true xs k t in
+        omega
+    | inr le ↦
+        let f : get_or xs k false ≡ false = get_or-eq_default xs false le in
+        let bad : false ≡ true = sym f ∙ t in
+        absurd (cc bad)
+    ]
+
+-- Setting an unchanged mark takes one away.
+pub falses_mark : (xs : List Bool) (k : ℕ) → k < length xs → get_or xs k false ≡ false →
+    falses (set xs k true) + 1 ≡ falses xs
+unfolding falses
+falses_mark xs k lt f =
+    let s = falses_set xs k true lt in
+    let here = falses_at_false xs k lt f in
+    omega
+
+pub lt_of_falses : (xs : List Bool) (k : ℕ) → 0 < falses (drop k xs) → k < length xs
+lt_of_falses xs k some =
+    let c : (k < length xs) ⊎ (length xs ≤ k) = omega in
+    elim c [
+    | inl lt ↦ lt
+    | inr le ↦
+        let z = falses_past xs k le in
+        let never : ⊥ = omega in
+        absurd never
+    ]
+
+-- ---- One mark set
+
+pub at_set_ne : (l l2 : List Bool) (i k : ℕ) (v : Bool) → l2 ≡ set l i v → i ≢ k →
+    get_or l2 k false ≡ get_or l k false
+at_set_ne l l2 i k v e ne = ap (λ m. get_or m k false) e ∙ get_or-set-ne l i k v false ne
+
+pub at_set_eq : (l l2 : List Bool) (i : ℕ) (v : Bool) → l2 ≡ set l i v → i < length l → get_or l2 i false ≡ v
+at_set_eq l l2 i v e lt = ap (λ m. get_or m i false) e ∙ get_or-set_same l i v false lt
+
+len_set : (l l2 : List Bool) (i : ℕ) (v : Bool) → l2 ≡ set l i v → length l2 ≡ length l
+len_set l l2 i v e = ap length e ∙ length-set l i v
+
+drop_set_past : (l l2 : List Bool) (i n : ℕ) (v : Bool) → l2 ≡ set l i v → i < n → drop n l2 ≡ drop n l
+drop_set_past l l2 i n v e lt = ap (λ m. drop n m) e ∙ drop-set_of_lt n l i v lt
+
+-- A changed mark cleared at `i` and set at `j` keeps the count.
+down_falses : (l l1 l2 : List Bool) (i j : ℕ) → j < length l → i ≢ j →
+    l1 ≡ set l i false → l2 ≡ set l1 j true →
+    get_or l i false ≡ true → get_or l j false ≡ false → falses l2 ≡ falses l
+down_falses l l1 l2 i j jl ne e1 e2 gi gj =
+    let len1 : length l1 ≡ length l = len_set l l1 i false e1 in
+    let jl1 : j < length l1 = omega in
+    let g1 : get_or l1 j false ≡ false = at_set_ne l l1 i j false e1 ne ∙ gj in
+    let t1 : falses l1 ≡ falses l + 1 = ap falses e1 ∙ falses_clear l i gi in
+    let t2 : falses l2 + 1 ≡ falses l1 = ap (λ m. falses m + 1) e2 ∙ falses_mark l1 j jl1 g1 in
+    omega
+
+-- A changed mark set at `i` and cleared at `j` keeps the count.
+up_falses : (l l1 l2 : List Bool) (i j : ℕ) → i < length l → i ≢ j →
+    l1 ≡ set l i true → l2 ≡ set l1 j false →
+    get_or l i false ≡ false → get_or l j false ≡ true → falses l2 ≡ falses l
+up_falses l l1 l2 i j il ne e1 e2 gi gj =
+    let g1 : get_or l1 j false ≡ true = at_set_ne l l1 i j true e1 ne ∙ gj in
+    let t1 : falses l1 + 1 ≡ falses l = ap (λ m. falses m + 1) e1 ∙ falses_mark l i il gi in
+    let t2 : falses l2 ≡ falses l1 + 1 = ap falses e2 ∙ falses_clear l1 j g1 in
+    omega
+
+-- ---- Sliding a run keeps the hunk in step
+
+slide_down_strong :
+    (added removed added1 added2 : List Bool) (start end b_start b_end sa2 a_end2 sb2 b_end2 : ℕ) →
+    post_strong added removed start end b_start b_end → start < end → end < length added →
+    added1 ≡ set added start false → added2 ≡ set added1 end true →
+    sa2 ≡ start + 1 → end ≤ a_end2 → a_end2 ≤ length added2 → run_true added2 end a_end2 → ends_at added2 a_end2 →
+    sb2 ≡ b_end + 1 → sb2 ≤ b_end2 → b_end2 ≤ length removed → run_true removed sb2 b_end2 → ends_at removed b_end2 →
+    post_strong added2 removed sa2 a_end2 sb2 b_end2
+slide_down_strong added removed added1 added2 start end b_start b_end sa2 a_end2 sb2 b_end2
+    p se el e1 e2 sa ea la ra na sb eb lb rb nb =
+    let paired = p.0 in
+    let len1 : length added1 ≡ length added = len_set added added1 start false e1 in
+    let sl : start < length added = omega in
+    let el1 : end < length added1 = omega in
+    let s_end : start ≢ end = λ same. omega in
+    let end_s : end ≢ start = λ same. omega in
+    let lo : start ≤ start = omega in
+    let g_start : get_or added start false ≡ true = p.3 start lo se in
+    let g_end : get_or added end false ≡ false = p.5 el in
+    let g2_end : get_or added2 end false ≡ true = at_set_eq added1 added2 end true e2 el1 in
+    let g2_start : get_or added2 start false ≡ false =
+      at_set_ne added1 added2 end start true e2 end_s ∙ at_set_eq added added1 start false e1 sl in
+    let same_total : falses added2 ≡ falses added = down_falses added added1 added2 start end el s_end e1 e2 g_start g_end in
+    let pt : falses added ≡ falses removed = paired.3 in
+    let total : falses added2 ≡ falses removed = same_total ∙ pt in
+    let d1 : falses (drop end added2) ≡ falses (drop a_end2 added2) = falses_true_span added2 end a_end2 ea ra in
+    let d2 : falses (drop end added2) ≡ falses (drop (end + 1) added2) = falses_at_true added2 end g2_end in
+    let past_end : end < end + 1 = omega in
+    let past_start : start < end + 1 = omega in
+    let d3 : drop (end + 1) added2 ≡ drop (end + 1) added =
+      drop_set_past added1 added2 end (end + 1) true e2 past_end
+        ∙ drop_set_past added added1 start (end + 1) false e1 past_start in
+    let d3f : falses (drop (end + 1) added2) ≡ falses (drop (end + 1) added) = ap falses d3 in
+    let d4 : falses (drop end added) ≡ falses (drop (end + 1) added) + 1 = falses_at_false added end el g_end in
+    let pd : falses (drop end added) ≡ falses (drop b_end removed) = paired.2 in
+    let some : 0 < falses (drop b_end removed) = omega in
+    let bl : b_end < length removed = lt_of_falses removed b_end some in
+    let r_b : get_or removed b_end false ≡ false = p.6 bl in
+    let d5 : falses (drop b_end removed) ≡ falses (drop (b_end + 1) removed) + 1 =
+      falses_at_false removed b_end bl r_b in
+    let d5b : falses (drop (b_end + 1) removed) ≡ falses (drop sb2 removed) =
+      ap (λ n. falses (drop n removed)) (sym sb) in
+    let d6 : falses (drop sb2 removed) ≡ falses (drop b_end2 removed) = falses_true_span removed sb2 b_end2 eb rb in
+    let drops : falses (drop a_end2 added2) ≡ falses (drop b_end2 removed) = omega in
+    let run_a : run_true added2 sa2 a_end2 =
+      λ k lo_k k_hi.
+        let c : (k < end) ⊎ (end ≤ k) = omega in
+        elim c [
+        | inl lt ↦
+            let ne1 : end ≢ k = λ same. omega in
+            let ne2 : start ≢ k = λ same. omega in
+            let lo2 : start ≤ k = omega in
+            at_set_ne added1 added2 end k true e2 ne1 ∙ at_set_ne added added1 start k false e1 ne2 ∙ p.3 k lo2 lt
+        | inr ge ↦ ra k ge k_hi
+        ] in
+    let back : start ≡ sa2 - 1 = omega in
+    let st_a : starts_at added2 sa2 = λ pos. subst (λ j. get_or added2 j false ≡ false) back g2_start in
+    let back_b : b_end ≡ sb2 - 1 = omega in
+    let st_b : starts_at removed sb2 = λ pos. subst (λ j. get_or removed j false ≡ false) back_b r_b in
+    let a_le : sa2 ≤ a_end2 = omega in
+    ((la, lb, drops, total), a_le, eb, run_a, rb, na, nb, st_a, st_b)
+
+slide_up_strong :
+    (added removed added1 added2 : List Bool) (start end b_start b_end as1 ae1 bb s2 sb2 : ℕ) →
+    post_strong added removed start end b_start b_end → 0 < start → start < end → end ≤ length added → 0 < b_start →
+    as1 ≡ start - 1 → ae1 ≡ end - 1 → bb ≡ b_start - 1 →
+    added1 ≡ set added as1 true → added2 ≡ set added1 ae1 false →
+    s2 ≤ as1 → run_true added2 s2 as1 → starts_at added2 s2 →
+    sb2 ≤ bb → run_true removed sb2 bb → starts_at removed sb2 →
+    post_strong added2 removed s2 ae1 sb2 bb
+slide_up_strong added removed added1 added2 start end b_start b_end as1 ae1 bb s2 sb2
+    p pos se el bpos as_is ae b_is e1 e2 sa ra na sb rb nb =
+    let paired = p.0 in
+    let len1 : length added1 ≡ length added = len_set added added1 as1 true e1 in
+    let len2 : length added2 ≡ length added1 = len_set added1 added2 ae1 false e2 in
+    let il : as1 < length added = omega in
+    let jl1 : ae1 < length added1 = omega in
+    let ij : as1 ≢ ae1 = λ same. omega in
+    let ji : ae1 ≢ as1 = λ same. omega in
+    let g_i : get_or added as1 false ≡ false =
+      subst (λ m. get_or added m false ≡ false) (sym as_is) (p.7 pos) in
+    let lo_j : start ≤ ae1 = omega in
+    let hi_j : ae1 < end = omega in
+    let g_j : get_or added ae1 false ≡ true = p.3 ae1 lo_j hi_j in
+    let g2_j : get_or added2 ae1 false ≡ false = at_set_eq added1 added2 ae1 false e2 jl1 in
+    let g2_i : get_or added2 as1 false ≡ true =
+      at_set_ne added1 added2 ae1 as1 false e2 ji ∙ at_set_eq added added1 as1 true e1 il in
+    let same_total : falses added2 ≡ falses added = up_falses added added1 added2 as1 ae1 il ij e1 e2 g_i g_j in
+    let pt : falses added ≡ falses removed = paired.3 in
+    let total : falses added2 ≡ falses removed = same_total ∙ pt in
+    let jl2 : ae1 < length added2 = omega in
+    let d1 : falses (drop ae1 added2) ≡ falses (drop (ae1 + 1) added2) + 1 = falses_at_false added2 ae1 jl2 g2_j in
+    let eq_end : ae1 + 1 ≡ end = omega in
+    let d1b : falses (drop (ae1 + 1) added2) ≡ falses (drop end added2) = ap (λ n. falses (drop n added2)) eq_end in
+    let past_j : ae1 < end = omega in
+    let past_i : as1 < end = omega in
+    let d2 : drop end added2 ≡ drop end added =
+      drop_set_past added1 added2 ae1 end false e2 past_j ∙ drop_set_past added added1 as1 end true e1 past_i in
+    let d2f : falses (drop end added2) ≡ falses (drop end added) = ap falses d2 in
+    let pd : falses (drop end added) ≡ falses (drop b_end removed) = paired.2 in
+    let blen : b_end ≤ length removed = paired.1 in
+    let bse : b_start ≤ b_end = p.2 in
+    let bl : bb < length removed = omega in
+    let r_b : get_or removed bb false ≡ false =
+      subst (λ m. get_or removed m false ≡ false) (sym b_is) (p.8 bpos) in
+    let d3 : falses (drop bb removed) ≡ falses (drop (bb + 1) removed) + 1 = falses_at_false removed bb bl r_b in
+    let eq_b : bb + 1 ≡ b_start = omega in
+    let d3b : falses (drop (bb + 1) removed) ≡ falses (drop b_start removed) = ap (λ n. falses (drop n removed)) eq_b in
+    let d4 : falses (drop b_start removed) ≡ falses (drop b_end removed) = falses_true_span removed b_start b_end bse p.4 in
+    let drops : falses (drop ae1 added2) ≡ falses (drop bb removed) = omega in
+    let la : ae1 ≤ length added2 = omega in
+    let lb : bb ≤ length removed = omega in
+    let a_le : s2 ≤ ae1 = omega in
+    let run_a : run_true added2 s2 ae1 =
+      λ k lo_k k_hi.
+        let c : (k < as1) ⊎ ((k ≡ as1) ⊎ (as1 < k)) = omega in
+        elim c [
+        | inl lt ↦ ra k lo_k lt
+        | inr rest ↦
+            elim rest [
+            | inl same ↦ subst (λ m. get_or added2 m false ≡ true) (sym same) g2_i
+            | inr gt ↦
+                let ne1 : ae1 ≢ k = λ same. omega in
+                let ne2 : as1 ≢ k = λ same. omega in
+                let lo2 : start ≤ k = omega in
+                let hi2 : k < end = omega in
+                at_set_ne added1 added2 ae1 k false e2 ne1 ∙ at_set_ne added added1 as1 k true e1 ne2 ∙ p.3 k lo2 hi2
+            ]
+        ] in
+    let end_a : ends_at added2 ae1 = λ lt. g2_j in
+    let end_b : ends_at removed bb = λ lt. r_b in
+    ((la, lb, drops, total), a_le, sb, run_a, rb, end_a, end_b, na, nb)
+
+pub post-impl-Post-slide_down-returns-clause-strong {𝓁} : post-impl-Post-slide_down-returns-clause-strong-goal {𝓁}
+post-impl-Post-slide_down-returns-clause-strong known _ =
+    let self = known.args.self.old in
+    let p = known.requires.unnamed-1 in
+    let tl : length self.tokens.now ≡ length self.added.old = known.requires.unnamed-2 in
+    let lenv : known.len.result ≡ length self.tokens.now = known.len.ensures.value in
+    let ifel : self.hunk.a_end < known.len.result = known.if-end-len.is in
+    let el : self.hunk.a_end < length self.added.old = omega in
+    let se : self.hunk.a_start < self.hunk.a_end = known.if-start-end.is in
+    let e1 : known.borrow-put.new ≡ set self.added.old self.hunk.a_start false =
+      known.put.ensures.written known.in_ok-put.is in
+    let e2 : known.borrow-put-2.new ≡ set known.borrow-put.new self.hunk.a_end true =
+      known.put-2.ensures.written known.in_ok-put-2.is in
+    let sa : known.in_ok-a_start.field-0 ≡ self.hunk.a_start + 1 =
+      grind (known.checked_add.ensures.value, known.ok_or-a_start.ensures.value, known.in_ok-a_start.is) in
+    let sb : known.in_ok-b_start.field-0 ≡ self.hunk.b_end + 1 =
+      grind (known.checked_add-2.ensures.value, known.ok_or-b_start.ensures.value, known.in_ok-b_start.is) in
+    let a2 = known.in_ok-a_end.field-0 in
+    let b2 = known.in_ok-b_end.field-0 in
+    let ra = known.find_hunk_end-a_end.ensures.run a2 known.in_ok-a_end.is in
+    let rb = known.find_hunk_end-b_end.ensures.run b2 known.in_ok-b_end.is in
+    let shaped : post_strong known.borrow-put-2.new self.removed.now known.in_ok-a_start.field-0 a2
+        known.in_ok-b_start.field-0 b2 =
+      slide_down_strong self.added.old self.removed.now known.borrow-put.new known.borrow-put-2.new
+        self.hunk.a_start self.hunk.a_end self.hunk.b_start self.hunk.b_end
+        known.in_ok-a_start.field-0 a2 known.in_ok-b_start.field-0 b2
+        p se el e1 e2 sa
+        (known.find_hunk_end-a_end.ensures.past a2 known.in_ok-a_end.is)
+        (known.find_hunk_end-a_end.ensures.within a2 known.in_ok-a_end.is) ra.0 ra.1 sb
+        (known.find_hunk_end-b_end.ensures.past b2 known.in_ok-b_end.is)
+        (known.find_hunk_end-b_end.ensures.within b2 known.in_ok-b_end.is) rb.0 rb.1 in
+    subst (λ s. post_strong s.added.old s.removed.now s.hunk.a_start s.hunk.a_end s.hunk.b_start s.hunk.b_end)
+      (sym known.end-self) shaped
+
+pub post-impl-Post-slide_down-returns-clause-frame {𝓁} : post-impl-Post-slide_down-returns-clause-frame-goal {𝓁}
+post-impl-Post-slide_down-returns-clause-frame known _ _ =
+    let self = known.args.self.old in
+    let p = known.requires.unnamed-1 in
+    let tl : length self.tokens.now ≡ length self.added.old = known.requires.unnamed-2 in
+    let lenv : known.len.result ≡ length self.tokens.now = known.len.ensures.value in
+    let ifel : self.hunk.a_end < known.len.result = known.if-end-len.is in
+    let el : self.hunk.a_end < length self.added.old = omega in
+    let se : self.hunk.a_start < self.hunk.a_end = known.if-start-end.is in
+    let e1 : known.borrow-put.new ≡ set self.added.old self.hunk.a_start false =
+      known.put.ensures.written known.in_ok-put.is in
+    let e2 : known.borrow-put-2.new ≡ set known.borrow-put.new self.hunk.a_end true =
+      known.put-2.ensures.written known.in_ok-put-2.is in
+    let ne : self.hunk.a_start ≢ self.hunk.a_end = λ same. omega in
+    let lo : self.hunk.a_start ≤ self.hunk.a_start = omega in
+    let same : falses known.borrow-put-2.new ≡ falses self.added.old =
+      down_falses self.added.old known.borrow-put.new known.borrow-put-2.new self.hunk.a_start self.hunk.a_end
+        el ne e1 e2 (p.3 self.hunk.a_start lo se) (p.5 el) in
+    let es = known.end-self in
+    (ap (λ s. s.removed) es, ap (λ s. s.tokens) es, ap (λ s. s.added.new) es,
+     ap (λ s. length s.added.old) es ∙ known.borrow-put-2.length ∙ known.borrow-put.length,
+     ap (λ s. falses s.added.old) es ∙ same)
+
+pub post-impl-Post-slide_up-returns-clause-strong {𝓁} : post-impl-Post-slide_up-returns-clause-strong-goal {𝓁}
+post-impl-Post-slide_up-returns-clause-strong known _ =
+    let self = known.args.self.old in
+    let p = known.requires.unnamed-1 in
+    let tl : length self.tokens.now ≡ length self.added.old = known.requires.unnamed-2 in
+    let lenv : known.len.result ≡ length self.tokens.now = known.len.ensures.value in
+    let ifel : self.hunk.a_end ≤ known.len.result = known.if-end-len.is in
+    let nz : ¬ (self.hunk.a_start ≡ 0) = known.if-start-eq0.is in
+    let pos : 0 < self.hunk.a_start = omega in
+    let el : self.hunk.a_end ≤ length self.added.old = omega in
+    let se : self.hunk.a_start < self.hunk.a_end = known.if-start-end.is in
+    let as1 = known.in_ok-before_start.field-0 in
+    let ae1 = known.in_ok-before_end.field-0 in
+    let bb = known.in_ok-b.field-0 in
+    let as_is : as1 ≡ self.hunk.a_start - 1 =
+      grind (known.checked_sub.ensures.value, known.ok_or-before_start.ensures.value, known.in_ok-before_start.is) in
+    let ae : ae1 ≡ self.hunk.a_end - 1 =
+      grind (known.checked_sub-2.ensures.value, known.ok_or-before_end.ensures.value, known.in_ok-before_end.is) in
+    let b_is : bb ≡ self.hunk.b_start - 1 =
+      grind (known.checked_sub-3.ensures.value, known.ok_or-b.ensures.value, known.in_ok-b.is) in
+    let bpos : 1 ≤ self.hunk.b_start =
+      grind (known.checked_sub-3.ensures.value, known.ok_or-b.ensures.value, known.in_ok-b.is) in
+    let e1 : known.borrow-put.new ≡ set self.added.old as1 true = known.put.ensures.written known.in_ok-put.is in
+    let e2 : known.borrow-put-2.new ≡ set known.borrow-put.new ae1 false =
+      known.put-2.ensures.written known.in_ok-put-2.is in
+    let s2 = known.in_ok-a_start.field-0 in
+    let sb2 = known.in_ok-b_start.field-0 in
+    let ra = known.find_hunk_start-a_start.ensures.run s2 known.in_ok-a_start.is in
+    let rb = known.find_hunk_start-b_start.ensures.run sb2 known.in_ok-b_start.is in
+    let shaped : post_strong known.borrow-put-2.new self.removed.now s2 ae1 sb2 bb =
+      slide_up_strong self.added.old self.removed.now known.borrow-put.new known.borrow-put-2.new
+        self.hunk.a_start self.hunk.a_end self.hunk.b_start self.hunk.b_end as1 ae1 bb s2 sb2
+        p pos se el bpos as_is ae b_is e1 e2 ra.0 ra.2 ra.3 rb.0 rb.2 rb.3 in
+    subst (λ s. post_strong s.added.old s.removed.now s.hunk.a_start s.hunk.a_end s.hunk.b_start s.hunk.b_end)
+      (sym known.end-self) shaped
+
+pub post-impl-Post-slide_up-returns-clause-frame {𝓁} : post-impl-Post-slide_up-returns-clause-frame-goal {𝓁}
+post-impl-Post-slide_up-returns-clause-frame known _ _ =
+    let self = known.args.self.old in
+    let p = known.requires.unnamed-1 in
+    let tl : length self.tokens.now ≡ length self.added.old = known.requires.unnamed-2 in
+    let lenv : known.len.result ≡ length self.tokens.now = known.len.ensures.value in
+    let ifel : self.hunk.a_end ≤ known.len.result = known.if-end-len.is in
+    let nz : ¬ (self.hunk.a_start ≡ 0) = known.if-start-eq0.is in
+    let pos : 0 < self.hunk.a_start = omega in
+    let el : self.hunk.a_end ≤ length self.added.old = omega in
+    let se : self.hunk.a_start < self.hunk.a_end = known.if-start-end.is in
+    let as1 = known.in_ok-before_start.field-0 in
+    let ae1 = known.in_ok-before_end.field-0 in
+    let as_is : as1 ≡ self.hunk.a_start - 1 =
+      grind (known.checked_sub.ensures.value, known.ok_or-before_start.ensures.value, known.in_ok-before_start.is) in
+    let ae : ae1 ≡ self.hunk.a_end - 1 =
+      grind (known.checked_sub-2.ensures.value, known.ok_or-before_end.ensures.value, known.in_ok-before_end.is) in
+    let e1 : known.borrow-put.new ≡ set self.added.old as1 true = known.put.ensures.written known.in_ok-put.is in
+    let e2 : known.borrow-put-2.new ≡ set known.borrow-put.new ae1 false =
+      known.put-2.ensures.written known.in_ok-put-2.is in
+    let il : as1 < length self.added.old = omega in
+    let ne : as1 ≢ ae1 = λ same. omega in
+    let lo : self.hunk.a_start ≤ ae1 = omega in
+    let hi : ae1 < self.hunk.a_end = omega in
+    let g_i : get_or self.added.old as1 false ≡ false =
+      subst (λ m. get_or self.added.old m false ≡ false) (sym as_is) (p.7 pos) in
+    let same : falses known.borrow-put-2.new ≡ falses self.added.old =
+      up_falses self.added.old known.borrow-put.new known.borrow-put-2.new as1 ae1 il ne e1 e2 g_i (p.3 ae1 lo hi) in
+    let es = known.end-self in
+    (ap (λ s. s.removed) es, ap (λ s. s.tokens) es, ap (λ s. s.added.new) es,
+     ap (λ s. length s.added.old) es ∙ known.borrow-put-2.length ∙ known.borrow-put.length,
+     ap (λ s. falses s.added.old) es ∙ same)
+
+-- ---- `next_hunk` finds the matching place on the other side
+
+-- `u` unchanged lines on the removed side from `be`, then a change or the end.
+abbrev Gap : List Bool → ℕ → ℕ → Type 0
+Gap rs be u =
+    (be + u ≤ length rs) × run_false rs be (be + u)
+    × ((be + u ≡ length rs) ⊎ (get_or rs (be + u) false ≡ true))
+
+-- The removed side's run once `next_hunk` stops: whole, and as many unchanged lines after
+-- it as after the added side's.
+abbrev BSide : List Bool → List Bool → ℕ → ℕ → ℕ → ℕ → Type 0
+BSide adds rs ae off bs bend =
+    (bs ≤ bend) × (bend ≤ length rs) × run_true rs bs bend × ends_at rs bend
+    × starts_at rs bs × (falses (drop bend rs) + off ≡ falses (drop ae adds))
+
+pub lt_of_true : (xs : List Bool) (k : ℕ) → get_or xs k false ≡ true → k < length xs
+lt_of_true xs k t =
+    let c : (k < length xs) ⊎ (length xs ≤ k) = omega in
+    elim c [
+    | inl lt ↦ lt
+    | inr le ↦
+        let f : get_or xs k false ≡ false = get_or-eq_default xs false le in
+        let bad : false ≡ true = sym f ∙ t in
+        absurd (cc bad)
+    ]
+
+-- The removed cursor cannot stall: no unchanged lines and no change means the end, where
+-- the offset is already reached.
+next_claim : (adds rs : List Bool) (ae be off ob u from end next : ℕ) →
+    ob ≤ off → falses (drop be rs) + ob ≡ falses (drop ae adds) →
+    ae + off < length adds → run_false adds ae (ae + off) →
+    Gap rs be u → from ≡ be + u → next ≡ ob + u → from ≤ end → ends_at rs end →
+    (next ≡ off) ⊎ ((0 < u) ⊎ (from < end))
+next_claim adds rs ae be off ob u from end next ob_le paired fit run gap from_is next_is past ends =
+    let c : (0 < u) ⊎ (u ≡ 0) = omega in
+    elim c [
+    | inl pos ↦ inr (inl pos)
+    | inr z ↦
+        elim gap.2 [
+        | inl at_end ↦
+            let le : length rs ≤ be = omega in
+            let none : falses (drop be rs) ≡ 0 = falses_past rs be le in
+            let le2 : ae ≤ ae + off = omega in
+            let fit2 : ae + off ≤ length adds = omega in
+            let span = falses_false_span adds ae (ae + off) le2 fit2 run in
+            let e : next ≡ off = omega in
+            inl e
+        | inr mark ↦
+            let c2 : (from < end) ⊎ (from ≡ end) = omega in
+            elim c2 [
+            | inl lt ↦ inr (inr lt)
+            | inr same ↦
+                let at : be + u ≡ end = omega in
+                let m2 : get_or rs end false ≡ true = subst (λ k. get_or rs k false ≡ true) at mark in
+                let lt = lt_of_true rs end m2 in
+                let f : get_or rs end false ≡ false = ends lt in
+                let bad : false ≡ true = sym f ∙ m2 in
+                absurd (cc bad)
+            ]
+        ]
+    ]
+
+next_step : (adds rs : List Bool) (ae be off ob u from end next : ℕ) →
+    ob ≤ off → falses (drop be rs) + ob ≡ falses (drop ae adds) →
+    Gap rs be u → from ≡ be + u → next ≡ ob + u → next ≤ off → ¬ (next ≡ off) →
+    from ≤ end → run_true rs from end →
+    (next ≤ off) × (falses (drop end rs) + next ≡ falses (drop ae adds)) × (next < off)
+next_step adds rs ae be off ob u from end next ob_le paired gap from_is next_is le ne past run =
+    let lo : be ≤ be + u = omega in
+    let span = falses_false_span rs be (be + u) lo gap.0 gap.1 in
+    let moved : falses (drop (be + u) rs) ≡ falses (drop from rs) = ap (λ k. falses (drop k rs)) (sym from_is) in
+    let tr = falses_true_span rs from end past run in
+    let eq : falses (drop end rs) + next ≡ falses (drop ae adds) = omega in
+    let lt : next < off = omega in
+    (le, eq, lt)
+
+exit_gap : (adds rs : List Bool) (ae be off ob u gap bs : ℕ) →
+    ob ≤ off → falses (drop be rs) + ob ≡ falses (drop ae adds) → (ob < off) ⊎ starts_at rs be →
+    Gap rs be u → off < ob + u → gap ≡ off - ob → bs ≡ be + gap →
+    BSide adds rs ae off bs bs
+exit_gap adds rs ae be off ob u gap bs ob_le paired fresh g over gap_is bs_is =
+    let in_run : bs < be + u = omega in
+    let lo : be ≤ bs = omega in
+    let fit : bs ≤ length rs = omega in
+    let f_bs : get_or rs bs false ≡ false = g.1 bs lo in_run in
+    let run_be : run_false rs be bs =
+      λ k a b.
+        let b2 : k < be + u = omega in
+        g.1 k a b2 in
+    let span = falses_false_span rs be bs lo fit run_be in
+    let eq : falses (drop bs rs) + off ≡ falses (drop ae adds) = omega in
+    let empty : run_true rs bs bs =
+      λ k a b.
+        let never : ⊥ = omega in
+        absurd never in
+    let st : starts_at rs bs =
+      λ pos.
+        let c : (gap ≡ 0) ⊎ (0 < gap) = omega in
+        elim c [
+        | inl gz ↦
+            let same : be ≡ bs = omega in
+            let pb : 0 < be = omega in
+            elim fresh [
+            | inl lt ↦
+                let never : ⊥ = omega in
+                absurd never
+            | inr was ↦ subst (λ k. get_or rs (k - 1) false ≡ false) same (was pb)
+            ]
+        | inr gp ↦
+            let a : be ≤ bs - 1 = omega in
+            let b : bs - 1 < be + u = omega in
+            g.1 (bs - 1) a b
+        ] in
+    let refl_le : bs ≤ bs = omega in
+    (refl_le, fit, empty, λ lt. f_bs, st, eq)
+
+exit_run : (adds rs : List Bool) (ae be off ob u from end : ℕ) →
+    falses (drop be rs) + ob ≡ falses (drop ae adds) → (ob < off) ⊎ starts_at rs be →
+    Gap rs be u → from ≡ be + u → ob + u ≡ off →
+    from ≤ end → end ≤ length rs → run_true rs from end → ends_at rs end →
+    BSide adds rs ae off from end
+exit_run adds rs ae be off ob u from end paired fresh g from_is reached past within run ends =
+    let lo : be ≤ be + u = omega in
+    let span = falses_false_span rs be (be + u) lo g.0 g.1 in
+    let moved : falses (drop (be + u) rs) ≡ falses (drop from rs) = ap (λ k. falses (drop k rs)) (sym from_is) in
+    let tr = falses_true_span rs from end past run in
+    let eq : falses (drop end rs) + off ≡ falses (drop ae adds) = omega in
+    let st : starts_at rs from =
+      λ pos.
+        let c : (u ≡ 0) ⊎ (0 < u) = omega in
+        elim c [
+        | inl uz ↦
+            let same : be ≡ from = omega in
+            let pb : 0 < be = omega in
+            elim fresh [
+            | inl lt ↦
+                let never : ⊥ = omega in
+                absurd never
+            | inr was ↦ subst (λ k. get_or rs (k - 1) false ≡ false) same (was pb)
+            ]
+        | inr up ↦
+            let a : be ≤ from - 1 = omega in
+            let b : from - 1 < be + u = omega in
+            g.1 (from - 1) a b
+        ] in
+    (past, within, run, ends, st, eq)
+
+next_strong : (adds rs : List Bool) (ae be0 off as2 ae2 bs bend : ℕ) →
+    post_weak adds rs ae be0 →
+    ae + off < length adds → run_false adds ae (ae + off) → get_or adds (ae + off) false ≡ true →
+    as2 ≡ ae + off → as2 ≤ ae2 → ae2 ≤ length adds → run_true adds as2 ae2 → ends_at adds ae2 →
+    BSide adds rs ae off bs bend →
+    post_strong adds rs as2 ae2 bs bend
+next_strong adds rs ae be0 off as2 ae2 bs bend w fit run mark as_is a_le a_fit a_run a_end b =
+    let paired = w.0 in
+    let pt : falses adds ≡ falses rs = paired.3 in
+    let le : ae ≤ ae + off = omega in
+    let fit2 : ae + off ≤ length adds = omega in
+    let span = falses_false_span adds ae (ae + off) le fit2 run in
+    let moved : falses (drop (ae + off) adds) ≡ falses (drop as2 adds) = ap (λ k. falses (drop k adds)) (sym as_is) in
+    let tr = falses_true_span adds as2 ae2 a_le a_run in
+    let bsum : falses (drop bend rs) + off ≡ falses (drop ae adds) = b.5 in
+    let drops : falses (drop ae2 adds) ≡ falses (drop bend rs) = omega in
+    let st_a : starts_at adds as2 =
+      λ pos.
+        let c : (off ≡ 0) ⊎ (0 < off) = omega in
+        elim c [
+        | inl oz ↦
+            elim w.1 [
+            | inl zs ↦
+                let z : ae ≡ 0 = zs.0 in
+                let never : ⊥ = omega in
+                absurd never
+            | inr ends ↦
+                let al : ae < length adds = omega in
+                let f : get_or adds ae false ≡ false = ends.0 al in
+                let at : ae + off ≡ ae = omega in
+                let m2 : get_or adds ae false ≡ true = subst (λ k. get_or adds k false ≡ true) at mark in
+                let bad : false ≡ true = sym f ∙ m2 in
+                absurd (cc bad)
+            ]
+        | inr op ↦
+            let a : ae ≤ as2 - 1 = omega in
+            let b2 : as2 - 1 < ae + off = omega in
+            run (as2 - 1) a b2
+        ] in
+    ((a_fit, b.1, drops, pt), a_le, b.0, a_run, b.2, a_end, b.3, st_a, b.4)
+
+pub post-impl-Post-next_hunk-prove {𝓁} : post-impl-Post-next_hunk-prove-goal {𝓁}
+post-impl-Post-next_hunk-prove known =
+    let self = known.args.self.old in
+    let adds = self.added.old in
+    let rs = self.removed.now in
+    let ae = self.hunk.a_end in
+    let off = known.in-Some.field-0 in
+    let got : known.find_next_change.result ≡ Ok (Some off) =
+      known.in_ok-find_next_change.is ∙ ap (λ o. Ok o) known.in-Some.is in
+    let fa = known.find_next_change.ensures.found off got in
+    let inv = known.loop-off_before.invariant in
+    let be = known.loop-off_before.self-hunk-b_end in
+    let ob = known.loop-off_before.off_before in
+    let u = known.match-find_next_change-2.unchanged in
+    let g : Gap rs be u =
+      elim known.match-find_next_change-2.branch [
+      | inl way ↦
+          let n = way.in-Some-find_next_change.field-0 in
+          let got2 : known.find_next_change-2.result ≡ Ok (Some n) =
+            known.in_ok-find_next_change-2.is ∙ ap (λ o. Ok o) way.in-Some-find_next_change.is in
+          let f = known.find_next_change-2.ensures.found n got2 in
+          let un : u ≡ n = way.unchanged-is in
+          let fit : be + n ≤ length rs = omega in
+          let gn : Gap rs be n = (fit, f.1, inr f.2) in
+          subst (λ m. Gap rs be m) (sym un) gn
+      | inr way ↦
+          let got2 : known.find_next_change-2.result ≡ Ok None =
+            known.in_ok-find_next_change-2.is ∙ ap (λ o. Ok o) way.in-None-find_next_change.is in
+          let cl : run_false rs be (length rs) = known.find_next_change-2.ensures.clear got2 in
+          let ul : u ≡ length rs - be =
+            grind (way.checked_sub.ensures.value, way.ok_or-unchanged.ensures.value, way.in_ok-unchanged.is,
+              way.len.ensures.value, way.unchanged-is) in
+          let bl : be ≤ length rs = inv.1 in
+          let at : length rs ≡ be + u = omega in
+          let fit : be + u ≤ length rs = omega in
+          (fit, subst (λ h. run_false rs be h) at cl, inl (sym at))
+      ] in
+    let from = known.in_ok-from.field-0 in
+    let end = known.in_ok-end.field-0 in
+    let from_is : from ≡ be + u =
+      grind (known.checked_add-2.ensures.value, known.ok_or-from.ensures.value, known.in_ok-from.is) in
+    let next_is : known.in_ok-next_off.field-0 ≡ ob + u =
+      grind (known.checked_add-3.ensures.value, known.ok_or-next_off.ensures.value, known.in_ok-next_off.is) in
+    let run = known.find_hunk_end-end.ensures.run end known.in_ok-end.is in
+    next_claim adds rs ae be off ob u from end known.in_ok-next_off.field-0 inv.0 inv.2 fa.0 fa.1 g from_is next_is
+      (known.find_hunk_end-end.ensures.past end known.in_ok-end.is) run.1
+
+pub post-impl-Post-next_hunk-loop-off_before-preserved {𝓁} : post-impl-Post-next_hunk-loop-off_before-preserved-goal {𝓁}
+post-impl-Post-next_hunk-loop-off_before-preserved known =
+    let self = known.args.self.old in
+    let adds = self.added.old in
+    let rs = self.removed.now in
+    let ae = self.hunk.a_end in
+    let off = known.in-Some.field-0 in
+    let inv = known.loop-off_before.invariant in
+    let be = known.loop-off_before.self-hunk-b_end in
+    let ob = known.loop-off_before.off_before in
+    let u = known.match-find_next_change-2.unchanged in
+    let g : Gap rs be u =
+      elim known.match-find_next_change-2.branch [
+      | inl way ↦
+          let n = way.in-Some-find_next_change.field-0 in
+          let got2 : known.find_next_change-2.result ≡ Ok (Some n) =
+            known.in_ok-find_next_change-2.is ∙ ap (λ o. Ok o) way.in-Some-find_next_change.is in
+          let f = known.find_next_change-2.ensures.found n got2 in
+          let un : u ≡ n = way.unchanged-is in
+          let fit : be + n ≤ length rs = omega in
+          let gn : Gap rs be n = (fit, f.1, inr f.2) in
+          subst (λ m. Gap rs be m) (sym un) gn
+      | inr way ↦
+          let got2 : known.find_next_change-2.result ≡ Ok None =
+            known.in_ok-find_next_change-2.is ∙ ap (λ o. Ok o) way.in-None-find_next_change.is in
+          let cl : run_false rs be (length rs) = known.find_next_change-2.ensures.clear got2 in
+          let ul : u ≡ length rs - be =
+            grind (way.checked_sub.ensures.value, way.ok_or-unchanged.ensures.value, way.in_ok-unchanged.is,
+              way.len.ensures.value, way.unchanged-is) in
+          let bl : be ≤ length rs = inv.1 in
+          let at : length rs ≡ be + u = omega in
+          let fit : be + u ≤ length rs = omega in
+          (fit, subst (λ h. run_false rs be h) at cl, inl (sym at))
+      ] in
+    let from = known.in_ok-from.field-0 in
+    let end = known.in_ok-end.field-0 in
+    let next = known.in_ok-next_off.field-0 in
+    let from_is : from ≡ be + u =
+      grind (known.checked_add-2.ensures.value, known.ok_or-from.ensures.value, known.in_ok-from.is) in
+    let next_is : next ≡ ob + u =
+      grind (known.checked_add-3.ensures.value, known.ok_or-next_off.ensures.value, known.in_ok-next_off.is) in
+    let sum_is : known.in_ok-ok_or.field-0 ≡ ob + u =
+      grind (known.checked_add.ensures.value, known.ok_or.ensures.value, known.in_ok-ok_or.is) in
+    let sum_le : known.in_ok-ok_or.field-0 ≤ off = known.if-ok_or-off.is in
+    let le : next ≤ off = omega in
+    let ne : ¬ (next ≡ off) = known.if-off_before-off.is in
+    let run = known.find_hunk_end-end.ensures.run end known.in_ok-end.is in
+    let st = next_step adds rs ae be off ob u from end next inv.0 inv.2 g from_is next_is le ne
+      (known.find_hunk_end-end.ensures.past end known.in_ok-end.is) run.0 in
+    (st.0, known.find_hunk_end-end.ensures.within end known.in_ok-end.is, st.1, inl st.2, refl, refl, refl, refl)
+
+pub post-impl-Post-next_hunk-returns-clause-strong {𝓁} : post-impl-Post-next_hunk-returns-clause-strong-goal {𝓁}
+post-impl-Post-next_hunk-returns-clause-strong known _ =
+    let self = known.args.self.old in
+    let adds = self.added.old in
+    let rs = self.removed.now in
+    let ae = self.hunk.a_end in
+    let off = known.in-Some.field-0 in
+    let got : known.find_next_change.result ≡ Ok (Some off) =
+      known.in_ok-find_next_change.is ∙ ap (λ o. Ok o) known.in-Some.is in
+    let fa = known.find_next_change.ensures.found off got in
+    let inv = known.loop-off_before.invariant in
+    let be = known.loop-off_before.self-hunk-b_end in
+    let ob = known.loop-off_before.off_before in
+    let u = known.match-find_next_change-2.unchanged in
+    let g : Gap rs be u =
+      elim known.match-find_next_change-2.branch [
+      | inl way ↦
+          let n = way.in-Some-find_next_change.field-0 in
+          let got2 : known.find_next_change-2.result ≡ Ok (Some n) =
+            known.in_ok-find_next_change-2.is ∙ ap (λ o. Ok o) way.in-Some-find_next_change.is in
+          let f = known.find_next_change-2.ensures.found n got2 in
+          let un : u ≡ n = way.unchanged-is in
+          let fit : be + n ≤ length rs = omega in
+          let gn : Gap rs be n = (fit, f.1, inr f.2) in
+          subst (λ m. Gap rs be m) (sym un) gn
+      | inr way ↦
+          let got2 : known.find_next_change-2.result ≡ Ok None =
+            known.in_ok-find_next_change-2.is ∙ ap (λ o. Ok o) way.in-None-find_next_change.is in
+          let cl : run_false rs be (length rs) = known.find_next_change-2.ensures.clear got2 in
+          let ul : u ≡ length rs - be =
+            grind (way.checked_sub.ensures.value, way.ok_or-unchanged.ensures.value, way.in_ok-unchanged.is,
+              way.len.ensures.value, way.unchanged-is) in
+          let bl : be ≤ length rs = inv.1 in
+          let at : length rs ≡ be + u = omega in
+          let fit : be + u ≤ length rs = omega in
+          (fit, subst (λ h. run_false rs be h) at cl, inl (sym at))
+      ] in
+    let sum_is : known.in_ok-ok_or.field-0 ≡ ob + u =
+      grind (known.checked_add.ensures.value, known.ok_or.ensures.value, known.in_ok-ok_or.is) in
+    let bs = known.after-loop-off_before.self-hunk-b_start in
+    let bend = known.after-loop-off_before.self-hunk-b_end in
+    let side : BSide adds rs ae off bs bend =
+      elim known.after-loop-off_before.branch [
+      | inl way ↦
+          let over0 : off < known.in_ok-ok_or.field-0 = way.if-ok_or-off.is in
+          let over : off < ob + u = omega in
+          let gap_is : way.in_ok-gap.field-0 ≡ off - ob =
+            grind (way.checked_sub-then-ok_or-off.ensures.value, way.ok_or-gap.ensures.value, way.in_ok-gap.is) in
+          let b = way.in_ok-b_start.field-0 in
+          let bs_is : b ≡ be + way.in_ok-gap.field-0 =
+            grind (way.checked_add-then-ok_or-off.ensures.value, way.ok_or-b_start.ensures.value, way.in_ok-b_start.is) in
+          let s1 : BSide adds rs ae off b b =
+            exit_gap adds rs ae be off ob u way.in_ok-gap.field-0 b inv.0 inv.2 inv.3 g over gap_is bs_is in
+          let s2 : BSide adds rs ae off bs b = subst (λ k. BSide adds rs ae off k b) (sym way.self-hunk-b_start-is) s1 in
+          subst (λ k. BSide adds rs ae off bs k) (sym way.self-hunk-b_end-is) s2
+      | inr way ↦
+          let from = way.in_ok-from.field-0 in
+          let end = way.in_ok-end.field-0 in
+          let from_is : from ≡ be + u =
+            grind (way.checked_add-2.ensures.value, way.ok_or-from.ensures.value, way.in_ok-from.is) in
+          let next_is : way.in_ok-next_off.field-0 ≡ ob + u =
+            grind (way.checked_add-3.ensures.value, way.ok_or-next_off.ensures.value, way.in_ok-next_off.is) in
+          let hit : way.in_ok-next_off.field-0 ≡ off = way.if-off_before-off.is in
+          let reached : ob + u ≡ off = omega in
+          let run = way.find_hunk_end-end.ensures.run end way.in_ok-end.is in
+          let s1 : BSide adds rs ae off from end =
+            exit_run adds rs ae be off ob u from end inv.2 inv.3 g from_is reached
+              (way.find_hunk_end-end.ensures.past end way.in_ok-end.is)
+              (way.find_hunk_end-end.ensures.within end way.in_ok-end.is) run.0 run.1 in
+          let s2 : BSide adds rs ae off bs end = subst (λ k. BSide adds rs ae off k end) (sym way.self-hunk-b_start-is) s1 in
+          subst (λ k. BSide adds rs ae off bs k) (sym way.self-hunk-b_end-is) s2
+      ] in
+    let as2 = known.in_ok-a_start.field-0 in
+    let ae2 = known.in_ok-a_end.field-0 in
+    let as_is : as2 ≡ ae + off =
+      grind (known.checked_add-4.ensures.value, known.ok_or-a_start.ensures.value, known.in_ok-a_start.is) in
+    let ra = known.find_hunk_end-a_end.ensures.run ae2 known.in_ok-a_end.is in
+    let shaped : post_strong adds rs as2 ae2 bs bend =
+      next_strong adds rs ae self.hunk.b_end off as2 ae2 bs bend known.requires fa.0 fa.1 fa.2 as_is
+        (known.find_hunk_end-a_end.ensures.past ae2 known.in_ok-a_end.is)
+        (known.find_hunk_end-a_end.ensures.within ae2 known.in_ok-a_end.is) ra.0 ra.1 side in
+    subst (λ s. post_strong s.added.old s.removed.now s.hunk.a_start s.hunk.a_end s.hunk.b_start s.hunk.b_end)
+      (sym known.end-self) shaped

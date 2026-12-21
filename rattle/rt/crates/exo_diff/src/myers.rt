@@ -74,8 +74,15 @@ pub(crate) fn diff(
     minimal: bool,
     budget: &mut Budget,
 ) -> Result<(), Stop>
+    requires {
+        specs.box_fresh removed.old added.old region.b0 region.b1 region.a0 region.a1
+    }
     ensures kept { budget.new.left ≤ budget.old.left }
     ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+    ensures paired {
+        result ≡ Ok tt →
+            specs.leaf removed.old removed.new added.old added.new region.b0 region.b1 region.a0 region.a1
+    }
 {
     let mut r = region;
     while r.b0 < r.b1 && r.a0 < r.a1 && elem(before, r.b0)? == elem(after, r.a0)? {
@@ -164,14 +171,22 @@ pub(crate) fn diff(
         hi2: len2,
         need_min: minimal,
     };
-    myers.run(
-        whole,
-        &file1.indices,
-        &file2.indices,
-        removed,
-        added,
-        budget,
-    )
+    // The search marks the kept lines by their place in `file1` and `file2`; their places
+    // in the whole sides are marked after it.
+    let mut mark1 = vec![false; len1];
+    let mut mark2 = vec![false; len2];
+    myers.run(whole, &mut mark1, &mut mark2, budget)?;
+    for i in 0..len1 {
+        if elem(&mark1, i)? {
+            put(removed, elem(&file1.indices, i)? as usize, true)?;
+        }
+    }
+    for i in 0..len2 {
+        if elem(&mark2, i)? {
+            put(added, elem(&file2.indices, i)? as usize, true)?;
+        }
+    }
+    Ok(())
 }
 
 fn eqlimit(len: usize, minimal: bool) -> u64 {
@@ -192,7 +207,16 @@ fn prune(
     eqlimit: u64,
     changed: &mut [bool],
 ) -> Result<Pruned, Stop>
+    requires { (to ≤ length changed.old) × specs.run_false changed.old from to }
     ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    ensures kept {
+        (p : _) → result ≡ Ok p →
+            (length p.tokens ≡ length p.indices) × (length changed.new ≡ length changed.old)
+            × specs.same_below changed.old changed.new from × specs.same_from changed.old changed.new to
+            × specs.indices_in p.indices from to × specs.increasing p.indices
+            × specs.unmarked_at changed.new p.indices 0
+            × (specs.falses (drop from changed.new) ≡ specs.falses (drop to changed.new) + length p.indices)
+    }
 {
     let span = to.checked_sub(from).ok_or(Stop::Internal)?;
     let mut status: Vec<Occ> = Vec::with_capacity(span);
@@ -371,17 +395,19 @@ impl Myers<'_> {
         }
     }
 
+    /// Marks the lines of `whole` that the diff removes (`mark1`, by place in `t1`) and adds
+    /// (`mark2`, by place in `t2`).
     fn run(
         &mut self,
         whole: Slice,
-        indices1: &[u32],
-        indices2: &[u32],
-        removed: &mut [bool],
-        added: &mut [bool],
+        mark1: &mut [bool],
+        mark2: &mut [bool],
         budget: &mut Budget,
     ) -> Result<(), Stop>
+        requires { specs.diff_ready mark1.old mark2.old whole.lo1 whole.hi1 whole.lo2 whole.hi2 }
         ensures kept { budget.new.left ≤ budget.old.left }
         ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+        ensures paired { result ≡ Ok tt → specs.falses mark1.new ≡ specs.falses mark2.new }
     {
         let mut stack: Vec<Slice> = vec![whole];
         while let Some(start) = stack.pop() {
@@ -402,17 +428,11 @@ impl Myers<'_> {
                     s.hi2 -= 1;
                 }
                 if s.lo1 == s.hi1 {
-                    for i in s.lo2..s.hi2 {
-                        let at = elem(indices2, i)? as usize;
-                        put(added, at, true)?;
-                    }
+                    fill(mark2, s.lo2, s.hi2)?;
                     break;
                 }
                 if s.lo2 == s.hi2 {
-                    for i in s.lo1..s.hi1 {
-                        let at = elem(indices1, i)? as usize;
-                        put(removed, at, true)?;
-                    }
+                    fill(mark1, s.lo1, s.hi1)?;
                     break;
                 }
                 let split = self.split(&s, budget)?;

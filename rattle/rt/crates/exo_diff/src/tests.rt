@@ -587,24 +587,7 @@ fn the_heap_pops_equal_keys_in_a_fixed_order() {
     assert!(heap.is_empty());
 }
 
-// Marks no diff can make: two new lines left unchanged with no old line to pair. The
-// twin's `next_hunk` would loop forever here; this crate stops with `Stop::Internal`.
-#[test]
-#[partial]
-#[unconfined]
-fn postprocess_stops_on_marks_that_do_not_pair() {
-    let lines: [&[u8]; 3] = [b"a\n", b"b\n", b"c\n"];
-    let before: [u32; 0] = [];
-    let after = [0u32, 1, 2];
-    let mut removed: [bool; 0] = [];
-    let mut added = [false, false, true];
-    let mut budget = Budget::new(1_000);
-    let result = postprocess(&before, &after, &mut removed, &mut added, &lines, &mut budget);
-    assert_eq!(result, Err(Stop::Internal));
-}
-
-// A pure insertion into an empty old side reaches the check above with no unchanged
-// line and an empty removed side. Its offset is already reached, so it passes.
+// A pure insertion into an empty old side: no unchanged line, and an empty removed side.
 #[test]
 #[partial]
 #[unconfined]
