@@ -1088,3 +1088,146 @@ fn differential_prefixed_write_errors_match_the_twin() {
     }
     assert!(ours_room.seen == theirs_room.seen);
 }
+
+/// `caller_of` against the twin's on one root: no flag, `--agent`, `--as`, `--as` with
+/// `--for` once and with a chain of two, `--as` beside `--agent` (where `--as` wins),
+/// `--for` without `--as`, and five callers the config or the identity parser refuses.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_caller_of_matches_the_twin() {
+    let (parent, _config) = root_with_repos();
+    let root = parent.join("root");
+    let ours_root = crate::open_root(&root).ok().unwrap();
+    let theirs_root = exo_cli::open_root(&root).ok().unwrap();
+    let cases: Vec<(Option<&str>, Option<&str>, Vec<&str>)> = vec![
+        (None, None, vec![]),
+        (Some("claude-code"), None, vec![]),
+        (Some("nobody"), None, vec![]),
+        (None, Some("person:alice"), vec![]),
+        (None, Some("agent:claude-code"), vec!["person:alice"]),
+        (None, Some("agent:cursor"), vec!["person:alice"]),
+        (Some("codex"), Some("agent:claude-code"), vec!["person:alice"]),
+        (None, Some("agent:claude-code"), vec!["person:bob"]),
+        (None, Some("agent:claude-code"), vec!["person:alice", "agent:cursor"]),
+        (None, Some("not an identity"), vec![]),
+        (Some("codex"), None, vec!["person:alice"]),
+        (None, Some("person:bob"), vec![]),
+        (None, Some("team:nobody"), vec![]),
+    ];
+    let mut callers = 0;
+    let mut refusals = 0;
+    for (agent, as_, for_) in &cases {
+        let ours_who = crate::Who {
+            agent: agent.map(|a| a.to_string()),
+            as_: as_.map(|a| a.to_string()),
+            for_: owned_list(for_),
+        };
+        let theirs_who = exo_cli::Who {
+            agent: agent.map(|a| a.to_string()),
+            as_: as_.map(|a| a.to_string()),
+            for_: owned_list(for_),
+        };
+        let ours = crate::run::caller_of(&ours_who, &ours_root);
+        let theirs = exo_cli::run::caller_of(&theirs_who, &theirs_root);
+        match (&ours, &theirs) {
+            (Ok(None), Ok(None)) => {}
+            (Ok(Some(a)), Ok(Some(b))) => {
+                assert!(a.chain.to_strings() == b.chain.to_strings() && a.trust.as_str() == b.trust.as_str());
+                callers += 1;
+            }
+            (Err(a), Err(b)) => {
+                assert!(a.code() == b.code() && a.to_string() == b.to_string());
+                refusals += 1;
+            }
+            _ => assert!(false),
+        }
+    }
+    assert!(callers == 7 && refusals == 5);
+    // `--as` wins over `--agent`.
+    let both = crate::Who { agent: Some("codex".to_string()), as_: Some("agent:claude-code".to_string()), for_: owned_list(&["person:alice"]) };
+    let caller = crate::run::caller_of(&both, &ours_root).ok().unwrap().unwrap();
+    assert!(caller.chain.to_strings() == owned_list(&["person:alice", "agent:claude-code"]));
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// `credential_json` against the twin's on credentials a store really holds: one that
+/// never expires, one that expires, one revoked, and one exchanged, which names its
+/// parent; and the `issue` answer with its token.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_credential_json_matches_the_twin() {
+    let (parent, config) = root_with_repos();
+    let root = parent.join("root");
+    let mut store = exo_access::DirStore::new(&root);
+    let mut random = exo_access::OsRandom;
+    let caller = exo_access::caller_from_flags(&config.org, "agent:claude-code", Some("person:alice")).unwrap();
+    let now = 1_766_300_000i64;
+    let forever = exo_access::credential::issue(&mut store, &mut random, &config.org, caller.chain.clone(), None, now).unwrap();
+    let day = exo_access::credential::issue(&mut store, &mut random, &config.org, caller.chain.clone(), Some(now + 86_400), now).unwrap();
+    let revoked = exo_access::credential::revoke(&mut store, &day.credential.id, now + 60).unwrap();
+    let person = exo_access::caller_from_flags(&config.org, "person:alice", None).unwrap();
+    let top = exo_access::credential::issue(&mut store, &mut random, &config.org, person.chain.clone(), None, now).unwrap();
+    let child = exo_access::credential::exchange(&mut store, &mut random, &config.org, &top.credential, "claude-code", now).unwrap();
+    assert!(child.credential.parent == Some(top.credential.id.clone()));
+    let mut shown = Vec::new();
+    for (credential, state) in [
+        (&forever.credential, "live"),
+        (&day.credential, "live"),
+        (&revoked, "revoked"),
+        (&revoked, "expired"),
+        (&child.credential, "live"),
+    ] {
+        let ours = exo_json::to_string_pretty(&crate::run::credential_json(credential, state));
+        assert!(ours == exo_json::to_string_pretty(&exo_cli::run::credential_json(credential, state)));
+        shown.push(ours);
+    }
+    assert!(shown[0].contains("\"expires\": null") && shown[0].contains("\"revoked\": null"));
+    assert!(!shown[1].contains("\"expires\": null") && shown[2].contains("\"state\": \"revoked\""));
+    assert!(!shown[2].contains("\"revoked\": null"));
+    assert!(shown[0].contains("\"parent\": null") && !shown[4].contains("\"parent\": null"));
+    assert!(shown[4].contains(top.credential.id.as_str()));
+    // The issue answer: the twin inserts the token into its own value.
+    let ours = crate::run_plan::with_token(
+        crate::run_plan::credential_json(&crate::run::credential_facts(&forever.credential), "live"),
+        &forever.token,
+    );
+    let mut theirs = exo_cli::run::credential_json(&forever.credential, "live");
+    if let Some(map) = theirs.as_object_mut() {
+        map.insert("token", exo_json::Value::String(forever.token.clone()));
+    }
+    assert!(exo_json::to_string_pretty(&crate::tools::value_from_rt(&ours)) == exo_json::to_string_pretty(&theirs));
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+/// The lines `run.rt` prints, against the twin's `format!`s, copied here from
+/// `rust/crates/exo_cli/src/run.rs`: a change to the twin's wording would not fail this.
+#[test]
+#[partial]
+#[unconfined]
+fn the_run_lines_are_the_twins() {
+    use crate::run_plan::*;
+    for text in ["", "no command given", "unknown command \"index\"", "é\n"] {
+        assert!(usage_error(text) == format!("exograph: {text}\n\n{}", exo_cli::USAGE));
+        assert!(error_line(text) == format!("exograph: {text}\n"));
+        assert!(skipped_line(text) == format!("exograph: skipped: {text}\n"));
+        assert!(output_failed_line(text) == format!("exograph: could not write the output: {text}\n"));
+        assert!(too_far(text) == format!("{text:?} is too far away"));
+        assert!(not_json(text) == format!("not valid JSON: {text}"));
+        assert!(cannot_start(text, "why") == format!("cannot start as {text}: why"));
+    }
+    assert!(version_line() == format!("exograph {}\n", exo_cli::VERSION));
+    assert!(SYNC_NOT_BUILT == exo_cli::run::SYNC_NOT_BUILT);
+    assert!(TOKEN_SHOWN_ONCE == "exograph: the token is shown once; the root keeps only its SHA-256\n");
+    assert!(NO_CALLER == "--as names no caller");
+    assert!(NOT_AN_OBJECT == "tool arguments must be a JSON object");
+    assert!(agent_identity("codex") == "agent:codex");
+    assert!(expires_at(i64::MAX, 1).is_none() && expires_at(i64::MAX - 1, 1) == Some(i64::MAX));
+    assert!(expires_at(10, -20) == Some(-10));
+    assert!(joined_for(&[]).is_none());
+    assert!(joined_for(&owned_list(&["person:a", "agent:b"])) == Some("person:a > agent:b".to_string()));
+    let who = crate::Who { agent: Some("x".to_string()), as_: None, for_: owned_list(&["person:a"]) };
+    assert!(caller_flags(&who) == CallerFlags::Agent("x".to_string()));
+    assert!(caller_flags(&crate::Who::default()) == CallerFlags::Nobody);
+}

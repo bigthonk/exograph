@@ -1,0 +1,217 @@
+//! The decisions and the texts of the commands, in plain Rattle. Every function here
+//! is `#[total]` and does no IO. `run.rt` parses, opens the root, calls the crates
+//! that check access and keep credentials, and prints what these functions give.
+//!
+//! - [`caller_flags`] decides which flags name the caller: `--as` (with `--for`), else
+//!   `--agent`, else nobody.
+//! - [`credential_json`] writes a credential as `exograph credential` prints it.
+//! - The rest are the lines and messages `run.rt` prints.
+
+use exo_json_rt::{Map, Value};
+
+use crate::args::{USAGE, Who, quote_debug};
+use crate::seam::LOG_PREFIX;
+use crate::status_plan::VERSION;
+
+/// What `exograph sync` answers in a build that has no indexer.
+pub const SYNC_NOT_BUILT: &str = "`exograph sync` is not built into this exograph binary yet: nothing in this build fetches or indexes a repository";
+
+/// What `credential issue` says after it prints the token.
+pub const TOKEN_SHOWN_ONCE: &str = "exograph: the token is shown once; the root keeps only its SHA-256\n";
+
+/// `credential issue` without a caller.
+pub const NO_CALLER: &str = "--as names no caller";
+
+/// `call` with arguments that are not an object.
+pub const NOT_AN_OBJECT: &str = "tool arguments must be a JSON object";
+
+/// How the flags name the caller.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub enum CallerFlags {
+    /// No flag names a caller.
+    Nobody,
+    /// `--as`, and the `--for` identities joined by ` > `, or `None` without `--for`.
+    As(String, Option<String>),
+    /// `--agent <name>`, without `--as`.
+    Agent(String),
+}
+
+/// The `--for` identities joined by ` > `, or `None` when there are none.
+#[total]
+pub fn joined_for(for_: &[String]) -> Option<String> {
+    if for_.is_empty() {
+        return None;
+    }
+    let mut out = String::new();
+    for identity in for_ {
+        if !out.is_empty() {
+            out.push_str(" > ");
+        }
+        out.push_str(identity);
+    }
+    Some(out)
+}
+
+/// Which flags name the caller. `--as` wins, and `--agent` counts only without it.
+#[total]
+pub fn caller_flags(who: &Who) -> CallerFlags
+    ensures {
+        elim who.now.as_ [
+          | Some a ↦ specs.as_of result ≡ Some a
+          | None ↦ elim who.now.agent [
+              | Some name ↦ result ≡ types.Agent name
+              | None ↦ result ≡ types.Nobody
+            ]
+        ]
+    }
+{
+    match &who.as_ {
+        Some(as_) => CallerFlags::As(as_.clone(), joined_for(&who.for_)),
+        None => match &who.agent {
+            Some(name) => CallerFlags::Agent(name.clone()),
+            None => CallerFlags::Nobody,
+        },
+    }
+}
+
+/// The refusal of a caller the config does not let act. `who` is the identity as the
+/// flags gave it, and `why` what the access check said.
+#[total]
+pub fn cannot_start(who: &str, why: &str) -> String {
+    let mut out = String::from("cannot start as ");
+    out.push_str(who);
+    out.push_str(": ");
+    out.push_str(why);
+    out
+}
+
+/// `agent:<name>`.
+#[total]
+pub fn agent_identity(name: &str) -> String {
+    let mut out = String::from("agent:");
+    out.push_str(name);
+    out
+}
+
+/// A command line that could not be read: the message, then the usage.
+#[total]
+pub fn usage_error(message: &str) -> String {
+    let mut out = String::from(LOG_PREFIX);
+    out.push_str(message);
+    out.push_str("\n\n");
+    out.push_str(USAGE);
+    out
+}
+
+/// One line on standard error: `exograph: `, the text, a line end.
+#[total]
+pub fn error_line(message: &str) -> String {
+    let mut out = String::from(LOG_PREFIX);
+    out.push_str(message);
+    out.push('\n');
+    out
+}
+
+/// A credential file `credential list` could not read.
+#[total]
+pub fn skipped_line(what: &str) -> String {
+    let mut out = String::from(LOG_PREFIX);
+    out.push_str("skipped: ");
+    out.push_str(what);
+    out.push('\n');
+    out
+}
+
+/// Standard output could not be written.
+#[total]
+pub fn output_failed_line(why: &str) -> String {
+    let mut out = String::from(LOG_PREFIX);
+    out.push_str("could not write the output: ");
+    out.push_str(why);
+    out.push('\n');
+    out
+}
+
+/// What `--version` prints.
+#[total]
+pub fn version_line() -> String {
+    let mut out = String::from("exograph ");
+    out.push_str(VERSION);
+    out.push('\n');
+    out
+}
+
+/// An `--expires` whose end is past the last second a clock can hold.
+#[total]
+pub fn too_far(text: &str) -> String {
+    let mut out = quote_debug(text);
+    out.push_str(" is too far away");
+    out
+}
+
+/// Call arguments that do not parse; `why` is the parser's words.
+#[total]
+pub fn not_json(why: &str) -> String {
+    let mut out = String::from("not valid JSON: ");
+    out.push_str(why);
+    out
+}
+
+/// When a credential issued at `now` for `seconds` expires: `None` when that is past
+/// the last second an `i64` holds.
+#[total]
+pub fn expires_at(now: i64, seconds: i64) -> Option<i64> {
+    now.checked_add(seconds)
+}
+
+/// A credential as `exograph credential` prints it, with its times already written as
+/// RFC 3339. Never the token.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct CredentialFacts {
+    pub id: String,
+    /// The reference that logs use for it.
+    pub log_ref: String,
+    pub chain: Vec<String>,
+    pub created: String,
+    pub expires: Option<String>,
+    pub revoked: Option<String>,
+    pub parent: Option<String>,
+}
+
+#[total]
+fn text_or_null(text: &Option<String>) -> Value {
+    match text {
+        Some(text) => Value::String(text.clone()),
+        None => Value::Null,
+    }
+}
+
+/// `id`, `ref`, `chain`, `state`, `created`, `expires`, `revoked` and `parent`, in that
+/// order; a time or a parent that is not there is `null`.
+#[total]
+pub fn credential_json(c: &CredentialFacts, state: &str) -> Value {
+    let mut chain: Vec<Value> = Vec::new();
+    for identity in &c.chain {
+        chain.push(Value::String(identity.clone()));
+    }
+    let mut out = Map::new();
+    out.insert("id", Value::String(c.id.clone()));
+    out.insert("ref", Value::String(c.log_ref.clone()));
+    out.insert("chain", Value::Array(chain));
+    out.insert("state", Value::String(String::from(state)));
+    out.insert("created", Value::String(c.created.clone()));
+    out.insert("expires", text_or_null(&c.expires));
+    out.insert("revoked", text_or_null(&c.revoked));
+    out.insert("parent", text_or_null(&c.parent));
+    Value::Object(out)
+}
+
+/// `credential issue`'s answer: the credential with its token, shown this once.
+#[total]
+pub fn with_token(shown: Value, token: &str) -> Value {
+    let mut shown = shown;
+    if let Value::Object(map) = &mut shown {
+        map.insert("token", Value::String(String::from(token)));
+    }
+    shown
+}
