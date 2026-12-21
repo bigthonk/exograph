@@ -1,0 +1,272 @@
+-- The hunk theorem: hunks the checker accepts, applied to the old lines, give the new
+-- lines, and they are in order and apart.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Hunks ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_diff_rt.specs use
+    apply_go, apply_hunks, check_hunk, check_hunks_go, hunk_new_lines, hunk_new_start,
+    hunk_old_lines, hunk_old_start, in_order, in_order_go, line_at, lines_eq, lines_eq_go,
+    reconstructs, same_bytes_go, split_lines, tail_ok
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, leb, length, ltb, not, refl, take, true, ℕ, ⊤,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr
+from native.List use drop-drop, drop-eq-get_or-cons, get_or, lengths, take-append-drop, take_of_length-le
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_diff_rt.crate.needs use
+    checked_diff-returns-clause-applies-goal, checked_diff-returns-clause-ordered-goal
+from Rattle.exo_diff_rt.crate.proofs use same_bytes_go_eq
+
+-- What the checker knows of a hunk it accepts.
+abbrev HunkFits : List (List ℕ) → List (List ℕ) → ℕ → ℕ → ℕ → ℕ × ℕ × ℕ × ℕ → Type 0
+HunkFits a b index at_old at_new h =
+    (0 < hunk_old_lines h + hunk_new_lines h)
+    × (at_old ≤ hunk_old_start h) × (at_new ≤ hunk_new_start h)
+    × (0 < index → at_old < hunk_old_start h) × (0 < index → at_new < hunk_new_start h)
+    × (hunk_old_start h - at_old ≡ hunk_new_start h - at_new)
+    × (at_old - 1 + (hunk_old_start h - at_old) ≤ length a)
+    × (at_new - 1 + (hunk_new_start h - at_new) ≤ length b)
+    × (lines_eq a b (at_old - 1) (at_new - 1) (hunk_old_start h - at_old) ≡ true)
+    × (hunk_old_start h - 1 + hunk_old_lines h ≤ length a)
+    × (hunk_new_start h - 1 + hunk_new_lines h ≤ length b)
+    × ((check_hunk a b index at_old at_new h).1 ≡ hunk_old_start h + hunk_old_lines h)
+    × ((check_hunk a b index at_old at_new h).2 ≡ hunk_new_start h + hunk_new_lines h)
+
+pub check_hunk_fits :
+    (a b : List (List ℕ)) (index at_old at_new : ℕ) (h : ℕ × ℕ × ℕ × ℕ) →
+    (check_hunk a b index at_old at_new h).0 ≡ true →
+    HunkFits a b index at_old at_new h
+unfolding check_hunk hunk_old_start hunk_old_lines hunk_new_start hunk_new_lines
+check_hunk_fits a b index at_old at_new h ok = grind
+
+-- `n` equal lines from `i` and `j` are the same stretch of both lists.
+pub lines_eq_take :
+    (a b : List (List ℕ)) (i j n : ℕ) →
+    lines_eq a b i j n ≡ true → i + n ≤ length a → j + n ≤ length b →
+    take n (drop i a) ≡ take n (drop j b)
+unfolding lines_eq lines_eq_go line_at
+lines_eq_take a b i j zero _ _ _ = refl
+lines_eq_take a b i j (suc n) ok ra rb =
+    let bytes : same_bytes_go (get_or a i []) (get_or b j []) ≡ true = grind only ok in
+    let head : get_or a i [] ≡ get_or b j [] = same_bytes_go_eq (get_or a i []) (get_or b j []) bytes in
+    let rest_ok : lines_eq_go n a b (i + 1) (j + 1) ≡ true = grind only ok in
+    let ra' : (i + 1) + n ≤ length a = omega in
+    let rb' : (j + 1) + n ≤ length b = omega in
+    let tail : take n (drop (i + 1) a) ≡ take n (drop (j + 1) b) =
+        lines_eq_take a b (i + 1) (j + 1) n rest_ok ra' rb' in
+    let si : i + 1 ≡ suc i = omega in
+    let sj : j + 1 ≡ suc j = omega in
+    let tail' : take n (drop (suc i) a) ≡ take n (drop (suc j) b) =
+        subst (λ k. take n (drop k a) ≡ take n (drop (suc j) b)) si
+          (subst (λ k. take n (drop (i + 1) a) ≡ take n (drop k b)) sj tail) in
+    let ia : i < length a = omega in
+    let jb : j < length b = omega in
+    let da : drop i a ≡ get_or a i [] ∷ drop (suc i) a = drop-eq-get_or-cons a i [] ia in
+    let db : drop j b ≡ get_or b j [] ∷ drop (suc j) b = drop-eq-get_or-cons b j [] jb in
+    ap (take (suc n)) da
+      ∙ ap (λ x. x ∷ take n (drop (suc i) a)) head
+      ∙ ap (get_or b j [] ∷◌) tail'
+      ∙ sym (ap (take (suc n)) db)
+
+-- The `g` entries from `p` and everything past them are everything from `p`.
+pub split_drop : (b : List (List ℕ)) (p g : ℕ) → take g (drop p b) ++ drop (p + g) b ≡ drop p b
+split_drop b p g = ap (take g (drop p b) ++◌) (sym (drop-drop g p b)) ∙ take-append-drop g (drop p b)
+
+-- An accepted tail: the lines past both cursors are the same.
+pub tail_drops :
+    (a b : List (List ℕ)) (x y : ℕ) → tail_ok a b x y ≡ true → drop (x - 1) a ≡ drop (y - 1) b
+unfolding tail_ok lines_eq
+tail_drops a b x y t =
+    let ok : lines_eq_go (length a - (x - 1)) a b (x - 1) (y - 1) ≡ true = grind only t in
+    let xa : x - 1 ≤ length a = grind only t in
+    let yb : y - 1 ≤ length b = grind only t in
+    let same : length a - (x - 1) ≡ length b - (y - 1) = grind only t in
+    let n = length a - (x - 1) in
+    let eq : take n (drop (x - 1) a) ≡ take n (drop (y - 1) b) =
+        lines_eq_take a b (x - 1) (y - 1) n ok (omega) (omega) in
+    let la : length (drop (x - 1) a) ≤ n = omega lengths in
+    let lb : length (drop (y - 1) b) ≤ n = omega lengths in
+    sym (take_of_length-le (drop (x - 1) a) {i = n} la) ∙ eq ∙ take_of_length-le (drop (y - 1) b) {i = n} lb
+
+-- One accepted hunk leaves the walk where the hunk ends.
+pub walk_step :
+    (fuel : ℕ) (a b : List (List ℕ)) (index at_old at_new : ℕ) (h : ℕ × ℕ × ℕ × ℕ)
+    (rest : List (ℕ × ℕ × ℕ × ℕ)) →
+    (check_hunk a b index at_old at_new h).0 ≡ true →
+    check_hunks_go (suc fuel) a b index at_old at_new (h ∷ rest)
+      ≡ check_hunks_go fuel a b (index + 1)
+          (check_hunk a b index at_old at_new h).1 (check_hunk a b index at_old at_new h).2 rest
+unfolding check_hunks_go
+walk_step fuel a b index at_old at_new h rest step_ok =
+    let next = check_hunks_go fuel a b (index + 1)
+          (check_hunk a b index at_old at_new h).1 (check_hunk a b index at_old at_new h).2 rest in
+    subst (λ bit. cond bit next (false, at_old, at_new) ≡ next) (sym step_ok) refl
+
+-- The walk's first hunk passes when the whole walk does.
+pub walk_head :
+    (fuel : ℕ) (a b : List (List ℕ)) (index at_old at_new : ℕ) (h : ℕ × ℕ × ℕ × ℕ)
+    (rest : List (ℕ × ℕ × ℕ × ℕ)) →
+    (check_hunks_go (suc fuel) a b index at_old at_new (h ∷ rest)).0 ≡ true →
+    (check_hunk a b index at_old at_new h).0 ≡ true
+unfolding check_hunks_go
+walk_head fuel a b index at_old at_new h rest ok = grind only ok
+
+-- Applying the hunks the walk accepts, from the walk's cursors, gives the new lines from there.
+pub apply_walk :
+    (fuel : ℕ) (a b : List (List ℕ)) (index at_old at_new : ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    length hs < fuel → 1 ≤ at_old → 1 ≤ at_new →
+    (check_hunks_go fuel a b index at_old at_new hs).0 ≡ true →
+    drop ((check_hunks_go fuel a b index at_old at_new hs).1 - 1) a
+      ≡ drop ((check_hunks_go fuel a b index at_old at_new hs).2 - 1) b →
+    apply_go a b at_old hs ≡ drop (at_new - 1) b
+unfolding apply_go hunk_old_start hunk_old_lines hunk_new_start hunk_new_lines check_hunks_go
+apply_walk zero a b index at_old at_new hs short _ _ _ _ = absurd (omega)
+apply_walk (suc fuel) a b index at_old at_new [] _ _ _ _ tail = tail
+apply_walk (suc fuel) a b index at_old at_new (h ∷ rest) short o1 n1 ok tail =
+    let step_ok : (check_hunk a b index at_old at_new h).0 ≡ true =
+        walk_head fuel a b index at_old at_new h rest ok in
+    let fits : HunkFits a b index at_old at_new h = check_hunk_fits a b index at_old at_new h step_ok in
+    let c1 = (check_hunk a b index at_old at_new h).1 in
+    let c2 = (check_hunk a b index at_old at_new h).2 in
+    let walk : check_hunks_go (suc fuel) a b index at_old at_new (h ∷ rest)
+          ≡ check_hunks_go fuel a b (index + 1) c1 c2 rest =
+        walk_step fuel a b index at_old at_new h rest step_ok in
+    let ok' : (check_hunks_go fuel a b (index + 1) c1 c2 rest).0 ≡ true =
+        subst (λ w. w.0 ≡ true) walk ok in
+    let tail' : drop ((check_hunks_go fuel a b (index + 1) c1 c2 rest).1 - 1) a
+          ≡ drop ((check_hunks_go fuel a b (index + 1) c1 c2 rest).2 - 1) b =
+        subst (λ w. drop (w.1 - 1) a ≡ drop (w.2 - 1) b) walk tail in
+    let f1 : at_old ≤ h.0 = fits.1 in
+    let f2 : at_new ≤ h.2 = fits.2 in
+    let f5 : h.0 - at_old ≡ h.2 - at_new = fits.5 in
+    let f6 : at_old - 1 + (h.0 - at_old) ≤ length a = fits.6 in
+    let f7 : at_new - 1 + (h.2 - at_new) ≤ length b = fits.7 in
+    let e1 : c1 ≡ h.0 + h.1 = fits.11 in
+    let e2 : c2 ≡ h.2 + h.3 = fits.12 in
+    let short' : length rest < fuel = omega in
+    let c1_pos : 1 ≤ c1 = omega in
+    let c2_pos : 1 ≤ c2 = omega in
+    let ih : apply_go a b c1 rest ≡ drop (c2 - 1) b =
+        apply_walk fuel a b (index + 1) c1 c2 rest short' c1_pos c2_pos ok' tail' in
+    let ih' : apply_go a b (h.0 + h.1) rest ≡ drop (h.2 + h.3 - 1) b =
+        subst (λ k. apply_go a b k rest ≡ drop (h.2 + h.3 - 1) b) e1
+          (subst (λ k. apply_go a b c1 rest ≡ drop (k - 1) b) e2 ih) in
+    let g = h.0 - at_old in
+    let rb : at_new - 1 + g ≤ length b = omega in
+    let same : take g (drop (at_old - 1) a) ≡ take g (drop (at_new - 1) b) =
+        lines_eq_take a b (at_old - 1) (at_new - 1) g fits.8 f6 rb in
+    let k1 : h.2 + h.3 - 1 ≡ (h.2 - 1) + h.3 = omega in
+    let k2 : h.2 - 1 ≡ (at_new - 1) + g = omega in
+    let inner : take h.3 (drop (h.2 - 1) b) ++ apply_go a b (h.0 + h.1) rest ≡ drop (h.2 - 1) b =
+        ap (take h.3 (drop (h.2 - 1) b) ++◌) (ih' ∙ ap (λ k. drop k b) k1) ∙ split_drop b (h.2 - 1) h.3 in
+    let outer : take g (drop (at_old - 1) a) ++ drop (h.2 - 1) b ≡ drop (at_new - 1) b =
+        ap (◌++ drop (h.2 - 1) b) same
+          ∙ ap (take g (drop (at_new - 1) b) ++◌) (ap (λ k. drop k b) k2)
+          ∙ split_drop b (at_new - 1) g in
+    ap (take g (drop (at_old - 1) a) ++◌) inner ∙ outer
+
+-- The hunks the walk accepts are in order, apart and inside both sides, from any lower
+-- bounds the cursors meet (one past them after the first hunk).
+pub order_walk :
+    (fuel : ℕ) (a b : List (List ℕ)) (index at_old at_new lo_old lo_new : ℕ)
+    (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    length hs < fuel →
+    lo_old ≤ at_old + 1 → lo_new ≤ at_new + 1 →
+    ((lo_old ≤ at_old) × (lo_new ≤ at_new)) ⊎ (0 < index) →
+    (check_hunks_go fuel a b index at_old at_new hs).0 ≡ true →
+    in_order_go (length a) (length b) lo_old lo_new hs ≡ true
+unfolding in_order_go hunk_old_start hunk_old_lines hunk_new_start hunk_new_lines
+order_walk zero a b index at_old at_new lo_old lo_new hs short _ _ _ _ = absurd (omega)
+order_walk (suc fuel) a b index at_old at_new lo_old lo_new [] _ _ _ _ _ = refl
+order_walk (suc fuel) a b index at_old at_new lo_old lo_new (h ∷ rest) short l1 l2 first ok =
+    let step_ok : (check_hunk a b index at_old at_new h).0 ≡ true =
+        walk_head fuel a b index at_old at_new h rest ok in
+    let fits : HunkFits a b index at_old at_new h = check_hunk_fits a b index at_old at_new h step_ok in
+    let c1 = (check_hunk a b index at_old at_new h).1 in
+    let c2 = (check_hunk a b index at_old at_new h).2 in
+    let walk : check_hunks_go (suc fuel) a b index at_old at_new (h ∷ rest)
+          ≡ check_hunks_go fuel a b (index + 1) c1 c2 rest =
+        walk_step fuel a b index at_old at_new h rest step_ok in
+    let ok' : (check_hunks_go fuel a b (index + 1) c1 c2 rest).0 ≡ true =
+        subst (λ w. w.0 ≡ true) walk ok in
+    let f0 : 0 < h.1 + h.3 = fits.0 in
+    let f1 : at_old ≤ h.0 = fits.1 in
+    let f2 : at_new ≤ h.2 = fits.2 in
+    let f9 : h.0 - 1 + h.1 ≤ length a = fits.9 in
+    let f10 : h.2 - 1 + h.3 ≤ length b = fits.10 in
+    let e1 : c1 ≡ h.0 + h.1 = fits.11 in
+    let e2 : c2 ≡ h.2 + h.3 = fits.12 in
+    let lo : (lo_old ≤ h.0) × (lo_new ≤ h.2) = elim first [
+        inl both ↦ (omega, omega)
+      | inr later ↦
+          let s1 : at_old < h.0 = fits.3 later in
+          let s2 : at_new < h.2 = fits.4 later in
+          (omega, omega)
+      ] in
+    let lo1 : lo_old ≤ h.0 = lo.0 in
+    let lo2 : lo_new ≤ h.2 = lo.1 in
+    let short' : length rest < fuel = omega in
+    let m1 : h.0 + h.1 + 1 ≤ c1 + 1 = omega in
+    let m2 : h.2 + h.3 + 1 ≤ c2 + 1 = omega in
+    let later : 0 < index + 1 = omega in
+    let ih : in_order_go (length a) (length b) (h.0 + h.1 + 1) (h.2 + h.3 + 1) rest ≡ true =
+        order_walk fuel a b (index + 1) c1 c2 (h.0 + h.1 + 1) (h.2 + h.3 + 1) rest
+          short' m1 m2 (inr later) ok' in
+    grind only (ih, f0, lo1, lo2, f9, f10)
+
+-- The hunk theorem: hunks that `reconstructs` accepts, applied to the old lines, give the
+-- new lines, and they are in order, apart and inside both sides.
+pub reconstructs_applies :
+    (old new : List ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    reconstructs old new hs ≡ true →
+    (apply_hunks old new hs ≡ split_lines new) × (in_order old new hs ≡ true)
+unfolding reconstructs apply_hunks in_order
+reconstructs_applies old new hs r =
+    let a = split_lines old in
+    let b = split_lines new in
+    let w = check_hunks_go (length hs + 1) a b 0 1 1 hs in
+    let w0 : w.0 ≡ true = grind only r in
+    let t : tail_ok a b w.1 w.2 ≡ true = grind only (r, w0) in
+    let tail : drop (w.1 - 1) a ≡ drop (w.2 - 1) b = tail_drops a b w.1 w.2 t in
+    let short : length hs < length hs + 1 = omega in
+    let one : 1 ≤ 1 = omega in
+    let applied : apply_go a b 1 hs ≡ drop (1 - 1) b =
+        apply_walk (length hs + 1) a b 0 1 1 hs short one one w0 tail in
+    let ordered : in_order_go (length a) (length b) 1 1 hs ≡ true =
+        order_walk (length hs + 1) a b 0 1 1 1 1 hs short (omega) (omega) (inl (one, one)) w0 in
+    (applied, ordered)
+
+pub checked_diff-returns-clause-applies {𝓁} : checked_diff-returns-clause-applies-goal {𝓁}
+checked_diff-returns-clause-applies known =
+    let old = known.args.old.now in
+    let new = known.args.new.now in
+    let r : reconstructs old new known.if-not-hunks_apply.diff-hunks ≡ true =
+      elim known.if-not-hunks_apply.branch [
+      | inl way ↦
+          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is)
+            way.whole_file_hunks-hunks.ensures.value
+      | inr way ↦
+          let kept : reconstructs old new known.after-if-same_bytes.diff-hunks ≡ true =
+            subst (λ hs. reconstructs old new hs ≡ true) known.deref.ensures.value
+              (sym known.hunks_apply.ensures.value ∙ way.if-not-hunks_apply.is) in
+          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is) kept
+      ] in
+    (reconstructs_applies old new known.if-not-hunks_apply.diff-hunks r).0
+
+pub checked_diff-returns-clause-ordered {𝓁} : checked_diff-returns-clause-ordered-goal {𝓁}
+checked_diff-returns-clause-ordered known =
+    let old = known.args.old.now in
+    let new = known.args.new.now in
+    let r : reconstructs old new known.if-not-hunks_apply.diff-hunks ≡ true =
+      elim known.if-not-hunks_apply.branch [
+      | inl way ↦
+          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is)
+            way.whole_file_hunks-hunks.ensures.value
+      | inr way ↦
+          let kept : reconstructs old new known.after-if-same_bytes.diff-hunks ≡ true =
+            subst (λ hs. reconstructs old new hs ≡ true) known.deref.ensures.value
+              (sym known.hunks_apply.ensures.value ∙ way.if-not-hunks_apply.is) in
+          subst (λ hs. reconstructs old new hs ≡ true) (sym way.diff-hunks-is) kept
+      ] in
+    (reconstructs_applies old new known.if-not-hunks_apply.diff-hunks r).1

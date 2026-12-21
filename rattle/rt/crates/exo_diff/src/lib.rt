@@ -51,6 +51,8 @@ fn checked_diff(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     requires { length old.now < 4294967295 }
     requires { length new.now < 4294967295 }
     ensures applied { specs.reconstructs old.now new.now result.hunks ≡ true }
+    ensures applies { specs.apply_hunks old.now new.now result.hunks ≡ specs.split_lines new.now }
+    ensures ordered { specs.in_order old.now new.now result.hunks ≡ true }
     ensures same {
         specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result.hunks ≡ []
     }
@@ -81,6 +83,8 @@ pub fn diff_lines(old: &[u8], new: &[u8]) -> Vec<LineHunk>
     requires { length old.now < 4294967295 }
     requires { length new.now < 4294967295 }
     ensures applied { specs.reconstructs old.now new.now result ≡ true }
+    ensures applies { specs.apply_hunks old.now new.now result ≡ specs.split_lines new.now }
+    ensures ordered { specs.in_order old.now new.now result ≡ true }
     ensures same {
         specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result ≡ []
     }
@@ -93,6 +97,8 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     requires { length old.now < 4294967295 }
     requires { length new.now < 4294967295 }
     ensures applied { specs.reconstructs old.now new.now result.hunks ≡ true }
+    ensures applies { specs.apply_hunks old.now new.now result.hunks ≡ specs.split_lines new.now }
+    ensures ordered { specs.in_order old.now new.now result.hunks ≡ true }
     ensures same {
         specs.same_bytes old.now new.now ≡ true → specs.intern_fits old.now new.now ≡ true → result.hunks ≡ []
     }

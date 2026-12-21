@@ -145,6 +145,38 @@ reconstructs old new hunks =
     let walked = check_hunks_go (length hunks + 1) a b 0 1 1 hunks in
     cond walked.0 (tail_ok a b walked.1 walked.2) false
 
+-- What hunks make of the lines `a`, from the 1-based old line `at` on: the old lines up to
+-- each hunk's start are kept, the hunk's old lines are dropped, and the hunk's new lines
+-- (lines of `b`) are put in their place. A hunk names its new lines by their position in `b`.
+unfoldable pub apply_go : List (List ℕ) → List (List ℕ) → ℕ → List (ℕ × ℕ × ℕ × ℕ) → List (List ℕ)
+apply_go a b at [] = drop (at - 1) a
+apply_go a b at (h ∷ rest) =
+    take (hunk_old_start h - at) (drop (at - 1) a)
+      ++ (take (hunk_new_lines h) (drop (hunk_new_start h - 1) b)
+        ++ apply_go a b (hunk_old_start h + hunk_old_lines h) rest)
+
+-- The lines of `old` with `hunks` applied.
+unfoldable pub apply_hunks : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ) → List (List ℕ)
+apply_hunks old new hunks = apply_go (split_lines old) (split_lines new) 1 hunks
+
+-- Each hunk changes a line, starts at or after `lo_old` and `lo_new` (1-based), and ends
+-- inside its side (`na` and `nb` lines). The next hunk starts past the end of this one,
+-- with at least one unchanged line between them, so hunks are in order and apart.
+unfoldable pub in_order_go : ℕ → ℕ → ℕ → ℕ → List (ℕ × ℕ × ℕ × ℕ) → Bool
+in_order_go na nb lo_old lo_new [] = true
+in_order_go na nb lo_old lo_new (h ∷ rest) =
+    cond (ltb 0 (hunk_old_lines h + hunk_new_lines h)
+            && leb lo_old (hunk_old_start h) && leb lo_new (hunk_new_start h)
+            && leb (hunk_old_start h - 1 + hunk_old_lines h) na
+            && leb (hunk_new_start h - 1 + hunk_new_lines h) nb)
+      (in_order_go na nb (hunk_old_start h + hunk_old_lines h + 1)
+        (hunk_new_start h + hunk_new_lines h + 1) rest)
+      false
+
+-- `hunks` are in order, apart and inside the lines of `old` and `new`.
+unfoldable pub in_order : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ) → Bool
+in_order old new hunks = in_order_go (length (split_lines old)) (length (split_lines new)) 1 1 hunks
+
 -- The one hunk that replaces every old line by every new line, or none when both are empty.
 abbrev pub whole_hunks : List ℕ → List ℕ → List (ℕ × ℕ × ℕ × ℕ)
 whole_hunks old new =
