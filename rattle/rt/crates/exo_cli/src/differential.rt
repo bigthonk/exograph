@@ -676,7 +676,9 @@ fn owned_list(items: &[&str]) -> Vec<String> {
 
 /// `expand_repos` and the whole `status` answer against the twin's, on one config:
 /// every repository, none, globs, a repeated id, a glob that selects nothing, and an
-/// unknown id; without a caller, and with a caller and `verbosity: detailed`.
+/// unknown id; as a reader without a caller, with and without `verbosity: detailed`,
+/// and as a reader and an indexer with a caller, with and without `detailed`. Then
+/// `status::run` against the twin's on argument maps of each shape.
 #[test]
 #[partial]
 #[unconfined]
@@ -704,10 +706,16 @@ fn differential_status_matches_the_twin() {
             (Err(a), Err(b)) => assert!(a.code == b.code && a.message == b.message),
             _ => assert!(false),
         }
-        for (with_caller, detailed) in [(false, false), (true, false), (true, true)] {
+        for (with_caller, detailed, role) in [
+            (false, false, "reader"),
+            (false, true, "reader"),
+            (true, false, "reader"),
+            (true, true, "reader"),
+            (true, true, "indexer"),
+        ] {
             let who = if with_caller { Some(&caller) } else { None };
-            let our_session = crate::status::Session { role: "reader", caller: who, client: Some("cli 1.0") };
-            let their_session = exo_cli::status::Session { role: "reader", caller: who, client: Some("cli 1.0") };
+            let our_session = crate::status::Session { role, caller: who, client: Some("cli 1.0") };
+            let their_session = exo_cli::status::Session { role, caller: who, client: Some("cli 1.0") };
             let ours = crate::status::status(&config, &our_session, patterns, detailed);
             let theirs = exo_cli::status::status(&config, &their_session, patterns, detailed);
             match (&ours, &theirs) {
@@ -723,12 +731,49 @@ fn differential_status_matches_the_twin() {
             }
         }
     }
-    assert!(answered == 21 && refused == 3);
+    assert!(answered == 35 && refused == 5);
     // The detailed answer with a caller has an author, with owners.
     let session = crate::status::Session { role: "indexer", caller: Some(&caller), client: Some("cli 1.0") };
     let full = exo_json::to_string(&crate::status::status(&config, &session, None, true).ok().unwrap());
     assert!(full.contains("\"author\":{\"actor\":\"agent:claude-code\""));
     assert!(full.contains("\"owners\":{\"agent:claude-code\":\"person:alice\"}"));
     assert!(full.contains("\"repo\":\"github.com/z/multi\",\"ref\":\"refs/heads/dev\""));
+    // Without a caller, `detailed` has no author to give.
+    let nobody = crate::status::Session { role: "reader", caller: None, client: None };
+    let bare = exo_json::to_string(&crate::status::status(&config, &nobody, None, true).ok().unwrap());
+    assert!(!bare.contains("\"author\""));
+
+    let arguments = [
+        "{}",
+        "{\"repo\":[\"github.com/a/*\",3,null,\"gitlab.com/x/y\",[\"x\"]]}",
+        "{\"repo\":\"github.com/a/b\"}",
+        "{\"repo\":[]}",
+        "{\"repo\":[\"github.com/q/r\"]}",
+        "{\"verbosity\":\"detailed\"}",
+        "{\"verbosity\":\"Detailed\"}",
+        "{\"verbosity\":true}",
+        "{\"repo\":null,\"verbosity\":\"detailed\",\"other\":1}",
+    ];
+    let mut with_author = 0;
+    for text in arguments {
+        let args = exo_json::parse(text).ok().unwrap();
+        let map = args.as_object().unwrap();
+        let our_session = crate::status::Session { role: "reader", caller: Some(&caller), client: None };
+        let their_session = exo_cli::status::Session { role: "reader", caller: Some(&caller), client: None };
+        let ours = crate::status::run(&config, &our_session, map);
+        let theirs = exo_cli::status::run(&config, &their_session, map);
+        match (&ours, &theirs) {
+            (Ok(a), Ok(b)) => {
+                let shown = exo_json::to_string_pretty(a);
+                assert!(shown == exo_json::to_string_pretty(b));
+                if shown.contains("\"author\"") {
+                    with_author += 1;
+                }
+            }
+            (Err(a), Err(b)) => assert!(a.code == b.code && a.message == b.message),
+            _ => assert!(false),
+        }
+    }
+    assert!(with_author == 2);
     let _ = std::fs::remove_dir_all(&parent);
 }

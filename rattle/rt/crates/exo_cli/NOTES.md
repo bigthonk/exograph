@@ -137,9 +137,10 @@ depend on the proved crate `exo_json_rt`.
    of the `say which person` error; `init_asks_which_person_when_the_root_does_not_say`
    and `the_decisions_of_init` write those expectations from `init.rs`'s format
    strings.
-8. **`status` returns for every config and every argument.** The matching, the
-   ordering and the whole answer are in `status_plan.rt`, and every function there is
-   `#[total]`. `segment_match`, `segments` and `push_segment` are exo_history_rt's copy
+8. **The matching and the answer of `status` return for every input.** The matching,
+   the ordering and the whole answer are in `status_plan.rt`, and every function there
+   is `#[total]`. `status` and `run` in `status.rt` stay unconfined: they read
+   `Config`, the access rules and the session's author, and convert at the seam. `segment_match`, `segments` and `push_segment` are exo_history_rt's copy
    of exo_search_rt's matcher: a row of flags per pattern prefix instead of the twin's
    backtracking, so it needs no measure. `proofs/Invariants.antt` keeps its indexes in
    bounds. `expand_repos` sorts with `sort_unstable` and removes repeats with `dedup`,
@@ -153,9 +154,13 @@ depend on the proved crate `exo_json_rt`.
    `repo_glob_match` with the twin's on 30 patterns and 26 ids (stars at each end,
    `**`, `.` and empty segments, non-ASCII, brackets) and requires both answers to
    occur. `differential_status_matches_the_twin` compares `expand_repos` and the
-   printed `status` with the twin on eight `repo` lists, each without a caller, with a
-   caller, and with a caller and `verbosity: detailed`, on a config whose fourth
-   repository tracks two refs; 21 answers and 3 `not_found` refusals. A planted bug
+   printed `status` with the twin on eight `repo` lists, each in five sessions (a
+   reader without a caller, with and without `verbosity: detailed`; a reader with a
+   caller, with and without it; an indexer with a caller and it), on a config whose
+   fourth repository tracks two refs: 35 answers and 5 `not_found` refusals. It then
+   compares `status::run` with the twin's on nine argument maps (a `repo` list with
+   items that are not strings, a `repo` that is not a list, an unknown repository,
+   `verbosity` that is not `detailed` or not a string, and an extra member). A planted bug
    (a `*` that matches only the empty run) failed the glob differential and the ported
    status test.
 
@@ -203,7 +208,10 @@ which this crate does not state as contracts:
   not copy; the differential corpus compares the answers instead.
 - `status`'s answer is the twin's. `status_json` is `#[total]`, so it returns; its
   members and their order are checked by `differential_status_matches_the_twin` and
-  the ported status test, not by a contract.
+  the ported status test, not by a contract. `status` and `run` in `status.rt` are
+  unconfined, so that the whole command returns is shown by those tests, not proved.
+- The matcher is now in three crates (exo_search_rt, exo_history_rt, and here). A
+  shared glob crate would bring exo_search_rt's proof against `seg_match` along.
 
 `parse_args` and `quote_debug` are proved against the specs named above. The
 differential corpus and the ported tests still compare the command and the error
@@ -300,7 +308,7 @@ in the Rust dialect for the next slices.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 4,914 |
-| Tests (`tests.rt` and `differential.rt`) | 2,418 |
+| Tests (`tests.rt` and `differential.rt`) | 2463 |
 | Specs (`specs/*.antt`) | 1,775 |
 | Proofs (`proofs/*.antt`) | 10,909 |
 
