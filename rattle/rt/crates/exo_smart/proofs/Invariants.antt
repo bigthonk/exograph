@@ -10,12 +10,15 @@ from Rattle.exo_smart_rt.crate.given use
     http-impl-Body-R-line-given, http-impl-Read-for-Body-R-read-given, protocol-capabilities-given,
     remove_dot_segments-given, drop_segment-given, url-first_byte-given, url-last_byte-given,
     url-scheme_end-given, url-is_absolute-given, protocol-is_listable_name-given,
-    protocol-is_oid-given, protocol-ref_line-given
+    protocol-is_oid-given, protocol-ref_line-given, protocol-word_end-given,
+    protocol-starts_with-given
 from Rattle.exo_smart_rt.specs use
     pack_of, prefix_lines, want_lines, have_lines, bytes_of, ls_refs_head, fetch_head,
     Wrote, concat_all, has_byte, base64_of, after_decoded, percent_decoded,
     dots, remove_dots, after_slash, cut_from, first_of, last_from, offset, scheme_at, is_absolute,
-    printable, all_hex_lower, ref_shaped, all_shaped
+    printable, all_hex_lower, ref_shaped, all_shaped, first_word, after_space, starts_with,
+    ref_line_of, with_attrs, words
+from RattleGenerated.Prelude use cond, ltb
 from Rattle.std.contracts use string-String-read-Hidden
 from RattleGenerated.Prelude use List, drop, take, length, eqb, true, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
 
@@ -253,7 +256,29 @@ protocol-is_oid = record {
 }
 
 -- The ref read so far has its shape.
+-- The bytes passed so far are not spaces: the first word and what follows it are those
+-- of the bytes left.
+abbrev pub protocol-word_end {𝓁} : protocol-word_end-given {𝓁, _}
+protocol-word_end = record {
+  scan = λ now. (now.start ≤ now.i) × (now.i ≤ length now.line.now)
+    × (length (first_word (drop now.start now.line.now)) ≡ (now.i - now.start) + length (first_word (drop now.i now.line.now)))
+    × (after_space (drop now.start now.line.now) ≡ after_space (drop now.i now.line.now));
+  scan-measure = λ now. length now.line - now.i;
+}
+
+abbrev pub protocol-starts_with {𝓁} : protocol-starts_with-given {𝓁, _}
+protocol-starts_with = record {
+  bytes = λ now. (now.i ≤ length now.start.now) × (length now.start.now ≤ length now.text.now)
+    × (starts_with now.start.now now.text.now ≡ starts_with (drop now.i now.start.now) (drop now.i now.text.now));
+  bytes-measure = λ now. length now.start - now.i;
+}
+
+-- The ref so far is shaped, and the words left after `pos` give what the whole line does.
 abbrev pub protocol-ref_line {𝓁} : protocol-ref_line-given {𝓁, _}
 protocol-ref_line = record {
-  loop-attr = λ now. ref_shaped now.entry ≡ true;
+  attr = λ now. (ref_shaped now.entry ≡ true) × (now.pos ≤ length now.b.now) × (now.bytes ≤ now.pos)
+    × (ref_line_of now.b.now
+        ≡ with_attrs (cond (ltb now.pos (length now.b.now)) (words (drop (now.pos + 1) now.b.now)) [])
+            now.entry now.bytes);
+  attr-measure = λ now. length now.b - now.pos;
 }

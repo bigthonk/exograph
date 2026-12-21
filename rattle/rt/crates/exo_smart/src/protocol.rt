@@ -245,25 +245,91 @@ pub fn is_prefix(prefix: &str) -> bool
     true
 }
 
+/// The id word of an unborn HEAD, and the two attributes `ref_line` reads.
+const UNBORN: &[u8] = b"unborn";
+const SYMREF_TARGET: &[u8] = b"symref-target:";
+const PEELED: &[u8] = b"peeled:";
+
+/// Where the word of `line` that starts at `start` ends: at the next space, or at the end.
+#[total]
+fn word_end(line: &[u8], start: usize) -> usize
+    requires { start ≤ length line.now }
+    ensures within { (start ≤ result) × (result ≤ length line.now) }
+    ensures len { result ≡ start + length (specs.first_word (drop start line.now)) }
+    ensures rest {
+        specs.after_space (drop start line.now)
+          ≡ cond (ltb result (length line.now)) (Some (drop (result + 1) line.now)) None
+    }
+{
+    let mut i = start;
+    'scan: while i < line.len() {
+        if line[i] == b' ' {
+            return i;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// Whether `text` starts with `start`.
+#[total]
+fn starts_with(text: &[u8], start: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with start.now text.now }
+{
+    if text.len() < start.len() {
+        return false;
+    }
+    let mut i = 0;
+    'bytes: while i < start.len() {
+        if text[i] != start[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `line[start..end]` as text. `line` is a `str`'s bytes and `ref_line` cuts it only at
+/// spaces, so this does not fail there.
+#[total]
+fn piece<'a>(line: &'a [u8], start: usize, end: usize) -> Result<&'a str, FetchError>
+    requires { start ≤ end }
+    requires { end ≤ length line.now }
+    ensures { (s : _) → result ≡ Ok s → s.now ≡ drop start (take end line.now) }
+{
+    match core::str::from_utf8(&line[start..end]) {
+        Ok(s) => Ok(s),
+        Err(_) => Err(protocol("a pkt-line is not UTF-8")),
+    }
+}
+
 /// One `ls-refs` line: the ref, and the bytes of its name and symref targets, which
-/// count against `max_bytes`. Total.
+/// count against `max_bytes`. Total. The line is cut at spaces, as `str::split(' ')`
+/// cuts it (the twin's reading): `<id> <name>`, then attributes.
 #[total]
 fn ref_line(line: &str) -> Result<(RemoteRef, usize), FetchError>
     ensures named {
         (r : _) → result ≡ Ok r → (0 < length r.0.name) × (length r.0.name ≤ 4096)
     }
     ensures shaped { (r : _) → result ≡ Ok r → specs.ref_shaped r.0 ≡ true }
+    ensures exact { (r : _) → result ≡ Ok r → specs.ref_line_of line.now ≡ Some r }
 {
-    let mut words = line.split(' ');
-    let id = words.next().unwrap_or("");
-    let name = words.next().unwrap_or("");
-    let oid = if id == "unborn" {
+    let b = line.as_bytes();
+    let id_end = word_end(b, 0);
+    let id = piece(b, 0, id_end)?;
+    let oid = if id.len() == UNBORN.len() && starts_with(id.as_bytes(), UNBORN) {
         None
     } else if is_oid(id) {
         Some(id.to_string())
     } else {
         return Err(protocol("an ls-refs line without an object id"));
     };
+    if id_end == b.len() {
+        // No name: `next().unwrap_or("")` gives an empty one.
+        return Err(protocol("an ls-refs line with a bad ref name"));
+    }
+    let name_end = word_end(b, id_end + 1);
+    let name = piece(b, id_end + 1, name_end)?;
     if !is_listable_name(name) {
         return Err(protocol("an ls-refs line with a bad ref name"));
     }
@@ -274,19 +340,26 @@ fn ref_line(line: &str) -> Result<(RemoteRef, usize), FetchError>
         symref_target: None,
         peeled: None,
     };
-    for attr in words {
-        if let Some(t) = attr.strip_prefix("symref-target:") {
+    let mut pos = name_end;
+    'attr: while pos < b.len() {
+        let start = pos + 1;
+        let end = word_end(b, start);
+        let attr = &b[start..end];
+        if starts_with(attr, SYMREF_TARGET) {
+            let t = piece(b, start + SYMREF_TARGET.len(), end)?;
             if !is_listable_name(t) {
                 return Err(protocol("an ls-refs line with a bad symref target"));
             }
             bytes = bytes.saturating_add(t.len());
             entry.symref_target = Some(t.to_string());
-        } else if let Some(p) = attr.strip_prefix("peeled:") {
+        } else if starts_with(attr, PEELED) {
+            let p = piece(b, start + PEELED.len(), end)?;
             if !is_oid(p) {
                 return Err(protocol("a peeled id is not an object id"));
             }
             entry.peeled = Some(p.to_string());
         }
+        pos = end;
     }
     Ok((entry, bytes))
 }

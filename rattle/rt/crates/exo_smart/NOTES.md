@@ -72,6 +72,20 @@ the stream readers included.
 - `ref_line`'s `shaped`: an accepted line's ref is `ref_shaped`: its name is
   `listable`, its id (none for `unborn`) and its peeled id are `oid_text`, and its
   symref target is `listable`.
+- `ref_line`'s `exact`: on `Ok r`, `specs.ref_line_of line ≡ Some r` (`specs/Refs.antt`).
+  The line is cut at every space, as `str::split(' ')` cuts it (`specs.words`: n spaces
+  give n + 1 words, empty ones included). The first word is the id (`unborn` gives
+  none, else it must be `oid_text`), the second is the name (an empty one when there is
+  no second word; it must be `listable`), and each later word in turn is applied to the
+  ref: `symref-target:<t>` sets the symref target (`t` listable, its bytes counted),
+  `peeled:<p>` sets the peeled id (`p` an object id), a later one of each replaces an
+  earlier, and any other word is skipped (`specs.with_attrs`). The count is the
+  name's bytes plus each target's. It never saturates: it stays at most the line's
+  length (loop invariant), so `saturating_add` adds exactly and the spec uses `+`.
+  `ref_line` scans bytes for this (`word_end`, `starts_with`, `piece`, each with a
+  contract); the proof is in `proofs/Words.antt`. The clause runs one way: a refused
+  line is not proved to be one the spec refuses (the only extra refusal, a word that
+  is not UTF-8, cannot happen, since the line is a `str` cut at spaces).
 - `ls_refs_response_within`'s `shaped`: every ref returned is `ref_shaped`
   (`all_shaped`), and there are at most `max_refs` of them. `ls_refs_response` carries
   both, with `MAX_REFS` (1,000,000) as the bound (`bounded`).
@@ -100,9 +114,10 @@ the stream readers included.
 - `specs.all_shaped-at` (`specs/Refs.antt`) turns `all_shaped refs` into `ref_shaped`
   of each ref at an index, for callers.
 - `ref_shaped` is looser than the parse, for example: `listable` allows a space, though
-  a name or target cut out by `split(' ')` holds none; an absent id comes only from a
-  line whose id is `unborn`; and the names and targets together are at most
-  `MAX_REFS_BYTES`. The clauses state none of these.
+  a name or target cut out at spaces holds none; an absent id comes only from a line
+  whose id is `unborn`; and the names and targets together are at most
+  `MAX_REFS_BYTES`. `ref_line`'s `exact` states the first two for one line; the
+  response's clauses state none of these.
 - `Body`'s `Read` sets `read_gives` to `reads_at_most` (std's `AtMost`): each `read` of
   a response body gives at most as many bytes as it was lent, whatever its inner
   stream claims (an inner count above the room is an error, as before). This is the
@@ -207,7 +222,10 @@ counting its interrupted reads (no measure); and, for the `ls-refs` contracts, a
 peeled id kept with its `peeled:` prefix, `ls_refs` sending the request without its
 prefixes, `post` sending to `/info/refs?service=git-upload-pack`, `g` taken as a hex
 digit in `is_oid`, a finished chunked body claiming 2 bytes, and `ls_refs_response`
-allowing `MAX_REFS + 1` refs.
+allowing `MAX_REFS + 1` refs; and, for `ref_line`'s `exact`, `word_end` stopping at a
+tab instead of a space, a symref target cut 7 bytes in (`PEELED.len()`), each attribute
+read from one byte later (`pos + 2`), a target counted one byte long, and `unborm` as
+the unborn id word.
 
 ## Open goals
 
@@ -241,12 +259,12 @@ allowing `MAX_REFS + 1` refs.
 - `capabilities` says only what its clauses say: once set, the `ls-refs` and `fetch`
   flags stay set (`fetch_kept`, `ls_refs_kept`).
 - That the refs `ls_refs_response` returns are the response's ref lines, in order (one
-  `RemoteRef` per line, with the symref target and peeled id the line names). The
-  contracts give the count bound and each ref's shape, not which refs. Stating it
-  needs a pure spec of the `ls-refs` body, the bytes `PktReader` reads through its
-  buffer, and a relation that chains a stream's reads (as `Wrote` chains writes); that
-  is the next work, in its own changes. The parse itself is covered by the
-  differential tests.
+  `RemoteRef` per line, with the symref target and peeled id the line names). Each
+  line's part is proved (`ref_line`'s `exact`); the response's clauses still give only
+  the count bound and each ref's shape, not which refs. Stating that needs the bytes
+  `PktReader` reads through its buffer and a relation that chains a stream's reads (as
+  `Wrote` chains writes); that is the next work, in its own changes. The whole parse is
+  covered by the differential tests.
 
 ## Differences from the twin
 
@@ -269,6 +287,12 @@ None on any input the differential tests found. By design:
   (2^20) times in one retry loop (one `fill`, one first byte, one response head, one
   byte of a chunk line); the next is returned as `FetchError::Io` (or the `io::Error`). The twin
   retries for ever. The bound is what makes the readers total.
+- `ref_line` cuts the line at spaces by scanning its bytes, and matches
+  `symref-target:` and `peeled:` as byte prefixes, where the twin uses `split(' ')` and
+  `strip_prefix`. It also has a refusal the twin lacks ("a pkt-line is not UTF-8", when
+  a word cut out is not UTF-8), which cannot happen: the line is a `str` and is cut
+  only at spaces. `generated_ls_refs_lines_agree_with_the_twin` compares the two on
+  3,000 generated responses.
 - `remove_dot_segments`, `resolve_location` and `redact` scan bytes (`/`, `?`, `://`,
   the last `@`, the first `:`) where the twin uses `split`, `find`, `split_once` and
   `rsplit_once`. A seeded test (20,000 generated texts of `/`, `.`, `..`, `:`, `//`,
@@ -295,7 +319,7 @@ loopback servers), plus:
 - `pkt_heads_decode_as_the_spec_says`, `split_pkt_agrees_with_the_reader` and
   `demux_gives_the_band_1_payloads_as_fetch_response_writes_them`, for the contracts'
   functions;
-- eight differential tests against `//rust/crates/exo_smart`. Both clients get the same
+- nine differential tests against `//rust/crates/exo_smart`. Both clients get the same
   responses through replayed connections. The results (by `Debug`), the pack bytes and
   every request byte written must be equal. Each fixed case runs in whole reads and in
   reads of 7 and 1 bytes. The corpus covers URLs (57 texts), `redact`, `is_oid`, the
@@ -306,14 +330,18 @@ loopback servers), plus:
   wants and haves, 3,000 seeded random pkt-line streams, each read as a fetch, an
   ls-refs and an advertisement (every tenth also in 7- and 1-byte reads), the
   capability-line and no-pack-line bounds and the longest pkt-line at their edges,
-  and both clients over loopback TCP through their own `NetConnector`, which must
+  3,000 generated `ls-refs` responses of one to three lines (ids, upper-case and short
+  ids, `unborn`, names with `é` or a control byte or 4,097 bytes, good and bad
+  `symref-target:` and `peeled:` words, near misses, empty words from doubled spaces, a
+  trailing space or newline; the test checks that more than 300 and fewer than 2,700
+  are taken), and both clients over loopback TCP through their own `NetConnector`, which must
   give the same refs, pack and requests.
 
 ## Size
 
-The library is about 2,810 lines (contracts and comments included), with 670 lines of
-specs and 857 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,317 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+The library is about 2,880 lines (contracts and comments included), with 766 lines of
+specs and 1,069 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+tests are 2,398 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
