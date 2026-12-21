@@ -1,0 +1,123 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_fetch_rt.crate.given use
+    names-starts_with-given, names-same-given, names-has_lock_part-given,
+    names-is_safe_ref_name-given, names-is_oid-given, names-is_tracked-given,
+    choose-choose_listed-given, choose-has_name-given, text-packed_refs_text-given,
+    layout-head_is_sound-given, layout-space_before-given,
+    repack-merge_count-given, peel_all-given, haves-given
+from Rattle.exo_fetch_rt.specs use
+    all_hex, all_sound, has_name, is_oid, is_tracked, lock_part, packed_lines, packed_text, same, scan,
+    starts_with, wanted, sum, id_of, heads, heads_of, fit
+from native.List use take, drop
+from std.List use map
+from Rattle.std.contracts use string-String-read-Hidden
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], eqb, length, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≤◌,
+    ◌||◌
+from std.List use Perm
+from native.List use get_elem?
+from RattleGenerated.Prelude use Option, None, false
+
+abbrev pub names-starts_with {𝓁} : names-starts_with-given {𝓁, _}
+names-starts_with = record {
+  bytes = λ now. starts_with now.start.now now.text.now ≡ starts_with now.s.now now.t.now;
+  bytes-measure = λ now. length now.s;
+}
+
+abbrev pub names-same {𝓁} : names-same-given {𝓁, _}
+names-same = record {
+  bytes = λ now. same now.a.now now.b.now ≡ same now.x.now now.y.now;
+  bytes-measure = λ now. length now.x;
+}
+
+abbrev pub names-has_lock_part {𝓁} : names-has_lock_part-given {𝓁, _}
+names-has_lock_part = record {
+  parts = λ now. lock_part now.name.now ≡ lock_part now.rest.now;
+  parts-measure = λ now. length now.rest;
+}
+
+abbrev pub names-is_safe_ref_name {𝓁} : names-is_safe_ref_name-given {𝓁, _}
+names-is_safe_ref_name = record {
+  loop-b = λ now.
+      (now.bytes.now ≡ now.name.now)
+    × (1 ≤ length now.name.now)
+    × (length now.name.now ≤ 4096)
+    × (scan 47 now.name.now ≡ scan now.previous now.b-iterator);
+}
+
+abbrev pub names-is_oid {𝓁} : names-is_oid-given {𝓁, _}
+names-is_oid = record {
+  loop-c = λ now.
+      (now.bytes.now ≡ now.text.now)
+    × ((eqb (length now.text.now) 40 || eqb (length now.text.now) 64) ≡ true)
+    × (all_hex now.text.now ≡ all_hex now.c-iterator);
+}
+
+abbrev pub names-is_tracked {𝓁} : names-is_tracked-given {𝓁, _}
+names-is_tracked = record {
+  loop-t = λ now. is_tracked now.tracked.now now.name.now ≡ is_tracked now.t-iterator now.name.now;
+}
+
+abbrev pub choose-has_name {𝓁} : choose-has_name-given {𝓁, _}
+choose-has_name = record {
+  loop-r = λ now. has_name now.refs.now now.name.now ≡ has_name now.r-iterator now.name.now;
+}
+
+abbrev pub text-packed_refs_text {𝓁} : text-packed_refs_text-given {𝓁, _}
+text-packed_refs_text = record {
+  loop-r = λ now. now.out ++ packed_lines now.r-iterator ≡ packed_text now.refs.now;
+}
+
+abbrev pub choose-choose_listed {𝓁} : choose-choose_listed-given {𝓁, _}
+choose-choose_listed = record {
+  loop-r = λ now.
+      (now.refs ++ wanted now.tracked.now now.r-iterator ≡ wanted now.tracked.now now.listed.now)
+    × (all_sound now.tracked.now now.listed.now ≡ all_sound now.tracked.now now.r-iterator)
+    × (heads (now.head, now.head_unborn, now.head_detached) now.r-iterator ≡ heads_of now.listed.now);
+  twice = λ now.
+      (1 ≤ now.i)
+    × Perm (wanted now.tracked.now now.listed.now) now.refs
+    × (all_sound now.tracked.now now.listed.now ≡ true)
+    × ((k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → k + 1 < now.i →
+         get_elem? now.refs k ≡ Some x → get_elem? now.refs (k + 1) ≡ Some y → same x.0 y.0 ≡ false)
+    × ((now.head, now.head_unborn, now.head_detached) ≡ heads_of now.listed.now);
+  twice-measure = λ now. length now.refs - now.i;
+}
+
+abbrev pub layout-head_is_sound {𝓁} : layout-head_is_sound-given {𝓁, _}
+layout-head_is_sound = record {
+  trail = λ now. now.end ≤ length now.text.now;
+  trail-measure = λ now. now.end;
+  lead = λ now. (4 ≤ now.i) × (now.i ≤ length now.t.now) × (now.end ≤ length now.text.now);
+  lead-measure = λ now. length now.t - now.i;
+  loop-c = λ now. now.end ≤ length now.text.now;
+}
+
+abbrev pub layout-space_before {𝓁} : layout-space_before-given {𝓁, _}
+layout-space_before = record {
+  width = λ now. (1 ≤ now.n) × (now.n ≤ 4) × (now.end ≤ length now.text.now);
+  width-measure = λ now. 4 - now.n;
+}
+
+abbrev pub repack-merge_count {𝓁} : repack-merge_count-given {𝓁, _}
+repack-merge_count = record {
+  sizes = λ now.
+      (now.count ≤ length now.sizes.now)
+    × (now.total ≡ sum (take now.count now.sizes.now))
+    × (now.total ≤ now.budget)
+    × (now.count + fit now.total (drop now.count now.sizes.now) now.budget ≡ fit 0 now.sizes.now now.budget);
+  sizes-measure = λ now. length now.sizes - now.count;
+}
+
+abbrev pub peel_all {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → peel_all-given {𝓁, _} g
+peel_all g = record {
+  refs = λ now. map id_of now.refs.old ≡ map id_of now.args.refs.old;
+}
+
+abbrev pub haves {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → haves-given {𝓁, _} g
+haves g = record {
+  loop-prefix = λ now. length now.out ≤ 1000;
+  loop-oid = λ now. length now.out ≤ 1000;
+}

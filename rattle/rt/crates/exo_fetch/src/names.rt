@@ -1,0 +1,159 @@
+//! Ref names and object ids, checked byte by byte: which names git takes, which ids are
+//! well formed, and which listed refs a mirror keeps. All total, each with its twin in
+//! `specs/Lib.antt`.
+
+/// Whether `text` starts with `start`.
+pub fn starts_with(text: &[u8], start: &[u8]) -> bool
+    ensures { result ≡ specs.starts_with start.now text.now }
+{
+    let mut s = start;
+    let mut t = text;
+    'bytes: while s.len() > 0 {
+        if t.len() == 0 {
+            return false;
+        }
+        if s[0] != t[0] {
+            return false;
+        }
+        s = &s[1..];
+        t = &t[1..];
+    }
+    true
+}
+
+/// Whether two texts are the same bytes.
+pub fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    let mut x = a;
+    let mut y = b;
+    'bytes: while x.len() > 0 {
+        if y.len() == 0 {
+            return false;
+        }
+        if x[0] != y[0] {
+            return false;
+        }
+        x = &x[1..];
+        y = &y[1..];
+    }
+    y.len() == 0
+}
+
+/// A byte git never allows in a ref name.
+fn bad_byte(b: u8) -> bool
+    ensures { result ≡ specs.bad_byte b }
+{
+    b < 0x20
+        || b == 0x7f
+        || b == b' '
+        || b == b'~'
+        || b == b'^'
+        || b == b':'
+        || b == b'?'
+        || b == b'*'
+        || b == b'['
+        || b == b'\\'
+}
+
+/// Two bytes git never allows in a row.
+fn bad_pair(previous: u8, b: u8) -> bool
+    ensures { result ≡ specs.bad_pair previous b }
+{
+    (previous == b'/' && (b == b'/' || b == b'.'))
+        || (previous == b'.' && b == b'.')
+        || (previous == b'@' && b == b'{')
+}
+
+/// Whether some `/`-separated part of `name` ends in `.lock`.
+fn has_lock_part(name: &[u8]) -> bool
+    ensures { result ≡ specs.lock_part name.now }
+{
+    let mut rest = name;
+    'parts: while rest.len() > 0 {
+        if starts_with(rest, b".lock") {
+            let after = &rest[5..];
+            if after.len() == 0 || after[0] == b'/' {
+                return true;
+            }
+        }
+        rest = &rest[1..];
+    }
+    false
+}
+
+/// True for a ref name git's `check-ref-format` accepts, as exo_git's `is_safe_ref_name`:
+/// 1 to 4096 bytes, no control character, space or `~^:?*[\`, no empty part or part
+/// starting with a dot, no `..` or `@{`, not ending in `/` or `.`, and no part ending in
+/// `.lock`. Such a name stays under the mirror's `refs/` when read as a path.
+pub fn is_safe_ref_name(name: &str) -> bool
+    ensures { result ≡ specs.safe_name name.now }
+{
+    let bytes = name.as_bytes();
+    if bytes.len() == 0 || bytes.len() > 4096 {
+        return false;
+    }
+    let mut previous: u8 = b'/';
+    for &b in bytes {
+        if bad_byte(b) || bad_pair(previous, b) {
+            return false;
+        }
+        previous = b;
+    }
+    if previous == b'/' || previous == b'.' {
+        return false;
+    }
+    !has_lock_part(bytes)
+}
+
+/// 40 or 64 lowercase hex digits: what `exo_git::Oid::from_hex` takes.
+pub fn is_oid(text: &str) -> bool
+    ensures { result ≡ specs.is_oid text.now }
+{
+    let bytes = text.as_bytes();
+    if bytes.len() != 40 && bytes.len() != 64 {
+        return false;
+    }
+    for &c in bytes {
+        if !((c >= b'0' && c <= b'9') || (c >= b'a' && c <= b'f')) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A branch, tag or note.
+pub fn in_kept_namespace(name: &str) -> bool
+    ensures { result ≡ specs.in_kept_namespace name.now }
+{
+    let bytes = name.as_bytes();
+    starts_with(bytes, b"refs/heads/") || starts_with(bytes, b"refs/tags/") || starts_with(bytes, b"refs/notes/")
+}
+
+/// True when the tracked ref `name`, as the config writes it, lies outside the kept
+/// namespaces and is fetched on its own: a full name elsewhere.
+pub fn needs_own_refspec(name: &str) -> bool
+    ensures { result ≡ specs.needs_own_refspec name.now }
+{
+    starts_with(name.as_bytes(), b"refs/") && !in_kept_namespace(name)
+}
+
+/// Whether `name` is one of `tracked`, byte for byte.
+fn is_tracked(tracked: &[String], name: &str) -> bool
+    ensures { result ≡ specs.is_tracked tracked.now name.now }
+{
+    for t in tracked {
+        if same(t.as_bytes(), name.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a mirror keeps the listed ref `name`: a branch, tag or note, or a tracked ref
+/// outside those namespaces.
+pub fn keeps(tracked: &[String], name: &str) -> bool
+    ensures { result ≡ specs.keeps tracked.now name.now }
+{
+    in_kept_namespace(name) || (needs_own_refspec(name) && is_tracked(tracked, name))
+}

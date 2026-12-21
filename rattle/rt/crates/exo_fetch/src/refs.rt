@@ -1,0 +1,132 @@
+//! Writing refs: the whole set in one new `packed-refs`, then the loose ref files
+//! removed (they would hide it), and HEAD. The text written is `packed_refs_text`'s,
+//! proved equal to `specs.packed_text`: one entry per ref given, in order.
+
+use crate::choose::Ref;
+use crate::layout::{MAX_REF_DEPTH, write_new};
+use crate::text::packed_refs_text;
+use crate::{Error, Result, io};
+use std::path::{Path, PathBuf};
+
+/// Makes `refs` the mirror's refs: a new `packed-refs` holding exactly them (through
+/// `packed-refs.lock`, which, as for git, must not exist already), then HEAD pointed at
+/// `head` if given, then every loose ref file under `refs/` removed. A reader in
+/// between sees an old loose value for a few refs, never a ref without its objects; and
+/// HEAD moves while the loose file of the branch it named is still there, so it names
+/// a branch that exists before and after (but for the instant between the new
+/// `packed-refs` and HEAD, when HEAD's old branch was only packed and is gone).
+#[unconfined]
+#[partial]
+pub fn write_refs(git_dir: &Path, refs: &[Ref], head: Option<&str>) -> Result<()> {
+    let lock = git_dir.join("packed-refs.lock");
+    let text = packed_refs_text(refs);
+    match std::fs::File::create_new(&lock) {
+        Ok(mut f) => {
+            use std::io::Write;
+            let written = match f.write_all(text.as_bytes()) {
+                Ok(()) => f.flush(),
+                Err(e) => Err(e),
+            };
+            drop(f);
+            if let Err(e) = written {
+                let _ = std::fs::remove_file(&lock);
+                return Err(io("write", &lock, &e));
+            }
+        }
+        Err(e) => {
+            return Err(Error::Io(format!(
+                "create {}: {e} (another git may be writing the mirror's refs)",
+                lock.display()
+            )));
+        }
+    }
+    let packed = git_dir.join("packed-refs");
+    if let Err(e) = std::fs::rename(&lock, &packed) {
+        let _ = std::fs::remove_file(&lock);
+        return Err(io("rename to", &packed, &e));
+    }
+    let headed = match head {
+        Some(branch) => write_head(git_dir, branch),
+        None => Ok(()),
+    };
+    // The loose refs go even when HEAD could not be written: they would hide the new
+    // values.
+    let removed = remove_loose_refs(git_dir);
+    match headed {
+        Err(e) => Err(e),
+        Ok(()) => removed,
+    }
+}
+
+/// Whether a file name ends in `.lock`.
+fn is_lock_name(name: &[u8]) -> bool {
+    if name.len() < 5 {
+        return false;
+    }
+    let tail = &name[name.len() - 5..];
+    tail[0] == b'.' && tail[1] == b'l' && tail[2] == b'o' && tail[3] == b'c' && tail[4] == b'k'
+}
+
+/// Removes every regular file under `refs/` but lock files, walking with an explicit
+/// stack, at most `MAX_REF_DEPTH` directories down. Directories stay, as git leaves
+/// them.
+#[unconfined]
+#[partial]
+fn remove_loose_refs(git_dir: &Path) -> Result<()> {
+    let mut stack: Vec<(PathBuf, usize)> = Vec::new();
+    stack.push((git_dir.join("refs"), 0));
+    'dirs: while let Some((dir, depth)) = stack.pop() {
+        let listing = match std::fs::read_dir(&dir) {
+            Ok(l) => l,
+            Err(e) => return Err(io("list", &dir, &e)),
+        };
+        for entry in listing {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => return Err(io("list", &dir, &e)),
+            };
+            let path = entry.path();
+            let meta = match std::fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(e) => return Err(io("read", &path, &e)),
+            };
+            if meta.is_dir() {
+                if depth < MAX_REF_DEPTH {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            let file_name = entry.file_name();
+            let is_lock = match file_name.to_str() {
+                Some(n) => is_lock_name(n.as_bytes()),
+                None => false,
+            };
+            if is_lock {
+                continue;
+            }
+            if let Err(e) = std::fs::remove_file(&path) {
+                return Err(io("remove", &path, &e));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Points HEAD at `branch` (a full name), or detaches it at an object when `branch` is
+/// an object id, unless it already says so.
+#[unconfined]
+#[partial]
+pub fn write_head(git_dir: &Path, branch: &str) -> Result<()> {
+    let path = git_dir.join("HEAD");
+    let text = if exo_smart::is_oid(branch) {
+        format!("{branch}\n")
+    } else {
+        format!("ref: {branch}\n")
+    };
+    if let Ok(now) = std::fs::read(&path) {
+        if now.as_slice() == text.as_bytes() {
+            return Ok(());
+        }
+    }
+    write_new(git_dir, &path, text.as_bytes())
+}

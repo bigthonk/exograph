@@ -1,0 +1,236 @@
+-- Specs of exo_fetch_rt: the twins of the total functions in src/ that contracts use.
+-- Text is the list of its bytes. A ref is `(name, id, peeled)`: its full name, its
+-- object id as lowercase hex, and for an annotated tag the id it peels to.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌++◌,
+    ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, eqb, length, not
+from native.List use drop
+from std.List use Nodup, map
+from Rattle.exo_fetch_rt.types use choose-Listed, choose-Wanted
+
+-- ---- Text
+
+-- Whether `text` starts with `start`.
+abbrev pub starts_with : List ℕ → List ℕ → Bool
+starts_with [] _ = true
+starts_with (_ ∷ _) [] = false
+starts_with (a ∷ start) (b ∷ text) = eqb a b && starts_with start text
+
+-- Whether two texts are the same bytes.
+abbrev pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (a ∷ x) (b ∷ y) = eqb a b && same x y
+
+-- "HEAD"
+abbrev pub head_name : List ℕ
+head_name = [ 72, 69, 65, 68 ]
+
+-- "refs/"
+abbrev pub refs_prefix : List ℕ
+refs_prefix = [ 114, 101, 102, 115, 47 ]
+
+-- "refs/heads/"
+abbrev pub heads_prefix : List ℕ
+heads_prefix = [ 114, 101, 102, 115, 47, 104, 101, 97, 100, 115, 47 ]
+
+-- "refs/tags/"
+abbrev pub tags_prefix : List ℕ
+tags_prefix = [ 114, 101, 102, 115, 47, 116, 97, 103, 115, 47 ]
+
+-- "refs/notes/"
+abbrev pub notes_prefix : List ℕ
+notes_prefix = [ 114, 101, 102, 115, 47, 110, 111, 116, 101, 115, 47 ]
+
+-- ".lock"
+abbrev pub lock_suffix : List ℕ
+lock_suffix = [ 46, 108, 111, 99, 107 ]
+
+-- ---- Ref names (git's check-ref-format, as exo_git's is_safe_ref_name)
+
+-- A byte git never allows in a ref name: a control character, DEL, space, `~^:?*[\`.
+abbrev pub bad_byte : ℕ → Bool
+bad_byte b =
+  ltb b 32 || eqb b 127 || eqb b 32 || eqb b 126 || eqb b 94 || eqb b 58 || eqb b 63 || eqb b 42
+    || eqb b 91 || eqb b 92
+
+-- Two bytes git never allows in a row: `//`, `/.` (an empty part, or a part starting
+-- with a dot), `..` and `@{`.
+abbrev pub bad_pair : ℕ → ℕ → Bool
+bad_pair p b = (eqb p 47 && (eqb b 47 || eqb b 46)) || (eqb p 46 && eqb b 46) || (eqb p 64 && eqb b 123)
+
+-- The byte-by-byte scan, `p` the byte before (`/` at the start). The last byte is not
+-- `/` or `.`.
+abbrev pub scan : ℕ → List ℕ → Bool
+scan p [] = not (eqb p 47 || eqb p 46)
+scan p (b ∷ rest) = not (bad_byte b || bad_pair p b) && scan b rest
+
+-- Whether a part ends here: at the end, or at a `/`.
+abbrev pub ends_part : List ℕ → Bool
+ends_part [] = true
+ends_part (c ∷ _) = eqb c 47
+
+-- Whether some part of the name ends in `.lock`.
+abbrev pub lock_part : List ℕ → Bool
+lock_part [] = false
+lock_part (b ∷ rest) = (starts_with lock_suffix (b ∷ rest) && ends_part (drop 5 (b ∷ rest))) || lock_part rest
+
+-- A ref name git would take, which can only name a path under the mirror's `refs/`.
+abbrev pub safe_name : List ℕ → Bool
+safe_name name = leb 1 (length name) && leb (length name) 4096 && scan 47 name && not (lock_part name)
+
+-- ---- Object ids
+
+-- `0-9a-f`.
+abbrev pub is_hex_digit : ℕ → Bool
+is_hex_digit c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102)
+
+abbrev pub all_hex : List ℕ → Bool
+all_hex [] = true
+all_hex (c ∷ rest) = is_hex_digit c && all_hex rest
+
+-- 40 or 64 lowercase hex digits: a SHA-1 or SHA-256 id as git writes it.
+abbrev pub is_oid : List ℕ → Bool
+is_oid text = (eqb (length text) 40 || eqb (length text) 64) && all_hex text
+
+-- ---- Which refs a mirror keeps
+
+abbrev pub in_kept_namespace : List ℕ → Bool
+in_kept_namespace name =
+  starts_with heads_prefix name || starts_with tags_prefix name || starts_with notes_prefix name
+
+-- A full name outside the kept namespaces, fetched on its own when it is tracked.
+abbrev pub needs_own_refspec : List ℕ → Bool
+needs_own_refspec name = starts_with refs_prefix name && not (in_kept_namespace name)
+
+abbrev pub is_tracked : List (List ℕ) → List ℕ → Bool
+is_tracked [] _ = false
+is_tracked (t ∷ rest) name = same t name || is_tracked rest name
+
+-- A listed ref the mirror takes: a branch, tag or note, or a tracked ref elsewhere.
+abbrev pub keeps : List (List ℕ) → List ℕ → Bool
+keeps tracked name = in_kept_namespace name || (needs_own_refspec name && is_tracked tracked name)
+
+-- A listed ref that is not HEAD and that the mirror takes.
+abbrev pub taken : List (List ℕ) → choose-Listed → Bool
+taken tracked r = not (same r.name head_name) && keeps tracked r.name
+
+-- The ref a taken entry gives: none when it has no object (an unborn branch).
+abbrev pub entry : List ℕ → Option (List ℕ) → List (List ℕ × List ℕ × Option (List ℕ))
+entry _ None = []
+entry name (Some id) = [ (name, id, None) ]
+
+-- The refs a mirror holds after a fetch, in the remote's order: every taken entry with
+-- an object, with its name and id as listed and no peeled id. A name listed twice gives
+-- two entries here; `choose_listed` refuses such a listing (`distinct` below).
+abbrev pub wanted : List (List ℕ) → List choose-Listed → List (List ℕ × List ℕ × Option (List ℕ))
+wanted _ [] = []
+wanted tracked (r ∷ rest) = cond (taken tracked r) (entry r.name r.oid) [] ++ wanted tracked rest
+
+-- An id is sound if it is absent or well formed.
+abbrev pub id_ok : Option (List ℕ) → Bool
+id_ok None = true
+id_ok (Some id) = is_oid id
+
+-- A HEAD entry's id is checked only when HEAD is detached (no symref target).
+abbrev pub head_sound : Option (List ℕ) → Option (List ℕ) → Bool
+head_sound (Some _) _ = true
+head_sound None oid = id_ok oid
+
+-- Every taken entry has a safe name and a well-formed id, and a detached HEAD a
+-- well-formed id.
+abbrev pub all_sound : List (List ℕ) → List choose-Listed → Bool
+all_sound _ [] = true
+all_sound tracked (r ∷ rest) =
+  cond (same r.name head_name) (head_sound r.symref_target r.oid)
+    (cond (keeps tracked r.name) (safe_name r.name && id_ok r.oid) true)
+    && all_sound tracked rest
+
+-- A ref's name.
+abbrev pub name_of : List ℕ × List ℕ × Option (List ℕ) → List ℕ
+name_of r = r.0
+
+-- No two refs have the same name.
+abbrev pub distinct : List (List ℕ × List ℕ × Option (List ℕ)) → Type 0
+distinct refs = Nodup (map name_of refs)
+
+-- ---- HEAD as listed: (default branch, whether it is unborn, detached object)
+
+abbrev pub is_absent : Option (List ℕ) → Bool
+is_absent None = true
+is_absent (Some _) = false
+
+-- A HEAD entry: a symref to a branch git takes names the default branch, and whether it
+-- is unborn; one with no symref target and an object is detached there. Anything else
+-- leaves what earlier HEAD entries said.
+abbrev pub head_entry :
+    Option (List ℕ) × Bool × Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+    → Option (List ℕ) × Bool × Option (List ℕ)
+head_entry s (Some target) oid =
+  cond (starts_with heads_prefix target && safe_name target) (Some target, is_absent oid, s.2) s
+head_entry s None (Some hex) = (s.0, s.1, Some hex)
+head_entry s None None = s
+
+-- What the listing says of HEAD, from the state `s`, every HEAD entry in turn.
+abbrev pub heads :
+    Option (List ℕ) × Bool × Option (List ℕ) → List choose-Listed → Option (List ℕ) × Bool × Option (List ℕ)
+heads s [] = s
+heads s (r ∷ rest) = heads (cond (same r.name head_name) (head_entry s r.symref_target r.oid) s) rest
+
+abbrev pub heads_of : List choose-Listed → Option (List ℕ) × Bool × Option (List ℕ)
+heads_of listed = heads (None, false, None) listed
+
+-- ---- HEAD
+
+-- Whether some ref has the name.
+abbrev pub has_name : List (List ℕ × List ℕ × Option (List ℕ)) → List ℕ → Bool
+has_name [] _ = false
+has_name (r ∷ rest) name = same r.0 name || has_name rest name
+
+-- ---- packed-refs
+
+-- "# pack-refs with: peeled fully-peeled sorted \n"
+abbrev pub packed_header : List ℕ
+packed_header =
+  [ 35, 32, 112, 97, 99, 107, 45, 114, 101, 102, 115, 32, 119, 105, 116, 104, 58, 32, 112, 101, 101,
+    108, 101, 100, 32, 102, 117, 108, 108, 121, 45, 112, 101, 101, 108, 101, 100, 32, 115, 111, 114,
+    116, 101, 100, 32, 10 ]
+
+-- `^<peeled>\n` for an annotated tag.
+abbrev pub peeled_line : Option (List ℕ) → List ℕ
+peeled_line None = []
+peeled_line (Some p) = [ 94 ] ++ p ++ [ 10 ]
+
+-- `<id> <name>\n`, then the peeled line.
+abbrev pub packed_entry : List ℕ × List ℕ × Option (List ℕ) → List ℕ
+packed_entry r = r.1 ++ [ 32 ] ++ r.0 ++ [ 10 ] ++ peeled_line r.2
+
+abbrev pub packed_lines : List (List ℕ × List ℕ × Option (List ℕ)) → List ℕ
+packed_lines [] = []
+packed_lines (r ∷ rest) = packed_entry r ++ packed_lines rest
+
+-- The whole file, as git writes it.
+abbrev pub packed_text : List (List ℕ × List ℕ × Option (List ℕ)) → List ℕ
+packed_text refs = packed_header ++ packed_lines refs
+
+-- ---- Bounds
+
+abbrev pub sum : List ℕ → ℕ
+sum [] = 0
+sum (x ∷ rest) = x + sum rest
+
+-- How many sizes from the front fit together in `budget`, `used` already taken.
+abbrev pub fit : ℕ → List ℕ → ℕ → ℕ
+fit _ [] _ = 0
+fit used (x ∷ rest) budget = cond (leb (used + x) budget) (1 + fit (used + x) rest budget) 0
+
+-- How many packs are merged: those that fit, when two or more do.
+abbrev pub merge_count : List ℕ → ℕ → ℕ
+merge_count sizes budget = cond (ltb (fit 0 sizes budget) 2) 0 (fit 0 sizes budget)
+
+-- A ref's name and id, which peeling leaves as they are.
+abbrev pub id_of : List ℕ × List ℕ × Option (List ℕ) → List ℕ × List ℕ
+id_of r = (r.0, r.1)

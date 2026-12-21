@@ -1,0 +1,211 @@
+//! Which refs a mirror takes from what the remote listed, and where its HEAD points.
+//! Total and proved: `choose_listed` returns exactly the listed branches, tags, notes and
+//! tracked refs that have an object (a permutation of the spec's `wanted`, sorted by
+//! name), and refuses a name git would not take, an id that is not one, and a name that
+//! comes twice.
+
+use crate::names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec, same, starts_with};
+
+ghost { from std.List use Perm };
+ghost { from native.List use get_elem? };
+
+/// A ref as the remote listed it: exo_smart's `RemoteRef` without the id the server
+/// says a tag peels to, which a mirror never takes.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    pub name: String,
+    /// The object, as the remote wrote it; `None` for an unborn HEAD.
+    pub oid: Option<String>,
+    /// The ref this one is a symbolic ref to (`HEAD` to a branch).
+    pub symref_target: Option<String>,
+}
+
+/// A ref to write: its full name, its object id as lowercase hex, and for an annotated
+/// tag the id it peels to.
+pub type Ref = (String, String, Option<String>);
+
+/// The refs a mirror should hold after a fetch, sorted by name, each with its object
+/// (the peeled id is left `None`: it is read from the objects once they are in the
+/// mirror, never taken from the server); the branch the remote's HEAD names, if any, and
+/// whether that branch is unborn (an empty repository); or the object a detached HEAD
+/// names.
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    pub refs: Vec<Ref>,
+    pub head: Option<String>,
+    pub head_unborn: bool,
+    pub head_detached: Option<String>,
+}
+
+/// Why the remote's listing is refused.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// A name git would not take, which would be read as a path under the mirror.
+    BadName(String),
+    /// An id that is not 40 or 64 lowercase hex digits.
+    BadId(String),
+    /// A name listed twice.
+    Twice(String),
+}
+
+/// Chooses [`Wanted`] from what the remote listed.
+///
+/// On `Ok`, the refs are a permutation of `specs.wanted`: every listed ref that is not
+/// HEAD, that the mirror keeps and that has an object, with its name and id as listed.
+/// None is lost and none is invented. Every such ref had a name git takes and a
+/// well-formed id, and HEAD is what the listing says (`specs.heads_of`). A listing is
+/// refused only when one of those checks fails (`all_sound`) or two of the wanted refs
+/// have the same name (`Twice`, which comes only when `specs.distinct` fails): so a sound
+/// listing with distinct names is always taken.
+pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Refusal>
+    ensures exact {
+        (w : types.choose-Wanted) → result ≡ Ok w → Perm (specs.wanted tracked.now listed.now) w.refs
+    }
+    ensures sound {
+        (w : types.choose-Wanted) → result ≡ Ok w → specs.all_sound tracked.now listed.now ≡ true
+    }
+    ensures head {
+        (w : types.choose-Wanted) → result ≡ Ok w →
+          (w.head, w.head_unborn, w.head_detached) ≡ specs.heads_of listed.now
+    }
+    ensures refused {
+        (e : types.choose-Refusal) → result ≡ Err e →
+          (specs.all_sound tracked.now listed.now ≡ false) ⊎ ((name : List ℕ) × (e ≡ types.Twice name))
+    }
+    ensures twice {
+        (name : List ℕ) → result ≡ Err (types.Twice name) →
+          ¬ (specs.distinct (specs.wanted tracked.now listed.now))
+    }
+    ensures apart {
+        (w : types.choose-Wanted) (k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → result ≡ Ok w →
+          get_elem? w.refs k ≡ Some x → get_elem? w.refs (k + 1) ≡ Some y → specs.same x.0 y.0 ≡ false
+    }
+{
+    let mut refs: Vec<Ref> = Vec::new();
+    let mut head: Option<String> = None;
+    let mut head_unborn = false;
+    let mut head_detached: Option<String> = None;
+    for r in listed {
+        if same(r.name.as_bytes(), b"HEAD") {
+            match &r.symref_target {
+                Some(target) => {
+                    if starts_with(target.as_bytes(), b"refs/heads/") && is_safe_ref_name(target) {
+                        head = Some(target.clone());
+                        head_unborn = r.oid.is_none();
+                    }
+                }
+                None => {
+                    if let Some(hex) = &r.oid {
+                        if !is_oid(hex) {
+                            return Err(Refusal::BadId(hex.clone()));
+                        }
+                        head_detached = Some(hex.clone());
+                    }
+                }
+            }
+            continue;
+        }
+        if !keeps(tracked, &r.name) {
+            continue;
+        }
+        if !is_safe_ref_name(&r.name) {
+            return Err(Refusal::BadName(r.name.clone()));
+        }
+        if let Some(hex) = &r.oid {
+            if !is_oid(hex) {
+                return Err(Refusal::BadId(hex.clone()));
+            }
+            refs.push((r.name.clone(), hex.clone(), None));
+        }
+    }
+    refs.sort_unstable();
+    let mut i = 1;
+    'twice: while i < refs.len() {
+        if same(refs[i - 1].0.as_bytes(), refs[i].0.as_bytes()) {
+            return Err(Refusal::Twice(refs[i].0.clone()));
+        }
+        i += 1;
+    }
+    Ok(Wanted {
+        refs,
+        head,
+        head_unborn,
+        head_detached,
+    })
+}
+
+/// Whether one of `refs` is named `name`.
+fn has_name(refs: &[Ref], name: &str) -> bool
+    ensures { result ≡ specs.has_name refs.now name.now }
+{
+    for r in refs {
+        if same(r.0.as_bytes(), name.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// What HEAD should name after the fetch: the remote's default branch when the mirror
+/// has it (the reference's `point_head_at`); in a new clone, that branch even when it is
+/// unborn (an empty repository), or the object a detached HEAD names, as
+/// `git clone --bare` gives them. Otherwise `None`: HEAD stays as it is.
+pub fn head_for(wanted: &Wanted, cloning: bool) -> Option<String>
+    ensures named {
+        (h : List ℕ) → result ≡ Some h →
+          ((wanted.now.head ≡ Some h) × (specs.has_name wanted.now.refs h ≡ true))
+          ⊎ ((cloning ≡ true) × (wanted.now.head ≡ Some h) × (wanted.now.head_unborn ≡ true))
+          ⊎ ((cloning ≡ true) × (wanted.now.head ≡ None) × (wanted.now.head_detached ≡ Some h))
+    }
+    ensures follows {
+        (b : List ℕ) → wanted.now.head ≡ Some b → specs.has_name wanted.now.refs b ≡ true → result ≡ Some b
+    }
+    ensures unborn {
+        (b : List ℕ) → cloning ≡ true → wanted.now.head ≡ Some b → wanted.now.head_unborn ≡ true → result ≡ Some b
+    }
+    ensures detached {
+        (d : List ℕ) → cloning ≡ true → wanted.now.head ≡ None → wanted.now.head_detached ≡ Some d → result ≡ Some d
+    }
+{
+    match &wanted.head {
+        Some(branch) => {
+            if has_name(&wanted.refs, branch) || (cloning && wanted.head_unborn) {
+                return Some(branch.clone());
+            }
+            None
+        }
+        None => {
+            if cloning {
+                if let Some(oid) = &wanted.head_detached {
+                    return Some(oid.clone());
+                }
+            }
+            None
+        }
+    }
+}
+
+/// Whether `items` holds `name`, byte for byte.
+fn holds(items: &[String], name: &str) -> bool {
+    for item in items {
+        if same(item.as_bytes(), name.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The prefixes `ls-refs` is asked for: the kept namespaces and each tracked ref
+/// elsewhere (a prefix; `choose_listed` keeps only exact names).
+pub fn prefixes(tracked: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    out.push(String::from("refs/heads/"));
+    out.push(String::from("refs/tags/"));
+    out.push(String::from("refs/notes/"));
+    for name in tracked {
+        if needs_own_refspec(name) && !holds(&out, name) {
+            out.push(name.clone());
+        }
+    }
+    out
+}

@@ -1,0 +1,25 @@
+//! The text of `packed-refs`, as git writes it. Total and proved equal to its twin.
+
+use crate::choose::Ref;
+
+/// `packed-refs` for `refs` (sorted by name, each with its object and, for an annotated
+/// tag, the object it peels to), in the form git writes: the traits line, then
+/// `<id> <name>` lines, each annotated tag followed by `^<peeled id>`.
+pub fn packed_refs_text(refs: &[Ref]) -> String
+    ensures { result ≡ specs.packed_text refs.now }
+{
+    let mut out = String::new();
+    out.push_str("# pack-refs with: peeled fully-peeled sorted \n");
+    for r in refs {
+        out.push_str(&r.1);
+        out.push_str(" ");
+        out.push_str(&r.0);
+        out.push_str("\n");
+        if let Some(p) = &r.2 {
+            out.push_str("^");
+            out.push_str(p);
+            out.push_str("\n");
+        }
+    }
+    out
+}
