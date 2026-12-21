@@ -3,7 +3,9 @@
 
 export { LiveHost } from './LiveHost';
 export { TraceDrawer } from './TraceDrawer';
-export { createEventStream, eventsRouteAvailable } from './stream';
+export { createEventStream } from './stream';
+export { createLiveSource, liveBackendServed } from './source';
+export { fetchTracePage } from './trace';
 export { createFixtureSource, FIXTURE_EVENTS, finishedCall } from './fixture';
 export { useLiveTrace } from './useLiveTrace';
 export type { LiveEvent, LiveSource, Place } from './types';

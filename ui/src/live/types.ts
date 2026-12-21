@@ -1,6 +1,5 @@
-// Live activity events (design spec 8.6 and 16). The page reads GET /api/events as a
-// fetch stream so it can send Authorization. Until that route is on main, the same
-// shapes come from the fixture stream.
+// Live activity events (design spec 8.6 and 16). The page loads GET /api/trace, then
+// reads GET /api/events as a fetch stream so it can send Authorization.
 
 /** A place an event names: a note, a span of code, a commit, or a repository. */
 export interface Place {

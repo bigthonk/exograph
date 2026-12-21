@@ -1,6 +1,6 @@
-// A fixture stream of live calls, used until GET /api/events is on main. The events
-// match the trace drawer wireframe (design spec 13.8): an agent searches, reads, walks
-// links and writes, over stdio and HTTP.
+// A fixture stream of live calls for tests. The events match the trace drawer
+// wireframe (design spec 13.8): an agent searches, reads, walks links and writes,
+// over stdio and HTTP.
 
 import type { LiveEvent, LiveSource, StreamHandlers } from './types';
 

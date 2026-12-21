@@ -46,7 +46,7 @@ function StepRow({
   onSelect: (event: LiveEvent) => void;
 }) {
   const name = agentName(event);
-  const tone = agentTone(name);
+  const tone = agentTone(event);
   return (
     <li>
       <button
@@ -84,10 +84,12 @@ export function TraceDrawer({
   onSelect: (event: LiveEvent) => void;
 }) {
   const titleId = useId();
+  const panelId = `${titleId}-panel`;
   const handleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
-  const opener = useRef<Element | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
   const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
@@ -104,12 +106,22 @@ export function TraceDrawer({
 
   useEffect(() => {
     if (open) {
-      opener.current = document.activeElement;
+      const active = document.activeElement;
+      if (
+        !opener.current &&
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active.isConnected
+      ) {
+        opener.current = active;
+      }
       panelRef.current?.focus();
-    } else if (opener.current instanceof HTMLElement) {
-      opener.current.focus();
+    } else if (wasOpen.current) {
+      const target = opener.current?.isConnected === true ? opener.current : handleRef.current;
+      target?.focus();
       opener.current = null;
     }
+    wasOpen.current = open;
   }, [open]);
 
   useEffect(() => {
@@ -137,6 +149,7 @@ export function TraceDrawer({
       {open ? (
         <div
           ref={panelRef}
+          id={panelId}
           tabIndex={-1}
           className="flex h-80 flex-col outline-none"
           onKeyDown={(event) => {
@@ -161,9 +174,10 @@ export function TraceDrawer({
               <span className="text-xs text-warning">Some earlier steps were dropped</span>
             ) : null}
             <div className="ml-auto flex items-center gap-2">
-              <label className="flex items-center gap-2 text-xs text-fg-muted">
+              <label className="flex min-h-6 items-center gap-2 text-xs text-fg-muted">
                 <input
                   type="checkbox"
+                  className="size-6"
                   checked={trace.showOwn}
                   onChange={(event) => {
                     trace.setShowOwn(event.target.checked);
@@ -175,7 +189,7 @@ export function TraceDrawer({
                 variant="ghost"
                 className="h-8"
                 aria-pressed={trace.paused}
-                aria-label="Pause the live trace"
+                aria-label={trace.paused ? 'Resume the live trace' : 'Pause the live trace'}
                 onClick={() => {
                   trace.setPaused(!trace.paused);
                 }}
@@ -185,7 +199,7 @@ export function TraceDrawer({
               <Button
                 variant="ghost"
                 className="h-8"
-                aria-label="Replay this session"
+                aria-label={trace.replaying ? 'Stop replay' : 'Replay this session'}
                 onClick={() => {
                   if (trace.replaying) trace.stopReplay();
                   else trace.replay();
@@ -262,8 +276,9 @@ export function TraceDrawer({
           type="button"
           className="flex h-10 w-full items-center gap-3 px-4 text-left text-md text-fg hover:bg-surface-2"
           aria-expanded={false}
-          aria-controls={titleId}
+          aria-controls={panelId}
           onClick={() => {
+            opener.current = handleRef.current;
             onOpenChange(true);
           }}
         >

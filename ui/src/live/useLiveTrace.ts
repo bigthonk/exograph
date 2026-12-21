@@ -58,6 +58,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const [gap, setGap] = useState(false);
   const [generation, setGeneration] = useState(0);
   const pausedRef = useRef(paused);
+  const showOwnRef = useRef(showOwn);
   const lastSpoken = useRef(0);
   const replayTimer = useRef<number | null>(null);
 
@@ -66,9 +67,13 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   }, [paused]);
 
   useEffect(() => {
+    showOwnRef.current = showOwn;
+  }, [showOwn]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
-    const source = resolveLiveSource(injected);
+    const source = resolveLiveSource(injected, showOwn);
     source.start(
       {
         onOpen: () => {
@@ -84,11 +89,15 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
             const next = [...prev, event];
             return next.length > MAX_EVENTS ? next.slice(next.length - MAX_EVENTS) : next;
           });
-          if (pausedRef.current) setHeld((n) => n + 1);
-          const now = Date.now();
-          if (now - lastSpoken.current >= ANNOUNCE_MS) {
-            lastSpoken.current = now;
-            setAnnouncement(spokenSummary(event));
+          const hiddenOwn = event.via === 'ui' && !showOwnRef.current;
+          if (!hiddenOwn) {
+            setSession(event.session);
+            if (pausedRef.current) setHeld((n) => n + 1);
+            const now = Date.now();
+            if (now - lastSpoken.current >= ANNOUNCE_MS) {
+              lastSpoken.current = now;
+              setAnnouncement(spokenSummary(event));
+            }
           }
         },
         onReset: () => {
@@ -117,7 +126,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       cancelled = true;
       controller.abort();
     };
-  }, [injected, generation]);
+  }, [injected, generation, showOwn]);
 
   const sourceEvents = replayed ?? events;
   const visible = useMemo(

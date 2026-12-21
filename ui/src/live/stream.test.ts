@@ -97,4 +97,132 @@ describe('the events stream', () => {
     });
     controller.abort();
   });
+
+  it('resumes with Last-Event-ID after the stream ends', async () => {
+    const event = {
+      seq: 1,
+      t: '2026-12-21T14:02:11.000Z',
+      session: 's1',
+      tool: 'search',
+      ok: true,
+      ms: 8,
+    };
+    let calls = 0;
+    const fetch = vi.fn<typeof globalThis.fetch>(() => {
+      calls += 1;
+      const body =
+        calls === 1
+          ? sseBody([`id: ab-1\nevent: call\ndata: ${JSON.stringify(event)}\n\n`])
+          : sseBody([]);
+      return Promise.resolve(
+        new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+      );
+    });
+    const source = createEventStream({ fetch, getToken: () => 't' });
+    const controller = new AbortController();
+    source.start(
+      {
+        onEvent: () => undefined,
+        onReset: () => undefined,
+        onGap: () => undefined,
+        onOpen: () => undefined,
+        onLost: () => undefined,
+        onDenied: () => undefined,
+      },
+      controller.signal,
+    );
+    await vi.waitFor(
+      () => {
+        expect(fetch.mock.calls.length).toBeGreaterThan(1);
+      },
+      { timeout: 3000 },
+    );
+    const second = fetch.mock.calls[1]?.[1];
+    expect(new Headers(second?.headers).get('Last-Event-ID')).toBe('ab-1');
+    controller.abort();
+  });
+
+  it('continues from a newest cursor with from=', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(
+        new Response(sseBody([]), {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      ),
+    );
+    const source = createEventStream({ fetch, getToken: () => 't', from: 'ab-2' });
+    const controller = new AbortController();
+    source.start(
+      {
+        onEvent: () => undefined,
+        onReset: () => undefined,
+        onGap: () => undefined,
+        onOpen: () => undefined,
+        onLost: () => undefined,
+        onDenied: () => undefined,
+      },
+      controller.signal,
+    );
+    await vi.waitFor(() => {
+      expect(fetch).toHaveBeenCalled();
+    });
+    expect(fetch.mock.calls[0]?.[0]).toBe('/api/events?from=ab-2');
+    controller.abort();
+  });
+
+  it('signs out on 401 and treats 403 as a lost stream', async () => {
+    const denied: string[] = [];
+    let lost = 0;
+    const fetch401 = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response('', { status: 401 })),
+    );
+    const source401 = createEventStream({ fetch: fetch401, getToken: () => 't' });
+    const first = new AbortController();
+    source401.start(
+      {
+        onEvent: () => undefined,
+        onReset: () => undefined,
+        onGap: () => undefined,
+        onOpen: () => undefined,
+        onLost: () => {
+          lost += 1;
+        },
+        onDenied: (message) => {
+          denied.push(message);
+        },
+      },
+      first.signal,
+    );
+    await vi.waitFor(() => {
+      expect(denied).toEqual(['unauthorized']);
+    });
+    first.abort();
+
+    const fetch403 = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(new Response('', { status: 403 })),
+    );
+    const source403 = createEventStream({ fetch: fetch403, getToken: () => 't' });
+    const second = new AbortController();
+    source403.start(
+      {
+        onEvent: () => undefined,
+        onReset: () => undefined,
+        onGap: () => undefined,
+        onOpen: () => undefined,
+        onLost: () => {
+          lost += 1;
+        },
+        onDenied: (message) => {
+          denied.push(message);
+        },
+      },
+      second.signal,
+    );
+    await vi.waitFor(() => {
+      expect(lost).toBe(1);
+    });
+    expect(denied).toEqual(['unauthorized']);
+    second.abort();
+  });
 });

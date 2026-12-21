@@ -2,6 +2,7 @@
 
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { SessionProvider } from '../app/session';
@@ -10,21 +11,27 @@ import { fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { createFixtureSource, finishedCall, FIXTURE_EVENTS } from './fixture';
 import { LiveHost } from './LiveHost';
+import type { LiveSource } from './types';
 
-function renderHost(source = createFixtureSource({ delayMs: 0, gapMs: 0 })) {
+function renderHost(
+  source: LiveSource = createFixtureSource({ delayMs: 0, gapMs: 0 }),
+  path = '/atlas',
+) {
   render(
     <ThemeProvider>
       <SessionProvider client={fakeClient()}>
-        <KeyboardContext.Provider
-          value={{
-            characterKeys: true,
-            setCharacterKeys: () => undefined,
-            overlayOpen: false,
-            openKeyboardMap: () => undefined,
-          }}
-        >
-          <LiveHost source={source} />
-        </KeyboardContext.Provider>
+        <MemoryRouter initialEntries={[path]}>
+          <KeyboardContext.Provider
+            value={{
+              characterKeys: true,
+              setCharacterKeys: () => undefined,
+              overlayOpen: false,
+              openKeyboardMap: () => undefined,
+            }}
+          >
+            <LiveHost source={source} />
+          </KeyboardContext.Provider>
+        </MemoryRouter>
       </SessionProvider>
     </ThemeProvider>,
   );
@@ -92,6 +99,9 @@ describe('the live trace drawer', () => {
     await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
     source.emit(finishedCall({ seq: 9, tool: 'read', args_summary: 'Refund window' }));
     expect(await screen.findByText(/1 waiting/)).toBeInTheDocument();
+    expect(screen.getByRole('log', { name: 'Live trace' })).toHaveTextContent('Refund window');
+    await user.click(screen.getByRole('button', { name: 'Resume the live trace' }));
+    expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
   });
 
   it("hides the viewer's own UI calls until Show my own calls is on", async () => {
@@ -114,10 +124,21 @@ describe('the live trace drawer', () => {
 
   it('says when the live connection is lost, and Retry reconnects', async () => {
     const user = userEvent.setup();
-    renderHost(createFixtureSource({ events: [], delayMs: 0, dropAfter: 0 }));
+    let starts = 0;
+    const source: LiveSource = {
+      start(handlers) {
+        starts += 1;
+        handlers.onOpen();
+        if (starts === 1) handlers.onLost();
+        else handlers.onEvent(finishedCall({ seq: 1, tool: 'search', args_summary: 'refund' }));
+      },
+    };
+    renderHost(source);
     await user.click(await screen.findByRole('button', { name: /trace/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Live connection lost');
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    expect(log).toHaveTextContent('search');
   });
 
   it('opens and closes with t, and Escape closes the open drawer', async () => {
@@ -129,6 +150,29 @@ describe('the live trace drawer', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /trace/i })).toBeInTheDocument();
+  });
+
+  it('keeps the latest session when older calls belong to another one', async () => {
+    const older = finishedCall({
+      seq: 1,
+      session: 'sess-old',
+      tool: 'search',
+      args_summary: 'old',
+    });
+    const newer = finishedCall({
+      seq: 2,
+      session: 'sess-new',
+      tool: 'read',
+      args_summary: 'Refund window',
+    });
+    renderHost(createFixtureSource({ events: [older, newer], delayMs: 0, gapMs: 0 }));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    const log = await screen.findByRole('log', { name: 'Live trace' });
+    await waitFor(() => {
+      expect(log).toHaveTextContent('Refund window');
+    });
+    expect(log).not.toHaveTextContent('old');
   });
 
   it('replays the session without calling the tools again', async () => {
@@ -157,5 +201,41 @@ describe('the live trace drawer', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /trace/i }));
     expect(screen.getByRole('status')).toHaveTextContent('Connecting to live activity');
+  });
+
+  it('returns focus to the handle after the drawer closes', async () => {
+    const user = userEvent.setup();
+    renderHost();
+    const handle = await screen.findByRole('button', { name: /trace/i });
+    await user.click(handle);
+    await screen.findByRole('log', { name: 'Live trace' });
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('button', { name: /trace/i })).toHaveFocus();
+  });
+
+  it('does not toggle with t away from the atlas', async () => {
+    const user = userEvent.setup();
+    renderHost(createFixtureSource({ delayMs: 0, gapMs: 0 }), '/search');
+    await screen.findByRole('button', { name: /trace/i });
+    await user.keyboard('t');
+    expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+  });
+
+  it('does not announce or count a hidden UI call', async () => {
+    const source = createFixtureSource({ events: [], delayMs: 10_000 });
+    renderHost(source);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+    source.emit(
+      finishedCall({
+        seq: 3,
+        tool: 'search',
+        via: 'ui',
+        args_summary: 'secret',
+      }),
+    );
+    expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/secret/)).not.toBeInTheDocument();
   });
 });

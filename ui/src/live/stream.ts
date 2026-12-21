@@ -13,6 +13,11 @@ export interface StreamOptions {
   fetch?: typeof globalThis.fetch;
   /** First connection asks for every event still kept, then live. */
   fromOldest?: boolean;
+  /**
+   * First connection continues after this cursor (`GET /api/events?from=<newest>`).
+   * Last-Event-ID still wins on a reconnect.
+   */
+  from?: string;
   /** Include the viewer's own UI calls (`via: ui`). */
   own?: boolean;
   baseUrl?: string;
@@ -85,15 +90,10 @@ async function readStream(
   return 'ended';
 }
 
-/** True when the route is not served (scaffold main still reserves /api/events). */
-export function isMissingRoute(status: number): boolean {
-  return status === 404;
-}
-
 export function createEventStream(options: StreamOptions = {}): LiveSource {
   const getToken = options.getToken ?? readToken;
   const fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const fromOldest = options.fromOldest ?? true;
+  const fromOldest = options.fromOldest ?? options.from === undefined;
   const baseUrl = options.baseUrl ?? '';
 
   return {
@@ -108,7 +108,10 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
           if (token) headers['Authorization'] = `Bearer ${token}`;
           if (lastId.current) headers['Last-Event-ID'] = lastId.current;
           const params = new URLSearchParams();
-          if (!lastId.current && fromOldest) params.set('from', 'oldest');
+          if (!lastId.current) {
+            if (options.from) params.set('from', options.from);
+            else if (fromOldest) params.set('from', 'oldest');
+          }
           if (options.own) params.set('own', '1');
           const query = params.toString();
           const url = `${baseUrl}/api/events${query ? `?${query}` : ''}`;
@@ -133,8 +136,12 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
             attempt += 1;
             continue;
           }
-          if (response.status === 401 || response.status === 403) {
+          if (response.status === 401) {
             handlers.onDenied('unauthorized');
+            return;
+          }
+          if (response.status === 403) {
+            handlers.onLost();
             return;
           }
           if (!response.ok) {
@@ -176,36 +183,4 @@ export function createEventStream(options: StreamOptions = {}): LiveSource {
       void run();
     },
   };
-}
-
-/**
- * Asks once whether `/api/events` is served. A 404 means the activity backend is not
- * on this server yet, and the drawer stays on the fixture stream.
- */
-export async function eventsRouteAvailable(
-  fetchImpl: typeof globalThis.fetch = globalThis.fetch.bind(globalThis),
-  getToken: () => string | null = readToken,
-): Promise<boolean> {
-  const headers: Record<string, string> = { Accept: 'text/event-stream' };
-  const token = getToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => {
-    controller.abort();
-  }, 400);
-  try {
-    const response = await fetchImpl('/api/events', {
-      method: 'GET',
-      headers,
-      credentials: 'omit',
-      cache: 'no-store',
-      signal: controller.signal,
-    });
-    if (response.body) await response.body.cancel();
-    return !isMissingRoute(response.status);
-  } catch {
-    return false;
-  } finally {
-    window.clearTimeout(timer);
-  }
 }

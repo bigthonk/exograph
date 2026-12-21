@@ -2,6 +2,7 @@
 // `t` toggles the drawer when character keys are on and nothing is being typed.
 
 import { useCallback, useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
 
 import { useSession } from '../app/session-context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
@@ -17,17 +18,23 @@ export function LiveHost({
   onSelect?: (event: LiveEvent) => void;
 }) {
   const { signOut } = useSession();
+  const { pathname } = useLocation();
   const trace = useLiveTrace(source);
   const [open, setOpen] = useState(false);
   const toggle = useCallback(() => {
     setOpen((value) => !value);
   }, []);
+  const onAtlas = pathname === '/atlas' || pathname.startsWith('/atlas/');
 
-  useCharacterKeys({
-    t: () => {
-      toggle();
-    },
-  });
+  useCharacterKeys(
+    onAtlas
+      ? {
+          t: () => {
+            toggle();
+          },
+        }
+      : {},
+  );
 
   useEffect(() => {
     if (!open) return;

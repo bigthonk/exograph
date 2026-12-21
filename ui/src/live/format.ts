@@ -10,12 +10,15 @@ export function agentName(event: LiveEvent): string {
   return raw.replace(/^(agent|person):/, '');
 }
 
-/** A stable colour slot from the agent name, so the same agent keeps the same mark. */
-export function agentTone(name: string): 'ai' | 'human' | 'accent' {
-  if (name.startsWith('person') || name === 'ada' || name === 'alice') return 'human';
+/** Human or AI from the chain prefix; a second AI slot keeps neighbouring agents apart. */
+export function agentTone(event: LiveEvent): 'ai' | 'human' | 'accent' {
+  const chain = event.chain;
+  const last = chain && chain.length > 0 ? chain[chain.length - 1] : undefined;
+  if (last?.startsWith('person:')) return 'human';
+  const name = agentName(event);
   let hash = 0;
-  for (let i = 0; i < name.length; i += 1) hash = (hash + name.charCodeAt(i) * (i + 1)) % 3;
-  return hash === 0 ? 'ai' : hash === 1 ? 'accent' : 'ai';
+  for (let i = 0; i < name.length; i += 1) hash = (hash + name.charCodeAt(i) * (i + 1)) % 2;
+  return hash === 0 ? 'ai' : 'accent';
 }
 
 function shortId(id: string): string {
