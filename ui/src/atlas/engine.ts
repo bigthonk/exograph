@@ -454,16 +454,22 @@ export class AtlasEngine {
     const still = readDuration('--duration-fast') === 0;
     const duration = still ? STILL_PULSE_MS : Math.max(240, readDuration('--duration-live') || 480);
     const from = pulse.from ? this.placeAt(pulse.from) : null;
+    // Places drawn at one point (notes of a vault not loaded fall back to its island)
+    // pulse once, and take one of their region's pulses.
+    const points = new Set<string>();
     for (const place of pulse.places) {
       const at = this.placeAt(place);
       if (!at) continue;
+      const point = `${String(at.x)},${String(at.y)}`;
+      if (points.has(point)) continue;
+      points.add(point);
       // At most 3 pulses a second in any one region (spec 8.6).
       const log = (this.pulseLog.get(at.region) ?? []).filter((t) => now - t < 1000);
       if (log.length >= PULSES_PER_SECOND) continue;
       log.push(now);
       this.pulseLog.set(at.region, log);
       const live: LivePulse = { kind: pulse.kind, x: at.x, y: at.y, r: at.r, progress: 0, still };
-      if (from && (pulse.kind === 'traverse' || pulse.kind === 'write') && !still) {
+      if (from && (pulse.kind === 'traverse' || pulse.kind === 'evidence') && !still) {
         live.fromX = from.x;
         live.fromY = from.y;
       }

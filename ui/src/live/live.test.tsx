@@ -379,6 +379,225 @@ describe('the live trace drawer', () => {
     }
   });
 
+  it('neither follows nor replays onto the atlas a lookup loaded from history', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const published: Array<{ event: LiveEvent; replayed: boolean }> = [];
+    const unsubscribe = subscribeLiveEvents((event, meta) => {
+      published.push({ event, replayed: meta.replayed });
+    });
+    try {
+      const agentCall = finishedCall({
+        seq: 2,
+        t: '2026-12-21T10:00:00Z',
+        session: 'sess-agent',
+        tool: 'search',
+        args_summary: 'agent',
+      });
+      // The viewer's own search, older than the agent's call.
+      const ownCall = finishedCall({
+        seq: 1,
+        t: '2026-12-21T09:59:59Z',
+        session: 'sess-me',
+        tool: 'search',
+        via: 'ui',
+        args_summary: 'mine',
+      });
+      // A lookup of an earlier page load, newest in the history: nothing asked in this tab.
+      const lookup = finishedCall({
+        seq: 3,
+        t: '2026-12-21T10:00:05Z',
+        session: 'sess-me',
+        tool: 'links',
+        via: 'ui',
+        args_summary: 'lookup',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      // As the server does: the viewer's own calls come only once asked for, when the
+      // stream starts again with "Show my own calls" on.
+      let starts = 0;
+      const source: LiveSource = {
+        start(handlers) {
+          starts += 1;
+          if (starts > 1) handlers.onEvent(ownCall);
+          handlers.onEvent(agentCall);
+          if (starts > 1) handlers.onEvent(lookup);
+          handlers.onOpen();
+        },
+      };
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      renderHost(source);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+      const log = await screen.findByRole('log', { name: 'Live trace' });
+      const listed = () =>
+        within(log)
+          .getAllByRole('listitem')
+          .map((li) => li.textContent);
+      // Following: the agent's session, not the newer lookup's.
+      await waitFor(() => {
+        expect(listed()).toEqual([expect.stringContaining('agent')]);
+      });
+      // The viewer's session replays its own search, but not the lookup.
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Session' }), 'sess-me');
+      expect(listed()).toEqual([
+        expect.stringContaining('mine'),
+        expect.stringContaining('lookup'),
+      ]);
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(published.filter((p) => p.replayed).map((p) => p.event)).toEqual([ownCall]);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
+    }
+  });
+
+  it('never follows a lookup’s session: not as it arrives, on resume or following again', async () => {
+    let handlers: Parameters<LiveSource['start']>[0] | null = null;
+    const source: LiveSource = {
+      start(next) {
+        handlers = next;
+        next.onOpen();
+      },
+    };
+    const user = userEvent.setup();
+    renderHost(source);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+    const lookup = (seq: number) =>
+      finishedCall({
+        seq,
+        session: 'sess-me',
+        tool: 'links',
+        via: 'ui',
+        args_summary: 'lookup',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+    act(() => {
+      handlers?.onEvent(
+        finishedCall({ seq: 1, session: 'sess-agent', tool: 'search', args_summary: 'agent' }),
+      );
+      handlers?.onEvent(lookup(2));
+    });
+    const log = screen.getByRole('log', { name: 'Live trace' });
+    const listed = () =>
+      within(log)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent);
+    expect(listed()).toEqual([expect.stringContaining('agent')]);
+    await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+    act(() => {
+      handlers?.onEvent(lookup(3));
+    });
+    await user.click(screen.getByRole('button', { name: 'Resume the live trace' }));
+    expect(listed()).toEqual([expect.stringContaining('agent')]);
+    const chooser = screen.getByRole('combobox', { name: 'Session' });
+    await user.selectOptions(chooser, 'sess-me');
+    expect(listed()).toEqual([
+      expect.stringContaining('lookup'),
+      expect.stringContaining('lookup'),
+    ]);
+    await user.selectOptions(chooser, '');
+    expect(listed()).toEqual([expect.stringContaining('agent')]);
+  });
+
+  it('replays the atlas’s evidence lookups in the list without painting them', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const published: Array<{ event: LiveEvent; replayed: boolean }> = [];
+    const unsubscribe = subscribeLiveEvents((event, meta) => {
+      published.push({ event, replayed: meta.replayed });
+    });
+    try {
+      const agentCall = finishedCall({ seq: 2, tool: 'search', args_summary: 'agent' });
+      // In the same session, so the replay plays it.
+      const lookup = finishedCall({
+        seq: 3,
+        tool: 'links',
+        via: 'ui',
+        args_summary: 'lookup',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      let handlers: Parameters<LiveSource['start']>[0] | null = null;
+      const source: LiveSource = {
+        start(next) {
+          handlers = next;
+          next.onOpen();
+        },
+      };
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      renderHost(source);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+      act(() => {
+        handlers?.onEvent(agentCall);
+        handlers?.onEvent(lookup);
+      });
+      const log = screen.getByRole('log', { name: 'Live trace' });
+      expect(within(log).getAllByRole('listitem')).toHaveLength(2);
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(
+        within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
+      ).toHaveLength(2);
+      expect(published.filter((p) => p.replayed).map((p) => p.event)).toEqual([agentCall]);
+    } finally {
+      unsubscribe();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the drawer on the agent’s session, and paints nothing, for the atlas’s evidence lookups', async () => {
+    const published: LiveEvent[] = [];
+    const unsubscribe = subscribeLiveEvents((event) => {
+      published.push(event);
+    });
+    try {
+      let handlers: Parameters<LiveSource['start']>[0] | null = null;
+      const source: LiveSource = {
+        start(next) {
+          handlers = next;
+          next.onOpen();
+        },
+      };
+      const user = userEvent.setup();
+      renderHost(source);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      await user.click(await screen.findByRole('checkbox', { name: 'Show my own calls' }));
+      const agentCall = finishedCall({
+        seq: 2,
+        tool: 'search',
+        args_summary: 'agent',
+        session: 'sess-agent',
+      });
+      const lookup = finishedCall({
+        seq: 3,
+        tool: 'links',
+        via: 'ui',
+        session: 'sess-ui',
+        args_summary: 'lookup',
+        subject: { kind: 'note', vault: 'org', note: 'handbook.md', line_id: 'l1' },
+      });
+      act(() => {
+        handlers?.onEvent(agentCall);
+        handlers?.onEvent(lookup);
+      });
+      // The drawer stays on the agent's session; the lookup paints nothing.
+      const log = screen.getByRole('log', { name: 'Live trace' });
+      expect(
+        within(log)
+          .getAllByRole('listitem')
+          .map((li) => li.textContent),
+      ).toEqual([expect.stringContaining('agent')]);
+      expect(published).toEqual([agentCall]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
   it('hands the atlas its live calls: not the history, nor hidden calls of the viewer', async () => {
     const published: LiveEvent[] = [];
     const unsubscribe = subscribeLiveEvents((event) => {

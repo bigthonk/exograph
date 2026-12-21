@@ -363,7 +363,7 @@ export default function AtlasPage() {
   // While on, events paint on the map. Until M4's routes are served, Live is hidden.
   const liveServed = liveBackendServed();
   const live = liveServed && loc.live;
-  useLiveFiring(live);
+  useLiveFiring(live, api);
   const toggleLive = useCallback(() => {
     update({ live: !locRef.current.live });
   }, [update]);

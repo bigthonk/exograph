@@ -68,7 +68,7 @@ function pulse(kind: AtlasPulse['kind'], places: FiringPlace[], from?: FiringPla
 /**
  * The pulse for one event (spec 8.6): `search` pulses its hits; `read`, `map`, `symbol`
  * and `history` make the note or reef glow; `links` runs from the subject to each target;
- * `note_append` grows the new line in its note, with a trail back to the subject; a
+ * `note_append` grows the new line in its note (its evidence trails are evidence.ts's); a
  * refused call marks the caller. Other failures, and events with no place, paint nothing.
  */
 export function pulseFor(event: LiveEvent): AtlasPulse | null {
@@ -84,10 +84,9 @@ export function pulseFor(event: LiveEvent): AtlasPulse | null {
     case 'links':
       return pulse('traverse', touched, subject);
     case 'note_append':
-      // Spec 8.6 runs the trails to the evidence nodes of `links kind: ["evidence"]`
-      // called as the viewer. Until the atlas asks for those, the trail runs to the
-      // subject the write started from.
-      return pulse('write', distinct([written(event)]), subject);
+      // The new line grows in its note; its evidence trails follow once `links` answers
+      // (evidence.ts).
+      return pulse('write', distinct([written(event)]));
     default:
       // read, map, symbol, history, and any tool the table does not name: a glow.
       return pulse('read', touched.length > 0 ? touched : distinct([subject]));
