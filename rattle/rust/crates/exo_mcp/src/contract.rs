@@ -1,7 +1,7 @@
 //! `docs/contract/tools-v2.json`, copied as it was when this crate was written (contract
 //! 7.6). Rattle's `include_str!` reads only literal paths inside the crate, so the text
-//! is here as a constant; `tests::contract::the_copy_is_the_file` compares it byte for
-//! byte with the file in the repository when the file is there.
+//! is here as a constant. The cargo integration test `tests/contract.rs` compares it
+//! byte for byte with the file in the repository.
 //!
 //! To refresh it: replace everything between the two `r##"` and `"##` marks with the
 //! file's bytes.

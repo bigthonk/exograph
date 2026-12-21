@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn reference() -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/release/exograph");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../target/release/exograph");
     if path.is_file() {
         Some(path)
     } else {

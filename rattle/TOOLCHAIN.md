@@ -3,7 +3,8 @@
 **Status on 2026-12-19: nothing here has been run with Rattle.** The compiler is still
 bootstrapping, so every command below that calls `bazel` or `rattle` is **untested**. The
 commands come from Rattle's own docs, which are cited for each step. The only check that
-has run is cargo: `cargo test --workspace -j 4` passes 1,256 tests with no warnings.
+has run is cargo: `cargo test --workspace -j 4` (now run in `rust/`) passes 1,256 tests
+with no warnings.
 
 Rattle runs only on x86-64 Linux with AVX2 (Rattle `README.md`, "Limitations" and
 "Getting started"). On this Mac that means a Docker container that QEMU emulates.

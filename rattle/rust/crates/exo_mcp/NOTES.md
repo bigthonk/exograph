@@ -168,8 +168,8 @@ The eight tools of `tools-v2.json` in the contract's order, each
 `{"name","description","inputSchema","annotations"}`: `$ref` inlined, validation-only
 keywords dropped (`served`), schema keys sorted, annotations in the order
 `readOnlyHint, destructiveHint, idempotentHint, openWorldHint`. The file is embedded as
-`contract::TOOLS_V2_JSON`; `tests::contract::the_copy_is_the_file` compares it byte for
-byte with `docs/contract/tools-v2.json` when that file is there, and
+`contract::TOOLS_V2_JSON`; the cargo integration test `tests/contract.rs` compares it
+byte for byte with `docs/contract/tools-v2.json` and fails if it cannot read the file, and
 `the_list_is_the_reference_binarys` pins the `tools` array to the reference binary's
 (12,718 bytes, FNV-1a-64 `c4b1fff7a8d9fd9b`). No pagination: `cursor` is ignored.
 

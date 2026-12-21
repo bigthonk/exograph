@@ -1,7 +1,7 @@
 # exo_syntax
 
 Definitions, unresolved references and package rows found in file contents, without a
-grammar library. The Rust reference (`../../../src/syntax`) parses with tree-sitter and
+grammar library. The Rust reference (`../../../../src/syntax`) parses with tree-sitter and
 its C grammars; Rattle has no C, so each language here is a hand-written lexer with a
 scanner on top. The output mirrors the reference's `sym`, `ref` and `dep` rows
 (`docs/contract/shard-v1.sql`).

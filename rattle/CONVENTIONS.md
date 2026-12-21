@@ -24,8 +24,9 @@ builder exists, every crate is written so that two toolchains accept it:
 2. **cargo, as the local check.** `cd rattle/rust && cargo test -p CRATE` must pass on
    this machine. This is the only compiler feedback available today, so use it constantly.
 
-Contracts and proofs come later: a file is renamed to `.rt`, gets `#![dialect(Rust)]`,
-and its `specs/` and `proofs/` folders are filled in.
+The crates in `rust/crates/` stay in the Rust dialect. Contracts and proofs go in the
+native rewrite instead: a crate in `rt/crates/NAME`, written in `.rt` with its `specs/`
+and `proofs/` filled in (`rt/crates/README.md`).
 
 ## Rules
 
