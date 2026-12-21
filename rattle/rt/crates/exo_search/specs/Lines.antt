@@ -5,11 +5,11 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, length, true, min, take, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
 from native.List use get_elem?, get_or
-from Rattle.exo_regex_rt.types use compile-Program
+from Rattle.exo_regex_rt.types use compile-Program, Regex
 from Rattle.exo_search_rt.types use matcher-Term, needle-Needle
 from Rattle.exo_search_rt.specs.Needle use Occurs
 pub from Rattle.core.specs.Text.Str use IsBoundary
-pub from Rattle.exo_regex_rt.specs use Accepts
+pub from Rattle.exo_regex_rt.specs use Accepts, AsciiWords, HirMatches
 pub from Rattle.core.specs.Text.Str use between
 
 -- The line feeds (byte 10) in `bytes`.
@@ -86,13 +86,17 @@ abbrev pub TermHolds : Option needle-Needle → compile-Program → List ℕ →
 TermHolds None program line = LineAccepts program line
 TermHolds (Some n) program line = (q : ℕ) × Occurs n line q
 
--- What a term's test is proved to accept: a line in which a literal's needle occurs.
--- For a regular expression, nothing yet (`exo_regex_rt`'s `find_at_with` is not proved
--- to find a match whenever there is one), so the clauses that use it say nothing of
--- regular expressions.
-abbrev pub TermHits : Option needle-Needle → compile-Program → List ℕ → Type 0
-TermHits None program line = false ≡ true
-TermHits (Some n) program line = (q : ℕ) × Occurs n line q
+-- What a term's test is proved to accept: a line in which a literal's needle occurs,
+-- or, for a regular expression whose word assertions take word characters to be ASCII
+-- (`AsciiWords`, the premise of `exo_regex_rt`'s `complete`), a line in which its
+-- pattern (the lowered tree the `Regex` keeps) matches a span that starts at a
+-- character boundary (`HirMatches`). A regular expression with Unicode word assertions
+-- hits nothing here.
+abbrev pub TermHits : Option needle-Needle → Regex → List ℕ → Type 0
+TermHits None regex line =
+    AsciiWords regex.hir
+    × ((s : ℕ) × (e : ℕ) × IsBoundary line s × HirMatches regex.program.classes line regex.hir s e)
+TermHits (Some n) regex line = (q : ℕ) × Occurs n line q
 
 -- `p` starts a line of `text` (`LineStart`), and that line, up to its end as
 -- `next_line` cuts it (`LineEnd`, which also puts `p` inside the text), is one of which
@@ -117,18 +121,22 @@ abbrev pub AtFor : Option needle-Needle → compile-Program → List ℕ → ℕ
 AtFor None program text p = StartsMatch program text p ⊎ LineHolds (LineAccepts program) text p
 AtFor (Some n) program text p = Occurs n text p ⊎ LineHolds (TermHolds (Some n) program) text p
 
--- What `match_text` is proved to report for a term (`line_safe`, needle, program): a
--- literal that holds no line break is found wherever its needle occurs in the text
--- (`needle_pass`); any other term on each line it is proved to accept (`TermHits`:
--- `line_pass`). A regular expression that cannot match a line end (`whole_pass`) has
--- nothing yet.
-abbrev pub HitAt : Bool → Option needle-Needle → compile-Program → List ℕ → ℕ → Type 0
-HitAt true (Some n) program text p = Occurs n text p
-HitAt true None program text p = false ≡ true
-HitAt false n program text p = LineHolds (TermHits n program) text p
+-- What `match_text` is proved to report for a term (`line_safe`, whether its
+-- `required` list is empty, needle, regex): a literal that holds no line break is
+-- found wherever its needle occurs in the text (`needle_pass`); any other literal, and
+-- a regular expression with an empty `required` list (no required literal, or the
+-- literal fast path off), on each line it is proved to accept (`TermHits`:
+-- `line_pass`). A regular expression that cannot match a line end (`whole_pass`) or
+-- that has required literals (`required_pass`) has nothing yet.
+abbrev pub HitAt : Bool → Bool → Option needle-Needle → Regex → List ℕ → ℕ → Type 0
+HitAt true plain (Some n) regex text p = Occurs n text p
+HitAt true plain None regex text p = false ≡ true
+HitAt false plain (Some n) regex text p = LineHolds (TermHits (Some n) regex) text p
+HitAt false true None regex text p = LineHolds (TermHits None regex) text p
+HitAt false false None regex text p = false ≡ true
 
 abbrev pub TermHit : matcher-Term → List ℕ → ℕ → Type 0
-TermHit term text p = HitAt term.line_safe term.needle term.regex.program text p
+TermHit term text p = HitAt term.line_safe (eqb (length term.required) 0) term.needle term.regex text p
 
 -- A pass found every `p` of which `Hit` holds: from index `from` on, `found` has the
 -- pair of `p`'s line and `bit`.

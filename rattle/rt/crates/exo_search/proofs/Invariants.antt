@@ -330,7 +330,7 @@ matcher-impl-Matcher-line_pass = record {
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
     × FoundFrom (λ p. LineHolds (TermHolds now.term.now.needle now.term.now.regex.program) now.text.now p) now.text.now now.bit
         (length now.args.found.old) now.found.old
-    × ((p : ℕ) → p < now.start → LineHolds (TermHits now.term.now.needle now.term.now.regex.program) now.text.now p
+    × ((p : ℕ) → p < now.start → LineHolds (TermHits now.term.now.needle now.term.now.regex) now.text.now p
        → (i : ℕ) × (length now.args.found.old ≤ i) × (get_elem? now.found.old i ≡ Some (line_of now.text.now p, now.bit)));
   lines-measure = λ now. length now.bytes - now.start;
 }

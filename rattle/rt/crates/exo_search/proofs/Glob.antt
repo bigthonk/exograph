@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use
 from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use
     drop, drop-eq-get_or-cons, drop-length, ext_get_or, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none,
-    get_or, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take,
+    get_or, get_or-eq_default, get_or-append, get_or-append_right, get_or-drop, get_or-set-ne, get_or-set_same, get_or-take,
     length, length-append, length-drop, length-set, length-take_of_le, take, take-append, take-append-drop,
     take-append_of_le, take-length, take-suc, take_of_length-le
 from native.Nat use add-suc, add-sub_of_le, add-zero, le-suc_iff, le_of_suc-le-suc, le_refl, ne_of_gt, ne_of_lt, not-suc-le-zero, suc-add, suc-ne-zero
@@ -21,7 +21,7 @@ from Rattle.exo_search_rt.specs use
     any_flag, apply_step, bytes_of_refs, collapse, collapse_acc, collapse_snoc, eq_bytes, falses,
     glob_exact, glob_from, glob_go, is_starstar, keep_seg, kept_one, reading_ok, rev, rev_acc,
     row_after, row_from, seg_match, settled, slash, split_acc, split_segments, star,
-    starstar, step_row, step_upto
+    starstar, step_row, step_upto, LineEnd, LineStart
 from native.List use set
 
 pub and-false-right : (b : Bool) → (b && false) ≡ false
@@ -94,6 +94,37 @@ pub boundary-slash : (text : List ℕ) (i : ℕ)
     → IsBoundary text i × IsBoundary text (suc i)
 boundary-slash text i utf8 found =
   (before_ascii text i 47 found (grind), after_ascii text i 47 (test_in utf8) found (grind))
+
+-- A byte read with `get_or` and default 0 that is not 0 is in the text.
+at-of-get-or : (text : List ℕ) (k v : ℕ) → v ≢ 0 → get_or text k 0 ≡ v → get_elem? text k ≡ Some v
+at-of-get-or text k v nz e =
+  let cases : (k < length text) ⊎ (length text ≤ k) = omega in
+  elim cases [
+  | inl lt ↦ get_elem?-eq-get_or text 0 lt ∙ ap (λ x. Some x) e
+  | inr ge ↦
+      let out : get_or text k 0 ≡ 0 = get_or-eq_default text 0 {n = k} ge in
+      absurd (nz (sym e ∙ out))
+  ]
+
+-- A line start (0, or just after a line feed) is a character boundary of a UTF-8 text.
+pub boundary-line-start : (text : List ℕ) (s : ℕ) → IsUtf8 text → LineStart text s → IsBoundary text s
+boundary-line-start text zero utf8 st = boundary-zero text
+boundary-line-start text (suc k) utf8 st =
+  let back : suc k - 1 ≡ k = omega in
+  let lf : get_or text k 0 ≡ 10 = subst (λ j. get_or text j 0 ≡ 10) back (st.1 (omega)) in
+  after_ascii text k 10 (test_in utf8) (at-of-get-or text k 10 (λ h. absurd (omega (h))) lf) (grind)
+
+-- A line end (the end of the text, a line feed or a carriage return) is a character
+-- boundary.
+pub boundary-line-end : (text : List ℕ) (s e : ℕ) → LineEnd text s e → IsBoundary text e
+boundary-line-end text s e le =
+  elim le.4 [
+  | inl full ↦ subst (λ j. IsBoundary text j) (sym full) (boundary-end text)
+  | inr (inl lf) ↦
+      before_ascii text e 10 (at-of-get-or text e 10 (λ h. absurd (omega (h))) lf.0) (grind)
+  | inr (inr cr) ↦
+      before_ascii text e 13 (at-of-get-or text e 13 (λ h. absurd (omega (h))) cr.0) (grind)
+  ]
 
 -- ---- Segment matching
 
