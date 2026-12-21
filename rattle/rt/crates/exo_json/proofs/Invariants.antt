@@ -4,11 +4,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 use Rattle.exo_json_rt.crate.given as given
-from Rattle.exo_json_rt.specs use Below, Nested, depth, map_size, size
+from Rattle.exo_json_rt.specs use
+    Below, Nested, Smaller, first_unknown, is_known, depth, index_of, keys_of, map_size, same_fields, same_list, shifted, size, values_of
+from Rattle.exo_json_rt.types use value-Value-list-back
 from Rattle.exo_json_rt.crate.given use
-    map-gather-given, map-impl-Map-from_lists-given, parse-digits-given, parse-literal-given, parse-parse_bytes_with_depth-given,
-    parse-skip_plain-given, parse-skip_whitespace-given, parse-string-given
-from RattleGenerated.Prelude use length, ⊤, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+    map-gather-given, map-impl-Map-from_lists-given, map-impl-Map-position-given, parse-digits-given, parse-literal-given, parse-parse_bytes_with_depth-given,
+    parse-skip_plain-given, parse-skip_whitespace-given, parse-string-given, print-write_fields-given,
+    print-write_items-given, print-write_decimal-given, value-items_equal-given, map-impl-Map-equals-given,
+    map-impl-Map-sort_keys-given, value-pointer_tokens-given, value-impl-Value-sort_all_keys-given, map-impl-Map-unknown_key-given
+from RattleIntegers.Integer use positive_part
+from RattleGenerated.Prelude use drop, length, ◌||◌, pos, ⊤, ◌≡◌, ◌*◌, ◌-ℤ◌, ◌≤ℤ◌, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 
 -- The scanning loops keep the position within the input, and move it on each pass.
 abbrev pub parse-skip_whitespace {𝓁} : parse-skip_whitespace-given {𝓁, _}
@@ -77,3 +82,113 @@ value-Value-impl-Clone-clone-size = λ value. size value.now
 
 abbrev pub map-Map-impl-Clone-clone-size {𝓁} : given.map-Map-impl-Clone-clone-size-type {𝓁}
 map-Map-impl-Clone-clone-size = λ map. map_size map.now
+
+-- A lookup passes over keys that differ: where `key` first is lies past them.
+abbrev pub map-impl-Map-position {𝓁} : map-impl-Map-position-given {𝓁, _}
+map-impl-Map-position = record {
+  loop-index = λ now. (now.index ≤ length (keys_of now.self.now))
+      × (index_of now.key.now (keys_of now.self.now)
+         ≡ shifted now.index (index_of now.key.now (drop now.index (keys_of now.self.now))));
+  loop-index-measure = λ now. length (keys_of now.self) - now.index;
+}
+
+-- The printer recurses from a value to the values inside it: `size` falls at each step from a
+-- value to its elements, and the helpers sit half a step between.
+abbrev pub print-write_value-size {𝓁} : given.print-write_value-size-type {𝓁}
+print-write_value-size = λ _ value _ _. 2 * size value.now + 1
+
+abbrev pub print-write_items-size {𝓁} : given.print-write_items-size-type {𝓁}
+print-write_items-size = λ _ whole _ _ _. 2 * size whole.now
+
+abbrev pub print-write_fields-size {𝓁} : given.print-write_fields-size-type {𝓁}
+print-write_fields-size = λ _ whole _ _ _ _. 2 * size whole.now
+
+abbrev pub print-write_items {𝓁} : print-write_items-given {𝓁, _}
+print-write_items = record {
+  loop-index = λ now. now.index ≤ length now.items.now;
+  loop-index-measure = λ now. length now.items - now.index;
+}
+
+abbrev pub print-write_fields {𝓁} : print-write_fields-given {𝓁, _}
+print-write_fields = record {
+  loop-index = λ now. now.index ≤ length now.values.now;
+  loop-index-measure = λ now. length now.values - now.index;
+}
+
+-- The zeros that pad a decimal: from the digits up to the point, and from the point up to 0.
+abbrev pub print-write_decimal {𝓁} : print-write_decimal-given {𝓁, _}
+print-write_decimal = record {
+  loop-zeros = λ now. (now.zeros ≤ℤ now.point) × (now.point ≤ℤ pos 16);
+  loop-zeros-measure = λ now. positive_part (now.point -ℤ now.zeros);
+  loop-zeros-then-point-le0 = λ now. now.zeros ≤ℤ pos 0;
+  loop-zeros-then-point-le0-measure = λ now. positive_part (pos 0 -ℤ now.zeros);
+}
+
+-- Equality recurses from a value to the values inside it, as the printer does.
+abbrev pub value-impl-Value-equals-size {𝓁} : given.value-impl-Value-equals-size-type {𝓁}
+value-impl-Value-equals-size = λ self _. 2 * size self.now + 1
+
+abbrev pub value-items_equal-size {𝓁} : given.value-items_equal-size-type {𝓁}
+value-items_equal-size = λ whole _ _. 2 * size whole.now
+
+abbrev pub map-impl-Map-equals-size {𝓁} : given.map-impl-Map-equals-size-type {𝓁}
+map-impl-Map-equals-size = λ self _. 2 * map_size self.now
+
+-- The elements before `index` are equal, so the answer is the rest's.
+abbrev pub value-items_equal {𝓁} : value-items_equal-given {𝓁, _}
+value-items_equal = record {
+  loop-index = λ now. (now.index ≤ length now.a.now) × (length now.a.now ≡ length now.b.now)
+      × (same_list now.a.now now.b.now ≡ same_list (drop now.index now.a.now) (drop now.index now.b.now));
+  loop-index-measure = λ now. length now.a - now.index;
+}
+
+-- The fields before `index` have equal values in `other`, so the answer is the rest's.
+abbrev pub map-impl-Map-equals {𝓁} : map-impl-Map-equals-given {𝓁, _}
+map-impl-Map-equals = record {
+  loop-index = λ now. (now.index ≤ length (keys_of now.self.now))
+      × (same_fields (keys_of now.self.now) (value-Value-list-back (values_of now.self.now)) now.other.now
+         ≡ same_fields (drop now.index (keys_of now.self.now))
+             (value-Value-list-back (drop now.index (values_of now.self.now))) now.other.now);
+  loop-index-measure = λ now. length (keys_of now.self) - now.index;
+}
+
+abbrev pub value-impl-Value-sort_all_keys-size {𝓁} : given.value-impl-Value-sort_all_keys-size-type {𝓁}
+value-impl-Value-sort_all_keys-size = λ self. size self.old
+
+abbrev pub map-impl-Map-sort_keys {𝓁} : map-impl-Map-sort_keys-given {𝓁, _}
+map-impl-Map-sort_keys = record {
+  loop-index = λ _. ⊤;
+  loop-index-measure = λ now. now.count - now.index;
+  loop-key = λ _. ⊤;
+  loop-key-measure = λ now. length now.key-iterator;
+  loop-value = λ _. ⊤;
+  loop-value-measure = λ now. length now.value-iterator;
+  loop-at = λ _. ⊤;
+  loop-at-measure = λ now. length now.at-iterator;
+}
+
+-- The pointer's bytes are read from 1 to the end.
+abbrev pub value-pointer_tokens {𝓁} : value-pointer_tokens-given {𝓁, _}
+value-pointer_tokens = record {
+  loop-index = λ now. (1 ≤ now.index) × (now.index ≤ length now.bytes.now);
+  loop-index-measure = λ now. length now.bytes - now.index;
+}
+
+-- The children still to sort are each smaller than the value.
+abbrev pub value-impl-Value-sort_all_keys {𝓁} : value-impl-Value-sort_all_keys-given {𝓁, _}
+value-impl-Value-sort_all_keys = record {
+  loop-child = λ now. Smaller now.args.self.old now.child-iterator.rest.old;
+  loop-child-measure = λ now. length now.child-iterator.rest.old;
+  loop-child-in-Array = λ now. Smaller now.args.self.old now.child-iterator.rest.old;
+  loop-child-in-Array-measure = λ now. length now.child-iterator.rest.old;
+}
+
+-- `unknown_key`: the keys passed over are all known, and `found` says whether a name so far matched.
+abbrev pub map-impl-Map-unknown_key {𝓁} : map-impl-Map-unknown_key-given {𝓁, _}
+map-impl-Map-unknown_key = record {
+  loop-key = λ now. first_unknown (keys_of now.self.now) now.known.now ≡ first_unknown now.key-iterator now.known.now;
+  loop-key-measure = λ now. length now.key-iterator;
+  loop-name = λ now. (now.found || is_known now.key.now now.name-iterator) ≡ is_known now.key.now now.known.now;
+  loop-name-measure = λ now. length now.name-iterator;
+}
+

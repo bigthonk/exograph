@@ -1,0 +1,130 @@
+-- Unique keys: `insert` and `remove` keep a map's keys unique.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Unique ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_json_rt.specs use
+    Distinct, Unique, index_of, inserted, keys_of, map_of, next, put_at, removed, removed_at, values_of, without
+from Rattle.exo_json_rt.types use map-Map as Map, value-Value as Value, value-Value-list-view-back
+from native.List use drop, length, set, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from RattleGenerated.Prelude use eqb, ltb
+from Rattle.core.specs.Lemmas.Auto use auto
+
+-- Either branch of a `cond` has the property, so the `cond` has it.
+mod _ {A : Type 0} where
+  pub cond-both : (P : A → Type 0) (b : Bool) (x y : A) → P x → P y → P (cond b x y)
+  cond-both _ true _ _ px _ = px
+  cond-both _ false _ _ _ py = py
+
+-- `text_eq` is symmetric where it is false.
+pub ne-flip : (x y : List ℕ) (b : Bool) → text_eq y x ≡ b → text_eq x y ≡ false → b ≡ false
+ne-flip _ _ false _ _ = refl
+ne-flip x y true is_same differs =
+    let same : y ≡ x = (text_eq-eq y x).0 is_same in
+    let self : text_eq x x ≡ true = (text_eq-eq x x).1 refl in
+    let both : text_eq x y ≡ true = subst (λ z. text_eq x z ≡ true) (sym same) self in
+    cc
+
+pub ne-sym : (x y : List ℕ) → text_eq x y ≡ false → text_eq y x ≡ false
+ne-sym x y differs = ne-flip x y (text_eq y x) refl differs
+
+-- A lookup that finds nothing in `first ∷ rest`: `first` differs and `rest` has nothing.
+pub none-step : (key first : List ℕ) (rest : List (List ℕ)) (b : Bool)
+    → text_eq first key ≡ b → cond b (some 0) (next (index_of key rest)) ≡ none
+    → (text_eq first key ≡ false) × (index_of key rest ≡ none)
+none-step _ _ _ true _ found = cc
+none-step key _ rest false is found = (is, none-next (index_of key rest) found)
+  where
+    none-next : (o : Option ℕ) → next o ≡ none → o ≡ none
+    none-next none _ = refl
+    none-next (some _) e = cc
+
+pub none-cons : (key first : List ℕ) (rest : List (List ℕ))
+    → index_of key (first ∷ rest) ≡ none → (text_eq first key ≡ false) × (index_of key rest ≡ none)
+none-cons key first rest found = none-step key first rest (text_eq first key) refl found
+
+-- A missing key stays missing once a different key goes on the end.
+pub none-snoc : (keys : List (List ℕ)) (key last : List ℕ)
+    → index_of key keys ≡ none → text_eq last key ≡ false → index_of key (keys ++ [ last ]) ≡ none
+none-snoc [] key last _ differs =
+    subst (λ b. cond b (some 0) (next (index_of key [])) ≡ none) (sym differs) refl
+none-snoc (first ∷ rest) key last found differs =
+    let parts = none-cons key first rest found in
+    let later : index_of key (rest ++ [ last ]) ≡ none = none-snoc rest key last parts.1 differs in
+    subst (λ b. cond b (some 0) (next (index_of key (rest ++ [ last ]))) ≡ none) (sym parts.0)
+      (ap next later)
+
+-- A key that isn't there yet can go on the end.
+pub distinct-snoc : (keys : List (List ℕ)) (key : List ℕ)
+    → Distinct keys → index_of key keys ≡ none → Distinct (keys ++ [ key ])
+distinct-snoc [] _ _ _ = (refl, tt)
+distinct-snoc (first ∷ rest) key distinct found =
+    let parts = none-cons key first rest found in
+    (none-snoc rest first key distinct.0 (ne-sym first key parts.0),
+     distinct-snoc rest key distinct.1 parts.1)
+
+-- `put_at` adds a key only where it was missing, and else keeps the keys.
+pub put-unique : (map : Map) (key : List ℕ) (value : Value) (found : Option ℕ)
+    → index_of key (keys_of map) ≡ found → Unique map → Unique (put_at map key value found)
+put-unique map key value none found unique =
+    cond-both Unique (eqb (length (keys_of map)) (length (values_of map)))
+      (map_of (keys_of map ++ [ key ]) (values_of map ++ [ value ])) map
+      (distinct-snoc (keys_of map) key unique found) unique
+put-unique map key value (some index) _ unique =
+    cond-both Unique (ltb index (length (values_of map)))
+      (map_of (keys_of map) (set (values_of map) index value)) map unique unique
+
+pub inserted-unique : (map : Map) (key : List ℕ) (value : Value) → Unique map → Unique (inserted map key value)
+inserted-unique map key value unique = put-unique map key value (index_of key (keys_of map)) refl unique
+
+-- A missing key stays missing when an entry goes.
+pub none-drop : (keys : List (List ℕ)) (key : List ℕ) (i : ℕ)
+    → index_of key keys ≡ none → index_of key (take i keys ++ drop (suc i) keys) ≡ none
+none-drop [] _ zero _ = refl
+none-drop [] _ (suc _) _ = refl
+none-drop (first ∷ rest) key zero found = (none-cons key first rest found).1
+none-drop (first ∷ rest) key (suc i) found =
+    let parts = none-cons key first rest found in
+    let later = none-drop rest key i parts.1 in
+    subst (λ b. cond b (some 0) (next (index_of key (take i rest ++ drop (suc i) rest))) ≡ none) (sym parts.0)
+      (ap next later)
+
+-- Keys stay distinct when an entry goes.
+pub distinct-drop : (keys : List (List ℕ)) (i : ℕ) → Distinct keys → Distinct (take i keys ++ drop (suc i) keys)
+distinct-drop [] zero _ = tt
+distinct-drop [] (suc _) _ = tt
+distinct-drop (_ ∷ _) zero distinct = distinct.1
+distinct-drop (first ∷ rest) (suc i) distinct = (none-drop rest first i distinct.0, distinct-drop rest i distinct.1)
+
+pub distinct-without : (keys : List (List ℕ)) (i : ℕ) → Distinct keys → Distinct (without i keys)
+distinct-without keys i distinct =
+    let step : suc i ≡ i + 1 = omega in
+    subst (λ n. Distinct (take i keys ++ drop n keys)) step (distinct-drop keys i distinct)
+
+pub removed-at-unique : (map : Map) (found : Option ℕ) → Unique map → Unique (removed_at map found)
+removed-at-unique _ none unique = unique
+removed-at-unique map (some index) unique =
+    cond-both Unique (ltb index (length (values_of map)))
+      (map_of (without index (keys_of map)) (without index (values_of map))) map
+      (distinct-without (keys_of map) index unique) unique
+
+pub removed-unique : (map : Map) (key : List ℕ) → Unique map → Unique (removed map key)
+removed-unique map key unique = removed-at-unique map (index_of key (keys_of map)) unique
+
+pub map-impl-Map-put-returns-clause-unique {𝓁} : needs.map-impl-Map-put-returns-clause-unique-goal {𝓁}
+map-impl-Map-put-returns-clause-unique known unique =
+    let map : known.args.self.new ≡ inserted known.args.self.old known.args.key known.args.value = grind (auto, value-Value-list-view-back) in
+    subst Unique (sym map) (inserted-unique known.args.self.old known.args.key known.args.value unique)
+
+pub map-impl-Map-remove-returns-clause-unique {𝓁} : needs.map-impl-Map-remove-returns-clause-unique-goal {𝓁}
+map-impl-Map-remove-returns-clause-unique known unique =
+    let map : known.args.self.new ≡ removed known.args.self.old known.args.key.now = grind (auto, value-Value-list-view-back) in
+    subst Unique (sym map) (removed-unique known.args.self.old known.args.key.now unique)

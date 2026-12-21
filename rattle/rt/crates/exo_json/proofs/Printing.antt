@@ -1,0 +1,36 @@
+-- The printer: each recursive call is on a value inside the one before.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Printing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.exo_json_rt.crate.proofs.Sizes use in_vector
+from Rattle.exo_json_rt.specs use map_size, size, sizes, values_of
+from Rattle.exo_json_rt.types use
+    make, map-Map as Map, value-Value-list as Values, value-Value-list-back, value-Value-list-cons as cons,
+    value-Value-list-nil as nil, value-Value-list-view
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Listing a vector's values and gathering them back gives the same values.
+pub back-view : (values : Values) → value-Value-list-back (value-Value-list-view values) ≡ values
+back-view nil = refl
+back-view (cons first rest) = ap (cons first) (back-view rest)
+
+-- A map's size, from its values.
+pub map-values-size : (map : Map) → map_size map ≡ sizes (value-Value-list-back (values_of map)) + 1
+map-values-size (make _ values) = ap (λ s. sizes s + 1) (sym (back-view values))
+
+pub print-write_items-write_value-smaller {𝓁} : needs.print-write_items-write_value-smaller-goal {𝓁}
+print-write_items-write_value-smaller known _ =
+    let smaller = in_vector known.args.items.now known.loop-index.index known.element-items.value known.element-items.is in
+    let whole = ap size known.requires in
+    omega only (smaller, whole)
+
+pub print-write_fields-write_value-smaller {𝓁} : needs.print-write_fields-write_value-smaller-goal {𝓁}
+print-write_fields-write_value-smaller known _ =
+    let object = known.requires in
+    let smaller = in_vector known.args.values.now known.loop-index.index known.element-values.value known.element-values.is in
+    let whole = ap size object.1 in
+    let inner = map-values-size object.0 ∙ ap (λ list. sizes (value-Value-list-back list) + 1) object.2 in
+    omega only (smaller, whole, inner)

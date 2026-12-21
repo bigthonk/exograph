@@ -1,6 +1,7 @@
 use super::{keys_are, ok, prints, same};
 use crate::{FieldError, Map, Number, ObjectBuilder, Value};
 
+#[partial]
 fn kind(text: &str, name: &str) {
     let value = ok(text);
     assert!(value.type_name() == name);
@@ -13,6 +14,7 @@ fn kind(text: &str, name: &str) {
 }
 
 #[test]
+#[partial]
 fn type_names_and_predicates() {
     kind("null", "null");
     kind("true", "boolean");
@@ -23,6 +25,7 @@ fn type_names_and_predicates() {
 }
 
 #[test]
+#[partial]
 fn accessors_return_none_for_other_types() {
     let text = Value::from("7");
     assert!(text.as_str() == Some("7"));
@@ -39,6 +42,7 @@ fn accessors_return_none_for_other_types() {
 }
 
 #[test]
+#[partial]
 fn number_views() {
     let small = Number::from(7i64);
     assert!(small.as_i64() == Some(7) && small.as_u64() == Some(7) && small.as_f64() == 7.0);
@@ -65,6 +69,7 @@ fn number_views() {
 }
 
 #[test]
+#[partial]
 fn conversions() {
     assert!(same(&Value::from("a"), &Value::String(String::from("a"))));
     assert!(same(&Value::from(String::from("a")), &Value::from(&String::from("a"))));
@@ -85,6 +90,7 @@ fn conversions() {
 }
 
 #[test]
+#[partial]
 fn index_gives_null_for_anything_missing() {
     let value = ok("{\"a\":[10,{\"b\":\"c\"}]}");
     assert!(same(&value["a"][0], &Value::from(10)));
@@ -95,6 +101,7 @@ fn index_gives_null_for_anything_missing() {
     assert!(same(&value["a"]["b"], &Value::Null));
 }
 
+#[partial]
 fn points(value: &Value, pointer: &str, expected: &Value) {
     match value.pointer(pointer) {
         Some(found) => assert!(same(found, expected)),
@@ -103,6 +110,7 @@ fn points(value: &Value, pointer: &str, expected: &Value) {
 }
 
 #[test]
+#[partial]
 fn pointers() {
     let value = ok("{\"a\":{\"b\":[10,20,{\"c\":\"d\"}]},\"\":1,\"x/y\":2,\"m~n\":3,\"~1\":4,\" \":5,\"01\":6,\"arr\":[[7]]}");
     points(&value, "", &value);
@@ -129,6 +137,7 @@ fn pointers() {
 }
 
 #[test]
+#[partial]
 fn pointer_mut_edits_in_place() {
     let mut value = ok("{\"a\":{\"b\":[10,20]}}");
     match value.pointer_mut("/a/b/1") {
@@ -152,6 +161,7 @@ fn pointer_mut_edits_in_place() {
 }
 
 #[test]
+#[partial]
 fn mutable_access() {
     let mut value = ok("{\"hits\":[1,2,3],\"more\":false}");
     match value.get_mut("hits") {
@@ -186,6 +196,7 @@ fn mutable_access() {
 }
 
 #[test]
+#[partial]
 fn map_insert_get_remove() {
     let mut map = Map::new();
     assert!(map.is_empty());
@@ -222,6 +233,7 @@ fn map_insert_get_remove() {
 }
 
 #[test]
+#[partial]
 fn map_from_entries_drops_repeats() {
     let mut entries: Vec<(String, Value)> = Vec::new();
     entries.push((String::from("b"), Value::from(1)));
@@ -236,6 +248,7 @@ fn map_from_entries_drops_repeats() {
 }
 
 #[test]
+#[partial]
 fn map_equality_ignores_order() {
     assert!(same(&ok("{\"a\":1,\"b\":[{\"x\":1,\"y\":2}]}"), &ok("{\"b\":[{\"y\":2,\"x\":1}],\"a\":1}")));
     assert!(!same(&ok("{\"a\":1,\"b\":2}"), &ok("{\"a\":1,\"b\":3}")));
@@ -246,6 +259,7 @@ fn map_equality_ignores_order() {
 }
 
 #[test]
+#[partial]
 fn sorting_keys() {
     let mut value = ok("{\"b\":1,\"a\":{\"z\":[{\"y\":1,\"x\":2}],\"k\":\"v\"},\"B\":0,\"aa\":0,\"\":0}");
     value.sort_all_keys();
@@ -259,6 +273,7 @@ fn sorting_keys() {
 }
 
 #[test]
+#[partial]
 fn unknown_keys() {
     let value = ok("{\"query\":\"x\",\"limit\":3,\"verbose\":true}");
     let map = match value.as_object() {
@@ -271,6 +286,7 @@ fn unknown_keys() {
 }
 
 #[test]
+#[partial]
 fn builder() {
     let mut lines: Vec<i32> = Vec::new();
     lines.push(1);
@@ -291,6 +307,7 @@ fn builder() {
 }
 
 #[test]
+#[partial]
 fn typed_fields() {
     let value = ok("{\"s\":\"x\",\"b\":true,\"i\":-3,\"u\":4,\"f\":1.5,\"a\":[1],\"o\":{\"k\":1},\"n\":null}");
     let map = match value.as_object() {
@@ -327,6 +344,7 @@ fn typed_fields() {
     assert!(matches!(map.opt_object("o"), Ok(Some(_))));
 }
 
+#[partial]
 fn field_error<T: Drop>(read: Result<T, FieldError>) -> FieldError {
     match read {
         Ok(_) => panic!("should fail"),
@@ -335,6 +353,7 @@ fn field_error<T: Drop>(read: Result<T, FieldError>) -> FieldError {
 }
 
 #[test]
+#[partial]
 fn typed_field_errors() {
     let value = ok("{\"s\":\"x\",\"i\":-3,\"f\":1.5,\"n\":null}");
     let map = match value.as_object() {

@@ -41,26 +41,90 @@ with `proved = False` or by weakening a contract.
 - **No overflow, out-of-bounds index or bad cast anywhere in the crate.** Rattle proves
   this for every function. `#[total]` adds the absence of panics and loops.
 
+- **Every function is `#[total]`.** `src/lib.rt` has `#![total]`, so each function in the
+  library (printers, `get`/`insert`/`remove`, the pointer walk, the decode helpers) is
+  proved to end without a panic. There is no `#[unconfined]` in the library. The tree
+  walkers are recursive and measured by `specs.size`, as `Drop` and `Clone` are:
+  `write_value`/`write_items`/`write_fields` (`print.rt`), `Value::equals`/`items_equal`
+  and `Map::equals`, and `sort_all_keys`. The parser bounds the depth, so the recursion is
+  as deep as the derived `Drop`'s.
+- **The accessors have functional contracts over the value spec** (`specs/Lib.antt`:
+  a map is `make keys values`, read with `keys_of`/`values_of`; a value is `Null`,
+  `Flag b`, `Numeric n`, `Text s`, `Array items` or `Object map`).
+  - `Map`: `new` (empty, unique), `len`, `is_empty`, `get` (`seen result ≡ lookup map key`,
+    the value at the first `text_eq` match), `get_mut` (`LendsValue`: the reference is that
+    value, and the map after is the map with that slot set to what the reference ends as),
+    `contains_key`, `keys`, `values`, `values_mut` (keys kept), `entry`, `insert`
+    (`self.new ≡ inserted self.old k v` and `result ≡ displaced …`, for the key and value
+    that `Into` gives), `remove` (`removed`/`taken`), `equals`
+    (`result ≡ same_map self other`, keys in any order), `unknown_key`
+    (`seen result ≡ first_unknown keys known`), `iter`/`entries`/`&Map::into_iter`
+    (`result ≡ entries_of map`) and `Map::into_iter`.
+  - `MapIter` and `MapIntoIter` are iterators whose model is the list of pairs that is
+    left: `next_gives` is `YieldsFirstBy pair_view` / `YieldsFirst`, and `remaining` is
+    `from_first`, so a `for` loop over a map can be `#[total]` downstream.
+  - `Value`: `type_name`, `is_*`, `as_bool`, `as_number`, `as_i64`, `as_u64`, `as_f64`,
+    `as_str`, `as_array`, `as_object` (`seen result ≡ string_of v` and so on; `as_f64`
+    gives `AsF64` of the number),
+    `as_array_mut`/`as_object_mut`/`get_mut`/`at_mut` (`Lends*`: the reference and the
+    value after), `get` (`member`), `at` (`element`), `take` (returns the old value and
+    leaves `Null`), `equals` (`same_value`: integers by value, floats by `==`, never an
+    integer and a float, arrays in order, objects by `same_map`).
+  - `Number`: `from_f64` (`Some` holds exactly that float, `None` only for a non-finite
+    one), `is_i64`/`is_u64`/`is_f64`, `as_i64`/`as_u64`, `as_f64` (`AsF64`: exact for a
+    float, the nearest float for a negative integer and for a positive one below 2^63),
+    `same`.
+  - Every `From` impl has a `from_gives`: `Value::from(b) ≡ Flag b`, `from(()) ≡ Null`,
+    `from(n: Number) ≡ Numeric n`, `from(s) ≡ Text s` for `String`, `&str` and `&String`,
+    `from(m) ≡ Object m`, `value_u64 (from(n)) ≡ Some n` for `u64`/`u32`/`usize` and
+    `value_i64 (from(n)) ≡ Some n` for `i64`/`i32`, `IsFloatValue` for `f64` (`Null` exactly
+    when not finite, else the number holding that float), `OptionGives` for `Option<T>`
+    (`Null` for `None`, else what `T::into` gives), and "an array" for `Vec<T>`.
+    `Number::from` gives `Pos n` for unsigned and `i64_of repr ≡ Some n` for signed.
+  - `ObjectBuilder`: `new` (empty), `field`, `field_opt`, `field_if` (each is
+    `inserted` on the inner map, or the map unchanged), `build` (`Object map`),
+    `into_map`.
+  - Decoding: every `Map::opt_*` and `Map::req_*`
+    (`Optional`/`Required`: what each returns for a missing key, a `null`, a value of the
+    right type and one of the wrong type, with the error's field, expected and found
+    names), and `req`, with the private helpers `wrong`, `present` and `missing`.
+    `opt_f64`/`req_f64` also ensure that the float returned is what `as_f64` reads from
+    the number found (`ReadsF64`).
+- **Map keys stay unique** (`specs.Unique map = Distinct (keys_of map)`, where `Distinct`
+  says each key is missing from the keys after it). `Map::new` and `ObjectBuilder::new`
+  ensure it; `insert`, `put`, `remove`, `values_mut`, `field`, `field_opt`, `field_if`
+  and `into_map` ensure `Unique old → Unique new`. `proofs/Unique.antt` proves that
+  `inserted` adds a key only where `index_of` found none and that `removed` keeps the
+  rest distinct.
+
 ## Open goals
 
-- **Map keys are unique.** The parser and the tests show it, but it isn't proved. The
-  natural statement is a ghost field on `Map` (`Nodup keys`). `Map` and `Value` form a
-  recursive group, and a type in such a group can't have a ghost field (Rattle's
-  `compiler/proving/statements/README.md`, "Recursive types": "only a type that recurs
-  just as a `Box` of itself may have a ghost field"). The fallback is a contract on each
-  constructor and mutator (`Nodup old → Nodup new`). The library has what that needs:
-  `PartialEq::eq` ensures `result ≡ eq self other` (`library/core/src/cmp.rt`), `&str`
-  and `String` equality is `cmp.text_eq` (`library/core/specs/Impls/Containers.antt`,
-  `library/std/specs/Impls/Owners.antt`), and `&str` order is the total order
-  `cmp.text_cmp`. What is missing is the proof itself, and this stream didn't attempt it:
-  - `Map::from_lists`, the path the parser takes, sorts positions by key with `sort_by`
-    and looks for equal neighbours (`has_repeat`, `without_repeats`, `gather`). The
-    proof would go from `sort_by`'s contract with `compare_keys` to "sorted, with no
-    equal neighbours, so distinct", and then through the `source` table that
-    `without_repeats` builds.
-  - `insert` needs `position`'s scan to ensure that `None` means the key is absent.
-    `remove` needs `Nodup` kept by `Vec::remove`, and `sort_keys` needs it kept by the
-    permutation that it rebuilds through `Option` slots.
+- **Unique keys for maps built by `Map::from_entries` / `Map::from_lists` and kept by
+  `sort_keys`.** These are the paths the parser takes, so `Unique` of a parsed object is
+  not proved, only tested (`tests/contracts.rt`). A ghost field on `Map` isn't possible:
+  `Map` and `Value` form a recursive group, and a type in such a group can't have a ghost
+  field (Rattle's `compiler/proving/statements/README.md`, "Recursive types"), so
+  uniqueness is a contract on each constructor and mutator instead.
+  - `Map::from_lists` sorts positions by key with `sort_by` and looks for equal
+    neighbours (`has_repeat`, `without_repeats`, `gather`). `sort_by` ensures
+    `Permutes` and `Sorts` (`library/std/src/slice/sort.rt`); the missing proof goes from
+    those, with `compare_keys`, to "sorted with no equal neighbours, so distinct", and
+    then through the `source` table that `without_repeats` builds.
+  - `sort_keys` rebuilds the map through `Option` slots in sorted order; it needs the
+    same permutation argument. It has no functional contract yet (sorted keys, same
+    entries).
+- **Pointers.** `pointer` and `pointer_mut` are total but have no functional contract:
+  that needs a spec of RFC 6901 token splitting and `~0`/`~1` unescaping.
+- **`From<Vec<T>> for Value`** only ensures that the result is an array. The pointwise
+  statement (each element is what `T::into` gives) needs a loop invariant over the
+  generic `vec::IntoIter<T>`, whose measure must be shown not to depend on ends
+  (`loop-item-settled`); it wasn't done.
+- **`ErrorKind::as_str`, `Error::line_column`** have no functional contract.
+- **`Number::as_f64` for integers from 2^63 to `u64::MAX`.** `unsigned_to_f64` halves the
+  value with a sticky bit, rounds that from an `i64` and doubles it by adding one to the
+  exponent field. The contract doesn't cover this path; proving it needs IEEE lemmas about
+  sticky-bit rounding and exact doubling. The differential suite (`tests/differential.rt`)
+  compares it with the twin's `as f64` on edge cases and random values.
 - **`parse(to_string(v)) == Ok(v)`.** This isn't proved. Two gaps block it:
   - Floats print through `format!("{:e}", f)`. Its contract (`library/std/src/fmt/float.rt`,
     `show`) is `WritesSome … (λ _. ⊤)`, which says nothing about the digits. The way back
@@ -84,11 +148,17 @@ with `proved = False` or by weakening a contract.
   reflexive, and a derived `PartialEq` on `Map` would compare key order, which the twin's
   hand-written one ignores. Use `Value::equals` / `Map::equals` (keys in any order, as in
   the twin) and `Number::same`. Tests compare printed text, or use these methods.
-- `Map` keeps its keys and values in two lists rather than one list of pairs. So there is
-  no `entries()`, `iter()` or `IntoIterator`, and the accessors return slices rather than
-  iterators: `keys()` is `&[String]` (the twin's yields `&str`), `values_mut()` is
-  `&mut [Value]`, and the new `values()` is `&[Value]`. `entry(i)` gives the pair at an
-  index.
+- `Map` keeps its keys and values in two lists rather than one list of pairs. So
+  `entries()` can't return `&[(String, Value)]`: it returns the same iterator as `iter()`,
+  `MapIter`, which yields `(&str, &Value)` (the twin's `entries()` yields
+  `&(String, Value)`). `IntoIterator for Map` yields `(String, Value)` through
+  `MapIntoIter` (the twin's is `vec::IntoIter<(String, Value)>`). The accessors return
+  slices rather than iterators: `keys()` is `&[String]` (the twin's yields `&str`),
+  `values_mut()` is `&mut [Value]`, and the new `values()` is `&[Value]`. `entry(i)` gives
+  the pair at an index.
+- The printer, `equals` and `sort_all_keys` recurse (measured by `specs.size`) where the
+  previous version used explicit stacks, so that their contracts are structural.
+  `sort_all_keys` sorts the children before their parent's keys; the result is the same.
 - `From<Vec<T>> for Value` and `ObjectBuilder::field_if` also ask for `T: Drop` /
   `V: Drop`. Plain Rattle types are linear unless they derive `Drop`, and both may drop a
   value they were given.
@@ -104,15 +174,19 @@ with `proved = False` or by weakening a contract.
 
 ## Tests
 
-`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 74 tests: the twin's parsing,
-printing, value and hostile-input tests, and `tests/differential.rt`. That suite calls
+`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 78 tests: the twin's parsing,
+printing, value and hostile-input tests, `tests/contracts.rt` and `tests/differential.rt`. That suite calls
 `exo_json` (Rust dialect, a `test_deps` dependency) and checks that both crates give the
 same result for each input. Either both accept it, print the same compact and pretty
 text, and this crate's text parses back to an equal value, or both refuse it with the
 same error kind, offset, `Display` and line/column. It also covers depth limits, number
 printing, `Number::as_f64`, map edits (`insert`, `remove`, `sort_keys`) and JSON
 pointers.
-The functions there are `#[unconfined]`, because the Rust-dialect crate's functions are.
+`tests/contracts.rt` checks the new contracts at run time: iteration order (borrowed,
+owned and cloned iterators), unique keys after 2,000 random edits (`insert`, `remove`,
+`values_mut`, `field`, `field_opt`, `field_if`), and what each `From` conversion gives.
+The differential functions are `#[unconfined]`, because the Rust-dialect crate's functions
+are. Test functions are `#[partial]`, since the library is `#![total]`.
 
 ## Where to split
 

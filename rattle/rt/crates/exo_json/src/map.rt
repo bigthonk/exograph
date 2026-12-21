@@ -1,6 +1,7 @@
 //! An object: keys in insertion order, each at most once.
 
 use std::cmp::Ordering;
+use std::marker::Model;
 
 use crate::value::Value;
 
@@ -24,6 +25,8 @@ impl Map {
     #[total]
     pub fn new() -> Map
         ensures { specs.map_depth result ≡ 0 }
+        ensures empty { (specs.keys_of result ≡ []) × (specs.values_of result ≡ []) }
+        ensures unique { specs.Unique result }
     {
         Map { keys: Vec::new(), values: Vec::new() }
     }
@@ -61,16 +64,24 @@ impl Map {
     }
 
     #[total]
-    pub fn len(&self) -> usize {
+    pub fn len(&self) -> usize
+        ensures { result ≡ length (specs.keys_of self.now) }
+    {
         self.keys.len()
     }
 
     #[total]
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length (specs.keys_of self.now)) 0 }
+    {
         self.keys.is_empty()
     }
 
-    fn position(&self, key: &str) -> Option<usize> {
+    #[total]
+    fn position(&self, key: &str) -> Option<usize>
+        ensures { result ≡ specs.index_of key.now (specs.keys_of self.now) }
+        ensures bound { (index : ℕ) → result ≡ Some index → index < length (specs.keys_of self.now) }
+    {
         let mut index = 0;
         while index < self.keys.len() {
             if self.keys[index].as_str() == key {
@@ -81,29 +92,55 @@ impl Map {
         None
     }
 
-    pub fn get(&self, key: &str) -> Option<&Value> {
+    #[total]
+    pub fn get(&self, key: &str) -> Option<&Value>
+        ensures { specs.seen result ≡ specs.lookup self.now key.now }
+    {
         match self.position(key) {
             Some(index) => self.values.get(index),
             None => None,
         }
     }
 
-    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+    #[total]
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value>
+        ensures { specs.LendsValue self key.now result }
+    {
         match self.position(key) {
             Some(index) => self.values.get_mut(index),
             None => None,
         }
     }
 
-    pub fn contains_key(&self, key: &str) -> bool {
+    #[total]
+    pub fn contains_key(&self, key: &str) -> bool
+        ensures { result ≡ specs.is_found (specs.index_of key.now (specs.keys_of self.now)) }
+    {
         self.position(key).is_some()
     }
 
     /// Sets `key` to `value`. A new key goes last; an existing key keeps its place, and
     /// its old value is returned.
-    pub fn insert<K: Into<String>, V: Into<Value>>(&mut self, key: K, value: V) -> Option<Value> {
+    #[total]
+    pub fn insert<K: Into<String>, V: Into<Value>>(&mut self, key: K, value: V) -> Option<Value>
+        ensures {
+            (name : List ℕ) × (item : types.value-Value) × K-Into.into_gives key name × V-Into.into_gives value item
+            × (self.new ≡ specs.inserted self.old name item) × (result ≡ specs.displaced self.old name item)
+        }
+        ensures unique { specs.Unique self.old → specs.Unique self.new }
+    {
         let key: String = key.into();
         let value: Value = value.into();
+        self.put(key, value)
+    }
+
+    /// `insert`, once the key and the value are converted.
+    #[total]
+    fn put(&mut self, key: String, value: Value) -> Option<Value>
+        ensures map { self.new ≡ specs.inserted self.old key value }
+        ensures returns { result ≡ specs.displaced self.old key value }
+        ensures unique { specs.Unique self.old → specs.Unique self.new }
+    {
         match self.position(key.as_str()) {
             Some(index) => match self.values.get_mut(index) {
                 Some(slot) => Some(std::mem::replace(slot, value)),
@@ -122,7 +159,12 @@ impl Map {
     }
 
     /// Removes `key`, keeping the order of the rest.
-    pub fn remove(&mut self, key: &str) -> Option<Value> {
+    #[total]
+    pub fn remove(&mut self, key: &str) -> Option<Value>
+        ensures map { self.new ≡ specs.removed self.old key.now }
+        ensures returns { result ≡ specs.taken self.old key.now }
+        ensures unique { specs.Unique self.old → specs.Unique self.new }
+    {
         match self.position(key) {
             Some(index) => {
                 if index < self.values.len() {
@@ -138,28 +180,56 @@ impl Map {
 
     /// The keys in order.
     #[total]
-    pub fn keys(&self) -> &[String] {
+    pub fn keys(&self) -> &[String]
+        ensures { result.now ≡ specs.keys_of self.now }
+    {
         self.keys.as_slice()
     }
 
     /// The values in order.
     #[total]
-    pub fn values(&self) -> &[Value] {
+    pub fn values(&self) -> &[Value]
+        ensures { result.now ≡ specs.values_of self.now }
+    {
         self.values.as_slice()
     }
 
     /// The values in order, for editing in place. Keys can't be changed this way.
     #[total]
-    pub fn values_mut(&mut self) -> &mut [Value] {
+    pub fn values_mut(&mut self) -> &mut [Value]
+        ensures before { result.old ≡ specs.values_of self.old }
+        ensures after { self.new ≡ specs.map_of (specs.keys_of self.old) result.new }
+        ensures unique { specs.Unique self.old → specs.Unique self.new }
+    {
         self.values.as_mut_slice()
     }
 
     /// The entry at `index`, in order.
-    pub fn entry(&self, index: usize) -> Option<(&str, &Value)> {
+    #[total]
+    pub fn entry(&self, index: usize) -> Option<(&str, &Value)>
+        ensures { specs.seen_pair result ≡ specs.entry_at self.now index }
+    {
         match (self.keys.get(index), self.values.get(index)) {
             (Some(key), Some(value)) => Some((key.as_str(), value)),
             _ => None,
         }
+    }
+
+    /// The entries in order, as `(key, value)` pairs.
+    #[total]
+    pub fn iter(&self) -> MapIter<'_>
+        ensures { result ≡ specs.entries_of self.now }
+    {
+        MapIter { keys: self.keys.as_slice(), values: self.values.as_slice(), index: 0 }
+    }
+
+    /// The entries in order, as `(key, value)` pairs. The twin returns a slice of pairs;
+    /// this map keeps keys and values apart, so it gives the same iterator as `iter`.
+    #[total]
+    pub fn entries(&self) -> MapIter<'_>
+        ensures { result ≡ specs.entries_of self.now }
+    {
+        self.iter()
     }
 
     /// Sorts the entries by key, in byte order. This is the order `serde_json` prints a
@@ -200,7 +270,9 @@ impl Map {
     }
 
     /// The first key that isn't in `known`, for refusing unknown fields.
-    pub fn unknown_key(&self, known: &[&str]) -> Option<&str> {
+    pub fn unknown_key(&self, known: &[&str]) -> Option<&str>
+        ensures { specs.seen result ≡ specs.first_unknown (specs.keys_of self.now) known.now }
+    {
         for key in self.keys.as_slice() {
             let mut found = false;
             for &name in known {
@@ -215,9 +287,125 @@ impl Map {
         None
     }
 
-    /// Whether the two maps hold the same keys with equal values, in any order.
-    pub fn equals(&self, other: &Map) -> bool {
-        crate::value::maps_equal(self, other)
+    /// Whether the two maps hold the same keys with equal values, in any order. Keys are
+    /// unique and the lengths agree, so matching each of this map's keys in `other` shows
+    /// that the two sets of keys are the same.
+    pub fn equals(&self, other: &Map) -> bool
+        ensures { result ≡ specs.same_map self.now other.now }
+    {
+        if self.keys.len() != other.len() {
+            return false;
+        }
+        let mut index = 0;
+        while index < self.keys.len() && index < self.values.len() {
+            match other.get(self.keys[index].as_str()) {
+                Some(theirs) => {
+                    if !self.values[index].equals(theirs) {
+                        return false;
+                    }
+                }
+                None => return false,
+            }
+            index += 1;
+        }
+        true
+    }
+}
+
+/// An iterator over a map's entries in order.
+#[derive(Drop)]
+pub struct MapIter<'a> {
+    keys: &'a [String],
+    values: &'a [Value],
+    index: usize,
+}
+
+/// A contract sees the entries that are left.
+impl<'a> Model for MapIter<'a> {
+    ghost Value = { List (List ℕ × types.value-Value) };
+    ghost MapIter = { λ keys values index. specs.entries_from index keys.now values.now };
+}
+
+impl<'a> Clone for MapIter<'a> {
+    ghost is_clone = { specs.clone.Equal };
+
+    #[total]
+    fn clone(&self) -> MapIter<'a> {
+        MapIter { keys: self.keys, values: self.values, index: self.index }
+    }
+}
+
+impl<'a> Iterator for MapIter<'a> {
+    type Item = (&'a str, &'a Value);
+
+    ghost next_gives = { specs.iter.Lifted (specs.iter.YieldsFirstBy specs.pair_view) };
+    ghost remaining = { specs.remaining.from_first specs.pair_view };
+
+    #[total]
+    fn next(&mut self) -> Option<(&'a str, &'a Value)> {
+        let keys = self.keys;
+        let values = self.values;
+        let index = self.index;
+        if index >= keys.len() || index >= values.len() {
+            return None;
+        }
+        self.index = index + 1;
+        Some((keys[index].as_str(), &values[index]))
+    }
+}
+
+impl<'a> IntoIterator for &'a Map {
+    type Item = (&'a str, &'a Value);
+    type IntoIter = MapIter<'a>;
+
+    ghost into_iter_gives = { λ map it. it ≡ specs.entries_of map.now };
+
+    #[total]
+    fn into_iter(self) -> MapIter<'a> {
+        self.iter()
+    }
+}
+
+impl IntoIterator for Map {
+    type Item = (String, Value);
+    type IntoIter = MapIntoIter;
+
+    ghost into_iter_gives = { λ map it. it ≡ specs.entries_of map };
+
+    #[total]
+    fn into_iter(self) -> MapIntoIter {
+        MapIntoIter { keys: self.keys.into_iter(), values: self.values.into_iter() }
+    }
+}
+
+/// An iterator that takes a map's entries in order.
+#[derive(Drop)]
+pub struct MapIntoIter {
+    keys: std::vec::IntoIter<String>,
+    values: std::vec::IntoIter<Value>,
+}
+
+/// A contract sees the entries that are left.
+impl Model for MapIntoIter {
+    ghost Value = { List (List ℕ × types.value-Value) };
+    ghost MapIntoIter = { λ keys values. specs.pairs keys values };
+}
+
+impl Iterator for MapIntoIter {
+    type Item = (String, Value);
+
+    ghost next_gives = { specs.iter.Lifted specs.iter.YieldsFirst };
+    ghost remaining = { specs.remaining.from_first λ it. it };
+
+    #[total]
+    fn next(&mut self) -> Option<(String, Value)> {
+        match self.keys.next() {
+            Some(key) => match self.values.next() {
+                Some(value) => Some((key, value)),
+                None => None,
+            },
+            None => None,
+        }
     }
 }
 

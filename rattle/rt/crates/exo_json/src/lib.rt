@@ -11,6 +11,7 @@
 //! `NOTES.md` says what the contracts prove, and how this crate differs from its twin.
 
 #![targets("x86_64-linux")]
+#![total]
 
 mod builder;
 mod decode;
@@ -27,7 +28,7 @@ mod tests;
 pub use builder::ObjectBuilder;
 pub use decode::FieldError;
 pub use error::{Error, ErrorKind};
-pub use map::Map;
+pub use map::{Map, MapIntoIter, MapIter};
 pub use number::Number;
 pub use parse::{DEFAULT_MAX_DEPTH, parse, parse_bytes, parse_bytes_with_depth};
 pub use print::{to_string, to_string_pretty, to_vec, write_compact, write_escaped, write_pretty};

@@ -1,0 +1,186 @@
+//! Run-time checks of the contracts that this crate proves: iteration order, unique keys
+//! under the map's and the builder's edits, and what each `From` conversion gives.
+
+use super::hostile::Random;
+use super::{keys_are, ok, prints, same};
+use crate::{Map, Number, ObjectBuilder, Value};
+
+/// Whether no key of the map is there twice (`specs.Unique`).
+#[partial]
+fn unique(map: &Map) -> bool {
+    let keys = map.keys();
+    let mut i = 0;
+    while i < keys.len() {
+        let mut j = i + 1;
+        while j < keys.len() {
+            if keys[i].as_str() == keys[j].as_str() {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[test]
+#[partial]
+fn iteration_gives_the_entries_in_order() {
+    let value = ok("{\"b\":1,\"a\":[true],\"c\":null}");
+    let map = match value.as_object() {
+        Some(map) => map,
+        None => panic!("an object"),
+    };
+    let mut seen = String::new();
+    for (key, item) in map.iter() {
+        seen.push_str(key);
+        seen.push_str(item.type_name());
+        seen.push(';');
+    }
+    assert!(seen.as_str() == "bnumber;aarray;cnull;");
+    let mut count = 0;
+    for (key, item) in map.entries() {
+        match map.entry(count) {
+            Some((at_key, at_item)) => assert!(key == at_key && same(item, at_item)),
+            None => panic!("as many entries"),
+        }
+        count = count.saturating_add(1);
+    }
+    assert!(count == map.len());
+    let mut keys = String::new();
+    for (key, _item) in map {
+        keys.push_str(key);
+    }
+    assert!(keys.as_str() == "bac");
+    let mut iter = map.iter();
+    let copy = iter.clone();
+    let _first = iter.next();
+    let mut rest: usize = 0;
+    for _entry in copy {
+        rest = rest.saturating_add(1);
+    }
+    assert!(rest == 3);
+    assert!(Map::new().iter().next().is_none());
+}
+
+#[test]
+#[partial]
+fn owned_iteration_moves_the_entries_out() {
+    let mut map = Map::new();
+    let _old = map.insert("x", 1);
+    let _old = map.insert("y", "two");
+    let _old = map.insert("x", 3);
+    let mut out: Vec<(String, Value)> = Vec::new();
+    for (key, value) in map {
+        out.push((key, value));
+    }
+    assert!(out.len() == 2);
+    assert!(out[0].0.as_str() == "x" && same(&out[0].1, &Value::from(3)));
+    assert!(out[1].0.as_str() == "y" && same(&out[1].1, &Value::from("two")));
+    let rebuilt = Map::from_entries(out);
+    assert!(keys_are(&rebuilt, &["x", "y"]));
+    let mut none = Map::new().into_iter();
+    assert!(none.next().is_none());
+}
+
+#[test]
+#[partial]
+fn keys_stay_unique_under_random_edits() {
+    let names: [&str; 6] = ["a", "b", "c", "", "\u{e9}", "aa"];
+    let mut random = Random::new(7);
+    let mut map = Map::new();
+    let mut builder = ObjectBuilder::new();
+    let mut round: u64 = 0;
+    while round < 2000 {
+        let name = names[random.below(6)];
+        match random.below(6) {
+            0 => {
+                let had = map.contains_key(name);
+                let old = map.insert(name, round);
+                assert!(old.is_some() == had);
+                match map.get(name) {
+                    Some(found) => assert!(same(found, &Value::from(round))),
+                    None => panic!("just inserted"),
+                }
+            }
+            1 => {
+                let had = map.contains_key(name);
+                let len = map.len();
+                assert!(map.remove(name).is_some() == had);
+                assert!(!map.contains_key(name));
+                if had {
+                    assert!(map.len().saturating_add(1) == len);
+                } else {
+                    assert!(map.len() == len);
+                }
+            }
+            2 => {
+                builder = builder.field(name, round);
+            }
+            3 => {
+                builder = builder.field_opt(name, if round % 2 == 0 { Some(round) } else { None });
+            }
+            4 => {
+                builder = builder.field_if(round % 3 == 0, name, round);
+            }
+            _ => {
+                for slot in map.values_mut() {
+                    *slot = Value::from(round);
+                }
+            }
+        }
+        assert!(unique(&map));
+        round += 1;
+    }
+    assert!(unique(&builder.into_map()));
+    let mut parsed = ok("{\"a\":1,\"b\":2,\"a\":3,\"\":4,\"b\":5}");
+    parsed.sort_all_keys();
+    match parsed.as_object() {
+        Some(map) => assert!(unique(map) && keys_are(map, &["", "a", "b"])),
+        None => panic!("an object"),
+    }
+}
+
+#[test]
+#[partial]
+fn conversions_give_what_their_contracts_say() {
+    assert!(Value::from(u64::MAX).as_u64() == Some(u64::MAX));
+    assert!(Value::from(i64::MIN).as_i64() == Some(i64::MIN));
+    assert!(Value::from(-1i32).as_i64() == Some(-1));
+    assert!(Value::from(7u32).as_u64() == Some(7));
+    assert!(Value::from(9usize).as_u64() == Some(9));
+    assert!(Number::from(-5i64).as_i64() == Some(-5));
+    assert!(Number::from(5i64).as_u64() == Some(5));
+    assert!(Value::from(1.5f64).as_f64() == Some(1.5));
+    assert!(Value::from(f64::NAN).is_null());
+    assert!(Value::from(f64::INFINITY).is_null());
+    assert!(Value::from(f64::NEG_INFINITY).is_null());
+    assert!(Value::from(-0.0f64).is_number());
+    assert!(Value::from(()).is_null());
+    assert!(Value::from(true).as_bool() == Some(true));
+    assert!(Value::from(false).as_bool() == Some(false));
+    assert!(Value::from("s").as_str() == Some("s"));
+    assert!(Value::from(String::from("t")).as_str() == Some("t"));
+    assert!(Value::from(&String::from("u")).as_str() == Some("u"));
+    let mut one = Map::new();
+    let _old = one.insert("k", 1);
+    match Value::from(one.clone()).as_object() {
+        Some(map) => assert!(map.equals(&one)),
+        None => panic!("an object"),
+    }
+    match Value::from(Number::from(3u64)).as_number() {
+        Some(number) => assert!(number.same(&Number::from(3u64))),
+        None => panic!("a number"),
+    }
+    assert!(Number::from(4u32).as_u64() == Some(4));
+    assert!(Number::from(6usize).as_u64() == Some(6));
+    assert!(Number::from(-7i32).as_i64() == Some(-7));
+    assert!(Number::from(u64::MAX).as_u64() == Some(u64::MAX));
+    assert!(Value::from(-3i64).as_f64() == Some(-3.0));
+    assert!(Value::from(1u64 << 53).as_f64() == Some(9007199254740992.0));
+    assert!(Value::from(Some("s")).as_str() == Some("s"));
+    assert!(Value::from(None::<bool>).is_null());
+    assert!(Value::from(Vec::<i64>::new()).is_array());
+    let built = ObjectBuilder::new().field("k", 1).build();
+    assert!(prints(&built, "{\"k\":1}"));
+}

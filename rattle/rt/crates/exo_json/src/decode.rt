@@ -30,13 +30,19 @@ impl fmt::Display for FieldError {
 
 impl std::error::Error for FieldError {}
 
-fn wrong(key: &str, expected: &'static str, value: &Value) -> FieldError {
+fn wrong(key: &str, expected: &'static str, value: &Value) -> FieldError
+    ensures field { result.field ≡ key.now }
+    ensures expected { result.expected.now ≡ expected.now }
+    ensures found { specs.seen result.found ≡ Some (specs.type_name value.now) }
+{
     FieldError { field: String::from(key), expected, found: Some(value.type_name()) }
 }
 
 impl Map {
     /// The field, or `None` if it is missing or `null`.
-    fn present(&self, key: &str) -> Option<&Value> {
+    fn present(&self, key: &str) -> Option<&Value>
+        ensures { specs.seen result ≡ specs.present_of (specs.lookup self.now key.now) }
+    {
         match self.get(key) {
             Some(value) => {
                 if value.is_null() {
@@ -50,7 +56,11 @@ impl Map {
     }
 
     /// Turns a missing field into an error. A `null` counts as found, with type `null`.
-    fn missing(&self, key: &str, expected: &'static str) -> FieldError {
+    fn missing(&self, key: &str, expected: &'static str) -> FieldError
+        ensures field { result.field ≡ key.now }
+        ensures expected { result.expected.now ≡ expected.now }
+        ensures found { specs.seen result.found ≡ specs.found_type (specs.lookup self.now key.now) }
+    {
         let found = match self.get(key) {
             Some(value) => Some(value.type_name()),
             None => None,
@@ -58,7 +68,9 @@ impl Map {
         FieldError { field: String::from(key), expected, found }
     }
 
-    pub fn opt_str(&self, key: &str) -> Result<Option<&str>, FieldError> {
+    pub fn opt_str(&self, key: &str) -> Result<Option<&str>, FieldError>
+        ensures { specs.Optional specs.string_of (λ r. r.now) specs.wants_string key.now (specs.lookup self.now key.now) result }
+    {
         match self.present(key) {
             None => Ok(None),
             Some(value) => match value.as_str() {
@@ -68,7 +80,9 @@ impl Map {
         }
     }
 
-    pub fn opt_bool(&self, key: &str) -> Result<Option<bool>, FieldError> {
+    pub fn opt_bool(&self, key: &str) -> Result<Option<bool>, FieldError>
+        ensures { specs.Optional specs.bool_of (λ x. x) specs.wants_boolean key.now (specs.lookup self.now key.now) result }
+    {
         match self.present(key) {
             None => Ok(None),
             Some(value) => match value.as_bool() {
@@ -78,7 +92,9 @@ impl Map {
         }
     }
 
-    pub fn opt_i64(&self, key: &str) -> Result<Option<i64>, FieldError> {
+    pub fn opt_i64(&self, key: &str) -> Result<Option<i64>, FieldError>
+        ensures { specs.Optional specs.value_i64 (λ x. x) specs.wants_integer key.now (specs.lookup self.now key.now) result }
+    {
         match self.present(key) {
             None => Ok(None),
             Some(value) => match value.as_i64() {
@@ -88,7 +104,9 @@ impl Map {
         }
     }
 
-    pub fn opt_u64(&self, key: &str) -> Result<Option<u64>, FieldError> {
+    pub fn opt_u64(&self, key: &str) -> Result<Option<u64>, FieldError>
+        ensures { specs.Optional specs.value_u64 (λ x. x) specs.wants_nonneg key.now (specs.lookup self.now key.now) result }
+    {
         match self.present(key) {
             None => Ok(None),
             Some(value) => match value.as_u64() {
@@ -98,7 +116,10 @@ impl Map {
         }
     }
 
-    pub fn opt_f64(&self, key: &str) -> Result<Option<f64>, FieldError> {
+    pub fn opt_f64(&self, key: &str) -> Result<Option<f64>, FieldError>
+        ensures { specs.Optional specs.any_number (λ _. tt) specs.wants_number key.now (specs.lookup self.now key.now) result }
+        ensures reads { (x : _) → result ≡ Ok (Some x) → specs.ReadsF64 (specs.lookup self.now key.now) x }
+    {
         match self.present(key) {
             None => Ok(None),
             Some(value) => match value.as_f64() {
@@ -108,7 +129,9 @@ impl Map {
         }
     }
 
-    pub fn opt_array(&self, key: &str) -> Result<Option<&[Value]>, FieldError> {
+    pub fn opt_array(&self, key: &str) -> Result<Option<&[Value]>, FieldError>
+        ensures { specs.Optional specs.array_of (λ r. r.now) specs.wants_array key.now (specs.lookup self.now key.now) result }
+    {
         match self.present(key) {
             None => Ok(None),
             Some(value) => match value.as_array() {
@@ -118,7 +141,9 @@ impl Map {
         }
     }
 
-    pub fn opt_object(&self, key: &str) -> Result<Option<&Map>, FieldError> {
+    pub fn opt_object(&self, key: &str) -> Result<Option<&Map>, FieldError>
+        ensures { specs.Optional specs.object_of (λ r. r.now) specs.wants_object key.now (specs.lookup self.now key.now) result }
+    {
         match self.present(key) {
             None => Ok(None),
             Some(value) => match value.as_object() {
@@ -128,49 +153,64 @@ impl Map {
         }
     }
 
-    pub fn req_str(&self, key: &str) -> Result<&str, FieldError> {
+    pub fn req_str(&self, key: &str) -> Result<&str, FieldError>
+        ensures { specs.Required specs.string_of (λ r. r.now) specs.wants_string key.now (specs.lookup self.now key.now) result }
+    {
         match self.opt_str(key)? {
             Some(text) => Ok(text),
             None => Err(self.missing(key, "string")),
         }
     }
 
-    pub fn req_bool(&self, key: &str) -> Result<bool, FieldError> {
+    pub fn req_bool(&self, key: &str) -> Result<bool, FieldError>
+        ensures { specs.Required specs.bool_of (λ x. x) specs.wants_boolean key.now (specs.lookup self.now key.now) result }
+    {
         match self.opt_bool(key)? {
             Some(flag) => Ok(flag),
             None => Err(self.missing(key, "boolean")),
         }
     }
 
-    pub fn req_i64(&self, key: &str) -> Result<i64, FieldError> {
+    pub fn req_i64(&self, key: &str) -> Result<i64, FieldError>
+        ensures { specs.Required specs.value_i64 (λ x. x) specs.wants_integer key.now (specs.lookup self.now key.now) result }
+    {
         match self.opt_i64(key)? {
             Some(number) => Ok(number),
             None => Err(self.missing(key, "integer")),
         }
     }
 
-    pub fn req_u64(&self, key: &str) -> Result<u64, FieldError> {
+    pub fn req_u64(&self, key: &str) -> Result<u64, FieldError>
+        ensures { specs.Required specs.value_u64 (λ x. x) specs.wants_nonneg key.now (specs.lookup self.now key.now) result }
+    {
         match self.opt_u64(key)? {
             Some(number) => Ok(number),
             None => Err(self.missing(key, "non-negative integer")),
         }
     }
 
-    pub fn req_f64(&self, key: &str) -> Result<f64, FieldError> {
+    pub fn req_f64(&self, key: &str) -> Result<f64, FieldError>
+        ensures { specs.Required specs.any_number (λ _. tt) specs.wants_number key.now (specs.lookup self.now key.now) result }
+        ensures reads { (x : _) → result ≡ Ok x → specs.ReadsF64 (specs.lookup self.now key.now) x }
+    {
         match self.opt_f64(key)? {
             Some(number) => Ok(number),
             None => Err(self.missing(key, "number")),
         }
     }
 
-    pub fn req_array(&self, key: &str) -> Result<&[Value], FieldError> {
+    pub fn req_array(&self, key: &str) -> Result<&[Value], FieldError>
+        ensures { specs.Required specs.array_of (λ r. r.now) specs.wants_array key.now (specs.lookup self.now key.now) result }
+    {
         match self.opt_array(key)? {
             Some(items) => Ok(items),
             None => Err(self.missing(key, "array")),
         }
     }
 
-    pub fn req_object(&self, key: &str) -> Result<&Map, FieldError> {
+    pub fn req_object(&self, key: &str) -> Result<&Map, FieldError>
+        ensures { specs.Required specs.object_of (λ r. r.now) specs.wants_object key.now (specs.lookup self.now key.now) result }
+    {
         match self.opt_object(key)? {
             Some(map) => Ok(map),
             None => Err(self.missing(key, "object")),
@@ -178,7 +218,9 @@ impl Map {
     }
 
     /// The field, whatever its type. A `null` is returned as it is.
-    pub fn req(&self, key: &str) -> Result<&Value, FieldError> {
+    pub fn req(&self, key: &str) -> Result<&Value, FieldError>
+        ensures { specs.Fetched key.now (specs.lookup self.now key.now) result }
+    {
         match self.get(key) {
             Some(value) => Ok(value),
             None => Err(FieldError { field: String::from(key), expected: "a value", found: None }),

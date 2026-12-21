@@ -1,13 +1,27 @@
 -- The definitions that the contracts of exo_json_rt use.
 
-from RattleGenerated.Prelude use Bool, length, max, true, ℕ, ℤ, pos, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌<ℤ◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use
+    Err, Ok, Result, Bool, None, Option, Some, cond, eqb, false, ◌||◌, length, ltb, max, not, true, ◌&&◌, ℕ, ℤ, pos, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌<ℤ◌,
+    ◌≡◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use float_eq, int_cmp, is_eq
+from Rattle.core.specs.Traits.Cmp use text_eq
+from RattleOwnership.References use MutValue, RefValue
+from native.List use drop, get_elem?, set, take
 from Rattle.core.specs.Sequences.Slice use HasAt
 from Rattle.exo_json_rt.types use
     Array, Fields, Float, Items, Keyed, Neg, Object, Opened, Pos, Whole, make, map-Map as Map,
     number-Repr as Repr, parse-Begun as Begun, parse-Frame as Frame, value-Value as Value,
-    value-Value-list as Values, value-Value-list-cons as cons, value-Value-list-nil as nil
-from std.List use List
-use Rattle.core.specs.Numbers.F64.Plain as plain_floats
+    value-Value-list as Values, value-Value-list-cons as cons, value-Value-list-nil as nil,
+    value-Value-list-back, value-Value-list-view, number-Number as Number, Null, Bool as Flag, String as Text,
+    Number as Numeric, decode-FieldError as FieldError
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option-elim
+from RattleIeee.Float use Float as F64
+pub use Rattle.core.specs.Numbers.F64.Plain as plain_floats
+pub use Rattle.core.specs.Traits.Iterator as iter
+pub use Rattle.core.specs.Traits.Clone as clone
+pub use Rattle.core.specs.Traits.Iterator.Remaining as remaining
+pub from Rattle.core.specs.Numbers.F64 use rounded as f64_rounded
 
 -- A number's invariant: `Neg` holds only values below zero, and `Float` only finite ones.
 abbrev pub ReprIsValid : Repr → Type 0
@@ -66,3 +80,437 @@ abbrev pub Nested : ℕ → List Frame → Type 0
 Nested limit stack =
     (length stack ≤ limit)
     × ((index : ℕ) (frame : Frame) → HasAt stack index frame → FrameBelow (limit - (index + 1)) frame)
+
+-- ---- Maps
+
+-- A map's keys and its values, in order. Every map this crate builds has as many of each.
+abbrev pub keys_of : Map → List (List ℕ)
+keys_of (make keys _) = keys
+
+abbrev pub values_of : Map → List Value
+values_of (make _ values) = value-Value-list-view values
+
+-- The map with these keys and values.
+abbrev pub map_of : List (List ℕ) → List Value → Map
+map_of keys values = make keys (value-Value-list-back values)
+
+-- An index moved on by one, if there is one.
+abbrev pub next : Option ℕ → Option ℕ
+next None = None
+next (Some index) = Some (index + 1)
+
+-- Where `key` first is in `keys`.
+abbrev pub index_of : List ℕ → List (List ℕ) → Option ℕ
+index_of _ [] = None
+index_of key (first ∷ rest) = cond (text_eq first key) (Some 0) (next (index_of key rest))
+
+-- A map's entries as pairs, as long as both lists last.
+abbrev pub pairs : List (List ℕ) → List Value → List (List ℕ × Value)
+pairs [] _ = []
+pairs (_ ∷ _) [] = []
+pairs (key ∷ keys) (value ∷ values) = (key, value) ∷ pairs keys values
+
+-- What an entry that `MapIter` yields refers to.
+abbrev pub pair_view : RefValue (List ℕ) × RefValue Value → List ℕ × Value
+pair_view (key, value) = (key.now, value.now)
+
+-- The entries from `index` on.
+abbrev pub entries_from : ℕ → List (List ℕ) → List Value → List (List ℕ × Value)
+entries_from index keys values = pairs (drop index keys) (drop index values)
+
+-- The entries of a map.
+abbrev pub entries_of : Map → List (List ℕ × Value)
+entries_of map = pairs (keys_of map) (values_of map)
+
+-- Whether `key` is one of the names in `known`.
+abbrev pub is_known : List ℕ → List (RefValue (List ℕ)) → Bool
+is_known _ [] = false
+is_known key (name ∷ names) = text_eq key name.now || is_known key names
+
+-- The first of `keys` that isn't in `known`.
+abbrev pub first_unknown : List (List ℕ) → List (RefValue (List ℕ)) → Option (List ℕ)
+first_unknown [] _ = None
+first_unknown (key ∷ keys) known = cond (is_known key known) (first_unknown keys known) (Some key)
+
+-- No key is there twice: each one is missing from the keys after it.
+abbrev pub Distinct : List (List ℕ) → Type 0
+Distinct [] = ⊤
+Distinct (key ∷ rest) = (index_of key rest ≡ None) × Distinct rest
+
+-- A map's keys are unique.
+abbrev pub Unique : Map → Type 0
+Unique map = Distinct (keys_of map)
+
+-- Whether `key` is somewhere in `keys`.
+abbrev pub is_found : Option ℕ → Bool
+is_found None = false
+is_found (Some _) = true
+
+-- The value at an index, if there is one.
+abbrev pub value_at : List Value → Option ℕ → Option Value
+value_at _ None = None
+value_at values (Some index) = get_elem? values index
+
+-- The value of `key` in `map`.
+abbrev pub lookup : Map → List ℕ → Option Value
+lookup map key = value_at (values_of map) (index_of key (keys_of map))
+
+-- What a reference that may be missing points to.
+abbrev pub seen : {A : Type 0} → Option (RefValue A) → Option A
+seen None = None
+seen (Some it) = Some it.now
+
+-- An index found in a list's tail, as an index in the whole list.
+abbrev pub shifted : ℕ → Option ℕ → Option ℕ
+shifted _ None = None
+shifted by (Some index) = Some (by + index)
+
+-- ---- Numbers
+
+-- The integer that a number is, if it is one that fits an `i64`.
+abbrev pub i64_of : Repr → Option ℤ
+i64_of (Pos value) = cond (ltb value 9223372036854775808) (Some (pos value)) None
+i64_of (Neg value) = Some value
+i64_of (Float _) = None
+
+-- The integer that a number is, if it is one that isn't negative.
+abbrev pub u64_of : Repr → Option ℕ
+u64_of (Pos value) = Some value
+u64_of (Neg _) = None
+u64_of (Float _) = None
+
+-- Whether there is one.
+abbrev pub is_found_int : Option ℤ → Bool
+is_found_int None = false
+is_found_int (Some _) = true
+
+abbrev pub is_found_nat : Option ℕ → Bool
+is_found_nat None = false
+is_found_nat (Some _) = true
+
+-- Whether a number is a float.
+abbrev pub is_float : Repr → Bool
+is_float (Pos _) = false
+is_float (Neg _) = false
+is_float (Float _) = true
+
+-- What `Number::as_f64` gives: a float exactly, a negative integer rounded to the nearest
+-- float, and a positive one rounded the same way below 2^63. Above that the result goes
+-- through a sticky-bit halving that isn't specified here.
+abbrev pub AsF64 : Repr → F64 → Type 0
+AsF64 (Float value) result = result ≡ value
+AsF64 (Neg value) result = result ≡ f64_rounded value
+AsF64 (Pos value) result = value < 9223372036854775808 → result ≡ f64_rounded (pos value)
+
+-- A number found as `found`, read by `as_f64` as `result`.
+abbrev pub ReadsF64 : Option Value → F64 → Type 0
+ReadsF64 found result = (number : Number) × (found ≡ Some (Numeric number)) × AsF64 number.repr result
+
+-- Whether two numbers are the same: integers by value, floats by `==`, never one of each.
+abbrev pub same_repr : Repr → Repr → Bool
+same_repr (Pos a) (Pos b) = eqb a b
+same_repr (Neg a) (Neg b) = is_eq (int_cmp a b)
+same_repr (Float a) (Float b) = float_eq a b
+same_repr _ _ = false
+
+-- ---- Values
+
+-- Which of JSON's types a value has.
+abbrev pub is_null : Value → Bool
+is_null Null = true
+is_null _ = false
+
+abbrev pub is_bool : Value → Bool
+is_bool (Flag _) = true
+is_bool _ = false
+
+abbrev pub is_number : Value → Bool
+is_number (Numeric _) = true
+is_number _ = false
+
+-- What `Value::from(f64)` gives: the number for a finite float, else `null`.
+abbrev pub IsFloatValue : F64 → Value → Type 0
+IsFloatValue x value =
+    (plain_floats.is_finite x ≡ false → value ≡ Null)
+    × (plain_floats.is_finite x ≡ true → is_number value ≡ true)
+    × ((number : Number) → value ≡ Numeric number → number.repr ≡ Float x)
+
+abbrev pub is_string : Value → Bool
+is_string (Text _) = true
+is_string _ = false
+
+abbrev pub is_array : Value → Bool
+is_array (Array _) = true
+is_array _ = false
+
+abbrev pub is_object : Value → Bool
+is_object (Object _) = true
+is_object _ = false
+
+-- What a value holds, if it has that type.
+abbrev pub bool_of : Value → Option Bool
+bool_of (Flag flag) = Some flag
+bool_of _ = None
+
+abbrev pub number_of : Value → Option Number
+number_of (Numeric number) = Some number
+number_of _ = None
+
+abbrev pub string_of : Value → Option (List ℕ)
+string_of (Text text) = Some text
+string_of _ = None
+
+abbrev pub array_of : Value → Option (List Value)
+array_of (Array items) = Some (value-Value-list-view items)
+array_of _ = None
+
+abbrev pub object_of : Value → Option Map
+object_of (Object map) = Some map
+object_of _ = None
+
+-- The member `key` of an object.
+abbrev pub member : Value → List ℕ → Option Value
+member (Object map) key = lookup map key
+member _ _ = None
+
+-- The element at `index` of an array.
+abbrev pub element : Value → ℕ → Option Value
+element (Array items) index = get_elem? (value-Value-list-view items) index
+element _ _ = None
+
+-- An integer that fits an `i64`, a `u64`; any number.
+abbrev pub value_i64 : Value → Option ℤ
+value_i64 (Numeric number) = i64_of number.repr
+value_i64 _ = None
+
+abbrev pub value_u64 : Value → Option ℕ
+value_u64 (Numeric number) = u64_of number.repr
+value_u64 _ = None
+
+-- The JSON name of a value's type, as bytes: `null`, `boolean`, `number`, `string`, `array`, `object`.
+abbrev pub type_name : Value → List ℕ
+type_name Null = [ 110, 117, 108, 108 ]
+type_name (Flag _) = [ 98, 111, 111, 108, 101, 97, 110 ]
+type_name (Numeric _) = [ 110, 117, 109, 98, 101, 114 ]
+type_name (Text _) = [ 115, 116, 114, 105, 110, 103 ]
+type_name (Array _) = [ 97, 114, 114, 97, 121 ]
+type_name (Object _) = [ 111, 98, 106, 101, 99, 116 ]
+
+abbrev pub is_some : {A : Type 0} → Option A → Bool
+is_some None = false
+is_some (Some _) = true
+
+-- ---- Lending parts
+
+-- What `get_mut` lends: the value of `key`, which the map gets back when the loan ends. Or
+-- nothing, and then the map is kept.
+abbrev pub LendsValue : MutValue Map → List ℕ → Option (MutValue Value) → Type 0
+LendsValue map key None = (lookup map.old key ≡ None) × (map.new ≡ map.old)
+LendsValue map key (Some part) =
+    (index : ℕ)
+    × (index_of key (keys_of map.old) ≡ Some index)
+    × (get_elem? (values_of map.old) index ≡ Some part.old)
+    × (map.new ≡ map_of (keys_of map.old) (set (values_of map.old) index part.new))
+
+-- An array's elements, an object's map, a member or an element of a value, lent the same way.
+abbrev pub LendsItems : MutValue Value → Option (MutValue (List Value)) → Type 0
+LendsItems value None = (array_of value.old ≡ None) × (value.new ≡ value.old)
+LendsItems value (Some items) =
+    (value.old ≡ Array (value-Value-list-back items.old)) × (value.new ≡ Array (value-Value-list-back items.new))
+
+abbrev pub LendsMap : MutValue Value → Option (MutValue Map) → Type 0
+LendsMap value None = (object_of value.old ≡ None) × (value.new ≡ value.old)
+LendsMap value (Some map) = (value.old ≡ Object map.old) × (value.new ≡ Object map.new)
+
+abbrev pub LendsMember : MutValue Value → List ℕ → Option (MutValue Value) → Type 0
+LendsMember value key None = (member value.old key ≡ None) × (value.new ≡ value.old)
+LendsMember value key (Some part) =
+    (map : MutValue Map) × (value.old ≡ Object map.old) × (value.new ≡ Object map.new)
+    × LendsValue map key (Some part)
+
+abbrev pub LendsElement : MutValue Value → ℕ → Option (MutValue Value) → Type 0
+LendsElement value index None = (element value.old index ≡ None) × (value.new ≡ value.old)
+LendsElement value index (Some part) =
+    (items : List Value)
+    × (value.old ≡ Array (value-Value-list-back items))
+    × (get_elem? items index ≡ Some part.old)
+    × (value.new ≡ Array (value-Value-list-back (set items index part.new)))
+
+-- ---- Editing a map
+
+-- `insert`: an existing key keeps its place and takes the new value; a new key goes last.
+-- A map whose lists differ in length (none that this crate builds) is kept.
+abbrev pub put_at : Map → List ℕ → Value → Option ℕ → Map
+put_at map key value None =
+    cond (eqb (length (keys_of map)) (length (values_of map)))
+      (map_of (keys_of map ++ [ key ]) (values_of map ++ [ value ])) map
+put_at map key value (Some index) =
+    cond (ltb index (length (values_of map))) (map_of (keys_of map) (set (values_of map) index value)) map
+
+abbrev pub inserted : Map → List ℕ → Value → Map
+inserted map key value = put_at map key value (index_of key (keys_of map))
+
+-- What `insert` returns: the old value, or none for a new key. A map that is kept gives back the value.
+abbrev pub displaced_at : Map → Value → Option ℕ → Option Value
+displaced_at map value None = cond (eqb (length (keys_of map)) (length (values_of map))) None (Some value)
+displaced_at map value (Some index) =
+    cond (ltb index (length (values_of map))) (get_elem? (values_of map) index) (Some value)
+
+abbrev pub displaced : Map → List ℕ → Value → Option Value
+displaced map key value = displaced_at map value (index_of key (keys_of map))
+
+-- A list without its element at `index`.
+abbrev pub without : {A : Type 0} → ℕ → List A → List A
+without index list = take index list ++ drop (index + 1) list
+
+-- `remove`: the entry of `key` goes, and the rest keep their order.
+abbrev pub removed_at : Map → Option ℕ → Map
+removed_at map None = map
+removed_at map (Some index) =
+    cond (ltb index (length (values_of map)))
+      (map_of (without index (keys_of map)) (without index (values_of map))) map
+
+abbrev pub removed : Map → List ℕ → Map
+removed map key = removed_at map (index_of key (keys_of map))
+
+-- What `remove` returns.
+abbrev pub taken_at : Map → Option ℕ → Option Value
+taken_at map None = None
+taken_at map (Some index) = cond (ltb index (length (values_of map))) (get_elem? (values_of map) index) None
+
+abbrev pub taken : Map → List ℕ → Option Value
+taken map key = taken_at map (index_of key (keys_of map))
+
+-- The entry at `index`.
+abbrev pub pair_of : Option (List ℕ) → Option Value → Option (List ℕ × Value)
+pair_of (Some key) (Some value) = Some (key , value)
+pair_of _ _ = None
+
+abbrev pub entry_at : Map → ℕ → Option (List ℕ × Value)
+entry_at map index = pair_of (get_elem? (keys_of map) index) (get_elem? (values_of map) index)
+
+abbrev pub seen_pair : Option (RefValue (List ℕ) × RefValue Value) → Option (List ℕ × Value)
+seen_pair None = None
+seen_pair (Some it) = Some (it.0.now , it.1.now)
+
+-- Every map this crate builds has as many keys as values.
+abbrev pub Matched : Map → Type 0
+Matched map = length (keys_of map) ≡ length (values_of map)
+
+-- `whole` is the array of `items`, or an object with these values.
+abbrev pub IsArrayOf : Value → List Value → Type 0
+IsArrayOf whole items = whole ≡ Array (value-Value-list-back items)
+
+-- What `Value::from(Option<T>)` gives: `null` for none.
+abbrev pub OptionGives : {A : Type 0} → (A → Value → Type 0) → Option A → Value → Type 0
+OptionGives gives None whole = whole ≡ Null
+OptionGives gives (Some item) whole = gives item whole
+
+abbrev pub IsObjectOf : Value → List Value → Type 0
+IsObjectOf whole values = (map : Map) × (whole ≡ Object map) × (values_of map ≡ values)
+
+-- ---- Equality
+
+-- Whether two values are equal, as `serde_json`'s `==`: objects in any key order, numbers by
+-- `same_repr`. The fields of an object are matched by key in the other map.
+abbrev mutual
+  pub same_value : Value → Value → Bool
+  same_value Null Null = true
+  same_value (Flag a) (Flag b) = cond a b (not b)
+  same_value (Numeric a) (Numeric b) = same_repr a.repr b.repr
+  same_value (Text a) (Text b) = text_eq a b
+  same_value (Array a) (Array b) = same_items a b
+  same_value (Object a) (Object b) = same_map a b
+  same_value _ _ = false
+
+  pub same_items : Values → Values → Bool
+  same_items nil nil = true
+  same_items (cons x xs) (cons y ys) = same_value x y && same_items xs ys
+  same_items _ _ = false
+
+  pub same_map : Map → Map → Bool
+  same_map (make keys values) other = eqb (length keys) (length (keys_of other)) && same_fields keys values other
+
+  pub same_fields : List (List ℕ) → Values → Map → Bool
+  same_fields (key ∷ keys) (cons value values) other =
+      Option-elim (lookup other key) false (λ theirs. same_value value theirs) && same_fields keys values other
+  same_fields _ _ _ = true
+
+abbrev pub same_list : List Value → List Value → Bool
+same_list a b = same_items (value-Value-list-back a) (value-Value-list-back b)
+
+-- Each of the values is smaller than `whole`: what a recursion into them needs.
+abbrev pub Smaller : Value → List Value → Type 0
+Smaller whole values = (index : ℕ) (value : Value) → HasAt values index value → size value < size whole
+
+-- ---- Typed fields
+
+-- A field's value, unless it is missing or `null`.
+abbrev pub present_of : Option Value → Option Value
+present_of None = None
+present_of (Some value) = cond (is_null value) None (Some value)
+
+-- The JSON type name of what was found, if anything was.
+abbrev pub found_type : Option Value → Option (List ℕ)
+found_type None = None
+found_type (Some value) = Some (type_name value)
+
+-- What `opt_*` gives for a field found as `found`: `None` if it is missing or `null`, the
+-- value read if it has the type, and otherwise an error that names the field, the type it
+-- wanted and the type it found.
+abbrev pub Optional : {A B : Type 0} → (Value → Option A) → (B → A) → (expected key : List ℕ) → Option Value
+    → Result (Option B) FieldError → Type 0
+Optional read view expected key found (Ok None) = present_of found ≡ None
+Optional read view expected key found (Ok (Some part)) =
+    (value : Value) × (present_of found ≡ Some value) × (read value ≡ Some (view part))
+Optional read view expected key found (Err error) =
+    (value : Value) × (present_of found ≡ Some value) × (read value ≡ None)
+    × (error.field ≡ key) × (error.expected.now ≡ expected) × (seen error.found ≡ Some (type_name value))
+
+-- What `req_*` gives: the value read, or an error. A missing field's error finds nothing,
+-- and a `null`'s finds `null`.
+abbrev pub Rejects : {A : Type 0} → (Value → Option A) → Option Value → Type 0
+Rejects read None = ⊤
+Rejects read (Some value) = read value ≡ None
+
+abbrev pub Required : {A B : Type 0} → (Value → Option A) → (B → A) → (expected key : List ℕ) → Option Value
+    → Result B FieldError → Type 0
+Required read view expected key found (Ok part) =
+    (value : Value) × (present_of found ≡ Some value) × (read value ≡ Some (view part))
+Required read view expected key found (Err error) =
+    Rejects read (present_of found) × (error.field ≡ key) × (error.expected.now ≡ expected)
+    × (seen error.found ≡ found_type found)
+
+-- Any number, as `as_f64` reads one.
+abbrev pub any_number : Value → Option ⊤
+any_number value = cond (is_number value) (Some tt) None
+
+abbrev pub wants_string : List ℕ
+wants_string = [ 115, 116, 114, 105, 110, 103 ]
+
+abbrev pub wants_boolean : List ℕ
+wants_boolean = [ 98, 111, 111, 108, 101, 97, 110 ]
+
+abbrev pub wants_integer : List ℕ
+wants_integer = [ 105, 110, 116, 101, 103, 101, 114 ]
+
+abbrev pub wants_nonneg : List ℕ
+wants_nonneg = [ 110, 111, 110, 45, 110, 101, 103, 97, 116, 105, 118, 101, 32, 105, 110, 116, 101, 103, 101, 114 ]
+
+abbrev pub wants_number : List ℕ
+wants_number = [ 110, 117, 109, 98, 101, 114 ]
+
+abbrev pub wants_array : List ℕ
+wants_array = [ 97, 114, 114, 97, 121 ]
+
+abbrev pub wants_object : List ℕ
+wants_object = [ 111, 98, 106, 101, 99, 116 ]
+
+abbrev pub wants_any : List ℕ
+wants_any = [ 97, 32, 118, 97, 108, 117, 101 ]
+
+-- What `req` gives: the field whatever its type, `null` too, or an error that finds nothing.
+abbrev pub Fetched : List ℕ → Option Value → Result (RefValue Value) FieldError → Type 0
+Fetched key found (Ok part) = found ≡ Some part.now
+Fetched key found (Err error) =
+    (found ≡ None) × (error.field ≡ key) × (error.expected.now ≡ wants_any) × (seen error.found ≡ None)
