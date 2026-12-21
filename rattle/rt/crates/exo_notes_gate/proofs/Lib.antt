@@ -9,6 +9,7 @@ pub mod Facts
 use Rattle.exo_notes_gate_rt.crate.needs as needs
 from Rattle.core.specs.Sequences.Slice use HasAt
 from native.List use get_elem?
+from std.Path use ◌∙◌
 from Rattle.exo_notes_gate_rt.specs use admits, opens, string, parts, sha256
 from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-snoc, eq-len, map-at, drop-elem, drop-end, none-snoc, none-bound, bound-set, key-step
 from RattleGenerated.Prelude use Some, inl, inr, [], drop, length, true, ◌≤◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌
@@ -24,12 +25,20 @@ gate-impl-Gate-admit_at-returns known shown =
     map-at (λ r. admits known.args.self.now.read (string (parts known.args.self.now) r.name)) (parts known.args.self.now).vaults known.args.v true at
 
 -- `served` returns the place of the row of the index that it found.
-pub gate-impl-Gate-served-returns-then-note_vault-note_vault {𝓁} : needs.gate-impl-Gate-served-returns-then-note_vault-note_vault-goal {𝓁}
-gate-impl-Gate-served-returns-then-note_vault-note_vault known l is =
-    let p = known.place_of.ensures.value l is in
+pub gate-impl-Gate-served-returns-in-Some {𝓁} : needs.gate-impl-Gate-served-returns-in-Some-goal {𝓁}
+gate-impl-Gate-served-returns-in-Some known l is =
+    let p = known.place_of.ensures.value l (known.in-Some.is ∙ is) in
     let has : HasAt (parts known.args.self.now).reads known.loop-i.i known.element-value.value =
-        grind (known.element-value.is, known.deref-r.ensures.value, known.parts-p.ensures.value) in
-    (known.element-value.value, (known.loop-i.i, has), p.0, p.1, p.2, p.3, p.4)
+        grind (known.element-value.is, known.deref.ensures.value, known.parts-p.ensures.value) in
+    (known.element-value.value, (known.loop-i.i, has), p.0, p.1, p.2, p.3, p.4, p.5, p.6, p.7, p.8, p.9, p.10, p.11, p.12, p.13)
+
+-- `copy_opt` copies the bytes, when there are some.
+pub gate-copy_opt-returns {𝓁} : needs.gate-copy_opt-returns-goal {𝓁}
+gate-copy_opt-returns known =
+    elim known.match-bytes.branch [
+    | inl way ↦ grind (way.value-is, way.in-Some.is, way.copy_bytes.ensures.value)
+    | inr way ↦ grind (way.value-is, way.in-None.is)
+    ]
 
 -- `bind` keeps only bytes whose SHA-256 is the note's checksum.
 pub snapshot-impl-Snapshot-bind-loop-doc-preserved-4 {𝓁} : needs.snapshot-impl-Snapshot-bind-loop-doc-preserved-4-goal {𝓁}

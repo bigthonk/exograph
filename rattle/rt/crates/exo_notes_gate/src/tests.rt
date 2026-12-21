@@ -299,11 +299,12 @@ fn read_text_rs(r: &exo_notes::rows::ReadRow) -> String {
 #[unconfined]
 #[partial]
 fn same_loc(a: &NoteLoc, b: &exo_notes::gate::NoteLoc, what: &str) {
-    assert_eq!(text(&a.vault), b.vault(), "{what}");
-    assert_eq!(text(&a.note), b.note(), "{what}");
-    assert_eq!(text(&a.checksum), b.checksum(), "{what}");
-    assert_eq!(a.lines.map(|(x, y)| [x, y]), b.lines(), "{what}");
-    assert_eq!(a.line_id.as_ref().map(|t| text(t)), b.line_id().map(String::from), "{what}");
+    assert_eq!(text(a.vault()), b.vault(), "{what}");
+    assert_eq!(text(a.note()), b.note(), "{what}");
+    assert_eq!(text(a.checksum()), b.checksum(), "{what}");
+    assert_eq!(a.lines().map(|(x, y)| [x, y]), b.lines(), "{what}");
+    assert_eq!(a.line_id().map(text), b.line_id().map(String::from), "{what}");
+    assert_eq!(a.first_line(), b.first_line(), "{what}");
 }
 
 /// A note of this crate's gate by vault and path: the fixture's paths repeat across
@@ -431,6 +432,7 @@ fn both_gates_show_the_same_rows() {
     let mut code_reads = 0;
     let mut links_into = 0;
     let mut counted = 0;
+    let mut counted_oversize = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
@@ -443,6 +445,9 @@ fn both_gates_show_the_same_rows() {
         assert_eq!(counts_text(&counts), counts_text_rs(&rs.counts()), "{chain}");
         if counts.notes > 0 && counts.lines > 0 && counts.anchors > 0 && counts.defects > 0 {
             counted += 1;
+        }
+        if counts.oversize > 0 {
+            counted_oversize += 1;
         }
         for repo in REPOS {
             let into: Vec<String> = gate
@@ -517,6 +522,19 @@ fn both_gates_show_the_same_rows() {
                     &what,
                 );
                 same_loc(&gate.line_loc(*n, 0, None).unwrap(), &n_rs.line_loc(0, None), &what);
+                for lines in [None, Some((3, 9)), Some((0, 0))] {
+                    let twin_lines = lines.map(|(x, y)| [x, y]);
+                    same_loc(
+                        &gate.loc_with(*n, lines, Some(b"id-1")).unwrap(),
+                        &n_rs.loc_with(twin_lines, Some("id-1")),
+                        &what,
+                    );
+                    same_loc(
+                        &gate.line_loc(*n, 5, None).unwrap().with_lines(lines),
+                        &n_rs.line_loc(5, None).with_lines(twin_lines),
+                        &what,
+                    );
+                }
                 // The pointing note by vault and path, and every column of the relation.
                 let incoming: Vec<String> =
                     gate.incoming(*n).iter().map(|(f, r)| format!("{} {}", place(&gate, *f), rel_text(r))).collect();
@@ -669,6 +687,7 @@ fn both_gates_show_the_same_rows() {
     assert!(with_bytes > 0 && by_id == 0, "{with_bytes} {by_id}");
     assert!(served_to > 0 && code_reads > 0 && links_into > 0, "{served_to} {code_reads} {links_into}");
     assert!(counted > 0, "no chain counts notes, lines, anchors and defects");
+    assert!(counted_oversize > 0, "no chain counts the oversize note");
 }
 
 /// An index of one note in `org` whose lines are by `old-bot`, where the log holds a
@@ -832,7 +851,17 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
         let notes = (0..all.notes().len() as u32).filter(|id| note_shows(*id)).count() as u64;
         let lines = all.obs().iter().filter(|o| note_shows(o.note)).count() as u64;
         let anchors = all.links().iter().filter(|l| note_shows(l.note)).count() as u64;
-        assert_eq!((counts.notes, counts.lines, counts.anchors), (notes, lines, anchors), "{chain}");
+        let defects =
+            all.obs().iter().filter(|o| note_shows(o.note) && (o.provenance == 0 || !o.has_evidence)).count() as u64;
+        let oversize = all.oversize().iter().filter(|o| shows(o.vault)).count() as u64;
+        let shown: Vec<u32> = (0..all.vaults().len() as u32).filter(|v| shows(*v)).collect();
+        let rejected: u64 = shown.iter().map(|v| all.vaults()[*v as usize].rejected_authors).sum();
+        let unreadable: u64 = shown.iter().map(|v| all.vaults()[*v as usize].unreadable).sum();
+        assert_eq!(
+            counts_text(&counts),
+            counts_text(&VaultCounts { notes, lines, defects, anchors, rejected_authors: rejected, oversize, unreadable }),
+            "{chain}"
+        );
         for w in 0..all.writes().len() as u32 + 2 {
             let seen = (w as usize) < all.writes().len() && shows(all.writes()[w as usize].vault);
             let view = VWrite::at(w);

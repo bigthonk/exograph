@@ -18,7 +18,7 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | Module | Holds | Contracts |
 |---|---|---|
 | `snapshot.rt` | `Snapshot` (a sealed index, the bytes of its notes, the configured repository ids), `Document`, `bind`, `index`, `bound`, `words_key` | `Snapshot` carries `Bound`: one slot per note, and a slot holds only bytes whose SHA-256 is its note's checksum; `bound` and `words_key` are functional |
-| `gate.rt` | `decide`, `Gate` and its views `VVault`, `VNote`, `VWrite`, `NoteLoc`; `repo_ids`, `bytes`, `author_by_id` and the views of PR #56 | every method that returns rows, strings, bytes or places |
+| `gate.rt` | `decide`, `Gate` and its views `VVault`, `VNote`, `VWrite`, `NoteLoc` (with `with_lines`, `first_line`); `repo_ids`, `bytes`, `author_by_id`, `loc_with` and the views of PR #56 | every method that returns rows, strings, bytes or places |
 | `lookups.rt` | `links_into`, `code_reads`, `served_to`, `counts`, `VaultCounts` | each returned row, and every count |
 | `tests.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
 
@@ -70,14 +70,19 @@ module, no axiom.
      snapshot, and their SHA-256 is the note's checksum (`specs.sha256 b ≡ r.checksum`,
      from the snapshot's `Bound`): what a caller reads are the bytes the index was
      built from;
-   - `loc`, `line_loc`: the note is `NoteSeen`, and the place is that note's: its vault
-     text is the string of its vault's row (and admitted), its path the string of its
-     path, its checksum `sha256:` and the hex of its row's checksum (`sum_text`), and
-     `line_loc`'s lines are the line asked for;
+   - `loc`, `loc_with`, `line_loc`: the note is `NoteSeen`, and the place is that
+     note's: its vault text is the string of its vault's row (and admitted), its path
+     the string of its path, its checksum `sha256:` and the hex of its row's checksum
+     (`sum_text`); `loc` has no lines and no line id, `loc_with` the lines and line id
+     asked for, `line_loc` the one line asked for and the line id asked for;
    - `served`: the place comes from a row of the index's read-sets (`In`) of a
-     `WriteSeen` write, its vault text is admitted, and its vault, path and checksum are
-     the strings of that row's columns (the checksum is empty when the row has no pin,
-     whose string is then empty too);
+     `WriteSeen` write, which is the row asked about (equal in each of its six columns)
+     and of kind `note`; its vault text is admitted, and its vault, path and checksum
+     are the strings of that row's columns (the checksum is empty when the row has no
+     pin, whose string is then empty too); it has no lines and no line id;
+   - `NoteLoc`'s fields are crate-private, as the twin's are module-private: a place
+     is made only by the gate. Its getters return the fields, and `with_lines` changes
+     only the lines (vault, path, checksum and line id are kept);
    - `repo_ids` is the snapshot's configured list (`result ≡ snap.repo_ids`).
 3. **The lookups** (`lookups.rt`).
    - `links_into(repo)`: every `(note, link)` has `link` in the links table, `link.note`
@@ -115,7 +120,8 @@ check, `code_reads` taking `note` reads or with no upper bound, `served_to` with
 vault check, a found line whose write is not the read's, `counts` counting every vault
 or counting lines with a tag as defects, `author_by_id` without its id or vault check,
 `bind` comparing with another note's checksum, `words_key` writing zeros for a bound
-note, and `bytes` reading another note's slot.
+note, `bytes` reading another note's slot, and `served` not comparing the target of
+the row asked about.
 
 The helpers `admit_v` and `admit_note` (in `gate.rt`) are exact: their result is the
 spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
@@ -137,7 +143,8 @@ spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
   whole table". The default tactic proved them, and `code_reads`, `served_to`,
   `links_into`, `author_by_id` and `bytes`, with no hand answer.
 - Hand answers in `proofs/Lib.antt`: `admit_at` (from the ghost field `seen`),
-  `served`'s return, `bind`'s loop (a set slot keeps `Bound`: `bound-set`), the empty
+  `served`'s return (the row it found, with `place_of`'s clause), `copy_opt` (a match
+  on the line id), `bind`'s loop (a set slot keeps `Bound`: `bound-set`), the empty
   slots of `no_texts` (`none-snoc`), and `words_key`'s loop (`key-step`). The lemmas are
   in `proofs/Facts.antt`, the loop invariants and measures in `proofs/Invariants.antt`.
 
@@ -177,6 +184,8 @@ No goal is open. What the contracts leave unsaid:
 
 - Strings are bytes (`&[u8]`), not `&str`: the gate compares them with vault ids byte
   for byte.
+- `NoteLoc`'s lines are a pair `(first, last)`, not `[u32; 2]`, and it carries no
+  `Pass` token: its fields are `pub(crate)`, so only this crate makes one.
 - Views are values (`VVault { v }`, `VNote { id }`, `VWrite { w }`) passed to the gate's
   methods, not borrows that carry the gate. Every method checks the decision again.
 - `Gate::new` takes the snapshot by value (the twin borrows it), and does not give it
@@ -209,12 +218,14 @@ not hold, and a note's right bytes after wrong ones) and checks:
   nothing, and the right bytes bind one note, with the same `bound()` and `words_key()`
   as the twin's;
 - for each chain, both gates show the same `repo_ids` (the one configured id),
-  `counts` (some chain counts notes, lines, anchors and defects), `links_into` (every
+  `counts` (some chain counts notes, lines, anchors and defects, and some the oversize
+  note), `links_into` (every
   column) and
   `code_reads` (for the configured repository, a prefix of it, a longer one, another,
   the empty id and two absent ones), vaults (`vault` by name too), notes, `note_at`
   (present and missing paths), paths, titles, note bytes, places (`line_loc` with and
-  without a line id), every column of every line, relation, link, author row
+  without a line id; `loc_with` and `with_lines` with no lines, a range and line 0;
+  every place's getters and `first_line`), every column of every line, relation, link, author row
   (`author`, `author_by_id`, a vault's `authors`) and read-set row, writes (`write`,
   `write_at` for present and missing ids), `served` places, targets, `incoming`,
   `served_to`, `obs_at` (every line of the note and past them), and `is_oversize`
@@ -231,8 +242,8 @@ not hold, and a note's right bytes after wrong ones) and checks:
   unless the twin's decision shows the vault: names, notes, paths, places, bytes,
   lines, relations, links, authors (`author_by_id` too), writes, read-sets,
   `served_to`, lookups by path and by write id; and every `links_into` and
-  `code_reads` row is of a note the chain shows, and `counts`' notes, lines and anchors
-  are those of the notes the chain shows;
+  `code_reads` row is of a note the chain shows, and every field of `counts` is
+  recomputed from the rows of the vaults the chain shows;
 - a made-up read-set row, naming any string and any vault, is not served;
 - a refused chain sees nothing (`Gate::refused`; the twin gets `Reach::default()`): no
   vault, no `links_into` or `code_reads` row, zero counts, no `served` place.
@@ -257,16 +268,16 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 1,329 |
-| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,206 |
-| Specs (`specs/*.antt`) | 218 |
-| Proofs (`proofs/*.antt`) | 353 |
+| Code (`src/*.rt` without tests) | 1,420 |
+| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,235 |
+| Specs (`specs/*.antt`) | 223 |
+| Proofs (`proofs/*.antt`) | 362 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 17 s; `.dev` checks about 20 s.
 
-The code is past the conventions' thousand lines, in three modules of at most 880. If it
+The code is past the conventions' thousand lines, in three modules of at most 971. If it
 grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the views) and one for
 `lookups.rt`. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,

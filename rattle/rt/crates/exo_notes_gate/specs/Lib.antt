@@ -216,3 +216,8 @@ abbrev pub key_bytes : List NoteRow → List (Option (List ℕ)) → List ℕ
 key_bytes [] _ = []
 key_bytes (_ ∷ rs) [] = zeros ++ key_bytes rs []
 key_bytes (r ∷ rs) (t ∷ ts) = slot_bytes r t ++ key_bytes rs ts
+
+-- An optional borrowed byte string, as the bytes it holds.
+abbrev pub opt_now : {S : Type 0} → (S → List ℕ) → Option S → Option (List ℕ)
+opt_now f None = None
+opt_now f (Some x) = Some (f x)

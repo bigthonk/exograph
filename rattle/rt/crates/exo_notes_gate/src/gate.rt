@@ -143,16 +143,84 @@ impl VWrite {
 }
 
 /// Where a note, or a line of one, is: the only form in which a vault and a path leave
-/// the gate.
+/// the gate. Made by this crate only (its fields are not public).
 #[derive(Drop, Debug)]
 pub struct NoteLoc {
-    pub vault: Vec<u8>,
-    pub note: Vec<u8>,
+    pub(crate) vault: Vec<u8>,
+    pub(crate) note: Vec<u8>,
+    pub(crate) checksum: Vec<u8>,
+    pub(crate) lines: Option<(u32, u32)>,
+    pub(crate) line_id: Option<Vec<u8>>,
+}
+
+impl NoteLoc {
+    /// The vault that holds the note.
+    pub fn vault(&self) -> &[u8]
+        ensures { result.now ≡ self.now.vault }
+    {
+        self.vault.as_slice()
+    }
+
+    /// The path relative to the vault.
+    pub fn note(&self) -> &[u8]
+        ensures { result.now ≡ self.now.note }
+    {
+        self.note.as_slice()
+    }
+
     /// `sha256:` and 64 hex digits; for a note a read-set names, the checksum it was
     /// served with.
-    pub checksum: Vec<u8>,
-    pub lines: Option<(u32, u32)>,
-    pub line_id: Option<Vec<u8>>,
+    pub fn checksum(&self) -> &[u8]
+        ensures { result.now ≡ self.now.checksum }
+    {
+        self.checksum.as_slice()
+    }
+
+    pub fn lines(&self) -> Option<(u32, u32)>
+        ensures { result ≡ self.now.lines }
+    {
+        self.lines
+    }
+
+    pub fn line_id(&self) -> Option<&[u8]>
+        ensures { specs.opt_now (λ s. s.now) result ≡ self.now.line_id }
+    {
+        match &self.line_id {
+            Some(id) => Some(id.as_slice()),
+            None => None,
+        }
+    }
+
+    /// The same place with other lines: no new vault or note can be named this way.
+    pub fn with_lines(self, lines: Option<(u32, u32)>) -> NoteLoc
+        ensures {
+            (result.vault ≡ self.vault) × (result.note ≡ self.note) × (result.checksum ≡ self.checksum)
+            × (result.lines ≡ lines) × (result.line_id ≡ self.line_id)
+        }
+    {
+        let mut loc = self;
+        loc.lines = lines;
+        loc
+    }
+
+    /// The first line, or 0 for a note as a whole.
+    pub fn first_line(&self) -> u32
+        ensures { self.now.lines ≡ None → result ≡ 0 }
+    {
+        match self.lines {
+            Some((first, _)) => first,
+            None => 0,
+        }
+    }
+}
+
+fn copy_opt(bytes: Option<&[u8]>) -> Option<Vec<u8>>
+    ensures { result ≡ specs.opt_now (λ s. s.now) bytes }
+{
+    match bytes {
+        Some(b) => Some(copy_bytes(b)),
+        None => None,
+    }
 }
 
 pub(crate) fn copy_bytes(bytes: &[u8]) -> Vec<u8>
@@ -777,6 +845,9 @@ impl Gate {
               × (l.vault ≡ specs.string (specs.parts self.now) r.note_vault)
               × (l.note ≡ specs.string (specs.parts self.now) r.target)
               × (l.checksum ≡ specs.string (specs.parts self.now) r.pin)
+              × (r.kind ≡ 2) × (l.lines ≡ None) × (l.line_id ≡ None)
+              × (r.write ≡ read.now.write) × (r.ord ≡ read.now.ord) × (r.kind ≡ read.now.kind)
+              × (r.target ≡ read.now.target) × (r.pin ≡ read.now.pin) × (r.note_vault ≡ read.now.note_vault)
         }
     {
         let p = self.snap.index.parts();
@@ -785,19 +856,18 @@ impl Gate {
         }
         let mut i = 0;
         while i < p.reads.len() {
-            let r = p.reads[i];
-            if r.write == read.write && r.ord == read.ord && r.kind == read.kind && r.target == read.target
-                && r.pin == read.pin && r.note_vault == read.note_vault
-            {
-                return self.place_of(r);
+            // Rows equal in every column give the same answer, so the first is enough.
+            if let Some(l) = self.place_of(p.reads[i], read) {
+                return Some(l);
             }
             i += 1;
         }
         None
     }
 
-    /// The place a read-set row of the index names, for `served`.
-    fn place_of(&self, r: ReadRow) -> Option<NoteLoc>
+    /// The place a read-set row `r` of the index names, for `served`, when `r` is the
+    /// row `read` asks about.
+    fn place_of(&self, r: ReadRow, read: &ReadRow) -> Option<NoteLoc>
         ensures {
             (l : _) → result ≡ Some l
             → specs.WriteSeen self.now r.write
@@ -805,9 +875,17 @@ impl Gate {
               × (l.vault ≡ specs.string (specs.parts self.now) r.note_vault)
               × (l.note ≡ specs.string (specs.parts self.now) r.target)
               × (l.checksum ≡ specs.string (specs.parts self.now) r.pin)
+              × (r.kind ≡ 2) × (l.lines ≡ None) × (l.line_id ≡ None)
+              × (r.write ≡ read.now.write) × (r.ord ≡ read.now.ord) × (r.kind ≡ read.now.kind)
+              × (r.target ≡ read.now.target) × (r.pin ≡ read.now.pin) × (r.note_vault ≡ read.now.note_vault)
         }
     {
         let p = self.snap.index.parts();
+        if r.kind != READ_NOTE || r.write != read.write || r.ord != read.ord || r.kind != read.kind
+            || r.target != read.target || r.pin != read.pin || r.note_vault != read.note_vault
+        {
+            return None;
+        }
         let w = r.write as usize;
         if w >= p.writes.len() || !self.admit_at(p.writes[w].vault) {
             return None;
@@ -838,6 +916,7 @@ impl Gate {
               × ((vr : _) × slice.HasAt (specs.parts self.now).vaults r.vault vr
                  × (l.vault ≡ specs.string (specs.parts self.now) vr.name))
               × (l.note ≡ specs.string (specs.parts self.now) r.path) × (l.checksum ≡ specs.sum_text r.checksum)
+              × (l.lines ≡ None) × (l.line_id ≡ None)
         }
     {
         let p = self.snap.index.parts();
@@ -855,6 +934,24 @@ impl Gate {
         })
     }
 
+    /// The note as a place, with these lines and this line id.
+    pub fn loc_with(&self, note: VNote, lines: Option<(u32, u32)>, line_id: Option<&[u8]>) -> Option<NoteLoc>
+        ensures {
+            (l : _) → result ≡ Some l
+            → (r : _) × slice.HasAt (specs.parts self.now).notes note.id r × specs.Visible self.now r.vault
+              × (specs.admits self.now.read l.vault ≡ true)
+              × ((vr : _) × slice.HasAt (specs.parts self.now).vaults r.vault vr
+                 × (l.vault ≡ specs.string (specs.parts self.now) vr.name))
+              × (l.note ≡ specs.string (specs.parts self.now) r.path) × (l.checksum ≡ specs.sum_text r.checksum)
+              × (l.lines ≡ lines) × (l.line_id ≡ specs.opt_now (λ s. s.now) line_id)
+        }
+    {
+        let mut loc = self.loc(note)?;
+        loc.lines = lines;
+        loc.line_id = copy_opt(line_id);
+        Some(loc)
+    }
+
     /// A line of the note as a place.
     pub fn line_loc(&self, note: VNote, line: u32, line_id: Option<&[u8]>) -> Option<NoteLoc>
         ensures {
@@ -864,16 +961,10 @@ impl Gate {
               × ((vr : _) × slice.HasAt (specs.parts self.now).vaults r.vault vr
                  × (l.vault ≡ specs.string (specs.parts self.now) vr.name))
               × (l.note ≡ specs.string (specs.parts self.now) r.path) × (l.checksum ≡ specs.sum_text r.checksum)
-              × (l.lines ≡ Some (line, line))
+              × (l.lines ≡ Some (line, line)) × (l.line_id ≡ specs.opt_now (λ s. s.now) line_id)
         }
     {
-        let mut loc = self.loc(note)?;
-        loc.lines = Some((line, line));
-        loc.line_id = match line_id {
-            Some(id) => Some(copy_bytes(id)),
-            None => None,
-        };
-        Some(loc)
+        self.loc_with(note, Some((line, line)), line_id)
     }
 
 
