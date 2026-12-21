@@ -781,6 +781,7 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
     let docs = vec![(String::from("org"), String::from("notes/a.md"), note)];
     let snapshot = twin_snapshot(&bytes, &docs);
     let mut by_id = 0;
+    let mut lines_by = 0;
     for chain in ["person:alex", "person:bob", "person:carol > agent:ops-bot"] {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
@@ -816,12 +817,23 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
                         let a = gate.author_by_id(*n, &moved).map(|a| author_text(&a));
                         let a_rs = n_rs.author_by_id(&moved_rs).map(author_text_rs);
                         assert_eq!(a, a_rs, "{chain} {k}");
+                        // `line_by` is the twin's: the actor and kind of that row.
+                        let by = crate::lines::line_by(&gate, *n, &moved)
+                            .map(|b| format!("{} {}", text(&b.actor), exo_notes_rt::codes::kind_code(b.kind)));
+                        let by_rs = n_rs.author_by_id(&moved_rs).map(|a| {
+                            let kind = exo_notes::rows::kind_of(a.kind).unwrap_or(exo_write::AuthorKind::Unknown);
+                            format!("{} {}", snapshot.index().str(a.actor), exo_notes::rows::kind_code(kind))
+                        });
+                        assert_eq!(by, by_rs, "{chain} {k}");
+                        if by.is_some() {
+                            lines_by += 1;
+                        }
                     }
                 }
             }
         }
     }
-    assert!(by_id >= 2, "{by_id}");
+    assert!(by_id >= 2 && lines_by > 0, "{by_id} {lines_by}");
 }
 
 #[test]

@@ -28,9 +28,12 @@ fn owned(s: Option<&[u8]>) -> Option<Vec<u8>>
     }
 }
 
-/// The pieces of `s` between the separators `sep`, as `str::split`: one piece more
-/// than there are separators, empty pieces kept.
-pub(crate) fn split_on(s: &[u8], sep: &[u8]) -> Vec<Vec<u8>> {
+/// The pieces of `s` between the separators `sep`, as `str::split` for a non-empty
+/// `sep`: one piece more than there are separators, empty pieces kept. (For an empty
+/// `sep`, which no caller passes, it gives `s` whole.) Each piece is a run of `s`.
+pub(crate) fn split_on(s: &[u8], sep: &[u8]) -> Vec<Vec<u8>>
+    ensures { specs.all (λ p. specs.Within s.now p) result }
+{
     let mut out: Vec<Vec<u8>> = Vec::new();
     if sep.len() == 0 {
         out.push(copy_bytes(s));
@@ -58,7 +61,9 @@ pub(crate) fn split_on(s: &[u8], sep: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// `s` split at its first `c`, as `str::split_once`.
-pub(crate) fn split_once(s: &[u8], c: u8) -> Option<(&[u8], &[u8])> {
+pub(crate) fn split_once(s: &[u8], c: u8) -> Option<(&[u8], &[u8])>
+    ensures { (a b : _) → result ≡ Some (a, b) → specs.Within s.now a.now × specs.Within s.now b.now }
+{
     let mut i = 0usize;
     while i < s.len() {
         if s[i] == c {
@@ -78,8 +83,10 @@ fn pair_lt(a: &(Vec<u8>, Vec<u8>), b: &(Vec<u8>, Vec<u8>)) -> bool {
     }
 }
 
-/// `pairs`, sorted (stable, by insertion).
-fn sorted(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
+/// `pairs`, sorted (stable, by insertion). Each item is one of `pairs`.
+fn sorted(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)>
+    ensures { specs.all (λ q. specs.In pairs q) result }
+{
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut k = 0usize;
     while k < pairs.len() {
@@ -112,6 +119,18 @@ fn sorted(pairs: Vec<(Vec<u8>, Vec<u8>)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     out
 }
 
+/// The agent and owner of `piece`, a run of the owners string `owners`, when it holds
+/// an `=`: each a run of `owners`.
+fn owner_pair(owners: &[u8], piece: &[u8]) -> Option<(Vec<u8>, Vec<u8>)>
+    requires { specs.Within owners.now piece.now }
+    ensures { (q : _) → result ≡ Some q → specs.Within owners.now q.0 × specs.Within owners.now q.1 }
+{
+    match split_once(piece, b'=') {
+        Some((agent, owner)) => Some((copy_bytes(agent), copy_bytes(owner))),
+        None => None,
+    }
+}
+
 fn author_kind(code: u8) -> AuthorKind {
     match kind_of(code) {
         Some(kind) => kind,
@@ -136,22 +155,21 @@ pub(crate) fn author_out(gate: &Gate, row: &AuthorRow) -> AuthorOut
     let mut owners: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut k = 0usize;
     while k < pairs.len() {
-        if let Some((agent, owner)) = split_once(pairs[k].as_slice(), b'=') {
-            owners.push((copy_bytes(agent), copy_bytes(owner)));
+        if let Some(pair) = owner_pair(gate.string(row.owners), pairs[k].as_slice()) {
+            owners.push(pair);
         }
         k += 1;
     }
     let owners = sorted(owners);
-    // A map in the reference: a later pair for the same agent replaces the earlier.
+    // A map in the reference: a later pair for the same agent replaces the earlier, so
+    // of the sorted pairs of an agent the last is kept.
     let mut unique: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut i = 0usize;
     while i < owners.len() {
-        let pair = (copy_bytes(owners[i].0.as_slice()), copy_bytes(owners[i].1.as_slice()));
-        let n = unique.len();
-        if n > 0 && bytes_eq(unique[n - 1].0.as_slice(), pair.0.as_slice()) {
-            unique.pop();
+        let later = i + 1 < owners.len() && bytes_eq(owners[i + 1].0.as_slice(), owners[i].0.as_slice());
+        if !later {
+            unique.push((copy_bytes(owners[i].0.as_slice()), copy_bytes(owners[i].1.as_slice())));
         }
-        unique.push(pair);
         i += 1;
     }
     AuthorOut {
@@ -262,13 +280,25 @@ pub(crate) fn canonical_category(category: &[u8]) -> &[u8]
     }
 }
 
+/// The author of a line, from the author row at its `author`.
+fn line_author(gate: &Gate, note: VNote, obs: &ObsRow) -> Option<AuthorOut>
+    ensures {
+        (a : _) → result ≡ Some a → specs.AuthorOf gate.now a
+    }
+{
+    match gate.author(note, obs) {
+        Some(row) => Some(author_out(gate, &row)),
+        None => None,
+    }
+}
+
 /// One observation line, in full.
 pub(crate) fn obs_line(gate: &Gate, note: VNote, obs: &ObsRow) -> Result<ObsLine, Error>
     requires { specs.In (specs.parts gate.now).obs obs.now × (obs.now.note ≡ note.id) }
     ensures { (l : _) → result ≡ Ok l → specs.LineOf gate.now l }
 {
-    let author = match gate.author(note, obs) {
-        Some(row) => author_out(gate, &row),
+    let author = match line_author(gate, note, obs) {
+        Some(author) => author,
         None => return Err(Error::NotIndexed(copy_bytes(b"a line has no author row"))),
     };
     let line_id = gate.string(obs.line_id);

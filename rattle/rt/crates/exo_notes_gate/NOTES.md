@@ -169,12 +169,15 @@ module, no axiom.
 7. **Observation lines** (`lines.rt`; the twin's `lines.rs`). `obs_line(gate, note,
    obs)` asks that `obs` be a row of the index's observations of `note`; an `Ok` line
    is `LineOf` (`specs/Lib.antt`):
-   - its place is `Shown` (`PlaceOf` its note, with the line's own line id), and so is
-     every place in `superseded_by`;
-   - its author is the columns (id, actor, model, harness: `AuthorCols`) of an author
-     row whose vault is `Visible`;
-   - its category, dates, validity and `unsourced` are columns of an observation row
-     of a `NoteSeen` note (`ObsCols`; the category is the row's or `supersedes`);
+   - its place is admitted and is `PlaceOf` a note (vault name, path, checksum), and
+     its lines and line id are the line and line id of an observation row of a
+     `NoteSeen` note, whose columns the line's category, dates, validity and
+     `unsourced` are (`ObsCols`; the category is the row's or `supersedes`);
+   - every place in `superseded_by` is `Shown`;
+   - its author is `AuthorOf`: the columns (id, actor, model, harness) of an author
+     row whose vault is `Visible`, and each identity of its chain and each agent and
+     owner of its owners is a run of that row's chain or owners string (`Within`;
+     `split_on`, `split_once` and `sorted` say so of what they give);
    - each source and pointer is the columns of a relation row of a `NoteSeen` note
      (`RelSeen`), each anchor is `AnchorOf`, and its write id is the id of a write row
      whose vault is `Visible`.
@@ -183,7 +186,11 @@ module, no axiom.
    places (the line asked about, and every step newer and older). Planted bugs
    refused: a line's `written` taken from its observation date, a write id from the
    write's session, a pointer's line id from its target, an author's id from its
-   actor.
+   actor, a line's place given the category as its line id, an author's chain split
+   from the owners string.
+
+   `AuthorOf` is `unfoldable`: the tactic proving `obs_line` sees it whole, and
+   `line_author`'s hand answer (`proofs/Lib.antt`) opens it.
 
 Write ⊆ read, and "a reach never grows along a delegation chain", are proved in
 `exo_access_rt` (its NOTES, points 2 and 3); this crate uses only the read list.
@@ -269,11 +276,16 @@ No goal is open. What the contracts leave unsaid:
   input, counts, and `vault_name`s of `Visible` vaults (read in review), not from
   strings by id. The differential tests compare all of it.
 - **The lines' answers beyond their rows.** Not claimed: that an author's `chain` and
-  `owners` are the pieces of the row's chain and owners strings (split, sorted and
-  made unique by agent as the twin does), nor its kind, trusts and origin; which lines
+  `owners` are exactly the pieces the twin gives (split, sorted and made unique by
+  agent), only that each is a run of the row's string; its kind, trusts and origin;
+  which lines
   a filter passes, the page's bounds and `more`; the order, depths and `cut` of a
   supersession chain; that `superseded_by` lists every superseding line. The
   differential tests compare all of it.
+- **The `resolved` flags** of a source and a pointer are the relation row's
+  `to_note != NONE` and `line_found`. No clause covers them; they say nothing of
+  another vault because the twin's build resolves a link only within its own vault
+  (`build.rs`), which this crate takes from the index as it is.
 - **Not yet ported:** the twin's `read.rs`, `links.rs` and `search.rs`, and the
   `out.rs` types only they answer with. They come in the next changes of this series.
 - The twin's `Gate::str`, `opt` and `find` are `string`, `opt_string` and `find` here,
@@ -295,7 +307,10 @@ No goal is open. What the contracts leave unsaid:
   enums of `exo_notes_rt::codes` have no `PartialEq` or `Debug`, so a filter compares
   author kinds and tags by their codes. `LineFilter` and `AuthorFilter` have no
   `Default`.
-- An author's owners are sorted by insertion, where the twin calls `sort`.
+- An author's owners are sorted by insertion, where the twin calls `sort`; of an
+  agent's sorted pairs the last is kept, as the twin's map keeps the later.
+- `split_on` with an empty separator gives the string whole (`str::split("")` gives
+  every character); no caller passes one.
 
 - The queries take and give bytes (`&[u8]`, `Vec<u8>`) where the twin has `&str` and
   `String`, and an `Option<(u32, u32)>` where it has `Option<[u32; 2]>`. Their error
@@ -432,8 +447,8 @@ A planted off-by-one in the span overlap of `notes_citing` was caught.
 
 In `tests/lines.rt`:
 
-- `split_on` agrees with `str::split` (empty pieces, separators at the ends, an empty
-  string);
+- `split_on` agrees with `str::split` (empty pieces, separators at the ends and
+  overlapping, an empty string);
 - for every chain, `observations` with 4 vault choices, 4 path globs and 34 filters
   (categories, `superseded` for `supersedes`, tags, `since`/`until` bounds, `as_of`,
   and author filters by id, kind, principal, agent, model prefix and person), and 5
@@ -441,6 +456,9 @@ In `tests/lines.rt`:
   owners, trusts and origin; sources, pointers, anchors, write id, superseded-by
   places), and the same `more`. Lines with superseding lines, pointers, sources,
   anchors, write ids and an author with three owners occur and are counted;
+- `line_by` agrees with the twin's author row (actor and kind) for every line of a
+  root with shadowed authors, with the line's author moved to every row and past them
+  (in `tests.rt`, beside `author_by_id`);
 - for every chain, `supersession_chain` for every line id of the index under 3 vault
   choices, and ids no line has: the same chain (place, steps and depths both ways,
   `cut`) or the same error.
@@ -474,17 +492,17 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 3,632 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,295 |
-| Specs (`specs/*.antt`) | 336 |
-| Proofs (`proofs/*.antt`) | 705 |
+| Code (`src/*.rt` without tests) | 3,662 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 2,303 |
+| Specs (`specs/*.antt`) | 350 |
+| Proofs (`proofs/*.antt`) | 756 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in thirteen modules; `gate.rt` is
-1,020; `lines.rt` is 855. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,020; `lines.rt` is 885. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,

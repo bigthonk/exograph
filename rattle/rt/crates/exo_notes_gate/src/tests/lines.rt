@@ -254,14 +254,10 @@ fn filters() -> Vec<FilterSpec> {
 fn splits_are_strs() {
     for (s, sep) in [
         ("", " > "), ("a", " > "), ("a > b > c", " > "), (" > ", " > "), ("a >  > b", " > "), ("a > ", " > "),
-        ("a=1; b=2", "; "), (";;", ";"), ("aaa", "aa"), ("abc", ""),
+        ("a=1; b=2", "; "), (";;", ";"), ("aaa", "aa"), ("abab", "ab"), ("aXbX", "X"),
     ] {
         let mine: Vec<String> = split_on(s.as_bytes(), sep.as_bytes()).iter().map(|p| text(p)).collect();
-        let twin: Vec<String> = if sep.is_empty() {
-            vec![String::from(s)]
-        } else {
-            s.split(sep).map(String::from).collect()
-        };
+        let twin: Vec<String> = s.split(sep).map(String::from).collect();
         assert_eq!(mine, twin, "{s:?} {sep:?}");
     }
 }

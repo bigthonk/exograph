@@ -341,7 +341,6 @@ impl Gate {
         self.snap.index.parts().strings.opt(id)
     }
 
-    /// The row of a write the caller may read.
     /// The id of the string `s` in the index's table, when the table holds it.
     pub(crate) fn find(&self, s: &[u8]) -> Option<u32>
         ensures { (i : _) → result ≡ Some i → specs.string (specs.parts self.now) i ≡ s.now }
@@ -349,6 +348,7 @@ impl Gate {
         self.snap.index.parts().strings.find(s)
     }
 
+    /// The row of a write the caller may read.
     pub(crate) fn write_row(&self, write: VWrite) -> Option<WriteRow>
         ensures {
             (r : _) → result ≡ Some r

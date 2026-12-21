@@ -22,7 +22,7 @@ from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
-    Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen
+    Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf, LineOf, RelSeen, Within
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -436,9 +436,16 @@ out-name_of = record {
 
 abbrev pub lines-author_out {𝓁} : lines-author_out-given {𝓁, _}
 lines-author_out = record {
-  loop-k = λ now. ⊤;
+  loop-k = λ now.
+    all (λ p. Within (string (parts now.gate.now) now.row.now.owners) p) now.pairs
+    × all (λ q. Within (string (parts now.gate.now) now.row.now.owners) q.0
+               × Within (string (parts now.gate.now) now.row.now.owners) q.1) now.owners;
   loop-k-measure = λ now. length now.pairs - now.k;
-  loop-i = λ now. ⊤;
+  loop-i = λ now.
+    all (λ q. Within (string (parts now.gate.now) now.row.now.owners) q.0
+               × Within (string (parts now.gate.now) now.row.now.owners) q.1) now.owners
+    × all (λ q. Within (string (parts now.gate.now) now.row.now.owners) q.0
+               × Within (string (parts now.gate.now) now.row.now.owners) q.1) now.unique;
   loop-i-measure = λ now. length now.owners - now.i;
 }
 
@@ -474,11 +481,11 @@ lines-observations = record {
 
 abbrev pub lines-sorted {𝓁} : lines-sorted-given {𝓁, _}
 lines-sorted = record {
-  loop-k = λ now. ⊤;
+  loop-k = λ now. all (λ q. In now.pairs q) now.out;
   loop-k-measure = λ now. length now.pairs - now.k;
-  loop-j = λ now. ⊤;
+  loop-j = λ now. all (λ q. In now.pairs q) now.out × In now.pairs now.pair;
   loop-j-measure = λ now. length now.out - now.j;
-  loop-i = λ now. ⊤;
+  loop-i = λ now. all (λ q. In now.pairs q) now.out × In now.pairs now.pair × all (λ q. In now.pairs q) now.next;
   loop-i-measure = λ now. length now.out - now.i;
 }
 
@@ -492,7 +499,7 @@ lines-author_matches = record {
 
 abbrev pub lines-split_on {𝓁} : lines-split_on-given {𝓁, _}
 lines-split_on = record {
-  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.s.now);
+  loop-i = λ now. (now.start ≤ now.i) × (now.i ≤ length now.s.now) × all (λ p. Within now.s.now p) now.out;
   loop-i-measure = λ now. length now.s - now.i;
 }
 
