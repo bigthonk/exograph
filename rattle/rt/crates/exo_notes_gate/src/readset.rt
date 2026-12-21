@@ -5,15 +5,9 @@ use exo_notes_rt::rows::LinkRow;
 use exo_notes_rt::strings::bytes_eq;
 
 use crate::error::Error;
-use crate::gate::{Gate, NoteLoc, VVault, copy_bytes};
+use crate::gate::{Gate, NoteLoc, READ_CODE, READ_COMMIT, READ_NOTE, READ_TOOL, VVault, copy_bytes};
 use crate::glob::PathGlob;
 use crate::msg::joined;
-
-/// The read-set kinds, as `exo_notes_rt::codes` writes them.
-const READ_CODE: u8 = 0;
-const READ_COMMIT: u8 = 1;
-const READ_NOTE: u8 = 2;
-const READ_TOOL: u8 = 3;
 
 /// A `code://` anchor of a line, as written and in parts. Its drift is the caller's to
 /// compute.
@@ -29,7 +23,9 @@ pub struct AnchorAt {
 }
 
 /// The anchor a link row holds, for a link of a note the gate showed.
-pub(crate) fn anchor_at(gate: &Gate, link: &LinkRow) -> AnchorAt {
+pub(crate) fn anchor_at(gate: &Gate, link: &LinkRow) -> AnchorAt
+    ensures { specs.AnchorCols (specs.parts gate.now) link.now result }
+{
     AnchorAt {
         anchor: copy_bytes(gate.string(link.raw)),
         line: link.line,
@@ -71,6 +67,7 @@ pub fn read_set(gate: &Gate, vault: &[u8], write_id: &[u8]) -> Result<ReadSet, E
     ensures {
         (rs : _) → result ≡ Ok rs
         → specs.all (λ l. specs.Shown gate.now l) rs.lines × specs.all (λ l. specs.Shown gate.now l) rs.notes
+          × ((w : _) × specs.ReadSetOf gate.now w rs)
     }
 {
     let v = match gate.vault(vault) {
@@ -86,7 +83,7 @@ pub fn read_set(gate: &Gate, vault: &[u8], write_id: &[u8]) -> Result<ReadSet, E
         None => return Err(missing(vault, write_id)),
     };
     let mut out = ReadSet {
-        write_id: copy_bytes(gate.write_id(write)),
+        write_id: copy_bytes(gate.string(row.id)),
         author_id: copy_bytes(gate.string(row.author_id)),
         session: copy_bytes(gate.string(row.session)),
         time: row.time,
@@ -100,9 +97,10 @@ pub fn read_set(gate: &Gate, vault: &[u8], write_id: &[u8]) -> Result<ReadSet, E
         let obs = gate.obs(note);
         let mut i = 0usize;
         while i < obs.len() {
-            if let Some(w) = gate.write(note, &obs[i]) {
+            let o = obs[i];
+            if let Some(w) = gate.write(note, &o) {
                 if bytes_eq(gate.write_id(w), gate.write_id(write)) {
-                    if let Some(loc) = gate.line_loc(note, obs[i].line, Some(gate.string(obs[i].line_id))) {
+                    if let Some(loc) = gate.line_loc(note, o.line, Some(gate.string(o.line_id))) {
                         out.lines.push(loc);
                     }
                 }
@@ -138,7 +136,7 @@ pub fn read_set(gate: &Gate, vault: &[u8], write_id: &[u8]) -> Result<ReadSet, E
 /// notes whose path `path` (a glob) matches when it is given: each with the place of
 /// its line.
 pub fn anchors(gate: &Gate, vault: Option<&[u8]>, path: Option<&[u8]>) -> Vec<(NoteLoc, AnchorAt)>
-    ensures { specs.all (λ x. specs.Shown gate.now x.0) result }
+    ensures { specs.all (λ x. specs.Shown gate.now x.0 × specs.AnchorOf gate.now x.1) result }
 {
     let glob = match path {
         Some(p) => Some(PathGlob::new(p)),

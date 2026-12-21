@@ -18,7 +18,7 @@ from std.List use map
 from Rattle.exo_notes_gate_rt.specs use
     In, NoteOf, NoteSeen, Visible, WriteSeen, admits, all, eq_bytes, hex, opens, string, sum_text, each, parts,
     CodeRead, NamesNote, code_lower, code_upper, sum_vaults, count_oversize, count_notes, count_links, count_obs, count_defects,
-    Bound, Bound_none, bound_count, key_bytes, DocOf, Shown
+    Bound, Bound_none, bound_count, key_bytes, DocOf, Shown, AnchorOf, ReadSetOf
 from Rattle.core.specs.Sequences.Slice use HasAt
 
 abbrev pub gate-admits {𝓁} : gate-admits-given {𝓁, _}
@@ -371,18 +371,26 @@ names-named = record {
 
 abbrev pub readset-anchors {𝓁} : readset-anchors-given {𝓁, _}
 readset-anchors = record {
-  loop-v = λ now. all (λ x. Shown now.gate.now x.0) now.out;
+  loop-v = λ now. all (λ x. Shown now.gate.now x.0 × AnchorOf now.gate.now x.1) now.out;
   loop-v-measure = λ now. length now.vaults - now.v;
-  loop-n = λ now. all (λ x. Shown now.gate.now x.0) now.out;
+  loop-n = λ now. all (λ x. Shown now.gate.now x.0 × AnchorOf now.gate.now x.1) now.out;
   loop-n-measure = λ now. length now.notes - now.n;
-  loop-l = λ now. all (λ x. Shown now.gate.now x.0) now.out;
+  loop-l = λ now.
+    all (λ x. Shown now.gate.now x.0 × AnchorOf now.gate.now x.1) now.out
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).links o × NoteSeen now.gate.now now.note.id) now.links;
   loop-l-measure = λ now. length now.links - now.l;
 }
 
 abbrev pub readset-read_set {𝓁} : readset-read_set-given {𝓁, _}
 readset-read_set = record {
-  loop-i = λ now. all (λ l. Shown now.gate.now l) now.out.lines × all (λ l. Shown now.gate.now l) now.out.notes;
+  loop-i = λ now.
+    all (λ l. Shown now.gate.now l) now.out.lines × all (λ l. Shown now.gate.now l) now.out.notes
+    × all (λ o. (o.note ≡ now.note.id) × In (parts now.gate.now).obs o × NoteSeen now.gate.now now.note.id) now.obs
+    × ReadSetOf now.gate.now now.write.w now.out;
   loop-i-measure = λ now. length now.obs - now.i;
-  loop-k = λ now. all (λ l. Shown now.gate.now l) now.out.lines × all (λ l. Shown now.gate.now l) now.out.notes;
+  loop-k = λ now.
+    all (λ l. Shown now.gate.now l) now.out.lines × all (λ l. Shown now.gate.now l) now.out.notes
+    × ReadSetOf now.gate.now now.write.w now.out
+    × all (λ o. (o.write ≡ now.write.w) × In (parts now.gate.now).reads o × WriteSeen now.gate.now now.write.w) now.reads;
   loop-k-measure = λ now. length now.reads - now.k;
 }

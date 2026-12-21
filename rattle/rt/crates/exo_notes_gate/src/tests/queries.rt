@@ -30,7 +30,7 @@ fn loc_text_rs(l: &exo_notes::gate::NoteLoc) -> String {
 #[partial]
 fn error_text(e: &Error) -> String {
     let candidates: Vec<String> = e.candidates().iter().map(loc_text).collect();
-    format!("{} {} {:?}", text(e.code()), text(e.message()), candidates)
+    format!("{} {} {} {:?}", text(e.code()), text(e.field()), text(e.message()), candidates)
 }
 
 #[unconfined]
@@ -40,7 +40,11 @@ fn error_text_rs(e: &exo_notes::error::Error) -> String {
         exo_notes::error::Error::Ambiguous { candidates, .. } => candidates.iter().map(loc_text_rs).collect(),
         _ => Vec::new(),
     };
-    format!("{} {} {:?}", e.code(), e.message(), candidates)
+    let field = match e {
+        exo_notes::error::Error::InvalidArgument { field, .. } => field.as_str(),
+        _ => "",
+    };
+    format!("{} {} {} {:?}", e.code(), field, e.message(), candidates)
 }
 
 #[test]
@@ -80,6 +84,12 @@ fn names_paths_and_trims_are_the_twins() {
     ] {
         assert_eq!(trim(s.as_bytes()), s.trim().as_bytes(), "{s:?}");
     }
+    // Every scalar value, at both ends and alone.
+    for c in (0..=0x10ffffu32).filter_map(char::from_u32) {
+        for s in [format!("{c}x{c}"), format!("{c}"), format!("x{c}{c}")] {
+            assert_eq!(trim(s.as_bytes()), s.trim().as_bytes(), "{s:?}");
+        }
+    }
 }
 
 /// The names `named` is asked: each note's path, with and without `.md`, its title, in
@@ -94,6 +104,12 @@ fn names_to_ask(all: &exo_notes_rt::rows::Index) -> Vec<String> {
         String::from("notes/big.md"),
         String::from("big"),
         String::from("  "),
+        String::from("TWIN TITLE"),
+        // Inside a name, the ASCII bytes `Debug` escapes.
+        String::from("a\tb"),
+        String::from("a\u{1}b"),
+        String::from("a\u{7f}b"),
+        String::from("a\"b\\c'd"),
     ];
     for n in all.notes() {
         let path = text(all.str(n.path));
@@ -119,7 +135,8 @@ fn named_is_the_twins() {
     let all = exo_notes_rt::codec::decode(&bytes).unwrap();
     let names = names_to_ask(&all);
     let mut ok = 0;
-    let mut ambiguous = 0;
+    let mut titles = 0;
+    let mut vaults = 0;
     let mut oversize = 0;
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
@@ -135,8 +152,11 @@ fn named_is_the_twins() {
                         assert_eq!(place(&gate, *n), place_rs(n_rs), "{chain} {vault:?} {name:?}");
                     }
                     (Err(e), Err(e_rs)) => {
-                        if e.code() == b"ambiguous" {
-                            ambiguous += 1;
+                        if e.code() == b"ambiguous" && text(e.message()).contains("notes have the title") {
+                            titles += 1;
+                        }
+                        if e.code() == b"ambiguous" && text(e.message()).contains("vaults hold a note") {
+                            vaults += 1;
                         }
                         if text(e.message()).contains("larger than") {
                             oversize += 1;
@@ -148,7 +168,7 @@ fn named_is_the_twins() {
             }
         }
     }
-    assert!(ok > 50 && ambiguous > 0 && oversize > 0, "{ok} {ambiguous} {oversize}");
+    assert!(ok > 50 && titles > 0 && vaults > 0 && oversize > 0, "{ok} {titles} {vaults} {oversize}");
 }
 
 #[test]

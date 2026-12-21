@@ -13,6 +13,8 @@
 //! id), so the contract of the method that reads it covers it. The query modules of
 //! this crate read columns of the rows the gate gave them with the crate-private
 //! `string` and `opt_string`, as the twin's queries use its `pub(crate)` `Gate::str`.
+//! Those two decide nothing; each query's own contract names the row whose column each
+//! string it returns is (`specs.Shown`, `AnchorOf`, `ReadSetOf`).
 
 use exo_access_rt::{Reach, VaultId, VaultKind};
 use exo_notes_rt::rows::{AuthorRow, LinkRow, NoteRow, ObsRow, ReadRow, RelRow, WriteRow};
@@ -22,8 +24,11 @@ use crate::snapshot::Snapshot;
 
 ghost { use Rattle.core.specs.Sequences.Slice as slice };
 
-/// The read-set kind of a note, as `exo_notes_rt::codes` writes it.
+/// The read-set kinds, as `exo_notes_rt::codes::read_kind_code` writes them.
+pub(crate) const READ_CODE: u8 = 0;
+pub(crate) const READ_COMMIT: u8 = 1;
 pub(crate) const READ_NOTE: u8 = 2;
+pub(crate) const READ_TOOL: u8 = 3;
 
 pub(crate) fn put_bytes(out: &mut Vec<u8>, bytes: &[u8])
     ensures { out.new ≡ out.old ++ bytes.now }
@@ -329,7 +334,9 @@ impl Gate {
     }
 
     /// `string`, or `None` for the id that names no string.
-    pub(crate) fn opt_string(&self, id: u32) -> Option<&[u8]> {
+    pub(crate) fn opt_string(&self, id: u32) -> Option<&[u8]>
+        ensures { (s : _) → result ≡ Some s → s.now ≡ specs.string (specs.parts self.now) id }
+    {
         self.snap.index.parts().strings.opt(id)
     }
 
