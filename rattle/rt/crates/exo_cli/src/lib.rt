@@ -4,9 +4,10 @@
 //! every argument list returns, and an unknown flag is refused with a message that
 //! depends only on that flag. `add_server` is total and uses `exo_json_rt`.
 //! `fit_answer` is total and uses `exo_json_rt`. The exit code is 0, 1, or 2, and 2
-//! exactly when the command line could not be read. The commands, the servers and
-//! `init` still call crates whose roots are `.rs` files, so those functions are
-//! unconfined.
+//! exactly when the command line could not be read. The decisions of `init` are total:
+//! it writes an `exograph.toml` only under a root that has none. The commands, the
+//! servers and the IO of `init` still call crates whose roots are `.rs` files, so those
+//! functions are unconfined.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
@@ -18,6 +19,7 @@ pub mod serde_text;
 pub mod fit;
 pub mod exit;
 pub mod init;
+pub mod init_plan;
 pub mod run;
 pub mod serve;
 pub mod status;
@@ -26,7 +28,8 @@ pub mod tools;
 pub use args::{Command, USAGE, Who, parse_args, utf8_args};
 pub use clients::{Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server};
 pub use fit::{ANSWER_MAX_BYTES, fit_answer};
-pub use init::{InitEnv, InitOptions, InitReport, OpenRoot, init, open_root};
+pub use init::{InitEnv, InitOptions, OpenRoot, init, open_root};
+pub use init_plan::{ClientRow, InitReport, NoPerson, RootStep, choose_person, report, root_step, selected_clients};
 pub use run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Failure, Platform, run_main, run_process, run_process_with};
 pub use serve::{HttpServer, HttpStopper, Log, NoSignals, Shutdown, StderrLog, serve_http, serve_stdio};
 pub use status::VERSION;

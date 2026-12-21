@@ -7,6 +7,12 @@
 //! Everything the command reads from the process (the home directory, `PATH`, the
 //! login name, the working directory, the path of this program) comes in through
 //! [`InitEnv`], so that a test never touches the real home directory.
+//!
+//! The decisions are in [`crate::init_plan`], which is total: whether to write an
+//! `exograph.toml` ([`root_step`]), which person to use, which clients to register
+//! with, and the report. This module does the IO they decide on. It writes under the
+//! root only in the [`RootStep::Make`] arm, and `root_step` returns `Make` only when
+//! the root has no `exograph.toml`.
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +21,7 @@ use exo_config::Config;
 use exo_config::init::NewRoot;
 
 use crate::clients::{self, Client, Env, Launch, Outcome, Runner};
+use crate::init_plan::{ClientRow, InitReport, NoPerson, RootStep, choose_person, people_names, report, root_step, selected_clients};
 
 /// What `init` was asked for: the flags.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -125,82 +132,68 @@ pub fn new_person(name: Option<&str>, env: &InitEnv) -> Result<String> {
 }
 
 /// The person an existing root is used as: `--name`, else its one person, else the
-/// person named after the login name.
+/// person named after the login name. [`choose_person`] decides; this writes the error.
 #[unconfined]
 pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Result<String> {
-    let people = &root.config.people;
-    if let Some(name) = name {
-        if people.contains_key(name) {
-            return Ok(name.to_string());
-        }
-        return Err(Error::invalid("name", format!("{} has no [people.{name}]", root.config_path().display())));
+    let mut people: Vec<String> = Vec::with_capacity(root.config.people.len());
+    for person in root.config.people.keys() {
+        people.push(person.clone());
     }
-    if people.len() == 1 {
-        for person in people.keys() {
-            return Ok(person.clone());
-        }
+    let wanted = match name {
+        Some(name) => Some(name.to_string()),
+        None => None,
+    };
+    match choose_person(&people, &wanted, &login_person(env)) {
+        Ok(person) => Ok(person),
+        Err(NoPerson::NotListed) => Err(Error::invalid(
+            "name",
+            format!("{} has no [people.{}]", root.config_path().display(), wanted.clone().unwrap_or_default()),
+        )),
+        Err(NoPerson::Unclear) => Err(Error::invalid(
+            "name",
+            format!("say which person you are with --name: {} names {}", root.config_path().display(), people_names(&people)),
+        )),
     }
-    if let Some(login) = login_person(env) {
-        if people.contains_key(&login) {
-            return Ok(login);
-        }
-    }
-    let mut names = String::new();
-    for person in people.keys() {
-        if !names.is_empty() {
-            names.push_str(", ");
-        }
-        names.push_str(person);
-    }
-    if names.is_empty() {
-        names.push_str("no person");
-    }
-    Err(Error::invalid(
-        "name",
-        format!("say which person you are with --name: {} names {names}", root.config_path().display()),
-    ))
-}
-
-/// What `init` did: the text to print, and whether a client named with `--client`
-/// could not be registered (exit code 1).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InitReport {
-    pub text: String,
-    pub failed: bool,
 }
 
 /// `exograph init`.
 #[unconfined]
 pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> Result<InitReport> {
     let config_path = options.root.join(exo_config::FILE_NAME);
-    let made = !config_path.exists();
+    let step = root_step(config_path.exists(), options.org.is_some(), options.repos.len());
+    let made = step == RootStep::Make;
     let mut person: Option<String> = None;
-    if made {
-        let name = new_person(options.name.as_deref(), env)?;
-        let mut repos = Vec::with_capacity(options.repos.len());
-        for repo in &options.repos {
-            repos.push(exo_config::init::repo_url(repo, &env.cwd)?);
+    match step {
+        RootStep::Make => {
+            let name = new_person(options.name.as_deref(), env)?;
+            let mut repos = Vec::with_capacity(options.repos.len());
+            for repo in &options.repos {
+                repos.push(exo_config::init::repo_url(repo, &env.cwd)?);
+            }
+            let mut agents = Vec::with_capacity(Client::ALL.len());
+            for client in Client::ALL {
+                agents.push(client.name().to_string());
+            }
+            let organisation = match &options.org {
+                Some(org) => org.clone(),
+                None => name.clone(),
+            };
+            let new_root = NewRoot { organisation, person: name.clone(), agents, repos };
+            let text = match new_root.config_text() {
+                Ok(text) => text,
+                Err(e) => return Err(Error::invalid("name", format!("{e}; give another --name"))),
+            };
+            // The only write under the root.
+            exo_config::init::write_config(&options.root, &text)?;
+            person = Some(name);
         }
-        let mut agents = Vec::with_capacity(Client::ALL.len());
-        for client in Client::ALL {
-            agents.push(client.name().to_string());
+        RootStep::Refuse => {
+            return Err(Error::refused(format!(
+                "{} exists already, and --org and --repo only shape a new root: edit the file instead",
+                config_path.display()
+            )));
         }
-        let organisation = match &options.org {
-            Some(org) => org.clone(),
-            None => name.clone(),
-        };
-        let new_root = NewRoot { organisation, person: name.clone(), agents, repos };
-        let text = match new_root.config_text() {
-            Ok(text) => text,
-            Err(e) => return Err(Error::invalid("name", format!("{e}; give another --name"))),
-        };
-        exo_config::init::write_config(&options.root, &text)?;
-        person = Some(name);
-    } else if options.org.is_some() || !options.repos.is_empty() {
-        return Err(Error::refused(format!(
-            "{} exists already, and --org and --repo only shape a new root: edit the file instead",
-            config_path.display()
-        )));
+        RootStep::Keep => {}
     }
     let root = open_root(&options.root)?;
     let person = match person {
@@ -208,26 +201,8 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
         None => existing_person(&root, options.name.as_deref(), env)?,
     };
 
-    let mut out = if made {
-        format!("Made a root at {}, with you as person:{person}.\n", root.dir.display())
-    } else {
-        format!("Using the root at {} as person:{person}; its exograph.toml is unchanged.\n", root.dir.display())
-    };
     let named = !options.clients.is_empty();
-    let mut selected: Vec<Client> = Vec::new();
-    if options.no_clients {
-        // None.
-    } else if named {
-        for name in &options.clients {
-            if let Some(client) = Client::parse(name) {
-                selected.push(client);
-            }
-        }
-    } else {
-        for client in Client::ALL {
-            selected.push(client);
-        }
-    }
+    let selected = selected_clients(options.no_clients, &options.clients);
     let exe = match &env.clients {
         Some(found) => match &found.path {
             Some(path) => clients::stable_exe(&env.exe, Some(path.as_os_str())),
@@ -235,11 +210,7 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
         },
         None => env.exe.clone(),
     };
-    let mut failed = false;
-    let mut registered = 0usize;
-    if !selected.is_empty() {
-        out.push_str("\nClients:\n");
-    }
+    let mut rows: Vec<ClientRow> = Vec::with_capacity(selected.len());
     for client in selected {
         let agent = client.name();
         let launch = Launch::serve(&exe, &root.dir, agent, &person);
@@ -254,51 +225,9 @@ pub fn init<R: Runner>(options: &InitOptions, env: &InitEnv, runner: &mut R) -> 
                 };
             }
         }
-        let line = match &outcome {
-            Outcome::Registered(at) => {
-                registered += 1;
-                format!("registered ({at})")
-            }
-            Outcome::AlreadyThere(at) => {
-                registered += 1;
-                format!("already has a server named exograph, left as it is ({at})")
-            }
-            Outcome::NotFound => {
-                if named {
-                    failed = true;
-                    "not found on this machine".to_string()
-                } else {
-                    "not installed".to_string()
-                }
-            }
-            Outcome::Failed(why) => {
-                failed = true;
-                format!("not registered: {why}\n      To add it by hand, have it run: {}", launch.shell_line())
-            }
-        };
-        out.push_str(&format!("  {:<15} {line}\n", client.label()));
+        rows.push(ClientRow { client, outcome, by_hand: launch.shell_line() });
     }
-    if registered > 0 {
-        out.push_str("\nRestart a client to load the server, then ask it to remember something.\n");
-    } else {
-        let mut agents = String::new();
-        for client in Client::ALL {
-            if !agents.is_empty() {
-                agents.push_str(", ");
-            }
-            agents.push_str(client.name());
-        }
-        out.push_str(&format!(
-            "\nNo client was registered. A client connects by running this, with its own agent\n({agents}) after --as:\n  {}\n",
-            Launch::serve(&exe, &root.dir, Client::ClaudeCode.name(), &person).shell_line()
-        ));
-    }
-    let repos = root.config.repos.len();
-    if made && repos > 0 {
-        out.push_str(&format!(
-            "A running server clones and indexes the {repos} repositor{} in the background; `exograph sync` does it now.\n",
-            if repos == 1 { "y" } else { "ies" }
-        ));
-    }
-    Ok(InitReport { text: out, failed })
+    let connect = Launch::serve(&exe, &root.dir, Client::ClaudeCode.name(), &person).shell_line();
+    let shown = root.dir.display().to_string();
+    Ok(report(made, &shown, &person, named, &rows, &connect, root.config.repos.len()))
 }

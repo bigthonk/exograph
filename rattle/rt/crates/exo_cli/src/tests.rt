@@ -18,6 +18,7 @@ use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
 use crate::clients::{self, Client, Env, Launch, NoRunner, Outcome, RunOutput, Runner, add_server, shell_quote};
 use crate::fit::{ANSWER_MAX_BYTES, fit_answer};
 use crate::init::{InitEnv, InitOptions, init, open_root};
+use crate::init_plan::{ClientRow, NoPerson, RootStep, choose_person, people_names, report, root_step, rows_fail, selected_clients};
 use crate::run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Platform, run_main};
 use crate::serve::{HttpServer, Log, NoSignals, Shutdown, serve_stdio};
 use crate::tools::{NoTools, SessionInfo, ToolSet, ToolSource};
@@ -552,6 +553,157 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
             bin.join("claude").display()
         )
     );
+}
+
+/// Every file under `dir`, with its bytes and its modification time.
+#[unconfined]
+fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
+    let mut seen = Vec::new();
+    for name in files_under(dir) {
+        let path = dir.join(&name);
+        let bytes = std::fs::read(&path).unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        seen.push((name, bytes, modified));
+    }
+    seen
+}
+
+#[test]
+#[unconfined]
+fn init_on_an_existing_root_writes_nothing_under_it() {
+    let home = temp_dir("home");
+    let root = home.join("root");
+    let mut made = options(&root);
+    made.no_clients = true;
+    init(&made, &init_env(&home), &mut NoRunner).unwrap();
+    // A second person and a file of the user's own, so that the root is not only what
+    // `init` wrote.
+    let config = root.join("exograph.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replace("[people.dan]\n", "[people.dan]\n\n[people.bob]\n")).unwrap();
+    std::fs::create_dir_all(root.join("vaults/person/dan")).unwrap();
+    std::fs::write(root.join("vaults/person/dan/note.md"), "mine\n").unwrap();
+    let before = snapshot(&root);
+    assert_eq!(before.len(), 2);
+
+    // A home where Cursor is installed, so that registering writes, outside the root.
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    let env = init_env(&home);
+    let mut runs: Vec<InitOptions> = Vec::new();
+    runs.push(options(&root));
+    let mut bob = options(&root);
+    bob.name = Some("bob".to_string());
+    runs.push(bob);
+    let mut named = options(&root);
+    named.clients = vec!["codex".to_string(), "cursor".to_string()];
+    runs.push(named);
+    let mut nobody = options(&root);
+    nobody.name = Some("carol".to_string());
+    runs.push(nobody);
+    let mut org = options(&root);
+    org.org = Some("acme".to_string());
+    runs.push(org);
+    let mut repo = options(&root);
+    repo.repos = vec!["https://github.com/a/b.git".to_string()];
+    runs.push(repo);
+    let mut answers = Vec::new();
+    for run in &runs {
+        answers.push(init(run, &env, &mut NoRunner));
+        assert_eq!(snapshot(&root), before);
+    }
+    let shown = root.display();
+    let first = answers[0].as_ref().unwrap();
+    assert!(first.text.starts_with(&format!("Using the root at {shown} as person:dan; its exograph.toml is unchanged.\n")));
+    assert!(first.text.contains(&format!("  Cursor          registered ({})\n", home.join(".cursor/mcp.json").display())));
+    assert!(!first.failed);
+    assert!(answers[1].as_ref().unwrap().text.starts_with(&format!("Using the root at {shown} as person:bob;")));
+    assert!(answers[2].as_ref().unwrap().failed);
+    assert_eq!(
+        answers[3].as_ref().unwrap_err().to_string(),
+        format!("name: {shown}/exograph.toml has no [people.carol]")
+    );
+    assert_eq!(answers[4].as_ref().unwrap_err().code(), "refused");
+    assert_eq!(answers[5].as_ref().unwrap_err().code(), "refused");
+    // Cursor's config is the only file `init` wrote, and it is outside the root.
+    assert!(home.join(".cursor/mcp.json").exists());
+}
+
+#[test]
+#[unconfined]
+fn init_asks_which_person_when_the_root_does_not_say() {
+    let home = temp_dir("home");
+    let root = home.join("root");
+    let mut made = options(&root);
+    made.no_clients = true;
+    made.name = Some("alice".to_string());
+    init(&made, &init_env(&home), &mut NoRunner).unwrap();
+    let config = root.join("exograph.toml");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, text.replace("[people.alice]\n", "[people.alice]\n\n[people.bob]\n")).unwrap();
+    // The login name is `dan`, and the root lists alice and bob.
+    let mut again = options(&root);
+    again.no_clients = true;
+    assert_eq!(
+        init(&again, &init_env(&home), &mut NoRunner).unwrap_err().to_string(),
+        format!("name: say which person you are with --name: {}/exograph.toml names alice, bob", root.display())
+    );
+}
+
+#[test]
+#[unconfined]
+fn the_decisions_of_init() {
+    assert_eq!(root_step(false, false, 0), RootStep::Make);
+    assert_eq!(root_step(false, true, 3), RootStep::Make);
+    assert_eq!(root_step(true, false, 0), RootStep::Keep);
+    assert_eq!(root_step(true, true, 0), RootStep::Refuse);
+    assert_eq!(root_step(true, false, 1), RootStep::Refuse);
+
+    let s = |text: &str| text.to_string();
+    let people = vec![s("alice"), s("bob")];
+    let one = vec![s("alice")];
+    let none: Vec<String> = Vec::new();
+    assert_eq!(choose_person(&people, &Some(s("bob")), &None), Ok(s("bob")));
+    assert_eq!(choose_person(&people, &Some(s("carol")), &Some(s("alice"))), Err(NoPerson::NotListed));
+    assert_eq!(choose_person(&one, &None, &Some(s("bob"))), Ok(s("alice")));
+    assert_eq!(choose_person(&one, &Some(s("bob")), &None), Err(NoPerson::NotListed));
+    assert_eq!(choose_person(&people, &None, &Some(s("bob"))), Ok(s("bob")));
+    assert_eq!(choose_person(&people, &None, &Some(s("dan"))), Err(NoPerson::Unclear));
+    assert_eq!(choose_person(&people, &None, &None), Err(NoPerson::Unclear));
+    assert_eq!(choose_person(&none, &None, &Some(s("dan"))), Err(NoPerson::Unclear));
+    assert_eq!(people_names(&people), "alice, bob");
+    assert_eq!(people_names(&none), "no person");
+
+    assert_eq!(selected_clients(true, &[s("cursor")]), Vec::<Client>::new());
+    assert_eq!(selected_clients(false, &[]), Client::ALL.to_vec());
+    assert_eq!(selected_clients(false, &[s("codex"), s("vim"), s("cursor")]), vec![Client::Codex, Client::Cursor]);
+
+    let row = |client: Client, outcome: Outcome| ClientRow { client, outcome, by_hand: s("exograph serve") };
+    let fine = vec![
+        row(Client::ClaudeCode, Outcome::Registered(s("user scope"))),
+        row(Client::Cursor, Outcome::AlreadyThere(s("/h/.cursor/mcp.json"))),
+    ];
+    let missing = vec![row(Client::Codex, Outcome::NotFound)];
+    let broken = vec![row(Client::ClaudeCode, Outcome::Registered(s("user scope"))), row(Client::Cursor, Outcome::Failed(s("no")))];
+    assert!(!rows_fail(&fine, true));
+    assert!(!rows_fail(&missing, false));
+    assert!(rows_fail(&missing, true));
+    assert!(rows_fail(&broken, false));
+    assert!(!rows_fail(&[], true));
+
+    let made = report(true, "/r", "dan", false, &[], "exograph serve", 1);
+    assert_eq!(
+        made.text,
+        "Made a root at /r, with you as person:dan.\n\nNo client was registered. A client connects by running this, with its own agent\n(claude-code, claude-desktop, cursor, codex) after --as:\n  exograph serve\nA running server clones and indexes the 1 repository in the background; `exograph sync` does it now.\n"
+    );
+    assert!(!made.failed);
+    let kept = report(false, "/r", "dan", true, &broken, "x", 12);
+    assert_eq!(
+        kept.text,
+        "Using the root at /r as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Claude Code     registered (user scope)\n  Cursor          not registered: no\n      To add it by hand, have it run: exograph serve\n\nRestart a client to load the server, then ask it to remember something.\n"
+    );
+    assert!(kept.failed);
+    assert!(report(true, "/r", "dan", false, &[], "x", 12).text.ends_with("the 12 repositories in the background; `exograph sync` does it now.\n"));
+    assert!(report(true, "/r", "dan", false, &[], "x", 0).text.ends_with("  x\n"));
 }
 
 #[test]

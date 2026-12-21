@@ -11,7 +11,8 @@ from Rattle.exo_cli_rt.crate.given use
     serde_text-impl-Reader-string-given, serde_text-impl-Reader-word-given, serde_text-located-given,
     fit-cut_longest_list-given, fit-cut_top_list-given, fit-drop_tail-given, fit-fit_answer-given,
     fit-longest_list-given, fit-saves-given, fit-shorten-given, fit-shorten_strings-given, fit-string_lens-given,
-    fit-longest_list-size-type, fit-shorten-size-type, fit-string_lens-size-type
+    fit-longest_list-size-type, fit-shorten-size-type, fit-string_lens-size-type,
+    init_plan-push_decimal-given, init_plan-rows_fail-given
 use Rattle.exo_cli_rt.crate.given as given
 from Rattle.exo_json_rt.specs use keys_of
 from Rattle.exo_cli_rt.crate.proofs.Quote use kept_digits, misses_before
@@ -19,6 +20,7 @@ from Rattle.core.specs.Text.Escape use hex_length
 from Rattle.exo_cli_rt.specs.Quote use quote_chars
 from Rattle.core.specs.Text.Characters use characters_of
 from Rattle.core.specs.Text.Utf8 use IsUtf8, encode_all
+from Rattle.exo_cli_rt.specs.Init use rows_pass_before
 from Rattle.exo_cli_rt.specs.Parse use
     State, dash_chars, empty_state, finish_with, misses_allowed, misses_client, misses_name, names_prefix, scan,
     texts_of
@@ -301,4 +303,19 @@ fit-shorten = record {
   loop-i-in-Array-measure = λ now. length now.items - now.i;
   loop-at = λ now. (now.at ≤ now.args.keep) × (now.args.keep < length now.s.old);
   loop-at-measure = λ now. now.at;
+}
+
+abbrev pub init_plan-rows_fail {𝓁} : init_plan-rows_fail-given {𝓁, _}
+init_plan-rows_fail = record {
+  loop-i = λ now.
+    (now.i ≤ length now.rows.now) × (rows_pass_before now.named now.rows.now now.i ≡ true);
+  loop-i-measure = λ now. length now.rows - now.i;
+}
+
+abbrev pub init_plan-push_decimal {𝓁} : init_plan-push_decimal-given {𝓁, _}
+init_plan-push_decimal = record {
+  digits = λ now. now.rest ≤ now.n;
+  digits-measure = λ now. now.rest;
+  emit = λ now. now.k ≤ length now.digits;
+  emit-measure = λ now. now.k;
 }

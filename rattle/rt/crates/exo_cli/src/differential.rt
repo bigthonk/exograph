@@ -368,9 +368,11 @@ fn run_theirs(args: &[&str]) -> (u8, Vec<u8>, Vec<u8>) {
     (code, out, err)
 }
 
-/// Commands that open a root. Each side gets its own fresh directory, and the path
-/// is written into the arguments, so the two outputs name different roots. The
-/// comparison replaces each root with `<root>` before it checks the bytes.
+/// Commands that open a root, and `init` again on the root it made. Each side gets its
+/// own fresh directory, and the path is written into the arguments, so the two outputs
+/// name different roots. The comparison replaces each root with `<root>` before it
+/// checks the bytes. Every `init` here has `--no-clients`, so neither side looks at
+/// the clients of this machine.
 #[test]
 #[partial]
 #[unconfined]
@@ -407,6 +409,38 @@ fn differential_command_output_matches_the_rust_twin() {
     assert!(ours_code == theirs_code);
     assert!(replace_root(&ours_out, &ours_text) == replace_root(&theirs_out, &theirs_text));
     assert!(replace_root(&ours_err, &ours_text) == replace_root(&theirs_err, &theirs_text));
+
+    // `init` again on the root each side made: kept, refused, and an unknown person.
+    same_rooted(
+        &["init", "--root", ours_text.as_str(), "--no-clients"],
+        &["init", "--root", theirs_text.as_str(), "--no-clients"],
+        &ours_text,
+        &theirs_text,
+    );
+    same_rooted(
+        &["init", "--root", ours_text.as_str(), "--name", "alice", "--no-clients"],
+        &["init", "--root", theirs_text.as_str(), "--name", "alice", "--no-clients"],
+        &ours_text,
+        &theirs_text,
+    );
+    same_rooted(
+        &["init", "--root", ours_text.as_str(), "--org", "other", "--no-clients"],
+        &["init", "--root", theirs_text.as_str(), "--org", "other", "--no-clients"],
+        &ours_text,
+        &theirs_text,
+    );
+    same_rooted(
+        &["init", "--root", ours_text.as_str(), "--repo", "https://github.com/a/b.git", "--no-clients"],
+        &["init", "--root", theirs_text.as_str(), "--repo", "https://github.com/a/b.git", "--no-clients"],
+        &ours_text,
+        &theirs_text,
+    );
+    same_rooted(
+        &["init", "--root", ours_text.as_str(), "--name", "bob", "--no-clients"],
+        &["init", "--root", theirs_text.as_str(), "--name", "bob", "--no-clients"],
+        &ours_text,
+        &theirs_text,
+    );
 
     same_rooted(
         &["call", "--root", ours_text.as_str(), "status"],
