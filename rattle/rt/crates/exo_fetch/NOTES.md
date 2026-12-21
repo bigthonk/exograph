@@ -109,9 +109,10 @@ order of steps.
   and an id and peeled id, when present, of 40 lower-case hex digits). The checkpoint
   `listing_checked` requires, of the `to_listed` result `update` goes on with,
   `specs.ids_ok` (each id absent or `specs.is_oid`) and the same bound; `update` proves
-  both (`proofs/Lib.antt`: `shaped-ids`, `hex-lower`, `listed-length`). So a `BadId`
-  refusal from `choose_native` cannot happen in `update`; `choose_listed` keeps its
-  check, since `choose` takes any listing. Checked: requiring `length ≤ 999999` makes
+  both (`proofs/Lib.antt`: `shaped-ids`, `hex-lower`, `listed-length`). Nothing after
+  the checkpoint uses these facts as a contract. Reading `choose_listed`, a `BadId`
+  refusal then cannot happen in `update` (no clause of `choose_native` says so);
+  `choose_listed` keeps its check, since `choose` takes any listing. Checked: requiring `length ≤ 999999` makes
   the build fail.
 - `parse_oid`, `missing_object` and `connect::missing` are total, with no functional
   contract. The other error builders format a `Path` or an `io::Error`, which may fail
@@ -300,10 +301,15 @@ the build fail.
 - `is_sealed` is new; it is crate-private.
 - `check` refuses a new pack whose index is not in id order ("the new pack's index is
   not in id order"), and an object read back that does not hash to its entry's id ("an
-  object read back from the new pack does not hash to its id"). Neither can happen
-  unless `index_pack` or the object store is wrong; the twin has neither. The second
+  object the mirror returns for a new entry that does not hash to the entry's id ("the
+  mirror's copy of <id>, a new object, does not hash to that id"; the store may return
+  an older copy from another pack or a loose file). Neither can happen unless
+  `index_pack` or the object store is wrong; the twin has neither, and with a corrupt
+  copy it would parse it instead. The second
   costs one more SHA-1 over each new commit, tree and tag the walk reads (and a copy of
-  it, framed).
+  it, framed). No contract of `check` says that the two refusals are made (the
+  guards' results are not carried into a clause); the test
+  `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` checks both.
 - The walk turns a pack entry's id into a git id with `Oid::from_bytes`, and fails with
   "a pack id that is not 20 bytes" if that gives none. It cannot happen (`exo_pack_rt`'s
   ids are 20 bytes, and `from_bytes` takes 20 or 32); the twin has no such case.
@@ -340,11 +346,15 @@ the build fail.
 `bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: passed.
 
 - 6 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the
-  choice of refs, `packed-refs`, foreign entries, links and deep refs), and 3 added:
+  choice of refs, `packed-refs`, foreign entries, links and deep refs), and 4 added:
   `merge_count`, the HEAD text and clone leftover checks, and
   `new_pack_order_and_object_ids_are_checked` (`in_order` on sorted, equal and unsorted
-  entries, `position` in a small sorted pack, and `names_object` against git's ids of
-  the empty blob, `hello\n` and the empty tree, and with the wrong kind or content).
+  entries, `position` in a small sorted pack and an empty one, keys before, between and
+  after the entries, and `names_object` against git's ids of the empty blob, `hello\n`
+  and the empty tree, and with the wrong kind or content), and
+  `the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id` (`check` over a
+  mirror whose loose object under one id holds another blob, written as a stored zlib
+  stream: a sound entry passes, the wrong object and an unsorted index are refused).
 - 13 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
   4,000 generated ids against `exo_git` and `exo_git_rt`'s `Oid::from_hex`; 3,000
@@ -444,7 +454,7 @@ bytes.
 
 ## Size
 
-The crate is 2,168 lines of library `.rt` (1,751 that are neither blank nor comments),
-375 of spec, 1,135 of proof and 2,315 of tests. The library is above the thousand
+The crate is 2,169 lines of library `.rt` (1,752 that are neither blank nor comments),
+375 of spec, 1,135 of proof and 2,384 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

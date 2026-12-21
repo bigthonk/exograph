@@ -220,11 +220,12 @@ pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<Connec
             Ok(o) => o,
             Err(e) => return Err(Error::Git(e)),
         };
-        // `read_object` has no contract on what it returns; this ties the object read to
-        // the entry's id.
+        // `read_object` has no contract on what it returns, and may read an older copy
+        // from another pack or a loose file; this ties the object read to the entry's id.
         if !names_object(kind, &data, entries[k].oid.as_bytes()) {
-            return Err(Error::Refused(String::from(
-                "an object read back from the new pack does not hash to its id",
+            return Err(Error::Refused(format!(
+                "the mirror's copy of {}, a new object, does not hash to that id",
+                id.to_hex()
             )));
         }
         let links = match links_of(kind, &data) {

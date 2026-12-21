@@ -711,10 +711,15 @@ fn new_pack_order_and_object_ids_are_checked() {
     let sorted = vec![entry(a), entry(b), entry(c)];
     assert_eq!(connect::position(&sorted, Oid::from_hex(b).unwrap().as_bytes()), Some(1));
     assert_eq!(connect::position(&sorted, Oid::from_hex(c).unwrap().as_bytes()), Some(2));
-    assert_eq!(
-        connect::position(&sorted, Oid::from_hex("2222222222222222222222222222222222222223").unwrap().as_bytes()),
-        None
-    );
+    assert_eq!(connect::position(&sorted, Oid::from_hex(a).unwrap().as_bytes()), Some(0));
+    for missing in [
+        "2222222222222222222222222222222222222223",
+        "0000000000000000000000000000000000000000",
+        "ffffffffffffffffffffffffffffffffffffffff",
+    ] {
+        assert_eq!(connect::position(&sorted, Oid::from_hex(missing).unwrap().as_bytes()), None);
+        assert_eq!(connect::position(&vec![], Oid::from_hex(missing).unwrap().as_bytes()), None);
+    }
 
     // git's ids: `git hash-object` of an empty blob, of "hello\n", and the empty tree.
     let id = |hex: &str| Oid::from_hex(hex).unwrap();
@@ -728,4 +733,68 @@ fn new_pack_order_and_object_ids_are_checked() {
     assert!(connect::names_object(Kind::Tree, b"", id("4b825dc642cb6eb9a060e54bf8d69288fbee4904").as_bytes()));
     assert!(!connect::names_object(Kind::Commit, b"", empty_blob.as_bytes()));
     assert!(!connect::names_object(Kind::Blob, b"hello", empty_blob.as_bytes()));
+}
+
+/// `body` as a zlib stream of one stored (uncompressed) block, the form of a loose object.
+#[unconfined]
+#[partial]
+fn stored_zlib(body: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01, 0x01];
+    let len = body.len() as u16;
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(body);
+    let mut a: u32 = 1;
+    let mut b: u32 = 0;
+    for &x in body {
+        a = (a + x as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// Writes `framed` (`<kind> <size>\0<content>`) as the loose object `id` of the mirror at `repo`.
+#[unconfined]
+#[partial]
+fn write_loose(repo: &std::path::Path, id: &Oid, framed: &[u8]) {
+    let (dir, file) = exo_git_rt::loose_path(id);
+    let dir = repo.join("objects").join(dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(file), stored_zlib(framed)).unwrap();
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_walk_refuses_an_unsorted_index_or_an_object_that_is_not_its_id() {
+    let tmp = TempDir::new("check");
+    let path = tmp.0.join("r.git");
+    init_bare(&path).unwrap();
+    // `git hash-object` of the blobs "a" and "b": a's id comes first.
+    let a = Oid::from_hex("2e65efe2a145dda7ee51d1741299f848e5bf752e").unwrap();
+    let b = Oid::from_hex("63d8dbd40c23542e740659a7168a0ce3138ea748").unwrap();
+    assert!(exo_git_rt::hash_object(Kind::Blob, b"a") == a);
+    assert!(exo_git_rt::hash_object(Kind::Blob, b"b") == b);
+    // The store holds "a" under a's id, and "a" again under b's id.
+    write_loose(&path, &a, b"blob 1\0a");
+    write_loose(&path, &b, b"blob 1\0a");
+    let mut repo = Repo::open(&path).unwrap();
+    let pack = |ids: &[&Oid]| exo_pack_rt::Indexed {
+        entries: ids.iter().map(|id| entry(&id.to_hex())).collect(),
+        checksum: [0; 20],
+    };
+    // A sound new pack passes: the object read back is its id.
+    assert!(connect::check(&mut repo, &pack(&[&a]), &[a]).is_ok());
+    assert!(connect::check(&mut repo, &pack(&[&a, &b]), &[]).is_ok());
+    // b's entry reads back "a", which is not b.
+    match connect::check(&mut repo, &pack(&[&b]), &[b]) {
+        Err(Error::Refused(why)) => assert!(why.contains("does not hash to"), "{why}"),
+        _ => panic!("an object that is not its id was taken"),
+    }
+    // Entries out of order are refused before anything is read.
+    match connect::check(&mut repo, &pack(&[&b, &a]), &[a]) {
+        Err(Error::Refused(why)) => assert!(why.contains("not in id order"), "{why}"),
+        _ => panic!("an unsorted index was taken"),
+    }
 }
