@@ -37,7 +37,7 @@ from std.List use List, ◌++◌
 from native.List use get_or, length, replicate, take
 from std.List use foldl
 from RattleGenerated.Prelude use
-    ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
+    ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
 
 abbrev pub bits-impl-Bits-refill {𝓁} : bits-impl-Bits-refill-given {𝓁, _}
 bits-impl-Bits-refill = record {
@@ -187,7 +187,9 @@ abbrev pub deflate-stored {𝓁} : deflate-stored-given {𝓁, _}
 deflate-stored = record {
   loop-data = λ now.
       (now.from ≤ length now.data.now)
-      × (length now.out.old ≡ length now.args.out.old);
+      × (length now.out.old ≡ length now.args.out.old)
+      × (now.from % 65535 ≡ 0)
+      × (now.to ≡ now.from + 5 * (now.from / 65535));
   loop-data-measure = λ now. length now.data - now.from + 1;
 }
 

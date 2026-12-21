@@ -23,6 +23,7 @@ const HASH_SIZE: usize = 1 << HASH_BITS;
 pub fn deflate_bound(len: usize) -> usize
     ensures bound { result ≤ specs.deflate_bound len }
     ensures least { 5 ≤ result }
+    ensures exact { specs.deflate_bound len < 18446744073709551616 → result ≡ specs.deflate_bound len }
 {
     let bound = len.saturating_add(5 * (len / STORED_MAX + 1));
     if bound < 5 { 5 } else { bound }
@@ -31,13 +32,19 @@ pub fn deflate_bound(len: usize) -> usize
 /// Writes a deflate stream for `data` at the start of `out`, and gives its length. It
 /// may change the rest of `out`.
 ///
-/// `out` must have `deflate_bound(data.len())` bytes. If it has fewer, nothing is
-/// written and the result is 0, which is the length of no stream.
+/// `out` must have `deflate_bound(data.len())` bytes. If it has fewer, the result is
+/// 0 (`short`), the length of no stream, and nothing is written. If it has
+/// that many, the result is at least 2, never 0 (`fits`).
 #[total]
 pub fn deflate(data: &[u8], level: u8, out: &mut [u8]) -> usize
     ensures bound { result ≤ specs.deflate_bound (length data.now) }
     ensures room { result ≤ length out.old }
     ensures zero_or_stream { result ≡ 0 ⊎ 2 ≤ result }
+    ensures fits { specs.deflate_bound (length data.now) ≤ length out.old → 2 ≤ result }
+    ensures short {
+        specs.deflate_bound (length data.now) < 18446744073709551616
+            → length out.old < specs.deflate_bound (length data.now) → result ≡ 0
+    }
 {
     let bound = deflate_bound(data.len());
     if out.len() < bound {
@@ -65,11 +72,14 @@ fn stored_blocks(len: usize) -> usize {
     if len == 0 { 1 } else { (len - 1) / STORED_MAX + 1 }
 }
 
-/// The caller checked that `out` has room.
+/// The caller checked that `out` has room. With `deflate_bound` bytes it never runs out
+/// (`fits`): every block but the last holds `STORED_MAX` bytes, so a stream of `k` full
+/// blocks and a last one takes `len + 5 (k + 1)` bytes, and `k ≤ len / STORED_MAX`.
 #[total]
 fn stored(data: &[u8], out: &mut [u8]) -> usize
     ensures { result ≤ length out.old × result ≤ specs.deflate_bound (length data.now) }
     ensures zero_or_stream { result ≡ 0 ⊎ 2 ≤ result }
+    ensures fits { specs.deflate_bound (length data.now) ≤ length out.old → 2 ≤ result }
 {
     let mut from = 0;
     let mut to = 0;
