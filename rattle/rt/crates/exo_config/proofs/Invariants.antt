@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use ℕ, ◌-◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌*◌
 from RattleGenerated.Prelude use length, ⊤, ◌<◌, ◌≤◌, ◌≡◌
 from Rattle.exo_config_rt.crate.given use
     datetime-impl-Lexer-s-next-given,
@@ -60,7 +60,7 @@ from Rattle.exo_config_rt.crate.given use
     value-impl-fmt-Debug-for-Table-fmt-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
-    EntriesWithin, IdFresh, IdsUnique, KeyString, KeysClosed, KeysFrom, Nested, solid_from, waiting_after, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
+    EntriesWithin, FlatLine, FlatOk, nth_token, event_of_token, flat_tokens, LinesDone, flat_events, render, IdFresh, IdsUnique, KeyString, KeysClosed, KeysFrom, Nested, solid_from, waiting_after, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
     value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
     commit_seconds_key, digits_value, entry_natural, entry_setting, entry_string, last_of, max_text_bytes_key,
     poll_seconds_key,
@@ -68,7 +68,8 @@ from Rattle.exo_config_rt.specs use
 from native.List use drop, take
 from std.Logic use ◌⊎◌
 from Rattle.exo_config_rt.contracts use value-Item-Value as Item
-from Rattle.exo_config_rt.types use events-Parser
+from Rattle.exo_config_rt.types use events-Parser, lexer-Token
+from std.List use ◌++◌
 use Rattle.exo_config_rt.types as types
 from RattleGenerated.Prelude use List, None, Some, [], false, true, ◌∷◌, ◌+◌
 from RattleOwnership.References use MutValue, RefValue
@@ -319,7 +320,10 @@ abbrev pub events-impl-Parser-a-document {𝓁} : events-impl-Parser-a-document-
 events-impl-Parser-a-document = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
     × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
-    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events)
+    × ((lines : List FlatLine) → now.self-initial.old.tokens.now ≡ flat_tokens lines 0 → now.self-initial.old.at ≡ 0
+        → (d : ℕ) × (now.self.old.at ≡ 6 * d) × (d ≤ length lines)
+          × (now.self.old.events ≡ now.self-initial.old.events ++ flat_events (take d lines) 0));
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
@@ -343,7 +347,10 @@ abbrev pub events-impl-Parser-a-opt_dot_keys {𝓁} : events-impl-Parser-a-opt_d
 events-impl-Parser-a-opt_dot_keys = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
     × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
-    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events)
+    × ((e : lexer-Token) → nth_token now.self-initial.old.tokens.now now.self-initial.old.at ≡ Some e
+        → e.kind ≡ types.lexer-TokenKind.Equals
+        → (now.self.old.at ≡ now.self-initial.old.at) × (now.self.old.events ≡ now.self-initial.old.events));
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
@@ -375,7 +382,10 @@ abbrev pub events-impl-Parser-a-ws_comment_newline {𝓁} : events-impl-Parser-a
 events-impl-Parser-a-ws_comment_newline = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
     × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
-    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events)
+    × ((t : lexer-Token) → nth_token now.self-initial.old.tokens.now now.self-initial.old.at ≡ Some t
+        → t.kind ≡ types.lexer-TokenKind.Newline
+        → (now.self.old.at ≡ now.self-initial.old.at) × (now.self.old.events ≡ now.self-initial.old.events));
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
@@ -435,7 +445,11 @@ document-impl-Builder-a-document = record {
     (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now)
     × TableShape 0 now.root
     × (header_level now.current_header ≤ 80)
-    × TableShape (header_level now.current_header) now.current_table;
+    × TableShape (header_level now.current_header) now.current_table
+    × ((lines : List FlatLine) → FlatOk lines → now.self-initial.old.input.now ≡ render lines
+        → now.self-initial.old.at ≡ 0 → now.self-initial.old.events.now ≡ flat_events lines 0
+        → (now.current_header ≡ None) × (now.self.old.input.now ≡ render lines)
+          × LinesDone lines now.self.old.at now.current_table);
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }
 

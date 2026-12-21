@@ -6,7 +6,7 @@ use crate::error::{Span, TomlError};
 
 ghost { from Prim.Native.Nat use suc };
 use crate::events::{DEPTH_LIMIT, Event, EventKind, parse_events};
-use crate::lexer::lex;
+use crate::lexer::{Token, lex};
 use crate::scalar::decode_scalar;
 use crate::strings::decode_key;
 use crate::value::{Array, Entry, Integer, Item, Table, Value};
@@ -64,6 +64,7 @@ fn new_implicit(dotted: bool, inline: bool, key: &Key) -> Entry
 /// headers and the key-value lines of a document. Each key is one step down: into a
 /// table that is not inline, or into the last table of an array of tables.
 fn descend_path<'t>(table: &'t mut Table, path: &[Key], dotted: bool) -> Result<&'t mut Table, TomlError>
+    ensures here { (r : _) → result ≡ Ok r → path.now ≡ [] → (r.old ≡ table.old) × (table.new ≡ r.new) }
     ensures shape {
         (p : ℕ) (r : _) → result ≡ Ok r → p + length path.now ≤ 159 → specs.TableShape p table.old
         → specs.TableShape (p + length path.now) r.old
@@ -227,6 +228,9 @@ impl<'a> Builder<'a> {
         ensures none { result ≡ None → self.new.at ≡ self.old.at }
         ensures kept { self.new.events.now ≡ self.old.events.now }
         ensures kind { (event : _) → result ≡ Some event → specs.kind_at self.old.events.now self.old.at ≡ Some event.kind }
+        ensures got { (event : _) → result ≡ Some event → specs.nth_event self.old.events.now self.old.at ≡ Some event }
+        ensures ended { result ≡ None → specs.nth_event self.old.events.now self.old.at ≡ None }
+        ensures same_input { self.new.input ≡ self.old.input }
     {
         match self.events.get(self.at) {
             Some(event) => {
@@ -247,6 +251,9 @@ impl<'a> Builder<'a> {
         ensures kind {
             (kind : _) → result ≡ Some kind → specs.kind_at self.now.events.now (self.now.at + ahead) ≡ Some kind
         }
+        ensures found {
+            (kind : _) → specs.kind_at self.now.events.now (self.now.at + ahead) ≡ Some kind → result ≡ Some kind
+        }
     {
         match self.events.get(self.at.saturating_add(ahead)) {
             Some(event) => Some(event.kind),
@@ -254,7 +261,12 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn raw(&self, span: Span) -> &'a str {
+    fn raw(&self, span: Span) -> &'a str
+        ensures sliced {
+            specs.Ascii self.now.input.now → span.start ≤ span.end → span.end ≤ length self.now.input.now
+              → result.now ≡ specs.slice_of self.now.input.now span.start span.end
+        }
+    {
         match self.input.get(span.start..span.end) {
             Some(text) => text,
             None => "",
@@ -264,6 +276,11 @@ impl<'a> Builder<'a> {
     fn more_key(&self) -> bool
         ensures dot_next {
             result ≡ true → specs.solid_from self.now.events.now self.now.at ≡ Some types.events-EventKind.KeySep
+        }
+        ensures equals_next {
+            specs.kind_at self.now.events.now self.now.at ≡ Some types.events-EventKind.Whitespace
+              → specs.kind_at self.now.events.now (self.now.at + 1) ≡ Some types.events-EventKind.KeyValSep
+              → result ≡ false
         }
     {
         match self.kind_ahead(0) {
@@ -279,6 +296,12 @@ impl<'a> Builder<'a> {
     fn close_key(&self, current: &mut Option<Event>, path: &mut Vec<Key>, last: &mut Option<Key>) -> Result<(), TomlError>
         ensures closed {
             (r : _) → result ≡ Ok r → last.new ≡ None → (current.old ≡ None) × (last.old ≡ None)
+        }
+        ensures flat {
+            (event : _) (r : _) (key : _) → current.old ≡ Some event → event.encoding ≡ types.events-Encoding.Bare
+              → last.old ≡ None → specs.Ascii self.now.input.now → specs.SpanIn self.now.input.now event.span
+              → result ≡ Ok r → last.new ≡ Some key
+              → (key.text ≡ specs.slice_of self.now.input.now event.span.start event.span.end) × (path.new ≡ path.old)
         }
     {
         let event = match current.take() {
@@ -304,6 +327,15 @@ impl<'a> Builder<'a> {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
         ensures short { (pair : _) → result ≡ Ok pair → specs.KeyFits (Some pair) }
+        ensures flat {
+            (pair : _) → first.encoding ≡ types.events-Encoding.Bare
+              → specs.Ascii self.old.input.now → specs.SpanIn self.old.input.now first.span
+              → specs.kind_at self.old.events.now self.old.at ≡ Some types.events-EventKind.Whitespace
+              → specs.kind_at self.old.events.now (self.old.at + 1) ≡ Some types.events-EventKind.KeyValSep
+              → result ≡ Ok pair
+              → (pair.0 ≡ []) × (pair.1.text ≡ specs.slice_of self.old.input.now first.span.start first.span.end)
+                × (self.new.at ≡ self.old.at) × (self.new.input ≡ self.old.input)
+        }
     {
         self.keys_closed();
         let mut path = Vec::new();
@@ -372,6 +404,11 @@ impl<'a> Builder<'a> {
 
     fn on_scalar(&self, event: Event) -> Result<Item, TomlError>
         ensures written { (item : _) → result ≡ Ok item → (n : ℕ) → specs.ItemWritten n item }
+        ensures literal {
+            (item : _) → event.encoding ≡ types.events-Encoding.LiteralString
+              → specs.Ascii self.now.input.now → specs.SpanIn self.now.input.now event.span
+              → result ≡ Ok item → specs.item_string item ≡ Some (specs.literal_text self.now.input.now event.span)
+        }
     {
         let value = decode_scalar(self.raw(event.span), event.encoding, event.span.start)?;
         Ok(Item {
@@ -393,6 +430,14 @@ impl<'a> Builder<'a> {
         }
         ensures written {
             (item : _) → result ≡ Ok item → (n : ℕ) → specs.value_budget depth ≤ n → specs.ItemWritten n item
+        }
+        ensures literal {
+            (event : _) (item : _) → specs.nth_event self.old.events.now self.old.at ≡ Some event
+              → event.kind ≡ types.events-EventKind.Scalar → event.encoding ≡ types.events-Encoding.LiteralString
+              → specs.Ascii self.old.input.now → specs.SpanIn self.old.input.now event.span
+              → result ≡ Ok item
+              → (specs.item_string item ≡ Some (specs.literal_text self.old.input.now event.span))
+                × (self.new.at ≡ self.old.at + 1) × (self.new.input ≡ self.old.input)
         }
     {
         if let Some(event) = self.next() {
@@ -512,6 +557,47 @@ impl<'a> Builder<'a> {
         })
     }
 
+    /// A key-value line from its first key, into `table`. False when no `=` follows,
+    /// which ends the document.
+    fn key_value(&mut self, first: Event, table: &mut Table) -> Result<bool, TomlError>
+        requires { specs.EventsNest self.old.events.now }
+        ensures kept {
+            (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
+        }
+        ensures shape {
+            (h : ℕ) (r : _) → result ≡ Ok r → h ≤ 80 → specs.TableShape h table.old → specs.TableShape h table.new
+        }
+        ensures flat {
+            (span : _) (r : _) → first.encoding ≡ types.events-Encoding.Bare
+              → specs.Ascii self.old.input.now → specs.SpanIn self.old.input.now first.span
+              → specs.RestOfLine self.old.events.now self.old.at self.old.input.now span
+              → result ≡ Ok r
+              → (r ≡ true) × (self.new.at ≡ self.old.at + 4) × (self.new.input ≡ self.old.input)
+                × ((sought : _) → specs.table_find sought table.new
+                    ≡ specs.find_text sought (specs.slice_of self.old.input.now first.span.start first.span.end)
+                        (specs.literal_text self.old.input.now span) (specs.table_find sought table.old))
+        }
+    {
+        let (path, key) = self.on_key(first)?;
+        if self.kind_ahead(0) == Some(EventKind::Whitespace) {
+            let _ = self.next();
+        }
+        match self.next() {
+            Some(sep) => {
+                if sep.kind != EventKind::KeyValSep {
+                    return Ok(false);
+                }
+            }
+            None => return Ok(false),
+        }
+        if self.kind_ahead(0) == Some(EventKind::Whitespace) {
+            let _ = self.next();
+        }
+        let item = self.value(0)?;
+        capture_key_value(table, &path, key, item)?;
+        Ok(true)
+    }
+
     /// The root table of the document. The tables that headers name are filled one
     /// at a time in `current_table`, and put in place by the next header or the end.
     fn document(&mut self) -> Result<Table, TomlError>
@@ -520,6 +606,11 @@ impl<'a> Builder<'a> {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
         ensures shape { (root : _) → result ≡ Ok root → specs.TableShape 0 root }
+        ensures flat {
+            (lines : _) (root : _) → specs.FlatOk lines → self.old.input.now ≡ specs.render lines
+              → self.old.at ≡ 0 → self.old.events.now ≡ specs.flat_events lines 0
+              → result ≡ Ok root → specs.FlatTable lines root
+        }
     {
         let mut root = Table::default();
         let mut current_table = Table::default();
@@ -532,23 +623,9 @@ impl<'a> Builder<'a> {
                     start_table(&mut root, &mut current_table, &mut current_header, header)?;
                 }
                 EventKind::SimpleKey => {
-                    let (path, key) = self.on_key(event)?;
-                    if self.kind_ahead(0) == Some(EventKind::Whitespace) {
-                        let _ = self.next();
+                    if !self.key_value(event, &mut current_table)? {
+                        break;
                     }
-                    match self.next() {
-                        Some(sep) => {
-                            if sep.kind != EventKind::KeyValSep {
-                                break;
-                            }
-                        }
-                        None => break,
-                    }
-                    if self.kind_ahead(0) == Some(EventKind::Whitespace) {
-                        let _ = self.next();
-                    }
-                    let item = self.value(0)?;
-                    capture_key_value(&mut current_table, &path, key, item)?;
                 }
                 _ => {}
             }
@@ -648,6 +725,7 @@ fn finish_table(
     current_table: &mut Table,
     current_header: &mut Option<Header>,
 ) -> Result<(), TomlError>
+    ensures root_lines { current_header.old ≡ None → result ≡ Ok tt → root.new ≡ current_table.old }
     ensures shape {
         result ≡ Ok tt → specs.TableShape 0 root.old → specs.header_level current_header.old ≤ 80
         → specs.TableShape (specs.header_level current_header.old) current_table.old
@@ -704,6 +782,10 @@ fn start_table(
 
 /// A key-value line: `item` goes under `path`, `key` in the table being written.
 fn capture_key_value(table: &mut Table, path: &[Key], key: Key, item: Item) -> Result<(), TomlError>
+    ensures flat {
+        (sought : _) → path.now ≡ [] → result ≡ Ok tt
+          → specs.table_find sought table.new ≡ specs.find_after sought key.text item (specs.table_find sought table.old)
+    }
     ensures shape {
         (h : ℕ) → result ≡ Ok tt → h ≤ 80 → length path.now < 80 → specs.TableShape h table.old
         → specs.ItemWritten specs.value_limit item → specs.TableShape h table.new
@@ -793,7 +875,18 @@ pub fn parse(input: &str) -> Result<Table, TomlError>
     ensures depth { (table : _) → result ≡ Ok table → specs.TableWithin specs.table_depth_limit table }
 {
     let tokens = lex(input);
-    let events = parse_events(input, &tokens)?;
+    parse_tokens(input, &tokens)
+}
+
+/// [`parse`] after the lexer. When `tokens` are the tokens of lines of the subset of
+/// TOML that `specs.Parses` names, an `Ok` table holds what the lines say.
+fn parse_tokens(input: &str, tokens: &[Token]) -> Result<Table, TomlError>
+    ensures depth { (table : _) → result ≡ Ok table → specs.TableWithin specs.table_depth_limit table }
+    ensures flat {
+        (table : _) → specs.Lexes input.now tokens.now → result ≡ Ok table → specs.Parses input.now table
+    }
+{
+    let events = parse_events(input, tokens)?;
     let mut builder = Builder {
         input,
         events: &events,

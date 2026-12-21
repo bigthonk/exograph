@@ -10,8 +10,9 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,462 lines of code besides the tests (1,156), the differential tests
-(839) and the corpus (1,287). The specs are 630 lines and the proofs 2,907. A later
+The crate is 6,712 lines of code (unit tests inside source files counted as code)
+besides the tests in `src/tests.rt` (1,170), the differential tests (839) and the
+corpus (1,287). The specs are 820 lines and the proofs 4,101. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -21,7 +22,7 @@ the typed config (`raw`, `plain`, `config`, `init`).
 `bazel build //rt/crates/exo_config:exo_config_rt` proves the library theorem and
 the tests theorem. No goal uses `proved = False`.
 
-- **Totality.** The crate is `#![total]`, and 226 of its 231 functions outside
+- **Totality.** The crate is `#![total]`, and 228 of its 233 functions outside
   the tests are total: they end, do no IO, and discharge every index, slice, cast
   and overflow. The five `#[partial]` ones do IO (see "Not total"). Loops have
   invariants and measures in `proofs/Invariants.antt`. Recursion of `on_array` and
@@ -135,6 +136,40 @@ the tests theorem. No goal uses `proved = False`.
   `from_table` keeps `IdsUnique` of the list so far; the inner loop that checks the
   new id keeps "fresh among those left → fresh among all", and `unique_snoc`
   (`proofs/Repos.antt`) adds the new repo at the end.
+- **A subset of TOML, tied to its table (`Parses`).** The subset is lines
+  `key = 'text'` and a line feed: a bare key (`A`–`Z`, `a`–`z`, `0`–`9`, `-`,
+  `_`, at least one byte) and a literal string of printable ASCII other than `'`
+  (`FlatLine`, `FlatOk`, `render` in `specs/Lib.antt`). `specs.Parses text table`
+  says: when `text ≡ render lines`, `table_find name table` (`BTreeMap::get` on
+  the root's entries) is the string of the last line with that key, and nothing
+  for a key no line has (`FlatTable`, `flat_find`). `document::parse_tokens`, the
+  part of `parse_toml` after the lexer, ensures (`flat`)
+  `specs.Lexes input.now tokens.now → result ≡ Ok table → specs.Parses input.now table`:
+  when the tokens are those of the lines (`flat_tokens`), an `Ok` table holds what
+  the lines say. It is auto-proved from two layers.
+  - *The event parser.* `parse_events` ensures (`flat`) that the tokens of lines
+    give the events of lines (`flat_events`), span for span. `Parser::document`'s
+    loop keeps "at `6 d`, `d ≤ length lines`, the events of the first `d` lines
+    pushed"; `rest_of_expression`, `key_value_from`, `opt_dot_keys`,
+    `opt_whitespace`, `value`, `on_scalar` and `ws_comment_newline` each say what
+    they push and how far they read on a line's tokens (`TokensAfterKey`,
+    `events_after_key`), and `next`, `next_if`, `push`, `plain`, `simple_key`,
+    `key_val_sep` and `newline` what one step does. The hand answers are in
+    `proofs/Tokens.antt`; `next_if`'s `taken_space`/`taken_equals` use that the
+    derived `==` on `TokenKind` computes on constructors.
+  - *The builder.* `Builder::document` ensures (`flat`) that, on the events of
+    lines over their text, an `Ok` root holds the lines' strings. Its loop keeps
+    `LinesDone` (the lines before the place are in the current table, and there is
+    no header); `key_value` (the key-value arm of the loop) ensures the table after
+    a line is the one before with the line's string under its key (`find_text`).
+    That rests on `on_key`, `close_key`, `value`, `on_scalar`, `decode_scalar`,
+    `decode_literal_string`, `decode_key`, `raw`, `slice` and `capture_key_value`
+    naming what they read (`slice_of`, `literal_text`), and on `lookup-inserted`
+    for the `BTreeMap`. The hand answers are in `proofs/Flat.antt`.
+  Plants: `newline` pushing a `Whitespace` event and `key_val_sep` pushing
+  `span.before()` were each refused (`pushed`), and so was `key_value` claiming
+  `at + 5`. `lines_of_the_flat_subset` (`src/tests.rt`) runs the whole reader on
+  such lines, and the lexer test of the same name checks their tokens.
 - **Agreement with the twin** is checked, not proved. `src/differential.rt`
   compares the TOML dump (integers by radix and digits, floats by their stored
   text, plus spans, `of_tables`, and the table flags) and a full typed dump
@@ -290,10 +325,17 @@ No goal uses `proved = False`. These are things the contracts do not say:
   holds, not that a file with good settings is returned. `schema` goes through
   the same reader; no contract of `Config::parse` names it beyond `schema = 2`
   being required.
-- **The table is not tied to the text by a spec.** `config.document` is the
-  table `document::parse` returned for the text, but no spec says which table a
-  text parses to (there is no TOML grammar in `specs/`). The differential tests
-  compare that table with the twin's on the corpus.
+- **The lexer is not proved to give the tokens of the subset.** `parse_tokens`
+  takes `specs.Lexes text tokens` as a premise; `lex` has no contract that its
+  tokens are `flat_tokens lines 0` for `render lines`, so `parse_toml` itself
+  states only the depth. `lexer::tests::lines_of_the_flat_subset` compares the
+  kinds and spans of two such lines and of the empty text with `flat_tokens`, and
+  `tests::lines_of_the_flat_subset` runs the whole reader on three lines.
+- **`Parses` is soundness only, and only for the subset.** It says what an `Ok`
+  table holds, not that the lines give `Ok` (a repeated key is refused, and
+  nothing proves that distinct keys are accepted), and it says nothing of text
+  outside the subset (tables, dotted keys, other values, comments). The
+  differential tests compare every table with the twin's on the corpus.
 
 ## Library gaps
 
@@ -324,4 +366,4 @@ From `rattle/`:
 /home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
 ```
 
-The proved build completed successfully. The test run passed: 53 passed, 0 failed.
+The proved build completed successfully. The test run passed: 55 passed, 0 failed.

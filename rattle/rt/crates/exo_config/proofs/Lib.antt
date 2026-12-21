@@ -51,10 +51,26 @@ pub mod Builder
 pub mod Repos
 pub mod Digits
 pub mod Keys
+pub mod Flat
+pub mod Tokens
 pub mod Nest
 pub mod Read
 pub from Rattle.exo_config_rt.crate.proofs.Digits use
     value-digits_value-returns-in-None-2-clause-complete, value-digits_value-returns-in-None-3-clause-complete
+pub from Rattle.exo_config_rt.crate.proofs.Flat use
+    document-capture_key_value-returns-clause-flat, document-impl-Builder-a-raw-returns-clause-sliced,
+    document-impl-Builder-a-next-returns-clause-ended, document-impl-Builder-a-kind_ahead-returns-clause-found,
+    document-impl-Builder-a-on_scalar-returns-clause-literal,
+    document-impl-Builder-a-value-returns-in-Scalar-clause-literal, document-impl-Builder-a-value-returns-clause-literal,
+    document-impl-Builder-a-document-returns-clause-flat,
+    document-impl-Builder-a-document-loop-self-preserved,
+    strings-slice-returns-clause-sliced
+pub from Rattle.exo_config_rt.crate.proofs.Tokens use
+    events-impl-Parser-a-next-returns-clause-ended, events-impl-Parser-a-next_if-returns-clause-taken_space,
+    events-impl-Parser-a-next_if-returns-clause-taken_equals,
+    events-impl-Parser-a-key_value_from-returns-clause-flat, events-impl-Parser-a-rest_of_expression-returns-clause-flat,
+    events-impl-Parser-a-document-loop-self-init, events-impl-Parser-a-document-loop-self-preserved,
+    events-impl-Parser-a-document-returns-clause-flat
 pub from Rattle.exo_config_rt.crate.proofs.Keys use
     document-impl-Builder-a-more_key-returns-clause-dot_next, document-impl-Builder-a-on_key-loop-self-preserved,
     document-impl-Builder-a-on_key-unreachable!abort-allowed,
@@ -70,7 +86,7 @@ pub from Rattle.exo_config_rt.crate.proofs.Builder use
     document-impl-Builder-a-on_array-returns-clause-written,
     document-impl-Builder-a-on_inline_table-returns-clause-written,
     document-capture_key_value-returns-clause-shape, document-finish_table-returns-clause-shape,
-    document-parse-returns-clause-depth, document-push_array_table-returns-clause-shape,
+    document-parse_tokens-returns-clause-depth, document-push_array_table-returns-clause-shape,
     document-put_table-returns-clause-shape, document-start_table-returns-clause-shape,
     document-take_implicit-returns-clause-shape, document-take_implicit-returns-in-None-clause-shape
 

@@ -495,6 +495,20 @@ fn empty_settings_tables() {
     assert_eq!(c.poll_seconds, 7);
 }
 
+/// Lines of the subset that `specs.Parses` names: `key = 'text'` and a line feed.
+/// The table holds each line's string under its key. `parse_tokens` ensures it for
+/// the tokens these lines lex to; this runs the lexer too.
+#[test]
+#[partial]
+#[unconfined]
+fn lines_of_the_flat_subset() {
+    assert_eq!(toml_answer(""), "ok {}");
+    assert_eq!(
+        toml_answer("a = 'x y'\nB-2_c = ''\nz = '\"#~'\n"),
+        "ok {\"B-2_c\"=s\"\",\"a\"=s\"x y\",\"z\"=s\"\\\"#~\",}"
+    );
+}
+
 /// Keys with dots and white space between their parts (`on_key`), and the
 /// organisation under a quoted key (`Config::parse` ensures `named`).
 #[test]

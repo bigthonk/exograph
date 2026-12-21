@@ -1,0 +1,452 @@
+-- The subset of TOML that `Parses` names (specs/Lib.antt): what the event parser
+-- makes of its tokens.
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use ThisTarget
+mod Tokens {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.exo_config_rt.crate.needs use
+    events-impl-Parser-a-next-returns-clause-ended-goal,
+    events-impl-Parser-a-next_if-returns-clause-taken_space-goal,
+    events-impl-Parser-a-next_if-returns-clause-taken_equals-goal,
+    events-impl-Parser-a-key_value_from-returns-clause-flat-goal,
+    events-impl-Parser-a-rest_of_expression-returns-clause-flat-goal,
+    events-impl-Parser-a-document-loop-self-init-goal,
+    events-impl-Parser-a-document-loop-self-preserved-goal,
+    events-impl-Parser-a-document-returns-clause-flat-goal
+from Rattle.exo_config_rt.types use error-Span, events-Event, lexer-Token
+use Rattle.exo_config_rt.types as types
+from Rattle.exo_config_rt.contracts use lexer-TokenKind-impl-PartialEq-members
+from Rattle.exo_config_rt.specs use FlatLine, line_length, render, render_line, event_at, events_after_key, TokensAfterKey, event_of_token, nth_token, token_at, flat_tokens, line_tokens, flat_events, line_events
+from Rattle.exo_config_rt.crate.proofs.Flat use gets_some, gets_none, beyond, within, len_app, app_assoc, app_nil,
+    get_app_lt, get_app_ge, get_below, take_all, line_len
+from RattleGenerated.Prelude use Bool, Err, Ok, Option, Result, Some, false, inl, inr, true, ◌⊎◌
+from native.List use drop, get_elem?, length, take
+from std.Option use none, none-ne-some, some
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Reading tokens
+
+pub events-impl-Parser-a-next-returns-clause-ended : events-impl-Parser-a-next-returns-clause-ended-goal {𝓁}
+events-impl-Parser-a-next-returns-clause-ended known ended = elim known.match-get.branch [
+  | inl way ↦ absurd (none-ne-some way.in-Some.field-0.now (sym ended ∙ way.value-is))
+  | inr way ↦
+      beyond {𝓁} known.args.self.old.tokens.now known.args.self.old.at
+        (gets_none {𝓁} known.get.result known.get.ensures.value way.in-None.is)
+]
+
+pub events-impl-Parser-a-next_if-returns-clause-taken_space : events-impl-Parser-a-next_if-returns-clause-taken_space-goal {𝓁}
+events-impl-Parser-a-next_if-returns-clause-taken_space known token there kind asked =
+    let tokens = known.args.self.old.tokens.now in
+    let at = known.args.self.old.at in
+    elim known.match-get.branch [
+  | inl way ↦
+      let field = way.in-Some.field-0 in
+      let found : get_elem? tokens at ≡ some field.now =
+          gets_some {𝓁} known.get.result field known.get.ensures.value way.in-Some.is in
+      let same : field.now ≡ token = cc (sym found ∙ there) in
+      elim way.if-eq.branch [
+        | inl taken ↦ way.value-is ∙ taken.value-is ∙ ap some same
+        | inr left ↦
+            let differ = sym left.if-eq.is ∙ way.eq.ensures.value in
+            let both : false ≡ (lexer-TokenKind-impl-PartialEq-members {𝓁}).eq types.lexer-TokenKind.Whitespace types.lexer-TokenKind.Whitespace =
+                subst (λ k. false ≡ (lexer-TokenKind-impl-PartialEq-members {𝓁}).eq k types.lexer-TokenKind.Whitespace)
+                  (ap (λ t. t.kind) same ∙ kind)
+                  (subst (λ k. false ≡ (lexer-TokenKind-impl-PartialEq-members {𝓁}).eq field.now.kind k) asked differ) in
+            absurd (cc both)
+      ]
+  | inr way ↦
+      absurd (gets_none {𝓁} known.get.result known.get.ensures.value way.in-None.is (within {𝓁} tokens at token there))
+]
+
+pub events-impl-Parser-a-next_if-returns-clause-taken_equals : events-impl-Parser-a-next_if-returns-clause-taken_equals-goal {𝓁}
+events-impl-Parser-a-next_if-returns-clause-taken_equals known token there kind asked =
+    let tokens = known.args.self.old.tokens.now in
+    let at = known.args.self.old.at in
+    elim known.match-get.branch [
+  | inl way ↦
+      let field = way.in-Some.field-0 in
+      let found : get_elem? tokens at ≡ some field.now =
+          gets_some {𝓁} known.get.result field known.get.ensures.value way.in-Some.is in
+      let same : field.now ≡ token = cc (sym found ∙ there) in
+      elim way.if-eq.branch [
+        | inl taken ↦ way.value-is ∙ taken.value-is ∙ ap some same
+        | inr left ↦
+            let differ = sym left.if-eq.is ∙ way.eq.ensures.value in
+            let both : false ≡ (lexer-TokenKind-impl-PartialEq-members {𝓁}).eq types.lexer-TokenKind.Equals types.lexer-TokenKind.Equals =
+                subst (λ k. false ≡ (lexer-TokenKind-impl-PartialEq-members {𝓁}).eq k types.lexer-TokenKind.Equals)
+                  (ap (λ t. t.kind) same ∙ kind)
+                  (subst (λ k. false ≡ (lexer-TokenKind-impl-PartialEq-members {𝓁}).eq field.now.kind k) asked differ) in
+            absurd (cc both)
+      ]
+  | inr way ↦
+      absurd (gets_none {𝓁} known.get.result known.get.ensures.value way.in-None.is (within {𝓁} tokens at token there))
+]
+
+-- ---- Lists of events
+
+pub push_app : {A : Type 0} (xs ys : List A) (a : A) → (xs ++ (a ∷ [])) ++ ys ≡ xs ++ (a ∷ ys)
+push_app [] _ _ = refl
+push_app (x ∷ rest) ys a = ap (λ zs. x ∷ zs) (push_app rest ys a)
+
+pub shifted : (ts ts' : List lexer-Token) (i j : ℕ) (t : lexer-Token) → ts ≡ ts' → i ≡ j
+    → nth_token ts' j ≡ some t → nth_token ts i ≡ some t
+shifted ts ts' i j t p q h = subst (λ x. nth_token x i ≡ some t) (sym p) (subst (λ k. nth_token ts' k ≡ some t) (sym q) h)
+
+-- ---- The rest of a line
+
+pub events-impl-Parser-a-key_value_from-returns-clause-flat : events-impl-Parser-a-key_value_from-returns-clause-flat-goal {𝓁}
+events-impl-Parser-a-key_value_from-returns-clause-flat known w2 s n r w2_at w2_kind s_at s_kind n_at n_kind is_ok =
+    let o = known.args.self.old in
+    let a = known.borrow-key_val_sep.new in
+    let b = known.borrow-opt_whitespace.new in
+    let c = known.borrow-value.new in
+    let ka = known.key_val_sep.ensures.kept in
+    let ws = known.opt_whitespace.ensures.took w2 (shifted a.tokens.now o.tokens.now a.at o.at w2 ka.1 ka.0 w2_at) w2_kind in
+    let tb : b.tokens.now ≡ o.tokens.now = known.opt_whitespace.ensures.kept.1 ∙ ka.1 in
+    let atb : b.at ≡ o.at + 1 = ws.1 ∙ ap (λ x. x + 1) ka.0 in
+    let vf = known.value.ensures.flat s known.in_ok-value.field-0
+        (shifted b.tokens.now o.tokens.now b.at (o.at + 1) s tb atb s_at) s_kind known.in_ok-value.is in
+    let tc : c.tokens.now ≡ o.tokens.now = known.value.ensures.kept.1 ∙ tb in
+    let two : (o.at + 1) + 1 ≡ o.at + 2 = omega in
+    let atc : c.at ≡ o.at + 2 = vf.1 ∙ ap (λ x. x + 1) atb ∙ two in
+    let nf = known.ws_comment_newline.ensures.flat n r (shifted c.tokens.now o.tokens.now c.at (o.at + 2) n tc atc n_at) n_kind is_ok in
+    let three : (o.at + 2) + 1 ≡ o.at + 3 = omega in
+    let k = event_of_token types.events-EventKind.KeyValSep types.events-Encoding.Bare known.args.eq in
+    let w = event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w2 in
+    let v = event_of_token types.events-EventKind.Scalar types.events-Encoding.LiteralString s in
+    let l = event_of_token types.events-EventKind.Newline types.events-Encoding.Bare n in
+    let ev : known.args.self.new.events ≡ (((o.events ++ (k ∷ [])) ++ (w ∷ [])) ++ (v ∷ [])) ++ (l ∷ []) =
+        nf.0 ∙ ap (λ x. x ++ (l ∷ [])) (vf.0 ∙ ap (λ x. x ++ (v ∷ [])) (ws.0 ∙ ap (λ x. x ++ (w ∷ [])) known.key_val_sep.ensures.pushed)) in
+    let flat : (((o.events ++ (k ∷ [])) ++ (w ∷ [])) ++ (v ∷ [])) ++ (l ∷ []) ≡ o.events ++ (k ∷ w ∷ v ∷ l ∷ []) =
+        push_app _ (l ∷ []) v
+          ∙ push_app _ (v ∷ l ∷ []) w
+          ∙ push_app _ (w ∷ v ∷ l ∷ []) k in
+    (ev ∙ flat, nf.1 ∙ ap (λ x. x + 1) atc ∙ three)
+
+pub events-impl-Parser-a-rest_of_expression-returns-clause-flat : events-impl-Parser-a-rest_of_expression-returns-clause-flat-goal {𝓁}
+events-impl-Parser-a-rest_of_expression-returns-clause-flat known w1 eq w2 s n r line is_ok =
+    let o = known.args.self.old in
+    let a = known.borrow-opt_dot_keys.new in
+    let b = known.borrow-opt_whitespace.new in
+    let c = known.borrow-next_if.new in
+    let dots = known.opt_dot_keys.ensures.flat w1 eq known.in_ok-opt_dot_keys.field-0 line.0 line.1 line.2 line.3
+        known.in_ok-opt_dot_keys.is in
+    let ta : a.tokens.now ≡ o.tokens.now = known.opt_dot_keys.ensures.kept.1 in
+    let skip = known.opt_whitespace.ensures.skipped eq (shifted a.tokens.now o.tokens.now a.at (o.at + 1) eq ta dots.1 line.2) line.3 in
+    let tb : b.tokens.now ≡ o.tokens.now = known.opt_whitespace.ensures.kept.1 ∙ ta in
+    let atb : b.at ≡ o.at + 1 = skip.1 ∙ dots.1 in
+    let taken = known.next_if.ensures.taken_equals eq (shifted b.tokens.now o.tokens.now b.at (o.at + 1) eq tb atb line.2) line.3 refl in
+    let tc : c.tokens.now ≡ o.tokens.now = known.next_if.ensures.kept ∙ tb in
+    let atc : c.at ≡ o.at + 2 = (known.next_if.ensures.some eq taken).0 ∙ ap (λ x. x + 1) atb ∙ (let p : (o.at + 1) + 1 ≡ o.at + 2 = omega in p) in
+    let w = event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w1 in
+    elim known.match-next_if.branch [
+  | inl way ↦
+      let same : way.in-Some.field-0 ≡ eq = cc (sym way.in-Some.is ∙ taken) in
+      let kv = way.key_value_from.ensures.flat w2 s n r
+          (shifted c.tokens.now o.tokens.now c.at (o.at + 2) w2 tc atc line.4) line.5
+          (shifted c.tokens.now o.tokens.now (c.at + 1) (o.at + 3) s tc (ap (λ x. x + 1) atc ∙ (let p : (o.at + 2) + 1 ≡ o.at + 3 = omega in p)) line.6) line.7
+          (shifted c.tokens.now o.tokens.now (c.at + 2) (o.at + 4) n tc (ap (λ x. x + 2) atc ∙ (let p : (o.at + 2) + 2 ≡ o.at + 4 = omega in p)) line.8) line.9
+          (sym way.value-is ∙ is_ok) in
+      let events_c : c.events ≡ o.events ++ (w ∷ []) = known.next_if.ensures.same_events ∙ skip.0 ∙ dots.0 in
+      let tail = event_of_token types.events-EventKind.KeyValSep types.events-Encoding.Bare way.in-Some.field-0
+          ∷ event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w2
+          ∷ event_of_token types.events-EventKind.Scalar types.events-Encoding.LiteralString s
+          ∷ event_of_token types.events-EventKind.Newline types.events-Encoding.Bare n ∷ [] in
+      (kv.0 ∙ ap (λ x. x ++ tail) events_c ∙ push_app o.events tail w
+         ∙ ap (λ e. o.events ++ (w ∷ event_of_token types.events-EventKind.KeyValSep types.events-Encoding.Bare e
+              ∷ event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w2
+              ∷ event_of_token types.events-EventKind.Scalar types.events-Encoding.LiteralString s
+              ∷ event_of_token types.events-EventKind.Newline types.events-Encoding.Bare n ∷ [])) same,
+       kv.1 ∙ ap (λ x. x + 3) atc ∙ (let p : (o.at + 2) + 3 ≡ o.at + 5 = omega in p))
+  | inr way ↦ absurd (cc (sym way.value-is ∙ is_ok))
+]
+
+-- ---- Where the tokens of lines are
+
+-- The tokens of line `d` start at `6 d`.
+pub tokens_at : (lines : List FlatLine) (o d j : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line → j < 6
+    → get_elem? (flat_tokens lines o) (j + 6 * d)
+      ≡ get_elem? (line_tokens line (o + length (render (take d lines)))) j
+tokens_at [] _ _ _ line found _ = absurd (none-ne-some line found)
+tokens_at (first ∷ rest) o zero j line found small =
+    let same : first ≡ line = cc found in
+    let index : j + 6 * 0 ≡ j = omega in
+    ap (get_elem? (flat_tokens (first ∷ rest) o)) index
+      ∙ get_app_lt {𝓁} (line_tokens first o) (flat_tokens rest (o + line_length first)) j small
+      ∙ ap (λ l. get_elem? (line_tokens l o) j) same
+      ∙ ap (λ p. get_elem? (line_tokens line p) j) (let z : o ≡ o + 0 = omega in z)
+tokens_at (first ∷ rest) o (suc d) j line found small =
+    let index : j + 6 * suc d ≡ (j + 6 * d) + length (line_tokens first o) = omega in
+    let step = get_app_ge {𝓁} (line_tokens first o) (flat_tokens rest (o + line_length first)) (j + 6 * d) in
+    let ih = tokens_at rest (o + line_length first) d j line found small in
+    let a = len_app {𝓁} (render_line first) (render (take d rest)) in
+    let b = line_len {𝓁} first in
+    let offset : (o + line_length first) + length (render (take d rest))
+        ≡ o + length (render (take (suc d) (first ∷ rest))) = omega in
+    ap (get_elem? (flat_tokens (first ∷ rest) o)) index ∙ step ∙ ih
+      ∙ ap (λ p. get_elem? (line_tokens line p) j) offset
+
+-- The end comes after the last line.
+pub tokens_end : (lines : List FlatLine) (o : ℕ)
+    → get_elem? (flat_tokens lines o) (6 * length lines)
+      ≡ some (token_at types.lexer-TokenKind.Eof (o + length (render lines)) (o + length (render lines)))
+tokens_end [] o = ap (λ p. some (token_at types.lexer-TokenKind.Eof p p)) (let z : o ≡ o + 0 = omega in z)
+tokens_end (first ∷ rest) o =
+    let index : 6 * length (first ∷ rest) ≡ 6 * length rest + length (line_tokens first o) = omega in
+    let step = get_app_ge {𝓁} (line_tokens first o) (flat_tokens rest (o + line_length first)) (6 * length rest) in
+    let ih = tokens_end rest (o + line_length first) in
+    let a = len_app {𝓁} (render_line first) (render rest) in
+    let b = line_len {𝓁} first in
+    let offset : (o + line_length first) + length (render rest) ≡ o + length (render (first ∷ rest)) = omega in
+    ap (get_elem? (flat_tokens (first ∷ rest) o)) index ∙ step ∙ ih
+      ∙ ap (λ p. some (token_at types.lexer-TokenKind.Eof p p)) offset
+
+-- The events of one more line.
+pub flat_take : (lines : List FlatLine) (o d : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line
+    → flat_events (take (suc d) lines) o ≡ flat_events (take d lines) o ++ line_events line (o + length (render (take d lines)))
+flat_take [] _ _ line found = absurd (none-ne-some line found)
+flat_take (first ∷ rest) o zero line found =
+    let same : first ≡ line = cc found in
+    app_nil {𝓁} (line_events first o)
+      ∙ ap (λ l. line_events l o) same
+      ∙ ap (λ p. line_events line p) (let z : o ≡ o + 0 = omega in z)
+flat_take (first ∷ rest) o (suc d) line found =
+    let ih = flat_take rest (o + line_length first) d line found in
+    let a = len_app {𝓁} (render_line first) (render (take d rest)) in
+    let b = line_len {𝓁} first in
+    let offset : (o + line_length first) + length (render (take d rest))
+        ≡ o + length (render (take (suc d) (first ∷ rest))) = omega in
+    ap (λ r. line_events first o ++ r) ih
+      ∙ sym (app_assoc {𝓁} (line_events first o) (flat_events (take d rest) (o + line_length first))
+          (line_events line ((o + line_length first) + length (render (take d rest)))))
+      ∙ ap (λ p. (line_events first o ++ flat_events (take d rest) (o + line_length first)) ++ line_events line p) offset
+
+below_or_end : (d n : ℕ) → d ≤ n → (d < n) ⊎ (d ≡ n)
+below_or_end zero zero _ = inr refl
+below_or_end zero (suc _) _ = inl omega
+below_or_end (suc _) zero le = let no : ⊥ = omega in absurd no
+below_or_end (suc d) (suc n) le = elim (below_or_end d n omega) [
+  | inl small ↦ inl omega
+  | inr same ↦ inr (ap suc same)
+]
+
+-- Token `j` of line `d`.
+pub line_token : (lines : List FlatLine) (d j : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line → j < 6
+    → get_elem? (flat_tokens lines 0) (6 * d + j) ≡ get_elem? (line_tokens line (length (render (take d lines)))) j
+line_token lines d j line found small =
+    ap (get_elem? (flat_tokens lines 0)) (let z : 6 * d + j ≡ j + 6 * d = omega in z)
+      ∙ tokens_at lines 0 d j line found small
+      ∙ ap (λ p. get_elem? (line_tokens line p) j)
+          (let z : 0 + length (render (take d lines)) ≡ length (render (take d lines)) = omega in z)
+
+-- A line starts with its key; the lines end with the end.
+pub key_token : (lines : List FlatLine) (d : ℕ) (line : FlatLine) (t : lexer-Token) → get_elem? lines d ≡ some line
+    → get_elem? (flat_tokens lines 0) (6 * d) ≡ some t
+    → t ≡ token_at types.lexer-TokenKind.Atom (length (render (take d lines))) (length (render (take d lines)) + length line.0)
+key_token lines d line t found got =
+    let here = line_token lines d 0 line found omega in
+    let same : token_at types.lexer-TokenKind.Atom (length (render (take d lines))) (length (render (take d lines)) + length line.0) ≡ t =
+        cc (sym here ∙ ap (get_elem? (flat_tokens lines 0)) (let z : 6 * d + 0 ≡ 6 * d = omega in z) ∙ got) in
+    sym same
+
+pub end_token : (lines : List FlatLine) (t : lexer-Token) → get_elem? (flat_tokens lines 0) (6 * length lines) ≡ some t
+    → t.kind ≡ types.lexer-TokenKind.Eof
+end_token lines t got =
+    let same : token_at types.lexer-TokenKind.Eof (0 + length (render lines)) (0 + length (render lines)) ≡ t =
+        cc (sym (tokens_end lines 0) ∙ got) in
+    ap (λ x. x.kind) (sym same)
+
+pub start_kind : (lines : List FlatLine) (d : ℕ) (t : lexer-Token) → d < length lines
+    → get_elem? (flat_tokens lines 0) (6 * d) ≡ some t → t.kind ≡ types.lexer-TokenKind.Atom
+start_kind lines d t small got =
+    let line = get_below {𝓁} lines d small in
+    ap (λ x. x.kind) (key_token lines d line.0 t line.1 got)
+
+-- The events after one more line.
+pub grow : (lines : List FlatLine) (d : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line → (start : List events-Event)
+    → (start ++ flat_events (take d lines) 0) ++ line_events line (length (render (take d lines)))
+      ≡ start ++ flat_events (take (suc d) lines) 0
+grow lines d line found start =
+    app_assoc {𝓁} start (flat_events (take d lines) 0) (line_events line (length (render (take d lines))))
+      ∙ ap (λ x. start ++ x)
+          (sym (flat_take lines 0 d line found
+            ∙ ap (λ q. flat_events (take d lines) 0 ++ line_events line q)
+                (let z : 0 + length (render (take d lines)) ≡ length (render (take d lines)) = omega in z)))
+
+-- After the key of line `d`.
+pub after_key : (lines : List FlatLine) (d : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line
+    → (ts : List lexer-Token) (i : ℕ) → ts ≡ flat_tokens lines 0 → i ≡ 6 * d + 1
+    → TokensAfterKey ts i
+        (token_at types.lexer-TokenKind.Whitespace (length (render (take d lines)) + length line.0)
+          (length (render (take d lines)) + length line.0 + 1))
+        (token_at types.lexer-TokenKind.Equals (length (render (take d lines)) + length line.0 + 1)
+          (length (render (take d lines)) + length line.0 + 2))
+        (token_at types.lexer-TokenKind.Whitespace (length (render (take d lines)) + length line.0 + 2)
+          (length (render (take d lines)) + length line.0 + 3))
+        (token_at types.lexer-TokenKind.LiteralString (length (render (take d lines)) + length line.0 + 3)
+          (length (render (take d lines)) + length line.0 + length line.1 + 5))
+        (token_at types.lexer-TokenKind.Newline (length (render (take d lines)) + length line.0 + length line.1 + 5)
+          (length (render (take d lines)) + length line.0 + length line.1 + 6))
+after_key lines d line found ts i same place =
+    let at = λ (j : ℕ) (small : j < 6) (i' : ℕ) (index : i' ≡ 6 * d + j).
+        ap (λ xs. get_elem? xs i') same ∙ ap (get_elem? (flat_tokens lines 0)) index ∙ line_token lines d j line found small in
+    (at 1 omega i omega, refl,
+     at 2 omega (i + 1) omega, refl,
+     at 3 omega (i + 2) omega, refl,
+     at 4 omega (i + 3) omega, refl,
+     at 5 omega (i + 4) omega, refl)
+
+-- The events of line `d`, read from its tokens.
+pub assemble : (lines : List FlatLine) (d : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line
+    → (start mid kev : List events-Event) (sk : events-Event)
+    → mid ≡ start ++ flat_events (take d lines) 0 → kev ≡ mid ++ (sk ∷ [])
+    → sk ≡ event_at types.events-EventKind.SimpleKey types.events-Encoding.Bare (length (render (take d lines)))
+        (length (render (take d lines)) + length line.0)
+    → kev ++ events_after_key
+        (token_at types.lexer-TokenKind.Whitespace (length (render (take d lines)) + length line.0)
+          (length (render (take d lines)) + length line.0 + 1))
+        (token_at types.lexer-TokenKind.Equals (length (render (take d lines)) + length line.0 + 1)
+          (length (render (take d lines)) + length line.0 + 2))
+        (token_at types.lexer-TokenKind.Whitespace (length (render (take d lines)) + length line.0 + 2)
+          (length (render (take d lines)) + length line.0 + 3))
+        (token_at types.lexer-TokenKind.LiteralString (length (render (take d lines)) + length line.0 + 3)
+          (length (render (take d lines)) + length line.0 + length line.1 + 5))
+        (token_at types.lexer-TokenKind.Newline (length (render (take d lines)) + length line.0 + length line.1 + 5)
+          (length (render (take d lines)) + length line.0 + length line.1 + 6))
+      ≡ start ++ flat_events (take (suc d) lines) 0
+assemble lines d line found start mid kev sk mid_is kev_is sk_is =
+    let after = events_after_key
+        (token_at types.lexer-TokenKind.Whitespace (length (render (take d lines)) + length line.0)
+          (length (render (take d lines)) + length line.0 + 1))
+        (token_at types.lexer-TokenKind.Equals (length (render (take d lines)) + length line.0 + 1)
+          (length (render (take d lines)) + length line.0 + 2))
+        (token_at types.lexer-TokenKind.Whitespace (length (render (take d lines)) + length line.0 + 2)
+          (length (render (take d lines)) + length line.0 + 3))
+        (token_at types.lexer-TokenKind.LiteralString (length (render (take d lines)) + length line.0 + 3)
+          (length (render (take d lines)) + length line.0 + length line.1 + 5))
+        (token_at types.lexer-TokenKind.Newline (length (render (take d lines)) + length line.0 + length line.1 + 5)
+          (length (render (take d lines)) + length line.0 + length line.1 + 6)) in
+    ap (λ x. x ++ after) kev_is ∙ push_app mid after sk
+      ∙ ap (λ x. x ++ (sk ∷ after)) mid_is
+      ∙ ap (λ e. (start ++ flat_events (take d lines) 0) ++ (e ∷ after)) sk_is
+      ∙ grow lines d line found start
+
+-- ---- The event parser on the tokens of lines
+
+pub events-impl-Parser-a-document-loop-self-init : events-impl-Parser-a-document-loop-self-init-goal {𝓁}
+events-impl-Parser-a-document-loop-self-init known =
+    (omega, refl, λ h. h, λ h. h,
+     λ lines toks at0. (0, at0 ∙ (let z : 0 ≡ 6 * 0 = omega in z), omega, sym (app_nil {𝓁} known.args.self.old.events)))
+
+pub events-impl-Parser-a-document-loop-self-preserved : events-impl-Parser-a-document-loop-self-preserved-goal {𝓁}
+events-impl-Parser-a-document-loop-self-preserved known =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let t = known.in-Some.field-0 in
+    let b = known.borrow-next.new in
+    let moved_at : b.at ≡ s.at + 1 = (known.next.ensures.some t known.in-Some.is).0 in
+    (grind (auto), grind (auto), grind (auto), grind (auto),
+     λ lines toks at0.
+      let f = inv.4 lines toks at0 in
+      let d = f.0 in
+      let tokens_now : s.tokens.now ≡ flat_tokens lines 0 = inv.1 ∙ toks in
+      let got : get_elem? (flat_tokens lines 0) (6 * d) ≡ some t =
+          ap (λ ts. get_elem? ts (6 * d)) (sym tokens_now) ∙ ap (get_elem? s.tokens.now) (sym f.1)
+            ∙ known.next.ensures.got t known.in-Some.is in
+      let goal : (d' : ℕ) × (known.match-kind.self.at ≡ 6 * d') × (d' ≤ length lines)
+          × (known.match-kind.self.events ≡ known.args.self.old.events ++ flat_events (take d' lines) 0) =
+        elim (below_or_end d (length lines) f.2) [
+        | inl small ↦
+            let kind = start_kind lines d t small got in
+            elim known.match-kind.branch [
+              | inl way ↦ absurd (cc (sym kind ∙ way.in-LeftSquare.is))
+              | inr (inl way) ↦ elim way.in-LiteralString.is [
+                  | inl c ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inl c) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inl c)) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inr (inl c))) ↦ absurd (cc (sym kind ∙ c.is))
+                  | inr (inr (inr (inr c))) ↦
+                      let line = get_below {𝓁} lines d small in
+                      let k = way.borrow-simple_key.new in
+                      let key = key_token lines d line.0 t line.1 got in
+                      let enc : way.encoding_of.result ≡ types.events-Encoding.Bare = way.encoding_of.ensures.bare kind in
+                      let kept = way.simple_key.ensures.kept in
+                      let k_tokens : k.tokens.now ≡ flat_tokens lines 0 = kept.1 ∙ known.next.ensures.kept ∙ tokens_now in
+                      let k_at : k.at ≡ 6 * d + 1 = kept.0 ∙ moved_at ∙ ap (λ x. x + 1) f.1 in
+                      let rest = way.rest_of_expression.ensures.flat _ _ _ _ _ way.in_ok-rest_of_expression.field-0
+                          (after_key lines d line.0 line.1 k.tokens.now k.at k_tokens k_at)
+                          way.in_ok-rest_of_expression.is in
+                      let sk_is = ap (λ c. event_at types.events-EventKind.SimpleKey c t.span.start t.span.end) enc
+                          ∙ ap (λ x. event_at types.events-EventKind.SimpleKey types.events-Encoding.Bare x.span.start x.span.end) key in
+                      let events = assemble lines d line.0 line.1 known.args.self.old.events b.events k.events _
+                          (known.next.ensures.same_events ∙ f.3)
+                          (way.simple_key.ensures.pushed way.in_ok-simple_key.field-0 way.in_ok-simple_key.is)
+                          sk_is in
+                      (suc d,
+                       ap (λ x. x.at) way.self-is ∙ rest.1 ∙ ap (λ x. x + 5) k_at ∙ (let z : (6 * d + 1) + 5 ≡ 6 * suc d = omega in z),
+                       omega,
+                       ap (λ x. x.events) way.self-is ∙ rest.0 ∙ events)
+                ]
+              | inr (inr (inl way)) ↦ absurd (cc (sym kind ∙ way.in-Equals.is))
+              | inr (inr (inr (inl way))) ↦ absurd (cc (sym kind ∙ way.in-Dot.is))
+              | inr (inr (inr (inr (inl way)))) ↦ absurd (cc (sym kind ∙ way.in-Whitespace.is))
+              | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (cc (sym kind ∙ way.in-Newline.is))
+              | inr (inr (inr (inr (inr (inr way))))) ↦ absurd (cc (sym kind ∙ way.in-Comment.is))
+            ]
+        | inr last ↦
+            let kind = end_token lines t (subst (λ m. get_elem? (flat_tokens lines 0) (6 * m) ≡ some t) last got) in
+            absurd (elim known.match-kind.branch [
+              | inl way ↦ cc (sym kind ∙ way.in-LeftSquare.is)
+              | inr (inl way) ↦ elim way.in-LiteralString.is [
+                  | inl c ↦ cc (sym kind ∙ c.is)
+                  | inr (inl c) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inl c)) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inr (inl c))) ↦ cc (sym kind ∙ c.is)
+                  | inr (inr (inr (inr c))) ↦ cc (sym kind ∙ c.is)
+                ]
+              | inr (inr (inl way)) ↦ cc (sym kind ∙ way.in-Equals.is)
+              | inr (inr (inr (inl way))) ↦ cc (sym kind ∙ way.in-Dot.is)
+              | inr (inr (inr (inr (inl way)))) ↦ cc (sym kind ∙ way.in-Whitespace.is)
+              | inr (inr (inr (inr (inr (inl way))))) ↦ cc (sym kind ∙ way.in-Newline.is)
+              | inr (inr (inr (inr (inr (inr way))))) ↦ cc (sym kind ∙ way.in-Comment.is)
+            ])
+        ] in
+      goal)
+
+pub events-impl-Parser-a-document-returns-clause-flat : events-impl-Parser-a-document-returns-clause-flat-goal {𝓁}
+events-impl-Parser-a-document-returns-clause-flat known lines r toks at0 is_ok =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let f = inv.4 lines toks at0 in
+    let d = f.0 in
+    let tokens_now : s.tokens.now ≡ flat_tokens lines 0 = inv.1 ∙ toks in
+    let at_tokens : (x : Option lexer-Token) → get_elem? s.tokens.now s.at ≡ x → get_elem? (flat_tokens lines 0) (6 * d) ≡ x =
+        λ x h. ap (λ ts. get_elem? ts (6 * d)) (sym tokens_now) ∙ ap (get_elem? s.tokens.now) (sym f.1) ∙ h in
+    elim known.after-loop-self.branch [
+  | inl way ↦
+      let t = way.in-Some.field-0 in
+      let got = at_tokens (some t) (known.next.ensures.got t way.in-Some.is) in
+      let last : d ≡ length lines = elim (below_or_end d (length lines) f.2) [
+          | inl small ↦ absurd (cc (sym (start_kind lines d t small got) ∙ way.in-Eof.is))
+          | inr same ↦ same
+        ] in
+      ap (λ x. x.events) known.end-self ∙ known.next.ensures.same_events ∙ f.3
+        ∙ ap (λ m. known.args.self.old.events ++ flat_events (take m lines) 0) last
+        ∙ ap (λ ls. known.args.self.old.events ++ flat_events ls 0) (take_all {𝓁} lines)
+  | inr way ↦
+      let ended = at_tokens none (known.next.ensures.ended way.in-None.is) in
+      absurd (elim (below_or_end d (length lines) f.2) [
+        | inl small ↦
+            let line = get_below {𝓁} lines d small in
+            let p = length (render (take d lines)) in
+            none-ne-some (token_at types.lexer-TokenKind.Atom p (p + length line.0.0))
+              (sym ended ∙ ap (get_elem? (flat_tokens lines 0)) (let z : 6 * d ≡ 6 * d + 0 = omega in z)
+                ∙ line_token lines d 0 line.0 line.1 omega)
+        | inr same ↦
+            let q = length (render lines) in
+            none-ne-some (token_at types.lexer-TokenKind.Eof (0 + q) (0 + q))
+              (sym (subst (λ m. get_elem? (flat_tokens lines 0) (6 * m) ≡ none) same ended) ∙ tokens_end lines 0)
+      ])
+]

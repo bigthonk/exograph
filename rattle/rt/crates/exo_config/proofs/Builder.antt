@@ -8,7 +8,7 @@ from RattleGenerated.Prelude use Bool, false, true, length, inl, inr
 from Rattle.exo_config_rt.crate.needs use
     document-capture_key_value-returns-clause-shape-goal,
     document-finish_table-returns-clause-shape-goal,
-    document-parse-returns-clause-depth-goal,
+    document-parse_tokens-returns-clause-depth-goal,
     document-push_array_table-returns-clause-shape-goal,
     document-put_table-returns-clause-shape-goal,
     document-start_table-returns-clause-shape-goal,
@@ -574,5 +574,5 @@ document-capture_key_value-returns-clause-shape known h ok le short shape writte
       known.end-parent old.1 old.2 on)
 
 -- The root table has shape 0, so it is within `shape_budget 0`, the limit.
-pub document-parse-returns-clause-depth : document-parse-returns-clause-depth-goal {𝓁}
-document-parse-returns-clause-depth known table ok = root_within table (known.document.ensures.shape table ok)
+pub document-parse_tokens-returns-clause-depth : document-parse_tokens-returns-clause-depth-goal {𝓁}
+document-parse_tokens-returns-clause-depth known table ok = root_within table (known.document.ensures.shape table ok)

@@ -39,7 +39,11 @@ fn starts_with_at(bytes: &[u8], at: usize, text: &[u8]) -> bool {
 
 /// The text of `raw[start..end]`. The offsets come from scans that stop at ASCII
 /// bytes, so they are between characters; if one is not, nothing is taken.
-fn slice(raw: &str, start: usize, end: usize) -> &str {
+fn slice(raw: &str, start: usize, end: usize) -> &str
+    ensures sliced {
+        specs.Ascii raw.now → start ≤ end → end ≤ length raw.now → result.now ≡ specs.slice_of raw.now start end
+    }
+{
     match raw.get(start..end) {
         Some(text) => text,
         None => "",
@@ -58,6 +62,9 @@ fn between(
 ) -> Result<(usize, usize), TomlError>
     ensures bounds {
         (pair : _) → result ≡ Ok pair → (pair.0 ≤ pair.1) × (pair.1 ≤ length raw.now)
+    }
+    ensures place {
+        (pair : _) → result ≡ Ok pair → (pair.0 ≡ length open.now) × (pair.1 ≡ length raw.now - length close.now)
     }
 {
     let expected = [Expected::Literal(quote)];
@@ -95,7 +102,11 @@ fn after_first_newline(bytes: &[u8], at: usize, end: usize) -> usize
     at
 }
 
-pub fn decode_literal_string(raw: &str, base: usize) -> Decoded {
+pub fn decode_literal_string(raw: &str, base: usize) -> Decoded
+    ensures inner {
+        (text : _) → result ≡ Ok text → specs.Ascii raw.now → text ≡ specs.slice_of raw.now 1 (length raw.now - 1)
+    }
+{
     const INVALID: &str = "invalid literal string";
     let (start, end) = between(raw, base, "'", "'", INVALID, "'")?;
     let bytes = raw.as_bytes();
@@ -423,7 +434,9 @@ fn is_unquoted_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
-pub fn decode_unquoted_key(raw: &str, base: usize) -> Decoded {
+pub fn decode_unquoted_key(raw: &str, base: usize) -> Decoded
+    ensures same { (text : _) → result ≡ Ok text → text ≡ raw.now }
+{
     let bytes = raw.as_bytes();
     if bytes.is_empty() {
         return Err(fail(base, "unquoted keys cannot be empty", &KEY_CHARS, 0, 0));
@@ -443,7 +456,9 @@ pub fn decode_unquoted_key(raw: &str, base: usize) -> Decoded {
 }
 
 /// A key, by how it is written. A multi-line string is never a key.
-pub fn decode_key(raw: &str, encoding: Encoding, base: usize) -> Decoded {
+pub fn decode_key(raw: &str, encoding: Encoding, base: usize) -> Decoded
+    ensures bare { (text : _) → encoding ≡ types.events-Encoding.Bare → result ≡ Ok text → text ≡ raw.now }
+{
     let quoted = [
         Expected::Description("basic string"),
         Expected::Description("literal string"),

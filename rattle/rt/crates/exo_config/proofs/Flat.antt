@@ -1,0 +1,712 @@
+-- The subset of TOML that `Parses` names (specs/Lib.antt): what each step does to a
+-- line of it.
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use ThisTarget
+mod Flat {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.exo_config_rt.crate.needs use
+    document-capture_key_value-returns-clause-flat-goal,
+    document-impl-Builder-a-raw-returns-clause-sliced-goal,
+    document-impl-Builder-a-next-returns-clause-ended-goal,
+    document-impl-Builder-a-kind_ahead-returns-clause-found-goal,
+    document-impl-Builder-a-on_scalar-returns-clause-literal-goal,
+    document-impl-Builder-a-value-returns-in-Scalar-clause-literal-goal,
+    document-impl-Builder-a-value-returns-clause-literal-goal,
+    document-impl-Builder-a-document-loop-self-preserved-goal,
+    document-impl-Builder-a-document-returns-clause-flat-goal,
+    strings-slice-returns-clause-sliced-goal
+from Rattle.exo_config_rt.types use error-Span, events-Event
+use Rattle.exo_config_rt.types as types
+from Rattle.exo_config_rt.specs use event_at, FlatTable, LinesDone, RestOfLine, TableM, find_text, flat_find, kind_of,
+    AllBytes, Ascii, EntryM, FlatLine, FlatOk, SpanIn, bare_byte, flat_events, flat_find_from, found_text,
+    line_events, line_length, render, render_line, text_byte, item_string, literal_text, nth_event, slice_of, value_string, entries_list, entries_of, entry_string, entry_text, find_after, table_find
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.core.specs.Traits.Cmp use is_eq, text_cmp
+from Rattle.std.specs.Collections.BTree use lookup
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from RattleGenerated.Prelude use Bool, Err, Ok, Option, Result, Some, false, inl, inr, true, ◌⊎◌
+from native.Bool use ltb
+from native.List use drop, get_elem?, length, take
+from Rattle.exo_config_rt.crate.proofs.Keys use kind_found
+from std.Bool use cond
+from std.Option use none, none-ne-some, some
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Cutting ASCII text
+
+ascii_at : (text : List ℕ) (p : ℕ) (byte : ℕ) → Ascii text → get_elem? text p ≡ some byte → byte < 128
+ascii_at [] _ byte _ found = absurd (none-ne-some byte found)
+ascii_at (first ∷ _) zero byte ascii found =
+    let same : first ≡ byte = cc found in
+    subst (λ b. b < 128) same (grind (ascii.0))
+ascii_at (_ ∷ rest) (suc p) byte ascii found = ascii_at rest p byte ascii.1 found
+
+-- Every place in ASCII text is between characters.
+pub ascii_range : (text : List ℕ) (start end : ℕ) → Ascii text → start ≤ end → end ≤ length text
+    → IsRange text start end
+ascii_range text start end ascii ordered within =
+    let boundary : (p : ℕ) → p ≤ length text → IsBoundary text p = λ p inside.
+        (inside, λ byte _ found two. let low : byte < 128 = ascii_at text p byte ascii found in omega) in
+    (ordered, boundary start omega, boundary end within)
+
+-- What a `Gets` says of the part it found, and of none.
+pub gets_some : {A : Type 0} {F : Type 0} {P : A → Type 0} (r : Option A) (x : A) → Gets F P r → r ≡ some x → P x
+gets_some {P = P} (some y) x got is = subst P (cc is) got.1
+gets_some none x _ is = absurd (none-ne-some x is)
+
+pub gets_none : {A : Type 0} {F : Type 0} {P : A → Type 0} (r : Option A) → Gets F P r → r ≡ none → F → ⊥
+gets_none none got _ fits = got fits
+gets_none (some y) _ is _ = absurd (none-ne-some y (sym is))
+
+pub strings-slice-returns-clause-sliced : strings-slice-returns-clause-sliced-goal {𝓁}
+strings-slice-returns-clause-sliced known ascii ordered within =
+    let fits = ascii_range known.args.raw.now known.args.start known.args.end ascii ordered within in
+    elim known.match-get.branch [
+  | inl way ↦
+      ap (λ part. part.now) way.value-is
+        ∙ gets_some known.get.result way.in-Some.field-0 known.get.ensures.value way.in-Some.is
+  | inr way ↦ absurd (gets_none known.get.result known.get.ensures.value way.in-None.is fits)
+]
+
+pub document-impl-Builder-a-raw-returns-clause-sliced : document-impl-Builder-a-raw-returns-clause-sliced-goal {𝓁}
+document-impl-Builder-a-raw-returns-clause-sliced known ascii ordered within =
+    let fits = ascii_range known.args.self.now.input.now known.args.span.start known.args.span.end ascii ordered within in
+    elim known.match-get.branch [
+  | inl way ↦
+      ap (λ part. part.now) way.value-is
+        ∙ gets_some known.get.result way.in-Some.field-0 known.get.ensures.value way.in-Some.is
+  | inr way ↦ absurd (gets_none known.get.result known.get.ensures.value way.in-None.is fits)
+]
+
+-- ---- Lists and results
+
+pub beyond : {A : Type 0} (xs : List A) (i : ℕ) → (i < length xs → ⊥) → get_elem? xs i ≡ none
+beyond [] _ _ = refl
+beyond (_ ∷ _) zero out = absurd (out omega)
+beyond (_ ∷ rest) (suc i) out = beyond rest i (λ inside. out omega)
+
+pub within : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ some x → i < length xs
+within [] _ x found = absurd (none-ne-some x found)
+within (_ ∷ _) zero _ _ = omega
+within (_ ∷ rest) (suc i) x found = let r : i < length rest = within rest i x found in omega
+
+all_take : (ok : ℕ → Bool) (xs : List ℕ) (n : ℕ) → AllBytes ok xs → AllBytes ok (take n xs)
+all_take _ [] zero _ = tt
+all_take _ [] (suc _) _ = tt
+all_take _ (_ ∷ _) zero _ = tt
+all_take ok (_ ∷ rest) (suc n) all = (all.0, all_take ok rest n all.1)
+
+all_drop : (ok : ℕ → Bool) (xs : List ℕ) (n : ℕ) → AllBytes ok xs → AllBytes ok (drop n xs)
+all_drop _ [] zero _ = tt
+all_drop _ [] (suc _) _ = tt
+all_drop _ (_ ∷ _) zero all = all
+all_drop ok (_ ∷ rest) (suc n) all = all_drop ok rest n all.1
+
+pub ascii_slice : (text : List ℕ) (start end : ℕ) → Ascii text → Ascii (slice_of text start end)
+ascii_slice text start end ascii = all_drop _ (take end text) start (all_take _ text end ascii)
+
+abbrev pub unok : {A E : Type 0} → A → Result A E → A
+unok _ (Ok a) = a
+unok other (Err _) = other
+
+-- ---- The builder reads events
+
+pub document-impl-Builder-a-next-returns-clause-ended : document-impl-Builder-a-next-returns-clause-ended-goal {𝓁}
+document-impl-Builder-a-next-returns-clause-ended known ended = elim known.match-get.branch [
+  | inl way ↦ absurd (none-ne-some way.in-Some.field-0.now (sym ended ∙ way.value-is))
+  | inr way ↦
+      beyond known.args.self.old.events.now known.args.self.old.at
+        (gets_none known.get.result known.get.ensures.value way.in-None.is)
+]
+
+pub document-impl-Builder-a-kind_ahead-returns-clause-found : document-impl-Builder-a-kind_ahead-returns-clause-found-goal {𝓁}
+document-impl-Builder-a-kind_ahead-returns-clause-found known kind found =
+    let events = known.args.self.now.events.now in
+    let sum = known.args.self.now.at + known.args.ahead in
+    let there = kind_found {𝓁} (get_elem? events sum) kind found in
+    let present : sum < length events = within events sum there.0 there.1 in
+    let wide : sum < 18446744073709551616 =
+        grind (present, known.ranges.self-events-length, known.wide_words.address_space) in
+    let index : known.saturating_add.result ≡ sum = grind (known.saturating_add.ensures.value, wide) in
+    elim known.match-get.branch [
+  | inl way ↦
+      let field = way.in-Some.field-0 in
+      let at : get_elem? events known.saturating_add.result ≡ some field.now =
+          gets_some known.get.result field known.get.ensures.value way.in-Some.is in
+      let at_sum : get_elem? events sum ≡ some field.now = subst (λ j. get_elem? events j ≡ some field.now) index at in
+      let same : field.now ≡ there.0 = cc (sym at_sum ∙ there.1) in
+      way.value-is ∙ ap (λ e. Some e.kind) same ∙ ap Some there.2
+  | inr way ↦
+      absurd (gets_none known.get.result known.get.ensures.value way.in-None.is
+        (subst (λ j. j < length events) (sym index) present))
+]
+
+pub document-impl-Builder-a-on_scalar-returns-clause-literal : document-impl-Builder-a-on_scalar-returns-clause-literal-goal {𝓁}
+document-impl-Builder-a-on_scalar-returns-clause-literal known item lit ascii span_in is_ok =
+    let input = known.args.self.now.input.now in
+    let span = known.args.event.span in
+    let raw_is : known.raw.result.now ≡ slice_of input span.start span.end =
+        known.raw.ensures.sliced ascii span_in.0 span_in.1 in
+    let raw_ascii : Ascii known.raw.result.now =
+        subst Ascii (sym raw_is) (ascii_slice input span.start span.end ascii) in
+    let value = known.in_ok-value.field-0 in
+    let v_is = known.decode_scalar-value.ensures.literal value lit known.in_ok-value.is raw_ascii in
+    let same = ap (unok item) is_ok in
+    sym (ap item_string same) ∙ ap value_string v_is ∙ ap (λ r. Some (slice_of r 1 (length r - 1))) raw_is
+
+pub document-impl-Builder-a-value-returns-in-Scalar-clause-literal :
+    document-impl-Builder-a-value-returns-in-Scalar-clause-literal-goal {𝓁}
+document-impl-Builder-a-value-returns-in-Scalar-clause-literal known event item got _ lit ascii span_in is_ok =
+    let field = known.in-Some.field-0 in
+    let got_field = known.next.ensures.got field known.in-Some.is in
+    let same : field ≡ event = cc (sym got_field ∙ got) in
+    let input_same = known.next.ensures.same_input in
+    let input = known.args.self.old.input in
+    let lit_field = ap (λ e. e.encoding) same ∙ lit in
+    let ascii_new = subst (λ i. Ascii i.now) (sym input_same) ascii in
+    let span_field = subst (λ e. SpanIn input.now e.span) (sym same) span_in in
+    let span_new = subst (λ i. SpanIn i.now field.span) (sym input_same) span_field in
+    let text = known.on_scalar.ensures.literal item lit_field ascii_new span_new is_ok in
+    let fixed = text ∙ ap (λ i. Some (literal_text i.now field.span)) input_same
+        ∙ ap (λ e. Some (literal_text input.now e.span)) same in
+    let moved = ap (λ s. s.at) known.end-self ∙ (known.next.ensures.some field known.in-Some.is).0 in
+    (fixed, moved, ap (λ s. s.input) known.end-self ∙ input_same)
+
+-- With a literal scalar next, `value` takes its Scalar arm: the default arm and the
+-- `None` arm cannot happen.
+pub document-impl-Builder-a-value-returns-clause-literal : document-impl-Builder-a-value-returns-clause-literal-goal {𝓁}
+document-impl-Builder-a-value-returns-clause-literal known event _ got scalar _ _ _ _ =
+    elim known.after-match-next.branch [
+  | inl way ↦
+      let field = way.in-Some.field-0 in
+      let same : field ≡ event = cc (sym (known.next.ensures.got field way.in-Some.is) ∙ got) in
+      let kind = ap (λ e. e.kind) same ∙ scalar in
+      absurd (elim way.in_default.is [
+          | inl c ↦ cc (sym c.is ∙ kind)
+          | inr (inl c) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inl c)) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inl c))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inl c)))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inl c))))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inr (inl c)))))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inr (inr (inl c))))))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))))) ↦ cc (sym c.is ∙ kind)
+          | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr c))))))))))) ↦ cc (sym c.is ∙ kind)
+        ])
+  | inr way ↦ absurd (none-ne-some event (sym (known.next.ensures.ended way.in-None.is) ∙ got))
+]
+
+-- ---- The table a line goes into
+
+pub entries_round : (list : List (List ℕ × EntryM)) → entries_list (entries_of list) ≡ list
+entries_round [] = refl
+entries_round ((key, entry) ∷ rest) = ap (λ r. (key, entry) ∷ r) (entries_round rest)
+
+entry_text_cond : (b : Bool) (e : EntryM) (o : Option EntryM)
+    → entry_text (cond b (some e) o) ≡ cond b (some (entry_string e)) (entry_text o)
+entry_text_cond true _ _ = refl
+entry_text_cond false _ _ = refl
+
+-- A key-value line with no dotted key: the table finds the item under the key.
+pub document-capture_key_value-returns-clause-flat : document-capture_key_value-returns-clause-flat-goal {𝓁}
+document-capture_key_value-returns-clause-flat known sought empty _ =
+    let parent = known.in_ok-parent.field-0 in
+    let here = known.descend_path-parent.ensures.here parent known.in_ok-parent.is empty in
+    let before = known.fields_of-parent.entries in
+    let after = known.borrow-insert.new in
+    let key = known.args.key.text in
+    let alters = known.insert.ensures.value.1 in
+    let ascends = alters.0.0.ascends in
+    let found = λ (list : List (List ℕ × EntryM)). entry_text (lookup (text_cmp sought) list) in
+    let new_side =
+        ap (table_find sought) (here.1 ∙ known.end-parent)
+          ∙ ap (λ l. found l) (entries_round after ∙ alters.1)
+          ∙ ap entry_text (lookup-inserted text_total key _ sought before ascends)
+          ∙ entry_text_cond _ _ _ in
+    let old_side =
+        ap (λ t. find_after sought key known.args.item (table_find sought t)) (sym here.0 ∙ known.fields_of-parent.is)
+          ∙ ap (λ l. find_after sought key known.args.item (found l)) (entries_round before) in
+    new_side ∙ sym old_side
+
+-- ---- Lines of the subset: where their bytes and events are
+
+pub len_app : {A : Type 0} (xs ys : List A) → length (xs ++ ys) ≡ length xs + length ys
+len_app [] ys = omega
+len_app (_ ∷ xs) ys = let r : length (xs ++ ys) ≡ length xs + length ys = len_app xs ys in omega
+
+pub app_assoc : {A : Type 0} (xs ys zs : List A) → (xs ++ ys) ++ zs ≡ xs ++ (ys ++ zs)
+app_assoc [] _ _ = refl
+app_assoc (x ∷ xs) ys zs = ap (λ r. x ∷ r) (app_assoc xs ys zs)
+
+pub app_nil : {A : Type 0} (xs : List A) → xs ++ [] ≡ xs
+app_nil [] = refl
+app_nil (x ∷ xs) = ap (λ r. x ∷ r) (app_nil xs)
+
+take_app : {A : Type 0} (b : ℕ) (xs ys : List A) → take (b + length xs) (xs ++ ys) ≡ xs ++ take b ys
+take_app b [] ys = let p : b + 0 ≡ b = omega in ap (λ m. take m ys) p
+take_app b (x ∷ xs) ys =
+    let p : b + suc (length xs) ≡ suc (b + length xs) = omega in
+    ap (λ m. take m (x ∷ (xs ++ ys))) p ∙ ap (λ r. x ∷ r) (take_app b xs ys)
+
+drop_app : {A : Type 0} (a : ℕ) (xs ys : List A) → drop (a + length xs) (xs ++ ys) ≡ drop a ys
+drop_app a [] ys = let p : a + 0 ≡ a = omega in ap (λ m. drop m ys) p
+drop_app a (x ∷ xs) ys =
+    let p : a + suc (length xs) ≡ suc (a + length xs) = omega in
+    ap (λ m. drop m (x ∷ (xs ++ ys))) p ∙ drop_app a xs ys
+
+take_app' : {A : Type 0} (n b : ℕ) (xs ys : List A) → n ≡ b + length xs → take n (xs ++ ys) ≡ xs ++ take b ys
+take_app' n b xs ys is = ap (λ m. take m (xs ++ ys)) is ∙ take_app b xs ys
+
+drop_app' : {A : Type 0} (n a : ℕ) (xs ys : List A) → n ≡ a + length xs → drop n (xs ++ ys) ≡ drop a ys
+drop_app' n a xs ys is = ap (λ m. drop m (xs ++ ys)) is ∙ drop_app a xs ys
+
+pub get_app_lt : {A : Type 0} (xs ys : List A) (j : ℕ) → j < length xs → get_elem? (xs ++ ys) j ≡ get_elem? xs j
+get_app_lt [] _ _ small = let no : ⊥ = omega in absurd no
+get_app_lt (_ ∷ _) _ zero _ = refl
+get_app_lt (_ ∷ xs) ys (suc j) small = get_app_lt xs ys j omega
+
+pub get_app_ge : {A : Type 0} (xs ys : List A) (j : ℕ) → get_elem? (xs ++ ys) (j + length xs) ≡ get_elem? ys j
+get_app_ge [] ys j = let p : j + 0 ≡ j = omega in ap (get_elem? ys) p
+get_app_ge (x ∷ xs) ys j =
+    let p : j + suc (length xs) ≡ suc (j + length xs) = omega in
+    ap (get_elem? (x ∷ (xs ++ ys))) p ∙ get_app_ge xs ys j
+
+take_suc_get : {A : Type 0} (xs : List A) (d : ℕ) (x : A) → get_elem? xs d ≡ some x
+    → take (suc d) xs ≡ take d xs ++ (x ∷ [])
+take_suc_get [] _ x found = absurd (none-ne-some x found)
+take_suc_get (y ∷ _) zero x found = let same : y ≡ x = cc found in ap (λ z. z ∷ []) same
+take_suc_get (y ∷ ys) (suc d) x found = ap (λ r. y ∷ r) (take_suc_get ys d x found)
+
+pub take_all : {A : Type 0} (xs : List A) → take (length xs) xs ≡ xs
+take_all [] = refl
+take_all (x ∷ xs) = ap (λ r. x ∷ r) (take_all xs)
+
+pub get_below : {A : Type 0} (xs : List A) (d : ℕ) → d < length xs → (x : A) × (get_elem? xs d ≡ some x)
+get_below [] _ small = let no : ⊥ = omega in absurd no
+get_below (x ∷ _) zero _ = (x, refl)
+get_below (_ ∷ xs) (suc d) small = get_below xs d omega
+
+pub line_len : (line : FlatLine) → length (render_line line) ≡ line_length line
+line_len (key, text) =
+    let a = len_app key (32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ 10 ∷ []))) in
+    let b = len_app text (39 ∷ 10 ∷ []) in
+    omega
+
+pub events_len : (lines : List FlatLine) (o : ℕ) → length (flat_events lines o) ≡ 6 * length lines
+events_len [] _ = refl
+events_len (first ∷ rest) o =
+    let r = events_len rest (o + line_length first) in
+    let a = len_app (line_events first o) (flat_events rest (o + line_length first)) in
+    omega
+
+-- The text is the lines before `d`, line `d`, and the lines after it.
+pub render_at : (lines : List FlatLine) (d : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line
+    → render lines ≡ render (take d lines) ++ (render_line line ++ render (drop (suc d) lines))
+render_at [] _ line found = absurd (none-ne-some line found)
+render_at (first ∷ rest) zero line found =
+    let same : first ≡ line = cc found in
+    ap (λ l. render_line l ++ render rest) same
+render_at (first ∷ rest) (suc d) line found =
+    ap (λ r. render_line first ++ r) (render_at rest d line found)
+      ∙ sym (app_assoc (render_line first) (render (take d rest)) _)
+
+-- The events of line `d` start at `6 d`, after the bytes of the lines before it.
+pub events_at : (lines : List FlatLine) (o d j : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line → j < 6
+    → get_elem? (flat_events lines o) (j + 6 * d)
+      ≡ get_elem? (line_events line (o + length (render (take d lines)))) j
+events_at [] _ _ _ line found _ = absurd (none-ne-some line found)
+events_at (first ∷ rest) o zero j line found small =
+    let same : first ≡ line = cc found in
+    let index : j + 6 * 0 ≡ j = omega in
+    ap (get_elem? (flat_events (first ∷ rest) o)) index
+      ∙ get_app_lt (line_events first o) (flat_events rest (o + line_length first)) j small
+      ∙ ap (λ l. get_elem? (line_events l o) j) same
+      ∙ ap (λ p. get_elem? (line_events line p) j) (let z : o ≡ o + 0 = omega in z)
+events_at (first ∷ rest) o (suc d) j line found small =
+    let index : j + 6 * suc d ≡ (j + 6 * d) + length (line_events first o) = omega in
+    let step = get_app_ge (line_events first o) (flat_events rest (o + line_length first)) (j + 6 * d) in
+    let ih = events_at rest (o + line_length first) d j line found small in
+    let a = len_app (render_line first) (render (take d rest)) in
+    let b = line_len first in
+    let offset : (o + line_length first) + length (render (take d rest))
+        ≡ o + length (render (take (suc d) (first ∷ rest))) = omega in
+    ap (get_elem? (flat_events (first ∷ rest) o)) index ∙ step ∙ ih
+      ∙ ap (λ p. get_elem? (line_events line p) j) offset
+
+-- The lines' strings after one more line.
+pub find_snoc : (found : Option (List ℕ)) (name : List ℕ) (lines : List FlatLine) (key text : List ℕ)
+    → flat_find_from found name (lines ++ ((key, text) ∷ []))
+      ≡ cond (is_eq (text_cmp name key)) (Some text) (flat_find_from found name lines)
+find_snoc _ _ [] _ _ = refl
+find_snoc found name ((k, t) ∷ rest) key text =
+    find_snoc (cond (is_eq (text_cmp name k)) (Some t) found) name rest key text
+
+found_cond : (b : Bool) (text : List ℕ) (o : Option (List ℕ))
+    → found_text (cond b (Some text) o) ≡ cond b (Some (Some text)) (found_text o)
+found_cond true _ _ = refl
+found_cond false _ _ = refl
+
+-- ---- The bytes of a line
+
+all_app : (ok : ℕ → Bool) (xs ys : List ℕ) → AllBytes ok xs → AllBytes ok ys → AllBytes ok (xs ++ ys)
+all_app _ [] _ _ ys_ok = ys_ok
+all_app ok (_ ∷ xs) ys xs_ok ys_ok = (xs_ok.0, all_app ok xs ys xs_ok.1 ys_ok)
+
+all_imp : (ok ok' : ℕ → Bool) → ((b : ℕ) → ok b ≡ true → ok' b ≡ true) → (xs : List ℕ)
+    → AllBytes ok xs → AllBytes ok' xs
+all_imp _ _ _ [] _ = tt
+all_imp ok ok' each (b ∷ rest) all = (each b all.0, all_imp ok ok' each rest all.1)
+
+bare_ascii : (b : ℕ) → bare_byte b ≡ true → ltb b 128 ≡ true
+bare_ascii b is = grind (is)
+
+text_ascii : (b : ℕ) → text_byte b ≡ true → ltb b 128 ≡ true
+text_ascii b is = grind (is)
+
+pub render_ascii : (lines : List FlatLine) → FlatOk lines → Ascii (render lines)
+render_ascii [] _ = tt
+render_ascii ((key, text) ∷ rest) ok =
+    let k : Ascii key = all_imp bare_byte _ bare_ascii key ok.1 in
+    let t : Ascii text = all_imp text_byte _ text_ascii text ok.2 in
+    let tail : Ascii (text ++ (39 ∷ 10 ∷ [])) = all_app _ text (39 ∷ 10 ∷ []) t (refl, (refl, tt)) in
+    let line : Ascii (render_line (key, text)) =
+        all_app _ key (32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ 10 ∷ []))) k (refl, (refl, (refl, (refl, tail)))) in
+    all_app _ (render_line (key, text)) (render rest) line (render_ascii rest ok.3)
+
+-- The key of a line, cut from the text.
+pub key_slice : (before after key text : List ℕ)
+    → slice_of (before ++ (render_line (key, text) ++ after)) (length before) (length before + length key) ≡ key
+key_slice before after key text =
+    let rest = 32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ 10 ∷ [])) in
+    let whole : before ++ (render_line (key, text) ++ after) ≡ before ++ (key ++ (rest ++ after)) =
+        ap (λ r. before ++ r) (app_assoc key rest after) in
+    let cut : take (length before + length key) (before ++ (key ++ (rest ++ after)))
+        ≡ before ++ take (length key) (key ++ (rest ++ after)) =
+        take_app' (length before + length key) (length key) before (key ++ (rest ++ after)) omega in
+    let inner : take (length key) (key ++ (rest ++ after)) ≡ key =
+        take_app' (length key) 0 key (rest ++ after) omega ∙ app_nil key in
+    let skip : drop (length before) (before ++ take (length key) (key ++ (rest ++ after)))
+        ≡ take (length key) (key ++ (rest ++ after)) =
+        drop_app' (length before) 0 before (take (length key) (key ++ (rest ++ after))) omega in
+    ap (λ x. drop (length before) (take (length before + length key) x)) whole
+      ∙ ap (drop (length before)) cut ∙ skip ∙ inner
+
+-- The string of a line, quotes and all, cut from the text; and its text.
+pub string_slice : (before after key text : List ℕ)
+    → slice_of (before ++ (render_line (key, text) ++ after))
+        (length before + length key + 3) (length before + length key + length text + 5)
+      ≡ 39 ∷ (text ++ (39 ∷ []))
+string_slice before after key text =
+    let rest = 32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ 10 ∷ [])) in
+    let whole : before ++ (render_line (key, text) ++ after) ≡ before ++ (key ++ (rest ++ after)) =
+        ap (λ r. before ++ r) (app_assoc key rest after) in
+    let tail : (text ++ (39 ∷ 10 ∷ [])) ++ after ≡ text ++ (39 ∷ 10 ∷ after) =
+        app_assoc text (39 ∷ 10 ∷ []) after in
+    let quoted : take (suc (length text)) (text ++ (39 ∷ 10 ∷ after)) ≡ text ++ (39 ∷ []) =
+        take_app' (suc (length text)) 1 text (39 ∷ 10 ∷ after) omega in
+    let in_rest : take (length text + 5) (rest ++ after) ≡ 32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ [])) =
+        let five : length text + 5 ≡ suc (suc (suc (suc (suc (length text))))) = omega in
+        ap (λ m. take m (rest ++ after)) five
+          ∙ ap (λ z. 32 ∷ 61 ∷ 32 ∷ 39 ∷ take (suc (length text)) z) tail
+          ∙ ap (λ z. 32 ∷ 61 ∷ 32 ∷ 39 ∷ z) quoted in
+    let cut : take (length before + length key + length text + 5) (before ++ (key ++ (rest ++ after)))
+        ≡ before ++ (key ++ (32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ [])))) =
+        take_app' (length before + length key + length text + 5) (length key + length text + 5) before (key ++ (rest ++ after)) omega
+          ∙ ap (λ z. before ++ z) (take_app' (length key + length text + 5) (length text + 5) key (rest ++ after) omega ∙ ap (λ z. key ++ z) in_rest) in
+    let skip : drop (length before + length key + 3) (before ++ (key ++ (32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ [])))))
+        ≡ 39 ∷ (text ++ (39 ∷ [])) =
+        drop_app' (length before + length key + 3) (length key + 3) before (key ++ (32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ [])))) omega
+          ∙ drop_app' (length key + 3) 3 key (32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ []))) omega in
+    ap (λ x. drop (length before + length key + 3) (take (length before + length key + length text + 5) x)) whole
+      ∙ ap (drop (length before + length key + 3)) cut ∙ skip
+
+pub quoted_text : (text : List ℕ) → slice_of (39 ∷ (text ++ (39 ∷ []))) 1 (length (39 ∷ (text ++ (39 ∷ []))) - 1) ≡ text
+quoted_text text =
+    let size : length (39 ∷ (text ++ (39 ∷ []))) - 1 ≡ suc (length text) =
+        let a = len_app text (39 ∷ []) in omega in
+    let inner : take (length text) (text ++ (39 ∷ [])) ≡ text = take_app' (length text) 0 text (39 ∷ []) omega ∙ app_nil text in
+    ap (λ n. drop 1 (take n (39 ∷ (text ++ (39 ∷ []))))) size ∙ inner
+
+-- ---- The builder's steps through the events of the lines
+
+events_at0 : (lines : List FlatLine) (d j : ℕ) (line : FlatLine) → get_elem? lines d ≡ some line → j < 6
+    → get_elem? (flat_events lines 0) (j + 6 * d) ≡ get_elem? (line_events line (length (render (take d lines)))) j
+events_at0 lines d j line found small =
+    events_at lines 0 d j line found small
+      ∙ ap (λ p. get_elem? (line_events line p) j) (let z : 0 + length (render (take d lines)) ≡ length (render (take d lines)) = omega in z)
+
+-- The event at `j + 6 d`, line `d` there.
+event_of : (lines : List FlatLine) (at d j : ℕ) (line : FlatLine) (e : events-Event)
+    → get_elem? lines d ≡ some line → j < 6 → at ≡ j + 6 * d
+    → get_elem? (flat_events lines 0) at ≡ some e
+    → get_elem? (line_events line (length (render (take d lines)))) j ≡ some e
+event_of lines at d j line e found small place got =
+    sym (events_at0 lines d j line found small) ∙ ap (get_elem? (flat_events lines 0)) (sym place) ∙ got
+
+-- A line starts with its key.
+pub kind_start : (lines : List FlatLine) (at d : ℕ) (e : events-Event)
+    → at ≡ 6 * d → get_elem? (flat_events lines 0) at ≡ some e → e.kind ≡ types.events-EventKind.SimpleKey
+kind_start lines at d e start got =
+    let count = events_len lines 0 in
+    let below : at < length (flat_events lines 0) = within _ at e got in
+    let line = get_below lines d (let z : d < length lines = omega in z) in
+    let here = event_of lines at d 0 line.0 e line.1 omega omega got in
+    let same : event_at types.events-EventKind.SimpleKey types.events-Encoding.Bare
+        (length (render (take d lines))) (length (render (take d lines)) + length line.0.0) ≡ e = cc here in
+    ap (λ x. x.kind) (sym same)
+
+-- And ends with a line feed.
+pub kind_end : (lines : List FlatLine) (at d : ℕ) (e : events-Event)
+    → at + 1 ≡ 6 * d → 0 < d → d ≤ length lines → get_elem? (flat_events lines 0) at ≡ some e
+    → e.kind ≡ types.events-EventKind.Newline
+kind_end lines at d e end before bound got =
+    let line = get_below lines (d - 1) (let z : d - 1 < length lines = omega in z) in
+    let here = event_of lines at (d - 1) 5 line.0 e line.1 omega omega got in
+    let o = length (render (take (d - 1) lines)) in
+    let same : event_at types.events-EventKind.Newline types.events-Encoding.Bare
+        (o + length line.0.0 + length line.0.1 + 5) (o + length line.0.0 + length line.0.1 + 6) ≡ e = cc here in
+    ap (λ x. x.kind) (sym same)
+
+-- A key-value line read from its key: the builder is at the line feed, and the
+-- table has the line.
+pub step_key : (lines : List FlatLine) (at at' : ℕ) (e : events-Event) (table table' : TableM)
+    → FlatOk lines
+    → at ≡ 6 * ((at + 1) / 6)
+    → get_elem? (flat_events lines 0) at ≡ some e
+    → FlatTable (take ((at + 1) / 6) lines) table
+    → (Q : Type 0)
+    → ((span : error-Span) → e.encoding ≡ types.events-Encoding.Bare → Ascii (render lines)
+        → SpanIn (render lines) e.span → RestOfLine (flat_events lines 0) (at + 1) (render lines) span
+        → Q × (at' ≡ (at + 1) + 4)
+          × ((sought : List ℕ) → table_find sought table'
+              ≡ find_text sought (slice_of (render lines) e.span.start e.span.end) (literal_text (render lines) span)
+                  (table_find sought table)))
+    → Q × LinesDone lines at' table'
+step_key lines at at' e table table' ok start got done Q flat =
+    let d = (at + 1) / 6 in
+    let events = flat_events lines 0 in
+    let count = events_len lines 0 in
+    let below : at < length events = within _ at e got in
+    let d_lt : d < length lines = omega in
+    let picked = get_below lines d d_lt in
+    let key = picked.0.0 in
+    let text = picked.0.1 in
+    let found : get_elem? lines d ≡ some (key, text) = picked.1 in
+    let o = length (render (take d lines)) in
+    let at_i : (i j : ℕ) → j < 6 → i ≡ j + 6 * d → get_elem? events i ≡ get_elem? (line_events (key, text) o) j =
+        λ i j small place. ap (get_elem? events) place ∙ events_at0 lines d j (key, text) found small in
+    let here : get_elem? (line_events (key, text) o) 0 ≡ some e = sym (at_i at 0 omega omega) ∙ got in
+    let e_is : event_at types.events-EventKind.SimpleKey types.events-Encoding.Bare o (o + length key) ≡ e = cc here in
+    let whole = render_at lines d (key, text) found in
+    let before = render (take d lines) in
+    let after = render (drop (suc d) lines) in
+    let size : length (render lines) ≡ o + (length key + length text + 6 + length after) =
+        let a = len_app before (render_line (key, text) ++ after) in
+        let b = len_app (render_line (key, text)) after in
+        let c = line_len (key, text) in
+        ap length whole ∙ omega in
+    let span : error-Span = record { start = o + length key + 3; end = o + length key + length text + 5 } in
+    let span_in : SpanIn (render lines) span = (omega, omega) in
+    let rest : RestOfLine events (at + 1) (render lines) span =
+        (ap kind_of (at_i (at + 1) 1 omega omega),
+         ap kind_of (at_i (at + 1 + 1) 2 omega omega),
+         ap kind_of (at_i (at + 1 + 2) 3 omega omega),
+         at_i (at + 1 + 3) 4 omega omega, span_in) in
+    let bare : e.encoding ≡ types.events-Encoding.Bare = ap (λ x. x.encoding) (sym e_is) in
+    let key_in : SpanIn (render lines) e.span =
+        subst (λ x. SpanIn (render lines) x.span) e_is (let p : SpanIn (render lines) (record { start = o; end = o + length key }) = (omega, omega) in p) in
+    let res = flat span bare (render_ascii lines ok) key_in rest in
+    let key_text : slice_of (render lines) e.span.start e.span.end ≡ key =
+        ap (λ x. slice_of (render lines) x.span.start x.span.end) (sym e_is)
+          ∙ ap (λ x. slice_of x o (o + length key)) whole ∙ key_slice before after key text in
+    let text_is : literal_text (render lines) span ≡ text =
+        ap (λ x. literal_text x span) whole
+          ∙ ap (λ z. slice_of z 1 (length z - 1)) (string_slice before after key text) ∙ quoted_text text in
+    let tbl : FlatTable (take (suc d) lines) table' = λ name.
+        res.2 name
+          ∙ ap (λ k. find_text name k (literal_text (render lines) span) (table_find name table)) key_text
+          ∙ ap (λ t. find_text name key t (table_find name table)) text_is
+          ∙ ap (λ b. find_text name key text b) (done name)
+          ∙ sym (found_cond (is_eq (text_cmp name key)) text (flat_find name (take d lines)))
+          ∙ sym (ap found_text (find_snoc none name (take d lines) key text))
+          ∙ sym (ap (λ l. found_text (flat_find name l)) (take_suc_get lines d (key, text) found)) in
+    let q : (at' + 1) / 6 ≡ suc d = let m = res.1 in omega in
+    (res.0,
+     subst (λ n. (n ≤ length lines) × ((at' ≡ 6 * n) ⊎ ((0 < n) × (at' + 1 ≡ 6 * n))) × FlatTable (take n lines) table')
+       (sym q) (omega, inr (omega, let m = res.1 in omega), tbl))
+
+-- A line feed read: the builder is at the next line.
+pub step_end : (lines : List FlatLine) (at at' : ℕ) (table : TableM)
+    → (0 < (at + 1) / 6) × (at + 1 ≡ 6 * ((at + 1) / 6)) → (at + 1) / 6 ≤ length lines
+    → FlatTable (take ((at + 1) / 6) lines) table → at' ≡ at + 1
+    → LinesDone lines at' table
+step_end lines at at' table end bound tbl moved =
+    let q : (at' + 1) / 6 ≡ (at + 1) / 6 = let e = end.1 in omega in
+    subst (λ n. (n ≤ length lines) × ((at' ≡ 6 * n) ⊎ ((0 < n) × (at' + 1 ≡ 6 * n))) × FlatTable (take n lines) table)
+      (sym q) (bound, inl (let e = end.1 in omega), tbl)
+
+-- No event left: every line is in the table.
+pub exit_all : (lines : List FlatLine) (at : ℕ) (table : TableM)
+    → LinesDone lines at table → get_elem? (flat_events lines 0) at ≡ none → FlatTable lines table
+exit_all lines at table done ended =
+    let count = events_len lines 0 in
+    let d = (at + 1) / 6 in
+    let bound = done.0 in
+    let gone : (at < length (flat_events lines 0)) → ⊥ = λ inside.
+        let p = get_below (flat_events lines 0) at inside in
+        none-ne-some p.0 (sym ended ∙ p.1) in
+    let all : d ≡ length lines = elim done.1 [
+      | inl start ↦
+          let cases : (d < length lines) ⊎ (length lines ≤ d) = omega in
+          elim cases [
+            | inl less ↦ absurd (gone omega)
+            | inr more ↦ omega
+          ]
+      | inr end ↦ let e = end.1 in absurd (gone omega)
+    ] in
+    subst (λ l. FlatTable l table) (take_all lines)
+      (subst (λ n. FlatTable (take n lines) table) all done.2)
+
+-- ---- `Builder::document` on the events of lines
+
+pub document-impl-Builder-a-document-returns-clause-flat : document-impl-Builder-a-document-returns-clause-flat-goal {𝓁}
+document-impl-Builder-a-document-returns-clause-flat known lines root ok input_is at0 events_is is_ok =
+    let inv = known.loop-self.invariant in
+    let flat = inv.5 lines ok input_is at0 events_is in
+    let done = flat.2 in
+    let s = known.loop-self.self in
+    let events_now : s.events.now ≡ flat_events lines 0 = inv.1 ∙ events_is in
+    let input_now : s.input.now ≡ render lines = flat.1 in
+    let last : FlatTable lines known.after-loop-self.current_table = elim known.after-loop-self.branch [
+      | inl way ↦
+          let e = way.in-Some.field-0 in
+          let got : get_elem? (flat_events lines 0) s.at ≡ some e =
+              ap (λ es. get_elem? es s.at) (sym events_now) ∙ known.next.ensures.got e way.in-Some.is in
+          let b = known.borrow-next.new in
+          let moved = (known.next.ensures.some e way.in-Some.is).0 in
+          let b_events : b.events.now ≡ flat_events lines 0 = known.next.ensures.kept ∙ events_now in
+          let b_input : b.input.now ≡ render lines = ap (λ i. i.now) known.next.ensures.same_input ∙ input_now in
+          absurd (elim done.1 [
+            | inl start ↦
+                let res = step_key lines s.at way.borrow-key_value-in-SimpleKey.new.at e known.loop-self.current_table
+                    way.borrow-key_value.new ok start got done.2 ((way.in_ok-key_value.field-0 ≡ true) × (way.borrow-key_value-in-SimpleKey.new.input.now ≡ render lines))
+                    (λ span bare ascii key_in rest.
+                      let r = way.key_value.ensures.flat span way.in_ok-key_value.field-0 bare
+                          (subst Ascii (sym b_input) ascii)
+                          (subst (λ i. SpanIn i e.span) (sym b_input) key_in)
+                          (subst (λ es. RestOfLine es b.at b.input.now span) (sym b_events)
+                            (subst (λ i. RestOfLine (flat_events lines 0) b.at i span) (sym b_input)
+                              (subst (λ a. RestOfLine (flat_events lines 0) a (render lines) span) (sym moved) rest)))
+                          way.in_ok-key_value.is in
+                      ((r.0, ap (λ i. i.now) r.2 ∙ b_input), r.1 ∙ ap (λ a. a + 4) moved,
+                       λ sought. subst (λ i. table_find sought way.borrow-key_value.new
+                             ≡ find_text sought (slice_of i e.span.start e.span.end) (literal_text i span)
+                                 (table_find sought known.loop-self.current_table))
+                           b_input (r.3 sought))) in
+                cc (sym res.0.0 ∙ way.if-not-key_value.is)
+            | inr end ↦
+                let newline = kind_end lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got in
+                cc (sym newline ∙ way.in-SimpleKey.is)
+          ])
+      | inr way ↦
+          let ended : get_elem? (flat_events lines 0) s.at ≡ none =
+              ap (λ es. get_elem? es s.at) (sym events_now) ∙ known.next.ensures.ended way.in-None.is in
+          subst (λ t. FlatTable lines t) (sym way.current_table-is) (exit_all lines s.at known.loop-self.current_table done ended)
+    ] in
+    let rooted = known.finish_table-2.ensures.root_lines flat.0 known.in_ok-finish_table-2.is in
+    subst (λ t. FlatTable lines t) (sym rooted ∙ ap (unok root) is_ok) last
+
+pub document-impl-Builder-a-document-loop-self-preserved : document-impl-Builder-a-document-loop-self-preserved-goal {𝓁}
+document-impl-Builder-a-document-loop-self-preserved known =
+    let inv = known.loop-self.invariant in
+    let s = known.loop-self.self in
+    let e = known.in-Some.field-0 in
+    let b = known.borrow-next.new in
+    let moved = (known.next.ensures.some e known.in-Some.is).0 in
+    (grind (auto), grind (auto), grind (auto), grind (auto), grind (auto), λ lines ok input_is at0 events_is.
+      let f = inv.5 lines ok input_is at0 events_is in
+      let done = f.2 in
+      let events_now : s.events.now ≡ flat_events lines 0 = inv.1 ∙ events_is in
+      let input_now : s.input.now ≡ render lines = f.1 in
+      let got : get_elem? (flat_events lines 0) s.at ≡ some e =
+          ap (λ es. get_elem? es s.at) (sym events_now) ∙ known.next.ensures.got e known.in-Some.is in
+      let b_events : b.events.now ≡ flat_events lines 0 = known.next.ensures.kept ∙ events_now in
+      let b_input : b.input.now ≡ render lines = ap (λ i. i.now) known.next.ensures.same_input ∙ input_now in
+      let goal : (known.match-kind.current_header ≡ none)
+          × (known.match-kind.self.input.now ≡ render lines)
+          × LinesDone lines known.match-kind.self.at known.match-kind.current_table = elim known.match-kind.branch [
+        | inl way ↦
+            let key : e.kind ≡ types.events-EventKind.SimpleKey → ⊥ = λ kind.
+                elim way.in-StdTableOpen.is [
+                  | inl c ↦ cc (sym c.is ∙ kind)
+                  | inr c ↦ cc (sym c.is ∙ kind)
+                ] in
+            let line : e.kind ≡ types.events-EventKind.Newline → ⊥ = λ kind.
+                elim way.in-StdTableOpen.is [
+                  | inl c ↦ cc (sym c.is ∙ kind)
+                  | inr c ↦ cc (sym c.is ∙ kind)
+                ] in
+            absurd (elim done.1 [
+              | inl start ↦ key (kind_start lines s.at ((s.at + 1) / 6) e start got)
+              | inr end ↦ line (kind_end lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got)
+            ])
+        | inr (inl way) ↦
+            elim done.1 [
+              | inl start ↦
+                  let res = step_key lines s.at way.borrow-key_value-in-SimpleKey.new.at e known.loop-self.current_table
+                      way.borrow-key_value.new ok start got done.2 ((way.in_ok-key_value.field-0 ≡ true) × (way.borrow-key_value-in-SimpleKey.new.input.now ≡ render lines))
+                      (λ span bare ascii key_in rest.
+                        let r = way.key_value.ensures.flat span way.in_ok-key_value.field-0 bare
+                            (subst Ascii (sym b_input) ascii)
+                            (subst (λ i. SpanIn i e.span) (sym b_input) key_in)
+                            (subst (λ es. RestOfLine es b.at b.input.now span) (sym b_events)
+                              (subst (λ i. RestOfLine (flat_events lines 0) b.at i span) (sym b_input)
+                                (subst (λ a. RestOfLine (flat_events lines 0) a (render lines) span) (sym moved) rest)))
+                            way.in_ok-key_value.is in
+                        ((r.0, ap (λ i. i.now) r.2 ∙ b_input), r.1 ∙ ap (λ a. a + 4) moved,
+                         λ sought. subst (λ i. table_find sought way.borrow-key_value.new
+                               ≡ find_text sought (slice_of i e.span.start e.span.end) (literal_text i span)
+                                   (table_find sought known.loop-self.current_table))
+                             b_input (r.3 sought))) in
+                  (way.current_header-is ∙ f.0,
+                   ap (λ x. x.input.now) way.self-is ∙ res.0.1,
+                   subst (λ t. LinesDone lines known.match-kind.self.at t) (sym way.current_table-is)
+                     (subst (λ x. LinesDone lines x.at way.borrow-key_value.new) (sym way.self-is) res.1))
+              | inr end ↦
+                  absurd (cc (sym (kind_end lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got) ∙ way.in-SimpleKey.is))
+            ]
+        | inr (inr way) ↦
+            elim done.1 [
+              | inl start ↦
+                  let kind = kind_start lines s.at ((s.at + 1) / 6) e start got in
+                  absurd (elim way.in_default.is [
+                      | inl c ↦ cc (sym c.is ∙ kind)
+                      | inr (inl c) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inl c)) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inl c))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inl c)))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inl c))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inl c)))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inl c))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr c))))))))))) ↦ cc (sym c.is ∙ kind)
+                    ])
+              | inr end ↦
+                  (way.current_header-is ∙ f.0,
+                   ap (λ x. x.input.now) way.self-is ∙ b_input,
+                   subst (λ t. LinesDone lines known.match-kind.self.at t) (sym way.current_table-is)
+                     (subst (λ x. LinesDone lines x.at known.loop-self.current_table) (sym way.self-is)
+                       (step_end lines s.at b.at known.loop-self.current_table end done.0 done.2 moved)))
+            ]
+      ] in
+      goal)

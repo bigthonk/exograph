@@ -376,6 +376,10 @@ impl<'a> Raw<'a> {
 /// The value written as `raw`, which starts at `base`.
 pub fn decode_scalar(raw: &str, encoding: Encoding, base: usize) -> Decoded
     ensures scalar { (v : _) → result ≡ Ok v → specs.Scalar v }
+    ensures literal {
+        (v : _) → encoding ≡ types.events-Encoding.LiteralString → result ≡ Ok v → specs.Ascii raw.now
+          → v ≡ specs.VString (specs.slice_of raw.now 1 (length raw.now - 1))
+    }
 {
     match encoding {
         Encoding::LiteralString => Ok(Value::String(strings::decode_literal_string(raw, base)?)),

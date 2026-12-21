@@ -2,12 +2,13 @@
 -- bounds and defaults that they name live here. Value, Item, Array, Entry and
 -- Table recur through `BTreeMap`, so each has a model that a clause can match.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
-from Rattle.exo_config_rt.types use config-RepoConfig, datetime-Datetime, events-Event, events-EventKind, document-Header, error-Span, value-Integer
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌
+from Rattle.exo_config_rt.types use config-RepoConfig, datetime-Datetime, events-Encoding, events-Event, events-EventKind, lexer-Token, lexer-TokenKind, document-Header, error-Span, value-Integer
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, cond, eqb, false, leb, ltb, true, length, ⊤, [], ◌&&◌,
     ◌<◌, ◌∷◌, ◌≡◌
-from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Traits.Cmp use is_eq, text_cmp, text_eq
+from Rattle.std.specs.Collections.BTree use lookup
 from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
 from Rattle.core.specs.Text.Utf8 use IsFirst
 from std.Logic use inl, inr, ◌⊎◌
@@ -628,3 +629,192 @@ kind_at events i = kind_of (get_elem? events i)
 -- The kind of the first event from `at` on that is not white space.
 abbrev pub solid_from : List events-Event → ℕ → Option events-EventKind
 solid_from events at = first_solid (drop at events)
+
+-- ---- A subset of TOML tied to its table (`Parses`)
+
+-- A line of the subset is `key = 'text'` and a line feed: a bare key, and a literal
+-- string of printable ASCII other than `'`.
+abbrev pub FlatLine : Type 0
+FlatLine = List ℕ × List ℕ
+
+-- `A`–`Z`, `a`–`z`, `0`–`9`, `-` and `_`.
+abbrev pub bare_byte : ℕ → Bool
+bare_byte b =
+    cond (leb 48 b && leb b 57) true
+      (cond (leb 65 b && leb b 90) true
+        (cond (leb 97 b && leb b 122) true (cond (eqb b 45) true (eqb b 95))))
+
+-- A space to `~`, but not `'`.
+abbrev pub text_byte : ℕ → Bool
+text_byte b = leb 32 b && leb b 126 && cond (eqb b 39) false true
+
+abbrev pub AllBytes : (ℕ → Bool) → List ℕ → Type 0
+AllBytes _ [] = ⊤
+AllBytes ok (b ∷ rest) = (ok b ≡ true) × AllBytes ok rest
+
+abbrev pub FlatOk : List FlatLine → Type 0
+FlatOk [] = ⊤
+FlatOk ((key, text) ∷ rest) =
+    (0 < length key) × AllBytes bare_byte key × AllBytes text_byte text × FlatOk rest
+
+-- `key = 'text'` and a line feed.
+abbrev pub render_line : FlatLine → List ℕ
+render_line (key, text) = key ++ (32 ∷ 61 ∷ 32 ∷ 39 ∷ (text ++ (39 ∷ 10 ∷ [])))
+
+abbrev pub render : List FlatLine → List ℕ
+render [] = []
+render (line ∷ rest) = render_line line ++ render rest
+
+abbrev pub line_length : FlatLine → ℕ
+line_length (key, text) = length key + length text + 6
+
+abbrev pub event_at : events-EventKind → events-Encoding → ℕ → ℕ → events-Event
+event_at kind encoding start end =
+    record { kind = kind; encoding = encoding; span = record { start = start; end = end } }
+
+-- The events of a line that starts at byte `o`: the key, white space, `=`, white
+-- space, the string, the line feed.
+abbrev pub line_events : FlatLine → ℕ → List events-Event
+line_events (key, text) o =
+    event_at types.events-EventKind.SimpleKey types.events-Encoding.Bare o (o + length key)
+    ∷ event_at types.events-EventKind.Whitespace types.events-Encoding.Bare (o + length key) (o + length key + 1)
+    ∷ event_at types.events-EventKind.KeyValSep types.events-Encoding.Bare (o + length key + 1) (o + length key + 2)
+    ∷ event_at types.events-EventKind.Whitespace types.events-Encoding.Bare (o + length key + 2) (o + length key + 3)
+    ∷ event_at types.events-EventKind.Scalar types.events-Encoding.LiteralString
+        (o + length key + 3) (o + length key + length text + 5)
+    ∷ event_at types.events-EventKind.Newline types.events-Encoding.Bare
+        (o + length key + length text + 5) (o + length key + length text + 6)
+    ∷ []
+
+abbrev pub flat_events : List FlatLine → ℕ → List events-Event
+flat_events [] _ = []
+flat_events (line ∷ rest) o = line_events line o ++ flat_events rest (o + line_length line)
+
+-- The text under `name` after the lines, each written over the one before.
+abbrev pub flat_find_from : Option (List ℕ) → List ℕ → List FlatLine → Option (List ℕ)
+flat_find_from found _ [] = found
+flat_find_from found name ((key, text) ∷ rest) =
+    flat_find_from (cond (is_eq (text_cmp name key)) (Some text) found) name rest
+
+abbrev pub flat_find : List ℕ → List FlatLine → Option (List ℕ)
+flat_find name lines = flat_find_from None name lines
+
+abbrev pub found_text : Option (List ℕ) → Option (Option (List ℕ))
+found_text None = None
+found_text (Some text) = Some (Some text)
+
+abbrev pub entry_text : Option EntryM → Option (Option (List ℕ))
+entry_text None = None
+entry_text (Some entry) = Some (entry_string entry)
+
+-- What a table holds under `name`, found as `BTreeMap::get` finds it: nothing, or
+-- an entry, with its string if it holds one.
+abbrev pub table_find : List ℕ → TableM → Option (Option (List ℕ))
+table_find name (make_table entries _ _ _) = entry_text (lookup (text_cmp name) (entries_list entries))
+
+-- The table holds the lines' strings under their keys, and no other key.
+abbrev pub FlatTable : List FlatLine → TableM → Type 0
+FlatTable lines table = (name : List ℕ) → table_find name table ≡ found_text (flat_find name lines)
+
+-- Bytes below 128.
+abbrev pub Ascii : List ℕ → Type 0
+Ascii text = AllBytes (λ b. ltb b 128) text
+
+-- `text[start..end]`, as `str::get` cuts it.
+abbrev pub slice_of : List ℕ → ℕ → ℕ → List ℕ
+slice_of text start end = drop start (take end text)
+
+-- The text of a literal string written at `span`, quotes taken off.
+abbrev pub literal_text : List ℕ → error-Span → List ℕ
+literal_text input span =
+    slice_of (slice_of input span.start span.end) 1 (length (slice_of input span.start span.end) - 1)
+
+-- `span` is inside `input`.
+abbrev pub SpanIn : List ℕ → error-Span → Type 0
+SpanIn input span = (span.start ≤ span.end) × (span.end ≤ length input)
+
+-- The event at `i`.
+abbrev pub nth_event : List events-Event → ℕ → Option events-Event
+nth_event events i = get_elem? events i
+
+-- What `table_find sought` gives after `item` goes in under `key`.
+abbrev pub find_after : List ℕ → List ℕ → ItemM → Option (Option (List ℕ)) → Option (Option (List ℕ))
+find_after sought key item before = cond (is_eq (text_cmp sought key)) (Some (item_string item)) before
+
+-- What `table_find sought` gives after the string `text` goes in under `key`.
+abbrev pub find_text : List ℕ → List ℕ → List ℕ → Option (Option (List ℕ)) → Option (Option (List ℕ))
+find_text sought key text before = cond (is_eq (text_cmp sought key)) (Some (Some text)) before
+
+-- After a line's key, at `at`: white space, `=`, white space, and a literal string
+-- written at `span`.
+abbrev pub RestOfLine : List events-Event → ℕ → List ℕ → error-Span → Type 0
+RestOfLine events at input span =
+    (kind_at events at ≡ Some types.events-EventKind.Whitespace)
+    × (kind_at events (at + 1) ≡ Some types.events-EventKind.KeyValSep)
+    × (kind_at events (at + 2) ≡ Some types.events-EventKind.Whitespace)
+    × (nth_event events (at + 3)
+        ≡ Some (event_at types.events-EventKind.Scalar types.events-Encoding.LiteralString span.start span.end))
+    × SpanIn input span
+
+-- The builder's place in the events of `lines`: at a line's start, or before the
+-- line feed of the line before; the lines before it are in `table`.
+abbrev pub LinesDone : List FlatLine → ℕ → TableM → Type 0
+LinesDone lines at table =
+    ((at + 1) / 6 ≤ length lines)
+    × ((at ≡ 6 * ((at + 1) / 6)) ⊎ ((0 < (at + 1) / 6) × (at + 1 ≡ 6 * ((at + 1) / 6))))
+    × FlatTable (take ((at + 1) / 6) lines) table
+
+-- The tokens `lex` gives for the lines that start at byte `o`: per line an atom,
+-- white space, `=`, white space, a literal string and a line feed; then the end.
+abbrev pub token_at : lexer-TokenKind → ℕ → ℕ → lexer-Token
+token_at kind start end = record { kind = kind; span = record { start = start; end = end } }
+
+abbrev pub line_tokens : FlatLine → ℕ → List lexer-Token
+line_tokens (key, text) o =
+    token_at types.lexer-TokenKind.Atom o (o + length key)
+    ∷ token_at types.lexer-TokenKind.Whitespace (o + length key) (o + length key + 1)
+    ∷ token_at types.lexer-TokenKind.Equals (o + length key + 1) (o + length key + 2)
+    ∷ token_at types.lexer-TokenKind.Whitespace (o + length key + 2) (o + length key + 3)
+    ∷ token_at types.lexer-TokenKind.LiteralString (o + length key + 3) (o + length key + length text + 5)
+    ∷ token_at types.lexer-TokenKind.Newline (o + length key + length text + 5) (o + length key + length text + 6)
+    ∷ []
+
+abbrev pub flat_tokens : List FlatLine → ℕ → List lexer-Token
+flat_tokens [] o = token_at types.lexer-TokenKind.Eof o o ∷ []
+flat_tokens (line ∷ rest) o = line_tokens line o ++ flat_tokens rest (o + line_length line)
+
+-- The token at `i`.
+abbrev pub nth_token : List lexer-Token → ℕ → Option lexer-Token
+nth_token tokens i = get_elem? tokens i
+
+-- `event` with the kind and the span of `token`.
+abbrev pub event_of_token : events-EventKind → events-Encoding → lexer-Token → events-Event
+event_of_token kind encoding token = event_at kind encoding token.span.start token.span.end
+
+-- After a key, at `at`: white space, `=`, white space, a literal string and a line feed.
+abbrev pub TokensAfterKey : List lexer-Token → ℕ → lexer-Token → lexer-Token → lexer-Token → lexer-Token → lexer-Token → Type 0
+TokensAfterKey tokens at w1 eq w2 s n =
+    (nth_token tokens at ≡ Some w1) × (w1.kind ≡ types.lexer-TokenKind.Whitespace)
+    × (nth_token tokens (at + 1) ≡ Some eq) × (eq.kind ≡ types.lexer-TokenKind.Equals)
+    × (nth_token tokens (at + 2) ≡ Some w2) × (w2.kind ≡ types.lexer-TokenKind.Whitespace)
+    × (nth_token tokens (at + 3) ≡ Some s) × (s.kind ≡ types.lexer-TokenKind.LiteralString)
+    × (nth_token tokens (at + 4) ≡ Some n) × (n.kind ≡ types.lexer-TokenKind.Newline)
+
+-- The events of the rest of such a line.
+abbrev pub events_after_key : lexer-Token → lexer-Token → lexer-Token → lexer-Token → lexer-Token → List events-Event
+events_after_key w1 eq w2 s n =
+    event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w1
+    ∷ event_of_token types.events-EventKind.KeyValSep types.events-Encoding.Bare eq
+    ∷ event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare w2
+    ∷ event_of_token types.events-EventKind.Scalar types.events-Encoding.LiteralString s
+    ∷ event_of_token types.events-EventKind.Newline types.events-Encoding.Bare n
+    ∷ []
+
+-- `tokens` are what `lex` gives for `text` when it is lines of the subset.
+abbrev pub Lexes : List ℕ → List lexer-Token → Type 0
+Lexes text tokens = (lines : List FlatLine) → FlatOk lines → text ≡ render lines → tokens ≡ flat_tokens lines 0
+
+-- `text` parses to `table`: when the text is lines of the subset, the table holds
+-- their strings under their keys, and nothing else.
+abbrev pub Parses : List ℕ → TableM → Type 0
+Parses text table = (lines : List FlatLine) → FlatOk lines → text ≡ render lines → FlatTable lines table
