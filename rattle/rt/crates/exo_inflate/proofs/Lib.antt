@@ -16,6 +16,7 @@ pub mod Stored
 pub mod Header
 pub mod Blocks
 pub mod Prefix
+pub mod Zlib
 pub mod Codes
 pub mod Inflate
 mod Reader

@@ -58,6 +58,14 @@ from native.Bool use all_below, leb, leb-eq-false_iff, leb-eq-true_iff, of_all_b
 from native.List use drop, get_elem?, get_or, get_or-eq_default, get_or-take, length, length-append, length-drop, length-set,
     length-take_of_le, length-replicate, replicate, replicate-append-replicate, set, take
 from std.List use append_assoc, append-nil
+from Rattle.exo_inflate_rt.crate.proofs.Zlib use
+    check-bad, check-ok, check-short, decode-err, decode-more, decode-whole, reads-err, rest-drop, split,
+    stream-fail, stream-pass, stream-short, too-short, window
+from Rattle.exo_inflate_rt.specs.Zlib use big_endian, trailer
+from Rattle.exo_inflate_rt.specs.Checksum use adler32
+from Rattle.core.crate.impls.Scalars {𝓁} use cmp-scalars-impl-PartialEq-for-u8-eq
+from Rattle.core.specs.Traits.Cmp use list_eq
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from native.Nat use mod-eq_of_lt
 from Rattle.exo_inflate_rt.crate.proofs.Kraft use lt_or_ge, same_or_not
 from Rattle.exo_inflate_rt.crate.proofs.Parsing use then_gave
@@ -1474,3 +1482,111 @@ inflate-prefix-independent input more out out2 n (Err Error.Invalid) first secon
 inflate-prefix-independent input more out out2 n (Err Error.TooSmall) first second room =
     let small = second (take n.0 out, drop n.1 input ++ more) (inflate-prefix input more _ _ first.0) in
     absurd (omega (small, length-take_of_le n.0 out first.1, room))
+
+-- ---- the zlib wrapper (src/lib.rt): `decompress_prefix` follows `stream`, `decompress` `decode`
+
+bytes-eq : (xs ys : List ℕ) → list_eq cmp-scalars-impl-PartialEq-for-u8-eq xs ys ≡ true → xs ≡ ys
+bytes-eq xs ys e = (same_bytes xs ys).0 e
+
+bytes-ne : (xs ys : List ℕ) → list_eq cmp-scalars-impl-PartialEq-for-u8-eq xs ys ≡ false → xs ≡ ys → ⊥
+bytes-ne xs ys f e =
+    let t : list_eq cmp-scalars-impl-PartialEq-for-u8-eq xs ys ≡ true = (same_bytes xs ys).1 e in
+    let bad : false ≡ true = sym f ∙ t in
+    absurd cc
+
+pub decompress_prefix-returns-then-not-is_header-clause-twin : needs.decompress_prefix-returns-then-not-is_header-clause-twin-goal
+decompress_prefix-returns-then-not-is_header-clause-twin known =
+    let input = known.args.input.now in
+    elim known.after-if-len-lt2-2.branch [
+      | inl way ↦ stream-short input (omega (way.if-len-lt2.is, known.len.ensures.value))
+      | inr way ↦
+          stream-fail (split input way.element-input.is way.element-input-2.is)
+            (sym way.is_header.ensures.value ∙ way.if-not-is_header.is)
+    ]
+
+pub decompress_prefix-returns-in_err-len-clause-twin : needs.decompress_prefix-returns-in_err-len-clause-twin-goal
+decompress_prefix-returns-in_err-len-clause-twin known =
+    let input = known.args.input.now in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let twin = rw (known.in_err-len.is, body) at known.inflate-len.ensures.twin in
+    rw known.end-out (reads-err {out = known.borrow-inflate.new} pass known.in_err-len.field-0 twin)
+
+pub decompress_prefix-returns-else-get-clause-twin : needs.decompress_prefix-returns-else-get-clause-twin-goal
+decompress_prefix-returns-else-get-clause-twin known =
+    let input = known.args.input.now in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let n = known.in_ok-len.field-0 in
+    let twin = rw (known.in_ok-len.is, body) at known.inflate-len.ensures.twin in
+    let at = pass ∙ then-some twin.0 in
+    let nofit = rw known.in-None.is at known.get-trailer.ensures.value in
+    let short = too-short n.1 (length known.index-body.result.now) nofit in
+    let short2 : length (drop n.1 (drop 2 input)) < 4 =
+      omega (short, length-drop n.1 (drop 2 input), ap length body) in
+    at ∙ check-short _ _ short2
+
+pub decompress_prefix-returns-then-not-eq-clause-twin : needs.decompress_prefix-returns-then-not-eq-clause-twin-goal
+decompress_prefix-returns-then-not-eq-clause-twin known =
+    let input = known.args.input.now in
+    let O = known.borrow-inflate.new in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let n = known.in_ok-len.field-0 in
+    let twin = rw (known.in_ok-len.is, body) at known.inflate-len.ensures.twin in
+    let at = pass ∙ then-some twin.0 in
+    let got = rw known.in-Some.is at known.get-trailer.ensures.value in
+    let tr0 = got.1 ∙ window n.1 known.index-body.result.now in
+    let tr : known.in-Some.field-0.now ≡ take 4 (drop n.1 (drop 2 input)) = rw body at tr0 in
+    let dat : known.index.result.now ≡ take n.0 O = known.index.ensures.value in
+    let ex : known.as_slice.result.now ≡ trailer (take n.0 O) =
+      known.as_slice.ensures.value ∙ known.to_be_bytes.ensures.value
+        ∙ ap (λ v. big_endian 4 v) (known.adler32.ensures.value ∙ ap adler32 dat) in
+    let v : known.eq.result ≡ list_eq cmp-scalars-impl-PartialEq-for-u8-eq known.in-Some.field-0.now known.as_slice.result.now =
+      known.eq.ensures.value in
+    let f = sym v ∙ known.if-not-eq.is in
+    at ∙ check-bad _ _ (λ e. bytes-ne _ _ f (tr ∙ e ∙ sym ex))
+
+pub decompress_prefix-returns-clause-twin : needs.decompress_prefix-returns-clause-twin-goal
+decompress_prefix-returns-clause-twin known =
+    let input = known.args.input.now in
+    let O = known.borrow-inflate.new in
+    let body : known.index-body.result.now ≡ drop 2 input = known.index-body.ensures.value in
+    let s = split input known.element-input.is known.element-input-2.is in
+    let pass = stream-pass s (sym known.is_header.ensures.value ∙ known.if-not-is_header.is) in
+    let n = known.in_ok-len.field-0 in
+    let twin = rw (known.in_ok-len.is, body) at known.inflate-len.ensures.twin in
+    let at = pass ∙ then-some twin.0 in
+    let got = rw known.in-Some.is at known.get-trailer.ensures.value in
+    let tr0 = got.1 ∙ window n.1 known.index-body.result.now in
+    let tr : known.in-Some.field-0.now ≡ take 4 (drop n.1 (drop 2 input)) = rw body at tr0 in
+    let dat : known.index.result.now ≡ take n.0 O = known.index.ensures.value in
+    let ex : known.as_slice.result.now ≡ trailer (take n.0 O) =
+      known.as_slice.ensures.value ∙ known.to_be_bytes.ensures.value
+        ∙ ap (λ v. big_endian 4 v) (known.adler32.ensures.value ∙ ap adler32 dat) in
+    let v : known.eq.result ≡ list_eq cmp-scalars-impl-PartialEq-for-u8-eq known.in-Some.field-0.now known.as_slice.result.now =
+      known.eq.ensures.value in
+    let same = sym tr ∙ bytes-eq _ _ (sym v ∙ known.if-not-eq.is) ∙ ex in
+    let ok = at ∙ check-ok _ _ same ∙ ap (λ r. some (take n.0 O, r)) (rest-drop n.1 input) in
+    rw known.end-out
+      (ok, twin.1,
+       omega (got.0.1, ap length body, length-drop 2 input, known.if-len-lt2.is, known.len.ensures.value))
+
+pub decompress-returns-in_err-len-clause-twin : needs.decompress-returns-in_err-len-clause-twin-goal
+decompress-returns-in_err-len-clause-twin known =
+    rw known.end-out
+      (decode-err {out = known.borrow-decompress_prefix.new} known.in_err-len.field-0
+        (rw known.in_err-len.is at known.decompress_prefix-len.ensures.twin))
+
+pub decompress-returns-then-read-len-clause-twin : needs.decompress-returns-then-read-len-clause-twin-goal
+decompress-returns-then-read-len-clause-twin known =
+    let tw = rw known.in_ok-len.is at known.decompress_prefix-len.ensures.twin in
+    decode-more tw.0 tw.2 (λ e. known.if-read-len.is (e ∙ sym known.len.ensures.value))
+
+pub decompress-returns-clause-twin : needs.decompress-returns-clause-twin-goal
+decompress-returns-clause-twin known =
+    let tw = rw known.in_ok-len.is at known.decompress_prefix-len.ensures.twin in
+    rw known.end-out (decode-whole tw.0 (known.if-read-len.is ∙ known.len.ensures.value), tw.1)
