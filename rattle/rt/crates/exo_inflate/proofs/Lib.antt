@@ -26,6 +26,8 @@ pub mod Prefix
 pub mod Zlib
 pub mod Codes
 pub mod Inflate
+pub mod RoundTrip
+pub mod CompressCode
 mod Reader
 pub mod Reading
 

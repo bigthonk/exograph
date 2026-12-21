@@ -7,8 +7,9 @@
 //! (`examples/zlib`, crates `zip` and `codec`). Totality and the output/input bounds
 //! are proved, and so is the decoders' agreement with the RFC 1951 and RFC 1950 specs
 //! in `specs/Deflate.antt` and `specs/Zlib.antt` (the `twin` contracts below and in
-//! `inflate.rt`). `deflate` is proved to write a stream that decodes to the data; the
-//! zlib wrappers `compress` and `compress_to_vec` are checked by tests; see `NOTES.md`.
+//! `inflate.rt`). So is the round trip: `deflate` writes a stream that decodes to the
+//! data, and `compress` and `compress_to_vec` a zlib stream that does (`round_trip`);
+//! see `NOTES.md`.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -63,8 +64,12 @@ pub fn compress_bound(len: usize) -> usize
 /// longer and usually give fewer bytes.
 ///
 /// `out` must have `compress_bound(data.len())` bytes. If it has fewer, the result is
-/// 0 (`short`), the length of no stream, and nothing is written. If it has
-/// that many, the result is at least 8, never 0 (`fits`).
+/// 0 (`short`), the length of no stream, and (by reading the code) nothing is written.
+/// If it has that many, the result is at least 8, never 0 (`fits`). When the result is
+/// nonzero, the first `result` bytes are a zlib stream that decodes to `data`
+/// (`round_trip`): `decompress` of them, into an `out` at least as long as `data`, gives
+/// `Ok(data.len())` with `data` at the start of `out` (`compress-then-decompress` in
+/// `proofs/CompressCode.antt`).
 #[total]
 pub fn compress(data: &[u8], level: u8, out: &mut [u8]) -> usize
     ensures bound { result ≤ specs.compress_bound (length data.now) }
@@ -75,6 +80,7 @@ pub fn compress(data: &[u8], level: u8, out: &mut [u8]) -> usize
         specs.compress_bound (length data.now) < 18446744073709551616
             → length out.old < specs.compress_bound (length data.now) → result ≡ 0
     }
+    ensures round_trip { 8 ≤ result → specs.Compresses data.now (take result out.new) }
 {
     if out.len() < compress_bound(data.len()) {
         return 0;
@@ -102,6 +108,7 @@ pub fn decompress(stream: &[u8], out: &mut [u8]) -> Result<usize, Error>
         ]
     }
     ensures twin { Decodes stream.now out.new result }
+    ensures same_length { length out.new ≡ length out.old }
 {
     let (len, read) = decompress_prefix(stream, out)?;
     if read != stream.len() {
@@ -124,6 +131,7 @@ pub fn decompress_prefix(input: &[u8], out: &mut [u8]) -> Result<(usize, usize),
         ]
     }
     ensures twin { DecodesPrefix input.now out.new result }
+    ensures same_length { length out.new ≡ length out.old }
 {
     if input.len() < 2 || !is_header(input[0], input[1]) {
         return Err(Error::Invalid);
@@ -195,6 +203,7 @@ pub fn decompress_to_vec(stream: &[u8], limit: usize) -> Result<Vec<u8>, Error>
 pub fn compress_to_vec(data: &[u8], level: u8) -> Vec<u8>
     ensures { length result ≤ specs.compress_bound (length data.now) }
     ensures nonempty { specs.compress_bound (length data.now) < 18446744073709551616 → 8 ≤ length result }
+    ensures round_trip { 8 ≤ length result → specs.Compresses data.now result }
 {
     let mut out = vec![0u8; compress_bound(data.len())];
     let len = compress(data, level, &mut out);
@@ -228,7 +237,9 @@ const CMF: u8 = 0x78;
 
 /// FLEVEL, as zlib sets it, and FCHECK.
 #[total]
-fn flg(level: u8) -> u8 {
+fn flg(level: u8) -> u8
+    ensures header { specs.is_header 120 result ≡ true }
+{
     match level {
         0..=1 => 0x01,
         2..=5 => 0x5e,

@@ -65,7 +65,8 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
 
 ### What the encoder writes: stored blocks
 
-- `specs/Encoder.antt` states what the encoder writes and the claim it must meet.
+- `specs/Encoder.antt` states what the encoder writes and the claims it must meet
+  (`Deflates` here, and `Compresses` for the zlib wrapper, below).
   `Deflates content stream` says that `inflate (stream ++ rest) ≡ some (content, rest)`
   for every `rest`, the claim of Rattle's verified zlib. `stored_stream data` is the
   stored blocks (RFC 1951 3.2.4) of the data: 65535 bytes a block, the last one final
@@ -136,6 +137,54 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
 - `is_match` checking a match from its second byte, the distance symbol written without
   `reversed`, and the block ended with symbol 257 each made the build fail.
 
+### The round trip: the zlib stream decodes to the data
+
+- `specs/Encoder.antt`, `Compresses content zlib`: whatever bytes follow `zlib`, the
+  RFC 1950 reader `stream` gives `content` and leaves them, and on its own `zlib`
+  decodes to `content` (`decode`, what `decompress` is checked against).
+- `flg` has `ensures header`: with CMF `0x78`, each FLG it gives passes
+  `specs.is_header` (FCHECK holds, FDICT is clear).
+- `compress` has `ensures round_trip { 8 ≤ result → specs.Compresses data.now (take
+  result out.new) }`: its bytes are the two header bytes, `deflate`'s stream (`decodes`)
+  and the big-endian Adler-32 of the data, which `to_be_bytes` gives (`zlib-stream` and
+  the goal in `proofs/CompressCode.antt`). `compress_to_vec` has the same clause on
+  the vector it returns.
+- `proofs/RoundTrip.antt` states the round trip against the decoders' contracts. On
+  bytes that `compress` wrote, `decompress` gives `Ok n` only with `take n out ≡ data`
+  (`decompress-ok`), never `Invalid` (`decompress-valid`), and `TooSmall` only when `out`
+  is shorter than the data (`decompress-room`). So, given an `out` at least as long as
+  the data, it gives `Ok (length data)` with the data at the start of `out`
+  (`decompress-round-trip`). The same three cases and the same conclusion are proved
+  for `decompress_to_vec` (with `limit` for `out`), for `decompress_prefix` and
+  `decompress_prefix_to_vec` with any bytes after the stream (they read exactly the
+  stream and leave those bytes), and for `inflate` on what `deflate` wrote
+  (`inflate-round-trip`). The room is that of `out`
+  as the decoder left it, which `inflate`, `decompress` and `decompress_prefix` ensure
+  has the length of the `out` passed in (`same_length`).
+- `proofs/CompressCode.antt` states the round trip over the functions' own contracts.
+  `compress-then-decompress`: when `compress` gives `n ≥ 8` (any nonzero result, by
+  `zero_or_stream`), `decompress` of the
+  first `n` bytes it wrote, into an `out` at least as long as the data, gives
+  `Ok (length data)` with the data at the start of `out`. `deflate-then-inflate` and
+  `compress-then-decompress_prefix`: the same for `inflate` on what `deflate` wrote, and
+  for `decompress_prefix`, with any bytes after the stream, which they leave.
+  `compress_to_vec-then-decompress_to_vec` and
+  `compress_to_vec-then-decompress_prefix_to_vec`: the `_to_vec` decoders on the
+  vector, under a `limit` at least the data's length, give the data.
+- The round trip is against this crate's spec, which departs from the RFC text in the
+  ways listed below. The encoder writes only stored blocks and fixed-code blocks (by
+  reading the code: no path writes BTYPE 10), so the departures about dynamic blocks
+  do not bear on it, and the FDICT one makes the spec stricter. That leaves two: the
+  window one (below, with how the encoder keeps to it) and the length-258 one.
+  `length_symbol` has `ensures last { len ≡ 258 → result ≡ 28 }`, and its
+  only caller, `emit`, writes symbol `257 + result`, so by reading the code length 258 is
+  written as symbol 285, never as 284 with extra bits 31. The proved round trip does not
+  need this, since the spec accepts both.
+- FLG `0x9d` for `0x9c` at level 6, CMF `0x79` for `0x78`, the trailer written with
+  `to_le_bytes` (with the proof's field renamed to match), and `length_symbol`'s search
+  started at symbol 284 each made the build fail. So did a false conclusion (`Ok []`)
+  planted in `compress_to_vec-then-decompress_to_vec`.
+
 ### Prefix independence
 
 - `proofs/Prefix.antt`, `inflate-prefix`:
@@ -180,10 +229,9 @@ planted in `proofs/Prefix.antt`, and a false `ensures` planted on
   `specs.deflate_bound` / `specs.compress_bound` bytes gives a result of at least 2 / 8.
   With less room they return 0 (`short`), so, whenever the spec bound fits in a
   `usize`, the room condition is an "if and only if". Without `fits`, a function that
-  always returned 0 would meet every clause. `deflate`'s `decodes` says that its bytes
-  decode to the data; a `compress` that returned 8 without writing anything would
-  still meet its clauses (see Open goals). The proof of `fits` is `stored`'s: its loop
-  invariant says that every block before the last holds 65535 bytes
+  always returned 0 would meet every clause. `deflate`'s `decodes` and `compress`'s
+  `round_trip` say that their bytes decode to the data. The proof of `fits` is
+  `stored`'s: its loop invariant says that every block before the last holds 65535 bytes
   (`from % 65535 ≡ 0`) and that `to ≡ from + 5 (from / 65535)`, so the room check never
   fails when `out` has `n + 5 (n / 65535 + 1)` bytes. `compress_to_vec`
   gets the same (`nonempty`: at least 8 bytes) whenever `specs.compress_bound` fits in
@@ -201,25 +249,28 @@ from a literal reading of the RFCs:
 - HDIST is at most 29 (30 distance codes), as in zlib and the twin. RFC 1951 3.2.7 allows
   up to 32 codes, of which codes 30 and 31 never occur in data.
 - Length code 284 with extra bits 31 decodes to length 258, as in zlib. RFC 1951 3.2.5
-  lists 284 as lengths 227 to 257.
+  lists 284 as lengths 227 to 257. The encoder never writes it (`length_symbol`'s
+  `last`).
 - Like zlib's `inftrees.c`, a literal/length or distance code may be incomplete only
   when it is one code of length 1. A distance code may also be empty. The
   code-length code must be complete. RFC 1951 does not state a rule for incomplete
   codes. Over-subscribed codes are always rejected.
 - A zlib header with FDICT set is rejected. RFC 1950 allows a preset dictionary. Git
   never uses one, and neither does the twin.
+- A match distance is checked only against the data decoded so far, not against the
+  window that CINFO declares. RFC 1950 says a stream must not refer back further than
+  that window. `compress` declares CINFO 7 (32 KiB), and `is_match` ensures
+  `window { result ≡ true → distance ≤ 32768 }`; `emit` writes a match only when
+  `is_match` holds, so by reading the code no match it writes refers back further. The
+  proved round trip does not carry this bound.
 
 ## Open goals
 
-- The encoder: `deflate`, `compress` and `compress_to_vec` are proved total and within
-  their bounds. `deflate` and `compress` are proved to return a nonzero length exactly
-  when given the room (when the spec bound fits in a `usize`), and `compress_to_vec` a
-  vector of at least 8 bytes. `deflate` is proved to write a deflate stream that
-  decodes to the data, at every level (see above). `compress` and `compress_to_vec`
-  have no round-trip clause yet: the zlib header and the Adler-32 trailer around that
-  stream are not proved. By reading the code, the encoder never writes dynamic blocks.
-  The round-trip unit tests check the round trip at levels 0 to 10, and the
-  differential tests at levels 0, 1, 3, 6 and 9.
+- The encoder's bytes are not proved to be the Rust twin's; the differential tests
+  check that at levels 0, 1, 3, 6 and 9. Nothing is proved about how well they
+  compress. By reading the code, the encoder never writes dynamic blocks. (Its
+  totality, bounds and round trip at every level are proved: see Proved. The
+  round-trip unit tests also check the round trip at levels 0 to 10.)
 - `inflate` is not proved equal to the verified decoder in `examples/zlib` itself. The
   spec here is adapted from that example's spec, but this crate does not depend on the
   example (see Library gaps).
