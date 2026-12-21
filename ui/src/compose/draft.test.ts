@@ -12,6 +12,7 @@ import {
   previewLine,
   serverToken,
   targetOf,
+  withNoteChange,
   type Draft,
 } from './draft';
 
@@ -169,6 +170,15 @@ describe('checking a draft', () => {
     expect(fields({ ...base, category: 'Decision' })).toEqual(['category']);
     expect(fields({ ...base, category: 'x' })).toEqual(['category']);
     expect(fields({ ...base, date: '2026-13-01' })).toEqual(['date']);
+    // Days the calendar does not have, as NoteDate::parse refuses them.
+    expect(fields({ ...base, date: '2026-02-29' })).toEqual(['date']);
+    expect(fields({ ...base, date: '2026-04-31' })).toEqual(['date']);
+    expect(fields({ ...base, date: '2028-02-29' })).toEqual([]);
+    expect(fields({ ...base, date: '2100-02-29' })).toEqual(['date']);
+    expect(fields({ ...base, date: '2000-02-29' })).toEqual([]);
+    // A path is at most 1024 bytes, counted in UTF-8.
+    expect(fields({ ...base, note: `${'é'.repeat(510)}.md` })).toEqual([]);
+    expect(fields({ ...base, note: `${'é'.repeat(511)}.md` })).toEqual(['note']);
     expect(fields({ ...base, effectiveTo: '2026-07-01' })).toEqual(['effectiveFrom']);
     expect(fields({ ...base, effectiveFrom: '2026-07', effectiveTo: '2026-07-01' })).toEqual([
       'effectiveTo',
@@ -181,9 +191,11 @@ describe('checking a draft', () => {
         { key: 'a', title: 'Pricing', at: 'm4', checked: true, original: false },
         { key: 'b', title: 'Pricing', at: 'm4', checked: true, original: false },
         { key: 'c', title: 'Bad [x]', at: 'here', checked: true, original: false },
+        { key: 'd', title: 'Minutes', at: '2026-02-30', checked: true, original: false },
+        { key: 'e', title: 'Book', at: 'p.12345678', checked: true, original: false },
       ],
     };
-    expect(checkDraft(twice).map((p) => p.source)).toEqual(['b', 'c', 'c']);
+    expect(checkDraft(twice).map((p) => p.source)).toEqual(['b', 'c', 'c', 'd']);
   });
 
   it('asks for a title when the note is created, and waits for the lookup', () => {
@@ -191,6 +203,28 @@ describe('checking a draft', () => {
     expect(checkDraft({ ...base, noteMode: 'unknown' }).map((p) => p.message)).toEqual([
       'Checking whether this note exists…',
     ]);
+    expect(checkDraft({ ...base, noteMode: 'failed' }).map((p) => p.field)).toEqual(['note']);
+    // A type is any one line, as a title is.
+    const created = { ...base, noteMode: 'create' as const, title: 'Refunds' };
+    expect(checkDraft({ ...created, type: 'Policy doc' })).toEqual([]);
+    expect(checkDraft({ ...created, type: 'a\u0007b' }).map((p) => p.field)).toEqual(['type']);
+    expect(checkDraft({ ...created, type: 'x'.repeat(501) }).map((p) => p.field)).toEqual(['type']);
+  });
+
+  it('looks the note up again when its vault or path moves, dropping the old checksum', () => {
+    const found = { ...base, noteMode: 'existing' as const, checksum: CHECKSUM };
+    expect(withNoteChange(found, { ...found, text: 'other words' })).toMatchObject({
+      noteMode: 'existing',
+      checksum: CHECKSUM,
+    });
+    expect(withNoteChange(found, { ...found, note: 'notes/other.md' })).toMatchObject({
+      noteMode: 'unknown',
+      checksum: '',
+    });
+    expect(withNoteChange(found, { ...found, vault: 'org' })).toMatchObject({
+      noteMode: 'unknown',
+    });
+    expect(withNoteChange(found, { ...found, note: `${NOTE} ` }).noteMode).toBe('existing');
   });
 });
 

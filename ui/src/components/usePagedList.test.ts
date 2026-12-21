@@ -81,6 +81,53 @@ describe('usePagedList', () => {
     expect(calls[2]?.page).toEqual({ limit: 4 });
   });
 
+  it('lets a slow refresh finish instead of starting another over it', async () => {
+    const { calls, fetch } = manual();
+    const { result } = renderHook(() => usePagedList(QUERY, fetch));
+    await act(async () => {
+      calls[0]?.resolve({ items: [1, 2], more: false });
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.refresh();
+    });
+    act(() => {
+      result.current.refresh();
+    });
+    expect(calls).toHaveLength(2);
+    await act(async () => {
+      calls[1]?.resolve({ items: [2], more: false });
+      await Promise.resolve();
+    });
+    expect(calls[1]?.signal.aborted).toBe(false);
+    expect(result.current.items).toEqual([2]);
+  });
+
+  it('drops the old tail when the refreshed listing is shorter than the limit', async () => {
+    const { calls, fetch } = manual();
+    const { result } = renderHook(() => usePagedList(QUERY, fetch, { maxLimit: 3 }));
+    await act(async () => {
+      calls[0]?.resolve({ items: range(0, 3), more: true, cursor: 'c1' });
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.loadMore();
+    });
+    await act(async () => {
+      calls[1]?.resolve({ items: range(3, 6), more: false });
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.refresh();
+    });
+    await act(async () => {
+      calls[2]?.resolve({ items: [4, 5], more: false });
+      await Promise.resolve();
+    });
+    expect(result.current.items).toEqual([4, 5]);
+    expect(result.current.more).toBe(false);
+  });
+
   it('keeps the rows beyond the refresh limit, without showing one twice', async () => {
     const { calls, fetch } = manual();
     const { result } = renderHook(() => usePagedList(QUERY, fetch, { maxLimit: 3 }));

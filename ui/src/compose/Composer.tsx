@@ -92,8 +92,12 @@ function Row({
   );
 }
 
-function noteStatus(note: NoteState, kind: Draft['kind']): ReactNode {
-  if (kind !== 'new') return null;
+function noteStatus(note: NoteState, draft: Draft, retry: () => void): ReactNode {
+  if (draft.kind !== 'new') return null;
+  // The path changed since the last answer: that answer is about another note.
+  if (draft.noteMode === 'unknown' && draft.note.trim() !== '' && note.state !== 'idle') {
+    return 'Checking whether this note exists…';
+  }
   switch (note.state) {
     case 'checking':
       return 'Checking whether this note exists…';
@@ -106,7 +110,18 @@ function noteStatus(note: NoteState, kind: Draft['kind']): ReactNode {
     case 'create':
       return 'No note at this path yet: appending creates it. Give it a title.';
     case 'failed':
-      return <span className="text-danger">{note.problem.message}</span>;
+      return (
+        <>
+          <span className="text-danger">{note.problem.message}</span>{' '}
+          <button
+            type="button"
+            onClick={retry}
+            className="font-medium text-accent underline underline-offset-2"
+          >
+            Check again
+          </button>
+        </>
+      );
     default:
       return 'Enter the note’s path in the vault.';
   }
@@ -380,7 +395,7 @@ export function Composer({ request, onDone, onCancel }: ComposerProps) {
                     className="mt-1 text-sm text-fg-muted"
                     aria-live="polite"
                   >
-                    {noteStatus(note, draft.kind)}
+                    {noteStatus(note, draft, checkNote)}
                   </p>
                   <FieldError
                     id={id('note-error')}

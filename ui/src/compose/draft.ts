@@ -34,8 +34,11 @@ export interface DraftSource {
   original: boolean;
 }
 
-/** Whether the note written to exists: `existing` sends its checksum, `create` its title. */
-export type NoteMode = 'unknown' | 'existing' | 'create';
+/**
+ * Whether the note written to exists: `existing` sends its checksum, `create` its title;
+ * `unknown` until the lookup for the path in the field answers, `failed` if it could not.
+ */
+export type NoteMode = 'unknown' | 'existing' | 'create' | 'failed';
 
 export interface Draft {
   kind: ComposeKind;
@@ -173,6 +176,28 @@ export function textLength(text: string): number {
 }
 
 const DATE = /^\d{4}(?:-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?)?$/;
+/** The longest note path the server takes, in UTF-8 bytes (`MAX_PATH_BYTES`). */
+const MAX_PATH_BYTES = 1024;
+
+/** True for a `YYYY-MM-DD` day the calendar has (the server refuses `2026-02-30`). */
+function realDay(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return true;
+  const [y, m, d] = date.split('-').map(Number);
+  if (y === undefined || m === undefined || d === undefined) return false;
+  const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1] ?? 0;
+  return d >= 1 && d <= days;
+}
+
+/**
+ * The draft after a change, with the note looked up again when its vault or path moved:
+ * until then nothing is sent with the old note's checksum or mode.
+ */
+export function withNoteChange(before: Draft, after: Draft): Draft {
+  if (after.kind !== 'new') return after;
+  if (after.vault === before.vault && after.note.trim() === before.note.trim()) return after;
+  return { ...after, noteMode: 'unknown', checksum: '' };
+}
 const CATEGORY = /^[a-z][a-z0-9_-]*$/;
 const AT = /^(?:m\d+|\d{4}-\d{2}-\d{2}|p\.\d+)$/;
 /**
@@ -228,6 +253,9 @@ export function missingEvidence(draft: Draft): string | undefined {
 function notePathProblem(path: string): string | undefined {
   const note = path.trim();
   if (note === '') return 'Give the note’s path in the vault, such as notes/refunds.md.';
+  if (new TextEncoder().encode(note).length > MAX_PATH_BYTES) {
+    return `A note path is at most ${String(MAX_PATH_BYTES)} bytes.`;
+  }
   if (UNSAFE.test(note) || UNSAFE_PATH.test(note)) {
     return 'The path holds a backslash, a control character or an invisible character.';
   }
@@ -250,8 +278,8 @@ function notePathProblem(path: string): string | undefined {
 }
 
 function dateProblem(label: string, value: string): string | undefined {
-  if (value === '' || DATE.test(value)) return undefined;
-  return `${label} is YYYY, YYYY-MM or YYYY-MM-DD.`;
+  if (value === '' || (DATE.test(value) && realDay(value))) return undefined;
+  return `${label} is YYYY, YYYY-MM or YYYY-MM-DD, a day the calendar has.`;
 }
 
 /** The line a replacement or endorsement names: `[[<title>#^<lineId>]]`. */
@@ -281,15 +309,18 @@ export function checkDraft(draft: Draft, target?: Target): DraftProblem[] {
     const path = notePathProblem(draft.note);
     if (path) add('note', path);
     else if (draft.noteMode === 'unknown') add('note', 'Checking whether this note exists…');
+    else if (draft.noteMode === 'failed') {
+      add('note', 'Whether this note exists could not be checked: try again.');
+    }
     if (draft.noteMode === 'create') {
       const t = draft.title.trim();
       if (t === '') add('title', 'A new note needs a title.');
-      else if (t.length > MAX_FIELD || UNSAFE.test(t)) {
+      else if (textLength(t) > MAX_FIELD || UNSAFE.test(t)) {
         add('title', `A title is one line of at most ${String(MAX_FIELD)} characters.`);
       }
       const type = draft.type.trim();
-      if (type !== '' && !CATEGORY.test(type)) {
-        add('type', 'A type is a lowercase word: letters, digits, “_” or “-”.');
+      if (type !== '' && (textLength(type) > MAX_FIELD || UNSAFE.test(type))) {
+        add('type', `A type is one line of at most ${String(MAX_FIELD)} characters.`);
       }
     }
     const category = draft.category.trim();
@@ -328,10 +359,10 @@ export function checkDraft(draft: Draft, target?: Target): DraftProblem[] {
     const seen = new Set<string>();
     for (const s of chosen) {
       const t = s.title.trim();
-      if (t.length > MAX_FIELD || /[[\]|]/.test(t) || UNSAFE.test(t)) {
+      if (textLength(t) > MAX_FIELD || /[[\]|]/.test(t) || UNSAFE.test(t)) {
         add('sources', `Source “${t}”: a title or path without brackets or “|”.`, s.key);
       }
-      if (s.at !== '' && !AT.test(s.at.trim())) {
+      if (s.at !== '' && !(AT.test(s.at.trim()) && realDay(s.at.trim()))) {
         add('sources', `Source “${t}”: the place is m<number>, YYYY-MM-DD or p.<number>.`, s.key);
       }
       const id = `${t}\n${s.at.trim()}`;

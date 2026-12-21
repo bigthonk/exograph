@@ -109,7 +109,9 @@ export function usePagedList<Q, T>(
           const same = prev?.key === askKey;
           if (ask.mode === 'refresh' && same && ask.limit !== undefined) {
             const tail = prev.items.slice(ask.limit);
-            if (tail.length > 0) {
+            // Only a full head with more after it leaves the old tail standing; a shorter
+            // answer is the whole listing now.
+            if (tail.length > 0 && result.more && result.items.length >= ask.limit) {
               // Only the head was read again: keep the rest, and the cursor after it.
               const keyOf = keyOfRef.current;
               const seen = new Set(result.items.map(keyOf));
@@ -176,17 +178,17 @@ export function usePagedList<Q, T>(
     setAsk((a) => ({ key: a.key, n: a.n + 1, mode: 'first' }));
   }, []);
   const pending = key !== null && current?.n !== ask.n;
-  // A refresh never cuts short the first page or More: it would abort them.
-  const busy = pending && ask.mode !== 'refresh';
+  // A refresh never cuts short the first page, More or another refresh: it would abort
+  // them, and a slow server would then never answer one.
   const refresh = useCallback(() => {
-    if (busy) return;
+    if (pending) return;
     setAsk((a) => ({
       key: a.key,
       n: a.n + 1,
       mode: 'refresh',
       limit: Math.min(Math.max(shown, 1), maxLimit),
     }));
-  }, [busy, shown, maxLimit]);
+  }, [pending, shown, maxLimit]);
 
   return {
     items: current?.items ?? [],

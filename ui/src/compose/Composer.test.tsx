@@ -336,6 +336,72 @@ describe('New observation', () => {
   });
 });
 
+describe('New observation, as the path changes', () => {
+  it('sends nothing with the old note’s checksum while the new path is being looked up', async () => {
+    const transport = fakeTransport({
+      read: (args) => (args.note === NOTE ? NOTE_READ : new ApiError(404, 'not_found', 'no note')),
+    });
+    const { user, onDone } = setup(request('new'), { transport });
+    const dialog = await screen.findByRole('dialog', { name: 'New observation' });
+    await opened(transport);
+    await user.type(within(dialog).getByLabelText('Category'), 'rule');
+    await user.type(
+      within(dialog).getByLabelText('Text'),
+      'Refunds are paid in the original currency',
+    );
+    await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+    await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'finance sync');
+
+    // Typed and appended at once, before the lookup could answer.
+    const note = within(dialog).getByLabelText('Note');
+    await user.type(note, 'x');
+    await user.clear(note);
+    await user.type(note, 'notes/elsewhere.md{Control>}{Enter}{/Control}');
+    expect(transport.appends()).toEqual([]);
+    expect(note).toHaveAccessibleDescription(/Checking whether this note exists…/);
+    expect(within(dialog).getByLabelText('Title')).toBeDisabled();
+
+    expect(
+      await within(dialog).findByText(/No note at this path yet: appending creates it/),
+    ).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Title'), 'Elsewhere');
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
+    const args = transport.appends()[0]?.args;
+    expect(args).toMatchObject({ note: 'notes/elsewhere.md', title: 'Elsewhere' });
+    expect(args).not.toHaveProperty('expected_checksum');
+  });
+
+  it('says when the lookup failed, holds Append back, and checks again on request', async () => {
+    let down = false;
+    const transport = fakeTransport({
+      read: () => (down ? new ApiError(503, 'unavailable', 'The server is busy.') : NOTE_READ),
+    });
+    const { user } = setup(request('new'), { transport });
+    const dialog = await screen.findByRole('dialog', { name: 'New observation' });
+    await opened(transport);
+    down = true;
+    const note = within(dialog).getByLabelText('Note');
+    await user.type(note, ' ');
+    await user.type(note, '{Backspace}');
+    await user.clear(note);
+    await user.type(note, 'notes/other.md');
+    const again = await within(dialog).findByRole('button', { name: 'Check again' });
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'Whether this note exists could not be checked: try again.',
+    );
+    expect(transport.appends()).toEqual([]);
+
+    down = false;
+    await user.click(again);
+    expect(await within(dialog).findByText(/Appends to/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
+  });
+});
+
 describe('the write session', () => {
   it('ends the session on Cancel and on Escape', async () => {
     const first = setup(request('endorse', 0));

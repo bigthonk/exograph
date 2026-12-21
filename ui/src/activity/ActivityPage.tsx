@@ -250,6 +250,8 @@ function WriteRow({
             <span className="text-fg">{write.vault}</span>
             {' · '}
             <Link
+              // A write with no line the caller reads still has a place for j and k.
+              ref={first ? undefined : linkRef}
               to={inspectHref({ vault: write.vault, note: write.note })}
               className="underline-offset-2 hover:text-fg hover:underline"
             >

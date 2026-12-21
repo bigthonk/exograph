@@ -238,6 +238,20 @@ describe('agent activity', () => {
     expect(firstLinks[0]).toHaveFocus();
   });
 
+  it('moves onto and past a write with no line the caller reads', async () => {
+    const [w1, w2] = WRITES;
+    if (!w1 || !w2) throw new Error('fixture');
+    const hidden = { ...w1, write_id: 'w-0011', lines: [] };
+    const { user } = renderActivity(() => ({ items: [w1, hidden, w2], more: false }));
+    await screen.findByRole('list', { name: 'Agent writes' });
+    const [a, b, c] = rows();
+    if (!a || !b || !c) throw new Error('three rows');
+    await user.keyboard('jj');
+    expect(within(b).getByRole('link', { name: 'refund-window' })).toHaveFocus();
+    await user.keyboard('j');
+    expect(within(c).getAllByRole('link', { name: /^Open line/ })[0]).toHaveFocus();
+  });
+
   it('pages with Load more', async () => {
     const { user, asks } = renderActivity((_, page) =>
       page.cursor === 'next'

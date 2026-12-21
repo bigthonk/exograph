@@ -8,7 +8,7 @@ import { ApiError } from '../api/client';
 import type { AppendResult, ReadResult } from '../api/generated';
 import type { ComposeRequest } from '../provenance';
 import { noteTitle, textByLine } from '../provenance';
-import { appendArgs, initialDraft, type Draft, type DraftField } from './draft';
+import { appendArgs, initialDraft, withNoteChange, type Draft, type DraftField } from './draft';
 import { useWriteTransport } from './transport';
 
 /** A session idle this long is opened again before a write: the server ends it at five minutes. */
@@ -145,7 +145,7 @@ export function useComposer(request: ComposeRequest): Composer {
 
   const setDraft = useCallback((update: (draft: Draft) => Draft) => {
     setDraftState((d) => {
-      const next = update(d);
+      const next = withNoteChange(d, update(d));
       draftRef.current = next;
       return next;
     });
@@ -232,7 +232,7 @@ export function useComposer(request: ComposeRequest): Composer {
         }
         const problem = describeWriteError(error, d.vault);
         setNote({ state: 'failed', problem });
-        if (d.kind === 'new') setDraft((x) => ({ ...x, noteMode: 'unknown' }));
+        if (d.kind === 'new') setDraft((x) => ({ ...x, noteMode: 'failed' }));
         throw error;
       }
     },
