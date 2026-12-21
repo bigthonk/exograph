@@ -255,7 +255,7 @@ take_app b (x ∷ xs) ys =
     let p : b + suc (length xs) ≡ suc (b + length xs) = omega in
     ap (λ m. take m (x ∷ (xs ++ ys))) p ∙ ap (λ r. x ∷ r) (take_app b xs ys)
 
-drop_app : {A : Type 0} (a : ℕ) (xs ys : List A) → drop (a + length xs) (xs ++ ys) ≡ drop a ys
+pub drop_app : {A : Type 0} (a : ℕ) (xs ys : List A) → drop (a + length xs) (xs ++ ys) ≡ drop a ys
 drop_app a [] ys = let p : a + 0 ≡ a = omega in ap (λ m. drop m ys) p
 drop_app a (x ∷ xs) ys =
     let p : a + suc (length xs) ≡ suc (a + length xs) = omega in
@@ -264,7 +264,7 @@ drop_app a (x ∷ xs) ys =
 take_app' : {A : Type 0} (n b : ℕ) (xs ys : List A) → n ≡ b + length xs → take n (xs ++ ys) ≡ xs ++ take b ys
 take_app' n b xs ys is = ap (λ m. take m (xs ++ ys)) is ∙ take_app b xs ys
 
-drop_app' : {A : Type 0} (n a : ℕ) (xs ys : List A) → n ≡ a + length xs → drop n (xs ++ ys) ≡ drop a ys
+pub drop_app' : {A : Type 0} (n a : ℕ) (xs ys : List A) → n ≡ a + length xs → drop n (xs ++ ys) ≡ drop a ys
 drop_app' n a xs ys is = ap (λ m. drop m (xs ++ ys)) is ∙ drop_app a xs ys
 
 pub get_app_lt : {A : Type 0} (xs ys : List A) (j : ℕ) → j < length xs → get_elem? (xs ++ ys) j ≡ get_elem? xs j
@@ -278,7 +278,7 @@ get_app_ge (x ∷ xs) ys j =
     let p : j + suc (length xs) ≡ suc (j + length xs) = omega in
     ap (get_elem? (x ∷ (xs ++ ys))) p ∙ get_app_ge xs ys j
 
-take_suc_get : {A : Type 0} (xs : List A) (d : ℕ) (x : A) → get_elem? xs d ≡ some x
+pub take_suc_get : {A : Type 0} (xs : List A) (d : ℕ) (x : A) → get_elem? xs d ≡ some x
     → take (suc d) xs ≡ take d xs ++ (x ∷ [])
 take_suc_get [] _ x found = absurd (none-ne-some x found)
 take_suc_get (y ∷ _) zero x found = let same : y ≡ x = cc found in ap (λ z. z ∷ []) same

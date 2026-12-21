@@ -31,6 +31,7 @@ from Rattle.exo_config_rt.crate.given use
     init-toml_string-given,
     lexer-basic_string_end-given,
     lexer-lex-given,
+    lexer-next_token-given,
     lexer-literal_string_end-given,
     lexer-ml_string_end-given,
     init-impl-NewRoot-config_text-given,
@@ -60,7 +61,7 @@ from Rattle.exo_config_rt.crate.given use
     value-impl-fmt-Debug-for-Table-fmt-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
-    EntriesWithin, FlatLine, FlatOk, nth_token, event_of_token, flat_tokens, LinesDone, flat_events, render, IdFresh, IdsUnique, KeyString, KeysClosed, KeysFrom, Nested, solid_from, waiting_after, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
+    EntriesWithin, FlatLine, FlatOk, AllBytes, bare_byte, text_byte, nth_token, event_of_token, flat_tokens, LinesDone, flat_events, render, IdFresh, IdsUnique, KeyString, KeysClosed, KeysFrom, Nested, solid_from, waiting_after, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
     value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
     commit_seconds_key, digits_value, entry_natural, entry_setting, entry_string, last_of, max_text_bytes_key,
     poll_seconds_key,
@@ -143,7 +144,9 @@ value-impl-fmt-Debug-for-Table-fmt-size self _ = size_table self.now
 
 abbrev pub lexer-literal_string_end {𝓁} : lexer-literal_string_end-given {𝓁, _}
 lexer-literal_string_end = record {
-  loop-at = λ now. now.at-initial ≤ now.at;
+  loop-at = λ now. (now.at-initial ≤ now.at)
+    × ((text rest : List ℕ) → drop now.start now.bytes.now ≡ 39 ∷ (text ++ (39 ∷ rest)) → AllBytes text_byte text
+        → (now.at-initial ≡ now.start + 1) × (now.at ≤ now.start + 1 + length text));
   loop-at-measure = λ now. length now.bytes - now.at;
 }
 
@@ -161,13 +164,22 @@ lexer-ml_string_end = record {
 
 abbrev pub lexer-lex {𝓁} : lexer-lex-given {𝓁, _}
 lexer-lex = record {
-  loop-at = λ now. ⊤;
+  loop-at = λ now. (lines : List FlatLine) → FlatOk lines → now.bytes.now ≡ render lines
+    → (i : ℕ) × (i ≤ 6 * length lines) × (now.tokens ≡ take i (flat_tokens lines 0))
+      × (t : lexer-Token) × (nth_token (flat_tokens lines 0) i ≡ Some t) × (now.at ≡ t.span.start);
   loop-at-measure = λ now. length now.bytes - now.at;
-  loop-end = λ now. now.at < now.end;
+}
+
+abbrev pub lexer-next_token {𝓁} : lexer-next_token-given {𝓁, _}
+lexer-next_token = record {
+  loop-end = λ now. (now.at < now.end) × (now.end ≤ length now.bytes.now)
+    × ((rest : List ℕ) (c : ℕ) → drop now.at now.bytes.now ≡ 32 ∷ (c ∷ rest) → 33 ≤ c → now.end ≡ now.at + 1);
   loop-end-measure = λ now. length now.bytes - now.end;
-  loop-end-in-Comment = λ now. now.at < now.end;
+  loop-end-in-Comment = λ now. (now.at < now.end) × (now.end ≤ length now.bytes.now);
   loop-end-in-Comment-measure = λ now. length now.bytes - now.end;
-  loop-end-in-Atom = λ now. now.at < now.end;
+  loop-end-in-Atom = λ now. (now.at < now.end) × (now.end ≤ length now.bytes.now)
+    × ((key rest : List ℕ) → drop now.at now.bytes.now ≡ key ++ (32 ∷ rest) → 0 < length key → AllBytes bare_byte key
+        → now.end ≤ now.at + length key);
   loop-end-in-Atom-measure = λ now. length now.bytes - now.end;
 }
 

@@ -783,6 +783,10 @@ abbrev pub flat_tokens : List FlatLine → ℕ → List lexer-Token
 flat_tokens [] o = token_at types.lexer-TokenKind.Eof o o ∷ []
 flat_tokens (line ∷ rest) o = line_tokens line o ++ flat_tokens rest (o + line_length line)
 
+-- The byte at `i`.
+abbrev pub nth_byte : List ℕ → ℕ → Option ℕ
+nth_byte bytes i = get_elem? bytes i
+
 -- The token at `i`.
 abbrev pub nth_token : List lexer-Token → ℕ → Option lexer-Token
 nth_token tokens i = get_elem? tokens i

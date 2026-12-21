@@ -1,0 +1,675 @@
+-- The subset of TOML that `Parses` names (specs/Lib.antt): what the lexer makes of
+-- its text.
+from Rattle.core.specs.Lemmas.Auto use auto
+from RattleGenerated.Prelude use ThisTarget
+mod Lex {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exo_config_rt.crate.needs use
+    lexer-starts_with-returns-clause-prefix-goal,
+    lexer-literal_string_end-returns-then-bytes-eq39-clause-closed-goal,
+    lexer-literal_string_end-returns-then-bytes-eq10-clause-closed-goal,
+    lexer-literal_string_end-loop-at-preserved-goal,
+    lexer-byte_at-returns-clause-got-goal,
+    lexer-next_token-returns-clause-equals-goal,
+    lexer-next_token-returns-clause-newline-goal,
+    lexer-next_token-returns-clause-space_equals-goal,
+    lexer-next_token-returns-clause-space_quote-goal,
+    lexer-next_token-returns-clause-key-goal,
+    lexer-next_token-returns-clause-literal-goal,
+    lexer-next_token-returns-clause-moves-goal,
+    lexer-next_token-loop-end-preserved-goal,
+    lexer-next_token-loop-end-in-Atom-preserved-goal,
+    lexer-lex-loop-at-init-goal,
+    lexer-lex-loop-at-preserved-goal,
+    lexer-lex-returns-clause-flat-goal
+from Rattle.exo_config_rt.types use lexer-Token
+use Rattle.exo_config_rt.types as types
+from Rattle.exo_config_rt.specs use AllBytes, FlatLine, FlatOk, bare_byte, text_byte, render, render_line, line_length,
+    flat_tokens, line_tokens, token_at
+from Rattle.exo_config_rt.crate.proofs.Tokens use line_token, tokens_end
+from Rattle.exo_config_rt.crate.proofs.Flat use drop_app, drop_app', take_suc_get, take_all, get_below, render_at, line_len, within, beyond, gets_some, gets_none, get_app_lt, get_app_ge, len_app, app_assoc
+from RattleGenerated.Prelude use Bool, false, inl, inr, true, ◌⊎◌
+from native.List use drop, get_elem?, length, take
+from std.Option use none, none-ne-some, some
+from std.List use List, [], ◌++◌, ◌∷◌
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Bytes at a place
+
+drop_get : {A : Type 0} (xs : List A) (s k : ℕ) → get_elem? (drop s xs) k ≡ get_elem? xs (s + k)
+drop_get xs zero k = ap (get_elem? xs) (let z : k ≡ 0 + k = omega in z)
+drop_get [] (suc _) _ = refl
+drop_get (x ∷ xs) (suc s) k = drop_get xs s k ∙ ap (get_elem? (x ∷ xs)) (let z : suc (s + k) ≡ suc s + k = omega in z)
+
+-- The byte `k` places after `s`, when the bytes from `s` are `ys`.
+byte_after : (xs ys : List ℕ) (s k : ℕ) → drop s xs ≡ ys → get_elem? xs (s + k) ≡ get_elem? ys k
+byte_after xs ys s k is = sym (drop_get xs s k) ∙ ap (λ l. get_elem? l k) is
+
+all_at : (ok : ℕ → Bool) (xs : List ℕ) (k c : ℕ) → AllBytes ok xs → get_elem? xs k ≡ some c → ok c ≡ true
+all_at _ [] _ c _ found = absurd (none-ne-some c found)
+all_at ok (x ∷ _) zero c all found = let same : x ≡ c = cc found in subst (λ b. ok b ≡ true) same all.0
+all_at ok (_ ∷ rest) (suc k) c all found = all_at ok rest k c all.1 found
+
+lt_or_eq : (d n : ℕ) → d ≤ n → (d < n) ⊎ (d ≡ n)
+lt_or_eq zero zero _ = inr refl
+lt_or_eq zero (suc _) _ = inl omega
+lt_or_eq (suc _) zero le = let no : ⊥ = omega in absurd no
+lt_or_eq (suc d) (suc n) le = elim (lt_or_eq d n omega) [
+  | inl small ↦ inl omega
+  | inr same ↦ inr (ap suc same)
+]
+
+-- ---- A literal string
+
+-- Inside a literal string `'text'`: a byte of the text, then the closing quote.
+in_literal : (bytes text rest : List ℕ) (s k c : ℕ) → drop s bytes ≡ 39 ∷ (text ++ (39 ∷ rest))
+    → AllBytes text_byte text → k < length text → get_elem? bytes (s + 1 + k) ≡ some c → text_byte c ≡ true
+in_literal bytes text rest s k c d all small got =
+    let here = byte_after bytes _ s (suc k) d in
+    let inside = get_app_lt {𝓁} text (39 ∷ rest) k small in
+    let index : s + 1 + k ≡ s + suc k = omega in
+    all_at text_byte text k c all (sym inside ∙ sym here ∙ ap (get_elem? bytes) (sym index) ∙ got)
+
+closing_quote : (bytes text rest : List ℕ) (s : ℕ) → drop s bytes ≡ 39 ∷ (text ++ (39 ∷ rest))
+    → get_elem? bytes (s + 1 + length text) ≡ some 39
+closing_quote bytes text rest s d =
+    let here = byte_after bytes _ s (suc (0 + length text)) d in
+    let after = get_app_ge {𝓁} text (39 ∷ rest) 0 in
+    let index : s + 1 + length text ≡ s + suc (0 + length text) = omega in
+    ap (get_elem? bytes) index ∙ here ∙ after
+
+pub lexer-literal_string_end-returns-then-bytes-eq39-clause-closed : lexer-literal_string_end-returns-then-bytes-eq39-clause-closed-goal {𝓁}
+lexer-literal_string_end-returns-then-bytes-eq39-clause-closed known text rest d all =
+    let s = known.args.start in
+    let at = known.loop-at.at in
+    let inv = known.loop-at.invariant.1 text rest d all in
+    let low = known.loop-at.invariant.0 in
+    let c = known.element-bytes.value in
+    elim (lt_or_eq (at - (s + 1)) (length text) (let i = inv.1 in omega)) [
+  | inl small ↦
+      let got : get_elem? known.args.bytes.now (s + 1 + (at - (s + 1))) ≡ some c =
+          ap (get_elem? known.args.bytes.now) (let i = inv.0 in omega) ∙ known.element-bytes.is in
+      let ok = in_literal known.args.bytes.now text rest s (at - (s + 1)) c d all small got in
+      let quote = known.if-bytes-eq39.is in
+      absurd (grind (ok, quote))
+  | inr same ↦ let i = inv.0 in omega
+]
+
+pub lexer-literal_string_end-returns-then-bytes-eq10-clause-closed : lexer-literal_string_end-returns-then-bytes-eq10-clause-closed-goal {𝓁}
+lexer-literal_string_end-returns-then-bytes-eq10-clause-closed known text rest d all =
+    let s = known.args.start in
+    let at = known.loop-at.at in
+    let inv = known.loop-at.invariant.1 text rest d all in
+    let low = known.loop-at.invariant.0 in
+    let c = known.element-bytes.value in
+    let feed = known.if-bytes-eq10.is in
+    absurd (elim (lt_or_eq (at - (s + 1)) (length text) (let i = inv.1 in omega)) [
+  | inl small ↦
+      let got : get_elem? known.args.bytes.now (s + 1 + (at - (s + 1))) ≡ some c =
+          ap (get_elem? known.args.bytes.now) (let i = inv.0 in omega) ∙ known.element-bytes.is in
+      let ok = in_literal known.args.bytes.now text rest s (at - (s + 1)) c d all small got in
+      grind (ok, feed)
+  | inr same ↦
+      let q = closing_quote known.args.bytes.now text rest s d in
+      let got : get_elem? known.args.bytes.now (s + 1 + length text) ≡ some c =
+          ap (get_elem? known.args.bytes.now) (let i = inv.0 in omega) ∙ known.element-bytes.is in
+      let both : c ≡ 39 = cc (sym got ∙ q) in
+      grind (both, feed)
+])
+
+pub lexer-literal_string_end-loop-at-preserved : lexer-literal_string_end-loop-at-preserved-goal {𝓁}
+lexer-literal_string_end-loop-at-preserved known =
+    let s = known.args.start in
+    let at = known.loop-at.at in
+    let low = known.loop-at.invariant.0 in
+    let c = known.element-bytes.value in
+    (let a = known.at.is in omega,
+     λ text rest d all.
+       let inv = known.loop-at.invariant.1 text rest d all in
+       let next = known.at.is in
+       (inv.0,
+        elim (lt_or_eq (at - (s + 1)) (length text) (let i = inv.1 in omega)) [
+          | inl small ↦ let i = inv.0 in omega
+          | inr same ↦
+              let q = closing_quote known.args.bytes.now text rest s d in
+              let got : get_elem? known.args.bytes.now (s + 1 + length text) ≡ some c =
+                  ap (get_elem? known.args.bytes.now) (let i = inv.0 in omega) ∙ known.element-bytes.is in
+              let both : c ≡ 39 = cc (sym got ∙ q) in
+              let not = known.if-bytes-eq39.is in
+              absurd (not both)
+        ]))
+
+take_length : {A : Type 0} (xs : List A) (e : ℕ) → take (length (take e xs)) xs ≡ take e xs
+take_length _ zero = refl
+take_length [] (suc _) = refl
+take_length (x ∷ xs) (suc e) = ap (λ r. x ∷ r) (take_length xs e)
+
+-- `xs[a..e]` is the first bytes after `a`, as many as it has.
+take_cut : {A : Type 0} (xs : List A) (a e : ℕ) → take (length (drop a (take e xs))) (drop a xs) ≡ drop a (take e xs)
+take_cut xs zero e = take_length xs e
+take_cut [] (suc _) zero = refl
+take_cut [] (suc _) (suc _) = refl
+take_cut (_ ∷ _) (suc _) zero = refl
+take_cut (_ ∷ xs) (suc a) (suc e) = take_cut xs a e
+
+pub lexer-starts_with-returns-clause-prefix : lexer-starts_with-returns-clause-prefix-goal {𝓁}
+lexer-starts_with-returns-clause-prefix known holds = elim known.match-get.branch [
+  | inl way ↦
+      let picked = gets_some {𝓁} known.get.result way.in-Some.field-0 known.get.ensures.value way.in-Some.is in
+      let part = way.in-Some.field-0.now in
+      let bytes = known.args.bytes.now in
+      let text = known.args.text.now in
+      let same : list_eq (λ x y. is_eq (nat_cmp x y)) part text ≡ true = sym way.eq.ensures.value ∙ sym way.value-is ∙ holds in
+      let equal : part ≡ text = (same_bytes part text).0 same in
+      let cut : part ≡ drop known.args.at (take known.saturating_add.result bytes) = picked in
+      ap (λ t. take (length t) (drop known.args.at bytes)) (sym equal)
+        ∙ ap (λ t. take (length t) (drop known.args.at bytes)) cut
+        ∙ take_cut bytes known.args.at known.saturating_add.result
+        ∙ sym cut ∙ equal
+  | inr way ↦ absurd (cc (sym holds ∙ way.value-is))
+]
+
+-- ---- One token
+
+first_byte : (bytes ys : List ℕ) (at c : ℕ) → drop at bytes ≡ c ∷ ys → get_elem? bytes at ≡ some c
+first_byte bytes ys at c d = ap (get_elem? bytes) (let z : at ≡ at + 0 = omega in z) ∙ byte_after bytes (c ∷ ys) at 0 d
+
+pub lexer-byte_at-returns-clause-got : lexer-byte_at-returns-clause-got-goal {𝓁}
+lexer-byte_at-returns-clause-got known = elim known.match-get.branch [
+  | inl way ↦
+      way.value-is ∙ sym (gets_some {𝓁} known.get.result way.in-Some.field-0 known.get.ensures.value way.in-Some.is)
+  | inr way ↦
+      way.value-is ∙ sym (beyond {𝓁} known.args.bytes.now known.args.at
+        (gets_none {𝓁} known.get.result known.get.ensures.value way.in-None.is))
+]
+
+pub lexer-next_token-returns-clause-equals : lexer-next_token-returns-clause-equals-goal {𝓁}
+lexer-next_token-returns-clause-equals known rest d =
+    let b_is : known.element-bytes.value ≡ 61 =
+        cc (sym known.element-bytes.is ∙ first_byte known.args.bytes.now rest known.args.at 61 d) in
+    let kind : known.match-b.kind ≡ types.lexer-TokenKind.Equals = grind (auto, b_is) in
+    let end : known.match-kind.end ≡ known.args.at + 1 = grind (auto, kind) in
+    grind (auto, kind, end, known.new.ensures.value)
+
+pub lexer-next_token-returns-clause-newline : lexer-next_token-returns-clause-newline-goal {𝓁}
+lexer-next_token-returns-clause-newline known rest d =
+    let b_is : known.element-bytes.value ≡ 10 =
+        cc (sym known.element-bytes.is ∙ first_byte known.args.bytes.now rest known.args.at 10 d) in
+    let kind : known.match-b.kind ≡ types.lexer-TokenKind.Newline = grind (auto, b_is) in
+    let end : known.match-kind.end ≡ known.args.at + 1 = grind (auto, kind, b_is) in
+    grind (auto, kind, end, known.new.ensures.value)
+
+pub lexer-next_token-returns-clause-space_equals : lexer-next_token-returns-clause-space_equals-goal {𝓁}
+lexer-next_token-returns-clause-space_equals known rest d =
+    let b_is : known.element-bytes.value ≡ 32 =
+        cc (sym known.element-bytes.is ∙ first_byte known.args.bytes.now (61 ∷ rest) known.args.at 32 d) in
+    let kind : known.match-b.kind ≡ types.lexer-TokenKind.Whitespace = grind (auto, b_is) in
+    let end : known.match-kind.end ≡ known.args.at + 1 = elim known.match-kind.branch [
+      | inl way ↦ way.end-is ∙ way.loop-end.invariant.2 rest 61 d omega
+      | inr other ↦ absurd (grind (auto, kind, other))
+    ] in
+    grind (auto, kind, end, known.new.ensures.value)
+
+pub lexer-next_token-returns-clause-space_quote : lexer-next_token-returns-clause-space_quote-goal {𝓁}
+lexer-next_token-returns-clause-space_quote known rest d =
+    let b_is : known.element-bytes.value ≡ 32 =
+        cc (sym known.element-bytes.is ∙ first_byte known.args.bytes.now (39 ∷ rest) known.args.at 32 d) in
+    let kind : known.match-b.kind ≡ types.lexer-TokenKind.Whitespace = grind (auto, b_is) in
+    let end : known.match-kind.end ≡ known.args.at + 1 = elim known.match-kind.branch [
+      | inl way ↦ way.end-is ∙ way.loop-end.invariant.2 rest 39 d omega
+      | inr other ↦ absurd (grind (auto, kind, other))
+    ] in
+    grind (auto, kind, end, known.new.ensures.value)
+
+-- The bytes of a key, then the space after it.
+in_key : (bytes key rest : List ℕ) (s k c : ℕ) → drop s bytes ≡ key ++ (32 ∷ rest)
+    → AllBytes bare_byte key → k < length key → get_elem? bytes (s + k) ≡ some c → bare_byte c ≡ true
+in_key bytes key rest s k c d all small got =
+    let here = byte_after bytes _ s k d in
+    let inside = get_app_lt {𝓁} key (32 ∷ rest) k small in
+    all_at bare_byte key k c all (sym inside ∙ sym here ∙ got)
+
+space_after_key : (bytes key rest : List ℕ) (s : ℕ) → drop s bytes ≡ key ++ (32 ∷ rest)
+    → get_elem? bytes (s + length key) ≡ some 32
+space_after_key bytes key rest s d =
+    let here = byte_after bytes _ s (0 + length key) d in
+    ap (get_elem? bytes) (let z : s + length key ≡ s + (0 + length key) = omega in z) ∙ here
+      ∙ get_app_ge {𝓁} key (32 ∷ rest) 0
+
+pub lexer-next_token-loop-end-preserved : lexer-next_token-loop-end-preserved-goal {𝓁}
+lexer-next_token-loop-end-preserved known =
+    let inv = known.loop-end.invariant in
+    let v = known.element-bytes-2.value in
+    let step = known.end.is in
+    (let a = inv.0 in omega,
+     let a = known.if-end-len.is in let b = known.len.ensures.value in omega,
+     λ rest c d big.
+       let at1 : known.loop-end.end ≡ known.args.at + 1 = inv.2 rest c d big in
+       let there = byte_after known.args.bytes.now (32 ∷ (c ∷ rest)) known.args.at 1 d in
+       let same : v ≡ c = cc (sym known.element-bytes-2.is ∙ ap (get_elem? known.args.bytes.now) at1 ∙ there) in
+       absurd (elim known.after-if-bytes-eq32.branch [
+         | inl way ↦ let e = way.if-bytes-eq32.is in omega
+         | inr way ↦ let e = way.if-bytes-eq9.is in omega
+       ]))
+
+pub lexer-next_token-loop-end-in-Atom-preserved : lexer-next_token-loop-end-in-Atom-preserved-goal {𝓁}
+lexer-next_token-loop-end-in-Atom-preserved known =
+    let inv = known.loop-end-in-Atom.invariant in
+    let v = known.element-bytes-2.value in
+    let step = known.end.is in
+    (let a = inv.0 in omega,
+     let a = known.if-end-len-in-Atom.is in let b = known.len-in-Atom.ensures.value in omega,
+     λ key rest d nonempty all.
+       let up = inv.2 key rest d nonempty all in
+       elim (lt_or_eq known.loop-end-in-Atom.end (known.args.at + length key) up) [
+         | inl small ↦ omega
+         | inr same ↦
+             let space = space_after_key known.args.bytes.now key rest known.args.at d in
+             let is32 : v ≡ 32 = cc (sym known.element-bytes-2.is ∙ ap (get_elem? known.args.bytes.now) same ∙ space) in
+             let holds = known.starts_a_token.ensures.space is32 in
+             absurd (cc (sym holds ∙ known.if-not-starts_a_token.is))
+       ])
+
+pub lexer-next_token-returns-clause-key : lexer-next_token-returns-clause-key-goal {𝓁}
+lexer-next_token-returns-clause-key known key rest d nonempty all =
+    let at = known.args.at in
+    let bytes = known.args.bytes.now in
+    let first : bare_byte known.element-bytes.value ≡ true =
+        in_key bytes key rest at 0 known.element-bytes.value d all nonempty
+          (ap (get_elem? bytes) (let z : at + 0 ≡ at = omega in z) ∙ known.element-bytes.is) in
+    let kind : known.match-b.kind ≡ types.lexer-TokenKind.Atom = grind (auto, first) in
+    let space = space_after_key bytes key rest at d in
+    let long : at + length key < length bytes = within {𝓁} bytes (at + length key) 32 space in
+    let end : known.match-kind.end ≡ at + length key = elim known.match-kind.branch [
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+          let up = way.loop-end-in-Atom.invariant.2 key rest d nonempty all in
+          way.end-is ∙ elim way.not-then-end-len-in-Atom.branch [
+            | inl out ↦
+                let a = out.if-end-len-in-Atom.is in let b = way.len-in-Atom.ensures.value in
+                absurd (let no : ⊥ = omega in no)
+            | inr stop ↦
+                elim (lt_or_eq way.loop-end-in-Atom.end (at + length key) up) [
+                  | inl small ↦
+                      let bare = in_key bytes key rest at (way.loop-end-in-Atom.end - at) stop.element-bytes-2.value d all
+                          (let a = way.loop-end-in-Atom.invariant.0 in omega)
+                          (ap (get_elem? bytes) (let a = way.loop-end-in-Atom.invariant.0 in omega) ∙ stop.element-bytes-2.is) in
+                      absurd (cc (sym (stop.starts_a_token.ensures.bare bare) ∙ stop.if-not-starts_a_token.is))
+                  | inr same ↦ same
+                ]
+          ]
+      | inl way ↦ absurd (cc (sym kind ∙ way.in-Whitespace.is))
+      | inr (inl way) ↦ absurd (cc (sym kind ∙ way.in-Comment.is))
+      | inr (inr (inl way)) ↦ absurd (cc (sym kind ∙ way.in-Newline.is))
+      | inr (inr (inr (inl way))) ↦ absurd (cc (sym kind ∙ way.in-LiteralString.is))
+      | inr (inr (inr (inr (inl way)))) ↦ absurd (cc (sym kind ∙ way.in-MlLiteralString.is))
+      | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (cc (sym kind ∙ way.in-BasicString.is))
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ absurd (cc (sym kind ∙ way.in-MlBasicString.is))
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ absurd (grind (auto, kind, way.in_default-kind.is))
+    ] in
+    grind (auto, kind, end, known.new.ensures.value)
+
+-- A literal string is not the start of a multi-line one.
+not_three : (bytes text rest : List ℕ) (at : ℕ) → drop at bytes ≡ 39 ∷ (text ++ (39 ∷ (10 ∷ rest)))
+    → AllBytes text_byte text → take 3 (drop at bytes) ≡ 39 ∷ (39 ∷ (39 ∷ [])) → ⊥
+not_three bytes [] rest at d _ three = let same : 39 ∷ (39 ∷ (10 ∷ [])) ≡ 39 ∷ (39 ∷ (39 ∷ [])) = ap (take 3) (sym d) ∙ three in cc same
+not_three bytes (t ∷ text) rest at d all three =
+    let same : 39 ∷ take 2 (t ∷ (text ++ (39 ∷ (10 ∷ rest)))) ≡ 39 ∷ (39 ∷ (39 ∷ [])) = ap (take 3) (sym d) ∙ three in
+    let t39 : t ≡ 39 = cc same in
+    let ok = all.0 in
+    grind (ok, t39)
+
+pub lexer-next_token-returns-clause-literal : lexer-next_token-returns-clause-literal-goal {𝓁}
+lexer-next_token-returns-clause-literal known text rest d all =
+    let at = known.args.at in
+    let bytes = known.args.bytes.now in
+    let b_is : known.element-bytes.value ≡ 39 =
+        cc (sym known.element-bytes.is ∙ first_byte bytes (text ++ (39 ∷ (10 ∷ rest))) at 39 d) in
+    let not3 = not_three bytes text rest at d all in
+    let kind : known.match-b.kind ≡ types.lexer-TokenKind.LiteralString = grind (auto, b_is, not3) in
+    let end : known.match-kind.end ≡ at + length text + 2 = elim known.match-kind.branch [
+      | inr (inr (inr (inl way))) ↦ way.end-is ∙ way.literal_string_end-end.ensures.closed text (10 ∷ rest) d all
+      | inl way ↦ absurd (cc (sym kind ∙ way.in-Whitespace.is))
+      | inr (inl way) ↦ absurd (cc (sym kind ∙ way.in-Comment.is))
+      | inr (inr (inl way)) ↦ absurd (cc (sym kind ∙ way.in-Newline.is))
+      | inr (inr (inr (inr (inl way)))) ↦ absurd (cc (sym kind ∙ way.in-MlLiteralString.is))
+      | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (cc (sym kind ∙ way.in-BasicString.is))
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ absurd (cc (sym kind ∙ way.in-MlBasicString.is))
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ absurd (cc (sym kind ∙ way.in-Atom.is))
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ absurd (grind (auto, kind, way.in_default-kind.is))
+    ] in
+    grind (auto, kind, end, known.new.ensures.value)
+
+pub lexer-next_token-returns-clause-moves : lexer-next_token-returns-clause-moves-goal {𝓁}
+lexer-next_token-returns-clause-moves known = grind (auto, within, known.new.ensures.value)
+
+-- ---- The tokens of lines
+
+drop_nil : {A : Type 0} (k : ℕ) (e : List A) → length e ≡ 0 → drop k e ≡ e
+drop_nil zero _ _ = refl
+drop_nil (suc _) [] _ = refl
+drop_nil (suc _) (_ ∷ _) empty = let no : ⊥ = omega in absurd no
+
+drop_add : {A : Type 0} (xs : List A) (s k : ℕ) → drop (s + k) xs ≡ drop k (drop s xs)
+drop_add xs zero k = ap (λ m. drop m xs) (let z : 0 + k ≡ k = omega in z)
+drop_add [] (suc s) k = ap (λ m. drop m []) (let z : suc s + k ≡ suc (s + k) = omega in z) ∙ sym (drop_nil k [] refl)
+drop_add (x ∷ xs) (suc s) k = ap (λ m. drop m (x ∷ xs)) (let z : suc s + k ≡ suc (s + k) = omega in z) ∙ drop_add xs s k
+
+-- Further into bytes whose part from `s` is `zs ++ ws`.
+drop_into : (xs ys zs ws : List ℕ) (s a n : ℕ) → drop s xs ≡ ys → n ≡ s + (a + length zs) → ys ≡ zs ++ ws
+    → drop n xs ≡ drop a ws
+drop_into xs ys zs ws s a n d is split =
+    ap (λ m. drop m xs) is ∙ drop_add xs s (a + length zs) ∙ ap (drop (a + length zs)) (d ∙ split) ∙ drop_app {𝓁} a zs ws
+
+-- `i` is token `j` of line `d`.
+split6 : (i : ℕ) → (d : ℕ) × (j : ℕ) × (j < 6) × (i ≡ 6 * d + j)
+split6 zero = (0, 0, omega, omega)
+split6 (suc i) =
+    let s = split6 i in
+    let small = s.2 in
+    let e = s.3 in
+    elim (lt_or_eq (s.1 + 1) 6 omega) [
+      | inl more ↦ (s.0, s.1 + 1, more, omega)
+      | inr full ↦ (s.0 + 1, 0, omega, omega)
+    ]
+
+-- What the subset says about line `d`.
+ok_at : (lines : List FlatLine) (d : ℕ) (key text : List ℕ) → FlatOk lines → get_elem? lines d ≡ some (key, text)
+    → (0 < length key) × AllBytes bare_byte key × AllBytes text_byte text
+ok_at [] _ key text _ found = absurd (none-ne-some (key, text) found)
+ok_at ((k, x) ∷ rest) zero key text ok found =
+    let same : (k, x) ≡ (key, text) = cc found in
+    subst (λ (p : FlatLine). (0 < length p.0) × AllBytes bare_byte p.0 × AllBytes text_byte p.1) same (ok.0, ok.1, ok.2)
+ok_at ((k, x) ∷ rest) (suc d) key text ok found = ok_at rest d key text ok.3 found
+
+-- The bytes from the start of line `d`.
+line_bytes : (lines : List FlatLine) (d : ℕ) (key text : List ℕ) → get_elem? lines d ≡ some (key, text)
+    → drop (length (render (take d lines))) (render lines)
+      ≡ key ++ (32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ render (drop (suc d) lines))))))))
+line_bytes lines d key text found =
+    let r = render (drop (suc d) lines) in
+    ap (drop (length (render (take d lines)))) (render_at {𝓁} lines d (key, text) found)
+      ∙ drop_app' {𝓁} (length (render (take d lines))) 0 (render (take d lines)) (render_line (key, text) ++ r)
+          (let z : length (render (take d lines)) ≡ 0 + length (render (take d lines)) = omega in z)
+      ∙ app_assoc {𝓁} key (32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ []))))))) r
+      ∙ ap (λ z. key ++ (32 ∷ (61 ∷ (32 ∷ (39 ∷ z))))) (app_assoc {𝓁} text (39 ∷ (10 ∷ [])) r)
+
+-- `next_token` at the start of token `j` of a line gives that token.
+one_line : (key text rest bytes : List ℕ) (o j at : ℕ) (t r : lexer-Token)
+    → 0 < length key → AllBytes bare_byte key → AllBytes text_byte text
+    → drop o bytes ≡ key ++ (32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest)))))))
+    → get_elem? (line_tokens (key, text) o) j ≡ some t → at ≡ t.span.start
+    → ((key' rest' : List ℕ) → drop at bytes ≡ key' ++ (32 ∷ rest') → 0 < length key' → AllBytes bare_byte key'
+        → r ≡ token_at types.lexer-TokenKind.Atom at (at + length key'))
+    → ((rest' : List ℕ) → drop at bytes ≡ 32 ∷ (61 ∷ rest') → r ≡ token_at types.lexer-TokenKind.Whitespace at (at + 1))
+    → ((rest' : List ℕ) → drop at bytes ≡ 32 ∷ (39 ∷ rest') → r ≡ token_at types.lexer-TokenKind.Whitespace at (at + 1))
+    → ((rest' : List ℕ) → drop at bytes ≡ 61 ∷ rest' → r ≡ token_at types.lexer-TokenKind.Equals at (at + 1))
+    → ((text' rest' : List ℕ) → drop at bytes ≡ 39 ∷ (text' ++ (39 ∷ (10 ∷ rest'))) → AllBytes text_byte text'
+        → r ≡ token_at types.lexer-TokenKind.LiteralString at (at + length text' + 2))
+    → ((rest' : List ℕ) → drop at bytes ≡ 10 ∷ rest' → r ≡ token_at types.lexer-TokenKind.Newline at (at + 1))
+    → r ≡ t
+one_line key text rest bytes o zero at t r nonempty bare texts d found start k se sq e l n =
+    let same : token_at types.lexer-TokenKind.Atom o (o + length key) ≡ t = cc found in
+    let here : at ≡ o = start ∙ ap (λ (x : lexer-Token). x.span.start) (sym same) in
+    k key _ (ap (λ m. drop m bytes) here ∙ d) nonempty bare
+      ∙ ap (λ p. token_at types.lexer-TokenKind.Atom p (p + length key)) here ∙ same
+one_line key text rest bytes o (suc zero) at t r nonempty bare texts d found start k se sq e l n =
+    let same : token_at types.lexer-TokenKind.Whitespace (o + length key) (o + length key + 1) ≡ t = cc found in
+    let here : at ≡ o + length key = start ∙ ap (λ (x : lexer-Token). x.span.start) (sym same) in
+    let y = 32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest)))))) in
+    let d1 : drop at bytes ≡ y = drop_into bytes _ key y o 0 at d omega refl in
+    se _ d1 ∙ ap (λ p. token_at types.lexer-TokenKind.Whitespace p (p + 1)) here ∙ same
+one_line key text rest bytes o (suc (suc zero)) at t r nonempty bare texts d found start k se sq e l n =
+    let same : token_at types.lexer-TokenKind.Equals (o + length key + 1) (o + length key + 2) ≡ t = cc found in
+    let here : at ≡ o + length key + 1 = start ∙ ap (λ (x : lexer-Token). x.span.start) (sym same) in
+    let y = 32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest)))))) in
+    let d2 : drop at bytes ≡ 61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest))))) = drop_into bytes _ key y o 1 at d omega refl in
+    e _ d2 ∙ ap (λ p. token_at types.lexer-TokenKind.Equals p (p + 1)) here
+      ∙ ap (token_at types.lexer-TokenKind.Equals (o + length key + 1)) (let z : o + length key + 1 + 1 ≡ o + length key + 2 = omega in z)
+      ∙ same
+one_line key text rest bytes o (suc (suc (suc zero))) at t r nonempty bare texts d found start k se sq e l n =
+    let same : token_at types.lexer-TokenKind.Whitespace (o + length key + 2) (o + length key + 3) ≡ t = cc found in
+    let here : at ≡ o + length key + 2 = start ∙ ap (λ (x : lexer-Token). x.span.start) (sym same) in
+    let y = 32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest)))))) in
+    let d3 : drop at bytes ≡ 32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest)))) = drop_into bytes _ key y o 2 at d omega refl in
+    sq _ d3 ∙ ap (λ p. token_at types.lexer-TokenKind.Whitespace p (p + 1)) here
+      ∙ ap (token_at types.lexer-TokenKind.Whitespace (o + length key + 2)) (let z : o + length key + 2 + 1 ≡ o + length key + 3 = omega in z)
+      ∙ same
+one_line key text rest bytes o (suc (suc (suc (suc zero)))) at t r nonempty bare texts d found start k se sq e l n =
+    let same : token_at types.lexer-TokenKind.LiteralString (o + length key + 3) (o + length key + length text + 5) ≡ t = cc found in
+    let here : at ≡ o + length key + 3 = start ∙ ap (λ (x : lexer-Token). x.span.start) (sym same) in
+    let y = 32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest)))))) in
+    let d4 : drop at bytes ≡ 39 ∷ (text ++ (39 ∷ (10 ∷ rest))) = drop_into bytes _ key y o 3 at d omega refl in
+    l text rest d4 texts ∙ ap (λ p. token_at types.lexer-TokenKind.LiteralString p (p + length text + 2)) here
+      ∙ ap (token_at types.lexer-TokenKind.LiteralString (o + length key + 3))
+          (let z : o + length key + 3 + length text + 2 ≡ o + length key + length text + 5 = omega in z)
+      ∙ same
+one_line key text rest bytes o (suc (suc (suc (suc (suc zero))))) at t r nonempty bare texts d found start k se sq e l n =
+    let same : token_at types.lexer-TokenKind.Newline (o + length key + length text + 5) (o + length key + length text + 6) ≡ t = cc found in
+    let here : at ≡ o + length key + length text + 5 = start ∙ ap (λ (x : lexer-Token). x.span.start) (sym same) in
+    let y = 32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ rest)))))) in
+    let d4 : drop (o + length key + 3) bytes ≡ 39 ∷ (text ++ (39 ∷ (10 ∷ rest))) = drop_into bytes _ key y o 3 _ d omega refl in
+    let long : length (39 ∷ text) ≡ suc (length text) = refl in
+    let d5 : drop at bytes ≡ 10 ∷ rest = drop_into bytes _ (39 ∷ text) (39 ∷ (10 ∷ rest)) (o + length key + 3) 1 at d4 omega refl in
+    n rest d5 ∙ ap (λ p. token_at types.lexer-TokenKind.Newline p (p + 1)) here
+      ∙ ap (token_at types.lexer-TokenKind.Newline (o + length key + length text + 5))
+          (let z : o + length key + length text + 5 + 1 ≡ o + length key + length text + 6 = omega in z)
+      ∙ same
+one_line key text rest bytes o (suc (suc (suc (suc (suc (suc _)))))) at t r nonempty bare texts d found start k se sq e l n =
+    absurd (none-ne-some t found)
+
+-- What `next_token` says about its token `r` at `at`.
+abbrev NextAt : List ℕ → ℕ → lexer-Token → Type 0
+NextAt bytes at r =
+    ((key' rest' : List ℕ) → drop at bytes ≡ key' ++ (32 ∷ rest') → 0 < length key' → AllBytes bare_byte key'
+        → r ≡ token_at types.lexer-TokenKind.Atom at (at + length key'))
+    × ((rest' : List ℕ) → drop at bytes ≡ 32 ∷ (61 ∷ rest') → r ≡ token_at types.lexer-TokenKind.Whitespace at (at + 1))
+    × ((rest' : List ℕ) → drop at bytes ≡ 32 ∷ (39 ∷ rest') → r ≡ token_at types.lexer-TokenKind.Whitespace at (at + 1))
+    × ((rest' : List ℕ) → drop at bytes ≡ 61 ∷ rest' → r ≡ token_at types.lexer-TokenKind.Equals at (at + 1))
+    × ((text' rest' : List ℕ) → drop at bytes ≡ 39 ∷ (text' ++ (39 ∷ (10 ∷ rest'))) → AllBytes text_byte text'
+        → r ≡ token_at types.lexer-TokenKind.LiteralString at (at + length text' + 2))
+    × ((rest' : List ℕ) → drop at bytes ≡ 10 ∷ rest' → r ≡ token_at types.lexer-TokenKind.Newline at (at + 1))
+
+at_line : (lines : List FlatLine) (bytes : List ℕ) (d j at : ℕ) (t r : lexer-Token) (line : FlatLine)
+    → get_elem? lines d ≡ some line → FlatOk lines → bytes ≡ render lines → j < 6
+    → get_elem? (flat_tokens lines 0) (6 * d + j) ≡ some t → at ≡ t.span.start → NextAt bytes at r → r ≡ t
+at_line lines bytes d j at t r (key, text) found ok is small got start next =
+    let facts = ok_at lines d key text ok found in
+    let here = line_token {𝓁} lines d j (key, text) found small in
+    let o = length (render (take d lines)) in
+    let d0 : drop o bytes ≡ key ++ (32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ render (drop (suc d) lines)))))))) =
+        ap (drop o) is ∙ line_bytes lines d key text found in
+    one_line key text (render (drop (suc d) lines)) bytes o j at t r facts.0 facts.1 facts.2 d0 (sym here ∙ got) start
+      next.0 next.1 next.2 next.3 next.4 next.5
+
+-- `next_token` at the start of token `i` gives token `i`.
+lex_step : (lines : List FlatLine) (bytes : List ℕ) (i at : ℕ) (t r : lexer-Token)
+    → FlatOk lines → bytes ≡ render lines → i < 6 * length lines
+    → get_elem? (flat_tokens lines 0) i ≡ some t → at ≡ t.span.start → NextAt bytes at r → r ≡ t
+lex_step lines bytes i at t r ok is small got start next =
+    let s = split6 i in
+    let i_is = s.3 in
+    let j_small = s.2 in
+    let below : s.0 < length lines = omega in
+    let line = get_below {𝓁} lines s.0 below in
+    at_line lines bytes s.0 s.1 at t r line.0 line.1 ok is j_small (ap (get_elem? (flat_tokens lines 0)) (sym i_is) ∙ got) start next
+
+tokens_len : (lines : List FlatLine) (o : ℕ) → length (flat_tokens lines o) ≡ 6 * length lines + 1
+tokens_len [] o = refl
+tokens_len ((k, x) ∷ rest) o =
+    let r = tokens_len rest (o + line_length (k, x)) in
+    let a = len_app {𝓁} (line_tokens (k, x) o) (flat_tokens rest (o + line_length (k, x))) in
+    omega
+
+first_start : (lines : List FlatLine) (o : ℕ) (t : lexer-Token) → get_elem? (flat_tokens lines o) 0 ≡ some t → t.span.start ≡ o
+first_start [] o t found =
+    let same : token_at types.lexer-TokenKind.Eof o o ≡ t = cc found in ap (λ (x : lexer-Token). x.span.start) (sym same)
+first_start ((k, x) ∷ rest) o t found =
+    let same : token_at types.lexer-TokenKind.Atom o (o + length k) ≡ t = cc found in ap (λ (x : lexer-Token). x.span.start) (sym same)
+
+-- Each token ends where the next starts.
+chain : (lines : List FlatLine) (o i : ℕ) (t t' : lexer-Token) → get_elem? (flat_tokens lines o) i ≡ some t
+    → get_elem? (flat_tokens lines o) (suc i) ≡ some t' → t.span.end ≡ t'.span.start
+chain [] o zero t t' a b = absurd (none-ne-some t' b)
+chain [] o (suc _) t t' a b = absurd (none-ne-some t a)
+chain ((k, x) ∷ rest) o zero t t' a b =
+    let sa : token_at types.lexer-TokenKind.Atom o (o + length k) ≡ t = cc a in
+    let sb : token_at types.lexer-TokenKind.Whitespace (o + length k) (o + length k + 1) ≡ t' = cc b in
+    ap (λ (y : lexer-Token). y.span.end) (sym sa) ∙ ap (λ (y : lexer-Token). y.span.start) sb
+chain ((k, x) ∷ rest) o (suc zero) t t' a b =
+    let sa : token_at types.lexer-TokenKind.Whitespace (o + length k) (o + length k + 1) ≡ t = cc a in
+    let sb : token_at types.lexer-TokenKind.Equals (o + length k + 1) (o + length k + 2) ≡ t' = cc b in
+    ap (λ (y : lexer-Token). y.span.end) (sym sa) ∙ ap (λ (y : lexer-Token). y.span.start) sb
+chain ((k, x) ∷ rest) o (suc (suc zero)) t t' a b =
+    let sa : token_at types.lexer-TokenKind.Equals (o + length k + 1) (o + length k + 2) ≡ t = cc a in
+    let sb : token_at types.lexer-TokenKind.Whitespace (o + length k + 2) (o + length k + 3) ≡ t' = cc b in
+    ap (λ (y : lexer-Token). y.span.end) (sym sa) ∙ ap (λ (y : lexer-Token). y.span.start) sb
+chain ((k, x) ∷ rest) o (suc (suc (suc zero))) t t' a b =
+    let sa : token_at types.lexer-TokenKind.Whitespace (o + length k + 2) (o + length k + 3) ≡ t = cc a in
+    let sb : token_at types.lexer-TokenKind.LiteralString (o + length k + 3) (o + length k + length x + 5) ≡ t' = cc b in
+    ap (λ (y : lexer-Token). y.span.end) (sym sa) ∙ ap (λ (y : lexer-Token). y.span.start) sb
+chain ((k, x) ∷ rest) o (suc (suc (suc (suc zero)))) t t' a b =
+    let sa : token_at types.lexer-TokenKind.LiteralString (o + length k + 3) (o + length k + length x + 5) ≡ t = cc a in
+    let sb : token_at types.lexer-TokenKind.Newline (o + length k + length x + 5) (o + length k + length x + 6) ≡ t' = cc b in
+    ap (λ (y : lexer-Token). y.span.end) (sym sa) ∙ ap (λ (y : lexer-Token). y.span.start) sb
+chain ((k, x) ∷ rest) o (suc (suc (suc (suc (suc zero))))) t t' a b =
+    let sa : token_at types.lexer-TokenKind.Newline (o + length k + length x + 5) (o + length k + length x + 6) ≡ t = cc a in
+    let e : o + length k + length x + 6 ≡ o + line_length (k, x) = omega in
+    ap (λ (y : lexer-Token). y.span.end) (sym sa) ∙ e ∙ sym (first_start rest (o + line_length (k, x)) t' b)
+chain ((k, x) ∷ rest) o (suc (suc (suc (suc (suc (suc i)))))) t t' a b = chain rest (o + line_length (k, x)) i t t' a b
+
+-- The tokens before the end start inside the text.
+start_below : (lines : List FlatLine) (o i : ℕ) (t : lexer-Token) → i < 6 * length lines
+    → get_elem? (flat_tokens lines o) i ≡ some t → t.span.start < o + length (render lines)
+start_below [] o i t small _ = let no : ⊥ = omega in absurd no
+start_below ((k, x) ∷ rest) o zero t small a =
+    let sa : token_at types.lexer-TokenKind.Atom o (o + length k) ≡ t = cc a in
+    let st : t.span.start ≡ o = ap (λ (y : lexer-Token). y.span.start) (sym sa) in
+    let l1 = len_app {𝓁} (render_line (k, x)) (render rest) in
+    let l2 = line_len {𝓁} (k, x) in
+    omega
+start_below ((k, x) ∷ rest) o (suc zero) t small a =
+    let sa : token_at types.lexer-TokenKind.Whitespace (o + length k) (o + length k + 1) ≡ t = cc a in
+    let st : t.span.start ≡ (o + length k) = ap (λ (y : lexer-Token). y.span.start) (sym sa) in
+    let l1 = len_app {𝓁} (render_line (k, x)) (render rest) in
+    let l2 = line_len {𝓁} (k, x) in
+    omega
+start_below ((k, x) ∷ rest) o (suc (suc zero)) t small a =
+    let sa : token_at types.lexer-TokenKind.Equals (o + length k + 1) (o + length k + 2) ≡ t = cc a in
+    let st : t.span.start ≡ (o + length k + 1) = ap (λ (y : lexer-Token). y.span.start) (sym sa) in
+    let l1 = len_app {𝓁} (render_line (k, x)) (render rest) in
+    let l2 = line_len {𝓁} (k, x) in
+    omega
+start_below ((k, x) ∷ rest) o (suc (suc (suc zero))) t small a =
+    let sa : token_at types.lexer-TokenKind.Whitespace (o + length k + 2) (o + length k + 3) ≡ t = cc a in
+    let st : t.span.start ≡ (o + length k + 2) = ap (λ (y : lexer-Token). y.span.start) (sym sa) in
+    let l1 = len_app {𝓁} (render_line (k, x)) (render rest) in
+    let l2 = line_len {𝓁} (k, x) in
+    omega
+start_below ((k, x) ∷ rest) o (suc (suc (suc (suc zero)))) t small a =
+    let sa : token_at types.lexer-TokenKind.LiteralString (o + length k + 3) (o + length k + length x + 5) ≡ t = cc a in
+    let st : t.span.start ≡ (o + length k + 3) = ap (λ (y : lexer-Token). y.span.start) (sym sa) in
+    let l1 = len_app {𝓁} (render_line (k, x)) (render rest) in
+    let l2 = line_len {𝓁} (k, x) in
+    omega
+start_below ((k, x) ∷ rest) o (suc (suc (suc (suc (suc zero))))) t small a =
+    let sa : token_at types.lexer-TokenKind.Newline (o + length k + length x + 5) (o + length k + length x + 6) ≡ t = cc a in
+    let st : t.span.start ≡ (o + length k + length x + 5) = ap (λ (y : lexer-Token). y.span.start) (sym sa) in
+    let l1 = len_app {𝓁} (render_line (k, x)) (render rest) in
+    let l2 = line_len {𝓁} (k, x) in
+    omega
+start_below ((k, x) ∷ rest) o (suc (suc (suc (suc (suc (suc i)))))) t small a =
+    let ih = start_below rest (o + line_length (k, x)) i t omega a in
+    let l1 = len_app {𝓁} (render_line (k, x)) (render rest) in
+    let l2 = line_len {𝓁} (k, x) in
+    omega
+
+-- Lines of the subset do not start with a byte order mark.
+no_bom : (lines : List FlatLine) → FlatOk lines → take 3 (render lines) ≡ 239 ∷ (187 ∷ (191 ∷ [])) → ⊥
+no_bom [] _ is = cc is
+no_bom (([], x) ∷ rest) ok is = let a = ok.0 in omega
+no_bom (((c ∷ k), x) ∷ rest) ok is =
+    let first : c ≡ 239 = cc is in
+    let b = ok.1.0 in
+    grind (b, first)
+
+-- ---- `lex`
+
+pub lexer-lex-loop-at-init : lexer-lex-loop-at-init-goal {𝓁}
+lexer-lex-loop-at-init known lines ok is =
+    let bytes = known.as_bytes-bytes.result.now in
+    let at0 : known.if-starts_with.at ≡ 0 = elim known.if-starts_with.branch [
+      | inl way ↦
+          let p : take 3 bytes ≡ 239 ∷ (187 ∷ (191 ∷ [])) = known.starts_with.ensures.prefix way.if-starts_with.is in
+          absurd (no_bom lines ok (ap (take 3) (sym is) ∙ p))
+      | inr way ↦ way.at-is
+    ] in
+    let long = tokens_len lines 0 in
+    let t = get_below {𝓁} (flat_tokens lines 0) 0 omega in
+    (0, omega, known.new-tokens.ensures.value, t.0, t.1, at0 ∙ sym (first_start lines 0 t.0 t.1))
+
+pub lexer-lex-loop-at-preserved : lexer-lex-loop-at-preserved-goal {𝓁}
+lexer-lex-loop-at-preserved known lines ok is =
+    let bytes = known.as_bytes-bytes.result.now in
+    let ft = flat_tokens lines 0 in
+    let inv = known.loop-at.invariant lines ok is in
+    let i = inv.0 in
+    let t = inv.3 in
+    let at = known.loop-at.at in
+    let lenb = known.len.ensures.value in
+    let test = known.loop-at-test.is in
+    let small : i < 6 * length lines = elim (lt_or_eq i (6 * length lines) inv.1) [
+      | inl less ↦ less
+      | inr same ↦
+          let got : get_elem? ft (6 * length lines) ≡ some t = ap (get_elem? ft) (sym same) ∙ inv.4 in
+          let eof : token_at types.lexer-TokenKind.Eof (0 + length (render lines)) (0 + length (render lines)) ≡ t =
+              cc (sym (tokens_end {𝓁} lines 0) ∙ got) in
+          let st : t.span.start ≡ 0 + length (render lines) = ap (λ (y : lexer-Token). y.span.start) (sym eof) in
+          let start = inv.5 in
+          let lb : length bytes ≡ length (render lines) = ap length is in
+          let no : ⊥ = omega in absurd no
+    ] in
+    let r = known.next_token-token.result in
+    let ens = known.next_token-token.ensures in
+    let rt : r ≡ t = lex_step lines bytes i at t r ok is small inv.4 inv.5
+        (ens.key, ens.space_equals, ens.space_quote, ens.equals, ens.literal, ens.newline) in
+    let long = tokens_len lines 0 in
+    let t' = get_below {𝓁} ft (suc i) omega in
+    (suc i, omega,
+     known.push.ensures.value ∙ ap (λ ts. ts ++ (r ∷ [])) inv.2 ∙ ap (λ x. take i ft ++ (x ∷ [])) rt
+       ∙ sym (take_suc_get {𝓁} ft i t inv.4),
+     t'.0, t'.1,
+     ap (λ (y : lexer-Token). y.span.end) rt ∙ chain lines 0 i t t'.0 inv.4 t'.1)
+
+pub lexer-lex-returns-clause-flat : lexer-lex-returns-clause-flat-goal {𝓁}
+lexer-lex-returns-clause-flat known lines ok is_in =
+    let bytes = known.as_bytes-bytes.result.now in
+    let is : bytes ≡ render lines = known.as_bytes-bytes.ensures.same ∙ is_in in
+    let ft = flat_tokens lines 0 in
+    let inv = known.loop-at.invariant lines ok is in
+    let i = inv.0 in
+    let t = inv.3 in
+    let lenb = known.len.ensures.value in
+    let test = known.loop-at-test.is in
+    let start = inv.5 in
+    let lb : length bytes ≡ length (render lines) = ap length is in
+    let all : i ≡ 6 * length lines = elim (lt_or_eq i (6 * length lines) inv.1) [
+      | inl less ↦ let below = start_below lines 0 i t less inv.4 in let no : ⊥ = omega in absurd no
+      | inr same ↦ same
+    ] in
+    let got : get_elem? ft (6 * length lines) ≡ some t = ap (get_elem? ft) (sym all) ∙ inv.4 in
+    let eof : token_at types.lexer-TokenKind.Eof (0 + length (render lines)) (0 + length (render lines)) ≡ t =
+        cc (sym (tokens_end {𝓁} lines 0) ∙ got) in
+    let st : t.span.start ≡ 0 + length (render lines) = ap (λ (y : lexer-Token). y.span.start) (sym eof) in
+    let at_end : known.loop-at.at ≡ 0 + length (render lines) = start ∙ st in
+    let pushed : known.borrow-push-2.new
+        ≡ known.loop-at.tokens ++ (token_at types.lexer-TokenKind.Eof (0 + length (render lines)) (0 + length (render lines)) ∷ []) =
+        grind (auto, known.push-2.ensures.value, known.new.ensures.value, at_end) in
+    let long = tokens_len lines 0 in
+    pushed ∙ ap (λ ts. ts ++ (token_at types.lexer-TokenKind.Eof (0 + length (render lines)) (0 + length (render lines)) ∷ [])) inv.2
+      ∙ ap (λ x. take i ft ++ (x ∷ [])) eof
+      ∙ sym (take_suc_get {𝓁} ft i t inv.4)
+      ∙ ap (λ m. take m ft) (let z : suc i ≡ length ft = omega in z)
+      ∙ take_all {𝓁} ft

@@ -873,6 +873,7 @@ pub(crate) fn table_within(table: &Table, limit: usize) -> bool
 /// [`TABLE_DEPTH_LIMIT`] tables and arrays deep.
 pub fn parse(input: &str) -> Result<Table, TomlError>
     ensures depth { (table : _) → result ≡ Ok table → specs.TableWithin specs.table_depth_limit table }
+    ensures parses { (table : _) → result ≡ Ok table → specs.Parses input.now table }
 {
     let tokens = lex(input);
     parse_tokens(input, &tokens)
