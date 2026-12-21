@@ -46,8 +46,9 @@ fn read_text_rs(r: &exo_notes::out::ReadResult) -> String {
 }
 
 /// The spans, caps and detail asked for: whole notes, single lines, spans past the
-/// end, spans that are not spans, caps at 0 and 1, and spans at the top of `u32`.
-const ASKS: [(Option<(u32, u32)>, u32, bool); 16] = [
+/// end, spans that are not spans, caps at 0 and 1, spans at the top of `u32`, and a
+/// cap that saturates past it.
+const ASKS: [(Option<(u32, u32)>, u32, bool); 17] = [
     (None, 1000, false),
     (None, 1000, true),
     (None, 0, true),
@@ -63,6 +64,7 @@ const ASKS: [(Option<(u32, u32)>, u32, bool); 16] = [
     (Some((4294967295, 4294967295)), 1000, false),
     (Some((1095, 1200)), 3, true),
     (Some((1, 1)), 4294967295, false),
+    (Some((2, 5)), 4294967295, false),
     (Some((7, 7)), 1000, true),
 ];
 

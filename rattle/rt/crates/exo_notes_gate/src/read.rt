@@ -76,7 +76,8 @@ pub fn read(
     }
     ensures anchors {
         (r : _) → result ≡ Ok r → (xs : _) → r.anchors ≡ Some xs
-        → (id : ℕ) × specs.PlaceAt gate.now id r.loc × specs.all (λ a. specs.AnchorIn gate.now id a) xs
+        → (id : ℕ) × specs.NoteSeen gate.now id × specs.PlaceAt gate.now id r.loc
+          × specs.all (λ a. specs.AnchorIn gate.now id a) xs
     }
     ensures superseded {
         (r : _) → result ≡ Ok r → specs.all (λ s. specs.all (λ x. specs.Shown gate.now x) s.by) r.superseded
@@ -84,7 +85,8 @@ pub fn read(
     ensures lines {
         (r : _) → result ≡ Ok r → (xs : _) → r.lines ≡ Some xs
         → specs.all (λ l. specs.LineOf gate.now l) xs
-          × ((id : ℕ) × specs.PlaceAt gate.now id r.loc × specs.all (λ l. specs.NoteAt gate.now id l.loc) xs)
+          × ((id : ℕ) × specs.NoteSeen gate.now id × specs.PlaceAt gate.now id r.loc
+             × specs.all (λ l. specs.NoteAt gate.now id l.loc) xs)
     }
 {
     let note = named(gate, vault, name)?;
