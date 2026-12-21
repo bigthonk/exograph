@@ -40,11 +40,12 @@ lowered tree (`show.rt`).
 | `src/show.rt` | Rust | `Debug` for `Hir`, `Look` and the syntax tree's node types, `PartialEq` for `Hir`, `Lowered` and the node types, written out as the derives would |
 | `src/{error,tables}.rt` | Rust | the twin's files (`error.rt` without the three constructors, and with `Error`'s fields `pub(crate)`) |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
 | `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, three answers to open goals |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
 | `proofs/Classes.antt` | | `ClassesBelow` only grows with the count, and holds of collected parts |
+| `proofs/Utf8.antt` | | in UTF-8 text a character that starts at a boundary ends at one; two answers |
 
 Changes from the twin's code, none of them visible from outside:
 
@@ -72,6 +73,11 @@ Changes from the twin's code, none of them visible from outside:
   `ClassSet::contains_code` calls `ranges::in_ranges`. `is_word_ascii` compares code
   points instead of calling `char::is_ascii_alphanumeric`.
 - `next_boundary` (`lib.rs`) moved to `utf8.rt`, and takes the bytes.
+- `is_continuation` is `0x80 ≤ byte < 0xC0` where the twin writes `byte & 0xC0 == 0x80`
+  (the same set), so that the proofs can compare it with `specs.IsBoundary`. The
+  matcher's step decodes through `decode_next`, which is `decode` with the boundary
+  clause, and `search` first calls `text_is_utf8`, which does nothing but state that
+  a `&str` is UTF-8 (it calls `str::chars`, which says so).
 - `hir.rt`, `class.rt`, `unicode.rt` and `ast.rt` became plain Rattle, with
   `#[total]` on every function, and the types that total code drops derive `Drop`. Loops over tables, over
   `ClassSet` ranges and over syntax nodes index them (`for i in 0..xs.len()`);
@@ -144,17 +150,29 @@ Changes from the twin's code, none of them visible from outside:
    total work count; see "Open goals".
 3. **Match offsets.** `vm::search` ensures that a result `(s, e)` has
    `start ≤ s ≤ e ≤ length text`; `find_at` and `find_at_with` ensure the same of the
-   returned `Match`, and `find` that `start ≤ end ≤ length text`. That `s` and `e` fall
-   on character boundaries is not stated (see "Open goals"); `Match::as_str` returns
-   `""` rather than panic if they did not. The proof carries `AllIn start at` over both
+   returned `Match`, and `find` that `start ≤ end ≤ length text`. The proof carries `AllIn start at` over both
    thread lists through the outer loop and `AllIn start next_at` through the inner one.
    `add_thread` ensures that every start in the list after the call lies in any range
    that held every start before the call and its own `start`, and that it only appends
    (the old list is a prefix of the new one). `reset` and `clear` ensure both lists are
    empty. Every `Match` holds `start ≤ end` (a ghost field), and `end()` ensures it.
-4. **UTF-8 bounds.** `decode` ensures a width of 1 to 4 that stays inside the bytes;
+4. **Matches start and end on character boundaries.** `vm::search`, `find`, `find_at`
+   and `find_at_with` ensure `specs.IsBoundary text s` and `specs.IsBoundary text e`
+   (the library's: within the text, and not before a byte `10xx_xxxx`), so slicing
+   the text at a match never splits a character. A search starts at a boundary (it
+   returns `None` otherwise), the skip loop stops at one, and the step moves by
+   `decode`'s width, which is the width the first byte announces (`decode`'s `lead`
+   clause, `specs.lead_width`). In UTF-8 text the character that starts at a boundary
+   ends at one: `boundary-after` in `proofs/Utf8.antt` cuts the text there
+   (`test_cut`), takes its first character from the library's `IsUtf8`, shows that its
+   first byte announces the length of its encoding (`lead-encode`), and finds the rest
+   UTF-8 again (`before_suffix`). Every thread starts at a boundary: `add_thread`
+   ensures that every start of the list after the call is one if those before were and
+   its own `start` is (`specs.AllBoundaries`), and the outer loop carries that over
+   both lists with the boundary of `at` and the UTF-8 of the text.
+5. **UTF-8 bounds.** `decode` ensures a width of 1 to 4 that stays inside the bytes;
    `next_boundary` ensures it moves forward and stays within the text.
-5. **The compiler terminates, never panics, and builds a well-formed program.** Every
+6. **The compiler terminates, never panics, and builds a well-formed program.** Every
    function of `compile.rt` is `#[total]`. The recursion over the tree (`emit_hir`,
    `emit_concat`, `emit_alt`, `emit_repeat`, `emit_at_least`, `emit_plus`, and
    `nullable`) has the size `4 × hir_size` (`proofs/Invariants.antt`), where
@@ -169,7 +187,7 @@ Changes from the twin's code, none of them visible from outside:
    if every jump of the old program stayed at or before its end and its length was
    within the limit, the same holds of the new one. `compile` starts from the empty
    program, for which both hold. `emit_repeat`'s truncation of an empty body is covered by the same relation.
-6. **Lowering terminates, never panics, and refers only to classes it made.** Every
+7. **Lowering terminates, never panics, and refers only to classes it made.** Every
    function of `hir.rt`, `class.rt` and `unicode.rt` is `#[total]`. The recursion over
    the syntax tree has the sizes `2 × ast_size + 1` (`Lowering::lower`),
    `2 × repetition_size + 2`, `2 × group_size + 2` and `2 × ast_sizes + 2` (the methods
@@ -183,7 +201,7 @@ Changes from the twin's code, none of them visible from outside:
    (`specs.ListBelow`), which stays true as later parts add classes. `ast_size` counts
    the nodes of bracketed classes too, and is also the size by which a syntax tree is
    dropped and cloned.
-7. **The parser terminates and never panics.** Every function of `parse.rt` is
+8. **The parser terminates and never panics.** Every function of `parse.rt` is
    `#[total]`. Nothing recurses: open groups and classes are on explicit stacks. Every
    method that takes the parser by `&mut` ensures `specs.Moved` (the characters stay,
    and the position never moves back), and the methods that read an item (`bump`,
@@ -197,14 +215,14 @@ Changes from the twin's code, none of them visible from outside:
    `maybe_parse_ascii_class`) have the measure `length chars - index`, and the `for`
    loops end with their range or iterator.
    `parse_with` ensures that it accepts no pattern longer than `pattern_limit`.
-8. **`find_iter` ends.** `Matches` gives `Iterator`'s `next_gives` and `remaining`
+9. **`find_iter` ends.** `Matches` gives `Iterator`'s `next_gives` and `remaining`
    (`specs.matches_gives`, `specs.matches_remaining`): each match that `next` returns
    lowers `matches_left = 2 × (length text + 1 - at) + (0 if the last match ended at
    at, else 1)`. A match either moves `at` forward, or is the one empty match allowed
    where the last match did not end; after an empty match where the last one ended,
    `next` moves on by `next_boundary`, which moves forward. So a `for` loop over
    `find_iter` is total: `count_matches` is one.
-9. **Memory safety and no IO in the rest.** The dialect files are proved free of
+10. **Memory safety and no IO in the rest.** The dialect files are proved free of
    undefined behaviour, as in the twin, and, under the plain root, of IO; their checked
    operations abort rather than corrupt.
 
@@ -219,7 +237,9 @@ refused. A `Hir::Class` one past the last class in `Lowering::class`, and a
 `lower_with` that returns no classes, fail the build at `ClassesBelow`. A `|` that does
 not move past itself fails at the parser loop's measure (`items-smaller`), a `bump` that
 does not move fails at `Advances`, and a `parse_with` without its limit check fails at
-its `limit` clause. A planted change of behaviour (`$` under `m` before `\r` instead of `\n`)
+its `limit` clause. A search that does not check that it starts at a boundary, and a
+`decode` that gives a two-byte character a width of 3, fail at the boundary answer and at
+`decode`'s `lead` clause. A planted change of behaviour (`$` under `m` before `\r` instead of `\n`)
 fails the differential tests. So does a wrap of the generation counter that skips
 resetting the marks.
 
@@ -267,17 +287,14 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 - **The thread set as a set.** That `contains` after `clear` is false for every
   instruction (every mark is below the new generation) is tested, not proved; it decides
   which threads run, not whether the search ends.
-- **Character boundaries.** That match offsets fall on character boundaries of the text
-  needs `IsUtf8` reasoning about the text through `decode` and the skip loop (the
-  library has `specs.str.IsBoundary` and `specs.utf8`), and is not stated. The twin's
-  tests check `as_str` against slicing for `find`, and the differential tests compare
-  `as_str` with the twin's and check that `text.get(start..end)` succeeds for every
-  `find_at`.
+- **Boundaries from `find_iter`.** `Matches::next` returns the same matches as
+  `find_at`, but `Iterator::next`'s clauses are the trait's, so the boundary clause
+  is not restated there.
 - **Class indices of the compiled program.** The lowering proves that every class
-  index is in range (property 6), but `compile` does not take that as a `requires`, and
+  index is in range (property 7), but `compile` does not take that as a `requires`, and
   `specs.Compiled` covers jump targets, not that every `Class(i)` has
   `i < length classes`. Carrying it through needs the class count in the compiler's
-  `Step`; it belongs with the matching spec (step 4 of "Plan"), which is the first
+  `Step`; it belongs with the matching spec (step 6 of "Plan"), which is the first
   thing to need it. The matcher itself does not, since it reads classes with `get`.
 - **The compiled tables against the twin's.** The differential tests compare the
   number of instructions and every match, not the instruction list, `first_bytes`, the
@@ -309,9 +326,11 @@ a series of pull requests, each after the previous one merges:
    `Compiled`; `find_iter` ends.
 2. (#102) `hir.rt`, `class.rt`, `unicode.rt`, `ast.rt`: lowering total over the
    syntax tree, with every class index in range.
-3. (this one) `parse.rt`: the parser total, and with it `lower_with` and `Regex::new`.
-4. Matching: a spec of `Hir` matching, and the matcher's result, work bound and character
-   boundaries against it.
+3. (#107) `parse.rt`: the parser total, and with it `lower_with` and `Regex::new`.
+4. (this one) Matches start and end on character boundaries.
+5. An explicit work bound: one thread per instruction (`Threads`' marks as an
+   invariant), and the total work of a search as a number.
+6. A spec of `Hir` matching, and the matcher's result against it.
 
 ## Rattle library gaps met
 
@@ -346,11 +365,11 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `hir` 597, `vm` 421, `lib` 406, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 106, `word` 70, `ranges` 45, `raise` 31 | 4,630 |
+| plain Rattle: `parse` 1,576, `hir` 597, `vm` 431, `lib` 421, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 138, `word` 70, `ranges` 45, `raise` 31 | 4,687 |
 | dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
 | tests: the twin's 3,239 (1,723 generated) and `differential.rt` 399 | 3,638 |
-| specs (`specs/Lib.antt`) | 188 |
-| proofs (`proofs/Invariants.antt` 351, `proofs/Compile.antt` 164, `proofs/Lib.antt` 85, `proofs/Classes.antt` 44) | 644 |
+| specs (`specs/Lib.antt`) | 200 |
+| proofs (`proofs/Invariants.antt` 361, `proofs/Compile.antt` 164, `proofs/Lib.antt` 121, `proofs/Utf8.antt` 76, `proofs/Classes.antt` 44) | 766 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
