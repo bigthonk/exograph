@@ -95,8 +95,8 @@ lines-line_author-returns known a is =
     ]
 
 -- A link starts at the place `indexed_line` gave.
-pub links-link-returns-clause-start {𝓁} : needs.links-link-returns-clause-start-goal {𝓁}
-links-link-returns-clause-start known l is =
+pub links-link_parts-returns-clause-start {𝓁} : needs.links-link_parts-returns-clause-start-goal {𝓁}
+links-link_parts-returns-clause-start known l is =
     let same : known.in-Some.field-0 ≡ l.from = cc is in
     subst (λ x. Shown known.args.gate.now x) same (known.indexed_line.ensures.value known.in-Some.field-0 known.in-Some.is)
 

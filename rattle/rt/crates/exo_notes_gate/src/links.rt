@@ -50,6 +50,7 @@ fn anchor_end(
     commit: Option<Vec<u8>>,
 ) -> LinkEnd
     ensures { specs.CodeEnd result }
+    ensures cols { specs.EndCols repo.now path.now result }
 {
     let commit = match commit {
         Some(commit) => commit,
@@ -487,9 +488,34 @@ fn link(
     anchor: Option<AnchorAt>,
     detailed: bool,
 ) -> Result<Link, Error>
-    requires { specs.EndShown gate.now to × specs.NameOf gate.now name × specs.AnchorOpt gate.now anchor }
+    requires {
+        specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
+        × specs.AnchorOpt gate.now anchor
+    }
+    ensures { (l : _) → result ≡ Ok l → specs.LinkOf gate.now l }
+{
+    link_parts(gate, kind, from_note, line, to, name, anchor, detailed)
+}
+
+/// `link`, clause by clause.
+fn link_parts(
+    gate: &Gate,
+    kind: LinkKind,
+    from_note: VNote,
+    line: u32,
+    to: LinkEnd,
+    name: Option<Vec<u8>>,
+    anchor: Option<AnchorAt>,
+    detailed: bool,
+) -> Result<Link, Error>
+    requires {
+        specs.EndShown gate.now to × specs.AnchorEnd anchor to × specs.NameOf gate.now name
+        × specs.AnchorOpt gate.now anchor
+    }
     ensures start { (l : _) → result ≡ Ok l → specs.Shown gate.now l.from }
+    ensures place { (l : _) → result ≡ Ok l → (id : ℕ) × specs.NoteAt gate.now id l.from }
     ensures end { (l : _) → result ≡ Ok l → specs.EndShown gate.now l.to }
+    ensures ends { (l : _) → result ≡ Ok l → specs.AnchorEnd l.anchor l.to }
     ensures name { (l : _) → result ≡ Ok l → specs.NameOf gate.now l.name }
     ensures anchor { (l : _) → result ≡ Ok l → specs.AnchorOpt gate.now l.anchor }
     ensures by { (l : _) → result ≡ Ok l → specs.ByOf gate.now l.by }

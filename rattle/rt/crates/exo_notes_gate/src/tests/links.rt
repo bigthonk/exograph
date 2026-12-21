@@ -226,7 +226,14 @@ fn links_are_the_twins() {
         for subject in &asks {
             let s_rt = subject_rt(subject);
             let s_rs = subject_rs(subject);
-            for (outgoing, incoming, detailed) in [(true, true, true), (true, false, false), (false, true, false)] {
+            for (outgoing, incoming, detailed) in [
+                (true, true, true),
+                (true, false, false),
+                (false, true, false),
+                (true, false, true),
+                (false, true, true),
+                (false, false, true),
+            ] {
                 let what = format!("{chain} {subject:?} {outgoing} {incoming} {detailed}");
                 let mine = links(&gate, &s_rt, outgoing, incoming, detailed);
                 let twin = exo_notes::links::links(&rs, &s_rs, outgoing, incoming, detailed);
@@ -332,25 +339,40 @@ fn walks_are_the_twins() {
     let mut deep = 0;
     let mut texts = 0;
     let mut missing = 0;
+    let mut elsewhere = 0;
+    // A gate of a narrower reach, handed the links and places of the others.
+    let (narrow_rs, narrow_rt) = reaches("person:bob");
+    let narrow = RsGate::new(&snapshot, &narrow_rs);
+    let narrow_gate = gate_of(&bytes, &narrow_rt);
     let kinds: [&[u8]; 5] = [&[], &[0], &[1], &[2], &[1, 2]];
     for chain in ["person:alex", "person:bob", "person:alex > agent:claude-code", "person:carol > agent:ops-bot"] {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
         let gate = gate_of(&bytes, &reach_rt);
-        for subject in asks.iter().filter(|s| match s {
-            Subject::Note(_, _, None) => true,
-            Subject::Note(_, _, Some(_)) => false,
-            Subject::Code(_, path, symbol) => symbol.is_none() && path.as_deref().map_or(true, |p| p.is_empty()),
+        for (n, subject) in asks.iter().enumerate().filter(|(n, s)| match s {
+            Subject::Note(..) => true,
+            Subject::Code(_, path, symbol) => {
+                n % 7 == 0 || (symbol.is_none() && path.as_deref().map_or(true, |p| p.is_empty()))
+            }
         }) {
             let s_rt = subject_rt(subject);
             let s_rs = subject_rs(subject);
             for k in kinds {
                 let k_rt: Vec<LinkKind> = k.iter().map(|c| kind_rt(*c)).collect();
                 let k_rs: Vec<exo_notes::out::LinkKind> = k.iter().map(|c| kind_rs(*c)).collect();
-                for depth in [0, 2, 3, 5, 9] {
-                    let (outgoing, incoming) = if depth == 3 { (true, false) } else { (true, true) };
-                    let detailed = depth == 2;
-                    let what = format!("{chain} {subject:?} {k:?} {depth}");
+                for (depth, outgoing, incoming, detailed) in [
+                    (0, true, true, false),
+                    (1, false, false, false),
+                    (2, true, true, true),
+                    (3, true, false, false),
+                    (4, false, true, true),
+                    (5, true, true, false),
+                    (9, false, true, false),
+                ] {
+                    if n % 2 == 1 && depth % 2 == 1 {
+                        continue;
+                    }
+                    let what = format!("{chain} {subject:?} {k:?} {depth} {outgoing} {incoming}");
                     let mine = links_walk(&gate, &s_rt, outgoing, incoming, &k_rt, depth, detailed);
                     let twin = exo_notes::links::links_walk(&rs, &s_rs, outgoing, incoming, &k_rs, depth, detailed);
                     match (&mine, &twin) {
@@ -382,6 +404,20 @@ fn walks_are_the_twins() {
                             assert_eq!(t, t_rs, "{what} texts");
                             texts += t.iter().filter(|x| x.is_some()).count();
                             missing += t.iter().filter(|x| x.is_none()).count();
+                            // The same, from a gate that may not read what this one reads.
+                            let tn = line_texts(&narrow_gate, &places);
+                            let tn_rs = exo_notes::links::line_texts(&narrow, &places_rs);
+                            let tn: Vec<Option<String>> = tn.iter().map(opt_text).collect();
+                            assert_eq!(tn, tn_rs, "{what} texts elsewhere");
+                            let g = link_groups(&narrow_gate, ls, b"author");
+                            let g_rs = exo_notes::links::link_groups(&narrow, ls_rs, "author");
+                            match (&g, &g_rs) {
+                                (Ok(g), Ok(g_rs)) => assert_eq!(groups_text(g), groups_text_rs(g_rs), "{what} authors elsewhere"),
+                                _ => panic!("{what}: grouping by author fails"),
+                            }
+                            if t.iter().zip(tn.iter()).any(|(a, b)| a.is_some() && b.is_none()) {
+                                elsewhere += 1;
+                            }
                         }
                         (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{what}"),
                         _ => panic!("{what}: one walks, the other fails"),
@@ -390,7 +426,10 @@ fn walks_are_the_twins() {
             }
         }
     }
-    assert!(walks > 500 && deep > 0 && texts > 0 && missing > 0, "{walks} {deep} {texts} {missing}");
+    assert!(
+        walks > 500 && deep > 0 && texts > 0 && missing > 0 && elsewhere > 0,
+        "{walks} {deep} {texts} {missing} {elsewhere}"
+    );
 }
 
 /// `json_string` agrees with the twin's, written over characters, on ASCII and past it.
