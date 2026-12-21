@@ -9,8 +9,9 @@
 //! [`reach`] says which vaults a chain may read and write. Its contract ties it to its
 //! AnTT twin in `specs/Access.antt`, so what is proved of the twin is a property of this
 //! code: [`reach_never_grows`] (a chain's reach does not grow, and a refused chain stays
-//! refused, as agents are added after it; [`reach_after`] is its form for the code) and
-//! [`write_within_read`]. Every [`Reach`] also keeps write within read as a ghost field.
+//! refused, as agents are added after it; [`reach_after`] is its form for the code),
+//! [`write_within_read`] and [`first_bounds`] (what the first identity of a chain bounds).
+//! Every [`Reach`] also keeps write within read, and its lists in order, as ghost fields.
 //!
 //! [`credential`] holds the rules of the hosted server's tokens, over a
 //! [`CredentialStore`] and a [`RandomSource`]. They are confined: only [`DirStore`]

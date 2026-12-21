@@ -12,7 +12,7 @@ from Rattle.exo_access_rt.crate.given use
     identity-byte_at-given, identity-is_name-given, identity-all_ascii-given, identity-pieces-given,
     identity-impl-Chain-to_strings-given, identity-impl-Chain-text-given, identity-impl-Chain-parse-given,
     org-team_list-given, identity-all_named-given
-from Rattle.exo_access_rt.specs.Vaults use Sub, has, same
+from Rattle.exo_access_rt.specs.Vaults use Sub, all_before, has, same, sorted
 from Rattle.exo_access_rt.specs.Access use
     agents_hit, all_act, all_allow, all_known, allows, find_agent, find_person, has_text, org_vault, team_hit,
     teams_of
@@ -62,14 +62,16 @@ identity-copy_all = record {
 
 abbrev pub reach-keep {𝓁} : reach-keep-given {𝓁, _}
 reach-keep = record {
-  loop-vault = λ now. (v : VaultId)
+  loop-vault = λ now. ((v : VaultId)
       → (has now.out v || (has now.vault-iterator v && allows now.ceiling v.kind))
-        ≡ (has now.list.now v && allows now.ceiling v.kind);
+        ≡ (has now.list.now v && allows now.ceiling v.kind))
+      × (sorted now.list.now ≡ true → sorted (now.out ++ now.vault-iterator) ≡ true);
 }
 
 abbrev pub reach-insert_sorted {𝓁} : reach-insert_sorted-given {𝓁, _}
 reach-insert_sorted = record {
-  loop-at = λ now. (now.list.old ≡ now.args.list.old) × (now.at ≤ length now.list.old);
+  loop-at = λ now. (now.list.old ≡ now.args.list.old) × (now.at ≤ length now.list.old)
+      × (all_before (take now.at now.list.old) now.vault ≡ true);
   loop-at-measure = λ now. length now.list - now.at;
 }
 

@@ -24,10 +24,12 @@ from Rattle.exo_access_rt.crate.needs use
 pub mod Facts
 pub mod Bounds
 pub mod Lines
+pub mod Order
 pub mod Token
 pub mod Texts
 
 from Rattle.exo_access_rt.crate.proofs.Lines use line-step
+from Rattle.exo_access_rt.crate.proofs.Order use all_before_snoc, sorted_skip
 from Rattle.exo_access_rt.crate.proofs.Bounds use agent_writer, person_reader, suspended_refused
 from Rattle.exo_access_rt.crate.proofs.Bounds use agent_writer, person_reader, suspended_unread
 from Rattle.exo_access_rt.crate.proofs.Texts use
@@ -46,7 +48,8 @@ from Rattle.exo_access_rt.crate.proofs.Facts use
     has-append, has_again, has_inserted, may_read_prefix, may_write_prefix, ok_prefix, reads_prefix,
     some_lt, writes_prefix
 
-pub ruleset default_tactic = (with_lists, has-append, has_inserted, append-nil, append_assoc, all_names_snoc)
+pub ruleset default_tactic = (with_lists, has-append, has_inserted, append-nil, append_assoc, all_names_snoc, sorted_skip,
+    all_before_snoc)
 
 pub reach-insert_sorted-returns-then-holds {𝓁} : reach-insert_sorted-returns-then-holds-goal {𝓁}
 reach-insert_sorted-returns-then-holds known v =

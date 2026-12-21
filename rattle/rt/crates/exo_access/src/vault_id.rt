@@ -79,7 +79,9 @@ pub fn same_vault(a: &VaultId, b: &VaultId) -> bool
 
 /// Whether `a` sorts before `b`: by kind, then by name.
 #[total]
-pub fn vault_lt(a: &VaultId, b: &VaultId) -> bool {
+pub fn vault_lt(a: &VaultId, b: &VaultId) -> bool
+    ensures { result ≡ vaults.lt a.now b.now }
+{
     let (ka, kb) = (kind_rank(a.kind), kind_rank(b.kind));
     if ka != kb {
         return ka < kb;

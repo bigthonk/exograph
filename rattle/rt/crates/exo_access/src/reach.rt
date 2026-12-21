@@ -14,13 +14,15 @@ ghost { use Rattle.exo_access_rt.specs.Vaults as vaults };
 ghost { use Rattle.exo_access_rt.specs.Access as access };
 
 /// The vaults a chain may read and write. Each list is in order (by kind, then name)
-/// and holds no vault twice, and every vault in `write` is in `read`: the ghost field
-/// `within` is that last rule, and every `Reach` that proved code makes keeps it.
+/// and holds no vault twice, and every vault in `write` is in `read`: the ghost fields
+/// say so (`ordered`, strictly in [`vault_lt`]'s order, so no vault twice, and
+/// `within`), and every `Reach` that proved code makes keeps them.
 #[derive(Drop, Debug)]
 pub struct Reach {
     read: Vec<VaultId>,
     write: Vec<VaultId>,
     ghost within: { vaults.Sub write read },
+    ghost ordered: { (vaults.sorted read ≡ true) × (vaults.sorted write ≡ true) },
 }
 
 /// Whether the list holds the vault.
@@ -53,6 +55,7 @@ fn all_in(list: &[VaultId], other: &[VaultId]) -> bool
 #[total]
 fn insert_sorted(list: &mut Vec<VaultId>, vault: VaultId)
     ensures { (v : types.vault_id-VaultId) → vaults.has list.new v ≡ (vaults.same v vault || vaults.has list.old v) }
+    ensures ordered { vaults.sorted list.old ≡ true → vaults.sorted list.new ≡ true }
 {
     if holds(list.as_slice(), &vault) {
         return;
@@ -68,6 +71,7 @@ fn insert_sorted(list: &mut Vec<VaultId>, vault: VaultId)
 #[total]
 fn keep(list: &[VaultId], ceiling: Ceiling) -> Vec<VaultId>
     ensures { (v : types.vault_id-VaultId) → vaults.has result v ≡ (vaults.has list.now v && access.allows ceiling v.kind) }
+    ensures ordered { vaults.sorted list.now ≡ true → vaults.sorted result ≡ true }
 {
     let mut out = Vec::with_capacity(list.len());
     for vault in list {
@@ -87,18 +91,22 @@ impl Reach {
         Reach { read: Vec::new(), write: Vec::new() }
     }
 
-    /// The vaults the chain reads, in order.
+    /// The vaults the chain reads, in order (clause `ordered`: strictly in
+    /// [`vault_lt`]'s order, so no vault twice).
     #[total]
     pub fn read(&self) -> &[VaultId]
         ensures { result.now ≡ self.now.read }
+        ensures ordered { vaults.sorted result.now ≡ true }
     {
         self.read.as_slice()
     }
 
-    /// The vaults the chain writes, in order. A subset of [`Reach::read`].
+    /// The vaults the chain writes, in order (`ordered`, as for [`Reach::read`]). A
+    /// subset of [`Reach::read`].
     #[total]
     pub fn write(&self) -> &[VaultId]
         ensures { result.now ≡ self.now.write }
+        ensures ordered { vaults.sorted result.now ≡ true }
     {
         self.write.as_slice()
     }

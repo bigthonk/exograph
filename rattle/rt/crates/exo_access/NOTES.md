@@ -10,12 +10,11 @@ Rust twin `//rust/crates/exo_access` beside it.
 | Module | Holds | Contracts |
 |---|---|---|
 | `error.rt` | `Error` with the twin's six variants, `code`, `message` (the reference's `Display`) | none |
-| `identity.rt` | `is_name`, `IdentityKind`, `Identity`, `Chain`, `IdentityTrust`, `Caller`; `split_at_byte`, `pieces`, `read_part` (the parsers' byte-level steps) | accessors, `same_identity`, `copy`, `Chain::new`/`then` keep the identities; `Chain` carries the invariant `access.IsChain ids` (1 to 8 identities, no team first, agents after, none twice); `is_name`, `as_str`, the kind and trust parsers, `text` and `to_strings` are their twins in `specs/Texts.antt`; `Identity::parse`, `Chain::parse` and `IdentityTrust::parse` read back what `text`/`as_str` write (point 10) |
-| `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors, `same_vault`, `org`, `unchecked`, `copy`; `as_str`, `parse_kind`, `text` are their twins, and `VaultId::parse` reads back what `text` writes (point 10) |
+| `identity.rt` | `is_name`, `IdentityKind`, `Identity`, `Chain`, `IdentityTrust`, `Caller`; `split_at_byte`, `pieces`, `read_part` (the parsers' byte-level steps) | accessors, `same_identity`, `copy`, `Chain::new`/`then` keep the identities; `Chain` carries the invariant `access.IsChain ids` (1 to 8 identities, no team first, agents after, none twice, names that keep the rule), and `Identity` the invariant `name_ok name`, both also stated as clauses of `Chain::identities`/`text` and `Identity::name` for other crates; `is_name`, `as_str`, the kind and trust parsers, `text` and `to_strings` are their twins in `specs/Texts.antt`; `Identity::parse`, `Chain::parse` and `IdentityTrust::parse` read back what `text`/`as_str` write (point 10) |
+| `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors, `same_vault`, `vault_lt` (`vaults.lt`), `org`, `unchecked`, `copy`; `as_str`, `parse_kind`, `text` are their twins, and `VaultId::parse` reads back what `text` writes (point 10) |
 | `org.rt` | `Ceiling`, `PersonEntry`, `AgentEntry`, `Org`, `OrgBuilder` with the reference's checks and messages | every lookup the decision uses: `has_person`, `has_agent`, `person`, `agent`, `teams_of`, `is_member`, `contains`; `ceiling_all`/`ceiling_none` |
-| `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read` | each tied to its twin in `specs/Access.antt` |
-| `token.rt` | the token format, `is_id`, `token_id`, `token_hash`, `same_hash`, `format_token`, `RandomSource`, `OsRandom`, `new_token` | `is_id` is its twin; `token_id` returns only an id that `is_id` accepts, cut from a text of the token's shape; `same_hash` is true exactly when the hashes are equal; `format_token` gives `exg_` ++ `hex id` ++ `_` ++ `hex secret` |
-| `hex.rt`, `ct.rt`, `sha256.rt` | lowercase hex, the constant-time comparison and SHA-256, copied from `exo_hash_rt` (see below) | `hex_encode` and `hex_val` are their twins, `ct_eq` is equality; all total |
+| `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read`, `first_bounds` | each tied to its twin in `specs/Access.antt`; a `Reach`'s lists are sorted with no repeats (point 11) |
+| `token.rt` | the token format, `is_id`, `token_id`, `token_hash`, `same_hash`, `format_token`, `RandomSource`, `OsRandom`, `new_token` | `is_id` is its twin; `token_id` returns only an id that `is_id` accepts, cut from a text of the token's shape; `token_hash` is SHA-256; `same_hash` is true exactly when the hashes are equal; `format_token` gives `exg_` ++ `hex id` ++ `_` ++ `hex secret`, and its id is an `is_id` |
 | `time.rt` | `format_rfc3339`, `parse_rfc3339`, with `exo_vault_rt`'s calendar arithmetic | total; a parsed time is within 2^46 s of 1970 |
 | `stored.rt` | the credential file's JSON: `to_json`, `from_json` (a reader for exactly that shape) | `from_json` is total for every text; what it reads has an `is_id` id, and an `is_id` parent if any |
 | `store.rt` | `CredentialStore`, `DirStore` (`#[unconfined]` methods), `MemStore` | `MemStore::find` stays in bounds |
@@ -101,9 +100,12 @@ it.
    digits, so a safe file name). `token_id(t)` returns `Some(id)` only when `t` has the
    token's shape (`tk.is_token`: 81 bytes, `exg_`, twelve lowercase hex digits, `_`,
    64 lowercase hex digits) and `id` is bytes 4 to 16 of it; so every id that reaches a
-   store came out of `is_id`. `same_hash(a, b)` is true exactly when `a ≡ b` (the
-   constant-time loop of `exo_hash_rt`'s `ct_eq`, with its proof, `proofs/Ct.antt`).
-   `format_token` returns `hex id` and `exg_ ++ hex id ++ _ ++ hex secret`.
+   store came out of `is_id`. `token_hash(t)` is `sha256 t` (`exo_hash_rt`'s spec, and
+   its FIPS 180-4 form, clause `fips`). `same_hash(a, b)` is true exactly when `a ≡ b`
+   (`exo_hash_rt`'s constant-time `ct_eq`). `format_token` returns `hex id` and `exg_ ++
+   hex id ++ _ ++ hex secret`, and its id is an `is_id` (clause `is_id`: `hex_encode`'s
+   text decodes to the six bytes, and decoding takes only lowercase digits, two a byte:
+   `proofs/Token.antt`); so is the id `new_token` returns.
 7. **Credential files** (`stored.rt`). `from_json` is total: every reader function
    returns where it stopped, and its contract says the position moves forward and
    stays in the text, which gives each loop its measure. A credential it reads has an id that `is_id`
@@ -119,6 +121,8 @@ it.
    - `issue` returns a credential only for a chain the organisation allows
      (`access.chain_ok`, from `reach`'s contract), with the expiry it was given, which
      meets `ExpiryOk`, created `now`, not revoked, and with no parent.
+   - `issue` and `exchange` (clauses `id` and `token`): the new credential's id is an
+     `is_id`, and the hash it keeps is the SHA-256 of the token they return.
    - `exchange` returns a credential whose chain is the parent's with `agent:<agent>`
      added, which the organisation allows; whose parent is the one exchanged, created
      `now` and not revoked; and whose expiry `e` is after `now`, at most an hour after
@@ -166,6 +170,27 @@ it.
    its `>`s and trimming each part gives `map id_text ids`, as the text of an identity
    is not empty and has no whitespace and no `>` (`Words`, `solid`).
 
+11. **A reach is in order, with no vault twice** (`reach.rt`, `specs/Vaults.antt`,
+   `proofs/Order.antt`). `vault_lt` is `vaults.lt` (by kind rank, then `text_cmp` of the
+   names). `Reach` has the ghost field `ordered`: both lists are `vaults.sorted`, each
+   vault before every later one, which `Reach::read` and `Reach::write` also state
+   (clause `ordered`). `insert_sorted` keeps a list sorted (its loop passes only vaults
+   before the new one, `all_before`, and stops at the end or at one that is not:
+   `stops_at`), and so does `keep` (`sorted_skip`). `lt` is a strict total order up to
+   `same` (`lt_total`, `lt_trans`, from `text_total` of Rattle's library), so a sorted
+   list holds no vault twice: `all_after x xs → has xs x ≡ false` (`after_not_has`).
+
+12. **What the first identity bounds** (`first_bounds`, `specs/Access.antt`,
+   `proofs/Bounds.antt`), the confidentiality statements of 7.1 and 7.3 (property 4 of
+   the Rust crate's NOTES). `first_bounds(org, chain)` does nothing when it runs; its
+   contract, about the twins: `person/P` is read only by a chain that starts with
+   `person:P` (`person_read`: `reads … (person/P) → starts_with ids Person P`), `agent/A`
+   is written only by a chain that starts with `agent:A` (`agent_write`), and the vault
+   of a suspended agent (`owner_of` gives `None`) is read by no chain (`suspended`:
+   `may_read … (agent/A) ≡ false`). With `reach`'s and `may_read`'s contracts they hold
+   of the code; `the_first_identity_bounds_the_reach` runs them on every chain of up to
+   three of the test organisation's identities.
+
 Planted bugs were refused, so these contracts are not vacuous: adding the teams' vaults
 read-only in `base`, keeping every kind in `keep`, skipping an agent's ceiling in
 `narrow`, letting `may_read` answer `true` for a refused chain, and not comparing the
@@ -180,7 +205,13 @@ returning a top when a parent is missing, `exchange` building the chain from a p
 `token_id` not checking the `_` after the id. For the texts (point 10): `Chain::text`
 joining with `" >"`, and `pieces` keeping the whitespace before a `>`, each left
 goals; false clauses (`split_at_byte` giving the name as the kind, `Identity::parse`
-giving a team, `VaultId::parse` giving the org vault) were refused.
+giving a team, `VaultId::parse` giving the org vault) were refused. For the names, the
+order and the bounds: `Identity::new` or `team_list` checking only that a name is not
+empty, `owner_of` making the team identity from the agent's name, `Identity` without
+its field `named`, `insert_sorted` inserting at the front, `keep` putting each vault
+first, `vault_lt` reversing the kinds, `token_hash` skipping the first byte,
+`format_token` returning the secret's hex as the id, `new_credential` hashing the id,
+and `person_read` claiming a chain that starts with an agent each left goals.
 
 ## How the proof is built
 
@@ -197,11 +228,15 @@ giving a team, `VaultId::parse` giving the org vault) were refused.
   reference finds the place first and then compares. The list is the same either way
   (sorted, no repeats), and the early return needs one fact instead of two.
 - The default tactic is `with_lists` with `has-append`, `has_inserted`, `append-nil`,
-  `append_assoc` and `all_names_snoc` (`proofs/Texts.antt`, by induction: a list of
-  names that keep the rule, with one more, for `team_list`'s loop). Nine goals are
-  answered by hand in `proofs/Lib.antt`: the five clauses of `reach_never_grows`, the
-  two of `reach_after`, `Chain::new`'s invariant at its end (whose last part, the names,
-  is `all_named`'s contract), and `insert_sorted`'s early return.
+  `append_assoc`, `all_names_snoc` (`proofs/Texts.antt`, by induction: a list of names
+  that keep the rule, with one more, for `team_list`'s loop), and `sorted_skip` and
+  `all_before_snoc` (`proofs/Order.antt`, for `keep`'s and `insert_sorted`'s loops).
+  Twelve goals are answered by hand in `proofs/Lib.antt`: the five clauses of
+  `reach_never_grows`, the two of `reach_after`, the three of `first_bounds` (the
+  lemmas of `proofs/Bounds.antt`), `Chain::new`'s invariant at its end (whose last part,
+  the names, is `all_named`'s contract), and `insert_sorted`'s early return. Three more
+  are in `proofs/Order.antt` (`insert_sorted`'s loop and its clause `ordered`) and
+  `proofs/Token.antt` (`format_token`'s `is_id`).
 - The parsers of point 10 are written so that the default tactic proves most of them:
   each byte-level step is a loop whose state is the arguments of a recursive twin
   (`pieces_go`, `find_from`, `all_ascii`, `all_rest`), with the invariant "the twin of
@@ -222,16 +257,9 @@ giving a team, `VaultId::parse` giving the org vault) were refused.
 
 No goal is open. What the contracts leave unsaid:
 
-- **Order and uniqueness of `Reach`'s lists.** They are sorted by (kind, name) with no
-  repeats, as the reference's sets iterate, but no contract says so. `vault_lt` has no
-  contract, and the twin is a membership test, so the lists could be in any order and
-  still prove. The differential test compares them in order with the Rust twin.
-- **The confidentiality corollaries of 7.1 and 7.3** (NOTES of the Rust crate, property
-  4: `person/P` is read only by chains that start with `person:P`, an agent's vault is
-  written only by chains that start with it, a suspended agent's vault is in no reach).
-  They follow from the twin by unfolding, but are not stated as contracts here. The
-  reference's `what_a_chain_reaches` and `a_chain_that_is_refused_stays_refused_when_it_grows`
-  are ported as tests over this crate's own chains (the latter up to length 4).
+- **The order of `Reach`'s lists is `vault_lt`'s**, sorted with no repeats (point 11),
+  but no contract says that it is the order of the reference's sets: the differential
+  tests compare the lists in order with the Rust twin.
 - **Parsing.** `is_name`, `IdentityKind::parse`, `parse_kind` and `IdentityTrust::parse`
   are their twins. `Identity::parse`, `Chain::parse` and `VaultId::parse` are proved to
   read back every well-formed text the crate writes (point 10), not what they make of
@@ -240,15 +268,15 @@ No goal is open. What the contracts leave unsaid:
   `OrgBuilder` has no functional contract.
 - **Error messages** carry no contract; they are compared with the Rust twin's.
 
-- **The credential half: what is left unsaid.** That `token_hash` and `log_ref` compute
-  SHA-256 (they are total, and checked against `exo_hash` by the differential tests:
-  `sha256.rt` has no functional contract here, see below). That `authenticate_line`
+- **The credential half: what is left unsaid.** What `log_ref` is (eight bytes of the
+  SHA-256 of a line, in hex; it calls `exo_hash_rt`'s proved `sha256`, but has no
+  contract of its own). That `authenticate_line`
   walks the whole line of parents live (the store is not modelled, so a contract cannot
   name what the next `read` returns; `state` and `line_top`, over a list, do say it).
   That `from_json(to_json(c))` gives `c` back, and that `parse_rfc3339(format_rfc3339(t))
   ≡ Some t` for the years 0 to 9999 (round trips, tested on every credential the tests
-  make and on 3,000 times). That a new credential's id is an `is_id` (it is `hex` of six
-  bytes; the store refuses any other name on write). The order of a `Listing`, and what
+  make and on 3,000 times). Both are large proofs about the readers (a JSON value per
+  field, and the civil calendar), left for later. The order of a `Listing`, and what
   `prune` removes from the store.
 - **Totality of the IO.** `DirStore`'s methods and `OsRandom::fill` are `#[partial]`
   (see "Totality" above), so `issue`, `exchange` and the rest over a `DirStore` or
@@ -256,15 +284,14 @@ No goal is open. What the contracts leave unsaid:
 
 ## The `exo_hash` boundary
 
-The twin calls `exo_hash` for SHA-256, hex and the constant-time comparison. Its
-Rust-dialect crate is unconfined, so total or confined code cannot call it, and the
-issue's rules let this stream depend on another stream's Rust crate only, not on
-`exo_hash_rt`. So `sha256.rt`, `hex.rt` and `ct.rt` copy the code of
-`rattle/rt/crates/exo_hash/src/{sha256,hex,ct}.rt`: `ct_eq` and `hex_encode` with their
-contracts (and `proofs/Ct.antt`), SHA-256 with totality only (its FIPS 180-4 proof is
-about 600 lines of `exo_hash_rt`'s specs and proofs, not copied). The differential
-tests compare `token_hash` with the twin's on every token they make and on every
-length from 0 to 299 bytes and on 100,000 bytes.
+The twin calls `exo_hash` for SHA-256, hex and the constant-time comparison. This crate
+calls the proved native crate instead, `//rt/crates/exo_hash:exo_hash_rt` (`sha256`,
+`hex_encode`, `hex_val`, `hex_decode_array`, `ct_eq`), so `token_hash` is SHA-256 by
+contract (`exo_hash_rt`'s FIPS 180-4 proof). `specs/Token.antt` re-exports its hex
+twins (`digit`, `hex`, `val`, `is_digit`, `all_digits`). Its proofs are not importable
+from another crate, so `proofs/Token.antt` proves the two facts about `unhex` it needs.
+The differential tests still compare `token_hash` with the Rust twin's on every token
+they make and on every length from 0 to 299 bytes and on 100,000 bytes.
 
 ## Differences from the Rust twin
 
@@ -417,15 +444,15 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 4,137 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,021; the credential modules 2,116) |
-| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,275 (1,150 and 2,125) |
-| Specs (`specs/*.antt`) | 604 (`Texts.antt` 192) |
-| Proofs (`proofs/*.antt`) | 1,011 (`Texts.antt` 211, answers in `Lib.antt`) |
+| Code (`src/*.rt` without tests) | 3,919 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,061; the credential modules 1,858) |
+| Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,317 (1,192 and 2,125) |
+| Specs (`specs/*.antt`) | 616 (`Texts.antt` 192) |
+| Proofs (`proofs/*.antt`) | 1,271 (`Texts.antt` 211, `Order.antt` 180, `Bounds.antt` 126, answers in `Lib.antt`) |
 
 The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
 `store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is
-longer by the copied SHA-256, hex and comparison (269), the contracts, and a reader
-written as functions of a position.
+longer by the contracts and a reader written as functions of a position. (Until SHA-256,
+hex and the comparison came from `exo_hash_rt`, it also held a copy of them, 269 lines.)
 
 `bazel build //rt/crates/exo_access:exo_access_rt` took 86 s from scratch with the
 Rattle library already proved (from the disk cache), 16 to 24 s after later edits, and
@@ -433,7 +460,8 @@ Rattle library already proved (from the disk cache), 16 to 24 s after later edit
 20 s. With the credential half, on a shared machine: a proved build 95 s, the proved test
 45 s (the tests run in under 2 s), a `.dev` check about a minute. With the texts of
 point 10, from the shared disk cache: a proved build 15 to 34 s, the proved test 23 s,
-a `.dev` check 8 to 20 s. The
+a `.dev` check 8 to 20 s. With points 11 and 12 and `exo_hash_rt`: a proved build about
+15 s of Bazel time from the disk cache, a `.dev` check 6 to 20 s. The
 crate is well over the conventions' thousand lines. The clean split is the one the
 twin's NOTES plan: the credential half (`token`, `hex`, `ct`, `sha256`, `time`,
 `stored`, `store`, `credential`) as its own crate, depending on this one for `Chain`,
