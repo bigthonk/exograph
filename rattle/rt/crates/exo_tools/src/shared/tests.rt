@@ -34,8 +34,8 @@ kind  = "ai"
 owner = "person:alex"
 "#;
 
-const TINY: &str = "example.test/acme/tiny";
-const ABSENT: &str = "example.test/acme/absent";
+pub(crate) const TINY: &str = "example.test/acme/tiny";
+pub(crate) const ABSENT: &str = "example.test/acme/absent";
 const UNKNOWN: &str = "example.test/acme/unknown";
 
 const LIB_V1: &str = "/// Adds.\npub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n";
@@ -176,14 +176,14 @@ impl GitDir {
 }
 
 /// A synced root and both crates' configs of it.
-struct Fixture {
-    dir: PathBuf,
+pub(crate) struct Fixture {
+    pub(crate) dir: PathBuf,
     git: GitDir,
-    first: exo_git::Oid,
-    main: exo_git::Oid,
-    feature: exo_git::Oid,
-    config: exo_config::Config,
-    rt_config: exo_config_rt::Config,
+    pub(crate) first: exo_git::Oid,
+    pub(crate) main: exo_git::Oid,
+    pub(crate) feature: exo_git::Oid,
+    pub(crate) config: exo_config::Config,
+    pub(crate) rt_config: exo_config_rt::Config,
 }
 
 /// The note of the twin's drift test: an anchor of every drift state and basis, against
@@ -227,7 +227,7 @@ fn cited_note(first: &str, main: &str, feature: &str) -> String {
 /// notes; synced by the twin when `sync` holds.
 #[unconfined]
 #[partial]
-fn fixture(what: &str, sync: bool) -> Fixture {
+pub(crate) fn fixture(what: &str, sync: bool) -> Fixture {
     let dir = std::env::temp_dir().join(format!("exo_tools_rt-shared-{}-{what}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -261,6 +261,24 @@ fn fixture(what: &str, sync: bool) -> Fixture {
         assert!(report.repos[1].error.is_none());
     }
     Fixture { dir, git, first, main, feature, config, rt_config }
+}
+
+impl Fixture {
+    /// Commits of `messages`, one after the other, on `main` with `main`'s tree, by
+    /// Alex; `main` moves to the last. `self.main` stays the commit the fixture made.
+    #[unconfined]
+    #[partial]
+    pub(crate) fn extend_main(&mut self, messages: &[&str]) {
+        let readme = self.git.blob(README.as_bytes());
+        let src = self.git.tree(&[("lib.rs", false, self.git.blob(LIB_V2.as_bytes()))]);
+        let bin = self.git.tree(&[("blob.bin", false, self.git.blob(&BINARY))]);
+        let tree = self.git.tree(&[("README.md", false, readme), ("bin", true, bin), ("src", true, src)]);
+        let mut head = self.main;
+        for message in messages.iter() {
+            head = self.git.commit(tree, &[head], "Alex Example <alex@example.test>", message);
+        }
+        self.git.set_ref("refs/heads/main", &head);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +373,7 @@ fn twin_state(state: &Option<exo_tools::store::RepoState>) -> String {
 /// that a test panicked.
 #[unconfined]
 #[partial]
-fn keep(name: &str, report: &str) {
+pub(crate) fn keep(name: &str, report: &str) {
     let dir = match std::env::var("TEST_UNDECLARED_OUTPUTS_DIR") {
         Ok(dir) => PathBuf::from(dir),
         Err(_) => std::env::temp_dir(),
@@ -366,7 +384,7 @@ fn keep(name: &str, report: &str) {
 /// Compares one outcome of both sides; on a difference, keeps the report and panics.
 #[unconfined]
 #[partial]
-fn same(report: &mut String, file: &str, what: &str, ours: &str, theirs: &str) {
+pub(crate) fn same(report: &mut String, file: &str, what: &str, ours: &str, theirs: &str) {
     if ours != theirs {
         report.push_str(&format!("DIFFERENT {what}\n  native: {ours}\n  twin:   {theirs}\n"));
         keep(file, report);

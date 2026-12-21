@@ -1,0 +1,862 @@
+//! Scopes `commits` and `diffs`: commit messages and changed lines along the
+//! first-parent chain of one tracked ref. The twin's `search/commits.rs`.
+//!
+//! - `commits`: a message matches when every expression matches one of its lines. In
+//!   `words` and `literal` mode the reference first asks its full-text table (FTS5,
+//!   `unicode61`) which commits hold the words, and takes them in the order of its
+//!   bm25, the subject weighted double. The same documents are read from git and the
+//!   same numbers are worked out from them ([`Corpus`]). In `words` mode the score is
+//!   that bm25; otherwise it is the number of matching lines, plus one when the
+//!   subject is among them, and bm25 only orders commits with the same score.
+//! - `diffs`: `exo_history_rt::pickaxe::scan_diffs`; the score is the number of
+//!   matching added and removed lines.
+
+use std::collections::BTreeMap;
+
+use exo_history_rt::Oid;
+use exo_history_rt::pickaxe::LineMatch;
+use exo_history_rt::query::{Commit, Filter, View};
+use exo_history_rt::repository::GitRepository;
+use exo_history_rt::when::format_rfc3339;
+use exo_history_rt::Range;
+use exo_history_rt::repository::Repository;
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_regex_rt::Regex;
+use exo_search_rt::Needle;
+use exo_text_rt::plan::{Pattern, SearchMode, query_words};
+use exo_text_rt::rank::total_cmp;
+
+use super::plan::{AuthorArg, Scope};
+use crate::shared::err::{self, Result};
+use crate::shared::store::RepoView;
+
+/// Commit messages one scan reads from git before it stops and says so.
+pub const SCAN_MAX_MESSAGES: usize = 20_000;
+
+const K1: f64 = 1.2;
+const B: f64 = 0.75;
+const SUBJECT_WEIGHT: f64 = 2.0;
+const BODY_WEIGHT: f64 = 1.0;
+
+// ---------------------------------------------------------------------------
+// The pattern, line by line
+// ---------------------------------------------------------------------------
+
+#[derive(Drop)]
+enum Part {
+    Literal(Needle),
+    Regex(Regex),
+}
+
+/// The expressions of a pattern: a text matches when every one of them matches
+/// somewhere in it, and a line is a matching line when any of them matches it.
+#[derive(Drop)]
+pub struct Terms {
+    parts: Vec<Part>,
+    /// No expression can match across a line end.
+    literal: bool,
+}
+
+impl Terms {
+    #[partial]
+    pub fn of(pattern: &Pattern) -> Result<Terms> {
+        let expressions = match pattern.expressions() {
+            Ok(expressions) => expressions,
+            Err(e) => return Err(err::invalid("query", e.message().as_str())),
+        };
+        let config = exo_search_rt::engine_config(pattern.case_sensitive);
+        let mut parts: Vec<Part> = Vec::with_capacity(expressions.len());
+        for expression in expressions.iter() {
+            if expression.literal {
+                parts.push(Part::Literal(Needle::new(expression.text.as_str(), pattern.case_sensitive)));
+            } else {
+                match Regex::with_config(expression.text.as_str(), &config) {
+                    Ok(regex) => parts.push(Part::Regex(regex)),
+                    Err(e) => {
+                        return Err(err::invalid("query", format!("not a valid regular expression: {e}").as_str()));
+                    }
+                }
+            }
+        }
+        Ok(Terms { parts, literal: pattern.mode != SearchMode::Regex })
+    }
+
+    fn part_matches(&self, part: usize, text: &str) -> bool {
+        match self.parts.get(part) {
+            Some(Part::Literal(needle)) => needle.is_match(text),
+            Some(Part::Regex(regex)) => regex.is_match(text),
+            None => false,
+        }
+    }
+}
+
+impl LineMatch for Terms {
+    fn parts(&self) -> usize {
+        self.parts.len()
+    }
+
+    fn matches(&self, part: usize, text: &str) -> bool {
+        self.part_matches(part, text)
+    }
+
+    fn whole_text_first(&self) -> bool {
+        self.literal
+    }
+}
+
+/// How a message matched.
+#[derive(Drop)]
+struct MessageMatch {
+    /// The matching lines, verbatim, in message order.
+    lines: Vec<String>,
+    count: u64,
+    /// The subject line is among them.
+    subject: bool,
+}
+
+/// Matches a commit message line by line; `None` when some expression matches no line.
+fn match_message(message: &str, terms: &Terms) -> Option<MessageMatch> {
+    let n = terms.parts.len();
+    let mut satisfied: Vec<bool> = Vec::with_capacity(n);
+    for _ in 0..n {
+        satisfied.push(false);
+    }
+    let mut found = MessageMatch { lines: Vec::new(), count: 0, subject: false };
+    let mut index = 0usize;
+    for line in message.lines() {
+        let mut any = false;
+        for part in 0..n {
+            if terms.part_matches(part, line) {
+                match satisfied.get_mut(part) {
+                    Some(slot) => *slot = true,
+                    None => {}
+                }
+                any = true;
+            }
+        }
+        if any {
+            found.count = found.count.saturating_add(1);
+            if index == 0 {
+                found.subject = true;
+            }
+            found.lines.push(String::from(line));
+        }
+        index = index.saturating_add(1);
+    }
+    if found.count == 0 {
+        return None;
+    }
+    for s in satisfied.iter() {
+        if !*s {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+// ---------------------------------------------------------------------------
+// The full-text question
+// ---------------------------------------------------------------------------
+
+/// One phrase of the full-text query: tokens next to each other in one column, the
+/// last one a prefix when asked.
+#[derive(Clone, Drop)]
+struct Phrase {
+    tokens: Vec<Vec<u8>>,
+    prefix: bool,
+}
+
+fn has_ascii_alphanumeric(text: &str) -> bool {
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            return true;
+        }
+    }
+    false
+}
+
+fn phrase_of(text: &str, prefix: bool, out: &mut Vec<Phrase>) {
+    let tokens = exo_notes_rt::text::tokens(text.as_bytes());
+    if !tokens.is_empty() {
+        out.push(Phrase { tokens, prefix });
+    }
+}
+
+/// The phrases of a `words` query: every word that holds an ASCII letter or digit, as
+/// a whole word. Empty when no word narrows anything.
+fn words_phrases(query: &str) -> Vec<Phrase> {
+    let mut out: Vec<Phrase> = Vec::new();
+    for word in query_words(query).iter() {
+        if has_ascii_alphanumeric(word) {
+            phrase_of(word, false, &mut out);
+        }
+    }
+    out
+}
+
+/// Phrases that every message holding `literal` as a substring matches. The literal is
+/// cut where the tokenizer cuts; its first run may be the end of a longer word and is
+/// left out, its last run may be the start of one and is asked for as a prefix.
+fn literal_phrases(literal: &str) -> Vec<Phrase> {
+    let mut out: Vec<Phrase> = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (at, c) in literal.char_indices() {
+        let is_word = c.is_ascii_alphanumeric() || !c.is_ascii();
+        match (is_word, start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                runs.push((from, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    match start {
+        Some(from) => runs.push((from, literal.len())),
+        None => {}
+    }
+    for run in runs.iter() {
+        let (from, to) = *run;
+        let text = match literal.get(from..to) {
+            Some(text) => text,
+            None => continue,
+        };
+        if from == 0 || !has_ascii_alphanumeric(text) {
+            continue;
+        }
+        phrase_of(text, to >= literal.len(), &mut out);
+    }
+    out
+}
+
+/// How often `phrase` occurs in the tokens of one column.
+fn occurrences(tokens: &[Vec<u8>], phrase: &Phrase) -> u64 {
+    let n = phrase.tokens.len();
+    if n == 0 || tokens.len() < n {
+        return 0;
+    }
+    let last = n - 1;
+    let mut count = 0u64;
+    for at in 0..(tokens.len() - n + 1) {
+        let mut same = true;
+        for k in 0..n {
+            let (have, want) = match (tokens.get(at.saturating_add(k)), phrase.tokens.get(k)) {
+                (Some(have), Some(want)) => (have, want),
+                _ => {
+                    same = false;
+                    break;
+                }
+            };
+            let equal = if k == last && phrase.prefix { have.starts_with(want.as_slice()) } else { have == want };
+            if !equal {
+                same = false;
+                break;
+            }
+        }
+        if same {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+/// What the full-text table knows of one commit.
+#[derive(Drop)]
+struct Doc {
+    /// Per phrase: its occurrences, those in the subject weighted double.
+    freqs: Vec<f64>,
+    /// Tokens in subject and body.
+    tokens: u64,
+    /// The message, kept for a commit that holds every phrase.
+    message: Option<String>,
+}
+
+fn doc_of(message: String, phrases: &[Phrase]) -> Doc {
+    let subject = exo_notes_rt::text::tokens(exo_history_rt::repository::subject_of(message.as_str()).as_bytes());
+    let body = exo_notes_rt::text::tokens(exo_history_rt::repository::body_of(message.as_str()).as_bytes());
+    let mut freqs: Vec<f64> = Vec::with_capacity(phrases.len());
+    let mut all = true;
+    for phrase in phrases.iter() {
+        let in_subject = occurrences(subject.as_slice(), phrase);
+        let in_body = occurrences(body.as_slice(), phrase);
+        if in_subject == 0 && in_body == 0 {
+            all = false;
+        }
+        freqs.push(SUBJECT_WEIGHT * (in_subject as f64) + BODY_WEIGHT * (in_body as f64));
+    }
+    Doc {
+        freqs,
+        tokens: (subject.len() as u64).saturating_add(body.len() as u64),
+        message: if all { Some(message) } else { None },
+    }
+}
+
+/// The messages of every commit the repository's tracked refs reach, as the phrases
+/// see them.
+#[derive(Drop)]
+struct Corpus {
+    docs: BTreeMap<Oid, Doc>,
+    /// The inverse document frequency of each phrase.
+    idf: Vec<f64>,
+    /// The mean number of tokens of a message.
+    mean: f64,
+}
+
+#[partial]
+fn idf_of(rows: u64, holding: u64) -> f64 {
+    let idf = (((rows as f64) - (holding as f64) + 0.5) / ((holding as f64) + 0.5)).ln();
+    if idf <= 0.0 { 1e-6 } else { idf }
+}
+
+impl Corpus {
+    #[partial]
+    fn of(docs: BTreeMap<Oid, Doc>, phrases: usize) -> Corpus {
+        let mut holding: Vec<u64> = Vec::with_capacity(phrases);
+        for _ in 0..phrases {
+            holding.push(0);
+        }
+        let mut tokens = 0u64;
+        for doc in docs.values() {
+            tokens = tokens.saturating_add(doc.tokens);
+            for i in 0..doc.freqs.len() {
+                if doc.freqs[i] > 0.0 {
+                    match holding.get_mut(i) {
+                        Some(slot) => *slot = slot.saturating_add(1),
+                        None => {}
+                    }
+                }
+            }
+        }
+        let rows = docs.len() as u64;
+        let mut idf: Vec<f64> = Vec::with_capacity(phrases);
+        for n in holding.iter() {
+            idf.push(idf_of(rows, *n));
+        }
+        let mean = if rows == 0 { 0.0 } else { (tokens as f64) / (rows as f64) };
+        Corpus { docs, idf, mean }
+    }
+
+    /// FTS5's `bm25(commit_text, 2.0, 1.0)` of a commit that holds every phrase:
+    /// smaller is better. `None` for a commit that does not hold them all.
+    #[partial]
+    fn rank(&self, oid: &Oid) -> Option<f64> {
+        let doc = match self.docs.get(oid) {
+            Some(doc) => doc,
+            None => return None,
+        };
+        if doc.message.is_none() {
+            return None;
+        }
+        let length = if self.mean > 0.0 { (doc.tokens as f64) / self.mean } else { 0.0 };
+        let mut score = 0.0_f64;
+        for i in 0..doc.freqs.len() {
+            let freq = doc.freqs[i];
+            let idf = match self.idf.get(i) {
+                Some(idf) => *idf,
+                None => continue,
+            };
+            score += idf * ((freq * (K1 + 1.0)) / (freq + K1 * (1.0 - B + B * length)));
+        }
+        Some(-score)
+    }
+}
+
+#[unconfined]
+#[partial]
+fn read_corpus(view: &mut RepoView, phrases: &[Phrase]) -> Result<Corpus> {
+    let mut docs: BTreeMap<Oid, Doc> = BTreeMap::new();
+    for head in 0..view.heads.len() {
+        let parts = view.history_parts(head)?;
+        let index = parts.index;
+        let mut repo = GitRepository::new(parts.repo);
+        for row in index.graph.commits().iter() {
+            if docs.contains_key(&row.oid) {
+                continue;
+            }
+            // A commit git no longer reads has no words to ask about.
+            match repo.commit(&row.oid) {
+                Ok(info) => {
+                    docs.insert(row.oid, doc_of(info.message, phrases));
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    Ok(Corpus::of(docs, phrases.len()))
+}
+
+// ---------------------------------------------------------------------------
+// The scan
+// ---------------------------------------------------------------------------
+
+/// A `search` call narrowed to scopes `commits` and `diffs` in one repository.
+#[derive(Drop)]
+pub struct Query<'a> {
+    pub pattern: &'a Pattern,
+    pub terms: &'a Terms,
+    pub messages: bool,
+    pub diffs: bool,
+    pub path: Option<&'a str>,
+    pub author: Option<&'a AuthorArg>,
+    pub since: Option<Oid>,
+    pub until: Option<Oid>,
+}
+
+/// One matching commit, small: its detail is read when a page shows it.
+#[derive(Clone, Drop)]
+pub struct Hit {
+    pub repo: String,
+    /// The tracked head whose index `seq` counts in.
+    pub head: usize,
+    pub seq: u32,
+    pub oid: Oid,
+    pub score: f64,
+    /// The matching lines; of a diff, each with its sign.
+    pub lines: Vec<String>,
+}
+
+#[derive(Drop)]
+pub struct Scan {
+    /// The tracked head whose index the commits are counted in: the one asked about,
+    /// unless `until` is a commit only another tracked ref reaches.
+    pub head: usize,
+    /// Score descending, then the order the scan met them in.
+    pub messages: Vec<Hit>,
+    pub diffs: Vec<Hit>,
+    pub truncated: bool,
+    /// Where a cut diff scan stopped.
+    pub resume: Option<Oid>,
+}
+
+fn author_filter(author: Option<&AuthorArg>) -> Option<exo_history_rt::query::AuthorFilter> {
+    let author = match author {
+        Some(author) => author,
+        None => return None,
+    };
+    Some(exo_history_rt::query::AuthorFilter {
+        person: author.person.clone(),
+        kind: match &author.kind {
+            Some(kind) => exo_history_rt::contrib::AuthorKind::parse(kind.as_str()),
+            None => None,
+        },
+        agent: author.agent.clone(),
+        model: author.model.clone(),
+        id: author.id.clone(),
+        principal: author.principal.clone(),
+    })
+}
+
+#[unconfined]
+#[partial]
+fn holds(view: &mut RepoView, head: usize, commit: &Oid) -> Result<bool> {
+    let parts = view.history_parts(head)?;
+    Ok(parts.index.commit_seq(commit).is_some())
+}
+
+/// The items of `list` in the order of `keys`, one key per item: each key is the
+/// item's sort key and its place, so `sort_unstable` keeps equal keys in place.
+#[partial]
+fn reorder<T: Clone + Drop>(list: &mut Vec<T>, keys: &mut Vec<(u64, usize)>) {
+    keys.sort_unstable();
+    let mut out: Vec<T> = Vec::with_capacity(list.len());
+    for key in keys.iter() {
+        match list.get(key.1) {
+            Some(item) => out.push(item.clone()),
+            None => {}
+        }
+    }
+    *list = out;
+}
+
+/// Score descending; equal scores keep the order they came in (the twin's stable
+/// `sort_by` on `total_cmp`).
+#[partial]
+fn best_first(hits: &mut Vec<Hit>) {
+    let mut keys: Vec<(u64, usize)> = Vec::with_capacity(hits.len());
+    for i in 0..hits.len() {
+        keys.push((u64::MAX - exo_search_rt::total_key(hits[i].score), i));
+    }
+    reorder(hits, &mut keys);
+}
+
+/// Best bm25 first (smaller is better); equal ranks keep their order. Every candidate
+/// has a rank when this runs.
+#[partial]
+fn by_rank(candidates: &mut Vec<(u32, Option<f64>)>) {
+    let mut keys: Vec<(u64, usize)> = Vec::with_capacity(candidates.len());
+    for i in 0..candidates.len() {
+        let key = match candidates[i].1 {
+            Some(rank) => exo_search_rt::total_key(rank),
+            None => 0,
+        };
+        keys.push((key, i));
+    }
+    reorder(candidates, &mut keys);
+}
+
+#[unconfined]
+#[partial]
+pub fn scan(view: &mut RepoView, head: usize, query: &Query<'_>) -> Result<Scan> {
+    let mut out = Scan { head, messages: Vec::new(), diffs: Vec::new(), truncated: false, resume: None };
+    if !(query.messages || query.diffs) {
+        return Ok(out);
+    }
+    // The reference keeps one table of commits for a repository, so `until` may be a
+    // commit that the ref asked about does not reach: the walk starts there all the
+    // same. Here each ref has its own index, and the one that holds the commit serves.
+    let asked = head;
+    let mut head = head;
+    match &query.until {
+        Some(until) => {
+            if !holds(view, head, until)? {
+                for other in 0..view.heads.len() {
+                    if other != asked && holds(view, other, until)? {
+                        head = other;
+                        break;
+                    }
+                }
+            }
+        }
+        None => {}
+    }
+    out.head = head;
+    let phrases = if query.messages {
+        match query.pattern.mode {
+            SearchMode::Words => words_phrases(query.pattern.query.as_str()),
+            SearchMode::Literal => literal_phrases(query.pattern.query.as_str()),
+            SearchMode::Regex => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    let corpus = if phrases.is_empty() { None } else { Some(read_corpus(view, phrases.as_slice())?) };
+
+    let repo_id = view.repo_id.clone();
+    let parts = view.history_parts(head)?;
+    let index = parts.index;
+    let lookup = parts.lookup;
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index,
+        lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: parts.ref_name,
+    };
+    let author = author_filter(query.author);
+    let filter = match Filter::build(&mut hv, query.path, None, author.as_ref(), false) {
+        Ok(filter) => filter,
+        Err(e) => return Err(err::history(&e)),
+    };
+    let range = Range { since: query.since, until: query.until, first_parent: true, after: None, at: None, merges: false };
+    let commits = index.graph.commits();
+
+    if query.messages {
+        let mut walk = match exo_history_rt::query::walk_of(&mut hv, &range) {
+            Ok(walk) => walk,
+            Err(e) => return Err(err::history(&e)),
+        };
+        // The full-text table is asked along the chain only: an `until` off it is
+        // walked without it.
+        let until = match query.until {
+            Some(until) => Some(until),
+            None => index.head(),
+        };
+        let on_chain = match until {
+            Some(until) => match index.commit_seq(&until) {
+                Some(seq) => lookup.ord_of(seq).is_some(),
+                None => false,
+            },
+            None => false,
+        };
+        let words = query.pattern.mode == SearchMode::Words;
+        // The commits to check, in order, each with its bm25 when the table ranked it.
+        let mut candidates: Vec<(u32, Option<f64>)> = Vec::new();
+        let narrowed = match &corpus {
+            Some(corpus) => {
+                if on_chain && head == asked {
+                    Some(corpus)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        for _ in 0..commits.len() {
+            let seq = match walk.next(&index.graph, lookup) {
+                Some(seq) => seq,
+                None => break,
+            };
+            match narrowed {
+                Some(corpus) => {
+                    let oid = match commits.get(seq as usize) {
+                        Some(row) => row.oid,
+                        None => continue,
+                    };
+                    match corpus.rank(&oid) {
+                        Some(rank) => candidates.push((seq, Some(rank))),
+                        None => {}
+                    }
+                }
+                None => candidates.push((seq, None)),
+            }
+        }
+        if narrowed.is_some() {
+            // Best first; the walk is newest first and the sort is stable.
+            by_rank(&mut candidates);
+        }
+        let mut read = 0usize;
+        for candidate in candidates.iter() {
+            let (seq, rank) = *candidate;
+            if !filter.accepts(index, seq) {
+                continue;
+            }
+            if read >= SCAN_MAX_MESSAGES {
+                out.truncated = true;
+                break;
+            }
+            read += 1;
+            let oid = match commits.get(seq as usize) {
+                Some(row) => row.oid,
+                None => continue,
+            };
+            let kept = match narrowed {
+                Some(corpus) => match corpus.docs.get(&oid) {
+                    Some(doc) => match &doc.message {
+                        Some(message) => Some(message.as_str()),
+                        None => None,
+                    },
+                    None => None,
+                },
+                None => None,
+            };
+            let found = match kept {
+                Some(message) => match_message(message, query.terms),
+                None => match hv.repo.commit(&oid) {
+                    Ok(info) => match_message(info.message.as_str(), query.terms),
+                    Err(e) => return Err(err::history(&e)),
+                },
+            };
+            let found = match found {
+                Some(found) => found,
+                None => continue,
+            };
+            let plain = (found.count.saturating_add(if found.subject { 1 } else { 0 })) as f64;
+            let score = match rank {
+                // bm25 is smaller for a better match.
+                Some(rank) => {
+                    if words {
+                        -rank
+                    } else {
+                        plain
+                    }
+                }
+                None => plain,
+            };
+            out.messages.push(Hit { repo: repo_id.clone(), head, seq, oid, score, lines: found.lines });
+        }
+    }
+
+    if query.diffs {
+        let found = match exo_history_rt::pickaxe::scan_diffs(&mut hv, &range, &filter, query.terms, None) {
+            Ok(found) => found,
+            Err(e) => return Err(err::history(&e)),
+        };
+        if found.truncated {
+            out.truncated = true;
+        }
+        // Where a cut diff scan stopped: every commit after it was read in full.
+        out.resume = found.resume;
+        for m in found.items.into_iter() {
+            let oid = match commits.get(m.seq as usize) {
+                Some(row) => row.oid,
+                None => continue,
+            };
+            out.diffs.push(Hit { repo: repo_id.clone(), head, seq: m.seq, oid, score: m.count as f64, lines: m.lines });
+        }
+    }
+
+    best_first(&mut out.messages);
+    best_first(&mut out.diffs);
+    Ok(out)
+}
+
+/// Per commit of `seqs`: the paths it changed against its first parent.
+#[unconfined]
+#[partial]
+pub fn changed_paths(view: &mut RepoView, head: usize, seqs: &[u32]) -> Result<Vec<Vec<String>>> {
+    let parts = view.history_parts(head)?;
+    let index = parts.index;
+    let mut out: Vec<Vec<String>> = Vec::with_capacity(seqs.len());
+    for seq in seqs.iter() {
+        let mut paths: Vec<String> = Vec::new();
+        for change in index.changes_of(*seq).iter() {
+            paths.push(String::from(index.strings.get(change.path)));
+        }
+        out.push(paths);
+    }
+    Ok(out)
+}
+
+/// Per commit: `Name <email>` of its author after the `.mailmap` at the head.
+#[unconfined]
+#[partial]
+pub fn author_keys(view: &mut RepoView, head: usize, commits: &[Oid]) -> Result<Vec<String>> {
+    let parts = view.history_parts(head)?;
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index: parts.index,
+        lookup: parts.lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: parts.ref_name,
+    };
+    match exo_history_rt::query::author_keys(&mut hv, commits) {
+        Ok(keys) => Ok(keys),
+        Err(e) => Err(err::history(&e)),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The answer
+// ---------------------------------------------------------------------------
+
+/// A commit id of the history index as git's.
+#[partial]
+pub fn git_oid(oid: &Oid) -> Result<exo_git_rt::Oid> {
+    match exo_history_rt::gitload::to_git(oid) {
+        Some(oid) => Ok(oid),
+        None => Err(err::internal("a commit id of the history index is no git id")),
+    }
+}
+
+#[partial]
+fn commit_json(repo: &str, commit: &Commit) -> Result<Value> {
+    let mut out = ObjectBuilder::new()
+        .field("loc", crate::shared::out::commit_loc(repo, &git_oid(&commit.oid)?))
+        .field("time", format_rfc3339(commit.time))
+        .field("subject", commit.subject.as_str());
+    match &commit.author {
+        Some((name, email)) => {
+            out = out.field("author", ObjectBuilder::new().field("name", name.as_str()).field("email", email.as_str()).build());
+        }
+        None => {}
+    }
+    match &commit.parents {
+        Some(parents) => {
+            let mut list: Vec<Value> = Vec::with_capacity(parents.len());
+            for parent in parents.iter() {
+                list.push(Value::from(parent.to_hex()));
+            }
+            out = out.field("parents", Value::Array(list));
+        }
+        None => {}
+    }
+    match &commit.body {
+        Some(body) => out = out.field("body", body.as_str()),
+        None => {}
+    }
+    match &commit.files {
+        Some(files) => {
+            let mut list: Vec<Value> = Vec::with_capacity(files.len());
+            for file in files.iter() {
+                let mut one = ObjectBuilder::new().field("path", file.path.as_str()).field("status", file.status.letter());
+                match file.added {
+                    Some(added) => one = one.field("added", added),
+                    None => {}
+                }
+                match file.deleted {
+                    Some(deleted) => one = one.field("deleted", deleted),
+                    None => {}
+                }
+                list.push(one.build());
+            }
+            out = out.field("files", Value::Array(list));
+        }
+        None => {}
+    }
+    match &commit.symbols {
+        Some(symbols) => {
+            let mut list: Vec<Value> = Vec::with_capacity(symbols.len());
+            for touch in symbols.iter() {
+                list.push(
+                    ObjectBuilder::new()
+                        .field("path", touch.path.as_str())
+                        .field("symbol", touch.symbol.as_str())
+                        .field("touch", touch.touch.letter())
+                        .build(),
+                );
+            }
+            out = out.field("symbols", Value::Array(list));
+        }
+        None => {}
+    }
+    match &commit.contrib {
+        Some(contrib) => {
+            let mut list: Vec<Value> = Vec::with_capacity(contrib.len());
+            for c in contrib.iter() {
+                let mut one = ObjectBuilder::new().field("kind", c.kind.as_str());
+                match &c.name {
+                    Some(name) => one = one.field("name", name.as_str()),
+                    None => {}
+                }
+                match &c.tool {
+                    Some(tool) => one = one.field("tool", tool.as_str()),
+                    None => {}
+                }
+                match &c.model {
+                    Some(model) => one = one.field("model", model.as_str()),
+                    None => {}
+                }
+                list.push(one.field("signal", c.signal).field("tier", u64::from(c.tier)).build());
+            }
+            out = out.field("contrib", Value::Array(list));
+        }
+        None => {}
+    }
+    if commit.cut {
+        out = out.field("cut", true);
+    }
+    Ok(out.build())
+}
+
+/// One hit as the answer holds it; at `detailed` with its lines and the commit.
+#[unconfined]
+#[partial]
+pub fn hit_json(view: &mut RepoView, hit: &Hit, scope: Scope, score: f64, detailed: bool) -> Result<Value> {
+    let mut out = ObjectBuilder::new()
+        .field("loc", crate::shared::out::commit_loc(hit.repo.as_str(), &git_oid(&hit.oid)?))
+        .field("scope", scope.as_str())
+        .field("score", score);
+    if !detailed {
+        return Ok(out.build());
+    }
+    out = out.field("text", crate::shared::out::strings(hit.lines.as_slice()));
+    let parts = view.history_parts(hit.head)?;
+    // The index the scan counted in must still be the one that is open.
+    let same = match parts.index.graph.commits().get(hit.seq as usize) {
+        Some(row) => row.oid == hit.oid,
+        None => false,
+    };
+    if !same {
+        return Err(err::not_indexed("the index changed under this search; make the call again"));
+    }
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index: parts.index,
+        lookup: parts.lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: parts.ref_name,
+    };
+    let mut commit = match exo_history_rt::query::to_commit(&mut hv, hit.seq, true) {
+        Ok(commit) => commit,
+        Err(e) => return Err(err::history(&e)),
+    };
+    exo_history_rt::query::bound_detail(&mut commit);
+    Ok(out.field("commit", commit_json(hit.repo.as_str(), &commit)?).build())
+}

@@ -40,7 +40,8 @@ the native dispatch (`tools.rt`), one module per tool under `tools/`. See "The t
 behind exo_cli_rt's seam" and "The native dispatch".
 
 The helpers the tool modules share are native, over the native crates, in `shared/`
-(see "The shared helpers"). No tool module uses them yet; each one still delegates.
+(see "The shared helpers"). `search` runs on them natively (see "search"); the other
+tool modules still delegate.
 
 JSON is held in an arena, `doc::Doc`: a `Vec` of nodes that refer to their children
 by index. It is not a recursive type, so it is `Drop` and every walk over it is a
@@ -144,11 +145,15 @@ because `exo_access_rt`'s `Reach` has no public empty value; `gate` then builds
 `exo_notes_gate_rt`'s `Gate::refused`, which shows no vault, as the twin's gate of an
 empty reach does.
 
-Every tool module still hands its call to the twin's module of the same name through
+Every tool module but `search` still hands its call to the twin's module of the same name through
 `tools::delegate`, the one place the twin's context is built: it converts the call's
 arguments and the session's read set to the twin's values, runs the twin's tool, and
 converts the answer or error back. The twin's answer is sorted, cut and recorded by
 `tools::run`, as the twin's `Tools::run` would.
+
+`delegate` keeps its `search` arm, which nothing reaches now, so that the ports of
+the other tools merge without touching the same lines; the change that drops the
+twin's state drops it.
 
 Porting a tool means replacing the body of its `tools/<tool>.rt` with native code
 over `Ctx` and `Call` and the native crates, and dropping its arm from `delegate`.
@@ -190,6 +195,38 @@ What reads the disk or git is `#[unconfined]` and `#[partial]`. A few functions 
 only format an error are `#[partial]` alone (`err::git`, `err::io`,
 `support::found_nothing_yet` and the like), and the rest is total.
 
+## search
+
+`tools/search.rt` (Rust dialect) only builds `run::Env` from `Ctx`: the root, the
+native config, the session's views, notes and drift cache, the readable vaults, the
+reach and the configured repository ids. The rest is native, in `tools/search/`, one
+file per part of the twin's `search.rs`:
+
+- `plan.rt`: the scopes, `group_by`, the `when` arguments of notes, the author filter
+  and which scopes a filter rules out (`skipped`), and the vaults selected.
+- `code.rt`: the code scope. A head's code index from the session's view, or for
+  `as_of` and `ref` a commit's index built in memory from its facts
+  (`exo_code_rt::index_commit`, `exo_search_rt::text_batch`, a trigram index); then
+  `exo_search_rt`'s search, the filters and the hits' JSON.
+- `commits.rt`: the commits and diffs scopes. Messages are matched by the query's
+  needles or regexes, ranked by BM25 over the message corpus (the twin's formula,
+  with `f64::ln`), and diffs through `exo_history_rt::pickaxe::scan_diffs`; the walk
+  is `exo_history_rt::query`'s, bounded by the number of commits indexed.
+- `notes.rt`: the notes scope through `exo_notes_gate_rt`: the query as the gate's
+  `Matcher`, the author filter (`exo_write_rt`'s author kinds mapped to
+  `exo_notes_rt`'s), the gate's ranking passes, and the hits' JSON.
+- `run.rt`: the order of the twin's `search::run`: the plan, the repositories, the
+  cursor's offset, the notes, then the merge of every scope's entries, the sort, the
+  groups, the page and the envelope (`skipped`, `partial`, `cursor`).
+
+The twin sorts with stable sorts and insertion sorts. Each is a `sort_unstable` here
+on a key that ends in the entry's position, so ties keep the twin's order, and float
+scores are keyed through `exo_search_rt::total_key`. What reads the disk or git is
+`#[unconfined]` and `#[partial]`. The sorts, the BM25 sums, the hits' JSON, the
+reading of the call into a `Plan` and `run::count` are `#[partial]` (pure, not proved
+to end). The scope tables, the phrase splitting, the message match, the vault
+selection and the envelope are total.
+
 `catalog.rt` is generated from `docs/contract/tools-v2.json`, with its `$ref`s
 inlined. Each regex `pattern` of the contract is matched by hand in
 `schema::matches`, and `schema::pattern_text` holds its source text. The test
@@ -201,8 +238,9 @@ That test fails if the contract file changes without the catalog.
 
 `bazel build //rt/crates/exo_tools:exo_tools_rt` checks every contract. The crate is
 `#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
-that run the twin (`source.rt`, `twin.rt`, `tools.rt` and `tools/`) and the
-functions of `shared/` that read the disk (see "The shared helpers"), there is no
+that run the twin (`source.rt`, `twin.rt`, `tools.rt` and `tools/*.rt`), the
+functions of `shared/` that read the disk (see "The shared helpers") and the
+`#[partial]` functions of the native `search` in `tools/search/` (see "search"), there is no
 `#[unconfined]` or `#[partial]` in the library: that covers the three stages, the
 read set (`readset.rt`, whose walk has its size in `proofs/Invariants.antt`), the
 cut (`answer.rt`) and the call's accessors (`call.rt`). The checker shows every
@@ -277,7 +315,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 35 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 37 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -481,6 +519,42 @@ page one item too long, and a decoded cursor one past its offset
 (`cursors_and_locations_print_as_the_twin_prints_them`); an author of unknown kind
 named `mixed` (`drift_and_note_lines_print_as_the_twin_prints_them`).
 
+`search` (`src/tools/search/tests.rt`) is compared with the twin's on the same root:
+each call of a corpus goes through the native dispatch (`tools::run`, so the sort, the
+cut and the read set too) and through the twin's `Tools::run`, after the twin's
+validation, and the answer or error must print alike, byte for byte, keys unsorted.
+When the twin's answer holds a cursor, the call is made again with it, up to four
+pages. The corpus is 16 queries (words, a words query only partly matched, words of
+one commit's message beside words of two, literal, case-sensitive literal, regex, a
+bad regex) in 6 scope lists, and 4 queries in all scopes and in the default scopes
+with each of 44 filters: `path`, `lang`, `kind`, `author` (person, kind, id, agent),
+`since`, `until` and `as_of` (dates, times, refs, short and long ids, a bad date),
+`ref`, `repo` (a repository, one without a mirror, a glob, an unknown one), `vault`
+(one vault, none, two of three, all three) and every `group_by`; each call also with
+`verbosity` `detailed` and with `limit` 2. Besides the shared root's vault, the
+caller reads notes in `org` and `agent/claude-code`, written before the twin's
+`sync` on the synced root, so a `vault` filter of two runs a ranking per vault and
+merges them.
+
+- **`search_answers_as_the_twin_on_a_synced_root`.** The corpus with a local caller
+  `person:alex`. It asserts that hits of each of the four scopes, groups, a partial
+  match, and a merge of two vaults that put `person/alex`'s line before `org`'s were
+  among the answers compared.
+- **`search_answers_as_the_twin_without_a_caller_or_an_index`.** The corpus on a root
+  never synced, and on a synced root with no caller (no vault readable).
+
+Planted in `tools/search/`, each failed `search_answers_as_the_twin_on_a_synced_root`
+(and the ones marked * also the test without a caller or an index): a `lang` filter
+not reported as skipped for notes* (it also failed
+`the_source_answers_through_the_native_seam_as_the_twin`); scores not normalised to
+the best one in the merge*; the author filter's `agent` dropped for commits*; code hits
+built without `detailed`*; every word's idf taken as 1 in the BM25 of commit
+messages; a share of each vault's notes not taken against the best of all vaults*.
+An idf of `ln((N - n + 0.5) / (n + 1.5))` in place of `n + 0.5` failed it too
+(`ORCHARD`'s commits make the scores of commit hits turn on idf). A merge of the vaults' notes sorted by vault, note and line but not by share
+failed no test, and changes no answer: `run.rt` sorts every entry again by share and
+place.
+
 ## Open
 
 - **Not proved: that the executor's answer is correct.** The executor is the twin's
@@ -493,10 +567,10 @@ named `mixed` (`drift_and_note_lines_print_as_the_twin_prints_them`).
   Whenever `run` returns, its text is bounded. `source.rt`, `twin.rt`, `tools.rt` and
   the tool modules under `tools/` are the other such code: they run the twin's tools
   (through `tools::delegate`) and convert its values, and are tested, not proved.
-- **Every tool still runs in the twin.** See "The native dispatch": the dispatch,
-  the cut, the read set and the call are native, and so are the helpers the tools
-  share (`shared/`), but each tool module delegates. The shared helpers do IO and are
-  tested against the twin, not proved.
+- **Every tool but `search` still runs in the twin.** See "The native dispatch": the
+  dispatch, the cut, the read set and the call are native, and so are the helpers the
+  tools share (`shared/`) and `search`, but the other tool modules delegate. The
+  shared helpers and `search` do IO and are tested against the twin, not proved.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
   a file that changes between the two reads is refused, not served.
 - **The search plan has no functional contract.** It is compared with the twin only
