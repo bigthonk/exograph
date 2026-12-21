@@ -1,8 +1,8 @@
 -- The definitions that the contracts of src/ use. Each file has one module's twins.
 
-pub mod Hex
 pub mod Lines
 pub mod Dates
-pub from Hex use *
+pub mod Note
 pub from Lines use *
 pub from Dates use *
+pub from Note use *

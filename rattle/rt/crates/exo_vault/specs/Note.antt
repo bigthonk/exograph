@@ -1,0 +1,12 @@
+-- What a parsed note promises about its checksum and its line ids. SHA-256 and lowercase
+-- hex are exo_hash_rt's specs (FIPS 180-4, proved there), so the checksum contract of
+-- `parse_text` is a statement about SHA-256 itself.
+
+from RattleGenerated.Prelude use List, ℕ, ⊤, [], ◌∷◌, ◌≡◌, length
+pub from Rattle.exo_hash_rt.specs.Sha256 use sha256
+pub from Rattle.exo_hash_rt.specs.Hex use hex, unhex, is_lower_hex, all_digits, is_digit
+
+-- Every element's line id (read by `id`) is 12 characters long.
+abbrev pub Ids12 : {S : Type 0} → (S → List ℕ) → List S → Type 0
+Ids12 id [] = ⊤
+Ids12 id (x ∷ rest) = (length (id x) ≡ 12) × Ids12 id rest

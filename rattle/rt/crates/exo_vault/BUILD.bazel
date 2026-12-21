@@ -5,11 +5,15 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 rattle_library(
     name = "exo_vault_rt",
     deps = [
-        "//rust/crates/exo_hash",
+        "//rt/crates/exo_hash:exo_hash_rt",
         "@rattle//library/std",
     ],
-    # The differential tests in src/differential.rt call the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_vault"],
+    # The differential tests in src/differential.rt call the twin on the same inputs, and
+    # the ported tests check checksums and line ids against the Rust-dialect exo_hash.
+    test_deps = [
+        "//rust/crates/exo_hash",
+        "//rust/crates/exo_vault",
+    ],
     visibility = ["//visibility:public"],
 )
 

@@ -153,8 +153,7 @@ pub struct Pointer {
 pub struct Observation {
     /// 1-based line in the file.
     pub line: u32,
-    /// `exo_hash::line_id` of the line. Empty in what `parse::read_line` returns, which
-    /// `parse::parse_line` fills in.
+    /// `exo_hash_rt::line_id` of the line: 12 hex digits.
     pub line_id: String,
     pub category: String,
     /// `None` when the line has no tag: a defect.
@@ -181,8 +180,7 @@ pub struct ParsedNote {
     /// Frontmatter `author`, a legacy name.
     pub author: Option<String>,
     pub layer: Layer,
-    /// SHA-256 of the file's bytes. Zero in what `parse::read_text` returns, which
-    /// `parse::parse_text` fills in.
+    /// SHA-256 of the file's bytes.
     pub checksum: [u8; 32],
     /// [`crate::text::count_lines`] of the file.
     pub lines: u32,
