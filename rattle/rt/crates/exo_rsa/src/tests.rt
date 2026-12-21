@@ -2,8 +2,8 @@
 //! `//rust/crates/exo_rsa`: on the same inputs both must give the same result.
 //!
 //! In the Rust dialect, so that a test's indices and arithmetic are checked at run time
-//! rather than proved. Every test is `#[unconfined]`, since it calls the twin and the
-//! Rust-dialect crates below, which are unconfined.
+//! rather than proved. A test or helper that calls the twin is `#[unconfined]`, since the
+//! twin is a Rust-dialect crate, which is unconfined; this crate's own API is `#[total]`.
 
 #![dialect(Rust)]
 
@@ -36,7 +36,6 @@ fn digit(c: u8) -> u8 {
     }
 }
 
-#[unconfined]
 fn key(n: &str, e: &str) -> PublicKey {
     match PublicKey::new(&h(n), &h(e)) {
         Ok(k) => k,
@@ -87,7 +86,6 @@ fn twin_code(r: Result<(), exo_rsa::RsaError>) -> u8 {
     }
 }
 
-#[unconfined]
 fn verify(scheme: &str, k: &PublicKey, hash: Hash, msg: &[u8], sig: &[u8]) -> Result<(), RsaError> {
     match scheme {
         "Pkcs1" => verify_pkcs1v15(k, hash, msg, sig),
@@ -291,7 +289,7 @@ fn digest_info_prefixes() {
 fn constants_match_the_twin() {
     assert_eq!(MIN_BITS, exo_rsa::MIN_BITS);
     assert_eq!(MAX_BITS, exo_rsa::MAX_BITS);
-    assert_eq!(MAX_BITS, exo_bignum::MAX_BITS);
+    assert_eq!(MAX_BITS, exo_bignum_rt::MAX_BITS);
 }
 
 /// The digests and their lengths are the twin's, for several inputs and splits.
@@ -308,6 +306,32 @@ fn digests_match_the_twin() {
             let theirs = twin_hash(hash).digest(&[&data]);
             assert_eq!(mine, theirs);
             assert_eq!(mine.len(), hash.output_len());
+        }
+    }
+}
+
+/// MGF1 is the twin's hash of the seed and each 4-byte counter, cut to the length
+/// (RFC 8017, appendix B.2.1), for every hash, several seeds and lengths around the
+/// block boundaries.
+#[test]
+#[unconfined]
+fn mgf1_matches_the_twin_hash() {
+    let mut rng = Bytes(0x5eed);
+    for hash in [Hash::Sha256, Hash::Sha384, Hash::Sha512] {
+        let h_len = hash.output_len();
+        for seed_len in [0usize, 1, 32, 48, 64] {
+            let seed = rng.fill(seed_len);
+            for len in [0usize, 1, h_len - 1, h_len, h_len + 1, 2 * h_len, 3 * h_len + 5, 200, 511, 1023] {
+                let mut want = Vec::new();
+                let mut counter: u32 = 0;
+                while want.len() < len {
+                    want.extend_from_slice(&twin_hash(hash).digest(&[&seed, &counter.to_be_bytes()]));
+                    counter += 1;
+                }
+                want.truncate(len);
+                assert!(len < 2147483648);
+                assert_eq!(mgf1(hash, &seed, len), want, "seed {seed_len}, len {len}");
+            }
         }
     }
 }

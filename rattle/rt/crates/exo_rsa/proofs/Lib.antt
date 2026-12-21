@@ -2,6 +2,14 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Spec
+pub mod Rfc
+pub mod Verify
+
+pub from Rattle.exo_rsa_rt.crate.proofs.Verify use
+    impl-PublicKey-new-returns-then-bits-gt8192-clause-err,
+    impl-PublicKey-new-returns-then-is_err-clause-err, impl-PublicKey-new-returns-clause-ok,
+    verify_pkcs1v15-returns, mgf1-loop-counter-init, mgf1-loop-counter-preserved,
+    pss_opened-returns-in-None-2, pss_opened-returns, verify_pss-returns
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use

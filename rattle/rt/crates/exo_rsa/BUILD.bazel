@@ -4,10 +4,11 @@ rattle_library(
     name = "exo_rsa_rt",
     deps = [
         "@rattle//library/std",
-        "//rust/crates/exo_bignum",
-        "//rust/crates/exo_hash",
-        "//rust/crates/exo_sha512",
+        "//rt/crates/exo_bignum:exo_bignum_rt",
+        "//rt/crates/exo_hash:exo_hash_rt",
+        "//rt/crates/exo_sha512:exo_sha512_rt",
     ],
+    # The differential tests in src/tests.rt call the twin on the same inputs.
     test_deps = ["//rust/crates/exo_rsa"],
     visibility = ["//visibility:public"],
 )
