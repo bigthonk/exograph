@@ -3,6 +3,7 @@
 
 from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-cons,
     trigram-TrigramQuery-list-nil, trigram-TrigramQuery-list-view, All, Tri, And, Or
+from Rattle.exo_text_rt.specs.Text use Folds
 from Rattle.std.specs.Collections.BTree use BTreeMap, entries, keys
 from RattleGenerated.Prelude use Bool, List, [], false, true, ℕ, ⊤, length, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌⊎◌
 
@@ -39,3 +40,15 @@ some_of text (q ∷ qs) = holds text q ⊎ some_of text qs
 -- The members of a `BTreeSet` of queries, in order.
 abbrev pub members : BTreeMap trigram-TrigramQuery (Unit {0}) → List trigram-TrigramQuery
 members set = keys (entries set)
+
+-- Each text lies in the folded text.
+abbrev pub OccursAll : List ℕ → List (List ℕ) → Type 0
+OccursAll _ [] = ⊤
+OccursAll text (w ∷ ws) = Occurs text w × OccursAll text ws
+
+-- Each word folds to the fold at its place.
+abbrev pub FoldEach : List (List ℕ) → List (List ℕ) → Type 0
+FoldEach [] [] = ⊤
+FoldEach [] (_ ∷ _) = ⊥
+FoldEach (_ ∷ _) [] = ⊥
+FoldEach (w ∷ ws) (f ∷ fs) = Folds w f × FoldEach ws fs

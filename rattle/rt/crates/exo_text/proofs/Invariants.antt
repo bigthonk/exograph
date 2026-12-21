@@ -8,12 +8,12 @@ from Rattle.exo_text_rt.crate.given use
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
-    digits-read_number-given, trigram-impl-TrigramQuery-literal_folded-given, trigram-impl-TrigramQuery-limited-given,
+    digits-read_number-given, trigram-impl-TrigramQuery-literal_folded-given, fold-fold_str-given, plan-plan-given, trigram-impl-TrigramQuery-limited-given,
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
     trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
     store-impl-Stack-S-new-given, store-run_file_name-given
-from Rattle.exo_text_rt.specs.Text use newlines, last_from
+from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
 from Rattle.core.specs.Text.Utf8 use encode_all
 from Rattle.exo_text_rt.specs.Store use decimal, ascii
@@ -217,6 +217,21 @@ digits-read_number = record {
       × (run_value now.value (drop now.at now.args.chars.now) ≡ run_value 0 (drop now.args.pos now.args.chars.now))
       × (now.at + run_len (drop now.at now.args.chars.now) ≡ now.args.pos + run_len (drop now.args.pos now.args.chars.now));
   loop-at-measure = λ now. length now.chars - now.at;
+}
+
+-- The words so far and their folds: a text that holds all those folds holds every part.
+abbrev pub plan-plan {𝓁} : plan-plan-given {𝓁, _}
+plan-plan = record {
+  loop-word = λ now. (words : List (List ℕ)) × (folds : List (List ℕ)) × ptwin.FoldEach words folds
+    × ((text : List ℕ) → ptwin.OccursAll text folds → ptwin.every text now.parts);
+}
+
+-- The characters read so far, and their folds, which the output spells.
+abbrev pub fold-fold_str {𝓁} : fold-fold_str-given {𝓁, _}
+fold-fold_str = record {
+  loop-c = λ now. (chars : List ℕ) × (folds : List ℕ)
+    × (encode_all chars ++ now.c-iterator ≡ now.args.text.now) × (now.out ≡ encode_all folds)
+    × FoldsChars chars folds;
 }
 
 -- The characters read so far spell what the text has given; then every window so far

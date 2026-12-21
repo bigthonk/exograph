@@ -17,7 +17,8 @@ from Rattle.exo_text_rt.crate.needs use
     trigram-impl-TrigramQuery-literal_folded-loop-i-preserved-goal,
     trigram-impl-TrigramQuery-limited-loop-part-init-goal, trigram-impl-TrigramQuery-limited-loop-part-preserved-goal,
     trigram-impl-TrigramQuery-limited-loop-tri-preserved-goal, trigram-impl-TrigramQuery-limited-loop-part-2-init-goal,
-    trigram-impl-TrigramQuery-limited-loop-part-2-preserved-goal
+    trigram-impl-TrigramQuery-limited-loop-part-2-preserved-goal,
+    fold-fold_str-loop-c-preserved-goal, plan-plan-loop-word-init-goal, plan-plan-loop-word-preserved-goal
 from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
 from Rattle.exo_text_rt.contracts use trigram-TrigramQuery-impl-Ord-members, trigram-TrigramQuery-impl-Ord-cmp-steps
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, list_cmp, nat_cmp
@@ -26,7 +27,8 @@ from Rattle.core.specs.Lemmas.Traits.CmpLists use same_if_list_cmp
 from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, altered, keys, pick
 from Rattle.core.specs.Traits.Iterator.Counted use Counted, IsExact, WhileExact
 from std.Option use Option, none, some
-from Rattle.exo_text_rt.specs.Plan use Occurs, holds, holds_all, holds_any, every, some_of, members
+from Rattle.exo_text_rt.specs.Text use Folds, FoldsChars, fold_ascii
+from Rattle.exo_text_rt.specs.Plan use FoldEach, OccursAll, Occurs, holds, holds_all, holds_any, every, some_of, members
 from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-back,
     trigram-TrigramQuery-list-view, trigram-TrigramQuery-list-cons, trigram-TrigramQuery-list-nil, All, Tri, And, Or
 from Rattle.core.specs.Text.Str.Pattern use NoneStarts, IsFirstMatch, StartsWith
@@ -589,3 +591,54 @@ trigram-impl-TrigramQuery-limited-loop-part-2-preserved known = λ text h.
             (every_snoc text known.loop-part-2.kept _ inv.1 ev.0)
       | inr way ↦ subst (every text) (sym way.kept-is) inv.1
     ] )
+
+-- ---- `fold_str`
+
+folds_snoc : (cs ds : List ℕ) (c d : ℕ)
+    → FoldsChars cs ds → (c < 128 → d ≡ fold_ascii c) → FoldsChars (cs ++ [ c ]) (ds ++ [ d ])
+folds_snoc [] [] _ _ _ h = (h, tt)
+folds_snoc [] (_ ∷ _) _ _ f _ = absurd f
+folds_snoc (_ ∷ _) [] _ _ f _ = absurd f
+folds_snoc (_ ∷ xs) (_ ∷ ys) c d f h = (f.0, folds_snoc xs ys c d f.1 h)
+
+pub fold-fold_str-loop-c-preserved {𝓁} : fold-fold_str-loop-c-preserved-goal {𝓁}
+fold-fold_str-loop-c-preserved known =
+  let (cs, ds, read, out, f) = known.loop-c.invariant in
+  let st = (subst (λ o. Lifted (Takes IsFirst) known.loop-c.c-iterator o known.borrow-next.new) known.in-Some.is
+    known.next.ensures.value).lower in
+  let c = known.in-Some.field-0 in
+  let d = known.fold_char.result in
+  ( cs ++ [ c ], ds ++ [ d ]
+  , ap (λ l. l ++ known.borrow-next.new) (encode_all_append cs [ c ])
+    ∙ grind (append_assoc (encode_all cs) (encode c), st.1, read, append-nil (encode c))
+  , known.push.ensures.value ∙ ap (λ l. l ++ encode d) out
+    ∙ grind (encode_all_append ds [ d ], append-nil (encode d))
+  , folds_snoc cs ds c d f known.fold_char.ensures.ascii )
+
+-- ---- `plan`, for `words`
+
+fold_each_snoc : (ws fs : List (List ℕ)) (w f : List ℕ)
+    → FoldEach ws fs → Folds w f → FoldEach (ws ++ [ w ]) (fs ++ [ f ])
+fold_each_snoc [] [] _ _ _ h = (h, tt)
+fold_each_snoc [] (_ ∷ _) _ _ e _ = absurd e
+fold_each_snoc (_ ∷ _) [] _ _ e _ = absurd e
+fold_each_snoc (_ ∷ ws) (_ ∷ fs) w f e h = (e.0, fold_each_snoc ws fs w f e.1 h)
+
+occurs_all_snoc : (text : List ℕ) (fs : List (List ℕ)) (f : List ℕ)
+    → OccursAll text (fs ++ [ f ]) → OccursAll text fs × Occurs text f
+occurs_all_snoc _ [] _ h = (tt, h.0)
+occurs_all_snoc text (_ ∷ fs) f h = let rest = occurs_all_snoc text fs f h.1 in ((h.0, rest.0), rest.1)
+
+pub plan-plan-loop-word-init {𝓁} : plan-plan-loop-word-init-goal {𝓁}
+plan-plan-loop-word-init known = ([], [], tt, λ text _. subst (every text) (sym known.new-parts.ensures.value) tt)
+
+pub plan-plan-loop-word-preserved {𝓁} : plan-plan-loop-word-preserved-goal {𝓁}
+plan-plan-loop-word-preserved known =
+  let (ws, fs, each, sound) = known.loop-word.invariant in
+  let (f, folds, lit) = known.literal.ensures.sound in
+  let w = known.in-Some.field-0.now in
+  ( ws ++ [ w ], fs ++ [ f ], fold_each_snoc ws fs w f each folds
+  , λ text all.
+      let both = occurs_all_snoc text fs f all in
+      subst (every text) (sym known.push.ensures.value)
+        (every_snoc text known.loop-word.parts _ (sound text both.0) (lit text both.1)) )

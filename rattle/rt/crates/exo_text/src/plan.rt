@@ -22,6 +22,9 @@ use std::collections::BTreeSet;
 use crate::digits::read_number;
 use crate::trigram::{MAX_TERMS, TrigramQuery};
 
+ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
+ghost { use Rattle.exo_text_rt.specs.Text as ttwin };
+
 /// Groups nested deeper than this are not analysed (the reader recurses once a level).
 const MAX_DEPTH: usize = 32;
 
@@ -193,7 +196,18 @@ impl Pattern {
 ///
 /// The index is folded, so the requirement is the same whether or not the search is
 /// case-sensitive.
-pub fn plan(pattern: &Pattern) -> TrigramQuery {
+pub fn plan(pattern: &Pattern) -> TrigramQuery
+    ensures literal {
+        pattern.now.mode ≡ types.Literal
+          → (folded : List ℕ) × ttwin.Folds pattern.now.query folded
+            × ((text : List ℕ) → ptwin.Occurs text folded → ptwin.holds text result)
+    }
+    ensures words {
+        pattern.now.mode ≡ types.Words
+          → (words : List (List ℕ)) × (folds : List (List ℕ)) × ptwin.FoldEach words folds
+            × ((text : List ℕ) → ptwin.OccursAll text folds → ptwin.holds text result)
+    }
+{
     let query = match pattern.mode {
         SearchMode::Literal => TrigramQuery::literal(&pattern.query),
         SearchMode::Words => {

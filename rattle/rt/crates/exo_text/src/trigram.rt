@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use crate::fold::fold_str;
 
 ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
+ghost { use Rattle.exo_text_rt.specs.Text as ttwin };
 pub use crate::keys::{TriKey, key_bytes, key_chars, key_of_str, text_keys, tri_key};
 
 /// The most trigrams one query sends to the index. A required trigram may always be
@@ -72,7 +73,12 @@ fn from_set(flat: BTreeSet<TrigramQuery>, and: bool) -> TrigramQuery
 impl TrigramQuery {
     /// The requirement for a text that contains `literal`, compared case-insensitively:
     /// each of its three-character windows. Shorter than three characters gives `All`.
-    pub fn literal(literal: &str) -> TrigramQuery {
+    pub fn literal(literal: &str) -> TrigramQuery
+        ensures sound {
+            (folded : List ℕ) × ttwin.Folds literal.now folded
+              × ((text : List ℕ) → ptwin.Occurs text folded → ptwin.holds text result)
+        }
+    {
         TrigramQuery::literal_folded(&fold_str(literal))
     }
 

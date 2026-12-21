@@ -68,7 +68,9 @@ pub fn fold_char(c: char) -> char
 /// unchanged, so the three-character windows of the result are the folded windows of
 /// the input.
 #[total]
-pub fn fold_str(text: &str) -> String {
+pub fn fold_str(text: &str) -> String
+    ensures folds { twin.Folds text.now result }
+{
     let mut out = String::new();
     for c in text.chars() {
         out.push(fold_char(c));

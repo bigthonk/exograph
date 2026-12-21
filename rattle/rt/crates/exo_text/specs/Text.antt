@@ -1,6 +1,7 @@
 -- The twins of src/fold.rt, src/keys.rt and src/verify.rt.
 
 from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Text.Utf8 use encode_all
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -9,6 +10,20 @@ from RattleGenerated.Prelude use
 -- The fold of an ASCII character: NUL becomes a space, `A-Z` become `a-z`.
 abbrev pub fold_ascii : ℕ → ℕ
 fold_ascii c = cond (eqb c 0) 32 (cond (leb 65 c && leb c 90) (c + 32) c)
+
+-- `folded` has as many characters as `text`, and each is the fold of the character of
+-- `text` at its place: `fold_ascii` of it for ASCII. Beyond ASCII the case tables have no
+-- contract, so neither does the fold of one character.
+abbrev pub FoldsChars : List ℕ → List ℕ → Type 0
+FoldsChars [] [] = ⊤
+FoldsChars [] (_ ∷ _) = ⊥
+FoldsChars (_ ∷ _) [] = ⊥
+FoldsChars (c ∷ cs) (d ∷ ds) = (c < 128 → d ≡ fold_ascii c) × FoldsChars cs ds
+
+-- `folded` is `text` folded character by character, both in UTF-8.
+abbrev pub Folds : (text folded : List ℕ) → Type 0
+Folds text folded = (chars : List ℕ) × (folds : List ℕ)
+    × (text ≡ encode_all chars) × (folded ≡ encode_all folds) × FoldsChars chars folds
 
 -- A trigram key: three code points of 21 bits each, the first highest.
 abbrev pub tri_key : ℕ → ℕ → ℕ → ℕ
