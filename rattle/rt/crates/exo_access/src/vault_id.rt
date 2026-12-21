@@ -143,7 +143,6 @@ impl VaultId {
         VaultId::new(VaultKind::Agent, name)
     }
 
-    /// Parses `org` or `<kind>/<name>`.
     /// Parses `org` or `<kind>/<name>`. It reads back what [`VaultId::text`] writes: the
     /// clause `round_trip` says that the text of a well-formed vault id (the org vault with
     /// no name, any other with a name that keeps the name rule) gives that vault id.
