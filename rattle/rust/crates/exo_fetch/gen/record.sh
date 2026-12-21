@@ -3,7 +3,7 @@
 # `git http-backend` behind exo_smart's gen/server.py, on a small repository made with
 # fixed names and dates, and writes src/tests/vectors.rs. Between the two, upstream
 # moves main, deletes a branch and a tag, adds a tag and points HEAD elsewhere. Run
-# from the crate directory, inside the rattle/ cargo workspace:
+# from the crate directory, inside the rattle/rust/ cargo workspace:
 #   bash gen/record.sh > src/tests/vectors.rs
 # Needs git and python3. Stops only the server it started.
 set -euo pipefail

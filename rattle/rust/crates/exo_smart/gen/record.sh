@@ -1,7 +1,7 @@
 #!/bin/bash
 # Records a session of exo_smart (examples/record.rs) against `git http-backend` behind
 # gen/server.py, on a small repository made with fixed names and dates, and writes
-# src/tests/vectors.rs. Run from the crate directory, inside the rattle/ cargo workspace:
+# src/tests/vectors.rs. Run from the crate directory, inside the rattle/rust/ cargo workspace:
 #   bash gen/record.sh > src/tests/vectors.rs
 # Needs git and python3. Stops only the server it started.
 set -euo pipefail

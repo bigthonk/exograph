@@ -1,7 +1,7 @@
 #!/bin/bash
 # Records handshakes of exo_tls (fixed randomness and time, examples/record.rs) against
 # OpenSSL's s_server (ECDSA leaf, RSA leaf, IP host, wrong host, and a server that asks
-# for a client certificate), and writes src/tests/vectors.rs. Run from the crate directory, inside the rattle/ cargo workspace:
+# for a client certificate), and writes src/tests/vectors.rs. Run from the crate directory, inside the rattle/rust/ cargo workspace:
 #   bash gen/record.sh > src/tests/vectors.rs
 # Needs python3 with cryptography, and openssl 3. Stops only the servers it started.
 set -euo pipefail

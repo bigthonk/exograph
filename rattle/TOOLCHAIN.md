@@ -217,6 +217,15 @@ If proofs block the bring-up:
   dotfiles.
 - `.bazelversion`, `.bazelrc`, and a rules_rust toolchain in `MODULE.bazel` were added.
 
+## What changed for the split into `rust/` and `rt/` (2026-12-21, issue #10)
+
+- The crates, `Cargo.toml` and `Cargo.lock` moved from this folder to `rust/`, so the
+  labels are `//rust/crates/...`. The native `.rt` crates go in `rt/crates/`.
+- `exo_mcp/tests/contract.rs` is a new cargo-only integration test. It fails if it cannot
+  read `docs/contract/tools-v2.json`, where the unit test it replaces passed when it found
+  no file. `exograph/tests/reference.rs`, added with the indexer (issue #8), is the other
+  cargo-only test that the list above lacks.
+
 ## Unknowns until the compiler exists
 
 - **The rules_rust block in `MODULE.bazel` and `.bazelrc`.** Rattle builds AnTT with
