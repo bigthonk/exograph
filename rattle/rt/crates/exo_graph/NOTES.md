@@ -39,7 +39,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `proofs/Transpose.antt` | `reverse_rows` gives the transpose of the forward rows. |
 | `proofs/Packed.antt` | Rows cut from a sorted permutation of any packed pairs (`into_row`, `out_of_row`, `values_below`), and `enclosing_rows`. |
 | `proofs/Derived.antt` | `by_name` holds each symbol once, and the bounds of the directory tables. |
-| `proofs/Dirs.antt` | `string_at`, `dir_of`, `same_text`, `files_by_dir` and `directories`: each file's directory, and the directories numbered in name order. |
+| `proofs/Dirs.antt` | `string_at`, `dir_of`, `same_text`, `files_by_dir` and `directories`: each file's directory, the directories numbered in name order, and `dir_file[d]` the smallest file of `d`. |
 | `proofs/Files.antt` | `file_pairs` and `distinct`: the file pairs an edge joins, each once. `file_rows`: `dep` holds exactly those pairs, each row ascends strictly, and `use` is its transpose. |
 | `proofs/Unique.antt` | `csr_unique`: rows that ascend strictly are fixed by what they hold. List lemmas on `Memᴰ`, `Nodup` and `Distinct` (`distinct_perm`, `ascending_of`). |
 | `proofs/Pinned.antt` | The order inside the derived rows: the packed words each builder sorts are distinct, so the reverse, enclosing and `use` rows ascend strictly, and `by_name` ascends by `(name, node)`. |
@@ -116,8 +116,8 @@ length (see Differences).
 
   All of these state content as well as shape.
 
-  `finish` proves all four from the contracts of `enclosing_rows`, `by_name`, `file_rows` and
-  `directories`. `enclosing_rows` and `file_rows` build their rows the way `reverse_rows` does:
+  `finish` proves these from the contracts of `reverse_rows`, `enclosing_rows`, `by_name`,
+  `file_rows` and `directories`. `enclosing_rows` and `file_rows` build their rows the way `reverse_rows` does:
   packed words, `sorted`, `split_rows`, `values_of`. `proofs/Packed.antt` proves that route once
   for any list of pairs and applies it to `enclosing_rows`; `Files.antt` applies it to
   `file_rows`. `by_name` keeps only the values of its sorted `(name, node)` words
@@ -221,7 +221,8 @@ length (see Differences).
   non-strict blob order in one of `order_free`'s requires.
 - **The derived rows are fixed by the ten arrays** (`derived_free` in `csr.rt`,
   `proofs/Free.antt`). Two graphs with the same ten arrays, whose forward rows ascend strictly,
-  are equal: all 21 fields. The forward condition is the one `decode` checks (`targets_ok`).
+  are equal: all 21 fields. The forward condition is the one `decode` checks at run time
+  (`targets_ok`); `targets_ok` has no contract yet, so that link is not proved.
   - `csr_unique` (`proofs/Unique.antt`): two sets of rows with the same number of rows, each
     `Ascends` to its values and each row ascending strictly, that hold the same `InRow` pairs
     are equal, offsets and values. It is applied to the reverse rows (both transpose the same
@@ -233,7 +234,9 @@ length (see Differences).
     each directory, so each holds the other's entries and `strict_unique` makes them equal.
     `file_dir` follows from `DirsNamed`.
 
-  The builders prove the order (`proofs/Pinned.antt`). The words each one sorts are distinct:
+  The builders prove the order (`proofs/Pinned.antt`; the loop invariants behind it are
+  answered in `Pairs.antt`, `Packed.antt` and `Derived.antt`, and `directories` in
+  `Dirs.antt`). The words each one sorts are distinct:
   `edge_pairs` keeps each pair at its edge's place in `fwd_dst`, so two equal pairs would
   repeat a target within a forward row; `enclosed_pairs` pushes one pair per site, in site
   order; the `use` words are the `dep` words turned round, which loses nothing below `2^32`;

@@ -169,7 +169,8 @@ pub struct Graph {
       × specs.DirsNamed str_off str_text files (λ r. r.path) file_dir dir_file
     },
     // The order inside the derived rows and the file that stands for each directory. With
-    // the fields above, these fix every derived row from the ten arrays (`derived_free`).
+    // the fields above, these fix every derived row from the ten arrays when the forward
+    // rows ascend strictly (`derived_free`).
     ghost pinned: {
         (specs.RowsAscend fwd_off fwd_dst → specs.RowsAscend rev_off rev_src) × specs.RowsAscend enc_off enc_site
       × ((i j a b : ℕ) → i < j → get_elem? by_name i ≡ Some a → get_elem? by_name j ≡ Some b
