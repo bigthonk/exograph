@@ -1,0 +1,163 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Order ⦃this_target : ThisTarget⦄ where
+
+-- The leftmost start: the thread sets in order of start. `add_thread` keeps the starts of
+-- a list in order, and closes it start by start (`specs.ClosedFrom`): where a move that
+-- reads no character goes from a thread, the list holds a thread that started no later.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, None, Option, Some, [], inl, inr, length, ℕ, ◌⊎◌, ◌+◌, ◌-◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
+from native.List use get_elem?, length-append, take
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
+from Rattle.exo_regex_rt.crate.proofs.Search use OnStack, get-append-end, get-append-left, pending-step
+from Rattle.exo_regex_rt.types use compile-Inst, vm-Context, vm-Threads
+from Rattle.exo_regex_rt.specs use AllIn, Ascending, ClosedFrom, Held, HeldIn, Skips
+
+-- ---- Lists with one more element
+
+pub get-append-back : (xs : List ℕ) (v i w : ℕ) → get_elem? (xs ++ [ v ]) i ≡ Some w
+    → (get_elem? xs i ≡ Some w) ⊎ ((i ≡ length xs) × (w ≡ v))
+get-append-back [] v zero w found = inr (refl, cc (sym found))
+get-append-back [] v (suc i) w found = absurd (grind_qf)
+get-append-back (x ∷ xs) v zero w found = inl found
+get-append-back (x ∷ xs) v (suc i) w found = elim (get-append-back xs v i w found) [
+    inl old ↦ inl old
+  | inr last ↦ inr (ap suc last.0, last.1) ]
+
+pub held-push : (pcs starts : List ℕ) (x y q b : ℕ) → HeldIn pcs starts q b
+    → HeldIn (pcs ++ [ x ]) (starts ++ [ y ]) q b
+held-push pcs starts x y q b held =
+  (held.0, held.1, get-append-left pcs [ x ] held.0 q held.2, get-append-left starts [ y ] held.0 held.1 held.3, held.4)
+
+pub held-last : (pcs starts : List ℕ) (x y b : ℕ) → length pcs ≡ length starts → y ≤ b
+    → HeldIn (pcs ++ [ x ]) (starts ++ [ y ]) x b
+held-last pcs starts x y b lengths small =
+  ( length pcs, y, get-append-end pcs x
+  , subst (λ n. get_elem? (starts ++ [ y ]) n ≡ Some y) (sym lengths) (get-append-end starts y), small )
+
+pub all_in-last : (lo hi x : ℕ) (xs : List ℕ) → AllIn lo hi xs → lo ≤ x → x ≤ hi → AllIn lo hi (xs ++ [ x ])
+all_in-last lo hi x xs all low high i v found = elim (get-append-back xs x i v found) [
+    inl old ↦ all i v old
+  | inr last ↦ (omega (last.1, low), omega (last.1, high)) ]
+
+pub ascending-push : (xs : List ℕ) (x : ℕ) → Ascending xs → AllIn 0 x xs → Ascending (xs ++ [ x ])
+ascending-push xs x up all i j a b lt at_i at_j = elim (get-append-back xs x j b at_j) [
+    inl old_j ↦ elim (get-append-back xs x i a at_i) [
+        inl old_i ↦ up i j a b lt old_i old_j
+      | inr last_i ↦ absurd (omega (last_i.0, lt, at_bound xs j old_j)) ]
+  | inr last_j ↦ elim (get-append-back xs x i a at_i) [
+        inl old_i ↦ omega ((all i a old_i).1, last_j.1)
+      | inr last_i ↦ omega (last_i.1, last_j.1) ] ]
+
+-- ---- The closure, start by start
+
+-- As in `Invariants.antt`.
+abbrev pub Earliest : List compile-Inst → vm-Context → (pc start : ℕ) → vm-Threads → (pcs starts stack : List ℕ) → Type 0
+Earliest insts context pc start old pcs starts stack =
+    (length pcs ≡ length starts) × Ascending starts × AllIn 0 start starts
+  × (pc < length insts → HeldIn pcs starts pc start ⊎ ((k : ℕ) × (get_elem? stack k ≡ Some pc)))
+  × ((i q k q' : ℕ) (inst : compile-Inst) → get_elem? pcs i ≡ Some q → get_elem? starts i ≡ Some k
+      → get_elem? insts q ≡ Some inst → Skips context inst q q' → q' < length insts
+      → HeldIn pcs starts q' k ⊎ (((j : ℕ) × (get_elem? stack j ≡ Some q')) × (start ≤ k)))
+  × ((q k : ℕ) → Held old q k → HeldIn pcs starts q k)
+
+-- What is still on the stack, after a pop of `x`: on the rest, or it was `x`.
+pending-start : (P P' : ℕ → Type 0) (S S' : List ℕ) (x q start k : ℕ)
+    → get_elem? S (length S - 1) ≡ Some x
+    → (P q → P' q) → (x ≡ q → start ≤ k → P' q)
+    → ((r : ℕ) → OnStack (take (length S - 1) S) r → OnStack S' r)
+    → P q ⊎ (OnStack S q × (start ≤ k)) → P' q ⊎ (OnStack S' q × (start ≤ k))
+pending-start P P' S S' x q start k last keep hit grows either = elim either [
+    inl here ↦ inl (keep here)
+  | inr on ↦
+      elim (pending-step P P' S S' x q last keep (λ same. hit same on.1) grows (inr on.0)) [
+        inl done ↦ inl done
+      | inr still ↦ inr (still, on.1) ] ]
+
+-- A thread of the list started no later than the closure.
+listed-held : (pcs starts : List ℕ) (start x : ℕ) → length pcs ≡ length starts → AllIn 0 start starts
+    → OnStack pcs x → (k : ℕ) → start ≤ k → HeldIn pcs starts x k
+listed-held pcs starts start x lengths all on k late =
+  let inside : on.0 < length starts = omega (at_bound pcs on.0 on.1, lengths) in
+  let got = has_some starts on.0 inside in
+  (on.0, got.0, on.1, got.1, omega ((all on.0 got.0 got.1).1, late))
+
+-- A turn that pops `x` and adds nothing: `x` has a thread already, or is outside the program.
+pub earliest-pop : (insts : List compile-Inst) (context : vm-Context) (pc start : ℕ) (old : vm-Threads)
+    (pcs starts S : List ℕ) (x : ℕ) → get_elem? S (length S - 1) ≡ Some x
+    → (x < length insts → OnStack pcs x)
+    → Earliest insts context pc start old pcs starts S
+    → Earliest insts context pc start old pcs starts (take (length S - 1) S)
+earliest-pop insts context pc start old pcs starts S x last listed e =
+  let H = λ (b r : ℕ). HeldIn pcs starts r b in
+  ( e.0, e.1, e.2
+  , λ inside.
+      pending-step (H start) (H start) S (take (length S - 1) S) x pc last (λ h. h)
+        (λ same. subst (H start) same
+          (listed-held pcs starts start x e.0 e.2 (listed (subst (λ r. r < length insts) (sym same) inside)) start (omega)))
+        (λ r on. on) (e.3 inside)
+  , λ i q k q' inst at_q at_k found skips inside.
+      pending-start (H k) (H k) S (take (length S - 1) S) x q' start k last (λ h. h)
+        (λ same late. subst (H k) same
+          (listed-held pcs starts start x e.0 e.2 (listed (subst (λ r. r < length insts) (sym same) inside)) k late))
+        (λ r on. on) (e.4 i q k q' inst at_q at_k found skips inside)
+  , e.5 )
+
+-- A turn that pops `x`, adds it with the closure's start, and pushes where its moves that
+-- read nothing go.
+pub earliest-mark : (insts : List compile-Inst) (context : vm-Context) (pc start : ℕ) (old : vm-Threads)
+    (pcs starts S S' : List ℕ) (x : ℕ) (inst : compile-Inst)
+    → get_elem? S (length S - 1) ≡ Some x
+    → get_elem? insts x ≡ Some inst
+    → ((q' : ℕ) → Skips context inst x q' → q' < length insts → OnStack S' q')
+    → ((r : ℕ) → OnStack (take (length S - 1) S) r → OnStack S' r)
+    → Earliest insts context pc start old pcs starts S
+    → Earliest insts context pc start old (pcs ++ [ x ]) (starts ++ [ start ]) S'
+earliest-mark insts context pc start old pcs starts S S' x inst last found pushes grows e =
+  let pcs' = pcs ++ [ x ] in
+  let starts' = starts ++ [ start ] in
+  let H = λ (b r : ℕ). HeldIn pcs starts r b in
+  let H' = λ (b r : ℕ). HeldIn pcs' starts' r b in
+  ( omega (e.0, length-append pcs [ x ], length-append starts [ start ])
+  , ascending-push starts start e.1 e.2
+  , all_in-last 0 start start starts e.2 (omega) (omega)
+  , λ inside.
+      pending-step (H start) (H' start) S S' x pc last (held-push pcs starts x start pc start)
+        (λ same. subst (H' start) same (held-last pcs starts x start start e.0 (omega)))
+        grows (e.3 inside)
+  , λ i q k q' inst' at_q at_k found' skips inside. elim (get-append-back pcs x i q at_q) [
+        inl old_q ↦
+          let old_k : get_elem? starts i ≡ Some k = elim (get-append-back starts start i k at_k) [
+              inl o ↦ o
+            | inr l ↦ absurd (omega (l.0, at_bound pcs i old_q, e.0)) ] in
+          pending-start (H k) (H' k) S S' x q' start k last (held-push pcs starts x start q' k)
+            (λ same late. subst (H' k) same (held-last pcs starts x start k e.0 late))
+            grows (e.4 i q k q' inst' old_q old_k found' skips inside)
+      | inr new_q ↦
+          let k_is : k ≡ start = elim (get-append-back starts start i k at_k) [
+              inl o ↦ absurd (omega (new_q.0, at_bound starts i o, e.0))
+            | inr l ↦ l.1 ] in
+          let here : get_elem? insts x ≡ Some inst' = subst (λ r. get_elem? insts r ≡ Some inst') new_q.1 found' in
+          let same_inst : inst' ≡ inst = cc (sym here ∙ found) in
+          let moved : Skips context inst x q' =
+            subst (λ y. Skips context y x q') same_inst (subst (λ r. Skips context inst' r q') new_q.1 skips) in
+          inr (pushes q' moved inside, omega (k_is)) ]
+  , λ q k held. held-push pcs starts x start q k (e.5 q k held) )
+
+-- With the stack empty, the closure is done.
+pub earliest-done : (insts : List compile-Inst) (context : vm-Context) (pc start : ℕ) (old new : vm-Threads)
+    → Earliest insts context pc start old new.pcs new.starts []
+    → (length new.pcs ≡ length new.starts) × Ascending new.starts
+      × (pc < length insts → Held new pc start) × ClosedFrom insts context new
+      × ((q k : ℕ) → Held old q k → Held new q k)
+earliest-done insts context pc start old new e =
+  ( e.0, e.1
+  , λ inside. elim (e.3 inside) [
+      inl held ↦ held
+    | inr on ↦ absurd (grind (on.1)) ]
+  , λ i q k q' inst at_q at_k found skips inside. elim (e.4 i q k q' inst at_q at_k found skips inside) [
+      inl held ↦ held
+    | inr on ↦ absurd (grind (on.0.1)) ]
+  , e.5 )

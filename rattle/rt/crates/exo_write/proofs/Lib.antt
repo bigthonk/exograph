@@ -5,6 +5,15 @@ pub mod Chars
 pub mod Skeleton
 pub mod Names
 pub mod Owners
+pub mod Lines
+from Rattle.exo_write_rt.crate.proofs.Lines use gets_some, trim_end_snoc, last_snoc, without_cr_snoc, got_at
+from Rattle.exo_write_rt.specs use Place, placement, placed, section_go, text_kinds, assembled, trim_end_by, ws, is_hash, without_cr, cut_from, LossyText, lossy_chunk, lossy_end, TextsOf, replaced, LineChars, line_ranges, slice_of, section_last, ends_of, now_of
+from std.Option use some
+from Rattle.core.specs.Text.Utf8 use Takes, IsFirst
+from native.Bool use eqb
+from RattleGenerated.Prelude use ◌-◌, min
+from native.List use get_elem?
+from Rattle.core.specs.Text.Utf8Chunks use YieldsChunk
 
 from Rattle.exo_write_rt.crate.proofs.Owners use
     ascii_utf8, chain_present, each_keys, each_map, id_ascii, inserts_pairs, owners_empty, owners_read, pairs_each
@@ -29,6 +38,15 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
 from Rattle.exo_write_rt.crate.needs use
+    lines-trim_end_ws-returns-then-not-is_whitespace-goal, lines-trim_end_ws-chars-preserved-goal,
+    lines-trim_end_hashes-returns-then-c-ne35-goal, lines-trim_end_hashes-chars-preserved-goal,
+    lines-last_is-returns-goal, lines-text_kinds-loop-line-preserved-goal, lines-text_kinds-returns-goal,
+    lines-line_ranges-loop-b-preserved-goal, lines-line_ranges-returns-goal,
+    lines-lossy-loop-chunk-preserved-goal, lines-lossy-returns-goal,
+    lines-chars_of-loop-c-preserved-goal, lines-chars_of-returns-goal,
+    lines-without_cr-returns-then-c-eq13-goal, lines-without_cr-returns-goal,
+    lines-line_texts-loop-r-preserved-goal, lines-line_texts-returns-goal,
+    lines-crlf_at-returns-goal, lines-in_section-returns-goal,
     authors-chain_line-loop-id-preserved-goal, authors-chain_line-returns-goal,
     authors-parse_owners-returns-then-is_empty-clause-round_trip-goal,
     authors-parse_owners-returns-in-Some-clause-round_trip-goal,
@@ -53,7 +71,8 @@ from Rattle.exo_write_rt.crate.needs use
     insert-header-returns-goal,
     insert-assemble-returns-clause-exact-goal,
     insert-assemble-returns-clause-shape-goal,
-    core-insert_block-returns-clause-inserted-goal
+    core-insert_block-returns-clause-inserted-goal,
+    core-insert_block-returns-clause-placed-goal
 from Rattle.exo_write_rt.specs use InsertedSlice, confined_note_path, one_run, any_unsafe_line, any_unsafe_path, characters_of
 from std.Bool use cond, false, ◌||◌
 from native.Bool use ltb
@@ -123,8 +142,8 @@ core-insert_block-returns-clause-one_run known =
         ∙ append_assoc head inserted tail
         ∙ ap (λ front. front ++ (inserted ++ tail)) head_is
         ∙ ap (λ back. take offset original ++ (inserted ++ back)) tail_is in
-    let len_insert : known.len-10.result ≡ length inserted =
-        known.len-10.ensures.value ∙ ap length (sym known.as_bytes.ensures.same) in
+    let len_insert : known.len-4.result ≡ length inserted =
+        known.len-4.ensures.value ∙ ap length (sym known.as_bytes.ensures.same) in
     let fits : offset ≤ length original = grind (known.min-offset.ensures.value) in
     let prefix_len : length (take offset original) ≡ offset =
         length-take offset original ∙ min-eq_left fits in
@@ -137,14 +156,14 @@ core-insert_block-returns-clause-one_run known =
         ∙ take-append_of_le offset (take offset original)
             (inserted ++ drop offset original) prefix_ge
         ∙ take_of_length-le (take offset original) {i = offset} prefix_le in
-    let front_len : length (take offset original ++ inserted) ≡ offset + known.len-10.result =
+    let front_len : length (take offset original ++ inserted) ≡ offset + known.len-4.result =
         length-append (take offset original) inserted
         ∙ ap (λ n. n + length inserted) prefix_len
         ∙ ap (λ n. offset + n) (sym len_insert) in
-    let dropped : drop (offset + known.len-10.result) known.borrow-extend_from_slice-3.new
+    let dropped : drop (offset + known.len-4.result) known.borrow-extend_from_slice-3.new
           ≡ drop offset original =
-        ap (drop (offset + known.len-10.result)) whole
-        ∙ ap (drop (offset + known.len-10.result))
+        ap (drop (offset + known.len-4.result)) whole
+        ∙ ap (drop (offset + known.len-4.result))
             (sym (append_assoc (take offset original) inserted (drop offset original)))
         ∙ ap (λ n. drop n ((take offset original ++ inserted) ++ drop offset original))
             (sym front_len)
@@ -155,14 +174,14 @@ core-insert_block-returns-clause-one_run known =
         ∙ ap (λ n. drop n (take offset original ++ (inserted ++ drop offset original)))
             (sym prefix_len)
         ∙ drop_left (take offset original) (inserted ++ drop offset original) in
-    let middle : take known.len-10.result (drop offset known.borrow-extend_from_slice-3.new)
+    let middle : take known.len-4.result (drop offset known.borrow-extend_from_slice-3.new)
           ≡ inserted =
-        ap (take known.len-10.result) after
+        ap (take known.len-4.result) after
         ∙ ap (λ n. take n (inserted ++ drop offset original)) len_insert
         ∙ take_left inserted (drop offset original) in
     let rebuilt : known.borrow-extend_from_slice-3.new
           ≡ take offset original
-            ++ (take known.len-10.result (drop offset known.borrow-extend_from_slice-3.new)
+            ++ (take known.len-4.result (drop offset known.borrow-extend_from_slice-3.new)
                 ++ drop offset original) =
         whole
         ∙ ap (λ mid. take offset original ++ (mid ++ drop offset original)) (sym middle) in
@@ -327,9 +346,9 @@ splice_middle original inserted result offset fits whole =
         ∙ drop_left (take offset original) (inserted ++ drop offset original) in
     ap (take (length inserted)) after ∙ take_left inserted (drop offset original)
 
--- The bytes spliced in are the run `assemble` built, whose shape it states.
-pub core-insert_block-returns-clause-inserted {𝓁} : core-insert_block-returns-clause-inserted-goal {𝓁}
-core-insert_block-returns-clause-inserted known =
+-- The bytes spliced in are the run `assemble` built from the choices `placement` made.
+pub core-insert_block-returns-clause-placed {𝓁} : core-insert_block-returns-clause-placed-goal {𝓁}
+core-insert_block-returns-clause-placed known =
     let offset = known.min-offset.result in
     let original = known.args.original.now in
     let head = known.split_at-head.result.0.now in
@@ -357,17 +376,59 @@ core-insert_block-returns-clause-inserted known =
         ∙ append_assoc head inserted tail
         ∙ ap (λ front. front ++ (inserted ++ tail)) head_is
         ∙ ap (λ back. take offset original ++ (inserted ++ back)) tail_is in
-    let len_insert : known.len-10.result ≡ length inserted =
-        known.len-10.ensures.value ∙ ap length (sym known.as_bytes.ensures.same) in
+    let len_insert : known.len-4.result ≡ length inserted =
+        known.len-4.ensures.value ∙ ap length (sym known.as_bytes.ensures.same) in
     let fits : offset ≤ length original = grind (known.min-offset.ensures.value) in
-    let middle : take known.len-10.result (drop offset known.borrow-extend_from_slice-3.new)
+    let middle : take known.len-4.result (drop offset known.borrow-extend_from_slice-3.new)
           ≡ inserted =
         ap (λ n. take n (drop offset known.borrow-extend_from_slice-3.new)) len_insert
         ∙ splice_middle original inserted known.borrow-extend_from_slice-3.new offset fits whole in
     let built : inserted ≡ known.assemble-insert.result =
         known.as_bytes.ensures.same in
-    subst (λ s. InsertedSlice known.args.heading.now known.args.lines.now s)
-        (sym (middle ∙ built)) known.assemble-insert.ensures.shape
+    -- The placement's choices, for the note's own lines, kinds and heading.
+    let texts = known.line_texts-texts.result in
+    let want = characters_of known.args.heading.now in
+    let ranges_is : known.as_slice-3.result.now ≡ line_ranges original =
+        known.as_slice-3.ensures.value ∙ known.line_ranges-ranges.ensures.value in
+    let texts_is : known.as_slice-4.result.now ≡ texts = known.as_slice-4.ensures.value in
+    let kinds_is : known.as_slice-5.result.now ≡ text_kinds texts =
+        known.as_slice-5.ensures.value ∙ known.text_kinds-kinds.ensures.value
+        ∙ ap text_kinds known.as_slice-2.ensures.value in
+    let want_is : known.as_slice-6.result.now ≡ want =
+        known.as_slice-6.ensures.value ∙ known.chars_of-want.ensures.value in
+    let place = known.placement-place.result in
+    let p : Place = placement original texts want in
+    let chosen : (place.offset, place.crlf, place.close, place.opened, place.fresh, place.post) ≡ p =
+        known.placement-place.ensures.value
+        ∙ ap (λ r. placed original r known.as_slice-4.result.now known.as_slice-5.result.now
+              (section_go 0 known.as_slice-5.result.now known.as_slice-4.result.now
+                known.as_slice-6.result.now)) ranges_is
+        ∙ ap (λ ts. placed original (line_ranges original) ts known.as_slice-5.result.now
+              (section_go 0 known.as_slice-5.result.now ts known.as_slice-6.result.now)) texts_is
+        ∙ ap (λ ks. placed original (line_ranges original) texts ks
+              (section_go 0 ks texts known.as_slice-6.result.now)) kinds_is
+        ∙ ap (λ w. placed original (line_ranges original) texts (text_kinds texts)
+              (section_go 0 (text_kinds texts) texts w)) want_is in
+    let at_offset : offset ≡ min p.0 (length original) =
+        known.min-offset.ensures.value
+        ∙ ap (λ q. min q.0 known.len.result) chosen
+        ∙ ap (λ n. min p.0 n) known.len.ensures.value in
+    let made : known.assemble-insert.result
+          ≡ assembled p.1 p.2 p.3 p.4 known.args.heading.now known.args.lines.now p.5 =
+        known.assemble-insert.ensures.exact
+        ∙ ap (λ q. assembled q.1 q.2 q.3 q.4 known.args.heading.now known.args.lines.now q.5) chosen in
+    let lines_of : TextsOf original (line_ranges original) texts =
+        subst (λ r. TextsOf original r texts)
+          (known.as_slice.ensures.value ∙ known.line_ranges-ranges.ensures.value)
+          known.line_texts-texts.ensures.value in
+    (texts, lines_of, (at_offset, middle ∙ built ∙ made))
+
+-- The run is `assembled` with the placement's choices (the clause above).
+pub core-insert_block-returns-clause-inserted {𝓁} : core-insert_block-returns-clause-inserted-goal {𝓁}
+core-insert_block-returns-clause-inserted known =
+    let run = core-insert_block-returns-clause-placed known in
+    let p : Place = placement known.args.original.now run.0 (characters_of known.args.heading.now) in
+    (p.1, p.2, p.3, p.4, p.5, run.2.1)
 
 
 -- `name_of`: the name after the first `:`, or all of it (proofs/Names.antt).
@@ -490,3 +551,227 @@ authors-read_record-returns-then-is_none-clause-round_trip known a salt fields s
         grind (known.is_none.ensures.value, known.if-is_none.is, fields.11) in
     absurd (chain_present chain.0 chain.3.0
       (subst (λ c. present (chain_line c) ≡ none) chain.2 missing))
+
+-- ---- The lines of a note (src/lines.rt)
+
+-- Trimming the end: the last character, once split off, decides.
+pub lines-trim_end_ws-returns-then-not-is_whitespace {𝓁} :
+    lines-trim_end_ws-returns-then-not-is_whitespace-goal {𝓁}
+lines-trim_end_ws-returns-then-not-is_whitespace known =
+    let c = known.in-Some.field-0.0.now in
+    let f = known.in-Some.field-0.1.now in
+    let split : known.chars.rest.now ≡ f ++ (c ∷ []) =
+        gets_some known.split_last.result known.in-Some.field-0 known.split_last.ensures.value known.in-Some.is in
+    let kept : trim_end_by ws (f ++ (c ∷ [])) ≡ f ++ (c ∷ []) =
+        trim_end_snoc ws f c ∙ grind (known.is_whitespace.ensures.value, known.if-not-is_whitespace.is) in
+    split ∙ sym kept ∙ ap (trim_end_by ws) (sym split) ∙ sym known.chars.invariant
+
+pub lines-trim_end_ws-chars-preserved {𝓁} : lines-trim_end_ws-chars-preserved-goal {𝓁}
+lines-trim_end_ws-chars-preserved known =
+    let c = known.in-Some.field-0.0.now in
+    let f = known.in-Some.field-0.1.now in
+    let split : known.chars.rest.now ≡ f ++ (c ∷ []) =
+        gets_some known.split_last.result known.in-Some.field-0 known.split_last.ensures.value known.in-Some.is in
+    let cut : trim_end_by ws (f ++ (c ∷ [])) ≡ trim_end_by ws f =
+        trim_end_snoc ws f c ∙ grind (known.is_whitespace.ensures.value, known.if-not-is_whitespace.is) in
+    known.chars.invariant ∙ ap (trim_end_by ws) split ∙ cut
+
+pub lines-trim_end_hashes-returns-then-c-ne35 {𝓁} : lines-trim_end_hashes-returns-then-c-ne35-goal {𝓁}
+lines-trim_end_hashes-returns-then-c-ne35 known =
+    let c = known.in-Some.field-0.0.now in
+    let f = known.in-Some.field-0.1.now in
+    let split : known.chars.rest.now ≡ f ++ (c ∷ []) =
+        gets_some known.split_last.result known.in-Some.field-0 known.split_last.ensures.value known.in-Some.is in
+    let kept : trim_end_by is_hash (f ++ (c ∷ [])) ≡ f ++ (c ∷ []) =
+        trim_end_snoc is_hash f c ∙ grind (known.if-c-ne35.is) in
+    split ∙ sym kept ∙ ap (trim_end_by is_hash) (sym split) ∙ sym known.chars.invariant
+
+pub lines-trim_end_hashes-chars-preserved {𝓁} : lines-trim_end_hashes-chars-preserved-goal {𝓁}
+lines-trim_end_hashes-chars-preserved known =
+    let c = known.in-Some.field-0.0.now in
+    let f = known.in-Some.field-0.1.now in
+    let split : known.chars.rest.now ≡ f ++ (c ∷ []) =
+        gets_some known.split_last.result known.in-Some.field-0 known.split_last.ensures.value known.in-Some.is in
+    let cut : trim_end_by is_hash (f ++ (c ∷ [])) ≡ trim_end_by is_hash f =
+        trim_end_snoc is_hash f c ∙ grind (known.if-c-ne35.is) in
+    known.chars.invariant ∙ ap (trim_end_by is_hash) split ∙ cut
+
+pub lines-last_is-returns {𝓁} : lines-last_is-returns-goal {𝓁}
+lines-last_is-returns known =
+    elim known.match-split_last.branch [
+      | inl w ↦
+          let split = gets_some known.split_last.result w.in-Some.field-0 known.split_last.ensures.value w.in-Some.is in
+          grind (w.value-is, split, last_snoc known.args.x w.in-Some.field-0.1.now w.in-Some.field-0.0.now)
+      | inr w ↦ grind (known.split_last.ensures.value, w.in-None.is)
+    ]
+
+-- The kinds pushed so far, then those of the lines left, are those of every line.
+pub lines-text_kinds-loop-line-preserved {𝓁} : lines-text_kinds-loop-line-preserved-goal {𝓁}
+lines-text_kinds-loop-line-preserved known =
+    let step = took_ref known.loop-line.line-iterator known.borrow-next.new known.next.result
+        known.in-Some.field-0 known.in-Some.is known.next.ensures.value.lower in
+    grind (known.loop-line.invariant, step, known.push.ensures.value, known.kind_of.ensures.value,
+      known.inside_after-inside.ensures.value, known.saturating_sub-n.ensures.value,
+      known.as_slice.ensures.value, known.as_slice-2.ensures.value, append_assoc)
+
+pub lines-text_kinds-returns {𝓁} : lines-text_kinds-returns-goal {𝓁}
+lines-text_kinds-returns known =
+    grind (known.loop-line.invariant, known.next.ensures.value, known.in-None.is, append-nil)
+
+-- Cutting lines: a `\n` ends the line started at `start`.
+pub lines-line_ranges-loop-b-preserved {𝓁} : lines-line_ranges-loop-b-preserved-goal {𝓁}
+lines-line_ranges-loop-b-preserved known =
+    let b = known.in-Some.field-0.now in
+    let new = known.borrow-next.new in
+    let step = took_ref known.loop-b.b-iterator new known.next.result known.in-Some.field-0
+        known.in-Some.is known.next.ensures.value.lower in
+    let inv = known.loop-b.invariant in
+    let whole : known.loop-b.ranges ++ cut_from known.loop-b.start known.loop-b.i (b ∷ new)
+          ≡ line_ranges known.args.original.now =
+        ap (λ r. known.loop-b.ranges ++ cut_from known.loop-b.start known.loop-b.i r) (sym step) ∙ inv.0 in
+    let count : known.loop-b.i + length (b ∷ new) ≡ length known.args.original.now =
+        ap (λ r. known.loop-b.i + length r) (sym step) ∙ inv.1 in
+    elim known.if-b-eq10.branch [
+      inl w ↦ (grind (whole, w.if-b-eq10.is, w.push.ensures.value, w.start.is, w.start-is, known.i.is, append_assoc),
+               grind (count, known.i.is), grind (w.start.is, w.start-is, known.i.is))
+    | inr w ↦ (grind (whole, w.if-b-eq10.is, w.start-is, known.i.is),
+               grind (count, known.i.is), grind (inv.2, w.start-is, known.i.is))
+    ]
+
+pub lines-line_ranges-returns {𝓁} : lines-line_ranges-returns-goal {𝓁}
+lines-line_ranges-returns known =
+    let inv = known.loop-b.invariant in
+    let empty : known.loop-b.b-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+    let whole : known.loop-b.ranges ++ cut_from known.loop-b.start known.loop-b.i [] ≡ line_ranges known.args.original.now =
+        ap (λ r. known.loop-b.ranges ++ cut_from known.loop-b.start known.loop-b.i r) (sym empty) ∙ inv.0 in
+    let at_end : known.loop-b.i ≡ length known.args.original.now = grind (inv.1, empty) in
+    elim known.if-start-len.branch [
+      inl w ↦ grind (whole, at_end, w.if-start-len.is, known.len.ensures.value, w.len-then-start-len.ensures.value,
+        w.len-then-start-len-2.ensures.value, w.push-then-start-len.ensures.value, w.ranges-is)
+    | inr w ↦ grind (whole, at_end, w.if-start-len.is, known.len.ensures.value, w.ranges-is, append-nil)
+    ]
+
+-- Decoding: each chunk is its valid text, then U+FFFD for the bytes at fault.
+pub lines-lossy-loop-chunk-preserved {𝓁} : lines-lossy-loop-chunk-preserved-goal {𝓁}
+lines-lossy-loop-chunk-preserved known = λ text later.
+    let chunk = known.in-Some.field-0 in
+    let it = known.loop-chunk.chunk-iterator in
+    let new = known.borrow-next.new in
+    let step : YieldsChunk it (some chunk) new =
+        subst (λ r. YieldsChunk it r new) known.in-Some.is known.next.ensures.value.lower in
+    let one : LossyText it (chunk.valid ++ (replaced chunk.invalid ++ text)) = lossy_chunk it new text chunk step later in
+    let whole = known.loop-chunk.invariant (chunk.valid ++ (replaced chunk.invalid ++ text)) one in
+    let same : known.loop-chunk.out ++ (chunk.valid ++ (replaced chunk.invalid ++ text))
+          ≡ known.borrow-push_str-2.new ++ text =
+        grind (known.push_str.ensures.value, known.push_str-2.ensures.value, known.valid.ensures.value,
+          known.replaced.ensures.value, known.invalid.ensures.value, append_assoc) in
+    subst (λ o. LossyText known.args.bytes.now o) same whole
+
+pub lines-lossy-returns {𝓁} : lines-lossy-returns-goal {𝓁}
+lines-lossy-returns known =
+    let it = known.loop-chunk.chunk-iterator in
+    let ends : YieldsChunk it none known.borrow-next.new =
+        subst (λ r. YieldsChunk it r known.borrow-next.new) known.in-None.is known.next.ensures.value.lower in
+    let none_left : LossyText it [] = subst (λ b. LossyText b []) (sym ends.0) lossy_end in
+    subst (λ o. LossyText known.args.bytes.now o) (append-nil known.loop-chunk.out)
+      (known.loop-chunk.invariant [] none_left)
+
+-- Collecting the characters of a text.
+pub lines-chars_of-loop-c-preserved {𝓁} : lines-chars_of-loop-c-preserved-goal {𝓁}
+lines-chars_of-loop-c-preserved known =
+    let c = known.in-Some.field-0 in
+    let new = known.borrow-next.new in
+    let inv = known.loop-c.invariant in
+    let first = took known.loop-c.c-iterator new known.next.result c known.in-Some.is known.next.ensures.value.lower in
+    let later = utf8_after c new first inv.0 in
+    let step = chars_step c new first later in
+    (later, grind (inv.1, step, known.push.ensures.value, append_assoc))
+
+pub lines-chars_of-returns {𝓁} : lines-chars_of-returns-goal {𝓁}
+lines-chars_of-returns known =
+    let inv = known.loop-c.invariant in
+    let ends = subst (λ r. Takes IsFirst known.loop-c.c-iterator r known.borrow-next.new) known.in-None.is
+        known.next.ensures.value.lower in
+    grind (inv.1, ends.2, append-nil)
+
+-- Without a final carriage return.
+pub lines-without_cr-returns-then-c-eq13 {𝓁} : lines-without_cr-returns-then-c-eq13-goal {𝓁}
+lines-without_cr-returns-then-c-eq13 known =
+    let c = known.in-Some.field-0.0.now in
+    let f = known.in-Some.field-0.1.now in
+    let split : known.args.line.now ≡ f ++ (c ∷ []) =
+        gets_some known.split_last.result known.in-Some.field-0 known.split_last.ensures.value known.in-Some.is in
+    let cr : eqb c 13 ≡ true = grind (known.if-c-eq13.is) in
+    sym (ap without_cr split ∙ without_cr_snoc f c ∙ ap (λ b. cond b f (f ++ (c ∷ []))) cr)
+
+pub lines-without_cr-returns {𝓁} : lines-without_cr-returns-goal {𝓁}
+lines-without_cr-returns known =
+    elim known.match-split_last.branch [
+      | inl w ↦
+          let c = w.in-Some.field-0.0.now in
+          let f = w.in-Some.field-0.1.now in
+          let split : known.args.line.now ≡ f ++ (c ∷ []) =
+              gets_some known.split_last.result w.in-Some.field-0 known.split_last.ensures.value w.in-Some.is in
+          let other : eqb c 13 ≡ false = grind (w.if-c-eq13.is) in
+          grind (split, without_cr_snoc f c, other)
+      | inr w ↦ grind (known.split_last.ensures.value, w.in-None.is)
+    ]
+
+-- The characters of each line, range by range.
+pub lines-line_texts-loop-r-preserved {𝓁} : lines-line_texts-loop-r-preserved-goal {𝓁}
+lines-line_texts-loop-r-preserved known = λ ts later.
+    let r = known.in-Some.field-0.now in
+    let t = known.line_chars.result in
+    let step = took_ref known.loop-r.r-iterator known.borrow-next.new known.next.result known.in-Some.field-0
+        known.in-Some.is known.next.ensures.value.lower in
+    let line : LineChars (slice_of known.args.original.now r.0 r.1) t =
+        subst (λ b. LineChars b t) known.slice_of.ensures.value known.line_chars.ensures.value in
+    let here : TextsOf known.args.original.now known.loop-r.r-iterator (t ∷ ts) =
+        subst (λ rs. TextsOf known.args.original.now rs (t ∷ ts)) (sym step) (line, later) in
+    let whole = known.loop-r.invariant (t ∷ ts) here in
+    subst (λ o. TextsOf known.args.original.now known.args.ranges.now o)
+      (grind (known.push.ensures.value, append_assoc)) whole
+
+pub lines-line_texts-returns {𝓁} : lines-line_texts-returns-goal {𝓁}
+lines-line_texts-returns known =
+    let empty : known.loop-r.r-iterator ≡ [] = grind (known.next.ensures.value, known.in-None.is) in
+    let none_left : TextsOf known.args.original.now known.loop-r.r-iterator [] =
+        subst (λ rs. TextsOf known.args.original.now rs []) (sym empty) tt in
+    subst (λ o. TextsOf known.args.original.now known.args.ranges.now o) (append-nil known.loop-r.texts)
+      (known.loop-r.invariant [] none_left)
+
+-- Where the run goes: what `get` found is the list's item there.
+pub lines-crlf_at-returns {𝓁} : lines-crlf_at-returns-goal {𝓁}
+lines-crlf_at-returns known =
+    elim known.match-split_first.branch [
+      | inl w ↦
+          let r = w.in-Some.field-0 in
+          let split = gets_some known.split_first.result r known.split_first.ensures.value w.in-Some.is in
+          let at = got_at known.args.original.now (r.0.now.1 - 1) w.get.result w.get.ensures.value in
+          grind (split, at, w.value-is, w.byte_is.ensures.value, w.if-r-eq0.is)
+      | inr w ↦ grind (w.value-is, known.split_first.ensures.value, w.in-None.is)
+    ]
+
+pub lines-in_section-returns {𝓁} : lines-in_section-returns-goal {𝓁}
+lines-in_section-returns known =
+    let texts = known.args.texts.now in
+    let kinds = known.args.kinds.now in
+    let head = known.args.head in
+    let last = known.match-kept.last in
+    let last_eq : last ≡ section_last texts kinds head =
+        elim known.match-kept.branch [
+          | inl w ↦ grind (w.last-is, w.last.is, w.in-Some.is, known.kept.ensures.value, known.slice_of.ensures.value,
+              known.body_len-len.ensures.value, known.after-body.ensures.value, known.after.ensures.value)
+          | inr w ↦ grind (w.last-is, w.in-None.is, known.kept.ensures.value, known.slice_of.ensures.value,
+              known.body_len-len.ensures.value, known.after-body.ensures.value, known.after.ensures.value)
+        ] in
+    let ranges_at = got_at known.args.ranges.now last known.get.result known.get.ensures.value in
+    let texts_at = got_at texts (last + 1) known.get-2.result known.get-2.ensures.value in
+    let ends_eq : (known.match-get.value-field-0, known.match-get.value-field-1)
+          ≡ ends_of (length known.args.original.now) (get_elem? known.args.ranges.now last) =
+        elim known.match-get.branch [
+          | inl w ↦ grind (w.value-field-0-is, w.value-field-1-is, w.in-Some-get.is, ranges_at)
+          | inr w ↦ grind (w.value-field-0-is, w.value-field-1-is, w.len.ensures.value, w.len-in-None.ensures.value,
+              w.in-None-get.is, ranges_at)
+        ] in
+    grind (last_eq, ends_eq, texts_at, known.nonblank.ensures.value, known.opened.is)

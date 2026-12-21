@@ -2,22 +2,28 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use List, [], true, length, ℕ, ◌-◌, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ⊤
-from std.Option use some
+from std.Option use some, none
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_write_rt.crate.given use
     skeleton-in_ranges-given, skeleton-mapped_skel-given, skeleton-looks_like_sources-given,
     skeleton-looks_hidden-given, chars-any_unsafe_in_a_line-given, chars-any_unsafe_in_a_path-given,
     validate-split_bytes-given, validate-is_resolved-given, validate-check_note_path-given, validate-shown-given,
     validate-count_matches-given, insert-rendered-given, core-is_old_with_runs_inserted-given,
-    core-insert_block-given, authors-owners_line-given, authors-chain_line-given,
+    authors-owners_line-given, authors-chain_line-given,
     authors-owner_texts-given, authors-owners_of_pairs-given, authors-stray_owner-given, authors-in_chain-given,
     types-same_texts-given, types-same_owners-given,
+    lines-trim_start_ws-given, lines-trim_start_bom-given, lines-trim_end_ws-given, lines-trim_end_hashes-given,
+    lines-all_ws-given, lines-indent_over-given, lines-run-given, lines-has-given, lines-front_lines-given, lines-text_kinds-given,
+    lines-line_ranges-given, lines-lossy-given, lines-chars_of-given, lines-line_texts-given,
+    lines-section_of-given, lines-body_len-given, lines-kept-given,
     logline-grown-given, store-impl-RootState-new-given, writelog-impl-LineReader-R-fill-given,
     writelog-impl-LineReader-R-next_line-given, logjson-impl-Reader-a-after_space-given, logjson-impl-Reader-a-hex4-given, logjson-impl-Reader-a-ident-given, logjson-impl-Reader-a-skip_digits-given, logjson-impl-Reader-a-skip_string_body-given, logjson-impl-Reader-a-string_body-given, logjson-impl-Reader-a-strings-given, logjson-impl-Reader-a-tools-given, logjson-impl-Reader-a-u64-given, logjson-impl-Reader-a-list-given, logjson-impl-Reader-a-record-given, logjson-impl-Reader-a-skip_value-given
 from Rattle.exo_write_rt.specs use
     in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
     split_slash, split_from, any_bad, any_dash, any_hidden, rendered, owners_text, owners_from,
-    map_entries, owner_go, owner_pairs, inserts, OwnerEntry, chain_line, texts_eq, owners_eq
+    map_entries, owner_go, owner_pairs, inserts, OwnerEntry, chain_line, texts_eq, owners_eq,
+    trim_start_by, trim_end_by, all_by, ws, is_bom, is_hash, indent_over, run, has, closer_from, front_lines, kinds_go, text_kinds,
+    cut_from, line_ranges, LossyText, TextsOf, section_go, end_go, kept_go
 from std.List use ◌++◌
 from Rattle.std.specs.Collections.BTree use Each
 from Rattle.exo_access_rt.specs.Access use has_text
@@ -123,6 +129,115 @@ types-same_owners = record {
     × (now.theirs.len ≡ length now.theirs.left);
 }
 
+-- The loops of src/lines.rt: what is left answers as the whole does.
+abbrev pub lines-trim_start_ws {𝓁} : lines-trim_start_ws-given {𝓁, _}
+lines-trim_start_ws = record {
+  chars = λ now. trim_start_by ws now.line.now ≡ trim_start_by ws now.rest.now;
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-trim_start_bom {𝓁} : lines-trim_start_bom-given {𝓁, _}
+lines-trim_start_bom = record {
+  chars = λ now. trim_start_by is_bom now.line.now ≡ trim_start_by is_bom now.rest.now;
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-trim_end_ws {𝓁} : lines-trim_end_ws-given {𝓁, _}
+lines-trim_end_ws = record {
+  chars = λ now. trim_end_by ws now.line.now ≡ trim_end_by ws now.rest.now;
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-trim_end_hashes {𝓁} : lines-trim_end_hashes-given {𝓁, _}
+lines-trim_end_hashes = record {
+  chars = λ now. trim_end_by is_hash now.line.now ≡ trim_end_by is_hash now.rest.now;
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-all_ws {𝓁} : lines-all_ws-given {𝓁, _}
+lines-all_ws = record {
+  chars = λ now. all_by ws now.line.now ≡ all_by ws now.rest.now;
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-indent_over {𝓁} : lines-indent_over-given {𝓁, _}
+lines-indent_over = record {
+  chars = λ now. (indent_over 0 now.line.now ≡ indent_over now.n now.rest.now) × (now.n ≤ 3);
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-run {𝓁} : lines-run-given {𝓁, _}
+lines-run = record {
+  chars = λ now. (run now.x now.line.now ≡ now.n + run now.x now.rest.now)
+    × (now.n + length now.rest.now ≡ length now.line.now);
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-has {𝓁} : lines-has-given {𝓁, _}
+lines-has = record {
+  chars = λ now. has now.x now.line.now ≡ has now.x now.rest.now;
+  chars-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-front_lines {𝓁} : lines-front_lines-given {𝓁, _}
+lines-front_lines = record {
+  lines = λ now. (front_lines now.lines.now ≡ closer_from (now.i + 1) now.rest.now)
+    × (now.i + length now.rest.now ≡ length now.lines.now);
+  lines-measure = λ now. length now.rest;
+}
+
+abbrev pub lines-text_kinds {𝓁} : lines-text_kinds-given {𝓁, _}
+lines-text_kinds = record {
+  loop-line = λ now. now.kinds ++ kinds_go now.n now.inside now.line-iterator ≡ text_kinds now.lines.now;
+}
+
+abbrev pub lines-line_ranges {𝓁} : lines-line_ranges-given {𝓁, _}
+lines-line_ranges = record {
+  loop-b = λ now. (now.ranges ++ cut_from now.start now.i now.b-iterator ≡ line_ranges now.original.now)
+    × (now.i + length now.b-iterator ≡ length now.original.now)
+    × (now.start ≤ now.i);
+}
+
+-- Whatever text the bytes left give, the text so far then that is the whole's.
+abbrev pub lines-lossy {𝓁} : lines-lossy-given {𝓁, _}
+lines-lossy = record {
+  loop-chunk = λ now. (text : List ℕ) → LossyText now.chunk-iterator text → LossyText now.bytes.now (now.out ++ text);
+}
+
+abbrev pub lines-chars_of {𝓁} : lines-chars_of-given {𝓁, _}
+lines-chars_of = record {
+  loop-c = λ now. IsUtf8 now.c-iterator × (characters_of now.text.now ≡ now.out ++ characters_of now.c-iterator);
+}
+
+abbrev pub lines-line_texts {𝓁} : lines-line_texts-given {𝓁, _}
+lines-line_texts = record {
+  loop-r = λ now. (ts : List (List ℕ)) → TextsOf now.original.now now.r-iterator ts
+    → TextsOf now.original.now now.ranges.now (now.texts ++ ts);
+}
+
+abbrev pub lines-section_of {𝓁} : lines-section_of-given {𝓁, _}
+lines-section_of = record {
+  lines = λ now. (section_go 0 now.kinds.now now.texts.now now.want.now ≡ section_go now.i now.ks.now now.ts.now now.want.now)
+    × (now.i + length now.ts.now ≡ length now.texts.now)
+    × (now.i + length now.ks.now ≡ length now.kinds.now);
+  lines-measure = λ now. length now.ts;
+}
+
+abbrev pub lines-body_len {𝓁} : lines-body_len-given {𝓁, _}
+lines-body_len = record {
+  lines = λ now. (end_go 0 now.kinds.now now.texts.now ≡ end_go now.i now.ks.now now.ts.now)
+    × (now.i + length now.ts.now ≡ length now.texts.now)
+    × (now.i + length now.ks.now ≡ length now.kinds.now);
+  lines-measure = λ now. length now.ts;
+}
+
+abbrev pub lines-kept {𝓁} : lines-kept-given {𝓁, _}
+lines-kept = record {
+  loop-t = λ now. (kept_go 0 none now.texts.now ≡ kept_go now.i now.acc now.t-iterator)
+    × (now.i + length now.t-iterator ≡ length now.texts.now)
+    × ((k : ℕ) → now.acc ≡ some k → k < now.i);
+}
+
 abbrev pub authors-owners_line {𝓁} : authors-owners_line-given {𝓁, _}
 authors-owners_line = record {
   loop-id = λ now.
@@ -160,22 +275,6 @@ abbrev pub core-is_old_with_runs_inserted {𝓁} : core-is_old_with_runs_inserte
 core-is_old_with_runs_inserted = record {
   loop-i = λ now. now.i ≤ length now.runs.now;
   loop-i-measure = λ now. now.i;
-}
-
--- The lines are cut in order: each pass of the outer loop starts at `start` and the
--- inner one finds the end of that line, at most the end of the note.
-abbrev pub core-insert_block {𝓁} : core-insert_block-given {𝓁, _}
-core-insert_block = record {
-  loop-start = λ now. ⊤;
-  loop-start-measure = λ now. length now.original - now.start;
-  loop-end = λ now. now.start ≤ now.end × now.end ≤ length now.original.now;
-  loop-end-measure = λ now. length now.original - now.end;
-  loop-s = λ now. ⊤;
-  loop-text = λ now. ⊤;
-  loop-i = λ now. ⊤;
-  loop-i-in-Some = λ now. ⊤;
-  loop-i-in-Some-2 = λ now. now.head ≤ now.i;
-  loop-i-in-Some-2-measure = λ now. now.i;
 }
 
 -- The reader keeps its bytes and only moves forward; the measure is what is left.

@@ -1,0 +1,806 @@
+//! The lines of a note as [`crate::core::insert_block`] reads them: each line's
+//! characters (as `String::from_utf8_lossy` gives them), and which lines are
+//! headings, fences, frontmatter or blank. These are `exo_vault_rt`'s
+//! `parse::heading_of`, `fence_of`, `classify` and `frontmatter::parse`'s fences, over
+//! characters, with contracts (`specs/Lines.antt`); `src/tests/lines_diff.rt` checks them
+//! against those functions.
+
+// ---------------------------------------------------------------------------
+// Lines of bytes, and their characters
+// ---------------------------------------------------------------------------
+
+/// Where each line of `original` starts, where it ends (before its `\n`), and where
+/// the next starts.
+#[total]
+pub(crate) fn line_ranges(original: &[u8]) -> Vec<(usize, usize, usize)>
+    ensures { result ≡ specs.line_ranges original.now }
+{
+    let mut ranges = Vec::new();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    for b in original {
+        if *b == b'\n' {
+            ranges.push((start, i, i + 1));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if start < original.len() {
+        ranges.push((start, original.len(), original.len()));
+    }
+    ranges
+}
+
+/// The items from `s` to `e`.
+#[total]
+pub(crate) fn slice_of<T>(original: &[T], s: usize, e: usize) -> &[T]
+    ensures { result.now ≡ specs.slice_of original.now s e }
+{
+    let tail = match original.get(s..) {
+        Some(tail) => tail,
+        None => &[],
+    };
+    match tail.get(..e.saturating_sub(s)) {
+        Some(part) => part,
+        None => tail,
+    }
+}
+
+/// U+FFFD when bytes are at fault, else nothing.
+#[total]
+fn replaced(invalid: &[u8]) -> &'static str
+    ensures { result.now ≡ specs.replaced invalid.now }
+{
+    if invalid.is_empty() {
+        return "";
+    }
+    "\u{FFFD}"
+}
+
+/// What `String::from_utf8_lossy` makes of `bytes`.
+#[total]
+pub(crate) fn lossy(bytes: &[u8]) -> String
+    ensures { specs.LossyText bytes.now result }
+{
+    let mut out = String::new();
+    for chunk in bytes.utf8_chunks() {
+        out.push_str(chunk.valid());
+        out.push_str(replaced(chunk.invalid()));
+    }
+    out
+}
+
+/// The characters of `text`.
+#[total]
+pub(crate) fn chars_of(text: &str) -> Vec<char>
+    ensures { result ≡ specs.characters_of text.now }
+{
+    let mut out = Vec::new();
+    for c in text.chars() {
+        out.push(c);
+    }
+    out
+}
+
+/// `line` without a final carriage return.
+#[total]
+fn without_cr(line: &[char]) -> &[char]
+    ensures { result.now ≡ specs.without_cr line.now }
+{
+    match line.split_last() {
+        Some((c, front)) => {
+            if *c == '\r' {
+                return front;
+            }
+            line
+        }
+        None => line,
+    }
+}
+
+/// The characters of a line from its bytes: lossy UTF-8, without a final `\r`.
+#[total]
+pub(crate) fn line_chars(bytes: &[u8]) -> Vec<char>
+    ensures { specs.LineChars bytes.now result }
+{
+    let text = lossy(bytes);
+    let chars = chars_of(text.as_str());
+    without_cr(chars.as_slice()).to_vec()
+}
+
+/// The characters of each line of `original`, for its range.
+#[total]
+pub(crate) fn line_texts(original: &[u8], ranges: &[(usize, usize, usize)]) -> Vec<Vec<char>>
+    ensures { specs.TextsOf original.now ranges.now result }
+{
+    let mut texts = Vec::new();
+    for r in ranges {
+        texts.push(line_chars(slice_of(original, r.0, r.1)));
+    }
+    texts
+}
+
+// ---------------------------------------------------------------------------
+// Characters
+// ---------------------------------------------------------------------------
+
+/// `line` without its leading white space.
+#[total]
+pub(crate) fn trim_start_ws(line: &[char]) -> &[char]
+    ensures { result.now ≡ specs.trim_start_by specs.ws line.now }
+{
+    let mut rest = line;
+    'chars: loop {
+        match rest.split_first() {
+            Some((c, more)) => {
+                if !c.is_whitespace() {
+                    return rest;
+                }
+                rest = more;
+            }
+            None => return rest,
+        }
+    }
+}
+
+/// `line` without its leading byte order marks.
+#[total]
+fn trim_start_bom(line: &[char]) -> &[char]
+    ensures { result.now ≡ specs.trim_start_by specs.is_bom line.now }
+{
+    let mut rest = line;
+    'chars: loop {
+        match rest.split_first() {
+            Some((c, more)) => {
+                if *c != '\u{feff}' {
+                    return rest;
+                }
+                rest = more;
+            }
+            None => return rest,
+        }
+    }
+}
+
+/// `line` without its trailing white space.
+#[total]
+pub(crate) fn trim_end_ws(line: &[char]) -> &[char]
+    ensures { result.now ≡ specs.trim_end_by specs.ws line.now }
+{
+    let mut rest = line;
+    'chars: loop {
+        match rest.split_last() {
+            Some((c, front)) => {
+                if !c.is_whitespace() {
+                    return rest;
+                }
+                rest = front;
+            }
+            None => return rest,
+        }
+    }
+}
+
+/// `line` without its trailing `#`s.
+#[total]
+fn trim_end_hashes(line: &[char]) -> &[char]
+    ensures { result.now ≡ specs.trim_end_by specs.is_hash line.now }
+{
+    let mut rest = line;
+    'chars: loop {
+        match rest.split_last() {
+            Some((c, front)) => {
+                if *c != '#' {
+                    return rest;
+                }
+                rest = front;
+            }
+            None => return rest,
+        }
+    }
+}
+
+/// Whether every character is white space (`trim().is_empty()`).
+#[total]
+pub(crate) fn all_ws(line: &[char]) -> bool
+    ensures { result ≡ specs.all_by specs.ws line.now }
+{
+    let mut rest = line;
+    'chars: loop {
+        match rest.split_first() {
+            Some((c, more)) => {
+                if !c.is_whitespace() {
+                    return false;
+                }
+                rest = more;
+            }
+            None => return true,
+        }
+    }
+}
+
+/// Whether the leading white space is more than three bytes.
+#[total]
+fn indent_over(line: &[char]) -> bool
+    ensures { result ≡ specs.indent_over 0 line.now }
+{
+    let mut n: usize = 0;
+    let mut rest = line;
+    'chars: loop {
+        match rest.split_first() {
+            Some((c, more)) => {
+                if !c.is_whitespace() {
+                    return n > 3;
+                }
+                n += c.len_utf8();
+                if n > 3 {
+                    return true;
+                }
+                rest = more;
+            }
+            None => return n > 3,
+        }
+    }
+}
+
+/// How many of the leading characters are `x`.
+#[total]
+fn run(line: &[char], x: char) -> usize
+    ensures { result ≡ specs.run x line.now }
+{
+    let mut rest = line;
+    let mut n: usize = 0;
+    'chars: loop {
+        match rest.split_first() {
+            Some((c, more)) => {
+                if *c != x {
+                    return n;
+                }
+                n += 1;
+                rest = more;
+            }
+            None => return n,
+        }
+    }
+}
+
+/// Whether `x` is among the characters.
+#[total]
+fn has(line: &[char], x: char) -> bool
+    ensures { result ≡ specs.has x line.now }
+{
+    let mut rest = line;
+    'chars: loop {
+        match rest.split_first() {
+            Some((c, more)) => {
+                if *c == x {
+                    return true;
+                }
+                rest = more;
+            }
+            None => return false,
+        }
+    }
+}
+
+/// The items after the first `n`, or none.
+#[total]
+fn after<T>(line: &[T], n: usize) -> &[T]
+    ensures { result.now ≡ drop n line.now }
+{
+    match line.get(n..) {
+        Some(rest) => rest,
+        None => &[],
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Headings
+// ---------------------------------------------------------------------------
+
+/// Nothing, or a space or a tab first.
+#[total]
+fn spaced(rest: &[char]) -> bool
+    ensures { result ≡ specs.spaced rest.now }
+{
+    match rest.split_first() {
+        Some((c, _)) => *c == ' ' || *c == '\t',
+        None => true,
+    }
+}
+
+/// Whether the last character is `x`.
+#[total]
+fn last_is(line: &[char], x: char) -> bool
+    ensures { result ≡ specs.last_is x line.now }
+{
+    match line.split_last() {
+        Some((c, _)) => *c == x,
+        None => false,
+    }
+}
+
+/// `text` without a closing run of `#` and the white space before it, when that run
+/// is decoration.
+#[total]
+fn unclosed<'a>(text: &'a [char], without: &'a [char]) -> &'a [char]
+    ensures { result.now ≡ specs.unclosed text.now without.now }
+{
+    if without.len() < text.len() && (without.is_empty() || last_is(without, ' ')) {
+        return trim_end_ws(without);
+    }
+    text
+}
+
+/// The text of a heading from what follows its `#`s.
+#[total]
+fn heading_text(rest: &[char]) -> Vec<char>
+    ensures { result ≡ specs.heading_text rest.now }
+{
+    let text = trim_end_ws(trim_start_ws(rest));
+    let without = trim_end_hashes(text);
+    unclosed(text, without).to_vec()
+}
+
+/// After the leading white space: one to six `#`, then nothing or a space or a tab.
+#[total]
+fn heading_after(t: &[char]) -> Option<(usize, Vec<char>)>
+    ensures { result ≡ specs.heading_after t.now }
+{
+    let level = run(t, '#');
+    if level < 1 || level > 6 {
+        return None;
+    }
+    let rest = after(t, level);
+    if !spaced(rest) {
+        return None;
+    }
+    Some((level, heading_text(rest)))
+}
+
+/// The level and text of an ATX heading line, or `None` (`parse::heading_of`).
+#[total]
+pub(crate) fn heading_cs(line: &[char]) -> Option<(usize, Vec<char>)>
+    ensures { result ≡ specs.heading_cs line.now }
+{
+    if indent_over(line) {
+        return None;
+    }
+    heading_after(trim_start_ws(line))
+}
+
+// ---------------------------------------------------------------------------
+// Fences
+// ---------------------------------------------------------------------------
+
+/// A run of `len` of `c`, then `rest`: a fence when long enough.
+#[total]
+fn fence_run(c: char, len: usize, rest: &[char]) -> Option<(char, usize, bool)>
+    ensures { result ≡ specs.fence_run c len rest.now }
+{
+    if len < 3 {
+        return None;
+    }
+    if c == '`' && has(rest, '`') {
+        return None;
+    }
+    Some((c, len, !all_ws(rest)))
+}
+
+#[total]
+fn fence_after(t: &[char]) -> Option<(char, usize, bool)>
+    ensures { result ≡ specs.fence_after t.now }
+{
+    match t.split_first() {
+        Some((c, _)) => {
+            if *c != '`' && *c != '~' {
+                return None;
+            }
+            let len = run(t, *c);
+            fence_run(*c, len, after(t, len))
+        }
+        None => None,
+    }
+}
+
+/// The fence character, its length, and whether an info string follows, when the line
+/// opens or closes a fenced block (`parse::fence_of`).
+#[total]
+pub(crate) fn fence_cs(line: &[char]) -> Option<(char, usize, bool)>
+    ensures { result ≡ specs.fence_cs line.now }
+{
+    fence_after(trim_start_ws(line))
+}
+
+// ---------------------------------------------------------------------------
+// Frontmatter and line kinds
+// ---------------------------------------------------------------------------
+
+/// What is left after trailing white space is `rule`.
+#[total]
+fn is_rule(line: &[char], rule: &[char]) -> bool
+    ensures { result ≡ specs.is_rule rule.now line.now }
+{
+    trim_end_ws(line) == rule
+}
+
+/// The first line opens frontmatter.
+#[total]
+fn opens(line: &[char]) -> bool
+    ensures { result ≡ specs.opens line.now }
+{
+    is_rule(trim_start_bom(line), &['-', '-', '-'])
+}
+
+/// A later line closes it.
+#[total]
+fn closes(line: &[char]) -> bool
+    ensures { result ≡ specs.closes line.now }
+{
+    is_rule(line, &['-', '-', '-']) || is_rule(line, &['.', '.', '.'])
+}
+
+/// How many lines the frontmatter takes, with its fences; 0 when there is none.
+#[total]
+pub(crate) fn front_lines(lines: &[Vec<char>]) -> usize
+    ensures { result ≡ specs.front_lines lines.now }
+{
+    let (first, tail) = match lines.split_first() {
+        Some(parts) => parts,
+        None => return 0,
+    };
+    if !opens(first.as_slice()) {
+        return 0;
+    }
+    let mut rest = tail;
+    let mut i: usize = 1;
+    'lines: loop {
+        match rest.split_first() {
+            Some((line, more)) => {
+                if closes(line.as_slice()) {
+                    return i + 1;
+                }
+                i += 1;
+                rest = more;
+            }
+            None => return 0,
+        }
+    }
+}
+
+/// Outside a fence, a line is text unless it opens one.
+#[total]
+fn is_text(inside: Option<(char, usize)>, fence: Option<(char, usize, bool)>) -> bool
+    ensures { result ≡ specs.is_text inside fence }
+{
+    match (inside, fence) {
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The fence open after a line.
+#[total]
+fn next_open(inside: Option<(char, usize)>, fence: Option<(char, usize, bool)>) -> Option<(char, usize)>
+    ensures { result ≡ specs.next_open inside fence }
+{
+    match (inside, fence) {
+        (None, None) => None,
+        (None, Some((c, len, _))) => Some((c, len)),
+        (Some(o), None) => Some(o),
+        (Some((c, len)), Some((c2, len2, info))) => {
+            if c == c2 && len <= len2 && !info {
+                None
+            } else {
+                Some((c, len))
+            }
+        }
+    }
+}
+
+/// Whether a line is text, `n` lines before the frontmatter ends, with `inside` the
+/// fence open.
+#[total]
+fn kind_of(n: usize, inside: Option<(char, usize)>, line: &[char]) -> bool
+    ensures { result ≡ specs.kind_of n inside line.now }
+{
+    if n != 0 {
+        return false;
+    }
+    is_text(inside, fence_cs(line))
+}
+
+/// The fence open after a line.
+#[total]
+fn inside_after(n: usize, inside: Option<(char, usize)>, line: &[char]) -> Option<(char, usize)>
+    ensures { result ≡ specs.inside_after n inside line.now }
+{
+    if n != 0 {
+        return inside;
+    }
+    next_open(inside, fence_cs(line))
+}
+
+/// For each line, whether it is text: not frontmatter and not in or on a fence
+/// (`parse::classify`).
+#[total]
+pub(crate) fn text_kinds(lines: &[Vec<char>]) -> Vec<bool>
+    ensures { result ≡ specs.text_kinds lines.now }
+{
+    let mut n = front_lines(lines);
+    let mut inside: Option<(char, usize)> = None;
+    let mut kinds = Vec::new();
+    for line in lines {
+        kinds.push(kind_of(n, inside, line.as_slice()));
+        inside = inside_after(n, inside, line.as_slice());
+        n = n.saturating_sub(1);
+    }
+    kinds
+}
+
+// ---------------------------------------------------------------------------
+// Where the run goes
+// ---------------------------------------------------------------------------
+
+/// Where `insert_block` puts the run of new bytes, and the choices that make it (see
+/// `insert::assemble`).
+#[derive(Drop)]
+pub(crate) struct Placement {
+    pub offset: usize,
+    /// Lines of the original before the run.
+    pub before: u32,
+    /// 1-based line number of the first of the caller's lines.
+    pub first: u32,
+    pub crlf: bool,
+    pub close: bool,
+    pub opened: bool,
+    pub fresh: bool,
+    pub post: bool,
+}
+
+/// Whether the byte is `x`.
+#[total]
+fn byte_is(b: Option<&u8>, x: u8) -> bool
+    ensures { result ≡ specs.opt_is (specs.now_of b) x }
+{
+    match b {
+        Some(b) => *b == x,
+        None => false,
+    }
+}
+
+/// Whether the note's first line ends with `\r` before its `\n` (or before the end of
+/// the note, when it is the only line and has no `\n`).
+#[total]
+fn crlf_at(original: &[u8], ranges: &[(usize, usize, usize)]) -> bool
+    ensures { result ≡ specs.crlf_at original.now ranges.now }
+{
+    match ranges.split_first() {
+        Some((r, _)) => {
+            if r.1 == 0 {
+                return false;
+            }
+            byte_is(original.get(r.1 - 1), b'\r')
+        }
+        None => false,
+    }
+}
+
+/// A level 2 heading whose text is `want`.
+#[total]
+fn is_section(line: &[char], want: &[char]) -> bool
+    ensures { result ≡ specs.heading_is (specs.heading_cs line.now) want.now }
+{
+    match heading_cs(line) {
+        Some((level, text)) => level == 2 && text.as_slice() == want,
+        None => false,
+    }
+}
+
+/// A heading of level 1 or 2.
+#[total]
+fn is_low_heading(line: &[char]) -> bool
+    ensures { result ≡ specs.low_heading (specs.heading_cs line.now) }
+{
+    match heading_cs(line) {
+        Some((level, _)) => level <= 2,
+        None => false,
+    }
+}
+
+/// The index of the first text line that is the section `want`'s heading.
+#[total]
+fn section_of(kinds: &[bool], texts: &[Vec<char>], want: &[char]) -> Option<usize>
+    ensures { result ≡ specs.section_go 0 kinds.now texts.now want.now }
+    ensures bound { (h : ℕ) → result ≡ Some h → h < length texts.now }
+{
+    let mut ks = kinds;
+    let mut ts = texts;
+    let mut i: usize = 0;
+    'lines: loop {
+        match (ks.split_first(), ts.split_first()) {
+            (Some((k, ks_more)), Some((t, ts_more))) => {
+                if *k && is_section(t.as_slice(), want) {
+                    return Some(i);
+                }
+                i += 1;
+                ks = ks_more;
+                ts = ts_more;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// How many lines come before the first text line with a heading of level 1 or 2.
+#[total]
+fn body_len(kinds: &[bool], texts: &[Vec<char>]) -> usize
+    ensures { result ≡ specs.end_go 0 kinds.now texts.now }
+    ensures bound { result ≤ length texts.now }
+{
+    let mut ks = kinds;
+    let mut ts = texts;
+    let mut i: usize = 0;
+    'lines: loop {
+        match (ks.split_first(), ts.split_first()) {
+            (Some((k, ks_more)), Some((t, ts_more))) => {
+                if *k && is_low_heading(t.as_slice()) {
+                    return i;
+                }
+                i += 1;
+                ks = ks_more;
+                ts = ts_more;
+            }
+            _ => return i,
+        }
+    }
+}
+
+/// `Some(i)` when line `i` is not blank, else `acc`.
+#[total]
+fn kept_step(line: &[char], i: usize, acc: Option<usize>) -> Option<usize>
+    ensures { result ≡ specs.kept_pick (specs.all_by specs.ws line.now) acc i }
+{
+    if all_ws(line) {
+        return acc;
+    }
+    Some(i)
+}
+
+/// The index of the last line that is not blank.
+#[total]
+fn kept(texts: &[Vec<char>]) -> Option<usize>
+    ensures { result ≡ specs.kept_go 0 None texts.now }
+    ensures bound { (k : ℕ) → result ≡ Some k → k < length texts.now }
+{
+    let mut acc: Option<usize> = None;
+    let mut i: usize = 0;
+    for t in texts {
+        acc = kept_step(t.as_slice(), i, acc);
+        i += 1;
+    }
+    acc
+}
+
+/// A line there, and not blank.
+#[total]
+fn nonblank(line: Option<&Vec<char>>) -> bool
+    ensures { result ≡ specs.nonblank (specs.now_of line) }
+{
+    match line {
+        Some(t) => !all_ws(t.as_slice()),
+        None => false,
+    }
+}
+
+/// The line number of the first of the caller's lines: after `before` lines, a blank
+/// line when `opened`, and the heading and its blank line when `fresh`.
+#[total]
+fn first_line(before: u32, opened: bool, fresh: bool) -> u32 {
+    let mut at = before.saturating_add(1);
+    if opened {
+        at = at.saturating_add(1);
+    }
+    if fresh {
+        at = at.saturating_add(2);
+    }
+    at
+}
+
+#[total]
+fn to_u32(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+/// In the section whose heading is line `head`: after its last line that is not blank,
+/// before the next heading of level 1 or 2.
+#[total]
+fn in_section(
+    original: &[u8],
+    ranges: &[(usize, usize, usize)],
+    texts: &[Vec<char>],
+    kinds: &[bool],
+    head: usize,
+    crlf: bool,
+) -> Placement
+    requires { head < length texts.now }
+    ensures {
+        (result.offset, result.crlf, result.close, result.opened, result.fresh, result.post)
+          ≡ specs.in_section original.now ranges.now texts.now kinds.now head crlf
+    }
+{
+    let body = after(texts, head + 1);
+    let len = body_len(after(kinds, head + 1), body);
+    let last = match kept(slice_of(body, 0, len)) {
+        Some(k) => head + 1 + k,
+        None => head,
+    };
+    let (line_end, next) = match ranges.get(last) {
+        Some(r) => (r.1, r.2),
+        None => (original.len(), original.len()),
+    };
+    let before = to_u32(last).saturating_add(1);
+    let opened = last == head;
+    Placement {
+        offset: next,
+        before,
+        first: first_line(before, opened, false),
+        crlf,
+        close: next == line_end,
+        opened,
+        fresh: false,
+        post: nonblank(texts.get(last + 1)),
+    }
+}
+
+/// No such section: a new one at the end.
+#[total]
+fn at_end(original: &[u8], texts: &[Vec<char>], crlf: bool) -> Placement
+    ensures {
+        (result.offset, result.crlf, result.close, result.opened, result.fresh, result.post)
+          ≡ specs.at_end original.now texts.now crlf
+    }
+{
+    let len = original.len();
+    let close = match len.checked_sub(1) {
+        Some(at) => !byte_is(original.get(at), b'\n'),
+        None => false,
+    };
+    let opened = match texts.len().checked_sub(1) {
+        Some(at) => nonblank(texts.get(at)),
+        None => false,
+    };
+    let before = to_u32(texts.len());
+    Placement {
+        offset: len,
+        before,
+        first: first_line(before, opened, true),
+        crlf,
+        close,
+        opened,
+        fresh: true,
+        post: false,
+    }
+}
+
+/// Where `insert_block` puts the run in `original`, whose lines are `texts` (cut at
+/// `ranges`, of kinds `kinds`), for the section headed `want`.
+#[total]
+pub(crate) fn placement(
+    original: &[u8],
+    ranges: &[(usize, usize, usize)],
+    texts: &[Vec<char>],
+    kinds: &[bool],
+    want: &[char],
+) -> Placement
+    ensures {
+        (result.offset, result.crlf, result.close, result.opened, result.fresh, result.post)
+          ≡ specs.placed original.now ranges.now texts.now kinds.now (specs.section_go 0 kinds.now texts.now want.now)
+    }
+{
+    let crlf = crlf_at(original, ranges);
+    match section_of(kinds, texts, want) {
+        Some(head) => in_section(original, ranges, texts, kinds, head, crlf),
+        None => at_end(original, texts, crlf),
+    }
+}

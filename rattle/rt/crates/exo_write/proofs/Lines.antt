@@ -1,0 +1,46 @@
+-- Lemmas for the lines of a note (specs/Lines.antt). They cite no goal.
+
+from RattleGenerated.Prelude use Bool, List, Option, ℕ, [], cond, eqb, false, length, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌<◌, ◌≤◌, ◌⊎◌, inl, inr
+from RattleOwnership.References use RefValue
+from native.List use get_elem?, get_elem?-eq-none
+from std.Option use none, some
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use length-append
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.exo_write_rt.specs use all_by, trim_end_by, last_is, without_cr, now_of
+
+-- What a `Gets` says of the part it found.
+pub gets_some : {A : Type 0} {F : Type 0} {P : A → Type 0} (r : Option A) (x : A) → Gets F P r → r ≡ some x → P x
+gets_some {P = P} (some y) x got is = subst P (cc is) got.1
+gets_some none x _ is = absurd (grind (is))
+
+pub all_snoc : (p : ℕ → Bool) (xs : List ℕ) (c : ℕ) → all_by p (xs ++ (c ∷ [])) ≡ (all_by p xs && p c)
+all_snoc p [] c = grind
+all_snoc p (x ∷ xs) c = grind (all_snoc p xs c)
+
+-- Trimming the end of a text that ends in `c`.
+pub trim_end_snoc : (p : ℕ → Bool) (xs : List ℕ) (c : ℕ)
+    → trim_end_by p (xs ++ (c ∷ [])) ≡ cond (p c) (trim_end_by p xs) (xs ++ (c ∷ []))
+trim_end_snoc p [] c = grind
+trim_end_snoc p (x ∷ xs) c = grind (trim_end_snoc p xs c, all_snoc p xs c)
+
+pub last_snoc : (x : ℕ) (xs : List ℕ) (c : ℕ) → last_is x (xs ++ (c ∷ [])) ≡ eqb c x
+last_snoc x [] c = grind
+last_snoc x (y ∷ ys) c = grind (last_snoc x ys c, length-append ys (c ∷ []))
+
+pub without_cr_snoc : (xs : List ℕ) (c : ℕ)
+    → without_cr (xs ++ (c ∷ [])) ≡ cond (eqb c 13) xs (xs ++ (c ∷ []))
+without_cr_snoc [] c = grind
+without_cr_snoc (x ∷ xs) c = grind (without_cr_snoc xs c, length-append xs (c ∷ []))
+
+-- What `get` found at `i`, as the list's item there.
+pub got_at : {A : Type 0} (xs : List A) (i : ℕ) (r : Option (RefValue A))
+    → Gets (i < length xs) (λ it. get_elem? xs i ≡ some it.now) r → now_of r ≡ get_elem? xs i
+got_at xs i (some y) got = sym got.1
+got_at xs i none got =
+    let c : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim c [
+      | inl h ↦ absurd (got h)
+      | inr h ↦ sym (get_elem?-eq-none xs h)
+    ]

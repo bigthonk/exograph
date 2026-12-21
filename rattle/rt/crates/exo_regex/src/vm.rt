@@ -25,6 +25,13 @@
 //! they report, a run of the program from instruction 0 at its start to a `Match` at its
 //! end, each move one that its instruction allows on the text (`specs.MovesBy`). The
 //! loops carry that every thread is such a run so far (`specs.ThreadsReach`).
+//!
+//! And so is the leftmost start: without `earliest`, and for a `specs.Searchable`
+//! program (one whose assertions take word characters to be ASCII), `search` ensures
+//! `specs.Leftmost`, no match of the program from a boundary between `start` and the
+//! start of the match it reports. A list's threads are in order of where their attempts started, and for
+//! each instruction a live attempt is at, the list holds a thread whose attempt started
+//! no later (`specs.LiveIn`, kept by `add_thread`'s `earliest`).
 
 use crate::compile::{Inst, Program};
 use crate::hir::Look;
@@ -304,12 +311,15 @@ fn add_thread(
         × (stack.new ≡ [])
     }
     ensures reach { specs.AddsReached insts.now context.now stack.old start pc threads.old threads.new }
-    ensures complete {
-        length threads.old.marks ≡ length insts.now → stack.old ≡ []
-        → ((q : ℕ) → specs.Marked threads.old q → specs.Marked threads.new q)
-          × (pc < length insts.now → specs.Marked threads.new pc)
-          × (specs.Listed threads.old → specs.Listed threads.new)
-          × (specs.ClosedAt insts.now context.now threads.old → specs.ClosedAt insts.now context.now threads.new)
+    ensures listed { specs.Listed threads.old → specs.Listed threads.new }
+    ensures earliest {
+        length threads.old.marks ≡ length insts.now → stack.old ≡ [] → specs.Listed threads.old
+        → length threads.old.pcs ≡ length threads.old.starts → specs.AllIn 0 start threads.old.starts
+        → specs.Ascending threads.old.starts → specs.ClosedFrom insts.now context.now threads.old
+        → (length threads.new.pcs ≡ length threads.new.starts) × specs.Ascending threads.new.starts
+          × (pc < length insts.now → specs.Held threads.new pc start)
+          × specs.ClosedFrom insts.now context.now threads.new
+          × ((q k : ℕ) → specs.Held threads.old q k → specs.Held threads.new q k)
     }
 {
     let mut turns: usize = 0;
@@ -396,6 +406,9 @@ pub(crate) fn search(
         specs.IsBoundary text.now start → specs.Searchable program.now → result ≡ None
         → specs.NoneFrom program.now text.now start
     }
+    ensures leftmost {
+        earliest ≡ false → specs.Searchable program.now → specs.Leftmost program.now text.now start result
+    }
 {
     let (found, _work) = search_counted(program, scratch, text, start, earliest);
     found
@@ -432,6 +445,9 @@ pub(crate) fn search_counted(
         specs.IsBoundary text.now start → specs.Searchable program.now → result.0 ≡ None
         → specs.NoneFrom program.now text.now start
     }
+    ensures leftmost {
+        earliest ≡ false → specs.Searchable program.now → specs.Leftmost program.now text.now start result.0
+    }
 {
     text_is_utf8(text);
     let bytes = text.as_bytes();
@@ -459,14 +475,16 @@ pub(crate) fn search_counted(
     let mut context = context_at(text, at);
     // Nothing is in the sets yet, and no match can end before it starts.
     prove! {
-        matched ≡ None → specs.Searchable program.now
-        → specs.Covered program.now bytes.now start at at context scratch.old.current scratch.old.next
+        specs.Searchable program.now
+        → specs.Covered program.now bytes.now start (specs.bound matched at) at context scratch.old.current scratch.old.next
     };
     'step: loop {
         let step_at = at;
         work = work.saturating_add(1);
         if scratch.current.pcs.is_empty() {
             if matched.is_some() {
+                // Every attempt before the match is over, and none of them matched.
+                prove! { specs.Searchable program.now → specs.Leftmost program.now bytes.now start matched };
                 break 'step;
             }
             if program.anchored_start && at > 0 {
@@ -515,10 +533,12 @@ pub(crate) fn search_counted(
             let turns = add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
             work = work.saturating_add(turns);
         }
-        // The set holds every attempt so far, this one too.
+        // The set holds every attempt so far, this one too, unless a match was found:
+        // then it holds those that started before the match.
         prove! {
-            matched ≡ None → specs.Searchable program.now
-            → specs.Covered program.now bytes.now start (at + 1) at context scratch.old.current scratch.old.next
+            specs.Searchable program.now
+            → specs.Covered program.now bytes.now start (specs.bound matched (at + 1)) at context
+                scratch.old.current scratch.old.next
         };
         let (c, width) = match decode_next(bytes, at) {
             Some((c, width)) => (Some(c), width),
@@ -587,6 +607,7 @@ pub(crate) fn search_counted(
         if width == 0 {
             // At the end of the text: every match would have ended by here.
             prove! { matched ≡ None → specs.Searchable program.now → specs.NoneFrom program.now bytes.now start };
+            prove! { specs.Searchable program.now → specs.Leftmost program.now bytes.now start matched };
             break 'step;
         }
         prove! { (at < next_at) × (next_at ≤ length bytes.now) };
@@ -598,10 +619,12 @@ pub(crate) fn search_counted(
         context = next_context;
         std::mem::swap(&mut scratch.current, &mut scratch.next);
         scratch.next.clear();
-        // Every attempt so far that is still alive moved over the character.
+        // Every attempt so far that is still alive moved over the character, those that
+        // started before the match found, if any.
         prove! {
-            matched ≡ None → specs.Searchable program.now
-            → specs.Covered program.now bytes.now start at at context scratch.old.current scratch.old.next
+            specs.Searchable program.now
+            → specs.Covered program.now bytes.now start (specs.bound matched at) at context
+                scratch.old.current scratch.old.next
         };
     }
     (matched, work)
