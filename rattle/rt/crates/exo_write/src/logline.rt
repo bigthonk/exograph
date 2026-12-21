@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! The lines of the write log as text (contract 5.2): how an entry and a read line are
 //! written, how a line is read back and checked, which notes of a read-set a vault's
 //! log may name, and the order entries are taken in. No file is touched here; the
@@ -23,7 +22,7 @@ pub const MAX_ORDER: u64 = 1 << 53;
 // ---------------------------------------------------------------------------
 
 /// One line of the log, with the fields in the order contract 5.2 shows them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct LogLine<'a> {
     pub v: u32,
     pub id: &'a str,
@@ -47,7 +46,7 @@ pub struct LogLine<'a> {
 /// A read-set as the log of one vault records it (contract 5.2 and 7.5): notes of a
 /// vault that some reader of the logged vault cannot read are left out and counted in
 /// `redacted`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct LoggedReadSet<'a> {
     pub code: &'a [String],
     pub commits: &'a [String],
@@ -58,6 +57,7 @@ pub struct LoggedReadSet<'a> {
 
 impl<'a> LoggedReadSet<'a> {
     /// Every entry of `set`.
+    #[total]
     pub fn all(set: &'a ReadSet) -> LoggedReadSet<'a> {
         let mut notes = Vec::with_capacity(set.notes.len());
         for note in &set.notes {
@@ -74,6 +74,7 @@ impl<'a> LoggedReadSet<'a> {
 
     /// `set` as the log of `vault` may hold it: a note of another vault only when
     /// everyone who reads `vault` also reads that one ([`may_name_in_log`]).
+    #[total]
     pub fn for_vault(config: &Config, vault: &str, set: &'a ReadSet) -> LoggedReadSet<'a> {
         let mut logged = LoggedReadSet::all(set);
         let mut kept = Vec::with_capacity(logged.notes.len());
@@ -82,7 +83,7 @@ impl<'a> LoggedReadSet<'a> {
             if may_name_in_log(config, vault, &note.vault) {
                 kept.push(note);
             } else {
-                redacted += 1;
+                redacted = redacted.saturating_add(1);
             }
         }
         logged.notes = kept;
@@ -93,7 +94,7 @@ impl<'a> LoggedReadSet<'a> {
 
 /// A note of a read line: its path and checksum in the vault whose log holds the line,
 /// and `at`, its place among the notes of the write's whole read-set.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct ReadNote<'a> {
     pub path: &'a str,
     pub checksum: &'a str,
@@ -102,7 +103,7 @@ pub struct ReadNote<'a> {
 
 /// A read line (contract 5.2): the notes of this vault that the entry `write` of vault
 /// `vault` was served and its own log leaves out.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct ReadLine<'a> {
     pub v: u32,
     /// The id of the write, `<session>.<n>`.
@@ -113,6 +114,7 @@ pub struct ReadLine<'a> {
     pub notes: Vec<ReadNote<'a>>,
 }
 
+#[total]
 fn key(out: &mut String, first: bool, name: &str) {
     if !first {
         out.push(',');
@@ -122,16 +124,19 @@ fn key(out: &mut String, first: bool, name: &str) {
     out.push_str("\":");
 }
 
+#[total]
 fn text_field(out: &mut String, first: bool, name: &str, value: &str) {
     key(out, first, name);
     write_escaped(out, value);
 }
 
+#[total]
 fn number_field(out: &mut String, first: bool, name: &str, value: u64) {
     key(out, first, name);
     out.push_str(&value.to_string());
 }
 
+#[total]
 fn text_list(out: &mut String, values: &[String]) {
     out.push('[');
     for (i, value) in values.iter().enumerate() {
@@ -145,6 +150,7 @@ fn text_list(out: &mut String, values: &[String]) {
 
 /// An entry as one line of compact JSON, without the line end: the bytes the reference
 /// writes (`serde_json::to_string`).
+#[total]
 pub fn render_log_line(line: &LogLine<'_>) -> String {
     let mut out = String::from("{");
     number_field(&mut out, true, "v", u64::from(line.v));
@@ -209,6 +215,7 @@ pub fn render_log_line(line: &LogLine<'_>) -> String {
 }
 
 /// A read line as one line of compact JSON, without the line end.
+#[total]
 pub fn render_read_line(line: &ReadLine<'_>) -> String {
     let mut out = String::from("{");
     number_field(&mut out, true, "v", u64::from(line.v));
@@ -235,6 +242,7 @@ pub fn render_read_line(line: &ReadLine<'_>) -> String {
 // Which notes a log may name
 // ---------------------------------------------------------------------------
 
+#[total]
 fn reads_into_but_not_of(config: &Config, chain: &Chain, into: &VaultId, of: &VaultId) -> bool {
     match reach(&config.org, chain) {
         Ok(reach) => reach.can_read(into) && !reach.can_read(of),
@@ -247,6 +255,7 @@ fn reads_into_but_not_of(config: &Config, chain: &Chain, into: &VaultId, of: &Va
 /// the same vault, or everyone who reads `into` also reads `of`. The readers of a
 /// vault are the identities of the config whose own reach holds it (contract 7.3); a
 /// longer chain only narrows reach, so these are all the readers there are.
+#[total]
 pub fn may_name_in_log(config: &Config, into: &str, of: &str) -> bool {
     if of.is_empty() || of == into {
         return true;
@@ -280,6 +289,7 @@ pub fn may_name_in_log(config: &Config, into: &str, of: &str) -> bool {
 
 /// The notes of `set` that the log of `vault` leaves out, by the vault they belong to,
 /// each with its place in `set.notes`. A note whose vault is no vault id is in none.
+#[total]
 pub fn left_out<'a>(
     config: &Config,
     vault: &str,
@@ -321,7 +331,7 @@ pub fn left_out<'a>(
 // ---------------------------------------------------------------------------
 
 /// One `note_append` call, from the log.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// `<session>.<n>`.
     pub id: String,
@@ -347,7 +357,7 @@ pub struct Entry {
 }
 
 /// A read line, from the log: notes of this vault served to a write of another.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct ReadEntry {
     /// The id of the write, `<session>.<n>`.
     pub write: String,
@@ -358,13 +368,14 @@ pub struct ReadEntry {
 }
 
 /// What one line of the log is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub enum Parsed {
     Entry(Box<Entry>),
     Read(ReadEntry),
 }
 
 /// `<session>.<n>` exactly, with `n` in its shortest decimal form and not 0.
+#[total]
 fn write_number(id: &str, session: &str) -> Option<u64> {
     let rest = id.strip_prefix(session)?;
     let digits = rest.strip_prefix('.')?;
@@ -380,6 +391,7 @@ fn write_number(id: &str, session: &str) -> Option<u64> {
 
 /// A read line names a write by a well-formed id, a vault by its id, and each note by
 /// a path, a checksum and its place.
+#[total]
 fn parse_read(raw: RawLine, write: String) -> Option<ReadEntry> {
     let (session, _) = write.split_once('.')?;
     if raw.v != 1 || session.len() != 12 || !is_lower_hex(session) {
@@ -407,6 +419,7 @@ fn parse_read(raw: RawLine, write: String) -> Option<ReadEntry> {
 }
 
 /// The entry a line that is not a read line holds, when it is a version 1 entry.
+#[total]
 pub fn entry_of(raw: RawLine) -> Option<Entry> {
     if raw.v != 1 || raw.session.len() != 12 || !is_lower_hex(&raw.session) {
         return None;
@@ -488,11 +501,12 @@ pub fn order_of(line: &[u8]) -> u64 {
 /// string parsed from it takes two quotes, and every element of an array or a map is
 /// the first after its opening bracket or brace or follows a comma, so neither can
 /// outnumber the pieces.
+#[total]
 pub fn pieces(text: &str) -> u64 {
     let mut n = 0u64;
     for b in text.as_bytes() {
         if matches!(b, b'"' | b',' | b'[' | b'{') {
-            n += 1;
+            n = n.saturating_add(1);
         }
     }
     n
@@ -502,10 +516,12 @@ pub fn pieces(text: &str) -> u64 {
 // Order
 // ---------------------------------------------------------------------------
 
+#[total]
 fn by_order(a: &Entry, b: &Entry) -> std::cmp::Ordering {
     (a.order, &a.session, a.n, &a.note).cmp(&(b.order, &b.session, b.n, &b.note))
 }
 
+#[total]
 fn by_time(a: &Entry, b: &Entry) -> std::cmp::Ordering {
     (a.time, &a.session, a.n, &a.note).cmp(&(b.time, &b.session, b.n, &b.note))
 }
@@ -574,6 +590,7 @@ const STRING_SIZE: u64 = 24;
 const NOTE_READ_SIZE: u64 = 72;
 const READ_NOTE_SIZE: u64 = 56;
 
+#[total]
 fn string_heap(s: &str) -> u64 {
     if s.is_empty() {
         0
@@ -595,6 +612,7 @@ fn grown(len: usize) -> u64 {
     cap
 }
 
+#[total]
 fn vec_heap(capacity: u64, element: u64) -> u64 {
     if capacity == 0 {
         0
@@ -605,10 +623,12 @@ fn vec_heap(capacity: u64, element: u64) -> u64 {
 
 /// A map of `n` entries: at most one node for the root and one for each 5 entries,
 /// each node under 512 bytes.
+#[total]
 fn map_heap(n: usize) -> u64 {
-    if n == 0 { 0 } else { 512 * (1 + n as u64 / 5) }
+    if n == 0 { 0 } else { 512u64.saturating_mul(1 + n as u64 / 5) }
 }
 
+#[total]
 fn opt_heap(s: &Option<String>) -> u64 {
     match s {
         Some(s) => string_heap(s),
@@ -623,39 +643,53 @@ fn opt_heap(s: &Option<String>) -> u64 {
 pub fn entry_charge(e: &Entry) -> u64 {
     let s = &e.served;
     let mut sum = 3 * ENTRY_SIZE + 128;
-    sum += string_heap(&e.id) + string_heap(&e.session) + string_heap(&e.author);
-    sum += string_heap(&e.note) + opt_heap(&e.before) + opt_heap(&e.after);
-    sum += vec_heap(grown(e.lines.len()), STRING_SIZE) + 64 * e.lines.len() as u64;
+    for part in [
+        string_heap(&e.id),
+        string_heap(&e.session),
+        string_heap(&e.author),
+        string_heap(&e.note),
+        opt_heap(&e.before),
+        opt_heap(&e.after),
+        vec_heap(grown(e.lines.len()), STRING_SIZE),
+        (e.lines.len() as u64).saturating_mul(64),
+    ] {
+        sum = sum.saturating_add(part);
+    }
     for line in &e.lines {
-        sum += string_heap(line);
+        sum = sum.saturating_add(string_heap(line));
     }
-    sum += vec_heap(grown(s.code.len()), STRING_SIZE);
+    sum = sum.saturating_add(vec_heap(grown(s.code.len()), STRING_SIZE));
     for code in &s.code {
-        sum += string_heap(code);
+        sum = sum.saturating_add(string_heap(code));
     }
-    sum += vec_heap(grown(s.commits.len()), STRING_SIZE);
+    sum = sum.saturating_add(vec_heap(grown(s.commits.len()), STRING_SIZE));
     for commit in &s.commits {
-        sum += string_heap(commit);
+        sum = sum.saturating_add(string_heap(commit));
     }
-    sum += vec_heap(grown(s.notes.len()), NOTE_READ_SIZE);
+    sum = sum.saturating_add(vec_heap(grown(s.notes.len()), NOTE_READ_SIZE));
     for note in &s.notes {
-        sum += string_heap(&note.vault) + string_heap(&note.path) + string_heap(&note.checksum);
+        sum = sum.saturating_add(string_heap(&note.vault));
+        sum = sum.saturating_add(string_heap(&note.path));
+        sum = sum.saturating_add(string_heap(&note.checksum));
     }
-    sum += map_heap(s.tools.len());
+    sum = sum.saturating_add(map_heap(s.tools.len()));
     for tool in s.tools.keys() {
-        sum += string_heap(tool);
+        sum = sum.saturating_add(string_heap(tool));
     }
     sum
 }
 
 /// What a kept read line is charged: the heap it takes, and its slot twice over in the
 /// log and twice over in the list the vault pass keeps until every vault is read.
+#[total]
 pub fn read_charge(r: &ReadEntry) -> u64 {
     let mut sum = 2 * READ_ENTRY_SIZE + 2 * PLACED_READ_SIZE;
-    sum += string_heap(&r.write) + string_heap(&r.vault);
-    sum += vec_heap(r.notes.len() as u64, READ_NOTE_SIZE);
+    sum = sum.saturating_add(string_heap(&r.write));
+    sum = sum.saturating_add(string_heap(&r.vault));
+    sum = sum.saturating_add(vec_heap(r.notes.len() as u64, READ_NOTE_SIZE));
     for (_, path, checksum) in &r.notes {
-        sum += string_heap(path) + string_heap(checksum);
+        sum = sum.saturating_add(string_heap(path));
+        sum = sum.saturating_add(string_heap(checksum));
     }
     sum
 }

@@ -8,7 +8,8 @@
 //! The root is plain Rattle, so the crate is confined: a function does IO only if it
 //! says `#[unconfined]`. The port to plain, `#[total]` Rattle with contracts goes module
 //! by module, in a series of pull requests. `chars`, `skeleton`, `skeleton_table`,
-//! `error`, `validate`, `insert` and `core` are plain; the rest are still
+//! `error`, `validate`, `insert`, `core`, `types`, `resolver`, `logjson`, `logline` and
+//! `authors` are plain; `store`, `fsio`, `writelog` and `append` are still
 //! `#![dialect(Rust)]` modules, with `#[unconfined]` on each function that does IO.
 //! `NOTES.md` says what is proved and what is open.
 //!

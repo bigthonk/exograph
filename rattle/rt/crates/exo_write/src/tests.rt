@@ -10,6 +10,7 @@ mod gitinit;
 mod hostile;
 mod locks;
 mod log;
+mod log_diff;
 mod props;
 mod pure;
 mod differential;

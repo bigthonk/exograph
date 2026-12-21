@@ -1,0 +1,97 @@
+#![dialect(Rust)]
+//! Differential tests of the log's lines: `parse_any`, `pieces`, `order_of` and the
+//! charges, against the twin, on whole lines, every prefix of them, and variants.
+
+use crate::logline::{Parsed, entry_charge, order_of, parse_any, pieces, read_charge};
+
+const SUM: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn base_lines() -> Vec<String> {
+    let entry = format!(
+        "{{\"v\":1,\"id\":\"0123456789ab.1\",\"order\":3,\"time\":\"2026-11-30T12:00:00Z\",\"session\":\"0123456789ab\",\"author\":\"0123abcd\",\"vault\":\"person/alex\",\"note\":\"notes/a.md\",\"before\":null,\"after\":\"{SUM}\",\"lines\":[\"- [fact] x\",\"- r [[Y]]\"],\"served\":{{\"code\":[\"code://x\"],\"commits\":[\"abc\"],\"notes\":[{{\"vault\":\"person/alex\",\"path\":\"b.md\",\"checksum\":\"{SUM}\"}}],\"tools\":{{\"note_read\":2,\"search\":1}}}}}}"
+    );
+    let older = format!(
+        "{{\"v\":1,\"id\":\"0123456789ab.12\",\"time\":\"2026-11-30T12:00:00+01:00\",\"session\":\"0123456789ab\",\"author\":\"0123abcd\",\"note\":\"a.md\",\"before\":\"{SUM}\",\"after\":null,\"lines\":[],\"served\":{{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{{}}}}}}"
+    );
+    let read = format!(
+        "{{\"v\":1,\"write\":\"0123456789ab.1\",\"time\":\"2026-11-30T12:00:00Z\",\"vault\":\"team/platform\",\"notes\":[{{\"path\":\"b.md\",\"checksum\":\"{SUM}\",\"at\":0}},{{\"path\":\"c.md\",\"checksum\":\"{SUM}\",\"at\":4}}]}}"
+    );
+    let by_position = format!(
+        "[1,\"0123456789ab.2\",7,\"2026-11-30T12:00:00Z\",\"0123456789ab\",\"0123abcd\",\"a.md\",null,\"{SUM}\",[\"l\"],[[\"c\"],[],[[\"org\",\"p\",\"{SUM}\"]],{{\"t\":1}}],null,\"person/alex\",[]]"
+    );
+    vec![entry, older, read, by_position]
+}
+
+/// What the twin's `Parsed` says, as text both sides spell alike.
+#[unconfined]
+fn twin_parsed(text: &str) -> String {
+    match exo_write::logline::parse_any(text) {
+        None => "none".to_string(),
+        Some(exo_write::logline::Parsed::Entry(e)) => {
+            format!("entry {:?} charge {}", e, exo_write::logline::entry_charge(&e))
+        }
+        Some(exo_write::logline::Parsed::Read(r)) => {
+            format!("read {:?} charge {}", r, exo_write::logline::read_charge(&r))
+        }
+    }
+}
+
+fn our_parsed(text: &str) -> String {
+    match parse_any(text) {
+        None => "none".to_string(),
+        Some(Parsed::Entry(e)) => format!("entry {:?} charge {}", e, entry_charge(&e)),
+        Some(Parsed::Read(r)) => format!("read {:?} charge {}", r, read_charge(&r)),
+    }
+}
+
+#[unconfined]
+fn same_line(text: &str) -> bool {
+    assert_eq!(our_parsed(text), twin_parsed(text), "{text:?}");
+    assert_eq!(pieces(text), exo_write::logline::pieces(text), "{text:?}");
+    assert_eq!(order_of(text.as_bytes()), exo_write::logline::order_of(text.as_bytes()), "{text:?}");
+    parse_any(text).is_some()
+}
+
+#[test]
+#[unconfined]
+fn log_lines_parse_as_the_twin() {
+    let mut parsed = 0usize;
+    let mut tried = 0usize;
+    for line in base_lines() {
+        assert!(same_line(&line), "{line:?}");
+        // Every prefix: damaged lines, refused alike.
+        for end in 0..line.len() {
+            if line.is_char_boundary(end) {
+                same_line(&line[..end]);
+                tried += 1;
+            }
+        }
+        // Variants: a field doubled, numbers written other ways, spaces, a wrong version.
+        for (from, to) in [
+            ("\"v\":1", "\"v\":2"),
+            ("\"v\":1", "\"v\":1.0"),
+            ("\"order\":3", "\"order\":0"),
+            ("\"order\":3", "\"order\":3,\"order\":4"),
+            (",", " , "),
+            (":", " : "),
+            ("\"at\":4", "\"at\":null"),
+            ("0123abcd", "0123ABCD"),
+            ("12:00:00Z", "12:00:60Z"),
+            ("\"person/alex\"", "\"person/\""),
+            ("[1,", "[1.5,"),
+            ("sha256:0", "sha256:G"),
+        ] {
+            let variant = line.replacen(from, to, 1);
+            if variant == line {
+                continue;
+            }
+            if same_line(&variant) {
+                parsed += 1;
+            }
+            tried += 1;
+        }
+    }
+    assert!(tried > 1000);
+    // Some variants still parse (spaces, a doubled field), so both answers are compared.
+    assert!(parsed > 0);
+}

@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! Which note a title names (`Resolver` of `src/vault/index.rs`), and the two questions
 //! a write asks about the titles of a vault ([`Titles`]).
 
@@ -15,7 +14,7 @@ use crate::error::Result;
 /// `.md`; its title; its file name without `.md`. Where several notes share a title or
 /// a file name, the first in path order is meant. A target with a `#heading` that names
 /// nothing is tried again without it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolver {
     paths: Vec<String>,
     layers: Vec<Layer>,
@@ -24,6 +23,7 @@ pub struct Resolver {
     by_stem: BTreeMap<String, Vec<usize>>,
 }
 
+#[total]
 fn push_at(map: &mut BTreeMap<String, Vec<usize>>, key: &str, i: usize) {
     match map.get_mut(key) {
         Some(list) => list.push(i),
@@ -34,7 +34,20 @@ fn push_at(map: &mut BTreeMap<String, Vec<usize>>, key: &str, i: usize) {
 }
 
 impl Resolver {
+    /// A resolver of no note.
+    #[total]
+    pub fn empty() -> Resolver {
+        Resolver {
+            paths: Vec::new(),
+            layers: Vec::new(),
+            by_path: BTreeMap::new(),
+            by_title: BTreeMap::new(),
+            by_stem: BTreeMap::new(),
+        }
+    }
+
     /// Adds a note. Notes must be added in path order.
+    #[total]
     pub fn add(&mut self, path: &str, title: &str) -> usize {
         let i = self.paths.len();
         self.paths.push(path.to_string());
@@ -46,15 +59,18 @@ impl Resolver {
     }
 
     /// The number of notes added.
+    #[total]
     pub fn len(&self) -> usize {
         self.paths.len()
     }
 
+    #[total]
     pub fn is_empty(&self) -> bool {
         self.paths.is_empty()
     }
 
     /// The path of note `i`, or the empty text for a number that is no note.
+    #[total]
     pub fn path(&self, i: usize) -> &str {
         match self.paths.get(i) {
             Some(path) => path.as_str(),
@@ -63,6 +79,7 @@ impl Resolver {
     }
 
     /// The layer of note `i`; `Derived` for a number that is no note.
+    #[total]
     pub fn layer(&self, i: usize) -> Layer {
         match self.layers.get(i) {
             Some(layer) => *layer,
@@ -70,10 +87,18 @@ impl Resolver {
         }
     }
 
+    #[total]
     fn accepted(&self, i: usize, sources_only: bool) -> bool {
-        !sources_only || self.layer(i) == Layer::Source
+        if !sources_only {
+            return true;
+        }
+        match self.layer(i) {
+            Layer::Source => true,
+            _ => false,
+        }
     }
 
+    #[total]
     fn first_of(&self, list: Option<&Vec<usize>>, sources_only: bool) -> Option<usize> {
         let list = list?;
         for i in list {
@@ -84,6 +109,7 @@ impl Resolver {
         None
     }
 
+    #[total]
     fn one_of(&self, found: Option<&usize>, sources_only: bool) -> Option<usize> {
         let i = *found?;
         if self.accepted(i, sources_only) {
@@ -93,6 +119,7 @@ impl Resolver {
         }
     }
 
+    #[total]
     fn find(&self, target: &str, sources_only: bool) -> Option<usize> {
         if let Some(i) = self.one_of(self.by_path.get(target), sources_only) {
             return Some(i);
@@ -107,6 +134,7 @@ impl Resolver {
         self.first_of(self.by_stem.get(target), sources_only)
     }
 
+    #[total]
     fn attempt(&self, target: &str, prefer_sources: bool) -> Option<usize> {
         if prefer_sources {
             if let Some(i) = self.find(target, true) {
@@ -118,6 +146,7 @@ impl Resolver {
 
     /// The note a target names. With `prefer_sources`, as for a `src:` citation, a note
     /// under `sources/` is preferred over a derived note of the same name.
+    #[total]
     pub fn resolve(&self, target: &str, prefer_sources: bool) -> Option<usize> {
         let target = target.trim();
         let target = target.strip_prefix("./").unwrap_or(target);
@@ -149,7 +178,7 @@ pub trait Titles {
 }
 
 /// The titles of a vault held in memory: every note as `(vault path, title)`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemTitles {
     sources: Resolver,
     all: Resolver,
@@ -158,10 +187,11 @@ pub struct MemTitles {
 impl MemTitles {
     /// The titles of `notes`, each a vault path and a title. They are sorted here, so
     /// any order is taken. A note is a source when its path is under `sources/`.
+    #[total]
     pub fn new(notes: &[(&str, &str)]) -> MemTitles {
         let mut sorted: Vec<(&str, &str)> = notes.to_vec();
         sorted.sort();
-        let mut out = MemTitles::default();
+        let mut out = MemTitles { sources: Resolver::empty(), all: Resolver::empty() };
         for (path, title) in sorted {
             out.all.add(path, title);
             if path.starts_with("sources/") {
@@ -172,12 +202,14 @@ impl MemTitles {
     }
 
     /// The same from two resolvers already built, the notes under `sources/` and all.
+    #[total]
     pub fn from_resolvers(sources: Resolver, all: Resolver) -> MemTitles {
         MemTitles { sources, all }
     }
 }
 
 /// The answer of [`Titles::source_of`] from the two resolvers of a vault.
+#[total]
 pub fn source_in(sources: &Resolver, title: &str) -> Option<(Layer, Option<usize>)> {
     match sources.resolve(title, true) {
         Some(i) => Some((Layer::Source, Some(i))),
@@ -186,6 +218,7 @@ pub fn source_in(sources: &Resolver, title: &str) -> Option<(Layer, Option<usize
 }
 
 /// The answer of [`Titles::source_of`] when no note under `sources/` has the title.
+#[total]
 pub fn other_in(all: &Resolver, title: &str) -> Option<(Layer, Option<usize>)> {
     match all.resolve(title, true) {
         Some(i) => Some((all.layer(i), None)),
@@ -194,6 +227,7 @@ pub fn other_in(all: &Resolver, title: &str) -> Option<(Layer, Option<usize>)> {
 }
 
 impl Titles for MemTitles {
+    #[total]
     fn source_of(&mut self, title: &str) -> Result<Option<(Layer, Option<usize>)>> {
         match source_in(&self.sources, title) {
             Some(found) => Ok(Some(found)),
@@ -201,6 +235,7 @@ impl Titles for MemTitles {
         }
     }
 
+    #[total]
     fn note_named(&mut self, title: &str) -> Result<Option<String>> {
         match self.all.resolve(title, false) {
             Some(i) => Ok(Some(self.all.path(i).to_string())),
