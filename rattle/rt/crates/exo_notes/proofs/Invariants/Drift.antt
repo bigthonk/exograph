@@ -1,15 +1,21 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Drift {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.exo_notes_rt.crate.given {𝓁} as given
-from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
-from Rattle.exo_notes_rt.specs.Drift use named, symbol
-from native.List use length
+from RattleGenerated.Prelude use ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.exo_notes_rt.specs.Drift use lines_of, named, scanned, symbol
+from native.List use length, take
+from RattleGenerated.Prelude use min
 
 abbrev pub drift-line_span : given.drift-line_span-given
 drift-line_span = record {
   loop-i = λ now.
       (now.i ≤ now.body + 1) × (now.body ≤ length now.bytes.now) × (now.start ≤ now.i)
-      × (now.index ≤ now.i) × (length now.out ≤ now.take) × (now.take ≡ (now.last - now.first) + 1);
+      × (now.index ≤ now.i) × (length now.out ≤ now.take) × (now.take ≡ (now.last - now.first) + 1)
+      × (0 < length now.bytes.now)
+      × (now.index ≡ scanned now.bytes.now now.body now.i)
+      × (now.body ≡ length (take now.body now.bytes.now))
+      × ((now.index ≤ now.skip → length now.out ≡ 0)
+          × (now.skip ≤ now.index → length now.out ≡ min now.take (now.index - now.skip)));
   loop-i-measure = λ now. now.body + 1 - now.i;
 }
 

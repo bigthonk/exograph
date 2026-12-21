@@ -1,0 +1,63 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Codec {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≡◌, ◌≤◌
+from native.List use get_or, length
+
+abbrev pub codec-put_bytes : given.codec-put_bytes-given
+codec-put_bytes = record {
+  loop-i = λ now. now.i ≤ length now.b.now;
+  loop-i-measure = λ now. length now.b - now.i;
+}
+
+abbrev pub codec-encode : given.codec-encode-given
+codec-encode = record {
+  loop-i = λ now. now.i ≤ length now.ends.now;
+  loop-i-measure = λ now. length now.ends - now.i;
+  loop-i-2 = λ now. now.i ≤ length now.p.now.vaults;
+  loop-i-2-measure = λ now. length now.p.vaults - now.i;
+  loop-i-3 = λ now. now.i ≤ length now.p.now.notes;
+  loop-i-3-measure = λ now. length now.p.notes - now.i;
+  loop-i-4 = λ now. now.i ≤ length now.p.now.obs;
+  loop-i-4-measure = λ now. length now.p.obs - now.i;
+  loop-i-5 = λ now. now.i ≤ length now.p.now.rels;
+  loop-i-5-measure = λ now. length now.p.rels - now.i;
+  loop-i-6 = λ now. now.i ≤ length now.p.now.links;
+  loop-i-6-measure = λ now. length now.p.links - now.i;
+  loop-i-7 = λ now. now.i ≤ length now.p.now.authors;
+  loop-i-7-measure = λ now. length now.p.authors - now.i;
+  loop-i-8 = λ now. now.i ≤ length now.p.now.writes;
+  loop-i-8-measure = λ now. length now.p.writes - now.i;
+  loop-i-9 = λ now. now.i ≤ length now.p.now.reads;
+  loop-i-9-measure = λ now. length now.p.reads - now.i;
+  loop-i-10 = λ now. now.i ≤ length now.p.now.oversize;
+  loop-i-10-measure = λ now. length now.p.oversize - now.i;
+}
+
+abbrev pub codec-decode : given.codec-decode-given
+codec-decode = record {
+  loop-i = λ now. (now.i ≤ now.count) × (length now.ends ≡ now.i);
+  loop-i-measure = λ now. now.count - now.i;
+  loop-i-2 = λ now. (now.i ≤ length now.text_slice.now) × (length now.text ≡ now.i);
+  loop-i-2-measure = λ now. length now.text_slice - now.i;
+  loop-i-3 = λ now. now.i ≤ get_or now.fields_of-h.counts 2 0;
+  loop-i-3-measure = λ now. get_or now.fields_of-h.counts 2 0 - now.i;
+  loop-i-4 = λ now. now.i ≤ get_or now.fields_of-h.counts 3 0;
+  loop-i-4-measure = λ now. get_or now.fields_of-h.counts 3 0 - now.i;
+  loop-k = λ now. (now.k ≤ 32) × (length now.checksum ≡ 32) × (length now.sum.now ≡ 32);
+  loop-k-measure = λ now. 32 - now.k;
+  loop-i-5 = λ now. now.i ≤ get_or now.fields_of-h.counts 4 0;
+  loop-i-5-measure = λ now. get_or now.fields_of-h.counts 4 0 - now.i;
+  loop-i-6 = λ now. now.i ≤ get_or now.fields_of-h.counts 5 0;
+  loop-i-6-measure = λ now. get_or now.fields_of-h.counts 5 0 - now.i;
+  loop-i-7 = λ now. now.i ≤ get_or now.fields_of-h.counts 6 0;
+  loop-i-7-measure = λ now. get_or now.fields_of-h.counts 6 0 - now.i;
+  loop-i-8 = λ now. now.i ≤ get_or now.fields_of-h.counts 7 0;
+  loop-i-8-measure = λ now. get_or now.fields_of-h.counts 7 0 - now.i;
+  loop-i-9 = λ now. now.i ≤ get_or now.fields_of-h.counts 8 0;
+  loop-i-9-measure = λ now. get_or now.fields_of-h.counts 8 0 - now.i;
+  loop-i-10 = λ now. now.i ≤ get_or now.fields_of-h.counts 9 0;
+  loop-i-10-measure = λ now. get_or now.fields_of-h.counts 9 0 - now.i;
+  loop-i-11 = λ now. now.i ≤ get_or now.fields_of-h.counts 10 0;
+  loop-i-11-measure = λ now. get_or now.fields_of-h.counts 10 0 - now.i;
+}

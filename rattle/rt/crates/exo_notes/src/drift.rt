@@ -55,6 +55,7 @@ fn span_count(first: u32, last: u32) -> usize
 #[total]
 pub fn line_span(bytes: &[u8], first: u32, last: u32) -> Vec<&[u8]>
     ensures { length result ≤ (last - first) + 1 }
+    ensures contents { length result ≡ length (drift.line_span bytes.now first last) }
 {
     let mut out: Vec<&[u8]> = Vec::new();
     if bytes.len() == 0 {

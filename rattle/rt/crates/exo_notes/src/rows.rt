@@ -1,0 +1,1097 @@
+//! The rows of the index in sealed form: flat arrays sorted by key, rows named by
+//! their place, every text an id into one `Strings` table. `Index::seal` is the one
+//! way to make an `Index` and checks every rule of the twin's `rows.rs`.
+
+use crate::codes::{
+    identity_trust_of, kind_of, layer_of, origin_of, provenance_of, read_kind_of, trust_of, Layer,
+};
+use crate::strings::{bytes_eq, Strings, NONE};
+
+/// `write_read.kind` lives in `codes`; re-exported so callers of rows can name it.
+pub use crate::codes::ReadKind;
+
+#[derive(Clone, Copy, Drop)]
+pub struct VaultRow {
+    pub name: u32,
+    pub rejected_authors: u64,
+    pub ignored_writes: u64,
+    pub unreadable: u64,
+    pub skipped: u64,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct NoteRow {
+    pub vault: u32,
+    pub path: u32,
+    pub title: u32,
+    pub type_: u32,
+    pub layer: u8,
+    pub author: u32,
+    pub checksum: [u8; 32],
+    pub lines: u32,
+    pub front: u32,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct ObsRow {
+    pub note: u32,
+    pub line: u32,
+    pub line_id: u32,
+    pub category: u32,
+    pub provenance: u8,
+    pub author: u32,
+    pub by_date: u32,
+    pub obs_date: u32,
+    pub valid_from: u32,
+    pub valid_to: u32,
+    pub write: u32,
+    pub unsourced: u32,
+    pub has_evidence: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct RelRow {
+    pub note: u32,
+    pub line: u32,
+    pub ord: u32,
+    pub type_: u32,
+    pub target: u32,
+    pub to_note: u32,
+    pub to_line_id: u32,
+    pub at: u32,
+    pub line_found: bool,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct LinkRow {
+    pub note: u32,
+    pub line: u32,
+    pub ord: u32,
+    pub repo: u32,
+    pub repo_known: bool,
+    pub path: u32,
+    pub fragment: u32,
+    pub commit: u32,
+    pub raw: u32,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct AuthorRow {
+    pub vault: u32,
+    pub id: u32,
+    pub shadow: u8,
+    pub kind: u8,
+    pub actor: u32,
+    pub chain: u32,
+    pub owners: u32,
+    pub identity_trust: u8,
+    pub model: u32,
+    pub model_trust: u8,
+    pub harness: u32,
+    pub harness_trust: u8,
+    pub origin: u8,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct WriteRow {
+    pub vault: u32,
+    pub id: u32,
+    pub author_id: u32,
+    pub session: u32,
+    pub time: i64,
+    pub note_path: u32,
+    pub n_lines: u32,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct ReadRow {
+    pub write: u32,
+    pub ord: u64,
+    pub kind: u8,
+    pub target: u32,
+    pub pin: u32,
+    pub note_vault: u32,
+}
+
+#[derive(Clone, Copy, Drop)]
+pub struct OversizeRow {
+    pub vault: u32,
+    pub path: u32,
+}
+
+/// The arrays an index is made of, before `Index::seal` has checked them.
+#[derive(Drop)]
+pub struct Parts {
+    pub strings: Strings,
+    pub vaults: Vec<VaultRow>,
+    pub notes: Vec<NoteRow>,
+    pub obs: Vec<ObsRow>,
+    pub rels: Vec<RelRow>,
+    pub links: Vec<LinkRow>,
+    pub authors: Vec<AuthorRow>,
+    pub writes: Vec<WriteRow>,
+    pub reads: Vec<ReadRow>,
+    pub oversize: Vec<OversizeRow>,
+}
+
+impl Parts {
+    #[total]
+    pub fn empty() -> Parts {
+        Parts {
+            strings: Strings::new(),
+            vaults: Vec::new(),
+            notes: Vec::new(),
+            obs: Vec::new(),
+            rels: Vec::new(),
+            links: Vec::new(),
+            authors: Vec::new(),
+            writes: Vec::new(),
+            reads: Vec::new(),
+            oversize: Vec::new(),
+        }
+    }
+}
+
+/// The index: `Parts` that keep every rule, with the offsets and orders derived
+/// from them. Two indexes with equal parts are equal.
+#[derive(Drop)]
+pub struct Index {
+    parts: Parts,
+    vault_notes: Vec<u32>,
+    vault_authors: Vec<u32>,
+    vault_writes: Vec<u32>,
+    vault_oversize: Vec<u32>,
+    note_obs: Vec<u32>,
+    note_rels: Vec<u32>,
+    note_links: Vec<u32>,
+    write_reads: Vec<u32>,
+    rels_in: Vec<u32>,
+    obs_by_write: Vec<u32>,
+    reads_by_target: Vec<u32>,
+    links_by_repo: Vec<u32>,
+    /// Every row array fits a `u32` index, which `seal` checks before it builds one.
+    ghost fits: {
+        (length parts.vaults < 4294967295)
+        × (length parts.notes < 4294967295)
+        × (length parts.obs < 4294967295)
+        × (length parts.rels < 4294967295)
+        × (length parts.links < 4294967295)
+        × (length parts.authors < 4294967295)
+        × (length parts.writes < 4294967295)
+        × (length parts.reads < 4294967295)
+        × (length parts.oversize < 4294967295)
+    },
+}
+
+#[total]
+fn copy_msg(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < s.len() {
+        out.push(s[i]);
+        i += 1;
+    }
+    out
+}
+
+#[total]
+fn mark(used: &mut [bool], id: u32) -> bool {
+    let i = id as usize;
+    if i >= used.len() {
+        return false;
+    }
+    used[i] = true;
+    true
+}
+
+#[total]
+fn mark_opt(used: &mut [bool], id: u32) -> bool {
+    if id == NONE {
+        true
+    } else {
+        mark(used, id)
+    }
+}
+
+/// True when `s` is not empty and holds only `0-9a-f`.
+#[total]
+pub fn is_lower_hex(s: &[u8]) -> bool {
+    if s.len() == 0 {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < s.len() {
+        let c = s[i];
+        let digit = (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+        if !digit {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The layer of a note from its path relative to the vault.
+#[total]
+pub fn layer_of_path(path: &[u8]) -> Layer {
+    if bytes_eq(path, b"sources") {
+        return Layer::Source;
+    }
+    if path.len() >= 8
+        && path[0] == b's'
+        && path[1] == b'o'
+        && path[2] == b'u'
+        && path[3] == b'r'
+        && path[4] == b'c'
+        && path[5] == b'e'
+        && path[6] == b's'
+        && path[7] == b'/'
+    {
+        Layer::Source
+    } else {
+        Layer::Derived
+    }
+}
+
+#[total]
+fn is_name(name: &[u8]) -> bool {
+    if name.len() == 0 {
+        return false;
+    }
+    let first = name[0];
+    if !((first >= b'a' && first <= b'z') || (first >= b'0' && first <= b'9')) {
+        return false;
+    }
+    let mut i = 1usize;
+    while i < name.len() {
+        let c = name[i];
+        let ok = (c >= b'a' && c <= b'z')
+            || (c >= b'A' && c <= b'Z')
+            || (c >= b'0' && c <= b'9')
+            || c == b'-';
+        if !ok {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// True when `name` is `org` or `<kind>/<name>` in canonical form.
+#[total]
+pub fn vault_canonical(name: &[u8]) -> bool {
+    if bytes_eq(name, b"org") {
+        return true;
+    }
+    let mut slash = name.len();
+    let mut i = 0usize;
+    while i < name.len() {
+        if name[i] == b'/' {
+            slash = i;
+            break;
+        }
+        i += 1;
+    }
+    if slash >= name.len() {
+        return false;
+    }
+    let kind = &name[..slash];
+    let rest = &name[slash + 1..];
+    let known = bytes_eq(kind, b"team") || bytes_eq(kind, b"person") || bytes_eq(kind, b"agent");
+    known && is_name(rest)
+}
+
+#[total]
+fn offsets(owners: usize, owner_of: &[u32]) -> Vec<u32>
+    requires { owners + 1 < 18446744073709551616 }
+    requires rows { length owner_of.now < 4294967295 }
+    ensures { length result ≡ owners + 1 }
+{
+    let mut out: Vec<u32> = Vec::new();
+    let mut z = 0usize;
+    while z < owners + 1 {
+        out.push(0);
+        z += 1;
+    }
+    let mut row = 0usize;
+    let mut owner = 0usize;
+    while owner < owners {
+        if row >= 4294967295 {
+            return out;
+        }
+        out[owner] = row as u32;
+        while row < owner_of.len() && (owner_of[row] as usize) == owner {
+            row += 1;
+        }
+        owner += 1;
+    }
+    if row >= 4294967295 {
+        return out;
+    }
+    out[owners] = row as u32;
+    out
+}
+
+#[total]
+fn insert_u32(list: &mut Vec<u32>, at: usize, v: u32)
+    requires { at ≤ length list.old }
+{
+    list.push(v);
+    let mut i = list.len() - 1;
+    while i > at {
+        let prev = list[i - 1];
+        list[i] = prev;
+        i -= 1;
+    }
+    list[at] = v;
+}
+
+impl Index {
+    /// Checks every rule of the row types and derives the offsets. The error says
+    /// which rule is broken.
+    #[total]
+    pub fn seal(parts: Parts) -> Result<Index, Vec<u8>> {
+        let slen = parts.strings.len();
+        let mut used: Vec<bool> = Vec::new();
+        let mut u = 0usize;
+        while u < slen {
+            used.push(false);
+            u += 1;
+        }
+        if parts.vaults.len() >= NONE as usize
+            || parts.notes.len() >= NONE as usize
+            || parts.obs.len() >= NONE as usize
+            || parts.rels.len() >= NONE as usize
+            || parts.links.len() >= NONE as usize
+            || parts.authors.len() >= NONE as usize
+            || parts.writes.len() >= NONE as usize
+            || parts.reads.len() >= NONE as usize
+            || parts.oversize.len() >= NONE as usize
+        {
+            return Err(copy_msg(b"a table has too many rows"));
+        }
+
+        let mut i = 0usize;
+        while i < parts.vaults.len() {
+            let v = parts.vaults[i];
+            if !mark(&mut used, v.name) {
+                return Err(copy_msg(b"vault.name names no string"));
+            }
+            if i > 0 && parts.vaults[i - 1].name >= v.name {
+                return Err(copy_msg(b"vaults are not in id order"));
+            }
+            if !vault_canonical(parts.strings.get(v.name)) {
+                let name = parts.strings.get(v.name);
+                if name.len() == 0 {
+                    return Err(copy_msg(b"a vault id is not one"));
+                }
+                // The twin distinguishes a failed parse from a non-canonical id.
+                // A parsed id prints back as the text it parsed, so this branch
+                // is the one that runs; the next message stays for the twin's wording.
+                if !vault_parses(name) {
+                    return Err(copy_msg(b"a vault id is not one"));
+                }
+                return Err(copy_msg(b"a vault id is not in its canonical form"));
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.notes.len() {
+            let n = parts.notes[i];
+            if (n.vault as usize) >= parts.vaults.len() {
+                return Err(copy_msg(b"note.vault names no vault"));
+            }
+            if !mark(&mut used, n.path) {
+                return Err(copy_msg(b"note.path names no string"));
+            }
+            if !mark(&mut used, n.title) {
+                return Err(copy_msg(b"note.title names no string"));
+            }
+            if !mark_opt(&mut used, n.type_) {
+                return Err(copy_msg(b"note.type names no string"));
+            }
+            if !mark_opt(&mut used, n.author) {
+                return Err(copy_msg(b"note.author names no string"));
+            }
+            if i > 0 {
+                let p = parts.notes[i - 1];
+                if p.vault > n.vault || (p.vault == n.vault && p.path >= n.path) {
+                    return Err(copy_msg(b"notes are not in (vault, path) order"));
+                }
+            }
+            match layer_of(n.layer) {
+                Some(layer) => {
+                    let want = layer_of_path(parts.strings.get(n.path));
+                    let same = match (layer, want) {
+                        (Layer::Source, Layer::Source) => true,
+                        (Layer::Derived, Layer::Derived) => true,
+                        _ => false,
+                    };
+                    if !same {
+                        return Err(copy_msg(b"note.layer is not the layer of its path"));
+                    }
+                }
+                None => return Err(copy_msg(b"note.layer is no layer")),
+            }
+            if n.front > n.lines {
+                return Err(copy_msg(b"note.front is past the note's last line"));
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.authors.len() {
+            let a = parts.authors[i];
+            if (a.vault as usize) >= parts.vaults.len() {
+                return Err(copy_msg(b"author.vault names no vault"));
+            }
+            if !mark(&mut used, a.id) {
+                return Err(copy_msg(b"author.id names no string"));
+            }
+            if !mark(&mut used, a.actor) {
+                return Err(copy_msg(b"author.actor names no string"));
+            }
+            if !mark(&mut used, a.chain) {
+                return Err(copy_msg(b"author.chain names no string"));
+            }
+            if !mark(&mut used, a.owners) {
+                return Err(copy_msg(b"author.owners names no string"));
+            }
+            if !mark_opt(&mut used, a.model) {
+                return Err(copy_msg(b"author.model names no string"));
+            }
+            if !mark_opt(&mut used, a.harness) {
+                return Err(copy_msg(b"author.harness names no string"));
+            }
+            if kind_of(a.kind).is_none()
+                || identity_trust_of(a.identity_trust).is_none()
+                || trust_of(a.model_trust).is_none()
+                || trust_of(a.harness_trust).is_none()
+                || origin_of(a.origin).is_none()
+            {
+                return Err(copy_msg(b"an author has a code that names nothing"));
+            }
+            let mut follows = false;
+            if i > 0 {
+                let p = parts.authors[i - 1];
+                let ordered = p.vault < a.vault
+                    || (p.vault == a.vault && p.id < a.id)
+                    || (p.vault == a.vault && p.id == a.id && p.shadow < a.shadow);
+                if !ordered {
+                    return Err(copy_msg(b"authors are not in (vault, id, shadow) order"));
+                }
+                follows = p.vault == a.vault && p.id == a.id && p.shadow < 255 && p.shadow + 1 == a.shadow;
+            }
+            if a.shadow != 0 && !follows {
+                return Err(copy_msg(b"an author shadows no row"));
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.writes.len() {
+            let w = parts.writes[i];
+            if (w.vault as usize) >= parts.vaults.len() {
+                return Err(copy_msg(b"write.vault names no vault"));
+            }
+            if !mark(&mut used, w.id) {
+                return Err(copy_msg(b"write.id names no string"));
+            }
+            if !mark(&mut used, w.author_id) {
+                return Err(copy_msg(b"write.author_id names no string"));
+            }
+            if !mark(&mut used, w.session) {
+                return Err(copy_msg(b"write.session names no string"));
+            }
+            if !mark(&mut used, w.note_path) {
+                return Err(copy_msg(b"write.note_path names no string"));
+            }
+            if i > 0 {
+                let p = parts.writes[i - 1];
+                if p.vault > w.vault || (p.vault == w.vault && p.id >= w.id) {
+                    return Err(copy_msg(b"writes are not in (vault, id) order"));
+                }
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.reads.len() {
+            let r = parts.reads[i];
+            if (r.write as usize) >= parts.writes.len() {
+                return Err(copy_msg(b"write_read.write names no write"));
+            }
+            if !mark(&mut used, r.target) {
+                return Err(copy_msg(b"write_read.target names no string"));
+            }
+            if !mark_opt(&mut used, r.pin) {
+                return Err(copy_msg(b"write_read.pin names no string"));
+            }
+            if !mark_opt(&mut used, r.note_vault) {
+                return Err(copy_msg(b"write_read.note_vault names no string"));
+            }
+            let kind = match read_kind_of(r.kind) {
+                Some(k) => k,
+                None => return Err(copy_msg(b"write_read.kind is no kind")),
+            };
+            let is_note = match kind {
+                ReadKind::Note => true,
+                _ => false,
+            };
+            if is_note != (r.note_vault != NONE) {
+                return Err(copy_msg(b"write_read.note_vault is given for notes, and only for them"));
+            }
+            let code_or_commit = match kind {
+                ReadKind::Code => true,
+                ReadKind::Commit => true,
+                _ => false,
+            };
+            if code_or_commit && r.pin != NONE {
+                return Err(copy_msg(b"write_read.pin is given for code"));
+            }
+            if i > 0 {
+                let p = parts.reads[i - 1];
+                let ordered = p.write < r.write
+                    || (p.write == r.write && p.ord < r.ord)
+                    || (p.write == r.write && p.ord == r.ord && p.note_vault < r.note_vault);
+                if !ordered {
+                    return Err(copy_msg(b"read-sets are not in (write, ord, note_vault) order"));
+                }
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.obs.len() {
+            let o = parts.obs[i];
+            if (o.note as usize) >= parts.notes.len() {
+                return Err(copy_msg(b"obs.note names no note"));
+            }
+            let note = parts.notes[o.note as usize];
+            match layer_of(note.layer) {
+                Some(Layer::Derived) => {}
+                _ => return Err(copy_msg(b"an observation is in a source note")),
+            }
+            if o.line == 0 || o.line > note.lines {
+                return Err(copy_msg(b"obs.line is not a line of its note"));
+            }
+            if !mark(&mut used, o.line_id) {
+                return Err(copy_msg(b"obs.line_id names no string"));
+            }
+            if !mark(&mut used, o.category) {
+                return Err(copy_msg(b"obs.category names no string"));
+            }
+            if !mark_opt(&mut used, o.by_date) {
+                return Err(copy_msg(b"obs.by_date names no string"));
+            }
+            if !mark_opt(&mut used, o.obs_date) {
+                return Err(copy_msg(b"obs.obs_date names no string"));
+            }
+            if !mark_opt(&mut used, o.valid_from) {
+                return Err(copy_msg(b"obs.valid_from names no string"));
+            }
+            if !mark_opt(&mut used, o.valid_to) {
+                return Err(copy_msg(b"obs.valid_to names no string"));
+            }
+            if !mark_opt(&mut used, o.unsourced) {
+                return Err(copy_msg(b"obs.unsourced names no string"));
+            }
+            let id = parts.strings.get(o.line_id);
+            if id.len() != 12 || !is_lower_hex(id) {
+                return Err(copy_msg(b"obs.line_id is not twelve hex digits"));
+            }
+            if provenance_of(o.provenance).is_none() {
+                return Err(copy_msg(b"obs.provenance is no provenance"));
+            }
+            if (o.author as usize) >= parts.authors.len() {
+                return Err(copy_msg(b"obs.author names no author"));
+            }
+            if parts.authors[o.author as usize].vault != note.vault {
+                return Err(copy_msg(b"obs.author is an author of another vault"));
+            }
+            if o.write != NONE {
+                if (o.write as usize) >= parts.writes.len() {
+                    return Err(copy_msg(b"obs.write names no write"));
+                }
+                if parts.writes[o.write as usize].vault != note.vault {
+                    return Err(copy_msg(b"obs.write is a write of another vault"));
+                }
+            }
+            if i > 0 {
+                let p = parts.obs[i - 1];
+                if p.note > o.note || (p.note == o.note && p.line >= o.line) {
+                    return Err(copy_msg(b"observations are not in (note, line) order"));
+                }
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.rels.len() {
+            let r = parts.rels[i];
+            if (r.note as usize) >= parts.notes.len() {
+                return Err(copy_msg(b"rel.note names no note"));
+            }
+            let note = parts.notes[r.note as usize];
+            if r.line == 0 || r.line > note.lines {
+                return Err(copy_msg(b"rel.line is not a line of its note"));
+            }
+            if !mark(&mut used, r.type_) {
+                return Err(copy_msg(b"rel.type names no string"));
+            }
+            if !mark(&mut used, r.target) {
+                return Err(copy_msg(b"rel.target names no string"));
+            }
+            if !mark_opt(&mut used, r.to_line_id) {
+                return Err(copy_msg(b"rel.to_line_id names no string"));
+            }
+            if !mark_opt(&mut used, r.at) {
+                return Err(copy_msg(b"rel.at names no string"));
+            }
+            if r.to_note != NONE {
+                if (r.to_note as usize) >= parts.notes.len() {
+                    return Err(copy_msg(b"rel.to_note names no note"));
+                }
+                if parts.notes[r.to_note as usize].vault != note.vault {
+                    return Err(copy_msg(b"rel.to_note is a note of another vault"));
+                }
+            }
+            if i > 0 {
+                let p = parts.rels[i - 1];
+                let ordered = p.note < r.note
+                    || (p.note == r.note && p.line < r.line)
+                    || (p.note == r.note && p.line == r.line && p.ord < r.ord);
+                if !ordered {
+                    return Err(copy_msg(b"relations are not in (note, line, ord) order"));
+                }
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.links.len() {
+            let l = parts.links[i];
+            if (l.note as usize) >= parts.notes.len() {
+                return Err(copy_msg(b"link.note names no note"));
+            }
+            let note = parts.notes[l.note as usize];
+            if l.line == 0 || l.line > note.lines {
+                return Err(copy_msg(b"link.line is not a line of its note"));
+            }
+            if !mark(&mut used, l.repo) {
+                return Err(copy_msg(b"link.repo names no string"));
+            }
+            if !mark(&mut used, l.path) {
+                return Err(copy_msg(b"link.path names no string"));
+            }
+            if !mark_opt(&mut used, l.fragment) {
+                return Err(copy_msg(b"link.fragment names no string"));
+            }
+            if !mark(&mut used, l.commit) {
+                return Err(copy_msg(b"link.commit names no string"));
+            }
+            if !mark(&mut used, l.raw) {
+                return Err(copy_msg(b"link.raw names no string"));
+            }
+            if i > 0 {
+                let p = parts.links[i - 1];
+                let ordered = p.note < l.note
+                    || (p.note == l.note && p.line < l.line)
+                    || (p.note == l.note && p.line == l.line && p.ord < l.ord);
+                if !ordered {
+                    return Err(copy_msg(b"links are not in (note, line, ord) order"));
+                }
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < parts.oversize.len() {
+            let o = parts.oversize[i];
+            if (o.vault as usize) >= parts.vaults.len() {
+                return Err(copy_msg(b"oversize.vault names no vault"));
+            }
+            if !mark(&mut used, o.path) {
+                return Err(copy_msg(b"oversize.path names no string"));
+            }
+            if i > 0 {
+                let p = parts.oversize[i - 1];
+                if p.vault > o.vault || (p.vault == o.vault && p.path >= o.path) {
+                    return Err(copy_msg(b"oversize notes are not in (vault, path) order"));
+                }
+            }
+            i += 1;
+        }
+
+        i = 0;
+        while i < used.len() {
+            if !used[i] {
+                return Err(copy_msg(b"the string table holds a string no row uses"));
+            }
+            i += 1;
+        }
+
+        let vaults = parts.vaults.len();
+        let notes = parts.notes.len();
+        let mut note_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.notes.len() {
+            note_owners.push(parts.notes[i].vault);
+            i += 1;
+        }
+        let mut author_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.authors.len() {
+            author_owners.push(parts.authors[i].vault);
+            i += 1;
+        }
+        let mut write_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.writes.len() {
+            write_owners.push(parts.writes[i].vault);
+            i += 1;
+        }
+        let mut over_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.oversize.len() {
+            over_owners.push(parts.oversize[i].vault);
+            i += 1;
+        }
+        let mut obs_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.obs.len() {
+            obs_owners.push(parts.obs[i].note);
+            i += 1;
+        }
+        let mut rel_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.rels.len() {
+            rel_owners.push(parts.rels[i].note);
+            i += 1;
+        }
+        let mut link_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.links.len() {
+            link_owners.push(parts.links[i].note);
+            i += 1;
+        }
+        let mut read_owners: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.reads.len() {
+            read_owners.push(parts.reads[i].write);
+            i += 1;
+        }
+
+        let vault_notes = offsets(vaults, &note_owners);
+        let vault_authors = offsets(vaults, &author_owners);
+        let vault_writes = offsets(vaults, &write_owners);
+        let vault_oversize = offsets(vaults, &over_owners);
+        let note_obs = offsets(notes, &obs_owners);
+        let note_rels = offsets(notes, &rel_owners);
+        let note_links = offsets(notes, &link_owners);
+        let write_reads = offsets(parts.writes.len(), &read_owners);
+
+        let mut rels_in: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.rels.len() {
+            if parts.rels[i].to_note != NONE {
+                let mut at = 0usize;
+                while at < rels_in.len() {
+                    let a = rels_in[at] as usize;
+                    if a >= parts.rels.len() || i >= 4294967295 {
+                        return Err(copy_msg(b"a derived order names no row"));
+                    }
+                    let ka = parts.rels[a].to_note;
+                    let kb = parts.rels[i].to_note;
+                    if kb < ka || (kb == ka && (i as u32) < rels_in[at]) {
+                        break;
+                    }
+                    at += 1;
+                }
+                if i >= 4294967295 {
+                    return Err(copy_msg(b"a derived order names no row"));
+                }
+                insert_u32(&mut rels_in, at, i as u32);
+            }
+            i += 1;
+        }
+        let mut obs_by_write: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.obs.len() {
+            if parts.obs[i].write != NONE {
+                let mut at = 0usize;
+                while at < obs_by_write.len() {
+                    let a = obs_by_write[at] as usize;
+                    if a >= parts.obs.len() || i >= 4294967295 {
+                        return Err(copy_msg(b"a derived order names no row"));
+                    }
+                    let ka = parts.obs[a].write;
+                    let kb = parts.obs[i].write;
+                    if kb < ka || (kb == ka && (i as u32) < obs_by_write[at]) {
+                        break;
+                    }
+                    at += 1;
+                }
+                if i >= 4294967295 {
+                    return Err(copy_msg(b"a derived order names no row"));
+                }
+                insert_u32(&mut obs_by_write, at, i as u32);
+            }
+            i += 1;
+        }
+        let mut reads_by_target: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.reads.len() {
+            let mut at = 0usize;
+            while at < reads_by_target.len() {
+                let a = reads_by_target[at] as usize;
+                if a >= parts.reads.len() || i >= 4294967295 {
+                    return Err(copy_msg(b"a derived order names no row"));
+                }
+                let ra = parts.reads[a];
+                let rb = parts.reads[i];
+                let before = rb.kind < ra.kind
+                    || (rb.kind == ra.kind && rb.target < ra.target)
+                    || (rb.kind == ra.kind && rb.target == ra.target && (i as u32) < reads_by_target[at]);
+                if before {
+                    break;
+                }
+                at += 1;
+            }
+            if i >= 4294967295 {
+                return Err(copy_msg(b"a derived order names no row"));
+            }
+            insert_u32(&mut reads_by_target, at, i as u32);
+            i += 1;
+        }
+        let mut links_by_repo: Vec<u32> = Vec::new();
+        i = 0;
+        while i < parts.links.len() {
+            let mut at = 0usize;
+            while at < links_by_repo.len() {
+                let a = links_by_repo[at] as usize;
+                if a >= parts.links.len() || i >= 4294967295 {
+                    return Err(copy_msg(b"a derived order names no row"));
+                }
+                let ka = parts.links[a].repo;
+                let kb = parts.links[i].repo;
+                if kb < ka || (kb == ka && (i as u32) < links_by_repo[at]) {
+                    break;
+                }
+                at += 1;
+            }
+            if i >= 4294967295 {
+                return Err(copy_msg(b"a derived order names no row"));
+            }
+            insert_u32(&mut links_by_repo, at, i as u32);
+            i += 1;
+        }
+
+        Ok(Index {
+            parts,
+            vault_notes,
+            vault_authors,
+            vault_writes,
+            vault_oversize,
+            note_obs,
+            note_rels,
+            note_links,
+            write_reads,
+            rels_in,
+            obs_by_write,
+            reads_by_target,
+            links_by_repo,
+        })
+    }
+
+    #[total]
+    pub fn parts(&self) -> &Parts
+        ensures { result.now ≡ self.now.parts }
+    {
+        &self.parts
+    }
+
+    #[total]
+    pub fn strings(&self) -> &Strings {
+        &self.parts.strings
+    }
+
+    #[total]
+    pub fn str(&self, id: u32) -> &[u8] {
+        self.parts.strings.get(id)
+    }
+
+    #[total]
+    pub fn vaults(&self) -> &[VaultRow] {
+        &self.parts.vaults
+    }
+
+    #[total]
+    pub fn notes(&self) -> &[NoteRow] {
+        &self.parts.notes
+    }
+
+    #[total]
+    pub fn obs(&self) -> &[ObsRow] {
+        &self.parts.obs
+    }
+
+    #[total]
+    pub fn rels(&self) -> &[RelRow] {
+        &self.parts.rels
+    }
+
+    #[total]
+    pub fn links(&self) -> &[LinkRow] {
+        &self.parts.links
+    }
+
+    #[total]
+    pub fn authors(&self) -> &[AuthorRow] {
+        &self.parts.authors
+    }
+
+    #[total]
+    pub fn writes(&self) -> &[WriteRow] {
+        &self.parts.writes
+    }
+
+    #[total]
+    pub fn reads(&self) -> &[ReadRow] {
+        &self.parts.reads
+    }
+
+    #[total]
+    pub fn oversize(&self) -> &[OversizeRow] {
+        &self.parts.oversize
+    }
+
+    #[total]
+    fn span(offsets: &[u32], owner: u32) -> (usize, usize)
+        ensures { (result.0 < 4294967296) × (result.1 < 4294967296) }
+    {
+        let i = owner as usize;
+        if i < offsets.len() && i + 1 < offsets.len() {
+            (offsets[i] as usize, offsets[i + 1] as usize)
+        } else {
+            (0, 0)
+        }
+    }
+
+    #[total]
+    pub fn vault_named(&self, name: &[u8]) -> Option<u32> {
+        let id = match self.parts.strings.find(name) {
+            Some(id) => id,
+            None => return None,
+        };
+        let n = self.parts.vaults.len();
+        let mut lo = 0usize;
+        let mut hi = n;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.parts.vaults[mid].name < id {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if lo < n && self.parts.vaults[lo].name == id {
+            Some(lo as u32)
+        } else {
+            None
+        }
+    }
+
+    #[total]
+    pub fn notes_of_vault(&self, vault: u32) -> (u32, u32) {
+        let (a, b) = Index::span(&self.vault_notes, vault);
+        (a as u32, b as u32)
+    }
+
+    #[total]
+    pub fn writes_of_vault(&self, vault: u32) -> (u32, u32) {
+        let (a, b) = Index::span(&self.vault_writes, vault);
+        (a as u32, b as u32)
+    }
+
+    #[total]
+    pub fn note_at(&self, vault: u32, path: &[u8]) -> Option<u32> {
+        let id = match self.parts.strings.find(path) {
+            Some(id) => id,
+            None => return None,
+        };
+        let (a, b) = Index::span(&self.vault_notes, vault);
+        if a > b || b > self.parts.notes.len() {
+            return None;
+        }
+        let mut lo = 0usize;
+        let mut hi = b - a;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.parts.notes[a + mid].path < id {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let at = a + lo;
+        if at < b && self.parts.notes[at].path == id {
+            Some(at as u32)
+        } else {
+            None
+        }
+    }
+
+    #[total]
+    pub fn write_at(&self, vault: u32, id: &[u8]) -> Option<u32> {
+        let sid = match self.parts.strings.find(id) {
+            Some(s) => s,
+            None => return None,
+        };
+        let (a, b) = Index::span(&self.vault_writes, vault);
+        if a > b || b > self.parts.writes.len() {
+            return None;
+        }
+        let mut lo = 0usize;
+        let mut hi = b - a;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.parts.writes[a + mid].id < sid {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let at = a + lo;
+        if at < b && self.parts.writes[at].id == sid {
+            Some(at as u32)
+        } else {
+            None
+        }
+    }
+}
+
+/// True when `name` parses as a vault id (canonical or not).
+#[total]
+fn vault_parses(name: &[u8]) -> bool {
+    if bytes_eq(name, b"org") {
+        return true;
+    }
+    let mut slash = name.len();
+    let mut i = 0usize;
+    while i < name.len() {
+        if name[i] == b'/' {
+            slash = i;
+            break;
+        }
+        i += 1;
+    }
+    if slash >= name.len() {
+        return false;
+    }
+    let kind = &name[..slash];
+    let rest = &name[slash + 1..];
+    let known = bytes_eq(kind, b"team") || bytes_eq(kind, b"person") || bytes_eq(kind, b"agent");
+    known && is_name(rest)
+}

@@ -4,14 +4,25 @@ from RattleGenerated.Prelude use ThisTarget
 mod Header {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use List, Ok, Some, [], refl, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌++◌
+from RattleGenerated.Prelude use List, Ok, Some, [], refl, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌++◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from Rattle.exo_notes_rt.crate.needs {𝓁} use header-encode_header-returns-clause-round-goal
-from Rattle.exo_notes_rt.specs.Bytes use fnv, fnv_basis, fnv_from, fnv_step, le, value
-from Rattle.exo_notes_rt.specs.Header use counts_of, decode, dword, encode, file_len, head, head_of, magic, word
-from native.List use drop, get_elem?, length, length-append, take, take-length
-from std.List use append_assoc
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    header-decode_strings-loop-i-preserved-goal, header-decode_strings-loop-k-preserved-goal,
+    header-decode_strings-returns-clause-round-goal, header-encode_header-returns-clause-round-goal,
+    header-encode_strings-loop-i-init-goal, header-encode_strings-loop-i-preserved-goal,
+    header-encode_strings-loop-k-init-goal, header-encode_strings-loop-k-preserved-goal,
+    header-encode_strings-returns-goal
+from Rattle.exo_notes_rt.crate.proofs.Bytes {𝓁} use take4
+from Rattle.exo_notes_rt.crate.proofs.Order use got
+from Rattle.exo_notes_rt.specs.Bytes use fnv, fnv_basis, fnv_from, fnv_step, get_le, le, value
+from Rattle.exo_notes_rt.specs.Header use
+    counts_of, decode, dword, encode, ends_bytes, file_len, head, head_of, magic, string_section, word
+from native.List use
+    drop, drop-drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, length, length-append, length-drop,
+    length-take, take, take-add, take-length, take-suc, take_of_length-le
+from std.Option use some-injective
+from std.List use append-nil, append_assoc
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- FNV-1a 64 stays below 2 ^ 64.
@@ -123,3 +134,205 @@ header-encode_header-returns-clause-round known =
     let back = subst (λ l. file_len l ≡ 72 + length body → decode (encode l body ++ body) ≡ Ok (head l (fnv body)))
         (sym listed) trip in
     rw whole back
+
+ends_bytes-snoc : (xs : List ℕ) (e : ℕ) → ends_bytes (xs ++ [ e ]) ≡ ends_bytes xs ++ le 4 e
+ends_bytes-snoc [] e = refl
+ends_bytes-snoc (x ∷ xs) e =
+    ap (λ r. le 4 x ++ r) (ends_bytes-snoc xs e) ∙ sym (append_assoc (le 4 x) (ends_bytes xs) (le 4 e))
+
+take-step : (l : List ℕ) (i : ℕ) → i < length l → take (i + 1) l ≡ take i l ++ [ get_or l i 0 ]
+take-step l i lt =
+    let suc_eq : i + 1 ≡ suc i = omega in
+    ap (λ n. take n l) suc_eq ∙ take-suc l i 0 lt
+
+pub header-encode_strings-loop-i-init : header-encode_strings-loop-i-init-goal
+header-encode_strings-loop-i-init known =
+    (omega, sym (append-nil known.args.out.old))
+
+pub header-encode_strings-loop-i-preserved : header-encode_strings-loop-i-preserved-goal
+header-encode_strings-loop-i-preserved known =
+    let ends = known.ends-ends.result.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let lt : i < length ends = omega (known.loop-i-test.is, known.len.ensures.value) in
+    let v : known.element-ends.value ≡ get_or ends i 0 = got ends i _ known.element-ends.is in
+    ( omega (known.i.is, lt)
+    , known.put_u32.ensures.value
+      ∙ ap (λ o. o ++ le 4 known.element-ends.value) inv.1
+      ∙ append_assoc known.args.out.old (ends_bytes (take i ends)) (le 4 known.element-ends.value)
+      ∙ ap (λ e. known.args.out.old ++ e)
+          (sym (ends_bytes-snoc (take i ends) known.element-ends.value)
+           ∙ ap ends_bytes
+               (ap (λ e. take i ends ++ [ e ]) v
+                ∙ sym (take-step ends i lt)
+                ∙ ap (λ n. take n ends) (sym (omega known.i.is)))) )
+
+pub header-encode_strings-loop-k-init : header-encode_strings-loop-k-init-goal
+header-encode_strings-loop-k-init known =
+    let ends = known.ends-ends.result.now in
+    let inv = known.loop-i.invariant in
+    let done : known.loop-i.i ≡ length ends =
+        omega (known.loop-i-test.is, known.len.ensures.value, inv.0) in
+    let written : known.loop-i.out ≡ known.args.out.old ++ ends_bytes known.args.table.now.ends =
+        inv.1 ∙ ap (λ n. known.args.out.old ++ ends_bytes (take n ends)) done
+        ∙ ap (λ e. known.args.out.old ++ ends_bytes e) (take_of_length-le ends omega)
+        ∙ ap (λ e. known.args.out.old ++ ends_bytes e) known.ends-ends.ensures.value in
+    (omega, written ∙ sym (append-nil _) ∙ ap (λ o. o ++ take 0 known.text-text.result.now) refl)
+
+pub header-encode_strings-loop-k-preserved : header-encode_strings-loop-k-preserved-goal
+header-encode_strings-loop-k-preserved known =
+    let text = known.text-text.result.now in
+    let k = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let lt : k < length text = omega (known.loop-k-test.is, known.len-2.ensures.value) in
+    let byte : known.element-text.value ≡ get_or text k 0 = got text k _ known.element-text.is in
+    ( omega (known.k.is, lt)
+    , known.push.ensures.value
+      ∙ ap (λ o. o ++ [ known.element-text.value ]) inv.1
+      ∙ append_assoc (known.args.out.old ++ ends_bytes known.args.table.now.ends) (take k text) [ known.element-text.value ]
+      ∙ ap (λ t. known.args.out.old ++ ends_bytes known.args.table.now.ends ++ t)
+          (ap (λ e. take k text ++ [ e ]) byte
+           ∙ sym (take-step text k lt)
+           ∙ ap (λ n. take n text) (sym (omega known.k.is))) )
+
+section-of : (ends text : List ℕ) → string_section ends text ≡ ends_bytes ends ++ text
+unfolding string_section
+section-of _ _ = refl
+
+pub header-encode_strings-returns : header-encode_strings-returns-goal
+header-encode_strings-returns known =
+    let text = known.text-text.result.now in
+    let inv = known.loop-k.invariant in
+    let done : known.loop-k.k ≡ length text =
+        omega (known.loop-k-test.is, known.len-2.ensures.value, inv.0) in
+    known.end-out
+    ∙ inv.1
+    ∙ ap (λ n. known.args.out.old ++ ends_bytes known.args.table.now.ends ++ take n text) done
+    ∙ ap (λ t. known.args.out.old ++ ends_bytes known.args.table.now.ends ++ t) (take_of_length-le text omega)
+    ∙ ap (λ t. known.args.out.old ++ ends_bytes known.args.table.now.ends ++ t) known.text-text.ensures.value
+    ∙ append_assoc known.args.out.old (ends_bytes known.args.table.now.ends) known.args.table.now.text
+    ∙ ap (λ s. known.args.out.old ++ s) (sym (section-of known.args.table.now.ends known.args.table.now.text))
+
+value-4 : (a b c d : ℕ)
+    → value (a ∷ b ∷ c ∷ d ∷ []) ≡ a + 256 * (b + 256 * (c + 256 * (d + 0)))
+unfolding value
+value-4 _ _ _ _ = refl
+
+le4-bytes : (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256
+    → le 4 (a + 256 * (b + 256 * (c + 256 * (d + 0)))) ≡ a ∷ b ∷ c ∷ d ∷ []
+unfolding le
+le4-bytes a b c d ha hb hc hd =
+    let v0 = a + 256 * (b + 256 * (c + 256 * (d + 0))) in
+    let v1 = b + 256 * (c + 256 * (d + 0)) in
+    let v2 = c + 256 * (d + 0) in
+    let v3 = d + 0 in
+    let p0 : v0 % 256 ≡ a = omega only ha in
+    let q0 : v0 / 256 ≡ v1 = omega only ha in
+    let p1 : v1 % 256 ≡ b = omega only hb in
+    let q1 : v1 / 256 ≡ v2 = omega only hb in
+    let p2 : v2 % 256 ≡ c = omega only hc in
+    let q2 : v2 / 256 ≡ v3 = omega only hc in
+    let p3 : v3 % 256 ≡ d = omega only hd in
+    ap (λ x. x ∷ le 3 (v0 / 256)) p0
+    ∙ ap (λ n. a ∷ le 3 n) q0
+    ∙ ap (λ x. a ∷ x ∷ le 2 (v1 / 256)) p1
+    ∙ ap (λ n. a ∷ b ∷ le 2 n) q1
+    ∙ ap (λ x. a ∷ b ∷ x ∷ le 1 (v2 / 256)) p2
+    ∙ ap (λ n. a ∷ b ∷ c ∷ le 1 n) q2
+    ∙ ap (λ x. a ∷ b ∷ c ∷ x ∷ []) p3
+
+chunk4 : (bs : List ℕ) (at a b c d : ℕ)
+    → get_elem? bs at ≡ Some a → get_elem? bs (at + 1) ≡ Some b
+    → get_elem? bs (at + 2) ≡ Some c → get_elem? bs (at + 3) ≡ Some d
+    → a < 256 → b < 256 → c < 256 → d < 256
+    → le 4 (value (take 4 (drop at bs))) ≡ take 4 (drop at bs)
+chunk4 bs at a b c d ea eb ec ed ha hb hc hd =
+    let four = take4 bs at a b c d ea eb ec ed in
+    subst (λ chunk. le 4 (value chunk) ≡ chunk) (sym four)
+      (ap (le 4) (value-4 a b c d) ∙ le4-bytes a b c d ha hb hc hd)
+
+pub header-decode_strings-loop-i-preserved : header-decode_strings-loop-i-preserved-goal
+header-decode_strings-loop-i-preserved known =
+    let bs = known.args.b.now in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let at = 72 + 4 * i in
+    let room : at + 4 ≤ length bs = omega (inv.1, known.loop-i-test.is) in
+    let got_end : known.get_u32.result ≡ Some (value (take 4 (drop at bs))) =
+        known.get_u32.ensures.value ∙ grind (room) in
+    let end_is : known.in-Some.field-0 ≡ value (take 4 (drop at bs)) =
+        grind (known.in-Some.is, got_end) in
+    -- the four bytes are in range, so writing the value gives those bytes back
+    let a = get_or bs at 0 in
+    let b0 = get_or bs (at + 1) 0 in
+    let c = get_or bs (at + 2) 0 in
+    let d = get_or bs (at + 3) 0 in
+    let ea : get_elem? bs at ≡ Some a = get_elem?-eq-get_or bs 0 (omega room) in
+    let eb : get_elem? bs (at + 1) ≡ Some b0 = get_elem?-eq-get_or bs 0 (omega room) in
+    let ec : get_elem? bs (at + 2) ≡ Some c = get_elem?-eq-get_or bs 0 (omega room) in
+    let ed : get_elem? bs (at + 3) ≡ Some d = get_elem?-eq-get_or bs 0 (omega room) in
+    let four : take 4 (drop at bs) ≡ a ∷ b0 ∷ c ∷ d ∷ [] = take4 bs at a b0 c d ea eb ec ed in
+    let small : (a < 256) × (b0 < 256) × (c < 256) × (d < 256) = grind (room, known.ranges.b-items) in
+    let bytes_back : le 4 known.in-Some.field-0 ≡ take 4 (drop at bs) =
+        rw end_is (ap (le 4) (ap value four ∙ value-4 a b0 c d)
+            ∙ le4-bytes a b0 c d small.0 small.1 small.2 small.3
+            ∙ sym four) in
+    let shifted : drop at bs ≡ drop (4 * i) (drop 72 bs) =
+        ap (λ n. drop n bs) (omega) ∙ sym (drop-drop (4 * i) 72 bs) in
+    let grown : ends_bytes known.borrow-push.new ≡ take (4 * known.i.result) (drop 72 bs) =
+        ap ends_bytes known.push.ensures.value
+        ∙ ends_bytes-snoc known.loop-i.ends known.in-Some.field-0
+        ∙ ap (λ e. ends_bytes known.loop-i.ends ++ e) bytes_back
+        ∙ ap (λ p. p ++ take 4 (drop at bs)) inv.3
+        ∙ ap (λ rest. take (4 * i) (drop 72 bs) ++ take 4 rest) shifted
+        ∙ sym (take-add (4 * i) 4 (drop 72 bs))
+        ∙ ap (λ n. take n (drop 72 bs)) (omega)
+        ∙ ap (λ n. take (4 * n) (drop 72 bs)) (sym known.i.is) in
+    ( omega (known.i.is, known.loop-i-test.is)
+    , inv.1
+    , ap length known.push.ensures.value ∙ omega (length-append known.loop-i.ends [ known.in-Some.field-0 ], inv.2, known.i.is)
+    , grown )
+
+pub header-decode_strings-loop-k-preserved : header-decode_strings-loop-k-preserved-goal
+header-decode_strings-loop-k-preserved known =
+    let bs = known.args.b.now in
+    let k = known.loop-k.k in
+    let inv = known.loop-k.invariant in
+    let at : known.from.result + k ≡ known.from.result + k = refl in
+    let byte : known.element-b.value ≡ get_or (drop known.from.result bs) k 0 =
+        some-injective _ _ (sym known.element-b.is ∙ get_elem?-eq-get_or bs 0 (omega (known.loop-k-test.is, inv.1)))
+        ∙ sym (get_or-drop known.from.result bs k 0) in
+    ( omega (known.k.is, known.loop-k-test.is)
+    , inv.1
+    , inv.2
+    , ap length known.push-2.ensures.value ∙ omega (length-append known.loop-k.text [ known.element-b.value ], inv.3, known.k.is)
+    , known.push-2.ensures.value
+      ∙ ap (λ t. t ++ [ known.element-b.value ]) inv.4
+      ∙ rw byte (sym (take-step (drop known.from.result bs) k (omega (known.loop-k-test.is, inv.1, length-drop known.from.result bs)))
+          ∙ ap (λ n. take n (drop known.from.result bs)) (omega known.k.is)) )
+
+pub header-decode_strings-returns-clause-round : header-decode_strings-returns-clause-round-goal
+header-decode_strings-returns-clause-round known t is =
+    let bs = known.args.b.now in
+    let inv_i = known.loop-i.invariant in
+    let inv_k = known.loop-k.invariant in
+    let count_done : known.loop-i.i ≡ known.count.result =
+        omega (known.loop-i-test.is, inv_i.0) in
+    let text_done : known.loop-k.k ≡ known.text_len.result =
+        omega (known.loop-k-test.is, inv_k.0) in
+    let parts = known.from_parts.ensures.value t (grind (is, known.match-from_parts)) in
+    let ends : t.ends ≡ known.loop-i.ends = parts.1 in
+    let text : t.text ≡ known.loop-k.text = parts.0 in
+    let section : string_section t.ends t.text ≡ take (4 * known.count.result + known.text_len.result) (drop 72 bs) =
+        rw (ends, text)
+          (ap (λ e. ends_bytes e ++ known.loop-k.text) refl
+           ∙ ap (λ p. p ++ known.loop-k.text)
+               (subst (λ n. ends_bytes known.loop-i.ends ≡ take (4 * n) (drop 72 bs)) count_done inv_i.3)
+           ∙ ap (λ tx. take (4 * known.count.result) (drop 72 bs) ++ tx)
+               (subst (λ n. known.loop-k.text ≡ take n (drop known.from.result bs)) text_done inv_k.4)
+           ∙ ap (λ rest. take (4 * known.count.result) (drop 72 bs) ++ take known.text_len.result rest)
+               (ap (λ n. drop n bs) known.from.is
+                ∙ sym (drop-drop (4 * known.count.result) 72 bs))
+           ∙ sym (take-add (4 * known.count.result) known.text_len.result (drop 72 bs))) in
+    section ∙ ap (λ n. take n (drop 72 bs))
+        (omega (ap length ends, ap length text, inv_i.2, count_done, inv_k.3, text_done))

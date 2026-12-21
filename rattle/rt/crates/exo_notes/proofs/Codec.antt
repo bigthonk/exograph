@@ -1,0 +1,38 @@
+-- Goals of src/codec.rt that the default tactic does not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Codec {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    codec-encode-cast-counts-3-goal, codec-encode-cast-counts-4-goal, codec-encode-cast-counts-5-goal,
+    codec-encode-cast-counts-6-goal, codec-encode-cast-counts-7-goal, codec-encode-cast-counts-8-goal,
+    codec-encode-cast-counts-9-goal, codec-encode-cast-counts-10-goal, codec-encode-cast-counts-11-goal
+
+-- Each row array of a sealed index is shorter than 2^32 − 1, so its length casts to `u32`.
+-- `parts` returns the index's own parts, and the index invariant bounds each array.
+pub codec-encode-cast-counts-3 : codec-encode-cast-counts-3-goal
+codec-encode-cast-counts-3 known = grind
+
+pub codec-encode-cast-counts-4 : codec-encode-cast-counts-4-goal
+codec-encode-cast-counts-4 known = grind
+
+pub codec-encode-cast-counts-5 : codec-encode-cast-counts-5-goal
+codec-encode-cast-counts-5 known = grind
+
+pub codec-encode-cast-counts-6 : codec-encode-cast-counts-6-goal
+codec-encode-cast-counts-6 known = grind
+
+pub codec-encode-cast-counts-7 : codec-encode-cast-counts-7-goal
+codec-encode-cast-counts-7 known = grind
+
+pub codec-encode-cast-counts-8 : codec-encode-cast-counts-8-goal
+codec-encode-cast-counts-8 known = grind
+
+pub codec-encode-cast-counts-9 : codec-encode-cast-counts-9-goal
+codec-encode-cast-counts-9 known = grind
+
+pub codec-encode-cast-counts-10 : codec-encode-cast-counts-10-goal
+codec-encode-cast-counts-10 known = grind
+
+pub codec-encode-cast-counts-11 : codec-encode-cast-counts-11-goal
+codec-encode-cast-counts-11 known = grind

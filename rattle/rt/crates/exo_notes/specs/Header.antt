@@ -13,6 +13,8 @@ pub data Failure : Type 0 where
   bad_checksum : Failure
   bad_length : Failure
   bad_strings : Failure
+  bad_flag : Failure
+  bad_rows : List ℕ → Failure
 
 -- The eleven counts of a header and the checksum of its body (the model of `Header`).
 pub data Head : Type 0 where
@@ -55,6 +57,14 @@ abbrev pub counts_of : List ℕ → List ℕ
 counts_of bs =
     word bs 12 ∷ word bs 16 ∷ word bs 20 ∷ word bs 24 ∷ word bs 28 ∷ word bs 32
     ∷ word bs 36 ∷ word bs 40 ∷ word bs 44 ∷ word bs 48 ∷ word bs 52 ∷ []
+
+-- The string section: each end as a little-endian u32, then the text.
+abbrev pub ends_bytes : List ℕ → List ℕ
+ends_bytes [] = []
+ends_bytes (e ∷ rest) = le 4 e ++ ends_bytes rest
+
+abbrev pub string_section : List ℕ → List ℕ → List ℕ
+string_section ends text = ends_bytes ends ++ text
 
 -- The twin's checks, in its order.
 abbrev pub decode : List ℕ → Result Head Failure

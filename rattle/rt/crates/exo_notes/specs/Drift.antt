@@ -1,8 +1,9 @@
 -- The twins of src/drift.rt.
 
+from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, false, leb, ltb, min, true, ℕ, ◌∷◌
-from native.List use drop, length, take
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, min, true, ℕ, ◌-◌, ◌+◌, ◌∷◌
+from native.List use drop, get_or, length, take
 from Rattle.exo_notes_rt.specs.Strings use list_eqb
 
 -- A span's bytes: `start..min(end, length)`, and nothing when that is backwards.
@@ -18,3 +19,42 @@ symbol bytes (span ∷ rest) q = cond (list_eqb span.0 q) (cut bytes span.1 span
 abbrev pub named : List (List ℕ × ℕ × ℕ) → List ℕ → Bool
 named [] _ = false
 named (span ∷ rest) q = cond (list_eqb span.0 q) true (named rest q)
+
+-- The body of a content: drop a trailing newline, as `line_span` does.
+abbrev pub body_of : List ℕ → List ℕ
+body_of [] = []
+body_of bytes =
+    cond (eqb (get_or bytes (length bytes - 1) 0) 10) (take (length bytes - 1) bytes) bytes
+
+abbrev pub cons_head : ℕ → List (List ℕ) → List (List ℕ)
+cons_head x [] = (x ∷ []) ∷ []
+cons_head x (h ∷ rest) = (x ∷ h) ∷ rest
+
+abbrev pub split_nl : List ℕ → List (List ℕ)
+split_nl [] = [] ∷ []
+split_nl (x ∷ xs) =
+    cond (eqb x 10) ([] ∷ split_nl xs) (cons_head x (split_nl xs))
+
+-- Lines of `bytes` split on newline, dropping a last empty line when the content ends
+-- with a newline. An empty content has no lines.
+abbrev pub lines_of : List ℕ → List (List ℕ)
+lines_of [] = []
+lines_of bytes = split_nl (body_of bytes)
+
+-- How many lines `first..=last` asks for: one at least.
+abbrev pub span_count : ℕ → ℕ → ℕ
+span_count first last = cond (ltb first last) (last - first + 1) 1
+
+-- The 1-based span `first..=last` of `bytes`. Line 0 is read as line 1.
+abbrev pub line_span : List ℕ → ℕ → ℕ → List (List ℕ)
+line_span bytes first last =
+    take (span_count first last) (drop (cond (ltb 0 first) (first - 1) 0) (lines_of bytes))
+
+-- Whether position `i` ends a line while `line_span` scans a body of length `body`.
+abbrev pub ends_at : List ℕ → ℕ → ℕ → Bool
+ends_at bytes body i = cond (eqb i body) true (eqb (get_or bytes i 0) 10)
+
+-- How many lines have ended in the positions before `i`.
+abbrev pub scanned : List ℕ → ℕ → ℕ → ℕ
+scanned _ _ zero = zero
+scanned bytes body (suc i) = scanned bytes body i + cond (ends_at bytes body i) 1 0

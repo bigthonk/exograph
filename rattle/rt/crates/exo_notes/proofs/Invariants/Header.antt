@@ -1,13 +1,35 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Header {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.exo_notes_rt.crate.given {𝓁} as given
-from RattleGenerated.Prelude use ◌*◌, ◌+◌, ◌-◌, ◌≤◌
-from native.List use length
+from RattleGenerated.Prelude use ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.exo_notes_rt.specs.Header use ends_bytes
+from native.List use drop, length, take
+
+abbrev pub header-encode_strings : given.header-encode_strings-given
+header-encode_strings = record {
+  loop-i = λ now.
+      (now.i ≤ length now.ends.now)
+      × (now.out.old ≡ now.args.out.old ++ ends_bytes (take now.i now.ends.now));
+  loop-i-measure = λ now. length now.ends - now.i;
+  loop-k = λ now.
+      (now.k ≤ length now.text.now)
+      × (now.out.old ≡ now.args.out.old ++ ends_bytes now.table.now.ends ++ take now.k now.text.now);
+  loop-k-measure = λ now. length now.text - now.k;
+}
 
 abbrev pub header-decode_strings : given.header-decode_strings-given
 header-decode_strings = record {
-  loop-i = λ now. (now.i ≤ now.count) × (72 + 4 * now.count ≤ length now.b.now);
+  loop-i = λ now.
+      (now.i ≤ now.count)
+      × (72 + 4 * now.count ≤ length now.b.now)
+      × (length now.ends ≡ now.i)
+      × (ends_bytes now.ends ≡ take (4 * now.i) (drop 72 now.b.now));
   loop-i-measure = λ now. now.count - now.i;
-  loop-k = λ now. (now.k ≤ now.text_len) × (now.from + now.text_len ≤ length now.b.now);
+  loop-k = λ now.
+      (now.k ≤ now.text_len)
+      × (now.from + now.text_len ≤ length now.b.now)
+      × (now.from ≡ 72 + 4 * now.count)
+      × (length now.text ≡ now.k)
+      × (now.text ≡ take now.k (drop now.from now.b.now));
   loop-k-measure = λ now. now.text_len - now.k;
 }

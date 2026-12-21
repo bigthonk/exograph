@@ -5,6 +5,7 @@
 use crate::bytes::{fnv1a, get_u32, get_u64, put_u32, put_u64};
 use crate::drift::{drift_basis_name, drift_state_name, line_span, symbol_bytes, DriftBasis, DriftState};
 use crate::header::{decode_header, encode_header, DecodeError, HEADER_LEN, MAGIC};
+use crate::rows::vault_canonical;
 use crate::strings::{bytes_eq, bytes_lt, Strings, NONE};
 
 #[unconfined]
@@ -194,4 +195,17 @@ fn headers_that_are_not_an_index_are_refused() {
         assert!(decode_header(&bad).is_err(), "byte changed");
         at += 1;
     }
+}
+
+/// The twin's name rule: a lowercase letter or digit, then letters, digits or `-`.
+#[test]
+#[unconfined]
+fn vault_names_follow_the_name_rule() {
+    assert!(vault_canonical(b"org"));
+    assert!(vault_canonical(b"person/alex"));
+    assert!(vault_canonical(b"person/aB"));
+    assert!(vault_canonical(b"team/billing"));
+    assert!(!vault_canonical(b"person/Ab"));
+    assert!(!vault_canonical(b"person/a_b"));
+    assert!(!vault_canonical(b"person/"));
 }

@@ -1,0 +1,474 @@
+//! The index as bytes, and back. The layout is the twin's `codec.rs`. Integers are
+//! little-endian. `decode` is the twin's checks in the twin's order.
+
+use crate::bytes::{fnv1a, get_u32, get_u64, put_u32, put_u64};
+use crate::header::{
+    decode_header, encode_header, DecodeError, Header, HEADER_LEN,
+};
+use crate::rows::{
+    AuthorRow, Index, LinkRow, NoteRow, ObsRow, OversizeRow, Parts, ReadRow, RelRow, VaultRow,
+    WriteRow,
+};
+use crate::strings::Strings;
+
+/// The bits of an `i64`, as the twin's `time as u64` writes them.
+#[total]
+fn i64_bits(t: i64) -> u64 {
+    if t >= 0 {
+        t as u64
+    } else {
+        let d = (-1 - t) as u64;
+        18446744073709551615 - d
+    }
+}
+
+/// The `i64` with these bits, as the twin's `u64 as i64` reads them.
+#[total]
+fn u64_bits(u: u64) -> i64 {
+    if u <= 9223372036854775807 {
+        u as i64
+    } else {
+        let d = (18446744073709551615 - u) as i64;
+        -1 - d
+    }
+}
+
+#[total]
+fn put_flag(out: &mut Vec<u8>, v: bool) {
+    if v {
+        out.push(1);
+    } else {
+        out.push(0);
+    }
+}
+
+#[total]
+fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
+    let mut i = 0usize;
+    while i < b.len() {
+        out.push(b[i]);
+        i += 1;
+    }
+}
+
+/// The file of an index.
+#[total]
+pub fn encode(index: &Index) -> Vec<u8> {
+    let p = index.parts();
+    let s = &p.strings;
+    let mut body: Vec<u8> = Vec::new();
+    let ends = s.ends();
+    let mut i = 0usize;
+    while i < ends.len() {
+        put_u32(&mut body, ends[i]);
+        i += 1;
+    }
+    put_bytes(&mut body, s.text());
+    i = 0;
+    while i < p.vaults.len() {
+        let v = p.vaults[i];
+        put_u32(&mut body, v.name);
+        put_u64(&mut body, v.rejected_authors);
+        put_u64(&mut body, v.ignored_writes);
+        put_u64(&mut body, v.unreadable);
+        put_u64(&mut body, v.skipped);
+        i += 1;
+    }
+    i = 0;
+    while i < p.notes.len() {
+        let n = p.notes[i];
+        put_u32(&mut body, n.vault);
+        put_u32(&mut body, n.path);
+        put_u32(&mut body, n.title);
+        put_u32(&mut body, n.type_);
+        body.push(n.layer);
+        put_u32(&mut body, n.author);
+        put_bytes(&mut body, &n.checksum);
+        put_u32(&mut body, n.lines);
+        put_u32(&mut body, n.front);
+        i += 1;
+    }
+    i = 0;
+    while i < p.obs.len() {
+        let o = p.obs[i];
+        put_u32(&mut body, o.note);
+        put_u32(&mut body, o.line);
+        put_u32(&mut body, o.line_id);
+        put_u32(&mut body, o.category);
+        body.push(o.provenance);
+        put_u32(&mut body, o.author);
+        put_u32(&mut body, o.by_date);
+        put_u32(&mut body, o.obs_date);
+        put_u32(&mut body, o.valid_from);
+        put_u32(&mut body, o.valid_to);
+        put_u32(&mut body, o.write);
+        put_u32(&mut body, o.unsourced);
+        put_flag(&mut body, o.has_evidence);
+        i += 1;
+    }
+    i = 0;
+    while i < p.rels.len() {
+        let r = p.rels[i];
+        put_u32(&mut body, r.note);
+        put_u32(&mut body, r.line);
+        put_u32(&mut body, r.ord);
+        put_u32(&mut body, r.type_);
+        put_u32(&mut body, r.target);
+        put_u32(&mut body, r.to_note);
+        put_u32(&mut body, r.to_line_id);
+        put_u32(&mut body, r.at);
+        put_flag(&mut body, r.line_found);
+        i += 1;
+    }
+    i = 0;
+    while i < p.links.len() {
+        let l = p.links[i];
+        put_u32(&mut body, l.note);
+        put_u32(&mut body, l.line);
+        put_u32(&mut body, l.ord);
+        put_u32(&mut body, l.repo);
+        put_flag(&mut body, l.repo_known);
+        put_u32(&mut body, l.path);
+        put_u32(&mut body, l.fragment);
+        put_u32(&mut body, l.commit);
+        put_u32(&mut body, l.raw);
+        i += 1;
+    }
+    i = 0;
+    while i < p.authors.len() {
+        let a = p.authors[i];
+        put_u32(&mut body, a.vault);
+        put_u32(&mut body, a.id);
+        body.push(a.shadow);
+        body.push(a.kind);
+        put_u32(&mut body, a.actor);
+        put_u32(&mut body, a.chain);
+        put_u32(&mut body, a.owners);
+        body.push(a.identity_trust);
+        put_u32(&mut body, a.model);
+        body.push(a.model_trust);
+        put_u32(&mut body, a.harness);
+        body.push(a.harness_trust);
+        body.push(a.origin);
+        i += 1;
+    }
+    i = 0;
+    while i < p.writes.len() {
+        let w = p.writes[i];
+        put_u32(&mut body, w.vault);
+        put_u32(&mut body, w.id);
+        put_u32(&mut body, w.author_id);
+        put_u32(&mut body, w.session);
+        put_u64(&mut body, i64_bits(w.time));
+        put_u32(&mut body, w.note_path);
+        put_u32(&mut body, w.n_lines);
+        i += 1;
+    }
+    i = 0;
+    while i < p.reads.len() {
+        let r = p.reads[i];
+        put_u32(&mut body, r.write);
+        put_u64(&mut body, r.ord);
+        body.push(r.kind);
+        put_u32(&mut body, r.target);
+        put_u32(&mut body, r.pin);
+        put_u32(&mut body, r.note_vault);
+        i += 1;
+    }
+    i = 0;
+    while i < p.oversize.len() {
+        let o = p.oversize[i];
+        put_u32(&mut body, o.vault);
+        put_u32(&mut body, o.path);
+        i += 1;
+    }
+
+    let counts: [u32; 11] = [
+        s.len() as u32,
+        s.text().len() as u32,
+        p.vaults.len() as u32,
+        p.notes.len() as u32,
+        p.obs.len() as u32,
+        p.rels.len() as u32,
+        p.links.len() as u32,
+        p.authors.len() as u32,
+        p.writes.len() as u32,
+        p.reads.len() as u32,
+        p.oversize.len() as u32,
+    ];
+    let mut out = encode_header(&counts, &body);
+    put_bytes(&mut out, &body);
+    out
+}
+
+#[total]
+fn take<'a>(bytes: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8], DecodeError>
+    ensures ok { (s : _) → result ≡ Ok s → length s.now ≡ n }
+{
+    if *at > bytes.len() || bytes.len() - *at < n {
+        return Err(DecodeError::BadLength);
+    }
+    let start = *at;
+    *at = start + n;
+    Ok(&bytes[start..start + n])
+}
+
+#[total]
+fn read_u8(bytes: &[u8], at: &mut usize) -> Result<u8, DecodeError> {
+    match take(bytes, at, 1) {
+        Ok(b) => Ok(b[0]),
+        Err(e) => Err(e),
+    }
+}
+
+#[total]
+fn read_flag(bytes: &[u8], at: &mut usize) -> Result<bool, DecodeError> {
+    match read_u8(bytes, at) {
+        Ok(0) => Ok(false),
+        Ok(1) => Ok(true),
+        Ok(_) => Err(DecodeError::BadFlag),
+        Err(e) => Err(e),
+    }
+}
+
+#[total]
+fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, DecodeError> {
+    match get_u32(bytes, *at) {
+        Some(v) => {
+            *at = *at + 4;
+            Ok(v)
+        }
+        None => Err(DecodeError::BadLength),
+    }
+}
+
+#[total]
+fn read_u64(bytes: &[u8], at: &mut usize) -> Result<u64, DecodeError> {
+    match get_u64(bytes, *at) {
+        Some(v) => {
+            *at = *at + 8;
+            Ok(v)
+        }
+        None => Err(DecodeError::BadLength),
+    }
+}
+
+#[total]
+fn copy_err(s: Vec<u8>) -> Vec<u8> {
+    s
+}
+
+/// Reads an index back. Total: any bytes give an index, or an error. A successful
+/// decode has passed `Index::seal`. The `Index` invariant records the row-count bound;
+/// the row rules themselves are open goal 1 in NOTES.md.
+#[total]
+pub fn decode(bytes: &[u8]) -> Result<Index, DecodeError> {
+    let h = match decode_header(bytes) {
+        Ok(h) => h,
+        Err(e) => return Err(e),
+    };
+    let mut at = HEADER_LEN;
+    let count = h.counts[0] as usize;
+    let text_len = h.counts[1] as usize;
+    let mut ends: Vec<u32> = Vec::new();
+    let mut i = 0usize;
+    while i < count {
+        match read_u32(bytes, &mut at) {
+            Ok(end) => ends.push(end),
+            Err(e) => return Err(e),
+        }
+        i += 1;
+    }
+    let text_slice = match take(bytes, &mut at, text_len) {
+        Ok(t) => t,
+        Err(e) => return Err(e),
+    };
+    let mut text: Vec<u8> = Vec::new();
+    i = 0;
+    while i < text_slice.len() {
+        text.push(text_slice[i]);
+        i += 1;
+    }
+    let strings = match Strings::from_parts(text, ends) {
+        Some(table) => table,
+        None => return Err(DecodeError::BadStrings),
+    };
+    let mut parts = Parts::empty();
+    parts.strings = strings;
+
+    i = 0;
+    while i < h.counts[2] as usize {
+        let name = match read_u32(bytes, &mut at) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let rejected_authors = match read_u64(bytes, &mut at) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let ignored_writes = match read_u64(bytes, &mut at) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let unreadable = match read_u64(bytes, &mut at) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let skipped = match read_u64(bytes, &mut at) {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        parts.vaults.push(VaultRow {
+            name,
+            rejected_authors,
+            ignored_writes,
+            unreadable,
+            skipped,
+        });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[3] as usize {
+        let vault = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let path = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let title = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let type_ = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let layer = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let author = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let sum = match take(bytes, &mut at, 32) { Ok(v) => v, Err(e) => return Err(e) };
+        let mut checksum: [u8; 32] = [0; 32];
+        let mut k = 0usize;
+        while k < 32 {
+            checksum[k] = sum[k];
+            k += 1;
+        }
+        let lines = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let front = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.notes.push(NoteRow {
+            vault, path, title, type_, layer, author, checksum, lines, front,
+        });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[4] as usize {
+        let note = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let line = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let line_id = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let category = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let provenance = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let author = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let by_date = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let obs_date = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let valid_from = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let valid_to = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let write = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let unsourced = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let has_evidence = match read_flag(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.obs.push(ObsRow {
+            note, line, line_id, category, provenance, author, by_date, obs_date, valid_from,
+            valid_to, write, unsourced, has_evidence,
+        });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[5] as usize {
+        let note = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let line = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let ord = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let type_ = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let target = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let to_note = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let to_line_id = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let at_id = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let line_found = match read_flag(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.rels.push(RelRow {
+            note, line, ord, type_, target, to_note, to_line_id, at: at_id, line_found,
+        });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[6] as usize {
+        let note = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let line = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let ord = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let repo = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let repo_known = match read_flag(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let path = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let fragment = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let commit = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let raw = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.links.push(LinkRow {
+            note, line, ord, repo, repo_known, path, fragment, commit, raw,
+        });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[7] as usize {
+        let vault = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let id = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let shadow = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let kind = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let actor = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let chain = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let owners = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let identity_trust = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let model = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let model_trust = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let harness = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let harness_trust = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let origin = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.authors.push(AuthorRow {
+            vault, id, shadow, kind, actor, chain, owners, identity_trust, model, model_trust,
+            harness, harness_trust, origin,
+        });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[8] as usize {
+        let vault = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let id = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let author_id = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let session = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let time_u = match read_u64(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let note_path = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let n_lines = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.writes.push(WriteRow {
+            vault, id, author_id, session, time: u64_bits(time_u), note_path, n_lines,
+        });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[9] as usize {
+        let write = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let ord = match read_u64(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let kind = match read_u8(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let target = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let pin = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let note_vault = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.reads.push(ReadRow { write, ord, kind, target, pin, note_vault });
+        i += 1;
+    }
+
+    i = 0;
+    while i < h.counts[10] as usize {
+        let vault = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        let path = match read_u32(bytes, &mut at) { Ok(v) => v, Err(e) => return Err(e) };
+        parts.oversize.push(OversizeRow { vault, path });
+        i += 1;
+    }
+
+    if at != bytes.len() {
+        return Err(DecodeError::BadLength);
+    }
+    match Index::seal(parts) {
+        Ok(index) => Ok(index),
+        Err(why) => Err(DecodeError::BadRows(copy_err(why))),
+    }
+}

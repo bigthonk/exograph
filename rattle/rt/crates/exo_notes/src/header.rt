@@ -30,9 +30,8 @@ pub const HEAD: usize = 64;
 /// The header with its checksum.
 pub const HEADER_LEN: usize = 72;
 
-/// Why bytes are not an index, as far as this stage reads them. The twin's `BadFlag` and
-/// `BadRows` come from the row arrays, which this crate does not decode.
-#[derive(Clone, Copy)]
+/// Why bytes are not an index. `BadFlag` and `BadRows` come from the row arrays.
+#[derive(Clone, Drop)]
 pub enum DecodeError {
     /// Shorter than a header.
     Short,
@@ -44,6 +43,10 @@ pub enum DecodeError {
     BadLength,
     /// The text of the string table is not UTF-8, or the table breaks its rules.
     BadStrings,
+    /// A flag byte that is neither 0 nor 1.
+    BadFlag,
+    /// The rows break a rule; the text says which.
+    BadRows(Vec<u8>),
 }
 
 impl Model for DecodeError {
@@ -54,6 +57,8 @@ impl Model for DecodeError {
     ghost BadChecksum = { header.Failure.bad_checksum };
     ghost BadLength = { header.Failure.bad_length };
     ghost BadStrings = { header.Failure.bad_strings };
+    ghost BadFlag = { header.Failure.bad_flag };
+    ghost BadRows = { header.Failure.bad_rows };
 }
 
 /// The eleven counts of a header, and the checksum of the body it promises.
@@ -187,21 +192,33 @@ pub fn decode_header(b: &[u8]) -> Result<Header, DecodeError>
 
 /// Appends the string table's section: its ends, then its text.
 #[total]
-pub fn encode_strings(out: &mut Vec<u8>, table: &Strings) {
+pub fn encode_strings(out: &mut Vec<u8>, table: &Strings)
+    ensures { out.new ≡ out.old ++ header.string_section table.now.ends table.now.text }
+{
     let ends = table.ends();
-    for &end in ends {
-        put_u32(out, end);
+    let mut i = 0usize;
+    while i < ends.len() {
+        put_u32(out, ends[i]);
+        i += 1;
     }
     let text = table.text();
-    for &x in text {
-        out.push(x);
+    let mut k = 0usize;
+    while k < text.len() {
+        out.push(text[k]);
+        k += 1;
     }
 }
 
 /// The string table of a file whose header checked: its ends, at `HEADER_LEN`, then its
 /// text. `BadStrings` when the text is not UTF-8 or the table breaks a rule.
 #[total]
-pub fn decode_strings(b: &[u8], h: &Header) -> Result<Strings, DecodeError> {
+pub fn decode_strings(b: &[u8], h: &Header) -> Result<Strings, DecodeError>
+    ensures round {
+        (t : _) → result ≡ Ok t
+            → header.string_section t.ends t.text
+                ≡ take (4 * length t.ends + length t.text) (drop 72 b.now)
+    }
+{
     let count = h.counts[0] as usize;
     let text_len = h.counts[1] as usize;
     if b.len() < HEADER_LEN || (b.len() - HEADER_LEN) / 4 < count {

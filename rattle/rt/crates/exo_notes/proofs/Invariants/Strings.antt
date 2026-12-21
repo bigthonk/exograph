@@ -2,8 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod Strings {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.exo_notes_rt.crate.given {𝓁} as given
 from Prim.Native.Nat use suc
-from RattleGenerated.Prelude use false, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
-from Rattle.exo_notes_rt.specs.Strings use at, lex_lt, start
+from RattleGenerated.Prelude use false, true, [], ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exo_notes_rt.specs.Strings use Boundary, at, concat, ends_of, lex_lt, start
 from native.List use drop, get_or, length, take
 
 abbrev pub strings-bytes_eq : given.strings-bytes_eq-given
@@ -43,15 +44,30 @@ strings-impl-Strings-from_parts = record {
       × ((n : ℕ) → length now.ends ≡ suc n → get_or now.ends n 0 ≡ length now.text)
       × ((k : ℕ) → k < now.i
           → (start now.ends k ≤ get_or now.ends k 0) × (get_or now.ends k 0 ≤ length now.text))
-      × ((a b : ℕ) → a < b → b < now.i → lex_lt (at now.text now.ends a) (at now.text now.ends b) ≡ true);
+      × ((a b : ℕ) → a < b → b < now.i → lex_lt (at now.text now.ends a) (at now.text now.ends b) ≡ true)
+      × IsUtf8 now.text
+      × ((k : ℕ) → k < now.i → Boundary now.text (get_or now.ends k 0));
   loop-i-measure = λ now. length now.ends - now.i;
 }
 
 abbrev pub strings-impl-Strings-from_sorted : given.strings-impl-Strings-from_sorted-given
 strings-impl-Strings-from_sorted = record {
-  loop-i = λ now. now.total ≤ 4294967295;
+  loop-i = λ now.
+      (now.i ≤ length now.sorted.now)
+      × (now.total ≤ 4294967295)
+      × (length now.sorted.now < 4294967295)
+      × (now.total ≡ length (concat (take now.i now.sorted.now)));
   loop-i-measure = λ now. length now.sorted - now.i;
-  loop-k = λ now. ⊤;
+  loop-k = λ now.
+      (now.k ≤ length now.sorted.now)
+      × (length now.ends ≡ now.k)
+      × (length now.text ≤ 4294967295)
+      × (now.text ≡ concat (take now.k now.sorted.now))
+      × (now.ends ≡ ends_of (take now.k now.sorted.now));
   loop-k-measure = λ now. length now.sorted - now.k;
-  loop-x = λ now. ⊤;
+  loop-x = λ now.
+      (now.x ≤ length now.s.now)
+      × (now.text ≡ concat (take now.k now.sorted.now) ++ take now.x now.s.now)
+      × (now.s.now ≡ get_or now.sorted.now now.k []);
+  loop-x-measure = λ now. length now.s - now.x;
 }
