@@ -6,6 +6,7 @@
 //! `#[unconfined] #[partial]` ones, so they are too, and promise nothing beyond memory
 //! safety. The id conversions are total.
 
+use crate::graph::Graph;
 use crate::oid::{Oid, oid_cmp, same_oid};
 use crate::repository::{CommitInfo, GitRepository, Repository};
 use crate::source::{Error, Result, Source, SourceCommit};
@@ -103,6 +104,13 @@ pub fn load_from(repo: &mut exo_git_rt::Repo, heads: &[exo_git_rt::Oid], limit: 
 /// twin's `ancestors` walks them: depth first, parents in order, each id once. A parent
 /// `repo` does not hold is where history starts; a head must be there.
 pub fn load_through<R: Repository>(repo: &mut R, heads: &[Oid], limit: usize) -> Result<Source> {
+    load_new(repo, heads, &Graph::new(), limit)
+}
+
+/// [`load_through`], without the commits `known` holds or anything only they reach: the
+/// commits a push brings to a graph. A commit `known` holds is not read, so the walk
+/// stops there as at a missing parent; a head must not be one of them.
+pub fn load_new<R: Repository>(repo: &mut R, heads: &[Oid], known: &Graph, limit: usize) -> Result<Source> {
     let mut stack: Vec<Oid> = Vec::with_capacity(heads.len());
     'heads: for i in 0..heads.len() {
         stack.push(heads[heads.len() - 1 - i]);
@@ -110,7 +118,7 @@ pub fn load_through<R: Repository>(repo: &mut R, heads: &[Oid], limit: usize) ->
     let mut seen: Vec<Oid> = Vec::new();
     let mut commits: Vec<SourceCommit> = Vec::new();
     'reads: for _ in 0..limit {
-        let info = match next_commit(repo, &mut stack, &mut seen, heads)? {
+        let info = match next_commit(repo, &mut stack, &mut seen, heads, known)? {
             Some(info) => info,
             None => return Source::new(commits),
         };
@@ -122,7 +130,7 @@ pub fn load_through<R: Repository>(repo: &mut R, heads: &[Oid], limit: usize) ->
         commits.push(SourceCommit { oid: info.oid, time: info.committer.time, parents: info.parents });
     }
     // `limit` commits are read: one more is one too many.
-    match next_commit(repo, &mut stack, &mut seen, heads)? {
+    match next_commit(repo, &mut stack, &mut seen, heads, known)? {
         Some(_) => {
             let mut text = format!("more than {limit} commits reach ");
             text.push_str(&oid_list(heads));
@@ -132,13 +140,14 @@ pub fn load_through<R: Repository>(repo: &mut R, heads: &[Oid], limit: usize) ->
     }
 }
 
-/// The next commit of the walk: the top of `stack` not seen yet that `repo` holds,
-/// marked as seen. `None` when the stack runs out.
+/// The next commit of the walk: the top of `stack` not seen yet that `repo` holds and
+/// `known` does not, marked as seen. `None` when the stack runs out.
 fn next_commit<R: Repository>(
     repo: &mut R,
     stack: &mut Vec<Oid>,
     seen: &mut Vec<Oid>,
     tips: &[Oid],
+    known: &Graph,
 ) -> Result<Option<CommitInfo>> {
     'pops: while let Some(oid) = stack.pop() {
         let slot = match find_in(seen, &oid) {
@@ -146,6 +155,9 @@ fn next_commit<R: Repository>(
             Err(slot) => slot,
         };
         seen.insert(slot, oid);
+        if known.commit_seq(&oid).is_some() {
+            continue;
+        }
         match repo.commit(&oid) {
             // Recorded under the id asked for, as the twin's `ancestors` records it.
             Ok(mut info) => {
