@@ -1,0 +1,28 @@
+use crate::policy::Source;
+use crate::server::{Open, forget_closed, has_room};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+fn place(source: Source, done: bool) -> Open {
+    Open { source, done: Arc::new(AtomicBool::new(done)) }
+}
+
+#[test]
+fn admission_never_passes_the_caps() {
+    let a = Source::V4([127, 0, 0, 1]);
+    let b = Source::V4([127, 0, 0, 2]);
+    let open = vec![place(a, false), place(a, false)];
+    assert!(!has_room(&open, a, 2, None));
+    assert!(has_room(&open, b, 3, None));
+    assert!(!has_room(&open, a, 8, Some(2)));
+    assert!(has_room(&open, b, 8, Some(2)));
+}
+
+#[test]
+fn forget_closed_removes_exactly_the_places_marked_done() {
+    let a = Source::V4([127, 0, 0, 1]);
+    let mut open = vec![place(a, true), place(a, false), place(a, true)];
+    forget_closed(&mut open);
+    assert!(open.len() == 1);
+    assert!(!has_room(&open, a, 1, None));
+}

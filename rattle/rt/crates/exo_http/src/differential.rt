@@ -1,0 +1,361 @@
+//! The native crate and the Rust-dialect twin, on the same inputs.
+
+use crate::parse::{
+    Framing, Limits, ParseError, Version, parse_chunk_size, parse_decimal, parse_header_line,
+    parse_request, parse_request_line,
+};
+use crate::policy::{AllowedHost, bearer, names_allowed_host, refused_host_or_origin, source_of};
+use crate::response::{
+    Delimit, Event, HeadOptions, encode_event, encode_full, encode_head, http_date, reason,
+};
+
+// The twin is the Rust dialect, whose functions are unconfined, so every comparison
+// with it is unconfined too.
+fn error_code(error: ParseError) -> u8 {
+    match error {
+        ParseError::RequestLineTooLong => 1,
+        ParseError::HeaderLineTooLong => 2,
+        ParseError::TooManyHeaders => 3,
+        ParseError::HeadTooLarge => 4,
+        ParseError::BareLf => 5,
+        ParseError::BareCr => 6,
+        ParseError::BadRequestLine => 7,
+        ParseError::BadMethod => 8,
+        ParseError::BadTarget => 9,
+        ParseError::BadVersion => 10,
+        ParseError::ObsFold => 11,
+        ParseError::BadHeaderLine => 12,
+        ParseError::BadHeaderName => 13,
+        ParseError::BadHeaderValue => 14,
+        ParseError::DuplicateContentLength => 15,
+        ParseError::BadContentLength => 16,
+        ParseError::ContentLengthWithTransferEncoding => 17,
+        ParseError::BadTransferEncoding => 18,
+        ParseError::BodyTooLarge => 19,
+        ParseError::BadChunkSize => 20,
+        ParseError::ChunkExtension => 21,
+        ParseError::BadChunkEnd => 22,
+        ParseError::Trailers => 23,
+    }
+}
+
+fn twin_error_code(error: exo_http::parse::ParseError) -> u8 {
+    match error {
+        exo_http::parse::ParseError::RequestLineTooLong => 1,
+        exo_http::parse::ParseError::HeaderLineTooLong => 2,
+        exo_http::parse::ParseError::TooManyHeaders => 3,
+        exo_http::parse::ParseError::HeadTooLarge => 4,
+        exo_http::parse::ParseError::BareLf => 5,
+        exo_http::parse::ParseError::BareCr => 6,
+        exo_http::parse::ParseError::BadRequestLine => 7,
+        exo_http::parse::ParseError::BadMethod => 8,
+        exo_http::parse::ParseError::BadTarget => 9,
+        exo_http::parse::ParseError::BadVersion => 10,
+        exo_http::parse::ParseError::ObsFold => 11,
+        exo_http::parse::ParseError::BadHeaderLine => 12,
+        exo_http::parse::ParseError::BadHeaderName => 13,
+        exo_http::parse::ParseError::BadHeaderValue => 14,
+        exo_http::parse::ParseError::DuplicateContentLength => 15,
+        exo_http::parse::ParseError::BadContentLength => 16,
+        exo_http::parse::ParseError::ContentLengthWithTransferEncoding => 17,
+        exo_http::parse::ParseError::BadTransferEncoding => 18,
+        exo_http::parse::ParseError::BodyTooLarge => 19,
+        exo_http::parse::ParseError::BadChunkSize => 20,
+        exo_http::parse::ParseError::ChunkExtension => 21,
+        exo_http::parse::ParseError::BadChunkEnd => 22,
+        exo_http::parse::ParseError::Trailers => 23,
+    }
+}
+
+fn framing_code(framing: Framing) -> (u8, u64) {
+    match framing {
+        Framing::None => (0, 0),
+        Framing::Length(n) => (1, n),
+        Framing::Chunked => (2, 0),
+    }
+}
+
+fn twin_framing_code(framing: exo_http::parse::Framing) -> (u8, u64) {
+    match framing {
+        exo_http::parse::Framing::None => (0, 0),
+        exo_http::parse::Framing::Length(n) => (1, n),
+        exo_http::parse::Framing::Chunked => (2, 0),
+    }
+}
+
+fn version_code(version: Version) -> u8 {
+    match version {
+        Version::Http10 => 0,
+        Version::Http11 => 1,
+    }
+}
+
+fn twin_version_code(version: exo_http::parse::Version) -> u8 {
+    match version {
+        exo_http::parse::Version::Http10 => 0,
+        exo_http::parse::Version::Http11 => 1,
+    }
+}
+
+#[unconfined]
+fn same_parse(input: &[u8], max_body: usize) {
+    let ours = parse_request(input, Limits::standard(), max_body);
+    let theirs = exo_http::parse::parse_request(input, exo_http::parse::Limits::standard(), max_body);
+    match (ours, theirs) {
+        (Ok(None), Ok(None)) => {}
+        (Err(a), Err(b)) => {
+            assert!(error_code(a) == twin_error_code(b));
+            assert!(a.status() == b.status());
+        }
+        (Ok(Some((request, used))), Ok(Some((twin, twin_used)))) => {
+            assert!(used == twin_used);
+            assert!(used <= input.len());
+            assert!(request.body == twin.body);
+            assert!(request.head.method.as_str() == twin.head.method.as_str());
+            assert!(request.head.target.as_str() == twin.head.target.as_str());
+            assert!(request.head.path() == twin.head.path());
+            assert!(request.head.query() == twin.head.query());
+            assert!(request.head.authority() == twin.head.authority());
+            assert!(version_code(request.head.version) == twin_version_code(twin.head.version));
+            assert!(framing_code(request.head.framing) == twin_framing_code(twin.head.framing));
+            assert!(request.head.keep_alive() == twin.head.keep_alive());
+            assert!(request.head.expects_continue() == twin.head.expects_continue());
+            assert!(request.head.headers.len() == twin.head.headers.len());
+            let ours_entries = request.head.headers.entries();
+            let twin_entries = twin.head.headers.entries();
+            let mut i = 0usize;
+            while i < ours_entries.len() {
+                match (ours_entries.get(i), twin_entries.get(i)) {
+                    (Some((name, value)), Some((twin_name, twin_value))) => {
+                        assert!(name.as_str() == twin_name.as_str());
+                        assert!(value == twin_value);
+                    }
+                    _ => assert!(false),
+                }
+                i += 1;
+            }
+        }
+        _ => assert!(false),
+    }
+}
+
+fn refusals() -> [&'static [u8]; 24] {
+    [
+        b"GET /\r\n\r\n",
+        b"GET / HTTP/1.1 extra\r\n\r\n",
+        b" GET / HTTP/1.1\r\n\r\n",
+        b" / HTTP/1.1\r\n\r\n",
+        b"G(T / HTTP/1.1\r\n\r\n",
+        b"GET mcp HTTP/1.1\r\n\r\n",
+        b"GET /a#b HTTP/1.1\r\n\r\n",
+        b"GET / HTTP/2.0\r\n\r\n",
+        b"GET / HTTP/1.1\n\r\n",
+        b"GET / HTTP/1.1\r\nA: b\rc\r\n\r\n",
+        b"GET / HTTP/1.1\r\n A: b\r\n\r\n",
+        b"GET / HTTP/1.1\r\nNoColon\r\n\r\n",
+        b"GET / HTTP/1.1\r\n: empty\r\n\r\n",
+        b"GET / HTTP/1.1\r\nA: b\x00c\r\n\r\n",
+        b"POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc",
+        b"POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\nabc",
+        b"POST / HTTP/1.1\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+        b"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        b"POST / HTTP/1.1\r\nContent-Length: 65\r\n\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5;a=b\r\nhello\r\n0\r\n\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhelloX\r\n0\r\n\r\n",
+        b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX-Trailer: 1\r\n\r\n",
+    ]
+}
+
+#[test]
+#[unconfined]
+fn parse_agrees_with_the_twin() {
+    let inputs: [&[u8]; 10] = [
+        b"GET /mcp?x=1 HTTP/1.1\r\nHost: localhost:7000\r\n\r\n",
+        b"POST /mcp HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello",
+        b"POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n",
+        b"POST /mcp HTTP/1.1\r\nTransfer-Encoding: Chunked\r\n\r\n5\r\nhello\r\nA\r\n, world!!!\r\n000\r\n\r\n",
+        b"\r\n\r\nGET / HTTP/1.1\r\n\r\n",
+        b"GET http://Localhost:7000/mcp?a=b HTTP/1.1\r\n\r\n",
+        b"POST / HTTP/1.1\r\nContent-Length: 002\r\n\r\nab",
+        b"GET / HTTP/1.1\r\nX-Thing: \t a b \t \r\nx-thing:second\r\n\r\n",
+    ];
+    for input in inputs {
+        same_parse(input, 64);
+    }
+    for input in refusals() {
+        same_parse(input, 64);
+    }
+    // An unfinished request is unfinished on both sides.
+    same_parse(b"GET / HTTP/1.1\r\n", 64);
+    same_parse(b"POST /cut HTTP/1.1\r\nContent-Length: 9\r\n\r\nabc", 64);
+}
+
+#[test]
+#[unconfined]
+fn pure_pieces_agree_with_the_twin() {
+    assert!(parse_request_line(b"POST /mcp HTTP/1.1").is_ok());
+    assert!(exo_http::parse::parse_request_line(b"POST /mcp HTTP/1.1").is_ok());
+    match (parse_request_line(b"GET / HTTP/2.0"), exo_http::parse::parse_request_line(b"GET / HTTP/2.0")) {
+        (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
+        _ => assert!(false),
+    }
+    match (parse_header_line(b"Name:  value "), exo_http::parse::parse_header_line(b"Name:  value ")) {
+        (Ok((name, value)), Ok((twin_name, twin_value))) => {
+            assert!(name.as_str() == twin_name.as_str());
+            assert!(value == twin_value);
+        }
+        _ => assert!(false),
+    }
+    assert!(parse_decimal(b"18446744073709551615") == exo_http::parse::parse_decimal(b"18446744073709551615"));
+    assert!(parse_decimal(b"18446744073709551616") == exo_http::parse::parse_decimal(b"18446744073709551616"));
+    match (parse_chunk_size(b"fF"), exo_http::parse::parse_chunk_size(b"fF")) {
+        (Ok(a), Ok(b)) => assert!(a == b),
+        _ => assert!(false),
+    }
+    match (parse_chunk_size(b"5;a=b"), exo_http::parse::parse_chunk_size(b"5;a=b")) {
+        (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
+        _ => assert!(false),
+    }
+}
+
+#[test]
+#[unconfined]
+fn response_bytes_agree_with_the_twin() {
+    let cases: [(u16, &[u8], bool); 3] = [(200, b"ok\n", false), (204, b"ignored", false), (200, b"hello", true)];
+    for (status, body, head_only) in cases {
+        let ours = encode_full(
+            status,
+            &[("content-type".to_string(), "text/plain; charset=utf-8".to_string())],
+            body,
+            head_only,
+            HeadOptions { version: Version::Http11, keep_alive: true, date: None },
+        );
+        let theirs = exo_http::response::encode_full(
+            status,
+            &[("content-type".to_string(), "text/plain; charset=utf-8".to_string())],
+            body,
+            head_only,
+            exo_http::response::HeadOptions {
+                version: exo_http::parse::Version::Http11,
+                keep_alive: true,
+                date: None,
+            },
+        );
+        match (ours, theirs) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            _ => assert!(false),
+        }
+    }
+    let bad = encode_head(
+        99,
+        &[],
+        Delimit::Length(0),
+        HeadOptions { version: Version::Http11, keep_alive: true, date: None },
+    );
+    assert!(bad.is_err());
+    assert!(
+        exo_http::response::encode_head(
+            99,
+            &[],
+            exo_http::response::Delimit::Length(0),
+            exo_http::response::HeadOptions {
+                version: exo_http::parse::Version::Http11,
+                keep_alive: true,
+                date: None,
+            },
+        )
+        .is_err()
+    );
+    for seconds in [0u64, 784_111_777, 951_782_400, 4_107_542_400, u64::MAX] {
+        assert!(http_date(seconds) == exo_http::response::http_date(seconds));
+    }
+    assert!(reason(413) == exo_http::response::reason(413));
+    assert!(reason(431) == exo_http::response::reason(431));
+    let mut ours_event = Vec::new();
+    let mut theirs_event = Vec::new();
+    let event = Event { event: None, data: Some("a\nb".to_string()), id: Some("1".to_string()), retry: Some(3000) };
+    encode_event(&event, &mut ours_event);
+    exo_http::response::encode_event(
+        &exo_http::response::Event {
+            event: None,
+            data: Some("a\nb".to_string()),
+            id: Some("1".to_string()),
+            retry: Some(3000),
+        },
+        &mut theirs_event,
+    );
+    assert!(ours_event == theirs_event);
+}
+
+#[test]
+#[unconfined]
+fn policy_agrees_with_the_twin() {
+    let hosts = [
+        AllowedHost { host: "localhost".to_string(), port: None },
+        AllowedHost { host: "127.0.0.1".to_string(), port: None },
+    ];
+    let twin_hosts = [
+        exo_http::policy::AllowedHost { host: "localhost".to_string(), port: None },
+        exo_http::policy::AllowedHost { host: "127.0.0.1".to_string(), port: None },
+    ];
+    for name in ["localhost", "localhost:7000", "LOCALHOST:9", "rebind.example", "", "user@localhost"] {
+        assert!(names_allowed_host(name, &hosts) == exo_http::policy::names_allowed_host(name, &twin_hosts));
+    }
+    for text in ["Memory.Example.org:8443", " memory.example.org ", "[2001:db8::1]:80", "::1", "a:65536", ""] {
+        let parsed = AllowedHost::parse(text);
+        let twin = exo_http::policy::AllowedHost::parse(text);
+        match (parsed, twin) {
+            (Some(a), Some(b)) => {
+                assert!(a.host.as_str() == b.host.as_str());
+                assert!(a.port == b.port);
+            }
+            (None, None) => {}
+            _ => assert!(false),
+        }
+    }
+
+    let mut headers = crate::parse::Headers::new();
+    headers.push("authorization", b"Bearer abc");
+    headers.push("host", b"localhost:7000");
+    let head = crate::parse::Head {
+        method: "POST".to_string(),
+        target: "/mcp".to_string(),
+        version: Version::Http11,
+        headers,
+        framing: Framing::None,
+    };
+    let mut twin_headers = exo_http::parse::Headers::new();
+    twin_headers.push("authorization", b"Bearer abc");
+    twin_headers.push("host", b"localhost:7000");
+    let twin_head = exo_http::parse::Head {
+        method: "POST".to_string(),
+        target: "/mcp".to_string(),
+        version: exo_http::parse::Version::Http11,
+        headers: twin_headers,
+        framing: exo_http::parse::Framing::None,
+    };
+    assert!(bearer(&head) == Some("abc"));
+    assert!(exo_http::policy::bearer(&twin_head) == Some("abc"));
+    assert!(refused_host_or_origin(&head, &hosts).is_none());
+    assert!(exo_http::policy::refused_host_or_origin(&twin_head, &twin_hosts).is_none());
+
+    for text in ["198.51.100.9", "::ffff:198.51.100.9", "2001:db8:0:1::1", "::1"] {
+        match text.parse() {
+            Ok(ip) => assert!(source_of(ip).name() == exo_http::policy::source_of(ip).name()),
+            Err(_) => assert!(false),
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn a_refusal_has_the_same_status_as_the_twin() {
+    assert!(ParseError::BodyTooLarge.status() == exo_http::parse::ParseError::BodyTooLarge.status());
+    assert!(ParseError::RequestLineTooLong.status() == exo_http::parse::ParseError::RequestLineTooLong.status());
+    assert!(ParseError::HeaderLineTooLong.status() == exo_http::parse::ParseError::HeaderLineTooLong.status());
+    assert!(ParseError::BareLf.status() == exo_http::parse::ParseError::BareLf.status());
+}

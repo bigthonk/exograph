@@ -1,0 +1,106 @@
+use std::net::IpAddr;
+
+use crate::parse::{Framing, Head, Headers, Version};
+use crate::policy::{
+    AllowedHost, Refusal, Source, bearer, hosts_served, names_allowed_host, refused_host_or_origin,
+    source_of, split_authority,
+};
+
+fn head(target: &str, headers: &[(&str, &str)]) -> Head {
+    let mut all = Headers::new();
+    for (name, value) in headers {
+        all.push(name, value.as_bytes());
+    }
+    Head {
+        method: "POST".to_string(),
+        target: target.to_string(),
+        version: Version::Http11,
+        headers: all,
+        framing: Framing::None,
+    }
+}
+
+fn ip(text: &str) -> IpAddr {
+    match text.parse() {
+        Ok(ip) => ip,
+        Err(_) => IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+    }
+}
+
+#[test]
+fn an_allowed_host_is_a_name_with_or_without_a_port() {
+    match AllowedHost::parse("Memory.Example.org") {
+        Some(h) => {
+            assert!(h.host.as_str() == "memory.example.org");
+            assert!(h.port.is_none());
+        }
+        None => assert!(false),
+    }
+    match AllowedHost::parse(" memory.example.org:8443 ") {
+        Some(h) => assert!(h.port == Some(8443)),
+        None => assert!(false),
+    }
+    match AllowedHost::parse("[2001:db8::1]:80") {
+        Some(h) => {
+            assert!(h.host.as_str() == "2001:db8::1");
+            assert!(h.port == Some(80));
+        }
+        None => assert!(false),
+    }
+    assert!(AllowedHost::parse("").is_none());
+    assert!(AllowedHost::parse("::1").is_none());
+    assert!(AllowedHost::parse("[::1]x").is_none());
+    match AllowedHost::parse("[::1]") {
+        Some(h) => assert!(h.authority().as_str() == "[::1]"),
+        None => assert!(false),
+    }
+}
+
+#[test]
+fn the_hosts_served_are_loopback_the_bound_address_and_the_flags() {
+    let hosts = hosts_served(ip("127.0.0.1"), &[]);
+    assert!(hosts.len() == 3);
+    assert!(names_allowed_host("localhost", &hosts));
+    assert!(names_allowed_host("localhost:7000", &hosts));
+    assert!(!names_allowed_host("rebind.attacker.example", &hosts));
+    assert!(hosts_served(ip("0.0.0.0"), &[]).len() == 3);
+    match split_authority("Host:1") {
+        Some(h) => {
+            assert!(h.host.as_str() == "host");
+            assert!(h.port == Some(1));
+        }
+        None => assert!(false),
+    }
+}
+
+#[test]
+fn a_foreign_host_or_any_origin_is_refused_before_the_route() {
+    let hosts = hosts_served(ip("127.0.0.1"), &[]);
+    assert!(refused_host_or_origin(&head("/mcp", &[("host", "localhost:7000")]), &hosts).is_none());
+    assert!(refused_host_or_origin(&head("/mcp", &[("host", "rebind.attacker.example:7000")]), &hosts) == Some(Refusal::Host));
+    assert!(refused_host_or_origin(&head("/mcp", &[]), &hosts) == Some(Refusal::Host));
+    assert!(
+        refused_host_or_origin(
+            &head("/mcp", &[("host", "localhost:7000"), ("origin", "http://localhost:7000")]),
+            &hosts,
+        ) == Some(Refusal::Origin)
+    );
+    assert!(Refusal::Origin.message().contains("Origin"));
+}
+
+#[test]
+fn the_bearer_token_is_the_only_authorization() {
+    assert!(bearer(&head("/mcp", &[("authorization", "Bearer abc")])) == Some("abc"));
+    assert!(bearer(&head("/mcp", &[("authorization", "bearer abc")])) == Some("abc"));
+    assert!(bearer(&head("/mcp", &[])).is_none());
+    assert!(bearer(&head("/mcp", &[("authorization", "Basic abc")])).is_none());
+    assert!(bearer(&head("/mcp", &[("authorization", "Bearer ")])).is_none());
+}
+
+#[test]
+fn a_source_is_an_address_or_a_64() {
+    assert!(source_of(ip("198.51.100.9")) == Source::V4([198, 51, 100, 9]));
+    assert!(source_of(ip("198.51.100.9")).name().as_str() == "198.51.100.9");
+    assert!(source_of(ip("::ffff:198.51.100.9")) == source_of(ip("198.51.100.9")));
+    assert!(source_of(ip("2001:db8:0:1::1")).name().as_str() == "2001:db8:0:1::/64");
+}

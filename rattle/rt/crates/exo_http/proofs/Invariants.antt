@@ -1,0 +1,121 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_http_rt.crate.given use
+    parse-impl-Parser-head_step-given, parse-impl-Parser-body_step-given, parse-trim_ows-given,
+    parse-scan_line-given, parse-list_has-given, parse-authority_end-given, parse-find_byte-given,
+    response-push_decimal-given, response-push_hex-given, response-push_padded-given, response-name_at-given,
+    response-encode_head-given, policy-push_hex_u16-given, policy-parse_port-given, policy-hosts_served-given,
+    server-has_room-given
+from Rattle.exo_http_rt.types use
+    parse-State, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer
+from RattleGenerated.Prelude use length, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌≤◌, ◌≡◌
+
+-- Rank of a body state. A step that consumes no byte lowers the rank; a step that
+-- consumes a byte lowers the buffered length by at least one, which outweighs any
+-- rise of the rank.
+abbrev body_rank : parse-State → ℕ
+body_rank BodyStart = 6
+body_rank ChunkSize = 5
+body_rank (ChunkData _) = 4
+body_rank ChunkEnd = 3
+body_rank Trailer = 2
+body_rank (Fixed _) = 1
+body_rank RequestLine = 0
+body_rank Headers = 0
+
+abbrev pub parse-impl-Parser-head_step {𝓁} : parse-impl-Parser-head_step-given {𝓁, _}
+parse-impl-Parser-head_step = record {
+  loop-self = λ now. now.self.old.pos ≤ length now.self.old.buf;
+  loop-self-measure = λ now. length now.self.buf - now.self.pos;
+}
+
+abbrev pub parse-impl-Parser-body_step {𝓁} : parse-impl-Parser-body_step-given {𝓁, _}
+parse-impl-Parser-body_step = record {
+  loop-self = λ now. now.self.old.pos ≤ length now.self.old.buf;
+  loop-self-measure = λ now. (length now.self.buf - now.self.pos) * 8 + body_rank now.self.state;
+}
+
+abbrev pub parse-trim_ows {𝓁} : parse-trim_ows-given {𝓁, _}
+parse-trim_ows = record {
+  loop-start = λ now. (now.start ≤ now.end) × (now.end ≡ length now.bytes.now);
+  loop-start-measure = λ now. length now.bytes - now.start;
+  loop-end = λ now. (now.start ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub parse-scan_line {𝓁} : parse-scan_line-given {𝓁, _}
+parse-scan_line = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub parse-list_has {𝓁} : parse-list_has-given {𝓁, _}
+parse-list_has = record {
+  loop-i = λ now. now.i ≤ length now.value.now + 1;
+  loop-i-measure = λ now. (length now.value + 1) - now.i;
+}
+
+abbrev pub parse-authority_end {𝓁} : parse-authority_end-given {𝓁, _}
+parse-authority_end = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub parse-find_byte {𝓁} : parse-find_byte-given {𝓁, _}
+parse-find_byte = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub response-push_decimal {𝓁} : response-push_decimal-given {𝓁, _}
+response-push_decimal = record {
+  loop-at = λ now. (now.at ≤ 20) × (length now.digits ≡ 20);
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub response-push_hex {𝓁} : response-push_hex-given {𝓁, _}
+response-push_hex = record {
+  loop-at = λ now. (now.at ≤ 16) × (length now.digits ≡ 16);
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub response-push_padded {𝓁} : response-push_padded-given {𝓁, _}
+response-push_padded = record {
+  loop-pad = λ now. ⊤;
+  loop-pad-measure = λ now. now.width - now.pad;
+}
+
+abbrev pub response-name_at {𝓁} : response-name_at-given {𝓁, _}
+response-name_at = record {
+  loop-i = λ now. now.i ≤ length now.names.now;
+  loop-i-measure = λ now. length now.names - now.i;
+}
+
+abbrev pub response-encode_head {𝓁} : response-encode_head-given {𝓁, _}
+response-encode_head = record {
+  loop-name = λ now. ⊤;
+}
+
+abbrev pub policy-push_hex_u16 {𝓁} : policy-push_hex_u16-given {𝓁, _}
+policy-push_hex_u16 = record {
+  loop-at = λ now. (now.at ≤ 4) × (length now.digits ≡ 4);
+  loop-at-measure = λ now. now.at;
+  loop-b = λ now. ⊤;
+}
+
+abbrev pub policy-parse_port {𝓁} : policy-parse_port-given {𝓁, _}
+policy-parse_port = record {
+  loop-b = λ now. now.n ≤ 65535;
+}
+
+abbrev pub policy-hosts_served {𝓁} : policy-hosts_served-given {𝓁, _}
+policy-hosts_served = record {
+  loop-name = λ now. ⊤;
+  loop-host = λ now. ⊤;
+}
+
+abbrev pub server-has_room {𝓁} : server-has_room-given {𝓁, _}
+server-has_room = record {
+  loop-entry = λ now. ⊤;
+}

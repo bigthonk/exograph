@@ -1,0 +1,89 @@
+use crate::parse::Version;
+use crate::response::{
+    Delimit, Event, HeadOptions, LAST_CHUNK, NoStream, PING, Response, ResponseError, bodiless,
+    encode_chunk, encode_event, encode_full, encode_head, http_date, push_decimal, reason,
+};
+
+const KEEP: HeadOptions<'static> = HeadOptions { version: Version::Http11, keep_alive: true, date: None };
+const CLOSE: HeadOptions<'static> = HeadOptions { version: Version::Http11, keep_alive: false, date: None };
+
+fn text(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => String::new(),
+    }
+}
+
+fn full(response: &Response, head_only: bool, options: HeadOptions<'_>) -> String {
+    let body = match &response.body {
+        crate::response::Body::Full(bytes) => bytes.clone(),
+        crate::response::Body::Events(_) => Vec::new(),
+    };
+    match encode_full(response.status, &response.headers, &body, head_only, options) {
+        Ok(bytes) => text(bytes),
+        Err(_) => String::new(),
+    }
+}
+
+#[test]
+fn a_response_of_known_length() {
+    let ok: Response = Response::text(200, "ok\n");
+    assert!(
+        full(&ok, false, KEEP).as_str()
+            == "HTTP/1.1 200 OK\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: 3\r\n\r\nok\n"
+    );
+    let accepted: Response = Response::new(202);
+    assert!(full(&accepted, false, KEEP).as_str() == "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\n\r\n");
+    let _ = CLOSE;
+}
+
+#[test]
+fn head_and_bodiless_statuses_carry_no_body() {
+    let none: Response = Response::new(204).body(b"ignored".to_vec());
+    assert!(full(&none, false, KEEP).as_str() == "HTTP/1.1 204 No Content\r\n\r\n");
+    assert!(bodiless(100));
+    assert!(!bodiless(200));
+}
+
+#[test]
+fn a_header_that_would_split_the_response_is_refused() {
+    let headers = [("x".to_string(), "a\r\nset-cookie: b".to_string())];
+    assert!(encode_head(200, &headers, Delimit::Length(0), KEEP) == Err(ResponseError::BadHeader));
+    assert!(encode_head(99, &[], Delimit::Length(0), KEEP) == Err(ResponseError::BadStatus));
+    assert!(encode_head(1000, &[], Delimit::Length(0), KEEP) == Err(ResponseError::BadStatus));
+}
+
+#[test]
+fn events_are_framed_as_rmcp_frames_them() {
+    let mut out = Vec::new();
+    encode_event(&Event::data("x"), &mut out);
+    assert!(text(out).as_str() == "data: x\n\n");
+    let mut split = Vec::new();
+    encode_event(&Event::data("a\nb"), &mut split);
+    assert!(text(split).as_str() == "data: a\ndata: b\n\n");
+    assert!(PING == b":\n\n");
+    let stream = Response::events(NoStream);
+    match encode_head(stream.status, &stream.headers, Delimit::Chunked, KEEP) {
+        Ok(bytes) => assert!(text(bytes).contains("transfer-encoding: chunked")),
+        Err(_) => assert!(false),
+    }
+}
+
+#[test]
+fn chunks_and_numbers_and_dates() {
+    let mut out = Vec::new();
+    encode_chunk(b"hello", &mut out);
+    encode_chunk(b"", &mut out);
+    out.extend_from_slice(LAST_CHUNK);
+    assert!(text(out).as_str() == "5\r\nhello\r\n0\r\n\r\n");
+    let mut decimal = Vec::new();
+    push_decimal(0, &mut decimal);
+    assert!(text(decimal).as_str() == "0");
+    let mut big = Vec::new();
+    push_decimal(u64::MAX, &mut big);
+    assert!(text(big).as_str() == "18446744073709551615");
+    assert!(reason(413) == "Payload Too Large");
+    assert!(http_date(0).as_str() == "Thu, 01 Jan 1970 00:00:00 GMT");
+    assert!(http_date(784_111_777).as_str() == "Sun, 06 Nov 1994 08:49:37 GMT");
+    assert!(http_date(u64::MAX).as_str() == "Fri, 31 Dec 9999 23:59:59 GMT");
+}
