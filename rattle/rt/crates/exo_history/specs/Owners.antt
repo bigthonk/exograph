@@ -1,0 +1,9 @@
+-- CODEOWNERS (src/owners.rt): how many `owner` rows a file's rules give.
+
+from RattleGenerated.Prelude use List, [], cond, eqb, length, ℕ, ◌+◌, ◌∷◌
+from Rattle.exo_history_rt.types use owners-OwnerLine as OwnerLine
+
+-- One row per owner, and one for a rule that names none.
+abbrev pub row_count : List OwnerLine → ℕ
+row_count [] = 0
+row_count (r ∷ rs) = cond (eqb (length r.owners) 0) 1 (length r.owners) + row_count rs

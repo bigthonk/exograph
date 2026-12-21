@@ -1,0 +1,13 @@
+-- Lemmas about attribution kinds (specs/Contrib.antt), by induction. They cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], eqb, false, take, true, ℕ, ◌++◌, ◌||◌, ◌∷◌, ◌≡◌
+from native.List use get_elem?
+from Rattle.exo_history_rt.specs.Contrib use Each
+from Rattle.exo_history_rt.types use contrib-AuthorKind as AuthorKind
+
+-- A property of every element survives adding one more that has it.
+pub each_snoc : {A : Type 0} (P : A → Type 0) (xs : List A) (x : A) → Each P xs → P x → Each P (xs ++ x ∷ [])
+each_snoc P [] x _ p = (p, tt)
+each_snoc P (y ∷ ys) x e p = (e.0, each_snoc P ys x e.1 p)

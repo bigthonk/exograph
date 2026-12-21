@@ -1,0 +1,581 @@
+//! Attribution signals: the rows of `contrib` before they have a commit, and the rules
+//! that label a name or an address human, ai or unknown. The twin's `contrib.rs`.
+//!
+//! Everything is a pure, total function of text. The labels are conservative: a signal
+//! says what it says and nothing more, and a commit without one gets no row at all.
+//! Words are compared as bytes: every list here is ASCII, and so is every token
+//! [`tokens`] makes.
+
+use std::cmp::Ordering;
+
+ghost { use Rattle.exo_history_rt.specs.Contrib as cs };
+
+/// Who wrote something. `Unknown` means no signal; it is never read as `Human`.
+///
+/// The order of the variants is the twin's ([`kind_cmp`]), and [`signal_cmp`] starts with
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorKind {
+    Human,
+    Ai,
+    Mixed,
+    Unknown,
+}
+
+impl AuthorKind {
+    /// The string used in JSON and in the reference's `contrib.kind`.
+    pub fn as_str(self) -> &'static str
+        ensures { result.now ≡ cs.kind_name self }
+    {
+        match self {
+            AuthorKind::Human => "human",
+            AuthorKind::Ai => "ai",
+            AuthorKind::Mixed => "mixed",
+            AuthorKind::Unknown => "unknown",
+        }
+    }
+
+    /// The kind a name of [`AuthorKind::as_str`] names.
+    pub fn parse(text: &str) -> Option<AuthorKind>
+        ensures named { (k : _) → result ≡ Some k → cs.kind_name k ≡ text.now }
+    {
+        let b = text.as_bytes();
+        if b == b"human" {
+            Some(AuthorKind::Human)
+        } else if b == b"ai" {
+            Some(AuthorKind::Ai)
+        } else if b == b"mixed" {
+            Some(AuthorKind::Mixed)
+        } else if b == b"unknown" {
+            Some(AuthorKind::Unknown)
+        } else {
+            None
+        }
+    }
+
+    /// The byte the codec stores: the position of the variant.
+    pub fn code(self) -> u8
+        ensures { result ≡ cs.kind_code self }
+    {
+        match self {
+            AuthorKind::Human => 0,
+            AuthorKind::Ai => 1,
+            AuthorKind::Mixed => 2,
+            AuthorKind::Unknown => 3,
+        }
+    }
+
+    /// The kind of a codec byte; `None` past 3.
+    pub fn from_code(code: u8) -> Option<AuthorKind>
+        ensures coded { (k : _) → result ≡ Some k → cs.kind_code k ≡ code }
+        ensures known { code < 4 → result ≢ None }
+    {
+        match code {
+            0 => Some(AuthorKind::Human),
+            1 => Some(AuthorKind::Ai),
+            2 => Some(AuthorKind::Mixed),
+            3 => Some(AuthorKind::Unknown),
+            _ => None,
+        }
+    }
+}
+
+/// How two kinds order: by [`AuthorKind::code`], the twin's derived `Ord`.
+pub fn kind_cmp(a: AuthorKind, b: AuthorKind) -> Ordering {
+    a.code().cmp(&b.code())
+}
+
+/// Whether two kinds are the same.
+pub fn same_kind(a: AuthorKind, b: AuthorKind) -> bool
+    ensures { result ≡ true ↔ cs.kind_code a ≡ cs.kind_code b }
+{
+    a.code() == b.code()
+}
+
+/// `contrib.signal` values.
+pub const SIGNAL_CO_AUTHORED: &str = "co-authored-by";
+pub const SIGNAL_ASSISTED: &str = "assisted-by";
+pub const SIGNAL_AI_ASSISTED: &str = "ai-assisted-by";
+pub const SIGNAL_GIT_AI_NOTE: &str = "git-ai-note";
+
+/// The name of signal code `code`, for the four codes 0 to 3.
+fn signal_name(code: u8) -> Option<&'static str>
+    ensures { code < 4 → result ≢ None }
+{
+    match code {
+        0 => Some("co-authored-by"),
+        1 => Some("assisted-by"),
+        2 => Some("ai-assisted-by"),
+        3 => Some("git-ai-note"),
+        _ => None,
+    }
+}
+
+/// The codec byte of a signal name; `None` for a name this crate does not write.
+pub fn signal_code(signal: &str) -> Option<u8>
+    ensures { (c : ℕ) → result ≡ Some c → c < 4 }
+{
+    let b = signal.as_bytes();
+    if b == b"co-authored-by" {
+        Some(0)
+    } else if b == b"assisted-by" {
+        Some(1)
+    } else if b == b"ai-assisted-by" {
+        Some(2)
+    } else if b == b"git-ai-note" {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+/// The signal name of a codec byte; `None` past 3.
+pub fn signal_from_code(code: u8) -> Option<&'static str>
+    ensures { code < 4 → result ≢ None }
+{
+    signal_name(code)
+}
+
+/// One `contrib` row before it has a commit and an `ord`.
+///
+/// [`signal_cmp`] orders them as the twin's derived `Ord` (kind, name, email, tool,
+/// model, signal, tier): the contributors of a note are stored in it.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Signal {
+    pub kind: AuthorKind,
+    pub name: Option<String>,
+    pub email: Option<String>,
+    /// Agent or tool name as written.
+    pub tool: Option<String>,
+    /// `provider/model` when the signal states one.
+    pub model: Option<String>,
+    /// One of the four signal names.
+    pub signal: &'static str,
+    /// 1 line-level record, 2 trailer naming agent and model, 3 free-text trailer.
+    pub tier: u8,
+}
+
+/// How two optional texts order: `None` first, then by bytes (the derived `Ord` of
+/// `Option<String>`).
+pub fn opt_cmp(a: &Option<String>, b: &Option<String>) -> Ordering {
+    match a {
+        None => match b {
+            None => Ordering::Equal,
+            Some(_) => Ordering::Less,
+        },
+        Some(x) => match b {
+            None => Ordering::Greater,
+            Some(y) => x.as_bytes().cmp(y.as_bytes()),
+        },
+    }
+}
+
+/// The twin's derived `Ord` of [`Signal`].
+pub fn signal_cmp(a: &Signal, b: &Signal) -> Ordering {
+    let steps = [
+        kind_cmp(a.kind, b.kind),
+        opt_cmp(&a.name, &b.name),
+        opt_cmp(&a.email, &b.email),
+        opt_cmp(&a.tool, &b.tool),
+        opt_cmp(&a.model, &b.model),
+        a.signal.as_bytes().cmp(b.signal.as_bytes()),
+        a.tier.cmp(&b.tier),
+    ];
+    for step in steps {
+        match step {
+            Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    Ordering::Equal
+}
+
+/// Names that only ever mean an AI coding tool.
+const AI_TOKENS: [&[u8]; 15] = [
+    b"aider",
+    b"anthropic",
+    b"chatgpt",
+    b"cline",
+    b"codeium",
+    b"codewhisperer",
+    b"codex",
+    b"copilot",
+    b"cursor",
+    b"gemini",
+    b"gpt",
+    b"openai",
+    b"opencode",
+    b"tabnine",
+    b"windsurf",
+];
+
+/// Names of AI tools that are also given names of people. One of these counts only when
+/// it stands alone or beside a word from [`AI_COMPANIONS`] or a number (a model version).
+const AI_TOKENS_ALSO_NAMES: [&[u8]; 3] = [b"claude", b"devin", b"jules"];
+
+/// Words that turn "Claude" the person into "Claude Code" the tool.
+const AI_COMPANIONS: [&[u8]; 11] = [
+    b"agent",
+    b"ai",
+    b"assistant",
+    b"bot",
+    b"code",
+    b"fable",
+    b"haiku",
+    b"integration",
+    b"labs",
+    b"opus",
+    b"sonnet",
+];
+
+/// Whole addresses that AI tools sign commits with.
+const AI_EMAILS: [&[u8]; 7] = [
+    b"amp@ampcode.com",
+    b"codex@openai.com",
+    b"cursoragent@cursor.com",
+    b"noreply@aider.chat",
+    b"noreply@anthropic.com",
+    b"noreply@openai.com",
+    b"noreply@opencode.ai",
+];
+
+fn listed(list: &[&[u8]], word: &[u8]) -> bool {
+    for entry in list {
+        if *entry == word {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_digit(b: u8) -> bool
+    ensures { result ≡ true ↔ (48 ≤ b) × (b ≤ 57) }
+{
+    b >= b'0' && b <= b'9'
+}
+
+fn is_alnum(b: u8) -> bool {
+    is_digit(b) || (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
+}
+
+fn lower(b: u8) -> u8 {
+    if b >= b'A' && b <= b'Z' { b + 32 } else { b }
+}
+
+/// Lowercase runs of ASCII letters and of ASCII digits.
+pub fn tokens(text: &str) -> Vec<String> {
+    byte_tokens(text.as_bytes())
+}
+
+fn all_digits(text: &[u8]) -> bool {
+    for &b in text {
+        if !is_digit(b) {
+            return false;
+        }
+    }
+    true
+}
+
+fn any_listed(tokens: &[String], list: &[&[u8]]) -> bool {
+    for token in tokens {
+        if listed(list, token.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn tokens_name_an_ai(tokens: &[String]) -> bool {
+    if any_listed(tokens, &AI_TOKENS) {
+        return true;
+    }
+    if !any_listed(tokens, &AI_TOKENS_ALSO_NAMES) {
+        return false;
+    }
+    if tokens.len() == 1 {
+        return true;
+    }
+    for token in tokens {
+        if listed(&AI_COMPANIONS, token.as_bytes()) || all_digits(token.as_bytes()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The bytes before the first `sep`, or all of them.
+fn before(text: &[u8], sep: u8) -> &[u8] {
+    'scan: for i in 0..text.len() {
+        if text[i] == sep {
+            return &text[..i];
+        }
+    }
+    text
+}
+
+/// The bytes after the last `sep`, or all of them.
+fn after_last(text: &[u8], sep: u8) -> &[u8] {
+    let mut i = text.len();
+    'scan: while i > 0 {
+        if text[i - 1] == sep {
+            return &text[i..];
+        }
+        i -= 1;
+    }
+    text
+}
+
+/// [`tokens`] over bytes.
+fn byte_tokens(text: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut digits = false;
+    'bytes: for &b in text {
+        if is_alnum(b) {
+            if !current.is_empty() && digits != is_digit(b) {
+                out.push(std::mem::replace(&mut current, String::new()));
+            }
+            digits = is_digit(b);
+            current.push(lower(b) as char);
+        } else if !current.is_empty() {
+            out.push(std::mem::replace(&mut current, String::new()));
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+/// True when a name or an email is that of a known AI coding tool.
+pub fn names_an_ai(name: Option<&str>, email: Option<&str>) -> bool {
+    match name {
+        Some(name) => {
+            if tokens_name_an_ai(&tokens(name)) {
+                return true;
+            }
+        }
+        None => {}
+    }
+    let email = match email {
+        Some(email) => email.trim().to_ascii_lowercase(),
+        None => return false,
+    };
+    if listed(&AI_EMAILS, email.as_bytes()) {
+        return true;
+    }
+    // Only the part before the `@`: a person who works at a vendor is not its tool.
+    let local = before(email.as_bytes(), b'@');
+    // GitHub's noreply form is `<digits>+<login>@users.noreply.github.com`.
+    let login = after_last(local, b'+');
+    let login_tokens = byte_tokens(login);
+    // A lone ambiguous word in an address (`claude@example.test`) is a person.
+    (login_tokens.len() > 1 && tokens_name_an_ai(&login_tokens)) || any_listed(&login_tokens, &AI_TOKENS)
+}
+
+/// Whether `text` holds `[bot]`, without regard to ASCII case.
+fn has_bot_tag(text: &[u8]) -> bool {
+    let tag = b"[bot]";
+    if text.len() < 5 {
+        return false;
+    }
+    'starts: for start in 0..text.len() - 4 {
+        let mut same = true;
+        'tag: for k in 0..5 {
+            if lower(text[start + k]) != tag[k] {
+                same = false;
+            }
+        }
+        if same {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_bot(text: &[u8]) -> bool {
+    if has_bot_tag(text) {
+        return true;
+    }
+    for token in byte_tokens(text) {
+        if token.as_bytes() == b"bot" {
+            return true;
+        }
+    }
+    false
+}
+
+/// True for an automation account that is not known to be an AI tool: `dependabot[bot]`,
+/// `Example Bot`.
+fn names_a_bot(name: Option<&str>, email: Option<&str>) -> bool {
+    match name {
+        Some(name) => {
+            if has_bot(name.as_bytes()) {
+                return true;
+            }
+        }
+        None => {}
+    }
+    match email {
+        Some(email) => has_bot(before(email.as_bytes(), b'@')),
+        None => false,
+    }
+}
+
+/// The trimmed text, or `None` when nothing is left.
+pub fn non_empty(text: &str) -> Option<String>
+    ensures { (s : _) → result ≡ Some s → s ≢ [] }
+{
+    let text = text.trim();
+    if text.is_empty() { None } else { Some(String::from(text)) }
+}
+
+/// Splits `Name <email>` into its parts. `None` when the value has no `<...>`.
+pub fn parse_person(value: &str) -> Option<(Option<String>, Option<String>)> {
+    let open = match value.rfind('<') {
+        Some(open) => open,
+        None => return None,
+    };
+    let rest = match value.get(open..) {
+        Some(rest) => rest,
+        None => return None,
+    };
+    let close = match rest.find('>') {
+        Some(at) => at,
+        None => return None,
+    };
+    let head = match value.get(..open) {
+        Some(head) => head,
+        None => return None,
+    };
+    let name = head.trim().trim_matches('"');
+    let email = match rest.get(1..close) {
+        Some(email) => email,
+        None => return None,
+    };
+    Some((non_empty(name), non_empty(email)))
+}
+
+fn opt_str(text: &Option<String>) -> Option<&str> {
+    match text {
+        Some(s) => Some(s.as_str()),
+        None => None,
+    }
+}
+
+/// The kind of a person-shaped value: a known AI tool, an automation account, or a
+/// person.
+pub fn person_kind(name: Option<&str>, email: Option<&str>) -> AuthorKind {
+    if names_an_ai(name, email) {
+        AuthorKind::Ai
+    } else if names_a_bot(name, email) {
+        AuthorKind::Unknown
+    } else {
+        AuthorKind::Human
+    }
+}
+
+/// [`person_kind`] of optional strings.
+pub(crate) fn kind_of(name: &Option<String>, email: &Option<String>) -> AuthorKind {
+    person_kind(opt_str(name), opt_str(email))
+}
+
+/// The kind of a whole commit, from the kinds of its `contrib` rows: `mixed` when a row
+/// says so or when both a human and an AI are named, else `ai`, else `human`, else
+/// `unknown` (which is also the answer for no rows at all).
+pub fn combine_kinds(kinds: &[AuthorKind]) -> AuthorKind
+    ensures { result ≡ cs.combine kinds.now }
+{
+    let mut ai = false;
+    let mut human = false;
+    let mut mixed = false;
+    for kind in kinds {
+        match *kind {
+            AuthorKind::Ai => ai = true,
+            AuthorKind::Human => human = true,
+            AuthorKind::Mixed => mixed = true,
+            AuthorKind::Unknown => {}
+        }
+    }
+    decide_kind(ai, human, mixed)
+}
+
+fn decide_kind(ai: bool, human: bool, mixed: bool) -> AuthorKind
+    ensures { result ≡ cs.decide ai human mixed }
+{
+    if mixed || (ai && human) {
+        AuthorKind::Mixed
+    } else if ai {
+        AuthorKind::Ai
+    } else if human {
+        AuthorKind::Human
+    } else {
+        AuthorKind::Unknown
+    }
+}
+
+/// `AuthorFilter.agent` against `contrib.tool`: equal without regard to case, or the
+/// wanted name is a whole-word run inside the tool as written (`claude` matches
+/// `Claude Code`, not `Claudette`).
+pub fn tool_matches(wanted: &str, tool: &str) -> bool {
+    if wanted.trim().eq_ignore_ascii_case(tool.trim()) {
+        return true;
+    }
+    let wanted_tokens = tokens(wanted);
+    let tool_tokens = tokens(tool);
+    let n = wanted_tokens.len();
+    if n == 0 || n > tool_tokens.len() {
+        return false;
+    }
+    'starts: for start in 0..tool_tokens.len() - n + 1 {
+        let mut same = true;
+        'words: for i in 0..n {
+            if tool_tokens[start + i].as_bytes() != wanted_tokens[i].as_bytes() {
+                same = false;
+            }
+        }
+        if same {
+            return true;
+        }
+    }
+    false
+}
+
+fn model_test(wanted: &[u8], model: &[u8], prefix: bool) -> bool {
+    if prefix { model.starts_with(wanted) } else { model == wanted }
+}
+
+/// The bytes after the first `/`, if there is one.
+fn after_slash(text: &[u8]) -> Option<&[u8]> {
+    'scan: for i in 0..text.len() {
+        if text[i] == b'/' {
+            return Some(&text[i + 1..]);
+        }
+    }
+    None
+}
+
+/// `AuthorFilter.model` against `contrib.model`. A trailing `*` matches a prefix. Models
+/// are compared without regard to case; when only one side names a provider
+/// (`anthropic/claude-3-opus` against `claude-3-opus`), the provider is ignored.
+pub fn model_matches(wanted: &str, model: &str) -> bool {
+    let lowered = wanted.trim().to_ascii_lowercase();
+    let model = model.trim().to_ascii_lowercase();
+    let all = lowered.as_bytes();
+    let prefix = all.len() > 0 && all[all.len() - 1] == b'*';
+    let wanted = if prefix { &all[..all.len() - 1] } else { all };
+    let model = model.as_bytes();
+    if model_test(wanted, model, prefix) {
+        return true;
+    }
+    match after_slash(wanted) {
+        Some(bare) => match after_slash(model) {
+            None => model_test(bare, model, prefix),
+            Some(_) => false,
+        },
+        None => match after_slash(model) {
+            Some(bare) => model_test(wanted, bare, prefix),
+            None => false,
+        },
+    }
+}

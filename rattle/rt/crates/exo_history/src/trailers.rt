@@ -1,0 +1,224 @@
+//! Attribution trailers of a commit message: `Co-authored-by`, `Assisted-by` and
+//! `ai-assisted-by`. The twin's `trailers.rs`.
+//!
+//! Everything here is a pure, total function of the message text; the labelling rules
+//! are in [`crate::contrib`]. The twin drops repeated signals with a `HashSet<Signal>`;
+//! here the signals seen so far are kept sorted by [`signal_cmp`] (the twin's derived
+//! `Ord`) and found by halving, which drops the same ones.
+
+use crate::contrib::{
+    AuthorKind, SIGNAL_AI_ASSISTED, SIGNAL_ASSISTED, SIGNAL_CO_AUTHORED, Signal, kind_of, non_empty,
+    parse_person, signal_cmp,
+};
+use std::cmp::Ordering;
+
+ghost { use Rattle.exo_history_rt.specs.Contrib as cs };
+
+/// Distinct attribution trailers read from one commit message. A message is unbounded,
+/// so one that names more is read up to this many and the rest are dropped.
+pub const MAX_TRAILERS: usize = 1_000;
+
+fn is_ai(kind: AuthorKind) -> bool
+    ensures { result ≡ true ↔ cs.kind_code kind ≡ 1 }
+{
+    match kind {
+        AuthorKind::Ai => true,
+        _ => false,
+    }
+}
+
+fn co_authored(value: &str) -> Signal
+    ensures { cs.TrailerRow result }
+{
+    let (name, email) = match parse_person(value) {
+        Some(parts) => parts,
+        None => (non_empty(value), None),
+    };
+    let kind = kind_of(&name, &email);
+    // The tool is "as written": for a tool that signs as a co-author, its name.
+    let tool = if is_ai(kind) { name.clone() } else { None };
+    Signal { kind, name, email, tool, model: None, signal: SIGNAL_CO_AUTHORED, tier: 3 }
+}
+
+/// `AGENT_NAME:MODEL_VERSION [TOOL1] [TOOL2]`, the form the Linux kernel documentation
+/// gave for `Assisted-by`. The analysis tools after the model have no column and are
+/// left out.
+fn agent_and_model(value: &str) -> Option<(String, String)> {
+    let (agent, rest) = value.split_once(':')?;
+    let agent = agent.trim();
+    let model = rest.split_whitespace().next()?;
+    // `https://...` is a link, not an agent and a model.
+    let rest_starts_blank = match rest.chars().next() {
+        Some(c) => c.is_whitespace(),
+        None => false,
+    };
+    if agent.is_empty() || model.starts_with("//") || rest_starts_blank {
+        return None;
+    }
+    Some((String::from(agent), String::from(model)))
+}
+
+/// An `Assisted-by` (`always_ai` false) or `ai-assisted-by` (true) trailer.
+fn assisted(value: &str, signal: &'static str, always_ai: bool) -> Signal
+    ensures { cs.TrailerRow result }
+{
+    match parse_person(value) {
+        Some((name, email)) => {
+            let kind = if always_ai { AuthorKind::Ai } else { kind_of(&name, &email) };
+            let tool = if is_ai(kind) { name.clone() } else { None };
+            return Signal { kind, name, email, tool, model: None, signal, tier: 3 };
+        }
+        None => {}
+    }
+    match agent_and_model(value) {
+        Some((agent, model)) => {
+            return Signal {
+                kind: AuthorKind::Ai,
+                name: None,
+                email: None,
+                tool: Some(agent),
+                model: Some(model),
+                signal,
+                tier: 2,
+            };
+        }
+        None => {}
+    }
+    // Free text. The trailer itself is the convention for AI assistance.
+    Signal { kind: AuthorKind::Ai, name: None, email: None, tool: non_empty(value), model: None, signal, tier: 3 }
+}
+
+/// Adds `signal` to `seen`, kept sorted by [`signal_cmp`], unless it is there already.
+/// True when it was new.
+fn insert_new(seen: &mut Vec<Signal>, signal: &Signal) -> bool {
+    let mut lo = 0;
+    let mut hi = seen.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match signal_cmp(&seen[mid], signal) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return false,
+        }
+    }
+    seen.insert(lo, signal.clone());
+    true
+}
+
+/// Every attribution trailer of a commit message, in the order written, without exact
+/// repeats, and at most [`MAX_TRAILERS`] of them. The subject line is never a trailer.
+///
+/// Only the trailer block is read: the paragraphs at the end of the message every line
+/// of which is shaped like a trailer (see [`trailer_block`]).
+pub fn parse_trailers(message: &str) -> Vec<Signal>
+    ensures capped { length result ≤ 1000 }
+    ensures rows { cs.Each cs.TrailerRow result }
+{
+    let mut out: Vec<Signal> = Vec::new();
+    let mut seen: Vec<Signal> = Vec::new();
+    let block = trailer_block(message);
+    'lines: for i in 0..block.len() {
+        if out.len() >= MAX_TRAILERS {
+            break;
+        }
+        let line = block[i];
+        let (key, value) = match line.split_once(':') {
+            Some(parts) => parts,
+            None => continue,
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let key = key.to_ascii_lowercase();
+        let key = key.as_bytes();
+        let signal = if key == b"co-authored-by" {
+            co_authored(value)
+        } else if key == b"assisted-by" {
+            assisted(value, SIGNAL_ASSISTED, false)
+        } else if key == b"ai-assisted-by" {
+            assisted(value, SIGNAL_AI_ASSISTED, true)
+        } else {
+            continue;
+        };
+        if insert_new(&mut seen, &signal) {
+            out.push(signal);
+        }
+    }
+    out
+}
+
+fn is_key_byte(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'-'
+}
+
+/// True for a line shaped like a trailer: a token of letters, digits and `-`, then `:`.
+fn is_trailer_line(line: &str) -> bool {
+    let key = match line.split_once(':') {
+        Some((key, _)) => key,
+        None => return false,
+    };
+    if key.is_empty() {
+        return false;
+    }
+    for b in key.bytes() {
+        if !is_key_byte(b) {
+            return false;
+        }
+    }
+    true
+}
+
+fn paragraph_is_trailers(paragraph: &[&str]) -> bool {
+    'lines: for i in 0..paragraph.len() {
+        let line = paragraph[i];
+        let ok = is_trailer_line(line)
+            || line.starts_with("(cherry picked from commit ")
+            || (i > 0 && (line.starts_with(' ') || line.starts_with('\t')));
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// The lines of the trailer block of `message`, in order: after the subject line, the
+/// last run of paragraphs (separated by blank lines) in which every line is shaped like
+/// a trailer, continues the trailer above it (starts with white space) or is git's
+/// `(cherry picked from commit ...)`. Empty when the last paragraph is prose.
+pub fn trailer_block(message: &str) -> Vec<&str> {
+    // Every line but the subject line, trimmed at the end.
+    let all = crate::text::lines(message);
+    let mut lines: Vec<&str> = Vec::new();
+    'rest: for i in 1..all.len() {
+        lines.push(all[i].trim_end());
+    }
+    let n = lines.len();
+    let mut start = n;
+    let mut end = n;
+    'paragraphs: while end > 0 {
+        let mut last = end;
+        'blank: while last > 0 && lines[last - 1].is_empty() {
+            last -= 1;
+        }
+        let mut first = last;
+        'body: while first > 0 && !lines[first - 1].is_empty() {
+            first -= 1;
+        }
+        if first == last {
+            break;
+        }
+        if !paragraph_is_trailers(&lines[first..last]) {
+            break;
+        }
+        start = first;
+        end = first;
+    }
+    let mut out: Vec<&str> = Vec::new();
+    'keep: for i in start..n {
+        if !lines[i].is_empty() {
+            out.push(lines[i]);
+        }
+    }
+    out
+}

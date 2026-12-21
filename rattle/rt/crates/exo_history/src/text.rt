@@ -1,0 +1,38 @@
+//! Lines of text, as the twin's parsers read them with `str::lines`.
+
+/// The lines of `text`, as `str::lines` gives them: split at each `\n`, with a `\r`
+/// right before it dropped, and no empty line after a final `\n`.
+pub fn lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<&str> = Vec::new();
+    let mut start = 0;
+    'bytes: for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            push_line(&mut out, text, start, i, true);
+            start = i + 1;
+        }
+    }
+    if start < bytes.len() {
+        push_line(&mut out, text, start, bytes.len(), false);
+    }
+    out
+}
+
+/// Adds `text[start..end]`, less a final `\r` when the line ended at a `\n`. Both ends
+/// are at a `\n` or an end of the text, so they are character boundaries; `get` checks
+/// it anyway.
+fn push_line<'a>(out: &mut Vec<&'a str>, text: &'a str, start: usize, end: usize, newline: bool) {
+    let line = match text.get(start..end) {
+        Some(line) => line,
+        None => "",
+    };
+    let line = if newline {
+        match line.strip_suffix('\r') {
+            Some(shorter) => shorter,
+            None => line,
+        }
+    } else {
+        line
+    };
+    out.push(line);
+}

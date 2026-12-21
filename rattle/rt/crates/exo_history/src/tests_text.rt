@@ -1,0 +1,581 @@
+//! The twin's unit tests of its text parsers (`when.rs`, `glob.rs`, `contrib.rs`,
+//! `trailers.rs`, `mailmap.rs`, `owners.rs`), ported, with hostile inputs added. In the
+//! Rust dialect, so that `assert!` checks at run time.
+
+#![dialect(Rust)]
+
+use crate::contrib::*;
+use crate::glob::*;
+use crate::mailmap::Mailmap;
+use crate::owners::*;
+use crate::text::lines;
+use crate::trailers::*;
+use crate::when::*;
+
+// ---- when.rs
+
+#[test]
+#[partial]
+fn times_print_and_read_back() {
+    assert_eq!(format_rfc3339(0), "1970-01-01T00:00:00Z");
+    assert_eq!(format_rfc3339(1_796_076_845), "2026-11-30T22:14:05Z");
+    assert_eq!(format_rfc3339(-1), "1969-12-31T23:59:59Z");
+    assert_eq!(parse_rfc3339("2026-11-30T22:14:05Z"), Some(1_796_076_845));
+    assert_eq!(parse_rfc3339("2026-11-30T23:14:05.25+01:00"), Some(1_796_076_845));
+    assert_eq!(parse_rfc3339("2026-02-30T00:00:00Z"), None);
+    assert_eq!(parse_rfc3339("2026-11-30"), None);
+    assert_eq!(parse_rfc3339("2026-11-30T22:14:05"), None);
+    // The ends of i64 print without overflow.
+    assert!(format_rfc3339(i64::MIN).starts_with('-'));
+    assert!(format_rfc3339(i64::MAX).ends_with('Z'));
+}
+
+#[test]
+#[partial]
+fn a_when_date_is_a_full_date_or_a_time() {
+    assert_eq!(WhenDate::parse("1970-01-02"), Some(WhenDate::Date(1)));
+    assert_eq!(WhenDate::parse("2026"), None);
+    assert_eq!(WhenDate::parse("2026-09"), None);
+    assert_eq!(WhenDate::parse("2026-02-30"), None);
+    assert_eq!(WhenDate::parse("main"), None);
+    assert_eq!(WhenDate::parse("deadbeef12"), None);
+    assert_eq!(WhenDate::parse("1970-01-01T00:00:10Z"), Some(WhenDate::Time(10)));
+    let day = WhenDate::Date(1);
+    assert_eq!((day.lower_unix(), day.upper_unix()), (86_400, 2 * 86_400 - 1));
+    let time = WhenDate::Time(10);
+    assert_eq!((time.lower_unix(), time.upper_unix()), (10, 10));
+    // Where the twin would overflow, the bounds stop at the ends of i64.
+    assert_eq!(WhenDate::Date(i64::MAX).upper_unix(), i64::MAX - 1);
+    assert_eq!(WhenDate::Date(i64::MIN).lower_unix(), i64::MIN);
+}
+
+#[test]
+#[partial]
+fn month_keys() {
+    assert_eq!(month_key(0), "1970-01");
+    assert_eq!(month_key(-1), "1969-12");
+    assert_eq!(month_key(1_797_567_602), "2026-12");
+    assert_eq!(&month_key(i64::MIN)[..4], "0000");
+    assert_eq!(&month_key(i64::MAX)[..4], "9999");
+}
+
+// ---- glob.rs
+
+#[test]
+#[partial]
+fn globs_match_as_the_reference_documents() {
+    assert!(path_glob_match("src", "src/a/b.rs"));
+    assert!(path_glob_match("src/*.rs", "src/a.rs"));
+    assert!(!path_glob_match("src/*.rs", "src/a/b.rs"));
+    assert!(!path_glob_match("*.rs", "src/a.rs"));
+    assert!(path_glob_match("**/*.rs", "src/a.rs"));
+    assert!(path_glob_match("**/*.rs", "a.rs"));
+    assert!(path_glob_match("./src//a.rs", "src/a.rs"));
+    assert!(!path_glob_match("src/a", "src/ab"));
+    assert!(path_glob_match("", "anything"));
+}
+
+#[test]
+#[partial]
+fn prefixes_stop_at_the_first_wildcard() {
+    assert_eq!(path_glob_prefix("src/net/*/mod.rs"), "src/net");
+    assert_eq!(path_glob_prefix("**/*.rs"), "");
+    assert_eq!(path_glob_prefix("/src//a.rs"), "src/a.rs");
+    assert_eq!(path_glob_prefix("*"), "");
+    assert_eq!(path_glob_prefix(""), "");
+    assert_eq!(path_glob_segments("a//./b/"), 2);
+}
+
+// ---- contrib.rs
+
+#[test]
+#[partial]
+fn commit_kinds_combine_conservatively() {
+    use AuthorKind::*;
+    assert_eq!(combine_kinds(&[]), Unknown);
+    assert_eq!(combine_kinds(&[Unknown]), Unknown);
+    assert_eq!(combine_kinds(&[Ai, Unknown]), Ai);
+    assert_eq!(combine_kinds(&[Human]), Human);
+    assert_eq!(combine_kinds(&[Human, Ai]), Mixed);
+    assert_eq!(combine_kinds(&[Mixed, Unknown]), Mixed);
+}
+
+#[test]
+#[partial]
+fn agent_and_model_filters() {
+    assert!(tool_matches("claude", "Claude"));
+    assert!(tool_matches("claude", "Claude Code"));
+    assert!(tool_matches("Claude Code", "claude-code"));
+    assert!(!tool_matches("claude", "Claudette"));
+    assert!(!tool_matches("code claude", "Claude Code"));
+    assert!(!tool_matches("", "Claude"));
+    assert!(!tool_matches("a b c", "a b"));
+
+    assert!(model_matches("claude-3-opus", "Claude-3-Opus"));
+    assert!(model_matches("anthropic/claude-3-opus", "claude-3-opus"));
+    assert!(model_matches("claude-3-opus", "anthropic/claude-3-opus"));
+    assert!(model_matches("anthropic/claude*", "anthropic/claude-fable-5-2"));
+    assert!(model_matches("anthropic/claude*", "claude-fable-5-2"));
+    assert!(model_matches("claude*", "anthropic/claude-fable-5-2"));
+    assert!(!model_matches("openai/gpt*", "anthropic/claude-fable-5-2"));
+    assert!(!model_matches("claude-3", "claude-3-opus"));
+    assert!(!model_matches("openai/claude-3-opus", "anthropic/claude-3-opus"));
+}
+
+#[test]
+#[partial]
+fn kinds_and_signals_have_stable_codes() {
+    for kind in [AuthorKind::Human, AuthorKind::Ai, AuthorKind::Mixed, AuthorKind::Unknown] {
+        assert_eq!(AuthorKind::from_code(kind.code()), Some(kind));
+        assert_eq!(AuthorKind::parse(kind.as_str()), Some(kind));
+    }
+    assert_eq!(AuthorKind::from_code(4), None);
+    assert!(AuthorKind::Human.code() < AuthorKind::Ai.code() && AuthorKind::Mixed.code() < AuthorKind::Unknown.code());
+    let names = [SIGNAL_CO_AUTHORED, SIGNAL_ASSISTED, SIGNAL_AI_ASSISTED, SIGNAL_GIT_AI_NOTE];
+    for (i, name) in names.iter().enumerate() {
+        assert_eq!(signal_code(name), Some(i as u8));
+        assert_eq!(signal_from_code(i as u8), Some(*name));
+    }
+    assert_eq!(signal_code("signed-off-by"), None);
+    assert_eq!(signal_from_code(9), None);
+}
+
+#[test]
+#[partial]
+fn tokens_split_letters_from_digits() {
+    assert_eq!(tokens("GPT-4o mini"), ["gpt", "4", "o", "mini"]);
+    assert_eq!(tokens("claude3"), ["claude", "3"]);
+    assert_eq!(tokens("  \u{e9}\u{e9} "), Vec::<String>::new());
+    assert_eq!(parse_person("Ada <ada@example.test>"), Some((Some("Ada".into()), Some("ada@example.test".into()))));
+    assert_eq!(parse_person("\"Ada\" <>"), Some((Some("Ada".into()), None)));
+    assert_eq!(parse_person(">x<"), None);
+    assert_eq!(parse_person("no brackets"), None);
+}
+
+// ---- trailers.rs
+
+#[partial]
+fn one(message: &str) -> Signal {
+    let mut all = parse_trailers(message);
+    assert_eq!(all.len(), 1);
+    all.remove(0)
+}
+
+#[test]
+#[partial]
+fn a_message_without_trailers_gives_no_signal() {
+    assert!(parse_trailers("").is_empty());
+    assert!(parse_trailers("Fix the cache").is_empty());
+    assert!(parse_trailers("Fix the cache\n\nIt went stale.\n").is_empty());
+    assert!(parse_trailers("Fix\n\nSigned-off-by: Ada <ada@example.test>\n").is_empty());
+    assert!(parse_trailers("Co-authored-by: Bot <bot@example.test>").is_empty());
+    assert!(parse_trailers("Fix\n\nCo-authored-by:\nAssisted-by:   \n").is_empty());
+}
+
+#[test]
+#[partial]
+fn a_human_co_author_is_human_tier_three() {
+    let s = one("Fix\n\nCo-authored-by: Grace Fixture <grace@example.test>\n");
+    assert_eq!(
+        s,
+        Signal {
+            kind: AuthorKind::Human,
+            name: Some("Grace Fixture".into()),
+            email: Some("grace@example.test".into()),
+            tool: None,
+            model: None,
+            signal: "co-authored-by",
+            tier: 3,
+        }
+    );
+    let s = one("Fix\n\nCO-AUTHORED-BY: Grace\n");
+    assert_eq!(s.name.as_deref(), Some("Grace"));
+    assert_eq!(s.email, None);
+    assert_eq!(s.kind, AuthorKind::Human);
+}
+
+#[test]
+#[partial]
+fn known_ai_co_authors_are_ai_tier_three() {
+    for value in [
+        "Claude <noreply@anthropic.com>",
+        "Claude Fable 5.2 <noreply@anthropic.com>",
+        "Claude Code <claude-code@example.test>",
+        "Someone <noreply@anthropic.com>",
+        "Copilot <198982749+Copilot@users.noreply.github.com>",
+        "GitHub Copilot <copilot@github.com>",
+        "Cursor Agent <cursoragent@cursor.com>",
+        "Codex <codex@openai.com>",
+        "Gemini <gemini@example.test>",
+        "devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>",
+        "Devin AI <devin@example.test>",
+        "aider (gpt-4o) <noreply@aider.chat>",
+        "google-labs-jules[bot] <161369871+google-labs-jules[bot]@users.noreply.github.com>",
+        "Claude",
+    ] {
+        let mut message = String::from("Fix\n\nCo-Authored-By: ");
+        message.push_str(value);
+        message.push('\n');
+        let s = one(&message);
+        assert_eq!(s.kind, AuthorKind::Ai);
+        assert_eq!(s.tier, 3);
+        assert_eq!(s.signal, "co-authored-by");
+        assert_eq!(s.tool, s.name);
+        assert_eq!(s.model, None);
+    }
+}
+
+#[test]
+#[partial]
+fn people_who_share_a_name_or_an_employer_with_a_tool_stay_human() {
+    for value in [
+        "Claude Monet <claude@example.test>",
+        "Devin Smith <devin.smith@example.test>",
+        "Jules Verne <jules@example.test>",
+        "Jane Doe <jane@anthropic.example>",
+        "Curtis Sor <curtis@example.test>",
+    ] {
+        let mut message = String::from("Fix\n\nCo-authored-by: ");
+        message.push_str(value);
+        message.push('\n');
+        let s = one(&message);
+        assert_eq!(s.kind, AuthorKind::Human);
+        assert_eq!(s.tool, None);
+    }
+}
+
+#[test]
+#[partial]
+fn an_automation_account_that_is_not_a_known_ai_is_unknown() {
+    for value in [
+        "Example Bot <bot@example.test>",
+        "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>",
+    ] {
+        let mut message = String::from("Fix\n\nCo-authored-by: ");
+        message.push_str(value);
+        message.push('\n');
+        let s = one(&message);
+        assert_eq!(s.kind, AuthorKind::Unknown);
+        assert_eq!(s.tier, 3);
+        assert!(s.name.is_some() && s.email.is_some());
+    }
+}
+
+#[test]
+#[partial]
+fn assisted_by_with_agent_and_model_is_ai_tier_two() {
+    let s = one("Fix\n\nAssisted-by: Claude:claude-3-opus coccinelle sparse\n");
+    assert_eq!(
+        s,
+        Signal {
+            kind: AuthorKind::Ai,
+            name: None,
+            email: None,
+            tool: Some("Claude".into()),
+            model: Some("claude-3-opus".into()),
+            signal: "assisted-by",
+            tier: 2,
+        }
+    );
+    let s = one("Fix\n\nassisted-by: Claude Code:anthropic/claude-fable-5-2 [sparse]\n");
+    assert_eq!(s.tool.as_deref(), Some("Claude Code"));
+    assert_eq!(s.model.as_deref(), Some("anthropic/claude-fable-5-2"));
+    assert_eq!(s.tier, 2);
+}
+
+#[test]
+#[partial]
+fn assisted_by_free_text_is_tier_three() {
+    let s = one("Fix\n\nAssisted-by: Example Bot\n");
+    assert_eq!(s.kind, AuthorKind::Ai);
+    assert_eq!(s.tier, 3);
+    assert_eq!(s.tool.as_deref(), Some("Example Bot"));
+    assert_eq!(s.model, None);
+    let s = one("Fix\n\nAssisted-by: Grace Fixture <grace@example.test>\n");
+    assert_eq!(s.kind, AuthorKind::Human);
+    assert_eq!(s.name.as_deref(), Some("Grace Fixture"));
+    assert_eq!(s.tool, None);
+    let s = one("Fix\n\nAssisted-by: https://example.test/tool\n");
+    assert_eq!((s.tier, s.model), (3, None));
+    let s = one("Fix\n\nAssisted-by: note: see the thread\n");
+    assert_eq!((s.tier, s.model), (3, None));
+}
+
+#[test]
+#[partial]
+fn ai_assisted_by_is_always_ai() {
+    let s = one("Fix\n\nai-assisted-by: Example Assistant\n");
+    assert_eq!(s.kind, AuthorKind::Ai);
+    assert_eq!((s.signal, s.tier), ("ai-assisted-by", 3));
+    assert_eq!(s.tool.as_deref(), Some("Example Assistant"));
+    let s = one("Fix\n\nAI-Assisted-By: codex:gpt-5\n");
+    assert_eq!((s.tier, s.model.as_deref()), (2, Some("gpt-5")));
+    let s = one("Fix\n\nai-assisted-by: Helper <helper@example.test>\n");
+    assert_eq!(s.kind, AuthorKind::Ai);
+    assert_eq!(s.tool.as_deref(), Some("Helper"));
+}
+
+#[test]
+#[partial]
+fn several_trailers_keep_their_order_and_lose_exact_repeats() {
+    let all = parse_trailers(
+        "Fix\n\nBody text.\n\nCo-authored-by: Grace <grace@example.test>\n\
+         Assisted-by: Claude:claude-3-opus\n\
+         Co-authored-by: Grace <grace@example.test>\n\n\
+         Signed-off-by: Ada <ada@example.test>\r\n\
+         Co-authored-by: Claude <noreply@anthropic.com>\r\n",
+    );
+    assert_eq!(all.len(), 3);
+    assert_eq!((all[0].kind, all[0].signal), (AuthorKind::Human, "co-authored-by"));
+    assert_eq!((all[1].kind, all[1].signal), (AuthorKind::Ai, "assisted-by"));
+    assert_eq!((all[2].kind, all[2].signal), (AuthorKind::Ai, "co-authored-by"));
+    assert_eq!(all[2].email.as_deref(), Some("noreply@anthropic.com"));
+}
+
+#[test]
+#[partial]
+fn only_the_trailer_block_at_the_end_is_read() {
+    assert!(
+        parse_trailers(
+            "Revert the import\n\nThis drops the line\n\
+             Co-authored-by: Copilot <copilot@github.com>\n\
+             that the import added by mistake.\n"
+        )
+        .is_empty()
+    );
+    assert!(
+        parse_trailers(
+            "Squash\n\n* first\n\nCo-authored-by: Claude <noreply@anthropic.com>\n\n\
+             * second\n\nDone.\n"
+        )
+        .is_empty()
+    );
+    let all = parse_trailers(
+        "Fix\n\nAssisted-by: Copilot\n\nBody text.\n\n\
+         Co-authored-by: Grace <grace@example.test>\n\
+         Reviewed-by: Ada\n  <ada@example.test>\n\
+         (cherry picked from commit 0123456789abcdef)\n\n\
+         Signed-off-by: Ada <ada@example.test>\n\n",
+    );
+    assert_eq!(all.len(), 1);
+    assert_eq!((all[0].kind, all[0].signal), (AuthorKind::Human, "co-authored-by"));
+}
+
+#[test]
+#[partial]
+fn a_huge_trailer_block_is_capped() {
+    let mut message = String::from("subject\n\n");
+    for i in 0..5_000 {
+        message.push_str("Co-authored-by: n");
+        message.push_str(&i.to_string());
+        message.push_str(" <e");
+        message.push_str(&i.to_string());
+        message.push_str("@x.test>\n");
+    }
+    let all = parse_trailers(&message);
+    assert_eq!(all.len(), MAX_TRAILERS);
+    assert_eq!(all[0].email.as_deref(), Some("e0@x.test"));
+    assert_eq!(all[MAX_TRAILERS - 1].email.as_deref(), Some("e999@x.test"));
+    // Repeats never reach the cap, so they are all read.
+    let mut message = String::from("subject\n\n");
+    for i in 0..20_000 {
+        message.push_str("Co-authored-by: n");
+        message.push_str(&(i % 500).to_string());
+        message.push_str(" <e@x.test>\n");
+    }
+    assert_eq!(parse_trailers(&message).len(), 500);
+}
+
+#[test]
+#[partial]
+fn odd_trailer_input_does_not_panic() {
+    for message in [
+        "\n\n\n",
+        "a\n:\n::\n<>\n",
+        "a\nCo-authored-by: <\n",
+        "a\nCo-authored-by: >x<\n",
+        "a\nCo-authored-by: <>\n",
+        "a\nAssisted-by: :\n",
+        "a\nAssisted-by: :model\n",
+        "a\nAssisted-by: agent:\n",
+        "a\nCo-authored-by: \u{fffd}\u{fffd} <\u{e9}@\u{e9}>\n",
+    ] {
+        let _ = parse_trailers(message);
+    }
+    let s = one("a\nCo-authored-by: <>\n");
+    assert_eq!((s.name, s.email), (None, None));
+}
+
+#[test]
+#[partial]
+fn lines_split_as_str_lines() {
+    for text in ["", "a", "a\n", "a\r\n", "a\r", "\n\n", "a\r\nb\rc\n\r\n", "\r", "x\n\ry"] {
+        let ours = lines(text);
+        let theirs: Vec<&str> = text.lines().collect();
+        assert_eq!(ours, theirs);
+    }
+}
+
+// ---- mailmap.rs
+
+#[partial]
+fn pair(a: &str, b: &str) -> (String, String) {
+    (String::from(a), String::from(b))
+}
+
+#[test]
+#[partial]
+fn the_four_mailmap_forms() {
+    let map = Mailmap::parse(
+        "# comment\n\
+         \n\
+         Proper One <one@example.test>\n\
+         <two.new@example.test> <two.old@example.test>\n\
+         Proper Three <three.new@example.test> <three.old@example.test>\n\
+         Proper Four <four.new@example.test> Commit Four <shared@example.test>\n\
+         Proper Five <five.new@example.test> Commit Five <shared@example.test>\n",
+    );
+    assert_eq!(map.resolve("whatever", "one@example.test"), pair("Proper One", "one@example.test"));
+    assert_eq!(map.resolve("Two", "two.old@example.test"), pair("Two", "two.new@example.test"));
+    assert_eq!(map.resolve("x", "THREE.OLD@example.test"), pair("Proper Three", "three.new@example.test"));
+    assert_eq!(map.resolve("commit four", "shared@example.test"), pair("Proper Four", "four.new@example.test"));
+    assert_eq!(map.resolve("Commit Five", "shared@example.test"), pair("Proper Five", "five.new@example.test"));
+    assert_eq!(map.resolve("Someone Else", "shared@example.test"), pair("Someone Else", "shared@example.test"));
+    assert_eq!(map.resolve("Ada", "ada@example.test"), pair("Ada", "ada@example.test"));
+    assert_eq!(Mailmap::parse(""), Mailmap::default());
+    assert!(Mailmap::parse("").is_empty());
+}
+
+#[test]
+#[partial]
+fn identity_rows_say_what_the_table_can_hold() {
+    let map = Mailmap::parse(
+        "Proper One <One@Example.test>\n\
+         <two.new@example.test> <two.old@example.test>\n\
+         Proper Three <three.new@example.test> <three.old@example.test>\n\
+         Proper Four <four.new@example.test> Commit Four <shared@example.test>\n\
+         Proper Five <five.new@example.test> Commit Five <shared@example.test>\n\
+         Proper Six <six.new@example.test> Six A <six.old@example.test>\n\
+         Proper Six <six.new@example.test> Six B <six.old@example.test>\n",
+    );
+    let rows = map.identities();
+    let got: Vec<(String, String, String)> =
+        rows.iter().map(|r| (r.email.clone(), r.canonical_name.clone(), r.canonical_email.clone())).collect();
+    let want: Vec<(String, String, String)> = vec![
+        (String::from("one@example.test"), String::from("Proper One"), String::from("One@Example.test")),
+        (String::from("six.old@example.test"), String::from("Proper Six"), String::from("six.new@example.test")),
+        (String::from("three.old@example.test"), String::from("Proper Three"), String::from("three.new@example.test")),
+        (String::from("two.old@example.test"), String::new(), String::from("two.new@example.test")),
+    ];
+    assert_eq!(got, want);
+}
+
+#[test]
+#[partial]
+fn later_mailmap_lines_replace_what_they_state() {
+    let map = Mailmap::parse(
+        "First Name <a@example.test>\n\
+         <canonical@example.test> <a@example.test>\n\
+         Second Name <a@example.test>\n",
+    );
+    assert_eq!(map.resolve("x", "a@example.test"), pair("Second Name", "canonical@example.test"));
+}
+
+#[test]
+#[partial]
+fn malformed_mailmap_lines_are_skipped() {
+    let map = Mailmap::parse(
+        "no brackets at all\n<>\n<only@example.test>\nName <>\n<a@example.test> <>\n>< <\n\
+         Good <good@example.test>\r\n   # indented comment\n",
+    );
+    assert_eq!(map.identities().len(), 1);
+    assert_eq!(map.resolve("g", "good@example.test").0, "Good");
+}
+
+#[test]
+#[partial]
+fn hostile_mailmap_text_does_not_panic() {
+    for text in ["<", ">", "<<>>", "a <b> c <d> e <f>", "\u{e9}<\u{e9}>\u{e9}<\u{e9}>", "<a><b", "<<a>"] {
+        let map = Mailmap::parse(text);
+        let _ = map.identities();
+        let _ = map.resolve("\u{130}", "\u{130}");
+    }
+}
+
+// ---- owners.rs
+
+#[test]
+#[partial]
+fn codeowners_lines() {
+    let rules = parse_codeowners(
+        "# Owners\n\
+         *       @acme/pricing\n\
+         \n\
+         /proto/ @acme/platform grace@example.test @acme/platform # inline comment\n\
+         docs/a\\ file.md @ada\n\
+         /vendor/\n\
+         [Section name] @default\n\
+         ^[Optional]\n\
+         \t#indented comment\n\
+         *.rs @rustaceans#not-a-comment\n",
+    );
+    assert_eq!(rules.len(), 5);
+    let lines: Vec<u32> = rules.iter().map(|r| r.line).collect();
+    assert_eq!(lines, [2, 4, 5, 6, 10]);
+    assert_eq!(rules[0].pattern, "*");
+    assert_eq!(rules[0].owners, ["@acme/pricing"]);
+    assert_eq!(rules[1].pattern, "/proto/");
+    assert_eq!(rules[1].owners, ["@acme/platform", "grace@example.test"]);
+    assert_eq!(rules[2].pattern, "docs/a\\ file.md");
+    assert_eq!(rules[3].owners, Vec::<String>::new());
+    assert_eq!(rules[4].owners, ["@rustaceans#not-a-comment"]);
+    assert!(parse_codeowners("").is_empty());
+    assert!(parse_codeowners("\\\n\\ \n").len() <= 2);
+}
+
+#[test]
+#[partial]
+fn owner_rows_are_one_per_owner_and_one_for_none() {
+    let rules = parse_codeowners("*  @a @b\n/vendor/\n");
+    let rows: Vec<(u32, String, String)> =
+        owner_rows(&rules).into_iter().map(|r| (r.ord, r.pattern, r.owner)).collect();
+    assert_eq!(
+        rows,
+        [
+            (1, String::from("*"), String::from("@a")),
+            (1, String::from("*"), String::from("@b")),
+            (2, String::from("/vendor/"), String::new()),
+        ]
+    );
+}
+
+#[test]
+#[partial]
+fn the_last_matching_pattern_wins() {
+    let rules = parse_codeowners(
+        "*            @everyone\n\
+         *.rs         @rust\n\
+         /docs/       @writers\n\
+         docs/*       @docs-top\n\
+         apps/        @apps\n\
+         /src/gen/**  @gen\n\
+         **/logs      @logs\n\
+         /vendor/\n\
+         a\\ b.md     @spaces\n",
+    );
+    let owner = |path: &str| owners_of(&rules, path).join(",");
+    assert_eq!(owner("README.md"), "@everyone");
+    assert_eq!(owner("src/lib.rs"), "@rust");
+    assert_eq!(owner("docs/guide/a.md"), "@writers");
+    assert_eq!(owner("docs/a.md"), "@docs-top");
+    assert_eq!(owner("x/apps/y/z.txt"), "@apps");
+    assert_eq!(owner("apps"), "@everyone");
+    assert_eq!(owner("src/gen/a/b.rs"), "@gen");
+    assert_eq!(owner("build/logs/x.txt"), "@logs");
+    assert_eq!(owner("build/logs"), "@logs");
+    assert_eq!(owner("vendor/x.rs"), "");
+    assert_eq!(owning_rule(&rules, "vendor/x.rs").map(|r| r.line), Some(8));
+    assert_eq!(owner("deep/a b.md"), "@spaces");
+    assert_eq!(owning_rule(&[], "a").map(|r| r.line), None);
+    assert_eq!(owners_of(&parse_codeowners("/only/ @x\n"), "other/file"), Vec::<String>::new());
+}

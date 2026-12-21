@@ -1,0 +1,307 @@
+//! `.mailmap`: the canonical name and address of a commit's author. The twin's
+//! `mailmap.rs`, git's four forms:
+//!
+//! ```text
+//! Proper Name <commit@email>
+//! <proper@email> <commit@email>
+//! Proper Name <proper@email> <commit@email>
+//! Proper Name <proper@email> Commit Name <commit@email>
+//! ```
+//!
+//! Addresses and commit names match without regard to case (Unicode lowercase, as the
+//! twin's `to_lowercase`). A later line replaces what an earlier one states for the
+//! same key. Entries are kept sorted by lowercased address, and each entry's names by
+//! lowercased name; lookups halve.
+
+use crate::text::lines;
+use std::cmp::Ordering;
+
+ghost { from native.List use get_elem? };
+
+/// What a line maps to: a name, an address, or both.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+struct Target {
+    name: Option<String>,
+    email: Option<String>,
+}
+
+impl Target {
+    fn none() -> Target {
+        Target { name: None, email: None }
+    }
+}
+
+/// Everything the file says about one commit address.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+struct Entry {
+    /// Lowercased.
+    email: String,
+    /// The address as the last line naming it wrote it.
+    written: String,
+    /// What the forms without a commit name say.
+    general: Option<Target>,
+    /// By lowercased commit name, sorted.
+    by_name: Vec<(String, Target)>,
+}
+
+impl Entry {
+    fn empty() -> Entry {
+        Entry { email: String::new(), written: String::new(), general: None, by_name: Vec::new() }
+    }
+}
+
+/// A parsed `.mailmap`.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Mailmap {
+    /// Sorted by `email`, each once.
+    entries: Vec<Entry>,
+}
+
+impl Default for Mailmap {
+    fn default() -> Mailmap {
+        Mailmap { entries: Vec::new() }
+    }
+}
+
+/// One row of the reference's `identity` table: a commit address and who it is.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Identity {
+    /// Lowercased.
+    pub email: String,
+    pub canonical_name: String,
+    pub canonical_email: String,
+}
+
+/// `before <inside> after` at the first `<` and the first `>` after it.
+fn split_angle(text: &str) -> Option<(&str, &str, &str)> {
+    let open = text.find('<')?;
+    let tail = text.get(open..)?;
+    let close = tail.find('>')?;
+    Some((text.get(..open)?, tail.get(1..close)?, tail.get(close + 1..)?))
+}
+
+fn some(text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() { None } else { Some(String::from(text)) }
+}
+
+/// Where the entry for `email` is (`Ok`), or where it would go (`Err`).
+fn find_entry(entries: &[Entry], email: &str) -> Result<usize, usize>
+    ensures { (i : ℕ) → result ≡ Ok i → i < length entries.now }
+    ensures { (i : ℕ) → result ≡ Err i → i ≤ length entries.now }
+    ensures found { (i : ℕ) (e : _) → result ≡ Ok i → get_elem? entries.now i ≡ Some e → e.email ≡ email.now }
+{
+    let mut lo = 0;
+    let mut hi = entries.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match entries[mid].email.as_bytes().cmp(email.as_bytes()) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// Where the target for commit name `name` is (`Ok`), or where it would go (`Err`).
+fn find_name(names: &[(String, Target)], name: &str) -> Result<usize, usize>
+    ensures { (i : ℕ) → result ≡ Ok i → i < length names.now }
+    ensures { (i : ℕ) → result ≡ Err i → i ≤ length names.now }
+    ensures found { (i : ℕ) (e : _) → result ≡ Ok i → get_elem? names.now i ≡ Some e → e.0 ≡ name.now }
+{
+    let mut lo = 0;
+    let mut hi = names.len();
+    'halve: while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        match names[mid].0.as_bytes().cmp(name.as_bytes()) {
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+            Ordering::Equal => return Ok(mid),
+        }
+    }
+    Err(lo)
+}
+
+/// `slot` with what `target` states put over it.
+fn fill(slot: Target, target: Target) -> Target {
+    let name = match target.name {
+        Some(name) => Some(name),
+        None => slot.name,
+    };
+    let email = match target.email {
+        Some(email) => Some(email),
+        None => slot.email,
+    };
+    Target { name, email }
+}
+
+/// `entry` with one line's `target` for `commit_name` (or for every name) put in.
+fn put(entry: Entry, commit_name: Option<String>, target: Target) -> Entry {
+    let mut entry = entry;
+    match commit_name {
+        Some(name) => {
+            let name = name.to_lowercase();
+            match find_name(entry.by_name.as_slice(), name.as_str()) {
+                Ok(slot) => {
+                    let old = std::mem::replace(&mut entry.by_name[slot].1, Target::none());
+                    entry.by_name[slot].1 = fill(old, target);
+                }
+                Err(slot) => {
+                    entry.by_name.insert(slot, (name, fill(Target::none(), target)));
+                }
+            }
+        }
+        None => {
+            let old = match std::mem::replace(&mut entry.general, None) {
+                Some(old) => old,
+                None => Target::none(),
+            };
+            entry.general = Some(fill(old, target));
+        }
+    }
+    entry
+}
+
+/// Whether two targets say the same.
+fn same_target(a: &Target, b: &Target) -> bool {
+    same_text(&a.name, &b.name) && same_text(&a.email, &b.email)
+}
+
+fn same_text(a: &Option<String>, b: &Option<String>) -> bool {
+    match a {
+        None => match b {
+            None => true,
+            Some(_) => false,
+        },
+        Some(x) => match b {
+            None => false,
+            Some(y) => x.as_bytes() == y.as_bytes(),
+        },
+    }
+}
+
+impl Mailmap {
+    /// Reads a `.mailmap`. Lines that fit none of the four forms are skipped, as git
+    /// skips them.
+    pub fn parse(text: &str) -> Mailmap {
+        let mut map = Mailmap::default();
+        let all = lines(text);
+        'lines: for i in 0..all.len() {
+            let line = all[i].trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (name1, email1, rest) = match split_angle(line) {
+                Some(parts) => parts,
+                None => continue,
+            };
+            let name1 = some(name1);
+            let email1 = email1.trim();
+            let (target, commit_name, commit_email) = match split_angle(rest) {
+                Some((name2, email2, _)) => (Target { name: name1, email: some(email1) }, some(name2), email2.trim()),
+                None => (Target { name: name1, email: None }, None, email1),
+            };
+            if commit_email.is_empty() || (target.name.is_none() && target.email.is_none()) {
+                continue;
+            }
+            let key = commit_email.to_lowercase();
+            let at = match find_entry(map.entries.as_slice(), key.as_str()) {
+                Ok(at) => at,
+                Err(at) => {
+                    let mut fresh = Entry::empty();
+                    fresh.email = key;
+                    map.entries.insert(at, fresh);
+                    at
+                }
+            };
+            if at < map.entries.len() {
+                let mut entry = std::mem::replace(&mut map.entries[at], Entry::empty());
+                entry.written = String::from(commit_email);
+                map.entries[at] = put(entry, commit_name, target);
+            }
+        }
+        map
+    }
+
+    /// True when the file maps nothing.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ true ↔ length self.now.entries ≡ 0 }
+    {
+        self.entries.is_empty()
+    }
+
+    /// The canonical (name, email) of a commit's (name, email): the mapping for that
+    /// name at that address, else the mapping for the address, else unchanged.
+    pub fn resolve(&self, name: &str, email: &str) -> (String, String) {
+        let key = email.to_lowercase();
+        let entry = match find_entry(self.entries.as_slice(), key.as_str()) {
+            Ok(at) => &self.entries[at],
+            Err(_) => return (String::from(name), String::from(email)),
+        };
+        let lowered = name.to_lowercase();
+        let target = match find_name(entry.by_name.as_slice(), lowered.as_str()) {
+            Ok(at) => Some(&entry.by_name[at].1),
+            Err(_) => match &entry.general {
+                Some(general) => Some(general),
+                None => None,
+            },
+        };
+        match target {
+            Some(target) => (
+                match &target.name {
+                    Some(n) => n.clone(),
+                    None => String::from(name),
+                },
+                match &target.email {
+                    Some(e) => e.clone(),
+                    None => String::from(email),
+                },
+            ),
+            None => (String::from(name), String::from(email)),
+        }
+    }
+
+    /// The `identity` rows: one per commit address whose mapping does not depend on the
+    /// commit name, sorted by address. An address that two people share (lines with
+    /// different commit names that disagree) has no row.
+    pub fn identities(&self) -> Vec<Identity>
+        ensures { length result ≤ length self.now.entries }
+    {
+        let mut rows: Vec<Identity> = Vec::new();
+        'entries: for i in 0..self.entries.len() {
+            let entry = &self.entries[i];
+            let target = match &entry.general {
+                Some(general) => general,
+                None => {
+                    if entry.by_name.is_empty() {
+                        continue;
+                    }
+                    let first = &entry.by_name[0].1;
+                    let mut agree = true;
+                    'names: for j in 0..entry.by_name.len() {
+                        if !same_target(&entry.by_name[j].1, first) {
+                            agree = false;
+                        }
+                    }
+                    if !agree {
+                        continue;
+                    }
+                    first
+                }
+            };
+            rows.push(Identity {
+                email: entry.email.clone(),
+                canonical_name: match &target.name {
+                    Some(n) => n.clone(),
+                    None => String::new(),
+                },
+                canonical_email: match &target.email {
+                    Some(e) => e.clone(),
+                    None => entry.written.clone(),
+                },
+            });
+        }
+        rows
+    }
+}

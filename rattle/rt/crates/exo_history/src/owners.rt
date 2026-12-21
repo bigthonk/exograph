@@ -1,0 +1,318 @@
+//! `CODEOWNERS`: the rule lines of the file, the rows of the catalog's `owner` table,
+//! and which rule owns a path. The twin's `owners.rs`.
+//!
+//! [`owners_of`] is the twin's reading of "the last matching pattern wins" with
+//! GitHub's pattern rules. Patterns are matched by keeping, for each prefix of the
+//! pattern, whether it matches what has been read so far (as `glob.rt` does), where the
+//! twin backtracks; the differential tests check that they agree.
+
+use crate::text::lines;
+
+ghost { use Rattle.exo_history_rt.specs.Owners as os };
+
+/// Where `CODEOWNERS` is looked for, in the order GitHub uses. The first one found wins.
+pub const CODEOWNERS_PATHS: [&str; 3] = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
+
+/// One rule line of a `CODEOWNERS` file.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct OwnerLine {
+    /// 1-based line number in the file: the `ord` of the `owner` rows.
+    pub line: u32,
+    pub pattern: String,
+    /// In the order written, each once.
+    pub owners: Vec<String>,
+}
+
+/// One row of the reference's `owner` table.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct OwnerRow {
+    pub ord: u32,
+    pub pattern: String,
+    /// `@org/team`, `@user` or an email; `''` records a line that names none.
+    pub owner: String,
+}
+
+/// Splits a line at whitespace, keeping `\ ` inside a word.
+fn codeowners_words(line: &str) -> Vec<String> {
+    let mut chars: Vec<char> = Vec::new();
+    for c in line.chars() {
+        chars.push(c);
+    }
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut i = 0;
+    'walk: while i < chars.len() {
+        let c = chars[i];
+        let next_is_blank = i + 1 < chars.len() && chars[i + 1].is_whitespace();
+        if c == '\\' && next_is_blank {
+            current.push(c);
+            current.push(chars[i + 1]);
+            i += 2;
+        } else {
+            if c.is_whitespace() {
+                if !current.is_empty() {
+                    words.push(std::mem::replace(&mut current, String::new()));
+                }
+            } else {
+                current.push(c);
+            }
+            i += 1;
+        }
+    }
+    if !current.is_empty() {
+        words.push(current);
+    }
+    words
+}
+
+/// Whether `list` holds `word`.
+fn holds(list: &[String], word: &str) -> bool {
+    for entry in list {
+        if entry.as_bytes() == word.as_bytes() {
+            return true;
+        }
+    }
+    false
+}
+
+/// The rule lines of a `CODEOWNERS` file, in file order. Comments (a `#` at the start
+/// of a line or of a word) and blank lines are skipped, and so are GitLab's section
+/// headers (`[Section]`, `^[Section]`), which are not patterns.
+pub fn parse_codeowners(text: &str) -> Vec<OwnerLine> {
+    let mut out: Vec<OwnerLine> = Vec::new();
+    let mut number: u32 = 0;
+    let all = lines(text);
+    'lines: for k in 0..all.len() {
+        number = number.saturating_add(1);
+        let line = all[k];
+        let words = codeowners_words(line);
+        let mut comment = words.len();
+        'words: for i in 0..words.len() {
+            if words[i].starts_with('#') {
+                comment = i;
+                break;
+            }
+        }
+        if comment == 0 {
+            continue;
+        }
+        let pattern = words[0].clone();
+        if (pattern.starts_with('[') || pattern.starts_with("^[")) && line.contains(']') {
+            continue;
+        }
+        let mut owners: Vec<String> = Vec::new();
+        'owners: for i in 1..comment {
+            if !holds(owners.as_slice(), words[i].as_str()) {
+                owners.push(words[i].clone());
+            }
+        }
+        out.push(OwnerLine { line: number, pattern, owners });
+    }
+    out
+}
+
+/// The `owner` rows of a file's rules: one per owner, and one with `''` for a line
+/// that names none (the table has no row without an owner).
+pub fn owner_rows(rules: &[OwnerLine]) -> Vec<OwnerRow>
+    ensures { length result ≡ os.row_count rules.now }
+{
+    let mut rows: Vec<OwnerRow> = Vec::new();
+    for rule in rules {
+        if rule.owners.is_empty() {
+            rows.push(OwnerRow { ord: rule.line, pattern: rule.pattern.clone(), owner: String::new() });
+        }
+        for owner in rule.owners.as_slice() {
+            rows.push(OwnerRow { ord: rule.line, pattern: rule.pattern.clone(), owner: owner.clone() });
+        }
+    }
+    rows
+}
+
+/// A `CODEOWNERS` pattern, split once.
+#[derive(Clone, Debug, Drop)]
+struct OwnerGlob {
+    /// Segments; `**` stands for any run of directories.
+    segments: Vec<String>,
+    /// The pattern ended with `/`: it names a directory, never a file.
+    dir_only: bool,
+}
+
+/// The parts of `text` between `/`, without the empty ones.
+fn parts(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<&str> = Vec::new();
+    let mut start = 0;
+    'bytes: for i in 0..bytes.len() {
+        if bytes[i] == b'/' {
+            push_part(&mut out, text, start, i);
+            start = i + 1;
+        }
+    }
+    push_part(&mut out, text, start, bytes.len());
+    out
+}
+
+/// Adds `text[start..end]` unless it is empty. Both ends are at a `/` or an end of the
+/// text, so they are character boundaries; `get` checks it anyway.
+fn push_part<'a>(out: &mut Vec<&'a str>, text: &'a str, start: usize, end: usize) {
+    match text.get(start..end) {
+        Some(part) => {
+            if !part.is_empty() {
+                out.push(part);
+            }
+        }
+        None => {}
+    }
+}
+
+fn compile(pattern: &str) -> OwnerGlob {
+    // `\ ` is a space and `\#` a hash; any other backslash escapes the next character.
+    let mut plain = String::new();
+    let mut escaped = false;
+    for c in pattern.chars() {
+        if escaped {
+            plain.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else {
+            plain.push(c);
+        }
+    }
+    let dir_only = plain.ends_with('/');
+    let body = plain.trim_end_matches('/');
+    // As in gitignore: a `/` at the start or in the middle ties the pattern to the root;
+    // without one it matches at any depth.
+    let anchored = body.contains('/');
+    let mut segments: Vec<String> = Vec::new();
+    if !anchored {
+        segments.push(String::from("**"));
+    }
+    let split = parts(body);
+    'parts: for i in 0..split.len() {
+        let part = split[i];
+        let doubled = part == "**" && match segments.last() {
+            Some(last) => last == "**",
+            None => false,
+        };
+        if !doubled {
+            segments.push(String::from(part));
+        }
+    }
+    OwnerGlob { segments, dir_only }
+}
+
+/// Matches one path segment against a pattern in which `*` stands for any run of
+/// bytes, possibly empty, and `?` for one byte. `reach[j]`: the first `j` bytes of the
+/// pattern match the text read so far.
+fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
+    let n = pattern.len();
+    let mut reach: Vec<bool> = Vec::new();
+    reach.push(true);
+    'init: for j in 0..n {
+        let r = reach[j] && pattern[j] == b'*';
+        reach.push(r);
+    }
+    'text: for i in 0..text.len() {
+        let c = text[i];
+        let mut next: Vec<bool> = Vec::new();
+        next.push(false);
+        'row: for j in 0..n {
+            let p = pattern[j];
+            let r = if p == b'*' { next[j] || reach[j + 1] } else { reach[j] && (p == c || p == b'?') };
+            next.push(r);
+        }
+        reach = next;
+    }
+    reach[n]
+}
+
+/// After `at[i]` for a `**` at `i`, `at[i + 1]` too: a `**` may match no segment.
+fn settle(pat: &[String], at: &mut Vec<bool>)
+    requires { length at.old ≡ length pat.now + 1 }
+    ensures { length at.new ≡ length pat.now + 1 }
+{
+    'pat: for i in 0..pat.len() {
+        if at[i] && pat[i] == "**" {
+            at[i + 1] = true;
+        }
+    }
+}
+
+/// `n` times `false`.
+fn falses(n: usize) -> Vec<bool>
+    ensures { length result ≡ n }
+{
+    let mut out: Vec<bool> = Vec::new();
+    'fill: for k in 0..n {
+        out.push(false);
+    }
+    out
+}
+
+impl OwnerGlob {
+    /// GitHub's rules: a match of the whole path is the file; a match of a leading run
+    /// of directories owns everything under them, unless the pattern ends in `/*`
+    /// (direct children only).
+    fn matches(&self, path: &str) -> bool {
+        let pat = &self.segments;
+        let done = pat.len();
+        if done == 0 {
+            return false;
+        }
+        let direct_children = pat[done - 1] == "*";
+        let path_parts = parts(path);
+        let mut at = falses(done + 1);
+        at[0] = true;
+        settle(pat, &mut at);
+        let mut next = falses(done + 1);
+        'path: for i in 0..path_parts.len() {
+            'clear: for k in 0..next.len() {
+                next[k] = false;
+            }
+            'step: for j in 0..done {
+                if at[j] {
+                    if pat[j] == "**" {
+                        next[j] = true;
+                    } else if segment_match(pat[j].as_bytes(), path_parts[i].as_bytes()) {
+                        next[j + 1] = true;
+                    }
+                }
+            }
+            settle(pat, &mut next);
+            std::mem::swap(&mut at, &mut next);
+            if at[done] {
+                let whole = i + 1 == path_parts.len();
+                if whole && !self.dir_only {
+                    return true;
+                }
+                // A directory above the file.
+                if !whole && !direct_children {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// The rule that owns `path`: the last one whose pattern matches it.
+pub fn owning_rule<'a>(rules: &'a [OwnerLine], path: &str) -> Option<&'a OwnerLine> {
+    let mut i = rules.len();
+    'rules: while i > 0 {
+        i -= 1;
+        if compile(rules[i].pattern.as_str()).matches(path) {
+            return Some(&rules[i]);
+        }
+    }
+    None
+}
+
+/// The owners of `path`: those of the last matching rule, empty when none matches or
+/// the rule names none.
+pub fn owners_of(rules: &[OwnerLine], path: &str) -> Vec<String> {
+    match owning_rule(rules, path) {
+        Some(rule) => rule.owners.clone(),
+        None => Vec::new(),
+    }
+}

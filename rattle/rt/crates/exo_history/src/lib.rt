@@ -11,14 +11,21 @@
 //! rows alone.
 //! See `NOTES.md`.
 
+pub mod contrib;
+pub mod trailers;
 pub mod gitload;
+pub mod glob;
 pub mod graph;
 pub mod ingest;
 pub mod lookup;
+pub mod mailmap;
 pub mod oid;
 pub mod order;
+pub mod owners;
 pub mod source;
+pub mod text;
 pub mod walk;
+pub mod when;
 
 pub use graph::{CommitRow, Graph, NONE};
 pub use ingest::{RefStats, build, extend};
@@ -32,3 +39,7 @@ pub use walk::{Range, Walk, reached};
 mod tests;
 #[cfg(test)]
 mod differential;
+#[cfg(test)]
+mod tests_text;
+#[cfg(test)]
+mod differential_text;
