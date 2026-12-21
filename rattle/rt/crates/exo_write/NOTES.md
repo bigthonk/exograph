@@ -80,8 +80,9 @@ They do not compare two independent implementations.
 - An accepted path has no control or invisible character and no backslash, is
   not under `sources/`, and is not under a hidden directory, including
   look-alike spellings. The character loop and the skeleton checks have no
-  contract that names those refusals. The path tests and the differential
-  corpus refuse them.
+  contract that names those refusals. The path tests refuse them, and the
+  differential corpus compares those refusals with the twin, including
+  look-alike `sources` and hidden names and invisible characters.
 - Totality of functions that call `exo_access`, `exo_hash`, `exo_json` or
   `exo_vault`. Those crates have `.rs` roots, so their functions are unconfined
   and callers cannot be `#[total]`.
@@ -110,8 +111,8 @@ output base `$HOME/.cache/bz-exo_write_rt`, and the shared disk cache:
 - `bazel run //rt/crates/exo_write:exo_write_rt.dev` — trial passes
 - `bazel run //rt/crates/exo_write:exo_write_rt.tests.dev` — trial passes
 - `bazel build //rt/crates/exo_write:exo_write_rt` — proved, 40.4 s
-- `bazel test //rt/crates/exo_write:exo_write_rt_test` — 109 passed, 0 failed, 91.3 s
+- `bazel test //rt/crates/exo_write:exo_write_rt_test` — 109 passed, 0 failed, 59.4 s
 
 ## Size
 
-13,148 lines of `.rt`, 52 lines of specs, 129 lines of proofs.
+13,199 lines of `.rt`, 52 lines of specs, 129 lines of proofs.

@@ -46,6 +46,23 @@ fn note_paths_agree_with_the_twin() {
         "a\\b.md",
         "ok.md",
         "n.md",
+        "notes/x.md/",
+        "notes/x",
+        "x.MD",
+        "SOURCES/x.md",
+        "\u{017F}ources/x.md",
+        "\u{0455}ources/x.md",
+        "s\u{043E}urces/x.md",
+        "\u{FE52}git/x.md",
+        "\u{2024}x/y.md",
+        "notes/a\nb.md",
+        "notes/a\0b.md",
+        "notes/a\u{200B}b.md",
+        "notes/a\u{200D}b.md",
+        "notes/a\u{00A0}b.md",
+        "notes/a\u{202E}b.md",
+        "notes/a\u{FE0F}b.md",
+        "notes/.hidden.md",
     ];
     for note in cases {
         same_path(note);
@@ -190,6 +207,12 @@ fn a_leftover_temporary_does_not_change_the_note_on_either_crate() {
         std::fs::read(&ours_path).unwrap(),
         std::fs::read(&twin_path).unwrap()
     );
+    assert!(!dir.join(".ours.md.author-00112233445566ff.tmp").exists());
+    assert!(!dir.join(".twin.md.author-00112233445566ff.tmp").exists());
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "temporary file left visible: {name}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -212,6 +235,34 @@ fn a_failed_write_creates_no_note_on_either_crate() {
     assert_eq!(ours.unwrap_err().code(), twin.unwrap_err().code());
     assert!(!missing.exists());
     assert!(!dir.join("no-such-dir").exists());
+
+    // The rename fails after the temporary file is written: the target is a
+    // non-empty directory. The old entry stays, and the temporary is removed.
+    let ours_dir = dir.join("ours-target");
+    let twin_dir = dir.join("twin-target");
+    std::fs::create_dir(&ours_dir).unwrap();
+    std::fs::create_dir(&twin_dir).unwrap();
+    std::fs::write(ours_dir.join("child"), b"kept").unwrap();
+    std::fs::write(twin_dir.join("child"), b"kept").unwrap();
+    let mut a = Bytes(2);
+    let mut b = Bytes(2);
+    let ours = crate::fsio::write_atomically(&ours_dir, b"new content", "author", &mut a);
+    let twin = exo_write::fsio::write_atomically(&twin_dir, b"new content", "author", &mut b);
+    assert!(ours.is_err(), "{ours:?}");
+    assert!(twin.is_err(), "{twin:?}");
+    let ours = ours.unwrap_err();
+    let twin = twin.unwrap_err();
+    assert_eq!(ours.code(), twin.code());
+    // The two targets sit at different paths, so the messages name different
+    // directories. Both report the failed rename.
+    assert!(ours.to_string().contains("rename onto"), "{ours}");
+    assert!(twin.to_string().contains("rename onto"), "{twin}");
+    assert_eq!(std::fs::read(ours_dir.join("child")).unwrap(), b"kept");
+    assert_eq!(std::fs::read(twin_dir.join("child")).unwrap(), b"kept");
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.ends_with(".tmp"), "temporary file left visible: {name}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
