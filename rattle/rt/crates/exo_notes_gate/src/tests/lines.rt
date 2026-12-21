@@ -141,10 +141,10 @@ pub(super) fn line_text_rs(l: &exo_notes::out::ObsLine) -> String {
 
 /// An author filter, in both crates' types: (id, kind code, principal, agent, model,
 /// person).
-type AuthorSpec = (Option<&'static str>, Option<u8>, Option<&'static str>, Option<&'static str>, Option<&'static str>, Option<&'static str>);
+pub(super) type AuthorSpec = (Option<&'static str>, Option<u8>, Option<&'static str>, Option<&'static str>, Option<&'static str>, Option<&'static str>);
 
 /// A line filter: (kinds, provenance codes, author, since, until, as of).
-type FilterSpec = (Vec<&'static str>, Vec<u8>, Option<AuthorSpec>, Option<&'static str>, Option<&'static str>, Option<&'static str>);
+pub(super) type FilterSpec = (Vec<&'static str>, Vec<u8>, Option<AuthorSpec>, Option<&'static str>, Option<&'static str>, Option<&'static str>);
 
 #[partial]
 fn kind_rt(code: u8) -> AuthorKind {
@@ -162,7 +162,7 @@ fn bytes_of(s: Option<&str>) -> Option<Vec<u8>> {
 }
 
 #[partial]
-fn filter_rt(f: &FilterSpec) -> LineFilter {
+pub(super) fn filter_rt(f: &FilterSpec) -> LineFilter {
     LineFilter {
         kinds: f.0.iter().map(|k| k.as_bytes().to_vec()).collect(),
         provenance: f.1.iter().map(|p| provenance_rt(*p)).collect(),
@@ -182,7 +182,7 @@ fn filter_rt(f: &FilterSpec) -> LineFilter {
 
 #[unconfined]
 #[partial]
-fn filter_rs(f: &FilterSpec) -> exo_notes::lines::LineFilter {
+pub(super) fn filter_rs(f: &FilterSpec) -> exo_notes::lines::LineFilter {
     exo_notes::lines::LineFilter {
         kinds: f.0.iter().map(|k| k.to_string()).collect(),
         provenance: f.1.iter().map(|p| exo_notes::rows::provenance_of(*p).unwrap().unwrap()).collect(),
@@ -202,7 +202,7 @@ fn filter_rs(f: &FilterSpec) -> exo_notes::lines::LineFilter {
 
 /// The filters both crates are asked with.
 #[partial]
-fn filters() -> Vec<FilterSpec> {
+pub(super) fn filters() -> Vec<FilterSpec> {
     let none: Vec<&'static str> = Vec::new();
     let mut out: Vec<FilterSpec> = vec![
         (none.clone(), vec![], None, None, None, None),

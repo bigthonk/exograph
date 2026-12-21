@@ -24,7 +24,8 @@ of pull requests to main, each opened after the previous one merges.
 | 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | done (#156) |
 | 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | done (#165) |
 | 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan`, the author comparisons and `in_write_order` `#[total]` after `exo_vault_rt`'s total derives (#176) | done (#188) |
-| 6 | `authors::parse_record`/`render_record`, `writelog::LineReader` and the users of `store`'s mutexes `#[total]`; author records read back what they write, field by field; `locate`'s base, with `canonicalize` and `symlink_metadata` behind contracts at the IO edge | this PR |
+| 6 | `authors::parse_record`/`render_record`, `writelog::LineReader` and the users of `store`'s mutexes `#[total]`; author records read back what they write, field by field; `locate`'s base, with `canonicalize` and `symlink_metadata` behind contracts at the IO edge | done (#227) |
+| 7 | Functional contracts for `exo_notes_rt`: `author_id`, `implicit_author`, `owners_line`, `Author::actor_name`, `Config::agent`, `Config::legacy_kind` | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -206,7 +207,7 @@ they are `#[total]` too.
   `Debug`, which a `#[total]` mark on them would not cover; `#![total(derives)]` on the
   crate would take in a dozen derived `Debug` and `Drop` impls that do not prove.
 
-### Step 6 (this PR)
+### Step 6 (#227)
 
 - **Totality.** `authors::parse_record` and `render_record` are `#[total]`. Their two
   `format!`s over a `Display` (`exo_access_rt::Error` and `NoteDate`) now format a
@@ -268,6 +269,53 @@ they are `#[total]` too.
   (`specs.kind_text`, `specs.trust_text`).
 - `validate::split_path` cuts through the new `split_bytes` (any bytes, the same loop),
   which `validate::is_resolved` also uses.
+
+### Step 7 (this PR)
+
+`exo_notes_rt` builds its tables from these functions, and asked for contracts that
+say what they return (`specs/Config.antt`):
+
+- `Config::legacy_kind(name)` (new) is `specs.legacy_kind_of`: `specs.text_lookup` of
+  the `[legacy]` map's entries, std's `lookup` with the query `text_cmp name`, which
+  is what `BTreeMap::get` with a `&str` gives. `implicit_author` calls it rather than
+  `legacy.get`.
+- `Config::agent(name)` is `specs.agent_of`: none unless the org has the agent
+  (`exo_access`'s `find_agent`); then its `[agents.<name>]` table, or
+  `specs.default_meta` (`ai`, no model, no harness). It copies the table with the new
+  `AgentMeta::copy` (`result ≡ self`), where it used the derived `Clone`, and builds
+  the default in place, the same value as `AgentMeta::default()`.
+- `author_id(f)` is `specs.id_text (specs.v1_block ...)`: the first 8 hex digits of
+  the SHA-256 (`exo_hash`'s `hex`/`sha256`) of the eight-line block of contract 5.1,
+  an absent field written empty. The block is built with `push_str` where it was one
+  `format!`; the bytes are the same.
+- `implicit_author(config, name)` satisfies `specs.ImplicitAuthor`, field by field:
+  - the kind is `specs.implicit_kind` (`[legacy]`, else the agent's table, else
+    `unknown`);
+  - the id is `author_id` of the version 1 fields (that kind, the principal, the
+    name, no model or harness);
+  - the actor is `specs.implicit_actor` (`person:` for a person of the org, else
+    `agent:`), and the chain is that one actor;
+  - there are no owners, the identity trust is `local`, there is no model, harness or
+    trust, and the origin is `implicit`.
+
+  `identity_text` builds `kind:name` with `push_str` (`specs.identity_text`).
+- `owners_line(chain, owners)` is `specs.owners_text`: for each identity of the chain
+  that has an owner, `id=owner`, joined with `; `. The loop's invariant is in
+  `proofs/Invariants.antt`. It looks up `id.as_str()` and pushes `"="` rather than
+  `'='`, which gives the same bytes.
+- `Author::actor_name` (through `types::name_of`) is `specs.name_part`: the bytes
+  after the first `:`, or all of them. `name_of` splits on `":"` rather than `':'`, so
+  std's contract is a plain byte match (`StartsWith`). `proofs/Names.antt` shows that
+  a first match is the first `:` byte, and that no match means no `:` byte. A `:` is
+  one byte, so its position is a boundary the search looked at. The answer is
+  `types-name_of-returns` in `proofs/Lib.antt`.
+- Planted bugs, each failing the trial or the build:
+  - `legacy_kind` dropping a kind;
+  - `agent`'s default as `human`;
+  - `owners_line` joining with `;`;
+  - `author_id` writing `harness-trust=`;
+  - `implicit_author` defaulting to `mixed`;
+  - `name_of` splitting on `>` (the build: the hand answer no longer checks).
 
 ## Proved
 

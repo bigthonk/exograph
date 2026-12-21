@@ -9,7 +9,7 @@ from Rattle.exo_tls_rt.crate.given use
 from native.List use get_elem?, length
 from RattleGenerated.Prelude use Some, [], ◌∷◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.exo_tls_rt.specs use Offered, entries, extensions_of
+from Rattle.exo_tls_rt.specs use Offered, be16, distinct, entries, extensions_of, write_iv, write_key
 from std.List use map, ◌++◌
 from native.List use take
 from RattleGenerated.Prelude use List
@@ -65,7 +65,11 @@ wire-certificate = record {
 
 abbrev pub impl-TlsStream-S-fill {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → impl-TlsStream-S-fill-given {𝓁, _} g
 impl-TlsStream-S-fill = λ g. record {
-  loop-self = λ now. (now.self.old.pending_at ≤ length now.self.old.pending) × (now.records ≤ 4096);
+  loop-self = λ now. (now.self.old.pending_at ≤ length now.self.old.pending) × (now.records ≤ 4096)
+      × (now.self.old.read_keys.key ≡ write_key now.self.old.read_secret)
+      × (now.self.old.read_keys.iv ≡ write_iv now.self.old.read_secret)
+      × (now.self.old.write_keys.key ≡ write_key now.self.old.write_secret)
+      × (now.self.old.write_keys.iv ≡ write_iv now.self.old.write_secret);
   loop-self-measure = λ now. 4096 - now.records;
 }
 
@@ -77,7 +81,12 @@ impl-Handshake-a-S-next_message = λ g. record {
 
 abbrev pub impl-TlsStream-S-post_handshake_messages {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → impl-TlsStream-S-post_handshake_messages-given {𝓁, _} g
 impl-TlsStream-S-post_handshake_messages = λ g. record {
-  loop-self = λ now. ⊤;
+  -- TlsStream's `keyed` invariant, over the fields that the loop changes.
+  loop-self = λ now.
+      (now.self.old.read_keys.key ≡ write_key now.self.old.read_secret)
+      × (now.self.old.read_keys.iv ≡ write_iv now.self.old.read_secret)
+      × (now.self.old.write_keys.key ≡ write_key now.self.old.write_secret)
+      × (now.self.old.write_keys.iv ≡ write_iv now.self.old.write_secret);
   loop-self-measure = λ now. length now.self.post_handshake;
 }
 
@@ -92,8 +101,12 @@ wire-extensions = record {
   loop-_pass = λ now.
       (now.r.bytes ≡ now.data)
         × (take now.r.pos now.r.bytes.now
-             ≡ extensions_of (map (λ e. e.0) now.out) (map (λ e. e.1.now) now.out));
-  loop-prev = λ now. ⊤;
+             ≡ extensions_of (map (λ e. e.0) now.out) (map (λ e. e.1.now) now.out))
+        × distinct (map (λ e. e.0) now.out);
+  loop-j = λ now.
+      (now.j ≤ length now.out)
+        × ((i : ℕ) → i < now.j → get_elem? (map (λ e. e.0) now.out) i ≡ Some now.kind → ⊥);
+  loop-j-measure = λ now. length now.out - now.j;
 }
 
 abbrev pub wire-server_hello {𝓁} : wire-server_hello-given {𝓁, _}
@@ -102,6 +115,9 @@ wire-server_hello = record {
       (now.i ≤ length now.found)
         × ((k : List ℕ) → now.key ≡ Some k
              → (j : ℕ) × (get_elem? (map (λ e. e.0) now.found) j ≡ Some 51)
-                 × (get_elem? (map (λ e. e.1.now) now.found) j ≡ Some ([ 0, 29, 0, 32 ] ++ k)));
+                 × (get_elem? (map (λ e. e.1.now) now.found) j ≡ Some ([ 0, 29, 0, 32 ] ++ k)))
+        × ((v : ℕ) → now.version ≡ Some v
+             → (j : ℕ) × (get_elem? (map (λ e. e.0) now.found) j ≡ Some 43)
+                 × (get_elem? (map (λ e. e.1.now) now.found) j ≡ Some (be16 v)));
   loop-i-measure = λ now. length now.found - now.i;
 }

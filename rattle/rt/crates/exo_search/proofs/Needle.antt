@@ -1,0 +1,285 @@
+-- Lemmas on needles (`specs/Needle.antt`).
+
+from Prim.Native.Nat use suc, zero
+from native.Nat use not-suc-le-zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, ltb, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌
+from native.List use
+    set, get_or, get_or-drop, get_or-take, length-drop, length-take_of_le, take, drop,
+    get_or-append, get_or-append_right, length-append
+from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.exo_search_rt.specs use
+    utf8_width, Span, Uniform, Lead, AllLe, spell_lo, spell_width, between, pos_lo, SpellAt, FitN, Occurs, Scan, Walk, Heads, AnchorOk, NeedleOk, Cand
+from Rattle.exo_search_rt.types use needle-Needle
+from native.List use get_elem?, get_elem?-eq-get_or
+
+-- A character's UTF-8 is as long as its first byte says.
+pub encode-width : (c : ℕ) → length (encode c) ≡ utf8_width (get_or (encode c) 0 0)
+encode-width c =
+    (elim (ltb c 0x80) as (λ bit. ltb c 0x80 ≡ bit → length (encode c) ≡ utf8_width (get_or (encode c) 0 0)) [
+    | true ↦ λ one. rw (one, encode, utf8_width, one) refl
+    | false ↦ λ wide.
+        let past : 0x80 ≤ c = (ltb-eq-false_iff c 0x80).0 wide in
+        (elim (ltb c 0x800) as (λ bit. ltb c 0x800 ≡ bit → length (encode c) ≡ utf8_width (get_or (encode c) 0 0)) [
+        | true ↦ λ two.
+            let small : c < 0x800 = (ltb-eq-true_iff c 0x800).0 two in
+            let q : c / 0x40 < 32 = omega (small) in
+            let h1 : ltb (0xc0 + c / 0x40) 0x80 ≡ false = (ltb-eq-false_iff (0xc0 + c / 0x40) 0x80).1 (omega) in
+            let h2 : ltb (0xc0 + c / 0x40) 0xe0 ≡ true = (ltb-eq-true_iff (0xc0 + c / 0x40) 0xe0).1 (omega (q)) in
+            rw (wide, two, encode, utf8_width, h1, h2) refl
+        | false ↦ λ big.
+            (elim (ltb c 0x1_0000) as (λ bit. ltb c 0x1_0000 ≡ bit → length (encode c) ≡ utf8_width (get_or (encode c) 0 0)) [
+            | true ↦ λ three.
+                let small : c < 0x1_0000 = (ltb-eq-true_iff c 0x1_0000).0 three in
+                let q : c / 0x1000 < 16 = omega (small) in
+                let h1 : ltb (0xe0 + c / 0x1000) 0x80 ≡ false = (ltb-eq-false_iff (0xe0 + c / 0x1000) 0x80).1 (omega) in
+                let h2 : ltb (0xe0 + c / 0x1000) 0xe0 ≡ false = (ltb-eq-false_iff (0xe0 + c / 0x1000) 0xe0).1 (omega) in
+                let h3 : ltb (0xe0 + c / 0x1000) 0xf0 ≡ true = (ltb-eq-true_iff (0xe0 + c / 0x1000) 0xf0).1 (omega (q)) in
+                rw (wide, big, three, encode, utf8_width, h1, h2, h3) refl
+            | false ↦ λ four.
+                let h1 : ltb (0xf0 + c / 0x4_0000) 0x80 ≡ false = (ltb-eq-false_iff (0xf0 + c / 0x4_0000) 0x80).1 (omega) in
+                let h2 : ltb (0xf0 + c / 0x4_0000) 0xe0 ≡ false = (ltb-eq-false_iff (0xf0 + c / 0x4_0000) 0xe0).1 (omega) in
+                let h3 : ltb (0xf0 + c / 0x4_0000) 0xf0 ≡ false = (ltb-eq-false_iff (0xf0 + c / 0x4_0000) 0xf0).1 (omega) in
+                rw (wide, big, four, encode, utf8_width, h1, h2, h3) refl
+            ]) refl
+        ]) refl
+    ]) refl
+
+-- One more position of width `w` after a span adds `w` to its offset.
+pub span-snoc : (ends pes : List ℕ) (a k off w : ℕ)
+    → Span ends pes k a off → Uniform ends pes (k + a) w → Span ends pes k (suc a) (off + w)
+span-snoc ends pes zero k off w s u =
+    let e : k + 0 ≡ k = omega in
+    let z : off + w - w ≡ 0 = omega (s) in
+    (w, omega, subst (λ x. Uniform ends pes x w) e u, z)
+span-snoc ends pes (suc a) k off w s u =
+    let e : k + suc a ≡ suc k + a = omega in
+    let rest : Span ends pes (suc k) (suc a) (off - s.0 + w) =
+      span-snoc ends pes a (suc k) (off - s.0) w s.3 (subst (λ x. Uniform ends pes x w) e u) in
+    let back : off - s.0 + w ≡ off + w - s.0 = omega (s.1) in
+    (s.0, omega (s.1), s.2, subst (λ x. Span ends pes (suc k) (suc a) x) back rest)
+
+-- A spelling is not empty, and its first byte is the byte where it starts.
+pub spelling-head : (bytes ends : List ℕ) (j : ℕ) → Lead bytes ends → j < length ends
+    → (0 < length (between bytes (spell_lo ends j) (spell_lo ends (j + 1))))
+      × (get_or (between bytes (spell_lo ends j) (spell_lo ends (j + 1))) 0 0 ≡ get_or bytes (spell_lo ends j) 0)
+spelling-head bytes ends j lead lt =
+    let l = lead j lt in
+    let sj : suc j ≡ j + 1 = omega in
+    let lo = spell_lo ends j in
+    let hi = spell_lo ends (j + 1) in
+    let below : lo < hi = subst (λ x. lo < spell_lo ends x) sj l.0 in
+    let fits : hi ≤ length bytes = subst (λ x. spell_lo ends x ≤ length bytes) sj l.1 in
+    let len : length (drop lo (take hi bytes)) ≡ hi - lo =
+      length-drop lo (take hi bytes) ∙ ap (λ n. n - lo) (length-take_of_le hi bytes fits) in
+    let z : lo + 0 ≡ lo = omega in
+    let first : get_or (drop lo (take hi bytes)) 0 0 ≡ get_or bytes lo 0 =
+      get_or-drop lo (take hi bytes) 0 0 ∙ get_or-take hi bytes (lo + 0) 0 (omega (below)) ∙ ap (λ i. get_or bytes i 0) z in
+    (omega (len, below), first)
+
+-- Setting an entry to true keeps every entry that was true.
+pub set-keeps-true : (l : List Bool) (a x : ℕ) → get_or l x false ≡ true → get_or (set l a true) x false ≡ true
+set-keeps-true [] a x h = h
+set-keeps-true (y ∷ ys) zero zero h = refl
+set-keeps-true (y ∷ ys) zero (suc x) h = h
+set-keeps-true (y ∷ ys) (suc a) zero h = h
+set-keeps-true (y ∷ ys) (suc a) (suc x) h = set-keeps-true ys a x h
+
+-- Appending an end keeps the earlier starts.
+pub spell_lo-snoc : (ends : List ℕ) (x j : ℕ) → j ≤ length ends → spell_lo (ends ++ x ∷ []) j ≡ spell_lo ends j
+spell_lo-snoc ends x zero h = refl
+spell_lo-snoc ends x (suc j) h =
+    let ih : spell_lo (ends ++ x ∷ []) j ≡ spell_lo ends j = spell_lo-snoc ends x j (omega (h)) in
+    ap (λ d. get_or (ends ++ x ∷ []) j d) ih ∙ get_or-append ends (x ∷ []) (spell_lo ends j) j (omega (h))
+
+-- The appended end is where the last spelling stops.
+pub spell_lo-last : (ends : List ℕ) (x : ℕ) → spell_lo (ends ++ x ∷ []) (suc (length ends)) ≡ x
+spell_lo-last ends x =
+    let z : length ends - length ends ≡ 0 = omega in
+    get_or-append_right ends (x ∷ []) (spell_lo (ends ++ x ∷ []) (length ends)) (length ends) (omega)
+    ∙ ap (λ i. get_or (x ∷ []) i (spell_lo (ends ++ x ∷ []) (length ends))) z
+
+lead-at : (bytes : List ℕ) (lo hi lo' hi' : ℕ) → lo' ≡ lo → hi' ≡ hi → lo < hi → hi ≤ length bytes
+    → hi - lo ≡ utf8_width (get_or bytes lo 0)
+    → (lo' < hi') × (hi' ≤ length bytes) × (hi' - lo' ≡ utf8_width (get_or bytes lo' 0))
+lead-at bytes lo hi lo' hi' a b lt le w =
+    let d : hi' - lo' ≡ hi - lo = omega (a, b) in
+    (omega (a, b, lt), omega (b, le), d ∙ w ∙ ap (λ i. utf8_width (get_or bytes i 0)) (sym a))
+
+-- One more spelling, whose bytes start with their own width, keeps the lead.
+pub lead-snoc : (bytes ends enc : List ℕ) → Lead bytes ends → spell_lo ends (length ends) ≡ length bytes
+    → 0 < length enc → length enc ≡ utf8_width (get_or enc 0 0)
+    → Lead (bytes ++ enc) (ends ++ length (bytes ++ enc) ∷ [])
+lead-snoc bytes ends enc lead top pos w j lt =
+    let lenS : length (ends ++ length (bytes ++ enc) ∷ []) ≡ length ends + 1 =
+      length-append ends (length (bytes ++ enc) ∷ []) in
+    let lenB : length (bytes ++ enc) ≡ length bytes + length enc = length-append bytes enc in
+    (elim (ltb j (length ends)) as (λ bit. ltb j (length ends) ≡ bit
+        → (spell_lo (ends ++ length (bytes ++ enc) ∷ []) j < spell_lo (ends ++ length (bytes ++ enc) ∷ []) (suc j))
+          × (spell_lo (ends ++ length (bytes ++ enc) ∷ []) (suc j) ≤ length (bytes ++ enc))
+          × (spell_lo (ends ++ length (bytes ++ enc) ∷ []) (suc j) - spell_lo (ends ++ length (bytes ++ enc) ∷ []) j
+             ≡ utf8_width (get_or (bytes ++ enc) (spell_lo (ends ++ length (bytes ++ enc) ∷ []) j) 0))) [
+    | true ↦ λ e.
+        let below : j < length ends = (ltb-eq-true_iff j (length ends)).0 e in
+        let l = lead j below in
+        let a : spell_lo (ends ++ length (bytes ++ enc) ∷ []) j ≡ spell_lo ends j =
+          spell_lo-snoc ends (length (bytes ++ enc)) j (omega (below)) in
+        let b : spell_lo (ends ++ length (bytes ++ enc) ∷ []) (suc j) ≡ spell_lo ends (suc j) =
+          spell_lo-snoc ends (length (bytes ++ enc)) (suc j) (omega (below)) in
+        let g : get_or (bytes ++ enc) (spell_lo ends j) 0 ≡ get_or bytes (spell_lo ends j) 0 =
+          get_or-append bytes enc 0 (spell_lo ends j) (omega (l.0, l.1)) in
+        lead-at (bytes ++ enc) (spell_lo ends j) (spell_lo ends (suc j)) _ _ a b l.0 (omega (l.1, lenB))
+          (l.2 ∙ ap utf8_width (sym g))
+    | false ↦ λ e.
+        let above : length ends ≤ j = (ltb-eq-false_iff j (length ends)).0 e in
+        let je : j ≡ length ends = omega (above, lt, lenS) in
+        let a : spell_lo (ends ++ length (bytes ++ enc) ∷ []) j ≡ length bytes =
+          spell_lo-snoc ends (length (bytes ++ enc)) j (omega (je)) ∙ ap (λ i. spell_lo ends i) je ∙ top in
+        let b : spell_lo (ends ++ length (bytes ++ enc) ∷ []) (suc j) ≡ length (bytes ++ enc) =
+          ap (λ i. spell_lo (ends ++ length (bytes ++ enc) ∷ []) (suc i)) je ∙ spell_lo-last ends (length (bytes ++ enc)) in
+        let z : length bytes - length bytes ≡ 0 = omega in
+        let g : get_or (bytes ++ enc) (length bytes) 0 ≡ get_or enc 0 0 =
+          get_or-append_right bytes enc 0 (length bytes) (omega) ∙ ap (λ i. get_or enc i 0) z in
+        let d : length (bytes ++ enc) - length bytes ≡ length enc = omega (lenB) in
+        lead-at (bytes ++ enc) (length bytes) (length (bytes ++ enc)) _ _ a b (omega (lenB, pos)) (omega)
+          (d ∙ w ∙ ap utf8_width (sym g))
+    ]) refl
+
+-- A bound on every entry still holds for a larger bound.
+pub all_le-grow : (xs : List ℕ) (m n : ℕ) → AllLe xs m → m ≤ n → AllLe xs n
+all_le-grow xs m n a le k x h = omega (a k x h, le)
+
+-- An entry within the bound keeps every entry bounded.
+pub all_le-snoc : (xs : List ℕ) (m x : ℕ) → AllLe xs m → x ≤ m → AllLe (xs ++ x ∷ []) m
+all_le-snoc [] m x a le zero y h = let e : x ≡ y = cc h in omega (e, le)
+all_le-snoc [] m x a le (suc k) y h = absurd (cc h)
+all_le-snoc (p ∷ ps) m x a le zero y h = a zero y h
+all_le-snoc (p ∷ ps) m x a le (suc k) y h = all_le-snoc ps m x (λ i v g. a (suc i) v g) le k y h
+
+-- Moves the builder's spelling facts along equal lists.
+pub spell-state-eq : (b b0 s s0 p : List ℕ) → b ≡ b0 → s ≡ s0
+    → Lead b0 s0 × (spell_lo s0 (length s0) ≡ length b0) × AllLe p (length s0)
+    → Lead b s × (spell_lo s (length s) ≡ length b) × AllLe p (length s)
+spell-state-eq b b0 s s0 p eb es t =
+    subst (λ x. Lead x s × (spell_lo s (length s) ≡ length x) × AllLe p (length s)) (sym eb)
+      (subst (λ y. Lead b0 y × (spell_lo y (length y) ≡ length b0) × AllLe p (length y)) (sym es) t)
+
+-- The first byte of a non-empty cut is the byte where it starts.
+pub between-head : (l : List ℕ) (a b : ℕ) → a < b → b ≤ length l → get_or (between l a b) 0 0 ≡ get_or l a 0
+between-head l a b lt le =
+    let z : a + 0 ≡ a = omega in
+    get_or-drop a (take b l) 0 0 ∙ get_or-take b l (a + 0) 0 (omega (lt)) ∙ ap (λ i. get_or l i 0) z
+
+-- A spelling that fits at `pos` starts with the byte at `pos`.
+spell-head : (bytes ends hay : List ℕ) (j pos : ℕ) → Lead bytes ends → j < length ends
+    → SpellAt bytes ends j hay pos → get_or bytes (spell_lo ends j) 0 ≡ get_or hay pos 0
+spell-head bytes ends hay j pos lead lt sa =
+    let l = lead j lt in
+    sym (between-head bytes (spell_lo ends j) (spell_lo ends (suc j)) l.0 l.1)
+    ∙ ap (λ t. get_or t 0 0) (sym sa.3)
+    ∙ between-head hay pos (pos + (spell_lo ends (suc j) - spell_lo ends j)) (omega (l.0)) sa.2
+
+-- Two spellings that fit at one byte are as wide as each other: the byte says how wide.
+pub width-same : (bytes ends hay : List ℕ) (i j pos : ℕ) → Lead bytes ends → i < length ends → j < length ends
+    → SpellAt bytes ends i hay pos → SpellAt bytes ends j hay pos → spell_width ends i ≡ spell_width ends j
+width-same bytes ends hay i j pos lead li lj si sj =
+    (lead i li).2
+    ∙ ap utf8_width (spell-head bytes ends hay i pos lead li si ∙ sym (spell-head bytes ends hay j pos lead lj sj))
+    ∙ sym (lead j lj).2
+
+-- A fit ends inside the bytes.
+pub fit-le : (bytes ends pes : List ℕ) (n k : ℕ) (hay : List ℕ) (pos : ℕ) → FitN bytes ends pes n k hay pos → pos ≤ length hay
+fit-le bytes ends pes zero k hay pos f = f
+fit-le bytes ends pes (suc n) k hay pos f = omega ((f.3).2)
+
+-- A position at which a spelling fitted moves the walk on by one position.
+pub walk-step : (needle : needle-Needle) (hay : List ℕ) (at k k' p0 s0 st0 pe pos spell st : ℕ)
+    → Lead needle.bytes needle.spell_ends → AllLe needle.position_ends (length needle.spell_ends)
+    → Walk needle hay at k p0 s0 st0 → k < length needle.position_ends
+    → get_elem? needle.position_ends k ≡ Some pe
+    → Scan needle.bytes needle.spell_ends hay p0 s0 pe pos spell st true → pe ≤ spell → k' ≡ suc k
+    → Walk needle hay at k' pos spell st
+walk-step needle hay at k k' p0 s0 st0 pe pos spell st lead le walk lt ge sc top ke =
+    let pg : pe ≡ get_or needle.position_ends k 0 = cc (sym ge ∙ get_elem?-eq-get_or needle.position_ends 0 lt) in
+    let pS : pe ≤ length needle.spell_ends = le k pe ge in
+    let w = sc.5 refl in
+    let sp : spell ≡ pe = omega (sc.3 (omega (w.1, w.2)), top) in
+    let e : length needle.position_ends - k ≡ suc (length needle.position_ends - suc k) = omega (lt) in
+    let sound : FitN needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends - suc k) (suc k) hay pos
+        → Occurs needle hay at = λ f.
+      walk.3 (subst (λ n. FitN needle.bytes needle.spell_ends needle.position_ends n k hay p0) (sym e)
+        (w.0, omega (w.1, walk.1), omega (w.2, pg), w.3,
+         subst (λ p. FitN needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends - suc k) (suc k) hay p) w.4 f)) in
+    let complete : Occurs needle hay at
+        → FitN needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends - suc k) (suc k) hay pos = λ occ.
+      let f = subst (λ n. FitN needle.bytes needle.spell_ends needle.position_ends n k hay p0) e (walk.4 occ) in
+      let ww : spell_width needle.spell_ends f.0 ≡ spell_width needle.spell_ends w.0 =
+        width-same needle.bytes needle.spell_ends hay f.0 w.0 p0 lead (omega (f.2, pg, pS)) (omega (w.2, pS)) f.3 w.3 in
+      subst (λ p. FitN needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends - suc k) (suc k) hay p)
+        (ap (λ x. p0 + x) ww ∙ sym w.4) f.4 in
+    subst (λ x. Walk needle hay at x pos spell st) (sym ke) (sc.0, sp ∙ pg, sc.1, sound, complete)
+
+-- A position at which no spelling fitted: the literal does not occur.
+pub walk-stuck : (needle : needle-Needle) (hay : List ℕ) (at k p0 s0 st0 pe pos spell st : ℕ)
+    → Walk needle hay at k p0 s0 st0 → k < length needle.position_ends
+    → get_elem? needle.position_ends k ≡ Some pe
+    → Scan needle.bytes needle.spell_ends hay p0 s0 pe pos spell st false → pe ≤ spell
+    → Occurs needle hay at → false ≡ true
+walk-stuck needle hay at k p0 s0 st0 pe pos spell st walk lt ge sc top occ =
+    let pg : pe ≡ get_or needle.position_ends k 0 = cc (sym ge ∙ get_elem?-eq-get_or needle.position_ends 0 lt) in
+    let e : length needle.position_ends - k ≡ suc (length needle.position_ends - suc k) = omega (lt) in
+    let f = subst (λ n. FitN needle.bytes needle.spell_ends needle.position_ends n k hay p0) e (walk.4 occ) in
+    (sc.4 refl).1 f.0 (omega (walk.1, f.1)) (omega (f.2, pg, top)) f.3
+
+-- After the last position, the walk has found the literal.
+pub walk-done : (needle : needle-Needle) (hay : List ℕ) (at k pos spell st : ℕ)
+    → Walk needle hay at k pos spell st → length needle.position_ends ≤ k → Occurs needle hay at
+walk-done needle hay at k pos spell st walk ge =
+    let e : length needle.position_ends - k ≡ 0 = omega (ge) in
+    walk.3 (subst (λ n. FitN needle.bytes needle.spell_ends needle.position_ends n k hay pos) (sym e) walk.0)
+
+-- A spelling of a position is a spelling of the needle.
+pub spell-in : (pes : List ℕ) (m k j : ℕ) → AllLe pes m → j < get_or pes k 0 → j < m
+spell-in [] m k j a h = omega (h)
+spell-in (p ∷ ps) m zero j a h = omega (a zero p refl, h)
+spell-in (p ∷ ps) m (suc k) j a h = spell-in ps m k j (λ i x g. a (suc i) x g) h
+
+-- Where `n` positions fit from byte `pos`, the position `a` places on, `off` bytes
+-- further, holds a byte of which `C` holds.
+anchor-at : (bytes ends pes hay : List ℕ) (C : ℕ → Type 0) (n k a pos off : ℕ)
+    → Lead bytes ends → AllLe pes (length ends)
+    → FitN bytes ends pes n k hay pos → a < n → Span ends pes k a off → Heads bytes ends pes (k + a) C
+    → (pos + off < length hay) × C (get_or hay (pos + off) 0)
+anchor-at bytes ends pes hay C zero k a pos off lead le f lt s h = absurd (not-suc-le-zero lt)
+anchor-at bytes ends pes hay C (suc n) k zero pos off lead le f lt s h =
+    let ji : f.0 < length ends = spell-in pes (length ends) k f.0 le f.2 in
+    let l = lead f.0 ji in
+    let z : k + 0 ≡ k = omega in
+    let c : C (get_or bytes (spell_lo ends f.0) 0) = subst (λ x. Heads bytes ends pes x C) z h f.0 f.1 f.2 in
+    let at : pos + off ≡ pos = omega (s) in
+    let hd : get_or bytes (spell_lo ends f.0) 0 ≡ get_or hay (pos + off) 0 =
+      spell-head bytes ends hay f.0 pos lead ji f.3 ∙ ap (λ p. get_or hay p 0) (sym at) in
+    (omega (l.0, (f.3).2, at), subst C hd c)
+anchor-at bytes ends pes hay C (suc n) k (suc a) pos off lead le f lt s h =
+    let ji : f.0 < length ends = spell-in pes (length ends) k f.0 le f.2 in
+    let ww : spell_width ends f.0 ≡ s.0 = s.2 f.0 f.1 f.2 in
+    let e : k + suc a ≡ suc k + a = omega in
+    let rest = subst (λ p. FitN bytes ends pes n (suc k) hay p) (ap (λ x. pos + x) ww) f.4 in
+    let r = anchor-at bytes ends pes hay C n (suc k) a (pos + s.0) (off - s.0) lead le rest (omega (lt)) s.3
+      (subst (λ x. Heads bytes ends pes x C) e h) in
+    let back : pos + s.0 + (off - s.0) ≡ pos + off = omega (s.1) in
+    (omega (r.0, back), subst (λ p. C (get_or hay p 0)) back r.1)
+
+-- Where the needle occurs at `q`, `find` would look at byte `q + off` and try it.
+pub anchor-sem : (needle : needle-Needle) (hay : List ℕ) (q : ℕ)
+    → NeedleOk needle.bytes needle.spell_ends needle.position_ends needle.anchor needle.anchor_offset needle.anchor_first needle.anchor_byte
+    → 0 < length needle.position_ends → Occurs needle hay q
+    → (q + needle.anchor_offset < length hay) × Cand needle.anchor_byte needle.anchor_first (get_or hay (q + needle.anchor_offset) 0)
+anchor-sem needle hay q ok pos occ =
+    let a = ok.2 pos in
+    let z : 0 + needle.anchor ≡ needle.anchor = omega in
+    anchor-at needle.bytes needle.spell_ends needle.position_ends hay (Cand needle.anchor_byte needle.anchor_first)
+      (length needle.position_ends) 0 needle.anchor q needle.anchor_offset ok.0 ok.1 occ a.0 a.1
+      (subst (λ x. Heads needle.bytes needle.spell_ends needle.position_ends x (Cand needle.anchor_byte needle.anchor_first)) (sym z) a.2)

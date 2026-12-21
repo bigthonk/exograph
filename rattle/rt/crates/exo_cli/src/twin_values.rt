@@ -1,0 +1,155 @@
+#![dialect(Rust)]
+
+//! The values of the Rust twins (`exo_json`, `exo_access`, `exo_mcp`) as the native
+//! crates' values, and back: the same JSON, the same caller, the same error. Nothing
+//! in this crate's commands or servers uses them any more. They stay for
+//! `exo_tools_rt::Source`, whose tools are still in the Rust dialect and which imports
+//! them as `exo_cli_rt::tools::*`, and for the differential tests. When `exo_tools_rt`
+//! holds its own copies, this module moves under the tests.
+
+use exo_access::Caller;
+use exo_json::{Map, Value};
+use exo_mcp::ToolError;
+
+/// The `exo_json_rt` value for a twin value: the same JSON. Kept for
+/// `exo_tools_rt::source` and the differential tests.
+#[unconfined]
+pub fn value_to_rt(value: &Value) -> exo_json_rt::Value {
+    match value {
+        Value::Null => exo_json_rt::Value::Null,
+        Value::Bool(b) => exo_json_rt::Value::Bool(*b),
+        Value::Number(number) => exo_json_rt::Value::Number(number_to_rt(number)),
+        Value::String(text) => exo_json_rt::Value::String(text.clone()),
+        Value::Array(items) => {
+            let mut out = Vec::new();
+            for item in items {
+                out.push(value_to_rt(item));
+            }
+            exo_json_rt::Value::Array(out)
+        }
+        Value::Object(map) => exo_json_rt::Value::Object(map_to_rt(map)),
+    }
+}
+
+#[unconfined]
+fn number_to_rt(number: &exo_json::Number) -> exo_json_rt::Number {
+    if number.is_f64() {
+        match exo_json_rt::Number::from_f64(number.as_f64()) {
+            Some(n) => n,
+            None => exo_json_rt::Number::from_f64(0.0).unwrap(),
+        }
+    } else if let Some(n) = number.as_u64() {
+        exo_json_rt::Value::from(n).as_number().unwrap()
+    } else if let Some(n) = number.as_i64() {
+        exo_json_rt::Value::from(n).as_number().unwrap()
+    } else {
+        exo_json_rt::Number::from_f64(0.0).unwrap()
+    }
+}
+
+#[unconfined]
+pub fn map_to_rt(map: &Map) -> exo_json_rt::Map {
+    let mut out = exo_json_rt::Map::new();
+    for (key, value) in map.iter() {
+        out.insert(key, value_to_rt(value));
+    }
+    out
+}
+
+/// The twin's value for an `exo_json_rt` value: the same JSON.
+#[unconfined]
+pub fn value_from_rt(value: &exo_json_rt::Value) -> Value {
+    match value {
+        exo_json_rt::Value::Null => Value::Null,
+        exo_json_rt::Value::Bool(b) => Value::Bool(*b),
+        exo_json_rt::Value::Number(number) => Value::Number(number_from_rt(number)),
+        exo_json_rt::Value::String(text) => Value::String(text.clone()),
+        exo_json_rt::Value::Array(items) => {
+            let mut out = Vec::new();
+            for item in items {
+                out.push(value_from_rt(item));
+            }
+            Value::Array(out)
+        }
+        exo_json_rt::Value::Object(map) => Value::Object(map_from_rt(map)),
+    }
+}
+
+#[unconfined]
+fn number_from_rt(number: &exo_json_rt::Number) -> exo_json::Number {
+    if number.is_f64() {
+        match exo_json::Number::from_f64(number.as_f64()) {
+            Some(n) => n,
+            None => exo_json::Number::from_f64(0.0).unwrap(),
+        }
+    } else if let Some(n) = number.as_u64() {
+        exo_json::Value::from(n).as_number().unwrap().clone()
+    } else if let Some(n) = number.as_i64() {
+        exo_json::Value::from(n).as_number().unwrap().clone()
+    } else {
+        exo_json::Number::from_f64(0.0).unwrap()
+    }
+}
+
+#[unconfined]
+pub fn map_from_rt(map: &exo_json_rt::Map) -> Map {
+    let mut out = Map::new();
+    for (key, value) in map.iter() {
+        out.insert(key, value_from_rt(value));
+    }
+    out
+}
+
+/// The `exo_access_rt` caller for a twin caller: the same chain (through the text both
+/// crates write and parse, `a > b > c`), the same trust and the same credential.
+/// `None` only if the native parser refused what the twin wrote, which the two
+/// crates' differential tests say does not happen.
+#[unconfined]
+pub fn caller_to_rt(caller: &Caller) -> Option<exo_access_rt::Caller> {
+    let chain = match exo_access_rt::Chain::parse(&caller.chain.to_string()) {
+        Ok(chain) => chain,
+        Err(_) => return None,
+    };
+    let trust = match exo_access_rt::IdentityTrust::parse(caller.trust.as_str()) {
+        Some(trust) => trust,
+        None => return None,
+    };
+    Some(exo_access_rt::Caller { chain, trust, credential: caller.credential.clone() })
+}
+
+/// The twin's caller for an `exo_access_rt` caller: the inverse of [`caller_to_rt`],
+/// for a tools crate whose tools are still in the Rust dialect.
+#[unconfined]
+pub fn caller_from_rt(caller: &exo_access_rt::Caller) -> Option<Caller> {
+    let chain = match exo_access::Chain::parse(&caller.chain.text()) {
+        Ok(chain) => chain,
+        Err(_) => return None,
+    };
+    let trust = match exo_access::IdentityTrust::parse(caller.trust.as_str()) {
+        Some(trust) => trust,
+        None => return None,
+    };
+    Some(Caller { chain, trust, credential: caller.credential.clone() })
+}
+
+/// The `exo_mcp_rt` error for a twin error: the inverse of [`tool_error_from_rt`].
+#[unconfined]
+pub fn tool_error_to_rt(error: &ToolError) -> exo_mcp_rt::ToolError {
+    exo_mcp_rt::ToolError { code: error.code.clone(), message: error.message.clone(), extra: map_to_rt(&error.extra) }
+}
+
+/// The `exo_mcp_rt` request id for a twin id.
+#[unconfined]
+pub fn request_id_to_rt(id: &exo_mcp::RequestId) -> exo_mcp_rt::RequestId {
+    match id {
+        exo_mcp::RequestId::Number(n) => exo_mcp_rt::RequestId::Number(*n),
+        exo_mcp::RequestId::String(text) => exo_mcp_rt::RequestId::String(text.clone()),
+    }
+}
+
+/// The twin's error for an `exo_mcp_rt` error: the same code, message and members.
+#[unconfined]
+pub fn tool_error_from_rt(error: &exo_mcp_rt::ToolError) -> ToolError {
+    ToolError { code: error.code.clone(), message: error.message.clone(), extra: map_from_rt(&error.extra) }
+}
+

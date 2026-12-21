@@ -1,0 +1,104 @@
+-- Lemmas that cite no goal: `trim`, `trim_start` and `trim_end` leave one text only.
+-- Their contracts are relations (`Trims`, `TrimsStart`, `TrimsEnd` of the core specs);
+-- what any two texts that one relates a text to are, is the same.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, inl, inr, refl, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length, first_once, last_once
+from Rattle.core.specs.Text.Str.Pattern use
+    EndIs, Matcher, Strips, StripsAll, Trims, TrimsEnd, TrimsStart, another, drop_last, nothing
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
+from native.List use drop, length, lengths, take
+from std.Bool use true
+from std.Option use none, some
+from std.Path use ap, subst, sym, ◌∙◌
+
+mod _ (m : Matcher) (cut : ℕ → List ℕ → List ℕ) where
+  -- A run of cuts from `whole` cuts nothing, or cuts first what `m` finds in `whole`.
+  first_step : (whole rest : List ℕ) → Strips m cut whole rest
+      → (rest ≡ whole) ⊎ ((len : ℕ) × m whole (some len) × Strips m cut (cut len whole) rest)
+  first_step whole _ nothing = inl refl
+  first_step whole _ (another text len run found) =
+      elim (first_step whole text run) [
+        | inl same ↦
+            inr (len, subst (λ t. m t (some len)) same found,
+              subst (λ t. Strips m cut (cut len whole) (cut len t)) (sym same) nothing)
+        | inr (first, at_first, later) ↦ inr (first, at_first, another text len later found)
+      ]
+
+  mod _
+      (det : (t : List ℕ) (a b : ℕ) → m t (some a) → m t (some b) → a ≡ b)
+      (some_cut : (t : List ℕ) (a : ℕ) → m t (some a) → (1 ≤ a) × (a ≤ length t))
+      (shrinks : (t : List ℕ) (a : ℕ) → 1 ≤ a → a ≤ length t → length (cut a t) < length t)
+      (no_cut : (t : List ℕ) (a : ℕ) → m t none → m t (some a) → ⊥)
+    where
+    stuck : (t : List ℕ) (a : ℕ) → (m t none ⊎ m t (some 0)) → m t (some a) → ⊥
+    stuck t a (inl never) found = no_cut t a never found
+    stuck t a (inr zero_cut) _ = absurd (omega only (some_cut t 0 zero_cut).0)
+
+    once_from : (fuel : ℕ) (whole one other : List ℕ)
+        → length whole < fuel
+        → StripsAll m cut whole one
+        → StripsAll m cut whole other
+        → one ≡ other
+    once_from zero _ _ _ small _ _ = absurd (omega only small)
+    once_from (suc fuel) whole one other small (run, end) (other_run, other_end) =
+        elim (first_step whole one run) [
+          | inl same ↦
+              elim (first_step whole other other_run) [
+                | inl other_same ↦ same ∙ sym other_same
+                | inr (a, found, _) ↦
+                    absurd (stuck one a end (subst (λ t. m t (some a)) (sym same) found))
+              ]
+          | inr (a, found, later) ↦
+              elim (first_step whole other other_run) [
+                | inl other_same ↦
+                    absurd (stuck other a other_end (subst (λ t. m t (some a)) (sym other_same) found))
+                | inr (b, other_found, other_later) ↦
+                    let same_cut : b ≡ a = det whole b a other_found found in
+                    let bounds = some_cut whole a found in
+                    once_from fuel (cut a whole) one other
+                      (omega only (small, shrinks whole a bounds.0 bounds.1))
+                      (later, end)
+                      (subst (λ c. Strips m cut (cut c whole) other) same_cut other_later, other_end)
+              ]
+        ]
+
+    pub strips_once : (whole one other : List ℕ)
+        → StripsAll m cut whole one → StripsAll m cut whole other → one ≡ other
+    strips_once whole one other = once_from (length whole + 1) whole one other omega
+
+mod _ (test : ℕ → Bool) where
+  abbrev starts : Matcher
+  starts = EndIs IsFirst λ c. test c ≡ true
+
+  abbrev ends : Matcher
+  ends = EndIs IsLast λ c. test c ≡ true
+
+  pub trims_start_once : (whole one other : List ℕ)
+      → TrimsStart test whole one → TrimsStart test whole other → one ≡ other
+  trims_start_once = strips_once starts drop
+      (λ t a b (c, rest, first, _, is) (c', rest', first', _, is').
+        is ∙ ap (λ x. length (encode x)) (first_once c c' rest rest' first first').0 ∙ sym is')
+      (λ t a (c, rest, first, _, is).
+        (omega only (is, (encode_length c).0), grind only (lengths, is, ap length first.1)))
+      (λ t a one within. grind only (lengths, one, within))
+      (λ t a never (c, rest, first, sought, _). never c rest first sought)
+
+  pub trims_end_once : (whole one other : List ℕ)
+      → TrimsEnd test whole one → TrimsEnd test whole other → one ≡ other
+  trims_end_once = strips_once ends drop_last
+      (λ t a b (c, rest, last, _, is) (c', rest', last', _, is').
+        is ∙ ap (λ x. length (encode x)) (last_once c c' rest rest' last last').0 ∙ sym is')
+      (λ t a (c, rest, last, _, is).
+        (omega only (is, (encode_length c).0), grind only (lengths, is, ap length last.1)))
+      (λ t a one within. grind only (lengths, one, within))
+      (λ t a never (c, rest, last, sought, _). never c rest last sought)
+
+  pub trims_once : (whole one other : List ℕ)
+      → Trims test whole one → Trims test whole other → one ≡ other
+  trims_once whole one other (middle, start, end) (other_middle, other_start, other_end) =
+      let same = trims_start_once whole middle other_middle start other_start in
+      trims_end_once other_middle one other
+        (subst (λ t. TrimsEnd test t one) same end) other_end

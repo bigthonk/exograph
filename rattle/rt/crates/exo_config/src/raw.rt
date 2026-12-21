@@ -137,30 +137,16 @@ fn read_string(item: &Item) -> Read<String>
 }
 
 /// An integer for an unsigned type whose largest value is `max`, called `name`.
-fn read_unsigned(item: &Item, max: u64, name: &str) -> Read<u64> {
+/// `toml` reads it as an `i64` and then as a `u64`, which `to_natural` does at once.
+fn read_unsigned(item: &Item, max: u64, name: &str) -> Read<u64>
+    ensures value { (v : _) → result ≡ Ok v → (specs.item_natural item.now ≡ Some v) × (v ≤ max) }
+    ensures complete { (v : _) → specs.item_natural item.now ≡ Some v → v ≤ max → result ≡ Ok v }
+{
     let integer = match &item.value {
         Value::Integer(integer) => integer,
         _ => return Err(invalid_type(item, name)),
     };
-    if let Some(v) = integer.to_i64() {
-        return match u64::try_from(v) {
-            Ok(u) => {
-                if u <= max {
-                    Ok(u)
-                } else {
-                    Err(at(
-                        format!("invalid value: integer `{v}`, expected {name}"),
-                        item.span,
-                    ))
-                }
-            }
-            Err(_) => Err(at(
-                format!("invalid value: integer `{v}`, expected {name}"),
-                item.span,
-            )),
-        };
-    }
-    if let Some(v) = integer.to_u64() {
+    if let Some(v) = integer.to_natural() {
         if v <= max {
             return Ok(v);
         }
@@ -169,10 +155,21 @@ fn read_unsigned(item: &Item, max: u64, name: &str) -> Read<u64> {
             item.span,
         ));
     }
-    Err(invalid_type(item, name))
+    // Not a natural number up to `u64::MAX`: a negative `i64` is named, and anything
+    // else is no integer of the type.
+    match integer.to_i64() {
+        Some(v) => Err(at(
+            format!("invalid value: integer `{v}`, expected {name}"),
+            item.span,
+        )),
+        None => Err(invalid_type(item, name)),
+    }
 }
 
-fn read_u64(item: &Item) -> Read<u64> {
+fn read_u64(item: &Item) -> Read<u64>
+    ensures value { (v : _) → result ≡ Ok v → specs.item_natural item.now ≡ Some v }
+    ensures complete { (v : _) → specs.item_natural item.now ≡ Some v → v < 18446744073709551616 → result ≡ Ok v }
+{
     read_unsigned(item, u64::MAX, "u64")
 }
 
@@ -199,6 +196,7 @@ fn invalid_length(found: usize, expected: &str, span: Span) -> TomlError {
 /// A struct of one optional `u64` key: `[index]`, `[fetch]`, `[hosted]`.
 fn read_one_u64(item: &Item, name: &str, field: &'static str) -> Read<Option<u64>>
     ensures empty { specs.ItemEmpty item.now → result ≡ Ok None }
+    ensures setting { (setting : _) → result ≡ Ok setting → setting ≡ specs.item_setting field.now item.now }
 {
     match &item.value {
         Value::Table(table) => {
@@ -442,6 +440,12 @@ pub fn read_config(root: &Table) -> Read<RawConfig>
     ensures organisation {
         (raw : _) → result ≡ Ok raw → (name text : _)
             → specs.TableString specs.organisation_key name root.now → raw.organisation ≡ Some text → text ≡ name
+    }
+    ensures settings {
+        (raw : _) → result ≡ Ok raw →
+            (raw.max_text_bytes ≡ specs.table_setting specs.index_key specs.max_text_bytes_key root.now)
+            × (raw.poll_seconds ≡ specs.table_setting specs.fetch_key specs.poll_seconds_key root.now)
+            × (raw.commit_seconds ≡ specs.table_setting specs.hosted_key specs.commit_seconds_key root.now)
     }
 {
     let mut raw = RawConfig::default();

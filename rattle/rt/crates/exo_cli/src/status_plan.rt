@@ -1,7 +1,7 @@
 //! The parts of `status` that decide and print, in plain Rattle. Every function here
 //! is `#[total]` and does no IO. `status.rt` reads the config and the access rules,
-//! hands their names and texts to these functions, and converts the answer to the
-//! twin's `exo_json::Value` at the tool seam.
+//! hands their names and texts to these functions, and returns the `exo_json_rt`
+//! answer they build.
 //!
 //! - [`repo_glob_match`] and [`expand_repos`] choose the repositories a `repo`
 //!   argument selects.

@@ -13,7 +13,7 @@ use exo_write_rt::AuthorKind;
 
 use crate::config::*;
 use crate::init::*;
-use crate::value::{Value, float_value};
+use crate::value::{Integer, Value, float_value};
 use crate::{document, plain};
 
 use crate::cases::cases;
@@ -538,6 +538,73 @@ kind = "human"
     assert_eq!(c.agents["claude-code"].harness.as_deref(), Some("claude-code"));
     assert_eq!(c.agents["claude-code"].kind, AuthorKind::Ai, "kind defaults to ai");
     assert_eq!(c.agents["desk"].kind, AuthorKind::Human);
+}
+
+/// What `toml` reads into a `u64`: an `i64` first, then a `u64`.
+#[partial]
+#[unconfined]
+fn toml_natural(digits: &str, radix: u32) -> Option<u64> {
+    match i64::from_str_radix(digits, radix) {
+        Ok(v) => u64::try_from(v).ok(),
+        Err(_) => u64::from_str_radix(digits, radix).ok(),
+    }
+}
+
+/// `Integer::to_natural` against the library's `from_str_radix`, on texts that
+/// `toml`'s grammar never hands it too: every radix from 2 to 36, letters up to `z`
+/// and `Z`, lone and double signs, other bytes, and the `u64` limits.
+#[test]
+#[partial]
+#[unconfined]
+fn to_natural_is_from_str_radix() {
+    let texts = [
+        "", "+", "-", "0", "+0", "-0", "-00", "1", "-1", "+-1", "--1", "++1", "7", "z", "Z", "Zz",
+        "gG", "g", "10", "35", "36", "az", "AZ", "a_b", " 1", "1 ", "é", "1é", "@", "[", "`", "{",
+        "/", ":", "18446744073709551615", "18446744073709551616", "-18446744073709551615",
+        "9223372036854775807", "9223372036854775808", "-9223372036854775808",
+        "ffffffffffffffff", "10000000000000000", "FFFFFFFFFFFFFFFF", "3w5e11264sgsf",
+        "3w5e11264sgsg", "1111111111111111111111111111111111111111111111111111111111111111",
+        "11111111111111111111111111111111111111111111111111111111111111111",
+    ];
+    let mut radix = 2;
+    while radix <= 36 {
+        for text in texts {
+            let native = Integer { digits: text.to_string(), radix }.to_natural();
+            assert_eq!(native, toml_natural(text, radix), "{text:?} in radix {radix}");
+        }
+        radix += 1;
+    }
+    assert_eq!(Integer { digits: "Zz".to_string(), radix: 36 }.to_natural(), Some(35 * 36 + 35));
+    for radix in [0, 1, 37, 100] {
+        assert_eq!(Integer { digits: "1".to_string(), radix }.to_natural(), None);
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn integer_settings_read_every_radix() {
+    let cases = [
+        ("0xff", 255u64),
+        ("0o17", 15),
+        ("0b101", 5),
+        ("+7", 7),
+        ("-0", 0),
+        ("1_000", 1000),
+        ("0xDEAD_beef", 0xdead_beef),
+        ("18446744073709551615", u64::MAX),
+        ("0xFFFFFFFFFFFFFFFF", u64::MAX),
+    ];
+    let base = "schema = 2\norganisation = \"alex\"\n";
+    for (text, want) in cases {
+        let c = Config::parse(&format!("{base}[fetch]\npoll_seconds = {text}\n")).unwrap();
+        assert_eq!(c.poll_seconds, want, "{text}");
+        let c = Config::parse(&format!("{base}index = [{text}]\n")).unwrap();
+        assert_eq!(c.max_text_bytes, want, "{text}");
+    }
+    for text in ["-1", "18446744073709551616", "0x1_0000_0000_0000_0000"] {
+        assert!(Config::parse(&format!("{base}[fetch]\npoll_seconds = {text}\n")).is_err(), "{text}");
+    }
 }
 
 #[test]

@@ -11,6 +11,11 @@ use crate::tables::{
     DISTANCE_BASES, DISTANCE_EXTRAS, LENGTH_BASES, LENGTH_EXTRAS, MAX_MATCH, MIN_MATCH, WINDOW,
 };
 
+ghost { from Rattle.exo_inflate_rt.specs.Bits use bits, lsb };
+ghost { from Rattle.exo_inflate_rt.specs.Deflate use fixed_lengths };
+ghost { from Rattle.exo_inflate_rt.specs.Huffman use word };
+ghost { from native.List use get_or };
+
 /// The most bytes that one stored block holds.
 const STORED_MAX: usize = 65535;
 
@@ -120,7 +125,8 @@ fn stored(data: &[u8], out: &mut [u8]) -> usize
 // ---- Writing bits
 
 /// Writes bits into `out`, lowest first. Once a byte doesn't fit it is `full`, and
-/// drops the rest.
+/// drops the rest. Until then it has written `specs.sink_bits`: the bytes before `at`, then
+/// the `count` low bits of `word`, which has no higher bit set.
 #[derive(Drop)]
 struct Sink<'a> {
     out: &'a mut [u8],
@@ -136,7 +142,19 @@ impl Sink<'_> {
     #[total]
     fn put(&mut self, value: usize, n: u32)
         requires { n ≤ 32 × self.old.count < 32 × self.old.at ≤ length self.old.out.old }
+        requires fits { value < 2 ^ n × self.old.word < 2 ^ self.old.count }
         ensures { self.new.count < 8 × self.new.at ≤ length self.new.out.old }
+        ensures fits {
+            self.new.word < 2 ^ self.new.count × length self.new.out.old ≡ length self.old.out.old
+        }
+        ensures writes {
+            self.new.full ≡ false
+            → (self.old.full ≡ false)
+              × (specs.sink_bits self.new.out.old self.new.at self.new.word self.new.count
+                  ≡ specs.sink_bits self.old.out.old self.old.at self.old.word self.old.count
+                    ++ lsb n value)
+        }
+        ensures keeps { self.new.out.new ≡ self.old.out.new }
     {
         self.word |= (value as u64) << self.count;
         self.count += n;
@@ -149,12 +167,21 @@ impl Sink<'_> {
     #[total]
     fn byte(&mut self)
         requires { 8 ≤ self.old.count × self.old.at ≤ length self.old.out.old }
+        requires fits { self.old.word < 2 ^ self.old.count }
         ensures {
             self.new.count ≡ self.old.count - 8
             × self.new.count < self.old.count
             × self.new.at ≤ length self.new.out.old
             × length self.new.out.old ≡ length self.old.out.old
         }
+        ensures fits { self.new.word < 2 ^ self.new.count }
+        ensures writes {
+            self.new.full ≡ false
+            → (self.old.full ≡ false)
+              × (specs.sink_bits self.new.out.old self.new.at self.new.word self.new.count
+                  ≡ specs.sink_bits self.old.out.old self.old.at self.old.word self.old.count)
+        }
+        ensures keeps { self.new.out.new ≡ self.old.out.new }
     {
         if self.at < self.out.len() {
             self.out[self.at] = (self.word & 0xff) as u8;
@@ -170,9 +197,19 @@ impl Sink<'_> {
     #[total]
     fn finish(mut self) -> Option<usize>
         requires { self.at ≤ length self.out.old }
+        requires fits { self.count < 8 × self.word < 2 ^ self.count }
         ensures {
             elim result [
               | Some n ↦ n ≤ length self.out.old
+              | None ↦ ⊤
+            ]
+        }
+        ensures writes {
+            elim result [
+              | Some n ↦ (self.full ≡ false)
+                  × (bits (take n self.out.new)
+                      ≡ specs.sink_bits self.out.old self.at self.word self.count
+                        ++ lsb ((8 - self.count) % 8) 0)
               | None ↦ ⊤
             ]
         }
@@ -232,8 +269,13 @@ fn fixed(data: &[u8], level: u8, out: &mut [u8]) -> Option<usize>
 #[total]
 fn emit(sink: &mut Sink, data: &[u8], at: usize, len: usize, distance: usize) -> usize
     requires { at < length data.now × sink.old.count < 32 × sink.old.at ≤ length sink.old.out.old }
+    requires fits { sink.old.word < 2 ^ sink.old.count }
     ensures { 1 ≤ result × at + result ≤ length data.now }
     ensures sink { sink.new.count < 8 × sink.new.at ≤ length sink.new.out.old }
+    ensures fits {
+        sink.new.word < 2 ^ sink.new.count × length sink.new.out.old ≡ length sink.old.out.old
+    }
+    ensures keeps { sink.new.out.new ≡ sink.old.out.new }
 {
     if is_match(data, at, len, distance) {
         let l = length_symbol(len);
@@ -263,6 +305,7 @@ fn is_match(data: &[u8], at: usize, len: usize, distance: usize) -> bool
     ensures {
         result ≡ true → 3 ≤ len × len ≤ 258 × 1 ≤ distance × at + len ≤ length data.now
     }
+    ensures window { result ≡ true → distance ≤ 32768 }
 {
     if len < MIN_MATCH || len > MAX_MATCH || distance < 1 || distance > WINDOW {
         return false;
@@ -278,11 +321,23 @@ fn is_match(data: &[u8], at: usize, len: usize, distance: usize) -> bool
     true
 }
 
-/// The word of a symbol below 288, highest bit first.
+/// The word of a symbol below 288 in the fixed code (3.2.6), highest bit first.
 #[total]
 fn literal_or_length(sink: &mut Sink, symbol: usize)
     requires { sink.old.count < 32 × sink.old.at ≤ length sink.old.out.old }
+    requires fits { symbol < 288 × sink.old.word < 2 ^ sink.old.count }
     ensures { sink.new.count < 8 × sink.new.at ≤ length sink.new.out.old }
+    ensures fits {
+        sink.new.word < 2 ^ sink.new.count × length sink.new.out.old ≡ length sink.old.out.old
+    }
+    ensures writes {
+        sink.new.full ≡ false
+        → (sink.old.full ≡ false)
+          × (specs.sink_bits sink.new.out.old sink.new.at sink.new.word sink.new.count
+              ≡ specs.sink_bits sink.old.out.old sink.old.at sink.old.word sink.old.count
+                ++ word fixed_lengths symbol)
+    }
+    ensures keeps { sink.new.out.new ≡ sink.old.out.new }
 {
     let (word, len) = match symbol {
         0..=143 => (0x30 + symbol, 8),
@@ -293,10 +348,17 @@ fn literal_or_length(sink: &mut Sink, symbol: usize)
     sink.put(reversed(word, len), len as u32);
 }
 
-/// The index of the last base that is at most `len`, which is at least 3.
+/// The index of the last base that is at most `len`, a match length. The rest of `len`
+/// fits in the symbol's extra bits.
 #[total]
 fn length_symbol(len: usize) -> usize
+    requires { 3 ≤ len × len ≤ 258 }
     ensures { result < 29 }
+    ensures fits {
+        get_or types.tables-LENGTH_BASES result 0 ≤ len
+        × len - get_or types.tables-LENGTH_BASES result 0
+          < 2 ^ get_or types.tables-LENGTH_EXTRAS result 0
+    }
 {
     let mut symbol = LENGTH_BASES.len() - 1;
     while symbol > 0 && LENGTH_BASES[symbol] > len {
@@ -305,10 +367,17 @@ fn length_symbol(len: usize) -> usize
     symbol
 }
 
-/// The index of the last base that is at most `distance`, which is at least 1.
+/// The index of the last base that is at most `distance`, a match distance. The rest of
+/// `distance` fits in the symbol's extra bits.
 #[total]
 fn distance_symbol(distance: usize) -> usize
+    requires { 1 ≤ distance × distance ≤ 32768 }
     ensures { result < 30 }
+    ensures fits {
+        get_or types.tables-DISTANCE_BASES result 0 ≤ distance
+        × distance - get_or types.tables-DISTANCE_BASES result 0
+          < 2 ^ get_or types.tables-DISTANCE_EXTRAS result 0
+    }
 {
     let mut symbol = DISTANCE_BASES.len() - 1;
     while symbol > 0 && DISTANCE_BASES[symbol] > distance {

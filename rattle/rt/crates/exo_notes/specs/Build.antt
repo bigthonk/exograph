@@ -7,6 +7,9 @@ from Rattle.exo_notes_rt.types use
     build-NoteRef as NoteRef, tables-TLink as TLink, tables-TNote as TNote, tables-TObs as TObs,
     tables-TRel as TRel
 use Rattle.exo_vault_rt.types as vt
+from Rattle.exo_write_rt.types use logline-Entry as Entry
+from native.List use get_or
+use Rattle.exo_notes_rt.specs.Writes as wr
 
 -- `crate::codes::Layer`'s code of an `exo_vault_rt` layer.
 abbrev pub layer_code : vt.model-Layer → ℕ
@@ -98,8 +101,8 @@ opt_provenance (Some p) = Some (provenance_code p)
 
 -- An `obs` row with what the pass does not model here left out: the author `place`
 -- gave the line, the text of its dates (`NoteDate::text` and `first_day` have no
--- contract), the end of its validity, and the write that put it there. Whether there is
--- a stamp date and an observation date stays.
+-- contract), and the end of its validity. Whether there is a stamp date and an
+-- observation date stays.
 abbrev pub obs_shape : TObs ℕ → TObs ℕ
 obs_shape o = record {
     note = o.note;
@@ -113,14 +116,15 @@ obs_shape o = record {
     obs_date = mark o.obs_date;
     valid_from = None;
     valid_to = None;
-    write_id = None;
+    write_id = o.write_id;
     unsourced = o.unsourced;
     has_evidence = o.has_evidence
 }
 
--- The `obs` row (shape) of observation `o` of note number `note`.
-abbrev pub obs_row : ℕ → vt.model-Observation → TObs ℕ
-obs_row note o = record {
+-- The `obs` row (shape) of observation `o` of note number `note`, of whose lines `slots`
+-- says which entry of the log put each there.
+abbrev pub obs_row : ℕ → vt.model-Observation → List (Option ℕ) → List Entry → TObs ℕ
+obs_row note o slots entries = record {
     note = note;
     line = o.line;
     line_id = o.line_id;
@@ -132,54 +136,46 @@ obs_row note o = record {
     obs_date = mark o.obs_date;
     valid_from = None;
     valid_to = None;
-    write_id = None;
+    write_id = wr.write_at entries slots o.line;
     unsourced = o.unsourced;
     has_evidence = o.has_evidence
 }
 
-abbrev pub note_obs : ℕ → List vt.model-Observation → List (TObs ℕ)
-note_obs note [] = []
-note_obs note (o ∷ rest) = obs_row note o ∷ note_obs note rest
+abbrev pub note_obs : ℕ → List vt.model-Observation → List (Option ℕ) → List Entry → List (TObs ℕ)
+note_obs note [] slots entries = []
+note_obs note (o ∷ rest) slots entries = obs_row note o slots entries ∷ note_obs note rest slots entries
 
--- The `obs` rows (shapes) of the notes, numbered from `i`, note by note.
-abbrev pub obs_rows : ℕ → List NoteRef → List (TObs ℕ)
-obs_rows i [] = []
-obs_rows i (n ∷ ns) = note_obs i n.doc.now.parsed.observations ++ obs_rows (i + 1) ns
+-- The `obs` rows (shapes) of the notes, numbered from `i`, note by note; `written` says
+-- of each line of each note which entry put it there.
+abbrev pub obs_rows : ℕ → List NoteRef → List (List (Option ℕ)) → List Entry → List (TObs ℕ)
+obs_rows i [] written entries = []
+obs_rows i (n ∷ ns) written entries =
+    note_obs i n.doc.now.parsed.observations (get_or written i []) entries ++ obs_rows (i + 1) ns written entries
 
--- A `rel` row with the resolution left out: the note the target resolved to, and
--- whether it holds the line (the `Resolver` has no contract).
-abbrev pub rel_shape : TRel → TRel
-rel_shape r = record {
-    note = r.note;
-    line = r.line;
-    ord = r.ord;
-    type_ = r.type_;
-    target = r.target;
-    to_note = None;
-    to_line_id = r.to_line_id;
-    at = r.at;
-    line_found = false
-}
-
--- The `rel` row (shape) of pointer `p` of note number `note`.
-abbrev pub rel_row : ℕ → vt.model-Pointer → TRel
-rel_row note p = record {
+-- The `rel` row of pointer `p` of note number `note`, which goes where `target` says:
+-- the note its target names, and whether that note holds the line it names.
+abbrev pub rel_row : ℕ → vt.model-Pointer → (Option ℕ × Bool) → TRel
+rel_row note p target = record {
     note = note;
     line = p.line;
     ord = p.ord;
     type_ = p.type_;
     target = p.target;
-    to_note = None;
+    to_note = target.0;
     to_line_id = p.to_line_id;
     at = p.at;
-    line_found = false
+    line_found = target.1
 }
 
-abbrev pub note_rels : ℕ → List vt.model-Pointer → List TRel
-note_rels note [] = []
-note_rels note (p ∷ rest) = rel_row note p ∷ note_rels note rest
+-- The `rel` rows of pointers from number `k` of a note, where `targets` says where each
+-- pointer of the note goes.
+abbrev pub note_rels : ℕ → ℕ → List vt.model-Pointer → List (Option ℕ × Bool) → List TRel
+note_rels note k [] targets = []
+note_rels note k (p ∷ rest) targets =
+    rel_row note p (get_or targets k (None, false)) ∷ note_rels note (k + 1) rest targets
 
--- The `rel` rows (shapes) of the notes, numbered from `i`, note by note.
-abbrev pub rel_rows : ℕ → List NoteRef → List TRel
-rel_rows i [] = []
-rel_rows i (n ∷ ns) = note_rels i n.doc.now.parsed.pointers ++ rel_rows (i + 1) ns
+-- The `rel` rows of the notes, numbered from `i`, note by note.
+abbrev pub rel_rows : ℕ → List NoteRef → List (List (Option ℕ × Bool)) → List TRel
+rel_rows i [] targets = []
+rel_rows i (n ∷ ns) targets =
+    note_rels i 0 n.doc.now.parsed.pointers (get_or targets i []) ++ rel_rows (i + 1) ns targets

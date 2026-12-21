@@ -1,0 +1,130 @@
+-- What the config says of a name (src/store.rt), the implicit author of a legacy name
+-- and its id (contract 5.1, src/authors.rt), and the owners line of contract 7.5.
+
+from RattleGenerated.Prelude use List, ℕ, ◌≡◌, ◌++◌, length
+from std.Bool use Bool, cond, true, false
+from std.List use [], ◌∷◌, take
+from std.Option use Option, none, some
+from native.Bool use eqb
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.std.specs.Collections.BTree use lookup, entries
+from Rattle.exo_hash_rt.specs.Hex use hex
+from Rattle.exo_hash_rt.specs.Sha256 use sha256
+from Rattle.exo_access_rt.specs.Access use find_agent, has_person
+from Rattle.exo_access_rt.types use identity-IdentityKind as IdentityKind, identity-IdentityTrust as IdentityTrust
+from Rattle.exo_write_rt.specs.Records use kind_text
+from Rattle.exo_write_rt.types use
+    types-Author as Author, types-AuthorKind as AuthorKind, types-AuthorOrigin as AuthorOrigin,
+    store-Config as Config, store-AgentMeta as AgentMeta
+
+-- The value of a map with text keys at `name`, as `BTreeMap::get` finds it in its
+-- entries: the entries are in key order, compared as bytes.
+abbrev pub text_lookup : {V : Type 0} → List (List ℕ × V) → List ℕ → Option V
+text_lookup m name = lookup (λ key. text_cmp name key) m
+
+-- `Config::legacy_kind`: the `[legacy]` kind of a name.
+abbrev pub legacy_kind_of : Config → List ℕ → Option AuthorKind
+legacy_kind_of config name = text_lookup (entries config.legacy) name
+
+-- `AgentMeta::default`: an agent that gives nothing is `ai`, with no model or harness.
+abbrev pub default_meta : AgentMeta
+default_meta = record { kind = AuthorKind.Ai; model = none; harness = none }
+
+abbrev pub meta_or_default : Option AgentMeta → AgentMeta
+meta_or_default none = default_meta
+meta_or_default (some m) = m
+
+-- `Config::agent`: for an agent of the org, its `[agents.<name>]` table, or the
+-- default; none for a name the org has no agent of.
+abbrev pub agent_of : Config → List ℕ → Option AgentMeta
+agent_of config name = elim (find_agent config.org.agents name) [
+    | some _ ↦ some (meta_or_default (text_lookup (entries config.agent_meta) name))
+    | none ↦ none
+  ]
+
+-- `person`, `agent`, `team`.
+abbrev pub identity_kind_text : IdentityKind → List ℕ
+identity_kind_text IdentityKind.Person = 112 ∷ 101 ∷ 114 ∷ 115 ∷ 111 ∷ 110 ∷ []
+identity_kind_text IdentityKind.Agent = 97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ []
+identity_kind_text IdentityKind.Team = 116 ∷ 101 ∷ 97 ∷ 109 ∷ []
+
+-- `kind:name`.
+abbrev pub identity_text : IdentityKind → List ℕ → List ℕ
+identity_text kind name = (identity_kind_text kind ++ (58 ∷ [])) ++ name
+
+-- The name after the first `:` of an identity, or all of it (`Author::actor_name`).
+abbrev pub after_colon : List ℕ → Option (List ℕ)
+after_colon [] = none
+after_colon (b ∷ rest) = cond (eqb b 58) (some rest) (after_colon rest)
+
+abbrev pub name_part : List ℕ → List ℕ
+name_part identity = elim (after_colon identity) [
+    | some rest ↦ rest
+    | none ↦ identity
+  ]
+
+-- The eight-line block of contract 5.1 for the version 1 fields, each value as bytes
+-- (an absent model, harness or trust is empty).
+abbrev pub v1_block : (kind principal agent model model_trust harness harness_trust : List ℕ) → List ℕ
+v1_block kind principal agent model model_trust harness harness_trust =
+  (((((((((((((
+      (101 ∷ 120 ∷ 111 ∷ 103 ∷ 114 ∷ 97 ∷ 112 ∷ 104 ∷ 45 ∷ 97 ∷ 117 ∷ 116 ∷ 104 ∷ 111 ∷ 114 ∷ 47 ∷ 49 ∷ 10 ∷ 107 ∷ 105 ∷ 110 ∷ 100 ∷ 61 ∷ [])
+      ++ kind)
+      ++ (10 ∷ 112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ 61 ∷ []))
+      ++ principal)
+      ++ (10 ∷ 97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 61 ∷ []))
+      ++ agent)
+      ++ (10 ∷ 109 ∷ 111 ∷ 100 ∷ 101 ∷ 108 ∷ 61 ∷ []))
+      ++ model)
+      ++ (10 ∷ 109 ∷ 111 ∷ 100 ∷ 101 ∷ 108 ∷ 95 ∷ 116 ∷ 114 ∷ 117 ∷ 115 ∷ 116 ∷ 61 ∷ []))
+      ++ model_trust)
+      ++ (10 ∷ 104 ∷ 97 ∷ 114 ∷ 110 ∷ 101 ∷ 115 ∷ 115 ∷ 61 ∷ []))
+      ++ harness)
+      ++ (10 ∷ 104 ∷ 97 ∷ 114 ∷ 110 ∷ 101 ∷ 115 ∷ 115 ∷ 95 ∷ 116 ∷ 114 ∷ 117 ∷ 115 ∷ 116 ∷ 61 ∷ []))
+      ++ harness_trust)
+      ++ (10 ∷ [])
+
+-- An author id: the first 8 hex digits of the SHA-256 of a block.
+abbrev pub id_text : List ℕ → List ℕ
+id_text block = take 8 (hex (sha256 block))
+
+-- The kind of the implicit author of a legacy name: `[legacy]`, else the agent's
+-- table, else `unknown`.
+abbrev pub implicit_kind : Config → List ℕ → AuthorKind
+implicit_kind config name = elim (legacy_kind_of config name) [
+    | some k ↦ k
+    | none ↦ elim (agent_of config name) [
+        | some m ↦ m.kind
+        | none ↦ AuthorKind.Unknown
+      ]
+  ]
+
+-- `person:<name>` for a person of the org, else `agent:<name>`.
+abbrev pub implicit_actor : Config → List ℕ → List ℕ
+implicit_actor config name =
+    identity_text (cond (has_person config.org name) IdentityKind.Person IdentityKind.Agent) name
+
+-- `implicit_author(config, name)`, field by field.
+abbrev pub ImplicitAuthor : Author → Config → List ℕ → Type 0
+ImplicitAuthor a config name =
+    (a.kind ≡ implicit_kind config name)
+  × (a.id ≡ id_text (v1_block (kind_text (implicit_kind config name)) config.principal name [] [] [] []))
+  × (a.actor ≡ implicit_actor config name)
+  × (a.chain ≡ implicit_actor config name ∷ [])
+  × (entries a.owners ≡ [])
+  × (a.identity_trust ≡ IdentityTrust.Local)
+  × (a.model ≡ none) × (a.model_trust ≡ none)
+  × (a.harness ≡ none) × (a.harness_trust ≡ none)
+  × (a.origin ≡ AuthorOrigin.Implicit)
+
+-- The owners line of contract 7.5: for each identity of the chain that the map has an
+-- owner of, `id=owner`, joined with `; `, in chain order.
+abbrev pub owners_from : List ℕ → List (List ℕ) → List (List ℕ × List ℕ) → List ℕ
+owners_from acc [] m = acc
+owners_from acc (id ∷ rest) m = owners_from (elim (text_lookup m id) [
+    | some owner ↦ (((acc ++ cond (eqb (length acc) 0) [] (59 ∷ 32 ∷ [])) ++ id) ++ (61 ∷ [])) ++ owner
+    | none ↦ acc
+  ]) rest m
+
+abbrev pub owners_text : List (List ℕ) → List (List ℕ × List ℕ) → List ℕ
+owners_text chain m = owners_from [] chain m

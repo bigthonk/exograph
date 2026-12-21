@@ -1,0 +1,197 @@
+-- The twins of src/resolve.rt: which notes a link target names, as a function of the
+-- vault's paths and titles in the order they were added.
+--
+-- Trimming is a parameter. `str::trim` is stated in the core specs by a relation
+-- (`Trims is_whitespace`), with no function beside it. The functions here take any
+-- `trim` that keeps to that relation on UTF-8 text (`TrimLaw`); `proofs/Trim.antt`
+-- shows that the relation leaves one text only, so every such `trim` gives the same
+-- answer, and that answer is what `str::trim` gives.
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, true, ℕ, ◌+◌, ◌++◌, ◌-◌,
+    ◌∷◌, ◌≡◌, ◌&&◌, ◌||◌
+from native.List use drop, get_or, length, take
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Str.Pattern use Trims, TrimsEnd
+from Rattle.exo_notes_rt.specs.Strings use list_eqb
+
+-- What a `trim` keeps to: on UTF-8 text, what `str::trim`'s contract says.
+abbrev pub TrimLaw : (List ℕ → List ℕ) → Type 0
+TrimLaw trim = (s : List ℕ) → is_utf8 s ≡ true → Trims is_whitespace s (trim s)
+
+-- What a `trim_end` keeps to: on UTF-8 text, what `str::trim_end`'s contract says.
+abbrev pub TrimEndLaw : (List ℕ → List ℕ) → Type 0
+TrimEndLaw trim_end = (s : List ℕ) → is_utf8 s ≡ true → TrimsEnd is_whitespace s (trim_end s)
+
+-- ---- Bytes
+
+-- `text` begins with `front`.
+abbrev pub has_front : List ℕ → List ℕ → Bool
+has_front front text = leb (length front) (length text) && list_eqb (take (length front) text) front
+
+-- `text` without `front`, when it begins with it.
+abbrev pub strip_front : List ℕ → List ℕ → List ℕ
+strip_front front text = cond (has_front front text) (drop (length front) text) text
+
+-- `text` ends with `back`.
+abbrev pub has_back : List ℕ → List ℕ → Bool
+has_back back text =
+    leb (length back) (length text) && list_eqb (drop (length text - length back) text) back
+
+-- `text` without `back`, when it ends with it.
+abbrev pub strip_back : List ℕ → List ℕ → List ℕ
+strip_back back text = cond (has_back back text) (take (length text - length back) text) text
+
+-- `sources`, `sources/`, `./`, `/` and `.md`.
+abbrev pub sources : List ℕ
+sources = [ 115, 111, 117, 114, 99, 101, 115 ]
+
+abbrev pub sources_dir : List ℕ
+sources_dir = [ 115, 111, 117, 114, 99, 101, 115, 47 ]
+
+abbrev pub dot_slash : List ℕ
+dot_slash = [ 46, 47 ]
+
+abbrev pub slash : List ℕ
+slash = [ 47 ]
+
+abbrev pub md : List ℕ
+md = [ 46, 109, 100 ]
+
+-- `crate::codes::Layer`'s code of a path: Source (0) for `sources` and what is under it,
+-- else Derived (1).
+abbrev pub layer_of : List ℕ → ℕ
+layer_of path = cond (list_eqb path sources || has_front sources_dir path) 0 1
+
+-- ---- Target forms
+
+-- A target without the whitespace around it, then a leading `./`, then a leading `/`.
+-- Text that is not UTF-8 is kept as it is.
+abbrev pub strip_lead : (List ℕ → List ℕ) → List ℕ → List ℕ
+strip_lead trim target =
+    cond (is_utf8 target) (strip_front slash (strip_front dot_slash (trim target))) target
+
+-- Where the first `#` is, from `i`.
+abbrev pub hash_from : ℕ → List ℕ → Option ℕ
+hash_from i [] = None
+hash_from i (b ∷ rest) = cond (eqb b 35) (Some i) (hash_from (i + 1) rest)
+
+-- Some text, unless it is empty.
+abbrev pub nonempty : List ℕ → Option (List ℕ)
+nonempty text = cond (eqb (length text) 0) None (Some text)
+
+-- The text before a `#` at `cut`, trimmed when it is UTF-8; none when that is empty.
+abbrev pub heading_cut : (List ℕ → List ℕ) → List ℕ → Option ℕ → Option (List ℕ)
+heading_cut trim target None = None
+heading_cut trim target (Some cut) =
+    nonempty (cond (is_utf8 (take cut target)) (trim (take cut target)) (take cut target))
+
+-- The part of a target before its first `#`, trimmed, when there is one and it is not
+-- empty.
+abbrev pub before_heading : (List ℕ → List ℕ) → List ℕ → Option (List ℕ)
+before_heading trim target = heading_cut trim target (hash_from 0 target)
+
+-- ---- File names
+
+-- The bytes after the last `/` of `rest`, or `name` when it has none.
+abbrev pub after_slash : List ℕ → List ℕ → List ℕ
+after_slash name [] = name
+after_slash name (b ∷ rest) = after_slash (cond (eqb b 47) rest name) rest
+
+-- The file name of a vault path without its `.md`.
+abbrev pub file_stem : List ℕ → List ℕ
+file_stem path = strip_back md (after_slash path path)
+
+-- ---- Lookups over the notes
+
+-- The last note from number `i` with path `p`, else `found`.
+abbrev pub last_path : ℕ → List (List ℕ) → List ℕ → Option ℕ → Option ℕ
+last_path i [] p found = found
+last_path i (q ∷ rest) p found = last_path (i + 1) rest p (cond (list_eqb q p) (Some i) found)
+
+abbrev pub by_path : List (List ℕ) → List ℕ → Option ℕ
+by_path paths p = last_path 0 paths p None
+
+-- The notes from number `i` whose text (title) is `t`, in order.
+abbrev pub equal_from : ℕ → List (List ℕ) → List ℕ → List ℕ
+equal_from i [] t = []
+equal_from i (q ∷ rest) t = cond (list_eqb q t) (i ∷ equal_from (i + 1) rest t) (equal_from (i + 1) rest t)
+
+abbrev pub titled : List (List ℕ) → List ℕ → List ℕ
+titled titles t = equal_from 0 titles t
+
+-- The notes from number `i` whose path has the file stem `t`, in order.
+abbrev pub stem_from : ℕ → List (List ℕ) → List ℕ → List ℕ
+stem_from i [] t = []
+stem_from i (q ∷ rest) t =
+    cond (list_eqb (file_stem q) t) (i ∷ stem_from (i + 1) rest t) (stem_from (i + 1) rest t)
+
+abbrev pub stemmed : List (List ℕ) → List ℕ → List ℕ
+stemmed paths t = stem_from 0 paths t
+
+-- The layer of note `i`, and Derived for a number that names none.
+abbrev pub layer_at : List (List ℕ) → ℕ → ℕ
+layer_at paths i = cond (ltb i (length paths)) (layer_of (get_or paths i [])) 1
+
+abbrev pub accepts : List (List ℕ) → ℕ → Bool → Bool
+accepts paths i sources_only = cond sources_only (eqb (layer_at paths i) 0) true
+
+abbrev pub first_of : List (List ℕ) → List ℕ → Bool → Option ℕ
+first_of paths [] sources_only = None
+first_of paths (i ∷ rest) sources_only =
+    cond (accepts paths i sources_only) (Some i) (first_of paths rest sources_only)
+
+abbrev pub accepted : List (List ℕ) → Option ℕ → Bool → Option ℕ
+accepted paths None sources_only = None
+accepted paths (Some i) sources_only = cond (accepts paths i sources_only) (Some i) None
+
+abbrev pub or_else : Option ℕ → Option ℕ → Option ℕ
+or_else (Some i) other = Some i
+or_else None other = other
+
+-- The note `t` names: by path, by path with `.md`, by title, then by file stem; with
+-- `sources_only`, among the notes under `sources/`.
+abbrev pub find : List (List ℕ) → List (List ℕ) → List ℕ → Bool → Option ℕ
+find paths titles t sources_only =
+    or_else (accepted paths (by_path paths t) sources_only)
+      (or_else (accepted paths (by_path paths (t ++ md)) sources_only)
+        (or_else (first_of paths (titled titles t) sources_only)
+          (first_of paths (stemmed paths t) sources_only)))
+
+abbrev pub one_or : Option ℕ → List ℕ → List ℕ
+one_or (Some i) other = i ∷ []
+one_or None other = other
+
+abbrev pub nonempty_or : List ℕ → List ℕ → List ℕ
+nonempty_or first other = cond (ltb 0 (length first)) first other
+
+-- Every note `t` could name, by the first of the four ways that names any.
+abbrev pub attempt_all : List (List ℕ) → List (List ℕ) → List ℕ → List ℕ
+attempt_all paths titles t =
+    one_or (by_path paths t)
+      (one_or (by_path paths (t ++ md)) (nonempty_or (titled titles t) (stemmed paths t)))
+
+abbrev pub all_of_opt : List (List ℕ) → List (List ℕ) → Option (List ℕ) → List ℕ
+all_of_opt paths titles None = []
+all_of_opt paths titles (Some t) = attempt_all paths titles t
+
+-- `Resolver::candidates`.
+abbrev pub candidates : (List ℕ → List ℕ) → List (List ℕ) → List (List ℕ) → List ℕ → List ℕ
+candidates trim paths titles target =
+    nonempty_or (attempt_all paths titles (strip_lead trim target))
+      (all_of_opt paths titles (before_heading trim (strip_lead trim target)))
+
+abbrev pub attempt : List (List ℕ) → List (List ℕ) → List ℕ → Bool → Option ℕ
+attempt paths titles t prefer =
+    or_else (cond prefer (find paths titles t true) None) (find paths titles t false)
+
+abbrev pub attempt_opt : List (List ℕ) → List (List ℕ) → Option (List ℕ) → Bool → Option ℕ
+attempt_opt paths titles None prefer = None
+attempt_opt paths titles (Some t) prefer = attempt paths titles t prefer
+
+-- `Resolver::resolve`.
+abbrev pub resolve : (List ℕ → List ℕ) → List (List ℕ) → List (List ℕ) → List ℕ → Bool → Option ℕ
+resolve trim paths titles target prefer =
+    or_else (attempt paths titles (strip_lead trim target) prefer)
+      (attempt_opt paths titles (before_heading trim (strip_lead trim target)) prefer)

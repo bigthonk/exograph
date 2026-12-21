@@ -35,10 +35,11 @@ from Rattle.exo_inflate_rt.crate.proofs.Lengths use Short, triples
 from Rattle.exo_inflate_rt.specs.Huffman use bl_count, count, next_code, used, word
 from std.List use List, ◌++◌
 from native.List use drop, get_or, length, replicate, take
-from Rattle.exo_inflate_rt.specs.Encoder use stored_from, stored_stream
+from Rattle.exo_inflate_rt.specs.Encoder use sink_bits, stored_from, stored_stream
+from Rattle.exo_inflate_rt.types use tables-DISTANCE_BASES, tables-LENGTH_BASES
 from std.List use foldl
 from RattleGenerated.Prelude use
-    ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
+    false, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ◌^◌, ⊤
 
 abbrev pub bits-impl-Bits-refill {𝓁} : bits-impl-Bits-refill-given {𝓁, _}
 bits-impl-Bits-refill = record {
@@ -160,7 +161,15 @@ abbrev pub deflate-impl-Sink-put {𝓁} : deflate-impl-Sink-put-given {𝓁, _}
 deflate-impl-Sink-put = record {
   loop-self = λ now.
       (now.self.old.count < 64)
-      × (now.self.old.at ≤ length now.self.old.out.old);
+      × (now.self.old.at ≤ length now.self.old.out.old)
+      × (now.self.old.word < 2 ^ now.self.old.count)
+      × (length now.self.old.out.old ≡ length now.self-initial.old.out.old)
+      × (now.self.old.out.new ≡ now.self-initial.old.out.new)
+      × (now.self.old.full ≡ false
+          → (now.self-initial.old.full ≡ false)
+            × (sink_bits now.self.old.out.old now.self.old.at now.self.old.word now.self.old.count
+                ≡ sink_bits now.self-initial.old.out.old now.self-initial.old.at
+                    now.self-initial.old.word now.self-initial.old.count));
   loop-self-measure = λ now. now.self.count;
 }
 
@@ -171,7 +180,8 @@ deflate-fixed = record {
       × (length now.chains.head ≡ 32768)
       × (length now.chains.before ≡ 32768)
       × (now.sink.count < 32)
-      × (now.sink.at ≤ length now.sink.out.old);
+      × (now.sink.at ≤ length now.sink.out.old)
+      × (now.sink.word < 2 ^ now.sink.count);
   loop-at-measure = λ now. length now.data - now.at + 1;
   loop-data = λ now.
       (now.at ≡ now.at-initial + now.for-counter)
@@ -182,6 +192,22 @@ deflate-fixed = record {
       × (1 ≤ now.step)
       × (length now.chains.head ≡ 32768)
       × (length now.chains.before ≡ 32768);
+}
+
+abbrev pub deflate-length_symbol {𝓁} : deflate-length_symbol-given {𝓁, _}
+deflate-length_symbol = record {
+  loop-symbol = λ now.
+      (now.symbol < 29)
+      × (now.symbol < 28 → now.len < get_or tables-LENGTH_BASES (now.symbol + 1) 0);
+  loop-symbol-measure = λ now. now.symbol;
+}
+
+abbrev pub deflate-distance_symbol {𝓁} : deflate-distance_symbol-given {𝓁, _}
+deflate-distance_symbol = record {
+  loop-symbol = λ now.
+      (now.symbol < 30)
+      × (now.symbol < 29 → now.distance < get_or tables-DISTANCE_BASES (now.symbol + 1) 0);
+  loop-symbol-measure = λ now. now.symbol;
 }
 
 abbrev pub deflate-stored {𝓁} : deflate-stored-given {𝓁, _}
@@ -200,18 +226,6 @@ abbrev pub deflate-common {𝓁} : deflate-common-given {𝓁, _}
 deflate-common = record {
   loop-len = λ now. now.len ≤ now.most;
   loop-len-measure = λ now. now.most - now.len;
-}
-
-abbrev pub deflate-length_symbol {𝓁} : deflate-length_symbol-given {𝓁, _}
-deflate-length_symbol = record {
-  loop-symbol = λ now. now.symbol < 29;
-  loop-symbol-measure = λ now. now.symbol;
-}
-
-abbrev pub deflate-distance_symbol {𝓁} : deflate-distance_symbol-given {𝓁, _}
-deflate-distance_symbol = record {
-  loop-symbol = λ now. now.symbol < 30;
-  loop-symbol-measure = λ now. now.symbol;
 }
 
 abbrev pub deflate-is_match {𝓁} : deflate-is_match-given {𝓁, _}

@@ -468,7 +468,7 @@ fn nth_line(text: &[u8], line: u32) -> Option<Vec<u8>>
 }
 
 /// The text of a line of a note.
-fn line_text(gate: &Gate, note: VNote, line: u32) -> Option<Vec<u8>>
+pub(crate) fn line_text(gate: &Gate, note: VNote, line: u32) -> Option<Vec<u8>>
     ensures { (t : _) → result ≡ Some t → specs.NoteSeen gate.now note.id × specs.TextOf gate.now note.id t }
 {
     let bytes = gate.bytes(note)?;

@@ -8,6 +8,8 @@ use crate::codes::{
 };
 use crate::strings::{bytes_eq, Strings, NONE};
 
+ghost { use Rattle.exo_notes_rt.specs.Resolve as rs };
+
 /// `write_read.kind` lives in `codes`; re-exported so callers of rows can name it.
 pub use crate::codes::ReadKind;
 
@@ -234,20 +236,13 @@ pub fn is_lower_hex(s: &[u8]) -> bool {
 
 /// The layer of a note from its path relative to the vault.
 #[total]
-pub fn layer_of_path(path: &[u8]) -> Layer {
+pub fn layer_of_path(path: &[u8]) -> Layer
+    ensures { result ≡ rs.layer_of path.now }
+{
     if bytes_eq(path, b"sources") {
         return Layer::Source;
     }
-    if path.len() >= 8
-        && path[0] == b's'
-        && path[1] == b'o'
-        && path[2] == b'u'
-        && path[3] == b'r'
-        && path[4] == b'c'
-        && path[5] == b'e'
-        && path[6] == b's'
-        && path[7] == b'/'
-    {
+    if path.len() >= 8 && bytes_eq(&path[..8], b"sources/") {
         Layer::Source
     } else {
         Layer::Derived

@@ -26,7 +26,7 @@ use exo_vault_rt::text::split_lines;
 use crate::error::{Error, Result};
 use crate::fsio::{internal_dir, random_hex, read_dir_entered, write_atomically};
 use crate::store::{Config, Root};
-use crate::types::{Author, AuthorKind, AuthorOrigin, Trust};
+use crate::types::{Author, AuthorKind, AuthorOrigin, Trust, copy_text};
 
 /// The model, harness or kind of an author nothing is known about.
 pub const UNKNOWN: &str = "unknown";
@@ -55,20 +55,44 @@ pub struct AuthorFields<'a> {
     pub harness_trust: Option<&'a str>,
 }
 
-/// The author id: the first 8 hex digits of the SHA-256 of the eight-line block in
-/// contract 5.1.
+/// `value`, or the empty text.
 #[total]
-pub fn author_id(f: &AuthorFields<'_>) -> String {
-    let block = format!(
-        "exograph-author/1\nkind={}\nprincipal={}\nagent={}\nmodel={}\nmodel_trust={}\nharness={}\nharness_trust={}\n",
-        f.kind,
-        f.principal,
-        f.agent,
-        f.model.unwrap_or(""),
-        f.model_trust.unwrap_or(""),
-        f.harness.unwrap_or(""),
-        f.harness_trust.unwrap_or(""),
-    );
+fn or_empty<'a>(value: Option<&'a str>) -> &'a str
+    ensures { result.now ≡ elim value [ | Some v ↦ v.now | None ↦ [] ] }
+{
+    match value {
+        Some(v) => v,
+        None => "",
+    }
+}
+
+/// The author id: the first 8 hex digits of the SHA-256 of the eight-line block in
+/// contract 5.1 (`specs.v1_block`).
+#[total]
+pub fn author_id(f: &AuthorFields<'_>) -> String
+    ensures {
+        result ≡ specs.id_text (specs.v1_block f.now.kind.now f.now.principal.now f.now.agent.now
+            (elim f.now.model [ | Some v ↦ v.now | None ↦ [] ])
+            (elim f.now.model_trust [ | Some v ↦ v.now | None ↦ [] ])
+            (elim f.now.harness [ | Some v ↦ v.now | None ↦ [] ])
+            (elim f.now.harness_trust [ | Some v ↦ v.now | None ↦ [] ]))
+    }
+{
+    let mut block = String::from("exograph-author/1\nkind=");
+    block.push_str(f.kind);
+    block.push_str("\nprincipal=");
+    block.push_str(f.principal);
+    block.push_str("\nagent=");
+    block.push_str(f.agent);
+    block.push_str("\nmodel=");
+    block.push_str(or_empty(f.model));
+    block.push_str("\nmodel_trust=");
+    block.push_str(or_empty(f.model_trust));
+    block.push_str("\nharness=");
+    block.push_str(or_empty(f.harness));
+    block.push_str("\nharness_trust=");
+    block.push_str(or_empty(f.harness_trust));
+    block.push_str("\n");
     sha256_hex_prefix(block.as_bytes(), 8)
 }
 
@@ -113,15 +137,17 @@ pub fn author_id_v2_salted(f: &AuthorFieldsV2<'_>, salt: Option<&str>) -> String
 /// The `owners` line of a record and of the id block: `agent=owner` for each agent of
 /// the chain, in chain order, joined with `; `. Empty when the chain has no agent.
 #[total]
-pub fn owners_line(chain: &[String], owners: &BTreeMap<String, String>) -> String {
+pub fn owners_line(chain: &[String], owners: &BTreeMap<String, String>) -> String
+    ensures { result ≡ specs.owners_text chain.now (specs.map_entries owners.now) }
+{
     let mut out = String::new();
     for id in chain {
-        if let Some(owner) = owners.get(id) {
+        if let Some(owner) = owners.get(id.as_str()) {
             if !out.is_empty() {
                 out.push_str("; ");
             }
             out.push_str(id);
-            out.push('=');
+            out.push_str("=");
             out.push_str(owner);
         }
     }
@@ -187,11 +213,28 @@ pub fn id_of_salted(author: &Author, salt: Option<&str>) -> String {
     )
 }
 
+/// `person`, `agent` or `team`, as `IdentityKind::as_str` gives it.
+#[total]
+fn identity_kind_text(kind: IdentityKind) -> &'static str
+    ensures { result.now ≡ specs.identity_kind_text kind }
+{
+    match kind {
+        IdentityKind::Person => "person",
+        IdentityKind::Agent => "agent",
+        IdentityKind::Team => "team",
+    }
+}
+
 /// `kind:name`, for a name that need not be one an identity may have (a legacy name is
 /// any text).
 #[total]
-fn identity_text(kind: IdentityKind, name: &str) -> String {
-    format!("{}:{name}", kind.as_str())
+fn identity_text(kind: IdentityKind, name: &str) -> String
+    ensures { result ≡ specs.identity_text kind name.now }
+{
+    let mut out = String::from(identity_kind_text(kind));
+    out.push_str(":");
+    out.push_str(name);
+    out
 }
 
 /// A version 1 author as contract 7.5 presents it: the actor, the chain of that one
@@ -215,9 +258,11 @@ pub fn present_v1(principal: &str, agent: &str) -> (String, Vec<String>, BTreeMa
 /// from `[agents.<name>]`, else `unknown`; no model, no harness. Its id is the version
 /// 1 id of the name under the config's principal.
 #[total]
-pub fn implicit_author(config: &Config, name: &str) -> Author {
-    let kind = match config.legacy.get(name) {
-        Some(kind) => *kind,
+pub fn implicit_author(config: &Config, name: &str) -> Author
+    ensures { specs.ImplicitAuthor result config.now name.now }
+{
+    let kind = match config.legacy_kind(name) {
+        Some(kind) => kind,
         None => match config.agent(name) {
             Some(agent) => agent.kind,
             None => AuthorKind::Unknown,
@@ -231,18 +276,20 @@ pub fn implicit_author(config: &Config, name: &str) -> Author {
     let actor = identity_text(identity_kind, name);
     let id = author_id(&AuthorFields {
         kind: kind.as_str(),
-        principal: &config.principal,
+        principal: config.principal.as_str(),
         agent: name,
         model: None,
         model_trust: None,
         harness: None,
         harness_trust: None,
     });
+    let mut chain = Vec::new();
+    chain.push(String::from(actor.as_str()));
     Author {
         id,
         kind,
-        actor: actor.clone(),
-        chain: vec![actor],
+        actor,
+        chain,
         owners: BTreeMap::new(),
         identity_trust: IdentityTrust::Local,
         model: None,
@@ -510,16 +557,6 @@ fn read_fields(front: &frontmatter::Frontmatter) -> RecordFields {
         created: scalar(front, "created"),
         principal: scalar(front, "principal"),
         agent: scalar(front, "agent"),
-    }
-}
-
-#[total]
-fn copy_text(value: &Option<String>) -> Option<String>
-    ensures { result ≡ value.now }
-{
-    match value {
-        Some(v) => Some(String::from(v.as_str())),
-        None => None,
     }
 }
 

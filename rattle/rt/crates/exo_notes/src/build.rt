@@ -4,8 +4,9 @@
 //! Plain Rattle over `exo_access_rt`, `exo_hash_rt`, `exo_vault_rt` and `exo_write_rt`.
 //! Every function here is `#[total]`: the pass ends, and no index, cast or arithmetic
 //! step can panic. Nothing here reads a file; `load.rt` is the file-system edge.
-//! `vault_pass` states its note, oversize, link, obs and rel rows against the model in
-//! `specs/Build.antt`; NOTES.md says which fields that leaves out.
+//! `vault_pass` states its note, oversize, link, obs and rel rows and its ignored writes
+//! against the models in `specs/Build.antt` and `specs/Writes.antt`; NOTES.md says which
+//! fields that leaves out.
 
 pub use std::collections::BTreeMap;
 pub use std::collections::BTreeSet;
@@ -26,6 +27,10 @@ use crate::strings::{bytes_eq, bytes_lt};
 use crate::tables::{TAuthor, TLink, TNote, TObs, TRead, TRel, TVault, TWrite, Tables};
 
 ghost { use Rattle.exo_notes_rt.specs.Build as pass };
+ghost { use Rattle.exo_notes_rt.specs.Writes as wr };
+ghost { use Rattle.exo_notes_rt.specs.Resolve as rs };
+ghost { from Rattle.core.specs.Text.Str use is_utf8 };
+ghost { from Rattle.exo_notes_rt.specs.Drift use lines_of };
 ghost { from std.List use map };
 
 /// A note larger than this is not indexed: it is listed as oversize instead.
@@ -184,6 +189,7 @@ fn same_text(a: &str, b: &str) -> bool
 #[total]
 fn same_opt_text(a: &Option<String>, b: &Option<String>) -> bool
     ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+    ensures is { result ≡ wr.opt_eqb a.now b.now }
 {
     match (a, b) {
         (Some(x), Some(y)) => same_text(x, y),
@@ -193,19 +199,18 @@ fn same_opt_text(a: &Option<String>, b: &Option<String>) -> bool
 }
 
 #[total]
-fn same_texts(a: &[String], b: &[String]) -> bool {
+fn same_texts(a: &[String], b: &[String]) -> bool
+    ensures { result ≡ wr.texts_eqb a.now b.now }
+{
     if a.len() != b.len() {
         return false;
     }
-    for (k, x) in a.iter().enumerate() {
-        match b.get(k) {
-            Some(y) => {
-                if !same_text(x, y) {
-                    return false;
-                }
-            }
-            None => return false,
+    let mut k = 0usize;
+    while k < a.len() {
+        if !same_text(&a[k], &b[k]) {
+            return false;
         }
+        k += 1;
     }
     true
 }
@@ -307,7 +312,9 @@ fn layer_of(layer: Layer) -> crate::codes::Layer
 }
 
 #[total]
-fn is_derived(layer: Layer) -> bool {
+fn is_derived(layer: Layer) -> bool
+    ensures { result ≡ wr.derived_layer layer }
+{
     match layer {
         Layer::Source => false,
         Layer::Derived => true,
@@ -439,86 +446,137 @@ pub fn supersedes_from(obs: &Observation) -> Option<String> {
     }
 }
 
-/// Which entries of the log may be writes that landed, by the checksum chain.
+/// Whether a write of the note at `note` found the checksum `sum`.
 #[total]
-pub fn possible_writes(entries: &[Entry], current: &BTreeMap<&str, &str>) -> Vec<bool> {
-    let mut found: BTreeSet<(&str, &str)> = BTreeSet::new();
-    for entry in entries {
-        if let Some(before) = &entry.before {
-            found.insert((entry.note.as_str(), before.as_str()));
-        }
-    }
-    let mut groups: BTreeMap<(&str, Option<&str>), Vec<usize>> = BTreeMap::new();
-    for (i, entry) in entries.iter().enumerate() {
-        let before: Option<&str> = match &entry.before {
-            Some(b) => Some(b.as_str()),
-            None => None,
-        };
-        let key = (entry.note.as_str(), before);
-        match groups.get_mut(&key) {
-            Some(list) => list.push(i),
-            None => {
-                let mut list: Vec<usize> = Vec::new();
-                list.push(i);
-                groups.insert(key, list);
-            }
-        }
-    }
-    let mut possible: Vec<bool> = Vec::with_capacity(entries.len());
-    for _ in entries {
-        possible.push(false);
-    }
-    for group in groups.values() {
-        let mut seen: Vec<bool> = Vec::with_capacity(group.len());
-        let mut any_seen = false;
-        for i in group {
-            let witnessed = match entries.get(*i) {
-                Some(entry) => match &entry.after {
-                    Some(after) => {
-                        let current_is = match current.get(entry.note.as_str()) {
-                            Some(sum) => same_text(sum, after),
-                            None => false,
-                        };
-                        current_is || found.contains(&(entry.note.as_str(), after.as_str()))
-                    }
-                    None => false,
-                },
-                None => false,
-            };
-            if witnessed {
-                any_seen = true;
-            }
-            seen.push(witnessed);
-        }
-        let mut candidates: Vec<&Entry> = Vec::new();
-        let mut places: Vec<usize> = Vec::new();
-        for (k, i) in group.iter().enumerate() {
-            let this_seen = match seen.get(k) {
-                Some(s) => *s,
-                None => false,
-            };
-            if this_seen || !any_seen {
-                if let Some(entry) = entries.get(*i) {
-                    candidates.push(entry);
-                    places.push(*i);
+fn found_before(entries: &[Entry], note: &str, sum: &str) -> bool
+    ensures { result ≡ wr.found_before entries.now note.now sum.now }
+{
+    let mut i = 0usize;
+    while i < entries.len() {
+        if same_text(&entries[i].note, note) {
+            if let Some(before) = &entries[i].before {
+                if same_text(before, sum) {
+                    return true;
                 }
             }
         }
-        for (k, a) in candidates.iter().enumerate() {
-            let mut retried = false;
-            for (j, b) in candidates.iter().enumerate() {
-                if j > k && same_opt_text(&b.after, &a.after) && same_texts(&b.lines, &a.lines) {
-                    retried = true;
-                }
-            }
-            if let Some(place) = places.get(k) {
-                if let Some(slot) = possible.get_mut(*place) {
-                    *slot = !retried;
-                }
-            }
-        }
+        i += 1;
     }
-    possible
+    false
+}
+
+/// Whether the log shows that the checksum `entry` would leave was there: the last
+/// note at its path has it, or a write of the note found it.
+#[total]
+fn witnessed(entries: &[Entry], resolver: &Resolver, sums: &[String], entry: &Entry) -> bool
+    ensures { result ≡ wr.witnessed entries.now resolver.now.paths sums.now entry.now }
+{
+    let after = match &entry.after {
+        Some(after) => after,
+        None => return false,
+    };
+    let now_is = match resolver.by_path(entry.note.as_bytes()) {
+        Some(n) => match sums.get(n) {
+            Some(sum) => same_text(sum, after),
+            None => false,
+        },
+        None => false,
+    };
+    now_is || found_before(entries, &entry.note, after)
+}
+
+/// Of each entry, whether it is witnessed.
+#[total]
+fn witnessed_all(entries: &[Entry], resolver: &Resolver, sums: &[String]) -> Vec<bool>
+    ensures { result ≡ wr.seen entries.now resolver.now.paths sums.now }
+{
+    let mut out: Vec<bool> = Vec::with_capacity(entries.len());
+    let mut i = 0usize;
+    while i < entries.len() {
+        out.push(witnessed(entries, resolver, sums, &entries[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Whether two entries write the same note from the same checksum.
+#[total]
+fn same_group(a: &Entry, b: &Entry) -> bool
+    ensures { result ≡ wr.same_group a.now b.now }
+{
+    same_text(&a.note, &b.note) && same_opt_text(&a.before, &b.before)
+}
+
+/// Whether an entry of the group of `entry` is witnessed.
+#[total]
+fn group_seen(entries: &[Entry], seen: &[bool], entry: &Entry) -> bool
+    ensures { result ≡ wr.group_seen entry.now entries.now seen.now }
+{
+    let n = if entries.len() < seen.len() { entries.len() } else { seen.len() };
+    let mut i = 0usize;
+    while i < n {
+        if seen[i] && same_group(&entries[i], entry) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Of each entry, whether it is a candidate: witnessed, or of a group none of which is.
+#[total]
+fn candidates_of(entries: &[Entry], seen: &[bool]) -> Vec<bool>
+    ensures { result ≡ wr.cands entries.now seen.now entries.now seen.now }
+{
+    let n = if entries.len() < seen.len() { entries.len() } else { seen.len() };
+    let mut out: Vec<bool> = Vec::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        out.push(seen[i] || !group_seen(entries, seen, &entries[i]));
+        i += 1;
+    }
+    out
+}
+
+/// Whether a candidate after entry `k`, of its group, leaves the same checksum with the
+/// same lines: a retry of it.
+#[total]
+fn retried(entries: &[Entry], cands: &[bool], k: usize, entry: &Entry) -> bool
+    requires { k < length entries.now }
+    ensures { result ≡ wr.retried entry.now (drop (k + 1) entries.now) (drop (k + 1) cands.now) }
+{
+    let n = if entries.len() < cands.len() { entries.len() } else { cands.len() };
+    let mut j = k + 1;
+    while j < n {
+        let other = &entries[j];
+        if cands[j]
+            && same_group(other, entry)
+            && same_opt_text(&other.after, &entry.after)
+            && same_texts(&other.lines, &entry.lines)
+        {
+            return true;
+        }
+        j += 1;
+    }
+    false
+}
+
+/// Which entries of the log may be writes that landed, by the checksum chain: the
+/// candidates that no later candidate retries.
+#[total]
+pub fn possible_writes(entries: &[Entry], resolver: &Resolver, sums: &[String]) -> Vec<bool>
+    ensures { result ≡ wr.possible entries.now resolver.now.paths sums.now }
+{
+    let seen = witnessed_all(entries, resolver, sums);
+    let cands = candidates_of(entries, &seen);
+    let n = if entries.len() < cands.len() { entries.len() } else { cands.len() };
+    let mut out: Vec<bool> = Vec::with_capacity(n);
+    let mut i = 0usize;
+    while i < n {
+        out.push(cands[i] && !retried(entries, &cands, i, &entries[i]));
+        i += 1;
+    }
+    out
 }
 
 #[total]
@@ -599,58 +657,450 @@ fn shadow_no(i: usize, id: &str) -> Result<u8, BuildError>
     }
 }
 
-/// Where the lines of `bytes` that `wanted` names are, by 1-based line number. The lines
-/// are those of `split_lines` over the text, without their ends; a line feed is one byte
-/// in UTF-8 and never inside a sequence `from_utf8_lossy` replaces, so the lines are cut
-/// at the line-feed bytes and each is read on its own. Line `k` is at byte `k - 1` or
-/// later, so a note within the size limit numbers its lines in a `u32`.
+/// The text of a line without the whitespace it ends with.
 #[total]
-pub(crate) fn held_lines(bytes: &[u8], wanted: &BTreeSet<&str>) -> BTreeMap<String, Vec<u32>>
-    requires { length bytes.now ≤ 8388608 }
+fn trimmed(line: &str) -> &str
+    ensures { (trim_end : _) → rs.TrimEndLaw trim_end → result.now ≡ trim_end line.now }
 {
-    let mut held: BTreeMap<String, Vec<u32>> = BTreeMap::new();
+    // `as_bytes` states that the text is UTF-8.
+    let _text = line.as_bytes();
+    line.trim_end()
+}
+
+/// One line of a note: its text without the whitespace it ends with. Bytes that are not
+/// UTF-8 are read as `String::from_utf8_lossy` reads them, as the twin reads them.
+#[total]
+fn line_text(raw: &[u8]) -> String
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end → is_utf8 raw.now ≡ true → result ≡ trim_end raw.now
+    }
+{
+    match core::str::from_utf8(raw) {
+        Ok(text) => String::from(text.trim_end()),
+        Err(_) => String::from(String::from_utf8_lossy(raw).trim_end()),
+    }
+}
+
+/// The lines of a note, as the twin's `exo_vault::text::split_lines` cuts its text,
+/// each without the whitespace it ends with: the bytes, without the line feed they end
+/// with, are cut at every line feed (`split_lines` also drops a `\r` before each cut,
+/// which `trim_end` drops anyway). A line feed is one byte in UTF-8 and never inside a sequence
+/// `from_utf8_lossy` replaces, so each line is read on its own.
+#[total]
+pub(crate) fn note_lines(bytes: &[u8]) -> Vec<String>
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end → wr.all_text (lines_of bytes.now) ≡ true
+        → result ≡ map trim_end (lines_of bytes.now)
+    }
+{
+    let mut out: Vec<String> = Vec::new();
     let n = bytes.len();
     if n == 0 {
-        return held;
+        return out;
     }
-    // The body: without the line feed the bytes end with, when they end with one.
-    let end = if bytes[n - 1] == b'\n' { n - 1 } else { n };
+    let body: &[u8] = if bytes[n - 1] == b'\n' { &bytes[..n - 1] } else { bytes };
     let mut start = 0usize;
     let mut i = 0usize;
-    // The number of lines read so far.
-    let mut k: u32 = 0;
-    while i <= end {
-        let cut = if i == end {
-            true
-        } else {
-            match bytes.get(i) {
-                Some(b) => *b == b'\n',
-                None => true,
-            }
-        };
-        if cut {
-            k += 1;
-            let raw: &[u8] = match bytes.get(start..i) {
-                Some(raw) => raw,
-                None => &[],
-            };
-            let text = String::from_utf8_lossy(raw);
-            let line = text.trim_end();
-            if wanted.contains(line) {
-                match held.get_mut(line) {
-                    Some(list) => list.push(k),
-                    None => {
-                        let mut list: Vec<u32> = Vec::new();
-                        list.push(k);
-                        held.insert(String::from(line), list);
-                    }
-                }
-            }
+    while i < body.len() {
+        if body[i] == b'\n' {
+            out.push(line_text(&body[start..i]));
             start = i + 1;
         }
         i += 1;
     }
-    held
+    out.push(line_text(&body[start..]));
+    out
+}
+
+/// Whether an entry of the log writes the note at `path`.
+#[total]
+fn names_note(entries: &[Entry], path: &str) -> bool
+    ensures { result ≡ wr.named entries.now path.now }
+{
+    let mut i = 0usize;
+    while i < entries.len() {
+        if same_text(&entries[i].note, path) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The lines of each note that a write could have put there: those of the derived
+/// notes the log names, and none of the others.
+#[total]
+fn notes_lines(notes: &[NoteRef<'_>], entries: &[Entry]) -> Vec<Vec<String>>
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text entries.now notes.now ≡ true
+        → result ≡ wr.notes_lines trim_end entries.now notes.now
+    }
+{
+    let mut out: Vec<Vec<String>> = Vec::with_capacity(notes.len());
+    let mut i = 0usize;
+    while i < notes.len() {
+        let note = &notes[i];
+        if is_derived(note.doc.parsed.layer) && names_note(entries, note.path) {
+            out.push(note_lines(&note.doc.bytes));
+        } else {
+            out.push(Vec::new());
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Whether `text` is one of `lines`.
+#[total]
+fn holds_text(lines: &[String], text: &str) -> bool
+    ensures { result ≡ wr.mem text.now lines.now }
+{
+    let mut i = 0usize;
+    while i < lines.len() {
+        if same_text(&lines[i], text) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether a line of `entry`, without the whitespace it ends with, is one of `lines`.
+#[total]
+fn some_line_in(entry: &Entry, lines: &[String]) -> bool
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end → result ≡ wr.some_line_in trim_end entry.now.lines lines.now
+    }
+{
+    let mut i = 0usize;
+    while i < entry.lines.len() {
+        if holds_text(lines, trimmed(&entry.lines[i])) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The derived note an entry writes: the last note at its path, when that is derived.
+#[total]
+fn written_note(notes: &[NoteRef<'_>], resolver: &Resolver, entry: &Entry) -> Option<usize>
+    ensures { result ≡ wr.note_of notes.now resolver.now.paths entry.now }
+{
+    match resolver.by_path(entry.note.as_bytes()) {
+        Some(n) => match notes.get(n) {
+            Some(note) => {
+                if is_derived(note.doc.parsed.layer) {
+                    Some(n)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        },
+        None => None,
+    }
+}
+
+/// Whether an entry that landed has the id `id`.
+#[total]
+fn id_landed(entries: &[Entry], landed: &[(usize, usize)], id: &str) -> bool
+    ensures { result ≡ wr.id_in entries.now landed.now id.now }
+{
+    let mut t = 0usize;
+    while t < landed.len() {
+        if let Some(entry) = entries.get(landed[t].0) {
+            if same_text(&entry.id, id) {
+                return true;
+            }
+        }
+        t += 1;
+    }
+    false
+}
+
+/// Whether the log has a record of the author `id`.
+#[total]
+fn has_record(records: &BTreeMap<String, Author>, id: &str) -> bool
+    ensures { result ≡ wr.has_record records.now id.now }
+{
+    records.contains_key(id)
+}
+
+/// The writes that land, in log order, each with its note; and the ignored writes,
+/// from the log's damaged lines on. An entry lands when its note is a derived note, the
+/// checksum chain leaves it possible, a line of it is in the note, its author has a
+/// record, and no entry that landed before it has its id.
+#[total]
+fn landed_writes(
+    notes: &[NoteRef<'_>],
+    resolver: &Resolver,
+    lines: &[Vec<String>],
+    log: &VaultLog,
+    possible: &[bool],
+) -> Result<(u64, Vec<(usize, usize)>), BuildError>
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end → (out : _) → result ≡ Ok out
+        → out ≡ wr.land_from trim_end log.now.entries notes.now resolver.now.paths lines.now
+                  (wr.has_record log.now.records) possible.now 0 log.now.entries (log.now.damaged, [])
+    }
+{
+    let mut ignored = log.damaged;
+    let mut landed: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < log.entries.len() {
+        let entry = &log.entries[i];
+        let may = match possible.get(i) {
+            Some(p) => *p,
+            None => false,
+        };
+        let lands = match written_note(notes, resolver, entry) {
+            Some(n) => {
+                let held: &[Vec<String>] = lines;
+                let in_note = match held.get(n) {
+                    Some(note_lines) => some_line_in(entry, note_lines),
+                    None => false,
+                };
+                if may
+                    && in_note
+                    && has_record(&log.records, &entry.author)
+                    && !id_landed(&log.entries, &landed, &entry.id)
+                {
+                    Some(n)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        match lands {
+            Some(n) => landed.push((i, n)),
+            None => ignored = bump(ignored, "the ignored writes of a vault")?,
+        }
+        i += 1;
+    }
+    Ok((ignored, landed))
+}
+
+/// `slots` after a line with the text `text` of entry `j` claims the first line of the
+/// note with that text that no write claimed.
+#[total]
+fn claim(lines: &[String], slots: &[Option<usize>], text: &str, j: usize) -> Vec<Option<usize>>
+    ensures { result ≡ wr.claim lines.now slots.now text.now j }
+{
+    let mut out: Vec<Option<usize>> = Vec::with_capacity(slots.len());
+    let mut done = false;
+    let mut k = 0usize;
+    while k < slots.len() {
+        let slot = slots[k];
+        if !done && k < lines.len() && slot.is_none() && same_text(&lines[k], text) {
+            out.push(Some(j));
+            done = true;
+        } else {
+            out.push(slot);
+        }
+        k += 1;
+    }
+    out
+}
+
+/// `slots` after each line of `entry`, entry `j`, claims a line of the note.
+#[total]
+fn claim_entry(lines: &[String], slots: Vec<Option<usize>>, entry: &Entry, j: usize) -> Vec<Option<usize>>
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end
+        → result ≡ wr.claim_lines trim_end lines.now slots entry.now.lines j
+    }
+{
+    let mut slots = slots;
+    let mut q = 0usize;
+    while q < entry.lines.len() {
+        slots = claim(lines, &slots, trimmed(&entry.lines[q]), j);
+        q += 1;
+    }
+    slots
+}
+
+/// `n` lines that no write claimed.
+#[total]
+fn no_claims(n: usize) -> Vec<Option<usize>>
+    ensures { result ≡ wr.nones n }
+{
+    let mut slots: Vec<Option<usize>> = Vec::with_capacity(n);
+    let mut k = 0usize;
+    while k < n {
+        slots.push(None);
+        k += 1;
+    }
+    slots
+}
+
+/// Of each line of note `n`, with the lines `lines`, the entry that put it there: each
+/// write that landed in the note, in log order, claims a line for each of its lines.
+#[total]
+fn note_claims(lines: &[String], entries: &[Entry], landed: &[(usize, usize)], n: usize) -> Vec<Option<usize>>
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end
+        → result ≡ wr.note_claims trim_end entries.now lines.now landed.now n
+    }
+{
+    let mut slots = no_claims(lines.len());
+    let mut t = 0usize;
+    while t < landed.len() {
+        let (j, m) = landed[t];
+        if m == n {
+            match entries.get(j) {
+                Some(entry) => slots = claim_entry(lines, slots, entry, j),
+                None => {}
+            }
+        }
+        t += 1;
+    }
+    slots
+}
+
+/// Of each line of each note, the entry that put it there.
+#[total]
+fn all_claims(lines: &[Vec<String>], entries: &[Entry], landed: &[(usize, usize)]) -> Vec<Vec<Option<usize>>>
+    ensures {
+        (trim_end : _) → rs.TrimEndLaw trim_end
+        → result ≡ wr.claims_of trim_end entries.now landed.now 0 lines.now
+    }
+{
+    let mut out: Vec<Vec<Option<usize>>> = Vec::with_capacity(lines.len());
+    let mut i = 0usize;
+    while i < lines.len() {
+        out.push(note_claims(&lines[i], entries, landed, i));
+        i += 1;
+    }
+    out
+}
+
+/// Whether one of `observations` has the line id `id`.
+#[total]
+fn holds_line(observations: &[Observation], id: &str) -> bool
+    ensures { result ≡ wr.holds_line observations.now id.now }
+{
+    let mut k = 0usize;
+    while k < observations.len() {
+        if same_text(&observations[k].line_id, id) {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// The first of `all` whose note holds a line with the id `id`.
+#[total]
+fn holder_of(notes: &[NoteRef<'_>], all: &[usize], id: &str) -> Option<usize>
+    ensures { result ≡ wr.holder notes.now all.now id.now }
+{
+    let mut k = 0usize;
+    while k < all.len() {
+        let c = all[k];
+        let holds = match notes.get(c) {
+            Some(note) => holds_line(&note.doc.parsed.observations, id),
+            None => false,
+        };
+        if holds {
+            return Some(c);
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Where a pointer goes: the note its target names, and whether that note holds the line
+/// it names. A `src` pointer prefers a note under `sources/`; a pointer to a line takes
+/// the first note its target could name that holds the line.
+#[total]
+fn target_of(notes: &[NoteRef<'_>], resolver: &Resolver, pointer: &Pointer) -> (Option<usize>, bool)
+    ensures {
+        (trim : _) → rs.TrimLaw trim
+        → result ≡ wr.target_of trim notes.now resolver.now.paths resolver.now.titles pointer.now
+    }
+{
+    let is_src = same_text(&pointer.type_, "src");
+    match &pointer.to_line_id {
+        Some(id) => {
+            if is_src {
+                (resolver.resolve(pointer.target.as_bytes(), true), false)
+            } else {
+                let all = resolver.candidates(pointer.target.as_bytes());
+                match holder_of(notes, &all, id) {
+                    Some(i) => (Some(i), true),
+                    None => match all.first() {
+                        Some(i) => (Some(*i), false),
+                        None => (None, false),
+                    },
+                }
+            }
+        }
+        None => (resolver.resolve(pointer.target.as_bytes(), is_src), false),
+    }
+}
+
+/// Where each of `pointers` goes.
+#[total]
+fn note_targets(notes: &[NoteRef<'_>], resolver: &Resolver, pointers: &[Pointer]) -> Vec<(Option<usize>, bool)>
+    ensures {
+        (trim : _) → rs.TrimLaw trim
+        → result ≡ map (wr.target_of trim notes.now resolver.now.paths resolver.now.titles) pointers.now
+    }
+{
+    let mut out: Vec<(Option<usize>, bool)> = Vec::with_capacity(pointers.len());
+    let mut k = 0usize;
+    while k < pointers.len() {
+        out.push(target_of(notes, resolver, &pointers[k]));
+        k += 1;
+    }
+    out
+}
+
+/// Where the pointers of each note go.
+#[total]
+fn all_targets(notes: &[NoteRef<'_>], resolver: &Resolver) -> Vec<Vec<(Option<usize>, bool)>>
+    ensures {
+        (trim : _) → rs.TrimLaw trim
+        → result ≡ wr.targets_in trim notes.now resolver.now.paths resolver.now.titles notes.now
+    }
+{
+    let mut out: Vec<Vec<(Option<usize>, bool)>> = Vec::with_capacity(notes.len());
+    let mut i = 0usize;
+    while i < notes.len() {
+        out.push(note_targets(notes, resolver, &notes[i].doc.parsed.pointers));
+        i += 1;
+    }
+    out
+}
+
+/// The vault's notes by path, title and file name, in path order.
+#[total]
+fn resolver_of(notes: &[NoteRef<'_>]) -> Resolver
+    ensures { (result.paths ≡ wr.paths notes.now) × (result.titles ≡ wr.titles notes.now) }
+{
+    let mut resolver = Resolver::new();
+    let mut i = 0usize;
+    while i < notes.len() {
+        resolver.add(notes[i].path.as_bytes(), notes[i].doc.parsed.title.as_bytes());
+        i += 1;
+    }
+    resolver
+}
+
+/// The checksum of each note, as text.
+#[total]
+fn sums_of(notes: &[NoteRef<'_>]) -> Vec<String>
+    ensures { result ≡ wr.sums notes.now }
+{
+    let mut out: Vec<String> = Vec::with_capacity(notes.len());
+    let mut i = 0usize;
+    while i < notes.len() {
+        out.push(checksum_to_string(&notes[i].doc.parsed.checksum));
+        i += 1;
+    }
+    out
 }
 
 /// The rows of one vault: its notes in path order, through [`vault_pass`].
@@ -683,119 +1133,38 @@ fn vault_pass(
     ensures notes { (rows : _) → result ≡ Ok rows → rows.tables.notes ≡ pass.note_rows vault.now notes.now }
     ensures links { (rows : _) → result ≡ Ok rows → map pass.link_shape rows.tables.links ≡ pass.link_rows 0 notes.now }
     ensures oversize { (rows : _) → result ≡ Ok rows → rows.tables.oversize ≡ pass.oversize_rows vault.now oversize.now }
-    ensures obs { (rows : _) → result ≡ Ok rows → map pass.obs_shape rows.tables.obs ≡ pass.obs_rows 0 notes.now }
-    ensures rels { (rows : _) → result ≡ Ok rows → map pass.rel_shape rows.tables.rels ≡ pass.rel_rows 0 notes.now }
+    ensures obs {
+        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        → (rows : _) → result ≡ Ok rows
+        → map pass.obs_shape rows.tables.obs
+            ≡ pass.obs_rows 0 notes.now (wr.claims trim_end (wr.has_record log.now.records) notes.now log.now) log.now.entries
+    }
+    ensures ignored {
+        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        → (rows : _) → result ≡ Ok rows
+        → rows.ignored_writes ≡ (wr.landing trim_end (wr.has_record log.now.records) notes.now log.now).0
+    }
+    ensures rels {
+        (trim : _) → rs.TrimLaw trim → (rows : _) → result ≡ Ok rows
+        → rows.tables.rels ≡ pass.rel_rows 0 notes.now (wr.targets trim notes.now)
+    }
 {
-    let mut paths: Vec<&str> = Vec::with_capacity(notes.len());
     let mut docs: Vec<&NoteDoc> = Vec::with_capacity(notes.len());
     for n in notes {
-        paths.push(n.path);
         docs.push(n.doc);
     }
 
-    // The lines each note is said to hold.
-    let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for entry in &log.entries {
-        if wanted.get(entry.note.as_str()).is_none() {
-            wanted.insert(entry.note.as_str(), BTreeSet::new());
-        }
-        if let Some(lines) = wanted.get_mut(entry.note.as_str()) {
-            for line in &entry.lines {
-                lines.insert(line.trim_end());
-            }
-        }
-    }
-
-    // Notes, in path order; and where each holds the lines the log names.
-    let mut resolver = Resolver::new();
-    let mut logged: Vec<BTreeMap<String, Vec<u32>>> = Vec::with_capacity(docs.len());
-    let mut current: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut sums: Vec<String> = Vec::with_capacity(docs.len());
-    for doc in &docs {
-        sums.push(checksum_to_string(&doc.parsed.checksum));
-    }
-    for (i, doc) in docs.iter().enumerate() {
-        let path: &str = match paths.get(i) {
-            Some(path) => path,
-            None => "",
-        };
-        resolver.add(path.as_bytes(), doc.parsed.title.as_bytes());
-        if let Some(sum) = sums.get(i) {
-            current.insert(path, sum.as_str());
-        }
-        let mut held: BTreeMap<String, Vec<u32>> = BTreeMap::new();
-        if is_derived(doc.parsed.layer) {
-            if let Some(wanted) = wanted.get(path) {
-                held = held_lines(&doc.bytes, wanted);
-            }
-        }
-        logged.push(held);
-    }
-
-    // Writes: every entry of which a line is in its note, whose author has a record,
-    // and that the checksum chain does not rule out.
-    let possible = possible_writes(&log.entries, &current);
-    let mut ignored_writes = log.damaged;
+    // Which writes land, and which lines of the notes each put there.
+    let resolver = resolver_of(notes);
+    let sums = sums_of(notes);
+    let lines = notes_lines(notes, &log.entries);
+    let possible = possible_writes(&log.entries, &resolver, &sums);
+    let (ignored_writes, landed) = landed_writes(notes, &resolver, &lines, log, &possible)?;
+    let written = all_claims(&lines, &log.entries, &landed);
     let mut writes: BTreeMap<&str, &Entry> = BTreeMap::new();
-    let mut written_by: BTreeMap<(usize, u32), &str> = BTreeMap::new();
-    for (i, entry) in log.entries.iter().enumerate() {
-        let note = match resolver.by_path(entry.note.as_bytes()) {
-            Some(n) => match docs.get(n) {
-                Some(doc) => {
-                    if is_derived(doc.parsed.layer) {
-                        Some(n)
-                    } else {
-                        None
-                    }
-                }
-                None => None,
-            },
-            None => None,
-        };
-        let note = match note {
-            Some(n) => n,
-            None => {
-                ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
-                continue;
-            }
-        };
-        let held = match logged.get(note) {
-            Some(held) => held,
-            None => {
-                ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
-                continue;
-            }
-        };
-        let may = match possible.get(i) {
-            Some(p) => *p,
-            None => false,
-        };
-        let mut landed = false;
-        if may {
-            for line in &entry.lines {
-                if held.contains_key(line.trim_end()) {
-                    landed = true;
-                }
-            }
-        }
-        if !landed {
-            ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
-            continue;
-        }
-        if !log.records.contains_key(&entry.author) || writes.contains_key(entry.id.as_str()) {
-            ignored_writes = bump(ignored_writes, "the ignored writes of a vault")?;
-            continue;
-        }
-        writes.insert(entry.id.as_str(), entry);
-        for line in &entry.lines {
-            if let Some(copies) = held.get(line.trim_end()) {
-                for n in copies {
-                    if !written_by.contains_key(&(note, *n)) {
-                        written_by.insert((note, *n), entry.id.as_str());
-                        break;
-                    }
-                }
-            }
+    for (j, _) in &landed {
+        if let Some(entry) = log.entries.get(*j) {
+            writes.insert(entry.id.as_str(), entry);
         }
     }
 
@@ -826,57 +1195,21 @@ fn vault_pass(
         obs_authors.push(ids);
     }
 
-    // The line ids each note holds.
-    let mut line_ids: Vec<BTreeSet<&str>> = Vec::with_capacity(docs.len());
-    for doc in &docs {
-        let mut ids: BTreeSet<&str> = BTreeSet::new();
-        for obs in &doc.parsed.observations {
-            ids.insert(obs.line_id.as_str());
-        }
-        line_ids.push(ids);
-    }
-
     // Pointers, resolved; and from the superseding ones, where validity closes.
+    let targets = all_targets(notes, &resolver);
     let mut closes: BTreeMap<(usize, &str), String> = BTreeMap::new();
-    let mut targets: Vec<Vec<(Option<usize>, bool)>> = Vec::with_capacity(docs.len());
-    for doc in &docs {
-        let mut resolved: Vec<(Option<usize>, bool)> = Vec::with_capacity(doc.parsed.pointers.len());
-        for pointer in &doc.parsed.pointers {
-            let is_src = same_text(&pointer.type_, "src");
-            let mut line_found = false;
-            let to = match &pointer.to_line_id {
-                Some(id) => {
-                    if is_src {
-                        resolver.resolve(pointer.target.as_bytes(), true)
-                    } else {
-                        let all = resolver.candidates(pointer.target.as_bytes());
-                        let mut holder: Option<usize> = None;
-                        for i in &all {
-                            let holds = match line_ids.get(*i) {
-                                Some(ids) => ids.contains(id.as_str()),
-                                None => false,
-                            };
-                            if holds {
-                                holder = Some(*i);
-                                break;
-                            }
-                        }
-                        line_found = holder.is_some();
-                        match holder {
-                            Some(i) => Some(i),
-                            None => match all.first() {
-                                Some(i) => Some(*i),
-                                None => None,
-                            },
-                        }
-                    }
-                }
-                None => resolver.resolve(pointer.target.as_bytes(), is_src),
-            };
-            resolved.push((to, line_found));
+    for (i, doc) in docs.iter().enumerate() {
+        for (k, pointer) in doc.parsed.pointers.iter().enumerate() {
             if !same_text(&pointer.type_, "supersedes") {
                 continue;
             }
+            let to = match targets.get(i) {
+                Some(list) => match list.get(k) {
+                    Some(pair) => pair.0,
+                    None => None,
+                },
+                None => None,
+            };
             let (to, line_id) = match (to, &pointer.to_line_id) {
                 (Some(to), Some(id)) => (to, id.as_str()),
                 _ => continue,
@@ -898,7 +1231,6 @@ fn vault_pass(
                 }
             }
         }
-        targets.push(resolved);
     }
 
     // Rows.
@@ -962,7 +1294,7 @@ fn vault_pass(
         }
     }
     t.notes = note_rows(vault, notes);
-    t.obs = obs_rows(notes, &obs_authors, &closes, &written_by)?;
+    t.obs = obs_rows(notes, &obs_authors, &closes, &written, &log.entries)?;
     t.rels = rel_rows(notes, &targets)?;
     t.links = link_rows(notes)?;
     t.oversize = oversize_rows(vault, oversize);
@@ -982,9 +1314,10 @@ fn obs_of(
     obs: &Observation,
     obs_authors: &[Vec<(String, u8)>],
     closes: &BTreeMap<(usize, &str), String>,
-    written_by: &BTreeMap<(usize, u32), &str>,
+    slots: &[Option<usize>],
+    entries: &[Entry],
 ) -> TObs
-    ensures { pass.obs_shape result ≡ pass.obs_row note obs.now }
+    ensures { pass.obs_shape result ≡ pass.obs_row note obs.now slots.now entries.now }
 {
     let valid_to = match effective_end(obs) {
         Some(day) => Some(day),
@@ -1021,12 +1354,27 @@ fn obs_of(
         },
         valid_from: opt_bytes(&valid_from(obs)),
         valid_to: opt_bytes(&valid_to),
-        write_id: match written_by.get(&(i, obs.line)) {
-            Some(id) => Some(bytes_of(id)),
-            None => None,
-        },
+        write_id: write_of(slots, entries, obs.line),
         unsourced: opt_bytes(&obs.unsourced),
         has_evidence: obs.has_evidence,
+    }
+}
+
+/// The id of the write that put line `line` (from 1) of a note there, of whose lines
+/// `slots` says which entry put each there.
+#[total]
+fn write_of(slots: &[Option<usize>], entries: &[Entry], line: u32) -> Option<Vec<u8>>
+    ensures { result ≡ wr.write_at entries.now slots.now line }
+{
+    if line == 0 {
+        return None;
+    }
+    match slots.get((line - 1) as usize) {
+        Some(Some(j)) => match entries.get(*j) {
+            Some(entry) => Some(bytes_of(&entry.id)),
+            None => None,
+        },
+        _ => None,
     }
 }
 
@@ -1038,14 +1386,15 @@ fn note_obs(
     observations: &[Observation],
     obs_authors: &[Vec<(String, u8)>],
     closes: &BTreeMap<(usize, &str), String>,
-    written_by: &BTreeMap<(usize, u32), &str>,
+    slots: &[Option<usize>],
+    entries: &[Entry],
 ) -> Vec<TObs>
-    ensures { map pass.obs_shape result ≡ pass.note_obs note observations.now }
+    ensures { map pass.obs_shape result ≡ pass.note_obs note observations.now slots.now entries.now }
 {
     let mut out: Vec<TObs> = Vec::with_capacity(observations.len());
     let mut k = 0usize;
     while k < observations.len() {
-        out.push(obs_of(i, note, k, &observations[k], obs_authors, closes, written_by));
+        out.push(obs_of(i, note, k, &observations[k], obs_authors, closes, slots, entries));
         k += 1;
     }
     out
@@ -1057,15 +1406,21 @@ fn obs_rows(
     notes: &[NoteRef<'_>],
     obs_authors: &[Vec<(String, u8)>],
     closes: &BTreeMap<(usize, &str), String>,
-    written_by: &BTreeMap<(usize, u32), &str>,
+    written: &[Vec<Option<usize>>],
+    entries: &[Entry],
 ) -> Result<Vec<TObs>, BuildError>
-    ensures { (rows : _) → result ≡ Ok rows → map pass.obs_shape rows ≡ pass.obs_rows 0 notes.now }
+    ensures { (rows : _) → result ≡ Ok rows → map pass.obs_shape rows ≡ pass.obs_rows 0 notes.now written.now entries.now }
 {
+    let none: Vec<Option<usize>> = Vec::new();
     let mut out: Vec<TObs> = Vec::new();
     let mut i = 0usize;
     while i < notes.len() {
         let note = note_no(i)?;
-        let mut rows = note_obs(i, note, &notes[i].doc.parsed.observations, obs_authors, closes, written_by);
+        let slots: &[Option<usize>] = match written.get(i) {
+            Some(slots) => slots,
+            None => &none,
+        };
+        let mut rows = note_obs(i, note, &notes[i].doc.parsed.observations, obs_authors, closes, slots, entries);
         out.append(&mut rows);
         i += 1;
     }
@@ -1075,22 +1430,10 @@ fn obs_rows(
 /// The `rel` row of pointer `k`, `pointer`, of note `i`, numbered `note`: with the note
 /// it resolved to, and whether that note holds the line it names.
 #[total]
-fn rel_of(
-    i: usize,
-    note: u32,
-    k: usize,
-    pointer: &Pointer,
-    targets: &[Vec<(Option<usize>, bool)>],
-) -> Result<TRel, BuildError>
-    ensures { (row : _) → result ≡ Ok row → pass.rel_shape row ≡ pass.rel_row note pointer.now }
+fn rel_of(note: u32, pointer: &Pointer, target: (Option<usize>, bool)) -> Result<TRel, BuildError>
+    ensures { (row : _) → result ≡ Ok row → row ≡ pass.rel_row note pointer.now target }
 {
-    let (to, line_found) = match targets.get(i) {
-        Some(list) => match list.get(k) {
-            Some(pair) => (pair.0, pair.1),
-            None => (None, false),
-        },
-        None => (None, false),
-    };
+    let (to, line_found) = target;
     let to_note = match to {
         Some(n) => Some(note_no(n)?),
         None => None,
@@ -1108,20 +1451,20 @@ fn rel_of(
     })
 }
 
-/// The `rel` rows of the pointers of note `i`, numbered `note`, in order.
+/// The `rel` rows of the pointers of a note numbered `note`, in order, where `targets`
+/// says where each goes.
 #[total]
-fn note_rels(
-    i: usize,
-    note: u32,
-    pointers: &[Pointer],
-    targets: &[Vec<(Option<usize>, bool)>],
-) -> Result<Vec<TRel>, BuildError>
-    ensures { (rows : _) → result ≡ Ok rows → map pass.rel_shape rows ≡ pass.note_rels note pointers.now }
+fn note_rels(note: u32, pointers: &[Pointer], targets: &[(Option<usize>, bool)]) -> Result<Vec<TRel>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → rows ≡ pass.note_rels note 0 pointers.now targets.now }
 {
     let mut out: Vec<TRel> = Vec::with_capacity(pointers.len());
     let mut k = 0usize;
     while k < pointers.len() {
-        let row = rel_of(i, note, k, &pointers[k], targets)?;
+        let target = match targets.get(k) {
+            Some(pair) => *pair,
+            None => (None, false),
+        };
+        let row = rel_of(note, &pointers[k], target)?;
         out.push(row);
         k += 1;
     }
@@ -1131,13 +1474,18 @@ fn note_rels(
 /// The `rel` rows of the notes, note by note, note `i` numbered `i`.
 #[total]
 fn rel_rows(notes: &[NoteRef<'_>], targets: &[Vec<(Option<usize>, bool)>]) -> Result<Vec<TRel>, BuildError>
-    ensures { (rows : _) → result ≡ Ok rows → map pass.rel_shape rows ≡ pass.rel_rows 0 notes.now }
+    ensures { (rows : _) → result ≡ Ok rows → rows ≡ pass.rel_rows 0 notes.now targets.now }
 {
+    let none: Vec<(Option<usize>, bool)> = Vec::new();
     let mut out: Vec<TRel> = Vec::new();
     let mut i = 0usize;
     while i < notes.len() {
         let note = note_no(i)?;
-        let mut rows = note_rels(i, note, &notes[i].doc.parsed.pointers, targets)?;
+        let list: &[(Option<usize>, bool)] = match targets.get(i) {
+            Some(list) => list,
+            None => &none,
+        };
+        let mut rows = note_rels(note, &notes[i].doc.parsed.pointers, list)?;
         out.append(&mut rows);
         i += 1;
     }

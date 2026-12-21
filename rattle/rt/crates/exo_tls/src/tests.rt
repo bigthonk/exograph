@@ -1052,6 +1052,8 @@ pub fn connected(input: Vec<u8>, read: &Secret, write: &Secret) -> TlsStream<Moc
             certificate: Seen::of(&Vec::new()),
             certificate_verify: Seen::of(&Vec::new()),
             server_finished: Seen::of(&Vec::new()),
+            client_certificate: Seen::of(&Vec::new()),
+            client_finished: Seen::of(&Vec::new()),
         },
     }
 }

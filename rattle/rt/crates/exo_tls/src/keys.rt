@@ -11,6 +11,7 @@ pub type Secret = [u8; 32];
 #[total]
 pub fn hmac(key: &[u8], text: &[u8]) -> Secret
     ensures { result ≡ specs.hmac key.now text.now }
+    ensures length { length result ≡ 32 }
 {
     exo_hkdf_rt::hmac_sha256(key, text)
 }
@@ -137,6 +138,7 @@ impl Schedule {
 #[total]
 pub fn finished_mac(traffic_secret: &[u8], transcript_hash: &[u8]) -> Secret
     ensures { result ≡ specs.verify_data traffic_secret.now transcript_hash.now }
+    ensures length { length result ≡ 32 }
 {
     let mut key = [0u8; 32];
     expand_label(traffic_secret, b"finished", &[], &mut key);

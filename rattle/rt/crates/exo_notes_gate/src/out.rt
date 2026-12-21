@@ -228,3 +228,19 @@ pub struct Group {
     pub key: Vec<u8>,
     pub count: u64,
 }
+
+/// A hit of a search: a note (its title), a line of a source note, or an observation
+/// line of a derived note.
+#[derive(Drop)]
+pub struct Hit {
+    pub loc: NoteLoc,
+    pub score: f64,
+    pub by: Option<By>,
+    /// At `detailed`: the text of the line.
+    pub text: Option<Vec<Vec<u8>>>,
+    /// At `detailed`, for an observation line: the line in full.
+    pub line: Option<ObsLine>,
+    /// For a partial match: how many of the query's words the line holds.
+    pub matched: Option<u32>,
+    pub superseded_by: Vec<NoteLoc>,
+}

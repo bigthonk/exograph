@@ -91,13 +91,13 @@ fn place_copy(l: &NoteLoc) -> NoteLoc {
 }
 
 #[partial]
-fn groups_text(gs: &[Group]) -> Vec<(String, u64)> {
+pub(super) fn groups_text(gs: &[Group]) -> Vec<(String, u64)> {
     gs.iter().map(|g| (text(&g.key), g.count)).collect()
 }
 
 #[unconfined]
 #[partial]
-fn groups_text_rs(gs: &[exo_notes::out::Group]) -> Vec<(String, u64)> {
+pub(super) fn groups_text_rs(gs: &[exo_notes::out::Group]) -> Vec<(String, u64)> {
     gs.iter().map(|g| (g.key.clone(), g.count)).collect()
 }
 

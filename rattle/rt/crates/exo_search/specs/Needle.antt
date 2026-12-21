@@ -1,0 +1,117 @@
+-- A literal's needle (`needle.rt`): what an occurrence of it in some bytes is. A
+-- needle is three lists: `bytes` (the spellings, concatenated), `spell_ends` (where each
+-- spelling ends in `bytes`) and `position_ends` (per character of the literal, the
+-- index after its last spelling). An occurrence is one spelling per position, in
+-- sequence (`Occurs`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, length, ltb, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌,
+    ◌≤◌, ◌∷◌
+from native.List use get_elem?
+pub from native.List use get_or
+from Rattle.exo_search_rt.types use needle-Needle
+pub from Rattle.core.specs.Text.Str use between
+
+-- The length of the UTF-8 encoding of a character whose first byte is `b`.
+abbrev pub utf8_width : ℕ → ℕ
+utf8_width b = cond (ltb b 0x80) 1 (cond (ltb b 0xe0) 2 (cond (ltb b 0xf0) 3 4))
+
+-- Where spelling `j` starts in `bytes`, reading `ends` as `matches_at` does: where the
+-- spelling before it ends (a missing end keeps the start), 0 for the first.
+abbrev pub spell_lo : List ℕ → ℕ → ℕ
+spell_lo ends zero = 0
+spell_lo ends (suc j) = get_or ends j (spell_lo ends j)
+
+abbrev pub spell_width : List ℕ → ℕ → ℕ
+spell_width ends j = spell_lo ends (suc j) - spell_lo ends j
+
+-- The first spelling of position `k`: the end of the position before it, 0 for the first.
+abbrev pub pos_lo : List ℕ → ℕ → ℕ
+pos_lo pes zero = 0
+pos_lo pes (suc k) = get_or pes k 0
+
+-- Spelling `j` is in `bytes`, and `hay` holds it at byte `pos`.
+abbrev pub SpellAt : List ℕ → List ℕ → ℕ → List ℕ → ℕ → Type 0
+SpellAt bytes ends j hay pos =
+    (spell_lo ends j ≤ spell_lo ends (suc j)) × (spell_lo ends (suc j) ≤ length bytes)
+    × (pos + spell_width ends j ≤ length hay)
+    × (between hay pos (pos + spell_width ends j) ≡ between bytes (spell_lo ends j) (spell_lo ends (suc j)))
+
+-- The `n` positions from position `k` on match `hay` from byte `pos`: each one spelling
+-- of the position, in sequence, and the last ends inside `hay`.
+abbrev pub FitN : List ℕ → List ℕ → List ℕ → ℕ → ℕ → List ℕ → ℕ → Type 0
+FitN bytes ends pes zero k hay pos = pos ≤ length hay
+FitN bytes ends pes (suc n) k hay pos =
+    (j : ℕ) × (pos_lo pes k ≤ j) × (j < get_or pes k 0) × SpellAt bytes ends j hay pos
+    × FitN bytes ends pes n (suc k) hay (pos + spell_width ends j)
+
+-- The literal of `needle` occurs in `hay` at byte `at`. With no positions, it occurs at
+-- every byte of `hay` and at its end.
+abbrev pub Occurs : needle-Needle → List ℕ → ℕ → Type 0
+Occurs needle hay at =
+    FitN needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends) 0 hay at
+
+-- Every spelling is in `bytes`, not empty, and as long as its first byte says in UTF-8.
+abbrev pub Lead : List ℕ → List ℕ → Type 0
+Lead bytes ends =
+    (j : ℕ) → j < length ends
+    → (spell_lo ends j < spell_lo ends (suc j)) × (spell_lo ends (suc j) ≤ length bytes)
+      × (spell_width ends j ≡ utf8_width (get_or bytes (spell_lo ends j) 0))
+
+-- Every element of `xs` is at most `m`.
+abbrev pub AllLe : List ℕ → ℕ → Type 0
+AllLe xs m = (k x : ℕ) → get_elem? xs k ≡ Some x → x ≤ m
+
+-- Every spelling of position `k` is `w` bytes wide.
+abbrev pub Uniform : List ℕ → List ℕ → ℕ → ℕ → Type 0
+Uniform ends pes k w = (j : ℕ) → pos_lo pes k ≤ j → j < get_or pes k 0 → spell_width ends j ≡ w
+
+-- The `a` positions from position `k` on each have one width, and the widths add up to
+-- `off`.
+abbrev pub Span : List ℕ → List ℕ → ℕ → ℕ → ℕ → Type 0
+Span ends pes k zero off = off ≡ 0
+Span ends pes k (suc a) off = (w : ℕ) × (w ≤ off) × Uniform ends pes k w × Span ends pes (suc k) a (off - w)
+
+-- Every spelling of position `k` starts with a byte of which `C` holds.
+abbrev pub Heads : List ℕ → List ℕ → List ℕ → ℕ → (ℕ → Type 0) → Type 0
+Heads bytes ends pes k C =
+    (j : ℕ) → pos_lo pes k ≤ j → j < get_or pes k 0 → C (get_or bytes (spell_lo ends j) 0)
+
+-- Whether `find` tries a match where the anchor would be at byte `b`.
+abbrev pub Cand : Option ℕ → List Bool → ℕ → Type 0
+Cand (Some x) first b = b ≡ x
+Cand None first b = get_or first b false ≡ true
+
+-- The anchor is a position, the positions before it have fixed widths that add up to
+-- `off`, and every spelling of the anchor starts with a byte that `find` tries.
+abbrev pub AnchorOk : List ℕ → List ℕ → List ℕ → ℕ → ℕ → List Bool → Option ℕ → Type 0
+AnchorOk bytes ends pes anchor off first byte =
+    (anchor < length pes) × Span ends pes 0 anchor off × Heads bytes ends pes anchor (Cand byte first)
+
+-- The needle's ghost invariant.
+abbrev pub NeedleOk : List ℕ → List ℕ → List ℕ → ℕ → ℕ → List Bool → Option ℕ → Type 0
+NeedleOk bytes ends pes anchor off first byte =
+    Lead bytes ends × AllLe pes (length ends) × (0 < length pes → AnchorOk bytes ends pes anchor off first byte)
+
+-- For the proofs of `matches_at`: the scan over one position's spellings, which started
+-- at spelling `s0` with the match at byte `p0`, is at spelling `spell` (which starts at
+-- byte `start` of `bytes`). Until a spelling fits, none has fitted; after, `pos` is past
+-- the first one that fitted.
+abbrev pub Scan : List ℕ → List ℕ → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Bool → Type 0
+Scan bytes ends hay p0 s0 pe pos spell start advanced =
+    (pos ≤ length hay) × (start ≡ spell_lo ends spell) × (s0 ≤ spell) × (s0 < pe → spell ≤ pe)
+    × (advanced ≡ false → (pos ≡ p0) × ((j : ℕ) → s0 ≤ j → j < spell → SpellAt bytes ends j hay p0 → false ≡ true))
+    × (advanced ≡ true
+       → (j : ℕ) × (s0 ≤ j) × (j < pe) × SpellAt bytes ends j hay p0 × (pos ≡ p0 + spell_width ends j))
+
+-- For the proofs of `matches_at`: after `k` positions the match is at byte `pos`, the
+-- next position's spellings start at spelling `spell` (byte `start`), and the rest of
+-- the literal fits from `pos` exactly when the literal occurs at `at`.
+abbrev pub Walk : needle-Needle → List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Walk needle hay at k pos spell start =
+    (pos ≤ length hay) × (spell ≡ pos_lo needle.position_ends k) × (start ≡ spell_lo needle.spell_ends spell)
+    × (FitN needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends - k) k hay pos
+       → Occurs needle hay at)
+    × (Occurs needle hay at
+       → FitN needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends - k) k hay pos)

@@ -237,6 +237,7 @@ impl Keys {
                 × (self.new.key ≡ self.old.key)
                 × (self.new.iv ≡ self.old.iv)
         }
+        ensures kept { (self.new.key ≡ self.old.key) × (self.new.iv ≡ self.old.iv) }
     {
         let nonce = record_nonce(&self.iv, self.sequence);
         if self.sequence == u64::MAX {
@@ -252,6 +253,7 @@ impl Keys {
     #[total]
     pub fn seal(&mut self, content_type: u8, data: &[u8]) -> Result<Vec<u8>, Fault>
         ensures too_long { length data.now > specs.max_plaintext → self.new ≡ self.old }
+        ensures kept { (self.new.key ≡ self.old.key) × (self.new.iv ≡ self.old.iv) }
         ensures sealed {
             (out : _) → result ≡ Ok out
               → (out ≡ specs.sealed_record self.old.key self.old.iv self.old.sequence content_type data.now)
@@ -289,6 +291,7 @@ impl Keys {
     pub fn open(&mut self, record: Record) -> Result<(u8, Vec<u8>), Fault>
         ensures bounded { (t : _) → result ≡ Ok t → length t.1 ≤ specs.max_plaintext }
         ensures typed { (t : _) → result ≡ Ok t → t.0 ≢ 0 }
+        ensures kept { (self.new.key ≡ self.old.key) × (self.new.iv ≡ self.old.iv) }
         ensures authentic {
             (t : _) → result ≡ Ok t
               → specs.authentic self.old.key self.old.iv self.old.sequence record.header record.body

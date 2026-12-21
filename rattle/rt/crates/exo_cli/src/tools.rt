@@ -1,11 +1,9 @@
-#![dialect(Rust)]
-
 //! The tools of a session, and the seam the crate that implements them plugs into.
 //!
-//! `exo_mcp` validates a call and asks an [`exo_mcp::Tools`] to run it. This module's
-//! [`SessionTools`] is that value for every session of this program. It does what
-//! `exo_mcp` leaves to the binary (the 256 KiB cut of an answer, taking the root's path
-//! out of an error) and hands the call itself to a [`ToolSet`]:
+//! `exo_mcp_rt` validates a call and asks an [`exo_mcp_rt::Tools`] to run it. This
+//! module's [`SessionTools`] is that value for every session of this program. It does
+//! what `exo_mcp_rt` leaves to the binary (the 256 KiB cut of an answer, taking the
+//! root's path out of an error) and hands the call itself to a [`ToolSet`]:
 //!
 //! - a set that answers gives the answer;
 //! - a set that answers `None` for `status` gets this crate's own [`crate::status`];
@@ -15,25 +13,26 @@
 //! The crate that implements the eight tools writes a [`ToolSource`] and its own
 //! three-line `main` calling [`crate::run_process`]; nothing here changes.
 //!
-//! The seam ([`ToolSet`], [`ToolSource`], [`SessionInfo`], [`SyncDone`]) is written in
-//! the native types: `exo_json_rt`'s values, `exo_access_rt`'s caller, `exo_config_rt`'s
-//! config and `exo_mcp_rt`'s call context and errors, so that a native crate can
-//! implement it without naming a Rust-dialect crate. The server this crate runs is
-//! still `exo_mcp`'s, so [`SessionTools`] converts the call into the native types and
-//! the answer back ([`call_set`]); the conversions go through equal values, so the
-//! tools see exactly the call `exo_mcp` validated. The session holds the config twice,
-//! parsed by both parsers from one reading of the file ([`crate::init::load_config`]).
+//! The seam ([`ToolSet`], [`ToolSource`], [`SessionInfo`], [`SyncDone`]) and the server
+//! are written in the native types: `exo_json_rt`'s values, `exo_access_rt`'s caller,
+//! `exo_config_rt`'s config and `exo_mcp_rt`'s tools, call context and errors. The
+//! call reaches the set as `exo_mcp_rt` validated it, with nothing converted.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use exo_access::Caller;
-use exo_config::Config;
-use exo_json::{Map, Value};
-use exo_mcp::{CallContext, Catalog, ToolError, ToolResult, Tools};
+use exo_access_rt::Caller;
+use exo_config_rt::Config;
+use exo_json_rt::{Map, Value};
+use exo_mcp_rt::{CallContext, Catalog, ToolError, ToolResult, Tools};
 
 use crate::fit;
 use crate::status;
+
+pub use crate::twin_values::{
+    caller_from_rt, caller_to_rt, map_from_rt, map_to_rt, request_id_to_rt, tool_error_from_rt, tool_error_to_rt,
+    value_from_rt, value_to_rt,
+};
 
 /// What a [`ToolSet`] is told about the session a call belongs to.
 #[derive(Clone, Copy)]
@@ -41,12 +40,12 @@ pub struct SessionInfo<'a> {
     /// The root, absolute.
     pub root_dir: &'a Path,
     /// `exograph.toml` as it was when the session opened.
-    pub config: &'a exo_config_rt::Config,
+    pub config: &'a Config,
 }
 
 /// The tools of one session, behind the seam. One value serves one session and may
 /// keep what a session keeps between calls (the read set, the write count).
-pub trait ToolSet: Send + 'static {
+pub trait ToolSet: Send + Drop + 'static {
     /// Runs one tool, or answers `None` for a tool this set does not have. `name` is
     /// one of the eight; `args` passed the schema and the rules and has every default.
     /// Must not panic. The answer need not be sorted or cut: the caller does both.
@@ -54,11 +53,11 @@ pub trait ToolSet: Send + 'static {
     fn call(
         &mut self,
         name: &str,
-        args: &exo_json_rt::Map,
-        caller: Option<&exo_access_rt::Caller>,
-        context: &exo_mcp_rt::CallContext<'_>,
+        args: &Map,
+        caller: Option<&Caller>,
+        context: &CallContext<'_>,
         session: &SessionInfo<'_>,
-    ) -> Option<exo_mcp_rt::ToolResult>;
+    ) -> Option<ToolResult>;
 
     /// `indexer` when this process keeps the index current, else `reader`: what
     /// `status` reports as `server.role`.
@@ -70,11 +69,11 @@ pub trait ToolSet: Send + 'static {
 
 /// Opens a [`ToolSet`] for each session: one for a stdio server or a `call`, one per
 /// MCP session over HTTP.
-pub trait ToolSource: Send + Sync + 'static {
+pub trait ToolSource: Send + Sync + Drop + 'static {
     type Set: ToolSet;
 
     #[unconfined]
-    fn open(&self, root_dir: &Path, config: &exo_config_rt::Config) -> Self::Set;
+    fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;
 
     /// `exograph sync` for a root already opened: `fetch` is false under
     /// `--no-fetch`, `repo` is `--repo`. `None` (the default) for a source that does not
@@ -86,10 +85,10 @@ pub trait ToolSource: Send + Sync + 'static {
     fn sync(
         &self,
         _root_dir: &Path,
-        _config: &exo_config_rt::Config,
+        _config: &Config,
         _fetch: bool,
         _repo: Option<&str>,
-    ) -> Option<Result<SyncDone, exo_mcp_rt::ToolError>> {
+    ) -> Option<Result<SyncDone, ToolError>> {
         None
     }
 
@@ -100,7 +99,7 @@ pub trait ToolSource: Send + Sync + 'static {
     /// not index (the default). [`ToolSource::stop_serving`] follows when the server
     /// ends. `exograph call` calls neither: a one-shot command never indexes.
     #[unconfined]
-    fn start_serving(&self, _root_dir: &Path, _config: &exo_config_rt::Config) {}
+    fn start_serving(&self, _root_dir: &Path, _config: &Config) {}
 
     /// The server that [`ToolSource::start_serving`] started is over: background work
     /// stops (a pass under way gets a moment to finish) and the lease is given back.
@@ -111,15 +110,16 @@ pub trait ToolSource: Send + Sync + 'static {
 /// What a [`ToolSource::sync`] that ran gives back.
 /// `Clone` and `PartialEq` stay off: `Value`'s derived clone and equality may panic
 /// or run forever, so the derives do not prove.
+#[derive(Drop)]
 pub struct SyncDone {
     /// The report, an object with a boolean `ok` member.
-    pub report: exo_json_rt::Value,
+    pub report: Value,
     /// Lines for standard error, each printed as `exograph: <line>`.
     pub notes: Vec<String>,
 }
 
 /// No tools: `status` is answered by this crate, the other seven are [`not_built`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Drop)]
 pub struct NoTools;
 
 impl ToolSet for NoTools {
@@ -127,11 +127,11 @@ impl ToolSet for NoTools {
     fn call(
         &mut self,
         _name: &str,
-        _args: &exo_json_rt::Map,
-        _caller: Option<&exo_access_rt::Caller>,
-        _context: &exo_mcp_rt::CallContext<'_>,
+        _args: &Map,
+        _caller: Option<&Caller>,
+        _context: &CallContext<'_>,
         _session: &SessionInfo<'_>,
-    ) -> Option<exo_mcp_rt::ToolResult> {
+    ) -> Option<ToolResult> {
         None
     }
 }
@@ -140,7 +140,7 @@ impl ToolSource for NoTools {
     type Set = NoTools;
 
     #[unconfined]
-    fn open(&self, _root_dir: &Path, _config: &exo_config_rt::Config) -> NoTools {
+    fn open(&self, _root_dir: &Path, _config: &Config) -> NoTools {
         NoTools
     }
 }
@@ -157,10 +157,10 @@ pub fn not_built(name: &str) -> ToolError {
 
 /// A failure of one of the lower crates, as a tool's error: the same code and text.
 #[unconfined]
-pub fn tool_error(e: &exo_access::Error) -> ToolError {
+pub fn tool_error(e: &exo_access_rt::Error) -> ToolError {
     match e {
-        exo_access::Error::InvalidArgument { field, message } => ToolError::invalid(field, message),
-        other => ToolError::new(other.code(), &other.to_string()),
+        exo_access_rt::Error::InvalidArgument { field, message } => ToolError::invalid(field, message),
+        other => ToolError::new(other.code(), &other.message()),
     }
 }
 
@@ -190,43 +190,33 @@ pub fn without_root(text: &str, roots: &[String]) -> String {
 #[unconfined]
 pub fn public_error(error: ToolError, roots: &[String]) -> ToolError {
     let mut extra = Map::new();
-    for (key, value) in error.extra.entries() {
+    for (key, value) in error.extra.iter() {
         let value = match value {
             Value::String(text) => Value::String(without_root(text, roots)),
             other => other.clone(),
         };
-        extra.insert(key.clone(), value);
+        extra.insert(key, value);
     }
     ToolError { code: error.code, message: without_root(&error.message, roots), extra }
 }
 
-/// What every session of this program gives `exo_mcp`.
+/// What every session of this program gives `exo_mcp_rt`.
+#[derive(Drop)]
 pub struct SessionTools<S: ToolSet> {
     catalog: Arc<Catalog>,
     root_dir: PathBuf,
     roots: Vec<String>,
-    /// The config as the session found it (as both parsers read it) and the tools
-    /// opened over it, or why the config could not be read.
-    open: Result<(Config, Arc<exo_config_rt::Config>, S), String>,
+    /// The config as the session found it and the tools opened over it, or why the
+    /// config could not be read.
+    open: Result<(Arc<Config>, S), String>,
 }
 
 impl<S: ToolSet> SessionTools<S> {
-    /// A session over `root_dir` with `config` already read: `native` is the same text
-    /// as `exo_config_rt` parses it ([`crate::init::load_config`]).
+    /// A session over `root_dir` with `config` already read. Shared, since
+    /// `exo_config_rt::Config` has no `Clone`.
     #[unconfined]
-    pub fn new(
-        catalog: Arc<Catalog>,
-        root_dir: &Path,
-        config: Config,
-        native: Arc<exo_config_rt::Config>,
-        set: S,
-    ) -> SessionTools<S> {
-        SessionTools {
-            catalog,
-            root_dir: root_dir.to_path_buf(),
-            roots: root_texts(root_dir),
-            open: Ok((config, native, set)),
-        }
+    pub fn new(catalog: Arc<Catalog>, root_dir: &Path, config: Arc<Config>, set: S) -> SessionTools<S> {
+        SessionTools { catalog, root_dir: root_dir.to_path_buf(), roots: root_texts(root_dir), open: Ok((config, set)) }
     }
 
     /// A session of a root whose config could not be read: every call is answered
@@ -243,12 +233,12 @@ impl<S: ToolSet> SessionTools<S> {
 
     #[unconfined]
     fn run(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
-        let (config, native, set) = match &mut self.open {
-            Ok((config, native, set)) => (config, native, set),
+        let (config, set) = match &mut self.open {
+            Ok((config, set)) => (config, set),
             Err(why) => return Err(ToolError::new("internal", why)),
         };
-        let session = SessionInfo { root_dir: &self.root_dir, config: &**native };
-        if let Some(outcome) = call_set(set, name, args, caller, context, &session) {
+        let session = SessionInfo { root_dir: &self.root_dir, config: &**config };
+        if let Some(outcome) = set.call(name, args, caller, context, &session) {
             return outcome;
         }
         if !crate::seam::answered_here(name) {
@@ -259,189 +249,7 @@ impl<S: ToolSet> SessionTools<S> {
             None => None,
         };
         let who = status::Session { role: set.role(), caller, client: client.as_deref() };
-        status::run(config, &who, args)
-    }
-}
-
-/// The `exo_json_rt` value for a twin value: the same JSON. `fit` is plain Rattle and
-/// cannot name `exo_json::Value`, so the session converts here and converts back.
-#[unconfined]
-pub fn value_to_rt(value: &Value) -> exo_json_rt::Value {
-    match value {
-        Value::Null => exo_json_rt::Value::Null,
-        Value::Bool(b) => exo_json_rt::Value::Bool(*b),
-        Value::Number(number) => exo_json_rt::Value::Number(number_to_rt(number)),
-        Value::String(text) => exo_json_rt::Value::String(text.clone()),
-        Value::Array(items) => {
-            let mut out = Vec::new();
-            for item in items {
-                out.push(value_to_rt(item));
-            }
-            exo_json_rt::Value::Array(out)
-        }
-        Value::Object(map) => exo_json_rt::Value::Object(map_to_rt(map)),
-    }
-}
-
-#[unconfined]
-fn number_to_rt(number: &exo_json::Number) -> exo_json_rt::Number {
-    if number.is_f64() {
-        match exo_json_rt::Number::from_f64(number.as_f64()) {
-            Some(n) => n,
-            None => exo_json_rt::Number::from_f64(0.0).unwrap(),
-        }
-    } else if let Some(n) = number.as_u64() {
-        exo_json_rt::Value::from(n).as_number().unwrap()
-    } else if let Some(n) = number.as_i64() {
-        exo_json_rt::Value::from(n).as_number().unwrap()
-    } else {
-        exo_json_rt::Number::from_f64(0.0).unwrap()
-    }
-}
-
-#[unconfined]
-pub fn map_to_rt(map: &Map) -> exo_json_rt::Map {
-    let mut out = exo_json_rt::Map::new();
-    for (key, value) in map.iter() {
-        out.insert(key, value_to_rt(value));
-    }
-    out
-}
-
-/// The twin's value for an `exo_json_rt` value: the same JSON.
-#[unconfined]
-pub fn value_from_rt(value: &exo_json_rt::Value) -> Value {
-    match value {
-        exo_json_rt::Value::Null => Value::Null,
-        exo_json_rt::Value::Bool(b) => Value::Bool(*b),
-        exo_json_rt::Value::Number(number) => Value::Number(number_from_rt(number)),
-        exo_json_rt::Value::String(text) => Value::String(text.clone()),
-        exo_json_rt::Value::Array(items) => {
-            let mut out = Vec::new();
-            for item in items {
-                out.push(value_from_rt(item));
-            }
-            Value::Array(out)
-        }
-        exo_json_rt::Value::Object(map) => Value::Object(map_from_rt(map)),
-    }
-}
-
-#[unconfined]
-fn number_from_rt(number: &exo_json_rt::Number) -> exo_json::Number {
-    if number.is_f64() {
-        match exo_json::Number::from_f64(number.as_f64()) {
-            Some(n) => n,
-            None => exo_json::Number::from_f64(0.0).unwrap(),
-        }
-    } else if let Some(n) = number.as_u64() {
-        exo_json::Value::from(n).as_number().unwrap().clone()
-    } else if let Some(n) = number.as_i64() {
-        exo_json::Value::from(n).as_number().unwrap().clone()
-    } else {
-        exo_json::Number::from_f64(0.0).unwrap()
-    }
-}
-
-#[unconfined]
-pub fn map_from_rt(map: &exo_json_rt::Map) -> Map {
-    let mut out = Map::new();
-    for (key, value) in map.iter() {
-        out.insert(key, value_from_rt(value));
-    }
-    out
-}
-
-/// The `exo_access_rt` caller for a twin caller: the same chain (through the text both
-/// crates write and parse, `a > b > c`), the same trust and the same credential.
-/// `None` only if the native parser refused what the twin wrote, which the two
-/// crates' differential tests say does not happen.
-#[unconfined]
-pub fn caller_to_rt(caller: &Caller) -> Option<exo_access_rt::Caller> {
-    let chain = match exo_access_rt::Chain::parse(&caller.chain.to_string()) {
-        Ok(chain) => chain,
-        Err(_) => return None,
-    };
-    let trust = match exo_access_rt::IdentityTrust::parse(caller.trust.as_str()) {
-        Some(trust) => trust,
-        None => return None,
-    };
-    Some(exo_access_rt::Caller { chain, trust, credential: caller.credential.clone() })
-}
-
-/// The twin's caller for an `exo_access_rt` caller: the inverse of [`caller_to_rt`],
-/// for a tools crate whose tools are still in the Rust dialect.
-#[unconfined]
-pub fn caller_from_rt(caller: &exo_access_rt::Caller) -> Option<Caller> {
-    let chain = match exo_access::Chain::parse(&caller.chain.text()) {
-        Ok(chain) => chain,
-        Err(_) => return None,
-    };
-    let trust = match exo_access::IdentityTrust::parse(caller.trust.as_str()) {
-        Some(trust) => trust,
-        None => return None,
-    };
-    Some(Caller { chain, trust, credential: caller.credential.clone() })
-}
-
-/// The `exo_mcp_rt` error for a twin error: the inverse of [`tool_error_from_rt`].
-#[unconfined]
-pub fn tool_error_to_rt(error: &ToolError) -> exo_mcp_rt::ToolError {
-    exo_mcp_rt::ToolError { code: error.code.clone(), message: error.message.clone(), extra: map_to_rt(&error.extra) }
-}
-
-/// The `exo_mcp_rt` request id for a twin id.
-#[unconfined]
-pub fn request_id_to_rt(id: &exo_mcp::RequestId) -> exo_mcp_rt::RequestId {
-    match id {
-        exo_mcp::RequestId::Number(n) => exo_mcp_rt::RequestId::Number(*n),
-        exo_mcp::RequestId::String(text) => exo_mcp_rt::RequestId::String(text.clone()),
-    }
-}
-
-/// The twin's error for an `exo_mcp_rt` error: the same code, message and members.
-#[unconfined]
-pub fn tool_error_from_rt(error: &exo_mcp_rt::ToolError) -> ToolError {
-    ToolError { code: error.code.clone(), message: error.message.clone(), extra: map_from_rt(&error.extra) }
-}
-
-/// Hands one call to `set` in the seam's native types: the arguments, what the caller
-/// gave, the caller, the client and the request id are converted to `exo_*_rt` values,
-/// and the answer or the error back. A caller that cannot be converted is never
-/// dropped: the call is answered `internal` instead.
-#[unconfined]
-pub fn call_set<S: ToolSet>(
-    set: &mut S,
-    name: &str,
-    args: &Map,
-    caller: Option<&Caller>,
-    context: &CallContext<'_>,
-    session: &SessionInfo<'_>,
-) -> Option<ToolResult> {
-    let native_caller = match caller {
-        Some(caller) => match caller_to_rt(caller) {
-            Some(native) => Some(native),
-            None => return Some(Err(ToolError::new("internal", crate::seam::CALLER_NOT_PASSED))),
-        },
-        None => None,
-    };
-    let native_args = map_to_rt(args);
-    let given = map_to_rt(context.given);
-    let client = match context.client {
-        Some(client) => Some(exo_mcp_rt::ClientInfo { name: client.name.clone(), version: client.version.clone() }),
-        None => None,
-    };
-    let request_id = request_id_to_rt(context.request_id);
-    let native_context = exo_mcp_rt::CallContext {
-        given: &given,
-        client: client.as_ref(),
-        protocol_version: context.protocol_version,
-        request_id: &request_id,
-    };
-    match set.call(name, &native_args, native_caller.as_ref(), &native_context, session) {
-        None => None,
-        Some(Ok(answer)) => Some(Ok(value_from_rt(&answer))),
-        Some(Err(e)) => Some(Err(tool_error_from_rt(&e))),
+        status::run(&**config, &who, args)
     }
 }
 
@@ -459,23 +267,11 @@ impl<S: ToolSet> Tools for SessionTools<S> {
         };
         // Sorted first: the cut walks the answer in key order, as the reference does.
         answer.sort_all_keys();
-        let mut fitted = value_to_rt(&answer);
-        match fit::fit_or_size(&mut fitted) {
-            Ok(()) => Ok(value_from_rt(&fitted)),
+        match fit::fit_or_size(&mut answer) {
+            Ok(()) => Ok(answer),
             // Nothing left to cut: locations alone fill the cap. Nothing is served.
             Err(size) => Err(ToolError::invalid("arguments", &crate::seam::too_big_message(size))),
         }
     }
 }
 
-impl Drop for SyncDone {
-    #[unconfined]
-    #[partial]
-    fn drop(&mut self);
-}
-
-impl<S: ToolSet> Drop for SessionTools<S> {
-    #[unconfined]
-    #[partial]
-    fn drop(&mut self);
-}

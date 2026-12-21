@@ -1,0 +1,166 @@
+-- The goals of the bit sink (src/deflate.rt): `put`, `byte` and `finish` keep
+-- `specs.sink_bits`, the bits written so far, and `literal_or_length` adds the word of the
+-- symbol in the fixed code.
+
+from RattleGenerated.Prelude use Bool, ThisTarget, false, true
+mod SinkCode {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
+from Rattle.exo_inflate_rt.crate.proofs.Building use take-set-last
+from Rattle.exo_inflate_rt.crate.proofs.Reader use bits-append, lsb-append, lsb-mod, lsb-split
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, msb
+from Rattle.exo_inflate_rt.specs.Encoder use sink_bits
+from Rattle.exo_inflate_rt.specs.Deflate use fixed_lengths
+from Rattle.exo_inflate_rt.specs.Huffman use word
+from Rattle.exo_inflate_rt.crate.proofs.FixedWords use fixed-end, fixed-high, fixed-literal, fixed-top
+from native.Bits use bit_and-two-pow-sub-one, bit_or_comm, mul-two-pow-bit_or, two-pow-le-two-pow
+from native.List use length, set, take
+from native.Nat use add-mul, div-eq_of_lt, mod-eq_of_lt, mul-le-mul_right, mul_comm, pow-add
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- lemmas
+
+-- `byte` moves the low 8 bits of the word to the byte at `at`.
+pub byte-bits : (out : List ℕ) (at w c : ℕ) → at < length out → 8 ≤ c
+    → sink_bits (set out at (bit_and w 255)) (at + 1) (w / 2 ^ 8) (c - 8) ≡ sink_bits out at w c
+byte-bits out at w c inside full =
+    let low : bit_and w 255 ≡ w % 2 ^ 8 = bit_and-two-pow-sub-one 8 w in
+    let front : take (at + 1) (set out at (bit_and w 255)) ≡ take at out ++ [ w % 2 ^ 8 ] =
+      take-set-last out at (bit_and w 255) inside ∙ ap (λ b. take at out ++ [ b ]) low in
+    let one : bits [ w % 2 ^ 8 ] ≡ lsb 8 w = append-nil (lsb 8 (w % 2 ^ 8)) ∙ sym (lsb-mod 8 w) in
+    let width : c ≡ 8 + (c - 8) = omega in
+    let whole : lsb c w ≡ lsb 8 w ++ lsb (c - 8) (w / 2 ^ 8) =
+      ap (λ k. lsb k w) width ∙ lsb-split 8 (c - 8) w in
+    let higher = lsb (c - 8) (w / 2 ^ 8) in
+    ap (λ l. bits l ++ higher) front
+    ∙ ap (λ l. l ++ higher) (bits-append (take at out) [ w % 2 ^ 8 ] ∙ ap (λ l. bits (take at out) ++ l) one)
+    ∙ append_assoc (bits (take at out)) (lsb 8 w) higher
+    ∙ ap (λ l. bits (take at out) ++ l) (sym whole)
+
+-- `put` adds the value's n bits above the c bits of the word.
+pub put-bits : (out : List ℕ) (at w c v n : ℕ) → c < 32 → n ≤ 32 → w < 2 ^ c → v < 2 ^ n
+    → (bit_or w (v * 2 ^ c % 2 ^ 64) < 2 ^ (c + n))
+      × (sink_bits out at (bit_or w (v * 2 ^ c % 2 ^ 64)) (c + n) ≡ sink_bits out at w c ++ lsb n v)
+put-bits out at w c v n few short small fits =
+    let P = 2 ^ c in
+    let wide : 2 ^ (c + n) ≡ P * 2 ^ n = pow-add 2 c n in
+    let v_le : v + 1 ≤ 2 ^ n = omega in
+    let top : (v + 1) * P ≤ 2 ^ n * P = mul-le-mul_right P v_le in
+    let spread : (v + 1) * P ≡ v * P + 1 * P = add-mul v 1 P in
+    let turn : 2 ^ n * P ≡ P * 2 ^ n = mul_comm (2 ^ n) P in
+    let most : 2 ^ (c + n) ≤ 2 ^ 64 = two-pow-le-two-pow (c + n) 64 omega in
+    let no_wrap : v * P % 2 ^ 64 ≡ v * P = mod-eq_of_lt (omega (wide, most, top, spread, turn)) in
+    let joined : bit_or w (v * P) ≡ w + v * P = bit_or_comm w (v * P) ∙ mul-two-pow-bit_or c v w small ∙ omega in
+    let low = lsb-append c n w v small in
+    (rw (no_wrap, joined) (omega (wide, top, spread, turn)),
+     rw (no_wrap, joined, low) (sym (append_assoc (bits (take at out)) (lsb c w) (lsb n v))))
+
+-- `finish` fills the last byte with zeros.
+pub pad-bits : (out : List ℕ) (at w c : ℕ) → 0 < c → c < 8 → w < 2 ^ c
+    → sink_bits out at w 8 ≡ sink_bits out at w c ++ lsb ((8 - c) % 8) 0
+pad-bits out at w c some few small =
+    let width : 8 ≡ c + (8 - c) = omega in
+    let gone : w / 2 ^ c ≡ 0 = div-eq_of_lt small in
+    let pad : (8 - c) % 8 ≡ 8 - c = omega in
+    let front = bits (take at out) in
+    ap (λ l. front ++ l)
+      (ap (λ k. lsb k w) width ∙ lsb-split c (8 - c) w ∙ ap (λ x. lsb c w ++ lsb (8 - c) x) gone)
+    ∙ sym (append_assoc front (lsb c w) (lsb (8 - c) 0))
+    ∙ ap (λ k. (front ++ lsb c w) ++ lsb k 0) (sym pad)
+
+-- ---- the goals
+
+pub deflate-impl-Sink-byte-returns-clause-writes : needs.deflate-impl-Sink-byte-returns-clause-writes-goal
+deflate-impl-Sink-byte-returns-clause-writes known = λ kept.
+    let old = known.args.self.old in
+    elim known.if-at-len.branch [
+      | inl way ↦
+          let inside : old.at < length old.out.old = rw known.len.ensures.value at way.if-at-len.is in
+          (rw (known.end-self, way.self-full-is) at kept,
+           rw (known.end-self, way.self-out-is, way.self-at-is)
+             (byte-bits old.out.old old.at old.word old.count inside known.requires.unnamed-1.0))
+      | inr way ↦ absurd (cc (rw (known.end-self, way.self-full-is) at kept))
+    ]
+
+pub deflate-impl-Sink-put-returns-clause-writes : needs.deflate-impl-Sink-put-returns-clause-writes-goal
+deflate-impl-Sink-put-returns-clause-writes known = λ kept.
+    let old = known.args.self.old in
+    let held = known.loop-self.invariant.5 (rw known.end-self at kept) in
+    let added =
+      put-bits old.out.old old.at old.word old.count known.args.value known.args.n
+        known.requires.unnamed-1.1 known.requires.unnamed-1.0 known.requires.fits.1 known.requires.fits.0 in
+    (held.0, rw known.end-self (held.1 ∙ added.1))
+
+pub deflate-impl-Sink-finish-returns-clause-writes : needs.deflate-impl-Sink-finish-returns-clause-writes-goal
+deflate-impl-Sink-finish-returns-clause-writes known =
+    let self = known.args.self in
+    let last = known.if-count-gt0.self in
+    let few : self.count < 8 = known.requires.fits.0 in
+    elim known.after-if-full.branch [
+      | inl way ↦ rw way.value-is tt
+      | inr way ↦
+          let resolved : last.out.new ≡ last.out.old = known.end-self.0 in
+          rw way.value-is (elim known.if-count-gt0.branch [
+            | inl wrote ↦
+                let eight : wrote.if-count-lt8.self-count ≡ 8 = elim wrote.if-count-lt8.branch [
+                  | inl w8 ↦ w8.self-count-is
+                  | inr w8 ↦ absurd (omega (w8.if-count-lt8.is, few))
+                ] in
+                let byte = wrote.byte.ensures in
+                let bb = wrote.borrow-byte.new in
+                let w = byte.writes (rw wrote.self-is at way.if-full.is) in
+                let emptied : bb.count ≡ 0 = omega (byte.value.0, eight) in
+                let ends : self.out.new ≡ bb.out.old = sym byte.keeps ∙ rw wrote.self-is at resolved in
+                let whole : bits (take last.at self.out.new) ≡ sink_bits bb.out.old bb.at bb.word bb.count =
+                  rw (wrote.self-is, ends, emptied) (sym (append-nil (bits (take bb.at bb.out.old)))) in
+                (w.0,
+                 whole ∙ w.1 ∙ ap (λ k. sink_bits self.out.old self.at self.word k) eight
+                 ∙ pad-bits self.out.old self.at self.word self.count wrote.if-count-gt0.is few known.requires.fits.1)
+            | inr kept ↦
+                let none : self.count ≡ 0 = omega kept.if-count-gt0.is in
+                let ends : self.out.new ≡ self.out.old = rw kept.self-is at resolved in
+                let pad0 : (8 - self.count) % 8 ≡ 0 = omega none in
+                let front = bits (take self.at self.out.old) in
+                (rw kept.self-is at way.if-full.is,
+                 rw (kept.self-is, ends, pad0, none) (sym (append-nil front) ∙ sym (append-nil (front ++ []))))
+          ])
+    ]
+
+pub deflate-literal_or_length-returns-clause-writes :
+    needs.deflate-literal_or_length-returns-clause-writes-goal
+deflate-literal_or_length-returns-clause-writes known = λ kept.
+    let s = known.args.symbol in
+    let picked = known.after-if-symbol-ge0 in
+    let put = known.put.ensures.writes kept in
+    let fixed : msb picked.value-field-1 picked.value-field-0 ≡ word fixed_lengths s = elim picked.branch [
+      | inl way ↦
+          rw (way.value-field-0-is, way.value-field-1-is) (sym (fixed-literal s (omega way.if-symbol-le143.is)))
+      | inr more ↦ elim more [
+          | inl way ↦
+              rw (way.value-field-0-is, way.value-field-1-is)
+                (sym (fixed-high s way.if-symbol-ge144.is (omega way.if-symbol-le255.is)))
+          | inr more ↦ elim more [
+              | inl way ↦
+                  rw (way.value-field-0-is, way.value-field-1-is)
+                    (sym (fixed-end s way.if-symbol-ge256.is (omega way.if-symbol-le279.is)))
+              | inr way ↦
+                  let top : 280 ≤ s = elim way.not-then-symbol-ge256.branch [
+                    | inl a ↦ elim way.not-then-symbol-ge144.branch [
+                        | inl b ↦ elim way.not-then-symbol-ge0.branch [
+                            | inl c ↦ absurd (omega c.if-symbol-ge0.is)
+                            | inr c ↦ absurd (omega (b.if-symbol-ge144.is, c.if-symbol-le143.is))
+                          ]
+                        | inr b ↦ absurd (omega (a.if-symbol-ge256.is, b.if-symbol-le255.is))
+                      ]
+                    | inr a ↦ omega a.if-symbol-le279.is
+                  ] in
+                  rw (way.value-field-0-is, way.value-field-1-is)
+                    (sym (fixed-top s top known.requires.fits.0))
+            ]
+        ]
+    ] in
+    (put.0, put.1 ∙ ap (λ l. sink_bits known.args.sink.old.out.old known.args.sink.old.at known.args.sink.old.word
+        known.args.sink.old.count ++ l) (known.reversed.ensures.bits ∙ fixed))

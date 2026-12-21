@@ -1,0 +1,354 @@
+-- Which writes of a vault's log land, which lines of its notes each landed write put
+-- there, and where each pointer goes: src/build.rt's vault pass, as AnTT functions of
+-- the vault's notes in path order and its log.
+--
+-- `trim` and `trim_end` are parameters, as in specs/Resolve.antt: any functions that
+-- keep to the relations `str::trim` and `str::trim_end` are stated by. Those relations
+-- leave one text only (proofs/Trim.antt), so the answer is the same for all of them on
+-- UTF-8 text. An entry's lines are Rust `String`s, so UTF-8, though the `Entry` model
+-- does not say so; a note's lines are UTF-8 by the `lines_text` assumption.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, not, true, ℕ, ◌+◌, ◌++◌, ◌-◌, ◌∷◌,
+    ◌&&◌, ◌||◌
+from native.List use get_elem?, get_or, length
+from std.List use map
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.exo_hash_rt.specs.Hex use checksum_text
+from Rattle.exo_notes_rt.specs.Strings use list_eqb
+pub from Rattle.exo_notes_rt.specs.Drift use lines_of, split_nl
+from Rattle.exo_notes_rt.types use build-NoteRef as NoteRef, build-VaultLog as VaultLog
+from Rattle.exo_write_rt.types use logline-Entry as Entry
+use Rattle.exo_vault_rt.types as vt
+use Rattle.exo_notes_rt.specs.Resolve as rs
+from Rattle.exo_write_rt.types use types-Author as Author
+from Rattle.std.specs.Collections.BTree use BTreeMap, has
+from Rattle.std.specs.Collections.Query use against
+from Rattle.core.specs.Traits.Cmp use text_cmp
+
+-- ---- Texts
+
+abbrev pub opt_is : Option (List ℕ) → List ℕ → Bool
+opt_is None _ = false
+opt_is (Some a) b = list_eqb a b
+
+abbrev pub opt_eqb : Option (List ℕ) → Option (List ℕ) → Bool
+opt_eqb None None = true
+opt_eqb None (Some _) = false
+opt_eqb (Some _) None = false
+opt_eqb (Some a) (Some b) = list_eqb a b
+
+abbrev pub texts_eqb : List (List ℕ) → List (List ℕ) → Bool
+texts_eqb [] [] = true
+texts_eqb [] (_ ∷ _) = false
+texts_eqb (_ ∷ _) [] = false
+texts_eqb (a ∷ rest) (b ∷ others) = list_eqb a b && texts_eqb rest others
+
+-- `text` is one of `texts`.
+abbrev pub mem : List ℕ → List (List ℕ) → Bool
+mem text [] = false
+mem text (x ∷ rest) = list_eqb x text || mem text rest
+
+-- Every text of the list is UTF-8.
+abbrev pub all_text : List (List ℕ) → Bool
+all_text [] = true
+all_text (s ∷ rest) = is_utf8 s && all_text rest
+
+-- ---- The notes
+
+abbrev pub paths : List NoteRef → List (List ℕ)
+paths notes = map (λ n. n.path.now) notes
+
+abbrev pub titles : List NoteRef → List (List ℕ)
+titles notes = map (λ n. n.doc.now.parsed.title) notes
+
+-- The checksum of each note, as text.
+abbrev pub sums : List NoteRef → List (List ℕ)
+sums notes = map (λ n. checksum_text n.doc.now.parsed.checksum) notes
+
+abbrev pub derived_layer : vt.model-Layer → Bool
+derived_layer vt.model-Layer.Source = false
+derived_layer vt.model-Layer.Derived = true
+
+abbrev pub is_derived : NoteRef → Bool
+is_derived n = derived_layer n.doc.now.parsed.layer
+
+-- ---- The lines of the notes that writes are matched against
+
+-- An entry of the log writes the note at `path`.
+abbrev pub named : List Entry → List ℕ → Bool
+named [] path = false
+named (e ∷ rest) path = list_eqb e.note path || named rest path
+
+-- The pass reads the lines of the derived notes the log names; the lines of the others
+-- are never matched.
+abbrev pub wants : List Entry → NoteRef → Bool
+wants entries n = is_derived n && named entries n.path.now
+
+-- `split_nl` of bytes that `front`, holding no line feed, comes before.
+abbrev pub prefix_head : List ℕ → List (List ℕ) → List (List ℕ)
+prefix_head front [] = front ∷ []
+prefix_head front (h ∷ rest) = (front ++ h) ∷ rest
+
+-- The lines of a note, cut at line feeds as the twin's `exo_vault::text::split_lines`
+-- cuts its text, each without the whitespace it ends with (`split_lines` also drops a
+-- `\r` before each cut, which `trim_end` drops anyway).
+abbrev pub note_lines : (List ℕ → List ℕ) → List ℕ → List (List ℕ)
+note_lines trim_end bytes = map trim_end (lines_of bytes)
+
+abbrev pub read_lines : (List ℕ → List ℕ) → List Entry → NoteRef → List (List ℕ)
+read_lines trim_end entries n = cond (wants entries n) (note_lines trim_end n.doc.now.bytes) []
+
+abbrev pub notes_lines : (List ℕ → List ℕ) → List Entry → List NoteRef → List (List (List ℕ))
+notes_lines trim_end entries notes = map (read_lines trim_end entries) notes
+
+-- What the statements about writes assume: each line of each note the pass reads is
+-- UTF-8. A line that is not is read by `String::from_utf8_lossy`, which has no contract.
+abbrev pub lines_text : List Entry → List NoteRef → Bool
+lines_text entries [] = true
+lines_text entries (n ∷ rest) =
+    (not (wants entries n) || all_text (lines_of n.doc.now.bytes)) && lines_text entries rest
+
+-- ---- Writes the checksum chain does not rule out
+
+-- A write of the note at `note` found the checksum `sum`.
+abbrev pub found_before : List Entry → List ℕ → List ℕ → Bool
+found_before [] note sum = false
+found_before (e ∷ rest) note sum = (list_eqb e.note note && opt_is e.before sum) || found_before rest note sum
+
+-- The checksum of the last note at a path, when there is one.
+abbrev pub sum_is : List (List ℕ) → Option ℕ → List ℕ → Bool
+sum_is sums None a = false
+sum_is sums (Some n) a = opt_is (get_elem? sums n) a
+
+abbrev pub witnessed_after : List Entry → List (List ℕ) → List (List ℕ) → List ℕ → Option (List ℕ) → Bool
+witnessed_after entries paths sums note None = false
+witnessed_after entries paths sums note (Some a) =
+    sum_is sums (rs.by_path paths note) a || found_before entries note a
+
+-- The log shows that the checksum the entry would leave was there: the note has it, or
+-- a write of the note found it.
+abbrev pub witnessed : List Entry → List (List ℕ) → List (List ℕ) → Entry → Bool
+witnessed entries paths sums e = witnessed_after entries paths sums e.note e.after
+
+abbrev pub seen : List Entry → List (List ℕ) → List (List ℕ) → List Bool
+seen entries paths sums = map (witnessed entries paths sums) entries
+
+-- Two entries write the same note from the same checksum.
+abbrev pub same_group : Entry → Entry → Bool
+same_group a b = list_eqb a.note b.note && opt_eqb a.before b.before
+
+-- An entry of the group of `e` is witnessed (`ws` says which are).
+abbrev pub group_seen : Entry → List Entry → List Bool → Bool
+group_seen e [] _ = false
+group_seen e (_ ∷ _) [] = false
+group_seen e (f ∷ fs) (w ∷ ws) = (w && same_group f e) || group_seen e fs ws
+
+-- The candidates: an entry that is witnessed, or of a group none of which is.
+abbrev pub cands : List Entry → List Bool → List Entry → List Bool → List Bool
+cands entries ws [] _ = []
+cands entries ws (_ ∷ _) [] = []
+cands entries ws (e ∷ fs) (w ∷ vs) = (w || not (group_seen e entries ws)) ∷ cands entries ws fs vs
+
+-- A later candidate of the group of `e` leaves the same checksum with the same lines.
+abbrev pub retried : Entry → List Entry → List Bool → Bool
+retried e [] _ = false
+retried e (_ ∷ _) [] = false
+retried e (f ∷ fs) (c ∷ cs) =
+    (c && same_group f e && opt_eqb f.after e.after && texts_eqb f.lines e.lines) || retried e fs cs
+
+abbrev pub poss : List Entry → List Bool → List Bool
+poss [] _ = []
+poss (_ ∷ _) [] = []
+poss (e ∷ fs) (c ∷ cs) = (c && not (retried e fs cs)) ∷ poss fs cs
+
+-- Of each entry, whether the checksum chain leaves it possible.
+abbrev pub possible : List Entry → List (List ℕ) → List (List ℕ) → List Bool
+possible entries paths sums =
+    poss entries (cands entries (seen entries paths sums) entries (seen entries paths sums))
+
+-- ---- Writes that land
+
+-- The log has a record of the author `id`: `BTreeMap::contains_key`.
+abbrev pub has_record : BTreeMap (List ℕ) Author → List ℕ → Bool
+has_record records id = has (against text_cmp (λ k. k) id) records
+
+abbrev pub derived_at : Option NoteRef → ℕ → Option ℕ
+derived_at None n = None
+derived_at (Some note) n = cond (is_derived note) (Some n) None
+
+abbrev pub derived_in : List NoteRef → Option ℕ → Option ℕ
+derived_in notes None = None
+derived_in notes (Some n) = derived_at (get_elem? notes n) n
+
+-- The note an entry writes: the last note at its path, when that is derived.
+abbrev pub note_of : List NoteRef → List (List ℕ) → Entry → Option ℕ
+note_of notes paths e = derived_in notes (rs.by_path paths e.note)
+
+-- A line of the entry, without the whitespace it ends with, is one of `lines`.
+abbrev pub some_line_in : (List ℕ → List ℕ) → List (List ℕ) → List (List ℕ) → Bool
+some_line_in trim_end [] lines = false
+some_line_in trim_end (l ∷ rest) lines = mem (trim_end l) lines || some_line_in trim_end rest lines
+
+abbrev pub id_at : Option Entry → List ℕ → Bool
+id_at None id = false
+id_at (Some e) id = list_eqb e.id id
+
+-- An entry that landed has the id `id`.
+abbrev pub id_in : List Entry → List (ℕ × ℕ) → List ℕ → Bool
+id_in entries [] id = false
+id_in entries (w ∷ rest) id = id_at (get_elem? entries w.0) id || id_in entries rest id
+
+-- Where entry `e` lands, given those that landed before it: the derived note it writes,
+-- when the chain leaves it possible, a line of it is in the note, its author has a
+-- record, and no entry that landed has its id.
+abbrev pub lands_in :
+    (List ℕ → List ℕ) → List Entry → List (List (List ℕ)) → (List ℕ → Bool) → List (ℕ × ℕ)
+    → Entry → Bool → Option ℕ → Option ℕ
+lands_in trim_end entries lines has_record landed e may None = None
+lands_in trim_end entries lines has_record landed e may (Some n) =
+    cond (may && some_line_in trim_end e.lines (get_or lines n []) && has_record e.author
+            && not (id_in entries landed e.id))
+      (Some n) None
+
+-- The ignored writes so far, and the entries that landed with their notes.
+abbrev pub after : ℕ → (ℕ × List (ℕ × ℕ)) → Option ℕ → (ℕ × List (ℕ × ℕ))
+after i state None = (state.0 + 1, state.1)
+after i state (Some n) = (state.0, state.1 ++ ((i, n) ∷ []))
+
+abbrev pub land_from :
+    (List ℕ → List ℕ) → List Entry → List NoteRef → List (List ℕ) → List (List (List ℕ))
+    → (List ℕ → Bool) → List Bool → ℕ → List Entry → (ℕ × List (ℕ × ℕ)) → (ℕ × List (ℕ × ℕ))
+land_from trim_end entries notes paths lines has_record ps i [] state = state
+land_from trim_end entries notes paths lines has_record ps i (e ∷ rest) state =
+    land_from trim_end entries notes paths lines has_record ps (i + 1) rest
+      (after i state
+        (lands_in trim_end entries lines has_record state.1 e (get_or ps i false) (note_of notes paths e)))
+
+-- ---- The lines each landed write put there
+
+-- `slots` after a line with the text `t` of entry `j` claims the first line of the note
+-- with that text that no write claimed.
+abbrev pub claim : List (List ℕ) → List (Option ℕ) → List ℕ → ℕ → List (Option ℕ)
+claim [] slots t j = slots
+claim (_ ∷ _) [] t j = []
+claim (l ∷ ls) (None ∷ ss) t j = cond (list_eqb l t) (Some j ∷ ss) (None ∷ claim ls ss t j)
+claim (l ∷ ls) (Some k ∷ ss) t j = Some k ∷ claim ls ss t j
+
+abbrev pub claim_lines :
+    (List ℕ → List ℕ) → List (List ℕ) → List (Option ℕ) → List (List ℕ) → ℕ → List (Option ℕ)
+claim_lines trim_end lines slots [] j = slots
+claim_lines trim_end lines slots (x ∷ rest) j =
+    claim_lines trim_end lines (claim lines slots (trim_end x) j) rest j
+
+abbrev pub entry_lines : Option Entry → List (List ℕ)
+entry_lines None = []
+entry_lines (Some e) = e.lines
+
+abbrev pub claims_from :
+    (List ℕ → List ℕ) → List Entry → List (List ℕ) → ℕ → List (Option ℕ) → List (ℕ × ℕ)
+    → List (Option ℕ)
+claims_from trim_end entries lines n slots [] = slots
+claims_from trim_end entries lines n slots (w ∷ rest) =
+    claims_from trim_end entries lines n
+      (cond (eqb w.1 n) (claim_lines trim_end lines slots (entry_lines (get_elem? entries w.0)) w.0) slots)
+      rest
+
+abbrev pub nones : ℕ → List (Option ℕ)
+nones zero = []
+nones (suc k) = None ∷ nones k
+
+-- Of each line of note `n`, the entry that put it there.
+abbrev pub note_claims :
+    (List ℕ → List ℕ) → List Entry → List (List ℕ) → List (ℕ × ℕ) → ℕ → List (Option ℕ)
+note_claims trim_end entries lines landed n =
+    claims_from trim_end entries lines n (nones (length lines)) landed
+
+abbrev pub claims_of :
+    (List ℕ → List ℕ) → List Entry → List (ℕ × ℕ) → ℕ → List (List (List ℕ)) → List (List (Option ℕ))
+claims_of trim_end entries landed i [] = []
+claims_of trim_end entries landed i (lines ∷ rest) =
+    note_claims trim_end entries lines landed i ∷ claims_of trim_end entries landed (i + 1) rest
+
+-- The id of the write that put line `line` (from 1) there.
+abbrev pub entry_id : Option Entry → Option (List ℕ)
+entry_id None = None
+entry_id (Some e) = Some e.id
+
+abbrev pub slot_id : List Entry → Option (Option ℕ) → Option (List ℕ)
+slot_id entries None = None
+slot_id entries (Some None) = None
+slot_id entries (Some (Some j)) = entry_id (get_elem? entries j)
+
+abbrev pub write_at : List Entry → List (Option ℕ) → ℕ → Option (List ℕ)
+write_at entries slots line = cond (eqb line 0) None (slot_id entries (get_elem? slots (line - 1)))
+
+-- ---- The pass
+
+abbrev pub lines_model : (List ℕ → List ℕ) → List NoteRef → VaultLog → List (List (List ℕ))
+lines_model trim_end notes log = notes_lines trim_end log.entries notes
+
+abbrev pub possible_model : List NoteRef → VaultLog → List Bool
+possible_model notes log = possible log.entries (paths notes) (sums notes)
+
+-- The ignored writes, from the damaged lines on, and the entries that land.
+abbrev pub landing : (List ℕ → List ℕ) → (List ℕ → Bool) → List NoteRef → VaultLog → (ℕ × List (ℕ × ℕ))
+landing trim_end has_record notes log =
+    land_from trim_end log.entries notes (paths notes) (lines_model trim_end notes log) has_record
+      (possible_model notes log) 0 log.entries (log.damaged, [])
+
+abbrev pub claims : (List ℕ → List ℕ) → (List ℕ → Bool) → List NoteRef → VaultLog → List (List (Option ℕ))
+claims trim_end has_record notes log =
+    claims_of trim_end log.entries (landing trim_end has_record notes log).1 0 (lines_model trim_end notes log)
+
+-- ---- Where pointers go
+
+abbrev pub holds_line : List vt.model-Observation → List ℕ → Bool
+holds_line [] id = false
+holds_line (o ∷ rest) id = list_eqb o.line_id id || holds_line rest id
+
+abbrev pub holds_at : Option NoteRef → List ℕ → Bool
+holds_at None id = false
+holds_at (Some n) id = holds_line n.doc.now.parsed.observations id
+
+-- The first of `all` whose note holds a line with the id.
+abbrev pub holder : List NoteRef → List ℕ → List ℕ → Option ℕ
+holder notes [] id = None
+holder notes (c ∷ rest) id = cond (holds_at (get_elem? notes c) id) (Some c) (holder notes rest id)
+
+abbrev pub first_opt : List ℕ → Option ℕ
+first_opt [] = None
+first_opt (c ∷ _) = Some c
+
+abbrev pub found_or : Option ℕ → List ℕ → (Option ℕ × Bool)
+found_or (Some i) all = (Some i, true)
+found_or None all = (first_opt all, false)
+
+-- `src`.
+abbrev pub src : List ℕ
+src = [ 115, 114, 99 ]
+
+abbrev pub target_with :
+    (List ℕ → List ℕ) → List NoteRef → List (List ℕ) → List (List ℕ) → List ℕ → Bool
+    → Option (List ℕ) → (Option ℕ × Bool)
+target_with trim notes paths titles target is_src None = (rs.resolve trim paths titles target is_src, false)
+target_with trim notes paths titles target is_src (Some id) =
+    cond is_src (rs.resolve trim paths titles target true, false)
+      (found_or (holder notes (rs.candidates trim paths titles target) id) (rs.candidates trim paths titles target))
+
+-- Where a pointer goes: the note its target names, and whether that note holds the line
+-- it names. A `src` pointer prefers a note under `sources/`; a pointer to a line takes
+-- the first note its target could name that holds the line.
+abbrev pub target_of :
+    (List ℕ → List ℕ) → List NoteRef → List (List ℕ) → List (List ℕ) → vt.model-Pointer → (Option ℕ × Bool)
+target_of trim notes paths titles p = target_with trim notes paths titles p.target (list_eqb p.type_ src) p.to_line_id
+
+abbrev pub targets_in :
+    (List ℕ → List ℕ) → List NoteRef → List (List ℕ) → List (List ℕ) → List NoteRef → List (List (Option ℕ × Bool))
+targets_in trim notes paths titles [] = []
+targets_in trim notes paths titles (n ∷ rest) =
+    map (target_of trim notes paths titles) n.doc.now.parsed.pointers ∷ targets_in trim notes paths titles rest
+
+abbrev pub targets : (List ℕ → List ℕ) → List NoteRef → List (List (Option ℕ × Bool))
+targets trim notes = targets_in trim notes (paths notes) (titles notes) notes

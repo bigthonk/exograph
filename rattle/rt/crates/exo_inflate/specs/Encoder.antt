@@ -1,6 +1,7 @@
 -- What the encoders write (RFC 1951), and the claim that a stream decodes to its input.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.exo_inflate_rt.specs.Bits use bits, lsb
 from Rattle.exo_inflate_rt.specs.Deflate use inflate
 from Rattle.exo_inflate_rt.specs.Parser use if◌then◌else◌, ◌≤?◌
 from native.List use drop, length, take
@@ -34,3 +35,10 @@ stored_from (suc fuel) input =
 -- What `stored` writes: empty input is one empty final block.
 abbrev pub stored_stream : List ℕ → List ℕ
 stored_stream input = stored_from (length input) input
+
+-- ---- bits (3.1.1)
+
+-- The bits that the encoder's bit sink has: the bytes before `at` in `out`, each lowest bit
+-- first, then the `count` low bits of `word` that are not yet a whole byte.
+abbrev pub sink_bits : (out : List ℕ) (at word count : ℕ) → List ℕ
+sink_bits out at word count = bits (take at out) ++ lsb count word
