@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 //! `note_append` from the outside (`tests/vault_append.rs`): what lands in the vault.
 
-use std::collections::BTreeMap;
+use crate::types::BTreeMap;
 
 use exo_access_rt::format_rfc3339;
 use exo_hash_rt::{line_id, note_checksum};
@@ -133,16 +133,14 @@ fn a_new_note_its_author_record_and_its_log_line() {
     assert_eq!(author.model_trust, Some(Trust::ClientReported));
     assert_eq!(author.harness.as_deref(), Some("claude-code 2.1.332"));
     assert_eq!(author.harness_trust, Some(Trust::ClientReported));
-    assert_eq!(
-        session_author(
-            &kit.config,
-            who.as_ref(),
-            Some("anthropic/claude-fable-5-2"),
-            Some("claude-code 2.1.332")
-        )
-        .unwrap(),
-        *author
-    );
+    let again = session_author(
+        &kit.config,
+        who.as_ref(),
+        Some("anthropic/claude-fable-5-2"),
+        Some("claude-code 2.1.332"),
+    )
+    .unwrap();
+    assert!(crate::types::same_author(&again, author));
 
     // The author record of contract 5.1, byte for byte.
     assert_eq!(
@@ -733,10 +731,9 @@ fn a_pinned_agent_writes_as_configured_whatever_the_client_reports() {
         Some("person:alex")
     );
     let record = kit.read(VAULT, &format!(".exograph/authors/{}.md", a.id));
-    assert_eq!(
-        crate::authors::parse_record(&a.id, record.as_bytes()).as_ref(),
-        Ok(a)
-    );
+    let parsed = crate::authors::parse_record(&a.id, record.as_bytes());
+    assert!(parsed.is_ok(), "{parsed:?}");
+    assert!(crate::types::same_author(&parsed.unwrap(), a));
 }
 
 #[test]

@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! Reading one line of the write log into its fields, exactly as the reference does.
 //!
 //! The reference reads a line with `serde_json` 1.0 into structs whose fields all have
@@ -33,14 +32,14 @@ use crate::types::NoteRead;
 
 /// A refused line. The reference keeps no reason either: a line is an entry or it is
 /// damaged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refused;
 
 type Res<T> = Result<T, Refused>;
 
 /// A log line as read back, before it is checked (`RawLine`). Every field may be
 /// missing.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawLine {
     pub v: u32,
     pub id: String,
@@ -59,7 +58,7 @@ pub struct RawLine {
 }
 
 /// A note of a read line, before it is checked.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawReadNote {
     pub path: String,
     pub checksum: String,
@@ -67,7 +66,7 @@ pub struct RawReadNote {
 }
 
 /// The read-set of an entry.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawReadSet {
     pub code: Vec<String>,
     pub commits: Vec<String>,
@@ -75,20 +74,24 @@ pub struct RawReadSet {
     pub tools: BTreeMap<String, u64>,
 }
 
+#[derive(Drop)]
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
 }
 
 impl<'a> Reader<'a> {
+    #[total]
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.at).copied()
     }
 
+    #[total]
     fn eat(&mut self) {
         self.at = self.at.saturating_add(1);
     }
 
+    #[total]
     fn next(&mut self) -> Option<u8> {
         let b = self.peek();
         if b.is_some() {
@@ -108,6 +111,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The rest of a word whose first byte was eaten: `ull`, `rue`, `alse`.
+    #[total]
     fn ident(&mut self, rest: &[u8]) -> Res<()> {
         for expected in rest {
             if self.next() != Some(*expected) {
@@ -117,6 +121,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    #[total]
     fn hex4(&mut self) -> Res<u32> {
         let mut n = 0u32;
         for _ in 0..4 {
@@ -127,7 +132,7 @@ impl<'a> Reader<'a> {
                 },
                 None => return Err(Refused),
             };
-            n = n * 16 + digit;
+            n = n.saturating_mul(16).saturating_add(digit);
         }
         Ok(n)
     }
@@ -178,7 +183,7 @@ impl<'a> Reader<'a> {
                         if !(0xDC00..=0xDFFF).contains(&second) {
                             return Err(Refused);
                         }
-                        (((first - 0xD800) << 10) | (second - 0xDC00)) + 0x1_0000
+                        (((first - 0xD800) << 10) | (second - 0xDC00)).saturating_add(0x1_0000)
                     } else {
                         first
                     };
@@ -640,7 +645,7 @@ impl<'a> Reader<'a> {
 const MAX_FIELDS: usize = 14;
 
 /// A struct of the log: its fields by name and by position.
-trait Fields: Default {
+trait Fields: Default + Drop {
     /// How many fields, at most [`MAX_FIELDS`].
     const COUNT: usize;
     /// The position of the field a key names.
@@ -654,6 +659,7 @@ trait Fields: Default {
 impl Fields for RawLine {
     const COUNT: usize = 14;
 
+    #[total]
     fn index(key: &str) -> Option<usize> {
         match key {
             "v" => Some(0),
@@ -674,6 +680,7 @@ impl Fields for RawLine {
         }
     }
 
+    #[total]
     fn required(_index: usize) -> bool {
         false
     }
@@ -703,6 +710,7 @@ impl Fields for RawLine {
 impl Fields for RawReadSet {
     const COUNT: usize = 4;
 
+    #[total]
     fn index(key: &str) -> Option<usize> {
         match key {
             "code" => Some(0),
@@ -713,6 +721,7 @@ impl Fields for RawReadSet {
         }
     }
 
+    #[total]
     fn required(_index: usize) -> bool {
         false
     }
@@ -732,6 +741,7 @@ impl Fields for RawReadSet {
 impl Fields for NoteRead {
     const COUNT: usize = 3;
 
+    #[total]
     fn index(key: &str) -> Option<usize> {
         match key {
             "vault" => Some(0),
@@ -741,6 +751,7 @@ impl Fields for NoteRead {
         }
     }
 
+    #[total]
     fn required(index: usize) -> bool {
         index != 0
     }
@@ -759,6 +770,7 @@ impl Fields for NoteRead {
 impl Fields for RawReadNote {
     const COUNT: usize = 3;
 
+    #[total]
     fn index(key: &str) -> Option<usize> {
         match key {
             "path" => Some(0),
@@ -768,6 +780,7 @@ impl Fields for RawReadNote {
         }
     }
 
+    #[total]
     fn required(_index: usize) -> bool {
         false
     }
@@ -833,8 +846,14 @@ mod tests {
             r#"[1,"a.1",null,"t","s","x","n.md",null,"k",["l"],[["c"],[],[["org","p","k"]],{}],null,"v",[["p","k",3]]]"#,
         );
         assert_eq!(line.id, "a.1");
-        assert_eq!(line.served.notes[0].path, "p");
-        assert_eq!(line.notes[0].at, Some(3));
+        match line.served.notes.first() {
+            Some(note) => assert_eq!(note.path, "p"),
+            None => panic!("no read-set note"),
+        }
+        match line.notes.first() {
+            Some(note) => assert_eq!(note.at, Some(3)),
+            None => panic!("no note"),
+        }
         assert_eq!(ok("[]"), RawLine::default());
         assert_eq!(ok("[1]").v, 1);
         // One element too many.

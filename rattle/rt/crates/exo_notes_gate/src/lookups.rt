@@ -7,13 +7,9 @@
 use exo_notes_rt::rows::{LinkRow, ObsRow, ReadKind, ReadRow};
 use exo_notes_rt::strings::{bytes_eq, bytes_lt};
 
-use crate::gate::{Gate, READ_NOTE, VNote, admits, copy_bytes, put_bytes};
+use crate::gate::{Gate, READ_CODE, READ_COMMIT, READ_NOTE, VNote, admits, copy_bytes, put_bytes};
 
 ghost { use Rattle.core.specs.Sequences.Slice as slice };
-
-/// The read-set kinds of code, as `exo_notes_rt::codes` writes them.
-const READ_CODE: u8 = 0;
-const READ_COMMIT: u8 = 1;
 
 /// `a + b`, or `u64::MAX` when that does not fit.
 fn sat_add(a: u64, b: u64) -> u64

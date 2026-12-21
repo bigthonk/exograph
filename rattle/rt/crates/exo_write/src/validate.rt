@@ -737,6 +737,7 @@ pub fn observation_line<T: Titles>(
 }
 
 /// Validates one relation and renders its line.
+#[total]
 pub fn relation_line(index: usize, r: &NewRelation) -> Result<String> {
     if !is_word(&r.type_, &['_']) {
         return Err(bad(

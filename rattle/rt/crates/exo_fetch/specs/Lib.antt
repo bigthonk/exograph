@@ -3,12 +3,14 @@
 -- object id as lowercase hex, and for an annotated tag the id it peels to.
 
 from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌++◌,
-    ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, eqb, length, not
-from native.List use drop
+    Bool, List, None, Option, Some, [], cond, false, leb, ltb, true, ℕ, ⊤, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌++◌,
+    ◌∷◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, eqb, length, not
+from native.List use drop, take
 from std.List use Nodup, map
 from Rattle.exo_fetch_rt.types use choose-Listed, choose-Wanted
+from Rattle.exo_smart_rt.types use protocol-RemoteRef
 
 -- ---- Text
 
@@ -24,6 +26,18 @@ same [] [] = true
 same [] (_ ∷ _) = false
 same (_ ∷ _) [] = false
 same (a ∷ x) (b ∷ y) = eqb a b && same x y
+
+-- How two names compare, byte by byte, a prefix first: 0, 1 or 2.
+abbrev pub name_cmp : List ℕ → List ℕ → ℕ
+name_cmp [] [] = 1
+name_cmp [] (_ ∷ _) = 0
+name_cmp (_ ∷ _) [] = 2
+name_cmp (a ∷ xs) (b ∷ ys) = cond (ltb a b) 0 (cond (ltb b a) 2 (name_cmp xs ys))
+
+-- The same order, as the `Ordering` that `sort_by` takes. A ref is compared by its name.
+abbrev pub by_name :
+    List ℕ × List ℕ × Option (List ℕ) → List ℕ × List ℕ × Option (List ℕ) → Ordering
+by_name a b = cond (eqb (name_cmp a.0 b.0) 0) Less (cond (eqb (name_cmp a.0 b.0) 2) Greater Equal)
 
 -- "HEAD"
 abbrev pub head_name : List ℕ
@@ -157,6 +171,18 @@ name_of r = r.0
 abbrev pub distinct : List (List ℕ × List ℕ × Option (List ℕ)) → Type 0
 distinct refs = Nodup (map name_of refs)
 
+-- Each name is at most the next one's, in `name_cmp`.
+abbrev pub ordered : List (List ℕ × List ℕ × Option (List ℕ)) → Type 0
+ordered [] = ⊤
+ordered (_ ∷ []) = ⊤
+ordered (a ∷ b ∷ rest) = (name_cmp a.0 b.0 ≢ 2) × ordered (b ∷ rest)
+
+-- Each name comes strictly before the next one's.
+abbrev pub rising : List (List ℕ × List ℕ × Option (List ℕ)) → Type 0
+rising [] = ⊤
+rising (_ ∷ []) = ⊤
+rising (a ∷ b ∷ rest) = (name_cmp a.0 b.0 ≡ 0) × rising (b ∷ rest)
+
 -- ---- HEAD as listed: (default branch, whether it is unborn, detached object)
 
 abbrev pub is_absent : Option (List ℕ) → Bool
@@ -234,3 +260,43 @@ merge_count sizes budget = cond (ltb (fit 0 sizes budget) 2) 0 (fit 0 sizes budg
 -- A ref's name and id, which peeling leaves as they are.
 abbrev pub id_of : List ℕ × List ℕ × Option (List ℕ) → List ℕ × List ℕ
 id_of r = (r.0, r.1)
+
+-- ---- ls-refs prefixes
+
+-- "refs/heads/", "refs/tags/", "refs/notes/", then each tracked name that needs its
+-- own refspec and is not already in the list.
+abbrev pub prefixes_of : List (List ℕ) → List (List ℕ) → List (List ℕ)
+prefixes_of held [] = held
+prefixes_of held (name ∷ rest) =
+  prefixes_of (cond (needs_own_refspec name && not (is_tracked held name)) (held ++ [ name ]) held) rest
+
+abbrev pub prefixes : List (List ℕ) → List (List ℕ)
+prefixes tracked = prefixes_of [ heads_prefix, tags_prefix, notes_prefix ] tracked
+
+-- ---- clone leftovers and lock names
+
+abbrev pub all_digits : List ℕ → Bool
+all_digits [] = true
+all_digits (b ∷ rest) = leb 48 b && leb b 57 && all_digits rest
+
+-- `<name>.cloning-` followed by one or more digits.
+abbrev pub clone_leftover : List ℕ → List ℕ → Bool
+clone_leftover file_name name =
+  ltb (length name) (length file_name)
+    && starts_with name file_name
+    && ltb 9 (length (drop (length name) file_name))
+    && starts_with [ 46, 99, 108, 111, 110, 105, 110, 103, 45 ] (drop (length name) file_name)
+    && all_digits (drop 9 (drop (length name) file_name))
+
+-- A file name that ends in `.lock`.
+abbrev pub lock_name : List ℕ → Bool
+lock_name name = leb 5 (length name) && same (drop (length name - 5) name) lock_suffix
+
+-- ---- What exo_smart_rt listed
+
+-- One `Listed` per ref `exo_smart_rt` listed, with its name, id and symref target, in
+-- order; the server's peeled id is dropped. What `to_listed` returns.
+abbrev pub listed_of : List protocol-RemoteRef → List choose-Listed
+listed_of [] = []
+listed_of (r ∷ rest) =
+  record { name = r.name; oid = r.oid; symref_target = r.symref_target } ∷ listed_of rest

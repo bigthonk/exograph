@@ -540,7 +540,15 @@ fn append_matches_the_twin_on_a_new_note() {
     assert_eq!(ours.author.id, twin.author.id);
     assert_eq!(ours.author.actor, twin.author.actor);
     assert_eq!(ours.author.chain, twin.author.chain);
-    assert_eq!(ours.author.owners, twin.author.owners);
+    let mut ours_owners: Vec<(String, String)> = Vec::new();
+    for (k, v) in ours.author.owners.iter() {
+        ours_owners.push((k.clone(), v.clone()));
+    }
+    let mut twin_owners: Vec<(String, String)> = Vec::new();
+    for (k, v) in twin.author.owners.iter() {
+        twin_owners.push((k.clone(), v.clone()));
+    }
+    assert_eq!(ours_owners, twin_owners);
     assert_eq!(ours.author.model, twin.author.model);
     assert_eq!(ours.author.harness, twin.author.harness);
     assert_eq!(format!("{:?}", ours.author.kind), format!("{:?}", twin.author.kind));
@@ -548,7 +556,7 @@ fn append_matches_the_twin_on_a_new_note() {
     assert_eq!(format!("{:?}", ours.author.model_trust), format!("{:?}", twin.author.model_trust));
     assert_eq!(format!("{:?}", ours.author.harness_trust), format!("{:?}", twin.author.harness_trust));
     assert_eq!(format!("{:?}", ours.author.origin), format!("{:?}", twin.author.origin));
-    assert!(ours.author == ours.author.clone());
+    assert!(crate::types::same_author(&ours.author, &ours.author.clone()));
     assert_eq!(ours.written.len(), twin.written.len());
     assert_eq!(ours.written[0].line, twin.written[0].line);
     assert_eq!(ours.written[0].line_id, twin.written[0].line_id);

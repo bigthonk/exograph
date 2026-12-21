@@ -6,11 +6,11 @@
 
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, ltb, not, true, ℕ, ⊤,
-    ◌&&◌, ◌*◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+    ◌&&◌, ◌*◌, ◌+◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, ℤ
 from std.List use map
 from RattleOwnership.References use RefValue
 from Rattle.exo_der_rt.specs use
-    bit_string_bytes, bit_string_flags, expect, first, oid, read, small_unsigned,
+    bit_string_bytes, bit_string_flags, expect, first, oid, read, small_unsigned, time,
     unsigned_integer
 from Rattle.exo_x509_rt.types use
     Dns, Ec, Ip, Other, P256, P384, Rsa, Unsupported, cert-BasicConstraints, cert-Curve,
@@ -218,14 +218,14 @@ ExtFieldIs (Some ev) ver bc ku eku san nc = (ver ≡ 3) × ExtsIs ev bc ku eku s
 
 -- The TBSCertificate's contents: version, serialNumber (a DER INTEGER), signature (whose
 -- whole encoding is `alg`, the outer signatureAlgorithm's), issuer (a SEQUENCE, whole
--- encoding `issuer`), validity (a SEQUENCE of two values; the times themselves are read
--- by exo_der_rt's `time`, which has no contract), subject (whole encoding `subject`),
--- subjectPublicKeyInfo, the optional issuerUniqueID and subjectUniqueID, and the
--- optional extensions, then nothing.
+-- encoding `issuer`), validity (a SEQUENCE of two values, notBefore `nb` and notAfter `na`
+-- in Unix seconds: exo_der_rt's `time`, RFC 5280, 4.1.2.5), subject (whole encoding
+-- `subject`), subjectPublicKeyInfo, the optional issuerUniqueID and subjectUniqueID, and
+-- the optional extensions, then nothing.
 abbrev pub TbsIs : List ℕ → List ℕ → ℕ → List ℕ → List ℕ → cert-PublicKeyInfo
     → Option cert-BasicConstraints → Option ℕ → Option (List (RefValue (List ℕ)))
-    → Option (List cert-GeneralName) → Bool → Type 0
-TbsIs tbs alg ver issuer subject pk bc ku eku san nc =
+    → Option (List cert-GeneralName) → Bool → ℤ → ℤ → Type 0
+TbsIs tbs alg ver issuer subject pk bc ku eku san nc nb na =
     (vf : Option (List ℕ)) × (r0 sv r1 iv r2 isv r3 vv r4 nbv nbraw v1 nav naraw : List ℕ)
       × (sjv r5 spki r6 r7 r8 : List ℕ) × (nbt nat : ℕ) × (u1 u2 ef : Option (List ℕ))
       × OptIs 160 tbs vf r0 × VersionIs vf ver
@@ -238,6 +238,7 @@ TbsIs tbs alg ver issuer subject pk bc ku eku san nc =
       × (expect 48 r5 ≡ Some (spki, r6)) × KeyIs spki pk
       × OptIs 129 r6 u1 r7 × OptIs 130 r7 u2 r8 × OptIs 163 r8 ef []
       × ExtFieldIs ef ver bc ku eku san nc
+      × (time nbt nbv ≡ Some nb) × (time nat nav ≡ Some na)
 
 -- ---- Certificate (4.1.1)
 
@@ -251,8 +252,8 @@ SigAlgIs v (Some a) = AlgIs v a
 -- of the TBSCertificate (a SEQUENCE, whose whole encoding is `c.tbs`), the
 -- signatureAlgorithm (a SEQUENCE) and the signatureValue (a BIT STRING with no unused
 -- bits, whose bytes are `c.signature`); `c.der` is `der`; and every other field is what
--- the TBSCertificate and the signatureAlgorithm say, except `not_before` and `not_after`
--- (see TbsIs) and a `signature_algorithm` of None (see SigAlgIs).
+-- the TBSCertificate and the signatureAlgorithm say, except a `signature_algorithm` of
+-- None (see SigAlgIs).
 abbrev pub CertIs : List ℕ → cert-Certificate → Type 0
 CertIs der c =
     (cert craw tbs r1 algv algraw r2 sb : List ℕ) × (c.der.now ≡ der)
@@ -261,3 +262,4 @@ CertIs der c =
       × (bit_string_bytes sb ≡ Some c.signature.now) × SigAlgIs algv c.signature_algorithm
       × TbsIs tbs algraw c.version c.issuer.now c.subject.now c.public_key c.basic_constraints
           c.key_usage c.ext_key_usage c.subject_alt_names c.has_name_constraints
+          c.not_before c.not_after

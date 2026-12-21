@@ -1,0 +1,370 @@
+//! The queries, compared with the twin's: `glob`, `names`, `citing` and `readset`, for
+//! every chain, on the fixture's index.
+
+use super::*;
+use crate::citing::{notes_citing, notes_citing_repos};
+use crate::glob::PathGlob;
+use crate::msg::trim;
+use crate::names::{is_note_path, named};
+use crate::readset::{anchors, read_set};
+
+/// A place of this crate as the twin's `NoteLoc` reads.
+#[partial]
+fn loc_text(l: &NoteLoc) -> String {
+    format!(
+        "{} {} {} {:?} {:?}",
+        text(l.vault()),
+        text(l.note()),
+        text(l.checksum()),
+        l.lines().map(|(a, b)| [a, b]),
+        l.line_id().map(text)
+    )
+}
+
+#[unconfined]
+#[partial]
+fn loc_text_rs(l: &exo_notes::gate::NoteLoc) -> String {
+    format!("{} {} {} {:?} {:?}", l.vault(), l.note(), l.checksum(), l.lines(), l.line_id())
+}
+
+#[partial]
+fn error_text(e: &Error) -> String {
+    let candidates: Vec<String> = e.candidates().iter().map(loc_text).collect();
+    format!("{} {} {} {:?}", text(e.code()), text(e.field()), text(e.message()), candidates)
+}
+
+#[unconfined]
+#[partial]
+fn error_text_rs(e: &exo_notes::error::Error) -> String {
+    let candidates: Vec<String> = match e {
+        exo_notes::error::Error::Ambiguous { candidates, .. } => candidates.iter().map(loc_text_rs).collect(),
+        _ => Vec::new(),
+    };
+    let field = match e {
+        exo_notes::error::Error::InvalidArgument { field, .. } => field.as_str(),
+        _ => "",
+    };
+    format!("{} {} {} {:?}", e.code(), field, e.message(), candidates)
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn globs_are_the_twins() {
+    let patterns = [
+        "", "*", "**", "**/**", "projects", "projects/*.md", "**/*.md", "**/pricing.md", "p*s/**", "people",
+        "./projects//pricing.md", "**/**/a.md", "a*b", "*.txt", "notes/**/x*", "*a*a*", "/", ".", "a/**/b/**/c",
+        "a*b*b", "*ab",
+    ];
+    let paths = [
+        "", "x.md", "a.md", "ab", "ab/c", "projects/pricing.md", "projects/a/pricing.md", "projects/a/b.md",
+        "notes/big.md", "notes/q/r/xy", "aaa", "banana", "a/b/c", "a/x/b/y/c", "a//b/./c", "abab", "abbab",
+    ];
+    for p in patterns {
+        let mine = PathGlob::new(p.as_bytes());
+        let twin = exo_notes::glob::PathGlob::new(p);
+        for path in paths {
+            assert_eq!(mine.matches(path.as_bytes()), twin.matches(path), "{p:?} {path:?}");
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn names_paths_and_trims_are_the_twins() {
+    for path in [
+        "a.md", "a/b.md", "a/.b.md", "sources/x y.md", "\u{e4}/\u{f6}.md", "", "a", "a.txt", "/a.md", "a//b.md",
+        "./a.md", "a/../b.md", ".git/a.md", "a/.cache/b.md", "a\\b.md", "a\0.md", "a/", ".md", "..md", "a/..md",
+    ] {
+        assert_eq!(is_note_path(path.as_bytes()), exo_notes::names::is_note_path(path), "{path:?}");
+    }
+    for s in [
+        "", " ", "  a  ", "\t\na b\r\n", "\u{a0}x\u{3000}", "\u{85}\u{1680}y\u{2000}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}",
+        "\u{200b}z\u{200b}", "\u{180e}w", "a\u{a0}", "\u{feff}v",
+    ] {
+        assert_eq!(trim(s.as_bytes()), s.trim().as_bytes(), "{s:?}");
+    }
+    // Every scalar value, at both ends and alone.
+    for c in (0..=0x10ffffu32).filter_map(char::from_u32) {
+        for s in [format!("{c}x{c}"), format!("{c}"), format!("x{c}{c}")] {
+            assert_eq!(trim(s.as_bytes()), s.trim().as_bytes(), "{s:?}");
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn fragment_lines_is_the_twins() {
+    for f in [
+        "L", "L0", "L1", "L5-L3", "L3-L5", "L1-", "L-L2", "L1-L2-L3", "L4294967295", "L4294967296",
+        "L4294967295-L4294967295", "L42949672950", "l1", "L01", "L1-L01", "L+1", "L1-L1", "x", "", "L1 ", "LL1",
+        "L\u{661}",
+    ] {
+        let twin = match exo_vault::Fragment::from_text(f) {
+            exo_vault::Fragment::Lines(a, b) => Some((a, b)),
+            _ => None,
+        };
+        assert_eq!(crate::citing::fragment_lines(f.as_bytes()), twin, "{f:?}");
+    }
+}
+
+/// The names `named` is asked: each note's path, with and without `.md`, its title, in
+/// upper case and padded; the oversize note; and names that mean nothing.
+#[unconfined]
+#[partial]
+fn names_to_ask(all: &exo_notes_rt::rows::Index) -> Vec<String> {
+    let mut out: Vec<String> = vec![
+        String::from("missing"),
+        String::from(""),
+        String::from("big.md"),
+        String::from("notes/big.md"),
+        String::from("big"),
+        String::from("  "),
+        String::from("TWIN TITLE"),
+        // Inside a name, the ASCII bytes `Debug` escapes.
+        String::from("a\tb"),
+        String::from("a\u{1}b"),
+        String::from("a\u{7f}b"),
+        String::from("a\"b\\c'd"),
+        String::from("a\nb\rc\0d\u{1b}e"),
+    ];
+    for n in all.notes() {
+        let path = text(all.str(n.path));
+        let title = text(all.str(n.title));
+        out.push(path.clone());
+        out.push(String::from(path.trim_end_matches(".md")));
+        out.push(title.clone());
+        out.push(title.to_uppercase());
+        out.push(format!(" \t{title}\u{a0}"));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn named_is_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    let names = names_to_ask(&all);
+    let mut ok = 0;
+    let mut titles = 0;
+    let mut vaults = 0;
+    let mut oversize = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for vault in [None, Some("org"), Some("team/platform"), Some("person/alex"), Some("team/nobody")] {
+            for name in &names {
+                let mine = named(&gate, vault.map(|v| v.as_bytes()), name.as_bytes());
+                let twin = exo_notes::names::named(&rs, vault, name);
+                match (&mine, &twin) {
+                    (Ok(n), Ok(n_rs)) => {
+                        ok += 1;
+                        assert_eq!(place(&gate, *n), place_rs(n_rs), "{chain} {vault:?} {name:?}");
+                    }
+                    (Err(e), Err(e_rs)) => {
+                        if e.code() == b"ambiguous" && text(e.message()).contains("notes have the title") {
+                            titles += 1;
+                        }
+                        if e.code() == b"ambiguous" && text(e.message()).contains("vaults hold a note") {
+                            vaults += 1;
+                        }
+                        if text(e.message()).contains("larger than") {
+                            oversize += 1;
+                        }
+                        assert_eq!(error_text(e), error_text_rs(e_rs), "{chain} {vault:?} {name:?}");
+                    }
+                    _ => panic!("{chain} {vault:?} {name:?}: one finds a note, the other does not"),
+                }
+            }
+        }
+    }
+    assert!(ok > 50 && titles > 0 && vaults > 0 && oversize > 0, "{ok} {titles} {vaults} {oversize}");
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn citing_is_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    // Every anchored path, its directories, and some that are not anchored.
+    let mut paths: Vec<String> = vec![String::new(), String::from("/"), String::from("nowhere"), String::from("sr")];
+    for l in all.links() {
+        let p = text(all.str(l.path));
+        let mut at = String::new();
+        for seg in p.split('/') {
+            if !at.is_empty() {
+                at.push('/');
+            }
+            at.push_str(seg);
+            paths.push(at.clone());
+            paths.push(format!("/{at}/"));
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    // Spans around each anchored line span: ending just before it, touching each end,
+    // inside it, and just after it.
+    let mut spans: Vec<Option<(u32, u32)>> =
+        vec![None, Some((1, 1)), Some((1, 20)), Some((5, 9)), Some((100, 200)), Some((0, u32::MAX))];
+    let mut line_spans = 0;
+    for l in all.links() {
+        if l.fragment != NONE {
+            if let Some((a, b)) = crate::citing::fragment_lines(all.str(l.fragment)) {
+                line_spans += 1;
+                for span in [(a - 1, a - 1), (a, a), (b, b + 3), (b + 1, b + 2), (a + 1, b), (0, a - 1)] {
+                    if !spans.contains(&Some(span)) {
+                        spans.push(Some(span));
+                    }
+                }
+            }
+        }
+    }
+    assert!(line_spans > 0, "the fixture has no line-span anchor");
+    let mut found = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for repo in REPOS {
+            for path in &paths {
+                for &span in &spans {
+                    let mine: Vec<String> =
+                        notes_citing(&gate, repo.as_bytes(), path.as_bytes(), span).iter().map(loc_text).collect();
+                    let twin: Vec<String> = exo_notes::citing::notes_citing(&rs, repo, path, span.map(|(a, b)| [a, b]))
+                        .iter()
+                        .map(loc_text_rs)
+                        .collect();
+                    found += mine.len();
+                    assert_eq!(mine, twin, "{chain} {repo:?} {path:?} {span:?}");
+                }
+            }
+        }
+        for repos in [vec![], vec![REPO], vec!["zzz", REPO], vec!["example.test/acme", "x"], REPOS.to_vec()] {
+            let mine_repos: Vec<Vec<u8>> = repos.iter().map(|r| r.as_bytes().to_vec()).collect();
+            let twin_repos: Vec<String> = repos.iter().map(|r| String::from(*r)).collect();
+            let mine: Vec<String> = notes_citing_repos(&gate, &mine_repos).iter().map(loc_text).collect();
+            let twin: Vec<String> =
+                exo_notes::citing::notes_citing_repos(&rs, &twin_repos).iter().map(loc_text_rs).collect();
+            assert_eq!(mine, twin, "{chain} {repos:?}");
+        }
+    }
+    assert!(found > 0, "{found}");
+}
+
+#[partial]
+fn anchor_text(a: &AnchorAt) -> String {
+    format!(
+        "{} {} {} {} {} {:?} {}",
+        text(&a.anchor),
+        a.line,
+        text(&a.repo),
+        a.repo_known,
+        text(&a.path),
+        a.fragment.as_ref().map(|f| text(f)),
+        text(&a.commit)
+    )
+}
+
+#[unconfined]
+#[partial]
+fn anchor_text_rs(a: &exo_notes::out::AnchorAt) -> String {
+    format!("{} {} {} {} {} {:?} {}", a.anchor, a.line, a.repo, a.repo_known, a.path, a.fragment, a.commit)
+}
+
+#[partial]
+fn read_set_text(r: &ReadSet) -> String {
+    let lines: Vec<String> = r.lines.iter().map(loc_text).collect();
+    let notes: Vec<String> = r.notes.iter().map(loc_text).collect();
+    let code: Vec<String> = r.code.iter().map(|c| text(c)).collect();
+    let commits: Vec<String> = r.commits.iter().map(|c| text(c)).collect();
+    let tools: Vec<(String, String)> = r.tools.iter().map(|(a, b)| (text(a), text(b))).collect();
+    format!(
+        "{} {} {} {} {lines:?} {code:?} {commits:?} {notes:?} {tools:?}",
+        text(&r.write_id),
+        text(&r.author_id),
+        text(&r.session),
+        r.time
+    )
+}
+
+#[unconfined]
+#[partial]
+fn read_set_text_rs(r: &exo_notes::readset::ReadSet) -> String {
+    let lines: Vec<String> = r.lines.iter().map(loc_text_rs).collect();
+    let notes: Vec<String> = r.notes.iter().map(loc_text_rs).collect();
+    format!(
+        "{} {} {} {} {lines:?} {:?} {:?} {notes:?} {:?}",
+        r.write_id, r.author_id, r.session, r.time, r.code, r.commits, r.tools
+    )
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn read_sets_and_anchors_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let all = exo_notes_rt::codec::decode(&bytes).unwrap();
+    let mut asks: Vec<(String, String)> = Vec::new();
+    for w in all.writes() {
+        let vault = text(all.str(all.vaults()[w.vault as usize].name));
+        let id = text(all.str(w.id));
+        for v in VAULTS {
+            asks.push((String::from(v), id.clone()));
+        }
+        asks.push((vault, String::from("no-such-write")));
+    }
+    asks.push((String::from("team/nobody"), String::from("x")));
+    let globs = [None, Some("**"), Some("*.md"), Some("**/*.md"), Some("notes"), Some("nothing/**"), Some("")];
+    let mut sets = 0;
+    let mut with_notes = 0;
+    let mut anchored = 0;
+    for chain in CHAINS {
+        let (reach_rs, reach_rt) = reaches(chain);
+        let rs = RsGate::new(&snapshot, &reach_rs);
+        let gate = gate_of(&bytes, &reach_rt);
+        for (vault, id) in &asks {
+            let mine = read_set(&gate, vault.as_bytes(), id.as_bytes());
+            let twin = exo_notes::readset::read_set(&rs, vault, id);
+            match (&mine, &twin) {
+                (Ok(a), Ok(b)) => {
+                    sets += 1;
+                    if !a.notes.is_empty() {
+                        with_notes += 1;
+                    }
+                    assert_eq!(read_set_text(a), read_set_text_rs(b), "{chain} {vault} {id}");
+                }
+                (Err(e), Err(e_rs)) => assert_eq!(error_text(e), error_text_rs(e_rs), "{chain} {vault} {id}"),
+                _ => panic!("{chain} {vault} {id}: one finds the write, the other does not"),
+            }
+        }
+        for vault in [None, Some("org"), Some("team/platform"), Some("person/alex"), Some("team/nobody")] {
+            for glob in globs {
+                let mine: Vec<String> = anchors(&gate, vault.map(|v| v.as_bytes()), glob.map(|g| g.as_bytes()))
+                    .iter()
+                    .map(|(l, a)| format!("{} {}", loc_text(l), anchor_text(a)))
+                    .collect();
+                let twin: Vec<String> = exo_notes::readset::anchors(&rs, vault, glob)
+                    .iter()
+                    .map(|(l, a)| format!("{} {}", loc_text_rs(l), anchor_text_rs(a)))
+                    .collect();
+                anchored += mine.len();
+                assert_eq!(mine, twin, "{chain} {vault:?} {glob:?}");
+            }
+        }
+    }
+    assert!(sets > 0 && with_notes > 0 && anchored > 0, "{sets} {with_notes} {anchored}");
+}

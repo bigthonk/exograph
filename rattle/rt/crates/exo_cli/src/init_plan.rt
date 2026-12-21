@@ -1,0 +1,317 @@
+//! The decisions of `exograph init`, in plain Rattle. Every function here is
+//! `#[total]` and does no IO. `init.rt` reads the file system and the config, asks
+//! these functions what to do, and does it.
+//!
+//! - [`root_step`] says whether `init` writes an `exograph.toml`. It is
+//!   [`RootStep::Make`] exactly when the root has none, so an existing root is never
+//!   written to.
+//! - [`choose_person`] picks the person an existing root is used as.
+//! - [`selected_clients`] picks the clients to register with.
+//! - [`report`] writes the text `init` prints, and says whether a client named with
+//!   `--client` could not be registered.
+
+use crate::args::{client_names, contains_name};
+use crate::clients::{Client, Outcome};
+
+/// What `init` does with the root it was given.
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootStep {
+    /// The root has no `exograph.toml`: write one. No other step writes under the root.
+    Make,
+    /// The root has an `exograph.toml`: use it as it is.
+    Keep,
+    /// The root has an `exograph.toml`, and `--org` or `--repo` was given. Those only
+    /// shape a new root, so `init` stops before it does anything.
+    Refuse,
+}
+
+/// The step for a root. `config_exists` is whether `<root>/exograph.toml` exists,
+/// `org_given` whether `--org` was given, and `repo_count` the number of `--repo`s.
+#[total]
+pub fn root_step(config_exists: bool, org_given: bool, repo_count: usize) -> RootStep
+    ensures {
+        elim config_exists [
+          | false ↦ result ≡ types.Make
+          | true ↦ elim org_given [
+              | true ↦ result ≡ types.Refuse
+              | false ↦ ((repo_count ≡ 0) → result ≡ types.Keep)
+                  × (¬ (repo_count ≡ 0) → result ≡ types.Refuse)
+            ]
+        ]
+    }
+{
+    if !config_exists {
+        RootStep::Make
+    } else if org_given || repo_count != 0 {
+        RootStep::Refuse
+    } else {
+        RootStep::Keep
+    }
+}
+
+/// Why an existing root has no person to use.
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoPerson {
+    /// `--name` names nobody under `[people]`.
+    NotListed,
+    /// No `--name` was given, and the root does not say which person: it lists none
+    /// or several, and none of them is named after the login name.
+    Unclear,
+}
+
+/// The person an existing root is used as. `people` holds the names under
+/// `[people]`, `name` is `--name`, and `login` is the person named after the login
+/// name. `--name` wins when the root lists it. Without `--name`, the root's only
+/// person, else the login's person when the root lists it.
+#[total]
+pub fn choose_person(people: &[String], name: &Option<String>, login: &Option<String>) -> Result<String, NoPerson>
+    ensures { result ≡ specs.choose_person people.now name.now login.now }
+{
+    match name {
+        Some(name) => {
+            if contains_name(people, name) {
+                Ok(name.clone())
+            } else {
+                Err(NoPerson::NotListed)
+            }
+        }
+        None => {
+            if people.len() == 1 {
+                return Ok(people[0].clone());
+            }
+            match login {
+                Some(login) => {
+                    if contains_name(people, login) {
+                        Ok(login.clone())
+                    } else {
+                        Err(NoPerson::Unclear)
+                    }
+                }
+                None => Err(NoPerson::Unclear),
+            }
+        }
+    }
+}
+
+/// The names under `[people]`, for the message that asks for `--name`: `a, b`, or
+/// `no person` when there are none.
+#[total]
+pub fn people_names(people: &[String]) -> String {
+    let mut names = String::new();
+    for person in people {
+        if !names.is_empty() {
+            names.push_str(", ");
+        }
+        names.push_str(person);
+    }
+    if names.is_empty() {
+        names.push_str("no person");
+    }
+    names
+}
+
+/// The clients `init` registers with: none with `--no-clients`, the ones named with
+/// `--client` (in that order), else all four.
+#[total]
+pub fn selected_clients(no_clients: bool, names: &[String]) -> Vec<Client>
+    ensures {
+        ((no_clients ≡ true) → result ≡ [])
+          × ((no_clients ≡ false) → (length names.now ≡ 0)
+              → result ≡ types.ClaudeCode ∷ types.ClaudeDesktop ∷ types.Cursor ∷ types.Codex ∷ [])
+    }
+{
+    let mut selected = Vec::new();
+    if no_clients {
+        return selected;
+    }
+    if names.is_empty() {
+        selected.push(Client::ClaudeCode);
+        selected.push(Client::ClaudeDesktop);
+        selected.push(Client::Cursor);
+        selected.push(Client::Codex);
+        return selected;
+    }
+    for name in names {
+        match Client::parse(name) {
+            Some(client) => selected.push(client),
+            None => {}
+        }
+    }
+    selected
+}
+
+/// One client's line of the report: which client, what registering came to, and the
+/// command line to run by hand when it failed.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct ClientRow {
+    pub client: Client,
+    pub outcome: Outcome,
+    pub by_hand: String,
+}
+
+/// Whether one client makes `init` fail: a registration that failed, or a client
+/// named with `--client` that is not on this machine.
+#[total]
+pub fn outcome_fails(outcome: &Outcome, named: bool) -> bool
+    ensures { result ≡ specs.outcome_fails named outcome.now }
+{
+    match outcome {
+        Outcome::Registered(_) => false,
+        Outcome::AlreadyThere(_) => false,
+        Outcome::NotFound => named,
+        Outcome::Failed(_) => true,
+    }
+}
+
+/// Whether some client makes `init` fail.
+#[total]
+pub fn rows_fail(rows: &[ClientRow], named: bool) -> bool
+    ensures { result ≡ specs.rows_fail named rows.now }
+{
+    let mut i = 0;
+    while i < rows.len() {
+        if outcome_fails(&rows[i].outcome, named) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// What `init` did: the text to print, and whether a client named with `--client`
+/// could not be registered (exit code 1).
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct InitReport {
+    pub text: String,
+    pub failed: bool,
+}
+
+/// A client's label, padded to 15 columns as the twin's `{:<15}`.
+#[total]
+fn column(client: Client) -> &'static str {
+    match client {
+        Client::ClaudeCode => "Claude Code    ",
+        Client::ClaudeDesktop => "Claude Desktop ",
+        Client::Cursor => "Cursor         ",
+        Client::Codex => "Codex          ",
+    }
+}
+
+/// Appends `n` in decimal.
+#[total]
+fn push_decimal(out: &mut String, n: usize) {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut rest = n;
+    'digits: loop {
+        digits.push((rest % 10) as u8);
+        rest = rest / 10;
+        if rest == 0 {
+            break 'digits;
+        }
+    }
+    let mut k = digits.len();
+    'emit: while k > 0 {
+        k -= 1;
+        out.push(char::from(b'0' + digits[k] % 10));
+    }
+}
+
+/// Appends one client's line, and returns whether the client has the server now.
+#[total]
+fn push_row(out: &mut String, row: &ClientRow, named: bool) -> bool {
+    out.push_str("  ");
+    out.push_str(column(row.client));
+    out.push(' ');
+    let mut has_server = false;
+    match &row.outcome {
+        Outcome::Registered(at) => {
+            has_server = true;
+            out.push_str("registered (");
+            out.push_str(at);
+            out.push(')');
+        }
+        Outcome::AlreadyThere(at) => {
+            has_server = true;
+            out.push_str("already has a server named exograph, left as it is (");
+            out.push_str(at);
+            out.push(')');
+        }
+        Outcome::NotFound => {
+            if named {
+                out.push_str("not found on this machine");
+            } else {
+                out.push_str("not installed");
+            }
+        }
+        Outcome::Failed(why) => {
+            out.push_str("not registered: ");
+            out.push_str(why);
+            out.push_str("\n      To add it by hand, have it run: ");
+            out.push_str(&row.by_hand);
+        }
+    }
+    out.push('\n');
+    has_server
+}
+
+/// The report of `init`. `made` is whether this run wrote the `exograph.toml`,
+/// `root` the root as printed, `person` the person, `named` whether `--client` was
+/// given, `rows` one line per selected client, `connect` the command line a client
+/// runs to connect, and `repos` the number of repositories in the config.
+/// `failed` is true exactly when some row makes `init` fail.
+#[total]
+pub fn report(
+    made: bool,
+    root: &str,
+    person: &str,
+    named: bool,
+    rows: &[ClientRow],
+    connect: &str,
+    repos: usize,
+) -> InitReport
+    ensures { result.failed ≡ specs.rows_fail named rows.now }
+{
+    let mut out = String::new();
+    if made {
+        out.push_str("Made a root at ");
+        out.push_str(root);
+        out.push_str(", with you as person:");
+        out.push_str(person);
+        out.push_str(".\n");
+    } else {
+        out.push_str("Using the root at ");
+        out.push_str(root);
+        out.push_str(" as person:");
+        out.push_str(person);
+        out.push_str("; its exograph.toml is unchanged.\n");
+    }
+    if !rows.is_empty() {
+        out.push_str("\nClients:\n");
+    }
+    let mut any_server = false;
+    for row in rows {
+        if push_row(&mut out, row, named) {
+            any_server = true;
+        }
+    }
+    if any_server {
+        out.push_str("\nRestart a client to load the server, then ask it to remember something.\n");
+    } else {
+        out.push_str("\nNo client was registered. A client connects by running this, with its own agent\n(");
+        out.push_str(&client_names());
+        out.push_str(") after --as:\n  ");
+        out.push_str(connect);
+        out.push('\n');
+    }
+    if made && repos > 0 {
+        out.push_str("A running server clones and indexes the ");
+        push_decimal(&mut out, repos);
+        if repos == 1 {
+            out.push_str(" repository");
+        } else {
+            out.push_str(" repositories");
+        }
+        out.push_str(" in the background; `exograph sync` does it now.\n");
+    }
+    InitReport { text: out, failed: rows_fail(rows, named) }
+}

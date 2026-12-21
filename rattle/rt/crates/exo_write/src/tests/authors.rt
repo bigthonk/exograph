@@ -2,7 +2,7 @@
 //! Authors (`src/vault/authors.rs`, `tests/legacy_stamps.rs`): records, ids, the
 //! session's author, legacy names, and ids that collide.
 
-use std::collections::BTreeMap;
+use crate::types::BTreeMap;
 use std::os::unix::fs::symlink;
 
 use exo_access_rt::{IdentityTrust, caller_from_flags};
@@ -73,10 +73,7 @@ fn example_v2() -> Author {
 
 #[test]
 fn the_contract_record_reads_and_writes_byte_for_byte() {
-    assert_eq!(
-        parse_record("6907aef2", EXAMPLE_V2.as_bytes()),
-        Ok(example_v2())
-    );
+    assert_eq!(format!("{:?}", parse_record("6907aef2", EXAMPLE_V2.as_bytes())), format!("{:?}", Ok::<_, String>(example_v2())));
     assert_eq!(
         render_record(&example_v2(), None, date("2026-11-09")),
         EXAMPLE_V2
@@ -89,7 +86,7 @@ fn the_contract_record_reads_and_writes_byte_for_byte() {
         "agent:alice-assistant=person:alice; agent:review-bot=team:platform"
     );
     // Version 1 (contract 5.1): still valid, read as a chain of one.
-    assert_eq!(parse_record("015ee0e9", EXAMPLE.as_bytes()), Ok(example()));
+    assert_eq!(format!("{:?}", parse_record("015ee0e9", EXAMPLE.as_bytes())), format!("{:?}", Ok::<_, String>(example())));
     assert_eq!(
         author_id(&AuthorFields {
             kind: "ai",
@@ -137,7 +134,7 @@ fn a_human_record_has_no_model() {
             person.id
         )
     );
-    assert_eq!(parse_record(&person.id, text.as_bytes()), Ok(person));
+    assert_eq!(format!("{:?}", parse_record(&person.id, text.as_bytes())), format!("{:?}", Ok::<_, String>(person)));
 }
 
 #[test]
@@ -200,11 +197,7 @@ fn records_that_do_not_validate_are_rejected() {
     // whatever it says.
     for created in ["created: 2027-01-01\n", "created: yesterday\n", ""] {
         let text = EXAMPLE_V2.replace("created: 2026-11-09\n", created);
-        assert_eq!(
-            parse_record("6907aef2", text.as_bytes()),
-            Ok(example_v2()),
-            "{created:?}"
-        );
+        assert_eq!(format!("{:?}", parse_record("6907aef2", text.as_bytes())), format!("{:?}", Ok::<_, String>(example_v2())), "{created:?}");
     }
 }
 
@@ -358,11 +351,11 @@ fn a_record_is_written_once_and_never_rewritten() {
     let second = kit
         .append(&w, &add("a.md", &first.checksum, "Later"))
         .unwrap();
-    assert_eq!(second.author, first.author);
+    assert!(crate::types::same_author(&second.author, &first.author));
     assert_eq!(kit.read(VAULT, &path), record);
     let records = read_records(&kit.vault(VAULT)).unwrap();
     assert_eq!(records.valid.len(), 1);
-    assert_eq!(records.valid.get(&first.author.id), Some(&first.author));
+    assert_eq!(format!("{:?}", records.valid.get(&first.author.id)), format!("{:?}", Some(&first.author)));
     assert!(records.rejected.is_empty());
 }
 
@@ -482,10 +475,7 @@ fn an_id_taken_by_another_author_is_not_shared() {
     .unwrap();
     let text = kit.read(VAULT, &format!(".exograph/authors/{}.md", settled.id));
     assert!(text.contains(&format!("salt: {salt}\n")), "{text}");
-    assert_eq!(
-        parse_record(&settled.id, text.as_bytes()),
-        Ok(settled.clone())
-    );
+    assert_eq!(format!("{:?}", parse_record(&settled.id, text.as_bytes())), format!("{:?}", Ok::<_, String>(settled.clone())));
     // Again, with other random bytes: the record it has is found, no new salt.
     let (again, salt) = settle_id(&root, author.clone(), &mut SeqRandom(99)).unwrap();
     assert_eq!((again.id.as_str(), salt), (settled.id.as_str(), None));
@@ -502,7 +492,8 @@ fn an_id_taken_by_another_author_is_not_shared() {
     // No link: nothing to settle.
     let plain = Kit::new();
     let (same, salt) = settle_id(&plain.vault(VAULT), author.clone(), &mut NoRandom).unwrap();
-    assert_eq!((same, salt), (author, None));
+    assert!(crate::types::same_author(&same, &author));
+    assert_eq!(salt, None);
 }
 
 #[test]
@@ -520,7 +511,7 @@ fn the_ids_the_config_defines_are_not_taken_by_others() {
         let mut other = known.clone();
         other.actor = "agent:someone-else".into();
         other.chain = vec!["agent:someone-else".into()];
-        assert_eq!(collision(&identities, &other), Some(known));
+        assert_eq!(format!("{:?}", collision(&identities, &other)), format!("{:?}", Some(known)));
     }
     let who = caller(&config, "claude-code");
     let author = session_author(&config, who.as_ref(), None, None).unwrap();

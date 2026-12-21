@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Names
+
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use List, Option, Some, false, length, ◌≡◌, ◌⊎◌, inl, inr
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -8,22 +10,30 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_fetch_rt.crate.needs use
     choose-choose_listed-twice-preserved-goal, choose-choose_listed-returns-clause-apart-goal,
     choose-choose_listed-returns-then-same-clause-twice-goal,
+    choose-choose_listed-returns-clause-unique-goal, choose-choose_listed-returns-clause-rising-goal,
+    choose-sort_by_name-returns-clause-ordered-goal,
+    names-compare_names-returns-then-a-b-goal, names-compare_names-returns-then-a-b-2-goal,
+    names-compare_names-bytes-preserved-goal, names-compare_names-returns-goal,
     update-commit_refs-requires-clause-exact-goal, repack-merge_count-sizes-preserved-goal,
     repack-merge_count-returns-goal
-from Rattle.exo_fetch_rt.specs use distinct, fit, id_of, name_of, same, sum, wanted
+from Rattle.exo_fetch_rt.specs use by_name, distinct, fit, id_of, name_cmp, name_of, ordered, rising, same, sum, wanted
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from native.List use drop, drop_of_length-le
+from native.List use drop, drop_of_length-le, length-drop
 from Prim.Native.Nat use ◌^◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use [], ◌∷◌, Ok
+from RattleGenerated.Prelude use [], ◌∷◌, Ok, None, ◌≢◌, ◌++◌
 from native.List use take, set
 from std.List use Perm, map
 use std.List.Perm
 from native.List use get_elem?
 from std.List use append-nil, append_assoc, Pairwise, mem-cons_self
-from RattleGenerated.Prelude use true, Err
+from RattleGenerated.Prelude use true, Err, ltb
 from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Traits.Cmp use IsSorted
+from Rattle.exo_fetch_rt.crate.proofs.Names use
+    by_name-order, name_cmp-bound, name_cmp-eq, name_cmp-ne, name_cmp-self,
+    name_cmp-short, ordered-apart-distinct, ordered-apart-rising, same-ne, sorted-ordered
 
 -- The sum of the first `i + 1` sizes adds the size at `i`.
 pub sum-take-next : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → sum (take (i + 1) l) ≡ sum (take i l) + x
@@ -59,7 +69,7 @@ twice-not-distinct (a ∷ b ∷ rest) zero x y at_x at_y named (Pairwise.cons ap
 twice-not-distinct (a ∷ rest) (suc k) x y at_x at_y named (Pairwise.cons _ later) =
   twice-not-distinct rest k x y (grind at_x) (grind at_y) named later
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, sum-take-next, ids-set)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, sum-take-next, ids-set, drop_next, length-drop)
 
 -- The pair just compared differs, and the pairs before it did already.
 pub choose-choose_listed-twice-preserved {𝓁} : choose-choose_listed-twice-preserved-goal {𝓁}
@@ -85,6 +95,7 @@ choose-choose_listed-twice-preserved known =
                  known.as_bytes-3.ensures.same)
       ]
   , inv.4
+  , inv.5
   )
 
 -- Every pair was compared by the time the loop ends.
@@ -92,7 +103,7 @@ pub choose-choose_listed-returns-clause-apart {𝓁} : choose-choose_listed-retu
 choose-choose_listed-returns-clause-apart known w k x y ok at_k at_next =
   let inv = known.twice.invariant in
   let bound : k + 1 < length w.refs = at_bound w.refs (k + 1) at_next in
-  let same_refs : w.refs ≡ known.borrow-deref_mut.new = grind ok in
+  let same_refs : w.refs ≡ known.sort_by_name-refs.result = grind ok in
   let checked : k + 1 < known.twice.i =
     grind (bound, same_refs, known.twice-test.is, known.len.ensures.value) in
   inv.3 k x y checked (grind (at_k, same_refs)) (grind (at_next, same_refs))
@@ -103,7 +114,7 @@ pub choose-choose_listed-returns-then-same-clause-twice {𝓁} :
     choose-choose_listed-returns-then-same-clause-twice-goal {𝓁}
 choose-choose_listed-returns-then-same-clause-twice known _ _ =
   let inv = known.twice.invariant in
-  let refs = known.borrow-deref_mut.new in
+  let refs = known.sort_by_name-refs.result in
   let prev : get_elem? refs (known.twice.i - 1) ≡ Some known.element-value.value =
     grind (known.element-value.is, known.deref-4.ensures.value) in
   let here : get_elem? refs (known.twice.i - 1 + 1) ≡ Some known.element-value-2.value =
@@ -157,6 +168,123 @@ repack-merge_count-sizes-preserved known =
            ≡ fit 0 known.args.sizes.now known.args.budget =
     grind (inv.3, dropped, sum_ok, fits, known.count.is) in
   ( grind (bound, known.count.is), summed, known.if-next-budget.is, rest )
+
+-- On `Ok`, the sorted refs rise strictly and their names are distinct: the twice loop
+-- compared every neighbour, and those neighbours differed.
+pub choose-choose_listed-returns-clause-rising {𝓁} : choose-choose_listed-returns-clause-rising-goal {𝓁}
+choose-choose_listed-returns-clause-rising known w ok =
+  let inv = known.twice.invariant in
+  let refs = known.sort_by_name-refs.result in
+  let same_refs : w.refs ≡ refs = grind ok in
+  let apart : (k : ℕ) (x y : _) → get_elem? refs k ≡ Some x → get_elem? refs (k + 1) ≡ Some y
+      → same x.0 y.0 ≡ false =
+    λ k x y at_k at_next.
+      let bound : k + 1 < length refs = at_bound refs (k + 1) at_next in
+      let checked : k + 1 < known.twice.i =
+        grind (bound, known.twice-test.is, known.len.ensures.value) in
+      inv.3 k x y checked at_k at_next in
+  subst (λ l. rising l) (sym same_refs) (ordered-apart-rising refs inv.5 apart)
+
+pub choose-choose_listed-returns-clause-unique {𝓁} : choose-choose_listed-returns-clause-unique-goal {𝓁}
+choose-choose_listed-returns-clause-unique known w ok =
+  let inv = known.twice.invariant in
+  let refs = known.sort_by_name-refs.result in
+  let same_refs : w.refs ≡ refs = grind ok in
+  let apart : (k : ℕ) (x y : _) → get_elem? refs k ≡ Some x → get_elem? refs (k + 1) ≡ Some y
+      → same x.0 y.0 ≡ false =
+    λ k x y at_k at_next.
+      let bound : k + 1 < length refs = at_bound refs (k + 1) at_next in
+      let checked : k + 1 < known.twice.i =
+        grind (bound, known.twice-test.is, known.len.ensures.value) in
+      inv.3 k x y checked at_k at_next in
+  subst (λ l. distinct l) (sym same_refs) (ordered-apart-distinct refs inv.5 apart)
+
+-- `sort_by` orders the refs by name, and that order is `specs.ordered`.
+pub choose-sort_by_name-returns-clause-ordered {𝓁} : choose-sort_by_name-returns-clause-ordered-goal {𝓁}
+choose-sort_by_name-returns-clause-ordered known =
+  let goes : (cmp : _) → _ =
+    λ cmp. known.sort_by.ensures.sorts cmp in
+  let sorted = (goes by_name (by_name-order, λ it args result after reaches post. grind (post))).0 in
+  let same : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+  sorted-ordered known.borrow-deref_mut.new (subst (IsSorted by_name) same sorted)
+
+-- A byte that is smaller decides the comparison.
+pub names-compare_names-returns-then-a-b {𝓁} : names-compare_names-returns-then-a-b-goal {𝓁}
+names-compare_names-returns-then-a-b known =
+  let inv = known.bytes.invariant in
+  let i = known.bytes.i in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let da : drop i a ≡ known.element-a.value ∷ drop (i + 1) a = drop_next a i known.element-a.is in
+  let db : drop i b ≡ known.element-b.value ∷ drop (i + 1) b = drop_next b i known.element-b.is in
+  let lt : known.element-a.value < known.element-b.value = known.if-a-b.is in
+  grind (inv.4, da, db, lt)
+
+pub names-compare_names-returns-then-a-b-2 {𝓁} : names-compare_names-returns-then-a-b-2-goal {𝓁}
+names-compare_names-returns-then-a-b-2 known =
+  let inv = known.bytes.invariant in
+  let i = known.bytes.i in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let da : drop i a ≡ known.element-a.value ∷ drop (i + 1) a = drop_next a i known.element-a.is in
+  let db : drop i b ≡ known.element-b.value ∷ drop (i + 1) b = drop_next b i known.element-b.is in
+  let gt : known.element-b.value < known.element-a.value = known.if-a-b-then-i-b_len.is in
+  let nlt : ¬ (known.element-a.value < known.element-b.value) = λ z. omega (z, gt) in
+  grind (inv.4, da, db, gt, nlt)
+
+-- Equal bytes leave the comparison to the tails.
+pub names-compare_names-bytes-preserved {𝓁} : names-compare_names-bytes-preserved-goal {𝓁}
+names-compare_names-bytes-preserved known =
+  let inv = known.bytes.invariant in
+  let i = known.bytes.i in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let stepped : known.i.result ≡ i + 1 = known.i.is in
+  let inside_a : i < known.len-a_len.result = known.if-i-a_len.is in
+  let inside_b : i < known.len-b_len.result = known.if-i-b_len.is in
+  let da : drop i a ≡ known.element-a.value ∷ drop (i + 1) a = drop_next a i known.element-a.is in
+  let db : drop i b ≡ known.element-b.value ∷ drop (i + 1) b = drop_next b i known.element-b.is in
+  let same_byte : known.element-a.value ≡ known.element-b.value =
+    grind (known.if-a-b.is, known.if-a-b-then-i-b_len.is) in
+  ( grind (inv.0, inv.2, stepped, inside_a)
+  , grind (inv.1, inv.3, stepped, inside_b)
+  , inv.2
+  , inv.3
+  , grind (inv.4, da, db, same_byte, stepped)
+  )
+
+-- When the loop stops, one name has run out and the lengths decide.
+pub names-compare_names-returns {𝓁} : names-compare_names-returns-goal {𝓁}
+names-compare_names-returns known =
+  let inv = known.bytes.invariant in
+  let i = known.bytes.i in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let da : length (drop i a) ≡ length a - i = length-drop i a in
+  let db : length (drop i b) ≡ length b - i = length-drop i b in
+  let short : (length (drop i a) ≡ 0) ⊎ (length (drop i b) ≡ 0) =
+    elim known.not-then-i-a_len.branch [
+      inl w ↦ inl (omega (da, inv.0, inv.2, w.if-i-a_len.is))
+    | inr w ↦ inr (omega (db, inv.1, inv.3, w.if-i-b_len.is))
+    ] in
+  let s = name_cmp-short (drop i a) (drop i b) short in
+  let m = inv.4 in
+  elim known.if-i-b_len-2.branch [
+    inl w ↦
+      let a0 : length (drop i a) ≡ 0 = elim short [ inl z ↦ z | inr z ↦ absurd (omega (z, db, inv.3, w.if-i-b_len-2.is)) ] in
+      let b1 : 0 < length (drop i b) = omega (db, inv.3, w.if-i-b_len-2.is) in
+      grind only (w.value-is, m, s, a0, b1)
+  | inr w ↦
+      let b0 : length (drop i b) ≡ 0 = omega (db, inv.1, inv.3, w.if-i-b_len-2.is) in
+      elim w.if-i-a_len-else-i-b_len.branch [
+        inl w2 ↦
+          let a1 : 0 < length (drop i a) = omega (da, inv.2, w2.if-i-a_len-else-i-b_len.is) in
+          grind only (w.value-is, w2.value-is, m, s, b0, a1)
+      | inr w2 ↦
+          let a0 : length (drop i a) ≡ 0 = omega (da, inv.0, inv.2, w2.if-i-a_len-else-i-b_len.is) in
+          grind only (w.value-is, w2.value-is, m, s, b0, a0)
+      ]
+  ]
 
 -- When the loop stops, nothing more fits: the count is `fit`.
 pub repack-merge_count-returns {𝓁} : repack-merge_count-returns-goal {𝓁}

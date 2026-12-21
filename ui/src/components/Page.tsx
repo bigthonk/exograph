@@ -9,7 +9,7 @@ let shownBefore = false;
  * of it to the new view's h1, as for any other control (section 7).
  */
 function overlayHoldsFocus(): boolean {
-  if (document.querySelector('[role="dialog"][aria-modal="true"]')) return true;
+  if (document.querySelector('[aria-modal="true"]')) return true;
   const active = document.activeElement;
   return active instanceof Element && active.closest('[role="dialog"]') !== null;
 }

@@ -1,0 +1,212 @@
+//! Small helpers of the queries: the messages they answer with (Rust's `Debug` of a
+//! string, decimals), `str::trim`, and equality of places.
+
+use exo_notes_rt::strings::bytes_eq;
+
+use crate::gate::{NoteLoc, hex_digit, put_bytes};
+
+/// Rust's `Debug` for a `str`, for the names the queries' messages quote. Bytes from
+/// 0x80 up are copied through; Rust also escapes the non-printing characters among
+/// them (NOTES.md).
+pub(crate) fn push_debug(out: &mut Vec<u8>, s: &[u8]) {
+    out.push(b'"');
+    let mut i = 0usize;
+    while i < s.len() {
+        let b = s[i];
+        if b == b'"' || b == b'\\' {
+            out.push(b'\\');
+            out.push(b);
+        } else if b == b'\t' {
+            out.push(b'\\');
+            out.push(b't');
+        } else if b == b'\n' {
+            out.push(b'\\');
+            out.push(b'n');
+        } else if b == b'\r' {
+            out.push(b'\\');
+            out.push(b'r');
+        } else if b == 0 {
+            out.push(b'\\');
+            out.push(b'0');
+        } else if b < 32 || b == 127 {
+            // Rust's `Debug` writes these as `\u{..}`, with no leading zero.
+            out.push(b'\\');
+            out.push(b'u');
+            out.push(b'{');
+            if b >= 16 {
+                out.push(hex_digit(b / 16));
+            }
+            out.push(hex_digit(b % 16));
+            out.push(b'}');
+        } else {
+            out.push(b);
+        }
+        i += 1;
+    }
+    out.push(b'"');
+}
+
+/// `n` in decimal.
+pub(crate) fn push_decimal(out: &mut Vec<u8>, n: u64) {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut m = n;
+    let mut k = 0usize;
+    while k < 20 {
+        digits.push(b'0' + (m % 10) as u8);
+        m /= 10;
+        k += 1;
+        if m == 0 {
+            break;
+        }
+    }
+    let mut i = digits.len();
+    while i > 0 {
+        i -= 1;
+        out.push(digits[i]);
+    }
+}
+
+/// The bytes followed by more bytes.
+pub(crate) fn joined(a: &[u8], b: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put_bytes(&mut out, a);
+    put_bytes(&mut out, b);
+    out
+}
+
+/// How many bytes of Unicode white space (`char::is_whitespace`) start `s` at `i`: 0
+/// when the character there is not white space.
+fn space_at(s: &[u8], i: usize) -> usize {
+    let n = s.len();
+    if i >= n {
+        return 0;
+    }
+    let a = s[i];
+    if (a >= 0x09 && a <= 0x0D) || a == 0x20 {
+        return 1;
+    }
+    if a == 0xC2 && i + 1 < n {
+        let b = s[i + 1];
+        if b == 0x85 || b == 0xA0 {
+            return 2;
+        }
+        return 0;
+    }
+    if (a == 0xE1 || a == 0xE2 || a == 0xE3) && i + 2 < n {
+        let b = s[i + 1];
+        let c = s[i + 2];
+        if a == 0xE1 && b == 0x9A && c == 0x80 {
+            return 3;
+        }
+        if a == 0xE2 && b == 0x80 && ((c >= 0x80 && c <= 0x8A) || c == 0xA8 || c == 0xA9 || c == 0xAF) {
+            return 3;
+        }
+        if a == 0xE2 && b == 0x81 && c == 0x9F {
+            return 3;
+        }
+        if a == 0xE3 && b == 0x80 && c == 0x80 {
+            return 3;
+        }
+    }
+    0
+}
+
+/// How many bytes of Unicode white space end `s` before `end`: 0 when the character
+/// that ends there is not white space.
+fn space_before(s: &[u8], end: usize) -> usize {
+    if end == 0 || end > s.len() {
+        return 0;
+    }
+    if space_at(s, end - 1) == 1 {
+        return 1;
+    }
+    if end >= 2 && space_at(s, end - 2) == 2 {
+        return 2;
+    }
+    if end >= 3 && space_at(s, end - 3) == 3 {
+        return 3;
+    }
+    0
+}
+
+/// `str::trim`: the bytes without the Unicode white space at either end.
+pub(crate) fn trim(s: &[u8]) -> Vec<u8> {
+    let mut start = 0usize;
+    let mut steps = 0usize;
+    while steps < s.len() {
+        let k = space_at(s, start);
+        if k == 0 || k > s.len() - start {
+            break;
+        }
+        start += k;
+        steps += 1;
+    }
+    let mut end = s.len();
+    steps = 0;
+    while steps < s.len() && end > start {
+        let k = space_before(s, end);
+        if k == 0 || k > end - start {
+            break;
+        }
+        end -= k;
+        steps += 1;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = start;
+    while i < end && i < s.len() {
+        out.push(s[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The bytes without `b` at either end (`str::trim_matches` of one ASCII byte).
+pub(crate) fn trim_byte(s: &[u8], b: u8) -> Vec<u8> {
+    let mut start = 0usize;
+    while start < s.len() && s[start] == b {
+        start += 1;
+    }
+    let mut end = s.len();
+    while end > start && s[end - 1] == b {
+        end -= 1;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = start;
+    while i < end {
+        out.push(s[i]);
+        i += 1;
+    }
+    out
+}
+
+fn same_lines(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> bool {
+    match (a, b) {
+        (Some((a1, a2)), Some((b1, b2))) => a1 == b1 && a2 == b2,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn same_opt(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> bool {
+    match (a, b) {
+        (Some(x), Some(y)) => bytes_eq(x.as_slice(), y.as_slice()),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Two places are the same place (the twin's `NoteLoc: PartialEq`).
+pub(crate) fn same_place(a: &NoteLoc, b: &NoteLoc) -> bool {
+    bytes_eq(a.vault.as_slice(), b.vault.as_slice())
+        && bytes_eq(a.note.as_slice(), b.note.as_slice())
+        && bytes_eq(a.checksum.as_slice(), b.checksum.as_slice())
+        && same_lines(a.lines, b.lines)
+        && same_opt(&a.line_id, &b.line_id)
+}
+
+/// Whether `loc` is the same place as the last of `out` (a line with two anchors is
+/// one line).
+pub(crate) fn last_is(out: &[NoteLoc], loc: &NoteLoc) -> bool {
+    let n = out.len();
+    n > 0 && same_place(&out[n - 1], loc)
+}

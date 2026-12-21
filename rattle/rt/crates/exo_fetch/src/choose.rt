@@ -4,7 +4,8 @@
 //! name), and refuses a name git would not take, an id that is not one, and a name that
 //! comes twice.
 
-use crate::names::{is_oid, is_safe_ref_name, keeps, needs_own_refspec, same, starts_with};
+use crate::names::{compare_names, is_oid, is_safe_ref_name, keeps, needs_own_refspec, same, starts_with};
+use std::cmp::Ordering;
 
 ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
@@ -80,6 +81,12 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
         (w : types.choose-Wanted) (k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → result ≡ Ok w →
           get_elem? w.refs k ≡ Some x → get_elem? w.refs (k + 1) ≡ Some y → specs.same x.0 y.0 ≡ false
     }
+    ensures unique {
+        (w : types.choose-Wanted) → result ≡ Ok w → specs.distinct w.refs
+    }
+    ensures rising {
+        (w : types.choose-Wanted) → result ≡ Ok w → specs.rising w.refs
+    }
 {
     let mut refs: Vec<Ref> = Vec::new();
     let mut head: Option<String> = None;
@@ -118,7 +125,7 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
             refs.push((r.name.clone(), hex.clone(), None));
         }
     }
-    refs.sort_unstable();
+    refs = sort_by_name(refs);
     let mut i = 1;
     'twice: while i < refs.len() {
         if same(refs[i - 1].0.as_bytes(), refs[i].0.as_bytes()) {
@@ -132,6 +139,31 @@ pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Re
         head_unborn,
         head_detached,
     })
+}
+
+/// How two refs compare by name: `Less` when the first name comes first.
+fn by_name(a: &Ref, b: &Ref) -> Ordering
+    ensures { specs.by_name a.now b.now ≡ result }
+{
+    let c = compare_names(a.0.as_bytes(), b.0.as_bytes());
+    if c == 0 {
+        Ordering::Less
+    } else if c == 2 {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+/// `refs` sorted by name, a permutation of the input. `sort_by` is O(n log n), so a
+/// remote that lists its refs out of order cannot make the choice quadratic.
+fn sort_by_name(refs: Vec<Ref>) -> Vec<Ref>
+    ensures perm { Perm refs result }
+    ensures ordered { specs.ordered result }
+{
+    let mut refs = refs;
+    refs.sort_by(by_name);
+    refs
 }
 
 /// Whether one of `refs` is named `name`.
@@ -186,7 +218,9 @@ pub fn head_for(wanted: &Wanted, cloning: bool) -> Option<String>
 }
 
 /// Whether `items` holds `name`, byte for byte.
-fn holds(items: &[String], name: &str) -> bool {
+fn holds(items: &[String], name: &str) -> bool
+    ensures { result ≡ specs.is_tracked items.now name.now }
+{
     for item in items {
         if same(item.as_bytes(), name.as_bytes()) {
             return true;
@@ -197,7 +231,9 @@ fn holds(items: &[String], name: &str) -> bool {
 
 /// The prefixes `ls-refs` is asked for: the kept namespaces and each tracked ref
 /// elsewhere (a prefix; `choose_listed` keeps only exact names).
-pub fn prefixes(tracked: &[String]) -> Vec<String> {
+pub fn prefixes(tracked: &[String]) -> Vec<String>
+    ensures { result ≡ specs.prefixes tracked.now }
+{
     let mut out: Vec<String> = Vec::new();
     out.push(String::from("refs/heads/"));
     out.push(String::from("refs/tags/"));

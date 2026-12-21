@@ -1,15 +1,14 @@
-#![dialect(Rust)]
 //! What a write is asked and what it answers: the request (`src/vault/mod.rs`), the
 //! author, the read-set and the result (`src/mcp/types.rs`). The same names and fields
 //! as the reference, without serde.
 
-use std::collections::BTreeMap;
+pub use std::collections::BTreeMap;
 
 use exo_access_rt::{Caller, IdentityTrust};
 use exo_vault_rt::{NoteDate, Provenance};
 
 /// Who wrote something. `Unknown` means no signal; it is never read as `Human`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AuthorKind {
     Human,
     Ai,
@@ -18,6 +17,7 @@ pub enum AuthorKind {
 }
 
 impl AuthorKind {
+    #[total]
     pub fn as_str(&self) -> &'static str {
         match self {
             AuthorKind::Human => "human",
@@ -27,6 +27,7 @@ impl AuthorKind {
         }
     }
 
+    #[total]
     pub fn parse(s: &str) -> Option<AuthorKind> {
         match s {
             "human" => Some(AuthorKind::Human),
@@ -39,13 +40,14 @@ impl AuthorKind {
 }
 
 /// How the server knows a model or a harness.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Trust {
     Configured,
     ClientReported,
 }
 
 impl Trust {
+    #[total]
     pub fn as_str(&self) -> &'static str {
         match self {
             Trust::Configured => "configured",
@@ -53,6 +55,7 @@ impl Trust {
         }
     }
 
+    #[total]
     pub fn parse(s: &str) -> Option<Trust> {
         match s {
             "configured" => Some(Trust::Configured),
@@ -63,13 +66,14 @@ impl Trust {
 }
 
 /// `Record`: a file under `.exograph/authors/`. `Implicit`: a legacy name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AuthorOrigin {
     Record,
     Implicit,
 }
 
 impl AuthorOrigin {
+    #[total]
     pub fn as_str(&self) -> &'static str {
         match self {
             AuthorOrigin::Record => "record",
@@ -79,6 +83,7 @@ impl AuthorOrigin {
 }
 
 /// Whether two identity trusts are the same (`IdentityTrust` has no `PartialEq`).
+#[total]
 pub fn same_trust(a: IdentityTrust, b: IdentityTrust) -> bool {
     match (a, b) {
         (IdentityTrust::Credential, IdentityTrust::Credential) => true,
@@ -88,7 +93,7 @@ pub fn same_trust(a: IdentityTrust, b: IdentityTrust) -> bool {
 }
 
 /// An author (contract 7.6): who wrote, for whom, and who answers for each agent.
-#[derive(Clone, Debug)]
+#[derive(Drop, Clone, Debug)]
 pub struct Author {
     /// 8 hex digits.
     pub id: String,
@@ -107,25 +112,25 @@ pub struct Author {
     pub origin: AuthorOrigin,
 }
 
-impl PartialEq for Author {
-    fn eq(&self, other: &Author) -> bool {
-        self.id == other.id
-            && self.kind == other.kind
-            && self.actor == other.actor
-            && self.chain == other.chain
-            && self.owners == other.owners
-            && same_trust(self.identity_trust, other.identity_trust)
-            && self.model == other.model
-            && self.model_trust == other.model_trust
-            && self.harness == other.harness
-            && self.harness_trust == other.harness_trust
-            && self.origin == other.origin
-    }
+/// Whether two authors are the same record: every field equal. (`Author` has no
+/// `PartialEq`: `IdentityTrust` has none, and a hand-written one in plain Rattle owes
+/// the laws of an equivalence.)
+pub fn same_author(a: &Author, b: &Author) -> bool {
+    a.id == b.id
+        && a.kind == b.kind
+        && a.actor == b.actor
+        && a.chain == b.chain
+        && a.owners == b.owners
+        && same_trust(a.identity_trust, b.identity_trust)
+        && a.model == b.model
+        && a.model_trust == b.model_trust
+        && a.harness == b.harness
+        && a.harness_trust == b.harness_trust
+        && a.origin == b.origin
 }
 
-impl Eq for Author {}
-
 /// The part of `identity` after its first `:`, or all of it.
+#[total]
 fn name_of(identity: &str) -> &str {
     match identity.split_once(':') {
         Some((_, name)) => name,
@@ -135,11 +140,13 @@ fn name_of(identity: &str) -> &str {
 
 impl Author {
     /// The actor's name without its kind: the name on a line's stamp.
+    #[total]
     pub fn actor_name(&self) -> &str {
         name_of(&self.actor)
     }
 
     /// The chain's first name, the one the work was for.
+    #[total]
     pub fn for_whom_name(&self) -> &str {
         match self.chain.first() {
             Some(first) => name_of(first),
@@ -149,7 +156,7 @@ impl Author {
 }
 
 /// A note the server served to a session.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct NoteRead {
     /// The vault of the note (contract 7.5). Empty in a version 1 log entry.
     pub vault: String,
@@ -158,7 +165,7 @@ pub struct NoteRead {
 }
 
 /// What the server served to a session before a write (contract 5.2).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadSet {
     /// `code://` anchors at the granularity served.
     pub code: Vec<String>,
@@ -170,7 +177,7 @@ pub struct ReadSet {
 }
 
 /// One source citation of a new observation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct NewSource {
     /// Title or path of a note under `sources/`.
     pub title: String,
@@ -179,7 +186,7 @@ pub struct NewSource {
 }
 
 /// One observation of a `note_append` call (tools-v2.json).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct NewObservation {
     pub category: String,
     pub text: String,
@@ -192,14 +199,14 @@ pub struct NewObservation {
 }
 
 /// One relation of a `note_append` call.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct NewRelation {
     pub type_: String,
     pub target: String,
 }
 
 /// The arguments of `note_append`, without `verbosity`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppendRequest {
     /// The vault to write to (contract 7.3); without it, the chain's own private vault.
     pub vault: Option<String>,
@@ -217,7 +224,7 @@ pub struct AppendRequest {
 /// Who is writing, and when. Everything a write depends on besides the request and the
 /// files, passed in so that a test can fix all of it. `now` and `today` are the clock:
 /// [`crate::Clock`] reads them for a server.
-#[derive(Clone, Copy, Debug)]
+#[derive(Drop, Clone, Copy, Debug)]
 pub struct Writer<'a> {
     /// Who is calling. `None`, or a chain that may not write to the vault written,
     /// means every write is `refused`. `caller.credential` goes into the write log.
@@ -237,7 +244,7 @@ pub struct Writer<'a> {
 }
 
 /// Where one written line landed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
 pub struct WrittenLine {
     /// Line number in the note after the write, 1-based.
     pub line: u32,
@@ -245,7 +252,7 @@ pub struct WrittenLine {
 }
 
 /// The answer of a write.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Debug)]
 pub struct AppendResult {
     /// The vault written (contract 7.3).
     pub vault: String,

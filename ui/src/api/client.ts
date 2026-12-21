@@ -6,10 +6,11 @@
 // string and answers the same way. The caller is whoever the token names; nothing the UI
 // sends can change that.
 //
-// A composer works in a write session of its own (design spec 8.4): openSession() opens
-// one, every call made with { session } runs in it (the Exograph-Session header), so its
-// note_append records what the composer read and not what the tab browsed, and the
-// write ends it. closeSession() ends it when the composer is cancelled.
+// A composer or the review inbox works in a write session of its own (design spec 8.4):
+// openSession() opens one, every call made with { session } runs in it (the
+// Exograph-Session header), so its write records what that session read and not what
+// the tab browsed, and the write ends it. closeSession() ends it when the person
+// cancels.
 
 import {
   ROUTES,
@@ -18,6 +19,9 @@ import {
   type GetQuery,
   type GetResult,
   type GetRouteName,
+  type PostRequest,
+  type PostResult,
+  type PostRouteName,
   type Session,
   type ToolArgs,
   type ToolName,
@@ -85,8 +89,9 @@ export interface ClientOptions {
 export interface CallOptions {
   signal?: AbortSignal;
   /**
-   * A write session from openSession(): the call runs in it. Only tool calls use it; a
-   * session that has ended, or is another credential's, is a 404 not_found ApiError.
+   * A write session from openSession(): the call runs in it. Tool calls and review
+   * triage posts use it; a session that has ended, or is another credential's, is a
+   * 404 not_found ApiError.
    */
   session?: string;
 }
@@ -120,6 +125,12 @@ export interface ApiClient {
     query?: GetQuery[K],
     options?: PlainCallOptions,
   ): Promise<GetResult[K]>;
+  /** POST /api/review/draft, /accept, /correct or /dismiss. */
+  post<K extends PostRouteName>(
+    route: K,
+    body: PostRequest[K],
+    options?: CallOptions,
+  ): Promise<PostResult[K]>;
 }
 
 /**
@@ -277,7 +288,8 @@ export function createClient(options: ClientOptions): ApiClient {
     );
   }
 
-  // Only a tool call runs in a write session; the other routes are sent without one.
+  // Tool calls and review triage posts run in a write session; the other routes are
+  // sent without one.
   const plain = (call?: CallOptions): PlainCallOptions | undefined =>
     call?.signal ? { signal: call.signal } : undefined;
 
@@ -309,5 +321,7 @@ export function createClient(options: ClientOptions): ApiClient {
         undefined,
         plain(call),
       )) as GetResult[typeof route],
+    post: async (route, body, call) =>
+      (await request('POST', ROUTES[route], body, call)) as PostResult[typeof route],
   };
 }

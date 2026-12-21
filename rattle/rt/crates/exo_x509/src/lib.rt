@@ -15,8 +15,8 @@
 //!   forever or does IO, on any input;
 //! - `parse` returns what the DER says (`specs/Cert.antt`, `CertIs`): the fields of a
 //!   returned certificate are the RFC 5280 decoding of the input under exo_der_rt's spec
-//!   of strict DER (all but the validity times, and a `signature_algorithm` of None), and
-//!   it fails closed on extensions (`specs/Extensions.antt`);
+//!   of strict DER, the validity times included (all but a `signature_algorithm` of
+//!   None), and it fails closed on extensions (`specs/Extensions.antt`);
 //! - `verify_signature` answers what RSASSA-PKCS1-v1_5 and RSASSA-PSS verification
 //!   (exo_rsa_rt's specs) and FIPS 186-5 ECDSA verification (exo_ecdsa_rt's `verifies`,
 //!   given that the curve's p is prime) answer (`specs/Sig.antt`);

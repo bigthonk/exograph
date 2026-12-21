@@ -8,6 +8,7 @@ rattle_library(
     test_deps = [
         "//rust/crates/exo_access",
         "//rust/crates/exo_notes",
+        "//rust/crates/exo_vault",
         "//rust/crates/exo_write",
     ],
     visibility = ["//visibility:public"],

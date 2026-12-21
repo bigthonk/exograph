@@ -5,6 +5,7 @@
 #![dialect(Rust)]
 
 mod fixture;
+mod queries;
 mod word_index;
 
 use crate::*;
@@ -121,6 +122,13 @@ fn write_root(dir: &PathBuf) {
     // sparse: its length is past the limit, and it takes no room.
     let big = std::fs::File::create(dir.join("vaults/team/platform/big.md")).unwrap();
     big.set_len(exo_notes::build::MAX_NOTE_BYTES + 1).unwrap();
+    // Two notes of one vault whose titles differ only in case, so that a name matches
+    // neither title exactly and both with case ignored.
+    for (rel, title) in [("misc/one.md", "Twin title"), ("misc/two.md", "twin TITLE")] {
+        let path = dir.join("vaults/team/platform").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("---\ntitle: {title}\n---\n# {title}\n")).unwrap();
+    }
 }
 
 /// The file of the test root's index, built and encoded by the twin.

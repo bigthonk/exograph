@@ -307,6 +307,25 @@ pub(crate) fn run_tool_prepared(
     })
 }
 
+/// Locks the session, runs `prepare` and then `job`. A panic is `internal`, as a
+/// tool panic is.
+pub(crate) fn run_prepared_job(
+    shared: &Shared,
+    name: &str,
+    job: impl FnOnce(&mut Ctx) -> Result<Value>,
+) -> Result<Value> {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let mut ctx = lock(shared);
+        job(&mut ctx)
+    }));
+    outcome.unwrap_or_else(|panic| {
+        Err(Error::internal(format!(
+            "{name} panicked: {}",
+            panic_message(panic.as_ref())
+        )))
+    })
+}
+
 /// Records a call that ran in the session `shared` as a live activity event
 /// ([`events::record`]): who called (read from the session in the call's own turn, so
 /// an HTTP call is recorded with its request's caller), the tool, what it served and
@@ -647,6 +666,17 @@ pub(crate) struct Handler {
     pub(crate) announced: Arc<Announced>,
 }
 
+/// How a UI curation call is queued and recorded.
+#[derive(Clone, Copy)]
+pub(crate) struct JobKind {
+    /// `note_append` for a write, `read` for a draft.
+    pub slot: &'static str,
+    /// The tool name the activity record uses.
+    pub record_as: &'static str,
+    /// A successful write nudges the indexer.
+    pub write: bool,
+}
+
 impl Handler {
     /// Runs one tool call: queued behind the session's running call (at most
     /// [`MAX_WAITING_CALLS`] waiting over HTTP), then given a place of [`CallSlots`],
@@ -775,6 +805,108 @@ impl Handler {
         outcome.unwrap_or_else(|join| {
             Err(Error::internal(format!(
                 "tool {name} did not finish: {join}"
+            )))
+        })
+    }
+
+    /// Runs one UI curation call on this session: queued like a tool call, prepared
+    /// like an HTTP tool call, recorded as `record_as`, and, when `write` succeeds,
+    /// followed by an indexer nudge. `slot` is `note_append` for a write and `read`
+    /// for a draft, so the call takes the same place a tool call of that kind takes.
+    pub(crate) async fn run_job<F>(
+        &self,
+        kind: JobKind,
+        arguments: Value,
+        client: Option<Implementation>,
+        access: Option<super::http::RequestAccess>,
+        job: F,
+    ) -> Result<Value>
+    where
+        F: FnOnce(&mut Ctx) -> Result<Value> + Send + 'static,
+    {
+        let outcome = self
+            .run_job_blocking(kind, arguments, client, access, job)
+            .await;
+        if outcome.as_ref().is_err_and(Error::is_damaged_index) {
+            self.signal.report_damage();
+        }
+        if kind.write && outcome.is_ok() {
+            self.signal.nudge();
+        }
+        outcome.map_err(|e| crate::mcp::without_root_paths(&self.root, e))
+    }
+
+    async fn run_job_blocking<F>(
+        &self,
+        kind: JobKind,
+        arguments: Value,
+        client: Option<Implementation>,
+        access: Option<super::http::RequestAccess>,
+        job: F,
+    ) -> Result<Value>
+    where
+        F: FnOnce(&mut Ctx) -> Result<Value> + Send + 'static,
+    {
+        let Some(counted) = self.calls.enter() else {
+            return Err(session_busy());
+        };
+        let Some(running) = self.running.enter() else {
+            return Err(Error::internal(
+                "the server is stopping; the call was not run",
+            ));
+        };
+        let admitted = async {
+            let turn = self.calls.my_turn().await?;
+            let place = self.slots.admit(kind.slot).await?;
+            Ok::<_, Error>((turn, place))
+        };
+        let (turn, place) = admitted.await?;
+        let shared = self.shared.clone();
+        let announced = self.announced.clone();
+        let base = self.base.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _held = (counted, turn, place, running);
+            let announced = announced.take();
+            let client = client.or(announced);
+            let via_ui = access
+                .as_ref()
+                .is_some_and(super::http::RequestAccess::is_ui);
+            let transport = match base {
+                Some(_) => events::Transport::Http,
+                None => events::Transport::Stdio,
+            };
+            let started = Instant::now();
+            let outcome = match base {
+                Some(base) => super::http::run_prepared(
+                    &base,
+                    &shared,
+                    access,
+                    client.as_ref(),
+                    kind.write,
+                    job,
+                ),
+                None => run_prepared_job(&shared, kind.record_as, |ctx| {
+                    if let Some(client) = &client {
+                        ctx.set_client(client);
+                    }
+                    job(ctx)
+                }),
+            };
+            record_call(
+                &shared,
+                kind.record_as,
+                &arguments,
+                &outcome,
+                (transport, via_ui),
+                started,
+            );
+            outcome
+        })
+        .await;
+        outcome.unwrap_or_else(|join| {
+            Err(Error::internal(format!(
+                "{} did not finish: {join}",
+                kind.record_as
             )))
         })
     }

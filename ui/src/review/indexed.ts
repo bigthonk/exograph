@@ -10,6 +10,8 @@ export interface IndexCheck {
   written: Pick<AppendResult, 'vault' | 'note' | 'written'>;
   /** The line a replacement supersedes; absent for an endorsement. */
   replaces?: ObsLine | undefined;
+  /** A replacement whose original line has not been read back yet. */
+  replacesRequired?: boolean;
 }
 
 async function linesAt(
@@ -50,7 +52,7 @@ export async function isIndexed(
     const shown = new Set(lines.map((l) => l.loc.line_id));
     if (![...ids].every((id) => shown.has(id))) return false;
     const original = check.replaces;
-    if (!original) return true;
+    if (!original) return !check.replacesRequired;
     const at = original.loc.lines?.[0];
     if (at === undefined) return false;
     const now = await linesAt(api, original.loc.vault, original.loc.note, at, at, signal);

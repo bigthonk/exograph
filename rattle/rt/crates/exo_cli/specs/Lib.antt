@@ -2,6 +2,7 @@
 
 pub mod Quote
 pub mod Parse
+pub mod Init
 pub from Quote use
     debug_escaped, in_escaped_range, in_escaped_ranges, in_escaped_ranges_from, quote_char, quote_chars,
     quote_debug
@@ -9,6 +10,7 @@ pub from Parse use
     Parses, allowed, claude_code, claude_desktop, client_names, codex, contains_name, cursor, dash_to_space,
     does_not_apply, known_client, needs_value, no_value, parse_args, takes_no_value, unexpected_argument,
     texts_of, unknown_option, value_of, who_empty
+pub from Init use by_login, choose_person, outcome_fails, rows_fail, rows_pass_before, without_name
 pub from Rattle.core.specs.Text.Escape use unicode as unicode_escape
 pub from Rattle.core.specs.Text.Char use digit_char
 

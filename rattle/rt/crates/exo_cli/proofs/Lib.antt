@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Quote
 pub mod Names
 pub mod Scan
+pub mod Init
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_after
@@ -98,7 +99,42 @@ from std.Logic use inl, inr
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌
 
+from Rattle.exo_cli_rt.crate.needs use
+    init_plan-rows_fail-loop-i-preserved-goal, init_plan-rows_fail-returns-goal,
+    init_plan-rows_fail-returns-then-outcome_fails-goal
+from Rattle.exo_cli_rt.crate.proofs.Init use found_fail, pass_all, pass_step
+from Rattle.exo_cli_rt.specs.Init use outcome_fails, rows_fail
+
 pub ruleset default_tactic = (auto)
+
+-- `rows_fail` finds a failing row: the list fails.
+pub init_plan-rows_fail-returns-then-outcome_fails {𝓁} : init_plan-rows_fail-returns-then-outcome_fails-goal {𝓁}
+init_plan-rows_fail-returns-then-outcome_fails known =
+    let fails : outcome_fails known.args.named known.element-rows.value.outcome ≡ true =
+      sym known.outcome_fails.ensures.value ∙ known.if-outcome_fails.is in
+    sym (found_fail known.args.named known.args.rows.now known.loop-i.i known.element-rows.value
+      known.element-rows.is fails)
+
+-- A row that passes moves `rows_pass_before` one place on.
+pub init_plan-rows_fail-loop-i-preserved {𝓁} : init_plan-rows_fail-loop-i-preserved-goal {𝓁}
+init_plan-rows_fail-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let passes : outcome_fails known.args.named known.element-rows.value.outcome ≡ false =
+      sym known.outcome_fails.ensures.value ∙ known.if-outcome_fails.is in
+    let stepped : known.i.result ≡ suc known.loop-i.i = grind only known.i.is in
+    ( grind (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , rw stepped
+        (pass_step known.args.named known.args.rows.now known.loop-i.i known.element-rows.value
+          known.element-rows.is inv.1 passes)
+    )
+
+-- Past the end with no failing row: the list does not fail.
+pub init_plan-rows_fail-returns {𝓁} : init_plan-rows_fail-returns-goal {𝓁}
+init_plan-rows_fail-returns known =
+    let inv = known.loop-i.invariant in
+    let past : length known.args.rows.now ≤ known.loop-i.i =
+      grind (inv.0, known.loop-i-test.is, known.len.ensures.value) in
+    sym (pass_all known.args.named known.args.rows.now known.loop-i.i past inv.1)
 
 -- `kept_as_positional` returns the spec: `==` decides the command name, and the
 -- byte checks decide the leading dashes.
