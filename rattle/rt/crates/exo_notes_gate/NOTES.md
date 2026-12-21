@@ -185,7 +185,9 @@ No goal is open. What the contracts leave unsaid:
 - Strings are bytes (`&[u8]`), not `&str`: the gate compares them with vault ids byte
   for byte.
 - `NoteLoc`'s lines are a pair `(first, last)`, not `[u32; 2]`, and it carries no
-  `Pass` token: its fields are `pub(crate)`, so only this crate makes one.
+  `Pass` token: its fields are `pub(crate)`, so only this crate makes one. It derives
+  only `Drop` and `Debug` (the twin's is `Clone`, `Eq` and `Ord`); no caller of this
+  crate copies or compares places yet.
 - Views are values (`VVault { v }`, `VNote { id }`, `VWrite { w }`) passed to the gate's
   methods, not borrows that carry the gate. Every method checks the decision again.
 - `Gate::new` takes the snapshot by value (the twin borrows it), and does not give it
@@ -268,8 +270,8 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 1,420 |
-| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,235 |
+| Code (`src/*.rt` without tests) | 1,421 |
+| Tests (`src/tests.rt`, `src/tests/fixture.rt`) | 1,236 |
 | Specs (`specs/*.antt`) | 223 |
 | Proofs (`proofs/*.antt`) | 362 |
 
@@ -277,7 +279,7 @@ The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_no
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 17 s; `.dev` checks about 20 s.
 
-The code is past the conventions' thousand lines, in three modules of at most 971. If it
+The code is past the conventions' thousand lines, in three modules of at most 972. If it
 grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the views) and one for
 `lookups.rt`. That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,

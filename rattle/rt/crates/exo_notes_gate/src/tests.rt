@@ -826,6 +826,7 @@ fn views_of_vaults_a_gate_does_not_show_give_nothing() {
                 assert!(gate.links(view).is_empty() && gate.incoming(view).is_empty(), "{chain} note {id}");
                 assert!(gate.bytes(view).is_none() && gate.served_to(view).is_empty(), "{chain} note {id}");
                 assert!(gate.line_loc(view, 1, None).is_none(), "{chain} note {id}");
+                assert!(gate.loc_with(view, Some((1, 2)), Some(b"x")).is_none(), "{chain} note {id}");
                 for o in all.obs() {
                     assert!(gate.obs_at(view, o.line).is_none(), "{chain} note {id}");
                     assert!(gate.author(view, o).is_none() && gate.write(view, o).is_none(), "{chain} note {id}");

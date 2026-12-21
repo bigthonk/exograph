@@ -206,6 +206,7 @@ impl NoteLoc {
     /// The first line, or 0 for a note as a whole.
     pub fn first_line(&self) -> u32
         ensures { self.now.lines ≡ None → result ≡ 0 }
+        ensures { (a b : _) → self.now.lines ≡ Some (a, b) → result ≡ a }
     {
         match self.lines {
             Some((first, _)) => first,
