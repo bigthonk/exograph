@@ -33,14 +33,31 @@ pub const FILE_NAME: &str = "exograph.toml";
 
 const NAME_RULE: &str = "a lowercase letter or digit, then letters, digits or '-'";
 
-/// The key's value when it was present, and `fallback` when it was absent.
-/// The same inputs always give the same answer.
-fn defaulted(value: Option<u64>, fallback: u64) -> u64
+/// `[index] max_text_bytes`, or the default when the key was absent.
+fn default_max_text_bytes(value: Option<u64>) -> u64
     ensures {
-        result ≡ elim value [ Some found ↦ found | None ↦ fallback ]
+        result ≡ elim value [ Some found ↦ found | None ↦ specs.default_max_text_bytes ]
     }
 {
-    value.unwrap_or(fallback)
+    value.unwrap_or(DEFAULT_MAX_TEXT_BYTES)
+}
+
+/// `[fetch] poll_seconds`, or the default when the key was absent.
+fn default_poll_seconds(value: Option<u64>) -> u64
+    ensures {
+        result ≡ elim value [ Some found ↦ found | None ↦ specs.default_poll_seconds ]
+    }
+{
+    value.unwrap_or(DEFAULT_POLL_SECONDS)
+}
+
+/// `[hosted] commit_seconds`, or the default when the key was absent.
+fn default_commit_seconds(value: Option<u64>) -> u64
+    ensures {
+        result ≡ elim value [ Some found ↦ found | None ↦ specs.default_commit_seconds ]
+    }
+{
+    value.unwrap_or(DEFAULT_COMMIT_SECONDS)
 }
 
 /// A parsed and validated `exograph.toml`.
@@ -397,7 +414,7 @@ impl Config {
             }
         }
 
-        let commit_seconds = defaulted(raw.commit_seconds, DEFAULT_COMMIT_SECONDS);
+        let commit_seconds = default_commit_seconds(raw.commit_seconds);
         if commit_seconds == 0 {
             return Err(Error::config(
                 "[hosted] commit_seconds must be at least 1".to_string(),
@@ -407,8 +424,8 @@ impl Config {
         let org = build_org(&people, &agents)?;
         Ok(Config {
             principal,
-            max_text_bytes: defaulted(raw.max_text_bytes, DEFAULT_MAX_TEXT_BYTES),
-            poll_seconds: defaulted(raw.poll_seconds, DEFAULT_POLL_SECONDS),
+            max_text_bytes: default_max_text_bytes(raw.max_text_bytes),
+            poll_seconds: default_poll_seconds(raw.poll_seconds),
             commit_seconds,
             repos,
             people,

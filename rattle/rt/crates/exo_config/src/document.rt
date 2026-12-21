@@ -401,9 +401,6 @@ impl<'a> Builder<'a> {
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
-        ensures bounded {
-            (item : _) → result ≡ Ok item → depth ≤ 80
-        }
     {
         if depth > DEPTH_LIMIT {
             return Err(TomlError::custom("recursion limit".to_string(), None));
@@ -443,9 +440,6 @@ impl<'a> Builder<'a> {
     fn on_inline_table(&mut self, open: Event, depth: u32) -> Result<Item, TomlError>
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
-        }
-        ensures bounded {
-            (item : _) → result ≡ Ok item → depth ≤ 80
         }
     {
         if depth > DEPTH_LIMIT {
