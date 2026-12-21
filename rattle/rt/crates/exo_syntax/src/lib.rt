@@ -1,0 +1,145 @@
+//! exo_syntax_rt: the native Rattle port of the Rust-dialect crate `exo_syntax`
+//! (`rattle/rust/crates/exo_syntax`), with contracts and proofs.
+//!
+//! This first port holds the crate's pure core: the content limits that decide whether
+//! a file is read at all ([`nests_too_deep`], [`has_very_long_lines`]), the byte
+//! helpers every scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature
+//! text (`signature.rt`), the row kinds (`model.rt`) and the manifest names
+//! (`manifest.rt`). The language scanners are not ported yet (`NOTES.md`).
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `lib.rt` | the limits and the two content checks |
+//! | `text.rt` | bytes, white space, case, names, binary search |
+//! | `signature.rt` | [`signature_text`] |
+//! | `route.rt` | routes, HTTP methods, gRPC names |
+//! | `model.rt` | [`SymKind`], [`RefKind`] |
+//! | `manifest.rt` | [`manifest_kind`] |
+
+#![targets("x86_64-linux")]
+
+mod manifest;
+mod model;
+mod route;
+mod signature;
+mod text;
+
+#[cfg(test)]
+mod tests;
+
+pub use manifest::manifest_kind;
+pub use model::{RefKind, SymKind};
+pub use route::{grpc_method, normalized_route, route_is_specific, routes_match};
+pub use signature::signature_text;
+pub use text::MAX_SIGNATURE_BYTES;
+
+/// Larger contents are not read at all.
+pub const MAX_PARSE_BYTES: usize = 4194304;
+/// Content whose brackets nest deeper than this is not read.
+pub const MAX_NESTING: u32 = 5000;
+/// Content with a line longer than this is not read: it is minified or generated.
+pub const MAX_LINE_BYTES: usize = 4096;
+/// Content of at least [`MEAN_LINE_MIN_BYTES`] whose lines average more than this is not
+/// read either.
+pub const MAX_MEAN_LINE_BYTES: usize = 200;
+pub const MEAN_LINE_MIN_BYTES: usize = 4096;
+
+/// True when the brackets of `src` nest deeper than [`MAX_NESTING`], counted without
+/// parsing: `(`, `[` and `{` against their closers, and `<` against `>`.
+///
+/// Angle brackets are counted apart and start again at every `;`, `{` and `}`, because
+/// `<` is also "less than" and is then never closed. Brackets inside strings and
+/// comments are counted too. The twin's counters saturate; here both stay at most
+/// [`MAX_NESTING`] before each step, so `+ 1` never overflows and the results agree.
+#[total]
+pub fn nests_too_deep(src: &[u8]) -> bool
+    ensures { result ≡ specs.nests 0 0 src.now }
+{
+    let mut depth: u32 = 0;
+    let mut angles: u32 = 0;
+    for &byte in src {
+        depth = next_depth(depth, byte);
+        angles = next_angles(angles, byte);
+        if depth > MAX_NESTING || angles > MAX_NESTING {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn next_depth(depth: u32, byte: u8) -> u32
+    requires { depth ≤ types.MAX_NESTING }
+    ensures { result ≡ specs.next_depth depth byte }
+{
+    if byte == b'(' || byte == b'[' || byte == b'{' {
+        depth + 1
+    } else if byte == b')' || byte == b']' || byte == b'}' {
+        if depth > 0 { depth - 1 } else { 0 }
+    } else {
+        depth
+    }
+}
+
+#[total]
+fn next_angles(angles: u32, byte: u8) -> u32
+    requires { angles ≤ types.MAX_NESTING }
+    ensures { result ≡ specs.next_angles angles byte }
+{
+    if byte == b'{' || byte == b'}' || byte == b';' {
+        0
+    } else if byte == b'<' {
+        angles + 1
+    } else if byte == b'>' {
+        if angles > 0 { angles - 1 } else { 0 }
+    } else {
+        angles
+    }
+}
+
+/// True when `src` has a line longer than [`MAX_LINE_BYTES`], or is at least
+/// [`MEAN_LINE_MIN_BYTES`] long with lines that average more than
+/// [`MAX_MEAN_LINE_BYTES`]. A line's length does not count its `\n`; a final `\n` does
+/// not start another line.
+#[total]
+pub fn has_very_long_lines(src: &[u8]) -> bool
+    ensures { result ≡ specs.long_lines src.now }
+{
+    let mut lines: usize = 0;
+    let mut current: usize = 0;
+    for &byte in src {
+        if byte == b'\n' {
+            lines += 1;
+            current = 0;
+        } else {
+            current += 1;
+            if current > MAX_LINE_BYTES {
+                return true;
+            }
+        }
+    }
+    if current > 0 {
+        lines += 1;
+    }
+    if lines == 0 {
+        lines = 1;
+    }
+    mean_too_long(src.len(), lines)
+}
+
+/// `len > MAX_MEAN_LINE_BYTES * lines` for content of at least
+/// [`MEAN_LINE_MIN_BYTES`], written as the twin writes it, without a product.
+#[total]
+fn mean_too_long(len: usize, lines: usize) -> bool
+    requires { 0 < lines }
+    ensures { result ≡ specs.mean_too_long len lines }
+{
+    if len < MEAN_LINE_MIN_BYTES {
+        return false;
+    }
+    let whole = len / lines;
+    if whole < MAX_MEAN_LINE_BYTES {
+        return false;
+    }
+    whole > MAX_MEAN_LINE_BYTES || len % lines > 0
+}

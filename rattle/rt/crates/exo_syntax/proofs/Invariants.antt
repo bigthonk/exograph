@@ -1,0 +1,163 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+from Rattle.exo_syntax_rt.types use MAX_NESTING, MAX_LINE_BYTES
+from Rattle.exo_syntax_rt.crate.given use
+    nests_too_deep-given, has_very_long_lines-given, text-eq_ignore_case-given, text-count_le-given,
+    text-trim-given, route-find_byte-given, route-has_blank_or_control-given, route-normalize_route-given,
+    route-normalize_segment-given, route-last_index_of-given, route-is_grpc_method-given,
+    route-split-given, route-is_ident-given, route-same_bytes-given, route-route_is_specific-given, route-routes_match-given,
+    signature-signature_bytes-given, signature-drop_trailing_spaces-given, manifest-base_start-given
+from Rattle.exo_syntax_rt.specs use
+    nests, long_scan, long_lines, eq_ignore_case, split_from, segments, same_bytes, any_specific, all_match,
+    base_start, find2, last_from, opt_add, all_ident_bytes, all_idents, any_blank
+
+abbrev pub nests_too_deep {𝓁} : nests_too_deep-given {𝓁, _}
+nests_too_deep = record {
+  loop-byte = λ now.
+    (nests now.depth now.angles now.byte-iterator ≡ nests 0 0 now.src.now)
+    × (now.depth ≤ MAX_NESTING) × (now.angles ≤ MAX_NESTING);
+}
+
+abbrev pub has_very_long_lines {𝓁} : has_very_long_lines-given {𝓁, _}
+has_very_long_lines = record {
+  loop-byte = λ now.
+    (long_scan (length now.src.now) now.lines now.current now.byte-iterator ≡ long_lines now.src.now)
+    × (now.current ≤ MAX_LINE_BYTES)
+    × (now.lines + now.current + length now.byte-iterator ≤ length now.src.now);
+}
+
+abbrev pub text-eq_ignore_case {𝓁} : text-eq_ignore_case-given {𝓁, _}
+text-eq_ignore_case = record {
+  loop-i = λ now.
+    (eq_ignore_case (drop now.i now.a.now) (drop now.i now.b.now) ≡ eq_ignore_case now.a.now now.b.now)
+    × (length now.a.now ≡ length now.b.now) × (now.i ≤ length now.a.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub text-count_le {𝓁} : text-count_le-given {𝓁, _}
+text-count_le = record {
+  loop-lo = λ now.
+    (now.lo ≤ now.hi) × (now.hi ≤ length now.values.now)
+    × ((j : ℕ) → j < now.lo → get_or now.values.now j 0 ≤ now.x)
+    × ((j : ℕ) → now.hi ≤ j → j < length now.values.now → now.x < get_or now.values.now j 0);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub text-trim {𝓁} : text-trim-given {𝓁, _}
+text-trim = record {
+  lead = λ now. now.start ≤ length now.bytes.now + 3;
+  lead-measure = λ now. length now.bytes + 3 - now.start;
+  tail = λ now. now.end ≤ length now.bytes.now;
+  tail-measure = λ now. now.end;
+}
+
+abbrev pub route-find_byte {𝓁} : route-find_byte-given {𝓁, _}
+route-find_byte = record {
+  loop-i = λ now.
+    (find2 now.a now.b now.text.now ≡ opt_add now.i (find2 now.a now.b (drop now.i now.text.now)))
+    × (now.i ≤ length now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub route-has_blank_or_control {𝓁} : route-has_blank_or_control-given {𝓁, _}
+route-has_blank_or_control = record {
+  loop-i = λ now.
+    (any_blank now.text.now now.i (length now.text.now - now.i) ≡ any_blank now.text.now 0 (length now.text.now))
+    × (now.i ≤ length now.text.now);
+  loop-i-measure = λ now. length now.text - now.i;
+}
+
+abbrev pub route-normalize_route {𝓁} : route-normalize_route-given {𝓁, _}
+route-normalize_route = record {
+  loop-i = λ now. (now.i ≤ length now.rest.now + 1) × ((length now.out ≡ 0) ⊎ (get_or now.out 0 0 ≡ 47));
+  loop-i-measure = λ now. length now.rest + 1 - now.i;
+}
+
+abbrev pub route-normalize_segment {𝓁} : route-normalize_segment-given {𝓁, _}
+route-normalize_segment = record {
+  loop-i = λ now.
+    (now.i ≤ length now.segment.now)
+    × (length now.args.out.old ≤ length now.out.old)
+    × ((k : ℕ) → k < length now.args.out.old → get_or now.out.old k 0 ≡ get_or now.args.out.old k 0);
+  loop-i-measure = λ now. length now.segment - now.i;
+  inner = λ now.
+    (now.i ≤ length now.segment.now) × (now.i-initial ≤ now.i) × (1 ≤ now.depth) × (now.depth ≤ now.i)
+    × (length now.args.out.old ≤ length now.out.old)
+    × ((k : ℕ) → k < length now.args.out.old → get_or now.out.old k 0 ≡ get_or now.args.out.old k 0);
+  inner-measure = λ now. length now.segment - now.i;
+}
+
+abbrev pub route-last_index_of {𝓁} : route-last_index_of-given {𝓁, _}
+route-last_index_of = record {
+  loop-x = λ now.
+    (last_from now.byte now.k now.found now.x-iterator ≡ last_from now.byte 0 None now.text.now)
+    × (now.k + length now.x-iterator ≡ length now.text.now)
+    × ((i : ℕ) → now.found ≡ Some i → i < now.k);
+}
+
+abbrev pub route-is_grpc_method {𝓁} : route-is_grpc_method-given {𝓁, _}
+route-is_grpc_method = record {
+  loop-i = λ now.
+    (all_idents (drop now.i now.parts) ≡ all_idents (split_from 46 [] now.pkg.now)) × (now.i ≤ length now.parts);
+  loop-i-measure = λ now. length now.parts - now.i;
+}
+
+abbrev pub route-split {𝓁} : route-split-given {𝓁, _}
+route-split = record {
+  loop-c = λ now. now.out ++ split_from now.separator now.current now.c-iterator ≡ split_from now.separator [] now.bytes.now;
+}
+
+abbrev pub route-is_ident {𝓁} : route-is_ident-given {𝓁, _}
+route-is_ident = record {
+  loop-byte = λ now. all_ident_bytes now.byte-iterator ≡ all_ident_bytes now.text.now;
+}
+
+abbrev pub route-same_bytes {𝓁} : route-same_bytes-given {𝓁, _}
+route-same_bytes = record {
+  loop-i = λ now.
+    (same_bytes (drop now.i now.a.now) (drop now.i now.b.now) ≡ same_bytes now.a.now now.b.now)
+    × (length now.a.now ≡ length now.b.now) × (now.i ≤ length now.a.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub route-route_is_specific {𝓁} : route-route_is_specific-given {𝓁, _}
+route-route_is_specific = record {
+  loop-i = λ now.
+    (any_specific (drop now.i now.parts) ≡ any_specific (segments now.route.now)) × (now.i ≤ length now.parts);
+  loop-i-measure = λ now. length now.parts - now.i;
+}
+
+abbrev pub route-routes_match {𝓁} : route-routes_match-given {𝓁, _}
+route-routes_match = record {
+  loop-i = λ now.
+    (all_match (drop now.i now.left) (drop now.i now.right) ≡ all_match (segments now.a.now) (segments now.b.now))
+    × (length now.left ≡ length now.right) × (now.i ≤ length now.left);
+  loop-i-measure = λ now. length now.left - now.i;
+}
+
+abbrev pub signature-signature_bytes {𝓁} : signature-signature_bytes-given {𝓁, _}
+signature-signature_bytes = record {
+  chars = λ now. (length now.out ≤ 400) × (now.i ≤ length now.src.now + 3);
+  chars-measure = λ now. length now.src - now.i;
+  loop-byte = λ now. length now.out + length now.byte-iterator ≤ 400;
+}
+
+abbrev pub signature-drop_trailing_spaces {𝓁} : signature-drop_trailing_spaces-given {𝓁, _}
+signature-drop_trailing_spaces = record {
+  spaces = λ now. length now.out.old ≤ length now.args.out.old;
+  spaces-measure = λ now. length now.out;
+}
+
+abbrev pub manifest-base_start {𝓁} : manifest-base_start-given {𝓁, _}
+manifest-base_start = record {
+  loop-c = λ now.
+    (base_start now.k now.start now.c-iterator ≡ base_start 0 0 now.path.now)
+    × (now.start ≤ now.k) × (now.k + length now.c-iterator ≡ length now.path.now);
+}

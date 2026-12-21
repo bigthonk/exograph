@@ -1,0 +1,138 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from text.TextBytes use bytes
+from native.List use get_or
+from Rattle.exo_syntax_rt.specs.Text use eq_ignore_case, sub, ws_len
+
+-- Twins of `src/route.rt`.
+
+-- The method `m` (upper case) if `name` spells it in any case, else what `rest` gives.
+abbrev pub method_or : List ℕ → List ℕ → Option (List ℕ) → Option (List ℕ)
+method_or m name rest = cond (eq_ignore_case m name) (Some m) rest
+
+-- The HTTP method that `name` spells, in the twin's order of METHODS.
+abbrev pub http_method : List ℕ → Option (List ℕ)
+http_method name =
+    method_or (bytes "GET") name (method_or (bytes "PUT") name (method_or (bytes "POST") name
+      (method_or (bytes "DELETE") name (method_or (bytes "OPTIONS") name (method_or (bytes "HEAD") name
+        (method_or (bytes "PATCH") name (method_or (bytes "TRACE") name None)))))))
+
+-- The parts between separators, as `str::split` gives them: `split_from sep current
+-- rest` is what is left once `current` has been read of the part that is open.
+abbrev pub split_from : ℕ → List ℕ → List ℕ → List (List ℕ)
+split_from _ current [] = [ current ]
+split_from sep current (c ∷ rest) =
+    cond (eqb c sep) (current ∷ split_from sep [] rest) (split_from sep (current ++ [ c ]) rest)
+
+abbrev pub segments : List ℕ → List (List ℕ)
+segments route = split_from 47 [] route
+
+-- The parameter `{}`.
+abbrev pub is_param : List ℕ → Bool
+is_param s = eqb (length s) 2 && (eqb (get_or s 0 0) 123 && eqb (get_or s 1 0) 125)
+
+abbrev pub same_bytes : List ℕ → List ℕ → Bool
+same_bytes [] [] = true
+same_bytes [] (_ ∷ _) = false
+same_bytes (_ ∷ _) [] = false
+same_bytes (x ∷ xs) (y ∷ ys) = eqb x y && same_bytes xs ys
+
+-- Some segment is neither empty nor a parameter.
+abbrev pub any_specific : List (List ℕ) → Bool
+any_specific [] = false
+any_specific (s ∷ ss) = (not (eqb (length s) 0) && not (is_param s)) || any_specific ss
+
+abbrev pub segments_match : List ℕ → List ℕ → Bool
+segments_match a b = same_bytes a b || (is_param a || is_param b)
+
+-- As many segments, and each pair matches.
+abbrev pub all_match : List (List ℕ) → List (List ℕ) → Bool
+all_match [] [] = true
+all_match [] (_ ∷ _) = false
+all_match (_ ∷ _) [] = false
+all_match (x ∷ xs) (y ∷ ys) = segments_match x y && all_match xs ys
+
+-- The first index of `a` or `b`.
+abbrev pub opt_suc : Option ℕ → Option ℕ
+opt_suc None = None
+opt_suc (Some i) = Some (suc i)
+
+-- An index found in a list that starts `k` bytes in.
+abbrev pub opt_add : ℕ → Option ℕ → Option ℕ
+opt_add _ None = None
+opt_add k (Some j) = Some (k + j)
+
+abbrev pub find2 : ℕ → ℕ → List ℕ → Option ℕ
+find2 _ _ [] = None
+find2 a b (x ∷ rest) = cond (eqb x a || eqb x b) (Some 0) (opt_suc (find2 a b rest))
+
+-- The last index of `b`: `last_from b k found rest`, after `k` bytes whose last `b`
+-- was at `found`.
+abbrev pub last_from : ℕ → ℕ → Option ℕ → List ℕ → Option ℕ
+last_from _ _ found [] = found
+last_from b k found (x ∷ rest) = last_from b (k + 1) (cond (eqb x b) (Some k) found) rest
+
+abbrev pub is_ident_start : ℕ → Bool
+is_ident_start c = (leb 97 c && leb c 122) || ((leb 65 c && leb c 90) || eqb c 95)
+
+abbrev pub is_ident_byte : ℕ → Bool
+is_ident_byte c = is_ident_start c || (leb 48 c && leb c 57)
+
+abbrev pub all_ident_bytes : List ℕ → Bool
+all_ident_bytes [] = true
+all_ident_bytes (c ∷ rest) = is_ident_byte c && all_ident_bytes rest
+
+-- An ASCII letter or `_`, then letters, digits and `_`.
+abbrev pub is_ident : List ℕ → Bool
+is_ident s = is_ident_start (get_or s 0 0) && all_ident_bytes s
+
+abbrev pub all_idents : List (List ℕ) → Bool
+all_idents [] = true
+all_idents (s ∷ rest) = is_ident s && all_idents rest
+
+abbrev pub is_upper : ℕ → Bool
+is_upper c = leb 65 c && leb c 90
+
+-- `/package.Service/Method`: every dotted part of the package an identifier, and the
+-- service and the method capitalised identifiers. Each step is one of the code's.
+abbrev pub grpc_named : List ℕ → List ℕ → List ℕ → Bool
+grpc_named pkg name method =
+    all_idents (split_from 46 [] pkg)
+    && (is_ident name && (is_upper (get_or name 0 0) && (is_ident method && is_upper (get_or method 0 0))))
+
+abbrev pub grpc_dot : List ℕ → List ℕ → Option ℕ → Bool
+grpc_dot _ _ None = false
+grpc_dot service method (Some dot) = grpc_named (sub service 0 dot) (sub service (dot + 1) (length service)) method
+
+abbrev pub grpc_service : List ℕ → List ℕ → Bool
+grpc_service service method = grpc_dot service method (last_from 46 0 None service)
+
+abbrev pub grpc_slash : List ℕ → Option ℕ → Bool
+grpc_slash _ None = false
+grpc_slash rest (Some slash) = grpc_service (sub rest 0 slash) (sub rest (slash + 1) (length rest))
+
+abbrev pub is_grpc_method : List ℕ → Bool
+is_grpc_method literal =
+    cond (eqb (get_or literal 0 0) 47) (grpc_slash (sub literal 1 (length literal)) (find2 47 47 (sub literal 1 (length literal)))) false
+
+-- What follows `http://` or `https://`, in either case.
+abbrev pub after_scheme : List ℕ → Option (List ℕ)
+after_scheme text =
+    cond (leb 7 (length text) && eq_ignore_case (sub text 0 7) (bytes "http://")) (Some (sub text 7 (length text)))
+      (cond (leb 8 (length text) && eq_ignore_case (sub text 0 8) (bytes "https://")) (Some (sub text 8 (length text)))
+        None)
+
+-- A white-space character, a C0 control or DEL, or a C1 control (U+0080 to U+009F,
+-- the bytes C2 80 to C2 9F) starts at `i`.
+abbrev pub blank_at : List ℕ → ℕ → Bool
+blank_at text i =
+    ltb 0 (ws_len text i) || (ltb (get_or text i 0) 32 || eqb (get_or text i 0) 127)
+    || (eqb (get_or text i 0) 194 && (leb 128 (get_or text (i + 1) 0) && leb (get_or text (i + 1) 0) 159))
+
+-- `any_blank text i n`: one starts at one of the `n` indices from `i`.
+abbrev pub any_blank : List ℕ → ℕ → ℕ → Bool
+any_blank _ _ zero = false
+any_blank text i (suc n) = blank_at text i || any_blank text (i + 1) n

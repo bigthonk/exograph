@@ -1,0 +1,53 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+from Rattle.exo_syntax_rt.types use MAX_NESTING, MAX_LINE_BYTES, MAX_MEAN_LINE_BYTES, MEAN_LINE_MIN_BYTES
+
+-- Twins of `nests_too_deep` and `has_very_long_lines` in `src/lib.rt`. They name the
+-- crate's constants, so a change of a limit changes the spec with it.
+
+-- `(`, `[`, `{` and their closers. `d - 1` on ℕ stops at 0, as `saturating_sub` does.
+abbrev pub next_depth : ℕ → ℕ → ℕ
+next_depth d b =
+    cond (eqb b 40 || (eqb b 91 || eqb b 123)) (d + 1)
+      (cond (eqb b 41 || (eqb b 93 || eqb b 125)) (d - 1) d)
+
+-- `<` against `>`, starting again at `{`, `}` and `;`.
+abbrev pub next_angles : ℕ → ℕ → ℕ
+next_angles a b =
+    cond (eqb b 123 || (eqb b 125 || eqb b 59)) 0
+      (cond (eqb b 60) (a + 1) (cond (eqb b 62) (a - 1) a))
+
+-- True as soon as either count passes MAX_NESTING.
+abbrev pub nests : ℕ → ℕ → List ℕ → Bool
+nests _ _ [] = false
+nests d a (b ∷ rest) =
+    cond (ltb MAX_NESTING (next_depth d b) || ltb MAX_NESTING (next_angles a b)) true
+      (nests (next_depth d b) (next_angles a b) rest)
+
+-- MEAN_LINE_MIN_BYTES ≤ len and len / lines ≥ MAX_MEAN_LINE_BYTES, with a larger
+-- quotient or a remainder: that is, len > MAX_MEAN_LINE_BYTES * lines.
+abbrev pub mean_too_long : ℕ → ℕ → Bool
+mean_too_long len lines =
+    leb MEAN_LINE_MIN_BYTES len
+    && (leb MAX_MEAN_LINE_BYTES (len / lines) && (ltb MAX_MEAN_LINE_BYTES (len / lines) || ltb 0 (len % lines)))
+
+-- The line count at the end: a last line without `\n` counts, and empty content has
+-- one line.
+abbrev pub final_lines : ℕ → ℕ → ℕ
+final_lines lines current =
+    cond (eqb (cond (ltb 0 current) (lines + 1) lines) 0) 1 (cond (ltb 0 current) (lines + 1) lines)
+
+-- `long_scan len lines current rest`: what is left of the scan of content `len` long,
+-- after `lines` line ends and `current` bytes of the line it is in.
+abbrev pub long_scan : ℕ → ℕ → ℕ → List ℕ → Bool
+long_scan len lines current [] = mean_too_long len (final_lines lines current)
+long_scan len lines current (b ∷ rest) =
+    cond (eqb b 10) (long_scan len (lines + 1) 0 rest)
+      (cond (ltb MAX_LINE_BYTES (current + 1)) true (long_scan len lines (current + 1) rest))
+
+abbrev pub long_lines : List ℕ → Bool
+long_lines src = long_scan (length src) 0 0 src

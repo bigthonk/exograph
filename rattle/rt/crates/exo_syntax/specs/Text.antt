@@ -1,0 +1,56 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from native.List use get_or
+
+-- Twins of `src/text.rt`.
+
+-- `sub src start end`: the bytes from `start` to `end`, or none when that range is not
+-- inside `src`.
+abbrev pub sub : List ℕ → ℕ → ℕ → List ℕ
+sub src start end = cond (leb start end && leb end (length src)) (drop start (take end src)) []
+
+abbrev pub char_len : ℕ → ℕ
+char_len lead = cond (ltb lead 128) 1 (cond (ltb lead 224) 2 (cond (ltb lead 240) 3 4))
+
+-- The three-byte encodings of U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+-- U+205F and U+3000.
+abbrev pub ws3 : ℕ → ℕ → ℕ → Bool
+ws3 b0 b1 b2 =
+    (eqb b0 225 && (eqb b1 154 && eqb b2 128))
+    || (eqb b0 226 && (eqb b1 128 && ((leb 128 b2 && leb b2 138) || (eqb b2 168 || (eqb b2 169 || eqb b2 175)))))
+    || (eqb b0 226 && (eqb b1 129 && eqb b2 159))
+    || (eqb b0 227 && (eqb b1 128 && eqb b2 128))
+
+-- The white-space character (Unicode's White_Space) of bytes `b0 b1 b2`: its length,
+-- or 0.
+abbrev pub ws_at : ℕ → ℕ → ℕ → ℕ
+ws_at b0 b1 b2 =
+    cond (eqb b0 32 || (leb 9 b0 && leb b0 13)) 1
+      (cond (ltb b0 128) 0
+        (cond (eqb b0 194 && (eqb b1 133 || eqb b1 160)) 2
+          (cond (ws3 b0 b1 b2) 3 0)))
+
+abbrev pub ws_len : List ℕ → ℕ → ℕ
+ws_len src i = ws_at (get_or src i 0) (get_or src (i + 1) 0) (get_or src (i + 2) 0)
+
+abbrev pub lower : ℕ → ℕ
+lower b = cond (leb 65 b && leb b 90) (b + 32) b
+
+-- Equal lengths, and equal bytes after `lower`.
+abbrev pub eq_ignore_case : List ℕ → List ℕ → Bool
+eq_ignore_case [] [] = true
+eq_ignore_case [] (_ ∷ _) = false
+eq_ignore_case (_ ∷ _) [] = false
+eq_ignore_case (x ∷ xs) (y ∷ ys) = eqb (lower x) (lower y) && eq_ignore_case xs ys
+
+abbrev pub is_name_start : ℕ → Bool
+is_name_start b = (leb 97 b && leb b 122) || (leb 65 b && leb b 90) || eqb b 95 || leb 128 b
+
+abbrev pub is_name_byte : ℕ → Bool
+is_name_byte b = is_name_start b || (leb 48 b && leb b 57)
+
+abbrev pub Sorted : List ℕ → Type 0
+Sorted xs = (i j : ℕ) → i ≤ j → j < length xs → get_or xs i 0 ≤ get_or xs j 0

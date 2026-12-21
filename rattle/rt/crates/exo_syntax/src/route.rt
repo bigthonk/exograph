@@ -1,0 +1,402 @@
+//! The route vocabulary, from `route.rs` of the Rust twin: how a path is normalised,
+//! which names are HTTP methods, how two routes match, and what a gRPC method name
+//! looks like. The HTTP client
+//! and router name tests (`is_client_call`, `is_router_name`) are only used by the
+//! language scanners, which are not ported yet.
+
+use crate::text::{at, eq_ignore_case, sub, trim, ws_len};
+
+ghost { from native.List use get_or };
+
+/// The HTTP method a name spells (`get`, `Get`, `GET`), in upper case.
+#[total]
+pub(crate) fn http_method(name: &[u8]) -> Option<&'static str>
+    ensures { elim result [ Some m ↦ specs.http_method name.now ≡ Some m.now | None ↦ specs.http_method name.now ≡ None ] }
+{
+    if eq_ignore_case(b"GET", name) {
+        return Some("GET");
+    }
+    if eq_ignore_case(b"PUT", name) {
+        return Some("PUT");
+    }
+    if eq_ignore_case(b"POST", name) {
+        return Some("POST");
+    }
+    if eq_ignore_case(b"DELETE", name) {
+        return Some("DELETE");
+    }
+    if eq_ignore_case(b"OPTIONS", name) {
+        return Some("OPTIONS");
+    }
+    if eq_ignore_case(b"HEAD", name) {
+        return Some("HEAD");
+    }
+    if eq_ignore_case(b"PATCH", name) {
+        return Some("PATCH");
+    }
+    if eq_ignore_case(b"TRACE", name) {
+        return Some("TRACE");
+    }
+    None
+}
+
+/// What follows `http://` or `https://`, in either case; `None` for any other text.
+#[total]
+fn after_scheme(text: &[u8]) -> Option<&[u8]>
+    ensures {
+        elim result [
+          | Some rest ↦ specs.after_scheme text.now ≡ Some rest.now
+          | None ↦ specs.after_scheme text.now ≡ None
+        ]
+    }
+{
+    if text.len() >= 7 && eq_ignore_case(sub(text, 0, 7), b"http://") {
+        return Some(sub(text, 7, text.len()));
+    }
+    if text.len() >= 8 && eq_ignore_case(sub(text, 0, 8), b"https://") {
+        return Some(sub(text, 8, text.len()));
+    }
+    None
+}
+
+/// The first index of `a` or `b`.
+#[total]
+fn find_byte(text: &[u8], a: u8, b: u8) -> Option<usize>
+    ensures value { result ≡ specs.find2 a b text.now }
+    ensures within { (i : ℕ) → result ≡ Some i → i < length text.now }
+{
+    let mut i = 0;
+    while i < text.len() {
+        if text[i] == a || text[i] == b {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// True when the text has a white-space or control character.
+#[total]
+fn has_blank_or_control(text: &[u8]) -> bool
+    ensures { result ≡ specs.any_blank text.now 0 (length text.now) }
+{
+    let mut i = 0;
+    while i < text.len() {
+        if blank_at(text, i) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A white-space character, a C0 control or DEL, or a C1 control (U+0080 to U+009F)
+/// starts at `i`.
+#[total]
+fn blank_at(text: &[u8], i: usize) -> bool
+    requires { i < length text.now }
+    ensures { result ≡ specs.blank_at text.now i }
+{
+    let b = text[i];
+    if ws_len(text, i) > 0 || b < 0x20 || b == 0x7F {
+        return true;
+    }
+    b == 0xC2 && at(text, i + 1) >= 0x80 && at(text, i + 1) <= 0x9F
+}
+
+/// A route in the form `api.name` holds: the path only, every parameter written `{}`,
+/// no trailing slash. `None` when nothing path-like is left.
+#[total]
+pub(crate) fn normalize_route(raw: &[u8]) -> Option<Vec<u8>>
+    ensures { (r : _) → result ≡ Some r → get_or r 0 0 ≡ 47 }
+{
+    let mut rest = trim(raw);
+    let root: &[u8] = b"/";
+    if let Some(after) = after_scheme(rest) {
+        rest = match find_byte(after, b'/', b'/') {
+            Some(slash) => sub(after, slash, after.len()),
+            None => root,
+        };
+    }
+    if let Some(cut) = find_byte(rest, b'?', b'#') {
+        rest = sub(rest, 0, cut);
+    }
+    if rest.is_empty() || has_blank_or_control(rest) {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i <= rest.len() {
+        if i == rest.len() || rest[i] == b'/' {
+            if i > start {
+                out.push(b'/');
+                normalize_segment(sub(rest, start, i), &mut out);
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if out.is_empty() {
+        out.push(b'/');
+    }
+    Some(out)
+}
+
+/// Appends one segment, with `:name`, `*name`, `{..}`, `<..>`, `${..}` and `%s`, `%d`,
+/// `%v` written `{}`.
+#[total]
+fn normalize_segment(segment: &[u8], out: &mut Vec<u8>)
+    ensures { length out.old ≤ length out.new }
+    ensures keeps { (k : ℕ) → k < length out.old → get_or out.new k 0 ≡ get_or out.old k 0 }
+{
+    let first = at(segment, 0);
+    if first == b':' || first == b'*' {
+        out.push(b'{');
+        out.push(b'}');
+        return;
+    }
+    let mut i = 0;
+    while i < segment.len() {
+        let c = segment[i];
+        i += 1;
+        if c == b'{' || c == b'<' {
+            let close = if c == b'{' { b'}' } else { b'>' };
+            let mut depth: u32 = 1;
+            'inner: while i < segment.len() {
+                let inner = segment[i];
+                i += 1;
+                if inner == c {
+                    // The twin's `saturating_add`.
+                    if depth < 4294967295 {
+                        depth += 1;
+                    }
+                } else if inner == close {
+                    depth -= 1;
+                    if depth == 0 {
+                        break 'inner;
+                    }
+                }
+            }
+            out.push(b'{');
+            out.push(b'}');
+        } else if c == b'$' && at(segment, i) == b'{' {
+            // The brace that follows writes the placeholder.
+        } else if c == b'%' && (at(segment, i) == b's' || at(segment, i) == b'd' || at(segment, i) == b'v') {
+            i += 1;
+            out.push(b'{');
+            out.push(b'}');
+        } else {
+            out.push(c);
+        }
+    }
+}
+
+/// An ASCII letter or `_`, then letters, digits and `_`.
+#[total]
+fn is_ident(text: &[u8]) -> bool
+    ensures { result ≡ specs.is_ident text.now }
+{
+    if !is_ident_start(at(text, 0)) {
+        return false;
+    }
+    for &byte in text {
+        if !is_ident_byte(byte) {
+            return false;
+        }
+    }
+    true
+}
+
+#[total]
+fn is_ident_start(byte: u8) -> bool
+    ensures { result ≡ specs.is_ident_start byte }
+{
+    (byte >= b'a' && byte <= b'z') || (byte >= b'A' && byte <= b'Z') || byte == b'_'
+}
+
+#[total]
+fn is_ident_byte(byte: u8) -> bool
+    ensures { result ≡ specs.is_ident_byte byte }
+{
+    is_ident_start(byte) || (byte >= b'0' && byte <= b'9')
+}
+
+/// The last index of `byte`. The twin walks back from the end; walking forward and
+/// keeping the last match gives the same index.
+#[total]
+fn last_index_of(text: &[u8], byte: u8) -> Option<usize>
+    ensures value { result ≡ specs.last_from byte 0 None text.now }
+    ensures within { (i : ℕ) → result ≡ Some i → i < length text.now }
+{
+    let mut found: Option<usize> = None;
+    let mut k = 0;
+    for &x in text {
+        if x == byte {
+            found = Some(k);
+        }
+        k += 1;
+    }
+    found
+}
+
+#[total]
+fn is_upper(byte: u8) -> bool
+    ensures { result ≡ specs.is_upper byte }
+{
+    byte >= b'A' && byte <= b'Z'
+}
+
+/// True for a full gRPC method name as it appears in code: `/pkg.Service/Method`, with
+/// a package, and with the service and the method capitalised.
+#[total]
+pub(crate) fn is_grpc_method(literal: &[u8]) -> bool
+    ensures { result ≡ specs.is_grpc_method literal.now }
+{
+    if at(literal, 0) != b'/' {
+        return false;
+    }
+    let rest = sub(literal, 1, literal.len());
+    let slash = match find_byte(rest, b'/', b'/') {
+        Some(slash) => slash,
+        None => return false,
+    };
+    let service = sub(rest, 0, slash);
+    let method = sub(rest, slash + 1, rest.len());
+    let dot = match last_index_of(service, b'.') {
+        Some(dot) => dot,
+        None => return false,
+    };
+    let pkg = sub(service, 0, dot);
+    let name = sub(service, dot + 1, service.len());
+    // Every dotted part of the package is an identifier.
+    let parts = split(pkg, b'.');
+    let mut i = 0;
+    while i < parts.len() {
+        if !is_ident(parts[i].as_slice()) {
+            return false;
+        }
+        i += 1;
+    }
+    is_ident(name) && is_upper(at(name, 0)) && is_ident(method) && is_upper(at(method, 0))
+}
+
+/// The parts of `bytes` between the separators, as `str::split` gives them.
+#[total]
+fn split(bytes: &[u8], separator: u8) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.split_from separator [] bytes.now }
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut current: Vec<u8> = Vec::new();
+    for &c in bytes {
+        if c == separator {
+            out.push(current);
+            current = Vec::new();
+        } else {
+            current.push(c);
+        }
+    }
+    out.push(current);
+    out
+}
+
+/// The segments of a route between `/`s, as `str::split('/')` gives them.
+#[total]
+fn segments(route: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.segments route.now }
+{
+    split(route, b'/')
+}
+
+/// The segment is the parameter `{}`.
+#[total]
+fn is_param(segment: &[u8]) -> bool
+    ensures { result ≡ specs.is_param segment.now }
+{
+    segment.len() == 2 && segment[0] == b'{' && segment[1] == b'}'
+}
+
+/// The same bytes.
+#[total]
+pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// True when a normalised route says something: it has a segment that is not a
+/// parameter. `/` and `/{}` match everything and are never used as evidence.
+#[total]
+pub fn route_is_specific(route: &str) -> bool
+    ensures { result ≡ specs.any_specific (specs.segments route.now) }
+{
+    let parts = segments(route.as_bytes());
+    let mut i = 0;
+    while i < parts.len() {
+        let part = parts[i].as_slice();
+        if !part.is_empty() && !is_param(part) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Two segments match: equal, or either one is `{}`.
+#[total]
+fn segments_match(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.segments_match a.now b.now }
+{
+    same_bytes(a, b) || is_param(a) || is_param(b)
+}
+
+/// Two normalised routes name the same path: equal segment by segment, where `{}` on
+/// either side matches any one segment.
+#[total]
+pub fn routes_match(a: &str, b: &str) -> bool
+    ensures { result ≡ specs.all_match (specs.segments a.now) (specs.segments b.now) }
+{
+    let left = segments(a.as_bytes());
+    let right = segments(b.as_bytes());
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < left.len() {
+        if !segments_match(left[i].as_slice(), right[i].as_slice()) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// [`normalize_route`] for callers outside the crate: the route as `api.name` holds it.
+#[total]
+pub fn normalized_route(raw: &str) -> Option<String> {
+    match normalize_route(raw.as_bytes()) {
+        Some(name) => match String::from_utf8(name) {
+            Ok(text) => Some(text),
+            Err(_) => Some(String::new()),
+        },
+        None => None,
+    }
+}
+
+/// [`is_grpc_method`] for callers outside the crate.
+#[total]
+pub fn grpc_method(literal: &str) -> bool
+    ensures { result ≡ specs.is_grpc_method literal.now }
+{
+    is_grpc_method(literal.as_bytes())
+}
