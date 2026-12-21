@@ -189,6 +189,7 @@ fn every_change_is_refused() {
         let mut other_msg = msg.clone();
         other_msg.push(b'!');
         assert_eq!(both(scheme, &k, &t, hash, &other_msg, &sig), bad, "{bits} message");
+        assert_eq!(both(scheme, &k, &t, hash, b"", &sig), bad, "{bits} empty message");
         for pos in [0, 1, sig.len() / 2, sig.len() - 1] {
             for bit in [0, 7] {
                 let mut s = sig.clone();
@@ -306,7 +307,16 @@ fn digests_match_the_twin() {
             let theirs = twin_hash(hash).digest(&[&data]);
             assert_eq!(mine, theirs);
             assert_eq!(mine.len(), hash.output_len());
+            // The same parts through both crates: three, and with empty parts.
+            let three: [&[u8]; 3] = [&data[..cut], &data[cut..2 * cut], &data[2 * cut..]];
+            assert_eq!(hash.digest(&three), twin_hash(hash).digest(&three));
+            let empties: [&[u8]; 3] = [&[], &data, &[]];
+            assert_eq!(hash.digest(&empties), twin_hash(hash).digest(&empties));
         }
+        // No parts at all: the digest of the empty message.
+        let none: [&[u8]; 0] = [];
+        assert_eq!(hash.digest(&none), twin_hash(hash).digest(&none));
+        assert_eq!(hash.digest(&none), hash.digest(&[&[]]));
     }
 }
 
@@ -391,14 +401,17 @@ fn random_signatures_match_the_twin() {
         let t = twin_key(n, e);
         let msg = h(msg);
         let len = h(n).len();
-        for sig_len in [0, 1, len - 1, len, len + 1] {
-            for scheme in ["Pkcs1", "Pss"] {
-                for hash in [Hash::Sha256, Hash::Sha384, Hash::Sha512] {
-                    let mut sig = rng.fill(sig_len);
-                    if let Some(first) = sig.first_mut() {
-                        *first &= 0x3f;
+        // The vector's message, and the empty message.
+        for m in [msg.as_slice(), &[]] {
+            for sig_len in [0, 1, len - 1, len, len + 1] {
+                for scheme in ["Pkcs1", "Pss"] {
+                    for hash in [Hash::Sha256, Hash::Sha384, Hash::Sha512] {
+                        let mut sig = rng.fill(sig_len);
+                        if let Some(first) = sig.first_mut() {
+                            *first &= 0x3f;
+                        }
+                        assert!(both(scheme, &k, &t, hash, m, &sig).is_err());
                     }
-                    assert!(both(scheme, &k, &t, hash, &msg, &sig).is_err());
                 }
             }
         }

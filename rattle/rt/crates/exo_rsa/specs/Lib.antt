@@ -27,6 +27,15 @@ hash_of Sha256 m = sha256_fips m
 hash_of Sha384 m = sha384_fips m
 hash_of Sha512 m = sha512_fips m
 
+-- The hash's input limit (step 1 of EMSA-PKCS1-v1_5-ENCODE, section 9.2, and of
+-- EMSA-PSS-VERIFY, section 9.1.2): SHA-256 takes fewer than 2^64 bits, so 2^61 octets, and
+-- SHA-384 and SHA-512 fewer than 2^128 bits. Past it the RFC says "message too long", and
+-- verification "invalid signature".
+abbrev pub HashInputOk : Hash → List ℕ → Type 0
+HashInputOk Sha256 m = length m < 2 ^ 61
+HashInputOk Sha384 m = length m < 2 ^ 125
+HashInputOk Sha512 m = length m < 2 ^ 125
+
 -- The DER DigestInfo header before the digest (RFC 8017, section 9.2, note 1).
 abbrev pub digest_info : Hash → List ℕ
 digest_info Sha256 = [ 48, 49, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 1, 5, 0, 4, 32 ]
@@ -177,18 +186,20 @@ Opens key sig em = InRange key sig × (em ≡ big_endian (key_len key) (rsavp1 k
 
 -- The answer is "valid signature": S is in range (steps 1 and 2a, 2b), m = RSAVP1(s) fits in
 -- k octets and EM = I2OSP(m, k) (step 2c), and EM is EMSA-PKCS1-v1_5-ENCODE(M, k) (steps 3
--- and 4; `Pkcs1Encoded` is that encoding, which fails when emLen < tLen + 11).
+-- and 4): M is within the hash's input limit (the encoding's step 1), and `Pkcs1Encoded`
+-- is the rest of the encoding, which fails when emLen < tLen + 11.
 abbrev pub Pkcs1Verifies : Key → Hash → List ℕ → List ℕ → Type 0
 Pkcs1Verifies key hash msg sig =
     let m = rsavp1 key (of_big_endian sig) in
     InRange key sig
     × (m < 2 ^ (8 * key_len key))
+    × HashInputOk hash msg
     × Pkcs1Encoded (big_endian (key_len key) m) (digest_info hash) (hash_of hash msg)
 
 -- ---- RSASSA-PSS-VERIFY (section 8.1.2) and EMSA-PSS-VERIFY (section 9.1.2), sLen = hLen
 
--- EMSA-PSS-VERIFY(M, EM, emBits) answers "consistent", with emLen = ⌈emBits / 8⌉:
--- emLen ≥ hLen + sLen + 2 (step 3); EM ends in 0xBC (step 4); maskedDB is EM's leftmost
+-- EMSA-PSS-VERIFY(M, EM, emBits) answers "consistent", with emLen = ⌈emBits / 8⌉: M is
+-- within the hash's input limit (step 1); emLen ≥ hLen + sLen + 2 (step 3); EM ends in 0xBC (step 4); maskedDB is EM's leftmost
 -- emLen - hLen - 1 octets and H the next hLen (step 5); the leftmost 8 emLen - emBits bits
 -- of maskedDB are zero (step 6); DB = maskedDB ⊕ MGF1(H, emLen - hLen - 1) with those bits
 -- set to zero (steps 7 to 9) is PS || 0x01 || salt, PS zeros and the salt sLen octets
@@ -203,7 +214,8 @@ EmsaPssVerifies hash msg em em_bits =
     let h = take h_len (drop db_len em) in
     let limit = 2 ^ (8 - (8 * em_len - em_bits)) in
     let db = clear_top limit (xor_bytes masked (mgf1 hash h db_len)) in
-    (h_len + h_len + 2 ≤ em_len)
+    HashInputOk hash msg
+    × (h_len + h_len + 2 ≤ em_len)
     × (get_elem? em (em_len - 1) ≡ Some 188)
     × (get_or masked 0 0 < limit)
     × ((salt : List ℕ) × PssSalted db h_len salt

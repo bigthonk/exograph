@@ -35,7 +35,7 @@ crates, and every function is now `#[total]` with a contract over their specs.
   opened value). `proofs/Lib.antt` (EMSA) and `proofs/Verify.antt` (lib.rt): the answers
   to the goals that the default tactic (`auto`) leaves.
 - `src/tests.rt` (`#![dialect(Rust)]`) and `src/tests/vectors.rt`: the twin's 8 tests,
-  ported, and 10 more (below). The vectors are the twin's file, copied byte for byte.
+  ported, and 11 more (below). The vectors are the twin's file, copied byte for byte.
 
 ## Proved
 
@@ -51,12 +51,13 @@ contracts see it (`Mod`: value, limbs, bits) and e the exponent's bytes, and
 
 | Function | Contract |
 |---|---|
-| `verify_pkcs1v15(key, hash, m, s)` | `result ≡ Ok tt ↔ Pkcs1Verifies key hash m s`, and every `Err` is `BadSignature`. `Pkcs1Verifies` is RSASSA-PKCS1-V1_5-VERIFY (section 8.2.2) answering "valid signature": S is k = ⌈modBits / 8⌉ octets and s = OS2IP(S) < n (steps 1, 2a, 2b), m = RSAVP1(s) fits in k octets and EM = I2OSP(m, k) (step 2c), and EM is EMSA-PKCS1-v1_5-ENCODE(M, k) with T = DigestInfo ‖ Hash(M) (steps 3, 4). |
-| `verify_pss(key, hash, m, s)` | `result ≡ Ok tt ↔ PssVerifies key hash m s`, and every `Err` is `BadSignature`. `PssVerifies` is RSASSA-PSS-VERIFY (section 8.1.2) with sLen = hLen and MGF1 over the same hash: S in range (steps 1, 2a, 2b), m = RSAVP1(s) fits in emLen = ⌈(modBits - 1) / 8⌉ octets and EM = I2OSP(m, emLen) (step 2c), and `EmsaPssVerifies`, EMSA-PSS-VERIFY(M, EM, modBits - 1) (section 9.1.2), step by step: emLen ≥ 2 hLen + 2, EM ends in 0xBC, maskedDB = EM's leftmost emLen - hLen - 1 octets and H the next hLen, maskedDB's leftmost 8 emLen - emBits bits zero, DB = maskedDB ⊕ MGF1(H, emLen - hLen - 1) with those bits cleared is PS ‖ 0x01 ‖ salt (PS zeros, salt hLen octets), and H = Hash(0x00⁸ ‖ Hash(M) ‖ salt). |
+| `verify_pkcs1v15(key, hash, m, s)` | `result ≡ Ok tt ↔ Pkcs1Verifies key hash m s`, and every `Err` is `BadSignature`. `Pkcs1Verifies` is RSASSA-PKCS1-V1_5-VERIFY (section 8.2.2) answering "valid signature": S is k = ⌈modBits / 8⌉ octets and s = OS2IP(S) < n (steps 1, 2a, 2b), m = RSAVP1(s) fits in k octets and EM = I2OSP(m, k) (step 2c), and EM is EMSA-PKCS1-v1_5-ENCODE(M, k) (steps 3, 4): M within the hash's input limit (`HashInputOk`: below 2^61 octets for SHA-256) and EM = 00 01 PS 00 T with T = DigestInfo ‖ Hash(M). |
+| `verify_pss(key, hash, m, s)` | `result ≡ Ok tt ↔ PssVerifies key hash m s`, and every `Err` is `BadSignature`. `PssVerifies` is RSASSA-PSS-VERIFY (section 8.1.2) with sLen = hLen and MGF1 over the same hash: S in range (steps 1, 2a, 2b), m = RSAVP1(s) fits in emLen = ⌈(modBits - 1) / 8⌉ octets and EM = I2OSP(m, emLen) (step 2c), and `EmsaPssVerifies`, EMSA-PSS-VERIFY(M, EM, modBits - 1) (section 9.1.2), step by step: M within the hash's input limit, emLen ≥ 2 hLen + 2, EM ends in 0xBC, maskedDB = EM's leftmost emLen - hLen - 1 octets and H the next hLen, maskedDB's leftmost 8 emLen - emBits bits zero, DB = maskedDB ⊕ MGF1(H, emLen - hLen - 1) with those bits cleared is PS ‖ 0x01 ‖ salt (PS zeros, salt hLen octets), and H = Hash(0x00⁸ ‖ Hash(M) ‖ salt). |
 | `PublicKey::new(n, e)` | `Ok key` → `IsKeyOf (of_big_endian n) e key`: the numbers are `Acceptable` (n odd, at least 3, 2^2047 ≤ n < 2^8192, i.e. 2048 to 8192 bits; e without leading zeros odd, at least 3, and below n), key's modulus is n and its exponent `strip_zeros e`, and the key meets `KeyOk`. `Err x` → `x ≡ BadKey` and the numbers are not `Acceptable`. So it accepts exactly the acceptable keys. |
 | `PublicKey` (invariant) | `KeyOk M e`: `IsValid M.value`, `IsBitLength M.value M.bits`, 2048 ≤ bits ≤ 8192, `ExponentShape e`, `of_big_endian e < M.value`. |
 | `PublicKey::bits` | `≡ M.bits`. |
 | `open(signature)` (private) | `Ok em` → `Opens`: S is in range and `em ≡ big_endian k (rsavp1 key s)`; `Err x` → `x ≡ BadSignature` and S is not in range. |
+| `Hash::takes(m)` (private) | `true ↔ HashInputOk hash m`. |
 | `Hash::digest(parts)` | `≡ hash_of hash (concat parts)`, with `hash_of` SHA-256, SHA-384 or SHA-512 as FIPS 180-4 writes them (exo_hash_rt's `sha256_fips`, exo_sha512_rt's `sha384_fips` and `sha512_fips`). |
 | `mgf1(hash, seed, len)` (private) | for len < 2^31: `≡ mgf1 hash seed len`, the leading len octets of Hash(seed ‖ I2OSP(0, 4)) ‖ Hash(seed ‖ I2OSP(1, 4)) ‖ ... over ⌈len / hLen⌉ counters (appendix B.2.1). |
 | `pss_opened(hash, m, opened, bits)` (private) | for bits ≤ 8192: `result ≡ true ↔ PssOpened`: some `start` with `PssFramed opened bits hLen start` and `EmsaPssVerifies` on `drop start opened`. `pss-iff` in `proofs/Rfc.antt` proves that, on opened = I2OSP(m, k), this is the same as "m < 2^(8 emLen) and `EmsaPssVerifies` on I2OSP(m, emLen)". |
@@ -87,8 +88,9 @@ The tests are proved too (memory safety, as every Rattle test is), and every ind
 slice in `lib.rt` is proved in bounds from these contracts: for example `pss_opened` slices
 maskedDB and H out of the opened value using only what `pss_split` promises.
 
-**Non-vacuity.** Eleven planted bugs in the new code were each refused by
-`exo_rsa_rt.dev`, on a fact that no longer holds: MGF1's counter starting at 1, or fixed
+**Non-vacuity.** Twelve planted bugs in the new code were each refused by
+`exo_rsa_rt.dev`, on a fact that no longer holds: SHA-256's input limit at 2^60 octets
+(`Hash::takes` refused); MGF1's counter starting at 1, or fixed
 at 0; M' with seven zero bytes; H a byte short; maskedDB a byte late; MGF1 cut to an even
 length; PKCS #1 v1.5 always with the SHA-256 DigestInfo; SHA-384 computed as SHA-256; `open`
 allowing a short signature; `PublicKey::new` allowing 1024-bit moduli (`MIN_BITS = 1024`,
@@ -117,8 +119,10 @@ tests that call the twin) or an axiom. What the contracts rest on, and leave out
    that the specs are FIPS 180-4 and modular arithmetic, which their NOTES argue.
 2. **The RFC transcription.** `Pkcs1Verifies`, `EmsaPssVerifies`, `PssVerifies` and `mgf1`
    are this crate's reading of RFC 8017's steps (each step is cited in `specs/Lib.antt`).
-   The RFC's error branches that cannot happen here are folded in: "message too long" for
-   the hash input, "mask too long" (maskLen > 2^32 hLen; `mgf1` requires len < 2^31, and
+   The hash input limit ("message too long") is checked and in the spec (`HashInputOk`),
+   though no message near 2^61 octets can be given; the twin has no such check, which is
+   the one difference in behaviour, on inputs that cannot exist. The RFC's error branches
+   that cannot happen here are folded in: "mask too long" (maskLen > 2^32 hLen; `mgf1` requires len < 2^31, and
    `pss_opened` passes at most 1024), and "RSA modulus too short" (folded into
    `Pkcs1Encoded`'s emLen ≥ tLen + 11, which a 2048-bit key always meets).
 3. **The scheme parameters are fixed**, as in the twin: PSS only with sLen = hLen and MGF1
@@ -164,9 +168,11 @@ or helper that calls the twin is `#[unconfined]`.
   MGF1 built by hand from the twin's `Hash::digest`, for the three hashes, seeds of 0 to
   64 bytes and lengths 0 to 1023 around the block boundaries. Every verification in those tests runs in both crates (`both`), and
   the results must be equal (Ok, BadKey or BadSignature). Also: the digests and lengths
-  against `exo_rsa::Hash` over 27 inputs; keys from 17 exponents and 11 moduli against
-  `exo_rsa::PublicKey::new`; 120 random signatures (5 lengths around k, both schemes,
-  three hashes, four key sizes); the constants.
+  against `exo_rsa::Hash` over 27 inputs, also with the same three parts, with empty parts
+  and with no parts on both sides; keys from 17 exponents and 11 moduli against
+  `exo_rsa::PublicKey::new`; 240 random signatures (5 lengths around k, both schemes,
+  three hashes, four key sizes, over the vector's message and the empty message); each
+  valid signature over the empty message; the constants.
 - The total checks on blocks built in the test: every byte of a PKCS #1 block matters,
   seven bytes of padding are refused; PSS framing at 2048 and 2049 bits, emLen bounds and
   the leading zero byte; DB with the top bit cleared at 2048 bits and not at 2049; the
@@ -176,10 +182,10 @@ or helper that calls the twin is `#[unconfined]`.
 
 | | Lines |
 |---|---|
-| Code (`lib.rt`, `emsa.rt`) | 565 |
-| Specs (`specs/Lib.antt`) | 228 |
-| Proofs (`proofs/*.antt`) | 1099 |
-| Tests (`tests.rt`, without the copied vectors) | 566 |
+| Code (`lib.rt`, `emsa.rt`) | 589 |
+| Specs (`specs/Lib.antt`) | 240 |
+| Proofs (`proofs/*.antt`) | 1100 |
+| Tests (`tests.rt`, without the copied vectors) | 579 |
 
 With Rattle's std and the three dependencies in the shared disk cache, the proved build
 of the crate takes about 9 s, the proved test build and run about 25 s (the tests run in

@@ -31,6 +31,9 @@ pub use emsa::{
     pss_split, pss_unused_bits, strip_leading_zeros,
 };
 
+/// SHA-256's input limit, 2^61 octets (2^64 bits).
+const SHA256_MAX_INPUT: usize = 2305843009213693952;
+
 /// The smallest modulus accepted, in bits. Smaller keys are refused, as browsers and the
 /// CA/Browser Forum refuse them.
 pub const MIN_BITS: usize = 2048;
@@ -67,6 +70,21 @@ impl Hash {
     {
         let all = parts.concat();
         self.digest_of(&all)
+    }
+
+    /// Whether `message` is within the hash's input limit (step 1 of EMSA-PKCS1-v1_5-ENCODE
+    /// and of EMSA-PSS-VERIFY): below 2^61 octets for SHA-256. SHA-384's and SHA-512's limit,
+    /// 2^125 octets, is more than a slice can hold. No real message is near either, so the
+    /// twin, which has no such check, gives the same answers on every input it can be given.
+    #[total]
+    fn takes(self, message: &[u8]) -> bool
+        ensures { (result ≡ true) ↔ specs.HashInputOk self message.now }
+    {
+        match self {
+            Hash::Sha256 => message.len() < SHA256_MAX_INPUT,
+            Hash::Sha384 => true,
+            Hash::Sha512 => true,
+        }
     }
 
     /// The digest of `bytes`: FIPS 180-4's SHA-256, SHA-384 or SHA-512.
@@ -200,6 +218,9 @@ pub fn verify_pkcs1v15(
         Ok(em) => em,
         Err(e) => return Err(e),
     };
+    if !hash.takes(message) {
+        return Err(RsaError::BadSignature);
+    }
     let digest = hash.digest_of(message);
     let prefix = digest_info_prefix(hash);
     if pkcs1v15_encoded(&em, &prefix, &digest) {
@@ -240,6 +261,9 @@ fn pss_opened(hash: Hash, message: &[u8], opened: &[u8], mod_bits: usize) -> boo
     requires { mod_bits ≤ 8192 }
     ensures { (result ≡ true) ↔ specs.PssOpened hash message.now opened.now mod_bits }
 {
+    if !hash.takes(message) {
+        return false;
+    }
     let h_len = hash.output_len();
     let start = match pss_split(opened, mod_bits, h_len) {
         Some(start) => start,

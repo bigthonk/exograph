@@ -108,9 +108,10 @@ verify_pkcs1v15-returns known =
     let pre = known.digest_info_prefix-prefix.result in
     let fwd : Pkcs1Encoded known.deref.result.now pre known.deref-2.result.now → Pkcs1Verifies key hash msg sig =
         λ enc. (opens.0, rsavp1-fits key (of_big_endian sig) known.open.ensures.fit,
+                known.takes.ensures.value.0 known.if-not-takes.is,
                 pkcs1-congr _ em _ _ _ (hash_of hash msg) em_eq pre_eq dig_eq enc) in
     let back : Pkcs1Verifies key hash msg sig → Pkcs1Encoded known.deref.result.now pre known.deref-2.result.now =
-        λ v. pkcs1-congr em _ _ pre (hash_of hash msg) _ (sym em_eq) (sym pre_eq) (sym dig_eq) v.2 in
+        λ v. pkcs1-congr em _ _ pre (hash_of hash msg) _ (sym em_eq) (sym pre_eq) (sym dig_eq) v.3 in
     elim known.if-pkcs1v15_encoded.branch [
       inl way ↦
         (λ _. fwd (known.pkcs1v15_encoded.ensures.value.0 way.if-pkcs1v15_encoded.is), λ _. way.value-is)
@@ -182,8 +183,8 @@ pss_opened-returns-in-None-2 known =
      λ p.
        let s_eq : p.0 ≡ start = omega (p.1.2, framed.2) in
        let emsa = subst (λ q. EmsaPssVerifies hash known.args.message.now (drop q opened) (bits - 1)) s_eq p.2 in
-       let salt0 = emsa.3.0 in
-       let salted0 : PssSalted db hl salt0 = emsa.3.1 in
+       let salt0 = emsa.4.0 in
+       let salted0 : PssSalted db hl salt0 = emsa.4.1 in
        absurd (known.pss_salt.ensures.none known.in-None-pss_salt.is salt0
          (subst (λ q. PssSalted (pss_db bits known.index-masked_db.result.now mask) q salt0) (sym hv)
            (subst (λ l. PssSalted l hl salt0) (sym db_eq) salted0))))
@@ -244,14 +245,14 @@ pss_opened-returns known =
                ap (λ q. get_or opened q 0) s0, framed.6) in
     (λ t.
        let same : known.deref-5.result.now ≡ known.index-h.result.now = known.bytes_equal.ensures.value.0 t in
-       (start, framed, (framed.4, last, first, (salt, salted, sym h2 ∙ same ∙ parts.2))),
+       (start, framed, (known.takes.ensures.value.0 known.if-not-takes.is, framed.4, last, first, (salt, salted, sym h2 ∙ same ∙ parts.2))),
      λ p.
        let s_eq : p.0 ≡ start = omega (p.1.2, framed.2) in
        let emsa = subst (λ q. EmsaPssVerifies hash msg (drop q opened) (bits - 1)) s_eq p.2 in
-       let salt0_eq : emsa.3.0 ≡ salt = salted-unique db hl emsa.3.0 salt emsa.3.1 salted in
+       let salt0_eq : emsa.4.0 ≡ salt = salted-unique db hl emsa.4.0 salt emsa.4.1 salted in
        known.bytes_equal.ensures.value.1
          (h2 ∙ ap (λ s. hash_of hash (replicate 8 0 ++ (hash_of hash msg ++ s))) (sym salt0_eq)
-          ∙ emsa.3.2 ∙ sym parts.2))
+          ∙ emsa.4.2 ∙ sym parts.2))
 
 pub verify_pss-returns {𝓁} : verify_pss-returns-goal {𝓁}
 verify_pss-returns known =

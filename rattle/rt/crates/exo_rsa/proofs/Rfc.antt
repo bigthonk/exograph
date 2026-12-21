@@ -176,20 +176,20 @@ pss-iff key hash msg sig ok range =
        let emsa = verifies.2 in
        let em_is : drop s opened ≡ big_endian e m = dropped s (omega ke) in
        let last : get_elem? opened (length opened - 1) ≡ Some 188 =
-           ap (λ q. get_elem? opened q) (omega (len, ke, emsa.0))
-           ∙ sym (at-drop s opened (e - 1)) ∙ ap (λ l. get_elem? l (e - 1)) em_is ∙ emsa.1 in
+           ap (λ q. get_elem? opened q) (omega (len, ke, emsa.1))
+           ∙ sym (at-drop s opened (e - 1)) ∙ ap (λ l. get_elem? l (e - 1)) em_is ∙ emsa.2 in
        let s0 : s + 0 ≡ s = omega in
        let first : get_or opened s 0 < pss_limit bits =
            omega (get_or-drop s opened 0 0, ap (λ q. get_or opened q 0) s0,
                   ap (λ l. get_or l 0 0) em_is,
-                  get_or-take0 (e - hash_len hash - 1) (big_endian e m) 0 (omega (emsa.0)),
-                  emsa.2) in
+                  get_or-take0 (e - hash_len hash - 1) (big_endian e m) 0 (omega (emsa.1)),
+                  emsa.3) in
        let framed : PssFramed opened bits (hash_len hash) s =
            (omega (ok.2), omega ke, omega (len, ke), λ s1.
               let one : k ≡ suc e = omega (s1, ke) in
               let mk1 : m < 2 ^ (8 * suc e) = omega (mk, ap (λ q. 2 ^ (8 * q)) one) in
               subst (λ q. get_elem? (big_endian q m) 0 ≡ Some 0) (sym one) ((be-first e m mk1).1 verifies.1),
-            emsa.0, last, first, len) in
+            emsa.1, last, first, len) in
        (s, framed, subst (λ l. EmsaPssVerifies hash msg l (bits - 1)) (sym em_is) emsa))
 
 -- ---- PKCS #1 v1.5 and the PSS slices
