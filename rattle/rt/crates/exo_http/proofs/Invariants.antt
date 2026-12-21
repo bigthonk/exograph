@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Prim.Native.Nat use suc
 from Rattle.exo_http_rt.crate.proofs.Grammar use pow10, pow16, padded, padded16
 from Rattle.exo_http_rt.crate.given use
     parse-impl-Parser-head_step-given, parse-impl-Parser-body_step-given, parse-trim_ows-given,
@@ -12,9 +13,9 @@ from Rattle.exo_http_rt.crate.given use
     policy-push_hex_u16-given, policy-parse_port-given, policy-hosts_served-given,
     server-has_room-given
 from Rattle.exo_http_rt.types use
-    parse-State, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer,
     Missing, Single, Multiple
 from Rattle.exo_http_rt.specs use
+    body_from, body_measure, body_rank, head_from,
     all, count_name, decimal, decimal_acc, drop_ows, field_byte, fields_wire, find_byte, first_value, hex_acc, tchar,
     trim_ows, visible_target_byte
 from std.List use reverse
@@ -22,35 +23,56 @@ from RattleGenerated.Prelude use
     Err, List, None, Ok, Result, Some, drop, length, take, ℕ, ⊤,
     ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌⊎◌
 
--- Rank of a body state. A step that consumes no byte lowers the rank; a step that
--- consumes a byte lowers the buffered length by at least one, which outweighs any
--- rise of the rank.
-abbrev body_rank : parse-State → ℕ
-body_rank BodyStart = 6
-body_rank ChunkSize = 5
-body_rank (ChunkData _) = 4
-body_rank ChunkEnd = 3
-body_rank Trailer = 2
-body_rank (Fixed _) = 1
-body_rank RequestLine = 0
-body_rank Headers = 0
-
+-- The head loop keeps the buffer, the limits and the failure, and never moves back.
+-- When it starts with no partial scan, each turn starts with none either, and the head
+-- rule from where the loop is, with fuel `f` that is more than the bytes left, gives
+-- what it gives from where the loop started.
 abbrev pub parse-impl-Parser-head_step {𝓁} : parse-impl-Parser-head_step-given {𝓁, _}
 parse-impl-Parser-head_step = record {
   loop-self = λ now.
-    (now.self.old.pos ≤ length now.self.old.buf)
-    × (now.self.old.buf ≡ now.self-initial.old.buf)
-    × (now.self-initial.old.pos ≤ now.self.old.pos);
-  loop-self-measure = λ now. length now.self.buf - now.self.pos;
+    (now.self.old.input.pos ≤ length now.self.old.input.buf)
+    × (now.self.old.input.buf ≡ now.self-initial.old.input.buf)
+    × (now.self-initial.old.input.pos ≤ now.self.old.input.pos)
+    × (now.self.old.limits ≡ now.self-initial.old.limits)
+    × (now.self.old.failed ≡ now.self-initial.old.failed)
+    × ((now.self-initial.old.input.scanned ≡ 0)
+        → (now.self.old.input.scanned ≡ 0)
+          × ((f : ℕ)
+             × (length now.self.old.input.buf - now.self.old.input.pos < f)
+             × (head_from f now.self.old.limits now.self.old.input.buf now.self.old.input.pos
+                  now.self.old.head_bytes now.self.old.state now.self.old.method now.self.old.target
+                  now.self.old.version now.self.old.headers.entries
+                ≡ head_from
+                    (suc (length now.self-initial.old.input.buf - now.self-initial.old.input.pos))
+                    now.self-initial.old.limits now.self-initial.old.input.buf
+                    now.self-initial.old.input.pos now.self-initial.old.head_bytes
+                    now.self-initial.old.state now.self-initial.old.method
+                    now.self-initial.old.target now.self-initial.old.version
+                    now.self-initial.old.headers.entries)));
+  loop-self-measure = λ now. length now.self.input.buf - now.self.input.pos;
 }
 
+-- The body loop likewise, with the body rule and its measure as the fuel bound.
 abbrev pub parse-impl-Parser-body_step {𝓁} : parse-impl-Parser-body_step-given {𝓁, _}
 parse-impl-Parser-body_step = record {
   loop-self = λ now.
-    (now.self.old.pos ≤ length now.self.old.buf)
-    × (now.self.old.buf ≡ now.self-initial.old.buf)
-    × (now.self-initial.old.pos ≤ now.self.old.pos);
-  loop-self-measure = λ now. (length now.self.buf - now.self.pos) * 8 + body_rank now.self.state;
+    (now.self.old.input.pos ≤ length now.self.old.input.buf)
+    × (now.self.old.input.buf ≡ now.self-initial.old.input.buf)
+    × (now.self-initial.old.input.pos ≤ now.self.old.input.pos)
+    × (now.self.old.limits ≡ now.self-initial.old.limits)
+    × ((now.self-initial.old.input.scanned ≡ 0)
+        → (now.self.old.input.scanned ≡ 0)
+          × ((f : ℕ)
+             × (body_measure now.self.old.input.buf now.self.old.input.pos now.self.old.state < f)
+             × (body_from f now.self.old.limits now.limit now.self.old.framing now.self.old.input.buf
+                  now.self.old.input.pos now.self.old.state now.self.old.body
+                ≡ body_from
+                    (suc (body_measure now.self-initial.old.input.buf now.self-initial.old.input.pos
+                           now.self-initial.old.state))
+                    now.self-initial.old.limits now.limit now.self-initial.old.framing
+                    now.self-initial.old.input.buf now.self-initial.old.input.pos
+                    now.self-initial.old.state now.self-initial.old.body)));
+  loop-self-measure = λ now. (length now.self.input.buf - now.self.input.pos) * 8 + body_rank now.self.state;
 }
 
 -- `drop_ows` of the suffix from `start` is `drop_ows` of the whole, so the skipped

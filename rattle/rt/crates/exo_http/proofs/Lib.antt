@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Grammar
+pub mod Request
 
 from Prim.Native.Nat use suc, zero, ◌^◌
 from RattleTyping.Ranges use length_in
@@ -34,7 +35,6 @@ from Rattle.exo_http_rt.crate.needs use
     parse-parse_chunk_size-returns-then-is_some-goal, parse-parse_chunk_size-returns-then-len-gt16-goal,
     parse-parse_chunk_size-returns-else-b-ge65-goal, parse-parse_chunk_size-returns-in-None-5-goal,
     parse-parse_chunk_size-returns-goal,
-    parse-impl-Parser-take_line-returns-goal,
     parse-impl-Headers-count-loop-key-preserved-goal, parse-impl-Headers-count-returns-goal,
     parse-impl-Headers-one-loop-key-preserved-goal,
     parse-framing_of-returns-then-lengths-gt0-goal, parse-framing_of-returns-then-eq-goal,
@@ -1718,44 +1718,6 @@ whole_room : (rest : List ℕ) (max len pos buf : ℕ)
 whole_room rest max len pos buf found sized =
   let room : len + 2 ≤ length rest = whole_fits rest max len found in
   omega only (room, sized)
-
-pub parse-impl-Parser-take_line-returns {𝓁} : parse-impl-Parser-take_line-returns-goal {𝓁}
-parse-impl-Parser-take_line-returns known =
-  elim known.match-scan_line.branch [
-    | inl way ↦
-        (grind way.end-self,
-         grind way.end-self,
-         λ line same. absurd (grind only (same, way.value-is)))
-    | inr (inl way) ↦
-        (grind way.end-self,
-         grind way.end-self,
-         λ line same. absurd (grind only (same, way.value-is)))
-    | inr (inr (inl way)) ↦
-        (grind way.end-self,
-         grind way.end-self,
-         λ line same. absurd (grind only (same, way.value-is)))
-    | inr (inr (inr (inl way))) ↦
-        (grind way.end-self,
-         grind way.end-self,
-         λ line same. absurd (grind only (same, way.value-is)))
-    | inr (inr (inr (inr way))) ↦
-        let shown : (way.in-Whole.len + 2 ≤ length known.rest.result.now)
-            × ((find_byte (take known.args.self.old.scanned known.rest.result.now) LF ≡ None)
-               → scan_line known.rest.result.now known.args.max ≡ (1, way.in-Whole.len)) =
-          grind (known.scan_line.ensures.value, way.in-Whole.is) in
-        let room : way.in-Whole.len + 2 ≤ length known.rest.result.now = shown.0 in
-        let sized : length known.rest.result.now + known.args.self.old.pos ≡ length known.args.self.old.buf =
-          known.rest.ensures.value in
-        let inside : known.args.self.old.pos < length known.args.self.old.buf =
-          omega only (room, sized) in
-        let positive : 0 < way.saturating_add.result =
-          grind way.saturating_add.ensures.bounds in
-        let advanced : known.args.self.old.pos < known.args.self.new.pos =
-          way.consume.ensures.value.3 (positive, inside) in
-        (way.consume.ensures.value.0,
-         way.consume.ensures.value.1,
-         λ line same. advanced)
-  ]
 
 -- ---- Decimal and hex written from the right
 

@@ -1,0 +1,1801 @@
+-- The parser against the whole-request rule of specs/Message.antt: taking a line, a
+-- line of a head, the head and body loops, and `parse_request`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Request ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.exo_http_rt.contracts use
+    parse-ParseError-Value, parse-Limits-Value, parse-State-Value, parse-Version-Value, parse-Head-Value,
+    parse-Framing-Value, parse-Parser-Value, parse-parse_request_line-ensures-as-written, parse-parse_header_line-ensures-as-written,
+    parse-parse_chunk_size-ensures-as-written, parse-framing_of-ensures-as-written
+from Rattle.exo_http_rt.crate.needs use
+    parse-impl-Input-take_line-returns-goal,
+    parse-take_head_line-returns-in_err-take_line-goal, parse-take_head_line-returns-in-None-goal,
+    parse-take_head_line-returns-then-room-lt2-goal, parse-take_head_line-returns-goal,
+    parse-impl-Parser-head_step-returns-in_err-take_head_line-goal,
+    parse-impl-Parser-head_step-returns-in-None-goal, parse-impl-Parser-head_step-loop-self-preserved-goal,
+    parse-impl-Parser-head_step-returns-in_err-method-goal,
+    parse-impl-Parser-head_step-returns-in_err-take_head_line-2-goal,
+    parse-impl-Parser-head_step-returns-in-None-2-goal, parse-impl-Parser-head_step-returns-in_err-framing-goal,
+    parse-impl-Parser-head_step-returns-then-is_empty-goal,
+    parse-impl-Parser-head_step-returns-then-len-max_headers-goal,
+    parse-impl-Parser-head_step-returns-in_err-name-goal, parse-impl-Parser-head_step-returns-in_default-goal,
+    parse-impl-Parser-head_step-loop-self-preserved-2-goal,
+    parse-impl-Parser-body_step-returns-in-RequestLine-goal,
+    parse-impl-Parser-body_step-returns-in-None-goal,
+    parse-impl-Parser-body_step-returns-in_err-remaining-goal,
+    parse-impl-Parser-body_step-returns-then-left-gt0-goal,
+    parse-impl-Parser-body_step-returns-in-Fixed-goal,
+    parse-impl-Parser-body_step-returns-in_err-take_line-goal,
+    parse-impl-Parser-body_step-returns-in-None-2-goal,
+    parse-impl-Parser-body_step-returns-in_err-size-goal,
+    parse-impl-Parser-body_step-returns-in_err-remaining-2-goal,
+    parse-impl-Parser-body_step-returns-then-left-gt0-2-goal,
+    parse-impl-Parser-body_step-returns-then-end-eq1-goal,
+    parse-impl-Parser-body_step-returns-then-end-ne0-goal,
+    parse-impl-Parser-body_step-returns-in_err-take_line-2-goal,
+    parse-impl-Parser-body_step-returns-in-None-3-goal,
+    parse-impl-Parser-body_step-returns-then-not-is_empty-goal,
+    parse-impl-Parser-body_step-returns-in-Trailer-goal,
+    parse-impl-Parser-body_step-loop-self-preserved-goal,
+    parse-parse_request-returns-in_err-poll_head-goal, parse-parse_request-returns-in-None-goal,
+    parse-parse_request-returns-in_err-poll_body-goal, parse-parse_request-returns-in-None-2-goal,
+    parse-parse_request-returns-goal
+from Rattle.exo_http_rt.crate.proofs.Grammar use whole_fits
+from Rattle.exo_http_rt.specs use
+    LF, find_byte, scan_line, line_of, head_line_of, head_count, head_from, head_record,
+    request_line_t, field_line_t, framing_t, chunk_size_t, body_from, body_measure, body_rank, crlf_end, fits, request
+from Rattle.exo_http_rt.types use
+    RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer, Http10, Http11,
+    Length, Chunked, None as framing-None,
+    RequestLineTooLong, HeaderLineTooLong, TooManyHeaders, HeadTooLarge, BareLf, BareCr,
+    BadRequestLine, BadMethod, BadTarget, BadVersion, ObsFold, BadHeaderLine, BadHeaderName,
+    BadHeaderValue, DuplicateContentLength, BadContentLength, ContentLengthWithTransferEncoding,
+    BadTransferEncoding, BodyTooLarge, BadChunkSize, ChunkExtension, BadChunkEnd, Trailers
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], drop, eqb, false, leb, length, ltb, take, true, ℕ,
+    inl, inr, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌⊎◌
+from native.Bool use ltb-eq-true_iff, ltb-eq-false_iff, eqb-eq-true_iff, eqb-eq-false_iff
+from native.List use length-drop, length-take_of_le
+from std.Option use none
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- `line_of` by the scan's verdict
+
+pub line_partial : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value)
+    → scan_line rest max ≡ (0, 0) → line_of rest max tl ≡ Ok None
+unfolding line_of
+line_partial rest max tl s = rw s refl
+
+pub line_whole : (rest : List ℕ) (max len : ℕ) (tl : parse-ParseError-Value)
+    → scan_line rest max ≡ (1, len) → line_of rest max tl ≡ Ok (Some (take len rest))
+unfolding line_of
+line_whole rest max len tl s = rw s refl
+
+pub line_long : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value)
+    → scan_line rest max ≡ (2, 0) → line_of rest max tl ≡ Err tl
+unfolding line_of
+line_long rest max tl s = rw s refl
+
+pub line_lf : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value)
+    → scan_line rest max ≡ (3, 0) → line_of rest max tl ≡ Err BareLf
+unfolding line_of
+line_lf rest max tl s = rw s refl
+
+pub line_cr : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value)
+    → scan_line rest max ≡ (4, 0) → line_of rest max tl ≡ Err BareCr
+unfolding line_of
+line_cr rest max tl s = rw s refl
+
+-- ---- `head_line_of` by `line_of`
+
+pub head_line_err : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value) (counted max_head : ℕ)
+    (e : parse-ParseError-Value)
+    → line_of rest max tl ≡ Err e → head_line_of rest max tl counted max_head ≡ Err e
+unfolding head_line_of
+head_line_err rest max tl counted max_head e l = rw l refl
+
+pub head_line_none : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value) (counted max_head : ℕ)
+    → line_of rest max tl ≡ Ok None → head_line_of rest max tl counted max_head ≡ Ok None
+unfolding head_line_of
+head_line_none rest max tl counted max_head l = rw l refl
+
+pub head_line_big : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value) (counted max_head : ℕ)
+    (line : List ℕ)
+    → line_of rest max tl ≡ Ok (Some line)
+    → ltb (max_head - counted) (length line + 2) ≡ true
+    → head_line_of rest max tl counted max_head ≡ Err HeadTooLarge
+unfolding head_line_of
+head_line_big rest max tl counted max_head line l big = rw l (rw big refl)
+
+pub head_line_fits : (rest : List ℕ) (max : ℕ) (tl : parse-ParseError-Value) (counted max_head : ℕ)
+    (line : List ℕ)
+    → line_of rest max tl ≡ Ok (Some line)
+    → ltb (max_head - counted) (length line + 2) ≡ false
+    → head_line_of rest max tl counted max_head ≡ Ok (Some line)
+unfolding head_line_of
+head_line_fits rest max tl counted max_head line l fine = rw l (rw fine refl)
+
+-- With no partial scan, the first LF is searched from the start.
+pub no_scan : (k : ℕ) (bytes : List ℕ) → k ≡ 0 → find_byte (take k bytes) LF ≡ None
+no_scan k bytes z0 = subst (λ j. find_byte (take j bytes) LF ≡ None) (sym z0) refl
+
+-- `get` returned `None`, so the index does not fit.
+missed : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} {result : Option A}
+    → Gets Fits Picks result → result ≡ none → Fits → ⊥
+missed {Fits = Fits} {Picks = Picks} got is = subst (λ it. Gets Fits Picks it) is got
+
+-- ---- Taking a line
+
+pub parse-impl-Input-take_line-returns {𝓁} : parse-impl-Input-take_line-returns-goal {𝓁}
+parse-impl-Input-take_line-returns known =
+  let rest = known.rest.result.now in
+  let max = known.args.max in
+  let tl = known.args.too_long in
+  let scanned = known.args.self.old.scanned in
+  let rest_is : rest ≡ drop known.args.self.old.pos known.args.self.old.buf = known.rest.ensures.value in
+  let to_spec : (r : List ℕ) → r ≡ rest → line_of r max tl ≡ line_of (drop known.args.self.old.pos known.args.self.old.buf) max tl =
+    λ r same. ap (λ x. line_of x max tl) (same ∙ rest_is) in
+  elim known.match-scan_line.branch [
+    | inl way ↦
+        (grind way.end-self,
+         grind way.end-self,
+         λ line same. absurd (grind only (same, way.value-is)),
+         λ z0.
+           let said : (find_byte (take scanned rest) LF ≡ None) → scan_line rest max ≡ (0, 0) =
+             grind (known.scan_line.ensures.value, way.in-Partial.is) in
+           way.value-is ∙ sym (line_partial rest max tl (said (no_scan scanned rest z0))) ∙ to_spec rest refl)
+    | inr (inl way) ↦
+        (grind way.end-self,
+         grind way.end-self,
+         λ line same. absurd (grind only (same, way.value-is)),
+         λ z0.
+           let said : (find_byte (take scanned rest) LF ≡ None) → scan_line rest max ≡ (2, 0) =
+             grind (known.scan_line.ensures.value, way.in-TooLong.is) in
+           way.value-is ∙ sym (line_long rest max tl (said (no_scan scanned rest z0))) ∙ to_spec rest refl)
+    | inr (inr (inl way)) ↦
+        (grind way.end-self,
+         grind way.end-self,
+         λ line same. absurd (grind only (same, way.value-is)),
+         λ z0.
+           let said : (find_byte (take scanned rest) LF ≡ None) → scan_line rest max ≡ (3, 0) =
+             grind (known.scan_line.ensures.value, way.in-BareLf.is) in
+           way.value-is ∙ sym (line_lf rest max tl (said (no_scan scanned rest z0))) ∙ to_spec rest refl)
+    | inr (inr (inr (inl way))) ↦
+        (grind way.end-self,
+         grind way.end-self,
+         λ line same. absurd (grind only (same, way.value-is)),
+         λ z0.
+           let said : (find_byte (take scanned rest) LF ≡ None) → scan_line rest max ≡ (4, 0) =
+             grind (known.scan_line.ensures.value, way.in-BareCr.is) in
+           way.value-is ∙ sym (line_cr rest max tl (said (no_scan scanned rest z0))) ∙ to_spec rest refl)
+    | inr (inr (inr (inr way))) ↦
+        let len = way.in-Whole.len in
+        let shown : (len + 2 ≤ length rest)
+            × ((find_byte (take scanned rest) LF ≡ None) → scan_line rest max ≡ (1, len)) =
+          grind (known.scan_line.ensures.value, way.in-Whole.is) in
+        let room : len + 2 ≤ length rest = shown.0 in
+        let again : way.rest-in-Whole.result.now ≡ rest =
+          way.rest-in-Whole.ensures.value ∙ sym rest_is in
+        let copied : way.match-get.line ≡ take len rest =
+          elim way.match-get.branch [
+            | inl got ↦
+                let part : got.in-Some.field-0.now ≡ take len way.rest-in-Whole.result.now =
+                  grind (way.get.ensures.value, got.in-Some.is) in
+                got.line-is
+                  ∙ equal_clones got.in-Some.field-0.now got.to_vec-line.result got.to_vec-line.ensures.value
+                  ∙ part ∙ ap (take len) again
+            | inr got ↦
+                let fits : len ≤ length way.rest-in-Whole.result.now =
+                  omega (room, ap length again) in
+                absurd (missed way.get.ensures.value got.in-None.is fits)
+          ] in
+        let sized : length way.match-get.line ≡ len =
+          ap length copied ∙ length-take_of_le len rest (omega only room) in
+        let wide : len + 2 < 18446744073709551616 =
+          omega (room, known.rest.range-length, known.wide_words.address_space) in
+        let step : way.saturating_add.result ≡ len + 2 =
+          grind (way.saturating_add.ensures.value, wide) in
+        let inside : known.args.self.old.pos + way.saturating_add.result ≤ length known.args.self.old.buf =
+          omega (room, step, ap length rest_is, length-drop known.args.self.old.pos known.args.self.old.buf) in
+        let moved : known.args.self.new.pos ≡ known.args.self.old.pos + way.saturating_add.result =
+          way.consume.ensures.value.3 inside in
+        (way.consume.ensures.value.0,
+         way.consume.ensures.value.2,
+         λ line same.
+           let kept : way.match-get.line ≡ line = cc same in
+           (moved ∙ omega (step, sized, ap length kept), way.consume.ensures.value.1),
+         λ z0.
+           let said = shown.1 in
+           way.value-is
+             ∙ ap (λ l. Ok (Some l)) copied
+             ∙ sym (line_whole rest max len tl (said (no_scan scanned rest z0)))
+             ∙ to_spec rest refl)
+  ]
+
+-- ---- A line of a head
+
+pub parse-take_head_line-returns-in_err-take_line {𝓁} :
+    parse-take_head_line-returns-in_err-take_line-goal {𝓁}
+parse-take_head_line-returns-in_err-take_line known =
+  let t = known.take_line.ensures.value in
+  (t.0, t.1,
+   λ line same. absurd (grind only same),
+   λ z0.
+     sym (head_line_err (drop known.args.input.old.pos known.args.input.old.buf) known.args.max
+       known.args.too_long known.args.counted.old known.args.max_head known.in_err-take_line.field-0
+       (sym (t.3 z0) ∙ known.in_err-take_line.is)))
+
+pub parse-take_head_line-returns-in-None {𝓁} : parse-take_head_line-returns-in-None-goal {𝓁}
+parse-take_head_line-returns-in-None known =
+  let t = known.take_line.ensures.value in
+  (t.0, t.1,
+   λ line same. absurd (grind only same),
+   λ z0.
+     sym (head_line_none (drop known.args.input.old.pos known.args.input.old.buf) known.args.max
+       known.args.too_long known.args.counted.old known.args.max_head
+       (sym (t.3 z0) ∙ known.in_ok-take_line.is ∙ ap Ok known.in-None.is)))
+
+pub parse-take_head_line-returns-then-room-lt2 {𝓁} : parse-take_head_line-returns-then-room-lt2-goal {𝓁}
+parse-take_head_line-returns-then-room-lt2 known =
+  let t = known.take_line.ensures.value in
+  let line = known.in-Some.field-0 in
+  let room_is : known.saturating_sub-room.result ≡ known.args.max_head - known.args.counted.old =
+    known.saturating_sub-room.ensures.value in
+  let len_is : known.len-len.result ≡ length line = known.len-len.ensures.value in
+  let lt : known.args.max_head - known.args.counted.old < length line + 2 =
+    elim known.after-if-len-room-2.branch [
+      | inl way ↦ omega (way.if-len-room.is, room_is, len_is)
+      | inr way ↦ omega (way.if-len-room.is, way.if-room-lt2.is, room_is, len_is)
+    ] in
+  let big : ltb (known.args.max_head - known.args.counted.old) (length line + 2) ≡ true = grind lt in
+  (t.0, t.1,
+   λ l same. absurd (grind only same),
+   λ z0.
+     sym (head_line_big (drop known.args.input.old.pos known.args.input.old.buf) known.args.max
+       known.args.too_long known.args.counted.old known.args.max_head line
+       (sym (t.3 z0) ∙ known.in_ok-take_line.is ∙ ap (λ o. Ok o) known.in-Some.is) big))
+
+pub parse-take_head_line-returns {𝓁} : parse-take_head_line-returns-goal {𝓁}
+parse-take_head_line-returns known =
+  let t = known.take_line.ensures.value in
+  let line = known.in-Some.field-0 in
+  let room_is : known.saturating_sub-room.result ≡ known.args.max_head - known.args.counted.old =
+    known.saturating_sub-room.ensures.value in
+  let len_is : known.len-len.result ≡ length line = known.len-len.ensures.value in
+  let took : known.take_line.result ≡ Ok (Some line) =
+    known.in_ok-take_line.is ∙ ap (λ o. Ok o) known.in-Some.is in
+  let fits : length line + 2 ≤ known.args.max_head - known.args.counted.old =
+    omega (known.if-len-room.is, known.if-room-lt2.is, room_is, len_is) in
+  let fine : ltb (known.args.max_head - known.args.counted.old) (length line + 2) ≡ false = grind fits in
+  let moved = t.2 line took in
+  let counted : known.args.counted.new ≡ head_count known.args.counted.old line =
+    known.end-counted ∙ ap (λ n. (known.args.counted.old + n) + 2) len_is in
+  (t.0, t.1,
+   λ l same.
+     let kept : line ≡ l = cc same in
+     subst (λ x. (known.args.input.new.pos ≡ known.args.input.old.pos + length x + 2)
+                 × (known.args.input.new.scanned ≡ 0)
+                 × (known.args.counted.new ≡ head_count known.args.counted.old x))
+       kept (moved.0, moved.1, counted),
+   λ z0.
+     sym (head_line_fits (drop known.args.input.old.pos known.args.input.old.buf) known.args.max
+       known.args.too_long known.args.counted.old known.args.max_head line
+       (sym (t.3 z0) ∙ took) fine))
+
+-- ---- The leaves' contracts as typed equalities
+
+-- `parse_request_line`'s contract names each error; the typed twin maps the codes back.
+rl_typed {𝓁} : (call : _) (line : _) (r : _)
+    → parse-parse_request_line-ensures-as-written {𝓁} record {} call line r
+    → r ≡ request_line_t line.now
+unfolding request_line_t
+rl_typed call line (Ok (m, t, Http10)) c = rw c refl
+rl_typed call line (Ok (m, t, Http11)) c = rw c refl
+rl_typed call line (Err RequestLineTooLong) c = absurd c
+rl_typed call line (Err HeaderLineTooLong) c = absurd c
+rl_typed call line (Err TooManyHeaders) c = absurd c
+rl_typed call line (Err HeadTooLarge) c = absurd c
+rl_typed call line (Err BareLf) c = absurd c
+rl_typed call line (Err BareCr) c = absurd c
+rl_typed call line (Err BadRequestLine) c = rw c refl
+rl_typed call line (Err BadMethod) c = rw c refl
+rl_typed call line (Err BadTarget) c = rw c refl
+rl_typed call line (Err BadVersion) c = rw c refl
+rl_typed call line (Err ObsFold) c = absurd c
+rl_typed call line (Err BadHeaderLine) c = absurd c
+rl_typed call line (Err BadHeaderName) c = absurd c
+rl_typed call line (Err BadHeaderValue) c = absurd c
+rl_typed call line (Err DuplicateContentLength) c = absurd c
+rl_typed call line (Err BadContentLength) c = absurd c
+rl_typed call line (Err ContentLengthWithTransferEncoding) c = absurd c
+rl_typed call line (Err BadTransferEncoding) c = absurd c
+rl_typed call line (Err BodyTooLarge) c = absurd c
+rl_typed call line (Err BadChunkSize) c = absurd c
+rl_typed call line (Err ChunkExtension) c = absurd c
+rl_typed call line (Err BadChunkEnd) c = absurd c
+rl_typed call line (Err Trailers) c = absurd c
+
+fl_typed {𝓁} : (call : _) (line : _) (r : _)
+    → parse-parse_header_line-ensures-as-written {𝓁} record {} call line r
+    → r ≡ field_line_t line.now
+unfolding field_line_t
+fl_typed call line (Ok (n, v)) c = rw c refl
+fl_typed call line (Err RequestLineTooLong) c = absurd c
+fl_typed call line (Err HeaderLineTooLong) c = absurd c
+fl_typed call line (Err TooManyHeaders) c = absurd c
+fl_typed call line (Err HeadTooLarge) c = absurd c
+fl_typed call line (Err BareLf) c = absurd c
+fl_typed call line (Err BareCr) c = absurd c
+fl_typed call line (Err BadRequestLine) c = absurd c
+fl_typed call line (Err BadMethod) c = absurd c
+fl_typed call line (Err BadTarget) c = absurd c
+fl_typed call line (Err BadVersion) c = absurd c
+fl_typed call line (Err ObsFold) c = rw c refl
+fl_typed call line (Err BadHeaderLine) c = rw c refl
+fl_typed call line (Err BadHeaderName) c = rw c refl
+fl_typed call line (Err BadHeaderValue) c = rw c refl
+fl_typed call line (Err DuplicateContentLength) c = absurd c
+fl_typed call line (Err BadContentLength) c = absurd c
+fl_typed call line (Err ContentLengthWithTransferEncoding) c = absurd c
+fl_typed call line (Err BadTransferEncoding) c = absurd c
+fl_typed call line (Err BodyTooLarge) c = absurd c
+fl_typed call line (Err BadChunkSize) c = absurd c
+fl_typed call line (Err ChunkExtension) c = absurd c
+fl_typed call line (Err BadChunkEnd) c = absurd c
+fl_typed call line (Err Trailers) c = absurd c
+
+cs_typed {𝓁} : (call : _) (line : _) (r : _)
+    → parse-parse_chunk_size-ensures-as-written {𝓁} record {} call line r
+    → r ≡ chunk_size_t line.now
+unfolding chunk_size_t
+cs_typed call line (Ok n) c = rw c refl
+cs_typed call line (Err RequestLineTooLong) c = absurd c
+cs_typed call line (Err HeaderLineTooLong) c = absurd c
+cs_typed call line (Err TooManyHeaders) c = absurd c
+cs_typed call line (Err HeadTooLarge) c = absurd c
+cs_typed call line (Err BareLf) c = absurd c
+cs_typed call line (Err BareCr) c = absurd c
+cs_typed call line (Err BadRequestLine) c = absurd c
+cs_typed call line (Err BadMethod) c = absurd c
+cs_typed call line (Err BadTarget) c = absurd c
+cs_typed call line (Err BadVersion) c = absurd c
+cs_typed call line (Err ObsFold) c = absurd c
+cs_typed call line (Err BadHeaderLine) c = absurd c
+cs_typed call line (Err BadHeaderName) c = absurd c
+cs_typed call line (Err BadHeaderValue) c = absurd c
+cs_typed call line (Err DuplicateContentLength) c = absurd c
+cs_typed call line (Err BadContentLength) c = absurd c
+cs_typed call line (Err ContentLengthWithTransferEncoding) c = absurd c
+cs_typed call line (Err BadTransferEncoding) c = absurd c
+cs_typed call line (Err BodyTooLarge) c = absurd c
+cs_typed call line (Err BadChunkSize) c = rw c refl
+cs_typed call line (Err ChunkExtension) c = rw c refl
+cs_typed call line (Err BadChunkEnd) c = absurd c
+cs_typed call line (Err Trailers) c = absurd c
+
+fr_typed {𝓁} : (call : _) (headers : _) (version : _) (r : _)
+    → parse-framing_of-ensures-as-written {𝓁} record {} call headers version r
+    → r ≡ framing_t headers.now.entries version
+unfolding framing_t
+fr_typed call headers Http10 (Ok framing-None) c = rw c refl
+fr_typed call headers Http10 (Ok (Length n)) c = rw c refl
+fr_typed call headers Http10 (Ok Chunked) c = rw c refl
+fr_typed call headers Http10 (Err RequestLineTooLong) c = absurd c
+fr_typed call headers Http10 (Err HeaderLineTooLong) c = absurd c
+fr_typed call headers Http10 (Err TooManyHeaders) c = absurd c
+fr_typed call headers Http10 (Err HeadTooLarge) c = absurd c
+fr_typed call headers Http10 (Err BareLf) c = absurd c
+fr_typed call headers Http10 (Err BareCr) c = absurd c
+fr_typed call headers Http10 (Err BadRequestLine) c = absurd c
+fr_typed call headers Http10 (Err BadMethod) c = absurd c
+fr_typed call headers Http10 (Err BadTarget) c = absurd c
+fr_typed call headers Http10 (Err BadVersion) c = absurd c
+fr_typed call headers Http10 (Err ObsFold) c = absurd c
+fr_typed call headers Http10 (Err BadHeaderLine) c = absurd c
+fr_typed call headers Http10 (Err BadHeaderName) c = absurd c
+fr_typed call headers Http10 (Err BadHeaderValue) c = absurd c
+fr_typed call headers Http10 (Err DuplicateContentLength) c = rw c refl
+fr_typed call headers Http10 (Err BadContentLength) c = rw c refl
+fr_typed call headers Http10 (Err ContentLengthWithTransferEncoding) c = rw c refl
+fr_typed call headers Http10 (Err BadTransferEncoding) c = rw c refl
+fr_typed call headers Http10 (Err BodyTooLarge) c = absurd c
+fr_typed call headers Http10 (Err BadChunkSize) c = absurd c
+fr_typed call headers Http10 (Err ChunkExtension) c = absurd c
+fr_typed call headers Http10 (Err BadChunkEnd) c = absurd c
+fr_typed call headers Http10 (Err Trailers) c = absurd c
+fr_typed call headers Http11 (Ok framing-None) c = rw c refl
+fr_typed call headers Http11 (Ok (Length n)) c = rw c refl
+fr_typed call headers Http11 (Ok Chunked) c = rw c refl
+fr_typed call headers Http11 (Err RequestLineTooLong) c = absurd c
+fr_typed call headers Http11 (Err HeaderLineTooLong) c = absurd c
+fr_typed call headers Http11 (Err TooManyHeaders) c = absurd c
+fr_typed call headers Http11 (Err HeadTooLarge) c = absurd c
+fr_typed call headers Http11 (Err BareLf) c = absurd c
+fr_typed call headers Http11 (Err BareCr) c = absurd c
+fr_typed call headers Http11 (Err BadRequestLine) c = absurd c
+fr_typed call headers Http11 (Err BadMethod) c = absurd c
+fr_typed call headers Http11 (Err BadTarget) c = absurd c
+fr_typed call headers Http11 (Err BadVersion) c = absurd c
+fr_typed call headers Http11 (Err ObsFold) c = absurd c
+fr_typed call headers Http11 (Err BadHeaderLine) c = absurd c
+fr_typed call headers Http11 (Err BadHeaderName) c = absurd c
+fr_typed call headers Http11 (Err BadHeaderValue) c = absurd c
+fr_typed call headers Http11 (Err DuplicateContentLength) c = rw c refl
+fr_typed call headers Http11 (Err BadContentLength) c = rw c refl
+fr_typed call headers Http11 (Err ContentLengthWithTransferEncoding) c = rw c refl
+fr_typed call headers Http11 (Err BadTransferEncoding) c = rw c refl
+fr_typed call headers Http11 (Err BodyTooLarge) c = absurd c
+fr_typed call headers Http11 (Err BadChunkSize) c = absurd c
+fr_typed call headers Http11 (Err ChunkExtension) c = absurd c
+fr_typed call headers Http11 (Err BadChunkEnd) c = absurd c
+fr_typed call headers Http11 (Err Trailers) c = absurd c
+
+-- ---- Fuel
+
+-- Fuel above the bytes left is a successor, with fuel still at or above them.
+pub head_at : {lim : parse-Limits-Value} {buf : List ℕ} {pos hb : ℕ} {st : parse-State-Value}
+    {m t : List ℕ} {v : parse-Version-Value} {hs : List (List ℕ × List ℕ)}
+    {R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value}
+    (f : ℕ) → length buf - pos < f → head_from f lim buf pos hb st m t v hs ≡ R
+    → (g : ℕ) × (length buf - pos ≤ g) × (head_from (suc g) lim buf pos hb st m t v hs ≡ R)
+head_at zero lt eq = absurd (omega lt)
+head_at (suc g) lt eq = (g, omega lt, eq)
+
+-- ---- One step of the head rule
+
+rl_err : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (e : parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ RequestLine
+    → head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong hb lim.max_head_bytes ≡ Err e
+    → R ≡ Err e
+unfolding head_from
+rl_err g lim buf pos hb st m t v hs R e at is hl =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Err e) (sym is) (rw hl refl)
+
+rl_none : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ RequestLine
+    → head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong hb lim.max_head_bytes ≡ Ok None
+    → R ≡ Ok None
+unfolding head_from
+rl_none g lim buf pos hb st m t v hs R at is hl =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Ok None) (sym is) (rw hl refl)
+
+rl_empty : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ RequestLine
+    → head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ true
+    → head_from g lim buf (pos + length line + 2) (head_count hb line) st m t v hs ≡ R
+unfolding head_from
+rl_empty g lim buf pos hb st m t v hs R line at is hl empty =
+  sym (subst (λ s. head_from (suc g) lim buf pos hb s m t v hs
+                   ≡ head_from g lim buf (pos + length line + 2) (head_count hb line) s m t v hs)
+         (sym is) (rw hl (rw empty refl)))
+    ∙ at
+
+rl_bad : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    (e : parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ RequestLine
+    → head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ false
+    → request_line_t line ≡ Err e
+    → R ≡ Err e
+unfolding head_from
+rl_bad g lim buf pos hb st m t v hs R line e at is hl full bad =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Err e) (sym is)
+    (rw hl (rw full (rw bad refl)))
+
+rl_ok : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    (parts : List ℕ × List ℕ × parse-Version-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ RequestLine
+    → head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ false
+    → request_line_t line ≡ Ok parts
+    → head_from g lim buf (pos + length line + 2) (head_count hb line) Headers parts.0 parts.1 parts.2 [] ≡ R
+unfolding head_from
+rl_ok g lim buf pos hb st m t v hs R line parts at is hl full good =
+  sym (subst (λ s. head_from (suc g) lim buf pos hb s m t v hs
+                   ≡ head_from g lim buf (pos + length line + 2) (head_count hb line) Headers
+                       parts.0 parts.1 parts.2 [])
+         (sym is) (rw hl (rw full (rw good refl))))
+    ∙ at
+
+h_err : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (e : parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ Headers
+    → head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong hb lim.max_head_bytes ≡ Err e
+    → R ≡ Err e
+unfolding head_from
+h_err g lim buf pos hb st m t v hs R e at is hl =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Err e) (sym is) (rw hl refl)
+
+h_none : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ Headers
+    → head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong hb lim.max_head_bytes ≡ Ok None
+    → R ≡ Ok None
+unfolding head_from
+h_none g lim buf pos hb st m t v hs R at is hl =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Ok None) (sym is) (rw hl refl)
+
+h_end_err : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    (e : parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ Headers
+    → head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ true
+    → framing_t hs v ≡ Err e
+    → R ≡ Err e
+unfolding head_from
+h_end_err g lim buf pos hb st m t v hs R line e at is hl empty bad =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Err e) (sym is)
+    (rw hl (rw empty (rw bad refl)))
+
+h_end : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    (fr : parse-Framing-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ Headers
+    → head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ true
+    → framing_t hs v ≡ Ok fr
+    → R ≡ Ok (Some (head_record m t v hs fr, pos + length line + 2))
+unfolding head_from
+h_end g lim buf pos hb st m t v hs R line fr at is hl empty good =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs
+                       ≡ Ok (Some (head_record m t v hs fr, pos + length line + 2))) (sym is)
+    (rw hl (rw empty (rw good refl)))
+
+h_many : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ Headers
+    → head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ false
+    → leb lim.max_headers (length hs) ≡ true
+    → R ≡ Err TooManyHeaders
+unfolding head_from
+h_many g lim buf pos hb st m t v hs R line at is hl full many =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Err TooManyHeaders) (sym is)
+    (rw hl (rw full (rw many refl)))
+
+h_bad : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    (e : parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ Headers
+    → head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ false
+    → leb lim.max_headers (length hs) ≡ false
+    → field_line_t line ≡ Err e
+    → R ≡ Err e
+unfolding head_from
+h_bad g lim buf pos hb st m t v hs R line e at is hl full room bad =
+  sym at ∙ subst (λ s. head_from (suc g) lim buf pos hb s m t v hs ≡ Err e) (sym is)
+    (rw hl (rw full (rw room (rw bad refl))))
+
+h_ok : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value) (line : List ℕ)
+    (nv : List ℕ × List ℕ)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → st ≡ Headers
+    → head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong hb lim.max_head_bytes ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ false
+    → leb lim.max_headers (length hs) ≡ false
+    → field_line_t line ≡ Ok nv
+    → head_from g lim buf (pos + length line + 2) (head_count hb line) st m t v (hs ++ (nv ∷ [])) ≡ R
+unfolding head_from
+h_ok g lim buf pos hb st m t v hs R line nv at is hl full room good =
+  sym (subst (λ s. head_from (suc g) lim buf pos hb s m t v hs
+                   ≡ head_from g lim buf (pos + length line + 2) (head_count hb line) s m t v (hs ++ (nv ∷ [])))
+         (sym is) (rw hl (rw full (rw room (rw good refl)))))
+    ∙ at
+
+-- In a body state the head rule has nothing to do.
+other_state : (g : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos hb : ℕ) (st : parse-State-Value)
+    (m t : List ℕ) (v : parse-Version-Value) (hs : List (List ℕ × List ℕ))
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value)
+    → head_from (suc g) lim buf pos hb st m t v hs ≡ R
+    → (st ≡ RequestLine → ⊥) → (st ≡ Headers → ⊥)
+    → R ≡ Ok None
+unfolding head_from
+other_state g lim buf pos hb RequestLine m t v hs R at nope _ = absurd (nope refl)
+other_state g lim buf pos hb Headers m t v hs R at _ nope = absurd (nope refl)
+other_state g lim buf pos hb BodyStart m t v hs R at _ _ = sym at
+other_state g lim buf pos hb (Fixed r) m t v hs R at _ _ = sym at
+other_state g lim buf pos hb ChunkSize m t v hs R at _ _ = sym at
+other_state g lim buf pos hb (ChunkData r) m t v hs R at _ _ = sym at
+other_state g lim buf pos hb ChunkEnd m t v hs R at _ _ = sym at
+other_state g lim buf pos hb Trailer m t v hs R at _ _ = sym at
+
+-- ---- The head loop
+
+pub parse-impl-Parser-head_step-returns-in_err-take_head_line {𝓁} :
+    parse-impl-Parser-head_step-returns-in_err-take_head_line-goal {𝓁}
+parse-impl-Parser-head_step-returns-in_err-take_head_line known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line.new.pos = grind known.end-self in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     rl_err _ _ _ _ _ _ _ _ _ _ _ _ at.2 known.in-RequestLine.is
+       (sym (th.3 s.0) ∙ known.in_err-take_head_line.is))
+
+pub parse-impl-Parser-head_step-returns-in-None {𝓁} : parse-impl-Parser-head_step-returns-in-None-goal {𝓁}
+parse-impl-Parser-head_step-returns-in-None known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line.new.pos = grind known.end-self in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     rl_none _ _ _ _ _ _ _ _ _ _ _ at.2 known.in-RequestLine.is
+       (sym (th.3 s.0) ∙ known.in_ok-take_head_line.is ∙ ap (λ o. Ok o) known.in-None.is))
+
+pub parse-impl-Parser-head_step-loop-self-preserved {𝓁} :
+    parse-impl-Parser-head_step-loop-self-preserved-goal {𝓁}
+parse-impl-Parser-head_step-loop-self-preserved known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line.ensures.value in
+  let line = known.in-Some.field-0 in
+  let took : known.take_head_line.result ≡ Ok (Some line) =
+    known.in_ok-take_head_line.is ∙ ap (λ o. Ok o) known.in-Some.is in
+  let moved = th.2 line took in
+  let inside : known.borrow-take_head_line.new.pos ≤ length known.borrow-take_head_line.new.buf =
+    known.ranges-returned-self-input.self-input-invariant.cursor in
+  (inside,
+   th.0 ∙ inv.1,
+   omega (inv.2, th.1),
+   refl,
+   refl,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     let empty : eqb (length line) 0 ≡ true = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+     let step = rl_empty _ _ _ _ _ _ _ _ _ _ _ line at.2 known.in-RequestLine.is (sym (th.3 s.0) ∙ took) empty in
+     (moved.1,
+      (at.0,
+       omega (at.1, moved.0, ap length th.0, inside),
+       rw th.0 (rw moved.0 (rw moved.2 step)))))
+
+pub parse-impl-Parser-head_step-returns-in_err-method {𝓁} :
+    parse-impl-Parser-head_step-returns-in_err-method-goal {𝓁}
+parse-impl-Parser-head_step-returns-in_err-method known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line.ensures.value in
+  let line = known.in-Some.field-0 in
+  let took : known.take_head_line.result ≡ Ok (Some line) =
+    known.in_ok-take_head_line.is ∙ ap (λ o. Ok o) known.in-Some.is in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line.new.pos = grind known.end-self in
+  let deref_is : known.deref.result.now ≡ line = known.deref.ensures.value in
+  let typed = rl_typed {𝓁} known.this-call known.deref.result known.parse_request_line-method.result known.parse_request_line-method.ensures.value in
+  let bad : request_line_t line ≡ Err known.in_err-method.field-0 =
+    subst (λ l. request_line_t l ≡ Err known.in_err-method.field-0) deref_is
+      (sym typed ∙ known.in_err-method.is) in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     let full : eqb (length line) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+     rl_bad _ _ _ _ _ _ _ _ _ _ _ line _ at.2 known.in-RequestLine.is (sym (th.3 s.0) ∙ took) full bad)
+
+pub parse-impl-Parser-head_step-returns-in_err-take_head_line-2 {𝓁} :
+    parse-impl-Parser-head_step-returns-in_err-take_head_line-2-goal {𝓁}
+parse-impl-Parser-head_step-returns-in_err-take_head_line-2 known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line-in-Headers.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line-in-Headers.new.pos = grind known.end-self in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     h_err _ _ _ _ _ _ _ _ _ _ _ _ at.2 known.in-Headers.is
+       (sym (th.3 s.0) ∙ known.in_err-take_head_line-2.is))
+
+pub parse-impl-Parser-head_step-returns-in-None-2 {𝓁} : parse-impl-Parser-head_step-returns-in-None-2-goal {𝓁}
+parse-impl-Parser-head_step-returns-in-None-2 known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line-in-Headers.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line-in-Headers.new.pos = grind known.end-self in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     h_none _ _ _ _ _ _ _ _ _ _ _ at.2 known.in-Headers.is
+       (sym (th.3 s.0) ∙ known.in_ok-take_head_line-2.is ∙ ap (λ o. Ok o) known.in-None-take_head_line.is))
+
+pub parse-impl-Parser-head_step-returns-in_err-framing {𝓁} :
+    parse-impl-Parser-head_step-returns-in_err-framing-goal {𝓁}
+parse-impl-Parser-head_step-returns-in_err-framing known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line-in-Headers.ensures.value in
+  let line = known.in-Some-take_head_line.field-0 in
+  let took : known.take_head_line-in-Headers.result ≡ Ok (Some line) =
+    known.in_ok-take_head_line-2.is ∙ ap (λ o. Ok o) known.in-Some-take_head_line.is in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line-in-Headers.new.pos = grind known.end-self in
+  let typed = fr_typed {𝓁} known.this-call _ known.loop-self.self-version known.framing_of-framing.result known.framing_of-framing.ensures.value in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     let empty : eqb (length line) 0 ≡ true =
+       sym known.is_empty-in-Headers.ensures.value ∙ known.if-is_empty-in-Headers.is in
+     h_end_err _ _ _ _ _ _ _ _ _ _ _ line _ at.2 known.in-Headers.is (sym (th.3 s.0) ∙ took) empty
+       (sym typed ∙ known.in_err-framing.is))
+
+pub parse-impl-Parser-head_step-returns-then-is_empty {𝓁} :
+    parse-impl-Parser-head_step-returns-then-is_empty-goal {𝓁}
+parse-impl-Parser-head_step-returns-then-is_empty known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line-in-Headers.ensures.value in
+  let line = known.in-Some-take_head_line.field-0 in
+  let took : known.take_head_line-in-Headers.result ≡ Ok (Some line) =
+    known.in_ok-take_head_line-2.is ∙ ap (λ o. Ok o) known.in-Some-take_head_line.is in
+  let moved = th.2 line took in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line-in-Headers.new.pos = grind known.end-self in
+  let typed = fr_typed {𝓁} known.this-call _ known.loop-self.self-version known.framing_of-framing.result known.framing_of-framing.ensures.value in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     let empty : eqb (length line) 0 ≡ true =
+       sym known.is_empty-in-Headers.ensures.value ∙ known.if-is_empty-in-Headers.is in
+     let ended = h_end _ _ _ _ _ _ _ _ _ _ _ line _ at.2 known.in-Headers.is (sym (th.3 s.0) ∙ took) empty
+       (sym typed ∙ known.in_ok-framing.is) in
+     (rw known.take.ensures.taken
+        (rw known.take-then-is_empty.ensures.taken
+          (rw known.take-then-is_empty-2.ensures.taken
+            (rw (np ∙ moved.0) ended))),
+      grind known.end-self,
+      grind known.end-self,
+      grind (known.end-self, known.new-body.ensures.value),
+      grind (known.end-self, moved.1)))
+
+pub parse-impl-Parser-head_step-returns-then-len-max_headers {𝓁} :
+    parse-impl-Parser-head_step-returns-then-len-max_headers-goal {𝓁}
+parse-impl-Parser-head_step-returns-then-len-max_headers known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line-in-Headers.ensures.value in
+  let line = known.in-Some-take_head_line.field-0 in
+  let took : known.take_head_line-in-Headers.result ≡ Ok (Some line) =
+    known.in_ok-take_head_line-2.is ∙ ap (λ o. Ok o) known.in-Some-take_head_line.is in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line-in-Headers.new.pos = grind known.end-self in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     let full : eqb (length line) 0 ≡ false =
+       sym known.is_empty-in-Headers.ensures.value ∙ known.if-is_empty-in-Headers.is in
+     let many : leb known.args.self.old.limits.max_headers (length known.loop-self.self-headers.entries) ≡ true =
+       grind (known.len.ensures.value, known.if-len-max_headers.is) in
+     h_many _ _ _ _ _ _ _ _ _ _ _ line at.2 known.in-Headers.is (sym (th.3 s.0) ∙ took) full many)
+
+pub parse-impl-Parser-head_step-returns-in_err-name {𝓁} :
+    parse-impl-Parser-head_step-returns-in_err-name-goal {𝓁}
+parse-impl-Parser-head_step-returns-in_err-name known =
+  let inv = known.loop-self.invariant in
+  let th = known.take_head_line-in-Headers.ensures.value in
+  let line = known.in-Some-take_head_line.field-0 in
+  let took : known.take_head_line-in-Headers.result ≡ Ok (Some line) =
+    known.in_ok-take_head_line-2.is ∙ ap (λ o. Ok o) known.in-Some-take_head_line.is in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_head_line-in-Headers.new.pos = grind known.end-self in
+  let deref_is : known.deref-in-Headers.result.now ≡ line = known.deref-in-Headers.ensures.value in
+  let typed = fl_typed {𝓁} known.this-call known.deref-in-Headers.result known.parse_header_line-name.result known.parse_header_line-name.ensures.value in
+  let bad : field_line_t line ≡ Err known.in_err-name.field-0 =
+    subst (λ l. field_line_t l ≡ Err known.in_err-name.field-0) deref_is (sym typed ∙ known.in_err-name.is) in
+  (grind (known.end-self, th.0, inv.1),
+   omega (inv.2, th.1, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     let full : eqb (length line) 0 ≡ false =
+       sym known.is_empty-in-Headers.ensures.value ∙ known.if-is_empty-in-Headers.is in
+     let room : leb known.args.self.old.limits.max_headers (length known.loop-self.self-headers.entries) ≡ false =
+       grind (known.len.ensures.value, known.if-len-max_headers.is) in
+     h_bad _ _ _ _ _ _ _ _ _ _ _ line _ at.2 known.in-Headers.is (sym (th.3 s.0) ∙ took) full room bad)
+
+pub parse-impl-Parser-head_step-returns-in_default {𝓁} :
+    parse-impl-Parser-head_step-returns-in_default-goal {𝓁}
+parse-impl-Parser-head_step-returns-in_default known =
+  let inv = known.loop-self.invariant in
+  let np : known.args.self.new.input.pos ≡ known.loop-self.self-input.pos = grind known.end-self in
+  let st = known.loop-self.self-state in
+  let not_rl : st ≡ RequestLine → ⊥ = λ e.
+    elim known.in_default.is [
+      | inl w ↦ grind only (w.is, e)
+      | inr (inl w) ↦ grind only (w.is, e)
+      | inr (inr (inl w)) ↦ grind only (w.is, e)
+      | inr (inr (inr (inl w))) ↦ grind only (w.is, e)
+      | inr (inr (inr (inr (inl w)))) ↦ grind only (w.is, e)
+      | inr (inr (inr (inr (inr w)))) ↦ grind only (w.is, e)
+    ] in
+  let not_h : st ≡ Headers → ⊥ = λ e.
+    elim known.in_default.is [
+      | inl w ↦ grind only (w.is, e)
+      | inr (inl w) ↦ grind only (w.is, e)
+      | inr (inr (inl w)) ↦ grind only (w.is, e)
+      | inr (inr (inr (inl w))) ↦ grind only (w.is, e)
+      | inr (inr (inr (inr (inl w)))) ↦ grind only (w.is, e)
+      | inr (inr (inr (inr (inr w)))) ↦ grind only (w.is, e)
+    ] in
+  (grind (known.end-self, inv.1),
+   omega (inv.2, np),
+   grind known.end-self,
+   grind known.end-self,
+   λ z0.
+     let s = inv.5 z0 in
+     let at = head_at s.1.0 s.1.1 s.1.2 in
+     other_state _ _ _ _ _ _ _ _ _ _ _ at.2 not_rl not_h)
+
+pub parse-impl-Parser-head_step-loop-self-preserved-2 {𝓁} :
+    parse-impl-Parser-head_step-loop-self-preserved-2-goal {𝓁}
+parse-impl-Parser-head_step-loop-self-preserved-2 known =
+  let inv = known.loop-self.invariant in
+  elim known.match-state.branch [
+    | inl way ↦
+        let th = way.take_head_line.ensures.value in
+        let line = way.in-Some.field-0 in
+        let took : way.take_head_line.result ≡ Ok (Some line) =
+          way.in_ok-take_head_line.is ∙ ap (λ o. Ok o) way.in-Some.is in
+        let moved = th.2 line took in
+        let inside : way.borrow-take_head_line.new.pos ≤ length way.borrow-take_head_line.new.buf =
+          way.ranges-returned-self-input.self-input-invariant.cursor in
+        let ii = way.self-input-is in
+        (subst (λ i. i.pos ≤ length i.buf) (sym ii) inside,
+         ap (λ i. i.buf) ii ∙ th.0 ∙ inv.1,
+         omega (inv.2, th.1, ap (λ i. i.pos) ii),
+         refl,
+         refl,
+         λ z0.
+           let s = inv.5 z0 in
+           let at = head_at s.1.0 s.1.1 s.1.2 in
+           let full : eqb (length line) 0 ≡ false = sym way.is_empty.ensures.value ∙ way.if-is_empty.is in
+           let deref_is : way.deref.result.now ≡ line = way.deref.ensures.value in
+           let typed = rl_typed {𝓁} known.this-call way.deref.result way.parse_request_line-method.result way.parse_request_line-method.ensures.value in
+           let good : request_line_t line ≡ Ok way.in_ok-method.field-0 =
+             subst (λ l. request_line_t l ≡ Ok way.in_ok-method.field-0) deref_is
+               (sym typed ∙ way.in_ok-method.is) in
+           let step = rl_ok _ _ _ _ _ _ _ _ _ _ _ line _ at.2 way.in-RequestLine.is (sym (th.3 s.0) ∙ took)
+             full good in
+           (ap (λ i. i.scanned) ii ∙ moved.1,
+            (at.0,
+             omega (at.1, moved.0, ap length th.0, inside, ap (λ i. i.pos) ii, ap (λ i. length i.buf) ii),
+             rw ii (rw th.0 (rw moved.0 (rw way.self-head_bytes-is (rw moved.2
+               (rw way.self-state-is (rw way.self-method-is (rw way.self-target-is (rw way.self-version-is
+                 (rw way.self-headers-entries-is (rw way.new-headers.ensures.value step)))))))))))))
+    | inr way ↦
+        let th = way.take_head_line-in-Headers.ensures.value in
+        let line = way.in-Some-take_head_line.field-0 in
+        let took : way.take_head_line-in-Headers.result ≡ Ok (Some line) =
+          way.in_ok-take_head_line-2.is ∙ ap (λ o. Ok o) way.in-Some-take_head_line.is in
+        let moved = th.2 line took in
+        let inside : way.borrow-take_head_line-in-Headers.new.pos
+            ≤ length way.borrow-take_head_line-in-Headers.new.buf =
+          way.ranges-returned-self-input.self-input-invariant.cursor in
+        let ii = way.self-input-is in
+        (subst (λ i. i.pos ≤ length i.buf) (sym ii) inside,
+         ap (λ i. i.buf) ii ∙ th.0 ∙ inv.1,
+         omega (inv.2, th.1, ap (λ i. i.pos) ii),
+         refl,
+         refl,
+         λ z0.
+           let s = inv.5 z0 in
+           let at = head_at s.1.0 s.1.1 s.1.2 in
+           let full : eqb (length line) 0 ≡ false =
+             sym way.is_empty-in-Headers.ensures.value ∙ way.if-is_empty-in-Headers.is in
+           let room : leb known.args.self.old.limits.max_headers (length known.loop-self.self-headers.entries) ≡ false =
+             grind (way.len.ensures.value, way.if-len-max_headers.is) in
+           let deref_is : way.deref-in-Headers.result.now ≡ line = way.deref-in-Headers.ensures.value in
+           let typed = fl_typed {𝓁} known.this-call way.deref-in-Headers.result way.parse_header_line-name.result way.parse_header_line-name.ensures.value in
+           let good : field_line_t line ≡ Ok way.in_ok-name.field-0 =
+             subst (λ l. field_line_t l ≡ Ok way.in_ok-name.field-0) deref_is (sym typed ∙ way.in_ok-name.is) in
+           let step = h_ok _ _ _ _ _ _ _ _ _ _ _ line _ at.2 way.in-Headers.is (sym (th.3 s.0) ∙ took)
+             full room good in
+           (ap (λ i. i.scanned) ii ∙ moved.1,
+            (at.0,
+             omega (at.1, moved.0, ap length th.0, inside, ap (λ i. i.pos) ii, ap (λ i. length i.buf) ii),
+             rw ii (rw th.0 (rw moved.0 (rw way.self-head_bytes-is (rw moved.2
+               (rw way.self-state-is (rw way.self-method-is (rw way.self-target-is (rw way.self-version-is
+                 (rw way.self-headers-entries-is (rw way.push.ensures.value step)))))))))))))
+  ]
+
+-- ---- The body rule, one step at a time
+
+pub body_at : {lim : parse-Limits-Value} {limit : ℕ} {f : parse-Framing-Value} {buf : List ℕ} {pos : ℕ}
+    {st : parse-State-Value} {got : List ℕ} {R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value}
+    (n : ℕ) → body_measure buf pos st < n → body_from n lim limit f buf pos st got ≡ R
+    → (g : ℕ) × (body_measure buf pos st ≤ g) × (body_from (suc g) lim limit f buf pos st got ≡ R)
+body_at zero lt eq = absurd (omega lt)
+body_at (suc g) lt eq = (g, omega lt, eq)
+
+-- A step to a smaller measure keeps the fuel-carrying relation.
+carry : {lim : parse-Limits-Value} {limit : ℕ} {f : parse-Framing-Value}
+    {R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value}
+    (b0 : List ℕ) (p0 : ℕ) (st0 : parse-State-Value) (got0 : List ℕ)
+    (b1 : List ℕ) (p1 : ℕ) (st1 : parse-State-Value) (got1 : List ℕ)
+    → body_measure b1 p1 st1 < body_measure b0 p0 st0
+    → (n : ℕ) × (body_measure b0 p0 st0 < n) × (body_from n lim limit f b0 p0 st0 got0 ≡ R)
+    → ((g : ℕ) → body_from (suc g) lim limit f b0 p0 st0 got0 ≡ R → body_from g lim limit f b1 p1 st1 got1 ≡ R)
+    → (n : ℕ) × (body_measure b1 p1 st1 < n) × (body_from n lim limit f b1 p1 st1 got1 ≡ R)
+carry b0 p0 st0 got0 b1 p1 st1 got1 m s step =
+  let at = body_at s.0 s.1 s.2 in
+  (at.0, omega (m, at.1), step at.0 at.2)
+
+b_idle1 : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ RequestLine
+    → R ≡ Ok None
+unfolding body_from
+b_idle1 g lim limit f buf pos st got R at is =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok None) (sym is) refl
+
+b_idle2 : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ Headers
+    → R ≡ Ok None
+unfolding body_from
+b_idle2 g lim limit f buf pos st got R at is =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok None) (sym is) refl
+
+b_plain : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ BodyStart
+    → f ≡ framing-None
+    → R ≡ Ok (Some (got, pos))
+unfolding body_from
+b_plain g lim limit f buf pos st got R at is isf =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok (Some (got, pos))) (sym is)
+    (subst (λ fr. body_from (suc g) lim limit fr buf pos BodyStart got ≡ Ok (Some (got, pos))) (sym isf) refl)
+
+b_chunked : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ BodyStart
+    → f ≡ Chunked
+    → body_from g lim limit f buf pos ChunkSize got ≡ R
+unfolding body_from
+b_chunked g lim limit f buf pos st got R at is isf =
+  sym (subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ body_from g lim limit f buf pos ChunkSize got)
+         (sym is)
+         (subst (λ fr. body_from (suc g) lim limit fr buf pos BodyStart got
+                       ≡ body_from g lim limit fr buf pos ChunkSize got) (sym isf) refl))
+    ∙ at
+
+b_len_err : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (n : ℕ) (e : parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ BodyStart
+    → f ≡ Length n
+    → fits n limit 0 ≡ Err e
+    → R ≡ Err e
+unfolding body_from
+b_len_err g lim limit f buf pos st got R n e at is isf fe =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Err e) (sym is)
+    (subst (λ fr. body_from (suc g) lim limit fr buf pos BodyStart got ≡ Err e) (sym isf) (rw fe refl))
+
+b_len_ok : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (n r : ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ BodyStart
+    → f ≡ Length n
+    → fits n limit 0 ≡ Ok r
+    → body_from g lim limit f buf pos (Fixed r) got ≡ R
+unfolding body_from
+b_len_ok g lim limit f buf pos st got R n r at is isf fe =
+  sym (subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ body_from g lim limit f buf pos (Fixed r) got)
+         (sym is)
+         (subst (λ fr. body_from (suc g) lim limit fr buf pos BodyStart got
+                       ≡ body_from g lim limit fr buf pos (Fixed r) got) (sym isf) (rw fe refl)))
+    ∙ at
+
+b_fix_short : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (r : ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ Fixed r
+    → ltb (length (drop pos buf)) r ≡ true
+    → R ≡ Ok None
+unfolding body_from
+b_fix_short g lim limit f buf pos st got R r at is lt =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok None) (sym is) (rw lt refl)
+
+b_fix_done : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (r : ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ Fixed r
+    → ltb (length (drop pos buf)) r ≡ false
+    → R ≡ Ok (Some (got ++ take r (drop pos buf), pos + r))
+unfolding body_from
+b_fix_done g lim limit f buf pos st got R r at is lt =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got
+                       ≡ Ok (Some (got ++ take r (drop pos buf), pos + r))) (sym is) (rw lt refl)
+
+b_cs_err : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (e : parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkSize
+    → line_of (drop pos buf) 16 BadChunkSize ≡ Err e
+    → R ≡ Err e
+unfolding body_from
+b_cs_err g lim limit f buf pos st got R e at is hl =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Err e) (sym is) (rw hl refl)
+
+b_cs_none : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkSize
+    → line_of (drop pos buf) 16 BadChunkSize ≡ Ok None
+    → R ≡ Ok None
+unfolding body_from
+b_cs_none g lim limit f buf pos st got R at is hl =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok None) (sym is) (rw hl refl)
+
+b_cs_bad : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (line : List ℕ) (e : parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkSize
+    → line_of (drop pos buf) 16 BadChunkSize ≡ Ok (Some line)
+    → chunk_size_t line ≡ Err e
+    → R ≡ Err e
+unfolding body_from
+b_cs_bad g lim limit f buf pos st got R line e at is hl bad =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Err e) (sym is) (rw hl (rw bad refl))
+
+b_cs_zero : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (line : List ℕ) (size : ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkSize
+    → line_of (drop pos buf) 16 BadChunkSize ≡ Ok (Some line)
+    → chunk_size_t line ≡ Ok size
+    → eqb size 0 ≡ true
+    → body_from g lim limit f buf (pos + length line + 2) Trailer got ≡ R
+unfolding body_from
+b_cs_zero g lim limit f buf pos st got R line size at is hl good z =
+  sym (subst (λ s. body_from (suc g) lim limit f buf pos s got
+                   ≡ body_from g lim limit f buf (pos + length line + 2) Trailer got)
+         (sym is) (rw hl (rw good (rw z refl))))
+    ∙ at
+
+b_cs_big : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (line : List ℕ) (size : ℕ) (e : parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkSize
+    → line_of (drop pos buf) 16 BadChunkSize ≡ Ok (Some line)
+    → chunk_size_t line ≡ Ok size
+    → eqb size 0 ≡ false
+    → fits size limit (length got) ≡ Err e
+    → R ≡ Err e
+unfolding body_from
+b_cs_big g lim limit f buf pos st got R line size e at is hl good nz fe =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Err e) (sym is)
+    (rw hl (rw good (rw nz (rw fe refl))))
+
+b_cs_ok : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (line : List ℕ) (size r : ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkSize
+    → line_of (drop pos buf) 16 BadChunkSize ≡ Ok (Some line)
+    → chunk_size_t line ≡ Ok size
+    → eqb size 0 ≡ false
+    → fits size limit (length got) ≡ Ok r
+    → body_from g lim limit f buf (pos + length line + 2) (ChunkData r) got ≡ R
+unfolding body_from
+b_cs_ok g lim limit f buf pos st got R line size r at is hl good nz fe =
+  sym (subst (λ s. body_from (suc g) lim limit f buf pos s got
+                   ≡ body_from g lim limit f buf (pos + length line + 2) (ChunkData r) got)
+         (sym is) (rw hl (rw good (rw nz (rw fe refl)))))
+    ∙ at
+
+b_cd_short : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (r : ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkData r
+    → ltb (length (drop pos buf)) r ≡ true
+    → R ≡ Ok None
+unfolding body_from
+b_cd_short g lim limit f buf pos st got R r at is lt =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok None) (sym is) (rw lt refl)
+
+b_cd_ok : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (r : ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkData r
+    → ltb (length (drop pos buf)) r ≡ false
+    → body_from g lim limit f buf (pos + r) ChunkEnd (got ++ take r (drop pos buf)) ≡ R
+unfolding body_from
+b_cd_ok g lim limit f buf pos st got R r at is lt =
+  sym (subst (λ s. body_from (suc g) lim limit f buf pos s got
+                   ≡ body_from g lim limit f buf (pos + r) ChunkEnd (got ++ take r (drop pos buf)))
+         (sym is) (rw lt refl))
+    ∙ at
+
+b_ce_ok : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkEnd
+    → eqb (crlf_end (drop pos buf)) 0 ≡ true
+    → body_from g lim limit f buf (pos + 2) ChunkSize got ≡ R
+unfolding body_from
+b_ce_ok g lim limit f buf pos st got R at is e0 =
+  sym (subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ body_from g lim limit f buf (pos + 2) ChunkSize got)
+         (sym is) (rw e0 refl))
+    ∙ at
+
+b_ce_short : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkEnd
+    → eqb (crlf_end (drop pos buf)) 0 ≡ false
+    → eqb (crlf_end (drop pos buf)) 1 ≡ true
+    → R ≡ Ok None
+unfolding body_from
+b_ce_short g lim limit f buf pos st got R at is e0 e1 =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok None) (sym is) (rw e0 (rw e1 refl))
+
+b_ce_bad : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ ChunkEnd
+    → eqb (crlf_end (drop pos buf)) 0 ≡ false
+    → eqb (crlf_end (drop pos buf)) 1 ≡ false
+    → R ≡ Err BadChunkEnd
+unfolding body_from
+b_ce_bad g lim limit f buf pos st got R at is e0 e1 =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Err BadChunkEnd) (sym is) (rw e0 (rw e1 refl))
+
+b_tr_err : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (e : parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ Trailer
+    → line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Err e
+    → R ≡ Err e
+unfolding body_from
+b_tr_err g lim limit f buf pos st got R e at is hl =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Err e) (sym is) (rw hl refl)
+
+b_tr_none : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ Trailer
+    → line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok None
+    → R ≡ Ok None
+unfolding body_from
+b_tr_none g lim limit f buf pos st got R at is hl =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok None) (sym is) (rw hl refl)
+
+b_tr_full : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (line : List ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ Trailer
+    → line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ false
+    → R ≡ Err Trailers
+unfolding body_from
+b_tr_full g lim limit f buf pos st got R line at is hl full =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Err Trailers) (sym is) (rw hl (rw full refl))
+
+b_tr_end : (g : ℕ) (lim : parse-Limits-Value) (limit : ℕ) (f : parse-Framing-Value) (buf : List ℕ) (pos : ℕ)
+    (st : parse-State-Value) (got : List ℕ) (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    (line : List ℕ)
+    → body_from (suc g) lim limit f buf pos st got ≡ R
+    → st ≡ Trailer
+    → line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some line)
+    → eqb (length line) 0 ≡ true
+    → R ≡ Ok (Some (got, pos + length line + 2))
+unfolding body_from
+b_tr_end g lim limit f buf pos st got R line at is hl empty =
+  sym at ∙ subst (λ s. body_from (suc g) lim limit f buf pos s got ≡ Ok (Some (got, pos + length line + 2)))
+    (sym is) (rw hl (rw empty refl))
+
+-- The measure falls on every step the loop takes.
+m_step : (b0 b1 : List ℕ) (p0 p1 : ℕ) (st0 st1 : parse-State-Value)
+    → b1 ≡ b0 → p0 ≤ p1 → body_rank st1 < body_rank st0
+    → body_measure b1 p1 st1 < body_measure b0 p0 st0
+m_step b0 b1 p0 p1 st0 st1 eb le lt = omega (ap length eb, le, lt)
+
+m_crlf : (b0 b1 : List ℕ) (p0 p1 : ℕ) (st0 st1 : parse-State-Value)
+    → b1 ≡ b0 → p1 ≡ p0 + 2 → p0 + 2 ≤ length b0 → body_rank st0 ≡ 3 → body_rank st1 ≡ 5
+    → body_measure b1 p1 st1 < body_measure b0 p0 st0
+m_crlf b0 b1 p0 p1 st0 st1 eb ep fit r0 r1 = omega (ap length eb, ep, fit, r0, r1)
+
+-- ---- The body loop
+
+pub parse-impl-Parser-body_step-returns-in-RequestLine {𝓁} :
+    parse-impl-Parser-body_step-returns-in-RequestLine-goal {𝓁}
+parse-impl-Parser-body_step-returns-in-RequestLine known =
+  let inv = known.loop-self.invariant in
+  let np : known.args.self.new.input.pos ≡ known.loop-self.self-input.pos = grind known.end-self in
+  (grind (known.end-self, inv.1),
+   omega (inv.2, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     elim known.in-RequestLine.is [
+       inl w ↦ b_idle1 _ _ _ _ _ _ _ _ _ at.2 w.is
+     | inr w ↦ b_idle2 _ _ _ _ _ _ _ _ _ at.2 w.is
+     ])
+
+pub parse-impl-Parser-body_step-returns-in-None {𝓁} : parse-impl-Parser-body_step-returns-in-None-goal {𝓁}
+parse-impl-Parser-body_step-returns-in-None known =
+  let inv = known.loop-self.invariant in
+  let np : known.args.self.new.input.pos ≡ known.loop-self.self-input.pos = grind known.end-self in
+  (grind (known.end-self, inv.1),
+   omega (inv.2, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     rw known.take.ensures.taken
+       (rw np (b_plain _ _ _ _ _ _ _ _ _ at.2 known.in-BodyStart.is known.in-None.is)))
+
+pub parse-impl-Parser-body_step-returns-in_err-remaining {𝓁} :
+    parse-impl-Parser-body_step-returns-in_err-remaining-goal {𝓁}
+parse-impl-Parser-body_step-returns-in_err-remaining known =
+  let inv = known.loop-self.invariant in
+  let np : known.args.self.new.input.pos ≡ known.loop-self.self-input.pos = grind known.end-self in
+  (grind (known.end-self, inv.1),
+   omega (inv.2, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_len_err _ _ _ _ _ _ _ _ _ _ _ at.2 known.in-BodyStart.is known.in-Length.is
+       (sym known.fits-remaining.ensures.value ∙ known.in_err-remaining.is))
+
+pub parse-impl-Parser-body_step-returns-then-left-gt0 {𝓁} :
+    parse-impl-Parser-body_step-returns-then-left-gt0-goal {𝓁}
+parse-impl-Parser-body_step-returns-then-left-gt0 known =
+  let inv = known.loop-self.invariant in
+  let td = known.take_data-left.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_data.new.pos = grind known.end-self in
+  let cases : (known.in-Fixed.remaining ≤ length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf))
+      ⊎ (length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) < known.in-Fixed.remaining) =
+    omega in
+  let lt : length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) < known.in-Fixed.remaining =
+    elim cases [
+      inl le ↦ absurd (omega ((td.6 le).0, known.if-left-gt0.is))
+    | inr l ↦ l
+    ] in
+  (grind (known.end-self, td.0, inv.1),
+   omega (inv.2, td.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_fix_short _ _ _ _ _ _ _ _ _ _ at.2 known.in-Fixed.is ((ltb-eq-true_iff _ _).1 lt))
+
+pub parse-impl-Parser-body_step-returns-in-Fixed {𝓁} : parse-impl-Parser-body_step-returns-in-Fixed-goal {𝓁}
+parse-impl-Parser-body_step-returns-in-Fixed known =
+  let inv = known.loop-self.invariant in
+  let td = known.take_data-left.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_data.new.pos = grind known.end-self in
+  let cases : (known.in-Fixed.remaining ≤ length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf))
+      ⊎ (length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) < known.in-Fixed.remaining) =
+    omega in
+  let ge : known.in-Fixed.remaining ≤ length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) =
+    elim cases [
+      inl le ↦ le
+    | inr l ↦ absurd (omega (td.5 l, known.if-left-gt0.is))
+    ] in
+  let d = td.6 ge in
+  (grind (known.end-self, td.0, inv.1),
+   omega (inv.2, td.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     rw known.take-in-Fixed.ensures.taken
+       (rw d.2 (rw np (rw d.1
+         (b_fix_done _ _ _ _ _ _ _ _ _ _ at.2 known.in-Fixed.is ((ltb-eq-false_iff _ _).1 ge))))))
+
+pub parse-impl-Parser-body_step-returns-in_err-take_line {𝓁} :
+    parse-impl-Parser-body_step-returns-in_err-take_line-goal {𝓁}
+parse-impl-Parser-body_step-returns-in_err-take_line known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line.new.pos = grind known.end-self in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_cs_err _ _ _ _ _ _ _ _ _ _ at.2 known.in-ChunkSize.is (sym (tl.3 s.0) ∙ known.in_err-take_line.is))
+
+pub parse-impl-Parser-body_step-returns-in-None-2 {𝓁} : parse-impl-Parser-body_step-returns-in-None-2-goal {𝓁}
+parse-impl-Parser-body_step-returns-in-None-2 known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line.new.pos = grind known.end-self in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_cs_none _ _ _ _ _ _ _ _ _ at.2 known.in-ChunkSize.is
+       (sym (tl.3 s.0) ∙ known.in_ok-take_line.is ∙ ap (λ o. Ok o) known.in-None-take_line.is))
+
+pub parse-impl-Parser-body_step-returns-in_err-size {𝓁} : parse-impl-Parser-body_step-returns-in_err-size-goal {𝓁}
+parse-impl-Parser-body_step-returns-in_err-size known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line.ensures.value in
+  let line = known.in-Some.field-0 in
+  let took : known.take_line.result ≡ Ok (Some line) =
+    known.in_ok-take_line.is ∙ ap (λ o. Ok o) known.in-Some.is in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line.new.pos = grind known.end-self in
+  let deref_is : known.deref.result.now ≡ line = known.deref.ensures.value in
+  let typed = cs_typed {𝓁} known.this-call known.deref.result known.parse_chunk_size-size.result
+    known.parse_chunk_size-size.ensures.value in
+  let bad : chunk_size_t line ≡ Err known.in_err-size.field-0 =
+    subst (λ l. chunk_size_t l ≡ Err known.in_err-size.field-0) deref_is (sym typed ∙ known.in_err-size.is) in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_cs_bad _ _ _ _ _ _ _ _ _ line _ at.2 known.in-ChunkSize.is (sym (tl.3 s.0) ∙ took) bad)
+
+pub parse-impl-Parser-body_step-returns-in_err-remaining-2 {𝓁} :
+    parse-impl-Parser-body_step-returns-in_err-remaining-2-goal {𝓁}
+parse-impl-Parser-body_step-returns-in_err-remaining-2 known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line.ensures.value in
+  let line = known.in-Some.field-0 in
+  let took : known.take_line.result ≡ Ok (Some line) =
+    known.in_ok-take_line.is ∙ ap (λ o. Ok o) known.in-Some.is in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line.new.pos = grind known.end-self in
+  let deref_is : known.deref.result.now ≡ line = known.deref.ensures.value in
+  let typed = cs_typed {𝓁} known.this-call known.deref.result known.parse_chunk_size-size.result
+    known.parse_chunk_size-size.ensures.value in
+  let good : chunk_size_t line ≡ Ok known.in_ok-size.field-0 =
+    subst (λ l. chunk_size_t l ≡ Ok known.in_ok-size.field-0) deref_is (sym typed ∙ known.in_ok-size.is) in
+  let nz : eqb known.in_ok-size.field-0 0 ≡ false = (eqb-eq-false_iff _ _).1 known.if-size-eq0.is in
+  let fe : fits known.in_ok-size.field-0 known.args.limit (length known.loop-self.self-body)
+      ≡ Err known.in_err-remaining-2.field-0 =
+    subst (λ h. fits known.in_ok-size.field-0 known.args.limit h ≡ Err known.in_err-remaining-2.field-0)
+      known.len.ensures.value
+      (sym known.fits-remaining-else-size-eq0.ensures.value ∙ known.in_err-remaining-2.is) in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_cs_big _ _ _ _ _ _ _ _ _ line _ _ at.2 known.in-ChunkSize.is (sym (tl.3 s.0) ∙ took) good nz fe)
+
+pub parse-impl-Parser-body_step-returns-then-left-gt0-2 {𝓁} :
+    parse-impl-Parser-body_step-returns-then-left-gt0-2-goal {𝓁}
+parse-impl-Parser-body_step-returns-then-left-gt0-2 known =
+  let inv = known.loop-self.invariant in
+  let td = known.take_data-left-in-ChunkData.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_data-in-ChunkData.new.pos = grind known.end-self in
+  let cases : (known.in-ChunkData.remaining ≤ length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf))
+      ⊎ (length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) < known.in-ChunkData.remaining) =
+    omega in
+  let lt : length (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) < known.in-ChunkData.remaining =
+    elim cases [
+      inl le ↦ absurd (omega ((td.6 le).0, known.if-left-gt0-in-ChunkData.is))
+    | inr l ↦ l
+    ] in
+  (grind (known.end-self, td.0, inv.1),
+   omega (inv.2, td.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_cd_short _ _ _ _ _ _ _ _ _ _ at.2 known.in-ChunkData.is ((ltb-eq-true_iff _ _).1 lt))
+
+pub parse-impl-Parser-body_step-returns-then-end-eq1 {𝓁} :
+    parse-impl-Parser-body_step-returns-then-end-eq1-goal {𝓁}
+parse-impl-Parser-body_step-returns-then-end-eq1 known =
+  let inv = known.loop-self.invariant in
+  let np : known.args.self.new.input.pos ≡ known.loop-self.self-input.pos = grind known.end-self in
+  let c : known.crlf_end-end.result ≡ crlf_end (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) =
+    known.crlf_end-end.ensures.value ∙ ap crlf_end known.rest.ensures.value in
+  let e1 : eqb (crlf_end (drop known.loop-self.self-input.pos known.loop-self.self-input.buf)) 1 ≡ true =
+    (eqb-eq-true_iff _ _).1 (sym c ∙ known.if-end-eq1.is) in
+  let e0 : eqb (crlf_end (drop known.loop-self.self-input.pos known.loop-self.self-input.buf)) 0 ≡ false =
+    (eqb-eq-false_iff _ _).1 (λ z. omega (z, c, known.if-end-eq1.is)) in
+  (grind (known.end-self, inv.1),
+   omega (inv.2, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_ce_short _ _ _ _ _ _ _ _ _ at.2 known.in-ChunkEnd.is e0 e1)
+
+pub parse-impl-Parser-body_step-returns-then-end-ne0 {𝓁} :
+    parse-impl-Parser-body_step-returns-then-end-ne0-goal {𝓁}
+parse-impl-Parser-body_step-returns-then-end-ne0 known =
+  let inv = known.loop-self.invariant in
+  let np : known.args.self.new.input.pos ≡ known.loop-self.self-input.pos = grind known.end-self in
+  let c : known.crlf_end-end.result ≡ crlf_end (drop known.loop-self.self-input.pos known.loop-self.self-input.buf) =
+    known.crlf_end-end.ensures.value ∙ ap crlf_end known.rest.ensures.value in
+  let e1 : eqb (crlf_end (drop known.loop-self.self-input.pos known.loop-self.self-input.buf)) 1 ≡ false =
+    (eqb-eq-false_iff _ _).1 (λ z. known.if-end-eq1.is (c ∙ z)) in
+  let e0 : eqb (crlf_end (drop known.loop-self.self-input.pos known.loop-self.self-input.buf)) 0 ≡ false =
+    (eqb-eq-false_iff _ _).1 (λ z. known.if-end-ne0.is (c ∙ z)) in
+  (grind (known.end-self, inv.1),
+   omega (inv.2, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_ce_bad _ _ _ _ _ _ _ _ _ at.2 known.in-ChunkEnd.is e0 e1)
+
+pub parse-impl-Parser-body_step-returns-in_err-take_line-2 {𝓁} :
+    parse-impl-Parser-body_step-returns-in_err-take_line-2-goal {𝓁}
+parse-impl-Parser-body_step-returns-in_err-take_line-2 known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line-in-Trailer.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line-in-Trailer.new.pos = grind known.end-self in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_tr_err _ _ _ _ _ _ _ _ _ _ at.2 known.in-Trailer.is (sym (tl.3 s.0) ∙ known.in_err-take_line-2.is))
+
+pub parse-impl-Parser-body_step-returns-in-None-3 {𝓁} : parse-impl-Parser-body_step-returns-in-None-3-goal {𝓁}
+parse-impl-Parser-body_step-returns-in-None-3 known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line-in-Trailer.ensures.value in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line-in-Trailer.new.pos = grind known.end-self in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_tr_none _ _ _ _ _ _ _ _ _ at.2 known.in-Trailer.is
+       (sym (tl.3 s.0) ∙ known.in_ok-take_line-2.is ∙ ap (λ o. Ok o) known.in-None-take_line-2.is))
+
+pub parse-impl-Parser-body_step-returns-then-not-is_empty {𝓁} :
+    parse-impl-Parser-body_step-returns-then-not-is_empty-goal {𝓁}
+parse-impl-Parser-body_step-returns-then-not-is_empty known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line-in-Trailer.ensures.value in
+  let line = known.in-Some-take_line.field-0 in
+  let took : known.take_line-in-Trailer.result ≡ Ok (Some line) =
+    known.in_ok-take_line-2.is ∙ ap (λ o. Ok o) known.in-Some-take_line.is in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line-in-Trailer.new.pos = grind known.end-self in
+  let full : eqb (length line) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-not-is_empty.is in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     b_tr_full _ _ _ _ _ _ _ _ _ line at.2 known.in-Trailer.is (sym (tl.3 s.0) ∙ took) full)
+
+pub parse-impl-Parser-body_step-returns-in-Trailer {𝓁} : parse-impl-Parser-body_step-returns-in-Trailer-goal {𝓁}
+parse-impl-Parser-body_step-returns-in-Trailer known =
+  let inv = known.loop-self.invariant in
+  let tl = known.take_line-in-Trailer.ensures.value in
+  let line = known.in-Some-take_line.field-0 in
+  let took : known.take_line-in-Trailer.result ≡ Ok (Some line) =
+    known.in_ok-take_line-2.is ∙ ap (λ o. Ok o) known.in-Some-take_line.is in
+  let moved = tl.2 line took in
+  let np : known.args.self.new.input.pos ≡ known.borrow-take_line-in-Trailer.new.pos = grind known.end-self in
+  let empty : eqb (length line) 0 ≡ true = sym known.is_empty.ensures.value ∙ known.if-not-is_empty.is in
+  (grind (known.end-self, tl.0, inv.1),
+   omega (inv.2, tl.1, np),
+   λ z0.
+     let s = inv.4 z0 in
+     let at = body_at s.1.0 s.1.1 s.1.2 in
+     rw known.take-in-Trailer.ensures.taken
+       (rw np (rw moved.0
+         (b_tr_end _ _ _ _ _ _ _ _ _ line at.2 known.in-Trailer.is (sym (tl.3 s.0) ∙ took) empty))))
+
+pub parse-impl-Parser-body_step-loop-self-preserved {𝓁} :
+    parse-impl-Parser-body_step-loop-self-preserved-goal {𝓁}
+parse-impl-Parser-body_step-loop-self-preserved known =
+  let inv = known.loop-self.invariant in
+  let b0 = known.loop-self.self-input.buf in
+  let p0 = known.loop-self.self-input.pos in
+  let st0 = known.loop-self.self-state in
+  let got0 = known.loop-self.self-body in
+  elim known.match-state.branch [
+    inl way ↦
+      elim way.match-framing.branch [
+        inl w2 ↦
+          let r0 : body_rank st0 ≡ 6 = ap body_rank way.in-BodyStart.is in
+          let r1 : body_rank ChunkSize ≡ 5 = refl in
+          rw way.self-input-is (rw way.self-body-is (rw way.self-state-is (rw w2.self-state-is
+            (inv.0, inv.1, inv.2, refl,
+             λ z0.
+               let s = inv.4 z0 in
+               (s.0,
+                carry b0 p0 st0 got0 b0 p0 ChunkSize got0
+                  (m_step b0 b0 p0 p0 st0 ChunkSize refl (omega) (omega (r0, r1))) s.1
+                  (λ g a. b_chunked g _ _ _ _ _ _ _ _ a way.in-BodyStart.is w2.in-Chunked.is))))))
+      | inr w2 ↦
+          let r0 : body_rank st0 ≡ 6 = ap body_rank way.in-BodyStart.is in
+          let r1 : body_rank (Fixed w2.in_ok-remaining.field-0) ≡ 1 = refl in
+          rw way.self-input-is (rw way.self-body-is (rw way.self-state-is (rw w2.self-state-is
+            (inv.0, inv.1, inv.2, refl,
+             λ z0.
+               let s = inv.4 z0 in
+               (s.0,
+                carry b0 p0 st0 got0 b0 p0 (Fixed w2.in_ok-remaining.field-0) got0
+                  (m_step b0 b0 p0 p0 st0 (Fixed w2.in_ok-remaining.field-0) refl (omega) (omega (r0, r1))) s.1
+                  (λ g a. b_len_ok g _ _ _ _ _ _ _ _ _ _ a way.in-BodyStart.is w2.in-Length.is
+                     (sym w2.fits-remaining.ensures.value ∙ w2.in_ok-remaining.is)))))))
+      ]
+  | inr (inl way) ↦
+      let tl = way.take_line.ensures.value in
+      let line = way.in-Some.field-0 in
+      let took : way.take_line.result ≡ Ok (Some line) =
+        way.in_ok-take_line.is ∙ ap (λ o. Ok o) way.in-Some.is in
+      let moved = tl.2 line took in
+      let deref_is : way.deref.result.now ≡ line = way.deref.ensures.value in
+      let typed = cs_typed {𝓁} known.this-call way.deref.result way.parse_chunk_size-size.result
+        way.parse_chunk_size-size.ensures.value in
+      let good : chunk_size_t line ≡ Ok way.in_ok-size.field-0 =
+        subst (λ l. chunk_size_t l ≡ Ok way.in_ok-size.field-0) deref_is (sym typed ∙ way.in_ok-size.is) in
+      let b1 = way.borrow-take_line.new.buf in
+      let p1 = way.borrow-take_line.new.pos in
+      let inside : p1 ≤ length b1 = way.ranges-returned-self-input.self-input-invariant.cursor in
+      let r0 : body_rank st0 ≡ 5 = ap body_rank way.in-ChunkSize.is in
+      elim way.if-size-eq0.branch [
+        inl w2 ↦
+          let z : eqb way.in_ok-size.field-0 0 ≡ true = (eqb-eq-true_iff _ _).1 w2.if-size-eq0.is in
+          let r1 : body_rank Trailer ≡ 2 = refl in
+          rw way.self-input-is (rw way.self-body-is (rw way.self-state-is (rw w2.self-state-is
+            (inside, tl.0 ∙ inv.1, omega (inv.2, tl.1), refl,
+             λ z0.
+               let s = inv.4 z0 in
+               (moved.1,
+                carry b0 p0 st0 got0 b1 p1 Trailer got0
+                  (m_step b0 b1 p0 p1 st0 Trailer tl.0 tl.1 (omega (r0, r1))) s.1
+                  (λ g a. rw tl.0 (rw moved.0
+                     (b_cs_zero g _ _ _ _ _ _ _ _ line _ a way.in-ChunkSize.is (sym (tl.3 s.0) ∙ took) good z))))))))
+      | inr w2 ↦
+          let nz : eqb way.in_ok-size.field-0 0 ≡ false = (eqb-eq-false_iff _ _).1 w2.if-size-eq0.is in
+          let r = w2.in_ok-remaining-2.field-0 in
+          let r1 : body_rank (ChunkData r) ≡ 4 = refl in
+          let fe : fits way.in_ok-size.field-0 known.args.limit (length got0) ≡ Ok r =
+            subst (λ h. fits way.in_ok-size.field-0 known.args.limit h ≡ Ok r) w2.len.ensures.value
+              (sym w2.fits-remaining-else-size-eq0.ensures.value ∙ w2.in_ok-remaining-2.is) in
+          rw way.self-input-is (rw way.self-body-is (rw way.self-state-is (rw w2.self-state-is
+            (inside, tl.0 ∙ inv.1, omega (inv.2, tl.1), refl,
+             λ z0.
+               let s = inv.4 z0 in
+               (moved.1,
+                carry b0 p0 st0 got0 b1 p1 (ChunkData r) got0
+                  (m_step b0 b1 p0 p1 st0 (ChunkData r) tl.0 tl.1 (omega (r0, r1))) s.1
+                  (λ g a. rw tl.0 (rw moved.0
+                     (b_cs_ok g _ _ _ _ _ _ _ _ line _ _ a way.in-ChunkSize.is (sym (tl.3 s.0) ∙ took) good nz fe))))))))
+      ]
+  | inr (inr (inl way)) ↦
+      let td = way.take_data-left-in-ChunkData.ensures.value in
+      let cases : (way.in-ChunkData.remaining ≤ length (drop p0 b0)) ⊎ (length (drop p0 b0) < way.in-ChunkData.remaining) =
+        omega in
+      let ge : way.in-ChunkData.remaining ≤ length (drop p0 b0) =
+        elim cases [
+          inl le ↦ le
+        | inr l ↦ absurd (omega (td.5 l, way.if-left-gt0-in-ChunkData.is))
+        ] in
+      let d = td.6 ge in
+      let b1 = way.borrow-take_data-in-ChunkData.new.buf in
+      let p1 = way.borrow-take_data-in-ChunkData.new.pos in
+      let got1 = way.borrow-take_data-in-ChunkData-2.new in
+      let inside : p1 ≤ length b1 = way.ranges-returned-self-input.self-input-invariant.cursor in
+      let r0 : body_rank st0 ≡ 4 = ap body_rank way.in-ChunkData.is in
+      let r1 : body_rank ChunkEnd ≡ 3 = refl in
+      rw way.self-input-is (rw way.self-body-is (rw way.self-state-is
+        (inside, td.0 ∙ inv.1, omega (inv.2, td.1), refl,
+         λ z0.
+           let s = inv.4 z0 in
+           (td.4,
+            carry b0 p0 st0 got0 b1 p1 ChunkEnd got1
+              (m_step b0 b1 p0 p1 st0 ChunkEnd td.0 td.1 (omega (r0, r1))) s.1
+              (λ g a. rw td.0 (rw d.1 (rw d.2
+                 (b_cd_ok g _ _ _ _ _ _ _ _ _ a way.in-ChunkData.is ((ltb-eq-false_iff _ _).1 ge)))))))))
+  | inr (inr (inr way)) ↦
+      let c : way.crlf_end-end.result ≡ crlf_end (drop p0 b0) =
+        way.crlf_end-end.ensures.value ∙ ap crlf_end way.rest.ensures.value in
+      let e0 : eqb (crlf_end (drop p0 b0)) 0 ≡ true = (eqb-eq-true_iff _ _).1 (sym c ∙ way.if-end-ne0.is) in
+      let two : 2 ≤ length (drop p0 b0) =
+        subst (λ x. 2 ≤ length x) way.rest.ensures.value (way.crlf_end-end.ensures.unnamed-2 way.if-end-ne0.is) in
+      let fit : p0 + 2 ≤ length b0 = omega (two, length-drop p0 b0) in
+      let cs = way.consume.ensures.value in
+      let b1 = way.borrow-consume.new.buf in
+      let p1 = way.borrow-consume.new.pos in
+      let inside : p1 ≤ length b1 = way.ranges-returned-self-input.self-input-invariant.cursor in
+      let r0 : body_rank st0 ≡ 3 = ap body_rank way.in-ChunkEnd.is in
+      let r1 : body_rank ChunkSize ≡ 5 = refl in
+      rw way.self-input-is (rw way.self-body-is (rw way.self-state-is
+        (inside, cs.0 ∙ inv.1, omega (inv.2, cs.2), refl,
+         λ z0.
+           let s = inv.4 z0 in
+           (cs.1,
+            carry b0 p0 st0 got0 b1 p1 ChunkSize got0
+              (m_crlf b0 b1 p0 p1 st0 ChunkSize cs.0 (cs.3 fit) fit r0 r1) s.1
+              (λ g a. rw cs.0 (rw (cs.3 fit) (b_ce_ok g _ _ _ _ _ _ _ _ a way.in-ChunkEnd.is e0)))))))
+  ]
+
+-- ---- The whole request: `fed`, then the head, then the body
+
+fed_head : (lim : parse-Limits-Value) (input : List ℕ) (p : parse-Parser-Value)
+    (R : Result (Option (parse-Head-Value × ℕ)) parse-ParseError-Value)
+    → p.limits ≡ lim → p.input.buf ≡ input → p.input.pos ≡ 0 → p.state ≡ RequestLine → p.head_bytes ≡ 0
+    → p.method ≡ [] → p.target ≡ [] → p.version ≡ Http11 → p.headers.entries ≡ []
+    → head_from (suc (length p.input.buf - p.input.pos)) p.limits p.input.buf p.input.pos p.head_bytes p.state
+        p.method p.target p.version p.headers.entries ≡ R
+    → head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 [] ≡ R
+fed_head lim input p R el eb ep es eh em et ev ee h =
+  let h1 = rw ep at h in
+  let h2 = rw eb at h1 in
+  let h3 = rw el at h2 in
+  let h4 = rw es at h3 in
+  let h5 = rw eh at h4 in
+  let h6 = rw em at h5 in
+  let h7 = rw et at h6 in
+  let h8 = rw ev at h7 in
+  let z : length input - 0 ≡ length input = omega in
+  rw z at (rw ee at h8)
+
+body_cv : (lim : parse-Limits-Value) (limit : ℕ) (input : List ℕ) (p : parse-Parser-Value) (h : parse-Head-Value)
+    (R : Result (Option (List ℕ × ℕ)) parse-ParseError-Value)
+    → p.limits ≡ lim → p.input.buf ≡ input → p.state ≡ BodyStart → p.framing ≡ h.framing → p.body ≡ []
+    → body_from (suc (body_measure p.input.buf p.input.pos p.state)) p.limits limit p.framing p.input.buf
+        p.input.pos p.state p.body ≡ R
+    → body_from (suc (body_measure input p.input.pos BodyStart)) lim limit h.framing input p.input.pos BodyStart []
+      ≡ R
+body_cv lim limit input p h R el eb es ef eg d =
+  let d1 = rw eb at d in
+  let d2 = rw el at d1 in
+  let d3 = rw es at d2 in
+  let d4 = rw ef at d3 in
+  rw eg at d4
+
+req_head_err : (input : List ℕ) (lim : parse-Limits-Value) (limit : ℕ) (e : parse-ParseError-Value)
+    → head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 [] ≡ Err e
+    → request input lim limit ≡ Err e
+unfolding request
+req_head_err input lim limit e hh = rw hh refl
+
+req_head_none : (input : List ℕ) (lim : parse-Limits-Value) (limit : ℕ)
+    → head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 [] ≡ Ok None
+    → request input lim limit ≡ Ok None
+unfolding request
+req_head_none input lim limit hh = rw hh refl
+
+req_body_err : (input : List ℕ) (lim : parse-Limits-Value) (limit : ℕ) (h : parse-Head-Value) (p : ℕ)
+    (e : parse-ParseError-Value)
+    → head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 [] ≡ Ok (Some (h, p))
+    → body_from (suc (body_measure input p BodyStart)) lim limit h.framing input p BodyStart [] ≡ Err e
+    → request input lim limit ≡ Err e
+unfolding request
+req_body_err input lim limit h p e hh hb = rw hh (rw hb refl)
+
+req_body_none : (input : List ℕ) (lim : parse-Limits-Value) (limit : ℕ) (h : parse-Head-Value) (p : ℕ)
+    → head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 [] ≡ Ok (Some (h, p))
+    → body_from (suc (body_measure input p BodyStart)) lim limit h.framing input p BodyStart [] ≡ Ok None
+    → request input lim limit ≡ Ok None
+unfolding request
+req_body_none input lim limit h p hh hb = rw hh (rw hb refl)
+
+req_done : (input : List ℕ) (lim : parse-Limits-Value) (limit : ℕ) (h : parse-Head-Value) (p : ℕ)
+    (b : List ℕ) (q : ℕ)
+    → head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 [] ≡ Ok (Some (h, p))
+    → body_from (suc (body_measure input p BodyStart)) lim limit h.framing input p BodyStart [] ≡ Ok (Some (b, q))
+    → request input lim limit ≡ Ok (Some (record { head = h; body = b }, q))
+unfolding request
+req_done input lim limit h p b q hh hb = rw hh (rw hb refl)
+
+pub parse-parse_request-returns-in_err-poll_head {𝓁} : parse-parse_request-returns-in_err-poll_head-goal {𝓁}
+parse-parse_request-returns-in_err-poll_head known =
+  let fe = known.fed-parser.ensures.value in
+  let ph = known.poll_head.ensures.value in
+  let c1 = rw known.in_err-poll_head.is at (ph.3 (fe.6, fe.3)) in
+  sym (req_head_err _ _ _ _ (fed_head _ _ known.fed-parser.result _ fe.0 fe.1 fe.2 fe.4 fe.5 fe.7 fe.8 fe.9 fe.10 c1))
+
+pub parse-parse_request-returns-in-None {𝓁} : parse-parse_request-returns-in-None-goal {𝓁}
+parse-parse_request-returns-in-None known =
+  let fe = known.fed-parser.ensures.value in
+  let ph = known.poll_head.ensures.value in
+  let c2 = rw known.in-None.is at (rw known.in_ok-poll_head.is at (ph.3 (fe.6, fe.3))) in
+  sym (req_head_none _ _ _ (fed_head _ _ known.fed-parser.result _ fe.0 fe.1 fe.2 fe.4 fe.5 fe.7 fe.8 fe.9 fe.10 c2))
+
+pub parse-parse_request-returns-in_err-poll_body {𝓁} : parse-parse_request-returns-in_err-poll_body-goal {𝓁}
+parse-parse_request-returns-in_err-poll_body known =
+  let fe = known.fed-parser.ensures.value in
+  let ph = known.poll_head.ensures.value in
+  let c2 = rw known.in-Some.is at (rw known.in_ok-poll_head.is at (ph.3 (fe.6, fe.3))) in
+  let hd = fed_head _ _ known.fed-parser.result _ fe.0 fe.1 fe.2 fe.4 fe.5 fe.7 fe.8 fe.9 fe.10 c2.0 in
+  let pb = known.poll_body.ensures.value in
+  let d1 = rw known.in_err-poll_body.is at (pb.2 (c2.5, c2.4)) in
+  let bd = body_cv _ _ _ known.borrow-poll_head.new known.in-Some.field-0 _ (ph.2 ∙ fe.0) (ph.0 ∙ fe.1) c2.1 c2.2 c2.3 d1 in
+  sym (req_body_err _ _ _ _ _ _ hd bd)
+
+pub parse-parse_request-returns-in-None-2 {𝓁} : parse-parse_request-returns-in-None-2-goal {𝓁}
+parse-parse_request-returns-in-None-2 known =
+  let fe = known.fed-parser.ensures.value in
+  let ph = known.poll_head.ensures.value in
+  let c2 = rw known.in-Some.is at (rw known.in_ok-poll_head.is at (ph.3 (fe.6, fe.3))) in
+  let hd = fed_head _ _ known.fed-parser.result _ fe.0 fe.1 fe.2 fe.4 fe.5 fe.7 fe.8 fe.9 fe.10 c2.0 in
+  let pb = known.poll_body.ensures.value in
+  let d1 = rw known.in-None-poll_body.is at (rw known.in_ok-poll_body.is at (pb.2 (c2.5, c2.4))) in
+  let bd = body_cv _ _ _ known.borrow-poll_head.new known.in-Some.field-0 _ (ph.2 ∙ fe.0) (ph.0 ∙ fe.1) c2.1 c2.2 c2.3 d1 in
+  sym (req_body_none _ _ _ _ _ hd bd)
+
+pub parse-parse_request-returns {𝓁} : parse-parse_request-returns-goal {𝓁}
+parse-parse_request-returns known =
+  let fe = known.fed-parser.ensures.value in
+  let ph = known.poll_head.ensures.value in
+  let c2 = rw known.in-Some.is at (rw known.in_ok-poll_head.is at (ph.3 (fe.6, fe.3))) in
+  let hd = fed_head _ _ known.fed-parser.result _ fe.0 fe.1 fe.2 fe.4 fe.5 fe.7 fe.8 fe.9 fe.10 c2.0 in
+  let pb = known.poll_body.ensures.value in
+  let d1 = rw known.in-Some-poll_body.is at (rw known.in_ok-poll_body.is at (pb.2 (c2.5, c2.4))) in
+  let bd = body_cv _ _ _ known.borrow-poll_head.new known.in-Some.field-0 _ (ph.2 ∙ fe.0) (ph.0 ∙ fe.1) c2.1 c2.2 c2.3 d1 in
+  let same : known.borrow-poll_body.new.input.buf ≡ known.args.input.now = pb.0 ∙ ph.0 ∙ fe.1 in
+  let inside : known.borrow-poll_body.new.input.pos ≤ length known.borrow-poll_body.new.input.buf =
+    known.ranges-returned-parser-2.parser-input-invariant.cursor in
+  let used : known.used.result ≡ known.borrow-poll_body.new.input.pos =
+    omega (known.used.is, known.len.ensures.value, known.buffered.ensures.value, ap length same, inside) in
+  rw used (sym (req_done _ _ _ _ _ _ _ hd bd))
