@@ -27,7 +27,8 @@ export function Page({
     document.title = `${title} · Exograph`;
   }, [title]);
   useEffect(() => {
-    if (shownBefore) heading.current?.focus();
+    // A view that finishes loading must not take focus from an open dialog.
+    if (shownBefore && !document.querySelector('[aria-modal="true"]')) heading.current?.focus();
     shownBefore = true;
   }, []);
   return (

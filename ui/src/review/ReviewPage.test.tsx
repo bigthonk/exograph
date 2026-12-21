@@ -4,10 +4,27 @@ import { Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
-import type { Lines, ObsLine, Review, ReviewItem, Session } from '../api/generated';
-import { fakeApi, fakeTransport, signedIn, WRITER, type FakeTransport } from '../compose/testing';
+import type {
+  CorrectionDraft,
+  Lines,
+  ObsLine,
+  Review,
+  ReviewItem,
+  Session,
+} from '../api/generated';
+import { appendResult, fakeApi, signedIn, WRITER } from '../compose/testing';
 import { forgetVaultSources } from '../compose/useVaultSources';
-import { LINES, NOTE, NOTE_READ, NOTE_TEXT, noteLoc, obsLine, VAULT } from '../provenance/testing';
+import {
+  ANCHOR,
+  CHECKSUM,
+  LINES,
+  NOTE,
+  NOTE_READ,
+  NOTE_TEXT,
+  noteLoc,
+  obsLine,
+  VAULT,
+} from '../provenance/testing';
 import ReviewPage, { INDEX_POLL_MS, INDEX_WAIT_MS } from './ReviewPage';
 
 const RAW = NOTE_TEXT.split('\n');
@@ -50,6 +67,29 @@ function review(items: ReviewItem[], extra: Partial<Review> = {}): Review {
   return { total: items.length, items, more: false, ...extra };
 }
 
+function draftOf(item: ReviewItem): CorrectionDraft {
+  const inferred = item.provenance === 'inferred' || item.provenance === 'hunch';
+  return {
+    vault: item.vault,
+    note: item.note,
+    line_id: item.line_id,
+    title: 'Refund window',
+    expected_checksum: CHECKSUM,
+    original_category: 'fact',
+    original_text: item.text,
+    provenance: item.provenance,
+    label: inferred ? 'supersede' : 'correct',
+    category: 'supersedes',
+    text:
+      item.kind === 'drift'
+        ? `Customers asked about it ${ANCHOR}, replaces [[Refund window#^${item.line_id}]]`
+        : `Customers asked about it, replaces [[Refund window#^${item.line_id}]]`,
+    offered_sources: [],
+    offered_unsourced: null,
+    anchors: item.kind === 'drift' ? [ANCHOR] : [],
+  };
+}
+
 /** Answers the inbox from `queue()` and its per-kind counts, and reads the fixture note. */
 function inboxApi(
   queue: (query: Record<string, unknown>) => Review | Error = () => review(ALL),
@@ -66,6 +106,20 @@ function inboxApi(
       }
       return queue(query);
     }
+    if (route === 'review_draft') {
+      const item = ALL.find((candidate) => candidate.line_id === query['line_id']) ?? DEFECT;
+      return draftOf(item);
+    }
+    if (route === 'review_accept' || route === 'review_correct' || route === 'review_dismiss') {
+      const vault = typeof query['vault'] === 'string' ? query['vault'] : VAULT;
+      const note = typeof query['note'] === 'string' ? query['note'] : NOTE;
+      const text = typeof query['text'] === 'string' ? query['text'] : '';
+      return appendResult({
+        vault,
+        note,
+        observations: [{ category: 'endorsed', text, provenance: 'stated' }],
+      });
+    }
     if (route === 'read') return read(query['lines'] as Lines | undefined);
     if (route === 'graph') return { vaults: [], reefs: [], edges: [], ticks: [], more: false };
     return new Error(`unexpected ${route}`);
@@ -79,12 +133,10 @@ function Where() {
 
 function renderInbox({
   api = inboxApi(),
-  transport = fakeTransport({ read: () => NOTE_READ }),
   session = WRITER,
   path = '/review',
 }: {
   api?: ReturnType<typeof fakeApi>;
-  transport?: FakeTransport;
   session?: Session;
   path?: string;
 } = {}) {
@@ -102,10 +154,20 @@ function renderInbox({
         </Routes>
         <Where />
       </>,
-      { api, transport, session, path },
+      { api, session, path },
     ),
   );
-  return { user, api, transport };
+  return { user, api };
+}
+
+async function confirmUnsourced(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
+  await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
+  await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'support review');
+  await waitFor(() => {
+    expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
+      'aria-disabled',
+    );
+  });
 }
 
 function items() {
@@ -179,6 +241,7 @@ describe('the review inbox', () => {
     if (!defect || !drift || !inference) throw new Error('three items');
     expect(within(defect).getByRole('button', { name: 'Correct' })).toBeInTheDocument();
     expect(within(defect).getByRole('button', { name: 'Endorse' })).toBeInTheDocument();
+    expect(within(defect).getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
     expect(within(drift).getByRole('button', { name: 'Supersede' })).toBeInTheDocument();
     // org is read-only for this caller.
     expect(within(inference).queryByRole('button')).not.toBeInTheDocument();
@@ -199,7 +262,7 @@ describe('the review inbox', () => {
     });
     await screen.findByRole('list', { name: 'Review inbox' });
     expect(
-      screen.queryByRole('button', { name: /Correct|Supersede|Endorse/ }),
+      screen.queryByRole('button', { name: /Correct|Supersede|Endorse|Dismiss/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -207,42 +270,36 @@ describe('the review inbox', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let cleared = false;
     const api = inboxApi(() => review(cleared ? [DRIFT, INFERENCE] : ALL));
-    const { user, transport } = renderInbox({ api });
+    const { user } = renderInbox({ api });
     await screen.findByRole('list', { name: 'Review inbox' });
     const defect = items()[0];
     if (!defect) throw new Error('defect');
     const correct = within(defect).getByRole('button', { name: 'Correct' });
     await user.click(correct);
 
-    // The note is read as the caller to build the request, then the composer opens.
     const dialog = await screen.findByRole('dialog', { name: 'Correct line 0f1e2d3c4b5a' });
     expect(api.calls).toContainEqual({
-      tool: 'read',
-      args: { vault: VAULT, note: NOTE, verbosity: 'detailed' },
+      tool: 'review_draft',
+      args: { vault: VAULT, note: NOTE, line_id: '0f1e2d3c4b5a' },
     });
     const text = within(dialog).getByLabelText('Text');
-    expect(text).toHaveValue('Customers asked about it, replacing [[Refund window#^0f1e2d3c4b5a]]');
-    await user.click(within(dialog).getByRole('radio', { name: 'Unsourced' }));
-    await user.type(within(dialog).getByLabelText('Where the owner stated it'), 'support review');
-    await waitFor(() => {
-      expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
-        'aria-disabled',
-      );
-    });
+    expect(text).toHaveValue('Customers asked about it, replaces [[Refund window#^0f1e2d3c4b5a]]');
+    await confirmUnsourced(user, dialog);
     await user.click(within(dialog).getByRole('button', { name: 'Append' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
-    const appends = transport.appends();
-    expect(appends).toHaveLength(1);
-    expect(appends[0]?.args.observations?.[0]).toMatchObject({
-      category: 'supersedes',
-      provenance: 'stated',
+    const writes = api.calls.filter((call) => call.tool === 'review_correct');
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.args).toMatchObject({
+      vault: VAULT,
+      note: NOTE,
+      line_id: '0f1e2d3c4b5a',
+      expected_checksum: CHECKSUM,
       unsourced: 'support review',
     });
-    expect(appends[0]?.args).not.toHaveProperty('model');
-    expect(appends[0]?.args.expected_checksum).toMatch(/^sha256:/);
+    expect(writes[0]?.args).not.toHaveProperty('model');
     expect(
       within(items()[0] ?? document.body).getByText(/Superseded \(indexing…\)/),
     ).toBeInTheDocument();
@@ -275,7 +332,7 @@ describe('the review inbox', () => {
 
   it('keeps the mark and offers Retry when the index has not caught up after 15 seconds', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { user } = renderInbox();
+    const { user, api } = renderInbox();
     await screen.findByRole('list', { name: 'Review inbox' });
     await user.click(
       within(items()[1] ?? document.body).getByRole('button', { name: 'Supersede' }),
@@ -290,6 +347,7 @@ describe('the review inbox', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
+    expect(api.calls.some((call) => call.tool === 'review_correct')).toBe(true);
     await act(async () => {
       vi.advanceTimersByTime(INDEX_WAIT_MS + INDEX_POLL_MS);
       await Promise.resolve();
@@ -365,6 +423,24 @@ describe('the review inbox', () => {
     const drift = items()[1];
     if (!drift) throw new Error('drift');
     expect(within(drift).getByRole('button', { name: 'Supersede' })).toBeInTheDocument();
+  });
+
+  it('dismisses a line through the dismiss route', async () => {
+    const { user, api } = renderInbox();
+    await screen.findByRole('list', { name: 'Review inbox' });
+    const defect = items()[0];
+    if (!defect) throw new Error('defect');
+    await user.click(within(defect).getByRole('button', { name: 'Dismiss' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Dismiss line 0f1e2d3c4b5a' });
+    await confirmUnsourced(user, dialog);
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(api.calls.some((call) => call.tool === 'review_dismiss')).toBe(true);
+    expect(
+      within(items()[0] ?? document.body).getByText(/Dismissed \(indexing…\)/),
+    ).toBeInTheDocument();
   });
 
   it('moves with j and k, and Enter opens the item in the Inspector', async () => {

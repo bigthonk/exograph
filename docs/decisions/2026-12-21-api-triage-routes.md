@@ -1,0 +1,38 @@
+# The review inbox's triage routes
+
+- Date: 2026-12-21
+- Decided by: the owner, in issue #34 ("Embedded Brain Inspector UI", owner-requested);
+  the writes are those of `docs/ui/DESIGN.md` sections 8.4 and 8.5, and the choices
+  below were made by the pull request that adds the routes and are open to review there
+- Status: in effect from that merge (milestone M3 of #34). Extends
+  `docs/decisions/2026-12-21-api-read-routes.md`; contract row 102
+
+## Why
+
+The Review Inbox lists defects, drifted anchors and unreviewed inferences. A person
+accepts a line, corrects or supersedes it, or dismisses it. Those writes are
+`note_append` of an `[endorsed]` or `[supersedes]` line, with human provenance. The
+page needs the draft, the checksum it was shown, and one route per action, so the
+server applies the curation rules rather than trusting the page to assemble the
+`note_append`.
+
+## Decision
+
+1. **Four POST routes beside `GET /api/review`.** `POST /api/review/draft` reads one
+   observation and returns the correction draft. `POST /api/review/accept`,
+   `/correct` and `/dismiss` append the review. Each takes `Content-Type:
+   application/json`. Any other method is 405 with `Allow: POST`. Errors are the
+   body of contract 3.3, with the status `api-v1.json` gives each code.
+2. **The write is `note_append`.** Accept, correct and dismiss call
+   `vault::curation::triage`, which appends through `note_append` only. The line is
+   `#stated`, the caller is a person chain of one, and `model` is absent. The call
+   runs on the credential's API session, with the same caller, lease and write lock
+   as `POST /api/note_append`, and a successful write nudges the indexer.
+3. **`Exograph-Session` is optional for now.** The write-session routes are a
+   separate change. Until they land, a triage call may omit the header, and a
+   header that is present still runs in the credential session. A missing header
+   is not an error.
+4. **Reach is the tools'.** A vault the caller cannot read is `not_found`, worded
+   as for a vault that does not exist. A caller that is not a person chain of one
+   may draft a line it can read, and is `refused` on a write. The checksum the
+   person was shown is required on a write.

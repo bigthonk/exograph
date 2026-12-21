@@ -1,0 +1,363 @@
+//! The review inbox's triage routes enforce vault access and human provenance.
+//!
+//! Over the organisation of `tests/ui_routes`:
+//!
+//! - A person drafts, accepts, corrects and dismisses a line of a vault they write.
+//!   The appended line is `#stated`, stamped by that person, and the write is the
+//!   note file `note_append` produces.
+//! - A caller whose chain is not one person is `refused` on a write, and the note
+//!   is unchanged. A vault the caller cannot read is `not_found`.
+//! - Over HTTP, hosted, each of the six callers drafts a line of every vault it
+//!   reads, and the answer is the in-process draft. A vault it does not read is
+//!   `not_found`, and the answer names nothing of that vault.
+//! - `Exograph-Session` may be omitted or present. `GET` is 405. The answers match
+//!   `docs/contract/api-v1.json`.
+
+mod ui_api_schema;
+mod ui_routes;
+
+use exograph::mcp::api::status_of;
+use exograph::mcp::api::triage::{Route, answer};
+use serde_json::{Value, json};
+use ui_api_schema::{Contract, refs};
+use ui_routes::{CALLERS, NOTES, Org, Server, Who, encode, issue, org};
+
+fn defect(server: &Server, token: &str, vault: &str, note: &str) -> Value {
+    let got = server.get(
+        &format!("/api/review?kind={}&limit=200", encode("defect")),
+        token,
+    );
+    assert_eq!(got.status, 200, "{}", got.body);
+    got.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["vault"] == vault && item["note"] == note)
+        .cloned()
+        .unwrap_or_else(|| panic!("no defect in {vault} {note}: {}", got.body))
+}
+
+fn note_text(o: &Org, vault: &str, path: &str) -> String {
+    std::fs::read_to_string(o.root().join("vaults").join(vault).join(path)).unwrap()
+}
+
+fn post_json(
+    server: &Server,
+    path: &str,
+    token: &str,
+    body: &Value,
+    extra: &[(&str, &str)],
+) -> ui_routes::Answer {
+    server.send_body("POST", path, Some(token), Some(&body.to_string()), extra)
+}
+
+fn draft_body(item: &Value) -> Value {
+    json!({
+        "vault": item["vault"],
+        "note": item["note"],
+        "line_id": item["line_id"],
+    })
+}
+
+#[test]
+fn a_person_drafts_and_accepts_with_human_provenance() {
+    let o = org();
+    let server = Server::hosted(o.root());
+    let token = issue(o.root(), "person:carol");
+    let item = defect(&server, &token, "org", "handbook.md");
+    let before = note_text(&o, "org", "handbook.md");
+
+    let drafted = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &[],
+    );
+    assert_eq!(drafted.status, 200, "{}", drafted.body);
+    let draft = drafted.json();
+    let mut contract = Contract::load();
+    contract.assert_valid("CorrectionDraft", &draft, "POST /api/review/draft");
+    assert_eq!(draft["category"], "supersedes");
+    assert_eq!(draft["label"], "correct");
+    assert!(
+        draft["text"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("#^{}", item["line_id"].as_str().unwrap()))
+    );
+    assert_eq!(
+        note_text(&o, "org", "handbook.md"),
+        before,
+        "draft writes nothing"
+    );
+
+    let accepted = post_json(
+        &server,
+        "/api/review/accept",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "unsourced": "review inbox",
+        }),
+        &[("Exograph-Session", "0123456789abcdef0123456789abcdef")],
+    );
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    let answer = accepted.json();
+    contract.assert_valid("AppendResult", &answer, "POST /api/review/accept");
+    assert_eq!(answer["author"]["kind"], "human");
+    assert_eq!(answer["author"]["actor"], "person:carol");
+    let text = answer["text"].as_array().expect("detailed text");
+    let written = text[0].as_str().unwrap();
+    assert!(written.contains("#stated"), "{written}");
+    assert!(written.contains("by:carol@"), "{written}");
+    assert!(written.contains("[endorsed]"), "{written}");
+    let after = note_text(&o, "org", "handbook.md");
+    assert!(after.contains(written), "{after}");
+    assert!(after.starts_with(&before) || after.contains("- [fact] The orgword gap"));
+}
+
+#[test]
+fn correct_and_dismiss_append_stated_lines() {
+    let o = org();
+    let server = Server::local(o.root(), "person:carol");
+    let token = server.token.clone().unwrap();
+
+    let item = defect(&server, &token, "org", "handbook.md");
+    let draft = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &[],
+    )
+    .json();
+    let corrected = post_json(
+        &server,
+        "/api/review/correct",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "text": draft["text"],
+            "unsourced": "corrected in review",
+        }),
+        &[],
+    );
+    assert_eq!(corrected.status, 200, "{}", corrected.body);
+    let line = corrected.json()["text"][0].as_str().unwrap().to_string();
+    assert!(line.contains("[supersedes]"), "{line}");
+    assert!(line.contains("#stated"), "{line}");
+    assert!(line.contains("by:carol@"), "{line}");
+
+    let other = defect(&server, &token, "person/carol", "carol.md");
+    let draft = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&other),
+        &[],
+    )
+    .json();
+    let dismissed = post_json(
+        &server,
+        "/api/review/dismiss",
+        &token,
+        &json!({
+            "vault": other["vault"],
+            "note": other["note"],
+            "line_id": other["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "unsourced": "set aside",
+        }),
+        &[],
+    );
+    assert_eq!(dismissed.status, 200, "{}", dismissed.body);
+    let line = dismissed.json()["text"][0].as_str().unwrap().to_string();
+    assert!(line.contains("[endorsed]"), "{line}");
+    assert!(line.contains("Dismissed"), "{line}");
+    assert!(line.contains("#stated"), "{line}");
+}
+
+#[test]
+fn an_agent_is_refused_and_an_unreadable_vault_is_not_found() {
+    let o = org();
+    let server = Server::hosted(o.root());
+    let carol = issue(o.root(), "person:carol");
+    let item = defect(&server, &carol, "org", "handbook.md");
+    let draft = post_json(
+        &server,
+        "/api/review/draft",
+        &carol,
+        &draft_body(&item),
+        &[],
+    )
+    .json();
+    let before = note_text(&o, "org", "handbook.md");
+
+    let agent = issue(o.root(), "agent:juno");
+    let refused = post_json(
+        &server,
+        "/api/review/accept",
+        &agent,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "unsourced": "agent write",
+        }),
+        &[],
+    );
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    assert_eq!(refused.json()["error"]["code"], "refused");
+    assert_eq!(note_text(&o, "org", "handbook.md"), before);
+
+    let hidden = post_json(
+        &server,
+        "/api/review/draft",
+        &carol,
+        &json!({
+            "vault": "person/bob",
+            "note": "diary.md",
+            "line_id": item["line_id"],
+        }),
+        &[],
+    );
+    assert_eq!(hidden.status, 404, "{}", hidden.body);
+    assert_eq!(hidden.json()["error"]["code"], "not_found");
+    assert!(!hidden.body.contains("bobword"), "{}", hidden.body);
+
+    let who = CALLERS
+        .iter()
+        .find(|who| who.chain == "person:carol")
+        .unwrap();
+    assert!(!who.reads.contains(&"person/bob"));
+    assert!(who.unreadable().contains(&"person/bob"));
+}
+
+fn compare_draft(o: &Org, server: &Server, token: &str, who: &Who, contract: &mut Contract) {
+    let listed = server.get(
+        &format!("/api/review?kind={}&limit=200", encode("defect")),
+        token,
+    );
+    assert_eq!(listed.status, 200, "{}: {}", who.chain, listed.body);
+    who.assert_nothing_unreadable(&listed.json(), "review");
+    let items = listed.json()["items"].as_array().unwrap().clone();
+    for (vault, note, word) in NOTES {
+        if !who.reads.contains(&vault) {
+            let hidden = post_json(
+                server,
+                "/api/review/draft",
+                token,
+                &json!({
+                    "vault": vault,
+                    "note": note,
+                    "line_id": "0123456789ab",
+                }),
+                &[],
+            );
+            let what = format!("{} POST /api/review/draft {vault}", who.chain);
+            assert_eq!(hidden.status, 404, "{what}: {}", hidden.body);
+            assert_eq!(hidden.json()["error"]["code"], "not_found", "{what}");
+            contract.assert_valid("ErrorBody", &hidden.json(), &what);
+            // The request named this vault and note, so the error may repeat those.
+            // It must not hold a word only that vault has.
+            assert!(!hidden.body.contains(word), "{what}: {}", hidden.body);
+            continue;
+        }
+        let item = items
+            .iter()
+            .find(|item| item["vault"] == vault && item["note"] == note)
+            .unwrap_or_else(|| panic!("{}: no defect in {vault} {note}", who.chain));
+        let body = draft_body(item);
+        let got = post_json(server, "/api/review/draft", token, &body, &[]);
+        let mut ctx = who.ctx(o);
+        let what = format!("{} POST /api/review/draft {vault}", who.chain);
+        match answer(&mut ctx, Route::Draft, &body) {
+            Ok(direct) => {
+                assert_eq!(got.status, 200, "{what}: {}", got.body);
+                assert_eq!(got.json(), direct, "{what}");
+                contract.assert_valid("CorrectionDraft", &got.json(), &what);
+            }
+            Err(error) => {
+                assert_eq!(got.status, status_of(error.code()).as_u16(), "{what}");
+                assert_eq!(got.json(), error.to_json(), "{what}");
+                contract.assert_valid("ErrorBody", &got.json(), &what);
+            }
+        }
+        who.assert_nothing_unreadable(&got.json(), &what);
+    }
+}
+
+#[test]
+fn over_http_a_draft_answers_as_in_process_for_every_caller() {
+    let o = org();
+    let server = Server::hosted(o.root());
+    let mut contract = Contract::load();
+    assert_eq!(contract.response_of("review_draft"), "CorrectionDraft");
+    assert_eq!(contract.response_of("review_accept"), "AppendResult");
+    assert_eq!(contract.response_of("review_correct"), "AppendResult");
+    assert_eq!(contract.response_of("review_dismiss"), "AppendResult");
+    let mut names = Vec::new();
+    refs(contract.def("CorrectionDraft"), &mut names);
+    refs(contract.def("ReviewDraftRequest"), &mut names);
+    refs(contract.def("ReviewTriageRequest"), &mut names);
+    assert!(
+        names.iter().any(|name| name == "#/$defs/ReviewSource"),
+        "{names:?}"
+    );
+    for who in &CALLERS {
+        let token = issue(o.root(), who.chain);
+        compare_draft(&o, &server, &token, who, &mut contract);
+    }
+}
+
+#[test]
+fn the_triage_routes_want_post_json_and_a_token() {
+    let o = org();
+    let server = Server::hosted(o.root());
+    let token = issue(o.root(), "person:bob");
+    for path in [
+        "/api/review/draft",
+        "/api/review/accept",
+        "/api/review/correct",
+        "/api/review/dismiss",
+    ] {
+        let missing = server.send("POST", path, None);
+        assert_eq!(missing.status, 401, "{path}");
+        let got = server.send("GET", path, Some(&token));
+        assert_eq!(got.status, 405, "{path}: {}", got.body);
+        assert_eq!(got.header("allow"), Some("POST"), "{path}");
+    }
+    let item = defect(&server, &token, "org", "handbook.md");
+    let draft = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &[],
+    )
+    .json();
+    let stale = post_json(
+        &server,
+        "/api/review/accept",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "unsourced": "review",
+        }),
+        &[],
+    );
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    assert_eq!(stale.json()["error"]["code"], "stale_checksum");
+    let _ = draft;
+}

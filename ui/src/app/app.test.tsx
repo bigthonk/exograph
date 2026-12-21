@@ -296,19 +296,19 @@ describe('the session', () => {
 
   it('keeps a newer token when a call made with an older one is refused', async () => {
     window.sessionStorage.setItem('exograph.token', 'exgui_old');
-    let refuse: (() => void) | undefined;
+    const pending: Array<() => void> = [];
     const fetch = vi.fn<typeof globalThis.fetch>((url) => {
       if (typeof url === 'string' && url.endsWith('/api/session')) {
         return Promise.resolve(new Response(JSON.stringify(SESSION), { status: 200 }));
       }
       return new Promise((resolve) => {
-        refuse = () => {
+        pending.push(() => {
           resolve(
             new Response(JSON.stringify({ error: { code: 'refused', message: 'unauthorized' } }), {
               status: 401,
             }),
           );
-        };
+        });
       });
     });
     vi.stubGlobal('fetch', fetch);
@@ -321,12 +321,12 @@ describe('the session', () => {
       </ThemeProvider>,
     );
     await waitFor(() => {
-      expect(refuse).toBeDefined();
+      expect(pending.length).toBeGreaterThan(0);
     });
     // A new link is opened in the tab while the old token's call is out.
     window.sessionStorage.setItem('exograph.token', 'exgui_new');
     act(() => {
-      refuse?.();
+      for (const refuse of pending) refuse();
     });
     // The refused call has settled once the view shows its failure (or, were the newer
     // token dropped, the sign-in page shows its own alert).

@@ -12,6 +12,10 @@
 //!                       its result, a failure the error body of contract 3.3
 //! GET  /api/graph       what the atlas draws: vaults, notes, sources, reefs, edges (graph)
 //! GET  /api/review      the review inbox: defects, drift, unreviewed inferences (review)
+//! POST /api/review/draft    a correction draft for one line (triage)
+//! POST /api/review/accept   accept one inbox item (triage)
+//! POST /api/review/correct  correct or supersede one inbox item (triage)
+//! POST /api/review/dismiss  dismiss one inbox item (triage)
 //! GET  anything else    a page of the UI (assets), or the UI's index for its routes
 //! ```
 //!
@@ -47,6 +51,7 @@
 //! | [`graph`] | `GET /api/graph`, the atlas |
 //! | [`review`] | `GET /api/review`, the review inbox |
 //! | [`session`] | Write sessions (`POST /api/session/new`, `DELETE /api/session/<id>`, `Exograph-Session`) and the rule of a UI write |
+//! | [`triage`] | `POST /api/review/draft`, `/accept`, `/correct` and `/dismiss` |
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
 //! | [`trace`] | `GET /api/trace`: the newest calls the caller may see, paged back by cursor, for the Trace tab ([`super::events`]) |
 
@@ -57,6 +62,7 @@ pub mod local;
 pub mod review;
 pub mod session;
 pub mod trace;
+pub mod triage;
 
 use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -275,14 +281,27 @@ impl Api {
                 _ => not_allowed("GET"),
             };
         }
+        if name == "review/draft" {
+            return triage::serve(self, triage::Route::Draft, request, caller).await;
+        }
+        if name == "review/accept" {
+            return triage::serve(self, triage::Route::Accept, request, caller).await;
+        }
+        if name == "review/correct" {
+            return triage::serve(self, triage::Route::Correct, request, caller).await;
+        }
+        if name == "review/dismiss" {
+            return triage::serve(self, triage::Route::Dismiss, request, caller).await;
+        }
         if !TOOL_NAMES.contains(&name) {
             let reads: Vec<&str> = READ_ROUTES.iter().map(|(route, _)| *route).collect();
             return api_error(
                 StatusCode::NOT_FOUND,
                 &Error::not_found(format!(
                     "no API route {path}; the routes are /api/session, /api/session/new, \
-                     /api/session/<id>, /api/events, /api/trace, /api/{{{}}} and /api/<tool> \
-                     for the tools {}",
+                     /api/session/<id>, /api/events, /api/trace, /api/review/draft, \
+                     /api/review/accept, /api/review/correct, /api/review/dismiss, \
+                     /api/{{{}}} and /api/<tool> for the tools {}",
                     reads.join(","),
                     TOOL_NAMES.join(", ")
                 )),

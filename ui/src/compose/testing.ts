@@ -106,7 +106,7 @@ export function fakeTransport({
 }
 
 /** One call a fake client got; `session` is the write session its options carried. */
-export type ApiCall = { tool: ToolName | GetRouteName; args: unknown; session?: string };
+export type ApiCall = { tool: string; args: unknown; session?: string };
 
 /**
  * A typed client that answers tools and read routes from `answer` (an Error rejects).
@@ -115,13 +115,13 @@ export type ApiCall = { tool: ToolName | GetRouteName; args: unknown; session?: 
  * in `opened` and `closed`; without, opening one is refused.
  */
 export function fakeApi(
-  answer: (route: ToolName | GetRouteName, args: unknown) => unknown = () => new Error('no answer'),
+  answer: (route: string, args: unknown) => unknown = () => new Error('no answer'),
   { sessions = false }: { sessions?: boolean } = {},
 ): ApiClient & { calls: ApiCall[]; opened: string[]; closed: string[] } {
   const calls: ApiCall[] = [];
   const opened: string[] = [];
   const closed: string[] = [];
-  const reply = (route: ToolName | GetRouteName, args: unknown, options?: object) => {
+  const reply = (route: string, args: unknown, options?: object) => {
     const session =
       options && 'session' in options && typeof options.session === 'string'
         ? options.session
@@ -142,6 +142,7 @@ export function fakeApi(
     call: (tool: ToolName, args: unknown, options?: object) => reply(tool, args, options),
     get: (route: GetRouteName, query?: unknown, options?: object) =>
       reply(route, query ?? {}, options),
+    post: (route: string, body: unknown, options?: object) => reply(route, body, options),
     openSession: () => {
       if (!sessions) {
         return Promise.reject(new ApiError(503, 'refused', 'this fake opens no write session'));

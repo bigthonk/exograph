@@ -212,6 +212,52 @@ export type StatusArgs = {
 
 // ---- answers: the $defs of api-v1.json ----
 
+/** POST /api/review/draft: the observation to draft a correction for. */
+export type ReviewDraftRequest = {
+  vault: VaultId;
+  note: string;
+  line_id: string;
+};
+
+/** One source the person confirms for a triage write. */
+export type ReviewSource = {
+  title: string;
+  at?: string;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** POST /api/review/accept, /correct or /dismiss: one inbox item, the checksum the person was shown, and the evidence they confirmed. text is required for correct and optional for accept and dismiss. */
+export type ReviewTriageRequest = {
+  vault: VaultId;
+  note: string;
+  line_id: string;
+  expected_checksum: string;
+  text?: string;
+  sources?: Array<ReviewSource>;
+  unsourced?: string;
+};
+
+/** POST /api/review/draft: a [supersedes] line before the person confirms evidence and appends. */
+export type CorrectionDraft = {
+  vault: VaultId;
+  note: string;
+  line_id: string;
+  title: string;
+  expected_checksum: string;
+  original_category: string;
+  original_text: string;
+  provenance: Provenance;
+  label: 'correct' | 'supersede';
+  category: 'supersedes';
+  text: string;
+  offered_sources: Array<ReviewSource>;
+  offered_unsourced: string | null;
+  anchors: Array<string>;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
 /** GET /api/events: one tool call as the caller may see it. */
 export type Event = {
   /** The event's place in the root's event file; with the file's epoch, its cursor. */
@@ -1164,6 +1210,33 @@ export interface GetResult {
   trace: TracePage;
 }
 
+/** The write routes of the review inbox, each served at POST with a JSON body. */
+export const POST_ROUTES = [
+  'review_draft',
+  'review_accept',
+  'review_correct',
+  'review_dismiss',
+] as const;
+
+/** One of the review inbox write routes. */
+export type PostRouteName = (typeof POST_ROUTES)[number];
+
+/** The body of each review inbox write route. */
+export interface PostRequest {
+  review_draft: ReviewDraftRequest;
+  review_accept: ReviewTriageRequest;
+  review_correct: ReviewTriageRequest;
+  review_dismiss: ReviewTriageRequest;
+}
+
+/** The answer of each review inbox write route. */
+export interface PostResult {
+  review_draft: CorrectionDraft;
+  review_accept: AppendResult;
+  review_correct: AppendResult;
+  review_dismiss: AppendResult;
+}
+
 /** The path of each route. */
 export const ROUTES = {
   session: '/api/session',
@@ -1171,6 +1244,10 @@ export const ROUTES = {
   session_close: '/api/session/{id}',
   graph: '/api/graph',
   review: '/api/review',
+  review_draft: '/api/review/draft',
+  review_accept: '/api/review/accept',
+  review_correct: '/api/review/correct',
+  review_dismiss: '/api/review/dismiss',
   search: '/api/search',
   read: '/api/read',
   symbol: '/api/symbol',

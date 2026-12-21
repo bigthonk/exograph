@@ -18,6 +18,9 @@ import {
   type GetQuery,
   type GetResult,
   type GetRouteName,
+  type PostRequest,
+  type PostResult,
+  type PostRouteName,
   type Session,
   type ToolArgs,
   type ToolName,
@@ -78,8 +81,9 @@ export interface ClientOptions {
 export interface CallOptions {
   signal?: AbortSignal;
   /**
-   * A write session from openSession(): the call runs in it. Only tool calls use it; a
-   * session that has ended, or is another credential's, is a 404 not_found ApiError.
+   * A write session from openSession(): the call runs in it. Tool calls and review
+   * triage posts use it; a session that has ended, or is another credential's, is a
+   * 404 not_found ApiError.
    */
   session?: string;
 }
@@ -113,6 +117,12 @@ export interface ApiClient {
     query?: GetQuery[K],
     options?: PlainCallOptions,
   ): Promise<GetResult[K]>;
+  /** POST /api/review/draft, /accept, /correct or /dismiss. */
+  post<K extends PostRouteName>(
+    route: K,
+    body: PostRequest[K],
+    options?: CallOptions,
+  ): Promise<PostResult[K]>;
 }
 
 /**
@@ -206,7 +216,8 @@ export function createClient(options: ClientOptions): ApiClient {
     );
   }
 
-  // Only a tool call runs in a write session; the other routes are sent without one.
+  // Tool calls and review triage posts run in a write session; the other routes are
+  // sent without one.
   const plain = (call?: CallOptions): PlainCallOptions | undefined =>
     call?.signal ? { signal: call.signal } : undefined;
 
@@ -238,5 +249,7 @@ export function createClient(options: ClientOptions): ApiClient {
         undefined,
         plain(call),
       )) as GetResult[typeof route],
+    post: async (route, body, call) =>
+      (await request('POST', ROUTES[route], body, call)) as PostResult[typeof route],
   };
 }

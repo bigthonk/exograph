@@ -5,7 +5,7 @@
 // the vault is writable. A write leaves the item in place, marked, until the index
 // catches up (spec 8.4): the queue is read again once a second for up to 15 seconds.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import type { ReviewItem, ReviewKind } from '../api/generated';
@@ -15,11 +15,8 @@ import { InboxIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { usePagedList } from '../components/usePagedList';
-import { Composer } from '../compose';
 import { canWriteTo } from '../compose/access';
-import { loadComposeRequest } from '../compose/request';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
-import type { ComposeRequest } from '../provenance';
 import {
   CategoryTag,
   DriftChip,
@@ -31,7 +28,6 @@ import {
   replacementAction,
   type DriftState,
 } from '../provenance';
-import type { ApiError } from '../api/client';
 import {
   KIND_WORDS,
   REVIEW_CHANGED,
@@ -42,6 +38,7 @@ import {
   useReviewCounts,
 } from './data';
 import { isIndexed, type IndexCheck } from './indexed';
+import { TriageDialog, type TriageKind } from './TriageDialog';
 
 /** How long a written item waits for the index before it offers Retry (spec 8.4). */
 export const INDEX_WAIT_MS = 15_000;
@@ -117,11 +114,9 @@ function ItemCard({
   active,
   writable,
   pending,
-  opening,
-  openError,
   linkRef,
   onFocus,
-  onCompose,
+  onTriage,
   onRetry,
 }: {
   item: ReviewItem;
@@ -129,11 +124,9 @@ function ItemCard({
   active: boolean;
   writable: boolean;
   pending: Pending | undefined;
-  opening: 'replace' | 'endorse' | undefined;
-  openError: ApiError | undefined;
   linkRef: (el: HTMLAnchorElement | null) => void;
   onFocus: () => void;
-  onCompose: (kind: 'replace' | 'endorse') => void;
+  onTriage: (kind: TriageKind) => void;
   onRetry: () => void;
 }) {
   const parsed = parseLine(item.text);
@@ -186,25 +179,29 @@ function ItemCard({
             <LineText text={parsed.body || item.text} />
           </p>
         </div>
-        {openError ? <ErrorState error={openError} /> : null}
         <div className="flex flex-wrap items-center gap-2">
           {writable && !pending ? (
             <>
               <Button
-                aria-busy={opening === 'endorse' || undefined}
                 onClick={() => {
-                  onCompose('endorse');
+                  onTriage('endorse');
                 }}
               >
-                {opening === 'endorse' ? 'Opening…' : 'Endorse'}
+                Endorse
               </Button>
               <Button
-                aria-busy={opening === 'replace' || undefined}
                 onClick={() => {
-                  onCompose('replace');
+                  onTriage('replace');
                 }}
               >
-                {opening === 'replace' ? 'Opening…' : replace}
+                {replace}
+              </Button>
+              <Button
+                onClick={() => {
+                  onTriage('dismiss');
+                }}
+              >
+                Dismiss
               </Button>
             </>
           ) : null}
@@ -233,9 +230,9 @@ export default function ReviewPage() {
   const queue = usePagedList(query, fetchPage, { keyOf: itemKey });
   const { counts, refresh: refreshCounts } = useReviewCounts(api);
 
-  const [compose, setCompose] = useState<{ key: string; request: ComposeRequest } | null>(null);
-  const [opening, setOpening] = useState<{ key: string; kind: 'replace' | 'endorse' } | null>(null);
-  const [openError, setOpenError] = useState<{ key: string; error: ApiError } | null>(null);
+  const [triage, setTriage] = useState<{ key: string; item: ReviewItem; kind: TriageKind } | null>(
+    null,
+  );
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [announcement, setAnnouncement] = useState('');
   const [active, setActive] = useState(0);
@@ -304,7 +301,7 @@ export default function ReviewPage() {
     links.current[next]?.focus();
   };
   useCharacterKeys(
-    compose
+    triage
       ? {}
       : {
           j: () => {
@@ -314,26 +311,6 @@ export default function ReviewPage() {
             move(-1);
           },
         },
-  );
-
-  const openComposer = useCallback(
-    (item: ReviewItem, kind: 'replace' | 'endorse') => {
-      const key = itemKey(item);
-      if (opening) return;
-      setOpening({ key, kind });
-      setOpenError(null);
-      loadComposeRequest(api, kind, item).then(
-        (request) => {
-          setOpening(null);
-          setCompose({ key, request });
-        },
-        (error: unknown) => {
-          setOpening(null);
-          setOpenError({ key, error: error as ApiError });
-        },
-      );
-    },
-    [api, opening],
   );
 
   const retry = (key: string) => {
@@ -347,7 +324,7 @@ export default function ReviewPage() {
   return (
     <Page
       title="Review"
-      description="Defects, drifted code:// anchors and unreviewed inferences, to endorse, correct or supersede."
+      description="Defects, drifted code:// anchors and unreviewed inferences, to endorse, correct, supersede or dismiss."
     >
       <KindFilter kind={kind} counts={counts} />
       <p aria-live="polite" className="sr-only">
@@ -389,16 +366,14 @@ export default function ReviewPage() {
                   active={i === active}
                   writable={canWriteTo(session, item.vault)}
                   pending={pending[key]}
-                  opening={opening?.key === key ? opening.kind : undefined}
-                  openError={openError?.key === key ? openError.error : undefined}
                   linkRef={(el) => {
                     links.current[i] = el;
                   }}
                   onFocus={() => {
                     setActive(i);
                   }}
-                  onCompose={(k) => {
-                    openComposer(item, k);
+                  onTriage={(kind) => {
+                    setTriage({ key, item, kind });
                   }}
                   onRetry={() => {
                     retry(key);
@@ -423,31 +398,49 @@ export default function ReviewPage() {
         </>
       )}
 
-      {compose ? (
-        <Composer
-          request={compose.request}
+      {triage ? (
+        <TriageDialog
+          item={triage.item}
+          kind={triage.kind}
+          label={replacementAction(triage.item.provenance)}
           onCancel={() => {
-            setCompose(null);
+            setTriage(null);
           }}
-          onDone={(result) => {
-            const { key, request } = compose;
-            setCompose(null);
-            setPending((prev) => ({
-              ...prev,
-              [key]: {
-                label: request.kind === 'endorse' ? 'Endorsed' : 'Superseded',
-                at: Date.now(),
-                stalled: false,
-                check: {
-                  written: result,
-                  replaces: request.kind === 'endorse' ? undefined : request.line,
+          onDone={(result, title) => {
+            const { key, item, kind } = triage;
+            setTriage(null);
+            const mark = (replaces: IndexCheck['replaces']) => {
+              setPending((prev) => ({
+                ...prev,
+                [key]: {
+                  label:
+                    kind === 'replace'
+                      ? 'Superseded'
+                      : kind === 'dismiss'
+                        ? 'Dismissed'
+                        : 'Endorsed',
+                  at: Date.now(),
+                  stalled: false,
+                  check: { written: result, replaces },
                 },
-              },
-            }));
+              }));
+            };
+            if (kind === 'replace') {
+              void api
+                .call('read', { vault: item.vault, note: item.note, verbosity: 'detailed' })
+                .then(
+                  (read) => {
+                    mark(read.lines?.find((line) => line.loc.line_id === item.line_id));
+                  },
+                  () => {
+                    mark(undefined);
+                  },
+                );
+            } else {
+              mark(undefined);
+            }
             const n = result.written.length || 1;
-            setAnnouncement(
-              `Appended ${String(n)} ${n === 1 ? 'line' : 'lines'} to ${request.title}.`,
-            );
+            setAnnouncement(`Appended ${String(n)} ${n === 1 ? 'line' : 'lines'} to ${title}.`);
           }}
         />
       ) : null}
