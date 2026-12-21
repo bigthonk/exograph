@@ -79,7 +79,9 @@ twin of the twin's algorithm:
 - `http_method`: the first of the eight methods that `eq_ignore_case` matches, in the
   twin's order.
 - `find_byte` (`find2`, the first index of either byte) and `last_index_of`
-  (`last_from`, the last index), and `split` (`split_from`).
+  (`last_from`, the last index), `split` (`split_from`), `after_scheme` (what follows
+  `http://` or `https://` in either case) and `has_blank_or_control` (`any_blank`: some
+  index starts white space, a C0 control, DEL or a C1 control).
 - `eq_ignore_case`, `ws_len` (Unicode `White_Space` by its UTF-8 bytes), `char_len`,
   `lower`, `is_name_byte`, `is_name_start`, `at`, `sub`: exact twins in
   `specs/Text.antt`.
@@ -93,7 +95,8 @@ twin of the twin's algorithm:
 Each exact contract was checked against a planted bug: changing `"pom"` in
 `manifest_kind`, a byte in `next_angles`, one disjunct of `segments_match`, a kind's
 text, a kind's `is_container`, one byte of `find_byte` and the method's capital in
-`is_grpc_method` each made the build refuse that function. A planted bug in
+`is_grpc_method`, the C1 range of `blank_at` and the scheme of `after_scheme` each
+made the build refuse that function. A planted bug in
 `normalize_segment`, which has no exact contract, failed `same_texts_as_the_twin`.
 
 ## Open goals and properties not stated
@@ -101,10 +104,12 @@ text, a kind's `is_container`, one byte of `find_byte` and the method's capital 
 No goal is open: the build proves every contract that is written. What follows is not
 claimed:
 
-- `normalized_route`, `normalize_route`: only totality and the leading `/`. The rest
-  of the twin's doc comment (no query or fragment, every parameter written `{}`, no
-  empty segment, no trailing slash) is not stated. Stating it needs a shape predicate
-  carried through `normalize_segment`'s two loops.
+- `normalized_route`, `normalize_route`: only totality and the leading `/`; its steps
+  `after_scheme`, `find_byte` and `has_blank_or_control` have exact contracts, but
+  `trim` and `normalize_segment` do not. The rest of the twin's doc comment (no query
+  or fragment, every parameter written `{}`, no empty segment, no trailing slash) is
+  not stated. An exact twin of `normalize_segment` needs fuel, since its inner loop
+  skips a bracketed group, so the next turn's input is no sub-term of the list.
 - `signature_text`: the length bound only. That the text has no white space but single
   spaces and no line end holds only for UTF-8 input, and the proof needs UTF-8 lemmas
   that relate a lead byte to its continuation bytes; not attempted.
@@ -184,7 +189,10 @@ its functions are unconfined and the tests that call them are `#[unconfined]`.
 - `same_long_signatures_as_the_twin`: texts of 99 to 402 repetitions of seven pieces
   (ASCII, two-byte, three-byte white space, line ends, `…`, a four-byte character,
   and one between ASCII), around the 400-byte cut.
-- `same_kinds_as_the_twin`: every `SymKind` and `RefKind`, and every limit constant.
+- `same_kinds_as_the_twin`: every `SymKind` and `RefKind` (text, `is_container`), every
+  limit constant, and the derived orders: `RefKind`'s against the byte order of the
+  twin's texts, `SymKind`'s against the order of declaration. The twin's own `Ord` and
+  `PartialEq` are impls of the Rust dialect, which a plain test cannot call.
 
 The root Rust (`src/syntax`) is tree-sitter based and has no counterpart of these
 functions but `signature_text`'s cut; the twin's own tests compare it with the root's
@@ -217,10 +225,10 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 1,022 |
-| Tests (`src/tests.rt`) | 531 |
-| Specs (`specs/*.antt`) | 353 |
-| Proofs (`proofs/*.antt`) | 290 |
+| Code (`src/*.rt` but tests) | 1,040 |
+| Tests (`src/tests.rt`) | 551 |
+| Specs (`specs/*.antt`) | 372 |
+| Proofs (`proofs/*.antt`) | 292 |
 
 A proved build of the crate takes about 10 s once the Rattle standard library is
 in the cache, and `exo_syntax_rt.dev` about 5 s.

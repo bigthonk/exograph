@@ -4,7 +4,7 @@
 //! its functions are unconfined, and so are the tests that call them.
 
 use crate::route::{http_method, is_grpc_method, normalize_route};
-use crate::text::{char_len, count_le, eq_ignore_case, trim, ws_len};
+use crate::text::{char_len, count_le, eq_ignore_case, is_name_byte, is_name_start, trim, ws_len};
 use crate::{
     grpc_method, has_very_long_lines, manifest_kind, nests_too_deep, normalized_route,
     route_is_specific, routes_match, signature_text, RefKind, SymKind, MAX_LINE_BYTES,
@@ -223,6 +223,10 @@ fn text_helpers() {
     assert!(ws_len(b"", 5) == 0);
     assert!(trim(b" \t a b \xE3\x80\x80") == b"a b");
     assert!(trim(b"   ") == b"");
+    assert!(is_name_start(b'a') && is_name_start(b'Z') && is_name_start(b'_') && is_name_start(0x80));
+    assert!(!is_name_start(b'0') && !is_name_start(b'-') && !is_name_start(b'@') && !is_name_start(b'['));
+    assert!(is_name_byte(b'0') && is_name_byte(b'9') && is_name_byte(b'z') && is_name_byte(0xFF));
+    assert!(!is_name_byte(b'/') && !is_name_byte(b':') && !is_name_byte(b'`') && !is_name_byte(b'{'));
     assert!(eq_ignore_case(b"GeT", b"get"));
     assert!(!eq_ignore_case(b"get", b"gets"));
     let values: [u32; 6] = [1, 3, 3, 5, 8, 13];
@@ -512,6 +516,18 @@ fn same_kinds_as_the_twin() {
         assert!(ours.as_str() == theirs.as_str());
         assert!(ours.is_container() == theirs.is_container());
     }
+    // The twin's derived order is its order of declaration, which the list above
+    // follows; the twin's `Ord` impl is in the Rust dialect, which a plain test cannot
+    // call, so the order is checked against the positions instead.
+    let mut i = 0;
+    while i < 13 {
+        let mut j = 0;
+        while j < 13 {
+            assert!(syms[i].0.cmp(&syms[j].0) == i.cmp(&j));
+            j += 1;
+        }
+        i += 1;
+    }
     let refs: [(RefKind, exo_syntax::RefKind); 5] = [
         (RefKind::Call, exo_syntax::RefKind::Call),
         (RefKind::ClientUrl, exo_syntax::RefKind::ClientUrl),
@@ -521,6 +537,10 @@ fn same_kinds_as_the_twin() {
     ];
     for (ours, theirs) in refs {
         assert!(ours.as_str() == theirs.as_str());
+        // The order of the kinds is the order of the twin's stored texts.
+        for (ours_2, theirs_2) in refs {
+            assert!(ours.cmp(&ours_2) == theirs.as_str().as_bytes().cmp(theirs_2.as_str().as_bytes()));
+        }
     }
     assert!(crate::MAX_PARSE_BYTES == exo_syntax::MAX_PARSE_BYTES);
     assert!(MAX_NESTING == exo_syntax::MAX_NESTING);

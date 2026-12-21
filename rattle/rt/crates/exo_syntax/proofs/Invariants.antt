@@ -16,7 +16,7 @@ from Rattle.exo_syntax_rt.crate.given use
     signature-signature_bytes-given, signature-drop_trailing_spaces-given, manifest-base_start-given
 from Rattle.exo_syntax_rt.specs use
     nests, long_scan, long_lines, eq_ignore_case, split_from, segments, same_bytes, any_specific, all_match,
-    base_start, find2, last_from, opt_add, all_ident_bytes, all_idents
+    base_start, find2, last_from, opt_add, all_ident_bytes, all_idents, any_blank
 
 abbrev pub nests_too_deep {𝓁} : nests_too_deep-given {𝓁, _}
 nests_too_deep = record {
@@ -68,7 +68,9 @@ route-find_byte = record {
 
 abbrev pub route-has_blank_or_control {𝓁} : route-has_blank_or_control-given {𝓁, _}
 route-has_blank_or_control = record {
-  loop-i = λ now. now.i ≤ length now.text.now;
+  loop-i = λ now.
+    (any_blank now.text.now now.i (length now.text.now - now.i) ≡ any_blank now.text.now 0 (length now.text.now))
+    × (now.i ≤ length now.text.now);
   loop-i-measure = λ now. length now.text - now.i;
 }
 

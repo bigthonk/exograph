@@ -42,7 +42,14 @@ pub(crate) fn http_method(name: &[u8]) -> Option<&'static str>
 
 /// What follows `http://` or `https://`, in either case; `None` for any other text.
 #[total]
-fn after_scheme(text: &[u8]) -> Option<&[u8]> {
+fn after_scheme(text: &[u8]) -> Option<&[u8]>
+    ensures {
+        elim result [
+          | Some rest ↦ specs.after_scheme text.now ≡ Some rest.now
+          | None ↦ specs.after_scheme text.now ≡ None
+        ]
+    }
+{
     if text.len() >= 7 && eq_ignore_case(sub(text, 0, 7), b"http://") {
         return Some(sub(text, 7, text.len()));
     }
@@ -70,20 +77,31 @@ fn find_byte(text: &[u8], a: u8, b: u8) -> Option<usize>
 
 /// True when the text has a white-space or control character.
 #[total]
-fn has_blank_or_control(text: &[u8]) -> bool {
+fn has_blank_or_control(text: &[u8]) -> bool
+    ensures { result ≡ specs.any_blank text.now 0 (length text.now) }
+{
     let mut i = 0;
     while i < text.len() {
-        let b = text[i];
-        if ws_len(text, i) > 0 || b < 0x20 || b == 0x7F {
-            return true;
-        }
-        // U+0080 to U+009F.
-        if b == 0xC2 && at(text, i + 1) >= 0x80 && at(text, i + 1) <= 0x9F {
+        if blank_at(text, i) {
             return true;
         }
         i += 1;
     }
     false
+}
+
+/// A white-space character, a C0 control or DEL, or a C1 control (U+0080 to U+009F)
+/// starts at `i`.
+#[total]
+fn blank_at(text: &[u8], i: usize) -> bool
+    requires { i < length text.now }
+    ensures { result ≡ specs.blank_at text.now i }
+{
+    let b = text[i];
+    if ws_len(text, i) > 0 || b < 0x20 || b == 0x7F {
+        return true;
+    }
+    b == 0xC2 && at(text, i + 1) >= 0x80 && at(text, i + 1) <= 0x9F
 }
 
 /// A route in the form `api.name` holds: the path only, every parameter written `{}`,

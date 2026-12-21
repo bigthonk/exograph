@@ -5,7 +5,7 @@ from RattleGenerated.Prelude use
     ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
 from text.TextBytes use bytes
 from native.List use get_or
-from Rattle.exo_syntax_rt.specs.Text use eq_ignore_case, sub
+from Rattle.exo_syntax_rt.specs.Text use eq_ignore_case, sub, ws_len
 
 -- Twins of `src/route.rt`.
 
@@ -117,3 +117,22 @@ grpc_slash rest (Some slash) = grpc_service (sub rest 0 slash) (sub rest (slash 
 abbrev pub is_grpc_method : List ℕ → Bool
 is_grpc_method literal =
     cond (eqb (get_or literal 0 0) 47) (grpc_slash (sub literal 1 (length literal)) (find2 47 47 (sub literal 1 (length literal)))) false
+
+-- What follows `http://` or `https://`, in either case.
+abbrev pub after_scheme : List ℕ → Option (List ℕ)
+after_scheme text =
+    cond (leb 7 (length text) && eq_ignore_case (sub text 0 7) (bytes "http://")) (Some (sub text 7 (length text)))
+      (cond (leb 8 (length text) && eq_ignore_case (sub text 0 8) (bytes "https://")) (Some (sub text 8 (length text)))
+        None)
+
+-- A white-space character, a C0 control or DEL, or a C1 control (U+0080 to U+009F,
+-- the bytes C2 80 to C2 9F) starts at `i`.
+abbrev pub blank_at : List ℕ → ℕ → Bool
+blank_at text i =
+    ltb 0 (ws_len text i) || (ltb (get_or text i 0) 32 || eqb (get_or text i 0) 127)
+    || (eqb (get_or text i 0) 194 && (leb 128 (get_or text (i + 1) 0) && leb (get_or text (i + 1) 0) 159))
+
+-- `any_blank text i n`: one starts at one of the `n` indices from `i`.
+abbrev pub any_blank : List ℕ → ℕ → ℕ → Bool
+any_blank _ _ zero = false
+any_blank text i (suc n) = blank_at text i || any_blank text (i + 1) n
