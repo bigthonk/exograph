@@ -1,9 +1,9 @@
 //! The IO around startup and dispatch: printing the answers this crate gives itself, and
-//! handing every command to `exo_cli` with `exo_tools` behind it.
+//! handing every command to `exo_cli_rt` with `exo_tools` behind it ([`crate::tools`]).
 //!
 //! Each function here is `#[unconfined]`, since it writes to the process's streams or
-//! calls the Rust-dialect crates, which are unconfined. `run` and `answer_with` still
-//! carry contracts on their exit codes, which need nothing of `Write`. What it prints is what
+//! runs a command, which does IO. `run` and `answer_with` still carry contracts on their
+//! exit codes, which need nothing of `Write`. What it prints is what the Rust twin's
 //! `exo_cli::run_main` prints for the same command line (`exo_cli/src/run.rs`); the
 //! differential tests (`src/tests.rt`, and the `exograph_rt_vs_rust` test, which runs
 //! both binaries) check that.
@@ -18,7 +18,7 @@ use crate::startup::{Plan, plan};
 /// The whole program over the streams given: `argv` is the process's arguments, the
 /// program name first. Gives the exit code: 2 when an argument is not UTF-8 or the
 /// first words are a usage error, 0 or 1 for help and version (as their text was
-/// written or not), and `exo_cli`'s code for a command.
+/// written or not), and `exo_cli_rt`'s code for a command.
 #[unconfined]
 pub fn run<O: Write + Drop, E: Write + Drop>(argv: Vec<OsString>, out: &mut O, err: &mut E) -> u8
     ensures not_text { ¬ (specs.AllUtf8 (drop 1 argv)) → result ≡ types.exit-EXIT_USAGE }
@@ -53,12 +53,12 @@ pub fn answer_with<O: Write + Drop, E: Write + Drop>(answer: Answer, args: &[Str
             answer_exit(answer, false)
         }
         Answer::Version => {
-            let text = format!("exograph {}\n", exo_cli::VERSION);
+            let text = format!("exograph {}\n", exo_cli_rt::VERSION);
             let written = print_out(out, err, &text);
             answer_exit(answer, written)
         }
         Answer::Help => {
-            let written = print_out(out, err, exo_cli::USAGE);
+            let written = print_out(out, err, exo_cli_rt::USAGE);
             answer_exit(answer, written)
         }
     }
@@ -84,7 +84,7 @@ pub fn usage_message(problem: Problem, args: &[String]) -> String {
 /// A usage error on standard error, with the usage after it.
 #[unconfined]
 fn print_usage<E: Write + Drop>(err: &mut E, message: &str) {
-    print_err(err, &format!("exograph: {message}\n\n{}", exo_cli::USAGE));
+    print_err(err, &format!("exograph: {message}\n\n{}", exo_cli_rt::USAGE));
 }
 
 /// Writes `text` to standard output and flushes it. When either fails, says so on
@@ -115,18 +115,19 @@ fn print_err<E: Write + Drop>(err: &mut E, text: &str) {
     let _ = err.flush();
 }
 
-/// A command for `exo_cli`: the Rust binary's `run_process`, with this process's
-/// standard input and the streams given.
+/// A command for `exo_cli_rt`: the Rust binary's `run_process`, with this process's
+/// standard input and the streams given, and the root of a command without `--root`
+/// from `exo_config_rt`.
 #[unconfined]
 fn delegate<O: Write + Drop, E: Write + Drop>(texts: Vec<String>, out: &mut O, err: &mut E) -> u8 {
     let mut args: Vec<OsString> = Vec::with_capacity(texts.len());
     for text in texts {
         args.push(OsString::from(text));
     }
-    let platform = exo_cli::Platform {
-        tools: exo_tools::Source::new(),
-        runner: exo_cli::NoRunner,
-        shutdown: exo_cli::NoSignals,
+    let platform = exo_cli_rt::Platform {
+        tools: crate::tools::Source::new(),
+        runner: exo_cli_rt::NoRunner,
+        shutdown: exo_cli_rt::NoSignals,
     };
-    exo_cli::run_main(args, exo_config::init::default_root(), platform, std::io::stdin(), out, err)
+    exo_cli_rt::run_main(args, exo_config_rt::init::default_root(), platform, std::io::stdin(), out, err)
 }

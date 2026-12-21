@@ -2,23 +2,33 @@ load("@bazel_tools//tools/build_rules:test_rules.bzl", "file_test")
 load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_test")
 
 # The native Rattle rewrite of //rust/crates/exograph (issue #10): src/main.rt with
-# startup and dispatch proved, and the commands handed to the Rust-dialect exo_cli with
-# exo_tools behind it, as the Rust binary does. Named exograph_rt so that it can sit
-# beside the Rust twin.
+# startup and dispatch proved, and the commands handed to the native exo_cli_rt with
+# exo_tools behind it, as the Rust binary hands them to exo_cli. The default root is
+# exo_config_rt's. Named exograph_rt so that it can sit beside the Rust twin.
 rattle_binary(
     name = "exograph_rt",
     deps = [
         "@rattle//library/std",
+        "//rt/crates/exo_cli:exo_cli_rt",
+        "//rt/crates/exo_config:exo_config_rt",
+        # The IO shell (src/tools.rt): exo_tools is the tools, the index and `sync`, and
+        # implements the seam of the dialect exo_cli; exo_cli_rt's seam is written in
+        # the dialect types of exo_access, exo_config, exo_json and exo_mcp, so the
+        # adapter between the two names them. Nothing else in this crate uses them but
+        # the tests (src/tests.rt), whose twin is the dialect exo_cli.
+        "//rust/crates/exo_access",
         "//rust/crates/exo_cli",
         "//rust/crates/exo_config",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_mcp",
         "//rust/crates/exo_tools",
     ],
     visibility = ["//visibility:public"],
 )
 
 # Runs the #[test] functions in src/ (Rattle's tests/runner/README.md): unit tests of
-# startup and dispatch, and differential tests against exo_cli, the library that the
-# Rust twin's main is (the twin is a binary, so a test cannot link it).
+# startup and dispatch, and differential tests against the dialect exo_cli, the library
+# that the Rust twin's main is (the twin is a binary, so a test cannot link it).
 rattle_test(
     name = "exograph_rt_test",
     size = "small",
