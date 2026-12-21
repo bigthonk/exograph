@@ -127,7 +127,7 @@ function PaletteDialog({
       onKeyDown={onKeyDown}
       {...(returnFocus ? { returnFocus } : {})}
     >
-      <div className="flex items-center gap-3 border-b border-line px-4">
+      <div className="flex items-center gap-2 border-b border-line px-4">
         <SearchIcon className="shrink-0 text-fg-subtle" />
         <input
           ref={input}
@@ -138,7 +138,7 @@ function PaletteDialog({
           aria-activedescendant={results.length > 0 ? `${listId}-${String(selected)}` : undefined}
           aria-label="Search commands, views and notes"
           placeholder="Search or jump to…"
-          className="h-12 w-full bg-transparent text-md text-fg placeholder:text-fg-subtle"
+          className="my-2 h-9 w-full rounded-md bg-transparent px-2 text-md text-fg placeholder:text-fg-subtle focus-visible:-outline-offset-2"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
