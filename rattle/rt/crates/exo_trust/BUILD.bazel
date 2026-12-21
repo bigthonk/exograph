@@ -1,0 +1,35 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_trust (issue #10). The crate is called
+# exo_trust_rt so that its differential tests can link the Rust-dialect twin beside it.
+# `bazel build //rt/crates/exo_trust` follows this alias. The library itself is
+# `exo_trust_rt` so the differential tests can link `//rust/crates/exo_trust`.
+alias(
+    name = "exo_trust",
+    actual = ":exo_trust_rt",
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "exo_trust_rt",
+    # SYSTEM_STORE_FILES is a constant array of `&str`. Rattle's REFERENCE.md: constants
+    # like it need const_eval.
+    const_eval = True,
+    deps = [
+        "@rattle//library/std",
+        # Chain checks call the Rust-dialect twin. Confined code cannot call a crate
+        # whose root is a .rs file, so those functions are #[unconfined].
+        "//rust/crates/exo_x509",
+        "//rust/crates/exo_der",
+    ],
+    # Differential tests (src/differential.rt) run the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_trust"],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_trust_rt_test",
+    size = "medium",
+    crate = ":exo_trust_rt",
+)

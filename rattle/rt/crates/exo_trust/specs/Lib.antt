@@ -1,0 +1,16 @@
+-- Specs of exo_trust_rt. The contracts in src/ use the prelude, `types`, and the
+-- fields of this crate's own values.
+
+from RattleGenerated.Prelude use List, ℕ
+from Prim.Native.Nat use ◌<◌
+from native.List use get_elem?, length
+from Rattle.exo_x509.types use cert-Certificate
+from std.Bool use false
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- Every certificate kept as an anchor was parsed with no nameConstraints.
+abbrev pub kept_clear : List cert-Certificate → Type 0
+kept_clear anchors =
+  (i : ℕ) (cert : cert-Certificate) → i < length anchors → get_elem? anchors i ≡ some cert →
+    cert.has_name_constraints ≡ false
