@@ -4,8 +4,9 @@
 //! - In process, for each of six callers: the overview names exactly the vaults
 //!   contract 7.3 gives the caller, with their counts of notes. Each readable vault,
 //!   paged to its end, lists exactly its derived notes; each note is one `read` serves
-//!   that caller, with the counts `read` gives, and its edges are the relation,
-//!   citation and anchor edges `links` gives. A vault the caller does not read is
+//!   that caller, with the counts `read` gives (lines, provenance, author kinds,
+//!   categories, lines valid today, drift, superseded lines, citations, anchors), and its
+//!   edges are the relation, citation and anchor edges `links` gives. A vault the caller does not read is
 //!   `not_found`, worded as for one that does not exist, and nothing of it (its id, a
 //!   note's path, a word only it holds) is in any answer.
 //! - `folder`, `as_of` (counts, edges and ticks follow the day), the pages of a vault
@@ -25,6 +26,7 @@ use exograph::error::Error;
 use exograph::mcp::api::graph::{GraphQuery, PAGE_NOTES, answer};
 use exograph::mcp::api::status_of;
 use exograph::mcp::{Ctx, call_tool};
+use exograph::util::today_local;
 use serde_json::{Value, json};
 use ui_api_schema::{Contract, refs};
 use ui_routes::{CALLERS, ELSEWHERE, MANY, NOTES, Org, REPO, Server, Who, encode, issue, org};
@@ -37,9 +39,15 @@ fn derived(vault: &str) -> Vec<String> {
         .map(|(_, path, _)| path.to_string())
         .collect();
     match vault {
-        "org" => {
-            out.extend(["drift.md", "guides/checks.md", "guides/policies.md"].map(String::from))
-        }
+        "org" => out.extend(
+            [
+                "code.md",
+                "drift.md",
+                "guides/checks.md",
+                "guides/policies.md",
+            ]
+            .map(String::from),
+        ),
         "team/platform" => out.push("runbook.md".into()),
         "person/carol" => out.extend((0..MANY).map(|i| format!("many/n{i:03}.md"))),
         _ => {}
@@ -223,6 +231,41 @@ fn every_caller_sees_exactly_its_vaults_and_what_the_tools_serve_it() {
                     .iter()
                     .any(|l| !l["anchors"].as_array().unwrap().is_empty());
                 assert_eq!(note["anchored"], anchored, "{what}");
+                let kind = |kinds: &[&str]| {
+                    lines
+                        .iter()
+                        .filter(|l| kinds.iter().any(|k| l["author"]["kind"] == *k))
+                        .count()
+                };
+                assert_eq!(note["kinds"]["human"], kind(&["human"]), "{what}");
+                assert_eq!(note["kinds"]["ai"], kind(&["ai", "mixed"]), "{what}");
+                let mut categories: Vec<&str> = lines
+                    .iter()
+                    .map(|l| l["category"].as_str().unwrap())
+                    .collect();
+                categories.sort_unstable();
+                categories.dedup();
+                assert_eq!(note["categories"], json!(categories), "{what}");
+                // Valid today: undated, or today inside [from, to).
+                let today = today_local().to_string();
+                let valid = lines
+                    .iter()
+                    .filter(|l| {
+                        let from = l["valid"]["from"].as_str();
+                        let to = l["valid"]["to"].as_str();
+                        from.is_none_or(|f| f <= today.as_str())
+                            && to.is_none_or(|t| today.as_str() < t)
+                    })
+                    .count();
+                assert_eq!(note["valid_lines"], valid, "{what}");
+                let cites = lines.iter().any(|l| {
+                    l["sources"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|s| s["resolved"] == true)
+                });
+                assert_eq!(note["cites"], cites, "{what}");
 
                 let mine: BTreeSet<String> = edges
                     .iter()
@@ -304,6 +347,11 @@ fn the_graph_shows_what_the_org_vault_holds() {
     let drift = note("drift.md");
     assert_eq!(drift["drifted"], 2);
     assert_eq!(drift["superseded"], 1);
+    // alice is a person of the config, juno an agent: one line each.
+    let code_md = note("code.md");
+    assert_eq!(code_md["kinds"], json!({"human": 1, "ai": 1}));
+    assert_eq!(code_md["drifted"], 3, "gone, and changed twice");
+    assert_eq!(code_md["categories"], json!(["endorsed", "fact"]));
 
     let edges: BTreeSet<String> = page["edges"]
         .as_array()

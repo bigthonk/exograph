@@ -24,8 +24,10 @@ returns lines, `map` returns code structure, and `status` counts across vaults. 
    `docs/contract/api-v1.json`. They take the same token, `Origin` and `Host` checks as
    every `/api` route. Any method but `GET` is 405 with `Allow: GET`. Errors are the
    body of contract 3.3, with the status `api-v1.json` gives each code. An answer is at
-   most 256 KiB: a page holds fewer notes or items, and an item too large alone is cut,
-   with `cut: true`.
+   most 256 KiB. A page holds fewer notes or items. A note or item too large alone has
+   its longest parts halved until it fits (edges, then titles, sources, ticks, a line's
+   text or reason), with `cut: true`. What names the page (paths, ids, the cursor) is
+   never cut; an answer that still does not fit is `internal`.
 2. **The caller and reach are the tools'.** Each request opens a reader session for the
    caller the server established (`Ctx::open_as`), with the config of the request, and
    reads only the vaults `Ctx::vaults` lists (contract 7.3). A vault outside them is
@@ -41,6 +43,8 @@ returns lines, `map` returns code structure, and `status` counts across vaults. 
      valid today, undated lines included.
    - `kinds.ai` counts AI authors, also when acting for a person (`mixed`); an unknown
      author counts in neither kind.
+   - `cites` is true when a `src:` citation resolves, as citation edges need.
+     `categories` read `[superseded]` as `supersedes`, as `read` does.
    - A relation edge is any note-to-note pointer except `src` (a citation edge),
      `supersedes` and `endorses`. The inspector loads those from `links`.
    - With `as_of`, an edge is kept when the line that carries it is valid that day; a
@@ -73,9 +77,13 @@ returns lines, `map` returns code structure, and `status` counts across vaults. 
    (`GET_ROUTES`, `GetQuery`, `GetResult` in the generated `ui/src/api/generated.ts`),
    so a later read route is typed once its block is in the file.
 6. **The cursor is the tools'.** It belongs to the route and its parameters (`limit`
-   left free, as with the tools). It expires (`cursor_expired`) when a note of a vault
-   the caller reads changes in the index, and only then, so it says nothing of a vault
-   the caller cannot read.
+   left free, as with the tools), and it is checked against the heads `links` uses:
+   the indexed head of every tracked ref, each repository's derived head, and a digest
+   of the indexed notes of the vaults the caller reads. A review cursor is also checked
+   against the files the queue was read from. It expires (`cursor_expired`) when any of
+   these changes: a sync that moves drift, a note changed in the index, or a file of the
+   queue edited on disk. A change in a vault the caller cannot read never expires it,
+   so the cursor says nothing of that vault.
 
 ## The review seam
 

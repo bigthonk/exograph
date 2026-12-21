@@ -494,14 +494,41 @@ async fn without_body(response: Response<Body>) -> Response<Body> {
     )
 }
 
-/// The head a read route's cursor is checked against: a digest of every note of the
+/// The heads a read route's cursor is checked against, as `links` checks its own: the
+/// indexed head of every tracked ref and the commit each repository's edges were derived
+/// from (a sync that moves them can change drift), and a digest of every note of the
 /// readable vaults as the index holds it (vault, path, checksum). A cursor expires
 /// (`cursor_expired`) once any of them changes, so an offset never lands in a list that
-/// has moved under it.
-pub(super) fn readable_notes_head(
+/// moved under it. Repository heads are the same for every caller, and the digest covers
+/// readable vaults only, so the expiry says nothing of a vault the caller cannot read.
+pub(super) fn index_heads(
     catalog: &rusqlite::Connection,
     readable: &[String],
 ) -> crate::error::Result<Vec<HeadKey>> {
+    let mut heads = Vec::new();
+    let mut stmt = catalog.prepare(
+        "SELECT r.name, f.ref_name, f.indexed_head FROM repo_ref f
+         JOIN repo r ON r.id = f.repo_id WHERE f.indexed_head IS NOT NULL",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        heads.push(HeadKey::new(
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Oid>(2)?,
+        ));
+    }
+    // A ref name cannot be empty, so these cannot be taken for a tracked ref.
+    let mut stmt =
+        catalog.prepare("SELECT name, derived_head FROM repo WHERE derived_head IS NOT NULL")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        heads.push(HeadKey::new(
+            row.get::<_, String>(0)?,
+            "",
+            row.get::<_, Oid>(1)?,
+        ));
+    }
     let mut text = Vec::new();
     let mut stmt =
         catalog.prepare("SELECT vault, path, checksum FROM note ORDER BY vault, path")?;
@@ -518,10 +545,77 @@ pub(super) fn readable_notes_head(
         text.extend_from_slice(&row.get::<_, Vec<u8>>(2)?);
         text.push(b'\n');
     }
-    Ok(Oid::from_bytes(&sha256(&text))
-        .map(|digest| HeadKey::new("", "vault", digest))
-        .into_iter()
-        .collect())
+    // A repository id cannot be empty either.
+    heads.extend(Oid::from_bytes(&sha256(&text)).map(|digest| HeadKey::new("", "vault", digest)));
+    Ok(heads)
+}
+
+/// Shrinks a read route's answer that paging alone could not bring under
+/// [`READ_ANSWER_LIMIT`]: halves the largest string or list in it, again and again, and
+/// says `cut: true` (contract 3.2). A value under a key in `keep` (what the page and its
+/// cursor are made of: the paged lists, ids, paths) is never shortened, though what a
+/// kept list holds may be. `internal` when only kept values are left and the answer still
+/// does not fit.
+pub(super) fn fit(answer: &mut Value, keep: &[&str]) -> crate::error::Result<()> {
+    while answer.to_string().len() > READ_ANSWER_LIMIT {
+        if let Some(map) = answer.as_object_mut() {
+            map.insert("cut".into(), Value::Bool(true));
+        }
+        let Some((pointer, _)) = largest(answer, keep, String::new()) else {
+            return Err(Error::internal(format!(
+                "the answer does not fit {READ_ANSWER_LIMIT} bytes"
+            )));
+        };
+        match answer.pointer_mut(&pointer) {
+            Some(Value::String(text)) => {
+                let mut end = text.len() / 2;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+            }
+            Some(Value::Array(items)) => items.truncate(items.len() / 2),
+            _ => return Err(Error::internal("the answer could not be shortened")),
+        }
+    }
+    Ok(())
+}
+
+/// The JSON pointer and size of the largest string or list in `value` that [`fit`] may
+/// shorten: not empty, and not directly under a key in `keep`.
+fn largest(value: &Value, keep: &[&str], at: String) -> Option<(String, usize)> {
+    let mut best: Option<(String, usize)> = None;
+    let mut consider = |found: Option<(String, usize)>| {
+        if let Some(found) = found
+            && best.as_ref().is_none_or(|b| found.1 > b.1)
+        {
+            best = Some(found);
+        }
+    };
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                let here = format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
+                let kept = keep.contains(&key.as_str());
+                let size = match inner {
+                    Value::String(text) => text.len(),
+                    Value::Array(items) if !items.is_empty() => inner.to_string().len(),
+                    _ => 0,
+                };
+                if !kept && size > 0 {
+                    consider(Some((here.clone(), size)));
+                }
+                consider(largest(inner, keep, here));
+            }
+        }
+        Value::Array(items) => {
+            for (i, inner) in items.iter().enumerate() {
+                consider(largest(inner, keep, format!("{at}/{i}")));
+            }
+        }
+        _ => {}
+    }
+    best
 }
 
 /// The parameters of a read route's query string, percent-decoded. `invalid_argument`
@@ -664,6 +758,38 @@ mod tests {
             assert!(!is_page(mcp), "{mcp}");
             assert!(!is_api(mcp), "{mcp}");
         }
+    }
+
+    #[test]
+    fn fit_shortens_the_largest_value_it_may_and_keeps_the_rest() {
+        let note = json!({ "path": "p".repeat(100), "title": "t".repeat(READ_ANSWER_LIMIT) });
+        let mut answer = json!({
+            "vaults": [{ "id": "org", "folders": [{ "path": "", "notes": [note] }],
+                         "sources": vec![json!({ "path": "s.md", "title": "s" }); 30_000] }],
+            "ticks": vec!["2026-01-01"; 10],
+            "cursor": "c".repeat(64),
+            "more": true,
+        });
+        let keep = ["vaults", "folders", "notes", "path", "id", "cursor"];
+        fit(&mut answer, &keep).unwrap();
+        assert!(answer.to_string().len() <= READ_ANSWER_LIMIT);
+        assert_eq!(answer["cut"], true);
+        assert_eq!(answer["cursor"], "c".repeat(64));
+        assert_eq!(
+            answer["ticks"].as_array().unwrap().len(),
+            10,
+            "small values stay"
+        );
+        let kept = &answer["vaults"][0]["folders"][0]["notes"][0];
+        assert_eq!(kept["path"], "p".repeat(100));
+        assert!(kept["title"].as_str().unwrap().len() <= READ_ANSWER_LIMIT / 2);
+
+        // Only kept values left, and still too large: refused, not sent.
+        let mut answer = json!({ "cursor": "c".repeat(READ_ANSWER_LIMIT) });
+        assert_eq!(fit(&mut answer, &keep).unwrap_err().code(), "internal");
+        let mut small = json!({ "title": "t" });
+        fit(&mut small, &keep).unwrap();
+        assert!(small.get("cut").is_none());
     }
 
     #[test]

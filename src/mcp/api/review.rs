@@ -37,10 +37,12 @@
 //! curation backend replaces its body; paging, the size cap and the JSON stay.
 //!
 //! **Pages.** The cursor is the tools' ([`crate::mcp::cursor`]): it belongs to one
-//! `kind` (a page may ask for another `limit`, as with the tools), and expires (`cursor_expired`) when a note of a readable vault
-//! changed in the index. A page holds fewer than `limit` items when the answer would
-//! pass [`super::READ_ANSWER_LIMIT`] bytes; a single item whose line alone passes it is
-//! sent with its text cut and `cut: true`.
+//! `kind` (a page may ask for another `limit`, as with the tools). It expires
+//! (`cursor_expired`) when a note of a readable vault changed in the index, a sync moved
+//! a repository's indexed head ([`super::index_heads`]), or a file read for the queue
+//! changed on disk ([`Queue::heads`]). A page holds fewer than `limit` items when the
+//! answer would pass [`super::READ_ANSWER_LIMIT`] bytes; a single item too long alone is
+//! sent with its text and reason cut, and `cut: true`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -51,9 +53,10 @@ use super::READ_ANSWER_LIMIT;
 use crate::access::VaultId;
 use crate::error::{Error, Result};
 use crate::mcp::Ctx;
-use crate::mcp::cursor::{CursorScope, Position};
+use crate::mcp::cursor::{CursorScope, HeadKey, Position};
 use crate::mcp::types::{DriftState, Loc, ObsLine, Provenance};
 use crate::store::Root;
+use crate::util::{Oid, sha256};
 use crate::vault::{self, Vaults};
 
 /// Items on a page when the query gives no `limit`.
@@ -157,31 +160,44 @@ pub fn answer(ctx: &mut Ctx, query: &ReviewQuery) -> Result<Value> {
     let readable = ctx.vaults();
     let names: Vec<String> = readable.iter().map(ToString::to_string).collect();
     let catalog = ctx.views.catalog(&ctx.root)?;
+    let queue = queue(catalog, &ctx.root, &readable)?;
     let mut args = Map::new();
     if let Some(kind) = kind {
         args.insert("kind".into(), json!(kind.as_str()));
     }
-    let scope = CursorScope::new(
-        "review",
-        &args,
-        &super::readable_notes_head(catalog, &names)?,
-    );
+    let mut heads = super::index_heads(catalog, &names)?;
+    heads.extend(queue.heads);
+    let scope = CursorScope::new("review", &args, &heads);
     let start = match &query.cursor {
         None => 0,
         Some(text) => usize::try_from(scope.decode(text)?.offset).unwrap_or(usize::MAX),
     };
-
-    let mut items = queue(catalog, &ctx.root, &readable)?;
+    let mut items = queue.items;
     if let Some(kind) = kind {
         items.retain(|item| item.kind == kind);
     }
-    Ok(page(&items, start, limit, &scope))
+    page(&items, start, limit, &scope)
 }
 
+/// What [`super::fit`] never shortens in an answer: the page of items and what names an
+/// item or the next page.
+const KEEP: [&str; 7] = [
+    "items",
+    "kind",
+    "vault",
+    "note",
+    "line_id",
+    "provenance",
+    "cursor",
+];
+
 /// One page of `items` from `start`: at most `limit` items, fewer when the answer would
-/// pass [`READ_ANSWER_LIMIT`].
-fn page(items: &[Item], start: usize, limit: usize, scope: &CursorScope) -> Value {
-    let start = start.min(items.len());
+/// pass [`READ_ANSWER_LIMIT`]. A start past the end is `invalid_argument`, as in
+/// `/api/graph`.
+fn page(items: &[Item], start: usize, limit: usize, scope: &CursorScope) -> Result<Value> {
+    if start > items.len() {
+        return Err(Error::invalid("cursor", "is past the end of the inbox"));
+    }
     let mut take = limit.min(items.len() - start);
     loop {
         let end = start + take;
@@ -193,32 +209,17 @@ fn page(items: &[Item], start: usize, limit: usize, scope: &CursorScope) -> Valu
         if end < items.len() {
             answer["cursor"] = json!(scope.encode(&Position::at(end as u64)));
         }
-        let size = answer.to_string().len();
-        if size <= READ_ANSWER_LIMIT {
-            return answer;
+        if answer.to_string().len() <= READ_ANSWER_LIMIT {
+            return Ok(answer);
         }
         if take > 1 {
             take = (take / 2).max(1);
             continue;
         }
-        // One item whose line alone is too long: cut its text to what fits.
-        let over = size - READ_ANSWER_LIMIT;
-        if let Some(text) = answer["items"][0]["text"].as_str() {
-            let keep = cut_at(text, text.len().saturating_sub(over + 64));
-            answer["items"][0]["text"] = json!(keep);
-        }
-        answer["cut"] = json!(true);
-        return answer;
+        // One item too long alone: its text and reason are cut to what fits.
+        super::fit(&mut answer, &KEEP)?;
+        return Ok(answer);
     }
-}
-
-/// The longest prefix of `text` no longer than `bytes` that ends on a character.
-fn cut_at(text: &str, bytes: usize) -> &str {
-    let mut end = bytes.min(text.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }
 
 fn item_json(item: &Item) -> Value {
@@ -244,9 +245,19 @@ struct Reviewer {
 /// code: repository, path and fragment as text.
 type Target = (String, String, String);
 
+/// The review queue, and what it was computed from beyond the index.
+pub struct Queue {
+    /// Every item, in queue order.
+    pub items: Vec<Item>,
+    /// Heads a cursor over `items` must also be checked against: the files read, as
+    /// they were, so that a note changed on disk since the index saw it expires the
+    /// cursor rather than shifting the list under it.
+    pub heads: Vec<HeadKey>,
+}
+
 /// The whole review queue of the readable vaults, in queue order (the seam the M3
 /// curation backend fills).
-pub fn queue(catalog: &Connection, root: &Root, readable: &[VaultId]) -> Result<Vec<Item>> {
+pub fn queue(catalog: &Connection, root: &Root, readable: &[VaultId]) -> Result<Queue> {
     let names: Vec<String> = readable.iter().map(ToString::to_string).collect();
     let vaults = Vaults::Only(readable.to_vec());
     let repo_ids: Vec<&str> = root.config.repos.iter().map(|r| r.id.as_str()).collect();
@@ -313,13 +324,21 @@ pub fn queue(catalog: &Connection, root: &Root, readable: &[VaultId]) -> Result<
         .collect::<rusqlite::Result<_>>()?;
 
     let mut items = Vec::new();
+    let mut files = Vec::new();
     for (note_id, vault_name, path) in notes {
         let Some(vault) = readable.iter().find(|v| v.to_string() == vault_name) else {
             continue;
         };
-        let Some(lines) = scan(catalog, root, &vaults, vault, &path)? else {
+        files.extend_from_slice(vault_name.as_bytes());
+        files.push(0);
+        files.extend_from_slice(path.as_bytes());
+        files.push(0);
+        let Some((checksum, lines)) = scan(catalog, root, &vaults, vault, &path)? else {
+            files.push(b'\n');
             continue;
         };
+        files.extend_from_slice(checksum.as_bytes());
+        files.push(b'\n');
         for (obs, text) in lines {
             let loc = &obs.loc;
             let Some(line_id) = loc.line_id.clone() else {
@@ -389,7 +408,12 @@ pub fn queue(catalog: &Connection, root: &Root, readable: &[VaultId]) -> Result<
     items.sort_by(|a, b| {
         (a.kind, &a.vault, &a.note, a.line).cmp(&(b.kind, &b.vault, &b.note, b.line))
     });
-    Ok(items)
+    // A repository id cannot be empty, nor can a ref name: this is no tracked ref.
+    let heads = Oid::from_bytes(&sha256(&files))
+        .map(|digest| HeadKey::new("", "files", digest))
+        .into_iter()
+        .collect();
+    Ok(Queue { items, heads })
 }
 
 /// The repository, path and fragment a `code://` anchor names, as the index stores
@@ -404,16 +428,21 @@ fn target_of(raw: &str, repo_ids: &[&str]) -> Option<Target> {
     Some((anchor.repo, anchor.path, fragment))
 }
 
-/// Every observation line of a note with its text, as `read` gives them at `detailed`.
-/// `None` when the note is gone since the index saw it.
+/// An observation line as `read` gives it, with its text.
+type Scanned = (ObsLine, String);
+
+/// The checksum of a note's file as it was read, and every observation line of the note
+/// with its text, as `read` gives them at `detailed`. `None` when the note is gone since
+/// the index saw it.
 fn scan(
     catalog: &Connection,
     root: &Root,
     vaults: &Vaults,
     vault: &VaultId,
     path: &str,
-) -> Result<Option<Vec<(ObsLine, String)>>> {
+) -> Result<Option<(String, Vec<Scanned>)>> {
     let mut out = Vec::new();
+    let mut checksum = String::new();
     let mut span = None;
     loop {
         let result = match vault::read_in(
@@ -431,7 +460,16 @@ fn scan(
             Err(e) => return Err(e),
         };
         let first = match &result.loc {
-            Loc::Note(loc) => loc.lines.map_or(1, |[from, _]| from),
+            Loc::Note(loc) => {
+                // Each span is read from the file as it is then: a note that changed
+                // between two spans reads as changed.
+                if checksum.is_empty() || checksum == loc.checksum {
+                    checksum.clone_from(&loc.checksum);
+                } else {
+                    checksum = "changed while read".into();
+                }
+                loc.lines.map_or(1, |[from, _]| from)
+            }
             _ => 1,
         };
         let texts: Vec<&str> = result.text.split('\n').collect();
@@ -447,7 +485,7 @@ fn scan(
         }
         match (result.truncated, result.next) {
             (true, Some(next)) => span = Some(next),
-            _ => return Ok(Some(out)),
+            _ => return Ok(Some((checksum, out))),
         }
     }
 }
@@ -483,7 +521,7 @@ mod tests {
         let scope = CursorScope::new("review", &Map::new(), &[]);
         let long = "x".repeat(READ_ANSWER_LIMIT / 3);
         let items: Vec<Item> = (0..5).map(|_| item(Kind::Defect, &long)).collect();
-        let answer = page(&items, 0, 5, &scope);
+        let answer = page(&items, 0, 5, &scope).unwrap();
         assert!(answer.to_string().len() <= READ_ANSWER_LIMIT);
         assert_eq!(answer["total"], 5);
         assert_eq!(answer["more"], true);
@@ -496,15 +534,30 @@ mod tests {
         assert_eq!(next, shown as u64);
         assert!(answer.get("cut").is_none());
 
-        let huge = "é".repeat(READ_ANSWER_LIMIT);
-        let answer = page(&[item(Kind::Drift, &huge)], 0, 5, &scope);
+        // One item too long alone: its text and its reason are both cut.
+        let mut huge = item(Kind::Drift, &"é".repeat(READ_ANSWER_LIMIT));
+        huge.reason = "changed code://x ".repeat(READ_ANSWER_LIMIT / 8);
+        let answer = page(&[huge], 0, 5, &scope).unwrap();
         assert!(answer.to_string().len() <= READ_ANSWER_LIMIT);
         assert_eq!(answer["cut"], true);
         assert_eq!(answer["more"], false);
         assert!(answer.get("cursor").is_none());
+        assert_eq!(answer["items"][0]["line_id"], "0123456789ab");
+        assert!(
+            answer["items"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with('é')
+        );
 
-        let answer = page(&items, 9, 5, &scope);
-        assert_eq!(answer["items"], json!([]));
-        assert_eq!(answer["more"], false);
+        assert_eq!(
+            page(&items, 5, 5, &scope).unwrap()["items"],
+            json!([]),
+            "the end of the inbox is an empty page"
+        );
+        assert_eq!(
+            page(&items, 6, 5, &scope).unwrap_err().code(),
+            "invalid_argument"
+        );
     }
 }

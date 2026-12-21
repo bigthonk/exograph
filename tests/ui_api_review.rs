@@ -6,11 +6,14 @@
 //!   vault's defect is there, and nothing of a vault the caller does not read (its id,
 //!   a note's path, a word only it holds) is in any answer.
 //! - The queue rule over `org` and `team/platform`: defects (no tag, no evidence),
-//!   drift (an `unresolved` anchor), unreviewed inferences; an endorsed `#hunch` and a
-//!   drifted line a `[supersedes]` line replaces are not in it. An `[endorsed]` line
+//!   drift (`gone`, `changed`, `unresolved`), unreviewed inferences. Not in it: an
+//!   endorsed `#hunch`, a drifted line a `[supersedes]` line replaces, and a drifted line
+//!   an `[endorsed]` line with a sound anchor to the same code reviews (one anchored to
+//!   other code does not clear it). An `[endorsed]` line
 //!   written later takes its line out; one in another vault does not (contract row 39).
 //! - `kind`, `limit` and the cursor: bound to its `kind` (a page may change `limit`, as
-//!   with the tools), expired by a change to a readable vault and only by one.
+//!   with the tools), expired by a change to a readable vault and only by one, also by
+//!   a file of the queue edited on disk before the index saw it.
 //! - Over HTTP, hosted (each caller's own credential) and `exograph ui`: the route
 //!   answers what the in-process answer is, each answer is a `Review` of
 //!   `docs/contract/api-v1.json`, an error has the status of its code, and the route
@@ -25,7 +28,7 @@ use exograph::mcp::api::status_of;
 use exograph::mcp::{Ctx, call_tool};
 use serde_json::{Value, json};
 use ui_api_schema::{Contract, refs};
-use ui_routes::{CALLERS, ELSEWHERE, NOTES, Org, Server, Who, encode, issue, org};
+use ui_routes::{CALLERS, ELSEWHERE, NOTES, Org, REPO, Server, Who, encode, issue, org};
 
 fn all(kind: Option<&str>) -> ReviewQuery {
     ReviewQuery {
@@ -172,6 +175,18 @@ fn the_queue_follows_the_rule_of_section_8_5() {
             s(
                 "drift",
                 "org",
+                "code.md",
+                "- [fact] The old module is code://"
+            ),
+            s(
+                "drift",
+                "org",
+                "code.md",
+                "- [fact] The rate is code://example"
+            ),
+            s(
+                "drift",
+                "org",
                 "drift.md",
                 "- [fact] The legacy path is code://"
             ),
@@ -192,18 +207,40 @@ fn the_queue_follows_the_rule_of_section_8_5() {
     let reasons: Vec<&str> = got.iter().map(|i| i["reason"].as_str().unwrap()).collect();
     assert!(reasons[1].starts_with("no evidence"), "{reasons:?}");
     assert!(
-        reasons[5].starts_with(&format!("unresolved code://{ELSEWHERE}/src/a.rs#L1@")),
+        reasons[5].starts_with(&format!("gone code://{REPO}/src/old.rs#L1@")),
         "{reasons:?}"
     );
-    assert_eq!(reasons[6], "unreviewed #inferred");
-    assert_eq!(reasons[7], "unreviewed #hunch");
+    // Endorsed with an anchor to other code: the drift stays.
+    assert!(
+        reasons[6].starts_with(&format!("changed code://{REPO}/src/moving.rs#L2@")),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons[7].starts_with(&format!("unresolved code://{ELSEWHERE}/src/a.rs#L1@")),
+        "{reasons:?}"
+    );
+    assert_eq!(reasons[8], "unreviewed #inferred");
+    assert_eq!(reasons[9], "unreviewed #hunch");
     assert_eq!(got[0]["provenance"], Value::Null);
-    assert_eq!(got[6]["provenance"], "inferred");
+    assert_eq!(got[8]["provenance"], "inferred");
+    // Cleared, so absent: the endorsed #hunch, the line a [supersedes] line replaces, and
+    // the changed line an [endorsed] line with a sound anchor to the same code reviews.
+    for cleared in [
+        "The refund window may grow",
+        "The older path is",
+        "The helper is",
+    ] {
+        assert!(
+            got.iter()
+                .all(|i| !i["text"].as_str().unwrap().contains(cleared)),
+            "{cleared}"
+        );
+    }
 
     // An [endorsed] line takes the inference out. A pointer resolves in its own vault
     // only (contract row 39), so a line of another vault, even one juno reads, cannot
     // review a line of org.
-    let inferred = got[6]["line_id"].as_str().unwrap().to_string();
+    let inferred = got[8]["line_id"].as_str().unwrap().to_string();
     let endorse = format!(
         "# Seen\n\n## Observations\n\n- [endorsed] Checked [[Policies#^{inferred}]] #stated (unsourced - owner fiat, review)\n"
     );
@@ -216,7 +253,7 @@ fn the_queue_follows_the_rule_of_section_8_5() {
     o.sync();
     let mut ctx = juno.ctx(&o);
     let now = items(&answer(&mut ctx, &all(Some("inference"))).unwrap());
-    assert_eq!(summary(&now), vec![summary(&got)[7].clone()]);
+    assert_eq!(summary(&now), vec![summary(&got)[9].clone()]);
 }
 
 #[test]
@@ -296,6 +333,14 @@ fn a_page_keeps_to_its_kind_and_limit_and_expires_with_the_vault() {
         ..ReviewQuery::default()
     };
     let before = answer(&mut ctx, &good).unwrap();
+    // A note of the queue edited on disk, not yet indexed: the queue is read from it, so
+    // the cursor expires, and holds again once the file is as it was.
+    let file = o.root().join("vaults/person/alice/vendor.md");
+    let original = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{original}- [fact] One more line\n")).unwrap();
+    assert_eq!(code(answer(&mut ctx, &good)), "cursor_expired");
+    std::fs::write(&file, &original).unwrap();
+    assert_eq!(answer(&mut ctx, &good).unwrap(), before);
     // A change alice cannot see keeps her cursor; one she can expires it.
     o.write("person/bob", "more.md", "# More\n\n- [fact] x #stated\n");
     o.sync();

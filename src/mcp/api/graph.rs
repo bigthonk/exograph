@@ -41,8 +41,13 @@
 //! the answer would pass [`super::READ_ANSWER_LIMIT`] bytes. Sources come with the first
 //! page. The cursor is the tools' ([`crate::mcp::cursor`]): it belongs to one `vault`,
 //! `folder` and `as_of`, and expires (`cursor_expired`) when a note of a readable vault
-//! changed in the index. A single note whose edges pass the limit is sent with its edges
-//! cut and `cut: true`.
+//! changed in the index or a sync moved a repository's indexed head
+//! ([`super::index_heads`]). A single note too large for a page is sent with its edges
+//! cut, then its title, the sources and the ticks as needed, and `cut: true`.
+//!
+//! `cites` is true when a `src:` citation of the note resolves (to a note of its own
+//! vault, contract row 39), as its citation edges do. `categories` read `[superseded]` as
+//! `supersedes`, as `read` does.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -58,6 +63,13 @@ use crate::util::{NoteDate, WhenDate, today_local};
 
 /// The most notes on one page of a vault.
 pub const PAGE_NOTES: usize = 200;
+
+/// What [`super::fit`] never shortens in an answer: the page of notes and what names a
+/// note, a vault, an edge's ends or the next page.
+const KEEP: [&str; 12] = [
+    "vaults", "folders", "notes", "id", "path", "vault", "note", "kind", "repo", "cursor", "input",
+    "date",
+];
 
 /// The query of `GET /api/graph`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -406,9 +418,6 @@ fn one_vault(
                 continue;
             }
             let kind: String = row.get(2)?;
-            if kind == "src" {
-                cites.insert(note);
-            }
             if kind == "supersedes" || kind == "endorses" {
                 continue;
             }
@@ -420,6 +429,9 @@ fn one_vault(
                 continue;
             };
             let citation = kind == "src";
+            if citation {
+                cites.insert(note);
+            }
             edges.push(EdgeRow {
                 note,
                 line: row.get(1)?,
@@ -492,7 +504,14 @@ fn one_vault(
                 .filter(|l| l.kind.as_deref().is_some_and(|kind| k.contains(&kind)))
                 .count()
         };
-        let categories: BTreeSet<&str> = shown.iter().map(|l| l.category.as_str()).collect();
+        // `[superseded]` is read as `supersedes`, as `read` answers it (contract row 70).
+        let categories: BTreeSet<&str> = shown
+            .iter()
+            .map(|l| match l.category.as_str() {
+                "superseded" => "supersedes",
+                other => other,
+            })
+            .collect();
         json!({
             "vault": vault,
             "path": note.path,
@@ -588,8 +607,11 @@ fn one_vault(
             take = take.div_ceil(2);
             continue;
         }
-        // One note whose edges alone pass the limit: its edges are cut.
-        return Ok(cut_edges(answer));
+        // One note whose edges alone pass the limit: its edges are cut, then anything
+        // else too long (a title, the sources, the ticks).
+        let mut answer = cut_edges(answer);
+        super::fit(&mut answer, &KEEP)?;
+        return Ok(answer);
     }
 }
 
@@ -669,7 +691,7 @@ fn cursor_scope(
             args.insert(key.to_string(), json!(value));
         }
     }
-    let heads = super::readable_notes_head(catalog, readable)?;
+    let heads = super::index_heads(catalog, readable)?;
     Ok(CursorScope::new("graph", &args, &heads))
 }
 

@@ -5,9 +5,12 @@
 //!
 //! Every vault holds one note with a word only it has, a cited line and a line with no
 //! tag (a defect). `org` adds folders, a source, a citation, a dated `#inferred` line,
-//! an endorsed `#hunch`, a line with no evidence, a drifted anchor and a drifted line a
-//! `[supersedes]` line replaces. `team/platform` adds a relation and an unreviewed
-//! `#hunch`. `person/carol` holds [`MANY`] more notes, so a vault takes two pages.
+//! an endorsed `#hunch`, a line with no evidence, lines by a person and by an agent,
+//! anchors that are `unresolved`, `gone` and `changed`, a drifted line a `[supersedes]`
+//! line replaces, one an `[endorsed]` line with a sound anchor to the same code clears,
+//! and one an `[endorsed]` line anchored elsewhere does not. `team/platform` adds a
+//! relation and an unreviewed `#hunch`. `person/carol` holds [`MANY`] more notes, so a
+//! vault takes two pages.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -30,7 +33,8 @@ pub const REPO: &str = "example.test/acme/payments";
 /// A repository no config names: an anchor into it is `unresolved`.
 pub const ELSEWHERE: &str = "example.test/other/legacy";
 
-/// The organisation of `tests/ui_api.rs`.
+/// The organisation of `tests/ui_api.rs`, and a `[legacy]` kind for alice, so a line
+/// stamped `by:alice` is a human's.
 const ORG: &str = r#"schema = 2
 organisation = "larkspur"
 
@@ -62,6 +66,9 @@ owner = "person:bob"
 
 [agents.orphan]
 owner = "person:dave"
+
+[legacy]
+alice = "human"
 "#;
 
 /// One note per vault: the vault, the note's path, and a word only that note holds.
@@ -209,7 +216,19 @@ pub fn org() -> Org {
     let tmp = tempfile::tempdir().unwrap();
     let mut repo = TestRepo::init(tmp.path().join("up"));
     repo.write("src/lib.rs", "pub fn price() -> u32 {\n    1\n}\n");
+    repo.write("src/old.rs", "pub fn old() {}\n");
+    repo.write(
+        "src/moving.rs",
+        "pub fn help() {}\npub const RATE: u32 = 1;\n",
+    );
     let commit = repo.commit("Add price").to_hex();
+    // The head: old.rs is gone and both lines of moving.rs changed; lib.rs is as it was.
+    repo.remove("src/old.rs");
+    repo.write(
+        "src/moving.rs",
+        "pub fn assist() {}\npub const RATE: u32 = 2;\n",
+    );
+    let head = repo.commit("Move things").to_hex();
     let config = format!(
         "{ORG}\n[[repo]]\nurl = {:?}\nid = {REPO:?}\nrefs = [\"HEAD\"]\n",
         repo.url()
@@ -279,6 +298,35 @@ pub fn org() -> Org {
                 format!(
                     "- [supersedes] It moved to code://{REPO}/src/lib.rs#L1@{commit} [[Drift#^{}]] #stated",
                     line_id(&older)
+                ),
+            ],
+            &[],
+        ),
+    );
+    // Drift of each kind, and its two ways out: an [endorsed] line with a sound anchor
+    // to the same target clears it; one whose anchor names other code does not.
+    let moved = format!(
+        "- [fact] The helper is code://{REPO}/src/moving.rs#L1@{commit} #stated (by:juno 2026-02-01)"
+    );
+    let rate = format!("- [fact] The rate is code://{REPO}/src/moving.rs#L2@{commit} #stated");
+    o.write(
+        "org",
+        "code.md",
+        &note(
+            "Code",
+            &[
+                format!(
+                    "- [fact] The old module is code://{REPO}/src/old.rs#L1@{commit} #stated (by:alice 2026-02-01)"
+                ),
+                moved.clone(),
+                format!(
+                    "- [endorsed] Still right code://{REPO}/src/moving.rs#L1@{head} [[Code#^{}]] #stated",
+                    line_id(&moved)
+                ),
+                rate.clone(),
+                format!(
+                    "- [endorsed] Checked code://{REPO}/src/lib.rs#L1@{commit} [[Code#^{}]] #stated",
+                    line_id(&rate)
                 ),
             ],
             &[],
