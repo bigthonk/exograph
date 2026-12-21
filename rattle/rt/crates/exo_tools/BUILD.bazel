@@ -30,22 +30,23 @@ rattle_library(
         "//rt/crates/exo_cli:exo_cli_rt",
         "//rt/crates/exo_config:exo_config_rt",
         # ... and the tools themselves, which are still Rust-dialect: exo_tools, the
-        # dialect exo_cli whose copy of the seam it implements, and exo_config and
-        # exo_access for the config it runs on.
+        # dialect exo_cli whose copy of the seam it implements, exo_config and
+        # exo_access for the config it runs on, and exo_json and exo_mcp for the
+        # values and errors src/twin.rt converts.
         "//rust/crates/exo_access",
         "//rust/crates/exo_cli",
         "//rust/crates/exo_config",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_mcp",
         "//rust/crates/exo_tools",
     ],
-    # The differential tests (src/differential.rt) run the twin, exo_mcp's validation
-    # and exo_cli's answer cut on the same inputs, on a root exo_config reads, and
-    # hold the twins' exo_json values and exo_mcp errors, which src/tests.rt moves
-    # across the executor seam.
+    # Crates only the tests name, beside the dialect deps above: the tests
+    # (src/tests.rt, src/differential.rt) also use exo_git, exo_history and exo_text.
+    # The twins they compare with (exo_tools, exo_mcp's validation, exo_cli's answer
+    # cut, exo_config, exo_json values and exo_mcp errors) are deps already.
     test_deps = [
         "//rust/crates/exo_git",
         "//rust/crates/exo_history",
-        "//rust/crates/exo_json",
-        "//rust/crates/exo_mcp",
         "//rust/crates/exo_text",
     ],
     visibility = ["//visibility:public"],
