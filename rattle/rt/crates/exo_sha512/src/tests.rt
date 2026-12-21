@@ -96,6 +96,15 @@ fn a_clone_continues_independently() {
     fork.update(b"d");
     assert_eq!(h.finalize(), sha512(b"abc"));
     assert_eq!(fork.finalize(), sha512(b"abd"));
+
+    let mut h384 = Sha384::new();
+    h384.update(b"ab");
+    let mut fork384 = h384.clone();
+    h384.update(b"c");
+    fork384.update(b"d");
+    assert_eq!(h384.finalize(), sha384(b"abc"));
+    assert_eq!(fork384.finalize(), sha384(b"abd"));
+    assert_eq!(Sha384::default().finalize(), sha384(b""));
 }
 
 #[test]

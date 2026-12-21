@@ -35,9 +35,15 @@ Every function is `#[total]`. The checker accepts the crate, including the tests
   by `fips` of the whole stream.
 - `Engine`, `Sha512`, and `Sha384` derive `Debug`, as the Rust twin does. The twin also
   derives `Clone` and `Default`, which this crate implements by hand.
+- `clone` and `default` are `#[total]`, and the tests check them, including SHA-384.
+  Rattle takes the clauses of a trait method from the trait, so these impls cannot add
+  `ensures result ≡ self` or `ensures result ≡ (init, [], 0)`. The bodies call the
+  contracted `new` and copy the engine fields.
 
 ## Library gaps
 
 None blocked a proof. `u64::wrapping_add` already states the sum modulo 2^64, so the
 proofs do not need `usize_bits ≡ 64`. The Rust-dialect twin may do IO, so the
-differential tests and their helpers are `#[unconfined]`.
+differential tests and their helpers are `#[unconfined]`. An impl of `Clone` or
+`Default` cannot carry its own `ensures`: the compiler reports that an impl's method
+takes its clauses from its trait.

@@ -109,8 +109,12 @@ fn differential_high_bytes_and_chunks() {
 
     let mut native = Sha512::new();
     let mut twin = exo_sha512::Sha512::new();
+    let mut native384 = Sha384::new();
+    let mut twin384 = exo_sha512::Sha384::new();
     native.update(&[]);
     twin.update(&[]);
+    native384.update(&[]);
+    twin384.update(&[]);
     let mut at = 0;
     while at < msg.len() {
         let end = if at + 17 < msg.len() { at + 17 } else { msg.len() };
@@ -118,13 +122,21 @@ fn differential_high_bytes_and_chunks() {
         twin.update(&msg[at..end]);
         native.update(&[]);
         twin.update(&[]);
+        native384.update(&msg[at..end]);
+        twin384.update(&msg[at..end]);
+        native384.update(&[]);
+        twin384.update(&[]);
         at = end;
     }
     assert_eq!(native.finalize(), twin.finalize());
+    assert_eq!(native384.finalize(), twin384.finalize());
 
     let fresh = Sha512::default();
     let twin_fresh = exo_sha512::Sha512::default();
     assert_eq!(fresh.finalize(), twin_fresh.finalize());
+    let fresh384 = Sha384::default();
+    let twin_fresh384 = exo_sha512::Sha384::default();
+    assert_eq!(fresh384.finalize(), twin_fresh384.finalize());
 }
 
 #[test]
@@ -144,4 +156,19 @@ fn differential_clone() {
 
     assert_eq!(native.finalize(), twin.finalize());
     assert_eq!(native_fork.finalize(), twin_fork.finalize());
+
+    let mut native384 = Sha384::new();
+    native384.update(b"ab");
+    let mut native_fork384 = native384.clone();
+    native384.update(b"c");
+    native_fork384.update(b"d");
+
+    let mut twin384 = exo_sha512::Sha384::new();
+    twin384.update(b"ab");
+    let mut twin_fork384 = twin384.clone();
+    twin384.update(b"c");
+    twin_fork384.update(b"d");
+
+    assert_eq!(native384.finalize(), twin384.finalize());
+    assert_eq!(native_fork384.finalize(), twin_fork384.finalize());
 }
