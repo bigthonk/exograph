@@ -32,11 +32,19 @@ export function LiveHost({
   }, []);
   const onAtlas = pathname === '/atlas' || pathname.startsWith('/atlas/');
 
+  // Like every atlas key, t needs focus in the atlas tree or toolbar (spec 6), or in
+  // the drawer it opened, so that the same key closes it again.
   useCharacterKeys(
     served && onAtlas
       ? {
           t: () => {
-            toggle();
+            const active = document.activeElement;
+            if (
+              active instanceof Element &&
+              active.closest('[data-atlas-keys], [data-trace-drawer]')
+            ) {
+              toggle();
+            }
           },
         }
       : {},
@@ -45,13 +53,15 @@ export function LiveHost({
   // The drawer is docked, not modal: it registers no overlay, so the frame's and the
   // view's keys keep working while it is open (spec 8.6: the atlas stays usable).
   // Escape closes the topmost overlay first (spec 6). An open dialog is above the
-  // drawer and keeps Escape; otherwise the drawer takes it, in the capture phase,
-  // before a view's own Escape clears its selection.
+  // drawer and keeps Escape; otherwise the drawer takes it, in the capture phase, and
+  // stops it there, so no view's own Escape (a window listener or a React onKeyDown)
+  // also clears its selection with the same key.
   useEffect(() => {
     if (!open || overlayOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
     };
     window.addEventListener('keydown', onKey, true);

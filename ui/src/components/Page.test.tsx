@@ -51,11 +51,18 @@ describe('a view heading', () => {
     expect(outside).toHaveFocus();
   });
 
-  it('leaves focus in the trace drawer, which is not modal', () => {
-    const field = focusedIn({ 'data-overlay': '' });
+  it('leaves focus in a dialog that is not modal', () => {
+    const field = focusedIn({ role: 'dialog' });
     render(<Page title="Status">fifth</Page>);
     expect(field).toHaveFocus();
     expect(heading('Status')).not.toHaveFocus();
+  });
+
+  it('takes focus from the docked trace drawer, which is not a dialog', () => {
+    const field = focusedIn({ 'data-trace-drawer': '' });
+    render(<Page title="Search">again</Page>);
+    expect(field).not.toHaveFocus();
+    expect(heading('Search')).toHaveFocus();
   });
 
   it('takes focus from a control outside any overlay', () => {

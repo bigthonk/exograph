@@ -330,6 +330,21 @@ function renderLive(baseUrl, token) {
   );
 }
 
+/**
+ * Waits until the drawer's log shows every text, looking the log up again on each try
+ * in case it was replaced. The caller times it against the budget.
+ * @param {string[]} texts
+ */
+async function shows(texts) {
+  await waitFor(
+    () => {
+      const log = screen.getByRole('log', { name: 'Live trace' });
+      for (const text of texts) expect(log).toHaveTextContent(text);
+    },
+    { timeout: 5_000, interval: 10 },
+  );
+}
+
 describe('the live drawer against a real UI server', () => {
   it.skipIf(!BIN)(
     'shows a stdio call and an HTTP call in under 500 ms',
@@ -355,12 +370,10 @@ describe('the live drawer against a real UI server', () => {
       const searched = await agent.call('search', { query: 'Thursday', scope: ['notes'] });
       expectToolOk(searched, 'stdio search');
       const stdioAt = performance.now();
-      const log = await screen.findByRole('log', { name: 'Live trace' });
-      await waitFor(() => {
-        expect(log).toHaveTextContent('search');
-        expect(log).toHaveTextContent('Thursday');
-      });
-      expect(performance.now() - stdioAt).toBeLessThan(BUDGET_MS);
+      await shows(['search', 'Thursday']);
+      expect(performance.now() - stdioAt, 'ms from the stdio call to the drawer').toBeLessThan(
+        BUDGET_MS,
+      );
 
       const issued = await run([
         'credential',
@@ -399,11 +412,10 @@ describe('the live drawer against a real UI server', () => {
       expectToolOk(jsonRpc(read.text), 'HTTP read');
       const httpAt = performance.now();
       // The drawer follows the newest session, so the stdio search row is gone here.
-      await waitFor(() => {
-        expect(log).toHaveTextContent('read');
-        expect(log).toHaveTextContent('handbook');
-      });
-      expect(performance.now() - httpAt).toBeLessThan(BUDGET_MS);
+      await shows(['read', 'handbook']);
+      expect(performance.now() - httpAt, 'ms from the HTTP call to the drawer').toBeLessThan(
+        BUDGET_MS,
+      );
     },
     90_000,
   );

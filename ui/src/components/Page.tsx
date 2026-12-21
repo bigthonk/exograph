@@ -4,13 +4,14 @@ import { useEffect, useRef, type ReactNode } from 'react';
 let shownBefore = false;
 
 /**
- * Whether a modal dialog is open, or focus is in a dialog or an overlay that marks
- * itself with `data-overlay` (the trace drawer, which is not modal).
+ * Whether a modal dialog is open (the palette, the keyboard map, a composer), or focus
+ * is in a dialog. The docked trace drawer is not one: a route change moves focus out
+ * of it to the new view's h1, as for any other control (section 7).
  */
 function overlayHoldsFocus(): boolean {
   if (document.querySelector('[role="dialog"][aria-modal="true"]')) return true;
   const active = document.activeElement;
-  return active instanceof Element && active.closest('[role="dialog"], [data-overlay]') !== null;
+  return active instanceof Element && active.closest('[role="dialog"]') !== null;
 }
 
 /**

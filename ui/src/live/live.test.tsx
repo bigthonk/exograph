@@ -68,6 +68,18 @@ function View({ onKey, onEscape }: { onKey: () => void; onEscape: () => void }) 
   return (
     <>
       <p>{overlayOpen ? 'overlay open' : 'no overlay'}</p>
+      <div data-atlas-keys="">
+        <button type="button">Vault tree</button>
+      </div>
+      {/* Like the inspector's line list: a React handler that ignores defaultPrevented. */}
+      <button
+        type="button"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') onEscape();
+        }}
+      >
+        Selected line
+      </button>
       {dialog ? <div role="dialog" aria-modal="true" aria-label="A view dialog" /> : null}
     </>
   );
@@ -202,8 +214,9 @@ describe('the live trace drawer', () => {
 
   it('opens and closes with t, and Escape closes the open drawer', async () => {
     const user = userEvent.setup();
-    renderHost();
+    renderHost(undefined, '/atlas', <View onKey={() => undefined} onEscape={() => undefined} />);
     await screen.findByRole('button', { name: /trace/i });
+    screen.getByRole('button', { name: 'Vault tree' }).focus();
     await user.keyboard('t');
     expect(await screen.findByRole('log', { name: 'Live trace' })).toBeInTheDocument();
     await user.keyboard('t');
@@ -213,6 +226,27 @@ describe('the live trace drawer', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /trace/i })).toBeInTheDocument();
+  });
+
+  it('toggles with t only from the atlas tree or toolbar, as every atlas key', async () => {
+    const user = userEvent.setup();
+    renderHost(undefined, '/atlas', <View onKey={() => undefined} onEscape={() => undefined} />);
+    await screen.findByRole('button', { name: /trace/i });
+    screen.getByRole('button', { name: 'Selected line' }).focus();
+    await user.keyboard('t');
+    expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+  });
+
+  it('takes Escape from a focused control of the view, whose own handler does not run', async () => {
+    const user = userEvent.setup();
+    const onEscape = vi.fn();
+    renderHost(undefined, '/atlas', <View onKey={() => undefined} onEscape={onEscape} />);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await screen.findByRole('log', { name: 'Live trace' });
+    screen.getByRole('button', { name: 'Selected line' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+    expect(onEscape).not.toHaveBeenCalled();
   });
 
   it('leaves the view keys working while open: it is docked, not a dialog', async () => {
@@ -316,8 +350,13 @@ describe('the live trace drawer', () => {
 
   it('does not toggle with t away from the atlas', async () => {
     const user = userEvent.setup();
-    renderHost(createFixtureSource({ delayMs: 0, gapMs: 0 }), '/search');
+    renderHost(
+      createFixtureSource({ delayMs: 0, gapMs: 0 }),
+      '/search',
+      <View onKey={() => undefined} onEscape={() => undefined} />,
+    );
     await screen.findByRole('button', { name: /trace/i });
+    screen.getByRole('button', { name: 'Vault tree' }).focus();
     await user.keyboard('t');
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
   });
