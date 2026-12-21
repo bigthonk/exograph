@@ -41,7 +41,11 @@ from native.Nat use add-zero, le_antisymm, min-eq_left, mod-eq_of_lt, suc-ne-zer
 from native.Bool use
     eqb-eq-true_iff, eqb-eq-false_iff, leb-eq-false_iff, leb-eq-true_iff, ltb-eq-false_iff,
     ltb-eq-true_iff
+from Rattle.core.specs.Traits.Clone use Appends, Relation
+from Rattle.core.specs.Lemmas.Traits.Clone use length-clones
+from native.List use length-append
 from Rattle.exo_diff_rt.crate.needs use
+    lines-intern-returns-clause-sized-goal,
     apply-hunks_apply-loop-i-init-goal,
     apply-hunks_apply-loop-k-init-goal,
     apply-hunks_apply-loop-k-2-init-goal,
@@ -3828,3 +3832,49 @@ hunks-count_lines-returns-clause-count known =
     ]
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, with_elements, with_lists)
+
+-- Appending clones adds one entry per original.
+pub appends_length : {A : Type 0} (R : Relation A) (old originals new : List A) →
+    Appends R old originals new → length new ≡ length old + length originals
+appends_length R old originals new (clones, are, whole) =
+    ap length whole ∙ length-append old clones ∙ ap (length old +◌) (length-clones R originals clones are)
+
+-- `intern` keeps one token per line: `before` and `after` together hold as many tokens
+-- as both contents have lines.
+pub lines-intern-returns-clause-sized {𝓁} : lines-intern-returns-clause-sized-goal {𝓁}
+lines-intern-returns-clause-sized known input is =
+    let old_n : length known.split_lines-old_lines.result ≡ length (split_lines known.args.old.now) =
+      sym (length_lines_now known.split_lines-old_lines.result)
+        ∙ ap length known.split_lines-old_lines.ensures.value in
+    let new_n : length known.split_lines-new_lines.result ≡ length (split_lines known.args.new.now) =
+      sym (length_lines_now known.split_lines-new_lines.result)
+        ∙ ap length known.split_lines-new_lines.ensures.value in
+    let all_n : length known.borrow-extend_from_slice.new
+        ≡ length known.split_lines-old_lines.result + length known.split_lines-new_lines.result =
+      appends_length _ known.split_lines-old_lines.result known.deref.result.now
+          known.borrow-extend_from_slice.new known.extend_from_slice.ensures.value
+        ∙ ap (length known.split_lines-old_lines.result +◌) (ap length known.deref.ensures.value) in
+    let tokens_n : length known.match-intern_hashed.tokens ≡ length known.borrow-extend_from_slice.new =
+      elim known.match-intern_hashed.branch [
+      | inl way ↦
+          ap length way.tokens-is
+            ∙ known.intern_hashed.ensures.sized way.in-Some.field-0 way.in-Some.is
+            ∙ ap length known.deref-2.ensures.value
+      | inr way ↦
+          ap length way.tokens-is
+            ∙ way.intern_sorted.ensures.sized way.in-Some-intern_sorted.field-0 way.in-Some-intern_sorted.is
+            ∙ ap length way.deref-in-None.ensures.value
+      ] in
+    let split_n : length known.split_lines-old_lines.result ≡ known.len-split.result =
+      sym known.len-split.ensures.value in
+    let parts : length known.borrow-split_off.new + length known.split_off-after.result
+        ≡ length known.match-intern_hashed.tokens =
+      ap (◌+ length known.split_off-after.result) known.split_off-after.ensures.keeps
+        ∙ sym known.split_off-after.ensures.takes in
+    let built = some-injective _ input is in
+    subst (λ r. length r.before + length r.after
+        ≡ length (split_lines known.args.old.now) + length (split_lines known.args.new.now))
+      built
+      (parts ∙ tokens_n ∙ all_n
+        ∙ ap (◌+ length known.split_lines-new_lines.result) old_n
+        ∙ ap (length (split_lines known.args.old.now) +◌) new_n)

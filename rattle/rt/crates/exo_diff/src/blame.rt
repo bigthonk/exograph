@@ -696,7 +696,12 @@ pub fn blame<H: History>(
     commit: H::Commit,
     lines: Option<[u32; 2]>,
     limits: BlameLimits,
-) -> Result<Vec<BlameHunk<H::Commit>>, BlameError<H::Error>> {
+) -> Result<Vec<BlameHunk<H::Commit>>, BlameError<H::Error>>
+    ensures span {
+        (rows : _) → result ≡ Ok rows → (first last : ℕ) → lines ≡ Some [ first, last ] →
+            (0 < first) × (first ≤ last)
+    }
+{
     let blob = match history(h.blob_at(commit))? {
         Some(blob) => blob,
         None => return Err(BlameError::NotFound),

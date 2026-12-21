@@ -45,6 +45,15 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
 - `diff_lines_limited` ensures `result.work ≤ limits.max_work`. A `Cut::Lines` result
   spent no work (`result.work ≡ 0`). `checked_diff` and `hunks::diff_lines_limited`
   ensure the same. `raw_diff` ensures the same of the triple it returns.
+- A `Cut::Lines` result is only reported when the two contents together have more than
+  `limits.max_lines` lines: `diff_lines_limited`, `checked_diff`, and
+  `hunks::diff_lines_limited` ensure `result.cut ≡ Some Lines → limits.max_lines <
+  length (split_lines old) + length (split_lines new)`. `raw_diff` ensures that its
+  middle, which it compares with `max_lines`, is no longer than both token lists
+  together, and `intern` ensures those token lists hold one token per line of each
+  content.
+- `blame` ensures that an `Ok` answer to a `Some([first, last])` span has
+  `0 < first ≤ last`. Any other span is refused with `BadSpan` or an earlier error.
 
 `diff_lines`, `diff_lines_limited`, `checked_diff`, and `whole_file_hunks` require each
 input to be shorter than 4294967295 bytes. Line counts are stored as `u32`, and a slice
@@ -128,15 +137,19 @@ differential tests are what checks them:
   indent passes are not themselves proved to produce those hunks. A spec of that
   algorithm would restate the passes, and the tactic does not unfold them into the
   hunk list.
-- `diff_lines_limited` ensures the work bound and the `Cut::Lines` work clause above.
-  It does not ensure that `cut` and `work` match the twin, or that `Cut::Work` is
-  exactly the budget running out. When the contents are equal, `intern` fits, and the
+- `diff_lines_limited` ensures the work bound, the `Cut::Lines` work clause, and that a
+  `Cut::Lines` result is over the line limit. It does not ensure the converse: the
+  limit is compared with the lines between the common start and end, which `raw_diff`
+  finds by comparing tokens, and `intern` is not proved to give equal lines equal
+  tokens. It does not ensure that `cut` and `work` match the twin, or that `Cut::Work`
+  is exactly the budget running out. When the contents are equal, `intern` fits, and the
   algorithm already returned no hunks, `checked_diff` leaves `cut` as the algorithm
   set it, including `Cut::Work` when `max_work` is 0. The differential tests compare
   `cut` and `work` with the twin.
-- Blame matches the twin on a supplied history. `blame` and `blame_since` have no
-  functional contract. The walk's answer depends on the caller's `History`, and a
-  contract cannot call that trait. The proved fact on the walk is that
+- Blame matches the twin on a supplied history. `blame`'s only contract is the span
+  clause above, and `blame_since` has none. The walk's answer depends on the caller's
+  `History`, and a contract cannot call that trait, so the rows cannot be stated in
+  terms of the history. The proved fact on the walk is that
   `process_change` drops the hunk or the change, which is what makes
   `process_changes` terminate.
 
@@ -154,5 +167,6 @@ differential tests are what checks them:
 
 ## Size
 
-About 3686 lines of code, 1613 lines of tests, 153 lines of specs, and 4183 lines of
-proofs. The latest proved build took 37.50s and exited 0. The test target exited 0.
+About 3713 lines of code, 1613 lines of tests, 153 lines of specs, and 4233 lines of
+proofs. The latest proved build exited 0 in 12s, rechecking only the changed functions.
+The full proved build before that took 37.50s. The test target exited 0.

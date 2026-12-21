@@ -41,7 +41,13 @@ const PROBES_PER_LINE: usize = 8;
 
 /// Interns the lines of both contents. `None` when there are 2^31 lines or more in all,
 /// which no token can number (the reference's limit).
-pub fn intern<'a>(old: &'a [u8], new: &'a [u8]) -> Option<Interned<'a>> {
+pub fn intern<'a>(old: &'a [u8], new: &'a [u8]) -> Option<Interned<'a>>
+    ensures sized {
+        (input : _) → result ≡ Some input →
+            length input.before + length input.after
+                ≡ length (specs.split_lines old.now) + length (specs.split_lines new.now)
+    }
+{
     let old_lines = split_lines(old);
     let new_lines = split_lines(new);
     let split = old_lines.len();
