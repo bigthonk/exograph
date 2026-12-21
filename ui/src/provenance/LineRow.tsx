@@ -5,7 +5,7 @@
 
 import type { ReactNode } from 'react';
 
-import type { ObsLine } from '../api/generated';
+import type { NoteLoc, ObsLine } from '../api/generated';
 import { AuthorChip, CategoryTag, DriftChip, ProvenanceChip, SupersededMark } from './chips';
 import { CitationGlyph, CodeGlyph } from './glyphs';
 import { isDefect, parseLine, replacedCount, textParts, worstDrift } from './model';
@@ -38,6 +38,7 @@ export function LineRow({
   marks,
   showCategory = true,
   asOf,
+  startOf,
 }: {
   line: ObsLine;
   /** The line as the file holds it; its words are shown without the tokens chips repeat. */
@@ -47,9 +48,11 @@ export function LineRow({
   showCategory?: boolean;
   /** The day the view shows, when not now: a line replaced after it is not marked replaced. */
   asOf?: string | undefined;
+  /** When a replacing line starts to hold, where the caller knows it (`replacedCount`). */
+  startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
 }) {
   const parsed = raw === undefined ? undefined : parseLine(raw);
-  const superseded = replacedCount(line, asOf);
+  const superseded = replacedCount(line, asOf, { raw, startOf });
   const drift = worstDrift(line.anchors);
   const defect = isDefect(line);
   const replaces = line.pointers.filter((p) => p.type === 'supersedes');

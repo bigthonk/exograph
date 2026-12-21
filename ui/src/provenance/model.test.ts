@@ -12,6 +12,7 @@ import {
   describeAnchor,
   driftLabel,
   hasDrift,
+  anchorSpans,
   holdsOn,
   isNoteDate,
   replacedCount,
@@ -309,14 +310,53 @@ describe('the shared rules', () => {
     expect(holdsOn({}, '2030-01-01')).toBe(true);
   });
 
-  it('counts a replacement only from the day it ended the line', () => {
+  it('counts a replacement only from the day the replacing line starts', () => {
     const by = [noteLoc(10, 'a1b2c3d4e5f6')];
     const line = { superseded_by: by, valid: { from: '2026-11-01', to: '2026-11-28' } };
+    const raw = '- [fact] X #stated (2026-11-01)';
     expect(replacedCount(line)).toBe(1);
-    expect(replacedCount(line, '2026-11-27')).toBe(0);
-    expect(replacedCount(line, '2026-11-28T00:00:00Z')).toBe(1);
-    expect(replacedCount({ superseded_by: by }, '2020-01-01')).toBe(1);
+    // No @effective end: valid.to is where the first replacement starts.
+    expect(replacedCount(line, '2026-11-27', { raw })).toBe(0);
+    expect(replacedCount(line, '2026-11-28T00:00:00Z', { raw })).toBe(1);
+    // The replacing line's own start, when known, decides.
+    const startOf = () => '2026-11-20';
+    expect(replacedCount(line, '2026-11-21', { raw, startOf })).toBe(1);
+    expect(replacedCount(line, '2026-11-19', { raw, startOf })).toBe(0);
+    // An @effective end is not a replacement day: replaced before it, or after it.
+    const ended = { superseded_by: by, valid: { from: '2026-06-10', to: '2026-07-27' } };
+    const effective = '- [status] X @effective[2026-06-10,2026-07-27) #stated';
+    expect(
+      replacedCount(ended, '2026-07-10', { raw: effective, startOf: () => '2026-07-01' }),
+    ).toBe(1);
+    expect(
+      replacedCount(ended, '2026-08-01', { raw: effective, startOf: () => '2026-11-28' }),
+    ).toBe(0);
+    // Not known: it is replaced now, so it is counted.
+    expect(replacedCount(ended, '2026-08-01', { raw: effective })).toBe(1);
+    expect(replacedCount(line, '2026-11-27')).toBe(1);
     expect(replacedCount({ valid: { from: '2026-01-01' } }, '2030-01-01')).toBe(0);
+  });
+
+  it('finds anchors as the server does: the last commit marker, never glued to a word', () => {
+    const oid = 'c'.repeat(40);
+    const tricky = `code://example.test/r/file@abcdef1#stated@${oid}`;
+    expect(anchorSpans(`- [fact] Uses ${tricky} now`)).toEqual([[14, 14 + tricky.length]]);
+    const parsed = parseLine(`- [fact] Uses ${tricky} now`);
+    expect(parsed.provenance).toBeUndefined();
+    expect(parsed.body).toBe(`Uses ${tricky} now`);
+    expect(anchorSpans(`see barcode://example.test/r/a@${oid}`)).toEqual([]);
+    expect(textParts(`see barcode://example.test/r/a@${oid}`)).toEqual([
+      { kind: 'text', text: `see barcode://example.test/r/a@${oid}` },
+    ]);
+    expect(textParts(`(${tricky}).`)).toEqual([
+      { kind: 'text', text: '(' },
+      { kind: 'anchor', text: tricky },
+      { kind: 'text', text: ').' },
+    ]);
+    // No commit, an over-long commit or an empty segment: no anchor.
+    expect(anchorSpans('code://example.test/r/a@abc')).toEqual([]);
+    expect(anchorSpans(`code://example.test/r/a@${'a'.repeat(65)}`)).toEqual([]);
+    expect(anchorSpans(`code://example.test//a@${oid}`)).toEqual([]);
   });
 
   it('shortens a checksum', () => {

@@ -14,7 +14,7 @@ import { ErrorState, LoadingState } from '../components/states';
 import { AuthorChip, ProvenanceChip } from './chips';
 import { CodeGlyph } from './glyphs';
 import { describeAnchor, inspectHref, shortOid } from './model';
-import { rawLine } from './note';
+import { noteTitle, rawLine, textByLine } from './note';
 import { LineText } from './LineRow';
 import { parseLine } from './model';
 
@@ -26,19 +26,29 @@ function isCodeLoc(loc: ReadResult['loc']): loc is CodeLoc {
 const CITED_DETAIL = 12;
 
 /**
- * One citing line: its note, vault, provenance and author, read on its own (its span
- * when the server gave one, else the note). A failed read shows the server's error.
+ * One citing line: its note, named by its title as the server names it, its vault, and
+ * the line's provenance and author. The note is read from its first line (for its
+ * title, and the line when it is there), then the line's own span if it is further on.
+ * A failed read shows the server's error.
  */
 function CitingLine({ loc, asOf }: { loc: NoteLoc; asOf: string | undefined }) {
-  const { data, error, reload } = useToolQuery('read', {
-    note: loc.note,
-    vault: loc.vault,
-    ...(loc.lines ? { lines: loc.lines } : {}),
-    verbosity: 'detailed',
-  });
-  const line = data?.lines?.find((l) => l.loc.line_id === loc.line_id);
-  const raw = data && line ? rawLine(data, line) : undefined;
-  const name = (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/i, '');
+  const head = useToolQuery('read', { note: loc.note, vault: loc.vault, verbosity: 'detailed' });
+  const inHead = head.data?.lines?.find((l) => l.loc.line_id === loc.line_id);
+  const needSpan = head.data !== undefined && !inHead && head.data.truncated && !!loc.lines;
+  const span = useToolQuery(
+    'read',
+    needSpan && loc.lines
+      ? { note: loc.note, vault: loc.vault, lines: loc.lines, verbosity: 'detailed' }
+      : null,
+  );
+  const line = inHead ?? span.data?.lines?.find((l) => l.loc.line_id === loc.line_id);
+  const source = inHead ? head.data : span.data;
+  const raw = source && line ? rawLine(source, line) : undefined;
+  const name = head.data
+    ? noteTitle(textByLine(head.data), loc.note)
+    : (loc.note.split('/').pop() ?? loc.note).replace(/\.md$/, '');
+  const failed = head.error ? head : span.error ? span : undefined;
+  const settled = head.data !== undefined && (!needSpan || span.data !== undefined);
   return (
     <li className="flex flex-col gap-1 py-2">
       <span className="flex flex-wrap items-center gap-2">
@@ -57,9 +67,9 @@ function CitingLine({ loc, asOf }: { loc: NoteLoc; asOf: string | undefined }) {
           <LineText text={parseLine(raw).body} />
         </span>
       ) : null}
-      {error ? (
-        <ErrorState error={error} onRetry={reload} />
-      ) : data && !line ? (
+      {failed?.error ? (
+        <ErrorState error={failed.error} onRetry={failed.reload} />
+      ) : settled && !line ? (
         <span className="text-sm text-fg-muted">
           This line is not in what was read of the note.
         </span>

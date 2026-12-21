@@ -154,7 +154,11 @@ export function holdsOn(line: { valid?: { from: string; to?: string } | undefine
 /**
  * How many lines had replaced `line` by `date` (a day or an RFC 3339 time), or by now
  * when `date` is undefined. A line replaced only after the day a view shows still held
- * then, so it counts no replacement; its `valid` range ends when it was replaced.
+ * then (spec 8.1), so that replacement is not counted. A replacement counts from the
+ * day its line starts to hold: `startOf` gives it when the caller knows that line (a
+ * line of the same note, say). Otherwise the line's own `valid.to` tells, but only when
+ * the line has no `@effective` end of its own (its `raw` text says), because then the
+ * server ends it where its first replacement starts. With neither, it is counted.
  */
 export function replacedCount(
   line: {
@@ -162,10 +166,24 @@ export function replacedCount(
     valid?: { from: string; to?: string } | undefined;
   },
   date?: string,
+  known: {
+    raw?: string | undefined;
+    startOf?: ((loc: NoteLoc) => string | undefined) | undefined;
+  } = {},
 ): number {
-  const count = line.superseded_by?.length ?? 0;
-  if (count === 0 || date === undefined || !line.valid) return count;
-  return line.valid.to !== undefined && line.valid.to <= date.slice(0, 10) ? count : 0;
+  const by = line.superseded_by ?? [];
+  if (by.length === 0 || date === undefined) return by.length;
+  const day = date.slice(0, 10);
+  const firstStart =
+    line.valid?.to !== undefined &&
+    known.raw !== undefined &&
+    parseLine(known.raw).effective?.to === undefined
+      ? line.valid.to
+      : undefined;
+  return by.filter((loc) => {
+    const start = known.startOf?.(loc) ?? firstStart;
+    return start === undefined || start.slice(0, 10) <= day;
+  }).length;
 }
 
 /** The first file line of a line's span, if the server gave one. */
@@ -214,7 +232,6 @@ const STAMP = new RegExp(
 const SOURCE_AT = new RegExp(String.raw`^(?: @(m\d+)\b| @(${DATE})\b| (p\.\d+)\b)`);
 const UNSOURCED = /\(unsourced - owner fiat, ([^)]*)\)/g;
 const OBS_DATE = new RegExp(String.raw`\((${DATE})\)$`);
-const ANCHOR_TOKEN = /code:\/\/\S+?@[0-9a-f]{7,64}(?![0-9a-f])/g;
 const WIKI_TOKEN = /\[\[[^[\]]+\]\]/g;
 
 /**
@@ -266,9 +283,45 @@ function linkTarget(inner: string): string {
     : target;
 }
 
-/** `text` with the spans of every match of `pattern` blanked, so later tokens skip them. */
-function blank(text: string, pattern: RegExp): string {
-  return text.replace(pattern, (m) => ' '.repeat(m.length));
+/**
+ * Where the `code://` anchors of a line are, as the server finds them (contract 4.3,
+ * src/vault/anchor.rs): a `code://` not glued to a letter or digit, its token running to
+ * the next whitespace, ending with the commit after the token's last `@` followed by 7
+ * to 64 lowercase hex digits. Start and end offsets, left to right.
+ */
+export function anchorSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  for (let pos = text.indexOf('code://'); pos >= 0; pos = text.indexOf('code://', pos + 1)) {
+    const last = spans[spans.length - 1];
+    if (last && pos < last[1]) continue;
+    if (/[\p{L}\p{N}]$/u.test(text.slice(0, pos))) continue;
+    const start = pos + 'code://'.length;
+    const rest = text.slice(start);
+    const token = rest.slice(0, rest.search(/\s/) < 0 ? rest.length : rest.search(/\s/));
+    let marker: { at: number; digits: number } | undefined;
+    for (let at = token.lastIndexOf('@'); at >= 0; at = token.lastIndexOf('@', at - 1)) {
+      const digits = /^[0-9a-f]*/.exec(token.slice(at + 1))?.[0].length ?? 0;
+      if (digits >= 7) {
+        marker = { at, digits };
+        break;
+      }
+      if (at === 0) break;
+    }
+    if (!marker || marker.digits > 64) continue;
+    const location = token.slice(0, marker.at).split('#')[0] ?? '';
+    if (location === '' || location.split('/').some((segment) => segment === '')) continue;
+    spans.push([pos, start + marker.at + 1 + marker.digits]);
+  }
+  return spans;
+}
+
+/** `text` with `spans` blanked to spaces, as the server masks them. */
+function blankSpans(text: string, spans: ReadonlyArray<readonly [number, number]>): string {
+  let out = text;
+  for (const [start, end] of spans) {
+    out = out.slice(0, start) + ' '.repeat(end - start) + out.slice(end);
+  }
+  return out;
 }
 
 /**
@@ -285,32 +338,37 @@ export function parseLine(raw: string): ParsedLine {
   const head = observationHead(raw);
   const rest = (head ? raw.slice(head.start) : raw.replace(/^\s*-\s+/, '')).trimEnd();
 
-  // Anchors first: nothing inside one is a token. Then each wiki link: `src:` right
-  // before it (not glued to a word) makes it a citation, with an optional locator after
-  // it. Then the other wiki links are blanked, so a `#stated` or `(by:…)` inside one is
-  // not read as a token.
+  // As the server reads a line: anchors first; then each wiki link that overlaps no
+  // anchor and names a note, where `src:` right before it (not glued to a word) makes
+  // it a citation with an optional locator after it. Anchors and links are then
+  // blanked, so a `#stated` or `(by:…)` inside one is not read as a token.
   const remove: Array<[number, number]> = [];
   const sources: ParsedLine['sources'] = [];
-  const noAnchors = blank(rest, ANCHOR_TOKEN);
-  for (const m of noAnchors.matchAll(WIKI_TOKEN)) {
+  const anchors = anchorSpans(rest);
+  const links: Array<[number, number]> = [];
+  const overlaps = (start: number, end: number, span: readonly [number, number] | undefined) =>
+    span !== undefined && start < span[1] && end > span[0];
+  for (const m of rest.matchAll(WIKI_TOKEN)) {
+    let start = m.index;
+    let end = start + m[0].length;
+    if (anchors.some((span) => overlaps(start, end, span))) continue;
+    if (overlaps(start, end, links[links.length - 1])) continue;
     const target = linkTarget(m[0].slice(2, -2));
     if (!target) continue;
-    const before = rest.slice(0, m.index);
-    if (!before.endsWith('src:') || /[\p{L}\p{N}_]$/u.test(before.slice(0, -4))) continue;
-    let end = m.index + m[0].length;
-    let locator = SOURCE_AT.exec(rest.slice(end));
-    // A locator with an impossible date is no locator.
-    if (locator?.[2] !== undefined && !isNoteDate(locator[2])) locator = null;
-    const at = locator?.[1] ?? locator?.[2] ?? locator?.[3];
-    if (locator) end += locator[0].length;
-    sources.push({ target, ...(at ? { at } : {}) });
-    remove.push([m.index - 4, end]);
+    const before = rest.slice(0, start);
+    if (before.endsWith('src:') && !/[\p{L}\p{N}_]$/u.test(before.slice(0, -4))) {
+      start -= 4;
+      let locator = SOURCE_AT.exec(rest.slice(end));
+      // A locator with an impossible date is no locator.
+      if (locator?.[2] !== undefined && !isNoteDate(locator[2])) locator = null;
+      const at = locator?.[1] ?? locator?.[2] ?? locator?.[3];
+      if (locator) end += locator[0].length;
+      sources.push({ target, ...(at ? { at } : {}) });
+      remove.push([start, end]);
+    }
+    links.push([start, end]);
   }
-  let masked = noAnchors;
-  for (const [start, end] of remove) {
-    masked = masked.slice(0, start) + ' '.repeat(end - start) + masked.slice(end);
-  }
-  masked = blank(masked, WIKI_TOKEN);
+  const masked = blankSpans(rest, [...anchors, ...links]);
 
   // Every match of a token whose dates are real is read and removed; a match with an
   // impossible date stays text, as on the server, and never hides an earlier good one.
@@ -392,17 +450,28 @@ export type TextPart =
   | { kind: 'anchor'; text: string }
   | { kind: 'link'; text: string; target: string };
 
-const PARTS = /(code:\/\/\S+?@[0-9a-f]{7,64})(?=[^0-9a-f]|$)|\[\[([^\]]+)\]\]/g;
-
 export function textParts(text: string): TextPart[] {
+  const anchors = anchorSpans(text);
+  const spans: Array<{ start: number; end: number; part: TextPart }> = anchors.map(
+    ([start, end]) => ({ start, end, part: { kind: 'anchor', text: text.slice(start, end) } }),
+  );
+  // Wiki links that overlap no anchor.
+  for (const m of text.matchAll(WIKI_TOKEN)) {
+    const end = m.index + m[0].length;
+    if (anchors.some(([s, e]) => m.index < e && end > s)) continue;
+    spans.push({
+      start: m.index,
+      end,
+      part: { kind: 'link', text: m[0], target: m[0].slice(2, -2) },
+    });
+  }
+  spans.sort((a, b) => a.start - b.start);
   const parts: TextPart[] = [];
   let at = 0;
-  for (const match of text.matchAll(PARTS)) {
-    const index = match.index;
-    if (index > at) parts.push({ kind: 'text', text: text.slice(at, index) });
-    if (match[1]) parts.push({ kind: 'anchor', text: match[1] });
-    else parts.push({ kind: 'link', text: match[0], target: match[2] ?? '' });
-    at = index + match[0].length;
+  for (const { start, end, part } of spans) {
+    if (start > at) parts.push({ kind: 'text', text: text.slice(at, start) });
+    parts.push(part);
+    at = end;
   }
   if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });
   return parts;

@@ -696,7 +696,8 @@ describe('the code reader (spec 8.2, 13.15)', () => {
     const table = screen.getByRole('table');
     expect(within(table).getByRole('rowheader', { name: '41' })).toBeInTheDocument();
     expect(within(table).getByText('days <= 30', { exact: false })).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'refund-window' })).toHaveAttribute(
+    // Named by its title, as the server names the note.
+    expect(await screen.findByRole('link', { name: 'Refund window' })).toHaveAttribute(
       'href',
       '/inspect?vault=team%2Fplatform&note=decisions%2Frefund-window.md&line=7eb7bae91f7a',
     );
@@ -723,6 +724,33 @@ describe('the code reader (spec 8.2, 13.15)', () => {
       'href',
       '/inspect?vault=team%2Fplatform&note=n12.md&line=7eb7bae91f7a&as_of=2026-11-15',
     );
+  });
+
+  it('names a citing note from its first lines and reads a later line from its span', async () => {
+    const far = noteLoc(450, '7eb7bae91f7a');
+    const target = obsLine({ loc: far, provenance: 'hunch' });
+    const client = scriptedClient((_tool, args) => {
+      if (args['anchor']) return { ...SPAN, cited_by: [far] };
+      return args['lines']
+        ? {
+            loc: { vault: VAULT, note: NOTE, checksum: CHECKSUM, lines: [450, 450] },
+            text: '- [fact] Far down #hunch\n',
+            truncated: false,
+            lines: [target],
+          }
+        : {
+            loc: { vault: VAULT, note: NOTE, checksum: CHECKSUM, lines: [1, 400] },
+            text: 'intro\n## Far note\n',
+            truncated: true,
+            next: [401, 800],
+            lines: [],
+          };
+    });
+    render(withSession(<CodeReader anchor={ANCHOR} />, client));
+    expect(await screen.findByText('Far down')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Far note' })).toBeInTheDocument();
+    expect(screen.getByText('hunch')).toBeInTheDocument();
+    expect(client.calls.map((c) => c.args['lines'])).toEqual([undefined, undefined, [450, 450]]);
   });
 
   it('reads a citing line with no span, and shows a citing read that fails', async () => {
