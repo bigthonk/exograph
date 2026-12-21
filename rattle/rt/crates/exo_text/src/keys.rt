@@ -7,7 +7,8 @@
 use crate::fold::fold_char;
 
 ghost { use Rattle.exo_text_rt.specs.Text as twin };
-ghost { from Rattle.core.specs.Text.Utf8 use IsScalar };
+ghost { from Rattle.core.specs.Text.Utf8 use IsScalar, encode_all };
+ghost { use Rattle.exo_text_rt.specs.Index as itwin };
 
 /// A trigram as an index key: `c0 << 42 | c1 << 21 | c2`.
 pub type TriKey = u64;
@@ -23,13 +24,23 @@ pub fn tri_key(a: char, b: char, c: char) -> TriKey
 /// A key as the eight bytes an index files it under: big-endian, so that the order of
 /// the byte strings is the order of the keys.
 #[total]
-pub fn key_bytes(key: TriKey) -> [u8; 8] {
+pub fn key_bytes(key: TriKey) -> [u8; 8]
+    ensures { result ≡ itwin.key_bytes key }
+{
     key.to_be_bytes()
 }
 
 /// The key of a string of exactly three characters; `None` for any other length.
+///
+/// `three`: a key comes from the three characters the text is the UTF-8 of.
 #[total]
-pub fn key_of_str(text: &str) -> Option<TriKey> {
+pub fn key_of_str(text: &str) -> Option<TriKey>
+    ensures three {
+        (k : ℕ) → result ≡ Some k
+          → (a : ℕ) × (b : ℕ) × (c : ℕ) × IsScalar a × IsScalar b × IsScalar c
+            × (text.now ≡ encode_all [ a, b, c ]) × (k ≡ twin.tri_key a b c)
+    }
+{
     let mut chars = text.chars();
     let a = match chars.next() {
         Some(c) => c,

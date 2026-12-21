@@ -1,0 +1,579 @@
+-- What the index's evaluation promises (src/index.rt): the keys under which a document is
+-- filed, membership in a list of ids, and the lemmas the proofs of `eval` rest on: a
+-- member of two ascending lists is in their `inter`, a member of either is in their `uni`,
+-- and both keep a list ascending; and three characters whose UTF-8 lies in the UTF-8 of
+-- a text are three characters of that text in a row, so their key is one of its keys.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from RattleGenerated.Prelude use Bool, true, false, cond, ◌&&◌, ltb, eqb, Option, Some, None, ⊤
+from native.Bool use ltb-eq-true_iff, ltb-eq-false_iff, eqb-eq-true_iff
+from std.List use List, [], ◌∷◌, ◌++◌, append_assoc
+from native.List use drop, take, length, get_elem?, take_left, drop_left, length-append, take-append-drop,
+    take-append_of_le, drop-append_of_le
+from std.Logic use ◌⊎◌, inl, inr, ◌≢◌
+from std.Option use some, none
+from std.Path use ap, sym, subst, refl, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Text.Utf8 use IsScalar, AreScalars, encode, encode_all, last_bits
+from Rattle.core.specs.Lemmas.Text.Utf8 use first_once
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.exo_text_rt.specs.Ids use ascending, skip, starts_with, inter, below, uni
+from Rattle.exo_text_rt.specs.Text use tri_key
+from Rattle.exo_text_rt.specs.Found use and_found, or_found
+from Rattle.exo_text_rt.specs.Plan use holds, holds_all, holds_any, every, some_of, Occurs
+from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list-back
+from Rattle.core.specs.Sequences.Slice use Gets
+
+
+-- The eight bytes an index files a key under (`key_bytes`, src/keys.rt).
+abbrev pub key_bytes : ℕ → List ℕ
+key_bytes k = big_endian 8 k
+
+-- The key of three characters, as filed.
+abbrev pub tri_bytes : ℕ → ℕ → ℕ → List ℕ
+tri_bytes a b c = key_bytes (tri_key a b c)
+
+-- `d` is a member of the list.
+abbrev pub In : ℕ → List ℕ → Type 0
+In _ [] = ⊥
+In d (x ∷ xs) = (d ≡ x) ⊎ In d xs
+
+-- What a part of a query evaluates to promises: `None` narrows nothing, `Some ids` holds
+-- `d`. And a list that comes back is ascending (`Sorted`).
+abbrev pub Has : ℕ → Option (List ℕ) → Type 0
+Has _ None = ⊤
+Has d (Some ids) = In d ids
+
+abbrev pub Sorted : Option (List ℕ) → Type 0
+Sorted None = ⊤
+Sorted (Some ids) = ascending ids ≡ true
+
+pub bcase : (t : Bool) → (t ≡ true) ⊎ (t ≡ false)
+bcase true = inl refl
+bcase false = inr refl
+
+-- ---- Membership
+
+
+pub in_app_l : (d : ℕ) (l r : List ℕ) → In d l → In d (l ++ r)
+in_app_l d [] r h = absurd h
+in_app_l d (x ∷ l) r h = elim h [ inl e ↦ inl e | inr k ↦ inr (in_app_l d l r k) ]
+
+pub in_app_r : (d : ℕ) (l r : List ℕ) → In d r → In d (l ++ r)
+in_app_r d [] r h = h
+in_app_r d (x ∷ l) r h = inr (in_app_r d l r h)
+
+pub in_app : (d : ℕ) (l r : List ℕ) → In d (l ++ r) → In d l ⊎ In d r
+in_app d [] r h = inr h
+in_app d (x ∷ l) r h = elim h [
+    inl e ↦ inl (inl e)
+  | inr k ↦ elim (in_app d l r k) [ inl a ↦ inl (inr a) | inr b ↦ inr b ]
+  ]
+
+
+-- What `skip` drops is what `below` keeps.
+pub below_skip : (x : ℕ) (bs : List ℕ) → bs ≡ below x bs ++ skip x bs
+below_skip x [] = refl
+below_skip x (b ∷ bs) = elim (bcase (ltb b x)) [
+    inl e ↦ grind (e, below_skip x bs)
+  | inr e ↦ grind (e)
+  ]
+
+pub below_lt : (d x : ℕ) (bs : List ℕ) → In d (below x bs) → d < x
+below_lt d x [] h = absurd h
+below_lt d x (b ∷ bs) h = elim (bcase (ltb b x)) [
+    inl e ↦
+      let lt : b < x = (ltb-eq-true_iff b x).0 e in
+      let z : below x (b ∷ bs) ≡ b ∷ below x bs = grind (e) in
+      let k : In d (b ∷ below x bs) = subst (λ l. In d l) z h in
+      elim k [ inl same ↦ grind (same, lt) | inr later ↦ below_lt d x bs later ]
+  | inr e ↦ let z : below x (b ∷ bs) ≡ [] = grind (e) in absurd (subst (λ l. In d l) z h)
+  ]
+
+pub below_in : (d x : ℕ) (bs : List ℕ) → In d (below x bs) → In d bs
+below_in d x bs h = subst (λ l. In d l) (sym (below_skip x bs)) (in_app_l d (below x bs) (skip x bs) h)
+
+pub skip_in : (d x : ℕ) (bs : List ℕ) → In d (skip x bs) → In d bs
+skip_in d x bs h = subst (λ l. In d l) (sym (below_skip x bs)) (in_app_r d (below x bs) (skip x bs) h)
+
+pub drop1_in : (d : ℕ) (l : List ℕ) → In d (drop 1 l) → In d l
+drop1_in d [] h = absurd h
+drop1_in d (y ∷ ys) h = inr h
+
+-- ---- Ascending lists
+
+pub asc_tail : (x : ℕ) (xs : List ℕ) → ascending (x ∷ xs) ≡ true → ascending xs ≡ true
+asc_tail x [] h = refl
+asc_tail x (y ∷ ys) h = grind (h)
+
+pub asc_lt : (x d : ℕ) (xs : List ℕ) → ascending (x ∷ xs) ≡ true → In d xs → x < d
+asc_lt x d [] h k = absurd k
+asc_lt x d (y ∷ ys) h k =
+  let lt : x < y = (ltb-eq-true_iff x y).0 (grind (h)) in
+  elim k [
+    inl same ↦ grind (same, lt)
+  | inr later ↦ let more = asc_lt y d ys (asc_tail x (y ∷ ys) h) later in grind (lt, more)
+  ]
+
+pub asc_cons : (x : ℕ) (xs : List ℕ) → ascending xs ≡ true → ((d : ℕ) → In d xs → x < d) → ascending (x ∷ xs) ≡ true
+asc_cons x [] _ _ = refl
+asc_cons x (y ∷ ys) h all =
+  let lt : ltb x y ≡ true = (ltb-eq-true_iff x y).1 (all y (inl refl)) in grind (h, lt)
+
+pub drop1_asc : (l : List ℕ) → ascending l ≡ true → ascending (drop 1 l) ≡ true
+drop1_asc [] h = refl
+drop1_asc (y ∷ ys) h = asc_tail y ys h
+
+pub skip_asc : (x : ℕ) (bs : List ℕ) → ascending bs ≡ true → ascending (skip x bs) ≡ true
+skip_asc x [] h = refl
+skip_asc x (b ∷ bs) h = elim (bcase (ltb b x)) [
+    inl e ↦ let k = skip_asc x bs (asc_tail b bs h) in grind (e, k)
+  | inr e ↦ grind (e, h)
+  ]
+
+pub skip_ge : (d x : ℕ) (bs : List ℕ) → ascending bs ≡ true → In d (skip x bs) → x ≤ d
+skip_ge d x [] h k = absurd k
+skip_ge d x (b ∷ bs) h k = elim (bcase (ltb b x)) [
+    inl e ↦
+      let z : skip x (b ∷ bs) ≡ skip x bs = grind (e) in
+      skip_ge d x bs (asc_tail b bs h) (subst (λ l. In d l) z k)
+  | inr e ↦
+      let ge : x ≤ b = (ltb-eq-false_iff b x).0 e in
+      let z : skip x (b ∷ bs) ≡ b ∷ bs = grind (e) in
+      elim (subst (λ l. In d l) z k) [
+        inl same ↦ grind (same, ge)
+      | inr later ↦ let lt = asc_lt b d bs h later in grind (ge, lt)
+      ]
+  ]
+
+pub below_asc : (x : ℕ) (bs : List ℕ) → ascending bs ≡ true → ascending (below x bs) ≡ true
+below_asc x [] h = refl
+below_asc x (b ∷ bs) h = elim (bcase (ltb b x)) [
+    inl e ↦
+      let k = asc_cons b (below x bs) (below_asc x bs (asc_tail b bs h))
+          (λ d m. asc_lt b d bs h (below_in d x bs m)) in
+      grind (e, k)
+  | inr e ↦ grind (e)
+  ]
+
+pub asc_app : (l r : List ℕ) → ascending l ≡ true → ascending r ≡ true
+    → ((a b : ℕ) → In a l → In b r → a < b) → ascending (l ++ r) ≡ true
+asc_app [] r hl hr cross = hr
+asc_app (x ∷ l) r hl hr cross =
+  asc_cons x (l ++ r) (asc_app l r (asc_tail x l hl) hr (λ a b ka kb. cross a b (inr ka) kb))
+    (λ d k. elim (in_app d l r k) [
+        inl a ↦ asc_lt x d l hl a
+      | inr b ↦ cross x d (inl refl) b
+      ])
+
+-- In an ascending list of members from `x` on, `x` can only be first.
+pub head_is : (x : ℕ) (s : List ℕ) → ascending s ≡ true → ((e : ℕ) → In e s → x ≤ e) → In x s → starts_with x s ≡ true
+head_is x [] h all k = absurd k
+head_is x (y ∷ ys) h all k = elim k [
+    inl same ↦ (eqb-eq-true_iff y x).1 (sym same)
+  | inr later ↦ let lt = asc_lt y x ys h later in let ge = all y (inl refl) in absurd (grind (lt, ge))
+  ]
+
+pub drop1_or : (d x : ℕ) (s : List ℕ) → starts_with x s ≡ true → In d s → (d ≡ x) ⊎ In d (drop 1 s)
+drop1_or d x [] e k = absurd k
+drop1_or d x (y ∷ ys) e k =
+  let same : y ≡ x = (eqb-eq-true_iff y x).0 e in
+  elim k [ inl dy ↦ inl (dy ∙ same) | inr later ↦ inr later ]
+
+-- ---- `inter`
+
+pub inter_in_left : (d : ℕ) (xs bs : List ℕ) → In d (inter xs bs) → In d xs
+inter_in_left d [] bs h = absurd h
+inter_in_left d (x ∷ xs) bs h = elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦
+      let z : inter (x ∷ xs) bs ≡ x ∷ inter xs (drop 1 (skip x bs)) = grind (e) in
+      elim (subst (λ l. In d l) z h) [
+        inl same ↦ inl same
+      | inr later ↦ inr (inter_in_left d xs (drop 1 (skip x bs)) later)
+      ]
+  | inr e ↦
+      let z : inter (x ∷ xs) bs ≡ inter xs (skip x bs) = grind (e) in
+      inr (inter_in_left d xs (skip x bs) (subst (λ l. In d l) z h))
+  ]
+
+pub inter_asc : (xs bs : List ℕ) → ascending xs ≡ true → ascending (inter xs bs) ≡ true
+inter_asc [] bs h = refl
+inter_asc (x ∷ xs) bs h = elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦
+      let z : inter (x ∷ xs) bs ≡ x ∷ inter xs (drop 1 (skip x bs)) = grind (e) in
+      let k = asc_cons x (inter xs (drop 1 (skip x bs))) (inter_asc xs (drop 1 (skip x bs)) (asc_tail x xs h))
+          (λ d m. asc_lt x d xs h (inter_in_left d xs (drop 1 (skip x bs)) m)) in
+      subst (λ l. ascending l ≡ true) (sym z) k
+  | inr e ↦
+      let z : inter (x ∷ xs) bs ≡ inter xs (skip x bs) = grind (e) in
+      subst (λ l. ascending l ≡ true) (sym z) (inter_asc xs (skip x bs) (asc_tail x xs h))
+  ]
+
+-- A member of both ascending lists is in their intersection.
+pub inter_in : (d : ℕ) (xs bs : List ℕ) → ascending xs ≡ true → ascending bs ≡ true
+    → In d xs → In d bs → In d (inter xs bs)
+inter_in d [] bs hx hb kx kb = absurd kx
+inter_in d (x ∷ xs) bs hx hb kx kb =
+  let sk = skip_asc x bs hb in
+  let ge : (e : ℕ) → In e (skip x bs) → x ≤ e = λ e m. skip_ge e x bs hb m in
+  let in_skip : (e : ℕ) → x ≤ e → In e bs → In e (skip x bs) = λ e le m.
+      elim (in_app e (below x bs) (skip x bs) (subst (λ l. In e l) (below_skip x bs) m)) [
+        inl b ↦ let lt = below_lt e x bs b in absurd (grind (le, lt))
+      | inr s ↦ s
+      ] in
+  elim kx [
+    inl same ↦
+      let kx' : In x bs = subst (λ v. In v bs) same kb in
+      let st = head_is x (skip x bs) sk ge (in_skip x (grind) kx') in
+      let z : inter (x ∷ xs) bs ≡ x ∷ inter xs (drop 1 (skip x bs)) = grind (st) in
+      subst (λ l. In d l) (sym z) (inl same)
+  | inr later ↦
+      let lt = asc_lt x d xs hx later in
+      let ks = in_skip d (grind (lt)) kb in
+      elim (bcase (starts_with x (skip x bs))) [
+        inl e ↦
+          let z : inter (x ∷ xs) bs ≡ x ∷ inter xs (drop 1 (skip x bs)) = grind (e) in
+          let kd : In d (drop 1 (skip x bs)) = elim (drop1_or d x (skip x bs) e ks) [
+              inl dx ↦ absurd (grind (dx, lt))
+            | inr k ↦ k
+            ] in
+          subst (λ l. In d l) (sym z)
+            (inr (inter_in d xs (drop 1 (skip x bs)) (asc_tail x xs hx) (drop1_asc (skip x bs) sk) later kd))
+      | inr e ↦
+          let z : inter (x ∷ xs) bs ≡ inter xs (skip x bs) = grind (e) in
+          subst (λ l. In d l) (sym z) (inter_in d xs (skip x bs) (asc_tail x xs hx) sk later ks)
+      ]
+  ]
+
+-- ---- `uni`
+
+abbrev pub rest_of : ℕ → List ℕ → List ℕ
+rest_of x bs = cond (starts_with x (skip x bs)) (drop 1 (skip x bs)) (skip x bs)
+
+pub uni_in_left : (d : ℕ) (xs bs : List ℕ) → In d xs → In d (uni xs bs)
+uni_in_left d [] bs k = absurd k
+uni_in_left d (x ∷ xs) bs k = elim k [
+    inl same ↦ in_app_r d (below x bs) (x ∷ uni xs (rest_of x bs)) (inl same)
+  | inr later ↦ in_app_r d (below x bs) (x ∷ uni xs (rest_of x bs)) (inr (uni_in_left d xs (rest_of x bs) later))
+  ]
+
+pub uni_in_right : (d : ℕ) (xs bs : List ℕ) → In d bs → In d (uni xs bs)
+uni_in_right d [] bs k = k
+uni_in_right d (x ∷ xs) bs k =
+  elim (in_app d (below x bs) (skip x bs) (subst (λ l. In d l) (below_skip x bs) k)) [
+    inl b ↦ in_app_l d (below x bs) (x ∷ uni xs (rest_of x bs)) b
+  | inr s ↦ elim (bcase (starts_with x (skip x bs))) [
+      inl e ↦
+        let z : rest_of x bs ≡ drop 1 (skip x bs) = grind (e) in
+        elim (drop1_or d x (skip x bs) e s) [
+          inl dx ↦ in_app_r d (below x bs) (x ∷ uni xs (rest_of x bs)) (inl dx)
+        | inr m ↦ in_app_r d (below x bs) (x ∷ uni xs (rest_of x bs))
+            (inr (uni_in_right d xs (rest_of x bs) (subst (λ l. In d l) (sym z) m)))
+        ]
+    | inr e ↦
+        let z : rest_of x bs ≡ skip x bs = grind (e) in
+        in_app_r d (below x bs) (x ∷ uni xs (rest_of x bs))
+          (inr (uni_in_right d xs (rest_of x bs) (subst (λ l. In d l) (sym z) s)))
+    ]
+  ]
+
+pub rest_in : (d x : ℕ) (bs : List ℕ) → In d (rest_of x bs) → In d (skip x bs)
+rest_in d x bs k = elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦ let z : rest_of x bs ≡ drop 1 (skip x bs) = grind (e) in drop1_in d (skip x bs) (subst (λ l. In d l) z k)
+  | inr e ↦ let z : rest_of x bs ≡ skip x bs = grind (e) in subst (λ l. In d l) z k
+  ]
+
+pub uni_in : (d : ℕ) (xs bs : List ℕ) → In d (uni xs bs) → In d xs ⊎ In d bs
+uni_in d [] bs k = inr k
+uni_in d (x ∷ xs) bs k = elim (in_app d (below x bs) (x ∷ uni xs (rest_of x bs)) k) [
+    inl b ↦ inr (below_in d x bs b)
+  | inr m ↦ elim m [
+      inl same ↦ inl (inl same)
+    | inr later ↦ elim (uni_in d xs (rest_of x bs) later) [
+        inl a ↦ inl (inr a)
+      | inr b ↦ inr (skip_in d x bs (rest_in d x bs b))
+      ]
+    ]
+  ]
+
+pub rest_asc : (x : ℕ) (bs : List ℕ) → ascending bs ≡ true → ascending (rest_of x bs) ≡ true
+rest_asc x bs h = let sk = skip_asc x bs h in elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦ let z : rest_of x bs ≡ drop 1 (skip x bs) = grind (e) in subst (λ l. ascending l ≡ true) (sym z) (drop1_asc (skip x bs) sk)
+  | inr e ↦ let z : rest_of x bs ≡ skip x bs = grind (e) in subst (λ l. ascending l ≡ true) (sym z) sk
+  ]
+
+-- What is left of `bs` past `x` lies above `x`.
+pub rest_gt : (d x : ℕ) (bs : List ℕ) → ascending bs ≡ true → In d (rest_of x bs) → x < d
+rest_gt d x bs h k =
+  let sk = skip_asc x bs h in
+  let ge : (e : ℕ) → In e (skip x bs) → x ≤ e = λ e m. skip_ge e x bs h m in
+  elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦
+      let z : rest_of x bs ≡ drop 1 (skip x bs) = grind (e) in
+      gt1 (skip x bs) sk e (subst (λ l. In d l) z k)
+  | inr e ↦
+      let z : rest_of x bs ≡ skip x bs = grind (e) in
+      let m : In d (skip x bs) = subst (λ l. In d l) z k in
+      let le = ge d m in
+      let cases : (x ≡ d) ⊎ (x < d) = grind (le) in
+      elim cases [
+        inl same ↦
+          let st = head_is x (skip x bs) sk ge (subst (λ v. In v (skip x bs)) (sym same) m) in
+          absurd (grind (st, e))
+      | inr lt ↦ lt
+      ]
+  ]
+  where
+    gt1 : (s : List ℕ) → ascending s ≡ true → starts_with x s ≡ true → In d (drop 1 s) → x < d
+    gt1 [] _ _ m = absurd m
+    gt1 (y ∷ ys) hs st m = let same : y ≡ x = (eqb-eq-true_iff y x).0 st in let lt = asc_lt y d ys hs m in grind (same, lt)
+
+pub uni_asc : (xs bs : List ℕ) → ascending xs ≡ true → ascending bs ≡ true → ascending (uni xs bs) ≡ true
+uni_asc [] bs hx hb = hb
+uni_asc (x ∷ xs) bs hx hb =
+  let u = uni_asc xs (rest_of x bs) (asc_tail x xs hx) (rest_asc x bs hb) in
+  let above : (d : ℕ) → In d (uni xs (rest_of x bs)) → x < d = λ d m.
+      elim (uni_in d xs (rest_of x bs) m) [
+        inl a ↦ asc_lt x d xs hx a
+      | inr b ↦ rest_gt d x bs hb b
+      ] in
+  asc_app (below x bs) (x ∷ uni xs (rest_of x bs)) (below_asc x bs hb) (asc_cons x (uni xs (rest_of x bs)) u above)
+    (λ a b ka kb.
+      let lt = below_lt a x bs ka in
+      elim kb [
+        inl same ↦ grind (same, lt)
+      | inr later ↦ let gt = above b later in grind (lt, gt)
+      ])
+
+-- ---- The keys of a text
+
+-- The four shapes of an encoding.
+pub shapes : (c : ℕ) →
+    ((c < 0x80) × (encode c ≡ [ c ]))
+    ⊎ ((0x80 ≤ c) × (c < 0x800) × (encode c ≡ [ 0xc0 + c / 0x40, last_bits c ]))
+    ⊎ ((0x800 ≤ c) × (c < 0x1_0000) × (encode c ≡ [ 0xe0 + c / 0x1000, last_bits (c / 0x40), last_bits c ]))
+    ⊎ ((0x1_0000 ≤ c) × (encode c ≡ [ 0xf0 + c / 0x4_0000, last_bits (c / 0x1000), last_bits (c / 0x40), last_bits c ]))
+shapes c = elim (bcase (ltb c 0x80)) [
+    inl e1 ↦ inl ((ltb-eq-true_iff c 0x80).0 e1, grind (e1))
+  | inr e1 ↦ elim (bcase (ltb c 0x800)) [
+      inl e2 ↦ inr (inl ((ltb-eq-false_iff c 0x80).0 e1, (ltb-eq-true_iff c 0x800).0 e2, grind (e1, e2)))
+    | inr e2 ↦ elim (bcase (ltb c 0x1_0000)) [
+        inl e3 ↦ inr (inr (inl ((ltb-eq-false_iff c 0x800).0 e2, (ltb-eq-true_iff c 0x1_0000).0 e3, grind (e1, e2, e3))))
+      | inr e3 ↦ inr (inr (inr ((ltb-eq-false_iff c 0x1_0000).0 e3, grind (e1, e2, e3))))
+      ]
+    ]
+  ]
+
+pub encode_nonempty : (c : ℕ) → 0 < length (encode c)
+encode_nonempty c = elim (shapes c) [
+    inl s ↦ subst (λ l. 0 < length l) (sym s.1) (grind)
+  | inr (inl s) ↦ subst (λ l. 0 < length l) (sym s.2) (grind)
+  | inr (inr (inl s)) ↦ subst (λ l. 0 < length l) (sym s.2) (grind)
+  | inr (inr (inr s)) ↦ subst (λ l. 0 < length l) (sym s.1) (grind)
+  ]
+
+abbrev pub Cont : List ℕ → Type 0
+Cont [] = Unit {0}
+Cont (y ∷ ys) = (y / 64 ≡ 2) × Cont ys
+
+pub cont_at : (l : List ℕ) (i y : ℕ) → Cont l → get_elem? l i ≡ some y → y / 64 ≡ 2
+cont_at [] i y c e = absurd (grind (e))
+cont_at (z ∷ zs) zero y c e = let same : z ≡ y = grind (e) in subst (λ v. v / 64 ≡ 2) same c.0
+cont_at (z ∷ zs) (suc i) y c e = cont_at zs i y c.1 e
+
+-- Past its first byte, an encoding holds continuation bytes only.
+pub tail_cont : (x : ℕ) → IsScalar x → Cont (drop 1 (encode x))
+tail_cont x sc = elim (shapes x) [
+    inl s ↦ subst (λ l. Cont (drop 1 l)) (sym s.1) tt
+  | inr (inl s) ↦ subst (λ l. Cont (drop 1 l)) (sym s.2) (omega, tt)
+  | inr (inr (inl s)) ↦ subst (λ l. Cont (drop 1 l)) (sym s.2) (omega, (omega, tt))
+  | inr (inr (inr s)) ↦ subst (λ l. Cont (drop 1 l)) (sym s.1) (omega, (omega, (omega, tt)))
+  ]
+
+-- The first byte of an encoding is not a continuation byte.
+pub lead : (a : ℕ) → IsScalar a → (y : ℕ) → get_elem? (encode a) 0 ≡ some y → y / 64 ≢ 2
+lead a sa y e = elim (shapes a) [
+    inl s ↦ let v : y ≡ a = grind (subst (λ l. get_elem? l 0 ≡ some y) s.1 e) in grind (v, s.0)
+  | inr (inl s) ↦ let v : y ≡ 0xc0 + a / 0x40 = grind (subst (λ l. get_elem? l 0 ≡ some y) s.2 e) in grind (v, s.1)
+  | inr (inr (inl s)) ↦ let v : y ≡ 0xe0 + a / 0x1000 = grind (subst (λ l. get_elem? l 0 ≡ some y) s.2 e) in grind (v, s.1)
+  | inr (inr (inr s)) ↦ let v : y ≡ 0xf0 + a / 0x4_0000 = grind (subst (λ l. get_elem? l 0 ≡ some y) s.1 e) in grind (v, sa)
+  ]
+
+pub ge_app_left : (l r : List ℕ) (i : ℕ) → i < length l → get_elem? (l ++ r) i ≡ get_elem? l i
+ge_app_left [] r i lt = absurd (grind (lt))
+ge_app_left (x ∷ l) r zero lt = refl
+ge_app_left (x ∷ l) r (suc i) lt = ge_app_left l r i (grind (lt))
+
+pub ge_app_right : (l r : List ℕ) (i j : ℕ) → i ≡ length l + j → get_elem? (l ++ r) i ≡ get_elem? r j
+ge_app_right [] r i j e = let k : i ≡ j = grind (e) in ap (λ t. get_elem? r t) k
+ge_app_right (x ∷ l) r zero j e = absurd (grind (e))
+ge_app_right (x ∷ l) r (suc i) j e = ge_app_right l r i j (grind (e))
+
+pub ge_some : (l : List ℕ) (i : ℕ) → i < length l → (y : ℕ) × (get_elem? l i ≡ some y)
+ge_some [] i lt = absurd (grind (lt))
+ge_some (x ∷ l) zero lt = (x, refl)
+ge_some (x ∷ l) (suc i) lt = ge_some l i (grind (lt))
+
+pub ge_drop1 : (l : List ℕ) (i : ℕ) → get_elem? l (suc i) ≡ get_elem? (drop 1 l) i
+ge_drop1 [] i = refl
+ge_drop1 (x ∷ l) i = refl
+
+-- An encoding cannot start inside another one.
+pub mid : (x a : ℕ) (B E S : List ℕ) → IsScalar x → IsScalar a
+    → encode x ++ E ≡ B ++ (encode a ++ S) → 0 < length B → length B < length (encode x) → ⊥
+mid x a B E S sx sa e pos lt =
+  let first = ge_some (encode a) 0 (encode_nonempty a) in
+  let y = first.0 in
+  let r1 : get_elem? (B ++ (encode a ++ S)) (length B) ≡ get_elem? (encode a ++ S) 0 = ge_app_right B (encode a ++ S) (length B) 0 (grind) in
+  let r2 : get_elem? (encode a ++ S) 0 ≡ get_elem? (encode a) 0 = ge_app_left (encode a) S 0 (encode_nonempty a) in
+  let l1 : get_elem? (encode x ++ E) (length B) ≡ get_elem? (encode x) (length B) = ge_app_left (encode x) E (length B) lt in
+  let at : get_elem? (encode x) (length B) ≡ some y =
+      sym l1 ∙ ap (λ l. get_elem? l (length B)) e ∙ r1 ∙ r2 ∙ first.1 in
+  let i1 : length B ≡ suc (length B - 1) = grind (pos) in
+  let at1 : get_elem? (drop 1 (encode x)) (length B - 1) ≡ some y =
+      sym (ge_drop1 (encode x) (length B - 1)) ∙ subst (λ i. get_elem? (encode x) i ≡ some y) i1 at in
+  lead a sa y first.1 (cont_at (drop 1 (encode x)) (length B - 1) y (tail_cont x sx) at1)
+
+-- Two characters that start the same text are the same, with the same rest.
+pub once : (x a : ℕ) (E R : List ℕ) → IsScalar x → IsScalar a → encode x ++ E ≡ encode a ++ R → (x ≡ a) × (E ≡ R)
+once x a E R sx sa e = first_once {text = encode x ++ E} x a E R (sx, refl) (sa, e)
+
+abbrev pub Split : List ℕ → List ℕ → ℕ → List ℕ → Type 0
+Split f B a R = (f1 : List ℕ) × (f2 : List ℕ) × (f ≡ f1 ++ (a ∷ f2)) × (B ≡ encode_all f1) × (R ≡ encode_all f2)
+
+-- Where the encoding of a character lies in a text, the text has that character there.
+pub split : (f B R : List ℕ) (a : ℕ) → AreScalars f → IsScalar a
+    → encode_all f ≡ B ++ (encode a ++ R) → Split f B a R
+split [] B R a sf sa e =
+  let l = ap length e in
+  let l2 = length-append B (encode a ++ R) in
+  let l3 = length-append (encode a) R in
+  let n = encode_nonempty a in
+  absurd (grind (l, l2, l3, n))
+split (x ∷ f) [] R a sf sa e =
+  let r = once x a (encode_all f) R sf.0 sa e in
+  ([], f, ap (λ v. v ∷ f) r.0, refl, sym r.1)
+split (x ∷ f) (b ∷ B) R a sf sa e =
+  let n = length (encode x) in
+  let cases : (n ≤ length (b ∷ B)) ⊎ (length (b ∷ B) < n) = grind in
+  elim cases [
+    inl le ↦
+      let tk : encode x ≡ take n (b ∷ B) =
+          sym (take_left (encode x) (encode_all f)) ∙ ap (take n) e ∙ take-append_of_le n (b ∷ B) (encode a ++ R) le in
+      let dr : encode_all f ≡ drop n (b ∷ B) ++ (encode a ++ R) =
+          sym (drop_left (encode x) (encode_all f)) ∙ ap (drop n) e ∙ drop-append_of_le n (b ∷ B) (encode a ++ R) le in
+      let ih = split f (drop n (b ∷ B)) R a sf.1 sa dr in
+      let whole : (b ∷ B) ≡ encode x ++ encode_all ih.0 =
+          sym (take-append-drop n (b ∷ B)) ∙ ap (λ t. t ++ drop n (b ∷ B)) (sym tk) ∙ ap (λ t. encode x ++ t) ih.3 in
+      (x ∷ ih.0, ih.1, ap (λ t. x ∷ t) ih.2, whole, ih.4)
+  | inr lt ↦ absurd (mid x a (b ∷ B) (encode_all f) R sf.0 sa e (grind) lt)
+  ]
+
+pub scalars_right : (f1 f2 : List ℕ) → AreScalars (f1 ++ f2) → AreScalars f2
+scalars_right [] f2 h = h
+scalars_right (x ∷ f1) f2 h = scalars_right f1 f2 h.1
+
+pub none_before : (g : List ℕ) → [] ≡ encode_all g → g ≡ []
+none_before [] e = refl
+none_before (x ∷ g) e =
+  let l = ap length e in
+  let l2 = length-append (encode x) (encode_all g) in
+  let n = encode_nonempty x in
+  absurd (grind (l, l2, n))
+
+-- A text that starts with the encoding of `a` starts with `a`.
+pub split0 : (f R : List ℕ) (a : ℕ) → AreScalars f → IsScalar a
+    → encode_all f ≡ encode a ++ R → (f2 : List ℕ) × (f ≡ a ∷ f2) × (R ≡ encode_all f2)
+split0 f R a sf sa e =
+  let s = split f [] R a sf sa e in
+  (s.1, s.2 ∙ ap (λ g. g ++ (a ∷ s.1)) (none_before s.0 s.3), s.4)
+
+abbrev pub InKeys : List ℕ → List (List ℕ) → Type 0
+InKeys _ [] = ⊥
+InKeys k (x ∷ xs) = (k ≡ x) ⊎ InKeys k xs
+
+abbrev pub windows : (ℕ → ℕ → ℕ → List ℕ) → ℕ → ℕ → List ℕ → List (List ℕ)
+windows K a b [] = []
+windows K a b (c ∷ rest) = K a b c ∷ windows K b c rest
+
+abbrev pub window_keys : (ℕ → ℕ → ℕ → List ℕ) → List ℕ → List (List ℕ)
+window_keys K [] = []
+window_keys K (a ∷ []) = []
+window_keys K (a ∷ b ∷ rest) = windows K a b rest
+
+pub in_windows : (K : ℕ → ℕ → ℕ → List ℕ) (p q : ℕ) (g f3 : List ℕ) (a b c : ℕ)
+    → InKeys (K a b c) (windows K p q (g ++ (a ∷ b ∷ c ∷ f3)))
+in_windows K p q [] f3 a b c = inr (inr (inl refl))
+in_windows K p q (x ∷ g) f3 a b c = inr (in_windows K q x g f3 a b c)
+
+pub in_window_keys : (K : ℕ → ℕ → ℕ → List ℕ) (g f3 : List ℕ) (a b c : ℕ)
+    → InKeys (K a b c) (window_keys K (g ++ (a ∷ b ∷ c ∷ f3)))
+in_window_keys K [] f3 a b c = inl refl
+in_window_keys K (x ∷ []) f3 a b c = inr (inl refl)
+in_window_keys K (x ∷ y ∷ g) f3 a b c = in_windows K x y g f3 a b c
+
+-- Three characters whose encodings lie in the encoding of `f` are a window of `f`.
+pub occurs_window : (K : ℕ → ℕ → ℕ → List ℕ) (f B R : List ℕ) (a b c : ℕ)
+    → AreScalars f → IsScalar a → IsScalar b → IsScalar c
+    → encode_all f ≡ B ++ (encode a ++ (encode b ++ (encode c ++ R)))
+    → InKeys (K a b c) (window_keys K f)
+occurs_window K f B R a b c sf sa sb sc e =
+  let s1 = split f B (encode b ++ (encode c ++ R)) a sf sa e in
+  let sf2 : AreScalars (a ∷ s1.1) = scalars_right s1.0 (a ∷ s1.1) (subst AreScalars s1.2 sf) in
+  let s2 = split0 s1.1 (encode c ++ R) b sf2.1 sb (sym s1.4) in
+  let sf3 : AreScalars (b ∷ s2.0) = subst AreScalars s2.1 sf2.1 in
+  let s3 = split0 s2.0 R c sf3.1 sc (sym s2.2) in
+  let whole : f ≡ s1.0 ++ (a ∷ b ∷ c ∷ s3.0) =
+      s1.2 ∙ ap (λ t. s1.0 ++ (a ∷ t)) (s2.1 ∙ ap (λ t. b ∷ t) s3.1) in
+  subst (λ l. InKeys (K a b c) (window_keys K l)) (sym whole) (in_window_keys K s1.0 s3.0 a b c)
+
+-- The keys of the three-character windows of the characters `f`: what the index files a
+-- document under, for the characters of its folded text.
+abbrev pub chars_keys : List ℕ → List (List ℕ)
+chars_keys f = window_keys tri_bytes f
+
+-- ---- The steps of `eval`
+
+-- A `Tri` that a text has is one of the keys of the text.
+pub tri_found : (f t : List ℕ) (a b c : ℕ) → AreScalars f → IsScalar a → IsScalar b → IsScalar c
+    → t ≡ encode_all [ a, b, c ] → Occurs (encode_all f) t → InKeys (tri_bytes a b c) (chars_keys f)
+tri_found f t a b c sf sa sb sc te occ =
+  let t2 : t ++ occ.1 ≡ encode a ++ (encode b ++ (encode c ++ occ.1)) =
+      ap (λ x. x ++ occ.1) te
+      ∙ append_assoc (encode a) (encode b ++ (encode c ++ [])) occ.1
+      ∙ ap (λ x. encode a ++ x)
+          (append_assoc (encode b) (encode c ++ []) occ.1 ∙ ap (λ x. encode b ++ x) (append_assoc (encode c) [] occ.1)) in
+  occurs_window tri_bytes f occ.0 occ.1 a b c sf sa sb sc (occ.2 ∙ ap (λ x. occ.0 ++ x) t2)
+
+-- Two parts of an `And` meet, two parts of an `Or` join, and both keep lists ascending.
+pub and_step : (d : ℕ) (r found : Option (List ℕ)) → Sorted r → Sorted found
+    → Sorted (and_found r found) × (Has d r → Has d found → Has d (and_found r found))
+and_step d None b _ sb = (sb, λ _ h. h)
+and_step d (Some a) None sa _ = (sa, λ h _. h)
+and_step d (Some a) (Some b) sa sb = (inter_asc a b sa, λ ha hb. inter_in d a b sa sb ha hb)
+
+pub or_step : (d : ℕ) (r found : Option (List ℕ)) → Sorted r → Sorted found
+    → Sorted (or_found r found) × ((Has d r ⊎ Has d found) → Has d (or_found r found))
+or_step d None b _ _ = (tt, λ _. tt)
+or_step d (Some a) None _ _ = (tt, λ _. tt)
+or_step d (Some a) (Some b) sa sb =
+  (uni_asc a b sa sb, λ h. elim h [ inl x ↦ uni_in_left d a b x | inr y ↦ uni_in_right d a b y ])
+
+-- What `split_first` gives.
+pub gets_some : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) (a : A) → Gets F P o → o ≡ some a → P a
+gets_some F P none a g e = absurd (cc e)
+gets_some F P (some x) a g e = let k : x ≡ a = cc e in subst P k g.1
+
+pub gets_none : {A : Type 0} (F : Type 0) (P : A → Type 0) (o : Option A) → Gets F P o → o ≡ none → F → ⊥
+gets_none F P none g e = g
+gets_none F P (some x) g e = absurd (cc e)
+
+-- Between a `Vec` of parts and the ring's list (as in proofs/Plan.antt).
+pub every_parts : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → holds_all text (trigram-TrigramQuery-list-back parts) → every text parts
+every_parts _ [] _ = tt
+every_parts text (q ∷ qs) h = (h.0, every_parts text qs h.1)
+
+pub some_parts : (text : List ℕ) (parts : List trigram-TrigramQuery)
+    → holds_any text (trigram-TrigramQuery-list-back parts) → some_of text parts
+some_parts _ [] h = h
+some_parts text (q ∷ qs) h = elim h [ inl x ↦ inl x | inr y ↦ inr (some_parts text qs y) ]

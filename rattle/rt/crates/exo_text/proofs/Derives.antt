@@ -9,7 +9,9 @@ from Rattle.exo_text_rt.crate.needs use
     trigram-impl-Ord-for-TrigramQuery-cmp-cmp_parts-in-Or-smaller-goal,
     trigram-TrigramQuery-impl-Drop-drop-drop-value-field-0-ends-goal,
     trigram-TrigramQuery-impl-Clone-clone-clone-in-And-ends-goal, trigram-TrigramQuery-impl-Clone-clone-clone-in-Or-ends-goal,
-    trigram-TrigramQuery-impl-Drop-drop-drop-value-field-0-ends-2-goal, trigram-impl-Hash-for-TrigramQuery-hash-returns-goal
+    trigram-TrigramQuery-impl-Drop-drop-drop-value-field-0-ends-2-goal, trigram-impl-Hash-for-TrigramQuery-hash-returns-goal,
+    trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-smaller-goal,
+    trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-in-Or-smaller-goal, trigram-debug_query-debug_parts-smaller-goal
 from Rattle.std.contracts use string-String-read-Hidden
 from RattleGenerated.Prelude use inl, inr
 from Rattle.exo_text_rt.types use trigram-TrigramQuery-list-view-back
@@ -18,7 +20,7 @@ from Rattle.core.specs.Sequences.Slice use HasAt
 from std.List use List
 from Prim.Native.Nat use ℕ
 from Rattle.exo_text_rt.specs.Plan use qcmp, qcmps, qsize, qsizes, qsum
-from Rattle.exo_text_rt.specs.Order use qcmps_back, qsizes_back, qsize_at, qhashes_back
+from Rattle.exo_text_rt.specs.Order use qcmps_back, qsizes_back, qsize_at
 from Rattle.core.specs.Traits.Cmp use list_cmp
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
 from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌, ◌*◌
@@ -78,9 +80,40 @@ trigram-impl-Hash-for-TrigramQuery-hash-returns _ known = elim known.match-self.
     | inl way ↦ grind (way.in-All.is, way.write_u8.ensures.value)
     | inr (inl way) ↦ grind (way.in-Tri.is, way.write_u8-in-Tri.ensures.value, way.hash.ensures.value)
     | inr (inr (inl way)) ↦
-        grind (way.in-And.is, way.write_u8-in-And.ensures.value, way.hash-in-And.ensures.value,
-          qhashes_back way.in-And.field-0, trigram-TrigramQuery-list-view-back way.in-And.field-0)
+        grind (way.in-And.is, way.write_u8-in-And.ensures.value, way.hash_parts.ensures.value,
+          trigram-TrigramQuery-list-view-back way.in-And.field-0)
     | inr (inr (inr way)) ↦
-        grind (way.in-Or.is, way.write_u8-in-Or.ensures.value, way.hash-in-Or.ensures.value,
-          qhashes_back way.in-Or.field-0, trigram-TrigramQuery-list-view-back way.in-Or.field-0)
+        grind (way.in-Or.is, way.write_u8-in-Or.ensures.value, way.hash_parts-in-Or.ensures.value,
+          trigram-TrigramQuery-list-view-back way.in-Or.field-0)
+  ]
+
+-- `hash` and `fmt` go down to the parts of an `And` or an `Or` as `cmp` does.
+pub trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-smaller {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-smaller-goal {𝓁}
+trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-smaller _ known _ =
+  let e : qsize known.args.self.now ≡ 1 + qsizes (trigram-TrigramQuery-list-back known.in-And.field-0) =
+      ap qsize known.in-And.is in
+  omega only (e, qsizes_back known.in-And.field-0)
+
+pub trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-in-Or-smaller {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-in-Or-smaller-goal {𝓁}
+trigram-impl-Hash-for-TrigramQuery-hash-hash_parts-in-Or-smaller _ known _ =
+  let e : qsize known.args.self.now ≡ 1 + qsizes (trigram-TrigramQuery-list-back known.in-Or.field-0) =
+      ap qsize known.in-Or.is in
+  omega only (e, qsizes_back known.in-Or.field-0)
+
+pub trigram-debug_query-debug_parts-smaller {𝓁} : trigram-debug_query-debug_parts-smaller-goal {𝓁}
+trigram-debug_query-debug_parts-smaller known _ = elim known.match-query.branch [
+    | inl way ↦
+        let e : qsize known.args.query.now ≡ 1 + qsizes (trigram-TrigramQuery-list-back way.in-And.field-0) =
+            ap qsize way.in-And.is in
+        let p : known.match-query.value-field-1.now ≡ way.in-And.field-0 = ap (λ r. r.now) way.value-field-1-is in
+        let s : qsum known.match-query.value-field-1.now ≡ qsum way.in-And.field-0 = ap qsum p in
+        omega only (e, s, qsizes_back way.in-And.field-0)
+    | inr way ↦
+        let e : qsize known.args.query.now ≡ 1 + qsizes (trigram-TrigramQuery-list-back way.in-Or.field-0) =
+            ap qsize way.in-Or.is in
+        let p : known.match-query.value-field-1.now ≡ way.in-Or.field-0 = ap (λ r. r.now) way.value-field-1-is in
+        let s : qsum known.match-query.value-field-1.now ≡ qsum way.in-Or.field-0 = ap qsum p in
+        omega only (e, s, qsizes_back way.in-Or.field-0)
   ]

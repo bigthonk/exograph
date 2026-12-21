@@ -6,8 +6,7 @@
 
 from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-cons,
     trigram-TrigramQuery-list-nil, trigram-TrigramQuery-list-back, All, Tri, And, Or
-from Rattle.exo_text_rt.specs.Plan use qcmp, qcmps, qsize, qsizes, qsum, qhash, qhashes
-use Rattle.core.specs.Traits.Hash as hash
+from Rattle.exo_text_rt.specs.Plan use qcmp, qcmps, qsize, qsizes, qsum
 from native.List use get_elem?
 from std.List use List, [], ◌∷◌
 from std.Option use some
@@ -249,9 +248,3 @@ pub qsize_at : (v : List trigram-TrigramQuery) (i : ℕ) (x : trigram-TrigramQue
 qsize_at [] _ _ e = absurd (grind only e)
 qsize_at (y ∷ ys) zero x e = let same : y ≡ x = grind only e in omega only (ap qsize same)
 qsize_at (y ∷ ys) (suc i) x e = let inner = qsize_at ys i x e in omega only (inner)
-
--- A `Vec` of parts hashes each part in turn, as the ring's list does.
-pub qhashes_back : (v : List trigram-TrigramQuery) (state : hash.State)
-    → hash.each qhash v state ≡ qhashes (trigram-TrigramQuery-list-back v) state
-qhashes_back [] _ = refl
-qhashes_back (x ∷ xs) state = qhashes_back xs (qhash x state)
