@@ -111,7 +111,9 @@ describe('the palette’s live actions', () => {
     const user = userEvent.setup();
     renderApp(graphClient({ world }), '/status');
     await screen.findByRole('heading', { name: 'Status', level: 1 });
-    screen.getByRole('button', { name: 'Refresh' }).focus();
+    const first = screen.getByRole('button', { name: /Search or jump to/ });
+    first.focus();
+    expect(first).toHaveFocus();
     await runInPalette(user, 'Open trace drawer');
     expect(drawer()).toHaveAttribute('data-trace-drawer', 'open');
     const elsewhere = screen.getByRole('button', { name: 'Keyboard map' });
@@ -123,5 +125,16 @@ describe('the palette’s live actions', () => {
     // Escape returns to the control left to reopen it, not the first opener.
     await user.keyboard('{Escape}');
     expect(elsewhere).toHaveFocus();
+  });
+
+  it('Open trace drawer from inside the open drawer keeps focus where it was', async () => {
+    const user = userEvent.setup();
+    renderApp(graphClient({ world }), '/status');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    await runInPalette(user, 'Open trace drawer');
+    const close = within(panel() as HTMLElement).getByRole('button', { name: 'Close' });
+    close.focus();
+    await runInPalette(user, 'Open trace drawer');
+    expect(close).toHaveFocus();
   });
 });

@@ -144,16 +144,12 @@ export function TraceDrawer({
     if (focusRequest === 0) return;
     const panel = panelRef.current;
     const active = document.activeElement;
-    if (
-      panel &&
-      active instanceof HTMLElement &&
-      active !== document.body &&
-      active.isConnected &&
-      !panel.contains(active)
-    ) {
+    // Focus already in the drawer keeps its place.
+    if (!panel || (active instanceof Node && panel.contains(active))) return;
+    if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
       opener.current = active;
     }
-    panel?.focus();
+    panel.focus();
   }, [focusRequest]);
 
   useEffect(() => {
