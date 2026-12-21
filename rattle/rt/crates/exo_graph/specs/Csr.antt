@@ -159,3 +159,14 @@ DirsNamed {F} off text files path file_dir dir_file =
       × ((c < e) → TextBefore (dir_of_file off text files path f) (dir_of_file off text files path g))
       × (TextBefore (dir_of_file off text files path f) (dir_of_file off text files path g) → (c < e)))
   × ((d f : ℕ) → get_elem? dir_file d ≡ Some f → get_elem? file_dir f ≡ Some d)
+
+-- `order` lists the places of `ids` by ascending id, each place once, when the ids are
+-- distinct (csr.rt's `order_by_id` returns `None` otherwise).
+abbrev pub OrderOf : List ℕ → List ℕ → Type 0
+OrderOf ids order =
+    (length order ≡ length ids)
+  × ((k i : ℕ) → get_elem? order k ≡ Some i → i < length ids)
+  × ((k1 k2 i1 i2 a b : ℕ) → k1 < k2 → get_elem? order k1 ≡ Some i1 → get_elem? order k2 ≡ Some i2
+      → get_elem? ids i1 ≡ Some a → get_elem? ids i2 ≡ Some b → a < b)
+  × ((i : ℕ) → i < length ids → Has order i)
+

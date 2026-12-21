@@ -7,6 +7,9 @@
 //! tests check that, and the proof is an open goal (`NOTES.md`).
 
 /// What names one file content. Stored and handed back, never ordered by.
+ghost { from std.List use Perm };
+ghost { from native.List use get_elem? };
+
 pub type BlobId = u64;
 
 /// A definition: one `sym` row.
@@ -150,14 +153,16 @@ pub const LIMIT: usize = 4294967294;
 
 /// The positions of `ids` in ascending order of id. `None` when two are equal.
 #[total]
-fn order_by_id(ids: &[u32]) -> Option<Vec<usize>> {
+fn order_by_id(ids: &[u32]) -> Option<Vec<usize>>
+    ensures { (order : _) → result ≡ Some order → specs.OrderOf ids.now order }
+{
     let mut keyed: Vec<(u32, usize)> = Vec::with_capacity(ids.len());
     let mut i = 0;
     while i < ids.len() {
         keyed.push((ids[i], i));
         i += 1;
     }
-    keyed.sort_unstable();
+    let keyed = sorted_keyed(keyed);
     let mut order: Vec<usize> = Vec::with_capacity(keyed.len());
     let mut k = 0;
     while k < keyed.len() {
@@ -168,6 +173,20 @@ fn order_by_id(ids: &[u32]) -> Option<Vec<usize>> {
         k += 1;
     }
     Some(order)
+}
+
+/// The pairs in ascending order, by the first word and then the second, with the same pairs.
+#[total]
+fn sorted_keyed(items: Vec<(u32, usize)>) -> Vec<(u32, usize)>
+    ensures { Perm items result }
+    ensures {
+        (i j : ℕ) (x y : _) → i < j → get_elem? result i ≡ Some x → get_elem? result j ≡ Some y
+      → (x.0 < y.0) ⊎ ((x.0 ≡ y.0) × (x.1 ≤ y.1))
+    }
+{
+    let mut items = items;
+    items.sort_unstable();
+    items
 }
 
 #[total]
