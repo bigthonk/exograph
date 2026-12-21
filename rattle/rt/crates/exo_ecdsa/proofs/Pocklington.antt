@@ -1,0 +1,282 @@
+-- Pocklington's criterion, and a certificate checker computed by the prover.
+--
+-- n is prime when n - 1 has a factor F = q1^k1 ... qj^kj (primes q1 < ... < qj) with
+-- n < (F + 1)^2, and some a has a^(n-1) ≡ 1 and, for each qi, gcd(a^((n-1)/qi) - 1, n) = 1
+-- (modulo n): every prime factor r of n then has r ≡ 1 modulo F, so r > F, and a
+-- composite n would have one with r^2 ≤ n.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∣◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff, ltb, ltb-eq-true_iff
+from native.Gcd use euclid, gcd, gcd-dvd_left, gcd-dvd_right, dvd-gcd, dvd_of_Coprime
+from native.Nat use
+    div-add-mod, div-mul_cancel, dvd-mul_right, dvd_of_mod-eq-zero, dvd_refl,
+    dvd_trans, dvd_of_mul-dvd-mul_left, le_of_dvd, mod-eq-zero_of_dvd, mod-eq_of_lt, 
+    mod-mod_of_dvd, mul-div_cancel', mul-dvd-mul_left, mul-le-mul, one-dvd,
+    pow-add, pow-suc, pow-zero, eq-one_of_dvd-one, one-le-pow, mul-mod-mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Cong use C, cmul, cof
+from Rattle.exo_ecdsa_rt.crate.proofs.Fermat use fermat
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use pow_mod
+from Rattle.exo_ecdsa_rt.crate.proofs.Accept use pow-mod-is
+from Rattle.exo_ecdsa_rt.specs.Primality use Prime
+from Rattle.exo_ecdsa_rt.crate.proofs.Primes use least_factor, coprime-of, euclid as euclid-lemma, least, least-prime, least-root, not-dvd-mul, not-dvd-pow
+from std.Bool use Bool, false, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Powers modulo r
+
+pub pow-mul : (x a b : ℕ) → x ^ (a * b) ≡ (x ^ a) ^ b
+pow-mul x a zero =
+  let e : a * 0 ≡ 0 = omega only in
+  ap (λ t. x ^ t) e ∙ pow-zero x ∙ sym (pow-zero (x ^ a))
+pow-mul x a (suc b) =
+  let e : a * suc b ≡ a * b + a = omega only in
+  ap (λ t. x ^ t) e ∙ pow-add x (a * b) a ∙ ap (λ w. w * x ^ a) (pow-mul x a b) ∙ sym (pow-suc (x ^ a) b)
+
+one-pow : {r y : ℕ} → C r y 1 → (k : ℕ) → C r (y ^ k) 1
+one-pow {r} {y} h zero = cof (pow-zero y)
+one-pow {r} {y} h (suc k) =
+  let m : C r (y ^ k * y) (1 * 1) = cmul (one-pow h k) h in
+  cof (pow-suc y k) ∙ m
+
+-- x^a ≡ 1 and x^b ≡ 1 give x^(a mod b) ≡ 1, so x^gcd(a, b) ≡ 1.
+pow-mod-step : {r x : ℕ} (a b : ℕ) → C r (x ^ a) 1 → C r (x ^ b) 1 → C r (x ^ (a % b)) 1
+pow-mod-step {r} {x} a b ha hb =
+  let e : a ≡ b * (a / b) + a % b = sym (div-add-mod a b) in
+  let s : x ^ a ≡ (x ^ b) ^ (a / b) * x ^ (a % b) =
+    ap (λ t. x ^ t) e ∙ pow-add x (b * (a / b)) (a % b) ∙ ap (λ w. w * x ^ (a % b)) (pow-mul x b (a / b)) in
+  let m : C r ((x ^ b) ^ (a / b) * x ^ (a % b)) (1 * x ^ (a % b)) = cmul (one-pow hb (a / b)) refl in
+  let o : 1 * x ^ (a % b) ≡ x ^ (a % b) = omega only in
+  sym (cof o) ∙ sym m ∙ sym (cof s) ∙ ha
+
+pow-euclid : {r x : ℕ} (k a b : ℕ) → C r (x ^ a) 1 → C r (x ^ b) 1 → C r (x ^ euclid k a b) 1
+pow-euclid zero a b ha hb = ha
+pow-euclid (suc k) a zero ha hb = ha
+pow-euclid (suc k) a (suc b) ha hb = pow-euclid k (suc b) (a % suc b) hb (pow-mod-step a (suc b) ha hb)
+
+pow-gcd : {r x : ℕ} (a b : ℕ) → C r (x ^ a) 1 → C r (x ^ b) 1 → C r (x ^ gcd a b) 1
+unfolding gcd
+pow-gcd a b ha hb = pow-euclid b a b ha hb
+
+-- ---- Divisors of prime powers
+
+-- A divisor of q^(e+1) that q does not divide divides q^e (it is 1).
+pp-cop : {q : ℕ} → Prime q → (e t : ℕ) → t ∣ q ^ suc e → ¬ (q ∣ t) → t ∣ q ^ e
+pp-cop {q} h e t d ntq =
+  let d' : t ∣ q * q ^ e = subst (t ∣◌) {x = q ^ suc e} {y = q * q ^ e} (pow-suc q e ∙ omega only) d in
+  dvd_of_Coprime q t (q ^ e) (λ k x y. coprime-of h t ntq k y x) d'
+
+-- A divisor of q^(e+1) that q^(e+1) does not divide divides q^e.
+pp-div : {q : ℕ} → Prime q → (e t : ℕ) → t ∣ q ^ suc e → ¬ (q ^ suc e ∣ t) → t ∣ q ^ e
+pp-div {q} h zero t d nd =
+  let cases : (t % q ≡ 0) ⊎ (0 < t % q) = omega only in
+  elim cases [
+    inr nz ↦ pp-cop h zero t d (λ qt. omega (nz, mod-eq-zero_of_dvd q qt))
+  | inl z ↦
+      let qt : q ∣ t = dvd_of_mod-eq-zero q z in
+      let et : q * (t / q) ≡ t = mul-div_cancel' q qt in
+      let pe : q ^ suc zero ≡ q * q ^ zero = pow-suc q zero ∙ omega only in
+      let d2 : q * (t / q) ∣ q * q ^ zero = subst (λ v. v ∣ q * q ^ zero) (sym et) (subst (t ∣◌) pe d) in
+      let d3 : t / q ∣ q ^ zero = dvd_of_mul-dvd-mul_left {k = q} (t / q) {n = q ^ zero} (omega (h.0)) d2 in
+      let one : t / q ≡ 1 = eq-one_of_dvd-one (subst (t / q ∣◌) (pow-zero q) d3) in
+      let a1 : q * (t / q) ≡ q * 1 = ap (λ w. q * w) one in
+      let a2 : q ^ suc zero ≡ q * 1 = pe ∙ ap (λ w. q * w) (pow-zero q) in
+      let tq : t ≡ q ^ suc zero = omega (et, a1, a2) in
+      absurd (nd (subst (q ^ suc zero ∣◌) (sym tq) (dvd_refl (q ^ suc zero))))
+  ]
+pp-div {q} h (suc e') t d nd =
+  let cases : (t % q ≡ 0) ⊎ (0 < t % q) = omega only in
+  elim cases [
+    inr nz ↦ pp-cop h (suc e') t d (λ qt. omega (nz, mod-eq-zero_of_dvd q qt))
+  | inl z ↦
+      let qt : q ∣ t = dvd_of_mod-eq-zero q z in
+      let et : q * (t / q) ≡ t = mul-div_cancel' q qt in
+      let pe : q ^ suc (suc e') ≡ q * q ^ suc e' = pow-suc q (suc e') ∙ omega only in
+      let d2 : q * (t / q) ∣ q * q ^ suc e' = subst (λ v. v ∣ q * q ^ suc e') (sym et) (subst (t ∣◌) pe d) in
+      let d3 : t / q ∣ q ^ suc e' = dvd_of_mul-dvd-mul_left {k = q} (t / q) {n = q ^ suc e'} (omega (h.0)) d2 in
+      let nd2 : ¬ (q ^ suc e' ∣ t / q) = λ x.
+        nd (subst (λ v. v ∣ t) (sym pe) (subst (q * q ^ suc e' ∣◌) et (mul-dvd-mul_left (q ^ suc e') {c = t / q} q x))) in
+      let ih : t / q ∣ q ^ e' = pp-div h e' (t / q) d3 nd2 in
+      let pe2 : q ^ suc e' ≡ q * q ^ e' = pow-suc q e' ∙ omega only in
+      subst (λ v. v ∣ q ^ suc e') et (subst (q * (t / q) ∣◌) (sym pe2) (mul-dvd-mul_left (t / q) {c = q ^ e'} q ih))
+  ]
+
+-- Euclid's lemma for a prime power.
+pow-euclid-div : {q : ℕ} → Prime q → (A : ℕ) → ¬ (q ∣ A) → (k X : ℕ) → q ^ k ∣ A * X → q ^ k ∣ X
+pow-euclid-div {q} h A nA zero X d = subst (◌∣ X) (sym (pow-zero q)) (one-dvd X)
+pow-euclid-div {q} h A nA (suc k) X d =
+  let pe : q ^ suc k ≡ q * q ^ k = pow-suc q k ∙ omega only in
+  let qq : q ∣ q ^ suc k = subst (q ∣◌) (sym pe) (dvd-mul_right q (q ^ k)) in
+  let qX : q ∣ X = euclid-lemma h A X (dvd_trans q qq d) nA in
+  let eX : q * (X / q) ≡ X = mul-div_cancel' q qX in
+  let aX : A * X ≡ A * (q * (X / q)) = ap (λ w. A * w) (sym eX) in
+  let r1 : A * X ≡ q * (A * (X / q)) = omega (aX) in
+  let d2 : q * q ^ k ∣ q * (A * (X / q)) = subst (λ v. v ∣ q * (A * (X / q))) pe (subst (q ^ suc k ∣◌) r1 d) in
+  let d3 : q ^ k ∣ A * (X / q) = dvd_of_mul-dvd-mul_left {k = q} (q ^ k) {n = A * (X / q)} (omega (h.0)) d2 in
+  let ih : q ^ k ∣ X / q = pow-euclid-div h A nA k (X / q) d3 in
+  subst (λ v. v ∣ X) (sym pe) (subst (q * q ^ k ∣◌) eX (mul-dvd-mul_left (q ^ k) {c = X / q} q ih))
+
+-- ---- One prime power of the factor
+
+zero-pow : {r b : ℕ} → b % r ≡ 0 → (k : ℕ) → b ^ suc k % r ≡ 0
+zero-pow {r} {b} z k =
+  let m : b ^ k * b % r ≡ b ^ k * (b % r) % r = sym (mul-mod-mod (b ^ k) b r) in
+  let o : b ^ k * 0 ≡ 0 = omega only in
+  ap (λ w. w % r) (pow-suc b k) ∙ m ∙ ap (λ w. b ^ k * w % r) z ∙ ap (λ w. w % r) o ∙ omega only
+
+-- For primes q and r: if a^(s q^(e+1)) ≡ 1 and a^(s q^e) ≢ 1 modulo r, then q^(e+1)
+-- divides r - 1.
+key-pp : {q r : ℕ} → Prime q → Prime r → (a s e : ℕ)
+    → C r (a ^ (s * q ^ suc e)) 1 → ¬ C r (a ^ (s * q ^ e)) 1 → q ^ suc e ∣ r - 1
+key-pp {q} {r} hq hr a s e h1 h2 =
+  let b = a ^ s in
+  let E = q ^ suc e in
+  let one-r : 1 % r ≡ 1 = mod-eq_of_lt (omega (hr.0)) in
+  let pE : C r (b ^ E) 1 = ap (λ w. w % r) (sym (pow-mul a s E)) ∙ h1 in
+  let ep : E ≡ suc (E - 1) = omega (one-le-pow (suc e) q (omega (hq.0))) in
+  let nb : ¬ (b % r ≡ 0) = λ z.
+    let zz : b ^ suc (E - 1) % r ≡ 0 = zero-pow z (E - 1) in
+    let zE : b ^ E % r ≡ 0 = ap (λ j. b ^ j % r) ep ∙ zz in
+    omega (zE, pE, one-r) in
+  let p1 : C r (b ^ (r - 1)) 1 = fermat hr b nb ∙ sym one-r in
+  let g = gcd E (r - 1) in
+  let pg : C r (b ^ g) 1 = pow-gcd E (r - 1) pE p1 in
+  let cases : (g % E ≡ 0) ⊎ (0 < g % E) = omega only in
+  elim cases [
+    inl z ↦ dvd_trans E (dvd_of_mod-eq-zero E z) (gcd-dvd_right E (r - 1))
+  | inr nz ↦
+      let gq : g ∣ q ^ e = pp-div hq e g (gcd-dvd_left E (r - 1)) (λ x. omega (nz, mod-eq-zero_of_dvd E x)) in
+      let w : g * (q ^ e / g) ≡ q ^ e = mul-div_cancel' g gq in
+      let pq : C r (b ^ (q ^ e)) 1 =
+        ap (λ j. b ^ j % r) (sym w) ∙ ap (λ v. v % r) (pow-mul b g (q ^ e / g)) ∙ one-pow pg (q ^ e / g) in
+      absurd (h2 (ap (λ v. v % r) (pow-mul a s (q ^ e)) ∙ pq))
+  ]
+
+-- A prime factor r of n does not divide a^x - 1 when gcd(a^x - 1, n) = 1.
+gcd-not-one : {r : ℕ} → Prime r → (n z : ℕ) → r ∣ n → 0 < n → gcd (z % n + n - 1) n ≡ 1 → ¬ C r z 1
+gcd-not-one {r} hr n z rn pos g h =
+  let y = z % n in
+  let one-r : 1 % r ≡ 1 = mod-eq_of_lt (omega (hr.0)) in
+  let yr : y % r ≡ 1 = mod-mod_of_dvd r {b = n} z rn ∙ h ∙ one-r in
+  let dm : r * (y / r) + y % r ≡ y = div-add-mod y r in
+  let en : r * (n / r) ≡ n = mul-div_cancel' r rn in
+  let e : r * (y / r + n / r) ≡ y + n - 1 = omega (dm, en, yr) in
+  let d : r ∣ y + n - 1 = subst (r ∣◌) e (dvd-mul_right r (y / r + n / r)) in
+  let r1 : r ∣ 1 = subst (r ∣◌) g (dvd-gcd r (y + n - 1) n d rn) in
+  omega (hr.0, le_of_dvd {m = r} {n = 1} (omega only) r1)
+
+-- ---- Certificates
+
+-- A factor q^k of n - 1.
+pub data Factor : Type 0 where
+  factor : ℕ → ℕ → Factor
+
+abbrev pub product : List Factor → ℕ
+product [] = 1
+product (factor q k ∷ fs) = q ^ k * product fs
+
+abbrev pub AllPrime : List Factor → Type 0
+AllPrime [] = Unit {0}
+AllPrime (factor q k ∷ fs) = Prime q × AllPrime fs
+
+-- (n - 1) / q: the power of a that must not be 1, for the factor q^k.
+abbrev pub exponent : ℕ → ℕ → ℕ → ℕ
+exponent n q k = (n - 1) / q ^ k * q ^ (k - 1)
+
+-- Each factor's prime is above the one before; q^k divides n - 1; gcd(a^((n-1)/q) - 1, n) = 1.
+abbrev pub factors_ok : ℕ → ℕ → ℕ → List Factor → Bool
+factors_ok n a last [] = true
+factors_ok n a last (factor q k ∷ fs) =
+  ltb last q && ltb 0 k && eqb ((n - 1) % q ^ k) 0 && ltb (exponent n q k) (2 ^ 400)
+    && eqb (gcd (pow_mod 400 n a (exponent n q k) + n - 1) n) 1 && factors_ok n a q fs
+
+-- n's certificate: a and the factors of n - 1, their product F with n < (F + 1)^2.
+abbrev pub certifies : ℕ → ℕ → List Factor → Bool
+certifies n a fs =
+  ltb 1 n && ltb (n - 1) (2 ^ 400) && eqb (pow_mod 400 n a (n - 1)) 1
+    && ltb n ((product fs + 1) * (product fs + 1)) && factors_ok n a 0 fs
+
+and-split : (x y : Bool) → x && y ≡ true → (x ≡ true) × (y ≡ true)
+and-split true y h = (refl, h)
+and-split false y h = let no : ⊥ = cc in absurd no
+
+abbrev Free : ℕ → ℕ → Type 0
+Free last A = (q : ℕ) → Prime q → last < q → ¬ (q ∣ A)
+
+walk : {n a r : ℕ} → Prime r → r ∣ n → 0 < n → C r (a ^ (n - 1)) 1
+    → (fs : List Factor) (last A : ℕ) → Free last A → A ∣ r - 1 → AllPrime fs → factors_ok n a last fs ≡ true
+    → A * product fs ∣ r - 1
+walk {n} {a} {r} hr rn pos one [] last A fr d ps ok =
+  let e : A ≡ A * 1 = omega only in
+  subst (◌∣ r - 1) e d
+walk {n} {a} {r} hr rn pos one (factor q k ∷ fs) last A fr d ps ok =
+  let hq : Prime q = ps.0 in
+  let s5 = and-split (ltb last q && ltb 0 k && eqb ((n - 1) % q ^ k) 0 && ltb (exponent n q k) (2 ^ 400)
+      && eqb (gcd (pow_mod 400 n a (exponent n q k) + n - 1) n) 1) (factors_ok n a q fs) ok in
+  let s4 = and-split (ltb last q && ltb 0 k && eqb ((n - 1) % q ^ k) 0 && ltb (exponent n q k) (2 ^ 400))
+      (eqb (gcd (pow_mod 400 n a (exponent n q k) + n - 1) n) 1) s5.0 in
+  let s3 = and-split (ltb last q && ltb 0 k && eqb ((n - 1) % q ^ k) 0) (ltb (exponent n q k) (2 ^ 400)) s4.0 in
+  let s2 = and-split (ltb last q && ltb 0 k) (eqb ((n - 1) % q ^ k) 0) s3.0 in
+  let s1 = and-split (ltb last q) (ltb 0 k) s2.0 in
+  let lq : last < q = (ltb-eq-true_iff last q).0 s1.0 in
+  let kp : 0 < k = (ltb-eq-true_iff 0 k).0 s1.1 in
+  let dv : (n - 1) % q ^ k ≡ 0 = (eqb-eq-true_iff ((n - 1) % q ^ k) 0).0 s2.1 in
+  let xl : exponent n q k < 2 ^ 400 = (ltb-eq-true_iff (exponent n q k) (2 ^ 400)).0 s3.1 in
+  let gc : gcd (pow_mod 400 n a (exponent n q k) + n - 1) n ≡ 1 =
+    (eqb-eq-true_iff (gcd (pow_mod 400 n a (exponent n q k) + n - 1) n) 1).0 s4.1 in
+  let s = (n - 1) / q ^ k in
+  let e = k - 1 in
+  let ek : k ≡ suc e = omega (kp) in
+  let ns : s * q ^ k ≡ n - 1 = div-mul_cancel (q ^ k) (dvd_of_mod-eq-zero (q ^ k) dv) in
+  let ns' : n - 1 ≡ s * q ^ suc e = sym ns ∙ ap (λ j. s * q ^ j) ek in
+  let h1 : C r (a ^ (s * q ^ suc e)) 1 = ap (λ t. a ^ t % r) (sym ns') ∙ one in
+  let pm : pow_mod 400 n a (exponent n q k) ≡ a ^ (s * q ^ e) % n = pow-mod-is 400 n a (exponent n q k) xl in
+  let gc' : gcd (a ^ (s * q ^ e) % n + n - 1) n ≡ 1 = ap (λ w. gcd (w + n - 1) n) (sym pm) ∙ gc in
+  let h2 : ¬ C r (a ^ (s * q ^ e)) 1 = gcd-not-one hr n (a ^ (s * q ^ e)) rn pos gc' in
+  let qk : q ^ k ∣ r - 1 = subst (λ j. q ^ j ∣ r - 1) (sym ek) (key-pp hq hr a s e h1 h2) in
+  let nA : ¬ (q ∣ A) = fr q hq lq in
+  let eY : A * ((r - 1) / A) ≡ r - 1 = mul-div_cancel' A d in
+  let qY : q ^ k ∣ (r - 1) / A = pow-euclid-div hq A nA k ((r - 1) / A) (subst (q ^ k ∣◌) (sym eY) qk) in
+  let d' : A * q ^ k ∣ r - 1 = subst (A * q ^ k ∣◌) eY (mul-dvd-mul_left (q ^ k) {c = (r - 1) / A} A qY) in
+  let fr' : Free q (A * q ^ k) = λ q' hq' lt dd.
+    let nq : ¬ (q' ∣ q) = λ x. omega (lt, le_of_dvd {m = q'} {n = q} (omega (lq)) x) in
+    not-dvd-mul hq' A (q ^ k) (fr q' hq' (omega (lq, lt))) (not-dvd-pow hq' q nq k) dd in
+  let ih : A * q ^ k * product fs ∣ r - 1 = walk hr rn pos one fs q (A * q ^ k) fr' d' ps.1 s5.1 in
+  let pe : A * q ^ k * product fs ≡ A * (q ^ k * product fs) = omega only in
+  subst (◌∣ r - 1) pe ih
+
+-- Pocklington's criterion: a number with a certificate is prime.
+pub pocklington : (n a : ℕ) (fs : List Factor) → AllPrime fs → certifies n a fs ≡ true → Prime n
+pocklington n a fs ps ok =
+  let F = product fs in
+  let s4 = and-split (ltb 1 n && ltb (n - 1) (2 ^ 400) && eqb (pow_mod 400 n a (n - 1)) 1
+      && ltb n ((F + 1) * (F + 1))) (factors_ok n a 0 fs) ok in
+  let s3 = and-split (ltb 1 n && ltb (n - 1) (2 ^ 400) && eqb (pow_mod 400 n a (n - 1)) 1)
+      (ltb n ((F + 1) * (F + 1))) s4.0 in
+  let s2 = and-split (ltb 1 n && ltb (n - 1) (2 ^ 400)) (eqb (pow_mod 400 n a (n - 1)) 1) s3.0 in
+  let s1 = and-split (ltb 1 n) (ltb (n - 1) (2 ^ 400)) s2.0 in
+  let two : 2 ≤ n = (ltb-eq-true_iff 1 n).0 s1.0 in
+  let nl : n - 1 < 2 ^ 400 = (ltb-eq-true_iff (n - 1) (2 ^ 400)).0 s1.1 in
+  let pw : pow_mod 400 n a (n - 1) ≡ 1 = (eqb-eq-true_iff (pow_mod 400 n a (n - 1)) 1).0 s2.1 in
+  let small : n < (F + 1) * (F + 1) = (ltb-eq-true_iff n ((F + 1) * (F + 1))).0 s3.1 in
+  let an : a ^ (n - 1) % n ≡ 1 = sym (pow-mod-is 400 n a (n - 1) nl) ∙ pw in
+  let lf = least n two in
+  let hf : Prime (least_factor n) = least-prime lf in
+  let fn : least_factor n ∣ n = lf.1 in
+  let one-f : 1 % least_factor n ≡ 1 = mod-eq_of_lt (omega (hf.0)) in
+  let af : C (least_factor n) (a ^ (n - 1)) 1 = sym (mod-mod_of_dvd (least_factor n) {b = n} (a ^ (n - 1)) fn) ∙ ap (λ w. w % least_factor n) an in
+  let fr : Free 0 1 = λ q hq lt d. omega (hq.0, le_of_dvd {m = q} {n = 1} (omega only) d) in
+  let w : 1 * F ∣ least_factor n - 1 =
+    walk hf fn (omega (two)) af fs 0 1 fr (one-dvd (least_factor n - 1)) ps s4.1 in
+  let Ff : F ≤ least_factor n - 1 = le_of_dvd {m = F} {n = least_factor n - 1} (omega (hf.0)) (subst (◌∣ least_factor n - 1) {x = 1 * F} {y = F} (omega only) w) in
+  let le : least_factor n ≤ n = le_of_dvd {m = least_factor n} {n = n} (omega (two)) fn in
+  let cases : (least_factor n < n) ⊎ (least_factor n ≡ n) = omega (le) in
+  elim cases [
+    inl lt ↦
+      let rt : least_factor n * least_factor n ≤ n = least-root lf lt in
+      let sq : (F + 1) * (F + 1) ≤ least_factor n * least_factor n =
+        mul-le-mul {n₁ = F + 1} {m₁ = F + 1} {n₂ = least_factor n} {m₂ = least_factor n} (omega (Ff, hf.0)) (omega (Ff, hf.0)) in
+      absurd (omega (rt, sq, small))
+  | inr e ↦ subst Prime e hf
+  ]

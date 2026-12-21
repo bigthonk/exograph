@@ -1,0 +1,12 @@
+-- What a prime is: the definition of AnTT's solver library (NormNum/Prime.antt), which
+-- crates cannot import. proofs/Curves.antt proves the curves' p and n prime.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌∣◌, ◌≤◌
+
+-- No number from 2 to below k divides n.
+abbrev pub NoFactorBelow : ℕ → ℕ → Type 0
+NoFactorBelow k n = (m : ℕ) → 2 ≤ m → m < k → ¬ (m ∣ n)
+
+-- p is prime: at least 2, and no number from 2 to below p divides it.
+abbrev pub Prime : ℕ → Type 0
+Prime p = (2 ≤ p) × NoFactorBelow p p

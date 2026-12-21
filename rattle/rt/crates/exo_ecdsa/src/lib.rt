@@ -11,7 +11,9 @@
 //! (Montgomery multiplication, inverses), whose contracts give each result's plain value
 //! modulo p or n. On top of them, `from_sec1` is proved to compute SEC 1's `key_of`, and
 //! `verify_raw` to accept exactly when the spec's `verifies` (FIPS 186-5, 6.4.2) is
-//! true (`specs/Ecdsa.antt`), given that p is prime (`specs.Inverts`; see `NOTES.md`).
+//! true (`specs/Ecdsa.antt`). The proofs show the curves' p and n prime by Pocklington
+//! certificates; that the spec's double-and-add is repeated addition rests on
+//! associativity of the group law, which is not proved (`NOTES.md`).
 
 #![targets("x86_64-linux")]
 #![total]
@@ -113,7 +115,10 @@ impl PublicKey {
 /// Checks a DER-encoded ECDSA signature (`Ecdsa-Sig-Value`, RFC 3279) of `digest` under
 /// `key`. Its contract: an input that is not strict DER (`specs/Der.antt`) is refused,
 /// a key, checked when it was made, is never refused here, and a strict DER signature
-/// (r, s) is accepted exactly when `specs.verifies` accepts it, given that p is prime.
+/// (r, s) is accepted exactly when `specs.verifies` accepts it (`verdict`). `sec1` says the
+/// same under the hypothesis `specs.Inverts`, now proved, and is kept for callers that
+/// pass it. `repeated` restates `verdict` with u1 G and u2 Q as repeated additions, given
+/// associativity of the group law on the multiples of G and of the key's point.
 pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<(), EcdsaError>
     ensures strict { specs.der_signature signature_der.now ≡ None → result ≡ Err types.BadSignature }
     ensures key_kept { result ≢ Err types.BadKey }
@@ -125,6 +130,22 @@ pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<()
         → ((result ≡ Err types.BadSignature)
            ↔ (specs.verifies (specs.which key.now.ctx.curve) P digest.now (specs.be r) (specs.be s) ≡ false))
     }
+    ensures verdict {
+        (r s : List ℕ) → specs.der_signature signature_der.now ≡ Some (r, s)
+        → (P : specs.Point)
+        → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
+        → ((result ≡ Err types.BadSignature)
+           ↔ (specs.verifies (specs.which key.now.ctx.curve) P digest.now (specs.be r) (specs.be s) ≡ false))
+    }
+    ensures repeated {
+        (r s : List ℕ) → specs.der_signature signature_der.now ≡ Some (r, s)
+        → (P : specs.Point)
+        → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
+        → specs.AssocOn (specs.which key.now.ctx.curve) (specs.base (specs.which key.now.ctx.curve))
+        → specs.AssocOn (specs.which key.now.ctx.curve) P
+        → ((result ≡ Err types.BadSignature)
+           ↔ (specs.verifies_rep (specs.which key.now.ctx.curve) P digest.now (specs.be r) (specs.be s) ≡ false))
+    }
 {
     match parse_signature(signature_der) {
         Some((r, s)) => verify_raw(key, digest, r, s),
@@ -134,14 +155,20 @@ pub fn verify(key: &PublicKey, digest: &[u8], signature_der: &[u8]) -> Result<()
 
 /// Checks a signature given as r and s (big-endian, leading zeros allowed) of `digest`
 /// under `key` (FIPS 186-5, section 6.4.2). Its contract: never `BadKey`, and refused
-/// exactly when `specs.verifies` is false of the key's point, given that p is prime
-/// (`specs.Inverts`).
+/// exactly when `specs.verifies` is false of the key's point (`verdict`; `sec1` is the
+/// same under the hypothesis `specs.Inverts`, now proved, kept for callers that pass it).
 pub fn verify_raw(key: &PublicKey, digest: &[u8], r: &[u8], s: &[u8]) -> Result<(), EcdsaError>
     ensures key_kept { result ≢ Err types.BadKey }
     ensures sec1 {
         (P : specs.Point)
         → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
         → specs.Inverts (specs.which key.now.ctx.curve)
+        → ((result ≡ Err types.BadSignature)
+           ↔ (specs.verifies (specs.which key.now.ctx.curve) P digest.now (specs.be r.now) (specs.be s.now) ≡ false))
+    }
+    ensures verdict {
+        (P : specs.Point)
+        → specs.Rep (specs.which key.now.ctx.curve) (specs.jplain key.now.ctx.p key.now.q.x key.now.q.y key.now.q.z) P
         → ((result ≡ Err types.BadSignature)
            ↔ (specs.verifies (specs.which key.now.ctx.curve) P digest.now (specs.be r.now) (specs.be s.now) ≡ false))
     }

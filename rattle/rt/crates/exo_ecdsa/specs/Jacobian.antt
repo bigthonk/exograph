@@ -97,8 +97,9 @@ Rep c (jac X Y Z) (affine x y) =
     × (X ≡ x * (Z * Z) % prime c) × (Y ≡ y * (Z * Z * Z) % prime c)
 
 -- p is prime, in the one form the proofs use: every number that is not a multiple of p
--- has `inverse` (Fermat's a^(p-2)) as its inverse. That is Fermat's little theorem for p,
--- which holds when p is prime; the proofs take it as a hypothesis (NOTES.md).
+-- has `inverse` (Fermat's a^(p-2)) as its inverse. That is Fermat's little theorem for p.
+-- The group-law proofs take it as a hypothesis; proofs/Curves.antt proves it of both
+-- curves (`inverts`), from Pocklington certificates of p (NOTES.md).
 abbrev pub Inverts : Which → Type 0
 Inverts c = (a : ℕ) → ¬ (a % prime c ≡ 0) → a * inverse (prime c) a % prime c ≡ 1
 

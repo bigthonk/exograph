@@ -1,0 +1,84 @@
+-- The spec's double-and-add `mul` is repeated addition, on the multiples of a point where
+-- the group law is associative (AssocOn); so is `verifies`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff
+from native.Nat use mod-lt, two-pow-succ
+from Rattle.exo_ecdsa_rt.specs.Ecdsa use digest_number, inverse,
+    Point, Which, accepts, add, affine, base, infinity, ladder, mul, order, p256, p384, result, run,
+    u1, u2, verifies
+from Rattle.exo_ecdsa_rt.specs.Multiples use AssocOn, rep, verifies_rep
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+add-inf : (c : Which) (x : Point) → add c x infinity ≡ x
+add-inf c infinity = refl
+add-inf c (affine x y) = refl
+
+-- iP + jP = (i + j)P.
+pub hom : {c : Which} {p : Point} → AssocOn c p → (i j : ℕ) → add c (rep c i p) (rep c j p) ≡ rep c (i + j) p
+hom {c} {p} h i zero = add-inf c (rep c i p) ∙ ap (λ t. rep c t p) {x = i} {y = i + 0} (omega only)
+hom {c} {p} h i (suc j) =
+  h i j ∙ ap (λ x. add c x p) (hom h i j) ∙ ap (λ t. rep c t p) {x = suc (i + j)} {y = i + suc j} (omega only)
+
+-- The ladder from (k, BP, AP) ends at (A + k B)P, when its steps take k to 0.
+ladder-rep : {c : Which} {p : Point} → AssocOn c p → (s k A B : ℕ) → k < 2 ^ s
+    → result (run c s (ladder k (rep c B p) (rep c A p))) ≡ rep c (A + k * B) p
+ladder-rep {c} {p} h zero k A B lt =
+  let z : k ≡ 0 = omega (lt) in
+  let e : A ≡ A + k * B = omega (ap (λ t. t * B) z) in
+  ap (λ t. rep c t p) e
+ladder-rep {c} {p} h (suc s) k A B lt =
+    at (eqb k 0) refl (eqb (k % 2) 1) refl (λ k' A' B' l'. ladder-rep h s k' A' B' l')
+  where
+    at : (z : Bool) → eqb k 0 ≡ z → (o : Bool) → eqb (k % 2) 1 ≡ o
+        → ((k' A' B' : ℕ) → k' < 2 ^ s → result (run c s (ladder k' (rep c B' p) (rep c A' p))) ≡ rep c (A' + k' * B') p)
+        → result (run c s (cond z (ladder k (rep c B p) (rep c A p))
+            (cond o (ladder (k / 2) (add c (rep c B p) (rep c B p)) (add c (rep c A p) (rep c B p)))
+              (ladder (k / 2) (add c (rep c B p) (rep c B p)) (rep c A p)))))
+          ≡ rep c (A + k * B) p
+    at true z o q rec =
+      let k0 : k ≡ 0 = (eqb-eq-true_iff k 0).0 z in
+      rec k A B (omega (k0))
+    at false z true q rec =
+      let t = two-pow-succ s in
+      let od : k % 2 ≡ 1 = (eqb-eq-true_iff (k % 2) 1).0 q in
+      let kb : k * B ≡ (2 * (k / 2) + 1) * B = ap (λ w. w * B) {x = k} {y = 2 * (k / 2) + 1} (omega (od)) in
+      let e : A + B + k / 2 * (B + B) ≡ A + k * B = omega (kb) in
+      let r = rec (k / 2) (A + B) (B + B) (omega (lt, t)) in
+      ap (λ x. result (run c s (ladder (k / 2) x (add c (rep c A p) (rep c B p))))) (hom h B B)
+        ∙ ap (λ x. result (run c s (ladder (k / 2) (rep c (B + B) p) x))) (hom h A B)
+        ∙ r ∙ ap (λ w. rep c w p) e
+    at false z false q rec =
+      let t = two-pow-succ s in
+      let nod : ¬ (k % 2 ≡ 1) = (eqb-eq-false_iff (k % 2) 1).0 q in
+      let ev : k % 2 ≡ 0 = omega (nod, mod-lt k {m = 2} (omega only)) in
+      let kb : k * B ≡ (2 * (k / 2)) * B = ap (λ w. w * B) {x = k} {y = 2 * (k / 2)} (omega (ev)) in
+      let e : A + k / 2 * (B + B) ≡ A + k * B = omega (kb) in
+      let r = rec (k / 2) A (B + B) (omega (lt, t)) in
+      ap (λ x. result (run c s (ladder (k / 2) x (rep c A p)))) (hom h B B) ∙ r ∙ ap (λ w. rep c w p) e
+
+-- k P by double-and-add is P added k times, for k below 2^400.
+pub mul-rep : {c : Which} {p : Point} → AssocOn c p → (k : ℕ) → k < 2 ^ 400 → mul c k p ≡ rep c k p
+mul-rep {c} {p} h k lt =
+  ladder-rep h 400 k 0 1 lt ∙ ap (λ w. rep c w p) {x = 0 + k * 1} {y = k} (omega only)
+
+order-small : (c : Which) → order c < 2 ^ 400
+order-small p256 = omega only
+order-small p384 = omega only
+
+order-pos : (c : Which) → 0 < order c
+order-pos p256 = omega only
+order-pos p384 = omega only
+
+-- Verification with double-and-add is verification with repeated additions, given
+-- associativity on the multiples of G and of Q.
+pub verifies-rep : (c : Which) (q : Point) (digest : List ℕ) (r s : ℕ)
+    → AssocOn c (base c) → AssocOn c q → verifies c q digest r s ≡ verifies_rep c q digest r s
+verifies-rep c q digest r s hg hq =
+  let pos : 0 < order c = order-pos c in
+  let l1 : u1 c digest s < 2 ^ 400 = omega (mod-lt (digest_number c digest * inverse (order c) s) {m = order c} pos, order-small c) in
+  let l2 : u2 c r s < 2 ^ 400 = omega (mod-lt (r * inverse (order c) s) {m = order c} pos, order-small c) in
+  ap (λ x. accepts c r s (add c x (mul c (u2 c r s) q))) (mul-rep hg (u1 c digest s) l1)
+    ∙ ap (λ x. accepts c r s (add c (rep c (u1 c digest s) (base c)) x)) (mul-rep hq (u2 c r s) l2)
