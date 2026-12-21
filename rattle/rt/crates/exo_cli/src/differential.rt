@@ -464,6 +464,10 @@ fn differential_add_server_and_serde_words_match_the_twin() {
         b"{\"a\":01}",
         b"[]",
         b"{\"a\":[1,2]}",
+        b"{\n  \"a\": 01}",
+        b"{\"a\": \"\\uD800\"}",
+        b"{\"a\": \"\x01\"}",
+        b"[1,]",
     ];
     for text in texts {
         assert_eq!(
@@ -473,6 +477,11 @@ fn differential_add_server_and_serde_words_match_the_twin() {
             String::from_utf8_lossy(text)
         );
     }
+    let deep = "[".repeat(128);
+    assert_eq!(
+        crate::serde_text::error_text(deep.as_bytes()),
+        exo_mcp::serde_text::error_text(deep.as_bytes())
+    );
     let ours = crate::clients::Launch::serve(
         std::path::Path::new("/x/exograph"),
         std::path::Path::new("/r"),

@@ -71,7 +71,9 @@ proved crate `exo_json_rt`.
    `exo_json_rt`'s own words. `differential_add_server_and_serde_words_match_the_twin`
    compares that scan with `exo_mcp::serde_text::error_text`, and compares `add_server`
    with the twin, on refused text, empty text, a non-object, a bad `mcpServers`, an
-   existing server, and a document with other keys.
+   existing server, and a document with other keys. The scan comparison also covers a
+   fault after a newline, an unpaired surrogate, a control character, a trailing comma,
+   and 128 unclosed brackets.
 
 ## Open goals
 
@@ -171,7 +173,7 @@ answer fit, the 256 KiB cap, and `init` on an existing root.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 4,240 |
-| Tests (`tests.rt` and `differential.rt`) | 1,978 |
+| Tests (`tests.rt` and `differential.rt`) | 1,987 |
 | Specs (`specs/*.antt`) | 1,729 |
 | Proofs (`proofs/*.antt`) | 10,705 |
 
