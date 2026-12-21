@@ -4,7 +4,8 @@
 //! ```text
 //! exograph init  [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]... [--client <name>]... [--no-clients]
 //! exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]
-//! exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
+//! exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]
+//! exograph ui    [--root <dir>] [--as person:<name>] [--port <port>] [--open]
 //! exograph credential issue --root <dir> --as <identity> [--for <identity>]... [--expires <duration>]
 //! exograph credential revoke --root <dir> <id>
 //! exograph credential list --root <dir>
@@ -46,7 +47,7 @@ Usage:
       it leaves exograph.toml as it is and registers the clients only.
   exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]
       Serve the eight tools to one MCP client over stdio.
-  exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...
+  exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]
       Preview. Serve the eight tools over streamable HTTP at http://<addr>/mcp. Every request
       carries Authorization: Bearer <token>, and the token alone says who is calling.
       Only a loopback address is served unless --allow-remote is given; TLS must then
@@ -55,7 +56,15 @@ Usage:
       (name for any port, name:port for one; repeat the flag for more), with or
       without --allow-remote; behind a proxy, pass its public name. A request with an
       Origin header is refused. Writes are committed to each vault's git every
-      [hosted] commit_seconds (default 30).
+      [hosted] commit_seconds (default 30). --ui also serves the web UI at
+      http://<addr>/; each person signs in with their own credential's token, and
+      its API (/api/*) answers that page and clients that send no Origin.
+  exograph ui [--root <dir>] [--as person:<name>] [--port <port>] [--open]
+      Preview. Serve the web UI to one person on this machine, at http://127.0.0.1:<port>/
+      (4747 by default, or a free port when it is taken; --port 0 picks one). It acts
+      as --as, else as the root's one person or the one named like your login. It
+      prints a link with a token made at start; only that link opens the UI. --open
+      opens it in your browser.
   exograph credential issue --root <dir> --as <identity> [--for <identity>]... [--expires <duration>]
       Issue a credential for the chain and print its token, once. The duration is
       like 90s, 45m, 12h or 30d; without one the credential does not expire.
@@ -146,6 +155,17 @@ enum Command {
         addr: String,
         allow_remote: bool,
         allowed_hosts: Vec<String>,
+        /// `--ui`: also serve the web UI and its API.
+        ui: bool,
+    },
+    Ui {
+        root: PathBuf,
+        /// `--as`: the person; without it, the root's one person.
+        as_: Option<String>,
+        /// `--port`.
+        port: Option<u16>,
+        /// `--open`.
+        open: bool,
     },
     CredentialIssue {
         root: PathBuf,
@@ -189,7 +209,7 @@ fn parse_args(
     let (command, rest) = match first.as_str() {
         "--version" | "-V" => return Ok(Command::Version),
         "--help" | "-h" | "help" => return Ok(Command::Help),
-        "init" | "serve" | "sync" | "call" => (first.clone(), rest),
+        "init" | "serve" | "sync" | "call" | "ui" => (first.clone(), rest),
         "credential" => match rest.split_first() {
             Some((sub, rest)) if matches!(sub.as_str(), "issue" | "revoke" | "list") => {
                 (format!("credential-{sub}"), rest)
@@ -209,6 +229,9 @@ fn parse_args(
     let mut http: Option<String> = None;
     let mut allow_remote = false;
     let mut allowed_hosts: Vec<String> = Vec::new();
+    let mut ui = false;
+    let mut port: Option<u16> = None;
+    let mut open = false;
     let mut expires: Option<String> = None;
     let mut name: Option<String> = None;
     let mut org: Option<String> = None;
@@ -246,7 +269,7 @@ fn parse_args(
                 who.agent = Some(value("--agent")?);
             }
             "--as" => {
-                allowed(&["serve", "call", "credential-issue"])?;
+                allowed(&["serve", "call", "credential-issue", "ui"])?;
                 who.as_ = Some(value("--as")?);
             }
             "--for" => {
@@ -302,6 +325,28 @@ fn parse_args(
                 allowed(&["serve"])?;
                 allowed_hosts.push(value("--allowed-host")?);
             }
+            "--ui" => {
+                allowed(&["serve"])?;
+                if inline.is_some() {
+                    return Err("--ui takes no value".to_string());
+                }
+                ui = true;
+            }
+            "--port" => {
+                allowed(&["ui"])?;
+                let text = value("--port")?;
+                port = Some(
+                    text.parse::<u16>()
+                        .map_err(|_| format!("--port takes a port number, not {text:?}"))?,
+                );
+            }
+            "--open" => {
+                allowed(&["ui"])?;
+                if inline.is_some() {
+                    return Err("--open takes no value".to_string());
+                }
+                open = true;
+            }
             "--expires" => {
                 allowed(&["credential-issue"])?;
                 expires = Some(value("--expires")?);
@@ -352,6 +397,11 @@ fn parse_args(
     if !allowed_hosts.is_empty() && http.is_none() {
         return Err("--allowed-host needs --http".to_string());
     }
+    if ui && http.is_none() {
+        return Err(
+            "--ui needs --http; to serve the UI to yourself, run `exograph ui`".to_string(),
+        );
+    }
     match command.as_str() {
         "serve" => match http {
             Some(_) if who != Who::default() => Err(
@@ -363,9 +413,16 @@ fn parse_args(
                 addr,
                 allow_remote,
                 allowed_hosts,
+                ui,
             }),
             None => Ok(Command::Serve { root, who }),
         },
+        "ui" => Ok(Command::Ui {
+            root,
+            as_: who.as_,
+            port,
+            open,
+        }),
         "sync" => Ok(Command::Sync { root, fetch, repo }),
         "init" => Ok(Command::Init {
             root,
@@ -750,9 +807,26 @@ fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
             addr,
             allow_remote,
             allowed_hosts,
+            ui,
         } => {
             let root = open_root(root)?;
-            mcp::serve_http(root, &addr, allow_remote, &allowed_hosts)?;
+            mcp::serve_http(root, &addr, allow_remote, &allowed_hosts, ui)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Ui {
+            root,
+            as_,
+            port,
+            open,
+        } => {
+            let root = open_root(root)?;
+            let as_ = match as_ {
+                Some(as_) => as_,
+                None => format!("person:{}", existing_person(&root, None)?),
+            };
+            let caller = caller_from_flags(&root.config, &as_, None)
+                .map_err(|e| Error::refused(format!("cannot start as {as_}: {e}")))?;
+            mcp::serve_ui(root, caller, &mcp::UiOptions { port, open })?;
             Ok(ExitCode::SUCCESS)
         }
         Command::CredentialIssue { root, who, expires } => {
@@ -1118,6 +1192,83 @@ mod tests {
     }
 
     #[test]
+    fn the_web_ui() {
+        assert_eq!(
+            parse(&["serve", "--root", "/r", "--http", "127.0.0.1:8080", "--ui"]),
+            Ok(Command::ServeHttp {
+                root: "/r".into(),
+                addr: "127.0.0.1:8080".into(),
+                allow_remote: false,
+                allowed_hosts: vec![],
+                ui: true,
+            })
+        );
+        assert!(
+            parse(&["serve", "--root", "/r", "--ui"])
+                .unwrap_err()
+                .contains("needs --http")
+        );
+        assert!(parse(&["serve", "--root", "/r", "--http", "127.0.0.1:1", "--ui=yes"]).is_err());
+        assert_eq!(
+            parse(&["ui", "--root", "/r"]),
+            Ok(Command::Ui {
+                root: "/r".into(),
+                as_: None,
+                port: None,
+                open: false,
+            })
+        );
+        assert_eq!(
+            parse(&[
+                "ui",
+                "--root=/r",
+                "--as",
+                "person:alice",
+                "--port=0",
+                "--open"
+            ]),
+            Ok(Command::Ui {
+                root: "/r".into(),
+                as_: Some("person:alice".into()),
+                port: Some(0),
+                open: true,
+            })
+        );
+        assert_eq!(
+            parse_with(&["ui"], Some("/srv/exograph")),
+            Ok(Command::Ui {
+                root: "/srv/exograph".into(),
+                as_: None,
+                port: None,
+                open: false,
+            })
+        );
+        for bad in [
+            &["ui", "--root", "/r", "--port", "http"][..],
+            &["ui", "--root", "/r", "--port", "70000"],
+            &["ui", "--root", "/r", "--open=1"],
+            &["ui", "--root", "/r", "--agent", "juno"],
+            &[
+                "ui",
+                "--root",
+                "/r",
+                "--as",
+                "agent:juno",
+                "--for",
+                "person:alice",
+            ],
+            &["ui", "--root", "/r", "--http", "127.0.0.1:1"],
+            &["ui", "--root", "/r", "--allow-remote"],
+            &["ui", "--root", "/r", "extra"],
+            &["serve", "--root", "/r", "--port", "1"],
+            &["serve", "--root", "/r", "--open"],
+            &["call", "--root", "/r", "--ui", "status"],
+        ] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn serve_over_http() {
         assert_eq!(
             parse(&["serve", "--root", "/r", "--http", "127.0.0.1:8080"]),
@@ -1126,6 +1277,7 @@ mod tests {
                 addr: "127.0.0.1:8080".into(),
                 allow_remote: false,
                 allowed_hosts: vec![],
+                ui: false,
             })
         );
         assert_eq!(
@@ -1135,6 +1287,7 @@ mod tests {
                 addr: "0.0.0.0:80".into(),
                 allow_remote: true,
                 allowed_hosts: vec![],
+                ui: false,
             })
         );
         // --allowed-host is repeatable, in both forms, and needs --http.
@@ -1156,6 +1309,7 @@ mod tests {
                     "memory.example.org".into(),
                     "memory.example.org:8443".into()
                 ],
+                ui: false,
             })
         );
         assert!(

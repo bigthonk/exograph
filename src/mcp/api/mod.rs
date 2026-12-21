@@ -1,0 +1,459 @@
+//! The web UI (`exograph ui`, `exograph serve --http --ui`): its pages, and the JSON API
+//! they call (`/api/*`). `docs/contract/api-v1.json` is the API's contract, and
+//! `docs/decisions/2026-12-21-embedded-ui.md` says why it is built this way.
+//!
+//! ```text
+//! GET  /api/session     who the caller is, the vaults it reads and writes, the API version
+//! POST /api/<tool>      one of the eight tools: the body is its arguments, the answer
+//!                       its result, a failure the error body of contract 3.3
+//! GET  anything else    a page of the UI (assets), or the UI's index for its routes
+//! ```
+//!
+//! **One path for every tool call.** A call to `/api/<tool>` is run by
+//! [`Handler::run`], the function that runs an MCP `tools/call` over HTTP, with the
+//! caller the request's credential (or, under `exograph ui`, the person the server was
+//! started as) names. Validation, vault access, the read-set, the write lock, the
+//! indexer nudge and the scrubbing of root paths from errors are therefore the MCP
+//! tools' own: the API adds a route, not a second access layer. `tests/ui_api.rs`
+//! checks, caller by caller and tool by tool, that both answer alike.
+//!
+//! **Sessions.** Each credential (under `exograph ui`, the one person) has one API
+//! session: one write-log session with its own read-set, as one MCP session has, so a
+//! human's write through the UI records what the UI served them before it (contract
+//! 5.2). Its calls run one at a time, the others queued, as in an MCP session. At most
+//! [`MAX_API_SESSIONS`] are kept; one idle for [`API_SESSION_IDLE`] makes room.
+//!
+//! | File | Holds |
+//! |---|---|
+//! | [`assets`] | The UI's files, built into the binary with the `ui` feature, and how they are served |
+//! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
+
+pub mod assets;
+pub mod local;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use http::{HeaderValue, Method, Request, Response, StatusCode, header};
+use http_body_util::{BodyExt, Limited};
+use hyper::body::Incoming;
+use rmcp::model::{Implementation, Tool};
+use serde_json::{Value, json};
+
+use super::http::{Body, RequestAccess, json_response};
+use super::server::{CallSlots, Calls, Handler, SessionCalls, Shared, Signal, log};
+use super::{Ctx, TOOL_NAMES, readable_vaults, writable_vaults};
+use crate::error::Error;
+use crate::store::Root;
+
+/// The version of `docs/contract/api-v1.json` this server speaks. A change that a UI
+/// built for this version could not read raises it, with a new contract file.
+pub const API_VERSION: u32 = 1;
+/// Where the API is served: `/api/session` and `/api/<tool>`.
+pub const API_PREFIX: &str = "/api/";
+/// The name the UI writes under (an author record's `harness`, contract 5.1).
+pub const UI_CLIENT_NAME: &str = "exograph-ui";
+/// The largest request body read: a `note_append` of many long lines fits.
+pub const API_BODY_LIMIT: usize = 4 * 1024 * 1024;
+/// The most API sessions kept at once (one per credential).
+pub const MAX_API_SESSIONS: usize = 64;
+/// An API session without a call for this long may be dropped to make room for another.
+pub const API_SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
+
+/// Which server the API runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// `exograph ui`: one person on their own machine, identity `local`.
+    Local,
+    /// `exograph serve --http --ui`: each request's bearer credential names its caller.
+    Hosted,
+}
+
+impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Local => "local",
+            Mode::Hosted => "hosted",
+        }
+    }
+}
+
+/// Whether `path` is the API's: `/api` or below it.
+pub fn is_api(path: &str) -> bool {
+    path == "/api" || path.starts_with(API_PREFIX)
+}
+
+/// Whether `path` is a page of the UI: anything but the API and the routes of the MCP
+/// server (`/mcp`, `/credential/...`), which keep their own rules.
+pub fn is_page(path: &str) -> bool {
+    let under = |prefix: &str| {
+        path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    !(is_api(path) || under(super::http::MCP_PATH) || under("/credential"))
+}
+
+/// A page of the UI, for a request that passes the `Host` rule (contract 7.4) and comes
+/// from no other origin. No token is asked for: the pages hold no data.
+pub(super) fn page<B>(request: &Request<B>, hosts: &[super::http::AllowedHost]) -> Response<Body> {
+    if let Some(refused) = super::http::refused_host_or_foreign_origin(request, hosts) {
+        return refused;
+    }
+    assets::serve(request)
+}
+
+/// Says on standard error when the UI is not built into this binary.
+pub(super) fn log_ui_build() {
+    if !assets::embedded() {
+        log(
+            "the web UI is not built into this binary (built without ui/dist, or without the \
+             `ui` feature); its API is served, and its pages say how to build it",
+        );
+    }
+}
+
+/// Who an API request is from, as the server established it.
+pub(crate) struct ApiCaller {
+    /// The API session the request belongs to: one per credential.
+    pub(crate) session: String,
+    pub(crate) access: RequestAccess,
+    pub(crate) mode: Mode,
+}
+
+/// One API session, and when it last had a call.
+struct ApiSession {
+    handler: Arc<Handler>,
+    used: Instant,
+}
+
+/// The API's state: what a [`Handler`] needs, shared with the MCP sessions of the
+/// process, and the API sessions.
+pub(crate) struct Api {
+    root: Root,
+    base: Shared,
+    signal: Arc<Signal>,
+    running: Arc<Calls>,
+    slots: Arc<CallSlots>,
+    tools: Arc<Vec<Tool>>,
+    sessions: Mutex<HashMap<String, ApiSession>>,
+}
+
+impl Api {
+    /// The API of a server whose own session is `base`, with its indexer's `signal`, its
+    /// running calls and its places for tool calls.
+    pub(crate) fn new(
+        root: Root,
+        base: Shared,
+        signal: Arc<Signal>,
+        running: Arc<Calls>,
+        slots: Arc<CallSlots>,
+        tools: Arc<Vec<Tool>>,
+    ) -> Api {
+        Api {
+            root,
+            base,
+            signal,
+            running,
+            slots,
+            tools,
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Answers one request under `/api/` from `caller`, whose credential, `Host` and
+    /// `Origin` the server has checked.
+    pub(crate) async fn handle(
+        &self,
+        request: Request<Incoming>,
+        caller: ApiCaller,
+    ) -> Response<Body> {
+        let path = request.uri().path().to_string();
+        let name = path.strip_prefix(API_PREFIX).unwrap_or("");
+        if name == "session" {
+            return match *request.method() {
+                Method::GET | Method::HEAD => self.session(&caller),
+                _ => not_allowed("GET, HEAD"),
+            };
+        }
+        if !TOOL_NAMES.contains(&name) {
+            return api_error(
+                StatusCode::NOT_FOUND,
+                &Error::not_found(format!(
+                    "no API route {path}; the routes are /api/session and /api/<tool> for the \
+                     tools {}",
+                    TOOL_NAMES.join(", ")
+                )),
+            );
+        }
+        if request.method() != Method::POST {
+            return not_allowed("POST");
+        }
+        if !is_json(&request) {
+            return api_error(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                &Error::invalid(
+                    "body",
+                    "send the arguments as Content-Type: application/json",
+                ),
+            );
+        }
+        let body = match Limited::new(request.into_body(), API_BODY_LIMIT)
+            .collect()
+            .await
+        {
+            Ok(body) => body.to_bytes(),
+            Err(_) => {
+                return api_error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    &Error::invalid(
+                        "body",
+                        format!(
+                            "the body could not be read, or is larger than {API_BODY_LIMIT} bytes"
+                        ),
+                    ),
+                );
+            }
+        };
+        // An empty body is a call without arguments, as `{}`.
+        let arguments: Value = if body.iter().all(u8::is_ascii_whitespace) {
+            json!({})
+        } else {
+            match serde_json::from_slice(&body) {
+                Ok(arguments) => arguments,
+                Err(e) => {
+                    return api_error(
+                        StatusCode::BAD_REQUEST,
+                        &Error::invalid("arguments", format!("not valid JSON: {e}")),
+                    );
+                }
+            }
+        };
+        let Some(handler) = self.session_handler(&caller.session) else {
+            return api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &Error::refused(format!(
+                    "the server has {MAX_API_SESSIONS} API sessions open, the most it keeps; \
+                     try again later"
+                )),
+            );
+        };
+        let client = Implementation::new(UI_CLIENT_NAME, env!("CARGO_PKG_VERSION"));
+        let outcome = handler
+            .run(
+                name.to_string(),
+                arguments,
+                Some(client),
+                Some(caller.access),
+                // A call is not cancelled by a closed connection, as over MCP (7.4).
+                std::future::pending::<()>(),
+            )
+            .await;
+        match outcome {
+            Ok(answer) => json_answer(StatusCode::OK, &answer),
+            Err(error) => api_error(status_of(error.code()), &error),
+        }
+    }
+
+    /// `GET /api/session`.
+    fn session(&self, caller: &ApiCaller) -> Response<Body> {
+        let mut root = self.root.clone();
+        root.config.people = caller.access.config().people.clone();
+        root.config.agents = caller.access.config().agents.clone();
+        let who = caller.access.caller();
+        let ids = |vaults: Vec<crate::access::VaultId>| -> Vec<String> {
+            vaults.iter().map(ToString::to_string).collect()
+        };
+        json_answer(
+            StatusCode::OK,
+            &json!({
+                "api": API_VERSION,
+                "server": {
+                    "name": super::SERVER_NAME,
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+                "mode": caller.mode.as_str(),
+                "caller": {
+                    "actor": who.actor().to_string(),
+                    "chain": who.chain.to_strings(),
+                    "identity_trust": who.trust,
+                },
+                "vaults": {
+                    "read": ids(readable_vaults(&root, Some(who))),
+                    "write": ids(writable_vaults(&root, Some(who))),
+                },
+                "tools": TOOL_NAMES,
+            }),
+        )
+    }
+
+    /// The handler of API session `key`, made when it has none. `None` when
+    /// [`MAX_API_SESSIONS`] are open and none has been idle for [`API_SESSION_IDLE`].
+    fn session_handler(&self, key: &str) -> Option<Arc<Handler>> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        if let Some(session) = sessions.get_mut(key) {
+            session.used = now;
+            return Some(session.handler.clone());
+        }
+        if sessions.len() >= MAX_API_SESSIONS {
+            // A session with a call in progress is in use, however long it has waited.
+            sessions.retain(|_, s| {
+                Arc::strong_count(&s.handler) > 1 || now.duration_since(s.used) < API_SESSION_IDLE
+            });
+            if sessions.len() >= MAX_API_SESSIONS {
+                return None;
+            }
+        }
+        // Opens no file: the session's catalog connection is opened by its first call,
+        // on that call's thread.
+        let ctx = Ctx::open_as(self.root.clone(), None, false).ok()?;
+        let handler = Arc::new(Handler {
+            shared: Arc::new(Mutex::new(ctx)),
+            root: self.root.clone(),
+            tools: self.tools.clone(),
+            signal: self.signal.clone(),
+            running: self.running.clone(),
+            base: Some(self.base.clone()),
+            slots: self.slots.clone(),
+            calls: Arc::new(SessionCalls::hosted()),
+            announced: Arc::default(),
+        });
+        sessions.insert(
+            key.to_string(),
+            ApiSession {
+                handler: handler.clone(),
+                used: now,
+            },
+        );
+        Some(handler)
+    }
+}
+
+/// The HTTP status of a failed call with error `code` (contract 3.3); the body says
+/// the code itself, which a client should read first.
+pub fn status_of(code: &str) -> StatusCode {
+    match code {
+        "invalid_argument" => StatusCode::BAD_REQUEST,
+        "invalid_line" => StatusCode::UNPROCESSABLE_ENTITY,
+        "not_found" => StatusCode::NOT_FOUND,
+        "ambiguous" | "stale_checksum" | "not_indexed" => StatusCode::CONFLICT,
+        "cursor_expired" => StatusCode::GONE,
+        "refused" => StatusCode::FORBIDDEN,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// Whether the request says its body is JSON: `application/json`, with or without
+/// parameters such as `charset=utf-8`.
+fn is_json<B>(request: &Request<B>) -> bool {
+    request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json"))
+}
+
+/// A JSON answer of the API: never cached, never sniffed as anything else.
+fn json_answer(status: StatusCode, body: &Value) -> Response<Body> {
+    let mut response = json_response(status, body);
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+/// A failure of the API: `status`, and the error body of contract 3.3.
+fn api_error(status: StatusCode, error: &Error) -> Response<Body> {
+    json_answer(status, &error.to_json())
+}
+
+/// `405`, with the methods the route takes.
+fn not_allowed(allow: &'static str) -> Response<Body> {
+    let mut response = api_error(
+        StatusCode::METHOD_NOT_ALLOWED,
+        &Error::invalid("method", format!("this route takes {allow}")),
+    );
+    response
+        .headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static(allow));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_api_and_the_pages_split_every_path() {
+        for api in ["/api", "/api/", "/api/search", "/api/session", "/api/x/y"] {
+            assert!(is_api(api), "{api}");
+            assert!(!is_page(api), "{api}");
+        }
+        for page in [
+            "/",
+            "/atlas",
+            "/assets/index-abc.js",
+            "/apis",
+            "/mcpx",
+            "/credentials",
+        ] {
+            assert!(is_page(page), "{page}");
+            assert!(!is_api(page), "{page}");
+        }
+        for mcp in [
+            "/mcp",
+            "/mcp/",
+            "/mcp/x",
+            "/credential/exchange",
+            "/credential",
+        ] {
+            assert!(!is_page(mcp), "{mcp}");
+            assert!(!is_api(mcp), "{mcp}");
+        }
+    }
+
+    #[test]
+    fn every_error_code_has_a_status() {
+        let codes = [
+            ("invalid_argument", 400),
+            ("invalid_line", 422),
+            ("not_found", 404),
+            ("not_indexed", 409),
+            ("ambiguous", 409),
+            ("stale_checksum", 409),
+            ("cursor_expired", 410),
+            ("refused", 403),
+            ("internal", 500),
+        ];
+        for (code, status) in codes {
+            assert_eq!(status_of(code).as_u16(), status, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_body_is_json_only_when_it_says_so() {
+        let with = |value: Option<&str>| {
+            let mut builder = Request::builder();
+            if let Some(value) = value {
+                builder = builder.header(header::CONTENT_TYPE, value);
+            }
+            is_json(&builder.body(()).unwrap())
+        };
+        assert!(with(Some("application/json")));
+        assert!(with(Some("Application/JSON; charset=utf-8")));
+        assert!(!with(Some("text/plain")));
+        assert!(!with(Some("application/x-www-form-urlencoded")));
+        assert!(!with(Some("multipart/form-data; boundary=x")));
+        assert!(!with(None));
+    }
+}

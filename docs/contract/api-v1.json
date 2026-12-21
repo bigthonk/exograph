@@ -1,0 +1,952 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Exograph web UI API, version 1: the JSON routes the embedded UI calls (exograph ui, exograph serve --http --ui). Normative, beside docs/CONTRACT.md; docs/decisions/2026-12-21-embedded-ui.md says why. Each tool route runs the MCP tool of the same name through the server's one tool path, with the caller the server established: the request body is the tool's arguments (tools-v2.json, empty means {}), the 200 answer is the tool's result (contract 3.2), and the answers are those of MCP for the same caller. A change a client built for version 1 could not read is a new file, api-v2.json.",
+  "version": 1,
+  "auth": {
+    "header": "Authorization: Bearer <token>, on every /api route",
+    "local": "exograph ui makes one token at start and prints the link that carries it after #token=; the caller is the person the server was started as, identity_trust local",
+    "hosted": "serve --http --ui takes the caller's own credential token (contract 7.4), with its 401, 429 and per-request checks",
+    "origin": "a request may carry no Origin, or the server's own (http:// or https:// followed by the request's Host); any other is 403 refused, as is a Host the server does not answer to",
+    "pages": "every path outside /api, /mcp and /credential is a page of the UI, served without a token after the same Host and Origin rule"
+  },
+  "requests": {
+    "content_type": "a tool route takes POST with Content-Type: application/json, else 415; at most 4 MiB, else 413",
+    "methods": "session takes GET or HEAD, a tool route POST; another method is 405 with Allow",
+    "unknown": "any other path under /api/ is 404 not_found"
+  },
+  "x-every-object-may-carry": {
+    "cut": {
+      "const": true,
+      "description": "Contract 3.2, Cuts: any object of an answer may say cut: true when the server shortened it to the byte cap."
+    }
+  },
+  "routes": {
+    "session": {
+      "method": "GET",
+      "path": "/api/session",
+      "response": {"$ref": "#/$defs/Session"}
+    },
+    "search": {
+      "method": "POST",
+      "path": "/api/search",
+      "tool": "search",
+      "request": {"$ref": "tools-v2.json#/tools/search/inputSchema"},
+      "response": {"$ref": "#/$defs/SearchResult"}
+    },
+    "read": {
+      "method": "POST",
+      "path": "/api/read",
+      "tool": "read",
+      "request": {"$ref": "tools-v2.json#/tools/read/inputSchema"},
+      "response": {"$ref": "#/$defs/ReadResult"}
+    },
+    "symbol": {
+      "method": "POST",
+      "path": "/api/symbol",
+      "tool": "symbol",
+      "request": {"$ref": "tools-v2.json#/tools/symbol/inputSchema"},
+      "response": {"$ref": "#/$defs/SymbolResult"}
+    },
+    "map": {
+      "method": "POST",
+      "path": "/api/map",
+      "tool": "map",
+      "request": {"$ref": "tools-v2.json#/tools/map/inputSchema"},
+      "response": {"$ref": "#/$defs/MapResult"}
+    },
+    "history": {
+      "method": "POST",
+      "path": "/api/history",
+      "tool": "history",
+      "request": {"$ref": "tools-v2.json#/tools/history/inputSchema"},
+      "response": {"$ref": "#/$defs/HistoryResult"}
+    },
+    "links": {
+      "method": "POST",
+      "path": "/api/links",
+      "tool": "links",
+      "request": {"$ref": "tools-v2.json#/tools/links/inputSchema"},
+      "response": {"$ref": "#/$defs/LinksResult"}
+    },
+    "note_append": {
+      "method": "POST",
+      "path": "/api/note_append",
+      "tool": "note_append",
+      "request": {"$ref": "tools-v2.json#/tools/note_append/inputSchema"},
+      "response": {"$ref": "#/$defs/AppendResult"}
+    },
+    "status": {
+      "method": "POST",
+      "path": "/api/status",
+      "tool": "status",
+      "request": {"$ref": "tools-v2.json#/tools/status/inputSchema"},
+      "response": {"$ref": "#/$defs/StatusResult"}
+    }
+  },
+  "reserved": {
+    "/api/events": "M4 of issue 34: live activity as server-sent events, filtered by the caller's vault reach. Not served by version 1."
+  },
+  "errors": {
+    "body": {"$ref": "#/$defs/ErrorBody"},
+    "status": {
+      "invalid_argument": 400,
+      "invalid_line": 422,
+      "not_found": 404,
+      "not_indexed": 409,
+      "ambiguous": 409,
+      "stale_checksum": 409,
+      "cursor_expired": 410,
+      "refused": 403,
+      "internal": 500
+    },
+    "transport": {
+      "401": "no token, or not a good one: refused, message unauthorized, WWW-Authenticate: Bearer",
+      "413": "body too large: invalid_argument on body",
+      "415": "not JSON: invalid_argument on body",
+      "429": "hosted: too many failed attempts (contract 7.4)",
+      "503": "the config cannot be read, or too many API sessions are open"
+    }
+  },
+  "$defs": {
+    "Oid": {
+      "description": "A full commit or object id, lowercase hex: 40 digits (SHA-1) or 64 (SHA-256).",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "Lines": {
+      "description": "[first, last], 1-based, inclusive.",
+      "type": "array",
+      "prefixItems": [{"type": "integer", "minimum": 1}, {"type": "integer", "minimum": 1}],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "VaultId": {
+      "description": "A vault (contract 7.2): org, team/<name>, person/<name> or agent/<name>.",
+      "type": "string"
+    },
+    "CodeLoc": {
+      "description": "A place in a repository at a commit.",
+      "type": "object",
+      "required": ["repo", "path", "commit"],
+      "properties": {
+        "repo": {"type": "string"},
+        "path": {"type": "string"},
+        "commit": {"$ref": "#/$defs/Oid"},
+        "lines": {"$ref": "#/$defs/Lines"},
+        "symbol": {"description": "Qualified name.", "type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "CommitLoc": {
+      "description": "A whole commit.",
+      "type": "object",
+      "required": ["repo", "commit"],
+      "properties": {"repo": {"type": "string"}, "commit": {"$ref": "#/$defs/Oid"}},
+      "additionalProperties": false
+    },
+    "NoteLoc": {
+      "description": "A note, or lines of it.",
+      "type": "object",
+      "required": ["vault", "note", "checksum"],
+      "properties": {
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "note": {"description": "Path relative to the vault.", "type": "string"},
+        "checksum": {"description": "sha256: and 64 hex digits.", "type": "string"},
+        "lines": {"$ref": "#/$defs/Lines"},
+        "line_id": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "Loc": {
+      "description": "CodeLoc | CommitLoc | NoteLoc. No tag: path beside repo is code, repo alone a commit, note a note.",
+      "anyOf": [
+        {"$ref": "#/$defs/CodeLoc"},
+        {"$ref": "#/$defs/CommitLoc"},
+        {"$ref": "#/$defs/NoteLoc"}
+      ]
+    },
+    "Resolved": {
+      "description": "What one When argument resolved to in one repository.",
+      "type": "object",
+      "required": ["input", "as", "repo", "ref", "commit", "commit_time"],
+      "properties": {
+        "input": {"type": "string"},
+        "as": {"type": "string", "enum": ["commit", "ref", "date"]},
+        "repo": {"type": "string"},
+        "ref": {"type": "string"},
+        "commit": {"$ref": "#/$defs/Oid"},
+        "commit_time": {"description": "RFC 3339, UTC.", "type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "Group": {
+      "type": "object",
+      "required": ["key", "count"],
+      "properties": {"key": {"type": "string"}, "count": {"type": "integer", "minimum": 0}},
+      "additionalProperties": false
+    },
+    "Label": {
+      "description": "The label every derived edge carries.",
+      "type": "object",
+      "required": ["provenance", "resolver", "tier"],
+      "properties": {
+        "provenance": {"const": "extracted"},
+        "resolver": {"type": "string"},
+        "tier": {"type": "integer", "minimum": 1, "maximum": 4}
+      },
+      "additionalProperties": false
+    },
+    "Trust": {"type": "string", "enum": ["configured", "client-reported"]},
+    "AuthorKind": {"type": "string", "enum": ["human", "ai", "mixed", "unknown"]},
+    "IdentityTrust": {"type": "string", "enum": ["credential", "local"]},
+    "Author": {
+      "description": "Who wrote, for whom, and who answers for each agent (contract 7.6).",
+      "type": "object",
+      "required": ["id", "kind", "actor", "chain", "owners", "identity_trust", "origin"],
+      "properties": {
+        "id": {"description": "8 hex digits.", "type": "string"},
+        "kind": {"$ref": "#/$defs/AuthorKind"},
+        "actor": {
+          "description": "person:<name> or agent:<name>, the last of chain.",
+          "type": "string"
+        },
+        "chain": {"type": "array", "items": {"type": "string"}},
+        "owners": {
+          "description": "The owner of each agent of the chain, by agent.",
+          "type": "object",
+          "additionalProperties": {"type": "string"}
+        },
+        "identity_trust": {"$ref": "#/$defs/IdentityTrust"},
+        "model": {"type": "string"},
+        "model_trust": {"$ref": "#/$defs/Trust"},
+        "harness": {"type": "string"},
+        "harness_trust": {"$ref": "#/$defs/Trust"},
+        "origin": {"type": "string", "enum": ["record", "implicit"]}
+      },
+      "additionalProperties": false
+    },
+    "By": {
+      "description": "Who wrote an observation line.",
+      "type": "object",
+      "required": ["actor", "kind"],
+      "properties": {"actor": {"type": "string"}, "kind": {"$ref": "#/$defs/AuthorKind"}},
+      "additionalProperties": false
+    },
+    "Drift": {
+      "type": "object",
+      "required": ["anchor", "line", "drift", "basis"],
+      "properties": {
+        "anchor": {"description": "The code:// anchor as written.", "type": "string"},
+        "line": {"type": "integer", "minimum": 0},
+        "drift": {"type": "string", "enum": ["none", "changed", "gone", "unresolved"]},
+        "basis": {"type": "string", "enum": ["symbol", "lines", "blob"]},
+        "head": {"$ref": "#/$defs/Oid"}
+      },
+      "additionalProperties": false
+    },
+    "Person": {
+      "type": "object",
+      "required": ["name", "email"],
+      "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "FileChange": {
+      "type": "object",
+      "required": ["path", "status"],
+      "properties": {
+        "path": {"type": "string"},
+        "status": {"type": "string", "enum": ["A", "M", "D", "T"]},
+        "added": {"type": "integer", "minimum": 0},
+        "deleted": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "SymbolTouch": {
+      "type": "object",
+      "required": ["path", "symbol", "touch"],
+      "properties": {
+        "path": {"type": "string"},
+        "symbol": {"type": "string"},
+        "touch": {"type": "string", "enum": ["A", "M", "D"]}
+      },
+      "additionalProperties": false
+    },
+    "Contrib": {
+      "description": "One attribution signal on a commit.",
+      "type": "object",
+      "required": ["kind", "signal", "tier"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/AuthorKind"},
+        "name": {"type": "string"},
+        "tool": {"type": "string"},
+        "model": {"type": "string"},
+        "signal": {"type": "string"},
+        "tier": {"type": "integer", "minimum": 1, "maximum": 3}
+      },
+      "additionalProperties": false
+    },
+    "Commit": {
+      "description": "Fields after subject appear at verbosity detailed.",
+      "type": "object",
+      "required": ["loc", "time", "subject"],
+      "properties": {
+        "loc": {"$ref": "#/$defs/CommitLoc"},
+        "time": {"description": "Committer time, RFC 3339, UTC.", "type": "string"},
+        "subject": {"type": "string"},
+        "author": {"$ref": "#/$defs/Person"},
+        "parents": {"type": "array", "items": {"$ref": "#/$defs/Oid"}},
+        "body": {"type": "string"},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/FileChange"}},
+        "symbols": {"type": "array", "items": {"$ref": "#/$defs/SymbolTouch"}},
+        "contrib": {
+          "description": "Empty: no attribution signal, which means unknown.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/Contrib"}
+        },
+        "cut": {"const": true}
+      },
+      "additionalProperties": false
+    },
+    "Provenance": {
+      "description": "The tag of a note line; null when it carries none.",
+      "type": ["string", "null"],
+      "enum": ["stated", "inferred", "hunch", null]
+    },
+    "Validity": {
+      "type": "object",
+      "required": ["from"],
+      "properties": {
+        "from": {"description": "YYYY-MM-DD, inclusive.", "type": "string"},
+        "to": {"description": "YYYY-MM-DD, exclusive; absent while open.", "type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "SourceRef": {
+      "type": "object",
+      "required": ["target", "resolved"],
+      "properties": {
+        "target": {"type": "string"},
+        "at": {"type": "string"},
+        "resolved": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "Pointer": {
+      "type": "object",
+      "required": ["type", "target", "line_id", "resolved"],
+      "properties": {
+        "type": {"type": "string", "enum": ["endorses", "supersedes", "contradicts"]},
+        "target": {"type": "string"},
+        "line_id": {"type": "string"},
+        "resolved": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "ObsLine": {
+      "description": "One observation line of a note, with its provenance.",
+      "type": "object",
+      "required": [
+        "loc",
+        "category",
+        "provenance",
+        "author",
+        "sources",
+        "pointers",
+        "anchors"
+      ],
+      "properties": {
+        "loc": {"$ref": "#/$defs/NoteLoc"},
+        "category": {"type": "string"},
+        "provenance": {"$ref": "#/$defs/Provenance"},
+        "author": {"$ref": "#/$defs/Author"},
+        "written": {"description": "The stamp date.", "type": "string"},
+        "date": {"description": "The observation date.", "type": "string"},
+        "valid": {"$ref": "#/$defs/Validity"},
+        "sources": {"type": "array", "items": {"$ref": "#/$defs/SourceRef"}},
+        "unsourced": {"description": "The where of an unsourced marker.", "type": "string"},
+        "pointers": {"type": "array", "items": {"$ref": "#/$defs/Pointer"}},
+        "anchors": {"type": "array", "items": {"$ref": "#/$defs/Drift"}},
+        "write_id": {"type": "string"},
+        "superseded_by": {
+          "description": "The lines that supersede this one (contract 4.4).",
+          "type": "array",
+          "items": {"$ref": "#/$defs/NoteLoc"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "Superseded": {
+      "type": "object",
+      "required": ["line", "by"],
+      "properties": {
+        "line": {"type": "integer", "minimum": 0},
+        "by": {"type": "array", "items": {"$ref": "#/$defs/NoteLoc"}}
+      },
+      "additionalProperties": false
+    },
+    "NoteRead": {
+      "type": "object",
+      "required": ["path", "checksum"],
+      "properties": {
+        "path": {"type": "string"},
+        "checksum": {"type": "string"},
+        "vault": {"$ref": "#/$defs/VaultId"}
+      },
+      "additionalProperties": false
+    },
+    "ReadSet": {
+      "description": "What the server served a session before a write (contract 5.2).",
+      "type": "object",
+      "required": ["code", "commits", "notes", "tools"],
+      "properties": {
+        "code": {"type": "array", "items": {"type": "string"}},
+        "commits": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"$ref": "#/$defs/NoteRead"}},
+        "tools": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 0}
+        }
+      },
+      "additionalProperties": false
+    },
+    "SymbolInfo": {
+      "type": "object",
+      "required": ["loc", "kind", "name"],
+      "properties": {
+        "loc": {"$ref": "#/$defs/CodeLoc"},
+        "kind": {"type": "string"},
+        "name": {"type": "string"},
+        "signature": {"type": "string"},
+        "parent": {"type": "string"},
+        "refs": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "Scope": {"type": "string", "enum": ["code", "notes", "commits", "diffs"]},
+    "Hit": {
+      "description": "One search hit. text, signature, line and commit appear at detailed.",
+      "type": "object",
+      "required": ["loc", "scope", "score"],
+      "properties": {
+        "loc": {"$ref": "#/$defs/Loc"},
+        "scope": {"$ref": "#/$defs/Scope"},
+        "score": {"type": "number"},
+        "refs": {"type": "integer", "minimum": 0},
+        "tier": {"type": "integer", "minimum": 1, "maximum": 4},
+        "by": {"$ref": "#/$defs/By"},
+        "text": {"type": "array", "items": {"type": "string"}},
+        "signature": {"type": "string"},
+        "line": {"$ref": "#/$defs/ObsLine"},
+        "commit": {"$ref": "#/$defs/Commit"},
+        "matched": {"type": "integer", "minimum": 0},
+        "cut": {"const": true},
+        "superseded_by": {"type": "array", "items": {"$ref": "#/$defs/NoteLoc"}}
+      },
+      "additionalProperties": false
+    },
+    "Skipped": {
+      "description": "A scope a filter could not match.",
+      "type": "object",
+      "required": ["scope", "filter"],
+      "properties": {"scope": {"type": "string"}, "filter": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "Unindexed": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "repos": {"type": "array", "items": {"type": "string"}},
+        "notes": {"const": true}
+      },
+      "additionalProperties": false
+    },
+    "PartialScan": {
+      "type": "object",
+      "required": [],
+      "properties": {
+        "repo": {"type": "string"},
+        "stopped_at": {"$ref": "#/$defs/Oid"},
+        "vault": {"type": "string"},
+        "note": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "SearchResult": {
+      "description": "search.",
+      "type": "object",
+      "required": ["more"],
+      "properties": {
+        "more": {"type": "boolean"},
+        "resolved": {"type": "array", "items": {"$ref": "#/$defs/Resolved"}},
+        "cursor": {"type": "string"},
+        "hits": {"type": "array", "items": {"$ref": "#/$defs/Hit"}},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/Group"}},
+        "skipped": {"type": "array", "items": {"$ref": "#/$defs/Skipped"}},
+        "vaults": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}},
+        "match": {"const": "partial"},
+        "words": {"type": "integer", "minimum": 0},
+        "unindexed": {"$ref": "#/$defs/Unindexed"},
+        "partial": {"type": "array", "items": {"$ref": "#/$defs/PartialScan"}},
+        "cut": {"const": true}
+      },
+      "additionalProperties": false
+    },
+    "ReadResult": {
+      "description": "read. outline, cited_by, lines and commit appear at detailed.",
+      "type": "object",
+      "required": ["loc", "text", "truncated"],
+      "properties": {
+        "loc": {"$ref": "#/$defs/Loc"},
+        "text": {"type": "string"},
+        "truncated": {"type": "boolean"},
+        "resolved": {"type": "array", "items": {"$ref": "#/$defs/Resolved"}},
+        "next": {"$ref": "#/$defs/Lines"},
+        "drift": {"type": "array", "items": {"$ref": "#/$defs/Drift"}},
+        "superseded": {"type": "array", "items": {"$ref": "#/$defs/Superseded"}},
+        "outline": {"type": "array", "items": {"$ref": "#/$defs/SymbolInfo"}},
+        "cited_by": {"type": "array", "items": {"$ref": "#/$defs/NoteLoc"}},
+        "lines": {"type": "array", "items": {"$ref": "#/$defs/ObsLine"}},
+        "commit": {"$ref": "#/$defs/Commit"},
+        "vaults": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}},
+        "cut": {"const": true}
+      },
+      "additionalProperties": false
+    },
+    "SymbolEdge": {
+      "type": "object",
+      "required": ["provenance", "resolver", "tier", "from", "to", "kind", "depth"],
+      "properties": {
+        "provenance": {"const": "extracted"},
+        "resolver": {"type": "string"},
+        "tier": {"type": "integer", "minimum": 1, "maximum": 4},
+        "from": {"$ref": "#/$defs/CodeLoc"},
+        "to": {"$ref": "#/$defs/CodeLoc"},
+        "kind": {"type": "string", "enum": ["call", "import", "type"]},
+        "depth": {"type": "integer", "minimum": 0},
+        "text": {"type": "string"},
+        "cut": {"const": true}
+      },
+      "additionalProperties": false
+    },
+    "SymbolResult": {
+      "description": "symbol.",
+      "type": "object",
+      "required": ["more", "exhaustive"],
+      "properties": {
+        "more": {"type": "boolean"},
+        "exhaustive": {"type": "boolean"},
+        "resolved": {"type": "array", "items": {"$ref": "#/$defs/Resolved"}},
+        "cursor": {"type": "string"},
+        "symbols": {"type": "array", "items": {"$ref": "#/$defs/SymbolInfo"}},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/SymbolEdge"}}
+      },
+      "additionalProperties": false
+    },
+    "NodeKind": {"type": "string", "enum": ["root", "group", "repo", "dir", "file"]},
+    "MapChild": {
+      "type": "object",
+      "required": ["node", "kind", "files", "bytes"],
+      "properties": {
+        "node": {"type": "string"},
+        "kind": {"$ref": "#/$defs/NodeKind"},
+        "files": {"type": "integer", "minimum": 0},
+        "bytes": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "MapResult": {
+      "description": "map. Fields after truncated appear at detailed.",
+      "type": "object",
+      "required": ["node", "kind", "children", "notes", "truncated"],
+      "properties": {
+        "node": {"type": "string"},
+        "kind": {"$ref": "#/$defs/NodeKind"},
+        "children": {"type": "array", "items": {"$ref": "#/$defs/MapChild"}},
+        "notes": {"type": "array", "items": {"$ref": "#/$defs/NoteLoc"}},
+        "truncated": {"type": "boolean"},
+        "resolved": {"type": "array", "items": {"$ref": "#/$defs/Resolved"}},
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["lang", "bytes"],
+            "properties": {
+              "lang": {"type": "string"},
+              "bytes": {"type": "integer", "minimum": 0}
+            },
+            "additionalProperties": false
+          }
+        },
+        "manifests": {"type": "array", "items": {"$ref": "#/$defs/CodeLoc"}},
+        "entry_points": {"type": "array", "items": {"$ref": "#/$defs/CodeLoc"}},
+        "routes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "loc"],
+            "properties": {
+              "name": {"type": "string"},
+              "method": {"type": "string"},
+              "loc": {"$ref": "#/$defs/CodeLoc"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "top_modules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "in_degree"],
+            "properties": {
+              "path": {"type": "string"},
+              "in_degree": {"type": "integer", "minimum": 0}
+            },
+            "additionalProperties": false
+          }
+        },
+        "churn": {
+          "description": "Counted back from the head commit's time.",
+          "type": "object",
+          "required": ["days", "commits", "authors"],
+          "properties": {
+            "days": {"type": "integer", "minimum": 0},
+            "commits": {"type": "integer", "minimum": 0},
+            "authors": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pattern", "owners"],
+            "properties": {
+              "pattern": {"type": "string"},
+              "owners": {"type": "array", "items": {"type": "string"}}
+            },
+            "additionalProperties": false
+          }
+        },
+        "vaults": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}}
+      },
+      "additionalProperties": false
+    },
+    "BlameSpan": {
+      "type": "object",
+      "required": ["lines", "commit"],
+      "properties": {
+        "lines": {"$ref": "#/$defs/Lines"},
+        "commit": {"$ref": "#/$defs/Commit"},
+        "cut": {"const": true}
+      },
+      "additionalProperties": false
+    },
+    "ActivityGroup": {
+      "type": "object",
+      "required": ["key", "commits", "added", "deleted", "authors"],
+      "properties": {
+        "key": {"type": "string"},
+        "commits": {"type": "integer", "minimum": 0},
+        "added": {"type": "integer", "minimum": 0},
+        "deleted": {"type": "integer", "minimum": 0},
+        "authors": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "HistoryResult": {
+      "description": "history.",
+      "type": "object",
+      "required": ["more"],
+      "properties": {
+        "more": {"type": "boolean"},
+        "resolved": {"type": "array", "items": {"$ref": "#/$defs/Resolved"}},
+        "cursor": {"type": "string"},
+        "commits": {"type": "array", "items": {"$ref": "#/$defs/Commit"}},
+        "blame": {"type": "array", "items": {"$ref": "#/$defs/BlameSpan"}},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/ActivityGroup"}},
+        "signals": {
+          "description": "Set when author or kind was used: AI counts are a lower bound.",
+          "type": "object",
+          "required": ["commits", "with_signal"],
+          "properties": {
+            "commits": {"type": "integer", "minimum": 0},
+            "with_signal": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "RepoRef": {
+      "type": "object",
+      "required": ["repo"],
+      "properties": {"repo": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "LinkEnd": {
+      "anyOf": [
+        {"$ref": "#/$defs/CodeLoc"},
+        {"$ref": "#/$defs/CommitLoc"},
+        {"$ref": "#/$defs/NoteLoc"},
+        {"$ref": "#/$defs/RepoRef"}
+      ]
+    },
+    "Link": {
+      "type": "object",
+      "required": ["kind", "from", "to", "depth"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["package", "schema", "route", "anchor", "relation", "evidence"]
+        },
+        "from": {"$ref": "#/$defs/LinkEnd"},
+        "to": {"$ref": "#/$defs/LinkEnd"},
+        "depth": {"type": "integer", "minimum": 0},
+        "name": {"type": "string"},
+        "label": {"$ref": "#/$defs/Label"},
+        "drift": {"$ref": "#/$defs/Drift"},
+        "by": {"$ref": "#/$defs/By"},
+        "text": {"type": "string"},
+        "cut": {"const": true}
+      },
+      "additionalProperties": false
+    },
+    "LinksResult": {
+      "description": "links.",
+      "type": "object",
+      "required": ["more"],
+      "properties": {
+        "more": {"type": "boolean"},
+        "resolved": {"type": "array", "items": {"$ref": "#/$defs/Resolved"}},
+        "cursor": {"type": "string"},
+        "edges": {"type": "array", "items": {"$ref": "#/$defs/Link"}},
+        "groups": {"type": "array", "items": {"$ref": "#/$defs/Group"}},
+        "vaults": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}}
+      },
+      "additionalProperties": false
+    },
+    "AppendResult": {
+      "description": "note_append. text and served appear at detailed.",
+      "type": "object",
+      "required": ["vault", "note", "checksum", "write_id", "author", "written"],
+      "properties": {
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "note": {"type": "string"},
+        "checksum": {
+          "description": "The note's checksum after the write.",
+          "type": "string"
+        },
+        "write_id": {"type": "string"},
+        "author": {"$ref": "#/$defs/Author"},
+        "written": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["line", "line_id"],
+            "properties": {
+              "line": {"type": "integer", "minimum": 0},
+              "line_id": {"type": "string"}
+            },
+            "additionalProperties": false
+          }
+        },
+        "text": {"type": "array", "items": {"type": "string"}},
+        "served": {"$ref": "#/$defs/ReadSet"}
+      },
+      "additionalProperties": false
+    },
+    "RepoStatus": {
+      "description": "Fields after lag_seconds appear at detailed.",
+      "type": "object",
+      "required": ["repo", "ref", "lag_seconds"],
+      "properties": {
+        "repo": {"type": "string"},
+        "ref": {"type": "string"},
+        "indexed": {"$ref": "#/$defs/Oid"},
+        "lag_seconds": {
+          "description": "0 when up to date; null before the first remote check.",
+          "type": ["integer", "null"],
+          "minimum": 0
+        },
+        "indexed_at": {"type": "string"},
+        "remote": {"$ref": "#/$defs/Oid"},
+        "checked_at": {"type": "string"},
+        "blobs": {"type": "integer", "minimum": 0},
+        "text_bytes": {"type": "integer", "minimum": 0},
+        "symbols": {"type": "integer", "minimum": 0},
+        "commits": {"type": "integer", "minimum": 0},
+        "skipped": {
+          "type": "object",
+          "required": ["binary", "oversize", "not_utf8"],
+          "properties": {
+            "binary": {"type": "integer", "minimum": 0},
+            "oversize": {"type": "integer", "minimum": 0},
+            "not_utf8": {"type": "integer", "minimum": 0},
+            "commits": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "StatusResult": {
+      "description": "status. author appears at detailed.",
+      "type": "object",
+      "required": ["server", "totals", "repos", "vault"],
+      "properties": {
+        "server": {
+          "type": "object",
+          "required": ["version", "schema", "role", "principal", "vaults", "write_vaults"],
+          "properties": {
+            "version": {"type": "string"},
+            "schema": {"type": "integer", "minimum": 0},
+            "role": {"type": "string", "enum": ["indexer", "reader"]},
+            "principal": {"type": "string"},
+            "agent": {"type": "string"},
+            "chain": {"type": "array", "items": {"type": "string"}},
+            "identity_trust": {"$ref": "#/$defs/IdentityTrust"},
+            "vaults": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}},
+            "write_vaults": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}}
+          },
+          "additionalProperties": false
+        },
+        "totals": {
+          "type": "object",
+          "required": ["repos", "behind", "max_lag_seconds"],
+          "properties": {
+            "repos": {"type": "integer", "minimum": 0},
+            "behind": {"type": "integer", "minimum": 0},
+            "max_lag_seconds": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "repos": {"type": "array", "items": {"$ref": "#/$defs/RepoStatus"}},
+        "vault": {
+          "type": "object",
+          "required": [
+            "notes",
+            "lines",
+            "defects",
+            "drifted",
+            "rejected_authors",
+            "skipped"
+          ],
+          "properties": {
+            "notes": {"type": "integer", "minimum": 0},
+            "lines": {"type": "integer", "minimum": 0},
+            "defects": {"type": "integer", "minimum": 0},
+            "drifted": {"type": "integer", "minimum": 0},
+            "rejected_authors": {"type": "integer", "minimum": 0},
+            "skipped": {
+              "type": "object",
+              "required": ["oversize", "unreadable"],
+              "properties": {
+                "oversize": {"type": "integer", "minimum": 0},
+                "unreadable": {"type": "integer", "minimum": 0}
+              },
+              "additionalProperties": false
+            },
+            "failed_commits": {"type": "integer", "minimum": 0}
+          },
+          "additionalProperties": false
+        },
+        "author": {"$ref": "#/$defs/Author"}
+      },
+      "additionalProperties": false
+    },
+    "Session": {
+      "description": "GET /api/session: who the caller is and what it reaches, as the server established it.",
+      "type": "object",
+      "required": ["api", "server", "mode", "caller", "vaults", "tools"],
+      "properties": {
+        "api": {
+          "description": "The version of this contract the server speaks.",
+          "const": 1
+        },
+        "server": {
+          "type": "object",
+          "required": ["name", "version"],
+          "properties": {"name": {"const": "exograph"}, "version": {"type": "string"}},
+          "additionalProperties": false
+        },
+        "mode": {
+          "description": "local: exograph ui, one person, identity local. hosted: serve --http --ui, the bearer credential names the caller.",
+          "type": "string",
+          "enum": ["local", "hosted"]
+        },
+        "caller": {
+          "type": "object",
+          "required": ["actor", "chain", "identity_trust"],
+          "properties": {
+            "actor": {"type": "string"},
+            "chain": {"type": "array", "items": {"type": "string"}},
+            "identity_trust": {"$ref": "#/$defs/IdentityTrust"}
+          },
+          "additionalProperties": false
+        },
+        "vaults": {
+          "description": "The vaults the caller reads, in text order, and those it writes to, its default first (contract 7.3).",
+          "type": "object",
+          "required": ["read", "write"],
+          "properties": {
+            "read": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}},
+            "write": {"type": "array", "items": {"$ref": "#/$defs/VaultId"}}
+          },
+          "additionalProperties": false
+        },
+        "tools": {
+          "description": "The tools served under /api/<tool>, in the contract's order.",
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "invalid_argument",
+        "not_found",
+        "not_indexed",
+        "ambiguous",
+        "cursor_expired",
+        "stale_checksum",
+        "refused",
+        "invalid_line",
+        "internal"
+      ]
+    },
+    "ErrorBody": {
+      "description": "Every failure: the error body of contract 3.3.",
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": {"$ref": "#/$defs/ErrorCode"},
+            "message": {"type": "string"},
+            "field": {
+              "description": "invalid_argument: the argument refused.",
+              "type": "string"
+            },
+            "candidates": {
+              "description": "ambiguous.",
+              "type": "array",
+              "items": {"$ref": "#/$defs/Loc"}
+            },
+            "checksum": {
+              "description": "stale_checksum: the note's checksum now.",
+              "type": "string"
+            },
+            "index": {"description": "invalid_line.", "type": "integer", "minimum": 0},
+            "reason": {"description": "invalid_line.", "type": "string"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -29,6 +29,7 @@
 //! | [`tools`] | The eight tools |
 //! | [`server`] | The stdio server and its background indexer |
 //! | [`http`] | The hosted server: streamable HTTP behind bearer credentials |
+//! | [`api`] | The web UI and its JSON API over the eight tools (`exograph ui`, `serve --http --ui`) |
 //! | [`clients`] | Registering the stdio server with the MCP clients on a machine (`exograph init`) |
 //!
 //! **Status.** The server, validation, the read-set, the helpers and all eight tools
@@ -36,6 +37,7 @@
 //! under its heading in `docs/ASSUMPTIONS.md`.
 
 pub use crate::vault::anchor;
+pub mod api;
 pub mod clients;
 mod commits;
 pub mod cursor;
@@ -60,6 +62,7 @@ use crate::store::{Lease, Root};
 use crate::util::NoteDate;
 use types::{ReadSet, Role, Verbosity};
 
+pub use api::local::{UiOptions, serve_ui};
 pub use http::serve_http;
 pub use schema::{ToolDef, served, tool_defs};
 pub use server::serve;
