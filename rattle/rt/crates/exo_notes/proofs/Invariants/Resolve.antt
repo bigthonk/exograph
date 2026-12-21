@@ -1,36 +1,44 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Resolve {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.exo_notes_rt.crate.given {𝓁} as given
-from RattleGenerated.Prelude use ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
-from native.List use length
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌++◌
+from native.List use drop, length
+use Rattle.exo_notes_rt.specs.Resolve as rs
 
 abbrev pub resolve-copy_bytes : given.resolve-copy_bytes-given
 resolve-copy_bytes = record {
-  loop-i = λ now. (now.i ≤ length now.s.now) × (length now.out ≡ now.i);
+  loop-i = λ now. (now.i ≤ length now.s.now) × (now.out ++ drop now.i now.s.now ≡ now.s.now);
   loop-i-measure = λ now. length now.s - now.i;
 }
 
-abbrev pub resolve-before_heading : given.resolve-before_heading-given
-resolve-before_heading = record {
-  loop-i = λ now. now.i ≤ length now.target.now;
+abbrev pub resolve-hash_at : given.resolve-hash_at-given
+resolve-hash_at = record {
+  loop-i = λ now. (now.i ≤ length now.target.now)
+      × (rs.hash_from 0 now.target.now ≡ rs.hash_from now.i (drop now.i now.target.now));
   loop-i-measure = λ now. length now.target - now.i;
 }
 
 abbrev pub resolve-file_stem : given.resolve-file_stem-given
 resolve-file_stem = record {
-  loop-i = λ now. (now.i ≤ length now.path.now) × (now.start ≤ length now.path.now);
+  loop-i = λ now. (now.i ≤ length now.path.now) × (now.start ≤ length now.path.now)
+      × (rs.after_slash (drop now.start now.path.now) (drop now.i now.path.now)
+          ≡ rs.after_slash now.path.now now.path.now);
   loop-i-measure = λ now. length now.path - now.i;
 }
 
 abbrev pub resolve-impl-Resolver-by_path : given.resolve-impl-Resolver-by_path-given
 resolve-impl-Resolver-by_path = record {
-  loop-i = λ now. now.i ≤ length now.self.now.paths;
+  loop-i = λ now. (now.i ≤ length now.self.now.paths)
+      × (rs.by_path now.self.now.paths now.path.now
+          ≡ rs.last_path now.i (drop now.i now.self.now.paths) now.path.now now.found);
   loop-i-measure = λ now. length now.self.paths - now.i;
 }
 
 abbrev pub resolve-impl-Resolver-titled : given.resolve-impl-Resolver-titled-given
 resolve-impl-Resolver-titled = record {
-  loop-i = λ now. now.i ≤ length now.self.now.titles;
+  loop-i = λ now. (now.i ≤ length now.self.now.titles)
+      × (now.found ++ rs.equal_from now.i (drop now.i now.self.now.titles) now.title.now
+          ≡ rs.titled now.self.now.titles now.title.now);
   loop-i-measure = λ now. length now.self.titles - now.i;
 }
 
@@ -42,12 +50,16 @@ resolve-impl-Resolver-titled_ignoring_case = record {
 
 abbrev pub resolve-impl-Resolver-first_of : given.resolve-impl-Resolver-first_of-given
 resolve-impl-Resolver-first_of = record {
-  loop-i = λ now. now.i ≤ length now.list.now;
+  loop-i = λ now. (now.i ≤ length now.list.now)
+      × (rs.first_of now.self.now.paths now.list.now now.sources_only
+          ≡ rs.first_of now.self.now.paths (drop now.i now.list.now) now.sources_only);
   loop-i-measure = λ now. length now.list - now.i;
 }
 
 abbrev pub resolve-impl-Resolver-notes_with_stem : given.resolve-impl-Resolver-notes_with_stem-given
 resolve-impl-Resolver-notes_with_stem = record {
-  loop-i = λ now. now.i ≤ length now.self.now.paths;
+  loop-i = λ now. (now.i ≤ length now.self.now.paths)
+      × (now.found ++ rs.stem_from now.i (drop now.i now.self.now.paths) now.stem.now
+          ≡ rs.stemmed now.self.now.paths now.stem.now);
   loop-i-measure = λ now. length now.self.paths - now.i;
 }

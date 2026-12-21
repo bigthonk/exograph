@@ -3,22 +3,23 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Build {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use ◌≡◌
+from RattleGenerated.Prelude use None, [], false, inl, inr, ◌≡◌
 from std.List use append_assoc, append-nil, map, map-append
 from std.Path use subst
 from Rattle.exo_notes_rt.specs.Build use
-    link_rows, link_shape, note_rels, obs_rows, obs_shape, rel_rows, rel_shape
-from native.List use drop_of_length-le
+    link_rows, link_shape, note_rels, obs_rows, obs_shape, rel_rows
+from native.List use drop_of_length-le, get_elem?-eq-get_or, get_or
+from Rattle.exo_notes_rt.crate.proofs.Writes {𝓁} use get_or_past
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_notes_rt.crate.needs {𝓁} use
     build-link_rows-loop-i-preserved-goal, build-link_rows-returns-goal,
     build-note_links-loop-k-preserved-goal, build-note_links-returns-goal,
+    build-note_rows-loop-i-preserved-goal, build-note_rows-returns-goal,
+    build-oversize_rows-loop-i-preserved-goal, build-oversize_rows-returns-goal,
     build-note_obs-loop-k-preserved-goal, build-note_obs-returns-goal,
     build-note_rels-loop-k-preserved-goal, build-note_rels-returns-goal,
     build-obs_rows-loop-i-preserved-goal, build-obs_rows-returns-goal,
-    build-rel_rows-loop-i-preserved-goal, build-rel_rows-returns-goal,
-    build-note_rows-loop-i-preserved-goal, build-note_rows-returns-goal,
-    build-oversize_rows-loop-i-preserved-goal, build-oversize_rows-returns-goal
+    build-rel_rows-loop-i-preserved-goal, build-rel_rows-returns-goal
 
 pub build-note_rows-loop-i-preserved : build-note_rows-loop-i-preserved-goal
 build-note_rows-loop-i-preserved known =
@@ -101,10 +102,21 @@ build-note_obs-returns known =
 pub build-obs_rows-loop-i-preserved : build-obs_rows-loop-i-preserved-goal
 build-obs_rows-loop-i-preserved known =
     let inv = known.loop-i.invariant in
-    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    let i = known.loop-i.i in
+    let written = known.args.written.now in
+    let at = drop_next known.args.notes.now i known.element-notes.is in
     let same = known.note_no-note.ensures.exact known.in_ok-note.field-0 known.in_ok-note.is in
+    let slots : known.match-get.value.now ≡ get_or written i [] =
+      elim known.match-get.branch [
+        | inl way ↦
+            grind (way.value-is, way.deref-slots.ensures.value, way.in-Some.is, known.get.ensures.value,
+                   get_elem?-eq-get_or)
+        | inr way ↦
+            let gone = get_or_past written i [] (rw way.in-None.is at known.get.ensures.value) in
+            grind (way.value-is, way.deref-slots-in-None.ensures.value, known.new-none.ensures.value, gone)
+      ] in
     ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
-    , grind (inv.1, at, same, known.append.ensures.elements, known.i.is,
+    , grind (inv.1, at, same, slots, known.append.ensures.elements, known.i.is,
              known.note_obs-rows.ensures.value, known.deref.ensures.value,
              append_assoc, map-append) )
 
@@ -114,15 +126,25 @@ build-obs_rows-returns known rows same =
     let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
         (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
     let e : known.loop-i.out ≡ rows = cc same in
-    subst (λ r. map obs_shape r ≡ obs_rows 0 known.args.notes.now) e (grind (inv.1, gone, append-nil))
+    subst (λ r. map obs_shape r ≡ obs_rows 0 known.args.notes.now known.args.written.now known.args.entries.now) e
+        (grind (inv.1, gone, append-nil))
 
 pub build-note_rels-loop-k-preserved : build-note_rels-loop-k-preserved-goal
 build-note_rels-loop-k-preserved known =
     let inv = known.loop-k.invariant in
-    let at = drop_next known.args.pointers.now known.loop-k.k known.element-pointers.is in
+    let k = known.loop-k.k in
+    let targets = known.args.targets.now in
+    let at = drop_next known.args.pointers.now k known.element-pointers.is in
     let row = known.rel_of-row.ensures.value known.in_ok-row.field-0 known.in_ok-row.is in
+    let target : known.match-get.target ≡ get_or targets k (None, false) =
+      elim known.match-get.branch [
+        | inl way ↦ grind (way.target-is, way.in-Some.is, known.get.ensures.value, get_elem?-eq-get_or)
+        | inr way ↦
+            let gone = get_or_past targets k (None, false) (rw way.in-None.is at known.get.ensures.value) in
+            grind (way.target-is, gone)
+      ] in
     ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
-    , grind (inv.1, at, known.push.ensures.value, known.k.is, row, append_assoc, map-append) )
+    , grind (inv.1, at, known.push.ensures.value, known.k.is, row, target, append_assoc) )
 
 pub build-note_rels-returns : build-note_rels-returns-goal
 build-note_rels-returns known rows same =
@@ -130,18 +152,29 @@ build-note_rels-returns known rows same =
     let gone = drop_of_length-le known.args.pointers.now {i = known.loop-k.k}
         (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
     let e : known.loop-k.out ≡ rows = cc same in
-    subst (λ r. map rel_shape r ≡ note_rels known.args.note known.args.pointers.now) e
+    subst (λ r. r ≡ note_rels known.args.note 0 known.args.pointers.now known.args.targets.now) e
         (grind (inv.1, gone, append-nil))
 
 pub build-rel_rows-loop-i-preserved : build-rel_rows-loop-i-preserved-goal
 build-rel_rows-loop-i-preserved known =
     let inv = known.loop-i.invariant in
-    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    let i = known.loop-i.i in
+    let targets = known.args.targets.now in
+    let at = drop_next known.args.notes.now i known.element-notes.is in
     let same = known.note_no-note.ensures.exact known.in_ok-note.field-0 known.in_ok-note.is in
     let rows = known.note_rels-rows.ensures.value known.in_ok-rows.field-0 known.in_ok-rows.is in
+    let list : known.match-get.value.now ≡ get_or targets i [] =
+      elim known.match-get.branch [
+        | inl way ↦
+            grind (way.value-is, way.deref-list.ensures.value, way.in-Some.is, known.get.ensures.value,
+                   get_elem?-eq-get_or)
+        | inr way ↦
+            let gone = get_or_past targets i [] (rw way.in-None.is at known.get.ensures.value) in
+            grind (way.value-is, way.deref-list-in-None.ensures.value, known.new-none.ensures.value, gone)
+      ] in
     ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
-    , grind (inv.1, at, same, rows, known.append.ensures.elements, known.i.is,
-             known.deref.ensures.value, append_assoc, map-append) )
+    , grind (inv.1, at, same, rows, list, known.append.ensures.elements, known.i.is,
+             known.deref.ensures.value, append_assoc) )
 
 pub build-rel_rows-returns : build-rel_rows-returns-goal
 build-rel_rows-returns known rows same =
@@ -149,4 +182,4 @@ build-rel_rows-returns known rows same =
     let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
         (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
     let e : known.loop-i.out ≡ rows = cc same in
-    subst (λ r. map rel_shape r ≡ rel_rows 0 known.args.notes.now) e (grind (inv.1, gone, append-nil))
+    subst (λ r. r ≡ rel_rows 0 known.args.notes.now known.args.targets.now) e (grind (inv.1, gone, append-nil))

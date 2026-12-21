@@ -157,3 +157,9 @@ check-step text ends i before cur end pos lt hb hc he cmp =
     let back : i ≡ (i - 1) + 1 = omega in
     let prev : cur ≡ get_or ends (i - 1) 0 = hc ∙ ap (start ends) back ∙ start-next ends (i - 1) in
     rw (at-eq text ends (i - 1) (omega), at-eq text ends i lt, ← hb, ← prev, ← hc, ← he) cmp
+
+-- A Bool that holds just when two byte strings are equal is their `list_eqb`.
+pub eq_is_list_eqb : (r : Bool) (a b : List ℕ) → ((r ≡ true) ↔ (a ≡ b)) → r ≡ list_eqb a b
+eq_is_list_eqb true a b h = sym (subst (λ c. list_eqb a c ≡ true) (h.0 refl) (list_eqb-refl a))
+eq_is_list_eqb false a b h =
+    sym (not_true (list_eqb a b) (λ t. clash {b = false} (h.1 (list_eqb-sound a b t)) refl))

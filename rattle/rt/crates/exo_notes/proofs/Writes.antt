@@ -1,0 +1,1049 @@
+-- Goals of src/build.rt about which writes land, which lines each put there, and where
+-- pointers go, that the default tactic does not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Writes {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, inl, inr, refl, true, ℕ, ◌+◌, ◌-◌, ◌++◌, ◌<◌, ◌≡◌, ◌≤◌,
+    ◌∷◌, ◌⊎◌
+from std.List use append_assoc, append-nil, map, map-append
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use drop, drop-append_of_le, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length, length-take, lengths, take,
+    take_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Str.Pattern use TrimsEnd
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exo_notes_rt.crate.proofs.Trim use trims_end_once
+from Rattle.exo_notes_rt.specs.Drift use cons_head, lines_of, split_nl
+from Rattle.exo_notes_rt.crate.proofs.Order use eq_is_list_eqb, not_true
+use Rattle.exo_notes_rt.specs.Writes as wr
+from Rattle.exo_write_rt.types use logline-Entry as Entry
+from Rattle.exo_notes_rt.types use build-NoteRef as NoteRef
+use Rattle.exo_notes_rt.specs.Resolve as rs
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    build-same_opt_text-returns-clause-is-goal,
+    build-same_texts-returns-then-len-len-goal, build-same_texts-returns-then-not-same_text-goal,
+    build-same_texts-loop-k-preserved-goal,
+    build-found_before-returns-then-same_text-goal, build-found_before-loop-i-preserved-goal,
+    build-witnessed-returns-goal,
+    build-witnessed_all-loop-i-preserved-goal, build-witnessed_all-returns-goal,
+    build-same_group-returns-goal,
+    build-group_seen-returns-then-same_group-goal, build-group_seen-loop-i-preserved-goal,
+    build-candidates_of-loop-i-preserved-goal, build-candidates_of-returns-goal,
+    build-retried-returns-then-same_texts-goal, build-retried-loop-j-preserved-goal,
+    build-possible_writes-loop-i-preserved-goal, build-possible_writes-returns-goal,
+    build-trimmed-returns-goal, build-line_text-returns-goal,
+    build-note_lines-loop-i-preserved-goal, build-note_lines-returns-goal,
+    build-names_note-returns-then-same_text-goal, build-names_note-loop-i-preserved-goal,
+    build-notes_lines-loop-i-preserved-goal, build-notes_lines-returns-goal,
+    build-holds_text-returns-then-same_text-goal, build-holds_text-loop-i-preserved-goal,
+    build-some_line_in-returns-then-holds_text-goal, build-some_line_in-loop-i-preserved-goal,
+    build-written_note-returns-goal,
+    build-id_landed-returns-then-same_text-goal, build-id_landed-loop-t-preserved-goal,
+    build-landed_writes-loop-i-preserved-goal,
+    build-claim-loop-k-preserved-goal, build-claim-returns-goal,
+    build-claim_entry-loop-q-preserved-goal, build-no_claims-loop-k-preserved-goal,
+    build-note_claims-loop-t-preserved-goal, build-all_claims-loop-i-preserved-goal,
+    build-all_claims-returns-goal,
+    build-holds_line-returns-then-same_text-goal, build-holds_line-loop-k-preserved-goal,
+    build-holder_of-returns-then-holds-goal, build-holder_of-loop-k-preserved-goal,
+    build-note_targets-loop-k-preserved-goal, build-note_targets-returns-goal,
+    build-all_targets-loop-i-preserved-goal, build-all_targets-returns-goal,
+    build-resolver_of-loop-i-preserved-goal, build-resolver_of-returns-goal,
+    build-sums_of-loop-i-preserved-goal, build-sums_of-returns-goal,
+    build-write_of-returns-goal
+
+-- Texts of different lengths differ.
+texts_eqb-length : (a b : List (List ℕ)) → (length a ≡ length b → ⊥) → wr.texts_eqb a b ≡ false
+texts_eqb-length [] [] differ = absurd (differ refl)
+texts_eqb-length [] (_ ∷ _) _ = refl
+texts_eqb-length (_ ∷ _) [] _ = refl
+texts_eqb-length (x ∷ xs) (y ∷ ys) differ =
+    grind (texts_eqb-length xs ys (λ same. differ (grind same)))
+
+-- Nothing is at or past the end of a list.
+pub past_end : {A : Type 0} (xs : List A) (n : ℕ) → (n < length xs → ⊥) → get_elem? xs n ≡ None
+past_end [] n _ = refl
+past_end (_ ∷ _) zero outside = absurd (outside (grind lengths))
+past_end (_ ∷ xs) (suc n) outside = past_end xs n (λ lt. outside (grind (lengths, lt)))
+
+-- An index below the length names an element.
+at_or_past : {A : Type 0} (xs : List A) (n : ℕ) → n < length xs → (x : A) × (get_elem? xs n ≡ Some x)
+at_or_past [] n below = absurd (grind (lengths, below))
+at_or_past (x ∷ _) zero _ = (x, refl)
+at_or_past (_ ∷ xs) (suc n) below = at_or_past xs n (grind (lengths, below))
+
+-- Past the end of a list, `get_or` gives the default.
+pub get_or_past : {A : Type 0} (xs : List A) (n : ℕ) (d : A) → (n < length xs → ⊥) → get_or xs n d ≡ d
+get_or_past [] n d _ = refl
+get_or_past (_ ∷ _) zero d outside = absurd (outside (grind lengths))
+get_or_past (_ ∷ xs) (suc n) d outside = get_or_past xs n d (λ lt. outside (grind (lengths, lt)))
+
+some_line_in-nil : (f : List ℕ → List ℕ) (ls : List (List ℕ)) → wr.some_line_in f ls [] ≡ false
+some_line_in-nil f [] = refl
+some_line_in-nil f (l ∷ rest) = grind (some_line_in-nil f rest)
+
+pub build-same_opt_text-returns-clause-is : build-same_opt_text-returns-clause-is-goal
+build-same_opt_text-returns-clause-is known =
+    elim known.after-match.branch [
+      | inl way ↦
+          let same = eq_is_list_eqb way.same_text.result way.deref.result.now way.deref-in-Some.result.now
+              way.same_text.ensures.value in
+          grind (way.value-is, way.in-Some.is, way.in-Some-2.is, way.deref.ensures.value,
+                 way.deref-in-Some.ensures.value, same)
+      | inr (inl way) ↦ grind (way.value-is, way.in-None-2.is, way.in-None-3.is)
+      | inr (inr way) ↦
+          elim way.match.branch [
+            | inl w ↦ grind (way.value-is, w.in-Some.is, w.in-None.is)
+            | inr w ↦ grind (way.value-is, w.in-None-2.is, w.in-Some-3.is)
+          ]
+    ]
+
+pub build-same_texts-returns-then-len-len : build-same_texts-returns-then-len-len-goal
+build-same_texts-returns-then-len-len known =
+    sym (texts_eqb-length known.args.a.now known.args.b.now
+      (λ same. known.if-len-len.is (grind (same, known.len.ensures.value, known.len-2.ensures.value))))
+
+pub build-same_texts-returns-then-not-same_text : build-same_texts-returns-then-not-same_text-goal
+build-same_texts-returns-then-not-same_text known =
+    let inv = known.loop-k.invariant in
+    let at_a = drop_next known.args.a.now known.loop-k.k known.element-a.is in
+    let at_b = drop_next known.args.b.now known.loop-k.k known.element-b.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.deref-2.result.now
+        known.same_text.ensures.value in
+    grind (inv.2, at_a, at_b, same, known.if-not-same_text.is, known.deref.ensures.value,
+           known.deref-2.ensures.value)
+
+pub build-same_texts-loop-k-preserved : build-same_texts-loop-k-preserved-goal
+build-same_texts-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at_a = drop_next known.args.a.now known.loop-k.k known.element-a.is in
+    let at_b = drop_next known.args.b.now known.loop-k.k known.element-b.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.deref-2.result.now
+        known.same_text.ensures.value in
+    ( omega (inv.0, known.loop-k-test.is, known.len-3.ensures.value, known.k.is)
+    , inv.1
+    , grind (inv.2, at_a, at_b, same, known.if-not-same_text.is, known.deref.ensures.value,
+             known.deref-2.ensures.value, known.k.is) )
+
+pub build-found_before-returns-then-same_text : build-found_before-returns-then-same_text-goal
+build-found_before-returns-then-same_text known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.entries.now known.loop-i.i known.element-entries.is in
+    let note = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.note.now
+        known.same_text.ensures.value in
+    let sum = eq_is_list_eqb known.same_text-in-Some.result known.deref-in-Some.result.now known.args.sum.now
+        known.same_text-in-Some.ensures.value in
+    grind (inv.1, at, note, sum, known.if-same_text.is, known.if-same_text-in-Some.is, known.in-Some.is,
+           known.deref.ensures.value, known.deref-in-Some.ensures.value)
+
+pub build-found_before-loop-i-preserved : build-found_before-loop-i-preserved-goal
+build-found_before-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.entries.now known.loop-i.i known.element-entries.is in
+    let note = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.note.now
+        known.same_text.ensures.value in
+    let step : known.i.result ≤ length known.args.entries.now =
+      omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is) in
+    elim known.if-same_text.branch [
+      | inl way ↦
+          elim way.after-match-before.branch [
+            | inl w ↦
+                let sum = eq_is_list_eqb w.same_text-in-Some.result w.deref-in-Some.result.now
+                    known.args.sum.now w.same_text-in-Some.ensures.value in
+                ( step
+                , grind (inv.1, at, note, sum, way.if-same_text.is, w.if-same_text-in-Some.is, w.in-Some.is,
+                         known.deref.ensures.value, w.deref-in-Some.ensures.value, known.i.is) )
+            | inr w ↦
+                ( step
+                , grind (inv.1, at, note, way.if-same_text.is, w.in-None.is, known.deref.ensures.value,
+                         known.i.is) )
+          ]
+      | inr way ↦
+          ( step, grind (inv.1, at, note, way.if-same_text.is, known.deref.ensures.value, known.i.is) )
+    ]
+
+pub build-witnessed-returns : build-witnessed-returns-goal
+build-witnessed-returns known =
+    let now_is : known.match-by_path.now_is
+        ≡ wr.sum_is known.args.sums.now known.by_path.result known.in-Some.field-0 =
+      elim known.match-by_path.branch [
+        | inl way ↦
+            elim way.match-get.branch [
+              | inl w ↦
+                  let same = eq_is_list_eqb w.same_text-now_is.result w.deref.result.now
+                      w.deref-in-Some.result.now w.same_text-now_is.ensures.value in
+                  grind (way.now_is-is, w.now_is-is, same, way.in-Some-by_path.is, w.in-Some-get.is,
+                         way.get.ensures.value, w.deref.ensures.value, w.deref-in-Some.ensures.value)
+              | inr w ↦
+                  let gone = past_end known.args.sums.now way.in-Some-by_path.field-0
+                      (rw w.in-None-get.is at way.get.ensures.value) in
+                  grind (way.now_is-is, w.now_is-is, way.in-Some-by_path.is, gone)
+            ]
+        | inr way ↦ grind (way.now_is-is, way.in-None-by_path.is)
+      ] in
+    elim known.after-if-now_is.branch [
+      | inl way ↦
+          elim way.after-if-now_is-2.branch [
+            | inl w ↦
+                grind (way.value-is, w.if-now_is.is, now_is, known.in-Some.is, known.by_path.ensures.value,
+                       known.as_bytes.ensures.same)
+            | inr w ↦
+                grind (way.value-is, w.if-now_is.is, now_is, known.in-Some.is, known.by_path.ensures.value,
+                       known.as_bytes.ensures.same, w.found_before.ensures.value, w.if-found_before.is,
+                       w.deref-else-now_is.ensures.value, w.deref-else-now_is-2.ensures.value)
+          ]
+      | inr way ↦
+          grind (way.value-is, way.if-now_is.is, now_is, known.in-Some.is, known.by_path.ensures.value,
+                 known.as_bytes.ensures.same, way.found_before.ensures.value, way.if-found_before.is,
+                 way.deref-else-now_is.ensures.value, way.deref-else-now_is-2.ensures.value)
+    ]
+
+-- The zipped functions of the model give nothing once a list runs out.
+cands-nil : (es : List Entry) (ws : List Bool) (fs : List Entry) → wr.cands es ws fs [] ≡ []
+cands-nil es ws [] = refl
+cands-nil es ws (_ ∷ _) = refl
+
+poss-nil : (fs : List Entry) → wr.poss fs [] ≡ []
+poss-nil [] = refl
+poss-nil (_ ∷ _) = refl
+
+pub build-witnessed_all-loop-i-preserved : build-witnessed_all-loop-i-preserved-goal
+build-witnessed_all-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.entries.now known.loop-i.i known.element-entries.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , grind (inv.1, at, known.push.ensures.value, known.i.is, known.witnessed.ensures.value, append_assoc) )
+
+pub build-witnessed_all-returns : build-witnessed_all-returns-goal
+build-witnessed_all-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.entries.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub build-same_group-returns : build-same_group-returns-goal
+build-same_group-returns known =
+    let note = eq_is_list_eqb known.same_text.result known.deref.result.now known.deref-2.result.now
+        known.same_text.ensures.value in
+    elim known.after-if-same_text.branch [
+      | inl way ↦
+          grind (way.value-is, way.if-same_text.is, way.if-same_opt_text.is, way.same_opt_text.ensures.is,
+                 note, known.deref.ensures.value, known.deref-2.ensures.value)
+      | inr way ↦
+          elim way.not-then-same_text.branch [
+            | inl w ↦
+                grind (way.value-is, w.if-same_text.is, note, known.deref.ensures.value,
+                       known.deref-2.ensures.value)
+            | inr w ↦
+                grind (way.value-is, w.if-same_text.is, w.if-same_opt_text.is, w.same_opt_text.ensures.is,
+                       note, known.deref.ensures.value, known.deref-2.ensures.value)
+          ]
+    ]
+
+pub build-group_seen-returns-then-same_group : build-group_seen-returns-then-same_group-goal
+build-group_seen-returns-then-same_group known =
+    let inv = known.loop-i.invariant in
+    let at_e = drop_next known.args.entries.now known.loop-i.i known.element-entries.is in
+    let at_s = drop_next known.args.seen.now known.loop-i.i known.element-seen.is in
+    grind (inv.1, at_e, at_s, known.if-seen.is, known.same_group.ensures.value, known.if-same_group.is)
+
+pub build-group_seen-loop-i-preserved : build-group_seen-loop-i-preserved-goal
+build-group_seen-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at_s = drop_next known.args.seen.now known.loop-i.i known.element-seen.is in
+    let step : known.i.result ≤ known.if-len-len.n = omega (known.loop-i-test.is, known.i.is) in
+    elim known.not-then-seen.branch [
+      | inl way ↦
+          let bound : known.loop-i.i < length known.args.entries.now =
+            elim known.if-len-len.branch [
+              | inl w ↦ omega (known.loop-i-test.is, w.n-is, w.len-n.ensures.value)
+              | inr w ↦ omega (known.loop-i-test.is, w.n-is, w.len-n-else-len-len.ensures.value, w.if-len-len.is,
+                               known.len.ensures.value, known.len-2.ensures.value)
+            ] in
+          let at_e = drop_next known.args.entries.now known.loop-i.i
+              (at_or_past known.args.entries.now known.loop-i.i bound).1 in
+          (step, grind (inv.1, at_e, at_s, way.if-seen.is, known.i.is))
+      | inr way ↦
+          let at_e = drop_next known.args.entries.now known.loop-i.i way.element-entries.is in
+          (step, grind (inv.1, at_e, at_s, way.if-seen.is, way.same_group.ensures.value, way.if-same_group.is,
+                        known.i.is))
+    ]
+
+pub build-candidates_of-loop-i-preserved : build-candidates_of-loop-i-preserved-goal
+build-candidates_of-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at_s = drop_next known.args.seen.now known.loop-i.i known.element-seen.is in
+    let step : known.i.result ≤ known.if-len-len.n = omega (known.loop-i-test.is, known.i.is) in
+    elim known.after-if-seen.branch [
+      | inl way ↦
+          elim way.after-if-seen-2.branch [
+            | inl w ↦
+                let bound : known.loop-i.i < length known.args.entries.now =
+                  elim known.if-len-len.branch [
+                    | inl v ↦ omega (known.loop-i-test.is, v.n-is, v.len-n.ensures.value)
+                    | inr v ↦ omega (known.loop-i-test.is, v.n-is, v.len-n-else-len-len.ensures.value,
+                                     v.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+                  ] in
+                let at_e = drop_next known.args.entries.now known.loop-i.i
+                    (at_or_past known.args.entries.now known.loop-i.i bound).1 in
+                (step, grind (inv.1, at_e, at_s, w.if-seen.is, way.value-is, known.push.ensures.value,
+                              known.i.is, append_assoc))
+            | inr w ↦
+                let at_e = drop_next known.args.entries.now known.loop-i.i w.element-entries.is in
+                (step, grind (inv.1, at_e, at_s, w.if-seen.is, way.value-is, w.group_seen.ensures.value,
+                              w.if-not-group_seen.is, known.push.ensures.value, known.i.is, append_assoc))
+          ]
+      | inr way ↦
+          let at_e = drop_next known.args.entries.now known.loop-i.i way.element-entries.is in
+          (step, grind (inv.1, at_e, at_s, way.if-seen.is, way.value-is, way.group_seen.ensures.value,
+                        way.if-not-group_seen.is, known.push.ensures.value, known.i.is, append_assoc))
+    ]
+
+pub build-candidates_of-returns : build-candidates_of-returns-goal
+build-candidates_of-returns known =
+    let inv = known.loop-i.invariant in
+    elim known.if-len-len.branch [
+      | inl w ↦
+          let gone = drop_of_length-le known.args.entries.now {i = known.loop-i.i}
+              (omega (inv.0, known.loop-i-test.is, w.n-is, w.len-n.ensures.value)) in
+          grind (inv.1, gone, append-nil)
+      | inr w ↦
+          let gone = drop_of_length-le known.args.seen.now {i = known.loop-i.i}
+              (omega (inv.0, known.loop-i-test.is, w.n-is, w.len-n-else-len-len.ensures.value)) in
+          grind (inv.1, gone, append-nil,
+                 cands-nil known.args.entries.now known.args.seen.now (drop known.loop-i.i known.args.entries.now))
+    ]
+
+pub build-retried-returns-then-same_texts : build-retried-returns-then-same_texts-goal
+build-retried-returns-then-same_texts known =
+    let inv = known.loop-j.invariant in
+    let at_e = drop_next known.args.entries.now known.loop-j.j known.element-entries.is in
+    let at_c = drop_next known.args.cands.now known.loop-j.j known.element-cands.is in
+    grind (inv.1, at_e, at_c, known.if-cands.is, known.same_group.ensures.value, known.if-same_group.is,
+           known.same_opt_text.ensures.is, known.if-same_opt_text.is, known.same_texts.ensures.value,
+           known.if-same_texts.is, known.deref.ensures.value, known.deref-then-same_opt_text.ensures.value)
+
+pub build-retried-loop-j-preserved : build-retried-loop-j-preserved-goal
+build-retried-loop-j-preserved known =
+    let inv = known.loop-j.invariant in
+    let at_e = drop_next known.args.entries.now known.loop-j.j known.element-entries.is in
+    let at_c = drop_next known.args.cands.now known.loop-j.j known.element-cands.is in
+    let step : known.args.k + 1 ≤ known.j-2.result = omega (inv.0, known.j-2.is) in
+    elim known.not-then-cands.branch [
+      | inl way ↦ (step, grind (inv.1, at_e, at_c, way.if-cands.is, known.j-2.is))
+      | inr (inl way) ↦
+          (step, grind (inv.1, at_e, at_c, way.if-cands.is, way.same_group.ensures.value, way.if-same_group.is,
+                        known.j-2.is))
+      | inr (inr (inl way)) ↦
+          (step, grind (inv.1, at_e, at_c, way.if-cands.is, way.same_group.ensures.value, way.if-same_group.is,
+                        way.same_opt_text.ensures.is, way.if-same_opt_text.is, known.j-2.is))
+      | inr (inr (inr way)) ↦
+          (step, grind (inv.1, at_e, at_c, way.if-cands.is, way.same_group.ensures.value, way.if-same_group.is,
+                        way.same_opt_text.ensures.is, way.if-same_opt_text.is, way.same_texts.ensures.value,
+                        way.if-same_texts.is, way.deref.ensures.value,
+                        way.deref-then-same_opt_text.ensures.value, known.j-2.is))
+    ]
+
+pub build-possible_writes-loop-i-preserved : build-possible_writes-loop-i-preserved-goal
+build-possible_writes-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at_c = drop_next known.deref-2.result.now known.loop-i.i known.element-value.is in
+    let step : known.i.result ≤ known.if-len-len.n = omega (known.loop-i-test.is, known.i.is) in
+    elim known.after-if-deref.branch [
+      | inl way ↦
+          let at_e = drop_next known.args.entries.now known.loop-i.i way.element-entries.is in
+          (step, grind (inv.1, at_e, at_c, way.if-deref.is, way.value-is, way.retried.ensures.value,
+                        way.if-not-retried.is, way.deref-then-deref.ensures.value, known.deref-2.ensures.value,
+                        known.push.ensures.value, known.i.is, append_assoc))
+      | inr way ↦
+          elim way.not-then-deref.branch [
+            | inl w ↦
+                let bound : known.loop-i.i < length known.args.entries.now =
+                  elim known.if-len-len.branch [
+                    | inl v ↦ omega (known.loop-i-test.is, v.n-is, v.len-n.ensures.value)
+                    | inr v ↦ omega (known.loop-i-test.is, v.n-is, v.len-n-else-len-len.ensures.value,
+                                     v.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+                  ] in
+                let at_e = drop_next known.args.entries.now known.loop-i.i
+                    (at_or_past known.args.entries.now known.loop-i.i bound).1 in
+                (step, grind (inv.1, at_e, at_c, w.if-deref.is, way.value-is, known.deref-2.ensures.value,
+                              known.push.ensures.value, known.i.is, append_assoc))
+            | inr w ↦
+                let at_e = drop_next known.args.entries.now known.loop-i.i w.element-entries.is in
+                (step, grind (inv.1, at_e, at_c, w.if-deref.is, way.value-is, w.retried.ensures.value,
+                              w.if-not-retried.is, w.deref-then-deref.ensures.value, known.deref-2.ensures.value,
+                              known.push.ensures.value, known.i.is, append_assoc))
+          ]
+    ]
+
+pub build-possible_writes-returns : build-possible_writes-returns-goal
+build-possible_writes-returns known =
+    let inv = known.loop-i.invariant in
+    let cands = known.candidates_of-cands.ensures.value in
+    elim known.if-len-len.branch [
+      | inl w ↦
+          let gone = drop_of_length-le known.args.entries.now {i = known.loop-i.i}
+              (omega (inv.0, known.loop-i-test.is, w.n-is, w.len-n.ensures.value)) in
+          grind (inv.1, gone, append-nil, cands, known.deref.ensures.value, known.witnessed_all-seen.ensures.value)
+      | inr w ↦
+          let gone = drop_of_length-le known.candidates_of-cands.result {i = known.loop-i.i}
+              (omega (inv.0, known.loop-i-test.is, w.n-is, w.len-n-else-len-len.ensures.value)) in
+          grind (inv.1, gone, append-nil, cands, known.deref.ensures.value, known.witnessed_all-seen.ensures.value,
+                 poss-nil (drop known.loop-i.i known.args.entries.now))
+    ]
+
+
+-- ---- The lines of a note
+
+-- What a UTF-8 text is trimmed to at its end by `str::trim_end` is what any `trim_end`
+-- that keeps to the law gives.
+trimmed_end : (f : List ℕ → List ℕ) → rs.TrimEndLaw f → (whole kept : List ℕ)
+    → is_utf8 whole ≡ true → TrimsEnd is_whitespace whole kept → kept ≡ f whole
+trimmed_end f law whole kept text h = trims_end_once is_whitespace whole kept (f whole) h (law whole text)
+
+prefix_cons : (front : List ℕ) (b : ℕ) (xs : List (List ℕ))
+    → wr.prefix_head front (cons_head b xs) ≡ wr.prefix_head (front ++ [ b ]) xs
+prefix_cons front b [] = refl
+prefix_cons front b (h ∷ rest) = ap (λ x. x ∷ rest) (sym (append_assoc front [ b ] h))
+
+-- A byte that is not a line feed goes on the line being cut.
+prefix_byte : (front : List ℕ) (b : ℕ) (rest : List ℕ) → (b ≡ 10 → ⊥)
+    → wr.prefix_head front (split_nl (b ∷ rest)) ≡ wr.prefix_head (front ++ [ b ]) (split_nl rest)
+prefix_byte front b rest other = grind (prefix_cons front b (split_nl rest), other)
+
+-- A line feed ends the line being cut.
+prefix_feed : (front : List ℕ) (rest : List ℕ)
+    → wr.prefix_head front (split_nl (10 ∷ rest)) ≡ front ∷ split_nl rest
+prefix_feed front rest = grind (append-nil front)
+
+-- `split_nl` gives a line at least.
+prefix_none : (rest : List ℕ) → wr.prefix_head [] (split_nl rest) ≡ split_nl rest
+prefix_none [] = refl
+prefix_none (b ∷ rest) = grind (prefix_none rest)
+
+-- A line of texts that are all UTF-8 is UTF-8.
+all_text_at : (xs : List (List ℕ)) (s : List ℕ) (ys : List (List ℕ))
+    → wr.all_text (xs ++ s ∷ ys) ≡ true → is_utf8 s ≡ true
+all_text_at [] s ys all = grind all
+all_text_at (x ∷ xs) s ys all = all_text_at xs s ys (grind all)
+
+pub build-trimmed-returns : build-trimmed-returns-goal
+build-trimmed-returns known f law =
+    trimmed_end f law known.args.line.now known.trim_end.result.now
+      (test_in known.as_bytes-_text.ensures.is_utf8) known.trim_end.ensures.value
+
+pub build-line_text-returns : build-line_text-returns-goal
+build-line_text-returns known f law text =
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let ok = rw way.in-Ok.is at known.from_utf8.ensures.value in
+          let kept = trimmed_end f law known.args.raw.now way.trim_end.result.now text
+              (subst (λ t. TrimsEnd is_whitespace t way.trim_end.result.now) ok.1 way.trim_end.ensures.value) in
+          grind (way.value-is, way.from.ensures.value, kept)
+      | inr way ↦
+          let never : IsUtf8 known.args.raw.now → ⊥ = rw way.in-Err.is at known.from_utf8.ensures.value in
+          absurd (never (test_out known.args.raw.now text))
+    ]
+
+pub build-note_lines-loop-i-preserved : build-note_lines-loop-i-preserved-goal
+build-note_lines-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let body = known.if-bytes-eq10.value.now in
+    let i = known.loop-i.i in
+    let start = known.loop-i.start in
+    let at = drop_next body i known.element-body.is in
+    let grown : drop start (take (i + 1) body) ≡ drop start (take i body) ++ [ known.element-body.value ] =
+      ap (drop start) (take_next body i known.element-body.is)
+      ∙ drop-append_of_le start (take i body) [ known.element-body.value ]
+          (omega (inv.0, length-take i body, known.loop-i-test.is, known.len.ensures.value)) in
+    elim known.if-body-eq10.branch [
+      | inl way ↦
+          ( omega (way.start-is, way.start.is, known.i.is)
+          , omega (known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , inv.2
+          , λ f law all.
+              let (raw, out, cut) = inv.3 f law all in
+              let seg = drop start (take i body) in
+              let parts : raw ++ seg ∷ split_nl (drop (i + 1) body) ≡ split_nl body =
+                grind (cut, at, way.if-body-eq10.is, prefix_feed seg (drop (i + 1) body)) in
+              let text = all_text_at raw seg (split_nl (drop (i + 1) body))
+                  (grind (parts, all, inv.2)) in
+              let line = way.line_text.ensures.value f law (grind (text, way.index.ensures.value)) in
+              ( raw ++ [ seg ]
+              , grind (way.out-is, way.push.ensures.value, out, line, way.index.ensures.value, map-append)
+              , let empty : drop (i + 1) (take (i + 1) body) ≡ [] =
+                  drop_of_length-le (take (i + 1) body) {i = i + 1} (omega (length-take (i + 1) body)) in
+                let next : known.if-body-eq10.start ≡ i + 1 = omega (way.start-is, way.start.is) in
+                let moved : known.i.result ≡ i + 1 = known.i.is in
+                rw (next, moved) (grind (parts, empty, prefix_none (drop (i + 1) body), append_assoc)) ) )
+      | inr way ↦
+          ( omega (way.start-is, inv.0, known.i.is)
+          , omega (known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , inv.2
+          , λ f law all.
+              let (raw, out, cut) = inv.3 f law all in
+              ( raw
+              , grind (way.out-is, out)
+              , grind (cut, at, way.start-is, known.i.is, grown,
+                       prefix_byte (drop start (take i body)) known.element-body.value (drop (i + 1) body)
+                         way.if-body-eq10.is) ) )
+    ]
+
+pub build-note_lines-returns : build-note_lines-returns-goal
+build-note_lines-returns known f law all =
+    let inv = known.loop-i.invariant in
+    let body = known.if-bytes-eq10.value.now in
+    let i = known.loop-i.i in
+    let start = known.loop-i.start in
+    let (raw, out, cut) = inv.3 f law all in
+    let ended : i ≡ length body = omega (inv.1, known.loop-i-test.is, known.len.ensures.value) in
+    let gone = drop_of_length-le body {i = i} (omega (ended)) in
+    let whole = take_of_length-le body {i = i} (omega (ended)) in
+    let seg = drop start body in
+    let parts : raw ++ [ seg ] ≡ split_nl body = grind (cut, gone, whole, append-nil) in
+    let text = all_text_at raw seg [] (grind (parts, all, inv.2)) in
+    let line = known.line_text-2.ensures.value f law (grind (text, known.index-2.ensures.value)) in
+    grind (known.push-2.ensures.value, out, line, known.index-2.ensures.value, map-append, parts, inv.2)
+
+-- ---- The lines of the notes; lookups
+
+-- A note the pass reads the lines of has lines that are UTF-8, if all such notes do.
+lines_text_at : (es : List Entry) (ns : List NoteRef) (i : ℕ) (n : NoteRef)
+    → wr.lines_text es ns ≡ true → get_elem? ns i ≡ Some n → wr.wants es n ≡ true
+    → wr.all_text (lines_of n.doc.now.bytes) ≡ true
+lines_text_at es [] i n _ found _ = absurd (grind found)
+lines_text_at es (m ∷ ms) zero n all found wanted = grind (all, found, wanted)
+lines_text_at es (m ∷ ms) (suc i) n all found wanted = lines_text_at es ms i n (grind all) found wanted
+
+pub build-names_note-returns-then-same_text : build-names_note-returns-then-same_text-goal
+build-names_note-returns-then-same_text known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.entries.now known.loop-i.i known.element-entries.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.path.now
+        known.same_text.ensures.value in
+    grind (inv.1, at, same, known.if-same_text.is, known.deref.ensures.value)
+
+pub build-names_note-loop-i-preserved : build-names_note-loop-i-preserved-goal
+build-names_note-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.entries.now known.loop-i.i known.element-entries.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.path.now
+        known.same_text.ensures.value in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, same, known.if-same_text.is, known.deref.ensures.value, known.i.is) )
+
+pub build-notes_lines-loop-i-preserved : build-notes_lines-loop-i-preserved-goal
+build-notes_lines-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.notes.now known.loop-i.i known.element-notes.is in
+    let step : known.i.result ≤ length known.args.notes.now =
+      omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is) in
+    elim known.after-if-is_derived.branch [
+      | inl way ↦
+          ( step
+          , λ f law all.
+              let wanted : wr.wants known.args.entries.now known.element-notes.value ≡ true =
+                grind (way.if-is_derived.is, known.is_derived.ensures.value, way.if-names_note.is,
+                       way.names_note.ensures.value) in
+              let text = lines_text_at known.args.entries.now known.args.notes.now known.loop-i.i
+                  known.element-notes.value all known.element-notes.is wanted in
+              let lines = way.note_lines.ensures.value f law (grind (text, way.deref.ensures.value)) in
+              grind (inv.1 f law all, at, wanted, lines, way.deref.ensures.value, way.out-is,
+                     way.push.ensures.value, known.i.is, append_assoc) )
+      | inr way ↦
+          ( step
+          , λ f law all.
+              let unwanted : wr.wants known.args.entries.now known.element-notes.value ≡ false =
+                elim way.not-then-is_derived.branch [
+                  | inl w ↦ grind (w.if-is_derived.is, known.is_derived.ensures.value)
+                  | inr w ↦ grind (w.if-is_derived.is, known.is_derived.ensures.value, w.if-names_note.is,
+                                   w.names_note.ensures.value)
+                ] in
+              grind (inv.1 f law all, at, unwanted, way.new.ensures.value, way.out-is,
+                     way.push-else-is_derived.ensures.value, known.i.is, append_assoc) )
+    ]
+
+pub build-notes_lines-returns : build-notes_lines-returns-goal
+build-notes_lines-returns known f law all =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value)) in
+    grind (inv.1 f law all, gone, append-nil)
+
+pub build-holds_text-returns-then-same_text : build-holds_text-returns-then-same_text-goal
+build-holds_text-returns-then-same_text known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.lines.now known.loop-i.i known.element-lines.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.text.now
+        known.same_text.ensures.value in
+    grind (inv.1, at, same, known.if-same_text.is, known.deref.ensures.value)
+
+pub build-holds_text-loop-i-preserved : build-holds_text-loop-i-preserved-goal
+build-holds_text-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.lines.now known.loop-i.i known.element-lines.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.text.now
+        known.same_text.ensures.value in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, same, known.if-same_text.is, known.deref.ensures.value, known.i.is) )
+
+pub build-some_line_in-returns-then-holds_text : build-some_line_in-returns-then-holds_text-goal
+build-some_line_in-returns-then-holds_text known f law =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.deref.result.now known.loop-i.i known.element-value.is in
+    grind (inv.1 f law, at, known.deref.ensures.value, known.deref-2.ensures.value,
+           known.trimmed.ensures.value f law, known.holds_text.ensures.value, known.if-holds_text.is)
+
+pub build-some_line_in-loop-i-preserved : build-some_line_in-loop-i-preserved-goal
+build-some_line_in-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.deref.result.now known.loop-i.i known.element-value.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , λ f law.
+        grind (inv.1 f law, at, known.deref.ensures.value, known.deref-2.ensures.value,
+               known.trimmed.ensures.value f law, known.holds_text.ensures.value, known.if-holds_text.is,
+               known.i.is) )
+
+pub build-written_note-returns : build-written_note-returns-goal
+build-written_note-returns known =
+    let path : known.by_path.result ≡ rs.by_path known.args.resolver.now.paths known.args.entry.now.note =
+      grind (known.by_path.ensures.value, known.as_bytes.ensures.same) in
+    elim known.match-by_path.branch [
+      | inl way ↦
+          elim way.match-get.branch [
+            | inl w ↦
+                elim w.if-is_derived.branch [
+                  | inl v ↦
+                      grind (way.value-is, w.value-is, v.value-is, v.if-is_derived.is, w.is_derived.ensures.value,
+                             w.in-Some-get.is, way.get.ensures.value, way.in-Some.is, path)
+                  | inr v ↦
+                      grind (way.value-is, w.value-is, v.value-is, v.if-is_derived.is, w.is_derived.ensures.value,
+                             w.in-Some-get.is, way.get.ensures.value, way.in-Some.is, path)
+                ]
+            | inr w ↦
+                let gone = past_end known.args.notes.now way.in-Some.field-0
+                    (rw w.in-None.is at way.get.ensures.value) in
+                grind (way.value-is, w.value-is, way.in-Some.is, gone, path)
+          ]
+      | inr way ↦ grind (way.value-is, way.in-None-by_path.is, path)
+    ]
+
+pub build-id_landed-returns-then-same_text : build-id_landed-returns-then-same_text-goal
+build-id_landed-returns-then-same_text known =
+    let inv = known.loop-t.invariant in
+    let at = drop_next known.args.landed.now known.loop-t.t known.element-landed.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.id.now
+        known.same_text.ensures.value in
+    grind (inv.1, at, same, known.if-same_text.is, known.deref.ensures.value, known.in-Some.is,
+           known.get.ensures.value)
+
+pub build-id_landed-loop-t-preserved : build-id_landed-loop-t-preserved-goal
+build-id_landed-loop-t-preserved known =
+    let inv = known.loop-t.invariant in
+    let at = drop_next known.args.landed.now known.loop-t.t known.element-landed.is in
+    let step : known.t.result ≤ length known.args.landed.now =
+      omega (inv.0, known.loop-t-test.is, known.len.ensures.value, known.t.is) in
+    elim known.after-match-get.branch [
+      | inl way ↦
+          let same = eq_is_list_eqb way.same_text.result way.deref.result.now known.args.id.now
+              way.same_text.ensures.value in
+          (step, grind (inv.1, at, same, way.if-same_text.is, way.deref.ensures.value, way.in-Some.is,
+                        known.get.ensures.value, known.t.is))
+      | inr way ↦
+          let gone = past_end known.args.entries.now known.element-landed.value.0
+              (rw way.in-None.is at known.get.ensures.value) in
+          (step, grind (inv.1, at, gone, known.t.is))
+    ]
+
+-- ---- Which writes land
+
+pub lt_or_ge : (n m : ℕ) → (n < m) ⊎ (m ≤ n)
+lt_or_ge zero zero = inr (omega)
+lt_or_ge zero (suc m) = inl (omega)
+lt_or_ge (suc n) zero = inr (omega)
+lt_or_ge (suc n) (suc m) =
+    elim (lt_or_ge n m) [
+      | inl h ↦ inl (omega (h))
+      | inr h ↦ inr (omega (h))
+    ]
+
+pub build-landed_writes-loop-i-preserved : build-landed_writes-loop-i-preserved-goal
+build-landed_writes-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let entries = known.args.log.now.entries in
+    let at = drop_next known.deref-entry.result.now known.loop-i.i known.element-value.is in
+    let step : known.i.result ≤ length entries =
+      omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is) in
+    let may : known.match-get.may ≡ get_or known.args.possible.now known.loop-i.i false =
+      elim known.match-get.branch [
+        | inl way ↦ grind (way.may-is, way.in-Some.is, known.get.ensures.value, get_elem?-eq-get_or)
+        | inr way ↦
+            let gone = get_or_past known.args.possible.now known.loop-i.i false
+                (rw way.in-None.is at known.get.ensures.value) in
+            grind (way.may-is, gone)
+      ] in
+    ( step
+    , λ f law.
+        let lands : known.match-written_note.lands
+            ≡ wr.lands_in f entries known.args.lines.now (wr.has_record known.args.log.now.records)
+                known.loop-i.landed known.element-value.value (get_or known.args.possible.now known.loop-i.i false)
+                (wr.note_of known.args.notes.now known.args.resolver.now.paths known.element-value.value) =
+          elim known.match-written_note.branch [
+            | inl way ↦
+                let in_note : way.match-get-in-Some.in_note
+                    ≡ wr.some_line_in f known.element-value.value.lines
+                        (get_or known.args.lines.now way.in-Some-written_note.field-0 []) =
+                  elim way.match-get-in-Some.branch [
+                    | inl w ↦
+                        grind (w.in_note-is, w.some_line_in-in_note.ensures.value f law, w.deref.ensures.value,
+                               w.in-Some-get.is, way.get-in-Some.ensures.value, get_elem?-eq-get_or)
+                    | inr w ↦
+                        let gone = get_or_past known.args.lines.now way.in-Some-written_note.field-0 []
+                            (rw w.in-None-get.is at way.get-in-Some.ensures.value) in
+                        grind (w.in_note-is, gone, some_line_in-nil f known.element-value.value.lines)
+                  ] in
+                let note : wr.note_of known.args.notes.now known.args.resolver.now.paths known.element-value.value
+                    ≡ Some way.in-Some-written_note.field-0 =
+                  grind (known.written_note.ensures.value, way.in-Some-written_note.is) in
+                elim way.after-if-may.branch [
+                  | inl w ↦
+                      grind (way.lands-is, w.lands-is, note, may, in_note, w.if-may.is, w.if-in_note.is,
+                             w.has_record.ensures.value, w.if-has_record.is, w.deref-then-in_note.ensures.value,
+                             w.id_landed.ensures.value, w.if-not-id_landed.is, w.deref-then-has_record.ensures.value,
+                             w.deref-then-has_record-2.ensures.value, w.deref-then-has_record-3.ensures.value)
+                  | inr w ↦
+                      elim w.not-then-may.branch [
+                        | inl v ↦ grind (way.lands-is, w.lands-is, note, may, v.if-may.is)
+                        | inr (inl v) ↦ grind (way.lands-is, w.lands-is, note, may, in_note, v.if-may.is, v.if-in_note.is)
+                        | inr (inr (inl v)) ↦
+                            grind (way.lands-is, w.lands-is, note, may, in_note, v.if-may.is, v.if-in_note.is,
+                                   v.has_record.ensures.value, v.if-has_record.is, v.deref-then-in_note.ensures.value)
+                        | inr (inr (inr v)) ↦
+                            grind (way.lands-is, w.lands-is, note, may, in_note, v.if-may.is, v.if-in_note.is,
+                                   v.has_record.ensures.value, v.if-has_record.is, v.deref-then-in_note.ensures.value,
+                                   v.id_landed.ensures.value, v.if-not-id_landed.is,
+                                   v.deref-then-has_record.ensures.value, v.deref-then-has_record-2.ensures.value,
+                                   v.deref-then-has_record-3.ensures.value)
+                      ]
+                ]
+            | inr way ↦ grind (way.lands-is, way.in-None-written_note.is, known.written_note.ensures.value)
+          ] in
+        elim known.match-lands.branch [
+          | inl way ↦
+              grind (inv.1 f law, at, known.deref-entry.ensures.value, lands, way.in-Some-lands.is, way.landed-is,
+                     way.ignored-is, way.push.ensures.value, known.i.is)
+          | inr way ↦
+              let bumped : way.in_ok-ignored.field-0 ≡ known.loop-i.ignored + 1 =
+                elim (lt_or_ge known.loop-i.ignored 18446744073709551615) [
+                  | inl lt ↦ grind (way.bump-ignored.ensures.value lt, way.in_ok-ignored.is)
+                  | inr ge ↦
+                      let (why, err) = way.bump-ignored.ensures.full ge in
+                      absurd (grind (err, way.in_ok-ignored.is))
+                ] in
+              grind (inv.1 f law, at, known.deref-entry.ensures.value, lands, way.in-None-lands.is, way.landed-is,
+                     way.ignored-is, bumped, known.i.is)
+        ] )
+
+-- ---- Which lines each write claims
+
+none_of : (s : Option ℕ) → elim s [ Some _ ↦ false | None ↦ true ] ≡ true → s ≡ None
+none_of None _ = refl
+none_of (Some _) h = absurd (grind h)
+
+some_of : (s : Option ℕ) → elim s [ Some _ ↦ false | None ↦ true ] ≡ false → (m : ℕ) × (s ≡ Some m)
+some_of None h = absurd (grind h)
+some_of (Some m) _ = (m, refl)
+
+cond_both : {A : Type 0} (d : Bool) (a b c : A) → a ≡ c → b ≡ c → cond d a b ≡ c
+cond_both true a b c same _ = same
+cond_both false a b c _ same = same
+
+claim-nil : (ls : List (List ℕ)) (t : List ℕ) (j : ℕ) → wr.claim ls [] t j ≡ []
+claim-nil [] t j = refl
+claim-nil (_ ∷ _) t j = refl
+
+pub build-claim-loop-k-preserved : build-claim-loop-k-preserved-goal
+build-claim-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let slots = known.args.slots.now in
+    let lines = known.args.lines.now in
+    let k = known.loop-k.k in
+    let at = drop_next slots k known.element-slots.is in
+    let step : known.k.result ≤ length slots =
+      omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is) in
+    let more = append_assoc known.loop-k.out [ known.element-slots.value ] (drop (k + 1) slots) in
+    elim known.after-if-not-done.branch [
+      | inl way ↦
+          let at_l = drop_next lines k way.element-lines.is in
+          let same = eq_is_list_eqb way.same_text.result way.deref.result.now known.args.text.now
+              way.same_text.ensures.value in
+          let none = none_of known.element-slots.value (grind (way.is_none.ensures.value, way.if-is_none.is)) in
+          let more2 = append_assoc known.loop-k.out [ Some known.args.j ] (drop (k + 1) slots) in
+          (step, grind (inv.1, at, at_l, same, none, more2, way.deref.ensures.value, way.if-same_text.is,
+                        way.if-not-done.is, way.push.ensures.value, way.out-is, way.done-is, known.k.is))
+      | inr way ↦
+          elim way.not-then-not-done.branch [
+            | inl v ↦
+                (step, grind (inv.1, at, more, v.if-not-done.is, way.push-else-not-done.ensures.value,
+                              way.out-is, way.done-is, known.k.is))
+            | inr (inl v) ↦
+                let gone : drop k lines ≡ [] =
+                  drop_of_length-le lines {i = k} (omega (v.if-k-len.is, v.len-then-not-done.ensures.value)) in
+                let gone2 : drop (k + 1) lines ≡ [] =
+                  drop_of_length-le lines {i = k + 1} (omega (v.if-k-len.is, v.len-then-not-done.ensures.value)) in
+                (step, grind (inv.1, at, more, gone, gone2, v.if-not-done.is, way.push-else-not-done.ensures.value,
+                              way.out-is, way.done-is, known.k.is))
+            | inr (inr (inl v)) ↦
+                let (l, got_l) = at_or_past lines k (omega (v.if-k-len.is, v.len-then-not-done.ensures.value)) in
+                let at_l = drop_next lines k got_l in
+                let (m, some) = some_of known.element-slots.value (grind (v.is_none.ensures.value, v.if-is_none.is)) in
+                let cl : wr.claim (drop k lines) (drop k slots) known.args.text.now known.args.j
+                    ≡ Some m ∷ wr.claim (drop (k + 1) lines) (drop (k + 1) slots) known.args.text.now known.args.j =
+                  grind (at, at_l, some) in
+                let more3 = append_assoc known.loop-k.out [ Some m ]
+                    (wr.claim (drop (k + 1) lines) (drop (k + 1) slots) known.args.text.now known.args.j) in
+                (step, grind (inv.1, at, cl, more3, some, v.if-not-done.is, way.push-else-not-done.ensures.value,
+                              way.out-is, way.done-is, known.k.is))
+            | inr (inr (inr v)) ↦
+                let at_l = drop_next lines k v.element-lines.is in
+                let same = eq_is_list_eqb v.same_text.result v.deref.result.now known.args.text.now
+                    v.same_text.ensures.value in
+                let none = none_of known.element-slots.value (grind (v.is_none.ensures.value, v.if-is_none.is)) in
+                let more3 = append_assoc known.loop-k.out [ None ]
+                    (wr.claim (drop (k + 1) lines) (drop (k + 1) slots) known.args.text.now known.args.j) in
+                (step, grind (inv.1, at, at_l, more3, same, none, v.deref.ensures.value, v.if-same_text.is,
+                              v.if-not-done.is, way.push-else-not-done.ensures.value, way.out-is, way.done-is,
+                              known.k.is))
+          ]
+    ]
+
+pub build-claim-returns : build-claim-returns-goal
+build-claim-returns known =
+    let inv = known.loop-k.invariant in
+    let slots = known.args.slots.now in
+    let gone : drop known.loop-k.k slots ≡ [] =
+      drop_of_length-le slots {i = known.loop-k.k} (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
+    let out = known.loop-k.out in
+    let text = known.args.text.now in
+    let j = known.args.j in
+    let rest = drop known.loop-k.k known.args.lines.now in
+    let a : out ++ drop known.loop-k.k slots ≡ out = grind (gone, append-nil) in
+    let b : out ++ wr.claim rest (drop known.loop-k.k slots) text j ≡ out =
+      grind (gone, claim-nil rest text j, append-nil) in
+    sym (sym inv.1 ∙ cond_both known.loop-k.done _ _ out a b)
+
+pub build-claim_entry-loop-q-preserved : build-claim_entry-loop-q-preserved-goal
+build-claim_entry-loop-q-preserved known =
+    let inv = known.loop-q.invariant in
+    let ls = known.args.entry.now.lines in
+    let at = drop_next known.deref-2.result.now known.loop-q.q known.element-value.is in
+    ( omega (inv.0, known.loop-q-test.is, known.len.ensures.value, known.q.is)
+    , λ f law.
+        grind (inv.1 f law, at, known.deref-2.ensures.value, known.deref.ensures.value, known.deref-3.ensures.value,
+               known.trimmed.ensures.value f law, known.claim-slots.ensures.value, known.q.is) )
+
+nones_snoc : (k : ℕ) → wr.nones k ++ [ None ] ≡ wr.nones (k + 1)
+nones_snoc zero = refl
+nones_snoc (suc k) = grind (nones_snoc k)
+
+pub build-no_claims-loop-k-preserved : build-no_claims-loop-k-preserved-goal
+build-no_claims-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    ( omega (inv.0, known.loop-k-test.is, known.k.is)
+    , grind (inv.1, nones_snoc known.loop-k.k, known.push.ensures.value, known.k.is) )
+
+pub build-note_claims-loop-t-preserved : build-note_claims-loop-t-preserved-goal
+build-note_claims-loop-t-preserved known =
+    let inv = known.loop-t.invariant in
+    let at = drop_next known.args.landed.now known.loop-t.t known.element-landed.is in
+    ( omega (inv.0, known.loop-t-test.is, known.len-2.ensures.value, known.t.is)
+    , λ f law.
+        elim known.if-m-n.branch [
+          | inl way ↦
+              elim way.match-get.branch [
+                | inl w ↦
+                    grind (inv.1 f law, at, way.if-m-n.is, w.in-Some.is, way.get.ensures.value,
+                           w.claim_entry-slots.ensures.value f law, w.slots-is, way.slots-is, known.t.is)
+                | inr w ↦
+                    let gone = past_end known.args.entries.now known.element-landed.value.0
+                        (rw w.in-None.is at way.get.ensures.value) in
+                    grind (inv.1 f law, at, way.if-m-n.is, gone, w.slots-is, way.slots-is, known.t.is)
+              ]
+          | inr way ↦ grind (inv.1 f law, at, way.if-m-n.is, way.slots-is, known.t.is)
+        ] )
+
+pub build-all_claims-loop-i-preserved : build-all_claims-loop-i-preserved-goal
+build-all_claims-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let at = drop_next known.args.lines.now i known.element-lines.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , λ f law.
+        let more = append_assoc known.loop-i.out [ known.note_claims.result ]
+            (wr.claims_of f known.args.entries.now known.args.landed.now (i + 1) (drop (i + 1) known.args.lines.now)) in
+        grind (inv.1 f law, at, more, known.deref.ensures.value, known.note_claims.ensures.value f law,
+               known.push.ensures.value, known.i.is) )
+
+pub build-all_claims-returns : build-all_claims-returns-goal
+build-all_claims-returns known f law =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.lines.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value)) in
+    grind (inv.1 f law, gone, append-nil)
+
+-- ---- Where pointers go
+
+pub build-holds_line-returns-then-same_text : build-holds_line-returns-then-same_text-goal
+build-holds_line-returns-then-same_text known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.observations.now known.loop-k.k known.element-observations.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.id.now
+        known.same_text.ensures.value in
+    grind (inv.1, at, same, known.if-same_text.is, known.deref.ensures.value)
+
+pub build-holds_line-loop-k-preserved : build-holds_line-loop-k-preserved-goal
+build-holds_line-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.observations.now known.loop-k.k known.element-observations.is in
+    let same = eq_is_list_eqb known.same_text.result known.deref.result.now known.args.id.now
+        known.same_text.ensures.value in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , grind (inv.1, at, same, known.if-same_text.is, known.deref.ensures.value, known.k.is) )
+
+pub build-holder_of-returns-then-holds : build-holder_of-returns-then-holds-goal
+build-holder_of-returns-then-holds known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.all.now known.loop-k.k known.element-all.is in
+    elim known.match-get.branch [
+      | inl way ↦
+          grind (inv.1, at, known.if-holds.is, way.holds-is, way.holds_line-holds.ensures.value,
+                 way.deref.ensures.value, way.in-Some.is, known.get.ensures.value)
+      | inr way ↦ absurd (grind (known.if-holds.is, way.holds-is))
+    ]
+
+pub build-holder_of-loop-k-preserved : build-holder_of-loop-k-preserved-goal
+build-holder_of-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let at = drop_next known.args.all.now known.loop-k.k known.element-all.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len.ensures.value, known.k.is)
+    , elim known.match-get.branch [
+        | inl way ↦
+            grind (inv.1, at, known.if-holds.is, way.holds-is, way.holds_line-holds.ensures.value,
+                   way.deref.ensures.value, way.in-Some.is, known.get.ensures.value, known.k.is)
+        | inr way ↦
+            let gone = past_end known.args.notes.now known.element-all.value
+                (rw way.in-None.is at known.get.ensures.value) in
+            grind (inv.1, at, gone, known.if-holds.is, way.holds-is, known.k.is)
+      ] )
+
+pub build-note_targets-loop-k-preserved : build-note_targets-loop-k-preserved-goal
+build-note_targets-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let k = known.loop-k.k in
+    let ps = known.args.pointers.now in
+    let at = drop_next ps k known.element-pointers.is in
+    ( omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value, known.k.is)
+    , λ f law.
+        let to = wr.target_of f known.args.notes.now known.args.resolver.now.paths known.args.resolver.now.titles in
+        let more = append_assoc known.loop-k.out [ known.target_of.result ] (map to (drop (k + 1) ps)) in
+        grind (inv.1 f law, at, more, known.target_of.ensures.value f law, known.push.ensures.value, known.k.is) )
+
+pub build-note_targets-returns : build-note_targets-returns-goal
+build-note_targets-returns known f law =
+    let inv = known.loop-k.invariant in
+    let gone = drop_of_length-le known.args.pointers.now {i = known.loop-k.k}
+        (omega (inv.0, known.loop-k-test.is, known.len-2.ensures.value)) in
+    grind (inv.1 f law, gone, append-nil)
+
+pub build-all_targets-loop-i-preserved : build-all_targets-loop-i-preserved-goal
+build-all_targets-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let notes = known.args.notes.now in
+    let at = drop_next notes i known.element-notes.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , λ f law.
+        let more = append_assoc known.loop-i.out [ known.note_targets.result ]
+            (wr.targets_in f notes known.args.resolver.now.paths known.args.resolver.now.titles (drop (i + 1) notes)) in
+        grind (inv.1 f law, at, more, known.deref.ensures.value, known.note_targets.ensures.value f law,
+               known.push.ensures.value, known.i.is) )
+
+pub build-all_targets-returns : build-all_targets-returns-goal
+build-all_targets-returns known f law =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value)) in
+    grind (inv.1 f law, gone, append-nil)
+
+pub build-resolver_of-loop-i-preserved : build-resolver_of-loop-i-preserved-goal
+build-resolver_of-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let notes = known.args.notes.now in
+    let at = drop_next notes i known.element-notes.is in
+    let morep = append_assoc known.loop-i.resolver.paths [ known.element-notes.value.path.now ]
+        (wr.paths (drop (i + 1) notes)) in
+    let moret = append_assoc known.loop-i.resolver.titles [ known.element-notes.value.doc.now.parsed.title ]
+        (wr.titles (drop (i + 1) notes)) in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, morep, known.add.ensures.value, known.as_bytes.ensures.same, known.i.is)
+    , grind (inv.2, at, moret, known.add.ensures.value, known.as_bytes-2.ensures.same, known.i.is) )
+
+pub build-resolver_of-returns : build-resolver_of-returns-goal
+build-resolver_of-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    (grind (inv.1, gone, append-nil), grind (inv.2, gone, append-nil))
+
+pub build-sums_of-loop-i-preserved : build-sums_of-loop-i-preserved-goal
+build-sums_of-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let i = known.loop-i.i in
+    let notes = known.args.notes.now in
+    let at = drop_next notes i known.element-notes.is in
+    let more = append_assoc known.loop-i.out [ known.checksum_to_string.result ] (wr.sums (drop (i + 1) notes)) in
+    ( omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , grind (inv.1, at, more, known.checksum_to_string.ensures.value, known.push.ensures.value, known.i.is) )
+
+pub build-sums_of-returns : build-sums_of-returns-goal
+build-sums_of-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len-2.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+-- ---- Rows
+
+pub build-write_of-returns : build-write_of-returns-goal
+build-write_of-returns known =
+    let slots = known.args.slots.now in
+    let at = known.args.line - 1 in
+    elim known.after-match-get.branch [
+      | inl way ↦
+          elim way.match-get-in-Some-2.branch [
+            | inl w ↦
+                grind (known.if-line-eq0.is, way.value-is, w.value-is, w.bytes_of.ensures.value, w.deref.ensures.value,
+                       w.in-Some-get-2.is, way.get-in-Some.ensures.value, way.in-Some-get.is, way.in-Some.is,
+                       known.get.ensures.value)
+            | inr w ↦
+                let gone = past_end known.args.entries.now way.in-Some-get.field-0
+                    (rw w.in-None-get-2.is at way.get-in-Some.ensures.value) in
+                grind (known.if-line-eq0.is, way.value-is, w.value-is, gone, way.in-Some-get.is, way.in-Some.is,
+                       known.get.ensures.value)
+          ]
+      | inr way ↦
+          elim way.not-in-Some.branch [
+            | inl w ↦
+                let gone = past_end slots at (rw w.in-None.is at known.get.ensures.value) in
+                grind (known.if-line-eq0.is, way.value-is, gone)
+            | inr w ↦
+                grind (known.if-line-eq0.is, way.value-is, w.in-None-get.is, w.in-Some.is, known.get.ensures.value)
+          ]
+    ]

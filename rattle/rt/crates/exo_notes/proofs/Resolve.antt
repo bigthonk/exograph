@@ -1,0 +1,265 @@
+-- Goals of src/resolve.rt that the default tactic does not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Resolve {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use Bool, List, Some, cond, false, inl, inr, true, ℕ, ◌≡◌
+from Rattle.core.specs.Text.Str.Pattern use Trims
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from std.List use append_assoc, append-nil
+from std.Path use ap, subst, sym, ◌∙◌
+from native.List use drop, drop_of_length-le, length
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.exo_notes_rt.crate.proofs.Order use eq_is_list_eqb, not_true
+from Rattle.exo_notes_rt.crate.proofs.Trim use trims_once
+use Rattle.exo_notes_rt.specs.Resolve as rs
+from Rattle.exo_notes_rt.crate.needs {𝓁} use
+    resolve-copy_bytes-loop-i-preserved-goal, resolve-copy_bytes-returns-goal,
+    resolve-strip_front-returns-goal, resolve-strip_back-returns-goal,
+    resolve-strip_lead-returns-goal,
+    resolve-hash_at-returns-then-target-eq35-goal, resolve-hash_at-loop-i-preserved-goal,
+    resolve-hash_at-returns-then-target-eq35-clause-within-goal,
+    resolve-before_heading-returns-goal,
+    resolve-file_stem-loop-i-preserved-goal, resolve-file_stem-returns-goal,
+    resolve-impl-Resolver-by_path-loop-i-preserved-goal,
+    resolve-impl-Resolver-titled-loop-i-preserved-goal, resolve-impl-Resolver-titled-returns-goal,
+    resolve-impl-Resolver-first_of-returns-then-accepts-goal,
+    resolve-impl-Resolver-first_of-loop-i-preserved-goal,
+    resolve-impl-Resolver-notes_with_stem-loop-i-preserved-goal,
+    resolve-impl-Resolver-notes_with_stem-returns-goal
+
+-- What a text that is UTF-8 is trimmed to by `str::trim` is what any `trim` that keeps
+-- to the law gives.
+trimmed : (trim : List ℕ → List ℕ) → rs.TrimLaw trim → (whole kept : List ℕ)
+    → is_utf8 whole ≡ true → Trims is_whitespace whole kept → kept ≡ trim whole
+trimmed trim law whole kept text h = trims_once is_whitespace whole kept (trim whole) h (law whole text)
+
+-- `is_utf8` of what `from_utf8` took or refused.
+text_if : (bytes : List ℕ) → IsUtf8 bytes → is_utf8 bytes ≡ true
+text_if bytes h = test_in h
+
+not_text_if : (bytes : List ℕ) → (IsUtf8 bytes → ⊥) → is_utf8 bytes ≡ false
+not_text_if bytes never = not_true (is_utf8 bytes) (λ h. never (test_out bytes h))
+
+pub resolve-copy_bytes-loop-i-preserved : resolve-copy_bytes-loop-i-preserved-goal
+resolve-copy_bytes-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.s.now known.loop-i.i known.element-s.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, known.push.ensures.value, known.i.is, append_assoc) )
+
+pub resolve-copy_bytes-returns : resolve-copy_bytes-returns-goal
+resolve-copy_bytes-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.s.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub resolve-strip_front-returns : resolve-strip_front-returns-goal
+resolve-strip_front-returns known =
+    elim known.after-if-len-len.branch [
+      | inl way ↦
+          let same = eq_is_list_eqb way.bytes_eq.result way.index.result.now known.args.front.now
+              way.bytes_eq.ensures.value in
+          grind (way.value-is, way.if-len-len.is, way.if-bytes_eq.is, same, way.index.ensures.value,
+                 way.index-then-bytes_eq.ensures.value, way.len-then-len-len.ensures.value,
+                 way.len-then-bytes_eq.ensures.value, known.len.ensures.value, known.len-2.ensures.value)
+      | inr way ↦
+          elim way.not-then-len-len.branch [
+            | inl w ↦ grind (way.value-is, w.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+            | inr w ↦
+                let same = eq_is_list_eqb w.bytes_eq.result w.index.result.now known.args.front.now
+                    w.bytes_eq.ensures.value in
+                grind (way.value-is, w.if-bytes_eq.is, same, w.index.ensures.value,
+                       w.len-then-len-len.ensures.value, known.len.ensures.value, known.len-2.ensures.value)
+          ]
+    ]
+
+pub resolve-strip_back-returns : resolve-strip_back-returns-goal
+resolve-strip_back-returns known =
+    elim known.after-if-len-len.branch [
+      | inl way ↦
+          let same = eq_is_list_eqb way.bytes_eq.result way.index.result.now known.args.back.now
+              way.bytes_eq.ensures.value in
+          grind (way.value-is, way.if-len-len.is, way.if-bytes_eq.is, same, way.index.ensures.value,
+                 way.index-then-bytes_eq.ensures.value, way.len-then-len-len.ensures.value,
+                 way.len-then-len-len-2.ensures.value, way.len-then-bytes_eq.ensures.value,
+                 way.len-then-bytes_eq-2.ensures.value, known.len.ensures.value, known.len-2.ensures.value)
+      | inr way ↦
+          elim way.not-then-len-len.branch [
+            | inl w ↦ grind (way.value-is, w.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+            | inr w ↦
+                let same = eq_is_list_eqb w.bytes_eq.result w.index.result.now known.args.back.now
+                    w.bytes_eq.ensures.value in
+                grind (way.value-is, w.if-bytes_eq.is, same, w.index.ensures.value,
+                       w.len-then-len-len.ensures.value, w.len-then-len-len-2.ensures.value,
+                       known.len.ensures.value, known.len-2.ensures.value)
+          ]
+    ]
+
+pub resolve-strip_lead-returns : resolve-strip_lead-returns-goal
+resolve-strip_lead-returns known trim law =
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let ok : IsUtf8 known.args.target.now × (way.in-Ok.field-0.now ≡ known.args.target.now) =
+            rw way.in-Ok.is at known.from_utf8.ensures.value in
+          let text = text_if known.args.target.now ok.0 in
+          let kept = trimmed trim law known.args.target.now way.trim.result.now text
+              (subst (λ t. Trims is_whitespace t way.trim.result.now) ok.1 way.trim.ensures.value) in
+          grind (way.value-is, way.strip_front-in-Ok.ensures.value, way.strip_front.ensures.value,
+                 way.as_bytes.ensures.same, kept, text)
+      | inr way ↦
+          let never : IsUtf8 known.args.target.now → ⊥ = rw way.in-Err.is at known.from_utf8.ensures.value in
+          grind (way.value-is, not_text_if known.args.target.now never)
+    ]
+
+pub resolve-hash_at-returns-then-target-eq35 : resolve-hash_at-returns-then-target-eq35-goal
+resolve-hash_at-returns-then-target-eq35 known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.target.now known.loop-i.i known.element-target.is in
+    grind (inv.1, at, known.if-target-eq35.is)
+
+pub resolve-hash_at-returns-then-target-eq35-clause-within : resolve-hash_at-returns-then-target-eq35-clause-within-goal
+resolve-hash_at-returns-then-target-eq35-clause-within known cut same =
+    grind (same, known.loop-i-test.is, known.len.ensures.value)
+
+pub resolve-hash_at-loop-i-preserved : resolve-hash_at-loop-i-preserved-goal
+resolve-hash_at-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.target.now known.loop-i.i known.element-target.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, known.if-target-eq35.is, known.i.is) )
+
+pub resolve-before_heading-returns : resolve-before_heading-returns-goal
+resolve-before_heading-returns known trim law =
+    let cut = known.index-before.result.now in
+    let kept : known.match-from_utf8.kept.now ≡ cond (is_utf8 cut) (trim cut) cut =
+      elim known.match-from_utf8.branch [
+        | inl way ↦
+            let ok = rw way.in-Ok.is at known.from_utf8.ensures.value in
+            let text = text_if cut ok.0 in
+            let t = trimmed trim law cut way.trim.result.now text
+                (subst (λ x. Trims is_whitespace x way.trim.result.now) ok.1 way.trim.ensures.value) in
+            grind (way.kept-is, way.as_bytes-kept.ensures.same, t, text)
+        | inr way ↦
+            let never : IsUtf8 cut → ⊥ = rw way.in-Err.is at known.from_utf8.ensures.value in
+            grind (way.kept-is, not_text_if cut never)
+      ] in
+    let hash : rs.hash_from 0 known.args.target.now ≡ Some known.in-Some.field-0 =
+      grind (known.hash_at.ensures.value, known.in-Some.is) in
+    elim known.if-len-eq0.branch [
+      | inl way ↦
+          rw way.value-is (grind (hash, kept, way.if-len-eq0.is, known.len.ensures.value,
+                                  known.index-before.ensures.value))
+      | inr way ↦
+          rw way.value-is (grind (hash, kept, way.if-len-eq0.is, known.len.ensures.value,
+                                  known.index-before.ensures.value))
+    ]
+
+pub resolve-file_stem-loop-i-preserved : resolve-file_stem-loop-i-preserved-goal
+resolve-file_stem-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.path.now known.loop-i.i known.element-path.is in
+    elim known.if-path-eq47.branch [
+      | inl way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , omega (way.start-is, way.start.is, known.loop-i-test.is, known.len.ensures.value)
+          , grind (inv.2, at, way.if-path-eq47.is, way.start-is, way.start.is, known.i.is) )
+      | inr way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , omega (way.start-is, inv.1)
+          , grind (inv.2, at, way.if-path-eq47.is, way.start-is, known.i.is) )
+    ]
+
+pub resolve-file_stem-returns : resolve-file_stem-returns-goal
+resolve-file_stem-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.path.now {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    elim known.if-start-len.branch [
+      | inl way ↦
+          grind (inv.2, gone, way.name-is, way.index-name.ensures.value, known.strip_back.ensures.value)
+      | inr way ↦ absurd (omega (inv.1, way.if-start-len.is, known.len-2.ensures.value))
+    ]
+
+pub resolve-impl-Resolver-by_path-loop-i-preserved : resolve-impl-Resolver-by_path-loop-i-preserved-goal
+resolve-impl-Resolver-by_path-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.deref.result.now known.loop-i.i known.element-value.is in
+    let same = eq_is_list_eqb known.bytes_eq.result known.deref-2.result.now known.args.path.now
+        known.bytes_eq.ensures.value in
+    elim known.if-bytes_eq.branch [
+      | inl way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , grind (inv.1, at, same, way.if-bytes_eq.is, way.found-is, known.i.is,
+                   known.deref.ensures.value, known.deref-2.ensures.value) )
+      | inr way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , grind (inv.1, at, same, way.if-bytes_eq.is, way.found-is, known.i.is,
+                   known.deref.ensures.value, known.deref-2.ensures.value) )
+    ]
+
+pub resolve-impl-Resolver-titled-loop-i-preserved : resolve-impl-Resolver-titled-loop-i-preserved-goal
+resolve-impl-Resolver-titled-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.deref.result.now known.loop-i.i known.element-value.is in
+    let same = eq_is_list_eqb known.bytes_eq.result known.deref-2.result.now known.args.title.now
+        known.bytes_eq.ensures.value in
+    elim known.if-bytes_eq.branch [
+      | inl way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , grind (inv.1, at, same, way.if-bytes_eq.is, way.found-is, way.push.ensures.value, known.i.is,
+                   known.deref.ensures.value, known.deref-2.ensures.value, append_assoc) )
+      | inr way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , grind (inv.1, at, same, way.if-bytes_eq.is, way.found-is, known.i.is,
+                   known.deref.ensures.value, known.deref-2.ensures.value) )
+    ]
+
+pub resolve-impl-Resolver-titled-returns : resolve-impl-Resolver-titled-returns-goal
+resolve-impl-Resolver-titled-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.self.now.titles {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    grind (inv.1, gone, append-nil)
+
+pub resolve-impl-Resolver-first_of-returns-then-accepts : resolve-impl-Resolver-first_of-returns-then-accepts-goal
+resolve-impl-Resolver-first_of-returns-then-accepts known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.list.now known.loop-i.i known.element-list.is in
+    grind (inv.1, at, known.accepts.ensures.value, known.if-accepts.is)
+
+pub resolve-impl-Resolver-first_of-loop-i-preserved : resolve-impl-Resolver-first_of-loop-i-preserved-goal
+resolve-impl-Resolver-first_of-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.args.list.now known.loop-i.i known.element-list.is in
+    ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+    , grind (inv.1, at, known.accepts.ensures.value, known.if-accepts.is, known.i.is) )
+
+pub resolve-impl-Resolver-notes_with_stem-loop-i-preserved : resolve-impl-Resolver-notes_with_stem-loop-i-preserved-goal
+resolve-impl-Resolver-notes_with_stem-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let at = drop_next known.deref.result.now known.loop-i.i known.element-value.is in
+    let same = eq_is_list_eqb known.bytes_eq.result known.file_stem.result.now known.args.stem.now
+        known.bytes_eq.ensures.value in
+    elim known.if-bytes_eq.branch [
+      | inl way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , grind (inv.1, at, same, way.if-bytes_eq.is, way.found-is, way.push.ensures.value, known.i.is,
+                   known.deref.ensures.value, known.deref-2.ensures.value, known.file_stem.ensures.value,
+                   append_assoc) )
+      | inr way ↦
+          ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
+          , grind (inv.1, at, same, way.if-bytes_eq.is, way.found-is, known.i.is,
+                   known.deref.ensures.value, known.deref-2.ensures.value, known.file_stem.ensures.value) )
+    ]
+
+pub resolve-impl-Resolver-notes_with_stem-returns : resolve-impl-Resolver-notes_with_stem-returns-goal
+resolve-impl-Resolver-notes_with_stem-returns known =
+    let inv = known.loop-i.invariant in
+    let gone = drop_of_length-le known.args.self.now.paths {i = known.loop-i.i}
+        (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
+    grind (inv.1, gone, append-nil)
