@@ -1,6 +1,9 @@
 //! What a URL's host is: an IPv4 or IPv6 address, or a DNS name.
 //!
-//! Every function here is total: it ends and does not panic on any input.
+//! Every function here is total: it ends and does not panic on any input. Each returns
+//! what its namesake in specs/Host.antt computes, so `parse_host` is exactly
+//! `specs.host_of`. The readers walk the text with `split_first`, one byte at a time, so
+//! each loop's invariant is "the answer for the whole is the answer from this state on".
 
 /// A host as the certificate check compares it.
 #[derive(Drop, Clone, Debug, PartialEq, Eq)]
@@ -13,174 +16,305 @@ pub enum Host {
 
 #[total]
 fn is_digit(c: u8) -> bool
-    ensures digit {
-        result ≡ true → 48 ≤ c × c ≤ 57
-    }
+    ensures { result ≡ specs.is_digit c }
 {
     c >= b'0' && c <= b'9'
 }
 
 #[total]
-fn is_alnum(c: u8) -> bool {
-    is_digit(c) || (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z')
-}
-
-/// Dotted-decimal IPv4: four parts of 0 to 255, without leading zeros (which some
-/// parsers read as octal).
-#[total]
-fn ipv4(s: &[u8]) -> Option<[u8; 4]>
-    ensures dotted {
-        (a : _) → result ≡ Some a → 0 < length s.now × specs.dotted_upto s.now (length s.now)
-    }
+fn is_dns_byte(c: u8) -> bool
+    ensures { result ≡ specs.is_dns_byte c }
 {
-    let mut out = [0u8; 4];
-    let mut part = 0;
-    let mut i = 0;
-    'parts: while part < 4 {
-        let start = i;
-        let mut v: u32 = 0;
-        'digits: while i < s.len() && is_digit(s[i]) {
-            // At most three digits, and the value stays at most 255, so the product fits.
-            if v > 25 || i - start >= 3 {
-                return None;
-            }
-            v = v * 10 + (s[i] - b'0') as u32;
-            if v > 255 {
-                return None;
-            }
-            i += 1;
-        }
-        if i == start || (i - start > 1 && s[start] == b'0') {
-            return None;
-        }
-        out[part] = v as u8;
-        part += 1;
-        if part < 4 {
-            if i >= s.len() || s[i] != b'.' {
-                return None;
-            }
-            i += 1;
-        }
-    }
-    if i != s.len() {
-        return None;
-    }
-    Some(out)
+    (c >= b'0' && c <= b'9')
+        || (c >= b'a' && c <= b'z')
+        || (c >= b'A' && c <= b'Z')
+        || c == b'-'
+        || c == b'.'
+        || c == b'_'
 }
 
+/// The value of a hex digit, either case.
 #[total]
-fn hex(c: u8) -> Option<u16> {
+fn hex(c: u8) -> Option<u32>
+    ensures some {
+        (d : ℕ) → result ≡ Some d → specs.is_hex c ≡ true × d ≡ specs.hex_val c × d ≤ 15
+    }
+    ensures none { result ≡ None → specs.is_hex c ≡ false }
+{
     if c >= b'0' && c <= b'9' {
-        Some((c - b'0') as u16)
+        Some((c - b'0') as u32)
     } else if c >= b'a' && c <= b'f' {
-        Some((c - b'a') as u16 + 10)
+        Some((c - b'a') as u32 + 10)
     } else if c >= b'A' && c <= b'F' {
-        Some((c - b'A') as u16 + 10)
+        Some((c - b'A') as u32 + 10)
     } else {
         None
     }
+}
+
+/// A part of dotted-decimal text: 1 to 3 digits, no leading zero unless the part is `0`
+/// (some parsers read one as octal), and at most 255.
+#[total]
+fn part(d: &[u8]) -> Option<u8>
+    ensures some {
+        (v : ℕ) → result ≡ Some v → specs.part_ok d.now ≡ true × v ≡ specs.dec_value d.now
+    }
+    ensures none { result ≡ None → specs.part_ok d.now ≡ false }
+{
+    if d.is_empty() || d.len() > 3 || (d.len() > 1 && d[0] == b'0') {
+        return None;
+    }
+    let mut v: u32 = 0;
+    let mut tail = d;
+    'digits: loop {
+        match tail.split_first() {
+            Some((c, next)) => {
+                if !is_digit(*c) {
+                    return None;
+                }
+                v = v * 10 + (*c - b'0') as u32;
+                tail = next;
+            }
+            None => break,
+        }
+    }
+    if v > 255 {
+        return None;
+    }
+    Some(v as u8)
+}
+
+/// A group of IPv6 text: 1 to 4 hex digits.
+#[total]
+fn group(d: &[u8]) -> Option<u32>
+    ensures some {
+        (v : ℕ) → result ≡ Some v
+            → specs.group_ok d.now ≡ true × v ≡ specs.hex_value d.now × v < 65536
+    }
+    ensures none { result ≡ None → specs.group_ok d.now ≡ false }
+{
+    if d.is_empty() || d.len() > 4 {
+        return None;
+    }
+    let mut v: u32 = 0;
+    let mut tail = d;
+    'digits: loop {
+        match tail.split_first() {
+            Some((c, next)) => {
+                let x = match hex(*c) {
+                    Some(x) => x,
+                    None => return None,
+                };
+                v = v * 16 + x;
+                tail = next;
+            }
+            None => break,
+        }
+    }
+    Some(v)
+}
+
+/// Dotted-decimal IPv4: four parts of 0 to 255, without leading zeros.
+#[total]
+fn ipv4(s: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.ipv4 s.now }
+    ensures len { (a : List ℕ) → result ≡ Some a → length a ≡ 4 }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    let mut rest = s;
+    'bytes: loop {
+        match rest.split_first() {
+            Some((c, next)) => {
+                if is_digit(*c) {
+                    cur.push(*c);
+                } else if *c == b'.' && out.len() < 3 {
+                    match part(&cur) {
+                        Some(v) => out.push(v),
+                        None => return None,
+                    }
+                    cur = Vec::new();
+                } else {
+                    return None;
+                }
+                rest = next;
+            }
+            None => {
+                if out.len() != 3 {
+                    return None;
+                }
+                return match part(&cur) {
+                    Some(v) => {
+                        out.push(v);
+                        Some(out)
+                    }
+                    None => None,
+                };
+            }
+        }
+    }
+}
+
+/// The 16 bytes once all groups are read: with a `::`, the groups before it, zeros for at
+/// least one group, and the groups after it; without one, exactly 8 groups.
+#[total]
+fn v6_end(gap: bool, head: Vec<u8>, tail: Vec<u8>) -> Option<Vec<u8>>
+    ensures { result ≡ specs.v6_end gap head tail }
+    ensures len { (a : List ℕ) → result ≡ Some a → length a ≡ 16 }
+{
+    let n = head.len() + tail.len();
+    if (gap && n > 14) || (!gap && n != 16) {
+        return None;
+    }
+    let mut zeros: Vec<u8> = Vec::new();
+    'zeros: while zeros.len() < 16 - n {
+        zeros.push(0);
+    }
+    let mut out = head;
+    out.extend_from_slice(&zeros);
+    out.extend_from_slice(&tail);
+    Some(out)
 }
 
 /// IPv6 text (RFC 4291, section 2.2): eight groups of one to four hex digits, one `::`
 /// standing for one or more zero groups, and an IPv4 tail in place of the last two
 /// groups. No zone index.
 #[total]
-fn ipv6(s: &[u8]) -> Option<[u8; 16]> {
-    let mut head: Vec<u16> = Vec::new();
-    let mut tail: Vec<u16> = Vec::new();
+fn ipv6(s: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.ipv6 s.now }
+    ensures len { (a : List ℕ) → result ≡ Some a → length a ≡ 16 }
+{
     let mut gap = false;
-    let mut i = 0;
-    if s.len() >= 2 && s[0] == b':' && s[1] == b':' {
-        gap = true;
-        i = 2;
-    } else if !s.is_empty() && s[0] == b':' {
-        return None;
+    let mut rest = s;
+    match s.split_first() {
+        Some((c, next)) => {
+            if *c == b':' {
+                match next.split_first() {
+                    Some((d, after)) => {
+                        if *d != b':' {
+                            return None;
+                        }
+                        gap = true;
+                        rest = after;
+                    }
+                    None => return None,
+                }
+            }
+        }
+        None => {}
     }
-    'groups: while i < s.len() {
-        let groups = head.len() + tail.len();
-        // An IPv4 tail: digits up to a dot.
-        let mut j = i;
-        'scan: while j < s.len() && s[j] != b':' && s[j] != b'.' {
-            j += 1;
-        }
-        if j < s.len() && s[j] == b'.' {
-            let v4 = match ipv4(&s[i..]) {
-                Some(a) => a,
-                None => return None,
-            };
-            let hi = u16::from_be_bytes([v4[0], v4[1]]);
-            let lo = u16::from_be_bytes([v4[2], v4[3]]);
-            if gap {
-                tail.push(hi);
-                tail.push(lo);
-            } else {
-                head.push(hi);
-                head.push(lo);
+    let mut head: Vec<u8> = Vec::new();
+    let mut tail: Vec<u8> = Vec::new();
+    let mut cur: Vec<u8> = Vec::new();
+    let mut colon = false;
+    'bytes: loop {
+        match rest.split_first() {
+            Some((c, next)) => {
+                if *c == b':' {
+                    if cur.is_empty() {
+                        if !colon || gap {
+                            return None;
+                        }
+                        gap = true;
+                        colon = false;
+                    } else {
+                        let v = match group(&cur) {
+                            Some(v) => v,
+                            None => return None,
+                        };
+                        if gap {
+                            tail.push((v / 256) as u8);
+                            tail.push((v % 256) as u8);
+                        } else {
+                            head.push((v / 256) as u8);
+                            head.push((v % 256) as u8);
+                        }
+                        cur = Vec::new();
+                        colon = true;
+                    }
+                } else if *c == b'.' {
+                    // An IPv4 tail: the rest of the text from the start of this group.
+                    cur.extend_from_slice(rest);
+                    let a = match ipv4(&cur) {
+                        Some(a) => a,
+                        None => return None,
+                    };
+                    if gap {
+                        tail.extend_from_slice(&a);
+                    } else {
+                        head.extend_from_slice(&a);
+                    }
+                    return v6_end(gap, head, tail);
+                } else {
+                    cur.push(*c);
+                    colon = false;
+                }
+                rest = next;
             }
-            if groups + 2 > 8 {
-                return None;
-            }
-            break;
-        }
-        if j == i || j - i > 4 {
-            return None;
-        }
-        let mut v: u16 = 0;
-        let mut k = i;
-        'hex: while k < j {
-            let d = match hex(s[k]) {
-                Some(n) => n,
-                None => return None,
-            };
-            // At most four digits, so the shift stays inside u16.
-            v = (v << 4) | d;
-            k += 1;
-        }
-        if gap {
-            tail.push(v);
-        } else {
-            head.push(v);
-        }
-        if groups + 1 > 8 {
-            return None;
-        }
-        i = j;
-        if i < s.len() {
-            // A colon; a second one is the gap, allowed once.
-            i += 1;
-            if i < s.len() && s[i] == b':' {
-                if gap {
+            None => {
+                if colon {
                     return None;
                 }
-                gap = true;
-                i += 1;
-            } else if i == s.len() {
-                return None; // a trailing single colon
+                if !cur.is_empty() {
+                    let v = match group(&cur) {
+                        Some(v) => v,
+                        None => return None,
+                    };
+                    if gap {
+                        tail.push((v / 256) as u8);
+                        tail.push((v % 256) as u8);
+                    } else {
+                        head.push((v / 256) as u8);
+                        head.push((v % 256) as u8);
+                    }
+                }
+                return v6_end(gap, head, tail);
             }
         }
     }
-    let n = head.len() + tail.len();
-    if (gap && n > 7) || (!gap && n != 8) {
-        return None;
+}
+
+/// True when the text has a colon.
+#[total]
+fn has_colon(b: &[u8]) -> bool
+    ensures { result ≡ specs.has_colon b.now }
+{
+    let mut tail = b;
+    'bytes: loop {
+        match tail.split_first() {
+            Some((c, next)) => {
+                if *c == b':' {
+                    return true;
+                }
+                tail = next;
+            }
+            None => return false,
+        }
     }
-    let mut out = [0u8; 16];
-    let mut g = 0;
-    'head: while g < head.len() {
-        let bytes = head[g].to_be_bytes();
-        out[2 * g] = bytes[0];
-        out[2 * g + 1] = bytes[1];
-        g += 1;
+}
+
+/// A DNS name as a URL host: letters, digits, `-`, `.` and `_`, 1 to 253 bytes without
+/// one trailing dot.
+#[total]
+fn is_dns_name(b: &[u8]) -> bool
+    ensures { result ≡ specs.dns_ok b.now }
+{
+    let mut tail = b;
+    let mut last_dot = false;
+    'bytes: loop {
+        match tail.split_first() {
+            Some((c, next)) => {
+                if !is_dns_byte(*c) {
+                    return false;
+                }
+                last_dot = *c == b'.';
+                tail = next;
+            }
+            None => break,
+        }
     }
-    let start = 8 - tail.len();
-    g = 0;
-    'tail: while g < tail.len() {
-        let at = 2 * (start + g);
-        let bytes = tail[g].to_be_bytes();
-        out[at] = bytes[0];
-        out[at + 1] = bytes[1];
-        g += 1;
-    }
-    Some(out)
+    let n = if last_dot { b.len() - 1 } else { b.len() };
+    n >= 1 && n <= 253
 }
 
 /// Reads a URL host: an IPv6 address in brackets or not, an IPv4 address, or else a
@@ -188,47 +322,29 @@ fn ipv6(s: &[u8]) -> Option<[u8; 16]> {
 /// allowed). None for anything else.
 #[total]
 pub fn parse_host(host: &str) -> Option<Host>
+    ensures { result ≡ specs.host_of host.now }
     ensures ip_len {
         (a : List ℕ) → result ≡ Some (types.Ip a) → length a ≡ 4 ⊎ length a ≡ 16
-    }
-    ensures dns {
-        (d : _) → result ≡ Some (types.Dns d) → d ≡ host.now
-    }
-    ensures ip_shape {
-        (a : List ℕ) → result ≡ Some (types.Ip a) → specs.ip_shaped host.now
     }
 {
     let b = host.as_bytes();
     if b.len() >= 2 && b[0] == b'[' && b[b.len() - 1] == b']' {
         return match ipv6(&b[1..b.len() - 1]) {
-            Some(a) => Some(Host::Ip(a.to_vec())),
+            Some(a) => Some(Host::Ip(a)),
             None => None,
         };
     }
     if let Some(a) = ipv4(b) {
-        return Some(Host::Ip(a.to_vec()));
+        return Some(Host::Ip(a));
     }
-    if b.contains(&b':') {
+    if has_colon(b) {
         return match ipv6(b) {
-            Some(a) => Some(Host::Ip(a.to_vec())),
+            Some(a) => Some(Host::Ip(a)),
             None => None,
         };
     }
-    let core = if b.last() == Some(&b'.') {
-        &b[..b.len() - 1]
-    } else {
-        b
-    };
-    if core.is_empty() || core.len() > 253 {
+    if !is_dns_name(b) {
         return None;
-    }
-    let mut i = 0;
-    'name: while i < core.len() {
-        let c = core[i];
-        if !(is_alnum(c) || c == b'-' || c == b'.' || c == b'_') {
-            return None;
-        }
-        i += 1;
     }
     Some(Host::Dns(String::from(host)))
 }

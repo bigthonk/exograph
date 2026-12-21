@@ -10,7 +10,8 @@ are what this crate's are built on:
 - `parse` is total. A certificate it returns fails closed (`specs.CertFailsClosed`:
   strict DER, with no unknown critical extension and no malformed extension entry). It is
   what the input bytes encode (`specs.CertIs`), and `c.der` is the input. Every field is
-  tied to the bytes except notBefore, notAfter and a `signature_algorithm` of `None`.
+  tied to the bytes except a `signature_algorithm` of `None`. Since #162, that includes
+  notBefore and notAfter, as RFC 5280's Unix seconds through exo_der_rt's `specs.time`.
   `None` means the algorithm is not one exo_x509_rt verifies. `trusted_path` requires
   `Some` on every certificate of the path. It does not read the anchor's own algorithm,
   since an anchor is trusted by its subject and key.
@@ -23,7 +24,8 @@ are what this crate's are built on:
 
 The first follow-up moved this crate from the Rust-dialect `//rust/crates/exo_x509`, which
 has no contracts, to `exo_x509_rt`. This second follow-up uses those three contracts. They
-were added in #92.
+were added in #92. The third follow-up uses `CertIs`'s validity times (#162) and gives
+`parse_host` a functional spec (`specs/Host.antt`).
 
 ## Proved
 
@@ -42,11 +44,11 @@ were added in #92.
 
 **Contracts carried over unchanged:**
 
-- `parse_host` returns `Some(Ip a)` only with `length a` 4 or 16.
+- `parse_host` returns `Some(Ip a)` only with `length a` 4 or 16 (`ip_len`).
 - `base64_decode` returns `Some` only when the input length is a multiple of 4.
 - `certificates` returns at most `length text` certificates, and skips at most
   `length text + 1` blocks.
-- `is_digit` is true only for `'0'..='9'`. `sextet` returns `Some n` only for `n < 64`.
+- `sextet` returns `Some n` only for `n < 64`.
 - `TrustStore::len`, `is_empty` and `skipped` match the stored fields.
 - `check_leaf`: a leaf with nameConstraints is not `Ok`. Validity is checked first, as
   in the twin, so a constrained leaf that is also expired reports `Expired`.
@@ -96,7 +98,8 @@ extends several of these, as described in the next list):
   These hold of the parsed certificates at that point. The items marked (2) are new in the
   second follow-up:
   - the leaf is the first of them and meets `leaf_passes`: `check_leaf`'s checks,
-    including (2) the host name as loosely as `names_host` states it (`leaf_ok`);
+    including (2) the host name as `names_host` states it (`leaf_ok`; exact since the
+    third follow-up);
   - the stack is a path of 1 to 7 certificates (at most 6 intermediates) that starts at
     the leaf (`path_ok`), and no certificate is on it twice (`distinct`, from `path_has`'s
     new contract `absent`);
@@ -129,8 +132,9 @@ extends several of these, as described in the next list):
 
   This replaces the `path_found` checkpoint. Its `requires` held only of the local
   `Certificate` values. The clause is now on the public function, so exo_tls_rt sees it.
-  By `CertIs`, every field that `trusted_path` reads is the one the DER holds, with
-  notBefore and notAfter as the exceptions (see "Open"). Those fields are subject, issuer,
+  By `CertIs`, every field that `trusted_path` reads is the one the DER holds. In the
+  second follow-up notBefore and notAfter were the exceptions; the third follow-up closes
+  that. The other fields are subject, issuer,
   public key, TBS bytes, signature bytes, signature algorithm, basicConstraints,
   keyUsage, extKeyUsage, subjectAltName and the presence of nameConstraints.
 - **Every link's signature verified** (`signed_by`, in `link` and in `trusted_path`'s top
@@ -141,8 +145,9 @@ extends several of these, as described in the next list):
   curve, the signature is strict DER, and FIPS 186-5 accepts it, given exo_ecdsa_rt's
   hypothesis `Inverts` (the curve's p is prime).
 - **The leaf names the host** (`names_host`, now part of `leaf_passes` and so of
-  `check_leaf`'s `passes` and of `trusted_path`). The leaf has a subjectAltName, and one
-  of two things holds:
+  `check_leaf`'s `passes` and of `trusted_path`). The third follow-up replaced this
+  definition with an exact one, below. In this follow-up, the leaf has a subjectAltName,
+  and one of two things holds:
   - some dNSName covers the host's bytes by exo_x509_rt's `any_dns` (RFC 6125, section
     6.4: the whole host, a wildcard only as the whole left-most label, ASCII case
     ignored);
@@ -175,6 +180,49 @@ extends several of these, as described in the next list):
 - `verify_signature` is now called through `match` rather than `.is_ok()`, so the `Ok`
   branch has the fact that the clause needs. The behaviour is the same.
 
+**New in the third follow-up:**
+
+- **The validity window is the DER's.** Since #162, `CertIs` ties `c.not_before` and
+  `c.not_after` to the certificate's notBefore and notAfter Time values, as exo_der_rt's
+  `specs.time` reads them: RFC 5280, section 4.1.2.5, in Unix seconds, with UTCTime
+  years 50 to 99 as 19xx. `trusted` gives `CertIs` for the leaf and for every path
+  certificate (`from_chain`). It gives `valid_at` at `now` for the leaf (`leaf_passes`)
+  and for every certificate above it (`ca_passes`, in `link`). So `Ok` now means that
+  `now` was checked against the window each DER states, both ends included. The anchor's
+  own validity is not checked, as in webpki: an anchor is its subject and key. No
+  contract changed for this, only what `CertIs` means, so the clauses and proofs here
+  stand as they were.
+- **`parse_host` is exactly `specs.host_of`** (`specs/Host.antt`), so `names_host` is
+  exact. The text is read as follows:
+  - in brackets: IPv6, nothing else;
+  - otherwise dotted-decimal IPv4 if it is that;
+  - otherwise IPv6 if it has a colon;
+  - otherwise a DNS name of letters, digits, `-`, `.` and `_`, 1 to 253 bytes without
+    one trailing dot.
+
+  `ipv4` reads four parts of 1 to 3 digits, with no leading zero unless the part is `0`,
+  each at most 255. `ipv6` follows RFC 4291, section 2.2: eight groups of 1 to 4 hex
+  digits, or one `::` standing for one or more zero groups, and an optional IPv4 tail in
+  place of the last two groups. There is no zone index. Both are byte-at-a-time
+  recursive specs (`v4`, `v6`) whose arguments are the reader's state. `names_host` is
+  now a case split on `host_of host`:
+  - `Ip a`: some iPAddress equals `a` (`any_ip`);
+  - `Dns`: some dNSName covers the host (`any_dns`);
+  - no host: nothing names it.
+
+  This is what `check_leaf` matches, not an approximation. The old looseness is gone both
+  ways. `1.2.3.4` is no longer named by a leaf listing only `5.6.7.8`. A dNSName spelled
+  `192.0.2.7` no longer names that address. `ip_shaped`, `dotted_upto` and `dotted_byte`
+  are removed. So are `parse_host`'s `ip_shape` and `dns` clauses and `ipv4`'s `dotted`;
+  the new contract implies them. `ip_len` stays.
+
+  To make this provable, `ipv4` and `ipv6` were rewritten as `split_first` loops that
+  mirror the specs, with helpers `part`, `group`, `hex`, `v6_end`, `has_colon` and
+  `is_dns_name`. They now return `Vec<u8>` rather than arrays. Only one goal needed a
+  hand answer: `v6_end`'s zero-fill loop (`replicate-snoc`, in `proofs/Lib.antt`). The
+  default tactic proves the rest, including `check_leaf`'s `passes` against the new
+  `names_host`.
+
 ### Non-vacuity
 
 Each of these planted bugs was refused by `exo_trust_rt.dev`, where the property breaks:
@@ -197,7 +245,8 @@ Each of these planted bugs was refused by `exo_trust_rt.dev`, where the property
 - `path_has` asked about the child rather than the candidate, or missing a match;
 - the signature algorithm read from the leaf rather than the top certificate.
 
-New in the second follow-up. Each of these was refused by the proved build:
+New in the second follow-up. Each of these was refused by the proved build. The
+`ip_shape` and `dotted` clauses were later replaced by the third follow-up's exact ones:
 
 - `check_leaf` accepting any dNSName host, or any IP host (`passes`);
 - `parse_host` returning another name (`dns`);
@@ -207,6 +256,14 @@ New in the second follow-up. Each of these was refused by the proved build:
 - an intermediate's signature checked with the child's key rather than the issuer's;
 - the anchor step checking the signature over the whole DER rather than the TBS bytes;
 - `next += 0` in place of `next += 1`, which breaks the measure.
+
+New in the third follow-up. Each of these was refused by the proved build:
+
+- `names_host`'s IP case reading `any_dns` (`check_leaf`'s `passes`);
+- `v6_end` allowing 7 groups with a `::` (`ltb 12` for `ltb 14`);
+- `part_ok` allowing a leading zero on two digits (`ltb 2` for `ltb 1`: `part`'s `none`);
+- `v6` reading an IPv4 tail from after the dot rather than from the group's start
+  (`ipv6`).
 
 Two plants are not on this list: a node parsed from `chain[0]` and an anchor parsed from
 `store.anchors[0]`. Both were refused, but only because the proofs' structure changed.
@@ -221,22 +278,6 @@ fail).
 
 Still not proved, and why:
 
-- **Which address an IP host's text spells.** `names_host`'s IP case says only that the
-  host is `ip_shaped` and that some listed iPAddress equals some 4- or 16-byte address.
-  So for `1.2.3.4`, a leaf listing only `5.6.7.8` meets the clause, though the code
-  refuses it (the tests check that). The clause is also looser than the code the other
-  way: for a host that `parse_host` reads as an address, such as `192.0.2.7`, a dNSName
-  spelled `192.0.2.7` meets `any_dns`. The code matches such a host only against
-  iPAddresses. `parse_host` has no functional
-  contract for IPv4 or IPv6 text. Writing one means a spec of RFC 4291 text (`::`, an
-  IPv4 tail, leading zeros) plus proofs over `ipv4` and `ipv6`'s six loops. The
-  differential tests check these parsers against the twin, on every form in
-  `hosts_are_read_as_addresses_or_names`.
-- **notBefore and notAfter.** exo_x509_rt's `CertIs` leaves the times unspecified,
-  because exo_der_rt's `time` has no contract. So `valid_at` in `leaf_passes` and
-  `ca_passes` is about the parsed values: sound for what `parse` returned, but not tied to
-  the bytes. The differential tests check validity against the twin at both ends of each
-  period.
 - **That `Ok` means RSA or ECDSA "mathematically" verifies.** This crate relies on
   exo_x509_rt's `Verified`. That rests on exo_rsa_rt's and exo_ecdsa_rt's specs of RFC
   8017 and FIPS 186-5, and on exo_ecdsa_rt's hypothesis `Inverts` (the curve's p is
@@ -251,9 +292,12 @@ unless the caller has `io` clauses under a claim (std's README). `std::env::var`
 confined. No rt crate uses `io` clauses yet. Moving these three would change their
 public signatures, and `verify_server` and `from_pem` do not reach them.
 
-IPv4 parsing returns `None` before the multiply when the value is already above 25 or
-the part already has three digits. The twin multiplies first and then rejects a value
-above 255. Both reject the same inputs, and the differential tests check that.
+The host readers differ from the twin's in shape, not in answers. The twin indexes,
+scans each part ahead, and stops early (a fourth digit, a ninth group). These walk
+the text once with `split_first`. They keep the part or group being read and check it
+when a separator or the end comes. They check the group count once, at the end. Both
+refuse the same inputs, since a count over the limit stays over it. The random
+differential test checks this.
 
 ## Library gaps
 
@@ -272,10 +316,10 @@ above 255. Both reject the same inputs, and the differential tests check that.
 
 ## Tests
 
-`bazel test //rt/crates/exo_trust:exo_trust_rt_test` passes 20 tests:
+`bazel test //rt/crates/exo_trust:exo_trust_rt_test` passes 21 tests:
 
 - the twin's 10 unit tests and its 4 file-loading cases;
-- 6 differential tests against `//rust/crates/exo_trust` (and `//rust/crates/exo_x509`)
+- 7 differential tests against `//rust/crates/exo_trust` (and `//rust/crates/exo_x509`)
   on the same inputs:
   - hosts, base64 and PEM;
   - chains, including:
@@ -305,7 +349,15 @@ above 255. Both reject the same inputs, and the differential tests check that.
     A wrong signature on the leaf, on the intermediate, on a leaf straight under the root,
     or on an RSA leaf gives `UnknownIssuer` on both sides. A store root with a wrong
     signature still anchors on both sides, since an anchor is trusted by its subject and
-    key.
+    key;
+  - new in the third follow-up: `parse_host` against the twin's on 40,000 pseudo-random
+    hosts (`random_hosts_agree_with_the_twin`, a fixed-seed LCG). Half are random bytes
+    or random sequences of address pieces. The other half are addresses: dotted quads,
+    and eight groups with a run dropped for `::`, maybe an IPv4 tail, maybe brackets, and
+    sometimes one byte changed. The test asserts that more than 2,000 of them read as
+    addresses and more than 2,000 as names. A planted bug that drops the IPv6 low byte to
+    `v % 255`, at the end of the text only, with the spec changed to match so that the
+    build still passes, made this test fail. The fixed host lists did not catch it.
 
 The tests use `exo_x509_rt::parse` and `exo_x509_rt::X509Error` where they used the
 Rust-dialect crate. `//rust/crates/exo_x509` is a `test_deps` only, for the twin's errors

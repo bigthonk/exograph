@@ -9,6 +9,7 @@ from Rattle.core.specs.Lemmas.Unsafe.Elements use
     at_bound, at_end, at_front, at_set_other, at_set_same, at_take, same_or_not
 from Rattle.core.specs.Traits.Clone use Equal, all_equal, same
 from Rattle.exo_trust_rt.crate.needs use
+    host-v6_end-zeros-preserved-goal,
     pem-base64_decode-cast-acc-goal,
     impl-TrustStore-from_pem-overflow_add-skipped-goal,
     impl-TrustStore-from_pem-loop-i-preserved-goal,
@@ -38,6 +39,7 @@ from Rattle.exo_trust_rt.types use Frame
 from Rattle.exo_x509_rt.specs use CertIs, Verified
 from Rattle.exo_x509_rt.types use cert-Certificate, sig-SignatureAlgorithm
 from RattleIntegers.Integer use positive_part
+from native.List use replicate, replicate-append-replicate
 from native.Bits use bit_or-lt-two-pow, two-pow-pos
 from native.List use
     get_elem?, get_elem?-eq-none, length-append, length-eq-zero_iff, length-set, length-take_of_le,
@@ -1152,3 +1154,21 @@ verify_server-returns-in-Ok-clause-trusted known =
 pub same-returns {𝓁} : same-returns-goal {𝓁}
 same-returns known = λ equal.
   (same_bytes known.args.a.now known.args.b.now).0 (sym known.eq.ensures.value ∙ equal)
+
+-- ---- Host text
+
+pub replicate-snoc : (n a : ℕ) → replicate n a ++ [ a ] ≡ replicate (n + 1) a
+unfolding replicate
+replicate-snoc n a = replicate-append-replicate n 1 a
+
+pub host-v6_end-zeros-preserved {𝓁} : host-v6_end-zeros-preserved-goal {𝓁}
+host-v6_end-zeros-preserved known =
+    let z : ℕ = 0 in
+    let inv = known.zeros.invariant in
+    let old = known.zeros.zeros in
+    let new = known.borrow-push.new in
+    let pushed : new ≡ old ++ [ z ] = known.push.ensures.value in
+    let len : length new ≡ length old + 1 = ap length pushed ∙ length-append old [ z ] in
+    let same : new ≡ replicate (length new) z =
+        pushed ∙ ap (λ l. l ++ [ z ]) inv.0 ∙ replicate-snoc (length old) z ∙ ap (λ k. replicate k z) (sym len) in
+    ( same, omega (len, known.zeros-test.is, inv.1), inv.2, inv.3 )

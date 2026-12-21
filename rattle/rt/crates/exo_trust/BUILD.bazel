@@ -18,7 +18,7 @@ rattle_library(
     deps = [
         "@rattle//library/std",
         # Certificates are parsed by the native exo_x509_rt, whose `parse` is total and
-        # ties the fields to the bytes (`CertIs`: all but the validity times and an
+        # ties the fields to the bytes (`CertIs`: the validity times included, all but an
         # unsupported signature algorithm), and signatures are checked by its
         # total `verify_signature` (RFC 8017, FIPS 186-5), so `verify_server` is total.
         "//rt/crates/exo_x509:exo_x509_rt",

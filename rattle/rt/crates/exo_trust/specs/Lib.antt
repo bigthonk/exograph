@@ -2,7 +2,8 @@
 -- definitions, and exo_x509_rt's specs: `CertFailsClosed` and `CertIs` (its `parse`'s
 -- contract), `Verified` (its `verify_signature`'s: RFC 8017 for RSA keys; for EC keys,
 -- FIPS 186-5 under exo_ecdsa_rt's hypothesis that the curve's p is prime) and `any_dns`
--- (RFC 6125, section 6.4) and `any_ip` (its name matching's).
+-- (RFC 6125, section 6.4) and `any_ip` (its name matching's). Host.antt reads a URL host's
+-- text (`host_of`, `parse_host`'s contract).
 
 from RattleGenerated.Prelude use List, ℕ, ℤ, ⊤, ◌≤ℤ◌, ◌⊎◌
 from Prim.Native.Nat use bit_and, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
@@ -11,13 +12,16 @@ from Rattle.exo_x509_rt.types use
     cert-BasicConstraints, cert-Certificate, cert-GeneralName, cert-PublicKeyInfo,
     sig-SignatureAlgorithm
 from Rattle.exo_x509_rt.specs use CertIs, Verified, any_dns, any_ip
-from Rattle.exo_trust_rt.types use Frame
+from Rattle.exo_trust_rt.types use Dns, Frame, Ip, host-Host
 from std.Bool use false, true
 from std.List use [], ◌∷◌
 from std.Option use Option, none, some, map as option_map
 from std.Path use ◌≡◌
 
 pub from Rattle.exo_x509_rt.specs use CertFailsClosed
+
+pub mod Host
+pub from Host use *
 
 -- Every certificate kept as an anchor was parsed with no nameConstraints.
 abbrev pub kept_clear : List cert-Certificate → Type 0
@@ -41,7 +45,8 @@ abbrev pub not_ca : Option cert-BasicConstraints → Type 0
 not_ca none = ⊤
 not_ca (some b) = b.ca ≡ false
 
--- `now` is in the certificate's validity period, both ends included.
+-- `now` is in the certificate's validity period, both ends included. By `CertIs`, the
+-- ends are the DER's notBefore and notAfter in Unix seconds (exo_der_rt's `time`).
 abbrev pub valid_at : cert-Certificate → ℤ → Type 0
 valid_at c now = (c.not_before ≤ℤ now) × (now ≤ℤ c.not_after)
 
@@ -66,37 +71,21 @@ eku_allows_server bytes (some purposes) =
   (i : ℕ) × (p : _) × (get_elem? purposes i ≡ some p)
     × ((bytes p ≡ server_auth) ⊎ (bytes p ≡ any_purpose))
 
--- A byte of dotted-decimal text: a digit or '.'.
-abbrev pub dotted_byte : ℕ → Type 0
-dotted_byte x = ((48 ≤ x) × (x ≤ 57)) ⊎ (x ≡ 46)
-
--- The first `n` bytes of `s` are digits or dots.
-abbrev pub dotted_upto : List ℕ → ℕ → Type 0
-dotted_upto s n = (k x : ℕ) → k < n → get_elem? s k ≡ some x → dotted_byte x
-
--- Text that `parse_host` may read as an address: in brackets ('[' first, ']' last), or with
--- a colon, or only digits and dots (at least one byte). A DNS name with a letter in it is
--- none of these, and nor is the empty host.
-abbrev pub ip_shaped : List ℕ → Type 0
-ip_shaped host =
-  ((2 ≤ length host) × (get_elem? host 0 ≡ some 91) × (get_elem? host (length host - 1) ≡ some 93))
-    ⊎ ((k : ℕ) × (get_elem? host k ≡ some 58))
-    ⊎ ((0 < length host) × dotted_upto host (length host))
-
--- The leaf names the host: it has a subjectAltName, and either one of its dNSNames covers
--- the host's bytes (exo_x509_rt's `any_dns`, which follows RFC 6125, section 6.4: the
+-- The leaf names the host, as `check_leaf` matches it: the leaf has a subjectAltName, and
+-- the host's text (`host_of`) is an address that one of its iPAddresses holds, byte for
+-- byte (RFC 5280's iPAddress, exo_x509_rt's `any_ip`), or a DNS name that one of its
+-- dNSNames covers (exo_x509_rt's `any_dns`, which follows RFC 6125, section 6.4: the
 -- reference identifier is the whole host, a wildcard only as a whole left-most label,
--- ASCII case ignored), or the host is shaped as an address (`ip_shaped`) and one of the
--- leaf's iPAddresses is an address of 4 or 16 bytes (RFC 5280's iPAddress, compared byte for
--- byte by exo_x509_rt's `any_ip`). Which address the host's text spells is not stated:
--- `parse_host` has no functional contract for IPv4 and IPv6 text. This is what `Ok`
--- implies; the code is stricter (for example, a host that `parse_host` reads as an address
--- is matched only against iPAddresses, never against a dNSName).
+-- ASCII case ignored). Text that `host_of` reads as an address is matched only against
+-- iPAddresses, and text that is no host names nothing.
+abbrev pub host_named : List cert-GeneralName → List ℕ → Option host-Host → Type 0
+host_named names host none = ⊥
+host_named names host (some (Ip a)) = any_ip names a ≡ true
+host_named names host (some (Dns d)) = any_dns names host ≡ true
+
 abbrev pub names_host : Option (List cert-GeneralName) → List ℕ → Type 0
 names_host none host = ⊥
-names_host (some names) host =
-  (any_dns names host ≡ true)
-    ⊎ (ip_shaped host × (a : List ℕ) × ((length a ≡ 4) ⊎ (length a ≡ 16)) × (any_ip names a ≡ true))
+names_host (some names) host = host_named names host (host_of host)
 
 -- The leaf's own checks that `check_leaf` passes, on the parsed fields: valid at `now`,
 -- not a CA, allowed for server authentication (extKeyUsage) and digital signatures
@@ -135,7 +124,7 @@ abbrev pub node_at : List Frame → ℕ → Option ℕ
 node_at stack k = option_map (λ f. f.node) (get_elem? stack k)
 
 -- The leaf is first among the parsed certificates and meets `leaf_passes`: `check_leaf`'s
--- checks, with the host name as loosely as `names_host` states it.
+-- checks, the host name included (`names_host`).
 abbrev pub leaf_ok : List cert-Certificate → List ℕ → ℤ → Type 0
 leaf_ok nodes host now =
   (leaf : cert-Certificate) × (get_elem? nodes 0 ≡ some leaf) × leaf_passes leaf host now
@@ -180,8 +169,9 @@ distinct stack =
   (i j a b : ℕ) → i < j → node_at stack i ≡ some a → node_at stack j ≡ some b → a ≡ b → ⊥
 
 -- What holds when `verify_server` returns `Ok`: the leaf meets `leaf_passes` (its checks,
--- with the host name as `names_host` states it); the stack is a path of 1 to 7 distinct certificates up from it (at
--- most 6 intermediates), each signed by the key of the one above it; and the anchor at
+-- the host name included); the stack is a path of 1 to 7 distinct certificates up from it
+-- (at most 6 intermediates), each signed by the key of the one above it and each valid at
+-- `now` (`ca_passes`); and the anchor at
 -- `candidate` was kept (no nameConstraints), is named as the issuer of the top
 -- certificate, and its key signed the top certificate.
 abbrev pub trusted_path :
@@ -215,7 +205,8 @@ from_store ders anchors =
 -- encode (`from_chain`, the leaf from the first blob) and certificates that the store's
 -- blobs encode (`from_store`), and among them a trusted path from the leaf to an anchor
 -- (`trusted_path`). By `CertIs`, every field `trusted_path` reads is the one the DER holds,
--- except notBefore and notAfter, whose reading exo_x509_rt does not specify.
+-- notBefore and notAfter included: `now` was checked against the validity window that the
+-- leaf's DER and every path certificate's DER state. The anchor's own window is not read.
 abbrev pub chain_trusted :
     {S : Type 0} → (S → List ℕ) → List (List ℕ) → List S → List ℕ → ℤ → Type 0
 chain_trusted bytes ders chain host now =

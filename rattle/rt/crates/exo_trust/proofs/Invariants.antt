@@ -5,66 +5,86 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌
 from RattleGenerated.Prelude use pos, ◌≤ℤ◌, ◌⊎◌
 from RattleIntegers.Integer use positive_part
 from Rattle.exo_trust_rt.crate.given use
-    host-ipv4-given, host-ipv6-given, host-parse_host-given,
+    host-part-given, host-group-given, host-ipv4-given, host-v6_end-given, host-ipv6-given,
+    host-has_colon-given, host-is_dns_name-given,
     pem-base64_decode-given, pem-certificates-given, pem-line-given, pem-trim-given,
     path_has-given, impl-TrustStore-from_pem-given, verify_server-given, allows_server_auth-given
-from native.List use get_elem?, length
+from native.List use get_elem?, length, replicate
 from Rattle.exo_trust_rt.specs use
-    all_fail_closed, distinct, dotted_upto, from_chain, from_store, kept_clear, leaf_ok, nexts_le, not_on,
+    all_digits, all_hex, all_fail_closed, dec_from, dec_value, distinct, dns_bytes, ends_dot_from,
+    from_chain, has_colon, hex_from, hex_value, ipv4, ipv6, starts_zero, v4, v6, from_store, kept_clear, leaf_ok, nexts_le, not_on,
     path_ok, pot, some_fails_closed
-from std.Bool use false
+from std.Bool use false, true
 from std.Path use ◌≡◌
 
-abbrev pub host-parse_host {𝓁} : host-parse_host-given {𝓁, _}
-host-parse_host = record {
-  name = λ now. now.i ≤ length now.core.now;
-  name-measure = λ now. length now.core - now.i;
+-- The digits read so far, then those left, give the part's value; fewer than `k` digits
+-- left means fewer than `4 - k` read, which bounds the value.
+abbrev pub host-part {𝓁} : host-part-given {𝓁, _}
+host-part = record {
+  digits = λ now.
+      (dec_value now.d.now ≡ dec_from now.v now.tail.now)
+    × (all_digits now.d.now ≡ all_digits now.tail.now)
+    × (0 < length now.d.now) × (length now.d.now ≤ 3)
+    × ((1 < length now.d.now) → starts_zero now.d.now ≡ false)
+    × (length now.tail.now ≤ 3)
+    × ((3 ≤ length now.tail.now) → now.v ≡ 0)
+    × ((2 ≤ length now.tail.now) → now.v ≤ 9)
+    × ((1 ≤ length now.tail.now) → now.v ≤ 99)
+    × (now.v ≤ 999);
+  digits-measure = λ now. length now.tail;
+}
+
+abbrev pub host-group {𝓁} : host-group-given {𝓁, _}
+host-group = record {
+  digits = λ now.
+      (hex_value now.d.now ≡ hex_from now.v now.tail.now)
+    × (all_hex now.d.now ≡ all_hex now.tail.now)
+    × (0 < length now.d.now) × (length now.d.now ≤ 4)
+    × (length now.tail.now ≤ 4)
+    × ((4 ≤ length now.tail.now) → now.v ≡ 0)
+    × ((3 ≤ length now.tail.now) → now.v ≤ 15)
+    × ((2 ≤ length now.tail.now) → now.v ≤ 255)
+    × ((1 ≤ length now.tail.now) → now.v ≤ 4095)
+    × (now.v ≤ 65535);
+  digits-measure = λ now. length now.tail;
 }
 
 abbrev pub host-ipv4 {𝓁} : host-ipv4-given {𝓁, _}
 host-ipv4 = record {
-  parts = λ now.
-      (now.part ≤ 4)
-    × (length now.out ≡ 4)
-    × (now.i ≤ length now.s.now)
-    × dotted_upto now.s.now now.i
-    × ((now.part ≡ 0) ⊎ (0 < now.i));
-  parts-measure = λ now. 4 - now.part;
-  digits = λ now.
-      (now.start ≤ now.i)
-    × (now.i ≤ length now.s.now)
-    × (now.v ≤ 255)
-    × ((now.i - now.start) ≤ 3)
-    × dotted_upto now.s.now now.i;
-  digits-measure = λ now. length now.s - now.i;
+  bytes = λ now. (ipv4 now.s.now ≡ v4 now.out now.cur now.rest.now) × (length now.out ≤ 3);
+  bytes-measure = λ now. length now.rest;
+}
+
+abbrev pub host-v6_end {𝓁} : host-v6_end-given {𝓁, _}
+host-v6_end = record {
+  zeros = λ now.
+      (now.zeros ≡ replicate (length now.zeros) 0)
+    × (length now.zeros ≤ 16 - now.n)
+    × (now.n ≡ length now.head + length now.tail)
+    × (now.n ≤ 16);
+  zeros-measure = λ now. 16 - now.n - length now.zeros;
 }
 
 abbrev pub host-ipv6 {𝓁} : host-ipv6-given {𝓁, _}
 host-ipv6 = record {
-  groups = λ now.
-      (now.i ≤ length now.s.now)
-    × (length now.head + length now.tail ≤ 16);
-  groups-measure = λ now. length now.s - now.i;
-  scan = λ now.
-      (now.i ≤ now.j)
-    × (now.j ≤ length now.s.now);
-  scan-measure = λ now. length now.s - now.j;
-  hex = λ now.
-      (now.i ≤ now.k)
-    × (now.k ≤ now.j)
-    × (now.j ≤ length now.s.now)
-    × (now.v < 65536);
-  hex-measure = λ now. now.j - now.k;
-  head = λ now.
-      (now.g ≤ length now.head)
-    × (length now.out ≡ 16)
-    × (length now.head ≤ 8);
-  head-measure = λ now. length now.head - now.g;
-  tail = λ now.
-      (now.g ≤ length now.tail)
-    × (length now.out ≡ 16)
-    × (now.start + length now.tail ≤ 8);
-  tail-measure = λ now. length now.tail - now.g;
+  bytes = λ now. ipv6 now.s.now ≡ v6 now.gap now.head now.tail now.cur now.colon now.rest.now;
+  bytes-measure = λ now. length now.rest;
+}
+
+abbrev pub host-has_colon {𝓁} : host-has_colon-given {𝓁, _}
+host-has_colon = record {
+  bytes = λ now. has_colon now.b.now ≡ has_colon now.tail.now;
+  bytes-measure = λ now. length now.tail;
+}
+
+abbrev pub host-is_dns_name {𝓁} : host-is_dns_name-given {𝓁, _}
+host-is_dns_name = record {
+  bytes = λ now.
+      (dns_bytes now.b.now ≡ dns_bytes now.tail.now)
+    × (ends_dot_from false now.b.now ≡ ends_dot_from now.last_dot now.tail.now)
+    × (length now.tail.now ≤ length now.b.now)
+    × (now.last_dot ≡ true → 0 < length now.b.now);
+  bytes-measure = λ now. length now.tail;
 }
 
 abbrev pub pem-line {𝓁} : pem-line-given {𝓁, _}
