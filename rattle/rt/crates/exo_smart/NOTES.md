@@ -124,8 +124,9 @@ the stream readers included.
   `<repo path>/git-upload-pack`, the accepted type `application/x-git-upload-pack-result`,
   the URL's credentials and the body with its type
   `application/x-git-upload-pack-request`, then one successful `flush`.
-- `Remote::ls_refs` carries `bounded`, `shaped` and `sent`, the last with the body
-  `ls_refs_of` the advertised `object-format` and `unborn` and the prefixes.
+- `Remote::ls_refs` carries `bounded`, `shaped`, `lists` (above) and `sent`, the last
+  with the body `ls_refs_of` the advertised `object-format` and `unborn` and the
+  prefixes.
 - What `sent` is worth. Unlike `write_request`'s `sent`, whose states are the caller's
   stream before and after, `Posted`'s states are existential: `post` makes the stream
   with `connect` and `ls_refs` drops it, so no state a caller sees is tied to the
@@ -382,7 +383,7 @@ loopback servers), plus:
 
 The library is about 2,940 lines (contracts and comments included), with 834 lines of
 specs and 1,296 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,489 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+tests are 2,493 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 

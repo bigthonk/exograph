@@ -559,10 +559,14 @@ fn ls_refs_lines_are_checked() {
     assert!(protocol::ls_refs_response(&pkt_line(&format!("{id} HEAD"))[..]).is_err());
     // A response-end marker or an empty data line where the flush should be (`lists`
     // asks for a flush, and every data line to be a ref line).
-    for end in [&b"0002"[..], &b"0004"[..]] {
+    for (end, why) in [(&b"0002"[..], "a delimiter in ls-refs"), (&b"0004"[..], "an ls-refs line without an object id")] {
         let mut body = pkt_line(&format!("{id} HEAD"));
         body.extend_from_slice(end);
-        assert!(protocol::ls_refs_response(&body[..]).is_err());
+        body.extend_from_slice(b"0000");
+        assert!(
+            matches!(protocol::ls_refs_response(&body[..]), Err(FetchError::Protocol(m)) if m == why),
+            "{why}"
+        );
     }
     assert!(is_oid(id) && !is_oid(&id[1..]) && !is_oid(&"g".repeat(40)));
 }
