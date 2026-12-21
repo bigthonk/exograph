@@ -35,7 +35,7 @@ index and the run codec it stores.
 | `src/run.rt` | the run codec the word index stores: varints, id lists, `encode_run`, `parse_run`, `RunBuilder` | `exo_text::run` |
 | `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share`, `documents_key`, `WordIndex` | `text.rs`, and `exo_vault::text::split_lines` |
 | `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables` | `build.rs`, `exo_write::authors`, `exo_write::logline` |
-| `src/load.rt` | the file-system edge (`vaults_on_disk`, `read_vault`, `load_root`) and the total steps it calls (`vault_entry`, `vault_log`, `put_vault`) | `load.rs` |
+| `src/load.rt` | the file-system edge (`vaults_on_disk`, `list_kind`, `read_vault`, `load_root`) and the total steps it calls (`vault_entry`, `vault_log`, `put_vault`, `add_count`, `count_true`) | `load.rs` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -180,17 +180,26 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `+= 1` would panic (overflow checks are on in every profile), this crate returns
   `BuildError::Overflow` at the same step: `ignored_writes` and the read-set `ord`
   go through `bump`, which is `Ok (n + 1)` below `u64::MAX`. A note number goes
-  through `note_no`, which is `Ok i` below `NONE` and otherwise the error
-  `Index::seal` gives for a table of `NONE` rows or more ("a table has too many
-  rows"), which is the twin's outcome for that many notes. `shift_note` (a vault's
-  first note added to its rows' note numbers) gives the same error past `u32`.
+  through `note_no`, which is `Ok i` below `NONE` and otherwise
+  `Rows("a table has too many rows")`, the message `Index::seal` gives for a table
+  of `NONE` rows or more. `shift_note` (a vault's first note added to its rows'
+  note numbers) gives the same error past `u32`. These stand in for the twin's
+  failure, not its exact one. With `NONE` notes or more the twin's `i as u32`
+  wraps: its `World::tables` returns rows with wrapped numbers, and `index` then
+  refuses them, first in the string table ("the strings do not fit one table").
+  Where its `o.note += first` overflows, the twin panics. This crate's `tables`
+  already returns the `Rows` error. All of this needs some 4 billion notes in
+  memory.
   `held_lines` numbers lines in a `u32` with no check: a `NoteDoc` holds at most
   `MAX_NOTE_BYTES` bytes (a ghost invariant of the struct, set by `set_note`),
   `held_lines` requires that, and its loop invariant keeps the line count at most
   the byte position. It cuts the bytes at line feeds and reads each line with
   `from_utf8_lossy` then `trim_end`. That gives the twin's lines because a line
   feed is one byte and is never inside a sequence that `from_utf8_lossy`
-  replaces. `shadow_no` is `Ok (i + 1)` below 255. `Authors::place` keeps at most
+  replaces. Only the bound is proved. That the lines are the twin's rests on that
+  argument and on `held_lines_are_the_twins`, which compares 13 byte strings
+  (invalid UTF-8, CR, empty and repeated lines, Unicode spaces) with the twin's
+  reading. `shadow_no` is `Ok (i + 1)` below 255. `Authors::place` keeps at most
   255 shadows of an id, so the `TooManyShadows` it returns past that is not
   reached. `to_u32` remains only where the twin clamps too (`n_lines`) or the value
   is at most a `u32` (`front`). `read_line_ord` is `2^32 + at` when that is at most
@@ -199,10 +208,11 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
 - **Load.** `vault_entry`, `vault_log`, `put_vault`, `add_count` and `count_true`
   are `#[total]`. `vault_entry` says `Skipped` for a name that is not UTF-8.
   `vault_log` keeps the log's damaged count and the walk's skipped count, counts the
-  rejected records, and adds the log's unreadable count to the edge's. Every count
-  of the edge goes through `add_count`, which is `Ok (n + by)` when that fits a
-  `u64` and `BuildError::Overflow` (in `LoadError::Build`) where the twin's `+=`
-  panics. `vaults_on_disk`, `list_kind`, `read_vault`, `load_root` and
+  rejected records, and adds the log's unreadable count to the edge's. The skipped
+  and unreadable counts of the edge go through `add_count`, which is `Ok (n + by)`
+  when that fits a `u64` and `BuildError::Overflow` (in `LoadError::Build`) where
+  the twin's `+=` panics. The unlistable kinds are three flags counted by
+  `count_true`, at most 3, and the rejected records are a length. `vaults_on_disk`, `list_kind`, `read_vault`, `load_root` and
   `unlistable` are `#[unconfined]`: they list directories, read metadata and read
   files. `vaults_on_disk` states that at most 3 kinds are unlistable (one flag per
   kind through `count_true`), and `load_root` states the same of its report.
@@ -433,7 +443,8 @@ a part not ported yet. No goal is closed by weakening a contract.
     - the dates' text and `valid_from`/`valid_to`;
     - the `Resolver`'s choice of `to_note` and `line_found`;
     - the text of a link's fragment.
-    The pass keeps these in `BTreeMap`s and `BTreeSet`s; a contract for them needs
+    Nor does any clause say when `vault_pass` returns `Ok`: each clause is about
+    the rows of an `Ok`. The pass keeps these in `BTreeMap`s and `BTreeSet`s; a contract for them needs
     the maps' specs carried through the loops. The differential tests check every
     row against the twin. `link_vault`'s listing of a `VaultState`'s maps into the
     note list is not stated either.

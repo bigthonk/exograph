@@ -2362,7 +2362,8 @@ fn lines_agree(text: &str) {
 
 /// `held_lines`, which cuts the bytes at line feeds, against the twin's reading of the
 /// same bytes: `exo_vault::text::split_lines` of the lossy text, each line `trim_end`ed,
-/// numbered from 1. Every line is wanted, and one text that is not a line.
+/// numbered from 1. Every line is wanted, the empty line too, and one text that is not
+/// a line.
 #[unconfined]
 fn held_lines_agree(bytes: &[u8]) {
     let text = String::from_utf8_lossy(bytes);
@@ -2386,6 +2387,8 @@ fn held_lines_agree(bytes: &[u8]) {
         }
         k += 1;
     }
+    // The empty line is always wanted, so an extra empty line at the end shows.
+    wanted.insert("");
     wanted.insert("not a line of any sample");
     assert!(bytes.len() <= 8388608);
     let ours = build::held_lines(bytes, &wanted);
@@ -2395,7 +2398,7 @@ fn held_lines_agree(bytes: &[u8]) {
 #[test]
 #[unconfined]
 fn held_lines_are_the_twins() {
-    let samples: [&[u8]; 12] = [
+    let samples: [&[u8]; 13] = [
         b"",
         b"\n",
         b"\n\n",
@@ -2408,9 +2411,10 @@ fn held_lines_are_the_twins() {
         b"\xe2\x82\n\xe2\x82\xac\n\xf0\x9f\x98",
         b"same\nother\nsame  \nsame\r\n",
         b"\r\n\r\n\r",
+        b"a\xc2\xa0\n\xe3\x80\x80\nb\xe2\x80\x83\n\xe2\x80\x83",
     ];
     let mut i = 0usize;
-    while i < 12 {
+    while i < 13 {
         held_lines_agree(samples[i]);
         i += 1;
     }

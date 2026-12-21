@@ -1,11 +1,13 @@
 //! The file-system edge: reading a root into a `World`. The twin is `load.rs`.
 //!
 //! Plain Rattle over `exo_access_rt` and `exo_write_rt`. Only the functions that touch
-//! the file system are `#[unconfined]`: `vaults_on_disk` lists `vaults/`, `read_vault`
-//! reads one vault's log, author records and note files, `load_root` runs the two over
-//! a root, and the private `unlistable` asks whether a directory can be listed. Everything they decide is in `#[total]` functions:
-//! `vault_entry` (what an entry under `vaults/<kind>/` is), `vault_log` (what the pass
-//! keeps of a log and its records) and `put_vault` (what was read, into the world).
+//! the file system are `#[unconfined]`: `vaults_on_disk` lists `vaults/` (one kind at a
+//! time through the private `list_kind`), `read_vault` reads one vault's log, author
+//! records and note files, `load_root` runs the two over a root, and the private
+//! `unlistable` asks whether a directory can be listed. Everything they decide is in
+//! `#[total]` functions: `vault_entry` (what an entry under `vaults/<kind>/` is),
+//! `vault_log` (what the pass keeps of a log and its records), `put_vault` (what was
+//! read, into the world), and `add_count` and `count_true` (the counts).
 
 use std::path::{Path, PathBuf};
 
@@ -113,7 +115,7 @@ pub fn vault_log(log: Log, records: Records, unreadable: u64, skipped: u64) -> R
     ensures fits { unreadable + log.unreadable < 18446744073709551616 → (got : _) × result ≡ Ok got }
 {
     let rejected = records.rejected.len() as u64;
-    let unreadable = add_count(unreadable, log.unreadable, "the unreadable files of a vault")?;
+    let unreadable = add_count(unreadable, log.unreadable, UNREADABLE)?;
     Ok(VaultLog {
         entries: log.entries,
         reads: log.reads,
