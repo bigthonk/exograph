@@ -765,7 +765,7 @@ the 36,267 lines of code here, with the standard library cached).
 `src/scan_tests.rt` compares `extract` and `extract_capped` with the twin's on the same
 inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. Every
 input is read as a file of every ported language (C, C++, C#, Go, Java, JavaScript,
-Python, Ruby, Rust, TSX and TypeScript), about 4,240,000 comparisons and 132.6 million
+Python, Ruby, Rust, TSX and TypeScript), about 4,240,000 comparisons and 132.2 million
 rows in all. A planted bug (an all-capitals name
 made a `var`) failed three of them; another (a Go `const` made a `var`) failed five; a
 third (a Java interface's constant made a field) failed five; a fourth (a C# enum
@@ -774,8 +774,8 @@ sixth (a C++ enumerator made a field) failed seven; a seventh (a Ruby `attr_read
 field made a variable) failed seven; an eighth (a Rust struct's field made a
 variable) failed ten; a ninth (a TypeScript enum member made a field) failed
 thirteen; a tenth (taking out the Ruby fix for a receiver that compacts to `?`)
-failed two, the JavaScript and TypeScript soup and the test of a Unicode space before
-a receiver.
+failed three, the JavaScript and TypeScript soup, the test of a Unicode space before a
+receiver and the fuzz of all eleven languages.
 
 - `same_rows_as_the_twin_on_its_fixtures_and_cases`, `..._on_the_middle_cases` and
   `..._on_the_later_cases` (the first third of the cases, the second and the third, so
@@ -1003,15 +1003,14 @@ a receiver.
   nothing) with each of fourteen Unicode spaces and four characters next to them
   (U+FEFF, U+200B, U+180E, U+2060) in it.
 - `same_rows_as_the_twin_on_a_fuzz_of_all_eleven_languages`: 50,000 inputs. Half mix
-  0 to 69 pieces drawn from all ten soups' lists and from Unicode spaces, controls and
-  characters of one to four bytes; the other half are 0 to 39 short tokens of all the
-  languages (`?`, `.`, `..`, `?.`, `&.`, `::`, brackets, quotes, `#{`, `${`, `/*`,
-  keywords, names, Unicode spaces). A quarter of them get one to four random byte
-  edits (an insertion, a deletion or an overwrite), so some are not UTF-8. Each is read
-  as the eleven languages, and a tenth again as one of them with random low caps. It
-  is a broad check and not a targeted one: with the Ruby fix taken out it still
-  passed, since `..\u{2028} ?.f` takes five tokens in one order; the test above guards
-  that case.
+  0 to 69 pieces drawn from all ten soups' lists, from Unicode spaces, controls and
+  characters of one to four bytes, and from short tokens; the other half are 0 to 39
+  short tokens of all the languages (`?`, `.`, `..`, `?.`, `&.`, `::`, brackets, quotes,
+  `#{`, `${`, `/*`, keywords, names, Unicode spaces). About a quarter of either kind get
+  one to four random byte edits (an insertion, a deletion or an overwrite), so some are
+  not UTF-8. Each is read as the eleven languages, and a tenth again as one of them
+  with random low caps. With the Ruby fix taken out it fails at once, read as Ruby,
+  on a U+1680 at the end of a line and then `?.module` on the next.
 - `same_errors_as_the_twin_at_the_limits`: text that is not UTF-8, nesting and lines at
   and over the limits, contents of 4 MiB and one byte more, and language names: all
   eleven are ported and agree (`SUPPORTED` and the tests' list are `LANGUAGES`), and
@@ -1268,10 +1267,10 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 | of which the ninth (`iface`, `npm`, `pypi`, and helpers in `manifest`) | 1,418 |
 | of which the tenth (`manifest`, `Dep`, the TOML reader, `npm`, `pypi`, `gomod`, `xmlman`, `gem`) | 2,616 |
 | of which the eleventh (`js_lex`, `js_scan`, `ts_scan`, and `extract`'s dispatch) | 5,202 |
-| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 9,415 |
+| Tests (`tests.rt`, `scan_tests.rt`, `iface_tests.rt`, `manifest_tests.rt`, `cases.rt`, `manifest_cases.rt`) | 9,418 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 3,749 |
 
 A proved build and test run of the crate takes about 500 s once the Rattle standard
-library is in the cache (the test binary alone about 435 s), and `exo_syntax_rt.dev`
+library is in the cache (the test binary alone about 430 s), and `exo_syntax_rt.dev`
 about 10 s.

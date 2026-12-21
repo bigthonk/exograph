@@ -978,8 +978,10 @@ fn same_rows_as_the_twin_on_javascript_and_typescript_soup() {
     assert!(t.cases >= 11 * 3 * 6000 + 3 * 600 && t.rows > t.cases);
 }
 
-/// Unicode's white space other than ASCII's (`White_Space`, as `text::ws_len` reads
-/// it), and four neighbours that are not white space: U+FEFF, U+200B, U+180E, U+2060.
+/// Fourteen of the nineteen white-space characters of Unicode beyond ASCII
+/// (`White_Space`, as `text::ws_len` reads it; the five left out share an arm of it
+/// with U+2000..U+200A), and four neighbours that are not white space: U+FEFF, U+200B,
+/// U+180E, U+2060.
 const UNICODE_SPACES: [&str; 18] = [
     "\u{85}", "\u{a0}", "\u{1680}", "\u{2000}", "\u{2001}", "\u{2002}", "\u{2005}", "\u{2008}", "\u{200a}",
     "\u{2028}", "\u{2029}", "\u{202f}", "\u{205f}", "\u{3000}", "\u{feff}", "\u{200b}", "\u{180e}", "\u{2060}",
@@ -1027,18 +1029,19 @@ const SHORT_PIECES: &[&str] = &[
     "if", "new", "import", "type", "let", "var", "<<", "%w", "/*", "*/", "//", "${", "#{", "?a", ":a",
 ];
 
-/// A fuzz of every language at once. Each input mixes pieces of all ten soups (the
-/// twin's eleven languages, TSX sharing the JavaScript and TypeScript pieces) with
-/// Unicode spaces and odd characters; every other input is built from short tokens of
-/// all of them instead. A quarter of the inputs are then cut by random byte edits (an
-/// insertion, a deletion or an overwrite, so some are not UTF-8). Each is read as the
-/// eleven ported languages, and a tenth again as one of them with low caps.
+/// A fuzz of every language at once. Each input mixes 0 to 69 pieces of all ten soups
+/// (the twin's eleven languages, TSX sharing the JavaScript and TypeScript pieces) with
+/// Unicode spaces, odd characters and short tokens; every other input is 0 to 39 short
+/// tokens of all of them instead. About a quarter of the inputs, of either kind, are
+/// then cut by one to four random byte edits (an insertion, a deletion or an
+/// overwrite, so some are not UTF-8). Each is read as the eleven ported languages, and
+/// a tenth again as one of them with low caps.
 #[test]
 #[unconfined]
 fn same_rows_as_the_twin_on_a_fuzz_of_all_eleven_languages() {
-    let lists: [&[&str]; 11] = [
+    let lists: [&[&str]; 12] = [
         PY_PIECES, GO_PIECES, JAVA_PIECES, CS_PIECES, C_PIECES, CPP_PIECES, RB_PIECES, RS_PIECES, JS_PIECES, TS_PIECES,
-        ODD_PIECES,
+        ODD_PIECES, SHORT_PIECES,
     ];
     let rounds = 50000;
     let mut t = Tally::new();
@@ -1047,16 +1050,16 @@ fn same_rows_as_the_twin_on_a_fuzz_of_all_eleven_languages() {
     for round in 0..rounds {
         let mut source: Vec<u8> = Vec::new();
         if round % 2 == 0 {
-            for _ in 0..round % 70 {
+            for _ in 0..rng.below(70) {
                 let list = lists[rng.below(lists.len())];
                 source.extend_from_slice(list[rng.below(list.len())].as_bytes());
             }
         } else {
-            for _ in 0..round % 40 {
+            for _ in 0..rng.below(40) {
                 source.extend_from_slice(SHORT_PIECES[rng.below(SHORT_PIECES.len())].as_bytes());
             }
         }
-        if round % 4 == 3 && !source.is_empty() {
+        if rng.below(4) == 0 && !source.is_empty() {
             edited += 1;
             for _ in 0..1 + rng.below(4) {
                 let at = rng.below(source.len());
@@ -1078,7 +1081,7 @@ fn same_rows_as_the_twin_on_a_fuzz_of_all_eleven_languages() {
         }
     }
     eprintln!("{} comparisons, {} rows, {edited} inputs edited", t.cases, t.rows);
-    assert!(edited >= rounds / 4 - 20);
+    assert!(edited >= rounds / 5);
     assert!(t.cases == 11 * rounds as u64 + rounds as u64 / 10 && t.rows > t.cases);
 }
 
