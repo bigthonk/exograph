@@ -47,6 +47,21 @@ fn depth_limit_is_serde_jsons() {
     assert!(error.kind == ErrorKind::DepthLimit && error.offset == 127 * 5);
 }
 
+/// A repeated key's earlier value counts against the limit, though the later one replaces
+/// it: why `complete` is stated over the text (`specs.Fits`), not over a parsed value.
+#[test]
+#[partial]
+fn an_overridden_member_still_counts_against_the_depth_limit() {
+    let mut text = String::from("{\"a\":");
+    text.push_str(nested_arrays(127).as_str());
+    text.push_str(",\"a\":1}");
+    assert!(bad(text.as_str()).kind == ErrorKind::DepthLimit);
+    let mut fits = String::from("{\"a\":");
+    fits.push_str(nested_arrays(126).as_str());
+    fits.push_str(",\"a\":1}");
+    assert!(prints(&ok(fits.as_str()), "{\"a\":1}"));
+}
+
 #[test]
 #[partial]
 fn depth_counts_open_containers_not_siblings() {

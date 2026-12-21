@@ -12,6 +12,9 @@ from Rattle.exo_json_rt.specs use Below, FrameBelow, Nested, Starts, depth, dept
 from Rattle.exo_json_rt.crate.proofs.Parsing use
     step-opened, step-keyed, step-close-items, step-close-fields, step-more-items, step-more-fields, pop-reverse
 from native.List use drop
+from Rattle.exo_json_rt.specs use Within, Expects, Pending, skip_ws, is_close
+from Rattle.exo_json_rt.crate.proofs.Complete use next-at, open-items, open-fields, close-items, close-fields, more-items,
+    more-fields, kc-at, within-head
 from Rattle.exo_json_rt.types use
     Fields, Items, parse-Frame as Frame, value-Value as Value, value-Value-list as Values, value-Value-list-back,
     value-Value-list-cons as cons, value-Value-list-nil as nil, value-Value-list-view,
@@ -126,7 +129,18 @@ parse-parse_bytes_with_depth-parse-preserved known =
        known.new.result known.parse.invariant.2
        (subst (λ b. Begins (drop known.parse.pos known.args.bytes.now) b (drop known.in_ok-begun.field-0.1 known.args.bytes.now))
          known.in-Opened.is (known.begin_value-begun.ensures.reads _ _ known.in_ok-begun.is))
-       known.new.ensures.value known.push.ensures.value)
+       known.new.ensures.value known.push.ensures.value,
+     λ fits.
+       let x = known.parse.invariant.3 fits in
+       let limit = known.args.max_depth in
+       let bytes = known.args.bytes.now in
+       let dl : known.len.result ≡ length known.parse.stack = known.len.ensures.value in
+       let l = known.begin_value-begun.ensures.lands x.0
+         (subst (λ n. Within (limit - n) (skip_ws (drop known.parse.pos bytes)) x.0) (sym dl) x.1) in
+       let same : l.0 ≡ known.in_ok-begun.field-0 = cc (sym l.1 ∙ known.in_ok-begun.is) in
+       let nx = next-at _ _ _ _ _ _ bytes x.0 l.2 (ap (λ n. limit - n) dl) (ap (λ g. g.0) same ∙ known.in-Opened.is) (ap (λ g. g.1) same) in
+       open-items limit bytes known.in_ok-begun.field-0.1 known.parse.stack known.borrow-push.new known.new.result x.0
+         known.push.ensures.value x.2 nx)
 
 pub parse-parse_bytes_with_depth-parse-preserved-2 {𝓁} : needs.parse-parse_bytes_with_depth-parse-preserved-2-goal {𝓁}
 parse-parse_bytes_with_depth-parse-preserved-2 known =
@@ -144,7 +158,18 @@ parse-parse_bytes_with_depth-parse-preserved-2 known =
        known.new-in-Keyed.result known.new-in-Keyed-2.result known.in-Keyed.field-0 known.parse.invariant.2
        (subst (λ b. Begins (drop known.parse.pos known.args.bytes.now) b (drop known.in_ok-begun.field-0.1 known.args.bytes.now))
          known.in-Keyed.is (known.begin_value-begun.ensures.reads _ _ known.in_ok-begun.is))
-       known.new-in-Keyed.ensures.value known.new-in-Keyed-2.ensures.value known.push-in-Keyed.ensures.value)
+       known.new-in-Keyed.ensures.value known.new-in-Keyed-2.ensures.value known.push-in-Keyed.ensures.value,
+     λ fits.
+       let x = known.parse.invariant.3 fits in
+       let limit = known.args.max_depth in
+       let bytes = known.args.bytes.now in
+       let dl : known.len.result ≡ length known.parse.stack = known.len.ensures.value in
+       let l = known.begin_value-begun.ensures.lands x.0
+         (subst (λ n. Within (limit - n) (skip_ws (drop known.parse.pos bytes)) x.0) (sym dl) x.1) in
+       let same : l.0 ≡ known.in_ok-begun.field-0 = cc (sym l.1 ∙ known.in_ok-begun.is) in
+       let nx = next-at _ _ _ _ _ _ bytes x.0 l.2 (ap (λ n. limit - n) dl) (ap (λ g. g.0) same ∙ known.in-Keyed.is) (ap (λ g. g.1) same) in
+       open-fields limit bytes known.in_ok-begun.field-0.1 known.parse.stack known.borrow-push-in-Keyed.new
+         known.new-in-Keyed.result known.new-in-Keyed-2.result known.in-Keyed.field-0 x.0 known.push-in-Keyed.ensures.value x.2 nx)
 
 -- What closing the top container knows: it was the last one, it leaves the rest nested, and
 -- its values leave room for it.
@@ -186,7 +211,21 @@ parse-parse_bytes_with_depth-close-preserved known =
            let closes = step-close-items bytes known.close.pos e old popped known.in-Some.field-0 way.in-Items.field-0
              way.borrow-push-in-Items.new known.close.value invariant.4 rev way.in-Items.is way.push-in-Items.ensures.value follows in
            subst (λ p. ClosesFrom bytes p popped known.match-pop-in-Some.value) (sym way.pos-is)
-             (subst (λ v. ClosesFrom bytes e popped v) (sym way.value-is) closes))
+             (subst (λ v. ClosesFrom bytes e popped v) (sym way.value-is) closes),
+           λ fits.
+             let c = close-items limit bytes known.close.pos old popped known.in-Some.field-0 way.in-Items.field-0 rev
+               way.in-Items.is (invariant.5 fits) in
+             elim c.2 [
+               inl sc ↦
+                 let l = way.after_element-after.ensures.closes c.0 sc in
+                 let same : l.0 ≡ way.in_ok-after.field-0 = cc (sym l.1 ∙ way.in_ok-after.is) in
+                 let dp : drop way.in_ok-after.field-0.1 bytes ≡ c.0 = ap (λ g. drop g.1 bytes) (sym same) ∙ l.3 in
+                 subst (λ t. Pending limit (reverse popped) t) (sym (ap (λ p. drop p bytes) way.pos-is ∙ dp)) c.1
+             | inr m ↦
+                 let h = within-head _ _ _ m.3 in
+                 let l = way.after_element-after.ensures.goes_on m.0 h.1 h.0 (λ q. absurd (omega only q)) m.2 h.2 h.3 in
+                 let same : l.0 ≡ way.in_ok-after.field-0 = cc (sym l.1 ∙ way.in_ok-after.is) in
+                 absurd (cc (sym l.2 ∙ ap (λ g. is_close g.0) same ∙ ap is_close way.in-Close.is)) ])
       | inr way ↦
           let values = subst (λ frame. FrameBelow (limit - length old) frame) way.in-Fields.is top in
           let pushed = subst (λ values. Below (limit - length old) values) (sym way.push-in-Fields-2.ensures.value)
@@ -208,7 +247,22 @@ parse-parse_bytes_with_depth-close-preserved known =
              known.close.value way.from_lists.result invariant.4 rev way.in-Fields.is way.push-in-Fields.ensures.value
              way.push-in-Fields-2.ensures.value way.from_lists.ensures.collects follows in
            subst (λ p. ClosesFrom bytes p popped known.match-pop-in-Some.value) (sym way.pos-is)
-             (subst (λ v. ClosesFrom bytes e popped v) (sym way.value-is) closes))
+             (subst (λ v. ClosesFrom bytes e popped v) (sym way.value-is) closes),
+           λ fits.
+             let c = close-fields limit bytes known.close.pos old popped known.in-Some.field-0 way.in-Fields.field-0
+               way.in-Fields.field-1 way.in-Fields.field-2 rev way.in-Fields.is (invariant.5 fits) in
+             elim c.2 [
+               inl sc ↦
+                 let l = way.after_element-after-in-Fields.ensures.closes c.0 sc in
+                 let same : l.0 ≡ way.in_ok-after-2.field-0 = cc (sym l.1 ∙ way.in_ok-after-2.is) in
+                 let dp : drop way.in_ok-after-2.field-0.1 bytes ≡ c.0 = ap (λ g. drop g.1 bytes) (sym same) ∙ l.3 in
+                 subst (λ t. Pending limit (reverse popped) t) (sym (ap (λ p. drop p bytes) way.pos-is ∙ dp)) c.1
+             | inr m ↦
+                 let kc = m.5 in
+                 let l = way.after_element-after-in-Fields.ensures.goes_on m.0 kc.0 34 (λ q. absurd (omega only q)) m.4 kc.2
+                   (λ q. absurd (omega only q)) in
+                 let same : l.0 ≡ way.in_ok-after-2.field-0 = cc (sym l.1 ∙ way.in_ok-after-2.is) in
+                 absurd (cc (sym l.2 ∙ ap (λ g. is_close g.0) same ∙ ap is_close way.in-Close-after.is)) ])
     ]
 
 -- A container that takes more goes back on top, its values still leaving room for it.
@@ -249,7 +303,24 @@ parse-parse_bytes_with_depth-parse-preserved-3 known =
            let parses = step-more-items bytes known.close.pos e old popped known.after-close.stack known.in-Some.field-0
              way.in-Items.field-0 way.borrow-push-in-Items.new known.close.value invariant.4 rev way.in-Items.is
              way.push-in-Items.ensures.value follows (way.stack-is ∙ way.push-in-More.ensures.value) in
-           subst (λ p. ParsesFrom bytes p known.after-close.stack) (sym way.pos-is) parses)
+           subst (λ p. ParsesFrom bytes p known.after-close.stack) (sym way.pos-is) parses,
+           λ fits.
+             let c = close-items limit bytes known.close.pos old popped known.in-Some.field-0 way.in-Items.field-0 rev
+               way.in-Items.is (invariant.5 fits) in
+             elim c.2 [
+               inl sc ↦
+                 let l = way.after_element-after.ensures.closes c.0 sc in
+                 let same : l.0 ≡ way.in_ok-after.field-0 = cc (sym l.1 ∙ way.in_ok-after.is) in
+                 absurd (cc (sym l.2 ∙ ap (λ g. is_close g.0) same ∙ ap is_close way.in-More.is))
+             | inr m ↦
+                 let h = within-head _ _ _ m.3 in
+                 let l = way.after_element-after.ensures.goes_on m.0 h.1 h.0 (λ q. absurd (omega only q)) m.2 h.2 h.3 in
+                 let same : l.0 ≡ way.in_ok-after.field-0 = cc (sym l.1 ∙ way.in_ok-after.is) in
+                 let e = way.in_ok-after.field-0.1 in
+                 let de : drop e bytes ≡ skip_ws m.0 = ap (λ g. drop g.1 bytes) (sym same) ∙ l.3 in
+                 subst (λ p. Expects limit bytes p known.after-close.stack) (sym way.pos-is)
+                   (more-items limit bytes e popped known.after-close.stack way.borrow-push-in-Items.new m.0 m.1 c.0
+                     (way.stack-is ∙ way.push-in-More.ensures.value) de m.3 m.4 c.1) ])
       | inr way ↦
           let values = subst (λ frame. FrameBelow (limit - length old) frame) way.in-Fields.is top in
           let pushed = subst (λ values. Below (limit - length old) values) (sym way.push-in-Fields-2.ensures.value)
@@ -269,8 +340,94 @@ parse-parse_bytes_with_depth-parse-preserved-3 known =
              way.borrow-push-in-Fields-2.new way.in-Fields.field-2 way.in_ok-next_key.field-0.0 known.close.value invariant.4 rev
              way.in-Fields.is way.push-in-Fields.ensures.value way.push-in-Fields-2.ensures.value follows key
              (way.stack-is ∙ way.push-in-More-2.ensures.value) in
-           subst (λ p. ParsesFrom bytes p known.after-close.stack) (sym way.pos-is) parses)
+           subst (λ p. ParsesFrom bytes p known.after-close.stack) (sym way.pos-is) parses,
+           λ fits.
+             let c = close-fields limit bytes known.close.pos old popped known.in-Some.field-0 way.in-Fields.field-0
+               way.in-Fields.field-1 way.in-Fields.field-2 rev way.in-Fields.is (invariant.5 fits) in
+             elim c.2 [
+               inl sc ↦
+                 let l = way.after_element-after-in-Fields.ensures.closes c.0 sc in
+                 let same : l.0 ≡ way.in_ok-after-2.field-0 = cc (sym l.1 ∙ way.in_ok-after-2.is) in
+                 absurd (cc (sym l.2 ∙ ap (λ g. is_close g.0) same ∙ ap is_close way.in-More-after.is))
+             | inr m ↦
+                 let kc = m.5 in
+                 let l = way.after_element-after-in-Fields.ensures.goes_on m.0 kc.0 34 (λ q. absurd (omega only q)) m.4 kc.2
+                   (λ q. absurd (omega only q)) in
+                 let same : l.0 ≡ way.in_ok-after-2.field-0 = cc (sym l.1 ∙ way.in_ok-after-2.is) in
+                 let e = way.in_ok-after-2.field-0.1 in
+                 let de : drop e bytes ≡ skip_ws m.0 = ap (λ g. drop g.1 bytes) (sym same) ∙ l.3 in
+                 let kl = way.key_and_colon-next_key.ensures.lands m.1 m.2 (kc-at m.0 (drop e bytes) m.1 m.2 de m.5) in
+                 let samek : kl.0 ≡ way.in_ok-next_key.field-0 = cc (sym kl.1 ∙ way.in_ok-next_key.is) in
+                 let dk : drop way.in_ok-next_key.field-0.1 bytes ≡ m.2 = ap (λ g. drop g.1 bytes) (sym samek) ∙ kl.2 in
+                 subst (λ p. Expects limit bytes p known.after-close.stack) (sym way.pos-is)
+                   (more-fields limit bytes way.in_ok-next_key.field-0.1 popped known.after-close.stack way.borrow-push-in-Fields.new
+                     way.borrow-push-in-Fields-2.new way.in_ok-next_key.field-0.0 m.2 m.3 c.0
+                     (way.stack-is ∙ way.push-in-More-2.ensures.value) dk m.6 m.7 c.1) ])
     ]
+
+-- With a text that fits, what follows an element is read without error.
+pub parse-parse_bytes_with_depth-returns-in_err-after-clause-complete {𝓁} : needs.parse-parse_bytes_with_depth-returns-in_err-after-clause-complete-goal {𝓁}
+parse-parse_bytes_with_depth-returns-in_err-after-clause-complete known fits =
+    let limit = known.args.max_depth in
+    let bytes = known.args.bytes.now in
+    let old = known.close.stack in
+    let popped = known.borrow-pop.new in
+    let found : get_elem? old (length old - 1) ≡ some known.in-Some.field-0 = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let rev : reverse old ≡ known.in-Some.field-0 ∷ reverse popped =
+      pop-reverse old known.in-Some.field-0 found ∙ ap (λ t. known.in-Some.field-0 ∷ reverse t) (sym known.pop.ensures.rest) in
+    let c = close-items limit bytes known.close.pos old popped known.in-Some.field-0 known.in-Items.field-0 rev
+      known.in-Items.is (known.close.invariant.5 fits) in
+    elim c.2 [
+      inl sc ↦ absurd (cc (sym known.in_err-after.is ∙ (known.after_element-after.ensures.closes c.0 sc).1))
+    | inr m ↦
+        let h = within-head _ _ _ m.3 in
+        let l = known.after_element-after.ensures.goes_on m.0 h.1 h.0 (λ q. absurd (omega only q)) m.2 h.2 h.3 in
+        absurd (cc (sym known.in_err-after.is ∙ l.1)) ]
+
+pub parse-parse_bytes_with_depth-returns-in_err-after-2-clause-complete {𝓁} : needs.parse-parse_bytes_with_depth-returns-in_err-after-2-clause-complete-goal {𝓁}
+parse-parse_bytes_with_depth-returns-in_err-after-2-clause-complete known fits =
+    let limit = known.args.max_depth in
+    let bytes = known.args.bytes.now in
+    let old = known.close.stack in
+    let popped = known.borrow-pop.new in
+    let found : get_elem? old (length old - 1) ≡ some known.in-Some.field-0 = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let rev : reverse old ≡ known.in-Some.field-0 ∷ reverse popped =
+      pop-reverse old known.in-Some.field-0 found ∙ ap (λ t. known.in-Some.field-0 ∷ reverse t) (sym known.pop.ensures.rest) in
+    let c = close-fields limit bytes known.close.pos old popped known.in-Some.field-0 known.in-Fields.field-0
+      known.in-Fields.field-1 known.in-Fields.field-2 rev known.in-Fields.is (known.close.invariant.5 fits) in
+    elim c.2 [
+      inl sc ↦ absurd (cc (sym known.in_err-after-2.is ∙ (known.after_element-after-in-Fields.ensures.closes c.0 sc).1))
+    | inr m ↦
+        let kc = m.5 in
+        let l = known.after_element-after-in-Fields.ensures.goes_on m.0 kc.0 34 (λ q. absurd (omega only q)) m.4 kc.2
+          (λ q. absurd (omega only q)) in
+        absurd (cc (sym known.in_err-after-2.is ∙ l.1)) ]
+
+pub parse-parse_bytes_with_depth-returns-in_err-next_key-clause-complete {𝓁} : needs.parse-parse_bytes_with_depth-returns-in_err-next_key-clause-complete-goal {𝓁}
+parse-parse_bytes_with_depth-returns-in_err-next_key-clause-complete known fits =
+    let limit = known.args.max_depth in
+    let bytes = known.args.bytes.now in
+    let old = known.close.stack in
+    let popped = known.borrow-pop.new in
+    let found : get_elem? old (length old - 1) ≡ some known.in-Some.field-0 = sym known.pop.ensures.last ∙ known.in-Some.is in
+    let rev : reverse old ≡ known.in-Some.field-0 ∷ reverse popped =
+      pop-reverse old known.in-Some.field-0 found ∙ ap (λ t. known.in-Some.field-0 ∷ reverse t) (sym known.pop.ensures.rest) in
+    let c = close-fields limit bytes known.close.pos old popped known.in-Some.field-0 known.in-Fields.field-0
+      known.in-Fields.field-1 known.in-Fields.field-2 rev known.in-Fields.is (known.close.invariant.5 fits) in
+    elim c.2 [
+      inl sc ↦
+        let l = known.after_element-after-in-Fields.ensures.closes c.0 sc in
+        let same : l.0 ≡ known.in_ok-after-2.field-0 = cc (sym l.1 ∙ known.in_ok-after-2.is) in
+        absurd (cc (sym l.2 ∙ ap (λ g. is_close g.0) same ∙ ap is_close known.in-More-after.is))
+    | inr m ↦
+        let kc = m.5 in
+        let l = known.after_element-after-in-Fields.ensures.goes_on m.0 kc.0 34 (λ q. absurd (omega only q)) m.4 kc.2
+          (λ q. absurd (omega only q)) in
+        let same : l.0 ≡ known.in_ok-after-2.field-0 = cc (sym l.1 ∙ known.in_ok-after-2.is) in
+        let e = known.in_ok-after-2.field-0.1 in
+        let de : drop e bytes ≡ skip_ws m.0 = ap (λ g. drop g.1 bytes) (sym same) ∙ l.3 in
+        let kl = known.key_and_colon-next_key.ensures.lands m.1 m.2 (kc-at m.0 (drop e bytes) m.1 m.2 de m.5) in
+        absurd (cc (sym known.in_err-next_key.is ∙ kl.1)) ]
 
 -- A gathered value leaves the pool, which keeps `null` in its place.
 pub map-gather-loop-position-preserved {𝓁} : needs.map-gather-loop-position-preserved-goal {𝓁}

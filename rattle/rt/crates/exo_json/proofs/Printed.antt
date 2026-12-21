@@ -1,0 +1,289 @@
+-- Printed text is in the nesting grammar: a value with no float and UTF-8 strings prints as
+-- text that `parse` accepts when the value nests no deeper than the limit.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Printed ⦃this_target : ThisTarget⦄ where
+
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.core.specs.Text.Utf8 use IsUtf8, AreScalars, encode, encode_all, IsScalar, last_bits
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii, utf8_empty, utf8_append, utf8_encode, utf8_after
+from Rattle.exo_json_rt.specs use
+    StrBody, str_end, str_run, str_escape, AllPlain, StopsPlain, is_plain, plain_count, escape_text, escape_byte, escape_bytes,
+    needs_escape, Plain, PlainItems, PlainMap, Shows, ShowsItems, ShowsFields, ShowsMap, quoted, sep, is_ws, skip_ws,
+    number_text, Within, ItemsAfter, FieldsAfter, KeyColon, Fits, in_null, in_true, in_false, in_number, in_string,
+    in_empty_array, in_array, in_empty_object, in_object, items_close, items_more, fields_close, fields_more,
+    Utf8Texts, Utf8Items, Utf8Map, Utf8Keys, depth, depths, map_depth, Parses
+from Rattle.exo_json_rt.contracts use print-to_string-ensures-as-written, parse-parse-ensures-as-written
+from RattleGenerated.Prelude use Ok
+from Rattle.exo_json_rt.crate.proofs.Parsing use plain-split
+from Rattle.exo_json_rt.crate.proofs.Text use escape-append
+from Rattle.exo_json_rt.crate.proofs.RoundTrip use printed, escape-plain, stops-after, assoc3, number-reads, shows-head,
+    skip-head, items-delim, fields-delim, Delimited
+from Rattle.exo_json_rt.types use
+    value-Value as Value, value-Value-list as Values, value-Value-list-cons as cons, value-Value-list-nil as nil,
+    make, map-Map as Map, Null, Bool as Flag, String as Text, Number as Numeric, Array, Object
+from native.List use length, drop, take, take-append-drop, length-append
+from native.Bool use eqb, ltb, leb
+from std.Bool use Bool, cond, false, true, not, ◌||◌, ◌&&◌
+from RattleGenerated.Prelude use Option, Some, None, inl, inr, ◌⊎◌, ⊤, max
+from std.List use List, [], append-nil, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+
+-- ---- Cutting UTF-8 just before an ASCII byte leaves UTF-8 on both sides
+
+-- Bytes that can only go on a character: each at least 0x80.
+abbrev AllHigh : List ℕ → Type 0
+AllHigh [] = ⊤
+AllHigh (b ∷ rest) = (128 ≤ b) × AllHigh rest
+
+pub enc-high-at : (x b : ℕ) (rest : List ℕ) (a1 a2 a3 : Bool) → ltb x 128 ≡ a1 → ltb x 2048 ≡ a2 → ltb x 65536 ≡ a3
+    → encode x ≡ b ∷ rest → AllHigh rest
+enc-high-at x b rest true _ _ e1 _ _ h =
+    let v : encode x ≡ [ x ] = rw e1 refl in
+    let r : rest ≡ [] = cc (sym h ∙ v) in
+    subst AllHigh (sym r) tt
+enc-high-at x b rest false true _ e1 e2 _ h =
+    let v : encode x ≡ [ 192 + x / 64, last_bits x ] = rw e1 (rw e2 refl) in
+    let r : rest ≡ [ last_bits x ] = cc (sym h ∙ v) in
+    subst AllHigh (sym r) (omega, tt)
+enc-high-at x b rest false false true e1 e2 e3 h =
+    let v : encode x ≡ [ 224 + x / 4096, last_bits (x / 64), last_bits x ] = rw e1 (rw e2 (rw e3 refl)) in
+    let r : rest ≡ [ last_bits (x / 64), last_bits x ] = cc (sym h ∙ v) in
+    subst AllHigh (sym r) (omega, (omega, tt))
+enc-high-at x b rest false false false e1 e2 e3 h =
+    let v : encode x ≡ [ 240 + x / 262144, last_bits (x / 4096), last_bits (x / 64), last_bits x ] = rw e1 (rw e2 (rw e3 refl)) in
+    let r : rest ≡ [ last_bits (x / 4096), last_bits (x / 64), last_bits x ] = cc (sym h ∙ v) in
+    subst AllHigh (sym r) (omega, (omega, (omega, tt)))
+
+-- A character's bytes after its first are at least 0x80.
+pub enc-high : (x b : ℕ) (rest : List ℕ) → encode x ≡ b ∷ rest → AllHigh rest
+enc-high x b rest h = enc-high-at x b rest (ltb x 128) (ltb x 2048) (ltb x 65536) refl refl refl h
+
+pub high-at : (p m : List ℕ) (z : ℕ) → AllHigh (p ++ z ∷ m) → 128 ≤ z
+high-at [] m z h = h.0
+high-at (y ∷ p) m z h = high-at p m z h.1
+
+-- Two ways to cut one list: one cut is at or before the other.
+pub split-app : (a b c d : List ℕ) → a ++ b ≡ c ++ d
+    → ((m : List ℕ) × (a ≡ c ++ m) × (d ≡ m ++ b)) ⊎ ((m : List ℕ) × (c ≡ a ++ m) × (b ≡ m ++ d))
+split-app [] b c d e = inr (c, refl, e)
+split-app (x ∷ a) b [] d e = inl (x ∷ a, refl, sym e)
+split-app (x ∷ a) b (y ∷ c) d e =
+    let hx : x ≡ y = cc e in
+    let t : a ++ b ≡ c ++ d = cc e in
+    elim (split-app a b c d t) [
+      inl r ↦ inl (r.0, ap (λ l. x ∷ l) r.1 ∙ ap (λ v. v ∷ (c ++ r.0)) hx, r.2)
+    | inr r ↦ inr (r.0, ap (λ v. v ∷ c) (sym hx) ∙ ap (λ l. x ∷ l) r.1, r.2) ]
+
+pub no-cons-nil : (p t : List ℕ) (c : ℕ) → p ++ c ∷ t ≡ [] → ⊥
+no-cons-nil [] t c e = cc e
+no-cons-nil (y ∷ p) t c e = cc e
+
+-- The cut falls inside the first character's bytes, or right after them.
+pub cut-mid : (x : ℕ) (xs p m t : List ℕ) (c : ℕ) → c < 128 → AreScalars (x ∷ xs) → encode x ≡ p ++ m
+    → c ∷ t ≡ m ++ encode_all xs → IsUtf8 p × IsUtf8 (c ∷ t)
+cut-mid x xs p [] t c lt sc e1 e2 = (subst IsUtf8 (e1 ∙ append-nil p) (utf8_encode x sc.0), (xs, sc.1, e2))
+cut-mid x xs [] (z ∷ m) t c lt sc e1 e2 = (utf8_empty, (x ∷ xs, sc, e2 ∙ ap (λ l. l ++ encode_all xs) (sym e1)))
+cut-mid x xs (y ∷ p) (z ∷ m) t c lt sc e1 e2 =
+    let hz : c ≡ z = cc e2 in
+    let high = high-at p m z (enc-high x y (p ++ z ∷ m) e1) in
+    absurd (omega only (hz, high, lt))
+
+pub cut-chars : (cs p t : List ℕ) (c : ℕ) → c < 128 → AreScalars cs → p ++ c ∷ t ≡ encode_all cs
+    → IsUtf8 p × IsUtf8 (c ∷ t)
+cut-chars [] p t c lt sc e = absurd (no-cons-nil p t c e)
+cut-chars (x ∷ xs) p t c lt sc e = elim (split-app p (c ∷ t) (encode x) (encode_all xs) e) [
+    inl r ↦
+      let ih = cut-chars xs r.0 t c lt sc.1 (sym r.2) in
+      (subst IsUtf8 (sym r.1) (utf8_append (utf8_encode x sc.0) ih.0), ih.1)
+  | inr r ↦ cut-mid x xs p r.0 t c lt sc r.1 r.2 ]
+
+-- Cutting UTF-8 text just before an ASCII byte leaves UTF-8 on both sides.
+pub utf8-cut : (p t : List ℕ) (c : ℕ) → c < 128 → IsUtf8 (p ++ c ∷ t) → IsUtf8 p × IsUtf8 (c ∷ t)
+utf8-cut p t c lt u = cut-chars u.0 p t c lt u.1 u.2
+
+-- An ASCII byte is a character by itself: what follows it is UTF-8.
+pub utf8-tail : (c : ℕ) (t : List ℕ) → c < 128 → IsUtf8 (c ∷ t) → IsUtf8 t
+utf8-tail c t lt u =
+    let one : encode c ≡ [ c ] = encode_ascii lt in
+    utf8_after c t (inl (omega only lt), sym (ap (λ e. e ++ t) one)) u
+
+-- ---- A UTF-8 string's printed body reads back as the string
+
+-- A byte that isn't plain is `"`, `\` or a control byte: ASCII.
+pub stop-ascii : (c : ℕ) → is_plain c ≡ false → c < 128
+stop-ascii c e = grind only (e)
+
+-- The plain bytes a UTF-8 text starts with, and what follows them, are UTF-8.
+pub utf8-rest : (s : List ℕ) (k : ℕ) (d : List ℕ) → drop k s ≡ d → IsUtf8 s → StopsPlain d
+    → IsUtf8 (take k s) × IsUtf8 d
+utf8-rest s k [] e u _ =
+    let whole : take k s ≡ s = sym (append-nil (take k s)) ∙ ap (λ x. take k s ++ x) (sym e) ∙ take-append-drop k s in
+    (subst IsUtf8 (sym whole) u, utf8_empty)
+utf8-rest s k (c ∷ t) e u st =
+    let whole : take k s ++ c ∷ t ≡ s = ap (λ x. take k s ++ x) (sym e) ∙ take-append-drop k s in
+    utf8-cut (take k s) t c (stop-ascii c st) (subst IsUtf8 (sym whole) u)
+
+pub nonempty-len : (l : List ℕ) → (l ≡ [] → ⊥) → 1 ≤ length l
+nonempty-len [] ne = absurd (ne refl)
+nonempty-len (x ∷ l) _ = omega
+
+-- A string that starts with byte `x`: an escape, or a run of plain bytes.
+pub str-head : (f x : ℕ) (xs rest : List ℕ) (pl : Bool) → is_plain x ≡ pl → length (x ∷ xs) ≤ suc f
+    → IsUtf8 (x ∷ xs) → ((s : List ℕ) → length s ≤ f → IsUtf8 s → StrBody (escape_bytes s ++ 34 ∷ rest) s rest)
+    → StrBody (escape_bytes (x ∷ xs) ++ 34 ∷ rest) (x ∷ xs) rest
+str-head f x xs rest false e small u ih = elim (printed x) [
+    inl q ↦ absurd (cc (sym q.0 ∙ e))
+  | inr q ↦
+      let more = escape_bytes xs ++ 34 ∷ rest in
+      let at : escape_bytes (x ∷ xs) ++ 34 ∷ rest ≡ 92 ∷ (q.1 ++ more) =
+        ap (λ b. (b ++ escape_bytes xs) ++ 34 ∷ rest) q.2 ∙ ap (λ l. 92 ∷ l) (assoc3 q.1 (escape_bytes xs) (34 ∷ rest)) in
+      str_escape at (q.3 more) (ih xs (omega only small) (utf8-tail x xs (stop-ascii x e) u)) refl ]
+str-head f x xs rest true e small u ih =
+    let s = x ∷ xs in
+    let k = plain_count s in
+    let ps = plain-split s in
+    let kk : plain_count s ≡ suc (plain_count xs) = rw e refl in
+    let ne : take k s ≡ [] → ⊥ = ps.2 (omega only (kk)) in
+    let uu = utf8-rest s k (drop k s) refl u ps.1 in
+    let split : s ≡ take k s ++ drop k s = sym (take-append-drop k s) in
+    let esc : escape_bytes s ≡ take k s ++ escape_bytes (drop k s) =
+      ap escape_bytes split ∙ escape-append (take k s) (drop k s) ∙ ap (λ b. b ++ escape_bytes (drop k s)) (escape-plain (take k s) ps.0) in
+    let at : escape_bytes s ++ 34 ∷ rest ≡ take k s ++ (escape_bytes (drop k s) ++ 34 ∷ rest) =
+      ap (λ b. b ++ 34 ∷ rest) esc ∙ assoc3 (take k s) (escape_bytes (drop k s)) (34 ∷ rest) in
+    let lens : length s ≡ length (take k s) + length (drop k s) = ap length split ∙ length-append (take k s) (drop k s) in
+    let shorter : length (drop k s) ≤ f = omega only (lens, small, nonempty-len (take k s) ne) in
+    str_run at ne ps.0 (stops-after (drop k s) rest ps.1) uu.0 (ih (drop k s) shorter uu.1) split
+
+pub str-fuel : (fuel : ℕ) (s rest : List ℕ) → length s ≤ fuel → IsUtf8 s → StrBody (escape_bytes s ++ 34 ∷ rest) s rest
+str-fuel _ [] rest _ _ = str_end refl refl
+str-fuel zero (x ∷ xs) rest small _ = absurd (omega only small)
+str-fuel (suc f) (x ∷ xs) rest small u =
+    str-head f x xs rest (is_plain x) refl small u (λ s sm us. str-fuel f s rest sm us)
+
+-- A UTF-8 string, escaped and closed with a quote, reads back as the string.
+pub str-exists : (s rest : List ℕ) → IsUtf8 s → StrBody (escape_bytes s ++ 34 ∷ rest) s rest
+str-exists s rest u = str-fuel (length s) s rest (omega) u
+
+-- A printed key and its colon.
+pub key-colon : (k y : List ℕ) → IsUtf8 k → KeyColon (quoted k ++ (58 ∷ y)) k y
+key-colon k y u =
+    (escape_bytes k ++ 34 ∷ 58 ∷ y, 58 ∷ y, ap (λ l. 34 ∷ l) (assoc3 (escape_bytes k) [ 34 ] (58 ∷ y)),
+     str-exists k (58 ∷ y) u, refl)
+
+-- ---- A printed value is within any limit as deep as the value
+
+pub max-le : (a b m : ℕ) → max a b ≤ m → (a ≤ m) × (b ≤ m)
+max-le a b m h = (grind only (h), grind only (h))
+
+mutual
+  pub shows-within : (v : Value) (text rest : List ℕ) (n : ℕ) → Plain v → Utf8Texts v → Shows v text → Delimited rest
+      → depth v ≤ n → Within n (text ++ rest) rest
+  shows-within Null text rest n _ _ s _ _ = in_null (ap (λ x. x ++ rest) s)
+  shows-within (Flag true) text rest n _ _ s _ _ = in_true (ap (λ x. x ++ rest) s)
+  shows-within (Flag false) text rest n _ _ s _ _ = in_false (ap (λ x. x ++ rest) s)
+  shows-within (Numeric number) text rest n p _ s d _ = in_number (number-reads number.repr text rest p s d)
+  shows-within (Text t) text rest n _ u s _ _ =
+      in_string (ap (λ x. x ++ rest) s ∙ ap (λ l. 34 ∷ l) (assoc3 (escape_bytes t) [ 34 ] rest)) (str-exists t rest u)
+  shows-within (Array items) text rest n p u s d dep =
+      let nm : n ≡ suc (n - 1) = omega only (dep) in
+      let dm : depths items ≤ n - 1 = omega only (dep) in
+      let at : text ++ rest ≡ 91 ∷ (s.0 ++ 93 ∷ rest) = ap (λ x. x ++ rest) s.1 ∙ ap (λ l. 91 ∷ l) (assoc3 s.0 [ 93 ] rest) in
+      subst (λ k. Within k (text ++ rest) rest) (sym nm) (array-within items s.0 rest (n - 1) p u s.2 dm (text ++ rest) at)
+  shows-within (Object (make keys values)) text rest n p u s d dep =
+      let nm : n ≡ suc (n - 1) = omega only (dep) in
+      let dm : depths values ≤ n - 1 = omega only (dep) in
+      let at : text ++ rest ≡ 123 ∷ (s.0 ++ 125 ∷ rest) =
+        ap (λ x. x ++ rest) s.1 ∙ ap (λ l. 123 ∷ l) (assoc3 s.0 [ 125 ] rest) in
+      subst (λ k. Within k (text ++ rest) rest) (sym nm)
+        (object-within keys values s.0 rest (n - 1) p.2 u.0 u.1 s.2 dm (text ++ rest) at)
+
+  -- `[`, the elements, `]`.
+  pub array-within : (items : Values) (inner rest : List ℕ) (m : ℕ) → PlainItems items → Utf8Items items
+      → ShowsItems true items inner → depths items ≤ m → (input : List ℕ) → input ≡ 91 ∷ (inner ++ 93 ∷ rest)
+      → Within (suc m) input rest
+  array-within nil inner rest m _ _ s _ input at = in_empty_array at (ap (λ x. skip_ws (x ++ 93 ∷ rest)) s)
+  array-within (cons v vs) inner rest m p u s dm input at =
+      let dd = max-le (depth v) (depths vs) m dm in
+      let after : inner ++ 93 ∷ rest ≡ s.0 ++ (s.1 ++ 93 ∷ rest) = ap (λ x. x ++ 93 ∷ rest) s.4 ∙ assoc3 s.0 s.1 (93 ∷ rest) in
+      let sk = skip-head s.0 (s.1 ++ 93 ∷ rest) (shows-head v s.0 p.0 s.2) in
+      let w = shows-within v s.0 (s.1 ++ 93 ∷ rest) m p.0 u.0 s.2 (items-delim vs s.1 rest s.3) dd.0 in
+      in_array (at ∙ ap (λ l. 91 ∷ l) after) (subst (λ x. Within m x (s.1 ++ 93 ∷ rest)) (sym sk) w)
+        (items-after vs s.1 rest m p.1 u.1 s.3 dd.1)
+
+  -- After an element: `]`, or a comma and the next element.
+  pub items-after : (items : Values) (tail rest : List ℕ) (m : ℕ) → PlainItems items → Utf8Items items
+      → ShowsItems false items tail → depths items ≤ m → ItemsAfter m (tail ++ 93 ∷ rest) rest
+  items-after nil tail rest m _ _ t _ = items_close (ap (λ x. skip_ws (x ++ 93 ∷ rest)) t)
+  items-after (cons v vs) tail rest m p u t dm =
+      let dd = max-le (depth v) (depths vs) m dm in
+      let after : tail ++ 93 ∷ rest ≡ 44 ∷ (t.0 ++ (t.1 ++ 93 ∷ rest)) =
+        ap (λ x. x ++ 93 ∷ rest) t.4 ∙ ap (λ l. 44 ∷ l) (assoc3 t.0 t.1 (93 ∷ rest)) in
+      let sk = skip-head t.0 (t.1 ++ 93 ∷ rest) (shows-head v t.0 p.0 t.2) in
+      let w = shows-within v t.0 (t.1 ++ 93 ∷ rest) m p.0 u.0 t.2 (items-delim vs t.1 rest t.3) dd.0 in
+      items_more (ap skip_ws after) (subst (λ x. Within m x (t.1 ++ 93 ∷ rest)) (sym sk) w)
+        (items-after vs t.1 rest m p.1 u.1 t.3 dd.1)
+
+  -- `{`, the fields, `}`.
+  pub object-within : (keys : List (List ℕ)) (values : Values) (inner rest : List ℕ) (m : ℕ) → PlainItems values
+      → Utf8Keys keys → Utf8Items values → ShowsFields true keys values inner → depths values ≤ m
+      → (input : List ℕ) → input ≡ 123 ∷ (inner ++ 125 ∷ rest) → Within (suc m) input rest
+  object-within [] values inner rest m _ _ _ s _ input at = in_empty_object at (ap (λ x. skip_ws (x ++ 125 ∷ rest)) s)
+  object-within (k ∷ ks) nil inner rest m _ _ _ s _ input at = in_empty_object at (ap (λ x. skip_ws (x ++ 125 ∷ rest)) s)
+  object-within (k ∷ ks) (cons v vs) inner rest m p uk uv s dm input at =
+      let dd = max-le (depth v) (depths vs) m dm in
+      let y = s.0 ++ (s.1 ++ 125 ∷ rest) in
+      let after : inner ++ 125 ∷ rest ≡ quoted k ++ (58 ∷ y) =
+        ap (λ x. x ++ 125 ∷ rest) s.4 ∙ assoc3 (quoted k ++ (58 ∷ s.0)) s.1 (125 ∷ rest)
+          ∙ assoc3 (quoted k) (58 ∷ s.0) (s.1 ++ 125 ∷ rest) in
+      let sk = skip-head s.0 (s.1 ++ 125 ∷ rest) (shows-head v s.0 p.0 s.2) in
+      let w = shows-within v s.0 (s.1 ++ 125 ∷ rest) m p.0 uv.0 s.2 (fields-delim ks vs s.1 rest s.3) dd.0 in
+      in_object (at ∙ ap (λ l. 123 ∷ l) after) (key-colon k y uk.0) (subst (λ x. Within m x (s.1 ++ 125 ∷ rest)) (sym sk) w)
+        (fields-after ks vs s.1 rest m p.1 uk.1 uv.1 s.3 dd.1)
+
+  -- After a field: `}`, or a comma and the next key, colon and value.
+  pub fields-after : (keys : List (List ℕ)) (values : Values) (tail rest : List ℕ) (m : ℕ) → PlainItems values
+      → Utf8Keys keys → Utf8Items values → ShowsFields false keys values tail → depths values ≤ m
+      → FieldsAfter m (tail ++ 125 ∷ rest) rest
+  fields-after [] values tail rest m _ _ _ t _ = fields_close (ap (λ x. skip_ws (x ++ 125 ∷ rest)) t)
+  fields-after (k ∷ ks) nil tail rest m _ _ _ t _ = fields_close (ap (λ x. skip_ws (x ++ 125 ∷ rest)) t)
+  fields-after (k ∷ ks) (cons v vs) tail rest m p uk uv t dm =
+      let dd = max-le (depth v) (depths vs) m dm in
+      let y = t.0 ++ (t.1 ++ 125 ∷ rest) in
+      let after : tail ++ 125 ∷ rest ≡ 44 ∷ (quoted k ++ (58 ∷ y)) =
+        ap (λ x. x ++ 125 ∷ rest) t.4
+          ∙ ap (λ l. 44 ∷ l) (assoc3 (quoted k ++ (58 ∷ t.0)) t.1 (125 ∷ rest) ∙ assoc3 (quoted k) (58 ∷ t.0) (t.1 ++ 125 ∷ rest)) in
+      let sk = skip-head t.0 (t.1 ++ 125 ∷ rest) (shows-head v t.0 p.0 t.2) in
+      let w = shows-within v t.0 (t.1 ++ 125 ∷ rest) m p.0 uv.0 t.2 (fields-delim ks vs t.1 rest t.3) dd.0 in
+      fields_more (ap skip_ws after) (key-colon k y uk.0) (subst (λ x. Within m x (t.1 ++ 125 ∷ rest)) (sym sk) w)
+        (fields-after ks vs t.1 rest m p.1 uk.1 uv.1 t.3 dd.1)
+
+-- Compact text of a value with no float and UTF-8 strings fits any limit as deep as the value.
+pub printed-fits : (v : Value) (text : List ℕ) (n : ℕ) → Plain v → Utf8Texts v → Shows v text → depth v ≤ n → Fits text n
+printed-fits v text n p u s dep =
+    let at : skip_ws text ≡ text ++ [] = ap skip_ws (sym (append-nil text)) ∙ skip-head text [] (shows-head v text p s) in
+    ([], subst (λ x. Within n x []) (sym at) (shows-within v text [] n p u s tt dep), refl)
+
+pub print-to_string-returns-clause-fits {𝓁} : needs.print-to_string-returns-clause-fits-goal {𝓁}
+print-to_string-returns-clause-fits known plain utf deep =
+    let written = known.write_value.ensures.value refl in
+    let out : known.borrow-write_value.new ≡ written.0 = written.1 ∙ ap (λ s. s ++ written.0) known.new-out.ensures.value in
+    printed-fits known.args.value.now known.borrow-write_value.new 127 plain utf
+      (subst (λ t. Shows known.args.value.now t) (sym out) written.2) deep
+
+-- ---- The round trip
+
+-- Whatever `to_string` returns for a value with no float, UTF-8 strings and at most 127
+-- levels, `parse` gives the value back: `to_string`'s `fits` and `parse`'s `complete` say it
+-- is `Ok`, and `grammar` with `reparses` say what it holds.
+pub parse-to_string {𝓁} : (printing parsing : _) (value text arg result : _)
+    → print-to_string-ensures-as-written {𝓁} record {} printing value text
+    → parse-parse-ensures-as-written {𝓁} record {} parsing arg result
+    → arg.now ≡ text → Plain value.now → Utf8Texts value.now → depth value.now ≤ 127 → result ≡ Ok value.now
+parse-to_string printing parsing value text arg result shown read same plain utf deep =
+    let fits : Fits arg.now 127 = subst (λ t. Fits t 127) (sym same) (shown.fits plain utf deep) in
+    let got = read.complete fits in
+    let parsed = read.grammar got.0 got.1 in
+    let back = shown.reparses got.0 plain (subst (λ t. Parses t got.0) same parsed) in
+    got.1 ∙ ap Ok back
