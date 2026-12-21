@@ -6,6 +6,9 @@ and HKDF-SHA256 (RFC 5869). The Bazel target and crate name are `exo_hkdf_rt`.
 SHA-256, hex and `ct_eq` come from `//rust/crates/exo_hash`. Differential tests link
 `//rust/crates/exo_hkdf` through `test_deps`.
 
+The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved build is
+`bazel build //rt/crates/exo_hkdf:exo_hkdf_rt`.
+
 ## Done
 
 - Same public API as the Rust twin: `HmacSha256` (`new`, `update`, `finalize`, `Clone`,
