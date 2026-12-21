@@ -237,9 +237,11 @@ module, no axiom.
      spells (`KindEnd`, `EvidenceEnd`, `Spells`): what `exo_vault_rt`'s
      `anchor::parse` gives for the target (it is proved equal to its spec
      `parse_anchor`), handed the configured repository ids that are UTF-8, in order
-     (`utf8_from`). Planted bugs refused: an evidence end's repository set to its
-     path; half of the configured ids skipped, when they are listed or when they are
-     handed to the parser; a relation link given the kind `evidence`;
+     (`utf8_from`); the end of a `note` read is the note the row names, as a whole
+     (its vault, path and pin). Planted bugs refused: an evidence end's repository
+     set to its path; half of the configured ids skipped, when they are listed or
+     when they are handed to the parser; a relation link given the kind `evidence`; a
+     `note` read parsed as an anchor;
    - its name is the type of a relation row of a `NoteSeen` note (`NameOf`), its
      anchor is `AnchorOf`, and its author is the actor and the kind of one author row
      of a `Visible` vault (`ByOf`; planted bug refused: the kind read from another
@@ -715,7 +717,7 @@ over 30,000 errors (136 of them "cannot be read"). Planted bugs caught: a text t
 is not UTF-8 copied as it is, `truncated` false for a span cut to one line, anchors
 past the span's end.
 
-In `tests/links.rt`, for every chain, `links` for 759 subjects: every note by path,
+In `tests/links.rt`, for every chain, `links` for 767 subjects: every note by path,
 with no vault, in `team/platform` and in `person/alex`, with up to four of its line
 ids and a missing one; titles and missing names; and code at 7 repository ids, every anchored path,
 directories and none, and every fragment and none. Each is asked in six ways (both
@@ -725,25 +727,32 @@ the same error. For each answer it also compares `link_groups` by `kind`, `repo`
 `tier`, `author`, `drift` and two bad names, `link_groups_by_drift` with states of
 every kind (one link short, as many and one more), and `abbreviated_anchor` and
 `pin_anchor` (at whole ids of 40 and of 64 digits) on each link. Over 30,000 answers
-agree, with 1,560 anchor, 5,484 relation and 3,219 evidence links; 6,675 note ends,
-2,895 code ends, 582 commit ends and 111 repository ends (abbreviated commits); 6,830
-texts and 9,465 authors; author groups with keys and abbreviated anchors are counted.
+agree, with 1,560 anchor, 5,484 relation and 3,303 evidence links; 6,675 note ends,
+2,895 code ends, 582 commit ends and 195 repository ends (abbreviated commits); 6,886
+texts and 9,549 authors; author groups with keys and abbreviated anchors are counted.
 `links_walk`, for 4 chains, every note subject (with and without line ids) and a
 seventh of the code subjects besides the bare ones, and 5 kind filters, is asked at
 seven (depth, directions, detail) settings: (0, both), (1, neither), (2, both, in
 detail), (3, outgoing), (4, incoming, in detail), (5, both) and (9, incoming), the
-odd depths for every second subject. It gives the same links (15,855 walks, 11,147
+odd depths for every second subject. It gives the same links (16,055 walks, 11,542
 links past depth 2); `line_texts` of every start and note end of a walk, and of the
 start with no lines, line 0 and a line past the end, gives the same texts (over
-55,000 texts and 147,000 `None`s). The same places, and the walk's links grouped by
+56,000 texts and 152,000 `None`s). The same places, and the walk's links grouped by
 author, are also handed to the gate of `person:bob`, which agrees with the twin's
-(4,182 walks where it withholds a text the walk's gate gave). `json_string` agrees
+(4,222 walks where it withholds a text the walk's gate gave). `json_string` agrees
 with a copy of the twin's loop over characters (the twin's function is private to
 its module) on every ASCII character and on strings past ASCII. The root adds
 `misc/ties.md`, so that the order's last keys decide: a line that cites a note and
 mentions it (two relation types to one place), one that anchors a line of a file at
 two commits, and one whose write read a line of a file at two commits (two evidence
-links whose ends differ only in their JSON). Planted bugs caught: relation names,
+links whose ends differ only in their JSON) and a file at a commit not written in
+full (an evidence link that ends in the repository). Evidence ends parse the targets
+with the snapshot's configured ids at query time, so a further test binds both
+crates' snapshots with other ids: two that prefix each other, in either order, a
+shorter one, none, and for this crate two that are not UTF-8 among them (which the
+parser is not handed; the twin's are `&str`, so it gets the UTF-8 ones). Every
+chain's `links` for every subject agree, with 1,965 note, 2,260 code, 648 commit and
+124 repository evidence ends. Planted bugs caught: relation names,
 paths and the last key ordered backwards; evidence links not ordered by their ends'
 JSON; a control character left unescaped; a pointer at a line resolved to the whole
 note; a walk reporting a link again.
@@ -773,7 +782,7 @@ equal score ordered backwards, a partial floor rounded down, the raw-text pre-ch
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
 
-There are 25 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+There are 26 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -796,8 +805,8 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,365 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,446 |
-| Specs (`specs/*.antt`) | 531 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,521 |
+| Specs (`specs/*.antt`) | 536 |
 | Proofs (`proofs/*.antt`) | 1,240 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,

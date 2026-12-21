@@ -464,12 +464,17 @@ Spells g t a =
     (ids : List (RefValue (List ℕ))) × (texts ids ≡ utf8_from [] g.snap.repo_ids)
     × (parse_anchor (λ s. s.now) ids t ≡ Some a)
 
--- An evidence link's end: it is of a read-set row of a write the gate shows, and an
--- end in code is in the repository and at the path of the anchor that row's target
--- spells.
+-- An evidence link's end: it is of a read-set row of a write the gate shows. A `note`
+-- read's end is the note that row names (its vault, path and pin), as a whole; an end
+-- in code is in the repository and at the path of the anchor that
+-- row's target spells.
 abbrev pub EvidenceEnd : Gate → LinkEnd → Type 0
 EvidenceEnd g e =
     (r : ReadRow) × In (parts g).reads r × WriteSeen g r.write
+    × ((r.kind ≡ 2)
+        → (n : NoteLoc) × (e ≡ types.Note n)
+          × (n.vault ≡ string (parts g) r.note_vault) × (n.note ≡ string (parts g) r.target)
+          × (n.checksum ≡ string (parts g) r.pin) × (n.lines ≡ None) × (n.line_id ≡ None))
     × (CodeEnd e → (a : Anchor) × Spells g (string (parts g) r.target) a × EndCols a.repo a.path e)
 
 -- What a link of kind `k` claims of its end beyond `EndShown`: an evidence link's is
