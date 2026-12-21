@@ -121,11 +121,11 @@ All give the same results on the same inputs; the differential tests check it.
 
 ## Tests
 
-`bazel test //rt/crates/exo_search:exo_search_rt_test` runs 43 tests:
+`bazel test //rt/crates/exo_search:exo_search_rt_test` runs 44 tests:
 
 - 32 tests ported from the twin (`tests/fixture.rt`, `tests/matcher.rt`,
   `tests/owed.rt`, `tests/glob.rt`, with `tests/testkit.rt`), run against this crate.
-- 11 differential tests (`tests/differential.rt`) that run the same inputs through this
+- 12 differential tests (`tests/differential.rt`) that run the same inputs through this
   crate and through `//rust/crates/exo_search` (`test_deps`) and compare every field of
   every result and error:
   - `searches_of_the_corpus_agree`: every query of a generated corpus (literal, words,
@@ -149,7 +149,10 @@ All give the same results on the same inputs; the differential tests check it.
     line breaks and multi-byte forms;
   - `the_argument_rules_agree`, `compiled_patterns_agree` (query words, expressions,
     `Matcher`, `match_text`, `terms_matching`, `regex_literal`, `required_literals`),
-    `pages_agree`, `text_batches_agree`, `annotations_agree`.
+    `pages_agree`, `text_batches_agree`, `annotations_agree`;
+  - `unreadable_contents_fail_alike`: four contents of the corpus gone in turn, every
+    query with and without the fast path, so that searches fail with the twin's error.
+  Errors are compared by code, field, message and `Display`.
 
 ## Proof layout
 

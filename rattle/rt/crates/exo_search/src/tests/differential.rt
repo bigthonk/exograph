@@ -57,6 +57,7 @@ fn same_error(a: &SearchError, b: &exo_search::SearchError, what: &str) {
     assert!(a.code == b.code, "{what}: code {} against {}", a.code, b.code);
     assert!(a.field == b.field, "{what}: field");
     assert!(a.message == b.message, "{what}: {:?} against {:?}", a.message, b.message);
+    assert!(format!("{a}") == format!("{b}"), "{what}: display");
 }
 
 #[partial]
@@ -615,6 +616,36 @@ fn text_batches_agree() {
     let (_, sb) = exo_search::text_batch(&[], &inputs, &mut blobs);
     same_build_stats(&sa, &sb);
     assert!(blobs.size(&missing).is_err());
+}
+
+/// A content that cannot be read when searched: each of several contents of the corpus
+/// gone in turn, every query, on both crates.
+#[test]
+#[partial]
+#[unconfined]
+fn unreadable_contents_fail_alike() {
+    let files = corpus(&mut Rng(17));
+    let (mut blobs, mut ours, mut twin) = both_indexes(&files);
+    let oids: Vec<Oid> = ours.inputs.oids.clone();
+    let mut failed = 0;
+    let mut gone = 0;
+    while gone < oids.len() && gone < 4 {
+        let kept = blobs.blobs.remove(&oids[gone]).unwrap();
+        for p in queries(0x0BAD_B10B + gone as u64, &files) {
+            for fast in [true, false] {
+                let mut request = Request::new(p.clone());
+                request.literal_fast_path = fast;
+                request.limit = 200;
+                if search(&mut ours, &mut blobs, &request).is_err() {
+                    failed += 1;
+                }
+                compare_search(&mut blobs, &mut ours, &mut twin, &request);
+            }
+        }
+        blobs.blobs.insert(oids[gone], kept);
+        gone += 1;
+    }
+    assert!(failed > 0, "no search read a missing content");
 }
 
 /// `annotate` and `definition_line` on the code fixture's symbols, for every set of

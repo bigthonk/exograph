@@ -72,6 +72,13 @@ impl SearchError {
     }
 }
 
+/// The message, as the reference prints it.
+impl std::fmt::Display for SearchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 /// Appends `n` in decimal.
 pub fn push_decimal(out: &mut String, n: usize) {
     let mut digits: Vec<u8> = Vec::new();
