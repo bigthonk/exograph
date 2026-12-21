@@ -10,12 +10,13 @@ Status (2026-12-21): the pure core (limits, text helpers, routes, gRPC names,
 signatures, kinds) and, since the first follow-up, the rows (`Sym`, `Ref`, `Api`,
 `Extracted`, `Error`), `out.rs` (`Out`: scopes, caps, docs, row order), `extract`,
 `extract_capped` and the Python scanner are ported, and since the second follow-up
-`brace.rs` (what the languages with brackets share) and the Go scanner, and since the
-third the Java scanner. The other eight scanners, `iface.rs` and the manifest readers are not (see "Not ported"): `extract` gives
+`brace.rs` (what the languages with brackets share) and the Go scanner, since the third
+the Java scanner, and since the fourth the C# scanner. The other seven scanners,
+`iface.rs` and the manifest readers are not (see "Not ported"): `extract` gives
 `Error::Unsupported` for a language whose scanner is not ported yet. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 23 tests, 13 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 24 tests, 14 of them differential.
 
 ## Public API
 
@@ -28,7 +29,7 @@ pub struct Sym { .. }   pub struct Ref { .. }   pub struct Api { .. }   // the t
 pub enum Error { UnknownLanguage, Unsupported(&'static str), NotUtf8, TooLarge,
                  NestsTooDeep, LongLines }
 pub const LANGUAGES: [&str; 11];   // the reference's parser names
-pub const SUPPORTED: [&str; 3];    // "go", "java", "python" (the twin: all eleven)
+pub const SUPPORTED: [&str; 4];    // "c_sharp", "go", "java", "python" (the twin: all eleven)
 pub const MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_SYMS_PER_FILE, MAX_REFS_PER_FILE;
 pub fn nests_too_deep(src: &[u8]) -> bool;
 pub fn has_very_long_lines(src: &[u8]) -> bool;
@@ -70,10 +71,12 @@ them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 | `src/go_scan.rt` | the Go scanner: frames per bracket, declarations, the type reader | `go_scan.rs` |
 | `src/java_lex.rt` | the Java lexer: tokens, comments, text blocks | `java_lex.rs` |
 | `src/java_scan.rt` | the Java scanner: frames, members and statements, the type reader, routes | `java_scan.rs` |
+| `src/cs_lex.rt` | the C# lexer: tokens, interpolated and raw strings, preprocessor lines | `cs_lex.rs` |
+| `src/cs_scan.rt` | the C# scanner: frames, members, statements, patterns, the type reader | `cs_scan.rs` |
 | `src/tests.rt` | the twin's cases, and differential tests of the core | `src/tests/*.rs` |
 | `src/scan_tests.rt` | differential tests of `extract` (Rust dialect) | |
-| `src/cases.rt` | every string literal of seven of the twin's test files (Rust dialect) | |
-| `src/fixtures/*.py`, `*.go`, `*.java` | the twin's six Python, two Go and three Java fixtures | `src/tests/fixtures` |
+| `src/cases.rt` | every string literal of eight of the twin's test files (Rust dialect) | |
+| `src/fixtures/*.py`, `*.go`, `*.java`, `*.cs` | the twin's six Python, two Go, three Java and six C# fixtures | `src/tests/fixtures` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
 | `proofs/Invariants.antt` | the loop invariants, measures and recursion sizes | |
 | `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
@@ -162,6 +165,30 @@ Every function of `java_lex.rt` and `java_scan.rt` is `#[total]` as well:
   `is_ident`, `is_word`, `is_semi` or `is_pair` means the token is in the list;
   `after_group` is at most one past the last token.
 
+### The C# scanner
+
+Every function of `cs_lex.rt` and `cs_scan.rt` is `#[total]` as well:
+
+- The lexer keeps a stack of modes (the text of an interpolated string, or a hole in
+  it). Its main loop goes forward on every turn: a string that is not closed may end
+  at a line end without reading it, and then the same turn reads the line end. The
+  text of a string, raw strings, verbatim strings and runs of `{` or `"` (`run_of`:
+  at least one, no more than are left) measure the bytes left.
+- The scanner is built as the Java one: the same stall counter in `run`, the same
+  lists that shrink or are walked once (`ends`, `frames`, `skips`, and `bodies`, kept
+  in order with `Vec::insert`), and `directives_before`, `toks_before` and `begin`
+  walk the preprocessor lines and tokens by binary search or once.
+- The type reader's recursion is not bounded by its depth: `ty_with`, `core` and
+  `type_args` pass on `depth + 1`, but `emit_core` starts again at depth 0 for the type
+  arguments it records. Every call goes to a later token, or at the same token to a
+  function lower in the order `ty`, `ty_with`, `core`, `emit_core`, `type_args`; so the
+  sizes `8 * (usize::MAX - p) + rank` (ranks 6, 5, 4, 3, 2) go down on every call. The
+  contracts this rests on: `ty` and `ty_strict` never go back, `type_args` and
+  `generic_at` give a `Some` past their start, and the loops that call `ty` keep their
+  token past the start (`p < e`).
+- `brace.rt` gained `run_until`: the run of comments before a token that start before
+  a byte (a C# declaration may start at the `#if` before its attributes).
+
 ### Not claimed, for any scanner
 
 A bound linear in the input. The Python scanner calls `find_op` from each statement,
@@ -244,7 +271,7 @@ claimed:
 ## Deliberate differences from the twin
 
 None in behaviour but `SUPPORTED`: the twin extracts eleven languages, and this crate
-the ones whose scanners are ported, so far `go`, `java` and `python`; `extract` gives
+the ones whose scanners are ported, so far `c_sharp`, `go`, `java` and `python`; `extract` gives
 `Error::Unsupported(name)` for the others, which the tests check. The differential
 tests check the rest. In the code of the scanners:
 
@@ -305,6 +332,26 @@ tests check the rest. In the code of the scanners:
 - `import` builds the path without its trailing dots and then adds `.*`, where the
   twin pops the dots off the `String`. `ty` and `creation` step past the last name
   with `saturating_add(1)`.
+- The C# lexer's modes are one struct (`text`, then the fields of a text or of a hole)
+  instead of an enum with two variants. A string that ends at a line end returns
+  where it started, and the same turn of the main loop reads that line end, where the
+  twin reads it on its next turn; the mode under a string is never a string, so the
+  next turn would do the same. A preprocessor line steps over its `#` before the loop
+  to the line end (the `#` is no line end).
+- The C# scanner follows the Java port's patterns (frames and heads as `u8`
+  constants, `top`/`set_top`, guards on `n`, `larger`, `forward(i, to)` in `run`), and
+  its `Mode` is three `u8` constants. `partition_point` with a closure is a binary
+  search of its own (`directives_before`, `toks_before`); `begin`'s run of comments is
+  `Toks::run_until`. `ty_with` keeps the fields of the `Core` it read and builds the
+  one it records with `first: p` (which `core` always gives), so that the size of
+  `emit_core` is plain; `emit_core` also asks that the `<` of the arguments stands
+  after the name, which it always does. A local function's `where` clauses are read
+  while `e < limit` as well. The twin's loop ends there too: every opener inside the
+  frame gets a mate no later than the frame's closer, so `after_group` of the
+  parameters is at most the limit, and the token at the limit is a closer or the end,
+  never a `where` (with brackets that do not pair, too:
+  `class C { void M() { int F(int x } } ) where T : A` ends in the twin). The first
+  `where` is stepped over before the loop to the clause's end. `after_string` returns `forward(i, q)`, which is `q`.
 
 ### The core
 
@@ -329,8 +376,8 @@ None in behaviour; the differential tests check it. In the code:
 
 ## Not ported
 
-About 22,600 of the twin's 32,600 library lines: eight language scanners (`rust_*`,
-`js_*`, `ts_scan`, `cs_*`, `c_*`, `cpp_scan`, `rb_*`),
+About 19,300 of the twin's 32,600 library lines: seven language scanners (`rust_*`,
+`js_*`, `ts_scan`, `c_*`, `cpp_scan`, `rb_*`),
 `iface.rs` (`.proto` and OpenAPI), the manifest readers (`manifest.rs` with its TOML
 reader, `npm.rs`, `gomod.rs`, `pypi.rs`, `xmlman.rs`, `gem.rs`), `Dep`, so `manifest`
 and `iface`, and `Error`'s `Display`.
@@ -341,26 +388,27 @@ The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
 `exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
 crate grows in place; the split is still the right one once the ports are done (a
-proved build reproves the whole crate after any edit: about 105 s for the 8,700 lines
-of code here, with the standard library cached).
+proved build reproves the whole crate after any edit: about 135 s for the 12,500
+lines of code here, with the standard library cached).
 
 ## Differential tests
 
 `src/scan_tests.rt` compares `extract` and `extract_capped` with the twin's on the same
 inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. Every
-input is read as a file of every ported language (Python, Go and Java), about 214,000
-comparisons and 8.4 million rows in all. A planted bug (an all-capitals name made a
-`var`) failed three of them; another (a Go `const` made a `var`) failed five; a third
-(a Java interface's constant made a field) failed five.
+input is read as a file of every ported language (C#, Go, Java and Python), about
+413,000 comparisons and 16.4 million rows in all. A planted bug (an all-capitals name
+made a `var`) failed three of them; another (a Go `const` made a `var`) failed five; a
+third (a Java interface's constant made a field) failed five; a fourth (a C# enum
+member made a field) failed four.
 
-- `same_rows_as_the_twin_on_its_fixtures_and_cases`: the twin's six Python, two Go and
-  three Java fixtures (copied to `src/fixtures/`), each also with seven pairs of low
-  caps; and each of the 1,413 string literals of the twin's `python.rs`, `odd.rs`,
-  `followup.rs`, `iface.rs`, `mod.rs`, `go.rs` and `java.rs` (sources, names and expected rows alike, in
+- `same_rows_as_the_twin_on_its_fixtures_and_cases`: the twin's six Python, two Go,
+  three Java and six C# fixtures (copied to `src/fixtures/`), each also with seven
+  pairs of low caps; and each of the 1,625 string literals of the twin's `python.rs`,
+  `odd.rs`, `followup.rs`, `iface.rs`, `mod.rs`, `go.rs`, `java.rs` and `cs.rs` (sources, names and expected rows alike, in
   `src/cases.rt`, written by a script with a small Rust lexer; byte strings are left
   out), alone, between two definitions and inside a decorated method (Python), and
   between two functions and inside a method on a receiver (Go), and between two classes
-  and inside an annotated method (Java).
+  and inside an annotated method (Java, and C# with a doc comment and an attribute).
 - `same_rows_as_the_twin_at_the_name_and_signature_caps`: names of 199 to 202 bytes in
   every place a name is a row (functions, classes, fields, methods, calls, imports,
   aliases, client URLs, routes), signatures whose collapsed text runs from just under to
@@ -372,7 +420,10 @@ comparisons and 8.4 million rows in all. A planted bug (an all-capitals name mad
   imports, a class with a route prefix, its superclass, a constant, a field, a nested
   interface, a method with a route, calls, `new`, a client URL; type parameters,
   parameters of methods, constructors and records around the cut; classes nested past
-  1,000 bytes of qualified name).
+  1,000 bytes of qualified name); and the same in C# (usings and aliases, a
+  file-scoped namespace, a class and its base, a constant, a field, a property, a
+  method with a route, calls, `new`, a client URL; type parameters and parameters of
+  methods, constructors and records around the cut; nested classes).
 - `same_rows_as_the_twin_on_deep_and_wide_go`: the twin's own hostile Go inputs (3,000
   nested `[]*`, 2,000 nested structs, 1,500 nested brackets after a name, 5,000
   parameters, and a line of 3,000 calls that both refuse), and every kind of type
@@ -387,9 +438,19 @@ comparisons and 8.4 million rows in all. A planted bug (an all-capitals name mad
   around `MAX_DEPTH` (40), in every place a type is read: bounds, `extends` and
   `implements`, fields, results, parameters and varargs, `throws`, locals, casts, `new`,
   `instanceof`, explicit type arguments and `catch`.
+- `same_rows_as_the_twin_on_deep_and_wide_c_sharp`: the twin's own hostile C# inputs
+  (25 openers, from `(` to `$"{$"`, `delegate*<`, `#if A` and `a?.`, repeated 1,500 and
+  3,000 times: 47 of these 50 are read (the test asks for at least 47), and the
+  other three are refused by both, as over the bracket limit; 5,000 fields and 5,000
+  parameters), and seven kinds of
+  type (generic, with two arguments, qualified and nullable, arrays, tuples, function
+  pointers, `global::`) nested 34 to 47 deep, around `MAX_DEPTH` (40), in every place a
+  type is read (bases, constraints, fields, properties, results, parameters, locals,
+  casts, `new`, `is`, `as`, `typeof`, type arguments of a call, `catch`), each checked
+  to be read and not refused.
 - `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
-  suffix of each fixture (every fifth for the one over 4,000 bytes): 32,642 inputs,
-  each read as Python, as Go and as Java, 5.1 million rows.
+  suffix of each fixture (every fifth for the one over 4,000 bytes): 48,044 inputs,
+  each read as C#, Go, Java and Python, 9.8 million rows.
 - `same_rows_as_the_twin_on_cut_and_spliced_fixtures`: 300 random cuts, repeats and
   insertions of token soup (of the fixture's language) per fixture.
 - `same_rows_as_the_twin_on_token_soup`: 6,000 random sequences, of 0 to 79 pieces
@@ -399,7 +460,10 @@ comparisons and 8.4 million rows in all. A planted bug (an all-capitals name mad
   switches, routes with methods, raw strings, unclosed comments), and 6,000 from 146
   pieces of Java (annotations with routes, generics and wildcards, lambdas, method
   references, anonymous classes, text blocks, records, enums with bodies, `catch`
-  unions), a tenth of them with random low caps.
+  unions), and 6,000 from 179 pieces of C# (interpolated, verbatim and raw strings,
+  preprocessor lines, attributes with routes, patterns, `switch` expressions, queries,
+  tuples, pointers, properties, operators, constraints), a tenth of them with random
+  low caps.
 - `same_errors_as_the_twin_at_the_limits`: text that is not UTF-8, nesting and lines at
   and over the limits, contents of 4 MiB and one byte more, and language names: the
   ported ones agree, the others give `Unsupported` here and rows in the twin, and any
@@ -464,6 +528,13 @@ Found while porting the scanners:
   that a measure rests on (`now.lo ≤ now.hi`, `now.from ≤ now.p`), `x-initial ≤ x` for an
   inner loop that moves the outer loop's index, and `ensures` on helpers whose results
   feed a measure (`close_of`, `find_op`, `n`).
+- A recursion whose depth is not bounded can still be sized by the token position:
+  `8 * (usize::MAX - p) + rank` goes down on a call to a later token (the subtraction
+  is no lower than 0 since `p` is a `usize`), or to a lower rank at the same token. A
+  size may name the field of a struct argument (`c.first`), so the caller builds that
+  struct with the field it can show.
+- A label named `args` clashes with the record's `args` field (the tool renames it
+  `args-1`); the loops are labelled `'arguments` instead.
 - `include_str!` reads files only inside the crate's folder, so the twin's fixtures
   are copied to `src/fixtures/`. A `.rt` test module in the Rust dialect
   (`#![dialect(Rust)]`) checks its own arithmetic at run time, which keeps the test
@@ -496,13 +567,14 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 8,673 |
+| Code (`src/*.rt` but tests) | 12,475 |
 | of which the first scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
 | of which the second (`brace`, `go_lex`, `go_scan`) | 2,557 |
 | of which the third (`java_lex`, `java_scan`, and `ensures` in `brace`) | 2,215 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,887 |
+| of which the fourth (`cs_lex`, `cs_scan`, and `run_until` in `brace`) | 3,802 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 3,284 |
 | Specs (`specs/*.antt`) | 372 |
-| Proofs (`proofs/*.antt`) | 1,092 |
+| Proofs (`proofs/*.antt`) | 1,500 |
 
-A proved build and test run of the crate takes about 105 s once the Rattle standard
+A proved build and test run of the crate takes about 135 s once the Rattle standard
 library is in the cache, and `exo_syntax_rt.dev` about 10 s.

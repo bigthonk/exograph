@@ -516,6 +516,12 @@ brace-impl-Toks-a-run_before = record {
   loop-k-measure = λ now. length now.self.comments - now.k;
 }
 
+abbrev pub brace-impl-Toks-a-run_until {𝓁} : given.brace-impl-Toks-a-run_until-given {𝓁, _}
+brace-impl-Toks-a-run_until = record {
+  run = λ now. ⊤;
+  run-measure = λ now. length now.self.comments - now.k;
+}
+
 -- The Go lexer (`go_lex.rt`).
 
 abbrev pub go_lex-lex {𝓁} : given.go_lex-lex-given {𝓁, _}
@@ -960,4 +966,406 @@ java_scan-impl-Java-a-catch_head = record {
   types-measure = λ now. now.n - now.q;
   emit = λ now. ⊤;
   emit-measure = λ now. now.n - now.q;
+}
+
+-- The C# lexer (`cs_lex.rt`). The main loop moves forward on every turn: a string
+-- that ends at a line end without reading it falls through to read the line end.
+
+abbrev pub cs_lex-lex {𝓁} : given.cs_lex-lex-given {𝓁, _}
+cs_lex-lex = record {
+  bytes = λ now. ⊤;
+  bytes-measure = λ now. length now.src - now.i;
+  blank = λ now. ⊤;
+  blank-measure = λ now. length now.src - now.w;
+  word = λ now. ⊤;
+  word-measure = λ now. length now.src - now.e;
+  line = λ now. now.i-initial ≤ now.i;
+  line-measure = λ now. length now.src - now.i;
+  loop-m = λ now. ⊤;
+  loop-k = λ now. ⊤;
+}
+
+abbrev pub cs_lex-run_of {𝓁} : given.cs_lex-run_of-given {𝓁, _}
+cs_lex-run_of = record {
+  run = λ now. (1 ≤ now.run) × (now.run ≤ length now.src.now - now.p);
+  run-measure = λ now. length now.src - now.p - now.run;
+}
+
+abbrev pub cs_lex-text {𝓁} : given.cs_lex-text-given {𝓁, _}
+cs_lex-text = record {
+  text = λ now. now.i ≤ now.p;
+  text-measure = λ now. length now.src - now.p;
+}
+
+abbrev pub cs_lex-token {𝓁} : given.cs_lex-token-given {𝓁, _}
+cs_lex-token = record {
+  prefix = λ now. now.i ≤ now.q;
+  prefix-measure = λ now. length now.src - now.q;
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.end;
+  quoted = λ now. ⊤;
+  quoted-measure = λ now. length now.src - now.end;
+  more = λ now. ⊤;
+  more-measure = λ now. now.more;
+  format = λ now. ⊤;
+  format-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub cs_lex-plain_string {𝓁} : given.cs_lex-plain_string-given {𝓁, _}
+cs_lex-plain_string = record {
+  raw = λ now. ⊤;
+  raw-measure = λ now. length now.src - now.p;
+  verbatim = λ now. ⊤;
+  verbatim-measure = λ now. length now.src - now.end;
+  quoted = λ now. ⊤;
+  quoted-measure = λ now. length now.src - now.end;
+}
+
+abbrev pub cs_lex-number {𝓁} : given.cs_lex-number-given {𝓁, _}
+cs_lex-number = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. length now.src - now.i;
+}
+
+-- The C# scanner (`cs_scan.rt`). The type reader's five functions call each other
+-- only at a later token, or lower in the list (ty, ty_with, core, emit_core,
+-- type_args) at the same token, so `8 * (usize::MAX - p) + rank` goes down on every
+-- call. The main loop may stand still for two turns in a row, which its measure counts.
+
+abbrev pub cs_scan-impl-Cs-a-ty-size {𝓁} : given.cs_scan-impl-Cs-a-ty-size-type {𝓁}
+cs_scan-impl-Cs-a-ty-size _ p _ _ = 8 * (18446744073709551615 - p) + 6
+
+abbrev pub cs_scan-impl-Cs-a-ty_with-size {𝓁} : given.cs_scan-impl-Cs-a-ty_with-size-type {𝓁}
+cs_scan-impl-Cs-a-ty_with-size _ p _ _ _ = 8 * (18446744073709551615 - p) + 5
+
+abbrev pub cs_scan-impl-Cs-a-core-size {𝓁} : given.cs_scan-impl-Cs-a-core-size-type {𝓁}
+cs_scan-impl-Cs-a-core-size _ p _ = 8 * (18446744073709551615 - p) + 4
+
+abbrev pub cs_scan-impl-Cs-a-type_args-size {𝓁} : given.cs_scan-impl-Cs-a-type_args-size-type {𝓁}
+cs_scan-impl-Cs-a-type_args-size _ p _ _ = 8 * (18446744073709551615 - p) + 2
+
+abbrev pub cs_scan-impl-Cs-a-emit_core-size {𝓁} : given.cs_scan-impl-Cs-a-emit_core-size-type {𝓁}
+cs_scan-impl-Cs-a-emit_core-size _ c _ = 8 * (18446744073709551615 - c.first) + 3
+
+abbrev pub cs_scan-impl-Cs-a-run {𝓁} : given.cs_scan-impl-Cs-a-run-given {𝓁, _}
+cs_scan-impl-Cs-a-run = record {
+  tokens = λ now. now.stalled ≤ 2;
+  tokens-measure = λ now. 3 * (now.n - now.i) + 2 - now.stalled;
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.ends;
+}
+
+abbrev pub cs_scan-impl-Cs-a-directive_end {𝓁} : given.cs_scan-impl-Cs-a-directive_end-given {𝓁, _}
+cs_scan-impl-Cs-a-directive_end = record {
+  blank = λ now. ⊤;
+  blank-measure = λ now. length now.src - now.e;
+  name = λ now. ⊤;
+  name-measure = λ now. length now.src - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-directives_before {𝓁} : given.cs_scan-impl-Cs-a-directives_before-given {𝓁, _}
+cs_scan-impl-Cs-a-directives_before = record {
+  search = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.directives);
+  search-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub cs_scan-impl-Cs-a-toks_before {𝓁} : given.cs_scan-impl-Cs-a-toks_before-given {𝓁, _}
+cs_scan-impl-Cs-a-toks_before = record {
+  search = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.t.toks);
+  search-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub cs_scan-impl-Cs-a-after_attributes {𝓁} : given.cs_scan-impl-Cs-a-after_attributes-given {𝓁, _}
+cs_scan-impl-Cs-a-after_attributes = record {
+  lists = λ now. ⊤;
+  lists-measure = λ now. length now.self.t.toks + 1 - now.p;
+}
+
+abbrev pub cs_scan-impl-Cs-a-begin {𝓁} : given.cs_scan-impl-Cs-a-begin-given {𝓁, _}
+cs_scan-impl-Cs-a-begin = record {
+  lines = λ now. ⊤;
+  lines-measure = λ now. length now.self.directives - now.d;
+}
+
+abbrev pub cs_scan-impl-Cs-a-end_scopes {𝓁} : given.cs_scan-impl-Cs-a-end_scopes-given {𝓁, _}
+cs_scan-impl-Cs-a-end_scopes = record {
+  scopes = λ now. ⊤;
+  scopes-measure = λ now. length now.self.ends;
+}
+
+abbrev pub cs_scan-impl-Cs-a-skip_from {𝓁} : given.cs_scan-impl-Cs-a-skip_from-given {𝓁, _}
+cs_scan-impl-Cs-a-skip_from = record {
+  ranges = λ now. ⊤;
+  ranges-measure = λ now. length now.self.skips - now.self.skip_at;
+}
+
+abbrev pub cs_scan-impl-Cs-a-skip {𝓁} : given.cs_scan-impl-Cs-a-skip-given {𝓁, _}
+cs_scan-impl-Cs-a-skip = record {
+  place = λ now. ⊤;
+  place-measure = λ now. now.at;
+}
+
+abbrev pub cs_scan-impl-Cs-a-close_frames {𝓁} : given.cs_scan-impl-Cs-a-close_frames-given {𝓁, _}
+cs_scan-impl-Cs-a-close_frames = record {
+  frames = λ now. ⊤;
+  frames-measure = λ now. length now.self.frames;
+}
+
+abbrev pub cs_scan-impl-Cs-a-register {𝓁} : given.cs_scan-impl-Cs-a-register-given {𝓁, _}
+cs_scan-impl-Cs-a-register = record {
+  place = λ now. ⊤;
+  place-measure = λ now. now.at;
+}
+
+abbrev pub cs_scan-impl-Cs-a-after_string {𝓁} : given.cs_scan-impl-Cs-a-after_string-given {𝓁, _}
+cs_scan-impl-Cs-a-after_string = record {
+  holes = λ now. ⊤;
+  holes-measure = λ now. now.n - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-created_alone {𝓁} : given.cs_scan-impl-Cs-a-created_alone-given {𝓁, _}
+cs_scan-impl-Cs-a-created_alone = record {
+  arguments = λ now. ⊤;
+  arguments-measure = λ now. now.brace - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-plain_args {𝓁} : given.cs_scan-impl-Cs-a-plain_args-given {𝓁, _}
+cs_scan-impl-Cs-a-plain_args = record {
+  arguments = λ now. ⊤;
+  arguments-measure = λ now. now.after - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-generic_at {𝓁} : given.cs_scan-impl-Cs-a-generic_at-given {𝓁, _}
+cs_scan-impl-Cs-a-generic_at = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. now.close - now.q;
+  chain = λ now. ⊤;
+  chain-measure = λ now. now.close - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-ident {𝓁} : given.cs_scan-impl-Cs-a-ident-given {𝓁, _}
+cs_scan-impl-Cs-a-ident = record {
+  chain = λ now. ⊤;
+  chain-measure = λ now. 65 - now.parts;
+}
+
+abbrev pub cs_scan-impl-Cs-a-creation {𝓁} : given.cs_scan-impl-Cs-a-creation-given {𝓁, _}
+cs_scan-impl-Cs-a-creation = record {
+  words = λ now. ⊤;
+  words-measure = λ now. now.after - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-compared_creation {𝓁} : given.cs_scan-impl-Cs-a-compared_creation-given {𝓁, _}
+cs_scan-impl-Cs-a-compared_creation = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.self.t.toks - now.lt;
+  arguments = λ now. ⊤;
+  arguments-measure = λ now. now.after - now.q;
+  value = λ now. ⊤;
+  value-measure = λ now. length now.self.t.toks - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-open {𝓁} : given.cs_scan-impl-Cs-a-open-given {𝓁, _}
+cs_scan-impl-Cs-a-open = record {
+  bodies = λ now. ⊤;
+  bodies-measure = λ now. length now.self.bodies;
+}
+
+abbrev pub cs_scan-impl-Cs-a-has_comma {𝓁} : given.cs_scan-impl-Cs-a-has_comma-given {𝓁, _}
+cs_scan-impl-Cs-a-has_comma = record {
+  items = λ now. ⊤;
+  items-measure = λ now. now.close - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-lambda_follows {𝓁} : given.cs_scan-impl-Cs-a-lambda_follows-given {𝓁, _}
+cs_scan-impl-Cs-a-lambda_follows = record {
+  prefix = λ now. ⊤;
+  prefix-measure = λ now. 8 - now.turns;
+}
+
+abbrev pub cs_scan-impl-Cs-a-pattern_item {𝓁} : given.cs_scan-impl-Cs-a-pattern_item-given {𝓁, _}
+cs_scan-impl-Cs-a-pattern_item = record {
+  not = λ now. ⊤;
+  not-measure = λ now. length now.self.t.toks - now.p;
+  parts = λ now. ⊤;
+  parts-measure = λ now. now.close - now.e;
+  part = λ now. now.e-initial ≤ now.e;
+  part-measure = λ now. now.close - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-core {𝓁} : given.cs_scan-impl-Cs-a-core-given {𝓁, _}
+cs_scan-impl-Cs-a-core = record {
+  parts = λ now. now.p < now.end;
+  parts-measure = λ now. now.n - now.end;
+}
+
+abbrev pub cs_scan-impl-Cs-a-ty_with {𝓁} : given.cs_scan-impl-Cs-a-ty_with-given {𝓁, _}
+cs_scan-impl-Cs-a-ty_with = record {
+  pointer = λ now. now.p < now.e;
+  pointer-measure = λ now. now.n - now.e;
+  refs = λ now. (now.p < now.e) × (now.e-initial ≤ now.e);
+  refs-measure = λ now. length now.self.t.toks - now.e;
+  parts = λ now. now.p < now.e;
+  parts-measure = λ now. now.n - now.e;
+  emit = λ now. now.p < now.e;
+  emit-measure = λ now. now.n - now.e;
+  wraps = λ now. now.p ≤ now.q;
+  wraps-measure = λ now. length now.self.t.toks - now.q;
+  commas = λ now. now.q < now.e;
+  commas-measure = λ now. length now.self.t.toks - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-type_args {𝓁} : given.cs_scan-impl-Cs-a-type_args-given {𝓁, _}
+cs_scan-impl-Cs-a-type_args = record {
+  commas = λ now. now.p < now.q;
+  commas-measure = λ now. length now.self.t.toks - now.q;
+  entries = λ now. now.p < now.q;
+  entries-measure = λ now. now.n - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-type_params {𝓁} : given.cs_scan-impl-Cs-a-type_params-given {𝓁, _}
+cs_scan-impl-Cs-a-type_params = record {
+  params = λ now. ⊤;
+  params-measure = λ now. length now.self.t.toks - now.q;
+  attrs = λ now. now.q-initial ≤ now.q;
+  attrs-measure = λ now. length now.self.t.toks + 1 - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-attributes {𝓁} : given.cs_scan-impl-Cs-a-attributes-given {𝓁, _}
+cs_scan-impl-Cs-a-attributes = record {
+  lists = λ now. ⊤;
+  lists-measure = λ now. now.n + 1 - now.p;
+  items = λ now. ⊤;
+  items-measure = λ now. now.close - now.q;
+  name = λ now. now.q-initial ≤ now.q;
+  name-measure = λ now. length now.self.t.toks - now.q;
+  rest = λ now. now.q-initial ≤ now.q;
+  rest-measure = λ now. now.close - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-parameters {𝓁} : given.cs_scan-impl-Cs-a-parameters-given {𝓁, _}
+cs_scan-impl-Cs-a-parameters = record {
+  params = λ now. ⊤;
+  params-measure = λ now. now.close - now.p;
+  modifiers = λ now. ⊤;
+  modifiers-measure = λ now. now.close - now.s;
+  rest = λ now. now.q-initial ≤ now.q;
+  rest-measure = λ now. now.close - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-constraints {𝓁} : given.cs_scan-impl-Cs-a-constraints-given {𝓁, _}
+cs_scan-impl-Cs-a-constraints = record {
+  clauses = λ now. ⊤;
+  clauses-measure = λ now. now.stop - now.q;
+  items = λ now. now.q-initial ≤ now.q;
+  items-measure = λ now. now.n - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-modifiers {𝓁} : given.cs_scan-impl-Cs-a-modifiers-given {𝓁, _}
+cs_scan-impl-Cs-a-modifiers = record {
+  words = λ now. ⊤;
+  words-measure = λ now. length now.self.t.toks - now.p;
+}
+
+abbrev pub cs_scan-impl-Cs-a-is_declaring_word {𝓁} : given.cs_scan-impl-Cs-a-is_declaring_word-given {𝓁, _}
+cs_scan-impl-Cs-a-is_declaring_word = record {
+  dots = λ now. ⊤;
+  dots-measure = λ now. length now.self.t.toks - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-declaration {𝓁} : given.cs_scan-impl-Cs-a-declaration-given {𝓁, _}
+cs_scan-impl-Cs-a-declaration = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.self.t.toks - now.q;
+  alias = λ now. ⊤;
+  alias-measure = λ now. now.limit - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-member_tail {𝓁} : given.cs_scan-impl-Cs-a-member_tail-given {𝓁, _}
+cs_scan-impl-Cs-a-member_tail = record {
+  tail = λ now. ⊤;
+  tail-measure = λ now. now.limit - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-using_directive {𝓁} : given.cs_scan-impl-Cs-a-using_directive-given {𝓁, _}
+cs_scan-impl-Cs-a-using_directive = record {
+  path = λ now. now.first ≤ now.q;
+  path-measure = λ now. now.n - now.q;
+}
+
+abbrev pub cs_scan-impl-Cs-a-namespace {𝓁} : given.cs_scan-impl-Cs-a-namespace-given {𝓁, _}
+cs_scan-impl-Cs-a-namespace = record {
+  name = λ now. ⊤;
+  name-measure = λ now. length now.self.t.toks - now.q;
+  before = λ now. ⊤;
+  before-measure = λ now. now.at_line - now.d;
+  after = λ now. ⊤;
+  after-measure = λ now. length now.self.directives - now.d;
+}
+
+abbrev pub cs_scan-impl-Cs-a-type_decl {𝓁} : given.cs_scan-impl-Cs-a-type_decl-given {𝓁, _}
+cs_scan-impl-Cs-a-type_decl = record {
+  header = λ now. ⊤;
+  header-measure = λ now. now.limit - now.e;
+  bases = λ now. ⊤;
+  bases-measure = λ now. now.n - now.h;
+}
+
+abbrev pub cs_scan-impl-Cs-a-delegate {𝓁} : given.cs_scan-impl-Cs-a-delegate-given {𝓁, _}
+cs_scan-impl-Cs-a-delegate = record {
+  rest = λ now. ⊤;
+  rest-measure = λ now. now.limit - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-member_name {𝓁} : given.cs_scan-impl-Cs-a-member_name-given {𝓁, _}
+cs_scan-impl-Cs-a-member_name = record {
+  chain = λ now. ⊤;
+  chain-measure = λ now. now.n - now.after;
+}
+
+abbrev pub cs_scan-impl-Cs-a-typed {𝓁} : given.cs_scan-impl-Cs-a-typed-given {𝓁, _}
+cs_scan-impl-Cs-a-typed = record {
+  symbol = λ now. ⊤;
+  symbol-measure = λ now. length now.self.t.toks - now.q;
+  clauses = λ now. ⊤;
+  clauses-measure = λ now. now.limit - now.e;
+  clause = λ now. now.e-initial ≤ now.e;
+  clause-measure = λ now. now.limit - now.e;
+  arguments = λ now. ⊤;
+  arguments-measure = λ now. now.named - now.q;
+  loop-k = λ now. ⊤;
+}
+
+abbrev pub cs_scan-impl-Cs-a-tuple_names {𝓁} : given.cs_scan-impl-Cs-a-tuple_names-given {𝓁, _}
+cs_scan-impl-Cs-a-tuple_names = record {
+  parts = λ now. ⊤;
+  parts-measure = λ now. now.n - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-declarators {𝓁} : given.cs_scan-impl-Cs-a-declarators-given {𝓁, _}
+cs_scan-impl-Cs-a-declarators = record {
+  tokens = λ now. ⊤;
+  tokens-measure = λ now. now.limit - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-property {𝓁} : given.cs_scan-impl-Cs-a-property-given {𝓁, _}
+cs_scan-impl-Cs-a-property = record {
+  value = λ now. ⊤;
+  value-measure = λ now. now.limit - now.e;
+  arrow = λ now. ⊤;
+  arrow-measure = λ now. now.limit - now.e;
+}
+
+abbrev pub cs_scan-impl-Cs-a-method {𝓁} : given.cs_scan-impl-Cs-a-method-given {𝓁, _}
+cs_scan-impl-Cs-a-method = record {
+  header = λ now. ⊤;
+  header-measure = λ now. now.limit - now.e;
+  value = λ now. ⊤;
+  value-measure = λ now. now.limit - now.s;
+}
+
+abbrev pub cs_scan-impl-Cs-a-enum_member {𝓁} : given.cs_scan-impl-Cs-a-enum_member-given {𝓁, _}
+cs_scan-impl-Cs-a-enum_member = record {
+  value = λ now. ⊤;
+  value-measure = λ now. now.limit - now.e;
 }
