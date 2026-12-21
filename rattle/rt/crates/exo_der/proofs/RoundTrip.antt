@@ -1,0 +1,254 @@
+-- The round trip. `read` gives back what `encode` wrote (`decodes`), and what `read`
+-- accepts is exactly what `encode` writes (`canonical`): DER has one encoding for each
+-- value, and these say so of this crate's two functions.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, cond, drop, eqb, false, leb, length, ltb,
+    not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌,
+    refl, inl, inr, ◌⊎◌
+from native.List use drop_left, get_elem?, get_or, length-append, length-take, take-append, take_left, take-append-drop, take_of_length-le
+from std.List use append_assoc
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_der_rt.specs use
+    Bytes, Encodable, be, contents, encode, encode_length, header, long_length, read, with_tag
+
+-- `read`, once the header is known, of a list cut into header, contents and rest.
+pub read-parts : (input hd body rest : List ℕ) (t : ℕ)
+    → input ≡ hd ++ (body ++ rest) → header input ≡ Some (t, length body, body ++ rest)
+    → read input ≡ Some (t, body, hd ++ body, rest)
+read-parts input hd body rest t split h =
+  let lb : length (body ++ rest) ≡ length body + length rest = length-append body rest in
+  let li : length input ≡ length hd + length (body ++ rest) =
+    ap length split ∙ length-append hd (body ++ rest) in
+  let lhb : length (hd ++ body) ≡ length hd + length body = length-append hd body in
+  let fit : leb (length body) (length (body ++ rest)) ≡ true = grind (lb) in
+  let v : take (length body) (body ++ rest) ≡ body = take_left body rest in
+  let r : take (length input - length (body ++ rest) + length body) input ≡ hd ++ body =
+    let e : length input - length (body ++ rest) + length body ≡ length (hd ++ body) = omega (li, lb, lhb) in
+    ap (λ k. take k input) e
+      ∙ ap (take (length (hd ++ body))) (split ∙ sym (append_assoc hd body rest))
+      ∙ take_left (hd ++ body) rest in
+  let d : drop (length body) (body ++ rest) ≡ rest = drop_left body rest in
+  ap (contents input) h ∙ rw (fit, v, r, d) refl
+
+-- The header that `encode` writes reads back.
+pub header-encode : (t n : ℕ) (x : List ℕ)
+    → bit_and t 31 ≢ 31 → n < 4294967296
+    → header (t ∷ (encode_length n ++ x)) ≡ Some (t, n, x)
+header-encode t n x high fits =
+  let cases : (n < 128) ⊎ (128 ≤ n) = omega in
+  elim cases [
+    inl a ↦
+      let el : encode_length n ≡ [ n ] = grind_qf (a) in
+      ap (λ l. header (t ∷ (l ++ x))) el ∙ grind_qf (high, a)
+  | inr a ↦
+      let c2 : (n < 256) ⊎ (256 ≤ n) = omega in
+      elim c2 [
+        inl b ↦
+          let el : encode_length n ≡ [ 129, n ] = grind_qf (a, b) in
+          ap (λ l. header (t ∷ (l ++ x))) el ∙ grind_qf (high, a, b)
+      | inr b ↦
+          let c3 : (n < 65536) ⊎ (65536 ≤ n) = omega in
+          elim c3 [
+            inl c ↦
+              let el : encode_length n ≡ [ 130, n / 256, n % 256 ] = grind_qf (a, b, c) in
+              let bv : (0 * 256 + n / 256) * 256 + n % 256 ≡ n = omega in
+              let lead : eqb (n / 256) 0 ≡ false = grind (b) in
+              ap (λ l. header (t ∷ (l ++ x))) el ∙ grind_qf (high, bv, lead)
+          | inr c ↦
+              let c4 : (n < 16777216) ⊎ (16777216 ≤ n) = omega in
+              elim c4 [
+                inl d ↦
+                  let el : encode_length n ≡ [ 131, n / 65536, n / 256 % 256, n % 256 ] = grind_qf (a, b, c, d) in
+                  let bv : ((0 * 256 + n / 65536) * 256 + n / 256 % 256) * 256 + n % 256 ≡ n = omega in
+                  let lead : eqb (n / 65536) 0 ≡ false = grind (c) in
+                  ap (λ l. header (t ∷ (l ++ x))) el ∙ grind_qf (high, bv, lead)
+              | inr d ↦
+                  let el : encode_length n ≡ [ 132, n / 16777216, n / 65536 % 256, n / 256 % 256, n % 256 ] =
+                    grind_qf (a, b, c, d) in
+                  let bv : (((0 * 256 + n / 16777216) * 256 + n / 65536 % 256) * 256 + n / 256 % 256) * 256 + n % 256 ≡ n =
+                    omega (fits) in
+                  let lead : eqb (n / 16777216) 0 ≡ false = grind (d) in
+                  ap (λ l. header (t ∷ (l ++ x))) el ∙ grind_qf (high, bv, lead) ] ] ] ]
+
+pub decodes : (t : ℕ) (v rest : List ℕ) → Encodable t (length v)
+    → read (encode t v ++ rest) ≡ Some (t, v, encode t v, rest)
+decodes t v rest ok =
+  let split : encode t v ++ rest ≡ (t ∷ encode_length (length v)) ++ (v ++ rest) =
+    ap (λ l. t ∷ l) (append_assoc (encode_length (length v)) v rest) in
+  read-parts (encode t v ++ rest) (t ∷ encode_length (length v)) v rest t split
+    (ap header split ∙ header-encode t (length v) (v ++ rest) ok.1 ok.2)
+
+-- ---- What `read` accepts is what `encode` writes
+
+pub cond-some : {X : Type 0} (b : Bool) (y : Option X) (z : X)
+    → cond b None y ≡ Some z → (b ≡ false) × (y ≡ Some z)
+cond-some true y z e = absurd (none-ne-some z e)
+cond-some false y z e = (refl, e)
+
+-- What `long_length` checked, when it accepted.
+pub long-some : (k : ℕ) (r : List ℕ) (n : ℕ) (after : List ℕ)
+    → long_length k r ≡ Some (n, after)
+    → (get_or r 0 0 ≢ 0) × (128 ≤ be 0 (take k r)) × (n ≡ be 0 (take k r)) × (after ≡ drop k r)
+long-some k r n after e =
+  let s1 = cond-some (eqb k 0 || ltb 4 k || ltb (length r) k) _ _ e in
+  let s2 = cond-some (eqb (get_or r 0 0) 0) _ _ s1.1 in
+  let s3 = cond-some (ltb (be 0 (take k r)) 128) _ _ s2.1 in
+  let inj : (be 0 (take k r), drop k r) ≡ (n, after) = some-injective _ _ s3.1 in
+  (grind (s2.0), grind (s3.0), sym (ap (λ p. p.0) inj), sym (ap (λ p. p.1) inj))
+
+-- The long form's length bytes, as `encode_length` writes them.
+pub long-canonical : (k : ℕ) (r : List ℕ) (n : ℕ) (after : List ℕ) → Bytes r
+    → long_length k r ≡ Some (n, after) → (128 + k) ∷ r ≡ encode_length n ++ after
+long-canonical zero r n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc zero) [] n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc zero) (a ∷ r) n after bytes e =
+  let ba : a < 256 = bytes 0 a refl in
+  let ln = long-some 1 (a ∷ r) n after e in
+  let nv : n ≡ a = grind (ln.2) in
+  let lo : 128 ≤ n = grind (ln.1, nv) in
+  let el : encode_length n ≡ [ 129, a ] = grind_qf (lo, ba, nv) in
+  rw (ln.3) (sym (ap (λ l. l ++ r) el))
+long-canonical (suc (suc zero)) [] n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc zero)) (a ∷ []) n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc zero)) (a ∷ b ∷ r) n after bytes e =
+  let ba : a < 256 = bytes 0 a refl in
+  let bb : b < 256 = bytes 1 b refl in
+  let ln = long-some 2 (a ∷ b ∷ r) n after e in
+  let nv : n ≡ a * 256 + b = grind (ln.2) in
+  let nz : a ≢ 0 = ln.0 in
+  let lo : 256 ≤ n = omega (nv, nz) in
+  let hi : n < 65536 = omega (nv, ba, bb) in
+  let q : n / 256 ≡ a = omega (nv, bb) in
+  let m : n % 256 ≡ b = omega (nv, bb) in
+  let el0 : encode_length n ≡ [ 130, n / 256, n % 256 ] = grind_qf (lo, hi) in
+  let el : encode_length n ≡ [ 130, a, b ] = el0 ∙ rw (q, m) refl in
+  rw (ln.3) (sym (ap (λ l. l ++ r) el))
+long-canonical (suc (suc (suc zero))) [] n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc (suc zero))) (a ∷ []) n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc (suc zero))) (a ∷ b ∷ []) n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc (suc zero))) (a ∷ b ∷ c ∷ r) n after bytes e =
+  let ba : a < 256 = bytes 0 a refl in
+  let bb : b < 256 = bytes 1 b refl in
+  let bc : c < 256 = bytes 2 c refl in
+  let ln = long-some 3 (a ∷ b ∷ c ∷ r) n after e in
+  let nv : n ≡ (a * 256 + b) * 256 + c = grind (ln.2) in
+  let nz : a ≢ 0 = ln.0 in
+  let lo : 65536 ≤ n = omega (nv, nz) in
+  let hi : n < 16777216 = omega (nv, ba, bb, bc) in
+  let q1 : n / 65536 ≡ a = omega (nv, bb, bc) in
+  let q2 : n / 256 % 256 ≡ b = omega (nv, bb, bc) in
+  let m : n % 256 ≡ c = omega (nv, bc) in
+  let el0 : encode_length n ≡ [ 131, n / 65536, n / 256 % 256, n % 256 ] = grind_qf (lo, hi) in
+  let el : encode_length n ≡ [ 131, a, b, c ] = el0 ∙ rw (q1, q2, m) refl in
+  rw (ln.3) (sym (ap (λ l. l ++ r) el))
+long-canonical (suc (suc (suc (suc zero)))) [] n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc (suc (suc zero)))) (a ∷ []) n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc (suc (suc zero)))) (a ∷ b ∷ []) n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc (suc (suc zero)))) (a ∷ b ∷ c ∷ []) n after _ e = absurd (none-ne-some _ e)
+long-canonical (suc (suc (suc (suc zero)))) (a ∷ b ∷ c ∷ d ∷ r) n after bytes e =
+  let ba : a < 256 = bytes 0 a refl in
+  let bb : b < 256 = bytes 1 b refl in
+  let bc : c < 256 = bytes 2 c refl in
+  let bd : d < 256 = bytes 3 d refl in
+  let ln = long-some 4 (a ∷ b ∷ c ∷ d ∷ r) n after e in
+  let nv : n ≡ ((a * 256 + b) * 256 + c) * 256 + d = grind (ln.2) in
+  let nz : a ≢ 0 = ln.0 in
+  let lo : 16777216 ≤ n = omega (nv, nz) in
+  let q1 : n / 16777216 ≡ a = omega (nv, ba, bb, bc, bd) in
+  let q2 : n / 65536 % 256 ≡ b = omega (nv, bb, bc, bd) in
+  let q3 : n / 256 % 256 ≡ c = omega (nv, bc, bd) in
+  let m : n % 256 ≡ d = omega (nv, bd) in
+  let el0 : encode_length n ≡ [ 132, n / 16777216, n / 65536 % 256, n / 256 % 256, n % 256 ] = grind_qf (lo) in
+  let el : encode_length n ≡ [ 132, a, b, c, d ] = el0 ∙ rw (q1, q2, q3, m) refl in
+  rw (ln.3) (sym (ap (λ l. l ++ r) el))
+long-canonical (suc (suc (suc (suc (suc k))))) r n after _ e =
+  let s1 = cond-some (eqb (suc (suc (suc (suc (suc k))))) 0 || ltb 4 (suc (suc (suc (suc (suc k))))) || ltb (length r) (suc (suc (suc (suc (suc k)))))) _ _ e in
+  absurd (grind (s1.0))
+
+pub with-tag-some : (x : ℕ) (o : Option (ℕ × List ℕ)) (t n : ℕ) (r : List ℕ)
+    → with_tag x o ≡ Some (t, n, r) → (x ≡ t) × (o ≡ Some (n, r))
+with-tag-some x None t n r e = absurd (none-ne-some _ e)
+with-tag-some x (Some p) t n r e =
+  let inj : (x, p.0, p.1) ≡ (t, n, r) = some-injective _ _ e in
+  (ap (λ q. q.0) inj, ap Some (ap (λ q. (q.1, q.2)) inj))
+
+-- A header that `header` accepts is the one that `encode` writes.
+pub header-canonical : (input : List ℕ) (t n : ℕ) (r : List ℕ) → Bytes input
+    → header input ≡ Some (t, n, r) → input ≡ t ∷ (encode_length n ++ r)
+header-canonical [] t n r _ e = absurd (none-ne-some _ e)
+header-canonical (x ∷ []) t n r _ e = absurd (none-ne-some _ e)
+header-canonical (x ∷ f ∷ rest) t n r bytes e =
+  let s1 = cond-some (eqb (bit_and x 31) 31) _ _ e in
+  let cases : (f < 128) ⊎ (128 ≤ f) = omega in
+  elim cases [
+    inl short ↦
+      let inj : ◌≡◌ {A = ℕ × ℕ × List ℕ} (x, f, rest) (t, n, r) = some-injective _ _ (grind_qf (s1.1, short)) in
+      let ex : x ≡ t = ap (λ q. q.0) inj in
+      let en : f ≡ n = ap (λ q. q.1) inj in
+      let er : rest ≡ r = ap (λ q. q.2) inj in
+      let el : encode_length n ≡ [ n ] = grind_qf (short, en) in
+      rw (el) (rw (ex, en, er) refl)
+  | inr long ↦
+      let w = with-tag-some x (long_length (f - 128) rest) t n r (grind_qf (s1.1, long)) in
+      let tail : Bytes rest = λ i y found. bytes (suc (suc i)) y found in
+      let lc : (128 + (f - 128)) ∷ rest ≡ encode_length n ++ r = long-canonical (f - 128) rest n r tail w.1 in
+      let ef : 128 + (f - 128) ≡ f = omega in
+      ap (λ y. y ∷ (f ∷ rest)) w.0 ∙ ap (λ l. t ∷ l) (ap (λ k. k ∷ rest) (sym ef) ∙ lc) ]
+
+pub cond-some-then : {X : Type 0} (b : Bool) (y : Option X) (z : X)
+    → cond b y None ≡ Some z → (b ≡ true) × (y ≡ Some z)
+cond-some-then true y z e = (refl, e)
+cond-some-then false y z e = absurd (none-ne-some z e)
+
+-- The first `n` bytes after a header.
+pub take-header : (t0 : ℕ) (el r : List ℕ) (n : ℕ) → n ≤ length r
+    → take (length (t0 ∷ (el ++ r)) - length r + n) (t0 ∷ (el ++ r)) ≡ t0 ∷ (el ++ take n r)
+take-header t0 el r n le =
+  let li : length (t0 ∷ (el ++ r)) ≡ suc (length el + length r) = ap suc (length-append el r) in
+  let e : length (t0 ∷ (el ++ r)) - length r + n ≡ suc (length el + n) = omega (li) in
+  let k : length el + n - length el ≡ n = omega in
+  ap (λ m. take m (t0 ∷ (el ++ r))) e
+    ∙ ap (λ l. t0 ∷ l)
+        (take-append (length el + n) el r
+          ∙ ap (λ l. l ++ take (length el + n - length el) r) (take_of_length-le el (omega))
+          ∙ ap (λ m. el ++ take m r) k)
+
+pub contents-canonical : (input : List ℕ) (t0 n : ℕ) (r : List ℕ) (t : ℕ) (v raw rest : List ℕ)
+    → input ≡ t0 ∷ (encode_length n ++ r)
+    → contents input (Some (t0, n, r)) ≡ Some (t, v, raw, rest)
+    → (raw ≡ encode t v) × (input ≡ raw ++ rest)
+contents-canonical input t0 n r t v raw rest split e =
+  let s = cond-some-then (leb n (length r)) _ _ e in
+  let inj : ◌≡◌ {A = ℕ × List ℕ × List ℕ × List ℕ}
+      (t0, take n r, take (length input - length r + n) input, drop n r) (t, v, raw, rest) =
+    some-injective _ _ s.1 in
+  let le : n ≤ length r = grind (s.0) in
+  let et : t0 ≡ t = ap (λ q. q.0) inj in
+  let ev : take n r ≡ v = ap (λ q. q.1) inj in
+  let eraw : take (length input - length r + n) input ≡ raw = ap (λ q. q.2) inj in
+  let erest : drop n r ≡ rest = ap (λ q. q.3) inj in
+  let lv : length (take n r) ≡ n = omega (length-take n r, le) in
+  let raw-is : raw ≡ t0 ∷ (encode_length n ++ take n r) =
+    sym eraw ∙ rw (split) (take-header t0 (encode_length n) r n le) in
+  let enc : t0 ∷ (encode_length n ++ take n r) ≡ encode t v =
+    ap (λ m. t0 ∷ (encode_length m ++ take n r)) (sym lv)
+      ∙ ap (λ w. encode t0 w) ev ∙ ap (λ q. encode q v) et in
+  ( raw-is ∙ enc
+  , split ∙ ap (λ l. t0 ∷ (encode_length n ++ l)) (sym (take-append-drop n r))
+      ∙ ap (λ l. t0 ∷ l) (sym (append_assoc (encode_length n) (take n r) (drop n r)))
+      ∙ rw (raw-is, erest) refl )
+
+-- What `read` accepts is what `encode` writes, and the input is that encoding and then
+-- what is left: so each value has one encoding.
+pub canonical : (input : List ℕ) (t : ℕ) (v raw rest : List ℕ) → Bytes input
+    → read input ≡ Some (t, v, raw, rest) → (raw ≡ encode t v) × (input ≡ raw ++ rest)
+canonical input t v raw rest bytes e = canonical-at (header input) refl e
+  where
+    canonical-at : (h : Option (ℕ × ℕ × List ℕ)) → header input ≡ h
+        → contents input h ≡ Some (t, v, raw, rest) → (raw ≡ encode t v) × (input ≡ raw ++ rest)
+    canonical-at None eh e2 = absurd (none-ne-some _ e2)
+    canonical-at (Some h) eh e2 =
+      contents-canonical input h.0 h.1 h.2 t v raw rest (header-canonical input h.0 h.1 h.2 bytes eh) e2

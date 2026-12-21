@@ -1,0 +1,148 @@
+-- What the functions of src/ compute, as functions on lists of bytes. Each contract
+-- ties a function to its twin here. A clause names these as `specs.NAME`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
+    length, ltb, not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌, refl
+from native.List use get_elem?, get_or
+
+-- ---- Reading
+
+-- The number that `bytes` write, the highest byte first, after the digits of `acc`.
+abbrev pub be : ℕ → List ℕ → ℕ
+be acc [] = acc
+be acc (b ∷ bs) = be (acc * 256 + b) bs
+
+-- The long form's `count` length bytes, at the front of `rest`: the length and what is
+-- left. DER takes one to four bytes, with no leading zero, for a length of 128 or more.
+abbrev pub long_length : ℕ → List ℕ → Option (ℕ × List ℕ)
+long_length count rest =
+  cond (eqb count 0 || ltb 4 count || ltb (length rest) count) None
+    (cond (eqb (get_or rest 0 0) 0) None
+      (cond (ltb (be 0 (take count rest)) 128) None
+        (Some (be 0 (take count rest), drop count rest))))
+
+abbrev pub with_tag : ℕ → Option (ℕ × List ℕ) → Option (ℕ × ℕ × List ℕ)
+with_tag t None = None
+with_tag t (Some found) = Some (t, found.0, found.1)
+
+-- A value's header at the front of `input`: its tag, the length of its contents, and the
+-- input after the header. A tag number of 31 needs more bytes, which X.509 never uses.
+abbrev pub header : List ℕ → Option (ℕ × ℕ × List ℕ)
+header [] = None
+header (t ∷ []) = None
+header (t ∷ f ∷ rest) =
+  cond (eqb (bit_and t 31) 31) None
+    (cond (ltb f 128) (Some (t, f, rest)) (with_tag t (long_length (f - 128) rest)))
+
+abbrev pub contents : List ℕ → Option (ℕ × ℕ × List ℕ) → Option (ℕ × List ℕ × List ℕ × List ℕ)
+contents input None = None
+contents input (Some h) =
+  cond (leb h.1 (length h.2))
+    (Some (h.0, take h.1 h.2, take (length input - length h.2 + h.1) input, drop h.1 h.2))
+    None
+
+-- The value at the front of `input`: its tag, its contents, its whole encoding, and the
+-- input after it.
+abbrev pub read : List ℕ → Option (ℕ × List ℕ × List ℕ × List ℕ)
+read input = contents input (header input)
+
+abbrev pub expect_of : ℕ → Option (ℕ × List ℕ × List ℕ × List ℕ) → Option (List ℕ × List ℕ)
+expect_of want None = None
+expect_of want (Some r) = cond (eqb r.0 want) (Some (r.1, r.3)) None
+
+-- The contents of the value at the front of `input` and the input after it, if the value
+-- has the tag `want`.
+abbrev pub expect : ℕ → List ℕ → Option (List ℕ × List ℕ)
+expect want input = expect_of want (read input)
+
+-- ---- Writing
+
+-- The shortest length field for `n`, which is under 2^32: one byte under 128, else
+-- 0x80 plus the count of the bytes that follow, the highest first.
+abbrev pub encode_length : ℕ → List ℕ
+encode_length n =
+  cond (ltb n 128) [ n ]
+    (cond (ltb n 256) [ 129, n ]
+      (cond (ltb n 65536) [ 130, n / 256, n % 256 ]
+        (cond (ltb n 16777216) [ 131, n / 65536, n / 256 % 256, n % 256 ]
+          [ 132, n / 16777216, n / 65536 % 256, n / 256 % 256, n % 256 ])))
+
+-- The DER encoding of a value with tag `t` and contents `v`.
+abbrev pub encode : ℕ → List ℕ → List ℕ
+encode t v = t ∷ (encode_length (length v) ++ v)
+
+-- What `encode` takes: a one-byte tag with a tag number under 31, and contents that a
+-- four-byte length can count.
+abbrev pub Encodable : ℕ → ℕ → Type 0
+Encodable t n = (t < 256) × (bit_and t 31 ≢ 31) × (n < 4294967296)
+
+-- ---- Helpers
+
+abbrev pub first : List ℕ → Option ℕ
+first [] = None
+first (x ∷ _) = Some x
+
+-- 256 ^ k, by clauses.
+abbrev pub cap : ℕ → ℕ
+cap zero = 1
+cap (suc k) = cap k * 256
+
+-- Each element is a byte.
+abbrev pub Bytes : List ℕ → Type 0
+Bytes input = (i x : ℕ) → get_elem? input i ≡ Some x → x < 256
+
+-- ---- The contents of primitive values
+
+-- A non-negative INTEGER's magnitude: not empty, not negative, and a leading zero byte
+-- only before a byte of 128 or more.
+abbrev pub unsigned_integer : List ℕ → Option (List ℕ)
+unsigned_integer [] = None
+unsigned_integer (x ∷ []) = cond (ltb x 128) (Some [ x ]) None
+unsigned_integer (x ∷ y ∷ rest) =
+  cond (leb 128 x) None
+    (cond (eqb x 0) (cond (ltb y 128) None (Some (y ∷ rest))) (Some (x ∷ y ∷ rest)))
+
+abbrev pub magnitude_value : Option (List ℕ) → Option ℕ
+magnitude_value None = None
+magnitude_value (Some m) = cond (ltb 8 (length m)) None (Some (be 0 m))
+
+-- A non-negative INTEGER that fits in a u64.
+abbrev pub small_unsigned : List ℕ → Option ℕ
+small_unsigned value = magnitude_value (unsigned_integer value)
+
+-- 00 is false and FF is true.
+abbrev pub boolean : List ℕ → Option Bool
+boolean [] = None
+boolean (x ∷ []) = cond (eqb x 0) (Some false) (cond (eqb x 255) (Some true) None)
+boolean (x ∷ y ∷ rest) = None
+
+-- A BIT STRING with no unused bits.
+abbrev pub bit_string_bytes : List ℕ → Option (List ℕ)
+bit_string_bytes [] = None
+bit_string_bytes (x ∷ rest) = cond (eqb x 0) (Some rest) None
+
+-- A BIT STRING of flags: at most 7 unused bits, none if there are no bytes, and the
+-- unused (low) bits of the last byte clear. The mask is the code's `(1u8 << u) - 1`.
+abbrev pub flags_mask : ℕ → ℕ
+flags_mask u = 1 * 2 ^ u % 2 ^ 8 - 1
+
+abbrev pub bit_string_flags : List ℕ → Option (List ℕ)
+bit_string_flags [] = None
+bit_string_flags (u ∷ rest) =
+  cond (ltb 7 u || (eqb (length rest) 0 && not (eqb u 0))) None
+    (cond (eqb (length rest) 0) (Some rest)
+      (cond (eqb (bit_and (get_or rest (length rest - 1) 0) (flags_mask u)) 0) (Some rest) None))
+
+-- Whether no arc of an OID starts with 0x80. `start` says if the next byte starts one.
+abbrev pub arcs_ok : Bool → List ℕ → Bool
+arcs_ok start [] = true
+arcs_ok start (b ∷ bs) = cond (start && eqb b 128) false (arcs_ok (ltb b 128) bs)
+
+-- An OBJECT IDENTIFIER: not empty, its last byte ends an arc, and no arc starts with 0x80.
+abbrev pub oid : List ℕ → Option (List ℕ)
+oid value =
+  cond (eqb (length value) 0 || leb 128 (get_or value (length value - 1) 0)) None
+    (cond (arcs_ok true value) (Some value) None)

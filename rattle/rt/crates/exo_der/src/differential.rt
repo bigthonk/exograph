@@ -1,0 +1,381 @@
+//! Differential tests: this crate and its Rust twin, `//rust/crates/exo_der`, give the same
+//! answers on the same inputs. The twin's crate root is a `.rs` file, so it is unconfined,
+//! and so are these tests. They are in the Rust dialect, and `#[partial]`: their counters
+//! and loops check at run time, and nothing here needs a proof of more than safety.
+
+#![dialect(Rust)]
+//!
+//! Inputs: every byte string of up to two bytes, every three-byte string whose last byte
+//! is one of a few edge values, headers at each length boundary, values that `encode`
+//! writes, and pseudo-random strings from a fixed seed, so that a failure repeats.
+
+use crate::*;
+
+/// A fixed-seed xorshift64, so that every run tests the same inputs.
+#[derive(Clone, Copy)]
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    #[partial]
+    fn next(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        x
+    }
+
+    /// A byte, more often one at an edge of DER's rules.
+    #[partial]
+    fn byte(&mut self) -> u8 {
+        let r = self.next();
+        let edges: [u8; 12] = [0x00, 0x01, 0x02, 0x1f, 0x30, 0x7f, 0x80, 0x81, 0x82, 0x84, 0x85, 0xff];
+        if r % 3 == 0 {
+            edges[((r >> 8) % 12) as usize]
+        } else {
+            (r >> 16) as u8
+        }
+    }
+
+    #[partial]
+    fn bytes(&mut self, max_len: u64) -> Vec<u8> {
+        let len = self.next() % (max_len + 1);
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < len {
+            out.push(self.byte());
+            i += 1;
+        }
+        out
+    }
+}
+
+/// Reads `bytes` to its end with both readers, and checks that each step agrees: each
+/// value's tag, contents and encoding, each error, and where each reader is after it.
+#[partial]
+#[unconfined]
+fn same_reads(bytes: &[u8])
+{
+    let mut ours = Reader::new(bytes);
+    let mut theirs = exo_der::Reader::new(bytes);
+    let mut steps = 0;
+    while steps <= bytes.len() {
+        assert!(ours.is_empty() == theirs.is_empty());
+        assert!(ours.peek_tag() == theirs.peek_tag());
+        match (ours.read(), theirs.read()) {
+            (Ok(a), Ok(b)) => {
+                assert!(a.tag == b.tag);
+                assert!(a.value == b.value);
+                assert!(a.raw == b.raw);
+            }
+            (Err(_), Err(_)) => {
+                assert!(ours.is_empty() == theirs.is_empty());
+                assert!(ours.peek_tag() == theirs.peek_tag());
+                return;
+            }
+            _ => assert!(false, "one reader refused what the other read"),
+        }
+        assert!(ours.finish().is_ok() == theirs.finish().is_ok());
+        steps += 1;
+    }
+}
+
+/// `expect` and `optional` for each tag that `bytes` might start with, and a few others.
+#[partial]
+#[unconfined]
+fn same_expects(bytes: &[u8])
+{
+    let wants: [u8; 4] = [0x02, 0x04, 0x30, 0xa0];
+    let mut i = 0;
+    while i < 5 {
+        let want = if i < 4 {
+            wants[i]
+        } else if bytes.is_empty() {
+            0
+        } else {
+            bytes[0]
+        };
+        let mut ours = Reader::new(bytes);
+        let mut theirs = exo_der::Reader::new(bytes);
+        match (ours.expect(want), theirs.expect(want)) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(_), Err(_)) => {}
+            _ => assert!(false, "expect differs"),
+        }
+        assert!(ours.peek_tag() == theirs.peek_tag());
+        let mut ours = Reader::new(bytes);
+        let mut theirs = exo_der::Reader::new(bytes);
+        match (ours.optional(want), theirs.optional(want)) {
+            (Ok(Some(a)), Ok(Some(b))) => assert!(a.tag == b.tag && a.value == b.value && a.raw == b.raw),
+            (Ok(None), Ok(None)) => {}
+            (Err(_), Err(_)) => {}
+            _ => assert!(false, "optional differs"),
+        }
+        assert!(ours.peek_tag() == theirs.peek_tag());
+        i += 1;
+    }
+}
+
+#[partial]
+fn same_slice(a: Result<&[u8], DerError>, b: Result<&[u8], exo_der::DerError>) -> bool {
+    match (a, b) {
+        (Ok(x), Ok(y)) => x == y,
+        (Err(_), Err(_)) => true,
+        _ => false,
+    }
+}
+
+/// The decoders of contents, on the same bytes.
+#[partial]
+#[unconfined]
+fn same_values(bytes: &[u8])
+{
+    assert!(same_slice(unsigned_integer(bytes), exo_der::unsigned_integer(bytes)));
+    match (small_unsigned(bytes), exo_der::small_unsigned(bytes)) {
+        (Ok(a), Ok(b)) => assert!(a == b),
+        (Err(_), Err(_)) => {}
+        _ => assert!(false, "small_unsigned differs"),
+    }
+    match (boolean(bytes), exo_der::boolean(bytes)) {
+        (Ok(a), Ok(b)) => assert!(a == b),
+        (Err(_), Err(_)) => {}
+        _ => assert!(false, "boolean differs"),
+    }
+    assert!(same_slice(bit_string_bytes(bytes), exo_der::bit_string_bytes(bytes)));
+    assert!(same_slice(bit_string_flags(bytes), exo_der::bit_string_flags(bytes)));
+    assert!(same_slice(oid(bytes), exo_der::oid(bytes)));
+}
+
+#[partial]
+#[unconfined]
+fn same_time(t: u8, text: &[u8])
+{
+    match (time(t, text), exo_der::time(t, text)) {
+        (Ok(a), Ok(b)) => assert!(a == b),
+        (Err(_), Err(_)) => {}
+        _ => assert!(false, "time differs"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_everything(bytes: &[u8])
+{
+    same_reads(bytes);
+    same_expects(bytes);
+    same_values(bytes);
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_every_short_input()
+{
+    same_everything(&[]);
+    let mut a = 0;
+    while a < 256 {
+        same_everything(&[a as u8]);
+        let mut b = 0;
+        while b < 256 {
+            same_everything(&[a as u8, b as u8]);
+            let lasts: [u8; 5] = [0x00, 0x01, 0x7f, 0x80, 0xff];
+            for c in lasts {
+                same_reads(&[a as u8, b as u8, c]);
+                same_values(&[a as u8, b as u8, c]);
+            }
+            b += 1;
+        }
+        a += 1;
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_length_boundaries()
+{
+    // Each long-form count with length bytes at and around each boundary, the contents
+    // as long as the length says, one byte short, and one byte over.
+    let lengths: [usize; 12] = [0, 1, 0x7f, 0x80, 0x81, 0xff, 0x100, 0x101, 0xffff, 0x1_0000, 0x1_0001, 0x2_0000];
+    for len in lengths {
+        let mut count = 0;
+        while count < 6 {
+            let mut header = vec![0x04];
+            if count == 0 {
+                header.push((len % 256) as u8);
+            } else {
+                header.push(0x80 + count as u8);
+                let mut k = count;
+                while k > 0 {
+                    k -= 1;
+                    let byte = if k < 8 { (len >> (8 * k)) % 256 } else { 0 };
+                    header.push(byte as u8);
+                }
+            }
+            let mut extra = 0;
+            while extra < 3 {
+                let mut bytes = header.clone();
+                let mut n = 0;
+                while n + 1 < len + extra {
+                    bytes.push((n % 251) as u8);
+                    n += 1;
+                }
+                same_reads(&bytes);
+                same_expects(&bytes);
+                extra += 1;
+            }
+            count += 1;
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_reads_what_encode_writes()
+{
+    let lengths: [usize; 11] = [0, 1, 0x7f, 0x80, 0xff, 0x100, 0xffff, 0x1_0000, 0x1_0001, 0xff_ffff, 0x100_0000];
+    for len in lengths {
+        let mut value = Vec::new();
+        let mut n = 0;
+        while n < len {
+            value.push((n % 253) as u8);
+            n += 1;
+        }
+        let mut t = 0;
+        while t < 256 {
+            // Only some tags with the long contents, to keep the test short.
+            if len < 0x1_0000 || t % 37 == 4 {
+                match encode(t as u8, &value) {
+                    Ok(out) => {
+                        assert!(t % 32 != 31);
+                        let mut theirs = exo_der::Reader::new(&out);
+                        match theirs.read() {
+                            Ok(b) => assert!(b.tag == t as u8 && b.value == value.as_slice() && b.raw == out.as_slice()),
+                            Err(_) => assert!(false, "the twin refused what encode wrote"),
+                        }
+                        assert!(theirs.finish().is_ok());
+                        same_reads(&out);
+                    }
+                    Err(_) => assert!(t % 32 == 31),
+                }
+            }
+            t += 1;
+        }
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_random_inputs()
+{
+    let mut rng = Rng { state: 0x9e37_79b9_7f4a_7c15 };
+    let mut i = 0;
+    while i < 200000 {
+        let bytes = rng.bytes(24);
+        same_everything(&bytes);
+        i += 1;
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_times()
+{
+    // Every UTCTime date from 00 to 99, months 00 to 13 and days 00 to 32, at two times of day.
+    let mut text = *b"000000000000Z";
+    let mut yy = 0;
+    while yy < 100 {
+        let mut month = 0;
+        while month < 14 {
+            let mut day = 0;
+            while day < 33 {
+                text[0] = b'0' + (yy / 10) as u8;
+                text[1] = b'0' + (yy % 10) as u8;
+                text[2] = b'0' + (month / 10) as u8;
+                text[3] = b'0' + (month % 10) as u8;
+                text[4] = b'0' + (day / 10) as u8;
+                text[5] = b'0' + (day % 10) as u8;
+                text[6] = b'0';
+                text[7] = b'0';
+                same_time(tag::UTC_TIME, &text);
+                same_time(tag::GENERALIZED_TIME, &text);
+                text[6] = b'2';
+                text[7] = b'3';
+                same_time(tag::UTC_TIME, &text);
+                day += 1;
+            }
+            month += 1;
+        }
+        yy += 1;
+    }
+    // GeneralizedTime years around each leap-year rule, and the clock at its edges.
+    let years: [u32; 10] = [0, 1, 4, 100, 400, 1600, 1900, 2000, 2100, 9999];
+    let clocks: [&[u8]; 6] = [b"000000", b"235959", b"240000", b"236000", b"235960", b"120000"];
+    let dates: [&[u8]; 6] = [b"0101", b"0228", b"0229", b"0230", b"1231", b"0301"];
+    for year in years {
+        for date in dates {
+            for clock in clocks {
+                let mut g = Vec::new();
+                g.push(b'0' + (year / 1000) as u8);
+                g.push(b'0' + (year / 100 % 10) as u8);
+                g.push(b'0' + (year / 10 % 10) as u8);
+                g.push(b'0' + (year % 10) as u8);
+                g.extend_from_slice(date);
+                g.extend_from_slice(clock);
+                g.push(b'Z');
+                same_time(tag::GENERALIZED_TIME, &g);
+                same_time(tag::UTC_TIME, &g);
+                same_time(tag::GENERALIZED_TIME, &g[..14]);
+            }
+        }
+    }
+    // Random text of the right lengths, mostly digits.
+    let mut rng = Rng { state: 0x2545_f491_4f6c_dd1d };
+    let mut i = 0;
+    while i < 100000 {
+        let len = if rng.next() % 2 == 0 { 13 } else { 15 };
+        let mut s = Vec::new();
+        let mut k = 0;
+        while k < len {
+            let r = rng.next();
+            let c = if r % 10 < 8 { b'0' + (r / 16 % 10) as u8 } else if r % 10 == 8 { b'Z' } else { (r >> 24) as u8 };
+            s.push(c);
+            k += 1;
+        }
+        same_time(tag::UTC_TIME, &s);
+        same_time(tag::GENERALIZED_TIME, &s);
+        i += 1;
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn twin_agrees_on_tags()
+{
+    assert!(tag::BOOLEAN == exo_der::tag::BOOLEAN);
+    assert!(tag::INTEGER == exo_der::tag::INTEGER);
+    assert!(tag::BIT_STRING == exo_der::tag::BIT_STRING);
+    assert!(tag::OCTET_STRING == exo_der::tag::OCTET_STRING);
+    assert!(tag::NULL == exo_der::tag::NULL);
+    assert!(tag::OID == exo_der::tag::OID);
+    assert!(tag::UTF8_STRING == exo_der::tag::UTF8_STRING);
+    assert!(tag::PRINTABLE_STRING == exo_der::tag::PRINTABLE_STRING);
+    assert!(tag::IA5_STRING == exo_der::tag::IA5_STRING);
+    assert!(tag::UTC_TIME == exo_der::tag::UTC_TIME);
+    assert!(tag::GENERALIZED_TIME == exo_der::tag::GENERALIZED_TIME);
+    assert!(tag::SEQUENCE == exo_der::tag::SEQUENCE);
+    assert!(tag::SET == exo_der::tag::SET);
+    let mut n = 0;
+    while n < 256 {
+        assert!(tag::context_constructed(n as u8) == exo_der::tag::context_constructed(n as u8));
+        assert!(tag::context_primitive(n as u8) == exo_der::tag::context_primitive(n as u8));
+        n += 1;
+    }
+}

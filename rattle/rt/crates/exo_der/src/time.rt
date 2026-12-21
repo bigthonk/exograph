@@ -1,0 +1,106 @@
+//! UTCTime and GeneralizedTime, as seconds since 1970-01-01T00:00:00Z.
+
+use crate::reader::DerError;
+use crate::tag;
+
+/// A UTCTime or GeneralizedTime as seconds since 1970-01-01T00:00:00Z, in the forms RFC
+/// 5280 allows: `YYMMDDHHMMSSZ` (years 50 to 99 are 19xx, 00 to 49 are 20xx) and
+/// `YYYYMMDDHHMMSSZ`. No fractions, no offsets, no leap seconds.
+pub fn time(tlv_tag: u8, value: &[u8]) -> Result<i64, DerError> {
+    if tlv_tag == tag::UTC_TIME && value.len() == 13 {
+        let yy = two_digits(value, 0)?;
+        let year = if yy >= 50 { 1900 + yy } else { 2000 + yy };
+        clock(value, year, 2)
+    } else if tlv_tag == tag::GENERALIZED_TIME && value.len() == 15 {
+        let century = two_digits(value, 0)?;
+        let year = century * 100 + two_digits(value, 2)?;
+        clock(value, year, 4)
+    } else {
+        Err(DerError)
+    }
+}
+
+/// The rest of a time after its year, whose digits end at `rest`.
+fn clock(value: &[u8], year: u64, rest: usize) -> Result<i64, DerError>
+    requires { (year < 10000) × (rest ≤ 4) }
+{
+    if value.is_empty() || value[value.len() - 1] != b'Z' {
+        return Err(DerError);
+    }
+    let month = two_digits(value, rest)?;
+    let day = two_digits(value, rest + 2)?;
+    let hour = two_digits(value, rest + 4)?;
+    let minute = two_digits(value, rest + 6)?;
+    let second = two_digits(value, rest + 8)?;
+    if month < 1
+        || month > 12
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return Err(DerError);
+    }
+    let total = shifted_days(year, month, day) * 86400 + hour * 3600 + minute * 60 + second;
+    // 865565 days are 74784816000 seconds: the shift of `shifted_days`.
+    Ok(total as i64 - 74784816000)
+}
+
+/// The digit at `at`, if there is one.
+fn digit(bytes: &[u8], at: usize) -> Result<u64, DerError>
+    ensures ok { (d : ℕ) → result ≡ Ok d → d < 10 }
+{
+    if at < bytes.len() && bytes[at] >= b'0' && bytes[at] <= b'9' {
+        Ok((bytes[at] - b'0') as u64)
+    } else {
+        Err(DerError)
+    }
+}
+
+/// The two digits at `at`, as a number.
+fn two_digits(bytes: &[u8], at: usize) -> Result<u64, DerError>
+    requires { at < 100 }
+    ensures ok { (v : ℕ) → result ≡ Ok v → v < 100 }
+{
+    let high = digit(bytes, at)?;
+    let low = digit(bytes, at + 1)?;
+    Ok(high * 10 + low)
+}
+
+fn is_leap(year: u64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: u64, month: u64) -> u64
+    ensures { result ≤ 31 }
+{
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// The twin's `days_from_civil` (Howard Hinnant's), plus 865565 days, so that it stays
+/// unsigned. Here `y` is 400 years more than the twin's, so `era` is one more and `yoe`
+/// is the same, and one era is 146097 days: 719468 + 146097 = 865565.
+fn shifted_days(year: u64, month: u64, day: u64) -> u64
+    requires { (year < 10000) × (1 ≤ month) × (month ≤ 12) × (1 ≤ day) × (day ≤ 31) }
+    ensures { result < 4000000 }
+{
+    let y = if month <= 2 { year + 399 } else { year + 400 };
+    let era = y / 400;
+    let yoe = y % 400;
+    let m = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe
+}

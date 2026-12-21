@@ -1,0 +1,46 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
+    length, ltb, not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌, refl
+from native.List use get_or
+from Rattle.exo_der_rt.crate.given use
+    encode-encode-given, reader-impl-Reader-a-long_length-given, values-oid-given,
+    values-small_unsigned-given
+from Rattle.exo_der_rt.specs use arcs_ok, be, cap, encode_length, unsigned_integer
+
+abbrev pub reader-impl-Reader-a-long_length {𝓁} : reader-impl-Reader-a-long_length-given {𝓁, _}
+reader-impl-Reader-a-long_length = record {
+  loop-i = λ now.
+    let rest = drop now.args.self.old.pos now.args.self.old.bytes.now in
+    (now.self.old.bytes ≡ now.args.self.old.bytes)
+    × (now.self.old.pos ≡ now.args.self.old.pos + now.i)
+    × (now.i ≤ now.count) × (now.count ≤ 4) × (0 < now.count)
+    × (now.len ≡ be 0 (take now.i rest))
+    × (now.len < cap now.i)
+    × (0 < now.i → get_or rest 0 0 ≢ 0);
+  loop-i-measure = λ now. now.count - now.i;
+}
+
+abbrev pub encode-encode {𝓁} : encode-encode-given {𝓁, _}
+encode-encode = record {
+  loop-b = λ now.
+    now.out ++ now.b-iterator ≡ now.tag ∷ (encode_length (length now.value.now) ++ now.value.now);
+}
+
+abbrev pub values-small_unsigned {𝓁} : values-small_unsigned-given {𝓁, _}
+values-small_unsigned = record {
+  loop-b = λ now.
+    (unsigned_integer now.value.now ≡ Some now.mag.now)
+    × (be now.v now.b-iterator ≡ be 0 now.mag.now)
+    × (length now.b-iterator ≤ length now.mag.now) × (length now.mag.now ≤ 8)
+    × (now.v < cap (length now.mag.now - length now.b-iterator));
+}
+
+abbrev pub values-oid {𝓁} : values-oid-given {𝓁, _}
+values-oid = record {
+  loop-b = λ now. arcs_ok now.start_of_arc now.b-iterator ≡ arcs_ok true now.value.now;
+}

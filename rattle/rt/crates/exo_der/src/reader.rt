@@ -1,0 +1,196 @@
+//! Reading values one after another from a byte slice.
+
+/// Why a DER value was refused. One case is enough: a certificate that is not strict DER
+/// is refused whatever the reason.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DerError;
+
+/// One value: its tag, its contents, and its whole encoding (header and contents).
+#[derive(Clone, Copy)]
+pub struct Tlv<'a> {
+    pub tag: u8,
+    pub value: &'a [u8],
+    pub raw: &'a [u8],
+}
+
+/// Reads values one after another from a byte slice.
+#[derive(Clone, Copy)]
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    ghost within: { pos ≤ length bytes.now },
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Reader<'a>
+        ensures { (result.bytes ≡ bytes) × (result.pos ≡ 0) }
+    {
+        Reader { bytes, pos: 0 }
+    }
+
+    /// True when every byte has been read.
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ leb (length self.now.bytes.now) self.now.pos }
+    {
+        self.pos >= self.bytes.len()
+    }
+
+    /// The tag of the next value, without reading it.
+    pub fn peek_tag(&self) -> Option<u8>
+        ensures { result ≡ specs.first (drop self.now.pos self.now.bytes.now) }
+    {
+        if self.pos < self.bytes.len() {
+            Some(self.bytes[self.pos])
+        } else {
+            None
+        }
+    }
+
+    /// The next value.
+    pub fn read(&mut self) -> Result<Tlv<'a>, DerError>
+        ensures ok {
+            (t : _) → result ≡ Ok t
+            → (self.new.bytes ≡ self.old.bytes)
+              × (specs.read (drop self.old.pos self.old.bytes.now)
+                 ≡ Some (t.tag, t.value.now, t.raw.now, drop self.new.pos self.new.bytes.now))
+        }
+        ensures err {
+            (e : _) → result ≡ Err e
+            → (self.new.bytes ≡ self.old.bytes) × (specs.read (drop self.old.pos self.old.bytes.now) ≡ None)
+        }
+        ensures canonical { (t : _) → result ≡ Ok t → t.raw.now ≡ specs.encode t.tag t.value.now }
+    {
+        let start = self.pos;
+        let tag = self.byte()?;
+        // Tag numbers of 31 and up take more bytes; X.509 never uses them.
+        if tag & 0x1f == 0x1f {
+            return Err(DerError);
+        }
+        let first = self.byte()?;
+        let len = if first < 0x80 {
+            first as usize
+        } else {
+            self.long_length((first - 0x80) as usize)?
+        };
+        let value_start = self.pos;
+        // As the twin's `checked_add`, without the sum: the contents fit in what is left.
+        if len > self.bytes.len() - value_start {
+            return Err(DerError);
+        }
+        let end = value_start + len;
+        self.pos = end;
+        Ok(Tlv {
+            tag,
+            value: &self.bytes[value_start..end],
+            raw: &self.bytes[start..end],
+        })
+    }
+
+    /// The next value, which must have tag `want`; its contents.
+    pub fn expect(&mut self, want: u8) -> Result<&'a [u8], DerError>
+        ensures ok {
+            (v : _) → result ≡ Ok v
+            → (self.new.bytes ≡ self.old.bytes)
+              × (specs.expect want (drop self.old.pos self.old.bytes.now) ≡ Some (v.now, drop self.new.pos self.new.bytes.now))
+        }
+        ensures err {
+            (e : _) → result ≡ Err e
+            → (self.new.bytes ≡ self.old.bytes) × (specs.expect want (drop self.old.pos self.old.bytes.now) ≡ None)
+        }
+    {
+        let tlv = self.read()?;
+        if tlv.tag != want {
+            return Err(DerError);
+        }
+        Ok(tlv.value)
+    }
+
+    /// The next value if it has tag `want`, else nothing (and nothing is read).
+    pub fn optional(&mut self, want: u8) -> Result<Option<Tlv<'a>>, DerError>
+        ensures absent {
+            result ≡ Ok None → (self.new ≡ self.old) × (specs.first (drop self.old.pos self.old.bytes.now) ≢ Some want)
+        }
+        ensures present {
+            (t : _) → result ≡ Ok (Some t)
+            → (t.tag ≡ want) × (self.new.bytes ≡ self.old.bytes)
+              × (specs.read (drop self.old.pos self.old.bytes.now)
+                 ≡ Some (t.tag, t.value.now, t.raw.now, drop self.new.pos self.new.bytes.now))
+        }
+        ensures err {
+            (e : _) → result ≡ Err e
+            → (specs.first (drop self.old.pos self.old.bytes.now) ≡ Some want)
+              × (specs.read (drop self.old.pos self.old.bytes.now) ≡ None)
+        }
+    {
+        if let Some(next) = self.peek_tag() {
+            if next == want {
+                let tlv = self.read()?;
+                return Ok(Some(tlv));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Fails unless every byte has been read.
+    pub fn finish(&self) -> Result<(), DerError>
+        ensures ok { result ≡ Ok tt → drop self.now.pos self.now.bytes.now ≡ [] }
+        ensures err { (e : _) → result ≡ Err e → drop self.now.pos self.now.bytes.now ≢ [] }
+    {
+        if self.is_empty() {
+            Ok(())
+        } else {
+            Err(DerError)
+        }
+    }
+
+    /// The long form's `count` length bytes.
+    fn long_length(&mut self, count: usize) -> Result<usize, DerError>
+        ensures ok {
+            (n : ℕ) → result ≡ Ok n
+            → (self.new.bytes ≡ self.old.bytes) × (self.new.pos ≡ self.old.pos + count)
+              × (specs.long_length count (drop self.old.pos self.old.bytes.now)
+                 ≡ Some (n, drop self.new.pos self.new.bytes.now))
+        }
+        ensures err {
+            (e : _) → result ≡ Err e
+            → (self.new.bytes ≡ self.old.bytes)
+              × (specs.long_length count (drop self.old.pos self.old.bytes.now) ≡ None)
+        }
+    {
+        // 0x80 is BER's indefinite length; more than four bytes is past any certificate.
+        if count == 0 || count > 4 {
+            return Err(DerError);
+        }
+        let mut len: usize = 0;
+        let mut i = 0;
+        while i < count {
+            let b = self.byte()?;
+            if i == 0 && b == 0 {
+                return Err(DerError); // a leading zero byte: not the shortest form
+            }
+            len = len * 256 + b as usize;
+            i += 1;
+        }
+        if len < 0x80 {
+            return Err(DerError); // fits the short form
+        }
+        Ok(len)
+    }
+
+    fn byte(&mut self) -> Result<u8, DerError>
+        ensures ok {
+            (b : ℕ) → result ≡ Ok b
+            → (self.new.bytes ≡ self.old.bytes) × (self.new.pos ≡ self.old.pos + 1)
+              × (drop self.old.pos self.old.bytes.now ≡ b ∷ drop self.new.pos self.new.bytes.now)
+        }
+        ensures err { (e : _) → result ≡ Err e → (self.new ≡ self.old) × (drop self.old.pos self.old.bytes.now ≡ []) }
+    {
+        if self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            Ok(b)
+        } else {
+            Err(DerError)
+        }
+    }
+}

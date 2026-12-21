@@ -1,0 +1,92 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lemmas
+pub mod RoundTrip
+
+use Rattle.exo_der_rt.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_der_rt.specs use Encodable, encode, header, long_length, read
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
+    length, ltb, not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop-drop, length-drop
+from std.List use append-nil, append_assoc
+from Rattle.exo_der_rt.crate.proofs.RoundTrip use canonical, decodes
+from Rattle.exo_der_rt.crate.proofs.Lemmas use bytes-drop, get-or-of, two-bytes, header-short, header-long, read-step, be-snoc, cap-step, cap-bound, cap-le, cap-le-7, take-snoc
+
+pub ruleset default_tactic = (auto, append_assoc, append-nil, get-or-of, drop_next, drop-drop, length-drop, be-snoc, cap-step, cap-bound, cap-le, cap-le-7, take-snoc)
+
+pub reader-impl-Reader-a-read-returns-clause-ok {𝓁} : needs.reader-impl-Reader-a-read-returns-clause-ok-goal {𝓁}
+reader-impl-Reader-a-read-returns-clause-ok known t found =
+  let et : t ≡ record { tag = known.in_ok-tag.field-0; value = known.index.result; raw = known.index-2.result } = cc in
+  let b1 = known.byte-tag.ensures.ok known.in_ok-tag.field-0 known.in_ok-tag.is in
+  let b2 = known.byte-first.ensures.ok known.in_ok-first.field-0 known.in_ok-first.is in
+  let xs = known.args.self.old.bytes in
+  let p = known.args.self.old.pos in
+  let tag = known.in_ok-tag.field-0 in
+  let first = known.in_ok-first.field-0 in
+  let j = known.if-first-lt128 in
+  let e : drop p xs.now ≡ tag ∷ first ∷ drop (p + 2) xs.now =
+    two-bytes (λ r. r.now) xs.now known.borrow-byte.new.bytes known.borrow-byte-2.new.bytes
+      p known.borrow-byte.new.pos known.borrow-byte-2.new.pos tag first
+      (ap (λ r. r.now) b1.0) (ap (λ r. r.now) (b2.0 ∙ b1.0)) b1.1 b2.1 b1.2 b2.2 in
+  let both : (j.self-bytes ≡ xs) × (p ≤ j.self-pos)
+      × (header (drop p xs.now) ≡ Some (tag, j.len, drop j.self-pos xs.now)) =
+    elim j.branch [
+      inl way ↦
+        let jl : first ≡ j.len = sym (way.len-is ∙ way.len.is) in
+        let jp : p + 2 ≡ j.self-pos = omega (way.self-pos-is, b2.1, b1.1) in
+        ( way.self-bytes-is ∙ b2.0 ∙ b1.0
+        , omega (way.self-pos-is, b2.1, b1.1)
+        , header-short xs.now p tag first e known.if-tag-eq31.is way.if-first-lt128.is ∙ rw (jl, jp) refl )
+    | inr way ↦
+        let w = way.long_length-len.ensures.ok way.in_ok-len.field-0 way.in_ok-len.is in
+        let epos2 : known.borrow-byte-2.new.pos ≡ p + 2 = omega (b2.1, b1.1) in
+        let eb2 : known.borrow-byte-2.new.bytes.now ≡ xs.now = ap (λ r. r.now) (b2.0 ∙ b1.0) in
+        let ebl : way.borrow-long_length.new.bytes.now ≡ xs.now = ap (λ r. r.now) (w.0 ∙ b2.0 ∙ b1.0) in
+        let d2 : drop (p + 2) xs.now ≡ drop known.borrow-byte-2.new.pos known.borrow-byte-2.new.bytes.now =
+          ap (λ k. drop k xs.now) (sym epos2) ∙ ap (drop known.borrow-byte-2.new.pos) (sym eb2) in
+        let dl : drop way.borrow-long_length.new.pos way.borrow-long_length.new.bytes.now ≡ drop j.self-pos xs.now =
+          ap (λ k. drop k way.borrow-long_length.new.bytes.now) (sym way.self-pos-is) ∙ ap (drop j.self-pos) ebl in
+        let found : long_length (first - 128) (drop (p + 2) xs.now) ≡ Some (j.len, drop j.self-pos xs.now) =
+          ap (long_length (first - 128)) d2 ∙ w.2
+            ∙ ap (λ l. Some (way.in_ok-len.field-0, l)) dl ∙ ap (λ m. Some (m, drop j.self-pos xs.now)) (sym way.len-is) in
+        ( way.self-bytes-is ∙ w.0 ∙ b2.0 ∙ b1.0
+        , omega (way.self-pos-is, w.1, b2.1, b1.1)
+        , header-long xs.now p tag first j.len j.self-pos e known.if-tag-eq31.is way.if-first-lt128.is found ) ] in
+  let vs = j.self-pos in
+  let sb : j.self-bytes.now ≡ xs.now = ap (λ r. r.now) both.0 in
+  let fits : vs + j.len ≤ length xs.now =
+    omega (known.if-len-len.is, known.len.ensures.value, known.invariant_of-self, ap length sb) in
+  let i1 : known.index.result.now ≡ drop vs (take (vs + j.len) xs.now) =
+    known.index.ensures.value ∙ ap (λ m. drop vs (take m j.self-bytes.now)) known.end.is
+      ∙ ap (λ l. drop vs (take (vs + j.len) l)) sb in
+  let i2 : known.index-2.result.now ≡ drop p (take (vs + j.len) xs.now) =
+    known.index-2.ensures.value ∙ ap (λ m. drop p (take m j.self-bytes.now)) known.end.is
+      ∙ ap (λ l. drop p (take (vs + j.len) l)) sb in
+  let np : known.args.self.new.pos ≡ vs + j.len = ap (λ s. s.pos) known.end-self ∙ known.end.is in
+  let nb : known.args.self.new.bytes.now ≡ xs.now = ap (λ s. s.bytes.now) known.end-self ∙ sb in
+  rw et
+    ( ap (λ s. s.bytes) known.end-self ∙ both.0
+    , read-step xs.now p vs j.len tag both.2 both.1 fits ∙ rw (i1, i2, np, nb) refl )
+
+pub reader-impl-Reader-a-read-returns-clause-canonical {𝓁} : needs.reader-impl-Reader-a-read-returns-clause-canonical-goal {𝓁}
+reader-impl-Reader-a-read-returns-clause-canonical known t found =
+  let ok = reader-impl-Reader-a-read-returns-clause-ok known t found in
+  (canonical (drop known.args.self.old.pos known.args.self.old.bytes.now) t.tag t.value.now t.raw.now
+     (drop known.args.self.new.pos known.args.self.new.bytes.now)
+     (bytes-drop known.args.self.old.bytes.now known.args.self.old.pos known.ranges.self-bytes-items) ok.1).0
+
+pub encode-encode-returns-clause-round_trip {𝓁} : needs.encode-encode-returns-clause-round_trip-goal {𝓁}
+encode-encode-returns-clause-round_trip known out found rest =
+  let eo : out ≡ encode known.args.tag known.args.value.now = grind (auto, append-nil, append_assoc, found) in
+  let ok : Encodable known.args.tag (length known.args.value.now) =
+    (known.ranges.tag, known.if-tag-eq31.is, omega (known.if-len-gt4294967295.is, known.len-len.ensures.value)) in
+  rw (eo) (decodes known.args.tag known.args.value.now rest ok)
