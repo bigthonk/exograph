@@ -280,7 +280,7 @@ impl<'a> Lexer<'a> {
         while i < self.limit {
             let b = at(src, i);
             if b == b'\\' {
-                i += 2;
+                i = i.saturating_add(2);
             } else if b == quote {
                 if !triple {
                     return i + 1;

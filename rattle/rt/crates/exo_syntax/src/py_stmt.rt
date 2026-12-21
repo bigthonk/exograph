@@ -341,7 +341,7 @@ impl<'a> Py<'a> {
                 continue 'fields;
             }
             if at(src, i + 1) == b'{' {
-                i += 2;
+                i = i.saturating_add(2);
                 continue 'fields;
             }
             let start = i + 1;

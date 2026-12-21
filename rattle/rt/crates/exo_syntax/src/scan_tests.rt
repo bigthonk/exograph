@@ -363,6 +363,7 @@ fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases > 1000 && t.rows > t.cases);
 }
 
 #[test]
@@ -389,6 +390,7 @@ fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases > 1000 && t.rows > t.cases);
 }
 
 #[test]
@@ -404,6 +406,7 @@ fn same_rows_as_the_twin_on_token_soup() {
         }
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases > 1000 && t.rows > t.cases);
 }
 
 #[test]
@@ -464,4 +467,73 @@ fn same_errors_as_the_twin_at_the_limits() {
         assert!(exo_syntax::extract(name, b"x").is_ok());
     }
     eprintln!("{} comparisons", t.cases);
+}
+
+/// `n` copies of `piece`.
+fn repeated(piece: &str, n: usize) -> String {
+    let mut out = String::new();
+    for _ in 0..n {
+        out.push_str(piece);
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
+    let mut t = Tally::new();
+    for n in [199usize, 200, 201, 202] {
+        let name = repeated("a", n);
+        let mut source = String::from("def ");
+        source.push_str(&name);
+        source.push_str("(): pass\nclass ");
+        source.push_str(&name);
+        source.push_str(":\n    ");
+        source.push_str(&name);
+        source.push_str(" = 1\n    def m(self):\n        ");
+        source.push_str(&name);
+        source.push_str("()\n        x.");
+        source.push_str(&name);
+        source.push_str("()\nimport ");
+        source.push_str(&name);
+        source.push_str("\nimport b as ");
+        source.push_str(&name);
+        source.push_str("\nfrom m import ");
+        source.push_str(&name);
+        source.push_str("\ny: ");
+        source.push_str(&name);
+        source.push_str(" = requests.get('https://h.test/");
+        source.push_str(&name);
+        source.push_str("')\n@app.get('/");
+        source.push_str(&repeated("p", n - 2));
+        source.push_str("')\ndef h(): pass\n");
+        t.all(source.as_bytes());
+    }
+    // Signatures around the 400-byte cut, with ASCII, two-, three- and four-byte
+    // characters at the cut.
+    for piece in ["a, ", "é, ", "日, ", "𝄞, ", "  \t", "a\n  "] {
+        for n in [90usize, 99, 100, 101, 133, 134, 135, 200] {
+            let mut source = String::from("def f(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("x):\n    pass\nclass K(");
+            source.push_str(&repeated(piece, n));
+            source.push_str("B): pass\n");
+            t.all(source.as_bytes());
+        }
+    }
+    // Qualified names around 1,000 bytes: classes nested in classes.
+    for (width, depth) in [(99usize, 10usize), (100, 10), (90, 11), (199, 5), (200, 5), (49, 21)] {
+        let mut source = String::new();
+        for level in 0..depth {
+            source.push_str(&repeated("    ", level));
+            source.push_str("class ");
+            source.push_str(&repeated("c", width));
+            source.push_str(":\n");
+            source.push_str(&repeated("    ", level + 1));
+            source.push_str("x = f()\n");
+        }
+        t.all(source.as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.cases > 50 && t.rows > t.cases);
 }

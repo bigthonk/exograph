@@ -159,6 +159,9 @@ impl<'a> Out<'a> {
     }
 
     /// The 1-based line of a byte offset: how many line starts are at most `byte`.
+    /// The twin calls `count_le`, whose `requires` asks for sorted values; the line
+    /// starts are sorted, but saying so would make it an invariant of `Out` that every
+    /// method keeps, so this is the same binary search without that contract.
     #[total]
     pub fn line_of(&self, byte: u32) -> u32 {
         let starts = &self.line_starts;

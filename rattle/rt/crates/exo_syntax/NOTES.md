@@ -14,7 +14,7 @@ and the manifest readers are not (see "Not ported"): `extract` gives
 `Error::Unsupported` for a language whose scanner is not ported yet. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 20 tests, 10 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 21 tests, 11 of them differential.
 
 ## Public API
 
@@ -95,6 +95,11 @@ that does not fit. That is the scanner's claim of bounded scanning:
 - `close_of`, `find_op`, `find_word`, `header_colon` and `argument_end` have contracts:
   the result is at most the bound, and not before the start. The callers' measures
   rest on them.
+
+The paths of `Out` that only other languages take (`push_virtual_scope`, a handler
+named in a registration, `enclose_refs`) are proved total but not yet compared with
+the twin: the Python scanner does not call them. Their tests come with the scanners
+that do.
 
 What is not claimed: a bound linear in the input. A scanner calls `find_op` from each
 statement, so a line of many statements is read more than once, as in the twin. Nor
@@ -245,7 +250,7 @@ The twin's own NOTES.md ("Where to split") would split the crate into
 `exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
 `exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
 crate grows in place; the split is still the right one once the ports are done (a
-proved build reproves the whole crate after any edit: about 35 s for the 2,600 lines of
+proved build reproves the whole crate after any edit: about 35 s for the 3,900 lines of
 code here, with the standard library cached).
 
 ## Differential tests
@@ -256,16 +261,21 @@ planted bug (an all-capitals name made a `var`) failed three of them.
 
 - `same_rows_as_the_twin_on_its_fixtures_and_cases`: the twin's six Python fixtures
   (copied to `src/fixtures/`), each also with seven pairs of low caps; and each of the
-  1,070 string literals of the twin's `python.rs`, `odd.rs`, `followup.rs`, `iface.rs` and
-  `mod.rs` (sources, names and expected rows alike, in `src/cases.rt`), alone, between
-  two definitions, and inside a decorated method.
+  1,085 string literals of the twin's `python.rs`, `odd.rs`, `followup.rs`, `iface.rs` and
+  `mod.rs` (sources, names and expected rows alike, in `src/cases.rt`, written by a
+  script with a small Rust lexer; byte strings are left out), alone, between two
+  definitions, and inside a decorated method.
+- `same_rows_as_the_twin_at_the_name_and_signature_caps`: names of 199 to 202 bytes in
+  every place a name is a row (definitions, fields, calls, imports, aliases, client
+  URLs, routes), signatures around the 400-byte cut with one- to four-byte characters
+  at the cut, and classes nested until their qualified names pass 1,000 bytes.
 - `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
   suffix of each fixture (every fifth for the one over 4,000 bytes): 15,708 inputs,
   1.2 million rows.
 - `same_rows_as_the_twin_on_cut_and_spliced_fixtures`: 300 random cuts, repeats and
   insertions of token soup per fixture.
-- `same_rows_as_the_twin_on_token_soup`: 6,000 random sequences of 96 pieces of Python
-  and of what breaks it (unclosed strings and brackets, f-strings with conversions and
+- `same_rows_as_the_twin_on_token_soup`: 6,000 random sequences, of 0 to 79 pieces
+  each, drawn from 96 pieces of Python and of what breaks it (unclosed strings and brackets, f-strings with conversions and
   formats, decorators with routes, `\r`, form feeds, a byte order mark, U+2028), a tenth
   of them with random low caps.
 - `same_errors_as_the_twin_at_the_limits`: text that is not UTF-8, nesting and lines at
@@ -364,9 +374,9 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 3,883 |
-| of which the scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,842 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,142 |
+| Code (`src/*.rt` but tests) | 3,890 |
+| of which the scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,191 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 589 |
 

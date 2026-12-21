@@ -1,20 +1,24 @@
 //! exo_syntax_rt: the native Rattle port of the Rust-dialect crate `exo_syntax`
 //! (`rattle/rust/crates/exo_syntax`), with contracts and proofs.
 //!
-//! This first port holds the crate's pure core: the content limits that decide whether
-//! a file is read at all ([`nests_too_deep`], [`has_very_long_lines`]), the byte
-//! helpers every scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature
-//! text (`signature.rt`), the row kinds (`model.rt`) and the manifest names
-//! (`manifest.rt`). The language scanners are not ported yet (`NOTES.md`).
+//! It holds the crate's pure core: the content limits that decide whether a file is
+//! read at all ([`nests_too_deep`], [`has_very_long_lines`]), the byte helpers every
+//! scanner uses (`text.rt`), the route vocabulary (`route.rt`), signature text
+//! (`signature.rt`), the rows and their kinds (`model.rt`) and the manifest names
+//! (`manifest.rt`); and the scanning: [`extract`], what every language shares
+//! (`out.rt`) and, so far, the Python scanner. The other scanners, `iface` and the
+//! manifest readers are not ported yet (`NOTES.md`).
 //!
 //! | File | Holds |
 //! |---|---|
-//! | `lib.rt` | the limits and the two content checks |
-//! | `text.rt` | bytes, white space, case, names, binary search |
+//! | `lib.rt` | the limits, the two content checks, [`extract`] |
+//! | `text.rt` | bytes, white space, case, names, binary search, string literals |
 //! | `signature.rt` | [`signature_text`] |
-//! | `route.rt` | routes, HTTP methods, gRPC names |
-//! | `model.rt` | [`SymKind`], [`RefKind`] |
+//! | `route.rt` | routes, HTTP methods, gRPC names, client calls, router names |
+//! | `model.rt` | [`SymKind`], [`RefKind`], the rows [`Sym`], [`Ref`], [`Api`], [`Extracted`], [`Error`] |
 //! | `manifest.rt` | [`manifest_kind`] |
+//! | `out.rt` | scopes, qualified names, docs, caps and the order of the rows |
+//! | `py_lex.rt`, `py_scan.rt`, `py_stmt.rt` | Python |
 
 #![targets("x86_64-linux")]
 
