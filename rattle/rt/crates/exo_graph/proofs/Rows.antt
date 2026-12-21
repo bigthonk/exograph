@@ -1,0 +1,122 @@
+-- Rows from sorted packed pairs (csr.rt: values_of, split_rows).
+from RattleGenerated.Prelude use ThisTarget
+mod Rows ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, has_some
+from Rattle.exo_graph_rt.crate.needs use
+    csr-split_rows-at-loop-k-preserved, csr-split_rows-loop-k-preserved-goal,
+    csr-split_rows-returns-clause-unnamed-2-goal, csr-values_of-loop-i-preserved-goal, csr-values_of-returns-goal
+from Rattle.exo_graph_rt.specs use key_of
+from native.List use get_elem?, length-append
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub length_snoc : (xs : List ℕ) (x : ℕ) → length (xs ++ [ x ]) ≡ length xs + 1
+length_snoc xs x = length-append xs [ x ]
+
+pub csr-values_of-loop-i-preserved {𝓁} : csr-values_of-loop-i-preserved-goal {𝓁}
+csr-values_of-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let push = known.push.ensures.value in
+    let len_new : length known.borrow-push.new ≡ known.loop-i.i + 1 =
+        rw (push, length_snoc known.loop-i.values (known.element-packed.value % 4294967296)) (ap (λ n. n + 1) inv.1) in
+    ( omega (known.loop-i-test.is, known.len-2.ensures.value, known.i.is)
+    , omega (len_new, known.i.is)
+    , λ j v hj hv.
+        let cases : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega (hj, known.i.is) in
+        elim cases [
+        | inl lt ↦ rw (push, at_front known.loop-i.values [ known.element-packed.value % 4294967296 ] j (omega (lt, inv.1))) (inv.2 j v lt hv)
+        | inr eq ↦
+            let same : v ≡ known.element-packed.value = cc (hv, known.element-packed.is, eq) in
+            rw (push, at_back known.loop-i.values [ known.element-packed.value % 4294967296 ] j 0 (omega (eq, inv.1)), same) refl
+        ] )
+
+pub csr-values_of-returns {𝓁} : csr-values_of-returns-goal {𝓁}
+csr-values_of-returns known =
+    let inv = known.loop-i.invariant in
+    ( omega (inv.0, inv.1, known.loop-i-test.is, known.len-2.ensures.value)
+    , λ j v hv. inv.2 j v (let b = at_bound _ j hv in omega (b, inv.0, known.loop-i-test.is, known.len-2.ensures.value)) hv )
+
+-- The row pushed last: the entries before it are exactly those whose key is at most k.
+split_last {𝓁} : (known : csr-split_rows-at-loop-k-preserved {𝓁}) (j v : ℕ)
+    → get_elem? known.args.packed.now j ≡ Some v
+    → (j < known.loop-i.i → key_of v < known.k.result) × (key_of v < known.k.result → j < known.loop-i.i)
+split_last known j v hv =
+    let inner = known.loop-i.invariant in
+    ( λ lt. let le = inner.3 j v hv lt in omega (le, known.k.is)
+    , λ small.
+        let cases : (j < known.loop-i.i) ⊎ (known.loop-i.i ≤ j) = omega in
+        elim cases [
+        | inl lt ↦ lt
+        | inr ge ↦ elim known.not-then-i-len.branch [
+            | inl way ↦ let b = at_bound _ j hv in absurd (omega (b, way.if-i-len.is, known.len.ensures.value, ge))
+            | inr way ↦
+                let mono = known.requires.unnamed-3 known.loop-i.i j way.element-packed.value v ge way.element-packed.is hv in
+                absurd (omega (mono, way.if-packed-k.is, small, known.k.is))
+            ]
+        ] )
+
+pub csr-split_rows-loop-k-preserved {𝓁} : csr-split_rows-loop-k-preserved-goal {𝓁}
+csr-split_rows-loop-k-preserved known =
+    let inv = known.loop-k.invariant in
+    let inner = known.loop-i.invariant in
+    let push = known.push-2.ensures.value in
+    let old_at : (r : ℕ) → r < known.loop-k.k + 1 → get_elem? known.borrow-push-2.new r ≡ get_elem? known.loop-k.rows r =
+        λ r lt. rw push (at_front known.loop-k.rows [ known.loop-i.i ] r (omega (lt, inv.2))) in
+    let new_at : get_elem? known.borrow-push-2.new (known.loop-k.k + 1) ≡ Some known.loop-i.i =
+        rw push (at_back known.loop-k.rows [ known.loop-i.i ] (known.loop-k.k + 1) 0 (omega inv.2)) in
+    let len_new : length known.borrow-push-2.new ≡ known.loop-k.k + 2 =
+        rw (push, length_snoc known.loop-k.rows known.loop-i.i) (omega inv.2) in
+    ( omega (known.loop-k-test.is, known.k.is)
+    , inner.2
+    , omega (len_new, known.k.is)
+    , old_at 0 (omega) ∙ inv.3
+    , subst (λ n. get_elem? known.borrow-push-2.new n ≡ Some known.loop-i.i) (sym known.k.is) new_at
+    , λ r a b ha hb.
+        let cases : (suc r < known.loop-k.k + 1) ⊎ ((r ≡ known.loop-k.k) ⊎ (known.loop-k.k + 1 < suc r)) = omega in
+        elim cases [
+        | inl lt ↦ inv.5 r a b (sym (old_at r (omega lt)) ∙ ha) (sym (old_at (suc r) lt) ∙ hb)
+        | inr rest ↦ elim rest [
+            | inl eq ↦
+                let a_is : a ≡ known.loop-k.i = cc (sym (old_at r (omega eq)) ∙ ha, inv.4, eq) in
+                let idx : suc r ≡ known.loop-k.k + 1 = omega eq in
+                let b_is : b ≡ known.loop-i.i = cc (hb, new_at, idx) in
+                omega (a_is, b_is, inner.1)
+            | inr gt ↦ let bound = at_bound _ (suc r) hb in absurd (omega (bound, len_new, gt))
+            ]
+        ]
+    , λ r x hx j v hv.
+        let cases : (r < known.loop-k.k + 1) ⊎ ((r ≡ known.loop-k.k + 1) ⊎ (known.loop-k.k + 1 < r)) = omega in
+        elim cases [
+        | inl lt ↦ inv.6 r x (sym (old_at r lt) ∙ hx) j v hv
+        | inr rest ↦ elim rest [
+            | inl eq ↦
+                let x_is : x ≡ known.loop-i.i = cc (hx, new_at, eq) in
+                let last = split_last known j v hv in
+                ( λ lt. let p = last.0 (omega (lt, x_is)) in omega (p, eq, known.k.is)
+                , λ sm. let p = last.1 (omega (sm, eq, known.k.is)) in omega (p, x_is) )
+            | inr gt ↦ let bound = at_bound _ r hx in absurd (omega (bound, len_new, gt))
+            ]
+        ]
+    , λ j v hv. split_last known j v hv )
+
+pub csr-split_rows-returns-clause-unnamed-2 {𝓁} : csr-split_rows-returns-clause-unnamed-2-goal {𝓁}
+csr-split_rows-returns-clause-unnamed-2 known =
+    let inv = known.loop-k.invariant in
+    let kk : known.loop-k.k ≡ known.args.count = omega (inv.0, known.loop-k-test.is) in
+    let cases : (known.loop-k.i < length known.args.packed.now) ⊎ (length known.args.packed.now ≤ known.loop-k.i) = omega in
+    let full : known.loop-k.i ≡ length known.args.packed.now =
+        elim cases [
+        | inl lt ↦
+            let some = has_some _ known.loop-k.i lt in
+            let below = known.requires.unnamed-4 known.loop-k.i some.0 some.1 in
+            let back = (inv.7 known.loop-k.i some.0 some.1).1 (omega (below, kk)) in
+            absurd (omega back)
+        | inr ge ↦ omega (ge, inv.1)
+        ] in
+    let idx : length known.loop-k.rows - 1 ≡ known.loop-k.k = omega inv.2 in
+    ( inv.3, inv.5, rw (idx, sym full) inv.4 )

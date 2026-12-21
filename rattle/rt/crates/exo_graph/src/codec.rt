@@ -1,0 +1,603 @@
+//! A graph as bytes and back, the same bytes as the Rust twin's `codec.rs`.
+//!
+//! Only the arrays that define a graph are written; the derived ones are computed again
+//! on decoding. Integers are little-endian.
+//!
+//! ```text
+//! "EXOGRAPH"                      8 bytes
+//! version                         u32 (1)
+//! strings, text bytes, files,
+//! symbols, sites, edges           6 x u32
+//! string offsets                  (strings + 1) x u32
+//! text                            text bytes, UTF-8
+//! files                           files x (path u32, lang u32, blob u64)
+//! first symbol of each file       (files + 1) x u32
+//! first site of each file         (files + 1) x u32
+//! symbols                         symbols x 12 x u32
+//! sites                           sites x 8 x u32
+//! first edge of each site         (sites + 1) x u32
+//! edge targets                    edges x u32
+//! edge tiers                      edges x u8
+//! checksum                        u64: FNV-1a of every byte before it
+//! ```
+
+use crate::csr::{finish, primary, FileRec, Graph, SiteRec, SymRec, NONE};
+
+/// The format written by `encode`.
+pub const FORMAT_VERSION: u32 = 1;
+const HEADER_LEN: usize = 36;
+
+/// What is wrong with bytes that are not a graph.
+#[derive(Copy, Clone, Drop, PartialEq, Eq)]
+pub enum DecodeError {
+    Length,
+    Magic,
+    Version,
+    Checksum,
+    Strings,
+    Files,
+    Symbols,
+    Sites,
+    Edges,
+}
+
+/// The four little-endian bytes of a word.
+#[total]
+fn put_u32(out: &mut Vec<u8>, value: u32)
+    ensures { out.new ≡ out.old ++ specs.le32 value }
+{
+    out.push((value % 256) as u8);
+    out.push((value / 256 % 256) as u8);
+    out.push((value / 65536 % 256) as u8);
+    out.push((value / 16777216) as u8);
+}
+
+#[total]
+fn put_u64(out: &mut Vec<u8>, value: u64) {
+    put_u32(out, (value % 4294967296) as u32);
+    put_u32(out, (value / 4294967296) as u32);
+}
+
+#[total]
+fn put_all(out: &mut Vec<u8>, values: &[u32]) {
+    let mut i = 0;
+    while i < values.len() {
+        put_u32(out, values[i]);
+        i += 1;
+    }
+}
+
+#[total]
+fn put_bytes(out: &mut Vec<u8>, values: &[u8]) {
+    let mut i = 0;
+    while i < values.len() {
+        out.push(values[i]);
+        i += 1;
+    }
+}
+
+/// FNV-1a, 64 bits.
+#[total]
+pub fn fnv1a(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.fnv bytes.now }
+{
+    let mut hash: u64 = 14695981039346656037;
+    for &byte in bytes {
+        hash = (hash ^ (byte as u64)).wrapping_mul(1099511628211);
+    }
+    hash
+}
+
+/// "EXOGRAPH"
+#[total]
+fn put_magic(out: &mut Vec<u8>) {
+    out.push(69);
+    out.push(88);
+    out.push(79);
+    out.push(71);
+    out.push(82);
+    out.push(65);
+    out.push(80);
+    out.push(72);
+}
+
+/// The bytes of a graph. Equal graphs give equal bytes.
+#[total]
+pub fn encode(graph: &Graph) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put_magic(&mut out);
+    put_u32(&mut out, FORMAT_VERSION);
+    put_u32(&mut out, graph.string_count());
+    put_u32(&mut out, clamp(graph.str_text.len()));
+    put_u32(&mut out, graph.file_count());
+    put_u32(&mut out, graph.symbol_count());
+    put_u32(&mut out, graph.site_count());
+    put_u32(&mut out, graph.edge_count());
+    put_all(&mut out, &graph.str_off);
+    put_bytes(&mut out, graph.str_text.as_bytes());
+    let mut i = 0;
+    while i < graph.files.len() {
+        let file = graph.files[i];
+        put_u32(&mut out, file.path);
+        put_u32(&mut out, file.lang);
+        put_u64(&mut out, file.blob);
+        i += 1;
+    }
+    put_all(&mut out, &graph.file_sym);
+    put_all(&mut out, &graph.file_site);
+    let mut i = 0;
+    while i < graph.syms.len() {
+        let sym = graph.syms[i];
+        put_u32(&mut out, sym.file);
+        put_u32(&mut out, sym.parent);
+        put_u32(&mut out, sym.kind);
+        put_u32(&mut out, sym.name);
+        put_u32(&mut out, sym.qname);
+        put_u32(&mut out, sym.signature);
+        put_u32(&mut out, sym.start_line);
+        put_u32(&mut out, sym.end_line);
+        put_u32(&mut out, sym.start_byte);
+        put_u32(&mut out, sym.end_byte);
+        put_u32(&mut out, sym.doc_start);
+        put_u32(&mut out, sym.doc_end);
+        i += 1;
+    }
+    let mut i = 0;
+    while i < graph.sites.len() {
+        let site = graph.sites[i];
+        put_u32(&mut out, site.file);
+        put_u32(&mut out, site.local_id);
+        put_u32(&mut out, site.kind);
+        put_u32(&mut out, site.name);
+        put_u32(&mut out, site.enclosing);
+        put_u32(&mut out, site.line);
+        put_u32(&mut out, site.start_byte);
+        put_u32(&mut out, site.end_byte);
+        i += 1;
+    }
+    put_all(&mut out, &graph.fwd_off);
+    put_all(&mut out, &graph.fwd_dst);
+    put_bytes(&mut out, &graph.fwd_res);
+    let checksum = fnv1a(&out);
+    put_u64(&mut out, checksum);
+    out
+}
+
+#[total]
+fn clamp(value: usize) -> u32 {
+    if value < 4294967295 { value as u32 } else { NONE }
+}
+
+/// The word at `at`, and the place after it.
+#[total]
+fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, DecodeError>
+    ensures read { (v : ℕ) → result ≡ Ok v → (at.new ≡ at.old + 4) × specs.Le32At bytes.now at.old v }
+    ensures written { (v : ℕ) → v < 2 ^ 32 → specs.Le32At bytes.now at.old v → result ≡ Ok v }
+{
+    let start = *at;
+    if start > bytes.len() || bytes.len() - start < 4 {
+        return Err(DecodeError::Length);
+    }
+    let value = bytes[start] as u32
+        + 256 * (bytes[start + 1] as u32)
+        + 65536 * (bytes[start + 2] as u32)
+        + 16777216 * (bytes[start + 3] as u32);
+    *at = start + 4;
+    Ok(value)
+}
+
+#[total]
+fn read_u64(bytes: &[u8], at: &mut usize) -> Result<u64, DecodeError> {
+    let low = match read_u32(bytes, at) {
+        Ok(low) => low,
+        Err(error) => return Err(error),
+    };
+    let high = match read_u32(bytes, at) {
+        Ok(high) => high,
+        Err(error) => return Err(error),
+    };
+    Ok(low as u64 + 4294967296 * (high as u64))
+}
+
+#[total]
+fn read_u32s(bytes: &[u8], at: &mut usize, count: usize) -> Result<Vec<u32>, DecodeError> {
+    let mut values: Vec<u32> = Vec::new();
+    let mut k = 0;
+    while k < count {
+        match read_u32(bytes, at) {
+            Ok(value) => values.push(value),
+            Err(error) => return Err(error),
+        }
+        k += 1;
+    }
+    Ok(values)
+}
+
+/// `count` bytes from `at`.
+#[total]
+fn read_bytes<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> Result<&'a [u8], DecodeError> {
+    let start = *at;
+    if start > bytes.len() || bytes.len() - start < count {
+        return Err(DecodeError::Length);
+    }
+    *at = start + count;
+    match bytes.get(start..start + count) {
+        Some(part) => Ok(part),
+        None => Err(DecodeError::Length),
+    }
+}
+
+/// The length a file with these counts has, or `None` when it would not fit in a `u64`.
+/// Every count is below `2 ^ 32`, so the sum is far below `2 ^ 64`.
+#[total]
+fn expected_len(strings: u32, text: u32, files: u32, syms: u32, sites: u32, edges: u32) -> u64 {
+    44 + (strings as u64 + 1) * 4
+        + text as u64
+        + (files as u64) * 16
+        + (files as u64 + 1) * 8
+        + (syms as u64) * 48
+        + (sites as u64) * 32
+        + (sites as u64 + 1) * 4
+        + (edges as u64) * 5
+}
+
+/// True when `offsets` starts at 0, never descends and ends at `total`.
+#[total]
+pub fn ascends_to(offsets: &[u32], total: u32) -> bool
+    ensures { result ≡ true → specs.Ascends offsets.now total }
+{
+    if offsets.len() == 0 || offsets[0] != 0 || offsets[offsets.len() - 1] != total {
+        return false;
+    }
+    let mut k = 1;
+    while k < offsets.len() {
+        if offsets[k - 1] > offsets[k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn id_or_none_ok(id: u32, count: u32) -> bool {
+    id == NONE || id < count
+}
+
+#[total]
+fn is_magic(part: &[u8]) -> bool {
+    part.len() == 8
+        && part[0] == 69
+        && part[1] == 88
+        && part[2] == 79
+        && part[3] == 71
+        && part[4] == 82
+        && part[5] == 65
+        && part[6] == 80
+        && part[7] == 72
+}
+
+/// A graph from the bytes `encode` wrote. Corrupt bytes give an error, never a panic.
+#[total]
+pub fn decode(bytes: &[u8]) -> Result<Graph, DecodeError> {
+    if bytes.len() < HEADER_LEN + 8 {
+        return Err(DecodeError::Length);
+    }
+    let mut at: usize = 0;
+    match read_bytes(bytes, &mut at, 8) {
+        Ok(magic) => {
+            if !is_magic(magic) {
+                return Err(DecodeError::Magic);
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    match read_u32(bytes, &mut at) {
+        Ok(version) => {
+            if version != FORMAT_VERSION {
+                return Err(DecodeError::Version);
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    let counts = match read_u32s(bytes, &mut at, 6) {
+        Ok(counts) => counts,
+        Err(error) => return Err(error),
+    };
+    if counts.len() != 6 {
+        return Err(DecodeError::Length);
+    }
+    let n_str = counts[0];
+    let n_text = counts[1];
+    let n_files = counts[2];
+    let n_syms = counts[3];
+    let n_sites = counts[4];
+    let n_edges = counts[5];
+    // The length first: after this, every count is no more than the bytes at hand.
+    if expected_len(n_str, n_text, n_files, n_syms, n_sites, n_edges) != bytes.len() as u64 {
+        return Err(DecodeError::Length);
+    }
+    let body_len = bytes.len() - 8;
+    let body = match bytes.get(..body_len) {
+        Some(body) => body,
+        None => return Err(DecodeError::Length),
+    };
+    let mut tail_at = body_len;
+    match read_u64(bytes, &mut tail_at) {
+        Ok(checksum) => {
+            if checksum != fnv1a(body) {
+                return Err(DecodeError::Checksum);
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    if n_str == NONE || n_files == NONE || n_syms == NONE || n_sites == NONE {
+        return Err(DecodeError::Length);
+    }
+
+    // Strings.
+    let str_off = match read_u32s(bytes, &mut at, n_str as usize + 1) {
+        Ok(values) => values,
+        Err(error) => return Err(error),
+    };
+    let text = match read_bytes(bytes, &mut at, n_text as usize) {
+        Ok(text) => text,
+        Err(error) => return Err(error),
+    };
+    if !ascends_to(&str_off, n_text) {
+        return Err(DecodeError::Strings);
+    }
+    let text = match core::str::from_utf8(text) {
+        Ok(text) => text,
+        Err(_) => return Err(DecodeError::Strings),
+    };
+    match strings_ascend(&str_off, text, n_str as usize) {
+        true => {}
+        false => return Err(DecodeError::Strings),
+    }
+
+    // Files.
+    let mut files: Vec<FileRec> = Vec::new();
+    let mut last_path: u32 = 0;
+    let mut k = 0;
+    while k < n_files as usize {
+        let path = match read_u32(bytes, &mut at) {
+            Ok(value) => value,
+            Err(error) => return Err(error),
+        };
+        let lang = match read_u32(bytes, &mut at) {
+            Ok(value) => value,
+            Err(error) => return Err(error),
+        };
+        let blob = match read_u64(bytes, &mut at) {
+            Ok(value) => value,
+            Err(error) => return Err(error),
+        };
+        let in_order = k == 0 || last_path < path;
+        if !(path < n_str) || !id_or_none_ok(lang, n_str) || !in_order {
+            return Err(DecodeError::Files);
+        }
+        files.push(FileRec { path, lang, blob });
+        last_path = path;
+        k += 1;
+    }
+    let file_sym = match read_u32s(bytes, &mut at, n_files as usize + 1) {
+        Ok(values) => values,
+        Err(error) => return Err(error),
+    };
+    let file_site = match read_u32s(bytes, &mut at, n_files as usize + 1) {
+        Ok(values) => values,
+        Err(error) => return Err(error),
+    };
+    if !ascends_to(&file_sym, n_syms) || !ascends_to(&file_site, n_sites) {
+        return Err(DecodeError::Files);
+    }
+
+    // Symbols, file by file.
+    let syms = match read_syms(bytes, &mut at, &file_sym, n_files, n_str) {
+        Ok(syms) => syms,
+        Err(error) => return Err(error),
+    };
+    // Sites, file by file.
+    let sites = match read_sites(bytes, &mut at, &file_sym, &file_site, n_files, n_str) {
+        Ok(sites) => sites,
+        Err(error) => return Err(error),
+    };
+
+    // Edges.
+    let fwd_off = match read_u32s(bytes, &mut at, n_sites as usize + 1) {
+        Ok(values) => values,
+        Err(error) => return Err(error),
+    };
+    let fwd_dst = match read_u32s(bytes, &mut at, n_edges as usize) {
+        Ok(values) => values,
+        Err(error) => return Err(error),
+    };
+    let fwd_res = match read_bytes(bytes, &mut at, n_edges as usize) {
+        Ok(values) => values,
+        Err(error) => return Err(error),
+    };
+    if !ascends_to(&fwd_off, n_edges) {
+        return Err(DecodeError::Edges);
+    }
+    if !targets_ok(&fwd_off, &fwd_dst, n_sites, n_syms) {
+        return Err(DecodeError::Edges);
+    }
+    let mut tiers: Vec<u8> = Vec::with_capacity(fwd_res.len());
+    let mut k = 0;
+    while k < fwd_res.len() {
+        let tier = fwd_res[k];
+        if tier < 2 || tier > 4 {
+            return Err(DecodeError::Edges);
+        }
+        tiers.push(tier);
+        k += 1;
+    }
+    if at != body_len {
+        return Err(DecodeError::Length);
+    }
+    match primary(str_off, String::from(text), files, file_sym, file_site, syms, sites, fwd_off, fwd_dst, tiers) {
+        Some(p) => Ok(finish(p)),
+        None => Err(DecodeError::Edges),
+    }
+}
+
+/// Each string `k < count` is a range of `text` on character boundaries, and each is
+/// above the one before it.
+#[total]
+fn strings_ascend(str_off: &[u32], text: &str, count: usize) -> bool {
+    let mut before: &str = "";
+    let mut k = 0;
+    while k < count && k + 1 < str_off.len() {
+        let s = match text.get(str_off[k] as usize..str_off[k + 1] as usize) {
+            Some(s) => s,
+            None => return false,
+        };
+        if k > 0 && before >= s {
+            return false;
+        }
+        before = s;
+        k += 1;
+    }
+    true
+}
+
+#[total]
+fn read_syms(
+    bytes: &[u8],
+    at: &mut usize,
+    file_sym: &[u32],
+    n_files: u32,
+    n_str: u32,
+) -> Result<Vec<SymRec>, DecodeError> {
+    let mut syms: Vec<SymRec> = Vec::new();
+    let mut file: u32 = 0;
+    while file < n_files {
+        let (start, end) = range_at(file_sym, file);
+        let mut node = start;
+        while node < end {
+            let v = match read_u32s(bytes, at, 12) {
+                Ok(v) => v,
+                Err(error) => return Err(error),
+            };
+            if v.len() != 12 {
+                return Err(DecodeError::Length);
+            }
+            let sym = SymRec {
+                file: v[0],
+                parent: v[1],
+                kind: v[2],
+                name: v[3],
+                qname: v[4],
+                signature: v[5],
+                start_line: v[6],
+                end_line: v[7],
+                start_byte: v[8],
+                end_byte: v[9],
+                doc_start: v[10],
+                doc_end: v[11],
+            };
+            let parent_ok = sym.parent == NONE || (sym.parent >= start && sym.parent < end);
+            if sym.file != file
+                || !parent_ok
+                || !(sym.kind < n_str)
+                || !(sym.name < n_str)
+                || !(sym.qname < n_str)
+                || !id_or_none_ok(sym.signature, n_str)
+            {
+                return Err(DecodeError::Symbols);
+            }
+            syms.push(sym);
+            node += 1;
+        }
+        file += 1;
+    }
+    Ok(syms)
+}
+
+#[total]
+fn read_sites(
+    bytes: &[u8],
+    at: &mut usize,
+    file_sym: &[u32],
+    file_site: &[u32],
+    n_files: u32,
+    n_str: u32,
+) -> Result<Vec<SiteRec>, DecodeError> {
+    let mut sites: Vec<SiteRec> = Vec::new();
+    let mut file: u32 = 0;
+    while file < n_files {
+        let (sym_start, sym_end) = range_at(file_sym, file);
+        let (start, end) = range_at(file_site, file);
+        let mut last_local: u32 = 0;
+        let mut here = start;
+        while here < end {
+            let v = match read_u32s(bytes, at, 8) {
+                Ok(v) => v,
+                Err(error) => return Err(error),
+            };
+            if v.len() != 8 {
+                return Err(DecodeError::Length);
+            }
+            let site = SiteRec {
+                file: v[0],
+                local_id: v[1],
+                kind: v[2],
+                name: v[3],
+                enclosing: v[4],
+                line: v[5],
+                start_byte: v[6],
+                end_byte: v[7],
+            };
+            let in_order = here == start || last_local < site.local_id;
+            let enclosing_ok =
+                site.enclosing == NONE || (site.enclosing >= sym_start && site.enclosing < sym_end);
+            if site.file != file
+                || !in_order
+                || !enclosing_ok
+                || !(site.kind < n_str)
+                || !(site.name < n_str)
+            {
+                return Err(DecodeError::Sites);
+            }
+            last_local = site.local_id;
+            sites.push(site);
+            here += 1;
+        }
+        file += 1;
+    }
+    Ok(sites)
+}
+
+/// `offsets[key]` and `offsets[key + 1]`, or two zeros.
+#[total]
+fn range_at(offsets: &[u32], key: u32) -> (u32, u32) {
+    let start = match offsets.get(key as usize) {
+        Some(start) => *start,
+        None => return (0, 0),
+    };
+    match offsets.get(key as usize + 1) {
+        Some(end) => (start, *end),
+        None => (0, 0),
+    }
+}
+
+/// Every target is a symbol, and the targets of one site ascend strictly.
+#[total]
+fn targets_ok(fwd_off: &[u32], fwd_dst: &[u32], n_sites: u32, n_syms: u32) -> bool {
+    let mut site: u32 = 0;
+    while site < n_sites {
+        let (start, end) = range_at(fwd_off, site);
+        let start = start as usize;
+        let end = end as usize;
+        let mut at = start;
+        while at < end && at < fwd_dst.len() {
+            if fwd_dst[at] >= n_syms || (at > start && fwd_dst[at - 1] >= fwd_dst[at]) {
+                return false;
+            }
+            at += 1;
+        }
+        site += 1;
+    }
+    true
+}

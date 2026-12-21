@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_graph_rt.crate.needs use codec-ascends_to-returns-goal
+from std.List use append-nil, append_assoc
+
+pub mod Offsets
+pub mod Pairs
+pub mod Rows
+pub mod Transpose
+pub mod Words
+pub from Rattle.exo_graph_rt.crate.proofs.Words use codec-read_u32-returns-then-len-lt4-clause-written
+pub from Rattle.exo_graph_rt.crate.proofs.Transpose use
+    csr-reverse_rows-returns-clause-unnamed-3, csr-reverse_rows-returns-clause-unnamed-4, csr-reverse_rows-returns-clause-unnamed-5,
+    csr-reverse_rows-split_rows-requires
+pub from Rattle.exo_graph_rt.crate.proofs.Pairs use
+    csr-all_below-returns, csr-edge_pairs-loop-at-preserved, csr-edge_pairs-loop-site-preserved,
+    csr-edge_pairs-returns-clause-unnamed-3
+pub from Rattle.exo_graph_rt.crate.proofs.Rows use
+    csr-split_rows-loop-k-preserved, csr-split_rows-returns-clause-unnamed-2, csr-values_of-loop-i-preserved,
+    csr-values_of-returns
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+pub codec-ascends_to-returns {𝓁} : codec-ascends_to-returns-goal {𝓁}
+codec-ascends_to-returns known _ =
+    let inv = known.loop-k.invariant in
+    ( inv.1
+    , (λ i a b ha hb. inv.3 i a b
+        (let bound = at_bound _ (suc i) hb in omega (known.len-2.ensures.value, known.loop-k-test.is, bound)) ha hb)
+    , inv.2 )

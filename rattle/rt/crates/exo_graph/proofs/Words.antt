@@ -1,0 +1,28 @@
+-- The codec's round trip, one word at a time (codec.rt: put_u32, read_u32).
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Some, inl, inr, length, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound
+from Rattle.exo_graph_rt.crate.needs use codec-read_u32-returns-then-len-lt4-clause-written-goal
+from Rattle.exo_graph_rt.specs use Le32At, le32
+from native.List use get_elem?
+from std.Path use subst, sym, ◌∙◌
+
+-- What `put_u32` writes is where `read_u32` finds it: the bytes after `front` are
+-- `le32 v`, whatever follows them. With `read_u32`'s clause `written`, reading them
+-- back gives `v`; with its clause `read`, a word that was read is the `le32` of its value.
+pub word_at : (front back : List ℕ) (v : ℕ) → Le32At (front ++ (le32 v ++ back)) (length front) v
+word_at front back v =
+    ( at_back front (le32 v ++ back) (length front) 0 (omega)
+    , at_back front (le32 v ++ back) (length front + 1) 1 (omega)
+    , at_back front (le32 v ++ back) (length front + 2) 2 (omega)
+    , at_back front (le32 v ++ back) (length front + 3) 3 (omega) )
+
+pub codec-read_u32-returns-then-len-lt4-clause-written {𝓁} : codec-read_u32-returns-then-len-lt4-clause-written-goal {𝓁}
+codec-read_u32-returns-then-len-lt4-clause-written known = λ v _ found.
+    let bound = at_bound _ (known.args.at.old + 3) found.3 in
+    elim known.after-if-start-len-2.branch [
+    | inl way ↦ absurd (omega (bound, way.if-start-len.is, known.len.ensures.value))
+    | inr way ↦ absurd (omega (bound, way.if-len-lt4.is, way.len-else-start-len.ensures.value))
+    ]

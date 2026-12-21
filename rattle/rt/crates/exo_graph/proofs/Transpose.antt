@@ -1,0 +1,131 @@
+-- The reverse rows are the transpose of the forward rows (csr.rt: reverse_rows).
+from RattleGenerated.Prelude use ThisTarget
+mod Transpose ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, has_some
+from Rattle.exo_graph_rt.crate.needs use
+    csr-reverse_rows-returns-clause-unnamed-3-goal, csr-reverse_rows-returns-clause-unnamed-4-goal,
+    csr-reverse_rows-returns-clause-unnamed-5-goal, csr-reverse_rows-split_rows-requires-goal
+from Rattle.exo_graph_rt.crate.proofs.Offsets use at_most_total
+from Rattle.exo_graph_rt.specs use Has, InRow, Nondecreasing, key_of, value_of
+from native.Bridge use le_prop
+from native.List use Perm-length-eq, get_elem?
+from std.List use Perm
+use std.List.Permᴰ
+from std.Logic use ∥∥₁_elim, ∥∥₁_map, ∥∥₁_prop
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub has_perm : (xs ys : List ℕ) (v : ℕ) → Perm xs ys → Has xs v → Has ys v
+has_perm xs ys v p h = ∥∥₁_elim p ∥∥₁_prop (λ d. ∥∥₁_map h (λ w. moves_to d w.0 v w.1))
+
+pub has_perm_back : (xs ys : List ℕ) (v : ℕ) → Perm xs ys → Has ys v → Has xs v
+has_perm_back xs ys v p h = ∥∥₁_elim p ∥∥₁_prop (λ d. ∥∥₁_map h (λ w. moves_to (Permᴰ.symm d) w.0 v w.1))
+
+pub csr-reverse_rows-split_rows-requires {𝓁} : csr-reverse_rows-split_rows-requires-goal {𝓁}
+csr-reverse_rows-split_rows-requires known =
+    let edges = known.edge_pairs.result in
+    let sorted = known.sorted-pairs.result in
+    let packed = known.deref.result.now in
+    let same : packed ≡ sorted = known.deref.ensures.value in
+    let perm = known.sorted-pairs.ensures.unnamed-2 in
+    let sound = known.edge_pairs.ensures.unnamed-2 in
+    let len : length edges ≡ length sorted = Perm-length-eq perm in
+    let short : length sorted < 4294967296 = omega (len, known.edge_pairs.ensures.value, known.requires.unnamed-3) in
+    record {
+      unnamed-1 = omega known.requires.unnamed-5;
+      unnamed-2 = rw same short;
+      unnamed-3 = subst (λ l. Nondecreasing l) (sym same) known.sorted-pairs.ensures.value;
+      unnamed-4 = λ i v hv.
+        let at_sorted : get_elem? sorted i ≡ Some v = subst (λ l. get_elem? l i ≡ Some v) same hv in
+        let back = has_perm_back edges sorted v perm ∣ (i, at_sorted) ∣₁ in
+        ∥∥₁_elim back le_prop (λ w. (sound w.0 v w.1).0);
+    }
+
+pub csr-reverse_rows-returns-clause-unnamed-3 {𝓁} : csr-reverse_rows-returns-clause-unnamed-3-goal {𝓁}
+csr-reverse_rows-returns-clause-unnamed-3 known = λ s d h.
+    let edges = known.edge_pairs.result in
+    let sorted = known.sorted-pairs.result in
+    let packed = known.deref.result.now in
+    let same : packed ≡ sorted = known.deref.ensures.value in
+    let same2 : known.deref-2.result.now ≡ sorted = known.deref-2.ensures.value in
+    let rows = known.split_rows.result in
+    let vals = known.values_of.result in
+    let splits = known.split_rows.ensures.unnamed-3 in
+    let values = known.values_of.ensures.value in
+    ∥∥₁_elim h ∥∥₁_prop (λ w.
+      let s_bound = at_bound _ (s + 1) w.4 in
+      let s_small : s < 4294967296 = omega (s_bound, known.requires.unnamed-2) in
+      let d_small : d < known.args.sym_count = known.requires.unnamed-4 w.0 d w.7 in
+      let found = has_perm edges sorted (d * 4294967296 + s) known.sorted-pairs.ensures.unnamed-2
+          (known.edge_pairs.ensures.unnamed-3 s d h) in
+      ∥∥₁_elim found ∥∥₁_prop (λ u.
+        let v = d * 4294967296 + s in
+        let j = u.0 in
+        let at_packed : get_elem? packed j ≡ Some v = subst (λ l. get_elem? l j ≡ Some v) (sym same) u.1 in
+        let at_packed2 : get_elem? known.deref-2.result.now j ≡ Some v = subst (λ l. get_elem? l j ≡ Some v) (sym same2) u.1 in
+        let ra = has_some rows d (omega (known.split_rows.ensures.value, d_small)) in
+        let rb = has_some rows (d + 1) (omega (known.split_rows.ensures.value, d_small)) in
+        let sa = splits d ra.0 ra.1 j v at_packed in
+        let sb = splits (d + 1) rb.0 rb.1 j v at_packed in
+        let key_v : key_of v ≡ d = omega s_small in
+        let value_v : value_of v ≡ s = omega s_small in
+        let cases : (j < ra.0) ⊎ (ra.0 ≤ j) = omega in
+        let a_le : ra.0 ≤ j = elim cases [
+            | inl lt ↦ let small = sa.0 lt in absurd (omega (small, key_v))
+            | inr ge ↦ ge
+            ] in
+        let j_lt : j < rb.0 = sb.1 (omega key_v) in
+        let at_vals = subst (λ x. get_elem? vals j ≡ Some x) value_v (values.1 j v at_packed2) in
+        ∣ (j, ra.0, rb.0, ra.1, rb.1, a_le, j_lt, at_vals) ∣₁))
+
+pub csr-reverse_rows-returns-clause-unnamed-4 {𝓁} : csr-reverse_rows-returns-clause-unnamed-4-goal {𝓁}
+csr-reverse_rows-returns-clause-unnamed-4 known = λ s d h.
+    let edges = known.edge_pairs.result in
+    let sorted = known.sorted-pairs.result in
+    let packed = known.deref.result.now in
+    let same : packed ≡ sorted = known.deref.ensures.value in
+    let same2 : known.deref-2.result.now ≡ sorted = known.deref-2.ensures.value in
+    let rows = known.split_rows.result in
+    let vals = known.values_of.result in
+    let splits = known.split_rows.ensures.unnamed-3 in
+    let values = known.values_of.ensures.value in
+    let sound = known.edge_pairs.ensures.unnamed-2 in
+    ∥∥₁_elim h ∥∥₁_prop (λ w.
+      let j = w.0 in
+      let b_le = at_most_total rows (length packed) known.split_rows.ensures.unnamed-2 (d + 1) w.2 w.4 in
+      let lengths : length packed ≡ length known.deref-2.result.now = ap length (same ∙ sym same2) in
+      let there = has_some known.deref-2.result.now j (omega (w.6, b_le, lengths)) in
+      let v = there.0 in
+      let at_vals = values.1 j v there.1 in
+      let value_v : value_of v ≡ s = grind only (at_vals, w.7) in
+      let at_sorted : get_elem? sorted j ≡ Some v = subst (λ l. get_elem? l j ≡ Some v) same2 there.1 in
+      let at_packed : get_elem? packed j ≡ Some v = subst (λ l. get_elem? l j ≡ Some v) (sym same) at_sorted in
+      let sa = splits d w.1 w.3 j v at_packed in
+      let sb = splits (d + 1) w.2 w.4 j v at_packed in
+      let cases : (key_of v < d) ⊎ (d ≤ key_of v) = omega in
+      let key_ge : d ≤ key_of v = elim cases [
+          | inl lt ↦ let before = sa.1 lt in absurd (omega (before, w.5))
+          | inr ge ↦ ge
+          ] in
+      let key_lt = sb.0 w.6 in
+      let key_v : key_of v ≡ d = omega (key_ge, key_lt) in
+      let back = has_perm_back edges sorted v known.sorted-pairs.ensures.unnamed-2 ∣ (j, at_sorted) ∣₁ in
+      ∥∥₁_elim back ∥∥₁_prop (λ u.
+        let edge = (sound u.0 v u.1).1 in
+        subst (λ k. InRow known.args.fwd_off.now known.args.fwd_dst.now k d) value_v
+          (subst (λ k. InRow known.args.fwd_off.now known.args.fwd_dst.now (value_of v) k) key_v edge)))
+
+-- One reverse entry per forward edge.
+pub csr-reverse_rows-returns-clause-unnamed-5 {𝓁} : csr-reverse_rows-returns-clause-unnamed-5-goal {𝓁}
+csr-reverse_rows-returns-clause-unnamed-5 known =
+    let same2 : known.deref-2.result.now ≡ known.sorted-pairs.result = known.deref-2.ensures.value in
+    let sorted_len : length known.deref-2.result.now ≡ length known.sorted-pairs.result = ap length same2 in
+    let perm_len : length known.edge_pairs.result ≡ length known.sorted-pairs.result =
+        Perm-length-eq known.sorted-pairs.ensures.unnamed-2 in
+    omega (known.values_of.ensures.value.0, sorted_len, perm_len, known.edge_pairs.ensures.value)

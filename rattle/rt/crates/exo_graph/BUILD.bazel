@@ -1,0 +1,20 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native twin of //rust/crates/exo_graph's facts, csr and codec. The crate is named
+# exo_graph_rt so that its tests can link the Rust twin beside it.
+rattle_library(
+    name = "exo_graph_rt",
+    deps = ["@rattle//library/std"],
+    test_deps = ["//rust/crates/exo_graph"],
+    # The test fixtures (src/fixtures.rt) are constants made of slices.
+    const_eval = True,
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/, including the differential tests against the
+# Rust twin //rust/crates/exo_graph.
+rattle_test(
+    name = "exo_graph_rt_test",
+    size = "medium",
+    crate = ":exo_graph_rt",
+)
