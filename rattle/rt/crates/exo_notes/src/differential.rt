@@ -4060,7 +4060,12 @@ fn load_agrees_with_the_twin() {
     write_file(&vaults.join("person").join("not a vault"), b"no\n");
     write_file(&vaults.join("person").join("sam"), b"no\n");
     std::fs::create_dir_all(vaults.join("person").join(".hidden")).unwrap();
+    std::fs::create_dir_all(vaults.join("person").join(std::ffi::OsStr::from_bytes(&[0xff]))).unwrap();
     std::fs::create_dir_all(vaults.join("team").join("Bad")).unwrap();
+    write_file(
+        &vaults.join("team").join("ops").join("run.md"),
+        b"# Run\n\n- [fact] ready #stated (by:alex 2026-12-03) (unsourced - owner fiat, test)\n",
+    );
     std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
     std::os::unix::fs::symlink(dir.join("elsewhere"), vaults.join("team").join("core")).unwrap();
     std::fs::write(vaults.join("agent"), b"no\n").unwrap();
@@ -4071,11 +4076,18 @@ fn load_agrees_with_the_twin() {
         n += 1;
     }
     write_file(&vaults.join("org").join("big.md"), &big);
+    big.pop();
+    write_file(&vaults.join("org").join("limit.md"), &big);
     std::os::unix::fs::symlink(
         vaults.join("org").join("handbook.md"),
         vaults.join("org").join("link.md"),
     )
     .unwrap();
+    let closed = vaults.join("org").join("closed");
+    std::fs::create_dir_all(&closed).unwrap();
+    let mut closed_perms = std::fs::metadata(&closed).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut closed_perms, 0);
+    std::fs::set_permissions(&closed, closed_perms).unwrap();
 
     let (ours_vaults, ours_skipped, ours_unlistable) = load::vaults_on_disk(&root);
     let (twin_vaults, twin_skipped, twin_unlistable) = exo_notes::load::vaults_on_disk(&root);
@@ -4088,8 +4100,12 @@ fn load_agrees_with_the_twin() {
         assert!(ours_vaults[i].1 == twin_vaults[i].1);
         i += 1;
     }
-    assert!(ours_skipped == 4);
+    assert!(ours_skipped == 5);
     assert!(ours_unlistable == 1);
+    assert!(ours_vaults.len() == 3);
+    assert!(ours_vaults[0].0.to_string() == "org");
+    assert!(ours_vaults[1].0.to_string() == "person/alex");
+    assert!(ours_vaults[2].0.to_string() == "team/ops");
 
     let mut ours = build::World::new(&config);
     let mut theirs = exo_notes::build::World::new(&config);
@@ -4101,6 +4117,9 @@ fn load_agrees_with_the_twin() {
         }
         _ => assert!(false),
     }
+    let mut opened = std::fs::metadata(&closed).unwrap().permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut opened, 0o755);
+    std::fs::set_permissions(&closed, opened).unwrap();
     same_world(&mut ours, &mut theirs);
     match theirs.tables() {
         Ok(tables) => {
@@ -4109,20 +4128,33 @@ fn load_agrees_with_the_twin() {
             assert!(tables.authors.len() >= 1);
             let mut rejected = false;
             let mut damaged = false;
+            let mut unreadable = false;
+            let mut limit = false;
             let mut i = 0usize;
             while i < tables.vaults.len() {
                 if tables.vaults[i].name == "person/alex" {
                     rejected = tables.vaults[i].rejected_authors == 1;
                     damaged = tables.vaults[i].ignored_writes == 2;
                 }
+                if tables.vaults[i].name == "org" {
+                    unreadable = tables.vaults[i].unreadable == 1;
+                }
                 i += 1;
             }
-            assert!(rejected && damaged);
+            i = 0;
+            while i < tables.notes.len() {
+                if tables.notes[i].path == "limit.md" {
+                    limit = true;
+                }
+                i += 1;
+            }
+            assert!(rejected && damaged && unreadable && limit);
         }
         Err(_) => assert!(false),
     }
     assert!(ours.has_vault("org"));
     assert!(ours.has_vault("person/alex"));
+    assert!(ours.has_vault("team/ops"));
     assert!(!ours.has_vault("team/Bad"));
     assert!(!ours.has_vault("person/sam"));
     assert!(!ours.has_vault("team/core"));
