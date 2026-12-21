@@ -35,7 +35,7 @@ index and the run codec it stores.
 | `src/run.rt` | the run codec the word index stores: varints, id lists, `encode_run`, `parse_run`, `RunBuilder` | `exo_text::run` |
 | `src/text.rt` | tokens, prefix phrases, `terms`, `split_lines`, `note_tokens`, `NoteTerms`, `note_scores`, `score_share`, `documents_key`, `WordIndex` | `text.rs`, and `exo_vault::text::split_lines` |
 | `src/build.rt` | `build`, `load`, `World`, and the vault pass that fills `Tables` | `build.rs`, `exo_write::authors`, `exo_write::logline` |
-| `src/load.rt` | the file-system edge (`vaults_on_disk`, `list_kind`, `read_vault`, `load_root`) and the total steps it calls (`vault_entry`, `vault_log`, `put_vault`, `add_count`, `count_true`) | `load.rs` |
+| `src/load.rt` | the file-system edge (`vaults_on_disk`, `list_kind`, `read_vault`, `load_root`) and the total steps it calls (`vault_entry`, `vault_log`, `put_vault`, `add_count`, `count_true`, `sorted_vaults`) | `load.rs` |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -190,15 +190,27 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
     pointer, every field, with `to_note` and `line_found` as `specs/Writes.antt`
     says a pointer resolves (`target_of`: `Resolver::resolve`, or for a pointer to
     a line the first of `Resolver::candidates` whose note holds the line).
+  - `writes` is exactly `write_rows vault entries order` and `reads` is exactly
+    `read_rows vault entries order`, where `order` is `wr.write_order`: the landed
+    entries put in a map under their ids, as the twin's `writes` map is, and read in
+    key order. The map's model is std's `BTreeMap` model, which `insert` and
+    `pop_first` state (`altered` on the sorted entry list). Each landed entry gives
+    one `write` row, with every field (`n_lines` clamped to `u32::MAX`), and its
+    `write_read` rows: its code anchors, commits, notes (a version 1 note read names
+    the vault itself) and tools in key order with the count in decimal
+    (`u64::to_string`, which std states as `of_natural`), numbered from 0. Their
+    answers are in `proofs/Reads.antt`.
   Each row clause is proved by a loop invariant of the form
   `out ++ rows (drop i xs) ≡ rows xs` (`proofs/Invariants/Build.antt`), with
   answers in `proofs/Build.antt`.
-  The `rels` clause holds for any `trim` that keeps to `TrimLaw`, and the `obs` and
-  `ignored_writes` clauses for any `trim_end` that keeps to `TrimEndLaw`. Those two
-  clauses also assume `wr.lines_text`: every line of each note the pass reads (a
-  derived note the log names) is UTF-8. A line that is not is read with
+  The `rels` clause holds for any `trim` that keeps to `TrimLaw`, and the `obs`,
+  `ignored_writes`, `writes` and `reads` clauses for any `trim_end` that keeps to
+  `TrimEndLaw` (which writes land depends on the lines). Those four clauses also
+  assume `wr.lines_text`: every line of each note the pass reads (a derived note
+  the log names) is UTF-8. A line that is not is read with
   `String::from_utf8_lossy`, which has no contract in Rattle's std, and one such
-  line anywhere in those notes leaves both clauses saying nothing for the vault.
+  line anywhere in those notes leaves the four clauses saying nothing for the
+  vault.
 - **Which writes land (`specs/Writes.antt`).** `possible_writes` is exactly
   `wr.possible`: of each entry, whether the checksum chain leaves it possible
   (the groups by note and `before`, the witnessed `after`, the retried writes).
@@ -255,6 +267,14 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `unlistable` are `#[unconfined]`: they list directories, read metadata and read
   files. `vaults_on_disk` states that at most 3 kinds are unlistable (one flag per
   kind through `count_true`), and `load_root` states the same of its report.
+  `vaults_on_disk` also states that the vaults it gives are sorted by the text of
+  their ids (`IsSorted ld.by_id`, `specs/Load.antt`). It assumes nothing about the
+  order a directory is listed in, which is the OS's: the total `sorted_vaults`
+  sorts what was found with `sort_by` (a permutation of it, `Perm`). The twin
+  sorts the same way, by `id.to_string()` with a stable sort, so the two give the
+  same order for the same listing. Two vaults can only share an id if a directory
+  lists one name twice (`VaultId::new` keeps the name as given, and the kind is part
+  of the text); nothing here relies on that not happening.
 - There is no contract that `build` equals the twin. The differential test checks
   that `build` and a `World` edited note by note encode to the twin's bytes, and
   that the tables, documents, titles and note bytes match. A seal error from
@@ -471,31 +491,34 @@ a part not ported yet. No goal is closed by weakening a contract.
    `parse_run (encode_run d)` returns `d`.
 
 10. **What the vault pass computes, beyond what is stated.** `vault_pass` states
-    its `note`, `oversize` and `rel` rows exactly, its `link` and `obs` rows up to
-    a shape, and `ignored_writes` exactly (see What is proved). These are not
-    stated yet:
-    - the `write` and `read` rows;
+    its `note`, `oversize`, `rel`, `write` and `write_read` rows exactly, its `link`
+    and `obs` rows up to a shape, and `ignored_writes` exactly (see What is
+    proved). These are not stated yet:
     - the `author` rows, and the author and shadow of an `obs` row
       (`Authors::place`);
     - the dates' text and `valid_from`/`valid_to` of an `obs` row, which need
       contracts on `exo_vault_rt`'s date text;
     - the text of a link's fragment, which needs a contract on `exo_vault_rt`'s
       `Fragment::as_text`.
-    The `obs` and `ignored_writes` clauses assume the lines the pass reads are
-    UTF-8, because `String::from_utf8_lossy` has no contract, and the clauses that
-    take `trim` or `trim_end` rest on core's `Trims`/`TrimsEnd` being met (no AnTT
-    witness is proved). The `vault` rows are made by `World::tables`, not by
-    `vault_pass`, and have no contract. Nor does any clause
-    say when `vault_pass` returns `Ok`: each clause is about the rows of an `Ok`.
-    The differential tests check every row against the twin. `link_vault`'s
-    listing of a `VaultState`'s maps into the note list is not stated either.
+    The `obs`, `ignored_writes`, `write` and `write_read` clauses assume the lines
+    the pass reads are UTF-8, because `String::from_utf8_lossy` has no contract,
+    and the clauses that take `trim` or `trim_end` rest on core's
+    `Trims`/`TrimsEnd` being met (no AnTT witness is proved). The `vault` rows are
+    made by `World::tables`, not by `vault_pass`, and have no contract; nor do the
+    `write_read` rows that `World::tables` adds for read lines of other vaults, or
+    its sort of them. No clause says when `vault_pass` returns `Ok`: each clause is
+    about the rows of an `Ok`. The differential tests check every row against the
+    twin. `link_vault`'s listing of a `VaultState`'s maps into the note list is not
+    stated either.
 11. **What the file-system edge reads.** `vaults_on_disk` and `load_root` state a
     bound on their reports. They do not state what they read: Rattle's `std::fs`
-    contracts do not tie a directory listing or a read to the files on disk. Nor do
-    they state that `vaults_on_disk` returns the vaults in text order: that needs
-    the `sort_by` contract (`Sorts` under `GoesBy`) for the closure on the id's
-    text. The decisions are in the total `vault_entry`, `vault_log`, `put_vault`,
-    `add_count` and `count_true`.
+    contracts do not tie a directory listing or a read to the files on disk.
+    `vaults_on_disk` does state that the vaults it gives are sorted by the text of
+    their ids, whatever order they were listed in (see What is proved); that they
+    are a permutation of the vaults found is stated of `sorted_vaults`, since what
+    was found is not in `vaults_on_disk`'s contract. The decisions are in the
+    total `vault_entry`, `vault_log`, `put_vault`, `add_count`, `count_true`,
+    `sorted_vaults` and `by_id`.
 12. **`LoadError::Write`'s text.** It is `exo_write_rt::Error`'s `Debug`, where the
     twin's is `exo_write::Error`'s. The two differ for an IO error, because the
     twin keeps the `std::io::Error` and `exo_write_rt` keeps its message. No test

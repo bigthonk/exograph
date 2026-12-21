@@ -23,7 +23,7 @@ from Rattle.exo_write_rt.types use logline-Entry as Entry
 use Rattle.exo_vault_rt.types as vt
 use Rattle.exo_notes_rt.specs.Resolve as rs
 from Rattle.exo_write_rt.types use types-Author as Author
-from Rattle.std.specs.Collections.BTree use BTreeMap, has
+from Rattle.std.specs.Collections.BTree use BTreeMap, altered, has, values
 from Rattle.std.specs.Collections.Query use against
 from Rattle.core.specs.Traits.Cmp use text_cmp
 
@@ -352,3 +352,22 @@ targets_in trim notes paths titles (n ∷ rest) =
 
 abbrev pub targets : (List ℕ → List ℕ) → List NoteRef → List (List (Option ℕ × Bool))
 targets trim notes = targets_in trim notes (paths notes) (titles notes) notes
+
+-- ---- The order of the write rows
+
+-- The map of writes by id after entry `j` is put in it under its id, as
+-- `BTreeMap::insert` puts it; an index that names no entry leaves the map.
+abbrev pub put_write : Option Entry → ℕ → BTreeMap (List ℕ) ℕ → BTreeMap (List ℕ) ℕ
+put_write None j m = m
+put_write (Some e) j m = altered (text_cmp e.id) (Some (e.id, j)) (Some j) m
+
+abbrev pub write_map : List Entry → List (ℕ × ℕ) → BTreeMap (List ℕ) ℕ → BTreeMap (List ℕ) ℕ
+write_map entries [] m = m
+write_map entries (w ∷ rest) m = write_map entries rest (put_write (get_elem? entries w.0) w.0 m)
+
+-- The landed writes in the order of their ids: the values of the map of each landed
+-- entry under its id, as the twin's `writes` is read. A later entry with an id already
+-- in the map would replace it, where the twin keeps the first; the two never differ,
+-- because `lands_in` lands no entry whose id has landed.
+abbrev pub write_order : List Entry → List (ℕ × ℕ) → List ℕ
+write_order entries landed = values (write_map entries landed [])

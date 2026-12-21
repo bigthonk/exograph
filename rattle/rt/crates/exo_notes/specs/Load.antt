@@ -1,0 +1,10 @@
+-- The twins of src/load.rt's order: `vaults_on_disk` gives the vaults it lists in the
+-- order of their ids' text, whatever order the directories are listed in.
+
+from Rattle.core.specs.Traits.Cmp use Ordering, text_cmp
+from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId
+from Rattle.exo_access_rt.specs.Texts use vault_text
+
+-- How two listed vaults compare: by the text of their ids.
+abbrev pub by_id : {P : Type 0} → (VaultId × P) → (VaultId × P) → Ordering
+by_id a b = text_cmp (vault_text a.0) (vault_text b.0)

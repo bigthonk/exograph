@@ -1,0 +1,27 @@
+-- Goals of src/load.rt that the default tactic does not close.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Load {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from std.Path use subst, ◌≡◌
+from Rattle.core.specs.Traits.Cmp use IsSorted, IsTotalOrder
+from Rattle.core.specs.Lemmas.Traits.Cmp use text_total
+from Rattle.exo_access_rt.specs.Texts use vault_text
+use Rattle.exo_notes_rt.specs.Load as ld
+from Rattle.exo_notes_rt.crate.needs {𝓁} use load-sorted_vaults-returns-clause-sorted-goal
+
+-- Vaults by the text of their ids are in a total order, as texts are.
+by_id-order : {P : Type 0} → IsTotalOrder (ld.by_id {P = P})
+by_id-order = record {
+  antisymm = λ x y. text_total.antisymm (vault_text x.0) (vault_text y.0);
+  trans = λ x y z xy yz. text_total.trans (vault_text x.0) (vault_text y.0) (vault_text z.0) xy yz;
+  congr = λ x y z e. text_total.congr (vault_text x.0) (vault_text y.0) (vault_text z.0) e;
+}
+
+-- `sort_by` with `by_id` sorts by `ld.by_id`.
+pub load-sorted_vaults-returns-clause-sorted : load-sorted_vaults-returns-clause-sorted-goal
+load-sorted_vaults-returns-clause-sorted known =
+    let goes : (cmp : _) → _ = λ cmp. known.sort_by.ensures.sorts cmp in
+    let sorted = (goes ld.by_id (by_id-order, λ it args result after reaches post. grind (post))).0 in
+    let same : known.deref_mut.result.new ≡ known.borrow-deref_mut.new = known.deref_mut.ensures.after in
+    subst (IsSorted ld.by_id) same sorted
