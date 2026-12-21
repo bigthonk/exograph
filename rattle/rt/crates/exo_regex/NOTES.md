@@ -297,7 +297,9 @@ Changes from the twin's code, none of them visible from outside:
 12. **A semantics of patterns (stated).** `specs.HirMatches classes text hir s e` says
    which spans of a text a lowered pattern matches, as a relation with no order among
    the matches; `specs.PatternMatches lowered text s e` is the same for a
-   `hir::Lowered`. `Empty` matches the empty span; `Char c` the character `c` where it
+   `hir::Lowered`, on a span of the text between character boundaries (`HirMatches`
+   alone also relates empty spans past the end or inside a character, which no search
+   reports). `Empty` matches the empty span; `Char c` the character `c` where it
    is the text's first at `s` (`CharAt`, the library's `IsFirst`); `Class i` a
    character in the ranges of `classes[i]`; `Look` the empty span where `LookHolds` of
    the characters on either side (the matcher's own spec, `ContextAt`); `Capture` what
@@ -308,7 +310,12 @@ Changes from the twin's code, none of them visible from outside:
    not "b", a choice of no branch matches nothing, `sub*` matches the empty span) and
    proves how repetitions add up (`times-append`, `times-snoc`), which the compiler's
    proof will use. Nothing yet relates it to the matcher: that is the next step of the
-   plan.
+   plan. Two shapes of tree that the lowering never builds mean something else to the
+   compiler: an `Alt` with no branch matches nothing here, and compiles to no code, which
+   matches the empty span; and a `Repeat` with `min > max` matches nothing here, and
+   compiles to `max` copies. The lowering builds an `Alt` only from two or more
+   branches, and the parser refuses `{m,n}` with `m > n`, but no contract says so; the
+   compiler's proof (step 8) will refuse both shapes rather than assume they never come.
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
@@ -436,10 +443,14 @@ a series of pull requests, each after the previous one merges:
    work of a search as a number (`search_counted`).
 6. (#149) Soundness: every match reported is a run of the compiled program
    (`specs.Accepts`).
-7. (this one) A spec of `Hir` matching (`specs.HirMatches`), for this crate's next
-   steps and for the crates that search with it to state their contracts against.
+7. (this one) A spec of `Hir` matching (`specs.HirMatches`, `specs.PatternMatches`),
+   for this crate's next steps and for the crates that search with it to state their
+   contracts against.
 8. The compiler against it: a run of the compiled program that is accepted is a match
-   of the pattern, so that `find` ensures `PatternMatches` of what it reports.
+   of the pattern. `Regex` keeps the lowered tree it was compiled from, and `find`
+   ensures `PatternMatches` of that tree for what it reports, which is what a crate
+   that holds a `Regex` can state its contracts with. Which tree a pattern string
+   lowers to stays open (see "The parser against the syntax").
 9. Completeness and leftmost-first order: a search finds a match when there is one, and
    the one a backtracking engine would.
 
@@ -485,7 +496,7 @@ Counted with `wc -l`, comments included.
 | plain Rattle: `parse` 1,576, `hir` 597, `vm` 538, `lib` 437, `compile` 404, `ast` 390, `class` 348, `unicode` 236, `utf8` 113, `word` 76, `ranges` 47, `raise` 31 | 4,793 |
 | dialect code: `tables` 1,226 (generated), `error` 360, `show` 300 | 1,886 |
 | tests: the twin's 3,277 (1,723 generated, 38 added) and `differential.rt` 399 | 3,676 |
-| specs (`specs/Lib.antt`) | 425 |
+| specs (`specs/Lib.antt`) | 428 |
 | proofs (`proofs/Lib.antt` 443, `proofs/Invariants.antt` 390, `proofs/Match.antt` 183, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38) | 1,455 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,

@@ -171,9 +171,12 @@ abbrev mutual
   OneOf classes text (hir-Hir-list-cons first rest) s e =
       HirMatches classes text first s e ⊎ OneOf classes text rest s e
 
--- A lowered pattern matches the text from byte `s` to byte `e`.
+-- A lowered pattern matches the text from byte `s` to byte `e`: a span of the text,
+-- between character boundaries, that the tree matches. (`HirMatches` alone also relates
+-- empty spans past the end or inside a character, which no search reports.)
 abbrev pub PatternMatches : hir-Lowered → List ℕ → (s e : ℕ) → Type 0
-PatternMatches lowered text s e = HirMatches lowered.classes text lowered.hir s e
+PatternMatches lowered text s e = (s ≤ e) × (e ≤ length text) × IsBoundary text s × IsBoundary text e
+    × HirMatches lowered.classes text lowered.hir s e
 
 -- ---- What a program matches
 --
