@@ -3,8 +3,8 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_cli_rt.crate.given use
     args-allowed-given, args-client_names-given, args-contains_name-given, args-dash_to_space-given,
-    args-parse_args-given, args-quote_debug-given, args-utf8_args-given, clients-impl-Client-parse-given,
-    clients-shell_quote-given
+    args-parse_args-given, args-push_unicode_escape-given, args-quote_debug-given, args-utf8_args-given,
+    clients-impl-Client-parse-given, clients-shell_quote-given
 from native.List use length
 from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ⊤
 
@@ -36,6 +36,12 @@ abbrev pub args-quote_debug {𝓁} : args-quote_debug-given {𝓁, _}
 args-quote_debug = record {
   loop-chars = λ now. ⊤;
   loop-chars-measure = λ now. length now.chars;
+}
+
+abbrev pub args-push_unicode_escape {𝓁} : args-push_unicode_escape-given {𝓁, _}
+args-push_unicode_escape = record {
+  loop-shift = λ now. now.shift ≤ 20;
+  loop-shift-measure = λ now. now.shift;
 }
 
 abbrev pub args-utf8_args {𝓁} : args-utf8_args-given {𝓁, _}

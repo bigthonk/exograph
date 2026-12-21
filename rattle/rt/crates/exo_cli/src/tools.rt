@@ -94,6 +94,8 @@ pub trait ToolSource: Send + Sync + 'static {
 }
 
 /// What a [`ToolSource::sync`] that ran gives back.
+/// `Clone` and `PartialEq` stay off: `Value`'s derived clone and equality may panic
+/// or run forever, so the derives do not prove.
 pub struct SyncDone {
     /// The report, an object with a boolean `ok` member.
     pub report: Value,

@@ -255,7 +255,7 @@ pub struct RunOutput {
 }
 
 /// Starts another program with no input and waits for it.
-pub trait Runner: Drop {
+pub trait Runner {
     fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String>;
 }
 

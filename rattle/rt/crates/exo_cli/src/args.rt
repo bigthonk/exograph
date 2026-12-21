@@ -158,8 +158,9 @@ fn cat3(head: &str, mid: &str, tail: &str) -> String {
     out
 }
 
-/// Rust's `Debug` for a string, for the characters the command line uses: quotes,
-/// backslash, and the usual controls. Other characters are written as they are.
+/// The `Debug` text of a string, the same escapes `format!("{text:?}")` writes.
+/// A character is escaped when it is a quote, a backslash, a control, or a
+/// non-ASCII character that `char::is_escaped` names.
 #[total]
 pub fn quote_debug(text: &str) -> String {
     let mut out = String::new();
@@ -167,26 +168,77 @@ pub fn quote_debug(text: &str) -> String {
     let mut chars = text.chars();
     loop {
         match chars.next() {
-            Some(ch) => {
-                if ch == '"' {
-                    out.push_str("\\\"");
-                } else if ch == '\\' {
-                    out.push_str("\\\\");
-                } else if ch == '\n' {
-                    out.push_str("\\n");
-                } else if ch == '\r' {
-                    out.push_str("\\r");
-                } else if ch == '\t' {
-                    out.push_str("\\t");
-                } else {
-                    out.push(ch);
-                }
-            }
+            Some(ch) => push_debug_char(&mut out, ch),
             None => break,
         }
     }
     out.push('"');
     out
+}
+
+/// One character of a `Debug` string.
+#[total]
+fn push_debug_char(out: &mut String, ch: char) {
+    if ch == '\0' {
+        out.push_str("\\0");
+    } else if ch == '\t' {
+        out.push_str("\\t");
+    } else if ch == '\n' {
+        out.push_str("\\n");
+    } else if ch == '\r' {
+        out.push_str("\\r");
+    } else if ch == '"' || ch == '\\' {
+        out.push('\\');
+        out.push(ch);
+    } else if ch.is_ascii_control() || (!ch.is_ascii() && std::char::is_escaped(ch)) {
+        push_unicode_escape(out, ch);
+    } else {
+        out.push(ch);
+    }
+}
+
+/// `\u{` , the lowercase hex of `ch`, and `}`.
+#[total]
+fn push_unicode_escape(out: &mut String, ch: char) {
+    out.push_str("\\u{");
+    let code = ch as u32;
+    let mut shift: u32 = 20;
+    let mut started = false;
+    while shift >= 4 {
+        let digit = ((code >> shift) & 15) as u8;
+        if digit != 0 || started {
+            started = true;
+            push_hex_digit(out, digit);
+        }
+        shift = shift - 4;
+    }
+    push_hex_digit(out, (code & 15) as u8);
+    out.push('}');
+}
+
+/// One lowercase hex digit.
+#[total]
+fn push_hex_digit(out: &mut String, digit: u8) {
+    let ch = match digit {
+        0 => '0',
+        1 => '1',
+        2 => '2',
+        3 => '3',
+        4 => '4',
+        5 => '5',
+        6 => '6',
+        7 => '7',
+        8 => '8',
+        9 => '9',
+        10 => 'a',
+        11 => 'b',
+        12 => 'c',
+        13 => 'd',
+        14 => 'e',
+        15 => 'f',
+        _ => '?',
+    };
+    out.push(ch);
 }
 
 /// True when `arg` is spelled as an option: its first byte is `-`.
@@ -286,8 +338,32 @@ fn contains_name(names: &[String], want: &str) -> bool {
 }
 
 #[total]
-fn starts_with_dashdash(arg: &str) -> bool {
-    arg.starts_with("--")
+fn starts_with_dashdash(arg: &str) -> bool
+    ensures { result ≡ specs.starts_with_dashdash arg.now }
+{
+    let bytes = arg.as_bytes();
+    bytes.len() >= 2 && bytes[0] == b'-' && bytes[1] == b'-'
+}
+
+/// True when this command keeps `arg` as a positional instead of refusing it.
+/// `call` keeps an argument that does not start with `--`, and every later argument
+/// once a positional has been kept. `credential revoke` keeps one argument that does
+/// not start with `-`. Every other command keeps none.
+#[total]
+pub fn kept_as_positional(command: &str, arg: &str, have_positional: bool) -> bool
+    ensures {
+        result ≡ specs.kept_as_positional command.now arg.now have_positional
+    }
+{
+    if command == "call" {
+        !starts_with_dashdash(arg) || have_positional
+    } else if command == "credential-revoke" {
+        let bytes = arg.as_bytes();
+        let dashed = bytes.len() >= 1 && bytes[0] == b'-';
+        !dashed && !have_positional
+    } else {
+        false
+    }
 }
 
 /// `credential-issue` shown as `credential issue`.
@@ -532,9 +608,7 @@ pub fn parse_args(args: &[String], default_root: Option<PathBuf>) -> Result<Comm
                 }
             }
             _ => {
-                if command == "call" && (!starts_with_dashdash(arg) || !positional.is_empty()) {
-                    positional.push(arg.to_string());
-                } else if command == "credential-revoke" && !arg.starts_with('-') && positional.is_empty() {
+                if kept_as_positional(command, arg, !positional.is_empty()) {
                     positional.push(arg.to_string());
                 } else if looks_like_option(arg) {
                     return Err(unknown_option_message(arg));

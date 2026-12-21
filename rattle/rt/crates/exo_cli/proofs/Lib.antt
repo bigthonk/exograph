@@ -2,5 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_cli_rt.crate.needs use args-kept_as_positional-returns-goal
+from Rattle.exo_cli_rt.specs use
+    call_name, kept_as_positional, revoke_name, starts_with_dash, starts_with_dashdash
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 
 pub ruleset default_tactic = (auto)
+
+-- `kept_as_positional` returns the spec: `==` decides the command name, and the
+-- byte checks decide the leading dashes.
+pub args-kept_as_positional-returns {𝓁} : args-kept_as_positional-returns-goal {𝓁}
+unfolding kept_as_positional starts_with_dashdash starts_with_dash call_name revoke_name text_eq
+args-kept_as_positional-returns known = grind (text_eq-eq known.args.command.now call_name, text_eq-eq known.args.command.now revoke_name)

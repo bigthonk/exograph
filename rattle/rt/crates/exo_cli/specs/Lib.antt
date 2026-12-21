@@ -2,8 +2,36 @@
 
 from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use Bool, List, cond, eqb, false, true, [], ◌∷◌
+from Rattle.core.specs.Traits.Cmp use text_eq
 
 -- An argument that starts with `-` (byte 45) is spelled as an option.
 abbrev pub looks_like_option : List ℕ → Bool
 looks_like_option [] = false
 looks_like_option (b ∷ _) = cond (eqb b 45) true false
+
+-- The bytes of "call".
+abbrev pub call_name : List ℕ
+call_name = 99 ∷ 97 ∷ 108 ∷ 108 ∷ []
+
+-- The bytes of "credential-revoke".
+abbrev pub revoke_name : List ℕ
+revoke_name = 99 ∷ 114 ∷ 101 ∷ 100 ∷ 101 ∷ 110 ∷ 116 ∷ 105 ∷ 97 ∷ 108 ∷ 45 ∷ 114 ∷ 101 ∷ 118 ∷ 111 ∷ 107 ∷ 101 ∷ []
+
+abbrev pub starts_with_dashdash : List ℕ → Bool
+starts_with_dashdash (a ∷ b ∷ _) = cond (eqb a 45) (eqb b 45) false
+starts_with_dashdash _ = false
+
+abbrev pub starts_with_dash : List ℕ → Bool
+starts_with_dash (a ∷ _) = eqb a 45
+starts_with_dash _ = false
+
+-- When an unrecognised argument is kept as a positional. `call` keeps an argument
+-- that does not start with `--`, and every argument after the first positional.
+-- `credential-revoke` keeps one argument that does not start with `-`.
+abbrev pub kept_as_positional : List ℕ → List ℕ → Bool → Bool
+kept_as_positional command arg have =
+  cond (text_eq command call_name)
+    (cond (starts_with_dashdash arg) have true)
+    (cond (text_eq command revoke_name)
+      (cond (starts_with_dash arg) false (cond have false true))
+      false)

@@ -122,6 +122,23 @@ fn differential_parser_matches_the_rust_twin() {
         &["credential", "revoke", "--root", "/r", "0123456789ab"],
         &["credential", "list", "--root", "/r"],
         &["credential", "list"],
+        &["init", "--root", "/r", "--name", "alice", "--org", "acme", "--repo", ".", "--client", "cursor", "--client", "cursor"],
+        &["serve", "--root", "/r", "--http", "127.0.0.1:9", "--allowed-host", "example.test"],
+        &["serve", "--root", "/r", "--allowed-host", "example.test"],
+        &["sync", "--root", "/r", "--no-fetch=1"],
+        &["serve", "--root", "/r", "--http", "127.0.0.1:9", "--allow-remote=x"],
+        &["serve", "--root", "/r", "--for", "person:alice"],
+        &["serve", "--root", "/r", "--as", "person:alice", "--agent", "bot"],
+        &["credential", "revoke", "--root", "/r", "-x"],
+        &["credential", "revoke", "--root", "/r", "-"],
+        &["credential", "revoke", "--root", "/r", "--", "abc"],
+        &["credential", "issue", "--root", "/r", "--as", "agent:bot", "--for", "person:alice"],
+        &["serve", "--root", "/r", "-\u{1b}"],
+        &["serve", "--root", "/r", "--verbose\u{7f}"],
+        &["unknown\u{200b}"],
+        &["serve", "--root", "/r", "e\u{301}"],
+        &["call", "--root", "/r", "-x"],
+        &["call", "--root", "/r", "status", "--bogus"],
     ];
     let mut i = 0;
     while i < cases.len() {
@@ -196,10 +213,186 @@ fn differential_output_matches_the_rust_twin() {
         &["sync"],
         &["call", "--root", "/r"],
         &["init", "--root", "/r", "--client", "vim"],
+        &["serve", "--root", "/r", "-\u{1b}"],
+        &["unknown\u{200b}"],
+        &["serve", "--root", "/r", "e\u{301}"],
     ];
     let mut i = 0;
     while i < cases.len() {
         same_run(cases[i]);
         i += 1;
     }
+}
+
+#[partial]
+#[unconfined]
+fn same_utf8(bytes: &[u8]) {
+    let mut ours = Vec::new();
+    ours.push(std::ffi::OsString::from_vec(bytes.to_vec()));
+    let mut theirs = Vec::new();
+    theirs.push(std::ffi::OsString::from_vec(bytes.to_vec()));
+    match (crate::args::utf8_args(ours), exo_cli::utf8_args(theirs)) {
+        (Ok(a), Ok(b)) => assert!(a == b),
+        (Err(a), Err(b)) => assert!(a == b),
+        _ => assert!(false),
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn differential_utf8_args_match_the_rust_twin() {
+    same_utf8(b"plain");
+    same_utf8(b"-\x1b");
+    same_utf8(&[0xff]);
+    same_utf8(&[b'a', 0xc3, 0x28]);
+    same_utf8("e\u{301}".as_bytes());
+}
+
+/// The same unknown flag, refused twice, gives the same message.
+#[test]
+#[partial]
+#[unconfined]
+fn an_unknown_flag_is_refused_the_same_way_twice() {
+    let args = owned(&["serve", "--root", "/r", "--verbose"]);
+    let first = parse_args(&args, None);
+    let second = parse_args(&args, None);
+    match (first, second) {
+        (Err(a), Err(b)) => {
+            assert!(a == b);
+            assert!(a == crate::args::unknown_option_message("--verbose"));
+        }
+        _ => assert!(false),
+    }
+}
+
+static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[partial]
+#[unconfined]
+fn temp_parent() -> std::path::PathBuf {
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("exo_cli_rt-diff-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[partial]
+#[unconfined]
+fn run_ours(args: &[&str]) -> (u8, Vec<u8>, Vec<u8>) {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = crate::run_main(
+        owned_os(args),
+        None,
+        crate::Platform {
+            tools: crate::NoTools,
+            runner: crate::NoRunner,
+            shutdown: crate::NoSignals,
+        },
+        &b""[..],
+        &mut out,
+        &mut err,
+    );
+    (code, out, err)
+}
+
+#[partial]
+#[unconfined]
+fn run_theirs(args: &[&str]) -> (u8, Vec<u8>, Vec<u8>) {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = exo_cli::run_main(
+        owned_os(args),
+        None,
+        exo_cli::Platform {
+            tools: exo_cli::NoTools,
+            runner: exo_cli::NoRunner,
+            shutdown: exo_cli::NoSignals,
+        },
+        &b""[..],
+        &mut out,
+        &mut err,
+    );
+    (code, out, err)
+}
+
+/// Commands that open a root. Each side gets its own fresh directory, and the path
+/// is written into the arguments, so the two outputs name different roots. The
+/// comparison replaces each root with `<root>` before it checks the bytes.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_command_output_matches_the_rust_twin() {
+    let ours_parent = temp_parent();
+    let theirs_parent = temp_parent();
+    let ours_root = ours_parent.join("root");
+    let theirs_root = theirs_parent.join("root");
+    let ours_text = ours_root.to_str().unwrap().to_string();
+    let theirs_text = theirs_root.to_str().unwrap().to_string();
+
+    let ours_init = [
+        "init",
+        "--root",
+        ours_text.as_str(),
+        "--name",
+        "alice",
+        "--org",
+        "acme",
+        "--no-clients",
+    ];
+    let theirs_init = [
+        "init",
+        "--root",
+        theirs_text.as_str(),
+        "--name",
+        "alice",
+        "--org",
+        "acme",
+        "--no-clients",
+    ];
+    let (ours_code, ours_out, ours_err) = run_ours(&ours_init);
+    let (theirs_code, theirs_out, theirs_err) = run_theirs(&theirs_init);
+    assert!(ours_code == theirs_code);
+    assert!(replace_root(&ours_out, &ours_text) == replace_root(&theirs_out, &theirs_text));
+    assert!(replace_root(&ours_err, &ours_text) == replace_root(&theirs_err, &theirs_text));
+
+    same_rooted(
+        &["call", "--root", ours_text.as_str(), "status"],
+        &["call", "--root", theirs_text.as_str(), "status"],
+        &ours_text,
+        &theirs_text,
+    );
+    same_rooted(
+        &["credential", "list", "--root", ours_text.as_str()],
+        &["credential", "list", "--root", theirs_text.as_str()],
+        &ours_text,
+        &theirs_text,
+    );
+    same_rooted(
+        &["sync", "--root", ours_text.as_str()],
+        &["sync", "--root", theirs_text.as_str()],
+        &ours_text,
+        &theirs_text,
+    );
+    let _ = std::fs::remove_dir_all(&ours_parent);
+    let _ = std::fs::remove_dir_all(&theirs_parent);
+}
+
+#[partial]
+#[unconfined]
+fn same_rooted(ours_args: &[&str], theirs_args: &[&str], ours_root: &str, theirs_root: &str) {
+    let (ours_code, ours_out, ours_err) = run_ours(ours_args);
+    let (theirs_code, theirs_out, theirs_err) = run_theirs(theirs_args);
+    assert!(ours_code == theirs_code);
+    assert!(replace_root(&ours_out, ours_root) == replace_root(&theirs_out, theirs_root));
+    assert!(replace_root(&ours_err, ours_root) == replace_root(&theirs_err, theirs_root));
+}
+
+#[partial]
+#[unconfined]
+fn replace_root(bytes: &[u8], root: &str) -> Vec<u8> {
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    text.replace(root, "<root>").into_bytes()
 }
