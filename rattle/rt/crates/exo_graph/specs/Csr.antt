@@ -28,6 +28,10 @@ KeysBelow xs n = (i v : ℕ) → get_elem? xs i ≡ Some v → key_of v < n
 abbrev pub ValuesBelow : List ℕ → ℕ → Type 0
 ValuesBelow xs n = (i v : ℕ) → get_elem? xs i ≡ Some v → value_of v < n
 
+-- Strictly ascending: each word once.
+abbrev pub Ascending : List ℕ → Type 0
+Ascending xs = (i j a b : ℕ) → i < j → get_elem? xs i ≡ Some a → get_elem? xs j ≡ Some b → a < b
+
 -- `rows[r]` splits the packed list: the entries before it are those whose key is below `r`.
 abbrev pub Splits : List ℕ → List ℕ → Type 0
 Splits rows xs =
@@ -78,3 +82,15 @@ Has xs v = ∥ ((i : ℕ) × (get_elem? xs i ≡ Some v)) ∥₁
 abbrev pub Transposed : List ℕ → List ℕ → List ℕ → List ℕ → Type 0
 Transposed fwd_off fwd_dst rev_off rev_src =
   (s d : ℕ) → (InRow fwd_off fwd_dst s d → InRow rev_off rev_src d s) × (InRow rev_off rev_src d s → InRow fwd_off fwd_dst s d)
+
+-- Every row ascends strictly: each value is in its row once.
+abbrev pub RowsAscend : List ℕ → List ℕ → Type 0
+RowsAscend off vals =
+    (k a b j1 j2 x y : ℕ) → get_elem? off k ≡ Some a → get_elem? off (k + 1) ≡ Some b → a ≤ j1 → j1 < j2 → j2 < b
+  → get_elem? vals j1 ≡ Some x → get_elem? vals j2 ≡ Some y → x < y
+
+-- File `f` uses file `g`: an edge goes from a site of `f` to a symbol of `g`, and `f ≢ g`.
+abbrev pub Joins : {S Y : Type 0} → List S → (S → ℕ) → List Y → (Y → ℕ) → List ℕ → List ℕ → ℕ → ℕ → Type 0
+Joins {S} {Y} sites sfile syms yfile off dst f g =
+  ∥ ((s : ℕ) × (d : ℕ) × (field_of (get_elem? sites s) sfile ≡ Some f) × InRow off dst s d
+    × (field_of (get_elem? syms d) yfile ≡ Some g) × (f ≢ g)) ∥₁
