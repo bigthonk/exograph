@@ -573,3 +573,67 @@ sources for each failing goal:
   Rust-dialect only. Moving stages 1 and 3 onto `exo_json_rt` values and
   `exo_regex_rt` is possible now, but it is not done here: this change moves only the
   dependencies at the crate's edges.
+
+## G5: note_append and status
+
+Group 5 of the tool port: `note_append` (the twin's `note_append.rs`, with its clock,
+`localtime.rs`) and `status` (the twin's `status.rs`, with the read side of its mirror
+state, `remote.rs`). The parts that need nothing of the shared helpers came first:
+
+- `src/tools/note_append/localtime.rt`: the server's local date for a line's stamp.
+  TZif (versions 1 to 4) and the POSIX TZ rule of its footer, the zone lookup (`TZ`,
+  `$TZDIR`, the zoneinfo directories, `/etc/localtime`) and `LocalClock`, which
+  implements `exo_write_rt::Clock`. All of it is total except what reads files, the
+  environment or the clock (`read_zone_file`, `zone_of`, `env_text`, `local_offset`,
+  the two `LocalClock` methods), which are `#[unconfined]` and `#[partial]`. The
+  twin's arithmetic is plain; here it saturates. The twin saturates too where an
+  instant near the ends of `i64` reaches them (`Posix::offset_at`), and its other
+  values stay far from the ends (an instant's day count is under 2^47), so the values
+  are the same. The twin's `while` loops are `for` loops over a range: the week step
+  of `rule_day` runs `w + 1` guarded rounds (the twin takes at most `w` steps), a name
+  or a number stops at the end of its text, and the bytes of a TZif footer are scanned
+  once. One difference that cannot be seen: the twin reserves `typecnt` offsets before
+  reading one, so a damaged count near `u32::MAX` asks for about 32 GiB; here the
+  reservation is capped at 256 (`capped`, `MAX_TYPES_RESERVED`), as the twin caps
+  transitions at 4096.
+- `src/tools/status/remote.rt`: what `status` reads of `<index>/repos/<id>/remote`,
+  namely `RemoteState`, `decode`, `read`, `lag_seconds` and `seconds_since`, plus
+  `encode` for the tests. Only `read` is IO. The writers (`record_sync`, `poll`)
+  belong to the indexer and stay in the twin. The path is the twin's
+  `store::repo_dir(root, id).join("remote")`, written out here.
+
+Differential tests (`src/tools/note_append/differential.rt`,
+`src/tools/status/differential.rt`) compare these with the twin's
+`exo_tools::localtime` and `exo_tools::remote`:
+
+- about 6,500 TZ rules (real ones, the twin's refusals, one-character changes, cuts
+  and random text) by `Debug` text, and the offset of every one that parses at about
+  13,000 instants (the ends of `i64`; 00:00, 00:00:01, 01:00, 01:59:59, 02:00, 03:00
+  UTC and the second before each midnight, on the 1st, 7th, 8th, 14th, 15th, 21st,
+  22nd, 25th and 28th to 31st of every month of 11 years from 1600 to 2400; random
+  times), and at the second each of its daylight-saving periods starts and ends in
+  those years and the seconds either side;
+- about 2,000 TZif files: made ones of every version with random transitions (one in
+  ten with up to 300, in or out of order), types and footers, every cut of four files,
+  damaged bytes, a footer that is not UTF-8 or not closed, and counts that run far
+  past the end of the file. Offsets are compared at every transition and next to it,
+  and at the changes of the footer's rule;
+- `zone_of` over about 40 `TZ` values (names, paths, rules, `..`, files of exactly the
+  size limit and one byte over it, junk, and `"\0"`, which is what `env_text` gives
+  for a value that is not UTF-8) and four `TZDIR` values. Real `zic` output (the
+  system's zoneinfo) is compared only where the host has tzdata. `local_offset` and
+  `LocalClock`'s date are compared only under the test machine's own `TZ`: Rattle's
+  std has no `env::set_var`, so the tests cannot change it, and `env_text`'s non-UTF-8
+  branch is not run. On the build host (`TZ` unset, `/etc/localtime` UTC) that
+  comparison is 0 against 0, so it would not catch `local_offset` passing the wrong
+  variable to `zone_of`; the lookup itself is what the `zone_of` comparison covers. A
+  huge type count is checked on the native side only (the file is refused, and
+  `capped` gives 256), since the twin reserves that many offsets before it reads one;
+- remote files: the twin's good and refused files, signs and zeros in the numbers,
+  every cut of each file, and 200 damaged copies of each (each `decode` printed back
+  by its own crate's `encode`); `encode` round trips; `lag_seconds` and
+  `seconds_since` at the ends of `i64`; and `read` of files the twin's `write` put on
+  disk, each holding a state of its own, under good and bad repository ids.
+
+A bug planted in each module (a daylight-saving start one second late; an empty ref
+name let through) failed three of these tests.

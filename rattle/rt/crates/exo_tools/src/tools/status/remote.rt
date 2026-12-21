@@ -1,0 +1,192 @@
+//! What the remotes were last seen at, for `status`'s `lag_seconds`: the read side of
+//! the twin's `remote.rs`. The file is `<index dir>/repos/<repo id>/remote`, one per
+//! repository; the reference's `state` columns of `repo_ref` (`remote_head`,
+//! `checked_at`, `behind_since`) and its `sync_error:<repository>` rows.
+//!
+//! Only the indexer writes the file (the twin's `record_sync` and `poll`, which stay
+//! in the twin with the rest of the index layer); `status` reads it. [`encode`] is the
+//! twin's writer's format, kept here so that the tests can round-trip it.
+//!
+//! All of it is total but [`read`], which reads the file.
+
+use std::path::{Path, PathBuf};
+
+use exo_git_rt::Oid;
+
+/// What the remote of one indexed ref was last seen at.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct RemoteRef {
+    /// Full ref name, as in the state file.
+    pub ref_name: String,
+    /// The commit the remote's ref led to.
+    pub remote: Oid,
+    /// When that was seen, in Unix seconds.
+    pub checked_at: i64,
+    /// When the remote was first seen at another commit than the indexed one; `None`
+    /// while the two are equal.
+    pub behind_since: Option<i64>,
+}
+
+/// The remote file of one repository.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct RemoteState {
+    pub refs: Vec<RemoteRef>,
+    /// The last clone, fetch, remote check or index pass failed: when the first
+    /// failure of the run of failures was seen, and the latest message (one line).
+    pub error: Option<(i64, String)>,
+}
+
+impl Default for RemoteState {
+    #[total]
+    fn default() -> RemoteState {
+        RemoteState { refs: Vec::new(), error: None }
+    }
+}
+
+impl RemoteState {
+    pub fn find(&self, ref_name: &str) -> Option<&RemoteRef> {
+        for r in &self.refs {
+            if r.ref_name.as_str() == ref_name {
+                return Some(r);
+            }
+        }
+        None
+    }
+}
+
+const MAGIC: &str = "exo_tools remote 1";
+
+/// The text of a remote file, as the twin's indexer writes it.
+pub fn encode(state: &RemoteState) -> String {
+    let mut out = String::from(MAGIC);
+    out.push('\n');
+    if let Some((since, message)) = &state.error {
+        out.push_str(&format!("error {} {}\n", since, message));
+    }
+    for r in &state.refs {
+        let since = match r.behind_since {
+            Some(since) => format!("{}", since),
+            None => String::from("-"),
+        };
+        out.push_str(&format!("ref {} {} {} {}\n", r.checked_at, since, r.remote.to_hex(), r.ref_name));
+    }
+    out.push_str("end\n");
+    out
+}
+
+/// A decimal `i64` as `str::parse` reads one.
+fn number(text: &str) -> Option<i64> {
+    match text.parse::<i64>() {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
+/// One `ref` line's fields (after `ref `): checked_at, behind_since or `-`, the hex of
+/// the remote commit, the ref name (the rest of the line, spaces and all).
+fn ref_line(rest: &str) -> Option<RemoteRef> {
+    let mut parts = rest.splitn(4, ' ');
+    let checked_at = number(parts.next()?)?;
+    let behind_since = match parts.next()? {
+        "-" => None,
+        since => Some(number(since)?),
+    };
+    let remote = Oid::from_hex(parts.next()?)?;
+    let ref_name = parts.next()?;
+    Some(RemoteRef { ref_name: String::from(ref_name), remote, checked_at, behind_since })
+}
+
+/// Reads a remote file. `None` for anything that is not a whole file of this version.
+pub fn decode(text: &str) -> Option<RemoteState> {
+    let mut lines = text.split('\n');
+    if lines.next() != Some(MAGIC) || !text.ends_with("\nend\n") {
+        return None;
+    }
+    let mut state = RemoteState::default();
+    let mut ended = false;
+    for line in lines {
+        if ended {
+            if !line.is_empty() {
+                return None;
+            }
+            continue;
+        }
+        if line == "end" {
+            ended = true;
+            continue;
+        }
+        let (word, rest) = line.split_once(' ')?;
+        if word == "error" {
+            if state.error.is_some() {
+                return None;
+            }
+            let (since, message) = match rest.split_once(' ') {
+                Some((since, message)) => (since, message),
+                None => (rest, ""),
+            };
+            state.error = Some((number(since)?, String::from(message)));
+        } else if word == "ref" {
+            let seen = ref_line(rest)?;
+            if seen.ref_name.is_empty() || state.find(seen.ref_name.as_str()).is_some() {
+                return None;
+            }
+            state.refs.push(seen);
+        } else {
+            return None;
+        }
+    }
+    if ended { Some(state) } else { None }
+}
+
+/// The twin's `store::repo_dir(root_dir, repo_id).join("remote")`: the repository id's
+/// segments under `<root>/index/rattle-v1/repos`, or a name no file has when the id
+/// has an empty, dot or backslashed segment.
+fn path(root_dir: &Path, repo_id: &str) -> PathBuf {
+    let base = root_dir.join("index").join("rattle-v1").join("repos");
+    let mut out = base.clone();
+    let mut any = false;
+    for segment in repo_id.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." || segment.contains('\\') {
+            return base.join("\0invalid").join("remote");
+        }
+        out.push(segment);
+        any = true;
+    }
+    if any { out.join("remote") } else { base.join("\0invalid").join("remote") }
+}
+
+/// The remote file of a repository; empty when there is none or it cannot be read
+/// (nothing was checked yet, which is what the reference says of a catalog it does
+/// not have).
+#[unconfined]
+#[partial]
+pub fn read(root_dir: &Path, repo_id: &str) -> RemoteState {
+    match std::fs::read_to_string(path(root_dir, repo_id)) {
+        Ok(text) => match decode(&text) {
+            Some(state) => state,
+            None => RemoteState::default(),
+        },
+        Err(_) => RemoteState::default(),
+    }
+}
+
+/// `lag_seconds` of an indexed ref (the reference's `status::lag_seconds`): `None`
+/// when its remote was never checked, 0 when the remote is at the indexed commit,
+/// otherwise the seconds since the remote was first seen elsewhere, at least 1.
+pub fn lag_seconds(indexed: &Oid, seen: Option<&RemoteRef>, now: i64) -> Option<u64> {
+    let seen = seen?;
+    if seen.remote == *indexed {
+        return Some(0);
+    }
+    let since = match seen.behind_since {
+        Some(since) => since,
+        None => seen.checked_at,
+    };
+    Some(seconds_since(since, now))
+}
+
+/// `now - since`, at least 1.
+pub fn seconds_since(since: i64, now: i64) -> u64 {
+    let elapsed = now.saturating_sub(since);
+    if elapsed < 1 { 1 } else { elapsed as u64 }
+}
