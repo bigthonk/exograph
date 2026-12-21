@@ -364,7 +364,7 @@ The one open goal is constant time. Rattle has no relational constant-time or no
 
 - Proved:
   - The functional result, the limb bounds, termination, and the absence of panics.
-  - The ladder loop's trip count is fixed. Its invariant (`x25519-loop-step` in `proofs/Invariants.antt`) has `step ≤ 255`, and the measure 255 - step decreases on every pass. On exit, step = 255 for every scalar and u, and the state is `ladder_after … 255`: exactly 255 ladder steps.
+  - The ladder loop ends with the same counter for every input. Its invariant (the `loop-step` invariant of `x25519` in `proofs/Invariants.antt`) has `step ≤ 255`, and the measure 255 - step decreases on every pass. On exit, step = 255 for every scalar and u, and the state is `ladder_after … 255`, which is 255 ladder steps. That the loop makes exactly 255 passes also needs `step` to start at 0 and rise by 1 on each pass, which is read from the source.
   - The loop counters of `invert` (255 squarings), `cswap` (5 limbs), the field operations (5 or 8 passes) and the zero scan (32 bytes) are bounded the same way, by constants.
 - Facts about the source, checked by reading and not by the prover:
   - The ladder body has no branch. The scalar bit is taken with a shift and a mask; its byte index `(254 - step) / 8` depends only on the public counter.
@@ -402,9 +402,9 @@ grep -RnE 'fn fmt' library/std/src
 `Cong`, `Mod`: congruence modulo p, residues, `Inverts`. `PH`, `Pratt`, `Cert`, `Primes`, `Fermat`: pigeonhole, Lehmer's theorem, the certificate check, the certificate for p, then `inverts` and `lifts`. `Poly`, `Form`: identities and the curve equation. `Dbl`, `DblU`, `Close`, `Ord2`, `DblRep`: doubling. `Add`, `AddU`, `Chord`, `ChordU`, `ChordId`, `ChordEq`, `AddSq`, `ChordOn`, `Diff`, `AddRep`: differential addition and the chord. `Group`: the group law. `Ring`: the polynomial normalizer and `cancel-l`. `Euler`: nonsquares. `EdwId`, `MontId`: generated identities. `Edwards`: completeness and associativity of the Edwards law. `Phi`: the map to Edwards, `Assoc` for the curve and the twist. `Scalar`: the ladder invariant and the theorem. `Lib`, `Lemmas`, `Invariants`: the code's contracts.
 
 Where to split: the code is about 830 lines, but the hand-written proofs are about 8,400 lines, plus 0.76 MB of generated identities (`EdwId`, `MontId`), and they are reproved after any edit. Three pieces do not depend on the code and are the clean ones to move out:
-- the curve and group-law theory: `specs/Curve.antt`, and the proofs `Cong` through `Group`, `Edwards`, `MontId`, `EdwId` and `Phi`;
-- the normalizer `Ring`, which mentions p only as its modulus;
-- the number theory: `PH`, `Pratt` and `Cert`, which do not mention p, with `Primes` for p. The number theory belongs in a shared library once Rattle has a home for one; other crates (P-256 in exo_ecdsa) need the same Pratt check.
+- the number theory: `PH`, `Pratt` and `Cert`, which do not mention p, with `Primes` and `Fermat` for p;
+- the normalizer `Ring`, which uses p as its modulus and `fermat-p` for `cancel-l`;
+- the curve and group-law theory: `specs/Curve.antt`, and the proofs `Cong` through `Group`, then `Euler`, `EdwId`, `Edwards`, `MontId` and `Phi`. `Euler` and `Phi` use Fermat from the number theory. The number theory belongs in a shared library once Rattle has a home for one; other crates (P-256 in exo_ecdsa) need the same Pratt check.
 
 ## Public API
 
