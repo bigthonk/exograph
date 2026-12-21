@@ -258,9 +258,9 @@ depend on the proved crate `exo_json_rt`.
    answers only `status` when the tool set does not, `refused_means_no_author` reads
    `session_author`'s `refused` as no author, and `readable_order` sorts the readable
    vaults. `CURRENT_DIRECTORY`, `FIND_THIS_PROGRAM` and `NO_ADDRESS` hold the last
-   literal texts. `differential_client_registration_matches_the_twin` compares
+   literal messages. `differential_client_registration_matches_the_twin` compares
    `Launch::serve`, `shell_line` and `command_args` with the twin's own functions on
-   48 launches, `command_outcome` on 14 answers (including bytes that are not UTF-8),
+   48 launches, `command_outcome` on 14 answers and one that is not UTF-8,
    and `json_config_place` for each client on four systems, and checks the decisions.
    A planted `refuses_arguments` that refused every non-object failed its contract.
    As in item 9, the contracts prove that these functions return, and
@@ -413,8 +413,10 @@ crates whose roots are `.rs` files. Every message the commands give is built by 
 plain `#[total]` function. What is left in the dialect modules is IO, the conversions
 between the dialect values and `exo_json_rt`, the calls into the `.rs`-root crates,
 the field and key names those crates' error and value builders take (`"name"`,
-`"arguments"`, `"not_built"`), and small reads of dialect values, such as whether
-sync's report has `ok: true`.
+`"arguments"`, `"not_built"`), a few fixed words such as the credential states
+`live` and `revoked`, the default role `reader`, the code `internal` and
+`SERVER_NAME`, and small reads of dialect values, such as whether sync's report has
+`ok: true`.
 
 ## Library gaps
 
@@ -432,8 +434,8 @@ sync's report has `ok: true`.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 5,514 |
-| Tests (`tests.rt` and `differential.rt`) | 3,068 |
+| Code (`src/*.rt` without tests) | 5,512 |
+| Tests (`tests.rt` and `differential.rt`) | 3,074 |
 | Specs (`specs/*.antt`) | 1,787 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 

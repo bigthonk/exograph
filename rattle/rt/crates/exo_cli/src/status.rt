@@ -81,9 +81,7 @@ pub fn readable_vaults(config: &Config, caller: Option<&Caller>) -> Vec<String> 
         None => return Vec::new(),
     };
     match reach(&config.org, &caller.chain) {
-        Ok(reach) => {
-status_plan::readable_order(names(reach.read()))
-        }
+        Ok(reach) => status_plan::readable_order(names(reach.read())),
         Err(_) => Vec::new(),
     }
 }

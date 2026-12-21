@@ -1348,4 +1348,10 @@ fn differential_client_registration_matches_the_twin() {
     assert!(crate::seam::answered_here("status") && !crate::seam::answered_here("Status") && !crate::seam::answered_here("search"));
     assert!(crate::status_plan::refused_means_no_author("refused") && !crate::status_plan::refused_means_no_author("not_found"));
     assert!(crate::status_plan::readable_order(owned_list(&["team-b", "person-a", "team-a", "person-a"])) == owned_list(&["person-a", "person-a", "team-a", "team-b"]));
+    // Byte order, as the twin's `sort`: upper case before lower, `é` after `z`.
+    let mixed = owned_list(&["z", "é", "a", "B", "", "a-b", "a"]);
+    let mut twin_order = mixed.clone();
+    twin_order.sort();
+    assert!(crate::status_plan::readable_order(mixed) == twin_order);
+    assert!(twin_order == owned_list(&["", "B", "a", "a", "a-b", "z", "é"]));
 }
