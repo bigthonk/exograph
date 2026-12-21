@@ -1,0 +1,52 @@
+//! exo_x509_rt: the native Rattle rewrite of `//rust/crates/exo_x509` (issue #10). X.509
+//! certificates (RFC 5280) for the git transport's TLS client: parsing, the signature
+//! algorithms the transport accepts, and matching a host name against a certificate's
+//! subjectAltName (RFC 6125).
+//!
+//! It parses what server authentication needs and refuses what it cannot judge: an
+//! unknown critical extension, a duplicate extension, a signature or key algorithm
+//! outside the short list below, or anything that is not strict DER. Chain building and
+//! the trust store are `exo_trust`'s.
+//!
+//! What is proved (NOTES.md has the details):
+//! - the crate is `#![total]`: `parse`, `parse_algorithm`, `matches_dns_name` and
+//!   `matches_ip` never panic, always end and do no IO, on any input. Only
+//!   `verify_signature`, which calls the Rust-dialect crypto crates, is unconfined;
+//! - `parse` fails closed: a certificate it returns has no extension marked critical
+//!   other than the five it processes (`specs/Extensions.antt`, `CertFailsClosed`);
+//! - the DER reader reads exactly what the strict-DER spec `specs/Der.antt` says.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod cert;
+mod der;
+mod name;
+mod oids;
+mod sig;
+
+#[cfg(test)]
+mod tests;
+
+pub use cert::{
+    BasicConstraints, Certificate, Curve, GeneralName, KEY_USAGE_DIGITAL_SIGNATURE,
+    KEY_USAGE_KEY_CERT_SIGN, PublicKeyInfo, parse,
+};
+pub use name::{matches_dns_name, matches_ip};
+pub use sig::{SignatureAlgorithm, verify_signature};
+
+/// Why a certificate or a signature was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum X509Error {
+    /// Not strict DER, or not the structure RFC 5280 gives.
+    Malformed,
+    /// An algorithm, key type or curve outside the supported list.
+    Unsupported,
+    /// An extension marked critical that this crate does not process (RFC 5280,
+    /// section 4.2: such a certificate must be refused).
+    UnknownCriticalExtension,
+    /// The same extension appears twice.
+    DuplicateExtension,
+    /// The signature does not verify under the key.
+    BadSignature,
+}

@@ -1,0 +1,32 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_x509 (issue #10). The crate is called
+# exo_x509_rt so that its differential tests can link the Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_x509_rt",
+    deps = [
+        "@rattle//library/std",
+        # Only verify_signature calls these; parsing has its own DER reader (src/der.rt),
+        # since confined code can't call a crate whose root is a .rs file.
+        "//rust/crates/exo_ecdsa",
+        "//rust/crates/exo_hash",
+        "//rust/crates/exo_rsa",
+        "//rust/crates/exo_sha512",
+    ],
+    # The differential tests (src/tests/differential.rt) run the twin and exo_der on the
+    # same inputs.
+    test_deps = [
+        "//rust/crates/exo_der",
+        "//rust/crates/exo_x509",
+    ],
+    # The test vectors are `&str` constants (src/tests/vectors.rt).
+    const_eval = True,
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_x509_rt_test",
+    size = "medium",
+    crate = ":exo_x509_rt",
+)
