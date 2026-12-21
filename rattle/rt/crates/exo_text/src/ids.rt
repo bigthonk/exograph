@@ -176,10 +176,16 @@ pub fn put_ids(out: &mut Vec<u8>, ids: &[u64])
 ///
 /// `canonical`: a list that is read is ascending and is written back as exactly the
 /// bytes it was read from, so there is one spelling of each list.
+/// `round_trip`: the bytes [`put_ids`] writes for an ascending list are read back as
+/// that list. With `canonical`, the two functions are inverse to each other.
 #[total]
 pub fn get_ids(bytes: &[u8], section: Section) -> Result<Vec<u64>, RunError>
     ensures canonical {
         (xs : List ℕ) → result ≡ Ok xs → (twin.ascending xs ≡ true) × (twin.id_list xs ≡ bytes.now)
+    }
+    ensures round_trip {
+        (xs : List ℕ) → twin.ascending xs ≡ true → twin.fits64 xs ≡ true → twin.id_list xs ≡ bytes.now
+        → result ≡ Ok xs
     }
 {
     let mut ids: Vec<u64> = Vec::new();

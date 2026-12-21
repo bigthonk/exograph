@@ -62,3 +62,13 @@ ReadsAs (Some found) at r = r ≡ Ok (found.0, at + found.1)
 abbrev pub last_id : ℕ → List ℕ → ℕ
 last_id d [] = d
 last_id _ (x ∷ rest) = last_id x rest
+
+-- Every member is below 2 ^ 64: a list a `&[u64]` can hold.
+abbrev pub fits64 : List ℕ → Bool
+fits64 [] = true
+fits64 (x ∷ rest) = ltb x (2 ^ 64) && fits64 rest
+
+-- What an id list's bytes hold after the ids `ids`: the rest `ys`, as a whole list when
+-- `ids` is empty, and as gaps past the last of `ids` otherwise.
+abbrev pub id_tail : List ℕ → List ℕ → List ℕ
+id_tail ids ys = cond (eqb (length ids) 0) (id_list ys) (gaps (last_id 0 ids) ys)

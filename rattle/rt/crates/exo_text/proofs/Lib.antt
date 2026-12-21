@@ -7,15 +7,20 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_text_rt.crate.needs use
     ids-get_varint-returns-clause-round_trip-goal, ids-get_varint-returns-clause-canonical-goal,
-    ids-get_ids-loop-pos-preserved-goal, ids-get_ids-returns-clause-canonical-goal
+    ids-get_ids-loop-pos-preserved-goal, ids-get_ids-returns-clause-canonical-goal,
+    ids-get_ids-returns-in_err-value-clause-round_trip-goal, ids-get_ids-returns-in-None-clause-round_trip-goal,
+    ids-get_ids-returns-in-None-2-clause-round_trip-goal, ids-get_ids-returns-clause-round_trip-goal,
+    ids-get_ids-loop-pos-init-goal
 from Rattle.exo_text_rt.crate.proofs.Ids use
     varint-small, varint-big, reads-advances, reads-round-trip, reads-canonical, take-varint, id_list-snoc,
-    ascending-snoc, last_id-snoc, ascending-step, id_list-step
+    ascending-snoc, last_id-snoc, ascending-step, id_list-step, drop-tail, id_tail-empty, get_ids-next, id-is-next
 from std.List use append-nil, append_assoc
-from Rattle.exo_text_rt.specs.Ids use last_id, id_list
-from RattleGenerated.Prelude use Bool, List, Ok, cond, false, eqb, length, take, true, ℕ, ◌+◌, ◌≡◌, ◌≤◌, ◌<◌, ◌++◌, ◌∷◌, []
+from Rattle.exo_text_rt.specs.Ids use last_id, id_list, id_tail
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, ltb, refl, take, true, ℕ,
+    ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.Path use ap, sym, ◌∙◌
-from native.List use take-length
+from native.List use take-length, length-drop
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, varint-small, varint-big, drop_next, reads-advances, id_list-snoc, ascending-snoc, last_id-snoc)
 
@@ -34,6 +39,11 @@ ids-get_varint-returns-clause-canonical known v next got =
   , reads-canonical bytes known.args.pos v next known.read_varint.result reads
       (λ k x h. known.ranges.bytes-items k x h) got
   )
+
+pub ids-get_ids-loop-pos-init {𝓁} : ids-get_ids-loop-pos-init-goal {𝓁}
+ids-get_ids-loop-pos-init known =
+  let e : known.new-ids.result ≡ [] = known.new-ids.ensures.value in
+  rw e (omega, refl, refl, refl, λ xs _ _ _. (xs, refl))
 
 pub ids-get_ids-loop-pos-preserved {𝓁} : ids-get_ids-loop-pos-preserved-goal {𝓁}
 ids-get_ids-loop-pos-preserved known =
@@ -57,11 +67,75 @@ ids-get_ids-loop-pos-preserved known =
             way.in-Some-checked_add.is, way.id-is) in
         rw e m
     ] in
+  let lt : known.loop-pos.pos < length bytes = grind (known.loop-pos-test.is, known.len.ensures.value) in
   ( can.1
   , rw known.push.ensures.value (ascending-step ids v id inv.1 idc)
   , rw known.push.ensures.value (id_list-step bytes ids known.loop-pos.pos next v id inv.2 tk idc)
   , rw known.push.ensures.value (sym (last_id-snoc 0 id ids))
+  , λ xs asc fits whole.
+      let g = get_ids-next bytes ids xs known.loop-pos.pos known.get_varint-value.result lt inv.2 inv.4
+          known.get_varint-value.ensures.round_trip asc fits whole in
+      let vw : v ≡ cond (eqb (length ids) 0) g.0 (g.0 - last_id 0 ids - 1) = cc (sym known.in_ok-value.is ∙ g.4.1) in
+      let idy : id ≡ g.0 = id-is-next ids v g.0 id idc vw g.5 in
+      (g.1, rw (known.push.ensures.value, idy) g.2)
   )
+
+-- The three ways out of `get_ids`'s loop with an error cannot happen on the bytes of a list.
+pub ids-get_ids-returns-in_err-value-clause-round_trip {𝓁} : ids-get_ids-returns-in_err-value-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-in_err-value-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let lt : known.loop-pos.pos < length known.args.bytes.now = grind (known.loop-pos-test.is, known.len.ensures.value) in
+  let g = get_ids-next known.args.bytes.now known.loop-pos.ids xs known.loop-pos.pos known.get_varint-value.result lt
+      inv.2 inv.4 known.get_varint-value.ensures.round_trip asc fits whole in
+  absurd (cc (sym known.in_err-value.is ∙ g.4.1))
+
+pub ids-get_ids-returns-in-None-clause-round_trip {𝓁} : ids-get_ids-returns-in-None-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-in-None-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let ids = known.loop-pos.ids in
+  let lt : known.loop-pos.pos < length known.args.bytes.now = grind (known.loop-pos-test.is, known.len.ensures.value) in
+  let g = get_ids-next known.args.bytes.now ids xs known.loop-pos.pos known.get_varint-value.result lt
+      inv.2 inv.4 known.get_varint-value.ensures.round_trip asc fits whole in
+  let ne : eqb (length ids) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+  let below : last_id 0 ids < g.0 = g.5 ne in
+  let prev : known.loop-pos.prev ≡ last_id 0 ids = inv.3 in
+  let fits1 : known.loop-pos.prev + 1 < 2 ^ 64 = omega (prev, below, g.3) in
+  absurd (grind (known.checked_add.ensures.value, known.in-None.is, fits1))
+
+pub ids-get_ids-returns-in-None-2-clause-round_trip {𝓁} : ids-get_ids-returns-in-None-2-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-in-None-2-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let ids = known.loop-pos.ids in
+  let lt : known.loop-pos.pos < length known.args.bytes.now = grind (known.loop-pos-test.is, known.len.ensures.value) in
+  let g = get_ids-next known.args.bytes.now ids xs known.loop-pos.pos known.get_varint-value.result lt
+      inv.2 inv.4 known.get_varint-value.ensures.round_trip asc fits whole in
+  let ne : eqb (length ids) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+  let below : last_id 0 ids < g.0 = g.5 ne in
+  let prev : known.loop-pos.prev ≡ last_id 0 ids = inv.3 in
+  let above : known.in-Some.field-0 ≡ known.loop-pos.prev + 1 =
+      grind (known.checked_add.ensures.value, known.in-Some.is) in
+  let vw : known.in_ok-value.field-0.0 ≡ cond (eqb (length ids) 0) g.0 (g.0 - last_id 0 ids - 1) =
+      cc (sym known.in_ok-value.is ∙ g.4.1) in
+  let pick : cond (eqb (length ids) 0) g.0 (g.0 - last_id 0 ids - 1) ≡ g.0 - last_id 0 ids - 1 = rw ne refl in
+  let vw' : known.in_ok-value.field-0.0 ≡ g.0 - last_id 0 ids - 1 = vw ∙ pick in
+  let sum : known.in-Some.field-0 + known.in_ok-value.field-0.0 < 2 ^ 64 = omega (above, vw', prev, below, g.3) in
+  absurd (grind (known.checked_add-else-is_empty.ensures.value, known.in-None-checked_add.is, sum))
+
+pub ids-get_ids-returns-clause-round_trip {𝓁} : ids-get_ids-returns-clause-round_trip-goal {𝓁}
+ids-get_ids-returns-clause-round_trip known xs asc fits whole =
+  let inv = known.loop-pos.invariant in
+  let bytes = known.args.bytes.now in
+  let ids = known.loop-pos.ids in
+  let got = inv.4 xs asc fits whole in
+  let ended : known.loop-pos.pos ≡ length bytes = grind (inv.0, known.loop-pos-test) in
+  let dt : drop known.loop-pos.pos bytes ≡ id_tail ids got.0 =
+      drop-tail bytes ids xs got.0 known.loop-pos.pos inv.2 whole got.1 in
+  let n : length (drop known.loop-pos.pos bytes) ≡ length bytes - known.loop-pos.pos = length-drop known.loop-pos.pos bytes in
+  let m : length (drop known.loop-pos.pos bytes) ≡ length (id_tail ids got.0) = ap length dt in
+  let z : length (id_tail ids got.0) ≡ 0 = omega (n, m, ended) in
+  let nil : got.0 ≡ [] = id_tail-empty ids got.0 z in
+  let same : xs ≡ ids = got.1 ∙ ap (λ l. ids ++ l) nil ∙ append-nil ids in
+  rw same refl
 
 pub ids-get_ids-returns-clause-canonical {𝓁} : ids-get_ids-returns-clause-canonical-goal {𝓁}
 ids-get_ids-returns-clause-canonical known xs got =
