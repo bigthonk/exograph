@@ -144,7 +144,10 @@ export function evidenceEdge(from: NoteLoc, to: NoteLoc): Link {
 
 // ---- rendering with a session ----
 
-/** A client whose answers come from `answer`, recording every call it gets. */
+/**
+ * A client whose answers come from `answer`, recording every tool call it gets. The
+ * lineage reads no view route, so `get` refuses.
+ */
 export function scriptedClient(
   answer: (tool: ToolName, args: Record<string, unknown>) => unknown,
 ): ApiClient & { calls: Array<{ tool: ToolName; args: Record<string, unknown> }> } {
@@ -164,6 +167,7 @@ export function scriptedClient(
         return Promise.reject(error instanceof Error ? error : new Error(String(error)));
       }
     },
+    get: (route) => Promise.reject(new Error(`no answer for ${route}`)),
   };
 }
 
