@@ -1,7 +1,7 @@
 -- Known answers: the spec of specs/Ecdsa.antt, computed on the vectors of src/vectors.rt
 -- (OpenSSL's signatures and multiples of G, the Rust twin's record), gives OpenSSL's
 -- answers. Each fact is proved by computation (`refl`); a P-384 multiplication by a
--- full-size scalar is too long for one declaration, so it is computed in parts of 64
+-- full-size scalar is too long for one declaration, so it is computed in parts of 200
 -- ladder steps, joined by proofs/Ladder.antt. The code gives the same answers on the same
 -- vectors at run time (src/tests.rt, src/differential.rt). Written from src/vectors.rt
 -- by the script that NOTES.md describes.

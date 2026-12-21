@@ -1,6 +1,6 @@
 -- Two lemmas that let proofs/Kat.antt compute a scalar multiplication in parts. AnTT
 -- checks each declaration within 50,000,000 steps, and one P-384 multiplication of the
--- spec takes more, so Kat.antt proves each 64 steps of the ladder as a declaration of its
+-- spec takes more, so Kat.antt proves each 200 steps of the ladder as a declaration of its
 -- own and joins them with these.
 
 from Rattle.exo_ecdsa_rt.specs.Ecdsa use

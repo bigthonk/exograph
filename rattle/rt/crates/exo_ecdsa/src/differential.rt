@@ -139,8 +139,9 @@ fn twin_agrees_on_every_change_of_the_vectors() {
     assert_eq!(accepted, vectors::VALID.len());
 }
 
-/// Each one-byte change of each key: both crates refuse it, or accept it and agree on
-/// every vector signed by the original.
+/// Each one-bit change of each key: both crates refuse it, or both accept it and then
+/// agree on every vector of that curve. Keys of every length, the other curve's key, and
+/// coordinates equal to p, too.
 #[test]
 #[partial]
 #[unconfined]
@@ -156,13 +157,23 @@ fn twin_agrees_on_changed_keys() {
             Some(good) => good,
             None => panic!("no key"),
         };
+        let mut accepted = 0;
         for pos in 0..good.len() {
             for flip in [0x01u8, 0x04, 0x80] {
                 let mut t = good.clone();
                 t[pos] ^= flip;
-                keys(curve_of(curve), &t);
+                if let Some((native, rust)) = keys(curve_of(curve), &t) {
+                    accepted += 1;
+                    for (c, _, digest, sig) in vectors::VALID {
+                        if *c == curve {
+                            check_verify(&native, &rust, &h(digest), &h(sig));
+                        }
+                    }
+                }
             }
         }
+        // A one-bit change almost never leaves a point on the curve.
+        assert!(accepted <= 1);
         for len in 0..good.len() + 2 {
             let mut t = good.clone();
             t.resize(len, 0);
@@ -300,7 +311,7 @@ fn field_agrees_with_exo_bignum() {
                 assert_eq!(out(&f, &f.add(&a, &b)), modulus.to_be_bytes(&modulus.add(&ea, &eb)));
                 assert_eq!(out(&f, &f.sub(&a, &b)), modulus.to_be_bytes(&modulus.sub(&ea, &eb)));
                 assert_eq!(out(&f, &f.sub(&b, &a)), modulus.to_be_bytes(&modulus.sub(&eb, &ea)));
-                if round < 8 {
+                {
                     assert_eq!(
                         out(&f, &f.inverse_prime(&a)),
                         modulus.to_be_bytes(&modulus.inverse_prime(&ea))
@@ -335,6 +346,19 @@ fn field_agrees_with_exo_bignum() {
             assert_eq!(out(&f, &f.small(255)), modulus.to_be_bytes(&modulus.small(255)));
         }
     }
+}
+
+/// The errors print as the twin's do.
+#[test]
+#[partial]
+#[unconfined]
+fn errors_print_as_the_twin() {
+    assert_eq!(EcdsaError::BadKey.to_string(), exo_ecdsa::EcdsaError::BadKey.to_string());
+    assert_eq!(
+        EcdsaError::BadSignature.to_string(),
+        exo_ecdsa::EcdsaError::BadSignature.to_string()
+    );
+    assert_eq!(EcdsaError::BadKey.to_string(), "unacceptable ECDSA public key");
 }
 
 /// The plain big-endian value of a number in Montgomery form, in the modulus's length.

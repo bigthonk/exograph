@@ -7,10 +7,11 @@ contracts, AnTT specs and proofs (issue #10). Bazel target `//rt/crates/exo_ecds
 
 ## Proved (by `bazel build //rt/crates/exo_ecdsa`)
 
-- **Totality of everything.** The crate is `#![total]`: every function, `verify`,
-  `verify_raw`, `PublicKey::from_sec1` and `parse_signature` included, is proved not to
-  panic, overflow, divide by zero, shift too far, index or slice out of bounds, or run
-  forever, on every input. There is no run-time check behind any of it: an operator that
+- **Totality of the library.** The crate is `#![total]`: every library function,
+  `verify`, `verify_raw`, `PublicKey::from_sec1` and `parse_signature` included, is proved
+  not to panic, overflow, divide by zero, shift too far, index or slice out of bounds, or
+  run forever, on every input. (The test modules, `tests.rt`, `differential.rt` and
+  `vectors.rt`, are in the Rust dialect and `#[partial]`: a failing test panics.) There is no run-time check behind any of it: an operator that
   could go wrong would be a goal that the build refuses.
 - **Strict DER, exactly.** `parse_signature` (and the INTEGER reader under it) is proved
   to compute `specs.der_signature` (`specs/Der.antt`): it returns r and s exactly when the
@@ -77,7 +78,6 @@ answers on the same inputs, and to agree with the twin around them.
   steps. `exo_bignum` is a `test_dep`, the oracle for this arithmetic.
 - **`PublicKey` keeps the decoded point** in place of the encoding, so `verify_raw` has
   no `BadKey` case left (the twin decodes again and could, in principle, refuse there).
-- **No `Display` or `Error` impl for `EcdsaError`.** (See "Rattle library gaps".)
 - The scalars of `double_scalar_mul` are six limbs, 384 bits, top first: for P-256 the
   top 128 bits are zero and only double the point at infinity.
 
@@ -96,7 +96,24 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 
 - No lemmas on the value of a list of limbs (`limbs`) through `carrying_add`,
   `borrowing_sub` or `carrying_mul_add` chains, which a functional proof of the field would
-  need (above).
+  need (above). Searched with
+  `grep -RnE 'carrying_mul_add|borrowing_sub' library/core/specs library/core/proofs`
+  in Rattle's checkout: the hits are the proofs of those functions' own contracts (which
+  state exact results) and single-word uses; nothing states the value of a chain of them
+  over a list of limbs.
+- Every std API used exists and is total: `u64::carrying_add`, `borrowing_sub`,
+  `carrying_mul_add`, `wrapping_mul`, `wrapping_neg`, `wrapping_sub`, `wrapping_add`,
+  `to_be_bytes`, slice `split_at`, and `Display`/`Error` for the error type
+  (`grep -RnE 'fn (carrying_mul_add|borrowing_sub|to_be_bytes)\b' library/core/src`).
+- AnTT's step limit (50,000,000 a declaration, fixed in a crate) is below one P-384
+  multiplication of the spec, hence the parts in `proofs/Kat.antt`.
+
+## Size
+
+The library is about 550 lines of code (`lib.rt`, `der.rt`, `field.rt`, `point.rt`),
+under the thousand that `rattle/CONVENTIONS.md` asks for; the rest of `src/` is tests and
+vectors (about 900 lines). If it grows, `field.rt` is the clean split: a crate of its
+own, with the twin of `exo_bignum`'s tests.
 
 ## Files
 

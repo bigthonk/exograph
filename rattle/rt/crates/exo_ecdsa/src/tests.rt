@@ -202,9 +202,9 @@ fn keys_that_are_not_points_on_the_curve_are_refused() {
         vec![0x04; 97],
     ];
     for bytes in cases {
-        assert!(PublicKey::from_sec1(Curve::P256, &bytes).is_err());
+        assert_eq!(PublicKey::from_sec1(Curve::P256, &bytes).map(|_| ()), Err(EcdsaError::BadKey));
     }
-    assert!(PublicKey::from_sec1(Curve::P384, &good).is_err());
+    assert_eq!(PublicKey::from_sec1(Curve::P384, &good).map(|_| ()), Err(EcdsaError::BadKey));
     assert!(PublicKey::from_sec1(Curve::P256, &good).is_ok());
     assert_eq!(key(Curve::P256, vectors::P256_KEY).curve(), Curve::P256);
 }
