@@ -410,8 +410,8 @@ fn queries_and_plans_agree() {
 /// `literal` is `literal_folded` of the folded literal, and agrees with the twin's
 /// `literal`; `fold_str` keeps the number of characters and folds each one as
 /// `fold_char` does (its contract says so for ASCII); `query_words` gives the runs
-/// between breaks (the contract's `words_from`); and the literal and words plans accept
-/// every text that contains the query (the planner never under-selects), as the twin's do.
+/// between breaks (the contract's `words_from`); and the literal and words plans equal
+/// the twin's and accept a text that contains the query (the planner never under-selects).
 #[test]
 #[unconfined]
 fn folded_literals_and_words_agree() {

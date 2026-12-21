@@ -178,8 +178,9 @@ unclosed groups, nesting past the depth limit and broken `\p{`).
 
 ### The planner never under-selects
 
-A plan never demands a trigram that a matching line lacks (in words mode a line matches
-when it has every word): the index may over-select
+A plan never demands a trigram that a matching text lacks (a text matches a literal
+search when it contains the literal, and a words search when it contains every word,
+each on some line): the index may over-select
 candidates, but it never under-selects, and `verify` makes the final decision. This is
 proved for literal and words mode. Regex mode is conditional: see the open goals.
 
@@ -236,10 +237,11 @@ build checks.
 
 A false `ensures` planted next to `accepts_at`, `and`, `or`, `limited`, `literal_folded`,
 `literal` and both clauses of `plan` fails, so those contracts are not vacuous. The differential test `folded_literals_and_words_agree` checks
-the new pieces against the twin: `literal_folded(fold_str(s))` equals `literal(s)` and
-the twin's, `fold_str` keeps the number of characters and folds ASCII as `fold_char` does,
-and `query_words` equals a reference splitter and the twin's, on strings with non-ASCII,
-whitespace and control characters.
+the new pieces, on strings with non-ASCII, whitespace and control characters:
+`literal_folded(fold_str(s))` equals `literal(s)` and the twin's, `fold_str` keeps the
+number of characters and folds each one as `fold_char` does, `query_words` equals a
+reference splitter and the twin's, and the literal and words plans equal the twin's and
+accept (`accepts` and `accepts_folded`) a text with `s` inside it.
 
 Two limits:
 

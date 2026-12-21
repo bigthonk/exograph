@@ -15,7 +15,7 @@ from Rattle.exo_text_rt.crate.given use
     store-impl-Stack-S-new-given, store-run_file_name-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
-from Rattle.core.specs.Text.Utf8 use IsUtf8, encode_all
+from Rattle.core.specs.Text.Utf8 use encode_all
 from std.List use map
 from Rattle.exo_text_rt.specs.Store use decimal, ascii
 from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
