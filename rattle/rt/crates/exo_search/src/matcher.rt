@@ -639,8 +639,8 @@ impl Matcher {
     ///
     /// `lines`: every pair added carries `bit`, and its number is `specs.line_of text p`
     /// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some `p` where a
-    /// match of the expression starts: a character boundary of the text from which the
-    /// term's compiled program accepts the text up to some `e` (`specs.StartsMatch`,
+    /// match of the term's compiled program starts: a character boundary of the text
+    /// from which that program accepts the text up to some `e` (`specs.StartsMatch`,
     /// from `find_at_with`'s `boundaries` and `accepts` contracts). Not proved: that
     /// every line holding a match is reported (`find_at_with` is not proved leftmost).
     fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)

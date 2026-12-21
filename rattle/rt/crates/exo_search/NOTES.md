@@ -114,8 +114,11 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   boundary, and the term's compiled program accepts the text from `p` to some `e`
   (`exo_regex_rt`'s `specs.Accepts`: some run of the program from instruction 0 at `p`
   reaches a `Match` at `e`). That is the `boundaries` and `accepts` contracts of
-  `find_at_with`, carried from the match start to the reported line. So a line with
-  no match of the expression starting on it is never reported by `whole_pass`. For
+  `find_at_with`, carried from the match start to the reported line. So a line on
+  which no match of the term's compiled program starts is never reported by
+  `whole_pass`. (An expression that matches the empty string can report, at
+  `p = length text` after a final line feed, the line one past the last that
+  `str::lines` gives, as the twin does.) For
   `needle_pass`, `p ≤ length text` only, since `Needle::find` has bounds and no spec of
   what it finds. The line count is carried exactly through both loops:
   `count_line_feeds` is proved to be `specs.lf_count`, and the jump to the next line
@@ -130,6 +133,9 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **Functional correctness of needle search and word breaks.** `Needle::find` is proved
   in bounds, not proved to find the first match; `query_words` has no spec of word
   breaks. The differential tests compare them with the twin.
+- **The compiled program against the expression.** `exo_regex_rt` does not prove that
+  the compiled program accepts exactly what the expression means (its NOTES list it
+  as open), so this crate's soundness is against the program, and inherits that gap.
 - **Completeness of the passes, and the per-line passes.** `whole_pass` is proved
   sound against `exo_regex_rt` (every reported line holds a match start the program
   accepts), not complete: `find_at_with` is not proved to return the leftmost match,
