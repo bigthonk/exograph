@@ -1,0 +1,197 @@
+-- Lemmas about the definitions of specs/Lib.antt. They cite no goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, inl, inr, Option, Some, [], bit_xor, cond, eqb, false, length, refl, true, min, ℕ, ⊤, ◌%◌,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front, same_elements
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop,
+    length-replicate, lengths, replicate
+from std.Path use ap, sym, ◌∙◌
+from Rattle.exo_rsa_rt.specs use PssSalted, clear_top, pkcs1_block, pss_db, pss_limit, strip_zeros, xor_bytes
+
+-- ---- Lists
+
+-- Two lists of the same length that agree below it are equal.
+pub lists-agree : (a b : List ℕ) (n : ℕ) → length a ≡ n → length b ≡ n
+    → ((j : ℕ) → j < n → get_elem? a j ≡ get_elem? b j) → a ≡ b
+lists-agree a b n la lb each = same_elements a b (λ j.
+    let cases : (j < n) ⊎ (n ≤ j) = omega in
+    elim cases [
+      inl lt ↦ each j lt
+    | inr ge ↦ get_elem?-eq-none a (omega (la, ge)) ∙ sym (get_elem?-eq-none b (omega (lb, ge)))
+    ])
+
+-- An element that an index finds is what `get_or` gives there.
+pub get_or-of-at : (l : List ℕ) (i v d : ℕ) → get_elem? l i ≡ Some v → get_or l i d ≡ v
+get_or-of-at l i v d at = grind (at, get_elem?-eq-get_or l d (at_bound l i at))
+
+-- An index into what `drop` leaves.
+pub at-drop : (n : ℕ) (l : List ℕ) (t : ℕ) → get_elem? (drop n l) t ≡ get_elem? l (n + t)
+at-drop zero l t =
+    let same : t ≡ 0 + t = omega in
+    ap (λ q. get_elem? l q) same
+at-drop (suc n) [] t = refl
+at-drop (suc n) (x ∷ xs) t =
+    let same : suc (n + t) ≡ suc n + t = omega in
+    at-drop n xs t ∙ ap (λ q. get_elem? (x ∷ xs) q) same
+
+-- What a loop that pushes element `base + t` of `src` at each step knows after a push.
+pub pushed-at : (old new : List ℕ) (v : ℕ) (src : List ℕ) (base : ℕ)
+    → new ≡ old ++ [ v ]
+    → ((t : ℕ) → t < length old → get_elem? old t ≡ get_elem? src (base + t))
+    → get_elem? src (base + length old) ≡ Some v
+    → (length new ≡ length old + 1) × ((t : ℕ) → t < length new → get_elem? new t ≡ get_elem? src (base + t))
+pushed-at old new v src base pushed each last =
+    let len : length new ≡ length old + 1 = ap length pushed ∙ length-append old [ v ] in
+    (len, λ t lt.
+      let cases : (t < length old) ⊎ (length old ≤ t) = omega in
+      elim cases [
+        inl lo ↦ ap (λ l. get_elem? l t) pushed ∙ at_front old [ v ] t lo ∙ each t lo
+      | inr hi ↦
+          let at_end : t ≡ length old = omega (lt, len, hi) in
+          ap (λ l. get_elem? l t) pushed ∙ at_back old [ v ] t 0 (omega at_end)
+          ∙ sym (ap (λ q. get_elem? src (base + q)) at_end ∙ last)
+      ])
+
+-- ---- PKCS #1 v1.5
+
+pub pkcs1-length : (ps : ℕ) (p d : List ℕ) → length (pkcs1_block ps p d) ≡ ps + 3 + length p + length d
+pkcs1-length ps p d = grind (lengths)
+
+pub pkcs1-at-0 : (ps : ℕ) (p d : List ℕ) → get_elem? (pkcs1_block ps p d) 0 ≡ Some 0
+pkcs1-at-0 ps p d = refl
+
+pub pkcs1-at-1 : (ps : ℕ) (p d : List ℕ) → get_elem? (pkcs1_block ps p d) 1 ≡ Some 1
+pkcs1-at-1 ps p d = refl
+
+pub pkcs1-at-pad : (ps : ℕ) (p d : List ℕ) (i : ℕ) → 2 ≤ i → i < ps + 2
+    → get_elem? (pkcs1_block ps p d) i ≡ Some 255
+pkcs1-at-pad ps p d i low high =
+    at_back [ 0, 1 ] (replicate ps 255 ++ (0 ∷ (p ++ d))) i (i - 2) (omega low)
+    ∙ at_front (replicate ps 255) (0 ∷ (p ++ d)) (i - 2) (grind (length-replicate, high))
+    ∙ at_replicate ps (i - 2) 255 (omega (low, high))
+
+pub pkcs1-at-sep : (ps : ℕ) (p d : List ℕ) → get_elem? (pkcs1_block ps p d) (ps + 2) ≡ Some 0
+pkcs1-at-sep ps p d =
+    at_back [ 0, 1 ] (replicate ps 255 ++ (0 ∷ (p ++ d))) (ps + 2) ps omega
+    ∙ at_back (replicate ps 255) (0 ∷ (p ++ d)) ps 0 (grind (length-replicate))
+
+pub pkcs1-at-prefix : (ps : ℕ) (p d : List ℕ) (i : ℕ) → ps + 3 ≤ i → i < ps + 3 + length p
+    → get_elem? (pkcs1_block ps p d) i ≡ get_elem? p (i - ps - 3)
+pkcs1-at-prefix ps p d i low high =
+    at_back [ 0, 1 ] (replicate ps 255 ++ (0 ∷ (p ++ d))) i (i - 2) (omega low)
+    ∙ at_back (replicate ps 255) (0 ∷ (p ++ d)) (i - 2) (suc (i - ps - 3)) (grind (length-replicate, low))
+    ∙ at_front p d (i - ps - 3) (omega (low, high))
+
+pub pkcs1-at-digest : (ps : ℕ) (p d : List ℕ) (i : ℕ) → ps + 3 + length p ≤ i
+    → get_elem? (pkcs1_block ps p d) i ≡ get_elem? d (i - ps - 3 - length p)
+pkcs1-at-digest ps p d i low =
+    at_back [ 0, 1 ] (replicate ps 255 ++ (0 ∷ (p ++ d))) i (i - 2) (omega low)
+    ∙ at_back (replicate ps 255) (0 ∷ (p ++ d)) (i - 2) (suc (i - ps - 3)) (grind (length-replicate, low))
+    ∙ at_back p d (i - ps - 3) (i - ps - 3 - length p) (omega low)
+
+-- ---- PSS
+
+pub xor-length : (a b : List ℕ) → length (xor_bytes a b) ≡ min (length a) (length b)
+xor-length [] b = omega
+xor-length (x ∷ xs) [] = omega
+xor-length (x ∷ xs) (y ∷ ys) = grind (xor-length xs ys)
+
+pub xor-at : (a b : List ℕ) (i x y : ℕ) → get_elem? a i ≡ Some x → get_elem? b i ≡ Some y
+    → get_elem? (xor_bytes a b) i ≡ Some (bit_xor x y)
+xor-at [] _ _ _ _ ax _ = absurd (grind only (ax))
+xor-at (_ ∷ _) [] _ _ _ _ yb = absurd (grind only (yb))
+xor-at (u ∷ us) (v ∷ vs) zero x y ax yb = grind (ax, yb)
+xor-at (u ∷ us) (v ∷ vs) (suc i) x y ax yb = xor-at us vs i x y ax yb
+
+pub clear-length : (limit : ℕ) (a : List ℕ) → length (clear_top limit a) ≡ length a
+clear-length _ [] = refl
+clear-length _ (_ ∷ _) = refl
+
+pub clear-at-0 : (limit x : ℕ) (a : List ℕ) → get_elem? a 0 ≡ Some x
+    → get_elem? (clear_top limit a) 0 ≡ Some (x % limit)
+clear-at-0 _ _ [] ax = absurd (grind only (ax))
+clear-at-0 limit x (u ∷ us) ax = grind (ax)
+
+pub clear-at-suc : (limit i : ℕ) (a : List ℕ) → get_elem? (clear_top limit a) (suc i) ≡ get_elem? a (suc i)
+clear-at-suc _ _ [] = refl
+clear-at-suc _ _ (_ ∷ _) = refl
+
+pub clear-at-pos : (limit i : ℕ) (a : List ℕ) → 0 < i → get_elem? (clear_top limit a) i ≡ get_elem? a i
+clear-at-pos _ zero _ pos = absurd (omega pos)
+clear-at-pos limit (suc i) a _ = clear-at-suc limit i a
+
+pub db-length : (limit : ℕ) (a b : List ℕ) (n : ℕ) → n ≤ length a → n ≤ length b
+    → (n ≡ length a) ⊎ (n ≡ length b) → length (clear_top limit (xor_bytes a b)) ≡ n
+db-length limit a b n la lb which =
+    let both : length (clear_top limit (xor_bytes a b)) ≡ min (length a) (length b) =
+        clear-length limit (xor_bytes a b) ∙ xor-length a b in
+    elim which [
+      inl ia ↦ omega (both, ia, lb)
+    | inr ib ↦ omega (both, ib, la)
+    ]
+
+pub db-limit : (limit mod_bits : ℕ) (a b : List ℕ) → limit ≡ pss_limit mod_bits
+    → clear_top limit (xor_bytes a b) ≡ pss_db mod_bits a b
+db-limit limit mod_bits a b same = ap (λ l. clear_top l (xor_bytes a b)) same
+
+-- What PS || 0x01 || salt says of each byte.
+pub salted-zero : (db : List ℕ) (s : ℕ) (salt : List ℕ) (i : ℕ) → PssSalted db s salt
+    → i < length db - s - 1 → get_elem? db i ≡ Some 0
+salted-zero db s salt i salted lt =
+    ap (λ l. get_elem? l i) salted.2
+    ∙ at_front (replicate (length db - s - 1) 0) (1 ∷ salt) i (grind (length-replicate, lt))
+    ∙ at_replicate (length db - s - 1) i 0 lt
+
+pub salted-one : (db : List ℕ) (s : ℕ) (salt : List ℕ) → PssSalted db s salt
+    → get_elem? db (length db - s - 1) ≡ Some 1
+salted-one db s salt salted =
+    ap (λ l. get_elem? l (length db - s - 1)) salted.2
+    ∙ at_back (replicate (length db - s - 1) 0) (1 ∷ salt) (length db - s - 1) 0 (grind (length-replicate))
+
+pub salted-intro : (db : List ℕ) (s : ℕ) (salt : List ℕ)
+    → s + 1 ≤ length db
+    → length salt ≡ s
+    → ((i : ℕ) → i < length db - s - 1 → get_elem? db i ≡ Some 0)
+    → get_elem? db (length db - s - 1) ≡ Some 1
+    → ((t : ℕ) → t < length salt → get_elem? salt t ≡ get_elem? db (length db - s + t))
+    → PssSalted db s salt
+salted-intro db s salt fits len_salt zeros one each =
+    let ps = length db - s - 1 in
+    let front = replicate ps 0 in
+    let whole : length (front ++ (1 ∷ salt)) ≡ length db =
+        grind (length-append front (1 ∷ salt), length-replicate {A = ℕ} ps 0, len_salt, fits) in
+    (len_salt, fits, lists-agree db (front ++ (1 ∷ salt)) (length db) refl whole (λ i lt.
+      let cases : (i < ps) ⊎ (ps ≤ i) = omega in
+      elim cases [
+        inl lo ↦
+          zeros i lo
+          ∙ sym (at_front front (1 ∷ salt) i (grind (length-replicate {A = ℕ} ps 0, lo)) ∙ at_replicate ps i 0 lo)
+      | inr hi ↦
+          let cases2 : (i ≡ ps) ⊎ (ps + 1 ≤ i) = omega in
+          elim cases2 [
+            inl at_one ↦
+              ap (λ q. get_elem? db q) at_one ∙ one
+              ∙ sym (at_back front (1 ∷ salt) i 0 (grind (length-replicate {A = ℕ} ps 0, at_one)))
+          | inr past ↦
+              let t = i - ps - 1 in
+              let back : get_elem? (front ++ (1 ∷ salt)) i ≡ get_elem? salt t =
+                  at_back front (1 ∷ salt) i (i - ps) (grind (length-replicate {A = ℕ} ps 0, past))
+                  ∙ at_back [ 1 ] salt (i - ps) t (omega past) in
+              let index : i ≡ length db - s + t = omega (past, fits) in
+              ap (λ q. get_elem? db q) index ∙ sym (each t (omega (past, lt, len_salt, fits))) ∙ sym back
+          ]
+      ]))
+
+-- ---- The exponent
+
+pub strip-stops : (l : List ℕ) → ((length l ≡ 0) ⊎ ((v : ℕ) × (get_elem? l 0 ≡ Some v) × (v ≢ 0)))
+    → strip_zeros l ≡ l
+strip-stops [] _ = refl
+strip-stops (x ∷ xs) (inl empty) = absurd (omega empty)
+strip-stops (x ∷ xs) (inr found) =
+    let nonzero : eqb x 0 ≡ false = grind (found.1, found.2) in
+    ap (λ b. cond b (strip_zeros xs) (x ∷ xs)) nonzero

@@ -1,0 +1,273 @@
+//! The encoding checks of RSASSA-PKCS1-v1_5 (RFC 8017, section 9.2) and RSASSA-PSS
+//! (section 9.1.2), on bytes alone. They hold all of the padding logic of the two schemes:
+//! what is left in `lib.rt` is RSAVP1 (`exo_bignum`) and the hashes.
+//!
+//! Every function here is `#[total]`: it never panics, always ends and does no IO, on any
+//! input. Each `ensures` says exactly when it accepts, in terms of the AnTT definitions of
+//! `specs/Lib.antt`, which follow the RFC's text.
+
+use crate::Hash;
+
+ghost { from native.List use get_elem?, get_or };
+
+/// The DER `DigestInfo` header that comes before the digest in PKCS #1 v1.5
+/// (RFC 8017, section 9.2, note 1). All three are 19 bytes long.
+#[total]
+pub fn digest_info_prefix(hash: Hash) -> [u8; 19]
+    ensures { result ≡ specs.digest_info hash }
+{
+    match hash {
+        Hash::Sha256 => [
+            0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+            0x01, 0x05, 0x00, 0x04, 0x20,
+        ],
+        Hash::Sha384 => [
+            0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+            0x02, 0x05, 0x00, 0x04, 0x30,
+        ],
+        Hash::Sha512 => [
+            0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02,
+            0x03, 0x05, 0x00, 0x04, 0x40,
+        ],
+    }
+}
+
+/// Whether two byte strings are equal.
+#[total]
+pub fn bytes_equal(a: &[u8], b: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ (a.now ≡ b.now) }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// ---- PKCS #1 v1.5
+
+/// Byte `i` of 00 01 FF..FF 00 `prefix` `digest`, with `ps` bytes FF, a block of `k` bytes.
+#[total]
+fn pkcs1_byte(k: usize, ps: usize, prefix: &[u8], digest: &[u8], i: usize) -> u8
+    requires { (ps + 3 + length prefix.now + length digest.now ≡ k) × (i < k) }
+    ensures { get_elem? (specs.pkcs1_block ps prefix.now digest.now) i ≡ Some result }
+{
+    if i == 0 {
+        return 0x00;
+    }
+    if i == 1 {
+        return 0x01;
+    }
+    if i < ps + 2 {
+        return 0xff;
+    }
+    if i == ps + 2 {
+        return 0x00;
+    }
+    if i < ps + 3 + prefix.len() {
+        return prefix[i - ps - 3];
+    }
+    digest[i - ps - 3 - prefix.len()]
+}
+
+/// EMSA-PKCS1-v1_5 with step 4 of section 8.2.2: whether `em` is exactly
+/// 00 01 FF..FF 00 `prefix` `digest`, with at least eight FF. The whole block is compared,
+/// and nothing in it is parsed.
+#[total]
+pub fn pkcs1v15_encoded(em: &[u8], prefix: &[u8], digest: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.Pkcs1Encoded em.now prefix.now digest.now }
+{
+    let k = em.len();
+    // 3 bytes of framing and at least 8 of padding.
+    if k < 11 || k - 11 < prefix.len() || k - 11 - prefix.len() < digest.len() {
+        return false;
+    }
+    let ps = k - 3 - prefix.len() - digest.len();
+    let mut i = 0;
+    while i < k {
+        if em[i] != pkcs1_byte(k, ps, prefix, digest, i) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// ---- PSS
+
+/// emBits = modBits - 1, as section 8.1.2 step 2c sets it (0 for a modulus of 0 bits,
+/// which no key has).
+#[total]
+fn em_bits(mod_bits: usize) -> usize
+    ensures { result ≡ mod_bits - 1 }
+{
+    if mod_bits == 0 { 0 } else { mod_bits - 1 }
+}
+
+/// 8 emLen - emBits, the bits of the first byte of EM that must be zero, with
+/// emLen = ⌈emBits / 8⌉.
+#[total]
+pub fn pss_unused_bits(mod_bits: usize) -> usize
+    ensures { (result ≡ specs.pss_unused mod_bits) × (result < 8) }
+{
+    let bits = em_bits(mod_bits);
+    (8 - bits % 8) % 8
+}
+
+/// emLen = ⌈emBits / 8⌉.
+#[total]
+pub fn pss_em_len(mod_bits: usize) -> usize
+    ensures { result ≡ specs.pss_em_len mod_bits }
+{
+    let bits = em_bits(mod_bits);
+    bits / 8 + (bits % 8 + 7) / 8
+}
+
+/// 2^(8 - unused): a first byte is below this when its top `unused` bits are zero.
+#[total]
+fn top_limit(unused: usize) -> u32
+    requires { unused < 8 }
+    ensures { result ≡ 2 ^ (8 - unused) }
+{
+    match unused {
+        0 => 256,
+        1 => 128,
+        2 => 64,
+        3 => 32,
+        4 => 16,
+        5 => 8,
+        6 => 4,
+        _ => 2,
+    }
+}
+
+/// Steps 1 to 6 of EMSA-PSS-VERIFY, on the output of RSAVP1, which must be k = ⌈modBits / 8⌉
+/// bytes: where EM starts in `opened` (0, or 1 when emLen is a byte shorter than the modulus
+/// and the first byte is zero), after checking that emLen ≥ hLen + sLen + 2 with sLen = hLen,
+/// that EM ends in BC, and that the top 8 emLen - emBits bits of EM are zero.
+#[total]
+pub fn pss_split(opened: &[u8], mod_bits: usize, h_len: usize) -> Option<usize>
+    ensures some { (start : ℕ) → result ≡ Some start → specs.PssFramed opened.now mod_bits h_len start }
+    ensures none { result ≡ None → (start : ℕ) → ¬ specs.PssFramed opened.now mod_bits h_len start }
+{
+    if mod_bits == 0 {
+        return None;
+    }
+    let em_len = pss_em_len(mod_bits);
+    let len = opened.len();
+    if len != mod_bits / 8 + (mod_bits % 8 + 7) / 8 {
+        return None;
+    }
+    // I2OSP(m, emLen): EM is the whole opened value, or all of it but a first byte of zero.
+    if len < em_len || len - em_len > 1 {
+        return None;
+    }
+    let start = len - em_len;
+    if start == 1 && opened[0] != 0 {
+        return None;
+    }
+    if em_len < 2 || (em_len - 2) / 2 < h_len {
+        return None;
+    }
+    if opened[len - 1] != 0xbc {
+        return None;
+    }
+    if opened[start] as u32 >= top_limit(pss_unused_bits(mod_bits)) {
+        return None;
+    }
+    Some(start)
+}
+
+/// Byte `i` of DB = maskedDB ⊕ mask, with the top bits of the first byte cleared
+/// (step 9): `limit` is 2^(8 - unused).
+#[total]
+fn db_byte(masked_db: &[u8], mask: &[u8], limit: u32, i: usize) -> u8
+    requires { (i < length masked_db.now) × (i < length mask.now) × (0 < limit) × (limit ≤ 256) }
+    ensures { get_elem? (specs.clear_top limit (specs.xor_bytes masked_db.now mask.now)) i ≡ Some result }
+{
+    let x = masked_db[i] ^ mask[i];
+    if i == 0 {
+        return (x as u32 % limit) as u8;
+    }
+    x
+}
+
+/// Steps 8 to 10 of EMSA-PSS-VERIFY: DB = maskedDB ⊕ mask with its top bits cleared must be
+/// zeros, then 01, then a salt of `s_len` bytes, which is returned. `mask` is MGF1 of H,
+/// as long as `masked_db` (a longer one is cut to it).
+#[total]
+pub fn pss_salt(masked_db: &[u8], mask: &[u8], mod_bits: usize, s_len: usize) -> Option<Vec<u8>>
+    ensures some { (salt : List ℕ) → result ≡ Some salt → specs.PssSalted (specs.pss_db mod_bits masked_db.now mask.now) s_len salt }
+    ensures none { result ≡ None → (salt : List ℕ) → ¬ specs.PssSalted (specs.pss_db mod_bits masked_db.now mask.now) s_len salt }
+{
+    let n = if masked_db.len() < mask.len() { masked_db.len() } else { mask.len() };
+    if n < 1 || n - 1 < s_len {
+        return None;
+    }
+    let ps = n - 1 - s_len;
+    let limit = top_limit(pss_unused_bits(mod_bits));
+    let mut i = 0;
+    while i < ps {
+        if db_byte(masked_db, mask, limit, i) != 0 {
+            return None;
+        }
+        i += 1;
+    }
+    if db_byte(masked_db, mask, limit, ps) != 0x01 {
+        return None;
+    }
+    let mut salt = Vec::new();
+    let mut j = ps + 1;
+    while j < n {
+        salt.push(db_byte(masked_db, mask, limit, j));
+        j += 1;
+    }
+    Some(salt)
+}
+
+// ---- The public exponent
+
+/// `e` without its leading zero bytes.
+#[total]
+pub fn strip_leading_zeros(e: &[u8]) -> Vec<u8>
+    ensures { result ≡ specs.strip_zeros e.now }
+{
+    let mut start = 0;
+    while start < e.len() && e[start] == 0 {
+        start += 1;
+    }
+    let mut out = Vec::new();
+    let mut i = start;
+    while i < e.len() {
+        out.push(e[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Whether an exponent without leading zeros is odd and at least 3. A one-byte exponent
+/// of 1 is refused, and an empty one, and one with a leading zero byte.
+#[total]
+pub fn exponent_shape(e: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.ExponentShape e.now }
+{
+    if e.is_empty() {
+        return false;
+    }
+    if e[0] == 0 {
+        return false;
+    }
+    if e[e.len() - 1] % 2 != 1 {
+        return false;
+    }
+    if e.len() != 1 {
+        return true;
+    }
+    e[0] >= 3
+}

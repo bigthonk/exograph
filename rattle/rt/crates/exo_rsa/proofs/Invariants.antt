@@ -1,0 +1,84 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_xor, cond, eqb, false, length, refl, true, ℕ, ⊤, ◌%◌,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use drop, get_elem?, take
+from Rattle.exo_rsa_rt.crate.given use
+    emsa-bytes_equal-given, emsa-pkcs1v15_encoded-given, emsa-pss_salt-given,
+    emsa-strip_leading_zeros-given, mgf1-given
+from Rattle.exo_rsa_rt.specs use clear_top, pkcs1_block, pss_limit, strip_zeros, xor_bytes
+
+abbrev pub emsa-bytes_equal {𝓁} : emsa-bytes_equal-given {𝓁, _}
+emsa-bytes_equal = record {
+  loop-i = λ now.
+      (now.i ≤ length now.a.now)
+      × (length now.a.now ≡ length now.b.now)
+      × ((j : ℕ) → j < now.i → get_elem? now.a.now j ≡ get_elem? now.b.now j);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub emsa-pkcs1v15_encoded {𝓁} : emsa-pkcs1v15_encoded-given {𝓁, _}
+emsa-pkcs1v15_encoded = record {
+  loop-i = λ now.
+      (now.i ≤ now.k)
+      × (now.k ≡ length now.em.now)
+      × (now.ps + 3 + length now.prefix.now + length now.digest.now ≡ now.k)
+      × (length now.prefix.now + length now.digest.now + 11 ≤ now.k)
+      × ((j : ℕ) → j < now.i
+          → get_elem? now.em.now j ≡ get_elem? (pkcs1_block now.ps now.prefix.now now.digest.now) j);
+  loop-i-measure = λ now. now.k - now.i;
+}
+
+abbrev pub emsa-pss_salt {𝓁} : emsa-pss_salt-given {𝓁, _}
+emsa-pss_salt = record {
+  loop-i = λ now.
+      (now.i ≤ now.ps)
+      × (now.ps + 1 + now.s_len ≡ now.n)
+      × (now.n ≤ length now.masked_db.now)
+      × (now.n ≤ length now.mask.now)
+      × ((now.n ≡ length now.masked_db.now) ⊎ (now.n ≡ length now.mask.now))
+      × (now.limit ≡ pss_limit now.mod_bits)
+      × ((t : ℕ) → t < now.i
+          → get_elem? (clear_top now.limit (xor_bytes now.masked_db.now now.mask.now)) t ≡ Some 0);
+  loop-i-measure = λ now. now.ps - now.i;
+  loop-j = λ now.
+      (now.ps + 1 ≤ now.j)
+      × (now.j ≤ now.n)
+      × (now.ps + 1 + now.s_len ≡ now.n)
+      × (now.n ≤ length now.masked_db.now)
+      × (now.n ≤ length now.mask.now)
+      × ((now.n ≡ length now.masked_db.now) ⊎ (now.n ≡ length now.mask.now))
+      × (now.limit ≡ pss_limit now.mod_bits)
+      × ((t : ℕ) → t < now.ps
+          → get_elem? (clear_top now.limit (xor_bytes now.masked_db.now now.mask.now)) t ≡ Some 0)
+      × (get_elem? (clear_top now.limit (xor_bytes now.masked_db.now now.mask.now)) now.ps ≡ Some 1)
+      × (length now.salt ≡ now.j - (now.ps + 1))
+      × ((t : ℕ) → t < length now.salt
+          → get_elem? now.salt t
+              ≡ get_elem? (clear_top now.limit (xor_bytes now.masked_db.now now.mask.now)) (now.ps + 1 + t));
+  loop-j-measure = λ now. now.n - now.j;
+}
+
+abbrev pub emsa-strip_leading_zeros {𝓁} : emsa-strip_leading_zeros-given {𝓁, _}
+emsa-strip_leading_zeros = record {
+  loop-start = λ now.
+      (now.start ≤ length now.e.now)
+      × (strip_zeros (drop now.start now.e.now) ≡ strip_zeros now.e.now);
+  loop-start-measure = λ now. length now.e - now.start;
+  loop-i = λ now.
+      (now.start ≤ now.i)
+      × (now.i ≤ length now.e.now)
+      × (strip_zeros now.e.now ≡ drop now.start now.e.now)
+      × (length now.out ≡ now.i - now.start)
+      × ((t : ℕ) → t < length now.out → get_elem? now.out t ≡ get_elem? now.e.now (now.start + t));
+  loop-i-measure = λ now. length now.e - now.i;
+}
+
+abbrev pub mgf1 {𝓁} : mgf1-given {𝓁, _}
+mgf1 = record {
+  loop-out = λ now. length now.out ≤ now.len;
+  loop-j = λ now. length now.out ≤ now.len;
+}
