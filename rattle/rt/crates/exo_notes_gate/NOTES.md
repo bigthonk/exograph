@@ -30,7 +30,7 @@ gate now shows only indexes that passed every rule of `Index::seal`.
 | `out.rt` | the answers' types for lines, reads and links: `AuthorOut`, `By`, `Validity`, `SourceRef`, `PointerType`, `PointerOut`, `ObsLine`, `Superseded`, `ReadResult`, `LinkKind`, `CodeLoc`, `LinkEnd`, `Link`, `Group`, `Hit`; `name_of` | `name_of`'s result is a run of the identity (`Within`); otherwise each query's clause covers its answer |
 | `lines.rt` | `obs_line`, `superseded_by`, `author_out`, `line_by`, the line filters (`LineFilter`, `AuthorFilter`), `observations` (`LinePage`), `supersession_chain` (`Chain`, `ChainStep`) | every line answered is `LineOf`: its place, the places that supersede it, its anchors, author, sources, pointers and write are of rows the gate shows; every place of a chain is `Shown` |
 | `read.rt` | `read` (a note, or a span of it, with its anchors, superseded lines and, at `detailed`, its lines) | the place is admitted and is the note's, the text a run of the note's bound bytes (when they are UTF-8), every anchor a link row of that note (`AnchorIn`), every superseding place `Shown`, every line `LineOf` and in that note |
-| `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf` (an evidence link's code end is where its read-set row's target points, as `anchor::parse` reads it); keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
+| `links.rt` | `links` (`LinkSubject`), `links_walk` (`MAX_DEPTH`), `link_groups`, `link_groups_by_drift`, `line_texts`, `abbreviated_anchor`, `pin_anchor` | every link is `LinkOf` (an evidence link's code end is in the repository and at the path of the anchor its read-set row's target spells, as `anchor::parse` reads it); keys by author are `AuthorKey`; every line text is a `NoteSeen` note's |
 | `search.rt` | `search`, `search_partial`, `search_groups`, and with the caller's matchers `search_with`, `search_groups_with` (`Matcher`, `Literal`, `matchers`, `NoteQuery`); `rank_with` and `Ranking` (`sort`, `sort_by_share`, `truncate`, `page`, `Ranked`), `partial_floor`, `MAX_RANKED_HITS` | every hit is `HitOf`; every group key is `SearchKey` |
 | `msg.rt` | the messages' Rust `Debug` quoting and decimals, `str::trim`, place equality | none |
 | `tests.rt`, `tests/word_index.rt`, `tests/queries.rt`, `tests/lines.rt`, `tests/read.rt`, `tests/links.rt`, `tests/search.rt` | differential tests (Rust dialect) | proved safe and run by `rattle_test` |
@@ -234,14 +234,15 @@ module, no axiom.
      (`AnchorEnd`, `EndCols`): the columns of the same link row;
    - an evidence link is of a read-set row of a `WriteSeen` write, and when it ends in
      code, it ends in the repository and at the path of the anchor that row's target
-     spells (`KindEnd`, `EvidenceEnd`, `Spells`): what `exo_vault_rt`'s
+     spells (`KindEnd`, `EvidenceEnd`, `Spells`), and its row is a `code` or `commit`
+     read: what `exo_vault_rt`'s
      `anchor::parse` gives for the target (it is proved equal to its spec
      `parse_anchor`), handed the configured repository ids that are UTF-8, in order
      (`utf8_from`); the end of a `note` read is the note the row names, as a whole
      (its vault, path and pin). Planted bugs refused: an evidence end's repository
      set to its path; half of the configured ids skipped, when they are listed or
      when they are handed to the parser; a relation link given the kind `evidence`; a
-     `note` read parsed as an anchor;
+     `note` read parsed as an anchor, and a `tool` read;
    - its name is the type of a relation row of a `NoteSeen` note (`NameOf`), its
      anchor is `AnchorOf`, and its author is the actor and the kind of one author row
      of a `Visible` vault (`ByOf`; planted bug refused: the kind read from another
@@ -807,7 +808,7 @@ its codec against the twin's.
 | Code (`src/*.rt` without tests) | 6,365 |
 | Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,521 |
 | Specs (`specs/*.antt`) | 536 |
-| Proofs (`proofs/*.antt`) | 1,240 |
+| Proofs (`proofs/*.antt`) | 1,241 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test

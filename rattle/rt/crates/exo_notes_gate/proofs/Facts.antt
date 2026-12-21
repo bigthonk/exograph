@@ -157,7 +157,8 @@ pub texts-snoc : (xs : List (RefValue (List ℕ))) (s : RefValue (List ℕ)) →
 texts-snoc [] s = refl
 texts-snoc (x ∷ xs) s = ap (λ r. x.now ∷ r) (texts-snoc xs s)
 
--- A Bool that is not true is false.
+-- A Bool that is not true is false. (`exo_notes_rt` proves the same `not_true`, but a
+-- crate's proofs cannot import another crate's.)
 pub not-true : (x : Bool) → (x ≡ true → ⊥) → x ≡ false
 not-true true f = absurd (f refl)
 not-true false f = refl
