@@ -124,7 +124,9 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   `candidates` against the twin, and that every truncation, and every flip by `^1`
   or `^128`, of an encoded index is accepted or refused alike. The same flips are
   checked again after the run checksums are recomputed. `parse_run` is compared
-  with the twin on those damaged run bytes, including the error.
+  with the twin on those damaged run bytes, including the error kind. The twin's
+  `BadSum` and `BadIds` also name a section; this crate's errors do not, and the
+  test compares the kind only.
 
 ## Tests
 
@@ -217,7 +219,8 @@ differential tests against `//rust/crates/exo_notes`:
   The encoded bytes are the twin's bytes. Every truncation is decoded alike as
   written. Every flip by `^1` or `^128` is decoded alike, both as written and
   after the run's checksums are recomputed, and `parse_run` returns the twin's
-  result or the twin's error on those run bytes. A sound run of another kind, and
+  result or the twin's error kind on those run bytes. The section named by the
+  twin's `BadSum` and `BadIds` is not compared. A sound run of another kind, and
   a sound run with a removed id, are refused alike.
 - The run codec agrees with `exo_text::run` on the twin's varint values and
   refusals, id lists including `u64::MAX`, an id that overflows, `encode_run`
