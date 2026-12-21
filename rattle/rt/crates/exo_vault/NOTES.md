@@ -228,10 +228,13 @@ Each one is behaviour-preserving, and the differential tests check that.
 - **`Frontmatter`'s `Debug`** is written out (`debug_struct` with the two fields)
   instead of derived, so that it can be `#[partial]` under `#![total(derives)]`. The
   text is the derived one; the differential tests compare it with the twin's.
+- **`text::find_whitespace`** goes through `text::space_end`, which looks the bytes up
+  in a table of the whitespace characters' UTF-8 forms (`space_at`), where the twin
+  loops over `char_indices` and asks `char::is_whitespace`. `LineAnchors::at` uses it
+  as before.
 - **`anchor::parse`** reads bytes where the twin calls `str` methods:
-  `starts_with_bytes` and `get(7..)` for `strip_prefix(SCHEME)`, `text::space_end` (a
-  table of the whitespace characters' UTF-8 forms, `space_at`) for
-  `find(char::is_whitespace)`, `hash_at` for `split_once('#')`, and `get(..end)` then
+  `starts_with_bytes` and `get(7..)` for `strip_prefix(SCHEME)`, `space_end` for
+  `find_whitespace`, `hash_at` for `split_once('#')`, and `get(..end)` then
   `get(at + 1..)` for the raw text and the commit. `place_of` finds the id with
   `longest_id`, an index loop with `starts_with_bytes`, and trims slashes with
   `slashes_end`, where the twin uses `strip_prefix` and `trim_start_matches('/')`. The
@@ -359,7 +362,7 @@ twin. They are being closed in this order, one pull request each.
 |---|---|
 | Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,419 |
 | Contract clauses (`requires` / `ensures`) in that code | 216 |
-| Specs (`specs/*.antt`: anchors 266, scans 219, patterns 163, dates 149, the rest 51) | 848 |
+| Specs (`specs/*.antt`: anchors 268, scans 219, patterns 163, dates 149, the rest 51) | 850 |
 | Proofs (`proofs/*.antt`: hand answers and ruleset 965, invariants 401, anchors 357, the `FindLast` walk and runs 146, dates 58, words 51, line counting 51, line ids 10) | 2,039 |
 | Tests (ported tests, the pattern tests and `differential.rt`) | 4,469 |
 

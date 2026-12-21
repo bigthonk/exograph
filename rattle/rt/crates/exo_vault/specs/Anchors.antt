@@ -54,7 +54,8 @@ is_space xs = space_at xs 0
 
 -- ---- The commit: the last `@` that at least seven lowercase hex digits follow
 
--- The last `@` before `n` with at least seven digits after it, and their number.
+-- The last `@` before `n` with at least seven lowercase hex digits after it, and how many
+-- there are.
 abbrev pub marker_below : List ℕ → ℕ → Option (ℕ × ℕ)
 marker_below xs zero = None
 marker_below xs (suc k) =
@@ -133,7 +134,8 @@ longest_id txt (s ∷ rest) location best =
         (Some s) best)
 
 -- The repository id, whether it is a configured one, and the path, of a decoded place
--- with no empty segment. The path is what follows the id, without the `/` before it.
+-- with no empty segment. The path is what follows the id, without the `/`s before it
+-- (with no empty segment there is at most one).
 abbrev pub place_in : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option (List ℕ × Bool × List ℕ)
 place_in txt ids location =
     elim (longest_id txt ids location None) [
