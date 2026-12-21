@@ -969,7 +969,8 @@ its section's failed `..._generated_manifests`.
   alike, in `src/manifest_cases.rt`, written by the script of `cases.rt`), under the
   ten kinds' names and 24 more (under directories, the scopes a requirements file's
   name gives, names that are no manifest); text that is not UTF-8, a byte order mark,
-  and a requirements file of 4 MiB and one byte more; and the text of every `Error`.
+  and a requirements file at `MAX_PARSE_BYTES` and just past it; and the text of every
+  `Error`.
 - `same_rows_as_the_twin_on_every_prefix`: every prefix, at each character, of every
   case, as each kind.
 - `same_rows_as_the_twin_on_damaged_manifests`: 200 damaged copies (the `damage` of
