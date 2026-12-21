@@ -67,7 +67,9 @@ length (see Differences).
     string or `NONE`. A symbol's `file` is a file, its `parent` a symbol or `NONE`, its `kind`,
     `name` and `qname` strings and its `signature` a string or `NONE` (`specs.IdOrNone`). A
     site's `file` is a file, its `enclosing` a symbol or `NONE`, and its `kind` and `name`
-    strings. These are the checks the twin's `decode` makes (`id_ok`, `id_or_none_ok`).
+    strings. These are the range checks of the twin's `decode` (`id_ok`, `id_or_none_ok`).
+    `decode` checks more, which the invariant does not state: a record's `file` is the file
+    being read, and `parent` and `enclosing` lie in that file's own symbols.
 
   `Graph` also carries these:
   - `reverse`: `Ascends rev_off (length rev_src)`, `length rev_off = length syms + 1`, and
