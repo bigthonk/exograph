@@ -2,7 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 # The native Rattle rewrite of //rust/crates/exo_git (issue #10): object ids, loose
 # objects, commits, tags, trees, refs, the pack index, the pack parsers, the object
-# database, repository discovery, refs on disk and revisions. The crate is called
+# database, repository discovery, refs on disk, revisions and walks. The crate is called
 # exo_git_rt so that its differential tests can link the
 # Rust-dialect twin beside it.
 rattle_library(

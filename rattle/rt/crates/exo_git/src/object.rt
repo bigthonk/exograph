@@ -10,7 +10,7 @@ pub const MODE_SYMLINK: u32 = 0o120000;
 /// The mode of a submodule (0160000); its id names a commit of another repository.
 pub const MODE_GITLINK: u32 = 0o160000;
 /// The bits of a mode that say what kind of entry it is.
-const MODE_TYPE_MASK: u32 = 0o170000;
+pub(crate) const MODE_TYPE_MASK: u32 = 0o170000;
 
 /// Who and when, from an `author`, `committer` or `tagger` header.
 #[derive(Drop, Clone, Debug, PartialEq, Eq)]

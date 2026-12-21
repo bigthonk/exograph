@@ -1943,3 +1943,232 @@ fn repository_matches_the_twin() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[partial]
+#[unconfined]
+fn same_listing(
+    a: &Result<TreeListing, Error>,
+    b: &Result<exo_git::TreeListing, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.skipped_malformed, b.skipped_malformed, "{what} skipped");
+            assert_eq!(a.entries.len(), b.entries.len(), "{what} length");
+            for (x, y) in a.entries.iter().zip(b.entries.iter()) {
+                assert_eq!(x.path, y.path, "{what} path");
+                assert_eq!(x.mode, y.mode, "{what} mode");
+                assert!(same_oid(&x.oid, &y.oid), "{what} id");
+            }
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_changes(
+    a: &Result<Vec<Change>, Error>,
+    b: &Result<Vec<exo_git::Change>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "{what} length");
+            for (x, y) in a.iter().zip(b.iter()) {
+                assert_eq!(x.path, y.path, "{what} path");
+                assert_eq!(x.status.letter(), y.status.letter(), "{what} status");
+                assert_eq!(x.old.map(|id| id.to_hex()), y.old.map(|id| id.to_hex()), "{what} old");
+                assert_eq!(x.new.map(|id| id.to_hex()), y.new.map(|id| id.to_hex()), "{what} new");
+                assert_eq!(x.old_mode, y.old_mode, "{what} old mode");
+                assert_eq!(x.new_mode, y.new_mode, "{what} new mode");
+            }
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_tree_entry(
+    a: &Result<Option<TreeEntry>, Error>,
+    b: &Result<Option<exo_git::TreeEntry>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some(x)), Ok(Some(y))) => {
+            assert_eq!(x.name, y.name, "{what} name");
+            assert_eq!(x.mode, y.mode, "{what} mode");
+            assert!(same_oid(&x.oid, &y.oid), "{what} id");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn walks_match_the_twin() {
+    let root = std::env::temp_dir().join(format!("exo-git-rt-walk-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let git = root.join("repo");
+    write_repo(&git);
+    let mut ours = Repo::open(&git).expect("native walks");
+    let mut theirs = exo_git::Repo::open(&git).expect("twin walks");
+    let head = Oid::from_hex(fixtures::HEAD).unwrap();
+    let twin_head = exo_git::Oid::from_hex(fixtures::HEAD).unwrap();
+    let first = Oid::from_hex(fixtures::FIRST).unwrap();
+    let twin_first = exo_git::Oid::from_hex(fixtures::FIRST).unwrap();
+
+    same_listing(&ours.list_files(&head), &theirs.list_files(&twin_head), "list files");
+    same_listing(&ours.list_files(&first), &theirs.list_files(&twin_first), "list first");
+    let tree = ours.commit(&head).unwrap().tree;
+    let twin_tree = theirs.commit(&twin_head).unwrap().tree;
+    same_listing(&ours.list_tree(&tree), &theirs.list_tree(&twin_tree), "list tree");
+    match ours.list_files(&head) {
+        Ok(listed) => {
+            assert_eq!(listed.entries.len(), 2, "two files");
+            assert_eq!(listed.entries[0].path, b"dir/hello.txt");
+            assert_eq!(listed.entries[1].path, b"notes.txt");
+        }
+        Err(e) => panic!("list files: {e:?}"),
+    }
+
+    same_tree_entry(
+        &ours.entry_at(&head, b"notes.txt"),
+        &theirs.entry_at(&twin_head, b"notes.txt"),
+        "notes",
+    );
+    same_tree_entry(
+        &ours.entry_at(&head, b"dir//hello.txt/"),
+        &theirs.entry_at(&twin_head, b"dir//hello.txt/"),
+        "hello",
+    );
+    same_tree_entry(
+        &ours.tree_entry_at(&tree, b"missing"),
+        &theirs.tree_entry_at(&twin_tree, b"missing"),
+        "missing entry",
+    );
+    same_tree_entry(
+        &ours.entry_at(&head, b""),
+        &theirs.entry_at(&twin_head, b""),
+        "empty path",
+    );
+
+    same_changes(&ours.changes(&head, false), &theirs.changes(&twin_head, false), "head changes");
+    same_changes(&ours.changes(&first, false), &theirs.changes(&twin_first, false), "root changes");
+    same_changes(&ours.changes(&head, true), &theirs.changes(&twin_head, true), "skip gitlinks");
+    same_changes(
+        &ours.diff_commits(Some(&first), &head, false),
+        &theirs.diff_commits(Some(&twin_first), &twin_head, false),
+        "diff commits",
+    );
+    same_changes(
+        &ours.diff_commits(None, &head, false),
+        &theirs.diff_commits(None, &twin_head, false),
+        "diff from empty",
+    );
+    same_changes(
+        &ours.diff_trees(Some(&tree), Some(&tree), false),
+        &theirs.diff_trees(Some(&twin_tree), Some(&twin_tree), false),
+        "diff same tree",
+    );
+
+    match (
+        ours.first_parent_chain(&head, None, 10),
+        theirs.first_parent_chain(&twin_head, None, 10),
+    ) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.commits.len(), b.commits.len(), "chain length");
+            assert!(!a.truncated && !b.truncated && !a.reached_stop && !b.reached_stop, "chain flags");
+            for (x, y) in a.commits.iter().zip(b.commits.iter()) {
+                assert!(same_oid(x, y), "chain commit");
+            }
+            assert_eq!(a.commits[0].to_hex(), fixtures::HEAD);
+            assert_eq!(a.commits[1].to_hex(), fixtures::FIRST);
+        }
+        (a, b) => panic!("chain: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.first_parent_chain(&head, Some(&first), 10),
+        theirs.first_parent_chain(&twin_head, Some(&twin_first), 10),
+    ) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.reached_stop && b.reached_stop, "reached stop");
+            assert_eq!(a.commits.len(), 1, "stop leaves the older commit out");
+            assert_eq!(b.commits.len(), 1);
+        }
+        (a, b) => panic!("stopped chain: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.first_parent_chain(&head, None, 1),
+        theirs.first_parent_chain(&twin_head, None, 1),
+    ) {
+        (Ok(a), Ok(b)) => assert!(a.truncated && b.truncated && a.commits.len() == 1 && b.commits.len() == 1),
+        (a, b) => panic!("truncated chain: {a:?} vs {b:?}"),
+    }
+
+    match (
+        ours.ancestry(&[head], &[first], 10),
+        theirs.ancestry(&[twin_head], &[twin_first], 10),
+    ) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.truncated, b.truncated, "ancestry truncated");
+            assert_eq!(a.commits.len(), b.commits.len(), "ancestry length");
+            for (x, y) in a.commits.iter().zip(b.commits.iter()) {
+                assert!(same_oid(x, y), "ancestry commit");
+            }
+            assert_eq!(a.commits.len(), 1);
+            assert_eq!(a.commits[0].to_hex(), fixtures::HEAD);
+        }
+        (a, b) => panic!("ancestry: {a:?} vs {b:?}"),
+    }
+    match (ours.ancestry(&[head], &[], 10), theirs.ancestry(&[twin_head], &[], 10)) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.commits.len(), b.commits.len(), "full ancestry");
+            for (x, y) in a.commits.iter().zip(b.commits.iter()) {
+                assert!(same_oid(x, y), "full ancestry commit");
+            }
+        }
+        (a, b) => panic!("full ancestry: {a:?} vs {b:?}"),
+    }
+    match (ours.ancestry(&[head], &[], 1), theirs.ancestry(&[twin_head], &[], 1)) {
+        (Ok(a), Ok(b)) => assert!(a.truncated && b.truncated, "truncated ancestry"),
+        (a, b) => panic!("truncated ancestry: {a:?} vs {b:?}"),
+    }
+
+    match (
+        ours.is_ancestor(&first, &head, 10),
+        theirs.is_ancestor(&twin_first, &twin_head, 10),
+    ) {
+        (Ok(a), Ok(b)) => assert!(a && b, "first is an ancestor"),
+        (a, b) => panic!("ancestor: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.is_ancestor(&head, &first, 10),
+        theirs.is_ancestor(&twin_head, &twin_first, 10),
+    ) {
+        (Ok(a), Ok(b)) => assert!(!a && !b, "head is not an ancestor of first"),
+        (a, b) => panic!("not ancestor: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.is_ancestor(&head, &head, 0),
+        theirs.is_ancestor(&twin_head, &twin_head, 0),
+    ) {
+        (Ok(a), Ok(b)) => assert!(a && b, "a commit is its own ancestor"),
+        (a, b) => panic!("self ancestor: {a:?} vs {b:?}"),
+    }
+    match (
+        ours.is_ancestor(&first, &head, 0),
+        theirs.is_ancestor(&twin_first, &twin_head, 0),
+    ) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "ancestor limit"),
+        (a, b) => panic!("ancestor limit: {a:?} vs {b:?}"),
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
