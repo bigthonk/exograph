@@ -242,7 +242,7 @@ pub fn parse_signature(der) -> Option<(&[u8], &[u8])>;   // ensures: computes sp
 
 The library is about 680 lines of code (`lib.rt`, `der.rt`, `point.rt`), under the
 thousand that `rattle/CONVENTIONS.md` asks for; tests and vectors are about 1,000 lines.
-Specs are about 510 lines, proofs about 7,900 (of which `Kat.antt`, `Certs.antt` and
+Specs are about 510 lines, proofs about 7,800 (of which `Kat.antt`, `Certs.antt` and
 `AssocIds.antt`, generated, are 920, 450 and 2,950; primality and Fermat are about 570,
 the reduction of `mul` to repeated addition 85, associativity 820 besides its generated
 identities, the hypothesis-free clauses 80), and the solver's copy 2,840 (with its index).

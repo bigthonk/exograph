@@ -1,8 +1,8 @@
 -- Copyright 2026 Anthropic PBC
 -- SPDX-License-Identifier: Apache-2.0
 
--- A copy of the modules of AnTT's `solver` library (antt/lib/solver/src) that `ring` and
--- `combination` need, since a crate's proofs cannot mount that library.
+-- A copy of the modules of AnTT's `solver` library (antt/lib/solver/src) that `ring`, `ideal`
+-- and `combination` need, since a crate's proofs cannot mount that library.
 pub mod Algebra
 pub mod Exponent
 pub mod Facts
