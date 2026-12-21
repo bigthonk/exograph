@@ -105,6 +105,11 @@ from Rattle.exo_cli_rt.crate.needs use
 from Rattle.exo_cli_rt.crate.proofs.Init use found_fail, pass_all, pass_step
 from Rattle.exo_cli_rt.specs.Init use outcome_fails, rows_fail
 
+from Rattle.core.specs.Lemmas.Numbers.Decimal use last_digit
+from Rattle.core.specs.Numbers.Decimal use of_natural
+from Rattle.exo_cli_rt.crate.needs use serde_text-push_usize-returns-goal
+from native.Bool use ltb
+
 pub ruleset default_tactic = (auto)
 
 -- `rows_fail` finds a failing row: the list fails.
@@ -6800,3 +6805,38 @@ escaped-in_escaped_ranges-returns known =
     sym (scan_miss known.code.result known.loop-i.i past inv.1) ∙ rw known.code.is refl
 
 
+
+-- ---- Decimal numbers
+
+
+-- The front digits, then the last one as an ASCII character: the whole number.
+pub decimal_push :
+    (old mid new : List ℕ) (n : ℕ)
+    → mid ≡ old ++ cond (ltb n 10) [] (of_natural (n / 10))
+    → new ≡ mid ++ encode ((n % 10) + 48)
+    → new ≡ old ++ of_natural n
+decimal_push old mid new n front last =
+    let ascii : encode ((n % 10) + 48) ≡ [ (n % 10) + 48 ] = encode_ascii {c = (n % 10) + 48} omega in
+    let digit : [ (n % 10) + 48 ] ≡ [ 48 + (n % 10) ] = ap (λ k. [ k ]) omega in
+    last
+      ∙ ap (λ bytes. bytes ++ encode ((n % 10) + 48)) front
+      ∙ ap (λ bytes. (old ++ cond (ltb n 10) [] (of_natural (n / 10))) ++ bytes) (ascii ∙ digit)
+      ∙ append_assoc old (cond (ltb n 10) [] (of_natural (n / 10))) [ 48 + (n % 10) ]
+      ∙ ap (λ bytes. old ++ bytes) (sym (last_digit n))
+
+-- `push_usize` writes the digits before the last by calling itself, then the last.
+pub serde_text-push_usize-returns {𝓁} : serde_text-push_usize-returns-goal {𝓁}
+serde_text-push_usize-returns known =
+    let n = known.args.n in
+    let old = known.args.out.old in
+    let front : known.if-n-ge10.out ≡ old ++ cond (ltb n 10) [] (of_natural (n / 10)) =
+      elim known.if-n-ge10.branch [
+        inl way ↦
+          let c : cond (ltb n 10) [] (of_natural (n / 10)) ≡ of_natural (n / 10) =
+            grind (way.if-n-ge10.is) in
+          way.out-is ∙ way.push_usize.ensures.value ∙ ap (λ bytes. old ++ bytes) (sym c)
+      | inr way ↦
+          let c : cond (ltb n 10) [] (of_natural (n / 10)) ≡ [] = grind (way.if-n-ge10.is) in
+          way.out-is ∙ sym (append-nil old) ∙ ap (λ bytes. old ++ bytes) (sym c)
+      ] in
+    decimal_push old known.if-n-ge10.out known.args.out.new n front known.push.ensures.value

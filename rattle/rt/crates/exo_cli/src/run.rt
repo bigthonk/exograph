@@ -314,7 +314,7 @@ pub fn run_main<S: ToolSource, R: Runner + Drop, D: Shutdown + Drop, I: Read + D
     let command = match parsed {
         Ok(command) => command,
         Err(message) => {
-            print_err(err, &run_plan::usage_error(&message));
+            print_err(err, &run_plan::usage_error(&message, crate::args::USAGE));
             return exit::exit_code(true, false);
         }
     };

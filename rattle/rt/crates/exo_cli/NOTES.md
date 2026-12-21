@@ -14,12 +14,12 @@ for the differential tests (see "The tool seam").
 | `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
 | `clients.rt` | `Client`, `shell_quote`, `add_server`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, the failure texts, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::{serve,shell_line,json_entry}`, `serve_args`, `add_by_command`, `command_args`, `command_outcome`, `json_config_place`, `command_failed`, `could_not`, `refused_at`, `refused_json` and `add_server` and `json_error_text` are `#[total]`; the functions that look at the process, the file system or other programs are `#[unconfined]` |
 | `serde_text.rt` | the `serde_json` words for text that is not JSON | plain Rattle; every function `#[total]`; the scan only reads its input |
-| `fit.rt` | `fit_answer`, `fit_or_size`, and the 256 KiB cap | plain Rattle; every function `#[total]`; walks stop at depth 128 |
+| `fit.rt` | `fit_answer`, `fit_or_size`, and the 256 KiB cap | plain Rattle; every function `#[total]`; walks stop at depth 128; `fit_or_size` ensures `specs.FitsCap` on `Ok` |
 | `exit.rt` | `EXIT_OK`, `EXIT_FAILED`, `EXIT_USAGE`, `command_exit`, `exit_code`, `after_command` | plain Rattle; every function `#[total]`; `exit_code` ensures 2 exactly when the command line could not be read |
-| `init_plan.rt` | `RootStep`, `root_step`, `choose_person`, `people_names`, `selected_clients`, `ClientRow`, `rows_fail`, `InitReport`, `report`, and the messages of `init` | plain Rattle; every function `#[total]`; `root_step` is `Make` exactly when the root has no `exograph.toml`; `choose_person` ensures `specs.choose_person`; `report` ensures `failed ≡ specs.rows_fail` |
+| `init_plan.rt` | `RootStep`, `root_step`, `choose_person`, `people_names`, `selected_clients`, `ClientRow`, `rows_fail`, `InitReport`, `report`, and the messages of `init` | plain Rattle; every function `#[total]`; `root_step` is `Make` exactly when the root has no `exograph.toml`; `choose_person` ensures `specs.choose_person`; `report` ensures its text `≡ specs.report_text` and `failed ≡ specs.rows_fail`; `people_names` and the messages ensure their specs |
 | `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args`, `no_such_repository`, `readable_order`, `refused_means_no_author` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
-| `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`, `NO_ADDRESS`, `answered_here`, and the other messages and log lines of the servers | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
-| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, `refuses_arguments`, `person_identity`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins with the `--for` identities joined as `join(" > ")` joins them, `--agent` counts only without it, and with neither flag the result is `Nobody`; `joined_for` ensures `specs.joined_for`; `refuses_arguments` ensures `known ∧ ¬ is_object` |
+| `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`, `NO_ADDRESS`, `answered_here`, and the other messages and log lines of the servers | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds; every text ensures its spec |
+| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, `refuses_arguments`, `person_identity`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins with the `--for` identities joined as `join(" > ")` joins them, `--agent` counts only without it, and with neither flag the result is `Nobody`; `joined_for` ensures `specs.joined_for`; `refuses_arguments` ensures `known ∧ ¬ is_object`; `credential_json`, `with_token` and the lines ensure their specs |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | plain Rattle; the functions that touch the process, the file system, the clock or the network are `#[unconfined]` |
 | `twin_values.rt` | `value_to_rt`, `value_from_rt`, `map_to_rt`, `map_from_rt`, `caller_to_rt`, `caller_from_rt`, `tool_error_to_rt`, `tool_error_from_rt`, `request_id_to_rt` | `#![dialect(Rust)]`, `#[cfg(test)]`, every function `#[unconfined]`; only the tests call it |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
@@ -86,8 +86,8 @@ for the differential tests (see "The tool seam").
    The three walks recurse with a size of `128 - depth` and stop at depth 128. Loop
    invariants keep each index inside its map, list, or key list, keep the binary search
    ordered, and keep the shortening rounds and the list rounds inside their bounds.
-   `fit_or_size` cuts at 256 KiB and returns the size when the answer is still over.
-   `SessionTools::call` calls `fit_or_size` on the answer itself.
+   `fit_or_size` cuts at 256 KiB and returns the size when the answer is still over;
+   item 12 states the cap as a contract.
    `differential_fit_answer_matches_the_twin` cuts the same
    JSON with this crate and with the twin and requires the same cut flag and the same
    printed text. The corpus includes equal lists, a 300-byte content string of escapes
@@ -122,7 +122,8 @@ for the differential tests (see "The tool seam").
    the root lists it, else `Unclear`. `selected_clients` ensures that `--no-clients`
    selects none, and that no `--client` selects the four clients in the order Claude
    Code, Claude Desktop, Cursor, Codex. `report` builds the whole text `init` prints,
-   and ensures `result.failed ≡ specs.rows_fail named rows`: an `init` that returns a
+   and ensures `result.text ≡ specs.report_text …` (item 12) and
+   `result.failed ≡ specs.rows_fail named rows`: an `init` that returns a
    report has `failed` true exactly when a registration failed, or a client named with
    `--client` is not on this machine. An `init` that returns an error exits 1 too.
    `proofs/Init.antt` proves the search loop of `rows_fail` against that spec.
@@ -201,8 +202,7 @@ for the differential tests (see "The tool seam").
    twin writes it inside `SessionTools::call`), and `log_line`.
    `the_root_texts_are_trimmed_kept_once_and_longest_first` pins ties. A `without_root`
    that put the root back, and a sort that swapped equal lengths, each failed a test.
-   These tests are the evidence that the texts equal the twin's; the contracts only
-   prove that the functions return.
+   Each text also equals a spec (item 12); these tests tie the specs to the twin.
 10. **Which flags name the caller is decided in one total function, and `--as` wins.**
    `run_plan.rt` holds the decisions and texts of `run.rt`, and every function there is
    `#[total]`. `caller_flags` ensures: with `--as a`, the result is
@@ -225,7 +225,8 @@ for the differential tests (see "The tool seam").
    answer. `expires_at` is `checked_add`, so an `--expires` past the last second a clock
    holds is refused. The usage error, the error, `skipped` and output-failure lines,
    `--version`, `cannot start as`, and the `--expires` and `call` argument refusals are
-   built with `push_str`; `run.rt` no longer calls `format!`.
+   built with `push_str`; `run.rt` no longer calls `format!`. `credential_json` and
+   `with_token` equal specs (item 12).
    `differential_caller_of_matches_the_twin` compares `caller_of` with the twin's on 14
    flag sets on one root (7 callers, with the same chain and trust; 6 refusals, with the
    same code and text; and no caller). `differential_credential_json_matches_the_twin`
@@ -271,8 +272,45 @@ for the differential tests (see "The tool seam").
    48 launches, `command_outcome` on 14 answers and one that is not UTF-8,
    and `json_config_place` for each client on four systems, and checks the decisions.
    A planted `refuses_arguments` that refused every non-object failed its contract.
-   As in item 9, the contracts prove that these functions return, and
-   `refuses_arguments`' answer; that each text equals the twin's is tested, not proved.
+   Each text also equals a spec (item 12); these tests tie the specs to the twin.
+   `refuses_arguments` ensures its answer.
+
+12. **Every message, the `init` report and the credential JSON equal a spec, and a
+   session serves at most 256 KiB.**
+   - `specs/Texts.antt` writes each text as the twin's format string with its arguments
+     put in, and the builders ensure `result ≡ specs.NAME args`. That covers `run.rt`'s
+     lines (`cannot_start`, `agent_identity`, `person_identity`, `usage_error`,
+     `error_line`, `skipped_line`, `output_failed_line`, `version_line`, `too_far`,
+     `not_json`), `init`'s messages and `people_names`, every text in `seam.rt`,
+     `no_such_repository`, and the client failures (`command_failed`, `could_not`,
+     `refused_at`).
+   - The counts in `too_big_message`, `removed_line` and the report are
+     `Rattle.core.specs.Numbers.Decimal.of_natural`. `push_usize` is proved against it,
+     with one hand answer in `proofs/Lib.antt` (`decimal_push`, from core's
+     `last_digit`), and `push_decimal` now calls it.
+   - `usage_error` takes the usage text as an argument, because a spec cannot name a
+     `&str` constant of its own crate. `run.rt` passes `USAGE`.
+   - `report` ensures `result.text ≡ specs.report_text made root person named rows
+     connect repos`. That is the head line, the `Clients:` heading when there are rows,
+     one line per row (`row_text`), the restart or connect lines by `any_server`, and
+     the repositories line. The pieces are small total functions that return from each
+     branch. `rows_text` and `has_any_server` are `split_first` loops whose invariants
+     the default tactic proves.
+   - `credential_json` ensures `result ≡ specs.credential_json c state`
+     (`specs/Credential.antt`): an object, `map_of` the eight keys in the twin's order
+     and their values, with `null` for a missing time or parent. `with_token` ensures
+     that an object gains `token` by `exo_json_rt`'s `inserted`.
+   - `fit_or_size` ensures that on `Ok` the answer's compact JSON (`exo_json_rt`'s
+     `Shows`) is at most 262144 bytes long (`specs.FitsCap`). On `Err`, it gives the
+     length. `Shows` pins one text for an answer without floats, so there the
+     contract is the cap on what the server prints. A float's text is only bounded
+     by `exo_json_rt`'s `float_max`, so with floats the contract says less: some
+     printing fits. The code measures `to_vec`'s real output in both cases. `tools::served` is total: it sorts the keys, cuts, and refuses what is
+     still over. It ensures `FitsCap` of every answer it returns, and
+     `SessionTools::call` returns through it.
+   - Planted bugs that failed the build: a message with one space more
+     (`names_no_address`), `not installed` with two spaces, `revoked` and `parent`
+     swapped, and a cap of `ANSWER_MAX_BYTES + 1`.
 
 ## Open goals
 
@@ -298,21 +336,20 @@ which this crate does not state as contracts:
   is not a contract: `exo_json_rt` has no spec that a shortened string, a list prefix,
   or an unchanged location can be stated against. The ported tests and
   `differential_fit_answer_matches_the_twin` check the twin's cuts.
-- `SessionTools::call` serves at most 256 KiB, and no error names the root.
-  `fit_or_size` returns `Err` when the fitted size is over 262144, and `call` turns that
-  into the twin's error. `call` is unconfined, so the 256 KiB claim is the ported
-  session test, not a contract. `without_root` is `#[total]`; that its result names no
-  root is not a contract either (a root such as `root`, from `--root root`, overlaps the
+- No error names the root. `without_root` is `#[total]`; that its result names no
+  root is not a contract (a root such as `root`, from `--root root`, overlaps the
   mark itself), and the differential test compares it with the twin's.
 - `selected_clients` with `--client` keeps the names given, in order, and drops the
-  unknown ones; `report`'s text is the twin's; `people_names` lists the people or says
-  `no person`. Those are tests, not contracts. The contracts cover the `--no-clients`
+  unknown ones. That is a test, not a contract. The contracts cover the `--no-clients`
   and the all-clients cases, and `failed`.
 - `init` on an existing root writes nothing under it. `root_step` proves the decision,
   and `init` writes the config only in the `Make` arm. `init` is unconfined, so the
   claim about the whole command (that `open_root`, `Config::load` and the client
   registration write nothing under the root) is the ported test
-  `init_on_an_existing_root_writes_nothing_under_it`, not a contract. A home inside
+  `init_on_an_existing_root_writes_nothing_under_it`, not a contract. Rattle cannot
+  state it yet: a function's limit (`limited_to`) bans kinds of operation (system calls,
+  panics, spawns), not writes to some paths, and reading the config is a system call
+  too. A home inside
   the root would put a client's config under it; the twin does the same.
 - `repo_glob_match` equals the twin's matcher. `status_plan.rt` proves that the
   matcher returns, not what it answers. exo_search_rt proves the same `segment_match`
@@ -322,9 +359,7 @@ which this crate does not state as contracts:
   members and their order are checked by `differential_status_matches_the_twin` and
   the ported status test, not by a contract. `status` and `run` in `status.rt` are
   unconfined, so that the whole command returns is shown by those tests, not proved.
-- `credential_json` is the twin's. It is `#[total]`, so it returns; the members and
-  their order are checked by `differential_credential_json_matches_the_twin`, not by a
-  contract. `caller_of` is unconfined: that it refuses every chain `exo_access_rt` refuses
+- `caller_of` is unconfined: that it refuses every chain `exo_access_rt` refuses
   is the differential test; `caller_flags` proves which flags it reads and the chain
   text it hands on.
 - The matcher is now in three crates (exo_search_rt, exo_history_rt, and here). A
@@ -486,10 +521,10 @@ sync's report has `ok: true`.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 5,433 |
-| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,434 |
-| Specs (`specs/*.antt`) | 1,787 |
-| Proofs (`proofs/*.antt`) | 10,927 |
+| Code (`src/*.rt` without tests) | 5,700 |
+| Tests (`tests.rt`, `differential.rt` and `twin_values.rt`) | 3,441 |
+| Specs (`specs/*.antt`) | 2,110 |
+| Proofs (`proofs/*.antt`) | 10,999 |
 
 The crate is over the conventions' thousand lines. The clean split is the total parser
 (`args`, `Client`, `shell_quote`) and the command shell.

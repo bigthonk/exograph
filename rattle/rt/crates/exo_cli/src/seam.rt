@@ -124,7 +124,9 @@ pub fn take_line(line: &mut Vec<u8>, byte: u8) -> Option<Vec<u8>> {
 
 /// One line of a server's log: `exograph: `, the text, a line end.
 #[total]
-pub fn log_line(text: &str) -> String {
+pub fn log_line(text: &str) -> String
+    ensures { result ≡ specs.log_line text.now }
+{
     let mut whole = String::new();
     whole.push_str(LOG_PREFIX);
     whole.push_str(text);
@@ -134,7 +136,9 @@ pub fn log_line(text: &str) -> String {
 
 /// The first line the stdio server logs.
 #[total]
-pub fn serving_line(root: &str, role: &str) -> String {
+pub fn serving_line(root: &str, role: &str) -> String
+    ensures { result ≡ specs.serving_line root.now role.now }
+{
     let mut out = String::from("serving ");
     out.push_str(root);
     out.push_str(" as ");
@@ -145,7 +149,9 @@ pub fn serving_line(root: &str, role: &str) -> String {
 
 /// The refusal of a tool no tool set answered.
 #[total]
-pub fn not_built_message(name: &str) -> String {
+pub fn not_built_message(name: &str) -> String
+    ensures { result ≡ specs.not_built_message name.now }
+{
     let mut out = String::from("the ");
     out.push_str(name);
     out.push_str(" tool is not built into this exograph binary yet: this build answers status and nothing else");
@@ -154,7 +160,9 @@ pub fn not_built_message(name: &str) -> String {
 
 /// The refusal of an answer that is still over the cap after every cut.
 #[total]
-pub fn too_big_message(size: usize) -> String {
+pub fn too_big_message(size: usize) -> String
+    ensures { result ≡ specs.too_big_message size }
+{
     let mut out = String::from("the answer is ");
     push_decimal(&mut out, size);
     out.push_str(" bytes of JSON even with its text and lists cut, more than the ");
@@ -165,7 +173,9 @@ pub fn too_big_message(size: usize) -> String {
 
 /// `--http` that is not an address; `why` is what the resolver said.
 #[total]
-pub fn not_an_address(addr: &str, why: &str) -> String {
+pub fn not_an_address(addr: &str, why: &str) -> String
+    ensures { result ≡ specs.not_an_address addr.now why.now }
+{
     let mut out = quote_debug(addr);
     out.push_str(" is not an address: ");
     out.push_str(why);
@@ -174,7 +184,9 @@ pub fn not_an_address(addr: &str, why: &str) -> String {
 
 /// `--http` that names no address.
 #[total]
-pub fn names_no_address(addr: &str) -> String {
+pub fn names_no_address(addr: &str) -> String
+    ensures { result ≡ specs.names_no_address addr.now }
+{
     let mut out = quote_debug(addr);
     out.push_str(" names no address");
     out
@@ -183,7 +195,9 @@ pub fn names_no_address(addr: &str) -> String {
 /// An address that is not loopback, without `--allow-remote`. `shown` is the address
 /// as the twin prints it.
 #[total]
-pub fn not_loopback(shown: &str) -> String {
+pub fn not_loopback(shown: &str) -> String
+    ensures { result ≡ specs.not_loopback shown.now }
+{
     let mut out = String::from(shown);
     out.push_str(" is not a loopback address; pass --allow-remote to serve on it, and terminate TLS in front of the server");
     out
@@ -191,7 +205,9 @@ pub fn not_loopback(shown: &str) -> String {
 
 /// An `--allowed-host` value that is not a host.
 #[total]
-pub fn not_a_host(value: &str) -> String {
+pub fn not_a_host(value: &str) -> String
+    ensures { result ≡ specs.not_a_host value.now }
+{
     let mut out = quote_debug(value);
     out.push_str(" is not a host name, IP address or host:port");
     out
@@ -199,7 +215,9 @@ pub fn not_a_host(value: &str) -> String {
 
 /// The tool schemas of the contract could not be read.
 #[total]
-pub fn schemas_unreadable(why: &str) -> String {
+pub fn schemas_unreadable(why: &str) -> String
+    ensures { result ≡ specs.schemas_unreadable why.now }
+{
     let mut out = String::from("the tool schemas could not be read: ");
     out.push_str(why);
     out
@@ -207,7 +225,9 @@ pub fn schemas_unreadable(why: &str) -> String {
 
 /// The stdio service stopped on a read or write error.
 #[total]
-pub fn service_stopped(why: &str) -> String {
+pub fn service_stopped(why: &str) -> String
+    ensures { result ≡ specs.service_stopped why.now }
+{
     let mut out = String::from("the MCP service stopped: ");
     out.push_str(why);
     out
@@ -215,7 +235,9 @@ pub fn service_stopped(why: &str) -> String {
 
 /// What failed when no address of `--http` could be bound.
 #[total]
-pub fn listen_on(addr: &str) -> String {
+pub fn listen_on(addr: &str) -> String
+    ensures { result ≡ specs.listen_on addr.now }
+{
     let mut out = String::from("listen on ");
     out.push_str(addr);
     out
@@ -223,7 +245,9 @@ pub fn listen_on(addr: &str) -> String {
 
 /// The log line after `removed` expired exchanged credentials were removed.
 #[total]
-pub fn removed_line(removed: usize) -> String {
+pub fn removed_line(removed: usize) -> String
+    ensures { result ≡ specs.removed_line removed }
+{
     let mut out = String::from("removed ");
     push_decimal(&mut out, removed);
     out.push_str(" expired exchanged credentials");
@@ -232,7 +256,9 @@ pub fn removed_line(removed: usize) -> String {
 
 /// The first line the HTTP server logs. `local` is the bound address.
 #[total]
-pub fn http_serving_line(root: &str, role: &str, local: &str) -> String {
+pub fn http_serving_line(root: &str, role: &str, local: &str) -> String
+    ensures { result ≡ specs.http_serving_line root.now role.now local.now }
+{
     let mut out = String::from("serving ");
     out.push_str(root);
     out.push_str(" as ");
@@ -245,7 +271,9 @@ pub fn http_serving_line(root: &str, role: &str, local: &str) -> String {
 
 /// The log line when the signal `name` stops the HTTP server.
 #[total]
-pub fn stopping_line(name: &str) -> String {
+pub fn stopping_line(name: &str) -> String
+    ensures { result ≡ specs.stopping_line name.now }
+{
     let mut out = String::from(name);
     out.push_str(": stopping");
     out

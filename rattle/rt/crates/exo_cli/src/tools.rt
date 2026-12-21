@@ -248,6 +248,27 @@ impl<S: ToolSet> SessionTools<S> {
     }
 }
 
+/// What a session serves for a tool's answer: its keys sorted, then cut to the cap; an
+/// answer still over the cap after every cut is refused with its size.
+#[total]
+pub fn served(answer: Value) -> ToolResult
+    ensures {
+        elim result [
+          | Ok value ↦ specs.FitsCap value
+          | Err _ ↦ ⊤
+        ]
+    }
+{
+    let mut answer = answer;
+    // Sorted first: the cut walks the answer in key order, as the reference does.
+    answer.sort_all_keys();
+    match fit::fit_or_size(&mut answer) {
+        Ok(()) => Ok(answer),
+        // Nothing left to cut: locations alone fill the cap. Nothing is served.
+        Err(size) => Err(ToolError::invalid("arguments", &crate::seam::too_big_message(size))),
+    }
+}
+
 impl<S: ToolSet> Tools for SessionTools<S> {
     #[unconfined]
     fn catalog(&self) -> &Catalog {
@@ -256,16 +277,9 @@ impl<S: ToolSet> Tools for SessionTools<S> {
 
     #[unconfined]
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
-        let mut answer = match self.run(name, args, caller, context) {
-            Ok(answer) => answer,
-            Err(e) => return Err(public_error(e, &self.roots)),
-        };
-        // Sorted first: the cut walks the answer in key order, as the reference does.
-        answer.sort_all_keys();
-        match fit::fit_or_size(&mut answer) {
-            Ok(()) => Ok(answer),
-            // Nothing left to cut: locations alone fill the cap. Nothing is served.
-            Err(size) => Err(ToolError::invalid("arguments", &crate::seam::too_big_message(size))),
+        match self.run(name, args, caller, context) {
+            Ok(answer) => served(answer),
+            Err(e) => Err(public_error(e, &self.roots)),
         }
     }
 }

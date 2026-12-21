@@ -1264,7 +1264,7 @@ fn load_native(root: &std::path::Path, id: &str) -> exo_access_rt::Credential {
 fn the_run_lines_are_the_twins() {
     use crate::run_plan::*;
     for text in ["", "no command given", "unknown command \"index\"", "é\n"] {
-        assert!(usage_error(text) == format!("exograph: {text}\n\n{}", exo_cli::USAGE));
+        assert!(usage_error(text, crate::args::USAGE) == format!("exograph: {text}\n\n{}", exo_cli::USAGE));
         assert!(error_line(text) == format!("exograph: {text}\n"));
         assert!(skipped_line(text) == format!("exograph: skipped: {text}\n"));
         assert!(output_failed_line(text) == format!("exograph: could not write the output: {text}\n"));
