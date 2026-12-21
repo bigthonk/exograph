@@ -542,9 +542,8 @@ pub fn count_lines(bytes: &[u8]) -> u64
     if pending { newlines + 1 } else { newlines }
 }
 
-#[unconfined]
-#[partial]
-fn sym_fact(sym: exo_syntax::Sym) -> SymFact {
+#[total]
+fn sym_fact(sym: exo_syntax_rt::Sym) -> SymFact {
     let (doc_start, doc_end) = match sym.doc {
         Some((start, end)) => (Some(start), Some(end)),
         None => (None, None),
@@ -565,40 +564,8 @@ fn sym_fact(sym: exo_syntax::Sym) -> SymFact {
     }
 }
 
-#[unconfined]
-#[partial]
-fn twin_ref_fact(reference: exo_syntax::Ref) -> RefFact {
-    RefFact {
-        local_id: reference.local_id,
-        kind: String::from(reference.kind.as_str()),
-        name: reference.name,
-        enclosing: reference.enclosing,
-        line: reference.line,
-        start_byte: reference.start_byte,
-        end_byte: reference.end_byte,
-    }
-}
-
 /// The reference's `MAX_PARSE_BYTES`: larger contents are not read as interfaces.
 const MAX_IFACE_BYTES: usize = 4 * 1024 * 1024;
-
-#[unconfined]
-#[partial]
-fn twin_api_fact(api: exo_syntax::Api) -> ApiFact {
-    ApiFact {
-        local_id: api.local_id,
-        kind: String::from(api.kind),
-        role: String::from(api.role),
-        name: api.name,
-        method: match api.method {
-            Some(method) => Some(String::from(method)),
-            None => None,
-        },
-        source: String::from(api.source),
-        sym: api.sym,
-        line: api.line,
-    }
-}
 
 #[total]
 fn ref_fact(reference: exo_syntax_rt::Ref) -> RefFact {
@@ -648,15 +615,15 @@ fn dep_fact(dep: exo_syntax_rt::Dep) -> DepFact {
 /// makes it panic. A content that is not text has no parser and no rows, whatever its
 /// path. A language or a manifest format that `exo_syntax` does not read is recorded as
 /// such, without rows.
-#[unconfined]
-#[partial]
+#[total]
 pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
     ensures size { result.meta.size ≡ length bytes.now }
 {
     let size = bytes.len() as u64;
     let class = classify(bytes, options.max_text_bytes);
-    if class != TextClass::Text {
-        return Record::not_text(size, class);
+    match class {
+        TextClass::Text => {}
+        _ => return Record::not_text(size, class),
     }
     let shebang = shebang_lang(bytes);
     let how = recipe(path, shebang);
@@ -677,32 +644,26 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
         apis: Vec::new(),
     };
     if let Some(lang) = how.lang {
-        match exo_syntax::extract(lang.name(), bytes) {
-            Ok(extracted) => {
-                record.meta.parse = if extracted.partial { Parse::Partial } else { Parse::Ok };
-                let mut i = 0;
-                while i < extracted.syms.len() {
-                    record.syms.push(sym_fact(extracted.syms[i].clone()));
-                    i += 1;
+        match exo_syntax_rt::extract(lang.name(), bytes) {
+            Ok(exo_syntax_rt::Extracted { syms, refs, apis, partial }) => {
+                record.meta.parse = if partial { Parse::Partial } else { Parse::Ok };
+                'syms: for sym in syms {
+                    record.syms.push(sym_fact(sym));
                 }
-                let mut i = 0;
-                while i < extracted.refs.len() {
-                    record.refs.push(twin_ref_fact(extracted.refs[i].clone()));
-                    i += 1;
+                'refs: for reference in refs {
+                    record.refs.push(ref_fact(reference));
                 }
-                let mut i = 0;
-                while i < extracted.apis.len() {
-                    record.apis.push(twin_api_fact(extracted.apis[i].clone()));
-                    i += 1;
+                'apis: for api in apis {
+                    record.apis.push(api_fact(api));
                 }
             }
-            Err(exo_syntax::Error::Unsupported(_)) | Err(exo_syntax::Error::UnknownLanguage) => {
+            Err(exo_syntax_rt::Error::Unsupported(_)) | Err(exo_syntax_rt::Error::UnknownLanguage) => {
                 record.meta.parse = Parse::Unsupported;
             }
-            Err(exo_syntax::Error::TooLarge) => record.meta.parse = Parse::FailedTooLarge,
-            Err(exo_syntax::Error::NestsTooDeep) => record.meta.parse = Parse::FailedNesting,
-            Err(exo_syntax::Error::LongLines) => record.meta.parse = Parse::FailedLongLines,
-            Err(exo_syntax::Error::NotUtf8) => record.meta.parse = Parse::FailedNotUtf8,
+            Err(exo_syntax_rt::Error::TooLarge) => record.meta.parse = Parse::FailedTooLarge,
+            Err(exo_syntax_rt::Error::NestsTooDeep) => record.meta.parse = Parse::FailedNesting,
+            Err(exo_syntax_rt::Error::LongLines) => record.meta.parse = Parse::FailedLongLines,
+            Err(exo_syntax_rt::Error::NotUtf8) => record.meta.parse = Parse::FailedNotUtf8,
         }
     }
     interface_rows(path, bytes, &mut record);

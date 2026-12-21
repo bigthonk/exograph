@@ -9,26 +9,22 @@ target and the crate are both named `exo_code_rt`.
 |---|---|---|
 | `//rt/crates/exo_git:exo_git_rt` | `Oid`, tree listings, opening and reading repositories | native, merged |
 | `//rt/crates/exo_graph:exo_graph_rt` | fact rows, `BlobMeta`, `Snapshot`, `build` | native, merged |
-| `//rt/crates/exo_syntax:exo_syntax_rt` | the route helpers (`derive`), `iface`, `manifest`, `manifest_kind` | native, merged |
-| `//rust/crates/exo_syntax` | `extract` | **twin**, until `exo_syntax_rt` has the JavaScript and TypeScript scanners |
+| `//rt/crates/exo_syntax:exo_syntax_rt` | `extract`, the route helpers (`derive`), `iface`, `manifest`, `manifest_kind` | native, merged |
 
 `exo_text` is not a direct dependency. `classify` uses the standard library's
 `core::str::from_utf8`. `exo_regex` is reached only through `exo_syntax`.
 
-On main as of 2026-12-21 (after PR 207), `exo_syntax_rt` has the route helpers,
-`iface`, the manifest readers and `extract` for eight of the eleven languages; the
-JavaScript, TypeScript and TSX scanners are in flight (PR 186). So the cross-repository
-links, the interface rows and the manifest rows use `exo_syntax_rt` and are total,
-while `extract` stays on the twin, which reads all eleven. Once the three scanners
-merge, switch `extract` too and drop the twin (see "Open goals").
+Every dependency is native. Since PR 186, `exo_syntax_rt::extract` reads all eleven
+languages, so `analyze` and the pipeline (`update`) no longer reach a Rust twin.
 
-The differential tests link `//rust/crates/exo_code`, `//rust/crates/exo_git` and
-`//rust/crates/exo_graph` through `test_deps`.
+The differential tests link `//rust/crates/exo_code`, `//rust/crates/exo_git`,
+`//rust/crates/exo_graph` and `//rust/crates/exo_syntax` (for its language and
+manifest tables) through `test_deps`.
 
 ## Layout
 
 Every module except the two test modules (`tests.rt`, `differential.rt`, in the
-dialect) is plain Rattle. `xlink.rt` (635 lines), the cross-repository join `derive`,
+dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (635 lines), the cross-repository join `derive`,
 moved to plain Rattle on `exo_syntax_rt`'s route helpers (`grpc_method`,
 `normalized_route`, `route_is_specific`, `routes_match`), and is total, as are the
 facts it reads (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and
@@ -36,25 +32,22 @@ facts it reads (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and
 
 Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for issue #10):
 
-| | before (PR 46) | before this change | now |
-|---|---|---|---|
-| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4425 |
-| `#[total]` fns | 73 | 146 | 172 |
-| `#[unconfined]` fns | 41 | 22 | 20 |
-| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 |
+| | before (PR 46) | before PR 230 | PR 230 | now |
+|---|---|---|---|---|
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4425 | 0 of 4378 |
+| `#[total]` fns | 73 | 146 | 172 | 180 |
+| `#[unconfined]` fns | 41 | 22 | 20 | 10 |
+| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 |
 
-The 20 unconfined fns fall into these groups:
-
-- The IO edges. `repo.rt` has `size`, `read`, `index_commit`, `update_repo` and
-  `index_repo`, which open and read git objects. `store.rt` has `new`, `place`,
-  `disk_usage`, `load` and `save`, which read and write files.
-- The four `RecordCache` impls. The trait methods are declared `#[unconfined]` so that
-  a cache can do IO. `MemCache`'s own `find`, `get` and `put` are total.
-- Everything that calls the twin's `extract`: `analyze`, its three converters
-  (`sym_fact`, `twin_ref_fact`, `twin_api_fact`), `index::extract` and `update`.
+The 10 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_commit`,
+`update_repo` and `index_repo`, which open and read git objects. `store.rt` has `new`,
+`place`, `disk_usage`, `load` and `save`, which read and write files. The traits
+`BlobSource` and `RecordCache` declare their methods without `#[unconfined]`, so the
+generic `update` is total over them; an impl that does IO (`GitSource`, `CacheDir`)
+marks its methods `#[unconfined] #[partial]`, and only unconfined callers can pass it.
 
 Every fn that is not `#[total]` says `#[partial]`: it may fail to end or may panic. In
-practice that happens only inside the twin's `extract`, or on IO.
+practice that happens only on IO.
 
 ## Proved
 
@@ -73,9 +66,13 @@ Every plain fn outside the groups above is `#[total]`:
   `ManifestKind::of_path`, `recipe` and `manifest_name`.
 - The codec reader and writer. `decode_record` is now total, because the fact rows of
   `exo_graph_rt` have a total drop.
+- The pipeline: `update`, which is generic over `BlobSource` and `RecordCache`, its
+  step `extract`, and `analyze` on `exo_syntax_rt::extract` with its converter
+  `sym_fact`.
 - In `index.rt`: `build`, `snapshot`, `unique_paths`, `distinct_contents`,
-  `colliding`, `without_losers`, `reuse_previous`, `facts_of`, `fits`, `blob_id`, and
-  the byte orders `bytes_cmp` and `oid_cmp`.
+  `colliding`, `without_losers`, `reuse_previous`, `facts_of`, `fits`, `blob_id`, the
+  byte orders `bytes_cmp` and `oid_cmp`, and the in-memory caches `NoCache` and
+  `MemCache`.
 - `report::summary`.
 - `repo::listing_of`.
 - `RepoFacts::from_inputs` and the `xedge` key and path helpers.
@@ -133,12 +130,6 @@ twin's code.
 
 ## Open goals
 
-- **Code on the twin's `extract` stays unconfined:** `analyze`, `sym_fact`,
-  `twin_ref_fact`, `twin_api_fact`, `index::extract` and `update`. When the
-  JavaScript, TypeScript and TSX scanners of `exo_syntax_rt` merge (PR 186):
-  1. Call `exo_syntax_rt::extract`, drop the twin converters and the
-     `//rust/crates/exo_syntax` dependency.
-  2. Make `analyze`, `extract` and `update` `#[total]` over the trait methods.
 - **No theorem names the twin.** The twin has no contracts to cite, so the specs
   restate its code. Agreement with the twin itself is checked by the differential
   tests (below).
@@ -186,7 +177,7 @@ twin's code.
 
 ## Tests
 
-`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 42 tests.
+`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 43 tests.
 
 30 tests are ported from the twin's `tests.rs`. Two more are native only: one is
 `resealed_damage_reaches_the_payload_reader`, and the other is described below. These
@@ -207,11 +198,17 @@ twin's code.
 change in any single field of a record. It also checks a change to the files, ids,
 metas or facts of an inputs value, including its interface rows, and to its run.
 
-The 10 differential tests run the native code and the twin on the same inputs and
+The 11 differential tests run the native code and the twin on the same inputs and
 compare the results:
 
 - `detect_and_classify`: per path and per content.
 - `analyze_and_codec`: records field by field, encoded bytes, and hostile payloads.
+- `generated_analyze`: a file in each of the eleven languages, a proto and an OpenAPI
+  document, each whole, cut at 30 places, with 30 single bytes replaced (brackets,
+  quotes, newlines, invalid UTF-8), nested too deep and with a long line: 819 records
+  compared field by field with the twin's `analyze`. The run gave 299 `Ok`, 360
+  `Partial`, 138 `None`, 11 each of `FailedNesting` and `FailedLongLines`, and 2266
+  symbols, 3490 references and 236 interface rows.
 - `package_key`: `pypi`, `cargo`, `nuget`, `npm`, `go`, `maven`, the case-sensitive
   `PyPI`, and an empty ecosystem. It runs on names that are empty, all separators,
   non-ASCII or mixed case.
