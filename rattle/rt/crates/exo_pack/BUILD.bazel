@@ -12,11 +12,12 @@ rattle_library(
     name = "exo_pack_rt",
     deps = [
         "@rattle//library/std",
-        "//rust/crates/exo_hash",
+        "//rt/crates/exo_hash:exo_hash_rt",
         "//rust/crates/exo_inflate",
     ],
     test_deps = [
         "//rust/crates/exo_git",
+        "//rust/crates/exo_hash",
         "//rust/crates/exo_pack",
     ],
     visibility = ["//visibility:public"],

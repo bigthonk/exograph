@@ -5,10 +5,11 @@ the way `git index-pack` does: it checks the trailing SHA-1, inflates every entr
 resolves offset and ref deltas, names every object, and writes a version 2 index.
 The Bazel target and crate name are `exo_pack_rt`.
 
-The crate depends on `//rust/crates/exo_hash` and `//rust/crates/exo_inflate`.
-Differential tests link `//rust/crates/exo_pack` through `test_deps`. Issue #10
-requires a dependency on `//rust/crates/<dep>`, not on another stream's rt crate,
-so this crate does not depend on `//rt/crates/exo_hash` or `//rt/crates/exo_inflate`.
+The crate depends on `//rt/crates/exo_hash:exo_hash_rt` for SHA-1 and on
+`//rust/crates/exo_inflate` for CRC-32 and zlib. Differential tests link
+`//rust/crates/exo_pack` through `test_deps`, and they still link
+`//rust/crates/exo_hash` for the twin's SHA-1. Inflate stays on the Rust crate
+because this stream does not port it.
 
 ## Done
 
@@ -35,6 +36,8 @@ so this crate does not depend on `//rt/crates/exo_hash` or `//rt/crates/exo_infl
 - The fan-out writer counts each first byte, then writes the running totals. The
   table matches the twin for any order of entries, and the two loops are linear in
   the entry count plus 256.
+- `idx::recover_tables` writes the tables and reads them back. The unit test with
+  64-bit offsets calls it and checks the recovered ids, offsets, CRCs and checksum.
 
 ## Proved
 
@@ -56,53 +59,60 @@ with `proved = False`.
 - `index_pack` and `index_merged_pack` return at most `limits.max_objects` entries.
   `read_entries` returns at most that many raw entries, and only for a pack of at
   least 32 bytes.
-- `Indexed::name` returns 45 bytes. `Oid::as_bytes` returns 20 bytes.
+- `Indexed::name` returns 45 bytes. `Oid::as_bytes` returns 20 bytes, and the bytes
+  are the id. `Oid::from_sha1` stores the 20 bytes it is given.
 - `idx::write` returns at least `specs.idx_min_len` of the entry count. `idx::decode`
   refuses an index shorter than `specs.idx_min_len 0`.
 - `idx::write_tables` and `idx::decode_tables` are `#[total]`. They write and read
   the index tables without the trailing SHA-1. `write_tables` returns at least
-  `specs.idx_tables_len` of the entry count, and its last 20 bytes are the pack
-  checksum. A successful `be32` agrees with `specs.be32_at`. `decode_tables`
-  refuses tables shorter than `specs.idx_tables_len 0`.
+  `specs.idx_tables_len` of the entry count, its last 20 bytes are the pack
+  checksum, and its bytes are `specs.idx_tables`. A successful `be32` agrees with
+  `specs.be32_at`, and a miss agrees that the word is absent. The same holds for
+  `be64` and `specs.dword_at`. `decode_tables` refuses tables shorter than
+  `specs.idx_tables_len 0`. A successful decode agrees with `specs.idx_decode_tables`
+  and reports every entry as a blob. If the spec recovers rows, decode does not
+  return an error.
+- Index table encode/decode round trip. When every id is 20 bytes, every id byte is
+  below 256, every CRC-32 fits in 32 bits, every offset fits in 64 bits, the entry
+  count is at most `2^32 - 1`, there are fewer than `2^31` large offsets, and the
+  pack checksum is 20 bytes, `specs.idx_decode_tables (specs.idx_tables entries checksum)`
+  is `Some` of those rows and that checksum. `idx::recover_tables` then returns `Ok`,
+  and the recovered rows, checksum and blob kinds match. The large-offset bound is
+  required because the writer stores a slot as `large.len() as u32`.
+- `idx::write` and `idx::decode` are `#[total]`. `write` returns at least
+  `specs.idx_min_len` of the entry count, and its bytes are `specs.idx_file`:
+  the tables, then `sha1` of those tables.
 - Binary search in `find`, `entry_at`, `range_of_usize` and `range_of_oid` stays
   inside the slice it searches.
 
 ## Open goals
 
-- Index encode/decode round trip as a contract. `idx::write` appends SHA-1 and
-  `idx::decode` checks it, both through `//rust/crates/exo_hash`. That crate's root
-  is a `.rs` file, so those functions are unconfined and cannot be `#[total]`.
-  Search: `grep -n ensures rattle/rust/crates/exo_hash/src/*.rs` finds no contract
-  that a digest equals the SHA-1 of its input. The tables do not call SHA-1:
-  `write_tables` and `decode_tables` are total, and `write_tables` is proved to
-  end with the pack checksum. A contract that
-  `decode_tables(write_tables(entries, checksum))` recovers the ids, offsets, CRCs
-  and pack checksum is still open. Closing it needs a layout spec of the fan-out,
-  the id table, the CRC table, the offset table and the 64-bit offset table, and
-  loop invariants that the writer emits that layout and the reader recovers it.
-  The round trip also needs fewer than 2^31 large offsets, because the slot is
-  stored as `large.len() as u32`.
-  The unit tests call `idx_round_trip` on the git packs and on a table with 64-bit
-  offsets, and they also decode `write_tables` with `decode_tables`. The
-  differential tests compare the index bytes with the twin and read them with
-  `exo_git::Index::parse`. The index does not store the object kind, so a decoded
-  entry is reported as a blob.
-- `index_pack`, `concatenate` and the index reader are unconfined for the same
-  reason: they call SHA-1, CRC-32 or zlib inflate. Their contracts state the bounds
-  that do not depend on those callees. The twin's unit tests and the differential
-  tests check the bytes.
+- Full index round trip through SHA-1 as a contract. `idx::round_trip` writes the
+  tables, appends `sha1` of those bytes, and `idx::decode` checks that digest before
+  it reads the tables. The table round trip above is proved. A contract that
+  `decode (write entries checksum)` recovers the same ids, offsets, CRCs and pack
+  checksum is still open: it needs the SHA-1 append and the digest comparison, and
+  the comparison loop in `round_trip`, stated against `specs.sha1`. The unit tests
+  call `idx_round_trip` on the git packs and on a table with 64-bit offsets.
+- `index_pack` and `concatenate` stay unconfined because they call CRC-32 or zlib
+  inflate from `//rust/crates/exo_inflate`. Their contracts state the bounds that do
+  not depend on those callees. The twin's unit tests and the differential tests check
+  the bytes.
 - Functional agreement with git's pack and index formats, beyond the bounds above.
   The two git packs, the hostile cases, and the differential tests check the bytes.
 
 ## Library gaps
 
-- Contracts cannot call Rattle functions, so the header, length and delta-size checks
-  live in `specs/Lib.antt`.
+- Contracts cannot call Rattle functions, so the header, length, delta-size and
+  index-layout checks live in `specs/Lib.antt` and `specs/Idx.antt`.
 - `//rust/crates/exo_pack` exports no contracts. Search:
   `grep -n ensures rattle/rust/crates/exo_pack/src/*.rs` finds none.
 - The fan-out writer counts first bytes, as the twin does, so the table does not
   depend on the order of the entries. The git indexes in the unit tests match the
   bytes it writes.
+- A contract cannot unfold a spec that `specs/Lib.antt` re-exports with
+  `pub from Idx use *`. Proofs import those names from
+  `Rattle.exo_pack_rt.specs.Idx`.
 
 ## Differences from the twin that the tests still match
 
@@ -126,10 +136,11 @@ with `proved = False`.
 
 ## Size
 
-- Library sources: 1582 lines (`lib`, `parse`, `idx`).
-- Tests and vectors: 1188 lines (`tests`, `differential`, `fixtures`, `vectors`).
-- Specs: 107 lines. Proofs: 890 lines (`Invariants`, `Invariants/ForTests`, `Leb`,
-  `Fan`, `Lib`).
+- Library sources: 1634 lines (`lib`, `parse`, `idx`).
+- Tests and vectors: 1196 lines (`tests`, `differential`, `fixtures`, `vectors`).
+- Specs: 369 lines (`Lib`, `Idx`).
+- Proofs: 5473 lines (`Invariants`, `Invariants/ForTests`, `Leb`, `Fan`, `Idx`,
+  `Write`, `Read`, `Round`, `Recover`, `Lib`).
 - The library is past the thousand-line guide. A later split can put the pack and
   delta parsers in one crate and the index encoder and decoder in another, and
   leave `index_pack` and `concatenate` here.

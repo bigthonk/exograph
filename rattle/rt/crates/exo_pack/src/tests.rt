@@ -216,6 +216,14 @@ fn large_offsets_go_to_the_64_bit_table() {
         assert_eq!(read_tables.entries[i].offset, e.offset);
         assert_eq!(read_tables.entries[i].crc32, e.crc32);
     }
+    let recovered = crate::idx::recover_tables(&entries, &[7; 20]).unwrap();
+    assert_eq!(recovered.checksum, [7u8; 20]);
+    assert_eq!(recovered.entries.len(), entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        assert_eq!(recovered.entries[i].oid.as_bytes(), e.oid.as_bytes());
+        assert_eq!(recovered.entries[i].offset, e.offset);
+        assert_eq!(recovered.entries[i].crc32, e.crc32);
+    }
 }
 
 #[test]

@@ -1,0 +1,259 @@
+-- The version 2 pack index tables: the bytes `write_tables` emits, and the fields
+-- `decode_tables` recovers. Contracts name these twins.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], bit_and, bit_or, cond, eqb, false, length, ltb, not, true,
+    ℕ, ⊤, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Numbers.Bits use big_endian
+from native.List use drop, get_elem?, take
+from Rattle.exo_hash_rt.specs.Sha1 use sha1
+from Rattle.exo_pack_rt.types use Entry, Kind
+
+-- One recovered object: the id, the offset and the CRC-32. The index does not store the kind.
+pub data Row : Type 0 where
+  row : List ℕ → ℕ → ℕ → Row
+
+abbrev pub be4 : ℕ → List ℕ
+be4 n = big_endian 4 n
+
+abbrev pub be8 : ℕ → List ℕ
+be8 n = big_endian 8 n
+
+abbrev pub idx_header : List ℕ
+idx_header = 255 ∷ 116 ∷ 79 ∷ 99 ∷ be4 2
+
+abbrev pub word_at : List ℕ → ℕ → Option ℕ
+word_at bytes at =
+  elim (get_elem? bytes at) [
+    None ↦ None
+  | Some b0 ↦
+      elim (get_elem? bytes (at + 1)) [
+        None ↦ None
+      | Some b1 ↦
+          elim (get_elem? bytes (at + 2)) [
+            None ↦ None
+          | Some b2 ↦
+              elim (get_elem? bytes (at + 3)) [
+                None ↦ None
+              | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+              ]
+          ]
+      ]
+  ]
+
+abbrev pub dword_at : List ℕ → ℕ → Option ℕ
+dword_at bytes at =
+  elim (word_at bytes at) [
+    None ↦ None
+  | Some hi ↦
+      elim (word_at bytes (at + 4)) [
+        None ↦ None
+      | Some lo ↦ Some (hi * 4294967296 + lo)
+      ]
+  ]
+
+abbrev pub oid_bytes : Entry → List ℕ
+oid_bytes e = e.oid.bytes
+
+abbrev pub first_of : Entry → ℕ
+first_of e =
+  elim (get_elem? e.oid.bytes 0) [
+    None ↦ 0
+  | Some b ↦ b
+  ]
+
+-- How many entries have first byte `b`.
+abbrev pub bucket : List Entry → ℕ → ℕ
+bucket [] _ = 0
+bucket (e ∷ es) b = cond (eqb (first_of e) b) 1 0 + bucket es b
+
+-- The running total after the first `k` buckets.
+abbrev pub running : List Entry → ℕ → ℕ
+running _ zero = 0
+running es (suc k) = running es k + bucket es k
+
+-- The 256 fan-out words, each a running total.
+abbrev pub fanout_bytes : List Entry → ℕ → List ℕ
+fanout_bytes _ zero = []
+fanout_bytes es (suc k) = fanout_bytes es k ++ be4 (running es (suc k))
+
+abbrev pub ids_bytes : List Entry → List ℕ
+ids_bytes [] = []
+ids_bytes (e ∷ es) = e.oid.bytes ++ ids_bytes es
+
+abbrev pub crc_bytes : List Entry → List ℕ
+crc_bytes [] = []
+crc_bytes (e ∷ es) = be4 e.crc32 ++ crc_bytes es
+
+-- Offsets at least 2^31, in the order they appear.
+abbrev pub large_offsets : List Entry → List ℕ
+large_offsets [] = []
+large_offsets (e ∷ es) =
+  cond (ltb e.offset 2147483648) (large_offsets es) (e.offset ∷ large_offsets es)
+
+abbrev pub large_count : List Entry → ℕ
+large_count es = length (large_offsets es)
+
+-- The 31-bit offset words. `slot` is how many large offsets have already been written.
+abbrev pub offset_bytes : List Entry → ℕ → List ℕ
+offset_bytes [] _ = []
+offset_bytes (e ∷ es) slot =
+  cond (ltb e.offset 2147483648)
+    (be4 e.offset ++ offset_bytes es slot)
+    (be4 (bit_or 2147483648 slot) ++ offset_bytes es (suc slot))
+
+abbrev pub large_bytes : List ℕ → List ℕ
+large_bytes [] = []
+large_bytes (o ∷ os) = be8 o ++ large_bytes os
+
+abbrev pub ids_ok : List Entry → Type 0
+ids_ok [] = ⊤
+ids_ok (e ∷ es) = (length e.oid.bytes ≡ 20) × ids_ok es
+
+-- Every id byte is a byte, so the first byte names a fan-out bucket.
+abbrev pub bytes_below : List ℕ → Type 0
+bytes_below [] = ⊤
+bytes_below (b ∷ bs) = (b < 256) × bytes_below bs
+
+-- The fields the tables store, inside the widths the writer uses.
+abbrev pub entry_ok : Entry → Type 0
+entry_ok e =
+  (length e.oid.bytes ≡ 20)
+    × bytes_below e.oid.bytes
+    × (e.crc32 < 4294967296)
+    × (e.offset < 18446744073709551616)
+
+abbrev pub entries_ok : List Entry → Type 0
+entries_ok [] = ⊤
+entries_ok (e ∷ es) = entry_ok e × entries_ok es
+
+abbrev pub wide_ok : List Entry → Type 0
+wide_ok es = large_count es < 2147483648
+
+-- The tables of `entries`, without the trailing SHA-1.
+abbrev pub idx_tables : List Entry → List ℕ → List ℕ
+idx_tables es checksum =
+  idx_header
+    ++ fanout_bytes es 256
+    ++ ids_bytes es
+    ++ crc_bytes es
+    ++ offset_bytes es 0
+    ++ large_bytes (large_offsets es)
+    ++ checksum
+
+-- The index `write` returns: the tables, then their SHA-1.
+abbrev pub idx_file : List Entry → List ℕ → List ℕ
+idx_file es checksum = idx_tables es checksum ++ sha1 (idx_tables es checksum)
+
+abbrev pub row_of : Entry → Row
+row_of e = row e.oid.bytes e.offset e.crc32
+
+abbrev pub rows_of : List Entry → List Row
+rows_of [] = []
+rows_of (e ∷ es) = row_of e ∷ rows_of es
+
+abbrev pub all_blob : List Entry → Type 0
+all_blob [] = ⊤
+all_blob (e ∷ es) =
+  (e.kind ≡ Rattle.exo_pack_rt.types.Blob) × all_blob es
+
+-- Fan-out words 0 .. fuel-1, starting at word `i`, with previous total `prev`.
+abbrev pub read_fanout : List ℕ → ℕ → ℕ → ℕ → Option ℕ
+read_fanout _ _ zero prev = Some prev
+read_fanout bs i (suc fuel) prev =
+  elim (word_at bs (8 + i * 4)) [
+    None ↦ None
+  | Some v ↦ cond (ltb v prev) None (read_fanout bs (suc i) fuel v)
+  ]
+
+abbrev pub read_offset : List ℕ → ℕ → ℕ → ℕ → ℕ → Option ℕ
+read_offset bs off_at large_at wide i =
+  elim (word_at bs (off_at + i * 4)) [
+    None ↦ None
+  | Some small ↦
+      cond (eqb (bit_and small 2147483648) 0) (Some small)
+        (cond (ltb (bit_and small 2147483647) wide)
+          (dword_at bs (large_at + bit_and small 2147483647 * 8))
+          None)
+  ]
+
+abbrev pub read_rows : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Option (List Row)
+read_rows _ _ zero _ _ _ _ = Some []
+read_rows bs n (suc left) crc_at off_at large_at wide =
+  elim (word_at bs (crc_at + (n - suc left) * 4)) [
+    None ↦ None
+  | Some crc ↦
+      elim (read_offset bs off_at large_at wide (n - suc left)) [
+        None ↦ None
+      | Some offset ↦
+          elim (read_rows bs n left crc_at off_at large_at wide) [
+            None ↦ None
+          | Some rest ↦
+              Some (row (take 20 (drop (1032 + (n - suc left) * 20) bs)) offset crc ∷ rest)
+          ]
+      ]
+  ]
+
+-- The `count` rows that start at index `start`.
+abbrev pub read_span : List ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → Option (List Row)
+read_span _ _ zero _ _ _ _ = Some []
+read_span bs start (suc left) crc_at off_at large_at wide =
+  elim (word_at bs (crc_at + start * 4)) [
+    None ↦ None
+  | Some crc ↦
+      elim (read_offset bs off_at large_at wide start) [
+        None ↦ None
+      | Some offset ↦
+          elim (read_span bs (suc start) left crc_at off_at large_at wide) [
+            None ↦ None
+          | Some rest ↦
+              Some (row (take 20 (drop (1032 + start * 20) bs)) offset crc ∷ rest)
+          ]
+      ]
+  ]
+
+abbrev pub magic_ok : List ℕ → Bool
+magic_ok bs =
+  eqb (elim (get_elem? bs 0) [ None ↦ 256 | Some b ↦ b ]) 255
+    && eqb (elim (get_elem? bs 1) [ None ↦ 256 | Some b ↦ b ]) 116
+    && eqb (elim (get_elem? bs 2) [ None ↦ 256 | Some b ↦ b ]) 79
+    && eqb (elim (get_elem? bs 3) [ None ↦ 256 | Some b ↦ b ]) 99
+
+abbrev pub decode_wide : List ℕ → ℕ → ℕ → Option (List Row × List ℕ)
+decode_wide bs n wide =
+  cond (not (eqb (1032 + n * 28 + wide * 8 + 20) (length bs))) None
+    (elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+      None ↦ None
+    | Some rows ↦ Some (rows, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+    ])
+
+-- After the fan-out has named `n` objects: length, the 64-bit table, then the rows.
+abbrev pub decode_counted : List ℕ → ℕ → Option (List Row × List ℕ)
+decode_counted bs n =
+  cond (ltb (length bs) (1032 + n * 28 + 20)) None
+    (cond (not (eqb ((length bs - (1032 + n * 28 + 20)) % 8) 0)) None
+      (cond (ltb n ((length bs - (1032 + n * 28 + 20)) / 8)) None
+        (decode_wide bs n ((length bs - (1032 + n * 28 + 20)) / 8))))
+
+abbrev pub decode_fanout : List ℕ → Option (List Row × List ℕ)
+decode_fanout bs =
+  elim (read_fanout bs 0 256 0) [
+    None ↦ None
+  | Some n ↦ decode_counted bs n
+  ]
+
+abbrev pub decode_version : List ℕ → Option (List Row × List ℕ)
+decode_version bs =
+  elim (word_at bs 4) [
+    None ↦ None
+  | Some version ↦
+      cond (not (eqb version 2)) None
+        (cond (ltb (length bs) 1032) None (decode_fanout bs))
+  ]
+
+-- The twin of `decode_tables`: `Some` of the rows and the pack checksum, or `None`.
+abbrev pub idx_decode_tables : List ℕ → Option (List Row × List ℕ)
+idx_decode_tables bs =
+  cond (ltb (length bs) 8) None
+    (cond (not (magic_ok bs)) None (decode_version bs))

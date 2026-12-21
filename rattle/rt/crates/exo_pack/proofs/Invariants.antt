@@ -5,8 +5,10 @@ from Rattle.exo_pack_rt.crate.given use
     cmp_bytes-given,
     concatenate-given,
     entry_at-given,
+    idx-decode-given,
     idx-push_u32_msg-given,
     idx-decode_tables-given,
+    idx-round_trip-given,
     idx-write_tables-given,
     impl-Indexed-find-given,
     impl-Indexed-name-given,
@@ -20,10 +22,12 @@ from Rattle.exo_pack_rt.crate.given use
     range_of_oid-given,
     range_of_usize-given,
     read_entries-given
-from native.List use length
-from Rattle.exo_pack_rt.specs use delta_leb, sum_prefix
+from native.List use drop, get_elem?, length, take
+from Rattle.exo_pack_rt.specs use
+    all_blob, bucket, crc_bytes, delta_leb, fanout_bytes, ids_bytes, idx_header, large_bytes,
+    large_offsets, nth_or_zero, offset_bytes, read_fanout, read_span, rows_of, sum_prefix
 from RattleGenerated.Prelude use
-    List, None, Option, Some, [], ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌^◌
+    List, None, Option, Some, [], ℕ, ⊤, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌^◌
 
 abbrev pub parse-push_u64 {𝓁} : parse-push_u64-given {𝓁, _}
 parse-push_u64 = record {
@@ -231,7 +235,9 @@ idx-write_tables = record {
       (now.i ≤ length now.entries.now)
       × (length now.fanout ≡ 256)
       × (sum_prefix now.fanout 256 ≡ now.i)
-      × (length now.entries.now ≤ 4294967295);
+      × (length now.entries.now ≤ 4294967295)
+      × ((k : ℕ) → k < 256 → nth_or_zero now.fanout k ≡ bucket (take now.i now.entries.now) k)
+      × (now.out ≡ idx_header);
   loop-i-measure = λ now. length now.entries - now.i;
   loop-f = λ now.
       (now.f ≤ 256)
@@ -239,26 +245,40 @@ idx-write_tables = record {
       × (sum_prefix now.fanout 256 ≡ length now.entries.now)
       × (now.total ≡ sum_prefix now.fanout now.f)
       × (length now.entries.now ≤ 4294967295)
-      × (length now.out ≡ 8 + 4 * now.f);
+      × (length now.out ≡ 8 + 4 * now.f)
+      × ((k : ℕ) → k < 256 → nth_or_zero now.fanout k ≡ bucket now.entries.now k)
+      × (now.out ≡ idx_header ++ fanout_bytes now.entries.now now.f);
   loop-f-measure = λ now. 256 - now.f;
   loop-i-2 = λ now.
       (now.i ≤ length now.entries.now)
-      × (length now.out ≡ 1032 + 20 * now.i);
+      × (length now.out ≡ 1032 + 20 * now.i)
+      × (now.out ≡ idx_header ++ fanout_bytes now.entries.now 256
+          ++ ids_bytes (take now.i now.entries.now));
   loop-i-2-measure = λ now. length now.entries - now.i;
   loop-i-3 = λ now.
       (now.i ≤ length now.entries.now)
-      × (length now.out ≡ 1032 + 20 * length now.entries.now + 4 * now.i);
+      × (length now.out ≡ 1032 + 20 * length now.entries.now + 4 * now.i)
+      × (now.out ≡ idx_header ++ fanout_bytes now.entries.now 256
+          ++ ids_bytes now.entries.now ++ crc_bytes (take now.i now.entries.now));
   loop-i-3-measure = λ now. length now.entries - now.i;
   loop-i-4 = λ now.
       (now.i ≤ length now.entries.now)
       × (length now.large ≤ now.i)
       × (length now.entries.now ≤ 4294967295)
-      × (length now.out ≡ 1032 + 24 * length now.entries.now + 4 * now.i);
+      × (length now.out ≡ 1032 + 24 * length now.entries.now + 4 * now.i)
+      × (now.large ≡ large_offsets (take now.i now.entries.now))
+      × (now.out ≡ idx_header ++ fanout_bytes now.entries.now 256
+          ++ ids_bytes now.entries.now ++ crc_bytes now.entries.now
+          ++ offset_bytes (take now.i now.entries.now) 0);
   loop-i-4-measure = λ now. length now.entries - now.i;
   loop-i-5 = λ now.
       (now.i ≤ length now.large)
       × (length now.out
-          ≡ 1032 + 28 * length now.entries.now + 8 * now.i);
+          ≡ 1032 + 28 * length now.entries.now + 8 * now.i)
+      × (now.large ≡ large_offsets now.entries.now)
+      × (now.out ≡ idx_header ++ fanout_bytes now.entries.now 256
+          ++ ids_bytes now.entries.now ++ crc_bytes now.entries.now
+          ++ offset_bytes now.entries.now 0 ++ large_bytes (take now.i now.large));
   loop-i-5-measure = λ now. length now.large - now.i;
 }
 
@@ -267,12 +287,15 @@ idx-decode_tables = record {
   loop-i = λ now.
       (now.i ≤ 256)
       × (1032 ≤ length now.data.now)
-      × (now.count < 4294967296);
+      × (now.count < 4294967296)
+      × (read_fanout now.data.now 0 now.i 0 ≡ Some now.count);
   loop-i-measure = λ now. 256 - now.i;
   loop-k = λ now.
       (now.k ≤ 20)
       × (length now.checksum ≡ 20)
-      × (now.pack_sum_at + 20 ≡ length now.data.now);
+      × (now.pack_sum_at + 20 ≡ length now.data.now)
+      × ((j : ℕ) → j < now.k
+          → get_elem? now.checksum j ≡ get_elem? now.data.now (now.pack_sum_at + j));
   loop-k-measure = λ now. 20 - now.k;
   loop-i-2 = λ now.
       (now.i ≤ now.n)
@@ -285,7 +308,11 @@ idx-decode_tables = record {
       × (now.pack_sum_at ≡ now.large_at + now.wide * 8)
       × (now.pack_sum_at + 20 ≡ length now.data.now)
       × (length now.entries ≡ now.i)
-      × (length now.checksum ≡ 20);
+      × (length now.checksum ≡ 20)
+      × (now.checksum ≡ take 20 (drop now.pack_sum_at now.data.now))
+      × (read_span now.data.now 0 now.i now.crc_at now.off_at now.large_at now.wide
+          ≡ Some (rows_of now.entries))
+      × (all_blob now.entries);
   loop-i-2-measure = λ now. now.n - now.i;
   loop-k-2 = λ now.
       (now.k ≤ 20)
@@ -295,6 +322,29 @@ idx-decode_tables = record {
       × (now.ids_at ≡ 1032)
       × (now.crc_at ≡ now.ids_at + now.n * 20)
       × (now.pack_sum_at + 20 ≡ length now.data.now)
-      × (now.crc_at ≤ now.pack_sum_at);
+      × (now.crc_at ≤ now.pack_sum_at)
+      × ((j : ℕ) → j < now.k
+          → get_elem? now.raw j
+            ≡ get_elem? now.data.now ((now.ids_at + now.i * 20) + j));
   loop-k-2-measure = λ now. 20 - now.k;
+}
+
+abbrev pub idx-decode {𝓁} : idx-decode-given {𝓁, _}
+idx-decode = record {
+  loop-i = λ now.
+      (now.i ≤ 256)
+      × (1032 ≤ length now.data.now)
+      × (now.count < 4294967296);
+  loop-i-measure = λ now. 256 - now.i;
+  loop-k = λ now.
+      (now.k ≤ 20)
+      × (now.idx_sum_at + 20 ≡ length now.data.now)
+      × (length now.digest ≡ 20);
+  loop-k-measure = λ now. 20 - now.k;
+}
+
+abbrev pub idx-round_trip {𝓁} : idx-round_trip-given {𝓁, _}
+idx-round_trip = record {
+  loop-i = λ now. now.i ≤ length now.entries.now;
+  loop-i-measure = λ now. length now.entries - now.i;
 }

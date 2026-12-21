@@ -1,0 +1,55 @@
+-- Writing the tables and reading them back recovers the rows and the pack checksum.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Recover {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_pack_rt.crate.needs {𝓁} use
+    idx-recover_tables-returns-clause-recovered-goal,
+    idx-recover_tables-returns-clause-succeeds-goal
+from Rattle.exo_pack_rt.crate.proofs.Round use tables-decode
+from Rattle.exo_pack_rt.specs.Idx use
+    entries_ok, idx_decode_tables, idx_tables, rows_of, wide_ok
+from Rattle.exo_pack_rt.types use Entry
+from RattleGenerated.Prelude use List, Option, Some, length, ℕ, ◌≤◌, ◌≡◌
+from std.Path use subst, sym, ◌∙◌
+
+decoded-tables : (es : List Entry) (sum : List ℕ) (bs : List ℕ)
+    → bs ≡ idx_tables es sum
+    → entries_ok es
+    → length es ≤ 4294967295
+    → wide_ok es
+    → length sum ≡ 20
+    → idx_decode_tables bs ≡ Some (rows_of es, sum)
+decoded-tables es sum bs same ok bound wide twenty =
+  subst (λ piece. idx_decode_tables piece ≡ Some (rows_of es, sum)) (sym same)
+    (tables-decode es sum ok bound wide twenty)
+
+pub idx-recover_tables-returns-clause-succeeds :
+    idx-recover_tables-returns-clause-succeeds-goal
+idx-recover_tables-returns-clause-succeeds known ok wide why failed =
+  let same : known.deref.result.now
+      ≡ idx_tables known.args.entries.now known.args.pack_checksum.now =
+    known.deref.ensures.value ∙ known.write_tables-tables.ensures.layout in
+  known.decode_tables.ensures.complete
+    (rows_of known.args.entries.now) known.args.pack_checksum.now
+    (decoded-tables known.args.entries.now known.args.pack_checksum.now
+      known.deref.result.now same ok known.requires wide
+      known.ranges.pack_checksum-length)
+    why failed
+
+pub idx-recover_tables-returns-clause-recovered :
+    idx-recover_tables-returns-clause-recovered-goal
+idx-recover_tables-returns-clause-recovered known ok wide indexed found =
+  let agreed = known.decode_tables.ensures.agrees indexed found in
+  let same : known.deref.result.now
+      ≡ idx_tables known.args.entries.now known.args.pack_checksum.now =
+    known.deref.ensures.value ∙ known.write_tables-tables.ensures.layout in
+  let both : Some (rows_of indexed.entries, indexed.checksum)
+      ≡ Some (rows_of known.args.entries.now, known.args.pack_checksum.now) =
+    sym agreed.0
+      ∙ decoded-tables known.args.entries.now known.args.pack_checksum.now
+          known.deref.result.now same ok known.requires wide
+          known.ranges.pack_checksum-length in
+  let rows : rows_of indexed.entries ≡ rows_of known.args.entries.now = grind both in
+  let sum : indexed.checksum ≡ known.args.pack_checksum.now = grind both in
+  (rows, sum, agreed.1)

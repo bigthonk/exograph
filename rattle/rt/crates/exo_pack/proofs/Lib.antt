@@ -2,7 +2,12 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Fan
+pub mod Idx
 pub mod Leb
+pub mod Read
+pub mod Recover
+pub mod Round
+pub mod Write
 
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Auto use auto, with_powers
@@ -149,7 +154,9 @@ pub idx-write_tables-loop-i-init {𝓁} : idx-write_tables-loop-i-init-goal {�
 idx-write_tables-loop-i-init known =
   let len : length (replicate 256 0) ≡ 256 = length-replicate 256 0 in
   let sum : sum_prefix (replicate 256 0) 256 ≡ 0 = sum-replicate 256 256 (omega) in
-  (omega, len, sum, known.requires)
+  (omega, len, sum, known.requires,
+    λ k below. Rattle.exo_pack_rt.crate.proofs.Idx.counts-init known.args.entries.now k below,
+    Rattle.exo_pack_rt.crate.proofs.Write.header-bytes known)
 
 pub idx-write_tables-overflow_add-fanout {𝓁} : idx-write_tables-overflow_add-fanout-goal {𝓁}
 idx-write_tables-overflow_add-fanout known =
@@ -178,7 +185,9 @@ idx-write_tables-loop-i-preserved known =
   (omega only (known.i.is, known.loop-i-test.is, known.len-2.ensures.value),
     len ∙ inv.1,
     bumped ∙ grind inv.2 ∙ sym known.i.is,
-    inv.3)
+    inv.3,
+    Rattle.exo_pack_rt.crate.proofs.Write.counts-after known,
+    inv.5)
 
 pub idx-write_tables-overflow_add-total {𝓁} : idx-write_tables-overflow_add-total-goal {𝓁}
 idx-write_tables-overflow_add-total known =
@@ -221,7 +230,9 @@ idx-write_tables-loop-f-preserved known =
     inv.2,
     total-next ∙ ap (sum_prefix known.loop-i.fanout) (sym known.f.is),
     inv.4,
-    grown ∙ grind (inv.5, cloned, known.to_be_bytes-2.range-length, known.f.is))
+    grown ∙ grind (inv.5, cloned, known.to_be_bytes-2.range-length, known.f.is),
+    inv.6,
+    Rattle.exo_pack_rt.crate.proofs.Write.fanout-next known)
 
 -- Reading past a prefix gives the suffix.
 pub get-append-from : (xs ys : List ℕ) (i : ℕ)

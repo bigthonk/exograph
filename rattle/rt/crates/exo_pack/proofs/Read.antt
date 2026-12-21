@@ -1,0 +1,1601 @@
+-- Reading a big-endian word, and why a short table has none.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Read {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_pack_rt.crate.needs {𝓁} use
+    idx-be32-returns-then-len-lt4-clause-missing-goal,
+    idx-be64-returns-clause-read-goal,
+    idx-be64-returns-then-len-lt8-clause-missing-goal,
+    idx-decode_tables-at-loop-i-2-preserved,
+    idx-decode_tables-at-returns-in-None-2-clause-complete,
+    idx-decode_tables-loop-i-2-init-goal,
+    idx-decode_tables-loop-i-2-preserved-goal,
+    idx-decode_tables-loop-i-preserved-goal,
+    idx-decode_tables-loop-k-2-preserved-goal,
+    idx-decode_tables-loop-k-preserved-goal,
+    idx-decode_tables-returns-clause-agrees-goal,
+    idx-decode_tables-returns-in-None-2-clause-complete-goal,
+    idx-decode_tables-returns-in-None-3-clause-complete-goal,
+    idx-decode_tables-returns-in-None-4-clause-complete-goal,
+    idx-decode_tables-returns-in-None-5-clause-complete-goal,
+    idx-decode_tables-returns-then-slot-wide-clause-complete-goal,
+    idx-decode_tables-returns-then-v-count-clause-complete-goal
+from Rattle.exo_pack_rt.specs use be32_at
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_set_other, at_set_same, at_take, same_elements
+from Rattle.exo_pack_rt.specs.Idx use
+    Row, all_blob, decode_counted, decode_fanout, decode_version, decode_wide, dword_at,
+    idx_decode_tables, magic_ok, read_fanout, read_offset, read_rows, read_span, row, row_of,
+    rows_of, word_at
+from Rattle.exo_pack_rt.types use Blob, Entry
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, bit_and, bit_or, cond, eqb, false, length, ltb, not, true, ℕ,
+    ◌&&◌, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌^◌, refl
+from native.Bits use mul-two-pow-bit_or
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.Nat use
+    add-suc, add-zero, eq-or-lt_of_le, sub-eq-zero_of_le, sub-zero, suc-add, zero-add
+from native.Numerals use add-one
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length-append, length-drop,
+    length-set, length-take, set, take, take-length
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub get-none : {A : Type 0} → (xs : List A) (i : ℕ) → length xs ≤ i → get_elem? xs i ≡ None
+unfolding get_elem?
+get-none [] _ _ = refl
+get-none (_ ∷ _) zero past = absurd (omega only past)
+get-none (_ ∷ xs) (suc i) past = get-none xs i (omega only past)
+
+be32-open : (bs : List ℕ) (pos : ℕ)
+    → be32_at bs pos
+      ≡ elim (get_elem? bs pos) [
+          None ↦ None
+        | Some b0 ↦
+            elim (get_elem? bs (pos + 1)) [
+              None ↦ None
+            | Some b1 ↦
+                elim (get_elem? bs (pos + 2)) [
+                  None ↦ None
+                | Some b2 ↦
+                    elim (get_elem? bs (pos + 3)) [
+                      None ↦ None
+                    | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                    ]
+                ]
+            ]
+        ]
+unfolding be32_at
+be32-open _ _ = refl
+
+pub be32-none : (bs : List ℕ) (pos : ℕ) → length bs ≤ pos + 3 → be32_at bs pos ≡ None
+be32-none bs pos past =
+  be32-open bs pos
+    ∙ elim (get_elem? bs pos) as (λ o.
+        elim o [
+          None ↦ None
+        | Some b0 ↦
+            elim (get_elem? bs (pos + 1)) [
+              None ↦ None
+            | Some b1 ↦
+                elim (get_elem? bs (pos + 2)) [
+                  None ↦ None
+                | Some b2 ↦
+                    elim (get_elem? bs (pos + 3)) [
+                      None ↦ None
+                    | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                    ]
+                ]
+            ]
+        ] ≡ None) [
+        None ↦ refl
+      | Some b0 ↦
+          elim (get_elem? bs (pos + 1)) as (λ o.
+            elim o [
+              None ↦ None
+            | Some b1 ↦
+                elim (get_elem? bs (pos + 2)) [
+                  None ↦ None
+                | Some b2 ↦
+                    elim (get_elem? bs (pos + 3)) [
+                      None ↦ None
+                    | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                    ]
+                ]
+            ] ≡ None) [
+            None ↦ refl
+          | Some b1 ↦
+              elim (get_elem? bs (pos + 2)) as (λ o.
+                elim o [
+                  None ↦ None
+                | Some b2 ↦
+                    elim (get_elem? bs (pos + 3)) [
+                      None ↦ None
+                    | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                    ]
+                ] ≡ None) [
+                None ↦ refl
+              | Some b2 ↦
+                  subst (λ o.
+                    elim o [
+                      None ↦ None
+                    | Some b3 ↦ Some (b0 * 16777216 + b1 * 65536 + b2 * 256 + b3)
+                    ] ≡ None)
+                    (sym (get-none bs (pos + 3) (omega only past))) refl
+              ]
+          ]
+      ]
+
+pub idx-be32-returns-then-len-lt4-clause-missing : idx-be32-returns-then-len-lt4-clause-missing-goal
+idx-be32-returns-then-len-lt4-clause-missing known _ =
+  elim known.after-if-pos-len-2.branch [
+    inl way ↦
+      be32-none known.args.data.now known.args.pos
+        (omega only (way.if-pos-len.is, known.len.ensures.value))
+  | inr way ↦
+      be32-none known.args.data.now known.args.pos
+        (omega only (way.if-pos-len.is, way.if-len-lt4.is,
+          known.len.ensures.value, way.len-else-pos-len.ensures.value))
+  ]
+
+pub word-same : (bs : List ℕ) (pos : ℕ) → word_at bs pos ≡ be32_at bs pos
+unfolding word_at be32_at
+word-same _ _ = refl
+
+word-none : (bs : List ℕ) (pos : ℕ) → length bs ≤ pos + 3 → word_at bs pos ≡ None
+word-none bs pos past = word-same bs pos ∙ be32-none bs pos past
+
+dword-open : (bs : List ℕ) (pos : ℕ)
+    → dword_at bs pos
+      ≡ elim (word_at bs pos) [
+          None ↦ None
+        | Some hi ↦
+            elim (word_at bs (pos + 4)) [
+              None ↦ None
+            | Some lo ↦ Some (hi * 4294967296 + lo)
+            ]
+        ]
+unfolding dword_at
+dword-open _ _ = refl
+
+dword-none : (bs : List ℕ) (pos : ℕ) → length bs ≤ pos + 7 → dword_at bs pos ≡ None
+dword-none bs pos past =
+  dword-open bs pos
+    ∙ elim (word_at bs pos) as (λ o.
+        elim o [
+          None ↦ None
+        | Some hi ↦
+            elim (word_at bs (pos + 4)) [
+              None ↦ None
+            | Some lo ↦ Some (hi * 4294967296 + lo)
+            ]
+        ] ≡ None) [
+        None ↦ refl
+      | Some hi ↦
+          subst (λ o.
+            elim o [ None ↦ None | Some lo ↦ Some (hi * 4294967296 + lo) ] ≡ None)
+            (sym (word-none bs (pos + 4) (omega only past))) refl
+      ]
+
+pub idx-be64-returns-then-len-lt8-clause-missing : idx-be64-returns-then-len-lt8-clause-missing-goal
+idx-be64-returns-then-len-lt8-clause-missing known _ =
+  elim known.after-if-pos-len-2.branch [
+    inl way ↦
+      dword-none known.args.data.now known.args.pos
+        (omega only (way.if-pos-len.is, known.len.ensures.value))
+  | inr way ↦
+      dword-none known.args.data.now known.args.pos
+        (omega only (way.if-pos-len.is, way.if-len-lt8.is,
+          known.len.ensures.value, way.len-else-pos-len.ensures.value))
+  ]
+
+pub idx-be64-returns-clause-read : idx-be64-returns-clause-read-goal
+idx-be64-returns-clause-read known v same =
+  let hi = known.in-Some.field-0 in
+  let lo = known.in-Some-be32.field-0 in
+  let hi-at : word_at known.args.data.now known.args.pos ≡ Some hi =
+    sym (word-same known.args.data.now known.args.pos)
+      ∙ known.be32.ensures.read hi known.in-Some.is in
+  let lo-at : word_at known.args.data.now (known.args.pos + 4) ≡ Some lo =
+    sym (word-same known.args.data.now (known.args.pos + 4))
+      ∙ known.be32-2.ensures.read lo known.in-Some-be32.is in
+  let wide : hi * 2 ^ 32 < 2 ^ 64 = omega only known.ranges-v.v in
+  let unmod : (hi * 2 ^ 32) % 2 ^ 64 ≡ hi * 2 ^ 32 = omega only wide in
+  let joined : bit_or ((hi * 2 ^ 32) % 2 ^ 64) lo ≡ hi * 4294967296 + lo =
+    ap (λ n. bit_or n lo) unmod
+      ∙ mul-two-pow-bit_or 32 hi lo known.ranges-v-2.v
+      ∙ omega in
+  let opened : dword_at known.args.data.now known.args.pos ≡ Some (hi * 4294967296 + lo) =
+    dword-open known.args.data.now known.args.pos
+      ∙ subst (λ o. elim o [
+            None ↦ None
+          | Some high ↦
+              elim (word_at known.args.data.now (known.args.pos + 4)) [
+                None ↦ None
+              | Some low ↦ Some (high * 4294967296 + low)
+              ]
+          ] ≡ Some (hi * 4294967296 + lo)) (sym hi-at)
+          (subst (λ o. elim o [
+              None ↦ None
+            | Some low ↦ Some (hi * 4294967296 + low)
+            ] ≡ Some (hi * 4294967296 + lo)) (sym lo-at) refl) in
+  let value : v ≡ bit_or ((hi * 2 ^ 32) % 2 ^ 64) lo = grind same in
+  opened ∙ ap Some (sym joined) ∙ ap Some (sym value)
+
+ltb-cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+ltb-cases true = inl refl
+ltb-cases false = inr refl
+
+fanout-open : (bs : List ℕ) (i fuel prev : ℕ)
+    → read_fanout bs i (suc fuel) prev
+      ≡ elim (word_at bs (8 + i * 4)) [
+          None ↦ None
+        | Some v ↦ cond (ltb v prev) None (read_fanout bs (suc i) fuel v)
+        ]
+unfolding read_fanout
+fanout-open _ _ _ _ = refl
+
+fanout-zero : (bs : List ℕ) (i prev : ℕ) → read_fanout bs i zero prev ≡ Some prev
+unfolding read_fanout
+fanout-zero _ _ _ = refl
+
+-- A successful prefix stays successful when the next word is present and not smaller.
+pub fanout-extend : (bs : List ℕ) (start fuel prev last v : ℕ)
+    → read_fanout bs start fuel prev ≡ Some last
+    → word_at bs (8 + (start + fuel) * 4) ≡ Some v
+    → last ≤ v
+    → read_fanout bs start (suc fuel) prev ≡ Some v
+fanout-extend bs start zero prev last v read got above =
+  let same : prev ≡ last = grind (read, fanout-zero bs start prev) in
+  let ok : ltb v prev ≡ false =
+    (ltb-eq-false_iff v prev).1 (subst (λ n. n ≤ v) (sym same) above) in
+  let at : word_at bs (8 + start * 4) ≡ Some v =
+    subst (λ n. word_at bs (8 + n * 4) ≡ Some v) (add-zero start) got in
+  fanout-open bs start zero prev
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) zero w)
+        ] ≡ Some v) (sym at) (grind (ok, fanout-zero bs (suc start) v))
+fanout-extend bs start (suc fuel) prev last v read got above =
+  let held : elim (word_at bs (8 + start * 4)) [
+        None ↦ None
+      | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+      ] ≡ Some last =
+    sym (fanout-open bs start fuel prev) ∙ read in
+  elim (word_at bs (8 + start * 4)) as (λ o.
+      o ≡ word_at bs (8 + start * 4)
+      → elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+        ] ≡ Some last
+      → read_fanout bs start (suc (suc fuel)) prev ≡ Some v) [
+    None ↦ λ _ bad. absurd (grind bad)
+  | Some w ↦ λ at step.
+      elim (ltb-cases (ltb w prev)) as (λ _. read_fanout bs start (suc (suc fuel)) prev ≡ Some v) [
+        inl small ↦ absurd (grind (step, small))
+      | inr ok ↦
+          let rest : read_fanout bs (suc start) fuel w ≡ Some last = grind (step, ok) in
+          let next : word_at bs (8 + (suc start + fuel) * 4) ≡ Some v =
+            subst (λ n. word_at bs (8 + n * 4) ≡ Some v) (omega) got in
+          let grown : read_fanout bs (suc start) (suc fuel) w ≡ Some v =
+            fanout-extend bs (suc start) fuel w last v rest next above in
+          fanout-open bs start (suc fuel) prev
+            ∙ subst (λ o. elim o [
+                  None ↦ None
+                | Some u ↦ cond (ltb u prev) None (read_fanout bs (suc start) (suc fuel) u)
+                ] ≡ Some v) at (grind ok ∙ grown)
+      ]
+  ] refl held
+
+pub idx-decode_tables-loop-i-preserved : idx-decode_tables-loop-i-preserved-goal
+idx-decode_tables-loop-i-preserved known =
+  let v = known.in-Some-be32.field-0 in
+  let word : word_at known.args.data.now (8 + known.loop-i.i * 4) ≡ Some v =
+    sym (word-same known.args.data.now (8 + known.loop-i.i * 4))
+      ∙ known.be32-2.ensures.read v known.in-Some-be32.is in
+  let at : word_at known.args.data.now (8 + (0 + known.loop-i.i) * 4) ≡ Some v =
+    subst (λ n. word_at known.args.data.now (8 + n * 4) ≡ Some v)
+      (sym (zero-add known.loop-i.i)) word in
+  let grown : read_fanout known.args.data.now 0 (suc known.loop-i.i) 0 ≡ Some v =
+    fanout-extend known.args.data.now 0 known.loop-i.i 0 known.loop-i.count v
+      known.loop-i.invariant.3 at known.if-v-count.is in
+  let step : known.i.result ≡ suc known.loop-i.i = known.i.is ∙ add-one known.loop-i.i in
+  (omega only (known.loop-i-test.is, known.i.is),
+    known.loop-i.invariant.1,
+    omega only known.ranges-n.n,
+    subst (λ n. read_fanout known.args.data.now 0 n 0 ≡ Some v) (sym step) grown)
+
+-- A missing next word makes the longer fan-out read fail.
+pub fanout-cut : (bs : List ℕ) (start fuel prev last : ℕ)
+    → read_fanout bs start fuel prev ≡ Some last
+    → word_at bs (8 + (start + fuel) * 4) ≡ None
+    → read_fanout bs start (suc fuel) prev ≡ None
+fanout-cut bs start zero prev last read missing =
+  let at : word_at bs (8 + start * 4) ≡ None =
+    subst (λ n. word_at bs (8 + n * 4) ≡ None) (add-zero start) missing in
+  fanout-open bs start zero prev
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) zero w)
+        ] ≡ None) (sym at) refl
+fanout-cut bs start (suc fuel) prev last read missing =
+  let held : elim (word_at bs (8 + start * 4)) [
+        None ↦ None
+      | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+      ] ≡ Some last =
+    sym (fanout-open bs start fuel prev) ∙ read in
+  elim (word_at bs (8 + start * 4)) as (λ o.
+      o ≡ word_at bs (8 + start * 4)
+      → elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+        ] ≡ Some last
+      → read_fanout bs start (suc (suc fuel)) prev ≡ None) [
+    None ↦ λ _ bad. absurd (grind bad)
+  | Some w ↦ λ at step.
+      elim (ltb-cases (ltb w prev)) as (λ _. read_fanout bs start (suc (suc fuel)) prev ≡ None) [
+        inl small ↦ absurd (grind (step, small))
+      | inr ok ↦
+          let rest : read_fanout bs (suc start) fuel w ≡ Some last = grind (step, ok) in
+          let next : word_at bs (8 + (suc start + fuel) * 4) ≡ None =
+            subst (λ n. word_at bs (8 + n * 4) ≡ None) (omega) missing in
+          let cut : read_fanout bs (suc start) (suc fuel) w ≡ None =
+            fanout-cut bs (suc start) fuel w last rest next in
+          fanout-open bs start (suc fuel) prev
+            ∙ subst (λ o. elim o [
+                  None ↦ None
+                | Some u ↦ cond (ltb u prev) None (read_fanout bs (suc start) (suc fuel) u)
+                ] ≡ None) at (grind (ok, cut))
+      ]
+  ] refl held
+
+-- A smaller next word makes the longer fan-out read fail.
+pub fanout-drop : (bs : List ℕ) (start fuel prev last v : ℕ)
+    → read_fanout bs start fuel prev ≡ Some last
+    → word_at bs (8 + (start + fuel) * 4) ≡ Some v
+    → v < last
+    → read_fanout bs start (suc fuel) prev ≡ None
+fanout-drop bs start zero prev last v read got below =
+  let same : prev ≡ last = grind (read, fanout-zero bs start prev) in
+  let at : word_at bs (8 + start * 4) ≡ Some v =
+    subst (λ n. word_at bs (8 + n * 4) ≡ Some v) (add-zero start) got in
+  let small : ltb v prev ≡ true =
+    (ltb-eq-true_iff v prev).1 (subst (λ n. v < n) (sym same) below) in
+  fanout-open bs start zero prev
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) zero w)
+        ] ≡ None) (sym at) (grind small)
+fanout-drop bs start (suc fuel) prev last v read got below =
+  let held : elim (word_at bs (8 + start * 4)) [
+        None ↦ None
+      | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+      ] ≡ Some last =
+    sym (fanout-open bs start fuel prev) ∙ read in
+  elim (word_at bs (8 + start * 4)) as (λ o.
+      o ≡ word_at bs (8 + start * 4)
+      → elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+        ] ≡ Some last
+      → read_fanout bs start (suc (suc fuel)) prev ≡ None) [
+    None ↦ λ _ bad. absurd (grind bad)
+  | Some w ↦ λ at step.
+      elim (ltb-cases (ltb w prev)) as (λ _. read_fanout bs start (suc (suc fuel)) prev ≡ None) [
+        inl small ↦ absurd (grind (step, small))
+      | inr ok ↦
+          let rest : read_fanout bs (suc start) fuel w ≡ Some last = grind (step, ok) in
+          let next : word_at bs (8 + (suc start + fuel) * 4) ≡ Some v =
+            subst (λ n. word_at bs (8 + n * 4) ≡ Some v) (omega) got in
+          let dropped : read_fanout bs (suc start) (suc fuel) w ≡ None =
+            fanout-drop bs (suc start) fuel w last v rest next below in
+          fanout-open bs start (suc fuel) prev
+            ∙ subst (λ o. elim o [
+                  None ↦ None
+                | Some u ↦ cond (ltb u prev) None (read_fanout bs (suc start) (suc fuel) u)
+                ] ≡ None) at (grind (ok, dropped))
+      ]
+  ] refl held
+
+-- A failed fan-out read is still failed after one more word.
+pub fanout-step-none : (bs : List ℕ) (start fuel prev : ℕ)
+    → read_fanout bs start fuel prev ≡ None
+    → read_fanout bs start (suc fuel) prev ≡ None
+fanout-step-none bs start zero prev failed =
+  absurd (grind (failed, fanout-zero bs start prev))
+fanout-step-none bs start (suc fuel) prev failed =
+  let held : elim (word_at bs (8 + start * 4)) [
+        None ↦ None
+      | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+      ] ≡ None =
+    sym (fanout-open bs start fuel prev) ∙ failed in
+  elim (word_at bs (8 + start * 4)) as (λ o.
+      o ≡ word_at bs (8 + start * 4)
+      → elim o [
+          None ↦ None
+        | Some w ↦ cond (ltb w prev) None (read_fanout bs (suc start) fuel w)
+        ] ≡ None
+      → read_fanout bs start (suc (suc fuel)) prev ≡ None) [
+    None ↦ λ at _ .
+      fanout-open bs start (suc fuel) prev
+        ∙ subst (λ o. elim o [
+              None ↦ None
+            | Some u ↦ cond (ltb u prev) None (read_fanout bs (suc start) (suc fuel) u)
+            ] ≡ None) at refl
+  | Some w ↦ λ at step.
+      elim (ltb-cases (ltb w prev)) as (λ _. read_fanout bs start (suc (suc fuel)) prev ≡ None) [
+        inl small ↦
+          fanout-open bs start (suc fuel) prev
+            ∙ subst (λ o. elim o [
+                  None ↦ None
+                | Some u ↦ cond (ltb u prev) None (read_fanout bs (suc start) (suc fuel) u)
+                ] ≡ None) at (grind small)
+      | inr ok ↦
+          let rest : read_fanout bs (suc start) fuel w ≡ None = grind (step, ok) in
+          let later : read_fanout bs (suc start) (suc fuel) w ≡ None =
+            fanout-step-none bs (suc start) fuel w rest in
+          fanout-open bs start (suc fuel) prev
+            ∙ subst (λ o. elim o [
+                  None ↦ None
+                | Some u ↦ cond (ltb u prev) None (read_fanout bs (suc start) (suc fuel) u)
+                ] ≡ None) at (grind (ok, later))
+      ]
+  ] refl held
+
+-- A failed fan-out read stays failed when more words are asked for.
+pub fanout-more : (bs : List ℕ) (start fuel more prev : ℕ)
+    → read_fanout bs start fuel prev ≡ None
+    → fuel ≤ more
+    → read_fanout bs start more prev ≡ None
+fanout-more bs start fuel zero prev failed within =
+  let same : fuel ≡ zero = omega only within in
+  subst (λ n. read_fanout bs start n prev ≡ None) same failed
+fanout-more bs start fuel (suc more) prev failed within =
+  elim (eq-or-lt_of_le within) [
+    inl same ↦ subst (λ n. read_fanout bs start n prev ≡ None) same failed
+  | inr less ↦
+      let earlier : read_fanout bs start more prev ≡ None =
+        fanout-more bs start fuel more prev failed (omega only less) in
+      fanout-step-none bs start more prev earlier
+  ]
+
+magic-byte : (bs : List ℕ) (i want : ℕ)
+    → get_elem? bs i ≡ Some want
+    → elim (get_elem? bs i) [ None ↦ 256 | Some b ↦ b ] ≡ want
+magic-byte bs i want found =
+  subst (λ o. elim o [ None ↦ 256 | Some b ↦ b ] ≡ want) (sym found) refl
+
+pub magic-of : (bs : List ℕ)
+    → get_elem? bs 0 ≡ Some 255
+    → get_elem? bs 1 ≡ Some 116
+    → get_elem? bs 2 ≡ Some 79
+    → get_elem? bs 3 ≡ Some 99
+    → magic_ok bs ≡ true
+unfolding magic_ok
+magic-of bs b0 b1 b2 b3 =
+  let e0 : eqb (elim (get_elem? bs 0) [ None ↦ 256 | Some b ↦ b ]) 255 ≡ true =
+    (eqb-eq-true_iff _ 255).1 (magic-byte bs 0 255 b0) in
+  let e1 : eqb (elim (get_elem? bs 1) [ None ↦ 256 | Some b ↦ b ]) 116 ≡ true =
+    (eqb-eq-true_iff _ 116).1 (magic-byte bs 1 116 b1) in
+  let e2 : eqb (elim (get_elem? bs 2) [ None ↦ 256 | Some b ↦ b ]) 79 ≡ true =
+    (eqb-eq-true_iff _ 79).1 (magic-byte bs 2 79 b2) in
+  let e3 : eqb (elim (get_elem? bs 3) [ None ↦ 256 | Some b ↦ b ]) 99 ≡ true =
+    (eqb-eq-true_iff _ 99).1 (magic-byte bs 3 99 b3) in
+  grind (e0, e1, e2, e3)
+
+decode-open : (bs : List ℕ)
+    → idx_decode_tables bs
+      ≡ cond (ltb (length bs) 8) None
+          (cond (not (magic_ok bs)) None (decode_version bs))
+unfolding idx_decode_tables
+decode-open _ = refl
+
+version-open : (bs : List ℕ)
+    → decode_version bs
+      ≡ elim (word_at bs 4) [
+          None ↦ None
+        | Some version ↦
+            cond (not (eqb version 2)) None
+              (cond (ltb (length bs) 1032) None (decode_fanout bs))
+        ]
+unfolding decode_version
+version-open _ = refl
+
+-- A version 2 header whose fan-out read fails makes the table decoder fail.
+pub decode-fanout-none : (bs : List ℕ)
+    → 1032 ≤ length bs
+    → magic_ok bs ≡ true
+    → word_at bs 4 ≡ Some 2
+    → read_fanout bs 0 256 0 ≡ None
+    → idx_decode_tables bs ≡ None
+unfolding decode_fanout
+decode-fanout-none bs long magic version failed =
+  let short : ltb (length bs) 8 ≡ false = (ltb-eq-false_iff (length bs) 8).1 (omega only long) in
+  let wide : ltb (length bs) 1032 ≡ false = (ltb-eq-false_iff (length bs) 1032).1 long in
+  let fan : decode_fanout bs ≡ None =
+    subst (λ o. elim o [ None ↦ None | Some n ↦ decode_counted bs n ] ≡ None) (sym failed) refl in
+  let opened : idx_decode_tables bs
+      ≡ cond (not (magic_ok bs)) None (decode_version bs) =
+    decode-open bs ∙ grind short in
+  let headed : idx_decode_tables bs ≡ decode_version bs = opened ∙ grind magic in
+  let versioned : idx_decode_tables bs
+      ≡ cond (ltb (length bs) 1032) None (decode_fanout bs) =
+    headed ∙ version-open bs
+      ∙ subst (λ o. elim o [
+            None ↦ None
+          | Some got ↦
+              cond (not (eqb got 2)) None
+                (cond (ltb (length bs) 1032) None (decode_fanout bs))
+          ] ≡ cond (ltb (length bs) 1032) None (decode_fanout bs)) (sym version) refl in
+  versioned ∙ grind wide ∙ fan
+
+header-magic : (known : idx-decode_tables-at-returns-in-None-2-clause-complete)
+    → magic_ok known.args.data.now ≡ true
+header-magic known =
+  magic-of known.args.data.now
+    (known.element-data.is ∙ ap Some known.if-data-ne255.is)
+    (known.element-data-2.is ∙ ap Some known.if-data-ne116.is)
+    (known.element-data-3.is ∙ ap Some known.if-data-ne79.is)
+    (known.element-data-4.is ∙ ap Some known.if-data-ne99.is)
+
+header-version : (known : idx-decode_tables-at-returns-in-None-2-clause-complete)
+    → word_at known.args.data.now 4 ≡ Some 2
+header-version known =
+  sym (word-same known.args.data.now 4)
+    ∙ known.be32.ensures.read 2 (known.in-Some.is ∙ ap Some known.if-version-ne2.is)
+
+pub idx-decode_tables-returns-in-None-2-clause-complete :
+    idx-decode_tables-returns-in-None-2-clause-complete-goal
+idx-decode_tables-returns-in-None-2-clause-complete known rows sum decoded _ _ =
+  let missing : word_at known.args.data.now (8 + known.loop-i.i * 4) ≡ None =
+    sym (word-same known.args.data.now (8 + known.loop-i.i * 4))
+      ∙ known.be32-2.ensures.missing known.in-None-be32.is in
+  let at : word_at known.args.data.now (8 + (0 + known.loop-i.i) * 4) ≡ None =
+    subst (λ n. word_at known.args.data.now (8 + n * 4) ≡ None)
+      (sym (zero-add known.loop-i.i)) missing in
+  let cut : read_fanout known.args.data.now 0 (suc known.loop-i.i) 0 ≡ None =
+    fanout-cut known.args.data.now 0 known.loop-i.i 0 known.loop-i.count
+      known.loop-i.invariant.3 at in
+  let failed : read_fanout known.args.data.now 0 256 0 ≡ None =
+    fanout-more known.args.data.now 0 (suc known.loop-i.i) 256 0 cut
+      (omega only known.loop-i-test.is) in
+  let none : idx_decode_tables known.args.data.now ≡ None =
+    decode-fanout-none known.args.data.now known.loop-i.invariant.1
+      (header-magic known) (header-version known) failed in
+  absurd (grind (decoded, none))
+
+get-some : (bs : List ℕ) (i : ℕ) → i < length bs → get_elem? bs i ≡ Some (get_or bs i 0)
+get-some bs i below = get_elem?-eq-get_or bs 0 below
+
+pub be32-present : (bs : List ℕ) (pos : ℕ) → pos + 4 ≤ length bs → be32_at bs pos ≢ None
+unfolding be32_at
+be32-present bs pos room none =
+  let b0 = get-some bs pos (omega only room) in
+  let b1 = get-some bs (pos + 1) (omega only room) in
+  let b2 = get-some bs (pos + 2) (omega only room) in
+  let b3 = get-some bs (pos + 3) (omega only room) in
+  absurd (grind (none, b0, b1, b2, b3))
+
+word-present : (bs : List ℕ) (pos : ℕ) → pos + 4 ≤ length bs → word_at bs pos ≢ None
+word-present bs pos room none =
+  be32-present bs pos room (sym (word-same bs pos) ∙ none)
+
+pub dword-present : (bs : List ℕ) (pos : ℕ) → pos + 8 ≤ length bs → dword_at bs pos ≢ None
+unfolding dword_at
+dword-present bs pos room none =
+  elim (word_at bs pos) as (λ o.
+      o ≡ word_at bs pos
+      → elim o [
+          None ↦ None
+        | Some hi ↦
+            elim (word_at bs (pos + 4)) [
+              None ↦ None
+            | Some lo ↦ Some (hi * 4294967296 + lo)
+            ]
+        ] ≡ None
+      → ⊥) [
+    None ↦ λ at _ . word-present bs pos (omega only room) (sym at)
+  | Some hi ↦ λ _ missing.
+      elim (word_at bs (pos + 4)) as (λ o.
+          o ≡ word_at bs (pos + 4)
+          → elim o [ None ↦ None | Some lo ↦ Some (hi * 4294967296 + lo) ] ≡ None
+          → ⊥) [
+        None ↦ λ at _ . word-present bs (pos + 4) (omega only room) (sym at)
+      | Some lo ↦ λ _ bad. absurd (grind bad)
+      ] refl missing
+  ] refl none
+
+pub idx-decode_tables-returns-then-v-count-clause-complete :
+    idx-decode_tables-returns-then-v-count-clause-complete-goal
+idx-decode_tables-returns-then-v-count-clause-complete known rows sum decoded _ _ =
+  let v = known.in-Some-be32.field-0 in
+  let word : word_at known.args.data.now (8 + known.loop-i.i * 4) ≡ Some v =
+    sym (word-same known.args.data.now (8 + known.loop-i.i * 4))
+      ∙ known.be32-2.ensures.read v known.in-Some-be32.is in
+  let at : word_at known.args.data.now (8 + (0 + known.loop-i.i) * 4) ≡ Some v =
+    subst (λ n. word_at known.args.data.now (8 + n * 4) ≡ Some v)
+      (sym (zero-add known.loop-i.i)) word in
+  let dropped : read_fanout known.args.data.now 0 (suc known.loop-i.i) 0 ≡ None =
+    fanout-drop known.args.data.now 0 known.loop-i.i 0 known.loop-i.count v
+      known.loop-i.invariant.3 at known.if-v-count.is in
+  let failed : read_fanout known.args.data.now 0 256 0 ≡ None =
+    fanout-more known.args.data.now 0 (suc known.loop-i.i) 256 0 dropped
+      (omega only known.loop-i-test.is) in
+  let none : idx_decode_tables known.args.data.now ≡ None =
+    decode-fanout-none known.args.data.now known.loop-i.invariant.1
+      (magic-of known.args.data.now
+        (known.element-data.is ∙ ap Some known.if-data-ne255.is)
+        (known.element-data-2.is ∙ ap Some known.if-data-ne116.is)
+        (known.element-data-3.is ∙ ap Some known.if-data-ne79.is)
+        (known.element-data-4.is ∙ ap Some known.if-data-ne99.is))
+      (sym (word-same known.args.data.now 4)
+        ∙ known.be32.ensures.read 2 (known.in-Some.is ∙ ap Some known.if-version-ne2.is))
+      failed in
+  absurd (grind (decoded, none))
+
+-- A CRC word sits inside the tables, so `be32` cannot miss it.
+pub idx-decode_tables-returns-in-None-3-clause-complete :
+    idx-decode_tables-returns-in-None-3-clause-complete-goal
+idx-decode_tables-returns-in-None-3-clause-complete known rows sum decoded why failed =
+  let inv = known.loop-i-2.invariant in
+  let room : (known.crc_at.result + known.loop-i-2.i * 4) + 4 ≤ length known.args.data.now =
+    omega only (known.loop-i-2-test.is, inv.5, inv.6, inv.7, inv.8) in
+  let missing : be32_at known.args.data.now (known.crc_at.result + known.loop-i-2.i * 4) ≡ None =
+    known.be32-3.ensures.missing known.in-None-be32-2.is in
+  be32-present known.args.data.now (known.crc_at.result + known.loop-i-2.i * 4) room missing
+
+-- An offset word sits inside the tables, so `be32` cannot miss it.
+pub idx-decode_tables-returns-in-None-4-clause-complete :
+    idx-decode_tables-returns-in-None-4-clause-complete-goal
+idx-decode_tables-returns-in-None-4-clause-complete known rows sum decoded why failed =
+  let inv = known.loop-i-2.invariant in
+  let room : (known.off_at.result + known.loop-i-2.i * 4) + 4 ≤ length known.args.data.now =
+    omega only (known.loop-i-2-test.is, inv.6, inv.7, inv.8) in
+  let missing : be32_at known.args.data.now (known.off_at.result + known.loop-i-2.i * 4) ≡ None =
+    known.be32-4.ensures.missing known.in-None-be32-3.is in
+  be32-present known.args.data.now (known.off_at.result + known.loop-i-2.i * 4) room missing
+
+sub-self : (n : ℕ) → n - n ≡ 0
+sub-self n = sub-eq-zero_of_le (omega)
+
+-- `n - suc fuel + suc k` is the next index after `n - suc fuel`.
+sub-step : (n fuel k : ℕ) → suc fuel ≤ n → n - suc fuel + suc k ≡ n - fuel + k
+sub-step n fuel k within = omega only within
+
+read-offset-open : (bs : List ℕ) (off_at large_at wide i : ℕ)
+    → read_offset bs off_at large_at wide i
+      ≡ elim (word_at bs (off_at + i * 4)) [
+          None ↦ None
+        | Some small ↦
+            cond (eqb (bit_and small 2147483648) 0) (Some small)
+              (cond (ltb (bit_and small 2147483647) wide)
+                (dword_at bs (large_at + bit_and small 2147483647 * 8))
+                None)
+        ]
+unfolding read_offset
+read-offset-open _ _ _ _ _ = refl
+
+-- A set high bit and a slot past the wide table make the offset read fail.
+offset-past : (bs : List ℕ) (off_at large_at wide i small : ℕ)
+    → word_at bs (off_at + i * 4) ≡ Some small
+    → bit_and small 2147483648 ≢ 0
+    → wide ≤ bit_and small 2147483647
+    → read_offset bs off_at large_at wide i ≡ None
+offset-past bs off_at large_at wide i small got high past =
+  let clear : eqb (bit_and small 2147483648) 0 ≡ false =
+    (eqb-eq-false_iff (bit_and small 2147483648) 0).1 high in
+  let beyond : ltb (bit_and small 2147483647) wide ≡ false =
+    (ltb-eq-false_iff (bit_and small 2147483647) wide).1 past in
+  read-offset-open bs off_at large_at wide i
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some word ↦
+            cond (eqb (bit_and word 2147483648) 0) (Some word)
+              (cond (ltb (bit_and word 2147483647) wide)
+                (dword_at bs (large_at + bit_and word 2147483647 * 8))
+                None)
+        ] ≡ None) (sym got) (grind (clear, beyond))
+
+rows-open : (bs : List ℕ) (n left crc_at off_at large_at wide : ℕ)
+    → read_rows bs n (suc left) crc_at off_at large_at wide
+      ≡ elim (word_at bs (crc_at + (n - suc left) * 4)) [
+          None ↦ None
+        | Some crc ↦
+            elim (read_offset bs off_at large_at wide (n - suc left)) [
+              None ↦ None
+            | Some offset ↦
+                elim (read_rows bs n left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + (n - suc left) * 20) bs)) offset crc ∷ rest)
+                ]
+            ]
+        ]
+unfolding read_rows
+rows-open _ _ _ _ _ _ _ = refl
+
+rows-rest : (bs : List ℕ) (n left crc_at off_at large_at wide crc offset : ℕ) (got : List Row)
+    → elim (read_rows bs n left crc_at off_at large_at wide) [
+        None ↦ None
+      | Some rest ↦
+          Some (row (take 20 (drop (1032 + (n - suc left) * 20) bs)) offset crc ∷ rest)
+      ] ≡ Some got
+    → read_rows bs n left crc_at off_at large_at wide ≢ None
+rows-rest bs n left crc_at off_at large_at wide crc offset got held missing =
+  absurd (grind (held, missing))
+
+-- A successful row read recovers every offset it names.
+rows-hit : (bs : List ℕ) (n left crc_at off_at large_at wide : ℕ) (got : List Row)
+    → left ≤ n
+    → read_rows bs n left crc_at off_at large_at wide ≡ Some got
+    → (k : ℕ) → k < left
+    → read_offset bs off_at large_at wide (n - left + k) ≢ None
+rows-hit bs n zero crc_at off_at large_at wide got _ _ k below = absurd (omega only below)
+rows-hit bs n (suc left) crc_at off_at large_at wide got within read k below =
+  let held : elim (word_at bs (crc_at + (n - suc left) * 4)) [
+        None ↦ None
+      | Some crc ↦
+          elim (read_offset bs off_at large_at wide (n - suc left)) [
+            None ↦ None
+          | Some offset ↦
+              elim (read_rows bs n left crc_at off_at large_at wide) [
+                None ↦ None
+              | Some rest ↦
+                  Some (row (take 20 (drop (1032 + (n - suc left) * 20) bs)) offset crc ∷ rest)
+              ]
+          ]
+      ] ≡ Some got =
+    sym (rows-open bs n left crc_at off_at large_at wide) ∙ read in
+  elim (word_at bs (crc_at + (n - suc left) * 4)) as (λ o.
+      o ≡ word_at bs (crc_at + (n - suc left) * 4)
+      → elim o [
+          None ↦ None
+        | Some crc ↦
+            elim (read_offset bs off_at large_at wide (n - suc left)) [
+              None ↦ None
+            | Some offset ↦
+                elim (read_rows bs n left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + (n - suc left) * 20) bs)) offset crc ∷ rest)
+                ]
+            ]
+        ] ≡ Some got
+      → read_offset bs off_at large_at wide (n - suc left + k) ≢ None) [
+    None ↦ λ _ bad. absurd (grind bad)
+  | Some crc ↦ λ _ step.
+      elim (read_offset bs off_at large_at wide (n - suc left)) as (λ o.
+          o ≡ read_offset bs off_at large_at wide (n - suc left)
+          → elim o [
+              None ↦ None
+            | Some offset ↦
+                elim (read_rows bs n left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + (n - suc left) * 20) bs)) offset crc ∷ rest)
+                ]
+            ] ≡ Some got
+          → read_offset bs off_at large_at wide (n - suc left + k) ≢ None) [
+        None ↦ λ _ bad. absurd (grind bad)
+      | Some offset ↦ λ at rest missing.
+          elim k as (λ k. k < suc left
+              → read_offset bs off_at large_at wide (n - suc left + k) ≡ None → ⊥) [
+            zero ↦ λ _ gone.
+              absurd (grind (at, subst (λ i. read_offset bs off_at large_at wide i ≡ None)
+                (add-zero (n - suc left)) gone))
+          | suc k' ↦ λ later gone.
+              let kept : read_rows bs n left crc_at off_at large_at wide ≢ None =
+                rows-rest bs n left crc_at off_at large_at wide crc offset got rest in
+              elim (read_rows bs n left crc_at off_at large_at wide) as (λ o.
+                  o ≡ read_rows bs n left crc_at off_at large_at wide
+                  → o ≢ None
+                  → read_offset bs off_at large_at wide (n - suc left + suc k') ≡ None
+                  → ⊥) [
+                None ↦ λ _ bad _ . bad refl
+              | Some restrows ↦ λ same _ gone'.
+                  let shifted : n - suc left + suc k' ≡ n - left + k' =
+                    sub-step n left k' within in
+                  rows-hit bs n left crc_at off_at large_at wide restrows
+                    (omega only within) (sym same) k' (omega only later)
+                    (subst (λ i. read_offset bs off_at large_at wide i ≡ None) shifted gone')
+              ] refl kept gone
+          ] below missing
+      ] refl step
+  ] refl held
+
+counted-open : (bs : List ℕ) (n : ℕ)
+    → decode_counted bs n
+      ≡ cond (ltb (length bs) (1032 + n * 28 + 20)) None
+          (cond (not (eqb ((length bs - (1032 + n * 28 + 20)) % 8) 0)) None
+            (cond (ltb n ((length bs - (1032 + n * 28 + 20)) / 8)) None
+              (decode_wide bs n ((length bs - (1032 + n * 28 + 20)) / 8))))
+unfolding decode_counted
+counted-open _ _ = refl
+
+wide-open : (bs : List ℕ) (n wide : ℕ)
+    → decode_wide bs n wide
+      ≡ cond (not (eqb (1032 + n * 28 + wide * 8 + 20) (length bs))) None
+          (elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+            None ↦ None
+          | Some rows ↦ Some (rows, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+          ])
+unfolding decode_wide
+wide-open _ _ _ = refl
+
+-- A header that reached the row loop names `n` and then reads those rows.
+pub decode-rows : (bs : List ℕ) (n wide : ℕ)
+    → 1032 ≤ length bs
+    → magic_ok bs ≡ true
+    → word_at bs 4 ≡ Some 2
+    → read_fanout bs 0 256 0 ≡ Some n
+    → 1032 + n * 28 + 20 ≤ length bs
+    → (length bs - (1032 + n * 28 + 20)) % 8 ≡ 0
+    → (length bs - (1032 + n * 28 + 20)) / 8 ≡ wide
+    → wide ≤ n
+    → 1032 + n * 28 + wide * 8 + 20 ≡ length bs
+    → idx_decode_tables bs
+      ≡ elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+          None ↦ None
+        | Some rows ↦ Some (rows, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+        ]
+unfolding decode_fanout
+decode-rows bs n wide long magic version fan room aligned sized within exact =
+  let short : ltb (length bs) 8 ≡ false = (ltb-eq-false_iff (length bs) 8).1 (omega only long) in
+  let opened : idx_decode_tables bs ≡ cond (not (magic_ok bs)) None (decode_version bs) =
+    decode-open bs ∙ grind short in
+  let headed : idx_decode_tables bs ≡ decode_version bs = opened ∙ grind magic in
+  let wide-enough : ltb (length bs) 1032 ≡ false = (ltb-eq-false_iff (length bs) 1032).1 long in
+  let fanout : decode_fanout bs ≡ decode_counted bs n =
+    subst (λ o. elim o [ None ↦ None | Some got ↦ decode_counted bs got ] ≡ decode_counted bs n)
+      (sym fan) refl in
+  let versioned : idx_decode_tables bs ≡ decode_fanout bs =
+    headed ∙ version-open bs
+      ∙ subst (λ o. elim o [
+            None ↦ None
+          | Some got ↦
+              cond (not (eqb got 2)) None
+                (cond (ltb (length bs) 1032) None (decode_fanout bs))
+          ] ≡ decode_fanout bs) (sym version) (grind wide-enough) in
+  let fixed : ltb (length bs) (1032 + n * 28 + 20) ≡ false =
+    (ltb-eq-false_iff (length bs) (1032 + n * 28 + 20)).1 room in
+  let rem : eqb ((length bs - (1032 + n * 28 + 20)) % 8) 0 ≡ true =
+    (eqb-eq-true_iff _ 0).1 aligned in
+  let fits : ltb n ((length bs - (1032 + n * 28 + 20)) / 8) ≡ false =
+    ap (λ w. ltb n w) sized ∙ (ltb-eq-false_iff n wide).1 within in
+  let after-fixed : decode_counted bs n
+      ≡ cond (not (eqb ((length bs - (1032 + n * 28 + 20)) % 8) 0)) None
+          (cond (ltb n ((length bs - (1032 + n * 28 + 20)) / 8)) None
+            (decode_wide bs n ((length bs - (1032 + n * 28 + 20)) / 8))) =
+    counted-open bs n ∙ grind fixed in
+  let after-rem : decode_counted bs n
+      ≡ cond (ltb n ((length bs - (1032 + n * 28 + 20)) / 8)) None
+          (decode_wide bs n ((length bs - (1032 + n * 28 + 20)) / 8)) =
+    after-fixed ∙ grind rem in
+  let counted : decode_counted bs n ≡ decode_wide bs n wide =
+    after-rem ∙ grind fits ∙ ap (decode_wide bs n) sized in
+  let same : eqb (1032 + n * 28 + wide * 8 + 20) (length bs) ≡ true =
+    (eqb-eq-true_iff _ _).1 exact in
+  let wide-read : decode_wide bs n wide
+      ≡ elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+          None ↦ None
+        | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+        ] =
+    wide-open bs n wide ∙ grind same in
+  versioned ∙ fanout ∙ counted ∙ wide-read
+
+-- A slot past the 64-bit table makes the spec offset read fail.
+pub idx-decode_tables-returns-then-slot-wide-clause-complete :
+    idx-decode_tables-returns-then-slot-wide-clause-complete-goal
+idx-decode_tables-returns-then-slot-wide-clause-complete known rows sum decoded why failed =
+  let bs = known.args.data.now in
+  let n = known.n.result in
+  let wide = known.wide.result in
+  let i = known.loop-i-2.i in
+  let small = known.in-Some-be32-3.field-0 in
+  let inv = known.loop-i-2.invariant in
+  let fan-done : known.loop-i.i ≡ 256 =
+    omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+  let fan : read_fanout bs 0 256 0 ≡ Some n =
+    subst (λ k. read_fanout bs 0 k 0 ≡ Some known.loop-i.count) fan-done
+      known.loop-i.invariant.3
+      ∙ ap Some (sym known.n.is) in
+  let magic : magic_ok bs ≡ true =
+    magic-of bs
+      (known.element-data.is ∙ ap Some known.if-data-ne255.is)
+      (known.element-data-2.is ∙ ap Some known.if-data-ne116.is)
+      (known.element-data-3.is ∙ ap Some known.if-data-ne79.is)
+      (known.element-data-4.is ∙ ap Some known.if-data-ne99.is) in
+  let version : word_at bs 4 ≡ Some 2 =
+    sym (word-same bs 4)
+      ∙ known.be32.ensures.read 2 (known.in-Some.is ∙ ap Some known.if-version-ne2.is) in
+  let room : 1032 + n * 28 + 20 ≤ length bs =
+    omega only (known.fixed.is, known.if-len-fixed.is, known.len-3.ensures.value, known.n.is) in
+  let aligned : (length bs - (1032 + n * 28 + 20)) % 8 ≡ 0 =
+    omega only (known.extra.is, known.fixed.is, known.if-extra-ne0.is,
+      known.len-4.ensures.value, known.n.is) in
+  let sized : (length bs - (1032 + n * 28 + 20)) / 8 ≡ wide =
+    omega only (known.wide.is, known.extra.is, known.fixed.is,
+      known.len-4.ensures.value, known.n.is) in
+  let within : wide ≤ n = omega only (known.if-extra-n.is, known.wide.is) in
+  let exact : 1032 + n * 28 + wide * 8 + 20 ≡ length bs =
+    omega only (known.pack_sum_at.is, known.large_at.is, known.off_at.is, known.crc_at.is,
+      known.ids_at.is, known.if-pack_sum_at-len.is, known.len-5.ensures.value, known.n.is) in
+  let reduced : idx_decode_tables bs
+      ≡ elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+          None ↦ None
+        | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+        ] =
+    decode-rows bs n wide known.loop-i.invariant.1 magic version fan room aligned sized within exact in
+  let shown : elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) [
+        None ↦ None
+      | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+      ] ≡ Some (rows, sum) =
+    sym reduced ∙ decoded in
+  let off-at : known.off_at.result ≡ 1032 + n * 24 =
+    omega only (inv.3, inv.4, inv.5, known.off_at.is, known.crc_at.is, known.ids_at.is, known.n.is) in
+  let word : word_at bs (known.off_at.result + i * 4) ≡ Some small =
+    sym (word-same bs (known.off_at.result + i * 4))
+      ∙ known.be32-4.ensures.read small known.in-Some-be32-3.is in
+  let at : word_at bs ((1032 + n * 24) + i * 4) ≡ Some small =
+    subst (λ p. word_at bs (p + i * 4) ≡ Some small) off-at word in
+  let high : bit_and small 2147483648 ≢ 0 = known.if-small-eq0.is in
+  let past : wide ≤ bit_and small 2147483647 =
+    omega only (known.if-slot-wide.is, known.slot.is) in
+  let failed-read : read_offset bs (1032 + n * 24) (1032 + n * 28) wide i ≡ None =
+    offset-past bs (1032 + n * 24) (1032 + n * 28) wide i small at high past in
+  let large-at : known.large_at.result ≡ 1032 + n * 28 =
+    omega only (inv.3, inv.4, inv.5, inv.6, known.large_at.is, known.off_at.is,
+      known.crc_at.is, known.ids_at.is, known.n.is) in
+  let index : n - n + i ≡ i = ap (λ m. m + i) (sub-self n) ∙ zero-add i in
+  elim (read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide) as (λ o.
+      o ≡ read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide
+      → elim o as (λ _. Option (List Row × List ℕ)) [
+          None ↦ None
+        | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+        ] ≡ Some (rows, sum)
+      → ⊥) [
+    None ↦ λ _ bad. absurd (grind only bad)
+  | Some got ↦ λ same _ .
+      let hit : read_offset bs (1032 + n * 24) (1032 + n * 28) wide (n - n + i) ≢ None =
+        rows-hit bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide got
+          (omega) (sym same) i (omega only known.loop-i-2-test.is) in
+      hit (subst (λ k. read_offset bs (1032 + n * 24) (1032 + n * 28) wide k ≡ None)
+        (sym index) failed-read)
+  ] refl shown
+
+-- Dropping `start` bytes, then reading index `i`, is reading index `start + i`.
+at-drop : (bs : List ℕ) (start i : ℕ)
+    → get_elem? (drop start bs) i ≡ get_elem? bs (start + i)
+at-drop bs zero i = ap (get_elem? bs) (sym (zero-add i))
+at-drop [] (suc _) _ = refl
+at-drop (x ∷ rest) (suc start) i =
+  at-drop rest start i
+    ∙ sym (ap (λ k. get_elem? (x ∷ rest) k) (suc-add start i))
+
+-- The first `count` bytes after `start` are the bytes of `bs` from `start`.
+at-take-drop : (bs : List ℕ) (start count j : ℕ)
+    → j < count
+    → get_elem? (take count (drop start bs)) j ≡ get_elem? bs (start + j)
+at-take-drop bs start count j below =
+  at_take (drop start bs) count j below ∙ at-drop bs start j
+
+-- One copied byte keeps every earlier byte and writes the next one.
+copied-next : (xs bs : List ℕ) (k start v : ℕ)
+    → k < length xs
+    → get_elem? bs (start + k) ≡ Some v
+    → ((j : ℕ) → j < k → get_elem? xs j ≡ get_elem? bs (start + j))
+    → (j : ℕ) → j < suc k
+    → get_elem? (set xs k v) j ≡ get_elem? bs (start + j)
+copied-next xs bs k start v inside found earlier j below =
+  let bound : j ≤ k = omega only below in
+  elim (eq-or-lt_of_le bound) [
+    inl same ↦
+      subst (λ i. get_elem? (set xs k v) i ≡ get_elem? bs (start + i)) (sym same)
+        (at_set_same xs k v inside ∙ sym found)
+  | inr less ↦
+      at_set_other xs k j v (omega only less) ∙ earlier j less
+  ]
+
+-- The length of a take is at most the count, so a later index is absent.
+past-take : (bs : List ℕ) (count j : ℕ) → count ≤ j → get_elem? (take count bs) j ≡ None
+past-take bs count j past =
+  get-none (take count bs) j (omega only (past, length-take count bs))
+
+-- A 20-byte list that matches `bs` from `start` is those twenty bytes.
+filled-20 : (xs bs : List ℕ) (start : ℕ)
+    → length xs ≡ 20
+    → start + 20 ≤ length bs
+    → ((j : ℕ) → j < 20 → get_elem? xs j ≡ get_elem? bs (start + j))
+    → xs ≡ take 20 (drop start bs)
+filled-20 xs bs start sized room each =
+  same_elements xs (take 20 (drop start bs)) λ j.
+    elim (ltb-cases (ltb j 20)) [
+      inl below ↦
+        let inside : j < 20 = (ltb-eq-true_iff j 20).0 below in
+        each j inside ∙ sym (at-take-drop bs start 20 j inside)
+    | inr past ↦
+        let beyond : 20 ≤ j = (ltb-eq-false_iff j 20).0 past in
+        get-none xs j (omega only (sized, beyond))
+          ∙ sym (past-take (drop start bs) 20 j beyond)
+    ]
+
+rows-of-nil : rows_of [] ≡ []
+unfolding rows_of
+rows-of-nil = refl
+
+rows-of-snoc : (es : List Entry) (e : Entry)
+    → rows_of (es ++ [ e ]) ≡ rows_of es ++ [ row_of e ]
+unfolding rows_of
+rows-of-snoc [] e = refl
+rows-of-snoc (x ∷ es) e = ap (λ rest. row_of x ∷ rest) (rows-of-snoc es e)
+
+all-blob-nil : all_blob []
+unfolding all_blob
+all-blob-nil = tt
+
+all-blob-snoc : (es : List Entry) (e : Entry)
+    → all_blob es → e.kind ≡ Blob → all_blob (es ++ [ e ])
+unfolding all_blob
+all-blob-snoc [] e _ blob = (blob, tt)
+all-blob-snoc (x ∷ es) e held blob =
+  (held.0, all-blob-snoc es e held.1 blob)
+
+span-open : (bs : List ℕ) (start left crc_at off_at large_at wide : ℕ)
+    → read_span bs start (suc left) crc_at off_at large_at wide
+      ≡ elim (word_at bs (crc_at + start * 4)) [
+          None ↦ None
+        | Some crc ↦
+            elim (read_offset bs off_at large_at wide start) [
+              None ↦ None
+            | Some offset ↦
+                elim (read_span bs (suc start) left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + start * 20) bs)) offset crc ∷ rest)
+                ]
+            ]
+        ]
+unfolding read_span
+span-open _ _ _ _ _ _ _ = refl
+
+span-zero : (bs : List ℕ) (start crc_at off_at large_at wide : ℕ)
+    → read_span bs start zero crc_at off_at large_at wide ≡ Some []
+unfolding read_span
+span-zero _ _ _ _ _ _ = refl
+
+rows-zero : (bs : List ℕ) (n crc_at off_at large_at wide : ℕ)
+    → read_rows bs n zero crc_at off_at large_at wide ≡ Some []
+unfolding read_rows
+rows-zero _ _ _ _ _ _ = refl
+
+-- A clear high bit makes the offset the 31-bit word itself.
+offset-small : (bs : List ℕ) (off_at large_at wide i small : ℕ)
+    → word_at bs (off_at + i * 4) ≡ Some small
+    → bit_and small 2147483648 ≡ 0
+    → read_offset bs off_at large_at wide i ≡ Some small
+offset-small bs off_at large_at wide i small got clear =
+  let yes : eqb (bit_and small 2147483648) 0 ≡ true =
+    (eqb-eq-true_iff (bit_and small 2147483648) 0).1 clear in
+  read-offset-open bs off_at large_at wide i
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some word ↦
+            cond (eqb (bit_and word 2147483648) 0) (Some word)
+              (cond (ltb (bit_and word 2147483647) wide)
+                (dword_at bs (large_at + bit_and word 2147483647 * 8))
+                None)
+        ] ≡ Some small) (sym got) (grind yes)
+
+-- A set high bit and a slot inside the wide table read that 64-bit word.
+offset-wide : (bs : List ℕ) (off_at large_at wide i small slot offset : ℕ)
+    → word_at bs (off_at + i * 4) ≡ Some small
+    → bit_and small 2147483648 ≢ 0
+    → slot ≡ bit_and small 2147483647
+    → slot < wide
+    → dword_at bs (large_at + slot * 8) ≡ Some offset
+    → read_offset bs off_at large_at wide i ≡ Some offset
+offset-wide bs off_at large_at wide i small slot offset got high same within found =
+  let clear : eqb (bit_and small 2147483648) 0 ≡ false =
+    (eqb-eq-false_iff (bit_and small 2147483648) 0).1 high in
+  let inside : ltb (bit_and small 2147483647) wide ≡ true =
+    (ltb-eq-true_iff (bit_and small 2147483647) wide).1
+      (subst (λ n. n < wide) same within) in
+  let at : dword_at bs (large_at + bit_and small 2147483647 * 8) ≡ Some offset =
+    subst (λ n. dword_at bs (large_at + n * 8) ≡ Some offset) same found in
+  read-offset-open bs off_at large_at wide i
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some word ↦
+            cond (eqb (bit_and word 2147483648) 0) (Some word)
+              (cond (ltb (bit_and word 2147483647) wide)
+                (dword_at bs (large_at + bit_and word 2147483647 * 8))
+                None)
+        ] ≡ Some offset) (sym got) (grind (clear, inside, at))
+
+-- One more recovered row extends a successful span by that row.
+span-snoc : (bs : List ℕ) (start left crc_at off_at large_at wide : ℕ)
+    (rows : List Row) (id : List ℕ) (offset crc : ℕ)
+    → read_span bs start left crc_at off_at large_at wide ≡ Some rows
+    → word_at bs (crc_at + (start + left) * 4) ≡ Some crc
+    → read_offset bs off_at large_at wide (start + left) ≡ Some offset
+    → take 20 (drop (1032 + (start + left) * 20) bs) ≡ id
+    → read_span bs start (suc left) crc_at off_at large_at wide
+      ≡ Some (rows ++ [ row id offset crc ])
+span-snoc bs start zero crc_at off_at large_at wide rows id offset crc read got hit named =
+  let empty : rows ≡ [] = grind (read, span-zero bs start crc_at off_at large_at wide) in
+  let at-crc : word_at bs (crc_at + start * 4) ≡ Some crc =
+    subst (λ n. word_at bs (crc_at + n * 4) ≡ Some crc) (add-zero start) got in
+  let at-off : read_offset bs off_at large_at wide start ≡ Some offset =
+    subst (λ n. read_offset bs off_at large_at wide n ≡ Some offset) (add-zero start) hit in
+  let at-id : take 20 (drop (1032 + start * 20) bs) ≡ id =
+    subst (λ n. take 20 (drop (1032 + n * 20) bs) ≡ id) (add-zero start) named in
+  span-open bs start zero crc_at off_at large_at wide
+    ∙ subst (λ o. elim o [
+          None ↦ None
+        | Some c ↦
+            elim (read_offset bs off_at large_at wide start) [
+              None ↦ None
+            | Some off ↦
+                elim (read_span bs (suc start) zero crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ rest)
+                ]
+            ]
+        ] ≡ Some (rows ++ [ row id offset crc ])) (sym at-crc)
+        (subst (λ o. elim o [
+              None ↦ None
+            | Some off ↦
+                elim (read_span bs (suc start) zero crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + start * 20) bs)) off crc ∷ rest)
+                ]
+            ] ≡ Some (rows ++ [ row id offset crc ])) (sym at-off)
+            (grind (span-zero bs (suc start) crc_at off_at large_at wide, at-id, empty)))
+span-snoc bs start (suc left) crc_at off_at large_at wide rows id offset crc read got hit named =
+  let held : elim (word_at bs (crc_at + start * 4)) [
+        None ↦ None
+      | Some c ↦
+          elim (read_offset bs off_at large_at wide start) [
+            None ↦ None
+          | Some off ↦
+              elim (read_span bs (suc start) left crc_at off_at large_at wide) [
+                None ↦ None
+              | Some rest ↦
+                  Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ rest)
+              ]
+          ]
+      ] ≡ Some rows =
+    sym (span-open bs start left crc_at off_at large_at wide) ∙ read in
+  elim (word_at bs (crc_at + start * 4)) as (λ o.
+      o ≡ word_at bs (crc_at + start * 4)
+      → elim o [
+          None ↦ None
+        | Some c ↦
+            elim (read_offset bs off_at large_at wide start) [
+              None ↦ None
+            | Some off ↦
+                elim (read_span bs (suc start) left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ rest)
+                ]
+            ]
+        ] ≡ Some rows
+      → read_span bs start (suc (suc left)) crc_at off_at large_at wide
+        ≡ Some (rows ++ [ row id offset crc ])) [
+    None ↦ λ _ bad. absurd (grind bad)
+  | Some c ↦ λ at-word step.
+      elim (read_offset bs off_at large_at wide start) as (λ o.
+          o ≡ read_offset bs off_at large_at wide start
+          → elim o [
+              None ↦ None
+            | Some off ↦
+                elim (read_span bs (suc start) left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rest ↦
+                    Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ rest)
+                ]
+            ] ≡ Some rows
+          → read_span bs start (suc (suc left)) crc_at off_at large_at wide
+            ≡ Some (rows ++ [ row id offset crc ])) [
+        None ↦ λ _ bad. absurd (grind bad)
+      | Some off ↦ λ at-off rest.
+          elim (read_span bs (suc start) left crc_at off_at large_at wide) as (λ o.
+              o ≡ read_span bs (suc start) left crc_at off_at large_at wide
+              → elim o [
+                  None ↦ None
+                | Some tail ↦
+                    Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ tail)
+                ] ≡ Some rows
+              → read_span bs start (suc (suc left)) crc_at off_at large_at wide
+                ≡ Some (rows ++ [ row id offset crc ])) [
+            None ↦ λ _ bad. absurd (grind bad)
+          | Some tail ↦ λ same shaped.
+              let rows-are : rows ≡ row (take 20 (drop (1032 + start * 20) bs)) off c ∷ tail =
+                grind (shaped) in
+              let rest-read : read_span bs (suc start) left crc_at off_at large_at wide ≡ Some tail =
+                sym same in
+              let shifted : start + suc left ≡ suc start + left =
+                add-suc start left ∙ sym (suc-add start left) in
+              let next-crc : word_at bs (crc_at + (suc start + left) * 4) ≡ Some crc =
+                subst (λ n. word_at bs (crc_at + n * 4) ≡ Some crc) shifted got in
+              let next-off : read_offset bs off_at large_at wide (suc start + left) ≡ Some offset =
+                subst (λ n. read_offset bs off_at large_at wide n ≡ Some offset) shifted hit in
+              let next-id : take 20 (drop (1032 + (suc start + left) * 20) bs) ≡ id =
+                subst (λ n. take 20 (drop (1032 + n * 20) bs) ≡ id) shifted named in
+              let grown : read_span bs (suc start) (suc left) crc_at off_at large_at wide
+                  ≡ Some (tail ++ [ row id offset crc ]) =
+                span-snoc bs (suc start) left crc_at off_at large_at wide tail id offset crc
+                  (sym same) next-crc next-off next-id in
+              let opened : read_span bs start (suc (suc left)) crc_at off_at large_at wide
+                  ≡ elim (read_span bs (suc start) (suc left) crc_at off_at large_at wide) [
+                      None ↦ None
+                    | Some more ↦
+                        Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ more)
+                    ] =
+                span-open bs start (suc left) crc_at off_at large_at wide
+                  ∙ ap (λ o. elim o [
+                        None ↦ None
+                      | Some d ↦
+                          elim (read_offset bs off_at large_at wide start) [
+                            None ↦ None
+                          | Some p ↦
+                              elim (read_span bs (suc start) (suc left) crc_at off_at large_at wide) [
+                                None ↦ None
+                              | Some more ↦
+                                  Some (row (take 20 (drop (1032 + start * 20) bs)) p d ∷ more)
+                              ]
+                          ]
+                      ]) (sym at-word)
+                  ∙ ap (λ o. elim o [
+                        None ↦ None
+                      | Some p ↦
+                          elim (read_span bs (suc start) (suc left) crc_at off_at large_at wide) [
+                            None ↦ None
+                          | Some more ↦
+                              Some (row (take 20 (drop (1032 + start * 20) bs)) p c ∷ more)
+                          ]
+                      ]) (sym at-off) in
+              let shown : elim (read_span bs (suc start) (suc left) crc_at off_at large_at wide) [
+                    None ↦ None
+                  | Some more ↦
+                      Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ more)
+                  ] ≡ Some (rows ++ [ row id offset crc ]) =
+                subst (λ o. elim o [
+                      None ↦ None
+                    | Some more ↦
+                        Some (row (take 20 (drop (1032 + start * 20) bs)) off c ∷ more)
+                    ] ≡ Some (rows ++ [ row id offset crc ]))
+                    (sym grown)
+                    (ap Some
+                      (sym (ap (λ front. front ++ [ row id offset crc ]) rows-are))) in
+              opened ∙ shown
+          ] refl rest
+      ] refl step
+  ] refl held
+
+-- Reading `left` rows from `start` is the same as `read_rows` with `n = start + left`.
+pub span-rows : (bs : List ℕ) (start left crc_at off_at large_at wide : ℕ)
+    → read_span bs start left crc_at off_at large_at wide
+      ≡ read_rows bs (start + left) left crc_at off_at large_at wide
+span-rows bs start zero crc_at off_at large_at wide =
+  span-zero bs start crc_at off_at large_at wide
+    ∙ sym (rows-zero bs (start + zero) crc_at off_at large_at wide)
+span-rows bs start (suc left) crc_at off_at large_at wide =
+  let index : (start + suc left) - suc left ≡ start = omega in
+  let rest : read_span bs (suc start) left crc_at off_at large_at wide
+      ≡ read_rows bs (start + suc left) left crc_at off_at large_at wide =
+    span-rows bs (suc start) left crc_at off_at large_at wide
+      ∙ ap (λ n. read_rows bs n left crc_at off_at large_at wide)
+          (sym (add-suc start left ∙ sym (suc-add start left))) in
+  span-open bs start left crc_at off_at large_at wide
+    ∙ ap (λ i. elim (word_at bs (crc_at + i * 4)) [
+          None ↦ None
+        | Some crc ↦
+            elim (read_offset bs off_at large_at wide i) [
+              None ↦ None
+            | Some offset ↦
+                elim (read_span bs (suc start) left crc_at off_at large_at wide) [
+                  None ↦ None
+                | Some rows ↦
+                    Some (row (take 20 (drop (1032 + i * 20) bs)) offset crc ∷ rows)
+                ]
+            ]
+        ]) (sym index)
+    ∙ subst (λ o. elim (word_at bs (crc_at + ((start + suc left) - suc left) * 4)) [
+          None ↦ None
+        | Some crc ↦
+            elim (read_offset bs off_at large_at wide ((start + suc left) - suc left)) [
+              None ↦ None
+            | Some offset ↦
+                elim o [
+                  None ↦ None
+                | Some rows ↦
+                    Some (row (take 20 (drop (1032 + ((start + suc left) - suc left) * 20) bs))
+                      offset crc ∷ rows)
+                ]
+            ]
+        ] ≡ read_rows bs (start + suc left) (suc left) crc_at off_at large_at wide)
+        (sym rest)
+        (sym (rows-open bs (start + suc left) left crc_at off_at large_at wide))
+
+pub idx-decode_tables-loop-k-preserved : idx-decode_tables-loop-k-preserved-goal
+idx-decode_tables-loop-k-preserved known =
+  let inv = known.loop-k.invariant in
+  let step : known.k.result ≡ suc known.loop-k.k =
+    known.k.is ∙ add-one known.loop-k.k in
+  let inside : known.loop-k.k < length known.loop-k.checksum =
+    omega only (known.loop-k-test.is, inv.1) in
+  (omega only (known.loop-k-test.is, known.k.is),
+    length-set known.loop-k.checksum known.loop-k.k known.element-data-5.value ∙ inv.1,
+    inv.2,
+    λ j below.
+      subst (λ n. get_elem? (set known.loop-k.checksum known.loop-k.k known.element-data-5.value) j
+          ≡ get_elem? known.args.data.now (known.pack_sum_at.result + j))
+        step
+        (copied-next known.loop-k.checksum known.args.data.now known.loop-k.k
+          known.pack_sum_at.result known.element-data-5.value inside
+          known.element-data-5.is inv.3 j
+          (subst (λ n. j < n) step below)))
+
+pub idx-decode_tables-loop-i-2-init : idx-decode_tables-loop-i-2-init-goal
+idx-decode_tables-loop-i-2-init known =
+  let done : known.loop-k.k ≡ 20 =
+    omega only (known.loop-k.invariant.0, known.loop-k-test.is) in
+  let copied : (j : ℕ) → j < 20
+      → get_elem? known.loop-k.checksum j
+        ≡ get_elem? known.args.data.now (known.pack_sum_at.result + j) =
+    λ j below. known.loop-k.invariant.3 j (subst (λ n. j < n) (sym done) below) in
+  let room : known.pack_sum_at.result + 20 ≤ length known.args.data.now =
+    omega only (known.if-pack_sum_at-len.is, known.len-5.ensures.value) in
+  let empty : known.with_capacity-entries.result ≡ [] =
+    known.with_capacity-entries.ensures.value in
+  (omega,
+    omega only (known.loop-i.invariant.2, known.n.is),
+    omega only (known.if-extra-n.is, known.wide.is),
+    known.ids_at.is,
+    known.crc_at.is,
+    known.off_at.is,
+    known.large_at.is,
+    known.pack_sum_at.is,
+    known.if-pack_sum_at-len.is ∙ known.len-5.ensures.value,
+    ap length empty,
+    known.loop-k.invariant.1,
+    filled-20 known.loop-k.checksum known.args.data.now known.pack_sum_at.result
+      known.loop-k.invariant.1 room copied,
+    span-zero known.args.data.now 0 known.crc_at.result known.off_at.result
+        known.large_at.result known.wide.result
+      ∙ ap Some (sym rows-of-nil)
+      ∙ ap (λ es. Some (rows_of es)) (sym empty),
+    subst all_blob (sym empty) all-blob-nil)
+
+pub idx-decode_tables-loop-k-2-preserved : idx-decode_tables-loop-k-2-preserved-goal
+idx-decode_tables-loop-k-2-preserved known =
+  let inv = known.loop-k-2.invariant in
+  let step : known.k.result ≡ suc known.loop-k-2.k =
+    known.k.is ∙ add-one known.loop-k-2.k in
+  let inside : known.loop-k-2.k < length known.loop-k-2.raw =
+    omega only (known.loop-k-2-test.is, inv.1) in
+  (omega only (known.loop-k-2-test.is, known.k.is),
+    length-set known.loop-k-2.raw known.loop-k-2.k known.element-data-5.value ∙ inv.1,
+    inv.2,
+    inv.3,
+    inv.4,
+    inv.5,
+    inv.6,
+    inv.7,
+    λ j below.
+      subst (λ n. get_elem?
+          (set known.loop-k-2.raw known.loop-k-2.k known.element-data-5.value) j
+          ≡ get_elem? known.args.data.now
+              ((known.ids_at.result + known.loop-i-2.i * 20) + j))
+        step
+        (copied-next known.loop-k-2.raw known.args.data.now known.loop-k-2.k
+          (known.ids_at.result + known.loop-i-2.i * 20) known.element-data-5.value
+          inside known.element-data-5.is inv.8 j
+          (subst (λ n. j < n) step below)))
+
+-- The offset the decoder just chose is the offset the spec reads.
+offset-chosen : (known : idx-decode_tables-at-loop-i-2-preserved)
+    → read_offset known.args.data.now known.off_at.result known.large_at.result
+        known.wide.result known.loop-i-2.i
+      ≡ Some known.if-small-eq0.offset
+offset-chosen known =
+  let small = known.in-Some-be32-3.field-0 in
+  let word : word_at known.args.data.now (known.off_at.result + known.loop-i-2.i * 4) ≡ Some small =
+    sym (word-same known.args.data.now (known.off_at.result + known.loop-i-2.i * 4))
+      ∙ known.be32-4.ensures.read small known.in-Some-be32-3.is in
+  elim known.if-small-eq0.branch [
+    inl way ↦
+      let clear : bit_and small 2147483648 ≡ 0 = way.if-small-eq0.is in
+      let same : known.if-small-eq0.offset ≡ small =
+        way.offset-is ∙ way.offset.is in
+      offset-small known.args.data.now known.off_at.result known.large_at.result
+        known.wide.result known.loop-i-2.i small word clear
+        ∙ ap Some (sym same)
+  | inr way ↦
+      let high : bit_and small 2147483648 ≢ 0 = way.if-small-eq0.is in
+      let found : dword_at known.args.data.now
+          (known.large_at.result + way.slot.result * 8) ≡ Some way.in-Some-be64.field-0 =
+        way.be64.ensures.read way.in-Some-be64.field-0 way.in-Some-be64.is in
+      let same : known.if-small-eq0.offset ≡ way.in-Some-be64.field-0 = way.offset-is in
+      offset-wide known.args.data.now known.off_at.result known.large_at.result
+        known.wide.result known.loop-i-2.i small way.slot.result way.in-Some-be64.field-0
+        word high way.slot.is way.if-slot-wide.is found
+        ∙ ap Some (sym same)
+  ]
+
+pub idx-decode_tables-loop-i-2-preserved : idx-decode_tables-loop-i-2-preserved-goal
+idx-decode_tables-loop-i-2-preserved known =
+  let inv = known.loop-i-2.invariant in
+  let raw-done : known.loop-k-2.k ≡ 20 =
+    omega only (known.loop-k-2.invariant.0, known.loop-k-2-test.is) in
+  let id-room : (known.ids_at.result + known.loop-i-2.i * 20) + 20
+      ≤ length known.args.data.now =
+    omega only (known.loop-i-2-test.is, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8) in
+  let raw-same : known.loop-k-2.raw
+      ≡ take 20 (drop (known.ids_at.result + known.loop-i-2.i * 20) known.args.data.now) =
+    filled-20 known.loop-k-2.raw known.args.data.now
+      (known.ids_at.result + known.loop-i-2.i * 20)
+      known.loop-k-2.invariant.1 id-room
+      (λ j below. known.loop-k-2.invariant.8 j
+        (subst (λ n. j < n) (sym raw-done) below)) in
+  let id-at : take 20 (drop (1032 + known.loop-i-2.i * 20) known.args.data.now)
+      ≡ known.from_sha1.result.bytes =
+    subst (λ n. take 20 (drop (n + known.loop-i-2.i * 20) known.args.data.now)
+        ≡ known.loop-k-2.raw) inv.3 (sym raw-same)
+      ∙ sym known.from_sha1.ensures.value in
+  let crc = known.in-Some-be32-2.field-0 in
+  let crc-word : word_at known.args.data.now
+      (known.crc_at.result + known.loop-i-2.i * 4) ≡ Some crc =
+    sym (word-same known.args.data.now (known.crc_at.result + known.loop-i-2.i * 4))
+      ∙ known.be32-3.ensures.read crc known.in-Some-be32-2.is in
+  let pushed = known.push.ensures.value in
+  let entry : Entry =
+    record {
+      oid = known.from_sha1.result;
+      offset = known.if-small-eq0.offset;
+      crc32 = crc;
+      kind = Blob
+    } in
+  let grown : known.borrow-push.new ≡ known.loop-i-2.entries ++ [ entry ] = pushed in
+  let step : known.i.result ≡ suc known.loop-i-2.i =
+    known.i.is ∙ add-one known.loop-i-2.i in
+  let start : 0 + known.loop-i-2.i ≡ known.loop-i-2.i = zero-add known.loop-i-2.i in
+  let next-span : read_span known.args.data.now 0 (suc known.loop-i-2.i)
+      known.crc_at.result known.off_at.result known.large_at.result known.wide.result
+      ≡ Some (rows_of known.loop-i-2.entries ++ [ row_of entry ]) =
+    span-snoc known.args.data.now 0 known.loop-i-2.i
+      known.crc_at.result known.off_at.result known.large_at.result known.wide.result
+      (rows_of known.loop-i-2.entries) known.from_sha1.result.bytes
+      known.if-small-eq0.offset crc
+      inv.12
+      (subst (λ n. word_at known.args.data.now (known.crc_at.result + n * 4) ≡ Some crc)
+        (sym start) crc-word)
+      (subst (λ n. read_offset known.args.data.now known.off_at.result known.large_at.result
+          known.wide.result n ≡ Some known.if-small-eq0.offset)
+        (sym start) (offset-chosen known))
+      (subst (λ n. take 20 (drop (1032 + n * 20) known.args.data.now)
+          ≡ known.from_sha1.result.bytes) (sym start) id-at) in
+  (omega only (known.loop-i-2-test.is, known.i.is),
+    inv.1,
+    inv.2,
+    inv.3,
+    inv.4,
+    inv.5,
+    inv.6,
+    inv.7,
+    inv.8,
+    ap length grown ∙ length-append known.loop-i-2.entries [ entry ]
+      ∙ grind (inv.9, known.i.is),
+    inv.10,
+    inv.11,
+    subst (λ n. read_span known.args.data.now 0 n
+        known.crc_at.result known.off_at.result known.large_at.result known.wide.result
+        ≡ Some (rows_of known.borrow-push.new))
+      (sym step)
+      (next-span
+        ∙ ap Some (sym (rows-of-snoc known.loop-i-2.entries entry))
+        ∙ ap (λ es. Some (rows_of es)) (sym grown)),
+    subst all_blob (sym grown)
+      (all-blob-snoc known.loop-i-2.entries entry inv.13 refl))
+
+pub idx-decode_tables-returns-clause-agrees : idx-decode_tables-returns-clause-agrees-goal
+idx-decode_tables-returns-clause-agrees known indexed ok =
+  let bs = known.args.data.now in
+  let n = known.n.result in
+  let wide = known.wide.result in
+  let inv = known.loop-i-2.invariant in
+  let entries-are : indexed.entries ≡ known.loop-i-2.entries = grind ok in
+  let sum-are : indexed.checksum ≡ known.loop-k.checksum = grind ok in
+  let done : known.loop-i-2.i ≡ n =
+    omega only (inv.0, known.loop-i-2-test.is) in
+  let fan-done : known.loop-i.i ≡ 256 =
+    omega only (known.loop-i.invariant.0, known.loop-i-test.is) in
+  let fan : read_fanout bs 0 256 0 ≡ Some n =
+    subst (λ k. read_fanout bs 0 k 0 ≡ Some known.loop-i.count) fan-done
+      known.loop-i.invariant.3
+      ∙ ap Some (sym known.n.is) in
+  let magic : magic_ok bs ≡ true =
+    magic-of bs
+      (known.element-data.is ∙ ap Some known.if-data-ne255.is)
+      (known.element-data-2.is ∙ ap Some known.if-data-ne116.is)
+      (known.element-data-3.is ∙ ap Some known.if-data-ne79.is)
+      (known.element-data-4.is ∙ ap Some known.if-data-ne99.is) in
+  let version : word_at bs 4 ≡ Some 2 =
+    sym (word-same bs 4)
+      ∙ known.be32.ensures.read 2 (known.in-Some.is ∙ ap Some known.if-version-ne2.is) in
+  let room : 1032 + n * 28 + 20 ≤ length bs =
+    omega only (known.fixed.is, known.if-len-fixed.is, known.len-3.ensures.value, known.n.is) in
+  let aligned : (length bs - (1032 + n * 28 + 20)) % 8 ≡ 0 =
+    omega only (known.extra.is, known.fixed.is, known.if-extra-ne0.is,
+      known.len-4.ensures.value, known.n.is) in
+  let sized : (length bs - (1032 + n * 28 + 20)) / 8 ≡ wide =
+    omega only (known.wide.is, known.extra.is, known.fixed.is,
+      known.len-4.ensures.value, known.n.is) in
+  let within : wide ≤ n = omega only (known.if-extra-n.is, known.wide.is) in
+  let exact : 1032 + n * 28 + wide * 8 + 20 ≡ length bs =
+    omega only (inv.3, inv.4, inv.5, inv.6, inv.7, inv.8, known.n.is) in
+  let crc-at : known.crc_at.result ≡ 1032 + n * 20 =
+    omega only (inv.3, inv.4, known.crc_at.is, known.ids_at.is, known.n.is) in
+  let off-at : known.off_at.result ≡ 1032 + n * 24 =
+    omega only (crc-at, inv.5, known.off_at.is, known.n.is) in
+  let large-at : known.large_at.result ≡ 1032 + n * 28 =
+    omega only (off-at, inv.6, known.large_at.is, known.n.is) in
+  let sum-at : known.pack_sum_at.result ≡ 1032 + n * 28 + wide * 8 =
+    omega only (large-at, inv.7, known.pack_sum_at.is, known.wide.is) in
+  let spanned : read_span bs 0 n known.crc_at.result known.off_at.result
+      known.large_at.result wide ≡ Some (rows_of known.loop-i-2.entries) =
+    subst (λ i. read_span bs 0 i known.crc_at.result known.off_at.result
+        known.large_at.result wide ≡ Some (rows_of known.loop-i-2.entries))
+      done inv.12 in
+  let placed-crc : read_span bs 0 n (1032 + n * 20) known.off_at.result
+      known.large_at.result wide ≡ Some (rows_of known.loop-i-2.entries) =
+    subst (λ c. read_span bs 0 n c known.off_at.result known.large_at.result wide
+        ≡ Some (rows_of known.loop-i-2.entries)) crc-at spanned in
+  let placed-off : read_span bs 0 n (1032 + n * 20) (1032 + n * 24)
+      known.large_at.result wide ≡ Some (rows_of known.loop-i-2.entries) =
+    subst (λ o. read_span bs 0 n (1032 + n * 20) o known.large_at.result wide
+        ≡ Some (rows_of known.loop-i-2.entries)) off-at placed-crc in
+  let placed : read_span bs 0 n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide
+      ≡ Some (rows_of known.loop-i-2.entries) =
+    subst (λ w. read_span bs 0 n (1032 + n * 20) (1032 + n * 24) w wide
+        ≡ Some (rows_of known.loop-i-2.entries)) large-at placed-off in
+  let same-n : 0 + n ≡ n = zero-add n in
+  let rows : read_rows bs n n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide
+      ≡ Some (rows_of known.loop-i-2.entries) =
+    subst (λ k. read_rows bs k n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide
+        ≡ Some (rows_of known.loop-i-2.entries))
+      same-n
+      (sym (span-rows bs 0 n (1032 + n * 20) (1032 + n * 24) (1032 + n * 28) wide)
+        ∙ placed) in
+  let decoded : idx_decode_tables bs
+      ≡ Some (rows_of known.loop-i-2.entries, known.loop-k.checksum) =
+    decode-rows bs n wide known.loop-i.invariant.1 magic version fan room aligned sized within exact
+      ∙ subst (λ o. elim o as (λ _. Option (List Row × List ℕ)) [
+            None ↦ None
+          | Some got ↦ Some (got, take 20 (drop (1032 + n * 28 + wide * 8) bs))
+          ] ≡ Some (rows_of known.loop-i-2.entries, known.loop-k.checksum))
+          (sym rows)
+          (ap (λ sum. Some (rows_of known.loop-i-2.entries, sum))
+            (sym (subst (λ p. known.loop-k.checksum ≡ take 20 (drop p bs)) sum-at inv.11))) in
+  (decoded ∙ ap (λ es. Some (rows_of es, known.loop-k.checksum)) (sym entries-are)
+      ∙ ap (λ sum. Some (rows_of indexed.entries, sum)) (sym sum-are),
+    subst all_blob (sym entries-are) inv.13)
+
+-- A 64-bit offset sits inside the wide table, so `be64` cannot miss it.
+pub idx-decode_tables-returns-in-None-5-clause-complete :
+    idx-decode_tables-returns-in-None-5-clause-complete-goal
+idx-decode_tables-returns-in-None-5-clause-complete known rows sum decoded why failed =
+  let inv = known.loop-i-2.invariant in
+  let room : (known.large_at.result + known.slot.result * 8) + 8 ≤ length known.args.data.now =
+    omega only (known.if-slot-wide.is, inv.7, inv.8) in
+  let missing : dword_at known.args.data.now (known.large_at.result + known.slot.result * 8) ≡ None =
+    known.be64.ensures.missing known.in-None-be64.is in
+  dword-present known.args.data.now (known.large_at.result + known.slot.result * 8) room missing

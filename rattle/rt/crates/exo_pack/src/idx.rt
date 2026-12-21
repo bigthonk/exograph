@@ -4,7 +4,7 @@
 //! own SHA-1.
 
 use crate::{Entry, Indexed, Oid, PackError};
-use exo_hash::{Sha1, sha1};
+use exo_hash_rt::{Sha1, sha1};
 
 ghost { from native.List use get_elem? };
 
@@ -21,6 +21,9 @@ fn be32(data: &[u8], pos: usize) -> Option<u32>
     ensures read {
         (v : _) → result ≡ Some v → specs.be32_at data.now pos ≡ Some v
     }
+    ensures missing {
+        result ≡ None → specs.be32_at data.now pos ≡ None
+    }
 {
     if pos > data.len() || data.len() - pos < 4 {
         return None;
@@ -34,7 +37,14 @@ fn be32(data: &[u8], pos: usize) -> Option<u32>
 }
 
 #[total]
-fn be64(data: &[u8], pos: usize) -> Option<u64> {
+fn be64(data: &[u8], pos: usize) -> Option<u64>
+    ensures read {
+        (v : _) → result ≡ Some v → specs.dword_at data.now pos ≡ Some v
+    }
+    ensures missing {
+        result ≡ None → specs.dword_at data.now pos ≡ None
+    }
+{
     if pos > data.len() || data.len() - pos < 8 {
         return None;
     }
@@ -60,6 +70,7 @@ pub fn write_tables(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
         → (k : ℕ) → k < 20
         → get_elem? result (length result - 20 + k) ≡ get_elem? pack_checksum.now k
     }
+    ensures layout { result ≡ specs.idx_tables entries.now pack_checksum.now }
 {
     let cap = match entries.len().checked_mul(28) {
         Some(n) => match n.checked_add(8 + 1024 + 20) {
@@ -118,10 +129,11 @@ pub fn write_tables(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
 }
 
 /// The index of `entries`, with its SHA-1.
-#[unconfined]
+#[total]
 pub fn write(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
     requires { length entries.now ≤ 4294967295 }
     ensures long_enough { specs.idx_min_len (length entries.now) ≤ length result }
+    ensures layout { result ≡ specs.idx_file entries.now pack_checksum.now }
 {
     let mut out = write_tables(entries, pack_checksum);
     let digest = sha1(&out);
@@ -136,6 +148,17 @@ pub fn write(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
 pub fn decode_tables(data: &[u8]) -> Result<Indexed, PackError>
     ensures short {
         length data.now < specs.idx_tables_len 0 → (indexed : _) → result ≡ Ok indexed → ⊥
+    }
+    ensures agrees {
+        (indexed : _) → result ≡ Ok indexed
+            → specs.idx_decode_tables data.now
+                ≡ Some (specs.rows_of indexed.entries, indexed.checksum)
+            × specs.all_blob indexed.entries
+    }
+    ensures complete {
+        (rows : _) → (sum : _)
+            → specs.idx_decode_tables data.now ≡ Some (rows, sum)
+            → (why : _) → result ≡ Err why → ⊥
     }
 {
     if data.len() < 8 {
@@ -238,7 +261,7 @@ pub fn decode_tables(data: &[u8]) -> Result<Indexed, PackError>
 
 /// Reads a version 2 index. The header and the table lengths are checked first,
 /// then the checksum, then the tables.
-#[unconfined]
+#[total]
 pub fn decode(data: &[u8]) -> Result<Indexed, PackError>
     ensures short {
         length data.now < specs.idx_min_len 0 → (indexed : _) → result ≡ Ok indexed → ⊥
@@ -330,9 +353,32 @@ fn push_u32_msg(out: &mut String, n: u32) {
     }
 }
 
+/// Writes the tables of `entries` and reads them back. Under the layout bounds the
+/// tables store, the read recovers the ids, offsets, CRCs and the pack checksum.
+#[total]
+pub fn recover_tables(entries: &[Entry], pack_checksum: &[u8; 20]) -> Result<Indexed, PackError>
+    requires { length entries.now ≤ 4294967295 }
+    ensures succeeds {
+        specs.entries_ok entries.now
+        → specs.wide_ok entries.now
+        → (why : _) → result ≡ Err why → ⊥
+    }
+    ensures recovered {
+        specs.entries_ok entries.now
+        → specs.wide_ok entries.now
+        → (indexed : _) → result ≡ Ok indexed
+        → (specs.rows_of indexed.entries ≡ specs.rows_of entries.now)
+          × (indexed.checksum ≡ pack_checksum.now)
+          × specs.all_blob indexed.entries
+    }
+{
+    let tables = write_tables(entries, pack_checksum);
+    decode_tables(&tables)
+}
+
 /// True when `decode(write(entries, checksum))` recovers the same ids, offsets, CRCs
 /// and pack checksum. Kinds are not stored in the index, so they are not compared.
-#[unconfined]
+#[total]
 pub fn round_trip(entries: &[Entry], checksum: &[u8; 20]) -> bool {
     if entries.len() > 4294967295 {
         return false;

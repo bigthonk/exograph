@@ -1,0 +1,545 @@
+-- The goals of `write_tables`: each loop writes the next piece of `specs.idx_tables`.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Write {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones, length-clones
+from Rattle.exo_pack_rt.crate.contracts {𝓁} use idx-IDX_SIGNATURE-value
+from Rattle.exo_pack_rt.crate.needs {𝓁} use
+    idx-write_tables-at-loop-f-init,
+    idx-write_tables-at-loop-f-preserved,
+    idx-write_tables-at-loop-i-2-init,
+    idx-write_tables-at-loop-i-2-preserved,
+    idx-write_tables-at-loop-i-3-init,
+    idx-write_tables-at-loop-i-3-preserved,
+    idx-write_tables-at-loop-i-4-init,
+    idx-write_tables-at-loop-i-4-preserved,
+    idx-write_tables-at-loop-i-5-init,
+    idx-write_tables-at-loop-i-5-preserved,
+    idx-write_tables-at-loop-i-init,
+    idx-write_tables-at-loop-i-preserved,
+    idx-write_tables-at-returns-clause-layout,
+    idx-write_tables-loop-f-init-goal,
+    idx-write_tables-loop-i-2-init-goal,
+    idx-write_tables-loop-i-2-preserved-goal,
+    idx-write_tables-loop-i-3-init-goal,
+    idx-write_tables-loop-i-3-preserved-goal,
+    idx-write_tables-loop-i-4-init-goal,
+    idx-write_tables-loop-i-4-preserved-goal,
+    idx-write_tables-loop-i-5-init-goal,
+    idx-write_tables-loop-i-5-preserved-goal,
+    idx-write-returns-clause-layout-goal,
+    idx-write_tables-returns-clause-layout-goal
+from Rattle.exo_pack_rt.crate.proofs.Fan use nth-some, sum-step-add
+from Rattle.exo_pack_rt.crate.proofs.Idx use
+    counts-bump, counts-keep, crc-nil, crc-snoc, fanout-bytes-suc, fanout-bytes-zero,
+    first-of-byte, ids-nil, ids-snoc, large-bytes-nil, large-bytes-snoc, large-nil,
+    large-snoc-big, large-snoc-small, length-be4, length-be8, offset-nil, offset-one-big,
+    offset-one-small, offset-snoc, running-counts, take-all, take-step, take-zero
+from Rattle.exo_pack_rt.specs use idx_header, nth_or_zero, sum_prefix
+from Rattle.exo_pack_rt.specs.Idx use
+    be4, be8, bucket, crc_bytes, fanout_bytes, first_of, ids_bytes, idx_file, idx_tables,
+    large_bytes, large_count, large_offsets, offset_bytes, running
+from Rattle.exo_hash_rt.specs.Sha1 use sha1
+from RattleGenerated.Prelude use
+    Bool, List, ℕ, Some, bit_or, eqb, false, length, true, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use get_elem?, length-append, set, take
+from native.Numerals use add-one
+from std.List use [], append-nil, append_assoc, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+eqb-cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+eqb-cases true = inl refl
+eqb-cases false = inr refl
+
+-- The signature and the version are the eight header bytes.
+pub header-bytes : (known : idx-write_tables-at-loop-i-init)
+    → known.borrow-extend_from_slice-2.new ≡ idx_header
+header-bytes known =
+  let first = known.extend_from_slice.ensures.value in
+  let second = known.extend_from_slice-2.ensures.value in
+  let sig : first.0 ≡ idx-IDX_SIGNATURE-value = equal_clones idx-IDX_SIGNATURE-value first.0 first.1 in
+  let ver : second.0 ≡ known.to_be_bytes.result =
+    equal_clones known.to_be_bytes.result second.0 second.1 in
+  let empty : known.with_capacity-out.result ≡ [] = known.with_capacity-out.ensures.value in
+  let bytes : known.to_be_bytes.result ≡ be4 2 = known.to_be_bytes.ensures.value in
+  second.2
+    ∙ ap (λ front. front ++ second.0) first.2
+    ∙ ap (λ piece. (known.with_capacity-out.result ++ piece) ++ second.0) sig
+    ∙ ap (λ front. front ++ second.0)
+        (ap (λ start. start ++ idx-IDX_SIGNATURE-value) empty ∙ append-nil idx-IDX_SIGNATURE-value)
+    ∙ ap (λ piece. idx-IDX_SIGNATURE-value ++ piece) ver
+    ∙ ap (λ piece. idx-IDX_SIGNATURE-value ++ piece) bytes
+
+-- One counted entry updates the bucket of its first byte.
+pub counts-after : (known : idx-write_tables-at-loop-i-preserved) → (k : ℕ) → k < 256
+    → nth_or_zero
+        (set known.loop-i.fanout known.b.result (known.element-fanout.value + 1)) k
+      ≡ bucket (take known.i.result known.args.entries.now) k
+counts-after known k below =
+  let e = known.element-entries.value in
+  let found : get_elem? known.args.entries.now known.loop-i.i ≡ Some e =
+    known.element-entries.is in
+  let first : first_of e ≡ known.b.result =
+    first-of-byte e known.first_byte.result known.first_byte.ensures.value
+      ∙ sym known.b.is in
+  let inside : known.loop-i.i < length known.args.entries.now =
+    omega only (known.loop-i-test.is, known.len-2.ensures.value) in
+  let suc-i : known.i.result ≡ suc known.loop-i.i =
+    known.i.is ∙ add-one known.loop-i.i in
+  let next = set known.loop-i.fanout known.b.result (known.element-fanout.value + 1) in
+  elim (eqb-cases (eqb k known.b.result)) [
+    inl hit ↦
+      let same : k ≡ known.b.result = (eqb-eq-true_iff k known.b.result).0 hit in
+      let bumped : nth_or_zero next known.b.result
+          ≡ bucket (take known.i.result known.args.entries.now) known.b.result =
+        counts-bump known.loop-i.fanout known.args.entries.now known.loop-i.i
+          known.b.result e known.element-fanout.value
+          inside found (omega only (known.b.is, known.first_byte.range))
+          known.element-fanout.is first known.loop-i.invariant.4
+          ∙ sym (ap (λ n. bucket (take n known.args.entries.now) known.b.result) suc-i) in
+      subst (λ n. nth_or_zero next n
+          ≡ bucket (take known.i.result known.args.entries.now) n) (sym same) bumped
+    | inr miss ↦
+      let differs : k ≢ known.b.result = (eqb-eq-false_iff k known.b.result).0 miss in
+      counts-keep known.loop-i.fanout known.args.entries.now known.loop-i.i
+        known.b.result k e known.element-fanout.value
+        inside found below differs first known.loop-i.invariant.4
+        ∙ sym (ap (λ n. bucket (take n known.args.entries.now) k) suc-i)
+  ]
+
+-- After the counting loop, every bucket is the count of that first byte.
+counted : (known : idx-write_tables-at-loop-f-init)
+    → known.loop-i.i ≡ length known.args.entries.now
+counted known =
+  omega only (known.loop-i.invariant.0, known.loop-i-test.is, known.len-2.ensures.value)
+
+all-entries : (known : idx-write_tables-at-loop-f-init)
+    → take known.loop-i.i known.args.entries.now ≡ known.args.entries.now
+all-entries known = take-all known.args.entries.now known.loop-i.i (counted known)
+
+pub idx-write_tables-loop-f-init : idx-write_tables-loop-f-init-goal
+idx-write_tables-loop-f-init known =
+  let inv = known.loop-i.invariant in
+  let whole : take known.loop-i.i known.args.entries.now ≡ known.args.entries.now = all-entries known in
+  let header : known.borrow-extend_from_slice-2.new ≡ idx_header = inv.5 in
+  (omega,
+    inv.1,
+    inv.2 ∙ counted known,
+    refl,
+    inv.3,
+    ap length header ∙ refl,
+    λ k below. inv.4 k below ∙ ap (λ xs. bucket xs k) whole,
+    header ∙ ap (λ rest. idx_header ++ rest) (sym (fanout-bytes-zero known.args.entries.now))
+      ∙ sym (append-nil idx_header))
+
+-- One fan-out word is the next running total.
+pub fanout-next : (known : idx-write_tables-at-loop-f-preserved)
+    → known.borrow-extend_from_slice-3.new
+      ≡ idx_header ++ fanout_bytes known.args.entries.now known.f.result
+fanout-next known =
+  let inv = known.loop-f.invariant in
+  let count : nth_or_zero known.loop-i.fanout known.loop-f.f ≡ known.element-fanout.value =
+    nth-some known.loop-i.fanout known.loop-f.f known.element-fanout.value
+      known.element-fanout.is in
+  let step : sum_prefix known.loop-i.fanout (known.loop-f.f + 1)
+      ≡ sum_prefix known.loop-i.fanout known.loop-f.f
+        + nth_or_zero known.loop-i.fanout known.loop-f.f =
+    sum-step-add known.loop-i.fanout known.loop-f.f in
+  let total : known.total.result ≡ sum_prefix known.loop-i.fanout (suc known.loop-f.f) =
+    known.total.is ∙ grind (inv.3, count, step) ∙ ap (sum_prefix known.loop-i.fanout)
+      (add-one known.loop-f.f) in
+  let running-now : known.total.result ≡ running known.args.entries.now (suc known.loop-f.f) =
+    total ∙ running-counts known.loop-i.fanout known.args.entries.now (suc known.loop-f.f)
+      (omega only known.loop-f-test.is) inv.6 in
+  let word : known.to_be_bytes-2.result ≡ be4 (running known.args.entries.now (suc known.loop-f.f)) =
+    known.to_be_bytes-2.ensures.value ∙ ap be4 running-now in
+  let appended = known.extend_from_slice-3.ensures.value in
+  let clones : appended.0 ≡ known.to_be_bytes-2.result =
+    equal_clones known.to_be_bytes-2.result appended.0 appended.1 in
+  let suc-f : known.f.result ≡ suc known.loop-f.f = known.f.is ∙ add-one known.loop-f.f in
+  appended.2
+    ∙ ap (λ front. front ++ appended.0) inv.7
+    ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now known.loop-f.f) ++ piece) clones
+    ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now known.loop-f.f) ++ piece) word
+    ∙ sym (append_assoc idx_header (fanout_bytes known.args.entries.now known.loop-f.f)
+        (be4 (running known.args.entries.now (suc known.loop-f.f))))
+    ∙ ap (λ rest. idx_header ++ rest) (sym (fanout-bytes-suc known.args.entries.now known.loop-f.f))
+    ∙ ap (λ n. idx_header ++ fanout_bytes known.args.entries.now n) (sym suc-f)
+
+ids-done : (known : idx-write_tables-at-loop-i-2-init)
+    → known.loop-f.f ≡ 256
+ids-done known = omega only (known.loop-f.invariant.0, known.loop-f-test.is)
+
+pub idx-write_tables-loop-i-2-init : idx-write_tables-loop-i-2-init-goal
+idx-write_tables-loop-i-2-init known =
+  let inv = known.loop-f.invariant in
+  let fan : known.loop-f.out ≡ idx_header ++ fanout_bytes known.args.entries.now 256 =
+    inv.7 ∙ ap (λ n. idx_header ++ fanout_bytes known.args.entries.now n) (ids-done known) in
+  let empty : ids_bytes (take 0 known.args.entries.now) ≡ [] =
+    ap ids_bytes (take-zero known.args.entries.now) ∙ ids-nil in
+  (omega,
+    inv.5 ∙ ap (λ n. 8 + 4 * n) (ids-done known),
+    fan
+      ∙ sym (append-nil (idx_header ++ fanout_bytes known.args.entries.now 256))
+      ∙ ap (λ rest. (idx_header ++ fanout_bytes known.args.entries.now 256) ++ rest) (sym empty))
+
+pub idx-write_tables-loop-i-2-preserved : idx-write_tables-loop-i-2-preserved-goal
+idx-write_tables-loop-i-2-preserved known =
+  let inv = known.loop-i-2.invariant in
+  let e = known.element-entries.value in
+  let found : get_elem? known.args.entries.now known.loop-i-2.i ≡ Some e = known.element-entries.is in
+  let inside : known.loop-i-2.i < length known.args.entries.now =
+    omega only (known.loop-i-2-test.is, known.len-3.ensures.value) in
+  let suc-i : known.i.result ≡ suc known.loop-i-2.i = known.i.is ∙ add-one known.loop-i-2.i in
+  let stepped : take known.i.result known.args.entries.now
+      ≡ take known.loop-i-2.i known.args.entries.now ++ [ e ] =
+    ap (λ n. take n known.args.entries.now) suc-i
+      ∙ take-step known.args.entries.now known.loop-i-2.i e e inside found in
+  let id : known.as_bytes.result.now ≡ e.oid.bytes = known.as_bytes.ensures.same in
+  let appended = known.extend_from_slice-4.ensures.value in
+  let clones : appended.0 ≡ known.as_bytes.result.now =
+    equal_clones known.as_bytes.result.now appended.0 appended.1 in
+  let cloned : length appended.0 ≡ length known.as_bytes.result.now =
+    length-clones _ known.as_bytes.result.now appended.0 appended.1 in
+  let grown : length known.borrow-extend_from_slice-4.new
+      ≡ length known.loop-i-2.out + length appended.0 =
+    ap length appended.2 ∙ length-append known.loop-i-2.out appended.0 in
+  (omega only (known.loop-i-2-test.is, known.len-3.ensures.value, known.i.is),
+    grown ∙ grind (inv.1, cloned, known.as_bytes.ensures.value, known.i.is),
+    appended.2
+      ∙ ap (λ front. front ++ appended.0) inv.2
+      ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes (take known.loop-i-2.i known.args.entries.now)) ++ piece) clones
+      ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes (take known.loop-i-2.i known.args.entries.now)) ++ piece) id
+      ∙ sym (append_assoc (idx_header ++ fanout_bytes known.args.entries.now 256)
+          (ids_bytes (take known.loop-i-2.i known.args.entries.now)) e.oid.bytes)
+      ∙ ap (λ rest. idx_header ++ fanout_bytes known.args.entries.now 256 ++ rest)
+          (sym (ids-snoc (take known.loop-i-2.i known.args.entries.now) e))
+      ∙ ap (λ xs. idx_header ++ fanout_bytes known.args.entries.now 256 ++ ids_bytes xs) (sym stepped))
+
+crc-ready : (known : idx-write_tables-at-loop-i-3-init)
+    → known.loop-i-2.i ≡ length known.args.entries.now
+crc-ready known =
+  omega only (known.loop-i-2.invariant.0, known.loop-i-2-test.is, known.len-3.ensures.value)
+
+pub idx-write_tables-loop-i-3-init : idx-write_tables-loop-i-3-init-goal
+idx-write_tables-loop-i-3-init known =
+  let inv = known.loop-i-2.invariant in
+  let whole : take known.loop-i-2.i known.args.entries.now ≡ known.args.entries.now =
+    take-all known.args.entries.now known.loop-i-2.i (crc-ready known) in
+  let ids : known.loop-i-2.out
+      ≡ idx_header ++ fanout_bytes known.args.entries.now 256 ++ ids_bytes known.args.entries.now =
+    inv.2 ∙ ap (λ xs. idx_header ++ fanout_bytes known.args.entries.now 256 ++ ids_bytes xs) whole in
+  let empty : crc_bytes (take 0 known.args.entries.now) ≡ [] =
+    ap crc_bytes (take-zero known.args.entries.now) ∙ crc-nil in
+  (omega,
+    inv.1 ∙ ap (λ n. 1032 + 20 * n) (crc-ready known) ∙ omega,
+    ids
+      ∙ sym (append-nil (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now))
+      ∙ ap (λ rest. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now) ++ rest) (sym empty))
+
+pub idx-write_tables-loop-i-3-preserved : idx-write_tables-loop-i-3-preserved-goal
+idx-write_tables-loop-i-3-preserved known =
+  let inv = known.loop-i-3.invariant in
+  let e = known.element-entries.value in
+  let found : get_elem? known.args.entries.now known.loop-i-3.i ≡ Some e = known.element-entries.is in
+  let inside : known.loop-i-3.i < length known.args.entries.now =
+    omega only (known.loop-i-3-test.is, known.len-4.ensures.value) in
+  let suc-i : known.i.result ≡ suc known.loop-i-3.i = known.i.is ∙ add-one known.loop-i-3.i in
+  let stepped : take known.i.result known.args.entries.now
+      ≡ take known.loop-i-3.i known.args.entries.now ++ [ e ] =
+    ap (λ n. take n known.args.entries.now) suc-i
+      ∙ take-step known.args.entries.now known.loop-i-3.i e e inside found in
+  let word : known.to_be_bytes-3.result ≡ be4 e.crc32 = known.to_be_bytes-3.ensures.value in
+  let appended = known.extend_from_slice-5.ensures.value in
+  let clones : appended.0 ≡ known.to_be_bytes-3.result =
+    equal_clones known.to_be_bytes-3.result appended.0 appended.1 in
+  let cloned : length appended.0 ≡ length known.to_be_bytes-3.result =
+    length-clones _ known.to_be_bytes-3.result appended.0 appended.1 in
+  let grown : length known.borrow-extend_from_slice-5.new
+      ≡ length known.loop-i-3.out + length appended.0 =
+    ap length appended.2 ∙ length-append known.loop-i-3.out appended.0 in
+  (omega only (known.loop-i-3-test.is, known.len-4.ensures.value, known.i.is),
+    grown ∙ grind (inv.1, cloned, known.to_be_bytes-3.range-length, known.i.is),
+    appended.2
+      ∙ ap (λ front. front ++ appended.0) inv.2
+      ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now
+            ++ crc_bytes (take known.loop-i-3.i known.args.entries.now)) ++ piece) clones
+      ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now
+            ++ crc_bytes (take known.loop-i-3.i known.args.entries.now)) ++ piece) word
+      ∙ append_assoc (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now)
+          (crc_bytes (take known.loop-i-3.i known.args.entries.now)) (be4 e.crc32)
+      ∙ ap (λ rest. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now) ++ rest)
+          (sym (crc-snoc (take known.loop-i-3.i known.args.entries.now) e))
+      ∙ ap (λ xs. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now) ++ crc_bytes xs) (sym stepped))
+
+off-ready : (known : idx-write_tables-at-loop-i-4-init)
+    → known.loop-i-3.i ≡ length known.args.entries.now
+off-ready known =
+  omega only (known.loop-i-3.invariant.0, known.loop-i-3-test.is, known.len-4.ensures.value)
+
+pub idx-write_tables-loop-i-4-init : idx-write_tables-loop-i-4-init-goal
+idx-write_tables-loop-i-4-init known =
+  let inv = known.loop-i-3.invariant in
+  let whole : take known.loop-i-3.i known.args.entries.now ≡ known.args.entries.now =
+    take-all known.args.entries.now known.loop-i-3.i (off-ready known) in
+  let empty : known.new-large.result ≡ [] = known.new-large.ensures.value in
+  (omega,
+    omega only (ap length empty),
+    known.loop-i.invariant.3,
+    inv.1 ∙ ap (λ n. 1032 + 20 * length known.args.entries.now + 4 * n) (off-ready known) ∙ omega,
+    empty ∙ sym (ap large_offsets (take-zero known.args.entries.now) ∙ large-nil),
+    inv.2
+      ∙ ap (λ xs. idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes xs) whole
+      ∙ sym (append-nil (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now))
+      ∙ ap (λ rest. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now) ++ rest)
+          (sym (ap (λ xs. offset_bytes xs 0) (take-zero known.args.entries.now) ∙ offset-nil 0)))
+
+abbrev prefix-of : (known : idx-write_tables-at-loop-i-4-preserved) → List ℕ
+prefix-of known =
+  idx_header ++ fanout_bytes known.args.entries.now 256
+    ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+
+pub idx-write_tables-loop-i-4-preserved : idx-write_tables-loop-i-4-preserved-goal
+idx-write_tables-loop-i-4-preserved known =
+  let inv = known.loop-i-4.invariant in
+  let e = known.element-entries.value in
+  let found : get_elem? known.args.entries.now known.loop-i-4.i ≡ Some e = known.element-entries.is in
+  let inside : known.loop-i-4.i < length known.args.entries.now =
+    omega only (known.loop-i-4-test.is, known.len-5.ensures.value) in
+  let suc-i : known.i.result ≡ suc known.loop-i-4.i = known.i.is ∙ add-one known.loop-i-4.i in
+  let stepped : take known.i.result known.args.entries.now
+      ≡ take known.loop-i-4.i known.args.entries.now ++ [ e ] =
+    ap (λ n. take n known.args.entries.now) suc-i
+      ∙ take-step known.args.entries.now known.loop-i-4.i e e inside found in
+  let slot : large_count (take known.loop-i-4.i known.args.entries.now)
+      ≡ length known.loop-i-4.large =
+    sym (ap length inv.4) in
+  elim known.if-offset-lt2147483648.branch [
+    inl way ↦
+      let small : e.offset < 2147483648 = way.if-offset-lt2147483648.is in
+      let word : way.to_be_bytes-then-offset-lt2147483648.result ≡ be4 e.offset =
+        way.to_be_bytes-then-offset-lt2147483648.ensures.value in
+      let appended = way.extend_from_slice-then-offset-lt2147483648.ensures.value in
+      let clones : appended.0 ≡ way.to_be_bytes-then-offset-lt2147483648.result =
+        equal_clones way.to_be_bytes-then-offset-lt2147483648.result appended.0 appended.1 in
+      let cloned : length appended.0 ≡ length way.to_be_bytes-then-offset-lt2147483648.result =
+        length-clones _ way.to_be_bytes-then-offset-lt2147483648.result appended.0 appended.1 in
+      let out-now : known.if-offset-lt2147483648.out
+          ≡ way.borrow-extend_from_slice-then-offset-lt2147483648.new = way.out-is in
+      let large-now : known.if-offset-lt2147483648.large ≡ known.loop-i-4.large = way.large-is in
+      let grown : length known.if-offset-lt2147483648.out
+          ≡ length known.loop-i-4.out + length appended.0 =
+        ap length out-now ∙ ap length appended.2
+          ∙ length-append known.loop-i-4.out appended.0 in
+      (omega only (known.loop-i-4-test.is, known.len-5.ensures.value, known.i.is),
+        omega only (ap length large-now, inv.1, known.i.is),
+        inv.2,
+        grown ∙ grind (inv.3, cloned, way.to_be_bytes-then-offset-lt2147483648.range-length, known.i.is),
+        large-now ∙ inv.4
+          ∙ sym (ap large_offsets stepped
+            ∙ large-snoc-small (take known.loop-i-4.i known.args.entries.now) e small),
+        out-now ∙ appended.2
+          ∙ ap (λ front. front ++ appended.0) inv.5
+          ∙ ap (λ piece. (prefix-of known
+                ++ offset_bytes (take known.loop-i-4.i known.args.entries.now) 0) ++ piece) clones
+          ∙ ap (λ piece. (prefix-of known
+                ++ offset_bytes (take known.loop-i-4.i known.args.entries.now) 0) ++ piece) word
+          ∙ append_assoc (prefix-of known)
+              (offset_bytes (take known.loop-i-4.i known.args.entries.now) 0) (be4 e.offset)
+          ∙ ap (λ rest. prefix-of known ++ rest)
+              (sym (ap (λ xs. offset_bytes xs 0) stepped
+                ∙ offset-snoc (take known.loop-i-4.i known.args.entries.now) e
+                ∙ ap (λ rest. offset_bytes (take known.loop-i-4.i known.args.entries.now) 0 ++ rest)
+                    (offset-one-small e (large_count (take known.loop-i-4.i known.args.entries.now)) small))))
+  | inr way ↦
+      let big : 2147483648 ≤ e.offset = way.if-offset-lt2147483648.is in
+      let counted : way.len-else-offset-lt2147483648.result ≡ length known.loop-i-4.large =
+        way.len-else-offset-lt2147483648.ensures.value in
+      let word : way.to_be_bytes-else-offset-lt2147483648.result
+          ≡ be4 (bit_or 2147483648 (length known.loop-i-4.large)) =
+        way.to_be_bytes-else-offset-lt2147483648.ensures.value
+          ∙ ap (λ n. be4 (bit_or 2147483648 n)) counted in
+      let appended = way.extend_from_slice-else-offset-lt2147483648.ensures.value in
+      let clones : appended.0 ≡ way.to_be_bytes-else-offset-lt2147483648.result =
+        equal_clones way.to_be_bytes-else-offset-lt2147483648.result appended.0 appended.1 in
+      let cloned : length appended.0 ≡ length way.to_be_bytes-else-offset-lt2147483648.result =
+        length-clones _ way.to_be_bytes-else-offset-lt2147483648.result appended.0 appended.1 in
+      let out-now : known.if-offset-lt2147483648.out
+          ≡ way.borrow-extend_from_slice-else-offset-lt2147483648.new = way.out-is in
+      let large-now : known.if-offset-lt2147483648.large ≡ way.borrow-push.new = way.large-is in
+      let pushed : way.borrow-push.new ≡ known.loop-i-4.large ++ [ e.offset ] =
+        way.push.ensures.value in
+      let grown : length known.if-offset-lt2147483648.out
+          ≡ length known.loop-i-4.out + length appended.0 =
+        ap length out-now ∙ ap length appended.2
+          ∙ length-append known.loop-i-4.out appended.0 in
+      (omega only (known.loop-i-4-test.is, known.len-5.ensures.value, known.i.is),
+        omega only (ap length large-now, ap length pushed,
+          length-append known.loop-i-4.large [ e.offset ], inv.1, known.i.is),
+        inv.2,
+        grown ∙ grind (inv.3, cloned, way.to_be_bytes-else-offset-lt2147483648.range-length, known.i.is),
+        large-now ∙ pushed ∙ ap (λ xs. xs ++ [ e.offset ]) inv.4
+          ∙ sym (ap large_offsets stepped
+            ∙ large-snoc-big (take known.loop-i-4.i known.args.entries.now) e big),
+        out-now ∙ appended.2
+          ∙ ap (λ front. front ++ appended.0) inv.5
+          ∙ ap (λ piece. (prefix-of known
+                ++ offset_bytes (take known.loop-i-4.i known.args.entries.now) 0) ++ piece) clones
+          ∙ ap (λ piece. (prefix-of known
+                ++ offset_bytes (take known.loop-i-4.i known.args.entries.now) 0) ++ piece) word
+          ∙ ap (λ n. (prefix-of known
+                ++ offset_bytes (take known.loop-i-4.i known.args.entries.now) 0)
+                ++ be4 (bit_or 2147483648 n)) (sym slot)
+          ∙ append_assoc (prefix-of known)
+              (offset_bytes (take known.loop-i-4.i known.args.entries.now) 0)
+              (be4 (bit_or 2147483648
+                (large_count (take known.loop-i-4.i known.args.entries.now))))
+          ∙ ap (λ rest. prefix-of known ++ rest)
+              (sym (ap (λ xs. offset_bytes xs 0) stepped
+                ∙ offset-snoc (take known.loop-i-4.i known.args.entries.now) e
+                ∙ ap (λ rest. offset_bytes (take known.loop-i-4.i known.args.entries.now) 0 ++ rest)
+                    (offset-one-big e (large_count (take known.loop-i-4.i known.args.entries.now)) big))))
+  ]
+
+wide-ready : (known : idx-write_tables-at-loop-i-5-init)
+    → known.loop-i-4.i ≡ length known.args.entries.now
+wide-ready known =
+  omega only (known.loop-i-4.invariant.0, known.loop-i-4-test.is, known.len-5.ensures.value)
+
+pub idx-write_tables-loop-i-5-init : idx-write_tables-loop-i-5-init-goal
+idx-write_tables-loop-i-5-init known =
+  let inv = known.loop-i-4.invariant in
+  let whole : take known.loop-i-4.i known.args.entries.now ≡ known.args.entries.now =
+    take-all known.args.entries.now known.loop-i-4.i (wide-ready known) in
+  let large : known.loop-i-4.large ≡ large_offsets known.args.entries.now =
+    inv.4 ∙ ap large_offsets whole in
+  let offs : known.loop-i-4.out
+      ≡ idx_header ++ fanout_bytes known.args.entries.now 256
+        ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+        ++ offset_bytes known.args.entries.now 0 =
+    inv.5 ∙ ap (λ xs. idx_header ++ fanout_bytes known.args.entries.now 256
+          ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+          ++ offset_bytes xs 0) whole in
+  let empty : large_bytes (take 0 known.loop-i-4.large) ≡ [] =
+    ap large_bytes (take-zero known.loop-i-4.large) ∙ large-bytes-nil in
+  (omega,
+    inv.3 ∙ ap (λ n. 1032 + 24 * length known.args.entries.now + 4 * n) (wide-ready known) ∙ omega,
+    large,
+    offs
+      ∙ sym (append-nil (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+            ++ offset_bytes known.args.entries.now 0))
+      ∙ ap (λ rest. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+            ++ offset_bytes known.args.entries.now 0) ++ rest) (sym empty))
+
+pub idx-write_tables-loop-i-5-preserved : idx-write_tables-loop-i-5-preserved-goal
+idx-write_tables-loop-i-5-preserved known =
+  let inv = known.loop-i-5.invariant in
+  let o = known.element-value.value in
+  let found : get_elem? known.deref.result.now known.loop-i-5.i ≡ Some o = known.element-value.is in
+  let same-large : known.deref.result.now ≡ known.loop-i-4.large = known.deref.ensures.value in
+  let inside : known.loop-i-5.i < length known.loop-i-4.large =
+    omega only (known.loop-i-5-test.is, known.len-6.ensures.value, same-large) in
+  let suc-i : known.i.result ≡ suc known.loop-i-5.i = known.i.is ∙ add-one known.loop-i-5.i in
+  let stepped : take known.i.result known.loop-i-4.large
+      ≡ take known.loop-i-5.i known.loop-i-4.large ++ [ o ] =
+    ap (λ n. take n known.loop-i-4.large) suc-i
+      ∙ take-step known.loop-i-4.large known.loop-i-5.i o o inside
+          (subst (λ xs. get_elem? xs known.loop-i-5.i ≡ Some o) same-large found) in
+  let word : known.to_be_bytes-4.result ≡ be8 o = known.to_be_bytes-4.ensures.value in
+  let appended = known.extend_from_slice-6.ensures.value in
+  let clones : appended.0 ≡ known.to_be_bytes-4.result =
+    equal_clones known.to_be_bytes-4.result appended.0 appended.1 in
+  let cloned : length appended.0 ≡ length known.to_be_bytes-4.result =
+    length-clones _ known.to_be_bytes-4.result appended.0 appended.1 in
+  let grown : length known.borrow-extend_from_slice-6.new
+      ≡ length known.loop-i-5.out + length appended.0 =
+    ap length appended.2 ∙ length-append known.loop-i-5.out appended.0 in
+  (omega only (known.loop-i-5-test.is, known.len-6.ensures.value, known.i.is, same-large),
+    grown ∙ grind (inv.1, cloned, known.to_be_bytes-4.range-length, known.i.is),
+    inv.2,
+    appended.2
+      ∙ ap (λ front. front ++ appended.0) inv.3
+      ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+            ++ offset_bytes known.args.entries.now 0
+            ++ large_bytes (take known.loop-i-5.i known.loop-i-4.large)) ++ piece) clones
+      ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+            ++ offset_bytes known.args.entries.now 0
+            ++ large_bytes (take known.loop-i-5.i known.loop-i-4.large)) ++ piece) word
+      ∙ append_assoc (idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+            ++ offset_bytes known.args.entries.now 0)
+          (large_bytes (take known.loop-i-5.i known.loop-i-4.large)) (be8 o)
+      ∙ ap (λ rest. idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+            ++ offset_bytes known.args.entries.now 0 ++ rest)
+          (sym (large-bytes-snoc (take known.loop-i-5.i known.loop-i-4.large) o))
+      ∙ ap (λ xs. idx_header ++ fanout_bytes known.args.entries.now 256
+            ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+            ++ offset_bytes known.args.entries.now 0 ++ large_bytes xs) (sym stepped))
+
+tables-ready : (known : idx-write_tables-at-returns-clause-layout)
+    → known.loop-i-5.i ≡ length known.loop-i-4.large
+tables-ready known =
+  omega only (known.loop-i-5.invariant.0, known.loop-i-5-test.is, known.len-6.ensures.value)
+
+pub idx-write_tables-returns-clause-layout : idx-write_tables-returns-clause-layout-goal
+idx-write_tables-returns-clause-layout known =
+  let inv = known.loop-i-5.invariant in
+  let whole : take known.loop-i-5.i known.loop-i-4.large ≡ known.loop-i-4.large =
+    take-all known.loop-i-4.large known.loop-i-5.i (tables-ready known) in
+  let appended = known.extend_from_slice-7.ensures.value in
+  let clones : appended.0 ≡ known.args.pack_checksum.now =
+    equal_clones known.args.pack_checksum.now appended.0 appended.1 in
+  appended.2
+    ∙ ap (λ front. front ++ appended.0) inv.3
+    ∙ ap (λ piece. (idx_header ++ fanout_bytes known.args.entries.now 256
+          ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+          ++ offset_bytes known.args.entries.now 0
+          ++ large_bytes (take known.loop-i-5.i known.loop-i-4.large)) ++ piece) clones
+    ∙ ap (λ xs. (idx_header ++ fanout_bytes known.args.entries.now 256
+          ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+          ++ offset_bytes known.args.entries.now 0 ++ large_bytes xs)
+          ++ known.args.pack_checksum.now) whole
+    ∙ ap (λ xs. (idx_header ++ fanout_bytes known.args.entries.now 256
+          ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
+          ++ offset_bytes known.args.entries.now 0 ++ large_bytes xs)
+          ++ known.args.pack_checksum.now) inv.2
+
+-- `write` appends the SHA-1 of the tables it just wrote.
+pub idx-write-returns-clause-layout : idx-write-returns-clause-layout-goal
+unfolding idx_file
+idx-write-returns-clause-layout known =
+  let tables : known.write_tables-out.result
+      ≡ idx_tables known.args.entries.now known.args.pack_checksum.now =
+    known.write_tables-out.ensures.layout in
+  let read : known.deref.result.now ≡ known.write_tables-out.result =
+    known.deref.ensures.value in
+  let digest : known.sha1-digest.result ≡ sha1 known.deref.result.now =
+    known.sha1-digest.ensures.value in
+  let grown : known.borrow-extend_from_slice.new
+      ≡ known.write_tables-out.result ++ known.sha1-digest.result =
+    equal_appends known.extend_from_slice.ensures.value in
+  grown
+    ∙ ap (λ front. front ++ known.sha1-digest.result) tables
+    ∙ ap (λ piece. idx_tables known.args.entries.now known.args.pack_checksum.now ++ piece)
+        (digest ∙ ap sha1 (read ∙ tables))
