@@ -1,8 +1,15 @@
 -- Framing facts the contracts of exo_mcp_rt name. The contracts themselves state the
 -- bounds; these names are here so a later clause can cite them.
 
-from RattleGenerated.Prelude use ℕ, List, Bool, true, false, [], ◌∷◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, Some
-from Rattle.exo_mcp_rt.types use Request, jsonrpc-Request, jsonrpc-Incoming as Incoming
+from RattleGenerated.Prelude use
+    ℕ, List, Bool, true, false, not, cond, eqb, None, Option, Some, [], ◌∷◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, ◌||◌, ◌&&◌
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_mcp_rt.types use
+    Request, jsonrpc-Request, jsonrpc-Incoming as Incoming, opening-Opening as Opening, Initialize, Inline,
+    phase-Phase as Phase, Start, Open, Failed
+from Rattle.exo_json_rt.types use
+    value-Value as Value, map-Map as Map, value-Value-list-view, Null, Bool as Flag, String as Text, Array, Object
+from Rattle.exo_json_rt.specs use lookup, keys_of, values_of, is_string, is_object
 from native.List use get_elem?, length
 
 abbrev pub max_line : ℕ
@@ -40,10 +47,266 @@ is_request _ = false
 abbrev pub IsPing : Incoming → Type 0
 IsPing message = (r : jsonrpc-Request) × (message ≡ Request r) × (r.method ≡ ping)
 
--- A request that may open a session: one named `initialize`, or one not named `ping`.
--- (Which version a request names is not here: a clause cannot read a map's contents,
--- see NOTES.md, "Open goals".)
-abbrev pub Opens : Incoming → Type 0
-Opens message =
-    (r : jsonrpc-Request) × (message ≡ Request r)
-    × ((r.method ≡ initialize) ⊎ ¬ (r.method ≡ ping))
+-- ---- The opening decision, read from the request (`opening.rt`)
+
+-- Names the readings use, as the bytes of their text.
+abbrev pub k_protocol_version : List ℕ
+k_protocol_version = [ 112, 114, 111, 116, 111, 99, 111, 108, 86, 101, 114, 115, 105, 111, 110 ]
+
+abbrev pub k_capabilities : List ℕ
+k_capabilities = [ 99, 97, 112, 97, 98, 105, 108, 105, 116, 105, 101, 115 ]
+
+abbrev pub k_client_info : List ℕ
+k_client_info = [ 99, 108, 105, 101, 110, 116, 73, 110, 102, 111 ]
+
+abbrev pub k_experimental : List ℕ
+k_experimental = [ 101, 120, 112, 101, 114, 105, 109, 101, 110, 116, 97, 108 ]
+
+abbrev pub k_extensions : List ℕ
+k_extensions = [ 101, 120, 116, 101, 110, 115, 105, 111, 110, 115 ]
+
+abbrev pub k_roots : List ℕ
+k_roots = [ 114, 111, 111, 116, 115 ]
+
+abbrev pub k_sampling : List ℕ
+k_sampling = [ 115, 97, 109, 112, 108, 105, 110, 103 ]
+
+abbrev pub k_elicitation : List ℕ
+k_elicitation = [ 101, 108, 105, 99, 105, 116, 97, 116, 105, 111, 110 ]
+
+abbrev pub k_list_changed : List ℕ
+k_list_changed = [ 108, 105, 115, 116, 67, 104, 97, 110, 103, 101, 100 ]
+
+abbrev pub k_tools : List ℕ
+k_tools = [ 116, 111, 111, 108, 115 ]
+
+abbrev pub k_context : List ℕ
+k_context = [ 99, 111, 110, 116, 101, 120, 116 ]
+
+abbrev pub k_schema_validation : List ℕ
+k_schema_validation = [ 115, 99, 104, 101, 109, 97, 86, 97, 108, 105, 100, 97, 116, 105, 111, 110 ]
+
+abbrev pub k_form : List ℕ
+k_form = [ 102, 111, 114, 109 ]
+
+abbrev pub k_url : List ℕ
+k_url = [ 117, 114, 108 ]
+
+abbrev pub k_src : List ℕ
+k_src = [ 115, 114, 99 ]
+
+abbrev pub k_theme : List ℕ
+k_theme = [ 116, 104, 101, 109, 101 ]
+
+abbrev pub k_mime_type : List ℕ
+k_mime_type = [ 109, 105, 109, 101, 84, 121, 112, 101 ]
+
+abbrev pub k_sizes : List ℕ
+k_sizes = [ 115, 105, 122, 101, 115 ]
+
+abbrev pub k_name : List ℕ
+k_name = [ 110, 97, 109, 101 ]
+
+abbrev pub k_version : List ℕ
+k_version = [ 118, 101, 114, 115, 105, 111, 110 ]
+
+abbrev pub k_title : List ℕ
+k_title = [ 116, 105, 116, 108, 101 ]
+
+abbrev pub k_description : List ℕ
+k_description = [ 100, 101, 115, 99, 114, 105, 112, 116, 105, 111, 110 ]
+
+abbrev pub k_website_url : List ℕ
+k_website_url = [ 119, 101, 98, 115, 105, 116, 101, 85, 114, 108 ]
+
+abbrev pub k_icons : List ℕ
+k_icons = [ 105, 99, 111, 110, 115 ]
+
+abbrev pub light : List ℕ
+light = [ 108, 105, 103, 104, 116 ]
+
+abbrev pub dark : List ℕ
+dark = [ 100, 97, 114, 107 ]
+
+abbrev pub meta_protocol_version : List ℕ
+meta_protocol_version = [ 105, 111, 46, 109, 111, 100, 101, 108, 99, 111, 110, 116, 101, 120, 116, 112, 114, 111, 116, 111, 99, 111, 108, 47, 112, 114, 111, 116, 111, 99, 111, 108, 86, 101, 114, 115, 105, 111, 110 ]
+
+abbrev pub meta_client_capabilities : List ℕ
+meta_client_capabilities = [ 105, 111, 46, 109, 111, 100, 101, 108, 99, 111, 110, 116, 101, 120, 116, 112, 114, 111, 116, 111, 99, 111, 108, 47, 99, 108, 105, 101, 110, 116, 67, 97, 112, 97, 98, 105, 108, 105, 116, 105, 101, 115 ]
+
+-- Whether the server speaks a version (`opening::supported`).
+abbrev pub is_supported : List ℕ → Bool
+is_supported v = text_eq v [ 50, 48, 50, 52, 45, 49, 49, 45, 48, 53 ] || text_eq v [ 50, 48, 50, 53, 45, 48, 51, 45, 50, 54 ] || text_eq v [ 50, 48, 50, 53, 45, 48, 54, 45, 49, 56 ] || text_eq v [ 50, 48, 50, 53, 45, 49, 49, 45, 50, 53 ] || text_eq v [ 50, 48, 50, 54, 45, 48, 55, 45, 50, 56 ]
+
+-- rmcp's optional fields: absent or `null`, else of their shape.
+abbrev pub absent : Option Value → Bool
+absent None = true
+absent (Some Null) = true
+absent (Some _) = false
+
+abbrev pub opt_bool : Option Value → Bool
+opt_bool (Some (Flag _)) = true
+opt_bool other = absent other
+
+abbrev pub opt_string : Option Value → Bool
+opt_string (Some (Text _)) = true
+opt_string other = absent other
+
+abbrev pub opt_object : Option Value → Bool
+opt_object (Some (Object _)) = true
+opt_object other = absent other
+
+-- A string, and its text.
+abbrev pub is_text : Option Value → Bool
+is_text (Some (Text _)) = true
+is_text _ = false
+
+abbrev pub text_value : Option Value → Option (List ℕ)
+text_value (Some (Text text)) = Some text
+text_value _ = None
+
+-- Every item is a string; every value is an object.
+abbrev pub all_strings : List Value → Bool
+all_strings [] = true
+all_strings (item ∷ rest) = is_string item && all_strings rest
+
+abbrev pub all_objects : List Value → Bool
+all_objects [] = true
+all_objects (item ∷ rest) = is_object item && all_objects rest
+
+abbrev pub string_list : Value → Bool
+string_list (Array items) = all_strings (value-Value-list-view items)
+string_list _ = false
+
+abbrev pub object_of_objects : Value → Bool
+object_of_objects (Object map) = all_objects (values_of map)
+object_of_objects _ = false
+
+abbrev pub opt_object_of_objects : Option Value → Bool
+opt_object_of_objects None = true
+opt_object_of_objects (Some Null) = true
+opt_object_of_objects (Some value) = object_of_objects value
+
+-- rmcp's `ClientCapabilities`.
+abbrev pub roots_ok : Option Value → Bool
+roots_ok (Some (Object map)) = opt_bool (lookup map k_list_changed)
+roots_ok other = absent other
+
+abbrev pub sampling_ok : Option Value → Bool
+sampling_ok (Some (Object map)) = opt_object (lookup map k_tools) && opt_object (lookup map k_context)
+sampling_ok other = absent other
+
+abbrev pub form_ok : Option Value → Bool
+form_ok (Some (Object map)) = opt_bool (lookup map k_schema_validation)
+form_ok other = absent other
+
+abbrev pub elicitation_ok : Option Value → Bool
+elicitation_ok (Some (Object map)) = form_ok (lookup map k_form) && opt_object (lookup map k_url)
+elicitation_ok other = absent other
+
+abbrev pub capabilities_ok : Value → Bool
+capabilities_ok (Object map) =
+    opt_object_of_objects (lookup map k_experimental)
+    && opt_object_of_objects (lookup map k_extensions)
+    && roots_ok (lookup map k_roots)
+    && sampling_ok (lookup map k_sampling)
+    && elicitation_ok (lookup map k_elicitation)
+capabilities_ok _ = false
+
+abbrev pub capabilities_at : Option Value → Bool
+capabilities_at (Some value) = capabilities_ok value
+capabilities_at None = false
+
+-- rmcp's `Implementation`, with its icons.
+abbrev pub theme_ok : Option Value → Bool
+theme_ok (Some (Text theme)) = text_eq theme light || text_eq theme dark
+theme_ok other = absent other
+
+abbrev pub sizes_ok : Option Value → Bool
+sizes_ok None = true
+sizes_ok (Some Null) = true
+sizes_ok (Some value) = string_list value
+
+abbrev pub icon_ok : Value → Bool
+icon_ok (Object map) =
+    is_text (lookup map k_src) && theme_ok (lookup map k_theme)
+    && opt_string (lookup map k_mime_type) && sizes_ok (lookup map k_sizes)
+icon_ok _ = false
+
+abbrev pub all_icons : List Value → Bool
+all_icons [] = true
+all_icons (item ∷ rest) = icon_ok item && all_icons rest
+
+abbrev pub icons_ok : Option Value → Bool
+icons_ok (Some (Array items)) = all_icons (value-Value-list-view items)
+icons_ok other = absent other
+
+abbrev pub client_ok : Value → Bool
+client_ok (Object map) =
+    is_text (lookup map k_name) && is_text (lookup map k_version)
+    && opt_string (lookup map k_title) && opt_string (lookup map k_description)
+    && opt_string (lookup map k_website_url) && icons_ok (lookup map k_icons)
+client_ok _ = false
+
+abbrev pub client_at : Option Value → Bool
+client_at (Some value) = client_ok value
+client_at None = false
+
+-- Whether a name is among the repeated keys.
+abbrev pub has_text : List (List ℕ) → List ℕ → Bool
+has_text [] _ = false
+has_text (name ∷ rest) key = text_eq name key || has_text rest key
+
+-- An `initialize` that rmcp reads as one (`opening::initialize_params`).
+abbrev pub init_params_ok : List (List ℕ) → Option Map → Bool
+init_params_ok _ None = false
+init_params_ok repeated (Some params) =
+    not (has_text repeated k_protocol_version) && not (has_text repeated k_capabilities)
+    && not (has_text repeated k_client_info)
+    && is_text (lookup params k_protocol_version)
+    && capabilities_at (lookup params k_capabilities)
+    && client_at (lookup params k_client_info)
+
+abbrev pub init_ok : jsonrpc-Request → Bool
+init_ok r = text_eq r.method initialize && init_params_ok r.repeated r.params
+
+-- `_meta`'s protocol version, and whether its capabilities are well-formed.
+abbrev pub meta_version : Map → Option (List ℕ)
+meta_version meta = text_value (lookup meta meta_protocol_version)
+
+abbrev pub meta_capabilities : Map → Bool
+meta_capabilities meta = capabilities_at (lookup meta meta_client_capabilities)
+
+-- `server/discover` as rmcp reads it: params that are an empty object.
+abbrev pub empty_params : Option Map → Bool
+empty_params None = false
+empty_params (Some params) = eqb (length (keys_of params)) 0
+
+abbrev pub discover_ok : jsonrpc-Request → Bool
+discover_ok r = text_eq r.method discover && empty_params r.params
+
+-- A request that opens a session with its own metadata, given the version it names.
+abbrev pub inline_at : jsonrpc-Request → Option (List ℕ) → Bool
+inline_at _ None = false
+inline_at r (Some v) = meta_capabilities r.meta && not (discover_ok r) && is_supported v
+
+-- Whether a request opens a session that has not opened yet: the twin's `start`.
+abbrev pub request_opens : jsonrpc-Request → Bool
+request_opens r = cond (text_eq r.method ping) false (init_ok r || inline_at r (meta_version r.meta))
+
+-- Whether a class of request opens the session (`opening::opens`).
+abbrev pub class_opens : Opening → Bool
+class_opens Initialize = true
+class_opens (Inline _) = true
+class_opens _ = false
+
+-- Whether a message opens a session that has not opened yet.
+abbrev pub message_opens : Incoming → Bool
+message_opens (Request r) = request_opens r
+message_opens _ = false
+
+-- The phase after one message (`phase::next`).
+abbrev pub next_phase : Phase → Bool → Bool → Phase
+next_phase Failed _ _ = Failed
+next_phase Open _ _ = Open
+next_phase Start request opens = cond request (cond opens Open Start) Failed

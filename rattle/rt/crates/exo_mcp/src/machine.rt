@@ -21,14 +21,19 @@ ghost { from Rattle.exo_mcp_rt.types use Start, Open, Failed };
 /// Handles one message of a session.
 ///
 /// A request gets exactly one answer unless the session has failed; a notification, a
-/// response or an error response gets none. The phase moves only as
-/// [`crate::phase::next`] says: a failed session stays failed, an open one stays open,
-/// a session whose first message is not a request fails, and `ping` never opens one.
-/// The bit `next` reads is [`crate::opening::opens`] of [`crate::opening::classify`];
-/// the contract says only that a session opens on a request named `initialize` or not
-/// named `ping`, because a clause cannot name `classify` (NOTES.md, "Open goals").
+/// response or an error response gets none. The next phase is exactly
+/// [`crate::phase::next`] of the phase, whether the message is a request, and whether
+/// it opens the session as the twin's `start` decides (`specs.request_opens`, which
+/// [`crate::opening::classify`] and [`crate::opening::opens`] are proved to compute).
+/// So a failed session stays failed, an open one stays open, a session whose first
+/// message is not a request fails, and a starting session opens on exactly the
+/// requests that open it.
 #[unconfined]
 pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Caller>, tools: &mut T) -> Step
+    ensures follows {
+        result.state.phase
+            ≡ specs.next_phase state.phase (specs.is_request message) (specs.message_opens message)
+    }
     ensures one_answer {
         specs.is_request message ≡ true → ¬ (state.phase ≡ Failed) → length result.out ≡ 1
     }
@@ -41,24 +46,12 @@ pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Calle
     ensures request_not_fatal {
         specs.is_request message ≡ true → result.fatal ≡ None
     }
-    ensures failed_stays {
-        state.phase ≡ Failed → result.state.phase ≡ Failed
-    }
-    ensures open_stays {
-        state.phase ≡ Open → result.state.phase ≡ Open
-    }
-    ensures start_fails {
-        state.phase ≡ Start → specs.is_request message ≡ false → result.state.phase ≡ Failed
-    }
-    ensures start_request {
-        state.phase ≡ Start → specs.is_request message ≡ true
-            → result.state.phase ≡ Start ⊎ result.state.phase ≡ Open
+    ensures opens_exactly {
+        state.phase ≡ Start
+            → ((result.state.phase ≡ Open) ↔ (specs.is_request message ≡ true × specs.message_opens message ≡ true))
     }
     ensures ping_waits {
         state.phase ≡ Start → specs.IsPing message → result.state.phase ≡ Start
-    }
-    ensures opens_only {
-        state.phase ≡ Start → result.state.phase ≡ Open → specs.Opens message
     }
 {
     let mut state = state;

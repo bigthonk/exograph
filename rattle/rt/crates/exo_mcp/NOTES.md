@@ -58,41 +58,56 @@ decide the phase or the answer count.
 ## What is proved
 
 `bazel build //rt/crates/exo_mcp:exo_mcp_rt` proves every contract below. No goal is
-closed with `proved = False` or by weakening a contract. Planting a false clause in
-`handle` and in `classify` makes the build fail on exactly that clause.
+closed with `proved = False` or by weakening a contract. Planting a bug makes the build
+fail on exactly the clause it breaks: `handle` passing `false` as the bit fails
+`follows` and `opens_exactly`, `classify` skipping the capabilities check fails
+`opens_bit`, and `is_string_list` testing for objects fails its contract and loop
+invariant.
 
 - **Decoding is total.** `jsonrpc::decode` is `#[total]`: for every byte slice it ends,
   does not panic and does no IO. So are `from_value`, `split_params`, `object_keys`,
-  `ignorable`, `is_standard_method`, `RequestId::from_value`, `exact_integer`, `field`
-  and `lookup`. The JSON parse is `exo_json_rt::parse_bytes`, which that crate proves
+  `ignorable`, `is_standard_method`, `RequestId::from_value` and `exact_integer`. Map
+  reads use `exo_json_rt`'s total `Map::get`, `Map::contains_key` and `Value::get`,
+  and `split_params` walks the map with the total `Map::iter` (measure: the entries
+  left). The JSON parse is `exo_json_rt::parse_bytes`, which that crate proves
   total. `object_keys`' loop has the measure `length text - i`
   (`proofs/Invariants.antt`): each pass moves past a key string. Rattle also proves the
   absence of overflow, bad shifts, bad casts and bad indices, including the shift and
   the `u64 → i64` cast in `exact_integer`.
-- **The opening decision is total, and tied to the method.**
-  `opening::classify` and every reading it makes (`initialize_params`,
-  `capabilities_ok`, `client_info`, `meta_version`, `missing_meta`, `is_discover`) are
-  `#[total]`. Its contract: a request named `ping` is `Ping`; `Initialize` only for a
-  request named `initialize`; `Discover` only for one named `server/discover`; and
-  `Inline v` only when `v` is one of the five versions in `SUPPORTED_VERSIONS`
-  (`specs.Supported`) and the method is not `ping`. `opening::opens` is true exactly
-  for `Initialize` and `Inline _`. `opening::supported(v)` is true exactly when
-  `specs.Supported v`. Method names and versions are compared as their bytes
-  (`specs.ping`, `specs.initialize`, `specs.discover`).
-- **`handle` follows the tables.** `machine::handle` is `#[unconfined]` (the tools do
-  IO) and its contract holds whatever `start`, `dispatch` and the tools do:
+- **The opening decision is the twin's `start`, as a spec.** `specs/Lib.antt` writes
+  the decision out over `exo_json_rt`'s model of a map (`lookup`, `keys_of`,
+  `values_of`): `request_opens r` is false for `ping`, and otherwise true exactly for
+  an `initialize` that rmcp reads (`init_ok`: no repeated `protocolVersion`,
+  `capabilities` or `clientInfo`, a string version, `capabilities_ok` and
+  `client_ok`, with rmcp's shapes for roots, sampling, elicitation, icons and the
+  rest), or for a request whose `_meta` has a string protocol version `v` and
+  well-formed client capabilities, that is not a `server/discover` with empty params,
+  and whose `v` the server speaks (`is_supported`). Every reading in `opening.rt` has
+  a contract that names its spec twin (`capabilities_ok`, `client_info`,
+  `initialize_params`, `meta_version`, `meta_capabilities`, `is_discover`,
+  `is_repeated`, `supported` and the field helpers), and all are `#[total]`. The loops
+  over lists, map values and icons carry the invariant "the answer for the whole list
+  is the answer for what is left" (`proofs/Invariants.antt`).
+  `opening::classify`'s contract: `specs.class_opens result ≡ specs.request_opens
+  request` (the class opens exactly when the request does); `Inline v` only when
+  `specs.meta_version request.meta ≡ Some v` (the string under
+  `io.modelcontextprotocol/protocolVersion` in `_meta`) and `is_supported v`; `ping`
+  is `Ping`; `Initialize` and `Discover` only for those method names.
+  `opening::opens` is `specs.class_opens`.
+- **`handle` follows the tables exactly.** `machine::handle` is `#[unconfined]` (the
+  tools do IO) and its contract holds whatever `start`, `dispatch` and the tools do:
+  - `result.state.phase ≡ specs.next_phase state.phase (specs.is_request message)
+    (specs.message_opens message)`: the next phase is `phase::next` of the request bit
+    and the opens bit of the message, so a starting session opens on exactly the
+    requests that `request_opens` names (`opens_exactly`), and stays starting on the
+    others; a failed session stays failed, an open one stays open, and a first message
+    that is not a request fails the session;
   - a request gets exactly one answer unless the session has failed
     (`length result.out ≡ 1`); a notification, a response or an error response gets
     none; a failed session answers nothing;
-  - a request is never fatal (`result.fatal ≡ None`);
-  - a failed session stays failed, an open session stays open, a session whose first
-    message is not a request fails, and a request to a starting session leaves it
-    starting or open;
-  - `ping` to a starting session leaves it starting (`specs.IsPing`);
-  - a starting session becomes open only on a request that is named `initialize` or
-    is not named `ping` (`specs.Opens`).
-  The proof goes through `phase::answers` (with the new clause `refused_request`),
-  `phase::next` (with the new clause `opened_by_bit`), `classify` and `opens`.
+  - a request is never fatal (`result.fatal ≡ None`).
+  The proof goes through `phase::answers`, `phase::next` (clause `spec`:
+  `result ≡ specs.next_phase phase request opens`), `classify` and `opens`.
 - **Framing is total and bounded.** `content_range`, `skip_space`, `skip_string`,
   `skip_value` and `take_line` are `#[total]`. A content range stays inside the line.
   A scanner that succeeds returns an index past its start and at most the length.
@@ -107,29 +122,17 @@ closed with `proved = False` or by weakening a contract. Planting a false clause
 - **A kept segment is within the budget.** `phase::fits(len, add, max)` is true
   exactly when `len + add ≤ max`, and then both `len` and `add` are at most `max`.
 - **The tables.** `phase::answers` is true exactly for a request to a session that has
-  not failed. `phase::next`: `Failed` stays `Failed`, `Open` stays `Open`, `Start`
-  with a message that is not a request becomes `Failed`, and `Start` with a request
-  becomes `Open` or stays `Start` according to `opens`.
+  not failed. `phase::next` is `specs.next_phase`: `Failed` stays `Failed`, `Open`
+  stays `Open`, `Start` with a message that is not a request becomes `Failed`, and
+  `Start` with a request becomes `Open` or stays `Start` according to `opens`.
 
 ## Open goals
 
-- **That `handle` passes `opens(classify(request))` to `next` is read from the code,
-  not proved.** A clause cannot name a Rattle function, and `classify` has no spec
-  twin (it would need a spec of a map's contents, below). So the contract bounds the
-  phase from both sides (failed and open stay, a non-request fails a starting session,
-  a request leaves it starting or open, `ping` leaves it starting, it opens only on
-  `initialize` or a method other than `ping`) but does not force the open edge: a
-  `handle` that always passed `false` would meet it too. The twin's session tests and
-  `opening_matches_the_rust_twin` check that the edge is taken.
-- **Which version opens the session is not tied to `_meta`.** `classify`'s `Inline v`
-  says `v` is supported, not that `v` is the string under
-  `io.modelcontextprotocol/protocolVersion` in the request's `_meta`. Likewise
-  `Initialize` says the method is `initialize`, not that the params passed rmcp's
-  shape checks, and `Discover` does not say the params were empty. Stating those needs
-  a spec of a map's contents, and `exo_json_rt`'s `Map::keys`, `Map::values`,
-  `Map::is_empty` and `Value::as_str` have no `ensures` that link their results to the
-  map's model (see "Library gaps"). The readings are total and the differential tests
-  compare them with the twin.
+- **The spec of the opening decision is checked against the twin, not derived from
+  it.** `request_opens` and its readers are written from the twin's `start`,
+  `initialize_params`, `missing_meta`, `capabilities_ok` and `client_info`; that the
+  Rust twin decides the same is what `opening_matches_the_rust_twin` and the session
+  tests check.
 - **The answer is not proved to answer the request.** `handle` proves how many answers
   there are, not their ids or bodies. The bodies come from `session::start` and
   `dispatch` (dialect code, the twin's port), the schema, the rules and the tools;
@@ -203,12 +206,10 @@ the HTTP cases against the reference binary.
 - A `.rs` crate root makes every function of that crate unconfined. Search:
   `rattle/tests/dialect/README.md`, and the `.rs` roots under
   `rattle/rust/crates/exo_json`, `exo_http`, `exo_regex` and `exo_access`.
-- `exo_json_rt`'s `Map::get`, `Map::contains_key` and `Map::insert` are not
-  `#[total]` (`rt/crates/exo_json/src/map.rt`), so total code here scans
-  `Map::keys()` itself (`jsonrpc::lookup`) and builds maps with
-  `Map::from_entries`. `Map::keys`, `Map::values`, `Map::is_empty` and the
-  `Value::as_*` accessors are `#[total]` but have no `ensures`, so a contract here
-  cannot say what a map holds. Search: `grep -n 'pub fn' rt/crates/exo_json/src/map.rt`.
+- The crate root stays `#![dialect(Rust)]` until the schema and rules can drop
+  `//rust/crates/exo_regex` for a native regex crate; the plain modules opt in one by
+  one. (exo_json_rt's accessor contracts, which this crate's proofs now use, closed
+  the earlier gap that blocked the opening proofs.)
 - `f64::fract` and `f64::abs` have contracts in terms of `plain_floats`, but an
   `f64 → i64` cast needs a proof that the value fits, so `exact_integer` reads the bits.
 - `#[total]` on an enum does not cover a derived `Debug`. `phase::answers` matches
@@ -218,7 +219,7 @@ the HTTP cases against the reference binary.
 
 ## Split
 
-The library is about 6,000 lines, past the thousand-line mark in
+The library is about 6,100 lines, past the thousand-line mark in
 `rattle/CONVENTIONS.md`. A clean split, each part depending only on the ones above
 it: `frame`, `phase`, `jsonrpc` and `opening` (plain Rattle, proved, depending only on
 `exo_json_rt`); `reply`, `schema`, `rules`, `error` and `contract`; `session`,
@@ -228,6 +229,6 @@ alone is over a thousand lines. Inside it the cut is `exchange_agent`, `uuid_v4`
 
 ## Lines
 
-Library sources 6023 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
-`opening` and `machine` are 1479), tests 4387, specs 49, proofs 61. The test root is
+Library sources 6068 (of which the plain Rattle modules `frame`, `phase`, `jsonrpc`,
+`opening` and `machine` are 1524), tests 4395, specs 312, proofs 98. The test root is
 `src/tests.rt`.
