@@ -21,6 +21,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `src/csr.rt` | `Primary` (the arrays that define a graph), `Graph`, `assemble`, `finish`, the derived rows and the accessors. |
 | `src/codec.rt` | `encode`, `decode`, `DecodeError`, `FORMAT_VERSION`. |
 | `src/tests.rt` | Differential tests in the Rust dialect, all `#[unconfined]`. |
+| `src/fixtures.rt` | The twin's reference fixtures, copied for the tests. |
 | `specs/Lib.antt` | `le32`, `Le32At`, and FNV-1a as `fnv`. |
 | `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `KeysBelow`, `Splits`, `ValuesOf`. |
 | `proofs/Invariants.antt` | The loop invariants and measures. |
@@ -157,7 +158,8 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 `src/tests.rt` builds each input with both crates and compares them:
 
 - the encoded bytes;
-- every count, row and accessor, including the `file`, `symbol` and `site` records;
+- every count, row and accessor, including the `file`, `symbol` and `site` records, and each
+  directory's name (`dir_file`, through the twin's `dir_name`);
 - every error.
 
 | Test | What it checks |
@@ -172,9 +174,11 @@ and never panics, indexes out of bounds or overflows. That includes `normalise`,
 | `counts_that_do_not_fit_the_length_agree_with_the_twin` | Header counts against the body length. |
 | `a_damaged_body_with_a_good_checksum_agrees_with_the_twin` | Changes resealed with a valid checksum. |
 | `none_is_the_largest_word` | `NONE = u32::MAX`. |
+| `every_reference_fixture_builds_the_twins_graph` | The twin's 19 reference fixtures, each also decoded and re-encoded. |
 
-The twin's reference fixtures (`reference_rows`) are private to its crate, so these tests
-cannot read them. The tests also do not cover edges that a caller passes out of the linker's
+`src/fixtures.rt` is a copy of the twin's `reference_rows.rs`, which is private to that crate.
+The copy drops only the `#[rustfmt::skip]` attributes, because Rattle does not parse them. The
+crate's rule sets `const_eval = True` for these constants. The tests do not cover edges that a caller passes out of the linker's
 order, because the twin's `build` never takes edges.
 
 ## Library gaps

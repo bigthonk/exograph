@@ -7,7 +7,8 @@
 #![dialect(Rust)]
 
 use crate::codec::{decode, encode, fnv1a, DecodeError};
-use crate::csr::{FileRec, Graph, SiteRec, SymRec, NONE};
+use crate::csr::{dir_of, FileRec, Graph, SiteRec, SymRec, NONE};
+use crate::fixtures::{Fx, ALL};
 use crate::facts::{BlobFacts, DepFact, Edge, InputError, RefFact, Snapshot, SymFact, TreeEntry};
 
 // ---- Converting the twin's inputs ----
@@ -487,6 +488,15 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
     assert_eq!(native.site_count(), twin.site_count());
     assert_eq!(native.edge_count(), twin.edge_count());
     assert_eq!(native.dir_count(), twin.dir_count());
+    let mut dir = 0;
+    while dir < native.dir_count() + 2 {
+        let name = match native.dir_file.get(dir as usize) {
+            Some(file) => dir_of(native.path(*file)),
+            None => "",
+        };
+        assert!(name == twin.dir_name(dir));
+        dir += 1;
+    }
     let mut node = 0;
     while node < native.symbol_count() + 2 {
         assert!(native.sites_to(node) == twin.sites_to(node));
@@ -537,6 +547,64 @@ fn compare(snapshot: &exo_graph::Snapshot, facts: &[exo_graph::BlobFacts]) -> Ve
         k += 1;
     }
     bytes
+}
+
+/// A fixture as the twin's input, as the twin's own tests build it.
+#[unconfined]
+fn fixture_input(fx: &Fx) -> (exo_graph::Snapshot, Vec<exo_graph::BlobFacts>) {
+    let mut snapshot = exo_graph::Snapshot::default();
+    let mut facts: Vec<exo_graph::BlobFacts> = Vec::new();
+    for file in fx.files {
+        snapshot.entries.push(exo_graph::TreeEntry {
+            path: file.path.to_string(),
+            blob: file.blob,
+            lang: file.lang.map(str::to_string),
+        });
+        if facts.iter().any(|f| f.blob == file.blob) {
+            continue;
+        }
+        let mut blob = exo_graph::BlobFacts { blob: file.blob, ..exo_graph::BlobFacts::default() };
+        for s in file.syms {
+            blob.syms.push(exo_graph::SymFact {
+                local_id: s.0,
+                parent: s.1,
+                kind: s.2.to_string(),
+                name: s.3.to_string(),
+                qname: s.4.to_string(),
+                start_line: s.5,
+                end_line: s.6,
+                start_byte: s.7,
+                end_byte: s.8,
+                signature: s.9.map(str::to_string),
+                doc_start: s.10,
+                doc_end: s.11,
+            });
+        }
+        for r in file.refs {
+            blob.refs.push(exo_graph::RefFact {
+                local_id: r.0,
+                kind: r.1.to_string(),
+                name: r.2.to_string(),
+                enclosing: r.3,
+                line: r.4,
+                start_byte: r.5,
+                end_byte: r.6,
+            });
+        }
+        for d in file.deps {
+            blob.deps.push(exo_graph::DepFact {
+                local_id: d.0,
+                ecosystem: d.1.to_string(),
+                role: d.2.to_string(),
+                package: d.3.to_string(),
+                version: d.4.map(str::to_string),
+                scope: d.5.map(str::to_string),
+                line: d.6,
+            });
+        }
+        facts.push(blob);
+    }
+    (snapshot, facts)
 }
 
 // ---- The tests ----
@@ -784,4 +852,15 @@ fn a_damaged_body_with_a_good_checksum_agrees_with_the_twin() {
 #[unconfined]
 fn none_is_the_largest_word() {
     assert_eq!(NONE, u32::MAX);
+}
+
+#[test]
+#[unconfined]
+fn every_reference_fixture_builds_the_twins_graph() {
+    for (name, fx) in ALL {
+        let (snapshot, facts) = fixture_input(fx);
+        let bytes = compare(&snapshot, &facts);
+        assert!(!bytes.is_empty(), "{name}");
+        assert!(agree(&bytes), "{name}");
+    }
 }

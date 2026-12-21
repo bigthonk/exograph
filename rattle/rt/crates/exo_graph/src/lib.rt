@@ -10,4 +10,6 @@ pub mod csr;
 pub mod facts;
 
 #[cfg(test)]
+mod fixtures;
+#[cfg(test)]
 mod tests;

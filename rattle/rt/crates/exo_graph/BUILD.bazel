@@ -6,6 +6,8 @@ rattle_library(
     name = "exo_graph_rt",
     deps = ["@rattle//library/std"],
     test_deps = ["//rust/crates/exo_graph"],
+    # The test fixtures (src/fixtures.rt) are constants made of slices.
+    const_eval = True,
     visibility = ["//visibility:public"],
 )
 
