@@ -3,8 +3,8 @@
 //! Native twin of `//rust/crates/exo_cli` (issue #10). Argument parsing is total:
 //! every argument list returns, and an unknown flag is refused with a message that
 //! depends only on that flag. `add_server` is total and uses `exo_json_rt`. The
-//! commands, the servers and `init` still call crates whose roots are `.rs` files,
-//! so those functions are unconfined.
+//! `fit_answer` is total and uses `exo_json_rt`. The commands, the servers and `init`
+//! still call crates whose roots are `.rs` files, so those functions are unconfined.
 
 #![targets("x86_64-linux")]
 #![total(derives)]

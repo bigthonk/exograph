@@ -8,8 +8,12 @@ from Rattle.exo_cli_rt.crate.given use
     escaped-in_escaped_ranges-given,
     serde_text-error_text-given, serde_text-impl-Reader-digits-given, serde_text-impl-Reader-escape-given,
     serde_text-impl-Reader-hex4-given, serde_text-impl-Reader-skip_space-given,
-    serde_text-impl-Reader-string-given, serde_text-impl-Reader-word-given, serde_text-located-given
+    serde_text-impl-Reader-string-given, serde_text-impl-Reader-word-given, serde_text-located-given,
+    fit-cut_longest_list-given, fit-cut_top_list-given, fit-drop_tail-given, fit-fit_answer-given,
+    fit-longest_list-given, fit-saves-given, fit-shorten-given, fit-shorten_strings-given, fit-string_lens-given,
+    fit-longest_list-size-type, fit-shorten-size-type, fit-string_lens-size-type
 use Rattle.exo_cli_rt.crate.given as given
+from Rattle.exo_json_rt.specs use keys_of
 from Rattle.exo_cli_rt.crate.proofs.Quote use kept_digits, misses_before
 from Rattle.core.specs.Text.Escape use hex_length
 from Rattle.exo_cli_rt.specs.Quote use quote_chars
@@ -220,3 +224,81 @@ serde_text-error_text = record {
 
 abbrev pub serde_text-push_usize-size {𝓁} : given.serde_text-push_usize-size-type {𝓁}
 serde_text-push_usize-size out n = n
+
+-- The fit walks go one level deeper at each call and stop at depth 128.
+abbrev pub fit-longest_list-size {𝓁} : given.fit-longest_list-size-type {𝓁}
+fit-longest_list-size value at best depth = 128 - depth
+
+abbrev pub fit-string_lens-size {𝓁} : given.fit-string_lens-size-type {𝓁}
+fit-string_lens-size value wanted which out depth = 128 - depth
+
+abbrev pub fit-shorten-size {𝓁} : given.fit-shorten-size-type {𝓁}
+fit-shorten-size value keep wanted which depth = 128 - depth
+
+abbrev pub fit-fit_answer {𝓁} : fit-fit_answer-given {𝓁, _}
+fit-fit_answer = record {
+  loop-round = λ now. now.round ≤ 64;
+  loop-round-measure = λ now. 64 - now.round;
+}
+
+abbrev pub fit-drop_tail {𝓁} : fit-drop_tail-given {𝓁, _}
+fit-drop_tail = record {
+  loop-over = λ now. ⊤;
+  loop-over-measure = λ now. length now.items;
+}
+
+abbrev pub fit-saves {𝓁} : fit-saves-given {𝓁, _}
+fit-saves = record {
+  loop-i = λ now. now.i ≤ length now.lens.now;
+  loop-i-measure = λ now. length now.lens - now.i;
+}
+
+abbrev pub fit-shorten_strings {𝓁} : fit-shorten_strings-given {𝓁, _}
+fit-shorten_strings = record {
+  loop-round = λ now. now.round ≤ 4;
+  loop-round-measure = λ now. 4 - now.round;
+  loop-i = λ now. now.i ≤ length now.lens;
+  loop-i-measure = λ now. length now.lens - now.i;
+  loop-lo = λ now. (now.lo ≤ now.hi) × (256 ≤ now.lo);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub fit-cut_top_list {𝓁} : fit-cut_top_list-given {𝓁, _}
+fit-cut_top_list = record {
+  loop-i = λ now. now.i ≤ length (keys_of now.fields.now);
+  loop-i-measure = λ now. length (keys_of now.fields) - now.i;
+}
+
+abbrev pub fit-cut_longest_list {𝓁} : fit-cut_longest_list-given {𝓁, _}
+fit-cut_longest_list = record {
+  loop-i = λ now. (now.i ≤ now.last_at) × (now.last_at < length now.path);
+  loop-i-measure = λ now. now.last_at - now.i;
+}
+
+abbrev pub fit-longest_list {𝓁} : fit-longest_list-given {𝓁, _}
+fit-longest_list = record {
+  loop-i = λ now. now.i ≤ length (keys_of now.map.now);
+  loop-i-measure = λ now. length (keys_of now.map) - now.i;
+  loop-i-in-Array = λ now. now.i ≤ length now.items.now;
+  loop-i-in-Array-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub fit-string_lens {𝓁} : fit-string_lens-given {𝓁, _}
+fit-string_lens = record {
+  loop-i = λ now. now.i ≤ length (keys_of now.map.now);
+  loop-i-measure = λ now. length (keys_of now.map) - now.i;
+  loop-i-in-Array = λ now. now.i ≤ length now.items.now;
+  loop-i-in-Array-measure = λ now. length now.items - now.i;
+}
+
+abbrev pub fit-shorten {𝓁} : fit-shorten-given {𝓁, _}
+fit-shorten = record {
+  loop-i = λ now. now.i ≤ length (keys_of now.map.old);
+  loop-i-measure = λ now. length (keys_of now.map) - now.i;
+  loop-k = λ now. now.k ≤ length now.keys;
+  loop-k-measure = λ now. length now.keys - now.k;
+  loop-i-in-Array = λ now. now.i ≤ length now.items.old;
+  loop-i-in-Array-measure = λ now. length now.items - now.i;
+  loop-at = λ now. (now.at ≤ now.args.keep) × (now.args.keep < length now.s.old);
+  loop-at-measure = λ now. now.at;
+}

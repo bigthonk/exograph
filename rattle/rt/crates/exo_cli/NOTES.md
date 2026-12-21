@@ -4,8 +4,8 @@ The `exograph` command line of `rattle/rust/crates/exo_cli`, written again in Ra
 (issue #10). Bazel target and crate name `exo_cli_rt` (`//rt/crates/exo_cli:exo_cli_rt`),
 so the differential tests can link the Rust twin `//rust/crates/exo_cli` beside it.
 The command shell still depends on the Rust-dialect crates `exo_access`, `exo_config`,
-`exo_http`, `exo_json`, `exo_mcp` and `exo_write`. `add_server` also depends on the
-proved crate `exo_json_rt`.
+`exo_http`, `exo_json`, `exo_mcp` and `exo_write`. `add_server` and `fit_answer` also
+depend on the proved crate `exo_json_rt`.
 
 | Module | Holds | Proof |
 |---|---|---|
@@ -13,9 +13,10 @@ proved crate `exo_json_rt`.
 | `escaped.rt` | the `Debug` escape ranges and `debug_escaped` | plain Rattle; every function `#[total]`; `debug_escaped` ensures `specs.debug_escaped` |
 | `clients.rt` | `Client`, `shell_quote`, `add_server`, and the client registration that talks to the file system | `Client::{name,label,parse}`, `shell_quote`, `Launch::json_entry`, `refused_json` and `add_server` are `#[total]`; the file-system functions are `#[unconfined]` |
 | `serde_text.rt` | the `serde_json` words for text that is not JSON | plain Rattle; every function `#[total]`; the scan only reads its input |
-| `fit.rt`, `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | answer fitting, `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
-| `tests.rt` | the twin's 30 tests | Rust dialect, each test `#[unconfined]` |
-| `differential.rt` | parser and `run_main` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
+| `fit.rt` | `fit_answer`, `fit_or_size`, and the 256 KiB cap | plain Rattle; every function `#[total]`; walks stop at depth 128 |
+| `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | `init`, dispatch, the servers, `status`, the tool seam | `#![dialect(Rust)]`, every function `#[unconfined]` |
+| `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
+| `differential.rt` | parser, `run_main`, `add_server` and `fit_answer` compared with `//rust/crates/exo_cli` | Rust dialect, each test `#[unconfined]` |
 
 ## What is proved
 
@@ -57,7 +58,7 @@ proved crate `exo_json_rt`.
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams.    `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 38 passed,
+   code and streams.    `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 39 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
@@ -74,6 +75,16 @@ proved crate `exo_json_rt`.
    existing server, and a document with other keys. The scan comparison also covers a
    fault after a newline, an unpaired surrogate, a control character, a trailing comma,
    and 128 unclosed brackets.
+5. **`fit_answer` returns for every answer.** Every function in `fit.rt` is `#[total]`.
+   The three walks recurse with a size of `128 - depth` and stop at depth 128. Loop
+   invariants keep each index inside its map, list, or key list, keep the binary search
+   ordered, and keep the shortening rounds and the list rounds inside their bounds.
+   `fit_or_size` cuts at 256 KiB and returns the size when the answer is still over.
+   `SessionTools::call` converts the twin's value to `exo_json_rt`, calls `fit_or_size`,
+   and converts the result back. `differential_fit_answer_matches_the_twin` cuts the same
+   JSON with this crate and with the twin and requires the same cut flag and the same
+   printed text. The ported tests cover a short answer, long content, a long list, the
+   last guard, a location that cannot be cut, and a value nested 300 deep.
 
 ## Open goals
 
@@ -95,7 +106,14 @@ which this crate does not state as contracts:
 - `shell_quote` round-trips through a POSIX shell. `shell_quote` is `#[total]`; the
   round-trip is the ported test `the_launch_line_and_its_quoting`.
 - `fit_answer` never grows an answer past its marks and never touches a location.
+  `fit_answer` is `#[total]`, so the cut returns for every answer. The structural claim
+  is not a contract: `exo_json_rt` has no spec that a shortened string, a list prefix,
+  or an unchanged location can be stated against. The ported tests and
+  `differential_fit_answer_matches_the_twin` check the twin's cuts.
 - `SessionTools::call` serves at most 256 KiB, and no error names the root.
+  `fit_or_size` returns `Err` when the fitted size is over 262144, and `call` turns that
+  into the twin's error. `call` is unconfined, so the 256 KiB claim is the ported
+  session test, not a contract.
 - `init` on an existing root writes nothing under it.
 
 `parse_args` and `quote_debug` are proved against the specs named above. The
@@ -111,8 +129,9 @@ A confined plain-Rattle function cannot call a crate whose root is a `.rs` file.
 crates, and `serve`, `init`, `call`, `sync` and the credential commands all call them.
 Plain Rattle also rejected `Hosted<CliHost<S, L>>` ("no bound in scope") and `==` on
 those crates' types. Those modules are therefore `#![dialect(Rust)]`, and every
-function in them is `#[unconfined]`. The parser, `add_server`, and the serde scan stay
-plain Rattle.
+function in them is `#[unconfined]`. The parser, `add_server`, the serde scan, and
+`fit_answer` stay plain Rattle. `tools.rt` converts between `exo_json::Value` and
+`exo_json_rt::Value` because a confined function cannot name the dialect type.
 
 `Debug` stays off `OpenRoot`, `Session`, `SessionInfo`, `Failure` and `SyncDone`.
 `OpenRoot` and `SessionInfo` hold a `Config`, `Session` holds a `Caller`, and
@@ -142,6 +161,12 @@ tests check it.
   string: `\0`, `\t`, `\n`, `\r`, `\"`, `\\`, and `\u{…}` for a control or for a
   non-ASCII character that `char::is_escaped` names.
 - `format!` remains in the unconfined client-registration code, as in the twin.
+- `fit.rt` copies a map key with `String::clone`, not `to_string`, because `Display` is
+  not accepted inside a `#[total]` function. After the character walk it truncates only
+  when the index is a character boundary. The walk is the twin's, and 0 is a boundary,
+  so the cut matches the twin.
+- A JSON number crosses the tool seam as the same `u64`, `i64`, or float. A number that
+  is none of those becomes `0.0`. The twin's answers use the three forms.
 - The skeleton binary `exograph-skeleton` is not part of this crate. The twin builds it
   from `skeleton/`, a separate package.
 
@@ -154,9 +179,8 @@ config, look up a command, or start another program: `Env`, `find_on_path`,
 `Launch::serve` does no IO. It only builds the argument list, and it stays
 `#[unconfined]` because it calls `format!`. `json_error_text` stays `#[unconfined]`
 because `run.rt` still parses call arguments with the Rust-dialect `exo_json`.
-`init`, `run_main`, the servers, and `fit_answer` stay in the Rust dialect for the
-next slices. Those slices are the exit codes, the answer fit, the 256 KiB cap, and
-`init` on an existing root.
+`fit_answer` does no IO. `init`, `run_main`, and the servers stay in the Rust dialect
+for the next slices. Those slices are the exit codes and `init` on an existing root.
 
 ## Library gaps
 
@@ -174,10 +198,10 @@ next slices. Those slices are the exit codes, the answer fit, the 256 KiB cap, a
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 4,240 |
-| Tests (`tests.rt` and `differential.rt`) | 1,987 |
+| Code (`src/*.rt` without tests) | 4,386 |
+| Tests (`tests.rt` and `differential.rt`) | 2,022 |
 | Specs (`specs/*.antt`) | 1,729 |
-| Proofs (`proofs/*.antt`) | 10,705 |
+| Proofs (`proofs/*.antt`) | 10,787 |
 
 The crate is over the conventions' thousand lines. The clean split is the total parser
 (`args`, `Client`, `shell_quote`) and the command shell that calls the dialect crates.
@@ -185,9 +209,9 @@ The crate is over the conventions' thousand lines. The clean split is the total 
 From `rattle/`, with a private output base, the shared disk cache, and
 `--override_module=rattle=/home/ubuntu/rattle/rattle`:
 
-- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 28.2 s, with
+- `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 21.1 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 38 passed, 0 failed. The
-  test itself took 2.3 s.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 39 passed, 0 failed. The
+  test itself took 1.8 s.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

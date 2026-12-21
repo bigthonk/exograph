@@ -634,6 +634,16 @@ fn size(value: &Value) -> usize {
     exo_json::to_vec(value).len()
 }
 
+/// `fit_answer` takes an `exo_json_rt` value. The ported tests still build the twin's
+/// value, so this converts, cuts, and converts back.
+#[unconfined]
+fn fit_answer_rt(answer: &mut Value, cap: usize) -> bool {
+    let mut rt = crate::tools::value_to_rt(answer);
+    let cut = fit_answer(&mut rt, cap);
+    *answer = crate::tools::value_from_rt(&rt);
+    cut
+}
+
 #[unconfined]
 fn object(fields: Vec<(&str, Value)>) -> Value {
     let mut map = Map::new();
@@ -650,7 +660,7 @@ fn object(fields: Vec<(&str, Value)>) -> Value {
 fn an_answer_within_the_cap_is_left_alone() {
     let mut answer = object(vec![("text", Value::from("x".repeat(1000))), ("items", Value::Array(vec![Value::from(1u64)]))]);
     let before = answer.clone();
-    assert!(!fit_answer(&mut answer, ANSWER_MAX_BYTES));
+    assert!(!fit_answer_rt(&mut answer, ANSWER_MAX_BYTES));
     assert_eq!(answer, before);
 }
 
@@ -659,7 +669,7 @@ fn an_answer_within_the_cap_is_left_alone() {
 fn long_content_is_shortened_and_marked() {
     let line = |n: usize| object(vec![("path", Value::from("p".repeat(300))), ("text", Value::from("é".repeat(n)))]);
     let mut answer = object(vec![("results", Value::Array(vec![line(100_000), line(50), line(90_000)]))]);
-    assert!(fit_answer(&mut answer, 4096));
+    assert!(fit_answer_rt(&mut answer, 4096));
     assert!(size(&answer) <= 4096, "{}", size(&answer));
     let results = answer.get("results").unwrap().as_array().unwrap();
     assert_eq!(results.len(), 3);
@@ -682,7 +692,7 @@ fn a_long_list_loses_its_tail() {
         items.push(object(vec![("path", Value::from(format!("src/file-{i}.rs"))), ("line", Value::from(i))]));
     }
     let mut answer = object(vec![("results", Value::Array(items)), ("short", Value::Array(vec![Value::from(1u64), Value::from(2u64)]))]);
-    assert!(fit_answer(&mut answer, 10_000));
+    assert!(fit_answer_rt(&mut answer, 10_000));
     assert!(size(&answer) <= 10_000);
     assert_eq!(answer.get("cut"), Some(&Value::Bool(true)));
     let left = answer.get("results").unwrap().as_array().unwrap();
@@ -706,7 +716,7 @@ fn the_last_guard_cuts_other_strings_and_nested_lists() {
         "tree",
         object(vec![("children", Value::Array(children)), ("summary", Value::from("s".repeat(50_000)))]),
     )]);
-    assert!(fit_answer(&mut answer, 20_000));
+    assert!(fit_answer_rt(&mut answer, 20_000));
     assert!(size(&answer) <= 20_000, "{}", size(&answer));
     assert_eq!(answer.get("cut"), Some(&Value::Bool(true)));
     let tree = answer.get("tree").unwrap();
@@ -715,16 +725,16 @@ fn the_last_guard_cuts_other_strings_and_nested_lists() {
 
     // What cannot be cut is left over the cap for the caller to refuse.
     let mut stuck = object(vec![("path", Value::from("p".repeat(5000)))]);
-    assert!(!fit_answer(&mut stuck, 1000));
+    assert!(!fit_answer_rt(&mut stuck, 1000));
     assert!(size(&stuck) > 1000);
     // Nothing panics on values that are not objects, or are nested deep.
     let mut deep = Value::from("x".repeat(3000));
     for _ in 0..300 {
         deep = Value::Array(vec![deep, Value::Null]);
     }
-    let _ = fit_answer(&mut deep, 100);
+    let _ = fit_answer_rt(&mut deep, 100);
     let mut plain = Value::from("x".repeat(3000));
-    assert!(!fit_answer(&mut plain, 100));
+    assert!(!fit_answer_rt(&mut plain, 100));
 }
 
 // ---------------------------------------------------------------------------
