@@ -226,8 +226,9 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   total: nothing panics, overflows or reads out of bounds, and every loop ends. The
   `repo.rt` functions (but `RepoSource`'s three helpers and `RepoError`'s `Debug`) are
   plain but partial (see Layout), so their arithmetic and indexing are still proved in
-  bounds, but not that they end. None of them has a contract of what it returns. A spec of `search` as a whole (candidates → verified lines → order →
-  page) would need contracts on `exo_text_rt`'s index and on `exo_code_rt`'s indexing.
+  bounds, but not that they end. None of them has a contract of what it returns. A
+  spec of `search` as a whole (candidates → verified lines → order → page) would need
+  contracts on `exo_text_rt`'s index and on `exo_code_rt`'s indexing.
 - **`score_share`** divides on `MaybeNan` (no precondition, so a NaN share is allowed
   as in the twin) and rounds with `exo_text_rt`'s total `round4`. It has no contract;
   the tests compare it with the twin bit for bit.
