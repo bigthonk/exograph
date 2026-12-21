@@ -1444,72 +1444,98 @@ fn made_pack(objects: &[&Made]) -> Vec<u8> {
     out
 }
 
-/// The connectivity walk follows every kind of link the twin follows. A made-up history:
-/// a tag of commit `two`, whose parent is `one`; both commits have a tree holding a
-/// subtree, a blob and a gitlink (to an object nowhere, which git skips), and the
-/// subtree holds the blob. A clone whose pack has every object succeeds; a clone whose
-/// pack leaves out any one object that only a link reaches (the tag's target, the tree,
-/// the subtree, the blob, and, with only `two` listed, the parent) fails in both crates
+/// The connectivity walk follows every kind of link the twin follows, and reads every
+/// object that links on. A made-up history: commit `one` has tree `top1` (blob `b1`);
+/// commit `two` has parent `one` and tree `top2`, which holds the subtree `sub` (blob
+/// `b2`), `b1` and a gitlink (to an object nowhere, which git skips); tag `t` points at
+/// `two`. Each object is reached by one link only (apart from `b1`), so each object that
+/// links on has an object only reading it reaches: `two` (through the tag) reaches
+/// `top2`, `top2` reaches `sub`, `sub` reaches `b2`, and `one`, reached only as a
+/// parent when `two` alone is listed, reaches `top1`. A clone whose pack has every
+/// object succeeds; a clone whose pack leaves out any one of them fails in both crates
 /// with the same message, naming that object, and leaves the same files.
 #[unconfined]
 #[partial]
 #[test]
 fn the_walk_follows_every_link_the_twin_follows() {
-    let blob = made("blob", 3, b"hello\n".to_vec());
-    let mut sub_data = b"100644 f\0".to_vec();
-    sub_data.extend_from_slice(&blob.id);
+    let b1 = made("blob", 3, b"hello\n".to_vec());
+    let b2 = made("blob", 3, b"deep\n".to_vec());
+    let mut sub_data = b"100644 g\0".to_vec();
+    sub_data.extend_from_slice(&b2.id);
     let sub = made("tree", 2, sub_data);
-    let mut tree_data = b"40000 d\0".to_vec();
-    tree_data.extend_from_slice(&sub.id);
-    tree_data.extend_from_slice(b"100644 f\0");
-    tree_data.extend_from_slice(&blob.id);
-    tree_data.extend_from_slice(b"160000 m\0");
-    tree_data.extend_from_slice(&[0x5au8; 20]);
-    let tree = made("tree", 2, tree_data);
+    let mut top1_data = b"100644 f\0".to_vec();
+    top1_data.extend_from_slice(&b1.id);
+    let top1 = made("tree", 2, top1_data);
+    let mut top2_data = b"40000 d\0".to_vec();
+    top2_data.extend_from_slice(&sub.id);
+    top2_data.extend_from_slice(b"100644 f\0");
+    top2_data.extend_from_slice(&b1.id);
+    top2_data.extend_from_slice(b"160000 m\0");
+    top2_data.extend_from_slice(&[0x5au8; 20]);
+    let top2 = made("tree", 2, top2_data);
     let who = "A U Thor <a@example.com> 1700000000 +0000";
-    let one = made("commit", 1, format!("tree {}\nauthor {who}\ncommitter {who}\n\none\n", hex_of(&tree.id)).into_bytes());
+    let one = made("commit", 1, format!("tree {}\nauthor {who}\ncommitter {who}\n\none\n", hex_of(&top1.id)).into_bytes());
     let two = made(
         "commit",
         1,
-        format!("tree {}\nparent {}\nauthor {who}\ncommitter {who}\n\ntwo\n", hex_of(&tree.id), hex_of(&one.id)).into_bytes(),
+        format!("tree {}\nparent {}\nauthor {who}\ncommitter {who}\n\ntwo\n", hex_of(&top2.id), hex_of(&one.id)).into_bytes(),
     );
     let tag = made("tag", 4, format!("object {}\ntype commit\ntag t\ntagger {who}\n\nt\n", hex_of(&two.id)).into_bytes());
+    let all = [&b1, &b2, &sub, &top1, &top2, &one, &two, &tag];
+    let tmp = TempDir::new("diff-walk");
     // The wants are the branch's tip `one` and the tag; `two` is reached only through
-    // the tag, and the trees and the blob only through commits and trees.
-    let listing = [
+    // the tag.
+    let both = [
         format!("{} HEAD symref-target:refs/heads/main", hex_of(&one.id)),
         format!("{} refs/heads/main", hex_of(&one.id)),
         format!("{} refs/tags/t peeled:{}", hex_of(&tag.id), hex_of(&two.id)),
     ];
-    let listing: Vec<&str> = listing.iter().map(|s| s.as_str()).collect();
-    let all = [&blob, &sub, &tree, &one, &two, &tag];
-    let tmp = TempDir::new("diff-walk");
-    let whole = made_pack(&all);
-    let out = both_sync_pack(&tmp.0.join("a0/repo"), &tmp.0.join("b0/repo"), &listing, &[], true, Some(&whole));
-    assert!(!out.starts_with("error"), "{out}");
-    for (i, left_out) in [&two, &tree, &sub, &blob].iter().enumerate() {
-        let rest: Vec<&Made> = all.iter().copied().filter(|o| o.id != left_out.id).collect();
-        let pack = made_pack(&rest);
-        let a = tmp.0.join(format!("a{}/repo", i + 1));
-        let b = tmp.0.join(format!("b{}/repo", i + 1));
-        let out = both_sync_pack(&a, &b, &listing, &[], true, Some(&pack));
-        assert!(out.starts_with("error") && out.contains(&hex_of(&left_out.id)), "{i}: {out}");
+    walk_case(&tmp.0, 0, &all, &both, None);
+    let mut case = 1;
+    for left_out in [&b1, &b2, &sub, &top1, &top2, &one, &two] {
+        walk_case(&tmp.0, case, &all, &both, Some(left_out));
+        case += 1;
     }
-    // `one` is a want as well as `two`'s parent: leaving it out fails too.
-    let rest: Vec<&Made> = all.iter().copied().filter(|o| o.id != one.id).collect();
-    let pack = made_pack(&rest);
-    let out = both_sync_pack(&tmp.0.join("a8/repo"), &tmp.0.join("b8/repo"), &listing, &[], true, Some(&pack));
-    assert!(out.starts_with("error") && out.contains(&hex_of(&one.id)), "{out}");
-    // With only `two` listed, `one` is reached only as its parent.
+    // With only `two` listed, `one` is reached only as its parent, and `top1` only by
+    // reading `one`.
     let only_two = [
         format!("{} HEAD symref-target:refs/heads/main", hex_of(&two.id)),
         format!("{} refs/heads/main", hex_of(&two.id)),
     ];
-    let only_two: Vec<&str> = only_two.iter().map(|s| s.as_str()).collect();
-    let rest: Vec<&Made> = [&blob, &sub, &tree, &one, &two].into_iter().collect();
-    let out = both_sync_pack(&tmp.0.join("a9/repo"), &tmp.0.join("b9/repo"), &only_two, &[], true, Some(&made_pack(&rest)));
-    assert!(!out.starts_with("error"), "{out}");
-    let rest: Vec<&Made> = [&blob, &sub, &tree, &two].into_iter().collect();
-    let out = both_sync_pack(&tmp.0.join("a10/repo"), &tmp.0.join("b10/repo"), &only_two, &[], true, Some(&made_pack(&rest)));
-    assert!(out.starts_with("error") && out.contains(&hex_of(&one.id)), "{out}");
+    walk_case(&tmp.0, case, &all, &only_two, Some(&tag));
+    case += 1;
+    for left_out in [&one, &top1] {
+        walk_case(&tmp.0, case, &all, &only_two, Some(left_out));
+        case += 1;
+    }
+}
+
+/// Clones `listing` into fresh mirrors under `dir` from a pack of `all` without
+/// `left_out`, with both crates; the clone must succeed when nothing is left out (or
+/// only an object nothing listed reaches, the tag), and otherwise fail naming it.
+#[unconfined]
+#[partial]
+fn walk_case(dir: &Path, case: usize, all: &[&Made], listing: &[String], left_out: Option<&Made>) {
+    let listing: Vec<&str> = listing.iter().map(|s| s.as_str()).collect();
+    let mut rest: Vec<&Made> = Vec::new();
+    for o in all {
+        let keep = match left_out {
+            Some(l) => o.id != l.id,
+            None => true,
+        };
+        if keep {
+            rest.push(o);
+        }
+    }
+    let pack = made_pack(&rest);
+    let a = dir.join(format!("a{case}/repo"));
+    let b = dir.join(format!("b{case}/repo"));
+    let out = both_sync_pack(&a, &b, &listing, &[], true, Some(&pack));
+    let unlisted_tag = left_out.map(|l| l.code == 4).unwrap_or(false);
+    if left_out.is_none() || unlisted_tag {
+        assert!(!out.starts_with("error"), "{case}: {out}");
+    } else {
+        let l = left_out.unwrap();
+        assert!(out.starts_with("error") && out.contains(&hex_of(&l.id)), "{case}: {out}");
+    }
 }

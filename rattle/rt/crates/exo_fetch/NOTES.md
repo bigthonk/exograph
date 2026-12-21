@@ -157,23 +157,28 @@ already holds the new objects.
   else fails with the twin's "the remote's pack leaves out ..." message. Its clause
   `found`: on `Ok (Some k)`, `entry_has entries k key`, and when `expand` is set, entry
   `k` is queued.
+- Both flag vectors start with every entry unset: the first loop's invariant
+  (`loop-i`) says no entry is queued or `done` when the walk begins.
 - `queue` (total) and the walk keep `specs.Pending queued done stack`: every index on
   the stack is in range, and every queued entry is either marked `done` or on the
-  stack. `done` is set when an entry is popped, before it is read. The invariant holds
-  after the wants are resolved, after each pop, and after each link is resolved
-  (`proofs/Invariants.antt`, `connect-check`; `proofs/Connect.antt`).
+  stack. The invariant holds after the wants are resolved, after each pop, and after
+  each link is resolved (`proofs/Invariants.antt`, `connect-check`;
+  `proofs/Connect.antt`).
 - When the stack is empty, `Pending` gives `specs.AllRead queued done`, which the
-  checkpoint `read_all` requires just before `Connected` is made: every entry the walk
-  queued was popped and handled. Each entry is queued at most once (`queued` is only
-  ever set), so each is read at most once, and the walk keeps one `Vec<bool>` pair per
-  pack entry.
+  checkpoint `read_all` requires just before `Connected` is made.
+- The code, not a contract, gives the rest of the reading: `done[k]` is set only where
+  `k` is popped, just before it is read, so with `AllRead` every entry the walk queued
+  was popped and read. `queue` sets a flag only when it was unset and `queued` is
+  never cleared, so each entry is queued and read at most once. The walk keeps one
+  `Vec<bool>` pair per pack entry.
 - That is the extent of the proof. That every want and every link of each object read
   is passed to `resolve`, with `expand` set for wants, commits, subtrees and tags, is the
   code's structure, not a contract: the proof would still pass if the walk skipped the
   links (checked: resolving each object itself in place of its links, or passing
   `expand` false, keeps the build green). The differential test
-  `the_walk_follows_every_link_the_twin_follows` is what catches those (checked: both
-  make it fail).
+  `the_walk_follows_every_link_the_twin_follows` is what catches those. Checked: those
+  two, and setting `expand` false for just a commit's tree, a parent, a subtree or a
+  tag's target, each make it fail.
 - Trusted, not proved: that `index_pack`'s entries are sorted by id (otherwise
   `position` could miss an entry, and `Odb::contains`, which already sees the new pack,
   would accept the object without it being read); that a git id's `as_bytes` are its
@@ -183,8 +188,8 @@ already holds the new objects.
   bounds only); and `Odb::contains` (no contract).
 - Checked not vacuous at the level the proof covers: returning `Some(lo)` from
   `position` when not found, pushing entry 0 instead of `k` in `queue`, marking a
-  popped entry not done, and queueing only entries after the first each make the build
-  fail.
+  popped entry not done, starting `done` with every entry set, and queueing only
+  entries after the first each make the build fail.
 
 **Fails closed on network and verification errors.**
 
@@ -265,6 +270,9 @@ the build fail.
   object (`Error::Refused` against `Error::Git`). With one fault the error is the
   same: the differential tests leave out each kind of object in turn.
 - `is_sealed` is new; it is crate-private.
+- The walk turns a pack entry's id into a git id with `Oid::from_bytes`, and fails with
+  "a pack id that is not 20 bytes" if that gives none. It cannot happen (`exo_pack_rt`'s
+  ids are 20 bytes, and `from_bytes` takes 20 to 32); the twin has no such case.
 - A pack is checked against its trailer once more before it is written (`is_sealed`),
   which the twin leaves to `index_pack`. A pack `index_pack` accepted always passes.
 - `peel` compares `kind != Kind::Tag`. `exo_git_rt::Kind` is a native enum.
@@ -320,10 +328,12 @@ the build fail.
   them, a pack that leaves out a wanted object, four bad listings, a clone of an empty
   repository (unborn default branch), a detached HEAD in a clone and a fetch, and a HEAD
   naming a tag. `the_walk_follows_every_link_the_twin_follows` serves made-up packs
-  (a tag, two commits, a tree with a subtree, a blob and a gitlink): the whole pack is
-  cloned, and leaving out the tag's target, the tree, the subtree, the blob, a wanted
-  commit, or a parent reached only as a parent fails in both crates, naming that
-  object, with the same files left. `pack_trailer_and_entry_lookup` checks `is_sealed` against `exo_hash::sha1` on
+  (a tag of commit `two`, whose parent is `one`; each commit has its own tree, `two`'s
+  holding a subtree with its own blob, a shared blob and a gitlink), so that each
+  object that links on is the only way to some object: the whole pack is cloned, and
+  leaving out any one object (the tag's target, each tree, the subtree, each blob, a
+  wanted commit, and, with only `two` listed, its parent or the parent's tree) fails in
+  both crates, naming that object, with the same files left. `pack_trailer_and_entry_lookup` checks `is_sealed` against `exo_hash::sha1` on
   random byte strings (almost never sealed), the same strings sealed, and each sealed
   one with one bit flipped; and that `position` finds every entry of the recorded
   clone's pack at its index, and no id one bit away from an entry or of 19 bytes.
@@ -391,6 +401,6 @@ bytes.
 ## Size
 
 The crate is 2,099 lines of library `.rt` (1,697 that are neither blank nor comments),
-338 of spec, 945 of proof and 2,245 of tests. The library is above the thousand
+338 of spec, 952 of proof and 2,271 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.

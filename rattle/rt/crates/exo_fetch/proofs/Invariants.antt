@@ -171,11 +171,12 @@ connect-check g = record {
   loop-i = λ now.
       (length now.queued ≡ now.i) × (length now.done ≡ now.i) × (now.i ≤ now.n)
     × (now.n ≡ length now.entries.now)
-    × ((j : ℕ) → get_elem? now.queued j ≡ Some true → ⊥);
+    × ((j : ℕ) → get_elem? now.queued j ≡ Some true → ⊥)
+    × ((j : ℕ) → get_elem? now.done j ≡ Some true → ⊥);
   loop-w = λ now.
       Pending now.queued now.done now.stack
     × (length now.queued ≡ length now.entries.now) × (length now.done ≡ length now.queued);
-  walk = λ now.
+  loop-stack = λ now.
       Pending now.queued now.done now.stack
     × (length now.queued ≡ length now.entries.now) × (length now.done ≡ length now.queued);
   loop-link = λ now.

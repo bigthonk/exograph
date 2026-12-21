@@ -147,12 +147,18 @@ connect-check-loop-i-preserved generics known =
       inl o ↦ inv.4 j o
     | inr e ↦ grind only e
     ] in
-  (lq, ld, le, inv.3, none)
+  let noned : (j : ℕ) → get_elem? known.borrow-push-2.new j ≡ Some true → ⊥ =
+    λ j g. elim (get-append-cases known.loop-i.done false j true
+                   (subst (λ l. get_elem? l j ≡ Some true) d g)) [
+      inl o ↦ inv.5 j o
+    | inr e ↦ grind only e
+    ] in
+  (lq, ld, le, inv.3, none, noned)
 
 pub connect-check-in_bounds-value {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → connect-check-in_bounds-value-goal {𝓁}
 connect-check-in_bounds-value generics known =
-  let inv = known.walk.invariant in
-  let s = known.walk.stack in
+  let inv = known.loop-stack.invariant in
+  let s = known.loop-stack.stack in
   let at : get_elem? s (length s - 1) ≡ Some known.in-Some-pop.field-0 =
     sym known.pop.ensures.last ∙ known.in-Some-pop.is in
   let lt = inv.0.0 (length s - 1) known.in-Some-pop.field-0 at in
@@ -160,11 +166,11 @@ connect-check-in_bounds-value generics known =
 
 pub connect-check-loop-link-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → connect-check-loop-link-init-goal {𝓁}
 connect-check-loop-link-init generics known =
-  let inv = known.walk.invariant in
+  let inv = known.loop-stack.invariant in
   let k = known.in-Some-pop.field-0 in
-  let s = known.walk.stack in
-  let q = known.walk.queued in
-  let d = known.walk.done in
+  let s = known.loop-stack.stack in
+  let q = known.loop-stack.queued in
+  let d = known.loop-stack.done in
   let at : get_elem? s (length s - 1) ≡ Some k = sym known.pop.ensures.last ∙ known.in-Some-pop.is in
   let klt : k < length d = grind (inv.0.0 (length s - 1) k at, inv.2) in
   let dn : known.borrow-deref_mut.new ≡ set d k true =

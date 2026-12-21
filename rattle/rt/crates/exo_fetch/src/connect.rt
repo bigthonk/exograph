@@ -161,7 +161,7 @@ pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<Connec
     for w in wants {
         resolve(repo, entries, w, w.as_bytes(), true, &mut queued, &mut stack, &done)?;
     }
-    'walk: while let Some(k) = stack.pop() {
+    while let Some(k) = stack.pop() {
         done[k] = true;
         let id = match Oid::from_bytes(entries[k].oid.as_bytes()) {
             Some(id) => id,
