@@ -19,7 +19,7 @@ for the differential tests (see "The tool seam").
 | `init_plan.rt` | `RootStep`, `root_step`, `choose_person`, `people_names`, `selected_clients`, `ClientRow`, `rows_fail`, `InitReport`, `report`, and the messages of `init` | plain Rattle; every function `#[total]`; `root_step` is `Make` exactly when the root has no `exograph.toml`; `choose_person` ensures `specs.choose_person`; `report` ensures `failed ≡ specs.rows_fail` |
 | `status_plan.rt` | `VERSION`, `INDEX_SCHEMA`, `segment_match`, `segments`, `repo_glob_match`, `has_star`, `expand_repos`, `write_vault_order`, `RepoRefs`, `CallerFacts`, `ServerFacts`, `AuthorFacts`, `author_json`, `status_json`, `status_args`, `no_such_repository`, `readable_order`, `refused_means_no_author` | plain Rattle; every function `#[total]`; `segment_match`'s loops keep every index in bounds |
 | `seam.rt` | `ROOT_MARK`, `LOG_PREFIX`, `trim_separators`, `root_order`, `replace_root`, `without_root`, `take_line`, `log_line`, `serving_line`, `not_built_message`, `too_big_message`, `not_an_address`, `names_no_address`, `not_loopback`, `not_a_host`, `NO_ADDRESS`, `answered_here`, and the other messages and log lines of the servers | plain Rattle; every function `#[total]`; the trim and the sort keep their cursors in bounds |
-| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, `refuses_arguments`, `person_identity`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins, `--agent` counts only without it, and with neither flag the result is `Nobody`; `refuses_arguments` ensures `known ∧ ¬ is_object` |
+| `run_plan.rt` | `SYNC_NOT_BUILT`, `TOKEN_SHOWN_ONCE`, `NO_CALLER`, `NOT_AN_OBJECT`, `CallerFlags`, `joined_for`, `caller_flags`, `CredentialFacts`, `credential_json`, `with_token`, `expires_at`, `refuses_arguments`, `person_identity`, and the lines `run.rt` prints | plain Rattle; every function `#[total]`; `caller_flags` ensures that `--as` wins with the `--for` identities joined as `join(" > ")` joins them, `--agent` counts only without it, and with neither flag the result is `Nobody`; `joined_for` ensures `specs.joined_for`; `refuses_arguments` ensures `known ∧ ¬ is_object` |
 | `init.rt`, `run.rt`, `serve.rt`, `status.rt`, `tools.rt` | the IO of `init`, dispatch, the servers, `status`, the tool seam | plain Rattle; the functions that touch the process, the file system, the clock or the network are `#[unconfined]` |
 | `twin_values.rt` | `value_to_rt`, `value_from_rt`, `map_to_rt`, `map_from_rt`, `caller_to_rt`, `caller_from_rt`, `tool_error_to_rt`, `tool_error_from_rt`, `request_id_to_rt` | `#![dialect(Rust)]`, `#[cfg(test)]`, every function `#[unconfined]`; only the tests call it |
 | `tests.rt` | the twin's tests | Rust dialect, each test `#[unconfined]` |
@@ -205,13 +205,19 @@ for the differential tests (see "The tool seam").
    prove that the functions return.
 10. **Which flags name the caller is decided in one total function, and `--as` wins.**
    `run_plan.rt` holds the decisions and texts of `run.rt`, and every function there is
-   `#[total]`. `caller_flags` ensures: with `--as a`, the result is `As(a, _)`
-   (`specs.as_of result ≡ Some a`); without `--as`, `Agent(name)` for `--agent name`,
-   and `Nobody` when neither flag is given. The contract does not state the `--for`
-   half of `As`: that `joined_for` joins the identities as the twin's `join(" > ")` is
-   checked by the tests, not proved. `caller_of` in `run.rt` matches on that
-   result and only asks `exo_access_rt` whether the chain may act. `joined_for` joins the
-   `--for` identities with ` > `. `credential_json` builds what `exograph credential`
+   `#[total]`. `caller_flags` ensures: with `--as a`, the result is
+   `As(a, specs.joined_for for_)`; without `--as`, `Agent(name)` for `--agent name`,
+   and `Nobody` when neither flag is given. `joined_for` ensures `result ≡
+   specs.joined_for for_`, which is `[String]::join(" > ")` written as a fold
+   (`specs/Run.antt`): `None` for no identity, else the first, then ` > ` and each
+   other one. It is one `split_first` loop whose invariant is the fold of what is left;
+   the default tactic proves it. The join it replaced wrote ` > ` only after a
+   non-empty part, so `--for "" --for x` gave `x` where the twin gives ` > x`; a
+   `joined_for` with that bug back fails the build. `the_run_lines_are_the_twins`
+   compares `joined_for` with `join(" > ")` on five lists with empty identities, and
+   `differential_caller_of_matches_the_twin` refuses `--for "" --for person:alice` in
+   both crates. `caller_of` in `run.rt` matches on that result and only asks
+   `exo_access_rt` whether the chain may act. `credential_json` builds what `exograph credential`
    prints with `exo_json_rt`, in the twin's member order (`id`, `ref`, `chain`,
    `state`, `created`, `expires`, `revoked`, `parent`); `run.rt` writes the times as
    RFC 3339 text first, because the clock format is `exo_access_rt`'s, and prints the
@@ -220,8 +226,8 @@ for the differential tests (see "The tool seam").
    holds is refused. The usage error, the error, `skipped` and output-failure lines,
    `--version`, `cannot start as`, and the `--expires` and `call` argument refusals are
    built with `push_str`; `run.rt` no longer calls `format!`.
-   `differential_caller_of_matches_the_twin` compares `caller_of` with the twin's on 13
-   flag sets on one root (7 callers, with the same chain and trust; 5 refusals, with the
+   `differential_caller_of_matches_the_twin` compares `caller_of` with the twin's on 14
+   flag sets on one root (7 callers, with the same chain and trust; 6 refusals, with the
    same code and text; and no caller). `differential_credential_json_matches_the_twin`
    issues a credential that never expires and one that expires into a real store,
    revokes the second, exchanges a third for one that names its parent, and compares
@@ -319,7 +325,8 @@ which this crate does not state as contracts:
 - `credential_json` is the twin's. It is `#[total]`, so it returns; the members and
   their order are checked by `differential_credential_json_matches_the_twin`, not by a
   contract. `caller_of` is unconfined: that it refuses every chain `exo_access_rt` refuses
-  is the differential test, and `caller_flags` proves only which flags it reads.
+  is the differential test; `caller_flags` proves which flags it reads and the chain
+  text it hands on.
 - The matcher is now in three crates (exo_search_rt, exo_history_rt, and here). A
   shared glob crate would bring exo_search_rt's proof against `seg_match` along.
 

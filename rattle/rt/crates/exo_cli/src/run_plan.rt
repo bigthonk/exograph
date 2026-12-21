@@ -36,18 +36,27 @@ pub enum CallerFlags {
     Agent(String),
 }
 
-/// The `--for` identities joined by ` > `, or `None` when there are none.
+/// The `--for` identities joined by ` > `, as the twin's `join(" > ")` joins them, or
+/// `None` when there are none. An empty identity still takes its separator.
 #[total]
-pub fn joined_for(for_: &[String]) -> Option<String> {
-    if for_.is_empty() {
-        return None;
-    }
-    let mut out = String::new();
-    for identity in for_ {
-        if !out.is_empty() {
-            out.push_str(" > ");
+pub fn joined_for(for_: &[String]) -> Option<String>
+    ensures { result ≡ specs.joined_for for_.now }
+{
+    let (first, tail) = match for_.split_first() {
+        Some(split) => split,
+        None => return None,
+    };
+    let mut out = first.clone();
+    let mut rest = tail;
+    'ids: loop {
+        match rest.split_first() {
+            Some((identity, next)) => {
+                out.push_str(" > ");
+                out.push_str(identity);
+                rest = next;
+            }
+            None => break 'ids,
         }
-        out.push_str(identity);
     }
     Some(out)
 }
@@ -57,7 +66,7 @@ pub fn joined_for(for_: &[String]) -> Option<String> {
 pub fn caller_flags(who: &Who) -> CallerFlags
     ensures {
         elim who.now.as_ [
-          | Some a ↦ specs.as_of result ≡ Some a
+          | Some a ↦ result ≡ types.As a (specs.joined_for who.now.for_)
           | None ↦ elim who.now.agent [
               | Some name ↦ result ≡ types.Agent name
               | None ↦ result ≡ types.Nobody

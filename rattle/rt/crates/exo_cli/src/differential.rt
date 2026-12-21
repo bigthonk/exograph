@@ -1155,6 +1155,8 @@ fn differential_caller_of_matches_the_twin() {
         (Some("codex"), None, vec!["person:alice"]),
         (None, Some("person:bob"), vec![]),
         (None, Some("team:nobody"), vec![]),
+        // An empty `--for` still takes its ` > `: the chain " > person:alice > …".
+        (None, Some("agent:claude-code"), vec!["", "person:alice"]),
     ];
     let mut callers = 0;
     let mut refusals = 0;
@@ -1184,7 +1186,7 @@ fn differential_caller_of_matches_the_twin() {
             _ => assert!(false),
         }
     }
-    assert!(callers == 7 && refusals == 5);
+    assert!(callers == 7 && refusals == 6);
     // `--as` wins over `--agent`.
     let both = crate::Who { agent: Some("codex".to_string()), as_: Some("agent:claude-code".to_string()), for_: owned_list(&["person:alice"]) };
     let caller = crate::run::caller_of(&both, &ours_root).ok().unwrap().unwrap();
@@ -1280,6 +1282,11 @@ fn the_run_lines_are_the_twins() {
     assert!(expires_at(10, -20) == Some(-10));
     assert!(joined_for(&[]).is_none());
     assert!(joined_for(&owned_list(&["person:a", "agent:b"])) == Some("person:a > agent:b".to_string()));
+    // The twin's `join(" > ")`, empty identities included.
+    for list in [&["person:a"][..], &["", "x"], &["x", ""], &["", ""], &["a", "", "b"]] {
+        assert!(joined_for(&owned_list(list)) == Some(list.join(" > ")));
+    }
+    assert!(joined_for(&owned_list(&["", "x"])) == Some(" > x".to_string()));
     let who = crate::Who { agent: Some("x".to_string()), as_: None, for_: owned_list(&["person:a"]) };
     assert!(caller_flags(&who) == CallerFlags::Agent("x".to_string()));
     assert!(caller_flags(&crate::Who::default()) == CallerFlags::Nobody);
