@@ -252,7 +252,7 @@ fn searches_are_the_twins() {
                                 }
                                 _ => panic!("{what}: one compiles, the other fails"),
                             };
-                        for (any, max) in [(false, 3), (true, 7), (false, 100_000)] {
+                        for (any, max) in [(false, 3), (true, 7), (false, 100_000), (true, 100_000), (false, 0)] {
                             let mut r = rank_with(&gate, &q, m.as_slice(), any, max);
                             let mut r_rs = exo_notes::search::rank_with(&rs, &q_rs, &m_rs, any, max).unwrap();
                             assert_eq!(r.stopped(), r_rs.stopped(), "{what} {any} {max}");
@@ -260,6 +260,11 @@ fn searches_are_the_twins() {
                             if r.stopped() {
                                 counts[11] += 1;
                             }
+                            r.sort();
+                            r_rs.sort();
+                            let a: Vec<(u64, u32, u32)> = r.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
+                            let b: Vec<(u64, u32, u32)> = r_rs.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
+                            assert_eq!(a, b, "{what} {any} {max} sorted");
                             r.sort_by_share();
                             r_rs.sort_by_share();
                             let a: Vec<(u64, u32, u32)> = r.hits().iter().map(|h| (h.score.to_bits(), h.line, h.words)).collect();
@@ -342,7 +347,7 @@ fn searches_with_other_matchers_are_the_twins() {
                         .iter()
                         .enumerate()
                 {
-                    let f = &filters()[(si + k) % 3];
+                    let f = &filters()[(si * 5 + k) % filters().len()];
                     let (q, q_rs) = queries(&(*mode, *query, false), scope, f, 0, true);
                     for any in [false, true] {
                         let what = format!("{chain} {set:?} {scope:?} {any}");

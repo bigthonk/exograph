@@ -398,7 +398,10 @@ No goal is open. What the contracts leave unsaid:
   `tier` (which are of the links handed in); that `line_texts`' text is of the place
   asked for (only of a `NoteSeen` note). The differential tests compare all of it.
 - **The search beyond its rows.** Not claimed: a hit's score, `matched` and order,
-  and the ranking's `stopped`; that a hit is a match of the query, or that the search
+  and the ranking's `stopped`; anything of `rank_with`'s ranking (its length, and
+  each `Ranked`'s line, words and score: that it holds only hits of the notes looked
+  in rests on reading `scan`); the kind of a hit's (and a link's) author, which
+  `ByOf` does not tie to the row whose actor it names; that a hit is a match of the query, or that the search
   finds every match; that the scores count only notes the caller may read (the
   notes looked in are the gate's, so they do, but no clause says what a score is);
   that a hit's place is that of the note whose text it gives beyond `NoteAt` (the
@@ -707,16 +710,17 @@ vaults one of which is not in the index, path globs), with the line filters of
 `tests/lines.rt` in turn, limits 0, 1 and 4, with and without detail: `search`,
 `search_partial` and `search_groups` by `path`, `kind`, `author` and a bad name give
 the same hits (every field, the score to the bit) or the same error. For a third of
-the asks, `rank_with` with budgets of 3, 7 and 100,000 (and partial) gives the same
-`stopped` and count, `sort_by_share` the same scores and order, and `page` at five
+the asks, `rank_with` with budgets of 0, 3, 7 and 100,000 (with and without partial
+matches) gives the same `stopped` and count, `sort` and then `sort_by_share` the same
+scores and order, and `page` at five
 offsets and limits the same hits and `more`. For a third of the asks, both crates' `matchers` agree, or fail
 with the same error. A second test hands `search_with` and `search_groups_with` a
 matcher of its own (a text ending with a string) for both crates, with and without a
 word index, with `regex`, `literal` and `words` patterns (so that the caller's
 matchers meet the ranking by terms and the partial rescoring). 544 searches have hits: 10,814 hits (218 on titles, 388 on source lines,
 10,208 on observation lines), 10,388 texts, 10,000 lines in full and 10,208 authors;
-11,362 partial hits, 462 errors, 6,388 groups, 158 scans stopped at their budget and
-464 pages with more. Planted bugs caught: a line's score with half the weight of its words, lines of
+11,362 partial hits, 462 errors, 6,388 groups, 292 scans stopped at their budget and
+668 pages with more; the caller's matchers give 812 hits and 892 groups. Planted bugs caught: a line's score with half the weight of its words, lines of
 equal score ordered backwards, a partial floor rounded down.
 
 There are 24 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
@@ -742,7 +746,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,325 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,360 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,365 |
 | Specs (`specs/*.antt`) | 463 |
 | Proofs (`proofs/*.antt`) | 1,167 |
 
