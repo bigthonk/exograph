@@ -139,6 +139,24 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   - `diff_work` is the twin's code. `map_line` indexes the hunks directly and adds the
     shift plainly: its loop keeps `|shift| ≤ 2^33`. `intern_fits` adds the two line
     counts plainly.
+- The post-processing pass indexes and adds plainly as well, apart from the twin's own
+  checks (the `pos > len` checks of the cursors, `start.checked_sub(1)`,
+  `top_end.checked_sub(group)`, `b_start.checked_sub(1)`, the length check in
+  `postprocess`, and `Stop::Internal` when a needed slide fails). These keep the twin's
+  behaviour and stay:
+  - `Indents` carries a ghost field: its cache is as long as its line list. `of`
+    indexes both directly.
+  - `split_score` ensures its indent lies in `-255 ..= 255` and its penalty in
+    `-2000 ..= 2000`, and `range_score` ensures twice that. The bounds are deliberately
+    loose: the indent is in `-1 ..= 200` and the penalty about `-1108 ..= 46`. `is_improvement` requires
+    those bounds, so the score sums are plain `i32` arithmetic, as in the twin.
+  - `best_slider_end` requires `start ≤ end`, `earliest_end ≤ end` and
+    `end ≤ |tokens|`. `Post::run` meets the second with a loop invariant: `slide_down`
+    ensures `grows`, so its run never ends above where it started.
+  - `next_hunk`, `slide_down`, `slide_up`, `find_next_change`, `find_hunk_end` and
+    `find_hunk_start` index the marks and tokens directly and move the cursors plainly.
+    The cursors stay inside their sides: `post_paired`, part of the `specs.post_weak`
+    and `specs.post_strong` they require and keep.
 - `diff_lines_limited` ensures `result.work ≤ limits.max_work`. That bound holds
   because `raw_diff` computes `work` as `max_work` less what is left in the budget,
   whatever the passes spent. It is not a proof of the algorithm's cost; the loop
@@ -238,6 +256,15 @@ tests, the results match the twin.
 - `line_counts` adds with `saturating_add`; the twin adds plainly. The sum is over the
   caller's slice, which can hold enough hunks to pass `u64::MAX`, so this difference is
   reachable and stays.
+- `split_score`'s scan above the split stops when it would read past the end of
+  `tokens`, which happens only when `at` is past the end; the twin panics there. A
+  precondition `at ≤ |tokens|` would replace the check, but the twin test
+  `indents_are_gits` calls `split_score` on a list it builds in a loop, and a test's
+  loop cannot carry an invariant (the invariant file is read by every build, and test
+  functions exist only in test builds). The test's calls stay inside `tokens`, but that
+  cannot be proved there, so the check stays.
+- `Post::run` counts its slides down with `saturating_add` for a `prove!`; the twin has
+  no such counter.
 - `Myers::run` marks the kept lines by their place among the kept lines, in two arrays
   of its own. `myers::diff` then copies those marks to the whole sides. The twin marks
   the whole sides from inside the search. The marks are the same.
@@ -255,7 +282,8 @@ tests, the results match the twin.
   The loop checks in `process_changes`, `hunks_of`, `Post::run`, `Post::next_hunk` and
   Myers `step`, `checked_diff`'s reconstruction fallback, and `histogram::diff`'s
   stretch check were all proved unreachable and removed (see "Proved"), as were the
-  histogram, `raw_diff`, line hunk, `diff_work`, `map_line` and `intern_fits` fallbacks.
+  histogram, `raw_diff`, line hunk, `diff_work`, `map_line`, `intern_fits` and
+  post-processing fallbacks.
   The other `checked_*` and index fallbacks listed above remain, and are not proved
   unreachable.
 
@@ -306,7 +334,7 @@ differential tests are what checks them:
 
 ## Size
 
-About 3988 lines of code, 1677 lines of tests, 518 lines of specs, and 9877 lines of
+About 3952 lines of code, 1677 lines of tests, 522 lines of specs, and 9868 lines of
 proofs. The latest proved build and test run of `exo_diff_rt` and `exo_history_rt`
-exited 0 in 94s.
+exited 0 in 69s.
 The test target exited 0 with 30 tests passed.
