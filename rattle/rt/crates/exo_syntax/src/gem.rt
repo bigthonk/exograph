@@ -1,0 +1,237 @@
+//! `Gemfile` and `*.gemspec` into `dep` rows (ecosystem `gem`), line by line, from
+//! `gem.rs` of the Rust twin.
+
+use crate::manifest::dep;
+use crate::model::Dep;
+use crate::pypi::{contains, find, find_byte, lines_of, trim_start};
+use crate::text::{string_of, sub, trim};
+
+/// At most this many open `do` blocks in a `Gemfile`; more ends the reading.
+const MAX_BLOCKS: usize = 64;
+
+/// The first byte of `text` is `byte`.
+#[total]
+fn first_is(text: &[u8], byte: u8) -> bool {
+    !text.is_empty() && text[0] == byte
+}
+
+/// `text` starts with `prefix`.
+#[total]
+fn starts(text: &[u8], prefix: &[u8]) -> bool {
+    text.len() >= prefix.len() && sub(text, 0, prefix.len()) == prefix
+}
+
+/// `text` ends with `suffix`.
+#[total]
+fn ends(text: &[u8], suffix: &[u8]) -> bool {
+    text.len() >= suffix.len() && sub(text, text.len() - suffix.len(), text.len()) == suffix
+}
+
+/// The quoted strings that open a comma-separated argument list: `"a", '~> 1', x: 1`
+/// gives `a` and `~> 1` (as copies; the twin borrows them).
+#[total]
+fn leading_strings(args: &[u8]) -> Vec<Vec<u8>> {
+    let mut found: Vec<Vec<u8>> = Vec::new();
+    let mut rest = trim_start(args);
+    let mut start = 0;
+    'parens: while start < rest.len() && rest[start] == b'(' {
+        start += 1;
+    }
+    rest = trim_start(sub(rest, start, rest.len()));
+    'strings: while found.len() < 8 {
+        let quote = if first_is(rest, b'"') {
+            b'"'
+        } else if first_is(rest, b'\'') {
+            b'\''
+        } else {
+            break 'strings;
+        };
+        let close = match find_byte(sub(rest, 1, rest.len()), quote) {
+            Some(close) => close,
+            None => break 'strings,
+        };
+        found.push(sub(rest, 1, close.saturating_add(1)).to_vec());
+        rest = trim_start(sub(rest, close.saturating_add(2), rest.len()));
+        if first_is(rest, b',') {
+            rest = trim_start(sub(rest, 1, rest.len()));
+        } else {
+            break 'strings;
+        }
+    }
+    found
+}
+
+/// The version requirements after the name, joined with `, `.
+#[total]
+fn gem_version(strings: &Vec<Vec<u8>>) -> Option<String> {
+    if strings.len() <= 1 {
+        return None;
+    }
+    let mut out = String::new();
+    let mut i = 1;
+    'strings: while i < strings.len() {
+        if i > 1 {
+            out.push_str(", ");
+        }
+        out.push_str(string_of(strings[i].as_slice()).as_str());
+        i += 1;
+    }
+    Some(out)
+}
+
+#[total]
+fn is_dev(text: &[u8]) -> bool {
+    contains(text, b":development") || contains(text, b":test")
+}
+
+/// What `text.split(word).nth(1)` gives: the text between the first and the second
+/// `word`, or after the first when there is no second.
+#[total]
+fn second_piece<'t>(text: &'t [u8], word: &[u8]) -> Option<&'t [u8]> {
+    let first = match find(text, word) {
+        Some(first) => first,
+        None => return None,
+    };
+    let after = sub(text, first.saturating_add(word.len()), text.len());
+    match find(after, word) {
+        Some(next) => Some(sub(after, 0, next)),
+        None => Some(after),
+    }
+}
+
+#[total]
+pub(crate) fn gemfile(text: &[u8], out: &mut Vec<Dep>) {
+    // One entry per open block: true when it is a development or test group.
+    let mut blocks: Vec<bool> = Vec::new();
+    'lines: for (start, end, number) in lines_of(text) {
+        let raw = sub(text, start, end);
+        let line = match find(raw, b" #") {
+            Some(cut) => trim(sub(raw, 0, cut)),
+            None => trim(raw),
+        };
+        if line.is_empty() || line[0] == b'#' {
+            continue 'lines;
+        }
+        if line == b"end" {
+            blocks.pop();
+            continue 'lines;
+        }
+        if starts(line, b"gem ") || starts(line, b"gem(") {
+            let args = sub(line, 4, line.len());
+            let strings = leading_strings(args);
+            if !strings.is_empty() {
+                // `group: :test` on the line itself, or an enclosing group block.
+                let own_group = match second_piece(args, b"group") {
+                    Some(piece) => is_dev(piece),
+                    None => false,
+                };
+                let mut in_dev = false;
+                'blocks: for dev in blocks.iter() {
+                    if *dev {
+                        in_dev = true;
+                    }
+                }
+                let scope = if own_group || in_dev { "dev" } else { "runtime" };
+                let version = gem_version(&strings);
+                let name = string_of(strings[0].as_slice());
+                let version_text = match &version {
+                    Some(v) => Some(v.as_str()),
+                    None => None,
+                };
+                out.push(dep("gem", "requires", name.as_str(), version_text, Some(scope), number));
+            }
+        } else if ends(line, b" do") || contains(line, b" do |") {
+            blocks.push(starts(line, b"group ") && is_dev(line));
+            if blocks.len() > MAX_BLOCKS {
+                return;
+            }
+        }
+    }
+}
+
+/// `spec.name = "x"`: a literal only; a constant is not a version as written.
+#[total]
+fn assigned(line: &[u8], field: &[u8]) -> Option<String> {
+    let at = match find(line, field) {
+        Some(at) => at,
+        None => return None,
+    };
+    let rest = trim_start(sub(line, at.saturating_add(field.len()), line.len()));
+    if !first_is(rest, b'=') {
+        return None;
+    }
+    let strings = leading_strings(sub(rest, 1, rest.len()));
+    if strings.is_empty() {
+        None
+    } else {
+        Some(string_of(strings[0].as_slice()))
+    }
+}
+
+/// The three dependency markers, in the order they are tried, with their scopes.
+#[total]
+fn marker(k: usize) -> (&'static [u8], &'static str) {
+    if k == 0 {
+        (b".add_development_dependency", "dev")
+    } else if k == 1 {
+        (b".add_runtime_dependency", "runtime")
+    } else {
+        (b".add_dependency", "runtime")
+    }
+}
+
+#[total]
+pub(crate) fn gemspec(text: &[u8], out: &mut Vec<Dep>) {
+    let mut name: Option<(String, u32)> = None;
+    let mut version: Option<String> = None;
+    let mut needs: Vec<Dep> = Vec::new();
+    'lines: for (start, end, line_no) in lines_of(text) {
+        let line = trim(sub(text, start, end));
+        if first_is(line, b'#') {
+            continue 'lines;
+        }
+        if name.is_none() {
+            match assigned(line, b".name") {
+                Some(value) => name = Some((value, line_no)),
+                None => {}
+            }
+        }
+        if version.is_none() {
+            version = assigned(line, b".version");
+        }
+        let mut k = 0;
+        'markers: while k < 3 {
+            let (marker, scope) = marker(k);
+            match find(line, marker) {
+                Some(at) => {
+                    let strings = leading_strings(sub(line, at.saturating_add(marker.len()), line.len()));
+                    if !strings.is_empty() {
+                        let wanted = gem_version(&strings);
+                        let package = string_of(strings[0].as_slice());
+                        let wanted_text = match &wanted {
+                            Some(v) => Some(v.as_str()),
+                            None => None,
+                        };
+                        needs.push(dep("gem", "requires", package.as_str(), wanted_text, Some(scope), line_no));
+                    }
+                    break 'markers;
+                }
+                None => {}
+            }
+            k += 1;
+        }
+    }
+    match name {
+        Some((name, line)) => {
+            let version_text = match &version {
+                Some(v) => Some(v.as_str()),
+                None => None,
+            };
+            out.push(dep("gem", "provides", name.as_str(), version_text, None, line));
+        }
+        None => {}
+    }
+    'needs: for r in needs {
+        out.push(r);
+    }
+}

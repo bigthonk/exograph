@@ -1,5 +1,6 @@
-//! The JSON reader of `npm.rs` of the Rust twin, which `iface.rt` reads OpenAPI JSON
-//! with. The `package.json` reader of that file (`npm`) is not ported yet.
+//! `package.json` into `dep` rows, from `npm.rs` of the Rust twin: the package it
+//! declares and the packages its four dependency sections name; and the JSON reader
+//! that `npm` and `iface.rt` (OpenAPI JSON) read with.
 //!
 //! The reference parses the text with a JSON library and then looks each key up in the
 //! text for its line. The reader does both in one pass: it accepts what that library
@@ -11,7 +12,8 @@
 //! the loop moves past at least one byte or returns, so it turns at most once per byte
 //! and once more; the cut-off after that many turns is never reached.
 
-use crate::manifest::{hex_digit, push_code};
+use crate::manifest::{dep, hex_digit, push_code};
+use crate::model::Dep;
 use crate::text::{at, sub};
 
 /// The reference's JSON library refuses the 128th open bracket.
@@ -40,6 +42,16 @@ pub(crate) fn is_object(shape: Shape) -> bool {
     match shape {
         Shape::Object => true,
         Shape::Text => false,
+        Shape::Other => false,
+    }
+}
+
+/// Whether a member is a string.
+#[total]
+pub(crate) fn is_text(shape: Shape) -> bool {
+    match shape {
+        Shape::Text => true,
+        Shape::Object => false,
         Shape::Other => false,
     }
 }
@@ -604,4 +616,122 @@ pub(crate) fn last(members: &[Member], key: &str) -> Option<usize>
         }
     }
     None
+}
+
+/// The dependency sections and their scopes.
+#[total]
+fn section(k: usize) -> (&'static str, &'static str) {
+    if k == 0 {
+        ("dependencies", "runtime")
+    } else if k == 1 {
+        ("devDependencies", "dev")
+    } else if k == 2 {
+        ("peerDependencies", "runtime")
+    } else {
+        ("optionalDependencies", "optional")
+    }
+}
+
+/// Orders members by key, then by place.
+#[total]
+fn key_then_place(packages: &[Member], a: usize, b: usize) -> core::cmp::Ordering {
+    if a >= packages.len() || b >= packages.len() {
+        return a.cmp(&b);
+    }
+    match packages[a].key.as_bytes().cmp(packages[b].key.as_bytes()) {
+        core::cmp::Ordering::Equal => a.cmp(&b),
+        other => other,
+    }
+}
+
+/// Two members with the same key.
+#[total]
+fn same_key(packages: &[Member], a: usize, b: usize) -> bool {
+    a < packages.len() && b < packages.len() && packages[a].key.as_bytes() == packages[b].key.as_bytes()
+}
+
+/// `package.json`: the package it declares, and the packages of its four dependency
+/// sections. A text that is not JSON gives no rows.
+#[total]
+pub(crate) fn npm(text: &[u8], out: &mut Vec<Dep>) {
+    let doc = match read(text, false) {
+        Some(doc) => doc,
+        None => return,
+    };
+    let uses = doc.uses.as_slice();
+    let order = key_order(text, uses);
+    let order = order.as_slice();
+    match last(&doc.top, "name") {
+        Some(n) => {
+            let name = &doc.top[n];
+            if is_text(name.shape) {
+                let mut version: Option<&str> = None;
+                match last(&doc.top, "version") {
+                    Some(v) => {
+                        if is_text(doc.top[v].shape) {
+                            version = Some(doc.top[v].text.as_str());
+                        }
+                    }
+                    None => {}
+                }
+                let line = match key_line(text, uses, order, "name", 0) {
+                    Some((line, _)) => line,
+                    None => 1,
+                };
+                out.push(dep("npm", "provides", name.text.as_str(), version, None, line));
+            }
+        }
+        None => {}
+    }
+    let mut s = 0;
+    'sections: while s < 4 {
+        let (name, scope) = section(s);
+        s += 1;
+        let m = match last(&doc.top, name) {
+            Some(m) => m,
+            None => continue 'sections,
+        };
+        let member = &doc.top[m];
+        if !is_object(member.shape) {
+            continue 'sections;
+        }
+        let (section_line, section_at) = match key_line(text, uses, order, name, 0) {
+            Some(found) => found,
+            None => (1, 0),
+        };
+        if member.from > member.to || member.to > doc.inner.len() {
+            continue 'sections;
+        }
+        let packages = &doc.inner[member.from..member.to];
+        // The reference's library keeps an object as a map ordered by key: the packages
+        // come out in the order of their names, and of a package named twice the last
+        // version is kept. (Rows are then put in line order; this order is what is
+        // left between rows of one line.)
+        let mut by_key: Vec<usize> = Vec::new();
+        let mut i = 0;
+        'packages: while i < packages.len() {
+            by_key.push(i);
+            i += 1;
+        }
+        by_key.as_mut_slice().sort_unstable_by(|a: &usize, b: &usize| key_then_place(packages, *a, *b));
+        let mut k = 0;
+        'runs: while k < by_key.len() {
+            let mut run = k;
+            'same: while run + 1 < by_key.len() && same_key(packages, by_key[k], by_key[run + 1]) {
+                run += 1;
+            }
+            let latest = by_key[run];
+            k = run + 1;
+            if latest >= packages.len() {
+                continue 'runs;
+            }
+            let package = &packages[latest];
+            let line = match key_line(text, uses, order, package.key.as_str(), section_at) {
+                Some((line, _)) => line,
+                None => section_line,
+            };
+            let version = if is_text(package.shape) { Some(package.text.as_str()) } else { None };
+            out.push(dep("npm", "requires", package.key.as_str(), version, Some(scope), line));
+        }
+    }
 }
