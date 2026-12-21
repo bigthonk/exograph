@@ -13,8 +13,8 @@
 //!   API route answers a question about it exactly as it answers the same question
 //!   about a vault that does not exist, and no answer names it or its notes.
 //! - **The UI's write rule on the server** (design spec 8.4 and 18): `/api/note_append`
-//!   refuses another provenance than `stated`, and any caller that is not one person.
-//!   Not yet served; the test is ignored, with its reason, until it is.
+//!   refuses another provenance than `stated`, and any caller that is not one person,
+//!   and writes nothing when it refuses.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -569,7 +569,6 @@ fn over_every_api_route_a_vault_bob_cannot_read_answers_as_one_that_does_not_exi
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "missing on main (server routes): /api/note_append answers as MCP does; design spec 8.4 and 18 ask it to refuse provenance other than stated and a caller that is not one person"]
 fn the_api_refuses_a_write_that_is_not_a_persons_stated_line() {
     let (_tmp, root) = root();
     let files = vault_files(&root);

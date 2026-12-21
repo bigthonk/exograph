@@ -174,11 +174,20 @@ export class UiServer extends Server {
     return `${this.origin}${path}#token=${this.token}`;
   }
 
-  /** `POST /api/<tool>` with this server's token, as the page sends it. */
-  async api(tool: string, args: object): Promise<{ status: number; body: unknown }> {
+  /** `POST /api/<tool>` with this server's token, as the page sends it, in `session` if given. */
+  async api(
+    tool: string,
+    args: object,
+    session?: string,
+  ): Promise<{ status: number; body: unknown }> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.token}`,
+      'content-type': 'application/json',
+    };
+    if (session !== undefined) headers['exograph-session'] = session;
     const response = await fetch(`${this.origin}/api/${tool}`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify(args),
     });
     return { status: response.status, body: await response.json() };

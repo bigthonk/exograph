@@ -9,8 +9,8 @@ import type { Locator, Page } from '@playwright/test';
 
 import { authorRecord, noteLines, stampOf, vaultDigest, writeLog } from './support/disk.ts';
 import { issue, makeFixtureRoot, startHosted, startUi } from './support/exograph.ts';
-import { needs, servesWriteSessions } from './support/features.ts';
-import { AI_LINES, DEFECT } from './support/vaults.ts';
+import type { UiServer } from './support/exograph.ts';
+import { AI_LINES, DEFECT, HANDBOOK } from './support/vaults.ts';
 import { expect, open, test } from './support/test.ts';
 
 /** Picks a kind of evidence by its label, as a person clicks it. */
@@ -31,6 +31,48 @@ function card(page: Page, text: string) {
     .filter({ hasText: text });
 }
 
+/** What the page sent to open write sessions and to write, as the server saw it. */
+interface Sessions {
+  /** Ids `POST /api/session/new` answered. */
+  opened: string[];
+  /** The `Exograph-Session` header of each `POST /api/note_append`. */
+  appends: (string | undefined)[];
+}
+
+/** Watches the page's write sessions (design spec 8.4) from here on. */
+function watchSessions(page: Page): Sessions {
+  const seen: Sessions = { opened: [], appends: [] };
+  page.on('response', (response) => {
+    const url = new URL(response.url());
+    if (url.pathname !== '/api/session/new' || !response.ok()) return;
+    response.json().then(
+      (body: { session?: string }) => {
+        if (body.session !== undefined) seen.opened.push(body.session);
+      },
+      () => undefined,
+    );
+  });
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/note_append') {
+      seen.appends.push(request.headers()['exograph-session']);
+    }
+  });
+  return seen;
+}
+
+/**
+ * Checks that the page wrote once, in a write session it opened for the composer, and
+ * that the session ended with the write: the same id is now unknown to the server.
+ */
+async function expectWriteSession(server: UiServer, seen: Sessions) {
+  expect(seen.appends, 'one note_append, sent in a write session').toHaveLength(1);
+  const id = seen.appends[0] ?? '';
+  expect(id).toMatch(/^[0-9a-f]{32}$/);
+  expect(seen.opened, 'the session the page opened with POST /api/session/new').toContain(id);
+  const after = await server.api('status', {}, id);
+  expect(after.status, 'the session ends with its write').toBe(404);
+}
+
 /**
  * Checks the one line the UI appended to a note: `#stated`, stamped with alice's author
  * id, whose record says a human wrote it through the UI, and whose write log entry is a
@@ -42,6 +84,7 @@ function expectHumanLine(
   path: string,
   before: string[],
   category: string,
+  browsed: string[] = [],
 ) {
   const after = noteLines(root, vault, path);
   const added = after.filter((line) => !before.includes(line));
@@ -71,6 +114,12 @@ function expectHumanLine(
     entry?.served.notes.map((n) => n.path),
     'the write session read the note first',
   ).toContain(path);
+  for (const other of browsed) {
+    expect(
+      entry?.served.notes.map((n) => n.path),
+      `the write session's read-set is its own, without ${other} the tab browsed`,
+    ).not.toContain(other);
+  }
   return line;
 }
 
@@ -117,14 +166,6 @@ test.describe('Review triage', () => {
 });
 
 test.describe('human writes from the browser', () => {
-  test.beforeEach(async ({ world }) => {
-    needs(
-      await servesWriteSessions(world.alice),
-      'server routes',
-      'POST /api/session/new and DELETE /api/session/<id> (design spec 8.4 and 16); without them the composer cannot open a write session, so no write from the page goes through',
-    );
-  });
-
   test('Supersede on an AI #inferred line appends one #stated [supersedes] line under alice', async ({
     page,
     world,
@@ -135,6 +176,7 @@ test.describe('human writes from the browser', () => {
     const original = before.find((l) => l.includes(AI_LINES.vendor)) ?? '';
     expect(original).toContain('#inferred');
 
+    const sessions = watchSessions(page);
     await open(page, world.alice, '/review?kind=inference');
     await card(page, AI_LINES.vendor).getByRole('button', { name: 'Supersede' }).click();
     const dialog = page.getByRole('dialog');
@@ -154,6 +196,7 @@ test.describe('human writes from the browser', () => {
     await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
 
     const line = expectHumanLine(world.root, vault, path, before, 'supersedes');
+    await expectWriteSession(world.alice, sessions);
     expect(line).toContain(pointer);
     expect(line).toContain('src:[[Vendor call 2026-12-04]]');
     // The original stays, and leaves the queue once the index has the pointer.
@@ -166,6 +209,7 @@ test.describe('human writes from the browser', () => {
     world,
   }) => {
     const before = noteLines(world.root, DEFECT.vault, DEFECT.path);
+    const sessions = watchSessions(page);
     await open(page, world.alice, '/review?kind=defect');
     await card(page, DEFECT.line).getByRole('button', { name: 'Correct' }).focus();
     await page.keyboard.press('Enter');
@@ -183,6 +227,7 @@ test.describe('human writes from the browser', () => {
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog).toHaveCount(0);
     const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
+    await expectWriteSession(world.alice, sessions);
     expect(line).toMatch(/\(unsourced - (owner fiat, )?on-call handover, 2026-12-21\)/);
   });
 
@@ -192,6 +237,7 @@ test.describe('human writes from the browser', () => {
   }) => {
     const path = 'handbook/release-train.md';
     const before = noteLines(world.root, 'org', path);
+    const sessions = watchSessions(page);
     await open(page, world.alice, '/review?kind=inference');
     await card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' }).click();
     const dialog = page.getByRole('dialog');
@@ -202,6 +248,7 @@ test.describe('human writes from the browser', () => {
     await dialog.getByRole('button', { name: 'Append' }).click();
     await expect(dialog).toHaveCount(0);
     const line = expectHumanLine(world.root, 'org', path, before, 'endorsed');
+    await expectWriteSession(world.alice, sessions);
     expect(line).toContain('[[Release train#^');
   });
 
@@ -210,7 +257,12 @@ test.describe('human writes from the browser', () => {
     world,
   }) => {
     const before = noteLines(world.root, DEFECT.vault, DEFECT.path);
-    await open(page, world.alice, `/inspect?vault=org&note=${encodeURIComponent(DEFECT.path)}`);
+    const sessions = watchSessions(page);
+    // The tab reads another note first, in its browse session; the write's read-set
+    // must not hold it.
+    await open(page, world.alice, `/inspect?vault=org&note=${encodeURIComponent(HANDBOOK.path)}`);
+    await expect(page.getByRole('listbox').first()).toContainText(HANDBOOK.line);
+    await page.goto(world.alice.link(`/inspect?vault=org&note=${encodeURIComponent(DEFECT.path)}`));
     await expect(page.getByRole('listbox').first()).toBeVisible();
     await page.getByRole('heading', { level: 1, name: 'Inspector' }).focus();
     await page.keyboard.press('n');
@@ -225,7 +277,10 @@ test.describe('human writes from the browser', () => {
       .fill('on-call handover, 2026-12-21');
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog).toHaveCount(0);
-    const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'fact');
+    const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'fact', [
+      HANDBOOK.path,
+    ]);
+    await expectWriteSession(world.alice, sessions);
     expect(line).toContain('The rota handover is at nine #stated');
     // The page shows the new line, provisionally, until the index has it.
     await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
@@ -257,11 +312,6 @@ test.describe('the write rule on the server', () => {
           observations: [{ ...guess.observations[0], provenance: 'stated' }],
         }),
       });
-      needs(
-        asPerson.status !== 200 && asAgent.status !== 200,
-        'server routes',
-        '/api/note_append answers as MCP does; design spec 8.4 and 18 ask it to refuse provenance other than stated (400) and any caller that is not one person (403)',
-      );
       expect(asPerson.status).toBe(400);
       expect(asAgent.status).toBe(403);
       expect(vaultDigest(root), 'nothing was written').toEqual(before);
