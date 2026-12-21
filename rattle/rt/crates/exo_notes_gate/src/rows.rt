@@ -1,0 +1,145 @@
+//! The rows of an index: fixed-width records whose text columns are ids into the one
+//! string table. The fields, their order and their widths are those of the Rust twin's
+//! `rows.rs`, so that the codec writes the same bytes.
+
+use crate::strings::Strings;
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct VaultRow {
+    pub name: u32,
+    pub rejected_authors: u64,
+    pub ignored_writes: u64,
+    pub unreadable: u64,
+    pub skipped: u64,
+}
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct NoteRow {
+    pub vault: u32,
+    pub path: u32,
+    pub title: u32,
+    pub type_: u32,
+    pub layer: u8,
+    pub author: u32,
+    pub checksum: [u8; 32],
+    pub lines: u32,
+    pub front: u32,
+}
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct ObsRow {
+    pub note: u32,
+    pub line: u32,
+    pub line_id: u32,
+    pub category: u32,
+    pub provenance: u8,
+    /// The line's author: a row of `authors`, in the note's vault.
+    pub author: u32,
+    pub by_date: u32,
+    pub obs_date: u32,
+    pub valid_from: u32,
+    pub valid_to: u32,
+    /// A row of `writes` in the note's vault, or `NONE`.
+    pub write: u32,
+    pub unsourced: u32,
+    pub has_evidence: bool,
+}
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct RelRow {
+    pub note: u32,
+    pub line: u32,
+    pub ord: u32,
+    pub type_: u32,
+    pub target: u32,
+    /// A note of the same vault, or `NONE`.
+    pub to_note: u32,
+    pub to_line_id: u32,
+    pub at: u32,
+    pub line_found: bool,
+}
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct LinkRow {
+    pub note: u32,
+    pub line: u32,
+    pub ord: u32,
+    pub repo: u32,
+    pub repo_known: bool,
+    pub path: u32,
+    pub fragment: u32,
+    pub commit: u32,
+    pub raw: u32,
+}
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct AuthorRow {
+    pub vault: u32,
+    pub id: u32,
+    pub shadow: u8,
+    pub kind: u8,
+    pub actor: u32,
+    pub chain: u32,
+    pub owners: u32,
+    pub identity_trust: u8,
+    pub model: u32,
+    pub model_trust: u8,
+    pub harness: u32,
+    pub harness_trust: u8,
+    pub origin: u8,
+}
+
+/// `time` is the twin's `i64` seconds as its 64 bits (two's complement).
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct WriteRow {
+    pub vault: u32,
+    pub id: u32,
+    pub author_id: u32,
+    pub session: u32,
+    pub time: u64,
+    pub note_path: u32,
+    pub n_lines: u32,
+}
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct ReadRow {
+    /// A row of `writes`.
+    pub write: u32,
+    pub ord: u64,
+    pub kind: u8,
+    pub target: u32,
+    pub pin: u32,
+    /// The id of a vault as text; it need not be a vault of this index.
+    pub note_vault: u32,
+}
+
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct OversizeRow {
+    pub vault: u32,
+    pub path: u32,
+}
+
+/// The arrays an index is made of. The codec reads and writes them; the twin's
+/// `Index::seal` rules (sort orders, ids in range) are not checked here, and the gate
+/// does not rely on them.
+#[derive(Drop, Debug)]
+pub struct Parts {
+    pub strings: Strings,
+    pub vaults: Vec<VaultRow>,
+    pub notes: Vec<NoteRow>,
+    pub obs: Vec<ObsRow>,
+    pub rels: Vec<RelRow>,
+    pub links: Vec<LinkRow>,
+    pub authors: Vec<AuthorRow>,
+    pub writes: Vec<WriteRow>,
+    pub reads: Vec<ReadRow>,
+    pub oversize: Vec<OversizeRow>,
+    ghost fits: {
+        (length vaults < 4294967296) × (length notes < 4294967296) × (length obs < 4294967296)
+        × (length rels < 4294967296) × (length links < 4294967296) × (length authors < 4294967296)
+        × (length writes < 4294967296) × (length reads < 4294967296) × (length oversize < 4294967296)
+    },
+}
+
+/// The kind of a read-set row whose target is a note (the twin's `ReadKind::Note`).
+pub const READ_NOTE: u8 = 2;

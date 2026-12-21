@@ -1,0 +1,431 @@
+-- What the codec writes and reads, as functions on lists of bytes; and what the gate
+-- decides. Each contract in src/ ties a function to its twin here, as `specs.NAME`.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, Ok, Result, [], bit_xor, cond, drop, eqb, false, leb, length, ltb, take, true,
+    ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.Bool use not, ◌&&◌, ◌||◌
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+use Rattle.exo_notes_gate_rt.types as types
+from Rattle.exo_notes_gate_rt.types use
+    codec-DecodeError as DecodeError, rows-AuthorRow as AuthorRow, rows-LinkRow as LinkRow,
+    rows-NoteRow as NoteRow, rows-ObsRow as ObsRow, rows-OversizeRow as OversizeRow,
+    rows-Parts as Parts, rows-ReadRow as ReadRow, rows-RelRow as RelRow,
+    rows-VaultRow as VaultRow, rows-WriteRow as WriteRow, codec-Header as Header, gate-Gate as Gate
+from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId, vault_id-VaultKind as VaultKind
+use Rattle.exo_access_rt.types as access_types
+from Rattle.core.specs.Sequences.Slice use HasAt
+from std.List use map
+
+-- ---- FNV-1a, 64 bits
+
+abbrev pub fnv_more : ℕ → List ℕ → ℕ
+fnv_more h [] = h
+fnv_more h (b ∷ bs) = fnv_more (bit_xor h b * 1099511628211 % 2 ^ 64) bs
+
+abbrev pub fnv : List ℕ → ℕ
+fnv bytes = fnv_more 14695981039346656037 bytes
+
+-- ---- Writing
+
+abbrev pub magic : List ℕ
+magic = [ 69, 88, 79, 78, 79, 84, 69, 49 ]
+
+abbrev pub flag_byte : Bool → ℕ
+flag_byte true = 1
+flag_byte false = 0
+
+-- Each item's bytes, one after another.
+abbrev pub each : {A : Type 0} → (A → List ℕ) → List A → List ℕ
+each _ [] = []
+each f (x ∷ xs) = f x ++ each f xs
+
+-- `le4`, `le8`, `word` and `sum32` are not `abbrev`s: a tactic sees inside one only when
+-- told to, and so finds its facts about each where it left them.
+unfoldable pub le4 : ℕ → List ℕ
+le4 n = little_endian 4 n
+
+unfoldable pub le8 : ℕ → List ℕ
+le8 n = little_endian 8 n
+
+abbrev pub vault_bytes : VaultRow → List ℕ
+vault_bytes r =
+    le4 r.name ++ le8 r.rejected_authors ++ le8 r.ignored_writes ++ le8 r.unreadable ++ le8 r.skipped
+
+abbrev pub note_bytes : NoteRow → List ℕ
+note_bytes r =
+    le4 r.vault ++ le4 r.path ++ le4 r.title ++ le4 r.type_ ++ [ r.layer ] ++ le4 r.author ++ r.checksum ++ le4 r.lines ++ le4 r.front
+
+abbrev pub obs_bytes : ObsRow → List ℕ
+obs_bytes r =
+    le4 r.note ++ le4 r.line ++ le4 r.line_id ++ le4 r.category ++ [ r.provenance ] ++ le4 r.author ++ le4 r.by_date ++ le4 r.obs_date ++ le4 r.valid_from ++ le4 r.valid_to ++ le4 r.write ++ le4 r.unsourced ++ [ flag_byte r.has_evidence ]
+
+abbrev pub rel_bytes : RelRow → List ℕ
+rel_bytes r =
+    le4 r.note ++ le4 r.line ++ le4 r.ord ++ le4 r.type_ ++ le4 r.target ++ le4 r.to_note ++ le4 r.to_line_id ++ le4 r.at ++ [ flag_byte r.line_found ]
+
+abbrev pub link_bytes : LinkRow → List ℕ
+link_bytes r =
+    le4 r.note ++ le4 r.line ++ le4 r.ord ++ le4 r.repo ++ [ flag_byte r.repo_known ] ++ le4 r.path ++ le4 r.fragment ++ le4 r.commit ++ le4 r.raw
+
+abbrev pub author_bytes : AuthorRow → List ℕ
+author_bytes r =
+    le4 r.vault ++ le4 r.id ++ [ r.shadow ] ++ [ r.kind ] ++ le4 r.actor ++ le4 r.chain ++ le4 r.owners ++ [ r.identity_trust ] ++ le4 r.model ++ [ r.model_trust ] ++ le4 r.harness ++ [ r.harness_trust ] ++ [ r.origin ]
+
+abbrev pub write_bytes : WriteRow → List ℕ
+write_bytes r =
+    le4 r.vault ++ le4 r.id ++ le4 r.author_id ++ le4 r.session ++ le8 r.time ++ le4 r.note_path ++ le4 r.n_lines
+
+abbrev pub read_bytes : ReadRow → List ℕ
+read_bytes r =
+    le4 r.write ++ le8 r.ord ++ [ r.kind ] ++ le4 r.target ++ le4 r.pin ++ le4 r.note_vault
+
+abbrev pub oversize_bytes : OversizeRow → List ℕ
+oversize_bytes r =
+    le4 r.vault ++ le4 r.path
+
+-- Everything after the header.
+abbrev pub body : Parts → List ℕ
+body p =
+    each le4 p.strings.ends ++ p.strings.text ++ each vault_bytes p.vaults ++ each note_bytes p.notes
+    ++ each obs_bytes p.obs ++ each rel_bytes p.rels ++ each link_bytes p.links
+    ++ each author_bytes p.authors ++ each write_bytes p.writes ++ each read_bytes p.reads
+    ++ each oversize_bytes p.oversize
+
+-- The 64 bytes before the header's checksum.
+abbrev pub head : Parts → List ℕ
+head p =
+    magic ++ le4 1 ++ le4 (length p.strings.ends) ++ le4 (length p.strings.text)
+    ++ le4 (length p.vaults) ++ le4 (length p.notes) ++ le4 (length p.obs) ++ le4 (length p.rels)
+    ++ le4 (length p.links) ++ le4 (length p.authors) ++ le4 (length p.writes)
+    ++ le4 (length p.reads) ++ le4 (length p.oversize) ++ le8 (fnv (body p))
+
+-- The file of an index.
+abbrev pub file : Parts → List ℕ
+file p = head p ++ le8 (fnv (head p)) ++ body p
+
+-- ---- Reading: each reader takes what is left and gives a value and what is left after.
+
+abbrev pub Read : Type 0 → Type 0
+Read A = Result (A × List ℕ) DecodeError
+
+abbrev pub then : {A B : Type 0} → Read A → (A → List ℕ → Result B DecodeError) → Result B DecodeError
+then (Err e) _ = Err e
+then (Ok got) k = k got.0 got.1
+
+abbrev pub chunk : ℕ → List ℕ → Read (List ℕ)
+chunk n l = cond (leb n (length l)) (Ok (take n l, drop n l)) (Err types.codec-DecodeError.BadLength)
+
+unfoldable pub word : ℕ → List ℕ → Read ℕ
+word n l = then (chunk n l) (λ bytes rest. Ok (of_little_endian bytes, rest))
+
+-- A checksum's 32 bytes. Not an `abbrev`: a tactic sees inside it only when told to,
+-- and does not take the checksum apart byte by byte.
+unfoldable pub sum32 : List ℕ → Read (List ℕ)
+sum32 l = chunk 32 l
+
+abbrev pub byte : List ℕ → Read ℕ
+byte [] = Err types.codec-DecodeError.BadLength
+byte (b ∷ rest) = Ok (b, rest)
+
+abbrev pub flag : List ℕ → Read Bool
+flag [] = Err types.codec-DecodeError.BadLength
+flag (b ∷ rest) =
+    cond (eqb b 0) (Ok (false, rest)) (cond (eqb b 1) (Ok (true, rest)) (Err types.codec-DecodeError.BadFlag))
+
+abbrev pub vault : List ℕ → Read VaultRow
+vault l0 =
+    then (word 4 l0) λ v0 l1. then (word 8 l1) λ v1 l2. then (word 8 l2) λ v2 l3.
+    then (word 8 l3) λ v3 l4. then (word 8 l4) λ v4 l5.
+    Ok (record { name = v0; rejected_authors = v1; ignored_writes = v2; unreadable = v3; skipped = v4 }, l5)
+
+abbrev pub note : List ℕ → Read NoteRow
+note l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2. then (word 4 l2) λ v2 l3.
+    then (word 4 l3) λ v3 l4. then (byte l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    then (sum32 l6) λ v6 l7. then (word 4 l7) λ v7 l8. then (word 4 l8) λ v8 l9.
+    Ok (record { vault = v0; path = v1; title = v2; type_ = v3; layer = v4; author = v5; checksum = v6; lines = v7; front = v8 }, l9)
+
+abbrev pub obs : List ℕ → Read ObsRow
+obs l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2. then (word 4 l2) λ v2 l3.
+    then (word 4 l3) λ v3 l4. then (byte l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    then (word 4 l6) λ v6 l7. then (word 4 l7) λ v7 l8. then (word 4 l8) λ v8 l9.
+    then (word 4 l9) λ v9 l10. then (word 4 l10) λ v10 l11. then (word 4 l11) λ v11 l12.
+    then (flag l12) λ v12 l13.
+    Ok (record { note = v0; line = v1; line_id = v2; category = v3; provenance = v4; author = v5; by_date = v6; obs_date = v7; valid_from = v8; valid_to = v9; write = v10; unsourced = v11; has_evidence = v12 }, l13)
+
+abbrev pub rel : List ℕ → Read RelRow
+rel l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2. then (word 4 l2) λ v2 l3.
+    then (word 4 l3) λ v3 l4. then (word 4 l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    then (word 4 l6) λ v6 l7. then (word 4 l7) λ v7 l8. then (flag l8) λ v8 l9.
+    Ok (record { note = v0; line = v1; ord = v2; type_ = v3; target = v4; to_note = v5; to_line_id = v6; at = v7; line_found = v8 }, l9)
+
+abbrev pub link : List ℕ → Read LinkRow
+link l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2. then (word 4 l2) λ v2 l3.
+    then (word 4 l3) λ v3 l4. then (flag l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    then (word 4 l6) λ v6 l7. then (word 4 l7) λ v7 l8. then (word 4 l8) λ v8 l9.
+    Ok (record { note = v0; line = v1; ord = v2; repo = v3; repo_known = v4; path = v5; fragment = v6; commit = v7; raw = v8 }, l9)
+
+abbrev pub author : List ℕ → Read AuthorRow
+author l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2. then (byte l2) λ v2 l3.
+    then (byte l3) λ v3 l4. then (word 4 l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    then (word 4 l6) λ v6 l7. then (byte l7) λ v7 l8. then (word 4 l8) λ v8 l9.
+    then (byte l9) λ v9 l10. then (word 4 l10) λ v10 l11. then (byte l11) λ v11 l12.
+    then (byte l12) λ v12 l13.
+    Ok (record { vault = v0; id = v1; shadow = v2; kind = v3; actor = v4; chain = v5; owners = v6; identity_trust = v7; model = v8; model_trust = v9; harness = v10; harness_trust = v11; origin = v12 }, l13)
+
+abbrev pub write : List ℕ → Read WriteRow
+write l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2. then (word 4 l2) λ v2 l3.
+    then (word 4 l3) λ v3 l4. then (word 8 l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    then (word 4 l6) λ v6 l7.
+    Ok (record { vault = v0; id = v1; author_id = v2; session = v3; time = v4; note_path = v5; n_lines = v6 }, l7)
+
+abbrev pub read : List ℕ → Read ReadRow
+read l0 =
+    then (word 4 l0) λ v0 l1. then (word 8 l1) λ v1 l2. then (byte l2) λ v2 l3.
+    then (word 4 l3) λ v3 l4. then (word 4 l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    Ok (record { write = v0; ord = v1; kind = v2; target = v3; pin = v4; note_vault = v5 }, l6)
+
+abbrev pub oversize : List ℕ → Read OversizeRow
+oversize l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2.
+    Ok (record { vault = v0; path = v1 }, l2)
+
+-- `count` items, each read by `one`.
+abbrev pub many : {A : Type 0} → (List ℕ → Read A) → ℕ → List ℕ → Read (List A)
+many _ zero l = Ok ([], l)
+many one (suc n) l = then (one l) λ x l1. then (many one n l1) λ xs l2. Ok (x ∷ xs, l2)
+
+-- What was read before, in front of what is read next.
+abbrev pub prepend : {A : Type 0} → List A → Read (List A) → Read (List A)
+prepend _ (Err e) = Err e
+prepend xs (Ok got) = Ok (xs ++ got.0, got.1)
+
+-- ---- The string table
+
+-- Whether `a` sorts strictly before `b`, byte by byte (a prefix sorts first).
+abbrev pub lt_bytes : List ℕ → List ℕ → Bool
+lt_bytes [] [] = false
+lt_bytes [] (_ ∷ _) = true
+lt_bytes (_ ∷ _) [] = false
+lt_bytes (a ∷ xs) (b ∷ ys) = cond (eqb a b) (lt_bytes xs ys) (ltb a b)
+
+-- Whether what follows starts a character: it is empty, or its first byte does not
+-- continue one.
+abbrev pub lead : List ℕ → Bool
+lead [] = true
+lead (b ∷ _) = not (leb 128 b && ltb b 192)
+
+-- Whether a text may be cut at `at`: at its start, or at or before its end where a
+-- character starts.
+abbrev pub boundary : List ℕ → ℕ → Bool
+boundary text at = cond (eqb at 0) true (cond (leb at (length text)) (lead (drop at text)) false)
+
+-- The bytes from `s` to `e`.
+abbrev pub piece : List ℕ → ℕ → ℕ → List ℕ
+piece text s e = drop s (take e text)
+
+-- Whether the strings that end at `ends`, the first starting at `s`, are each cut between
+-- characters, each after the one before (from `p` to `s`, unless `first`), and the last
+-- ends at the end of the text.
+abbrev pub cuts : List ℕ → Bool → ℕ → ℕ → List ℕ → Bool
+cuts text _ _ s [] = eqb s (length text)
+cuts text first p s (e ∷ es) =
+    leb s e && leb e (length text) && boundary text e
+    && (first || lt_bytes (piece text p s) (piece text s e)) && cuts text false s e es
+
+-- Whether a text and where its strings end make a string table.
+abbrev pub str_ok : List ℕ → List ℕ → Bool
+str_ok text ends =
+    ltb (length ends) 4294967295 && leb (length text) 4294967295 && is_utf8 text
+    && cuts text true 0 0 ends
+
+-- ---- Reading a whole file
+
+-- The magic, as the little-endian word the decoder reads.
+abbrev pub magic_word : ℕ
+magic_word = 3550336580844476485
+
+-- The counts and checksums of a header, after its magic and version.
+abbrev pub header : List ℕ → Read Header
+header l0 =
+    then (word 4 l0) λ v0 l1. then (word 4 l1) λ v1 l2. then (word 4 l2) λ v2 l3.
+    then (word 4 l3) λ v3 l4. then (word 4 l4) λ v4 l5. then (word 4 l5) λ v5 l6.
+    then (word 4 l6) λ v6 l7. then (word 4 l7) λ v7 l8. then (word 4 l8) λ v8 l9.
+    then (word 4 l9) λ v9 l10. then (word 4 l10) λ v10 l11. then (word 8 l11) λ v11 l12.
+    then (word 8 l12) λ v12 l13.
+    Ok (record { strings = v0; text_len = v1; vaults = v2; notes = v3; obs = v4; rels = v5; links = v6; authors = v7; writes = v8; reads = v9; oversize = v10; body_sum = v11; header_sum = v12 }, l13)
+
+-- The string table: its text and where each string ends.
+abbrev pub table : ℕ → ℕ → List ℕ → Read (List ℕ × List ℕ)
+table nt ns l =
+    then (many (word 4) ns l) λ ends l. then (chunk nt l) λ text l.
+    cond (str_ok text ends) (Ok ((text, ends), l)) (Err types.codec-DecodeError.BadStrings)
+
+-- The rows of every table.
+abbrev pub RowLists : Type 0
+RowLists =
+    List VaultRow × List NoteRow × List ObsRow × List RelRow × List LinkRow
+    × List AuthorRow × List WriteRow × List ReadRow × List OversizeRow
+
+abbrev pub row_lists : Parts → RowLists
+row_lists p = (p.vaults, p.notes, p.obs, p.rels, p.links, p.authors, p.writes, p.reads, p.oversize)
+
+abbrev pub rows : Header → List ℕ → Read RowLists
+rows h l =
+    then (many vault h.vaults l) λ vs l. then (many note h.notes l) λ ns l.
+    then (many obs h.obs l) λ os l. then (many rel h.rels l) λ rs l.
+    then (many link h.links l) λ ks l. then (many author h.authors l) λ xa l.
+    then (many write h.writes l) λ ws l. then (many read h.reads l) λ ds l.
+    then (many oversize h.oversize l) λ zs l.
+    Ok ((vs, ns, os, rs, ks, xa, ws, ds, zs), l)
+
+-- What a file holds: the string table's text and ends, and the rows of each table.
+abbrev pub Shape : Type 0
+Shape = (List ℕ × List ℕ) × RowLists
+
+abbrev pub shape : Parts → Shape
+shape p = ((p.strings.text, p.strings.ends), row_lists p)
+
+-- How long a file with these counts is.
+abbrev pub total : Header → ℕ
+total h =
+    72 + h.strings * 4 + h.text_len + h.vaults * 36 + h.notes * 61 + h.obs * 46 + h.rels * 33
+    + h.links * 33 + h.authors * 34 + h.writes * 32 + h.reads * 25 + h.oversize * 8
+
+-- What the decoder gives for these bytes.
+abbrev pub decode : List ℕ → Result Shape DecodeError
+decode bytes =
+    cond (ltb (length bytes) 72) (Err types.codec-DecodeError.Short) (
+    then (word 8 bytes) λ m l. cond (eqb m magic_word) (
+    then (word 4 l) λ version l. cond (eqb version 1) (
+    then (header l) λ h l.
+    cond (eqb (fnv (take 64 bytes)) h.header_sum) (
+    cond (eqb (total h) (length bytes)) (
+    cond (eqb (fnv (drop 72 bytes)) h.body_sum) (
+    then (table h.text_len h.strings l) λ st l.
+    then (rows h l) λ rs l.
+    cond (eqb (length l) 0) (Ok (st, rs)) (Err types.codec-DecodeError.BadLength))
+    (Err types.codec-DecodeError.BadChecksum))
+    (Err types.codec-DecodeError.BadLength))
+    (Err types.codec-DecodeError.BadChecksum))
+    (Err (types.codec-DecodeError.BadVersion version)))
+    (Err types.codec-DecodeError.BadMagic))
+
+-- ---- What the round trip needs: every number fits the width it is written in
+
+-- `fits` holds of every item.
+abbrev pub all : {A : Type 0} → (A → Type 0) → List A → Type 0
+all _ [] = ⊤
+all f (x ∷ xs) = f x × all f xs
+
+abbrev pub vault_fits : VaultRow → Type 0
+vault_fits r = (r.name < 4294967296) × (r.rejected_authors < 18446744073709551616) × (r.ignored_writes < 18446744073709551616) × (r.unreadable < 18446744073709551616) × (r.skipped < 18446744073709551616)
+
+abbrev pub note_fits : NoteRow → Type 0
+note_fits r = (r.vault < 4294967296) × (r.path < 4294967296) × (r.title < 4294967296) × (r.type_ < 4294967296) × (r.author < 4294967296) × (length r.checksum ≡ 32) × (r.lines < 4294967296) × (r.front < 4294967296)
+
+abbrev pub obs_fits : ObsRow → Type 0
+obs_fits r = (r.note < 4294967296) × (r.line < 4294967296) × (r.line_id < 4294967296) × (r.category < 4294967296) × (r.author < 4294967296) × (r.by_date < 4294967296) × (r.obs_date < 4294967296) × (r.valid_from < 4294967296) × (r.valid_to < 4294967296) × (r.write < 4294967296) × (r.unsourced < 4294967296)
+
+abbrev pub rel_fits : RelRow → Type 0
+rel_fits r = (r.note < 4294967296) × (r.line < 4294967296) × (r.ord < 4294967296) × (r.type_ < 4294967296) × (r.target < 4294967296) × (r.to_note < 4294967296) × (r.to_line_id < 4294967296) × (r.at < 4294967296)
+
+abbrev pub link_fits : LinkRow → Type 0
+link_fits r = (r.note < 4294967296) × (r.line < 4294967296) × (r.ord < 4294967296) × (r.repo < 4294967296) × (r.path < 4294967296) × (r.fragment < 4294967296) × (r.commit < 4294967296) × (r.raw < 4294967296)
+
+abbrev pub author_fits : AuthorRow → Type 0
+author_fits r = (r.vault < 4294967296) × (r.id < 4294967296) × (r.actor < 4294967296) × (r.chain < 4294967296) × (r.owners < 4294967296) × (r.model < 4294967296) × (r.harness < 4294967296)
+
+abbrev pub write_fits : WriteRow → Type 0
+write_fits r = (r.vault < 4294967296) × (r.id < 4294967296) × (r.author_id < 4294967296) × (r.session < 4294967296) × (r.time < 18446744073709551616) × (r.note_path < 4294967296) × (r.n_lines < 4294967296)
+
+abbrev pub read_fits : ReadRow → Type 0
+read_fits r = (r.write < 4294967296) × (r.ord < 18446744073709551616) × (r.target < 4294967296) × (r.pin < 4294967296) × (r.note_vault < 4294967296)
+
+abbrev pub oversize_fits : OversizeRow → Type 0
+oversize_fits r = (r.vault < 4294967296) × (r.path < 4294967296)
+
+abbrev pub Fits : Parts → Type 0
+Fits p =
+    all (λ e. e < 4294967296) p.strings.ends × all vault_fits p.vaults × all note_fits p.notes
+    × all obs_fits p.obs × all rel_fits p.rels × all link_fits p.links × all author_fits p.authors
+    × all write_fits p.writes × all read_fits p.reads × all oversize_fits p.oversize
+
+-- The counts a header can hold, as the invariants of `Strings` and `Parts` state them.
+abbrev pub Sizes : Parts → Type 0
+Sizes p =
+    (length p.strings.ends < 4294967295) × (length p.strings.text ≤ 4294967295)
+    × (length p.vaults < 4294967296) × (length p.notes < 4294967296) × (length p.obs < 4294967296)
+    × (length p.rels < 4294967296) × (length p.links < 4294967296) × (length p.authors < 4294967296)
+    × (length p.writes < 4294967296) × (length p.reads < 4294967296) × (length p.oversize < 4294967296)
+
+-- ---- A string of the table, by id
+
+-- The item at `i`; 0 past the end.
+abbrev pub nth0 : List ℕ → ℕ → ℕ
+nth0 [] _ = 0
+nth0 (x ∷ _) zero = x
+nth0 (_ ∷ xs) (suc i) = nth0 xs i
+
+-- Where the string with id `i` starts: where the one before it ends.
+abbrev pub start_of : List ℕ → ℕ → ℕ
+start_of _ zero = 0
+start_of ends (suc i) = nth0 ends i
+
+-- The string with id `id`; empty for an id that names none.
+abbrev pub str_at : List ℕ → List ℕ → ℕ → List ℕ
+str_at text ends id =
+    cond (ltb id (length ends))
+      (cond (leb (start_of ends id) (nth0 ends id) && leb (nth0 ends id) (length text))
+        (piece text (start_of ends id) (nth0 ends id)) [])
+      []
+
+abbrev pub string : Parts → ℕ → List ℕ
+string p id = str_at p.strings.text p.strings.ends id
+
+-- ---- The decision
+
+abbrev pub eq_bytes : List ℕ → List ℕ → Bool
+eq_bytes [] [] = true
+eq_bytes [] (_ ∷ _) = false
+eq_bytes (_ ∷ _) [] = false
+eq_bytes (a ∷ xs) (b ∷ ys) = eqb a b && eq_bytes xs ys
+
+-- A vault's id: `org`, or its kind, `/` and its name.
+abbrev pub id_of : VaultKind → List ℕ → List ℕ
+id_of access_types.vault_id-VaultKind.Org _ = [ 111, 114, 103 ]
+id_of access_types.vault_id-VaultKind.Team name = [ 116, 101, 97, 109, 47 ] ++ name
+id_of access_types.vault_id-VaultKind.Person name = [ 112, 101, 114, 115, 111, 110, 47 ] ++ name
+id_of access_types.vault_id-VaultKind.Agent name = [ 97, 103, 101, 110, 116, 47 ] ++ name
+
+abbrev pub vault_text : VaultId → List ℕ
+vault_text v = id_of v.kind v.name
+
+-- Whether one of the vaults is the vault with this id: the decision.
+abbrev pub admits : List VaultId → List ℕ → Bool
+admits [] _ = false
+admits (v ∷ vs) text = eq_bytes (vault_text v) text || admits vs text
+
+-- The decision for each vault of an index, by its place.
+abbrev pub opens : List VaultId → Parts → List Bool
+opens read p = map (λ r. admits read (string p r.name)) p.vaults
+
+-- The vault at place `v` of a gate's index is one the gate's reach reads.
+abbrev pub Visible : Gate → ℕ → Type 0
+Visible g v = (r : VaultRow) × HasAt g.parts.vaults v r × (admits g.read (string g.parts r.name) ≡ true)
+
+-- The note with id `id` is in a vault the gate's reach reads.
+abbrev pub NoteSeen : Gate → ℕ → Type 0
+NoteSeen g id = (r : NoteRow) × HasAt g.parts.notes id r × Visible g r.vault
+
+-- The write with id `w` is in a vault the gate's reach reads.
+abbrev pub WriteSeen : Gate → ℕ → Type 0
+WriteSeen g w = (r : WriteRow) × HasAt g.parts.writes w r × Visible g r.vault

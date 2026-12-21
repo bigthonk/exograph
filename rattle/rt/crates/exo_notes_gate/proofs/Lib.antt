@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from std.List use append-nil, append_assoc
+
+pub mod Facts
+pub mod Trip
+
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use many-done, many-err, many-step, drop-elem, eight, four, slice-take, word-of
+use Rattle.exo_notes_gate_rt.crate.needs as needs
+from Rattle.exo_notes_gate_rt.crate.proofs.Trip use round-trip
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.exo_notes_gate_rt.specs use Fits, Sizes, admits, opens, string, author_fits, link_fits, note_fits, obs_fits, oversize_fits, read_fits, rel_fits, vault_fits, write_fits
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use all-at, all-snoc, eq-len, map-at, nth0-at
+from Rattle.exo_notes_gate_rt.crate.proofs.Facts use chunk-of, sum32-chunk, le4-bytes, le8-bytes, word-short, drop-end, lt-nil-l, lt-nil-r, utf8-yes, utf8-no
+from RattleGenerated.Prelude use [], drop, true, ◌<◌, ◌∷◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, append_assoc, append-nil, slice-take, drop-elem, many-step, many-err, many-done, drop-end, lt-nil-l, lt-nil-r, utf8-yes, utf8-no, sum32-chunk, le4-bytes, le8-bytes, word-short, all-snoc, eq-len, nth0-at)
+
+pub codec-impl-Reader-a-u32-returns-clause-ok {𝓁} : needs.codec-impl-Reader-a-u32-returns-clause-ok-goal {𝓁}
+codec-impl-Reader-a-u32-returns-clause-ok known x is =
+    let t = known.take-b.ensures.ok known.in_ok-b.field-0 known.in_ok-b.is in
+    let s = known.in_ok-b.field-0.now in
+    let l : s ≡ known.element-b.value ∷ known.element-b-2.value ∷ known.element-b-3.value ∷ known.element-b-4.value ∷ [] =
+        four s _ _ _ _ t.3 known.element-b.is known.element-b-2.is known.element-b-3.is known.element-b-4.is in
+    let w = word-of 4 known.args.self.old.pos known.args.self.old.bytes.now s t.2 t.3 in
+    grind (t, l, w, is, known.from_le_bytes.ensures.value)
+
+pub codec-impl-Reader-a-u64-returns-clause-ok {𝓁} : needs.codec-impl-Reader-a-u64-returns-clause-ok-goal {𝓁}
+codec-impl-Reader-a-u64-returns-clause-ok known x is =
+    let t = known.take-b.ensures.ok known.in_ok-b.field-0 known.in_ok-b.is in
+    let s = known.in_ok-b.field-0.now in
+    let l : s ≡ known.element-b.value ∷ known.element-b-2.value ∷ known.element-b-3.value ∷ known.element-b-4.value
+              ∷ known.element-b-5.value ∷ known.element-b-6.value ∷ known.element-b-7.value ∷ known.element-b-8.value ∷ [] =
+        eight s _ _ _ _ _ _ _ _ t.3 known.element-b.is known.element-b-2.is known.element-b-3.is known.element-b-4.is
+            known.element-b-5.is known.element-b-6.is known.element-b-7.is known.element-b-8.is in
+    let w = word-of 8 known.args.self.old.pos known.args.self.old.bytes.now s t.2 t.3 in
+    grind (t, l, w, is, known.from_le_bytes.ensures.value)
+
+pub codec-impl-Reader-a-checksum-returns-clause-ok {𝓁} : needs.codec-impl-Reader-a-checksum-returns-clause-ok-goal {𝓁}
+codec-impl-Reader-a-checksum-returns-clause-ok known x is =
+    let t = known.take-b.ensures.ok known.in_ok-b.field-0 known.in_ok-b.is in
+    let c = chunk-of 32 known.args.self.old.pos known.args.self.old.bytes.now known.in_ok-b.field-0.now t.2 t.3 in
+    grind (t, c, is, known.copy_from_slice.ensures.value, sum32-chunk (drop known.args.self.old.pos known.args.self.old.bytes.now))
+
+pub codec-get_parts-invariant_of-result {𝓁} : needs.codec-get_parts-invariant_of-result-goal {𝓁}
+codec-get_parts-invariant_of-result known =
+    let n0 = (known.get_vaults-vault_rows.ensures.ok known.in_ok-vault_rows.field-0 known.in_ok-vault_rows.is).1 in
+    let n1 = (known.get_notes-note_rows.ensures.ok known.in_ok-note_rows.field-0 known.in_ok-note_rows.is).1 in
+    let n2 = (known.get_obs-obs_rows.ensures.ok known.in_ok-obs_rows.field-0 known.in_ok-obs_rows.is).1 in
+    let n3 = (known.get_rels-rel_rows.ensures.ok known.in_ok-rel_rows.field-0 known.in_ok-rel_rows.is).1 in
+    let n4 = (known.get_links-link_rows.ensures.ok known.in_ok-link_rows.field-0 known.in_ok-link_rows.is).1 in
+    let n5 = (known.get_authors-author_rows.ensures.ok known.in_ok-author_rows.field-0 known.in_ok-author_rows.is).1 in
+    let n6 = (known.get_writes-write_rows.ensures.ok known.in_ok-write_rows.field-0 known.in_ok-write_rows.is).1 in
+    let n7 = (known.get_reads-read_rows.ensures.ok known.in_ok-read_rows.field-0 known.in_ok-read_rows.is).1 in
+    let n8 = (known.get_oversize-oversize_rows.ensures.ok known.in_ok-oversize_rows.field-0 known.in_ok-oversize_rows.is).1 in
+    record { fits = (omega (n0, known.ranges),
+        omega (n1, known.ranges),
+        omega (n2, known.ranges),
+        omega (n3, known.ranges),
+        omega (n4, known.ranges),
+        omega (n5, known.ranges),
+        omega (n6, known.ranges),
+        omega (n7, known.ranges),
+        omega (n8, known.ranges)) }
+
+pub codec-impl-Reader-a-chunk-returns-clause-ok {𝓁} : needs.codec-impl-Reader-a-chunk-returns-clause-ok-goal {𝓁}
+codec-impl-Reader-a-chunk-returns-clause-ok known x is =
+    let t = known.take-s.ensures.ok known.in_ok-s.field-0 known.in_ok-s.is in
+    let c = chunk-of known.args.n known.args.self.old.pos known.args.self.old.bytes.now known.in_ok-s.field-0.now t.2 t.3 in
+    grind (t, c, is)
+
+-- The round trip of `round_trip`: the twin of what it decodes is the twin's decoding of
+-- what it encodes, and `round-trip` gives that decoding.
+pub codec-round_trip-returns-clause-ok {𝓁} : needs.codec-round_trip-returns-clause-ok-goal {𝓁}
+codec-round_trip-returns-clause-ok known q is =
+    let f : Fits known.args.p.now =
+        (all-at (λ e. e < 4294967296) known.args.p.now.strings.ends (λ i x h. grind (known.ranges.p-strings-ends-facts, h)),
+         all-at vault_fits known.args.p.now.vaults (λ i x h. grind (known.ranges.p-vaults-facts, h)),
+         all-at note_fits known.args.p.now.notes (λ i x h. grind (known.ranges.p-notes-facts, h)),
+         all-at obs_fits known.args.p.now.obs (λ i x h. grind (known.ranges.p-obs-facts, h)),
+         all-at rel_fits known.args.p.now.rels (λ i x h. grind (known.ranges.p-rels-facts, h)),
+         all-at link_fits known.args.p.now.links (λ i x h. grind (known.ranges.p-links-facts, h)),
+         all-at author_fits known.args.p.now.authors (λ i x h. grind (known.ranges.p-authors-facts, h)),
+         all-at write_fits known.args.p.now.writes (λ i x h. grind (known.ranges.p-writes-facts, h)),
+         all-at read_fits known.args.p.now.reads (λ i x h. grind (known.ranges.p-reads-facts, h)),
+         all-at oversize_fits known.args.p.now.oversize (λ i x h. grind (known.ranges.p-oversize-facts, h))) in
+    let pi = known.ranges.p-invariant.fits in
+    let si = known.ranges.p-strings-invariant in
+    let z : Sizes known.args.p.now =
+        (si.fits.0, si.fits.1, pi.0, pi.1, pi.2, pi.3, pi.4, pi.5, pi.6, pi.7, pi.8) in
+    let back = round-trip known.args.p.now f z si.ok in
+    let d = known.decode_parts.ensures.ok q is in
+    grind (back, d, known.encode_parts-bytes.ensures.value, known.as_slice.ensures.value)
+
+pub codec-round_trip-returns-clause-err {𝓁} : needs.codec-round_trip-returns-clause-err-goal {𝓁}
+codec-round_trip-returns-clause-err known e is =
+    let f : Fits known.args.p.now =
+        (all-at (λ e. e < 4294967296) known.args.p.now.strings.ends (λ i x h. grind (known.ranges.p-strings-ends-facts, h)),
+         all-at vault_fits known.args.p.now.vaults (λ i x h. grind (known.ranges.p-vaults-facts, h)),
+         all-at note_fits known.args.p.now.notes (λ i x h. grind (known.ranges.p-notes-facts, h)),
+         all-at obs_fits known.args.p.now.obs (λ i x h. grind (known.ranges.p-obs-facts, h)),
+         all-at rel_fits known.args.p.now.rels (λ i x h. grind (known.ranges.p-rels-facts, h)),
+         all-at link_fits known.args.p.now.links (λ i x h. grind (known.ranges.p-links-facts, h)),
+         all-at author_fits known.args.p.now.authors (λ i x h. grind (known.ranges.p-authors-facts, h)),
+         all-at write_fits known.args.p.now.writes (λ i x h. grind (known.ranges.p-writes-facts, h)),
+         all-at read_fits known.args.p.now.reads (λ i x h. grind (known.ranges.p-reads-facts, h)),
+         all-at oversize_fits known.args.p.now.oversize (λ i x h. grind (known.ranges.p-oversize-facts, h))) in
+    let pi = known.ranges.p-invariant.fits in
+    let si = known.ranges.p-strings-invariant in
+    let z : Sizes known.args.p.now =
+        (si.fits.0, si.fits.1, pi.0, pi.1, pi.2, pi.3, pi.4, pi.5, pi.6, pi.7, pi.8) in
+    let back = round-trip known.args.p.now f z si.ok in
+    let d = known.decode_parts.ensures.err e is in
+    absurd (grind (back, d, known.encode_parts-bytes.ensures.value, known.as_slice.ensures.value))
+
+-- The decision kept for a place is the decision for the vault at that place.
+pub gate-impl-Gate-admit_at-returns {𝓁} : needs.gate-impl-Gate-admit_at-returns-goal {𝓁}
+gate-impl-Gate-admit_at-returns known shown =
+    let inv = known.ranges.self-invariant.seen_ok in
+    let at : HasAt (opens known.args.self.now.read known.args.self.now.parts) known.args.v true =
+        grind (inv, known.element-value.is, known.deref.ensures.value, shown, known.i.is) in
+    map-at (λ r. admits known.args.self.now.read (string known.args.self.now.parts r.name)) known.args.self.now.parts.vaults known.args.v true at
