@@ -46,15 +46,17 @@ index, slice and cast in the library is proved in range, not checked at run time
     within the limit always gives `Write`.
   - `Skip` only for progress or an empty band-1 line, and the count is unchanged.
     Progress below the line bound always gives `Skip`.
-  - `OverLimit` only when the payload would pass the limit.
+  - An empty band-1 line below the line bound, with the count within the limit,
+    always gives `Skip`.
+  - `OverLimit` exactly when a band-1 payload would pass the limit.
   - An empty line always gives `Unbanded`, and only it does.
-  - Band 3 gives `ServerError` (or `TooManyLines` past the line bound), and only band 3
-    gives `ServerError`. An unknown band gives `Unknown` or `TooManyLines`.
+  - `TooManyLines` only at the line bound. Below it, band 3 always gives
+    `ServerError` and an unknown band `Unknown`, and only band 3 gives `ServerError`.
   - The limit never changes, and lines without pack data stay at most 1,000,000.
 - `demux` (the steps over lines in memory) is `#[total]`. When it succeeds, its result
   is exactly the spec `pack_of lines`: each band-1 payload, in order, nothing else, and
-  its length is at most the limit. Its errors are those of `Demux::step` on the first
-  line refused. The proof is the loop invariant `out ++ pack_of rest ≡ pack_of lines`
+  its length is at most the limit. Its errors are not in its contract: by its code
+  they are `Demux::step`'s on the first line refused, which tests check. The proof is the loop invariant `out ++ pack_of rest ≡ pack_of lines`
   and two lemmas in `proofs/Lib.antt`.
 - `fetch_response` and `Remote::fetch` return a pack length at most `limit`.
   `fetch_response` writes to its sink the same `&line[1..]` that `demux` appends, at
