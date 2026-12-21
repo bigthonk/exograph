@@ -14,6 +14,10 @@ rattle_library(
         "//rt/crates/exo_json:exo_json_rt",
         # src/delta.rt counts changed lines and finds touched spans with its line diff.
         "//rt/crates/exo_diff:exo_diff_rt",
+        # src/delta.rt's SyntaxExtractor: the language of a path (exo_code_rt) and the
+        # definitions of a content in it (exo_syntax_rt).
+        "//rt/crates/exo_code:exo_code_rt",
+        "//rt/crates/exo_syntax:exo_syntax_rt",
     ],
     # The differential tests run the twin on the same inputs; the twin reads repositories
     # with the Rust exo_git.

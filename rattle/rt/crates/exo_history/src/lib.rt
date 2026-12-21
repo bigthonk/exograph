@@ -63,3 +63,5 @@ mod differential_queries;
 mod differential_rows;
 #[cfg(test)]
 mod differential_blame;
+#[cfg(test)]
+mod differential_symbols;

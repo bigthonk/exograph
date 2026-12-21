@@ -3,14 +3,14 @@
 //! Both build from the same repository: the twin from its `MemRepo` (or `RepoSource` on
 //! disk), this crate through `Twin` (or `GitRepository`). The twin encodes its index and
 //! this crate encodes its own: the bytes must be the same, every row, string and key in
-//! the same place, or both must fail alike. Symbols come from the twin's
-//! `SyntaxExtractor` on both sides (`TwinSyntax` hands it to this crate as an
-//! `Extractor`), and from `NoSymbols`.
+//! the same place, or both must fail alike. Symbols come from `SyntaxExtractor` on each
+//! side (this crate's on `exo_syntax_rt`, the twin's on the Rust `exo_syntax`), and from
+//! `NoSymbols`.
 
 #![dialect(Rust)]
 
 use crate::codec::encode;
-use crate::delta::{Extractor, NoSymbols, SymbolSpan};
+use crate::delta::{NoSymbols, SyntaxExtractor};
 use crate::differential_codec::{note_for, note_path, random_repo, story};
 use crate::differential_queries::{Twin, ours_oid, same_error, write_commit_as, write_commit_by};
 use crate::model::{DEFAULT_MAX_TEXT_BYTES, Index};
@@ -21,27 +21,6 @@ use crate::tests::Rng;
 
 use exo_history::source::Source as TwinSource;
 use exo_history::testkit::MemRepo;
-
-/// The twin's `SyntaxExtractor` as this crate's `Extractor`.
-struct TwinSyntax;
-
-impl Extractor for TwinSyntax {
-    #[unconfined]
-    #[partial]
-    fn tag(&self) -> u32 {
-        exo_history::Extractor::tag(&exo_history::SyntaxExtractor)
-    }
-
-    #[unconfined]
-    #[partial]
-    fn symbols(&mut self, path: &str, bytes: &[u8]) -> Vec<SymbolSpan> {
-        let mut out = Vec::new();
-        for s in exo_history::Extractor::symbols(&mut exo_history::SyntaxExtractor, path, bytes) {
-            out.push(SymbolSpan { qname: s.qname, kind: s.kind, start_line: s.start_line, end_line: s.end_line });
-        }
-        out
-    }
-}
 
 /// What a build says: the index's bytes and its stats, or the error.
 #[derive(Debug, PartialEq)]
@@ -80,7 +59,7 @@ fn both_build(
     let mut mem = repo.clone();
     let mut twin = Twin { mem: &mut mem, shuffle: Rng(0x726f_7773) };
     let ours = if symbols {
-        build(&mut twin, &mut TwinSyntax, &ours_oid(head), max_text)
+        build(&mut twin, &mut SyntaxExtractor, &ours_oid(head), max_text)
     } else {
         build(&mut twin, &mut NoSymbols, &ours_oid(head), max_text)
     };
@@ -274,7 +253,7 @@ impl TwinSource for Faulty<'_> {
 fn faulty_builds(repo: &MemRepo, head: &exo_git::Oid, faults: &Faults) -> (Built, Built) {
     let mut mem = repo.clone();
     let mut ours_repo = faulty_over(&mut mem, faults, false);
-    let ours = build(&mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(head), DEFAULT_MAX_TEXT_BYTES);
+    let ours = build(&mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut SyntaxExtractor, &ours_oid(head), DEFAULT_MAX_TEXT_BYTES);
     let mut mem = repo.clone();
     let mut theirs_repo = faulty_over(&mut mem, faults, true);
     let theirs = exo_history::build(&mut theirs_repo, &mut exo_history::SyntaxExtractor, head, DEFAULT_MAX_TEXT_BYTES);
@@ -298,7 +277,7 @@ fn faulty_extends(repo: &MemRepo, from: &exo_git::Oid, to: &exo_git::Oid, faults
     };
     let mut mem = repo.clone();
     let mut ours_repo = faulty_over(&mut mem, faults, false);
-    let ours = extend(ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(to));
+    let ours = extend(ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut SyntaxExtractor, &ours_oid(to));
     let mut mem = repo.clone();
     let mut theirs_repo = faulty_over(&mut mem, faults, true);
     let theirs = exo_history::extend(theirs, &mut theirs_repo, &mut exo_history::SyntaxExtractor, to);
@@ -405,7 +384,7 @@ fn extends_are_the_twins_and_builds() {
             let mut mem = repo.clone();
             let mut twin = Twin { mem: &mut mem, shuffle: Rng(0x6578_7465) };
             let ours = if symbols {
-                extend(ours, &mut twin, &mut TwinSyntax, &ours_oid(&to))
+                extend(ours, &mut twin, &mut SyntaxExtractor, &ours_oid(&to))
             } else {
                 extend(ours, &mut twin, &mut NoSymbols, &ours_oid(&to))
             };
@@ -554,7 +533,7 @@ fn note_refreshes_are_the_twins() {
         );
         repo.set_ref("refs/notes/ai", &notes);
         let mut mem = repo.clone();
-        let a = extend(ours, &mut Twin { mem: &mut mem, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(&head));
+        let a = extend(ours, &mut Twin { mem: &mut mem, shuffle: Rng(0) }, &mut SyntaxExtractor, &ours_oid(&head));
         let mut mem = repo.clone();
         let b = exo_history::extend(theirs, &mut mem, &mut exo_history::SyntaxExtractor, &head);
         let said = ours_said(&a);
@@ -578,7 +557,7 @@ fn refusals_are_the_twins() {
     let (ours, _) = ours.unwrap();
     let (theirs, _) = theirs.unwrap();
     let mut mem = repo.clone();
-    let a = extend(ours, &mut Twin { mem: &mut mem, shuffle: Rng(1) }, &mut TwinSyntax, &ours_oid(&head));
+    let a = extend(ours, &mut Twin { mem: &mut mem, shuffle: Rng(1) }, &mut SyntaxExtractor, &ours_oid(&head));
     let mut mem = repo.clone();
     let b = exo_history::extend(theirs, &mut mem, &mut exo_history::SyntaxExtractor, &head);
     assert_eq!(ours_said(&a), theirs_said(&b));
@@ -654,7 +633,7 @@ fn builds_from_git_on_disk_are_the_twins() {
             let ours = {
                 let mut git = GitRepository::new(&mut ours_repo);
                 if symbols {
-                    build(&mut git, &mut TwinSyntax, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES)
+                    build(&mut git, &mut SyntaxExtractor, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES)
                 } else {
                     build(&mut git, &mut NoSymbols, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES)
                 }
@@ -677,8 +656,8 @@ fn builds_from_git_on_disk_are_the_twins() {
         // Extended from c1 on disk too.
         let ours = {
             let mut git = GitRepository::new(&mut ours_repo);
-            let (from, _) = build(&mut git, &mut TwinSyntax, &ours_oid(&c1), DEFAULT_MAX_TEXT_BYTES).unwrap();
-            extend(from, &mut git, &mut TwinSyntax, &ours_oid(&head))
+            let (from, _) = build(&mut git, &mut SyntaxExtractor, &ours_oid(&c1), DEFAULT_MAX_TEXT_BYTES).unwrap();
+            extend(from, &mut git, &mut SyntaxExtractor, &ours_oid(&head))
         };
         let theirs = {
             let mut source = exo_history::RepoSource::new(&mut repo);
@@ -801,7 +780,7 @@ fn planted_faults_are_the_twins() {
         f.relabel = true;
         let mut mem = repo.clone();
         let mut ours_repo = faulty_over(&mut mem, &f, false);
-        let ours = build(&mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES);
+        let ours = build(&mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut SyntaxExtractor, &ours_oid(&head), DEFAULT_MAX_TEXT_BYTES);
         let (_, theirs) = faulty_builds(&repo, &head, &no_faults());
         assert_eq!(ours_said(&ours), theirs, "{label}: reads answered with another id");
         if let Built::Index(..) = theirs {
@@ -841,7 +820,7 @@ fn extends_read_no_more_than_the_twins() {
             let none = no_faults();
             let mut mem = repo.clone();
             let mut ours_repo = faulty_over(&mut mem, &none, false);
-            let ours = extend(ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut TwinSyntax, &ours_oid(&to));
+            let ours = extend(ours, &mut Twin { mem: &mut ours_repo, shuffle: Rng(0) }, &mut SyntaxExtractor, &ours_oid(&to));
             let mut mem = repo.clone();
             let mut theirs_repo = faulty_over(&mut mem, &none, true);
             let theirs = exo_history::extend(theirs, &mut theirs_repo, &mut exo_history::SyntaxExtractor, &to);

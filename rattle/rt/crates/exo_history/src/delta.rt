@@ -2,9 +2,9 @@
 //! row, and the symbols the change touched. The twin's `delta.rs`, with the line diff of
 //! `exo_diff_rt`.
 //!
-//! Symbols come from an [`Extractor`]. Only [`NoSymbols`] is here: the twin's
-//! `SyntaxExtractor` reads eleven languages with the Rust `exo_syntax`, and
-//! `exo_syntax_rt` reads five so far, so it waits for the other six (NOTES.md).
+//! Symbols come from an [`Extractor`]: [`NoSymbols`], or [`SyntaxExtractor`], the
+//! twin's, which reads the eleven languages of `exo_syntax_rt` (the language detected
+//! from the path, or a `#!` line, by `exo_code_rt`).
 
 use crate::model::{ChangeStatus, Touch};
 use crate::oid::{Oid, same_oid};
@@ -45,6 +45,40 @@ impl Extractor for NoSymbols {
 
     fn symbols(&mut self, _path: &str, _bytes: &[u8]) -> Vec<SymbolSpan> {
         Vec::new()
+    }
+}
+
+/// The definitions `exo_syntax_rt` finds, in the language `exo_code_rt` detects; none
+/// for a content in no language it reads, and none for one it refuses (not UTF-8, too
+/// large, nested too deep, very long lines).
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct SyntaxExtractor;
+
+impl Extractor for SyntaxExtractor {
+    fn tag(&self) -> u32 {
+        1
+    }
+
+    fn symbols(&mut self, path: &str, bytes: &[u8]) -> Vec<SymbolSpan> {
+        let lang = match exo_code_rt::detect_lang(path, bytes) {
+            Some(lang) => lang,
+            None => return Vec::new(),
+        };
+        let extracted = match exo_syntax_rt::extract(lang.name(), bytes) {
+            Ok(extracted) => extracted,
+            Err(_) => return Vec::new(),
+        };
+        let mut out: Vec<SymbolSpan> = Vec::with_capacity(extracted.syms.len());
+        'syms: for i in 0..extracted.syms.len() {
+            let sym = &extracted.syms[i];
+            out.push(SymbolSpan {
+                qname: sym.qname.clone(),
+                kind: String::from(sym.kind.as_str()),
+                start_line: sym.start_line,
+                end_line: sym.end_line,
+            });
+        }
+        out
     }
 }
 
