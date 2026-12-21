@@ -73,9 +73,11 @@ Changes from the twin's code, none of them visible from outside:
   became plain, the `Error` constructors were dialect code, which total code can't
   call; they are plain now, in `raise.rt`, but the compiler's error stays its own). `Concat` is emitted by its own method,
   `emit_concat`, as `Alt` already was; loops over parts index them; `first_bytes` reads a
-  class's ranges with an index; `Look`'s `pc + 1` is checked; the ASCII table calls
-  `ranges::in_ranges` where the twin calls `ClassSet::contains_code`, which calls the
-  same function, in an index loop. `Inst` and `Program` no longer derive `PartialEq`,
+  class's ranges with an index; `Look`'s `pc + 1` is checked; the ASCII table is
+  built in an index loop with `ranges::in_ranges_scan`, a scan of the whole range
+  table, where the twin calls `ClassSet::contains_code`, a binary search: the scan is
+  proved to find every range that holds a character on any table (property 15), and
+  gives the same table on the sorted ranges a `ClassSet` keeps. `Inst` and `Program` no longer derive `PartialEq`,
   which nothing used. `compile` also reads its program back against the tree
   (`check_hir`), which the twin does not, and `Regex` keeps the tree.
 - Reads that the twin knows are in range (`pcs[i]`, `starts[i]`, `bytes[at]` after a
@@ -687,7 +689,7 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 773, `equal` 727, `hir` 597, `vm` 543, `lib` 476, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `word` 76, `ranges` 65, `raise` 31 | 7,758 |
+| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 774, `equal` 727, `hir` 597, `vm` 543, `lib` 476, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `word` 76, `ranges` 65, `raise` 31 | 7,759 |
 | dialect code: the tests, the twin's 3,340 (1,723 generated, 101 added) and `differential.rt` 824 | 4,164 |
 | specs (`specs/Lib.antt`) | 847 |
 | proofs (`proofs/Checker.antt` 928, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 538, `proofs/Covers.antt` 508, `proofs/Lib.antt` 449, `proofs/Complete.antt` 313, `proofs/Match.antt` 190, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 4,806 |
