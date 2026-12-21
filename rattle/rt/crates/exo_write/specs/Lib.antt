@@ -1,0 +1,49 @@
+from Prim.Native.Nat use ℕ
+from RattleGenerated.Prelude use List, Some, drop, length, take, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, []
+from native.List use get_elem?
+from Rattle.core.specs.Text.Str.Pattern use NoneStarts, StartsWith
+
+-- Longest note path a write accepts, in bytes.
+abbrev pub max_path_bytes : ℕ
+max_path_bytes = 1024
+
+-- ASCII '/' .
+abbrev pub slash : ℕ
+slash = 47
+
+-- ASCII '.' , 'm', 'd', '-'.
+abbrev pub dot : ℕ
+dot = 46
+abbrev pub m_byte : ℕ
+m_byte = 109
+abbrev pub d_byte : ℕ
+d_byte = 100
+abbrev pub dash : ℕ
+dash = 45
+
+-- A note path that check_note_path may accept is non-empty, at most
+-- max_path_bytes long, relative, ends with ".md", and has no "..", ".",
+-- empty segment, or segment that starts with '-'. Look-alike `sources`
+-- and hidden directories are refused by the body and the tests.
+abbrev pub confined_note_path : List ℕ → Type 0
+confined_note_path bytes =
+    (0 < length bytes)
+    × (length bytes ≤ max_path_bytes)
+    × (get_elem? bytes 0 ≢ Some slash)
+    × (get_elem? bytes 0 ≢ Some dash)
+    × (take 3 bytes ≢ dot ∷ dot ∷ slash ∷ [])
+    × (take 2 bytes ≢ dot ∷ slash ∷ [])
+    × (NoneStarts (StartsWith (slash ∷ dot ∷ dot ∷ slash ∷ [])) bytes 0 (length bytes + 1))
+    × (NoneStarts (StartsWith (slash ∷ dot ∷ slash ∷ [])) bytes 0 (length bytes + 1))
+    × (NoneStarts (StartsWith (slash ∷ slash ∷ [])) bytes 0 (length bytes + 1))
+    × (NoneStarts (StartsWith (slash ∷ dash ∷ [])) bytes 0 (length bytes + 1))
+    × (drop (length bytes - 3) bytes ≡ dot ∷ m_byte ∷ d_byte ∷ [])
+
+-- One inserted run: the result is the original with inserted_len bytes put in
+-- at offset. Bytes before the offset and after the original's offset are unchanged.
+abbrev pub one_run : List ℕ → List ℕ → ℕ → ℕ → Type 0
+one_run original result offset inserted_len =
+    (offset ≤ length original)
+    × (length result ≡ length original + inserted_len)
+    × (take offset result ≡ take offset original)
+    × (drop (offset + inserted_len) result ≡ drop offset original)

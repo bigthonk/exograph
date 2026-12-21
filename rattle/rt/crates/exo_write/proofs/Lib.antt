@@ -1,0 +1,107 @@
+from RattleGenerated.Prelude use ThisTarget, [], ◌≤◌, ◌≡◌, ◌+◌
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.exo_write_rt.crate.needs use
+    core-insert_block-returns-clause-one_run-goal,
+    validate-check_note_path-returns-clause-confined-goal
+from Rattle.exo_write_rt.specs use confined_note_path, one_run
+from native.List use
+    drop, drop-append, drop-append_of_le, drop_left, get_elem?-eq-get_or as get_elem_get_or,
+    length, length-append, length-set, length-take, lengths, take, take-append,
+    take-append-drop, take-append_of_le, take_left, take_of_length-le
+from std.List use append-nil, append_assoc, ◌++◌
+from native.Nat use le_refl, min-eq_left
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (
+    auto,
+    with_powers,
+    with_elements,
+    at_set_other,
+    at_set_same,
+    get_elem_get_or,
+    length-set,
+    equal_appends,
+    take-append-drop,
+    take-append,
+    take-append_of_le,
+    drop-append,
+    drop-append_of_le,
+    take_of_length-le,
+    lengths,
+    take_left,
+    drop_left,
+)
+
+-- insert_block builds head ++ insert ++ tail, with head and tail the split of the
+-- original at the insertion offset.
+pub core-insert_block-returns-clause-one_run {𝓁} : core-insert_block-returns-clause-one_run-goal {𝓁}
+unfolding one_run
+core-insert_block-returns-clause-one_run known =
+    let offset = known.min-offset.result in
+    let original = known.args.original.now in
+    let head = known.split_at-head.result.0.now in
+    let tail = known.split_at-head.result.1.now in
+    let inserted = known.as_bytes.result.now in
+    let empty : known.with_capacity-bytes.result ≡ [] =
+        known.with_capacity-bytes.ensures.value in
+    let head_is : head ≡ take offset original = known.split_at-head.ensures.front in
+    let tail_is : tail ≡ drop offset original = known.split_at-head.ensures.rest in
+    let first_is : known.borrow-extend_from_slice.new
+          ≡ known.with_capacity-bytes.result ++ head =
+        equal_appends known.extend_from_slice.ensures.value in
+    let second_is : known.borrow-extend_from_slice-2.new
+          ≡ known.borrow-extend_from_slice.new ++ inserted =
+        equal_appends known.extend_from_slice-2.ensures.value in
+    let third_is : known.borrow-extend_from_slice-3.new
+          ≡ known.borrow-extend_from_slice-2.new ++ tail =
+        equal_appends known.extend_from_slice-3.ensures.value in
+    let whole : known.borrow-extend_from_slice-3.new
+          ≡ take offset original ++ (inserted ++ drop offset original) =
+        third_is
+        ∙ ap (λ rest. rest ++ tail) second_is
+        ∙ ap (λ rest. (rest ++ inserted) ++ tail) first_is
+        ∙ ap (λ rest. (rest ++ head) ++ inserted ++ tail) empty
+        ∙ append_assoc head inserted tail
+        ∙ ap (λ front. front ++ (inserted ++ tail)) head_is
+        ∙ ap (λ back. take offset original ++ (inserted ++ back)) tail_is in
+    let len_insert : known.len-10.result ≡ length inserted =
+        known.len-10.ensures.value ∙ ap length (sym known.as_bytes.ensures.same) in
+    let fits : offset ≤ length original = known.split_at-head.ensures.fits in
+    let prefix_len : length (take offset original) ≡ offset =
+        length-take offset original ∙ min-eq_left fits in
+    let prefix_ge : offset ≤ length (take offset original) =
+        subst (λ n. offset ≤ n) (sym prefix_len) (le_refl offset) in
+    let prefix_le : length (take offset original) ≤ offset =
+        subst (λ n. n ≤ offset) (sym prefix_len) (le_refl offset) in
+    let taken : take offset known.borrow-extend_from_slice-3.new ≡ take offset original =
+        ap (take offset) whole
+        ∙ take-append_of_le offset (take offset original)
+            (inserted ++ drop offset original) prefix_ge
+        ∙ take_of_length-le (take offset original) {i = offset} prefix_le in
+    let front_len : length (take offset original ++ inserted) ≡ offset + known.len-10.result =
+        length-append (take offset original) inserted
+        ∙ ap (λ n. n + length inserted) prefix_len
+        ∙ ap (λ n. offset + n) (sym len_insert) in
+    let dropped : drop (offset + known.len-10.result) known.borrow-extend_from_slice-3.new
+          ≡ drop offset original =
+        ap (drop (offset + known.len-10.result)) whole
+        ∙ ap (drop (offset + known.len-10.result))
+            (sym (append_assoc (take offset original) inserted (drop offset original)))
+        ∙ ap (λ n. drop n ((take offset original ++ inserted) ++ drop offset original))
+            (sym front_len)
+        ∙ drop_left (take offset original ++ inserted) (drop offset original) in
+    ( fits
+    , grind (whole, len_insert, lengths, take-append-drop offset original)
+    , taken
+    , dropped
+    )
+
+-- An accepted note path is non-empty, at most 1024 bytes, relative, ends with ".md",
+-- and has no "..", ".", empty segment, or segment that starts with '-'.
+pub validate-check_note_path-returns-clause-confined {𝓁} : validate-check_note_path-returns-clause-confined-goal {𝓁}
+unfolding confined_note_path
+validate-check_note_path-returns-clause-confined known = grind

@@ -1,0 +1,4 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+-- Loop invariants are filled in as the proved build names them.
