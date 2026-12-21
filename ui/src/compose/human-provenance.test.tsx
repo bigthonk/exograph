@@ -140,15 +140,18 @@ function writesModel(text: string): boolean {
 }
 
 /**
- * Files whose source could put a model on a write. `ui/src/search/grammar.ts` is
- * left out: its `model:` token is a read-only search facet, not a write.
+ * The one `model:` literal that is not a write: the search grammar's read-only
+ * `model:` facet. Only that literal is exempt; the rest of the file is still scanned.
  */
+const SEARCH_FACET = { file: '../search/grammar.ts', literal: "startsWith('model:')" };
+
+/** Files whose source could put a model on a write. */
 function writePathsWithModel(files: Record<string, string>): string[] {
   return Object.entries(files)
     .filter(([file, text]) => {
       if (file.startsWith('../api/')) return false;
-      if (file === '../search/grammar.ts') return false;
-      return writesModel(text);
+      const scanned = file === SEARCH_FACET.file ? text.replaceAll(SEARCH_FACET.literal, '') : text;
+      return writesModel(scanned);
     })
     .map(([file]) => file);
 }
@@ -186,5 +189,16 @@ describe('the code that writes', () => {
       './transport.ts': `${transport}\nconst leak = { model: 'example/model' };\n`,
     };
     expect(writePathsWithModel(planted)).toEqual(['./transport.ts']);
+  });
+
+  it('exempts only the search facet literal, not the rest of the grammar file', () => {
+    const grammar = sources[SEARCH_FACET.file];
+    if (grammar === undefined) throw new Error('missing search grammar');
+    expect(grammar).toContain(SEARCH_FACET.literal);
+    const planted = {
+      ...sources,
+      [SEARCH_FACET.file]: `${grammar}\nconst leak = { model: 'example/model' };\n`,
+    };
+    expect(writePathsWithModel(planted)).toEqual([SEARCH_FACET.file]);
   });
 });

@@ -60,4 +60,33 @@ describe('a trace page', () => {
     expect(refused.kind).toBe('refused');
     if (refused.kind === 'refused') expect(refused.message).toBe('The server answered 403.');
   });
+
+  it('treats a body cut off mid-read as a lost connection, so the drawer retries', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"events": ['));
+        controller.error(new TypeError('network error'));
+      },
+    });
+    const result = await fetchTracePage({
+      fetch: () => Promise.resolve(new Response(body, { status: 200 })),
+      getToken: () => 't',
+    });
+    expect(result.kind).toBe('lost');
+  });
+
+  it('still passes an abort through', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      fetchTracePage({
+        fetch: (_url, init) =>
+          init?.signal?.aborted
+            ? Promise.reject(new DOMException('aborted', 'AbortError'))
+            : Promise.resolve(new Response('{}')),
+        getToken: () => 't',
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+  });
 });

@@ -72,7 +72,9 @@ export async function fetchTracePage(options: TraceOptions = {}): Promise<TraceR
     return { kind: 'page', page };
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === 'AbortError') throw cause;
-    if (!(cause instanceof ApiError)) throw cause;
+    // A body cut off mid-read is not an ApiError; it is a dropped connection, and the
+    // drawer retries it with backoff like any other (spec 8.6).
+    if (!(cause instanceof ApiError)) return { kind: 'lost' };
     if (cause.status === 404) return { kind: 'missing' };
     if (cause.status === 401) return { kind: 'denied', token };
     if (cause.status === 403) return { kind: 'refused', message: cause.message };

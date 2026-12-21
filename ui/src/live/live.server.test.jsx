@@ -1,8 +1,9 @@
 // End to end against a real `exograph ui` server: a stdio call and an HTTP call
 // appear in the trace drawer within the 500 ms budget of design spec 8.6 and 12.
+// Opt in with EXOGRAPH_BIN=<path to an exograph binary built from this branch>.
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -20,43 +21,9 @@ import { LiveHost } from './LiveHost';
 import { createLiveSource } from './source';
 
 const BUDGET_MS = 500;
-const BIN =
-  process.env.EXOGRAPH_BIN ??
-  (process.env.CARGO_TARGET_DIR ? join(process.env.CARGO_TARGET_DIR, 'debug/exograph') : '');
 // Without a binary named the test is skipped; a binary named but missing is a failure,
 // so a wrong path cannot pass as a skip.
-const HAVE_BIN = Boolean(BIN);
-
-/**
- * A tools/call answer, from JSON or from an SSE `data:` line. The drawer records a
- * failed call too, so the test has to see that the call itself succeeded.
- * @param {unknown} frame
- * @param {string} label
- */
-function expectToolOk(frame, label) {
-  if (typeof frame !== 'object' || frame === null) throw new Error(`${label} returned no answer`);
-  if ('error' in frame && frame.error)
-    throw new Error(`${label} failed: ${JSON.stringify(frame.error)}`);
-  const result = 'result' in frame ? frame.result : undefined;
-  if (typeof result === 'object' && result !== null && 'isError' in result && result.isError) {
-    throw new Error(`${label} failed: ${JSON.stringify(result)}`);
-  }
-}
-
-/** @param {string} text */
-function jsonRpc(text) {
-  const trimmed = text.trim();
-  if (trimmed.startsWith('{')) return JSON.parse(trimmed);
-  // An SSE answer can open with an empty `data:` line that primes the stream.
-  for (const line of trimmed.split('\n')) {
-    if (!line.startsWith('data:')) continue;
-    const data = line.slice(5).trim();
-    if (!data) continue;
-    const frame = JSON.parse(data);
-    if (typeof frame === 'object' && frame !== null && 'id' in frame) return frame;
-  }
-  throw new Error(`no JSON-RPC answer in ${trimmed.slice(0, 200)}`);
-}
+const BIN = process.env.EXOGRAPH_BIN ?? '';
 
 const CONFIG = `schema = 2
 organisation = "larkspur"
@@ -75,17 +42,75 @@ title: Handbook
 - [fact] Deploys happen on Thursday #stated
 `;
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+function isObject(value) {
+  return typeof value === 'object' && value !== null;
+}
+
+/**
+ * The drawer records a failed call too, so the test has to see the call succeed.
+ * @param {unknown} frame
+ * @param {string} label
+ */
+function expectToolOk(frame, label) {
+  if (!isObject(frame)) throw new Error(`${label} returned no answer`);
+  if (frame['error']) throw new Error(`${label} failed: ${JSON.stringify(frame['error'])}`);
+  const result = frame['result'];
+  if (isObject(result) && result['isError']) {
+    throw new Error(`${label} failed: ${JSON.stringify(result)}`);
+  }
+}
+
+/**
+ * A JSON-RPC answer, from a JSON body or from the SSE `data:` lines of one.
+ * @param {string} text
+ * @returns {unknown}
+ */
+function jsonRpc(text) {
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{')) return JSON.parse(trimmed);
+  // An SSE answer can open with an empty `data:` line that primes the stream.
+  for (const line of trimmed.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    const data = line.slice(5).trim();
+    if (!data) continue;
+    const frame = JSON.parse(data);
+    if (isObject(frame) && 'id' in frame) return frame;
+  }
+  throw new Error(`no JSON-RPC answer in ${trimmed.slice(0, 200)}`);
+}
+
 /** @type {import('node:child_process').ChildProcess[]} */
 const children = [];
 /** @type {string | undefined} */
 let rootDir;
 
-afterEach(() => {
-  for (const child of children.splice(0)) {
+/**
+ * Stops a server and waits for it to exit, so that it no longer writes under the root.
+ * @param {import('node:child_process').ChildProcess} child
+ * @returns {Promise<void>}
+ */
+function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const kill = setTimeout(() => {
+      child.kill('SIGKILL');
+    }, 2_000);
+    child.once('exit', () => {
+      clearTimeout(kill);
+      resolve();
+    });
     child.kill('SIGTERM');
-  }
+  });
+}
+
+afterEach(async () => {
+  await Promise.all(children.splice(0).map(stop));
   if (rootDir) {
-    rmSync(rootDir, { recursive: true, force: true });
+    rmSync(rootDir, { recursive: true, force: true, maxRetries: 3 });
     rootDir = undefined;
   }
 });
@@ -96,7 +121,7 @@ afterEach(() => {
  */
 function run(args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(BIN, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk) => {
@@ -109,11 +134,11 @@ function run(args) {
     child.on('close', (code) => {
       resolve({ code: code ?? 1, stdout, stderr });
     });
-    child.stdin.end();
   });
 }
 
 /**
+ * Resolves with the first stderr line `match` accepts, as a server prints its address.
  * @param {import('node:child_process').ChildProcess} child
  * @param {(line: string) => string | undefined} match
  * @returns {Promise<string>}
@@ -155,18 +180,17 @@ async function startUi(root) {
     const at = line.indexOf(marker);
     return at === -1 ? undefined : line.slice(at + marker.length).trim();
   });
-  const split = link.split('/#token=');
-  const baseUrl = split[0];
-  const token = split[1];
+  const [baseUrl, token] = link.split('/#token=');
   if (!baseUrl || !token) throw new Error('UI link was not a token link');
   return { baseUrl, token };
 }
 
+/** An agent on `exograph serve` over stdio. */
 class StdioAgent {
   /** @param {string} root */
   constructor(root) {
     this.nextId = 1;
-    /** @type {Map<number, (value: unknown) => void>} */
+    /** @type {Map<number, { resolve: (frame: unknown) => void, reject: (error: Error) => void }>} */
     this.pending = new Map();
     this.child = spawn(
       BIN,
@@ -176,10 +200,18 @@ class StdioAgent {
     children.push(this.child);
     const out = this.child.stdout;
     if (!out) throw new Error('stdio server stdout is closed');
-    const lines = createInterface({ input: out });
-    lines.on('line', (line) => {
+    createInterface({ input: out }).on('line', (line) => {
       const frame = JSON.parse(line);
-      if (typeof frame.id === 'number') this.pending.get(frame.id)?.(frame);
+      if (!isObject(frame) || typeof frame['id'] !== 'number') return;
+      this.pending.get(frame['id'])?.resolve(frame);
+      this.pending.delete(frame['id']);
+    });
+    // A server that dies fails its pending calls at once instead of at the timeout.
+    this.child.on('exit', (code) => {
+      for (const { reject } of this.pending.values()) {
+        reject(new Error(`stdio server exited ${String(code)}`));
+      }
+      this.pending.clear();
     });
   }
 
@@ -191,12 +223,13 @@ class StdioAgent {
   /**
    * @param {string} method
    * @param {unknown} params
+   * @returns {Promise<unknown>}
    */
   request(method, params) {
     const id = this.nextId;
     this.nextId += 1;
-    return new Promise((resolve) => {
-      this.pending.set(id, resolve);
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
       this.send({ jsonrpc: '2.0', id, method, params });
     });
   }
@@ -220,6 +253,7 @@ class StdioAgent {
 }
 
 /**
+ * Starts `exograph serve --http` and resolves with its host:port.
  * @param {string} root
  * @returns {Promise<string>}
  */
@@ -244,6 +278,7 @@ async function startHttp(root) {
  * @param {string} token
  * @param {string | undefined} session
  * @param {unknown} message
+ * @returns {Promise<{ session: string | undefined, text: string }>}
  */
 async function mcpPost(addr, token, session, message) {
   /** @type {Record<string, string>} */
@@ -296,24 +331,26 @@ function renderLive(baseUrl, token) {
 }
 
 describe('the live drawer against a real UI server', () => {
-  it.skipIf(!HAVE_BIN)(
+  it.skipIf(!BIN)(
     'shows a stdio call and an HTTP call in under 500 ms',
     async () => {
       if (!existsSync(BIN)) throw new Error(`no exograph binary at ${BIN}`);
-      rootDir = mkdtempSync(join(tmpdir(), 'i34-live-'));
-      mkdirSync(join(rootDir, 'vaults/org'), { recursive: true });
-      writeFileSync(join(rootDir, 'exograph.toml'), CONFIG);
-      writeFileSync(join(rootDir, 'vaults/org/handbook.md'), NOTE);
-      const synced = await run(['sync', '--root', rootDir, '--no-fetch']);
+      const root = mkdtempSync(join(tmpdir(), 'i34-live-'));
+      rootDir = root;
+      mkdirSync(join(root, 'vaults/org'), { recursive: true });
+      writeFileSync(join(root, 'exograph.toml'), CONFIG);
+      writeFileSync(join(root, 'vaults/org/handbook.md'), NOTE);
+      const synced = await run(['sync', '--root', root, '--no-fetch']);
       expect(synced.code, synced.stderr).toBe(0);
 
-      const ui = await startUi(rootDir);
+      const ui = await startUi(root);
       renderLive(ui.baseUrl, ui.token);
       const user = userEvent.setup();
       await user.click(await screen.findByRole('button', { name: /trace/i }));
       await screen.findByText('No calls yet. Live firing starts when an agent uses this memory.');
 
-      const agent = new StdioAgent(rootDir);
+      // The budget runs from the call finishing to the drawer showing it (spec 12).
+      const agent = new StdioAgent(root);
       await agent.start();
       const searched = await agent.call('search', { query: 'Thursday', scope: ['notes'] });
       expectToolOk(searched, 'stdio search');
@@ -329,16 +366,17 @@ describe('the live drawer against a real UI server', () => {
         'credential',
         'issue',
         '--root',
-        rootDir,
+        root,
         '--as',
         'agent:alice-assistant',
       ]);
       expect(issued.code, issued.stderr).toBe(0);
       const credential = JSON.parse(issued.stdout);
-      if (!credential.token) throw new Error('credential issue printed no token');
+      const token = isObject(credential) ? credential['token'] : undefined;
+      if (typeof token !== 'string') throw new Error('credential issue printed no token');
 
-      const httpAddr = await startHttp(rootDir);
-      const init = await mcpPost(httpAddr, credential.token, undefined, {
+      const httpAddr = await startHttp(root);
+      const init = await mcpPost(httpAddr, token, undefined, {
         jsonrpc: '2.0',
         id: 1,
         method: 'initialize',
@@ -348,11 +386,11 @@ describe('the live drawer against a real UI server', () => {
           clientInfo: { name: 'live-http', version: '0.2' },
         },
       });
-      await mcpPost(httpAddr, credential.token, init.session ?? undefined, {
+      await mcpPost(httpAddr, token, init.session, {
         jsonrpc: '2.0',
         method: 'notifications/initialized',
       });
-      const read = await mcpPost(httpAddr, credential.token, init.session ?? undefined, {
+      const read = await mcpPost(httpAddr, token, init.session, {
         jsonrpc: '2.0',
         id: 2,
         method: 'tools/call',
@@ -360,6 +398,7 @@ describe('the live drawer against a real UI server', () => {
       });
       expectToolOk(jsonRpc(read.text), 'HTTP read');
       const httpAt = performance.now();
+      // The drawer follows the newest session, so the stdio search row is gone here.
       await waitFor(() => {
         expect(log).toHaveTextContent('read');
         expect(log).toHaveTextContent('handbook');

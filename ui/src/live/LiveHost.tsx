@@ -8,9 +8,7 @@ import { useLocation } from 'react-router';
 import { readToken } from '../api/token';
 import { useSession } from '../app/session-context';
 import { useKeyboard } from '../keyboard/context';
-import { isCharacterKey } from '../keyboard/keys';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
-import { useOverlay } from '../keyboard/useOverlay';
 import { liveBackendServed } from './source';
 import { TraceDrawer } from './TraceDrawer';
 import type { LiveEvent, LiveSource } from './types';
@@ -24,12 +22,11 @@ export function LiveHost({
   onSelect?: (event: LiveEvent) => void;
 }) {
   const { signOut } = useSession();
-  const { characterKeys } = useKeyboard();
+  const { overlayOpen } = useKeyboard();
   const { pathname } = useLocation();
   const served = source !== undefined || liveBackendServed();
   const trace = useLiveTrace(served ? source : undefined);
   const [open, setOpen] = useState(false);
-  useOverlay(open);
   const toggle = useCallback(() => {
     setOpen((value) => !value);
   }, []);
@@ -45,27 +42,23 @@ export function LiveHost({
       : {},
   );
 
+  // The drawer is docked, not modal: it registers no overlay, so the frame's and the
+  // view's keys keep working while it is open (spec 8.6: the atlas stays usable).
+  // Escape closes the topmost overlay first (spec 6). An open dialog is above the
+  // drawer and keeps Escape; otherwise the drawer takes it, in the capture phase,
+  // before a view's own Escape clears its selection.
   useEffect(() => {
-    if (!open) return;
+    if (!open || overlayOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setOpen(false);
-        return;
-      }
-      // useOverlay quiets the frame's character keys, including the t that opened
-      // the drawer. The spec still toggles the drawer with t on the atlas.
-      if (event.key === 't' && characterKeys && onAtlas && isCharacterKey(event)) {
-        event.preventDefault();
-        setOpen(false);
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(false);
     };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
-  }, [open, characterKeys, onAtlas]);
+  }, [open, overlayOpen]);
 
   useEffect(() => {
     if (trace.status !== 'denied') return;

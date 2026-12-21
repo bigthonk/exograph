@@ -1,13 +1,15 @@
 // The trace drawer in the signed-in frame: design spec 8.6, 9, 11 and 13.8.
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionProvider } from '../app/session';
-import { KeyboardContext } from '../keyboard/context';
+import { KeyboardContext, useKeyboard } from '../keyboard/context';
+import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { useOverlay } from '../keyboard/useOverlay';
 import { fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { createFixtureSource, finishedCall, FIXTURE_EVENTS } from './fixture';
@@ -37,15 +39,51 @@ function FrameKeyboard({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * A view behind the drawer, as the atlas is: a character key of its own, an Escape that
+ * clears its selection, and a dialog it can open.
+ */
+function View({ onKey, onEscape }: { onKey: () => void; onEscape: () => void }) {
+  const { overlayOpen } = useKeyboard();
+  const [dialog, setDialog] = useState(false);
+  useOverlay(dialog);
+  useCharacterKeys({
+    l: onKey,
+    d: () => {
+      setDialog(true);
+    },
+  });
+  useEffect(() => {
+    if (overlayOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      onEscape();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [overlayOpen, onEscape]);
+  return (
+    <>
+      <p>{overlayOpen ? 'overlay open' : 'no overlay'}</p>
+      {dialog ? <div role="dialog" aria-modal="true" aria-label="A view dialog" /> : null}
+    </>
+  );
+}
+
 function renderHost(
   source: LiveSource | null = createFixtureSource({ delayMs: 0, gapMs: 0 }),
   path = '/atlas',
+  view?: ReactNode,
 ) {
   render(
     <ThemeProvider>
       <SessionProvider client={fakeClient()}>
         <MemoryRouter initialEntries={[path]}>
           <FrameKeyboard>
+            {view}
             <LiveHost {...(source ? { source } : {})} />
           </FrameKeyboard>
         </MemoryRouter>
@@ -175,6 +213,44 @@ describe('the live trace drawer', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /trace/i })).toBeInTheDocument();
+  });
+
+  it('leaves the view keys working while open: it is docked, not a dialog', async () => {
+    const user = userEvent.setup();
+    const onKey = vi.fn();
+    const onEscape = vi.fn();
+    renderHost(undefined, '/atlas', <View onKey={onKey} onEscape={onEscape} />);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    expect(await screen.findByRole('log', { name: 'Live trace' })).toBeInTheDocument();
+    expect(screen.getByText('no overlay')).toBeInTheDocument();
+    await user.keyboard('l');
+    expect(onKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes Escape before the view behind it, with focus anywhere', async () => {
+    const user = userEvent.setup();
+    const onEscape = vi.fn();
+    renderHost(undefined, '/atlas', <View onKey={() => undefined} onEscape={onEscape} />);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await screen.findByRole('log', { name: 'Live trace' });
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('log', { name: 'Live trace' })).not.toBeInTheDocument();
+    expect(onEscape).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    expect(onEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves Escape to a dialog open above it', async () => {
+    const user = userEvent.setup();
+    renderHost(undefined, '/atlas', <View onKey={() => undefined} onEscape={() => undefined} />);
+    await user.click(await screen.findByRole('button', { name: /trace/i }));
+    await screen.findByRole('log', { name: 'Live trace' });
+    (document.activeElement as HTMLElement | null)?.blur();
+    await user.keyboard('d');
+    expect(await screen.findByRole('dialog', { name: 'A view dialog' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('log', { name: 'Live trace' })).toBeInTheDocument();
   });
 
   it('keeps the latest session when older calls belong to another one', async () => {
