@@ -6,9 +6,8 @@
 //! regular expression with no literal run), every text file in scope is read and
 //! checked. [`SearchStats::fallback`] says so.
 //!
-//! Plain Rattle, total. `collect` reads contents through `BlobSource::read`, which may
-//! do IO, so it is `#[unconfined]`; it is total relative to the `Source` and
-//! `BlobSource` it is given (their methods are total by their traits). `annotate`,
+//! Plain Rattle, total and confined. `collect` reads contents through the `Source` and
+//! `BlobSource` it is given, whose trait methods are confined and total. `annotate`,
 //! `definition_line` and `span_of` are total too. `plan::plan`,
 //! `TrigramIndex::candidates` and `exo_text_rt`'s `IndexError` `Debug` (printed when the
 //! index cannot be read) are total. Ranking rows and verification types
@@ -189,7 +188,6 @@ pub fn annotate(
 
 /// Every verified match of `query` in the commit of `index`, unranked. `matcher` is
 /// the query's pattern, compiled ([`Matcher::new`]).
-#[unconfined]
 pub fn collect<S: Source, B: BlobSource>(
     index: &mut CodeIndex<S>,
     source: &mut B,
