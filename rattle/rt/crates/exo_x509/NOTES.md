@@ -36,7 +36,8 @@ go through `exo_rsa_rt` and `exo_ecdsa_rt` (which hash with `exo_hash_rt` and
     signature whose whole encoding equals the outer one, `c.issuer` and `c.subject` as
     the whole encodings of their SEQUENCEs, a validity of two values whose times are
     `c.not_before` and `c.not_after` (exo_der_rt's `specs.time`: UTCTime or
-    GeneralizedTime in RFC 5280's forms, as Unix seconds; since #132), the public key
+    GeneralizedTime in RFC 5280's forms, as Unix seconds, from the contract that #132
+    gave exo_der_rt's `time`), the public key
     (`KeyIs`: rsaEncryption with NULL parameters and an RSAPublicKey of two
     non-negative INTEGERs whose magnitudes are `n` and `e`; id-ecPublicKey on P-256 or
     P-384 with the point as it is; anything else is `Unsupported`), the optional
