@@ -59,14 +59,14 @@ pub fn twin_map(map: &exo_json_rt::Map) -> exo_json::Map {
 /// The twin's error as `exo_mcp_rt`'s, field by field.
 #[unconfined]
 #[partial]
-pub fn rt_error(error: &exo_mcp::ToolError) -> exo_mcp_rt::error::ToolError {
-    exo_mcp_rt::error::ToolError { code: error.code.clone(), message: error.message.clone(), extra: rt_map(&error.extra) }
+pub fn rt_error(error: &exo_mcp::ToolError) -> exo_mcp_rt::ToolError {
+    exo_mcp_rt::ToolError { code: error.code.clone(), message: error.message.clone(), extra: rt_map(&error.extra) }
 }
 
 /// `exo_mcp_rt`'s error as the twin's, field by field.
 #[unconfined]
 #[partial]
-pub fn twin_error(error: &exo_mcp_rt::error::ToolError) -> exo_mcp::ToolError {
+pub fn twin_error(error: &exo_mcp_rt::ToolError) -> exo_mcp::ToolError {
     let mut out = exo_mcp::ToolError::new(&error.code, &error.message);
     out.extra = twin_map(&error.extra);
     out

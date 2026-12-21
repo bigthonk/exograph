@@ -172,7 +172,7 @@ impl<'a> crate::Executor for Twin<'a> {
         validated: &exo_json_rt::Map,
         given: &exo_json_rt::Map,
         _request: &crate::request::Request,
-    ) -> Result<exo_json_rt::Value, exo_mcp_rt::error::ToolError> {
+    ) -> Result<exo_json_rt::Value, exo_mcp_rt::ToolError> {
         let validated = crate::tests::twin_map(validated);
         let given = crate::tests::twin_map(given);
         match self.tools.run(tool, &validated, &given, None, None, self.root, self.config) {
@@ -1067,12 +1067,11 @@ fn the_word_rules_agree_with_exo_text_at_their_bounds() {
     }
 }
 
-/// `error::mcp_text` on an `exo_mcp_rt` error with the twin error's fields.
+/// `error::executor_text` on the `exo_mcp_rt` error with the twin error's fields.
 #[unconfined]
 #[partial]
 fn native_mcp_text(error: &exo_mcp::ToolError) -> String {
-    let exo_mcp_rt::error::ToolError { code, message, extra } = rt_error(error);
-    crate::error::mcp_text(code, message, extra)
+    crate::error::executor_text(&rt_error(error))
 }
 
 #[unconfined]
@@ -1103,6 +1102,14 @@ fn an_executor_error_prints_as_exo_mcp_prints_it() {
             .with("index", Value::from(7u64)),
     );
     errors.push(exo_mcp::ToolError::invalid(&long, "x"));
+    // Byte 4096 inside a character, so that the cut walks back to a boundary: one
+    // byte before a run of three-byte and of four-byte characters, in each text the
+    // cut shortens.
+    for text in [format!("a{}", "€".repeat(100_000)), format!("ab{}", "😀".repeat(70_000))] {
+        errors.push(exo_mcp::ToolError::new("refused", &text));
+        errors.push(exo_mcp::ToolError::invalid(&text, "x"));
+        errors.push(exo_mcp::ToolError::new("refused", "m").with("reason", Value::from(text.as_str())));
+    }
     for error in &errors {
         let twin = exo_json::to_string(&error.to_json());
         assert!(twin.len() <= crate::error::ANSWER_MAX_BYTES, "{}", error.code);

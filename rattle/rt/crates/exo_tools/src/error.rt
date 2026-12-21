@@ -3,7 +3,6 @@
 //! come from what the shell reads.
 
 use crate::doc::{push_u64, write_escaped};
-use exo_json_rt::{Map as JsonMap, Value as JsonValue};
 
 /// The most bytes of compact JSON one answer holds (contract 3.2).
 pub const ANSWER_MAX_BYTES: usize = 262_144;
@@ -126,98 +125,10 @@ pub fn with_number(before: &str, n: u64, after: &str) -> String {
     text
 }
 
-/// The error answer of an `exo_mcp_rt::error::ToolError` with these fields, which the
-/// executor returns: what its `ToolError::to_json` prints, keys sorted, with its cut to
-/// [`ANSWER_MAX_BYTES`] (message, field and reason shortened, then `candidates` losing
-/// its tail), then [`capped`]. Written here over `exo_json_rt`: `exo_mcp_rt`'s root is in
-/// the Rust dialect, so confined code may neither call its functions nor drop its
-/// values, and [`crate::run`] takes the error apart instead.
-pub fn mcp_text(code: String, message: String, extra: JsonMap) -> String
+/// The error answer of the executor's error: what `exo_mcp_rt`'s `ToolError::to_json`
+/// gives (keys sorted, cut as the twin cuts it), printed, then [`capped`].
+pub fn executor_text(error: &exo_mcp_rt::ToolError) -> String
     ensures bounded { length result ≤ 262144 }
 {
-    let mut members = JsonMap::new();
-    let _code = members.insert("code", code);
-    let _message = members.insert("message", message);
-    for i in 0..extra.len() {
-        match extra.entry(i) {
-            Some((key, value)) => {
-                let _old = members.insert(key, value.clone());
-            }
-            None => {}
-        }
-    }
-    let mut outer = JsonMap::new();
-    let _error = outer.insert("error", JsonValue::Object(members));
-    let mut body = JsonValue::Object(outer);
-    body.sort_all_keys();
-    bound_body(&mut body);
-    capped(exo_json_rt::to_string(&body))
-}
-
-/// The bytes of `body` as compact JSON.
-fn size_of(body: &JsonValue) -> usize {
-    exo_json_rt::to_string(body).len()
-}
-
-/// `exo_mcp`'s cut of an error body over the cap.
-fn bound_body(body: &mut JsonValue) {
-    if size_of(body) <= ANSWER_MAX_BYTES {
-        return;
-    }
-    shorten_member(body, "message");
-    shorten_member(body, "field");
-    shorten_member(body, "reason");
-    let mut over = size_of(body).saturating_sub(ANSWER_MAX_BYTES);
-    if over == 0 {
-        return;
-    }
-    let members = match body.get_mut("error") {
-        Some(members) => members,
-        None => return,
-    };
-    let candidates = match members.get_mut("candidates") {
-        Some(JsonValue::Array(candidates)) => candidates,
-        _ => return,
-    };
-    let count = candidates.len();
-    for _ in 0..count {
-        if over == 0 {
-            break;
-        }
-        match candidates.pop() {
-            Some(gone) => over = over.saturating_sub(size_of(&gone).saturating_add(1)),
-            None => break,
-        }
-    }
-}
-
-/// Shortens the string member `key` of the body's `error` object, if it is one.
-fn shorten_member(body: &mut JsonValue, key: &str) {
-    let members = match body.get_mut("error") {
-        Some(members) => members,
-        None => return,
-    };
-    match members.get_mut(key) {
-        Some(JsonValue::String(text)) => shorten_text(text),
-        _ => {}
-    }
-}
-
-/// Cuts a text to the last character boundary at or before [`ERROR_TEXT_KEEPS`] bytes
-/// and adds `...`; a text that fits is left alone.
-fn shorten_text(text: &mut String) {
-    if text.len() <= ERROR_TEXT_KEEPS {
-        return;
-    }
-    let mut at = ERROR_TEXT_KEEPS;
-    // A character has at most four bytes.
-    for _ in 0..4 {
-        if at > 0 && !text.is_char_boundary(at) {
-            at -= 1;
-        }
-    }
-    if text.is_char_boundary(at) {
-        text.truncate(at);
-    }
-    text.push_str("...");
+    capped(exo_json_rt::to_string(&error.to_json()))
 }

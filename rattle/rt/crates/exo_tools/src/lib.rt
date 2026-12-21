@@ -14,7 +14,8 @@
 //!    Its values are `exo_json_rt`'s and its errors `exo_mcp_rt`'s. The executor is
 //!    the twin's index layer (`store`, `sync`, the sibling crates), which issue #10
 //!    leaves in the Rust-dialect crates, so the impl that wraps it is `#[unconfined]`
-//!    and `#[partial]`; nothing in this crate is.
+//!    and `#[partial]`. Nothing in this crate is, but [`run`] does what its executor
+//!    does.
 //! 3. [`fit::finish`] (total): keys sorted, the answer cut to the contract's cap and
 //!    printed. [`run`] returns that text, or an error answer's text, and either is
 //!    at most `ANSWER_MAX_BYTES` bytes.
@@ -125,7 +126,7 @@ pub trait Executor {
         validated: &exo_json_rt::Map,
         given: &exo_json_rt::Map,
         request: &Request,
-    ) -> Result<exo_json_rt::Value, exo_mcp_rt::error::ToolError>;
+    ) -> Result<exo_json_rt::Value, exo_mcp_rt::ToolError>;
 }
 
 /// One call through the three stages, as the JSON text that leaves: `Ok` holds the
@@ -133,7 +134,9 @@ pub trait Executor {
 /// The executor runs only for a call that [`handle`] accepted. Either text is at most
 /// `ANSWER_MAX_BYTES` bytes: an answer is [`fit::finish`]'s, an error answer is
 /// [`ToolError::to_text`]'s, or the executor's as `exo_mcp_rt` prints it
-/// ([`error::mcp_text`]). Total, given an executor that returns.
+/// ([`error::executor_text`]). Proved total and confined relative to the trait's
+/// signature: an impl that reads the index makes the call do IO and may keep it from
+/// returning, and when it returns, the bound holds.
 pub fn run<E: Executor>(
     executor: &mut E,
     catalog: &Catalog,
@@ -156,9 +159,7 @@ pub fn run<E: Executor>(
     };
     let answer = match executor.execute(tool, &map, arguments, &validated.request) {
         Ok(answer) => answer,
-        Err(exo_mcp_rt::error::ToolError { code, message, extra }) => {
-            return Some(Err(error::mcp_text(code, message, extra)));
-        }
+        Err(e) => return Some(Err(error::executor_text(&e))),
     };
     let mut doc = Doc::new();
     let root = from_value(&answer, &mut doc, 0);
@@ -265,17 +266,12 @@ pub fn to_value(doc: &Doc, at: usize, depth: usize) -> exo_json_rt::Value {
 }
 
 /// A native error as `exo_mcp_rt`'s.
-pub fn to_mcp(error: &ToolError) -> exo_mcp_rt::error::ToolError {
-    let mut extra = exo_json_rt::Map::new();
+pub fn to_mcp(error: &ToolError) -> exo_mcp_rt::ToolError {
+    let out = exo_mcp_rt::ToolError::new(error.code.as_str(), error.message.as_str());
     match &error.field {
-        Some(field) => {
-            let _old = extra.insert("field", field.as_str());
-        }
-        None => {}
+        Some(field) => out.with("field", exo_json_rt::Value::from(field.as_str())),
+        None => out,
     }
-    // A literal, not `ToolError::new`: `exo_mcp_rt`'s root is in the Rust dialect, so
-    // confined code may not call its functions.
-    exo_mcp_rt::error::ToolError { code: error.code.clone(), message: error.message.clone(), extra }
 }
 
 /// The first 16 hex digits of the SHA-256 of `bytes`: a digest of a cursor's scope.

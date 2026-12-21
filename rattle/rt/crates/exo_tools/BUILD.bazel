@@ -18,8 +18,9 @@ rattle_library(
         "@rattle//library/std",
         # The end of lib.rt: exo_json_rt values to and from the arena, exo_mcp_rt's
         # error type at the executor seam, and exo_hash_rt for the digests of a
-        # cursor's scope. All native, so that code is total; the executor that reads
-        # the index is the only part left in the Rust dialect, and lives with its impl.
+        # cursor's scope. All plain and total, so that code is too; the executor that
+        # reads the index is the only part left in the Rust dialect, and its impl lives
+        # with whoever plugs it in.
         "//rt/crates/exo_hash:exo_hash_rt",
         "//rt/crates/exo_json:exo_json_rt",
         "//rt/crates/exo_mcp:exo_mcp_rt",
