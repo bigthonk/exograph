@@ -3792,6 +3792,18 @@ fn build_agrees_with_the_twin() {
     reversed[0].notes.reverse();
     reversed[1].notes.reverse();
     build_agrees(&config, &reversed);
+    match (
+        build::build(&config, &native_inputs(&rich)),
+        build::build(&config, &native_inputs(&reversed)),
+    ) {
+        (Ok(forward), Ok(backward)) => {
+            assert!(bytes_eq(
+                &crate::codec::encode(&forward),
+                &crate::codec::encode(&backward),
+            ));
+        }
+        _ => assert!(false),
+    }
 
     // A removed note, a log with its last write dropped, an oversize path, and a
     // vault that goes: each index is the index of building the edited vaults anew.

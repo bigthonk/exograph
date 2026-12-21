@@ -247,7 +247,8 @@ differential tests against `//rust/crates/exo_notes`:
 - `build` and `World` agree with the twin on an empty input, two vaults, and a
   rich input with writes, read lines, a negative write time and a note over the
   size limit. The encoded indexes and the tables match. Vaults and notes given
-  in the other order build the same index. After an edit, a removed note, a
+  in the other order build the same index, and the reversed input's native
+  index is the forward index. After an edit, a removed note, a
   shortened log, an oversize path and a removed vault, the world's index is the
   twin's build of the edited vaults, and the world's documents, titles and note
   bytes match the twin world's. A note set to oversize bytes, and an oversize
