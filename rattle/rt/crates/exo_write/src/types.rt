@@ -175,10 +175,23 @@ pub fn same_author(a: &Author, b: &Author) -> bool {
         && same_origin(a.origin, b.origin)
 }
 
+/// A copy of an optional text.
+#[total]
+pub(crate) fn copy_text(value: &Option<String>) -> Option<String>
+    ensures { result ≡ value.now }
+{
+    match value {
+        Some(v) => Some(String::from(v.as_str())),
+        None => None,
+    }
+}
+
 /// The part of `identity` after its first `:`, or all of it.
 #[total]
-fn name_of(identity: &str) -> &str {
-    match identity.split_once(':') {
+fn name_of(identity: &str) -> &str
+    ensures { result.now ≡ specs.name_part identity.now }
+{
+    match identity.split_once(":") {
         Some((_, name)) => name,
         None => identity,
     }
@@ -187,7 +200,9 @@ fn name_of(identity: &str) -> &str {
 impl Author {
     /// The actor's name without its kind: the name on a line's stamp.
     #[total]
-    pub fn actor_name(&self) -> &str {
+    pub fn actor_name(&self) -> &str
+        ensures { result.now ≡ specs.name_part self.now.actor }
+    {
         name_of(&self.actor)
     }
 

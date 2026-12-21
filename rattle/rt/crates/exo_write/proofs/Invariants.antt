@@ -9,12 +9,13 @@ from Rattle.exo_write_rt.crate.given use
     skeleton-looks_hidden-given, chars-any_unsafe_in_a_line-given, chars-any_unsafe_in_a_path-given,
     validate-split_bytes-given, validate-is_resolved-given, validate-check_note_path-given, validate-shown-given,
     validate-count_matches-given, insert-rendered-given, core-is_old_with_runs_inserted-given,
-    core-insert_block-given,
+    core-insert_block-given, authors-owners_line-given,
     logline-grown-given, store-impl-RootState-new-given, writelog-impl-LineReader-R-fill-given,
     writelog-impl-LineReader-R-next_line-given, logjson-impl-Reader-a-after_space-given, logjson-impl-Reader-a-hex4-given, logjson-impl-Reader-a-ident-given, logjson-impl-Reader-a-skip_digits-given, logjson-impl-Reader-a-skip_string_body-given, logjson-impl-Reader-a-string_body-given, logjson-impl-Reader-a-strings-given, logjson-impl-Reader-a-tools-given, logjson-impl-Reader-a-u64-given, logjson-impl-Reader-a-list-given, logjson-impl-Reader-a-record-given, logjson-impl-Reader-a-skip_value-given
 from Rattle.exo_write_rt.specs use
     in_ranges, mapped_to, sources_from, hidden, any_unsafe_line, any_unsafe_path, characters_of, IsUtf8,
-    split_slash, split_from, any_bad, any_dash, any_hidden, rendered
+    split_slash, split_from, any_bad, any_dash, any_hidden, rendered, owners_text, owners_from,
+    map_entries
 from std.List use ◌++◌
 
 -- What is left of the table answers as all of it does: no range or key passed so far
@@ -68,6 +69,14 @@ validate-split_bytes = record {
 abbrev pub validate-is_resolved {𝓁} : validate-is_resolved-given {𝓁, _}
 validate-is_resolved = record {
   loop-s = λ now. any_bad now.segs ≡ any_bad now.s-iterator;
+}
+
+-- What is left of the chain, after the line so far, gives the whole line.
+abbrev pub authors-owners_line {𝓁} : authors-owners_line-given {𝓁, _}
+authors-owners_line = record {
+  loop-id = λ now.
+    owners_text now.chain.now (map_entries now.owners.now)
+      ≡ owners_from now.out now.id-iterator (map_entries now.owners.now);
 }
 
 abbrev pub validate-check_note_path {𝓁} : validate-check_note_path-given {𝓁, _}
