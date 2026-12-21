@@ -2,8 +2,9 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
-from Rattle.core.specs.Traits.Cmp use text_eq
+    Bool, List, None, Option, Some, [], cond, eqb, false, ltb, not, true, ℕ, ◌&&◌, ◌||◌, ◌∷◌, ◌≡◌
+from Rattle.core.specs.Traits.Cmp use is_lt, text_cmp, text_eq
+from std.Option use some
 from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId, vault_id-VaultKind as VaultKind
 use Rattle.exo_access_rt.types as types
 
@@ -24,3 +25,32 @@ has (x ∷ xs) v = same v x || has xs v
 -- Every vault of the first list is in the second.
 abbrev pub Sub : List VaultId → List VaultId → Type 0
 Sub xs ys = (v : VaultId) → has xs v ≡ true → has ys v ≡ true
+
+-- `vault_lt`: by kind, then by name.
+abbrev pub lt : VaultId → VaultId → Bool
+lt a b = cond (eqb (rank a.kind) (rank b.kind)) (is_lt (some (text_cmp a.name b.name))) (ltb (rank a.kind) (rank b.kind))
+
+-- Every vault of the list comes after `x`.
+abbrev pub all_after : VaultId → List VaultId → Bool
+all_after _ [] = true
+all_after x (y ∷ ys) = lt x y && all_after x ys
+
+-- In order and strictly so, and so no vault twice: how `Reach` keeps its lists.
+abbrev pub sorted : List VaultId → Bool
+sorted [] = true
+sorted (x ∷ xs) = all_after x xs && sorted xs
+
+-- Every vault of the list comes before `v`.
+abbrev pub all_before : List VaultId → VaultId → Bool
+all_before [] _ = true
+all_before (y ∷ ys) v = lt y v && all_before ys v
+
+-- The list does not start with a vault before `v`: where `insert_sorted` stops.
+abbrev pub stops_at : List VaultId → VaultId → Bool
+stops_at [] _ = true
+stops_at (y ∷ _) v = not (lt y v)
+
+-- No vault twice (by `same`): what a sorted list keeps (`sorted_no_twice`).
+abbrev pub no_twice : List VaultId → Bool
+no_twice [] = true
+no_twice (x ∷ xs) = not (has xs x) && no_twice xs

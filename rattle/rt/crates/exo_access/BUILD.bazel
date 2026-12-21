@@ -9,7 +9,10 @@ rattle_library(
         "//rust/crates/exo_hash",
     ],
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//rt/crates/exo_hash:exo_hash_rt",
+        "@rattle//library/std",
+    ],
 )
 
 # Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).

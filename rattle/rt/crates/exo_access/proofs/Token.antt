@@ -1,0 +1,46 @@
+-- A new credential's id: the hex of six bytes is twelve lowercase hex digits, so an
+-- `is_id`. `hex_encode`'s clause `round_trip` (`exo_hash_rt`) says that its text decodes
+-- to the bytes, and decoding accepts only lowercase digits, two a byte.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Token ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, None, Option, Some, [], refl, true, ℕ, ◌*◌, ◌+◌, ◌∷◌, ◌≡◌
+from Rattle.exo_hash_rt.specs.Hex use all_digits, cons_byte, is_digit, unhex, val
+from Rattle.exo_access_rt.specs.Token use is_id
+from native.List use length
+from Rattle.exo_access_rt.crate.needs use token-format_token-returns-clause-is_id-goal
+
+-- A character with a value is a digit.
+pub val_digit : (c v : ℕ) → val c ≡ Some v → is_digit c ≡ true
+val_digit c v e = grind (e)
+
+-- What `cons_byte` needs to give a list (as `exo_hash_rt`'s proofs have it).
+pub cons_some : (a b : Option ℕ) (c : Option (List ℕ)) (l : List ℕ) → cons_byte a b c ≡ Some l →
+    (high : ℕ) × (low : ℕ) × (rest : List ℕ) × (a ≡ Some high) × (b ≡ Some low) × (c ≡ Some rest) × (l ≡ (high * 16 + low) ∷ rest)
+cons_some None _ _ l e = absurd (grind_qf only (e))
+cons_some (Some _) None _ l e = absurd (grind_qf only (e))
+cons_some (Some _) (Some _) None l e = absurd (grind_qf only (e))
+cons_some (Some high) (Some low) (Some rest) l e = (high, low, rest, refl, refl, refl, grind_qf only (e))
+
+-- A text that decodes is all digits, two for each byte.
+pub unhex_digits : (t b : List ℕ) → unhex t ≡ Some b → (all_digits t ≡ true) × (length t ≡ 2 * length b)
+unhex_digits [] b e = (refl, grind_qf (e))
+unhex_digits (_ ∷ []) _ e = absurd (grind_qf only (e))
+unhex_digits (x ∷ y ∷ rest) b e =
+    let parts = cons_some (val x) (val y) (unhex rest) b e in
+    let more = unhex_digits rest parts.2 parts.5 in
+    (grind (val_digit x parts.0 parts.3, val_digit y parts.1 parts.4, more.0),
+     grind (more.1, parts.6))
+
+-- A text that decodes to six bytes is a credential id.
+pub unhex_id : (t b : List ℕ) → unhex t ≡ Some b → length b ≡ 6 → is_id t ≡ true
+unhex_id t b e six =
+    let d = unhex_digits t b e in
+    grind (d.0, d.1, six)
+
+-- `format_token`'s id is the hex of six bytes.
+pub token-format_token-returns-clause-is_id {𝓁} : token-format_token-returns-clause-is_id-goal {𝓁}
+token-format_token-returns-clause-is_id known =
+    let back : unhex known.hex_encode-id.result ≡ Some known.args.id.now = known.hex_encode-id.ensures.round_trip in
+    unhex_id known.hex_encode-id.result known.args.id.now back known.ranges.id-length

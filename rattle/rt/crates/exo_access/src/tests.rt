@@ -346,6 +346,48 @@ fn reach_never_grows_along_a_chain() {
     reach_never_grows(&org, &c);
 }
 
+/// What the first identity bounds (`first_bounds`), run on every chain of one to three
+/// of the test organisation's identities that `reach` accepts: `person/P` is read only
+/// by a chain that starts with `person:P`, `agent/A` is written only by one that starts
+/// with `agent:A`, and the suspended agent `orphan` (its owner left, it is in no team)
+/// has its vault read by none.
+#[test]
+#[partial]
+fn the_first_identity_bounds_the_reach() {
+    let org = org();
+    assert!(owner_of(&org, "orphan").is_err());
+    let orphan = vault("agent/orphan");
+    let mut checked = 0;
+    for text in chain_texts() {
+        let chain = match Chain::parse(&text) {
+            Ok(chain) => chain,
+            Err(_) => continue,
+        };
+        first_bounds(&org, &chain);
+        let r = match reach(&org, &chain) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        let first = chain.for_whom().text();
+        for v in r.read() {
+            let v = v.text();
+            if let Some(p) = v.strip_prefix("person/") {
+                assert_eq!(first, format!("person:{p}"), "{text}");
+            }
+        }
+        for v in r.write() {
+            let v = v.text();
+            if let Some(a) = v.strip_prefix("agent/") {
+                assert_eq!(first, format!("agent:{a}"), "{text}");
+            }
+        }
+        assert!(!r.can_read(&orphan), "{text}");
+        assert!(!may_read(&org, &chain, &orphan), "{text}");
+        checked += 1;
+    }
+    assert!(checked > 20, "only {checked} chains were checked");
+}
+
 #[test]
 #[partial]
 fn the_flags_name_a_caller() {

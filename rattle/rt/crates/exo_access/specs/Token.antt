@@ -1,31 +1,9 @@
--- Tokens and credential ids (contract 7.4): the twins of src/hex.rt and src/token.rt.
+-- Tokens and credential ids (contract 7.4): the twins of src/token.rt. Hex is
+-- `exo_hash_rt`'s (`specs/Hex.antt`), whose `hex_encode` and `hex_val` this crate calls.
 
-from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌||◌, ◌+◌,
-    ◌-◌, ◌++◌, ◌/◌, ◌∷◌, ◌≡◌, length
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], ◌∷◌, eqb, false, true, ℕ, ◌&&◌, ◌-◌, ◌++◌, ◌≡◌, length
 from native.List use drop, get_elem?, take
-
--- The lowercase digit of a nibble: `0-9` are 48 to 57, `a-f` are 97 to 102.
-abbrev pub digit : ℕ → ℕ
-digit n = cond (ltb n 10) (n + 48) (n + 87)
-
--- Two digits a byte, high nibble first.
-abbrev pub hex : List ℕ → List ℕ
-hex [] = []
-hex (b ∷ rest) = digit (b / 16) ∷ digit (b % 16) ∷ hex rest
-
--- The value of a lowercase digit.
-abbrev pub val : ℕ → Option ℕ
-val c = cond (leb 48 c && leb c 57) (Some (c - 48)) (cond (leb 97 c && leb c 102) (Some (c - 87)) None)
-
--- Whether a byte is a lowercase hex digit.
-abbrev pub is_digit : ℕ → Bool
-is_digit c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102)
-
-abbrev pub all_digits : List ℕ → Bool
-all_digits [] = true
-all_digits (c ∷ rest) = is_digit c && all_digits rest
+pub from Rattle.exo_hash_rt.specs.Hex use all_digits, digit, hex, is_digit, val
 
 -- A credential id: twelve lowercase hex digits, and so a safe file name.
 abbrev pub is_id : List ℕ → Bool

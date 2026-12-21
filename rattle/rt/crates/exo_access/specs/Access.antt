@@ -240,3 +240,9 @@ may_read org ids v = chain_ok org ids && reads org ids v
 
 abbrev pub may_write : Org → List Identity → VaultId → Bool
 may_write org ids v = chain_ok org ids && writes org ids v
+
+-- What the first identity bounds (the confidentiality corollaries of contracts 7.1 and
+-- 7.3): whether a chain starts with the identity of `kind` named `n`.
+abbrev pub starts_with : List Identity → IdentityKind → List ℕ → Bool
+starts_with [] _ _ = false
+starts_with (first ∷ _) k n = same_id first (mk_id k n)

@@ -2,10 +2,9 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_access_rt.crate.given use
-    sha256-sha256-given, sha256-schedule-given, sha256-compress-given, hex-hex_encode-given,
-    hex-hex_decode_32-given, token-all_lower_hex-given, stored-skip_space-given, stored-uint-given,
+    token-all_lower_hex-given, stored-skip_space-given, stored-uint-given,
     stored-string-given, stored-read_fields-given, time-parse_rfc3339-given, credential-list_all-given,
-    store-impl-MemStore-plant-given, store-impl-MemStore-find-given, ct-ct_eq-given, credential-line_top-given, credential-state-given, credential-find-given,
+    store-impl-MemStore-plant-given, store-impl-MemStore-find-given, credential-line_top-given, credential-state-given, credential-find-given,
     identity-copy_all-given, identity-impl-Chain-new-given, org-agent_in-given, org-contains-given, org-person_in-given,
     reach-add_owned_agents-given, reach-all_in-given, reach-check_all-given, reach-base-given, reach-holds-given,
     reach-insert_sorted-given, reach-keep-given, reach-narrow-given,
@@ -13,7 +12,7 @@ from Rattle.exo_access_rt.crate.given use
     identity-byte_at-given, identity-is_name-given, identity-all_ascii-given, identity-pieces-given,
     identity-impl-Chain-to_strings-given, identity-impl-Chain-text-given, identity-impl-Chain-parse-given,
     org-team_list-given, identity-all_named-given
-from Rattle.exo_access_rt.specs.Vaults use Sub, has, same
+from Rattle.exo_access_rt.specs.Vaults use Sub, all_before, has, same, sorted
 from Rattle.exo_access_rt.specs.Access use
     agents_hit, all_act, all_allow, all_known, allows, find_agent, find_person, has_text, org_vault, team_hit,
     teams_of
@@ -25,7 +24,7 @@ from native.List use take
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_access_rt.specs.Credential use Live, LineLive, find
 from RattleGenerated.Prelude use ◌⊎◌, ⊤
-from Rattle.exo_access_rt.specs.Token use all_digits, hex
+from Rattle.exo_access_rt.specs.Token use all_digits
 from Rattle.exo_access_rt.specs.Texts use
     all_ascii, all_names, all_rest, arrow, chain_text, find_from, id_text, joined_tail, names_ok, pieces, pieces_go
 from std.List use map
@@ -63,14 +62,16 @@ identity-copy_all = record {
 
 abbrev pub reach-keep {𝓁} : reach-keep-given {𝓁, _}
 reach-keep = record {
-  loop-vault = λ now. (v : VaultId)
+  loop-vault = λ now. ((v : VaultId)
       → (has now.out v || (has now.vault-iterator v && allows now.ceiling v.kind))
-        ≡ (has now.list.now v && allows now.ceiling v.kind);
+        ≡ (has now.list.now v && allows now.ceiling v.kind))
+      × (sorted now.list.now ≡ true → sorted (now.out ++ now.vault-iterator) ≡ true);
 }
 
 abbrev pub reach-insert_sorted {𝓁} : reach-insert_sorted-given {𝓁, _}
 reach-insert_sorted = record {
-  loop-at = λ now. (now.list.old ≡ now.args.list.old) × (now.at ≤ length now.list.old);
+  loop-at = λ now. (now.list.old ≡ now.args.list.old) × (now.at ≤ length now.list.old)
+      × (all_before (take now.at now.list.old) now.vault ≡ true);
   loop-at-measure = λ now. length now.list - now.at;
 }
 
@@ -126,53 +127,9 @@ identity-impl-Chain-new = record {
 
 -- The credential half.
 
-abbrev pub ct-ct_eq {𝓁} : ct-ct_eq-given {𝓁, _}
-ct-ct_eq = record {
-  loop-i = λ now.
-      (now.i ≤ length now.a.now) × (length now.a.now ≡ length now.b.now) × (now.diff < 256)
-      × ((now.diff ≡ 0) ↔ (take now.i now.a.now ≡ take now.i now.b.now));
-  loop-i-measure = λ now. length now.a - now.i;
-}
-
-abbrev pub hex-hex_encode {𝓁} : hex-hex_encode-given {𝓁, _}
-hex-hex_encode = record {
-  loop-b = λ now. now.out ++ hex now.b-iterator ≡ hex now.bytes.now;
-}
-
-abbrev pub hex-hex_decode_32 {𝓁} : hex-hex_decode_32-given {𝓁, _}
-hex-hex_decode_32 = record {
-  loop-i = λ now. (now.i ≤ 32) × (length now.h.now ≡ 64) × (length now.out ≡ 32);
-  loop-i-measure = λ now. 32 - now.i;
-}
-
 abbrev pub token-all_lower_hex {𝓁} : token-all_lower_hex-given {𝓁, _}
 token-all_lower_hex = record {
   loop-c = λ now. all_digits now.s.now ≡ all_digits now.c-iterator;
-}
-
-abbrev pub sha256-sha256 {𝓁} : sha256-sha256-given {𝓁, _}
-sha256-sha256 = record {
-  loop-b = λ now. (now.filled < 64) × (length now.block ≡ 64) × (length now.state ≡ 8);
-  pad_block = λ now. (now.filled ≤ 64) × (length now.block ≡ 64) × (length now.state ≡ 8);
-  pad_block-measure = λ now. 64 - now.filled;
-  pad = λ now. (now.filled ≤ 56) × (length now.block ≡ 64) × (length now.state ≡ 8);
-  pad-measure = λ now. 56 - now.filled;
-  loop-i = λ now. (now.i ≤ 8) × (length now.block ≡ 64) × (length now.state ≡ 8) × (length now.length ≡ 8);
-  loop-i-measure = λ now. 8 - now.i;
-}
-
-abbrev pub sha256-schedule {𝓁} : sha256-schedule-given {𝓁, _}
-sha256-schedule = record {
-  words = λ now. (now.t ≤ 16) × (length now.w ≡ 64);
-  words-measure = λ now. 16 - now.t;
-  expand = λ now. (16 ≤ now.t) × (now.t ≤ 64) × (length now.w ≡ 64);
-  expand-measure = λ now. 64 - now.t;
-}
-
-abbrev pub sha256-compress {𝓁} : sha256-compress-given {𝓁, _}
-sha256-compress = record {
-  rounds = λ now. (now.t ≤ 64) × (length now.w ≡ 64) × (length now.state.old ≡ 8);
-  rounds-measure = λ now. 64 - now.t;
 }
 
 abbrev pub stored-skip_space {𝓁} : stored-skip_space-given {𝓁, _}

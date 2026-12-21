@@ -6,12 +6,11 @@
 
 use std::io::Read;
 
-use crate::ct::ct_eq;
 use crate::error::{Error, Result};
-use crate::hex::hex_encode;
-use crate::sha256::sha256;
+use exo_hash_rt::{ct_eq, hex_encode, sha256};
 
 ghost { use Rattle.exo_access_rt.specs.Token as tk };
+ghost { use Rattle.exo_hash_rt.specs.Sha256 as hs };
 ghost { use Rattle.exo_access_rt.specs.Access as access };
 
 /// What every token starts with.
@@ -88,7 +87,10 @@ pub fn token_id(token: &str) -> Option<&str>
 
 /// The SHA-256 of the whole token: what a credential file holds.
 #[total]
-pub fn token_hash(token: &str) -> [u8; 32] {
+pub fn token_hash(token: &str) -> [u8; 32]
+    ensures { result ≡ hs.sha256 token.now }
+    ensures fips { result ≡ hs.sha256_fips token.now }
+{
     sha256(token.as_bytes())
 }
 
@@ -105,6 +107,7 @@ pub fn same_hash(a: &[u8; 32], b: &[u8; 32]) -> bool
 #[total]
 pub fn format_token(id: &[u8; 6], secret: &[u8; 32]) -> (String, String)
     ensures id { result.0 ≡ tk.hex id.now }
+    ensures is_id { tk.is_id result.0 ≡ true }
     ensures text { result.1 ≡ tk.prefix ++ tk.hex id.now ++ [ 95 ] ++ tk.hex secret.now }
 {
     let id = hex_encode(id);
@@ -173,7 +176,9 @@ impl RandomSource for OsRandom {
 }
 
 /// A new id and token from `random`.
-pub fn new_token<R: RandomSource>(random: &mut R) -> Result<(String, String)> {
+pub fn new_token<R: RandomSource>(random: &mut R) -> Result<(String, String)>
+    ensures is_id { (id token : List ℕ) → result ≡ Ok (id, token) → tk.is_id id ≡ true }
+{
     let mut id = [0u8; ID_BYTES];
     random.fill(&mut id)?;
     let mut secret = [0u8; SECRET_BYTES];

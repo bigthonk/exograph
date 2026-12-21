@@ -227,9 +227,12 @@ impl Identity {
         self.kind
     }
 
+    /// The name; it keeps the name rule (clause `named`, the invariant `named`, which
+    /// other crates do not see).
     #[total]
     pub fn name(&self) -> &str
         ensures { result.now ≡ self.now.name }
+        ensures named { texts.name_ok result.now ≡ true }
     {
         self.name.as_str()
     }
@@ -402,10 +405,12 @@ impl Chain {
         Chain::new(identities)
     }
 
-    /// In chain order. Never empty.
+    /// In chain order. Never empty. Clause `shape` is the invariant `shape`, which other
+    /// crates do not see.
     #[total]
     pub fn identities(&self) -> &[Identity]
         ensures { result.now ≡ self.now.ids }
+        ensures shape { access.IsChain self.now.ids }
     {
         self.ids.as_slice()
     }
@@ -459,9 +464,11 @@ impl Chain {
     }
 
     /// `a > b > c`, as the reference's `Display` writes it: [`Chain::to_strings`] joined
-    /// with `" > "`.
+    /// with `" > "`. Clause `shape` is the invariant `shape` (see [`Chain::identities`]),
+    /// so that [`Chain::parse`]'s `round_trip` applies to the text.
     pub fn text(&self) -> String
         ensures { result ≡ texts.chain_text self.now.ids }
+        ensures shape { access.IsChain self.now.ids }
     {
         let (first, rest) = match self.ids.as_slice().split_first() {
             Some(parts) => parts,
