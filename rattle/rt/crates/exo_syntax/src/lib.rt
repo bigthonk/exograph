@@ -20,15 +20,24 @@
 
 mod manifest;
 mod model;
+mod out;
+mod py_lex;
+mod py_scan;
+mod py_stmt;
 mod route;
 mod signature;
 mod text;
 
 #[cfg(test)]
+mod cases;
+#[cfg(test)]
+mod scan_tests;
+#[cfg(test)]
 mod tests;
 
 pub use manifest::manifest_kind;
-pub use model::{RefKind, SymKind};
+pub use model::{Api, Error, Extracted, Ref, RefKind, Sym, SymKind};
+pub use out::{MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_REFS_PER_FILE, MAX_SYMS_PER_FILE};
 pub use route::{grpc_method, normalized_route, route_is_specific, routes_match};
 pub use signature::signature_text;
 pub use text::MAX_SIGNATURE_BYTES;
@@ -43,6 +52,75 @@ pub const MAX_LINE_BYTES: usize = 4096;
 /// read either.
 pub const MAX_MEAN_LINE_BYTES: usize = 200;
 pub const MEAN_LINE_MIN_BYTES: usize = 4096;
+
+/// Parser names of the reference (`blob.lang`), in its order.
+pub const LANGUAGES: [&str; 11] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "python", "ruby", "rust", "tsx", "typescript"];
+
+/// The languages this crate extracts today. The twin has all eleven; the others are
+/// not ported yet and give [`Error::Unsupported`] here.
+pub const SUPPORTED: [&str; 1] = ["python"];
+
+/// Extracts the definitions and references of one file content.
+///
+/// `language` is a parser name of [`LANGUAGES`]; `source` is the file's bytes. Pure: the
+/// same arguments always give the same value. Total: it ends and never panics, for any
+/// input, and never recurses on the input's nesting.
+///
+/// The errors are the reference's `failed` parses (no rows): content that is not UTF-8,
+/// is larger than [`MAX_PARSE_BYTES`], nests deeper than [`MAX_NESTING`] or has very
+/// long lines. Broken source is not an error: what could be read is returned, with
+/// [`Extracted::partial`] set when the scanner saw that something was wrong.
+#[total]
+pub fn extract(language: &str, source: &[u8]) -> Result<Extracted, Error> {
+    extract_capped(language, source, MAX_SYMS_PER_FILE, MAX_REFS_PER_FILE)
+}
+
+/// [`extract`] with its row caps given: at most `max_syms` symbols and `max_refs`
+/// references are kept, and a file with more is partial.
+#[total]
+pub fn extract_capped(language: &str, source: &[u8], max_syms: usize, max_refs: usize) -> Result<Extracted, Error> {
+    let lang = match known_language(language) {
+        Some(lang) => lang,
+        None => return Err(Error::UnknownLanguage),
+    };
+    let mut supported = false;
+    for &name in SUPPORTED.as_slice() {
+        if name == lang {
+            supported = true;
+        }
+    }
+    if !supported {
+        return Err(Error::Unsupported(lang));
+    }
+    if source.len() > MAX_PARSE_BYTES {
+        return Err(Error::TooLarge);
+    }
+    if core::str::from_utf8(source).is_err() {
+        return Err(Error::NotUtf8);
+    }
+    if nests_too_deep(source) {
+        return Err(Error::NestsTooDeep);
+    }
+    if has_very_long_lines(source) {
+        return Err(Error::LongLines);
+    }
+    let mut out = out::Out::new(source);
+    out.max_syms = if max_syms < MAX_SYMS_PER_FILE { max_syms } else { MAX_SYMS_PER_FILE };
+    out.max_refs = if max_refs < MAX_REFS_PER_FILE { max_refs } else { MAX_REFS_PER_FILE };
+    py_scan::scan(&mut out);
+    Ok(out.finish())
+}
+
+/// The name of [`LANGUAGES`] that `language` is.
+#[total]
+fn known_language(language: &str) -> Option<&'static str> {
+    for &known in LANGUAGES.as_slice() {
+        if known == language {
+            return Some(known);
+        }
+    }
+    None
+}
 
 /// True when the brackets of `src` nest deeper than [`MAX_NESTING`], counted without
 /// parsing: `(`, `[` and `{` against their closers, and `<` against `>`.

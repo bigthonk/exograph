@@ -1,0 +1,467 @@
+//! Differential tests of `extract` and `extract_capped`: on the same inputs, this crate
+//! gives the same rows, field for field, as the Rust-dialect twin
+//! (`//rust/crates/exo_syntax`), or the same error. The inputs are the twin's fixtures,
+//! every string literal of its tests (`cases.rt`), every prefix of the fixtures,
+//! fixtures with pieces cut out, repeated or put in, generated token soup, and the
+//! content limits.
+//!
+//! The twin's root is a `.rs` file, so its functions are unconfined, and so are these
+//! tests. This file is in the Rust dialect: it is test code, whose arithmetic and
+//! indexing are checked at run time.
+
+#![dialect(Rust)]
+
+use crate::cases::CASES;
+use crate::{extract, extract_capped, Error, Extracted, MAX_NESTING, MAX_PARSE_BYTES};
+
+/// The Python fixtures of the twin's tests, copied from its `src/tests/fixtures`.
+const PY_FIXTURES: [&str; 6] = [
+    include_str!("fixtures/sample.py"),
+    include_str!("fixtures/edge.py"),
+    include_str!("fixtures/lex.py"),
+    include_str!("fixtures/more.py"),
+    include_str!("fixtures/splat.py"),
+    include_str!("fixtures/typestmt.py"),
+];
+
+/// Languages that are ported, and so must agree with the twin.
+const PORTED: [&str; 1] = ["python"];
+
+/// Languages of the twin that are not ported yet: here they give `Unsupported`.
+const NOT_PORTED: [&str; 10] = ["c", "c_sharp", "cpp", "go", "java", "javascript", "ruby", "rust", "tsx", "typescript"];
+
+fn num(n: u64) -> String {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut n = n;
+    loop {
+        digits.push(b'0' + (n % 10) as u8);
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    digits.reverse();
+    String::from_utf8(digits).unwrap_or_default()
+}
+
+fn opt(n: Option<u32>) -> String {
+    match n {
+        Some(n) => num(n as u64),
+        None => String::from("-"),
+    }
+}
+
+fn span(d: Option<(u32, u32)>) -> String {
+    match d {
+        Some((a, b)) => {
+            let mut s = num(a as u64);
+            s.push_str("..");
+            s.push_str(&num(b as u64));
+            s
+        }
+        None => String::from("-"),
+    }
+}
+
+fn text_or_dash(t: &Option<String>) -> String {
+    match t {
+        Some(t) => t.clone(),
+        None => String::from("-"),
+    }
+}
+
+fn str_or_dash(t: Option<&str>) -> String {
+    match t {
+        Some(t) => String::from(t),
+        None => String::from("-"),
+    }
+}
+
+/// One line per row, every field, for ours.
+fn our_rows(x: &Extracted) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in &x.syms {
+        let mut line = String::from("sym ");
+        for part in [
+            num(s.local_id as u64),
+            opt(s.parent),
+            String::from(s.kind.as_str()),
+            s.name.clone(),
+            s.qname.clone(),
+            num(s.start_line as u64),
+            num(s.end_line as u64),
+            num(s.start_byte as u64),
+            num(s.end_byte as u64),
+            text_or_dash(&s.signature),
+            span(s.doc),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for r in &x.refs {
+        let mut line = String::from("ref ");
+        for part in [
+            num(r.local_id as u64),
+            String::from(r.kind.as_str()),
+            r.name.clone(),
+            opt(r.enclosing),
+            num(r.line as u64),
+            num(r.start_byte as u64),
+            num(r.end_byte as u64),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for a in &x.apis {
+        let mut line = String::from("api ");
+        for part in [
+            num(a.local_id as u64),
+            String::from(a.kind),
+            String::from(a.role),
+            a.name.clone(),
+            str_or_dash(a.method),
+            String::from(a.source),
+            opt(a.sym),
+            opt(a.line),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    out.push(String::from(if x.partial { "partial" } else { "whole" }));
+    out
+}
+
+/// The same lines for the twin's rows.
+#[unconfined]
+fn twin_rows(x: &exo_syntax::Extracted) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in &x.syms {
+        let mut line = String::from("sym ");
+        for part in [
+            num(s.local_id as u64),
+            opt(s.parent),
+            String::from(s.kind.as_str()),
+            s.name.clone(),
+            s.qname.clone(),
+            num(s.start_line as u64),
+            num(s.end_line as u64),
+            num(s.start_byte as u64),
+            num(s.end_byte as u64),
+            text_or_dash(&s.signature),
+            span(s.doc),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for r in &x.refs {
+        let mut line = String::from("ref ");
+        for part in [
+            num(r.local_id as u64),
+            String::from(r.kind.as_str()),
+            r.name.clone(),
+            opt(r.enclosing),
+            num(r.line as u64),
+            num(r.start_byte as u64),
+            num(r.end_byte as u64),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    for a in &x.apis {
+        let mut line = String::from("api ");
+        for part in [
+            num(a.local_id as u64),
+            String::from(a.kind),
+            String::from(a.role),
+            a.name.clone(),
+            str_or_dash(a.method),
+            String::from(a.source),
+            opt(a.sym),
+            opt(a.line),
+        ] {
+            line.push_str(&part);
+            line.push('|');
+        }
+        out.push(line);
+    }
+    out.push(String::from(if x.partial { "partial" } else { "whole" }));
+    out
+}
+
+fn our_error(e: &Error) -> String {
+    match e {
+        Error::UnknownLanguage => String::from("unknown language"),
+        Error::Unsupported(lang) => {
+            let mut s = String::from("unsupported ");
+            s.push_str(lang);
+            s
+        }
+        Error::NotUtf8 => String::from("not utf-8"),
+        Error::TooLarge => String::from("too large"),
+        Error::NestsTooDeep => String::from("nests too deep"),
+        Error::LongLines => String::from("long lines"),
+    }
+}
+
+fn twin_error(e: &exo_syntax::Error) -> String {
+    match e {
+        exo_syntax::Error::UnknownLanguage => String::from("unknown language"),
+        exo_syntax::Error::Unsupported(lang) => {
+            let mut s = String::from("unsupported ");
+            s.push_str(lang);
+            s
+        }
+        exo_syntax::Error::NotUtf8 => String::from("not utf-8"),
+        exo_syntax::Error::TooLarge => String::from("too large"),
+        exo_syntax::Error::NestsTooDeep => String::from("nests too deep"),
+        exo_syntax::Error::LongLines => String::from("long lines"),
+    }
+}
+
+fn our_lines(r: &Result<Extracted, Error>) -> Vec<String> {
+    match r {
+        Ok(x) => our_rows(x),
+        Err(e) => vec![our_error(e)],
+    }
+}
+
+#[unconfined]
+fn twin_lines(r: &Result<exo_syntax::Extracted, exo_syntax::Error>) -> Vec<String> {
+    match r {
+        Ok(x) => twin_rows(x),
+        Err(e) => vec![twin_error(e)],
+    }
+}
+
+/// Counts the comparisons and the rows compared, and stops at the first difference with
+/// the input and both rows.
+struct Tally {
+    cases: u64,
+    rows: u64,
+}
+
+impl Tally {
+    fn new() -> Tally {
+        Tally { cases: 0, rows: 0 }
+    }
+
+    #[unconfined]
+    fn same(&mut self, language: &str, source: &[u8], max_syms: usize, max_refs: usize) {
+        let ours = our_lines(&extract_capped(language, source, max_syms, max_refs));
+        let twin = twin_lines(&exo_syntax::extract_capped(language, source, max_syms, max_refs));
+        self.cases += 1;
+        self.rows += ours.len() as u64;
+        if ours != twin {
+            let mut k = 0;
+            while k < ours.len() && k < twin.len() && ours[k] == twin[k] {
+                k += 1;
+            }
+            eprintln!("language {language}, caps {max_syms}/{max_refs}, source:\n{}", String::from_utf8_lossy(source));
+            eprintln!("first difference at row {k}:");
+            eprintln!("  ours: {}", ours.get(k).map(|s| s.as_str()).unwrap_or("(none)"));
+            eprintln!("  twin: {}", twin.get(k).map(|s| s.as_str()).unwrap_or("(none)"));
+            panic!("differs from the twin");
+        }
+    }
+
+    #[unconfined]
+    fn all(&mut self, source: &[u8]) {
+        for language in PORTED {
+            self.same(language, source, usize::MAX, usize::MAX);
+        }
+    }
+}
+
+/// A small generator, so that runs repeat.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Pieces of Python, and of what is not Python, for token soup.
+const PIECES: [&str; 96] = [
+    "def ", "class ", "async ", "await ", "import ", "from ", " as ", "lambda", "lambda x: ", ":", "(", ")", "[", "]",
+    "{", "}", ",", ".", "=", "->", "@", "*", "**", "\n", "\n    ", "\n\t", "    ", "  ", "\\\n", "#c\n", "# c", "'",
+    "\"", "'''", "\"\"\"", "f'", "f\"{", "rb'", "F'{x!r:{w}}'", "x", "foo", "Bar", "self", "app", "route", "get",
+    "requests", "'/v1/x'", "\"https://a.test/b/{id}\"", "'/pkg.Svc/Method'", "type ", "match ", "case ", "if ",
+    "else", "return ", "yield ", "in ", "1", "0x1F", "1e-5", ";", "!r", "é", "日本", "\r\n", "\x0c", "methods=['GET', 'post']",
+    "api_route", "\u{feff}", "\u{2028}", "__future__", "*x.f()", "[*a, b]", "{'k': v}", "client.post(", "fetch(", "'/a/<int:id>'",
+    "@router.get('/h')\n", "@app.route('/r', methods=('PUT',))\n", "def f(a: int = 1, *b, **c) -> D:\n    ", "class K(Base, m.T, metaclass=M):\n    ",
+    "from . import (a, b as c)\n", "import a.b.c as d, e\n", "X: int = 1\n", "y = 2\n", "type T[A] = list[A]\n", "type(x).a = b\n",
+    "'''doc'''\n", "\"doc\"; x = 1\n", "f(x)(y)[z].w(", "a.b.c.d.e(", "\t\t", "\n\n", "\\", "\"\\\"\"",
+];
+
+fn soup(rng: &mut Rng, pieces: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for _ in 0..pieces {
+        out.extend_from_slice(PIECES[rng.below(PIECES.len())].as_bytes());
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_its_fixtures_and_cases() {
+    let mut t = Tally::new();
+    for source in PY_FIXTURES {
+        t.all(source.as_bytes());
+        for (max_syms, max_refs) in [(0, 0), (1, 1), (2, 5), (5, 2), (10, 40), (3, 0), (0, 3)] {
+            for language in PORTED {
+                t.same(language, source.as_bytes(), max_syms, max_refs);
+            }
+        }
+    }
+    for source in CASES {
+        t.all(source.as_bytes());
+        let mut wrapped = String::from("def before(): pass\n");
+        wrapped.push_str(source);
+        wrapped.push_str("\ndef after(): pass\n");
+        t.all(wrapped.as_bytes());
+        let mut nested = String::from("class Outer:\n    @deco\n    def m(self):\n        ");
+        nested.push_str(source);
+        nested.push_str("\n");
+        t.all(nested.as_bytes());
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+    assert!(t.rows > 10000);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_every_prefix_of_the_fixtures() {
+    let mut t = Tally::new();
+    for source in PY_FIXTURES {
+        let bytes = source.as_bytes();
+        let step = if bytes.len() > 4000 { 5 } else { 1 };
+        let mut end = 0;
+        while end <= bytes.len() {
+            t.all(&bytes[..end]);
+            t.all(&bytes[end..]);
+            end += step;
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_cut_and_spliced_fixtures() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for source in PY_FIXTURES {
+        let bytes = source.as_bytes();
+        for _ in 0..300 {
+            let a = rng.below(bytes.len() + 1);
+            let b = a + rng.below(bytes.len() + 1 - a);
+            let mut cut = bytes[..a].to_vec();
+            cut.extend_from_slice(&bytes[b..]);
+            t.all(&cut);
+            let mut twice = bytes[..b].to_vec();
+            twice.extend_from_slice(&bytes[a..]);
+            t.all(&twice);
+            let mut put = bytes[..a].to_vec();
+            let count = 1 + rng.below(4);
+            put.extend_from_slice(&soup(&mut rng, count));
+            put.extend_from_slice(&bytes[a..]);
+            t.all(&put);
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+}
+
+#[test]
+#[unconfined]
+fn same_rows_as_the_twin_on_token_soup() {
+    let mut t = Tally::new();
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    for round in 0..6000 {
+        let source = soup(&mut rng, round % 80);
+        t.all(&source);
+        if round % 10 == 0 {
+            t.same("python", &source, rng.below(4), rng.below(8));
+        }
+    }
+    eprintln!("{} comparisons, {} rows", t.cases, t.rows);
+}
+
+#[test]
+#[unconfined]
+fn same_errors_as_the_twin_at_the_limits() {
+    let mut t = Tally::new();
+    // Not UTF-8, cut characters, lone surrogates.
+    for source in [&b"def a(): pass\n\xc3"[..], b"x = '\xed\xa0\x80'", b"\xff", b"\xe6\x97", b"def f():\n  return '\xc0\x80'\n"] {
+        t.all(source);
+    }
+    // Nesting at and over the limit, in brackets and in angles.
+    for extra in [0usize, 1, 2] {
+        let depth = MAX_NESTING as usize - 1 + extra;
+        let mut deep = Vec::new();
+        for _ in 0..depth {
+            deep.extend_from_slice(b"f(");
+        }
+        t.all(&deep);
+        let mut angles = b"x = a".to_vec();
+        for _ in 0..depth {
+            angles.extend_from_slice(b"<b");
+        }
+        t.all(&angles);
+    }
+    // Long lines and long means.
+    for n in [4095usize, 4096, 4097] {
+        let mut line = b"x = '".to_vec();
+        line.resize(n, b'a');
+        t.all(&line);
+        line.push(b'\n');
+        t.all(&line);
+    }
+    let mut mean = Vec::new();
+    for _ in 0..21 {
+        mean.extend_from_slice(b"x = '");
+        mean.resize(mean.len() + 195, b'a');
+        mean.push(b'\n');
+    }
+    t.all(&mean);
+    // Too large, and just under: both answered before any scan.
+    let mut big = vec![b'#'; MAX_PARSE_BYTES + 1];
+    t.all(&big);
+    big.truncate(MAX_PARSE_BYTES);
+    for k in 0..big.len() / 100 {
+        big[k * 100 + 99] = b'\n';
+    }
+    t.all(&big);
+    // Every language name: the ported ones agree; the others are not ported yet; any
+    // other name is unknown to both.
+    for name in ["", "Python", "py", "cobol", "python ", "rust2"] {
+        t.same(name, b"def f(): pass\n", usize::MAX, usize::MAX);
+    }
+    for name in NOT_PORTED {
+        match extract(name, b"x") {
+            Err(Error::Unsupported(lang)) => assert_eq!(lang, name),
+            _ => panic!("{name} should not be ported yet"),
+        }
+        assert!(exo_syntax::extract(name, b"x").is_ok());
+    }
+    eprintln!("{} comparisons", t.cases);
+}

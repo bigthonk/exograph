@@ -1,0 +1,673 @@
+//! The Python scanner, from `py_scan.rs` of the Rust twin: logical lines to blocks,
+//! definitions and their extents.
+//!
+//! Blocks are a stack of indentation widths, as in the reference's grammar, so no
+//! nesting can use the call stack. A definition ends with the last statement of its
+//! block. Comments follow the grammar's rule: a comment after the last statement of a
+//! block still belongs to the block when it is indented at least as far, and a comment
+//! at the end of a block's last line belongs to it too.
+//!
+//! As in the reference: a decorated definition starts at its first decorator; a
+//! function in a class is a `method`; a plain `name = value` or `name: type` at module
+//! or class level is a `const` (all capitals), a `var` or a `field`; a docstring is the
+//! doc span and wins over a comment above.
+//!
+//! The twin's scanner holds `&mut Out` and the state of decorators; here the scanner
+//! [`Py`] is read only, and the rows (`out`) and the decorators read so far
+//! (`decorated`) are passed to the functions that change them.
+
+use crate::model::SymKind;
+use crate::out::{u32_of, Comment, Decl, DocRun, Out, ScopeKind};
+use crate::py_lex::{lex, Line, Tok, CLOSE, NAME, NEWLINE, OP, OPEN, STR};
+use crate::text::{at, sub};
+
+/// An open block: the lines indented this far.
+#[derive(Clone, Copy)]
+struct Block {
+    indent: u32,
+    /// The definition whose body this is.
+    sym: Option<u32>,
+    pops_scope: bool,
+}
+
+/// The decorators read so far above a definition.
+#[derive(Clone, Copy)]
+pub(crate) struct Decorated {
+    start: u32,
+    /// The doc of the comments above the first decorator.
+    outer: Option<(u32, u32)>,
+}
+
+/// What a line leaves for the lines after it.
+#[derive(Clone, Copy)]
+pub(crate) enum After {
+    Nothing,
+    /// A definition whose body is the indented block that follows.
+    Body(Option<u32>, bool),
+    /// A definition written on one line: it ends with the line.
+    Inline(Option<u32>, bool),
+}
+
+#[derive(Drop)]
+pub(crate) struct Py<'a> {
+    pub src: &'a [u8],
+    pub toks: Vec<Tok>,
+    pub mate: Vec<u32>,
+    pub lines: Vec<Line>,
+    pub comments: Vec<Comment>,
+    /// How deep in f-strings this scanner reads.
+    pub fstring_depth: u32,
+}
+
+#[total]
+pub(crate) fn scan(out: &mut Out<'_>) {
+    let src = out.src;
+    let lexed = lex(src, 0, src.len());
+    if lexed.broken {
+        out.partial = true;
+    }
+    let py = Py {
+        src,
+        toks: lexed.toks,
+        mate: lexed.mate,
+        lines: lexed.lines,
+        comments: lexed.comments,
+        fstring_depth: 0,
+    };
+    py.run(out);
+}
+
+impl<'a> Py<'a> {
+    /// A scanner over the tokens of one stretch of the source (an f-string's
+    /// replacement field), writing to the same rows.
+    #[total]
+    pub fn nested(&self, from: usize, to: usize) -> Py<'a>
+        requires { self.now.fstring_depth < types.py_stmt-MAX_FSTRING_DEPTH }
+        ensures { result.fstring_depth ≡ self.now.fstring_depth + 1 }
+    {
+        let lexed = lex(self.src, from, to);
+        Py {
+            src: self.src,
+            toks: lexed.toks,
+            mate: lexed.mate,
+            lines: lexed.lines,
+            comments: Vec::new(),
+            fstring_depth: self.fstring_depth + 1,
+        }
+    }
+
+    #[total]
+    pub fn n(&self) -> usize
+        ensures { result ≡ length self.now.toks }
+    {
+        self.toks.len()
+    }
+
+    /// The kind of token `i`, or a kind no token has past the end.
+    #[total]
+    pub fn kind(&self, i: usize) -> u8 {
+        if i < self.toks.len() {
+            self.toks[i].kind
+        } else {
+            255
+        }
+    }
+
+    #[total]
+    pub fn start(&self, i: usize) -> u32 {
+        if i < self.toks.len() {
+            self.toks[i].start
+        } else {
+            u32_of(self.src.len())
+        }
+    }
+
+    #[total]
+    pub fn end(&self, i: usize) -> u32 {
+        if i < self.toks.len() {
+            self.toks[i].end
+        } else {
+            u32_of(self.src.len())
+        }
+    }
+
+    #[total]
+    pub fn text(&self, i: usize) -> &'a [u8] {
+        if i < self.toks.len() {
+            let tok = self.toks[i];
+            sub(self.src, tok.start as usize, tok.end as usize)
+        } else {
+            &[]
+        }
+    }
+
+    #[total]
+    pub fn is_op(&self, i: usize, op: &[u8]) -> bool {
+        self.kind(i) == OP && self.text(i) == op
+    }
+
+    #[total]
+    pub fn is_open(&self, i: usize, byte: u8) -> bool {
+        self.kind(i) == OPEN && at(self.src, self.start(i) as usize) == byte
+    }
+
+    #[total]
+    pub fn is_name(&self, i: usize) -> bool {
+        self.kind(i) == NAME
+    }
+
+    #[total]
+    pub fn is_word(&self, i: usize, word: &[u8]) -> bool {
+        self.is_name(i) && self.text(i) == word
+    }
+
+    /// A name that is not a keyword.
+    #[total]
+    pub fn is_ident(&self, i: usize) -> bool {
+        self.is_name(i) && !is_keyword(self.text(i))
+    }
+
+    /// The token that closes the bracket at `i`, or `limit` when it is past it.
+    #[total]
+    pub fn close_of(&self, i: usize, limit: usize) -> usize
+        ensures { result ≤ limit }
+        ensures { i < limit → i < result }
+    {
+        if i < self.mate.len() {
+            let m = self.mate[i] as usize;
+            if m > i && m < limit {
+                return m;
+            }
+        }
+        limit
+    }
+
+    /// The first token at or after `from`, before `to` and outside brackets, for which
+    /// `is_op(.., op)` holds; `to` when there is none.
+    #[total]
+    pub fn find_op(&self, from: usize, to: usize, op: &[u8]) -> usize
+        ensures { result ≤ to }
+        ensures { from ≤ to → from ≤ result }
+    {
+        let mut p = from;
+        while p < to {
+            if self.kind(p) == OPEN {
+                p = self.close_of(p, to);
+            } else if self.is_op(p, op) {
+                return p;
+            }
+            p = p.saturating_add(1);
+        }
+        to
+    }
+
+    /// Where a block ends when comment `index` is the last thing in it: after the
+    /// comment, and after the carriage return of its line end, as in the reference's
+    /// grammar.
+    #[total]
+    fn block_end_at(&self, index: usize) -> u32 {
+        if index >= self.comments.len() {
+            return u32_of(self.src.len());
+        }
+        let end = self.comments[index].end;
+        if at(self.src, end as usize) == b'\r' {
+            end.saturating_add(1)
+        } else {
+            end
+        }
+    }
+
+    /// The indentation and the first token of line `li`, and the end of the tokens past
+    /// the last line.
+    #[total]
+    fn line_head(&self, li: usize) -> (usize, u32) {
+        if li < self.lines.len() {
+            let line = self.lines[li];
+            (line.first as usize, line.indent)
+        } else {
+            (self.n(), 0)
+        }
+    }
+
+    #[total]
+    fn line_end(&self, li: usize) -> usize {
+        if li < self.lines.len() {
+            self.lines[li].end as usize
+        } else {
+            self.n()
+        }
+    }
+
+    #[total]
+    fn comment_before(&self, index: usize) -> usize {
+        if index < self.comments.len() {
+            self.comments[index].before_tok as usize
+        } else {
+            0
+        }
+    }
+
+    #[total]
+    fn comment_indent(&self, index: usize) -> u32 {
+        if index < self.comments.len() {
+            self.comments[index].indent
+        } else {
+            0
+        }
+    }
+
+    #[total]
+    fn run(&self, out: &mut Out<'a>) {
+        let mut decorated: Option<Decorated> = None;
+        let mut blocks: Vec<Block> = Vec::new();
+        blocks.push(Block { indent: 0, sym: None, pops_scope: false });
+        // Where the last statement read, or a comment that belongs to its block, ends.
+        let mut last_end: u32 = 0;
+        let mut after = After::Nothing;
+        let mut inner_run: Option<DocRun> = None;
+        let mut next_comment = 0;
+        let mut li = 0;
+        'lines: while li <= self.lines.len() {
+            let at_end = li == self.lines.len();
+            let (first, indent) = self.line_head(li);
+            // The comments between the last line and this one.
+            'skip: while next_comment < self.comments.len() && self.comment_before(next_comment) < first {
+                next_comment += 1;
+            }
+            let from = next_comment;
+            'here: while next_comment < self.comments.len() && self.comment_before(next_comment) == first {
+                next_comment += 1;
+            }
+            let mut comment = from;
+            let top = match blocks.last() {
+                Some(block) => block.indent,
+                None => 0,
+            };
+            let mut run: Option<DocRun> = None;
+            if indent > top && !at_end {
+                // A new block. What `after` holds is the definition it is the body of;
+                // comments before its first statement are outside it.
+                let mut sym = None;
+                let mut pops_scope = false;
+                match after {
+                    After::Body(s, p) => {
+                        sym = s;
+                        pops_scope = p;
+                    }
+                    _ => {}
+                }
+                blocks.push(Block { indent, sym, pops_scope });
+                comment = next_comment;
+                decorated = None;
+            } else {
+                match after {
+                    After::Body(_, pops_scope) => {
+                        // A header with no block under it.
+                        if pops_scope {
+                            out.pop_scope();
+                        }
+                    }
+                    _ => {}
+                }
+                // Blocks that end before this line. A comment that is indented as far as
+                // the innermost open block is still inside it.
+                'close: loop {
+                    let current = match blocks.last() {
+                        Some(block) => block.indent,
+                        None => 0,
+                    };
+                    if indent >= current || blocks.len() <= 1 {
+                        break 'close;
+                    }
+                    if comment < next_comment && self.comment_indent(comment) >= current {
+                        last_end = self.block_end_at(comment);
+                        comment += 1;
+                    } else {
+                        match blocks.pop() {
+                            Some(block) => {
+                                decorated = None;
+                                match block.sym {
+                                    Some(sym) => out.set_end(sym, last_end),
+                                    None => {}
+                                }
+                                if block.pops_scope {
+                                    out.pop_scope();
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                if decorated.is_some() {
+                    run = inner_run;
+                }
+            }
+            after = After::Nothing;
+            'see: while comment < next_comment {
+                if comment < self.comments.len() {
+                    out.see_comment(&mut run, &self.comments[comment]);
+                }
+                comment += 1;
+            }
+            if at_end {
+                break 'lines;
+            }
+            let line_end = self.line_end(li);
+            let result = self.line(out, &mut decorated, first, line_end, li, &mut run);
+            inner_run = run;
+            last_end = self.end(line_end.saturating_sub(1));
+            // A comment at the end of the line belongs to the block the line ends.
+            let mut trailing = next_comment;
+            'trailing: while trailing < self.comments.len() && self.comment_before(trailing) <= line_end {
+                if self.comment_before(trailing) == line_end {
+                    last_end = self.block_end_at(trailing);
+                }
+                trailing += 1;
+            }
+            match result {
+                After::Inline(sym, pops_scope) => {
+                    match sym {
+                        Some(sym) => out.set_end(sym, last_end),
+                        None => {}
+                    }
+                    if pops_scope {
+                        out.pop_scope();
+                    }
+                }
+                other => after = other,
+            }
+            li += 1;
+        }
+    }
+
+    /// One logical line, tokens `first..end`. `run` is the run of comments above it; a
+    /// decorator leaves the run for the lines below.
+    #[total]
+    fn line(
+        &self,
+        out: &mut Out<'a>,
+        decorated: &mut Option<Decorated>,
+        first: usize,
+        end: usize,
+        li: usize,
+        run: &mut Option<DocRun>,
+    ) -> After {
+        let next = first.saturating_add(1);
+        if self.is_op(first, b"@") {
+            let start = self.start(first);
+            match *decorated {
+                None => {
+                    let outer = out.doc_span(*run, start);
+                    *decorated = Some(Decorated { start, outer });
+                    *run = None;
+                }
+                Some(_) => {
+                    // A decorator keeps the comments above it alive.
+                    let end_line = out.end_line_of(start, self.end(end.saturating_sub(1)));
+                    match run {
+                        Some(alive) => alive.end_line = end_line,
+                        None => {}
+                    }
+                }
+            }
+            self.expression(out, next, end);
+            self.route_decorator(out, next, end);
+            return After::Nothing;
+        }
+        let keyword = if self.is_word(first, b"async") && self.is_word(next, b"def") { next } else { first };
+        let is_def = self.is_word(keyword, b"def");
+        let is_class = self.is_word(keyword, b"class");
+        if (is_def || is_class) && self.is_name(keyword.saturating_add(1)) {
+            let taken = *decorated;
+            *decorated = None;
+            return self.definition(out, first, keyword, end, li, taken, *run, is_class);
+        }
+        *decorated = None;
+        out.drop_pending_routes();
+        *run = None;
+        if self.is_compound(first, end) {
+            let colon = self.header_colon(first, end);
+            if self.is_word(first, b"case") {
+                // A pattern is not code; its guard is.
+                let guard = self.find_word(next, colon, b"if");
+                self.expression(out, guard, colon);
+            } else {
+                self.expression(out, first, colon);
+            }
+            self.statements(out, colon.saturating_add(1), end);
+        } else {
+            self.statements(out, first, end);
+        }
+        After::Nothing
+    }
+
+    /// `def name[T](params) -> T:` or `class Name[T](bases):`, with its body on the
+    /// line or in the block below.
+    #[total]
+    fn definition(
+        &self,
+        out: &mut Out<'a>,
+        first: usize,
+        keyword: usize,
+        end: usize,
+        li: usize,
+        decorated: Option<Decorated>,
+        run: Option<DocRun>,
+        is_class: bool,
+    ) -> After {
+        let name = keyword.saturating_add(1);
+        let mut p = name.saturating_add(1);
+        let mut type_params = None;
+        if self.is_open(p, b'[') {
+            type_params = Some(p);
+            p = self.close_of(p, end).saturating_add(1);
+        }
+        let mut params = None;
+        if self.is_open(p, b'(') {
+            params = Some(p);
+            p = self.close_of(p, end).saturating_add(1);
+        }
+        let colon = self.find_op(p, end, b":");
+        let decl_start = self.start(first);
+        let start = match decorated {
+            Some(d) => d.start,
+            None => decl_start,
+        };
+        let mut doc = out.doc_span(run, decl_start);
+        if doc.is_none() {
+            match decorated {
+                Some(d) => doc = d.outer,
+                None => {}
+            }
+        }
+        // Where the body starts: on this line, or in the block below.
+        let indent = if li < self.lines.len() { self.lines[li].indent } else { 0 };
+        let inline = colon.saturating_add(1) < end;
+        let mut below = None;
+        let after_li = li.saturating_add(1);
+        if after_li < self.lines.len() && self.lines[after_li].indent > indent {
+            below = Some(self.lines[after_li].first as usize);
+        }
+        let header_end = self.end(end.saturating_sub(1));
+        let body = if inline {
+            Some(colon.saturating_add(1))
+        } else if colon < end {
+            below
+        } else {
+            None
+        };
+        let sig_end = match body {
+            Some(body) => self.start(body),
+            None => header_end,
+        };
+        let kind = if is_class {
+            SymKind::Class
+        } else if out.in_type() {
+            SymKind::Method
+        } else {
+            SymKind::Function
+        };
+        let scope = if is_class { ScopeKind::Type } else { ScopeKind::Func };
+        let sym = out.add_sym(Decl {
+            kind,
+            name: self.text(name),
+            start,
+            end: header_end,
+            sig_start: decl_start,
+            sig_end,
+            doc,
+            scope: Some(scope),
+        });
+        match sym {
+            Some(sym) => match body {
+                Some(body) => self.docstring(out, sym, body),
+                None => {}
+            },
+            None => {}
+        }
+        // The header: type parameters, parameters or bases, the return type.
+        match type_params {
+            Some(open) => {
+                let close = self.close_of(open, end);
+                self.type_refs(out, open.saturating_add(1), close);
+            }
+            None => {}
+        }
+        match params {
+            Some(open) => {
+                let close = self.close_of(open, end);
+                if is_class {
+                    self.bases(out, open, close);
+                } else {
+                    self.parameters(out, open, close);
+                }
+            }
+            None => {}
+        }
+        let arrow = self.find_op(p, colon, b"->");
+        if arrow < colon {
+            self.type_refs(out, arrow.saturating_add(1), colon);
+        }
+        let pops_scope = sym.is_some();
+        if inline {
+            self.statements(out, colon.saturating_add(1), end);
+            return After::Inline(sym, pops_scope);
+        }
+        After::Body(sym, pops_scope)
+    }
+
+    /// A docstring: the first statement of a body, when it is a string.
+    #[total]
+    fn docstring(&self, out: &mut Out<'a>, sym: u32, body: usize) {
+        if self.kind(body) != STR {
+            return;
+        }
+        let mut last = body;
+        'strings: while last < self.n() && self.kind(last + 1) == STR {
+            last += 1;
+        }
+        let after = last.saturating_add(1);
+        let following = self.kind(after);
+        let ends = if following == NEWLINE || following == 255 {
+            true
+        } else if following == OP {
+            self.is_op(after, b";") || self.is_op(after, b",")
+        } else {
+            false
+        };
+        if ends {
+            out.set_doc(sym, self.start(body), self.end(last));
+        }
+    }
+
+    /// The simple statements in tokens `from..to`, separated by `;`.
+    #[total]
+    pub fn statements(&self, out: &mut Out<'a>, from: usize, to: usize) {
+        let mut p = from;
+        while p < to {
+            let semi = self.find_op(p, to, b";");
+            if semi > p {
+                self.statement(out, p, semi);
+            }
+            p = semi.saturating_add(1);
+        }
+    }
+
+    /// True when the line is the header of a compound statement.
+    #[total]
+    fn is_compound(&self, first: usize, end: usize) -> bool {
+        if !self.is_name(first) {
+            return false;
+        }
+        let word = self.text(first);
+        if word == b"if" || word == b"elif" || word == b"else" || word == b"for" || word == b"while"
+            || word == b"with" || word == b"try" || word == b"except" || word == b"finally" || word == b"async"
+        {
+            return true;
+        }
+        if word == b"match" || word == b"case" {
+            // Soft keywords: a statement only when a subject follows and the line has
+            // its colon.
+            let second = first.saturating_add(1);
+            let text = self.text(second);
+            let second_is_operator = self.kind(second) == OP
+                && !(text == b"-" || text == b"*" || text == b"~" || text == b"+");
+            return !second_is_operator && self.kind(second) != NEWLINE && self.header_colon(first, end) < end;
+        }
+        false
+    }
+
+    /// The `:` that ends a compound statement's header: the first outside brackets
+    /// that does not belong to a `lambda`.
+    #[total]
+    fn header_colon(&self, first: usize, end: usize) -> usize
+        ensures { result ≤ end }
+        ensures { first ≤ end → first ≤ result }
+    {
+        let mut lambdas: u32 = 0;
+        let mut p = first;
+        while p < end {
+            if self.kind(p) == OPEN {
+                p = self.close_of(p, end);
+            } else if self.is_word(p, b"lambda") {
+                lambdas = lambdas.saturating_add(1);
+            } else if self.is_op(p, b":") {
+                if lambdas == 0 {
+                    return p;
+                }
+                lambdas -= 1;
+            }
+            p = p.saturating_add(1);
+        }
+        end
+    }
+
+    /// The first `word` in `from..to` outside brackets, or `to`.
+    #[total]
+    fn find_word(&self, from: usize, to: usize, word: &[u8]) -> usize
+        ensures { result ≤ to }
+        ensures { from ≤ to → from ≤ result }
+    {
+        let mut p = from;
+        while p < to {
+            if self.kind(p) == OPEN {
+                p = self.close_of(p, to);
+            } else if self.is_word(p, word) {
+                return p;
+            }
+            p = p.saturating_add(1);
+        }
+        to
+    }
+}
+
+#[total]
+pub(crate) fn is_keyword(word: &[u8]) -> bool {
+    word == b"False" || word == b"None" || word == b"True" || word == b"and" || word == b"as"
+        || word == b"assert" || word == b"async" || word == b"await" || word == b"break" || word == b"class"
+        || word == b"continue" || word == b"def" || word == b"del" || word == b"elif" || word == b"else"
+        || word == b"except" || word == b"finally" || word == b"for" || word == b"from" || word == b"global"
+        || word == b"if" || word == b"import" || word == b"in" || word == b"is" || word == b"lambda"
+        || word == b"nonlocal" || word == b"not" || word == b"or" || word == b"pass" || word == b"raise"
+        || word == b"return" || word == b"try" || word == b"while" || word == b"with" || word == b"yield"
+}

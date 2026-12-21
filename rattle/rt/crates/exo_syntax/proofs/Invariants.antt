@@ -9,11 +9,15 @@ from RattleGenerated.Prelude use
 from native.List use get_or
 from Rattle.exo_syntax_rt.types use MAX_NESTING, MAX_LINE_BYTES
 from Rattle.exo_syntax_rt.crate.given use
-    nests_too_deep-given, has_very_long_lines-given, text-eq_ignore_case-given, text-count_le-given,
+    nests_too_deep-given, has_very_long_lines-given, out-impl-Out-a-line_of-given, out-impl-Out-a-enclosing-given,
+    out-impl-Out-a-enclose_refs-given, out-first_handler-given, out-finish_apis-given, out-resolve_virtual_parents-given,
+    out-bytes_below-given, text-push_compact-given, text-string_literal-given, text-replace_interpolations-given,
+    route-contains-given, route-is_router_name-given, route-is_client_call-given, text-eq_ignore_case-given, text-count_le-given,
     text-trim-given, route-find_byte-given, route-has_blank_or_control-given, route-normalize_route-given,
     route-normalize_segment-given, route-last_index_of-given, route-is_grpc_method-given,
     route-split-given, route-is_ident-given, route-same_bytes-given, route-route_is_specific-given, route-routes_match-given,
     signature-signature_bytes-given, signature-drop_trailing_spaces-given, manifest-base_start-given
+use Rattle.exo_syntax_rt.crate.given as given
 from Rattle.exo_syntax_rt.specs use
     nests, long_scan, long_lines, eq_ignore_case, split_from, segments, same_bytes, any_specific, all_match,
     base_start, find2, last_from, opt_add, all_ident_bytes, all_idents, any_blank
@@ -161,3 +165,296 @@ manifest-base_start = record {
     (base_start now.k now.start now.c-iterator ≡ base_start 0 0 now.path.now)
     × (now.start ≤ now.k) × (now.k + length now.c-iterator ≡ length now.path.now);
 }
+
+-- The rows (`out.rt`), and the text and route helpers of the scanners.
+
+abbrev pub out-impl-Out-a-line_of {𝓁} : out-impl-Out-a-line_of-given {𝓁, _}
+out-impl-Out-a-line_of = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.starts.now);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub out-impl-Out-a-enclosing {𝓁} : out-impl-Out-a-enclosing-given {𝓁, _}
+out-impl-Out-a-enclosing = record {
+  loop-i = λ now. now.i ≤ length now.self.now.scopes;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub out-impl-Out-a-enclose_refs {𝓁} : out-impl-Out-a-enclose_refs-given {𝓁, _}
+out-impl-Out-a-enclose_refs = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.self.refs - now.i;
+}
+
+abbrev pub out-first_handler {𝓁} : out-first_handler-given {𝓁, _}
+out-first_handler = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. length now.syms - now.k;
+}
+
+abbrev pub out-finish_apis {𝓁} : out-finish_apis-given {𝓁, _}
+out-finish_apis = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.apis - now.i;
+  loop-index = λ now. ⊤;
+}
+
+abbrev pub out-resolve_virtual_parents {𝓁} : out-resolve_virtual_parents-given {𝓁, _}
+out-resolve_virtual_parents = record {
+  loop-id = λ now. ⊤;
+  loop-id-measure = λ now. length now.syms - now.id;
+  loop-id-2 = λ now. ⊤;
+  loop-id-2-measure = λ now. length now.syms - now.id;
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.containers);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub out-bytes_below {𝓁} : out-bytes_below-given {𝓁, _}
+out-bytes_below = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub text-push_compact {𝓁} : text-push_compact-given {𝓁, _}
+text-push_compact = record {
+  loop-i = λ now. now.i ≤ length now.bytes.now + 3;
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub text-string_literal {𝓁} : text-string_literal-given {𝓁, _}
+text-string_literal = record {
+  loop-open = λ now. now.open ≤ length now.text.now;
+  loop-open-measure = λ now. length now.text - now.open;
+  loop-byte = λ now. ⊤;
+  loop-byte-measure = λ now. length now.byte-iterator;
+  loop-end = λ now. ⊤;
+  loop-end-measure = λ now. length now.text - now.end;
+}
+
+abbrev pub text-replace_interpolations {𝓁} : text-replace_interpolations-given {𝓁, _}
+text-replace_interpolations = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. length now.content - now.i;
+}
+
+abbrev pub route-contains {𝓁} : route-contains-given {𝓁, _}
+route-contains = record {
+  loop-start = λ now. length now.word.now ≤ length now.text.now;
+  loop-start-measure = λ now. length now.text + 1 - now.start;
+}
+
+abbrev pub route-is_router_name {𝓁} : route-is_router_name-given {𝓁, _}
+route-is_router_name = record {
+  loop-end = λ now. now.end ≤ length now.receiver.now;
+  loop-end-measure = λ now. now.end;
+  loop-start = λ now. now.start ≤ length now.receiver.now;
+  loop-start-measure = λ now. now.start;
+}
+
+abbrev pub route-is_client_call {𝓁} : route-is_client_call-given {𝓁, _}
+route-is_client_call = record {
+  loop-i = λ now. (now.i ≤ length now.callee.now + 1) × (length now.starts ≡ length now.ends);
+  loop-i-measure = λ now. length now.callee + 1 - now.i;
+  loop-k = λ now. (now.named ≤ length now.starts) × (length now.starts ≡ length now.ends);
+  loop-k-measure = λ now. now.named - now.k;
+}
+
+-- The Python lexer (`py_lex.rt`).
+
+abbrev pub py_lex-lex {𝓁} : given.py_lex-lex-given {𝓁, _}
+py_lex-lex = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.limit - now.i;
+  unclosed = λ now. ⊤;
+  unclosed-measure = λ now. length now.lexer.stack;
+}
+
+abbrev pub py_lex-impl-Lexer-a-comment {𝓁} : given.py_lex-impl-Lexer-a-comment-given {𝓁, _}
+py_lex-impl-Lexer-a-comment = record {
+  loop-end = λ now. ⊤;
+  loop-end-measure = λ now. now.self.limit - now.end;
+  loop-trimmed = λ now. ⊤;
+  loop-trimmed-measure = λ now. now.trimmed;
+}
+
+abbrev pub py_lex-impl-Lexer-a-token {𝓁} : given.py_lex-impl-Lexer-a-token-given {𝓁, _}
+py_lex-impl-Lexer-a-token = record {
+  loop-end = λ now. ⊤;
+  loop-end-measure = λ now. now.self.limit - now.end;
+}
+
+abbrev pub py_lex-impl-Lexer-a-string {𝓁} : given.py_lex-impl-Lexer-a-string-given {𝓁, _}
+py_lex-impl-Lexer-a-string = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.self.limit - now.i;
+}
+
+abbrev pub py_lex-impl-Lexer-a-number {𝓁} : given.py_lex-impl-Lexer-a-number-given {𝓁, _}
+py_lex-impl-Lexer-a-number = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. now.self.limit - now.i;
+}
+
+abbrev pub py_lex-is_prefix {𝓁} : given.py_lex-is_prefix-given {𝓁, _}
+py_lex-is_prefix = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. now.end - now.k;
+}
+
+-- The Python scanner (`py_scan.rt`, `py_stmt.rt`).
+
+abbrev pub py_scan-impl-Py-a-find_op {𝓁} : given.py_scan-impl-Py-a-find_op-given {𝓁, _}
+py_scan-impl-Py-a-find_op = record {
+  loop-p = λ now. now.from ≤ now.p;
+  loop-p-measure = λ now. now.to - now.p;
+}
+
+abbrev pub py_scan-impl-Py-a-header_colon {𝓁} : given.py_scan-impl-Py-a-header_colon-given {𝓁, _}
+py_scan-impl-Py-a-header_colon = record {
+  loop-p = λ now. now.first ≤ now.p;
+  loop-p-measure = λ now. now.end - now.p;
+}
+
+abbrev pub py_scan-impl-Py-a-find_word {𝓁} : given.py_scan-impl-Py-a-find_word-given {𝓁, _}
+py_scan-impl-Py-a-find_word = record {
+  loop-p = λ now. now.from ≤ now.p;
+  loop-p-measure = λ now. now.to - now.p;
+}
+
+abbrev pub py_scan-impl-Py-a-run {𝓁} : given.py_scan-impl-Py-a-run-given {𝓁, _}
+py_scan-impl-Py-a-run = record {
+  lines = λ now. now.li ≤ length now.self.now.lines;
+  lines-measure = λ now. length now.self.lines + 1 - now.li;
+  skip = λ now. ⊤;
+  skip-measure = λ now. length now.self.comments - now.next_comment;
+  here = λ now. ⊤;
+  here-measure = λ now. length now.self.comments - now.next_comment;
+  close = λ now. ⊤;
+  close-measure = λ now. (now.next_comment - now.comment) + length now.blocks;
+  see = λ now. ⊤;
+  see-measure = λ now. now.next_comment - now.comment;
+  trailing = λ now. ⊤;
+  trailing-measure = λ now. length now.self.comments - now.trailing;
+}
+
+abbrev pub py_scan-impl-Py-a-docstring {𝓁} : given.py_scan-impl-Py-a-docstring-given {𝓁, _}
+py_scan-impl-Py-a-docstring = record {
+  strings = λ now. ⊤;
+  strings-measure = λ now. length now.self.toks - now.last;
+}
+
+abbrev pub py_scan-impl-Py-a-statements {𝓁} : given.py_scan-impl-Py-a-statements-given {𝓁, _}
+py_scan-impl-Py-a-statements = record {
+  loop-p = λ now. ⊤;
+  loop-p-measure = λ now. now.to - now.p;
+}
+
+abbrev pub py_stmt-impl-Py-a-statement {𝓁} : given.py_stmt-impl-Py-a-statement-given {𝓁, _}
+py_stmt-impl-Py-a-statement = record {
+  loop-p = λ now. now.colon ≤ now.eq;
+  loop-p-measure = λ now. now.eq - now.p;
+}
+
+abbrev pub py_stmt-impl-Py-a-find_word_flat {𝓁} : given.py_stmt-impl-Py-a-find_word_flat-given {𝓁, _}
+py_stmt-impl-Py-a-find_word_flat = record {
+  loop-p = λ now. ⊤;
+  loop-p-measure = λ now. now.to - now.p;
+}
+
+abbrev pub py_stmt-impl-Py-a-import_names {𝓁} : given.py_stmt-impl-Py-a-import_names-given {𝓁, _}
+py_stmt-impl-Py-a-import_names = record {
+  names = λ now. ⊤;
+  names-measure = λ now. now.to - now.p;
+  dots = λ now. (now.first ≤ now.last) × (now.first < now.to);
+  dots-measure = λ now. now.to - now.last;
+  comma = λ now. (now.first < now.p) × (now.first < now.to);
+  comma-measure = λ now. now.to - now.p;
+}
+
+abbrev pub py_stmt-impl-Py-a-expression {𝓁} : given.py_stmt-impl-Py-a-expression-given {𝓁, _}
+py_stmt-impl-Py-a-expression = record {
+  loop-p = λ now. ⊤;
+  loop-p-measure = λ now. now.to - now.p;
+}
+
+abbrev pub py_stmt-impl-Py-a-call {𝓁} : given.py_stmt-impl-Py-a-call-given {𝓁, _}
+py_stmt-impl-Py-a-call = record {
+  parts = λ now. (now.parts ≤ 5) × (now.from < now.paren);
+  parts-measure = λ now. 5 - now.parts;
+}
+
+abbrev pub py_stmt-impl-Py-a-string_argument {𝓁} : given.py_stmt-impl-Py-a-string_argument-given {𝓁, _}
+py_stmt-impl-Py-a-string_argument = record {
+  strings = λ now. ⊤;
+  strings-measure = λ now. now.close - now.last;
+}
+
+abbrev pub py_stmt-impl-Py-a-string {𝓁} : given.py_stmt-impl-Py-a-string-given {𝓁, _}
+py_stmt-impl-Py-a-string = record {
+  loop-prefix = λ now. ⊤;
+  loop-prefix-measure = λ now. length now.text - now.prefix;
+}
+
+abbrev pub py_stmt-impl-Py-a-fields {𝓁} : given.py_stmt-impl-Py-a-fields-given {𝓁, _}
+py_stmt-impl-Py-a-fields = record {
+  fields = λ now. ⊤;
+  fields-measure = λ now. now.to - now.i;
+  field = λ now. now.start ≤ now.k;
+  field-measure = λ now. now.to - now.k;
+  quoted = λ now. (now.start ≤ now.k) × (now.k-initial ≤ now.k);
+  quoted-measure = λ now. now.to - now.k;
+}
+
+abbrev pub py_stmt-impl-Py-a-type_refs {𝓁} : given.py_stmt-impl-Py-a-type_refs-given {𝓁, _}
+py_stmt-impl-Py-a-type_refs = record {
+  types = λ now. ⊤;
+  types-measure = λ now. now.to - now.p;
+  rest = λ now. (now.p ≤ now.q) × ((now.last ≡ now.to) ⊎ (now.p < now.last));
+  rest-measure = λ now. now.to - now.q;
+}
+
+abbrev pub py_stmt-impl-Py-a-parameters {𝓁} : given.py_stmt-impl-Py-a-parameters-given {𝓁, _}
+py_stmt-impl-Py-a-parameters = record {
+  loop-p = λ now. ⊤;
+  loop-p-measure = λ now. now.close - now.p;
+}
+
+abbrev pub py_stmt-impl-Py-a-bases {𝓁} : given.py_stmt-impl-Py-a-bases-given {𝓁, _}
+py_stmt-impl-Py-a-bases = record {
+  loop-p = λ now. ⊤;
+  loop-p-measure = λ now. now.close - now.p;
+  dotted = λ now. ⊤;
+  dotted-measure = λ now. (now.comma - now.q) + cond now.dotted 1 0;
+}
+
+abbrev pub py_stmt-impl-Py-a-route_decorator {𝓁} : given.py_stmt-impl-Py-a-route_decorator-given {𝓁, _}
+py_stmt-impl-Py-a-route_decorator = record {
+  loop-p = λ now. ⊤;
+  loop-p-measure = λ now. now.close - now.p;
+  loop-method = λ now. ⊤;
+}
+
+abbrev pub py_stmt-impl-Py-a-argument_end {𝓁} : given.py_stmt-impl-Py-a-argument_end-given {𝓁, _}
+py_stmt-impl-Py-a-argument_end = record {
+  loop-q = λ now. now.p ≤ now.q;
+  loop-q-measure = λ now. now.close - now.q;
+}
+
+abbrev pub py_stmt-impl-Py-a-methods_in {𝓁} : given.py_stmt-impl-Py-a-methods_in-given {𝓁, _}
+py_stmt-impl-Py-a-methods_in = record {
+  loop-q = λ now. ⊤;
+  loop-q-measure = λ now. now.close - now.q;
+}
+
+-- The f-string recursion: `expression` calls `string`, which calls `fields`, which
+-- calls `expression` on a scanner one level deeper; `fields` asks for a depth below
+-- `MAX_FSTRING_DEPTH`.
+
+abbrev pub py_stmt-impl-Py-a-expression-size {𝓁} : given.py_stmt-impl-Py-a-expression-size-type {𝓁}
+py_stmt-impl-Py-a-expression-size self _ _ _ = 3 * (5 - self.now.fstring_depth) + 2
+
+abbrev pub py_stmt-impl-Py-a-string-size {𝓁} : given.py_stmt-impl-Py-a-string-size-type {𝓁}
+py_stmt-impl-Py-a-string-size self _ _ = 3 * (5 - self.now.fstring_depth) + 1
+
+abbrev pub py_stmt-impl-Py-a-fields-size {𝓁} : given.py_stmt-impl-Py-a-fields-size-type {𝓁}
+py_stmt-impl-Py-a-fields-size self _ _ _ = 3 * (5 - self.now.fstring_depth)

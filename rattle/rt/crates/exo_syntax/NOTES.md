@@ -6,15 +6,29 @@ and answers in `proofs/`. Issue #10, the exo_syntax stream. The Bazel target and
 name is `exo_syntax_rt`, so that its tests link the twin `//rust/crates/exo_syntax`
 beside it.
 
-Status (2026-12-21): the crate's pure core is ported and proved; the language scanners
-and the manifest readers are not (see "Not ported"). `bazel build
+Status (2026-12-21): the pure core (limits, text helpers, routes, gRPC names,
+signatures, kinds) and, since the first follow-up, the rows (`Sym`, `Ref`, `Api`,
+`Extracted`, `Error`), `out.rs` (`Out`: scopes, caps, docs, row order), `extract`,
+`extract_capped` and the Python scanner are ported. The other ten scanners, `iface.rs`
+and the manifest readers are not (see "Not ported"): `extract` gives
+`Error::Unsupported` for a language whose scanner is not ported yet. `bazel build
 //rt/crates/exo_syntax:exo_syntax_rt` proves every function, with no `proved = False`,
 no `unproved` module and no axiom, and `bazel test
-//rt/crates/exo_syntax:exo_syntax_rt_test` passes 15 tests, 5 of them differential.
+//rt/crates/exo_syntax:exo_syntax_rt_test` passes 20 tests, 10 of them differential.
 
 ## Public API
 
 ```rust
+pub fn extract(language: &str, source: &[u8]) -> Result<Extracted, Error>;
+pub fn extract_capped(language: &str, source: &[u8], max_syms: usize, max_refs: usize)
+    -> Result<Extracted, Error>;
+pub struct Extracted { syms: Vec<Sym>, refs: Vec<Ref>, apis: Vec<Api>, partial: bool }
+pub struct Sym { .. }   pub struct Ref { .. }   pub struct Api { .. }   // the twin's fields
+pub enum Error { UnknownLanguage, Unsupported(&'static str), NotUtf8, TooLarge,
+                 NestsTooDeep, LongLines }
+pub const LANGUAGES: [&str; 11];   // the reference's parser names
+pub const SUPPORTED: [&str; 1];    // "python" (the twin: all eleven)
+pub const MAX_NAME_BYTES, MAX_QNAME_BYTES, MAX_SYMS_PER_FILE, MAX_REFS_PER_FILE;
 pub fn nests_too_deep(src: &[u8]) -> bool;
 pub fn has_very_long_lines(src: &[u8]) -> bool;
 pub fn signature_text(raw: &str) -> String;
@@ -29,10 +43,13 @@ pub const MAX_PARSE_BYTES, MAX_NESTING, MAX_LINE_BYTES, MAX_MEAN_LINE_BYTES,
           MEAN_LINE_MIN_BYTES, MAX_SIGNATURE_BYTES;
 ```
 
-Each has the twin's name, signature and behaviour. Crate-internal helpers ported with
+Each has the twin's name, signature and behaviour, but for `SUPPORTED` (see "Deliberate
+differences"). The twin's `Error` also implements `Display`; not ported yet. Crate-internal helpers ported with
 them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
-`is_name_byte`, `is_name_start`, `count_le`, `trim`) and `route.rt` (`http_method`,
-`normalize_route`, `is_grpc_method`).
+`is_name_byte`, `is_name_start`, `count_le`, `trim`, and for the scanners `string_of`,
+`push_bytes`, `push_compact`, `string_literal`, `replace_interpolations`), `route.rt`
+(`http_method`, `normalize_route`, `is_grpc_method`, `is_client_call`,
+`is_router_name`) and `signature.rt` (`signature_of`).
 
 | File | Holds | Twin |
 |---|---|---|
@@ -42,12 +59,49 @@ them: `text.rt` (`at`, `sub`, `char_len`, `ws_len`, `lower`, `eq_ignore_case`,
 | `src/route.rt` | routes, HTTP methods, gRPC names | `route.rs` |
 | `src/model.rt` | `SymKind`, `RefKind` | `model.rs` |
 | `src/manifest.rt` | `manifest_kind` | `manifest.rs` |
-| `src/tests.rt` | the twin's cases, and differential tests | `src/tests/*.rs` |
+| `src/model.rt` | also the rows `Sym`, `Ref`, `Api`, `Extracted`, `Error` | `model.rs` |
+| `src/out.rt` | `Out`: scopes, qualified names, docs, caps, the order of the rows | `out.rs` |
+| `src/py_lex.rt` | the Python lexer: tokens, logical lines, comments | `py_lex.rs` |
+| `src/py_scan.rt` | the Python scanner: blocks, definitions, extents, docs | `py_scan.rs` |
+| `src/py_stmt.rt` | Python statements: imports, calls, annotations, f-strings, routes | `py_stmt.rs` |
+| `src/tests.rt` | the twin's cases, and differential tests of the core | `src/tests/*.rs` |
+| `src/scan_tests.rt` | differential tests of `extract` (Rust dialect) | |
+| `src/cases.rt` | every string literal of five of the twin's test files (Rust dialect) | |
+| `src/fixtures/*.py` | the twin's six Python fixtures | `src/tests/fixtures` |
 | `specs/*.antt` | the twins that contracts name, one file per source file | |
-| `proofs/Invariants.antt` | 22 loop invariants, with their measures, for 19 functions | |
+| `proofs/Invariants.antt` | the loop invariants, measures and recursion sizes | |
 | `proofs/Lib.antt` | the default tactic, 7 lemmas, 4 answers | |
 
 ## What is proved
+
+### The rows and the Python scanner
+
+Every function of `out.rt`, `py_lex.rt`, `py_scan.rt`, `py_stmt.rt`, `extract` and
+`extract_capped`, and the helpers they call, is `#[total]`: for any input it ends,
+never panics, never indexes out of bounds, never overflows and never casts a number
+that does not fit. That is the scanner's claim of bounded scanning:
+
+- Every loop has a measure (`proofs/Invariants.antt`) that is a distance to a bound
+  fixed when the loop starts: the input's length (`limit - i` in the lexer), a token
+  range (`to - p`), the number of lines, comments or blocks, or the length of a list
+  that only shrinks (`while let Some(_) = stack.pop()`). Each turn makes it smaller, so
+  every loop stops, after at most that many turns.
+- The one recursion, into the replacement fields of an f-string (`expression`,
+  `string`, `fields`), is bounded by `MAX_FSTRING_DEPTH` (4): `fields` asks for a depth
+  below it, `nested` gives a scanner one level deeper, and the sizes
+  `3 * (5 - depth) + 2`, `+ 1` and `+ 0` go down on each of the three calls.
+- The lexer's main loop moves forward on every turn (`forward`, whose `ensures` is
+  `i < result`), so it takes at most one turn per byte.
+- `close_of`, `find_op`, `find_word`, `header_colon` and `argument_end` have contracts:
+  the result is at most the bound, and not before the start. The callers' measures
+  rest on them.
+
+What is not claimed: a bound linear in the input. A scanner calls `find_op` from each
+statement, so a line of many statements is read more than once, as in the twin. Nor
+is any claim made about which rows come out: that is what the differential tests
+check, since an exact twin of a scanner in AnTT would be a second scanner.
+
+### The core
 
 Every function in `src/` but the tests is `#[total]`: it ends and never panics, so
 every index is in bounds, no arithmetic overflows and every cast fits, for any input.
@@ -120,6 +174,44 @@ claimed:
 
 ## Deliberate differences from the twin
 
+None in behaviour but `SUPPORTED`: the twin extracts eleven languages, and this crate
+the ones whose scanners are ported, so far `python`; `extract` gives
+`Error::Unsupported(name)` for the others, which the tests check. The differential
+tests check the rest. In the code of the scanners:
+
+- Offsets that the twin casts with `as u32` go through `out::u32_of`, which gives
+  `u32::MAX` for a number that does not fit. Contents over `MAX_PARSE_BYTES` (4 MiB)
+  are refused before any scan, so it never saturates.
+- Token offsets the twin writes as `i + 1`, `i + 2` or `p = end + 1` are
+  `saturating_add` where the prover cannot see that the sum fits: they are token or
+  byte indices, far below `usize::MAX`, so the sums are the twin's. A loop that the twin
+  advances by `p += 1` after jumping to a bracket's mate advances by `saturating_add(1)`.
+- The lexer reads bytes with `at` (0 past the end), where the twin indexes below its
+  `limit`; both read the same bytes. After each step the main loop goes to
+  `forward(i, next)`, which is `next` unless that does not move forward; every step
+  returns an offset past `i`, so it is always `next`.
+- Token kinds are `u8` constants (`py_lex::NAME`, ...) instead of an enum: comparing two
+  values of a derived `PartialEq` of the crate's own enum leaves a goal that the
+  derived impl ends (see the notes below). For the same reason `Out` compares
+  `SymKind`, `ScopeKind` and `RefKind` by `match` (`is_function`, `ref_rank`).
+- `Py` is read only: the twin's scanner holds `&mut Out` and the decorators read so
+  far; here the rows (`out`) and the decorators (`decorated`) are arguments of the
+  functions that change them. `After`'s variants are tuples instead of structs.
+- `Out` keeps the api rows' notes as two lists (`api_starts`, `api_named`) instead of
+  one list of pairs, and `finish` takes the struct apart and works on the parts.
+- `resolve_virtual_parents` sorts pairs `(qname, id)` instead of ids with a closure that
+  reads the symbols; the order is the same (`String`'s is the bytes', as `str`'s). Its
+  binary search compares bytes (`bytes_below`).
+- `is_client_verb`, `is_client_word` and `is_router_name` test their words with a chain
+  of `||` instead of a loop over a constant array of `&str`; `is_client_call` keeps the
+  parts as two lists of offsets.
+- Small guards that the twin does not need, each of which never fires: `call` and
+  `splat_first` also ask `first >= 2` before `first - 2`, `route_decorator` asks
+  `open >= 2` before `open - 2` (the twin's caller passes `from >= 1`, so `open >= 2`),
+  and `fields` stops its field at an unclosed quote instead of stepping past `to`.
+
+### The core
+
 None in behaviour; the differential tests check it. In the code:
 
 - `nests_too_deep` uses `+ 1` and an explicit `if depth > 0` instead of
@@ -141,28 +233,47 @@ None in behaviour; the differential tests check it. In the code:
 
 ## Not ported
 
-About 31,000 of the twin's 32,600 library lines: the eleven language scanners
-(`rust_*`, `py_*`, `go_*`, `js_*`, `ts_scan`, `java_*`, `cs_*`, `c_*`, `cpp_scan`,
-`rb_*`, `brace.rs`), `out.rs` (scopes, caps, row order), `iface.rs` (`.proto` and
-OpenAPI), the manifest readers (`manifest.rs` with its TOML reader, `npm.rs`,
-`gomod.rs`, `pypi.rs`, `xmlman.rs`, `gem.rs`), the rows of `model.rs` (`Sym`, `Ref`,
-`Dep`, `Api`, `Extracted`, `Error`), and so `extract`, `extract_capped`, `manifest` and
-`iface`. Also the route helpers that only scanners call (`is_client_call`,
-`is_router_name`) and the text helpers that only those call (`string_literal`,
-`replace_interpolations`, `push_compact`, `string_of`, `push_bytes`).
+About 27,000 of the twin's 32,600 library lines: ten language scanners (`rust_*`,
+`go_*`, `js_*`, `ts_scan`, `java_*`, `cs_*`, `c_*`, `cpp_scan`, `rb_*`, `brace.rs`),
+`iface.rs` (`.proto` and OpenAPI), the manifest readers (`manifest.rs` with its TOML
+reader, `npm.rs`, `gomod.rs`, `pypi.rs`, `xmlman.rs`, `gem.rs`), `Dep`, so `manifest`
+and `iface`, and `Error`'s `Display`.
 
-The twin's own NOTES.md ("Where to split") gives the order: `exo_syntax_core`
-(`model`, `text`, `route`, `out`; this crate is most of it, without `out.rs`), then one
-crate per language with its lexer first, then `exo_manifest`. Each should be its own
-native crate near a thousand lines, as the conventions ask: one crate of 30,000 lines
-would be reproved whole after any edit and may meet AnTT's step limit
-(`rattle/TOOLCHAIN.md`). The lexers are the next good target: "every token span is in
-bounds, non-empty and ascending, and each loop consumes a byte" is the same kind of
-claim as `nests_too_deep`'s, which the default tactic proved with an invariant alone.
-A lexer can only be compared with the twin through `extract`, since the twin's lexers
-are private, so its differential tests need its scanner too.
+They come next, in this order, each in its own pull request: the other scanners (the
+languages with brackets share `brace.rs`), then `iface.rs`, then the manifest readers.
+The twin's own NOTES.md ("Where to split") would split the crate into
+`exo_syntax_core` (`model`, `text`, `route`, `out`), one crate per language and
+`exo_manifest`. Issue #10's streams keep each port in its own crate's folder, so this
+crate grows in place; the split is still the right one once the ports are done (a
+proved build reproves the whole crate after any edit: about 35 s for the 2,600 lines of
+code here, with the standard library cached).
 
 ## Differential tests
+
+`src/scan_tests.rt` compares `extract` and `extract_capped` with the twin's on the same
+inputs: every field of every `sym`, `ref` and `api` row, `partial`, or the error. A
+planted bug (an all-capitals name made a `var`) failed three of them.
+
+- `same_rows_as_the_twin_on_its_fixtures_and_cases`: the twin's six Python fixtures
+  (copied to `src/fixtures/`), each also with seven pairs of low caps; and each of the
+  1,070 string literals of the twin's `python.rs`, `odd.rs`, `followup.rs`, `iface.rs` and
+  `mod.rs` (sources, names and expected rows alike, in `src/cases.rt`), alone, between
+  two definitions, and inside a decorated method.
+- `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
+  suffix of each fixture (every fifth for the one over 4,000 bytes): 15,708 inputs,
+  1.2 million rows.
+- `same_rows_as_the_twin_on_cut_and_spliced_fixtures`: 300 random cuts, repeats and
+  insertions of token soup per fixture.
+- `same_rows_as_the_twin_on_token_soup`: 6,000 random sequences of 96 pieces of Python
+  and of what breaks it (unclosed strings and brackets, f-strings with conversions and
+  formats, decorators with routes, `\r`, form feeds, a byte order mark, U+2028), a tenth
+  of them with random low caps.
+- `same_errors_as_the_twin_at_the_limits`: text that is not UTF-8, nesting and lines at
+  and over the limits, contents of 4 MiB and one byte more, and language names: the
+  ported ones agree, the others give `Unsupported` here and rows in the twin, and any
+  other name is unknown to both.
+
+The tests in `src/tests.rt` cover the core:
 
 `BUILD.bazel` gives the library `test_deps = ["//rust/crates/exo_syntax"]`, and
 `src/tests.rt` calls the twin as `exo_syntax::…`. The twin's root is a `.rs` file, so
@@ -205,6 +316,29 @@ crate.
 
 ## Library gaps and Rattle notes
 
+Found while porting the scanners:
+
+- `==` on a value of the crate's own enum with a derived `PartialEq` (or `cmp` with a
+  derived `Ord`) leaves the goals `eq-ends` and `eq-allowed`: that the derived impl
+  ends and does not panic. `Option<u32>`'s and `str`'s need no such proof. A `match`
+  avoids them.
+- `open` is a keyword of AnTT: a parameter named `open` cannot be named in a clause
+  (`call`'s parameter is `paren`). `now.open` in an invariant is fine.
+- A `for` over a slice that a call returns (`for &b in sub(text, 0, open)`) asks for
+  `loop-b-measure` once the function has a record in `Invariants.antt`;
+  `length now.b-iterator` answers it.
+- The default tactic (`proofs/Lib.antt`) proved every goal of the scanners once each
+  loop had a measure; most invariants are `⊤`. What it needed beyond that: the bounds
+  that a measure rests on (`now.lo ≤ now.hi`, `now.from ≤ now.p`), `x-initial ≤ x` for an
+  inner loop that moves the outer loop's index, and `ensures` on helpers whose results
+  feed a measure (`close_of`, `find_op`, `n`).
+- `include_str!` reads files only inside the crate's folder, so the twin's fixtures
+  are copied to `src/fixtures/`. A `.rt` test module in the Rust dialect
+  (`#![dialect(Rust)]`) checks its own arithmetic at run time, which keeps the test
+  code free of goals; it calls the crate's confined functions directly.
+
+Found with the core:
+
 The functions use only `String::from_utf8`, `String::new`, `push_str`, `as_bytes`,
 `as_str`, `Vec::new`, `push`, `pop`, `last`, `len`, `is_empty`, `as_slice`, slice
 indexing and range slicing, each of which has a contract that the default tactic
@@ -230,10 +364,11 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` but tests) | 1,041 |
-| Tests (`src/tests.rt`) | 557 |
+| Code (`src/*.rt` but tests) | 3,883 |
+| of which the scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,842 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,142 |
 | Specs (`specs/*.antt`) | 372 |
-| Proofs (`proofs/*.antt`) | 292 |
+| Proofs (`proofs/*.antt`) | 589 |
 
-A proved build of the crate takes about 10 s once the Rattle standard library is
-in the cache, and `exo_syntax_rt.dev` about 5 s.
+A proved build and test run of the crate takes about 35 s once the Rattle standard
+library is in the cache, and `exo_syntax_rt.dev` about 10 s.

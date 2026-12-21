@@ -10,7 +10,15 @@ ghost { from native.List use get_or };
 pub fn signature_text(raw: &str) -> String
     ensures { length result ≤ 403 }
 {
-    let (out, cut) = signature_bytes(raw.as_bytes());
+    signature_of(raw.as_bytes())
+}
+
+/// [`signature_text`] of bytes that are whole characters (as the twin's `signature_of`).
+#[total]
+pub(crate) fn signature_of(src: &[u8]) -> String
+    ensures { length result ≤ 403 }
+{
+    let (out, cut) = signature_bytes(src);
     let mut text = match String::from_utf8(out) {
         Ok(text) => text,
         Err(_) => String::new(),

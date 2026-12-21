@@ -1,0 +1,730 @@
+//! What every language shares, from `out.rs` of the Rust twin: the stack of enclosing
+//! symbols (which gives `qname`, `parent` and `enclosing`), the comment block directly
+//! above a declaration, signatures, the caps that keep one odd file from producing
+//! unbounded rows, and the order of the rows.
+//!
+//! Every function is total. Offsets that the twin casts with `as u32` go through
+//! [`u32_of`], which saturates; the contents that reach a scanner are at most
+//! `MAX_PARSE_BYTES` long, so it never does, and the rows are the twin's.
+
+use crate::model::{Api, Extracted, Ref, RefKind, Sym, SymKind};
+use crate::route::normalize_route;
+use crate::signature::signature_of;
+use crate::text::{push_bytes, string_of, sub, trim};
+
+/// Names and reference texts longer than this are not rows.
+pub const MAX_NAME_BYTES: usize = 200;
+/// A symbol whose qualified name would be longer than this is not a row, and neither is
+/// anything named through it: nesting cannot make names grow without bound.
+pub const MAX_QNAME_BYTES: usize = 1000;
+/// At most this many symbols, and this many references, per file content.
+pub const MAX_SYMS_PER_FILE: usize = 50000;
+pub const MAX_REFS_PER_FILE: usize = 200000;
+
+/// `n` as a `u32`, or `u32::MAX` when it does not fit.
+#[total]
+pub(crate) fn u32_of(n: usize) -> u32
+    ensures { n ≤ 4294967295 → result ≡ n }
+{
+    if n <= 4294967295 {
+        n as u32
+    } else {
+        4294967295
+    }
+}
+
+/// What kind of thing a scope is; decides whether a function inside it is a method and
+/// whether variables inside it are worth a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScopeKind {
+    /// A class, struct, interface, trait, enum or an `impl` block.
+    Type,
+    /// A function or method body.
+    Func,
+    /// A module or namespace.
+    Module,
+}
+
+#[derive(Drop)]
+struct Scope {
+    kind: ScopeKind,
+    /// The symbol this scope belongs to; `None` for a scope that is not a symbol of its
+    /// own, such as a Rust `impl` block.
+    sym: Option<u32>,
+    qname: String,
+}
+
+/// A comment, as the lexers record it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Comment {
+    pub start: u32,
+    /// Without the line break.
+    pub end: u32,
+    /// The number of tokens before it.
+    pub before_tok: u32,
+    /// Only blanks stand before it on its line.
+    pub line_start: bool,
+    /// A Rust inner doc comment (`//!`, `/*!`): it describes what it is inside of.
+    pub inner: bool,
+    /// Python: the width of the blanks before it, as the indentation rule counts them.
+    pub indent: u32,
+}
+
+/// A run of comments on adjacent lines.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DocRun {
+    pub start: u32,
+    pub end: u32,
+    /// The last line (1-based) the run, or an attribute below it, occupies.
+    pub end_line: u32,
+}
+
+/// A declaration to add.
+#[derive(Clone, Copy)]
+pub(crate) struct Decl<'n> {
+    pub kind: SymKind,
+    pub name: &'n [u8],
+    pub start: u32,
+    pub end: u32,
+    /// The signature is the text from here ...
+    pub sig_start: u32,
+    /// ... to here.
+    pub sig_end: u32,
+    pub doc: Option<(u32, u32)>,
+    /// With a scope, the symbol encloses what follows until [`Out::pop_scope`].
+    pub scope: Option<ScopeKind>,
+}
+
+/// Who handles a route.
+#[derive(Clone, Copy)]
+pub(crate) enum Handler<'n> {
+    /// A symbol already added.
+    Sym(u32),
+    /// A function named in the registration, looked up when the scan is done: the
+    /// first function or method of that name in the file.
+    Named(&'n [u8]),
+    /// The next symbol added, when it is a function or a method: the one an attribute
+    /// or decorator stands on.
+    Next,
+    None,
+}
+
+#[derive(Drop)]
+pub(crate) struct Out<'a> {
+    pub src: &'a [u8],
+    line_starts: Vec<u32>,
+    pub syms: Vec<Sym>,
+    pub refs: Vec<Ref>,
+    pub apis: Vec<Api>,
+    /// Per api row: where its literal starts, and the name of its handler to look up.
+    api_starts: Vec<u32>,
+    api_named: Vec<Option<String>>,
+    /// Api rows waiting for the function their attribute or decorator stands on.
+    pending_routes: Vec<usize>,
+    /// Per symbol: the qualified name of an enclosing scope that is not a symbol here
+    /// (`impl Type`), to be looked up among the file's symbols at the end.
+    virt_parent: Vec<Option<String>>,
+    scopes: Vec<Scope>,
+    pub partial: bool,
+    /// Caps, as fields so that a test can lower them.
+    pub max_syms: usize,
+    pub max_refs: usize,
+}
+
+impl<'a> Out<'a> {
+    #[total]
+    pub fn new(src: &'a [u8]) -> Out<'a> {
+        let mut line_starts: Vec<u32> = Vec::new();
+        line_starts.push(0);
+        for i in 0..src.len() {
+            if src[i] == b'\n' {
+                line_starts.push(u32_of(i + 1));
+            }
+        }
+        Out {
+            src,
+            line_starts,
+            syms: Vec::new(),
+            refs: Vec::new(),
+            apis: Vec::new(),
+            api_starts: Vec::new(),
+            api_named: Vec::new(),
+            pending_routes: Vec::new(),
+            virt_parent: Vec::new(),
+            scopes: Vec::new(),
+            partial: false,
+            max_syms: MAX_SYMS_PER_FILE,
+            max_refs: MAX_REFS_PER_FILE,
+        }
+    }
+
+    /// The 1-based line of a byte offset: how many line starts are at most `byte`.
+    #[total]
+    pub fn line_of(&self, byte: u32) -> u32 {
+        let starts = &self.line_starts;
+        let mut lo = 0;
+        let mut hi = starts.len();
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if starts[mid] <= byte {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        u32_of(lo)
+    }
+
+    /// The line the text before `end` ends on.
+    #[total]
+    pub fn end_line_of(&self, start: u32, end: u32) -> u32 {
+        if end > start {
+            self.line_of(end - 1)
+        } else {
+            self.line_of(start)
+        }
+    }
+
+    #[total]
+    pub fn text(&self, start: u32, end: u32) -> &'a [u8] {
+        sub(self.src, start as usize, end as usize)
+    }
+
+    #[total]
+    fn scope_kind(&self) -> Option<ScopeKind> {
+        match self.scopes.last() {
+            Some(scope) => Some(scope.kind),
+            None => None,
+        }
+    }
+
+    #[total]
+    pub fn in_type(&self) -> bool {
+        match self.scope_kind() {
+            Some(ScopeKind::Type) => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn in_func(&self) -> bool {
+        match self.scope_kind() {
+            Some(ScopeKind::Func) => true,
+            _ => false,
+        }
+    }
+
+    #[total]
+    pub fn in_module(&self) -> bool {
+        match self.scope_kind() {
+            Some(ScopeKind::Module) => true,
+            _ => false,
+        }
+    }
+
+    /// The symbol that encloses the current position.
+    #[total]
+    pub fn enclosing(&self) -> Option<u32> {
+        let mut i = self.scopes.len();
+        while i > 0 {
+            i -= 1;
+            match self.scopes[i].sym {
+                Some(sym) => return Some(sym),
+                None => {}
+            }
+        }
+        None
+    }
+
+    #[total]
+    fn qualify(&self, name: &[u8]) -> String {
+        let mut qname = String::new();
+        match self.scopes.last() {
+            Some(scope) => {
+                if !scope.qname.is_empty() {
+                    qname.push_str(scope.qname.as_str());
+                    qname.push_str(".");
+                }
+            }
+            None => {}
+        }
+        push_bytes(&mut qname, name);
+        qname
+    }
+
+    /// Opens a scope that is not a symbol, such as `impl Type`: symbols inside get `name`
+    /// as the next part of their qualified name, and their parent is looked up at the
+    /// end. False when the name is empty or too long, and no scope was opened.
+    #[total]
+    pub fn push_virtual_scope(&mut self, kind: ScopeKind, name: &[u8]) -> bool {
+        if name.is_empty() || name.len() > MAX_NAME_BYTES {
+            return false;
+        }
+        let qname = self.qualify(name);
+        if qname.len() > MAX_QNAME_BYTES {
+            return false;
+        }
+        self.scopes.push(Scope { kind, sym: None, qname });
+        true
+    }
+
+    #[total]
+    pub fn pop_scope(&mut self) {
+        self.pending_routes.clear();
+        let _ = self.scopes.pop();
+    }
+
+    /// Adds a symbol. `None` when it is not a row: no name, a name or qualified name that
+    /// is too long, an empty span, a span before the previous symbol, or the cap. No
+    /// scope is opened then.
+    #[total]
+    pub fn add_sym(&mut self, decl: Decl<'_>) -> Option<u32> {
+        // Routes declared just above this symbol are handled by it when it is a
+        // function; above anything else, or above what is no row, they belong to
+        // nothing.
+        let pending = core::mem::take(&mut self.pending_routes);
+        if decl.name.is_empty() || decl.name.len() > MAX_NAME_BYTES {
+            return None;
+        }
+        // Symbols are rows in file order.
+        let previous = match self.syms.last() {
+            Some(sym) => sym.start_byte,
+            None => 0,
+        };
+        if decl.start < previous || decl.start >= decl.end || decl.end as usize > self.src.len() {
+            return None;
+        }
+        if self.syms.len() >= self.max_syms {
+            self.partial = true;
+            return None;
+        }
+        let qname = self.qualify(decl.name);
+        if qname.len() > MAX_QNAME_BYTES {
+            return None;
+        }
+        let id = u32_of(self.syms.len());
+        let mut parent = None;
+        let mut virt = None;
+        match self.scopes.last() {
+            Some(scope) => match scope.sym {
+                Some(sym) => parent = Some(sym),
+                None => virt = Some(scope.qname.clone()),
+            },
+            None => {}
+        }
+        let signature = self.signature(decl.sig_start, decl.sig_end);
+        let start_line = self.line_of(decl.start);
+        let end_line = self.end_line_of(decl.start, decl.end);
+        self.syms.push(Sym {
+            local_id: id,
+            parent,
+            kind: decl.kind,
+            name: string_of(decl.name),
+            qname: qname.clone(),
+            start_line,
+            end_line,
+            start_byte: decl.start,
+            end_byte: decl.end,
+            signature,
+            doc: decl.doc,
+        });
+        self.virt_parent.push(virt);
+        let handles = is_function(decl.kind);
+        if handles {
+            for &api in pending.as_slice() {
+                if api < self.apis.len() {
+                    self.apis[api].sym = Some(id);
+                }
+            }
+        }
+        match decl.scope {
+            Some(kind) => self.scopes.push(Scope { kind, sym: Some(id), qname }),
+            None => {}
+        }
+        Some(id)
+    }
+
+    #[total]
+    fn signature(&self, start: u32, end: u32) -> Option<String> {
+        let text = signature_of(self.text(start, end));
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
+    /// Moves the end of a symbol whose extent was not known when it was added.
+    #[total]
+    pub fn set_end(&mut self, id: u32, end: u32) {
+        let limit = u32_of(self.src.len());
+        let index = id as usize;
+        if index >= self.syms.len() {
+            return;
+        }
+        let start = self.syms[index].start_byte;
+        if end <= start || end > limit {
+            return;
+        }
+        let end_line = self.end_line_of(start, end);
+        if end_line == 0 {
+            return;
+        }
+        self.syms[index].end_byte = end;
+        self.syms[index].end_line = end_line;
+    }
+
+    /// Sets the signature of a symbol to the text of a span.
+    #[total]
+    pub fn set_signature(&mut self, id: u32, start: u32, end: u32) {
+        let signature = self.signature(start, end);
+        let index = id as usize;
+        if index < self.syms.len() {
+            self.syms[index].signature = signature;
+        }
+    }
+
+    /// Sets the doc span of a symbol from something inside it (a Python docstring).
+    #[total]
+    pub fn set_doc(&mut self, id: u32, start: u32, end: u32) {
+        let index = id as usize;
+        if index < self.syms.len() {
+            self.syms[index].doc = Some((start, end));
+        }
+    }
+
+    /// Adds a reference whose span is `start..end`.
+    #[total]
+    pub fn add_ref(&mut self, kind: RefKind, name: &[u8], start: u32, end: u32) {
+        let name = trim(name);
+        if name.is_empty() || name.len() > MAX_NAME_BYTES {
+            return;
+        }
+        if start >= end || end as usize > self.src.len() {
+            return;
+        }
+        // `.` alone, or a name of no length, is not a reference.
+        let mut only_marks = true;
+        for &byte in name {
+            if byte != b'.' && byte != b'!' {
+                only_marks = false;
+            }
+        }
+        if only_marks {
+            return;
+        }
+        if self.refs.len() >= self.max_refs {
+            self.partial = true;
+            return;
+        }
+        let enclosing = self.enclosing();
+        let line = self.line_of(start);
+        self.refs.push(Ref {
+            local_id: 0,
+            kind,
+            name: string_of(name),
+            enclosing,
+            line,
+            start_byte: start,
+            end_byte: end,
+        });
+    }
+
+    /// Adds a provided route found in an annotation or a registration call: `path` is
+    /// the literal's text, `start` where the literal starts. Nothing when the path
+    /// normalises to nothing or is too long. The scanner adds the `route` reference.
+    #[total]
+    pub fn add_route(&mut self, path: &[u8], method: Option<&'static str>, start: u32, handler: Handler<'_>) {
+        let name = match normalize_route(path) {
+            Some(name) => name,
+            None => return,
+        };
+        if name.len() > MAX_NAME_BYTES || path.len() > MAX_NAME_BYTES {
+            return;
+        }
+        let mut sym = None;
+        let mut named = None;
+        let mut next = false;
+        match handler {
+            Handler::Sym(id) => sym = Some(id),
+            Handler::Named(name) => named = Some(string_of(name)),
+            Handler::Next => next = true,
+            Handler::None => {}
+        }
+        let index = self.apis.len();
+        let line = self.line_of(start);
+        self.apis.push(Api {
+            local_id: 0,
+            kind: "route",
+            role: "provides",
+            name: string_of(name.as_slice()),
+            method,
+            source: "annotation",
+            sym,
+            line: Some(line),
+        });
+        self.api_starts.push(start);
+        self.api_named.push(named);
+        if next {
+            self.pending_routes.push(index);
+        }
+    }
+
+    /// Routes of an attribute or decorator whose declaration turned out to be no
+    /// symbol belong to nothing.
+    #[total]
+    pub fn drop_pending_routes(&mut self) {
+        self.pending_routes.clear();
+    }
+
+    /// The references added since `from` are inside the symbol `sym`: a declaration's
+    /// header is read before the declaration is added.
+    #[total]
+    pub fn enclose_refs(&mut self, from: usize, sym: u32) {
+        let mut i = from;
+        while i < self.refs.len() {
+            self.refs[i].enclosing = Some(sym);
+            i += 1;
+        }
+    }
+
+    /// Extends a run of comments with the next comment, as the reference's walker does:
+    /// a comment that does not start its line, or an inner doc comment, ends the run.
+    #[total]
+    pub fn see_comment(&self, run: &mut Option<DocRun>, comment: &Comment) {
+        // A byte order mark is not blank to the reference: the comment after it does
+        // not start its line.
+        let src = self.src;
+        let after_mark = comment.start == 3 && src.len() >= 3 && src[0] == 0xEF && src[1] == 0xBB && src[2] == 0xBF;
+        if comment.inner || !comment.line_start || after_mark {
+            *run = None;
+            return;
+        }
+        let line = self.line_of(comment.start);
+        let end_line = self.end_line_of(comment.start, comment.end);
+        let mut start = comment.start;
+        match *run {
+            Some(before) => {
+                if before.end_line.saturating_add(1) >= line {
+                    start = before.start;
+                }
+            }
+            None => {}
+        }
+        *run = Some(DocRun { start, end: comment.end, end_line });
+    }
+
+    /// The doc span of a declaration that starts at `start`, given the run above it.
+    #[total]
+    pub fn doc_span(&self, run: Option<DocRun>, start: u32) -> Option<(u32, u32)> {
+        match run {
+            Some(run) => {
+                if run.end_line.saturating_add(1) >= self.line_of(start) && run.start < run.end {
+                    Some((run.start, run.end))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Resolves parents that were not symbols during the scan, puts the references in
+    /// file order and returns the rows.
+    #[total]
+    pub fn finish(self) -> Extracted {
+        let Out {
+            src: _,
+            line_starts: _,
+            mut syms,
+            refs,
+            apis,
+            api_starts,
+            api_named,
+            pending_routes: _,
+            virt_parent,
+            scopes: _,
+            partial,
+            max_syms: _,
+            max_refs: _,
+        } = self;
+        resolve_virtual_parents(&mut syms, &virt_parent);
+        let apis = finish_apis(&syms, apis, &api_starts, &api_named);
+        let refs = sorted_refs(refs);
+        Extracted { syms, refs, apis, partial }
+    }
+}
+
+/// The references in file order, without repeats, numbered.
+#[total]
+fn sorted_refs(mut refs: Vec<Ref>) -> Vec<Ref> {
+    refs.as_mut_slice().sort_unstable_by(|a: &Ref, b: &Ref| ref_order(a, b));
+    let mut out: Vec<Ref> = Vec::new();
+    for r in refs {
+        let same = match out.last() {
+            Some(last) => same_ref(last, &r),
+            None => false,
+        };
+        if !same {
+            let mut r = r;
+            r.local_id = u32_of(out.len());
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// The same row but for `local_id` and `line` (which follows from `start_byte`).
+#[total]
+fn same_ref(a: &Ref, b: &Ref) -> bool {
+    a.start_byte == b.start_byte
+        && a.end_byte == b.end_byte
+        && ref_rank(a.kind) == ref_rank(b.kind)
+        && a.name.as_bytes() == b.name.as_bytes()
+        && a.enclosing == b.enclosing
+}
+
+/// Handlers named in a registration call are the first function or method of that
+/// name; rows go in the order of their literals, rows of one literal in the order they
+/// were found.
+#[total]
+fn finish_apis(syms: &Vec<Sym>, mut apis: Vec<Api>, starts: &Vec<u32>, named: &Vec<Option<String>>) -> Vec<Api> {
+    let mut order: Vec<(u32, usize)> = Vec::new();
+    let mut i = 0;
+    while i < apis.len() {
+        if i < starts.len() {
+            order.push((starts[i], i));
+        }
+        if i < named.len() && apis[i].sym.is_none() {
+            match &named[i] {
+                Some(name) => apis[i].sym = first_handler(syms, name.as_bytes()),
+                None => {}
+            }
+        }
+        i += 1;
+    }
+    order.as_mut_slice().sort_unstable();
+    let mut out: Vec<Api> = Vec::new();
+    for &(_, index) in order.as_slice() {
+        if index < apis.len() {
+            let mut api = apis[index].clone();
+            api.local_id = u32_of(out.len());
+            out.push(api);
+        }
+    }
+    out
+}
+
+/// The first function or method named `name`.
+#[total]
+fn first_handler(syms: &Vec<Sym>, name: &[u8]) -> Option<u32> {
+    let mut k = 0;
+    while k < syms.len() {
+        let sym = &syms[k];
+        if sym.name.as_bytes() == name && is_function(sym.kind) {
+            return Some(u32_of(k));
+        }
+        k += 1;
+    }
+    None
+}
+
+/// `impl Type` finds `struct Type`: the first type-like symbol of that qualified name in
+/// file order wins.
+#[total]
+fn resolve_virtual_parents(syms: &mut Vec<Sym>, virt_parent: &Vec<Option<String>>) {
+    // The containers by qualified name, then by id.
+    let mut containers: Vec<(String, u32)> = Vec::new();
+    let mut id = 0;
+    while id < syms.len() {
+        if syms[id].kind.is_container() {
+            containers.push((syms[id].qname.clone(), u32_of(id)));
+        }
+        id += 1;
+    }
+    containers.as_mut_slice().sort_unstable();
+    let mut id = 0;
+    while id < syms.len() && id < virt_parent.len() {
+        match &virt_parent[id] {
+            Some(wanted) => {
+                let wanted = wanted.as_bytes();
+                // The first container whose qualified name is not below `wanted`.
+                let mut lo = 0;
+                let mut hi = containers.len();
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if bytes_below(containers[mid].0.as_bytes(), wanted) {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let mut parent = None;
+                if lo < containers.len() {
+                    let found = containers[lo].1;
+                    if containers[lo].0.as_bytes() == wanted && found as usize != id {
+                        parent = Some(found);
+                    }
+                }
+                syms[id].parent = parent;
+            }
+            None => {}
+        }
+        id += 1;
+    }
+}
+
+/// `a < b` in the order of bytes, which is the order of `str`.
+#[total]
+fn bytes_below(a: &[u8], b: &[u8]) -> bool {
+    let mut i = 0;
+    while i < a.len() && i < b.len() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    a.len() < b.len()
+}
+
+/// The twin's order of references: start, end, kind, name, enclosing.
+#[total]
+fn ref_order(a: &Ref, b: &Ref) -> core::cmp::Ordering {
+    let mut order = a.start_byte.cmp(&b.start_byte);
+    order = then(order, a.end_byte.cmp(&b.end_byte));
+    order = then(order, ref_rank(a.kind).cmp(&ref_rank(b.kind)));
+    order = then(order, a.name.as_str().cmp(b.name.as_str()));
+    then(order, a.enclosing.cmp(&b.enclosing))
+}
+
+/// `first`, or `second` when `first` is a tie.
+#[total]
+fn then(first: core::cmp::Ordering, second: core::cmp::Ordering) -> core::cmp::Ordering {
+    match first {
+        core::cmp::Ordering::Equal => second,
+        _ => first,
+    }
+}
+
+/// A function or a method: what handles a route.
+#[total]
+pub(crate) fn is_function(kind: SymKind) -> bool {
+    match kind {
+        SymKind::Function => true,
+        SymKind::Method => true,
+        _ => false,
+    }
+}
+
+/// The position of a reference kind in the order of declaration, which is the derived
+/// order and the order of the kinds' texts.
+#[total]
+fn ref_rank(kind: RefKind) -> u8 {
+    match kind {
+        RefKind::Call => 0,
+        RefKind::ClientUrl => 1,
+        RefKind::Import => 2,
+        RefKind::Route => 3,
+        RefKind::Type => 4,
+    }
+}
