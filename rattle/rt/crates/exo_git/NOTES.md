@@ -2,8 +2,9 @@
 
 The native Rattle rewrite of the git object model of `//rust/crates/exo_git` (issue #10):
 object ids and abbreviations, loose object headers, commits, tags, signatures, trees, ref
-files, `packed-refs` and ref names, the pack index and the pack parsers, and the object
-database that reads loose objects and packs, written in plain Rattle (`.rt`) with
+files, `packed-refs` and ref names, the pack index and the pack parsers, the object
+database that reads loose objects and packs, and repository discovery, refs on disk and
+revisions, written in plain Rattle (`.rt`) with
 contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_git_rt`, so that its differential tests can link the Rust twin beside it. It depends
 on `//rust/crates/exo_hash` (SHA-1) and `//rust/crates/exo_inflate` (zlib), never on
@@ -16,12 +17,12 @@ proving and no IO. This crate ports the ids, the objects and refs (the twin's `e
 `id.rs`, `loose.rs`, `object.rs`, `refs.rs`), the sorted view of a tree that its diffs walk
 (`by_name` in `walk.rs`), the two steps of reading a loose object that call the sibling
 crates (`hash_object`, and the inflation in `Odb::read_loose`), the pack index and pack
-parsers (`index.rs`, `pack.rs`), and the object database (`io.rs`, `odb.rs`).
+parsers (`index.rs`, `pack.rs`), the object database (`io.rs`, `odb.rs`), and repository
+discovery, refs on disk and revisions (`repo.rs`, `refstore.rs`, `rev.rs`).
 
-Not ported, and still in the twin: repository discovery, refs on disk and revisions
-(`repo.rs`, `refstore.rs`, `rev.rs`) and the walks (`walk.rs`, apart from `by_name`).
-They are IO or sit on IO. This is the third pull request of the stream; the next ones
-port those layers.
+Not ported, and still in the twin: the walks (`walk.rs`, apart from `by_name`). They sit
+on the repository. This is the fourth pull request of the stream; the next one ports
+those walks.
 
 ## What is proved
 
@@ -140,6 +141,14 @@ or an axiom.
   `read_verified`, `header`, `contains`, `find_prefix` and `refresh` with the twin on a
   pack git wrote, a loose object, a corrupt loose file, a tight size limit, a broken
   index, an alternate, and a pack that appears after `open`.
+- **The repository, its refs and its revisions are proved memory safe, not equal to
+  the twin.** `repo.rt`, `refstore.rt` and `rev.rt` read the disk, so those functions
+  are `#[unconfined]` and `#[partial]`. `Repo` is `#[partial]` because it holds an
+  `Odb`. `is_hex`, `leading_number` and `lower_hex` stay total, with invariants and
+  measures. `peel_tags` and `ref_target` add the depth with `checked_add`, then refuse
+  a chain past the limit. The differential tests compare opening a bare repository and
+  a working tree, the typed reads, peeling, refs, `rev_parse` and `resolve_rev`, and
+  the refusals of a missing path, a `.git` file, SHA-256, reftable and `commondir`.
 
 ## Deliberate differences from the twin
 
@@ -183,6 +192,11 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   A loose prefix is split on the hex bytes, then read back as text, because a `&str`
   slice also has to land on a character boundary. `in_file` is `#[partial]`: formatting
   a path is not proved not to panic.
+- **The repository** follows the twin's steps. `Error` implements `Display` with the
+  twin's prefixes, because `resolve_ref` puts the inner error into its text. A full id
+  is lowercased byte by byte. Ref names are sorted with `sort_unstable`; the names are
+  unique after `dedup`, so the order matches the twin's `sort`. `list_refs` walks the
+  directory with `ReadDir::next`.
 - **OFS_DELTA distance overflow.** The twin does `distance += 1`. In this workspace
   overflow checks are on, so an entry whose distance reaches `u64::MAX` and then
   continues panics there. Without those checks the twin would wrap. This crate uses
@@ -195,7 +209,7 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
 
 ## Tests
 
-`bazel test //rt/crates/exo_git:exo_git_rt_test` runs 25 tests:
+`bazel test //rt/crates/exo_git:exo_git_rt_test` runs 26 tests:
 
 - `src/tests.rt` (17): the twin's unit tests of the ported layers
   (`rust/crates/exo_git/src/tests_pure.rs`: `ids_parse_print_and_order`,
@@ -207,7 +221,7 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   `compare_names`, whose twins are private or absent. The loose object file git wrote,
   `packed-refs`, the pack and the index are copied from the twin's `git_bytes.rs` into
   `src/fixtures.rt`.
-- `src/differential.rt` (8): the same inputs through this crate and through
+- `src/differential.rt` (9): the same inputs through this crate and through
   `//rust/crates/exo_git` (`test_deps`), comparing every result, every field and every
   error's text:
   - ids and abbreviations: every string of one or two of 24 characters (hex digits of both
@@ -247,7 +261,11 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
     `ref_candidates`;
   - the object database: the pack git wrote, a loose blob, a loose file that is not
     zlib, a size limit of 8 bytes, an index that is not an index, an alternate, and a
-    pack written after `open`, each compared with the twin's `Odb`.
+    pack written after `open`, each compared with the twin's `Odb`;
+  - the repository: a bare repository and a working tree built from the pack git
+    wrote, with `HEAD`, `refs/heads/main` and `refs/tags/v1`, compared with the twin's
+    `Repo` for the typed reads, peeling, refs, revisions, and the refusals of a
+    missing path, a `.git` file, SHA-256, reftable and `commondir`.
 
 Planted bugs were checked: a wrong replace test in `by_name` and a wrong `@{` rule in
 `byte_ok` fail the proof, a false `PartsOk` fails `stays_inside`, and a sign dropped in
@@ -306,16 +324,16 @@ from the loop invariants alone.
 
 | | Lines |
 |---|---|
-| Code (`src/`, without tests) | 3,204 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,467 |
+| Code (`src/`, without tests) | 4,164 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,751 |
 | Specs (`specs/`) | 87 |
-| Proofs (`proofs/`) | 796 |
+| Proofs (`proofs/`) | 859 |
 
 The twin's ported files are 1,068 lines (`wc -l error.rs id.rs loose.rs object.rs
 refs.rs`) plus 21 of `walk.rs` for `by_name` (lines 120 to 140), 474 of `index.rs` and
-`pack.rs`, and 849 of `io.rs` and `odb.rs`. A proved build of this crate takes about
-13 seconds of Bazel time with the standard library's artifacts in the shared cache,
-and the tests under a second.
+`pack.rs`, 849 of `io.rs` and `odb.rs`, and 752 of `repo.rs`, `refstore.rs` and
+`rev.rs`. A proved build of this crate takes about 48 seconds of Bazel time with the
+standard library's artifacts in the shared cache, and the tests under a second.
 
 ### Where to split
 
@@ -367,4 +385,6 @@ pub fn parse_entry_header(&[u8], HashKind) -> Result<EntryHeader, Error>
 pub fn delta_sizes(&[u8]) -> Result<DeltaSizes, Error>
 pub fn apply_delta(&[u8], &[u8], max_result: u64) -> Result<Vec<u8>, Error>
 pub struct Odb;      // open, hash, pack_count, refresh, contains, read, read_verified, header, find_prefix
+pub struct Repo;     // open, open_with, git_dir, is_bare, hash_kind, limits, odb, refresh, read_object, read_object_verified, object_header, has_commit, commit, tree, tag, blob, blob_size, peel_tags, peel_to_commit, peel_to_tree, find_prefix, read_ref, ref_target, head, find_ref, resolve_ref, list_refs, rev_parse, resolve_rev
+pub enum Head { Branch { name: String, target: Option<Oid> }, Detached(Oid) }
 ```

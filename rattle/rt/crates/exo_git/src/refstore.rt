@@ -1,0 +1,255 @@
+//! Refs on disk: `HEAD`, loose refs under `refs/`, and `packed-refs`.
+
+use std::path::PathBuf;
+
+use crate::error::Error;
+use crate::id::Oid;
+use crate::io::{io_error, read_file};
+use crate::refs::{RefValue, is_safe_ref_name, parse_packed_refs, parse_ref_file, ref_candidates};
+use crate::repo::{PackedCache, Repo};
+
+/// The largest loose ref file read. `FETCH_HEAD` holds a line per fetched ref.
+const MAX_REF_FILE: u64 = 4 * 1024 * 1024;
+
+/// What `HEAD` holds.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub enum Head {
+    /// `ref: <name>`. `target` is `None` while the branch has no commit (an empty
+    /// repository) or cannot be followed.
+    Branch { name: String, target: Option<Oid> },
+    /// An object id: a detached `HEAD`.
+    Detached(Oid),
+}
+
+impl Repo {
+    /// Parses `packed-refs` again when the file's length or time changed.
+    #[unconfined]
+    #[partial]
+    fn load_packed(&mut self) -> Result<(), Error> {
+        let path = self.git_dir.join("packed-refs");
+        let (len, modified) = match std::fs::metadata(path.as_path()) {
+            Ok(m) => (m.len(), m.modified().ok()),
+            Err(_) => {
+                self.packed = None;
+                return Ok(());
+            }
+        };
+        if let Some(cache) = &self.packed {
+            if cache.len == len && cache.modified == modified && modified.is_some() {
+                return Ok(());
+            }
+        }
+        self.packed = None;
+        let Some(data) = read_file(path.as_path(), self.limits.max_packed_refs_bytes)? else {
+            return Ok(());
+        };
+        let refs = parse_packed_refs(&data)?;
+        self.packed = Some(PackedCache {
+            len,
+            modified,
+            refs,
+        });
+        Ok(())
+    }
+
+    /// What the ref with exactly this name holds: the loose file when there is one,
+    /// else its line in `packed-refs`. `None` when there is no such ref.
+    #[unconfined]
+    #[partial]
+    pub fn read_ref(&mut self, name: &str) -> Result<Option<RefValue>, Error> {
+        if !is_safe_ref_name(name) {
+            return Ok(None);
+        }
+        if let Some(data) = read_file(self.git_dir.join(name).as_path(), MAX_REF_FILE)? {
+            return Ok(Some(parse_ref_file(&data)?));
+        }
+        if !name.starts_with("refs/") {
+            return Ok(None);
+        }
+        self.load_packed()?;
+        if let Some(cache) = &self.packed {
+            let mut i = 0;
+            while i < cache.refs.len() {
+                if cache.refs[i].name.as_str() == name {
+                    return Ok(Some(RefValue::Direct(cache.refs[i].oid)));
+                }
+                i += 1;
+            }
+        }
+        Ok(None)
+    }
+
+    /// The object the ref with exactly this name points at, following symbolic refs.
+    /// `None` when the ref, or one it names, does not exist.
+    #[unconfined]
+    #[partial]
+    pub fn ref_target(&mut self, name: &str) -> Result<Option<Oid>, Error> {
+        let mut cur = String::from(name);
+        let mut depth = 0usize;
+        loop {
+            match self.read_ref(cur.as_str())? {
+                None => return Ok(None),
+                Some(RefValue::Direct(id)) => return Ok(Some(id)),
+                Some(RefValue::Symbolic(next)) => cur = next,
+            }
+            depth = match depth.checked_add(1) {
+                Some(next) => next,
+                None => {
+                    return Err(Error::Limit(format!(
+                        "ref {name}: more than {} symbolic refs in a row",
+                        self.limits.max_symref_depth
+                    )));
+                }
+            };
+            if depth > self.limits.max_symref_depth {
+                return Err(Error::Limit(format!(
+                    "ref {name}: more than {} symbolic refs in a row",
+                    self.limits.max_symref_depth
+                )));
+            }
+        }
+    }
+
+    /// What `HEAD` holds.
+    #[unconfined]
+    #[partial]
+    pub fn head(&mut self) -> Result<Head, Error> {
+        match self.read_ref("HEAD")? {
+            None => Err(Error::NotFound(format!(
+                "{}: no HEAD",
+                self.git_dir.display()
+            ))),
+            Some(RefValue::Direct(id)) => Ok(Head::Detached(id)),
+            Some(RefValue::Symbolic(name)) => {
+                let target = self.ref_target(name.as_str())?;
+                Ok(Head::Branch { name, target })
+            }
+        }
+    }
+
+    /// Finds a ref by a name as a person writes it, by git's rules: `main`,
+    /// `heads/main` and `refs/heads/main` are the same ref (see
+    /// [`crate::ref_candidates`]). Returns the full name found and the object it
+    /// points at, symbolic refs followed. `None` when no candidate exists.
+    #[unconfined]
+    #[partial]
+    pub fn find_ref(&mut self, name: &str) -> Result<Option<(String, Oid)>, Error> {
+        let candidates = ref_candidates(name);
+        let mut i = 0;
+        while i < candidates.len() {
+            let full = candidates[i].clone();
+            if let Some(id) = self.ref_target(full.as_str())? {
+                return Ok(Some((full, id)));
+            }
+            i += 1;
+        }
+        Ok(None)
+    }
+
+    /// Resolves a ref to its full name and the commit it leads to, peeling annotated
+    /// tags: the reference's `resolve_ref`. `HEAD` is the branch `HEAD` names, so a
+    /// detached or unborn `HEAD` is `NotFound`, as is a ref that leads to no commit.
+    #[unconfined]
+    #[partial]
+    pub fn resolve_ref(&mut self, name: &str) -> Result<(String, Oid), Error> {
+        let found = if name == "HEAD" {
+            match self.head()? {
+                Head::Branch {
+                    name,
+                    target: Some(id),
+                } => Some((name, id)),
+                _ => None,
+            }
+        } else {
+            self.find_ref(name)?
+        };
+        let Some((full, id)) = found else {
+            return Err(Error::NotFound(format!(
+                "no ref {name} in {}",
+                self.git_dir.display()
+            )));
+        };
+        match self.peel_to_commit(&id) {
+            Ok(commit) => Ok((full, commit)),
+            Err(e) => Err(Error::NotFound(format!(
+                "ref {full} does not lead to a commit: {e}"
+            ))),
+        }
+    }
+
+    /// Every ref whose full name starts with `prefix` (`refs/` for all), with the
+    /// object it points at, sorted by name. A loose ref hides the packed one of the
+    /// same name. Refs that cannot be read or followed are left out.
+    #[unconfined]
+    #[partial]
+    pub fn list_refs(&mut self, prefix: &str) -> Result<Vec<(String, Oid)>, Error> {
+        let mut names: Vec<String> = Vec::new();
+        // (directory, the ref name of that directory with its closing `/`, depth)
+        let mut stack: Vec<(PathBuf, String, usize)> = Vec::new();
+        stack.push((self.git_dir.join("refs"), String::from("refs/"), 0));
+        while let Some((dir, base, depth)) = stack.pop() {
+            let mut listing = match std::fs::read_dir(dir.as_path()) {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            loop {
+                match listing.next() {
+                    None => break,
+                    Some(Err(e)) => return Err(io_error("list", dir.as_path(), &e)),
+                    Some(Ok(entry)) => {
+                        let file_name = entry.file_name();
+                        let Some(part) = file_name.to_str() else {
+                            continue;
+                        };
+                        let name = format!("{base}{part}");
+                        let Ok(kind) = entry.file_type() else {
+                            continue;
+                        };
+                        if kind.is_dir() {
+                            // Ref names nest as deep as a path may; 64 is far past any real one.
+                            if depth < 64 {
+                                stack.push((entry.path(), format!("{name}/"), depth + 1));
+                            }
+                        } else if name.starts_with(prefix) {
+                            names.push(name);
+                        }
+                        if names.len() > self.limits.max_refs {
+                            return Err(Error::Limit(format!(
+                                "more than {} refs",
+                                self.limits.max_refs
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        self.load_packed()?;
+        if let Some(cache) = &self.packed {
+            if names.len().saturating_add(cache.refs.len()) > self.limits.max_refs {
+                return Err(Error::Limit(format!(
+                    "more than {} refs",
+                    self.limits.max_refs
+                )));
+            }
+            let mut r = 0;
+            while r < cache.refs.len() {
+                if cache.refs[r].name.starts_with(prefix) {
+                    names.push(cache.refs[r].name.clone());
+                }
+                r += 1;
+            }
+        }
+        names.as_mut_slice().sort_unstable();
+        names.dedup();
+        let mut out: Vec<(String, Oid)> = Vec::new();
+        let mut n = 0;
+        while n < names.len() {
+            let name = names[n].clone();
+            if let Ok(Some(id)) = self.ref_target(name.as_str()) {
+                out.push((name, id));
+            }
+            n += 1;
+        }
+        Ok(out)
+    }
+}

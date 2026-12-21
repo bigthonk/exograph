@@ -1400,3 +1400,287 @@ fn object_database_matches_the_twin() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ---- The repository, its refs and its revisions
+
+#[partial]
+#[unconfined]
+fn same_oid_result(a: &Result<Oid, Error>, b: &Result<exo_git::Oid, exo_git::Error>, what: &str) {
+    match (a, b) {
+        (Ok(x), Ok(y)) => assert!(same_oid(x, y), "{what}"),
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_bytes_result(a: &Result<Vec<u8>, Error>, b: &Result<Vec<u8>, exo_git::Error>, what: &str) {
+    match (a, b) {
+        (Ok(x), Ok(y)) => assert!(x == y, "{what}"),
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn write_repo(git: &std::path::Path) {
+    std::fs::create_dir_all(git.join("objects").join("pack")).unwrap();
+    std::fs::create_dir_all(git.join("refs").join("heads")).unwrap();
+    std::fs::create_dir_all(git.join("refs").join("tags")).unwrap();
+    let stem = "pack-611cbef14281bfd9e4dbf1b744aa215e8ab91228";
+    std::fs::write(
+        git.join("objects").join("pack").join(format!("{stem}.pack")),
+        fixtures::bytes(fixtures::PACK),
+    )
+    .unwrap();
+    std::fs::write(
+        git.join("objects").join("pack").join(format!("{stem}.idx")),
+        fixtures::bytes(fixtures::IDX),
+    )
+    .unwrap();
+    std::fs::write(git.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+    std::fs::write(
+        git.join("refs").join("heads").join("main"),
+        format!("{}\n", fixtures::HEAD),
+    )
+    .unwrap();
+    std::fs::write(
+        git.join("refs").join("tags").join("v1"),
+        format!("{}\n", fixtures::TAG),
+    )
+    .unwrap();
+}
+
+#[partial]
+#[unconfined]
+fn compare_repo(path: &std::path::Path) {
+    let mut ours = Repo::open(path).expect("native repo");
+    let mut theirs = exo_git::Repo::open(path).expect("twin repo");
+    assert_eq!(ours.is_bare(), theirs.is_bare(), "bare");
+    assert_eq!(ours.hash_kind().name(), theirs.hash_kind().name(), "hash");
+    assert_eq!(
+        ours.git_dir().display().to_string(),
+        theirs.git_dir().display().to_string(),
+        "git dir"
+    );
+
+    let head = Oid::from_hex(fixtures::HEAD).unwrap();
+    let twin_head = exo_git::Oid::from_hex(fixtures::HEAD).unwrap();
+    let first = Oid::from_hex(fixtures::FIRST).unwrap();
+    let twin_first = exo_git::Oid::from_hex(fixtures::FIRST).unwrap();
+    let tag = Oid::from_hex(fixtures::TAG).unwrap();
+    let twin_tag = exo_git::Oid::from_hex(fixtures::TAG).unwrap();
+    let missing = Oid::from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+    let twin_missing = exo_git::Oid::from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+
+    assert_eq!(ours.has_commit(&head), theirs.has_commit(&twin_head), "has commit");
+    assert_eq!(ours.has_commit(&tag), theirs.has_commit(&twin_tag), "tag is not a commit");
+    assert_eq!(ours.has_commit(&missing), theirs.has_commit(&twin_missing), "missing commit");
+
+    match (ours.read_object(&head), theirs.read_object(&twin_head)) {
+        (Ok((ka, da)), Ok((kb, db))) => assert!(same_kind(ka, kb) && da == db, "read object"),
+        (a, b) => panic!("read object: {a:?} vs {b:?}"),
+    }
+    match (ours.read_object(&missing), theirs.read_object(&twin_missing)) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "missing object"),
+        (a, b) => panic!("missing object: {a:?} vs {b:?}"),
+    }
+    match (ours.read_object_verified(&head), theirs.read_object_verified(&twin_head)) {
+        (Ok((ka, da)), Ok((kb, db))) => assert!(same_kind(ka, kb) && da == db, "verified"),
+        (a, b) => panic!("verified: {a:?} vs {b:?}"),
+    }
+    match (ours.object_header(&head), theirs.object_header(&twin_head)) {
+        (Ok(a), Ok(b)) => assert_eq!(
+            a.map(|(k, n)| (k.name(), n)),
+            b.map(|(k, n)| (k.name(), n)),
+            "header"
+        ),
+        (a, b) => panic!("header: {a:?} vs {b:?}"),
+    }
+    match (ours.commit(&head), theirs.commit(&twin_head)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.tree, &b.tree), "commit tree");
+            assert_eq!(a.parents.len(), b.parents.len(), "parents");
+            for (x, y) in a.parents.iter().zip(b.parents.iter()) {
+                assert!(same_oid(x, y), "parent");
+            }
+            assert!(a.author == b.author && a.committer == b.committer, "signatures");
+            assert!(a.message == b.message, "message");
+        }
+        (a, b) => panic!("commit: {a:?} vs {b:?}"),
+    }
+    match (ours.commit(&tag), theirs.commit(&twin_tag)) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "tag as commit"),
+        (a, b) => panic!("tag as commit: {a:?} vs {b:?}"),
+    }
+    let tree = ours.commit(&head).unwrap().tree;
+    let twin_tree = theirs.commit(&twin_head).unwrap().tree;
+    match (ours.tree(&tree), theirs.tree(&twin_tree)) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "tree length");
+            for (x, y) in a.iter().zip(b.iter()) {
+                assert!(x.name == y.name && x.mode == y.mode && same_oid(&x.oid, &y.oid), "tree entry");
+            }
+        }
+        (a, b) => panic!("tree: {a:?} vs {b:?}"),
+    }
+    match (ours.tag(&tag), theirs.tag(&twin_tag)) {
+        (Ok(a), Ok(b)) => {
+            assert!(same_oid(&a.target, &b.target), "tag target");
+            assert!(a.name == b.name && a.message == b.message, "tag text");
+        }
+        (a, b) => panic!("tag: {a:?} vs {b:?}"),
+    }
+    let blob = ours.tree(&tree).unwrap()[0].oid;
+    let twin_blob = theirs.tree(&twin_tree).unwrap()[0].oid;
+    same_bytes_result(&ours.blob(&blob), &theirs.blob(&twin_blob), "blob");
+    match (ours.blob_size(&head), theirs.blob_size(&twin_head)) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b, "blob size"),
+        (a, b) => panic!("blob size: {a:?} vs {b:?}"),
+    }
+    match (ours.peel_tags(&tag), theirs.peel_tags(&twin_tag)) {
+        (Ok((a, ka)), Ok((b, kb))) => assert!(same_oid(&a, &b) && same_kind(ka, kb), "peel tags"),
+        (a, b) => panic!("peel tags: {a:?} vs {b:?}"),
+    }
+    same_oid_result(&ours.peel_to_commit(&tag), &theirs.peel_to_commit(&twin_tag), "peel commit");
+    same_oid_result(&ours.peel_to_tree(&head), &theirs.peel_to_tree(&twin_head), "peel tree");
+    let prefix = Prefix::from_hex("f045514").unwrap();
+    let twin_prefix = exo_git::Prefix::from_hex("f045514").unwrap();
+    same_oid_result(
+        &ours.find_prefix(&prefix),
+        &theirs.find_prefix(&twin_prefix),
+        "find prefix",
+    );
+
+    match (ours.head(), theirs.head()) {
+        (Ok(Head::Branch { name, target }), Ok(exo_git::Head::Branch { name: other, target: twin })) => {
+            assert_eq!(name, other, "head branch");
+            assert_eq!(target.map(|id| id.to_hex()), twin.map(|id| id.to_hex()), "head target");
+        }
+        (a, b) => panic!("head: {a:?} vs {b:?}"),
+    }
+    match (ours.read_ref("refs/heads/main"), theirs.read_ref("refs/heads/main")) {
+        (Ok(Some(RefValue::Direct(a))), Ok(Some(exo_git::RefValue::Direct(b)))) => {
+            assert!(same_oid(&a, &b), "read ref");
+        }
+        (a, b) => panic!("read ref: {a:?} vs {b:?}"),
+    }
+    match (ours.find_ref("main"), theirs.find_ref("main")) {
+        (Ok(Some((a, id))), Ok(Some((b, twin)))) => {
+            assert_eq!(a, b, "find ref name");
+            assert!(same_oid(&id, &twin), "find ref id");
+        }
+        (a, b) => panic!("find ref: {a:?} vs {b:?}"),
+    }
+    match (ours.resolve_ref("HEAD"), theirs.resolve_ref("HEAD")) {
+        (Ok((a, id)), Ok((b, twin))) => {
+            assert_eq!(a, b, "resolve ref name");
+            assert!(same_oid(&id, &twin), "resolve ref id");
+        }
+        (a, b) => panic!("resolve ref: {a:?} vs {b:?}"),
+    }
+    match (ours.resolve_ref("v1"), theirs.resolve_ref("v1")) {
+        (Ok((a, id)), Ok((b, twin))) => {
+            assert_eq!(a, b, "resolve tag name");
+            assert!(same_oid(&id, &twin), "resolve tag id");
+        }
+        (a, b) => panic!("resolve tag: {a:?} vs {b:?}"),
+    }
+    match (ours.list_refs("refs/"), theirs.list_refs("refs/")) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "list refs");
+            for ((an, ai), (bn, bi)) in a.iter().zip(b.iter()) {
+                assert_eq!(an, bn, "list ref name");
+                assert!(same_oid(ai, bi), "list ref id");
+            }
+        }
+        (a, b) => panic!("list refs: {a:?} vs {b:?}"),
+    }
+
+    let revs = [
+        "HEAD",
+        "@",
+        "main",
+        fixtures::HEAD,
+        "f045514",
+        "HEAD~1",
+        "HEAD^",
+        "HEAD^{commit}",
+        "HEAD^{tree}",
+        "v1",
+        "v1^{}",
+        "no-such-rev",
+        "HEAD@{1}",
+        "HEAD:notes.txt",
+        "",
+        "abc",
+    ];
+    for rev in revs {
+        same_oid_result(&ours.rev_parse(rev), &theirs.rev_parse(rev), &format!("rev_parse {rev}"));
+        same_oid_result(
+            &ours.resolve_rev(rev),
+            &theirs.resolve_rev(rev),
+            &format!("resolve_rev {rev}"),
+        );
+    }
+    let _ = first;
+    let _ = twin_first;
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn repository_matches_the_twin() {
+    let root = std::env::temp_dir().join(format!("exo-git-rt-repo-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    let bare = root.join("bare");
+    write_repo(&bare);
+    compare_repo(&bare);
+
+    let work = root.join("work");
+    write_repo(&work.join(".git"));
+    compare_repo(&work);
+
+    let missing = root.join("missing");
+    match (Repo::open(&missing), exo_git::Repo::open(&missing)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "missing repo: {a:?} vs {b:?}"),
+        (a, b) => panic!("missing repo: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let linked = root.join("linked");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::write(linked.join(".git"), b"gitdir: elsewhere\n").unwrap();
+    match (Repo::open(&linked), exo_git::Repo::open(&linked)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "git file: {a:?} vs {b:?}"),
+        (a, b) => panic!("git file: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let sha = root.join("sha");
+    write_repo(&sha);
+    std::fs::write(sha.join("config"), b"[extensions]\n\tobjectFormat = sha256\n").unwrap();
+    match (Repo::open(&sha), exo_git::Repo::open(&sha)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "sha256: {a:?} vs {b:?}"),
+        (a, b) => panic!("sha256: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let reftable = root.join("reftable");
+    write_repo(&reftable);
+    std::fs::write(reftable.join("config"), b"refstorage = reftable\n").unwrap();
+    match (Repo::open(&reftable), exo_git::Repo::open(&reftable)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "reftable: {a:?} vs {b:?}"),
+        (a, b) => panic!("reftable: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let common = root.join("common");
+    write_repo(&common);
+    std::fs::write(common.join("commondir"), b"../..\n").unwrap();
+    match (Repo::open(&common), exo_git::Repo::open(&common)) {
+        (Err(a), Err(b)) => assert!(same_error(&a, &b), "commondir: {a:?} vs {b:?}"),
+        (a, b) => panic!("commondir: {:?} vs {:?}", a.err(), b.err()),
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
