@@ -52,7 +52,6 @@ impl Clone for HmacSha256 {
 #[total]
 fn key_block(key: &[u8]) -> [u8; BLOCK]
     ensures { result ≡ specs.hmac_key key.now }
-    ensures len { length result ≡ specs.block_len }
 {
     let mut block = [0u8; BLOCK];
     if key.len() > BLOCK {
@@ -76,7 +75,6 @@ fn key_block(key: &[u8]) -> [u8; BLOCK]
 #[total]
 fn xor_block(block: &[u8; BLOCK], byte: u8) -> [u8; BLOCK]
     ensures { result ≡ specs.xor_bytes block.now byte }
-    ensures len { length result ≡ specs.block_len }
 {
     let mut out = [0u8; BLOCK];
     let mut i = 0;
@@ -137,7 +135,6 @@ impl std::fmt::Debug for HmacSha256 {
 #[total]
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; SHA256_LEN]
     ensures { result ≡ specs.hmac_sha256 key.now data.now }
-    ensures length { length result ≡ specs.digest_len }
 {
     let mut mac = HmacSha256::new(key);
     mac.update(data);
@@ -159,7 +156,6 @@ pub fn hmac_sha256_verify(key: &[u8], data: &[u8], tag: &[u8]) -> bool
 #[total]
 pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; SHA256_LEN]
     ensures { result ≡ specs.hkdf_extract salt.now ikm.now }
-    ensures length { length result ≡ specs.digest_len }
     ensures empty_salt {
         (length salt.now ≡ 0) → (result ≡ specs.hkdf_extract specs.zero_salt ikm.now)
     }

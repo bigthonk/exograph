@@ -6,12 +6,6 @@ pub from Hkdf use *
 from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use ◌≤◌
 
-abbrev pub digest_len : ℕ
-digest_len = 32
-
-abbrev pub block_len : ℕ
-block_len = 64
-
 abbrev pub hkdf_max_output : ℕ
 hkdf_max_output = 8160
 

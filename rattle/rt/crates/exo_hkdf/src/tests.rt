@@ -353,3 +353,98 @@ fn differential_matches_rust_twin() {
     );
     assert!(!hmac_sha256_verify(b"key", b"data", &wrong));
 }
+
+/// A fixed pseudo-random sequence (xorshift64).
+#[derive(Drop)]
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    #[unconfined]
+    fn next(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        x
+    }
+
+    /// A number from 0 to `most`.
+    #[unconfined]
+    fn upto(&mut self, most: u32) -> usize
+        ensures { result ≤ most }
+    {
+        (self.next() % (most as u64 + 1)) as usize
+    }
+
+    /// `len` pseudo-random bytes.
+    #[unconfined]
+    fn bytes(&mut self, len: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        while out.len() < len {
+            out.push((self.next() >> 56) as u8);
+        }
+        out
+    }
+}
+
+/// Both crates on random keys, messages, salts, infos and output lengths: HMAC one-shot and
+/// in two pieces, verify of the right and of a changed tag, extract, and expand, including
+/// lengths on both sides of the 8160-byte limit.
+#[test]
+#[unconfined]
+fn random_inputs_match_rust_twin() {
+    let mut rng = Rng { state: 0x9e37_79b9_7f4a_7c15 };
+    let mut round = 0;
+    while round < 600 {
+        let key_len = rng.upto(200);
+        let key = rng.bytes(key_len);
+        let msg_len = rng.upto(300);
+        let msg = rng.bytes(msg_len);
+        let tag = hmac_sha256(&key, &msg);
+        assert!(same_bytes(&tag, &exo_hkdf::hmac_sha256(&key, &msg)));
+
+        let mut cut = rng.upto(300);
+        if cut > msg.len() {
+            cut = msg.len();
+        }
+        let mut mac = HmacSha256::new(&key);
+        mac.update(&msg[..cut]);
+        mac.update(&msg[cut..]);
+        let mut twin = exo_hkdf::HmacSha256::new(&key);
+        twin.update(&msg[..cut]);
+        twin.update(&msg[cut..]);
+        let streamed = mac.finalize();
+        assert!(same_bytes(&streamed, &twin.finalize()));
+        assert!(same_bytes(&streamed, &tag));
+
+        assert!(hmac_sha256_verify(&key, &msg, &tag));
+        assert!(exo_hkdf::hmac_sha256_verify(&key, &msg, &tag));
+        let mut changed = tag;
+        let at = (rng.next() % 32) as usize;
+        changed[at] ^= 1u8 << ((rng.next() % 8) as u32);
+        assert!(!hmac_sha256_verify(&key, &msg, &changed));
+        assert!(!exo_hkdf::hmac_sha256_verify(&key, &msg, &changed));
+
+        let salt_len = rng.upto(100);
+        let salt = rng.bytes(salt_len);
+        let ikm_len = rng.upto(100);
+        let ikm = rng.bytes(ikm_len);
+        let info_len = rng.upto(100);
+        let info = rng.bytes(info_len);
+        let prk = hkdf_extract(&salt, &ikm);
+        assert!(same_bytes(&prk, &exo_hkdf::hkdf_extract(&salt, &ikm)));
+
+        let len = if round % 20 == 0 { 8100 + rng.upto(100) } else { rng.upto(300) };
+        let mut ours = repeat(0xa5, len);
+        let mut theirs = repeat(0xa5, len);
+        let a = hkdf_expand(&prk, &info, &mut ours);
+        let b = exo_hkdf::hkdf_expand(&prk, &info, &mut theirs);
+        assert!(a.is_ok() == b.is_ok());
+        assert!(a.is_ok() == (len <= HKDF_MAX_OUTPUT));
+        assert!(same_bytes(&ours, &theirs));
+        round += 1;
+    }
+}
