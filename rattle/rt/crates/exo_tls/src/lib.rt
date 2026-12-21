@@ -35,7 +35,7 @@
 #![targets("x86_64-linux")]
 #![total(derives)]
 
-ghost { from native.List use drop, get_elem?, get_or };
+ghost { from native.List use drop, get_elem?, get_or, take };
 
 mod keys;
 mod record;
@@ -460,6 +460,13 @@ pub struct TlsStream<S: Read + Write + Drop> {
     /// What the handshake saw, for `connect_with`'s contract only.
     log: HandshakeLog,
     ghost within: { pending_at ≤ length pending },
+    /// The record keys are always those of the current traffic secrets (section 7.3).
+    ghost keyed: {
+        (read_keys.key ≡ specs.write_key read_secret)
+          × (read_keys.iv ≡ specs.write_iv read_secret)
+          × (write_keys.key ≡ specs.write_key write_secret)
+          × (write_keys.iv ≡ specs.write_iv write_secret)
+    },
 }
 
 /// What a finished handshake saw, for the contracts only (a `Seen` takes no space): the
@@ -480,6 +487,8 @@ struct HandshakeLog {
     certificate: Seen<Vec<u8>>,
     certificate_verify: Seen<Vec<u8>>,
     server_finished: Seen<Vec<u8>>,
+    client_certificate: Seen<Vec<u8>>,
+    client_finished: Seen<Vec<u8>>,
 }
 
 /// The handshake in progress: the stream and the handshake bytes read but not yet used.
@@ -500,6 +509,9 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
         ensures whole {
             (m : _) → result ≡ Ok m
                 → (4 ≤ length m.1) × (length m.1 ≤ 4 + 131072) × (get_elem? m.1 0 ≡ Some m.0)
+        }
+        ensures framed {
+            (m : _) → result ≡ Ok m → drop 1 (take 4 m.1) ≡ specs.be24 (length m.1 - 4)
         }
     {
         loop {
@@ -562,6 +574,9 @@ impl<'a, S: Read + Write + Drop> Handshake<'a, S> {
         ensures whole {
             (m : _) → result ≡ Ok m
                 → (4 ≤ length m.1) × (length m.1 ≤ 4 + 131072) × (get_elem? m.1 0 ≡ Some m.0)
+        }
+        ensures framed {
+            (m : _) → result ≡ Ok m → drop 1 (take 4 m.1) ≡ specs.be24 (length m.1 - 4)
         }
         ensures added {
             (m : _) → result ≡ Ok m → transcript.new.messages ≡ transcript.old.messages ++ m.1
@@ -633,16 +648,32 @@ fn io_error(e: TlsError) -> std::io::Error {
 /// the connection is failing anyway.
 #[total]
 fn send_alert<S: Write>(stream: &mut S, keys: Option<&mut Keys>, e: &TlsError) {
+    match keys {
+        Some(k) => send_protected_alert(stream, k, e),
+        None => {
+            let code = match alert_for(e) {
+                Some(c) => c,
+                None => return,
+            };
+            let record = plain_record(ALERT, 0x0303, &[2, code]);
+            let _ = stream.write_all(&record);
+            let _ = stream.flush();
+        }
+    }
+}
+
+/// `send_alert` with keys: the alert is sealed under them, and their key and IV stay.
+#[total]
+fn send_protected_alert<S: Write>(stream: &mut S, keys: &mut Keys, e: &TlsError)
+    ensures kept { (keys.new.key ≡ keys.old.key) × (keys.new.iv ≡ keys.old.iv) }
+{
     let code = match alert_for(e) {
         Some(c) => c,
         None => return,
     };
-    let record = match keys {
-        Some(k) => match k.seal(ALERT, &[2, code]) {
-            Ok(r) => r,
-            Err(_) => return,
-        },
-        None => plain_record(ALERT, 0x0303, &[2, code]),
+    let record = match keys.seal(ALERT, &[2, code]) {
+        Ok(r) => r,
+        Err(_) => return,
     };
     let _ = stream.write_all(&record);
     let _ = stream.flush();
@@ -669,6 +700,9 @@ struct Done {
     certificate: Seen<Vec<u8>>,
     certificate_verify: Seen<Vec<u8>>,
     server_finished: Seen<Vec<u8>>,
+    /// The client's Certificate (empty when the server asked for none) and Finished.
+    client_certificate: Seen<Vec<u8>>,
+    client_finished: Seen<Vec<u8>>,
 }
 
 /// The server name to send for `host`: its DNS name without trailing dots, or nothing
@@ -749,6 +783,28 @@ fn handshake<S: Read + Write + Drop>(
     ensures key_share {
         (d : _) → result ≡ Ok d
             → specs.server_hello_key (drop 4 d.server_hello.1) entropy.now.session_id d.server_share.1
+    }
+    ensures client_finished {
+        (d : _) → result ≡ Ok d
+            → specs.handshake_message 20 d.client_finished.1
+              × (drop 4 d.client_finished.1
+                  ≡ specs.verify_data d.client_handshake.1
+                      (specs.transcript_hash
+                          (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                            ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                            ++ d.server_finished.1 ++ d.client_certificate.1)))
+              × (((d.certificate_request.1 ≡ []) × (d.client_certificate.1 ≡ []))
+                  ⊎ ((4 ≤ length d.certificate_request.1)
+                      × (d.client_certificate.1 ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ])))
+    }
+    ensures framed {
+        (d : _) → result ≡ Ok d
+            → specs.handshake_message 2 d.server_hello.1
+              × specs.handshake_message 8 d.encrypted_extensions.1
+              × ((d.certificate_request.1 ≡ []) ⊎ specs.handshake_message 13 d.certificate_request.1)
+              × specs.handshake_message 11 d.certificate.1
+              × specs.handshake_message 15 d.certificate_verify.1
+              × specs.handshake_message 20 d.server_finished.1
     }
     ensures authentic {
         (d : _) → result ≡ Ok d
@@ -889,13 +945,18 @@ fn handshake<S: Read + Write + Drop>(
         Some(k) => k,
         None => return Err(TlsError::Protocol("no handshake keys")),
     };
+    let no_certificate: Vec<u8> = Vec::new();
+    let mut client_certificate = Seen::of(&no_certificate);
     if requested {
         let empty = wire::empty_certificate();
         transcript.add(&empty);
+        client_certificate = Seen::of(&empty);
         flight.extend_from_slice(&lift(keys.seal(HANDSHAKE, &empty))?);
     }
     let mac = keys::finished_mac(&client_hs, &transcript.current());
-    flight.extend_from_slice(&lift(keys.seal(HANDSHAKE, &wire::message(wire::FINISHED, &mac)))?);
+    let finished_message = wire::message(wire::FINISHED, &mac);
+    let client_finished = Seen::of(&finished_message);
+    flight.extend_from_slice(&lift(keys.seal(HANDSHAKE, &finished_message))?);
     if let Err(e) = h.stream.write_all(&flight) {
         return Err(TlsError::Io(e));
     }
@@ -917,6 +978,8 @@ fn handshake<S: Read + Write + Drop>(
         certificate,
         certificate_verify,
         server_finished,
+        client_certificate,
+        client_finished,
     })
 }
 
@@ -997,6 +1060,28 @@ fn run_handshake<S: Read + Write + Drop>(
     ensures key_share {
         (d : _) → result ≡ Ok d
             → specs.server_hello_key (drop 4 d.server_hello.1) entropy.now.session_id d.server_share.1
+    }
+    ensures client_finished {
+        (d : _) → result ≡ Ok d
+            → specs.handshake_message 20 d.client_finished.1
+              × (drop 4 d.client_finished.1
+                  ≡ specs.verify_data d.client_handshake.1
+                      (specs.transcript_hash
+                          (d.client_hello.1 ++ d.server_hello.1 ++ d.encrypted_extensions.1
+                            ++ d.certificate_request.1 ++ d.certificate.1 ++ d.certificate_verify.1
+                            ++ d.server_finished.1 ++ d.client_certificate.1)))
+              × (((d.certificate_request.1 ≡ []) × (d.client_certificate.1 ≡ []))
+                  ⊎ ((4 ≤ length d.certificate_request.1)
+                      × (d.client_certificate.1 ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ])))
+    }
+    ensures framed {
+        (d : _) → result ≡ Ok d
+            → specs.handshake_message 2 d.server_hello.1
+              × specs.handshake_message 8 d.encrypted_extensions.1
+              × ((d.certificate_request.1 ≡ []) ⊎ specs.handshake_message 13 d.certificate_request.1)
+              × specs.handshake_message 11 d.certificate.1
+              × specs.handshake_message 15 d.certificate_verify.1
+              × specs.handshake_message 20 d.server_finished.1
     }
     ensures authentic {
         (d : _) → result ≡ Ok d
@@ -1085,6 +1170,28 @@ impl<S: Read + Write + Drop> TlsStream<S> {
             (t : _) → result ≡ Ok t
                 → specs.server_hello_key (drop 4 t.log.server_hello.1) entropy.now.session_id t.log.server_share.1
         }
+        ensures client_finished {
+            (t : _) → result ≡ Ok t
+                → specs.handshake_message 20 t.log.client_finished.1
+                  × (drop 4 t.log.client_finished.1
+                      ≡ specs.verify_data t.log.client_handshake.1
+                          (specs.transcript_hash
+                              (t.log.client_hello.1 ++ t.log.server_hello.1 ++ t.log.encrypted_extensions.1
+                                ++ t.log.certificate_request.1 ++ t.log.certificate.1 ++ t.log.certificate_verify.1
+                                ++ t.log.server_finished.1 ++ t.log.client_certificate.1)))
+                  × (((t.log.certificate_request.1 ≡ []) × (t.log.client_certificate.1 ≡ []))
+                      ⊎ ((4 ≤ length t.log.certificate_request.1)
+                          × (t.log.client_certificate.1 ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ])))
+        }
+        ensures framed {
+            (t : _) → result ≡ Ok t
+                → specs.handshake_message 2 t.log.server_hello.1
+                  × specs.handshake_message 8 t.log.encrypted_extensions.1
+                  × ((t.log.certificate_request.1 ≡ []) ⊎ specs.handshake_message 13 t.log.certificate_request.1)
+                  × specs.handshake_message 11 t.log.certificate.1
+                  × specs.handshake_message 15 t.log.certificate_verify.1
+                  × specs.handshake_message 20 t.log.server_finished.1
+        }
         ensures authentic {
             (t : _) → result ≡ Ok t
                 → specs.server_authenticated config.now.store.now.anchors t.log.certificate.1
@@ -1125,6 +1232,8 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                     certificate,
                     certificate_verify,
                     server_finished,
+                    client_certificate,
+                    client_finished,
                 } = done;
                 let log = HandshakeLog {
                     trace: Seen::of(&trace),
@@ -1139,6 +1248,8 @@ impl<S: Read + Write + Drop> TlsStream<S> {
                     certificate,
                     certificate_verify,
                     server_finished,
+                    client_certificate,
+                    client_finished,
                 };
                 Ok(TlsStream {
                     stream,
@@ -1211,7 +1322,7 @@ impl<S: Read + Write + Drop> TlsStream<S> {
         ensures { self.new.failed ≡ true }
     {
         self.failed = true;
-        send_alert(&mut self.stream, Some(&mut self.write_keys), &e);
+        send_protected_alert(&mut self.stream, &mut self.write_keys, &e);
         io_error(e)
     }
 

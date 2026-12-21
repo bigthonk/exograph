@@ -52,10 +52,11 @@ the 13 functions of `src/differential.rt` that call the Rust-dialect twin (or
 - `specs/Keys.antt`: HKDF-Expand-Label, Derive-Secret and the secrets of RFC 8446
   section 7, over `exo_hkdf_rt`'s `hmac_sha256`, `hkdf_extract` and `hkdf_expand`;
   `ecdhe`, over `exo_x25519_rt`'s `x25519_value`.
-- `specs/Wire.antt`: the bytes of the parsed messages: `be16`, `be24`, the Certificate
-  body (`certificate_body`), the CertificateVerify body, an extension list
-  (`extensions_of`), the ServerHello with its key share (`server_hello_key`), and what
-  CertificateVerify signs (`verify_content`).
+- `specs/Wire.antt`: the bytes of the parsed messages: `be16`, `be24`, a whole handshake
+  message (`handshake_message`), the Certificate body (`certificate_body`), the
+  CertificateVerify body, an extension list (`extensions_of`), a list without repeats
+  (`distinct`), the ServerHello with its key share (`server_hello_key`), the
+  HelloRetryRequest random, and what CertificateVerify signs (`verify_content`).
 - `specs/Auth.antt`: which SignatureScheme fits which key (`scheme_fits`), the leaf's
   signature (`leaf_signed`) and the server's authentication (`server_authenticated`),
   over `exo_x509_rt`'s `CertIs` and `Verified` and `exo_trust_rt`'s `chain_trusted`.
@@ -67,7 +68,10 @@ the 13 functions of `src/differential.rt` that call the Rust-dialect twin (or
   `decrypted` clauses.
 - `proofs/Alpn.antt`: the ALPN choice is offered.
 - `proofs/Handshake.antt`: `handshake`'s `keyed` and `finished` clauses.
-- `proofs/Auth.antt`: `handshake`'s `authentic` and `key_share` clauses.
+- `proofs/Auth.antt`: `handshake`'s `authentic` and `key_share` clauses, and
+  `connect_with`'s restatements over the stream's log.
+- `proofs/Framing.antt`: `handshake`'s `framed` clause (the header of each message).
+- `proofs/Finished.antt`: `handshake`'s `client_finished` and `alpn_offered` clauses.
 - `proofs/Wire.antt`: what the `Reader` reads, and the encodings of the Certificate,
   CertificateVerify, extension list and ServerHello; `verify_content`.
 - `proofs/Invariants.antt`, `proofs/Lib.antt`: loop invariants and answers.
@@ -164,6 +168,51 @@ is `#[total]` and equals its spec in `specs/Keys.antt`:
   transcript fails `authentic`; length 31 for the random fails `server_hello`;
   swapping `AlertReceived` and `Broken` in `record_failure` fails it; and swapping the
   stream's read and write secrets fails `connect_with`'s `keyed`.
+  Part 5: `be24 (n - 3)` in `whole_message`'s `header` fails it and `next_message`;
+  kind 16 for the CertificateVerify in `framed` fails `handshake`; the server's
+  handshake secret for the client Finished's MAC fails `client_finished`, and so does
+  leaving the empty Certificate out of the transcript; KeyUpdate's write keys from the
+  read secret fails `post_handshake_messages` (the `keyed` loop invariant).
+
+**The ServerHello is a TLS 1.3 ServerHello (section 4.1.3).** Besides the key share,
+`server_hello_key` states that the random is not the HelloRetryRequest value (this
+client does not answer a HelloRetryRequest, so one is refused), that no extension type
+repeats (`distinct`, section 4.2: `wire::extensions` refuses repeats, `same`'s `differ`
+clause and a loop invariant over the types read so far), and that one extension is
+supported_versions (43) with the body `03 04`, TLS 1.3 (section 4.2.1). The proof of
+`server_hello` carries the supported_versions extension's place through its loop.
+
+**Each logged message is a whole handshake message of the type the state machine
+took (section 4).** `handshake`'s `framed` clause, on `Ok d`: `specs.handshake_message k m`
+(the first byte is `k`, the next three are the big-endian length of the rest) for the
+ServerHello (2), EncryptedExtensions (8), CertificateRequest (13, or empty when none),
+Certificate (11), CertificateVerify (15) and Finished (20). `whole_message`'s and
+`read_message`'s `header` / `framed` clauses give the length, and `read_message`'s
+`whole` the first byte; `advance` going on says that `step` took a `Got(k)` for the
+type that state waits for (`proofs/Framing.antt`: `got`, `passed`, `frame`). The
+clauses over the logged messages therefore cover every byte that went into the
+transcript, not only the bodies.
+
+**The client's Finished (section 4.4.4).** `handshake`'s `client_finished` clause, on
+`Ok d`: `d.client_finished.1`, the message the client sealed and sent, is a whole
+Finished message (type 20), and its body is
+`specs.verify_data d.client_handshake.1 (specs.transcript_hash (ClientHello ++ … ++ server Finished ++ client Certificate))`:
+HMAC under the client's finished_key over the transcript through the server's Finished
+and the client's own Certificate. Either the server sent no CertificateRequest and the
+client sent no Certificate, or it sent one (at least a header) and the client sent the
+empty Certificate `0b 00 00 04 00 00 00 00` (section 4.4.2: no certificate is
+available). `wire::message`'s `body` / `framed` clauses and `keys::finished_mac`'s
+`length` clause (32 bytes, so the 3-byte length is exact) give the frame.
+
+**The record keys follow the traffic secrets (sections 7.2, 7.3).** `TlsStream` has a
+ghost invariant `keyed`: its read and write keys' key and IV are always
+`specs.write_key` / `specs.write_iv` of its current read and write secrets. With
+`connect_with`'s `keyed` clause, every record after the handshake is protected under
+the keys of the application traffic secrets, and after a KeyUpdate under those of the
+next secret (`post_handshake_messages` sets the secret to `keys::next_traffic_secret`
+and the keys to `Keys::new` of it; a loop invariant carries `keyed`). `Keys::seal`,
+`open` and `next_nonce` have a `kept` clause (the key and IV stay, also on `Err`), and so
+does `send_protected_alert`, which `fail` uses.
 
 **The ALPN protocol chosen was offered.** `wire::offered` returning true implies
 `specs.Offered offered name` (one of the offered `&str`s has exactly those bytes).
@@ -206,8 +255,8 @@ share, the handshake traffic secrets and each handshake message. On `Ok t`,
 `connect_with` ensures `authenticated` (the trace runs to `Connected` and passed the
 chain, signature and Finished MAC checks), `keyed` (`ecdhe`, the handshake secrets, and
 `t.write_secret` / `t.read_secret` as the client / server application traffic
-secrets), `finished`, `key_share` and `authentic`, all over `t.log`, as well as `live`
-and `alpn_offered`. `run_handshake` passes `handshake`'s clauses through.
+secrets), `finished`, `client_finished`, `framed`, `key_share` and `authentic`, all over
+`t.log`, as well as `live` and `alpn_offered`. `run_handshake` passes `handshake`'s clauses through.
 
 **A failed handshake is in the trace.** `connect_with` runs the handshake through
 `run_handshake`, which owns nothing but passes a fresh state and trace to `handshake`
@@ -258,27 +307,32 @@ and the buffer only grows to its bound, and `fill` reads at most
   `u24` / `vecN` read is bounds-checked. A short read fails with
   `Protocol("malformed handshake message")` instead of indexing out of range. `u24` is below 2^24.
 - `whole_message` and `Handshake::next_message`: a handshake message is at least 4 bytes
-  and at most 4 + 131072, and its first byte is its kind.
+  and at most 4 + 131072, its first byte is its kind, and bytes 1 to 3 are the
+  big-endian length of the rest (`header`, `framed`).
 - `wire::certificate` returns between 1 and `MAX_PRESENTED` (16) entries.
 - `key_update` accepts only 0 and 1 (`not_requested`, `requested`, `refused`).
 
 ## Open goals
 
-- Constant time (`ct_eq`, X25519) is not a property Rattle can state.
+- Constant time (`ct_eq`, X25519) is not a property Rattle can state: a contract is
+  about values, not about the time taken. It stays a review item.
 - The validity check of `chain_trusted` is about the notBefore and notAfter that
   `exo_x509_rt::parse` returned; exo_x509_rt does not specify how it reads those times
-  from the DER (see exo_trust_rt's notes). Every other field is tied to the DER by
-  `CertIs`.
-- `server_hello_key` says that one of the ServerHello's extensions is the key share with
-  that key. That no extension repeats (`wire::extensions` refuses repeats), that
-  supported_versions is TLS 1.3, and that the random is not the HelloRetryRequest value
-  are checked by the code but not stated in the clause.
-- The clauses over the logged messages (`key_share`, `authentic`) constrain the bytes
-  after each message's 4-byte header. That the header holds the right type (2, 11, 15)
-  and length follows from `read_message`'s `whole` clause and the `Got(kind)` events,
-  but no public clause states it, though those bytes are in the transcript hash.
+  from the DER (see exo_trust_rt's notes). That is outside this crate; every other
+  field is tied to the DER by `CertIs`.
 - On `Err`, the failure trace (`run_handshake`'s `alert` / `broken`) is a local of
   `connect_with` and is dropped there; only a connected `TlsStream` keeps its trace.
+  This is by design: the API returns the twin's `TlsError`, and adding a trace to it
+  would change the public type. `run_handshake`'s contract states the failure.
+- `post_handshake_messages` does not state how many KeyUpdates it applied, so no
+  contract says that the read secret after `recv` is `next_traffic_secret` applied
+  n times to the server's application secret; `keyed` says only that the keys match
+  whatever the secret is. The code is the plain one, and the KeyUpdate differential
+  tests compare the records with the twin's.
+
+Closed in part 5 (this PR): the ServerHello extras (HelloRetryRequest random, distinct
+extensions, supported_versions) are in `server_hello_key`, and the message headers are
+in `framed`.
 
 ## Deliberate differences from the twin
 

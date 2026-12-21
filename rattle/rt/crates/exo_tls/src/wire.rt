@@ -5,7 +5,7 @@
 
 use crate::Fault;
 
-ghost { from native.List use take };
+ghost { from native.List use drop, take };
 ghost { from std.List use map };
 
 pub const CLIENT_HELLO: u8 = 1;
@@ -246,7 +246,10 @@ fn put_extension(out: &mut Vec<u8>, kind: u16, body: &[u8]) {
 /// A handshake message: type, 3-byte length, body. A body of 2^24 bytes or more wraps
 /// its length, as the twin's casts do; every body made here is far shorter.
 #[total]
-pub fn message(kind: u8, body: &[u8]) -> Vec<u8> {
+pub fn message(kind: u8, body: &[u8]) -> Vec<u8>
+    ensures body { drop 4 result ≡ body.now }
+    ensures framed { length body.now < 16777216 → specs.handshake_message kind result }
+{
     let mut out = Vec::new();
     out.push(kind);
     let n = body.len();
@@ -269,6 +272,9 @@ pub fn whole_message(buffer: &[u8], max: usize) -> Result<Option<usize>, Fault>
         (n : ℕ) → result ≡ Ok (Some n) → (4 ≤ n) × (n ≤ length buffer.now) × (n ≤ 4 + max)
     }
     ensures wait { result ≡ Ok None → length buffer.now < 4 + max }
+    ensures header {
+        (n : ℕ) → result ≡ Ok (Some n) → drop 1 (take 4 buffer.now) ≡ specs.be24 (n - 4)
+    }
 {
     if buffer.len() < 4 {
         return Ok(None);
@@ -359,6 +365,7 @@ fn extensions<'a>(data: &'a [u8]) -> Result<Vec<(u16, &'a [u8])>, Fault>
         (found : _) → result ≡ Ok found
             → data.now ≡ specs.extensions_of (map (λ e. e.0) found) (map (λ e. e.1.now) found)
     }
+    ensures distinct { (found : _) → result ≡ Ok found → specs.distinct (map (λ e. e.0) found) }
 {
     let mut r = Reader::new(data);
     let mut out: Vec<(u16, &'a [u8])> = Vec::new();
@@ -368,10 +375,12 @@ fn extensions<'a>(data: &'a [u8]) -> Result<Vec<(u16, &'a [u8])>, Fault>
         }
         let kind = r.u16()?;
         let body = r.vec16()?;
-        for prev in &out {
-            if prev.0 == kind {
+        let mut j = 0;
+        while j < out.len() {
+            if out[j].0 == kind {
                 return Err(Fault::Protocol("repeated extension"));
             }
+            j += 1;
         }
         out.push((kind, body));
     }
@@ -383,6 +392,7 @@ fn extensions<'a>(data: &'a [u8]) -> Result<Vec<(u16, &'a [u8])>, Fault>
 #[total]
 fn same(a: &[u8], b: &[u8]) -> bool
     ensures { result ≡ true → a.now ≡ b.now }
+    ensures differ { result ≡ false → a.now ≡ b.now → ⊥ }
 {
     if a.len() != b.len() {
         return false;
@@ -450,7 +460,11 @@ pub fn server_hello(body: &[u8], session_id: &[u8; 32]) -> Result<[u8; 32], Faul
         e.finish()?;
         i += 1;
     }
-    if version != Some(TLS13) {
+    let tls13 = match version {
+        Some(v) => v == TLS13,
+        None => false,
+    };
+    if !tls13 {
         // Without supported_versions this is TLS 1.2 or older, which is refused.
         return Err(Fault::Unsupported("server does not speak TLS 1.3"));
     }
@@ -607,7 +621,9 @@ pub fn certificate_request(body: &[u8]) -> Result<(), Fault> {
 /// The client's Certificate when it has none, in answer to a CertificateRequest in the
 /// handshake: an empty context and an empty list.
 #[total]
-pub fn empty_certificate() -> Vec<u8> {
+pub fn empty_certificate() -> Vec<u8>
+    ensures { result ≡ [ 11, 0, 0, 4, 0, 0, 0, 0 ] }
+{
     message(CERTIFICATE, &[0, 0, 0, 0])
 }
 

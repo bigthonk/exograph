@@ -1,0 +1,180 @@
+-- handshake's `framed` clause: each server message it logs is a whole handshake message
+-- of the type the state machine took at that point (section 4): ServerHello 2,
+-- EncryptedExtensions 8, CertificateRequest 13 if any, Certificate 11, CertificateVerify
+-- 15, Finished 20. `read_message` gives the header (`whole`, `framed`), and the state
+-- machine's step gives the type: `advance` went on, so the step did not fail.
+
+from RattleGenerated.Prelude use Err, Ok, Result, ThisTarget
+mod Framing ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from RattleGenerated.Prelude use Bool, List, Some, [], cond, eqb, false, inl, inr, true, ◌≡◌, ◌≤◌, ◌++◌, ◌⊎◌, ◌∷◌
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use drop, get_elem?, length, take
+from Rattle.exo_tls_rt.crate.needs use handshake-returns-2-clause-framed-goal
+from Rattle.exo_tls_rt.types use state-Check, state-Event, state-State
+from Rattle.exo_tls_rt.specs use be24, handshake_message, on_verdict, step
+from Rattle.std.contracts use string-String-read-Hidden
+from std.Option use some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- Taking a Result apart.
+abbrev unok : {A E : Type 0} → A → Result A E → A
+unok d (Ok a) = a
+unok d (Err _) = d
+
+-- A whole message whose first byte is `k` and whose next three are its body's length.
+pub frame : (m : List ℕ) (k : ℕ) → 4 ≤ length m → get_elem? m 0 ≡ Some k
+    → drop 1 (take 4 m) ≡ be24 (length m - 4) → handshake_message k m
+frame [] k le g h = absurd (omega le)
+frame (a ∷ []) k le g h = absurd (omega le)
+frame (a ∷ b ∷ []) k le g h = absurd (omega le)
+frame (a ∷ b ∷ c ∷ []) k le g h = absurd (omega le)
+frame (a ∷ b ∷ c ∷ e ∷ rest) k le g h =
+    let ak : a ≡ k = some-injective a k g in
+    grind (ak, h)
+
+-- A step that did not fail took the one message type it waits for.
+pub got : (k K : ℕ) (x s : state-State) → s ≡ cond (eqb k K) x state-State.Failed
+    → (s ≡ state-State.Failed → ⊥) → (k ≡ K) × (s ≡ x)
+got k K x s e h = go (eqb k K) refl
+  where
+    go : (b : Bool) → eqb k K ≡ b → (k ≡ K) × (s ≡ x)
+    go true t = ((eqb-eq-true_iff k K).0 t, e ∙ ap (λ c. cond c x state-State.Failed) t)
+    go false f = absurd (h (e ∙ ap (λ c. cond c x state-State.Failed) f))
+
+-- A verdict that did not fail passed.
+pub passed : (b : Bool) (from to s : state-State) (c : state-Check)
+    → on_verdict from c true ≡ to → s ≡ on_verdict from c b
+    → (s ≡ state-State.Failed → ⊥) → s ≡ to
+passed true from to s c t e h = e ∙ t
+passed false from to s c t e h = absurd (h e)
+
+pub handshake-returns-2-clause-framed {𝓁} :
+    ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
+    → handshake-returns-2-clause-framed-goal {𝓁}
+handshake-returns-2-clause-framed _ known d ok =
+    let done = ap (unok d) ok in
+    let sh = known.in_ok-kind.field-0 in
+    let ee = known.in_ok-kind-2.field-0 in
+    let third = known.in_ok-kind-3.field-0 in
+    let cv = known.in_ok-kind-4.field-0 in
+    let fin = known.in_ok-kind-5.field-0 in
+    -- The states, step by step.
+    let g1 = got sh.0 2 state-State.WaitExtensions known.borrow-advance.new
+        (known.advance.ensures.moved
+         ∙ ap (λ s. step s (state-Event.Got sh.0)) known.requires.start)
+        (known.advance.ensures.ok known.if-not-advance.is) in
+    let g2 = got ee.0 8 state-State.WaitCertOrRequest known.borrow-advance-3.new
+        (known.advance-2.ensures.moved ∙ ap (λ s. step s (state-Event.Got ee.0)) g1.1)
+        (known.advance-2.ensures.ok known.if-not-advance-2.is) in
+    -- The CertificateRequest, if any, and the Certificate.
+    let msg = known.if-kind-eq13.message in
+    let kind = known.if-kind-eq13.kind in
+    let w3 = known.read_message-kind-3.ensures.whole third known.in_ok-kind-3.is in
+    let f3 = known.read_message-kind-3.ensures.framed third known.in_ok-kind-3.is in
+    let cert_part
+        : (known.borrow-advance-5.new ≡ state-State.CheckChain)
+          × ((known.if-kind-eq13.certificate_request.1 ≡ [])
+              ⊎ handshake_message 13 known.if-kind-eq13.certificate_request.1)
+          × handshake_message 11 msg
+      = elim known.if-kind-eq13.branch
+        [ inl way ↦
+            let s_cr : way.borrow-advance-then-kind-eq13.new ≡ state-State.WaitCertificate =
+                way.advance-then-kind-eq13.ensures.moved
+                ∙ ap (λ s. step s (state-Event.Got third.0)) g2.1
+                ∙ ap (λ k. step state-State.WaitCertOrRequest (state-Event.Got k)) way.if-kind-eq13.is in
+            let g3 = got kind 11 state-State.CheckChain known.borrow-advance-5.new
+                (known.advance-3.ensures.moved
+                 ∙ ap (λ s. step s (state-Event.Got kind)) (way.state-is ∙ s_cr))
+                (known.advance-3.ensures.ok known.if-not-advance-3.is) in
+            let cr : known.if-kind-eq13.certificate_request.1 ≡ third.1 =
+                ap (λ c. c.1) way.certificate_request-is
+                ∙ way.of-certificate_request-then-kind-eq13.ensures.value in
+            let cr_msg : handshake_message 13 third.1 =
+                frame third.1 13 w3.0 (w3.2 ∙ ap Some way.if-kind-eq13.is) f3 in
+            let next = way.in_ok-next.field-0 in
+            let wn = way.read_message-next.ensures.whole next way.in_ok-next.is in
+            let fn = way.read_message-next.ensures.framed next way.in_ok-next.is in
+            let cert_msg : handshake_message 11 next.1 =
+                frame next.1 11 wn.0 (wn.2 ∙ ap Some (sym way.kind-is ∙ g3.0)) fn in
+            ( g3.1
+            , inr (subst (handshake_message 13) (sym cr) cr_msg)
+            , subst (handshake_message 11) (sym way.message-is) cert_msg
+            )
+        | inr way ↦
+            let k3 : kind ≡ third.0 = way.kind-is in
+            let not13 : eqb kind 13 ≡ false =
+                (eqb-eq-false_iff kind 13).1 (λ e. way.if-kind-eq13.is (sym k3 ∙ e)) in
+            let moved : known.borrow-advance-5.new
+                        ≡ cond (eqb kind 11) state-State.CheckChain state-State.Failed =
+                known.advance-3.ensures.moved
+                ∙ ap (λ s. step s (state-Event.Got kind)) (way.state-is ∙ g2.1)
+                ∙ ap (λ c. cond c state-State.WaitCertificate
+                              (cond (eqb kind 11) state-State.CheckChain state-State.Failed)) not13 in
+            let g3 = got kind 11 state-State.CheckChain known.borrow-advance-5.new moved
+                (known.advance-3.ensures.ok known.if-not-advance-3.is) in
+            let cr : known.if-kind-eq13.certificate_request.1 ≡ [] =
+                grind (way.certificate_request-is, known.of-certificate_request.ensures.value,
+                       known.new-no_request.ensures.value) in
+            let cert_msg : handshake_message 11 third.1 =
+                frame third.1 11 w3.0 (w3.2 ∙ ap Some (sym k3 ∙ g3.0)) f3 in
+            ( g3.1
+            , inl cr
+            , subst (handshake_message 11) (sym way.message-is) cert_msg
+            )
+        ] in
+    let s7 : known.borrow-advance-7.new ≡ state-State.WaitVerify =
+        passed known.is_ok-passed.result state-State.CheckChain state-State.WaitVerify
+            known.borrow-advance-7.new state-Check.Chain refl
+            (known.advance-4.ensures.moved
+             ∙ ap (λ s. step s (state-Event.Verdict state-Check.Chain known.is_ok-passed.result)) cert_part.0)
+            (known.advance-4.ensures.ok known.if-not-advance-4.is) in
+    let g5 = got cv.0 15 state-State.CheckSignature known.borrow-advance-9.new
+        (known.advance-5.ensures.moved ∙ ap (λ s. step s (state-Event.Got cv.0)) s7)
+        (known.advance-5.ensures.ok known.if-not-advance-5.is) in
+    let s11 : known.borrow-advance-11.new ≡ state-State.WaitFinished =
+        passed known.is_ok-signed.result state-State.CheckSignature state-State.WaitFinished
+            known.borrow-advance-11.new state-Check.Signature refl
+            (known.advance-6.ensures.moved
+             ∙ ap (λ s. step s (state-Event.Verdict state-Check.Signature known.is_ok-signed.result)) g5.1)
+            (known.advance-6.ensures.ok known.if-not-advance-6.is) in
+    let g7 = got fin.0 20 state-State.CheckFinished known.borrow-advance-13.new
+        (known.advance-7.ensures.moved ∙ ap (λ s. step s (state-Event.Got fin.0)) s11)
+        (known.advance-7.ensures.ok known.if-not-advance-7.is) in
+    -- Each message read.
+    let w1 = known.read_message-kind.ensures.whole sh known.in_ok-kind.is in
+    let w2 = known.read_message-kind-2.ensures.whole ee known.in_ok-kind-2.is in
+    let w4 = known.read_message-kind-4.ensures.whole cv known.in_ok-kind-4.is in
+    let w5 = known.read_message-kind-5.ensures.whole fin known.in_ok-kind-5.is in
+    let sh_msg = frame sh.1 2 w1.0 (w1.2 ∙ ap Some g1.0)
+        (known.read_message-kind.ensures.framed sh known.in_ok-kind.is) in
+    let ee_msg = frame ee.1 8 w2.0 (w2.2 ∙ ap Some g2.0)
+        (known.read_message-kind-2.ensures.framed ee known.in_ok-kind-2.is) in
+    let cv_msg = frame cv.1 15 w4.0 (w4.2 ∙ ap Some g5.0)
+        (known.read_message-kind-4.ensures.framed cv known.in_ok-kind-4.is) in
+    let fin_msg = frame fin.1 20 w5.0 (w5.2 ∙ ap Some g7.0)
+        (known.read_message-kind-5.ensures.framed fin known.in_ok-kind-5.is) in
+    -- What `d` holds.
+    let d_sh : d.server_hello.1 ≡ sh.1 =
+        sym (ap (λ x. x.server_hello.1) done) ∙ known.of-server_hello_seen.ensures.value in
+    let d_ee : d.encrypted_extensions.1 ≡ ee.1 =
+        sym (ap (λ x. x.encrypted_extensions.1) done) ∙ known.of-encrypted_extensions.ensures.value in
+    let d_cr : d.certificate_request.1 ≡ known.if-kind-eq13.certificate_request.1 =
+        sym (ap (λ x. x.certificate_request.1) done) in
+    let d_cert : d.certificate.1 ≡ msg =
+        sym (ap (λ x. x.certificate.1) done) ∙ known.of-certificate.ensures.value in
+    let d_cv : d.certificate_verify.1 ≡ cv.1 =
+        sym (ap (λ x. x.certificate_verify.1) done) ∙ known.of-certificate_verify.ensures.value in
+    let d_fin : d.server_finished.1 ≡ fin.1 =
+        sym (ap (λ x. x.server_finished.1) done) ∙ known.of-server_finished.ensures.value in
+    ( subst (handshake_message 2) (sym d_sh) sh_msg
+    , subst (handshake_message 8) (sym d_ee) ee_msg
+    , elim cert_part.1
+        [ inl e ↦ inl (d_cr ∙ e)
+        | inr m ↦ inr (subst (handshake_message 13) (sym d_cr) m)
+        ]
+    , subst (handshake_message 11) (sym d_cert) cert_part.2
+    , subst (handshake_message 15) (sym d_cv) cv_msg
+    , subst (handshake_message 20) (sym d_fin) fin_msg
+    )
