@@ -46,7 +46,7 @@ describe('the pulse for a live event', () => {
     });
   });
 
-  it('grows a write in its note, with trails back to the subject', () => {
+  it('grows a write in its note; its trails come from its evidence (evidence.ts)', () => {
     expect(
       pulseFor(
         call({
@@ -60,7 +60,6 @@ describe('the pulse for a live event', () => {
     ).toEqual({
       kind: 'write',
       places: [{ vault: 'org', note: 'handbook.md' }],
-      from: { vault: 'org', note: 'oncall.md' },
     });
   });
 

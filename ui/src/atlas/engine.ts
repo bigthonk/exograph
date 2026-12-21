@@ -463,7 +463,7 @@ export class AtlasEngine {
       log.push(now);
       this.pulseLog.set(at.region, log);
       const live: LivePulse = { kind: pulse.kind, x: at.x, y: at.y, r: at.r, progress: 0, still };
-      if (from && (pulse.kind === 'traverse' || pulse.kind === 'write') && !still) {
+      if (from && (pulse.kind === 'traverse' || pulse.kind === 'evidence') && !still) {
         live.fromX = from.x;
         live.fromY = from.y;
       }

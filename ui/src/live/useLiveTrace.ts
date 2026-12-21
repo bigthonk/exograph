@@ -210,7 +210,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
       }
       setReplayed((prev) => [...(prev ?? []), step]);
       // Replay redraws the recorded step on the atlas too, without calling the tool.
-      publishLiveEvent(step);
+      publishLiveEvent(step, { replayed: true });
       i += 1;
       replayTimer.current = window.setTimeout(play, replayDelay(step));
     };

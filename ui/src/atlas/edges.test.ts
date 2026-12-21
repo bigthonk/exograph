@@ -11,7 +11,7 @@ import { noteKey, type PlacedNote } from './layout';
 import { evidenceOf, supersedesAt } from './links';
 import { planFrame, type FrameState } from './lod';
 import { NO_FILTERS, buildScene, buildWorld, type LoadedVault, type Scene } from './model';
-import { drawFrame, type Palette } from './render';
+import { drawFrame, type LivePulse, type Palette } from './render';
 import { RecordingPath, recordingContext, withPath2D } from './test-helpers';
 
 const VAULTS = ['org', 'team/platform'];
@@ -253,6 +253,59 @@ describe('the selection’s extra edges', () => {
     const tip = heads[0]?.ops[0]?.args ?? [];
     const distance = Math.hypot((tip[0] ?? 0) - a.x, (tip[1] ?? 0) - a.y);
     expect(distance).toBeCloseTo(a.r + 1.5 / camera.zoom, 5);
+  });
+});
+
+describe('a write’s evidence trails (spec 8.6)', () => {
+  function drawPulses(pulses: LivePulse[]) {
+    const { scene } = sceneOf();
+    withPath2D();
+    const recorded = recordingContext();
+    const camera = { x: 0, y: 0, zoom: 1 };
+    drawFrame(recorded.ctx, {
+      plan: planFrame(scene, camera, viewport, state()),
+      camera,
+      viewport,
+      dpr: 1,
+      palette: PALETTE,
+      selected: null,
+      hovered: null,
+      treeFocus: null,
+      neighbourhood: null,
+      asOf: null,
+      lineMarks: null,
+      pulses,
+      counts: new Map(),
+      reefs: scene.world.reefs,
+      shelves: new Map(),
+      kinds: new Map(scene.world.islands.map((i) => [i.id, i.kind])),
+    });
+    return recorded;
+  }
+  const trail = (kind: LivePulse['kind'], still = false): LivePulse => ({
+    kind,
+    x: 100,
+    y: 40,
+    r: 6,
+    progress: 0.5,
+    fromX: 0,
+    fromY: 0,
+    still,
+  });
+
+  it('run as a line from the written note to the dot on its way to the evidence', () => {
+    const recorded = drawPulses([trail('evidence')]);
+    const moves = recorded.calls.filter((c) => c.name === 'moveTo').map((c) => c.args);
+    const lines = recorded.calls.filter((c) => c.name === 'lineTo').map((c) => c.args);
+    expect(moves).toContainEqual([0, 0]);
+    expect(lines).toContainEqual([50, 20]);
+  });
+
+  it('are a dot alone for a traversal, and a still outline under reduced motion', () => {
+    for (const pulse of [trail('traverse'), trail('evidence', true)]) {
+      const recorded = drawPulses([pulse]);
+      expect(recorded.calls.filter((c) => c.name === 'lineTo')).toEqual([]);
+    }
   });
 });
 

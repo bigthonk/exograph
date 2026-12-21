@@ -91,7 +91,7 @@ export interface LineMark {
 
 /** A pulse being painted: where, how, and how far along (0 to 1). */
 export interface LivePulse {
-  kind: 'hit' | 'read' | 'traverse' | 'write' | 'refused';
+  kind: 'hit' | 'read' | 'traverse' | 'write' | 'evidence' | 'refused';
   x: number;
   y: number;
   r: number;
@@ -538,6 +538,16 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
       ctx.globalAlpha = 1 - t * 0.6;
       const x = pulse.fromX + (pulse.x - pulse.fromX) * t;
       const y = pulse.fromY + (pulse.y - pulse.fromY) * t;
+      if (pulse.kind === 'evidence') {
+        // A trail back to the evidence: a line in the evidence edge's colour behind the dot.
+        ctx.strokeStyle = p.edge.evidence;
+        ctx.fillStyle = p.edge.evidence;
+        ctx.lineWidth = 2 / zoom;
+        ctx.beginPath();
+        ctx.moveTo(pulse.fromX, pulse.fromY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
       ctx.beginPath();
       ctx.arc(x, y, 3.5 / zoom, 0, Math.PI * 2);
       ctx.fill();
