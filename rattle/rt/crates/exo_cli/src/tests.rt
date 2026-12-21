@@ -555,16 +555,26 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     );
 }
 
-/// Every file under `dir`, with its bytes and its modification time.
+/// Every directory and file under `dir`, with each file's bytes and each entry's
+/// modification time. A directory has no bytes.
 #[unconfined]
 fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
     let mut seen = Vec::new();
-    for name in files_under(dir) {
-        let path = dir.join(&name);
-        let bytes = std::fs::read(&path).unwrap();
-        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-        seen.push((name, bytes, modified));
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.strip_prefix(dir).unwrap().display().to_string();
+            let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            if path.is_dir() {
+                pending.push(path);
+                seen.push((name, Vec::new(), modified));
+            } else {
+                seen.push((name, std::fs::read(&path).unwrap(), modified));
+            }
+        }
     }
+    seen.sort();
     seen
 }
 
@@ -584,7 +594,8 @@ fn init_on_an_existing_root_writes_nothing_under_it() {
     std::fs::create_dir_all(root.join("vaults/person/dan")).unwrap();
     std::fs::write(root.join("vaults/person/dan/note.md"), "mine\n").unwrap();
     let before = snapshot(&root);
-    assert_eq!(before.len(), 2);
+    // exograph.toml, vaults, vaults/person, vaults/person/dan, and the note.
+    assert_eq!(before.len(), 5);
 
     // A home where Cursor is installed, so that registering writes, outside the root.
     std::fs::create_dir_all(home.join(".cursor")).unwrap();

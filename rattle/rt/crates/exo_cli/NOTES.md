@@ -107,23 +107,29 @@ depend on the proved crate `exo_json_rt`.
 7. **`init` writes an `exograph.toml` only under a root that has none.** The decisions
    of `init` are in `init_plan.rt`, and every function there is `#[total]`.
    `root_step(config_exists, org_given, repo_count)` ensures that the step is `Make`
-   when `config_exists` is false, `Refuse` when it is true and `--org` or a `--repo`
+   when `config_exists` is false (`init` passes `Path::exists`, which is also false
+   when the file cannot be looked at, as in the twin), `Refuse` when it is true and `--org` or a `--repo`
    was given, and `Keep` otherwise. `init` calls `exo_config::init::write_config` only
    in the `Make` arm, and returns the refusal in the `Refuse` arm before it opens the
    root. `choose_person` ensures `result ≡ specs.choose_person people name login`:
    `--name` when the root lists it, else `NotListed`; without `--name`, the root's only
    person, else the login's person when the root lists it, else `Unclear`.
-   `selected_clients` ensures that `--no-clients` selects none, and no `--client`
-   selects all four. `report` builds the whole text `init` prints, and ensures
-   `result.failed ≡ specs.rows_fail named rows`: `init` exits 1 exactly when a
-   registration failed, or a client named with `--client` is not on this machine.
+   `selected_clients` ensures that `--no-clients` selects none, and that no `--client`
+   selects the four clients in the order Claude Code, Claude Desktop, Cursor, Codex.
+   `report` builds the whole text `init` prints, and ensures
+   `result.failed ≡ specs.rows_fail named rows`: an `init` that returns a report has
+   `failed` true exactly when a registration failed, or a client named with
+   `--client` is not on this machine. An `init` that returns an error exits 1 too.
    `proofs/Init.antt` proves the search loop of `rows_fail` against that spec.
    `init_on_an_existing_root_writes_nothing_under_it` runs `init` six ways on a root
    that has two people and a note (kept, `--name bob`, `--client`, an unknown
-   `--name`, `--org`, `--repo`) with Cursor installed, and requires the same files,
-   bytes and modification times under the root after each run.
+   `--name`, `--org`, `--repo`) with Cursor installed, and requires the same
+   directories, files, bytes and modification times under the root after each run.
    `differential_command_output_matches_the_rust_twin` runs `init` five times again on
-   the root it made, beside the twin, and requires the same code and streams.
+   the root it made, beside the twin, and requires the same code and streams. Each of
+   those runs has `--no-clients`, because without it both crates would look at the
+   clients of the machine that runs the test. The client rows and the login-name path
+   are compared with the twin through the twin's text, copied into the ported tests.
 
 ## Open goals
 

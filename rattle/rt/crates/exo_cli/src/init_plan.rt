@@ -115,8 +115,9 @@ pub fn people_names(people: &[String]) -> String {
 #[total]
 pub fn selected_clients(no_clients: bool, names: &[String]) -> Vec<Client>
     ensures {
-        ((no_clients ≡ true) → length result ≡ 0)
-          × ((no_clients ≡ false) → (length names.now ≡ 0) → length result ≡ 4)
+        ((no_clients ≡ true) → result ≡ [])
+          × ((no_clients ≡ false) → (length names.now ≡ 0)
+              → result ≡ types.ClaudeCode ∷ types.ClaudeDesktop ∷ types.Cursor ∷ types.Codex ∷ [])
     }
 {
     let mut selected = Vec::new();
