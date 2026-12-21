@@ -1,0 +1,130 @@
+-- What `symbol` gives: the symbol whose word starts the input.
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Huffman use symbol, symbol_from, word
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use Kraft, L, lt_or_ge, prefix-free, same_or_not
+from Rattle.exo_inflate_rt.crate.proofs.Words use length-msb
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use word-is
+from Rattle.exo_inflate_rt.specs.Parser use and_then, expect, fail, next, pure, require, if◌then◌else◌, ◌<|>◌, ◌==◌, ◌>>=◌, ◌>>◌
+from native.Bool use eqb, eqb-eq-true_iff
+from native.List use drop, drop-drop, get_or, get_or-drop, length, length-drop, take, take-append_of_le, take_left
+from native.Nat use add-zero
+from native.Numerals use add-one
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- expect
+
+pub expect-ok : (w input rest : List ℕ) → input ≡ w ++ rest → expect w input ≡ some (tt, rest)
+unfolding expect next and_then if◌then◌else◌
+expect-ok [] input rest is = ap (λ i. some (tt, i)) is
+expect-ok (x ∷ w) input rest is =
+    rw (is, (eqb-eq-true_iff x x).1 refl) (expect-ok w (w ++ rest) rest refl)
+
+pub expect-gave : (w input rest : List ℕ) (t : Unit) → expect w input ≡ some (t, rest) → input ≡ w ++ rest
+unfolding expect next and_then if◌then◌else◌
+expect-gave [] input rest t is = cc
+expect-gave (x ∷ w) [] rest t is = absurd cc
+expect-gave (x ∷ w) (y ∷ input) rest t is = by (eqb y x) refl (expect-gave w input rest t)
+  where
+    by : (c : Bool) → eqb y x ≡ c → (expect w input ≡ some (t, rest) → input ≡ w ++ rest)
+        → y ∷ input ≡ (x ∷ w) ++ rest
+    by true e rec = rw ((eqb-eq-true_iff y x).0 e) (ap (λ l. x ∷ l) (rec (rw e at is)))
+    by false e rec = absurd cc
+
+-- ---- symbol_from
+
+tail : (ls : List ℕ) (v n : ℕ) (later : List ℕ) → drop v ls ≡ n ∷ later → drop (suc v) ls ≡ later
+tail ls v n later is = rw (← add-one v) (sym (drop-drop 1 v ls) ∙ ap (drop 1) is)
+
+head : (ls : List ℕ) (v n : ℕ) (later : List ℕ) → drop v ls ≡ n ∷ later → (v < length ls) × (L ls v ≡ n)
+head ls v n later is =
+    let len = rw is at (length-drop v ls) in
+    (omega len, sym (rw (add-zero v, is) at (get_or-drop v ls 0 0)))
+
+abbrev pub Unmatched : (ls input : List ℕ) → ℕ → Type 0
+Unmatched ls input u = u < length ls → 1 ≤ L ls u → (rest : List ℕ) → input ≡ word ls u ++ rest → ⊥
+
+mod _ (ls input : List ℕ) where
+  unfolding symbol_from ◌<|>◌ and_then
+
+  pub symbol-from-none : (v : ℕ) (later : List ℕ) → drop v ls ≡ later
+      → ((u : ℕ) → v ≤ u → Unmatched ls input u)
+      → symbol_from ls v later input ≡ none
+  symbol-from-none v [] _ _ = refl
+  symbol-from-none v (zero ∷ later) is none_of =
+      symbol-from-none (suc v) later (tail ls v zero later is) (λ u le. none_of u omega)
+  symbol-from-none v (suc n ∷ later) is none_of =
+      by (expect (word ls v) input) refl (head ls v (suc n) later is)
+        (symbol-from-none (suc v) later (tail ls v (suc n) later is) (λ u le. none_of u omega))
+    where
+      by : (d : Option (Unit × List ℕ)) → expect (word ls v) input ≡ d
+          → (v < length ls) × (L ls v ≡ suc n)
+          → symbol_from ls (suc v) later input ≡ none
+          → ((expect (word ls v) >> pure v) <|> symbol_from ls (suc v) later) input ≡ none
+      by none e _ rest = rw e rest
+      by (some found) e at rest =
+          absurd (none_of v omega at.0 (omega at.1) found.1 (expect-gave (word ls v) input found.1 found.0 e))
+
+  pub symbol-from-some : (rest : List ℕ) (w v : ℕ) (later : List ℕ) → drop v ls ≡ later
+      → v ≤ w → w < length ls → 1 ≤ L ls w → input ≡ word ls w ++ rest
+      → ((u : ℕ) → v ≤ u → u < w → Unmatched ls input u)
+      → symbol_from ls v later input ≡ some (w, rest)
+  symbol-from-some rest w v [] is le inside pos at _ = absurd (omega (rw is at (length-drop v ls)))
+  symbol-from-some rest w v (zero ∷ later) is le inside pos at earlier =
+      let (_, len) = head ls v zero later is in
+      let apart : v < w = elim (same_or_not v w) [
+        | inl same ↦ absurd (omega (rw same at len, pos))
+        | inr ne ↦ omega ne
+      ] in
+      symbol-from-some rest w (suc v) later (tail ls v zero later is) apart inside pos at
+        (λ u le2. earlier u omega)
+  symbol-from-some rest w v (suc n ∷ later) is le inside pos at earlier =
+      elim (same_or_not v w) [
+        | inl same ↦ rw (same, expect-ok (word ls w) input rest at) refl
+        | inr ne ↦
+            by (expect (word ls v) input) refl (head ls v (suc n) later is) omega
+              (symbol-from-some rest w (suc v) later (tail ls v (suc n) later is) omega inside pos at
+                (λ u le2. earlier u omega))
+      ]
+    where
+      by : (d : Option (Unit × List ℕ)) → expect (word ls v) input ≡ d
+          → (v < length ls) × (L ls v ≡ suc n)
+          → v < w
+          → symbol_from ls (suc v) later input ≡ some (w, rest)
+          → ((expect (word ls v) >> pure v) <|> symbol_from ls (suc v) later) input ≡ some (w, rest)
+      by none e _ _ rest_is = rw e rest_is
+      by (some found) e at lt _ =
+          absurd (earlier v omega lt at.0 (omega at.1) found.1 (expect-gave (word ls v) input found.1 found.0 e))
+
+-- ---- symbol
+
+pub symbol-none : (ls input : List ℕ) → ((u : ℕ) → Unmatched ls input u) → symbol ls input ≡ none
+unfolding symbol
+symbol-none ls input none_of = symbol-from-none ls input 0 ls refl (λ u _. none_of u)
+
+-- In a code that is not oversubscribed, the symbol whose word starts the input is the one.
+pub symbol-is : (ls input rest : List ℕ) (w : ℕ)
+    → Kraft ls → w < length ls → 1 ≤ L ls w → input ≡ word ls w ++ rest
+    → symbol ls input ≡ some (w, rest)
+unfolding symbol
+symbol-is ls input rest w ok inside pos at =
+    symbol-from-some ls input rest w 0 ls refl omega inside pos at λ u _ before u_in u_pos r u_at.
+      let a = L ls u in
+      let b = L ls w in
+      let wu = word ls u in
+      let ww = word ls w in
+      let la : length wu ≡ a = rw (word-is ls u) (length-msb a _) in
+      let lb : length ww ≡ b = rw (word-is ls w) (length-msb b _) in
+      elim (lt_or_ge b a) [
+        | inr ab ↦
+            let front : take a input ≡ wu = rw (u_at, ← la) (take_left wu r) in
+            let front2 : take a input ≡ take a ww = rw at (take-append_of_le a ww rest omega) in
+            absurd (omega (prefix-free ls u w ok u_in inside u_pos ab (sym front ∙ front2), before))
+        | inl ba ↦
+            let front : take b input ≡ ww = rw (at, ← lb) (take_left ww rest) in
+            let front2 : take b input ≡ take b wu = rw u_at (take-append_of_le b wu r omega) in
+            absurd (omega (prefix-free ls w u ok inside u_in pos omega (sym front ∙ front2), before))
+      ]

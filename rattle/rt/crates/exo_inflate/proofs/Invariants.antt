@@ -22,7 +22,7 @@ from Rattle.exo_inflate_rt.crate.given use
     inflate-inflate-given,
     inflate-runs-given,
     inflate-symbols-given
-from Rattle.exo_inflate_rt.specs use adler_step, adler_sums, crc_byte, not32
+from Rattle.exo_inflate_rt.specs use adler_step, adler_sums, crc_byte, not32, unread
 from native.List use length
 from std.List use foldl
 from RattleGenerated.Prelude use
@@ -34,7 +34,11 @@ bits-impl-Bits-refill = record {
       (now.self.old.count ≤ 64)
       × (now.self.old.count / 8 ≤ now.self.old.next)
       × (now.self-initial.old.next ≤ now.self.old.next)
-      × ((now.self-initial.old.next ≤ length now.input.now) → (now.self.old.next ≤ length now.input.now));
+      × ((now.self-initial.old.next ≤ length now.input.now) → (now.self.old.next ≤ length now.input.now))
+      × (now.self.old.word < 2 ^ now.self.old.count)
+      × (unread now.self.old.word now.self.old.count now.self.old.next now.input.now
+          ≡ unread now.self-initial.old.word now.self-initial.old.count now.self-initial.old.next
+              now.input.now);
   loop-self-measure = λ now. 64 - now.self.count;
 }
 

@@ -1,0 +1,56 @@
+-- msb words: lengths, splitting, and equality of words
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use msb
+from native.List use drop, length, take, length-append, take_left, drop_left
+from native.Numerals use add-one
+from native.Nat use
+    add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, div-one, mod-eq_of_lt, mod-lt, mul_comm,
+    pow-add, pow-suc, zero-add, suc-add, zero-lt-suc, mod-zero
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub length-msb : (k v : ℕ) → length (msb k v) ≡ k
+unfolding msb
+length-msb zero v = refl
+length-msb (suc k) v = ap suc (length-msb k v)
+
+pub msb-split : (a c x : ℕ) → msb (a + c) x ≡ msb a (x / 2 ^ c) ++ msb c x
+unfolding msb
+msb-split zero c x = ap (λ k. msb k x) (zero-add c)
+msb-split (suc a) c x =
+    let top : x / 2 ^ c / 2 ^ a ≡ x / 2 ^ (a + c) =
+      div-div-eq-div-mul x (2 ^ c) (2 ^ a) ∙ ap (λ p. x / p) (mul_comm (2 ^ c) (2 ^ a) ∙ sym (pow-add 2 a c)) in
+    ap (λ k. msb k x) (suc-add a c)
+    ∙ rw (top, msb-split a c x) refl
+
+mod-mul-two : (n c : ℕ) → n % (c * 2) ≡ n / 2 % c * 2 + n % 2
+mod-mul-two n zero = omega (mod-zero n, mod-zero (n / 2))
+mod-mul-two n (suc c) =
+    let low = n / 2 % suc c * 2 + n % 2 in
+    let parts : n ≡ low + suc c * 2 * (n / 2 / suc c) = omega (div-add-mod (n / 2) (suc c)) in
+    ap (λ x. x % (suc c * 2)) parts
+    ∙ add-mul-mod_self_left low (suc c * 2) (n / 2 / suc c)
+    ∙ mod-eq_of_lt (omega (mod-lt (n / 2) (zero-lt-suc c)))
+
+pub mod-two-pow-suc : (n k : ℕ) → n % 2 ^ suc k ≡ n / 2 % 2 ^ k * 2 + n % 2
+mod-two-pow-suc n k = ap (λ x. n % x) (pow-suc 2 k) ∙ mod-mul-two n (2 ^ k)
+
+-- equal parts of equal length
+pub append-same : (a b c d : List ℕ) → length a ≡ length c → a ++ b ≡ c ++ d → (a ≡ c) × (b ≡ d)
+append-same a b c d same is =
+    (sym (take_left a b) ∙ rw (is, same) (take_left c d),
+     sym (drop_left a b) ∙ rw (is, same) (drop_left c d))
+
+-- Equal words of k bits are equal numbers modulo 2 ^ k.
+pub msb-low : (k x y : ℕ) → msb k x ≡ msb k y → x % 2 ^ k ≡ y % 2 ^ k
+unfolding msb
+msb-low zero x y _ = omega
+msb-low (suc k) x y is =
+    let split : (v : ℕ) → msb (suc k) v ≡ msb k (v / 2 ^ 1) ++ msb 1 v =
+      λ v. ap (λ n. msb n v) (sym (add-one k)) ∙ msb-split k 1 v in
+    let parts = append-same _ _ _ _ (length-msb k (x / 2 ^ 1) ∙ sym (length-msb k (y / 2 ^ 1)))
+      (sym (split x) ∙ is ∙ split y) in
+    let high : x / 2 % 2 ^ k ≡ y / 2 % 2 ^ k = msb-low k (x / 2) (y / 2) parts.0 in
+    let bit : x / 2 ^ 0 % 2 ≡ y / 2 ^ 0 % 2 = cc parts.1 in
+    let low : x % 2 ≡ y % 2 = rw (div-one x, div-one y) at bit in
+    rw (mod-two-pow-suc x k, mod-two-pow-suc y k, high, low) refl

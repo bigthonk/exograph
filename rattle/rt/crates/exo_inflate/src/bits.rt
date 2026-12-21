@@ -2,6 +2,9 @@
 
 use crate::Error;
 
+ghost { from Rattle.exo_inflate_rt.specs.Bits use number };
+ghost { from Rattle.exo_inflate_rt.specs.Claims use unread };
+
 /// A position in the input. `word` holds `count` bits that were loaded and not yet taken,
 /// lowest first, and every higher bit of it is zero. `next` is the first byte not loaded.
 #[derive(Clone, Copy, Debug)]
@@ -9,7 +12,7 @@ pub struct Bits {
     word: u64,
     count: u32,
     next: usize,
-    ghost held: { count ≤ 64 × count / 8 ≤ next },
+    ghost held: { count ≤ 64 × count / 8 ≤ next × word < 2 ^ count },
 }
 
 impl Bits {
@@ -28,6 +31,11 @@ impl Bits {
         ensures held { self.new.count ≤ 64 × self.new.count / 8 ≤ self.new.next }
         ensures grew { self.old.next ≤ self.new.next }
         ensures within { self.old.next ≤ length input.now → self.new.next ≤ length input.now }
+        ensures same {
+            unread self.new.word self.new.count self.new.next input.now
+            ≡ unread self.old.word self.old.count self.old.next input.now
+        }
+        ensures full { 57 ≤ self.new.count ⊎ length input.now ≤ self.new.next }
     {
         while self.count <= 56 && self.next < input.len() {
             self.word |= (input[self.next] as u64) << self.count;
@@ -46,9 +54,18 @@ impl Bits {
 
     /// Drops `n` loaded bits. A stream that ends before them is invalid.
     #[total]
-    pub fn skip(&mut self, n: u32) -> Result<(), Error>
+    pub fn skip(&mut self, n: u32, input: &[u8]) -> Result<(), Error>
         ensures held { self.new.count ≤ 64 × self.new.count / 8 ≤ self.new.next }
         ensures next { self.new.next ≡ self.old.next }
+        ensures taken {
+            elim result [
+              | Ok _ ↦
+                  (n ≤ self.old.count)
+                  × (unread self.new.word self.new.count self.new.next input.now
+                      ≡ drop n (unread self.old.word self.old.count self.old.next input.now))
+              | Err _ ↦ self.old.count < n ⊎ 64 ≤ n
+            ]
+        }
     {
         if n > self.count || n >= 64 {
             return Err(Error::Invalid);
@@ -70,6 +87,14 @@ impl Bits {
               | Err _ ↦ ⊤
             ]
         }
+        ensures twin {
+            elim result [
+              | Ok v ↦
+                  number n (unread self.old.word self.old.count self.old.next input.now)
+                  ≡ Some (v, unread self.new.word self.new.count self.new.next input.now)
+              | Err _ ↦ n ≤ 16 → number n (unread self.old.word self.old.count self.old.next input.now) ≡ None
+            ]
+        }
     {
         if n > 16 {
             return Err(Error::Invalid);
@@ -80,7 +105,7 @@ impl Bits {
             return Err(Error::Invalid);
         }
         let value = (self.word & (width - 1)) as usize;
-        self.skip(n)?;
+        self.skip(n, input)?;
         Ok(value)
     }
 
@@ -88,7 +113,7 @@ impl Bits {
     /// byte are dropped.
     #[total]
     pub fn bytes_taken(&self) -> usize
-        ensures { result ≤ self.now.next }
+        ensures { result ≡ self.now.next - self.now.count / 8 }
     {
         let whole = (self.count / 8) as usize;
         if self.next < whole { 0 } else { self.next - whole }

@@ -1,0 +1,36 @@
+-- RFC 1950: what a zlib stream decodes to. It follows Rattle's examples/zlib/format/specs/Zlib.antt.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌/◌
+from Rattle.exo_inflate_rt.specs.Bits use ByteParser
+from Rattle.exo_inflate_rt.specs.Bounds use is_header
+from Rattle.exo_inflate_rt.specs.Checksum use adler32
+from Rattle.exo_inflate_rt.specs.Deflate use inflate
+from Rattle.exo_inflate_rt.specs.Parser use all_of, expect, next, pure, require, ◌>>=◌, ◌>>◌
+from std.List use List, [], reverse, ◌∷◌
+from std.Option use Option
+
+-- v's n low bytes, the lowest first
+abbrev pub little_endian : (n v : ℕ) → List ℕ
+little_endian zero v = []
+little_endian (suc n) v = v % 256 ∷ little_endian n (v / 256)
+
+abbrev pub big_endian : (n v : ℕ) → List ℕ
+big_endian n v = reverse (little_endian n v)
+
+abbrev pub trailer : List ℕ → List ℕ
+trailer out = big_endian 4 (adler32 out)
+
+-- The zlib stream at the start of the input: CM is 8, CINFO is at most 7, FCHECK holds and
+-- FDICT is clear; then the deflate data, and the Adler-32 of what it decodes to.
+abbrev pub stream : ByteParser (List ℕ)
+stream = do
+  cmf ← next
+  flg ← next
+  require (is_header cmf flg)
+  out ← inflate
+  expect (trailer out)
+  pure out
+
+-- One whole zlib stream, with nothing after it.
+unfoldable pub decode : List ℕ → Option (List ℕ)
+decode = all_of stream

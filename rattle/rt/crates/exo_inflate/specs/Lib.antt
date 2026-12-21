@@ -2,5 +2,13 @@
 
 pub mod Bounds
 pub mod Checksum
+pub mod Parser
+pub mod Bits
+pub mod Huffman
+pub mod Tables
+pub mod Deflate
+pub mod Zlib
+pub mod Claims
 pub from Bounds use *
 pub from Checksum use *
+pub from Claims use *

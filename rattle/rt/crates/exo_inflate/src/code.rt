@@ -183,7 +183,7 @@ impl Code {
         let ahead = bits.peek();
         let entry = self.fast[(ahead as usize) & (FAST_SIZE - 1)];
         if entry != 0 {
-            bits.skip((entry & 15) as u32)?;
+            bits.skip((entry & 15) as u32, input)?;
             let symbol = (entry >> 4) as usize;
             if symbol >= MAX_SYMBOLS {
                 return Err(Error::Invalid);
@@ -191,7 +191,7 @@ impl Code {
             return Ok(symbol);
         }
         let (symbol, len) = self.walk(ahead)?;
-        bits.skip(len)?;
+        bits.skip(len, input)?;
         Ok(symbol)
     }
 

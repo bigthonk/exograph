@@ -1,0 +1,270 @@
+-- Canonical codes (RFC 1951, 3.2.2) of a code that is not oversubscribed are prefix-free.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use msb
+from Rattle.exo_inflate_rt.specs.Huffman use bl_count, code_of, count, next_code, used, word
+from Rattle.exo_inflate_rt.specs.Parser use if◌then◌else◌, ◌==◌, ◌≤?◌
+from Rattle.exo_inflate_rt.crate.proofs.Words use append-same, length-msb, msb-low, msb-split
+from native.Bool use eqb, eqb-eq-true_iff, eqb-eq-false_iff, leb, leb-eq-true_iff, leb-eq-false_iff
+from native.List use
+    drop, drop-eq-get_or-cons, get_or, length, length-append, take, take-add, take-append-drop, take_left
+from native.Nat use
+    div-lt_iff_lt-mul, div-one, le-div_iff_mul-le, le_of_mul-le-mul_right, mod-eq_of_lt, mul-div_cancel, mul_assoc,
+    mul_comm, pow-add, pow-suc, pow-succ', add-mul, zero-add, add-zero, suc-add
+from native.Numerals use add-one
+from native.Bits use two-pow-pos, two-pow-le-two-pow
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌, inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub L : List ℕ → ℕ → ℕ
+L ls v = get_or ls v 0
+
+-- ---- counting
+
+mod _ (l n : ℕ) (ls : List ℕ) where
+  unfolding count if◌then◌else◌
+
+  pub count-same : l ≡ n → count (l ∷ ls) n ≡ suc (count ls n)
+  count-same is = rw ((eqb-eq-true_iff l n).1 is) refl
+
+  pub count-other : (l ≡ n → ⊥) → count (l ∷ ls) n ≡ count ls n
+  count-other ne = rw ((eqb-eq-false_iff l n).1 ne) refl
+
+-- one way or the other
+pub same_or_not : (a b : ℕ) → (a ≡ b) ⊎ (a ≡ b → ⊥)
+same_or_not a b = by (eqb a b) refl
+  where
+    by : (c : Bool) → eqb a b ≡ c → (a ≡ b) ⊎ (a ≡ b → ⊥)
+    by true is = inl ((eqb-eq-true_iff a b).0 is)
+    by false is = inr ((eqb-eq-false_iff a b).0 is)
+
+pub count-le : (ls : List ℕ) (n : ℕ) → count ls n ≤ length ls
+unfolding count
+count-le [] n = omega
+count-le (l ∷ ls) n = elim (same_or_not l n) [
+  | inl is ↦ rw (count-same l n ls is) (omega (count-le ls n))
+  | inr ne ↦ rw (count-other l n ls ne) (omega (count-le ls n))
+]
+
+pub count-append : (xs ys : List ℕ) (n : ℕ) → count (xs ++ ys) n ≡ count xs n + count ys n
+unfolding count
+count-append [] ys n = omega
+count-append (l ∷ xs) ys n = elim (same_or_not l n) [
+  | inl is ↦ rw (count-same l n (xs ++ ys) is, count-same l n xs is, count-append xs ys n) omega
+  | inr ne ↦ rw (count-other l n (xs ++ ys) ne, count-other l n xs ne, count-append xs ys n) refl
+]
+
+-- A symbol's rank among those of its length is below their count.
+pub rank-below : (ls : List ℕ) (u : ℕ) → u < length ls → count (take u ls) (L ls u) < count ls (L ls u)
+rank-below ls u inside =
+    let parts = take-append-drop u ls in
+    let rest = drop-eq-get_or-cons ls u 0 inside in
+    let total = rw (parts, rest) at (count-append (take u ls) (drop u ls) (L ls u)) in
+    omega (rw (count-same (L ls u) (L ls u) (drop (suc u) ls) refl) at total)
+
+-- ... and a later symbol of that length has a higher rank.
+pub rank-grows : (ls : List ℕ) (u v : ℕ)
+    → u < v → v ≤ length ls → count (take u ls) (L ls u) < count (take v ls) (L ls u)
+rank-grows ls u v less inside =
+    let more : v ≡ u + suc (v - suc u) = omega in
+    let split = take-add u (suc (v - suc u)) ls in
+    let rest = drop-eq-get_or-cons ls u 0 omega in
+    let total = count-append (take u ls) (take (suc (v - suc u)) (drop u ls)) (L ls u) in
+    let m = v - suc u in
+    let head : count (take (suc m) (drop u ls)) (L ls u) ≡ suc (count (take m (drop (suc u) ls)) (L ls u)) =
+      rw rest (count-same (L ls u) (L ls u) (take m (drop (suc u) ls)) refl) in
+    let whole : take v ls ≡ take u ls ++ take (suc m) (drop u ls) = ap (λ k. take k ls) more ∙ split in
+    rw whole (omega (total, head))
+
+-- ---- Kraft's sum
+
+-- What the words of lengths 1 to b take of the 2 ^ 15 strings of 15 bits.
+unfoldable pub kraft : List ℕ → ℕ → ℕ
+unfolding if◌then◌else◌
+kraft [] b = 0
+kraft (zero ∷ ls) b = kraft ls b
+kraft (suc x ∷ ls) b = (if suc x ≤? b then 2 ^ (15 - suc x) else 0) + kraft ls b
+
+mod _ (x b : ℕ) (ls : List ℕ) where
+  unfolding kraft if◌then◌else◌
+
+  kraft-in : suc x ≤ b → kraft (suc x ∷ ls) b ≡ 2 ^ (15 - suc x) + kraft ls b
+  kraft-in le = rw ((leb-eq-true_iff (suc x) b).1 le) refl
+
+  kraft-out : b < suc x → kraft (suc x ∷ ls) b ≡ kraft ls b
+  kraft-out lt = rw ((leb-eq-false_iff (suc x) b).1 omega) omega
+
+pub kraft-none : (ls : List ℕ) → kraft ls 0 ≡ 0
+unfolding kraft
+kraft-none [] = refl
+kraft-none (zero ∷ ls) = kraft-none ls
+kraft-none (suc x ∷ ls) = kraft-out x 0 ls omega ∙ kraft-none ls
+
+pub lt_or_ge : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+lt_or_ge a b = by (leb b a) refl
+  where
+    by : (c : Bool) → leb b a ≡ c → (a < b) ⊎ (b ≤ a)
+    by true is = inr ((leb-eq-true_iff b a).0 is)
+    by false is = inl (omega ((leb-eq-false_iff b a).0 is))
+
+pub kraft-step : (ls : List ℕ) (b : ℕ) → kraft ls (suc b) ≡ kraft ls b + count ls (suc b) * 2 ^ (15 - suc b)
+unfolding kraft count
+kraft-step [] b = omega
+kraft-step (zero ∷ ls) b = rw (count-other zero (suc b) ls omega) (kraft-step ls b)
+kraft-step (suc x ∷ ls) b = elim (same_or_not x b) [
+  | inl is ↦
+      rw (kraft-in x (suc b) ls omega, kraft-out x b ls omega, count-same (suc x) (suc b) ls (ap suc is),
+          kraft-step ls b, is) (omega)
+  | inr ne ↦
+      let other = count-other (suc x) (suc b) ls (λ e. ne (omega (ap (λ n. n - 1) e))) in
+      elim (lt_or_ge x b) [
+        | inl lt ↦ rw (kraft-in x (suc b) ls omega, kraft-in x b ls omega, other, kraft-step ls b) omega
+        | inr ge ↦ rw (kraft-out x (suc b) ls omega, kraft-out x b ls omega, other, kraft-step ls b) refl
+      ]
+]
+
+abbrev pub Short : List ℕ → Type 0
+Short ls = (v : ℕ) → get_or ls v 0 ≤ 15
+
+pub pow-div : (x : ℕ) → x ≤ 15 → 2 ^ 15 / 2 ^ x ≡ 2 ^ (15 - x)
+pow-div x le =
+    let sum : 15 ≡ 15 - x + x = omega in
+    let whole : 2 ^ 15 ≡ 2 ^ (15 - x) * 2 ^ x = ap (λ k. 2 ^ k) sum ∙ pow-add 2 (15 - x) x in
+    ap (λ n. n / 2 ^ x) whole ∙ mul-div_cancel (2 ^ (15 - x)) (two-pow-pos x)
+
+pub kraft-used : (ls : List ℕ) → Short ls → kraft ls 15 ≡ used ls
+unfolding kraft used
+kraft-used [] _ = refl
+kraft-used (zero ∷ ls) it = kraft-used ls (λ v. it (suc v))
+kraft-used (suc x ∷ ls) it =
+    rw (kraft-in x 15 ls (it 0), pow-div (suc x) (it 0), kraft-used ls (λ v. it (suc v))) refl
+
+pub kraft-mono : (ls : List ℕ) (b d : ℕ) → kraft ls b ≤ kraft ls (b + d)
+kraft-mono ls b zero = rw (add-zero b) (omega)
+kraft-mono ls b (suc d) =
+    let more : b + suc d ≡ suc (b + d) = omega in
+    rw (more, kraft-step ls (b + d)) (omega (kraft-mono ls b d))
+
+pub nc-kraft : (ls : List ℕ) (b : ℕ) → b ≤ 15 → (next_code ls b + bl_count ls b) * 2 ^ (15 - b) ≡ kraft ls b
+unfolding next_code bl_count
+nc-kraft ls zero _ = sym (kraft-none ls)
+nc-kraft ls (suc b) le =
+    let X = next_code ls b + bl_count ls b in
+    let C = count ls (suc b) in
+    let P = 2 ^ (15 - suc b) in
+    let left : 15 - b ≡ suc (15 - suc b) = omega in
+    let double : 2 ^ (15 - b) ≡ 2 * P = ap (λ k. 2 ^ k) left ∙ pow-succ' 2 (15 - suc b) in
+    let ih : X * (2 * P) ≡ kraft ls b = rw double at (nc-kraft ls b omega) in
+    let spread : (X * 2 + C) * P ≡ X * (2 * P) + C * P = add-mul (X * 2) C P ∙ ap (λ y. y + C * P) (mul_assoc X 2 P) in
+    spread ∙ rw ih (sym (kraft-step ls b))
+
+-- The words of each length fit in that length (Kraft's inequality).
+pub fits : (ls : List ℕ) (b : ℕ) → Short ls → used ls ≤ 2 ^ 15 → b ≤ 15 → next_code ls b + bl_count ls b ≤ 2 ^ b
+fits ls b short kraft_ok le =
+    let X = next_code ls b + bl_count ls b in
+    let whole : X * 2 ^ (15 - b) ≤ 2 ^ b * 2 ^ (15 - b) =
+      let up = kraft-mono ls b (15 - b) in
+      let fifteen : b + (15 - b) ≡ 15 = omega in
+      let all : 2 ^ b * 2 ^ (15 - b) ≡ 2 ^ 15 = sym (pow-add 2 b (15 - b)) ∙ ap (λ k. 2 ^ k) fifteen in
+      rw (nc-kraft ls b le, all) (omega (rw (fifteen, kraft-used ls short) at up)) in
+    le_of_mul-le-mul_right whole (two-pow-pos (15 - b))
+
+-- Later lengths start above all words of a shorter one.
+pub above : (ls : List ℕ) (a d : ℕ) → (next_code ls a + bl_count ls a) * 2 ^ suc d ≤ next_code ls (a + suc d)
+unfolding next_code
+above ls a zero = rw (add-one a) (omega)
+above ls a (suc d) =
+    let X = next_code ls a + bl_count ls a in
+    let Y = 2 ^ suc d in
+    let twice : X * 2 ^ suc (suc d) ≡ X * Y * 2 =
+      ap (λ p. X * p) (pow-succ' 2 (suc d) ∙ mul_comm 2 Y) ∙ sym (mul_assoc X Y 2) in
+    let more : a + suc (suc d) ≡ suc (a + suc d) = omega in
+    rw (twice, more) (omega (above ls a d))
+
+-- ---- the words
+
+pub bl-count-pos : (ls : List ℕ) (n : ℕ) → 1 ≤ n → bl_count ls n ≡ count ls n
+unfolding bl_count
+bl-count-pos ls zero le = absurd omega
+bl-count-pos ls (suc n) _ = refl
+
+abbrev pub Kraft : List ℕ → Type 0
+Kraft ls = Short ls × (used ls ≤ 2 ^ 15)
+
+pub code-below : (ls : List ℕ) (v : ℕ) → Kraft ls → v < length ls → 1 ≤ L ls v → code_of ls v < 2 ^ L ls v
+unfolding code_of
+code-below ls v ok inside nonzero =
+    let rank = rank-below ls v inside in
+    let room = fits ls (L ls v) ok.0 ok.1 (ok.0 v) in
+    omega (rw (bl-count-pos ls (L ls v) nonzero) at room)
+
+pub code-above : (ls : List ℕ) (v : ℕ) → next_code ls (L ls v) ≤ code_of ls v
+unfolding code_of
+code-above ls v = omega
+
+pub code-is : (ls : List ℕ) (v : ℕ) → code_of ls v ≡ next_code ls (L ls v) + count (take v ls) (L ls v)
+unfolding code_of
+code-is ls v = refl
+
+pub word-is : (ls : List ℕ) (v : ℕ) → word ls v ≡ msb (L ls v) (code_of ls v)
+unfolding word
+word-is ls v = refl
+
+-- No word is the start of another's (RFC 1951, 3.2.2: "prefix codes").
+pub prefix-free : (ls : List ℕ) (u v : ℕ)
+    → Kraft ls → u < length ls → v < length ls → 1 ≤ L ls u → L ls u ≤ L ls v
+    → word ls u ≡ take (L ls u) (word ls v)
+    → u ≡ v
+prefix-free ls u v ok u_in v_in u_pos le is =
+    let a = L ls u in
+    let b = L ls v in
+    let c = b - a in
+    let cu = code_of ls u in
+    let cv = code_of ls v in
+    let sum : b ≡ a + c = omega in
+    let split : msb b cv ≡ msb a (cv / 2 ^ c) ++ msb c cv = ap (λ k. msb k cv) sum ∙ msb-split a c cv in
+    let first : take a (msb b cv) ≡ msb a (cv / 2 ^ c) =
+      rw split (rw (length-msb a (cv / 2 ^ c)) at (take_left (msb a (cv / 2 ^ c)) (msb c cv))) in
+    let same_low = msb-low a cu (cv / 2 ^ c) (rw (word-is ls u, word-is ls v, first) at is) in
+    let cu_small = code-below ls u ok u_in u_pos in
+    let v_pos : 1 ≤ b = omega in
+    let cv_small = code-below ls v ok v_in v_pos in
+    let whole : 2 ^ b ≡ 2 ^ a * 2 ^ c = ap (λ k. 2 ^ k) sum ∙ pow-add 2 a c in
+    let top_small : cv / 2 ^ c < 2 ^ a = (div-lt_iff_lt-mul (two-pow-pos c)).1 (rw whole at cv_small) in
+    let e : cu ≡ cv / 2 ^ c = sym (mod-eq_of_lt cu_small) ∙ same_low ∙ mod-eq_of_lt top_small in
+    let ru = count (take u ls) a in
+    let rv = count (take v ls) b in
+    let cu_is : cu ≡ next_code ls a + ru = code-is ls u in
+    let cv_is : cv ≡ next_code ls b + rv = code-is ls v in
+    elim (same_or_not a b) [
+      | inl ab ↦
+          let none : c ≡ 0 = omega in
+          let equal : cu ≡ cv = rw (none, div-one cv) at e in
+          let sums : next_code ls a + ru ≡ next_code ls b + rv = sym cu_is ∙ equal ∙ cv_is in
+          let starts : next_code ls a ≡ next_code ls b = ap (λ n. next_code ls n) ab in
+          let ranks : ru ≡ rv = omega (sums, starts) in
+          elim (lt_or_ge u v) [
+            | inl less ↦
+                let grow : ru < count (take v ls) a = rank-grows ls u v less omega in
+                let same : rv ≡ count (take v ls) a = ap (λ n. count (take v ls) n) (sym ab) in
+                absurd (omega (grow, same, ranks))
+            | inr ge ↦ elim (lt_or_ge v u) [
+                | inl less ↦
+                    let grow : rv < count (take u ls) b = rank-grows ls v u less omega in
+                    let same : ru ≡ count (take u ls) b = ap (λ n. count (take u ls) n) ab in
+                    absurd (omega (grow, same, ranks))
+                | inr ge2 ↦ omega
+              ]
+          ]
+      | inr ne ↦
+          let d = c - 1 in
+          let more : c ≡ suc d = omega in
+          let ends : a + suc d ≡ b = omega in
+          let start : next_code ls (a + suc d) ≤ cv = rw ends (code-above ls v) in
+          let up : (next_code ls a + bl_count ls a) * 2 ^ suc d ≤ cv = omega (above ls a d, start) in
+          let top : (next_code ls a + bl_count ls a) * 2 ^ c ≤ cv = rw more up in
+          let low : next_code ls a + bl_count ls a ≤ cv / 2 ^ c = (le-div_iff_mul-le (two-pow-pos c)).1 top in
+          let rank = rank-below ls u u_in in
+          absurd (omega (rw (bl-count-pos ls a u_pos) at low, cu_is, e, rank))
+    ]

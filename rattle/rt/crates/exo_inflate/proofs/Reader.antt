@@ -1,0 +1,95 @@
+-- The bits of a 64-bit buffer and of the input: lsb words, numbers and bytes.
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use bits, from_lsb, lsb, number
+from Rattle.exo_inflate_rt.specs.Parser use and_then, next, pure, times
+from Rattle.exo_inflate_rt.crate.proofs.Words use mod-two-pow-suc
+from native.List use drop, drop-eq-get_or-cons, get_or, length, length-append
+from native.Nat use
+    add-mul, div-add-mod, div-div-eq-div-mul, div-lt_iff_lt-mul, mod-eq_of_lt, mod-lt, mul_assoc, mul_comm,
+    pow-add, pow-succ', zero-add, suc-add, add-zero, sub-zero, div-one
+from native.Numerals use add-one
+from native.Bits use two-pow-pos
+from std.List use List, [], append_assoc, append-nil, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub length-lsb : (k v : ℕ) → length (lsb k v) ≡ k
+length-lsb zero v = refl
+length-lsb (suc k) v = ap suc (length-lsb k (v / 2))
+
+pub length-bits : (bytes : List ℕ) → length (bits bytes) ≡ 8 * length bytes
+length-bits [] = refl
+length-bits (x ∷ bytes) = rw (length-append (lsb 8 x) (bits bytes), length-lsb 8 x, length-bits bytes) omega
+
+-- v's bits above the c low ones follow them.
+pub lsb-append : (c m w v : ℕ) → w < 2 ^ c → lsb (c + m) (w + v * 2 ^ c) ≡ lsb c w ++ lsb m v
+lsb-append zero m w v small =
+    let none : w ≡ 0 = omega in
+    let one : 0 + v * 2 ^ 0 ≡ v = omega in
+    rw (zero-add m, none, one) refl
+lsb-append (suc c) m w v small =
+    let P = 2 ^ c in
+    let Y = v * P in
+    let double : v * 2 ^ suc c ≡ Y * 2 = ap (λ p. v * p) (pow-succ' 2 c ∙ mul_comm 2 P) ∙ sym (mul_assoc v P 2) in
+    let half_small : w / 2 < P = omega (rw (pow-succ' 2 c) at small) in
+    let low : (w + Y * 2) % 2 ≡ w % 2 = omega in
+    let high : (w + Y * 2) / 2 ≡ w / 2 + Y = omega in
+    rw (suc-add c m, double, low, high, lsb-append c m (w / 2) v half_small) refl
+
+pub drop-lsb : (n c w : ℕ) → n ≤ c → drop n (lsb c w) ≡ lsb (c - n) (w / 2 ^ n)
+drop-lsb zero c w _ = let same : w ≡ w / 2 ^ 0 = omega in rw (sub-zero c) (ap (λ x. lsb c x) same)
+drop-lsb (suc n) zero w le = absurd omega
+drop-lsb (suc n) (suc c) w le =
+    let down : w / 2 / 2 ^ n ≡ w / 2 ^ suc n =
+      div-div-eq-div-mul w 2 (2 ^ n) ∙ ap (λ p. w / p) (sym (pow-succ' 2 n)) in
+    let left : suc c - suc n ≡ c - n = omega in
+    rw left (rw down at (drop-lsb n c (w / 2) omega))
+
+pub lsb-split : (n m w : ℕ) → lsb (n + m) w ≡ lsb n w ++ lsb m (w / 2 ^ n)
+lsb-split zero m w = rw (zero-add m) (ap (λ x. lsb m x) (sym (div-one w)))
+lsb-split (suc n) m w =
+    let down : w / 2 / 2 ^ n ≡ w / 2 ^ suc n =
+      div-div-eq-div-mul w 2 (2 ^ n) ∙ ap (λ p. w / p) (sym (pow-succ' 2 n)) in
+    rw (suc-add n m, lsb-split n m (w / 2), down) refl
+
+pub from-lsb : (n w : ℕ) → from_lsb (lsb n w) ≡ w % 2 ^ n
+unfolding from_lsb
+from-lsb zero w = omega
+from-lsb (suc n) w = rw (from-lsb n (w / 2), mod-two-pow-suc w n) refl
+
+pub times-next : (xs more : List ℕ) → times (length xs) next (xs ++ more) ≡ some (xs, more)
+unfolding times next and_then
+times-next [] more = refl
+times-next (x ∷ xs) more = rw (times-next xs more) refl
+
+pub times-short : (n : ℕ) (xs : List ℕ) → length xs < n → times n next xs ≡ none
+unfolding times next and_then
+times-short zero xs less = absurd omega
+times-short (suc n) [] less = refl
+times-short (suc n) (x ∷ xs) less = rw (times-short n xs omega) refl
+
+-- The first n of c loaded bits, as a number.
+pub number-lsb : (n c w : ℕ) (rest : List ℕ)
+    → n ≤ c → number n (lsb c w ++ rest) ≡ some (w % 2 ^ n, lsb (c - n) (w / 2 ^ n) ++ rest)
+unfolding number and_then
+number-lsb n c w rest le =
+    let sum : c ≡ n + (c - n) = omega in
+    let split : lsb c w ≡ lsb n w ++ lsb (c - n) (w / 2 ^ n) = ap (λ k. lsb k w) sum ∙ lsb-split n (c - n) w in
+    let all : lsb c w ++ rest ≡ lsb n w ++ (lsb (c - n) (w / 2 ^ n) ++ rest) =
+      ap (λ l. l ++ rest) split ∙ append_assoc _ _ rest in
+    let more = lsb (c - n) (w / 2 ^ n) ++ rest in
+    let taken : times n next (lsb n w ++ more) ≡ some (lsb n w, more) =
+      rw (length-lsb n w) at (times-next (lsb n w) more) in
+    rw (all, taken, from-lsb n w) refl
+
+pub number-short : (n : ℕ) (xs : List ℕ) → length xs < n → number n xs ≡ none
+unfolding number and_then
+number-short n xs less = rw (times-short n xs less) refl
+
+pub bits-drop : (input : List ℕ) (next : ℕ)
+    → next < length input → bits (drop next input) ≡ lsb 8 (get_or input next 0) ++ bits (drop (suc next) input)
+bits-drop input next inside = rw (drop-eq-get_or-cons input next 0 inside) refl
+
+pub bits-append : (a b : List ℕ) → bits (a ++ b) ≡ bits a ++ bits b
+bits-append [] b = refl
+bits-append (x ∷ a) b = rw (bits-append a b) (sym (append_assoc (lsb 8 x) (bits a) (bits b)))

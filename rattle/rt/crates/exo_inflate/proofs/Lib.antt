@@ -2,6 +2,11 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Checksum
+mod Words
+mod Kraft
+mod Symbols
+mod Reader
+pub mod Reading
 
 -- Default tactic. Open goals that it leaves are answered below or recorded in NOTES.md.
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
