@@ -1,0 +1,408 @@
+-- Prefix independence: bytes after a deflate stream change nothing that is decoded from it.
+-- Each parser of specs/Deflate.antt, given a list of bits, gives the same answer when whole
+-- bytes of bits follow; what it leaves gets those bits at its end.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use Kraft, L
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use then_gave
+from Rattle.exo_inflate_rt.crate.proofs.Symbols use expect-gave, head, symbol-is, tail
+from Rattle.exo_inflate_rt.specs.Huffman use symbol, symbol_from, word
+from Rattle.exo_inflate_rt.specs.Parser use
+    Parser, Turn, again, and_then, at_most, done, expect, fail, loop, next, pure, require, times,
+    if◌then◌else◌, ◌<|>◌, ◌>>=◌, ◌>>◌
+from native.List use drop, get_or, get_or-drop, length, length-append, set, take
+from Rattle.exo_inflate_rt.crate.proofs.Fixed use distances-kraft, fixed-kraft
+from Rattle.exo_inflate_rt.crate.proofs.Header use and-left, short-suffix, used-three, used-two
+from Rattle.exo_inflate_rt.crate.proofs.Lengths use Short, runs-gave, short-replicate, short-set, short-take
+from Rattle.exo_inflate_rt.crate.proofs.Reader use length-bits
+from Rattle.exo_inflate_rt.specs.Bits use bits, from_lsb, lsb, number
+from Rattle.exo_inflate_rt.specs.Deflate use
+    block, blocks, header, inflate, length_code, match_distance, match_length, next_block, next_run,
+    next_symbol, place, run, runs, stored, symbols
+from Rattle.exo_inflate_rt.specs.Huffman use is_complete, is_empty, is_lone, used
+from Rattle.exo_inflate_rt.specs.Parser use peek, skip, ◌<?◌, ◌==◌, ◌≤?◌
+from native.Bool use eqb-eq-true_iff
+from std.Bool use ◌&&◌, ◌||◌
+from std.Bool use Bool, false, true
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- a list of bits
+abbrev pub Bitty : List ℕ → Type 0
+Bitty s = (i : ℕ) → get_or s i 0 ≤ 1
+
+pub bitty-drop : (k : ℕ) (s : List ℕ) → Bitty s → Bitty (drop k s)
+bitty-drop k s b i = rw (get_or-drop k s i 0) (b (k + i))
+
+pub bitty-tail : (w r : List ℕ) → Bitty (w ++ r) → Bitty r
+bitty-tail [] r b = b
+bitty-tail (x ∷ w) r b = bitty-tail w r (λ i. b (suc i))
+
+-- The parser leaves bits, and gives the same when whole bytes follow.
+pub record Stable {A : Type 0} (p : Parser A) : Type 0 where
+  pub rest : (input : List ℕ) (x : A) (r : List ℕ) → Bitty input → p input ≡ some (x, r) → Bitty r
+  pub keeps : (input more : List ℕ) (x : A) (r : List ℕ)
+      → Bitty input → Bitty more → length more % 8 ≡ 0
+      → p input ≡ some (x, r) → p (input ++ more) ≡ some (x, r ++ more)
+
+-- ---- the parts
+
+mod _ {A : Type 0} where
+  pub stable-pure : {x : A} → Stable (pure x)
+  stable-pure {x} = record {
+    rest = λ input y r b is. let e : input ≡ r = cc is in rw (← e) b;
+    keeps = λ input more y r b bm m is.
+        let ex : x ≡ y = cc is in
+        let er : input ≡ r = cc is in
+        rw (← ex, ← er) refl;
+  }
+
+  pub stable-fail : Stable (fail {A = A})
+  stable-fail = record {
+    rest = λ input y r b is. absurd cc;
+    keeps = λ input more y r b bm m is. absurd cc;
+  }
+
+  pub stable-if : (c : Bool) {p q : Parser A} → Stable p → Stable q → Stable (if c then p else q)
+  unfolding if◌then◌else◌
+  stable-if true it _ = it
+  stable-if false _ it = it
+
+-- a bind whose second parser need only be stable after what the first gives
+pub stable-bind : {A B : Type 0} {p : Parser A} {K : A → Parser B}
+    → Stable p
+    → ((x : A) (input r : List ℕ) → Bitty input → p input ≡ some (x, r) → Stable (K x))
+    → Stable (p >>= K)
+unfolding and_then
+stable-bind {p = p} {K = K} first second = record {
+  rest = λ input y r b is.
+      let (x, between, one, two) = then_gave (p input) K (y, r) is in
+      (second x input between b one).rest between y r (first.rest input x between b one) two;
+  keeps = λ input more y r b bm m is.
+      let (x, between, one, two) = then_gave (p input) K (y, r) is in
+      let one2 = first.keeps input more x between b bm m one in
+      let two2 = (second x input between b one).keeps between more y r (first.rest input x between b one) bm m two in
+      rw one2 two2;
+}
+
+pub bind : {A B : Type 0} {p : Parser A} {K : A → Parser B}
+    → Stable p → ((x : A) → Stable (K x)) → Stable (p >>= K)
+bind first second = stable-bind first (λ x _ _ _ _. second x)
+
+pub stable-require : (c : Bool) → Stable (require c)
+stable-require c = stable-if c stable-pure stable-fail
+
+pub stable-next : Stable next
+unfolding next
+stable-next = record { rest = by-rest; keeps = by-keeps }
+  where
+    by-rest : (input : List ℕ) (x : ℕ) (r : List ℕ) → Bitty input → next input ≡ some (x, r) → Bitty r
+    by-rest [] x r b is = absurd cc
+    by-rest (y ∷ ys) x r b is = let e : ys ≡ r = cc is in rw (← e) (λ i. b (suc i))
+
+    by-keeps : (input more : List ℕ) (x : ℕ) (r : List ℕ)
+        → Bitty input → Bitty more → length more % 8 ≡ 0
+        → next input ≡ some (x, r) → next (input ++ more) ≡ some (x, r ++ more)
+    by-keeps [] more x r b bm m is = absurd cc
+    by-keeps (y ∷ ys) more x r b bm m is =
+        let ex : y ≡ x = cc is in
+        let er : ys ≡ r = cc is in
+        rw (← ex, ← er) refl
+
+pub stable-times : {A : Type 0} (n : ℕ) {p : Parser A} → Stable p → Stable (times n p)
+unfolding times
+stable-times zero it = stable-pure
+stable-times (suc n) it = bind it λ _. bind (stable-times n it) λ _. stable-pure
+
+pub stable-expect : (w : List ℕ) → Stable (expect w)
+unfolding expect
+stable-expect [] = stable-pure
+stable-expect (x ∷ w) = bind stable-next λ _. bind (stable-require _) λ _. stable-expect w
+
+-- ---- loops
+
+mod _ {S : Type 0} (step : S → Parser (Turn S)) (each : (s : S) → Stable (step s)) where
+  unfolding at_most and_then
+
+  pub stable-at_most : (turns : ℕ) (t : Turn S) → Stable (at_most step turns t)
+  stable-at_most _ (done s) = stable-pure
+  stable-at_most zero (again s) = stable-fail
+  stable-at_most (suc turns) (again s) = bind (each s) (stable-at_most turns)
+
+  -- more turns give the same
+  at_most-mono : (turns more_turns : ℕ) (t : Turn S) (input : List ℕ) (found : S × List ℕ)
+      → turns ≤ more_turns → at_most step turns t input ≡ some found
+      → at_most step more_turns t input ≡ some found
+  at_most-mono _ _ (done s) input found le is = is
+  at_most-mono zero _ (again s) input found le is = absurd cc
+  at_most-mono (suc turns) zero (again s) input found le is = absurd (omega le)
+  at_most-mono (suc turns) (suc more_turns) (again s) input found le is =
+      let (t, r, one, two) = then_gave (step s input) (at_most step turns) found is in
+      rw one (at_most-mono turns more_turns t r found (omega le) two)
+
+  pub stable-loop : (s : S) → Stable (loop step s)
+  stable-loop s = record {
+    rest = λ input x r b is. (stable-at_most (suc (length input)) (again s)).rest input x r b is;
+    keeps = λ input more x r b bm m is.
+        let k = (stable-at_most (suc (length input)) (again s)).keeps input more x r b bm m is in
+        at_most-mono (suc (length input)) (suc (length (input ++ more))) (again s) (input ++ more) (x, r ++ more)
+          (omega (length-append input more)) k;
+  }
+
+-- ---- a symbol of a prefix code
+
+mod _ (ls input : List ℕ) where
+  unfolding symbol_from ◌<|>◌ and_then
+
+  -- the symbol that a code gives is one whose word starts the input
+  symbol-from-gave : (v : ℕ) (later : List ℕ) → drop v ls ≡ later → (w : ℕ) (r : List ℕ)
+      → symbol_from ls v later input ≡ some (w, r)
+      → (w < length ls) × (1 ≤ L ls w) × (input ≡ word ls w ++ r)
+  symbol-from-gave v [] _ w r is = absurd cc
+  symbol-from-gave v (zero ∷ later) e w r is =
+      symbol-from-gave (suc v) later (tail ls v zero later e) w r is
+  symbol-from-gave v (suc n ∷ later) e w r is =
+      by (expect (word ls v) input) refl (head ls v (suc n) later e)
+        (symbol-from-gave (suc v) later (tail ls v (suc n) later e) w r)
+    where
+      by : (d : Option (Unit × List ℕ)) → expect (word ls v) input ≡ d
+          → (v < length ls) × (L ls v ≡ suc n)
+          → (symbol_from ls (suc v) later input ≡ some (w, r)
+              → (w < length ls) × (1 ≤ L ls w) × (input ≡ word ls w ++ r))
+          → (w < length ls) × (1 ≤ L ls w) × (input ≡ word ls w ++ r)
+      by none d at later_gave = later_gave (rw d at is)
+      by (some found) d at _ =
+          let gave = rw d at is in
+          let vw : v ≡ w = cc gave in
+          let fr : found.1 ≡ r = cc gave in
+          rw (← vw, ← fr) (at.0, omega at.1, expect-gave (word ls v) input found.1 found.0 d)
+
+pub symbol-gave : (ls input : List ℕ) (w : ℕ) (r : List ℕ) → symbol ls input ≡ some (w, r)
+    → (w < length ls) × (1 ≤ L ls w) × (input ≡ word ls w ++ r)
+unfolding symbol
+symbol-gave ls input w r is = symbol-from-gave ls input 0 ls refl w r is
+
+pub stable-symbol : (ls : List ℕ) → Kraft ls → Stable (symbol ls)
+stable-symbol ls ok = record {
+  rest = λ input w r b is.
+      let (_, _, at) = symbol-gave ls input w r is in bitty-tail (word ls w) r (rw at at b);
+  keeps = λ input more w r b bm m is.
+      let (inside, pos, at) = symbol-gave ls input w r is in
+      symbol-is ls (input ++ more) (r ++ more) w ok inside pos
+        (ap (λ l. l ++ more) at ∙ append_assoc (word ls w) r more);
+}
+
+-- ---- numbers
+
+pub stable-number : (k : ℕ) → Stable (number k)
+unfolding number
+stable-number k = bind (stable-times k stable-next) λ _. stable-pure
+
+-- k bits give a number below 2 ^ k
+times-next-small : (k : ℕ) (s ds r : List ℕ) → Bitty s → times k next s ≡ some (ds, r) → from_lsb ds < 2 ^ k
+unfolding times next and_then from_lsb
+times-next-small zero s ds r b is = let e : [] ≡ ds = cc is in rw (← e) omega
+times-next-small (suc k) [] ds r b is = absurd cc
+times-next-small (suc k) (x ∷ s) ds r b is =
+    let (xs, r1, one, two) = then_gave (times k next s) _ (ds, r) is in
+    let e : (x ∷ xs) ≡ ds = cc two in
+    let below = times-next-small k s xs r1 (λ i. b (suc i)) one in
+    let bit : x ≤ 1 = b 0 in
+    let pow : 2 ^ suc k ≡ 2 * 2 ^ k = omega in
+    rw (← e) (omega (below, bit, pow))
+
+pub number-small : (k : ℕ) (s : List ℕ) (v : ℕ) (r : List ℕ) → Bitty s → number k s ≡ some (v, r) → v < 2 ^ k
+unfolding number and_then
+number-small k s v r b is =
+    let (ds, r1, one, two) = then_gave (times k next s) _ (v, r) is in
+    let e : from_lsb ds ≡ v = cc two in
+    rw (← e) (times-next-small k s ds r1 b one)
+
+-- the lengths of the code length code are at most 7
+times-short : (n : ℕ) (s given r : List ℕ) → Bitty s → times n (number 3) s ≡ some (given, r) → Short given
+unfolding times and_then
+times-short zero s given r b is = let e : [] ≡ given = cc is in rw (← e) (λ v. omega)
+times-short (suc n) s given r b is =
+    let (x, r1, one, two) = then_gave (number 3 s) _ (given, r) is in
+    let (xs, r2, three, four) = then_gave (times n (number 3) r1) _ (given, r) two in
+    let e : (x ∷ xs) ≡ given = cc four in
+    let small = number-small 3 s x r1 b one in
+    let later = times-short n r1 xs r2 ((stable-number 3).rest s x r1 b one) three in
+    rw (← e) (by x xs (omega small) later)
+  where
+    by : (x : ℕ) (xs : List ℕ) → x ≤ 15 → Short xs → Short (x ∷ xs)
+    by x xs low later zero = low
+    by x xs low later (suc v) = later v
+
+short-place : (places values table : List ℕ) → Short values → Short table → Short (place places values table)
+unfolding place
+short-place places [] table _ t = t
+short-place [] (v ∷ values) table _ t = t
+short-place (at ∷ places) (v ∷ values) table sv t =
+    short-place places values (set table at v) (λ i. sv (suc i)) (short-set table at v t (sv 0))
+
+pub require-true : {c : Bool} {input r : List ℕ} {x : Unit} → require c input ≡ some (x, r) → c ≡ true
+unfolding if◌then◌else◌
+require-true {c = true} _ = refl
+require-true {c = false} is = absurd cc
+
+-- ---- the parsers of specs/Deflate.antt
+
+mod _ (literals distances : List ℕ) (okl : Kraft literals) (okd : Kraft distances) where
+  pub stable-next_symbol : (out : List ℕ) → Stable (next_symbol literals distances out)
+  unfolding next_symbol match_length match_distance
+  stable-next_symbol out = bind (stable-symbol literals okl) λ s. stable-if _ stable-pure (
+      stable-if _ stable-pure (
+        bind (bind (stable-require _) λ _. bind (stable-number _) λ _. stable-pure) λ _.
+          bind
+            (bind (stable-symbol distances okd)
+              λ _. bind (stable-require _) λ _. bind (stable-number _) λ _. stable-pure)
+            λ _. bind (stable-require _) λ _. stable-pure))
+
+  pub stable-symbols : (out : List ℕ) → Stable (symbols literals distances out)
+  stable-symbols out = stable-loop (next_symbol literals distances) stable-next_symbol out
+
+mod _ (code : List ℕ) (ok : Kraft code) (total : ℕ) where
+  stable-next_run : (before : List ℕ) → Stable (next_run code total before)
+  unfolding next_run run
+  stable-next_run before =
+      bind
+        (bind (stable-symbol code ok) λ s. stable-if _ stable-pure (
+          stable-if _ (bind (stable-require _) λ _. bind (stable-number 2) λ _. stable-pure) (
+            stable-if _ (bind (stable-number 3) λ _. stable-pure)
+              (bind (stable-number 7) λ _. stable-pure))))
+        λ _. bind (stable-require _) λ _. stable-pure
+
+  pub stable-runs : Stable (runs code total)
+  stable-runs = stable-loop (next_run code total) stable-next_run []
+
+-- the code length code that the header reads, once it is complete, is a prefix code
+length-code-kraft : (given input r : List ℕ) (n : ℕ) → Bitty input → times n (number 3) input ≡ some (given, r)
+    → is_complete (length_code given) ≡ true → Kraft (length_code given)
+unfolding length_code
+length-code-kraft given input r n b e c =
+    (short-place _ given _ (times-short n input given r b e) (short-replicate 19 0 omega),
+     omega ((eqb-eq-true_iff (used (length_code given)) (2 ^ 15)).0 c))
+
+pub stable-header : Stable header
+unfolding header
+stable-header = bind (stable-number 5) λ _. bind (stable-number 5) λ _. bind (stable-number 4) λ _.
+    bind (stable-require _) λ _.
+      stable-bind (stable-times _ (stable-number 3)) λ given input r b e.
+        stable-bind (stable-require _) λ _ input2 r2 b2 e2.
+          bind (stable-runs (length_code given) (length-code-kraft given input r _ b e (require-true e2)) _)
+            λ _. bind (stable-require _) λ _. bind (stable-require _) λ _. stable-pure
+
+-- the codes that the header gives are prefix codes
+pub header-kraft : (input : List ℕ) (codes : List ℕ × List ℕ) (r : List ℕ) → header input ≡ some (codes, r)
+    → Kraft codes.0 × Kraft codes.1
+unfolding header and_then
+header-kraft input codes r is =
+    let (hlit, r1, _, k1) = then_gave (number 5 input) _ (codes, r) is in
+    let (hdist, r2, _, k2) = then_gave (number 5 r1) _ (codes, r) k1 in
+    let (hclen, r3, _, k3) = then_gave (number 4 r2) _ (codes, r) k2 in
+    let (_, r4, _, k4) = then_gave (require (hlit + 257 ≤? 286 && hdist + 1 ≤? 30) r3) _ (codes, r) k3 in
+    let (given, r5, _, k5) = then_gave (times (hclen + 4) (number 3) r4) _ (codes, r) k4 in
+    let (_, r6, _, k6) = then_gave (require (is_complete (length_code given)) r5) _ (codes, r) k5 in
+    let (lengths, r7, e7, k7) =
+      then_gave (runs (length_code given) (hlit + 257 + (hdist + 1)) r6) _ (codes, r) k6 in
+    let ls = take (hlit + 257) lengths in
+    let ds = drop (hlit + 257) lengths in
+    let (_, r8, e8, k8) =
+      then_gave (require ((is_complete ls || is_lone ls) && 0 <? get_or ls 256 0) r7) _ (codes, r) k7 in
+    let (_, r9, e9, k9) = then_gave (require (is_complete ds || is_lone ds || is_empty ds) r8) _ (codes, r) k8 in
+    let ce : (ls, ds) ≡ codes = cc k9 in
+    let short = (runs-gave _ _ r6 lengths r7 e7).0 in
+    rw (← ce)
+      ((short-take (hlit + 257) lengths short, used-two ls (and-left _ _ (require-true e8))),
+       (short-suffix (hlit + 257) lengths short, used-three ds (require-true e9)))
+
+-- a stored block, after its peek: the skip to the next byte is the same with whole bytes after
+abbrev stored_body : (out : List ℕ) (k : ℕ) → Parser (List ℕ)
+stored_body out k = do
+  skip k
+  len ← number 16
+  nlen ← number 16
+  require (len + nlen == 0xFFFF)
+  bytes ← times len (number 8)
+  pure (out ++ bytes)
+
+stored-is : (out s : List ℕ) → stored out s ≡ stored_body out (length s % 8) s
+unfolding stored and_then
+stored-is out s = refl
+
+stable-body : (out : List ℕ) (k : ℕ) → Stable (stored_body out k)
+stable-body out k = bind (bind (stable-times k stable-next) λ _. stable-pure) λ _.
+    bind (stable-number 16) λ _.
+      bind (stable-number 16)
+        λ _. bind (stable-require _) λ _. bind (stable-times _ (stable-number 8)) λ _. stable-pure
+
+pub stable-stored : (out : List ℕ) → Stable (stored out)
+stable-stored out = record {
+  rest = λ input x r b is. (stable-body out (length input % 8)).rest input x r b (rw (stored-is out input) at is);
+  keeps = λ input more x r b bm m is.
+      let same : length (input ++ more) % 8 ≡ length input % 8 = rw (length-append input more) (omega m) in
+      stored-is out (input ++ more)
+        ∙ ap (λ k. stored_body out k (input ++ more)) same
+        ∙ (stable-body out (length input % 8)).keeps input more x r b bm m (rw (stored-is out input) at is);
+}
+
+pub stable-block : (kind : ℕ) (out : List ℕ) → Stable (block kind out)
+unfolding block
+stable-block kind out =
+    stable-if _ (stable-stored out) (
+      stable-if _ (stable-symbols _ _ fixed-kraft distances-kraft out) (
+        stable-if _
+          (stable-bind stable-header λ codes input r b e.
+            let (okl, okd) = header-kraft input codes r e in stable-symbols codes.0 codes.1 okl okd out)
+          stable-fail))
+
+pub stable-next_block : (before : List ℕ) → Stable (next_block before)
+unfolding next_block
+stable-next_block before = bind (stable-number 1) λ _. bind (stable-number 2) λ kind.
+    bind (stable-block kind before) λ _. stable-pure
+
+pub stable-blocks : Stable blocks
+stable-blocks = stable-loop next_block stable-next_block []
+
+-- ---- bytes
+
+pub bits-append : (a b : List ℕ) → bits (a ++ b) ≡ bits a ++ bits b
+bits-append [] b = refl
+bits-append (x ∷ a) b = rw (bits-append a b) (sym (append_assoc (lsb 8 x) (bits a) (bits b)))
+
+bitty-lsb : (k v : ℕ) → Bitty (lsb k v)
+bitty-lsb zero v i = omega
+bitty-lsb (suc k) v zero = omega
+bitty-lsb (suc k) v (suc i) = bitty-lsb k (v / 2) i
+
+bitty-append : (a b : List ℕ) → Bitty a → Bitty b → Bitty (a ++ b)
+bitty-append [] b ba bb i = bb i
+bitty-append (x ∷ a) b ba bb zero = ba 0
+bitty-append (x ∷ a) b ba bb (suc i) = bitty-append a b (λ j. ba (suc j)) bb i
+
+pub bitty-bits : (bytes : List ℕ) → Bitty (bits bytes)
+bitty-bits [] i = omega
+bitty-bits (x ∷ xs) i = bitty-append (lsb 8 x) (bits xs) (bitty-lsb 8 x) (bitty-bits xs) i
+
+drop-append-le : (k : ℕ) (a b : List ℕ) → k ≤ length a → drop k (a ++ b) ≡ drop k a ++ b
+drop-append-le zero a b _ = refl
+drop-append-le (suc k) [] b le = absurd (omega le)
+drop-append-le (suc k) (x ∷ a) b le = drop-append-le k a b (omega le)
+
+-- RFC 1951: the stream at the start of `input` decodes the same with bytes after it, and
+-- leaves them after what it left.
+pub inflate-prefix : (input more x rest : List ℕ) → inflate input ≡ some (x, rest)
+    → inflate (input ++ more) ≡ some (x, rest ++ more)
+unfolding inflate and_then
+inflate-prefix input more x rest is =
+    let (y, left, one, two) = then_gave (blocks (bits input)) _ (x, rest) is in
+    let ey : y ≡ x = cc two in
+    let er : drop (length input - length left / 8) input ≡ rest = cc two in
+    let whole : length (bits more) % 8 ≡ 0 = rw (length-bits more) omega in
+    let kept = stable-blocks.keeps (bits input) (bits more) y left (bitty-bits input) (bitty-bits more) whole one in
+    let arith : length (input ++ more) - length (left ++ bits more) / 8 ≡ length input - length left / 8 =
+      rw (length-append input more, length-append left (bits more), length-bits more) omega in
+    rw (bits-append input more, kept, arith,
+        drop-append-le (length input - length left / 8) input more omega, ey, er) refl

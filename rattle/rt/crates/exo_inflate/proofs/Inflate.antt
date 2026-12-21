@@ -16,7 +16,8 @@ from Rattle.exo_inflate_rt.crate.proofs.Reader use length-bits, length-lsb
 from Rattle.exo_inflate_rt.specs.Bits use bits, lsb, number
 from Rattle.exo_inflate_rt.specs.Claims use Gives, unread
 from Rattle.exo_inflate_rt.types use Error
-from RattleGenerated.Prelude use Err
+from RattleGenerated.Prelude use Err, Ok, Result
+from Rattle.exo_inflate_rt.crate.proofs.Prefix use inflate-prefix
 from Rattle.exo_inflate_rt.crate.proofs.Grows use grows-next_symbol, length-copy_back, looping-grows
 from Rattle.exo_inflate_rt.crate.proofs.Fixed use distances-kraft, fixed-kraft
 from Rattle.exo_inflate_rt.crate.proofs.Stored use
@@ -1441,3 +1442,35 @@ inflate-inflate-loop-last-smaller known =
     let a = known.loop-last.bits in
     let b = known.borrow-block.new in
     fewer a.word a.count a.next b.word b.count b.next known.args.input.now turned.1
+
+-- ---- prefix independence
+
+-- What a second call answers, after a first one gave `n`.
+abbrev pub Again : (n : ℕ × ℕ) (out out2 : List ℕ) → Result (ℕ × ℕ) Error → Type 0
+Again n out out2 (Ok m) = (m.0 ≡ n.0) × (m.1 ≡ n.1) × (take m.0 out2 ≡ take n.0 out)
+Again n out out2 (Err e) = ⊥
+
+-- Whatever follows a stream that `inflate` decoded, `inflate` decodes the same from it, into
+-- any buffer with room: the same bytes, and the same count read. Both calls are described by
+-- the `twin` contract of `inflate` (`Inflates`), so this holds of the function itself.
+pub inflate-prefix-independent : (input more out out2 : List ℕ) (n : ℕ × ℕ) (r : Result (ℕ × ℕ) Error)
+    → Inflates input out (Ok n) → Inflates (input ++ more) out2 r → n.0 ≤ length out2
+    → Again n out out2 r
+inflate-prefix-independent input more out out2 n (Ok m) first second room =
+    let after = inflate-prefix input more _ _ first.0 in
+    let same = sym second.0 ∙ after in
+    let et : take m.0 out2 ≡ take n.0 out = cc same in
+    let ed : drop m.1 (input ++ more) ≡ drop n.1 input ++ more = cc same in
+    let lt = ap length et in
+    let ld = ap length ed in
+    (omega (lt, length-take_of_le m.0 out2 second.1, length-take_of_le n.0 out first.1),
+     omega (ld, length-drop m.1 (input ++ more), length-append input more,
+            length-append (drop n.1 input) more, length-drop n.1 input, second.2, first.2),
+     et)
+inflate-prefix-independent input more out out2 n (Err Error.Invalid) first second room =
+    let bad : none ≡ some (take n.0 out, drop n.1 input ++ more) =
+      sym second ∙ inflate-prefix input more _ _ first.0 in
+    absurd cc
+inflate-prefix-independent input more out out2 n (Err Error.TooSmall) first second room =
+    let small = second (take n.0 out, drop n.1 input ++ more) (inflate-prefix input more _ _ first.0) in
+    absurd (omega (small, length-take_of_le n.0 out first.1, room))

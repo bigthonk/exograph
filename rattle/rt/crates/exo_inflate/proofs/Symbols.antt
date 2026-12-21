@@ -36,10 +36,10 @@ expect-gave (x ∷ w) (y ∷ input) rest t is = by (eqb y x) refl (expect-gave w
 
 -- ---- symbol_from
 
-tail : (ls : List ℕ) (v n : ℕ) (later : List ℕ) → drop v ls ≡ n ∷ later → drop (suc v) ls ≡ later
+pub tail : (ls : List ℕ) (v n : ℕ) (later : List ℕ) → drop v ls ≡ n ∷ later → drop (suc v) ls ≡ later
 tail ls v n later is = rw (← add-one v) (sym (drop-drop 1 v ls) ∙ ap (drop 1) is)
 
-head : (ls : List ℕ) (v n : ℕ) (later : List ℕ) → drop v ls ≡ n ∷ later → (v < length ls) × (L ls v ≡ n)
+pub head : (ls : List ℕ) (v n : ℕ) (later : List ℕ) → drop v ls ≡ n ∷ later → (v < length ls) × (L ls v ≡ n)
 head ls v n later is =
     let len = rw is at (length-drop v ls) in
     (omega len, sym (rw (add-zero v, is) at (get_or-drop v ls 0 0)))
