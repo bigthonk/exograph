@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Calendar
 pub mod Lemmas
 pub mod Position
 pub mod RoundTrip

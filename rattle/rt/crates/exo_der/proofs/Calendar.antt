@@ -1,0 +1,110 @@
+-- The calendar that `specs.time` counts, checked apart from how it counts. `shifted_days`
+-- is Hinnant's `days_from_civil` (the code's arithmetic, with eras of 400 years), so these
+-- lemmas tie it to the Gregorian calendar itself. First `days_in_month` and `is_leap` are
+-- spot-checked against the Gregorian month lengths (2023, 2024) and leap rule (century
+-- years included); both are the textbook rules as written in specs/. Then, for every year:
+-- the next day of a month is one day later; the first of a month is one day after the last day of the month before (day
+-- `days_in_month` of it); and 1 January is one day after 31 December of the year before.
+-- With the epoch (`epoch-day`: 1970-01-01 is day 865565), an induction over dates (argued
+-- here, not stated as a theorem) gives every date's count as 865565 plus the signed number
+-- of days from 1970-01-01. proofs/Time.antt checks fixed dates against Unix seconds worked
+-- out separately.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], cond, false, true, ℕ, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, refl
+from std.List use map
+from Rattle.exo_der_rt.specs use days_in_month, is_leap, shifted_days
+
+-- The month lengths, January to December, in a common year and a leap year.
+pub common-months : map (days_in_month 2023) (1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ [])
+    ≡ 31 ∷ 28 ∷ 31 ∷ 30 ∷ 31 ∷ 30 ∷ 31 ∷ 31 ∷ 30 ∷ 31 ∷ 30 ∷ 31 ∷ []
+common-months = refl
+
+pub leap-months : map (days_in_month 2024) (1 ∷ 2 ∷ 3 ∷ 4 ∷ 5 ∷ 6 ∷ 7 ∷ 8 ∷ 9 ∷ 10 ∷ 11 ∷ 12 ∷ [])
+    ≡ 31 ∷ 29 ∷ 31 ∷ 30 ∷ 31 ∷ 30 ∷ 31 ∷ 31 ∷ 30 ∷ 31 ∷ 30 ∷ 31 ∷ []
+leap-months = refl
+
+-- February has 29 days exactly when `is_leap` (a restatement of `days_in_month`).
+pub february : (year : ℕ) → days_in_month year 2 ≡ cond (is_leap year) 29 28
+february year = refl
+
+-- Spot checks of the leap rule: every 4th year, but not every 100th, unless it is a
+-- 400th. 0 is a 400th.
+pub leap-years : map is_leap (0 ∷ 1900 ∷ 1970 ∷ 2000 ∷ 2023 ∷ 2024 ∷ 2100 ∷ 2400 ∷ [])
+    ≡ true ∷ false ∷ false ∷ true ∷ false ∷ true ∷ false ∷ true ∷ []
+leap-years = refl
+
+-- 1970-01-01, the Unix epoch, is day 865565: `unix_seconds` subtracts 865565 × 86400.
+pub epoch-day : shifted_days 1970 1 1 ≡ 865565
+epoch-day = refl
+
+-- The next day is one day later, for any day from 1 (and so within any month).
+pub next-day : (year month day : ℕ) → 1 ≤ day
+    → shifted_days year month (day + 1) ≡ shifted_days year month day + 1
+next-day year month day first = omega
+
+-- The first of Feb is the day after the last of Jan.
+pub jan-feb : (year : ℕ) → shifted_days year 2 1 ≡ shifted_days year 1 (days_in_month year 1) + 1
+jan-feb year = omega
+
+-- The first of Mar is the day after the last of Feb.
+pub feb-mar : (year : ℕ) → shifted_days year 3 1 ≡ shifted_days year 2 (days_in_month year 2) + 1
+feb-mar year = grind
+
+-- The first of Apr is the day after the last of Mar.
+pub mar-apr : (year : ℕ) → shifted_days year 4 1 ≡ shifted_days year 3 (days_in_month year 3) + 1
+mar-apr year = omega
+
+-- The first of May is the day after the last of Apr.
+pub apr-may : (year : ℕ) → shifted_days year 5 1 ≡ shifted_days year 4 (days_in_month year 4) + 1
+apr-may year = omega
+
+-- The first of Jun is the day after the last of May.
+pub may-jun : (year : ℕ) → shifted_days year 6 1 ≡ shifted_days year 5 (days_in_month year 5) + 1
+may-jun year = omega
+
+-- The first of Jul is the day after the last of Jun.
+pub jun-jul : (year : ℕ) → shifted_days year 7 1 ≡ shifted_days year 6 (days_in_month year 6) + 1
+jun-jul year = omega
+
+-- The first of Aug is the day after the last of Jul.
+pub jul-aug : (year : ℕ) → shifted_days year 8 1 ≡ shifted_days year 7 (days_in_month year 7) + 1
+jul-aug year = omega
+
+-- The first of Sep is the day after the last of Aug.
+pub aug-sep : (year : ℕ) → shifted_days year 9 1 ≡ shifted_days year 8 (days_in_month year 8) + 1
+aug-sep year = omega
+
+-- The first of Oct is the day after the last of Sep.
+pub sep-oct : (year : ℕ) → shifted_days year 10 1 ≡ shifted_days year 9 (days_in_month year 9) + 1
+sep-oct year = omega
+
+-- The first of Nov is the day after the last of Oct.
+pub oct-nov : (year : ℕ) → shifted_days year 11 1 ≡ shifted_days year 10 (days_in_month year 10) + 1
+oct-nov year = omega
+
+-- The first of Dec is the day after the last of Nov.
+pub nov-dec : (year : ℕ) → shifted_days year 12 1 ≡ shifted_days year 11 (days_in_month year 11) + 1
+nov-dec year = omega
+
+-- The first of each month after January is the day after the last day of the month
+-- before it.
+pub next-month : (year month : ℕ) → 1 ≤ month → month < 12
+    → shifted_days year (month + 1) 1 ≡ shifted_days year month (days_in_month year month) + 1
+next-month year zero first last = omega
+next-month year (suc zero) first last = jan-feb year
+next-month year (suc (suc zero)) first last = feb-mar year
+next-month year (suc (suc (suc zero))) first last = mar-apr year
+next-month year (suc (suc (suc (suc zero)))) first last = apr-may year
+next-month year (suc (suc (suc (suc (suc zero))))) first last = may-jun year
+next-month year (suc (suc (suc (suc (suc (suc zero)))))) first last = jun-jul year
+next-month year (suc (suc (suc (suc (suc (suc (suc zero))))))) first last = jul-aug year
+next-month year (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))) first last = aug-sep year
+next-month year (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))) first last = sep-oct year
+next-month year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero)))))))))) first last = oct-nov year
+next-month year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc zero))))))))))) first last = nov-dec year
+next-month year (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc (suc later)))))))))))) first last = omega
+
+-- 1 January is the day after 31 December of the year before.
+pub new-year : (year : ℕ) → shifted_days (year + 1) 1 1 ≡ shifted_days year 12 31 + 1
+new-year year = omega
