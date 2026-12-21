@@ -327,7 +327,9 @@ codec-encode = record {
 
 abbrev pub codec-read_u32s {𝓁} : codec-read_u32s-given {𝓁, _}
 codec-read_u32s = record {
-  loop-k = λ now. ⊤;
+  loop-k = λ now. (length now.values ≡ now.k)
+    × (take now.at.old now.bytes.now ≡ put_each put32 (take now.at-initial.old now.bytes.now) now.values)
+    × (now.k ≤ now.count);
   loop-k-measure = λ now. now.count - now.k;
 }
 
@@ -342,9 +344,10 @@ codec-ascends_to = record {
 
 abbrev pub codec-decode {𝓁} : codec-decode-given {𝓁, _}
 codec-decode = record {
-  loop-k = λ now. ⊤;
+  loop-k = λ now. (length now.files ≡ now.k) × (now.k ≤ now.n_files)
+    × (take now.at now.bytes.now ≡ put_each (λ (acc : _) (f : _). put64 (put32 (put32 acc f.path) f.lang) f.blob) (take now.at-initial now.bytes.now) now.files);
   loop-k-measure = λ now. now.n_files - now.k;
-  loop-k-2 = λ now. ⊤;
+  loop-k-2 = λ now. (now.k ≤ length now.fwd_res.now) × (now.tiers ≡ take now.k now.fwd_res.now);
   loop-k-2-measure = λ now. length now.fwd_res - now.k;
 }
 
@@ -356,17 +359,17 @@ codec-strings_ascend = record {
 
 abbrev pub codec-read_syms {𝓁} : codec-read_syms-given {𝓁, _}
 codec-read_syms = record {
-  loop-file = λ now. ⊤;
+  loop-file = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) (take now.args.at.old now.bytes.now) now.syms;
   loop-file-measure = λ now. now.n_files - now.file;
-  loop-node = λ now. ⊤;
+  loop-node = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (y : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end) (take now.args.at.old now.bytes.now) now.syms;
   loop-node-measure = λ now. now.end - now.node;
 }
 
 abbrev pub codec-read_sites {𝓁} : codec-read_sites-given {𝓁, _}
 codec-read_sites = record {
-  loop-file = λ now. ⊤;
+  loop-file = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) (take now.args.at.old now.bytes.now) now.sites;
   loop-file-measure = λ now. now.n_files - now.file;
-  loop-here = λ now. ⊤;
+  loop-here = λ now. take now.at.old now.bytes.now ≡ put_each (λ (acc : _) (t : _). put32 (put32 (put32 (put32 (put32 (put32 (put32 (put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte) (take now.args.at.old now.bytes.now) now.sites;
   loop-here-measure = λ now. now.end - now.here;
 }
 

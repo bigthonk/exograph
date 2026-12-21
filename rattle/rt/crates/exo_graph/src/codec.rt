@@ -194,6 +194,7 @@ fn clamp(value: usize) -> u32
 fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, DecodeError>
     ensures read { (v : ℕ) → result ≡ Ok v → (at.new ≡ at.old + 4) × specs.Le32At bytes.now at.old v }
     ensures written { (v : ℕ) → v < 2 ^ 32 → specs.Le32At bytes.now at.old v → result ≡ Ok v }
+    ensures took { (v : ℕ) → result ≡ Ok v → take at.new bytes.now ≡ specs.put32 (take at.old bytes.now) v }
 {
     let start = *at;
     if start > bytes.len() || bytes.len() - start < 4 {
@@ -208,7 +209,10 @@ fn read_u32(bytes: &[u8], at: &mut usize) -> Result<u32, DecodeError>
 }
 
 #[total]
-fn read_u64(bytes: &[u8], at: &mut usize) -> Result<u64, DecodeError> {
+fn read_u64(bytes: &[u8], at: &mut usize) -> Result<u64, DecodeError>
+    ensures took { (v : ℕ) → result ≡ Ok v → take at.new bytes.now ≡ specs.put64 (take at.old bytes.now) v }
+    ensures moved { (v : ℕ) → result ≡ Ok v → at.new ≡ at.old + 8 }
+{
     let low = match read_u32(bytes, at) {
         Ok(low) => low,
         Err(error) => return Err(error),
@@ -221,7 +225,12 @@ fn read_u64(bytes: &[u8], at: &mut usize) -> Result<u64, DecodeError> {
 }
 
 #[total]
-fn read_u32s(bytes: &[u8], at: &mut usize, count: usize) -> Result<Vec<u32>, DecodeError> {
+fn read_u32s(bytes: &[u8], at: &mut usize, count: usize) -> Result<Vec<u32>, DecodeError>
+    ensures {
+        (vs : _) → result ≡ Ok vs
+          → (length vs ≡ count) × (take at.new bytes.now ≡ specs.put_each specs.put32 (take at.old bytes.now) vs)
+    }
+{
     let mut values: Vec<u32> = Vec::new();
     let mut k = 0;
     while k < count {
@@ -236,7 +245,11 @@ fn read_u32s(bytes: &[u8], at: &mut usize, count: usize) -> Result<Vec<u32>, Dec
 
 /// `count` bytes from `at`.
 #[total]
-fn read_bytes<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> Result<&'a [u8], DecodeError> {
+fn read_bytes<'a>(bytes: &'a [u8], at: &mut usize, count: usize) -> Result<&'a [u8], DecodeError>
+    ensures {
+        (part : _) → result ≡ Ok part → (length part.now ≡ count) × (take at.new bytes.now ≡ take at.old bytes.now ++ part.now)
+    }
+{
     let start = *at;
     if start > bytes.len() || bytes.len() - start < count {
         return Err(DecodeError::Length);
@@ -286,7 +299,9 @@ fn id_or_none_ok(id: u32, count: u32) -> bool {
 }
 
 #[total]
-fn is_magic(part: &[u8]) -> bool {
+fn is_magic(part: &[u8]) -> bool
+    ensures { result ≡ true → part.now ≡ [ 69, 88, 79, 71, 82, 65, 80, 72 ] }
+{
     part.len() == 8
         && part[0] == 69
         && part[1] == 88
@@ -300,7 +315,18 @@ fn is_magic(part: &[u8]) -> bool {
 
 /// A graph from the bytes `encode` wrote. Corrupt bytes give an error, never a panic.
 #[total]
-pub fn decode(bytes: &[u8]) -> Result<Graph, DecodeError> {
+pub fn decode(bytes: &[u8]) -> Result<Graph, DecodeError>
+    ensures {
+        (g : _) → result ≡ Ok g → bytes.now ≡ specs.sealed (specs.layout
+          (λ (acc : _) (f : _). specs.put64 (specs.put32 (specs.put32 acc f.path) f.lang) f.blob)
+          (λ (acc : _) (y : _). specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end)
+          (λ (acc : _) (t : _). specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte)
+          (specs.clamp32 (length g.str_off - 1)) (specs.clamp32 (length g.str_text)) (specs.clamp32 (length g.files))
+          (specs.clamp32 (length g.syms)) (specs.clamp32 (length g.sites)) (specs.clamp32 (length g.fwd_dst))
+          g.str_off g.str_text g.files g.file_sym g.file_site g.syms g.sites g.fwd_off g.fwd_dst
+          g.fwd_res)
+    }
+{
     if bytes.len() < HEADER_LEN + 8 {
         return Err(DecodeError::Length);
     }
@@ -490,7 +516,13 @@ fn read_syms(
     file_sym: &[u32],
     n_files: u32,
     n_str: u32,
-) -> Result<Vec<SymRec>, DecodeError> {
+) -> Result<Vec<SymRec>, DecodeError>
+    ensures {
+        (s : _) → result ≡ Ok s → take at.new bytes.now ≡ specs.put_each
+          (λ (acc : _) (y : _). specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 acc y.file) y.parent) y.kind) y.name) y.qname) y.signature) y.start_line) y.end_line) y.start_byte) y.end_byte) y.doc_start) y.doc_end)
+          (take at.old bytes.now) s
+    }
+{
     let mut syms: Vec<SymRec> = Vec::new();
     let mut file: u32 = 0;
     while file < n_files {
@@ -544,7 +576,13 @@ fn read_sites(
     file_site: &[u32],
     n_files: u32,
     n_str: u32,
-) -> Result<Vec<SiteRec>, DecodeError> {
+) -> Result<Vec<SiteRec>, DecodeError>
+    ensures {
+        (s : _) → result ≡ Ok s → take at.new bytes.now ≡ specs.put_each
+          (λ (acc : _) (t : _). specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 (specs.put32 acc t.file) t.local_id) t.kind) t.name) t.enclosing) t.line) t.start_byte) t.end_byte)
+          (take at.old bytes.now) s
+    }
+{
     let mut sites: Vec<SiteRec> = Vec::new();
     let mut file: u32 = 0;
     while file < n_files {

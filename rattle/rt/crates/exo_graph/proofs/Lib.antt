@@ -41,7 +41,10 @@ pub from Rattle.exo_graph_rt.crate.proofs.Files use
     csr-turned-returns-clause-unnamed-2
 pub from Rattle.exo_graph_rt.crate.proofs.Codec use
     codec-encode-loop-i-2-preserved, codec-encode-loop-i-3-preserved, codec-encode-loop-i-preserved,
-    codec-encode-returns, codec-put_all-loop-i-preserved, codec-put_bytes-loop-i-preserved, codec-put_bytes-returns
+    codec-encode-returns, codec-put_all-loop-i-preserved, codec-put_bytes-loop-i-preserved, codec-put_bytes-returns,
+    codec-read_bytes-returns, codec-read_sites-loop-here-preserved, codec-read_syms-loop-node-preserved,
+    codec-read_u32-returns-clause-took, codec-read_u32s-loop-k-preserved, codec-read_u32s-returns,
+    codec-decode-loop-k-preserved, codec-decode-loop-k-2-preserved, codec-decode-returns
 pub from Rattle.exo_graph_rt.crate.proofs.Normal use
     facts-in_order-loop-k-preserved, facts-normal_blob-loop-i-2-preserved, facts-normal_blob-loop-i-3-preserved,
     facts-normal_blob-loop-i-preserved, facts-normal_blob-loop-k-preserved,
