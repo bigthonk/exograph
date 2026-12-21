@@ -1,0 +1,75 @@
+//! Manifest names, from `manifest_kind` in `manifest.rs` of the Rust twin. The manifest
+//! readers themselves are not ported yet.
+
+/// The last part of a path: what follows its last `/`.
+#[total]
+fn base_name(path: &[u8]) -> &[u8] {
+    let mut i = path.len();
+    while i > 0 && path[i - 1] != b'/' {
+        i -= 1;
+    }
+    &path[i..]
+}
+
+/// The path without its last part and the `/` before it; empty without a `/`.
+#[total]
+fn dir_name(path: &[u8]) -> &[u8] {
+    let mut i = path.len();
+    while i > 0 && path[i - 1] != b'/' {
+        i -= 1;
+    }
+    if i == 0 {
+        return &[];
+    }
+    &path[..i - 1]
+}
+
+#[total]
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a == b
+}
+
+/// The manifest format a path names by its file name, as the reference's
+/// `manifest_kind`: `cargo`, `npm`, `pyproject`, `setup.cfg`, `go.mod`, `pom`,
+/// `gemfile`, `csproj`, `gemspec` or `requirements`.
+#[total]
+pub fn manifest_kind(path: &str) -> Option<&'static str> {
+    let bytes = path.as_bytes();
+    let name = base_name(bytes);
+    if same(name, b"Cargo.toml") {
+        return Some("cargo");
+    }
+    if same(name, b"package.json") {
+        return Some("npm");
+    }
+    if same(name, b"pyproject.toml") {
+        return Some("pyproject");
+    }
+    if same(name, b"setup.cfg") {
+        return Some("setup.cfg");
+    }
+    if same(name, b"go.mod") {
+        return Some("go.mod");
+    }
+    if same(name, b"pom.xml") {
+        return Some("pom");
+    }
+    if same(name, b"Gemfile") {
+        return Some("gemfile");
+    }
+    if name.ends_with(b".csproj") {
+        return Some("csproj");
+    }
+    if name.ends_with(b".gemspec") {
+        return Some("gemspec");
+    }
+    if name.ends_with(b".txt")
+        && (name.starts_with(b"requirements")
+            || name.ends_with(b"-requirements.txt")
+            || name.ends_with(b"_requirements.txt")
+            || same(base_name(dir_name(bytes)), b"requirements"))
+    {
+        return Some("requirements");
+    }
+    None
+}

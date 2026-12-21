@@ -1,0 +1,85 @@
+//! The row kinds, from `model.rs` of the Rust twin. The rows themselves (`Sym`, `Ref`,
+//! `Dep`, `Api`, `Extracted`) come with the scanners, which are not ported yet.
+
+/// The `kind` of a `sym` row. [`SymKind::as_str`] is the stored text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SymKind {
+    Function,
+    Method,
+    Class,
+    Struct,
+    Enum,
+    Interface,
+    Trait,
+    Module,
+    Type,
+    Const,
+    Var,
+    Field,
+    Macro,
+}
+
+impl SymKind {
+    #[total]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SymKind::Function => "function",
+            SymKind::Method => "method",
+            SymKind::Class => "class",
+            SymKind::Struct => "struct",
+            SymKind::Enum => "enum",
+            SymKind::Interface => "interface",
+            SymKind::Trait => "trait",
+            SymKind::Module => "module",
+            SymKind::Type => "type",
+            SymKind::Const => "const",
+            SymKind::Var => "var",
+            SymKind::Field => "field",
+            SymKind::Macro => "macro",
+        }
+    }
+
+    /// A kind that an `impl` block or an out-of-class method can name as its parent.
+    #[total]
+    pub fn is_container(self) -> bool {
+        match self {
+            SymKind::Class => true,
+            SymKind::Struct => true,
+            SymKind::Enum => true,
+            SymKind::Interface => true,
+            SymKind::Trait => true,
+            SymKind::Type => true,
+            SymKind::Module => true,
+            SymKind::Function => false,
+            SymKind::Method => false,
+            SymKind::Const => false,
+            SymKind::Var => false,
+            SymKind::Field => false,
+            SymKind::Macro => false,
+        }
+    }
+}
+
+/// The `kind` of a `ref` row. The variants are in the order of their stored texts, so
+/// the derived order is the reference's order of `kind` strings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RefKind {
+    Call,
+    ClientUrl,
+    Import,
+    Route,
+    Type,
+}
+
+impl RefKind {
+    #[total]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RefKind::Call => "call",
+            RefKind::ClientUrl => "client_url",
+            RefKind::Import => "import",
+            RefKind::Route => "route",
+            RefKind::Type => "type",
+        }
+    }
+}

@@ -1,0 +1,438 @@
+//! The twin's tests for the ported functions, and differential tests: each public
+//! function here gives the same result as the Rust-dialect twin `exo_syntax`
+//! (`//rust/crates/exo_syntax`) on the same inputs. The twin's root is a `.rs` file, so
+//! its functions are unconfined, and so are the tests that call them.
+
+use crate::route::{http_method, is_grpc_method, normalize_route};
+use crate::text::{char_len, count_le, eq_ignore_case, trim, ws_len};
+use crate::{
+    grpc_method, has_very_long_lines, manifest_kind, nests_too_deep, normalized_route,
+    route_is_specific, routes_match, signature_text, RefKind, SymKind, MAX_LINE_BYTES,
+    MAX_MEAN_LINE_BYTES, MAX_NESTING, MEAN_LINE_MIN_BYTES,
+};
+
+/// Appends `piece` `n` times.
+fn repeat(out: &mut Vec<u8>, piece: &[u8], n: usize) {
+    let mut k = 0;
+    while k < n {
+        for &b in piece {
+            out.push(b);
+        }
+        k += 1;
+    }
+}
+
+fn bytes_of(piece: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    repeat(&mut out, piece, 1);
+    out
+}
+
+fn text_of(bytes: &[u8]) -> &str {
+    match core::str::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(_) => "",
+    }
+}
+
+// The twin's own cases.
+
+#[test]
+fn content_that_nests_too_deep_is_not_read() {
+    let deep = MAX_NESTING as usize + 1;
+    let mut template = bytes_of(b"type A = B");
+    repeat(&mut template, b"<B", deep);
+    repeat(&mut template, b">", deep);
+    repeat(&mut template, b";\n", 1);
+    let mut brackets = bytes_of(b"x = ");
+    repeat(&mut brackets, b"[", deep);
+    repeat(&mut brackets, b"1", 1);
+    repeat(&mut brackets, b"]", deep);
+    let mut calls = Vec::new();
+    repeat(&mut calls, b"f(", deep);
+    assert!(nests_too_deep(&template));
+    assert!(nests_too_deep(&brackets));
+    assert!(nests_too_deep(&calls));
+    let mut ordinary = Vec::new();
+    repeat(&mut ordinary, b"fn f(a: u32, b: Vec<Option<u32>>) -> bool { a < 7 && g(h(a), [b.len()]) }\n", 20000);
+    assert!(!nests_too_deep(&ordinary));
+    let mut comparisons = Vec::new();
+    repeat(&mut comparisons, b"if (a < b) { x = a < c; }\n", 20000);
+    assert!(!nests_too_deep(&comparisons));
+    // Exactly at the limit is read.
+    let mut at_limit = Vec::new();
+    repeat(&mut at_limit, b"(", MAX_NESTING as usize);
+    assert!(!nests_too_deep(&at_limit));
+}
+
+/// A line of `n` bytes: `static S: &str = "xx..";`.
+fn line(out: &mut Vec<u8>, n: usize) {
+    repeat(out, b"static S: &str = \"", 1);
+    repeat(out, b"x", if n > 20 { n - 20 } else { 0 });
+    repeat(out, b"\";", 1);
+}
+
+#[test]
+fn content_with_very_long_lines_is_not_read() {
+    let max = MAX_LINE_BYTES;
+    let mut pad = Vec::new();
+    repeat(&mut pad, b"// c\n", 100);
+
+    let mut a = Vec::new();
+    line(&mut a, max);
+    repeat(&mut a, b"\nfn f() {}\n", 1);
+    repeat(&mut a, &pad, 1);
+    assert!(!has_very_long_lines(&a));
+
+    let mut b = Vec::new();
+    line(&mut b, max + 1);
+    repeat(&mut b, b"\nfn f() {}\n", 1);
+    repeat(&mut b, &pad, 1);
+    assert!(has_very_long_lines(&b));
+
+    let mut c = pad.clone();
+    repeat(&mut c, b"fn f() {}\n", 1);
+    line(&mut c, max + 1);
+    assert!(has_very_long_lines(&c));
+
+    // `\r` counts as a byte of the line.
+    let mut d = bytes_of(b"fn f() {}\r\n");
+    line(&mut d, max);
+    repeat(&mut d, b"\r\n", 1);
+    repeat(&mut d, &pad, 1);
+    assert!(has_very_long_lines(&d));
+
+    let mean = MAX_MEAN_LINE_BYTES;
+    let count = MEAN_LINE_MIN_BYTES / mean + 1;
+    let mut at_mean = Vec::new();
+    let mut over = Vec::new();
+    let mut k = 0;
+    while k < count {
+        repeat(&mut at_mean, b"x", mean - 1);
+        repeat(&mut at_mean, b"\n", 1);
+        repeat(&mut over, b"x", mean);
+        repeat(&mut over, b"\n", 1);
+        k += 1;
+    }
+    assert!(at_mean.len() >= MEAN_LINE_MIN_BYTES);
+    assert!(!has_very_long_lines(&at_mean));
+    assert!(has_very_long_lines(&over));
+    let mut short = bytes_of(b"let s = \"");
+    repeat(&mut short, b"x", 3000);
+    repeat(&mut short, b"\";\nfn f() {}\n", 1);
+    assert!(short.len() < MEAN_LINE_MIN_BYTES);
+    assert!(!has_very_long_lines(&short));
+    assert!(!has_very_long_lines(b""));
+}
+
+#[test]
+fn routes_match_through_parameters() {
+    assert!(routes_match("/v1/users/{}", "/v1/users/42"));
+    assert!(routes_match("/v1/users/42", "/v1/users/{}"));
+    assert!(routes_match("/v1/users", "/v1/users"));
+    assert!(!routes_match("/v1/users", "/v1/users/42"));
+    assert!(!routes_match("/v1/users/{}", "/v1/orders/{}"));
+    assert!(route_is_specific("/v1/{}"));
+    assert!(!route_is_specific("/"));
+    assert!(!route_is_specific("/{}/{}"));
+    assert!(!route_is_specific(""));
+    assert!(normalized_route("/v1/users/:id") == Some(String::from("/v1/users/{}")));
+    assert!(grpc_method("/pricing.Pricing/Quote"));
+}
+
+#[test]
+fn routes_are_normalized() {
+    let cases: [(&str, &str); 9] = [
+        ("/v1/users/:id", "/v1/users/{}"),
+        ("https://api.example.com/v1/x?q=1#f", "/v1/x"),
+        ("HTTP://host", "/"),
+        ("/a/{id}/b/<int:x>/c", "/a/{}/b/{}/c"),
+        ("/a/${id}", "/a/{}"),
+        ("/a/%s/%d/%v", "/a/{}/{}/{}"),
+        ("  /trimmed/  ", "/trimmed"),
+        ("a//b/", "/a/b"),
+        ("/*rest", "/{}"),
+    ];
+    for (raw, want) in cases {
+        let got = normalize_route(raw.as_bytes());
+        assert!(got == Some(bytes_of(want.as_bytes())));
+    }
+    assert!(normalize_route(b"") == None);
+    assert!(normalize_route(b"/a b") == None);
+    assert!(normalize_route(b"?x") == None);
+}
+
+#[test]
+fn grpc_names() {
+    assert!(is_grpc_method(b"/pricing.Pricing/Quote"));
+    assert!(is_grpc_method(b"/a.b.c.Svc/Get"));
+    assert!(!is_grpc_method(b"/Pricing/Quote"));
+    assert!(!is_grpc_method(b"/pricing.pricing/Quote"));
+    assert!(!is_grpc_method(b"/pricing.Pricing/quote"));
+    assert!(!is_grpc_method(b"pricing.Pricing/Quote"));
+    assert!(!is_grpc_method(b"/a..b.Svc/Get"));
+    assert!(!is_grpc_method(b"/.Svc/Get"));
+}
+
+#[test]
+fn http_methods() {
+    assert!(http_method(b"get") == Some("GET"));
+    assert!(http_method(b"Patch") == Some("PATCH"));
+    assert!(http_method(b"TRACE") == Some("TRACE"));
+    assert!(http_method(b"gets") == None);
+    assert!(http_method(b"") == None);
+}
+
+#[test]
+fn manifest_kinds() {
+    assert!(manifest_kind("Cargo.toml") == Some("cargo"));
+    assert!(manifest_kind("crates/a/Cargo.toml") == Some("cargo"));
+    assert!(manifest_kind("package.json") == Some("npm"));
+    assert!(manifest_kind("pyproject.toml") == Some("pyproject"));
+    assert!(manifest_kind("setup.cfg") == Some("setup.cfg"));
+    assert!(manifest_kind("go.mod") == Some("go.mod"));
+    assert!(manifest_kind("a/pom.xml") == Some("pom"));
+    assert!(manifest_kind("Gemfile") == Some("gemfile"));
+    assert!(manifest_kind("src/App.csproj") == Some("csproj"));
+    assert!(manifest_kind("a.gemspec") == Some("gemspec"));
+    assert!(manifest_kind("requirements.txt") == Some("requirements"));
+    assert!(manifest_kind("requirements-dev.txt") == Some("requirements"));
+    assert!(manifest_kind("dev-requirements.txt") == Some("requirements"));
+    assert!(manifest_kind("requirements/base.txt") == Some("requirements"));
+    assert!(manifest_kind("notes.txt") == None);
+    assert!(manifest_kind("Cargo.lock") == None);
+    assert!(manifest_kind("cargo.toml") == None);
+    assert!(manifest_kind("xCargo.toml") == None);
+    assert!(manifest_kind("") == None);
+    assert!(manifest_kind("test-requirements.txt") == Some("requirements"));
+    assert!(manifest_kind("package-lock.json") == None);
+}
+
+#[test]
+fn text_helpers() {
+    assert!(char_len(b'a') == 1);
+    assert!(char_len(0xC3) == 2);
+    assert!(char_len(0xE2) == 3);
+    assert!(char_len(0xF0) == 4);
+    assert!(ws_len(b" x", 0) == 1);
+    assert!(ws_len(b"x", 0) == 0);
+    assert!(ws_len(b"\xC2\xA0", 0) == 2);
+    assert!(ws_len(b"\xE2\x80\xA8", 0) == 3);
+    assert!(ws_len(b"\xE3\x80\x80", 0) == 3);
+    assert!(ws_len(b"\xE3\x80", 0) == 0);
+    assert!(ws_len(b"", 5) == 0);
+    assert!(trim(b" \t a b \xE3\x80\x80") == b"a b");
+    assert!(trim(b"   ") == b"");
+    assert!(eq_ignore_case(b"GeT", b"get"));
+    assert!(!eq_ignore_case(b"get", b"gets"));
+    let values: [u32; 6] = [1, 3, 3, 5, 8, 13];
+    assert!(count_le(&values, 0) == 0);
+    assert!(count_le(&values, 3) == 3);
+    assert!(count_le(&values, 4) == 3);
+    assert!(count_le(&values, 13) == 6);
+    assert!(count_le(&[], 4) == 0);
+}
+
+#[test]
+fn signatures() {
+    assert!(signature_text("fn  f(\n  a: u32,\n) -> u32 {") == String::from("fn f( a: u32, ) -> u32"));
+    assert!(signature_text("def f(x):") == String::from("def f(x)"));
+    assert!(signature_text("") == String::new());
+    let mut long = Vec::new();
+    repeat(&mut long, b"word ", 200);
+    let cut = signature_text(text_of(&long));
+    assert!(cut.len() <= 403);
+    assert!(cut.as_bytes().ends_with("…".as_bytes()));
+}
+
+#[test]
+fn kinds_as_text() {
+    assert!(SymKind::Function.as_str() == "function");
+    assert!(SymKind::Macro.as_str() == "macro");
+    assert!(SymKind::Struct.is_container());
+    assert!(!SymKind::Field.is_container());
+    assert!(RefKind::ClientUrl.as_str() == "client_url");
+    assert!(RefKind::Call < RefKind::Type);
+}
+
+// Differential tests against the twin.
+
+/// Bytes that the functions above treat specially, and some that they don't.
+const ALPHABET: [u8; 48] = [
+    b'/', b'/', b'/', b'{', b'}', b':', b'*', b'<', b'>', b'$', b'%', b's', b'd', b'v',
+    b'?', b'#', b'.', b' ', b'\t', b'\n', b'\r', b'a', b'Z', b'_', b'0', b'(', b')',
+    b'[', b']', b';', b'=', b'P', b'h', b't', b'p', b'-', b'r', b'e', b'q', b'x',
+    0xC2, 0xA0, 0x85, 0xE2, 0x80, 0xA8, 0xE3, 0x7F,
+];
+
+/// A pseudo-random generator, the same on every run.
+fn next(state: &mut u64) -> u64 {
+    *state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    *state >> 33
+}
+
+/// An input of up to `max` bytes, drawn from [`ALPHABET`].
+fn input(state: &mut u64, max: u64) -> Vec<u8> {
+    let bound = if max < 1000 { max + 1 } else { 1000 };
+    let len = next(state) % bound;
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < len {
+        let pick = (next(state) % 48) as usize;
+        out.push(ALPHABET[pick]);
+        k += 1;
+    }
+    out
+}
+
+/// Hand-picked texts for the route and signature functions.
+const TEXTS: [&str; 40] = [
+    "", "/", "//", "/{}", "/{}/{}", "{}", "/v1/users/{}", "/v1/users/42", "/v1/users",
+    "/v1/orders/{}", "/a/", "a/b", "/:id", "/*", "https://h/x", "http://h", "HTTPS://H/A?b",
+    "/a?b#c", "#", "?", " /a ", "/a b", "/a\u{0}", "/a\u{85}", "/a\u{a0}b", "/x/<a<b>>/y",
+    "/x/{a{b}}/y", "/x/{unclosed", "/%s%d", "/${a}/b", "/pricing.Pricing/Quote",
+    "/a.b.Svc/Get", "/Pricing/Quote", "/a..b.S/M", "fn f(a: u32) -> u32 {", "def f(x):",
+    "x =", "  spaced   out  ", "é ü \u{2028} \u{3000} end", "Cargo.toml",
+];
+
+#[test]
+#[unconfined]
+fn same_limits_as_the_twin() {
+    let mut state: u64 = 1;
+    let mut k = 0;
+    while k < 3000 {
+        let bytes = input(&mut state, 64);
+        assert!(nests_too_deep(&bytes) == exo_syntax::nests_too_deep(&bytes));
+        assert!(has_very_long_lines(&bytes) == exo_syntax::has_very_long_lines(&bytes));
+        k += 1;
+    }
+    // Long contents near the limits: many brackets, long lines, high means.
+    let pieces: [&[u8]; 6] = [b"(", b"<", b"{<", b"x", b"xxxxxxxxx\n", b"((;<<"];
+    for piece in pieces {
+        for n in [0usize, 1, 2499, 5000, 5001, 5002, 9000] {
+            let mut bytes = Vec::new();
+            repeat(&mut bytes, piece, n);
+            assert!(nests_too_deep(&bytes) == exo_syntax::nests_too_deep(&bytes));
+            assert!(has_very_long_lines(&bytes) == exo_syntax::has_very_long_lines(&bytes));
+        }
+    }
+    for len in [4095usize, 4096, 4097] {
+        for per in [199usize, 200, 201] {
+            let mut bytes = Vec::new();
+            let mut written = 0;
+            while written < len {
+                bytes.push(if per > 0 && written % per == per - 1 { b'\n' } else { b'x' });
+                written += 1;
+            }
+            assert!(has_very_long_lines(&bytes) == exo_syntax::has_very_long_lines(&bytes));
+        }
+    }
+}
+
+/// Every check of one text, and of the pair it makes with `other`.
+#[unconfined]
+fn same_as_the_twin(text: &str, other: &str) {
+    assert!(normalized_route(text) == exo_syntax::normalized_route(text));
+    assert!(route_is_specific(text) == exo_syntax::route_is_specific(text));
+    assert!(routes_match(text, other) == exo_syntax::routes_match(text, other));
+    assert!(grpc_method(text) == exo_syntax::grpc_method(text));
+    assert!(signature_text(text) == exo_syntax::signature_text(text));
+    assert!(manifest_kind(text) == exo_syntax::manifest_kind(text));
+}
+
+#[test]
+#[unconfined]
+fn same_texts_as_the_twin() {
+    for a in TEXTS {
+        for b in TEXTS {
+            same_as_the_twin(a, b);
+        }
+    }
+    let mut state: u64 = 7;
+    let mut k = 0;
+    while k < 4000 {
+        let one = input(&mut state, 24);
+        let two = input(&mut state, 24);
+        // Only UTF-8 inputs are texts.
+        if let Ok(a) = core::str::from_utf8(&one) {
+            if let Ok(b) = core::str::from_utf8(&two) {
+                same_as_the_twin(a, b);
+            }
+        }
+        k += 1;
+    }
+    // Routes built from segments, so that pairs often match.
+    let segments: [&str; 6] = ["/a", "/{}", "/b", "/", "/:x", "/{}/"];
+    let mut state: u64 = 3;
+    let mut k = 0;
+    while k < 2000 {
+        let mut one = String::new();
+        let mut two = String::new();
+        let n = next(&mut state) % 4;
+        let mut j = 0;
+        while j < n {
+            one.push_str(segments[(next(&mut state) % 6) as usize]);
+            two.push_str(segments[(next(&mut state) % 6) as usize]);
+            j += 1;
+        }
+        same_as_the_twin(one.as_str(), two.as_str());
+        k += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn same_long_signatures_as_the_twin() {
+    let words: [&str; 5] = ["word ", "é", "\u{2028}", "ab\n\n", "…"];
+    for word in words {
+        for n in [99usize, 100, 133, 134, 200, 401, 402] {
+            let mut text = String::new();
+            let mut k = 0;
+            while k < n {
+                text.push_str(word);
+                k += 1;
+            }
+            assert!(signature_text(text.as_str()) == exo_syntax::signature_text(text.as_str()));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn same_kinds_as_the_twin() {
+    let syms: [(SymKind, exo_syntax::SymKind); 13] = [
+        (SymKind::Function, exo_syntax::SymKind::Function),
+        (SymKind::Method, exo_syntax::SymKind::Method),
+        (SymKind::Class, exo_syntax::SymKind::Class),
+        (SymKind::Struct, exo_syntax::SymKind::Struct),
+        (SymKind::Enum, exo_syntax::SymKind::Enum),
+        (SymKind::Interface, exo_syntax::SymKind::Interface),
+        (SymKind::Trait, exo_syntax::SymKind::Trait),
+        (SymKind::Module, exo_syntax::SymKind::Module),
+        (SymKind::Type, exo_syntax::SymKind::Type),
+        (SymKind::Const, exo_syntax::SymKind::Const),
+        (SymKind::Var, exo_syntax::SymKind::Var),
+        (SymKind::Field, exo_syntax::SymKind::Field),
+        (SymKind::Macro, exo_syntax::SymKind::Macro),
+    ];
+    for (ours, theirs) in syms {
+        assert!(ours.as_str() == theirs.as_str());
+        assert!(ours.is_container() == theirs.is_container());
+    }
+    let refs: [(RefKind, exo_syntax::RefKind); 5] = [
+        (RefKind::Call, exo_syntax::RefKind::Call),
+        (RefKind::ClientUrl, exo_syntax::RefKind::ClientUrl),
+        (RefKind::Import, exo_syntax::RefKind::Import),
+        (RefKind::Route, exo_syntax::RefKind::Route),
+        (RefKind::Type, exo_syntax::RefKind::Type),
+    ];
+    for (ours, theirs) in refs {
+        assert!(ours.as_str() == theirs.as_str());
+    }
+    assert!(crate::MAX_PARSE_BYTES == exo_syntax::MAX_PARSE_BYTES);
+    assert!(MAX_NESTING == exo_syntax::MAX_NESTING);
+    assert!(MAX_LINE_BYTES == exo_syntax::MAX_LINE_BYTES);
+    assert!(MAX_MEAN_LINE_BYTES == exo_syntax::MAX_MEAN_LINE_BYTES);
+    assert!(MEAN_LINE_MIN_BYTES == exo_syntax::MEAN_LINE_MIN_BYTES);
+    assert!(crate::MAX_SIGNATURE_BYTES == exo_syntax::MAX_SIGNATURE_BYTES);
+}

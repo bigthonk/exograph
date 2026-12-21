@@ -1,0 +1,20 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from text.TextBytes use bytes
+from Rattle.exo_syntax_rt.specs.Text use eq_ignore_case
+
+-- Twins of `src/route.rt`.
+
+-- The method `m` (upper case) if `name` spells it in any case, else what `rest` gives.
+abbrev pub method_or : List ℕ → List ℕ → Option (List ℕ) → Option (List ℕ)
+method_or m name rest = cond (eq_ignore_case m name) (Some m) rest
+
+-- The HTTP method that `name` spells, in the twin's order of METHODS.
+abbrev pub http_method : List ℕ → Option (List ℕ)
+http_method name =
+    method_or (bytes "GET") name (method_or (bytes "PUT") name (method_or (bytes "POST") name
+      (method_or (bytes "DELETE") name (method_or (bytes "OPTIONS") name (method_or (bytes "HEAD") name
+        (method_or (bytes "PATCH") name (method_or (bytes "TRACE") name None)))))))

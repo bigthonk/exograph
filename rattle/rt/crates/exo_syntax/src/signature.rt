@@ -1,0 +1,86 @@
+//! Signature text, from `signature_of` in `text.rs` of the Rust twin.
+
+use crate::text::{char_len, sub, ws_len, MAX_SIGNATURE_BYTES};
+
+ghost { from native.List use get_or };
+
+/// Collapses white space, drops one trailing `:`, `{` or `=`, and cuts at
+/// [`MAX_SIGNATURE_BYTES`], at a character boundary, ending with `…` when cut.
+#[total]
+pub fn signature_text(raw: &str) -> String
+    ensures { length result ≤ 403 }
+{
+    let (out, cut) = signature_bytes(raw.as_bytes());
+    let mut text = match String::from_utf8(out) {
+        Ok(text) => text,
+        Err(_) => String::new(),
+    };
+    if cut {
+        text.push_str("…");
+    }
+    text
+}
+
+/// The bytes of [`signature_text`], at most [`MAX_SIGNATURE_BYTES`], and whether they
+/// were cut (then `…` follows).
+#[total]
+fn signature_bytes(src: &[u8]) -> (Vec<u8>, bool)
+    ensures { length result.0 ≤ 400 }
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut cut = false;
+    let mut in_word = false;
+    let mut i = 0;
+    'chars: while i < src.len() {
+        let ws = ws_len(src, i);
+        if ws > 0 {
+            in_word = false;
+            i += ws;
+            continue 'chars;
+        }
+        // The twin pushes the space first and then sees whether the character fits;
+        // a space that is followed by no character is dropped again when cut, so
+        // checking both first gives the same bytes.
+        let space = if !in_word && !out.is_empty() { 1 } else { 0 };
+        in_word = true;
+        let len = char_len(src[i]);
+        if out.len() + space + len > MAX_SIGNATURE_BYTES {
+            cut = true;
+            break 'chars;
+        }
+        if space == 1 {
+            out.push(b' ');
+        }
+        let piece = sub(src, i, i + len);
+        for &byte in piece {
+            out.push(byte);
+        }
+        i += len;
+    }
+    if cut {
+        drop_trailing_spaces(&mut out);
+        return (out, true);
+    }
+    let last = match out.last() {
+        Some(&byte) => byte,
+        None => 0,
+    };
+    if last == b':' || last == b'{' || last == b'=' {
+        out.pop();
+        drop_trailing_spaces(&mut out);
+    }
+    (out, false)
+}
+
+#[total]
+fn drop_trailing_spaces(out: &mut Vec<u8>)
+    ensures { length out.new ≤ length out.old }
+{
+    'spaces: loop {
+        match out.last() {
+            Some(&b' ') => {}
+            _ => break 'spaces,
+        }
+        out.pop();
+    }
+}

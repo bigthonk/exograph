@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "exo_syntax_rt",
+    deps = ["@rattle//library/std"],
+    test_deps = ["//rust/crates/exo_syntax"],
+    visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "exo_syntax_rt_test",
+    size = "medium",
+    crate = ":exo_syntax_rt",
+)

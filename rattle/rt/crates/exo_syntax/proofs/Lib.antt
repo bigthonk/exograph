@@ -1,0 +1,82 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use drop_of_length-le, elements, lengths, get_elem?, get_elem?-eq-get_or, get_or
+from std.List use append-nil, append_assoc
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_syntax_rt.specs use eq_ignore_case
+from Rattle.exo_syntax_rt.crate.needs use
+    text-eq_ignore_case-returns-then-len-len-goal, text-count_le-loop-lo-preserved-goal
+
+-- Lemmas on the specs, which cite no goal.
+
+pub eic-false : (a b : List ℕ) → length a ≢ length b → eq_ignore_case a b ≡ false
+eic-false [] [] ne = absurd (ne refl)
+eic-false [] (_ ∷ _) _ = refl
+eic-false (_ ∷ _) [] _ = refl
+eic-false (x ∷ xs) (y ∷ ys) ne =
+    let rest : eq_ignore_case xs ys ≡ false = eic-false xs ys (λ e. ne (grind (e))) in
+    grind (rest)
+
+pub elem-get_or : (l : List ℕ) (i v : ℕ) → get_elem? l i ≡ Some v → get_or l i 0 ≡ v
+elem-get_or l i v e =
+    let lt : i < length l = at_bound l i e in
+    let at : get_elem? l i ≡ Some (get_or l i 0) = get_elem?-eq-get_or l 0 lt in
+    grind (at, e)
+
+pub ruleset default_tactic = (with_elements, elements, lengths, drop_next, drop_of_length-le, append-nil, append_assoc)
+
+-- Answers.
+
+pub text-eq_ignore_case-returns-then-len-len {𝓁} : text-eq_ignore_case-returns-then-len-len-goal {𝓁}
+text-eq_ignore_case-returns-then-len-len known =
+    let ne : length known.args.a.now ≢ length known.args.b.now =
+        λ e. known.if-len-len.is (grind (e, known.len.ensures.value, known.len-2.ensures.value)) in
+    sym (eic-false known.args.a.now known.args.b.now ne)
+
+pub text-count_le-loop-lo-preserved {𝓁} : text-count_le-loop-lo-preserved-goal {𝓁}
+text-count_le-loop-lo-preserved known =
+    let inv = known.loop-lo.invariant in
+    let at_mid : get_or known.args.values.now known.mid.result 0 ≡ known.element-values.value =
+        elem-get_or known.args.values.now known.mid.result known.element-values.value known.element-values.is in
+    let mid_lt : known.mid.result < length known.args.values.now =
+        at_bound known.args.values.now known.mid.result known.element-values.is in
+    let mid_ge : known.loop-lo.lo ≤ known.mid.result = omega (known.mid.is) in
+    let mid_hi : known.mid.result < known.loop-lo.hi = omega (known.mid.is, known.loop-lo-test.is) in
+    elim known.if-values-x.branch [
+      inl way ↦
+        ( omega (way.hi-is, way.lo-is, way.lo.is, mid_hi),
+          omega (way.hi-is, inv.1),
+          λ j lt.
+            let cases : (j < known.loop-lo.lo) ⊎ (known.loop-lo.lo ≤ j) = omega in
+            elim cases [
+              inl l ↦ inv.2 j l
+            | inr g ↦
+                let le : j ≤ known.mid.result = omega (lt, way.lo-is, way.lo.is) in
+                let s = known.requires j known.mid.result le mid_lt in
+                omega (s, at_mid, way.if-values-x.is)
+            ],
+          λ j ge lt. inv.3 j (omega (ge, way.hi-is)) lt )
+    | inr way ↦
+        ( omega (way.hi-is, way.lo-is, mid_ge),
+          omega (way.hi-is, mid_lt),
+          λ j lt. inv.2 j (omega (lt, way.lo-is)),
+          λ j ge lt.
+            let cases : (j < known.loop-lo.hi) ⊎ (known.loop-lo.hi ≤ j) = omega in
+            elim cases [
+              inl l ↦
+                let le : known.mid.result ≤ j = omega (ge, way.hi-is) in
+                let s = known.requires known.mid.result j le lt in
+                omega (s, at_mid, way.if-values-x.is)
+            | inr g ↦ inv.3 j g lt
+            ] )
+    ]
