@@ -8,9 +8,10 @@ from native.List use
     drop, drop_of_length-le, get_elem?, get_elem?-eq-get_or as get_elem_get_or, length, length-set
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from RattleDescriptions.Calls use ThisCall
-from RattleGenerated.Prelude use Bool, false, true
+from RattleGenerated.Prelude use Bool, None, Option, cond, false, true
 from Rattle.alloc.contracts {𝓁} use alloc-impl-Allocator-for-Global-members
 from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
 from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
 from Rattle.std.specs.Collections.BTree use both_now
 from Rattle.std.specs.Collections.Walking use Reads
@@ -36,7 +37,8 @@ from Rattle.exo_config_rt.crate.needs use
     value-impl-Drop-for-Table-drop-drop-value-entries-ends-goal
 from Rattle.exo_config_rt.specs use
     ArrayWithin, EntriesWithin, EntryEmpty, EntryString, ItemEmpty, ItemString, ItemsWithin, KeyString, KeyUnset, TableWithin, ValueWithin, entries_cons,
-    fetch_key, hosted_key, index_key, organisation_key, VString, VInteger, VFloat, VBoolean, VDatetime, VArray, VTable, items_cons, make_entry, make_item,
+    fetch_key, hosted_key, index_key, organisation_key, commit_seconds_key, entry_setting, last_of,
+    max_text_bytes_key, poll_seconds_key, VString, VInteger, VFloat, VBoolean, VDatetime, VArray, VTable, items_cons, make_entry, make_item,
     entries_of, items_of, make_array, make_table, size_entries, size_entry, size_item, size_items,
     size_array, size_table, size_value
 from std.List use IsSuffix, IsSuffix-trans, List, suffix-cons, [], ◌++◌, ◌∷◌
@@ -47,8 +49,11 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub mod Shape
 pub mod Builder
 pub mod Repos
+pub mod Digits
 pub mod Nest
 pub mod Read
+pub from Rattle.exo_config_rt.crate.proofs.Digits use
+    value-digits_value-returns-in-None-2-clause-complete, value-digits_value-returns-in-None-3-clause-complete
 pub from Rattle.exo_config_rt.crate.proofs.Nest use
     document-impl-Builder-a-next-returns-clause-nest, events-impl-Parser-a-push-returns-clause-nest
 pub from Rattle.exo_config_rt.crate.proofs.Read use
@@ -482,6 +487,35 @@ item_string_same _ _ (make_item _ (VDatetime _)) never _ = absurd never
 item_string_same _ _ (make_item _ (VArray _)) never _ = absurd never
 item_string_same _ _ (make_item _ (VTable _)) never _ = absurd never
 
+-- One more entry read: the fold over what is left goes on from the new value.
+step_setting : (name : List ℕ) (g : value-Entry-Value → Option ℕ) (acc new : Option ℕ)
+    (key : List ℕ) (entry : value-Entry-Value) (rest left all : List (List ℕ × value-Entry-Value))
+    → last_of name g None (entries_of all) ≡ last_of name g acc (entries_of left)
+    → left ≡ (key, entry) ∷ rest
+    → cond (text_eq key name) (g entry) acc ≡ new
+    → last_of name g None (entries_of all) ≡ last_of name g new (entries_of rest)
+step_setting name g acc new key entry rest left all before yielded stepped =
+    before ∙ ap (λ l. last_of name g acc (entries_of l)) yielded
+      ∙ ap (λ a. last_of name g a (entries_of rest)) stepped
+
+-- An entry of another key leaves the setting as it was.
+skip_cond : (name : List ℕ) (g : value-Entry-Value → Option ℕ) (acc : Option ℕ)
+    (key : List ℕ) (entry : value-Entry-Value)
+    → text_eq key name ≡ false → cond (text_eq key name) (g entry) acc ≡ acc
+skip_cond name g acc key entry differ = ap (λ b. cond b (g entry) acc) differ
+
+-- An entry of the key sets it.
+hit_cond : (name : List ℕ) (g : value-Entry-Value → Option ℕ) (acc : Option ℕ)
+    (key : List ℕ) (entry : value-Entry-Value)
+    → text_eq key name ≡ true → cond (text_eq key name) (g entry) acc ≡ g entry
+hit_cond name g acc key entry same = ap (λ b. cond b (g entry) acc) same
+
+-- A key that is `lit` is not a `name` that `lit` is not.
+other_key : (key lit name : List ℕ) → text_eq key lit ≡ true → text_eq lit name ≡ false
+    → text_eq key name ≡ false
+other_key key lit name same differ =
+    subst (λ k. text_eq k name ≡ false) (sym ((text_eq-eq key lit).0 same)) differ
+
 pub raw-read_config-loop-key-preserved : raw-read_config-loop-key-preserved-goal {𝓁}
 raw-read_config-loop-key-preserved known =
     let stepped = subst
@@ -496,6 +530,15 @@ raw-read_config-loop-key-preserved known =
     let tail : IsSuffix rest known.loop-key.key-iterator.left =
         subst (λ left. IsSuffix rest left) (sym yielded) (suffix-cons (key, entry) rest) in
     let suffix = IsSuffix-trans tail invariant.0 in
+    let fewer : known.loop-key.key-iterator.len ≡ known.borrow-next.new.len + 1 = stepped.1 in
+    let counted : length known.loop-key.key-iterator.left ≡ suc (length rest) = ap length yielded in
+    let exact : known.borrow-next.new.len ≡ length rest = omega only (invariant.1, fewer, counted) in
+    let same_key : known.as_str.result.now ≡ key = known.as_str.ensures.value in
+    -- The key being read is `lit`.
+    let keyed = λ (lit : List ℕ) (matched : Bool)
+        (compared : matched ≡ text_eq known.as_str.result.now lit)
+        (is_match : matched ≡ true).
+        subst (λ t. text_eq t lit ≡ true) same_key (sym compared ∙ is_match) in
     -- The key being read is the setting's, so its table is empty.
     let hit = λ (name : List ℕ) (unset : KeyUnset name (entries_of all))
         (matched : Bool)
@@ -505,29 +548,51 @@ raw-read_config-loop-key-preserved known =
         let left_unset = unset_suffix-front name front all known.loop-key.key-iterator.left joined unset in
         let head : KeyUnset name (entries_of ((key, entry) ∷ rest)) =
             subst (λ entries. KeyUnset name (entries_of entries)) yielded left_unset in
-        let same : known.as_str.result.now ≡ key = known.as_str.ensures.value in
-        let equal : text_eq key name ≡ true =
-            subst (λ text. text_eq text name ≡ true) same (sym compared ∙ is_match) in
+        let equal : text_eq key name ≡ true = keyed name matched compared is_match in
         let found : EntryEmpty entry = head.0 equal in
         let made : ItemEmpty known.fields_of-entry.item =
             subst EntryEmpty known.fields_of-entry.is found in
         made in
     -- `read_one_u64` reads an empty table as `None`: `cc` takes `Ok None ≡ Ok got` apart.
     elim known.after-if-eq-3.branch [
-  | inl way ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inl way) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inl way)) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
+  | inl way ↦
+      let named : text_eq key (115 ∷ 99 ∷ 104 ∷ 101 ∷ 109 ∷ 97 ∷ []) ≡ true = keyed (115 ∷ 99 ∷ 104 ∷ 101 ∷ 109 ∷ 97 ∷ []) _ known.eq.ensures.value way.if-eq.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (115 ∷ 99 ∷ 104 ∷ 101 ∷ 109 ∷ 97 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (115 ∷ 99 ∷ 104 ∷ 101 ∷ 109 ∷ 97 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (115 ∷ 99 ∷ 104 ∷ 101 ∷ 109 ∷ 97 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inl way) ↦
+      let named : text_eq key (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) ≡ true = keyed (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) _ way.eq-else-eq.ensures.value way.if-eq-else-eq.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inl way)) ↦
+      let named : text_eq key (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) ≡ true = keyed (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) _ way.eq-else-eq-2.ensures.value way.if-eq-else-eq-2.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
       λ name text keyed has.
         let (front, joined) = invariant.0 in
         let left_keyed = string_suffix-front organisation_key name front all known.loop-key.key-iterator.left joined keyed in
@@ -541,56 +606,159 @@ raw-read_config-loop-key-preserved known =
             subst (EntryString name) known.fields_of-entry.is (head.0 equal) in
         let read = way.read_string-then-eq.ensures.string way.in_ok-read_string-2.field-0 way.in_ok-read_string-2.is in
         let got : way.in_ok-read_string-2.field-0 ≡ text = cc (sym way.raw-organisation-is ∙ has) in
-        sym got ∙ item_string_same _ _ known.fields_of-entry.item read named)
-  | inr (inr (inr (inl way))) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inr (inr (inl way)))) ↦ (suffix,
+        sym got ∙ item_string_same _ _ known.fields_of-entry.item read named,
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inl way))) ↦
+      let named : text_eq key (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) ≡ true = keyed (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) _ way.eq-else-eq-3.ensures.value way.if-eq-else-eq-3.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inr (inl way)))) ↦
+      let named : text_eq key (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) ≡ true = keyed (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is in
+      (suffix, exact,
       λ unset. way.raw-max_text_bytes-is
         ∙ cc (sym (way.read_one_u64-max_text_bytes.ensures.empty
               (hit index_key unset _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is))
             ∙ way.in_ok-max_text_bytes.is),
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inr (inr (inr (inl way))))) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (hit_cond index_key (entry_setting max_text_bytes_key) _ key entry (keyed index_key _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is)
+            ∙ ap (entry_setting max_text_bytes_key) known.fields_of-entry.is
+            ∙ sym (way.read_one_u64-max_text_bytes.ensures.setting _ way.in_ok-max_text_bytes.is)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+      let named : text_eq key (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) ≡ true = keyed (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) _ way.eq-else-eq-5.ensures.value way.if-eq-else-eq-5.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
       λ unset. way.raw-poll_seconds-is
         ∙ cc (sym (way.read_one_u64-poll_seconds.ensures.empty
               (hit fetch_key unset _ way.eq-else-eq-5.ensures.value way.if-eq-else-eq-5.is))
             ∙ way.in_ok-poll_seconds.is),
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (hit_cond fetch_key (entry_setting poll_seconds_key) _ key entry (keyed fetch_key _ way.eq-else-eq-5.ensures.value way.if-eq-else-eq-5.is)
+            ∙ ap (entry_setting poll_seconds_key) known.fields_of-entry.is
+            ∙ sym (way.read_one_u64-poll_seconds.ensures.setting _ way.in_ok-poll_seconds.is)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+      let named : text_eq key (104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []) ≡ true = keyed (104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []) _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
       λ unset. way.raw-commit_seconds-is
         ∙ cc (sym (way.read_one_u64-commit_seconds.ensures.empty
               (hit hosted_key unset _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is))
             ∙ way.in_ok-commit_seconds.is),
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
-  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦ (suffix,
-      λ unset. way.raw-max_text_bytes-is ∙ invariant.1 unset,
-      λ unset. way.raw-poll_seconds-is ∙ invariant.2 unset,
-      λ unset. way.raw-commit_seconds-is ∙ invariant.3 unset,
-      λ name text keyed has. invariant.4 name text keyed (sym way.raw-organisation-is ∙ has))
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (hit_cond hosted_key (entry_setting commit_seconds_key) _ key entry (keyed hosted_key _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is)
+            ∙ ap (entry_setting commit_seconds_key) known.fields_of-entry.is
+            ∙ sym (way.read_one_u64-commit_seconds.ensures.setting _ way.in_ok-commit_seconds.is)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+      let named : text_eq key (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) ≡ true = keyed (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) _ way.eq-else-eq-7.ensures.value way.if-eq-else-eq-7.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+      let named : text_eq key (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) ≡ true = keyed (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) _ way.eq-else-eq-8.ensures.value way.if-eq-else-eq-8.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+      let named : text_eq key (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) ≡ true = keyed (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) _ way.eq-else-eq-9.ensures.value way.if-eq-else-eq-9.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦
+      let named : text_eq key (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) ≡ true = keyed (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) _ way.eq-else-eq-10.ensures.value way.if-eq-else-eq-10.is in
+      (suffix, exact,
+      λ unset. way.raw-max_text_bytes-is ∙ invariant.2 unset,
+      λ unset. way.raw-poll_seconds-is ∙ invariant.3 unset,
+      λ unset. way.raw-commit_seconds-is ∙ invariant.4 unset,
+      λ name text keyed has. invariant.5 name text keyed (sym way.raw-organisation-is ∙ has),
+      step_setting index_key (entry_setting max_text_bytes_key) _ _ key entry rest _ all invariant.6 yielded
+            (skip_cond index_key (entry_setting max_text_bytes_key) _ key entry (other_key key (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) index_key named refl)
+            ∙ sym way.raw-max_text_bytes-is),
+      step_setting fetch_key (entry_setting poll_seconds_key) _ _ key entry rest _ all invariant.7 yielded
+            (skip_cond fetch_key (entry_setting poll_seconds_key) _ key entry (other_key key (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) fetch_key named refl)
+            ∙ sym way.raw-poll_seconds-is),
+      step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
+            (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) hosted_key named refl)
+            ∙ sym way.raw-commit_seconds-is))
     ]
 
 -- The plain-table check `check_value`, the same steps as `value_within`.

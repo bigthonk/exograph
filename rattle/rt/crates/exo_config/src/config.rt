@@ -238,8 +238,9 @@ impl Config {
     /// `config.document` names the table the text parsed to. The contracts say what
     /// the configuration reads from it: the table is at most `TABLE_DEPTH_LIMIT` deep,
     /// a missing or empty `[index]`, `[fetch]` or `[hosted]` gives the default, and the
-    /// organisation is the string under `organisation`, on one line. The repository ids
-    /// are unique.
+    /// organisation is the string under `organisation`, on one line. Each setting is
+    /// the number its table holds (`settings`), or its default when the table is
+    /// missing or empty. The repository ids are unique.
     pub fn parse(text: &str) -> Result<Config>
         ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
         ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
@@ -254,6 +255,18 @@ impl Config {
                     → config.commit_seconds ≡ specs.default_commit_seconds)
                 × ((name : _) → specs.TableString specs.organisation_key name config.document.1
                     → config.principal ≡ name)
+        }
+        ensures settings {
+            (config : _) → result ≡ Ok config →
+                (config.max_text_bytes ≡ specs.or_default
+                    (specs.table_setting specs.index_key specs.max_text_bytes_key config.document.1)
+                    specs.default_max_text_bytes)
+                × (config.poll_seconds ≡ specs.or_default
+                    (specs.table_setting specs.fetch_key specs.poll_seconds_key config.document.1)
+                    specs.default_poll_seconds)
+                × (config.commit_seconds ≡ specs.or_default
+                    (specs.table_setting specs.hosted_key specs.commit_seconds_key config.document.1)
+                    specs.default_commit_seconds)
         }
     {
         let table = match document::parse(text) {
@@ -278,6 +291,18 @@ impl Config {
         ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
         ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
         ensures source { (config : _) → result ≡ Ok config → config.document.1 ≡ table.now }
+        ensures settings {
+            (config : _) → result ≡ Ok config →
+                (config.max_text_bytes ≡ specs.or_default
+                    (specs.table_setting specs.index_key specs.max_text_bytes_key table.now)
+                    specs.default_max_text_bytes)
+                × (config.poll_seconds ≡ specs.or_default
+                    (specs.table_setting specs.fetch_key specs.poll_seconds_key table.now)
+                    specs.default_poll_seconds)
+                × (config.commit_seconds ≡ specs.or_default
+                    (specs.table_setting specs.hosted_key specs.commit_seconds_key table.now)
+                    specs.default_commit_seconds)
+        }
         ensures organisation {
             (config : _) → result ≡ Ok config → (name : _)
                 → specs.TableString specs.organisation_key name table.now → config.principal ≡ name

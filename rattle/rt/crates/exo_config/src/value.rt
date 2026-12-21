@@ -25,6 +25,42 @@ impl Integer {
         2 <= self.radix && self.radix <= 36
     }
 
+    /// The integer as `toml` reads it into a `u64`: an `i64` first, then a `u64`. That
+    /// is a natural number up to `u64::MAX`, or `-0`, which is 0. `None` for any other
+    /// negative number, a number past `u64::MAX`, or a text that `from_str_radix`
+    /// refuses. Read here digit by digit, so that its contract can name the number.
+    pub fn to_natural(&self) -> Option<u64>
+        ensures value {
+            (v : _) → result ≡ Some v → specs.natural_of self.now.radix self.now.digits ≡ Some v
+        }
+        ensures complete {
+            (v : _) → specs.natural_of self.now.radix self.now.digits ≡ Some v → v < 18446744073709551616
+                → result ≡ Some v
+        }
+    {
+        if !self.radix_ok() {
+            return None;
+        }
+        let radix = u64::from(self.radix);
+        let bytes = self.digits.as_bytes();
+        match bytes.split_first() {
+            None => None,
+            Some((sign, rest)) => {
+                if *sign == b'+' {
+                    magnitude(rest, radix)
+                } else if *sign == b'-' {
+                    // `-0` is an `i64`, 0. A negative number is not a `u64`.
+                    match magnitude(rest, radix) {
+                        Some(0) => Some(0),
+                        _ => None,
+                    }
+                } else {
+                    digits_value(bytes, radix)
+                }
+            }
+        }
+    }
+
     pub fn to_i64(&self) -> Option<i64> {
         if !self.radix_ok() {
             return None;
@@ -64,6 +100,68 @@ impl Integer {
             Err(_) => None,
         }
     }
+}
+
+/// The value of a byte as a digit, as `char::to_digit` reads it: `0`-`9` are 0 to 9,
+/// and `a`-`z` and `A`-`Z` are 10 to 35. Any other byte is 36, a digit of no radix
+/// up to 36.
+fn digit_value(byte: u8) -> u64
+    ensures { result ≡ specs.digit_value byte }
+{
+    if byte >= b'0' && byte <= b'9' {
+        u64::from(byte - b'0')
+    } else if byte >= b'a' && byte <= b'z' {
+        u64::from(byte - b'a') + 10
+    } else if byte >= b'A' && byte <= b'Z' {
+        u64::from(byte - b'A') + 10
+    } else {
+        36
+    }
+}
+
+/// The number `digits` write in `radix`, most significant first. `None` when a byte is
+/// no digit of the radix or the number does not fit a `u64`. No digits are 0.
+fn digits_value(digits: &[u8], radix: u64) -> Option<u64>
+    ensures value { (v : _) → result ≡ Some v → specs.digits_value radix 0 digits.now ≡ Some v }
+    ensures complete {
+        (v : _) → specs.digits_value radix 0 digits.now ≡ Some v → v < 18446744073709551616 → result ≡ Some v
+    }
+{
+    let mut value: u64 = 0;
+    let mut rest = digits;
+    'digits: loop {
+        match rest.split_first() {
+            None => return Some(value),
+            Some((byte, tail)) => {
+                let digit = digit_value(*byte);
+                if digit >= radix {
+                    return None;
+                }
+                value = match value.checked_mul(radix) {
+                    Some(v) => v,
+                    None => return None,
+                };
+                value = match value.checked_add(digit) {
+                    Some(v) => v,
+                    None => return None,
+                };
+                rest = tail;
+            }
+        }
+    }
+}
+
+/// The number after a sign: at least one digit, as `from_str_radix` wants.
+fn magnitude(digits: &[u8], radix: u64) -> Option<u64>
+    ensures value { (v : _) → result ≡ Some v → specs.magnitude radix digits.now ≡ Some v }
+    ensures complete {
+        (v : _) → specs.magnitude radix digits.now ≡ Some v → v < 18446744073709551616 → result ≡ Some v
+    }
+{
+    if digits.is_empty() {
+        return None;
+    }
+    digits_value(digits, radix)
 }
 
 /// The number a float's text stands for. `None` when it is too big for an `f64`.
