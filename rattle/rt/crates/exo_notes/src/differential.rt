@@ -1774,3 +1774,336 @@ fn the_ported_lookups_agree_with_the_twin() {
     }
     rich_lookup_groups();
 }
+
+/// Two optional strings are the same text, or both absent.
+#[unconfined]
+fn same_text_opt(ours: &Option<Vec<u8>>, theirs: &Option<String>) {
+    match (ours, theirs) {
+        (Some(a), Some(b)) => assert!(bytes_eq(a, b.as_bytes())),
+        (None, None) => {}
+        _ => assert!(false),
+    }
+}
+
+/// The native tables and the twin's tables name the same rows, field by field.
+#[unconfined]
+fn same_tables(ours: &crate::tables::Tables, theirs: &twin_rows::Tables) {
+    assert!(ours.vaults.len() == theirs.vaults.len());
+    assert!(ours.notes.len() == theirs.notes.len());
+    assert!(ours.obs.len() == theirs.obs.len());
+    assert!(ours.rels.len() == theirs.rels.len());
+    assert!(ours.links.len() == theirs.links.len());
+    assert!(ours.authors.len() == theirs.authors.len());
+    assert!(ours.writes.len() == theirs.writes.len());
+    assert!(ours.reads.len() == theirs.reads.len());
+    assert!(ours.oversize.len() == theirs.oversize.len());
+
+    let vault_count = ours.vaults.len();
+    let mut i = 0usize;
+    while i < vault_count && i < ours.vaults.len() && i < theirs.vaults.len() {
+        assert!(bytes_eq(&ours.vaults[i].name, theirs.vaults[i].name.as_bytes()));
+        assert!(ours.vaults[i].rejected_authors == theirs.vaults[i].rejected_authors);
+        assert!(ours.vaults[i].ignored_writes == theirs.vaults[i].ignored_writes);
+        assert!(ours.vaults[i].unreadable == theirs.vaults[i].unreadable);
+        assert!(ours.vaults[i].skipped == theirs.vaults[i].skipped);
+        i += 1;
+    }
+
+    let note_count = ours.notes.len();
+    i = 0;
+    while i < note_count && i < ours.notes.len() && i < theirs.notes.len() {
+        let a = &ours.notes[i];
+        let b = &theirs.notes[i];
+        assert!(bytes_eq(&a.vault, b.vault.as_bytes()));
+        assert!(bytes_eq(&a.path, b.path.as_bytes()));
+        assert!(bytes_eq(&a.title, b.title.as_bytes()));
+        same_text_opt(&a.type_, &b.type_);
+        assert!(codes::layer_code(a.layer) == twin_rows::layer_code(b.layer));
+        same_text_opt(&a.author, &b.author);
+        assert!(a.lines == b.lines && a.front == b.front);
+        let mut c = 0usize;
+        while c < 32 {
+            assert!(a.checksum[c] == b.checksum[c]);
+            c += 1;
+        }
+        i += 1;
+    }
+
+    let obs_count = ours.obs.len();
+    i = 0;
+    while i < obs_count && i < ours.obs.len() && i < theirs.obs.len() {
+        let a = &ours.obs[i];
+        let b = &theirs.obs[i];
+        assert!(a.note == b.note && a.line == b.line);
+        assert!(bytes_eq(&a.line_id, b.line_id.as_bytes()));
+        assert!(bytes_eq(&a.category, b.category.as_bytes()));
+        assert!(codes::provenance_code(a.provenance) == twin_rows::provenance_code(b.provenance));
+        assert!(bytes_eq(&a.author_id, b.author_id.as_bytes()));
+        assert!(a.author_shadow == b.author_shadow);
+        same_text_opt(&a.by_date, &b.by_date);
+        same_text_opt(&a.obs_date, &b.obs_date);
+        same_text_opt(&a.valid_from, &b.valid_from);
+        same_text_opt(&a.valid_to, &b.valid_to);
+        same_text_opt(&a.write_id, &b.write_id);
+        same_text_opt(&a.unsourced, &b.unsourced);
+        assert!(a.has_evidence == b.has_evidence);
+        i += 1;
+    }
+
+    let rel_count = ours.rels.len();
+    i = 0;
+    while i < rel_count && i < ours.rels.len() && i < theirs.rels.len() {
+        let a = &ours.rels[i];
+        let b = &theirs.rels[i];
+        assert!(a.note == b.note && a.line == b.line && a.ord == b.ord);
+        assert!(bytes_eq(&a.type_, b.type_.as_bytes()));
+        assert!(bytes_eq(&a.target, b.target.as_bytes()));
+        assert!(a.to_note == b.to_note);
+        same_text_opt(&a.to_line_id, &b.to_line_id);
+        same_text_opt(&a.at, &b.at);
+        assert!(a.line_found == b.line_found);
+        i += 1;
+    }
+
+    let link_count = ours.links.len();
+    i = 0;
+    while i < link_count && i < ours.links.len() && i < theirs.links.len() {
+        let a = &ours.links[i];
+        let b = &theirs.links[i];
+        assert!(a.note == b.note && a.line == b.line && a.ord == b.ord);
+        assert!(bytes_eq(&a.repo, b.repo.as_bytes()));
+        assert!(a.repo_known == b.repo_known);
+        assert!(bytes_eq(&a.path, b.path.as_bytes()));
+        same_text_opt(&a.fragment, &b.fragment);
+        assert!(bytes_eq(&a.commit, b.commit.as_bytes()));
+        assert!(bytes_eq(&a.raw, b.raw.as_bytes()));
+        i += 1;
+    }
+
+    let author_count = ours.authors.len();
+    i = 0;
+    while i < author_count && i < ours.authors.len() && i < theirs.authors.len() {
+        let a = &ours.authors[i];
+        let b = &theirs.authors[i];
+        assert!(bytes_eq(&a.vault, b.vault.as_bytes()));
+        assert!(bytes_eq(&a.id, b.id.as_bytes()));
+        assert!(a.shadow == b.shadow);
+        assert!(codes::kind_code(a.kind) == twin_rows::kind_code(b.kind));
+        assert!(bytes_eq(&a.actor, b.actor.as_bytes()));
+        assert!(bytes_eq(&a.chain, b.chain.as_bytes()));
+        assert!(bytes_eq(&a.owners, b.owners.as_bytes()));
+        assert!(codes::identity_trust_code(a.identity_trust) == twin_rows::identity_trust_code(b.identity_trust));
+        same_text_opt(&a.model, &b.model);
+        assert!(codes::trust_code(a.model_trust) == twin_rows::trust_code(b.model_trust));
+        same_text_opt(&a.harness, &b.harness);
+        assert!(codes::trust_code(a.harness_trust) == twin_rows::trust_code(b.harness_trust));
+        assert!(codes::origin_code(a.origin) == twin_rows::origin_code(b.origin));
+        i += 1;
+    }
+
+    let write_count = ours.writes.len();
+    i = 0;
+    while i < write_count && i < ours.writes.len() && i < theirs.writes.len() {
+        let a = &ours.writes[i];
+        let b = &theirs.writes[i];
+        assert!(bytes_eq(&a.vault, b.vault.as_bytes()));
+        assert!(bytes_eq(&a.id, b.id.as_bytes()));
+        assert!(bytes_eq(&a.author_id, b.author_id.as_bytes()));
+        assert!(bytes_eq(&a.session, b.session.as_bytes()));
+        assert!(a.time == b.time);
+        assert!(bytes_eq(&a.note_path, b.note_path.as_bytes()));
+        assert!(a.n_lines == b.n_lines);
+        i += 1;
+    }
+
+    let read_count = ours.reads.len();
+    i = 0;
+    while i < read_count && i < ours.reads.len() && i < theirs.reads.len() {
+        let a = &ours.reads[i];
+        let b = &theirs.reads[i];
+        assert!(bytes_eq(&a.vault, b.vault.as_bytes()));
+        assert!(bytes_eq(&a.write_id, b.write_id.as_bytes()));
+        assert!(a.ord == b.ord);
+        assert!(codes::read_kind_code(a.kind) == b.kind.code());
+        assert!(bytes_eq(&a.target, b.target.as_bytes()));
+        same_text_opt(&a.pin, &b.pin);
+        same_text_opt(&a.note_vault, &b.note_vault);
+        i += 1;
+    }
+
+    let over_count = ours.oversize.len();
+    i = 0;
+    while i < over_count && i < ours.oversize.len() && i < theirs.oversize.len() {
+        assert!(bytes_eq(&ours.oversize[i].0, theirs.oversize[i].0.as_bytes()));
+        assert!(bytes_eq(&ours.oversize[i].1, theirs.oversize[i].1.as_bytes()));
+        i += 1;
+    }
+}
+
+/// Both table seals refuse, and the message is the same bytes.
+#[unconfined]
+fn tables_refuse_alike(ours: &crate::tables::Tables, theirs: &twin_rows::Tables) {
+    match (ours.seal(), theirs.seal()) {
+        (Err(a), Err(b)) => assert!(bytes_eq(&a, b.as_bytes())),
+        _ => assert!(false),
+    }
+}
+
+/// `tables` of a decoded index matches the twin's, sealing those tables gives the
+/// file back, and a row that names a missing vault, write, author or note is refused
+/// with the twin's message.
+#[unconfined]
+fn tables_agree(bytes: &[u8]) {
+    let twin = match twin_codec::decode(bytes) {
+        Ok(index) => index,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let ours = match crate::codec::decode(bytes) {
+        Ok(index) => index,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let twin_tables = twin.tables();
+    let ours_tables = ours.tables();
+    same_tables(&ours_tables, &twin_tables);
+
+    let sealed = match ours_tables.seal() {
+        Ok(index) => index,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let again = crate::codec::encode(&sealed);
+    assert!(bytes_eq(&again, bytes));
+    let twin_sealed = match twin_tables.seal() {
+        Ok(index) => index,
+        Err(_) => {
+            assert!(false);
+            return;
+        }
+    };
+    let twin_again = twin_codec::encode(&twin_sealed);
+    assert!(bytes_eq(&again, &twin_again));
+    same_rows(&sealed, &twin_sealed);
+
+    let mut broken = ours.tables();
+    let mut twin_broken = twin.tables();
+    if broken.notes.len() >= 1 && twin_broken.notes.len() >= 1 {
+        assert!(broken.notes.len() >= 1 && twin_broken.notes.len() >= 1);
+        broken.notes[0].vault = b"no\"such\tvault\x7f\0".to_vec();
+        twin_broken.notes[0].vault = "no\"such\tvault\u{7f}\0".to_string();
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+    broken = ours.tables();
+    twin_broken = twin.tables();
+    if broken.reads.len() >= 1 && twin_broken.reads.len() >= 1 {
+        assert!(broken.reads.len() >= 1 && twin_broken.reads.len() >= 1);
+        broken.reads[0].write_id = b"no-such-write".to_vec();
+        twin_broken.reads[0].write_id = "no-such-write".to_string();
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+    broken = ours.tables();
+    twin_broken = twin.tables();
+    if broken.obs.len() >= 1 && twin_broken.obs.len() >= 1 {
+        assert!(broken.obs.len() >= 1 && twin_broken.obs.len() >= 1);
+        broken.obs[0].author_id = b"no-such-author".to_vec();
+        twin_broken.obs[0].author_id = "no-such-author".to_string();
+        tables_refuse_alike(&broken, &twin_broken);
+
+        broken = ours.tables();
+        twin_broken = twin.tables();
+        assert!(broken.obs.len() >= 1 && twin_broken.obs.len() >= 1);
+        broken.obs[0].write_id = Some(b"no-such-write".to_vec());
+        twin_broken.obs[0].write_id = Some("no-such-write".to_string());
+        tables_refuse_alike(&broken, &twin_broken);
+
+        broken = ours.tables();
+        twin_broken = twin.tables();
+        assert!(broken.obs.len() >= 1 && twin_broken.obs.len() >= 1);
+        let note_count = broken.notes.len();
+        assert!(note_count <= 4294967295);
+        broken.obs[0].note = note_count as u32;
+        twin_broken.obs[0].note = note_count as u32;
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+    broken = ours.tables();
+    twin_broken = twin.tables();
+    if broken.authors.len() >= 1 && twin_broken.authors.len() >= 1 {
+        assert!(broken.authors.len() >= 1 && twin_broken.authors.len() >= 1);
+        broken.authors[0].vault = b"no-such-vault".to_vec();
+        twin_broken.authors[0].vault = "no-such-vault".to_string();
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+    broken = ours.tables();
+    twin_broken = twin.tables();
+    if broken.writes.len() >= 1 && twin_broken.writes.len() >= 1 {
+        assert!(broken.writes.len() >= 1 && twin_broken.writes.len() >= 1);
+        broken.writes[0].vault = b"no-such-vault".to_vec();
+        twin_broken.writes[0].vault = "no-such-vault".to_string();
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+    broken = ours.tables();
+    twin_broken = twin.tables();
+    if broken.oversize.len() >= 1 && twin_broken.oversize.len() >= 1 {
+        assert!(broken.oversize.len() >= 1 && twin_broken.oversize.len() >= 1);
+        broken.oversize[0].0 = b"no-such-vault".to_vec();
+        twin_broken.oversize[0].0 = "no-such-vault".to_string();
+        tables_refuse_alike(&broken, &twin_broken);
+    }
+}
+
+#[test]
+#[unconfined]
+fn tables_round_trip_and_refusals_agree_with_the_twin() {
+    let files = twin_indexes();
+    for bytes in &files {
+        tables_agree(bytes);
+    }
+    tables_agree(&rich_index());
+    duplicate_vaults_are_refused_alike();
+}
+
+/// Two vaults with the same name. `Index::seal` refuses the rows, and both seals
+/// give that refusal. A decoded index has no duplicate vault, so this case is
+/// built by hand. Last-match and first-match cannot change a seal that succeeds:
+/// a second row with the same key fails the order check.
+#[unconfined]
+fn duplicate_vaults_are_refused_alike() {
+    let mut ours = crate::tables::Tables::empty();
+    ours.vaults.push(crate::tables::TVault {
+        name: b"org".to_vec(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    ours.vaults.push(crate::tables::TVault {
+        name: b"org".to_vec(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    let mut theirs = twin_rows::Tables::default();
+    theirs.vaults.push(twin_rows::TVault {
+        name: "org".to_string(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    theirs.vaults.push(twin_rows::TVault {
+        name: "org".to_string(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    tables_refuse_alike(&ours, &theirs);
+}

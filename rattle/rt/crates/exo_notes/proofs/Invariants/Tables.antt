@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Tables {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.exo_notes_rt.crate.given {𝓁} as given
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from native.List use length
+
+abbrev pub tables-copy_bytes : given.tables-copy_bytes-given
+tables-copy_bytes = record {
+  loop-i = λ now. (now.i ≤ length now.s.now) × (length now.out ≡ now.i);
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub tables-append_bytes : given.tables-append_bytes-given
+tables-append_bytes = record {
+  loop-i = λ now. now.i ≤ length now.s.now;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub tables-push_debug : given.tables-push_debug-given
+tables-push_debug = record {
+  loop-i = λ now. now.i ≤ length now.s.now;
+  loop-i-measure = λ now. length now.s - now.i;
+}
+
+abbrev pub tables-seen_has : given.tables-seen_has-given
+tables-seen_has = record {
+  loop-i = λ now. now.i ≤ length now.seen.now;
+  loop-i-measure = λ now. length now.seen - now.i;
+}
+
+abbrev pub tables-vault_of : given.tables-vault_of-given
+tables-vault_of = record {
+  loop-i = λ now. (now.i ≤ length now.vaults.now) × (length now.vaults.now < 4294967295);
+  loop-i-measure = λ now. length now.vaults - now.i;
+}
+
+abbrev pub tables-write_of : given.tables-write_of-given
+tables-write_of = record {
+  loop-i = λ now. (now.i ≤ length now.writes.now) × (length now.writes.now < 4294967295);
+  loop-i-measure = λ now. length now.writes - now.i;
+}
+
+abbrev pub tables-author_of : given.tables-author_of-given
+tables-author_of = record {
+  loop-i = λ now. (now.i ≤ length now.authors.now) × (length now.authors.now < 4294967295);
+  loop-i-measure = λ now. length now.authors - now.i;
+}
+
+abbrev pub tables-sort_seen : given.tables-sort_seen-given
+tables-sort_seen = record {
+  loop-i = λ now. (now.i ≤ length now.seen.old) × (length now.seen.old ≡ length now.args.seen.old);
+  loop-i-measure = λ now. length now.seen - now.i;
+  loop-j = λ now.
+      (now.j ≤ now.i)
+      × (now.i < length now.seen.old)
+      × (length now.seen.old ≡ length now.args.seen.old);
+  loop-j-measure = λ now. now.j;
+}
+
+abbrev pub tables-collect_strings : given.tables-collect_strings-given
+tables-collect_strings = record {
+  loop-i = λ now. now.i ≤ length now.tables.now.vaults;
+  loop-i-measure = λ now. length now.tables.vaults - now.i;
+  loop-i-2 = λ now. now.i ≤ length now.tables.now.notes;
+  loop-i-2-measure = λ now. length now.tables.notes - now.i;
+  loop-i-3 = λ now. now.i ≤ length now.tables.now.obs;
+  loop-i-3-measure = λ now. length now.tables.obs - now.i;
+  loop-i-4 = λ now. now.i ≤ length now.tables.now.rels;
+  loop-i-4-measure = λ now. length now.tables.rels - now.i;
+  loop-i-5 = λ now. now.i ≤ length now.tables.now.links;
+  loop-i-5-measure = λ now. length now.tables.links - now.i;
+  loop-i-6 = λ now. now.i ≤ length now.tables.now.authors;
+  loop-i-6-measure = λ now. length now.tables.authors - now.i;
+  loop-i-7 = λ now. now.i ≤ length now.tables.now.writes;
+  loop-i-7-measure = λ now. length now.tables.writes - now.i;
+  loop-i-8 = λ now. now.i ≤ length now.tables.now.reads;
+  loop-i-8-measure = λ now. length now.tables.reads - now.i;
+  loop-i-9 = λ now. now.i ≤ length now.tables.now.oversize;
+  loop-i-9-measure = λ now. length now.tables.oversize - now.i;
+}
+
+abbrev pub tables-from_index : given.tables-from_index-given
+tables-from_index = record {
+  loop-i = λ now. now.i ≤ length now.vaults.now;
+  loop-i-measure = λ now. length now.vaults - now.i;
+  loop-i-2 = λ now. now.i ≤ length now.notes.now;
+  loop-i-2-measure = λ now. length now.notes - now.i;
+  loop-i-3 = λ now. now.i ≤ length now.obs.now;
+  loop-i-3-measure = λ now. length now.obs - now.i;
+  loop-i-4 = λ now. now.i ≤ length now.rels.now;
+  loop-i-4-measure = λ now. length now.rels - now.i;
+  loop-i-5 = λ now. now.i ≤ length now.links.now;
+  loop-i-5-measure = λ now. length now.links - now.i;
+  loop-i-6 = λ now. now.i ≤ length now.authors.now;
+  loop-i-6-measure = λ now. length now.authors - now.i;
+  loop-i-7 = λ now. now.i ≤ length now.writes.now;
+  loop-i-7-measure = λ now. length now.writes - now.i;
+  loop-i-8 = λ now. now.i ≤ length now.reads.now;
+  loop-i-8-measure = λ now. length now.reads - now.i;
+  loop-i-9 = λ now. now.i ≤ length now.oversize.now;
+  loop-i-9-measure = λ now. length now.oversize - now.i;
+}
+
+abbrev pub tables-impl-Tables-seal : given.tables-impl-Tables-seal-given
+tables-impl-Tables-seal = record {
+  loop-i = λ now. now.i ≤ length now.self.now.vaults;
+  loop-i-measure = λ now. length now.self.vaults - now.i;
+  loop-i-2 = λ now. now.i ≤ length now.self.now.notes;
+  loop-i-2-measure = λ now. length now.self.notes - now.i;
+  loop-i-3 = λ now. now.i ≤ length now.self.now.authors;
+  loop-i-3-measure = λ now. length now.self.authors - now.i;
+  loop-i-4 = λ now. now.i ≤ length now.self.now.writes;
+  loop-i-4-measure = λ now. length now.self.writes - now.i;
+  loop-i-5 = λ now. now.i ≤ length now.self.now.reads;
+  loop-i-5-measure = λ now. length now.self.reads - now.i;
+  loop-i-6 = λ now. now.i ≤ length now.self.now.obs;
+  loop-i-6-measure = λ now. length now.self.obs - now.i;
+  loop-i-7 = λ now. now.i ≤ length now.self.now.rels;
+  loop-i-7-measure = λ now. length now.self.rels - now.i;
+  loop-i-8 = λ now. now.i ≤ length now.self.now.links;
+  loop-i-8-measure = λ now. length now.self.links - now.i;
+  loop-i-9 = λ now. now.i ≤ length now.self.now.oversize;
+  loop-i-9-measure = λ now. length now.self.oversize - now.i;
+}

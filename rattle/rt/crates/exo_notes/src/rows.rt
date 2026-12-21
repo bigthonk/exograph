@@ -1275,6 +1275,12 @@ impl Index {
             &self.links_by_repo[a..b]
         }
     }
+
+    /// The rows with their strings: the inverse of `Tables::seal`.
+    #[total]
+    pub fn tables(&self) -> crate::tables::Tables {
+        crate::tables::from_index(self)
+    }
 }
 
 /// True when `name` parses as a vault id (canonical or not).

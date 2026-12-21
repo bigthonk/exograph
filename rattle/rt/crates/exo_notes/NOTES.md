@@ -6,9 +6,10 @@ plain Rattle with contracts, AnTT specs and proofs. The twin is
 target runs this crate's tests next to it, and the differential tests check that the
 two give the same answers.
 
-This slice adds the remaining index lookups. The first slice (PR #37) covered codes,
-integers, FNV-1a, the string table, the header, and drift spans. PR #65 added the row
-arrays, `Index::seal`, and the rest of `codec::encode` and `codec::decode`.
+This slice adds `Tables`, `Tables::seal` and `Index::tables`. The first slice (PR #37)
+covered codes, integers, FNV-1a, the string table, the header, and drift spans. PR #65
+added the row arrays, `Index::seal`, and the rest of `codec::encode` and
+`codec::decode`. PR #71 added the remaining index lookups.
 
 ## What is here
 
@@ -18,7 +19,8 @@ arrays, `Index::seal`, and the rest of `codec::encode` and `codec::decode`.
 | `src/bytes.rt` | little-endian `u32`/`u64` written and read, FNV-1a 64 | `codec.rs` (`put_*`, `get_*`), `exo_text::run::fnv1a` |
 | `src/strings.rt` | `Strings`, the string table: `from_sorted`, `from_parts`, `get`, `opt`, `lower_bound`, `find`; `bytes_lt` (`str`'s order) and `bytes_eq` | `strings.rs` |
 | `src/header.rt` | the index file's header (`encode_header`, `decode_header`, `file_len`), its string section (`encode_strings`, `decode_strings`), and `decode_prefix` | `codec.rs` |
-| `src/rows.rt` | the nine row types, `Parts`, `Index`, `Index::seal`, which checks every rule of the twin's rows and derives the offsets and orders, and the index lookups | `rows.rs` |
+| `src/rows.rt` | the nine row types, `Parts`, `Index`, `Index::seal`, which checks every rule of the twin's rows and derives the offsets and orders, the index lookups, and `Index::tables` | `rows.rs` |
+| `src/tables.rt` | the loose rows (`TVault` … `TRead`, `Tables`), `Tables::seal`, and `from_index` | `rows.rs` ("The loose form", "From one form to the other") |
 | `src/codec.rt` | `encode` and `decode` of a whole index, with the twin's checks in the twin's order | `codec.rs` |
 | `src/drift.rt` | `DriftState` and `DriftBasis` and their names, `line_span`, `symbol_bytes` | `drift.rs` |
 | `src/tests.rt` | the twin's tests of the first slice, ported | `tests/` |
@@ -38,6 +40,16 @@ derived offsets. The ghost invariant of `Index` records only that each row array
 shorter than `2^32 − 1`, which is what `encode` needs to cast a length to `u32`.
 `decode` reads the header, the string section and the nine row arrays, then calls
 `seal`. A row that `seal` refuses is `BadRows`.
+
+`Tables` holds the same rows with their text. `Tables::seal` collects the strings,
+looks each name up, and calls `Index::seal`. A vault, author or write is found by a
+forward scan that keeps the last match, which is what the twin's map keeps. The scan
+returns no row when the list is too long to name a row with a `u32`. `Tables::seal`
+refuses such a list first, with `a table has too many rows`, which the twin does not
+say: the twin casts the index and lets `Index::seal` refuse the rows. A list that
+long cannot be built in a test. `Index::tables` is the inverse on a sealed index:
+a missing author is the empty id and shadow 0, a missing write is `None`, and a bad
+code takes the twin's fallback.
 
 ## What is proved
 
@@ -85,10 +97,13 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   clipped to the content), and returns `None` exactly when no span has the name.
   `line_span` returns at most `last − first + 1` lines, and the number of lines it
   returns is the number `drift.line_span` returns.
+- **Tables.** `Tables::seal`, `Index::tables` and `from_index` are total. The
+  differential test checks the round trip: `tables` of a decoded index matches the
+  twin's field by field, and sealing those tables encodes back to the same file.
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 24 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 25 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -143,6 +158,17 @@ differential tests against `//rust/crates/exo_notes`:
   content, past it, backwards, and running over its end (clipped).
 - A decoded index encodes back to the same bytes, and decoding those bytes again gives
   the same string count and note count.
+- `tables` of each decoded fixture, including the rich one, matches the twin's tables
+  field by field. Sealing those tables and encoding the result gives the file back,
+  and the twin's seal of its own tables encodes to the same bytes. A note whose vault
+  is not listed (the name holds a quote, a tab, DEL and NUL, so the quoted message is
+  compared), a read that names a write that is not listed, an observation that names
+  an author that is not listed, an observation that names a write that is not listed,
+  an observation whose note is past the end, an author or a write whose vault is not
+  listed, and an oversize row whose vault is not listed are refused by both seals with
+  the same message. Two vaults with the same name are refused alike. A decoded index
+  has no duplicate key, and `Index::seal` refuses a second row with the same key, so
+  a seal that succeeds cannot tell last-match from first-match.
 
 ## Open goals
 
@@ -163,11 +189,22 @@ a part not ported yet. No goal is closed by weakening a contract.
 4. **`line_span`'s line bytes.** The number of lines is the spec's number. That each
    returned line is the corresponding line of `drift.line_span` is not stated. The
    differential test compares the bytes.
-5. **Not ported yet:** `build`/`World` and `resolve` (and "World after edits = build
+5. **The tables round trip.** The differential test checks that `tables` of a decoded
+   index matches the twin and that sealing those tables encodes back to the file.
+   There is no contract that `Tables::seal` of `Index::tables` returns an index with
+   the same parts.
+6. **Non-ASCII names in the missing-vault message.** For an ASCII name the message
+   quotes the name as Rust's `Debug` does, including `\0` for NUL. Rust also escapes
+   non-printing characters and combining marks above ASCII (`\u{85}`, `\u{301}`).
+   Those names are copied through as UTF-8 bytes here. The quoted name is one that is
+   not in the vault list, so `Index::seal`'s ASCII check never sees it. The gap is
+   only in the error text: both seals still agree on whether they succeed or refuse.
+   The production caller, `World::index`, builds rows from vaults it listed itself,
+   so this message appears only if that build has a bug.
+7. **Not ported yet:** `build`/`World` and `resolve` (and "World after edits = build
    anew", order independence), the gate (exo_access stream), the queries (`names`,
    `lines`, `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), text and
    search, and `load` (IO). Queries need the gate, which this stream does not touch.
-   Also not ported: `Tables`, `Tables::seal` and `Index::tables`.
 
 ## Split
 
@@ -196,6 +233,19 @@ which is what reads them.
   quadratic in the number of rows. A later slice can replace the scan if a large
   index needs it. The differential test compares the lookups that read those orders
   with the twin's.
+- `Tables::seal` collects strings with a linear scan and an insertion sort, so that
+  step is quadratic in the number of strings. Each write or author lookup scans the
+  whole list and resolves each row's vault. `build` will call this seal on every
+  index. A later slice can replace the scans if a large index needs it.
+- A vault, write or author list of `2^32 − 1` rows or more cannot name a row with a
+  `u32`. The lookup returns no row in that case. `Tables::seal` refuses such a list
+  before it looks a name up.
+- The missing-vault message quotes an ASCII name the way Rust's `Debug` quotes a
+  `str`: a quote, a backslash, tab, newline and return are escaped, NUL is `\0`, and
+  any other byte below 32 or equal to 127 is written `\u{..}` with no leading zero.
+  The differential test compares one such message. Non-ASCII escapes are open goal 6.
+  The quoted name is absent from the vault list, so the ASCII rule on vault names
+  does not limit this message. Both seals still agree on success or refusal.
 - No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
   `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
   `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,
