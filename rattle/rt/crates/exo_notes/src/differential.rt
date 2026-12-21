@@ -1388,6 +1388,12 @@ fn same_opt(ours: Option<u32>, theirs: Option<u32>) {
     }
 }
 
+/// Two row slices have the same length. The caller compares the fields.
+#[unconfined]
+fn same_len(ours: usize, theirs: usize) {
+    assert!(ours == theirs);
+}
+
 /// The ported lookups, and the vault offsets they read, agree with the twin's.
 #[unconfined]
 fn lookups_agree(bytes: &[u8]) {
@@ -1427,6 +1433,37 @@ fn lookups_agree(bytes: &[u8]) {
         let ours_writes = ours.writes_of_vault(vault);
         let twin_writes = twin.writes_of_vault(vault);
         assert!(ours_writes.0 == twin_writes.0 && ours_writes.1 == twin_writes.1);
+        let ours_authors = ours.authors_of_vault(vault);
+        let twin_authors = twin.authors_of_vault(vault);
+        same_len(ours_authors.len(), twin_authors.len());
+        let mut ai = 0usize;
+        while ai < ours_authors.len() && ai < twin_authors.len() {
+            let a = ours_authors[ai];
+            let b = twin_authors[ai];
+            assert!(a.vault == b.vault);
+            assert!(a.id == b.id);
+            assert!(a.shadow == b.shadow);
+            assert!(a.kind == b.kind);
+            assert!(a.actor == b.actor);
+            assert!(a.chain == b.chain);
+            assert!(a.owners == b.owners);
+            assert!(a.identity_trust == b.identity_trust);
+            assert!(a.model == b.model);
+            assert!(a.model_trust == b.model_trust);
+            assert!(a.harness == b.harness);
+            assert!(a.harness_trust == b.harness_trust);
+            assert!(a.origin == b.origin);
+            ai += 1;
+        }
+        let ours_over = ours.oversize_of_vault(vault);
+        let twin_over = twin.oversize_of_vault(vault);
+        same_len(ours_over.len(), twin_over.len());
+        let mut oi = 0usize;
+        while oi < ours_over.len() && oi < twin_over.len() {
+            assert!(ours_over[oi].vault == twin_over[oi].vault);
+            assert!(ours_over[oi].path == twin_over[oi].path);
+            oi += 1;
+        }
         // Every path and write id, including ones that belong to another vault, so a
         // miss still runs the search inside this vault's span.
         let mut n = 0usize;
@@ -1474,6 +1511,169 @@ fn lookups_agree(bytes: &[u8]) {
         same_opt(ours.write_at(past, id.as_bytes()), twin.write_at(past, id));
         w += 1;
     }
+    same_len(ours.authors_of_vault(past).len(), twin.authors_of_vault(past).len());
+    same_len(ours.oversize_of_vault(past).len(), twin.oversize_of_vault(past).len());
+
+    let note_total = twin.notes().len();
+    assert!(note_total <= 4294967295 && note_total == ours.notes().len());
+    let mut note = 0usize;
+    while note < note_total && note < twin.notes().len() && note < ours.notes().len() {
+        let id = note as u32;
+        let ours_obs = ours.obs_of_note(id);
+        let twin_obs = twin.obs_of_note(id);
+        same_len(ours_obs.len(), twin_obs.len());
+        let mut k = 0usize;
+        while k < ours_obs.len() && k < twin_obs.len() {
+            let a = ours_obs[k];
+            let b = twin_obs[k];
+            assert!(a.note == b.note);
+            assert!(a.line == b.line);
+            assert!(a.line_id == b.line_id);
+            assert!(a.category == b.category);
+            assert!(a.provenance == b.provenance);
+            assert!(a.author == b.author);
+            assert!(a.by_date == b.by_date);
+            assert!(a.obs_date == b.obs_date);
+            assert!(a.valid_from == b.valid_from);
+            assert!(a.valid_to == b.valid_to);
+            assert!(a.write == b.write);
+            assert!(a.unsourced == b.unsourced);
+            assert!(a.has_evidence == b.has_evidence);
+            k += 1;
+        }
+        let ours_rels = ours.rels_of_note(id);
+        let twin_rels = twin.rels_of_note(id);
+        same_len(ours_rels.len(), twin_rels.len());
+        k = 0;
+        while k < ours_rels.len() && k < twin_rels.len() {
+            let a = ours_rels[k];
+            let b = twin_rels[k];
+            assert!(a.note == b.note);
+            assert!(a.line == b.line);
+            assert!(a.ord == b.ord);
+            assert!(a.type_ == b.type_);
+            assert!(a.target == b.target);
+            assert!(a.to_note == b.to_note);
+            assert!(a.to_line_id == b.to_line_id);
+            assert!(a.at == b.at);
+            assert!(a.line_found == b.line_found);
+            k += 1;
+        }
+        let ours_links = ours.links_of_note(id);
+        let twin_links = twin.links_of_note(id);
+        same_len(ours_links.len(), twin_links.len());
+        k = 0;
+        while k < ours_links.len() && k < twin_links.len() {
+            let a = ours_links[k];
+            let b = twin_links[k];
+            assert!(a.note == b.note);
+            assert!(a.line == b.line);
+            assert!(a.ord == b.ord);
+            assert!(a.repo == b.repo);
+            assert!(a.repo_known == b.repo_known);
+            assert!(a.path == b.path);
+            assert!(a.fragment == b.fragment);
+            assert!(a.commit == b.commit);
+            assert!(a.raw == b.raw);
+            k += 1;
+        }
+        let ours_to = ours.rels_to(id);
+        let twin_to = twin.rels_to(id);
+        same_len(ours_to.len(), twin_to.len());
+        k = 0;
+        while k < ours_to.len() && k < twin_to.len() {
+            assert!(ours_to[k] == twin_to[k]);
+            k += 1;
+        }
+        note += 1;
+    }
+    let past_note = note_total as u32;
+    same_len(ours.obs_of_note(past_note).len(), twin.obs_of_note(past_note).len());
+    same_len(ours.rels_of_note(past_note).len(), twin.rels_of_note(past_note).len());
+    same_len(ours.links_of_note(past_note).len(), twin.links_of_note(past_note).len());
+    same_len(ours.rels_to(past_note).len(), twin.rels_to(past_note).len());
+
+    let write_total = twin.writes().len();
+    assert!(write_total <= 4294967295 && write_total == ours.writes().len());
+    let mut write = 0usize;
+    while write < write_total && write < twin.writes().len() && write < ours.writes().len() {
+        let id = write as u32;
+        let ours_reads = ours.reads_of_write(id);
+        let twin_reads = twin.reads_of_write(id);
+        same_len(ours_reads.len(), twin_reads.len());
+        let mut k = 0usize;
+        while k < ours_reads.len() && k < twin_reads.len() {
+            let a = ours_reads[k];
+            let b = twin_reads[k];
+            assert!(a.write == b.write);
+            assert!(a.ord == b.ord);
+            assert!(a.kind == b.kind);
+            assert!(a.target == b.target);
+            assert!(a.pin == b.pin);
+            assert!(a.note_vault == b.note_vault);
+            k += 1;
+        }
+        let ours_written = ours.obs_of_write(id);
+        let twin_written = twin.obs_of_write(id);
+        same_len(ours_written.len(), twin_written.len());
+        k = 0;
+        while k < ours_written.len() && k < twin_written.len() {
+            assert!(ours_written[k] == twin_written[k]);
+            k += 1;
+        }
+        write += 1;
+    }
+    let past_write = write_total as u32;
+    same_len(ours.reads_of_write(past_write).len(), twin.reads_of_write(past_write).len());
+    same_len(ours.obs_of_write(past_write).len(), twin.obs_of_write(past_write).len());
+
+    let string_total = twin.strings().len();
+    assert!(string_total <= 4294967295);
+    let kinds_ours = [codes::ReadKind::Code, codes::ReadKind::Commit, codes::ReadKind::Note, codes::ReadKind::Tool];
+    let kinds_twin = [twin_rows::ReadKind::Code, twin_rows::ReadKind::Commit, twin_rows::ReadKind::Note, twin_rows::ReadKind::Tool];
+    let mut kind = 0usize;
+    while kind < 4 {
+        let ours_reads = ours.reads_with_target(kinds_ours[kind], 0, string_total as u32);
+        let twin_reads = twin.reads_with_target(kinds_twin[kind], 0, string_total as u32);
+        same_len(ours_reads.len(), twin_reads.len());
+        let mut k = 0usize;
+        while k < ours_reads.len() && k < twin_reads.len() {
+            assert!(ours_reads[k] == twin_reads[k]);
+            k += 1;
+        }
+        let read_rows = twin.reads();
+        let mut r = 0usize;
+        while r < read_rows.len() {
+            let target = read_rows[r].target;
+            assert!(target < 4294967295);
+            let ours_one = ours.reads_with_target(kinds_ours[kind], target, target + 1);
+            let twin_one = twin.reads_with_target(kinds_twin[kind], target, target + 1);
+            same_len(ours_one.len(), twin_one.len());
+            let mut j = 0usize;
+            while j < ours_one.len() && j < twin_one.len() {
+                assert!(ours_one[j] == twin_one[j]);
+                j += 1;
+            }
+            r += 1;
+        }
+        kind += 1;
+    }
+
+    let link_rows = twin.links();
+    let mut li = 0usize;
+    while li < link_rows.len() {
+        let repo = twin.strings().get(link_rows[li].repo);
+        let ours_into = ours.links_into(repo.as_bytes());
+        let twin_into = twin.links_into(repo);
+        same_len(ours_into.len(), twin_into.len());
+        let mut k = 0usize;
+        while k < ours_into.len() && k < twin_into.len() {
+            assert!(ours_into[k] == twin_into[k]);
+            k += 1;
+        }
+        li += 1;
+    }
+    same_len(ours.links_into(b"missing.repo").len(), twin.links_into("missing.repo").len());
 }
 
 #[test]

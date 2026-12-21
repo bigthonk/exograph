@@ -80,6 +80,30 @@ rows-impl-Index-write_at = record {
   loop-lo-measure = λ now. now.hi - now.lo;
 }
 
+abbrev pub rows-impl-Index-rels_to_bound : given.rows-impl-Index-rels_to_bound-given
+rows-impl-Index-rels_to_bound = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ now.n) × (now.n ≡ length now.self.now.rels_in);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-impl-Index-obs_of_write_bound : given.rows-impl-Index-obs_of_write_bound-given
+rows-impl-Index-obs_of_write_bound = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ now.n) × (now.n ≡ length now.self.now.obs_by_write);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-impl-Index-reads_with_target_bound : given.rows-impl-Index-reads_with_target_bound-given
+rows-impl-Index-reads_with_target_bound = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ now.n) × (now.n ≡ length now.self.now.reads_by_target);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub rows-impl-Index-links_into_bound : given.rows-impl-Index-links_into_bound-given
+rows-impl-Index-links_into_bound = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ now.n) × (now.n ≡ length now.self.now.links_by_repo);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
 abbrev pub rows-impl-Index-seal : given.rows-impl-Index-seal-given
 rows-impl-Index-seal = record {
   loop-u = λ now. (now.u ≤ now.slen) × (length now.used ≡ now.u) × (now.slen ≡ length now.parts.strings.ends);
