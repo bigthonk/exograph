@@ -529,20 +529,7 @@ fn differential_fit_answer_matches_the_twin() {
         ("{\"tree\":{\"left\":[\"aaaaaaaa\",\"bbbbbbbb\"],\"right\":[\"aaaaaaaa\",\"bbbbbbbb\"]}}", 40),
         ("{\"f\":1.5,\"n\":-3,\"u\":2}", 100),
     ];
-    // Longer than the 256-byte floor, so shortening runs, and the escapes make the
-    // JSON longer than the string.
-    let mut escaped = String::from("{\"text\":\"");
-    let mut n = 0;
-    while n < 120 {
-        escaped.push_str("\\\"x");
-        n += 1;
-    }
-    escaped.push_str("\"}");
-    let built: &[(&str, usize)] = &[
-        (escaped.as_str(), 280),
-        ("{\"f\":1e300,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}", 30),
-    ];
-    for (text, cap) in docs.iter().chain(built.iter()) {
+    for (text, cap) in docs {
         let mut ours = exo_json_rt::parse(text).unwrap();
         ours.sort_all_keys();
         let mut theirs = exo_json::parse(text).unwrap();
@@ -552,4 +539,24 @@ fn differential_fit_answer_matches_the_twin() {
         assert_eq!(our_cut, their_cut, "{text}");
         assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
     }
+    // 150 copies of `"x` are 300 bytes, past the 256-byte floor, and each quote
+    // escapes, so the JSON is longer than the string and shortening can take
+    // more than one round. The float sits beside that string.
+    let mut escaped = String::from("{\"f\":1e300,\"text\":\"");
+    let mut n = 0;
+    while n < 150 {
+        escaped.push_str("\\\"x");
+        n += 1;
+    }
+    escaped.push_str("\"}");
+    let text = escaped.as_str();
+    let mut ours = exo_json_rt::parse(text).unwrap();
+    ours.sort_all_keys();
+    let mut theirs = exo_json::parse(text).unwrap();
+    theirs.sort_all_keys();
+    let our_cut = crate::fit::fit_answer(&mut ours, 280);
+    let their_cut = exo_cli::fit::fit_answer(&mut theirs, 280);
+    assert!(our_cut, "{text}");
+    assert_eq!(our_cut, their_cut, "{text}");
+    assert_eq!(exo_json_rt::to_string(&ours), exo_json::to_string(&theirs), "{text}");
 }

@@ -83,11 +83,13 @@ depend on the proved crate `exo_json_rt`.
    `SessionTools::call` converts the twin's value to `exo_json_rt`, calls `fit_or_size`,
    and converts the result back. `differential_fit_answer_matches_the_twin` cuts the same
    JSON with this crate and with the twin and requires the same cut flag and the same
-   printed text. The corpus includes equal lists, a content string of escapes longer
-   than 256 bytes, a negative number, and a float with an exponent. The short-answer
-   test checks that the cap equals `exo_mcp::error::ANSWER_MAX_BYTES`. The ported tests cover a short answer, long content, a long list,
-   the last guard, a location that cannot be cut, and a value nested 300 deep. The short
-   answer also carries a negative number and a float across the seam.
+   printed text. The corpus includes equal lists, a 300-byte content string of escapes
+   that the cut shortens, a negative number, and a float with an exponent beside that
+   string. The short-answer test checks that the cap equals
+   `exo_mcp::error::ANSWER_MAX_BYTES`. The ported tests cover a short answer, long
+   content, a long list, the last guard, a location that cannot be cut, and a value
+   nested 300 deep. The short answer also carries a negative number and a float across
+   the seam.
 
 ## Open goals
 
