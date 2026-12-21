@@ -1,6 +1,7 @@
--- The streaming hash and the FIPS 180-4 block hash agree, for a message shorter than
--- 2^64 bytes. The contracts of the code stop at the streaming model; these theorems
--- are the bridge from that model to `pad`, `blocks` and `fips`.
+-- The streaming hash and the FIPS 180-4 block hash agree, for a message within the
+-- standard's input limit of 2^125 octets (2^128 bits). The contracts of the code stop
+-- at the streaming model; these theorems are the bridge from that model to `pad`,
+-- `blocks` and `fips`.
 
 from RattleGenerated.Prelude use List, ThisTarget
 mod Fips ⦃this_target : ThisTarget⦄ where
@@ -12,8 +13,8 @@ from Rattle.exo_sha512_rt.specs.Constants use init_384, init_512
 from Rattle.exo_sha512_rt.specs.Sha512 use
     sha384, sha384_fips, sha512, sha512_compress, sha512_fips
 from Rattle.exo_sha512_rt.specs.Stream use
-    Compress, Hashing, absorb, blocks, feed, finish, finish384, fips, pad, pad_tail, push, words_be,
-    zeros
+    Compress, Hashing, WithinLimit, absorb, blocks, feed, finish, finish384, fips, max_octets, pad,
+    pad_tail, push, words_be, zeros
 from native.Bool use eqb, eqb-eq-false_iff, eqb-eq-true_iff, ltb, ltb-eq-false_iff, ltb-eq-true_iff
 from native.List use
     drop, drop-drop, drop_left, length, length-append, length-drop, length-replicate, replicate,
@@ -237,17 +238,28 @@ pad_multiple msg =
               ∙ sym (mul-add 128 (length msg / 128) 2) in
           ap (λ n. n % 128) whole ∙ mul-mod_right 128 (length msg / 128 + 2) ]
 
+-- Below the FIPS limit the bit count fits in 128 bits, so the wrapping length field is
+-- the field FIPS writes.
+bits_fit : (n : ℕ) → n < max_octets → (n * 8) % 2 ^ 128 ≡ n * 8
+unfolding max_octets
+bits_fit n short = omega only short
+
 -- The FIPS padding is the streaming padding, written after the message.
 pub pad_is_tail : (msg : List ℕ)
+    → length msg < max_octets
     → pad msg ≡ msg ++ pad_tail (length msg % 128) (length msg)
 unfolding pad pad_tail
-pad_is_tail msg =
+pad_is_tail msg short =
     let filled = length msg % 128 in
     let block = 128 ∷ replicate (zeros filled) 0 in
     let bits = big_endian 16 (length msg * 8) in
+    let field : (length msg * 8) % 2 ^ 128 ≡ length msg * 8 = bits_fit (length msg) short in
     ap (λ n. msg ++ 128 ∷ replicate (zeros filled) 0 ++ big_endian 16 n) (mul_comm 8 (length msg))
-    ∙ append_assoc msg block bits
-    ∙ ap (λ rest. msg ++ rest) (append_assoc [ 128 ] (replicate (zeros filled) 0) bits)
+    ∙ ap (λ n. msg ++ 128 ∷ replicate (zeros filled) 0 ++ big_endian 16 n) (sym field)
+    ∙ append_assoc msg block (big_endian 16 ((length msg * 8) % 2 ^ 128))
+    ∙ ap (λ rest. msg ++ rest)
+        (append_assoc [ 128 ] (replicate (zeros filled) 0)
+          (big_endian 16 ((length msg * 8) % 2 ^ 128)))
 
 -- The bytes left in the block after the message are `length msg % 128`.
 pending_mod : (msg : List ℕ)
@@ -257,16 +269,17 @@ pending_mod msg =
     length-drop (128 * (length msg / 128)) msg
     ∙ sym (mod-eq-sub-mul-div (length msg) 128)
 
--- A message shorter than 2^64 bytes has the same digest under both descriptions.
+-- A message within the FIPS 180-4 input limit has the same digest under both descriptions.
 pub finish_is_fips : (compress : Compress) (init msg : List ℕ)
-    → length msg < 2 ^ 64
+    → length msg < max_octets
     → finish compress (absorb compress (init, [], 0) msg)
         ≡ words_be (blocks compress (length (pad msg) / 128) init (pad msg))
 unfolding finish absorb
 finish_is_fips compress init msg short =
-    let counted : (zero + length msg) % 2 ^ 64 ≡ length msg =
-        ap (λ n. n % 2 ^ 64) (zero-add (length msg)) ∙ mod-eq_of_lt short in
-    let started : feed compress (init, [], (zero + length msg) % 2 ^ 64) msg
+    let below : length msg < 2 ^ 128 = omega only short in
+    let counted : (zero + length msg) % 2 ^ 128 ≡ length msg =
+        ap (λ n. n % 2 ^ 128) (zero-add (length msg)) ∙ mod-eq_of_lt below in
+    let started : feed compress (init, [], (zero + length msg) % 2 ^ 128) msg
         ≡ feed compress (init, [], length msg) msg =
         ap (λ n. feed compress (init, [], n) msg) counted in
     let h = feed compress (init, [], length msg) msg in
@@ -284,7 +297,8 @@ finish_is_fips compress init msg short =
     let count_in : h.2 ≡ length msg = feed_count compress (init, [], length msg) msg in
     let tail : pad_tail (length h.1) h.2 ≡ pad_tail (length msg % 128) (length msg) =
         ap (λ n. pad_tail n h.2) filled ∙ ap (λ n. pad_tail (length msg % 128) n) count_in in
-    let whole : msg ++ pad_tail (length msg % 128) (length msg) ≡ pad msg = sym (pad_is_tail msg) in
+    let whole : msg ++ pad_tail (length msg % 128) (length msg) ≡ pad msg =
+        sym (pad_is_tail msg short) in
     let fed : feed compress h (pad_tail (length h.1) h.2)
         ≡ feed compress (init, [], length msg) (pad msg) =
         ap (λ bytes. feed compress h bytes) tail
@@ -305,10 +319,10 @@ finish_is_fips compress init msg short =
     ∙ ap (λ state. words_be state.0) fed
     ∙ ap words_be blocks_of
 
-pub sha512_is_fips : (msg : List ℕ) → length msg < 2 ^ 64 → sha512 msg ≡ sha512_fips msg
+pub sha512_is_fips : (msg : List ℕ) → length msg < max_octets → sha512 msg ≡ sha512_fips msg
 unfolding sha512 sha512_fips fips
 sha512_is_fips msg short = finish_is_fips sha512_compress init_512 msg short
 
-pub sha384_is_fips : (msg : List ℕ) → length msg < 2 ^ 64 → sha384 msg ≡ sha384_fips msg
+pub sha384_is_fips : (msg : List ℕ) → length msg < max_octets → sha384 msg ≡ sha384_fips msg
 unfolding sha384 sha384_fips finish384 fips
 sha384_is_fips msg short = ap (take 48) (finish_is_fips sha512_compress init_384 msg short)

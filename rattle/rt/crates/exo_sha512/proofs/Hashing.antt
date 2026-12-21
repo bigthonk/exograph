@@ -122,12 +122,12 @@ feed_keeps compress state pending count other (b ∷ rest) =
 pub rebuilt : (h : Hashing) → (h.0, h.1, h.2) ≡ h
 rebuilt (_, _, _) = refl
 
--- Two updates are one update of the bytes joined, with the length counted modulo 2^64.
+-- Two updates are one update of the bytes joined, with the length counted modulo 2^128.
 pub absorb_append : (compress : Compress) (h : Hashing) (xs ys : List ℕ)
     → absorb compress (absorb compress h xs) ys ≡ absorb compress h (xs ++ ys)
 unfolding absorb
 absorb_append compress h xs ys =
-    let modulus = 2 ^ 64 in
+    let modulus = 2 ^ 128 in
     let started : Hashing = (h.0, h.1, (h.2 + length xs) % modulus) in
     let mid : Hashing = feed compress started xs in
     let counted : (mid.2 + length ys) % modulus ≡ (h.2 + length (xs ++ ys)) % modulus =
@@ -163,8 +163,8 @@ pub feed_pad : (compress : Compress) (h : Hashing)
     → feed compress h (pad_tail (length h.1) h.2)
         ≡ feed compress
             (feed compress (push compress h 128) (replicate (zeros (length h.1)) 0))
-            (big_endian 16 (h.2 * 8))
+            (big_endian 16 ((h.2 * 8) % 2 ^ 128))
 unfolding pad_tail feed
 feed_pad compress h =
     feed_append compress (push compress h 128)
-      (replicate (zeros (length h.1)) 0) (big_endian 16 (h.2 * 8))
+      (replicate (zeros (length h.1)) 0) (big_endian 16 ((h.2 * 8) % 2 ^ 128))
