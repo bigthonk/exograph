@@ -194,8 +194,9 @@ clauses over the logged messages therefore cover every byte that went into the
 transcript, not only the bodies.
 
 **The client's Finished (section 4.4.4).** `handshake`'s `client_finished` clause, on
-`Ok d`: `d.client_finished.1`, the message the client sealed and sent, is a whole
-Finished message (type 20), and its body is
+`Ok d`: `d.client_finished.1`, the message the client sealed (into the flight that it
+then writes; no clause ties it to the bytes written), is a whole Finished message
+(type 20), and its body is
 `specs.verify_data d.client_handshake.1 (specs.transcript_hash (ClientHello ++ … ++ server Finished ++ client Certificate))`:
 HMAC under the client's finished_key over the transcript through the server's Finished
 and the client's own Certificate. Either the server sent no CertificateRequest and the
