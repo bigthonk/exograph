@@ -18,7 +18,9 @@ pub enum AuthorKind {
 
 impl AuthorKind {
     #[total]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str
+        ensures { result.now ≡ specs.kind_text self.now }
+    {
         match self {
             AuthorKind::Human => "human",
             AuthorKind::Ai => "ai",
@@ -27,8 +29,11 @@ impl AuthorKind {
         }
     }
 
+    /// Reads back what [`AuthorKind::as_str`] gives.
     #[total]
-    pub fn parse(s: &str) -> Option<AuthorKind> {
+    pub fn parse(s: &str) -> Option<AuthorKind>
+        ensures { (k : types.types-AuthorKind) → s.now ≡ specs.kind_text k → result ≡ Some k }
+    {
         match s {
             "human" => Some(AuthorKind::Human),
             "ai" => Some(AuthorKind::Ai),
@@ -48,15 +53,20 @@ pub enum Trust {
 
 impl Trust {
     #[total]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str
+        ensures { result.now ≡ specs.trust_text self.now }
+    {
         match self {
             Trust::Configured => "configured",
             Trust::ClientReported => "client-reported",
         }
     }
 
+    /// Reads back what [`Trust::as_str`] gives.
     #[total]
-    pub fn parse(s: &str) -> Option<Trust> {
+    pub fn parse(s: &str) -> Option<Trust>
+        ensures { (t : types.types-Trust) → s.now ≡ specs.trust_text t → result ≡ Some t }
+    {
         match s {
             "configured" => Some(Trust::Configured),
             "client-reported" => Some(Trust::ClientReported),

@@ -23,7 +23,8 @@ of pull requests to main, each opened after the previous one merges.
 | 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
 | 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | done (#156) |
 | 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | done (#165) |
-| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan`, the author comparisons and `in_write_order` `#[total]` after `exo_vault_rt`'s total derives (#176) | this PR |
+| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan`, the author comparisons and `in_write_order` `#[total]` after `exo_vault_rt`'s total derives (#176) | done (#188) |
+| 6 | `authors::parse_record`/`render_record`, `writelog::LineReader` and the users of `store`'s mutexes `#[total]`; author records read back what they write, field by field; `locate`'s base, with `canonicalize` and `symlink_metadata` behind contracts at the IO edge | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -43,7 +44,8 @@ With a plain root the crate is confined: a function may do IO only if it says
 the twin or touches files); a module cannot be `#![unconfined]` as a whole.
 `writelog::LineReader` is generic over `R: Read`: its `fill` and `next_line` read only
 through `R`, so they are as confined as the reader given them, and the trial accepts
-them unmarked; the callers that hand it a `File` are the ones marked.
+them unmarked; the callers that hand it a `File` are the ones marked. Since step 6
+they are `#[total]` too.
 
 ### Step 1 (#114)
 
@@ -142,7 +144,7 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   `Ok` joins the note itself, never a respelled one; a plant that joins another name
   fails the trial. The base is left open: the clause does not say it is the vault.
 
-### Step 5 (this PR)
+### Step 5 (#188)
 
 - Every function of `logjson` is `#[total]`. The reader's methods state how they move
   through the line: `peek` gives a byte only below the end, `eat` asks for one there
@@ -204,6 +206,69 @@ them unmarked; the callers that hand it a `File` are the ones marked.
   `Debug`, which a `#[total]` mark on them would not cover; `#![total(derives)]` on the
   crate would take in a dozen derived `Debug` and `Drop` impls that do not prove.
 
+### Step 6 (this PR)
+
+- **Totality.** `authors::parse_record` and `render_record` are `#[total]`. Their two
+  `format!`s over a `Display` (`exo_access_rt::Error` and `NoteDate`) now format a
+  `String`: `Error::text()` (new, `#[total]`, the text `Display` writes, which now calls
+  it) and `NoteDate::text()`. `writelog::LineReader::fill` and `next_line` are
+  `#[total]`:
+  - `fill` retries an `Interrupted` read at most `MAX_INTERRUPTS` (2^20) times in a row,
+    then returns that error. The twin retries forever. Its clause `more` says that an
+    `Ok(true)` leaves bytes to take and never adds to what is left.
+  - `next_line` takes the rest of the buffer with saturating arithmetic. Its measure is
+    what is left in the file and in the buffer.
+- **`store` without a waiting lock.** A plain `Mutex::lock` may wait forever, so no
+  total function can take one.
+  - `WriteGate` is now two atomics, `closed` and `under_way`. `enter` counts itself and
+    then looks at `closed` again; if the gate closed meanwhile, it takes its count back
+    and refuses. So a write that starts as the gate closes is either counted (and
+    `close` waits for it) or refused, as under the twin's mutex. Unlike the twin, the
+    count `close` returns may for a moment include a write that `enter` then refuses
+    (with `within` spent, it reports 1 where the twin reports 0; otherwise it polls
+    once more); nothing outside tests reads the count. `enter`, `is_closed`
+    and `WriteTurn::drop` are `#[total]`. `close` stays `#[unconfined]` (it sleeps) and
+    polls `under_way` every 5 ms, as before.
+  - `RootState::scans` is a `Mutex` with a level (`Mutex::with_level`).
+    `forget_order_scans`, and the new `writelog::scan_of`/`put_scan`, are total when
+    the caller may take that lock (`total_if { MayLock ... }`). Each takes it, does no
+    IO and lets it go in the same function.
+  - `last_order` copies its scan out, reads the log with the lock let go, and puts the
+    scan back. The write lock keeps every other `last_order` of the vault out
+    meanwhile (`append` calls it only under that lock). Two calls without the write
+    lock, or a `forget_order_scans` between the copy and the put, now lose one
+    update, where the twin's mutex held through the scan serialized them; only tests
+    do either. On an IO error the partial scan is dropped, and the next call reads the
+    same lines again.
+  - `WriteGate`, `OrderScan` and `RootState` write out their `Default` (the same empty
+    values).
+- **Author records, field by field.** A record is written as `fields_of` the author,
+  then put as text by `fields_text`. It is read as `read_fields` of its frontmatter,
+  then `read_head`, `v2_only`, `decode_v2`, `finish`, and the id check.
+  - The refusals, their order and their messages are as before.
+  - The text is as before for every record the crate writes. A field whose value is
+    empty is now left out rather than written empty; `scalar` reads both as missing.
+  - What is proved of the round trip, and what it rests on, is under "Proved" and
+    "Open goals".
+- **`locate`'s base and the IO edge.** `fsio::entry_at` (`symlink_metadata`, as an
+  `Entry`: `Missing`, `Link`, `Dir`, `File`, `Other`) and `fsio::resolve`
+  (`canonicalize`) are the only ways `locate` and `same_dir_as_sources` ask the OS
+  about a path. Each has the narrowest contract its body proves. `resolve` refuses a
+  path that does not read as `specs.Resolved`, which `canonicalize` never gives on
+  Linux, so no answer changes. `locate` states `base`, and what is assumed of the OS is
+  under "Assumed of the OS".
+- With `locate`'s answers built as `vault.as_path().join(note)`, the default tactic
+  proves `inside` and `joins_note` itself. The step 5 hand answers and their lemmas
+  (`joined_relative`, `sep_of`, `checked_note`) are gone from `proofs/Lib.antt`. The
+  step 5 plant (`locate` checking `"a.md"`) still fails the trial.
+- `Root::vaults_dir` and `vault_dir` state their paths
+  (`specs.path_joined dir "vaults"`, `specs.vault_dir_of`). They go through
+  `PathBuf::as_path`, whose contract names the bytes, rather than `Deref`.
+- `AuthorKind::parse` and `Trust::parse` read back what `as_str` gives
+  (`specs.kind_text`, `specs.trust_text`).
+- `validate::split_path` cuts through the new `split_bytes` (any bytes, the same loop),
+  which `validate::is_resolved` also uses.
+
 ## Proved
 
 `bazel build //rt/crates/exo_write:exo_write_rt` proves the crate, tests included. No
@@ -256,6 +321,48 @@ goal is closed with `proved = False`, and there is no axiom.
   accepted (the call is in `locate`): no segment empty, `.` or `..`. So, as text, the
   path names something below `base` and cannot climb out of it. Which directory `base`
   is, the clause does not say (see the open goals).
+- **`locate`'s base** (clause `base`): an `Ok` path is `specs.path_joined base note`
+  for a `base` that is one of these:
+  - `specs.vault_dir_of root`, the vault's directory as the root names it
+    (`<root>/vaults/org`, or the vault `Root::for_vault` set), when there is nothing
+    there yet;
+  - a `specs.Resolved` path: absolute, with no empty, `.` or `..` segment after the
+    root. That path is what `resolve` gave for that directory.
+
+  With `inside`, the path is that base, a `/`, and a clean relative note.
+- **The IO edge**:
+  - `entry_at`: an `Err` is never `NotFound` (`specs.IsNotFound e → ⊥`); a path that is
+    not there is `Ok(Entry::Missing)`.
+  - `resolve`: an `Ok` path is `specs.Resolved`. `validate::is_resolved`, which checks
+    it, is proved to answer `true` only for such a path.
+  - `fsio::not_found` is `true` exactly when the error is `NotFound` (errno 2).
+- **Author records read back what they write**, field by field (`specs/Records.antt`).
+  Take an author `a` that `specs.Plain` admits (a record's, with no model or harness
+  that is there but empty), whose id is 8 lowercase hex digits (`specs.GoodId`), and
+  whose salt is none or 16 lowercase hex digits (`specs.GoodSalt`). Then:
+  - `fields_of(a, salt, _)` has `specs.FieldsOf a salt`: the type, the id, the kind
+    (`specs.kind_text`), the actor, the model and harness, their trusts
+    (`specs.trust_text`) and the salt, each as a field holds it (`specs.present`), and
+    no `principal` or `agent`.
+  - `read_head(a.id, f)`, for any `f` with `FieldsOf a salt`, is `Ok` of a head with
+    `a`'s id, kind, model, trusts, harness and salt (`specs.HeadOf`). Every check
+    passes: type, id format, id against the file name, kind, both trusts, salt format.
+  - `v2_only(f)` is `Ok`.
+  - `finish(head, f, d)` is `Ok(a)` for a head with `HeadOf`, fields with `FieldsOf`,
+    and identities decoded as `a` holds them (`specs.DecodedOf`). The `actor` check
+    passes.
+
+  `parse_record` reads a record through exactly these steps, and `render_record` writes
+  exactly `fields_text(fields_of(...))`. So `parse_record(a.id, render_record(a, salt,
+  _))` is `Ok(a)` given the three hypotheses (H-text, H-decode, H-id) that the open
+  goals name, for an `a` whose text fields are each one line (H-text's condition) and
+  whose chain, actor and owners are as H-decode asks. Every author `session_author`
+  builds is one (`one_line`, a chain from `exo_access`, and a config that refuses a
+  model or harness that is not a non-empty single line). Also: `AuthorKind::parse(as_str k) ≡ Some k` and
+  `Trust::parse(as_str t) ≡ Some t`.
+- **No waiting lock in total code**: `WriteGate`'s atomics, and the leveled `scans`
+  mutex behind `total_if { MayLock }` (`RootState::new` gives it level 0 in
+  `proofs/Invariants.antt`).
 - **The log reader ends** (`logjson`, all `#[total]`): each `loop` and `while` has the
   bytes left to read as its measure, and every method keeps the bytes and moves only
   forward (`keeps`/`shrinks` clauses on the `Reader` methods and on `Fields::read`).
@@ -266,14 +373,52 @@ goal is closed with `proved = False`, and there is no axiom.
   no longer type-checks), `skip_digits` not moving on (`loop-self-smaller`), and
   `skip_value` not eating an opening `[` or `{`, which would read the same bracket
   forever (`loop-self-2-init`).
+  In step 6 each of these fails the trial too:
+  - in `finish`, model and harness swapped;
+  - in `fields_of`, the harness written as the model;
+  - in `AuthorKind::parse`, `"ai"` read as `Mixed`;
+  - in `resolve`, the `is_resolved` check dropped;
+  - in `entry_at`, a `NotFound` returned as `Err`;
+  - in `locate`, a missing vault answered under `vaults_dir` rather than `vault_dir`.
 
 ## Open goals
 
-- Not yet `#[total]`: in `authors` `parse_record` and `render_record`; in `store`
-  `WriteGate::enter`/`is_closed`/`state`, `WriteTurn::drop`, `RootState::new` and
-  `forget_order_scans` (they lock a `Mutex` or use the derived `Default`, which the
-  trial does not take as total), and in `writelog`
-  `LineReader::fill`/`next_line` (they read through `R`, whose `read` promises nothing).
+- Every function of the library that does no IO is `#[total]`, or total when it may
+  take its lock (`total_if { MayLock }`: `forget_order_scans`, `scan_of`, `put_scan`).
+- **Author records, the rest of the round trip.** The field-level steps are proved
+  (above). `parse_record(a.id, render_record(a, salt, _)) ≡ Ok(a)` also needs three
+  hypotheses, each named here and none an axiom.
+  - **H-text**: reading back the text gives the same fields:
+    `frontmatter::parse(split_lines(fields_text(f)))` has `lines ≠ 0` (so
+    `parse_record` does not refuse "it has no frontmatter"), and `read_fields` of it is
+    `f`, for fields whose values are one line and not empty. `String::from_utf8_lossy` of the
+    rendered (UTF-8) text is that text. This needs contracts from `exo_vault_rt` that it
+    does not state yet: `write_scalar` and `frontmatter::parse` read back a scalar, and
+    `split_lines` cuts at line ends (today `parse` ensures only `result.lines ≤ length
+    lines`, `split_lines` only a count, and `write_scalar` nothing).
+  - **H-decode**: `decode_v2(fields_of(a, ...))` is `Ok(d)` with `specs.DecodedOf d a`.
+    This needs contracts from `exo_access_rt`:
+    - `Chain::parse` of the chain joined with ` > ` gives back a chain whose
+      `to_strings` is `a.chain` and whose `actor().text()` is `a.actor`;
+    - `Identity::parse` of an identity's `text` gives it back (for `parse_owners` over
+      `owners_line`);
+    - `IdentityTrust::parse(as_str t) ≡ Some t`.
+
+    It also needs, of `a`:
+    - `a.chain` is a chain `Chain::parse` accepts: not empty, each element the text
+      of an identity, none holding ` > `. With an empty chain, `fields_of` leaves out
+      `chain` and the record reads as version 1, which refuses it;
+    - `a.actor` is the text of the chain's last identity (else `finish` refuses it);
+    - every agent of `a.owners` is in `a.chain` and is an agent, and its owner is not.
+
+    So the `exo_access` contracts are conditional on a valid chain. `Chain::parse`,
+    `to_strings`, `actor`, `Identity::parse`/`text` and `IdentityTrust::parse`/`as_str`
+    state none of this today.
+  - **H-id**: `a.id ≡ id_of_salted(a, salt)`. That is how `settle_id` makes the id;
+    `id_of_salted` (SHA-256 over the text of contract 7.5) has no functional contract.
+
+  When those crates state them, the hypotheses become lemmas, and a follow-up
+  discharges them.
 - The functions that do IO are `#[unconfined]` and have no contract and no `#[total]`:
   `read_record_file`, `read_records`, `settle_id` and `ensure_record` in `authors`, and
   the IO functions of `store`, `fsio`, `writelog` and `append` (the file system, the
@@ -281,13 +426,46 @@ goal is closed with `proved = False`, and there is no axiom.
 - `InsertedSlice` says what the run is made of, not which flags `insert_block` picks
   (for example that the heading is there exactly when the note has no such section);
   the differential tests check those choices against the twin.
-- That the base of `locate`'s path is the vault's directory, and that no symbolic link
-  or other spelling on the way leads out of it. `inside` proves the path is under its
-  base as text. The base is `Root::vault_dir`, or what `canonicalize` made of it, and
-  the walk refuses links and directories whose resolved path is not under it; but
-  `canonicalize` and `symlink_metadata` have no contracts that name the resolved path
-  or tie their answers to the file system, so those checks stay in the body (tested by
-  `refused_paths_do_not_escape`, the hostile tests and the differential tests).
+- That the `Resolved` base of `locate`'s path is the vault's directory, and that no
+  symbolic link or other spelling on the way leads out of it. `base` and `inside`
+  prove what the text of the path is. What that text names on disk rests on the OS, as
+  the next section states (tested by `refused_paths_do_not_escape`, the hostile tests
+  and the differential tests).
+
+### Assumed of the OS
+
+std gives `symlink_metadata` and `canonicalize` no contract (both are `#[partial]
+#[unconfined]`). `fsio::entry_at` and `fsio::resolve` are the only calls of them on
+`locate`'s path. What their contracts do not state, and `locate`'s safety rests on, is
+this:
+
+- **A1 (`resolve`, std's `canonicalize`)**: Rattle's std builds `canonicalize` from
+  `lstat` and `readlink` (`library/third_party/rust/std/src/fs/links.rt`), name by
+  name, as glibc `realpath(3)` does. Assumed: those calls answer truly, so when
+  `canonicalize(p)` answers `Ok(r)`, then at the time of the call `r` names the same
+  file or directory as `p`, and no segment of `r` is a symbolic link. Proved, not
+  assumed: `r` is absolute with no empty, `.` or `..` segment (`specs.Resolved`),
+  because `resolve` checks it.
+  Not given, by the OS or by std: the spelling a directory stores. Every name of `r`
+  is kept as written, so on a file system that folds case (vfat, ext4 casefold, CIFS)
+  `locate`'s spelling checks (`spelled` against the note) do not see a respelling in
+  case. The twin has the same gap on Linux; on macOS, where Rust's `canonicalize`
+  returns stored names, the twin catches it and this crate does not.
+- **A2 (`entry_at`, `lstat(2)`)**: when `symlink_metadata(p)` answers `Ok`, its kind is
+  that of the entry at `p` itself at the time of the call. A final symbolic link is
+  `Link`, not what it points to. `NotFound` means no entry is at `p`. Proved, not
+  assumed: an `Err` is never `NotFound`.
+- **A3 (no other writer of the vault's tree)**: between `locate`'s checks and the write,
+  no other process creates, replaces or moves an entry on the note's path, the vault
+  directory included, whether `locate` saw it or saw nothing there (a missing vault,
+  or the first missing segment, where the walk stops). The write lock keeps out only
+  exo writers (time of check against time of use).
+
+From A1 to A3: every directory on the note's path that exists is a real directory, not
+a link. Its resolved path is under the resolved vault, its text is the note's, and it
+is not hidden or `sources`. The file, if there, is a regular file whose resolved path
+is the note's. Nothing is created through a link. That the stored spelling is the
+note's is not among these (A1).
 - Writes of a note are atomic: `write_atomically` creates a temporary file, writes every
   byte, calls `sync_all`, and only then `rename`s onto the note. That order is in the
   body. It stays a minimal IO edge, `#[unconfined]` with no contract: `std::fs::rename`
@@ -311,6 +489,18 @@ goal is closed with `proved = False`, and there is no axiom.
   derive `Debug`, so neither a type mark nor `#![total(derives)]` (which also takes in
   derived `Debug` and `Drop` impls that do not prove) is a cheap way out; the author
   comparisons match by hand (`same_kind`, `same_opt_trust`, `same_origin`).
+- `std::fs::canonicalize` and `std::fs::symlink_metadata` have no contract
+  (`#[partial] #[never_panics] #[unconfined]`), so what they answer is assumed (A1, A2
+  above). `Metadata` and `FileType` tie nothing to the file system either.
+- A plain `Mutex::lock` is `#[partial]` (it may wait forever). Only a leveled mutex,
+  under `total_if { MayLock }`, is total; atomics are total.
+- `exo_vault_rt`: `write_scalar` has no contract; `frontmatter::parse` ensures only
+  `result.lines ≤ length lines`; `split_lines` only `length result ≡ count_lines`
+  (H-text above).
+- `exo_access_rt`: `Chain::parse`, `to_strings`, `actor`, `Identity::parse`/`text` and
+  `IdentityTrust::parse`/`as_str` have no contracts that read back (H-decode above).
+- A `PathBuf`'s `Deref` to `Path` gives only `lends`, which the tactic does not take
+  to the bytes; `PathBuf::as_path` states `result.bytes.now ≡ self.now.bytes`.
 - `NoteDate`'s `Display` is `#[total]` but does not state that it never fails, so a
   `format!` of a date owes a `panics_only_if` goal; `NoteDate::text` gives the same text.
 

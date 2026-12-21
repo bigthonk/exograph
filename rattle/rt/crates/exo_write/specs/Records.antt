@@ -1,0 +1,83 @@
+-- Author records (src/authors.rt), field by field: the text of each field this crate
+-- encodes itself, and what reading a record back needs of its fields.
+
+from RattleGenerated.Prelude use List, ℕ, ◌≡◌, length, ⊤
+from std.Bool use true
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+from Rattle.exo_hash_rt.specs.Hex use is_lower_hex
+from Rattle.exo_write_rt.types use
+    types-AuthorKind as AuthorKind, types-Trust as Trust, types-Author as Author,
+    types-AuthorOrigin as AuthorOrigin, authors-RecordFields as RecordFields,
+    authors-Head as Head, authors-Decoded as Decoded
+
+-- `AuthorKind::as_str`.
+abbrev pub kind_text : AuthorKind → List ℕ
+kind_text AuthorKind.Human = 104 ∷ 117 ∷ 109 ∷ 97 ∷ 110 ∷ []
+kind_text AuthorKind.Ai = 97 ∷ 105 ∷ []
+kind_text AuthorKind.Mixed = 109 ∷ 105 ∷ 120 ∷ 101 ∷ 100 ∷ []
+kind_text AuthorKind.Unknown = 117 ∷ 110 ∷ 107 ∷ 110 ∷ 111 ∷ 119 ∷ 110 ∷ []
+
+-- `Trust::as_str`.
+abbrev pub trust_text : Trust → List ℕ
+trust_text Trust.Configured = 99 ∷ 111 ∷ 110 ∷ 102 ∷ 105 ∷ 103 ∷ 117 ∷ 114 ∷ 101 ∷ 100 ∷ []
+trust_text Trust.ClientReported =
+    99 ∷ 108 ∷ 105 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 114 ∷ 101 ∷ 112 ∷ 111 ∷ 114 ∷ 116 ∷ 101 ∷ 100 ∷ []
+
+-- `author`.
+abbrev pub author_name : List ℕ
+author_name = 97 ∷ 117 ∷ 116 ∷ 104 ∷ 111 ∷ 114 ∷ []
+
+-- A value as a record field holds it: none when it is empty, as `scalar` reads an
+-- empty value.
+abbrev pub present : List ℕ → Option (List ℕ)
+present [] = none
+present (b ∷ rest) = some (b ∷ rest)
+
+abbrev pub present_opt : Option (List ℕ) → Option (List ℕ)
+present_opt none = none
+present_opt (some v) = present v
+
+abbrev pub trust_field : Option Trust → Option (List ℕ)
+trust_field none = none
+trust_field (some t) = present (trust_text t)
+
+-- The fields `fields_of` gives for an author and a salt, as far as this crate encodes
+-- them. `chain`, `owners` and `identity_trust` are `exo_access`'s text, and `created`
+-- is not read back.
+abbrev pub FieldsOf : RecordFields → Author → Option (List ℕ) → Type 0
+FieldsOf f a salt =
+    (f.type_name ≡ present author_name) × (f.id ≡ present a.id)
+  × (f.kind ≡ present (kind_text a.kind)) × (f.actor ≡ present a.actor)
+  × (f.model ≡ present_opt a.model) × (f.model_trust ≡ trust_field a.model_trust)
+  × (f.harness ≡ present_opt a.harness) × (f.harness_trust ≡ trust_field a.harness_trust)
+  × (f.salt ≡ present_opt salt) × (f.principal ≡ none) × (f.agent ≡ none)
+
+-- An author id: 8 lowercase hex digits.
+abbrev pub GoodId : List ℕ → Type 0
+GoodId id = (length id ≡ 8) × (is_lower_hex id ≡ true)
+
+-- A record's salt: none, or 16 lowercase hex digits.
+abbrev pub GoodSalt : Option (List ℕ) → Type 0
+GoodSalt none = ⊤
+GoodSalt (some s) = (length s ≡ 16) × (is_lower_hex s ≡ true)
+
+-- What `read_head` gives back of a record with the fields of `a` and `salt`.
+abbrev pub HeadOf : Head → Author → Option (List ℕ) → Type 0
+HeadOf h a salt =
+    (h.id ≡ a.id) × (h.kind ≡ a.kind)
+  × (h.model ≡ present_opt a.model) × (h.model_trust ≡ a.model_trust)
+  × (h.harness ≡ present_opt a.harness) × (h.harness_trust ≡ a.harness_trust)
+  × (h.salt ≡ present_opt salt)
+
+-- Identities decoded as `a` holds them.
+abbrev pub DecodedOf : Decoded → Author → Type 0
+DecodedOf d a =
+    (d.chain ≡ a.chain) × (d.actor ≡ a.actor) × (d.owners ≡ a.owners)
+  × (d.identity_trust ≡ a.identity_trust)
+
+-- An author a record can give back: a record's, with no model or harness that is
+-- there but empty (a field holds an empty value as no value).
+abbrev pub Plain : Author → Type 0
+Plain a = (present_opt a.model ≡ a.model) × (present_opt a.harness ≡ a.harness)
+  × (a.origin ≡ AuthorOrigin.Record)

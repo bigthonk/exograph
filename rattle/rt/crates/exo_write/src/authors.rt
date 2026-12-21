@@ -328,119 +328,353 @@ fn scalar(front: &frontmatter::Frontmatter, key: &str) -> Option<String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Records, field by field
+// ---------------------------------------------------------------------------
+//
+// A record is written as [`fields_of`] the author, put as text by [`fields_text`], and
+// read back as [`read_fields`] of its frontmatter, then [`read_head`], [`v2_only`],
+// [`decode_v2`], [`finish`] and the id check. NOTES.md says which steps are proved to
+// give the author back ("Author records read back what they write", under Proved) and
+// what the rest rests on ("Author records, the rest of the round trip", Open goals).
+
+/// The scalar fields of an author record, as [`scalar`] reads them: `None` for a field
+/// that is missing, empty or not a scalar.
+#[derive(Drop)]
+pub(crate) struct RecordFields {
+    pub type_name: Option<String>,
+    pub id: Option<String>,
+    pub kind: Option<String>,
+    pub actor: Option<String>,
+    pub chain: Option<String>,
+    pub owners: Option<String>,
+    pub identity_trust: Option<String>,
+    pub model: Option<String>,
+    pub model_trust: Option<String>,
+    pub harness: Option<String>,
+    pub harness_trust: Option<String>,
+    pub salt: Option<String>,
+    pub created: Option<String>,
+    /// Version 1 only.
+    pub principal: Option<String>,
+    /// Version 1 only.
+    pub agent: Option<String>,
+}
+
+/// What a record says before its identities are decoded: the fields whose text this
+/// crate's own types give.
+#[derive(Drop)]
+pub(crate) struct Head {
+    pub id: String,
+    pub kind: AuthorKind,
+    pub model: Option<String>,
+    pub model_trust: Option<Trust>,
+    pub harness: Option<String>,
+    pub harness_trust: Option<Trust>,
+    pub salt: Option<String>,
+}
+
+/// What a version 2 record's identity fields decode to, through `exo_access`.
+#[derive(Drop)]
+pub(crate) struct Decoded {
+    pub chain: Vec<String>,
+    pub actor: String,
+    pub owners: BTreeMap<String, String>,
+    pub identity_trust: IdentityTrust,
+}
+
+/// `value` as a field holds it: `None` when it is empty, as [`scalar`] reads an empty
+/// value.
 #[total]
-fn need(front: &frontmatter::Frontmatter, key: &str) -> std::result::Result<String, String> {
-    match scalar(front, key) {
-        Some(value) => Ok(value),
-        None => Err(format!("it has no {key}")),
+fn present(value: &str) -> Option<String>
+    ensures { result ≡ specs.present value.now }
+{
+    if value.is_empty() {
+        None
+    } else {
+        Some(String::from(value))
     }
 }
 
 #[total]
-fn trust_of(
-    front: &frontmatter::Frontmatter,
-    key: &str,
-) -> std::result::Result<Option<Trust>, String> {
-    match scalar(front, key) {
+fn present_opt(value: &Option<String>) -> Option<String>
+    ensures { result ≡ specs.present_opt value.now }
+{
+    match value {
+        Some(v) => present(v.as_str()),
+        None => None,
+    }
+}
+
+#[total]
+fn trust_field(trust: Option<Trust>) -> Option<String>
+    ensures { result ≡ specs.trust_field trust }
+{
+    match trust {
+        Some(t) => present(t.as_str()),
+        None => None,
+    }
+}
+
+/// The fields of `author`'s record (contract 7.5), with its `salt` when its id needed
+/// one.
+#[total]
+pub(crate) fn fields_of(author: &Author, salt: Option<String>, created: NoteDate) -> RecordFields
+    ensures { specs.FieldsOf result author.now salt }
+{
+    let chain = author.chain.join(" > ");
+    let owners = owners_line(&author.chain, &author.owners);
+    RecordFields {
+        type_name: present("author"),
+        id: present(&author.id),
+        kind: present(author.kind.as_str()),
+        actor: present(&author.actor),
+        chain: present(&chain),
+        owners: present(&owners),
+        identity_trust: present(author.identity_trust.as_str()),
+        model: present_opt(&author.model),
+        model_trust: trust_field(author.model_trust),
+        harness: present_opt(&author.harness),
+        harness_trust: trust_field(author.harness_trust),
+        salt: present_opt(&salt),
+        created: present(&created.text()),
+        principal: None,
+        agent: None,
+    }
+}
+
+#[total]
+fn push_field(out: &mut String, key: &str, value: &str) {
+    out.push_str(key);
+    out.push_str(": ");
+    out.push_str(&write_scalar(value));
+    out.push('\n');
+}
+
+#[total]
+fn put_field(out: &mut String, key: &str, value: &Option<String>) {
+    if let Some(value) = value {
+        push_field(out, key, value);
+    }
+}
+
+/// The frontmatter that holds `f`: each field that is there, one per line.
+#[total]
+fn fields_text(f: &RecordFields) -> String {
+    let mut out = String::from("---\n");
+    put_field(&mut out, "type", &f.type_name);
+    put_field(&mut out, "id", &f.id);
+    put_field(&mut out, "kind", &f.kind);
+    put_field(&mut out, "actor", &f.actor);
+    put_field(&mut out, "chain", &f.chain);
+    put_field(&mut out, "owners", &f.owners);
+    put_field(&mut out, "identity_trust", &f.identity_trust);
+    put_field(&mut out, "model", &f.model);
+    put_field(&mut out, "model_trust", &f.model_trust);
+    put_field(&mut out, "harness", &f.harness);
+    put_field(&mut out, "harness_trust", &f.harness_trust);
+    put_field(&mut out, "principal", &f.principal);
+    put_field(&mut out, "agent", &f.agent);
+    put_field(&mut out, "salt", &f.salt);
+    put_field(&mut out, "created", &f.created);
+    out.push_str("---\n");
+    out
+}
+
+/// The record file for `author` (contract 7.5), with its `salt` when its id needed one.
+#[total]
+pub fn render_record(author: &Author, salt: Option<&str>, created: NoteDate) -> String {
+    let salt = match salt {
+        Some(salt) => Some(String::from(salt)),
+        None => None,
+    };
+    fields_text(&fields_of(author, salt, created))
+}
+
+/// The fields of a record's frontmatter.
+#[total]
+fn read_fields(front: &frontmatter::Frontmatter) -> RecordFields {
+    RecordFields {
+        type_name: scalar(front, "type"),
+        id: scalar(front, "id"),
+        kind: scalar(front, "kind"),
+        actor: scalar(front, "actor"),
+        chain: scalar(front, "chain"),
+        owners: scalar(front, "owners"),
+        identity_trust: scalar(front, "identity_trust"),
+        model: scalar(front, "model"),
+        model_trust: scalar(front, "model_trust"),
+        harness: scalar(front, "harness"),
+        harness_trust: scalar(front, "harness_trust"),
+        salt: scalar(front, "salt"),
+        created: scalar(front, "created"),
+        principal: scalar(front, "principal"),
+        agent: scalar(front, "agent"),
+    }
+}
+
+#[total]
+fn copy_text(value: &Option<String>) -> Option<String>
+    ensures { result ≡ value.now }
+{
+    match value {
+        Some(v) => Some(String::from(v.as_str())),
+        None => None,
+    }
+}
+
+#[total]
+fn read_trust(value: &Option<String>, key: &str) -> std::result::Result<Option<Trust>, String>
+    ensures round_trip {
+        (t : Option types.types-Trust) → value.now ≡ specs.trust_field t →
+        elim result [ Ok r ↦ r ≡ t | Err _ ↦ ⊥ ]
+    }
+{
+    match value {
         None => Ok(None),
-        Some(t) => match Trust::parse(&t) {
+        Some(t) => match Trust::parse(t) {
             Some(trust) => Ok(Some(trust)),
             None => Err(format!("its {key} {t:?} is not a trust label")),
         },
     }
 }
 
-/// Reads one author record. `stem` is the file name without `.md`. The error says why
-/// the record is rejected.
-pub fn parse_record(stem: &str, bytes: &[u8]) -> std::result::Result<Author, String> {
-    let text = String::from_utf8_lossy(bytes);
-    let lines = split_lines(&text);
-    let front = frontmatter::parse(&lines);
-    if front.lines == 0 {
-        return Err("it has no frontmatter".into());
+/// The fields of a record up to its identities: its type, id, kind, model, harness and
+/// salt, each checked. `stem` is the file name without `.md`.
+#[total]
+fn read_head(stem: &str, f: &RecordFields) -> std::result::Result<Head, String>
+    ensures round_trip {
+        (a : types.types-Author) (salt : Option (List ℕ)) → specs.FieldsOf f.now a salt
+          → stem.now ≡ a.id → specs.GoodId a.id → specs.GoodSalt salt
+          → elim result [ Ok h ↦ specs.HeadOf h a salt | Err _ ↦ ⊥ ]
     }
-    if scalar(&front, "type").as_deref() != Some("author") {
-        return Err("its type is not author".into());
+{
+    let is_author = match &f.type_name {
+        Some(t) => t.as_str() == "author",
+        None => false,
+    };
+    if !is_author {
+        return Err(String::from("its type is not author"));
     }
-    let id = need(&front, "id")?;
+    let id = match &f.id {
+        Some(id) => String::from(id.as_str()),
+        None => return Err(String::from("it has no id")),
+    };
     if id.len() != 8 || !is_lower_hex(&id) {
         return Err(format!("its id {id:?} is not 8 lowercase hex digits"));
     }
-    if id != stem {
+    if id.as_str() != stem {
         return Err(format!("its id {id} is not its file name"));
     }
-    let kind = need(&front, "kind")?;
-    let kind = match AuthorKind::parse(&kind) {
-        Some(kind) => kind,
-        None => return Err(format!("its kind {kind:?} is not one")),
+    let kind = match &f.kind {
+        Some(kind) => match AuthorKind::parse(kind) {
+            Some(kind) => kind,
+            None => return Err(format!("its kind {kind:?} is not one")),
+        },
+        None => return Err(String::from("it has no kind")),
     };
-    let model = scalar(&front, "model");
-    let model_trust = trust_of(&front, "model_trust")?;
-    let harness = scalar(&front, "harness");
-    let harness_trust = trust_of(&front, "harness_trust")?;
-    let salt = scalar(&front, "salt");
-    if let Some(salt) = &salt {
+    let model = copy_text(&f.model);
+    let model_trust = read_trust(&f.model_trust, "model_trust")?;
+    let harness = copy_text(&f.harness);
+    let harness_trust = read_trust(&f.harness_trust, "harness_trust")?;
+    if let Some(salt) = &f.salt {
         if salt.len() != SALT_HEX || !is_lower_hex(salt) {
             return Err(format!(
                 "its salt {salt:?} is not {SALT_HEX} lowercase hex digits"
             ));
         }
     }
+    Ok(Head {
+        id,
+        kind,
+        model,
+        model_trust,
+        harness,
+        harness_trust,
+        salt: copy_text(&f.salt),
+    })
+}
 
-    if scalar(&front, "chain").is_none() {
-        if salt.is_some() {
-            return Err("it has both the version 1 fields and a salt".into());
-        }
-        // Version 1: principal and agent, hashed as `exograph-author/1`.
-        let principal = need(&front, "principal")?;
-        let agent = need(&front, "agent")?;
-        let computed = author_id(&AuthorFields {
-            kind: kind.as_str(),
-            principal: &principal,
-            agent: &agent,
-            model: model.as_deref(),
-            model_trust: trust_str(model_trust),
-            harness: harness.as_deref(),
-            harness_trust: trust_str(harness_trust),
-        });
-        if computed != id {
-            return Err(format!(
-                "its id {id} does not match its fields, which give {computed}"
-            ));
-        }
-        let (actor, chain, owners) = present_v1(&principal, &agent);
-        return Ok(Author {
-            id,
-            kind,
-            actor,
-            chain,
-            owners,
-            identity_trust: IdentityTrust::Local,
-            model,
-            model_trust,
-            harness,
-            harness_trust,
-            origin: AuthorOrigin::Record,
-        });
+/// A version 1 record (no `chain`): principal and agent, hashed as `exograph-author/1`.
+#[total]
+fn read_v1(head: Head, f: &RecordFields) -> std::result::Result<Author, String> {
+    if head.salt.is_some() {
+        return Err("it has both the version 1 fields and a salt".into());
     }
+    let principal = match &f.principal {
+        Some(p) => String::from(p.as_str()),
+        None => return Err(String::from("it has no principal")),
+    };
+    let agent = match &f.agent {
+        Some(a) => String::from(a.as_str()),
+        None => return Err(String::from("it has no agent")),
+    };
+    let computed = author_id(&AuthorFields {
+        kind: head.kind.as_str(),
+        principal: &principal,
+        agent: &agent,
+        model: head.model.as_deref(),
+        model_trust: trust_str(head.model_trust),
+        harness: head.harness.as_deref(),
+        harness_trust: trust_str(head.harness_trust),
+    });
+    if computed != head.id {
+        return Err(format!(
+            "its id {} does not match its fields, which give {computed}",
+            head.id
+        ));
+    }
+    let (actor, chain, owners) = present_v1(&principal, &agent);
+    Ok(Author {
+        id: head.id,
+        kind: head.kind,
+        actor,
+        chain,
+        owners,
+        identity_trust: IdentityTrust::Local,
+        model: head.model,
+        model_trust: head.model_trust,
+        harness: head.harness,
+        harness_trust: head.harness_trust,
+        origin: AuthorOrigin::Record,
+    })
+}
 
-    // Version 2.
-    for old in ["principal", "agent"] {
-        if scalar(&front, old).is_some() {
-            return Err(format!("it has both chain and the version 1 field {old}"));
-        }
+/// A version 2 record has neither version 1 field.
+#[total]
+fn v2_only(f: &RecordFields) -> std::result::Result<(), String>
+    ensures round_trip { f.now.principal ≡ None → f.now.agent ≡ None → result ≡ Ok tt }
+{
+    if f.principal.is_some() {
+        return Err(String::from("it has both chain and the version 1 field principal"));
     }
-    let chain_text = need(&front, "chain")?;
-    let chain = match Chain::parse(&chain_text) {
+    if f.agent.is_some() {
+        return Err(String::from("it has both chain and the version 1 field agent"));
+    }
+    Ok(())
+}
+
+/// The identities of a version 2 record, decoded by `exo_access`: its chain, the
+/// owners of its agents (each in the chain) and the trust of its identity.
+#[total]
+fn decode_v2(f: &RecordFields) -> std::result::Result<Decoded, String> {
+    let chain_text = match &f.chain {
+        Some(c) => c.as_str(),
+        None => return Err(String::from("it has no chain")),
+    };
+    let chain = match Chain::parse(chain_text) {
         Ok(chain) => chain,
         Err(e) => {
-            let e = Error::from(e);
+            let e = Error::from(e).text();
             return Err(format!("its chain {chain_text:?} is not one: {e}"));
         }
     };
     let chain_strings = chain.to_strings();
-    let owners_text = scalar(&front, "owners").unwrap_or_default();
-    let owners = match parse_owners(&owners_text) {
+    let owners_text = match &f.owners {
+        Some(o) => o.as_str(),
+        None => "",
+    };
+    let owners = match parse_owners(owners_text) {
         Some(owners) => owners,
         None => {
             return Err(format!(
@@ -455,37 +689,77 @@ pub fn parse_record(stem: &str, bytes: &[u8]) -> std::result::Result<Author, Str
             ));
         }
     }
-    let identity_trust = need(&front, "identity_trust")?;
-    let identity_trust = match IdentityTrust::parse(&identity_trust) {
-        Some(trust) => trust,
-        None => {
-            return Err(format!(
-                "its identity_trust {identity_trust:?} is not credential or local"
-            ));
-        }
+    let identity_trust = match &f.identity_trust {
+        Some(t) => match IdentityTrust::parse(t) {
+            Some(trust) => trust,
+            None => {
+                return Err(format!(
+                    "its identity_trust {t:?} is not credential or local"
+                ));
+            }
+        },
+        None => return Err(String::from("it has no identity_trust")),
     };
-    let actor = chain.actor().text();
-    if let Some(given) = scalar(&front, "actor") {
-        if given != actor {
+    Ok(Decoded {
+        chain: chain_strings,
+        actor: chain.actor().text(),
+        owners,
+        identity_trust,
+    })
+}
+
+/// The author of a version 2 record from its head and its decoded identities, once its
+/// `actor`, if it has one, is the last identity of its chain.
+#[total]
+fn finish(head: Head, f: &RecordFields, d: Decoded) -> std::result::Result<Author, String>
+    ensures round_trip {
+        (a : types.types-Author) (salt : Option (List ℕ)) → specs.HeadOf head a salt
+          → specs.FieldsOf f.now a salt → specs.DecodedOf d a → specs.Plain a
+          → result ≡ Ok a
+    }
+{
+    if let Some(given) = &f.actor {
+        if given.as_str() != d.actor.as_str() {
             return Err(format!(
-                "its actor {given} is not the last identity of its chain, {actor}"
+                "its actor {given} is not the last identity of its chain, {}",
+                d.actor
             ));
         }
     }
-    let author = Author {
-        id,
-        kind,
-        actor,
-        chain: chain_strings,
-        owners,
-        identity_trust,
-        model,
-        model_trust,
-        harness,
-        harness_trust,
+    Ok(Author {
+        id: head.id,
+        kind: head.kind,
+        actor: d.actor,
+        chain: d.chain,
+        owners: d.owners,
+        identity_trust: d.identity_trust,
+        model: head.model,
+        model_trust: head.model_trust,
+        harness: head.harness,
+        harness_trust: head.harness_trust,
         origin: AuthorOrigin::Record,
-    };
-    let computed = id_of_salted(&author, salt.as_deref());
+    })
+}
+
+/// Reads one author record. `stem` is the file name without `.md`. The error says why
+/// the record is rejected.
+#[total]
+pub fn parse_record(stem: &str, bytes: &[u8]) -> std::result::Result<Author, String> {
+    let text = String::from_utf8_lossy(bytes);
+    let lines = split_lines(&text);
+    let front = frontmatter::parse(&lines);
+    if front.lines == 0 {
+        return Err("it has no frontmatter".into());
+    }
+    let f = read_fields(&front);
+    let head = read_head(stem, &f)?;
+    if f.chain.is_none() {
+        return read_v1(head, &f);
+    }
+    v2_only(&f)?;
+    let decoded = decode_v2(&f)?;
+    let author = finish(head, &f, decoded)?;
+    let computed = id_of_salted(&author, f.salt.as_deref());
     if computed != author.id {
         return Err(format!(
             "its id {} does not match its fields, which give {computed}",
@@ -493,46 +767,6 @@ pub fn parse_record(stem: &str, bytes: &[u8]) -> std::result::Result<Author, Str
         ));
     }
     Ok(author)
-}
-
-#[total]
-fn push_field(out: &mut String, key: &str, value: &str) {
-    out.push_str(key);
-    out.push_str(": ");
-    out.push_str(&write_scalar(value));
-    out.push('\n');
-}
-
-/// The record file for `author` (contract 7.5), with its `salt` when its id needed one.
-pub fn render_record(author: &Author, salt: Option<&str>, created: NoteDate) -> String {
-    let mut out = String::from("---\ntype: author\n");
-    push_field(&mut out, "id", &author.id);
-    push_field(&mut out, "kind", author.kind.as_str());
-    push_field(&mut out, "actor", &author.actor);
-    push_field(&mut out, "chain", &author.chain.join(" > "));
-    let owners = owners_line(&author.chain, &author.owners);
-    if !owners.is_empty() {
-        push_field(&mut out, "owners", &owners);
-    }
-    push_field(&mut out, "identity_trust", author.identity_trust.as_str());
-    if let Some(model) = &author.model {
-        push_field(&mut out, "model", model);
-    }
-    if let Some(trust) = author.model_trust {
-        push_field(&mut out, "model_trust", trust.as_str());
-    }
-    if let Some(harness) = &author.harness {
-        push_field(&mut out, "harness", harness);
-    }
-    if let Some(trust) = author.harness_trust {
-        push_field(&mut out, "harness_trust", trust.as_str());
-    }
-    if let Some(salt) = salt {
-        push_field(&mut out, "salt", salt);
-    }
-    push_field(&mut out, "created", &created.to_string());
-    out.push_str("---\n");
-    out
 }
 
 /// One line of printable text: control characters become spaces, runs of white space
