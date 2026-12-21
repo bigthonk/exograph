@@ -735,9 +735,9 @@ fn packs_and_indexes_match_the_twin() {
     // Deltas against a matching base, so copy and insert instructions run.
     let base = b"the quick brown fox jumps over the lazy dog";
     let samples = [
-        sample_delta(base.len() as u64, 22, true),
-        sample_delta(base.len() as u64, 8, false),
-        sample_delta(base.len() as u64, base.len() as u64, true),
+        sample_delta(base.len() as u64, 9, true),
+        sample_delta(base.len() as u64, 3, false),
+        twin_delta(base.len() as u64, base.len() as u64, &[TwinOp::Copy(0, base.len() as u64)]),
     ];
     for sample in &samples {
         check_delta(base, sample, 1 << 16);
@@ -796,13 +796,30 @@ fn packs_and_indexes_match_the_twin() {
         check_entry_header(bytes, HashKind::Sha1);
     }
     let base = b"the quick brown fox jumps over the lazy dog";
-    let good = {
-        let mut d = vec![43, 22, 0x91, 4, 5];
-        d.extend_from_slice(&[4, b' ', b'r', b'e', b'd']);
-        d
-    };
+    let good = twin_delta(
+        43,
+        22,
+        &[
+            TwinOp::Copy(4, 5),
+            TwinOp::Insert(b" red"),
+            TwinOp::Copy(15, 4),
+            TwinOp::Insert(b" and "),
+            TwinOp::Copy(40, 3),
+            TwinOp::Insert(b"!"),
+        ],
+    );
     check_delta(base, &good, 100);
+    check_delta(base, &good, 22);
     check_delta(base, &good, 21);
+    check_delta(base, &twin_delta(43, 0, &[]), 10);
+    check_delta(base, &twin_delta(43, 43, &[TwinOp::Copy(0, 43)]), 100);
+    let big: Vec<u8> = (0..0x2_0100u32).map(|i| (i % 251) as u8).collect();
+    let wide_copy = twin_delta(
+        big.len() as u64,
+        0x10000 + 0x10203,
+        &[TwinOp::Copy(0x100, 0x10000), TwinOp::Copy(0xfd, 0x10203)],
+    );
+    check_delta(&big, &wide_copy, 1 << 20);
     check_delta(base, &[43, 3, 0], 100);
     check_delta(base, &[43, 3, 0x91], 100);
     let mut huge = vec![43];
@@ -848,6 +865,7 @@ fn sample_delta(base_len: u64, result_len: u64, with_copy: bool) -> Vec<u8> {
     push_varint(base_len, &mut out);
     push_varint(result_len, &mut out);
     if with_copy {
+        // Copy five bytes, then insert four, so a matching result length is 9.
         out.push(0x91);
         out.push(4);
         out.push(5);
@@ -855,6 +873,50 @@ fn sample_delta(base_len: u64, result_len: u64, with_copy: bool) -> Vec<u8> {
     } else {
         out.push(3);
         out.extend_from_slice(b"abc");
+    }
+    out
+}
+
+enum TwinOp<'a> {
+    Copy(u64, u64),
+    Insert(&'a [u8]),
+}
+
+/// The twin test's delta encoder, so the successful copy cases are the same bytes.
+#[partial]
+#[unconfined]
+fn twin_delta(base_len: u64, result_len: u64, ops: &[TwinOp<'_>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_varint(base_len, &mut out);
+    push_varint(result_len, &mut out);
+    for op in ops {
+        match op {
+            TwinOp::Insert(bytes) => {
+                assert!(!bytes.is_empty() && bytes.len() < 128);
+                out.push(bytes.len() as u8);
+                out.extend_from_slice(bytes);
+            }
+            TwinOp::Copy(offset, size) => {
+                let at = out.len();
+                out.push(0x80);
+                for i in 0..4 {
+                    let b = (offset >> (8 * i)) as u8;
+                    if b != 0 {
+                        out[at] |= 1 << i;
+                        out.push(b);
+                    }
+                }
+                if *size != 0x10000 {
+                    for i in 0..3 {
+                        let b = (size >> (8 * i)) as u8;
+                        if b != 0 {
+                            out[at] |= 0x10 << i;
+                            out.push(b);
+                        }
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -1067,6 +1129,25 @@ fn check_index(bytes: &[u8], hash: HashKind) {
                 a.find_prefix(&p, &mut left, 8);
                 b.find_prefix(&q, &mut right, 8);
                 assert_eq!(left.len(), right.len(), "find_prefix too long");
+            }
+            // Start from an id the index holds, with room left, so the scan has to
+            // skip an id that is already in `out`.
+            if n > 0 {
+                if let Some(id) = a.oid_at(0) {
+                    let hex = id.to_hex();
+                    let short = &hex[..4];
+                    if let (Some(p), Some(q)) = (Prefix::from_hex(short), exo_git::Prefix::from_hex(short)) {
+                        let twin = exo_git::Oid::from_bytes(id.as_bytes()).unwrap();
+                        let mut left = vec![id];
+                        let mut right = vec![twin];
+                        a.find_prefix(&p, &mut left, 8);
+                        b.find_prefix(&q, &mut right, 8);
+                        assert_eq!(left.len(), right.len(), "find_prefix duplicate");
+                        for (x, y) in left.iter().zip(right.iter()) {
+                            assert!(same_oid(x, y), "find_prefix duplicate");
+                        }
+                    }
+                }
             }
         }
         (Err(a), Err(b)) => assert!(same_error(&a, &b), "index parse: {a:?} vs {b:?}"),

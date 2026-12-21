@@ -219,8 +219,9 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
     instructions mutated against a matching base, 2,000 mutated indexes, a hand-built
     index whose offsets live in the 64-bit table, for SHA-1 and for SHA-256, a SHA-256
     ref-delta header, `Limits::DEFAULT` against the twin, the twin's hand-written
-    header and delta cases, and `find`/`find_prefix` on absent ids, the other hash
-    kind, a prefix longer than a SHA-1 id, and the `max` cutoff;
+    header and delta cases, including successful copies, and `find`/`find_prefix`
+    on absent ids, the other hash kind, a prefix longer than a SHA-1 id, the `max`
+    cutoff, and an id that is already in the output;
   - ref names: every string of up to four of 14 characters (one of them two bytes long),
     every bad character (`^:?*[\~`, space, tab, NUL, 0x1f, DEL) alone, first, last and
     inside a path, every string of up to four of 11 pieces (`""`, `.lock`, `..`, `@{`,
@@ -285,7 +286,7 @@ from the loop invariants alone.
 | | Lines |
 |---|---|
 | Code (`src/`, without tests) | 2,084 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,194 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,275 |
 | Specs (`specs/`) | 87 |
 | Proofs (`proofs/`) | 717 |
 
