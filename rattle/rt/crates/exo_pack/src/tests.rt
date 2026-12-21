@@ -301,6 +301,16 @@ fn large_offsets_go_to_the_64_bit_table() {
     }
     assert_eq!(read.checksum, [7u8; 20]);
     assert!(idx_round_trip(&entries, &[7; 20]));
+    // The tables alone, without the index SHA-1, recover the same fields.
+    let tables = crate::idx::write_tables(&entries, &[7; 20]);
+    let read_tables = crate::idx::decode_tables(&tables).unwrap();
+    assert_eq!(read_tables.checksum, [7u8; 20]);
+    assert_eq!(read_tables.entries.len(), entries.len());
+    for (i, e) in entries.iter().enumerate() {
+        assert_eq!(read_tables.entries[i].oid.as_bytes(), e.oid.as_bytes());
+        assert_eq!(read_tables.entries[i].offset, e.offset);
+        assert_eq!(read_tables.entries[i].crc32, e.crc32);
+    }
 }
 
 #[test]
@@ -356,4 +366,14 @@ fn parsers_refuse_short_and_hostile_headers() {
     d.push(base.len() as u8);
     assert_eq!(apply_delta(base, &d, 100).unwrap(), base);
     assert!(apply_delta(base, &d, 4).is_err());
+    // An offset-delta distance of u64::MAX with one more continuation byte. The twin
+    // adds 1 and overflows; this parser refuses the header.
+    let mut edge = entry_header(6, 1);
+    edge.extend_from_slice(&[
+        0x80, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xfe, 0xff, 0x00,
+    ]);
+    match parse_entry_header(&edge) {
+        Err(PackError::Corrupt(_)) => {}
+        other => panic!("distance at the edge: {other:?}"),
+    }
 }

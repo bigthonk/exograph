@@ -1,8 +1,8 @@
 //! exo_pack_rt: indexes a pack that a server sent, as `git index-pack` does.
 //!
 //! Same behaviour as `rattle/rust/crates/exo_pack`. Pack-header parsing, entry-header
-//! parsing and delta application are total and stay in bounds. The index encoder and
-//! decoder round-trip ids, offsets, CRCs and the pack checksum.
+//! parsing and delta application are total and stay in bounds. The tests check that
+//! the index encoder and decoder recover ids, offsets, CRCs and the pack checksum.
 //!
 //! SHA-1, CRC-32 and zlib come from the Rust-dialect crates `exo_hash` and
 //! `exo_inflate`. Those crates' roots are `.rs` files, so their functions are

@@ -6,7 +6,8 @@ from Rattle.exo_pack_rt.crate.given use
     concatenate-given,
     entry_at-given,
     idx-push_u32_msg-given,
-    idx-write-given,
+    idx-decode_tables-given,
+    idx-write_tables-given,
     impl-Indexed-find-given,
     impl-Indexed-name-given,
     impl-Oid-from_bytes-given,
@@ -176,9 +177,11 @@ idx-push_u32_msg = record {
   loop-v = λ now.
       (length now.digits ≡ 10)
       × (now.len ≤ 10);
+  loop-v-measure = λ now. now.v;
   loop-len = λ now.
       (length now.digits ≡ 10)
       × (now.len ≤ 10);
+  loop-len-measure = λ now. now.len;
 }
 
 abbrev pub read_entries {𝓁} : read_entries-given {𝓁, _}
@@ -222,13 +225,14 @@ concatenate = record {
   loop-p-2 = λ now. now.p ≤ length now.packs.now;
 }
 
-abbrev pub idx-write {𝓁} : idx-write-given {𝓁, _}
-idx-write = record {
+abbrev pub idx-write_tables {𝓁} : idx-write_tables-given {𝓁, _}
+idx-write_tables = record {
   loop-i = λ now.
       (now.i ≤ length now.entries.now)
       × (length now.fanout ≡ 256)
       × (sum_prefix now.fanout 256 ≡ now.i)
       × (length now.entries.now ≤ 4294967295);
+  loop-i-measure = λ now. length now.entries - now.i;
   loop-f = λ now.
       (now.f ≤ 256)
       × (length now.fanout ≡ 256)
@@ -236,19 +240,61 @@ idx-write = record {
       × (now.total ≡ sum_prefix now.fanout now.f)
       × (length now.entries.now ≤ 4294967295)
       × (length now.out ≡ 8 + 4 * now.f);
+  loop-f-measure = λ now. 256 - now.f;
   loop-i-2 = λ now.
       (now.i ≤ length now.entries.now)
       × (length now.out ≡ 1032 + 20 * now.i);
+  loop-i-2-measure = λ now. length now.entries - now.i;
   loop-i-3 = λ now.
       (now.i ≤ length now.entries.now)
       × (length now.out ≡ 1032 + 20 * length now.entries.now + 4 * now.i);
+  loop-i-3-measure = λ now. length now.entries - now.i;
   loop-i-4 = λ now.
       (now.i ≤ length now.entries.now)
       × (length now.large ≤ now.i)
       × (length now.entries.now ≤ 4294967295)
       × (length now.out ≡ 1032 + 24 * length now.entries.now + 4 * now.i);
+  loop-i-4-measure = λ now. length now.entries - now.i;
   loop-i-5 = λ now.
       (now.i ≤ length now.large)
       × (length now.out
           ≡ 1032 + 28 * length now.entries.now + 8 * now.i);
+  loop-i-5-measure = λ now. length now.large - now.i;
+}
+
+abbrev pub idx-decode_tables {𝓁} : idx-decode_tables-given {𝓁, _}
+idx-decode_tables = record {
+  loop-i = λ now.
+      (now.i ≤ 256)
+      × (1032 ≤ length now.data.now)
+      × (now.count < 4294967296);
+  loop-i-measure = λ now. 256 - now.i;
+  loop-k = λ now.
+      (now.k ≤ 20)
+      × (length now.checksum ≡ 20)
+      × (now.pack_sum_at + 20 ≡ length now.data.now);
+  loop-k-measure = λ now. 20 - now.k;
+  loop-i-2 = λ now.
+      (now.i ≤ now.n)
+      × (now.n < 4294967296)
+      × (now.wide ≤ now.n)
+      × (now.ids_at ≡ 1032)
+      × (now.crc_at ≡ now.ids_at + now.n * 20)
+      × (now.off_at ≡ now.crc_at + now.n * 4)
+      × (now.large_at ≡ now.off_at + now.n * 4)
+      × (now.pack_sum_at ≡ now.large_at + now.wide * 8)
+      × (now.pack_sum_at + 20 ≡ length now.data.now)
+      × (length now.entries ≡ now.i)
+      × (length now.checksum ≡ 20);
+  loop-i-2-measure = λ now. now.n - now.i;
+  loop-k-2 = λ now.
+      (now.k ≤ 20)
+      × (length now.raw ≡ 20)
+      × (now.i < now.n)
+      × (now.n < 4294967296)
+      × (now.ids_at ≡ 1032)
+      × (now.crc_at ≡ now.ids_at + now.n * 20)
+      × (now.pack_sum_at + 20 ≡ length now.data.now)
+      × (now.crc_at ≤ now.pack_sum_at);
+  loop-k-2-measure = λ now. 20 - now.k;
 }

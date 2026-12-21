@@ -59,6 +59,10 @@ with `proved = False`.
 - `Indexed::name` returns 45 bytes. `Oid::as_bytes` returns 20 bytes.
 - `idx::write` returns at least `specs.idx_min_len` of the entry count. `idx::decode`
   refuses an index shorter than `specs.idx_min_len 0`.
+- `idx::write_tables` and `idx::decode_tables` are `#[total]`. They write and read
+  the index tables without the trailing SHA-1. `write_tables` returns at least
+  `specs.idx_tables_len` of the entry count. `decode_tables` refuses tables shorter
+  than `specs.idx_tables_len 0`.
 - Binary search in `find`, `entry_at`, `range_of_usize` and `range_of_oid` stays
   inside the slice it searches.
 
@@ -68,10 +72,14 @@ with `proved = False`.
   `idx::decode` checks it, both through `//rust/crates/exo_hash`. That crate's root
   is a `.rs` file, so those functions are unconfined and cannot be `#[total]`.
   Search: `grep -n ensures rattle/rust/crates/exo_hash/src/*.rs` finds no contract
-  that a digest equals the SHA-1 of its input. The tables themselves do not call
-  SHA-1, but this crate does not yet state a contract that decoding the tables
-  recovers the ids, offsets, CRCs and pack checksum. The unit tests call
-  `idx_round_trip` on the git packs and on a table with 64-bit offsets, and the
+  that a digest equals the SHA-1 of its input. The tables do not call SHA-1:
+  `write_tables` and `decode_tables` are total. A contract that
+  `decode_tables(write_tables(entries, checksum))` recovers the ids, offsets, CRCs
+  and pack checksum is still open. Closing it needs a layout spec of the fan-out,
+  the id table, the CRC table, the offset table and the 64-bit offset table, and
+  loop invariants that the writer emits that layout and the reader recovers it.
+  The unit tests call `idx_round_trip` on the git packs and on a table with 64-bit
+  offsets, and they also decode `write_tables` with `decode_tables`. The
   differential tests compare the index bytes with the twin and read them with
   `exo_git::Index::parse`. The index does not store the object kind, so a decoded
   entry is reported as a blob.
@@ -99,12 +107,16 @@ with `proved = False`.
   a version this build does not read, a short entry header, and a delta that copies
   its whole base. The copy omits the offset bytes, because offset 0 is encoded that
   way, and it writes the size explicitly, because a size of 0 means 65536.
+- An offset-delta distance of `u64::MAX` followed by another continuation byte is
+  refused as corrupt. The twin adds 1 to that distance and overflows. The test
+  `parsers_refuse_short_and_hostile_headers` pins the refusal. The differential
+  parser check leaves this header out, because the twin aborts on it.
 
 ## Size
 
-- Library sources: 1496 lines (`lib`, `parse`, `idx`).
-- Tests and vectors: 990 lines (`tests`, `differential`, `fixtures`, `vectors`).
-- Specs: 103 lines. Proofs: 802 lines (`Invariants`, `Invariants/ForTests`, `Leb`,
+- Library sources: 1571 lines (`lib`, `parse`, `idx`).
+- Tests and vectors: 1022 lines (`tests`, `differential`, `fixtures`, `vectors`).
+- Specs: 107 lines. Proofs: 848 lines (`Invariants`, `Invariants/ForTests`, `Leb`,
   `Fan`, `Lib`).
 
 ## Build labels

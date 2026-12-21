@@ -9,11 +9,11 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_powers
 from Rattle.core.specs.Sequences.Slice use Gets, HasAt
 from RattleOwnership.References use RefValue
 from Rattle.exo_pack_rt.crate.needs use
-    idx-write-loop-f-preserved-goal,
-    idx-write-loop-i-init-goal,
-    idx-write-loop-i-preserved-goal,
-    idx-write-overflow_add-fanout-goal,
-    idx-write-overflow_add-total-goal,
+    idx-write_tables-loop-f-preserved-goal,
+    idx-write_tables-loop-i-init-goal,
+    idx-write_tables-loop-i-preserved-goal,
+    idx-write_tables-overflow_add-fanout-goal,
+    idx-write_tables-overflow_add-total-goal,
     parse-delta_varint-loop-delta-preserved-goal,
     parse-delta_varint-returns-then-b-eq0-clause-leb_ok-goal
 from Rattle.exo_pack_rt.crate.proofs.Fan use
@@ -140,14 +140,14 @@ parse-delta_varint-loop-delta-preserved known =
           ]) (sym known.shift.is)
   )
 
-pub idx-write-loop-i-init {𝓁} : idx-write-loop-i-init-goal {𝓁}
-idx-write-loop-i-init known =
+pub idx-write_tables-loop-i-init {𝓁} : idx-write_tables-loop-i-init-goal {𝓁}
+idx-write_tables-loop-i-init known =
   let len : length (replicate 256 0) ≡ 256 = length-replicate 256 0 in
   let sum : sum_prefix (replicate 256 0) 256 ≡ 0 = sum-replicate 256 256 (omega) in
   (omega, len, sum, known.requires)
 
-pub idx-write-overflow_add-fanout {𝓁} : idx-write-overflow_add-fanout-goal {𝓁}
-idx-write-overflow_add-fanout known =
+pub idx-write_tables-overflow_add-fanout {𝓁} : idx-write_tables-overflow_add-fanout-goal {𝓁}
+idx-write_tables-overflow_add-fanout known =
   let inv = known.loop-i.invariant in
   let count : nth_or_zero known.loop-i.fanout known.b.result ≡ known.element-fanout.value =
     nth-some known.loop-i.fanout known.b.result known.element-fanout.value
@@ -159,8 +159,8 @@ idx-write-overflow_add-fanout known =
     omega only (count, bound, inv.2) in
   omega only (small, known.loop-i-test.is, known.len-2.ensures.value, inv.3)
 
-pub idx-write-loop-i-preserved {𝓁} : idx-write-loop-i-preserved-goal {𝓁}
-idx-write-loop-i-preserved known =
+pub idx-write_tables-loop-i-preserved {𝓁} : idx-write_tables-loop-i-preserved-goal {𝓁}
+idx-write_tables-loop-i-preserved known =
   let inv = known.loop-i.invariant in
   let len : length (set known.loop-i.fanout known.b.result (known.element-fanout.value + 1))
       ≡ length known.loop-i.fanout =
@@ -175,8 +175,8 @@ idx-write-loop-i-preserved known =
     bumped ∙ grind inv.2 ∙ sym known.i.is,
     inv.3)
 
-pub idx-write-overflow_add-total {𝓁} : idx-write-overflow_add-total-goal {𝓁}
-idx-write-overflow_add-total known =
+pub idx-write_tables-overflow_add-total {𝓁} : idx-write_tables-overflow_add-total-goal {𝓁}
+idx-write_tables-overflow_add-total known =
   let inv = known.loop-f.invariant in
   let count : nth_or_zero known.loop-i.fanout known.loop-f.f ≡ known.element-fanout.value =
     nth-some known.loop-i.fanout known.loop-f.f known.element-fanout.value
@@ -193,8 +193,8 @@ idx-write-overflow_add-total known =
     sum-mono known.loop-i.fanout (known.loop-f.f + 1) 256 (omega only known.loop-f-test.is) in
   omega only (grown, within, inv.2, inv.4)
 
-pub idx-write-loop-f-preserved {𝓁} : idx-write-loop-f-preserved-goal {𝓁}
-idx-write-loop-f-preserved known =
+pub idx-write_tables-loop-f-preserved {𝓁} : idx-write_tables-loop-f-preserved-goal {𝓁}
+idx-write_tables-loop-f-preserved known =
   let inv = known.loop-f.invariant in
   let count : nth_or_zero known.loop-i.fanout known.loop-f.f ≡ known.element-fanout.value =
     nth-some known.loop-i.fanout known.loop-f.f known.element-fanout.value

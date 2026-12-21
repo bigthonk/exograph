@@ -13,6 +13,10 @@ pack_header_len = 12
 abbrev pub idx_min_len : ℕ → ℕ
 idx_min_len n = 8 + 1024 + n * 28 + 40
 
+-- The same tables, without the index SHA-1.
+abbrev pub idx_tables_len : ℕ → ℕ
+idx_tables_len n = 8 + 1024 + n * 28 + 20
+
 abbrev pub be32_at : List ℕ → ℕ → Option ℕ
 be32_at bytes at =
   elim (get_elem? bytes at) [

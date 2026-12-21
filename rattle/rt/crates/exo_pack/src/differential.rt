@@ -299,12 +299,21 @@ fn twin_idx_bytes_agree() {
 }
 
 #[unconfined]
+fn err_kind_git(e: &exo_git::Error) -> u8 {
+    match e {
+        exo_git::Error::TooLarge(_) | exo_git::Error::Limit(_) => 2,
+        exo_git::Error::Unsupported(_) => 3,
+        _ => 1,
+    }
+}
+
+#[unconfined]
 fn same_pack_header(buf: &[u8]) {
     let ours = parse_pack_header(buf);
     let theirs = exo_git::parse_pack_header(buf);
     match (ours, theirs) {
         (Ok(a), Ok(b)) => assert_eq!(a, b),
-        (Err(_), Err(_)) => {}
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
         (Ok(n), Err(e)) => panic!("native header accepted {n}, git refused: {e:?}"),
         (Err(e), Ok(n)) => panic!("native header refused {e:?}, git accepted {n}"),
     }
@@ -336,7 +345,7 @@ fn same_entry_header(buf: &[u8]) {
             assert_eq!(a.header_len, b.header_len);
             same_entry_kind(&a.kind, &b.kind);
         }
-        (Err(_), Err(_)) => {}
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
         (Ok(h), Err(e)) => panic!("native entry accepted {h:?}, git refused: {e:?}"),
         (Err(e), Ok(h)) => panic!("native entry refused {e:?}, git accepted {h:?}"),
     }
@@ -352,7 +361,7 @@ fn same_delta_sizes(delta: &[u8]) {
             assert_eq!(a.result, b.result);
             assert_eq!(a.header_len, b.header_len);
         }
-        (Err(_), Err(_)) => {}
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
         (Ok(s), Err(e)) => panic!("native delta sizes accepted {s:?}, git refused: {e:?}"),
         (Err(e), Ok(s)) => panic!("native delta sizes refused {e:?}, git accepted {s:?}"),
     }
@@ -364,7 +373,7 @@ fn same_apply(base: &[u8], delta: &[u8], max_result: u64) {
     let theirs = exo_git::apply_delta(base, delta, max_result);
     match (ours, theirs) {
         (Ok(a), Ok(b)) => assert_eq!(a, b),
-        (Err(_), Err(_)) => {}
+        (Err(a), Err(b)) => assert_eq!(err_kind_ours(&a), err_kind_git(&b)),
         (Ok(_), Err(e)) => panic!("native delta accepted, git refused: {e:?}"),
         (Err(e), Ok(_)) => panic!("native delta refused {e:?}, git accepted"),
     }
@@ -435,18 +444,21 @@ fn twin_parsers_agree() {
 
     let base = b"base-bytes";
     // Copy command with every offset and size bit clear: offset 0, size 0x10000.
-    let whole = [4u8, 10, 0x80];
-    same_apply(base, &whole, 0x10000);
-    same_apply(base, &whole, 16);
+    let wide = vec![0u8; 0x10000];
+    let whole = [0x80u8, 0x80, 0x04, 0x80, 0x80, 0x04, 0x80];
+    same_apply(&wide, &whole, 0x10000);
+    same_apply(&wide, &whole, 16);
+    let short_base = vec![0u8; 0x10000 - 1];
+    same_apply(&short_base, &whole, 0x10000);
     // Copy of the last byte, and a copy one byte past the base.
     let last = [10u8, 1, 0x91, 9, 1];
     same_apply(base, &last, 16);
     let past = [10u8, 1, 0x91, 10, 1];
     same_apply(base, &past, 16);
     // Insert that runs past the end of the delta, and the reserved command 0.
-    let short_insert = [1u8, 1, 3, b'x'];
+    let short_insert = [10u8, 1, 3, b'x'];
     same_apply(base, &short_insert, 16);
-    let reserved = [1u8, 1, 0];
+    let reserved = [10u8, 1, 0];
     same_apply(base, &reserved, 16);
     let ok = delta(base.len(), base.len(), b"!");
     same_apply(base, &ok, 16);
