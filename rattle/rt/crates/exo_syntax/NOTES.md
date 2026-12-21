@@ -266,9 +266,10 @@ planted bug (an all-capitals name made a `var`) failed three of them.
   script with a small Rust lexer; byte strings are left out), alone, between two
   definitions, and inside a decorated method.
 - `same_rows_as_the_twin_at_the_name_and_signature_caps`: names of 199 to 202 bytes in
-  every place a name is a row (definitions, fields, calls, imports, aliases, client
-  URLs, routes), signatures around the 400-byte cut with one- to four-byte characters
-  at the cut, and classes nested until their qualified names pass 1,000 bytes.
+  every place a name is a row (functions, classes, fields, methods, calls, imports,
+  aliases, client URLs, routes), signatures whose collapsed text runs from just under to
+  just over the 400-byte cut with one- to four-byte characters at the cut, and classes
+  nested until their qualified names reach and pass 1,000 bytes.
 - `same_rows_as_the_twin_on_every_prefix_of_the_fixtures`: every prefix and every
   suffix of each fixture (every fifth for the one over 4,000 bytes): 15,708 inputs,
   1.2 million rows.
@@ -376,7 +377,7 @@ reads. Nothing needed was missing (searched with `grep -RnE 'fn NAME\b'` over
 |---|---|
 | Code (`src/*.rt` but tests) | 3,890 |
 | of which the scanner follow-up (`out`, `py_*`, rows, helpers, `extract`) | 2,849 |
-| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,191 |
+| Tests (`tests.rt`, `scan_tests.rt`, `cases.rt`) | 2,202 |
 | Specs (`specs/*.antt`) | 372 |
 | Proofs (`proofs/*.antt`) | 589 |
 

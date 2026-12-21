@@ -502,17 +502,28 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         source.push_str(&name);
         source.push_str("\ny: ");
         source.push_str(&name);
-        source.push_str(" = requests.get('https://h.test/");
-        source.push_str(&name);
+        // A client URL and a route of `n` bytes, and a method named with `n` bytes.
+        source.push_str(" = requests.get('https://h/");
+        source.push_str(&repeated("u", n - 10));
         source.push_str("')\n@app.get('/");
-        source.push_str(&repeated("p", n - 2));
-        source.push_str("')\ndef h(): pass\n");
+        source.push_str(&repeated("p", n - 1));
+        source.push_str("')\ndef h(): pass\nclass M:\n    def ");
+        source.push_str(&name);
+        source.push_str("(self): pass\n");
         t.all(source.as_bytes());
     }
     // Signatures around the 400-byte cut, with ASCII, two-, three- and four-byte
     // characters at the cut.
-    for piece in ["a, ", "é, ", "日, ", "𝄞, ", "  \t", "a\n  "] {
-        for n in [90usize, 99, 100, 101, 133, 134, 135, 200] {
+    // White space collapses, so each piece has its own counts around the cut.
+    for (piece, counts) in [
+        ("a, ", [130usize, 131, 132, 133, 134, 135]),
+        ("é, ", [96, 97, 98, 99, 100, 101]),
+        ("日, ", [76, 77, 78, 79, 80, 81]),
+        ("𝄞, ", [64, 65, 66, 67, 68, 69]),
+        ("a \t\n  ", [195, 196, 197, 198, 199, 200]),
+        ("ab", [194, 195, 196, 197, 198, 199]),
+    ] {
+        for n in counts {
             let mut source = String::from("def f(");
             source.push_str(&repeated(piece, n));
             source.push_str("x):\n    pass\nclass K(");
@@ -535,5 +546,5 @@ fn same_rows_as_the_twin_at_the_name_and_signature_caps() {
         t.all(source.as_bytes());
     }
     eprintln!("{} comparisons, {} rows", t.cases, t.rows);
-    assert!(t.cases > 50 && t.rows > t.cases);
+    assert!(t.cases >= 46 && t.rows > t.cases);
 }
