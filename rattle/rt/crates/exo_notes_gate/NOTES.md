@@ -693,8 +693,9 @@ In `tests/queries.rt`:
   `trim` agrees with `str::trim` on every Unicode scalar value at both ends, alone and
   doubled at the end, and on mixed cases; `fragment_lines` agrees with
   `exo_vault::Fragment::from_text` on 24 fragments (empty numbers, zero, reversed,
-  three parts, `u32::MAX` and one past it, in either number of a span, leading zeros, lower case, a non-ASCII
-  digit), and gives no span for five byte strings that are not UTF-8.
+  three parts, `u32::MAX` and one past it, in either number of a span, leading zeros,
+  lower case, a non-ASCII digit), and gives no span for five byte strings that are not
+  UTF-8.
 
 And for every chain:
 
@@ -800,8 +801,9 @@ chain's `links` for every subject agree, with 1,965 note, 2,260 code, 648 commit
 whole bytes, which no commit of the root needs, so a further test adds a note to a
 copy of the root that anchors one file at commits of 38, 39, 40, 41, 62, 63 and 64
 digits: every chain's links out of the note and into `src` agree, ending at a commit
-32 times and in the repository 24 times (a commit of 39 and of 63 digits is whole;
-caught: a spec and code that both leave the digits unpadded, which the proof allows).
+32 times (at 39, 40, 63 and 64 digits) and in the repository 24 times (at 38, 41 and
+62). Caught there: a spec and code that both leave the digits unpadded, which the proof
+allows.
 Planted bugs caught: relation names, paths and the last key ordered backwards;
 evidence links not ordered by their ends' JSON; a control character left unescaped; a
 pointer at a line resolved to the whole note; a walk reporting a link again.
@@ -857,7 +859,7 @@ its codec against the twin's.
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 6,349 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,612 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,628 |
 | Specs (`specs/*.antt`) | 612 |
 | Proofs (`proofs/*.antt`) | 1,257 |
 

@@ -590,8 +590,11 @@ fn padded_commits_are_the_twins() {
         Subject::Note(Some("team/platform"), String::from("misc/pads.md"), None),
         Subject::Code(String::from(REPO), Some(String::from("src")), None),
     ];
-    // Ends of the note's anchors at whole commits, and in the repository.
+    // Ends of the note's anchors at whole commits, and in the repository, and the
+    // numbers of digits of each.
     let mut ends = [0usize; 2];
+    let mut whole: Vec<String> = Vec::new();
+    let mut short: Vec<String> = Vec::new();
     for chain in CHAINS {
         let (reach_rs, reach_rt) = reaches(chain);
         let rs = RsGate::new(&snapshot, &reach_rs);
@@ -622,11 +625,20 @@ fn padded_commits_are_the_twins() {
                             (LinkEnd::Repo(_), Some(a)) => text(&a.path).starts_with("src/pad"),
                             _ => false,
                         };
+                        let digits = match &l.anchor {
+                            Some(a) => text(&a.path).replace("src/pad", "").replace(".rs", ""),
+                            None => String::new(),
+                        };
                         if l.kind.code() == LinkKind::Anchor.code() && pad {
                             ends[0] += 1;
-                        }
-                        if l.kind.code() == LinkKind::Anchor.code() && repo {
+                            if !whole.contains(&digits) {
+                                whole.push(digits);
+                            }
+                        } else if l.kind.code() == LinkKind::Anchor.code() && repo {
                             ends[1] += 1;
+                            if !short.contains(&digits) {
+                                short.push(digits);
+                            }
                         }
                     }
                 }
@@ -637,4 +649,8 @@ fn padded_commits_are_the_twins() {
     }
     // Four whole commits to three abbreviations, wherever the note shows.
     assert!(ends[0] > 0 && ends[0] * 3 == ends[1] * 4, "{ends:?}");
+    whole.sort();
+    short.sort();
+    let digits = |ds: &[&str]| ds.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+    assert_eq!((whole, short), (digits(&["39", "40", "63", "64"]), digits(&["38", "41", "62"])));
 }
