@@ -613,7 +613,7 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_dismissed_with_a_current_an
             },
             action: TriageAction::Dismiss,
             text: Some(format!(
-                "Dismissed [[Pricing#^{line_id}]] code://{PAYMENTS}/src/price.rs@{head}"
+                "[[Pricing#^{line_id}]] code://{PAYMENTS}/src/price.rs@{head}"
             )),
             evidence: unsourced_evidence(),
             expected_checksum: checksum,
@@ -621,7 +621,12 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_dismissed_with_a_current_an
     )
     .unwrap();
     assert_eq!(dismissed.author.kind, AuthorKind::Human);
-    assert!(dismissed.text.unwrap()[0].contains("#stated"));
+    let written_dismiss = dismissed.text.unwrap();
+    assert!(written_dismiss[0].contains("#stated"), "{written_dismiss:?}");
+    assert!(
+        written_dismiss[0].contains("Dismissed"),
+        "dismiss must record the action in the text: {written_dismiss:?}"
+    );
     let after = review_inbox(
         &mut alex,
         &ReviewQuery {

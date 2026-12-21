@@ -414,10 +414,14 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
             )
         }
         TriageAction::Dismiss => {
-            let text = match &triage.text {
+            let mut text = match &triage.text {
                 Some(text) => text.clone(),
                 None => default_review_text(ctx, "Dismissed", &loaded)?,
             };
+            // Dismiss and accept both write `[endorsed]`. The text is what records the action.
+            if !text.starts_with("Dismissed") {
+                text = format!("Dismissed {text}");
+            }
             endorse(
                 ctx,
                 &triage.line,
