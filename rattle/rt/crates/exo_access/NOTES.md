@@ -85,9 +85,10 @@ it.
    themselves: `Identity` has the ghost field `named : texts.name_ok name ≡ true`
    (`name_ok` is the twin of `is_name`), which `Identity::new` and `parse` get from their
    check and `Identity::unchecked` asks of its caller (`requires`). Its one caller,
-   `owner_of` in `reach.rt` (a suspended agent's first team), gets it from `AgentEntry`'s ghost field
-   `named : texts.all_names teams ≡ true`, which `OrgBuilder::agent` gets from
-   `team_list` (clause `named`: every team name it returns was checked). The elements of
+   `owner_of` in `reach.rt` (a suspended agent's first team), gets it from
+   `AgentEntry`'s ghost field `named : texts.all_names teams ≡ true`, which
+   `OrgBuilder::agent` gets from `team_list` (clause `named`: every team name it
+   returns was checked). The elements of
    a `Vec` do not bring their invariants into a goal, but the element of a `for` loop
    does, so `Chain::new` collects them with `all_named`, a loop with an empty body whose
    invariant is `names_ok` of what is left.
@@ -152,8 +153,8 @@ it.
      4), a text equal to `id_text i` gives `Ok i`.
    - `Chain::parse`, clause `round_trip`: for every list `ids` with `access.IsChain ids`
      (what every `Chain` keeps, names included), a text equal to `chain_text ids` gives
-     a chain of exactly `ids` (`texts.ok_ids result ≡ Some ids`). So `to_strings` of what it gives is `map id_text ids` and its `actor`
-     is the last of `ids`. `Chain::new`'s clause `accepts` (a list with `IsChain` is
+     a chain of exactly `ids` (`texts.ok_ids result ≡ Some ids`). So `to_strings` of
+     what it gives is `map id_text ids` and its `actor` is the last of `ids`. `Chain::new`'s clause `accepts` (a list with `IsChain` is
      accepted) is the last step.
    - `IdentityTrust::parse` is `texts.trust_of` and, clause `round_trip`,
      `parse(as_str t) ≡ Some t` for both trusts. `IdentityKind::parse` and `parse_kind`
@@ -195,8 +196,9 @@ giving a team, `VaultId::parse` giving the org vault) were refused.
 - `insert_sorted` asks `holds` first and returns early when the vault is there; the
   reference finds the place first and then compares. The list is the same either way
   (sorted, no repeats), and the early return needs one fact instead of two.
-- The default tactic is `with_lists` with `has-append`, `has_inserted`, `append-nil` and
-  `append_assoc`. Nine goals are answered by hand in `proofs/Lib.antt`: the five
+- The default tactic is `with_lists` with `has-append`, `has_inserted`, `append-nil`,
+  `append_assoc` and `all_names_snoc` (`proofs/Texts.antt`, by induction: a list of
+  names that keep the rule, with one more, for `team_list`'s loop). Nine goals are answered by hand in `proofs/Lib.antt`: the five
   clauses of `reach_never_grows`, the two of `reach_after`, `Chain::new`'s invariant at
   its end (whose last part, the names, is `all_named`'s contract), and
   `insert_sorted`'s early return.
@@ -415,10 +417,10 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 4,108 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 1,992; the credential modules 2,116) |
+| Code (`src/*.rt` without tests) | 4,137 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,021; the credential modules 2,116) |
 | Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,275 (1,150 and 2,125) |
-| Specs (`specs/*.antt`) | 596 (`Texts.antt` 187) |
-| Proofs (`proofs/*.antt`) | 989 (`Texts.antt` 205, answers in `Lib.antt`) |
+| Specs (`specs/*.antt`) | 604 (`Texts.antt` 192) |
+| Proofs (`proofs/*.antt`) | 1,011 (`Texts.antt` 211, answers in `Lib.antt`) |
 
 The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
 `store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is
