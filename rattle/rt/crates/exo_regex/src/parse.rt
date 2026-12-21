@@ -209,6 +209,7 @@ fn is_hex(c: char) -> bool {
 }
 
 /// The characters with a meaning in the syntax: [`crate::escape`] escapes exactly these.
+#[total]
 pub fn is_meta_character(c: char) -> bool {
     matches!(
         c,

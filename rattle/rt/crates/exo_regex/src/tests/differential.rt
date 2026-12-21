@@ -241,7 +241,7 @@ fn syntax_trees_and_helpers_agree_with_the_twin() {
     assert_eq!(crate::DEFAULT_PROGRAM_LIMIT, exo_regex::DEFAULT_PROGRAM_LIMIT);
 }
 
-/// The plain-Rattle word test (`word.rs`) and the table lookups, on every code point
+/// The plain-Rattle word test (`word.rt`) and the table lookups, on every code point
 /// up to U+FFFF and every 7th one above.
 #[test]
 fn character_properties_agree_with_the_twin() {
@@ -276,12 +276,10 @@ fn long_texts_agree_with_the_twin() {
         text.push(if i % 97 == 0 { '\n' } else if i % 13 == 0 { ' ' } else { 'a' });
     }
     text.push('b');
-    let texts = [text.as_str()];
     for pattern in [r"(a+)+b", r"(a|aa)+$", r"(a*)*b", r"(?:a?){30}a{30}", r"\w+\s\w+", r"^a+$"] {
         let a = ours(pattern, false, true).unwrap();
         let b = twin(pattern, false, true).unwrap();
         assert_eq!(our_spans(&a, &text), twin_spans(&b, &text), "{pattern:?}");
         assert_eq!(a.is_match(&text), b.is_match(&text));
-        let _ = texts;
     }
 }

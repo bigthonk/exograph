@@ -102,6 +102,7 @@ impl<'h> Match<'h> {
     }
 
     /// The matched text.
+    #[total]
     pub fn as_str(&self) -> &'h str {
         match self.text.get(self.start..self.end) {
             Some(matched) => matched,
@@ -139,36 +140,59 @@ impl Regex {
     }
 
     /// Whether the pattern matches anywhere in `text`.
+    #[total]
     pub fn is_match(&self, text: &str) -> bool {
         let mut scratch = Scratch::new();
         self.is_match_with(&mut scratch, text)
     }
 
     /// [`Regex::is_match`] with working memory that is reused: for many short texts.
+    #[total]
     pub fn is_match_with(&self, scratch: &mut Scratch, text: &str) -> bool {
         vm::search(&self.program, scratch, text, 0, true).is_some()
     }
 
     /// The leftmost-first match in `text`.
-    pub fn find<'h>(&self, text: &'h str) -> Option<Match<'h>> {
+    #[total]
+    pub fn find<'h>(&self, text: &'h str) -> Option<Match<'h>>
+        ensures offsets {
+            elim result [
+              Some m ↦ (m.start ≤ m.end) × (m.end ≤ length text.now)
+            | None ↦ ⊤ ]
+        }
+    {
         self.find_at(text, 0)
     }
 
     /// The leftmost-first match that starts at byte `start` or later. The text before
     /// `start` still counts for `^`, `\b` and the like. `None` if `start` is past the
     /// end of the text or not at a character boundary.
-    pub fn find_at<'h>(&self, text: &'h str, start: usize) -> Option<Match<'h>> {
+    #[total]
+    pub fn find_at<'h>(&self, text: &'h str, start: usize) -> Option<Match<'h>>
+        ensures offsets {
+            elim result [
+              Some m ↦ (start ≤ m.start) × (m.start ≤ m.end) × (m.end ≤ length text.now)
+            | None ↦ ⊤ ]
+        }
+    {
         let mut scratch = Scratch::new();
         self.find_at_with(&mut scratch, text, start)
     }
 
     /// [`Regex::find_at`] with working memory that is reused.
+    #[total]
     pub fn find_at_with<'h>(
         &self,
         scratch: &mut Scratch,
         text: &'h str,
         start: usize,
-    ) -> Option<Match<'h>> {
+    ) -> Option<Match<'h>>
+        ensures offsets {
+            elim result [
+              Some m ↦ (start ≤ m.start) × (m.start ≤ m.end) × (m.end ≤ length text.now)
+            | None ↦ ⊤ ]
+        }
+    {
         let (start, end) = vm::search(&self.program, scratch, text, start, false)?;
         Some(Match { text, start, end })
     }
@@ -315,6 +339,7 @@ impl RegexBuilder {
 
 /// `text` with every character that has a meaning in the syntax escaped, so that the
 /// result matches `text` and nothing else. The same characters as `regex::escape`.
+#[total]
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
