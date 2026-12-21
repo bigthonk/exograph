@@ -11,6 +11,7 @@ use crate::authors::{
     AuthorFields, MAX_RECORD_BYTES, RecordFile, UNKNOWN, author_id, collision, config_identities,
     ensure_record, id_of, id_of_salted, implicit_author, one_line, owners_line, parse_record,
     read_record_file, read_records, render_record, same_fields, session_author, settle_id,
+    owner_texts, owners_of_pairs, parse_owners, parse_owners_chars,
 };
 use crate::store::AgentMeta;
 use crate::testkit::*;
@@ -99,6 +100,104 @@ fn the_contract_record_reads_and_writes_byte_for_byte() {
         }),
         "015ee0e9"
     );
+}
+
+/// The owners line is read byte by byte when it is written as `owners_line` writes it,
+/// and as the twin reads it otherwise; both readers agree on every line, and every
+/// line `owners_line` writes reads back as its owners.
+#[test]
+fn owners_lines_read_the_same_both_ways() {
+    let ids = [
+        "agent:a",
+        "agent:bot-2",
+        "person:alice",
+        "team:ops",
+        "agent:Bad",
+        "agent",
+        "person:a b",
+        "agent:a\u{a0}",
+        "",
+        "agent:a=person:b",
+    ];
+    let eqs = ["=", " = ", "==", " ="];
+    let seps = ["; ", ";", " ; ", ";  ", "; ;", ";\u{a0}"];
+    let ends = ["", " ", "; ", ";", "\u{a0}"];
+    let mut pairs = Vec::new();
+    for a in ids {
+        for b in ids {
+            for eq in eqs {
+                pairs.push(format!("{a}{eq}{b}"));
+            }
+        }
+    }
+    let mut lines: Vec<String> = vec![String::new(), " ".into(), ";".into(), "=".into()];
+    for p in &pairs {
+        for end in ends {
+            lines.push(format!("{p}{end}"));
+            lines.push(format!("{end}{p}"));
+        }
+    }
+    // Two `=` pairs joined exactly as `owners_line` joins them: the byte reader cuts
+    // these, and takes those whose four sides are identities (a repeated agent included).
+    for p in pairs.iter().step_by(4) {
+        for q in pairs.iter().step_by(4) {
+            lines.push(format!("{p}; {q}"));
+        }
+    }
+    for p in pairs.iter().step_by(7) {
+        for q in pairs.iter().step_by(11) {
+            for sep in seps {
+                lines.push(format!("{p}{sep}{q}"));
+            }
+        }
+    }
+    let (mut read, mut fast) = (0, 0);
+    for line in &lines {
+        let both = parse_owners(line);
+        assert_eq!(both, parse_owners_chars(line), "{line:?}");
+        if both.is_some() {
+            read += 1;
+        }
+        // The byte path itself, without the fallback.
+        if let Some(owners) = owner_texts(line.as_bytes()).and_then(|p| owners_of_pairs(&p)) {
+            assert_eq!(Some(owners), both, "{line:?}");
+            fast += 1;
+        }
+    }
+    assert_eq!((fast, read, lines.len()), (24, 156, 26880));
+    // Lines `owners_line` writes: every subset of the three agents in the chain, each
+    // with or without an owner, with the chain forward or reversed (53 distinct shapes).
+    // A shape without owners writes an empty line, which `owner_texts` does not cut.
+    let agents = ["agent:a", "agent:bot-2", "agent:c"];
+    let owners_of = ["person:alice", "team:ops", "person:bob"];
+    let mut shapes: Vec<(Vec<String>, BTreeMap<String, String>)> = Vec::new();
+    for n in 0..128u32 {
+        let mut chain = vec!["person:alice".to_string()];
+        let mut owners = BTreeMap::new();
+        for (k, agent) in agents.iter().enumerate() {
+            if n & (1 << k) != 0 {
+                chain.push(agent.to_string());
+                if n & (8 << k) != 0 {
+                    owners.insert(agent.to_string(), owners_of[k].to_string());
+                }
+            }
+        }
+        if n & 64 != 0 {
+            chain.reverse();
+        }
+        if !shapes.contains(&(chain.clone(), owners.clone())) {
+            shapes.push((chain.clone(), owners.clone()));
+        }
+        let line = owners_line(&chain, &owners);
+        // The byte path itself, without the fallback.
+        match owner_texts(line.as_bytes()) {
+            Some(pairs) => assert_eq!(owners_of_pairs(&pairs), Some(owners.clone()), "{line:?}"),
+            None => assert!(owners.is_empty(), "{line:?}"),
+        }
+        assert_eq!(parse_owners(&line), Some(owners.clone()), "{line:?}");
+        assert_eq!(parse_owners_chars(&line), Some(owners), "{line:?}");
+    }
+    assert_eq!(shapes.len(), 53);
 }
 
 #[test]

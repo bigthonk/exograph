@@ -4,6 +4,19 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Chars
 pub mod Skeleton
 pub mod Names
+pub mod Owners
+
+from Rattle.exo_write_rt.crate.proofs.Owners use
+    ascii_utf8, chain_present, each_keys, each_map, id_ascii, inserts_pairs, owners_empty, owners_read, pairs_each
+from Rattle.exo_write_rt.specs use OwnerEntry, owners_from, pairs_of, present, chain_line
+from Rattle.exo_access_rt.specs.Access use has_text
+from Rattle.std.specs.Collections.BTree use Each, now as ref_now
+from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
+from Rattle.std.specs.Collections.Walking use Reads
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from std.Option use none
+from RattleGenerated.Prelude use true, ◌<◌
+use Rattle.exo_access_rt.specs.Texts as texts
 
 from Rattle.exo_write_rt.crate.proofs.Names use name_found, name_none
 from Rattle.core.specs.Text.Str.Pattern use IsFirstMatch, NoneStarts, StartsWith
@@ -16,6 +29,14 @@ from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_powers
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
 from Rattle.exo_write_rt.crate.needs use
+    authors-chain_line-loop-id-preserved-goal, authors-chain_line-returns-goal,
+    authors-parse_owners-returns-then-is_empty-clause-round_trip-goal,
+    authors-parse_owners-returns-in-Some-clause-round_trip-goal,
+    authors-parse_owners-returns-clause-round_trip-goal,
+    authors-read_identity-returns-clause-round_trip-goal,
+    authors-stray_owner-loop-agent-init-goal,
+    authors-stray_owner-returns-then-not-in_chain-clause-round_trip-goal,
+    authors-read_record-returns-then-is_none-clause-round_trip-goal,
     types-name_of-returns-goal,
     core-insert_block-returns-clause-one_run-goal,
     validate-check_note_path-returns-clause-confined-goal,
@@ -366,3 +387,106 @@ types-name_of-returns known =
             grind only (known.split_once.ensures.value, way.in-None.is) in
         ap (λ v. v.now) way.value-is ∙ sym (name_none known.args.identity.now none_at)
   ]
+
+
+-- ---- Reading back a record's identities (proofs/Owners.antt)
+
+pub authors-chain_line-loop-id-preserved {𝓁} : authors-chain_line-loop-id-preserved-goal {𝓁}
+authors-chain_line-loop-id-preserved known =
+    grind (known.loop-id.invariant, known.next.ensures.value, known.in-Some-next.is,
+      known.push_str.ensures.value, known.push_str-2.ensures.value, known.as_str-2.ensures.value,
+      append_assoc)
+
+pub authors-chain_line-returns {𝓁} : authors-chain_line-returns-goal {𝓁}
+authors-chain_line-returns known =
+    grind (known.loop-id.invariant, known.next.ensures.value, known.in-None-next.is, append-nil)
+
+-- An empty owners line is that of no owners.
+pub authors-parse_owners-returns-then-is_empty-clause-round_trip {𝓁}
+    : authors-parse_owners-returns-then-is_empty-clause-round_trip-goal {𝓁}
+authors-parse_owners-returns-then-is_empty-clause-round_trip known a own same =
+    let blank : owners_from [] a.chain a.owners ≡ [] =
+        grind (same, known.is_empty.ensures.value, known.if-is_empty.is) in
+    let gone : a.owners ≡ [] = owners_empty a.chain a.owners own.2 own.1 blank in
+    grind (known.new.ensures.value, gone)
+
+-- The byte reader takes the line, and the pairs it reads insert back into the owners.
+pub authors-parse_owners-returns-in-Some-clause-round_trip {𝓁}
+    : authors-parse_owners-returns-in-Some-clause-round_trip-goal {𝓁}
+authors-parse_owners-returns-in-Some-clause-round_trip known a own same =
+    let filled : 0 < length (owners_from [] a.chain a.owners) =
+        grind (same, known.is_empty.ensures.value, known.if-is_empty.is) in
+    let read = owners_read a.chain a.owners own.0 filled in
+    let got : known.in-Some.field-0 ≡ pairs_of a.chain a.owners =
+        grind (known.owner_texts.ensures.value, known.as_bytes.ensures.same, known.in-Some.is, same, read) in
+    let slice : known.as_slice.result.now ≡ pairs_of a.chain a.owners = known.as_slice.ensures.value ∙ got in
+    let named : Each OwnerEntry known.as_slice.result.now =
+        subst (λ l. Each OwnerEntry l) (sym slice) (pairs_each a.chain a.owners own.0) in
+    let built = known.owners_of_pairs.ensures.round_trip named in
+    let back = inserts_pairs a.chain a.owners own.2 own.1 in
+    grind (built, known.in-Some-owners_of_pairs.is, slice, back)
+
+-- The line of an author's owners never falls back to the twin's reader.
+pub authors-parse_owners-returns-clause-round_trip {𝓁} : authors-parse_owners-returns-clause-round_trip-goal {𝓁}
+authors-parse_owners-returns-clause-round_trip known a own same =
+    let filled : 0 < length (owners_from [] a.chain a.owners) =
+        grind (same, known.is_empty.ensures.value, known.if-is_empty.is) in
+    let read = owners_read a.chain a.owners own.0 filled in
+    elim known.after-match-owner_texts.branch [
+      | inl way ↦
+          let got : way.in-Some.field-0 ≡ pairs_of a.chain a.owners =
+              grind (known.owner_texts.ensures.value, known.as_bytes.ensures.same, way.in-Some.is, same, read) in
+          let slice : way.as_slice.result.now ≡ pairs_of a.chain a.owners = way.as_slice.ensures.value ∙ got in
+          let named : Each OwnerEntry way.as_slice.result.now =
+              subst (λ l. Each OwnerEntry l) (sym slice) (pairs_each a.chain a.owners own.0) in
+          absurd (grind (way.owners_of_pairs.ensures.round_trip named, way.in-None-owners_of_pairs.is))
+      | inr way ↦
+          absurd (grind (known.owner_texts.ensures.value, known.as_bytes.ensures.same, way.in-None.is, same, read))
+    ]
+
+-- The bytes of an identity are UTF-8, and `Identity::parse` reads them back.
+pub authors-read_identity-returns-clause-round_trip {𝓁} : authors-read_identity-returns-clause-round_trip-goal {𝓁}
+authors-read_identity-returns-clause-round_trip known i named same =
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let text_is : way.in-Ok.field-0.now ≡ texts.id_text i =
+              grind (known.from_utf8.ensures.value, way.in-Ok.is, same) in
+          let parsed = way.parse.ensures.round_trip i named text_is in
+          elim way.match-parse.branch [
+            | inl w ↦ grind (parsed, w.in-Ok-parse.is, w.value-2-is, way.value-is)
+            | inr w ↦ absurd (grind (parsed, w.in-Err.is))
+          ]
+      | inr way ↦
+          let utf8 : IsUtf8 known.args.bytes.now =
+              subst (λ t. IsUtf8 t) (sym same) (ascii_utf8 (texts.id_text i) (id_ascii i named)) in
+          absurd (grind (known.from_utf8.ensures.value, way.in-Err-from_utf8.is, utf8))
+    ]
+
+-- Every key of the owners is still to come or already checked.
+pub authors-stray_owner-loop-agent-init {𝓁} : authors-stray_owner-loop-agent-init-goal {𝓁}
+authors-stray_owner-loop-agent-init known = λ all.
+    subst (λ it. Each (λ (k : List ℕ). has_text known.args.chain.now k ≡ true) it.left)
+      (sym known.keys.ensures.all)
+      (each_keys known.args.chain.now known.args.owners.now all)
+
+-- A key that the loop reads is in the chain.
+pub authors-stray_owner-returns-then-not-in_chain-clause-round_trip {𝓁}
+    : authors-stray_owner-returns-then-not-in_chain-clause-round_trip-goal {𝓁}
+authors-stray_owner-returns-then-not-in_chain-clause-round_trip known all =
+    let stepped = subst
+        (λ result. Reads (YieldsFirstBy ref_now) known.loop-agent.agent-iterator result known.borrow-next.new)
+        known.in-Some.is known.next.ensures.value.lower in
+    let yielded : known.loop-agent.agent-iterator.left
+          ≡ known.in-Some.field-0.now ∷ known.borrow-next.new.left = stepped.0 in
+    let left = subst (λ l. Each (λ (k : List ℕ). has_text known.args.chain.now k ≡ true) l) yielded
+        (known.loop-agent.invariant all) in
+    absurd (grind (left.0, known.in_chain.ensures.value, known.if-not-in_chain.is, known.as_str.ensures.value))
+
+-- A version 2 author's chain line is there, so its record does not read as version 1.
+pub authors-read_record-returns-then-is_none-clause-round_trip {𝓁}
+    : authors-read_record-returns-then-is_none-clause-round_trip-goal {𝓁}
+authors-read_record-returns-then-is_none-clause-round_trip known a salt fields stem good gsalt plain chain owners id =
+    let missing : present (chain_line a.chain) ≡ none =
+        grind (known.is_none.ensures.value, known.if-is_none.is, fields.11) in
+    absurd (chain_present chain.0 chain.3.0
+      (subst (λ c. present (chain_line c) ≡ none) chain.2 missing))

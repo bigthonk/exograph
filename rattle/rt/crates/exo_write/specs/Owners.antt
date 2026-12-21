@@ -1,0 +1,104 @@
+-- Reading back a record's identities (src/authors.rt, `decode_v2`): what an author's
+-- chain and owners must be for `exo_access` to read them back, the owners line as
+-- `agent=owner` pairs, the byte reader of that line, and the map its inserts build.
+
+from RattleGenerated.Prelude use Bool, List, Some, ℕ, ◌≡◌, ◌++◌, ◌-◌, length, false, true
+from std.Bool use cond
+from std.List use [], ◌∷◌, map
+from std.Option use Option, none, some
+from native.Bool use eqb
+from native.List use get_elem?
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.std.specs.Collections.BTree use Ascends, Each, altered, entries
+from Rattle.exo_access_rt.specs.Access use IsChain, has_text, id_rank
+use Rattle.exo_access_rt.specs.Texts as texts
+from Rattle.exo_access_rt.types use identity-Identity as Identity, identity-Chain as Chain,
+    identity-IdentityTrust as IdentityTrust
+from Rattle.exo_write_rt.specs.Records use text_lookup
+from Rattle.exo_write_rt.types use types-Author as Author
+
+-- `exo_access`'s identity, for the clauses of src/.
+abbrev pub AccessIdentity : Type 0
+AccessIdentity = Identity
+
+abbrev pub AccessTrust : Type 0
+AccessTrust = IdentityTrust
+
+-- ---- The chain
+
+-- `a`'s chain is the text of a chain `Chain::parse` reads back (`IsChain`: one to
+-- eight identities whose names keep the name rule, the first a person or an agent,
+-- every later one an agent, none twice), and its actor is the text of the last of them.
+abbrev pub ChainOf : Author → Type 0
+ChainOf a = (ids : List Identity) × (last : Identity)
+    × (a.chain ≡ map texts.id_text ids) × IsChain ids
+    × (get_elem? ids (length ids - 1) ≡ Some last) × (a.actor ≡ texts.id_text last)
+
+-- What `read_chain` gives back of a record with `a`'s chain: a chain whose texts are
+-- `a`'s chain and whose last identity is `a`'s actor.
+abbrev pub ChainIs : Chain → Author → Type 0
+ChainIs c a = (map texts.id_text c.ids ≡ a.chain)
+    × ((x : Identity) → get_elem? c.ids (length c.ids - 1) ≡ Some x → a.actor ≡ texts.id_text x)
+
+-- ---- The owners
+
+-- An agent and its owner as `parse_owners` reads them back: the texts of two
+-- identities whose names keep the name rule, the first an agent and the second not.
+abbrev pub OwnerEntry : List ℕ × List ℕ → Type 0
+OwnerEntry e = (agent : Identity) × (owner : Identity)
+    × (e.0 ≡ texts.id_text agent) × (e.1 ≡ texts.id_text owner)
+    × (texts.name_ok agent.name ≡ true) × (texts.name_ok owner.name ≡ true)
+    × (eqb (id_rank agent.kind) 1 ≡ true) × (eqb (id_rank owner.kind) 1 ≡ false)
+
+-- `a`'s owners as a record keeps them: each entry an agent and its owner, each agent in
+-- the chain, and the entries in key order, as in every `BTreeMap`.
+abbrev pub OwnersOf : Author → Type 0
+OwnersOf a = Each OwnerEntry (entries a.owners)
+    × Each (λ (e : List ℕ × List ℕ). has_text a.chain e.0 ≡ true) (entries a.owners)
+    × Ascends text_cmp (entries a.owners)
+
+-- ---- The owners line as pairs
+
+-- `agent=owner`.
+abbrev pub pair_text : List ℕ × List ℕ → List ℕ
+pair_text p = (p.0 ++ (61 ∷ [])) ++ p.1
+
+-- "; "
+abbrev pub semi : List ℕ
+semi = 59 ∷ 32 ∷ []
+
+-- The pairs the owners line names: each identity of the chain that the map has an
+-- owner of, with that owner, in chain order.
+abbrev pub pairs_of : List (List ℕ) → List (List ℕ × List ℕ) → List (List ℕ × List ℕ)
+pairs_of [] _ = []
+pairs_of (id ∷ rest) m = elim (text_lookup m id) [
+    | some owner ↦ (id, owner) ∷ pairs_of rest m
+    | none ↦ pairs_of rest m
+  ]
+
+-- ---- Reading the line byte by byte (`owner_texts`)
+
+-- `pairs` read so far; `has` once the `=` of the current pair is read, and `agent` what
+-- was before it; `cur` the bytes since; `space` once a `;` is read and its space is not.
+-- None for a line that is not `agent=owner` pairs joined with `; ` exactly.
+abbrev pub owner_go : List (List ℕ × List ℕ) → Bool → List ℕ → List ℕ → Bool → List ℕ
+    → Option (List (List ℕ × List ℕ))
+owner_go pairs has agent cur space [] =
+    cond space none (cond has (some (pairs ++ ((agent, cur) ∷ []))) none)
+owner_go pairs has agent cur space (b ∷ rest) =
+    cond space (cond (eqb b 32) (owner_go pairs has agent cur false rest) none)
+      (cond has
+        (cond (eqb b 59) (owner_go (pairs ++ ((agent, cur) ∷ [])) false [] [] true rest)
+          (owner_go pairs true agent (cur ++ (b ∷ [])) false rest))
+        (cond (eqb b 61) (owner_go pairs true cur [] false rest)
+          (cond (eqb b 59) none (owner_go pairs false agent (cur ++ (b ∷ [])) false rest))))
+
+abbrev pub owner_pairs : List ℕ → Option (List (List ℕ × List ℕ))
+owner_pairs text = owner_go [] false [] [] false text
+
+-- ---- The map the pairs build
+
+-- `BTreeMap::insert` of each pair in turn.
+abbrev pub inserts : List (List ℕ × List ℕ) → List (List ℕ × List ℕ) → List (List ℕ × List ℕ)
+inserts acc [] = acc
+inserts acc (p ∷ ps) = inserts (altered (text_cmp p.0) (some p) (some p.1) acc) ps

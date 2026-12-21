@@ -1,11 +1,17 @@
--- Author records (src/authors.rt), field by field: the text of each field this crate
--- encodes itself, and what reading a record back needs of its fields.
+-- Author records (src/authors.rt), field by field: the text of each field, the owners
+-- line and the ids of contract 7.5, and what reading a record back needs of its fields.
 
-from RattleGenerated.Prelude use List, ℕ, ◌≡◌, length, ⊤
-from std.Bool use true
-from std.List use [], ◌∷◌
+from RattleGenerated.Prelude use List, ℕ, ◌≡◌, ◌++◌, length, ⊤
+from RattleOwnership.References use RefValue
+from std.Bool use cond, true
+from std.List use [], ◌∷◌, take
 from std.Option use Option, none, some
-from Rattle.exo_hash_rt.specs.Hex use is_lower_hex
+from native.Bool use eqb
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.std.specs.Collections.BTree use lookup, entries
+from Rattle.exo_hash_rt.specs.Hex use hex, is_lower_hex
+from Rattle.exo_hash_rt.specs.Sha256 use sha256
+use Rattle.exo_access_rt.specs.Texts as texts
 from Rattle.exo_write_rt.types use
     types-AuthorKind as AuthorKind, types-Trust as Trust, types-Author as Author,
     types-AuthorOrigin as AuthorOrigin, authors-RecordFields as RecordFields,
@@ -23,6 +29,40 @@ abbrev pub trust_text : Trust → List ℕ
 trust_text Trust.Configured = 99 ∷ 111 ∷ 110 ∷ 102 ∷ 105 ∷ 103 ∷ 117 ∷ 114 ∷ 101 ∷ 100 ∷ []
 trust_text Trust.ClientReported =
     99 ∷ 108 ∷ 105 ∷ 101 ∷ 110 ∷ 116 ∷ 45 ∷ 114 ∷ 101 ∷ 112 ∷ 111 ∷ 114 ∷ 116 ∷ 101 ∷ 100 ∷ []
+
+-- The value of a map with text keys at `name`, as `BTreeMap::get` finds it in its
+-- entries: the entries are in key order, compared as bytes.
+abbrev pub text_lookup : {V : Type 0} → List (List ℕ × V) → List ℕ → Option V
+text_lookup m name = lookup (λ key. text_cmp name key) m
+
+-- The owners line of contract 7.5: for each identity of the chain that the map has an
+-- owner of, `id=owner`, joined with `; `, in chain order.
+abbrev pub owners_from : List ℕ → List (List ℕ) → List (List ℕ × List ℕ) → List ℕ
+owners_from acc [] m = acc
+owners_from acc (id ∷ rest) m = owners_from (elim (text_lookup m id) [
+    | some owner ↦ (((acc ++ cond (eqb (length acc) 0) [] (59 ∷ 32 ∷ [])) ++ id) ++ (61 ∷ [])) ++ owner
+    | none ↦ acc
+  ]) rest m
+
+abbrev pub owners_text : List (List ℕ) → List (List ℕ × List ℕ) → List ℕ
+owners_text chain m = owners_from [] chain m
+
+-- The chain line: the identities joined with ` > `.
+abbrev pub chain_line : List (List ℕ) → List ℕ
+chain_line chain = texts.joined texts.arrow chain
+
+-- An author id: the first 8 hex digits of the SHA-256 of a block.
+abbrev pub id_text : List ℕ → List ℕ
+id_text block = take 8 (hex (sha256 block))
+
+-- An optional text as bytes, and as a field of an id block (absent is empty).
+abbrev pub opt_now : Option (RefValue (List ℕ)) → Option (List ℕ)
+opt_now none = none
+opt_now (some v) = some v.now
+
+abbrev pub or_empty : Option (List ℕ) → List ℕ
+or_empty none = []
+or_empty (some v) = v
 
 -- `author`.
 abbrev pub author_name : List ℕ
@@ -42,9 +82,47 @@ abbrev pub trust_field : Option Trust → Option (List ℕ)
 trust_field none = none
 trust_field (some t) = present (trust_text t)
 
--- The fields `fields_of` gives for an author and a salt, as far as this crate encodes
--- them. `chain`, `owners` and `identity_trust` are `exo_access`'s text, and `created`
--- is not read back.
+abbrev pub trust_opt : Option Trust → Option (List ℕ)
+trust_opt none = none
+trust_opt (some t) = some (trust_text t)
+
+-- The block of contract 7.5 for the version 2 fields, each value as bytes, then the
+-- `salt` line of a record that has one.
+abbrev pub salted : List ℕ → Option (List ℕ) → List ℕ
+salted block none = block
+salted block (some s) = ((block ++ (115 ∷ 97 ∷ 108 ∷ 116 ∷ 61 ∷ [])) ++ s) ++ (10 ∷ [])
+
+abbrev pub v2_block : (kind chain owners identity_trust model model_trust harness harness_trust : List ℕ)
+    → Option (List ℕ) → List ℕ
+v2_block kind chain owners identity_trust model model_trust harness harness_trust salt = salted
+  ((((((((((((((((
+      (101 ∷ 120 ∷ 111 ∷ 103 ∷ 114 ∷ 97 ∷ 112 ∷ 104 ∷ 45 ∷ 97 ∷ 117 ∷ 116 ∷ 104 ∷ 111 ∷ 114 ∷ 47 ∷ 50 ∷ 10 ∷ 107 ∷ 105 ∷ 110 ∷ 100 ∷ 61 ∷ [])
+      ++ kind)
+      ++ (10 ∷ 99 ∷ 104 ∷ 97 ∷ 105 ∷ 110 ∷ 61 ∷ []))
+      ++ chain)
+      ++ (10 ∷ 111 ∷ 119 ∷ 110 ∷ 101 ∷ 114 ∷ 115 ∷ 61 ∷ []))
+      ++ owners)
+      ++ (10 ∷ 105 ∷ 100 ∷ 101 ∷ 110 ∷ 116 ∷ 105 ∷ 116 ∷ 121 ∷ 95 ∷ 116 ∷ 114 ∷ 117 ∷ 115 ∷ 116 ∷ 61 ∷ []))
+      ++ identity_trust)
+      ++ (10 ∷ 109 ∷ 111 ∷ 100 ∷ 101 ∷ 108 ∷ 61 ∷ []))
+      ++ model)
+      ++ (10 ∷ 109 ∷ 111 ∷ 100 ∷ 101 ∷ 108 ∷ 95 ∷ 116 ∷ 114 ∷ 117 ∷ 115 ∷ 116 ∷ 61 ∷ []))
+      ++ model_trust)
+      ++ (10 ∷ 104 ∷ 97 ∷ 114 ∷ 110 ∷ 101 ∷ 115 ∷ 115 ∷ 61 ∷ []))
+      ++ harness)
+      ++ (10 ∷ 104 ∷ 97 ∷ 114 ∷ 110 ∷ 101 ∷ 115 ∷ 115 ∷ 95 ∷ 116 ∷ 114 ∷ 117 ∷ 115 ∷ 116 ∷ 61 ∷ []))
+      ++ harness_trust)
+      ++ (10 ∷ []))
+    salt
+
+-- The version 2 id of an author's fields with `salt` (`id_of_salted`).
+abbrev pub v2_id : Author → Option (List ℕ) → List ℕ
+v2_id a salt = id_text (v2_block (kind_text a.kind) (chain_line a.chain)
+    (owners_text a.chain (entries a.owners)) (texts.trust_text a.identity_trust)
+    (or_empty a.model) (or_empty (trust_opt a.model_trust))
+    (or_empty a.harness) (or_empty (trust_opt a.harness_trust)) salt)
+
+-- The fields `fields_of` gives for an author and a salt. `created` is not read back.
 abbrev pub FieldsOf : RecordFields → Author → Option (List ℕ) → Type 0
 FieldsOf f a salt =
     (f.type_name ≡ present author_name) × (f.id ≡ present a.id)
@@ -52,6 +130,9 @@ FieldsOf f a salt =
   × (f.model ≡ present_opt a.model) × (f.model_trust ≡ trust_field a.model_trust)
   × (f.harness ≡ present_opt a.harness) × (f.harness_trust ≡ trust_field a.harness_trust)
   × (f.salt ≡ present_opt salt) × (f.principal ≡ none) × (f.agent ≡ none)
+  × (f.chain ≡ present (chain_line a.chain))
+  × (f.owners ≡ present (owners_text a.chain (entries a.owners)))
+  × (f.identity_trust ≡ present (texts.trust_text a.identity_trust))
 
 -- An author id: 8 lowercase hex digits.
 abbrev pub GoodId : List ℕ → Type 0
