@@ -539,20 +539,16 @@ checked_diff-returns-clause-lines_fit known not_lines not_internal =
     let A = split_lines known.args.old.now in
     let B = split_lines known.args.new.now in
     let max = known.args.limits.max_lines in
-    elim known.if-not-hunks_apply.branch [
-    | inl way ↦ absurd (not_internal way.diff-cut-is)
-    | inr kept ↦
-        elim known.after-if-same_bytes.branch [
-        | inl cleared ↦
-            let bit : same_bytes_go known.args.old.now known.args.new.now ≡ true =
-              sym known.same_bytes.ensures.value ∙ cleared.if-same_bytes.is in
-            let same : known.args.old.now ≡ known.args.new.now =
-              same_bytes_go_eq known.args.old.now known.args.new.now bit in
-            subst (λ bytes. lines_fit_after_ends A (split_lines bytes) max) same (fits_self A max)
-        | inr algorithm ↦
-            let cut_is : known.if-not-hunks_apply.diff-cut ≡ known.diff_lines_limited-diff.result.cut =
-              kept.diff-cut-is ∙ algorithm.diff-cut-is in
-            known.diff_lines_limited-diff.ensures.lines_fit
-              (λ e. not_lines (cut_is ∙ e)) (λ e. not_internal (cut_is ∙ e))
-        ]
+    elim known.after-if-same_bytes.branch [
+    | inl cleared ↦
+        let bit : same_bytes_go known.args.old.now known.args.new.now ≡ true =
+          sym known.same_bytes.ensures.value ∙ cleared.if-same_bytes.is in
+        let same : known.args.old.now ≡ known.args.new.now =
+          same_bytes_go_eq known.args.old.now known.args.new.now bit in
+        subst (λ bytes. lines_fit_after_ends A (split_lines bytes) max) same (fits_self A max)
+    | inr algorithm ↦
+        let cut_is : known.after-if-same_bytes.diff-cut ≡ known.diff_lines_limited-diff.result.cut =
+          algorithm.diff-cut-is in
+        known.diff_lines_limited-diff.ensures.lines_fit
+          (λ e. not_lines (cut_is ∙ e)) (λ e. not_internal (cut_is ∙ e))
     ]

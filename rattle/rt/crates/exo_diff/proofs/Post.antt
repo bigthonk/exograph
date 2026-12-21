@@ -19,7 +19,9 @@ from Rattle.exo_diff_rt.crate.needs use
     post-impl-Post-next_hunk-prove-goal, post-impl-Post-next_hunk-loop-off_before-preserved-goal,
     post-impl-Post-next_hunk-returns-clause-strong-goal
 from Rattle.exo_diff_rt.specs use
-    ends_at, falses, mark_at, post_paired, post_strong, post_weak, run_false, run_true, set_at, starts_at
+    ends_at, falses, kept, mark_at, post_paired, post_strong, post_weak, run_false, run_true, set_at, starts_at
+from Rattle.exo_diff_rt.crate.proofs.Keep use slide_keep
+from Rattle.exo_diff_rt.crate.proofs use get_or_some
 
 -- ---- Unchanged lines after a cursor
 
@@ -409,10 +411,33 @@ post-impl-Post-slide_down-returns-clause-frame known _ _ =
     let same : falses known.borrow-put-2.new ≡ falses self.added.old =
       down_falses self.added.old known.borrow-put.new known.borrow-put-2.new self.hunk.a_start self.hunk.a_end
         el ne e1 e2 (p.3 self.hunk.a_start lo se) (p.5 el) in
+    let T = self.tokens.now in
+    let m = self.added.old in
+    let p1 = known.borrow-put.new in
+    let p2 = known.borrow-put-2.new in
+    let x1 : get_or T self.hunk.a_start 0 ≡ known.in_ok-elem.field-0 =
+      get_or_some T self.hunk.a_start _ (known.elem.ensures.got _ known.in_ok-elem.is) in
+    let x2 : get_or T self.hunk.a_end 0 ≡ known.in_ok-elem-2.field-0 =
+      get_or_some T self.hunk.a_end _ (known.elem-2.ensures.got _ known.in_ok-elem-2.is) in
+    let ts : get_or T self.hunk.a_start 0 ≡ get_or T self.hunk.a_end 0 = x1 ∙ known.if-elem-elem.is ∙ sym x2 in
+    let al : self.hunk.a_start < length m = omega in
+    let lp1 : length p1 ≡ length m = len_set m p1 self.hunk.a_start false e1 in
+    let lp2 : length p2 ≡ length m = len_set p1 p2 self.hunk.a_end true e2 ∙ lp1 in
+    let el1 : self.hunk.a_end < length p1 = omega in
+    let ne2 : self.hunk.a_end ≢ self.hunk.a_start = λ same. omega in
+    let other : (k : ℕ) → k ≢ self.hunk.a_start → k ≢ self.hunk.a_end → get_or p2 k false ≡ get_or m k false =
+      λ k n1 n2.
+        at_set_ne p1 p2 self.hunk.a_end k true e2 (λ same. n2 (sym same))
+          ∙ at_set_ne m p1 self.hunk.a_start k false e1 (λ same. n1 (sym same)) in
+    let m2s : get_or p2 self.hunk.a_start false ≡ false =
+      at_set_ne p1 p2 self.hunk.a_end self.hunk.a_start true e2 ne2 ∙ at_set_eq m p1 self.hunk.a_start false e1 al in
+    let m2e : get_or p2 self.hunk.a_end false ≡ true = at_set_eq p1 p2 self.hunk.a_end true e2 el1 in
+    let keep : kept p2 T 0 ≡ kept m T 0 =
+      slide_keep m p2 T self.hunk.a_start self.hunk.a_end se el lp2 other m2s m2e (p.5 el) p.3 ts in
     let es = known.end-self in
     (ap (λ s. s.removed) es, ap (λ s. s.tokens) es, ap (λ s. s.added.new) es,
      ap (λ s. length s.added.old) es ∙ known.borrow-put-2.length ∙ known.borrow-put.length,
-     ap (λ s. falses s.added.old) es ∙ same)
+     ap (λ s. falses s.added.old) es ∙ same, ap (λ s. kept s.added.old T 0) es ∙ keep)
 
 pub post-impl-Post-slide_up-returns-clause-strong {𝓁} : post-impl-Post-slide_up-returns-clause-strong-goal {𝓁}
 post-impl-Post-slide_up-returns-clause-strong known _ =
@@ -478,10 +503,44 @@ post-impl-Post-slide_up-returns-clause-frame known _ _ =
       subst (λ m. get_or self.added.old m false ≡ false) (sym as_is) (p.7 pos) in
     let same : falses known.borrow-put-2.new ≡ falses self.added.old =
       up_falses self.added.old known.borrow-put.new known.borrow-put-2.new as1 ae1 il ne e1 e2 g_i (p.3 ae1 lo hi) in
+    let T = self.tokens.now in
+    let m = self.added.old in
+    let p1 = known.borrow-put.new in
+    let p2 = known.borrow-put-2.new in
+    let x1 : get_or T as1 0 ≡ known.in_ok-elem.field-0 =
+      get_or_some T as1 _ (known.elem.ensures.got _ known.in_ok-elem.is) in
+    let x2 : get_or T ae1 0 ≡ known.in_ok-elem-2.field-0 =
+      get_or_some T ae1 _ (known.elem-2.ensures.got _ known.in_ok-elem-2.is) in
+    let ts : get_or T as1 0 ≡ get_or T ae1 0 = x1 ∙ known.if-elem-elem.is ∙ sym x2 in
+    let lp1 : length p1 ≡ length m = len_set m p1 as1 true e1 in
+    let lp2 : length p2 ≡ length m = len_set p1 p2 ae1 false e2 ∙ lp1 in
+    let ael : ae1 < length p2 = omega in
+    let ael1 : ae1 < length p1 = omega in
+    let lt : as1 < ae1 = omega in
+    let other : (k : ℕ) → k ≢ as1 → k ≢ ae1 → get_or m k false ≡ get_or p2 k false =
+      λ k n1 n2.
+        sym (at_set_ne p1 p2 ae1 k false e2 (λ same. n2 (sym same))
+          ∙ at_set_ne m p1 as1 k true e1 (λ same. n1 (sym same))) in
+    let p2e : get_or p2 ae1 false ≡ false = at_set_eq p1 p2 ae1 false e2 ael1 in
+    let run2 : run_true p2 as1 ae1 =
+      λ k a b.
+        let n2 : ae1 ≢ k = λ same. omega in
+        let c : (k ≡ as1) ⊎ (as1 < k) = omega in
+        elim c [
+        | inl ke ↦
+            at_set_ne p1 p2 ae1 k false e2 n2 ∙ ap (λ x. get_or p1 x false) ke ∙ at_set_eq m p1 as1 true e1 il
+        | inr gt ↦
+            let n1 : as1 ≢ k = λ same. omega in
+            let lo2 : self.hunk.a_start ≤ k = omega in
+            let hi2 : k < self.hunk.a_end = omega in
+            at_set_ne p1 p2 ae1 k false e2 n2 ∙ at_set_ne m p1 as1 k true e1 n1 ∙ p.3 k lo2 hi2
+        ] in
+    let keep : kept m T 0 ≡ kept p2 T 0 =
+      slide_keep p2 m T as1 ae1 lt ael (sym lp2) other g_i (p.3 ae1 lo hi) p2e run2 ts in
     let es = known.end-self in
     (ap (λ s. s.removed) es, ap (λ s. s.tokens) es, ap (λ s. s.added.new) es,
      ap (λ s. length s.added.old) es ∙ known.borrow-put-2.length ∙ known.borrow-put.length,
-     ap (λ s. falses s.added.old) es ∙ same)
+     ap (λ s. falses s.added.old) es ∙ same, ap (λ s. kept s.added.old T 0) es ∙ sym keep)
 
 -- ---- `next_hunk` finds the matching place on the other side
 

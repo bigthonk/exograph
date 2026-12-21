@@ -26,9 +26,9 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   sides, and starts past the end of the hunk before it with at least one unchanged line
   between them, so the hunks are in order and do not overlap or touch. Both are proved
   from `reconstructs` (`proofs/Hunks.antt`): any hunk list that `reconstructs` accepts
-  applies to give the new lines, in order and apart. Whether the algorithm's own hunks
-  pass is still decided at runtime: `checked_diff` runs `hunks_apply` on them and falls
-  back to `whole_file_hunks` if it fails (see the first open goal).
+  applies to give the new lines, in order and apart. The algorithm's own hunks are proved
+  to pass `reconstructs` (see "The hunks reconstruct" below), so no runtime check stands
+  behind these clauses.
 - `hunks_apply(old, new, hunks)` equals `specs.reconstructs`. Applying those hunks to the
   old lines yields the new lines exactly when the result is true. This is the
   functional spec of a hunk list. `specs.check_hunk` also asks that every hunk changes at
@@ -48,8 +48,8 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   byte length.
 - `whole_file_hunks` ensures `specs.reconstructs`.
 - `checked_diff` carries the same reconstruction and identity clauses as `diff_lines`.
-  It runs the twin's algorithm, clears the hunks when the contents are equal and
-  `intern_fits`, and replaces the hunks with `whole_file_hunks` if `hunks_apply` is false.
+  It runs the twin's algorithm and clears the hunks when the contents are equal and
+  `intern_fits`. It does not check the hunks at runtime.
 - Every function is proved free of overflow, out-of-bounds indexing, and casts that do
   not fit, on `x86_64-linux`.
 - The crate is `#![total]`. Every function terminates and does not panic. A loop that
@@ -59,28 +59,48 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   (`progress`), and that with no change it passes the whole hunk on (`drained`), so two
   `prove!`s replace the runtime checks there. `Post::next_hunk` moves the unchanged
   offset or the removed-side cursor; that is a `prove!` too (see the pairing item below).
-- The marks pair up, so `Post::next_hunk`'s `Internal` check is gone. `postprocess`
-  requires `specs.falses removed ≡ specs.falses added`: as many unchanged lines on each
-  side. `mark` requires a ready region (`specs.diff_ready`: nothing marked, and the
-  common prefix and suffix as long on both sides), and `raw_diff` establishes it.
+- The marks pair up by content: the unmarked lines of the old side hold the same tokens,
+  in the same order, as the unmarked lines of the new side (`specs.kept removed before 0
+  ≡ specs.kept added after 0`). `mark` ensures it as `paired`, and `postprocess` requires
+  and keeps it. `mark` requires a ready region (`specs.diff_ready`: nothing marked, and
+  the common prefix and suffix the same tokens on both sides), and `raw_diff`
+  establishes it.
   - `histogram::diff` ensures `paired`. It works from the end: past its frontier the
-    marks are done and pair up, and each box it finishes leaves as many unchanged lines
-    on each side (`specs.frontier`, `specs.chain`, `specs.leaf`). `fill` ensures
-    `filled`.
-  - `myers::diff` ensures `paired` as a `specs.leaf` on its region. `prune` counts the
-    lines it keeps. `Myers::run` pairs the kept lines in index space with the same
-    frontier argument, and two loops copy its marks back to the whole sides
-    (`specs.mapped`). The trimmed common ends are unchanged on both sides.
+    marks are done and pair up, and each box it finishes keeps the same tokens unmarked
+    on each side (`specs.frontier`, `specs.chain`, `specs.leaf`). A common stretch it
+    splits at holds the same tokens on both sides (`find_lcs`'s `stretch`, below).
+    `fill` ensures `filled`.
+  - `myers::diff` ensures `paired` as a `specs.leaf` on its region. `prune` keeps the
+    tokens of the lines it keeps (`specs.toks_at`). `Myers::run` pairs the kept lines in
+    index space with the same frontier argument, and two loops copy its marks back to
+    the whole sides (`specs.mapped`). The trimmed common ends are unchanged on both
+    sides.
   - `slide_down` and `slide_up` ensure `strong`: the unchanged lines after the two
-    cursors stay in step. `next_hunk` then always moves a cursor, and
+    cursors stay in step. A slide moves a run of marks over a line with the token it
+    uncovers, so the unmarked tokens stay the same (`slide_keep`). `next_hunk` then
+    always moves a cursor, and
     `prove! { (next_off ≡ off) ⊎ ((0 < unchanged) ⊎ (from < end)) }` replaces the check
-    (`proofs/Post.antt`, `proofs/Histogram.antt`, `proofs/Myers.antt`).
+    (`proofs/Keep.antt`, `proofs/Post.antt`, `proofs/Histogram.antt`, `proofs/Myers.antt`).
+- The hunks reconstruct (`proofs/Raw.antt`). `hunks_of` ensures `fits`: for any tokens
+  whose unmarked lines pair up, its raw hunks are in order and apart, and the lines
+  between them pair one to one with the same token (`specs.raw_ok`). `raw_diff` ensures
+  `fits` on the interned tokens, from `hunks_of` or, for a cut, from the common prefix and
+  suffix around its one hunk. `diff_lines_limited` lifts that to lines with `intern`'s
+  soundness and walks `specs.reconstructs` hunk by hunk, so it ensures `applied`.
+  `checked_diff` no longer runs `hunks_apply`, and its whole-file fallback is gone.
+- The histogram's common stretch lies in the region it searched (`proofs/Anchors.antt`).
+  `Occurrences::populate` ensures `placed`: each token's `first` entry, and each `next`
+  link, is `NONE` or a line of the region with that token (`specs.firsts_in`,
+  `specs.nexts_in`). `clear` empties `first` again (`specs.all_none`), and
+  `histogram::diff` keeps it empty between regions. `update_lcs` keeps its best stretch
+  inside the region with the same tokens on both sides (`specs.stretch_ok`), and
+  `find_lcs` ensures `stretch`. `histogram::diff`'s runtime check of the stretch is gone.
 - `intern` is sound: equal tokens stand for equal lines. `intern_hashed` and
   `intern_sorted` ensure `sound` (`specs.tokens_sound`), using `same_line`, which
   ensures `same`. `intern` ensures `sound` over both sides together, and `sides`: the
   old side has one token per old line.
-- Three fallbacks that the first total port added are proved unreachable, and are gone
-  from the code:
+- Besides the two removals above, three more fallbacks that the first total port added
+  are proved unreachable, and are gone from the code:
   - `hunks_of` keeps `i ≤ j + |removed|` and `j ≤ i + |added|`, with one cursor still
     within its side. Its cursors are then at most `|removed| + |added|`, so `i += 1`
     and `j += 1` cannot overflow.
@@ -141,8 +161,9 @@ of that length has at most that many lines.
   `hunks_touch`, `new_to_old`, `old_to_new`.
 - `split_lines` and `intern`.
 - `blame` and `blame_since`, over a caller-supplied `History`.
-- `hunks_apply` and `same_bytes` are the checkers used by the contracts. The twin does
-  not export them.
+- `hunks_apply` and `same_bytes` decide `specs.reconstructs` and `specs.same_bytes` at
+  runtime. The diff no longer calls `hunks_apply`; the tests do. The twin does not
+  export them.
 
 ## Differential tests
 
@@ -184,20 +205,12 @@ tests, the results match the twin.
 - `diff_lines`, `diff_lines_limited`, and `whole_file_hunks` require each input to be
   shorter than 4294967295 bytes, because line counts are `u32`. The twin has no such
   precondition.
-- If the algorithm's hunks do not rebuild the new lines, `checked_diff` replaces them
-  with `whole_file_hunks` and sets `Cut::Internal`. The twin has no such fallback. The
-  differential tests have not seen the fallback fire.
-
 - Arithmetic on sizes uses `checked_*` or `saturating_*`. The twin uses the same
   saturating forms in several places, and plain arithmetic elsewhere. Where the twin
   would overflow, this crate stops or saturates.
 - `intern_sorted` and several index paths return `None` instead of panicking when an
   index does not fit.
 - `line_counts` adds with `saturating_add`.
-- `histogram::diff` returns `Internal` if the common stretch `find_lcs` returns is not
-  inside the region it searched. `find_lcs` keeps it inside, but that rests on
-  `occurrences` listing only positions of the region, which is not proved. This is an
-  index fallback like those above, not proved unreachable.
 - `Myers::run` marks the kept lines by their place among the kept lines, in two arrays
   of its own. `myers::diff` then copies those marks to the whole sides. The twin marks
   the whole sides from inside the search. The marks are the same.
@@ -213,9 +226,10 @@ tests, the results match the twin.
     steps. This is a real difference, reachable only by a history of more than 2^64
     commits, not an unreachable check.
 
-  The loop checks in `process_changes`, `hunks_of`, `Post::run`, `Post::next_hunk`, and
-  Myers `step` were proved unreachable and removed (see "Proved"). The `checked_*` and index fallbacks
-  listed above remain, and are not proved unreachable.
+  The loop checks in `process_changes`, `hunks_of`, `Post::run`, `Post::next_hunk` and
+  Myers `step`, `checked_diff`'s reconstruction fallback, and `histogram::diff`'s
+  stretch check were all proved unreachable and removed (see "Proved"). The `checked_*` and
+  index fallbacks listed above remain, and are not proved unreachable.
 
 ## Split
 
@@ -229,11 +243,10 @@ differential tests are what checks them:
 
 - The hunk list equals the twin's histogram diff, slider, and indent heuristic. The
   contract asks that the hunks apply to the old lines to give the new lines, in order
-  and apart, not that they are the twin's particular hunks. The proof of `diff_lines` uses `hunks_apply`, and `checked_diff`
-  falls back to one whole-file hunk if that check fails. The histogram, Myers, and
-  indent passes are not themselves proved to produce those hunks. A spec of that
-  algorithm would restate the passes, and the tactic does not unfold them into the
-  hunk list.
+  and apart, not that they are the twin's particular hunks. That the passes' hunks
+  apply is proved from their marks; that they are the twin's choice among the hunk
+  lists that apply is not. A spec of that algorithm would restate the passes, and the
+  tactic does not unfold them into the hunk list.
 - The converse of the work clause is false. `Cut::Work → work ≡ max_work` is proved,
   but `work ≡ max_work` does not imply `Cut::Work`. A budget of exactly the work a diff
   needs is spent to 0 and gives no cut. `differential_cut_boundaries` in
@@ -265,6 +278,7 @@ differential tests are what checks them:
 
 ## Size
 
-About 3939 lines of code, 1677 lines of tests, 376 lines of specs, and 7335 lines of
-proofs. The latest proved build exited 0 in 12s, rechecking only the changed functions.
+About 4008 lines of code, 1677 lines of tests, 486 lines of specs, and 9544 lines of
+proofs. The latest proved build and test run of `exo_diff_rt` and `exo_history_rt`
+exited 0 in 66s.
 The test target exited 0 with 30 tests passed.

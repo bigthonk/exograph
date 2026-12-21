@@ -1,0 +1,814 @@
+-- From the marks to the hunks: `hunks_of` pairs the unmarked lines in order, `raw_diff`
+-- hands on what `hunks_of` or `whole` gives, and `diff_lines_limited` turns the token
+-- pairs into line hunks that `reconstructs` accepts.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Raw ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleLanguage.Target use address_space
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, drop, eqb, false, leb, length, ltb, min, not, refl, take, true, ℕ, ⊤,
+    ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, inl, inr, usize_bits
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-append, get_or-append_right, get_or-drop, get_or-take,
+    length-append, take-suc, take_of_length-le
+from native.Nat use min-eq_left
+from native.Bool use ltb-eq-true_iff
+from std.List use append-nil, append_assoc, map, map-append
+from std.Option use some-injective
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.exo_diff_rt.specs use
+    check_hunk, check_hunks_go, clamp32, hunks_walk, kept, line_at, line_hunk, line_start, lines_eq, lines_eq_go,
+    nl_count, raw_ok, reconstructs, run_true, same_at, same_bytes_go, split_lines, tail_ok, tokens_sound, win
+from Rattle.exo_diff_rt.crate.proofs use
+    check_hunk_ready, eqb_false, eqb_true, hunk_rest_ok, leb_false, line_start_le, ltb_false, or_false,
+    reconstructs_walked, same_bytes_go_self, split_len_of, split_lines_count, tail_ok_true, walk_cons, walk_nil
+from Rattle.exo_diff_rt.crate.proofs.Keep use kept_end, kept_split, win_true_span
+from Rattle.exo_diff_rt.crate.needs use
+    hunks-hunks_of-returns-then-j-len-clause-fits-goal, hunks-hunks_of-returns-then-j-len-2-clause-fits-goal,
+    hunks-hunks_of-loop-i-preserved-goal, hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits-goal,
+    hunks-raw_diff-returns-clause-fits-goal, hunks-diff_lines_limited-loop-k-preserved-goal,
+    hunks-diff_lines_limited-returns-clause-applied-goal
+
+-- ---- Small tools
+
+same_move : (same : ℕ → ℕ → Type 0) (x y x2 y2 : ℕ) → x ≡ x2 → y ≡ y2 → same x y → same x2 y2
+same_move same x y x2 y2 e1 e2 s = subst (λ a. same a y2) e1 (subst (λ b. same x b) e2 s)
+
+tuple4 : (a1 a2 a3 a4 b1 b2 b3 b4 : ℕ) → a1 ≡ b1 → a2 ≡ b2 → a3 ≡ b3 → a4 ≡ b4 →
+    ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ} (a1, a2, a3, a4) (b1, b2, b3, b4)
+tuple4 a1 a2 a3 a4 b1 b2 b3 b4 e1 e2 e3 e4 =
+    subst (λ y. ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ} (a1, a2, a3, a4) (y, b2, b3, b4)) e1
+      (subst (λ y. ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ} (a1, a2, a3, a4) (a1, y, b3, b4)) e2
+        (subst (λ y. ◌≡◌ {A = ℕ × ℕ × ℕ × ℕ} (a1, a2, a3, a4) (a1, a2, y, b4)) e3
+          (ap {B = ℕ × ℕ × ℕ × ℕ} (λ y. (a1, a2, a3, y)) e4)))
+
+got_any : {T : Type 0} → (xs : List T) (i : ℕ) (x d : T) → get_elem? xs i ≡ Some x → get_or xs i d ≡ x
+got_any xs i x d g =
+    let lt : i < length xs = at_bound xs i g in
+    some-injective _ x (sym (get_elem?-eq-get_or xs d lt) ∙ g)
+
+got_flag : (xs : List Bool) (i : ℕ) (x : Bool) → get_elem? xs i ≡ Some x → (get_or xs i false ≡ x) × (i < length xs)
+got_flag xs i x g = (got_any xs i x false g, at_bound xs i g)
+
+raw_len : (same : ℕ → ℕ → Type 0) (nb na nb2 na2 k i j : ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    nb ≡ nb2 → na ≡ na2 → raw_ok same nb na k i j hs → raw_ok same nb2 na2 k i j hs
+raw_len same nb na nb2 na2 k i j hs e1 e2 r =
+    subst (λ n. raw_ok same n na2 k i j hs) e1 (subst (λ n. raw_ok same nb n k i j hs) e2 r)
+
+-- Pairs that hold under one relation hold under any weaker one, inside the sides.
+raw_ok_mono : (s1 s2 : ℕ → ℕ → Type 0) (nb na k i j : ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    ((x y : ℕ) → x < nb → y < na → s1 x y → s2 x y) → raw_ok s1 nb na k i j hs → raw_ok s2 nb na k i j hs
+unfolding raw_ok
+raw_ok_mono s1 s2 nb na k i j [] f r =
+    let a0 : i ≤ nb = r.0 in
+    let a1 : j ≤ na = r.1 in
+    let a2 : nb - i ≡ na - j = r.2 in
+    (a0, a1, a2, λ d lt. f (i + d) (j + d) (omega) (omega) (r.3 d lt))
+raw_ok_mono s1 s2 nb na k i j (h ∷ hs) f r =
+    let a0 : i ≤ h.0 = r.0 in
+    let a1 : j ≤ h.2 = r.1 in
+    let a2 : h.0 - i ≡ h.2 - j = r.2 in
+    let a4 : h.0 ≤ h.1 = r.4 in
+    let a5 : h.2 ≤ h.3 = r.5 in
+    let a7 : h.1 ≤ nb = r.7 in
+    let a8 : h.3 ≤ na = r.8 in
+    (a0, a1, a2, r.3, a4, a5, r.6, a7, a8, λ d lt. f (i + d) (j + d) (omega) (omega) (r.9 d lt),
+      raw_ok_mono s1 s2 nb na (k + 1) h.1 h.3 hs f r.10)
+
+-- ---- One hunk over the whole middle
+
+-- `p` lines in common at the start, `s` at the end, and one hunk (or none) between.
+whole_ok : (same : ℕ → ℕ → Type 0) (nb na p s om nm : ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    p + s ≤ nb → p + s ≤ na → om ≡ (nb - p) - s → nm ≡ (na - p) - s → nb < 2 ^ 64 → na < 2 ^ 64 →
+    ((d : ℕ) → d < p → same d d) →
+    ((e : ℕ) → e < s → same ((nb - s) + e) ((na - s) + e)) →
+    (nm ≡ 0 → om ≡ 0 → hs ≡ []) →
+    ((nm ≢ 0) ⊎ (om ≢ 0) → p + om < 2 ^ 64 → p + nm < 2 ^ 64 → hs ≡ [ (p, p + om, p, p + nm) ]) →
+    raw_ok same nb na 0 0 0 hs
+unfolding raw_ok
+whole_ok same nb na p s om nm hs pb pa eo en bb ba pre suf none one =
+    let cases : (om + nm ≡ 0) ⊎ (0 < om + nm) = omega in
+    elim cases [
+    | inl z ↦
+        let o0 : om ≡ 0 = omega in
+        let n0 : nm ≡ 0 = omega in
+        let r : raw_ok same nb na 0 0 0 [] =
+          (omega, omega, omega, λ d lt.
+            let c : (d < p) ⊎ (p ≤ d) = omega in
+            elim c [
+            | inl lo ↦ same_move same d d (0 + d) (0 + d) (omega) (omega) (pre d lo)
+            | inr hi ↦
+                same_move same ((nb - s) + (d - p)) ((na - s) + (d - p)) (0 + d) (0 + d) (omega) (omega)
+                  (suf (d - p) (omega))
+            ]) in
+        subst (λ h. raw_ok same nb na 0 0 0 h) (sym (none n0 o0)) r
+    | inr pos ↦
+        let c2 : (0 < nm) ⊎ (nm ≡ 0) = omega in
+        let nz : (nm ≢ 0) ⊎ (om ≢ 0) =
+          elim c2 [
+          | inl x ↦ inl (λ e. let never : ⊥ = omega in never)
+          | inr x ↦ inr (λ e. let never : ⊥ = omega in never)
+          ] in
+        let tail : raw_ok same nb na (0 + 1) (p + om) (p + nm) [] =
+          (omega, omega, omega, λ d lt.
+            same_move same ((nb - s) + d) ((na - s) + d) ((p + om) + d) ((p + nm) + d) (omega) (omega)
+              (suf d (omega))) in
+        let r : raw_ok same nb na 0 0 0 [ (p, p + om, p, p + nm) ] =
+          (omega, omega, omega, (λ k. let never : ⊥ = omega in absurd never), omega, omega, omega, omega, omega,
+            (λ d lt. same_move same d d (0 + d) (0 + d) (omega) (omega) (pre d (omega))), tail) in
+        subst (λ h. raw_ok same nb na 0 0 0 h) (sym (one nz (omega) (omega))) r
+    ]
+
+-- The same over tokens, from the common start and end the scans found.
+raw_whole : (B A : List ℕ) (p s om nm : ℕ) (hs : List (ℕ × ℕ × ℕ × ℕ)) →
+    p + s ≤ length B → p + s ≤ length A → om ≡ (length B - p) - s → nm ≡ (length A - p) - s →
+    length B < 2 ^ 64 → length A < 2 ^ 64 →
+    take p B ≡ take p A → drop (length B - s) B ≡ drop (length A - s) A →
+    (nm ≡ 0 → om ≡ 0 → hs ≡ []) →
+    ((nm ≢ 0) ⊎ (om ≢ 0) → p + om < 2 ^ 64 → p + nm < 2 ^ 64 → hs ≡ [ (p, p + om, p, p + nm) ]) →
+    raw_ok (same_at B A) (length B) (length A) 0 0 0 hs
+raw_whole B A p s om nm hs pb pa eo en bb ba tk dr none one =
+    whole_ok (same_at B A) (length B) (length A) p s om nm hs pb pa eo en bb ba
+      (λ d lt. sym (get_or-take p B d 0 lt) ∙ ap (λ xs. get_or xs d 0) tk ∙ get_or-take p A d 0 lt)
+      (λ e lt. sym (get_or-drop (length B - s) B e 0) ∙ ap (λ xs. get_or xs e 0) dr
+        ∙ get_or-drop (length A - s) A e 0)
+      none one
+
+-- ---- `kept` one step at a time
+
+kept_cons : (m : List Bool) (t : List ℕ) (i : ℕ) → i < length m → get_or m i false ≡ false →
+    kept m t i ≡ get_or t i 0 ∷ kept m t (i + 1)
+unfolding win
+kept_cons m t i lt f =
+    let e : length m - i ≡ suc (length m - (i + 1)) = omega in
+    let W = win m t (i + 1) (length m - (i + 1)) in
+    ap (λ n. win m t i n) e ∙ ap (λ c. cond c W (get_or t i 0 ∷ W)) f
+
+kept_run : (m : List Bool) (t : List ℕ) (s e : ℕ) → s ≤ e → run_true m s e → e ≤ length m →
+    kept m t s ≡ kept m t e
+kept_run m t s e le r le2 =
+    kept_split m t s e le le2 ∙ ap (λ W. W ++ kept m t e) (win_true_span m t s e le r)
+
+-- Where a run of marks stops: at the end, or at an unmarked line.
+abbrev Ends : List Bool → ℕ → Type 0
+Ends m i = (i ≤ length m) × ((length m ≤ i) ⊎ ((i < length m) × (get_or m i false ≡ false)))
+
+-- Both runs stopped: both at the end, or both at unmarked lines with the same token.
+settle : (rem add : List Bool) (B A : List ℕ) (i j : ℕ) → Ends rem i → Ends add j →
+    kept rem B i ≡ kept add A j →
+    ((length rem ≤ i) × (length add ≤ j))
+      ⊎ ((i < length rem) × (j < length add) × same_at B A i j × (kept rem B (i + 1) ≡ kept add A (j + 1)))
+settle rem add B A i j er ea k =
+    elim er.1 [
+    | inl ei ↦
+        elim ea.1 [
+        | inl ej ↦ inl (ei, ej)
+        | inr mj ↦
+            let bad : [] ≡ get_or A j 0 ∷ kept add A (j + 1) =
+              sym (kept_end rem B i ei) ∙ k ∙ kept_cons add A j mj.0 mj.1 in
+            let never : ⊥ = cc bad in
+            absurd never
+        ]
+    | inr mi ↦
+        elim ea.1 [
+        | inl ej ↦
+            let bad : get_or B i 0 ∷ kept rem B (i + 1) ≡ [] =
+              sym (kept_cons rem B i mi.0 mi.1) ∙ k ∙ kept_end add A j ej in
+            let never : ⊥ = cc bad in
+            absurd never
+        | inr mj ↦
+            let both : get_or B i 0 ∷ kept rem B (i + 1) ≡ get_or A j 0 ∷ kept add A (j + 1) =
+              sym (kept_cons rem B i mi.0 mi.1) ∙ k ∙ kept_cons add A j mj.0 mj.1 in
+            let hd : get_or B i 0 ≡ get_or A j 0 = ap (λ l. get_or l 0 0) both in
+            let tl : kept rem B (i + 1) ≡ kept add A (j + 1) = ap (λ l. drop 1 l) both in
+            inr (mi.0, mj.0, hd, tl)
+        ]
+    ]
+
+-- ---- The walk of `hunks_of`
+
+walk_at : (rem add : List Bool) (B A : List ℕ) (o1 o2 : List (ℕ × ℕ × ℕ × ℕ)) (i1 j1 i2 j2 : ℕ) →
+    o1 ≡ o2 → i1 ≡ i2 → j1 ≡ j2 → hunks_walk rem add B A o1 i1 j1 → hunks_walk rem add B A o2 i2 j2
+walk_at rem add B A o1 o2 i1 j1 i2 j2 eo ei ej w =
+    subst (λ o. hunks_walk rem add B A o i2 j2) eo
+      (subst (λ x. hunks_walk rem add B A o1 x j2) ei
+        (subst (λ y. hunks_walk rem add B A o1 i1 y) ej w))
+
+-- Both sides at their ends: the hunks so far are all of them.
+walk_end : (rem add : List Bool) (B A : List ℕ) (out : List (ℕ × ℕ × ℕ × ℕ)) (i j : ℕ) →
+    hunks_walk rem add B A out i j → length rem ≤ i → length add ≤ j →
+    raw_ok (same_at B A) (length rem) (length add) 0 0 0 out
+unfolding raw_ok
+walk_end rem add B A out i j w ei ej =
+    let pi = w.0 in
+    let pj = w.1 in
+    let a2 : pi ≤ i = w.2 in
+    let a3 : pj ≤ j = w.3 in
+    let a4 : i - pi ≡ j - pj = w.4 in
+    let a6 : i ≤ length rem = w.6 in
+    let a7 : j ≤ length add = w.7 in
+    let r : raw_ok (same_at B A) (length rem) (length add) (length out) pi pj [] =
+      (omega, omega, omega, λ d lt. w.9 d (omega)) in
+    subst (λ o. raw_ok (same_at B A) (length rem) (length add) 0 0 0 o) (append-nil out) (w.10 [] r)
+
+-- An unchanged line on both sides: step over it.
+walk_skip : (rem add : List Bool) (B A : List ℕ) (out : List (ℕ × ℕ × ℕ × ℕ)) (i j : ℕ) →
+    hunks_walk rem add B A out i j → i < length rem → j < length add → same_at B A i j →
+    kept rem B (i + 1) ≡ kept add A (j + 1) → hunks_walk rem add B A out (i + 1) (j + 1)
+walk_skip rem add B A out i j w li lj s k =
+    let pi = w.0 in
+    let pj = w.1 in
+    let a2 : pi ≤ i = w.2 in
+    let a3 : pj ≤ j = w.3 in
+    let a4 : i - pi ≡ j - pj = w.4 in
+    (pi, pj, omega, omega, omega, (λ n. omega), omega, omega, k,
+      (λ d lt.
+        let c : (d < i - pi) ⊎ (d ≡ i - pi) = omega in
+        elim c [
+        | inl lo ↦ w.9 d lo
+        | inr hi ↦ same_move (same_at B A) i j (pi + d) (pj + d) (omega) (omega) s
+        ]),
+      w.10)
+
+-- A hunk `i..i2` by `j..j2` pushed: what follows it completes the hunks.
+push_cont : (rem add : List Bool) (B A : List ℕ) (out : List (ℕ × ℕ × ℕ × ℕ)) (i j i2 j2 : ℕ) →
+    hunks_walk rem add B A out i j → i ≤ i2 → j ≤ j2 → 0 < (i2 - i) + (j2 - j) →
+    i2 ≤ length rem → j2 ≤ length add →
+    (hs : List (ℕ × ℕ × ℕ × ℕ)) → raw_ok (same_at B A) (length rem) (length add) (length out + 1) i2 j2 hs →
+    raw_ok (same_at B A) (length rem) (length add) 0 0 0 ((out ++ [ (i, i2, j, j2) ]) ++ hs)
+unfolding raw_ok
+push_cont rem add B A out i j i2 j2 w a b live ib jb hs r =
+    let full : raw_ok (same_at B A) (length rem) (length add) (length out) w.0 w.1 ((i, i2, j, j2) ∷ hs) =
+      (w.2, w.3, w.4, w.5, a, b, live, ib, jb, w.9, r) in
+    subst (λ o. raw_ok (same_at B A) (length rem) (length add) 0 0 0 o)
+      (sym (append_assoc out [ (i, i2, j, j2) ] hs)) (w.10 ((i, i2, j, j2) ∷ hs) full)
+
+push_end : (rem add : List Bool) (B A : List ℕ) (out : List (ℕ × ℕ × ℕ × ℕ)) (i j i2 j2 : ℕ) →
+    hunks_walk rem add B A out i j → i ≤ i2 → j ≤ j2 → 0 < (i2 - i) + (j2 - j) →
+    i2 ≤ length rem → j2 ≤ length add → length rem ≤ i2 → length add ≤ j2 →
+    raw_ok (same_at B A) (length rem) (length add) 0 0 0 (out ++ [ (i, i2, j, j2) ])
+unfolding raw_ok
+push_end rem add B A out i j i2 j2 w a b live ib jb ei ej =
+    let r : raw_ok (same_at B A) (length rem) (length add) (length out + 1) i2 j2 [] =
+      (ib, jb, omega, λ d lt. let never : ⊥ = omega in absurd never) in
+    subst (λ o. raw_ok (same_at B A) (length rem) (length add) 0 0 0 o)
+      (append-nil (out ++ [ (i, i2, j, j2) ]))
+      (push_cont rem add B A out i j i2 j2 w a b live ib jb [] r)
+
+push_step : (rem add : List Bool) (B A : List ℕ) (out : List (ℕ × ℕ × ℕ × ℕ)) (i j i2 j2 : ℕ) →
+    hunks_walk rem add B A out i j → i ≤ i2 → j ≤ j2 → 0 < (i2 - i) + (j2 - j) →
+    i2 < length rem → j2 < length add → same_at B A i2 j2 → kept rem B (i2 + 1) ≡ kept add A (j2 + 1) →
+    hunks_walk rem add B A (out ++ [ (i, i2, j, j2) ]) (i2 + 1) (j2 + 1)
+push_step rem add B A out i j i2 j2 w a b live li lj s k =
+    let len1 : length (out ++ [ (i, i2, j, j2) ]) ≡ length out + 1 = length-append out [ (i, i2, j, j2) ] in
+    (i2, j2, omega, omega, omega, (λ n. omega), omega, omega, k,
+      (λ d lt. same_move (same_at B A) i2 j2 (i2 + d) (j2 + d) (omega) (omega) s),
+      (λ hs r. push_cont rem add B A out i j i2 j2 w a b live (omega) (omega) hs
+        (subst (λ n. raw_ok (same_at B A) (length rem) (length add) n i2 j2 hs) len1 r)))
+
+-- What the round's `if` did with the runs: pushed them as a hunk, or found none and
+-- went on because a side has lines left.
+abbrev Pushed : List Bool → List Bool → List (ℕ × ℕ × ℕ × ℕ) → List (ℕ × ℕ × ℕ × ℕ) → ℕ → ℕ → ℕ → ℕ → Type 0
+Pushed rem add out out2 i j i2 j2 =
+    ((out2 ≡ out ++ [ (i, i2, j, j2) ]) × (0 < (i2 - i) + (j2 - j)))
+      ⊎ ((out2 ≡ out) × (i2 ≤ i) × (j2 ≤ j) × ((i2 < length rem) ⊎ (j2 < length add)))
+
+-- A round that goes on.
+round_next : (rem add : List Bool) (B A : List ℕ) (out out2 : List (ℕ × ℕ × ℕ × ℕ)) (i j i2 j2 : ℕ) →
+    hunks_walk rem add B A out i j → i ≤ i2 → j ≤ j2 → run_true rem i i2 → run_true add j j2 →
+    (i ≤ length rem → i2 ≤ length rem) → (j ≤ length add → j2 ≤ length add) →
+    ((length rem ≤ i2) ⊎ ((i2 < length rem) × (get_or rem i2 false ≡ false))) →
+    ((length add ≤ j2) ⊎ ((j2 < length add) × (get_or add j2 false ≡ false))) →
+    ((i2 + 1 ≤ length rem) ⊎ (j2 + 1 ≤ length add)) →
+    Pushed rem add out out2 i j i2 j2 →
+    hunks_walk rem add B A out2 (i2 + 1) (j2 + 1)
+round_next rem add B A out out2 i j i2 j2 w il jl rti rtj bi bj ei ej alive pushed =
+    let ib : i2 ≤ length rem = bi w.6 in
+    let jb : j2 ≤ length add = bj w.7 in
+    let k2 : kept rem B i2 ≡ kept add A j2 =
+      sym (kept_run rem B i i2 il rti ib) ∙ w.8 ∙ kept_run add A j j2 jl rtj jb in
+    elim (settle rem add B A i2 j2 (ib, ei) (jb, ej) k2) [
+    | inl ends ↦
+        let x : length rem ≤ i2 = ends.0 in
+        let y : length add ≤ j2 = ends.1 in
+        let never : ⊥ = elim alive [ | inl p ↦ omega | inr q ↦ omega ] in
+        absurd never
+    | inr st ↦
+        elim pushed [
+        | inl p ↦
+            subst (λ o. hunks_walk rem add B A o (i2 + 1) (j2 + 1)) (sym p.0)
+              (push_step rem add B A out i j i2 j2 w il jl p.1 st.0 st.1 st.2 st.3)
+        | inr q ↦
+            let qi : i2 ≤ i = q.1 in
+            let qj : j2 ≤ j = q.2 in
+            let w2 = walk_at rem add B A out out2 i j i2 j2 (sym q.0) (omega) (omega) w in
+            walk_skip rem add B A out2 i2 j2 w2 st.0 st.1 st.2 st.3
+        ]
+    ]
+
+-- A round that ends after stepping past both sides.
+round_end : (rem add : List Bool) (B A : List ℕ) (out out2 : List (ℕ × ℕ × ℕ × ℕ)) (i j i2 j2 : ℕ) →
+    hunks_walk rem add B A out i j → i ≤ i2 → j ≤ j2 →
+    (i ≤ length rem → i2 ≤ length rem) → (j ≤ length add → j2 ≤ length add) →
+    length rem < i2 + 1 → length add < j2 + 1 →
+    Pushed rem add out out2 i j i2 j2 →
+    raw_ok (same_at B A) (length rem) (length add) 0 0 0 out2
+round_end rem add B A out out2 i j i2 j2 w il jl bi bj pi pj pushed =
+    let ib : i2 ≤ length rem = bi w.6 in
+    let jb : j2 ≤ length add = bj w.7 in
+    elim pushed [
+    | inl p ↦
+        subst (λ o. raw_ok (same_at B A) (length rem) (length add) 0 0 0 o) (sym p.0)
+          (push_end rem add B A out i j i2 j2 w il jl p.1 ib jb (omega) (omega))
+    | inr q ↦
+        let never : ⊥ = elim q.3 [ | inl x ↦ omega | inr y ↦ omega ] in
+        absurd never
+    ]
+
+-- ---- `hunks_of`
+
+pub hunks-hunks_of-returns-then-j-len-clause-fits {𝓁} : hunks-hunks_of-returns-then-j-len-clause-fits-goal {𝓁}
+hunks-hunks_of-returns-then-j-len-clause-fits known B A kk =
+    let rem = known.args.removed.now in
+    let add = known.args.added.now in
+    let w = known.loop-i.invariant.3 B A kk in
+    let x1 : known.loop-i-2.i ≤ known.loop-i.i = known.if-i-b0.is in
+    let x2 : known.loop-j.j ≤ known.loop-i.j = known.if-j-a0.is in
+    let x3 : known.len-else-j-a0.result ≤ known.loop-i-2.i = known.if-i-len-else-j-a0.is in
+    let x4 : known.len-else-j-a0.result ≡ length rem = known.len-else-j-a0.ensures.value in
+    let x5 : known.len-then-i-len.result ≤ known.loop-j.j = known.if-j-len-then-i-len.is in
+    let x6 : known.len-then-i-len.result ≡ length add = known.len-then-i-len.ensures.value in
+    walk_end rem add B A known.loop-i.out known.loop-i.i known.loop-i.j w (omega) (omega)
+
+pub hunks-hunks_of-returns-then-j-len-2-clause-fits {𝓁} : hunks-hunks_of-returns-then-j-len-2-clause-fits-goal {𝓁}
+hunks-hunks_of-returns-then-j-len-2-clause-fits known B A kk =
+    let rem = known.args.removed.now in
+    let add = known.args.added.now in
+    let i = known.loop-i.i in
+    let j = known.loop-i.j in
+    let i2 = known.loop-i-2.i in
+    let j2 = known.loop-j.j in
+    let w = known.loop-i.invariant.3 B A kk in
+    let ni : known.i.result ≡ i2 + 1 = known.i.is in
+    let nj : known.j.result ≡ j2 + 1 = known.j.is in
+    let x1 : known.len-3.result < known.i.result = known.if-i-len-2.is in
+    let x2 : known.len-3.result ≡ length rem = known.len-3.ensures.value in
+    let x3 : known.len-then-i-len-2.result < known.j.result = known.if-j-len-then-i-len-2.is in
+    let x4 : known.len-then-i-len-2.result ≡ length add = known.len-then-i-len-2.ensures.value in
+    let pushed : Pushed rem add known.loop-i.out known.after-if-i-b0.out i j i2 j2 =
+      elim known.after-if-i-b0.branch [
+      | inl way ↦
+          inl (way.out-is ∙ way.push.ensures.value,
+            elim way.after-if-i-b0-2.branch [
+            | inl w2 ↦ let y : i < i2 = w2.if-i-b0.is in omega
+            | inr w2 ↦ let y : j < j2 = w2.if-j-a0.is in omega
+            ])
+      | inr way ↦
+          inr (way.out-is, way.if-i-b0.is, way.if-j-a0.is,
+            elim way.not-then-i-len-else-j-a0.branch [
+            | inl w2 ↦
+                let y1 : i2 < way.len-else-j-a0.result = w2.if-i-len-else-j-a0.is in
+                let y2 : way.len-else-j-a0.result ≡ length rem = way.len-else-j-a0.ensures.value in
+                inl (omega)
+            | inr w2 ↦
+                let y1 : j2 < w2.len-then-i-len.result = w2.if-j-len-then-i-len.is in
+                let y2 : w2.len-then-i-len.result ≡ length add = w2.len-then-i-len.ensures.value in
+                inr (omega)
+            ])
+      ] in
+    round_end rem add B A known.loop-i.out known.after-if-i-b0.out i j i2 j2 w
+      known.loop-i-2.invariant.0 known.loop-j.invariant.0 known.loop-i-2.invariant.5 known.loop-j.invariant.5
+      (omega) (omega) pushed
+
+pub hunks-hunks_of-loop-i-preserved {𝓁} : hunks-hunks_of-loop-i-preserved-goal {𝓁}
+hunks-hunks_of-loop-i-preserved known =
+    let rem = known.args.removed.now in
+    let add = known.args.added.now in
+    let i = known.loop-i.i in
+    let j = known.loop-i.j in
+    let i2 = known.loop-i-2.i in
+    let j2 = known.loop-j.j in
+    let ni : known.i.result ≡ i2 + 1 = known.i.is in
+    let nj : known.j.result ≡ j2 + 1 = known.j.is in
+    let v1 : i2 ≤ j2 + length rem = known.loop-j.invariant.1 in
+    let v2 : j2 ≤ i2 + length add = known.loop-j.invariant.2 in
+    let alive : (i2 + 1 ≤ length rem) ⊎ (j2 + 1 ≤ length add) =
+      elim known.not-then-i-len-2.branch [
+      | inl way ↦
+          let x : known.i.result ≤ known.len-3.result = way.if-i-len-2.is in
+          let y : known.len-3.result ≡ length rem = known.len-3.ensures.value in
+          inl (omega)
+      | inr way ↦
+          let x : known.j.result ≤ way.len-then-i-len-2.result = way.if-j-len-then-i-len-2.is in
+          let y : way.len-then-i-len-2.result ≡ length add = way.len-then-i-len-2.ensures.value in
+          inr (omega)
+      ] in
+    let a3 : (known.i.result ≤ length rem) ⊎ (known.j.result ≤ length add) =
+      elim alive [ | inl x ↦ inl (omega) | inr y ↦ inr (omega) ] in
+    let ei : (length rem ≤ i2) ⊎ ((i2 < length rem) × (get_or rem i2 false ≡ false)) =
+      elim known.not-then-i-len.branch [
+      | inl way ↦
+          let x : known.len.result ≤ i2 = way.if-i-len.is in
+          let y : known.len.result ≡ length rem = known.len.ensures.value in
+          inl (omega)
+      | inr way ↦
+          let g = got_flag rem i2 way.element-removed.value way.element-removed.is in
+          inr (g.1, g.0 ∙ way.if-removed.is)
+      ] in
+    let ej : (length add ≤ j2) ⊎ ((j2 < length add) × (get_or add j2 false ≡ false)) =
+      elim known.not-then-j-len.branch [
+      | inl way ↦
+          let x : known.len-2.result ≤ j2 = way.if-j-len.is in
+          let y : known.len-2.result ≡ length add = known.len-2.ensures.value in
+          inl (omega)
+      | inr way ↦
+          let g = got_flag add j2 way.element-added.value way.element-added.is in
+          inr (g.1, g.0 ∙ way.if-added.is)
+      ] in
+    let pushed : Pushed rem add known.loop-i.out known.after-if-i-b0.out i j i2 j2 =
+      elim known.after-if-i-b0.branch [
+      | inl way ↦
+          inl (way.out-is ∙ way.push.ensures.value,
+            elim way.after-if-i-b0-2.branch [
+            | inl w2 ↦ let y : i < i2 = w2.if-i-b0.is in omega
+            | inr w2 ↦ let y : j < j2 = w2.if-j-a0.is in omega
+            ])
+      | inr way ↦
+          inr (way.out-is, way.if-i-b0.is, way.if-j-a0.is,
+            elim way.not-then-i-len-else-j-a0.branch [
+            | inl w2 ↦
+                let y1 : i2 < way.len-else-j-a0.result = w2.if-i-len-else-j-a0.is in
+                let y2 : way.len-else-j-a0.result ≡ length rem = way.len-else-j-a0.ensures.value in
+                inl (omega)
+            | inr w2 ↦
+                let y1 : j2 < w2.len-then-i-len.result = w2.if-j-len-then-i-len.is in
+                let y2 : w2.len-then-i-len.result ≡ length add = w2.len-then-i-len.ensures.value in
+                inr (omega)
+            ])
+      ] in
+    (omega, omega, a3, λ B A kk.
+      let w = known.loop-i.invariant.3 B A kk in
+      walk_at rem add B A known.after-if-i-b0.out known.after-if-i-b0.out (i2 + 1) (j2 + 1)
+        known.i.result known.j.result refl (sym ni) (sym nj)
+        (round_next rem add B A known.loop-i.out known.after-if-i-b0.out i j i2 j2 w
+          known.loop-i-2.invariant.0 known.loop-j.invariant.0
+          known.loop-i-2.invariant.4 known.loop-j.invariant.4
+          known.loop-i-2.invariant.5 known.loop-j.invariant.5
+          ei ej alive pushed))
+
+-- ---- `raw_diff`
+
+pub hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits {𝓁} :
+    hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits-goal {𝓁}
+hunks-raw_diff-returns-then-saturating_add-max_lines-clause-fits known =
+    let B = known.args.input.now.before in
+    let A = known.args.input.now.after in
+    let p = known.loop-prefix.prefix in
+    let s = known.loop-suffix.suffix in
+    let pb : p + s ≤ length B = known.loop-suffix.invariant.0 in
+    let pa : p + s ≤ length A = known.loop-suffix.invariant.1 in
+    let e1 : known.len-3.result ≡ length B = known.len-3.ensures.value in
+    let e2 : known.saturating_sub-2.result ≡ known.len-3.result - p = known.saturating_sub-2.ensures.value in
+    let e3 : known.saturating_sub-old_mid.result ≡ known.saturating_sub-2.result - s =
+      known.saturating_sub-old_mid.ensures.value in
+    let e4 : known.len-4.result ≡ length A = known.len-4.ensures.value in
+    let e5 : known.saturating_sub-3.result ≡ known.len-4.result - p = known.saturating_sub-3.ensures.value in
+    let e6 : known.saturating_sub-new_mid.result ≡ known.saturating_sub-3.result - s =
+      known.saturating_sub-new_mid.ensures.value in
+    let r1 = known.len-3.range in
+    let r2 = known.len-4.range in
+    let aw = known.wide_words.address_space in
+    raw_whole B A p s known.saturating_sub-old_mid.result known.saturating_sub-new_mid.result known.whole.result
+      pb pa (omega) (omega) (omega) (omega) known.loop-prefix.invariant.2 known.loop-suffix.invariant.2
+      known.whole.ensures.none known.whole.ensures.one
+
+pub hunks-raw_diff-returns-clause-fits {𝓁} : hunks-raw_diff-returns-clause-fits-goal {𝓁}
+hunks-raw_diff-returns-clause-fits known =
+    let B = known.args.input.now.before in
+    let A = known.args.input.now.after in
+    let p = known.loop-prefix.prefix in
+    let s = known.loop-suffix.suffix in
+    let om = known.saturating_sub-old_mid.result in
+    let nm = known.saturating_sub-new_mid.result in
+    let pb : p + s ≤ length B = known.loop-suffix.invariant.0 in
+    let pa : p + s ≤ length A = known.loop-suffix.invariant.1 in
+    let e1 : known.len-3.result ≡ length B = known.len-3.ensures.value in
+    let e2 : known.saturating_sub-2.result ≡ known.len-3.result - p = known.saturating_sub-2.ensures.value in
+    let e3 : om ≡ known.saturating_sub-2.result - s = known.saturating_sub-old_mid.ensures.value in
+    let e4 : known.len-4.result ≡ length A = known.len-4.ensures.value in
+    let e5 : known.saturating_sub-3.result ≡ known.len-4.result - p = known.saturating_sub-3.ensures.value in
+    let e6 : nm ≡ known.saturating_sub-3.result - s = known.saturating_sub-new_mid.ensures.value in
+    let r1 = known.len-3.range in
+    let r2 = known.len-4.range in
+    let aw = known.wide_words.address_space in
+    let whole_for : (hs : List (ℕ × ℕ × ℕ × ℕ)) → (nm ≡ 0 → om ≡ 0 → hs ≡ []) →
+        ((nm ≢ 0) ⊎ (om ≢ 0) → p + om < 2 ^ 64 → p + nm < 2 ^ 64 → hs ≡ [ (p, p + om, p, p + nm) ]) →
+        raw_ok (same_at B A) (length B) (length A) 0 0 0 hs =
+      λ hs none one. raw_whole B A p s om nm hs pb pa (omega) (omega) (omega) (omega)
+        known.loop-prefix.invariant.2 known.loop-suffix.invariant.2 none one in
+    elim known.match-result.branch [
+    | inl way ↦
+        let R1 : known.deref_mut.result.new ≡ way.deref-in-Ok.result.now =
+          known.deref_mut.ensures.after ∙ sym way.deref-in-Ok.ensures.value in
+        let R2 : known.deref_mut-2.result.new ≡ way.deref-in-Ok-2.result.now =
+          known.deref_mut-2.ensures.after ∙ sym way.deref-in-Ok-2.ensures.value in
+        let L1 : length way.deref-in-Ok.result.now ≡ length B =
+          ap length (sym R1) ∙ known.deref_mut.range-last_length ∙ ap length known.deref_mut.ensures.before
+            ∙ known.vec!from_zero-removed.ensures.len ∙ known.vec!len.ensures.value in
+        let L2 : length way.deref-in-Ok-2.result.now ≡ length A =
+          ap length (sym R2) ∙ known.deref_mut-2.range-last_length ∙ ap length known.deref_mut-2.ensures.before
+            ∙ known.vec!from_zero-added.ensures.len ∙ known.vec!len-2.ensures.value in
+        let K : kept way.deref-in-Ok.result.now B 0 ≡ kept way.deref-in-Ok-2.result.now A 0 =
+          ap (λ m. kept m B 0) (sym R1) ∙ known.mark-result.ensures.paired way.in-Ok-result.is
+            ∙ ap (λ m. kept m A 0) R2 in
+        let f = way.hunks_of.ensures.fits B A K in
+        subst (λ v. raw_ok (same_at B A) (length B) (length A) 0 0 0 v.0) (sym way.value-is)
+          (raw_len (same_at B A) _ _ (length B) (length A) 0 0 0 way.hunks_of.result L1 L2 f)
+    | inr way ↦
+        elim way.match-result-in-Err.branch [
+        | inl w2 ↦
+            subst (λ v. raw_ok (same_at B A) (length B) (length A) 0 0 0 v.0) (sym (way.value-is ∙ w2.value-is))
+              (whole_for w2.whole-in-Work.result w2.whole-in-Work.ensures.none w2.whole-in-Work.ensures.one)
+        | inr w2 ↦
+            subst (λ v. raw_ok (same_at B A) (length B) (length A) 0 0 0 v.0) (sym (way.value-is ∙ w2.value-is))
+              (whole_for w2.whole-in-Internal.result w2.whole-in-Internal.ensures.none w2.whole-in-Internal.ensures.one)
+        ]
+    ]
+
+-- ---- From token pairs to line hunks
+
+abbrev LSame : List (List ℕ) → List (List ℕ) → ℕ → ℕ → Type 0
+LSame a b x y = get_or a x [] ≡ get_or b y []
+
+-- Equal tokens across the sides stand for equal lines.
+cross : (A B : List (List ℕ)) (bt at : List ℕ) → length bt ≡ length A →
+    length bt + length at ≡ length A + length B → tokens_sound (A ++ B) (bt ++ at) →
+    (i j : ℕ) → i < length bt → j < length at → same_at bt at i j → LSame A B i j
+unfolding line_at
+cross A B bt at sides sized sound i j li lj same =
+    let la : length at ≡ length B = omega in
+    let whole : length (bt ++ at) ≡ length bt + length at = length-append bt at in
+    let k2 = length bt + j in
+    let g1 : get_or (bt ++ at) i 0 ≡ get_or bt i 0 = get_or-append bt at 0 i li in
+    let back : k2 - length bt ≡ j = omega in
+    let g2 : get_or (bt ++ at) k2 0 ≡ get_or at j 0 =
+      get_or-append_right bt at 0 k2 (omega) ∙ ap (λ k. get_or at k 0) back in
+    let l1 : i < length (bt ++ at) = omega in
+    let l2 : k2 < length (bt ++ at) = omega in
+    let lines : get_or (A ++ B) i [] ≡ get_or (A ++ B) k2 [] = sound i k2 l1 l2 (g1 ∙ same ∙ sym g2) in
+    let ia : i < length A = omega in
+    let backA : k2 - length A ≡ j = omega in
+    sym (get_or-append A B [] i ia) ∙ lines
+      ∙ get_or-append_right A B [] k2 (omega) ∙ ap (λ k. get_or B k []) backA
+
+lines_eq_at : (a b : List (List ℕ)) (i j n i2 j2 n2 : ℕ) → i ≡ i2 → j ≡ j2 → n ≡ n2 →
+    lines_eq a b i j n ≡ true → lines_eq a b i2 j2 n2 ≡ true
+lines_eq_at a b i j n i2 j2 n2 e1 e2 e3 h =
+    subst (λ x. lines_eq a b x j2 n2 ≡ true) e1
+      (subst (λ y. lines_eq a b i y n2 ≡ true) e2
+        (subst (λ m. lines_eq a b i j m ≡ true) e3 h))
+
+-- Lines that pair up one by one compare equal.
+lines_eq_of : (a b : List (List ℕ)) (i j n : ℕ) → ((d : ℕ) → d < n → LSame a b (i + d) (j + d)) →
+    lines_eq a b i j n ≡ true
+unfolding lines_eq lines_eq_go line_at
+lines_eq_of a b i j zero p = refl
+lines_eq_of a b i j (suc n) p =
+    let here : get_or a i [] ≡ get_or b j [] =
+      same_move (LSame a b) (i + 0) (j + 0) i j (omega) (omega) (p 0 (omega)) in
+    let tail : lines_eq_go n a b (i + 1) (j + 1) ≡ true =
+      lines_eq_of a b (i + 1) (j + 1) n (λ d lt.
+        same_move (LSame a b) (i + suc d) (j + suc d) ((i + 1) + d) ((j + 1) + d) (omega) (omega)
+          (p (suc d) (omega))) in
+    let X = get_or a i [] in
+    let T = lines_eq_go n a b (i + 1) (j + 1) in
+    let self : cond (eqb (length X) (length X)) (cond (same_bytes_go X X) T false) false ≡ true =
+      subst (λ bit. cond bit (cond (same_bytes_go X X) T false) false ≡ true)
+        (sym (eqb_true (length X) (length X) refl))
+        (subst (λ bit. cond bit T false ≡ true) (sym (same_bytes_go_self X)) tail) in
+    subst (λ L. cond (eqb (length X) (length L)) (cond (same_bytes_go X L) T false) false ≡ true) here self
+
+clamp_exact : (n : ℕ) → n < 4294967296 → clamp32 n ≡ n
+clamp_exact n lt = ap (λ c. cond c n 4294967295) ((ltb-eq-true_iff n 4294967296).1 lt)
+
+line_hunk_exact : (h : ℕ × ℕ × ℕ × ℕ) → h.0 ≤ h.1 → h.2 ≤ h.3 → h.1 < 4294967295 → h.3 < 4294967295 →
+    line_hunk h ≡ (h.0 + 1, h.1 - h.0, h.2 + 1, h.3 - h.2)
+line_hunk_exact h a b c d =
+    let le1 : h.0 + 1 ≤ 2 ^ 64 - 1 = omega in
+    let le3 : h.2 + 1 ≤ 2 ^ 64 - 1 = omega in
+    let m1 : min (h.0 + 1) (2 ^ 64 - 1) ≡ h.0 + 1 = min-eq_left le1 in
+    let m3 : min (h.2 + 1) (2 ^ 64 - 1) ≡ h.2 + 1 = min-eq_left le3 in
+    tuple4 _ _ _ _ (h.0 + 1) (h.1 - h.0) (h.2 + 1) (h.3 - h.2)
+      (ap (λ n. clamp32 n) m1 ∙ clamp_exact (h.0 + 1) (omega))
+      (clamp_exact (h.1 - h.0) (omega))
+      (ap (λ n. clamp32 n) m3 ∙ clamp_exact (h.2 + 1) (omega))
+      (clamp_exact (h.3 - h.2) (omega))
+
+ordered_ok : (k os at_o ns at_n : ℕ) → at_o ≤ os → at_n ≤ ns → (0 < k → at_o < os) → (0 < k → at_n < ns) →
+    cond (eqb k 0) (ltb os at_o || ltb ns at_n) (leb os at_o || leb ns at_n) ≡ false
+ordered_ok zero os at_o ns at_n a b c d =
+    or_false (ltb os at_o) (ltb ns at_n) (ltb_false os at_o a) (ltb_false ns at_n b)
+ordered_ok (suc k) os at_o ns at_n a b c d =
+    let z : eqb (suc k) 0 ≡ false = eqb_false (suc k) 0 (λ e. let never : ⊥ = omega in never) in
+    let lt : 0 < suc k = omega in
+    subst (λ bit. cond bit (ltb os at_o || ltb ns at_n) (leb os at_o || leb ns at_n) ≡ false) (sym z)
+      (or_false (leb os at_o) (leb ns at_n) (leb_false os at_o (c lt)) (leb_false ns at_n (d lt)))
+
+-- Where the checker ends up after the hunks, and that the tail it then compares matches.
+abbrev WalkOut : List (List ℕ) → List (List ℕ) → ℕ → ℕ → ℕ → ℕ → List (ℕ × ℕ × ℕ × ℕ) → Type 0
+WalkOut a b fuel k i j hs =
+    (x y : ℕ) × (check_hunks_go fuel a b k (i + 1) (j + 1) (map line_hunk hs) ≡ (true, x, y))
+      × (tail_ok a b x y ≡ true)
+
+walk_raw : (a b : List (List ℕ)) (hs : List (ℕ × ℕ × ℕ × ℕ)) (fuel k i j : ℕ) → length hs < fuel →
+    length a < 4294967295 → length b < 4294967295 →
+    raw_ok (LSame a b) (length a) (length b) k i j hs → WalkOut a b fuel k i j hs
+unfolding raw_ok
+walk_raw a b [] fuel k i j lf ba bb r =
+    let i_le : i ≤ length a = r.0 in
+    let j_le : j ≤ length b = r.1 in
+    let same : length a - i ≡ length b - j = r.2 in
+    let lines : lines_eq a b ((i + 1) - 1) ((j + 1) - 1) (length a - ((i + 1) - 1)) ≡ true =
+      lines_eq_at a b i j (length a - i) ((i + 1) - 1) ((j + 1) - 1) (length a - ((i + 1) - 1))
+        (omega) (omega) (omega) (lines_eq_of a b i j (length a - i) r.3) in
+    (i + 1, j + 1, walk_nil fuel k (i + 1) (j + 1) a b,
+      tail_ok_true a b (i + 1) (j + 1) (λ e. let never : ⊥ = omega in never) (λ e. let never : ⊥ = omega in never)
+        (omega) (omega) (omega) lines)
+walk_raw a b (h ∷ rest) zero k i j lf ba bb r = let never : ⊥ = omega in absurd never
+walk_raw a b (h ∷ rest) (suc fuel) k i j lf ba bb r =
+    let f0 : i ≤ h.0 = r.0 in
+    let f1 : j ≤ h.2 = r.1 in
+    let f2 : h.0 - i ≡ h.2 - j = r.2 in
+    let f3 : 0 < k → i < h.0 = r.3 in
+    let f4 : h.0 ≤ h.1 = r.4 in
+    let f5 : h.2 ≤ h.3 = r.5 in
+    let f6 : 0 < (h.1 - h.0) + (h.3 - h.2) = r.6 in
+    let f7 : h.1 ≤ length a = r.7 in
+    let f8 : h.3 ≤ length b = r.8 in
+    let os = h.0 + 1 in
+    let ol = h.1 - h.0 in
+    let ns = h.2 + 1 in
+    let nl = h.3 - h.2 in
+    let lh : line_hunk h ≡ (os, ol, ns, nl) = line_hunk_exact h f4 f5 (omega) (omega) in
+    let c2 : (0 < ol) ⊎ (ol ≡ 0) = omega in
+    let live : (ol ≢ 0) ⊎ (nl ≢ 0) =
+      elim c2 [
+      | inl x ↦ inl (λ e. let never : ⊥ = omega in never)
+      | inr x ↦ inr (λ e. let never : ⊥ = omega in never)
+      ] in
+    let ord = ordered_ok k os (i + 1) ns (j + 1) (omega) (omega)
+      (λ q. let y : i < h.0 = f3 q in omega) (λ q. let y : i < h.0 = f3 q in omega) in
+    let lines : lines_eq a b ((i + 1) - 1) ((j + 1) - 1) (os - (i + 1)) ≡ true =
+      lines_eq_at a b i j (h.0 - i) ((i + 1) - 1) ((j + 1) - 1) (os - (i + 1))
+        (omega) (omega) (omega) (lines_eq_of a b i j (h.0 - i) r.9) in
+    let ck : check_hunk a b k (i + 1) (j + 1) (os, ol, ns, nl) ≡ (true, os + ol, ns + nl) =
+      check_hunk_ready a b k (i + 1) (j + 1) os ol ns nl live ord
+        ∙ hunk_rest_ok a b (i + 1) (j + 1) os ol ns nl (omega) (omega) (omega) lines (omega) (omega) (omega) (omega) in
+    let e1 : os + ol ≡ h.1 + 1 = omega in
+    let e2 : ns + nl ≡ h.3 + 1 = omega in
+    let ck2 : check_hunk a b k (i + 1) (j + 1) (line_hunk h) ≡ (true, h.1 + 1, h.3 + 1) =
+      ap (λ g. check_hunk a b k (i + 1) (j + 1) g) lh ∙ ck
+        ∙ subst (λ x. ◌≡◌ {A = Bool × ℕ × ℕ} (true, os + ol, ns + nl) (true, x, h.3 + 1)) e1
+            (ap {B = Bool × ℕ × ℕ} (λ y. (true, os + ol, y)) e2) in
+    let next = walk_raw a b rest fuel (k + 1) h.1 h.3 (omega) ba bb r.10 in
+    let R = map line_hunk rest in
+    let step : check_hunks_go (suc fuel) a b k (i + 1) (j + 1) (line_hunk h ∷ R) ≡ (true, next.0, next.1) =
+      walk_cons fuel k a b (i + 1) (j + 1) (line_hunk h) R
+        ∙ subst (λ c. cond c.0 (check_hunks_go fuel a b (k + 1) c.1 c.2 R) (false, i + 1, j + 1) ≡ (true, next.0, next.1))
+            (sym ck2) next.2 in
+    (next.0, next.1, step, next.3)
+
+length_map_lh : (raw : List (ℕ × ℕ × ℕ × ℕ)) → length (map line_hunk raw) ≡ length raw
+length_map_lh [] = refl
+length_map_lh (x ∷ xs) = ap suc (length_map_lh xs)
+
+-- Hunks that pair the lines in order reconstruct.
+raw_reconstructs : (old new : List ℕ) (raw : List (ℕ × ℕ × ℕ × ℕ)) →
+    length (split_lines old) < 4294967295 → length (split_lines new) < 4294967295 →
+    raw_ok (LSame (split_lines old) (split_lines new)) (length (split_lines old)) (length (split_lines new)) 0 0 0 raw →
+    reconstructs old new (map line_hunk raw) ≡ true
+raw_reconstructs old new raw ba bb r =
+    let a = split_lines old in
+    let b = split_lines new in
+    let lm : length (map line_hunk raw) ≡ length raw = length_map_lh raw in
+    let w = walk_raw a b raw (length (map line_hunk raw) + 1) 0 0 0 (omega) ba bb r in
+    reconstructs_walked old new (map line_hunk raw) w.0 w.1 w.2 ∙ w.3
+
+-- ---- Line counts
+
+step_le : (c : Bool) (x y i : ℕ) → x ≤ y → y ≤ i → cond c (x + 1) x ≤ cond c (suc i) y
+step_le true x y i p q = let r : x + 1 ≤ suc i = omega in r
+step_le false x y i p q = p
+
+nl_le_start : (bytes : List ℕ) (n : ℕ) → nl_count bytes n ≤ line_start bytes n
+unfolding nl_count line_start
+nl_le_start bytes zero = omega
+nl_le_start bytes (suc i) =
+    step_le (eqb (get_or bytes i 0) 10) (nl_count bytes i) (line_start bytes i) i
+      (nl_le_start bytes i) (line_start_le bytes i)
+
+upto_fin : (c x n : ℕ) (bit : Bool) → (bit ≡ true → x < n) → c ≤ x → x ≤ n → c + cond bit 1 0 ≤ n
+upto_fin c x n true lt p q = let l : x < n = lt refl in let r : c + 1 ≤ n = omega in r
+upto_fin c x n false lt p q = let r : c + 0 ≤ n = omega in r
+
+split_lines_le : (bytes : List ℕ) → length (split_lines bytes) ≤ length bytes
+split_lines_le bytes =
+    let L = length bytes in
+    let s = line_start bytes L in
+    let u : nl_count bytes L + cond (ltb s L) 1 0 ≤ L =
+      upto_fin (nl_count bytes L) s L (ltb s L) (λ e. (ltb-eq-true_iff s L).0 e)
+        (nl_le_start bytes L) (line_start_le bytes L) in
+    subst (λ n. n ≤ L) (sym (split_lines_count bytes)) u
+
+-- ---- `diff_lines_limited`
+
+pub hunks-diff_lines_limited-loop-k-preserved {𝓁} : hunks-diff_lines_limited-loop-k-preserved-goal {𝓁}
+hunks-diff_lines_limited-loop-k-preserved known =
+    let raw = known.match-intern.value-field-0 in
+    let k = known.loop-k.k in
+    let f = known.fields_of-h in
+    let W : 2 ^ usize_bits ≡ 2 ^ 64 = sym known.target-width ∙ known.wide_words.address_space in
+    let sa1 : known.saturating_add.result ≡ min (f.b0 + 1) (2 ^ 64 - 1) =
+      known.saturating_add.ensures.value ∙ ap (λ M. min (f.b0 + 1) (M - 1)) W in
+    let sa2 : known.saturating_add-2.result ≡ min (f.a0 + 1) (2 ^ 64 - 1) =
+      known.saturating_add-2.ensures.value ∙ ap (λ M. min (f.a0 + 1) (M - 1)) W in
+    let c1 : known.clamp.result ≡ clamp32 (min (f.b0 + 1) (2 ^ 64 - 1)) =
+      known.clamp.ensures.value ∙ ap (λ n. clamp32 n) sa1 in
+    let c2 : known.clamp-2.result ≡ clamp32 (f.b1 - f.b0) =
+      known.clamp-2.ensures.value ∙ ap (λ n. clamp32 n) known.saturating_sub.ensures.value in
+    let c3 : known.clamp-3.result ≡ clamp32 (min (f.a0 + 1) (2 ^ 64 - 1)) =
+      known.clamp-3.ensures.value ∙ ap (λ n. clamp32 n) sa2 in
+    let c4 : known.clamp-4.result ≡ clamp32 (f.a1 - f.a0) =
+      known.clamp-4.ensures.value ∙ ap (λ n. clamp32 n) known.saturating_sub-2.ensures.value in
+    let h : ℕ × ℕ × ℕ × ℕ = (f.b0, f.b1, f.a0, f.a1) in
+    let hn : (known.clamp.result, known.clamp-2.result, known.clamp-3.result, known.clamp-4.result) ≡ line_hunk h =
+      tuple4 _ _ _ _ _ _ _ _ c1 c2 c3 c4 in
+    let t1 : k < known.len-3.result = known.loop-k-test.is in
+    let t2 : known.len-3.result ≡ length raw = known.len-3.ensures.value in
+    let lt : k < length raw = omega in
+    let g : get_elem? raw k ≡ Some h =
+      subst (λ xs. get_elem? xs k ≡ Some h) known.deref-h.ensures.value
+        (known.element-value.is ∙ ap (λ v. Some v) known.fields_of-h.is) in
+    let tk : take (suc k) raw ≡ take k raw ++ [ h ] =
+      take-suc raw k (0, 0, 0, 0) lt ∙ ap (λ x. take k raw ++ [ x ]) (got_any raw k h (0, 0, 0, 0) g) in
+    let kr = known.ranges-loop-k.k in
+    let aw = known.wide_words.address_space in
+    let km : (k + 1) % 2 ^ 64 ≡ suc k = omega in
+    let kk : (k + 1) % address_space known.target ≡ suc k = ap (λ M. (k + 1) % M) aw ∙ km in
+    known.push.ensures.value
+      ∙ ap (λ H. H ++ [ (known.clamp.result, known.clamp-2.result, known.clamp-3.result, known.clamp-4.result) ])
+          known.loop-k.invariant
+      ∙ ap (λ x. map line_hunk (take k raw) ++ [ x ]) hn
+      ∙ sym (map-append line_hunk (take k raw) [ h ])
+      ∙ ap (λ xs. map line_hunk xs) (sym tk)
+      ∙ ap (λ n. map line_hunk (take n raw)) (sym kk)
+
+pub hunks-diff_lines_limited-returns-clause-applied {𝓁} : hunks-diff_lines_limited-returns-clause-applied-goal {𝓁}
+hunks-diff_lines_limited-returns-clause-applied known =
+    let old = known.args.old.now in
+    let new = known.args.new.now in
+    let a = split_lines old in
+    let b = split_lines new in
+    let raw = known.match-intern.value-field-0 in
+    let q1 : length old < 4294967295 = known.requires.unnamed-1 in
+    let q2 : length new < 4294967295 = known.requires.unnamed-2 in
+    let s1 : length a ≤ length old = split_lines_le old in
+    let s2 : length b ≤ length new = split_lines_le new in
+    let ba : length a < 4294967295 = omega in
+    let bb : length b < 4294967295 = omega in
+    let ok : raw_ok (LSame a b) (length a) (length b) 0 0 0 raw =
+      elim known.match-intern.branch [
+      | inl way ↦
+          let input = way.in-Some.field-0 in
+          let f0 : raw_ok (same_at input.before input.after) (length input.before) (length input.after) 0 0 0 raw =
+            subst (λ r. raw_ok (same_at input.before input.after) (length input.before) (length input.after) 0 0 0 r)
+              (sym way.value-field-0-is) way.raw_diff-raw.ensures.fits in
+          let sides : length input.before ≡ length a = known.intern.ensures.sides input way.in-Some.is in
+          let sized : length input.before + length input.after ≡ length a + length b =
+            known.intern.ensures.sized input way.in-Some.is in
+          let sound = known.intern.ensures.sound input way.in-Some.is in
+          let la : length input.after ≡ length b = omega in
+          let f1 = raw_ok_mono (same_at input.before input.after) (LSame a b) (length input.before) (length input.after)
+            0 0 0 raw (λ x y lx ly s. cross a b input.before input.after sides sized sound x y lx ly s) f0 in
+          raw_len (LSame a b) (length input.before) (length input.after) (length a) (length b) 0 0 0 raw sides la f1
+      | inr way ↦
+          let nb : way.len.result ≡ length a =
+            split_len_of way.split_lines.result old way.len.result way.split_lines.ensures.value way.len.ensures.value in
+          let na : way.len-in-None.result ≡ length b =
+            split_len_of way.split_lines-in-None.result new way.len-in-None.result way.split_lines-in-None.ensures.value
+              way.len-in-None.ensures.value in
+          whole_ok (LSame a b) (length a) (length b) 0 0 way.len.result way.len-in-None.result raw
+            (omega) (omega) (omega) (omega) (omega) (omega)
+            (λ d lt. let never : ⊥ = omega in absurd never) (λ e lt. let never : ⊥ = omega in absurd never)
+            (λ e1 e2. way.value-field-0-is ∙ way.whole.ensures.none e1 e2)
+            (λ nz l1 l2. way.value-field-0-is ∙ way.whole.ensures.one nz l1 l2)
+      ] in
+    let t1 : known.len-3.result ≤ known.loop-k.k = known.loop-k-test.is in
+    let t2 : known.len-3.result ≡ length raw = known.len-3.ensures.value in
+    let le : length raw ≤ known.loop-k.k = omega in
+    let hk : known.loop-k.hunks ≡ map line_hunk raw =
+      known.loop-k.invariant ∙ ap (λ xs. map line_hunk xs) (take_of_length-le raw {i = known.loop-k.k} le) in
+    subst (λ hs. reconstructs old new hs ≡ true) (sym hk) (raw_reconstructs old new raw ba bb ok)

@@ -1,11 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Keep
 pub mod Hunks
 pub mod Intern
 pub mod Post
 pub mod Histogram
 pub mod Myers
+pub mod Raw
+pub mod Anchors
 
 from RattleLanguage.Target use address_space
 
@@ -3708,15 +3711,7 @@ checked_diff-returns-clause-same known same fits =
               ]
           ]
       ] in
-    let applied : known.hunks_apply.result ≡ true =
-      known.hunks_apply.ensures.value
-        ∙ subst (λ hunks. reconstructs known.args.old.now known.args.new.now hunks ≡ true)
-            (sym (known.deref.ensures.value ∙ cleared))
-            (reconstructs_nil_same known.args.old.now known.args.new.now same) in
-    elim known.if-not-hunks_apply.branch [
-    | inl failed ↦ absurd (grind only (applied, failed.if-not-hunks_apply.is))
-    | inr kept ↦ kept.diff-hunks-is ∙ cleared
-    ]
+    cleared
 
 pub hunks-count_lines-loop-i-init {𝓁} : hunks-count_lines-loop-i-init-goal {𝓁}
 unfolding nl_count
