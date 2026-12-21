@@ -14,17 +14,23 @@ rattle_library(
     const_eval = True,
     deps = [
         "@rattle//library/std",
-        # Objects, packs and the smart protocol come from the Rust-dialect crates.
-        # Confined code cannot call a crate whose root is a .rs file, so the functions
-        # that call them are #[unconfined]. exo_smart brings exo_tls and exo_trust.
+        # Objects, packs and the smart protocol come from the native crates, which
+        # confined total code can call.
+        "//rt/crates/exo_git:exo_git_rt",
+        "//rt/crates/exo_pack:exo_pack_rt",
+        "//rt/crates/exo_smart:exo_smart_rt",
+    ],
+    # Differential tests (src/tests/differential.rt) run the twin on the same inputs,
+    # compare ref names with the Rust-dialect exo_git, give the twin connectors of the
+    # Rust-dialect exo_smart's Connector, and rewrite a corrupt pack's checksum with
+    # exo_hash's SHA-1.
+    test_deps = [
+        "//rust/crates/exo_fetch",
         "//rust/crates/exo_git",
+        "//rust/crates/exo_hash",
         "//rust/crates/exo_pack",
         "//rust/crates/exo_smart",
-        "//rust/crates/exo_tls",
-        "//rust/crates/exo_trust",
     ],
-    # Differential tests (src/tests/differential.rt) run the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_fetch"],
     visibility = ["//visibility:public"],
 )
 

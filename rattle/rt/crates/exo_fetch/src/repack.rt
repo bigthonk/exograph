@@ -7,7 +7,7 @@
 //! at most half of `max_pack_bytes`, which bounds what is read into memory.
 
 use crate::{Error, Options, Result, io, write_pack};
-use exo_pack::{concatenate, index_merged_pack};
+use exo_pack_rt::{concatenate, index_merged_pack};
 use std::path::Path;
 
 ghost { from native.List use take };

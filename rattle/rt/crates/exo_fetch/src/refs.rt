@@ -59,7 +59,9 @@ pub fn write_refs(git_dir: &Path, refs: &[Ref], head: Option<&str>) -> Result<()
 }
 
 /// Whether a file name ends in `.lock`.
-fn is_lock_name(name: &[u8]) -> bool {
+fn is_lock_name(name: &[u8]) -> bool
+    ensures { result ≡ specs.lock_name name.now }
+{
     if name.len() < 5 {
         return false;
     }
@@ -118,7 +120,7 @@ fn remove_loose_refs(git_dir: &Path) -> Result<()> {
 #[partial]
 pub fn write_head(git_dir: &Path, branch: &str) -> Result<()> {
     let path = git_dir.join("HEAD");
-    let text = if exo_smart::is_oid(branch) {
+    let text = if exo_smart_rt::is_oid(branch) {
         format!("{branch}\n")
     } else {
         format!("ref: {branch}\n")
