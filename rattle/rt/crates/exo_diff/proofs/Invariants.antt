@@ -1,8 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from RattleIntegers.Integer use positive_part
 from Rattle.exo_diff_rt.crate.given use
-    apply-hunks_apply-given, apply-same_bytes-given, hunks-count_lines-given, lines-split_lines-given
+    apply-hunks_apply-given, apply-same_bytes-given, hunks-count_lines-given, lines-split_lines-given,
+    blame-process_changes-given, ordmap-merge-given, blame-walk-given, ordmap-impl-OrdMap-K-V-insert-given,
+    blame-impl-Heap-K-V-sift_down_to_bottom-given, ordmap-impl-OrdMap-K-V-get-given,
+    blame-impl-Heap-K-V-sift_up-given, post-impl-Post-run-given, post-impl-Post-next_hunk-given,
+    blame-blame_since-given, hunks-raw_diff-given, hunks-diff_work-given, myers-diff-given,
+    lines-intern_hashed-given, myers-impl-Myers-found_snake-given, myers-impl-Myers-run-given,
+    post-find_hunk_start-given, histogram-diff-given, histogram-find_lcs-given,
+    myers-impl-Myers-best_position-given, post-split_score-given, myers-should_prune_common_line-given,
+    myers-impl-Myers-step-given, myers-impl-Myers-split-given, hunks-hunks_of-given,
+    post-best_slider_end-given, post-find_hunk_end-given, histogram-impl-Occurrences-populate-given,
+    histogram-update_lcs-given, lines-intern-given, lines-intern_sorted-given
 from Rattle.exo_diff_rt.specs use
     check_hunks_go, line_start, lines_eq, lines_now, nl_count, no_nl, scanned, split_lines
 from RattleGenerated.Prelude use
@@ -44,6 +55,9 @@ apply-hunks_apply = record {
       × (lines_now now.a ≡ split_lines now.old.now)
       × (lines_now now.b ≡ split_lines now.new.now)
       × (lines_eq (lines_now now.a) (lines_now now.b) (now.at_old - 1) (now.at_new - 1) now.k ≡ true);
+  loop-i-measure = λ now. length now.hunks - now.i;
+  loop-k-measure = λ now. now.gap - now.k;
+  loop-k-2-measure = λ now. now.tail - now.k;
 }
 
 abbrev pub apply-same_bytes {𝓁} : apply-same_bytes-given {𝓁, _}
@@ -52,6 +66,7 @@ apply-same_bytes = record {
       (now.i ≤ length now.old.now)
       × (length now.old.now ≡ length now.new.now)
       × ((j : ℕ) → j < now.i → get_elem? now.old.now j ≡ get_elem? now.new.now j);
+  loop-i-measure = λ now. length now.old - now.i;
 }
 
 abbrev pub hunks-count_lines {𝓁} : hunks-count_lines-given {𝓁, _}
@@ -71,4 +86,268 @@ lines-split_lines = record {
       × (no_nl now.data.now now.start now.i ≡ true)
       × ((now.start ≡ 0) ⊎ (get_or now.data.now (now.start - 1) 0 ≡ 10))
       × (now.start ≡ line_start now.data.now now.i);
+}
+
+abbrev pub blame-process_changes {𝓁} : (generics : _) → blame-process_changes-given {𝓁, _} generics
+blame-process_changes generics = record {
+  loop-hunk = λ now. ⊤;
+  loop-hunk-2 = λ now. now.next ≤ length now.changes.now;
+  loop-hunk-2-measure = λ now. length now.changes - now.next;
+}
+
+abbrev pub ordmap-merge {𝓁} : (generics : _) → ordmap-merge-given {𝓁, _} generics
+ordmap-merge generics = record {
+  loop-i = λ now. (now.i ≤ length now.a.now) × (now.j ≤ length now.b.now);
+  loop-i-measure = λ now. (length now.a - now.i) + (length now.b - now.j);
+  loop-i-2 = λ now. now.i ≤ length now.a.now;
+  loop-i-2-measure = λ now. length now.a - now.i;
+  loop-j = λ now. now.j ≤ length now.b.now;
+  loop-j-measure = λ now. length now.b - now.j;
+}
+
+abbrev pub blame-walk {𝓁} : (generics : _) → blame-walk-given {𝓁, _} generics
+blame-walk generics = record {
+  loop-queue = λ now. now.budget.left ≤ now.budget-initial.left;
+  loop-queue-measure = λ now. now.budget.left;
+  loop-hunk = λ now. now.budget.left < now.left_before;
+  loop-parent = λ now. now.budget.left < now.left_before;
+  loop-parent-in-Some = λ now. now.budget.left < now.left_before;
+  loop-hunk-then-eq = λ now. now.budget.left < now.left_before;
+  loop-parent-in-Some-2 = λ now. now.budget.left < now.left_before;
+  loop-hunk-in-Some = λ now. now.budget.left < now.left_before;
+  loop-s = λ now. now.budget.left < now.left_before;
+  loop-hunk-then-exhausted = λ now. ⊤;
+}
+
+abbrev pub ordmap-impl-OrdMap-K-V-insert {𝓁} : (generics : _) → ordmap-impl-OrdMap-K-V-insert-given {𝓁, _} generics
+ordmap-impl-OrdMap-K-V-insert generics = record {
+  loop-self = λ now. ⊤;
+  loop-self-measure = λ now. length now.self.runs;
+}
+
+abbrev pub blame-impl-Heap-K-V-sift_down_to_bottom {𝓁} : (generics : _) → blame-impl-Heap-K-V-sift_down_to_bottom-given {𝓁, _} generics
+blame-impl-Heap-K-V-sift_down_to_bottom generics = record {
+  loop-child = λ now. ⊤;
+  loop-child-measure = λ now. (now.end + 1) - now.child;
+}
+
+abbrev pub ordmap-impl-OrdMap-K-V-get {𝓁} : (generics : _) → ordmap-impl-OrdMap-K-V-get-given {𝓁, _} generics
+ordmap-impl-OrdMap-K-V-get generics = record {
+  loop-run = λ now. ⊤;
+  loop-lo = λ now. now.lo ≤ now.hi;
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub blame-impl-Heap-K-V-sift_up {𝓁} : (generics : _) → blame-impl-Heap-K-V-sift_up-given {𝓁, _} generics
+blame-impl-Heap-K-V-sift_up generics = record {
+  loop-pos = λ now. ⊤;
+  loop-pos-measure = λ now. now.pos;
+}
+
+abbrev pub post-impl-Post-run {𝓁} : post-impl-Post-run-given {𝓁, _}
+post-impl-Post-run = record {
+  loop-self = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-self-measure = λ now. now.budget.left;
+  loop-size_unexpanded = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-size_unexpanded-measure = λ now. now.budget.left;
+  loop-self-2 = λ now. now.budget.old.left ≤ now.size_left;
+  loop-self-2-measure = λ now. now.budget.left;
+  loop-self-3 = λ now.
+      (now.budget.old.left ≤ now.size_left)
+      × ((0 < now.down_steps) → (now.budget.old.left < now.size_left));
+  loop-self-3-measure = λ now. now.budget.left;
+  loop-self-then-is_modification = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-self-then-is_modification-measure = λ now. now.budget.left;
+  loop-steps = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-steps-measure = λ now. now.steps;
+}
+
+abbrev pub post-impl-Post-next_hunk {𝓁} : post-impl-Post-next_hunk-given {𝓁, _}
+post-impl-Post-next_hunk = record {
+  loop-off_before = λ now. now.off_before ≤ now.off;
+  loop-off_before-measure = λ now.
+      ((now.off - now.off_before) * (length now.self.removed.now + 1))
+      + (length now.self.removed.now - now.self.hunk.b_end);
+}
+
+abbrev pub blame-blame_since {𝓁} : (generics : _) → blame-blame_since-given {𝓁, _} generics
+blame-blame_since generics = record {
+  loop-queue = λ now. ⊤;
+  loop-queue-measure = λ now. (2 ^ 64) - now.walked;
+  loop-parent = λ now. ⊤;
+  loop-pair = λ now. ⊤;
+  loop-parent-in-Some = λ now. ⊤;
+}
+
+abbrev pub hunks-raw_diff {𝓁} : hunks-raw_diff-given {𝓁, _}
+hunks-raw_diff = record {
+  loop-prefix = λ now. now.prefix ≤ length now.before.now;
+  loop-prefix-measure = λ now. length now.before - now.prefix;
+  loop-suffix = λ now. ⊤;
+  loop-suffix-measure = λ now. length now.before - now.suffix;
+}
+
+abbrev pub hunks-diff_work {𝓁} : hunks-diff_work-given {𝓁, _}
+hunks-diff_work = record {
+  loop-prefix = λ now. now.prefix ≤ length now.a;
+  loop-prefix-measure = λ now. length now.a - now.prefix;
+  loop-suffix = λ now. ⊤;
+  loop-suffix-measure = λ now. length now.a - now.suffix;
+}
+
+abbrev pub myers-diff {𝓁} : myers-diff-given {𝓁, _}
+myers-diff = record {
+  loop-r = λ now. ⊤;
+  loop-r-measure = λ now. now.r.b1 - now.r.b0;
+  loop-r-2 = λ now. ⊤;
+  loop-r-2-measure = λ now. now.r.b1 - now.r.b0;
+  loop-i = λ now. ⊤;
+  loop-i-2 = λ now. ⊤;
+  loop-i-3 = λ now. ⊤;
+  loop-i-4 = λ now. ⊤;
+}
+
+abbrev pub lines-intern_hashed {𝓁} : lines-intern_hashed-given {𝓁, _}
+lines-intern_hashed = record {
+  loop-capacity = λ now. 0 < now.capacity;
+  loop-capacity-measure = λ now. (length now.all * 2 + 1) - now.capacity;
+  loop-i = λ now. (length now.tokens ≡ now.i) × (now.i ≤ length now.all.now);
+  loop-probes_left = λ now. length now.tokens ≡ now.i;
+  loop-probes_left-measure = λ now. now.probes_left;
+}
+
+abbrev pub myers-impl-Myers-found_snake {𝓁} : myers-impl-Myers-found_snake-given {𝓁, _}
+myers-impl-Myers-found_snake = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
+}
+
+abbrev pub myers-impl-Myers-run {𝓁} : myers-impl-Myers-run-given {𝓁, _}
+myers-impl-Myers-run = record {
+  loop-stack = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-stack-measure = λ now. now.budget.left;
+  loop-s = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-s-measure = λ now. now.budget.left;
+  loop-s-in-Some = λ now. ⊤;
+  loop-s-in-Some-measure = λ now. now.s.hi1 - now.s.lo1;
+  loop-s-in-Some-2 = λ now. ⊤;
+  loop-s-in-Some-2-measure = λ now. now.s.hi1 - now.s.lo1;
+  loop-i = λ now. ⊤;
+  loop-i-then-lo2-hi2 = λ now. ⊤;
+}
+
+abbrev pub post-find_hunk_start {𝓁} : post-find_hunk_start-given {𝓁, _}
+post-find_hunk_start = record {
+  loop-start = λ now. ⊤;
+  loop-start-measure = λ now. now.start;
+}
+
+abbrev pub histogram-diff {𝓁} : histogram-diff-given {𝓁, _}
+histogram-diff = record {
+  loop-stack = λ now. now.budget.old.left ≤ now.args.budget.old.left;
+  loop-stack-measure = λ now. now.budget.left + length now.stack;
+  loop-r = λ now.
+      (now.budget.old.left ≤ now.args.budget.old.left)
+      × ((now.budget.old.left + length now.stack)
+          ≤ (now.budget-initial.old.left + length now.stack-initial));
+  loop-r-measure = λ now. now.budget.left;
+}
+
+abbrev pub histogram-find_lcs {𝓁} : histogram-find_lcs-given {𝓁, _}
+histogram-find_lcs = record {
+  loop-pos = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-pos-measure = λ now. now.r.a1 - now.pos;
+}
+
+abbrev pub myers-impl-Myers-best_position {𝓁} : myers-impl-Myers-best_position-given {𝓁, _}
+myers-impl-Myers-best_position = record {
+  loop-k = λ now. ⊤;
+  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
+}
+
+abbrev pub post-split_score {𝓁} : post-split_score-given {𝓁, _}
+post-split_score = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. (now.at + 1) - now.i;
+  loop-at = λ now. ⊤;
+  loop-at-measure = λ now. length now.tokens - now.i;
+}
+
+abbrev pub myers-should_prune_common_line {𝓁} : myers-should_prune_common_line-given {𝓁, _}
+myers-should_prune_common_line = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+  loop-j = λ now. ⊤;
+}
+
+abbrev pub myers-impl-Myers-step {𝓁} : myers-impl-Myers-step-given {𝓁, _}
+myers-impl-Myers-step = record {
+  loop-k = λ now.
+      (now.budget.old.left ≤ now.budget-initial.old.left)
+      × ((now.k <ℤ now.search.now.kmax) → (now.budget.old.left < now.budget-initial.old.left));
+  loop-k-measure = λ now. positive_part ((now.k -ℤ now.search.kmin) +ℤ pos 2);
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+  loop-i-then-idx2-len2 = λ now. ⊤;
+  loop-i-then-idx2-len2-measure = λ now. now.s.hi1 - now.i;
+}
+
+abbrev pub myers-impl-Myers-split {𝓁} : myers-impl-Myers-split-given {𝓁, _}
+myers-impl-Myers-split = record {
+  loop-self = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-self-measure = λ now. now.budget.left;
+}
+
+abbrev pub hunks-hunks_of {𝓁} : hunks-hunks_of-given {𝓁, _}
+hunks-hunks_of = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. (2 ^ 64) - now.i;
+  loop-i-2 = λ now. now.b0 ≤ now.i;
+  loop-i-2-measure = λ now. length now.removed - now.i;
+  loop-j = λ now. now.a0 ≤ now.j;
+  loop-j-measure = λ now. length now.added - now.j;
+}
+
+abbrev pub post-best_slider_end {𝓁} : post-best_slider_end-given {𝓁, _}
+post-best_slider_end = record {
+  loop-slider_end = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-slider_end-measure = λ now. (now.end + 1) - now.slider_end;
+}
+
+abbrev pub post-find_hunk_end {𝓁} : post-find_hunk_end-given {𝓁, _}
+post-find_hunk_end = record {
+  loop-end = λ now. (now.pos ≤ now.end) × (now.end ≤ length now.changes.now);
+  loop-end-measure = λ now. length now.changes - now.end;
+}
+
+abbrev pub histogram-impl-Occurrences-populate {𝓁} : histogram-impl-Occurrences-populate-given {𝓁, _}
+histogram-impl-Occurrences-populate = record {
+  loop-i = λ now. ⊤;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub histogram-update_lcs {𝓁} : histogram-update_lcs-given {𝓁, _}
+histogram-update_lcs = record {
+  loop-anchor = λ now.
+      (now.after_pos < now.next_after)
+      × (now.budget.old.left ≤ now.budget-initial.old.left);
+  loop-anchor-measure = λ now. now.budget.left;
+  loop-start1 = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-start1-measure = λ now. now.start1;
+  loop-end1 = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-end1-measure = λ now. now.r.b1 - now.end1;
+  loop-anchors_left = λ now. now.budget.old.left ≤ now.budget-initial.old.left;
+  loop-anchors_left-measure = λ now. now.anchors_left + 1;
+}
+
+abbrev pub lines-intern {𝓁} : lines-intern-given {𝓁, _}
+lines-intern = record {
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub lines-intern_sorted {𝓁} : lines-intern_sorted-given {𝓁, _}
+lines-intern_sorted = record {
+  loop-i = λ now. ⊤;
+  loop-n = λ now. ⊤;
+  loop-i-2 = λ now. length now.tokens ≡ length now.all.now;
 }

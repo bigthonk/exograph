@@ -38,7 +38,9 @@ struct Occurrences {
 }
 
 impl Occurrences {
-    fn populate(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop> {
+    fn populate(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop>
+        ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    {
         let mut i = b1;
         while i > b0 {
             i -= 1;
@@ -54,7 +56,9 @@ impl Occurrences {
         Ok(())
     }
 
-    fn clear(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop> {
+    fn clear(&mut self, before: &[u32], b0: usize, b1: usize) -> Result<(), Stop>
+        ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    {
         for i in b0..b1 {
             let token = elem(before, i)? as usize;
             put(&mut self.first, token, NONE)?;
@@ -91,7 +95,10 @@ pub(crate) fn diff(
     removed: &mut [bool],
     added: &mut [bool],
     budget: &mut Budget,
-) -> Result<(), Stop> {
+) -> Result<(), Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+    ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+{
     let mut occurrences = Occurrences {
         first: vec![NONE; num_tokens],
         count: vec![0; num_tokens],
@@ -148,7 +155,9 @@ pub(crate) fn diff(
     Ok(())
 }
 
-pub(crate) fn fill(flags: &mut [bool], from: usize, to: usize) -> Result<(), Stop> {
+pub(crate) fn fill(flags: &mut [bool], from: usize, to: usize) -> Result<(), Stop>
+    ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+{
     for i in from..to {
         put(flags, i, true)?;
     }
@@ -163,7 +172,10 @@ fn find_lcs(
     r: Region,
     occ: &Occurrences,
     budget: &mut Budget,
-) -> Result<Option<Lcs>, Stop> {
+) -> Result<Option<Lcs>, Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+    ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+{
     let mut search = LcsSearch {
         lcs: Lcs {
             before_start: r.b0,
@@ -207,7 +219,11 @@ fn update_lcs(
     r: Region,
     occ: &Occurrences,
     budget: &mut Budget,
-) -> Result<usize, Stop> {
+) -> Result<usize, Stop>
+    ensures ahead { (n : ℕ) → result ≡ Ok n → n > after_pos }
+    ensures kept { budget.new.left ≤ budget.old.left }
+    ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+{
     let mut next_after = after_pos.checked_add(1).ok_or(Stop::Internal)?;
     let mut anchor = elem(&occ.first, token)?;
     // Anchors still to take after this one: the occurrences the reference keeps.

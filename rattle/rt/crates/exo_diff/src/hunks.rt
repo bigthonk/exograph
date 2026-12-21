@@ -114,7 +114,15 @@ pub fn count_lines(bytes: &[u8]) -> u64
 }
 
 /// [`diff_lines`] under the given limits, saying whether a limit cut it.
-pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff {
+pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
+    ensures bounded { result.work ≤ limits.max_work }
+    ensures lines_cut { result.cut ≡ Some types.Lines → result.work ≡ 0 }
+    ensures work_cut { result.cut ≡ Some types.Work → result.work ≡ limits.max_work }
+    ensures lines_over {
+        result.cut ≡ Some types.Lines →
+            limits.max_lines < length (specs.split_lines old.now) + length (specs.split_lines new.now)
+    }
+{
     let (raw, cut, work) = match intern(old, new) {
         Some(input) => raw_diff(&input, Some(limits.max_lines), limits.max_work),
         None => {
@@ -159,7 +167,15 @@ pub(crate) fn raw_diff(
     input: &Interned<'_>,
     max_lines: Option<usize>,
     max_work: u64,
-) -> (Vec<RawHunk>, Option<Cut>, u64) {
+) -> (Vec<RawHunk>, Option<Cut>, u64)
+    ensures bounded { result.2 ≤ max_work }
+    ensures lines_cut { result.1 ≡ Some types.Lines → result.2 ≡ 0 }
+    ensures work_cut { result.1 ≡ Some types.Work → result.2 ≡ max_work }
+    ensures lines_over {
+        result.1 ≡ Some types.Lines → (m : ℕ) → max_lines ≡ Some m →
+            m < length input.now.before + length input.now.after
+    }
+{
     let (before, after) = (&input.before, &input.after);
     let mut prefix = 0usize;
     while prefix < before.len() && prefix < after.len() {
@@ -225,7 +241,10 @@ fn mark(
     removed: &mut [bool],
     added: &mut [bool],
     budget: &mut Budget,
-) -> Result<(), Stop> {
+) -> Result<(), Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+    ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+{
     histogram::diff(
         &input.before,
         &input.after,
@@ -269,8 +288,14 @@ pub(crate) fn hunks_of(removed: &[bool], added: &[bool]) -> Vec<RawHunk> {
             return out;
         }
         // Step over the unchanged line that ended the runs.
-        i = i.saturating_add(1);
-        j = j.saturating_add(1);
+        i = match i.checked_add(1) {
+            Some(next) => next,
+            None => return out,
+        };
+        j = match j.checked_add(1) {
+            Some(next) => next,
+            None => return out,
+        };
         if i > removed.len() && j > added.len() {
             return out;
         }

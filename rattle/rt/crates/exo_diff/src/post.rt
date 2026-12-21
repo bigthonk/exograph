@@ -237,7 +237,10 @@ fn best_slider_end(
     earliest_end: usize,
     indents: &mut Indents<'_>,
     budget: &mut Budget,
-) -> Result<usize, Stop> {
+) -> Result<usize, Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+    ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+{
     let mut top_end = earliest_end;
     let floor = start.checked_sub(1).ok_or(Stop::Internal)?;
     if top_end < floor {
@@ -285,7 +288,10 @@ struct Post<'a> {
     hunk: Hunk,
 }
 
-fn find_next_change(changes: &[bool], pos: usize) -> Result<Option<usize>, Stop> {
+fn find_next_change(changes: &[bool], pos: usize) -> Result<Option<usize>, Stop>
+    ensures within { (found : _) → result ≡ Ok found → pos ≤ length changes.now }
+    ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+{
     if pos > changes.len() {
         return Err(Stop::Internal);
     }
@@ -297,7 +303,11 @@ fn find_next_change(changes: &[bool], pos: usize) -> Result<Option<usize>, Stop>
     Ok(None)
 }
 
-fn find_hunk_end(changes: &[bool], pos: usize) -> Result<usize, Stop> {
+fn find_hunk_end(changes: &[bool], pos: usize) -> Result<usize, Stop>
+    ensures past { (end : ℕ) → result ≡ Ok end → pos ≤ end }
+    ensures within { (end : ℕ) → result ≡ Ok end → end ≤ length changes.now }
+    ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+{
     if pos > changes.len() {
         return Err(Stop::Internal);
     }
@@ -305,10 +315,13 @@ fn find_hunk_end(changes: &[bool], pos: usize) -> Result<usize, Stop> {
     while end < changes.len() && elem(changes, end)? {
         end = end.checked_add(1).ok_or(Stop::Internal)?;
     }
+    prove! { (pos ≤ end) × (end ≤ length changes.now) };
     Ok(end)
 }
 
-fn find_hunk_start(changes: &[bool], pos: usize) -> Result<usize, Stop> {
+fn find_hunk_start(changes: &[bool], pos: usize) -> Result<usize, Stop>
+    ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+{
     if pos > changes.len() {
         return Err(Stop::Internal);
     }
@@ -321,7 +334,9 @@ fn find_hunk_start(changes: &[bool], pos: usize) -> Result<usize, Stop> {
 
 impl Post<'_> {
     /// Moves to the next run of changes in the compacted side. False when there is none.
-    fn next_hunk(&mut self) -> Result<bool, Stop> {
+    fn next_hunk(&mut self) -> Result<bool, Stop>
+        ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    {
         let off = match find_next_change(self.added, self.hunk.a_end)? {
             Some(off) => off,
             None => return Ok(false),
@@ -342,18 +357,21 @@ impl Post<'_> {
                 self.hunk.b_end = self.hunk.b_start;
                 break;
             }
-            off_before = off_before.checked_add(unchanged).ok_or(Stop::Internal)?;
-            self.hunk.b_start = self
-                .hunk
-                .b_end
-                .checked_add(unchanged)
-                .ok_or(Stop::Internal)?;
             let from = self
                 .hunk
                 .b_end
                 .checked_add(unchanged)
                 .ok_or(Stop::Internal)?;
-            self.hunk.b_end = find_hunk_end(self.removed, from)?;
+            let end = find_hunk_end(self.removed, from)?;
+            let next_off = off_before.checked_add(unchanged).ok_or(Stop::Internal)?;
+            // Continuing with neither cursor moved would not end. A finished offset
+            // may sit on an empty removed side, which is a pure insertion.
+            if next_off != off && unchanged == 0 && end <= from {
+                return Err(Stop::Internal);
+            }
+            off_before = next_off;
+            self.hunk.b_start = from;
+            self.hunk.b_end = end;
             if off_before == off {
                 break;
             }
@@ -364,7 +382,9 @@ impl Post<'_> {
     }
 
     /// Moves the run one line down, joining a run it then touches.
-    fn slide_down(&mut self) -> Result<bool, Stop> {
+    fn slide_down(&mut self) -> Result<bool, Stop>
+        ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    {
         let (start, end) = (self.hunk.a_start, self.hunk.a_end);
         if end >= self.tokens.len() || start >= end {
             return Ok(false);
@@ -382,7 +402,9 @@ impl Post<'_> {
     }
 
     /// Moves the run one line up, joining a run it then touches.
-    fn slide_up(&mut self) -> Result<bool, Stop> {
+    fn slide_up(&mut self) -> Result<bool, Stop>
+        ensures internal { (e : types.budget-Stop) → result ≡ Err e → e ≡ types.budget-Stop.Internal }
+    {
         let (start, end) = (self.hunk.a_start, self.hunk.a_end);
         if start == 0 || end > self.tokens.len() || start >= end {
             return Ok(false);
@@ -402,16 +424,22 @@ impl Post<'_> {
         Ok(true)
     }
 
-    fn run(&mut self, indents: Option<&mut Indents<'_>>, budget: &mut Budget) -> Result<(), Stop> {
+    fn run(&mut self, indents: Option<&mut Indents<'_>>, budget: &mut Budget) -> Result<(), Stop>
+        ensures kept { budget.new.left ≤ budget.old.left }
+        ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+    {
         let mut indents = indents;
         loop {
             if !self.next_hunk()? {
                 return Ok(());
             }
+            let left_before = budget.left();
             budget.spend(1)?;
+            prove! { budget.old.left < left_before };
             let mut earliest_end;
             let mut is_modification;
             loop {
+                let size_left = budget.left();
                 while self.slide_up()? {
                     budget.spend(1)?;
                 }
@@ -422,8 +450,10 @@ impl Post<'_> {
                     .a_end
                     .checked_sub(self.hunk.a_start)
                     .ok_or(Stop::Internal)?;
+                let mut down_steps = 0u64;
                 while self.slide_down()? {
                     budget.spend(1)?;
+                    down_steps = down_steps.saturating_add(1);
                     is_modification |= self.hunk.b_start != self.hunk.b_end;
                 }
                 // Joined with a run below: it may now slide further up.
@@ -435,6 +465,10 @@ impl Post<'_> {
                 if size_unexpanded == size_now {
                     break;
                 }
+                if down_steps == 0 {
+                    return Err(Stop::Internal);
+                }
+                prove! { budget.old.left < size_left };
             }
             if self.hunk.a_end == earliest_end {
                 continue;
@@ -482,7 +516,10 @@ pub(crate) fn postprocess(
     added: &mut [bool],
     lines: &[&[u8]],
     budget: &mut Budget,
-) -> Result<(), Stop> {
+) -> Result<(), Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+    ensures drained { result ≡ Err types.budget-Stop.Work → budget.new.left ≡ 0 }
+{
     if removed.len() != before.len() || added.len() != after.len() {
         return Err(Stop::Internal);
     }

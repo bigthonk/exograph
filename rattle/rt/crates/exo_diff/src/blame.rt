@@ -261,7 +261,10 @@ fn process_change<C: Copy + Eq>(
     parent: C,
     hunk: Option<Unblamed<C>>,
     change: Option<Change>,
-) -> Result<(Option<Unblamed<C>>, Option<Change>), Stop> {
+) -> Result<(Option<Unblamed<C>>, Option<Change>), Stop>
+    ensures progress { (pair : _) → result ≡ Ok pair → (pair.0 ≡ None) ⊎ (pair.1 ≡ None) }
+    ensures drained { (pair : _) → change ≡ None → result ≡ Ok pair → pair.0 ≡ None }
+{
     let hunk = match hunk {
         Some(hunk) => hunk,
         None => {
@@ -417,14 +420,24 @@ pub(crate) fn process_changes<C: Copy + Eq>(
                 process_change(&mut out, &mut offset, suspect, parent, hunk, change)?;
             hunk = rest;
             change = left;
-            if change.is_none() {
-                if let Some(c) = changes.get(next) {
+            if hunk.is_none() {
+                break;
+            }
+            // A hunk that is still here used up its change (`progress`).
+            prove! { change ≡ None };
+            match changes.get(next) {
+                Some(c) => {
                     change = Some(*c);
                     next += 1;
                 }
-            }
-            if hunk.is_none() {
-                break;
+                None => {
+                    // No change left: the next step passes the rest of the hunk on.
+                    let (rest, _) =
+                        process_change(&mut out, &mut offset, suspect, parent, hunk, None)?;
+                    // With no change, the hunk is passed on whole (`drained`).
+                    prove! { rest ≡ None };
+                    break;
+                }
             }
         }
     }
@@ -605,7 +618,12 @@ pub fn blame_since<H: History>(
     queue.push((history(h.commit_time(commit))?, commit), ());
     let (mut spent, mut walked) = (0u64, 0u64);
     while let Some(((time, oid), ())) = queue.pop() {
-        walked = walked.saturating_add(1);
+        // The twin adds one and panics past `u64::MAX`. A total walk stops at the same
+        // cut the commit limit uses, which no history the twin finishes can reach.
+        walked = match walked.checked_add(1) {
+            Some(next) => next,
+            None => return Ok(Some(time.saturating_add(1))),
+        };
         if walked > limits.max_commits {
             return Ok(Some(time.saturating_add(1)));
         }
@@ -673,7 +691,12 @@ pub fn blame<H: History>(
     commit: H::Commit,
     lines: Option<[u32; 2]>,
     limits: BlameLimits,
-) -> Result<Vec<BlameHunk<H::Commit>>, BlameError<H::Error>> {
+) -> Result<Vec<BlameHunk<H::Commit>>, BlameError<H::Error>>
+    ensures span {
+        (rows : _) → result ≡ Ok rows → (first last : ℕ) → lines ≡ Some [ first, last ] →
+            (0 < first) × (first ≤ last)
+    }
+{
     let blob = match history(h.blob_at(commit))? {
         Some(blob) => blob,
         None => return Err(BlameError::NotFound),
@@ -780,10 +803,12 @@ fn walk<H: History>(
         if hunks.is_empty() {
             break;
         }
+        let left_before = budget.left();
         if budget.spend_len(hunks.len().saturating_add(1)).is_err() {
             exhausted = true;
             break;
         }
+        prove! { budget.left < left_before };
         let mut wanted = false;
         for hunk in &hunks {
             if hunk.has_suspect(suspect) {
@@ -921,7 +946,9 @@ fn walk<H: History>(
 
 /// The changes from `old` to `new` for blame: the histogram diff with no line limit.
 /// When the work runs out inside one diff, `Stop::Work`.
-fn blob_changes(old: &[u8], new: &[u8], budget: &mut Budget) -> Result<Vec<Change>, Stop> {
+fn blob_changes(old: &[u8], new: &[u8], budget: &mut Budget) -> Result<Vec<Change>, Stop>
+    ensures kept { budget.new.left ≤ budget.old.left }
+{
     let input = intern(old, new).ok_or(Stop::Internal)?;
     let (raw, cut, work) = raw_diff(&input, None, budget.left().min(MAX_DIFF_WORK));
     budget.spend(work)?;

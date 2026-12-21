@@ -3,6 +3,7 @@
 #![dialect(Rust)]
 
 use crate::blame::Heap;
+use crate::budget::{Budget, Stop};
 use crate::hunks::{
     count_lines, diff_work, hunks_touch, is_binary, line_counts, new_to_old, old_to_new, overlaps,
     whole_file_hunks, Cut, Limits, LineHunk, LineMap,
@@ -10,9 +11,10 @@ use crate::hunks::{
 use crate::lines::{intern, intern_hashed, intern_sorted, split_lines};
 use crate::myers::{bogo_sqrt, should_prune_common_line, Occ};
 use crate::ordmap::OrdMap;
-use crate::post::{indent_of_line, split_score, Indents};
+use crate::post::{indent_of_line, postprocess, split_score, Indents};
 use crate::{diff_lines, diff_lines_limited};
 
+#[partial]
 #[unconfined]
 fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> LineHunk {
     LineHunk {
@@ -23,6 +25,7 @@ fn hunk(old_start: u32, old_lines: u32, new_start: u32, new_lines: u32) -> LineH
     }
 }
 
+#[partial]
 #[unconfined]
 fn tuples(hunks: &[LineHunk]) -> Vec<(u32, u32, u32, u32)> {
     let mut out = Vec::new();
@@ -36,6 +39,7 @@ fn tuples(hunks: &[LineHunk]) -> Vec<(u32, u32, u32, u32)> {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn line_diffs() {
     let old = b"a\nb\nc\nd\n";
@@ -69,6 +73,7 @@ fn line_diffs() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn is_binary_looks_at_the_first_8000_bytes() {
     let mut bytes = Vec::new();
@@ -85,6 +90,7 @@ fn is_binary_looks_at_the_first_8000_bytes() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn diff_work_counts_the_lines_between_the_common_ends() {
     assert_eq!(diff_work(b"a\nb\nc\n", b"a\nx\ny\nc\n"), 3);
@@ -97,6 +103,7 @@ fn diff_work_counts_the_lines_between_the_common_ends() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn whole_file_hunks_cover_each_side() {
     assert_eq!(tuples(&whole_file_hunks(b"", b"a\nb\n")), [(1, 0, 1, 2)]);
@@ -111,6 +118,7 @@ fn whole_file_hunks_cover_each_side() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn overlaps_is_inclusive_and_does_not_overflow() {
     assert!(overlaps(3, 1, &[(3, 3)]));
@@ -125,6 +133,7 @@ fn overlaps_is_inclusive_and_does_not_overflow() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn lines_keep_their_line_feed() {
     assert!(split_lines(b"").is_empty());
@@ -138,6 +147,7 @@ fn lines_keep_their_line_feed() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn the_line_limit_counts_the_lines_between_the_common_ends() {
     let limits = Limits {
@@ -172,6 +182,7 @@ fn the_line_limit_counts_the_lines_between_the_common_ends() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn hostile_bytes_are_ordinary_line_content() {
     assert_eq!(tuples(&diff_lines(b"a\0b\nc\n", b"a\0b\nd\n")), [(2, 1, 2, 1)]);
@@ -194,6 +205,7 @@ fn hostile_bytes_are_ordinary_line_content() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn hunks_touch_symbols_as_the_reference_decides() {
     let hunks = [hunk(10, 0, 10, 4), hunk(11, 1, 16, 1), hunk(13, 4, 18, 0)];
@@ -216,6 +228,7 @@ fn hunks_touch_symbols_as_the_reference_decides() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn lines_map_across_a_diff_and_back() {
     let hunks = [hunk(2, 1, 2, 3), hunk(6, 2, 8, 0)];
@@ -235,6 +248,7 @@ fn lines_map_across_a_diff_and_back() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn tokens_number_lines_by_first_appearance() {
     let input = intern(b"b\na\nb\nc", b"c\nc\nb\nd\n").unwrap();
@@ -251,6 +265,7 @@ fn tokens_number_lines_by_first_appearance() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn literal_cases_match_the_reference() {
     assert_eq!(
@@ -301,6 +316,7 @@ fn literal_cases_match_the_reference() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn the_table_and_the_sort_give_the_same_tokens() {
     let lines = split_lines(b"b\na\nb\nc\nc\nc\nb\nd\n");
@@ -319,6 +335,7 @@ fn the_table_and_the_sort_give_the_same_tokens() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn a_flooded_table_gives_way_to_the_sort() {
     let mut data = Vec::new();
@@ -341,6 +358,7 @@ fn a_flooded_table_gives_way_to_the_sort() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn the_ordered_map_is_a_map() {
     let mut map: OrdMap<u32, u32> = OrdMap::new();
@@ -385,6 +403,7 @@ fn the_ordered_map_is_a_map() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn common_line_pruning_ignores_distant_context() {
     let mut status = Vec::new();
@@ -405,12 +424,14 @@ fn common_line_pruning_ignores_distant_context() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn candidate_line_counts_exactly_twice() {
     assert!(!prune_run(3, 3));
     assert!(prune_run(3, 4));
 }
 
+#[partial]
 #[unconfined]
 fn prune_run(before: usize, after: usize) -> bool {
     let mut status = Vec::new();
@@ -435,6 +456,7 @@ fn prune_run(before: usize, after: usize) -> bool {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn forward_scan_reaches_a_hundred_lines_past_the_candidate() {
     let pos = 120;
@@ -465,6 +487,7 @@ fn forward_scan_reaches_a_hundred_lines_past_the_candidate() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn bogo_sqrt_is_gits() {
     let cases = [
@@ -497,6 +520,7 @@ fn bogo_sqrt_is_gits() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn indents_are_gits() {
     assert_eq!(indent_of_line(b"x\n"), 0);
@@ -541,6 +565,7 @@ fn indents_are_gits() {
 }
 
 #[test]
+#[partial]
 #[unconfined]
 fn the_heap_pops_equal_keys_in_a_fixed_order() {
     let mut heap: Heap<i64, u32> = Heap::new();
@@ -560,4 +585,54 @@ fn the_heap_pops_equal_keys_in_a_fixed_order() {
     assert_eq!(heap.pop(), Some((1, 4)));
     assert_eq!(heap.pop(), None);
     assert!(heap.is_empty());
+}
+
+// Marks no diff can make: two new lines left unchanged with no old line to pair. The
+// twin's `next_hunk` would loop forever here; this crate stops with `Stop::Internal`.
+#[test]
+#[partial]
+#[unconfined]
+fn postprocess_stops_on_marks_that_do_not_pair() {
+    let lines: [&[u8]; 3] = [b"a\n", b"b\n", b"c\n"];
+    let before: [u32; 0] = [];
+    let after = [0u32, 1, 2];
+    let mut removed: [bool; 0] = [];
+    let mut added = [false, false, true];
+    let mut budget = Budget::new(1_000);
+    let result = postprocess(&before, &after, &mut removed, &mut added, &lines, &mut budget);
+    assert_eq!(result, Err(Stop::Internal));
+}
+
+// A pure insertion into an empty old side reaches the check above with no unchanged
+// line and an empty removed side. Its offset is already reached, so it passes.
+#[test]
+#[partial]
+#[unconfined]
+fn postprocess_keeps_an_insertion_into_nothing() {
+    let lines: [&[u8]; 1] = [b"x\n"];
+    let before: [u32; 0] = [];
+    let after = [0u32];
+    let mut removed: [bool; 0] = [];
+    let mut added = [true];
+    let mut budget = Budget::new(1_000);
+    let result = postprocess(&before, &after, &mut removed, &mut added, &lines, &mut budget);
+    assert_eq!(result, Ok(()));
+    assert_eq!(added, [true]);
+}
+
+// A pure insertion at the end, after an unchanged line, is kept as it is.
+#[test]
+#[partial]
+#[unconfined]
+fn postprocess_keeps_an_insertion_at_the_end() {
+    let lines: [&[u8]; 2] = [b"x\n", b"y\n"];
+    let before = [0u32];
+    let after = [0u32, 1];
+    let mut removed = [false];
+    let mut added = [false, true];
+    let mut budget = Budget::new(1_000);
+    let result = postprocess(&before, &after, &mut removed, &mut added, &lines, &mut budget);
+    assert_eq!(result, Ok(()));
+    assert_eq!(removed, [false]);
+    assert_eq!(added, [false, true]);
 }
