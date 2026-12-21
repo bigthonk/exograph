@@ -46,9 +46,9 @@ that changes them, from a local run.
 | M2 | Smooth pan and zoom at 1,000+ notes | **covered** | e2e `atlas.e2e.ts`: pointer and keyboard pan and zoom over 1,200 notes, through every level of detail to 400%, p95 frame cost 1.8 ms against the 16.7 ms budget. Unit `lod.test.ts` (`plans a frame of 1,000 notes well inside a 16.7ms frame`). |
 | M2 | Neighbourhood focus and filtering | **covered** (unit) | `ui/src/atlas/atlas.e2e.test.tsx`, `lod.test.ts` (`filters hide notes by …`). |
 | M2 | Time-travel `as_of` scrubber | **covered** | e2e `atlas.e2e.ts` (Home to the oldest tick: banner "Viewing lines valid on …. Edges are current. Writes are off.", URL `as_of`; End back to Now); `tests/ui_api_graph.rs` (`as_of` counts, edges, ticks); unit atlas tests (scrubber disables writes). |
-| M2 | Faceted search and `Cmd+K` with live note hits | **missing** | Owner: **search** (open PR 118). Waiting: e2e `search-inspect.e2e.ts` (`Cmd+K finds a note line as it is typed …`, `Search lists hits with provenance, filters by prov:inferred …`). `Cmd+K` itself (open, run a command, focus) is covered: e2e `keyboard.e2e.ts`, unit `ui/src/app/app.test.tsx`. |
-| M2 | Line-level provenance inspector: author chain, sources and evidence, supersedes chain, effective dates, anchor drift | **missing** | Owner: **inspector** (the view is still a placeholder on `main`). Waiting: e2e `the Inspector shows the lineage of an AI line …`. The pieces it builds on are unit-tested in `ui/src/provenance/*.test.ts(x)`. |
-| M3 | Append `#stated` observations and create notes, with human provenance | **partial** | Composer unit tests (`Composer.test.tsx`: New observation, create mode, checksum); the server side as A2. **Not yet:** from the page, New observation needs the Inspector (the Atlas's "New observation" opens `/inspect?compose=new`; owner **inspector**) and the write session routes (owner **server routes**). |
+| M2 | Faceted search and `Cmd+K` with live note hits | **covered** | e2e `search-inspect.e2e.ts`: `Cmd+K` lists "Search for …" then live note hits from the real server as the query is typed, and Enter on a hit opens it in the Inspector; the Search view lists hits, `prov=inferred` filters them in the view and says so, Enter opens the hit. e2e `keyboard.e2e.ts` (the palette's keyboard and focus). Unit `ui/src/search/*.test.ts(x)`, `ui/src/app/app.test.tsx`. |
+| M2 | Line-level provenance inspector: author chain, sources and evidence, supersedes chain, effective dates, anchor drift | **covered** | e2e `search-inspect.e2e.ts` `the Inspector shows the lineage of an AI line …`: an agent's `#inferred` line, selected with `j`, shows the Author (the agent, for alice, AI), Evidence (its source), Time, Replacement and Cited by sections, and offers Supersede. Unit `ui/src/inspector/*.test.ts(x)`, `ui/src/provenance/*.test.ts(x)` (chains, supersedes, drift, dates). |
+| M3 | Append `#stated` observations and create notes, with human provenance | **partial** | Composer unit tests (`Composer.test.tsx`: New observation, create mode, checksum; `ui/src/inspector/compose.test.tsx`); the server side as A2. e2e `New observation from the Inspector, by keyboard …` (`n`, the fields, `Cmd+Enter`, the line checked on disk) is written and waits on the write session routes (owner **server routes**). |
 | M3 | One-click Correct / Supersede drafting a `[supersedes]` line under human provenance | **partial** | Unit `Composer.test.tsx`, `ReviewPage.test.tsx`; e2e `review-compose.e2e.ts` Supersede and Correct, written and waiting on the write session routes (owner **server routes**). |
 | M3 | Agent Activity: recent AI writes across clients | **partial** | Unit `ui/src/activity/ActivityPage.test.tsx`. **Not yet:** `GET /api/activity` is not served on `main`; the view says "This server does not list agent writes yet". Owner: **server routes**. |
 | M3 | Review Inbox: defects and drift triage | **covered** | e2e `review-compose.e2e.ts` `Review triage` (defects and unreviewed inferences of readable vaults, the Correct/Supersede label rule, queues in the URL, `j`/`k` and `Enter` to the Inspector); `tests/ui_api_review.rs`; unit `ReviewPage.test.tsx`. Drift items need a `code://` anchor to a mirrored repository; covered by `tests/ui_api_review.rs`. |
@@ -61,33 +61,32 @@ that changes them, from a local run.
 
 | Requirement | Status | Tests |
 |---|---|---|
-| A keyboard path for every action | **covered** for what is on `main` | e2e `keyboard.e2e.ts` (skip link first and to the content; `g` chords to all six views with focus on each `h1`; `Cmd+K` from a text field, Tab trapped, Escape restores focus, a command runs; `?` and the Character key shortcuts switch); e2e `atlas.e2e.ts` (toolbar by keyboard, tree by arrows, `]`, scrubber Home and End); e2e `review-compose.e2e.ts` (`j`, `k`, `Enter`; the Correct composer by keyboard). |
+| A keyboard path for every action | **covered** for what is on `main` | e2e `search-inspect.e2e.ts` (palette to Inspector, Search hits, Inspector `j`); e2e `keyboard.e2e.ts` (skip link first and to the content; `g` chords to all six views with focus on each `h1`; `Cmd+K` from a text field, Tab trapped, Escape restores focus, a command runs; `?` and the Character key shortcuts switch); e2e `atlas.e2e.ts` (toolbar by keyboard, tree by arrows, `]`, scrubber Home and End); e2e `review-compose.e2e.ts` (`j`, `k`, `Enter`; the Correct composer by keyboard). |
 | Visible focus | **covered** | e2e `keyboard.e2e.ts`: every Tab stop of the frame and of each view draws the 2px focus outline. |
 | Contrast, WCAG 2.2 AA, light and dark | **covered** | unit `ui/src/theme/tokens.test.ts` (every ratio of section 3.6); e2e `motion-a11y.e2e.ts`: axe-core (WCAG 2.0, 2.1, 2.2 A and AA) on all six views, the palette, the keyboard map, the trace drawer, a composer and sign-in, in both themes. One routed finding, below. |
 | Reduced motion | **covered** | e2e `motion-a11y.e2e.ts`: with the system setting every motion token is 0 and no element on any view, nor the palette, has a running transition or animation; the Motion switch reduces motion when the system does not, and is remembered. |
-| Empty, loading and error states | **partial** | Unit tests per view (`ReviewPage.test.tsx`, `ActivityPage.test.tsx`, `live.test.tsx`, `app.test.tsx`, atlas tests). Search and Inspector states wait on those views (owners **search**, **inspector**). |
-| Performance budgets (section 12) | **partial** | e2e: shell interactive 466 ms (budget 1.5 s), 1,200-note fit view 487 ms (3 s), JavaScript as sent: shell 119.7 KiB (180), atlas chunk 23.8 KiB (120), pan and zoom p95 1.8 ms (16.7), live event 5–25 ms (500). **Not yet measured:** palette open (50 ms), search paint (200 ms, waits on **search**), scrubber step (300 ms). |
+| Empty, loading and error states | **covered** (unit) | Unit tests per view: `ReviewPage.test.tsx`, `ActivityPage.test.tsx`, `live.test.tsx`, `app.test.tsx` (sign-in, starting, unreachable), `SearchPage.test.tsx`, `inspector.test.tsx`, atlas tests. In a real browser, the Activity view's error state shows on `main` (its route is missing). |
+| Performance budgets (section 12) | **partial** | e2e: shell interactive 417 ms (budget 1.5 s), 1,200-note fit view 441 ms (3 s), JavaScript as sent: shell 129.7 KiB (180), atlas chunk 23.8 KiB (120), pan and zoom p95 1.7 ms (16.7), live event 7–42 ms (500). **Not yet measured in the browser:** palette open (50 ms), search paint (200 ms), scrubber step (300 ms). |
 | A composer is hidden from a caller that is not one person | **covered** | unit `ReviewPage.test.tsx` (`hides every composer from a caller that is not a single person`). |
 
 ## 4. What is missing, by owner
 
 | Owner | Missing | Waiting tests |
 |---|---|---|
-| server routes | `POST /api/session/new` and `DELETE /api/session/<id>` (spec 8.4, 16): no write from the page goes through on `main` | e2e `human writes from the browser` (3) |
+| server routes | `POST /api/session/new` and `DELETE /api/session/<id>` (spec 8.4, 16): no write from the page goes through on `main` | e2e `human writes from the browser` (4: Supersede, Correct, Endorse, New observation) |
 | server routes | `/api/note_append` refusing another provenance (400) and a caller that is not one person (403) (spec 8.4, 18) | `tests/ui_acceptance.rs` (ignored), e2e `the write rule on the server` |
 | server routes | `GET /api/activity` (spec 8.5, 16) | unit tests pass against a stand-in; the view on `main` shows the route as missing |
-| inspector | The Inspector view (spec 8.3), and with it New observation from the page | e2e `search-inspect.e2e.ts` |
-| search | The faceted Search view and live note hits in the palette (spec 5, 8.2); open PR 118 | e2e `search-inspect.e2e.ts` |
 | live | The atlas Live firing toggle and firing paint (spec 8.6), click-to-focus from the drawer | e2e `the atlas fires live …` |
 | atlas | axe `label-content-name-mismatch` (WCAG 2.5.3): a vault row of the tree shows "org 3" and is named "org, 3 notes" | e2e axe journeys (listed in `ui/e2e/support/test.ts` `KNOWN`) |
 | CI and release workflows (Dan) | The `ui/` CI job and these journeys in CI; release archives built with `--features ui` | — |
 
 ## 5. Last local run
 
-On `main` at `9332607`, with this suite (2026-12-21), Linux, headless Chromium 1.66
-(`chromium-headless-shell`), a debug build of the binary with `--features ui`:
+On `main` at `9fb43995` (with the Search, Inspector and curation pull requests merged),
+2026-12-21, Linux, Playwright 1.66 headless Chromium (`chromium-headless-shell`), a
+debug build of the binary with `--features ui`:
 
-- `npm run e2e`: 26 passed, 8 marked `fixme` (each a missing piece in section 4), 0 failed.
+- `npm run e2e`: RESULTS_E2E
 - `cargo test --test ui_acceptance`: 2 passed, 1 ignored (A2's server rule; with
   `--ignored` it fails on `main` as expected: `/api/note_append` answers 200 to an
   `#inferred` write).

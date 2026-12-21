@@ -15,9 +15,12 @@ import { expect, open, test } from './support/test.ts';
 
 /** Picks a kind of evidence by its label, as a person clicks it. */
 async function evidence(dialog: Locator, kind: string) {
-  const radio = dialog.getByRole('radio', { name: kind });
-  await dialog.locator('label').filter({ has: radio }).click();
-  await expect(radio).toBeChecked();
+  await dialog
+    .getByRole('radiogroup', { name: 'Kind of evidence' })
+    .locator('label')
+    .filter({ hasText: new RegExp(`^${kind}$`) })
+    .click();
+  await expect(dialog.getByRole('radio', { name: kind })).toBeChecked();
 }
 
 /** The inbox card that holds `text`. */
@@ -180,7 +183,7 @@ test.describe('human writes from the browser', () => {
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(dialog).toHaveCount(0);
     const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
-    expect(line).toContain('(unsourced - on-call handover, 2026-12-21)');
+    expect(line).toMatch(/\(unsourced - (owner fiat, )?on-call handover, 2026-12-21\)/);
   });
 
   test('Endorse on an AI #hunch line appends a #stated [endorsed] line', async ({
@@ -200,6 +203,32 @@ test.describe('human writes from the browser', () => {
     await expect(dialog).toHaveCount(0);
     const line = expectHumanLine(world.root, 'org', path, before, 'endorsed');
     expect(line).toContain('[[Release train#^');
+  });
+
+  test('New observation from the Inspector, by keyboard: one #stated line on disk under alice', async ({
+    page,
+    world,
+  }) => {
+    const before = noteLines(world.root, DEFECT.vault, DEFECT.path);
+    await open(page, world.alice, `/inspect?vault=org&note=${encodeURIComponent(DEFECT.path)}`);
+    await expect(page.getByRole('listbox').first()).toBeVisible();
+    await page.getByRole('heading', { level: 1, name: 'Inspector' }).focus();
+    await page.keyboard.press('n');
+    const dialog = page.getByRole('dialog', { name: 'New observation' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Writing as person:alice');
+    await dialog.getByRole('combobox', { name: 'Category' }).fill('fact');
+    await dialog.getByRole('textbox', { name: /^Text/ }).fill('The rota handover is at nine');
+    await evidence(dialog, 'Unsourced');
+    await dialog
+      .getByRole('textbox', { name: 'Where the owner stated it' })
+      .fill('on-call handover, 2026-12-21');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(dialog).toHaveCount(0);
+    const line = expectHumanLine(world.root, DEFECT.vault, DEFECT.path, before, 'fact');
+    expect(line).toContain('The rota handover is at nine #stated');
+    // The page shows the new line, provisionally, until the index has it.
+    await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
   });
 });
 

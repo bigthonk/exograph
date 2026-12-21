@@ -27,23 +27,23 @@ The report, traces and screenshots of failures go to `target/ui-e2e/` at the
 repository root (`results.json`, `report/`, `artifacts/`). Timings and measurements
 (frame times, live latency, bytes sent) are annotations on each test in the report.
 
-| Variable           | Does                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------- |
-| `EXOGRAPH_BIN`     | The binary to test, instead of building one                                                 |
-| `E2E_WORKERS`      | Parallel workers, each with its own root and servers (default 2)                            |
-| `E2E_STRICT=1`     | A journey whose feature is not on this build fails instead of being marked `fixme`          |
-| `E2E_FRAME_P95_MS` | The p95 frame budget for atlas pan and zoom (default 16.7, design spec 12)                  |
+| Variable           | Does                                                                               |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| `EXOGRAPH_BIN`     | The binary to test, instead of building one                                        |
+| `E2E_WORKERS`      | Parallel workers, each with its own root and servers (default 2)                   |
+| `E2E_STRICT=1`     | A journey whose feature is not on this build fails instead of being marked `fixme` |
+| `E2E_FRAME_P95_MS` | The p95 frame budget for atlas pan and zoom (default 16.7, design spec 12)         |
 
 ## Layout
 
-| Path                    | Holds                                                                                          |
-| ----------------------- | ---------------------------------------------------------------------------------------------- |
-| `support/vaults.ts`     | The fixture vault set: two people, two agents, five vaults, one of 1,200 notes                 |
-| `support/exograph.ts`   | Starting the binary: `ui`, `serve` over stdio and HTTP, `call`, `sync`, `credential issue`     |
-| `support/test.ts`       | The suite's `test`: a root and alice's and bob's servers per worker, page-error checks, axe     |
-| `support/features.ts`   | Probes for pieces another stream is still building; see below                                  |
-| `support/disk.ts`       | Reading a write from the vault files: its line, its author record, its write log entry         |
-| `*.e2e.ts`              | The journeys, one file per area                                                                |
+| Path                  | Holds                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------- |
+| `support/vaults.ts`   | The fixture vault set: two people, two agents, five vaults, one of 1,200 notes              |
+| `support/exograph.ts` | Starting the binary: `ui`, `serve` over stdio and HTTP, `call`, `sync`, `credential issue`  |
+| `support/test.ts`     | The suite's `test`: a root and alice's and bob's servers per worker, page-error checks, axe |
+| `support/features.ts` | Probes for pieces another stream is still building; see below                               |
+| `support/disk.ts`     | Reading a write from the vault files: its line, its author record, its write log entry      |
+| `*.e2e.ts`            | The journeys, one file per area                                                             |
 
 ## Journeys that wait for another stream
 

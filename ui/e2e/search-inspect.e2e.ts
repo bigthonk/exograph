@@ -2,7 +2,6 @@
 // 8.2 and 8.3), against the real server's search, read and links.
 
 import { expect, open, test } from './support/test.ts';
-import { inspectorLoadsNotes, needs, searchListsHits } from './support/features.ts';
 import { AI_LINES, HANDBOOK } from './support/vaults.ts';
 
 test.describe('Cmd+K, Search and the Inspector', () => {
@@ -18,12 +17,8 @@ test.describe('Cmd+K, Search and the Inspector', () => {
     const commands = page.getByRole('listbox', { name: 'Commands' });
     // Typed: "Search for ..." first, then live note hits.
     await expect(commands.getByRole('option', { name: /Search for/ })).toBeVisible();
-    const hit = commands.getByRole('option', { name: new RegExp(HANDBOOK.title) });
-    const live = await hit.waitFor({ timeout: 8_000 }).then(
-      () => true,
-      () => false,
-    );
-    needs(live, 'search', 'live note hits in the command palette (design spec 5)');
+    // A hit names the note by title or path, and its vault.
+    const hit = commands.getByRole('option', { name: /Deploy policy|deploy-policy/ });
     await expect(hit).toContainText('org');
     // Arrow to the hit and run it.
     for (let i = 0; i < 10 && (await hit.getAttribute('aria-selected')) !== 'true'; i++) {
@@ -31,8 +26,7 @@ test.describe('Cmd+K, Search and the Inspector', () => {
     }
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/inspect\?vault=org&note=handbook%2Fdeploy-policy\.md/);
-    const loaded = await inspectorLoadsNotes(page, world.alice, HANDBOOK.vault, HANDBOOK.path);
-    needs(loaded, 'inspector', 'the Inspector view loading a note (design spec 8.3)');
+    await expect(page.getByRole('heading', { level: 1, name: 'Inspector' })).toBeVisible();
     await expect(page.getByRole('listbox').first()).toContainText(HANDBOOK.line);
   });
 
@@ -40,11 +34,7 @@ test.describe('Cmd+K, Search and the Inspector', () => {
     page,
     world,
   }) => {
-    needs(
-      await searchListsHits(page, world.alice, 'Kestrelquill'),
-      'search',
-      'the faceted Search view (design spec 8.2)',
-    );
+    await open(page, world.alice, '/search?q=Kestrelquill');
     const main = page.getByRole('main');
     await expect(
       main.getByRole('link', { name: /Vendor shortlist|vendor-shortlist/ }).first(),
@@ -58,17 +48,14 @@ test.describe('Cmd+K, Search and the Inspector', () => {
       .focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/inspect\?vault=person%2Falice&note=vendor-shortlist\.md/);
+    await expect(page.getByRole('listbox').first()).toContainText(AI_LINES.vendor);
   });
 
   test('the Inspector shows the lineage of an AI line: who, for whom, on what evidence, when', async ({
     page,
     world,
   }) => {
-    needs(
-      await inspectorLoadsNotes(page, world.alice, 'person/alice', 'vendor-shortlist.md'),
-      'inspector',
-      'the Inspector view loading a note (design spec 8.3)',
-    );
+    await open(page, world.alice, '/inspect?vault=person%2Falice&note=vendor-shortlist.md');
     const lines = page.getByRole('listbox').first();
     await expect(
       page.getByText('Select a line to see who wrote it, on what evidence, and what replaced it.'),

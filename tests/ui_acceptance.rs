@@ -127,7 +127,8 @@ struct Server {
     child: Child,
     addr: String,
     token: Option<String>,
-    _log: Receiver<String>,
+    /// The server's standard error, line by line.
+    log: Receiver<String>,
 }
 
 impl Drop for Server {
@@ -161,18 +162,23 @@ fn start(
             let _ = tx.send(line);
         }
     });
+    // Held from here on, so that a panic below still stops the server (Drop).
+    let mut server = Server {
+        child,
+        addr: String::new(),
+        token: None,
+        log: rx,
+    };
     let deadline = Instant::now() + ANSWER;
     loop {
-        let line = rx
+        let line = server
+            .log
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             .expect("the server says where it listens");
         if let Some((addr, token)) = ready(&line) {
-            return Server {
-                child,
-                addr,
-                token,
-                _log: rx,
-            };
+            server.addr = addr;
+            server.token = token;
+            return server;
         }
     }
 }

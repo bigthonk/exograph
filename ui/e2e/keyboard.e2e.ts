@@ -46,15 +46,27 @@ test.describe('keyboard only', () => {
     expect(inMain).toBe(true);
   });
 
-  test('g then a letter reaches every view and focuses its heading', async ({ page, world }) => {
+  test('g then a letter reaches every view and focuses its heading (Search: its field)', async ({
+    page,
+    world,
+  }) => {
     await open(page, world.alice, '/status');
     for (const [key, title, path] of VIEWS) {
       await page.locator('body').click({ position: { x: 1, y: 1 } });
       await page.keyboard.press('g');
       await page.keyboard.press(key);
       await expect(page).toHaveURL(new RegExp(`${path}(\\?|$)`));
-      const heading = page.getByRole('heading', { level: 1, name: title });
-      await expect(heading).toBeFocused();
+      await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+      // Section 7: a route change focuses the view's h1. Section 8.2: Search, with no
+      // query, focuses its field instead.
+      const focused = page.locator(':focus');
+      if (title === 'Search') {
+        await expect(focused).toHaveAttribute('id', /.+/);
+        expect(await focused.evaluate((el) => el.tagName)).toBe('INPUT');
+        expect(await page.getByRole('main').locator(':focus').count()).toBe(1);
+      } else {
+        await expect(page.getByRole('heading', { level: 1, name: title })).toBeFocused();
+      }
       await expect(
         page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: title }),
       ).toHaveAttribute('aria-current', 'page');

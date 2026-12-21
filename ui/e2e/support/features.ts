@@ -6,7 +6,7 @@
 //
 // docs/ui/ACCEPTANCE.md lists the same gaps, by owner.
 
-import { type Page, test } from '@playwright/test';
+import { test } from '@playwright/test';
 
 import type { UiServer } from './exograph.ts';
 
@@ -37,47 +37,4 @@ export async function servesWriteSessions(server: UiServer): Promise<boolean> {
     return true;
   }
   return false;
-}
-
-/** Whether the server serves `GET /api/<route>`. */
-export async function servesRoute(server: UiServer, route: string): Promise<boolean> {
-  const response = await fetch(`${server.origin}/api/${route}`, {
-    headers: { authorization: `Bearer ${server.token}` },
-  });
-  return response.status !== 404 && response.status !== 405;
-}
-
-/** Whether the Inspector view loads a note: its line list, a listbox, appears. */
-export async function inspectorLoadsNotes(
-  page: Page,
-  server: UiServer,
-  vault: string,
-  note: string,
-) {
-  await page.goto(
-    server.link(`/inspect?vault=${encodeURIComponent(vault)}&note=${encodeURIComponent(note)}`),
-  );
-  return page
-    .getByRole('listbox')
-    .first()
-    .waitFor({ timeout: 8_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-}
-
-/** Whether the Search view answers a query with a list of hits. */
-export async function searchListsHits(page: Page, server: UiServer, query: string) {
-  await page.goto(server.link(`/search?q=${encodeURIComponent(query)}`));
-  return page
-    .getByRole('main')
-    .getByRole('list')
-    .getByRole('link')
-    .first()
-    .waitFor({ timeout: 8_000 })
-    .then(
-      () => true,
-      () => false,
-    );
 }
