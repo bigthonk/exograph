@@ -15,7 +15,7 @@ The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved bu
 - Same public API as the Rust twin: `HmacSha256` (`new`, `update`, `finalize`, `Clone`,
   and a `Debug` that shows nothing of the key), `hmac_sha256`, `hmac_sha256_verify`,
   `hkdf_extract`, `hkdf_expand`, `HkdfError`, `HKDF_MAX_OUTPUT`.
-- Every function except the two `Debug` impls is `#[total]`.
+- Every function except the `Debug` and `Display` formatters is `#[total]`.
 - `xor_block` says the result is 64 bytes and each byte is the input byte xor the pad byte.
 - `key_block` says a key of at most 64 bytes is copied and then padded with zeros.
   A longer key is hashed, and bytes 32 to 63 of the block stay zero.
