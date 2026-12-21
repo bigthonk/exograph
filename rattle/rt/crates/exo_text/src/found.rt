@@ -1,0 +1,41 @@
+//! What a part of a trigram query evaluates to, and how the parts of `And` and `Or`
+//! combine: the plain-Rattle half of `index`'s evaluation. The rest of `index` reads
+//! runs and is in Rattle's Rust dialect.
+//!
+//! `None` stands for a part that narrows nothing (every document may match it);
+//! `Some(ids)` for exactly those documents, ascending.
+
+ghost { use Rattle.exo_text_rt.specs.Found as ftwin };
+
+use crate::ids::{intersect, union};
+
+/// Both parts hold: a part that narrows nothing leaves the other as it is, and two
+/// lists meet in their intersection. `Some([])` absorbs everything, so a caller may stop
+/// at the first empty list.
+#[total]
+pub fn and_found(a: Option<Vec<u64>>, b: Option<Vec<u64>>) -> Option<Vec<u64>>
+    ensures { result ≡ ftwin.and_found a b }
+{
+    match a {
+        None => b,
+        Some(x) => match b {
+            None => Some(x),
+            Some(y) => Some(intersect(&x, &y)),
+        },
+    }
+}
+
+/// At least one part holds: a part that narrows nothing makes the whole narrow nothing,
+/// and two lists join in their union.
+#[total]
+pub fn or_found(a: Option<Vec<u64>>, b: Option<Vec<u64>>) -> Option<Vec<u64>>
+    ensures { result ≡ ftwin.or_found a b }
+{
+    match a {
+        None => None,
+        Some(x) => match b {
+            None => None,
+            Some(y) => Some(union(&x, &y)),
+        },
+    }
+}
