@@ -31,17 +31,29 @@ function card(page: Page, text: string) {
     .filter({ hasText: text });
 }
 
+/**
+ * The routes a page writes through. The composer calls `note_append`; the Review inbox
+ * calls the triage routes, which append through `note_append` on the server (design spec
+ * 8.4 and 8.5). Each answers a written line, under the same write rule.
+ */
+const WRITE_ROUTES = [
+  '/api/note_append',
+  '/api/review/accept',
+  '/api/review/correct',
+  '/api/review/dismiss',
+];
+
 /** What the page sent to open write sessions and to write, as the server saw it. */
 interface Sessions {
   /** Ids `POST /api/session/new` answered. */
   opened: string[];
-  /** The `Exograph-Session` header of each `POST /api/note_append`. */
-  appends: (string | undefined)[];
+  /** Each write the page sent: its route and its `Exograph-Session` header. */
+  writes: Array<{ route: string; session: string | undefined }>;
 }
 
 /** Watches the page's write sessions (design spec 8.4) from here on. */
 function watchSessions(page: Page): Sessions {
-  const seen: Sessions = { opened: [], appends: [] };
+  const seen: Sessions = { opened: [], writes: [] };
   page.on('response', (response) => {
     const url = new URL(response.url());
     if (url.pathname !== '/api/session/new' || !response.ok()) return;
@@ -53,22 +65,29 @@ function watchSessions(page: Page): Sessions {
     );
   });
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname === '/api/note_append') {
-      seen.appends.push(request.headers()['exograph-session']);
+    const route = new URL(request.url()).pathname;
+    if (WRITE_ROUTES.includes(route)) {
+      seen.writes.push({ route, session: request.headers()['exograph-session'] });
     }
   });
   return seen;
 }
 
 /**
- * Checks that the page wrote once, in a write session it opened for the composer, and
- * that the session ended with the write: the same id is now unknown to the server.
+ * Checks that the page wrote once, through `route`, in a write session it opened for
+ * the write, and that the session ended with the write: its id is now unknown to the
+ * server.
  */
-async function expectWriteSession(server: UiServer, seen: Sessions) {
-  expect(seen.appends, 'one note_append, sent in a write session').toHaveLength(1);
-  const id = seen.appends[0] ?? '';
-  expect(id).toMatch(/^[0-9a-f]{32}$/);
-  expect(seen.opened, 'the session the page opened with POST /api/session/new').toContain(id);
+async function expectWriteSession(server: UiServer, seen: Sessions, route: string) {
+  expect(
+    seen.writes.map((w) => w.route),
+    'one write from the page',
+  ).toEqual([route]);
+  const id = seen.writes[0]?.session ?? '';
+  expect(id, 'the write was sent in a write session').toMatch(/^[0-9a-f]{32}$/);
+  await expect
+    .poll(() => seen.opened, { message: 'the session the page opened (POST /api/session/new)' })
+    .toContain(id);
   const after = await server.api('status', {}, id);
   expect(after.status, 'the session ends with its write').toBe(404);
 }
@@ -216,7 +235,7 @@ test.describe('human writes from the browser', () => {
       await expect(page.getByText('Appended 1 line to Vendor shortlist.')).toBeAttached();
 
       const line = expectHumanLine(desk.root, vault, path, before, 'supersedes');
-      await expectWriteSession(desk.alice, sessions);
+      await expectWriteSession(desk.alice, sessions, '/api/review/correct');
       expect(line).toContain(pointer);
       expect(line).toContain('src:[[Vendor call 2026-12-04]]');
       // The original stays, and leaves the queue once the index has the pointer.
@@ -249,7 +268,7 @@ test.describe('human writes from the browser', () => {
       await page.keyboard.press('ControlOrMeta+Enter');
       await expect(dialog).toHaveCount(0);
       const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'supersedes');
-      await expectWriteSession(desk.alice, sessions);
+      await expectWriteSession(desk.alice, sessions, '/api/review/correct');
       expect(line).toMatch(/\(unsourced - (owner fiat, )?on-call handover, 2026-12-21\)/);
     },
   );
@@ -262,16 +281,46 @@ test.describe('human writes from the browser', () => {
       const sessions = watchSessions(page);
       await open(page, desk.alice, '/review?kind=inference');
       await card(page, AI_LINES.train).getByRole('button', { name: 'Endorse' }).click();
-      const dialog = page.getByRole('dialog');
-      await evidence(dialog, 'Unsourced');
+      const dialog = page.getByRole('dialog', { name: /^Endorse line [0-9a-f]{12}$/ });
+      await expect(dialog).toContainText('Writing as person:alice');
+      await expect(dialog.getByRole('textbox', { name: 'Text' })).toHaveValue(
+        /^Accepted \[\[Release train#\^[0-9a-f]{12}\]\]/,
+      );
+      await expect(dialog.getByRole('radio', { name: 'Unsourced' })).toBeChecked();
       await dialog
         .getByRole('textbox', { name: 'Where the owner stated it' })
         .fill('release planning, 2026-12-21');
       await dialog.getByRole('button', { name: 'Append' }).click();
       await expect(dialog).toHaveCount(0);
       const line = expectHumanLine(desk.root, 'org', path, before, 'endorsed');
-      await expectWriteSession(desk.alice, sessions);
-      expect(line).toContain('[[Release train#^');
+      await expectWriteSession(desk.alice, sessions, '/api/review/accept');
+      expect(line).toContain('Accepted [[Release train#^');
+    },
+  );
+
+  writes(
+    'Dismiss on an AI #inferred line appends a #stated [endorsed] line that records it',
+    async ({ page, desk }) => {
+      const path = 'handbook/release-train.md';
+      const before = noteLines(desk.root, 'org', path);
+      const sessions = watchSessions(page);
+      await open(page, desk.alice, '/review?kind=inference');
+      await card(page, AI_LINES.rollbacks).getByRole('button', { name: 'Dismiss' }).click();
+      const dialog = page.getByRole('dialog', { name: /^Dismiss line [0-9a-f]{12}$/ });
+      await expect(dialog.getByRole('textbox', { name: 'Text' })).toHaveValue(
+        /^Dismissed \[\[Release train#\^[0-9a-f]{12}\]\]/,
+      );
+      await dialog
+        .getByRole('textbox', { name: 'Where the owner stated it' })
+        .fill('release review, 2026-12-21');
+      await dialog
+        .getByRole('textbox', { name: 'Where the owner stated it' })
+        .press('ControlOrMeta+Enter');
+      await expect(dialog).toHaveCount(0);
+      const line = expectHumanLine(desk.root, 'org', path, before, 'endorsed');
+      await expectWriteSession(desk.alice, sessions, '/api/review/dismiss');
+      expect(line).toContain('Dismissed [[Release train#^');
+      await expect(card(page, AI_LINES.rollbacks)).toHaveCount(0, { timeout: 20_000 });
     },
   );
 
@@ -304,7 +353,7 @@ test.describe('human writes from the browser', () => {
       const line = expectHumanLine(desk.root, DEFECT.vault, DEFECT.path, before, 'fact', [
         HANDBOOK.path,
       ]);
-      await expectWriteSession(desk.alice, sessions);
+      await expectWriteSession(desk.alice, sessions, '/api/note_append');
       expect(line).toContain('The rota handover is at nine #stated');
       // The page shows the new line, provisionally, until the index has it.
       await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
