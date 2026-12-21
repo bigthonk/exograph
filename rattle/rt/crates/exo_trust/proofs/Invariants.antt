@@ -10,7 +10,8 @@ from Rattle.exo_trust_rt.crate.given use
     path_has-given, impl-TrustStore-from_pem-given, verify_server-given, allows_server_auth-given
 from native.List use get_elem?, length
 from Rattle.exo_trust_rt.specs use
-    all_fail_closed, distinct, kept_clear, leaf_ok, not_on, path_ok, some_fails_closed
+    all_fail_closed, distinct, from_chain, from_store, kept_clear, leaf_ok, nexts_le, not_on,
+    path_ok, pot, some_fails_closed
 from std.Bool use false
 from std.Path use ◌≡◌
 
@@ -128,23 +129,32 @@ verify_server = record {
       (1 ≤ length now.nodes)
     × (1 ≤ now.c)
     × (now.c ≤ length now.chain.now)
-    × leaf_ok now.nodes now.now;
+    × leaf_ok now.nodes now.host.now now.now
+    × from_chain (λ d. d.now) now.chain.now now.nodes;
+  nodes-measure = λ now. length now.chain - now.c;
   anchors = λ now.
       (now.a ≤ length now.store.now.anchors)
     × (length now.anchors ≤ now.a)
     × kept_clear now.anchors
     × (0 < length now.anchors → some_fails_closed now.store.now.anchors)
-    × leaf_ok now.nodes now.now;
+    × leaf_ok now.nodes now.host.now now.now
+    × from_chain (λ d. d.now) now.chain.now now.nodes
+    × from_store now.store.now.anchors now.anchors;
+  anchors-measure = λ now. length now.store.anchors - now.a;
   search = λ now.
       (now.checks ≤ 64)
     × (1 ≤ length now.nodes)
     × (length now.anchors ≤ length now.store.now.anchors)
     × kept_clear now.anchors
     × (0 < length now.anchors → some_fails_closed now.store.now.anchors)
-    × leaf_ok now.nodes now.now
+    × leaf_ok now.nodes now.host.now now.now
     × path_ok now.nodes now.stack now.now
     × (length now.stack ≤ 7)
-    × distinct now.stack;
+    × distinct now.stack
+    × from_chain (λ d. d.now) now.chain.now now.nodes
+    × from_store now.store.now.anchors now.anchors
+    × nexts_le now.stack now.candidates;
+  search-measure = λ now. pot (now.candidates + 2) 8 now.stack;
 }
 
 abbrev pub allows_server_auth {𝓁} : allows_server_auth-given {𝓁, _}

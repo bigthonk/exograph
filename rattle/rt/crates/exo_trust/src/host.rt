@@ -187,6 +187,9 @@ pub fn parse_host(host: &str) -> Option<Host>
     ensures ip_len {
         (a : List ℕ) → result ≡ Some (types.Ip a) → length a ≡ 4 ⊎ length a ≡ 16
     }
+    ensures dns {
+        (d : _) → result ≡ Some (types.Dns d) → d ≡ host.now
+    }
 {
     let b = host.as_bytes();
     if b.len() >= 2 && b[0] == b'[' && b[b.len() - 1] == b']' {
@@ -220,5 +223,5 @@ pub fn parse_host(host: &str) -> Option<Host>
         }
         i += 1;
     }
-    Some(Host::Dns(host.to_string()))
+    Some(Host::Dns(String::from(host)))
 }

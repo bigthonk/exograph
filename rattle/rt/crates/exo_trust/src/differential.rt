@@ -268,6 +268,42 @@ fn chain_checks_agree_with_the_twin() {
     same_verify(root, &chain, "github.com", GITHUB_NOW);
 }
 
+/// `hex` with its last byte flipped: the last byte of the signature, so the certificate
+/// still parses but its signature is wrong.
+#[partial]
+fn tampered(hex: &str) -> Vec<u8> {
+    let mut der = unhex(hex);
+    let last = der.len() - 1;
+    der[last] ^= 0x01;
+    der
+}
+
+/// Every link's signature is checked, against the issuer's key (`verify_server`'s
+/// `trusted` clause: `signed_by` on each step). A wrong signature on the leaf or on the
+/// intermediate, ECDSA or RSA, leaves no path. The anchor's own signature is not checked
+/// (it is trusted by its subject and key), so a store root with a wrong signature still
+/// anchors. Both crates agree on each.
+#[unconfined]
+#[partial]
+#[test]
+fn wrong_signatures_on_the_path_agree_with_the_twin() {
+    let leaf = unhex(LEAF);
+    let ca = unhex(CA);
+    let bad_leaf = tampered(LEAF);
+    let bad_ca = tampered(CA);
+    let unknown = format!("{:?}", Err::<(), TrustError>(TrustError::UnknownIssuer));
+    let ok = format!("{:?}", Ok::<(), TrustError>(()));
+    assert_eq!(same_verify_ders(ROOT_PEM, &[&leaf, &ca], "host.test", NOW), ok);
+    assert_eq!(same_verify_ders(ROOT_PEM, &[&bad_leaf, &ca], "host.test", NOW), unknown);
+    assert_eq!(same_verify_ders(ROOT_PEM, &[&leaf, &bad_ca], "host.test", NOW), unknown);
+    let bad_under_root = tampered(LEAF_UNDER_ROOT);
+    assert_eq!(same_verify_ders(ROOT_PEM, &[&bad_under_root], "host.test", NOW), unknown);
+    let bad_rsa = tampered(LEAF_UNDER_RSA);
+    assert_eq!(same_verify_ders(RSA_ROOT_PEM, &[&bad_rsa], "host.test", NOW), unknown);
+    let bad_root = pem_of_bytes(&tampered(ROOT));
+    assert_eq!(same_verify_ders(&bad_root, &[&leaf, &ca], "host.test", NOW), ok);
+}
+
 /// The error texts, `Debug` and `Display`, of every variant. `TrustError`'s `Debug` is
 /// derived here and its `BadCertificate` payload is exo_x509_rt's `X509Error`, so this
 /// checks that both print as the twin's do.
@@ -443,8 +479,13 @@ fn purpose_checks_agree_with_exo_x509_rt_and_exo_x509() {
 /// A CERTIFICATE block holding the base64 of `hex`, wrapped at 64 characters.
 #[partial]
 fn pem_of(hex: &str) -> String {
-    let der = unhex(hex);
-    let body = b64(&der);
+    pem_of_bytes(&unhex(hex))
+}
+
+/// One PEM block of `der`.
+#[partial]
+fn pem_of_bytes(der: &[u8]) -> String {
+    let body = b64(der);
     let mut out = String::from("-----BEGIN CERTIFICATE-----\n");
     let bytes = body.as_bytes();
     let mut i = 0;
