@@ -1,0 +1,248 @@
+-- How keys end in the events (src/events.rt): each push keeps `KeysFrom` when what it
+-- pushes may come where it does, and moves the waiting separator by its own step.
+from RattleGenerated.Prelude use ThisTarget
+mod Keys {𝓁} ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌≤◌
+from Rattle.exo_config_rt.types use events-Event, events-EventKind
+use Rattle.exo_config_rt.types as types
+from Rattle.exo_config_rt.crate.needs use
+    document-impl-Builder-a-more_key-returns-clause-dot_next-goal,
+    document-impl-Builder-a-on_key-loop-self-preserved-goal,
+    document-impl-Builder-a-on_key-unreachable!abort-allowed-goal,
+    events-impl-Parser-a-push-returns-clause-keys-goal, events-impl-Parser-a-push-returns-clause-waits-goal
+from RattleGenerated.Prelude use Bool, Option, false, inl, inr, true
+from Rattle.exo_config_rt.specs use
+    KeyComes, KeysClosed, KeysFrom, first_solid, nest_step, open_at, kind_at, kind_of, solid_from, solid_step, waiting_after, waits_after
+from native.List use drop, get_elem?, take
+from std.Option use none, none-ne-some, some
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use ◌⊎◌
+
+-- One more event at the end moves the waiting separator by its own step.
+pub waiting_snoc : (waiting : Bool) (events : List events-Event) (event : events-Event)
+    → waiting_after waiting (events ++ [ event ]) ≡ waits_after (waiting_after waiting events) event.kind
+waiting_snoc _ [] _ = refl
+waiting_snoc waiting (first ∷ rest) event = waiting_snoc (waits_after waiting first.kind) rest event
+
+-- And keeps `KeysFrom` if it may come after what was there.
+pub keys_snoc : (waiting : Bool) (events : List events-Event) (event : events-Event)
+    → KeysFrom waiting events
+    → (waiting_after waiting events ≡ true → KeyComes event.kind)
+    → KeysFrom waiting (events ++ [ event ])
+keys_snoc _ [] _ _ comes = (comes, tt)
+keys_snoc waiting (first ∷ rest) event keys comes =
+    (keys.0, keys_snoc (waits_after waiting first.kind) rest event keys.1 comes)
+
+pub events-impl-Parser-a-push-returns-clause-keys : events-impl-Parser-a-push-returns-clause-keys-goal {𝓁}
+events-impl-Parser-a-push-returns-clause-keys known keys comes =
+    let old = known.args.self.old.events in
+    let event : events-Event = record { kind = known.args.kind; encoding = known.args.encoding; span = known.args.span } in
+    let after : known.borrow-push.new ≡ old ++ [ event ] = known.push.ensures.value in
+    let made : KeysFrom false (old ++ [ event ]) = keys_snoc false old event keys comes in
+    subst (λ self. KeysFrom false self.events) (sym known.end-self)
+      (subst (λ events. KeysFrom false events) (sym after) made)
+
+pub events-impl-Parser-a-push-returns-clause-waits : events-impl-Parser-a-push-returns-clause-waits-goal {𝓁}
+events-impl-Parser-a-push-returns-clause-waits known =
+    let old = known.args.self.old.events in
+    let event : events-Event = record { kind = known.args.kind; encoding = known.args.encoding; span = known.args.span } in
+    let after : known.borrow-push.new ≡ old ++ [ event ] = known.push.ensures.value in
+    let step = waits_after (waiting_after false old) known.args.kind in
+    let made : waiting_after false (old ++ [ event ]) ≡ step = waiting_snoc false old event in
+    subst (λ self. waiting_after false self.events ≡ step) (sym known.end-self)
+      (subst (λ events. waiting_after false events ≡ step) (sym after) made)
+
+-- ---- The builder reads a key
+
+-- The events from `i` on start with the one at `i`.
+pub drop_at : (events : List events-Event) (i : ℕ) (event : events-Event)
+    → get_elem? events i ≡ some event → drop i events ≡ event ∷ drop (suc i) events
+drop_at [] _ event found = absurd (none-ne-some event found)
+drop_at (first ∷ rest) zero event found =
+    let same : first ≡ event = cc found in
+    ap (λ e. e ∷ rest) same
+drop_at (_ ∷ rest) (suc i) event found = drop_at rest i event found
+
+-- An event of kind `kind` is there.
+pub kind_found : (o : Option events-Event) (kind : events-EventKind)
+    → kind_of o ≡ some kind → (event : events-Event) × (o ≡ some event) × (event.kind ≡ kind)
+kind_found none kind missing = absurd (none-ne-some kind missing)
+kind_found (some event) kind is = (event, refl, cc is)
+
+-- The first solid event from `i` on is the one at `i`, unless that is white space.
+pub solid_found : (events : List events-Event) (i : ℕ) (kind : events-EventKind)
+    → kind_at events i ≡ some kind
+    → solid_from events i ≡ solid_step kind (solid_from events (suc i))
+solid_found events i kind is =
+    let found = kind_found (get_elem? events i) kind is in
+    ap first_solid (drop_at events i found.0 found.1)
+      ∙ ap (λ k. solid_step k (first_solid (drop (suc i) events))) found.2
+
+-- `more_key` saw a dot, maybe after white space.
+pub document-impl-Builder-a-more_key-returns-clause-dot_next :
+    document-impl-Builder-a-more_key-returns-clause-dot_next-goal {𝓁}
+document-impl-Builder-a-more_key-returns-clause-dot_next known taken =
+    let events = known.args.self.now.events.now in
+    let at = known.args.self.now.at in
+    let sep = types.events-EventKind.KeySep in
+    let ws = types.events-EventKind.Whitespace in
+    let plus0 : at + 0 ≡ at = omega in
+    let plus1 : at + 1 ≡ suc at = omega in
+    elim known.after-match-kind_ahead.branch [
+  | inl way ↦
+      let ahead : kind_at events (at + 0) ≡ some sep =
+          known.kind_ahead.ensures.kind sep (way.in-Some.is ∙ ap some way.in-KeySep.is) in
+      let here : kind_at events at ≡ some sep = subst (λ j. kind_at events j ≡ some sep) plus0 ahead in
+      solid_found events at sep here
+  | inr (inl way) ↦ elim way.after-match-kind_ahead-in-Whitespace-2.branch [
+      | inl inner ↦
+          let ahead : kind_at events (at + 0) ≡ some ws =
+              known.kind_ahead.ensures.kind ws (way.in-Some.is ∙ ap some way.in-Whitespace.is) in
+          let here : kind_at events at ≡ some ws = subst (λ j. kind_at events j ≡ some ws) plus0 ahead in
+          let next : kind_at events (at + 1) ≡ some sep =
+              way.kind_ahead-in-Whitespace.ensures.kind sep
+                (inner.in-Some-kind_ahead.is ∙ ap some inner.in-KeySep-kind_ahead.is) in
+          let after : kind_at events (suc at) ≡ some sep = subst (λ j. kind_at events j ≡ some sep) plus1 next in
+          solid_found events at ws here ∙ solid_found events (suc at) sep after
+      | inr inner ↦
+          let wrong : true ≡ false = sym taken ∙ way.value-is ∙ inner.value-is in
+          absurd (cc wrong)
+    ]
+  | inr (inr way) ↦
+      let wrong : true ≡ false = sym taken ∙ way.value-is in
+      absurd (cc wrong)
+]
+
+-- After `take (suc i)`, the waiting separator has moved by the event at `i`.
+pub waiting_take_suc : (waiting : Bool) (events : List events-Event) (i : ℕ) (kind : events-EventKind)
+    → kind_at events i ≡ some kind
+    → waiting_after waiting (take (suc i) events) ≡ waits_after (waiting_after waiting (take i events)) kind
+waiting_take_suc _ [] _ kind found = absurd (none-ne-some kind found)
+waiting_take_suc waiting (first ∷ _) zero _ found = ap (waits_after waiting) (cc found)
+waiting_take_suc waiting (first ∷ rest) (suc i) kind found =
+    waiting_take_suc (waits_after waiting first.kind) rest i kind found
+
+-- An event where a key is awaited may come there.
+pub keys_at : (waiting : Bool) (events : List events-Event) (i : ℕ) (kind : events-EventKind)
+    → KeysFrom waiting events
+    → kind_at events i ≡ some kind
+    → waiting_after waiting (take i events) ≡ true
+    → KeyComes kind
+keys_at _ [] _ kind _ found _ = absurd (none-ne-some kind found)
+keys_at _ (first ∷ _) zero kind keys found awaited = subst KeyComes (cc found) (keys.0 awaited)
+keys_at waiting (first ∷ rest) (suc i) kind keys found awaited =
+    keys_at (waits_after waiting first.kind) rest i kind keys.1 found awaited
+
+-- Where a dot comes next or a key is awaited, an event that is no key, dot or white
+-- space can't be.
+pub stray : (events : List events-Event) (at : ℕ) (kind : events-EventKind)
+    → kind_at events at ≡ some kind
+    → KeysFrom false events
+    → ((solid_from events at ≡ some types.events-EventKind.KeySep)
+        ⊎ (waiting_after false (take at events) ≡ true))
+    → (KeyComes kind → ⊥)
+    → (solid_step kind (solid_from events (suc at)) ≡ some types.events-EventKind.KeySep → ⊥)
+    → ⊥
+stray events at kind here keys way not_key not_dot = elim way [
+  | inl dot ↦ not_dot (sym (solid_found events at kind here) ∙ dot)
+  | inr awaited ↦ not_key (keys_at false events at kind keys here awaited)
+]
+
+-- `on_key`'s loop meets only keys, dots and white space.
+pub document-impl-Builder-a-on_key-unreachable!abort-allowed :
+    document-impl-Builder-a-on_key-unreachable!abort-allowed-goal {𝓁}
+document-impl-Builder-a-on_key-unreachable!abort-allowed known _ =
+    let inv = known.loop-self.invariant in
+    let events = known.loop-self.self.events.now in
+    let at = known.loop-self.self.at in
+    let event = known.in-Some.field-0 in
+    let here : kind_at events at ≡ some event.kind = known.next.ensures.kind event known.in-Some.is in
+    let keys : KeysFrom false events = inv.5.0 in
+    let way = inv.3 in
+    absurd (elim known.in_default.is [
+  | inl c ↦
+      stray events at types.events-EventKind.StdTableOpen (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inl c) ↦
+      stray events at types.events-EventKind.StdTableClose (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inl c)) ↦
+      stray events at types.events-EventKind.ArrayTableOpen (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inl c))) ↦
+      stray events at types.events-EventKind.ArrayTableClose (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inl c)))) ↦
+      stray events at types.events-EventKind.InlineTableOpen (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inl c))))) ↦
+      stray events at types.events-EventKind.InlineTableClose (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inr (inl c)))))) ↦
+      stray events at types.events-EventKind.ArrayOpen (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inr (inr (inl c))))))) ↦
+      stray events at types.events-EventKind.ArrayClose (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))) ↦
+      stray events at types.events-EventKind.KeyValSep (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))) ↦
+      stray events at types.events-EventKind.Scalar (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))))) ↦
+      stray events at types.events-EventKind.ValueSep (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))))) ↦
+      stray events at types.events-EventKind.Comment (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr c))))))))))) ↦
+      stray events at types.events-EventKind.Newline (here ∙ ap some c.is) keys way (λ x. x) (λ h. cc h)
+    ])
+
+-- And keeps its invariant: a dot comes next or a key is awaited.
+pub document-impl-Builder-a-on_key-loop-self-preserved :
+    document-impl-Builder-a-on_key-loop-self-preserved-goal {𝓁}
+document-impl-Builder-a-on_key-loop-self-preserved known =
+    let inv = known.loop-self.invariant in
+    let events = known.loop-self.self.events.now in
+    let at = known.loop-self.self.at in
+    let after = known.borrow-next.new in
+    let event = known.in-Some.field-0 in
+    let here : kind_at events at ≡ some event.kind = known.next.ensures.kind event known.in-Some.is in
+    let moved = known.next.ensures.some event known.in-Some.is in
+    let kept : after.events.now ≡ events = known.next.ensures.kept in
+    let stepped : after.at ≡ suc at = moved.0 ∙ omega in
+    let later : at ≤ after.at = omega only (stepped) in
+    let grows : known.args.self.old.at ≤ after.at = omega only (inv.0, later) in
+    let same : after.events.now ≡ known.args.self.old.events.now = kept ∙ inv.1 in
+    let nested : open_at after.events.now after.at ≡ nest_step (open_at events at) event.kind =
+        (known.next.ensures.nest event known.in-Some.is).0 in
+    let closed : KeysClosed after.events.now = subst KeysClosed (sym kept) inv.5 in
+    -- The position after the event, in terms of `events` and `suc at`.
+    let moved_to = λ (P : List events-Event → ℕ → Type 0) (made : P events (suc at)).
+        subst (λ es. P es after.at) (sym kept) (subst (λ j. P events j) (sym stepped) made) in
+    let open_same = λ (kind : events-EventKind) (is : event.kind ≡ kind) (fixed : nest_step (open_at events at) kind ≡ open_at events at).
+        nested ∙ ap (nest_step (open_at events at)) is ∙ fixed ∙ inv.2 in
+    elim known.match-kind.branch [
+  | inl way ↦
+      (grows, same, open_same types.events-EventKind.SimpleKey way.in-SimpleKey.is refl,
+       inl (way.more_key-in-SimpleKey.ensures.dot_next way.if-not-more_key.is),
+       λ _ none_now. cc (sym none_now ∙ way.current-is),
+       closed)
+  | inr (inl way) ↦
+      let sep = types.events-EventKind.KeySep in
+      let awaited : waiting_after false (take (suc at) events) ≡ true =
+          waiting_take_suc false events at sep (here ∙ ap some way.in-KeySep.is) in
+      (grows, same, open_same sep way.in-KeySep.is refl,
+       inr (moved_to (λ es j. waiting_after false (take j es) ≡ true) awaited),
+       λ unset none_now.
+         let both = way.close_key.ensures.closed way.in_ok-close_key.field-0 way.in_ok-close_key.is
+             (sym way.last-is ∙ unset) in
+         inv.4 both.1 both.0,
+       closed)
+  | inr (inr way) ↦
+      let ws = types.events-EventKind.Whitespace in
+      let blank : kind_at events at ≡ some ws = here ∙ ap some way.in-Whitespace.is in
+      (grows, same, open_same ws way.in-Whitespace.is refl,
+       elim inv.3 [
+         | inl dot ↦
+             inl (moved_to (λ es j. solid_from es j ≡ some types.events-EventKind.KeySep)
+                   (sym (solid_found events at ws blank) ∙ dot))
+         | inr awaited ↦
+             inr (moved_to (λ es j. waiting_after false (take j es) ≡ true)
+                   (waiting_take_suc false events at ws blank ∙ awaited))
+       ],
+       λ unset none_now. inv.4 (sym way.last-is ∙ unset) (sym way.current-is ∙ none_now),
+       closed)
+]

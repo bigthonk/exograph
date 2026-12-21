@@ -12,7 +12,7 @@ from Rattle.core.specs.Text.Str.Pattern use EndIs, NoneStarts
 from Rattle.core.specs.Text.Utf8 use IsFirst
 from std.Logic use inl, inr, ◌⊎◌
 from std.List use ◌++◌
-from native.List use take
+from native.List use drop, get_elem?, take
 use Rattle.exo_config_rt.types as types
 
 -- Defaults of a schema-2 file that omits the optional tables.
@@ -431,7 +431,7 @@ entry_natural (make_entry _ item) = item_natural item
 
 -- What `read` gives for the last entry of `entries` whose key is `name`, or `acc`
 -- when no entry has the key. (A table has each key once.)
-abbrev pub last_of : List ℕ → (EntryM → Option ℕ) → Option ℕ → Entries → Option ℕ
+abbrev pub last_of : {A : Type 0} → List ℕ → (EntryM → Option A) → Option A → Entries → Option A
 last_of _ _ acc entries_nil = acc
 last_of name read acc (entries_cons key entry rest) =
     last_of name read (cond (text_eq key name) (read entry) acc) rest
@@ -464,6 +464,27 @@ table_setting name field (make_table entries _ _ _) = last_of name (entry_settin
 abbrev pub or_default : Option ℕ → ℕ → ℕ
 or_default (Some found) _ = found
 or_default None fallback = fallback
+
+-- The string a value is, if it is one.
+abbrev pub value_string : ValueM → Option (List ℕ)
+value_string (VString text) = Some text
+value_string (VInteger _) = None
+value_string (VFloat _) = None
+value_string (VBoolean _) = None
+value_string (VDatetime _) = None
+value_string (VArray _) = None
+value_string (VTable _) = None
+
+abbrev pub item_string : ItemM → Option (List ℕ)
+item_string (make_item _ value) = value_string value
+
+abbrev pub entry_string : EntryM → Option (List ℕ)
+entry_string (make_entry _ item) = item_string item
+
+-- The string under the root table's key `name`: `None` when the key is missing or
+-- does not hold a string.
+abbrev pub table_string : List ℕ → TableM → Option (List ℕ)
+table_string name (make_table entries _ _ _) = last_of name entry_string None entries
 
 -- `text` holds no line feed.
 abbrev pub SingleLine : List ℕ → Type 0
@@ -513,3 +534,96 @@ Nested events depth = (open_after 0 events ≡ depth) × (depth ≤ 80) × NestB
 -- What the first `at` events leave open.
 abbrev pub open_at : List events-Event → ℕ → ℕ
 open_at events at = open_after 0 (take at events)
+
+-- ---- How keys end in the events
+
+-- Whether a key separator waits for its key after an event of `kind`, `waiting`
+-- before it: a separator starts to wait, white space keeps it waiting, and anything
+-- else ends it.
+abbrev pub waits_after : Bool → events-EventKind → Bool
+waits_after _ types.events-EventKind.StdTableOpen = false
+waits_after _ types.events-EventKind.StdTableClose = false
+waits_after _ types.events-EventKind.ArrayTableOpen = false
+waits_after _ types.events-EventKind.ArrayTableClose = false
+waits_after _ types.events-EventKind.InlineTableOpen = false
+waits_after _ types.events-EventKind.InlineTableClose = false
+waits_after _ types.events-EventKind.ArrayOpen = false
+waits_after _ types.events-EventKind.ArrayClose = false
+waits_after _ types.events-EventKind.SimpleKey = false
+waits_after _ types.events-EventKind.KeySep = true
+waits_after _ types.events-EventKind.KeyValSep = false
+waits_after _ types.events-EventKind.Scalar = false
+waits_after _ types.events-EventKind.ValueSep = false
+waits_after waiting types.events-EventKind.Whitespace = waiting
+waits_after _ types.events-EventKind.Comment = false
+waits_after _ types.events-EventKind.Newline = false
+
+-- What may come while a separator waits: its key, or white space before it.
+abbrev pub KeyComes : events-EventKind → Type 0
+KeyComes types.events-EventKind.StdTableOpen = ⊥
+KeyComes types.events-EventKind.StdTableClose = ⊥
+KeyComes types.events-EventKind.ArrayTableOpen = ⊥
+KeyComes types.events-EventKind.ArrayTableClose = ⊥
+KeyComes types.events-EventKind.InlineTableOpen = ⊥
+KeyComes types.events-EventKind.InlineTableClose = ⊥
+KeyComes types.events-EventKind.ArrayOpen = ⊥
+KeyComes types.events-EventKind.ArrayClose = ⊥
+KeyComes types.events-EventKind.SimpleKey = ⊤
+KeyComes types.events-EventKind.KeySep = ⊥
+KeyComes types.events-EventKind.KeyValSep = ⊥
+KeyComes types.events-EventKind.Scalar = ⊥
+KeyComes types.events-EventKind.ValueSep = ⊥
+KeyComes types.events-EventKind.Whitespace = ⊤
+KeyComes types.events-EventKind.Comment = ⊥
+KeyComes types.events-EventKind.Newline = ⊥
+
+-- Whether a separator waits after `events`, `waiting` before them.
+abbrev pub waiting_after : Bool → List events-Event → Bool
+waiting_after waiting [] = waiting
+waiting_after waiting (event ∷ rest) = waiting_after (waits_after waiting event.kind) rest
+
+-- While a separator waits, only its key or white space comes.
+abbrev pub KeysFrom : Bool → List events-Event → Type 0
+KeysFrom _ [] = ⊤
+KeysFrom waiting (event ∷ rest) =
+    (waiting ≡ true → KeyComes event.kind) × KeysFrom (waits_after waiting event.kind) rest
+
+-- The contract of `parse_events` on keys: past white space, every key separator is
+-- followed by a key, and none waits at the end.
+abbrev pub KeysClosed : List events-Event → Type 0
+KeysClosed events = KeysFrom false events × (waiting_after false events ≡ false)
+
+-- The kind of the first event of `events` that is not white space.
+abbrev pub solid_step : events-EventKind → Option events-EventKind → Option events-EventKind
+solid_step types.events-EventKind.StdTableOpen _ = Some types.events-EventKind.StdTableOpen
+solid_step types.events-EventKind.StdTableClose _ = Some types.events-EventKind.StdTableClose
+solid_step types.events-EventKind.ArrayTableOpen _ = Some types.events-EventKind.ArrayTableOpen
+solid_step types.events-EventKind.ArrayTableClose _ = Some types.events-EventKind.ArrayTableClose
+solid_step types.events-EventKind.InlineTableOpen _ = Some types.events-EventKind.InlineTableOpen
+solid_step types.events-EventKind.InlineTableClose _ = Some types.events-EventKind.InlineTableClose
+solid_step types.events-EventKind.ArrayOpen _ = Some types.events-EventKind.ArrayOpen
+solid_step types.events-EventKind.ArrayClose _ = Some types.events-EventKind.ArrayClose
+solid_step types.events-EventKind.SimpleKey _ = Some types.events-EventKind.SimpleKey
+solid_step types.events-EventKind.KeySep _ = Some types.events-EventKind.KeySep
+solid_step types.events-EventKind.KeyValSep _ = Some types.events-EventKind.KeyValSep
+solid_step types.events-EventKind.Scalar _ = Some types.events-EventKind.Scalar
+solid_step types.events-EventKind.ValueSep _ = Some types.events-EventKind.ValueSep
+solid_step types.events-EventKind.Whitespace later = later
+solid_step types.events-EventKind.Comment _ = Some types.events-EventKind.Comment
+solid_step types.events-EventKind.Newline _ = Some types.events-EventKind.Newline
+
+abbrev pub first_solid : List events-Event → Option events-EventKind
+first_solid [] = None
+first_solid (event ∷ rest) = solid_step event.kind (first_solid rest)
+
+-- The kind of the event at `i`, if any.
+abbrev pub kind_of : Option events-Event → Option events-EventKind
+kind_of None = None
+kind_of (Some event) = Some event.kind
+
+abbrev pub kind_at : List events-Event → ℕ → Option events-EventKind
+kind_at events i = kind_of (get_elem? events i)
+
+-- The kind of the first event from `at` on that is not white space.
+abbrev pub solid_from : List events-Event → ℕ → Option events-EventKind
+solid_from events at = first_solid (drop at events)

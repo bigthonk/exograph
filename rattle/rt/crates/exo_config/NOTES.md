@@ -51,6 +51,23 @@ the tests theorem. No goal uses `proved = False`.
   `depth + 1 ≤ open_at events at ≤ 80`, which makes `depth < 80` a theorem, so
   they have no depth check. Their loops keep `depth + 1 ≤ open_at`, and they
   return with `depth ≤ open_at`. `on_key` leaves `open_at` as it found it.
+- **The shape of keys, from the parser to the builder.** `parse_events` ensures
+  `specs.KeysClosed events`: past white space, every `KeySep` is followed by a
+  `SimpleKey`, and the events do not end waiting for one (`KeysFrom`,
+  `waiting_after`, `waits_after` and `KeyComes` in `specs/Lib.antt`). Every
+  `&mut self` method of the event parser keeps it: `push` and `plain` keep
+  `KeysFrom false` when what they push may come where it does and move the
+  waiting flag by its step (`proofs/Keys.antt`), `simple_key` ends the wait,
+  `key_sep` and `key_after_dot` start and end it, and the rest keep
+  `KeysClosed`. The builder carries it as the ghost field `Builder::keys`.
+  `more_key` ensures (`dot_next`) that a `KeySep` comes next, past white space
+  (`solid_from`), and `Builder::next` names the kind of the event it read
+  (`kind_at`). `on_key`'s loop keeps "a dot comes next, or a key is awaited",
+  so the event it reads is a key, a dot or white space; its other arm is
+  `unreachable!()` and proved so (`proofs/Keys.antt`). The loop also keeps that
+  `current` or `last` holds a key, and `close_key` ensures (`closed`) that
+  `last` is empty after it only if both were, so the `None` arm after the loop is
+  `unreachable!()` too.
 - **Defaults, on the functions that apply them.** `default_max_text_bytes`,
   `default_poll_seconds` and `default_commit_seconds` each ensure
   `result ≡ elim value [ Some found ↦ found | None ↦ specs.default_… ]`. A present
@@ -104,7 +121,12 @@ the tests theorem. No goal uses `proved = False`.
   ensures (`read`) that `config.document.1` is within `TABLE_DEPTH_LIMIT`, that
   an unset `[index]`, `[fetch]` or `[hosted]` in it gives the default, and that
   `config.principal` is the string under its `organisation` key
-  (`specs.TableString`). That last fact is carried by `read_string` (`ensures
+  (`specs.TableString`). It also ensures (`named`) that the key is there:
+  `table_string organisation_key config.document.1 ≡ Some config.principal`,
+  the last `organisation` entry's string, a fold over the root's entries like
+  `table_setting`. `read_string` ensures `found` (`item_string item ≡ Some
+  text`) and `read_config`'s loop carries the fold (`settings`).
+  The `TableString` fact is carried by `read_string` (`ensures
   string`), a fifth part of `read_config`'s loop invariant, `single_line`
   (`ensures given`), and `proofs/Read.antt`. Two clauses are about the output
   only: `specs.SingleLine config.principal` (no line feed, from `single_line`'s `line`
@@ -272,18 +294,6 @@ No goal uses `proved = False`. These are things the contracts do not say:
   table `document::parse` returned for the text, but no spec says which table a
   text parses to (there is no TOML grammar in `specs/`). The differential tests
   compare that table with the twin's on the corpus.
-- **`on_key`'s `None` arm is argued, not proved.** After `close_key` there is
-  always a last key, since `current` held the first one, but `close_key` has no
-  contract that says so; the arm returns a "recursion limit" error.
-- **That the `organisation` key is present is implied, not stated.** The `read`
-  clause holds for every `name` with `TableString organisation_key name`, and
-  that premise holds for every `name` when the key is absent, so two different
-  names make it say the key is there. A separate presence clause would be easier for callers.
-- **`on_key` steps back over an event that is not part of a key.** Inside keys
-  the event parser emits only `SimpleKey`, `KeySep` and `Whitespace`, so on its
-  events this never happens and the builder reads what it read before. It lets
-  `on_key` leave the nesting count unchanged. No contract of `parse_events` states
-  the shape of a key; the corpus and the differential tests cover keys.
 
 ## Library gaps
 
