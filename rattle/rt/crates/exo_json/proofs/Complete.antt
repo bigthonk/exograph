@@ -1,0 +1,1659 @@
+-- The parser accepts every text the nesting grammar of specs/Lib.antt ("Nesting") allows.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Complete ⦃this_target : ThisTarget⦄ where
+
+use Rattle.exo_json_rt.crate.needs as needs
+from Rattle.exo_json_rt.specs use is_ws, skip_ws, starts_with, digit_count, is_digit, hex4_of, hex_digit, byte_at, is_low, is_high,
+    unicode_text, escape_text, short_escape, is_plain, plain_count, run_of, StrBody, str_end, str_run, str_escape, AllPlain,
+    StopsPlain, int_len, frac_len, exp_len, exp_sign, int_repr, whole_repr, digits_value, float_repr, f64_text, number_text, number_parts
+from native.List use length, drop, get_elem?, take, take-append-drop, take-length, drop-drop, get_elem?-eq-none
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at, at_bound
+from RattleIeee.Float use Float as F64
+from Rattle.exo_json_rt.types use number-Repr as Repr
+from Rattle.exo_json_rt.crate.proofs.RoundTrip use assoc3
+from Rattle.exo_json_rt.crate.proofs.Parsing use drop-cons, parse-digits-returns-then-byte-gt57-clause-counts,
+    parse-escape-returns-then-byte-eq117-clause-reads, parse-escape-returns-clause-reads,
+    number-split, digits-run, number-run, parse-number-returns-in-Some-clause-reads, parse-number-returns-clause-reads
+from Rattle.core.specs.Text.Utf8 use IsUtf8, AreScalars, encode_all, encode, IsScalar
+from std.Bool use ◌&&◌
+from std.Option use Option-elim
+from RattleTyping.Scalars use IsNoneOf, int_sort, key_value
+from Rattle.exo_json_rt.crate.proofs.Parsing use plain-split, run-step
+from Rattle.exo_json_rt.crate.proofs.RoundTrip use split-unique
+from Rattle.exo_json_rt.specs use KeyColon, Within, ItemsAfter, FieldsAfter, Fits, Pending, Expects, Next, is_close,
+    in_null, in_true, in_false, in_number, in_string, in_empty_array, in_array, in_empty_object, in_object,
+    items_close, items_more, fields_close, fields_more
+from Rattle.exo_json_rt.crate.proofs.RoundTrip use no-number
+from Rattle.exo_json_rt.crate.proofs.Parsing use ws-idem, push-reverse
+from Rattle.exo_json_rt.types use parse-Begun as Begun, value-Value as Value, Opened, Keyed, Whole, parse-Frame as Frame, Items, Fields
+from native.List use length-append
+from std.List use reverse, reverse-append
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_empty
+from std.List use append_assoc, append-nil
+from Rattle.exo_json_rt.specs use pair_text
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from native.List use take-add, drop-take
+from native.Bool use eqb, ltb, leb
+from std.Bool use Bool, cond, false, true, ◌||◌
+from RattleGenerated.Prelude use Option, Some, None, inl, inr, ◌⊎◌, Ok, Err, ⊤
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+
+-- ---- Lists
+
+pub cancel : (p a b : List ℕ) → p ++ a ≡ p ++ b → a ≡ b
+cancel [] a b e = e
+cancel (x ∷ p) a b e = cancel p a b (cc e)
+
+pub past-end : (list : List ℕ) (i : ℕ) {x : ℕ} → length list ≤ i → get_elem? list i ≡ Some x → ⊥
+past-end list i {x} beyond found = absurd (cc (sym found ∙ get_elem?-eq-none list beyond))
+
+pub drop-get : (list : List ℕ) (i k : ℕ) → get_elem? (drop i list) k ≡ get_elem? list (i + k)
+drop-get list zero k = let e : k ≡ zero + k = omega in ap (λ j. get_elem? list j) e
+drop-get [] (suc i) k = refl
+drop-get (x ∷ xs) (suc i) k = let e : suc (i + k) ≡ suc i + k = omega in drop-get xs i k ∙ ap (λ j. get_elem? (x ∷ xs) j) e
+
+-- ---- Literals
+
+pub parse-literal-returns-then-bytes-word-clause-lands {𝓁} : needs.parse-literal-returns-then-bytes-word-clause-lands-goal {𝓁}
+parse-literal-returns-then-bytes-word-clause-lands known rest at =
+    let bytes = known.args.bytes.now in
+    let word = known.args.word.now in
+    let pos = known.args.pos in
+    let i = known.loop-index.index in
+    let inv = known.loop-index.invariant in
+    let e1 : take i word ++ drop (pos + i) bytes ≡ take i word ++ (drop i word ++ rest) =
+      sym inv.2 ∙ at ∙ ap (λ x. x ++ rest) (sym (take-append-drop i word)) ∙ assoc3 (take i word) (drop i word) rest in
+    let e2 = cancel (take i word) _ _ e1 in
+    let here : get_elem? bytes (pos + i) ≡ Some known.element-bytes.value = rw (sym known.at.is) known.element-bytes.is in
+    let e3 : known.element-bytes.value ∷ drop (suc (pos + i)) bytes ≡ (known.element-word.value ∷ drop (suc i) word) ++ rest =
+      sym (drop_at bytes (pos + i) here) ∙ e2 ∙ ap (λ x. x ++ rest) (drop_at word i known.element-word.is) in
+    let same : known.element-bytes.value ≡ known.element-word.value = cc e3 in
+    absurd (known.if-bytes-word.is same)
+
+pub parse-literal-returns-clause-lands {𝓁} : needs.parse-literal-returns-clause-lands-goal {𝓁}
+parse-literal-returns-clause-lands known rest at =
+    let bytes = known.args.bytes.now in
+    let word = known.args.word.now in
+    let pos = known.args.pos in
+    let inv = known.loop-index.invariant in
+    let whole : known.loop-index.index ≡ length word = omega only (inv.1, known.loop-index-test.is, known.len.ensures.value) in
+    let e1 : word ++ drop (pos + length word) bytes ≡ word ++ rest =
+      ap (λ t. t ++ drop (pos + length word) bytes) (sym (take-length word))
+        ∙ subst (λ k. take k word ++ drop (pos + k) bytes ≡ drop pos bytes) whole (sym inv.2) ∙ at in
+    let e2 = cancel word _ _ e1 in
+    (_, refl, ap (λ k. drop (pos + k) bytes) known.len-3.ensures.value ∙ e2)
+
+-- ---- Hex digits
+
+pub parse-expect_low_half-returns-then-pos-len-clause-lands {𝓁} : needs.parse-expect_low_half-returns-then-pos-len-clause-lands-goal {𝓁}
+parse-expect_low_half-returns-then-pos-len-clause-lands known at =
+    absurd (past-end known.args.bytes.now known.args.pos (omega only (known.len.ensures.value, known.if-pos-len.is)) at)
+
+pub parse-hex_at-returns-then-pos-len-clause-lands {𝓁} : needs.parse-hex_at-returns-then-pos-len-clause-lands-goal {𝓁}
+parse-hex_at-returns-then-pos-len-clause-lands known byte digit at _ =
+    absurd (past-end known.args.bytes.now known.args.pos (omega only (known.len.ensures.value, known.if-pos-len.is)) at)
+
+abbrev Hex4 : List ℕ → ℕ → ℕ → Type 0
+Hex4 bytes pos code = (a b c d xa xb xc xd : ℕ)
+    × (byte_at bytes pos ≡ Some a) × (hex_digit a ≡ Some xa)
+    × (byte_at bytes (pos + 1) ≡ Some b) × (hex_digit b ≡ Some xb)
+    × (byte_at bytes (pos + 2) ≡ Some c) × (hex_digit c ≡ Some xc)
+    × (byte_at bytes (pos + 3) ≡ Some d) × (hex_digit d ≡ Some xd)
+    × (code ≡ xa * 4096 + xb * 256 + xc * 16 + xd)
+
+pub hex4-at : (bytes : List ℕ) (pos code a b c d : ℕ) (t : List ℕ) (oa ob oc od : Option ℕ)
+    → drop pos bytes ≡ a ∷ b ∷ c ∷ d ∷ t → hex_digit a ≡ oa → hex_digit b ≡ ob → hex_digit c ≡ oc → hex_digit d ≡ od
+    → hex4_of (drop pos bytes) ≡ Some code → Hex4 bytes pos code
+unfolding std.Option.Option-elim
+hex4-at bytes pos code a b c d t None _ _ _ is ea _ _ _ h =
+    let none : hex4_of (drop pos bytes) ≡ None = rw is (rw ea refl) in absurd (cc (sym h ∙ none))
+hex4-at bytes pos code a b c d t (Some _) None _ _ is ea eb _ _ h =
+    let none : hex4_of (drop pos bytes) ≡ None = rw is (rw ea (rw eb refl)) in absurd (cc (sym h ∙ none))
+hex4-at bytes pos code a b c d t (Some _) (Some _) None _ is ea eb ec _ h =
+    let none : hex4_of (drop pos bytes) ≡ None = rw is (rw ea (rw eb (rw ec refl))) in absurd (cc (sym h ∙ none))
+hex4-at bytes pos code a b c d t (Some _) (Some _) (Some _) None is ea eb ec ed h =
+    let none : hex4_of (drop pos bytes) ≡ None = rw is (rw ea (rw eb (rw ec (rw ed refl)))) in absurd (cc (sym h ∙ none))
+hex4-at bytes pos code a b c d t (Some xa) (Some xb) (Some xc) (Some xd) is ea eb ec ed h =
+    let v : hex4_of (drop pos bytes) ≡ Some (xa * 4096 + xb * 256 + xc * 16 + xd) = rw is (rw ea (rw eb (rw ec (rw ed refl)))) in
+    let got : Some code ≡ Some (xa * 4096 + xb * 256 + xc * 16 + xd) = sym h ∙ v in
+    let at : (k : ℕ) → get_elem? bytes (pos + k) ≡ get_elem? (a ∷ b ∷ c ∷ d ∷ t) k = λ k. sym (drop-get bytes pos k) ∙ ap (λ l. get_elem? l k) is in
+    let p0 : pos ≡ pos + 0 = omega in
+    let a0 : get_elem? bytes pos ≡ Some a = ap (λ j. get_elem? bytes j) p0 ∙ at 0 in
+    (a, b, c, d, xa, xb, xc, xd, a0, ea,
+     at 1, eb, at 2, ec, at 3, ed, cc got)
+
+pub hex4-parts : (bytes : List ℕ) (pos code : ℕ) → hex4_of (drop pos bytes) ≡ Some code → Hex4 bytes pos code
+hex4-parts bytes pos code h = split (drop pos bytes) refl
+  where
+    split : (l : List ℕ) → drop pos bytes ≡ l → Hex4 bytes pos code
+    split (a ∷ b ∷ c ∷ d ∷ t) is = hex4-at bytes pos code a b c d t _ _ _ _ is refl refl refl refl h
+    split [] is = let none : hex4_of (drop pos bytes) ≡ None = rw is refl in absurd (cc (sym h ∙ none))
+    split (_ ∷ []) is = let none : hex4_of (drop pos bytes) ≡ None = rw is refl in absurd (cc (sym h ∙ none))
+    split (_ ∷ _ ∷ []) is = let none : hex4_of (drop pos bytes) ≡ None = rw is refl in absurd (cc (sym h ∙ none))
+    split (_ ∷ _ ∷ _ ∷ []) is = let none : hex4_of (drop pos bytes) ≡ None = rw is refl in absurd (cc (sym h ∙ none))
+
+pub parse-hex4-returns-in_err-a-clause-lands {𝓁} : needs.parse-hex4-returns-in_err-a-clause-lands-goal {𝓁}
+parse-hex4-returns-in_err-a-clause-lands known code h =
+    let p = hex4-parts known.args.bytes.now known.args.pos code h in
+    let ok = known.hex_at-a.ensures.lands p.0 p.4 p.8 p.9 in
+    absurd (cc (sym known.in_err-a.is ∙ ok))
+
+pub parse-hex4-returns-in_err-b-clause-lands {𝓁} : needs.parse-hex4-returns-in_err-b-clause-lands-goal {𝓁}
+parse-hex4-returns-in_err-b-clause-lands known code h =
+    let p = hex4-parts known.args.bytes.now known.args.pos code h in
+    let ok = known.hex_at-b.ensures.lands p.1 p.5 p.10 p.11 in
+    absurd (cc (sym known.in_err-b.is ∙ ok))
+
+pub parse-hex4-returns-in_err-c-clause-lands {𝓁} : needs.parse-hex4-returns-in_err-c-clause-lands-goal {𝓁}
+parse-hex4-returns-in_err-c-clause-lands known code h =
+    let p = hex4-parts known.args.bytes.now known.args.pos code h in
+    let ok = known.hex_at-c.ensures.lands p.2 p.6 p.12 p.13 in
+    absurd (cc (sym known.in_err-c.is ∙ ok))
+
+pub parse-hex4-returns-in_err-d-clause-lands {𝓁} : needs.parse-hex4-returns-in_err-d-clause-lands-goal {𝓁}
+parse-hex4-returns-in_err-d-clause-lands known code h =
+    let p = hex4-parts known.args.bytes.now known.args.pos code h in
+    let ok = known.hex_at-d.ensures.lands p.3 p.7 p.14 p.15 in
+    absurd (cc (sym known.in_err-d.is ∙ ok))
+
+pub parse-hex4-returns-clause-lands {𝓁} : needs.parse-hex4-returns-clause-lands-goal {𝓁}
+parse-hex4-returns-clause-lands known code h =
+    let p = hex4-parts known.args.bytes.now known.args.pos code h in
+    let fa : known.in_ok-a.field-0 ≡ p.4 = cc (sym known.in_ok-a.is ∙ known.hex_at-a.ensures.lands p.0 p.4 p.8 p.9) in
+    let fb : known.in_ok-b.field-0 ≡ p.5 = cc (sym known.in_ok-b.is ∙ known.hex_at-b.ensures.lands p.1 p.5 p.10 p.11) in
+    let fc : known.in_ok-c.field-0 ≡ p.6 = cc (sym known.in_ok-c.is ∙ known.hex_at-c.ensures.lands p.2 p.6 p.12 p.13) in
+    let fd : known.in_ok-d.field-0 ≡ p.7 = cc (sym known.in_ok-d.is ∙ known.hex_at-d.ensures.lands p.3 p.7 p.14 p.15) in
+    ap (λ n. Ok (n , known.args.pos + 4)) (omega only (fa, fb, fc, fd, p.16))
+
+-- ---- Numbers
+
+pub frac-some : (text : List ℕ) (len : ℕ) (more : Bool) → starts_with 46 text ≡ true → ltb 0 (digit_count (drop 1 text)) ≡ more
+    → frac_len text ≡ Some len → (0 < digit_count (drop 1 text)) × (len ≡ 1 + digit_count (drop 1 text))
+frac-some text len true point is h =
+    let v : frac_len text ≡ Some (1 + digit_count (drop 1 text)) = rw point (rw is refl) in (grind only is, cc (sym h ∙ v))
+frac-some text len false point is h = let v : frac_len text ≡ None = rw point (rw is refl) in absurd (cc (sym h ∙ v))
+
+pub exp-some : (text : List ℕ) (len : ℕ) (more : Bool) → (starts_with 101 text || starts_with 69 text) ≡ true
+    → ltb 0 (digit_count (drop (1 + exp_sign (drop 1 text)) text)) ≡ more → exp_len text ≡ Some len
+    → (0 < digit_count (drop (1 + exp_sign (drop 1 text)) text))
+      × (len ≡ 1 + exp_sign (drop 1 text) + digit_count (drop (1 + exp_sign (drop 1 text)) text))
+exp-some text len true mark is h =
+    let v : exp_len text ≡ Some (1 + exp_sign (drop 1 text) + digit_count (drop (1 + exp_sign (drop 1 text)) text)) = rw mark (rw is refl) in
+    (grind only is, cc (sym h ∙ v))
+exp-some text len false mark is h = let v : exp_len text ≡ None = rw mark (rw is refl) in absurd (cc (sym h ∙ v))
+
+pub parse-integer_part-returns-then-is_digit_at-clause-lands {𝓁} : needs.parse-integer_part-returns-then-is_digit_at-clause-lands-goal {𝓁}
+parse-integer_part-returns-then-is_digit_at-clause-lands known len h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let lead : starts_with 48 (drop pos bytes) ≡ true = sym known.is_at.ensures.starts ∙ known.if-is_at.is in
+    let more : ltb 0 (digit_count (drop 1 (drop pos bytes))) ≡ true =
+      rw (drop-drop 1 pos bytes) (sym known.is_digit_at.ensures.starts ∙ known.if-is_digit_at.is) in
+    let none : int_len (drop pos bytes) ≡ None = rw lead (rw more refl) in
+    absurd (cc (sym h ∙ none))
+
+pub parse-fraction_part-returns-then-is_at-clause-lands {𝓁} : needs.parse-fraction_part-returns-then-is_at-clause-lands-goal {𝓁}
+parse-fraction_part-returns-then-is_at-clause-lands known len h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let point : starts_with 46 (drop pos bytes) ≡ true = sym known.is_at.ensures.starts ∙ known.if-is_at.is in
+    let f = frac-some (drop pos bytes) len _ point refl h in
+    let shift : drop 1 (drop pos bytes) ≡ drop (pos + 1) bytes = drop-drop 1 pos bytes in
+    let some : 0 < digit_count (drop (pos + 1) bytes) = rw (sym shift) f.0 in
+    let got = known.digits.ensures.lands some in
+    got ∙ ap (λ n. Ok n) (omega only (f.1, ap digit_count shift))
+
+pub parse-exponent_part-returns-clause-lands {𝓁} : needs.parse-exponent_part-returns-clause-lands-goal {𝓁}
+parse-exponent_part-returns-clause-lands known len h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let sign = known.after-if-plus.sign in
+    let mark : (starts_with 101 (drop pos bytes) || starts_with 69 (drop pos bytes)) ≡ true =
+      elim known.after-if-small-3.branch [
+        inl w ↦ rw (sym known.is_at-small.ensures.starts ∙ w.if-small.is) refl
+      | inr w ↦ rw (sym known.is_at-small.ensures.starts ∙ w.if-small.is) (rw (sym known.is_at-large.ensures.starts ∙ w.if-large.is) refl) ] in
+    let signed : exp_sign (drop (pos + 1) bytes) ≡ sign = elim known.after-if-plus.branch [
+        inl w ↦ rw w.sign-is (elim w.after-if-plus-2.branch [
+            inl v ↦ rw (sym known.is_at-plus.ensures.starts ∙ v.if-plus.is) refl
+          | inr v ↦ rw (sym known.is_at-plus.ensures.starts ∙ v.if-plus.is) (rw (sym known.is_at-minus.ensures.starts ∙ v.if-minus.is) refl) ])
+      | inr w ↦ rw w.sign-is (rw (sym known.is_at-plus.ensures.starts ∙ w.if-plus.is) (rw (sym known.is_at-minus.ensures.starts ∙ w.if-minus.is) refl)) ] in
+    let sign1 : exp_sign (drop 1 (drop pos bytes)) ≡ sign = rw (drop-drop 1 pos bytes) signed in
+    let f = exp-some (drop pos bytes) len _ mark refl h in
+    let shift : drop (1 + sign) (drop pos bytes) ≡ drop (pos + 1 + sign) bytes =
+      drop-drop (1 + sign) pos bytes ∙ ap (λ k. drop k bytes) (omega) in
+    let count : digit_count (drop (1 + exp_sign (drop 1 (drop pos bytes))) (drop pos bytes)) ≡ digit_count (drop (pos + 1 + sign) bytes) =
+      rw sign1 (ap digit_count shift) in
+    let some : 0 < digit_count (drop (pos + 1 + sign) bytes) = omega only (f.0, count) in
+    let got = known.digits.ensures.lands some in
+    got ∙ ap (λ n. Ok n) (omega only (f.1, count, sign1))
+
+pub parse-digits-returns-then-byte-gt57-clause-lands {𝓁} : needs.parse-digits-returns-then-byte-gt57-clause-lands-goal {𝓁}
+parse-digits-returns-then-byte-gt57-clause-lands known _ =
+    ap (λ n. Ok n) (parse-digits-returns-then-byte-gt57-clause-counts known known.loop-at.at refl)
+
+pub float-none : (t : List ℕ) (o : Option F64) → f64_text t ≡ o → ((x : F64) → f64_text t ≡ Some x → ⊥)
+    → (repr : Repr) → float_repr t ≡ Some repr → ⊥
+unfolding std.Option.Option-elim
+float-none t None is _ repr h = let none : float_repr t ≡ None = rw is refl in absurd (cc (sym h ∙ none))
+float-none t (Some x) is never _ _ = absurd (never x is)
+
+pub parse-float_of-returns-in-Err-2-clause-lands {𝓁} : needs.parse-float_of-returns-in-Err-2-clause-lands-goal {𝓁}
+parse-float_of-returns-in-Err-2-clause-lands known repr _ h =
+    let run = run_of known.args.bytes.now known.args.start known.args.end in
+    let slice : known.index.result.now ≡ run = known.index.ensures.value in
+    let checked = rw known.in-Ok.is at known.from_utf8.ensures.value in
+    let text : known.in-Ok.field-0.now ≡ run = checked.1 ∙ slice in
+    let never : (x : F64) → f64_text run ≡ Some x → ⊥ = λ x read.
+      let read2 : f64_text known.in-Ok.field-0.now ≡ Some x = subst (λ t. f64_text t ≡ Some x) (sym text) read in
+      absurd (cc (sym known.in-Err-parse.is ∙ (known.parse.ensures.value x).1 read2)) in
+    absurd (float-none run _ refl never repr h)
+
+pub parse-float_of-returns-clause-lands {𝓁} : needs.parse-float_of-returns-clause-lands-goal {𝓁}
+unfolding std.Option.Option-elim
+parse-float_of-returns-clause-lands known repr _ h =
+    let run = run_of known.args.bytes.now known.args.start known.args.end in
+    let slice : known.index.result.now ≡ run = known.index.ensures.value in
+    let checked = rw known.in-Ok.is at known.from_utf8.ensures.value in
+    let text : known.in-Ok.field-0.now ≡ run = checked.1 ∙ slice in
+    let x = known.in-Ok-parse.field-0 in
+    let read : f64_text known.in-Ok.field-0.now ≡ Some x = (known.parse.ensures.value x).0 known.in-Ok-parse.is in
+    let read2 : f64_text run ≡ Some x = subst (λ t. f64_text t ≡ Some x) text read in
+    elim known.match-from_f64.branch [
+      inl w ↦ (w.in-Some.field-0, w.value-is)
+    | inr w ↦
+        let inf = known.from_f64.ensures.infinite w.in-None.is in
+        let none : float_repr run ≡ None = rw read2 (rw inf refl) in
+        absurd (cc (sym h ∙ none)) ]
+
+-- ---- A number's text is ASCII, so UTF-8
+
+abbrev Ascii : List ℕ → Type 0
+Ascii [] = ⊤
+Ascii (b ∷ rest) = (b < 128) × Ascii rest
+
+pub ascii-append : (a b : List ℕ) → Ascii a → Ascii b → Ascii (a ++ b)
+ascii-append [] b _ y = y
+ascii-append (x ∷ a) b h y = (h.0, ascii-append a b h.1 y)
+
+pub ascii-scalars : (l : List ℕ) → Ascii l → AreScalars l
+ascii-scalars [] _ = tt
+ascii-scalars (b ∷ r) h = (inl (omega only h.0), ascii-scalars r h.1)
+
+pub ascii-encode : (l : List ℕ) → Ascii l → encode_all l ≡ l
+ascii-encode [] _ = refl
+ascii-encode (b ∷ r) h = ap (λ x. x ++ encode_all r) (encode_ascii (omega only h.0)) ∙ ap (λ t. b ∷ t) (ascii-encode r h.1)
+
+pub ascii-utf8 : (l : List ℕ) → Ascii l → IsUtf8 l
+ascii-utf8 l h = (l, ascii-scalars l h, sym (ascii-encode l h))
+
+pub take1 : (t : List ℕ) → ((x : ℕ) (r : List ℕ) → t ≡ x ∷ r → x < 128) → Ascii (take 1 t)
+take1 [] _ = tt
+take1 (x ∷ r) k = (k x r refl, tt)
+
+pub starts-ascii : (t : List ℕ) (c : ℕ) → c < 128 → starts_with c t ≡ true → Ascii (take 1 t)
+starts-ascii t c small st = take1 t (λ x r e.
+    let s1 : eqb x c ≡ true = subst (λ l. starts_with c l ≡ true) e st in grind only (s1, small))
+
+pub digits-ascii-at : (b : ℕ) (r : List ℕ) (d : Bool) → is_digit b ≡ d → Ascii (take (digit_count r) r)
+    → Ascii (take (digit_count (b ∷ r)) (b ∷ r))
+digits-ascii-at b r true is rest = rw is (grind only is, rest)
+digits-ascii-at b r false is _ = rw is tt
+
+pub digits-ascii : (l : List ℕ) → Ascii (take (digit_count l) l)
+digits-ascii [] = tt
+digits-ascii (b ∷ r) = digits-ascii-at b r (is_digit b) refl (digits-ascii r)
+
+pub int-ascii : (t : List ℕ) (il : ℕ) (z w m : Bool) → starts_with 48 t ≡ z → ltb 0 (digit_count (drop 1 t)) ≡ w
+    → ltb 0 (digit_count t) ≡ m → int_len t ≡ Some il → Ascii (take il t)
+int-ascii t il true true _ ez ew _ h = let v : int_len t ≡ None = rw ez (rw ew refl) in absurd (cc (sym h ∙ v))
+int-ascii t il true false _ ez ew _ h =
+    let v : int_len t ≡ Some 1 = rw ez (rw ew refl) in
+    let one : il ≡ 1 = cc (sym h ∙ v) in
+    subst (λ k. Ascii (take k t)) (sym one) (starts-ascii t 48 (omega) ez)
+int-ascii t il false _ true ez _ em h =
+    let v : int_len t ≡ Some (digit_count t) = rw ez (rw em refl) in
+    let same : il ≡ digit_count t = cc (sym h ∙ v) in
+    subst (λ k. Ascii (take k t)) (sym same) (digits-ascii t)
+int-ascii t il false _ false ez _ em h = let v : int_len t ≡ None = rw ez (rw em refl) in absurd (cc (sym h ∙ v))
+
+pub frac-ascii : (t : List ℕ) (fl : ℕ) (p m : Bool) → starts_with 46 t ≡ p → ltb 0 (digit_count (drop 1 t)) ≡ m
+    → frac_len t ≡ Some fl → Ascii (take fl t)
+frac-ascii t fl false _ ep _ h =
+    let v : frac_len t ≡ Some 0 = rw ep refl in
+    let zero : fl ≡ 0 = cc (sym h ∙ v) in
+    subst (λ k. Ascii (take k t)) (sym zero) tt
+frac-ascii t fl true true ep em h =
+    let v : frac_len t ≡ Some (1 + digit_count (drop 1 t)) = rw ep (rw em refl) in
+    let same : fl ≡ 1 + digit_count (drop 1 t) = cc (sym h ∙ v) in
+    let parts = take-add 1 (digit_count (drop 1 t)) t in
+    subst (λ k. Ascii (take k t)) (sym same)
+      (subst Ascii (sym parts) (ascii-append _ _ (starts-ascii t 46 (omega) ep) (digits-ascii (drop 1 t))))
+frac-ascii t fl true false ep em h = let v : frac_len t ≡ None = rw ep (rw em refl) in absurd (cc (sym h ∙ v))
+
+pub sign-ascii : (u : List ℕ) (g : Bool) → (starts_with 43 u || starts_with 45 u) ≡ g → Ascii (take (exp_sign u) u)
+sign-ascii u false e = rw e tt
+sign-ascii u true e = rw e (take1 u (λ x r is.
+    let s1 : (eqb x 43 || eqb x 45) ≡ true = subst (λ l. (starts_with 43 l || starts_with 45 l) ≡ true) is e in grind only s1))
+
+pub exp-ascii : (t : List ℕ) (el : ℕ) (k m : Bool) → (starts_with 101 t || starts_with 69 t) ≡ k
+    → ltb 0 (digit_count (drop (1 + exp_sign (drop 1 t)) t)) ≡ m → exp_len t ≡ Some el → Ascii (take el t)
+exp-ascii t el false _ ek _ h =
+    let v : exp_len t ≡ Some 0 = rw ek refl in
+    let zero : el ≡ 0 = cc (sym h ∙ v) in
+    subst (λ k. Ascii (take k t)) (sym zero) tt
+exp-ascii t el true true ek em h =
+    let g = exp_sign (drop 1 t) in
+    let d = digit_count (drop (1 + g) t) in
+    let v : exp_len t ≡ Some (1 + g + d) = rw ek (rw em refl) in
+    let same : el ≡ 1 + g + d = cc (sym h ∙ v) in
+    let mark = take1 t (λ x r is.
+      let s1 : (eqb x 101 || eqb x 69) ≡ true = subst (λ l. (starts_with 101 l || starts_with 69 l) ≡ true) is ek in grind only s1) in
+    let head : Ascii (take (1 + g) t) =
+      subst Ascii (sym (take-add 1 g t)) (ascii-append _ _ mark (sign-ascii (drop 1 t) _ refl)) in
+    let whole : Ascii (take (1 + g + d) t) = subst Ascii (sym (take-add (1 + g) d t)) (ascii-append _ _ head (digits-ascii (drop (1 + g) t))) in
+    subst (λ k. Ascii (take k t)) (sym same) whole
+exp-ascii t el true false ek em h = let v : exp_len t ≡ None = rw ek (rw em refl) in absurd (cc (sym h ∙ v))
+
+pub sign-take : (input : List ℕ) (n : Bool) → starts_with 45 input ≡ n → Ascii (take (cond n 1 0) input)
+sign-take input false _ = tt
+sign-take input true e = starts-ascii input 45 (omega) e
+
+-- The text of a number that `number_text` reads is ASCII.
+pub number-ascii : (input : List ℕ) (n : Bool) (il fl el : ℕ) → starts_with 45 input ≡ n
+    → int_len (drop (cond n 1 0) input) ≡ Some il → frac_len (drop (cond n 1 0 + il) input) ≡ Some fl
+    → exp_len (drop (cond n 1 0 + il + fl) input) ≡ Some el → Ascii (take (cond n 1 0 + il + fl + el) input)
+number-ascii input n il fl el sw hi hf he =
+    let s = cond n 1 0 in
+    let a0 = sign-take input n sw in
+    let a1 = int-ascii (drop s input) il _ _ _ refl refl refl hi in
+    let a2 = frac-ascii (drop (s + il) input) fl _ _ refl refl hf in
+    let a3 = exp-ascii (drop (s + il + fl) input) el _ _ refl refl he in
+    let t1 : Ascii (take (s + il) input) = subst Ascii (sym (take-add s il input)) (ascii-append _ _ a0 a1) in
+    let t2 : Ascii (take (s + il + fl) input) = subst Ascii (sym (take-add (s + il) fl input)) (ascii-append _ _ t1 a2) in
+    subst Ascii (sym (take-add (s + il + fl) el input)) (ascii-append _ _ t2 a3)
+
+-- ---- Numbers whole
+
+abbrev NumberSome : List ℕ → Repr → List ℕ → Type 0
+NumberSome input repr rest = (il fl el : ℕ)
+    × (int_len (drop (cond (starts_with 45 input) 1 0) input) ≡ Some il)
+    × (frac_len (drop (cond (starts_with 45 input) 1 0 + il) input) ≡ Some fl)
+    × (exp_len (drop (cond (starts_with 45 input) 1 0 + il + fl) input) ≡ Some el)
+    × (number_parts (starts_with 45 input) (cond (starts_with 45 input) 1 0) il fl el input ≡ Some (repr, rest))
+
+pub number-some-e : (input : List ℕ) (repr : Repr) (rest : List ℕ) (il fl : ℕ) (oe : Option ℕ)
+    → int_len (drop (cond (starts_with 45 input) 1 0) input) ≡ Some il
+    → frac_len (drop (cond (starts_with 45 input) 1 0 + il) input) ≡ Some fl
+    → exp_len (drop (cond (starts_with 45 input) 1 0 + il + fl) input) ≡ oe
+    → number_text input ≡ Some (repr, rest) → NumberSome input repr rest
+unfolding std.Option.Option-elim
+number-some-e input repr rest il fl None ei ef ee h =
+    let v : number_text input ≡ None = rw ei (rw ef (rw ee refl)) in absurd (cc (sym h ∙ v))
+number-some-e input repr rest il fl (Some el) ei ef ee h =
+    let v : number_text input ≡ number_parts (starts_with 45 input) (cond (starts_with 45 input) 1 0) il fl el input =
+      rw ei (rw ef (rw ee refl)) in
+    (il, fl, el, ei, ef, ee, sym v ∙ h)
+
+pub number-some-f : (input : List ℕ) (repr : Repr) (rest : List ℕ) (il : ℕ) (of : Option ℕ)
+    → int_len (drop (cond (starts_with 45 input) 1 0) input) ≡ Some il
+    → frac_len (drop (cond (starts_with 45 input) 1 0 + il) input) ≡ of
+    → number_text input ≡ Some (repr, rest) → NumberSome input repr rest
+unfolding std.Option.Option-elim
+number-some-f input repr rest il None ei ef h =
+    let v : number_text input ≡ None = rw ei (rw ef refl) in absurd (cc (sym h ∙ v))
+number-some-f input repr rest il (Some fl) ei ef h = number-some-e input repr rest il fl _ ei ef refl h
+
+pub number-some-i : (input : List ℕ) (repr : Repr) (rest : List ℕ) (oi : Option ℕ)
+    → int_len (drop (cond (starts_with 45 input) 1 0) input) ≡ oi
+    → number_text input ≡ Some (repr, rest) → NumberSome input repr rest
+unfolding std.Option.Option-elim
+number-some-i input repr rest None ei h = let v : number_text input ≡ None = rw ei refl in absurd (cc (sym h ∙ v))
+number-some-i input repr rest (Some il) ei h = number-some-f input repr rest il _ ei refl h
+
+pub number-some : (input : List ℕ) (repr : Repr) (rest : List ℕ) → number_text input ≡ Some (repr, rest)
+    → NumberSome input repr rest
+number-some input repr rest h = number-some-i input repr rest _ refl h
+
+pub parts-float : (n : Bool) (s il fl el : ℕ) (input : List ℕ) (repr : Repr) (rest : List ℕ) (of : Option Repr)
+    → cond (eqb (fl + el) 0) (whole_repr n (take il (drop s input))) None ≡ None
+    → float_repr (take (s + il + fl + el) input) ≡ of
+    → number_parts n s il fl el input ≡ Some (repr, rest) → float_repr (take (s + il + fl + el) input) ≡ Some repr
+unfolding std.Option.Option-elim
+parts-float n s il fl el input repr rest None cut ef h =
+    let v : number_parts n s il fl el input ≡ None = rw cut (rw ef refl) in absurd (cc (sym h ∙ v))
+parts-float n s il fl el input repr rest (Some r) cut ef h =
+    let v : number_parts n s il fl el input ≡ Some (r, drop (s + il + fl + el) input) = rw cut (rw ef refl) in
+    let same : r ≡ repr = cc (sym v ∙ h) in
+    ef ∙ ap Some same
+
+-- The parser's view of a number: its sign and where its digits start.
+abbrev Signed : List ℕ → ℕ → Bool → ℕ → Type 0
+Signed bytes pos n ds = (starts_with 45 (drop pos bytes) ≡ n) × (ds ≡ pos + cond n 1 0)
+
+pub number-int-len : (bytes : List ℕ) (pos ds : ℕ) (n : Bool) (repr : Repr) (rest : List ℕ) → Signed bytes pos n ds
+    → (h : number_text (drop pos bytes) ≡ Some (repr, rest))
+    → (il fl el : ℕ) × (int_len (drop ds bytes) ≡ Some il) × (frac_len (drop (ds + il) bytes) ≡ Some fl)
+      × (exp_len (drop (ds + il + fl) bytes) ≡ Some el) × (number_parts n (cond n 1 0) il fl el (drop pos bytes) ≡ Some (repr, rest))
+      × (int_len (drop (cond n 1 0) (drop pos bytes)) ≡ Some il) × (frac_len (drop (cond n 1 0 + il) (drop pos bytes)) ≡ Some fl)
+      × (exp_len (drop (cond n 1 0 + il + fl) (drop pos bytes)) ≡ Some el)
+number-int-len bytes pos ds n repr rest sg h =
+    let ns = number-some (drop pos bytes) repr rest h in
+    let s = cond n 1 0 in
+    let hi : int_len (drop s (drop pos bytes)) ≡ Some ns.0 = rw sg.0 at ns.3 in
+    let hf : frac_len (drop (s + ns.0) (drop pos bytes)) ≡ Some ns.1 = rw sg.0 at ns.4 in
+    let he : exp_len (drop (s + ns.0 + ns.1) (drop pos bytes)) ≡ Some ns.2 = rw sg.0 at ns.5 in
+    let hp : number_parts n s ns.0 ns.1 ns.2 (drop pos bytes) ≡ Some (repr, rest) = rw sg.0 at ns.6 in
+    let d0 : drop s (drop pos bytes) ≡ drop ds bytes = drop-drop s pos bytes ∙ ap (λ k. drop k bytes) (sym sg.1) in
+    let d1 : drop (s + ns.0) (drop pos bytes) ≡ drop (ds + ns.0) bytes =
+      drop-drop (s + ns.0) pos bytes ∙ ap (λ k. drop k bytes) (omega only sg.1) in
+    let d2 : drop (s + ns.0 + ns.1) (drop pos bytes) ≡ drop (ds + ns.0 + ns.1) bytes =
+      drop-drop (s + ns.0 + ns.1) pos bytes ∙ ap (λ k. drop k bytes) (omega only sg.1) in
+    (ns.0, ns.1, ns.2, rw d0 at hi, rw d1 at hf, rw d2 at he, hp, hi, hf, he)
+
+pub parse-number-returns-in_err-digits_end-clause-lands {𝓁} : needs.parse-number-returns-in_err-digits_end-clause-lands-goal {𝓁}
+parse-number-returns-in_err-digits_end-clause-lands known repr rest h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let n = known.negative.result in
+    let sw : starts_with 45 (drop pos bytes) ≡ n = rw (drop-cons bytes pos known.element-bytes.is) (sym known.negative.is) in
+    let ds = known.if-negative.digits_start in
+    let at : ds ≡ pos + cond n 1 0 = elim known.if-negative.branch [
+        inl w ↦ let one : ◌≡◌ {A = ℕ} (cond n 1 0) 1 = rw w.if-negative.is refl in omega only (w.digits_start-is, w.digits_start.is, one)
+      | inr w ↦ let none : ◌≡◌ {A = ℕ} (cond n 1 0) 0 = rw w.if-negative.is refl in omega only (w.digits_start-is, none) ] in
+    let f = number-int-len bytes pos ds n repr rest (sw, at) h in
+    absurd (cc (sym known.in_err-digits_end.is ∙ known.integer_part-digits_end.ensures.lands f.0 f.3))
+
+pub parse-number-returns-in_err-fraction_end-clause-lands {𝓁} : needs.parse-number-returns-in_err-fraction_end-clause-lands-goal {𝓁}
+parse-number-returns-in_err-fraction_end-clause-lands known repr rest h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let n = known.negative.result in
+    let sw : starts_with 45 (drop pos bytes) ≡ n = rw (drop-cons bytes pos known.element-bytes.is) (sym known.negative.is) in
+    let ds = known.if-negative.digits_start in
+    let at : ds ≡ pos + cond n 1 0 = elim known.if-negative.branch [
+        inl w ↦ let one : ◌≡◌ {A = ℕ} (cond n 1 0) 1 = rw w.if-negative.is refl in omega only (w.digits_start-is, w.digits_start.is, one)
+      | inr w ↦ let none : ◌≡◌ {A = ℕ} (cond n 1 0) 0 = rw w.if-negative.is refl in omega only (w.digits_start-is, none) ] in
+    let f = number-int-len bytes pos ds n repr rest (sw, at) h in
+    let de = known.in_ok-digits_end.field-0 in
+    let ok : known.integer_part-digits_end.result ≡ Ok (ds + f.0) = known.integer_part-digits_end.ensures.lands f.0 f.3 in
+    let e : de ≡ ds + f.0 = cc (sym known.in_ok-digits_end.is ∙ ok) in
+    let hf : frac_len (drop de bytes) ≡ Some f.1 = rw (sym e) at f.4 in
+    absurd (cc (sym known.in_err-fraction_end.is ∙ known.fraction_part-fraction_end.ensures.lands f.1 hf))
+
+pub parse-number-returns-in_err-end-clause-lands {𝓁} : needs.parse-number-returns-in_err-end-clause-lands-goal {𝓁}
+parse-number-returns-in_err-end-clause-lands known repr rest h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let n = known.negative.result in
+    let sw : starts_with 45 (drop pos bytes) ≡ n = rw (drop-cons bytes pos known.element-bytes.is) (sym known.negative.is) in
+    let ds = known.if-negative.digits_start in
+    let at : ds ≡ pos + cond n 1 0 = elim known.if-negative.branch [
+        inl w ↦ let one : ◌≡◌ {A = ℕ} (cond n 1 0) 1 = rw w.if-negative.is refl in omega only (w.digits_start-is, w.digits_start.is, one)
+      | inr w ↦ let none : ◌≡◌ {A = ℕ} (cond n 1 0) 0 = rw w.if-negative.is refl in omega only (w.digits_start-is, none) ] in
+    let f = number-int-len bytes pos ds n repr rest (sw, at) h in
+    let de = known.in_ok-digits_end.field-0 in
+    let fe = known.in_ok-fraction_end.field-0 in
+    let ok1 : known.integer_part-digits_end.result ≡ Ok (ds + f.0) = known.integer_part-digits_end.ensures.lands f.0 f.3 in
+    let e1 : de ≡ ds + f.0 = cc (sym known.in_ok-digits_end.is ∙ ok1) in
+    let hf : frac_len (drop de bytes) ≡ Some f.1 = rw (sym e1) at f.4 in
+    let ok2 : known.fraction_part-fraction_end.result ≡ Ok (de + f.1) = known.fraction_part-fraction_end.ensures.lands f.1 hf in
+    let e2 : fe ≡ ds + f.0 + f.1 = cc (sym known.in_ok-fraction_end.is ∙ ok2) ∙ ap (λ k. k + f.1) e1 in
+    let he : exp_len (drop fe bytes) ≡ Some f.2 = rw (sym e2) at f.5 in
+    absurd (cc (sym known.in_err-end.is ∙ known.exponent_part-end.ensures.lands f.2 he))
+
+pub parse-number-returns-in-Some-clause-lands {𝓁} : needs.parse-number-returns-in-Some-clause-lands-goal {𝓁}
+parse-number-returns-in-Some-clause-lands known repr rest h =
+    let r = parse-number-returns-in-Some-clause-reads known _ _ refl in
+    let e : rest ≡ drop known.in_ok-end.field-0 known.args.bytes.now = cc (sym h ∙ r) in
+    (_, refl, sym e)
+
+pub parse-number-returns-clause-lands {𝓁} : needs.parse-number-returns-clause-lands-goal {𝓁}
+parse-number-returns-clause-lands known repr rest h =
+    let r = parse-number-returns-clause-reads known _ _ refl in
+    let e : rest ≡ drop known.in_ok-end.field-0 known.args.bytes.now = cc (sym h ∙ r) in
+    (_, refl, sym e)
+
+pub parse-number-returns-in_err-number-clause-lands {𝓁} : needs.parse-number-returns-in_err-number-clause-lands-goal {𝓁}
+parse-number-returns-in_err-number-clause-lands known repr rest h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let n = known.negative.result in
+    let sw : starts_with 45 (drop pos bytes) ≡ n = rw (drop-cons bytes pos known.element-bytes.is) (sym known.negative.is) in
+    let ds = known.if-negative.digits_start in
+    let at : ds ≡ pos + cond n 1 0 = elim known.if-negative.branch [
+        inl w ↦ let one : ◌≡◌ {A = ℕ} (cond n 1 0) 1 = rw w.if-negative.is refl in omega only (w.digits_start-is, w.digits_start.is, one)
+      | inr w ↦ let none : ◌≡◌ {A = ℕ} (cond n 1 0) 0 = rw w.if-negative.is refl in omega only (w.digits_start-is, none) ] in
+    let f = number-int-len bytes pos ds n repr rest (sw, at) h in
+    let s = cond n 1 0 in
+    let de = known.in_ok-digits_end.field-0 in
+    let fe = known.in_ok-fraction_end.field-0 in
+    let en = known.in_ok-end.field-0 in
+    let ok1 : known.integer_part-digits_end.result ≡ Ok (ds + f.0) = known.integer_part-digits_end.ensures.lands f.0 f.3 in
+    let e1 : de ≡ ds + f.0 = cc (sym known.in_ok-digits_end.is ∙ ok1) in
+    let hf : frac_len (drop de bytes) ≡ Some f.1 = rw (sym e1) at f.4 in
+    let ok2 : known.fraction_part-fraction_end.result ≡ Ok (de + f.1) = known.fraction_part-fraction_end.ensures.lands f.1 hf in
+    let e2 : fe ≡ de + f.1 = cc (sym known.in_ok-fraction_end.is ∙ ok2) in
+    let he : exp_len (drop fe bytes) ≡ Some f.2 = rw (ap (λ k. k + f.1) (sym e1) ∙ sym e2) at f.5 in
+    let ok3 : known.exponent_part-end.result ≡ Ok (fe + f.2) = known.exponent_part-end.ensures.lands f.2 he in
+    let e3 : en ≡ fe + f.2 = cc (sym known.in_ok-end.is ∙ ok3) in
+    let total : pos + (s + f.0 + f.1 + f.2) ≡ en = omega only (at, e1, e2, e3) in
+    let cut : cond (eqb (f.1 + f.2) 0) (whole_repr n (take f.0 (drop s (drop pos bytes)))) None ≡ None =
+      elim known.if-end-digits_end.branch [
+        inl w ↦
+          let zero : eqb (f.1 + f.2) 0 ≡ true = grind only (w.if-end-digits_end.is, e1, e2, e3) in
+          let none = w.integer_of.ensures.none w.in-None.is in
+          let tk : take f.0 (drop s (drop pos bytes)) ≡ run_of bytes ds de =
+            ap (λ k. take k (drop s (drop pos bytes))) (omega only e1) ∙ digits-run bytes pos ds de s at (omega only e1) in
+          rw zero (rw tk none)
+      | inr w ↦
+          let some : eqb (f.1 + f.2) 0 ≡ false = grind only (w.if-end-digits_end.is, e1, e2, e3) in
+          rw some refl ] in
+    let fr = parts-float n s f.0 f.1 f.2 (drop pos bytes) repr rest _ cut refl f.6 in
+    let run = number-run bytes pos en (s + f.0 + f.1 + f.2) total in
+    let fr2 : float_repr (run_of bytes pos en) ≡ Some repr = rw run.0 at fr in
+    let ascii = number-ascii (drop pos bytes) n f.0 f.1 f.2 sw f.7 f.8 f.9 in
+    let utf : IsUtf8 (run_of bytes pos en) = rw run.0 at (ascii-utf8 _ ascii) in
+    let ok = known.float_of-number.ensures.lands repr utf fr2 in
+    absurd (cc (sym known.in_err-number.is ∙ ok.1))
+
+-- ---- Unicode escapes
+
+abbrev Pair : ℕ → List ℕ → List ℕ → List ℕ → Type 0
+Pair first u chars tail = (rest : List ℕ) × (u ≡ 92 ∷ 117 ∷ rest) × (second : ℕ) × (hex4_of rest ≡ Some second)
+    × (is_low second ≡ true) × (chars ≡ encode (65536 + (first - 55296) * 1024 + (second - 56320))) × (tail ≡ drop 4 rest)
+
+pub pair-low : (first second : ℕ) (rest chars tail : List ℕ) (lo : Bool) → is_low second ≡ lo
+    → hex4_of rest ≡ Some second
+    → cond {A = Option (List ℕ × List ℕ)} lo (Some (encode (65536 + (first - 55296) * 1024 + (second - 56320)), drop 4 rest)) None ≡ Some (chars, tail)
+    → Pair first (92 ∷ 117 ∷ rest) chars tail
+pair-low first second rest chars tail true e hx h =
+    let v : Some (encode (65536 + (first - 55296) * 1024 + (second - 56320)), drop 4 rest) ≡ Some (chars, tail) = h in
+    let c : chars ≡ encode (65536 + (first - 55296) * 1024 + (second - 56320)) = cc (sym v) in
+    let t : tail ≡ drop 4 rest = cc (sym v) in
+    (rest, refl, second, hx, e, c, t)
+pair-low first second rest chars tail false e hx h = absurd (cc h)
+
+pub pair-hex : (first : ℕ) (rest chars tail : List ℕ) (oh : Option ℕ) → hex4_of rest ≡ oh
+    → Option-elim (hex4_of rest) None (λ second. cond {A = Option (List ℕ × List ℕ)} (is_low second)
+        (Some (encode (65536 + (first - 55296) * 1024 + (second - 56320)), drop 4 rest)) None) ≡ Some (chars, tail)
+    → Pair first (92 ∷ 117 ∷ rest) chars tail
+unfolding std.Option.Option-elim
+pair-hex first rest chars tail None e h = let v = rw e at h in absurd (cc v)
+pair-hex first rest chars tail (Some second) e h = let v = rw e at h in pair-low first second rest chars tail _ refl e v
+
+pub pair-ab : (first a b : ℕ) (rest chars tail : List ℕ) (ab : Bool) → (eqb a 92 && eqb b 117) ≡ ab
+    → pair_text first (a ∷ b ∷ rest) ≡ Some (chars, tail) → Pair first (a ∷ b ∷ rest) chars tail
+pair-ab first a b rest chars tail false e h = let v : pair_text first (a ∷ b ∷ rest) ≡ None = rw e refl in absurd (cc (sym h ∙ v))
+pair-ab first a b rest chars tail true e h =
+    let ea : a ≡ 92 = grind only e in
+    let eb : b ≡ 117 = grind only e in
+    let h2 : pair_text first (92 ∷ 117 ∷ rest) ≡ Some (chars, tail) = subst (λ x. pair_text first (x ∷ 117 ∷ rest) ≡ Some (chars, tail)) ea (subst (λ y. pair_text first (a ∷ y ∷ rest) ≡ Some (chars, tail)) eb h) in
+    subst (λ x. Pair first (x ∷ b ∷ rest) chars tail) (sym ea) (subst (λ y. Pair first (92 ∷ y ∷ rest) chars tail) (sym eb)
+      (pair-hex first rest chars tail _ refl h2))
+
+pub pair-parts : (first : ℕ) (u chars tail : List ℕ) → pair_text first u ≡ Some (chars, tail) → Pair first u chars tail
+pair-parts first [] chars tail h = absurd (cc h)
+pair-parts first (_ ∷ []) chars tail h = absurd (cc h)
+pair-parts first (a ∷ b ∷ rest) chars tail h = pair-ab first a b rest chars tail _ refl h
+
+abbrev UParts : List ℕ → List ℕ → List ℕ → Type 0
+UParts t chars tail = (first : ℕ) × (hex4_of t ≡ Some first) × (is_low first ≡ false)
+    × (((is_high first ≡ false) × (chars ≡ encode first) × (tail ≡ drop 4 t))
+       ⊎ ((is_high first ≡ true) × Pair first (drop 4 t) chars tail))
+
+pub unicode-bits : (t chars tail : List ℕ) (first : ℕ) (lo hi : Bool) → hex4_of t ≡ Some first → is_low first ≡ lo
+    → is_high first ≡ hi → unicode_text t ≡ Some (chars, tail) → UParts t chars tail
+unfolding std.Option.Option-elim
+unicode-bits t chars tail first true _ eh el _ h = let v : unicode_text t ≡ None = rw eh (rw el refl) in absurd (cc (sym h ∙ v))
+unicode-bits t chars tail first false false eh el ei h =
+    let v : unicode_text t ≡ Some (encode first, drop 4 t) = rw eh (rw el (rw ei refl)) in
+    let w : Some (chars, tail) ≡ Some (encode first, drop 4 t) = sym h ∙ v in
+    let c : chars ≡ encode first = cc w in
+    let d : tail ≡ drop 4 t = cc w in
+    (first, eh, el, inl (ei, c, d))
+unicode-bits t chars tail first false true eh el ei h =
+    let v : unicode_text t ≡ pair_text first (drop 4 t) = rw eh (rw el (rw ei refl)) in
+    (first, eh, el, inr (ei, pair-parts first (drop 4 t) chars tail (sym v ∙ h)))
+
+pub unicode-hex : (t chars tail : List ℕ) (oh : Option ℕ) → hex4_of t ≡ oh → unicode_text t ≡ Some (chars, tail)
+    → UParts t chars tail
+unfolding std.Option.Option-elim
+unicode-hex t chars tail None eh h = let v : unicode_text t ≡ None = rw eh refl in absurd (cc (sym h ∙ v))
+unicode-hex t chars tail (Some first) eh h = unicode-bits t chars tail first _ _ eh refl refl h
+
+pub unicode-parts : (t chars tail : List ℕ) → unicode_text t ≡ Some (chars, tail) → UParts t chars tail
+unicode-parts t chars tail h = unicode-hex t chars tail _ refl h
+
+-- The byte `k` places after `pos`, from a list that starts there.
+pub byte-from : (bytes : List ℕ) (at k b : ℕ) (rest : List ℕ) → drop at bytes ≡ b ∷ rest → byte_at bytes (at + k) ≡ get_elem? (b ∷ rest) k
+byte-from bytes at k b rest e = sym (drop-get bytes at k) ∙ ap (λ l. get_elem? l k) e
+
+pub parse-unicode-returns-in_err-first-clause-lands {𝓁} : needs.parse-unicode-returns-in_err-first-clause-lands-goal {𝓁}
+parse-unicode-returns-in_err-first-clause-lands known chars tail h =
+    let u = unicode-parts (drop known.args.pos known.args.bytes.now) chars tail h in
+    absurd (cc (sym known.in_err-first.is ∙ known.hex4-first.ensures.lands u.0 u.1))
+
+pub parse-unicode-returns-then-first-le57343-clause-lands {𝓁} : needs.parse-unicode-returns-then-first-le57343-clause-lands-goal {𝓁}
+parse-unicode-returns-then-first-le57343-clause-lands known chars tail h =
+    let u = unicode-parts (drop known.args.pos known.args.bytes.now) chars tail h in
+    let same : known.in_ok-first.field-0 ≡ (u.0, known.args.pos + 4) = cc (sym known.in_ok-first.is ∙ known.hex4-first.ensures.lands u.0 u.1) in
+    let f0 : known.in_ok-first.field-0.0 ≡ u.0 = ap (λ p. p.0) same in
+    let low : is_low u.0 ≡ true = grind only (f0, known.if-first-ge56320.is, known.if-first-le57343.is) in
+    absurd (cc (sym u.2 ∙ low))
+
+pub parse-unicode-returns-then-first-gt56319-clause-lands {𝓁} : needs.parse-unicode-returns-then-first-gt56319-clause-lands-goal {𝓁}
+parse-unicode-returns-then-first-gt56319-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let u = unicode-parts (drop pos bytes) chars tail h in
+    let same : known.in_ok-first.field-0 ≡ (u.0, pos + 4) = cc (sym known.in_ok-first.is ∙ known.hex4-first.ensures.lands u.0 u.1) in
+    let f0 : known.in_ok-first.field-0.0 ≡ u.0 = ap (λ p. p.0) same in
+    let f1 : known.in_ok-first.field-0.1 ≡ pos + 4 = ap (λ p. p.1) same in
+    let small = (known.hex4-first.ensures.value u.0 (pos + 4) (known.hex4-first.ensures.lands u.0 u.1)).0 in
+    let scalar : IsScalar u.0 = elim known.after-if-first-lt55296-2.branch [
+        inl w ↦ inl (omega only (f0, w.if-first-lt55296.is))
+      | inr w ↦ elim known.not-then-first-ge56320.branch [
+          inl v ↦ absurd (omega only (f0, w.if-first-gt56319.is, v.if-first-ge56320.is))
+        | inr v ↦ inr (omega only (f0, v.if-first-le57343.is), omega only (small)) ] ] in
+    let not_high : is_high u.0 ≡ false = elim known.after-if-first-lt55296-2.branch [
+        inl w ↦ grind only (f0, w.if-first-lt55296.is)
+      | inr w ↦ grind only (f0, w.if-first-gt56319.is) ] in
+    elim u.3 [
+      inl a ↦ elim known.match-from_u32.branch [
+          inl w ↦ (_, w.value-is, ap (λ k. drop k bytes) f1 ∙ sym (drop-drop 4 pos bytes) ∙ sym a.2)
+        | inr w ↦
+            let some = (known.from_u32.ensures.value known.in_ok-first.field-0.0).1 (refl, subst IsScalar (sym f0) scalar) in
+            absurd (cc (sym w.in-None.is ∙ some)) ]
+    | inr b ↦ absurd (cc (sym not_high ∙ b.0)) ]
+
+pub at-head : (bytes : List ℕ) (at b : ℕ) (rest : List ℕ) → drop at bytes ≡ b ∷ rest → byte_at bytes at ≡ Some b
+at-head bytes at b rest d =
+    let e : at ≡ at + 0 = omega in
+    let v : byte_at bytes (at + 0) ≡ Some b = byte-from bytes at 0 b rest d in
+    ap (λ i. byte_at bytes i) e ∙ v
+
+pub drop-next : (bytes : List ℕ) (at b : ℕ) (rest : List ℕ) → drop at bytes ≡ b ∷ rest → drop (at + 1) bytes ≡ rest
+drop-next bytes at b rest d = sym (drop-drop 1 at bytes) ∙ ap (λ l. drop 1 l) d
+
+pub pair-facts : (bytes : List ℕ) (pos first : ℕ) (chars tail : List ℕ) → unicode_text (drop pos bytes) ≡ Some (chars, tail)
+    → hex4_of (drop pos bytes) ≡ Some first → 55296 ≤ first → first ≤ 56319
+    → (r : List ℕ) × (drop (pos + 4) bytes ≡ 92 ∷ 117 ∷ r) × (second : ℕ) × (hex4_of r ≡ Some second) × (is_low second ≡ true)
+      × (chars ≡ encode (65536 + (first - 55296) * 1024 + (second - 56320))) × (tail ≡ drop 4 r)
+pair-facts bytes pos first chars tail h hx lo hi =
+    let u = unicode-parts (drop pos bytes) chars tail h in
+    let e : u.0 ≡ first = cc (sym u.1 ∙ hx) in
+    let high : is_high u.0 ≡ true = grind only (e, lo, hi) in
+    elim u.3 [
+      inl a ↦ absurd (cc (sym a.0 ∙ high))
+    | inr b ↦ let q = b.1 in
+        (q.0, sym (drop-drop 4 pos bytes) ∙ q.1, q.2, q.3, q.4,
+         subst (λ f. chars ≡ encode (65536 + (f - 55296) * 1024 + (q.2 - 56320))) e q.5, q.6) ]
+
+pub parse-unicode-returns-in_err-pos-clause-lands {𝓁} : needs.parse-unicode-returns-in_err-pos-clause-lands-goal {𝓁}
+parse-unicode-returns-in_err-pos-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let u = unicode-parts (drop pos bytes) chars tail h in
+    let same : known.in_ok-first.field-0 ≡ (u.0, pos + 4) = cc (sym known.in_ok-first.is ∙ known.hex4-first.ensures.lands u.0 u.1) in
+    let f0 : known.in_ok-first.field-0.0 ≡ u.0 = ap (λ p. p.0) same in
+    let f1 : known.in_ok-first.field-0.1 ≡ pos + 4 = ap (λ p. p.1) same in
+    let p = pair-facts bytes pos known.in_ok-first.field-0.0 chars tail h (u.1 ∙ ap Some (sym f0))
+        known.if-first-lt55296.is known.if-first-gt56319.is in
+    let d5 : drop (pos + 4 + 1) bytes ≡ 117 ∷ p.0 = drop-next bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let d6 : drop (pos + 4 + 1 + 1) bytes ≡ p.0 = drop-next bytes (pos + 4 + 1) 117 p.0 d5 in
+    let b0 : byte_at bytes known.in_ok-first.field-0.1 ≡ Some 92 = ap (λ i. byte_at bytes i) f1 ∙ at-head bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    absurd (cc (sym known.in_err-pos.is ∙ known.expect_low_half-pos.ensures.lands b0))
+
+pub parse-unicode-returns-in_err-pos-2-clause-lands {𝓁} : needs.parse-unicode-returns-in_err-pos-2-clause-lands-goal {𝓁}
+parse-unicode-returns-in_err-pos-2-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let u = unicode-parts (drop pos bytes) chars tail h in
+    let same : known.in_ok-first.field-0 ≡ (u.0, pos + 4) = cc (sym known.in_ok-first.is ∙ known.hex4-first.ensures.lands u.0 u.1) in
+    let f0 : known.in_ok-first.field-0.0 ≡ u.0 = ap (λ p. p.0) same in
+    let f1 : known.in_ok-first.field-0.1 ≡ pos + 4 = ap (λ p. p.1) same in
+    let p = pair-facts bytes pos known.in_ok-first.field-0.0 chars tail h (u.1 ∙ ap Some (sym f0))
+        known.if-first-lt55296.is known.if-first-gt56319.is in
+    let d5 : drop (pos + 4 + 1) bytes ≡ 117 ∷ p.0 = drop-next bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let d6 : drop (pos + 4 + 1 + 1) bytes ≡ p.0 = drop-next bytes (pos + 4 + 1) 117 p.0 d5 in
+    let b0 : byte_at bytes known.in_ok-first.field-0.1 ≡ Some 92 = ap (λ i. byte_at bytes i) f1 ∙ at-head bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let op1 : known.in_ok-pos.field-0 ≡ pos + 4 + 1 = cc (sym known.in_ok-pos.is ∙ known.expect_low_half-pos.ensures.lands b0) ∙ ap (λ k. k + 1) f1 in
+    let b1 : byte_at bytes known.in_ok-pos.field-0 ≡ Some 117 = ap (λ i. byte_at bytes i) op1 ∙ at-head bytes (pos + 4 + 1) 117 p.0 d5 in
+    absurd (cc (sym known.in_err-pos-2.is ∙ known.expect_low_half-pos-2.ensures.lands b1))
+
+pub parse-unicode-returns-in_err-second-clause-lands {𝓁} : needs.parse-unicode-returns-in_err-second-clause-lands-goal {𝓁}
+parse-unicode-returns-in_err-second-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let u = unicode-parts (drop pos bytes) chars tail h in
+    let same : known.in_ok-first.field-0 ≡ (u.0, pos + 4) = cc (sym known.in_ok-first.is ∙ known.hex4-first.ensures.lands u.0 u.1) in
+    let f0 : known.in_ok-first.field-0.0 ≡ u.0 = ap (λ p. p.0) same in
+    let f1 : known.in_ok-first.field-0.1 ≡ pos + 4 = ap (λ p. p.1) same in
+    let p = pair-facts bytes pos known.in_ok-first.field-0.0 chars tail h (u.1 ∙ ap Some (sym f0))
+        known.if-first-lt55296.is known.if-first-gt56319.is in
+    let d5 : drop (pos + 4 + 1) bytes ≡ 117 ∷ p.0 = drop-next bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let d6 : drop (pos + 4 + 1 + 1) bytes ≡ p.0 = drop-next bytes (pos + 4 + 1) 117 p.0 d5 in
+    let b0 : byte_at bytes known.in_ok-first.field-0.1 ≡ Some 92 = ap (λ i. byte_at bytes i) f1 ∙ at-head bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let op1 : known.in_ok-pos.field-0 ≡ pos + 4 + 1 = cc (sym known.in_ok-pos.is ∙ known.expect_low_half-pos.ensures.lands b0) ∙ ap (λ k. k + 1) f1 in
+    let b1 : byte_at bytes known.in_ok-pos.field-0 ≡ Some 117 = ap (λ i. byte_at bytes i) op1 ∙ at-head bytes (pos + 4 + 1) 117 p.0 d5 in
+    let op2 : known.in_ok-pos-2.field-0 ≡ pos + 4 + 1 + 1 = cc (sym known.in_ok-pos-2.is ∙ known.expect_low_half-pos-2.ensures.lands b1) ∙ ap (λ k. k + 1) op1 in
+    let hx2 : hex4_of (drop known.in_ok-pos-2.field-0 bytes) ≡ Some p.2 = ap (λ i. hex4_of (drop i bytes)) op2 ∙ ap hex4_of d6 ∙ p.3 in
+    absurd (cc (sym known.in_err-second.is ∙ known.hex4-second.ensures.lands p.2 hx2))
+
+pub parse-unicode-returns-then-second-gt57343-clause-lands {𝓁} : needs.parse-unicode-returns-then-second-gt57343-clause-lands-goal {𝓁}
+parse-unicode-returns-then-second-gt57343-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let u = unicode-parts (drop pos bytes) chars tail h in
+    let same : known.in_ok-first.field-0 ≡ (u.0, pos + 4) = cc (sym known.in_ok-first.is ∙ known.hex4-first.ensures.lands u.0 u.1) in
+    let f0 : known.in_ok-first.field-0.0 ≡ u.0 = ap (λ p. p.0) same in
+    let f1 : known.in_ok-first.field-0.1 ≡ pos + 4 = ap (λ p. p.1) same in
+    let p = pair-facts bytes pos known.in_ok-first.field-0.0 chars tail h (u.1 ∙ ap Some (sym f0))
+        known.if-first-lt55296.is known.if-first-gt56319.is in
+    let d5 : drop (pos + 4 + 1) bytes ≡ 117 ∷ p.0 = drop-next bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let d6 : drop (pos + 4 + 1 + 1) bytes ≡ p.0 = drop-next bytes (pos + 4 + 1) 117 p.0 d5 in
+    let b0 : byte_at bytes known.in_ok-first.field-0.1 ≡ Some 92 = ap (λ i. byte_at bytes i) f1 ∙ at-head bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let op1 : known.in_ok-pos.field-0 ≡ pos + 4 + 1 = cc (sym known.in_ok-pos.is ∙ known.expect_low_half-pos.ensures.lands b0) ∙ ap (λ k. k + 1) f1 in
+    let b1 : byte_at bytes known.in_ok-pos.field-0 ≡ Some 117 = ap (λ i. byte_at bytes i) op1 ∙ at-head bytes (pos + 4 + 1) 117 p.0 d5 in
+    let op2 : known.in_ok-pos-2.field-0 ≡ pos + 4 + 1 + 1 = cc (sym known.in_ok-pos-2.is ∙ known.expect_low_half-pos-2.ensures.lands b1) ∙ ap (λ k. k + 1) op1 in
+    let hx2 : hex4_of (drop known.in_ok-pos-2.field-0 bytes) ≡ Some p.2 = ap (λ i. hex4_of (drop i bytes)) op2 ∙ ap hex4_of d6 ∙ p.3 in
+    let s2 : known.in_ok-second.field-0 ≡ (p.2, known.in_ok-pos-2.field-0 + 4) = cc (sym known.in_ok-second.is ∙ known.hex4-second.ensures.lands p.2 hx2) in
+    let g0 : known.in_ok-second.field-0.0 ≡ p.2 = ap (λ q. q.0) s2 in
+    let g1 : known.in_ok-second.field-0.1 ≡ pos + 4 + 1 + 1 + 4 = ap (λ q. q.1) s2 ∙ ap (λ k. k + 4) op2 in
+    elim known.after-if-second-lt56320-2.branch [
+      inl w ↦ let nl : is_low p.2 ≡ false = grind only (g0, w.if-second-lt56320.is) in absurd (cc (sym nl ∙ p.4))
+    | inr w ↦ let nl : is_low p.2 ≡ false = grind only (g0, w.if-second-gt57343.is) in absurd (cc (sym nl ∙ p.4)) ]
+
+pub parse-unicode-returns-clause-lands {𝓁} : needs.parse-unicode-returns-clause-lands-goal {𝓁}
+parse-unicode-returns-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let pos = known.args.pos in
+    let u = unicode-parts (drop pos bytes) chars tail h in
+    let same : known.in_ok-first.field-0 ≡ (u.0, pos + 4) = cc (sym known.in_ok-first.is ∙ known.hex4-first.ensures.lands u.0 u.1) in
+    let f0 : known.in_ok-first.field-0.0 ≡ u.0 = ap (λ p. p.0) same in
+    let f1 : known.in_ok-first.field-0.1 ≡ pos + 4 = ap (λ p. p.1) same in
+    let p = pair-facts bytes pos known.in_ok-first.field-0.0 chars tail h (u.1 ∙ ap Some (sym f0))
+        known.if-first-lt55296.is known.if-first-gt56319.is in
+    let d5 : drop (pos + 4 + 1) bytes ≡ 117 ∷ p.0 = drop-next bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let d6 : drop (pos + 4 + 1 + 1) bytes ≡ p.0 = drop-next bytes (pos + 4 + 1) 117 p.0 d5 in
+    let b0 : byte_at bytes known.in_ok-first.field-0.1 ≡ Some 92 = ap (λ i. byte_at bytes i) f1 ∙ at-head bytes (pos + 4) 92 (117 ∷ p.0) p.1 in
+    let op1 : known.in_ok-pos.field-0 ≡ pos + 4 + 1 = cc (sym known.in_ok-pos.is ∙ known.expect_low_half-pos.ensures.lands b0) ∙ ap (λ k. k + 1) f1 in
+    let b1 : byte_at bytes known.in_ok-pos.field-0 ≡ Some 117 = ap (λ i. byte_at bytes i) op1 ∙ at-head bytes (pos + 4 + 1) 117 p.0 d5 in
+    let op2 : known.in_ok-pos-2.field-0 ≡ pos + 4 + 1 + 1 = cc (sym known.in_ok-pos-2.is ∙ known.expect_low_half-pos-2.ensures.lands b1) ∙ ap (λ k. k + 1) op1 in
+    let hx2 : hex4_of (drop known.in_ok-pos-2.field-0 bytes) ≡ Some p.2 = ap (λ i. hex4_of (drop i bytes)) op2 ∙ ap hex4_of d6 ∙ p.3 in
+    let s2 : known.in_ok-second.field-0 ≡ (p.2, known.in_ok-pos-2.field-0 + 4) = cc (sym known.in_ok-second.is ∙ known.hex4-second.ensures.lands p.2 hx2) in
+    let g0 : known.in_ok-second.field-0.0 ≡ p.2 = ap (λ q. q.0) s2 in
+    let g1 : known.in_ok-second.field-0.1 ≡ pos + 4 + 1 + 1 + 4 = ap (λ q. q.1) s2 ∙ ap (λ k. k + 4) op2 in
+    let scalar : IsScalar known.code.result = inr (omega only (known.code.is),
+        omega only (known.code.is, known.if-first-gt56319.is, known.if-second-gt57343.is)) in
+    let rest : drop known.in_ok-second.field-0.1 bytes ≡ tail =
+        ap (λ i. drop i bytes) g1 ∙ sym (drop-drop 4 (pos + 4 + 1 + 1) bytes) ∙ ap (λ l. drop 4 l) d6 ∙ sym p.6 in
+    elim known.match-from_u32-2.branch [
+      inl w ↦ (_, w.value-is, rest)
+    | inr w ↦
+        let some = (known.from_u32-2.ensures.value known.code.result).1 (refl, scalar) in
+        absurd (cc (sym w.in-None-from_u32.is ∙ some)) ]
+
+-- ---- Escapes
+
+pub esc-none : (x : ℕ) (rest : List ℕ) → eqb x 117 ≡ false → short_escape x ≡ None → escape_text (x ∷ rest) ≡ None
+unfolding std.Option.Option-elim
+esc-none x rest not_u ns = rw not_u (rw ns refl)
+
+pub parse-escape-returns-in_err-character-clause-lands {𝓁} : needs.parse-escape-returns-in_err-character-clause-lands-goal {𝓁}
+parse-escape-returns-in_err-character-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let here : drop (known.args.pos + 1) bytes ≡ 117 ∷ drop (known.at.result + 1) bytes =
+      ap (λ i. drop i bytes) (sym known.at.is) ∙ rw (sym known.if-byte-eq117.is) (drop-cons bytes known.at.result known.element-bytes.is) in
+    let hu : unicode_text (drop (known.at.result + 1) bytes) ≡ Some (chars, tail) = subst (λ l. escape_text l ≡ Some (chars, tail)) here h in
+    let l = known.unicode-character.ensures.lands chars tail hu in
+    absurd (cc (sym known.in_err-character.is ∙ l.1))
+
+pub parse-escape-returns-then-byte-eq117-clause-lands {𝓁} : needs.parse-escape-returns-then-byte-eq117-clause-lands-goal {𝓁}
+parse-escape-returns-then-byte-eq117-clause-lands known chars tail h =
+    let e = known.in_ok-character.field-0.1 in
+    let r = parse-escape-returns-then-byte-eq117-clause-reads known e refl in
+    (e, refl, cc (sym r.1 ∙ h))
+
+pub parse-escape-returns-clause-lands {𝓁} : needs.parse-escape-returns-clause-lands-goal {𝓁}
+parse-escape-returns-clause-lands known chars tail h =
+    let e = known.at.result + 1 in
+    let r = parse-escape-returns-clause-reads known e refl in
+    (e, refl, cc (sym r.1 ∙ h))
+
+pub parse-escape-returns-in_default-clause-lands {𝓁} : needs.parse-escape-returns-in_default-clause-lands-goal {𝓁}
+unfolding IsNoneOf key_value int_sort
+parse-escape-returns-in_default-clause-lands known chars tail h =
+    let bytes = known.args.bytes.now in
+    let x = known.element-bytes.value in
+    let ns : short_escape x ≡ None = grind only (known.in_default.is) in
+    let not_u : eqb x 117 ≡ false = grind only (known.if-byte-eq117.is) in
+    let here : drop (known.args.pos + 1) bytes ≡ x ∷ drop (known.at.result + 1) bytes =
+      ap (λ i. drop i bytes) (sym known.at.is) ∙ drop-cons bytes known.at.result known.element-bytes.is in
+    let v : escape_text (drop (known.args.pos + 1) bytes) ≡ None = ap escape_text here ∙ esc-none x _ not_u ns in
+    absurd (cc (sym h ∙ v))
+
+-- ---- Strings
+
+-- Where the plain bytes of a string body stop: at the closing quote, or at an escape.
+abbrev StopBody : List ℕ → List ℕ → Type 0
+StopBody input rest = (input ≡ 34 ∷ rest)
+    ⊎ ((after : List ℕ) × (chars : List ℕ) × (tail : List ℕ) × (more : List ℕ) × (input ≡ 92 ∷ after)
+       × (escape_text after ≡ Some (chars, tail)) × StrBody tail more rest)
+
+pub run-stops : (input run tail : List ℕ) → input ≡ run ++ tail → (run ≡ [] → ⊥) → AllPlain run → StopsPlain input → ⊥
+run-stops input [] tail e ne _ _ = ne refl
+run-stops input (x ∷ run) tail e _ all st =
+    let st2 : is_plain x ≡ false = subst StopsPlain e st in
+    absurd (cc (sym st2 ∙ all.0))
+
+pub stop-body : (input t r : List ℕ) → StopsPlain input → StrBody input t r → StopBody input r
+stop-body input t r st (str_end e _) = inl e
+stop-body input t r st (str_escape e esc body _) = inr (_, _, _, _, e, esc, body)
+stop-body input t r st (str_run e ne all _ _ _ _) = absurd (run-stops input _ _ e ne all st)
+
+pub str-skip : (l t r : List ℕ) → StrBody l t r → IsUtf8 (take (plain_count l) l) × StopBody (drop (plain_count l) l) r
+str-skip l t r (str_end e o) =
+    subst (λ x. IsUtf8 (take (plain_count x) x) × StopBody (drop (plain_count x) x) r) (sym e) (utf8_empty, inl refl)
+str-skip l t r (str_escape e esc body o) =
+    subst (λ x. IsUtf8 (take (plain_count x) x) × StopBody (drop (plain_count x) x) r) (sym e)
+      (utf8_empty, inr (_, _, _, _, refl, esc, body))
+str-skip l t r (str_run e ne all stops utf body o) =
+    let k = plain_count l in
+    let ps = plain-split l in
+    let sp = split-unique _ _ (take k l) (drop k l) (sym e ∙ sym (take-append-drop k l)) all stops ps.0 ps.1 in
+    (subst IsUtf8 sp.0 utf, subst (λ x. StopBody x r) sp.1 (stop-body _ _ r stops body))
+
+-- The same, at the parser's positions.
+pub str-at : (bytes : List ℕ) (at at2 : ℕ) (t r : List ℕ) → at2 ≡ at + plain_count (drop at bytes)
+    → StrBody (drop at bytes) t r → IsUtf8 (run_of bytes at at2) × StopBody (drop at2 bytes) r
+str-at bytes at at2 t r e body =
+    let k = plain_count (drop at bytes) in
+    let back : at + k - at ≡ k = omega in
+    let run : run_of bytes at at2 ≡ take k (drop at bytes) =
+      rw e (drop-take at (at + k) bytes ∙ ap (λ n. take n (drop at bytes)) back) in
+    let tail : drop at2 bytes ≡ drop k (drop at bytes) = rw e (sym (drop-drop k at bytes)) in
+    let s = str-skip (drop at bytes) t r body in
+    (subst IsUtf8 (sym run) s.0, subst (λ x. StopBody x r) (sym tail) s.1)
+
+pub drop-past : (l : List ℕ) (i : ℕ) → length l ≤ i → drop i l ≡ []
+drop-past [] zero _ = refl
+drop-past [] (suc i) _ = refl
+drop-past (x ∷ xs) zero h = absurd (omega only h)
+drop-past (x ∷ xs) (suc i) h = drop-past xs i (omega only h)
+
+pub nil-append : (a b : List ℕ) → a ++ b ≡ [] → a ≡ []
+nil-append [] b _ = refl
+nil-append (x ∷ a) b e = absurd (cc e)
+
+pub no-empty-body : (t r : List ℕ) → StrBody [] t r → ⊥
+no-empty-body t r (str_end e _) = cc e
+no-empty-body t r (str_escape e _ _ _) = cc e
+no-empty-body t r (str_run e ne _ _ _ _ _) = ne (nil-append _ _ (sym e))
+
+-- A stop has a byte at it.
+pub stop-in : (bytes : List ℕ) (at : ℕ) (r : List ℕ) → StopBody (drop at bytes) r → at < length bytes
+stop-in bytes at r s =
+    let some : (x : ℕ) × (tail : List ℕ) × (drop at bytes ≡ x ∷ tail) = elim s [
+        inl q ↦ (34, r, q)
+      | inr q ↦ (92, q.0, q.4) ] in
+    let got : get_elem? bytes (at + 0) ≡ Some some.0 = sym (drop-get bytes at 0) ∙ ap (λ l. get_elem? l 0) some.2 in
+    omega only (at_bound bytes (at + 0) got)
+
+pub parse-string-loop-at-preserved {𝓁} : needs.parse-string-loop-at-preserved-goal {𝓁}
+parse-string-loop-at-preserved known =
+    let bytes = known.args.bytes.now in
+    let inv = known.loop-at.invariant in
+    let at = known.loop-at.at in
+    let at2 = known.skip_plain-at.result in
+    let at3 = known.in_ok-at.field-0 in
+    let pushed = known.push_run.ensures.pushes known.in_ok-push_run.field-0 known.in_ok-push_run.is in
+    let ends = known.escape-at.ensures.value at3 known.in_ok-at.is in
+    let reads = known.escape-at.ensures.reads at3 known.in_ok-at.is in
+    let chars = reads.0 in
+    let slash : drop at2 bytes ≡ 92 ∷ drop (at2 + 1) bytes =
+      subst (λ v. drop at2 bytes ≡ v ∷ drop (at2 + 1) bytes) known.if-byte-ne92.is (drop-cons bytes at2 known.element-bytes.is) in
+    (omega only (inv.0, known.skip_plain-at.ensures.value.0, ends.0), ends.1, λ o r s.
+      let esc : StrBody (drop at2 bytes) (chars ++ o) r = str_escape slash reads.1 s refl in
+      let body = run-step bytes at at2 (chars ++ o) r known.skip_plain-at.ensures.counts pushed.0 esc in
+      let whole = inv.2 (run_of bytes at at2 ++ (chars ++ o)) r body in
+      let run = run_of bytes at at2 in
+      let eq : known.loop-at.out ++ (run ++ (chars ++ o)) ≡ known.borrow-escape.new ++ o =
+        sym (append_assoc known.loop-at.out run (chars ++ o))
+          ∙ sym (append_assoc (known.loop-at.out ++ run) chars o)
+          ∙ ap (λ x. (x ++ chars) ++ o) (sym pushed.1)
+          ∙ ap (λ x. x ++ o) (sym reads.2) in
+      subst (λ x. StrBody (drop (known.args.pos + 1) bytes) x r) eq whole,
+     λ t r s0.
+      let b = inv.3 t r s0 in
+      let sa = str-at bytes at at2 b.0 r known.skip_plain-at.ensures.counts b.1 in
+      elim sa.1 [
+        inl q ↦ absurd (cc (sym q ∙ slash))
+      | inr q ↦
+          let after : q.0 ≡ drop (at2 + 1) bytes = cc (sym q.4 ∙ slash) in
+          let l = known.escape-at.ensures.lands q.1 q.2 (subst (λ x. escape_text x ≡ Some (q.1, q.2)) after q.5) in
+          let same : l.0 ≡ at3 = cc (sym l.1 ∙ known.in_ok-at.is) in
+          (q.3, subst (λ x. StrBody x q.3 r) (sym (sym (ap (λ k. drop k bytes) same) ∙ l.2)) q.6) ])
+
+
+pub parse-string-returns-in_err-push_run-clause-lands {𝓁} : needs.parse-string-returns-in_err-push_run-clause-lands-goal {𝓁}
+parse-string-returns-in_err-push_run-clause-lands known text rest h =
+    let bytes = known.args.bytes.now in
+    let b = known.loop-at.invariant.3 text rest h in
+    let sa = str-at bytes known.loop-at.at known.skip_plain-at.result b.0 rest known.skip_plain-at.ensures.counts b.1 in
+    absurd (cc (sym known.in_err-push_run.is ∙ known.push_run.ensures.lands sa.0))
+
+pub parse-string-returns-then-at-len-clause-lands {𝓁} : needs.parse-string-returns-then-at-len-clause-lands-goal {𝓁}
+parse-string-returns-then-at-len-clause-lands known text rest h =
+    let bytes = known.args.bytes.now in
+    let b = known.loop-at.invariant.3 text rest h in
+    let sa = str-at bytes known.loop-at.at known.skip_plain-at.result b.0 rest known.skip_plain-at.ensures.counts b.1 in
+    let inside = stop-in bytes known.skip_plain-at.result rest sa.1 in
+    absurd (omega only (inside, known.if-at-len.is, known.len-2.ensures.value))
+
+pub parse-string-returns-then-byte-eq34-clause-lands {𝓁} : needs.parse-string-returns-then-byte-eq34-clause-lands-goal {𝓁}
+parse-string-returns-then-byte-eq34-clause-lands known text rest h =
+    let bytes = known.args.bytes.now in
+    let at2 = known.skip_plain-at.result in
+    let b = known.loop-at.invariant.3 text rest h in
+    let sa = str-at bytes known.loop-at.at at2 b.0 rest known.skip_plain-at.ensures.counts b.1 in
+    let here : drop at2 bytes ≡ 34 ∷ drop (at2 + 1) bytes =
+      subst (λ v. drop at2 bytes ≡ v ∷ drop (at2 + 1) bytes) known.if-byte-eq34.is (drop-cons bytes at2 known.element-bytes.is) in
+    elim sa.1 [
+      inl q ↦ (_, refl, drop-next bytes at2 34 rest q)
+    | inr q ↦ absurd (cc (sym here ∙ q.4)) ]
+
+pub parse-string-returns-then-byte-ne92-clause-lands {𝓁} : needs.parse-string-returns-then-byte-ne92-clause-lands-goal {𝓁}
+parse-string-returns-then-byte-ne92-clause-lands known text rest h =
+    let bytes = known.args.bytes.now in
+    let at2 = known.skip_plain-at.result in
+    let b = known.loop-at.invariant.3 text rest h in
+    let sa = str-at bytes known.loop-at.at at2 b.0 rest known.skip_plain-at.ensures.counts b.1 in
+    let here : drop at2 bytes ≡ known.element-bytes.value ∷ drop (at2 + 1) bytes = drop-cons bytes at2 known.element-bytes.is in
+    elim sa.1 [
+      inl q ↦ let e : known.element-bytes.value ≡ 34 = cc (sym here ∙ q) in absurd (known.if-byte-eq34.is e)
+    | inr q ↦ let e : known.element-bytes.value ≡ 92 = cc (sym here ∙ q.4) in absurd (known.if-byte-ne92.is e) ]
+
+pub parse-string-returns-in_err-at-clause-lands {𝓁} : needs.parse-string-returns-in_err-at-clause-lands-goal {𝓁}
+parse-string-returns-in_err-at-clause-lands known text rest h =
+    let bytes = known.args.bytes.now in
+    let at2 = known.skip_plain-at.result in
+    let b = known.loop-at.invariant.3 text rest h in
+    let sa = str-at bytes known.loop-at.at at2 b.0 rest known.skip_plain-at.ensures.counts b.1 in
+    let slash : drop at2 bytes ≡ 92 ∷ drop (at2 + 1) bytes =
+      subst (λ v. drop at2 bytes ≡ v ∷ drop (at2 + 1) bytes) known.if-byte-ne92.is (drop-cons bytes at2 known.element-bytes.is) in
+    elim sa.1 [
+      inl q ↦ absurd (cc (sym q ∙ slash))
+    | inr q ↦
+        let after : q.0 ≡ drop (at2 + 1) bytes = cc (sym q.4 ∙ slash) in
+        let l = known.escape-at.ensures.lands q.1 q.2 (subst (λ x. escape_text x ≡ Some (q.1, q.2)) after q.5) in
+        absurd (cc (sym known.in_err-at.is ∙ l.1)) ]
+
+pub parse-string-returns-clause-lands {𝓁} : needs.parse-string-returns-clause-lands-goal {𝓁}
+parse-string-returns-clause-lands known text rest h =
+    let bytes = known.args.bytes.now in
+    let b = known.loop-at.invariant.3 text rest h in
+    let gone : drop known.loop-at.at bytes ≡ [] = drop-past bytes known.loop-at.at (omega only (known.loop-at-test.is, known.len.ensures.value)) in
+    absurd (no-empty-body b.0 rest (subst (λ x. StrBody x b.0 rest) gone b.1))
+
+-- ---- Keys
+
+pub parse-key_and_colon-returns-then-bytes-ne34-clause-lands {𝓁} : needs.parse-key_and_colon-returns-then-bytes-ne34-clause-lands-goal {𝓁}
+parse-key_and_colon-returns-then-bytes-ne34-clause-lands known key rest kc =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let dp : drop p bytes ≡ 34 ∷ kc.0 = known.skip_whitespace-pos.ensures.skips ∙ kc.2 in
+    let e : known.element-bytes.value ≡ 34 = cc (sym (drop-cons bytes p known.element-bytes.is) ∙ dp) in
+    absurd (known.if-bytes-ne34.is e)
+
+pub parse-key_and_colon-returns-in_err-key-clause-lands {𝓁} : needs.parse-key_and_colon-returns-in_err-key-clause-lands-goal {𝓁}
+parse-key_and_colon-returns-in_err-key-clause-lands known key rest kc =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let dp : drop p bytes ≡ 34 ∷ kc.0 = known.skip_whitespace-pos.ensures.skips ∙ kc.2 in
+    let body : StrBody (drop (p + 1) bytes) key kc.1 = subst (λ x. StrBody x key kc.1) (sym (drop-next bytes p 34 kc.0 dp)) kc.3 in
+    let l = known.string-key.ensures.lands key kc.1 body in
+    absurd (cc (sym known.in_err-key.is ∙ l.1))
+
+pub parse-key_and_colon-returns-then-pos-len-2-clause-lands {𝓁} : needs.parse-key_and_colon-returns-then-pos-len-2-clause-lands-goal {𝓁}
+parse-key_and_colon-returns-then-pos-len-2-clause-lands known key rest kc =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let dp : drop p bytes ≡ 34 ∷ kc.0 = known.skip_whitespace-pos.ensures.skips ∙ kc.2 in
+    let body : StrBody (drop (p + 1) bytes) key kc.1 = subst (λ x. StrBody x key kc.1) (sym (drop-next bytes p 34 kc.0 dp)) kc.3 in
+    let l = known.string-key.ensures.lands key kc.1 body in
+    let same : l.0 ≡ known.in_ok-key.field-0 = cc (sym l.1 ∙ known.in_ok-key.is) in
+    let q = known.skip_whitespace-pos-2.result in
+    let dq : drop q bytes ≡ 58 ∷ rest =
+      known.skip_whitespace-pos-2.ensures.skips ∙ ap (λ k. skip_ws (drop k bytes)) (sym (ap (λ g. g.1) same)) ∙ ap skip_ws l.2 ∙ kc.4 in
+    let got : get_elem? bytes (q + 0) ≡ Some 58 = sym (drop-get bytes q 0) ∙ ap (λ l. get_elem? l 0) dq in
+    absurd (omega only (at_bound bytes (q + 0) got, known.if-pos-len-2.is, known.len-2.ensures.value))
+
+pub parse-key_and_colon-returns-then-bytes-ne58-clause-lands {𝓁} : needs.parse-key_and_colon-returns-then-bytes-ne58-clause-lands-goal {𝓁}
+parse-key_and_colon-returns-then-bytes-ne58-clause-lands known key rest kc =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let dp : drop p bytes ≡ 34 ∷ kc.0 = known.skip_whitespace-pos.ensures.skips ∙ kc.2 in
+    let body : StrBody (drop (p + 1) bytes) key kc.1 = subst (λ x. StrBody x key kc.1) (sym (drop-next bytes p 34 kc.0 dp)) kc.3 in
+    let l = known.string-key.ensures.lands key kc.1 body in
+    let same : l.0 ≡ known.in_ok-key.field-0 = cc (sym l.1 ∙ known.in_ok-key.is) in
+    let q = known.skip_whitespace-pos-2.result in
+    let dq : drop q bytes ≡ 58 ∷ rest =
+      known.skip_whitespace-pos-2.ensures.skips ∙ ap (λ k. skip_ws (drop k bytes)) (sym (ap (λ g. g.1) same)) ∙ ap skip_ws l.2 ∙ kc.4 in
+    let e : known.element-bytes-2.value ≡ 58 = cc (sym (drop-cons bytes q known.element-bytes-2.is) ∙ dq) in
+    absurd (known.if-bytes-ne58.is e)
+
+pub parse-key_and_colon-returns-clause-lands {𝓁} : needs.parse-key_and_colon-returns-clause-lands-goal {𝓁}
+parse-key_and_colon-returns-clause-lands known key rest kc =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let dp : drop p bytes ≡ 34 ∷ kc.0 = known.skip_whitespace-pos.ensures.skips ∙ kc.2 in
+    let body : StrBody (drop (p + 1) bytes) key kc.1 = subst (λ x. StrBody x key kc.1) (sym (drop-next bytes p 34 kc.0 dp)) kc.3 in
+    let l = known.string-key.ensures.lands key kc.1 body in
+    let same : l.0 ≡ known.in_ok-key.field-0 = cc (sym l.1 ∙ known.in_ok-key.is) in
+    let q = known.skip_whitespace-pos-2.result in
+    let dq : drop q bytes ≡ 58 ∷ rest =
+      known.skip_whitespace-pos-2.ensures.skips ∙ ap (λ k. skip_ws (drop k bytes)) (sym (ap (λ g. g.1) same)) ∙ ap skip_ws l.2 ∙ kc.4 in
+    (_, refl, drop-next bytes q 58 rest dq)
+
+-- ---- After an element
+
+pub parse-after_element-returns-then-byte-close-clause-closes {𝓁} : needs.parse-after_element-returns-then-byte-close-clause-closes-goal {𝓁}
+parse-after_element-returns-then-byte-close-clause-closes known rest h =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ known.args.close ∷ rest = known.skip_whitespace-pos.ensures.skips ∙ h in
+    (_, refl, refl, drop-next bytes p known.args.close rest dp)
+
+pub parse-after_element-returns-then-byte-close-clause-goes_on {𝓁} : needs.parse-after_element-returns-then-byte-close-clause-goes_on-goal {𝓁}
+parse-after_element-returns-then-byte-close-clause-goes_on known after more b nc h hb nb =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ 44 ∷ after = known.skip_whitespace-pos.ensures.skips ∙ h in
+    let e : known.element-bytes.value ≡ 44 = cc (sym here ∙ dp) in
+    absurd (nc (sym known.if-byte-close.is ∙ e))
+
+pub parse-after_element-returns-then-byte-ne44-clause-closes {𝓁} : needs.parse-after_element-returns-then-byte-ne44-clause-closes-goal {𝓁}
+parse-after_element-returns-then-byte-ne44-clause-closes known rest h =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ known.args.close ∷ rest = known.skip_whitespace-pos.ensures.skips ∙ h in
+    let e : known.element-bytes.value ≡ known.args.close = cc (sym here ∙ dp) in
+    absurd (known.if-byte-close.is e)
+
+pub parse-after_element-returns-then-byte-ne44-clause-goes_on {𝓁} : needs.parse-after_element-returns-then-byte-ne44-clause-goes_on-goal {𝓁}
+parse-after_element-returns-then-byte-ne44-clause-goes_on known after more b nc h hb nb =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ 44 ∷ after = known.skip_whitespace-pos.ensures.skips ∙ h in
+    let e : known.element-bytes.value ≡ 44 = cc (sym here ∙ dp) in
+    absurd (known.if-byte-ne44.is e)
+
+pub parse-after_element-returns-then-is_at-clause-closes {𝓁} : needs.parse-after_element-returns-then-is_at-clause-closes-goal {𝓁}
+parse-after_element-returns-then-is_at-clause-closes known rest h =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ known.args.close ∷ rest = known.skip_whitespace-pos.ensures.skips ∙ h in
+    let e : known.element-bytes.value ≡ known.args.close = cc (sym here ∙ dp) in
+    absurd (known.if-byte-close.is e)
+
+pub parse-after_element-returns-clause-closes {𝓁} : needs.parse-after_element-returns-clause-closes-goal {𝓁}
+parse-after_element-returns-clause-closes known rest h =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ known.args.close ∷ rest = known.skip_whitespace-pos.ensures.skips ∙ h in
+    let e : known.element-bytes.value ≡ known.args.close = cc (sym here ∙ dp) in
+    absurd (known.if-byte-close.is e)
+
+pub parse-after_element-returns-then-is_at-clause-goes_on {𝓁} : needs.parse-after_element-returns-then-is_at-clause-goes_on-goal {𝓁}
+parse-after_element-returns-then-is_at-clause-goes_on known after more b nc h hb nb =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ 44 ∷ after = known.skip_whitespace-pos.ensures.skips ∙ h in
+    let past : drop (p + 1) bytes ≡ after = drop-next bytes p 44 after dp in
+    let dq : drop known.skip_whitespace-pos-2.result bytes ≡ skip_ws after =
+      known.skip_whitespace-pos-2.ensures.skips ∙ ap skip_ws past in
+    let st : starts_with known.args.close (b ∷ more) ≡ true =
+      sym (ap (starts_with known.args.close) (dq ∙ hb)) ∙ sym known.is_at.ensures.starts ∙ known.if-is_at.is in
+    let same : b ≡ known.args.close = grind only (st) in
+    absurd (nb same)
+
+pub parse-after_element-returns-clause-goes_on {𝓁} : needs.parse-after_element-returns-clause-goes_on-goal {𝓁}
+parse-after_element-returns-clause-goes_on known after more b nc h hb nb =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let dp : drop p bytes ≡ 44 ∷ after = known.skip_whitespace-pos.ensures.skips ∙ h in
+    let past : drop (p + 1) bytes ≡ after = drop-next bytes p 44 after dp in
+    let dq : drop known.skip_whitespace-pos-2.result bytes ≡ skip_ws after =
+      known.skip_whitespace-pos-2.ensures.skips ∙ ap skip_ws past in
+    (_, refl, refl, dq)
+
+-- ---- What a value within the limit can be, by its first byte
+
+pub tail-eq : (b : ℕ) (x y : List ℕ) → b ∷ x ≡ b ∷ y → x ≡ y
+tail-eq b x y e = cc e
+
+pub within-110 : (n : ℕ) (input tl rest : List ℕ) → input ≡ 110 ∷ tl → Within n input rest
+    → input ≡ [ 110, 117, 108, 108 ] ++ rest
+within-110 n input tl rest e (in_null p) = p
+within-110 n input tl rest e (in_true p) = absurd (cc (sym e ∙ p))
+within-110 n input tl rest e (in_false p) = absurd (cc (sym e ∙ p))
+within-110 n input tl rest e (in_number p) = absurd (cc (sym p ∙ ap number_text e ∙ no-number 110 tl refl refl refl))
+within-110 n input tl rest e (in_string p sb) = absurd (cc (sym e ∙ p))
+within-110 n input tl rest e (in_empty_array p q) = absurd (cc (sym e ∙ p))
+within-110 n input tl rest e (in_array p w ia) = absurd (cc (sym e ∙ p))
+within-110 n input tl rest e (in_empty_object p q) = absurd (cc (sym e ∙ p))
+within-110 n input tl rest e (in_object p kc w fa) = absurd (cc (sym e ∙ p))
+
+pub within-116 : (n : ℕ) (input tl rest : List ℕ) → input ≡ 116 ∷ tl → Within n input rest
+    → input ≡ [ 116, 114, 117, 101 ] ++ rest
+within-116 n input tl rest e (in_null p) = absurd (cc (sym e ∙ p))
+within-116 n input tl rest e (in_true p) = p
+within-116 n input tl rest e (in_false p) = absurd (cc (sym e ∙ p))
+within-116 n input tl rest e (in_number p) = absurd (cc (sym p ∙ ap number_text e ∙ no-number 116 tl refl refl refl))
+within-116 n input tl rest e (in_string p sb) = absurd (cc (sym e ∙ p))
+within-116 n input tl rest e (in_empty_array p q) = absurd (cc (sym e ∙ p))
+within-116 n input tl rest e (in_array p w ia) = absurd (cc (sym e ∙ p))
+within-116 n input tl rest e (in_empty_object p q) = absurd (cc (sym e ∙ p))
+within-116 n input tl rest e (in_object p kc w fa) = absurd (cc (sym e ∙ p))
+
+pub within-102 : (n : ℕ) (input tl rest : List ℕ) → input ≡ 102 ∷ tl → Within n input rest
+    → input ≡ [ 102, 97, 108, 115, 101 ] ++ rest
+within-102 n input tl rest e (in_null p) = absurd (cc (sym e ∙ p))
+within-102 n input tl rest e (in_true p) = absurd (cc (sym e ∙ p))
+within-102 n input tl rest e (in_false p) = p
+within-102 n input tl rest e (in_number p) = absurd (cc (sym p ∙ ap number_text e ∙ no-number 102 tl refl refl refl))
+within-102 n input tl rest e (in_string p sb) = absurd (cc (sym e ∙ p))
+within-102 n input tl rest e (in_empty_array p q) = absurd (cc (sym e ∙ p))
+within-102 n input tl rest e (in_array p w ia) = absurd (cc (sym e ∙ p))
+within-102 n input tl rest e (in_empty_object p q) = absurd (cc (sym e ∙ p))
+within-102 n input tl rest e (in_object p kc w fa) = absurd (cc (sym e ∙ p))
+
+pub within-34 : (n : ℕ) (input tl rest : List ℕ) → input ≡ 34 ∷ tl → Within n input rest
+    → (text : List ℕ) × StrBody tl text rest
+within-34 n input tl rest e (in_null p) = absurd (cc (sym e ∙ p))
+within-34 n input tl rest e (in_true p) = absurd (cc (sym e ∙ p))
+within-34 n input tl rest e (in_false p) = absurd (cc (sym e ∙ p))
+within-34 n input tl rest e (in_number p) = absurd (cc (sym p ∙ ap number_text e ∙ no-number 34 tl refl refl refl))
+within-34 n input tl rest e (in_string p sb) = (_, subst (λ x. StrBody x _ rest) (tail-eq 34 _ _ (sym p ∙ e)) sb)
+within-34 n input tl rest e (in_empty_array p q) = absurd (cc (sym e ∙ p))
+within-34 n input tl rest e (in_array p w ia) = absurd (cc (sym e ∙ p))
+within-34 n input tl rest e (in_empty_object p q) = absurd (cc (sym e ∙ p))
+within-34 n input tl rest e (in_object p kc w fa) = absurd (cc (sym e ∙ p))
+
+pub within-91 : (n : ℕ) (input tl rest : List ℕ) → input ≡ 91 ∷ tl → Within n input rest
+    → (m : ℕ) × (n ≡ suc m) × ((skip_ws tl ≡ 93 ∷ rest) ⊎ ((mid : List ℕ) × Within m (skip_ws tl) mid × ItemsAfter m mid rest))
+within-91 n input tl rest e (in_null p) = absurd (cc (sym e ∙ p))
+within-91 n input tl rest e (in_true p) = absurd (cc (sym e ∙ p))
+within-91 n input tl rest e (in_false p) = absurd (cc (sym e ∙ p))
+within-91 n input tl rest e (in_number p) = absurd (cc (sym p ∙ ap number_text e ∙ no-number 91 tl refl refl refl))
+within-91 n input tl rest e (in_string p sb) = absurd (cc (sym e ∙ p))
+within-91 n input tl rest e (in_empty_array p q) = (_, refl, inl (subst (λ x. skip_ws x ≡ 93 ∷ rest) (tail-eq 91 _ _ (sym p ∙ e)) q))
+within-91 n input tl rest e (in_array p w ia) = (_, refl, inr (_, subst (λ x. Within _ (skip_ws x) _) (tail-eq 91 _ _ (sym p ∙ e)) w, ia))
+within-91 n input tl rest e (in_empty_object p q) = absurd (cc (sym e ∙ p))
+within-91 n input tl rest e (in_object p kc w fa) = absurd (cc (sym e ∙ p))
+
+pub within-123 : (n : ℕ) (input tl rest : List ℕ) → input ≡ 123 ∷ tl → Within n input rest
+    → (m : ℕ) × (n ≡ suc m) × ((skip_ws tl ≡ 125 ∷ rest)
+       ⊎ ((key : List ℕ) × (next : List ℕ) × (mid : List ℕ) × KeyColon tl key next × Within m (skip_ws next) mid × FieldsAfter m mid rest))
+within-123 n input tl rest e (in_null p) = absurd (cc (sym e ∙ p))
+within-123 n input tl rest e (in_true p) = absurd (cc (sym e ∙ p))
+within-123 n input tl rest e (in_false p) = absurd (cc (sym e ∙ p))
+within-123 n input tl rest e (in_number p) = absurd (cc (sym p ∙ ap number_text e ∙ no-number 123 tl refl refl refl))
+within-123 n input tl rest e (in_string p sb) = absurd (cc (sym e ∙ p))
+within-123 n input tl rest e (in_empty_array p q) = absurd (cc (sym e ∙ p))
+within-123 n input tl rest e (in_array p w ia) = absurd (cc (sym e ∙ p))
+within-123 n input tl rest e (in_empty_object p q) = (_, refl, inl (subst (λ x. skip_ws x ≡ 125 ∷ rest) (tail-eq 123 _ _ (sym p ∙ e)) q))
+within-123 n input tl rest e (in_object p kc w fa) = (_, refl, inr (_, _, _, subst (λ x. KeyColon x _ _) (tail-eq 123 _ _ (sym p ∙ e)) kc, w, fa))
+
+pub within-num : (n : ℕ) (input tl rest : List ℕ) (b : ℕ) → (b ≡ 45 ⊎ ((48 ≤ b) × (b ≤ 57))) → input ≡ b ∷ tl → Within n input rest
+    → (repr : Repr) × (number_text input ≡ Some (repr, rest))
+within-num n input tl rest b d e (in_null p) = let h : b ≡ 110 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+within-num n input tl rest b d e (in_true p) = let h : b ≡ 116 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+within-num n input tl rest b d e (in_false p) = let h : b ≡ 102 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+within-num n input tl rest b d e (in_number p) = (_, p)
+within-num n input tl rest b d e (in_string p sb) = let h : b ≡ 34 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+within-num n input tl rest b d e (in_empty_array p q) = let h : b ≡ 91 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+within-num n input tl rest b d e (in_array p w ia) = let h : b ≡ 91 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+within-num n input tl rest b d e (in_empty_object p q) = let h : b ≡ 123 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+within-num n input tl rest b d e (in_object p kc w fa) = let h : b ≡ 123 = cc (sym e ∙ p) in absurd (elim d [ inl x ↦ omega only (x, h) | inr x ↦ omega only (x.0, x.1, h) ])
+
+pub within-none : (n : ℕ) (input tl rest : List ℕ) (b : ℕ) (n110 : b ≡ 110 → ⊥) (n116 : b ≡ 116 → ⊥) (n102 : b ≡ 102 → ⊥)
+    (n34 : b ≡ 34 → ⊥) (n91 : b ≡ 91 → ⊥) (n123 : b ≡ 123 → ⊥) (n45 : b ≡ 45 → ⊥) (nd : (b < 48) ⊎ (57 < b))
+    → input ≡ b ∷ tl → Within n input rest → ⊥
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_null p) = let h : b ≡ 110 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_true p) = let h : b ≡ 116 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_false p) = let h : b ≡ 102 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_number p) = absurd (cc (sym p ∙ ap number_text e ∙ no-number b tl (grind only (n45)) (grind only (nd)) (grind only (nd))))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_string p sb) = let h : b ≡ 34 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_empty_array p q) = let h : b ≡ 91 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_array p w ia) = let h : b ≡ 91 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_empty_object p q) = let h : b ≡ 123 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+within-none n input tl rest b n110 n116 n102 n34 n91 n123 n45 nd e (in_object p kc w fa) = let h : b ≡ 123 = cc (sym e ∙ p) in absurd (omega only (h, n110, n116, n102, n34, n91, n123))
+
+pub number-head : (input rest : List ℕ) (repr : Repr) → number_text input ≡ Some (repr, rest)
+    → (b : ℕ) × (tl : List ℕ) × (input ≡ b ∷ tl) × (b ≡ 93 → ⊥)
+unfolding std.Option.Option-elim
+number-head [] rest repr h = absurd (cc h)
+number-head (b ∷ tl) rest repr h =
+    (b, tl, refl, λ e. absurd (cc (sym h ∙ ap (λ c. number_text (c ∷ tl)) e ∙ no-number 93 tl refl refl refl)))
+
+pub within-head : (n : ℕ) (input rest : List ℕ) → Within n input rest
+    → (b : ℕ) × (tl : List ℕ) × (input ≡ b ∷ tl) × (b ≡ 93 → ⊥)
+within-head n input rest (in_null p) = (110, _, p, λ e. absurd (omega only e))
+within-head n input rest (in_true p) = (116, _, p, λ e. absurd (omega only e))
+within-head n input rest (in_false p) = (102, _, p, λ e. absurd (omega only e))
+within-head n input rest (in_number p) = number-head input rest _ p
+within-head n input rest (in_string p _) = (34, _, p, λ e. absurd (omega only e))
+within-head n input rest (in_empty_array p _) = (91, _, p, λ e. absurd (omega only e))
+within-head n input rest (in_array p _ _) = (91, _, p, λ e. absurd (omega only e))
+within-head n input rest (in_empty_object p _) = (123, _, p, λ e. absurd (omega only e))
+within-head n input rest (in_object p _ _ _) = (123, _, p, λ e. absurd (omega only e))
+
+
+-- ---- Beginning a value
+
+pub kc-at : (input other key next : List ℕ) → other ≡ skip_ws input → KeyColon input key next → KeyColon other key next
+kc-at input other key next e kc = (kc.0, kc.1, ap skip_ws e ∙ ws-idem input ∙ kc.2, kc.3, kc.4)
+
+pub parse-begin_value-returns-then-pos-len-clause-lands {𝓁} : needs.parse-begin_value-returns-then-pos-len-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-pos-len-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let h = within-head _ _ _ wd in
+    absurd (cc (sym (drop-past bytes p (omega only (known.if-pos-len.is, known.len.ensures.value))) ∙ h.2))
+
+pub parse-begin_value-returns-in_err-pos-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-pos-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-pos-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 91 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq91.is here in
+    let a = within-91 _ _ _ rest hb wd in
+    let room : known.args.depth < known.args.max_depth = omega only (a.1) in
+    absurd (cc (sym known.in_err-pos.is ∙ (known.open-pos.ensures.opens room).1))
+
+pub parse-begin_value-returns-then-is_at-clause-lands {𝓁} : needs.parse-begin_value-returns-then-is_at-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-is_at-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 91 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq91.is here in
+    let a = within-91 _ _ _ rest hb wd in
+    let q = known.in_ok-pos.field-0 in
+    let dq : drop q bytes ≡ skip_ws (drop (p + 1) bytes) = known.open-pos.ensures.skips q known.in_ok-pos.is in
+    elim a.2 [
+      inl c ↦ (_, refl, drop-next bytes q 93 rest (dq ∙ c))
+    | inr c ↦
+        let h = within-head _ _ _ c.1 in
+        let st : starts_with 93 (h.0 ∷ h.1) ≡ true =
+          sym (ap (starts_with 93) (dq ∙ h.2)) ∙ sym known.is_at.ensures.starts ∙ known.if-is_at.is in
+        absurd (h.3 (grind only (st))) ]
+
+pub parse-begin_value-returns-then-byte-eq91-clause-lands {𝓁} : needs.parse-begin_value-returns-then-byte-eq91-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-byte-eq91-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 91 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq91.is here in
+    let a = within-91 _ _ _ rest hb wd in
+    let q = known.in_ok-pos.field-0 in
+    let dq : drop q bytes ≡ skip_ws (drop (p + 1) bytes) = known.open-pos.ensures.skips q known.in_ok-pos.is in
+    elim a.2 [
+      inl c ↦
+        let st : starts_with 93 (drop q bytes) ≡ true = ap (starts_with 93) (dq ∙ c) in
+        absurd (cc (sym known.if-is_at.is ∙ known.is_at.ensures.starts ∙ st))
+    | inr c ↦
+        (_, refl, (a.0, a.1, c.0, subst (λ x. Within a.0 x c.0) (sym (ap skip_ws dq ∙ ws-idem (drop (p + 1) bytes))) c.1, c.2)) ]
+
+pub parse-begin_value-returns-in_err-pos-2-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-pos-2-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-pos-2-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 123 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq123.is here in
+    let a = within-123 _ _ _ rest hb wd in
+    let room : known.args.depth < known.args.max_depth = omega only (a.1) in
+    absurd (cc (sym known.in_err-pos-2.is ∙ (known.open-pos-then-byte-eq123.ensures.opens room).1))
+
+pub parse-begin_value-returns-then-is_at-2-clause-lands {𝓁} : needs.parse-begin_value-returns-then-is_at-2-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-is_at-2-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 123 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq123.is here in
+    let a = within-123 _ _ _ rest hb wd in
+    let q = known.in_ok-pos-2.field-0 in
+    let dq : drop q bytes ≡ skip_ws (drop (p + 1) bytes) = known.open-pos-then-byte-eq123.ensures.skips q known.in_ok-pos-2.is in
+    elim a.2 [
+      inl c ↦ (_, refl, drop-next bytes q 125 rest (dq ∙ c))
+    | inr c ↦
+        let kc = c.3 in
+        let st : starts_with 125 (34 ∷ kc.0) ≡ true =
+          sym (ap (starts_with 125) (dq ∙ kc.2)) ∙ sym known.is_at-then-byte-eq123.ensures.starts ∙ known.if-is_at-then-byte-eq123.is in
+        absurd (cc st) ]
+
+pub parse-begin_value-returns-in_err-key-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-key-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-key-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 123 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq123.is here in
+    let a = within-123 _ _ _ rest hb wd in
+    let q = known.in_ok-pos-2.field-0 in
+    let dq : drop q bytes ≡ skip_ws (drop (p + 1) bytes) = known.open-pos-then-byte-eq123.ensures.skips q known.in_ok-pos-2.is in
+    elim a.2 [
+      inl c ↦
+        let st : starts_with 125 (drop q bytes) ≡ true = ap (starts_with 125) (dq ∙ c) in
+        absurd (cc (sym known.if-is_at-then-byte-eq123.is ∙ known.is_at-then-byte-eq123.ensures.starts ∙ st))
+    | inr c ↦
+        let l = known.key_and_colon-key.ensures.lands c.0 c.1 (kc-at (drop (p + 1) bytes) (drop q bytes) c.0 c.1 dq c.3) in
+        absurd (cc (sym known.in_err-key.is ∙ l.1)) ]
+
+pub parse-begin_value-returns-then-byte-eq123-clause-lands {𝓁} : needs.parse-begin_value-returns-then-byte-eq123-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-byte-eq123-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 123 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq123.is here in
+    let a = within-123 _ _ _ rest hb wd in
+    let q = known.in_ok-pos-2.field-0 in
+    let dq : drop q bytes ≡ skip_ws (drop (p + 1) bytes) = known.open-pos-then-byte-eq123.ensures.skips q known.in_ok-pos-2.is in
+    elim a.2 [
+      inl c ↦
+        let st : starts_with 125 (drop q bytes) ≡ true = ap (starts_with 125) (dq ∙ c) in
+        absurd (cc (sym known.if-is_at-then-byte-eq123.is ∙ known.is_at-then-byte-eq123.ensures.starts ∙ st))
+    | inr c ↦
+        let l = known.key_and_colon-key.ensures.lands c.0 c.1 (kc-at (drop (p + 1) bytes) (drop q bytes) c.0 c.1 dq c.3) in
+        let same : l.0 ≡ known.in_ok-key.field-0 = cc (sym l.1 ∙ known.in_ok-key.is) in
+        let dn : drop known.in_ok-key.field-0.1 bytes ≡ c.1 = ap (λ g. drop g.1 bytes) (sym same) ∙ l.2 in
+        (_, refl, (a.0, a.1, c.2, subst (λ x. Within a.0 (skip_ws x) c.2) (sym dn) c.4, c.5)) ]
+
+pub parse-begin_value-returns-in_err-text-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-text-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-text-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 34 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq34.is here in
+    let t = within-34 _ _ _ rest hb wd in
+    let l = known.string-text.ensures.lands t.0 rest t.1 in
+    absurd (cc (sym known.in_err-text.is ∙ l.1))
+
+pub parse-begin_value-returns-then-byte-eq34-clause-lands {𝓁} : needs.parse-begin_value-returns-then-byte-eq34-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-byte-eq34-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 34 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq34.is here in
+    let t = within-34 _ _ _ rest hb wd in
+    let l = known.string-text.ensures.lands t.0 rest t.1 in
+    let same : l.0 ≡ known.in_ok-text.field-0 = cc (sym l.1 ∙ known.in_ok-text.is) in
+    (_, refl, ap (λ g. drop g.1 bytes) (sym same) ∙ l.2)
+
+pub parse-begin_value-returns-in_err-pos-3-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-pos-3-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-pos-3-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 116 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq116.is here in
+    let lit = within-116 _ _ _ rest hb wd in
+    let l = known.literal-pos.ensures.lands rest lit in
+    absurd (cc (sym known.in_err-pos-3.is ∙ l.1))
+
+pub parse-begin_value-returns-then-byte-eq116-clause-lands {𝓁} : needs.parse-begin_value-returns-then-byte-eq116-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-byte-eq116-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 116 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq116.is here in
+    let lit = within-116 _ _ _ rest hb wd in
+    let l = known.literal-pos.ensures.lands rest lit in
+    let same : l.0 ≡ known.in_ok-pos-3.field-0 = cc (sym l.1 ∙ known.in_ok-pos-3.is) in
+    (_, refl, ap (λ k. drop k bytes) (sym same) ∙ l.2)
+
+pub parse-begin_value-returns-in_err-pos-4-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-pos-4-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-pos-4-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 102 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq102.is here in
+    let lit = within-102 _ _ _ rest hb wd in
+    let l = known.literal-pos-then-byte-eq102.ensures.lands rest lit in
+    absurd (cc (sym known.in_err-pos-4.is ∙ l.1))
+
+pub parse-begin_value-returns-then-byte-eq102-clause-lands {𝓁} : needs.parse-begin_value-returns-then-byte-eq102-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-byte-eq102-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 102 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq102.is here in
+    let lit = within-102 _ _ _ rest hb wd in
+    let l = known.literal-pos-then-byte-eq102.ensures.lands rest lit in
+    let same : l.0 ≡ known.in_ok-pos-4.field-0 = cc (sym l.1 ∙ known.in_ok-pos-4.is) in
+    (_, refl, ap (λ k. drop k bytes) (sym same) ∙ l.2)
+
+pub parse-begin_value-returns-in_err-pos-5-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-pos-5-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-pos-5-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 110 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq110.is here in
+    let lit = within-110 _ _ _ rest hb wd in
+    let l = known.literal-pos-then-byte-eq110.ensures.lands rest lit in
+    absurd (cc (sym known.in_err-pos-5.is ∙ l.1))
+
+pub parse-begin_value-returns-then-byte-eq110-clause-lands {𝓁} : needs.parse-begin_value-returns-then-byte-eq110-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-byte-eq110-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let hb : drop p bytes ≡ 110 ∷ drop (p + 1) bytes = subst (λ v. drop p bytes ≡ v ∷ drop (p + 1) bytes) known.if-byte-eq110.is here in
+    let lit = within-110 _ _ _ rest hb wd in
+    let l = known.literal-pos-then-byte-eq110.ensures.lands rest lit in
+    let same : l.0 ≡ known.in_ok-pos-5.field-0 = cc (sym l.1 ∙ known.in_ok-pos-5.is) in
+    (_, refl, ap (λ k. drop k bytes) (sym same) ∙ l.2)
+
+pub parse-begin_value-returns-in_err-number-clause-lands {𝓁} : needs.parse-begin_value-returns-in_err-number-clause-lands-goal {𝓁}
+parse-begin_value-returns-in_err-number-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let d : (known.element-bytes.value ≡ 45) ⊎ ((48 ≤ known.element-bytes.value) × (known.element-bytes.value ≤ 57)) =
+      elim known.after-if-byte-eq45-2.branch [
+        inl v ↦ inl v.if-byte-eq45.is
+      | inr v ↦ inr (v.if-byte-ge48.is, v.if-byte-le57.is) ] in
+    let nm = within-num _ _ _ rest _ d here wd in
+    let l = known.number-number.ensures.lands nm.0 rest nm.1 in
+    absurd (cc (sym known.in_err-number.is ∙ l.1))
+
+pub parse-begin_value-returns-then-byte-le57-clause-lands {𝓁} : needs.parse-begin_value-returns-then-byte-le57-clause-lands-goal {𝓁}
+parse-begin_value-returns-then-byte-le57-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let d : (known.element-bytes.value ≡ 45) ⊎ ((48 ≤ known.element-bytes.value) × (known.element-bytes.value ≤ 57)) =
+      elim known.after-if-byte-eq45-2.branch [
+        inl v ↦ inl v.if-byte-eq45.is
+      | inr v ↦ inr (v.if-byte-ge48.is, v.if-byte-le57.is) ] in
+    let nm = within-num _ _ _ rest _ d here wd in
+    let l = known.number-number.ensures.lands nm.0 rest nm.1 in
+    let same : l.0 ≡ known.in_ok-number.field-0 = cc (sym l.1 ∙ known.in_ok-number.is) in
+    (_, refl, ap (λ g. drop g.1 bytes) (sym same) ∙ l.2)
+
+pub parse-begin_value-returns-clause-lands {𝓁} : needs.parse-begin_value-returns-clause-lands-goal {𝓁}
+parse-begin_value-returns-clause-lands known rest w =
+    let bytes = known.args.bytes.now in
+    let p = known.skip_whitespace-pos.result in
+    let wd : Within (known.args.max_depth - known.args.depth) (drop p bytes) rest =
+      subst (λ x. Within (known.args.max_depth - known.args.depth) x rest) (sym known.skip_whitespace-pos.ensures.skips) w in
+    let here : drop p bytes ≡ known.element-bytes.value ∷ drop (p + 1) bytes = drop-cons bytes p known.element-bytes.is in
+    let nd : (known.element-bytes.value < 48) ⊎ (57 < known.element-bytes.value) =
+      elim known.not-then-byte-ge48.branch [
+        inl v ↦ inl v.if-byte-ge48.is
+      | inr v ↦ inr v.if-byte-le57.is ] in
+    absurd (within-none _ _ _ rest _ known.if-byte-eq110.is known.if-byte-eq116.is known.if-byte-eq102.is known.if-byte-eq34.is
+      known.if-byte-eq91.is known.if-byte-eq123.is known.if-byte-eq45.is nd here wd)
+
+-- ---- The open containers
+
+pub length-rev : (l : List Frame) → length (reverse l) ≡ length l
+length-rev [] = refl
+length-rev (x ∷ xs) =
+    let e : reverse (x ∷ xs) ≡ reverse xs ++ [ x ] = reverse-append [ x ] xs in
+    ap length e ∙ length-append (reverse xs) [ x ] ∙ omega only (length-rev xs)
+
+pub drop-nil : (l : List ℕ) (i : ℕ) → drop i l ≡ [] → length l ≤ i
+drop-nil [] i _ = omega
+drop-nil (x ∷ xs) zero e = absurd (cc e)
+drop-nil (x ∷ xs) (suc i) e = omega only (drop-nil xs i e)
+
+-- What `begin_value` leaves, moved along equal limits, beginnings and positions.
+pub next-at : (n n2 : ℕ) (b b2 : Begun) (e e2 : ℕ) (text rest : List ℕ) → Next n b (drop e text) rest
+    → n ≡ n2 → b ≡ b2 → e ≡ e2 → Next n2 b2 (drop e2 text) rest
+next-at n n2 b b2 e e2 text rest nx en eb ee =
+    subst (λ k. Next n2 b2 (drop k text) rest) ee (subst (λ c. Next n2 c (drop e text) rest) eb (subst (λ k. Next k b (drop e text) rest) en nx))
+
+-- An opening bracket: its first element comes next, then the rest of the array.
+pub open-items : (limit : ℕ) (text : List ℕ) (next : ℕ) (stack pushed : List Frame) (items : List Value) (rest : List ℕ)
+    → pushed ≡ stack ++ [ Items items ] → Pending limit (reverse stack) rest
+    → Next (limit - length stack) Opened (drop next text) rest → Expects limit text next pushed
+open-items limit text next stack pushed items rest is pend nx =
+    let lr : length (reverse stack) ≡ length stack = length-rev stack in
+    let lp : length pushed ≡ length stack + 1 = ap length is ∙ length-append stack [ Items items ] in
+    let k1 : nx.0 ≡ limit - length pushed = omega only (nx.1, lp) in
+    let k2 : nx.0 ≡ limit - suc (length (reverse stack)) = omega only (nx.1, lr) in
+    let pend2 : Pending limit (Items items ∷ reverse stack) nx.2 = (rest, subst (λ k. ItemsAfter k nx.2 rest) k2 nx.4, pend) in
+    (nx.2, subst (λ k. Within k (skip_ws (drop next text)) nx.2) k1 nx.3,
+     subst (λ s. Pending limit s nx.2) (sym (push-reverse stack pushed (Items items) is)) pend2)
+
+-- An opening brace and its first key: that key's value comes next, then the rest of the object.
+pub open-fields : (limit : ℕ) (text : List ℕ) (next : ℕ) (stack pushed : List Frame) (keys : List (List ℕ)) (values : List Value)
+    (key : List ℕ) (rest : List ℕ)
+    → pushed ≡ stack ++ [ Fields keys values key ] → Pending limit (reverse stack) rest
+    → Next (limit - length stack) (Keyed key) (drop next text) rest → Expects limit text next pushed
+open-fields limit text next stack pushed keys values key rest is pend nx =
+    let lr : length (reverse stack) ≡ length stack = length-rev stack in
+    let lp : length pushed ≡ length stack + 1 = ap length is ∙ length-append stack [ Fields keys values key ] in
+    let k1 : nx.0 ≡ limit - length pushed = omega only (nx.1, lp) in
+    let k2 : nx.0 ≡ limit - suc (length (reverse stack)) = omega only (nx.1, lr) in
+    let pend2 : Pending limit (Fields keys values key ∷ reverse stack) nx.2 = (rest, subst (λ k. FieldsAfter k nx.2 rest) k2 nx.4, pend) in
+    (nx.2, subst (λ k. Within k (skip_ws (drop next text)) nx.2) k1 nx.3,
+     subst (λ s. Pending limit s nx.2) (sym (push-reverse stack pushed (Fields keys values key) is)) pend2)
+
+-- A whole value: what the open containers need comes right after it.
+pub whole-pending : (limit n : ℕ) (text : List ℕ) (next : ℕ) (stack : List Frame) (v : Value) (rest : List ℕ)
+    → Pending limit (reverse stack) rest → Next n (Whole v) (drop next text) rest → Pending limit (reverse stack) (drop next text)
+whole-pending limit n text next stack v rest pend nx = subst (λ t. Pending limit (reverse stack) t) (sym nx) pend
+
+abbrev ItemsCase : ℕ → List ℕ → List ℕ → Type 0
+ItemsCase k input r = (skip_ws input ≡ 93 ∷ r)
+    ⊎ ((after : List ℕ) × (mid : List ℕ) × (skip_ws input ≡ 44 ∷ after) × Within k (skip_ws after) mid × ItemsAfter k mid r)
+
+abbrev FieldsCase : ℕ → List ℕ → List ℕ → Type 0
+FieldsCase k input r = (skip_ws input ≡ 125 ∷ r)
+    ⊎ ((after : List ℕ) × (key : List ℕ) × (next : List ℕ) × (mid : List ℕ) × (skip_ws input ≡ 44 ∷ after)
+       × KeyColon after key next × Within k (skip_ws next) mid × FieldsAfter k mid r)
+
+pub items-case : (k : ℕ) (input r : List ℕ) → ItemsAfter k input r → ItemsCase k input r
+items-case k input r (items_close sc) = inl sc
+items-case k input r (items_more sc w ia) = inr (_, _, sc, w, ia)
+
+pub fields-case : (k : ℕ) (input r : List ℕ) → FieldsAfter k input r → FieldsCase k input r
+fields-case k input r (fields_close sc) = inl sc
+fields-case k input r (fields_more sc kc w fa) = inr (_, _, _, _, sc, kc, w, fa)
+
+-- After an element of the innermost array: what it needs, and what the rest need after that.
+pub close-items : (limit : ℕ) (text : List ℕ) (pos : ℕ) (old popped : List Frame) (frame : Frame) (items : List Value)
+    → reverse old ≡ frame ∷ reverse popped → frame ≡ Items items → Pending limit (reverse old) (drop pos text)
+    → (r : List ℕ) × Pending limit (reverse popped) r × ItemsCase (limit - suc (length popped)) (drop pos text) r
+close-items limit text pos old popped frame items rev fi pend =
+    let p1 : Pending limit (Items items ∷ reverse popped) (drop pos text) =
+      subst (λ f. Pending limit (f ∷ reverse popped) (drop pos text)) fi (subst (λ s. Pending limit s (drop pos text)) rev pend) in
+    let k : limit - suc (length (reverse popped)) ≡ limit - suc (length popped) = ap (λ n. limit - suc n) (length-rev popped) in
+    (p1.0, p1.2, items-case _ _ _ (subst (λ j. ItemsAfter j (drop pos text) p1.0) k p1.1))
+
+pub close-fields : (limit : ℕ) (text : List ℕ) (pos : ℕ) (old popped : List Frame) (frame : Frame) (keys : List (List ℕ))
+    (values : List Value) (key : List ℕ)
+    → reverse old ≡ frame ∷ reverse popped → frame ≡ Fields keys values key → Pending limit (reverse old) (drop pos text)
+    → (r : List ℕ) × Pending limit (reverse popped) r × FieldsCase (limit - suc (length popped)) (drop pos text) r
+close-fields limit text pos old popped frame keys values key rev fi pend =
+    let p1 : Pending limit (Fields keys values key ∷ reverse popped) (drop pos text) =
+      subst (λ f. Pending limit (f ∷ reverse popped) (drop pos text)) fi (subst (λ s. Pending limit s (drop pos text)) rev pend) in
+    let k : limit - suc (length (reverse popped)) ≡ limit - suc (length popped) = ap (λ n. limit - suc n) (length-rev popped) in
+    (p1.0, p1.2, fields-case _ _ _ (subst (λ j. FieldsAfter j (drop pos text) p1.0) k p1.1))
+
+-- A comma in an array: the next element, then the rest of the array.
+pub more-items : (limit : ℕ) (text : List ℕ) (e : ℕ) (popped pushed : List Frame) (items : List Value) (after mid r : List ℕ)
+    → pushed ≡ popped ++ [ Items items ] → drop e text ≡ skip_ws after
+    → Within (limit - suc (length popped)) (skip_ws after) mid → ItemsAfter (limit - suc (length popped)) mid r
+    → Pending limit (reverse popped) r → Expects limit text e pushed
+more-items limit text e popped pushed items after mid r is de w ia pend =
+    let lp : length pushed ≡ length popped + 1 = ap length is ∙ length-append popped [ Items items ] in
+    let k1 : limit - suc (length popped) ≡ limit - length pushed = omega only (lp) in
+    let k2 : limit - suc (length popped) ≡ limit - suc (length (reverse popped)) = ap (λ n. limit - suc n) (sym (length-rev popped)) in
+    let at : skip_ws after ≡ skip_ws (drop e text) = sym (ap skip_ws de ∙ ws-idem after) in
+    (mid, subst (λ t. Within (limit - length pushed) t mid) at (subst (λ k. Within k (skip_ws after) mid) k1 w),
+     subst (λ s. Pending limit s mid) (sym (push-reverse popped pushed (Items items) is))
+       (r, subst (λ k. ItemsAfter k mid r) k2 ia, pend))
+
+-- A comma and a key in an object: that key's value, then the rest of the object.
+pub more-fields : (limit : ℕ) (text : List ℕ) (e : ℕ) (popped pushed : List Frame) (keys : List (List ℕ)) (values : List Value)
+    (key next mid r : List ℕ)
+    → pushed ≡ popped ++ [ Fields keys values key ] → drop e text ≡ next
+    → Within (limit - suc (length popped)) (skip_ws next) mid → FieldsAfter (limit - suc (length popped)) mid r
+    → Pending limit (reverse popped) r → Expects limit text e pushed
+more-fields limit text e popped pushed keys values key next mid r is de w fa pend =
+    let lp : length pushed ≡ length popped + 1 = ap length is ∙ length-append popped [ Fields keys values key ] in
+    let k1 : limit - suc (length popped) ≡ limit - length pushed = omega only (lp) in
+    let k2 : limit - suc (length popped) ≡ limit - suc (length (reverse popped)) = ap (λ n. limit - suc n) (sym (length-rev popped)) in
+    let at : skip_ws next ≡ skip_ws (drop e text) = sym (ap skip_ws de) in
+    (mid, subst (λ t. Within (limit - length pushed) t mid) at (subst (λ k. Within k (skip_ws next) mid) k1 w),
+     subst (λ s. Pending limit s mid) (sym (push-reverse popped pushed (Fields keys values key) is))
+       (r, subst (λ k. FieldsAfter k mid r) k2 fa, pend))

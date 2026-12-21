@@ -12,6 +12,8 @@ pub mod Sizes
 pub mod Sorting
 pub mod Text
 pub mod Unique
+pub mod Complete
+pub mod Printed
 pub mod Values
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.exo_json_rt.types use value-Value-list-view-back

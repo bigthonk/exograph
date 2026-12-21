@@ -5,7 +5,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 use Rattle.exo_json_rt.crate.given as given
 from Rattle.exo_json_rt.specs use
-    ParsesFrom, ClosesFrom, StrBody, run_of, plain_count, digit_count, skip_ws, at_pointer, follow, digits_value, index_value, pointer_path, tokens_from, Below, Nested, ShowsList, ShowsPairs, Smaller, escape_bytes, first_unknown, is_known, depth, index_of, keys_of, map_size, same_fields, same_list, shifted, size, values_of
+    ParsesFrom, ClosesFrom, Fits, Expects, Pending, StrBody, run_of, plain_count, digit_count, skip_ws, at_pointer, follow, digits_value, index_value, pointer_path, tokens_from, Below, Nested, ShowsList, ShowsPairs, Smaller, escape_bytes, first_unknown, is_known, depth, index_of, keys_of, map_size, same_fields, same_list, shifted, size, values_of
 from Rattle.exo_json_rt.types use value-Value-list-back
 from Rattle.exo_json_rt.crate.given use
     map-gather-given, map-has_repeat-given, map-impl-Map-from_lists-given, map-impl-Map-position-given, parse-digits-given, parse-integer_of-given, parse-literal-given, parse-parse_bytes_with_depth-given,
@@ -13,6 +13,7 @@ from Rattle.exo_json_rt.crate.given use
     print-write_items-given, print-write_decimal-given, value-items_equal-given, map-impl-Map-equals-given,
     map-impl-Map-sort_keys-given, value-pointer_tokens-given, value-parse_index-given, value-impl-Value-pointer-given, value-impl-Value-sort_all_keys-given, map-impl-Map-unknown_key-given, print-write_escaped-given, print-write_with_point-given, print-write_f64-given
 from RattleIntegers.Integer use positive_part
+from std.List use reverse
 from RattleGenerated.Prelude use usize_bits, ◌^◌, Some, ◌+ℤ◌, [], List, false, true, take, Bool, drop, length, ◌||◌, ◌++◌, ◌∷◌, pos, ⊤, ◌≡◌, ◌*◌, ◌-ℤ◌, ◌≤ℤ◌, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 
 -- The scanning loops keep the position within the input, and move it on each pass.
@@ -40,7 +41,8 @@ parse-digits = record {
 abbrev pub parse-string {𝓁} : parse-string-given {𝓁, _}
 parse-string = record {
   loop-at = λ now. (now.pos < now.at) × (now.at ≤ length now.bytes.now)
-    × ((o r : List ℕ) → StrBody (drop now.at now.bytes.now) o r → StrBody (drop (now.pos + 1) now.bytes.now) (now.out ++ o) r);
+    × ((o r : List ℕ) → StrBody (drop now.at now.bytes.now) o r → StrBody (drop (now.pos + 1) now.bytes.now) (now.out ++ o) r)
+    × ((t r : List ℕ) → StrBody (drop (now.pos + 1) now.bytes.now) t r → (o : List ℕ) × StrBody (drop now.at now.bytes.now) o r);
   loop-at-measure = λ now. length now.bytes - now.at;
 }
 
@@ -61,12 +63,14 @@ parse-literal = record {
 abbrev pub parse-parse_bytes_with_depth {𝓁} : parse-parse_bytes_with_depth-given {𝓁, _}
 parse-parse_bytes_with_depth = record {
   parse = λ now. (now.pos ≤ length now.bytes.now) × Nested now.max_depth now.stack
-    × ParsesFrom now.bytes.now now.pos now.stack;
+    × ParsesFrom now.bytes.now now.pos now.stack
+    × (Fits now.bytes.now now.max_depth → Expects now.max_depth now.bytes.now now.pos now.stack);
   parse-measure = λ now. length now.bytes - now.pos;
   close = λ now.
       (now.start < now.pos) × (now.pos ≤ length now.bytes.now) × Nested now.max_depth now.stack
       × (depth now.value + length now.stack ≤ now.max_depth)
-      × ClosesFrom now.bytes.now now.pos now.stack now.value;
+      × ClosesFrom now.bytes.now now.pos now.stack now.value
+      × (Fits now.bytes.now now.max_depth → Pending now.max_depth (reverse now.stack) (drop now.pos now.bytes.now));
   close-measure = λ now. length now.bytes - now.pos;
 }
 

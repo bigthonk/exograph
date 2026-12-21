@@ -67,6 +67,40 @@ with `proved = False` or by weakening a contract.
     returns `None` rather than `-0.0`, so `-0` takes the float path and still reads as
     `-0.0`; and `has_repeat` skips comparing an index with itself (`before != at`), which
     can't happen since `order` is a permutation.
+- **The parser accepts every text that the grammar allows within the nesting limit**
+  (`specs/Lib.antt` "Nesting (§9)", `proofs/Complete.antt`). `parse_bytes_with_depth`
+  ensures `complete`: `specs.Fits bytes max_depth → (value : _) × (result ≡ Ok value)`;
+  `parse` and `parse_bytes` ensure the same with 127. So an `Err` means that the text is
+  outside the grammar above (which, like the parser, refuses a number too large for an
+  `f64`) or nests deeper than the limit.
+  - `Within n input rest` is `Val` with a nesting budget: each array and object (`[]` and
+    `{}` too) takes one of the `n` levels. It says nothing about the value, so it covers
+    objects that repeat a key as well. `Fits text limit` is one `Within limit` value with
+    only whitespace around it. Completeness can't be stated with `Parses text v` alone:
+    when an object repeats a key, `Parses` holds for any map (see `Collects` above). So
+    `Parses` holds for `{"a":1,"a":2}` and the value `{}`, though `parse` returns
+    `{"a":2}`; and it holds for `{"a":[[…]],"a":1}` and the shallow `{"a":1}`, though
+    `parse` refuses the text when the first `"a"` nests past the limit.
+  - Each scanner ensures `lands`: if the grammar reads a token at the position, the scanner
+    returns `Ok` and stops where the reading ends. `begin_value`'s says that given a value
+    within the levels left, it returns what follows that value's first token
+    (`specs.Next`). `string`'s loop keeps that the body still reads from where it is; since
+    a run of plain bytes is maximal, the byte after it is the quote or a backslash
+    (`str-at`).
+  - The main loop carries `Fits → Expects` in `'parse` (a value within the levels left at
+    the position, then what each open frame still needs, `Pending`) and `Fits → Pending`
+    in `'close`. The step lemmas in `proofs/Complete.antt` (`open-items`, `close-items`,
+    `more-items` and the same for fields) carry them across a push and a pop, and the
+    `lands` clauses rule out each `Err` and `?` in the loop.
+- **A printed value with no float, distinct keys, UTF-8 strings and at most 127 levels
+  parses back as itself** (`proofs/Printed.antt`). `to_string` and `to_vec` ensure `fits`:
+  `Plain v → Utf8Texts v → depth v ≤ 127 → Fits result 127`. `Utf8Texts` says that each
+  string and key is UTF-8, as every Rust `String` is. `parse-to_string` composes the
+  contracts as written: `fits` with `parse`'s `complete` gives `Ok w`, and `grammar` with
+  `reparses` (below) gives `w ≡ v`. So `parse(&to_string(v))` is `Ok(v)`.
+  - A string's plain runs must be UTF-8 (`str_run`). `utf8-cut` proves that cutting UTF-8
+    text just before an ASCII byte leaves UTF-8 on both sides: a character's bytes after
+    its first are all at least 0x80, so the cut falls between characters.
 - **A printed value with no float and no repeated key reads back as itself**
   (`proofs/RoundTrip.antt`).
   `to_string` and `to_vec` ensure `reparses`: `specs.Plain value.now → specs.Parses result
@@ -213,23 +247,11 @@ with `proved = False` or by weakening a contract.
   exponent field. The contract doesn't cover this path; proving it needs IEEE lemmas about
   sticky-bit rounding and exact doubling. The differential suite (`tests/differential.rt`)
   compares it with the twin's `as f64` on edge cases and random values.
-- **Refused texts.** The parser's contracts cover what it returns; nothing proves that
-  an `Err` means the text breaks the grammar (or nests deeper than `max_depth`). That
-  completeness direction would need, at each step of the main loop, that if the bytes left
-  continue a parse from the current frames then the step doesn't fail, and similarly for
-  each scanner's `Err` paths. Strictness is tested instead: the differential suite checks
-  that this crate accepts and refuses exactly what `rust/crates/exo_json` does, with the
-  same error kind and offset.
-- **`parse(to_string(v)) == Ok(v)`.** Half of it is proved: if `parse` accepts the
-  printed text of a `Plain` value, it gives back that value (`reparses` above). Three gaps
-  remain:
-  - That `parse` doesn't refuse the text. This needs the completeness direction above,
-    and a proof that printed text is in the grammar (`Parses (to_string v) v`). The second
-    is mostly built from the lemmas in `proofs/RoundTrip.antt`, but a string's plain runs
-    must be UTF-8 (`str_run` asks for `IsUtf8 run`). That needs a lemma that cutting
-    UTF-8 text just before an ASCII byte leaves UTF-8 on both sides, which
-    `library/core/specs/Lemmas/Text/Utf8.antt` doesn't have, and `Plain` would have to say
-    that each string in the value is UTF-8.
+- **`parse(to_string(v)) == Ok(v)` outside the values above.** It is proved for values
+  with no float, distinct keys and at most 127 levels (see "What is proved"). A value
+  deeper than 127 levels prints, and `parse` refuses the text: `Ok` would give back the
+  value (`grammar` and `reparses`), which `parse`'s depth clause rules out. That the error
+  is `DepthLimit`, as in the twin, is tested, not proved. Two kinds of value are left:
   - Floats print through `format!("{:e}", f)`. Its contract (`library/std/src/fmt/float.rt`,
     `show`) is `WritesSome … (λ _. ⊤)`, which says nothing about the digits. The way back
     has a spec (`FromStr for f64`, `ParsesFloat`), but the way out doesn't, so a float's
@@ -277,7 +299,7 @@ with `proved = False` or by weakening a contract.
 
 ## Tests
 
-`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 79 tests: the twin's parsing,
+`bazel test //rt/crates/exo_json:exo_json_rt_test` runs 80 tests: the twin's parsing,
 printing, value and hostile-input tests, `tests/contracts.rt` and `tests/differential.rt`. That suite calls
 `exo_json` (Rust dialect, a `test_deps` dependency) and checks that both crates give the
 same result for each input. Either both accept it, print the same compact and pretty

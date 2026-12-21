@@ -1000,6 +1000,74 @@ ParsesFrom text at stack =
 abbrev pub ClosesFrom : List ℕ → ℕ → List Frame → Value → Type 0
 ClosesFrom text at stack value = (whole : Value) → Closes stack value (drop at text) whole → Parses text whole
 
+-- ---- Nesting (§9)
+
+-- JSON text that the parser accepts with a nesting limit. `Within n input rest`: a value at
+-- the start of `input`, with at most `n` levels of arrays and objects (`[]` counts as one),
+-- and the text after it. It follows `Val` but says nothing of the value, so it holds just as
+-- well when an object repeats a key.
+mutual
+  pub data Within : ℕ → List ℕ → List ℕ → Type 0 where
+    in_null : {n : ℕ} {input rest : List ℕ} → input ≡ [ 110, 117, 108, 108 ] ++ rest → Within n input rest
+    in_true : {n : ℕ} {input rest : List ℕ} → input ≡ [ 116, 114, 117, 101 ] ++ rest → Within n input rest
+    in_false : {n : ℕ} {input rest : List ℕ} → input ≡ [ 102, 97, 108, 115, 101 ] ++ rest → Within n input rest
+    in_number : {n : ℕ} {input rest : List ℕ} {repr : Repr} → number_text input ≡ Some (repr, rest) → Within n input rest
+    in_string : {n : ℕ} {input body text rest : List ℕ} → input ≡ 34 ∷ body → StrBody body text rest → Within n input rest
+    in_empty_array : {n : ℕ} {input after rest : List ℕ}
+        → input ≡ 91 ∷ after → skip_ws after ≡ 93 ∷ rest → Within (suc n) input rest
+    in_array : {n : ℕ} {input after mid rest : List ℕ}
+        → input ≡ 91 ∷ after → Within n (skip_ws after) mid → ItemsAfter n mid rest → Within (suc n) input rest
+    in_empty_object : {n : ℕ} {input after rest : List ℕ}
+        → input ≡ 123 ∷ after → skip_ws after ≡ 125 ∷ rest → Within (suc n) input rest
+    in_object : {n : ℕ} {input after key next mid rest : List ℕ}
+        → input ≡ 123 ∷ after → KeyColon after key next → Within n (skip_ws next) mid → FieldsAfter n mid rest
+        → Within (suc n) input rest
+
+  -- After an element: the closing bracket, or a comma and another element.
+  pub data ItemsAfter : ℕ → List ℕ → List ℕ → Type 0 where
+    items_close : {n : ℕ} {input rest : List ℕ} → skip_ws input ≡ 93 ∷ rest → ItemsAfter n input rest
+    items_more : {n : ℕ} {input after mid rest : List ℕ}
+        → skip_ws input ≡ 44 ∷ after → Within n (skip_ws after) mid → ItemsAfter n mid rest → ItemsAfter n input rest
+
+  -- After a member: the closing brace, or a comma and another key, colon and value.
+  pub data FieldsAfter : ℕ → List ℕ → List ℕ → Type 0 where
+    fields_close : {n : ℕ} {input rest : List ℕ} → skip_ws input ≡ 125 ∷ rest → FieldsAfter n input rest
+    fields_more : {n : ℕ} {input after key next mid rest : List ℕ}
+        → skip_ws input ≡ 44 ∷ after → KeyColon after key next → Within n (skip_ws next) mid → FieldsAfter n mid rest
+        → FieldsAfter n input rest
+
+-- A JSON text with at most `limit` levels of arrays and objects.
+abbrev pub Fits : List ℕ → ℕ → Type 0
+Fits text limit = (rest : List ℕ) × Within limit (skip_ws text) rest × (skip_ws rest ≡ [])
+
+-- What the open frames (innermost first) need after `input`, under a nesting limit: each
+-- frame's remaining elements or members, within the levels left at its depth.
+abbrev pub Pending : ℕ → List Frame → List ℕ → Type 0
+Pending _ [] input = skip_ws input ≡ []
+Pending limit (Items _ ∷ outer) input =
+    (rest : List ℕ) × ItemsAfter (limit - suc (length outer)) input rest × Pending limit outer rest
+Pending limit (Fields _ _ _ ∷ outer) input =
+    (rest : List ℕ) × FieldsAfter (limit - suc (length outer)) input rest × Pending limit outer rest
+
+-- What `'parse` needs at `at` with `stack` open: a value within the levels left, and then
+-- what the frames need.
+abbrev pub Expects : ℕ → List ℕ → ℕ → List Frame → Type 0
+Expects limit text at stack =
+    (rest : List ℕ) × Within (limit - length stack) (skip_ws (drop at text)) rest × Pending limit (reverse stack) rest
+
+-- What `begin_value` leaves, given a value within `n` levels and then `rest`: after a whole
+-- value, `rest`; after an opening, the first element or member and what follows it.
+abbrev pub Next : ℕ → Begun → List ℕ → List ℕ → Type 0
+Next _ (Whole _) input rest = input ≡ rest
+Next n Opened input rest =
+    (m : ℕ) × (n ≡ suc m) × (mid : List ℕ) × Within m (skip_ws input) mid × ItemsAfter m mid rest
+Next n (Keyed _) input rest =
+    (m : ℕ) × (n ≡ suc m) × (mid : List ℕ) × Within m (skip_ws input) mid × FieldsAfter m mid rest
+
+abbrev pub is_close : After → Bool
+is_close Close = true
+is_close More = false
+
 -- ---- Values that print and read back the same
 
 -- A number that prints as an integer that reads back as itself: no float, and in the
@@ -1026,3 +1094,24 @@ abbrev mutual
   pub PlainMap : Map → Type 0
   PlainMap (make keys values) =
       Distinct keys × (length keys ≡ length (value-Value-list-view values)) × PlainItems values
+
+-- Every string and key in a value is UTF-8. A Rust `String` always is; the spec's text is
+-- bytes, so the round trip asks for it.
+abbrev pub Utf8Keys : List (List ℕ) → Type 0
+Utf8Keys [] = ⊤
+Utf8Keys (key ∷ keys) = IsUtf8 key × Utf8Keys keys
+
+abbrev mutual
+  pub Utf8Texts : Value → Type 0
+  Utf8Texts (Text string) = IsUtf8 string
+  Utf8Texts (Array items) = Utf8Items items
+  Utf8Texts (Object map) = Utf8Map map
+  Utf8Texts _ = ⊤
+
+  pub Utf8Items : Values → Type 0
+  Utf8Items nil = ⊤
+  Utf8Items (cons value rest) = Utf8Texts value × Utf8Items rest
+
+  pub Utf8Map : Map → Type 0
+  Utf8Map (make keys values) = Utf8Keys keys × Utf8Items values
+

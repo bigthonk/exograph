@@ -419,31 +419,6 @@ parse-string-returns-then-byte-eq34-clause-reads known text end is =
     let w1 = subst (λ o. StrBody (drop (known.args.pos + 1) bytes) o (drop (at2 + 1) bytes)) out whole in
     subst (λ k. StrBody (drop (known.args.pos + 1) bytes) text (drop k bytes)) e w1
 
-pub parse-string-loop-at-preserved {𝓁} : needs.parse-string-loop-at-preserved-goal {𝓁}
-parse-string-loop-at-preserved known =
-    let bytes = known.args.bytes.now in
-    let inv = known.loop-at.invariant in
-    let at = known.loop-at.at in
-    let at2 = known.skip_plain-at.result in
-    let at3 = known.in_ok-at.field-0 in
-    let pushed = known.push_run.ensures.pushes known.in_ok-push_run.field-0 known.in_ok-push_run.is in
-    let ends = known.escape-at.ensures.value at3 known.in_ok-at.is in
-    let reads = known.escape-at.ensures.reads at3 known.in_ok-at.is in
-    let chars = reads.0 in
-    let slash : drop at2 bytes ≡ 92 ∷ drop (at2 + 1) bytes =
-      subst (λ v. drop at2 bytes ≡ v ∷ drop (at2 + 1) bytes) known.if-byte-ne92.is (drop-cons bytes at2 known.element-bytes.is) in
-    (omega only (inv.0, known.skip_plain-at.ensures.value.0, ends.0), ends.1, λ o r s.
-      let esc : StrBody (drop at2 bytes) (chars ++ o) r = str_escape slash reads.1 s refl in
-      let body = run-step bytes at at2 (chars ++ o) r known.skip_plain-at.ensures.counts pushed.0 esc in
-      let whole = inv.2 (run_of bytes at at2 ++ (chars ++ o)) r body in
-      let run = run_of bytes at at2 in
-      let eq : known.loop-at.out ++ (run ++ (chars ++ o)) ≡ known.borrow-escape.new ++ o =
-        sym (append_assoc known.loop-at.out run (chars ++ o))
-          ∙ sym (append_assoc (known.loop-at.out ++ run) chars o)
-          ∙ ap (λ x. (x ++ chars) ++ o) (sym pushed.1)
-          ∙ ap (λ x. x ++ o) (sym reads.2) in
-      subst (λ x. StrBody (drop (known.args.pos + 1) bytes) x r) eq whole)
-
 -- ---- Numbers
 
 pub int-len-zero : (text : List ℕ) → starts_with 48 text ≡ true → ltb 0 (digit_count (drop 1 text)) ≡ false

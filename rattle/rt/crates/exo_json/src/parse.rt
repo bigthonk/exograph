@@ -1,5 +1,7 @@
 //! A strict RFC 8259 parser. It keeps its own stack, so nesting never uses the call
-//! stack, and it refuses input nested deeper than a limit.
+//! stack, and it refuses input nested deeper than a limit. It returns only what the
+//! grammar reads (`grammar`), and accepts every text that the grammar allows within the
+//! limit (`complete`).
 //!
 //! The scanning functions take the input and a position, and return the position after
 //! what they read. Each says in its contract that the position stays within the input
@@ -20,6 +22,7 @@ pub const DEFAULT_MAX_DEPTH: usize = 127;
 pub fn parse(text: &str) -> Result<Value, Error>
     ensures { (value : _) → result ≡ Ok value → specs.depth value ≤ 127 }
     ensures grammar { (value : _) → result ≡ Ok value → specs.Parses text.now value }
+    ensures complete { specs.Fits text.now 127 → (value : _) × (result ≡ Ok value) }
 {
     parse_bytes_with_depth(text.as_bytes(), DEFAULT_MAX_DEPTH)
 }
@@ -29,6 +32,7 @@ pub fn parse(text: &str) -> Result<Value, Error>
 pub fn parse_bytes(bytes: &[u8]) -> Result<Value, Error>
     ensures { (value : _) → result ≡ Ok value → specs.depth value ≤ 127 }
     ensures grammar { (value : _) → result ≡ Ok value → specs.Parses bytes.now value }
+    ensures complete { specs.Fits bytes.now 127 → (value : _) × (result ≡ Ok value) }
 {
     parse_bytes_with_depth(bytes, DEFAULT_MAX_DEPTH)
 }
@@ -71,6 +75,7 @@ enum After {
 pub fn parse_bytes_with_depth(bytes: &[u8], max_depth: usize) -> Result<Value, Error>
     ensures { (value : _) → result ≡ Ok value → specs.depth value ≤ max_depth }
     ensures grammar { (value : _) → result ≡ Ok value → specs.Parses bytes.now value }
+    ensures complete { specs.Fits bytes.now max_depth → (value : _) × (result ≡ Ok value) }
 {
     let mut pos: usize = 0;
     let mut stack: Vec<Frame> = Vec::new();
@@ -183,6 +188,10 @@ fn begin_value(bytes: &[u8], pos: usize, depth: usize, max_depth: usize) -> Resu
     ensures reads {
         (begun : _) (end : ℕ) → result ≡ Ok (begun , end) → specs.Begins (drop pos bytes.now) begun (drop end bytes.now)
     }
+    ensures lands {
+        (rest : List ℕ) → specs.Within (max_depth - depth) (specs.skip_ws (drop pos bytes.now)) rest
+          → (got : _) × (result ≡ Ok got) × specs.Next (max_depth - depth) got.0 (drop got.1 bytes.now) rest
+    }
 {
     let pos = skip_whitespace(bytes, pos);
     if pos >= bytes.len() {
@@ -234,6 +243,7 @@ fn open(bytes: &[u8], pos: usize, depth: usize, max_depth: usize) -> Result<usiz
     requires { pos < length bytes.now }
     ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) × (depth < max_depth) }
     ensures skips { (end : ℕ) → result ≡ Ok end → drop end bytes.now ≡ specs.skip_ws (drop (pos + 1) bytes.now) }
+    ensures opens { depth < max_depth → (end : ℕ) × (result ≡ Ok end) }
 {
     if depth >= max_depth {
         return Err(error(ErrorKind::DepthLimit, pos));
@@ -247,6 +257,7 @@ fn literal(bytes: &[u8], pos: usize, word: &[u8]) -> Result<usize, Error>
     requires { (pos ≤ length bytes.now) × (0 < length word.now) }
     ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
     ensures reads { (end : ℕ) → result ≡ Ok end → drop pos bytes.now ≡ word.now ++ drop end bytes.now }
+    ensures lands { (rest : List ℕ) → drop pos bytes.now ≡ word.now ++ rest → (end : ℕ) × (result ≡ Ok end) × (drop end bytes.now ≡ rest) }
 {
     let mut index = 0;
     while index < word.len() {
@@ -269,6 +280,15 @@ fn after_element(bytes: &[u8], pos: usize, close: u8) -> Result<(After, usize), 
     ensures { (after : _) (end : ℕ) → result ≡ Ok (after , end) → (pos < end) × (end ≤ length bytes.now) }
     ensures reads {
         (after : _) (end : ℕ) → result ≡ Ok (after , end) → specs.Follows close (drop pos bytes.now) after (drop end bytes.now)
+    }
+    ensures closes {
+        (rest : List ℕ) → specs.skip_ws (drop pos bytes.now) ≡ close ∷ rest
+          → (got : _) × (result ≡ Ok got) × (specs.is_close got.0 ≡ true) × (drop got.1 bytes.now ≡ rest)
+    }
+    ensures goes_on {
+        (after more : List ℕ) (b : ℕ) → (close ≡ 44 → ⊥) → specs.skip_ws (drop pos bytes.now) ≡ 44 ∷ after
+          → specs.skip_ws after ≡ b ∷ more → (b ≡ close → ⊥)
+          → (got : _) × (result ≡ Ok got) × (specs.is_close got.0 ≡ false) × (drop got.1 bytes.now ≡ specs.skip_ws after)
     }
 {
     let pos = skip_whitespace(bytes, pos);
@@ -297,6 +317,10 @@ fn key_and_colon(bytes: &[u8], pos: usize) -> Result<(String, usize), Error>
     ensures reads {
         (key : _) (end : ℕ) → result ≡ Ok (key , end) → specs.KeyColon (drop pos bytes.now) key (drop end bytes.now)
     }
+    ensures lands {
+        (key rest : List ℕ) → specs.KeyColon (drop pos bytes.now) key rest
+          → (got : _) × (result ≡ Ok got) × (drop got.1 bytes.now ≡ rest)
+    }
 {
     let pos = skip_whitespace(bytes, pos);
     if pos >= bytes.len() {
@@ -323,6 +347,10 @@ fn string(bytes: &[u8], pos: usize) -> Result<(String, usize), Error>
     ensures { (text : _) (end : ℕ) → result ≡ Ok (text , end) → (pos < end) × (end ≤ length bytes.now) }
     ensures reads {
         (text : _) (end : ℕ) → result ≡ Ok (text , end) → specs.StrBody (drop (pos + 1) bytes.now) text (drop end bytes.now)
+    }
+    ensures lands {
+        (text rest : List ℕ) → specs.StrBody (drop (pos + 1) bytes.now) text rest
+          → (got : _) × (result ≡ Ok got) × (drop got.1 bytes.now ≡ rest)
     }
 {
     let mut out = String::new();
@@ -373,6 +401,7 @@ fn push_run(bytes: &[u8], start: usize, end: usize, out: &mut String) -> Result<
         (done : _) → result ≡ Ok done
         → specs.utf8.IsUtf8 (specs.run_of bytes.now start end) × (out.new ≡ out.old ++ specs.run_of bytes.now start end)
     }
+    ensures lands { specs.utf8.IsUtf8 (specs.run_of bytes.now start end) → result ≡ Ok tt }
 {
     match std::str::from_utf8(&bytes[start..end]) {
         Ok(text) => {
@@ -391,6 +420,10 @@ fn escape(bytes: &[u8], pos: usize, out: &mut String) -> Result<usize, Error>
     ensures reads {
         (end : ℕ) → result ≡ Ok end
         → (chars : List ℕ) × (specs.escape_text (drop (pos + 1) bytes.now) ≡ Some (chars, drop end bytes.now)) × (out.new ≡ out.old ++ chars)
+    }
+    ensures lands {
+        (chars tail : List ℕ) → specs.escape_text (drop (pos + 1) bytes.now) ≡ Some (chars, tail)
+          → (end : ℕ) × (result ≡ Ok end) × (drop end bytes.now ≡ tail)
     }
 {
     let at = pos + 1;
@@ -428,6 +461,10 @@ fn unicode(bytes: &[u8], start: usize, pos: usize) -> Result<(char, usize), Erro
         (character : _) (end : ℕ) → result ≡ Ok (character , end)
         → specs.unicode_text (drop pos bytes.now) ≡ Some (specs.utf8.encode character, drop end bytes.now)
     }
+    ensures lands {
+        (chars tail : List ℕ) → specs.unicode_text (drop pos bytes.now) ≡ Some (chars, tail)
+          → (got : _) × (result ≡ Ok got) × (drop got.1 bytes.now ≡ tail)
+    }
 {
     let lone = error(ErrorKind::LoneSurrogate, start);
     let (first, pos) = hex4(bytes, pos)?;
@@ -460,6 +497,7 @@ fn expect_low_half(bytes: &[u8], pos: usize, wanted: u8, lone: Error) -> Result<
     requires { pos ≤ length bytes.now }
     ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
     ensures reads { (end : ℕ) → result ≡ Ok end → (end ≡ pos + 1) × (specs.byte_at bytes.now pos ≡ Some wanted) }
+    ensures lands { specs.byte_at bytes.now pos ≡ Some wanted → result ≡ Ok (pos + 1) }
 {
     if pos >= bytes.len() {
         return Err(error(ErrorKind::UnexpectedEnd, pos));
@@ -495,6 +533,9 @@ fn hex_at(bytes: &[u8], pos: usize) -> Result<u32, Error>
     ensures reads {
         (digit : ℕ) → result ≡ Ok digit → (byte : ℕ) × (specs.byte_at bytes.now pos ≡ Some byte) × (specs.hex_digit byte ≡ Some digit)
     }
+    ensures lands {
+        (byte digit : ℕ) → specs.byte_at bytes.now pos ≡ Some byte → specs.hex_digit byte ≡ Some digit → result ≡ Ok digit
+    }
 {
     if pos >= bytes.len() {
         return Err(error(ErrorKind::UnexpectedEnd, pos));
@@ -513,6 +554,7 @@ fn hex4(bytes: &[u8], pos: usize) -> Result<(u32, usize), Error>
         (code end : ℕ) → result ≡ Ok (code , end) → (code < 65536) × (pos < end) × (end ≤ length bytes.now)
     }
     ensures reads { (code end : ℕ) → result ≡ Ok (code , end) → (end ≡ pos + 4) × (specs.hex4_of (drop pos bytes.now) ≡ Some code) }
+    ensures lands { (code : ℕ) → specs.hex4_of (drop pos bytes.now) ≡ Some code → result ≡ Ok (code , pos + 4) }
 {
     let a = hex_at(bytes, pos)?;
     let b = hex_at(bytes, pos + 1)?;
@@ -529,6 +571,10 @@ fn number(bytes: &[u8], pos: usize) -> Result<(Number, usize), Error>
     ensures reads {
         (number : _) (end : ℕ) → result ≡ Ok (number , end)
           → specs.number_text (drop pos bytes.now) ≡ Some (number.repr, drop end bytes.now)
+    }
+    ensures lands {
+        (repr : _) (rest : List ℕ) → specs.number_text (drop pos bytes.now) ≡ Some (repr, rest)
+          → (got : _) × (result ≡ Ok got) × (drop got.1 bytes.now ≡ rest)
     }
 {
     let negative = bytes[pos] == b'-';
@@ -551,6 +597,7 @@ fn integer_part(bytes: &[u8], pos: usize) -> Result<usize, Error>
     requires { pos ≤ length bytes.now }
     ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
     ensures reads { (end : ℕ) → result ≡ Ok end → specs.int_len (drop pos bytes.now) ≡ Some (end - pos) }
+    ensures lands { (len : ℕ) → specs.int_len (drop pos bytes.now) ≡ Some len → result ≡ Ok (pos + len) }
 {
     if is_at(bytes, pos, b'0') {
         if is_digit_at(bytes, pos + 1) {
@@ -567,6 +614,7 @@ fn fraction_part(bytes: &[u8], pos: usize) -> Result<usize, Error>
     requires { pos ≤ length bytes.now }
     ensures { (end : ℕ) → result ≡ Ok end → (pos ≤ end) × (end ≤ length bytes.now) }
     ensures reads { (end : ℕ) → result ≡ Ok end → specs.frac_len (drop pos bytes.now) ≡ Some (end - pos) }
+    ensures lands { (len : ℕ) → specs.frac_len (drop pos bytes.now) ≡ Some len → result ≡ Ok (pos + len) }
 {
     if is_at(bytes, pos, b'.') {
         return digits(bytes, pos + 1);
@@ -580,6 +628,7 @@ fn exponent_part(bytes: &[u8], pos: usize) -> Result<usize, Error>
     requires { pos ≤ length bytes.now }
     ensures { (end : ℕ) → result ≡ Ok end → (pos ≤ end) × (end ≤ length bytes.now) }
     ensures reads { (end : ℕ) → result ≡ Ok end → specs.exp_len (drop pos bytes.now) ≡ Some (end - pos) }
+    ensures lands { (len : ℕ) → specs.exp_len (drop pos bytes.now) ≡ Some len → result ≡ Ok (pos + len) }
 {
     let small = is_at(bytes, pos, b'e');
     let large = is_at(bytes, pos, b'E');
@@ -599,6 +648,7 @@ fn digits(bytes: &[u8], pos: usize) -> Result<usize, Error>
     ensures { (end : ℕ) → result ≡ Ok end → (pos < end) × (end ≤ length bytes.now) }
     ensures counts { (end : ℕ) → result ≡ Ok end → end ≡ pos + specs.digit_count (drop pos bytes.now) }
     ensures none { (error : _) → result ≡ Err error → specs.digit_count (drop pos bytes.now) ≡ 0 }
+    ensures lands { 0 < specs.digit_count (drop pos bytes.now) → result ≡ Ok (pos + specs.digit_count (drop pos bytes.now)) }
 {
     if pos >= bytes.len() {
         return Err(error(ErrorKind::UnexpectedEnd, pos));
@@ -645,6 +695,10 @@ fn integer_of(bytes: &[u8], start: usize, end: usize, negative: bool) -> Option<
 fn float_of(bytes: &[u8], start: usize, end: usize) -> Result<Number, Error>
     requires { start ≤ end × end ≤ length bytes.now }
     ensures reads { (number : _) → result ≡ Ok number → specs.float_repr (specs.run_of bytes.now start end) ≡ Some number.repr }
+    ensures lands {
+        (repr : _) → specs.utf8.IsUtf8 (specs.run_of bytes.now start end) → specs.float_repr (specs.run_of bytes.now start end) ≡ Some repr
+          → (number : _) × (result ≡ Ok number)
+    }
 {
     let invalid = error(ErrorKind::InvalidNumber, start);
     let text = match std::str::from_utf8(&bytes[start..end]) {

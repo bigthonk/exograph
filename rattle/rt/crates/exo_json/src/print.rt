@@ -8,10 +8,14 @@ use crate::value::Value;
 /// The text is `specs.Shows` of the value, and its length is `specs.compact_len` of it,
 /// exactly unless the value holds a float, each of which takes at most 64 bytes. For a value
 /// with no float and no repeated key (`specs.Plain`), the grammar reads the text only as the
-/// value, so `parse` gives it back if it accepts the text.
+/// value (`reparses`), and when the value nests at most 127 levels the text is in the
+/// grammar within `parse`'s limit (`fits`), so `parse` gives the value back.
 pub fn to_string(value: &Value) -> String
     ensures shows { specs.Shows value.now result }
     ensures reparses { (parsed : _) → specs.Plain value.now → specs.Parses result parsed → parsed ≡ value.now }
+    ensures fits {
+        specs.Plain value.now → specs.Utf8Texts value.now → specs.depth value.now ≤ 127 → specs.Fits result 127
+    }
     ensures bound { length result ≤ specs.compact_len value.now }
     ensures exact { specs.has_float value.now ≡ false → length result ≡ specs.compact_len value.now }
 {
@@ -24,6 +28,9 @@ pub fn to_string(value: &Value) -> String
 pub fn to_vec(value: &Value) -> Vec<u8>
     ensures shows { specs.Shows value.now result }
     ensures reparses { (parsed : _) → specs.Plain value.now → specs.Parses result parsed → parsed ≡ value.now }
+    ensures fits {
+        specs.Plain value.now → specs.Utf8Texts value.now → specs.depth value.now ≤ 127 → specs.Fits result 127
+    }
     ensures bound { length result ≤ specs.compact_len value.now }
     ensures exact { specs.has_float value.now ≡ false → length result ≡ specs.compact_len value.now }
 {
