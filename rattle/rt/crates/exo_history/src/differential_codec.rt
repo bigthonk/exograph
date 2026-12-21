@@ -420,7 +420,11 @@ fn twin_indexes_decode_to_the_same_rows_and_encode_to_the_same_bytes() {
         merged += (0..ours.graph.len() as u32).filter(|s| ours.parents_of(*s).len() > 1).count();
         skipped += ours.skipped.len();
         notes_skipped += ours.notes.skipped.is_some() as usize;
-        binary += ours.changes.iter().filter(|c| c.lines.is_none() && c.new.is_some()).count();
+        binary += ours
+            .changes
+            .iter()
+            .filter(|c| c.lines.is_none() && c.new.is_some() && ours.strings.get(c.path).ends_with(".bin"))
+            .count();
     }
     // The corpus has what the checks are about.
     assert!(touched > 50 && noted > 5 && merged > 5, "{touched} {noted} {merged}");
@@ -463,6 +467,14 @@ fn every_truncation_and_flipped_bit_gets_the_twins_answer() {
             copy[at] ^= 1 << bit;
         }
     }
+    // An index of no commits read with 32-byte ids: every row section is still whole, and
+    // the notes header (41 bytes) is the first section of the wrong length.
+    let (_, empty) = corpus.last().unwrap();
+    let mut wide = empty.clone();
+    wide[20] = 32;
+    reseal(&mut wide);
+    assert!(!same_verdict(&wide, "empty index, hash length 32"));
+    assert_eq!(ours(&wide), Verdict::Refused(String::from("history index: a notes header of the wrong length")));
     assert!(!same_verdict(b"EXOHIST1", "magic only"));
     assert!(!same_verdict(b"NOTANIDX________________________________________", "other magic"));
     for (at, value) in [(8, 2u8), (12, 9), (20, 21), (20, 32), (32, 16), (36, 1)] {

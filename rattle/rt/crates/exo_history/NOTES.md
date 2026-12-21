@@ -147,7 +147,7 @@ are not sorted returns a wrong row or none, never a fault). With one hand answer
 - **Words and sums**: `put_u32` appends `specs.Codec.le32` of the value, and `fnv1a` is
   `specs.Codec.fnv` of the bytes (FNV-1a 64, by the twin's definition).
 - **`rows`** returns `n` only when `n * width` is the section's length, and `take`
-  returns exactly the bytes asked for.
+  returns exactly `n` bytes (that they are the bytes at the cursor is not a clause).
 - **A decoded index has one `People` row per commit** (`length people ≡ length
   graph.commits`), so `encode` of a decoded index never fails for want of one.
 - **The string pool**: `push` returns the next id and grows the pool by one, or changes
@@ -248,9 +248,9 @@ The differential tests check that these give the same results on the same inputs
   twin's is a `u32`: on an index of exactly 2^32 symbol keys (a key section of 48 GiB)
   the twin's count wraps (or panics, in a debug build) and it refuses the bytes, where
   this crate accepts them. No other input gets a different answer from the two decoders
-  that the tests know of. Some checks no bytes can reach, here or in the twin: a string
-  pool over 4 GiB (its length is checked against the input first), an id of the wrong
-  length (the length is 20 or 32 by then), and rows of width 0.
+  that the tests know of. Some checks no bytes can reach, here or in the twin: an id of
+  the wrong length (the length is 20 or 32 by then) and rows of width 0. A string pool
+  over 4 GiB needs an input over 4 GiB, and is not tested.
 - **The model**: `ChangeStatus` is this crate's copy of `exo_git::ChangeStatus` (with
   its codes and letters) until `gitload` moves to `exo_git_rt`. `Strings` has `new` in
   place of `Default`, and `find` (a scan) for the ingest to come; `Index` has no
