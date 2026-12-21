@@ -291,8 +291,6 @@ fn differential_limits_and_binary() {
     assert_eq!(native.work, twin.work);
 
 
-    assert_cut_boundaries();
-
     let mut bytes = Vec::new();
     let mut i = 0;
     while i < 9000 {
@@ -1044,9 +1042,10 @@ fn limited_both(max_lines: usize, max_work: u64) -> (Option<u8>, u64) {
 /// spent to 0 with no cut, so `work == max_work` does not imply `Cut::Work`; one step
 /// less gives `Cut::Work`. A line limit of exactly the middle (here the 7 + 7 lines after
 /// the common first line) is no cut; one less is `Cut::Lines`.
+#[test]
 #[partial]
 #[unconfined]
-fn assert_cut_boundaries() {
+fn differential_cut_boundaries() {
     let (cut, needed) = limited_both(Limits::DEFAULT.max_lines, Limits::DEFAULT.max_work);
     assert_eq!(cut, None);
     assert!(needed > 0);

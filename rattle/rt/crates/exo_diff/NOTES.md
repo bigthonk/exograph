@@ -164,7 +164,7 @@ tests, the results match the twin.
   overflowing.
 - Where the twin would loop forever, overflow, or panic, the `#![total]` port stops
   with `Stop::Internal` (seen as `Cut::Internal` or `BlameError::Internal`), or stops
-  early. Two of the checks that stop a loop the twin would not stop are left:
+  early. Two checks are left where the twin loops forever or its counter overflows:
   - `Post::next_hunk` returns `Internal` when neither cursor would move
     (`src/post.rt`); the twin would loop forever. That needs marks whose unchanged
     lines do not pair up, which a unit test builds by hand.
@@ -201,7 +201,7 @@ differential tests are what checks them:
   `intern_sorted` are only proved to give one token per line.
 - The converse of the work clause is false. `Cut::Work → work ≡ max_work` is proved,
   but `work ≡ max_work` does not imply `Cut::Work`. A budget of exactly the work a diff
-  needs is spent to 0 and gives no cut. `assert_cut_boundaries` in
+  needs is spent to 0 and gives no cut. `differential_cut_boundaries` in
   `src/differential.rt` checks that edge, and the line-limit edge, against the twin.
   What is true is that `Cut::Work` comes from a refused spend: every pass ensures
   `drained`, and no other code builds `Stop::Work`. That is not a property of the result
@@ -238,7 +238,7 @@ differential tests are what checks them:
 
 ## Size
 
-About 3782 lines of code, 1695 lines of tests, 175 lines of specs, and 4335 lines of
+About 3782 lines of code, 1694 lines of tests, 175 lines of specs, and 4335 lines of
 proofs. The latest proved build exited 0 in 14s, rechecking only the changed functions.
-The full proved build before that took 37.50s. The test target exited 0 with 30 tests
+The full proved build before that took 37.50s. The test target exited 0 with 31 tests
 passed.
