@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! Unicode data for the classes and the case folding of the engine.
 //!
 //! GENERATED, do not edit: written by the generator described in NOTES.md from the tables

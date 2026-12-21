@@ -34,6 +34,7 @@
 pub mod ast;
 mod class;
 mod compile;
+mod equal;
 mod error;
 mod hir;
 mod parse;

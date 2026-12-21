@@ -1,5 +1,5 @@
 //! Building errors. Plain Rattle, so that total code (the lowering, the parser) can
-//! build them; the rest of `Error` is in `error.rt`, in the Rust dialect.
+//! build them; the rest of `Error` is in `error.rt`.
 
 use crate::error::{Error, ErrorInner, ErrorKind};
 

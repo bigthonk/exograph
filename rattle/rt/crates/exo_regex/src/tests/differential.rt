@@ -131,6 +131,39 @@ fn the_error_patterns_agree_with_the_twin() {
     }
 }
 
+/// The layouts of the error text that few patterns reach, now that `Error::text` builds
+/// it in plain code: patterns of several lines (ten or more, for two-digit line
+/// numbers), `\r\n` line ends, a final newline, a span across lines, characters wider
+/// than a byte before the error, and a second span before the error's own (a duplicate
+/// group name; the parser gives no other order). `text()` must be what the twin's
+/// `Display` writes.
+#[test]
+#[unconfined]
+fn error_layouts_agree_with_the_twin() {
+    let mut scratch = crate::Scratch::new();
+    let ten_lines = format!("{}(", "a\n".repeat(10));
+    let patterns: Vec<&str> = vec![
+        "a\nb\n(",
+        "a\r\nb\r\n(",
+        "(\n",
+        "a{2\n,3",
+        "[a\nb",
+        "(?P<n>a)\n(?P<n>b)",
+        "(?P<n>a)(?P<n>b)",
+        "(?x)(?P<n>a)\n\n(?P<n>b)",
+        "éß\n語(",
+        "x\n\\q\ny",
+        "a\n)",
+        &ten_lines,
+    ];
+    for pattern in patterns {
+        assert!(!agree(pattern, false, false, &[], &mut scratch), "{pattern:?} compiled");
+        let ours = ours(pattern, false, false).err().unwrap();
+        let twin = twin(pattern, false, false).err().unwrap();
+        assert_eq!(ours.text(), twin.to_string(), "{pattern:?}");
+    }
+}
+
 const PIECES: &[&str] = &[
     "abc", "abcd", "price", "Quote", "x", "ab", "_id", "é", "größe", "σοφός", "k", "s", r"\.",
     r"\(", r"\)", r"\[", r"\\", r"\{", r"\}", r"\t", " ", "::", "->", r"\+", ".", r"\w", r"\d",
