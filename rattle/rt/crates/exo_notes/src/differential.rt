@@ -4046,7 +4046,7 @@ fn load_agrees_with_the_twin() {
             .join("writes")
             .join("2026-12")
             .join("a1a1a1a1a1a1.jsonl"),
-        b"{\"v\":1,\"id\":\"a1a1a1a1a1a1.1\",\"order\":1,\"time\":\"2026-12-02T17:05:00Z\",\"session\":\"a1a1a1a1a1a1\",\"author\":\"21087dc5\",\"vault\":\"person/alex\",\"note\":\"topic.md\",\"before\":null,\"after\":null,\"lines\":[\"- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}\nnot a log line\n",
+        b"{\"v\":1,\"id\":\"a1a1a1a1a1a1.1\",\"order\":1,\"time\":\"2026-12-02T17:05:00Z\",\"session\":\"a1a1a1a1a1a1\",\"author\":\"21087dc5\",\"vault\":\"person/alex\",\"note\":\"topic.md\",\"before\":null,\"after\":null,\"lines\":[\"- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}\nnot a log line\nalso not a log line\n",
     );
     write_file(
         &vaults
@@ -4112,8 +4112,8 @@ fn load_agrees_with_the_twin() {
             let mut i = 0usize;
             while i < tables.vaults.len() {
                 if tables.vaults[i].name == "person/alex" {
-                    rejected = tables.vaults[i].rejected_authors >= 1;
-                    damaged = tables.vaults[i].ignored_writes >= 1;
+                    rejected = tables.vaults[i].rejected_authors == 1;
+                    damaged = tables.vaults[i].ignored_writes == 2;
                 }
                 i += 1;
             }

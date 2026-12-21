@@ -281,12 +281,13 @@ differential tests against `//rust/crates/exo_notes`:
   is a file, a valid id that is a symbolic link, a dot name, `vaults/agent` as a
   file, an oversize note and a note that is a symbolic link. A second root has
   `vaults/org` as a file, so `org` is left out. `person/alex` has a write log
-  with an entry and a damaged line, and author records with one valid record
+  with an entry and two damaged lines, and author records with one valid record
   and one rejected record. `org` has a read line that names the write in
   `person/alex`, because a read of the vault that holds the write is not a row
-  of its own. The test asserts that the twin's tables have the write, the read,
-  an author, a rejected author and an ignored write. The vault ids, the skipped
-  and unlistable counts, and the world's index match.
+  of its own. The test asserts that the twin's tables have the write, the read
+  and an author, and that `person/alex` has `rejected_authors` equal to 1 and
+  `ignored_writes` equal to 2. The vault ids, the skipped and unlistable
+  counts, and the world's index match.
   `load.rt` is unconfined, like `build.rt`. There is no contract that the loaded
   world equals the twin's.
 
