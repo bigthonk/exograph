@@ -1,0 +1,125 @@
+-- RFC 9112's grammar of a request, stated as what the bytes of a message are, not as
+-- how a scanner reads them: each rule says how a piece is put together (concatenation
+-- of parts of given classes), so nothing here goes through the parser's states,
+-- positions, fuel or error codes. `proofs/Leaves.antt` proves the leaf twins of
+-- Rfc9112.antt equal to these rules in both directions.
+--
+-- Borrowed: from Rfc9112.antt the byte classes (`tchar` through `token`, `field_byte`,
+-- `ows_byte`, `visible_target_byte`) and `all`, which says each byte of a list is in a
+-- class; the values of digit strings (`decimal`, `hex_acc`, each a left fold that
+-- refuses a value above 2^64-1); and the plain list functions that count fields with a
+-- name and take the first one's value (`count_name`, `first_value`). From Message.antt
+-- only `version_wire`, the two version literals, and from the core library
+-- `in_lowercase`. The rules here put those together. Where the crate is stricter than
+-- the RFC, the rule is too, and its comment says so; where it is looser, the comment
+-- says that too.
+
+from Prim.Native.Nat use ℕ
+from Rattle.exo_http_rt.specs.Rfc9112 use
+    SP, COLON, STAR, SLASH, QUESTION, all, token, ows_byte, field_byte, visible_target_byte,
+    decimal, hex_acc, count_name, first_value, content_length_name, transfer_encoding_name,
+    chunked_token
+from Rattle.exo_http_rt.specs.Message use version_wire
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.exo_http_rt.types use parse-Version, parse-Framing, Http11, Length, Chunked
+use Rattle.exo_http_rt.types as types
+from native.List use get_or
+from std.List use reverse
+from RattleGenerated.Prelude use
+    List, Some, [], length, eqb, true, false, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+
+-- ---- Request line (RFC 9112 section 3)
+
+-- `http://` and `https://`, the schemes of absolute-form, in lower case.
+abbrev pub http_scheme : List ℕ
+http_scheme = [ 0x68, 0x74, 0x74, 0x70, 0x3a, 0x2f, 0x2f ]
+
+abbrev pub https_scheme : List ℕ
+https_scheme = [ 0x68, 0x74, 0x74, 0x70, 0x73, 0x3a, 0x2f, 0x2f ]
+
+-- `absolute-form = absolute-URI` (section 3.2.2) with an `http` or `https` scheme in
+-- any case, then `//` and an authority that is not empty: the byte after `//` is
+-- neither the `/` of a path nor the `?` of a query.
+abbrev pub IsAbsoluteForm : List ℕ → Type 0
+IsAbsoluteForm t =
+  (scheme : List ℕ) × (c : ℕ) × (r : List ℕ) × (t ≡ scheme ++ (c ∷ r))
+    × ((in_lowercase scheme ≡ http_scheme) ⊎ (in_lowercase scheme ≡ https_scheme))
+    × (eqb c SLASH ≡ false) × (eqb c QUESTION ≡ false)
+
+-- `request-target = origin-form / absolute-form / asterisk-form` (section 3.2), all of
+-- visible ASCII but `#`. Stricter than the RFC: no authority-form (section 3.2.3, for
+-- CONNECT), and absolute-form only with the `http` and `https` schemes, where section
+-- 3.2.2 allows any. Looser than the RFC, as the Rust crate is (Rfc9112.antt lists
+-- most of these too):
+-- - asterisk-form `*` is taken with any method, where section 3.2.4 allows only OPTIONS;
+-- - origin-form is `/` and then any visible bytes but `#`, where RFC 3986's path and
+--   query refuse `"`, `<`, `>`, `\`, `^`, a backtick, `{`, `|`, `}` and a `%` not
+--   followed by two hex digits;
+-- - absolute-form after the scheme is any visible bytes but `#`, with the same looseness
+--   as origin-form;
+-- - the authority of absolute-form need only be non-empty, so `http://:80/` passes
+--   though its host is empty (RFC 9110 section 4.2.1 says to reject it), and so does
+--   userinfo such as `http://u@h/` (section 4.2.4 says to treat it as an error).
+abbrev pub IsTarget : List ℕ → Type 0
+IsTarget t =
+  (all visible_target_byte t ≡ true)
+    × ((t ≡ STAR ∷ []) ⊎ (((r : List ℕ) × (t ≡ SLASH ∷ r)) ⊎ IsAbsoluteForm t))
+
+-- `request-line = method SP request-target SP HTTP-version`, with `method = token`.
+-- Stricter than the RFC: HTTP-version is `HTTP/1.0` or `HTTP/1.1`, the two this crate
+-- reads, where section 2.3 allows any `HTTP/` DIGIT `.` DIGIT.
+abbrev pub IsRequestLine : (line m t : List ℕ) → parse-Version → Type 0
+IsRequestLine line m t v =
+  (line ≡ m ++ (SP ∷ (t ++ (SP ∷ version_wire v)))) × (token m ≡ true) × IsTarget t
+
+-- ---- Field line (RFC 9112 section 5, RFC 9110 section 5.5)
+
+-- `OWS = *( SP / HTAB )`.
+abbrev pub IsOws : List ℕ → Type 0
+IsOws ows = all ows_byte ows ≡ true
+
+-- `field-value = *field-content`, `field-content = field-vchar [ 1*( SP / HTAB /
+-- field-vchar ) field-vchar ]`: field bytes (SP, HTAB, VCHAR, obs-text), neither the
+-- first nor the last of them SP or HTAB. The empty value is one. Looser than obs-text,
+-- which stops at 0xFF: `field_byte` takes any number from 0x80 up. The parser reads
+-- bytes, so it never meets a larger one.
+abbrev pub IsFieldValue : List ℕ → Type 0
+IsFieldValue value =
+  (all field_byte value ≡ true) × (ows_byte (get_or value 0 0) ≡ false)
+    × (ows_byte (get_or (reverse value) 0 0) ≡ false)
+
+-- `field-line = field-name ":" OWS field-value OWS`, `field-name = token`. The crate
+-- keeps the name in lower case (field names are case-insensitive, RFC 9110 section
+-- 5.1). There is no obs-fold (section 5.2): a line may not start with SP or HTAB.
+abbrev pub IsFieldLine : (line name value : List ℕ) → Type 0
+IsFieldLine line name value =
+  (raw : List ℕ) × (ows1 : List ℕ) × (ows2 : List ℕ)
+    × (line ≡ raw ++ (COLON ∷ (ows1 ++ (value ++ ows2))))
+    × (token raw ≡ true) × (name ≡ in_lowercase raw) × IsOws ows1 × IsOws ows2 × IsFieldValue value
+
+-- ---- How a request's body is framed (RFC 9112 section 6.3)
+
+-- With field names in lower case. As section 6.1 says, a Transfer-Encoding in an
+-- HTTP/1.0 message is not framing; here it is refused. Stricter than the RFC: a
+-- Transfer-Encoding is taken only as the one coding `chunked` (in any case) in one
+-- field, and never beside a Content-Length (rule 3 makes that an error here, not a choice); a
+-- Content-Length is one field of `1*DIGIT` with a value below 2^64 (rule 5 refuses a
+-- list of values here).
+abbrev pub Framed : List (List ℕ × List ℕ) → parse-Version → parse-Framing → Type 0
+Framed fields v types.None =
+  (count_name fields transfer_encoding_name ≡ 0) × (count_name fields content_length_name ≡ 0)
+Framed fields v (Length n) =
+  (count_name fields transfer_encoding_name ≡ 0) × (count_name fields content_length_name ≡ 1)
+    × ((digits : List ℕ) × (first_value fields content_length_name ≡ Some digits) × (decimal digits ≡ Some n))
+Framed fields v Chunked =
+  (v ≡ Http11) × (count_name fields transfer_encoding_name ≡ 1)
+    × (count_name fields content_length_name ≡ 0)
+    × ((coding : List ℕ) × (first_value fields transfer_encoding_name ≡ Some coding)
+        × (in_lowercase coding ≡ chunked_token))
+
+-- ---- Chunk size (RFC 9112 section 7.1)
+
+-- `chunk-size = 1*HEXDIG` and its value. Stricter than the RFC: at most 16 digits,
+-- and no `chunk-ext`.
+abbrev pub IsChunkSize : List ℕ → ℕ → Type 0
+IsChunkSize digits n = (1 ≤ length digits) × (length digits ≤ 16) × (hex_acc 0 digits ≡ Some n)

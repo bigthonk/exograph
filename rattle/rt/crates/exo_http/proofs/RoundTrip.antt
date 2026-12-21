@@ -285,7 +285,7 @@ find_at xs ys needle miss =
   let first : find_byte (needle ∷ ys) needle ≡ Some 0 = find_cons needle ys needle ∙ rw here refl in
   find_after xs (needle ∷ ys) needle miss ∙ ap (shift_by (length xs)) first ∙ ap Some omega
 
-drop_front : (xs ys : List ℕ) (y : ℕ) → drop (length xs + 1) (xs ++ (y ∷ ys)) ≡ ys
+pub drop_front : (xs ys : List ℕ) (y : ℕ) → drop (length xs + 1) (xs ++ (y ∷ ys)) ≡ ys
 drop_front [] ys y = refl
 drop_front (x ∷ xs) ys y =
   let k : length (x ∷ xs) + 1 ≡ suc (length xs + 1) = omega in
@@ -324,7 +324,7 @@ request_line_round_trip m t v good_m good_t =
     (rw (version_has_no_sp v) (rw not_m (rw not_t (rw vr.1 (rw vr.2 refl))))))))))
 
 -- No tchar is a space or a tab, so a token's first byte is not OWS.
-first_not_ows : (name ys : List ℕ) → token name ≡ true → ows_byte (get_or (name ++ ys) 0 0) ≡ false
+pub first_not_ows : (name ys : List ℕ) → token name ≡ true → ows_byte (get_or (name ++ ys) 0 0) ≡ false
 first_not_ows [] ys bad = absurd (grind only bad)
 first_not_ows (x ∷ xs) ys good = grind only good
 

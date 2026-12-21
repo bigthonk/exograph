@@ -152,6 +152,23 @@ the `#[test]` functions.
 - `source_of` is proved equal to `source_t` (an IPv4-mapped IPv6 address counts as IPv4,
   any other IPv6 address as its first four segments), and `Source::name` writes
   `v4_name` (dotted decimal) or `v6_name` (four lower-case hex segments, then `::/64`).
+- `specs/Abnf.antt` states RFC 9112's grammar as rules on bytes, built by
+  concatenation, with no scanner in them. It borrows from `specs/Rfc9112.antt` only
+  the byte classes with `all` and `token`, the values of digit strings (`decimal`,
+  `hex_acc`) and the plain list functions `count_name` and `first_value`; from
+  `specs/Message.antt` only the version literals `version_wire`. The rules are `IsTarget` (asterisk-,
+  origin- or absolute-form, with `IsAbsoluteForm` naming the scheme and a non-empty
+  authority; its comment lists where it is looser than the RFC, as the crate is),
+  `IsRequestLine` (`method SP request-target SP HTTP-version`), `IsFieldLine`
+  (`field-name ":" OWS field-value OWS`, with `IsOws` and `IsFieldValue`), `Framed`
+  (how section 6.3 frames a request's body: none, one `content-length`, or HTTP/1.1
+  `transfer-encoding: chunked`) and `IsChunkSize` (`1*HEXDIG`, at most 16). In
+  `proofs/Leaves.antt` each leaf twin is proved equal to its rule in both directions:
+  `target_sound` and `target_complete` (any case in the scheme),
+  `request_line_sound` and `request_line_complete`, `field_line_sound` and
+  `field_line_complete` (any OWS around the value, any case in the name),
+  `framing_sound` and `framing_complete`, and `chunk_size_sound` and
+  `chunk_size_complete` (leading zeros and upper-case digits included).
 - Round trips in `proofs/RoundTrip.antt` check the parse twins against the serialize
   twins, apart from the code: `decimal (decimal_digits n) ≡ Some n` and
   `chunk_size (hex_digits n) ≡ Ok n` for every `u64`; `scan_line` and `line_of` on a line
@@ -318,11 +335,11 @@ the ways its header lists, and looser in these, which the differential tests pin
   joining for requests written by `request_wire`, with a body framed by `content-length`
   or chunked; inputs the round trips do not reach (bad framing, chunk extensions,
   trailer fields, limits exceeded) are checked against RFC 9112 sections
-  2.1 and 6.3 only by the differential tests. Closing that gap needs a second,
-  independent statement of RFC 9112's message grammar with its error cases, and a proof
-  that the two agree on every input. That is reachable in principle, but it is a project
-  of its own rather than a contract, and it is the one goal left that is not out of
-  reach.
+  2.1 and 6.3 only by the differential tests. Closing that gap needs an independent
+  statement of RFC 9112's message grammar, and a proof that the parser agrees with it
+  in both directions. The leaf rules and their proofs (`specs/Abnf.antt`,
+  `proofs/Leaves.antt`) are done; the whole-message rule and the proof for
+  `parse_request` are the next change.
 - Functions with no functional contract, and why:
   - `forget_closed` reads each connection's `AtomicBool`, which other threads set, so
     which connections it keeps depends on them and an exact contract is out of reach.

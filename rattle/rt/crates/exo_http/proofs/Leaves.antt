@@ -1,0 +1,580 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Leaves ⦃this_target : ThisTarget⦄ where
+
+-- The leaf twins of specs/Rfc9112.antt against the grammar of specs/Abnf.antt, in both
+-- directions: what a twin accepts has the rule's shape, and what has the rule's shape
+-- the twin accepts, with the same parts.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.exo_http_rt.crate.proofs.Grammar use
+    find_some, find_cons, drops_ows, keeps_ows, rfc_eq, hex_acc_none, hex_acc_step, hex_acc_over
+from Rattle.exo_http_rt.crate.proofs.Hosts use all_reverse
+from Rattle.exo_http_rt.crate.proofs.RoundTrip use
+    request_line_round_trip, find_at, take_front, all_miss, first_not_ows, drop_front
+from Rattle.exo_http_rt.specs use
+    all, token, tchar, ows_byte, field_byte, request_target, visible_target_byte, find_byte, has_byte,
+    http_version, version_of, version_wire, request_line, request_line_t, field_line, field_line_t,
+    drop_ows, trim_ows, list_eq, error_of, framing, framing_t, version_code, count_name, first_value,
+    transfer_encoding_name, content_length_name, chunked_token, decimal, chunk_size, chunk_size_t, hex_acc, hex_value,
+    prefix_ignore_case, STAR, SLASH, QUESTION, http_scheme, https_scheme,
+    IsRequestLine, IsTarget, IsAbsoluteForm, IsFieldLine, IsFieldValue, IsOws, Framed, IsChunkSize
+from Rattle.exo_http_rt.contracts use parse-Version-Value, parse-Framing-Value
+from Rattle.exo_http_rt.types use Http10, Http11, Length, Chunked
+use Rattle.exo_http_rt.types as types
+from native.List use drop, take, get_elem?, get_or, length-append, take-append-drop
+from std.List use reverse, reverse-append, reverse-reverse
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    ℕ, List, Option, None, Some, Ok, Err, [], cond, eqb, length, not, true, false, inl, inr,
+    leb, ltb, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌++◌, ◌&&◌, ◌||◌, ◌⊎◌
+
+on_opt : {A P : Type 0} (o : Option A) → (o ≡ None → P) → ((a : A) → o ≡ Some a → P) → P
+on_opt None k1 k2 = k1 refl
+on_opt (Some a) k1 k2 = k2 a refl
+
+-- ---- Lists
+
+-- A list cut at a byte it holds.
+cut_at : (l : List ℕ) (i b : ℕ) → get_elem? l i ≡ Some b → l ≡ take i l ++ (b ∷ drop (i + 1) l)
+cut_at [] i b e = absurd (grind only e)
+cut_at (x ∷ xs) zero b e =
+  let same : x ≡ b = grind only e in
+  ap (λ y. y ∷ xs) same
+cut_at (x ∷ xs) (suc i) b e =
+  let later : get_elem? xs i ≡ Some b = e in
+  let shift : suc i + 1 ≡ suc (i + 1) = omega in
+  ap (λ r. x ∷ r) (cut_at xs i b later) ∙ ap (λ j. x ∷ (take i xs ++ (b ∷ drop j (x ∷ xs)))) (sym shift)
+
+list_eq_same : (a b : List ℕ) → list_eq a b ≡ true → a ≡ b
+list_eq_same [] [] _ = refl
+list_eq_same [] (y ∷ ys) h = absurd (grind only h)
+list_eq_same (x ∷ xs) [] h = absurd (grind only h)
+list_eq_same (x ∷ xs) (y ∷ ys) h =
+  let xy : x ≡ y = grind only h in
+  let rest : list_eq xs ys ≡ true = grind only h in
+  ap (λ z. z ∷ xs) xy ∙ ap (λ r. y ∷ r) (list_eq_same xs ys rest)
+
+-- ---- Request target
+
+on_list : {P : Type 0} (l : List ℕ) → (l ≡ [] → P) → ((c : ℕ) (r : List ℕ) → l ≡ c ∷ r → P) → P
+on_list [] k1 k2 = k1 refl
+on_list (c ∷ r) k1 k2 = k2 c r refl
+
+lower_len : (h : List ℕ) → length (in_lowercase h) ≡ length h
+lower_len [] = refl
+lower_len (x ∷ xs) = ap suc (lower_len xs)
+
+lower_app : (a b : List ℕ) → in_lowercase (a ++ b) ≡ in_lowercase a ++ in_lowercase b
+lower_app [] b = refl
+lower_app (x ∷ xs) b = ap (λ t. to_ascii_lowercase x ∷ t) (lower_app xs b)
+
+lower_take : (n : ℕ) (l : List ℕ) → in_lowercase (take n l) ≡ take n (in_lowercase l)
+lower_take zero l = refl
+lower_take (suc n) [] = refl
+lower_take (suc n) (x ∷ xs) = ap (λ t. to_ascii_lowercase x ∷ t) (lower_take n xs)
+
+drop_whole : (xs ys : List ℕ) → drop (length xs) (xs ++ ys) ≡ ys
+drop_whole [] ys = refl
+drop_whole (x ∷ xs) ys =
+  let k : length (x ∷ xs) ≡ suc (length xs) = omega in
+  ap (λ j. drop j (x ∷ (xs ++ ys))) k ∙ drop_whole xs ys
+
+-- A scheme in any case, then anything: `prefix_ignore_case` sees the scheme.
+scheme_hit : (s p rest : List ℕ) → in_lowercase s ≡ in_lowercase p → prefix_ignore_case (s ++ rest) p ≡ true
+scheme_hit s p rest low =
+  let n : length s ≡ length p = sym (lower_len s) ∙ ap length low ∙ lower_len p in
+  let kept : take (length p) (s ++ rest) ≡ s = ap (λ j. take j (s ++ rest)) (sym n) ∙ take_front s rest in
+  let fits : leb (length p) (length (s ++ rest)) ≡ true = grind only (length-append s rest, n) in
+  let same : list_eq (in_lowercase s) (in_lowercase p) ≡ true = rfc_eq _ _ low in
+  rw (fits, kept, same) refl
+
+-- `https://` in any case is not `http://`.
+scheme_miss : (s rest : List ℕ) → in_lowercase s ≡ https_scheme → prefix_ignore_case (s ++ rest) http_scheme ≡ false
+scheme_miss s rest low =
+  let n8 : length s ≡ 8 = sym (lower_len s) ∙ ap length low in
+  let fits : leb 7 (length (s ++ rest)) ≡ true = grind only (length-append s rest, n8) in
+  let lowered : in_lowercase (take 7 (s ++ rest)) ≡ take 7 (https_scheme ++ in_lowercase rest) =
+    lower_take 7 (s ++ rest) ∙ ap (take 7) (lower_app s rest ∙ ap (λ z. z ++ in_lowercase rest) low) in
+  rw (fits, lowered) refl
+
+slash_shape : (t : List ℕ) → (leb 1 (length t) && eqb (get_or t 0 0) SLASH) ≡ true → (r : List ℕ) × (t ≡ SLASH ∷ r)
+slash_shape [] h = absurd (grind only h)
+slash_shape (x ∷ r) h =
+  let e : x ≡ SLASH = grind only h in
+  (r, ap (λ y. y ∷ r) e)
+
+absolute_parts : (t p : List ℕ) (c : ℕ) (r : List ℕ) → prefix_ignore_case t p ≡ true → drop (length p) t ≡ c ∷ r
+    → (t ≡ take (length p) t ++ (c ∷ r)) × (in_lowercase (take (length p) t) ≡ in_lowercase p)
+absolute_parts t p c r hp d =
+  let le : list_eq (in_lowercase (take (length p) t)) (in_lowercase p) ≡ true = grind only hp in
+  (sym (take-append-drop (length p) t) ∙ ap (λ z. take (length p) t ++ z) d, list_eq_same _ _ le)
+
+absolute_sound : (t : List ℕ) → request_target t ≡ true → all visible_target_byte t ≡ true
+    → list_eq t [ STAR ] ≡ false → (leb 1 (length t) && eqb (get_or t 0 0) SLASH) ≡ false
+    → IsAbsoluteForm t
+absolute_sound t ok vis nstar nslash =
+  by_bool (prefix_ignore_case t http_scheme)
+    (λ p1.
+      on_list (drop 7 t)
+        (λ d.
+          let bad : request_target t ≡ false = rw (vis, nstar, nslash, p1, d) refl in
+          absurd (grind only (sym bad ∙ ok)))
+        (λ c r d.
+          let nz : eqb (length (c ∷ r)) 0 ≡ false = grind in
+          by_bool (eqb c SLASH)
+            (λ cs.
+              let bad : request_target t ≡ false = rw (vis, nstar, nslash, p1, d, nz, cs) refl in
+              absurd (grind only (sym bad ∙ ok)))
+            (λ ncs.
+              by_bool (eqb c QUESTION)
+                (λ cq.
+                  let bad : request_target t ≡ false = rw (vis, nstar, nslash, p1, d, nz, ncs, cq) refl in
+                  absurd (grind only (sym bad ∙ ok)))
+                (λ ncq.
+                  let parts = absolute_parts t http_scheme c r p1 d in
+                  (take 7 t, c, r, parts.0, inl parts.1, ncs, ncq)))))
+    (λ np1.
+      by_bool (prefix_ignore_case t https_scheme)
+        (λ p2.
+          on_list (drop 8 t)
+            (λ d.
+              let bad : request_target t ≡ false = rw (vis, nstar, nslash, np1, p2, d) refl in
+              absurd (grind only (sym bad ∙ ok)))
+            (λ c r d.
+              let nz : eqb (length (c ∷ r)) 0 ≡ false = grind in
+              by_bool (eqb c SLASH)
+                (λ cs.
+                  let bad : request_target t ≡ false = rw (vis, nstar, nslash, np1, p2, d, nz, cs) refl in
+                  absurd (grind only (sym bad ∙ ok)))
+                (λ ncs.
+                  by_bool (eqb c QUESTION)
+                    (λ cq.
+                      let bad : request_target t ≡ false = rw (vis, nstar, nslash, np1, p2, d, nz, ncs, cq) refl in
+                      absurd (grind only (sym bad ∙ ok)))
+                    (λ ncq.
+                      let parts = absolute_parts t https_scheme c r p2 d in
+                      (take 8 t, c, r, parts.0, inr parts.1, ncs, ncq)))))
+        (λ np2.
+          let bad : request_target t ≡ false = rw (vis, nstar, nslash, np1, np2) refl in
+          absurd (grind only (sym bad ∙ ok))))
+
+-- What `request_target` takes is a request target of the grammar.
+pub target_sound : (t : List ℕ) → request_target t ≡ true → IsTarget t
+target_sound t ok =
+  let vis : all visible_target_byte t ≡ true = grind only ok in
+  by_bool (list_eq t [ STAR ])
+    (λ star. (vis, inl (list_eq_same t [ STAR ] star)))
+    (λ nstar.
+      by_bool (leb 1 (length t) && eqb (get_or t 0 0) SLASH)
+        (λ slash. (vis, inr (inl (slash_shape t slash))))
+        (λ nslash. (vis, inr (inr (absolute_sound t ok vis nstar nslash)))))
+
+form_of : (t : List ℕ) → ((t ≡ STAR ∷ []) ⊎ (((r : List ℕ) × (t ≡ SLASH ∷ r)) ⊎ IsAbsoluteForm t))
+    → list_eq t [ STAR ] ≡ false → (leb 1 (length t) && eqb (get_or t 0 0) SLASH) ≡ false
+    → IsAbsoluteForm t
+form_of t (inl e) nstar _ = absurd (grind only (sym (rfc_eq t [ STAR ] e) ∙ nstar))
+form_of t (inr (inl re)) _ nslash =
+  let yes : (leb 1 (length t) && eqb (get_or t 0 0) SLASH) ≡ true = rw re.1 (grind) in
+  absurd (grind only (sym yes ∙ nslash))
+form_of t (inr (inr a)) _ _ = a
+
+absolute_complete : (t : List ℕ) → all visible_target_byte t ≡ true
+    → list_eq t [ STAR ] ≡ false → (leb 1 (length t) && eqb (get_or t 0 0) SLASH) ≡ false
+    → (s : List ℕ) (c : ℕ) (r : List ℕ) → t ≡ s ++ (c ∷ r)
+    → ((in_lowercase s ≡ http_scheme) ⊎ (in_lowercase s ≡ https_scheme))
+    → eqb c SLASH ≡ false → eqb c QUESTION ≡ false
+    → request_target t ≡ true
+absolute_complete t vis nstar nslash s c r e (inl low) ncs ncq =
+  let p1 : prefix_ignore_case t http_scheme ≡ true =
+    subst (λ x. prefix_ignore_case x http_scheme ≡ true) (sym e) (scheme_hit s http_scheme (c ∷ r) low) in
+  let n7 : length s ≡ 7 = sym (lower_len s) ∙ ap length low in
+  let d : drop 7 t ≡ c ∷ r =
+    ap (drop 7) e ∙ ap (λ j. drop j (s ++ (c ∷ r))) (sym n7) ∙ drop_whole s (c ∷ r) in
+  let nz : eqb (length (c ∷ r)) 0 ≡ false = grind in
+  rw (vis, nstar, nslash, p1, d, nz, ncs, ncq) refl
+absolute_complete t vis nstar nslash s c r e (inr low) ncs ncq =
+  let np1 : prefix_ignore_case t http_scheme ≡ false =
+    subst (λ x. prefix_ignore_case x http_scheme ≡ false) (sym e) (scheme_miss s (c ∷ r) low) in
+  let p2 : prefix_ignore_case t https_scheme ≡ true =
+    subst (λ x. prefix_ignore_case x https_scheme ≡ true) (sym e) (scheme_hit s https_scheme (c ∷ r) low) in
+  let n8 : length s ≡ 8 = sym (lower_len s) ∙ ap length low in
+  let d : drop 8 t ≡ c ∷ r =
+    ap (drop 8) e ∙ ap (λ j. drop j (s ++ (c ∷ r))) (sym n8) ∙ drop_whole s (c ∷ r) in
+  let nz : eqb (length (c ∷ r)) 0 ≡ false = grind in
+  rw (vis, nstar, nslash, np1, p2, d, nz, ncs, ncq) refl
+
+-- What has the shape of a request target, `request_target` takes.
+pub target_complete : (t : List ℕ) → IsTarget t → request_target t ≡ true
+target_complete t it =
+  by_bool (list_eq t [ STAR ])
+    (λ star. rw (it.0, star) refl)
+    (λ nstar.
+      by_bool (leb 1 (length t) && eqb (get_or t 0 0) SLASH)
+        (λ slash. rw (it.0, nstar, slash) refl)
+        (λ nslash.
+          let a = form_of t it.1 nstar nslash in
+          absolute_complete t it.0 nstar nslash a.0 a.1 a.2 a.3 a.4 a.5 a.6))
+
+-- ---- Request line
+
+version_back : (ver : List ℕ) (c : ℕ) → http_version ver ≡ Some c → ver ≡ version_wire (version_of c)
+unfolding http_version
+version_back ver c got =
+  by_bool (eqb (length ver) 8 && list_eq ver [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x31 ])
+    (λ one.
+      let r : http_version ver ≡ Some 1 = rw one refl in
+      let cc : c ≡ 1 = grind only (sym got ∙ r) in
+      let le : list_eq ver [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x31 ] ≡ true = grind only one in
+      list_eq_same ver _ le ∙ ap (λ k. version_wire (version_of k)) (sym cc))
+    (λ not_one.
+      by_bool (eqb (length ver) 8 && list_eq ver [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x30 ])
+        (λ zero_v.
+          let r : http_version ver ≡ Some 0 = rw (not_one, zero_v) refl in
+          let cc : c ≡ 0 = grind only (sym got ∙ r) in
+          let le : list_eq ver [ 0x48, 0x54, 0x54, 0x50, 0x2f, 0x31, 0x2e, 0x30 ] ≡ true = grind only zero_v in
+          list_eq_same ver _ le ∙ ap (λ k. version_wire (version_of k)) (sym cc))
+        (λ neither.
+          let r : http_version ver ≡ None = rw (not_one, neither) refl in
+          absurd (grind only (sym got ∙ r))))
+
+-- What `request_line` takes is a request line of the grammar, with the same parts.
+pub request_line_sound : (line m t : List ℕ) (v : parse-Version-Value)
+    → request_line_t line ≡ Ok (m, t, v) → IsRequestLine line m t v
+unfolding request_line_t request_line
+request_line_sound line m t v got =
+  on_opt (find_byte line 32)
+    (λ miss.
+      let bad : request_line_t line ≡ Err (error_of 7) = rw miss refl in
+      absurd (grind only (sym bad ∙ got)))
+    (λ first f1.
+      let rest = drop (first + 1) line in
+      on_opt (find_byte rest 32)
+        (λ miss.
+          let bad : request_line_t line ≡ Err (error_of 7) = rw (f1, miss) refl in
+          absurd (grind only (sym bad ∙ got)))
+        (λ second f2.
+          let method = take first line in
+          let target = take second rest in
+          let version = drop (second + 1) rest in
+          by_bool (has_byte version 32)
+            (λ sp.
+              let bad : request_line_t line ≡ Err (error_of 7) = rw (f1, f2, sp) refl in
+              absurd (grind only (sym bad ∙ got)))
+            (λ nsp.
+              by_bool (token method)
+                (λ tm.
+                  by_bool (request_target target)
+                    (λ tt.
+                      on_opt (http_version version)
+                        (λ miss.
+                          let bad : request_line_t line ≡ Err (error_of 10) = rw (f1, f2, nsp, tm, tt, miss) refl in
+                          absurd (grind only (sym bad ∙ got)))
+                        (λ c fc.
+                          let r : request_line_t line ≡ Ok (method, target, version_of c) =
+                            rw (f1, f2, nsp, tm, tt, fc) refl in
+                          let mm : method ≡ m = grind only (sym r ∙ got) in
+                          let mt : target ≡ t = grind only (sym r ∙ got) in
+                          let mv : version_of c ≡ v = grind only (sym r ∙ got) in
+                          let cut1 : line ≡ method ++ (32 ∷ rest) = cut_at line first 32 (find_some line 32 first f1).1 in
+                          let cut2 : rest ≡ target ++ (32 ∷ version) = cut_at rest second 32 (find_some rest 32 second f2).1 in
+                          let vb : version ≡ version_wire v = version_back version c fc ∙ ap version_wire mv in
+                          let shape : line ≡ m ++ (32 ∷ (t ++ (32 ∷ version_wire v))) =
+                            cut1 ∙ ap (λ r2. method ++ (32 ∷ r2)) (cut2 ∙ ap (λ z. target ++ (32 ∷ z)) vb)
+                              ∙ ap (λ x. x ++ (32 ∷ (target ++ (32 ∷ version_wire v)))) mm
+                              ∙ ap (λ x. m ++ (32 ∷ (x ++ (32 ∷ version_wire v)))) mt in
+                          (shape, subst (λ x. token x ≡ true) mm tm, target_sound t (subst (λ x. request_target x ≡ true) mt tt))))
+                    (λ nt.
+                      let bad : request_line_t line ≡ Err (error_of 9) = rw (f1, f2, nsp, tm, nt) refl in
+                      absurd (grind only (sym bad ∙ got))))
+                (λ nm.
+                  let bad : request_line_t line ≡ Err (error_of 8) = rw (f1, f2, nsp, nm) refl in
+                  absurd (grind only (sym bad ∙ got))))))
+
+-- What has the shape of a request line, `request_line` takes, with the same parts.
+pub request_line_complete : (line m t : List ℕ) (v : parse-Version-Value)
+    → IsRequestLine line m t v → request_line_t line ≡ Ok (m, t, v)
+request_line_complete line m t v rl =
+  ap request_line_t rl.0 ∙ request_line_round_trip m t v rl.1 (target_complete t rl.2)
+
+-- ---- Field line
+
+-- The OWS `drop_ows` drops, and what it leaves, which does not start with OWS.
+ows_split : (x : List ℕ)
+    → (p : List ℕ) × (x ≡ p ++ drop_ows x) × (all ows_byte p ≡ true) × (ows_byte (get_or (drop_ows x) 0 0) ≡ false)
+ows_split [] = ([], refl, refl, refl)
+ows_split (b ∷ bs) =
+  by_bool (ows_byte b)
+    (λ w.
+      let r = ows_split bs in
+      let d : drop_ows (b ∷ bs) ≡ drop_ows bs = drops_ows b bs w in
+      let all_p : all ows_byte (b ∷ r.0) ≡ true = grind only (w, r.2) in
+      (b ∷ r.0, ap (λ z. b ∷ z) r.1 ∙ ap (λ z. b ∷ (r.0 ++ z)) (sym d), all_p,
+       subst (λ z. ows_byte (get_or z 0 0) ≡ false) (sym d) r.3))
+    (λ k.
+      let kept : drop_ows (b ∷ bs) ≡ b ∷ bs = keeps_ows b bs k in
+      ([], sym kept, refl, subst (λ z. ows_byte (get_or z 0 0) ≡ false) (sym kept) k))
+
+-- The OWS a trim drops from the end, and what it leaves, which does not end with OWS.
+ows_end_split : (y : List ℕ)
+    → (q : List ℕ) × (y ≡ reverse (drop_ows (reverse y)) ++ q) × (all ows_byte q ≡ true)
+      × (ows_byte (get_or (reverse (reverse (drop_ows (reverse y)))) 0 0) ≡ false)
+ows_end_split y =
+  let s = ows_split (reverse y) in
+  let d = drop_ows (reverse y) in
+  let back : y ≡ reverse d ++ reverse s.0 =
+    sym (reverse-reverse y) ∙ ap reverse s.1 ∙ reverse-append s.0 d in
+  (reverse s.0, back, all_reverse ows_byte s.0 s.2,
+   subst (λ z. ows_byte (get_or z 0 0) ≡ false) (sym (reverse-reverse d)) s.3)
+
+-- A prefix of a list that does not start with OWS does not start with OWS.
+first_of_prefix : (t q z : List ℕ) → z ≡ t ++ q → ows_byte (get_or z 0 0) ≡ false
+    → ows_byte (get_or t 0 0) ≡ false
+first_of_prefix [] q z _ _ = refl
+first_of_prefix (x ∷ xs) q z e h = subst (λ w. ows_byte (get_or w 0 0) ≡ false) e h
+
+-- `trim_ows` cuts a value out between two runs of OWS.
+trim_split : (raw : List ℕ)
+    → (p : List ℕ) × (q : List ℕ) × (raw ≡ p ++ (trim_ows raw ++ q)) × (all ows_byte p ≡ true)
+      × (all ows_byte q ≡ true) × (ows_byte (get_or (trim_ows raw) 0 0) ≡ false)
+      × (ows_byte (get_or (reverse (trim_ows raw)) 0 0) ≡ false)
+trim_split raw =
+  let a = ows_split raw in
+  let z = drop_ows raw in
+  let b = ows_end_split z in
+  let t = trim_ows raw in
+  let shape : raw ≡ a.0 ++ (t ++ b.0) = a.1 ∙ ap (λ w. a.0 ++ w) b.1 in
+  (a.0, b.0, shape, a.2, b.2, first_of_prefix t b.0 z b.1 a.3, b.3)
+
+-- What `field_line` takes is a field line of the grammar, with the same name and value.
+pub field_line_sound : (line name value : List ℕ)
+    → field_line_t line ≡ Ok (name, value) → IsFieldLine line name value
+unfolding field_line_t field_line
+field_line_sound line name value got =
+  by_bool (leb 1 (length line) && ows_byte (get_or line 0 0))
+    (λ fold.
+      let bad : field_line_t line ≡ Err (error_of 11) = rw fold refl in
+      absurd (grind only (sym bad ∙ got)))
+    (λ nofold.
+      on_opt (find_byte line 58)
+        (λ miss.
+          let bad : field_line_t line ≡ Err (error_of 12) = rw (nofold, miss) refl in
+          absurd (grind only (sym bad ∙ got)))
+        (λ colon fc.
+          let nm = take colon line in
+          let raw = drop (colon + 1) line in
+          by_bool (token nm)
+            (λ tok.
+              by_bool (all field_byte (trim_ows raw))
+                (λ fb.
+                  let r : field_line_t line ≡ Ok (in_lowercase nm, trim_ows raw) = rw (nofold, fc, tok, fb) refl in
+                  let en : in_lowercase nm ≡ name = grind only (sym r ∙ got) in
+                  let ev : trim_ows raw ≡ value = grind only (sym r ∙ got) in
+                  let sp = trim_split raw in
+                  let cut : line ≡ nm ++ (58 ∷ raw) = cut_at line colon 58 (find_some line 58 colon fc).1 in
+                  let shape : line ≡ nm ++ (58 ∷ (sp.0 ++ (value ++ sp.1))) =
+                    cut ∙ ap (λ w. nm ++ (58 ∷ w)) sp.2 ∙ ap (λ w. nm ++ (58 ∷ (sp.0 ++ (w ++ sp.1)))) ev in
+                  let fv : IsFieldValue (trim_ows raw) = (fb, sp.5, sp.6) in
+                  (nm, sp.0, sp.1, shape, tok, sym en, sp.3, sp.4, subst IsFieldValue ev fv))
+                (λ nfb.
+                  let bad : field_line_t line ≡ Err (error_of 14) = rw (nofold, fc, tok, nfb) refl in
+                  absurd (grind only (sym bad ∙ got))))
+            (λ ntok.
+              let bad : field_line_t line ≡ Err (error_of 13) = rw (nofold, fc, ntok) refl in
+              absurd (grind only (sym bad ∙ got)))))
+
+-- OWS in front is dropped whole.
+skip_ows : (o y : List ℕ) → all ows_byte o ≡ true → drop_ows (o ++ y) ≡ drop_ows y
+skip_ows [] y _ = refl
+skip_ows (b ∷ bs) y h =
+  let w : ows_byte b ≡ true = grind only h in
+  let rest : all ows_byte bs ≡ true = grind only h in
+  drops_ows b (bs ++ y) w ∙ skip_ows bs y rest
+
+ows_gone : (o : List ℕ) → all ows_byte o ≡ true → drop_ows o ≡ []
+ows_gone [] _ = refl
+ows_gone (b ∷ bs) h =
+  let w : ows_byte b ≡ true = grind only h in
+  let rest : all ows_byte bs ≡ true = grind only h in
+  drops_ows b bs w ∙ ows_gone bs rest
+
+keep_first : (z : List ℕ) → ows_byte (get_or z 0 0) ≡ false → drop_ows z ≡ z
+keep_first [] _ = refl
+keep_first (x ∷ xs) h = keeps_ows x xs h
+
+-- A field value between two runs of OWS is what `trim_ows` leaves.
+trim_shape : (o1 value o2 : List ℕ) → all ows_byte o1 ≡ true → all ows_byte o2 ≡ true
+    → ows_byte (get_or value 0 0) ≡ false → ows_byte (get_or (reverse value) 0 0) ≡ false
+    → trim_ows (o1 ++ (value ++ o2)) ≡ value
+trim_shape o1 [] o2 w1 w2 _ _ =
+  ap (λ w. reverse (drop_ows (reverse w))) (skip_ows o1 o2 w1 ∙ ows_gone o2 w2)
+trim_shape o1 (x ∷ xs) o2 w1 w2 f l =
+  let front : drop_ows (o1 ++ ((x ∷ xs) ++ o2)) ≡ (x ∷ xs) ++ o2 =
+    skip_ows o1 ((x ∷ xs) ++ o2) w1 ∙ keeps_ows x (xs ++ o2) f in
+  let back : drop_ows (reverse ((x ∷ xs) ++ o2)) ≡ reverse (x ∷ xs) =
+    ap drop_ows (reverse-append (x ∷ xs) o2)
+      ∙ skip_ows (reverse o2) (reverse (x ∷ xs)) (all_reverse ows_byte o2 w2)
+      ∙ keep_first (reverse (x ∷ xs)) l in
+  ap (λ w. reverse (drop_ows (reverse w))) front ∙ ap reverse back ∙ reverse-reverse (x ∷ xs)
+
+-- What has the shape of a field line, `field_line` takes, with the name in lower case.
+pub field_line_complete : (line name value : List ℕ)
+    → IsFieldLine line name value → field_line_t line ≡ Ok (name, value)
+unfolding field_line_t field_line
+field_line_complete line name value fl =
+  let raw = fl.0 in
+  let rest = fl.1 ++ (value ++ fl.2) in
+  let whole = raw ++ (58 ∷ rest) in
+  let no_fold : (leb 1 (length whole) && ows_byte (get_or whole 0 0)) ≡ false =
+    rw (first_not_ows raw (58 ∷ rest) fl.4) (grind) in
+  let colon_free : find_byte raw 58 ≡ None = all_miss tchar raw 58 (grind only fl.4) refl in
+  let colon : find_byte whole 58 ≡ Some (length raw) = find_at raw rest 58 colon_free in
+  let named : take (length raw) whole ≡ raw = take_front raw (58 ∷ rest) in
+  let after : drop (length raw + 1) whole ≡ rest = drop_front raw rest 58 in
+  let trim : trim_ows rest ≡ value = trim_shape fl.1 value fl.2 fl.6 fl.7 fl.8.1 fl.8.2 in
+  let tok : not (token raw) ≡ false = rw fl.4 refl in
+  let fb : not (all field_byte value) ≡ false = rw fl.8.0 refl in
+  let r : field_line_t whole ≡ Ok (in_lowercase raw, value) =
+    rw no_fold (rw colon (rw named (rw after (rw tok (rw trim (rw fb refl)))))) in
+  ap field_line_t fl.3 ∙ r ∙ ap (λ n. Ok (n, value)) (sym fl.5)
+
+-- ---- Framing
+
+version_new : (v : parse-Version-Value) → eqb (version_code v) 0 ≡ false → v ≡ Http11
+version_new Http10 h = absurd (grind only h)
+version_new Http11 h = refl
+
+-- How `framing` frames a body is how section 6.3 frames it.
+pub framing_sound : (fields : List (List ℕ × List ℕ)) (v : parse-Version-Value) (f : parse-Framing-Value)
+    → framing_t fields v ≡ Ok f → Framed fields v f
+unfolding framing_t framing
+framing_sound fields v f got =
+  let te = count_name fields transfer_encoding_name in
+  let cl = count_name fields content_length_name in
+  by_bool (ltb 0 te && ltb 0 cl)
+    (λ both.
+      let bad : framing_t fields v ≡ Err (error_of 17) = rw both refl in
+      absurd (grind only (sym bad ∙ got)))
+    (λ notboth.
+      by_bool (ltb 0 te)
+        (λ has_te.
+          let no_cl : cl ≡ 0 = grind only (notboth, has_te) in
+          by_bool (eqb (version_code v) 0)
+            (λ old.
+              let bad : framing_t fields v ≡ Err (error_of 18) = rw (notboth, has_te, old) refl in
+              absurd (grind only (sym bad ∙ got)))
+            (λ new.
+              by_bool (eqb te 1)
+                (λ one.
+                  on_opt (first_value fields transfer_encoding_name)
+                    (λ none.
+                      let bad : framing_t fields v ≡ Err (error_of 18) = rw (notboth, has_te, new, one, none) refl in
+                      absurd (grind only (sym bad ∙ got)))
+                    (λ coding fc.
+                      by_bool (list_eq (in_lowercase coding) chunked_token)
+                        (λ ch.
+                          let r : framing_t fields v ≡ Ok Chunked = rw (notboth, has_te, new, one, fc, ch) refl in
+                          let ef : f ≡ Chunked = grind only (sym got ∙ r) in
+                          let one_te : te ≡ 1 = grind only one in
+                          subst (Framed fields v) (sym ef)
+                            (version_new v new, one_te, no_cl, (coding, fc, list_eq_same _ _ ch)))
+                        (λ nch.
+                          let bad : framing_t fields v ≡ Err (error_of 18) =
+                            rw (notboth, has_te, new, one, fc, nch) refl in
+                          absurd (grind only (sym bad ∙ got)))))
+                (λ notone.
+                  let bad : framing_t fields v ≡ Err (error_of 18) = rw (notboth, has_te, new, notone) refl in
+                  absurd (grind only (sym bad ∙ got)))))
+        (λ no_te.
+          let te0 : te ≡ 0 = grind only no_te in
+          by_bool (eqb cl 0)
+            (λ zero_cl.
+              let r : framing_t fields v ≡ Ok types.None = rw (notboth, no_te, zero_cl) refl in
+              let ef : f ≡ types.None = grind only (sym got ∙ r) in
+              subst (Framed fields v) (sym ef) (te0, grind only zero_cl))
+            (λ some_cl.
+              by_bool (ltb 1 cl)
+                (λ many.
+                  let bad : framing_t fields v ≡ Err (error_of 15) = rw (notboth, no_te, some_cl, many) refl in
+                  absurd (grind only (sym bad ∙ got)))
+                (λ single.
+                  let one_cl : cl ≡ 1 = grind only (some_cl, single) in
+                  on_opt (first_value fields content_length_name)
+                    (λ none.
+                      let bad : framing_t fields v ≡ Err (error_of 16) =
+                        rw (notboth, no_te, some_cl, single, none) refl in
+                      absurd (grind only (sym bad ∙ got)))
+                    (λ digits fd.
+                      on_opt (decimal digits)
+                        (λ none.
+                          let bad : framing_t fields v ≡ Err (error_of 16) =
+                            rw (notboth, no_te, some_cl, single, fd, none) refl in
+                          absurd (grind only (sym bad ∙ got)))
+                        (λ n dn.
+                          let r : framing_t fields v ≡ Ok (Length n) =
+                            rw (notboth, no_te, some_cl, single, fd, dn) refl in
+                          let ef : f ≡ Length n = grind only (sym got ∙ r) in
+                          subst (Framed fields v) (sym ef) (te0, one_cl, (digits, fd, dn))))))))
+
+-- What section 6.3 frames, `framing` frames the same way.
+pub framing_complete : (fields : List (List ℕ × List ℕ)) (v : parse-Version-Value) (f : parse-Framing-Value)
+    → Framed fields v f → framing_t fields v ≡ Ok f
+unfolding framing_t framing
+framing_complete fields v types.None fr = rw (fr.0, fr.1) refl
+framing_complete fields v (Length n) fr = rw (fr.0, fr.1, fr.2.1, fr.2.2) refl
+framing_complete fields Http11 Chunked fr = rw (fr.1, fr.2, fr.3.1, rfc_eq _ _ fr.3.2) refl
+framing_complete fields Http10 Chunked fr = absurd (grind only fr.0)
+
+-- ---- Chunk size
+
+-- A hex number holds no `;`, so no chunk extension.
+hex_miss : (a : ℕ) (l : List ℕ) (n : ℕ) → hex_acc a l ≡ Some n → find_byte l 59 ≡ None
+hex_miss a [] n _ = refl
+hex_miss a (b ∷ bs) n h =
+  on_opt (hex_value b)
+    (λ hn. absurd (grind only (sym (hex_acc_none a b bs hn) ∙ h)))
+    (λ d hd.
+      by_bool (ltb 18446744073709551615 (a * 16 + d))
+        (λ over. absurd (grind only (sym (hex_acc_over a b d bs hd (grind only over)) ∙ h)))
+        (λ ok.
+          let tail : hex_acc (a * 16 + d) bs ≡ Some n = sym (hex_acc_step a b d bs hd (grind only ok)) ∙ h in
+          let differs : eqb b 59 ≡ false =
+            by_bool (eqb b 59)
+              (λ same.
+                let is : b ≡ 59 = grind only same in
+                let none : hex_value b ≡ None = ap hex_value is in
+                absurd (grind only (sym hd ∙ none)))
+              (λ no. no) in
+          find_cons b bs 59 ∙ rw differs (rw (hex_miss (a * 16 + d) bs n tail) refl)))
+
+-- What `chunk_size` reads is a chunk-size of the grammar, and its value.
+pub chunk_size_sound : (line : List ℕ) (n : ℕ) → chunk_size_t line ≡ Ok n → IsChunkSize line n
+unfolding chunk_size_t chunk_size has_byte
+chunk_size_sound line n got =
+  by_bool (has_byte line 59)
+    (λ semi.
+      let bad : chunk_size_t line ≡ Err (error_of 21) = rw semi refl in
+      absurd (grind only (sym bad ∙ got)))
+    (λ nosemi.
+      by_bool (eqb (length line) 0 || ltb 16 (length line))
+        (λ size.
+          let bad : chunk_size_t line ≡ Err (error_of 20) = rw (nosemi, size) refl in
+          absurd (grind only (sym bad ∙ got)))
+        (λ fine.
+          on_opt (hex_acc 0 line)
+            (λ none.
+              let bad : chunk_size_t line ≡ Err (error_of 20) = rw (nosemi, fine, none) refl in
+              absurd (grind only (sym bad ∙ got)))
+            (λ k hk.
+              let r : chunk_size_t line ≡ Ok k = rw (nosemi, fine, hk) refl in
+              let same : k ≡ n = grind only (sym r ∙ got) in
+              (grind only fine, grind only fine, hk ∙ ap Some same))))
+
+-- What is a chunk-size of the grammar, `chunk_size` reads, with its value.
+pub chunk_size_complete : (line : List ℕ) (n : ℕ) → IsChunkSize line n → chunk_size_t line ≡ Ok n
+unfolding chunk_size_t chunk_size has_byte
+chunk_size_complete line n cs =
+  let fine : (eqb (length line) 0 || ltb 16 (length line)) ≡ false = grind only (cs.0, cs.1) in
+  rw (hex_miss 0 line n cs.2, fine, cs.2) refl

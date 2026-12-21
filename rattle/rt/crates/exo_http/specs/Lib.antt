@@ -5,11 +5,13 @@ pub mod Rfc9112
 pub mod Message
 pub mod Policy
 pub mod Date
+pub mod Abnf
 pub from Parse use *
 pub from Rfc9112 use *
 pub from Message use *
 pub from Policy use *
 pub from Date use *
+pub from Abnf use *
 -- These specs call other specs, or are named by the proofs as a whole, so an `abbrev`
 -- mark would not unfold them outside this module. The scan proofs name them on an `unfolding` line.
 unfoldable pub from Rfc9112 use
