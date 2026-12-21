@@ -1,0 +1,345 @@
+//! Resolving the target of a wiki-link to a note of one vault. The twin is
+//! `resolve.rs`. Text is bytes here. A target that is not UTF-8 is left as it is:
+//! the twin's `str` is always UTF-8, and the differential tests pass UTF-8.
+
+use crate::codes::Layer;
+use crate::rows::layer_of_path;
+use crate::strings::bytes_eq;
+
+/// The notes of one vault by path, title and file name. Notes are numbered in the
+/// order they are added, which must be path order.
+#[derive(Clone, Drop)]
+pub struct Resolver {
+    paths: Vec<Vec<u8>>,
+    titles: Vec<Vec<u8>>,
+}
+
+#[total]
+fn copy_bytes(s: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    while i < s.len() {
+        out.push(s[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Rust's `str::to_lowercase`, as UTF-8 bytes. That includes the final sigma.
+/// Invalid UTF-8 is copied through.
+#[total]
+fn lowercase_bytes(s: &[u8]) -> Vec<u8> {
+    match core::str::from_utf8(s) {
+        Ok(text) => copy_bytes(text.to_lowercase().as_bytes()),
+        Err(_) => copy_bytes(s),
+    }
+}
+
+/// Trim Unicode whitespace, then a leading `./`, then a leading `/`.
+#[total]
+fn strip_lead(target: &[u8]) -> &[u8] {
+    match core::str::from_utf8(target) {
+        Ok(text) => {
+            let trimmed = text.trim();
+            let rest = match trimmed.strip_prefix("./") {
+                Some(after) => after,
+                None => trimmed,
+            };
+            let rest = match rest.strip_prefix("/") {
+                Some(after) => after,
+                None => rest,
+            };
+            rest.as_bytes()
+        }
+        Err(_) => target,
+    }
+}
+
+/// The part of a target before its first `#`, trimmed, when there is a `#` and
+/// something before it.
+#[total]
+fn before_heading(target: &[u8]) -> Option<&[u8]> {
+    let mut i = 0usize;
+    while i < target.len() {
+        if target[i] == b'#' {
+            let before = &target[..i];
+            match core::str::from_utf8(before) {
+                Ok(text) => {
+                    let trimmed = text.trim();
+                    if trimmed.len() == 0 {
+                        return None;
+                    }
+                    return Some(trimmed.as_bytes());
+                }
+                Err(_) => {
+                    if before.len() == 0 {
+                        return None;
+                    }
+                    return Some(before);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The file name of a vault path without its `.md`.
+#[total]
+fn file_stem(path: &[u8]) -> &[u8] {
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < path.len() {
+        if path[i] == b'/' {
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let name = if start <= path.len() {
+        &path[start..]
+    } else {
+        path
+    };
+    if name.len() >= 3
+        && name[name.len() - 3] == b'.'
+        && name[name.len() - 2] == b'm'
+        && name[name.len() - 1] == b'd'
+    {
+        &name[..name.len() - 3]
+    } else {
+        name
+    }
+}
+
+#[total]
+fn with_md(target: &[u8]) -> Vec<u8> {
+    let mut out = copy_bytes(target);
+    out.push(b'.');
+    out.push(b'm');
+    out.push(b'd');
+    out
+}
+
+impl Resolver {
+    #[total]
+    pub fn new() -> Resolver {
+        Resolver {
+            paths: Vec::new(),
+            titles: Vec::new(),
+        }
+    }
+
+    /// Adds a note. Notes must be added in path order.
+    #[total]
+    pub fn add(&mut self, path: &[u8], title: &[u8]) -> usize {
+        let i = self.paths.len();
+        self.paths.push(copy_bytes(path));
+        self.titles.push(copy_bytes(title));
+        i
+    }
+
+    #[total]
+    pub fn len(&self) -> usize {
+        self.paths.len()
+    }
+
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.paths.len() == 0
+    }
+
+    #[total]
+    pub fn path(&self, i: usize) -> &[u8] {
+        if i < self.paths.len() {
+            &self.paths[i]
+        } else {
+            b""
+        }
+    }
+
+    #[total]
+    pub fn layer(&self, i: usize) -> Layer {
+        if i < self.paths.len() {
+            layer_of_path(&self.paths[i])
+        } else {
+            Layer::Derived
+        }
+    }
+
+    /// The last note whose path is `path`, as a map that keeps the last insert.
+    #[total]
+    pub fn by_path(&self, path: &[u8]) -> Option<usize> {
+        let mut found: Option<usize> = None;
+        let mut i = 0usize;
+        while i < self.paths.len() {
+            if bytes_eq(&self.paths[i], path) {
+                found = Some(i);
+            }
+            i += 1;
+        }
+        found
+    }
+
+    /// Every note with this title, in the order they were added.
+    #[total]
+    pub fn titled(&self, title: &[u8]) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        let mut i = 0usize;
+        while i < self.titles.len() {
+            if bytes_eq(&self.titles[i], title) {
+                found.push(i);
+            }
+            i += 1;
+        }
+        found
+    }
+
+    /// Every note whose title is `title` when case is ignored, in path order.
+    #[total]
+    pub fn titled_ignoring_case(&self, title: &[u8]) -> Vec<usize> {
+        let wanted = lowercase_bytes(title);
+        let mut found: Vec<usize> = Vec::new();
+        let mut i = 0usize;
+        while i < self.titles.len() {
+            let known = lowercase_bytes(&self.titles[i]);
+            if bytes_eq(&known, &wanted) {
+                found.push(i);
+            }
+            i += 1;
+        }
+        found
+    }
+
+    #[total]
+    fn accepts(&self, i: usize, sources_only: bool) -> bool {
+        if !sources_only {
+            return true;
+        }
+        match self.layer(i) {
+            Layer::Source => true,
+            Layer::Derived => false,
+        }
+    }
+
+    #[total]
+    fn first_of(&self, list: &[usize], sources_only: bool) -> Option<usize> {
+        let mut i = 0usize;
+        while i < list.len() {
+            if self.accepts(list[i], sources_only) {
+                return Some(list[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
+    #[total]
+    fn notes_with_stem(&self, stem: &[u8]) -> Vec<usize> {
+        let mut found: Vec<usize> = Vec::new();
+        let mut i = 0usize;
+        while i < self.paths.len() {
+            if bytes_eq(file_stem(&self.paths[i]), stem) {
+                found.push(i);
+            }
+            i += 1;
+        }
+        found
+    }
+
+    #[total]
+    fn find(&self, target: &[u8], sources_only: bool) -> Option<usize> {
+        match self.by_path(target) {
+            Some(i) => {
+                if self.accepts(i, sources_only) {
+                    return Some(i);
+                }
+            }
+            None => {}
+        }
+        let named = with_md(target);
+        match self.by_path(&named) {
+            Some(i) => {
+                if self.accepts(i, sources_only) {
+                    return Some(i);
+                }
+            }
+            None => {}
+        }
+        let by_title = self.titled(target);
+        match self.first_of(&by_title, sources_only) {
+            Some(i) => Some(i),
+            None => {
+                let by_stem = self.notes_with_stem(target);
+                self.first_of(&by_stem, sources_only)
+            }
+        }
+    }
+
+    #[total]
+    fn attempt_all(&self, t: &[u8]) -> Vec<usize> {
+        match self.by_path(t) {
+            Some(i) => {
+                let mut one: Vec<usize> = Vec::new();
+                one.push(i);
+                one
+            }
+            None => {
+                let named = with_md(t);
+                match self.by_path(&named) {
+                    Some(i) => {
+                        let mut one: Vec<usize> = Vec::new();
+                        one.push(i);
+                        one
+                    }
+                    None => {
+                        let by_title = self.titled(t);
+                        if by_title.len() > 0 {
+                            by_title
+                        } else {
+                            self.notes_with_stem(t)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Every note a target could name, by the first of the four ways that names any.
+    #[total]
+    pub fn candidates(&self, target: &[u8]) -> Vec<usize> {
+        let target = strip_lead(target);
+        let found = self.attempt_all(target);
+        if found.len() > 0 {
+            return found;
+        }
+        match before_heading(target) {
+            Some(before) => self.attempt_all(before),
+            None => Vec::new(),
+        }
+    }
+
+    #[total]
+    fn attempt(&self, t: &[u8], prefer_sources: bool) -> Option<usize> {
+        if prefer_sources {
+            match self.find(t, true) {
+                Some(i) => return Some(i),
+                None => {}
+            }
+        }
+        self.find(t, false)
+    }
+
+    /// The note a target names. With `prefer_sources`, a note under `sources/` is
+    /// preferred over a derived note of the same name.
+    #[total]
+    pub fn resolve(&self, target: &[u8], prefer_sources: bool) -> Option<usize> {
+        let target = strip_lead(target);
+        match self.attempt(target, prefer_sources) {
+            Some(i) => Some(i),
+            None => match before_heading(target) {
+                Some(before) => self.attempt(before, prefer_sources),
+                None => None,
+            },
+        }
+    }
+}
