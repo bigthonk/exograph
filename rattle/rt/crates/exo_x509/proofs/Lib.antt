@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, length, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌,
+    Bool, List, None, ℤ, Option, Some, [], cond, eqb, false, leb, length, true, ℕ, ◌&&◌, ◌++◌, ◌∷◌,
     ◌≡◌, refl
 from native.List use drop, drop_of_length-le
 from native.Bool use leb-eq-true_iff
@@ -545,13 +545,15 @@ cert-tbs_fields-returns known t got =
           public_key = known.in_ok-public_key.field-0; ext = x } ≡ t = cc got in
     subst (λ r. TbsIs tbs known.args.alg.now r.version r.issuer.now r.subject.now r.public_key
              r.ext.basic_constraints r.ext.key_usage r.ext.ext_key_usage r.ext.subject_alt_names
-             r.ext.has_name_constraints) et
+             r.ext.has_name_constraints r.not_before r.not_after) et
       ( option_map (λ t. t.value.now) vfield, r0, sv, r1, ia.value.now, r2, isr.value.now, r3, vv, r4
       , nb.value.now, nb.raw.now, v1, na.value.now, na.raw.now, sj.value.now, r5, spki, r6, r7, r8
       , nb.tag, na.tag, option_map (λ t. t.value.now) iu, option_map (λ t. t.value.now) su
       , option_map (λ t. t.value.now) ef
       , opt0, ver, e_serial, ok_serial, r_alg, r_issuer, e_val, r_nb, r_na, r_subject, e_spki, key
-      , opt1, opt2, opt3, ext )
+      , opt1, opt2, opt3, ext
+      , known.time-not_before.ensures.ok _ known.in_ok-not_before.is
+      , known.time-not_after.ensures.ok _ known.in_ok-not_after.is )
 
 -- ---- `parse` fails closed: the TBSCertificate's fields as a run of values
 
@@ -590,9 +592,9 @@ opt-step want xs ys (Some v) h k f = field xs want v h.0 ys h.1 (k v refl) f
 
 pub tbs-fields : (tbs alg : List ℕ) (ver : ℕ) (issuer subject : List ℕ) (pk : cert-PublicKeyInfo)
     (bc : Option cert-BasicConstraints) (ku : Option ℕ) (eku : Option (List (RefValue (List ℕ))))
-    (san : Option (List cert-GeneralName)) (nc : Bool)
-    → TbsIs tbs alg ver issuer subject pk bc ku eku san nc → FieldsOk tbs
-tbs-fields tbs alg ver issuer subject pk bc ku eku san nc h =
+    (san : Option (List cert-GeneralName)) (nc : Bool) (nb na : ℤ)
+    → TbsIs tbs alg ver issuer subject pk bc ku eku san nc nb na → FieldsOk tbs
+tbs-fields tbs alg ver issuer subject pk bc ku eku san nc nb na h =
     let exts : (v : List ℕ) → h.25 ≡ Some v → 163 ≡ 163 → ExtsOk v =
         λ v e t.
           let x = (subst (λ o. ExtFieldIs o ver bc ku eku san nc) e h.41).1 in
@@ -621,7 +623,7 @@ cert-parse-returns known c got =
         grind_qf ((known.read-tbs.ensures.ok _ known.in_ok-tbs.is).1, known.new-c.ensures.value,
                   known.if-tag-ne48-2.is) in
     let fields : FieldsOk tt0.value.now =
-        tbs-fields _ _ _ _ _ _ _ _ _ _ _ (known.tbs_fields-t.ensures.value _ known.in_ok-t.is) in
+        tbs-fields _ _ _ _ _ _ _ _ _ _ _ _ _ (known.tbs_fields-t.ensures.value _ known.in_ok-t.is) in
     (ct.value.now, ct.raw.now, tt0.value.now, tt0.raw.now, rest, r_cert, r_tbs, fields)
 
 -- ---- RSASSA-PSS-params
