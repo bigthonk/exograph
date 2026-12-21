@@ -2,6 +2,7 @@ from RattleGenerated.Prelude use ThisTarget, inl, inr
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Ids
+pub mod Run
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -10,7 +11,14 @@ from Rattle.exo_text_rt.crate.needs use
     ids-get_ids-loop-pos-preserved-goal, ids-get_ids-returns-clause-canonical-goal,
     ids-get_ids-returns-in_err-value-clause-round_trip-goal, ids-get_ids-returns-in-None-clause-round_trip-goal,
     ids-get_ids-returns-in-None-2-clause-round_trip-goal, ids-get_ids-returns-clause-round_trip-goal,
-    ids-get_ids-loop-pos-init-goal, ids-intersect-returns-goal, run-bytes_lt-returns-goal
+    ids-get_ids-loop-pos-init-goal, ids-intersect-returns-goal, run-bytes_lt-returns-goal,
+    run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip-goal, run-parse_header-returns-clause-round_trip-goal,
+    run-encode_header-returns-goal
+from Rattle.exo_text_rt.crate.proofs.Run use header-reads, head-is
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv
+from Rattle.exo_text_rt.specs.Run use header_body
+from Rattle.exo_text_rt.types use run-MAGIC
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends
 from Rattle.exo_text_rt.crate.proofs.Ids use
     varint-small, varint-big, reads-advances, reads-round-trip, reads-canonical, take-varint, id_list-snoc,
     ascending-snoc, last_id-snoc, ascending-step, id_list-step, drop-tail, id_tail-empty, get_ids-next, id-is-next,
@@ -187,3 +195,97 @@ run-bytes_lt-returns known =
       let e1 = bytes_lt-ended (drop i a) (drop i b) (inr (drop_of_length-le b le)) in
       grind (inv.0, inv.2, e1, d1, d2, la, lb, le)
   ]
+
+pub run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip {𝓁} : run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip-goal {𝓁}
+run-parse_header-returns-then-header_u64-fnv1a-clause-round_trip known h rest fits is =
+  let head = known.index-head.result.now in
+  let picked : head ≡ drop 0 (take 112 known.args.bytes.now) = grind (known.index-head.ensures.value) in
+  let r = header-reads h head (head-is h rest known.args.bytes.now head is picked) fits in
+  let got : known.in_ok-header_u64.field-0 ≡ fnv FNV_OFFSET (header_body h) =
+      cc (sym known.in_ok-header_u64.is ∙ known.header_u64.ensures.value (fnv FNV_OFFSET (header_body h)) r.13) in
+  let idx : known.index.result.now ≡ drop 0 (take 104 head) = grind (known.index.ensures.value) in
+  let sum : known.fnv1a.result ≡ fnv FNV_OFFSET (header_body h) =
+      known.fnv1a.ensures.value ∙ ap (fnv FNV_OFFSET) (idx ∙ r.14) in
+  absurd (known.if-header_u64-fnv1a.is (got ∙ sym sum))
+
+pub run-parse_header-returns-clause-round_trip {𝓁} : run-parse_header-returns-clause-round_trip-goal {𝓁}
+run-parse_header-returns-clause-round_trip known h rest fits is =
+  let head = known.index-head.result.now in
+  let picked : head ≡ drop 0 (take 112 known.args.bytes.now) = grind (known.index-head.ensures.value) in
+  let r = header-reads h head (head-is h rest known.args.bytes.now head is picked) fits in
+  let kind : known.in-Some-u32_at.field-0 ≡ h.kind = cc (sym known.in-Some-u32_at.is ∙ known.u32_at-2.ensures.value ∙ r.1) in
+  let f2 : known.in_ok-header_u64-2.field-0 ≡ h.id_count =
+      cc (sym known.in_ok-header_u64-2.is ∙ known.header_u64-2.ensures.value h.id_count r.2) in
+  let f3 : known.in_ok-header_u64-3.field-0 ≡ h.ids_len =
+      cc (sym known.in_ok-header_u64-3.is ∙ known.header_u64-3.ensures.value h.ids_len r.3) in
+  let f4 : known.in_ok-header_u64-4.field-0 ≡ h.removed_count =
+      cc (sym known.in_ok-header_u64-4.is ∙ known.header_u64-4.ensures.value h.removed_count r.4) in
+  let f5 : known.in_ok-header_u64-5.field-0 ≡ h.removed_len =
+      cc (sym known.in_ok-header_u64-5.is ∙ known.header_u64-5.ensures.value h.removed_len r.5) in
+  let f6 : known.in_ok-header_u64-6.field-0 ≡ h.key_count =
+      cc (sym known.in_ok-header_u64-6.is ∙ known.header_u64-6.ensures.value h.key_count r.6) in
+  let f7 : known.in_ok-header_u64-7.field-0 ≡ h.keys_len =
+      cc (sym known.in_ok-header_u64-7.is ∙ known.header_u64-7.ensures.value h.keys_len r.7) in
+  let f8 : known.in_ok-header_u64-8.field-0 ≡ h.postings_len =
+      cc (sym known.in_ok-header_u64-8.is ∙ known.header_u64-8.ensures.value h.postings_len r.8) in
+  let f9 : known.in_ok-header_u64-9.field-0 ≡ h.ids_sum =
+      cc (sym known.in_ok-header_u64-9.is ∙ known.header_u64-9.ensures.value h.ids_sum r.9) in
+  let f10 : known.in_ok-header_u64-10.field-0 ≡ h.removed_sum =
+      cc (sym known.in_ok-header_u64-10.is ∙ known.header_u64-10.ensures.value h.removed_sum r.10) in
+  let f11 : known.in_ok-header_u64-11.field-0 ≡ h.table_sum =
+      cc (sym known.in_ok-header_u64-11.is ∙ known.header_u64-11.ensures.value h.table_sum r.11) in
+  let f12 : known.in_ok-header_u64-12.field-0 ≡ h.postings_sum =
+      cc (sym known.in_ok-header_u64-12.is ∙ known.header_u64-12.ensures.value h.postings_sum r.12) in
+  rw (kind, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12) refl
+
+pub run-encode_header-returns {𝓁} : run-encode_header-returns-goal {𝓁}
+run-encode_header-returns known =
+  let e1 : known.borrow-extend_from_slice.new ≡ known.new-out.result ++ run-MAGIC =
+      equal_appends known.extend_from_slice.ensures.value in
+  let e2 : known.borrow-extend_from_slice-2.new ≡ known.borrow-extend_from_slice.new ++ known.to_le_bytes.result =
+      equal_appends known.extend_from_slice-2.ensures.value in
+  let e3 : known.borrow-extend_from_slice-3.new ≡ known.borrow-extend_from_slice-2.new ++ known.to_le_bytes-2.result =
+      equal_appends known.extend_from_slice-3.ensures.value in
+  let e4 : known.borrow-extend_from_slice-4.new ≡ known.borrow-extend_from_slice-3.new ++ known.to_le_bytes-3.result =
+      equal_appends known.extend_from_slice-4.ensures.value in
+  let e5 : known.borrow-extend_from_slice-5.new ≡ known.borrow-extend_from_slice-4.new ++ known.to_le_bytes-4.result =
+      equal_appends known.extend_from_slice-5.ensures.value in
+  let e6 : known.borrow-extend_from_slice-6.new ≡ known.borrow-extend_from_slice-5.new ++ known.to_le_bytes-5.result =
+      equal_appends known.extend_from_slice-6.ensures.value in
+  let e7 : known.borrow-extend_from_slice-7.new ≡ known.borrow-extend_from_slice-6.new ++ known.to_le_bytes-6.result =
+      equal_appends known.extend_from_slice-7.ensures.value in
+  let e8 : known.borrow-extend_from_slice-8.new ≡ known.borrow-extend_from_slice-7.new ++ known.to_le_bytes-7.result =
+      equal_appends known.extend_from_slice-8.ensures.value in
+  let e9 : known.borrow-extend_from_slice-9.new ≡ known.borrow-extend_from_slice-8.new ++ known.to_le_bytes-8.result =
+      equal_appends known.extend_from_slice-9.ensures.value in
+  let e10 : known.borrow-extend_from_slice-10.new ≡ known.borrow-extend_from_slice-9.new ++ known.to_le_bytes-9.result =
+      equal_appends known.extend_from_slice-10.ensures.value in
+  let e11 : known.borrow-extend_from_slice-11.new ≡ known.borrow-extend_from_slice-10.new ++ known.to_le_bytes-10.result =
+      equal_appends known.extend_from_slice-11.ensures.value in
+  let e12 : known.borrow-extend_from_slice-12.new ≡ known.borrow-extend_from_slice-11.new ++ known.to_le_bytes-11.result =
+      equal_appends known.extend_from_slice-12.ensures.value in
+  let e13 : known.borrow-extend_from_slice-13.new ≡ known.borrow-extend_from_slice-12.new ++ known.to_le_bytes-12.result =
+      equal_appends known.extend_from_slice-13.ensures.value in
+  let e14 : known.borrow-extend_from_slice-14.new ≡ known.borrow-extend_from_slice-13.new ++ known.to_le_bytes-13.result =
+      equal_appends known.extend_from_slice-14.ensures.value in
+  let e15 : known.borrow-extend_from_slice-15.new ≡ known.borrow-extend_from_slice-14.new ++ known.to_le_bytes-14.result =
+      equal_appends known.extend_from_slice-15.ensures.value in
+  let t1 = known.to_le_bytes.ensures.value in
+  let t2 = known.to_le_bytes-2.ensures.value in
+  let t3 = known.to_le_bytes-3.ensures.value in
+  let t4 = known.to_le_bytes-4.ensures.value in
+  let t5 = known.to_le_bytes-5.ensures.value in
+  let t6 = known.to_le_bytes-6.ensures.value in
+  let t7 = known.to_le_bytes-7.ensures.value in
+  let t8 = known.to_le_bytes-8.ensures.value in
+  let t9 = known.to_le_bytes-9.ensures.value in
+  let t10 = known.to_le_bytes-10.ensures.value in
+  let t11 = known.to_le_bytes-11.ensures.value in
+  let t12 = known.to_le_bytes-12.ensures.value in
+  let t13 = known.to_le_bytes-13.ensures.value in
+  let t14 = known.to_le_bytes-14.ensures.value in
+  let body : known.borrow-extend_from_slice-14.new ≡ header_body known.args.header.now =
+      simp (e14, e13, e12, e11, e10, e9, e8, e7, e6, e5, e4, e3, e2, e1, known.new-out.ensures.value, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, append_assoc, append-nil) in
+  let sumv : known.fnv1a-sum.result ≡ fnv FNV_OFFSET (header_body known.args.header.now) =
+      grind (known.fnv1a-sum.ensures.value, known.deref.ensures.value, body) in
+  rw (e15, t14, sumv, body) refl

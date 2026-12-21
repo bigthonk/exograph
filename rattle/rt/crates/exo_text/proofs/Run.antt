@@ -1,0 +1,152 @@
+-- Lemmas about the twins of src/run.rt. They cite no goal.
+
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, FNV_PRIME, fnv
+from Rattle.exo_text_rt.specs.Run use le_at, le8, les, fields, Header, header_body, header_bytes, HeaderFits
+from Rattle.exo_text_rt.types use run-MAGIC
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from std.List use append-nil, append_assoc
+from native.List use get_elem?, length-append, length-drop, take_left, drop_left
+from native.Nat use mod-add-div, pow-suc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub little_endian-length : (n v : ℕ) → length (little_endian n v) ≡ n
+little_endian-length zero v = refl
+little_endian-length (suc n) v = ap suc (little_endian-length n (v / 256))
+
+pub le-round-trip : (n v : ℕ) → v < 256 ^ n → of_little_endian (little_endian n v) ≡ v
+le-round-trip zero v small =
+  let one : 256 ^ zero ≡ 1 = refl in
+  let z : v ≡ 0 = omega (small, one) in
+  sym z
+le-round-trip (suc n) v small =
+  let p : 256 ^ suc n ≡ 256 ^ n * 256 = pow-suc 256 n in
+  let d : v / 256 < 256 ^ n = omega (small, p) in
+  let ih = le-round-trip n (v / 256) d in
+  let m : v % 256 + 256 * (v / 256) ≡ v = mod-add-div v 256 in
+  let step : of_little_endian (little_endian (suc n) v) ≡ v % 256 + 256 * of_little_endian (little_endian n (v / 256)) = refl in
+  step ∙ ap (λ t. v % 256 + 256 * t) ih ∙ m
+
+-- A number written in the middle of some bytes is read back there.
+pub le_at-mid : (n v : ℕ) (xs ys : List ℕ) → v < 256 ^ n → le_at n (length xs) (xs ++ (little_endian n v ++ ys)) ≡ Some v
+le_at-mid n v xs ys small =
+  let len : length (little_endian n v) ≡ n = little_endian-length n v in
+  let d : drop (length xs) (xs ++ (little_endian n v ++ ys)) ≡ little_endian n v ++ ys = drop_left xs (little_endian n v ++ ys) in
+  let t : take n (little_endian n v ++ ys) ≡ little_endian n v =
+      ap (λ m. take m (little_endian n v ++ ys)) (sym len) ∙ take_left (little_endian n v) ys in
+  let l1 : length (xs ++ (little_endian n v ++ ys)) ≡ length xs + length (little_endian n v ++ ys) = length-append xs (little_endian n v ++ ys) in
+  let l2 : length (little_endian n v ++ ys) ≡ length (little_endian n v) + length ys = length-append (little_endian n v) ys in
+  let fits : leb (length xs + n) (length (xs ++ (little_endian n v ++ ys))) ≡ true = grind (l1, l2, len) in
+  rw (fits, d, t, le-round-trip n v small) refl
+
+-- The `k`th of some `u64`s written one after the other is read back at its place.
+pub le_at-les : (vs : List ℕ) (k : ℕ) (pre rest : List ℕ) (v : ℕ) → get_elem? vs k ≡ Some v → v < 2 ^ 64
+    → le_at 8 (length pre + 8 * k) (pre ++ (les vs ++ rest)) ≡ Some v
+le_at-les [] k pre rest v found _ = absurd (cc found)
+le_at-les (w ∷ ws) zero pre rest v found small =
+  let e : w ≡ v = cc found in
+  let z : length pre + 8 * zero ≡ length pre = omega in
+  let a : pre ++ (les (w ∷ ws) ++ rest) ≡ pre ++ (le8 w ++ (les ws ++ rest)) =
+      ap (λ t. pre ++ t) (append_assoc (le8 w) (les ws) rest) in
+  let s8 : w < 256 ^ 8 = rw e small in
+  rw (z, a, sym e) (le_at-mid 8 w pre (les ws ++ rest) s8)
+le_at-les (w ∷ ws) (suc k) pre rest v found small =
+  let ih = le_at-les ws k (pre ++ le8 w) rest v found small in
+  let l : length (pre ++ le8 w) ≡ length pre + 8 =
+      length-append pre (le8 w) ∙ ap (λ m. length pre + m) (little_endian-length 8 w) in
+  let off : length pre + 8 * suc k ≡ length (pre ++ le8 w) + 8 * k = omega (l) in
+  let a : pre ++ (les (w ∷ ws) ++ rest) ≡ (pre ++ le8 w) ++ (les ws ++ rest) =
+      ap (λ t. pre ++ t) (append_assoc (le8 w) (les ws) rest) ∙ sym (append_assoc pre (le8 w) (les ws ++ rest)) in
+  rw (off, a) ih
+
+pub les-length : (vs : List ℕ) → length (les vs) ≡ 8 * length vs
+les-length [] = refl
+les-length (v ∷ vs) =
+  let a = length-append (le8 v) (les vs) in
+  let b : length (le8 v) ≡ 8 = little_endian-length 8 v in
+  let c = les-length vs in
+  omega (a, b, c)
+
+-- A hash continued from a 64-bit state stays below 2 ^ 64.
+pub fnv-small : (h : ℕ) (bs : List ℕ) → h < 2 ^ 64 → fnv h bs < 2 ^ 64
+fnv-small h [] small = small
+fnv-small h (b ∷ bs) small = fnv-small (bit_xor h b * FNV_PRIME % 2 ^ 64) bs omega
+
+pub magic-length : length run-MAGIC ≡ 8
+magic-length = refl
+
+pub header_body-length : (h : Header) → length (header_body h) ≡ 104
+header_body-length h =
+  let l1 = length-append (run-MAGIC ++ little_endian 4 1 ++ little_endian 4 h.kind) (les (fields h)) in
+  let l2 = length-append (run-MAGIC ++ little_endian 4 1) (little_endian 4 h.kind) in
+  let l3 = length-append run-MAGIC (little_endian 4 1) in
+  let l4 : length (les (fields h)) ≡ 88 = les-length (fields h) in
+  let l5 : length (little_endian 4 h.kind) ≡ 4 = little_endian-length 4 h.kind in
+  let l6 : length (little_endian 4 1) ≡ 4 = refl in
+  omega (l1, l2, l3, l4, l5, l6, magic-length)
+
+-- What `parse_header` reads at each place of the bytes `encode_header` writes.
+pub header-reads : (h : Header) (head : List ℕ) → head ≡ header_bytes h → HeaderFits h →
+    (le_at 4 8 head ≡ Some 1) × (le_at 4 12 head ≡ Some h.kind)
+    × (le_at 8 16 head ≡ Some h.id_count) × (le_at 8 24 head ≡ Some h.ids_len) × (le_at 8 32 head ≡ Some h.removed_count)
+    × (le_at 8 40 head ≡ Some h.removed_len) × (le_at 8 48 head ≡ Some h.key_count) × (le_at 8 56 head ≡ Some h.keys_len)
+    × (le_at 8 64 head ≡ Some h.postings_len) × (le_at 8 72 head ≡ Some h.ids_sum) × (le_at 8 80 head ≡ Some h.removed_sum)
+    × (le_at 8 88 head ≡ Some h.table_sum) × (le_at 8 96 head ≡ Some h.postings_sum)
+    × (le_at 8 104 head ≡ Some (fnv FNV_OFFSET (header_body h))) × (take 104 head ≡ header_body h)
+header-reads h head is fits =
+  let m = run-MAGIC in
+  let l1 = little_endian 4 1 in
+  let lk = little_endian 4 h.kind in
+  let f = les (fields h) in
+  let s = le8 (fnv FNV_OFFSET (header_body h)) in
+  let lp : length (m ++ l1 ++ lk) ≡ 16 =
+      let a = length-append (m ++ l1) lk in
+      let b = length-append m l1 in
+      let c : length lk ≡ 4 = little_endian-length 4 h.kind in
+      let d : length l1 ≡ 4 = refl in
+      omega (a, b, c, d, magic-length) in
+  let shape : head ≡ (m ++ l1 ++ lk) ++ (f ++ s) = is ∙ append_assoc (m ++ l1 ++ lk) f s in
+  let field : (k v : ℕ) → get_elem? (fields h) k ≡ Some v → v < 2 ^ 64 → le_at 8 (16 + 8 * k) head ≡ Some v =
+      λ k v found small.
+        let o : 16 + 8 * k ≡ length (m ++ l1 ++ lk) + 8 * k = omega (lp) in
+        ap (λ x. le_at 8 x head) o ∙ ap (le_at 8 (length (m ++ l1 ++ lk) + 8 * k)) shape
+        ∙ le_at-les (fields h) k (m ++ l1 ++ lk) s v found small in
+  let shape1 : head ≡ m ++ (l1 ++ (lk ++ f ++ s)) = is ∙ simp (append_assoc) in
+  let version : le_at 4 8 head ≡ Some 1 =
+      ap (le_at 4 8) shape1 ∙ le_at-mid 4 1 m (lk ++ f ++ s) omega in
+  let shape2 : head ≡ (m ++ l1) ++ (lk ++ (f ++ s)) = is ∙ simp (append_assoc) in
+  let l12 : length (m ++ l1) ≡ 12 = let a = length-append m l1 in omega (a, magic-length) in
+  let kind : le_at 4 12 head ≡ Some h.kind =
+      ap (λ x. le_at 4 x head) (sym l12) ∙ ap (le_at 4 (length (m ++ l1))) shape2
+      ∙ le_at-mid 4 h.kind (m ++ l1) (f ++ s) fits.0 in
+  let body : length (header_body h) ≡ 104 = header_body-length h in
+  let sum_small : fnv FNV_OFFSET (header_body h) < 2 ^ 64 = fnv-small FNV_OFFSET (header_body h) omega in
+  let shape3 : head ≡ header_body h ++ (s ++ []) = is ∙ ap (λ t. header_body h ++ t) (sym (append-nil s)) in
+  let sum : le_at 8 104 head ≡ Some (fnv FNV_OFFSET (header_body h)) =
+      ap (λ x. le_at 8 x head) (sym body) ∙ ap (le_at 8 (length (header_body h))) shape3
+      ∙ le_at-mid 8 (fnv FNV_OFFSET (header_body h)) (header_body h) [] sum_small in
+  let taken : take 104 head ≡ header_body h =
+      ap (λ x. take x head) (sym body) ∙ ap (take (length (header_body h))) is ∙ take_left (header_body h) s in
+  ( version, kind
+  , field 0 h.id_count refl fits.1, field 1 h.ids_len refl fits.2, field 2 h.removed_count refl fits.3
+  , field 3 h.removed_len refl fits.4, field 4 h.key_count refl fits.5, field 5 h.keys_len refl fits.6
+  , field 6 h.postings_len refl fits.7, field 7 h.ids_sum refl fits.8, field 8 h.removed_sum refl fits.9
+  , field 9 h.table_sum refl fits.10, field 10 h.postings_sum refl fits.11
+  , sum, taken )
+
+pub header_bytes-length : (h : Header) → length (header_bytes h) ≡ 112
+header_bytes-length h =
+  let a = length-append (header_body h) (le8 (fnv FNV_OFFSET (header_body h))) in
+  let b : length (le8 (fnv FNV_OFFSET (header_body h))) ≡ 8 = little_endian-length 8 (fnv FNV_OFFSET (header_body h)) in
+  omega (a, b, header_body-length h)
+
+-- The first 112 bytes of what starts with a header are that header.
+pub head-is : (h : Header) (rest bytes head : List ℕ) → bytes ≡ header_bytes h ++ rest → head ≡ drop 0 (take 112 bytes)
+    → head ≡ header_bytes h
+head-is h rest bytes head is picked =
+  picked ∙ ap (λ x. take x bytes) (sym (header_bytes-length h)) ∙ ap (take (length (header_bytes h))) is
+  ∙ take_left (header_bytes h) rest

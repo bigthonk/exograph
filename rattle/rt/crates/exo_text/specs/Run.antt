@@ -1,6 +1,9 @@
 -- The twins of src/run.rt: byte-string order, the bytes of a header and of a run.
 
 from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.exo_text_rt.specs.Ids use FNV_OFFSET, fnv, id_list
+from Rattle.exo_text_rt.types use run-Header, run-MAGIC
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -12,3 +15,39 @@ bytes_lt [] [] = false
 bytes_lt [] (_ ∷ _) = true
 bytes_lt (_ ∷ _) [] = false
 bytes_lt (x ∷ xs) (y ∷ ys) = cond (eqb x y) (bytes_lt xs ys) (ltb x y)
+
+-- The number in the `n` little-endian bytes at `at`, or `None` past the end.
+abbrev pub le_at : ℕ → ℕ → List ℕ → Option ℕ
+le_at n at bytes = cond (leb (at + n) (length bytes)) (Some (of_little_endian (take n (drop at bytes)))) None
+
+abbrev pub le8 : ℕ → List ℕ
+le8 v = little_endian 8 v
+
+abbrev pub Header : Type 0
+Header = run-Header
+
+-- Numbers as little-endian `u64`s, one after the other.
+abbrev pub les : List ℕ → List ℕ
+les [] = []
+les (v ∷ vs) = le8 v ++ les vs
+
+-- The eleven `u64` fields of a header, in the order of the file.
+abbrev pub fields : Header → List ℕ
+fields h =
+  [ h.id_count, h.ids_len, h.removed_count, h.removed_len, h.key_count, h.keys_len, h.postings_len
+  , h.ids_sum, h.removed_sum, h.table_sum, h.postings_sum ]
+
+-- The first 104 bytes of a header: everything but its checksum.
+abbrev pub header_body : Header → List ℕ
+header_body h = run-MAGIC ++ little_endian 4 1 ++ little_endian 4 h.kind ++ les (fields h)
+
+-- The 112 bytes of a header.
+abbrev pub header_bytes : Header → List ℕ
+header_bytes h = header_body h ++ le8 (fnv FNV_OFFSET (header_body h))
+
+-- The fields of a header fit their types.
+abbrev pub HeaderFits : Header → Type 0
+HeaderFits h =
+  (h.kind < 2 ^ 32) × (h.id_count < 2 ^ 64) × (h.ids_len < 2 ^ 64) × (h.removed_count < 2 ^ 64)
+  × (h.removed_len < 2 ^ 64) × (h.key_count < 2 ^ 64) × (h.keys_len < 2 ^ 64) × (h.postings_len < 2 ^ 64)
+  × (h.ids_sum < 2 ^ 64) × (h.removed_sum < 2 ^ 64) × (h.table_sum < 2 ^ 64) × (h.postings_sum < 2 ^ 64)

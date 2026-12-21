@@ -55,7 +55,9 @@ pub struct Layout {
 
 /// The little-endian `u32` at `at`, or `None` past the end.
 #[total]
-pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32>
+    ensures { result ≡ rtwin.le_at 4 at bytes.now }
+{
     if at > bytes.len() || bytes.len() - at < 4 {
         return None;
     }
@@ -64,7 +66,9 @@ pub fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
 
 /// The little-endian `u64` at `at`, or `None` past the end.
 #[total]
-pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
+pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64>
+    ensures { result ≡ rtwin.le_at 8 at bytes.now }
+{
     if at > bytes.len() || bytes.len() - at < 8 {
         return None;
     }
@@ -81,7 +85,9 @@ pub fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
 }
 
 #[total]
-fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError> {
+fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError>
+    ensures { (v : ℕ) → rtwin.le_at 8 at bytes.now ≡ Some v → result ≡ Ok v }
+{
     match u64_at(bytes, at) {
         Some(v) => Ok(v),
         None => Err(RunError::Truncated),
@@ -89,8 +95,15 @@ fn header_u64(bytes: &[u8], at: usize) -> Result<u64, RunError> {
 }
 
 /// Reads a header from the first [`HEADER_LEN`] bytes of `bytes`.
+///
+/// `round_trip`: the bytes [`encode_header`] writes are read back as the header.
 #[total]
-pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError> {
+pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError>
+    ensures round_trip {
+        (h : rtwin.Header) (rest : List ℕ) → rtwin.HeaderFits h → bytes.now ≡ rtwin.header_bytes h ++ rest
+        → result ≡ Ok h
+    }
+{
     if bytes.len() < 112 {
         return Err(RunError::Truncated);
     }
@@ -135,7 +148,9 @@ pub fn parse_header(bytes: &[u8]) -> Result<Header, RunError> {
 
 /// The bytes of a header.
 #[total]
-pub fn encode_header(header: &Header) -> Vec<u8> {
+pub fn encode_header(header: &Header) -> Vec<u8>
+    ensures { result ≡ rtwin.header_bytes header.now }
+{
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
