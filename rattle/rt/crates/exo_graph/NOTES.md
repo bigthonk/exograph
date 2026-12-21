@@ -193,6 +193,7 @@ length (see Differences).
 
   The differential tests compare every row with the twin's accessors. For `by_name`, which the twin keeps private, the test checks that it ascends strictly
   by `(name id, node id)` and has one entry per symbol.
+
 ## Differences from the twin
 
 - **Small enums are numbers.** The twin's private `Family`, `Kind` and `RefKind` are `u8`

@@ -1,5 +1,6 @@
--- The symbols by name and the directories (csr.rt: named_pairs, by_name, files_by_dir,
--- directories).
+-- The symbols by name, and the first loop of directories and the bound in files_by_dir
+-- (csr.rt: named_pairs, by_name, files_by_dir, directories). The rest of the directory
+-- proofs are in proofs/Dirs.antt.
 from RattleGenerated.Prelude use ThisTarget
 mod Derived ⦃this_target : ThisTarget⦄ where
 

@@ -13,8 +13,8 @@
 //! of the forward rows. The derived rows carry theirs too: the enclosing rows hold exactly
 //! the sites inside each symbol, `by_name` holds each symbol once, `dep` row `f` holds
 //! exactly the other files that an edge from `f` reaches, once each and in ascending order,
-//! `use` is its transpose, and the directory tables are in range. Every id in a record is in
-//! range (`ids`).
+//! `use` is its transpose, and `file_dir` numbers the directories of the paths in name
+//! order, with `dir_file` naming a file of each. Every id in a record is in range (`ids`).
 
 ghost { from std.List use Perm };
 ghost { from native.List use get_elem? };
@@ -906,6 +906,8 @@ fn named_pairs(syms: &[SymRec]) -> Vec<u64>
 }
 
 /// Directories, numbered in name order: each file's number, and the first file of each.
+/// The contract states that `dir_file[d]` is a file of directory `d`, not that it is the
+/// first (smallest-numbered) one.
 #[total]
 fn directories(str_off: &[u32], str_text: &str, files: &[FileRec]) -> (Vec<u32>, Vec<u32>)
     requires { length files.now < 4294967295 }
