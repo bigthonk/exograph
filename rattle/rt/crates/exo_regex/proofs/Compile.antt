@@ -1,0 +1,144 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Compile ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, [], cond, eqb, false, inl, inr, length, min, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌++◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌<◌, ◌⊎◌
+from native.List use get_elem?, length-append, length-set, set, take, take-append_of_le, take-length,
+    take-set_of_le, take-take, take_left
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_end, at_front, at_set, at_take, same_or_not
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use unseen, AtMost, Closed, Compiled, Grows, Step, Within, hir_size, hirs_size, sizes, targets_at_most
+from Rattle.exo_regex_rt.types use Jump, Match, Split, compile-Compiler, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons, hir-Hir-list-nil, hir-Hir-list-view, hir-Hir-list-back
+from Rattle.exo_regex_rt.crate.needs use compile-compile-returns-clause-program-goal
+
+-- A part of a list of nodes is no larger than all of them.
+pub sizes-at : (xs : List hir-Hir) (i : ℕ) (x : hir-Hir) → get_elem? xs i ≡ Some x → hir_size x ≤ sizes xs
+sizes-at [] i x found = absurd (grind_qf)
+sizes-at (y ∷ ys) zero x found = grind
+sizes-at (y ∷ ys) (suc i) x found = grind (sizes-at ys i x found)
+
+pub sizes-view : (l : hir-Hir-list) → sizes (hir-Hir-list-view l) ≡ hirs_size l
+sizes-view hir-Hir-list-nil = refl
+sizes-view (hir-Hir-list-cons x rest) = grind (sizes-view rest)
+
+pub sizes-back : (xs : List hir-Hir) → hirs_size (hir-Hir-list-back xs) ≡ sizes xs
+sizes-back [] = refl
+sizes-back (x ∷ rest) = grind (sizes-back rest)
+
+pub targets-mono : (n m : ℕ) (x : compile-Inst) → targets_at_most n x → n ≤ m → targets_at_most m x
+targets-mono n m (Split a b) t le = (omega, omega)
+targets-mono n m (Jump a) t le = omega
+targets-mono n m _ t le = t
+
+pub at_most-mono : (n m : ℕ) (xs : List compile-Inst) → AtMost n xs → n ≤ m → AtMost m xs
+at_most-mono n m xs all le i x found = targets-mono n m x (all i x found) le
+
+pub at_most-push : (n : ℕ) (xs : List compile-Inst) (x : compile-Inst) → AtMost n xs → targets_at_most n x
+    → AtMost n (xs ++ [ x ])
+at_most-push n xs x all t i y found =
+  let bound = at_bound (xs ++ [ x ]) i found in
+  let len = length-append xs [ x ] in
+  let cases : (i < length xs) ⊎ (i ≡ length xs) = omega in
+  elim cases [
+    inl lt ↦ all i y (sym (at_front xs [ x ] i lt) ∙ found)
+  | inr eq ↦ grind (t, found, at_end xs x, eq) ]
+
+pub closed-push : (xs : List compile-Inst) (x : compile-Inst) → Closed xs → targets_at_most (length xs) x
+    → Closed (xs ++ [ x ])
+closed-push xs x closed t =
+  let len = length-append xs [ x ] in
+  at_most-mono (length xs) (length (xs ++ [ x ])) (xs ++ [ x ]) (at_most-push (length xs) xs x closed t) (omega)
+
+pub closed-set : (xs : List compile-Inst) (i : ℕ) (x : compile-Inst) → Closed xs → targets_at_most (length xs) x
+    → Closed (set xs i x)
+closed-set xs i x closed t k y found =
+  let len = length-set xs i x in
+  elim (at_set xs i k x found) [
+    inl here ↦ let same : y ≡ x = here.1 in subst (λ z. targets_at_most (length (set xs i x)) z) (sym same) (rw len t)
+  | inr there ↦ rw len (closed k y there.1) ]
+
+pub grows-refl : (xs : List compile-Inst) → Grows xs xs
+grows-refl xs = (omega, take-length xs)
+
+pub grows-trans : (a b c : List compile-Inst) → Grows a b → Grows b c → Grows a c
+grows-trans a b c ab bc =
+  let shorter : min (length a) (length b) ≡ length a = omega in
+  ( omega
+  , sym (ap (λ k. take k c) shorter) ∙ sym (take-take (length a) (length b) c) ∙ ap (take (length a)) bc.1 ∙ ab.1 )
+
+pub grows-push : (xs : List compile-Inst) (x : compile-Inst) → Grows xs (xs ++ [ x ])
+grows-push xs x = let len = length-append xs [ x ] in (omega, take_left xs [ x ])
+
+pub grows-set : (a b : List compile-Inst) (i : ℕ) (x : compile-Inst) → Grows a b → length a ≤ i → Grows a (set b i x)
+grows-set a b i x ab le = let len = length-set b i x in (omega, take-set_of_le (length a) b i x le ∙ ab.1)
+
+pub step-refl : (c : compile-Compiler) → Step c c
+step-refl c = (grows-refl c.insts, λ closed. closed, refl, λ le. le)
+
+pub step-trans : (a b c : compile-Compiler) → Step a b → Step b c → Step a c
+step-trans a b c ab bc =
+  ( grows-trans a.insts b.insts c.insts ab.0 bc.0
+  , λ closed. bc.1 (ab.1 closed)
+  , bc.2 ∙ ab.2
+  , λ le. bc.3 (ab.3 le) )
+
+-- What `emit` does when there is room.
+pub step-pushed : (a b : compile-Compiler) (x : compile-Inst) → b.insts ≡ a.insts ++ [ x ] → b.limit ≡ a.limit
+    → length a.insts < a.limit → targets_at_most (length a.insts) x → Step a b
+step-pushed a b x pushed same below t =
+  let len = length-append a.insts [ x ] in
+  ( rw pushed (grows-push a.insts x)
+  , λ closed. rw pushed (closed-push a.insts x closed t)
+  , same
+  , λ _. let grown : length b.insts ≡ length a.insts + 1 = ap length pushed ∙ len in omega )
+
+pub step-same : (a b : compile-Compiler) → b.insts ≡ a.insts → b.limit ≡ a.limit → Step a b
+step-same a b insts limit =
+  ( rw insts (grows-refl a.insts), λ closed. rw insts closed, limit
+  , λ le. let kept : length b.insts ≡ length a.insts = ap length insts in omega )
+
+-- Patching an instruction that the current call appended.
+pub step-patched : (a b c : compile-Compiler) (i : ℕ) (x : compile-Inst) → Step a b → c.insts ≡ set b.insts i x
+    → c.limit ≡ b.limit → length a.insts ≤ i → targets_at_most (length b.insts) x → Step a c
+step-patched a b c i x ab patched limit le t =
+  let len = length-set b.insts i x in
+  ( rw patched (grows-set a.insts b.insts i x ab.0 le)
+  , λ closed. rw patched (closed-set b.insts i x (ab.1 closed) t)
+  , limit ∙ ab.2
+  , λ fits. let fit = ab.3 fits in let kept : length c.insts ≡ length b.insts = ap length patched ∙ len in omega )
+
+-- Marking an instruction as seen leaves one fewer unseen.
+pub unseen-set : (xs : List Bool) (i : ℕ) → get_elem? xs i ≡ Some false → unseen (set xs i true) < unseen xs
+unseen-set [] i found = absurd (grind_qf)
+unseen-set (x ∷ rest) zero found = grind
+unseen-set (x ∷ rest) (suc i) found = grind (unseen-set rest i found)
+
+pub within-push : (lo hi : ℕ) (xs : List ℕ) (x : ℕ) → Within lo hi xs → lo ≤ x → x < hi → Within lo hi (xs ++ [ x ])
+within-push lo hi [] x all low high = (low, high, tt)
+within-push lo hi (y ∷ ys) x all low high = (all.0, all.1, within-push lo hi ys x all.2 low high)
+
+pub within-widen : (lo hi top : ℕ) (xs : List ℕ) → Within lo hi xs → hi ≤ top → Within lo top xs
+within-widen lo hi top [] all le = tt
+within-widen lo hi top (y ∷ ys) all le = (all.0, omega, within-widen lo hi top ys all.2 le)
+
+-- The program that `compile` returns: what the tree compiled to, and `Match`.
+pub compiled-of : (limit : ℕ) (xs : List compile-Inst) → Closed xs → length xs < limit
+    → Compiled limit (xs ++ [ Match ])
+compiled-of limit xs closed below =
+  let len = length-append xs [ Match ] in
+  let last : length (xs ++ [ Match ]) - 1 ≡ length xs = omega in
+  ( omega, omega, rw last (at_end xs Match), rw last (at_most-push (length xs) xs Match closed tt) )
+
+pub closed-nil : Closed []
+closed-nil i x found = absurd (grind_qf)
+
+pub compile-compile-returns-clause-program {𝓁} : compile-compile-returns-clause-program-goal {𝓁}
+compile-compile-returns-clause-program known =
+  let pushes = rw known.in_ok-emit.is at known.emit.ensures.pushes in
+  let hstep = known.emit_hir.ensures.step in
+  let empty : known.new.result ≡ [] = known.new.ensures.value in
+  let closed = hstep.1 (rw empty closed-nil) in
+  let below : length known.borrow-emit_hir.new.insts < known.args.limit = omega (pushes.1, hstep.2) in
+  rw pushes.2 (compiled-of known.args.limit known.borrow-emit_hir.new.insts closed below)

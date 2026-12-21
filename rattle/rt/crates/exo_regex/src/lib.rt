@@ -134,8 +134,11 @@ impl Regex {
 
     /// Compiles `pattern` with the given flags and limits.
     pub fn with_config(pattern: &str, config: &Config) -> Result<Regex, Error> {
-        let lowered = lower_with(pattern, config)?;
-        let program = compile::compile(lowered, config.program_limit)?;
+        let Lowered { hir, classes } = lower_with(pattern, config)?;
+        let program = match compile::compile(&hir, classes, config.program_limit) {
+            Ok(program) => program,
+            Err(_) => return Err(Error::limit(ErrorKind::ProgramTooBig(config.program_limit))),
+        };
         Ok(Regex {
             pattern: pattern.to_string(),
             program,

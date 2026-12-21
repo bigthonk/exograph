@@ -2,9 +2,15 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_regex_rt.crate.given use
+    compile-first_bytes-given, compile-impl-Compiler-emit_concat-given,
+    compile-impl-Compiler-emit_alt-given, compile-impl-Compiler-emit_repeat-given,
+    compile-impl-Compiler-emit_at_least-given, compile-mark_range-given, compile-nullable-size-type,
+    compile-impl-Compiler-emit_hir-size-type, compile-impl-Compiler-emit_concat-size-type,
+    compile-impl-Compiler-emit_alt-size-type, compile-impl-Compiler-emit_plus-size-type,
+    compile-impl-Compiler-emit_repeat-size-type, compile-impl-Compiler-emit_at_least-size-type,
     ranges-in_ranges-given, ranges-partition_id-given, utf8-decode_before-given,
     utf8-next_boundary-given, vm-add_thread-given, vm-search-given
-from Rattle.exo_regex_rt.specs use AllIn, unmarked
+from Rattle.exo_regex_rt.specs use AllIn, Step, Within, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
 from native.List use take
 from RattleGenerated.Prelude use None, Some, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, length
@@ -59,4 +65,69 @@ vm-search = record {
   threads = λ now. AllIn now.start now.at now.scratch.old.current.starts
       × AllIn now.start now.next_at now.scratch.old.next.starts
       × ((s e : ℕ) → now.matched ≡ Some (s, e) → (now.start ≤ s) × (s ≤ e) × (e ≤ now.at));
+}
+
+-- The compiler's recursion takes the tree apart: each call is on a smaller part, and
+-- among the methods that pass on the same node, each calls only those listed above it.
+abbrev pub compile-nullable-size {𝓁} : compile-nullable-size-type {𝓁}
+compile-nullable-size hir = hir_size hir.now
+
+abbrev pub compile-impl-Compiler-emit_hir-size {𝓁} : compile-impl-Compiler-emit_hir-size-type {𝓁}
+compile-impl-Compiler-emit_hir-size self hir = 4 * hir_size hir.now
+
+abbrev pub compile-impl-Compiler-emit_plus-size {𝓁} : compile-impl-Compiler-emit_plus-size-type {𝓁}
+compile-impl-Compiler-emit_plus-size self greedy sub = 4 * hir_size sub.now + 1
+
+abbrev pub compile-impl-Compiler-emit_at_least-size {𝓁} : compile-impl-Compiler-emit_at_least-size-type {𝓁}
+compile-impl-Compiler-emit_at_least-size self min greedy sub = 4 * hir_size sub.now + 2
+
+abbrev pub compile-impl-Compiler-emit_repeat-size {𝓁} : compile-impl-Compiler-emit_repeat-size-type {𝓁}
+compile-impl-Compiler-emit_repeat-size self min max greedy sub = 4 * hir_size sub.now + 3
+
+abbrev pub compile-impl-Compiler-emit_concat-size {𝓁} : compile-impl-Compiler-emit_concat-size-type {𝓁}
+compile-impl-Compiler-emit_concat-size self parts = 4 * sizes parts.now + 1
+
+abbrev pub compile-impl-Compiler-emit_alt-size {𝓁} : compile-impl-Compiler-emit_alt-size-type {𝓁}
+compile-impl-Compiler-emit_alt-size self branches = 4 * sizes branches.now + 1
+
+-- Each turn pops the stack, and either marks one more instruction as seen (and pushes at
+-- most two) or pushes nothing.
+abbrev pub compile-first_bytes {𝓁} : compile-first_bytes-given {𝓁, _}
+compile-first_bytes = record {
+  walk = λ now. length now.seen ≡ length now.insts.now;
+  walk-measure = λ now. 2 * unseen now.seen + length now.stack;
+  loop-r = λ now. length now.seen ≡ length now.insts.now;
+  loop-r-measure = λ now. now.r-end - now.r;
+}
+
+abbrev pub compile-mark_range {𝓁} : compile-mark_range-given {𝓁, _}
+compile-mark_range = record {
+  loop-byte = λ now. (length now.first.old ≡ length now.args.first.old) × (now.end ≤ length now.first.old);
+}
+
+-- The placeholders appended so far lie between the program's length on entry and now.
+abbrev pub compile-impl-Compiler-emit_alt {𝓁} : compile-impl-Compiler-emit_alt-given {𝓁, _}
+compile-impl-Compiler-emit_alt = record {
+  branches = λ now. Step now.args.self.old now.self.old
+    × Within (length now.args.self.old.insts) (length now.self.old.insts) now.jumps;
+  patch = λ now. Step now.args.self.old now.self.old × (now.end ≡ length now.self.old.insts)
+    × Within (length now.args.self.old.insts) (length now.self.old.insts) now.patch-iterator;
+}
+
+abbrev pub compile-impl-Compiler-emit_repeat {𝓁} : compile-impl-Compiler-emit_repeat-given {𝓁, _}
+compile-impl-Compiler-emit_repeat = record {
+  copies = λ now. Step now.args.self.old now.self.old
+    × Within (length now.args.self.old.insts) (length now.self.old.insts) now.exits;
+  patch = λ now. Step now.args.self.old now.self.old × (now.end ≡ length now.self.old.insts)
+    × Within (length now.args.self.old.insts) (length now.self.old.insts) now.patch-iterator;
+}
+
+abbrev pub compile-impl-Compiler-emit_at_least {𝓁} : compile-impl-Compiler-emit_at_least-given {𝓁, _}
+compile-impl-Compiler-emit_at_least = record {
+  copies = λ now. Step now.args.self.old now.self.old;
+}
+
+abbrev pub compile-impl-Compiler-emit_concat {𝓁} : compile-impl-Compiler-emit_concat-given {𝓁, _}
+compile-impl-Compiler-emit_concat = record {
+  loop-i = λ now. Step now.args.self.old now.self.old;
 }

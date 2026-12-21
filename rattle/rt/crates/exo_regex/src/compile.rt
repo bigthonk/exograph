@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! From a lowered pattern to a program for the matcher: the Thompson construction.
 //!
 //! The program is a list of instructions. `Char` and `Class` consume one character and
@@ -6,12 +5,19 @@
 //! which is all there is to greediness and to the order of alternatives. The
 //! constructions are those of the `regex` crate's own NFA compiler, so that the
 //! leftmost-first match is the same one.
+//!
+//! Plain Rattle. Every function here is `#[total]`. The recursion follows the tree, and
+//! its measure is the number of nodes below (`specs.hir_size`). `compile` ensures that
+//! the program has at most `limit` instructions, that it ends in `Match`, and that every
+//! `Split` and `Jump` goes to an instruction of the program (`specs.Compiled`).
 
 use crate::class::ClassSet;
-use crate::error::{Error, ErrorKind};
-use crate::hir::{Hir, Look, Lowered};
+use crate::hir::{Hir, Look};
+use crate::ranges::in_ranges;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ghost { from native.List use set };
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum Inst {
     /// Consume this character.
     Char(char),
@@ -30,7 +36,7 @@ pub(crate) enum Inst {
 }
 
 /// A compiled pattern.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Drop)]
 pub(crate) struct Program {
     pub(crate) insts: Vec<Inst>,
     pub(crate) classes: Vec<ClassSet>,
@@ -44,37 +50,51 @@ pub(crate) struct Program {
     pub(crate) anchored_start: bool,
 }
 
-pub(crate) fn compile(lowered: Lowered, limit: usize) -> Result<Program, Error> {
+/// The program would have more instructions than its limit.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TooBig;
+
+/// Compiles the tree `hir` of a lowered pattern, whose classes are `classes`, into a
+/// program of at most `limit` instructions.
+#[total]
+pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result<Program, TooBig>
+    ensures program { elim result [ Ok p ↦ specs.Compiled limit p.insts | Err _ ↦ ⊤ ] }
+{
     let mut compiler = Compiler {
         insts: Vec::new(),
         limit,
     };
-    compiler.emit_hir(&lowered.hir)?;
+    compiler.emit_hir(hir)?;
     compiler.emit(Inst::Match)?;
     let insts = compiler.insts;
-    let first_bytes = first_bytes(&insts, &lowered.classes);
-    let anchored_start = matches!(insts.first(), Some(Inst::Look(Look::Start)));
-    let mut ascii: Vec<bool> = Vec::with_capacity(lowered.classes.len() * 128);
-    for set in &lowered.classes {
+    let first_bytes = first_bytes(&insts, &classes);
+    let anchored_start = match insts.first() {
+        Some(Inst::Look(Look::Start)) => true,
+        _ => false,
+    };
+    let mut ascii: Vec<bool> = Vec::new();
+    for set in &classes {
         for code in 0..128u32 {
-            ascii.push(set.contains_code(code));
+            ascii.push(in_ranges(&set.ranges, code));
         }
     }
     Ok(Program {
         insts,
-        classes: lowered.classes,
+        classes,
         ascii,
         first_bytes,
         anchored_start,
     })
 }
 
+#[derive(Drop)]
 struct Compiler {
     insts: Vec<Inst>,
     limit: usize,
 }
 
 /// Whether the node can match the empty string. Recursion as deep as the tree.
+#[total]
 fn nullable(hir: &Hir) -> bool {
     match hir {
         Hir::Empty => true,
@@ -84,16 +104,16 @@ fn nullable(hir: &Hir) -> bool {
         Hir::Repeat { min, sub, .. } => *min == 0 || nullable(sub),
         Hir::Capture { sub, .. } => nullable(sub),
         Hir::Concat(parts) => {
-            for part in parts {
-                if !nullable(part) {
+            for i in 0..parts.len() {
+                if !nullable(&parts[i]) {
                     return false;
                 }
             }
             true
         }
         Hir::Alt(branches) => {
-            for branch in branches {
-                if nullable(branch) {
+            for i in 0..branches.len() {
+                if nullable(&branches[i]) {
                     return true;
                 }
             }
@@ -102,37 +122,60 @@ fn nullable(hir: &Hir) -> bool {
     }
 }
 
+/// A split that prefers `first` when greedy and `second` otherwise.
+#[total]
+fn fork(greedy: bool, first: usize, second: usize) -> Inst
+    ensures targets { (n : ℕ) → first ≤ n → second ≤ n → specs.targets_at_most n result }
+{
+    if greedy {
+        Inst::Split(first, second)
+    } else {
+        Inst::Split(second, first)
+    }
+}
+
 impl Compiler {
-    fn emit(&mut self, inst: Inst) -> Result<usize, Error> {
+    /// Appends `inst`, unless the program is at its limit.
+    #[total]
+    fn emit(&mut self, inst: Inst) -> Result<usize, TooBig>
+        ensures pushes {
+            elim result [
+              Ok at ↦ (at ≡ length self.old.insts) × (at < self.old.limit)
+                × (self.new.insts ≡ self.old.insts ++ [ inst ])
+            | Err _ ↦ self.new.insts ≡ self.old.insts ]
+        }
+        ensures step { specs.targets_at_most (length self.old.insts) inst → specs.Step self.old self.new }
+    {
         if self.insts.len() >= self.limit {
-            return Err(Error::limit(ErrorKind::ProgramTooBig(self.limit)));
+            return Err(TooBig);
         }
         self.insts.push(inst);
         Ok(self.insts.len() - 1)
     }
 
-    fn here(&self) -> usize {
+    #[total]
+    fn here(&self) -> usize
+        ensures { result ≡ length self.now.insts }
+    {
         self.insts.len()
     }
 
-    fn set(&mut self, at: usize, inst: Inst) {
-        if let Some(slot) = self.insts.get_mut(at) {
-            *slot = inst;
-        }
-    }
-
-    /// A split that prefers `first` when greedy and `second` otherwise.
-    fn split(greedy: bool, first: usize, second: usize) -> Inst {
-        if greedy {
-            Inst::Split(first, second)
-        } else {
-            Inst::Split(second, first)
+    /// Replaces the instruction at `at`, if there is one.
+    #[total]
+    fn set(&mut self, at: usize, inst: Inst)
+        ensures sets { (self.new.insts ≡ set self.old.insts at inst) × (self.new.limit ≡ self.old.limit) }
+    {
+        if at < self.insts.len() {
+            self.insts[at] = inst;
         }
     }
 
     /// Emits code for `hir` that falls through to the instruction after it. The
-    /// recursion is as deep as the tree, which the parser bounds.
-    fn emit_hir(&mut self, hir: &Hir) -> Result<(), Error> {
+    /// recursion is as deep as the tree.
+    #[total]
+    fn emit_hir(&mut self, hir: &Hir) -> Result<(), TooBig>
+        ensures step { specs.Step self.old self.new }
+    {
         match hir {
             Hir::Empty => Ok(()),
             Hir::Char(c) => {
@@ -148,12 +191,7 @@ impl Compiler {
                 Ok(())
             }
             Hir::Capture { sub, .. } => self.emit_hir(sub),
-            Hir::Concat(parts) => {
-                for part in parts {
-                    self.emit_hir(part)?;
-                }
-                Ok(())
-            }
+            Hir::Concat(parts) => self.emit_concat(parts),
             Hir::Alt(branches) => self.emit_alt(branches),
             Hir::Repeat {
                 min,
@@ -164,13 +202,27 @@ impl Compiler {
         }
     }
 
-    fn emit_alt(&mut self, branches: &[Hir]) -> Result<(), Error> {
+    #[total]
+    fn emit_concat(&mut self, parts: &[Hir]) -> Result<(), TooBig>
+        ensures step { specs.Step self.old self.new }
+    {
+        for i in 0..parts.len() {
+            self.emit_hir(&parts[i])?;
+        }
+        Ok(())
+    }
+
+    #[total]
+    fn emit_alt(&mut self, branches: &[Hir]) -> Result<(), TooBig>
+        ensures step { specs.Step self.old self.new }
+    {
         let mut jumps: Vec<usize> = Vec::new();
-        for i in 0..branches.len() {
+        'branches: for i in 0..branches.len() {
             if i + 1 < branches.len() {
                 let split = self.emit(Inst::Fail)?;
                 self.emit_hir(&branches[i])?;
-                jumps.push(self.emit(Inst::Fail)?);
+                let jump = self.emit(Inst::Fail)?;
+                jumps.push(jump);
                 let next = self.here();
                 self.set(split, Inst::Split(split + 1, next));
             } else {
@@ -178,41 +230,48 @@ impl Compiler {
             }
         }
         let end = self.here();
-        for jump in jumps {
+        'patch: for jump in jumps {
             self.set(jump, Inst::Jump(end));
         }
         Ok(())
     }
 
     /// `sub+`: the body, then a split back to it.
-    fn emit_plus(&mut self, greedy: bool, sub: &Hir) -> Result<(), Error> {
+    #[total]
+    fn emit_plus(&mut self, greedy: bool, sub: &Hir) -> Result<(), TooBig>
+        ensures step { specs.Step self.old self.new }
+    {
         let start = self.here();
         self.emit_hir(sub)?;
         if self.here() == start {
             return Ok(());
         }
         let split = self.emit(Inst::Fail)?;
-        self.set(split, Compiler::split(greedy, start, split + 1));
+        self.set(split, fork(greedy, start, split + 1));
         Ok(())
     }
 
+    #[total]
     fn emit_repeat(
         &mut self,
         min: u32,
         max: Option<u32>,
         greedy: bool,
         sub: &Hir,
-    ) -> Result<(), Error> {
+    ) -> Result<(), TooBig>
+        ensures step { specs.Step self.old self.new }
+    {
         let max = match max {
             Some(max) => max,
             None => return self.emit_at_least(min, greedy, sub),
         };
         // `min` copies, then `max - min` optional ones, each of which may leave.
         let mut exits: Vec<usize> = Vec::new();
-        for i in 0..max {
+        'copies: for i in 0..max {
             let start = self.here();
             if i >= min {
-                exits.push(self.emit(Inst::Fail)?);
+                let exit = self.emit(Inst::Fail)?;
+                exits.push(exit);
             }
             let body = self.here();
             self.emit_hir(sub)?;
@@ -220,18 +279,21 @@ impl Compiler {
                 // The body is no code at all, and so are its copies.
                 self.insts.truncate(start);
                 exits.clear();
-                break;
+                break 'copies;
             }
         }
         let end = self.here();
-        for exit in exits {
-            self.set(exit, Compiler::split(greedy, exit + 1, end));
+        'patch: for exit in exits {
+            self.set(exit, fork(greedy, exit + 1, end));
         }
         Ok(())
     }
 
     /// `sub{min,}`.
-    fn emit_at_least(&mut self, min: u32, greedy: bool, sub: &Hir) -> Result<(), Error> {
+    #[total]
+    fn emit_at_least(&mut self, min: u32, greedy: bool, sub: &Hir) -> Result<(), TooBig>
+        ensures step { specs.Step self.old self.new }
+    {
         if min == 0 {
             if nullable(sub) {
                 // `(sub+)?`, not a plain loop: a body that matches the empty string
@@ -244,17 +306,17 @@ impl Compiler {
                     self.insts.truncate(split);
                     return Ok(());
                 }
-                self.set(split, Compiler::split(greedy, split + 1, end));
+                self.set(split, fork(greedy, split + 1, end));
                 return Ok(());
             }
             let split = self.emit(Inst::Fail)?;
             self.emit_hir(sub)?;
             self.emit(Inst::Jump(split))?;
             let end = self.here();
-            self.set(split, Compiler::split(greedy, split + 1, end));
+            self.set(split, fork(greedy, split + 1, end));
             return Ok(());
         }
-        for _ in 1..min {
+        'copies: for _ in 1..min {
             let start = self.here();
             self.emit_hir(sub)?;
             if self.here() == start {
@@ -265,15 +327,24 @@ impl Compiler {
     }
 }
 
-fn mark_range(first: &mut [bool], lo: usize, hi: usize) {
-    for byte in lo..=hi {
-        if let Some(slot) = first.get_mut(byte) {
-            *slot = true;
-        }
+/// Marks the bytes `lo..=hi` that are in `first`.
+#[total]
+fn mark_range(first: &mut Vec<bool>, lo: usize, hi: usize)
+    ensures { length first.new ≡ length first.old }
+{
+    let end = if hi < first.len() { hi + 1 } else { first.len() };
+    for byte in lo..end {
+        first[byte] = true;
     }
 }
 
+#[total]
+fn code_of(c: char) -> u32 {
+    c as u32
+}
+
 /// The first byte of the UTF-8 form of a code point.
+#[total]
 fn lead_byte(code: u32) -> usize {
     if code < 0x80 {
         code as usize
@@ -289,25 +360,37 @@ fn lead_byte(code: u32) -> usize {
 /// The bytes a match can start with: the first bytes of every character an
 /// instruction reachable from the start without consuming can take. Assertions are
 /// taken to hold, which only adds candidates. Empty if `Match` is reachable.
+#[total]
 fn first_bytes(insts: &[Inst], classes: &[ClassSet]) -> Vec<bool> {
-    let mut first = vec![false; 256];
-    let mut seen = vec![false; insts.len()];
-    let mut stack: Vec<usize> = vec![0];
-    while let Some(pc) = stack.pop() {
+    let mut first: Vec<bool> = Vec::new();
+    first.resize(256, false);
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(insts.len(), false);
+    let mut stack: Vec<usize> = Vec::new();
+    stack.push(0);
+    'walk: while let Some(pc) = stack.pop() {
         if pc >= insts.len() || seen[pc] {
-            continue;
+            continue 'walk;
         }
         seen[pc] = true;
         match insts[pc] {
-            Inst::Char(c) => mark_range(&mut first, lead_byte(c as u32), lead_byte(c as u32)),
+            Inst::Char(c) => {
+                let code = code_of(c);
+                mark_range(&mut first, lead_byte(code), lead_byte(code));
+            }
             Inst::Class(index) => {
-                if let Some(set) = classes.get(index) {
-                    for range in set.ranges() {
-                        mark_range(&mut first, lead_byte(range.0), lead_byte(range.1));
+                if index < classes.len() {
+                    let ranges = &classes[index].ranges;
+                    for r in 0..ranges.len() {
+                        let (lo, hi) = ranges[r];
+                        mark_range(&mut first, lead_byte(lo), lead_byte(hi));
                     }
                 }
             }
-            Inst::Look(_) => stack.push(pc + 1),
+            Inst::Look(_) => match pc.checked_add(1) {
+                Some(next) => stack.push(next),
+                None => {}
+            },
             Inst::Split(a, b) => {
                 stack.push(a);
                 stack.push(b);
