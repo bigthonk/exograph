@@ -149,6 +149,11 @@ or an axiom.
   a chain past the limit. The differential tests compare opening a bare repository and
   a working tree, the typed reads, peeling, refs, `rev_parse` and `resolve_rev`, and
   the refusals of a missing path, a `.git` file, SHA-256, reftable and `commondir`.
+  They also compare `packed-refs`: a loose ref hides the packed one of the same name, a
+  packed-only ref and a peeled line are read, a rewrite refreshes the cache, and a
+  damaged file is an error. The revisions include an uppercase id, `git describe`
+  output, `~0`, `^0`, a missing parent, both peel suffixes, an overflowed step count,
+  a detached `HEAD`, an unborn branch, a symbolic chain, and the depth and step limits.
 
 ## Deliberate differences from the twin
 
@@ -263,9 +268,12 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
     zlib, a size limit of 8 bytes, an index that is not an index, an alternate, and a
     pack written after `open`, each compared with the twin's `Odb`;
   - the repository: a bare repository and a working tree built from the pack git
-    wrote, with `HEAD`, `refs/heads/main` and `refs/tags/v1`, compared with the twin's
-    `Repo` for the typed reads, peeling, refs, revisions, and the refusals of a
-    missing path, a `.git` file, SHA-256, reftable and `commondir`.
+    wrote, with `HEAD`, `refs/heads/main`, `refs/heads/alias` and `refs/tags/v1`,
+    compared with the twin's `Repo` for the typed reads, peeling, refs, revisions,
+    `packed-refs` (a loose ref hiding a packed one, a cache refresh, a damaged file),
+    a detached `HEAD`, an unborn branch, a symbolic chain, the depth and step limits,
+    and the refusals of a missing path, a `.git` file, SHA-256, reftable and
+    `commondir`.
 
 Planted bugs were checked: a wrong replace test in `by_name` and a wrong `@{` rule in
 `byte_ok` fail the proof, a false `PartsOk` fails `stays_inside`, and a sign dropped in
@@ -325,7 +333,7 @@ from the loop invariants alone.
 | | Lines |
 |---|---|
 | Code (`src/`, without tests) | 4,164 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,751 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 3,010 |
 | Specs (`specs/`) | 87 |
 | Proofs (`proofs/`) | 859 |
 

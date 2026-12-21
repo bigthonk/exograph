@@ -1451,6 +1451,86 @@ fn write_repo(git: &std::path::Path) {
         format!("{}\n", fixtures::TAG),
     )
     .unwrap();
+    std::fs::write(
+        git.join("refs").join("heads").join("alias"),
+        b"ref: refs/heads/main\n",
+    )
+    .unwrap();
+}
+
+#[partial]
+#[unconfined]
+fn same_listed(
+    a: &Result<Vec<(String, Oid)>, Error>,
+    b: &Result<Vec<(String, exo_git::Oid)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.len(), b.len(), "{what}");
+            for ((an, ai), (bn, bi)) in a.iter().zip(b.iter()) {
+                assert_eq!(an, bn, "{what} name");
+                assert!(same_oid(ai, bi), "{what} id");
+            }
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_ref_read(
+    a: &Result<Option<RefValue>, Error>,
+    b: &Result<Option<exo_git::RefValue>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some(RefValue::Direct(x))), Ok(Some(exo_git::RefValue::Direct(y)))) => {
+            assert!(same_oid(x, y), "{what}");
+        }
+        (Ok(Some(RefValue::Symbolic(x))), Ok(Some(exo_git::RefValue::Symbolic(y)))) => {
+            assert_eq!(x, y, "{what}");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn same_found(
+    a: &Result<Option<(String, Oid)>, Error>,
+    b: &Result<Option<(String, exo_git::Oid)>, exo_git::Error>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(None), Ok(None)) => {}
+        (Ok(Some((an, ai))), Ok(Some((bn, bi)))) => {
+            assert_eq!(an, bn, "{what} name");
+            assert!(same_oid(ai, bi), "{what} id");
+        }
+        (Err(ea), Err(eb)) => assert!(same_error(ea, eb), "{what}: {ea:?} vs {eb:?}"),
+        _ => panic!("{what}: {a:?} vs {b:?}"),
+    }
+}
+
+#[partial]
+#[unconfined]
+fn compare_revs(ours: &mut Repo, theirs: &mut exo_git::Repo, revs: &[&str]) {
+    for rev in revs {
+        same_oid_result(
+            &ours.rev_parse(rev),
+            &theirs.rev_parse(rev),
+            &format!("rev_parse {rev}"),
+        );
+        same_oid_result(
+            &ours.resolve_rev(rev),
+            &theirs.resolve_rev(rev),
+            &format!("resolve_rev {rev}"),
+        );
+    }
 }
 
 #[partial]
@@ -1574,6 +1654,12 @@ fn compare_repo(path: &std::path::Path) {
         }
         (a, b) => panic!("find ref: {a:?} vs {b:?}"),
     }
+    same_found(&ours.find_ref("alias"), &theirs.find_ref("alias"), "symbolic alias");
+    same_ref_read(
+        &ours.read_ref("refs/heads/alias"),
+        &theirs.read_ref("refs/heads/alias"),
+        "read symbolic alias",
+    );
     match (ours.resolve_ref("HEAD"), theirs.resolve_ref("HEAD")) {
         (Ok((a, id)), Ok((b, twin))) => {
             assert_eq!(a, b, "resolve ref name");
@@ -1585,48 +1671,141 @@ fn compare_repo(path: &std::path::Path) {
         (Ok((a, id)), Ok((b, twin))) => {
             assert_eq!(a, b, "resolve tag name");
             assert!(same_oid(&id, &twin), "resolve tag id");
+            assert_eq!(id.to_hex(), fixtures::FIRST, "v1 leads to the first commit");
+            assert_eq!(twin.to_hex(), twin_first.to_hex(), "twin v1 leads to the first commit");
         }
         (a, b) => panic!("resolve tag: {a:?} vs {b:?}"),
     }
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list refs");
+
+    // A loose ref hides the packed ref of the same name. The packed tag carries a peeled line.
+    let git = ours.git_dir().to_path_buf();
+    let packed = format!(
+        "# pack-refs with: peeled fully-peeled sorted\n{} refs/heads/main\n{} refs/heads/onlypacked\n{} refs/tags/packed\n^{}\n",
+        fixtures::FIRST,
+        fixtures::FIRST,
+        fixtures::TAG,
+        fixtures::FIRST,
+    );
+    std::fs::write(git.join("packed-refs"), packed.as_bytes()).unwrap();
+    same_ref_read(
+        &ours.read_ref("refs/heads/main"),
+        &theirs.read_ref("refs/heads/main"),
+        "loose ref hides packed",
+    );
+    same_ref_read(
+        &ours.read_ref("refs/heads/onlypacked"),
+        &theirs.read_ref("refs/heads/onlypacked"),
+        "packed only",
+    );
+    same_ref_read(
+        &ours.read_ref("refs/tags/packed"),
+        &theirs.read_ref("refs/tags/packed"),
+        "packed tag",
+    );
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list packed refs");
     match (ours.list_refs("refs/"), theirs.list_refs("refs/")) {
-        (Ok(a), Ok(b)) => {
-            assert_eq!(a.len(), b.len(), "list refs");
-            for ((an, ai), (bn, bi)) in a.iter().zip(b.iter()) {
-                assert_eq!(an, bn, "list ref name");
-                assert!(same_oid(ai, bi), "list ref id");
+        (Ok(listed), Ok(_)) => {
+            let mut saw_main = false;
+            let mut saw_packed = false;
+            for (name, id) in listed.iter() {
+                if name == "refs/heads/main" {
+                    assert_eq!(id.to_hex(), fixtures::HEAD, "loose main wins");
+                    saw_main = true;
+                }
+                if name == "refs/heads/onlypacked" {
+                    assert_eq!(id.to_hex(), fixtures::FIRST, "packed only ref");
+                    saw_packed = true;
+                }
             }
+            assert!(saw_main && saw_packed, "packed listing names");
         }
-        (a, b) => panic!("list refs: {a:?} vs {b:?}"),
+        (a, b) => panic!("packed listing: {a:?} vs {b:?}"),
     }
 
+    // Rewriting packed-refs changes its length, so the cache must be read again.
+    let refreshed = format!(
+        "# pack-refs with: peeled fully-peeled sorted\n{} refs/heads/main\n{} refs/heads/onlypacked\n{} refs/heads/later\n{} refs/tags/packed\n^{}\n",
+        fixtures::FIRST,
+        fixtures::HEAD,
+        fixtures::HEAD,
+        fixtures::TAG,
+        fixtures::FIRST,
+    );
+    std::fs::write(git.join("packed-refs"), refreshed.as_bytes()).unwrap();
+    same_ref_read(
+        &ours.read_ref("refs/heads/onlypacked"),
+        &theirs.read_ref("refs/heads/onlypacked"),
+        "packed cache refresh",
+    );
+    same_ref_read(
+        &ours.read_ref("refs/heads/later"),
+        &theirs.read_ref("refs/heads/later"),
+        "packed ref added later",
+    );
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list refreshed refs");
+    match ours.read_ref("refs/heads/onlypacked") {
+        Ok(Some(RefValue::Direct(id))) => assert_eq!(id.to_hex(), fixtures::HEAD, "refreshed packed id"),
+        other => panic!("refreshed packed id: {other:?}"),
+    }
+
+    std::fs::write(git.join("packed-refs"), b"garbage\n").unwrap();
+    same_found(&ours.find_ref("nope"), &theirs.find_ref("nope"), "damaged packed-refs");
+    same_listed(&ours.list_refs("refs/"), &theirs.list_refs("refs/"), "list damaged packed-refs");
+    std::fs::write(git.join("packed-refs"), refreshed.as_bytes()).unwrap();
+
+    let upper = fixtures::HEAD.to_ascii_uppercase();
+    let describe = format!("v1-1-g{}", &fixtures::HEAD[..7]);
+    let blob = "ce013625030ba8dba906f756967f9e9ca394464a";
     let revs = [
         "HEAD",
         "@",
         "main",
+        "alias",
         fixtures::HEAD,
+        upper.as_str(),
         "f045514",
+        describe.as_str(),
         "HEAD~1",
+        "HEAD~0",
         "HEAD^",
+        "HEAD^0",
+        "HEAD^2",
         "HEAD^{commit}",
         "HEAD^{tree}",
+        "HEAD^{}",
+        "HEAD^{blob}",
+        "HEAD^{object}",
         "v1",
         "v1^{}",
+        "v1^{tag}",
+        "v1^{commit}",
+        blob,
+        "HEAD~18446744073709551615",
+        "HEAD~18446744073709551616",
+        "HEAD^{foo}",
+        "HEAD^{commit",
         "no-such-rev",
         "HEAD@{1}",
         "HEAD:notes.txt",
         "",
         "abc",
     ];
-    for rev in revs {
-        same_oid_result(&ours.rev_parse(rev), &theirs.rev_parse(rev), &format!("rev_parse {rev}"));
-        same_oid_result(
-            &ours.resolve_rev(rev),
-            &theirs.resolve_rev(rev),
-            &format!("resolve_rev {rev}"),
-        );
+    compare_revs(&mut ours, &mut theirs, &revs);
+    let blob_tag = format!("{blob}^{{blob}}");
+    let blob_object = format!("{blob}^{{object}}");
+    compare_revs(
+        &mut ours,
+        &mut theirs,
+        &[blob_tag.as_str(), blob_object.as_str()],
+    );
+    match (ours.rev_parse("HEAD~1"), theirs.rev_parse("HEAD~1")) {
+        (Ok(id), Ok(twin)) => {
+            assert_eq!(id.to_hex(), fixtures::FIRST, "HEAD~1 is the first commit");
+            assert_eq!(twin.to_hex(), fixtures::FIRST, "twin HEAD~1 is the first commit");
+        }
+        (a, b) => panic!("HEAD~1: {a:?} vs {b:?}"),
     }
-    let _ = first;
-    let _ = twin_first;
 }
 
 #[test]
@@ -1681,6 +1860,86 @@ fn repository_matches_the_twin() {
         (Err(a), Err(b)) => assert!(same_error(&a, &b), "commondir: {a:?} vs {b:?}"),
         (a, b) => panic!("commondir: {:?} vs {:?}", a.err(), b.err()),
     }
+
+    let detached = root.join("detached");
+    write_repo(&detached);
+    std::fs::write(detached.join("HEAD"), format!("{}\n", fixtures::HEAD)).unwrap();
+    let mut ours = Repo::open(&detached).expect("native detached");
+    let mut theirs = exo_git::Repo::open(&detached).expect("twin detached");
+    match (ours.head(), theirs.head()) {
+        (Ok(Head::Detached(a)), Ok(exo_git::Head::Detached(b))) => assert!(same_oid(&a, &b), "detached"),
+        (a, b) => panic!("detached: {a:?} vs {b:?}"),
+    }
+    match (ours.resolve_ref("HEAD"), theirs.resolve_ref("HEAD")) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "detached resolve"),
+        (a, b) => panic!("detached resolve: {a:?} vs {b:?}"),
+    }
+    compare_revs(&mut ours, &mut theirs, &["HEAD", "@"]);
+
+    let unborn = root.join("unborn");
+    write_repo(&unborn);
+    std::fs::write(unborn.join("HEAD"), b"ref: refs/heads/none\n").unwrap();
+    let mut ours = Repo::open(&unborn).expect("native unborn");
+    let mut theirs = exo_git::Repo::open(&unborn).expect("twin unborn");
+    match (ours.head(), theirs.head()) {
+        (
+            Ok(Head::Branch { name, target }),
+            Ok(exo_git::Head::Branch { name: other, target: twin }),
+        ) => {
+            assert_eq!(name, other, "unborn branch");
+            assert_eq!(target.map(|id| id.to_hex()), twin.map(|id| id.to_hex()), "unborn target");
+        }
+        (a, b) => panic!("unborn: {a:?} vs {b:?}"),
+    }
+    match (ours.resolve_ref("HEAD"), theirs.resolve_ref("HEAD")) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "unborn resolve"),
+        (a, b) => panic!("unborn resolve: {a:?} vs {b:?}"),
+    }
+    compare_revs(&mut ours, &mut theirs, &["HEAD"]);
+
+    let chain = root.join("chain");
+    write_repo(&chain);
+    std::fs::write(chain.join("refs").join("heads").join("one"), b"ref: refs/heads/two\n").unwrap();
+    std::fs::write(chain.join("refs").join("heads").join("two"), b"ref: refs/heads/main\n").unwrap();
+    let mut ours = Repo::open(&chain).expect("native chain");
+    let mut theirs = exo_git::Repo::open(&chain).expect("twin chain");
+    same_found(&ours.find_ref("one"), &theirs.find_ref("one"), "symbolic chain");
+    compare_revs(&mut ours, &mut theirs, &["one"]);
+
+    let mut ours_limits = Limits::DEFAULT;
+    ours_limits.max_symref_depth = 1;
+    let mut twin_limits = exo_git::Limits::DEFAULT;
+    twin_limits.max_symref_depth = 1;
+    let mut ours = Repo::open_with(&chain, ours_limits).expect("native symref limit");
+    let mut theirs = exo_git::Repo::open_with(&chain, twin_limits).expect("twin symref limit");
+    same_found(&ours.find_ref("one"), &theirs.find_ref("one"), "symbolic depth");
+    compare_revs(&mut ours, &mut theirs, &["one"]);
+
+    let tag_depth = root.join("tag-depth");
+    write_repo(&tag_depth);
+    let mut ours_limits = Limits::DEFAULT;
+    ours_limits.max_tag_depth = 0;
+    let mut twin_limits = exo_git::Limits::DEFAULT;
+    twin_limits.max_tag_depth = 0;
+    let mut ours = Repo::open_with(&tag_depth, ours_limits).expect("native tag depth");
+    let mut theirs = exo_git::Repo::open_with(&tag_depth, twin_limits).expect("twin tag depth");
+    let tag = Oid::from_hex(fixtures::TAG).unwrap();
+    let twin_tag = exo_git::Oid::from_hex(fixtures::TAG).unwrap();
+    match (ours.peel_tags(&tag), theirs.peel_tags(&twin_tag)) {
+        (Err(ea), Err(eb)) => assert!(same_error(&ea, &eb), "tag depth"),
+        (a, b) => panic!("tag depth: {a:?} vs {b:?}"),
+    }
+    compare_revs(&mut ours, &mut theirs, &["v1"]);
+
+    let steps = root.join("steps");
+    write_repo(&steps);
+    let mut ours_limits = Limits::DEFAULT;
+    ours_limits.max_rev_steps = 1;
+    let mut twin_limits = exo_git::Limits::DEFAULT;
+    twin_limits.max_rev_steps = 1;
+    let mut ours = Repo::open_with(&steps, ours_limits).expect("native rev steps");
+    let mut theirs = exo_git::Repo::open_with(&steps, twin_limits).expect("twin rev steps");
+    compare_revs(&mut ours, &mut theirs, &["HEAD~2", "HEAD~1"]);
 
     let _ = std::fs::remove_dir_all(&root);
 }
