@@ -147,6 +147,9 @@ export function TraceDrawer({
   }, [open, trace.paused, trace.visible.length, trace.latest?.seq]);
 
   const latest = trace.latest;
+  const chosen = trace.sessionChosen
+    ? trace.sessions.find((session) => session.id === trace.session)
+    : undefined;
   const connecting = trace.status === 'connecting' || trace.status === 'idle';
   const lost = trace.status === 'lost' || trace.status === 'denied';
 
@@ -197,8 +200,6 @@ export function TraceDrawer({
                     className="h-8 max-w-56 min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg"
                     value={trace.sessionChosen && trace.session ? trace.session : ''}
                     onChange={(event) => {
-                      // A replay plays one session: another choice ends it.
-                      if (trace.replaying) trace.stopReplay();
                       trace.setSession(event.target.value || null);
                     }}
                   >
@@ -318,6 +319,12 @@ export function TraceDrawer({
           }}
         >
           <span className="text-xs font-medium tracking-wide text-fg-muted uppercase">Trace</span>
+          {chosen ? (
+            // The choice outlives the open drawer: say so, as it holds the atlas too.
+            <span className="shrink-0 rounded-sm bg-accent-soft px-2 text-xs text-accent-soft-fg">
+              {chosen.agent} session
+            </span>
+          ) : null}
           <span className="min-w-0 flex-1 truncate text-fg-muted">
             {latest
               ? handleLine(latest)

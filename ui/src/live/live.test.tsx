@@ -457,8 +457,7 @@ describe('the live trace drawer', () => {
       return { source, send, sendMany, reset };
     }
 
-    async function openDrawer(source: LiveSource) {
-      const user = userEvent.setup();
+    async function openDrawer(source: LiveSource, user = userEvent.setup()) {
       renderHost(source);
       await user.click(await screen.findByRole('button', { name: /trace/i }));
       const log = await screen.findByRole('log', { name: 'Live trace' });
@@ -552,27 +551,54 @@ describe('the live trace drawer', () => {
     });
 
     it('ends a replay when another session is chosen', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
       const published: LiveEvent[] = [];
       const unsubscribe = subscribeLiveEvents((event) => {
         published.push(event);
       });
       try {
         const { source, send } = liveSource();
-        const { user, chooser } = await openDrawer(source);
-        // Five steps of bo's session: a replay of it runs for about two seconds.
+        const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+        const { chooser } = await openDrawer(source, user);
         for (let seq = 3; seq <= 6; seq += 1) send(bo(seq, `2026-12-21T10:00:0${String(seq)}Z`));
         await user.click(screen.getByRole('button', { name: 'Replay this session' }));
         expect(screen.getByRole('button', { name: 'Stop replay' })).toBeInTheDocument();
         await user.selectOptions(chooser, 'sess-ada');
         expect(screen.getByRole('button', { name: 'Replay this session' })).toBeInTheDocument();
         const after = published.length;
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 900));
+        act(() => {
+          vi.advanceTimersByTime(3000);
         });
         expect(published).toHaveLength(after);
       } finally {
         unsubscribe();
+        vi.useRealTimers();
       }
+    });
+
+    it('starts the waiting count over when another session is chosen while paused', async () => {
+      const { source, send } = liveSource();
+      const { user, chooser } = await openDrawer(source);
+      await user.selectOptions(chooser, 'sess-ada');
+      await user.click(screen.getByRole('button', { name: 'Pause the live trace' }));
+      send(ada(3, '2026-12-21T10:00:02Z'));
+      send(ada(4, '2026-12-21T10:00:03Z'));
+      expect(screen.getByText(/2 waiting/)).toBeInTheDocument();
+      await user.selectOptions(chooser, 'sess-bo');
+      expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
+    });
+
+    it('says on the handle which session it holds once closed', async () => {
+      const { source } = liveSource();
+      const { user, chooser } = await openDrawer(source);
+      await user.selectOptions(chooser, 'sess-ada');
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      const handle = screen.getByRole('button', { name: /trace/i });
+      expect(handle).toHaveTextContent('cursor-ada session');
+      await user.click(handle);
+      await user.selectOptions(screen.getByRole('combobox', { name: 'Session' }), '');
+      await user.click(screen.getByRole('button', { name: 'Close' }));
+      expect(screen.getByRole('button', { name: /trace/i })).not.toHaveTextContent(/session/);
     });
 
     it('counts as waiting, while paused, only the chosen session’s calls, and announces only them', async () => {
@@ -622,8 +648,12 @@ describe('the live trace drawer', () => {
       expect(steps(screen.getByRole('log', { name: 'Live trace' }))).toEqual([
         expect.stringContaining('mine'),
       ]);
-      // Hiding own calls takes sess-me out of the list: the drawer follows the latest.
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      expect(screen.getByText('Replaying')).toBeInTheDocument();
+      // Hiding own calls takes sess-me out of the list: the drawer follows the latest,
+      // and the replay of sess-me ends.
       await user.click(screen.getByRole('checkbox', { name: 'Show my own calls' }));
+      expect(screen.queryByText('Replaying')).not.toBeInTheDocument();
       await waitFor(() => {
         expect(screen.getByRole('combobox', { name: 'Session' })).toHaveDisplayValue(
           'Follow the latest',
@@ -634,27 +664,25 @@ describe('the live trace drawer', () => {
       ]);
     });
 
-    it('follows the latest again once the chosen session’s steps are pruned', async () => {
+    it('follows the latest again once the chosen session’s steps are pruned, and keeps each option as it was', async () => {
       const { source, sendMany } = liveSource();
-      const { user, chooser } = await openDrawer(source);
+      const { user, log, chooser } = await openDrawer(source);
       await user.selectOptions(chooser, 'sess-ada');
-      // The trace keeps the newest 1,000 calls: bo's push ada's only step out.
+      const options = () => [...chooser.querySelectorAll('option')].map((o) => o.textContent);
+      const boOption = options()[1];
+      expect(boOption).toMatch(/^claude-bo · from /);
+      // The trace keeps the newest 1,000 calls: bo's push out ada's only step, and bo's
+      // own first one.
       const busy = Array.from({ length: 1000 }, (_, i) =>
         bo(10 + i, new Date(Date.UTC(2026, 11, 21, 10, 1, 0, i)).toISOString()),
       );
       sendMany(busy);
-      const now = screen.getByRole('combobox', { name: 'Session' });
       // The first option is selected (a value matching no option would also read '').
-      expect(now).toHaveDisplayValue('Follow the latest');
+      expect(chooser).toHaveDisplayValue('Follow the latest');
       expect(screen.queryByText('No steps in this session.')).not.toBeInTheDocument();
-      expect(
-        within(screen.getByRole('log', { name: 'Live trace' })).getAllByRole('listitem'),
-      ).toHaveLength(1000);
-      expect(
-        within(screen.getByRole('combobox', { name: 'Session' }))
-          .getAllByRole('option')
-          .map((o) => o.textContent),
-      ).toEqual(['Follow the latest', expect.stringMatching(/^claude-bo · from /)]);
+      expect(log.querySelectorAll('li')).toHaveLength(1000);
+      // bo's option still names the start it was listed with.
+      expect(options()).toEqual(['Follow the latest', boOption]);
     });
 
     it('ends a replay when the trace starts over', async () => {

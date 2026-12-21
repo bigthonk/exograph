@@ -56,18 +56,40 @@ function visibleOf(events: readonly LiveEvent[], showOwn: boolean, session: stri
 }
 
 /**
- * The sessions in `events` (oldest first), newest start first. A session's label and
- * place come from its first step, so neither moves while calls arrive and a keyboard
- * walk through the options lands where it aimed.
+ * Registers the session of `event` (its agent and start, the earliest step seen) and
+ * forgets sessions with no step left in `kept`.
  */
-function sessionsOf(events: readonly LiveEvent[]): TraceSession[] {
-  const byId = new Map<string, TraceSession>();
-  for (const event of events) {
-    if (!byId.has(event.session)) {
-      byId.set(event.session, { id: event.session, agent: agentName(event), started: event.t });
+function remember(
+  known: Map<string, TraceSession>,
+  event: LiveEvent,
+  kept: readonly LiveEvent[],
+): boolean {
+  let changed = false;
+  const entry = known.get(event.session);
+  if (!entry) {
+    known.set(event.session, { id: event.session, agent: agentName(event), started: event.t });
+    changed = true;
+  } else if (event.t < entry.started) {
+    // History loads after a live call at times: the session started earlier.
+    known.set(event.session, { ...entry, agent: agentName(event), started: event.t });
+    changed = true;
+  }
+  const present = new Set(kept.map((e) => e.session));
+  for (const id of known.keys()) {
+    if (!present.has(id)) {
+      known.delete(id);
+      changed = true;
     }
   }
-  return [...byId.values()].reverse();
+  return changed;
+}
+
+/** The registered sessions with a step in `listed`, newest start first. */
+function sessionsOf(known: readonly TraceSession[], listed: readonly LiveEvent[]) {
+  const present = new Set(listed.map((e) => e.session));
+  return known
+    .filter((session) => present.has(session.id))
+    .sort((a, b) => (a.started === b.started ? 0 : a.started < b.started ? 1 : -1));
 }
 
 /** Whether `events` still hold a step of `session` the drawer can list. */
@@ -102,9 +124,16 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
   const chosenSession = useRef<string | null>(null);
   const stopReplayRef = useRef<() => void>(() => undefined);
   const eventsRef = useRef<LiveEvent[]>([]);
+  // Each session's agent and start, fixed when first seen, so the chooser's options
+  // neither move nor change while calls arrive, even once old steps are pruned.
+  const known = useRef(new Map<string, TraceSession>());
+  const [registry, setRegistry] = useState<readonly TraceSession[]>([]);
 
   /** Follows the latest session of `list` again, as before any choice. */
   const follow = useCallback((list: readonly LiveEvent[], own: boolean) => {
+    // A replay plays one session, and the waiting count is the list's: both start over.
+    stopReplayRef.current();
+    setHeld(0);
     sessionLocked.current = false;
     chosenSession.current = null;
     setSessionChosen(false);
@@ -154,6 +183,7 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           const next =
             sorted.length > MAX_EVENTS ? sorted.slice(sorted.length - MAX_EVENTS) : sorted;
           eventsRef.current = next;
+          if (remember(known.current, event, next)) setRegistry([...known.current.values()]);
           setEvents(next);
           // The chosen session's last steps pruned: it left the list, so follow the latest.
           if (sessionLocked.current && !holds(next, chosenSession.current, showOwnRef.current)) {
@@ -183,15 +213,12 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
           if (cancelled) return;
           seen.current = new Set();
           eventsRef.current = [];
+          known.current = new Map();
+          setRegistry([]);
           // The file was made anew: a replay of it ends, and the chosen session is gone,
           // so follow the latest again.
-          stopReplayRef.current();
-          sessionLocked.current = false;
-          chosenSession.current = null;
-          setSessionChosen(false);
-          setSession(null);
+          follow([], showOwnRef.current);
           setEvents([]);
-          setHeld(0);
           setGap(false);
         },
         onGap: () => {
@@ -245,6 +272,8 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
         follow(eventsRef.current, showOwnRef.current);
         return;
       }
+      stopReplayRef.current();
+      setHeld(0);
       sessionLocked.current = true;
       chosenSession.current = next;
       setSessionChosen(true);
@@ -263,7 +292,10 @@ export function useLiveTrace(injected?: LiveSource): LiveTrace {
     },
     [follow],
   );
-  const sessions = useMemo(() => sessionsOf(visibleOf(events, showOwn, null)), [events, showOwn]);
+  const sessions = useMemo(
+    () => sessionsOf(registry, visibleOf(events, showOwn, null)),
+    [registry, events, showOwn],
+  );
 
   const stopReplay = useCallback(() => {
     if (replayTimer.current !== null) {
