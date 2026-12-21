@@ -18,7 +18,7 @@ from Rattle.exo_config_rt.specs use
     Items, ItemsShape, ItemsWithin, SlotShape, TableM, TableShape, TableSlot, TableWithin, ValueM,
     ValueWithin, VArray, VBoolean, VDatetime, VFloat, VInteger, VString, VTable, entries_cons,
     entries_nil, entries_of, items_cons, items_nil, items_of, make_array, make_entry, make_item,
-    make_table, entry_value
+    make_table, entry_value, Written, ItemWritten
 from native.List use get_elem?, set
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, none-ne-some, some, some-injective
@@ -333,3 +333,24 @@ holds_item P _ span v same h = subst (λ x. ItemHolds P x) same h
 pub slot_of_shape : (p : ℕ) (t : TableM) → TableShape (suc p) t → TableSlot p t
 slot_of_shape _ (make_table _ _ _ false) h = (h.1, h.2)
 slot_of_shape _ (make_table _ _ _ true) h = absurd (cc only h.0)
+
+-- ---- Written values
+
+pub written_within : (n : ℕ) (v : ValueM) → Written n v → ValueWithin n v
+written_within _ (VArray _) h = h.1
+written_within _ (VTable _) h = h.1
+written_within _ (VString _) _ = tt
+written_within _ (VInteger _) _ = tt
+written_within _ (VFloat _) _ = tt
+written_within _ (VBoolean _) _ = tt
+written_within _ (VDatetime _) _ = tt
+
+pub item_written_within : (n : ℕ) (it : ItemM) → ItemWritten n it → ItemHolds (ValueWithin n) it
+item_written_within n (make_item _ v) h = written_within n v h
+
+pub item_mono : (n m : ℕ) (it : ItemM) → n ≤ m → ItemHolds (ValueWithin n) it → ItemHolds (ValueWithin m) it
+item_mono n m (make_item _ v) le h = value_mono n m v le h
+
+pub entry_of_item : (P : ValueM → Type 0) (key_span : error-Span) (it : ItemM)
+    → ItemHolds P it → EntryHolds P (make_entry key_span it)
+entry_of_item _ _ (make_item _ _) h = h

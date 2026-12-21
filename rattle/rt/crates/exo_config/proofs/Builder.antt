@@ -3,20 +3,26 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Builder {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
 from RattleGenerated.Prelude use Bool, false, true, length, inl, inr
 from Rattle.exo_config_rt.crate.needs use
+    document-flush-returns-clause-within-goal,
+    document-impl-Builder-a-on_array-returns-clause-written-goal,
+    document-impl-Builder-a-on_inline_table-returns-clause-written-goal,
+    document-insert_inline-returns-clause-within-goal,
     document-descend_inline-returns-clause-within-goal,
     document-descend_path-returns-clause-shape-goal
 from Rattle.exo_config_rt.crate.proofs.Shape use
     EntryHolds, ItemHolds, OnEntries, OnItems, each_altered, each_at, each_lookup, each_set,
     entry_holds, gets_or_some, gets_some, holds_entry, holds_item, holds_of_value, item_holds,
     items_shape, lends_some, on_shape, on_table, shape_items, shape_on, slot_of_shape, table_on,
-    table_within_of
+    table_within_of, array_within_of, each_append, entries_mono, entries_of_within, entry_of_item,
+    item_mono, item_written_within, items_mono, items_within, within_items
 from Rattle.exo_config_rt.specs use
+    ItemWritten, ItemsWithin, PendingFits, value_budget,
     EntryM, ItemShape, SlotShape, TableShape, TableSlot, TableWithin, ValueWithin, VArray, VTable,
     entries_nil, entries_of, items_of, make_array, make_entry, make_item, make_table
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use none, none-ne-some, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -210,3 +216,100 @@ document-descend_path-returns-clause-shape known p r ok le shape =
                 two.0) in
         on_shape p known.args.table.new known.borrow-get_mut.new known.fields_of-table-2.implicit
           known.fields_of-table-2.dotted known.fields_of-table-2.inline known.end-table two.1 two.2 on_new)
+
+-- ---- The values of key-value lines
+
+-- An item that waited goes to the end of the array.
+pub document-flush-returns-clause-within : document-flush-returns-clause-within-goal {𝓁}
+document-flush-returns-clause-within known n items pending = elim known.after-match-take.branch [
+  | inl way ↦
+      let item = way.in-Some.field-0 in
+      let was : known.args.current.old ≡ some item = sym known.take.ensures.value ∙ way.in-Some.is in
+      let written : ItemWritten n item = subst (λ o. PendingFits n o) was pending in
+      let all : OnItems (ValueWithin n) (known.args.items.old ++ [ item ]) =
+          each_append (λ it. ItemHolds (ValueWithin n) it) known.args.items.old [ item ]
+            (within_items n known.args.items.old items) (item_written_within n item written, tt) in
+      subst (λ xs. ItemsWithin n (items_of xs)) (sym way.push.ensures.value)
+        (items_within n (known.args.items.old ++ [ item ]) all)
+  | inr way ↦ subst (λ xs. ItemsWithin n (items_of xs)) (sym way.end-items) items
+]
+
+-- The entry goes in the table that its dotted key leads to, at most 79 tables down.
+pub document-insert_inline-returns-clause-within : document-insert_inline-returns-clause-within-goal {𝓁}
+document-insert_inline-returns-clause-within known b ok short room within written =
+    let parent = known.in_ok-parent.field-0 in
+    let path_len = length known.args.path.now in
+    let below : path_len < b = omega only (short, room) in
+    let rec = known.descend_inline-parent.ensures.within b parent known.in_ok-parent.is below within in
+    let c = b - path_len in
+    let fields = known.fields_of-parent in
+    let old = table_on c parent.old fields.entries fields.implicit fields.dotted fields.inline fields.is rec.0 in
+    let Q : EntryM → Type 0 = λ e. EntryHolds (ValueWithin (c - 1)) e in
+    let fits_item : ItemHolds (ValueWithin (c - 1)) known.args.item =
+        item_mono (b - 80) (c - 1) known.args.item (omega only (short, room))
+          (item_written_within (b - 80) known.args.item written) in
+    let entry = make_entry known.args.key.span known.args.item in
+    let fits : Q entry = entry_of_item (ValueWithin (c - 1)) known.args.key.span known.args.item fits_item in
+    let on : OnEntries (ValueWithin (c - 1)) known.borrow-insert.new =
+        subst (λ xs. OnEntries (ValueWithin (c - 1)) xs) (sym known.insert.ensures.value.1.1)
+          (each_altered Q _ _ _ fields.entries
+            (λ a e. subst (λ x. Q x.1) (some-injective _ a e) fits)
+            (λ v e. subst Q (some-injective _ v e) fits)
+            old.0) in
+    rec.1 (on_table c parent.new known.borrow-insert.new fields.implicit fields.dotted fields.inline
+      known.end-parent old.1 on)
+
+-- An array's items are within the budget one level deeper.
+pub document-impl-Builder-a-on_array-returns-clause-written :
+    document-impl-Builder-a-on_array-returns-clause-written-goal {𝓁}
+document-impl-Builder-a-on_array-returns-clause-written known item ok n le =
+    let inv = known.loop-self.invariant in
+    let d = known.args.depth in
+    let m = value_budget (d + 1) in
+    let items = known.after-loop-self.items in
+    let within : ItemsWithin m (items_of items) = elim known.after-loop-self.branch [
+      | inl way ↦
+          subst (λ xs. ItemsWithin m (items_of xs)) (sym way.items-is)
+            (way.flush-in-ArrayClose.ensures.within m inv.2 inv.3)
+      | inr rest ↦ elim rest [
+          | inl way ↦ subst (λ xs. ItemsWithin m (items_of xs)) (sym way.items-is) inv.2
+          | inr way ↦ subst (λ xs. ItemsWithin m (items_of xs)) (sym way.items-is) inv.2
+        ]
+    ] in
+    let budget : value_budget d ≡ 80 * (80 - d) = refl in
+    let deeper : m ≡ 80 * (80 - (d + 1)) = refl in
+    let shallow : d < 80 = known.if-depth-ge80.is in
+    let made : make_item known.new.result (VArray (make_array (items_of items) false)) ≡ item = cc ok in
+    subst (λ it. ItemWritten n it) made
+      (refl,
+        array_within_of n (items_of items) false (omega only (le, budget, shallow))
+          (items_mono m (n - 1) (items_of items) (omega only (le, budget, deeper, shallow)) within))
+
+-- An inline table is within its budget, and is inline.
+pub document-impl-Builder-a-on_inline_table-returns-clause-written :
+    document-impl-Builder-a-on_inline_table-returns-clause-written-goal {𝓁}
+document-impl-Builder-a-on_inline_table-returns-clause-written known item ok n le =
+    let inv = known.loop-self.invariant in
+    let d = known.args.depth in
+    let budget : value_budget d ≡ 80 * (80 - d) = refl in
+    let shallow : d < 80 = known.if-depth-ge80.is in
+    let room : 80 ≤ value_budget d = omega only (budget, shallow) in
+    let result = known.after-loop-self.result in
+    let within : TableWithin (value_budget d) result = elim known.after-loop-self.branch [
+      | inl way ↦
+          subst (λ t. TableWithin (value_budget d) t) (sym way.result-is)
+            (way.close_entry.ensures.within (value_budget d) way.in_ok-close_entry.is room inv.2 inv.3 inv.4)
+      | inr rest ↦ elim rest [
+          | inl way ↦ subst (λ t. TableWithin (value_budget d) t) (sym way.result-is) inv.2
+          | inr way ↦ subst (λ t. TableWithin (value_budget d) t) (sym way.result-is) inv.2
+        ]
+    ] in
+    let fields = known.fields_of-result in
+    let parts = entries_of_within (value_budget d) (entries_of fields.entries) fields.implicit fields.dotted fields.inline
+        (subst (λ t. TableWithin (value_budget d) t) fields.is within) in
+    let made : make_item known.new.result (VTable (make_table (entries_of fields.entries) fields.implicit fields.dotted true)) ≡ item =
+        cc ok in
+    subst (λ it. ItemWritten n it) made
+      (refl,
+        table_within_of n (entries_of fields.entries) fields.implicit fields.dotted true (omega only (le, room))
+          (entries_mono (value_budget d - 1) (n - 1) (entries_of fields.entries) (omega only le) parts.0))

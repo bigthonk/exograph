@@ -55,13 +55,13 @@ from Rattle.exo_config_rt.crate.given use
     value-impl-Clone-for-Table-clone-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
-    EntriesWithin, ItemsWithin, KeyAbsent, entries_of, fetch_key, hosted_key, index_key, items_of,
+    EntriesWithin, ItemsWithin, KeyAbsent, KeyFits, PendingFits, TableWithin, value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
     size_array, size_entry, size_item, size_table, size_value
 from native.List use drop
 from Rattle.exo_config_rt.contracts use value-Item-Value as Item
 from Rattle.exo_config_rt.types use events-Parser
 use Rattle.exo_config_rt.types as types
-from RattleGenerated.Prelude use List, None, [], ◌∷◌, ◌+◌
+from RattleGenerated.Prelude use List, None, Some, [], ◌∷◌, ◌+◌
 from RattleOwnership.References use MutValue, RefValue
 from std.List use IsSuffix
 
@@ -359,13 +359,20 @@ document-impl-Builder-a-on_table = record {
 
 abbrev pub document-impl-Builder-a-on_array {𝓁} : document-impl-Builder-a-on_array-given {𝓁, _}
 document-impl-Builder-a-on_array = record {
-  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self = λ now.
+    (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now)
+    × ItemsWithin (value_budget (now.depth + 1)) (items_of now.items)
+    × PendingFits (value_budget (now.depth + 1)) now.current;
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }
 
 abbrev pub document-impl-Builder-a-on_inline_table {𝓁} : document-impl-Builder-a-on_inline_table-given {𝓁, _}
 document-impl-Builder-a-on_inline_table = record {
-  loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now);
+  loop-self = λ now.
+    (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now)
+    × TableWithin (value_budget now.depth) now.result
+    × PendingFits (value_budget now.depth - 80) now.current_value
+    × KeyFits now.current_key;
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }
 

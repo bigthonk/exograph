@@ -144,6 +144,64 @@ fn descend_inline<'t>(table: &'t mut Table, path: &[Key]) -> Result<&'t mut Tabl
     descend_inline(child, rest)
 }
 
+/// Moves the item that waits, if any, to the end of `items`.
+fn flush(items: &mut Vec<Item>, current: &mut Option<Item>)
+    ensures within {
+        (n : ℕ) → specs.ItemsWithin n (specs.items_of items.old) → specs.PendingFits n current.old
+        → specs.ItemsWithin n (specs.items_of items.new)
+    }
+    ensures taken { current.new ≡ None }
+{
+    if let Some(item) = current.take() {
+        items.push(item);
+    }
+}
+
+/// Puts `item` under the dotted key `path`, `key` of an inline table.
+fn insert_inline(table: &mut Table, path: &[Key], key: Key, item: Item) -> Result<(), TomlError>
+    ensures within {
+        (b : ℕ) → result ≡ Ok tt → length path.now < 80 → 80 ≤ b → specs.TableWithin b table.old
+        → specs.ItemWritten (b - 80) item → specs.TableWithin b table.new
+    }
+{
+    let parent = descend_inline(table, path)?;
+    if parent.dotted == path.is_empty() {
+        return Err(duplicate(&key));
+    }
+    if parent.entries.contains_key(&key.text) {
+        return Err(duplicate(&key));
+    }
+    parent.entries.insert(
+        key.text,
+        Entry {
+            key_span: key.span,
+            item,
+        },
+    );
+    Ok(())
+}
+
+/// Puts the key and the value that wait, if both do, in an inline table.
+fn close_entry(
+    table: &mut Table,
+    current_key: &mut Option<(Vec<Key>, Key)>,
+    current_value: &mut Option<Item>,
+) -> Result<(), TomlError>
+    ensures within {
+        (b : ℕ) → result ≡ Ok tt → 80 ≤ b → specs.TableWithin b table.old
+        → specs.PendingFits (b - 80) current_value.old → specs.KeyFits current_key.old
+        → specs.TableWithin b table.new
+    }
+    ensures taken { (current_key.new ≡ None) × (current_value.new ≡ None) }
+{
+    let key = current_key.take();
+    let value = current_value.take();
+    if let (Some((path, key)), Some(item)) = (key, value) {
+        insert_inline(table, &path, key, item)?;
+    }
+    Ok(())
+}
+
 #[derive(Drop)]
 struct Builder<'a> {
     input: &'a str,
@@ -211,6 +269,7 @@ impl<'a> Builder<'a> {
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
+        ensures short { (pair : _) → result ≡ Ok pair → specs.KeyFits (Some pair) }
     {
         let mut path = Vec::new();
         let mut last: Option<Key> = None;
@@ -384,7 +443,9 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    fn on_scalar(&self, event: Event) -> Result<Item, TomlError> {
+    fn on_scalar(&self, event: Event) -> Result<Item, TomlError>
+        ensures written { (item : _) → result ≡ Ok item → (n : ℕ) → specs.ItemWritten n item }
+    {
         let value = decode_scalar(self.raw(event.span), event.encoding, event.span.start)?;
         Ok(Item {
             span: event.span,
@@ -393,10 +454,14 @@ impl<'a> Builder<'a> {
     }
 
     /// The value the next event starts. `depth` counts the arrays and inline tables
-    /// it is inside; the grammar has already refused more than [`DEPTH_LIMIT`].
+    /// it is inside. The events nest at most [`DEPTH_LIMIT`] of them, so `depth` is
+    /// below it at an array or inline table.
     fn value(&mut self, depth: u32) -> Result<Item, TomlError>
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
+        }
+        ensures written {
+            (item : _) → result ≡ Ok item → (n : ℕ) → specs.value_budget depth ≤ n → specs.ItemWritten n item
         }
     {
         if let Some(event) = self.next() {
@@ -420,11 +485,15 @@ impl<'a> Builder<'a> {
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
+        ensures written {
+            (item : _) → result ≡ Ok item → (n : ℕ) → specs.value_budget depth ≤ n → specs.ItemWritten n item
+        }
     {
-        if depth > DEPTH_LIMIT {
+        // The events refuse an 81st array or inline table, so this refuses nothing.
+        if depth >= DEPTH_LIMIT {
             return Err(TomlError::custom("recursion limit".to_string(), None));
         }
-        let mut result = Array::default();
+        let mut items: Vec<Item> = Vec::new();
         let mut close_span = open.span;
         let mut current: Option<Item> = None;
         while let Some(event) = self.next() {
@@ -435,16 +504,10 @@ impl<'a> Builder<'a> {
                 }
                 EventKind::ArrayOpen => current = Some(self.on_array(event, depth + 1)?),
                 EventKind::Scalar => current = Some(self.on_scalar(event)?),
-                EventKind::ValueSep => {
-                    if let Some(item) = current.take() {
-                        result.items.push(item);
-                    }
-                }
+                EventKind::ValueSep => flush(&mut items, &mut current),
                 EventKind::Whitespace | EventKind::Comment | EventKind::Newline => {}
                 EventKind::ArrayClose => {
-                    if let Some(item) = current.take() {
-                        result.items.push(item);
-                    }
+                    flush(&mut items, &mut current);
                     break;
                 }
                 _ => break,
@@ -452,7 +515,10 @@ impl<'a> Builder<'a> {
         }
         Ok(Item {
             span: Span::new(open.span.start, close_span.end),
-            value: Value::Array(result),
+            value: Value::Array(Array {
+                items,
+                of_tables: false,
+            }),
         })
     }
 
@@ -460,8 +526,12 @@ impl<'a> Builder<'a> {
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.events.now ≡ self.old.events.now)
         }
+        ensures written {
+            (item : _) → result ≡ Ok item → (n : ℕ) → specs.value_budget depth ≤ n → specs.ItemWritten n item
+        }
     {
-        if depth > DEPTH_LIMIT {
+        // As in `on_array`, this refuses nothing.
+        if depth >= DEPTH_LIMIT {
             return Err(TomlError::custom("recursion limit".to_string(), None));
         }
         let mut result = Table {
@@ -484,24 +554,7 @@ impl<'a> Builder<'a> {
                 EventKind::ArrayOpen => current_value = Some(self.on_array(event, depth + 1)?),
                 EventKind::Scalar => current_value = Some(self.on_scalar(event)?),
                 EventKind::ValueSep | EventKind::InlineTableClose => {
-                    let key = current_key.take();
-                    let value = current_value.take();
-                    if let (Some((path, key)), Some(item)) = (key, value) {
-                        let table = descend_inline(&mut result, &path)?;
-                        if table.dotted == path.is_empty() {
-                            return Err(duplicate(&key));
-                        }
-                        if table.entries.contains_key(&key.text) {
-                            return Err(duplicate(&key));
-                        }
-                        table.entries.insert(
-                            key.text,
-                            Entry {
-                                key_span: key.span,
-                                item,
-                            },
-                        );
-                    }
+                    close_entry(&mut result, &mut current_key, &mut current_value)?;
                     if event.kind == EventKind::InlineTableClose {
                         break;
                     }
@@ -510,6 +563,8 @@ impl<'a> Builder<'a> {
                 _ => break,
             }
         }
+        // Already set; said again so that the contract sees it after the loop.
+        result.inline = true;
         Ok(Item {
             span: Span::new(open.span.start, close_span.end),
             value: Value::Table(result),

@@ -5,7 +5,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌≤◌
 from Rattle.exo_config_rt.types use datetime-Datetime, error-Span, value-Integer
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, false, true, ⊤, [], ◌∷◌, ◌≡◌
+    Bool, List, None, Option, Some, false, true, length, ⊤, [], ◌<◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Traits.Cmp use text_eq
 from std.Logic use inl, inr, ◌⊎◌
 
@@ -189,17 +189,31 @@ value_budget depth = 80 * (80 - depth)
 abbrev pub value_limit : ℕ
 value_limit = 6400
 
+abbrev pub array_tables : ArrayM → Bool
+array_tables (make_array _ of_tables) = of_tables
+
+abbrev pub table_inline : TableM → Bool
+table_inline (make_table _ _ _ inline) = inline
+
 -- A value as a key-value line writes it, within `n`: an inline table, an array that no
 -- header made, or a scalar.
 abbrev pub Written : ℕ → ValueM → Type 0
-Written n (VArray (make_array items of_tables)) =
-    (of_tables ≡ false) × ArrayWithin n (make_array items of_tables)
-Written n (VTable (make_table entries implicit dotted inline)) =
-    (inline ≡ true) × TableWithin n (make_table entries implicit dotted inline)
+Written n (VArray array) = (array_tables array ≡ false) × ArrayWithin n array
+Written n (VTable table) = (table_inline table ≡ true) × TableWithin n table
 Written _ _ = ⊤
 
 abbrev pub ItemWritten : ℕ → ItemM → Type 0
 ItemWritten n (make_item _ value) = Written n value
+
+-- An item that waits to be put in an array, if any, is written within `n`.
+abbrev pub PendingFits : ℕ → Option ItemM → Type 0
+PendingFits _ None = ⊤
+PendingFits n (Some item) = ItemWritten n item
+
+-- A key that waits has fewer than 80 segments before its last.
+abbrev pub KeyFits : {K : Type 0} → Option (List K × K) → Type 0
+KeyFits None = ⊤
+KeyFits (Some pair) = length pair.0 < 80
 
 -- `TableShape p table`: the table is reached from the root by `p` keys (a header's or a
 -- dotted key's segments), and so is each table below it, counting on. A table that is

@@ -44,7 +44,10 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub mod Shape
 pub mod Builder
 pub from Rattle.exo_config_rt.crate.proofs.Builder use
-    document-descend_inline-returns-clause-within, document-descend_path-returns-clause-shape
+    document-descend_inline-returns-clause-within, document-descend_path-returns-clause-shape,
+    document-flush-returns-clause-within, document-insert_inline-returns-clause-within,
+    document-impl-Builder-a-on_array-returns-clause-written,
+    document-impl-Builder-a-on_inline_table-returns-clause-written
 
 pub ruleset default_tactic = (
     auto,
