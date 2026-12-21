@@ -1,0 +1,275 @@
+-- The regular expressions that `regex_query` reads (src/plan.rt): their syntax as a
+-- grammar over the pattern's characters, the expression each one is read as, what that
+-- expression matches, and what a query must keep to be implied by it.
+--
+-- This is this crate's own reading of the subset, not the regex engine's: agreement with
+-- exo_regex's parser (its `Hir`) is not claimed. The reading over-approximates. A class
+-- (`.`, `\d`, `[..]`, `\p{..}`, ...) matches any text, an assertion (`^`, `\b`, ...)
+-- matches the empty text, a repetition that needs at least one copy (`+`, `{2,5}`, ...)
+-- matches one or more, any other (`*`, `?`, `{0,3}`, ...) zero or more, and flags change
+-- nothing. Each of these matches at least what the engine's construct matches, so a
+-- query implied by the reading is implied by the engine's matches too.
+--
+-- Matching is over folded text: the expression's literal characters are the pattern's
+-- folded as `FoldsChars` pins it (exactly on ASCII), and a match is the UTF-8 of
+-- characters of the folded text.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, not, true, ℕ, ⊤,
+    ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from native.List use get_elem?, length
+from Rattle.core.specs.Text.Char use is_ascii_alphanumeric
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode, encode_all
+from Rattle.exo_text_rt.types use trigram-TrigramQuery, plan-Atom, plan-Repeat, Char, Any, Empty, Group, Once,
+    AtLeastOnce, MaybeAbsent
+from Rattle.exo_text_rt.specs.Plan use Occurs, holds, every
+from Rattle.exo_text_rt.specs.Text use FoldsChars, fold_ascii
+from Rattle.exo_text_rt.specs.Digits use number
+
+-- ---- Expressions and what they match
+
+pub data Rx : Type 0 where
+  -- The empty text.
+  eps : Rx
+  -- One character, folded.
+  lit : ℕ → Rx
+  -- Any text at all.
+  gap : Rx
+  -- One expression, then the other.
+  seq : Rx → Rx → Rx
+  -- Either expression.
+  alt : Rx → Rx → Rx
+  -- Zero or more copies.
+  star : Rx → Rx
+
+-- `u` is one of `ws`.
+abbrev pub Among : List ℕ → List (List ℕ) → Type 0
+Among _ [] = ⊥
+Among u (v ∷ vs) = (u ≡ v) ⊎ Among u vs
+
+abbrev pub joined : List (List ℕ) → List ℕ
+joined [] = []
+joined (w ∷ ws) = w ++ joined ws
+
+-- `r` matches the bytes `w`.
+abbrev pub Matches : Rx → List ℕ → Type 0
+Matches eps w = w ≡ []
+Matches (lit d) w = w ≡ encode d
+Matches gap _ = ⊤
+Matches (seq a b) w = (u : List ℕ) × (v : List ℕ) × (w ≡ u ++ v) × Matches a u × Matches b v
+Matches (alt a b) w = Matches a w ⊎ Matches b w
+Matches (star r) w = (ws : List (List ℕ)) × (w ≡ joined ws) × ((u : List ℕ) → Among u ws → Matches r u)
+
+-- An item and its repetition operators: none (`none`), at least one copy (`some true`),
+-- or zero or more (`some false`).
+abbrev pub repeated : Option Bool → Rx → Rx
+repeated None r = r
+repeated (Some true) r = seq r (star r)
+repeated (Some false) r = star r
+
+-- `r`, then the characters `fs`.
+abbrev pub lits : Rx → List ℕ → Rx
+lits r [] = r
+lits r (f ∷ fs) = lits (seq r (lit f)) fs
+
+-- A query the expression implies: every folded text that contains a match of `r` holds
+-- `q`.
+abbrev pub Implies : Rx → trigram-TrigramQuery → Type 0
+Implies r q = (text w : List ℕ) → Matches r w → Occurs text w → holds text q
+
+-- ---- The characters of a pattern
+
+abbrev pub has : Option ℕ → ℕ → Bool
+has None _ = false
+has (Some d) c = eqb d c
+
+-- `cs` has `c` at `k`.
+abbrev pub is_at : List ℕ → ℕ → ℕ → Bool
+is_at cs k c = has (get_elem? cs k) c
+
+-- `k`, or the place after it when `c` is there: an optional `c`.
+abbrev pub past : List ℕ → ℕ → ℕ → ℕ
+past cs c k = cond (is_at cs k c) (k + 1) k
+
+-- A repetition operator: `*`, `+`, `?` or `{`.
+abbrev pub is_op : ℕ → Bool
+is_op c = eqb c 42 || eqb c 43 || eqb c 63 || eqb c 123
+
+abbrev pub op_at : Option ℕ → Bool
+op_at None = false
+op_at (Some c) = is_op c
+
+-- A character that stands for itself: not `|` `)` `(` `[` `\` `.` `^` `$` or an operator.
+abbrev pub plain : ℕ → Bool
+plain c = not (eqb c 124 || eqb c 41 || eqb c 40 || eqb c 91 || eqb c 92 || eqb c 46 || eqb c 94
+    || eqb c 36 || is_op c)
+
+-- A character of a capture name: ASCII letters and digits, `_` `.` `[` `]`, and any
+-- character beyond ASCII (where `char::is_alphanumeric` has no contract).
+abbrev pub name_char : ℕ → Bool
+name_char c = cond (ltb c 128) (is_ascii_alphanumeric c || eqb c 95 || eqb c 46 || eqb c 91 || eqb c 93) true
+
+-- A flag: `i` `m` `s` `U` `R` `u`, or `-`.
+abbrev pub is_flag : ℕ → Bool
+is_flag c = eqb c 105 || eqb c 109 || eqb c 115 || eqb c 85 || eqb c 82 || eqb c 117 || eqb c 45
+
+-- A character a class holds as it stands: not `]` `[` or `\`.
+abbrev pub in_class : ℕ → Bool
+in_class c = not (eqb c 93 || eqb c 91 || eqb c 92)
+
+-- After a backslash: an assertion (`<` `>` `A` `z` `B`), a class (`d` `D` `w` `W` `s` `S`,
+-- and the control characters `a` `f` `v` `n` `r`, read as a class), a property (`p` `P`).
+abbrev pub is_assertion : ℕ → Bool
+is_assertion c = eqb c 60 || eqb c 62 || eqb c 65 || eqb c 122 || eqb c 66
+
+abbrev pub is_class_escape : ℕ → Bool
+is_class_escape c = eqb c 100 || eqb c 68 || eqb c 119 || eqb c 87 || eqb c 115 || eqb c 83 || eqb c 97
+    || eqb c 102 || eqb c 118 || eqb c 110 || eqb c 114
+
+abbrev pub is_property : ℕ → Bool
+is_property c = eqb c 112 || eqb c 80
+
+-- `d` is a fold of `c`: exactly on ASCII (as `FoldsChars`).
+abbrev pub FoldChar : ℕ → ℕ → Type 0
+FoldChar c d = c < 128 → d ≡ fold_ascii c
+
+-- The pattern ends at `k`, or a `)` is there.
+abbrev pub Ends : List ℕ → ℕ → Type 0
+Ends cs k = (get_elem? cs k ≡ None) ⊎ (get_elem? cs k ≡ Some 41)
+
+-- A concatenation stops here: at a `|`, a `)` or the end.
+abbrev pub Stops : List ℕ → ℕ → Type 0
+Stops cs k = Ends cs k ⊎ (get_elem? cs k ≡ Some 124)
+
+-- ---- The grammar. Positions are indexes into `cs`; each relation reads from `i` to `j`.
+
+-- A repetition operator, and whether it needs at least one copy. A count is `{n}`,
+-- `{n,}` or `{n,m}`; it needs a copy when `n` and `m` are at least 1.
+pub data Op (cs : List ℕ) : ℕ → ℕ → Bool → Type 0 where
+  op_star : (i : ℕ) → get_elem? cs i ≡ Some 42 → Op cs i (i + 1) false
+  op_maybe : (i : ℕ) → get_elem? cs i ≡ Some 63 → Op cs i (i + 1) false
+  op_plus : (i : ℕ) → get_elem? cs i ≡ Some 43 → Op cs i (i + 1) true
+  op_exactly : (i n k : ℕ) → get_elem? cs i ≡ Some 123 → number cs (i + 1) ≡ Some (n, k)
+      → get_elem? cs k ≡ Some 125 → Op cs i (k + 1) (leb 1 n)
+  op_at_least : (i n k : ℕ) → get_elem? cs i ≡ Some 123 → number cs (i + 1) ≡ Some (n, k)
+      → get_elem? cs k ≡ Some 44 → get_elem? cs (k + 1) ≡ Some 125 → Op cs i (k + 2) (leb 1 n)
+  op_between : (i n k m l : ℕ) → get_elem? cs i ≡ Some 123 → number cs (i + 1) ≡ Some (n, k)
+      → get_elem? cs k ≡ Some 44 → number cs (k + 1) ≡ Some (m, l) → get_elem? cs l ≡ Some 125
+      → Op cs i (l + 1) (leb 1 n && leb 1 m)
+
+-- What operators so far and one more give.
+abbrev pub stacked : Option Bool → Bool → Option Bool
+stacked None p = Some p
+stacked (Some q) p = Some (q && p)
+
+-- Operators read from `i`, each with an optional lazy `?` after it.
+pub data OpsFrom (cs : List ℕ) (i : ℕ) : ℕ → Option Bool → Type 0 where
+  ops_none : OpsFrom cs i i None
+  ops_more : (j k : ℕ) (m : Option Bool) (p : Bool) → OpsFrom cs i j m → Op cs j k p
+      → OpsFrom cs i (past cs 63 k) (stacked m p)
+
+-- A capture name up to its `>`, read from the right.
+pub data Name (cs : List ℕ) : ℕ → ℕ → Type 0 where
+  name_end : (k : ℕ) → get_elem? cs k ≡ Some 62 → Name cs k (k + 1)
+  name_more : (k j c : ℕ) → get_elem? cs k ≡ Some c → name_char c ≡ true → Name cs (k + 1) j → Name cs k j
+
+-- Flags up to a `:` (a group follows: `false`) or a `)` (a setting: `true`).
+pub data Flags (cs : List ℕ) : ℕ → ℕ → Bool → Type 0 where
+  flags_group : (k : ℕ) → get_elem? cs k ≡ Some 58 → Flags cs k (k + 1) false
+  flags_setting : (k : ℕ) → get_elem? cs k ≡ Some 41 → Flags cs k (k + 1) true
+  flags_more : (k j c : ℕ) (s : Bool) → get_elem? cs k ≡ Some c → is_flag c ≡ true → Flags cs (k + 1) j s
+      → Flags cs k j s
+
+-- What follows the `(` at `i`: the opening of a group (`false`), whose content starts
+-- at `j`, or a whole setting such as `(?i)` (`true`), which ends at `j`.
+pub data Opens (cs : List ℕ) (i : ℕ) : ℕ → Bool → Type 0 where
+  opens_plain : is_at cs (i + 1) 63 ≡ false → Opens cs i (i + 1) false
+  opens_named : (j : ℕ) → get_elem? cs (i + 1) ≡ Some 63 → get_elem? cs (past cs 80 (i + 2)) ≡ Some 60
+      → Name cs (past cs 80 (i + 2) + 1) j → Opens cs i j false
+  opens_flags : (j : ℕ) (s : Bool) → get_elem? cs (i + 1) ≡ Some 63 → is_at cs (i + 2) 80 ≡ false
+      → is_at cs (i + 2) 60 ≡ false → Flags cs (i + 2) j s → Opens cs i j s
+
+-- The members of a bracketed class up to its `]`.
+pub data Members (cs : List ℕ) : ℕ → ℕ → Type 0 where
+  members_end : (k : ℕ) → get_elem? cs k ≡ Some 93 → Members cs k (k + 1)
+  members_escape : (k j c : ℕ) → get_elem? cs k ≡ Some 92 → get_elem? cs (k + 1) ≡ Some c → Members cs (k + 2) j
+      → Members cs k j
+  members_char : (k j c : ℕ) → get_elem? cs k ≡ Some c → in_class c ≡ true → Members cs (k + 1) j → Members cs k j
+
+-- A bracketed class after its `[` at `i`: an optional `^`, then an optional `]` that is
+-- a member, then the members.
+abbrev pub Class : List ℕ → ℕ → ℕ → Type 0
+Class cs i j = Members cs (past cs 93 (past cs 94 (i + 1))) j
+
+-- The braces of `\p{..}` from after the `{` up to the `}`.
+pub data Braced (cs : List ℕ) : ℕ → ℕ → Type 0 where
+  braced_end : (k : ℕ) → get_elem? cs k ≡ Some 125 → Braced cs k (k + 1)
+  braced_more : (k j c : ℕ) → get_elem? cs k ≡ Some c → eqb c 125 ≡ false → Braced cs (k + 1) j → Braced cs k j
+
+-- An escape after its backslash at `i`.
+pub data Escape (cs : List ℕ) (i : ℕ) : ℕ → Rx → Type 0 where
+  escape_assertion : (c : ℕ) → get_elem? cs (i + 1) ≡ Some c → is_assertion c ≡ true → Escape cs i (i + 2) eps
+  escape_boundary : get_elem? cs (i + 1) ≡ Some 98 → is_at cs (i + 2) 123 ≡ false → Escape cs i (i + 2) eps
+  escape_class : (c : ℕ) → get_elem? cs (i + 1) ≡ Some c → is_class_escape c ≡ true → Escape cs i (i + 2) gap
+  escape_tab : (d : ℕ) → get_elem? cs (i + 1) ≡ Some 116 → FoldChar 9 d → Escape cs i (i + 2) (lit d)
+  escape_braced : (c j : ℕ) → get_elem? cs (i + 1) ≡ Some c → is_property c ≡ true
+      → get_elem? cs (i + 2) ≡ Some 123 → Braced cs (i + 3) j → Escape cs i j gap
+  escape_letter : (c e : ℕ) → get_elem? cs (i + 1) ≡ Some c → is_property c ≡ true
+      → get_elem? cs (i + 2) ≡ Some e → eqb e 123 ≡ false → Escape cs i (i + 3) gap
+  escape_char : (c d : ℕ) → get_elem? cs (i + 1) ≡ Some c → c < 128 → is_ascii_alphanumeric c ≡ false
+      → is_assertion c ≡ false → FoldChar c d → Escape cs i (i + 2) (lit d)
+
+mutual
+  -- One atom.
+  pub data Atom (cs : List ℕ) : ℕ → ℕ → Rx → Type 0 where
+    atom_char : (i c d : ℕ) → get_elem? cs i ≡ Some c → plain c ≡ true → FoldChar c d → Atom cs i (i + 1) (lit d)
+    atom_dot : (i : ℕ) → get_elem? cs i ≡ Some 46 → Atom cs i (i + 1) gap
+    atom_start : (i : ℕ) → get_elem? cs i ≡ Some 94 → Atom cs i (i + 1) eps
+    atom_end : (i : ℕ) → get_elem? cs i ≡ Some 36 → Atom cs i (i + 1) eps
+    atom_class : (i j : ℕ) → get_elem? cs i ≡ Some 91 → Class cs i j → Atom cs i j gap
+    atom_escape : (i j : ℕ) (r : Rx) → get_elem? cs i ≡ Some 92 → Escape cs i j r → Atom cs i j r
+    atom_group : (i k j : ℕ) (r : Rx) → get_elem? cs i ≡ Some 40 → Opens cs i k false → AltFrom cs k j r
+        → get_elem? cs j ≡ Some 41 → Atom cs i (j + 1) r
+    atom_setting : (i j : ℕ) → get_elem? cs i ≡ Some 40 → Opens cs i j true → Atom cs i j eps
+
+  -- Items read from `i`: each an atom, then its operators, and no operator after them.
+  pub data CatFrom (cs : List ℕ) : ℕ → ℕ → Rx → Type 0 where
+    cat_none : (i : ℕ) → CatFrom cs i i eps
+    cat_more : (i k l j : ℕ) (r a : Rx) (m : Option Bool) → CatFrom cs i k r → Atom cs k l a → OpsFrom cs l j m
+        → op_at (get_elem? cs j) ≡ false → CatFrom cs i j (seq r (repeated m a))
+
+  -- Branches read from `i`, separated by `|`. Where they are read whole, a `)` or the
+  -- end follows; so each branch ends where no item starts.
+  pub data AltFrom (cs : List ℕ) : ℕ → ℕ → Rx → Type 0 where
+    alt_first : (i j : ℕ) (r : Rx) → CatFrom cs i j r → AltFrom cs i j r
+    alt_more : (i k j : ℕ) (r s : Rx) → AltFrom cs i k r → get_elem? cs k ≡ Some 124 → CatFrom cs (k + 1) j s
+        → AltFrom cs i j (alt r s)
+
+-- The whole pattern `cs` is read as `r`.
+abbrev pub Reads : List ℕ → Rx → Type 0
+Reads cs r = AltFrom cs 0 (length cs) r
+
+-- ---- The reader's results (src/plan.rt's `Parser`)
+
+-- What the repetition operators come to.
+abbrev pub repeat_of : plan-Repeat → Option Bool
+repeat_of Once = None
+repeat_of AtLeastOnce = Some true
+repeat_of MaybeAbsent = Some false
+
+-- An atom from `i` to `j`: a character, with each of its folds; a class or an assertion;
+-- or a group, with a query its content implies.
+abbrev pub AtomIs : List ℕ → ℕ → ℕ → plan-Atom → Type 0
+AtomIs cs i j (Char c) = (d : ℕ) → FoldChar c d → Atom cs i j (lit d)
+AtomIs cs i j Any = Atom cs i j gap
+AtomIs cs i j Empty = Atom cs i j eps
+AtomIs cs i j (Group q) = (r : Rx) × Atom cs i j r × Implies r q
+
+-- What `concat` has read from `i` up to `k`: items read as `r`, then a run of literal
+-- characters `run` not yet cut (its UTF-8 is `bytes`), whose folds `r` is followed by;
+-- and the parts so far, which every match of `r` implies.
+abbrev pub CatSoFar : List ℕ → ℕ → ℕ → List ℕ → List trigram-TrigramQuery → Type 0
+CatSoFar cs i k bytes parts = (r : Rx) × (run : List ℕ) × (bytes ≡ encode_all run) × AreScalars run
+    × ((fs : List ℕ) → FoldsChars run fs → CatFrom cs i k (lits r fs))
+    × ((text w : List ℕ) → Matches r w → Occurs text w → every text parts)

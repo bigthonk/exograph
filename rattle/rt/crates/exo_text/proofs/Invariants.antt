@@ -13,7 +13,7 @@ from Rattle.exo_text_rt.crate.given use
     trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
     plan-impl-Parser-alternation-size-type, plan-impl-Parser-concat-size-type, plan-impl-Parser-group-size-type,
-    plan-impl-Parser-alternation-given, plan-impl-Parser-concat-given, plan-impl-Parser-group-given,
+    plan-impl-Parser-alternation-given, plan-impl-Parser-concat-given, plan-impl-Parser-group-given, plan-regex_query-given,
     store-impl-Stack-S-new-given, store-run_file_name-given, store-impl-Stack-S-lookup-given,
     store-impl-Stack-S-merged-given, store-mem_stack-given, keys-text_keys-given, run-impl-RunBuilder-unpost-given, run-impl-RunBuilder-data-given, index-impl-Batch-add-given, index-eval-size-type, index-eval-given,
     trigram-TrigramQuery-impl-Clone-clone-size-type, trigram-TrigramQuery-impl-Drop-drop-size-type,
@@ -25,6 +25,7 @@ from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.core.specs.Traits.Cmp use list_cmp
 from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
+use Rattle.exo_text_rt.specs.Regex as rtwin
 from Rattle.core.specs.Text.Utf8 use encode_all, AreScalars
 use Rattle.exo_text_rt.specs.Index as itwin
 from std.List use map
@@ -268,7 +269,7 @@ abbrev pub fold-fold_str {𝓁} : fold-fold_str-given {𝓁, _}
 fold-fold_str = record {
   loop-c = λ now. (chars : List ℕ) × (folds : List ℕ)
     × (encode_all chars ++ now.c-iterator ≡ now.args.text.now) × (now.out ≡ encode_all folds)
-    × FoldsChars chars folds;
+    × FoldsChars chars folds × AreScalars chars;
 }
 
 -- The characters read so far spell what the text has given; then every window so far
@@ -429,7 +430,9 @@ rank-rank = record {
 abbrev pub plan-impl-Parser-class {𝓁} : plan-impl-Parser-class-given {𝓁, _}
 plan-impl-Parser-class = record {
   loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
-    × (now.args.self.old.pos ≤ now.self.old.pos);
+    × (now.args.self.old.pos ≤ now.self.old.pos)
+    × ((j : ℕ) → rtwin.Members now.args.self.old.chars.now now.self.old.pos j
+        → rtwin.Members now.args.self.old.chars.now now.self-initial.old.pos j);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
@@ -437,7 +440,8 @@ plan-impl-Parser-class = record {
 abbrev pub plan-impl-Parser-repetition {𝓁} : plan-impl-Parser-repetition-given {𝓁, _}
 plan-impl-Parser-repetition = record {
   loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
-    × (now.args.self.old.pos ≤ now.self.old.pos);
+    × (now.args.self.old.pos ≤ now.self.old.pos)
+    × rtwin.OpsFrom now.args.self.old.chars.now now.args.self.old.pos now.self.old.pos (rtwin.repeat_of now.result);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
@@ -445,7 +449,9 @@ plan-impl-Parser-repetition = record {
 abbrev pub plan-impl-Parser-escape {𝓁} : plan-impl-Parser-escape-given {𝓁, _}
 plan-impl-Parser-escape = record {
   loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
-    × (now.args.self.old.pos ≤ now.self.old.pos);
+    × (now.args.self.old.pos ≤ now.self.old.pos)
+    × ((j : ℕ) → rtwin.Braced now.args.self.old.chars.now now.self.old.pos j
+        → rtwin.Braced now.args.self.old.chars.now now.self-initial.old.pos j);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
@@ -470,25 +476,39 @@ plan-needs_at-size = λ _ depth. 32 - depth
 abbrev pub plan-impl-Parser-alternation {𝓁} : plan-impl-Parser-alternation-given {𝓁, _}
 plan-impl-Parser-alternation = record {
   loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
-    × (now.args.self.old.pos ≤ now.self.old.pos);
+    × (now.args.self.old.pos ≤ now.self.old.pos)
+    × (r : rtwin.Rx) × rtwin.AltFrom now.args.self.old.chars.now now.args.self.old.pos now.self.old.pos r
+    × rtwin.Stops now.args.self.old.chars.now now.self.old.pos
+    × ((text w : List ℕ) → rtwin.Matches r w → ptwin.Occurs text w → ptwin.some_of text now.branches);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
 abbrev pub plan-impl-Parser-concat {𝓁} : plan-impl-Parser-concat-given {𝓁, _}
 plan-impl-Parser-concat = record {
   loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
-    × (now.args.self.old.pos ≤ now.self.old.pos);
+    × (now.args.self.old.pos ≤ now.self.old.pos)
+    × rtwin.CatSoFar now.args.self.old.chars.now now.args.self.old.pos now.self.old.pos now.run now.parts;
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
 }
 
 abbrev pub plan-impl-Parser-group {𝓁} : plan-impl-Parser-group-given {𝓁, _}
 plan-impl-Parser-group = record {
   loop-c = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
-    × (now.args.self.old.pos < now.self.old.pos);
+    × (now.args.self.old.pos < now.self.old.pos)
+    × ((j : ℕ) → rtwin.Name now.args.self.old.chars.now now.self.old.pos j
+        → rtwin.Name now.args.self.old.chars.now now.self-initial.old.pos j);
   loop-c-measure = λ now. length now.self.chars.now - now.self.pos;
   loop-self = λ now. (now.self.old.chars ≡ now.args.self.old.chars) × (now.self.old.depth ≡ now.args.self.old.depth)
-    × (now.args.self.old.pos < now.self.old.pos);
+    × (now.args.self.old.pos < now.self.old.pos)
+    × ((j : ℕ) (s : Bool) → rtwin.Flags now.args.self.old.chars.now now.self.old.pos j s
+        → rtwin.Flags now.args.self.old.chars.now now.self-initial.old.pos j s);
   loop-self-measure = λ now. length now.self.chars.now - now.self.pos;
+}
+
+-- The characters read so far spell the source up to what the iterator has left.
+abbrev pub plan-regex_query {𝓁} : plan-regex_query-given {𝓁, _}
+plan-regex_query = record {
+  loop-c = λ now. encode_all now.chars ++ now.c-iterator ≡ now.args.source.now;
 }
 
 -- A stack keeps a shadow per run.

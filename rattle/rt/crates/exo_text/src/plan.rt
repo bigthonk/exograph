@@ -26,6 +26,9 @@ use crate::trigram::{MAX_TERMS, TrigramQuery};
 ghost { use Rattle.exo_text_rt.specs.Plan as ptwin };
 ghost { use Rattle.exo_text_rt.specs.Text as ttwin };
 ghost { from std.List use map };
+ghost { use Rattle.exo_text_rt.specs.Regex as rtwin };
+ghost { use Rattle.exo_text_rt.specs.Digits as dtwin };
+ghost { from native.List use get_elem? };
 
 /// Groups nested deeper than this are not analysed (the reader recurses once a level).
 const MAX_DEPTH: usize = 32;
@@ -242,6 +245,12 @@ pub fn plan(pattern: &Pattern) -> TrigramQuery
           → (folds : List (List ℕ)) × ptwin.FoldEach (ptwin.words_from [] chars) folds
             × ((text : List ℕ) → ptwin.OccursAll text folds → ptwin.holds text result)
     }
+    ensures regex {
+        pattern.now.mode ≡ types.Regex
+          → (chars : List ℕ) → ptwin.Spells chars pattern.now.query
+          → ((text : List ℕ) → ptwin.holds text result)
+            ⊎ ((r : rtwin.Rx) × rtwin.Reads chars r × rtwin.Implies r result)
+    }
 {
     let query = match pattern.mode {
         SearchMode::Literal => TrigramQuery::literal(&pattern.query),
@@ -322,7 +331,13 @@ fn needs_at(needs: &Needs, depth: usize) -> TrigramQuery {
 /// what a space means), nested classes, and whatever a later version of the syntax
 /// adds.
 #[total]
-pub fn regex_query(source: &str) -> TrigramQuery {
+pub fn regex_query(source: &str) -> TrigramQuery
+    ensures regex {
+        (chars : List ℕ) → ptwin.Spells chars source.now
+          → ((text : List ℕ) → ptwin.holds text result)
+            ⊎ ((r : rtwin.Rx) × rtwin.Reads chars r × rtwin.Implies r result)
+    }
+{
     let mut chars: Vec<char> = Vec::new();
     for c in source.chars() {
         chars.push(c);
@@ -381,6 +396,7 @@ impl Parser<'_> {
     #[total]
     fn peek(&self) -> Option<char>
         ensures at { (c : ℕ) → result ≡ Some c → self.now.pos < length self.now.chars.now }
+        ensures value { result ≡ get_elem? self.now.chars.now self.now.pos }
     {
         self.chars.get(self.pos).copied()
     }
@@ -403,8 +419,9 @@ impl Parser<'_> {
         ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
         ensures on {
             (c : ℕ) → result ≡ Some c → (self.old.pos < length self.old.chars.now) × (self.new.pos ≡ self.old.pos + 1)
+              × (get_elem? self.old.chars.now self.old.pos ≡ Some c)
         }
-        ensures none { result ≡ None → self.new.pos ≡ self.old.pos }
+        ensures none { result ≡ None → (self.new.pos ≡ self.old.pos) × (get_elem? self.old.chars.now self.old.pos ≡ None) }
     {
         let c = self.peek()?;
         self.advance();
@@ -417,6 +434,8 @@ impl Parser<'_> {
         ensures moves { self.old.pos ≤ self.new.pos }
         ensures within { self.old.pos ≤ length self.old.chars.now → self.new.pos ≤ length self.old.chars.now }
         ensures ate { result ≡ true → (self.old.pos < length self.old.chars.now) × (self.new.pos ≡ self.old.pos + 1) }
+        ensures value { result ≡ rtwin.is_at self.old.chars.now self.old.pos c }
+        ensures past { self.new.pos ≡ rtwin.past self.old.chars.now c self.old.pos }
     {
         if self.peek() == Some(c) {
             self.advance();
@@ -433,6 +452,11 @@ impl Parser<'_> {
             (q : _) → result ≡ Some q
               → (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) × (self.old.pos ≤ self.new.pos)
         }
+        ensures reads {
+            (q : _) → result ≡ Some q
+              → (r : rtwin.Rx) × rtwin.AltFrom self.old.chars.now self.old.pos self.new.pos r
+                × rtwin.Ends self.old.chars.now self.new.pos × rtwin.Implies r q
+        }
     {
         let mut branches = vec![self.concat()?];
         while self.eat('|') {
@@ -447,6 +471,11 @@ impl Parser<'_> {
         ensures kept {
             (q : _) → result ≡ Some q
               → (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) × (self.old.pos ≤ self.new.pos)
+        }
+        ensures reads {
+            (q : _) → result ≡ Some q
+              → (r : rtwin.Rx) × rtwin.CatFrom self.old.chars.now self.old.pos self.new.pos r
+                × rtwin.Stops self.old.chars.now self.new.pos × rtwin.Implies r q
         }
     {
         let mut parts: Vec<TrigramQuery> = Vec::new();
@@ -514,6 +543,11 @@ impl Parser<'_> {
     fn repetition(&mut self) -> Option<Repeat>
         ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
         ensures moves { self.old.pos ≤ self.new.pos }
+        ensures reads {
+            (r : _) → result ≡ Some r
+              → rtwin.OpsFrom self.old.chars.now self.old.pos self.new.pos (rtwin.repeat_of r)
+                × (rtwin.op_at (get_elem? self.old.chars.now self.new.pos) ≡ false)
+        }
     {
         let mut result = Repeat::Once;
         loop {
@@ -572,6 +606,7 @@ impl Parser<'_> {
             (v : ℕ) → result ≡ Some v → (self.old.pos < self.new.pos) × (self.new.pos ≤ length self.old.chars.now)
         }
         ensures none { result ≡ None → self.new.pos ≡ self.old.pos }
+        ensures value { (v : ℕ) → result ≡ Some v → dtwin.number self.old.chars.now self.old.pos ≡ Some (v, self.new.pos) }
     {
         let (value, end) = read_number(self.chars, self.pos)?;
         self.pos = end;
@@ -584,6 +619,10 @@ impl Parser<'_> {
         ensures kept {
             (a : _) → result ≡ Some a
               → (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) × (self.old.pos < self.new.pos)
+        }
+        ensures reads {
+            get_elem? self.old.chars.now self.old.pos ≡ Some 40
+              → (a : _) → result ≡ Some a → rtwin.AtomIs self.old.chars.now self.old.pos self.new.pos a
         }
     {
         self.advance();
@@ -636,6 +675,10 @@ impl Parser<'_> {
         ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
         ensures moves { self.old.pos ≤ self.new.pos }
         ensures on { (x : _) → result ≡ Some x → self.old.pos < self.new.pos }
+        ensures reads {
+            get_elem? self.old.chars.now self.old.pos ≡ Some 91
+              → (x : _) → result ≡ Some x → rtwin.Class self.old.chars.now self.old.pos self.new.pos
+        }
     {
         self.advance();
         self.eat('^');
@@ -660,6 +703,10 @@ impl Parser<'_> {
         ensures same { (self.new.chars ≡ self.old.chars) × (self.new.depth ≡ self.old.depth) }
         ensures moves { self.old.pos ≤ self.new.pos }
         ensures on { (x : _) → result ≡ Some x → self.old.pos < self.new.pos }
+        ensures reads {
+            get_elem? self.old.chars.now self.old.pos ≡ Some 92
+              → (a : _) → result ≡ Some a → rtwin.AtomIs self.old.chars.now self.old.pos self.new.pos a
+        }
     {
         self.advance();
         let c = self.bump()?;

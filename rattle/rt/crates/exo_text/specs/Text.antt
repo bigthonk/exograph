@@ -1,7 +1,7 @@
 -- The twins of src/fold.rt, src/keys.rt and src/verify.rt.
 
 from Prim.Native.Nat use suc, zero
-from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
 from std.Path use ap
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
@@ -22,10 +22,11 @@ FoldsChars (_ ∷ _) [] = ⊥
 FoldsChars (c ∷ cs) (d ∷ ds) = (c < 128 → d ≡ fold_ascii c) × FoldsChars cs ds
 
 -- `folded` is `text` folded character by character, both in UTF-8, as far as
--- `FoldsChars` pins the fold: exactly on ASCII, by length beyond it.
+-- `FoldsChars` pins the fold: exactly on ASCII, by length beyond it. `chars` are the
+-- characters of `text`.
 abbrev pub Folds : (text folded : List ℕ) → Type 0
 Folds text folded = (chars : List ℕ) × (folds : List ℕ)
-    × (text ≡ encode_all chars) × (folded ≡ encode_all folds) × FoldsChars chars folds
+    × (text ≡ encode_all chars) × (folded ≡ encode_all folds) × FoldsChars chars folds × AreScalars chars
 
 -- A trigram key: three code points of 21 bits each, the first highest.
 abbrev pub tri_key : ℕ → ℕ → ℕ → ℕ

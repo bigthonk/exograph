@@ -402,6 +402,117 @@ fn literal_plans_accept_every_text_that_contains_the_literal() {
     assert!(checked > 4000, "{checked}");
 }
 
+/// A random item of the syntax `regex_query` reads, and a text it matches under the
+/// reading of specs/Regex.antt (each construct matches at least what the engine's does).
+fn sample_item(rng: &mut Rng, depth: usize) -> (String, String) {
+    let alphabet: Vec<char> = "abcxyzXYZ_é語-".chars().collect();
+    let kinds = if depth >= 3 { 7 } else { 9 };
+    match rng.below(kinds) {
+        0 | 1 | 2 => {
+            let c = *rng.pick(&alphabet);
+            (c.to_string(), c.to_string())
+        }
+        3 => (".".to_string(), rng.pick(&alphabet).to_string()),
+        4 => (r"\d".to_string(), rng.below(10).to_string()),
+        5 => match rng.below(5) {
+            0 => ("^".to_string(), String::new()),
+            1 => (r"\b".to_string(), String::new()),
+            2 => (r"\.".to_string(), ".".to_string()),
+            3 => (r"\t".to_string(), "\t".to_string()),
+            _ => ("[a-c]".to_string(), "b".to_string()),
+        },
+        6 => (r"\p{L}".to_string(), "q".to_string()),
+        _ => {
+            let (inner, text) = sample_alternation(rng, depth + 1);
+            let open = *rng.pick(&["(", "(?:", "(?P<n>", "(?<m>", "(?i:", "(?s-m:"]);
+            (format!("{open}{inner})"), text)
+        }
+    }
+}
+
+/// Items with their repetition operators.
+fn sample_concat(rng: &mut Rng, depth: usize) -> (String, String) {
+    let mut source = String::new();
+    let mut text = String::new();
+    for _ in 0..1 + rng.below(4) {
+        if rng.below(3) == 0 {
+            // A run of literal characters, which the query keeps.
+            let alphabet: Vec<char> = "abcxyzXYZ_é語-".chars().collect();
+            for _ in 0..3 + rng.below(3) {
+                let c = *rng.pick(&alphabet);
+                source.push(c);
+                text.push(c);
+            }
+            continue;
+        }
+        let (item, sample) = sample_item(rng, depth);
+        let (op, least, most) = *rng.pick(&[
+            ("", 1, 1),
+            ("", 1, 1),
+            ("", 1, 1),
+            ("*", 0, 2),
+            ("+", 1, 3),
+            ("?", 0, 1),
+            ("{2}", 2, 2),
+            ("{1,3}", 1, 3),
+            ("{0,2}", 0, 2),
+            ("{2,}", 2, 4),
+        ]);
+        source.push_str(&item);
+        source.push_str(op);
+        if !op.is_empty() && rng.below(3) == 0 {
+            source.push('?');
+        }
+        for _ in 0..least + rng.below(most - least + 1) {
+            text.push_str(&sample);
+        }
+    }
+    (source, text)
+}
+
+/// Branches; the text matches one of them.
+fn sample_alternation(rng: &mut Rng, depth: usize) -> (String, String) {
+    let count = 1 + rng.below(3);
+    let chosen = rng.below(count);
+    let mut branches: Vec<String> = Vec::new();
+    let mut text = String::new();
+    for k in 0..count {
+        let (branch, sample) = sample_concat(rng, depth);
+        if k == chosen {
+            text = sample;
+        }
+        branches.push(branch);
+    }
+    (branches.join("|"), text)
+}
+
+/// The model of specs/Regex.antt's claim: a text that contains a match of the pattern
+/// (here, one drawn with the pattern, its ASCII case changed at random, which the fold
+/// undoes) is accepted by the regex-mode plan.
+#[test]
+fn regex_plans_accept_every_text_that_contains_a_match() {
+    let mut rng = Rng(7);
+    let mut selective = 0;
+    for _ in 0..3000 {
+        let (source, sample) = sample_alternation(&mut rng, 0);
+        let mut text = String::from("zz ");
+        for c in sample.chars() {
+            if rng.below(2) == 0 {
+                text.push(c.to_ascii_uppercase());
+            } else {
+                text.push(c);
+            }
+        }
+        text.push_str(" qq");
+        let query = plan(&pattern(&source, SearchMode::Regex));
+        if !query.is_all() {
+            selective += 1;
+        }
+        assert!(query.accepts(&text), "{source:?} in {text:?}");
+    }
+    assert!(selective > 1000, "{selective}");
+}
+
 #[test]
 fn needs_trees_become_queries() {
     let needs = Needs::All(vec![

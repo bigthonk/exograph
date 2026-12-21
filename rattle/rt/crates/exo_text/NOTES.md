@@ -17,7 +17,7 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `found` | plain Rattle | `#[total]`, how the index combines `And` and `Or` |
 | `digits` | plain Rattle | `#[total]`, the regex reader's repetition counts exactly |
 | `trigram` | plain Rattle | no overflow or bad index; every function `#[total]`, the written-out `Hash` and `Debug` included; `Ord` is a total order; the constructors never lose what holds |
-| `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
+| `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode, and in regex mode for the pattern's reading in `specs/Regex.antt` |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
 | `store` | plain Rattle | no overflow or bad index; `Run::open`'s round trip from the bytes of a valid run, `Table::find`, `Run::postings`, and `Stack::new`/`lookup` against the model of `specs/Stack.antt`, for in-memory sources; the run file name and its order; `#[total]` and confined but for the file system |
 | `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it; `TrigramIndex::candidates` is complete for documents the stack's lookups find (`skt.Covered`), for in-memory sources (a `FileSource`'s `holds` is `⊥`); `Batch` against the batch model, and the lemmas by which a stack of batch runs covers each document whose last word is an `add` (composed by hand, for files of at most `2^30` bytes; see "Batches") |
@@ -365,7 +365,8 @@ A plan never demands a trigram that a matching text lacks (a text matches a lite
 search when it contains the literal, and a words search when it contains every word,
 each on some line): the index may over-select
 candidates, but it never under-selects, and `verify` makes the final decision. This is
-proved for literal and words mode. Regex mode is conditional: see the open goals.
+proved for literal, words and regex mode (regex mode against the reading of the pattern
+described in "Regex mode" below).
 
 The semantics is `holds text q` in `specs/Plan.antt`: the folded text `text` (UTF-8 bytes)
 has what `q` demands. `All` demands nothing, `Tri t` asks that the bytes `t` occur in
@@ -438,6 +439,61 @@ Two limits:
   contracts in the library.
 - **`accepts` on unfolded text** has no contract, because it folds first and the fold has
   no full spec; `accepts_folded` has one.
+
+### Regex mode
+
+`specs/Regex.antt` gives the regex syntax that `regex_query` reads a meaning of its own.
+**Agreement with `exo_regex`'s parser (its `Hir`) is not claimed**: the spec is a reading
+written for this crate, and nothing ties it to what the matcher in `exo_regex` runs.
+
+- **The expressions.** `Rx` has `eps`, `lit d` (one folded character), `gap` (any text),
+  `seq`, `alt` and `star`. `Matches r w` says that the characters `w` match `r`; for
+  `star` there are pieces `ws` with `w ≡ joined ws`, each of which matches. A repeated
+  item reads as itself, as `seq r (star r)` (at least once) or as `star r` (maybe absent).
+- **The reading over-approximates the engine**: a class (`[...]`, `\d`, `\p{L}`, `.`)
+  reads as `gap`, an assertion (`^`, `$`, `\b`, `\A`, …) as `eps`, a count `{n,m}` as
+  "at least once" when `n ≥ 1` (and `m ≥ 1`) and as "maybe absent" otherwise, the lazy `?`
+  changes nothing, and flags are ignored (literal characters are folded either way, as
+  the index folds the text). So a text that matches in the engine matches the reading,
+  as long as the engine's language is inside the reading's, which is the part that is
+  not claimed. Under `(?i)` beyond ASCII this rests on `fold_char` giving every
+  character the engine treats as equal (`ſ` and `s`, the Kelvin sign and `k`, …) one
+  key, which its upper-then-lower mapping is built for but which has no contract (see
+  the fold beyond ASCII below).
+- **The grammar.** `Reads cs r` (`AltFrom cs 0 (length cs) r`) is a grammar of the
+  pattern's characters `cs`, as inductive families over positions (`Atom`, `CatFrom`,
+  `AltFrom`, mutually, and `OpsFrom`, `Op`, `Class`, `Members`, `Escape`, `Braced`,
+  `Opens`, `Flags`, `Name`), following what the reader accepts. A literal character
+  `c` reads as `lit d` with `FoldChar c d`: `c < 128 → d ≡ fold_ascii c`. Beyond ASCII
+  the fold is left open, as in literal mode.
+- **The claim.** `plan` ensures, in regex mode, for the characters `chars` of the query
+  (`Spells chars query`): either the plan holds of every text (`All`, which is what the
+  depth limit and patterns the reader rejects give), or there is a reading `r` with
+  `Reads chars r` and `Implies r result`: every folded text in which some match of `r`
+  occurs satisfies the plan. Like literal mode's `folded`, the reading is existential.
+  That the grammar has one reading per pattern is true of the grammar's shape (each
+  production is chosen by the next character) but is not proved; with two readings the
+  claim would be about one of them.
+- **How it is proved.** Each step of the reader has a contract in the grammar's terms:
+  `alternation` and `concat` give an `AltFrom`/`CatFrom` from where they start to where
+  they stop (at `)`, the end, or `|`) and `Implies` of their query; `repetition` gives the
+  `OpsFrom` it read; `group`, `class` and `escape` give an `Atom`, `Class` or `Escape`
+  from the opening character. For that, `peek`, `bump`, `eat` and `number` state what
+  they read (`get_elem?` at the position, `is_at`, `past`, and `digits::number`), and
+  `Folds` (`specs/Text.antt`) now also says that `chars` are characters (`AreScalars`),
+  so that a run of literal characters is the same characters before and after
+  `encode_all`. `concat`'s loop carries `CatSoFar`: the expression read so far as `lits`
+  of the run being collected, and that every text with a match has every part.
+  `regex_query`'s loop over the pattern's characters keeps `encode_all chars ++ rest ≡
+  pattern`. The answers are in `proofs/Regex.antt`.
+
+A false `ensures` planted in `plan`'s regex clause (regex mode returning
+`TrigramQuery::literal` of the pattern) fails, and so does reading `*` and `?` as "at
+least once". The model test `regex_plans_accept_every_text_that_contains_a_match` builds
+random patterns from the reader's syntax (classes, escapes, groups with names and flags,
+counts, lazy operators, non-ASCII) together with a text that matches them, puts the text
+between other text, and checks that the plan accepts it (3,000 patterns; more than 1,000 of
+the plans are not `All`).
 
 ### Batches: what a batch run holds
 
@@ -535,20 +591,17 @@ helpers with their own contracts would shorten them.
 ## Open goals
 
 These are properties the build does not check yet. The tests run each of these paths
-(66 ported from the twin, 22 differential against it or the spec model), but a test
+(66 ported from the twin, 23 differential against it or a spec model), but a test
 only samples inputs.
 
-- **The planner in regex mode, and `needs_query`**: literal and words mode are proved
-  (see "The planner never under-selects" above). Regex mode is conditional on a
-  semantics of the regex syntax that `regex_query` reads: the property would say that
-  every text with a match satisfies the plan, and "a match" needs that semantics.
-  `exo_regex_rt` (in flight) is to provide one; until then `regex_query`, and `plan` in
-  regex mode, have no soundness contract. `needs_query` waits on the same thing: a
-  semantics of `Needs` (what a matcher knows every match contains) is only meaningful
-  against a matcher's semantics. `and`, `or`, `literal` and `limited`, which both are
-  built from, are proved, so what is left is the step from the regex syntax (or `Needs`)
-  to those calls.
-  The tests that check them are `a_planned_requirement_accepts_a_text_built_to_match`
+- **The planner in regex mode against `exo_regex`, and `needs_query`**: regex mode is
+  proved against the reading in `specs/Regex.antt` (see "Regex mode" above), not against
+  `exo_regex`'s `Hir`; that the reading's language contains the engine's is not claimed,
+  and neither is that the grammar gives one reading per pattern. `needs_query` has no
+  soundness contract: a semantics of `Needs` (what a matcher knows every match contains)
+  is only meaningful against a matcher's semantics. `and`, `or`, `literal` and `limited`,
+  which it is built from, are proved, so what is left is the step from `Needs` to those calls.
+  The tests that check them are `regex_plans_accept_every_text_that_contains_a_match`, `a_planned_requirement_accepts_a_text_built_to_match`
   (texts from a small generator) and `noise_is_read_without_panic` (plans of random
   patterns are well formed and within the term limit). The differential tests
   `queries_and_plans_agree`, `combined_queries_and_needs_agree` and `plain_ports_agree`
@@ -628,10 +681,10 @@ only samples inputs.
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 4,869 |
-| Tests (`*_tests.rt`, `differential.rt`) | 4,219 |
-| Specs (`specs/*.antt`) | 1,769 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, 257 `specs/Stack.antt`, the model of a stack of runs, and 106 `specs/Batch.antt`, the batch model) |
-| Proofs (`proofs/*.antt`) | 7,628 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, 164 the index's, in `proofs/Index.antt`, 1,362 the byte level's, in `proofs/Store.antt`, 1,018 the batch model's, in `proofs/Batch.antt`, and 224 `text_keys`'s, in `proofs/Keys.antt`) |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,916 |
+| Tests (`*_tests.rt`, `differential.rt`) | 4,330 |
+| Specs (`specs/*.antt`) | 2,046 (of which 275 are `specs/Regex.antt`, the regex reading, 250 `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, 257 `specs/Stack.antt`, the model of a stack of runs, and 106 `specs/Batch.antt`, the batch model) |
+| Proofs (`proofs/*.antt`) | 8,648 (of which about 1,400 are the `parse_run` answers, 819 the planner's, in `proofs/Plan.antt`, 164 the index's, in `proofs/Index.antt`, 1,362 the byte level's, in `proofs/Store.antt`, 1,018 the batch model's, in `proofs/Batch.antt`, 224 `text_keys`'s, in `proofs/Keys.antt`, and 994 the regex reader's, in `proofs/Regex.antt`) |
 
 A full proved build of `exo_text_rt` and `exo_search_rt` took 3 min 18 s after the last
 change to the batch model, and the tests of `exo_text` and `exo_search`
