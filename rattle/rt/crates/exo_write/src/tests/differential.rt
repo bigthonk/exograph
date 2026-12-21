@@ -157,7 +157,8 @@ fn generated_notes_insert_as_the_twin() {
     }
     assert!(n > 30000);
     // Longer notes: a heading after frontmatter or a fence, one inside them, a level-3
-    // heading of the same name, a `\r` inside a line, and mixed line ends.
+    // heading of the same name, look-alike headings, a `\r` inside a line, mixed line
+    // ends, and bytes that are not UTF-8.
     let long_notes = [
         "---\ntitle: x\n---\n# T\n\n## Observations\n\n- [a] one\n",
         "# T\n\n```\n## Observations\n```\n\n## Observations\n- [a] one\n\ntext\n",
@@ -169,12 +170,21 @@ fn generated_notes_insert_as_the_twin() {
         "# T\n\r\n## Observations\r\n\r\n- [a] one",
         "# T\n\n## Observations\n\n- [a] one\n\n\n\n## Relations\n\n\n",
         "# T\n\n## Relations\n\n- r [[X]]\n\n## Observations\n\n- [a] one\n\n# Other\n\ntext",
+        "# T\n\n## observations\n\n##Observations\n\n## Observations \n- [a] one\n",
+        "# T\n\n## Observations\n\nte\rxt\n\n## Relations\n",
     ];
+    let mut long_bytes: Vec<Vec<u8>> = Vec::new();
     for note in long_notes {
+        long_bytes.push(note.as_bytes().to_vec());
+    }
+    // Bytes that are not UTF-8, in and around the section.
+    long_bytes.push(b"# T\n\n## Observations\n\n- [a] \xFF one\n\n\xC3\n".to_vec());
+    long_bytes.push(b"\xFE\xFF\n## Relations\n".to_vec());
+    for note in &long_bytes {
         for heading in ["Observations", "Relations"] {
             for lines in &line_sets {
-                let ours = insert_block(note.as_bytes(), heading, lines);
-                let twin = exo_write::core::insert_block(note.as_bytes(), heading, lines);
+                let ours = insert_block(note, heading, lines);
+                let twin = exo_write::core::insert_block(note, heading, lines);
                 assert_eq!(ours.bytes, twin.bytes, "bytes {note:?} {heading}");
                 assert_eq!(ours.first, twin.first, "first {note:?} {heading}");
                 assert_eq!(ours.before, twin.before, "before {note:?} {heading}");

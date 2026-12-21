@@ -190,8 +190,9 @@ order and repeated (vaults in order, notes in order with their places); the text
 code of `Error::Io`; every field of the author of a write; `insert_block` on about
 35,000 generated notes (every note of up to three of eleven kinds of line, with `\n`
 and `\r\n`, with and without a final line end, into either section, with zero, one
-and two lines), and ten longer notes (headings after and inside frontmatter and fences,
-a level-3 heading of the same name, a `\r` inside a line, mixed line ends); and PR
+and two lines), and fourteen longer notes (headings after and inside frontmatter and
+fences, a level-3 heading of the same name, look-alike headings, a `\r` inside a line,
+mixed line ends, bytes that are not UTF-8); and PR
 #45's corpus:
 `insert_block`, temporary names, validators, `new_note_head`, `write_atomically` on
 disk, a leftover temporary, a failed write, and refused escape paths.
