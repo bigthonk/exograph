@@ -1,0 +1,1255 @@
+//! Differential tests of the queries (`query.rt`), the `Repository` functions
+//! (`repository.rt`) and the deltas (`delta.rt`) against the twin's `query.rs`,
+//! `source.rs` and `delta.rs`.
+//!
+//! The twin builds indexes from its in-memory repository (`testkit::MemRepo`): the story
+//! of its tests and random histories, some at an older head so that later commits are
+//! not indexed. This crate decodes the twin's bytes, reads the same `MemRepo` through
+//! [`Twin`] (this crate's `Repository` over the twin's `Source`), and must give the same
+//! answer to every query as the twin's `query.rs`: the same commits field by field, the
+//! same counts and groups, or the same error code and message.
+
+#![dialect(Rust)]
+
+use crate::codec::decode;
+use crate::contrib::AuthorKind;
+use crate::delta::{SymbolSpan, symbol_touches};
+use crate::differential_codec::{random_repo, story, twin_build};
+use crate::lookup::Lookup;
+use crate::model::{ChangeStatus, DEFAULT_MAX_TEXT_BYTES, Index};
+use crate::oid::Oid;
+use crate::query::*;
+use crate::differential::write_object;
+use crate::repository::{Change, CommitInfo, FileRef, GitRepository, Person, Repository, body_of, subject_of};
+use crate::source::{Error, Result};
+use crate::tests::Rng;
+
+use exo_history::source::Source as TwinSource;
+use exo_history::testkit::MemRepo;
+
+#[unconfined]
+#[partial]
+fn git(oid: &Oid) -> exo_git::Oid {
+    exo_git::Oid::from_bytes(oid.as_bytes()).unwrap()
+}
+
+#[unconfined]
+#[partial]
+fn ours_oid(oid: &exo_git::Oid) -> Oid {
+    Oid::from_raw(oid.as_bytes()).unwrap()
+}
+
+#[unconfined]
+#[partial]
+fn ours_err(e: exo_history::Error) -> Error {
+    match e {
+        exo_history::Error::NotFound(m) => Error::NotFound(m),
+        exo_history::Error::NotIndexed(m) => Error::NotIndexed(m),
+        exo_history::Error::Invalid { field, message } => Error::Invalid { field, message },
+        exo_history::Error::CursorExpired(m) => Error::CursorExpired(m),
+        exo_history::Error::Internal(m) => Error::Internal(m),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn ours_person(p: &exo_history::source::Person) -> Person {
+    Person { name: p.name.clone(), email: p.email.clone(), time: p.time }
+}
+
+#[unconfined]
+#[partial]
+fn ours_status(s: exo_git::ChangeStatus) -> ChangeStatus {
+    match s {
+        exo_git::ChangeStatus::Added => ChangeStatus::Added,
+        exo_git::ChangeStatus::Modified => ChangeStatus::Modified,
+        exo_git::ChangeStatus::Deleted => ChangeStatus::Deleted,
+        exo_git::ChangeStatus::TypeChanged => ChangeStatus::TypeChanged,
+    }
+}
+
+/// This crate's `Repository` over the twin's `MemRepo`, read through the twin's
+/// `Source`: both sides see the same git data.
+struct Twin<'a> {
+    mem: &'a mut MemRepo,
+    /// Shuffles the changes of each diff: the trait promises no order, so the queries'
+    /// own sort must give the twin's.
+    shuffle: Rng,
+}
+
+impl Repository for Twin<'_> {
+    #[unconfined]
+    #[partial]
+    fn commit(&mut self, id: &Oid) -> Result<CommitInfo> {
+        match TwinSource::commit(self.mem, &git(id)) {
+            Ok(info) => Ok(CommitInfo {
+                oid: ours_oid(&info.oid),
+                parents: info.parents.iter().map(ours_oid).collect(),
+                author: ours_person(&info.author),
+                committer: ours_person(&info.committer),
+                message: info.message.clone(),
+            }),
+            Err(e) => Err(ours_err(e)),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn has_commit(&mut self, id: &Oid) -> bool {
+        TwinSource::has_commit(self.mem, &git(id))
+    }
+
+    #[unconfined]
+    #[partial]
+    fn diff_commits(&mut self, old: Option<&Oid>, new: &Oid) -> Result<Vec<Change>> {
+        let old = old.map(git);
+        match TwinSource::diff_commits(self.mem, old.as_ref(), &git(new)) {
+            Ok(changes) => {
+                let mut out: Vec<Change> = changes
+                    .iter()
+                    .map(|c| Change {
+                        path: c.path.clone(),
+                        status: ours_status(c.status),
+                        old: c.old.as_ref().map(ours_oid),
+                        new: c.new.as_ref().map(ours_oid),
+                        old_mode: c.old_mode,
+                        new_mode: c.new_mode,
+                    })
+                    .collect();
+                for i in (1..out.len()).rev() {
+                    let j = self.shuffle.below(i + 1);
+                    out.swap(i, j);
+                }
+                Ok(out)
+            }
+            Err(e) => Err(ours_err(e)),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob_size(&mut self, id: &Oid) -> Result<u64> {
+        TwinSource::blob_size(self.mem, &git(id)).map_err(ours_err)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn blob(&mut self, id: &Oid) -> Result<Vec<u8>> {
+        TwinSource::blob(self.mem, &git(id)).map_err(ours_err)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn file_at(&mut self, commit: &Oid, path: &str) -> Result<Option<FileRef>> {
+        match TwinSource::file_at(self.mem, &git(commit), path) {
+            Ok(found) => Ok(found.map(|f| FileRef { mode: f.mode, oid: ours_oid(&f.oid) })),
+            Err(e) => Err(ours_err(e)),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn list_files(&mut self, commit: &Oid) -> Result<Vec<(String, Oid)>> {
+        match TwinSource::list_files(self.mem, &git(commit)) {
+            Ok(files) => Ok(files.iter().map(|(p, o)| (p.clone(), ours_oid(o))).collect()),
+            Err(e) => Err(ours_err(e)),
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_ref(&mut self, name: &str) -> Option<Oid> {
+        TwinSource::resolve_ref(self.mem, name).map(|o| ours_oid(&o))
+    }
+
+    #[unconfined]
+    #[partial]
+    fn resolve_rev(&mut self, text: &str) -> Result<Oid> {
+        match TwinSource::resolve_rev(self.mem, text) {
+            Ok(oid) => Ok(ours_oid(&oid)),
+            Err(e) => Err(ours_err(e)),
+        }
+    }
+}
+
+const REPO_ID: &str = "acme/shop";
+const REF_NAME: &str = "refs/heads/main";
+
+/// An id no repository here holds.
+#[unconfined]
+#[partial]
+fn nowhere() -> exo_git::Oid {
+    exo_git::Oid::from_hex("00000000000000000000000000000000000000aa").unwrap()
+}
+
+/// One index on both sides, with the repository it was built from: one copy for each
+/// side, so that each reads its own.
+struct Case {
+    label: String,
+    repo: MemRepo,
+    twin_repo: MemRepo,
+    theirs: exo_history::Index,
+    ours: Index,
+    /// Every commit of the repository the tests ask about, indexed or not.
+    commits: Vec<exo_git::Oid>,
+}
+
+/// A case of `theirs`, an index of `repo`, with `refs/heads/main` at `tip`.
+#[unconfined]
+#[partial]
+fn case_of(label: String, mut repo: MemRepo, theirs: exo_history::Index, tip: exo_git::Oid, mut commits: Vec<exo_git::Oid>) -> Case {
+    let bytes = exo_history::encode(&theirs).unwrap();
+    let ours = decode(&bytes).unwrap();
+    repo.set_ref(REF_NAME, &tip);
+    for c in theirs.commits.iter() {
+        if !commits.contains(&c.oid) {
+            commits.push(c.oid);
+        }
+    }
+    let twin_repo = repo.clone();
+    Case { label, repo, twin_repo, theirs, ours, commits }
+}
+
+/// The twin's index of `repo` at `head`, with `refs/heads/main` at `tip`.
+#[unconfined]
+#[partial]
+fn case(label: String, mut repo: MemRepo, head: exo_git::Oid, tip: exo_git::Oid, max_text: u64, commits: Vec<exo_git::Oid>) -> Case {
+    let theirs = twin_build(&mut repo, &head, max_text);
+    case_of(label, repo, theirs, tip, commits)
+}
+
+/// A `.mailmap` that is a symbolic link and a `CODEOWNERS` over 4 MiB (both skipped, so
+/// `docs/CODEOWNERS` is read); then a commit with a file that becomes a symbolic link, a
+/// file whose blob is missing, and an edit.
+#[unconfined]
+#[partial]
+fn odd_files() -> (MemRepo, exo_git::Oid, exo_git::Oid) {
+    let mut repo = MemRepo::new();
+    repo.time = 1_650_000_000;
+    repo.write("src/a.rs", b"fn a() {}\n");
+    repo.write("src/b.rs", b"fn b() {}\n");
+    repo.write_mode(".mailmap", b"Ada <ada@new.test> <ada@example.test>\n", 0o120000);
+    let mut big = vec![b'#'; 4 * 1024 * 1024];
+    big.extend_from_slice(b"\n* @big\n");
+    repo.write("CODEOWNERS", &big);
+    repo.write("docs/CODEOWNERS", b"* @docs\n");
+    let f1 = repo.commit_work("Files");
+    repo.write_mode("src/a.rs", b"src/b.rs", 0o120000);
+    repo.write_missing("src/gone.rs", b"fn gone() {}\n");
+    repo.write("src/b.rs", b"fn b() {\n    1\n}\n");
+    // Exactly 16 bytes: read at a limit of 16.
+    let sixteen: &[u8] = b"fn c() {}\n// 16\n";
+    assert_eq!(sixteen.len(), 16);
+    repo.write("src/c.rs", sixteen);
+    let f2 = repo.commit_work("A type change and a missing blob");
+    (repo, f1, f2)
+}
+
+/// The story at its head, one commit short of it (with the branch ahead of the index,
+/// at 16 bytes of text too, and with a parent missing), at 16 bytes of text, and with an
+/// empty index, and with a side branch off its root; random histories (a third one
+/// commit short); commits of 500 and 501 files and of 500 and 501 functions; a history
+/// over half a year with `CODEOWNERS` in three places; files
+/// the twin's `small_file` skips, a type change and a missing blob (also at 16 bytes of
+/// text); and `CODEOWNERS` at the root and in `docs/` with a `.mailmap` of exactly 4 MiB.
+#[unconfined]
+#[partial]
+fn cases() -> Vec<Case> {
+    let mut out = Vec::new();
+    let (repo, head, commits) = story();
+    out.push(case(String::from("story"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits.clone()));
+    let (mut repo, head, commits) = story();
+    // The story indexed at c4 while the branch is at c5: c5 has no row, and `HEAD` is not
+    // the indexed head.
+    repo.set_ref("refs/tags/v1", &commits[1]);
+    out.push(case(String::from("story at c4"), repo, commits[5], head, DEFAULT_MAX_TEXT_BYTES, commits.clone()));
+    let (repo, head, commits) = story();
+    out.push(case(String::from("story, 16 bytes of text"), repo, head, head, 16, commits));
+    // Past the index at 16 bytes: the query's own diff applies the limit.
+    let (repo, head, commits) = story();
+    out.push(case(String::from("story at c4, 16 bytes of text"), repo, commits[5], head, 16, commits));
+    // A parent the repository has lost: the walk from an unindexed `since` passes it.
+    let (mut repo, head, commits) = story();
+    repo.forget_commit(&commits[2]);
+    out.push(case(String::from("story at c4 without b1"), repo, commits[5], head, DEFAULT_MAX_TEXT_BYTES, commits));
+    // A side branch off the root that the index does not hold: as a `since`, it hides
+    // only the root.
+    let (mut repo, head, mut commits) = story();
+    repo.checkout(&commits[0]);
+    repo.write("side.md", b"side\n");
+    commits.push(repo.commit_work("Side"));
+    out.push(case(String::from("story with a side branch"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits));
+    // A merge whose second parent is lost.
+    let (mut repo, head, commits) = story();
+    repo.forget_commit(&commits[3]);
+    out.push(case(String::from("story at c4 without b2"), repo, commits[5], head, DEFAULT_MAX_TEXT_BYTES, commits));
+    let (repo, head, commits) = story();
+    let empty = exo_history::Index::new(DEFAULT_MAX_TEXT_BYTES, 0);
+    out.push(case_of(String::from("empty index"), repo, empty, head, commits));
+    for seed in 1..13u64 {
+        let (mut repo, head) = random_repo(seed);
+        let info = TwinSource::commit(&mut repo, &head).unwrap();
+        let mut extra = vec![head];
+        let at = if seed % 3 == 0 && !info.parents.is_empty() { info.parents[0] } else { head };
+        extra.extend(info.parents.iter().copied());
+        out.push(case(format!("random {seed}"), repo, at, head, DEFAULT_MAX_TEXT_BYTES, extra));
+    }
+    // Commits of exactly 500 changed files (whole) and 501 (cut to 500), then of one file
+    // of 500 functions (whole) and one of 501 (cut by its symbols alone).
+    let mut repo = MemRepo::new();
+    repo.time = 1_650_000_000;
+    for i in 0..500 {
+        repo.write(&format!("many/f{i:03}.rs"), format!("fn f{i}() {{}}\n").as_bytes());
+    }
+    let c1 = repo.commit_work("500 files");
+    for i in 0..501 {
+        repo.write(&format!("many/f{i:03}.rs"), format!("fn f{i}() {{\n    1\n}}\n").as_bytes());
+    }
+    let c2 = repo.commit_work("501 files");
+    let mut wide = vec![c1, c2];
+    for (name, count) in [("all", 500), ("more", 501)] {
+        let mut text = String::new();
+        for i in 0..count {
+            text.push_str(&format!("fn g{i}() {{}}\n"));
+        }
+        repo.write(&format!("many/{name}.rs"), text.as_bytes());
+        wide.push(repo.commit_work(&format!("{count} functions")));
+    }
+    let head = wide[3];
+    out.push(case(String::from("wide"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, wide));
+    // Commits 40 days apart: churn's 90 days leave the first ones out. `CODEOWNERS` in
+    // `.github/` and at the root: the first wins.
+    let mut repo = MemRepo::new();
+    let people = [("Ada", "ada@example.test"), ("Bob", "bob@old.test"), ("Cy", "cy@example.test")];
+    let mut commits = Vec::new();
+    for n in 0..6 {
+        repo.time = 1_600_000_000 + n * 40 * 86_400;
+        repo.name = String::from(people[n as usize % 3].0);
+        repo.email = String::from(people[n as usize % 3].1);
+        repo.write("src/lib.rs", format!("fn price() -> u32 {{\n    {n}\n}}\n").as_bytes());
+        if n == 2 {
+            repo.write(".github/CODEOWNERS", b"*.rs @github\n");
+            repo.write("CODEOWNERS", b"* @root\n");
+            repo.write("docs/CODEOWNERS", b"* @docs\n");
+            // A `.mailmap` whose blob is missing: none.
+            repo.write_missing(".mailmap", b"Cy <cy@new.test> <cy@example.test>\n");
+        }
+        commits.push(repo.commit_work(&format!("Commit {n}")));
+    }
+    let head = commits[5];
+    out.push(case(String::from("half a year"), repo, head, head, DEFAULT_MAX_TEXT_BYTES, commits));
+    let (repo, f1, f2) = odd_files();
+    out.push(case(String::from("odd files"), repo, f1, f2, DEFAULT_MAX_TEXT_BYTES, vec![f1, f2]));
+    // Past the index at 16 bytes: `src/b.rs` grows past the limit, so the query's own
+    // diff must leave its lines out.
+    let (repo, f1, f2) = odd_files();
+    out.push(case(String::from("odd files, 16 bytes of text"), repo, f1, f2, 16, vec![f1, f2]));
+    // `CODEOWNERS` at the root and in `docs/`: the root wins. A `.mailmap` of exactly
+    // `SMALL_FILE_MAX_BYTES`: read.
+    let mut repo = MemRepo::new();
+    repo.time = 1_660_000_000;
+    let mut mailmap = b"Bob Builder <bob@new.test> <bob@old.test>\n".to_vec();
+    while mailmap.len() < 4 * 1024 * 1024 - 1 {
+        mailmap.push(b'#');
+    }
+    mailmap.push(b'\n');
+    assert_eq!(mailmap.len() as u64, crate::repository::SMALL_FILE_MAX_BYTES);
+    repo.write(".mailmap", &mailmap);
+    repo.write("CODEOWNERS", b"* @root\n");
+    repo.write("docs/CODEOWNERS", b"* @docs\n");
+    let r1 = repo.commit_work("Owners");
+    repo.name = String::from("Bob");
+    repo.email = String::from("bob@old.test");
+    repo.write("src/a.rs", b"fn a() {}\n");
+    let r2 = repo.commit_work("Bob's file");
+    out.push(case(String::from("root owners"), repo, r2, r2, DEFAULT_MAX_TEXT_BYTES, vec![r1, r2]));
+    out
+}
+
+// ---- Comparing answers
+
+#[unconfined]
+#[partial]
+fn same_error(ours: &Error, theirs: &exo_history::Error, what: &str) {
+    assert_eq!(ours.code(), theirs.code(), "{what}: {}", theirs.message());
+    assert_eq!(ours.message(), theirs.message(), "{what}");
+    if let (Error::Invalid { field, .. }, exo_history::Error::Invalid { field: twin_field, .. }) = (ours, theirs) {
+        assert_eq!(field, twin_field, "{what}");
+    }
+}
+
+/// Both `Ok`, compared by `same`, or both `Err` alike. Returns whether they were `Ok`.
+#[unconfined]
+#[partial]
+fn same_result<A, B>(ours: &Result<A>, theirs: &exo_history::Result<B>, what: &str, same: impl Fn(&A, &B, &str)) -> bool {
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            same(a, b, what);
+            true
+        }
+        (Err(a), Err(b)) => {
+            same_error(a, b, what);
+            false
+        }
+        (Ok(_), Err(b)) => panic!("{what}: the twin says {}: {}", b.code(), b.message()),
+        (Err(a), Ok(_)) => panic!("{what}: this crate says {}: {}", a.code(), a.message()),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn hexes(oids: &[Oid]) -> Vec<String> {
+    oids.iter().map(|o| o.to_hex()).collect()
+}
+
+#[unconfined]
+#[partial]
+fn twin_hexes(oids: &[exo_git::Oid]) -> Vec<String> {
+    oids.iter().map(|o| o.to_hex()).collect()
+}
+
+#[unconfined]
+#[partial]
+fn same_commit(ours: &Commit, theirs: &exo_history::query::Commit, what: &str) {
+    assert_eq!(ours.oid.to_hex(), theirs.oid.to_hex(), "{what}");
+    let what = format!("{what}, commit {}", theirs.oid);
+    assert_eq!(ours.time, theirs.time, "{what}");
+    assert_eq!(ours.subject, theirs.subject, "{what}");
+    assert_eq!(ours.author, theirs.author, "{what}");
+    assert_eq!(ours.parents.as_ref().map(|p| hexes(p)), theirs.parents.as_ref().map(|p| twin_hexes(p)), "{what}");
+    assert_eq!(ours.body, theirs.body, "{what}");
+    let files = |f: &Vec<FileChange>| -> Vec<(String, &'static str, Option<u64>, Option<u64>)> {
+        f.iter().map(|c| (c.path.clone(), c.status.letter(), c.added, c.deleted)).collect()
+    };
+    let twin_files = |f: &Vec<exo_history::query::FileChange>| -> Vec<(String, &'static str, Option<u64>, Option<u64>)> {
+        f.iter().map(|c| (c.path.clone(), c.status.letter(), c.added, c.deleted)).collect()
+    };
+    assert_eq!(ours.files.as_ref().map(files), theirs.files.as_ref().map(twin_files), "{what}");
+    let symbols = |s: &Vec<SymbolTouch>| -> Vec<(String, String, &'static str)> {
+        s.iter().map(|t| (t.path.clone(), t.symbol.clone(), t.touch.letter())).collect()
+    };
+    let twin_symbols = |s: &Vec<exo_history::query::SymbolTouch>| -> Vec<(String, String, &'static str)> {
+        s.iter().map(|t| (t.path.clone(), t.symbol.clone(), t.touch.letter())).collect()
+    };
+    assert_eq!(ours.symbols.as_ref().map(symbols), theirs.symbols.as_ref().map(twin_symbols), "{what}");
+    let contrib = |c: &Vec<Contrib>| -> Vec<(u8, Option<String>, Option<String>, Option<String>, String, u8)> {
+        c.iter().map(|x| (x.kind.code(), x.name.clone(), x.tool.clone(), x.model.clone(), String::from(x.signal), x.tier)).collect()
+    };
+    let twin_contrib =
+        |c: &Vec<exo_history::query::Contrib>| -> Vec<(u8, Option<String>, Option<String>, Option<String>, String, u8)> {
+            c.iter()
+                .map(|x| (x.kind.code(), x.name.clone(), x.tool.clone(), x.model.clone(), String::from(x.signal), x.tier))
+                .collect()
+        };
+    assert_eq!(ours.contrib.as_ref().map(contrib), theirs.contrib.as_ref().map(twin_contrib), "{what}");
+    assert_eq!(ours.cut, theirs.cut, "{what}");
+}
+
+#[unconfined]
+#[partial]
+fn same_commits(ours: &Vec<Commit>, theirs: &Vec<exo_history::query::Commit>, what: &str) {
+    assert_eq!(ours.len(), theirs.len(), "{what}: {:?} against {:?}", hexes(&ours.iter().map(|c| c.oid).collect::<Vec<_>>()), twin_hexes(&theirs.iter().map(|c| c.oid).collect::<Vec<_>>()));
+    for (a, b) in ours.iter().zip(theirs.iter()) {
+        same_commit(a, b, what);
+    }
+}
+
+#[unconfined]
+#[partial]
+fn same_signals(ours: &Signals, theirs: &exo_history::query::Signals, what: &str) {
+    assert_eq!((ours.commits, ours.with_signal), (theirs.commits, theirs.with_signal), "{what}");
+}
+
+/// The same query on both sides.
+#[derive(Clone)]
+struct Ask {
+    path: Option<String>,
+    symbol: Option<String>,
+    since: Option<exo_git::Oid>,
+    until: Option<exo_git::Oid>,
+    first_parent: bool,
+    author: Option<(Option<String>, Option<u8>, Option<String>, Option<String>, Option<String>, Option<String>)>,
+    group_by: Option<String>,
+    limit: usize,
+    detailed: bool,
+}
+
+/// What a failing assertion prints about a query.
+#[unconfined]
+#[partial]
+fn describe(ask: &Ask) -> String {
+    format!(
+        "path {:?} symbol {:?} since {:?} until {:?} first_parent {} author {:?} group_by {:?} limit {} detailed {}",
+        ask.path,
+        ask.symbol,
+        ask.since.map(|o| o.to_hex()),
+        ask.until.map(|o| o.to_hex()),
+        ask.first_parent,
+        ask.author,
+        ask.group_by,
+        ask.limit,
+        ask.detailed
+    )
+}
+
+#[unconfined]
+#[partial]
+fn ours_query(ask: &Ask) -> HistoryQuery {
+    let mut q = HistoryQuery::new();
+    q.path = ask.path.clone();
+    q.symbol = ask.symbol.clone();
+    q.since = ask.since.as_ref().map(ours_oid);
+    q.until = ask.until.as_ref().map(ours_oid);
+    q.first_parent = ask.first_parent;
+    q.author = ask.author.as_ref().map(|a| AuthorFilter {
+        person: a.0.clone(),
+        kind: a.1.map(|k| AuthorKind::from_code(k).unwrap()),
+        agent: a.2.clone(),
+        model: a.3.clone(),
+        id: a.4.clone(),
+        principal: a.5.clone(),
+    });
+    q.group_by = ask.group_by.clone();
+    q.limit = ask.limit;
+    q.detailed = ask.detailed;
+    q
+}
+
+#[unconfined]
+#[partial]
+fn twin_query(ask: &Ask) -> exo_history::HistoryQuery {
+    exo_history::HistoryQuery {
+        path: ask.path.clone(),
+        symbol: ask.symbol.clone(),
+        lines: None,
+        since: ask.since,
+        until: ask.until,
+        first_parent: ask.first_parent,
+        author: ask.author.as_ref().map(|a| exo_history::query::AuthorFilter {
+            person: a.0.clone(),
+            kind: a.1.map(|k| exo_history::contrib::AuthorKind::from_code(k).unwrap()),
+            agent: a.2.clone(),
+            model: a.3.clone(),
+            id: a.4.clone(),
+            principal: a.5.clone(),
+        }),
+        group_by: ask.group_by.clone(),
+        limit: ask.limit,
+        detailed: ask.detailed,
+    }
+}
+
+const ASK_PATHS: [Option<&str>; 10] = [
+    None,
+    Some("src/**"),
+    Some("src/lib.rs"),
+    Some("*.rs"),
+    Some("README.md"),
+    Some("docs/**"),
+    Some("nothing/here"),
+    Some("**/*.py"),
+    Some("many/f00*.rs"),
+    Some("src/net.rs"),
+];
+const ASK_SYMBOLS: [Option<&str>; 5] = [None, Some("price"), Some("fetch"), Some("round"), Some("nope")];
+
+#[unconfined]
+#[partial]
+fn random_ask(rng: &mut Rng, commits: &[exo_git::Oid]) -> Ask {
+    let pick = |rng: &mut Rng| -> Option<exo_git::Oid> {
+        if commits.is_empty() || rng.below(3) != 0 {
+            None
+        } else if rng.below(10) == 0 {
+            // One no repository holds: `not_found`.
+            Some(nowhere())
+        } else {
+            Some(commits[rng.below(commits.len())])
+        }
+    };
+    let author = if rng.below(3) == 0 {
+        let persons = [None, Some("Bob Builder"), Some("ada@example.test"), Some("Bob Builder <bob@new.test>"), Some("  ADA  "), Some("bob@old.test")];
+        let tools = [None, Some("claude"), Some("codex"), Some("Copilot"), Some("aider")];
+        let models = [None, Some("m-1"), Some("gpt-4o"), Some("claude-sonnet")];
+        Some((
+            persons[rng.below(persons.len())].map(String::from),
+            if rng.below(3) == 0 { Some(rng.below(4) as u8) } else { None },
+            tools[rng.below(tools.len())].map(String::from),
+            models[rng.below(models.len())].map(String::from),
+            if rng.below(15) == 0 { Some(String::from("x")) } else { None },
+            if rng.below(15) == 0 { Some(String::from("p")) } else { None },
+        ))
+    } else {
+        None
+    };
+    let groups = [None, Some("repo"), Some("path"), Some("author"), Some("month"), Some("kind"), Some("week")];
+    Ask {
+        path: ASK_PATHS[rng.below(ASK_PATHS.len())].map(String::from),
+        symbol: if rng.below(3) == 0 { ASK_SYMBOLS[rng.below(ASK_SYMBOLS.len())].map(String::from) } else { None },
+        since: pick(rng),
+        until: pick(rng),
+        first_parent: rng.below(2) == 0,
+        author,
+        group_by: groups[rng.below(groups.len())].map(String::from),
+        limit: [0, 1, 2, 3, 100][rng.below(5)],
+        detailed: rng.below(2) == 0,
+    }
+}
+
+/// Runs `f` with both views of a case.
+#[unconfined]
+#[partial]
+fn with_views<T>(
+    c: &mut Case,
+    f: impl FnOnce(&mut View<'_, Twin<'_>>, &mut exo_history::View<'_, MemRepo>) -> T,
+) -> T {
+    let lookup = Lookup::new(&c.ours.graph);
+    let symbols = SymbolLookup::new(&c.ours);
+    let twin_lookup = exo_history::Lookup::new(&c.theirs);
+    let mut ours_repo = Twin { mem: &mut c.repo, shuffle: Rng(0x7368_7566) };
+    let mut ours = View { index: &c.ours, lookup: &lookup, symbols: &symbols, repo: &mut ours_repo, repo_id: REPO_ID, ref_name: REF_NAME };
+    let mut theirs = exo_history::View {
+        index: &c.theirs,
+        lookup: &twin_lookup,
+        source: &mut c.twin_repo,
+        repo_id: REPO_ID,
+        ref_name: REF_NAME,
+    };
+    f(&mut ours, &mut theirs)
+}
+
+/// What the comparisons met, so that a test can tell they reached what they are for.
+#[derive(Default, Debug)]
+struct Seen {
+    whens: usize,
+    /// `resolve_when` answers by kind: a commit id, a ref, a date.
+    when_commits: usize,
+    when_refs: usize,
+    when_dates: usize,
+    /// `log` with a limit above 0, answered or refused.
+    answered: usize,
+    refused: usize,
+    /// `activity` answered with at least one group, or refused.
+    groups: usize,
+    activity_refused: usize,
+    pages: usize,
+    path_merges: usize,
+    expired: usize,
+    cut: usize,
+    symbols_cut: usize,
+    unindexed: usize,
+    detailed_unindexed: usize,
+    owners: usize,
+    owner_labels: Vec<String>,
+    /// Non-empty `log` pages whose `since` is a commit the index has no row for.
+    side_since_pages: usize,
+    churned_out: usize,
+}
+
+/// Inputs to `resolve_when`: every commit's id in five forms, every indexed commit's time,
+/// the second either side and its day, refs and junk.
+#[unconfined]
+#[partial]
+fn when_inputs(commits: &[exo_git::Oid], index: &exo_history::Index) -> Vec<String> {
+    let mut inputs: Vec<String> = Vec::new();
+    for oid in commits {
+        let hex = oid.to_hex();
+        inputs.push(hex.clone());
+        inputs.push(String::from(&hex[..7]));
+        inputs.push(String::from(&hex[..6]));
+        inputs.push(hex.to_uppercase());
+        inputs.push(format!("  {hex}  "));
+    }
+    for row in index.commits.iter() {
+        let t = row.commit_time;
+        inputs.push(crate::when::format_rfc3339(t));
+        inputs.push(crate::when::format_rfc3339(t - 1));
+        inputs.push(crate::when::format_rfc3339(t + 1));
+        inputs.push(String::from(&crate::when::format_rfc3339(t)[..10]));
+    }
+    for text in [
+        "HEAD", "main", "refs/heads/main", "heads/main", "refs/main", "v1", "refs/tags/v1", "tags/v1", "nope", "", "   ",
+        "1999-01-01", "2999-12-31", "2023-02-30", "1234567", "\"quoted\"\n", "é",
+    ] {
+        inputs.push(String::from(text));
+    }
+    inputs
+}
+
+#[unconfined]
+#[partial]
+fn check_whens<R: Repository, S: TwinSource>(
+    ours: &mut View<'_, R>,
+    theirs: &mut exo_history::View<'_, S>,
+    inputs: &[String],
+    label: &str,
+    seen: &mut Seen,
+) {
+    for input in inputs {
+        for (bound, twin_bound) in [
+            (WhenBound::Upper, exo_history::query::WhenBound::Upper),
+            (WhenBound::Lower, exo_history::query::WhenBound::Lower),
+        ] {
+            let a = resolve_when(ours, input, bound);
+            let b = exo_history::query::resolve_when(theirs, input, twin_bound);
+            same_result(&a, &b, &format!("{label}: when {input:?}"), |a, b, what| {
+                assert_eq!(a.input, b.input, "{what}");
+                assert_eq!(a.as_.as_str(), b.as_.as_str(), "{what}");
+                assert_eq!(a.ref_name, b.ref_name, "{what}");
+                assert_eq!(a.commit.to_hex(), b.commit.to_hex(), "{what}");
+                assert_eq!(a.commit_time, b.commit_time, "{what}");
+            });
+            seen.whens += 1;
+            if let Ok(b) = &b {
+                match b.as_.as_str() {
+                    "commit" => seen.when_commits += 1,
+                    "ref" => seen.when_refs += 1,
+                    _ => seen.when_dates += 1,
+                }
+            }
+        }
+    }
+}
+
+/// `log` (with up to four cursors from its page and `cursor`), `signals`,
+/// `activity_tallies` and `activity` of one query on both sides.
+#[unconfined]
+#[partial]
+fn check_ask<R: Repository, S: TwinSource>(
+    ours: &mut View<'_, R>,
+    theirs: &mut exo_history::View<'_, S>,
+    ask: &Ask,
+    cursor: &exo_git::Oid,
+    label: &str,
+    seen: &mut Seen,
+) {
+    let (q, tq) = (ours_query(ask), twin_query(ask));
+    let what = format!("{label}: {}", describe(ask));
+    let a = log(ours, &q, None);
+    let b = exo_history::query::log(theirs, &tq, None);
+    let answered = same_result(&a, &b, &format!("log {what}"), same_commits);
+    if ask.limit == 0 {
+        // Answered before any walk.
+    } else if answered {
+        seen.answered += 1;
+        if let Ok(page) = &b {
+            if !page.is_empty() {
+                seen.pages += 1;
+            }
+            if let Some(since) = &ask.since {
+                if !page.is_empty() && *since != nowhere() && theirs.index.commit_seq(since).is_none() {
+                    seen.side_since_pages += 1;
+                }
+            }
+            // A merge a path filter kept off the first-parent chain.
+            if ask.path.is_some() && !ask.first_parent {
+                for c in page {
+                    if c.parents.as_ref().map(|p| p.len()).unwrap_or(0) > 1 {
+                        seen.path_merges += 1;
+                    }
+                }
+            }
+            for after in page.iter().take(4) {
+                let a = log(ours, &q, Some(&ours_oid(&after.oid)));
+                let b = exo_history::query::log(theirs, &tq, Some(&after.oid));
+                same_result(&a, &b, &format!("log after {} {what}", after.oid), same_commits);
+            }
+        }
+    } else {
+        seen.refused += 1;
+    }
+    let a = log(ours, &q, Some(&ours_oid(cursor)));
+    let b = exo_history::query::log(theirs, &tq, Some(cursor));
+    same_result(&a, &b, &format!("log after {cursor} {what}"), same_commits);
+    if let Err(e) = &b {
+        if e.code() == "cursor_expired" {
+            seen.expired += 1;
+        }
+    }
+    let a = signals(ours, &q);
+    let b = exo_history::query::signals(theirs, &tq);
+    same_result(&a, &b, &format!("signals {what}"), same_signals);
+    let a = activity_tallies(ours, &q);
+    let b = exo_history::query::activity_tallies(theirs, &tq);
+    same_result(&a, &b, &format!("tallies {what}"), |a, b, what| {
+        assert_eq!(a.0.len(), b.0.len(), "{what}");
+        for (x, y) in a.0.iter().zip(b.0.iter()) {
+            assert_eq!((&x.key, x.commits, x.added, x.deleted, &x.authors), (&y.key, y.commits, y.added, y.deleted, &y.authors), "{what}");
+        }
+        assert_eq!(a.1.as_ref().map(|s| (s.commits, s.with_signal)), b.1.as_ref().map(|s| (s.commits, s.with_signal)), "{what}");
+    });
+    let a = activity(ours, &q);
+    let b = exo_history::query::activity(theirs, &tq);
+    same_result(&a, &b, &format!("activity {what}"), |a, b, what| {
+        let ours: Vec<(String, u64, u64, u64, u64)> = a.0.iter().map(|g| (g.key.clone(), g.commits, g.added, g.deleted, g.authors)).collect();
+        let theirs: Vec<(String, u64, u64, u64, u64)> = b.0.iter().map(|g| (g.key.clone(), g.commits, g.added, g.deleted, g.authors)).collect();
+        assert_eq!(ours, theirs, "{what}");
+        assert_eq!(a.1.as_ref().map(|s| (s.commits, s.with_signal)), b.1.as_ref().map(|s| (s.commits, s.with_signal)), "{what}");
+    });
+    match &b {
+        Ok((groups, _)) => {
+            if !groups.is_empty() {
+                seen.groups += 1;
+            }
+        }
+        Err(_) => seen.activity_refused += 1,
+    }
+}
+
+/// `commit` of each id in `asked` both ways, bounded and without detail; `churn` of five
+/// paths; `owners`; `author_keys` of the indexed commits and of every id asked.
+#[unconfined]
+#[partial]
+fn check_commits<R: Repository, S: TwinSource>(
+    ours: &mut View<'_, R>,
+    theirs: &mut exo_history::View<'_, S>,
+    asked: &[exo_git::Oid],
+    label: &str,
+    seen: &mut Seen,
+) {
+    let indexed: Vec<exo_git::Oid> = theirs.index.commits.iter().map(|r| r.oid).collect();
+    for oid in asked {
+        let in_index = indexed.contains(oid);
+        if !in_index {
+            seen.unindexed += 1;
+        }
+        for detailed in [false, true] {
+            let a = commit(ours, &ours_oid(oid), detailed);
+            let b = exo_history::query::commit(theirs, oid, detailed);
+            same_result(&a, &b, &format!("{label}: commit {oid} {detailed}"), same_commit);
+            if let (Ok(mut a), Ok(mut b)) = (a, b) {
+                if detailed && !in_index && !indexed.is_empty() {
+                    seen.detailed_unindexed += 1;
+                }
+                bound_detail(&mut a);
+                exo_history::query::bound_detail(&mut b);
+                same_commit(&a, &b, &format!("{label}: bounded {oid}"));
+                if b.cut && b.files.as_ref().map(|f| f.len()) == Some(DETAIL_MAX_FILES) {
+                    seen.cut += 1;
+                }
+                if b.cut && b.symbols.as_ref().map(|f| f.len()) == Some(DETAIL_MAX_SYMBOLS) {
+                    if b.files.as_ref().map(|f| f.len()) == Some(1) {
+                        seen.symbols_cut += 1;
+                    }
+                }
+                without_detail(&mut a);
+                exo_history::query::without_detail(&mut b);
+                same_commit(&a, &b, &format!("{label}: without detail {oid}"));
+            }
+        }
+    }
+    let mut all = Vec::new();
+    for path in [None, Some("src/**"), Some("*.md"), Some("many/**"), Some("nothing")] {
+        let a = churn(ours, path);
+        let b = exo_history::query::churn(theirs, path);
+        same_result(&a, &b, &format!("{label}: churn {path:?}"), |a, b, what| {
+            assert_eq!((a.days, a.commits, a.authors), (b.days, b.commits, b.authors), "{what}");
+        });
+        if path.is_none() {
+            all.push(b);
+        }
+    }
+    // Churn that leaves commits of the chain out: the window, not the history, bounds it.
+    if let Some(Ok(b)) = all.first() {
+        if (b.commits as usize) < theirs.index.chain.len() {
+            seen.churned_out += 1;
+        }
+    }
+    let a = owners(ours);
+    let b = exo_history::query::owners(theirs);
+    same_result(&a, &b, &format!("{label}: owners"), |a, b, what| {
+        assert_eq!(a.len(), b.len(), "{what}");
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert_eq!((x.line, &x.pattern, &x.owners), (y.line, &y.pattern, &y.owners), "{what}");
+        }
+    });
+    if let Ok(lines) = &b {
+        if !lines.is_empty() {
+            seen.owners += 1;
+            seen.owner_labels.push(String::from(label));
+        }
+    }
+    let ours_ids: Vec<Oid> = indexed.iter().map(ours_oid).collect();
+    let a = author_keys(ours, &ours_ids);
+    let b = exo_history::query::author_keys(theirs, &indexed);
+    same_result(&a, &b, &format!("{label}: author keys"), |a, b, what| assert_eq!(a, b, "{what}"));
+    let ours_ids: Vec<Oid> = asked.iter().map(ours_oid).collect();
+    let a = author_keys(ours, &ours_ids);
+    let b = exo_history::query::author_keys(theirs, asked);
+    same_result(&a, &b, &format!("{label}: author keys of every id"), |a, b, what| assert_eq!(a, b, "{what}"));
+}
+
+// ---- Tests
+
+#[test]
+#[partial]
+#[unconfined]
+fn whens_resolve_as_the_twins_do() {
+    let mut seen = Seen::default();
+    for mut c in cases() {
+        let label = c.label.clone();
+        let inputs = when_inputs(&c.commits, &c.theirs);
+        with_views(&mut c, |ours, theirs| check_whens(ours, theirs, &inputs, &label, &mut seen));
+    }
+    assert!(seen.whens > 2_000 && seen.when_commits > 500 && seen.when_refs > 50 && seen.when_dates > 500, "{seen:?}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn logs_signals_and_activity_are_the_twins() {
+    let mut rng = Rng(0x6c6f_6721);
+    let mut seen = Seen::default();
+    for mut c in cases() {
+        let label = c.label.clone();
+        let commits = c.commits.clone();
+        let rounds = if label == "wide" { 30 } else { 200 };
+        for _ in 0..rounds {
+            let ask = random_ask(&mut rng, &commits);
+            let cursor = if rng.below(8) == 0 { nowhere() } else { commits[rng.below(commits.len())] };
+            with_views(&mut c, |ours, theirs| check_ask(ours, theirs, &ask, &cursor, &label, &mut seen));
+        }
+    }
+    assert!(seen.answered > 1_000 && seen.refused > 100 && seen.pages > 500 && seen.expired > 100, "{seen:?}");
+    assert!(seen.path_merges >= 5 && seen.side_since_pages > 5, "{seen:?}");
+    assert!(seen.groups > 300 && seen.activity_refused > 500, "{seen:?}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn commits_churn_owners_and_author_keys_are_the_twins() {
+    let mut seen = Seen::default();
+    for mut c in cases() {
+        let label = c.label.clone();
+        let mut asked = c.commits.clone();
+        asked.push(nowhere());
+        with_views(&mut c, |ours, theirs| check_commits(ours, theirs, &asked, &label, &mut seen));
+    }
+    assert!(seen.cut > 0 && seen.symbols_cut > 0, "commits of 501 files and of 501 symbols are cut to 500: {seen:?}");
+    assert!(seen.detailed_unindexed >= 8, "{seen:?}");
+    assert!(seen.owners > 3 && seen.churned_out > 0, "{seen:?}");
+    for label in ["half a year", "odd files", "odd files, 16 bytes of text", "root owners"] {
+        assert!(seen.owner_labels.iter().any(|l| l == label), "owners of {label}: {seen:?}");
+    }
+}
+
+// ---- A repository on disk, read by `GitRepository` and by the twin's `RepoSource`
+
+/// Writes the tree of `files` (`(path, mode, bytes)`) into the bare repository at `dir`,
+/// with git's order of entries (a directory sorts as its name and `/`).
+#[unconfined]
+#[partial]
+fn write_tree(dir: &std::path::Path, files: &[(&str, u32, &[u8])]) -> exo_git::Oid {
+    let mut entries: Vec<(Vec<u8>, String, String, exo_git::Oid)> = Vec::new();
+    let mut subdirs: Vec<String> = Vec::new();
+    for (path, mode, bytes) in files {
+        match path.split_once('/') {
+            None => {
+                let id = write_object(dir, exo_git::Kind::Blob, bytes);
+                entries.push((path.as_bytes().to_vec(), format!("{mode:o}"), String::from(*path), id));
+            }
+            Some((first, _)) => {
+                if !subdirs.iter().any(|s| s == first) {
+                    subdirs.push(String::from(first));
+                }
+            }
+        }
+    }
+    for sub in subdirs {
+        let prefix = format!("{sub}/");
+        let inner: Vec<(&str, u32, &[u8])> =
+            files.iter().filter_map(|(p, m, b)| p.strip_prefix(prefix.as_str()).map(|rest| (rest, *m, *b))).collect();
+        let id = write_tree(dir, &inner);
+        let mut key = sub.as_bytes().to_vec();
+        key.push(b'/');
+        entries.push((key, String::from("40000"), sub, id));
+    }
+    entries.sort();
+    let mut body = Vec::new();
+    for (_, mode, name, id) in entries {
+        body.extend_from_slice(format!("{mode} {name}\0").as_bytes());
+        body.extend_from_slice(id.as_bytes());
+    }
+    write_object(dir, exo_git::Kind::Tree, &body)
+}
+
+#[unconfined]
+#[partial]
+fn write_commit_by(
+    dir: &std::path::Path,
+    files: &[(&str, u32, &[u8])],
+    parents: &[exo_git::Oid],
+    who: (&str, &str),
+    time: i64,
+    message: &str,
+) -> exo_git::Oid {
+    let tree = write_tree(dir, files);
+    let mut text = format!("tree {tree}\n");
+    for p in parents {
+        text.push_str(&format!("parent {p}\n"));
+    }
+    text.push_str(&format!("author {} <{}> {} +0000\n", who.0, who.1, time - 7));
+    text.push_str(&format!("committer {} <{}> {time} +0000\n\n{message}", who.0, who.1));
+    write_object(dir, exo_git::Kind::Commit, text.as_bytes())
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn queries_over_git_on_disk_are_the_twins() {
+    let dir = std::env::temp_dir().join(format!("exo_history_rt-queries-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("objects/pack")).unwrap();
+    std::fs::create_dir_all(dir.join("refs/heads")).unwrap();
+    std::fs::create_dir_all(dir.join("refs/tags")).unwrap();
+    std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    const F: u32 = 0o100644;
+    let ada = ("Ada", "ada@example.test");
+    let bob = ("Bob", "bob@old.test");
+    let lib1: &[u8] = b"fn price() -> u32 {\n    1\n}\n";
+    let lib2: &[u8] = b"fn price() -> u32 {\n    2\n}\n\nfn round(x: u32) -> u32 {\n    x\n}\n";
+    let net1: &[u8] = b"fn fetch() {\n}\n";
+    let net2: &[u8] = b"fn fetch() {\n    retry();\n}\n\nfn retry() {\n}\n";
+    let owners: &[u8] = b"*.rs @ada\nsrc/net.rs @bob @ada\n";
+    let mailmap: &[u8] = b"Bob Builder <bob@new.test> <bob@old.test>\n";
+    // Half a year from the first commit to the last, so churn's window leaves some out.
+    let c1 = write_commit_by(&dir, &[("src/lib.rs", F, lib1), ("README.md", F, b"# Shop\n")], &[], ada, 1_686_000_000, "Initial import\n\nThe first files.\n");
+    let c2 = write_commit_by(
+        &dir,
+        &[("src/lib.rs", F, lib2), ("README.md", F, b"# Shop\n")],
+        &[c1],
+        ada,
+        1_700_000_000,
+        "Add rounding\n\nCo-authored-by: Claude <noreply@anthropic.com>\n",
+    );
+    let b1 = write_commit_by(&dir, &[("src/lib.rs", F, lib1), ("README.md", F, b"# Shop\n"), ("src/net.rs", F, net1)], &[c1], bob, 1_700_000_030, "Add the fetcher\n");
+    let b2 = write_commit_by(&dir, &[("src/lib.rs", F, lib1), ("README.md", F, b"# Shop\n"), ("src/net.rs", F, net2)], &[b1], bob, 1_700_000_200, "Retry fetches\n");
+    let c3 = write_commit_by(&dir, &[("src/lib.rs", F, lib2), ("README.md", F, b"# Shop\n"), ("src/net.rs", F, net2)], &[c2, b2], ada, 1_700_000_300, "Merge branch 'net'\n");
+    let c4 = write_commit_by(
+        &dir,
+        &[("src/lib.rs", F, lib2), ("src/net.rs", F, net2), (".mailmap", F, mailmap), (".github/CODEOWNERS", F, owners), ("CODEOWNERS", F, b"* @root\n")],
+        &[c3],
+        ada,
+        1_702_000_000,
+        "Drop the readme; add owners\n",
+    );
+    let c5 = write_commit_by(
+        &dir,
+        &[
+            ("src/lib.rs", 0o100755, lib2),
+            ("src/net.rs", F, net2),
+            (".mailmap", F, mailmap),
+            (".github/CODEOWNERS", F, owners),
+            ("CODEOWNERS", F, b"* @root\n"),
+            ("logo.bin", F, b"\x89PNG\x00\x01"),
+        ],
+        &[c4],
+        bob,
+        1_702_000_060,
+        "Add a logo\n\nAssisted-by: Copilot:gpt-4o\n",
+    );
+    // Past the index: a file that becomes a symbolic link, and an edit.
+    let c6 = write_commit_by(
+        &dir,
+        &[
+            ("src/lib.rs", 0o100755, lib1),
+            ("src/net.rs", 0o120000, b"lib.rs"),
+            (".mailmap", F, mailmap),
+            (".github/CODEOWNERS", F, owners),
+            ("CODEOWNERS", F, b"* @root\n"),
+            ("logo.bin", F, b"\x89PNG\x00\x01"),
+        ],
+        &[c5],
+        ada,
+        1_702_000_120,
+        "Link the fetcher\n",
+    );
+    // A branch the indexed head does not reach, and a shallow commit whose parent the
+    // repository lacks.
+    let side = write_commit_by(&dir, &[("src/lib.rs", F, lib1), ("side.md", F, b"side\n")], &[b1], bob, 1_700_000_100, "Side\n");
+    let gone = exo_git::hash_object(exo_git::Kind::Commit, b"not in this repository");
+    let shallow = write_commit_by(&dir, &[("src/lib.rs", F, lib2)], &[gone], ada, 1_700_000_050, "Shallow\n");
+    std::fs::write(dir.join("refs/heads/main"), format!("{c6}\n")).unwrap();
+    std::fs::write(dir.join("refs/tags/v1"), format!("{c2}\n")).unwrap();
+    let commits = vec![c1, c2, b1, b2, c3, c4, c5, c6, side, shallow];
+    // Two commits whose ids share their first seven hex digits: that prefix is ambiguous.
+    let mut by_prefix: std::collections::HashMap<String, Vec<u8>> = std::collections::HashMap::new();
+    let mut shared = String::new();
+    let tree = write_tree(&dir, &[]);
+    for i in 0..2_000_000u32 {
+        let text = format!("tree {tree}\nauthor A <a@example.test> 1 +0000\ncommitter A <a@example.test> 1 +0000\n\nprobe {i}\n");
+        let id = exo_git::hash_object(exo_git::Kind::Commit, text.as_bytes());
+        let prefix = String::from(&id.to_hex()[..7]);
+        if let Some(other) = by_prefix.get(&prefix) {
+            write_object(&dir, exo_git::Kind::Commit, other);
+            write_object(&dir, exo_git::Kind::Commit, text.as_bytes());
+            shared = prefix;
+            break;
+        }
+        by_prefix.insert(prefix, text.into_bytes());
+    }
+    assert_eq!(shared.len(), 7);
+
+    let mut repo = exo_git::Repo::open(&dir).unwrap();
+    let mut ours_repo = exo_git_rt::Repo::open(&dir).unwrap();
+    let theirs_index = {
+        let mut source = exo_history::RepoSource::new(&mut repo);
+        exo_history::build(&mut source, &mut exo_history::SyntaxExtractor, &c5, DEFAULT_MAX_TEXT_BYTES).unwrap().0
+    };
+    assert_eq!(theirs_index.commits.len(), 7);
+    let ours_index = decode(&exo_history::encode(&theirs_index).unwrap()).unwrap();
+    let lookup = Lookup::new(&ours_index.graph);
+    let symbols = SymbolLookup::new(&ours_index);
+    let twin_lookup = exo_history::Lookup::new(&theirs_index);
+    let mut git_repo = GitRepository::new(&mut ours_repo);
+    let mut twin_source = exo_history::RepoSource::new(&mut repo);
+    let mut ours = View { index: &ours_index, lookup: &lookup, symbols: &symbols, repo: &mut git_repo, repo_id: REPO_ID, ref_name: REF_NAME };
+    let mut theirs = exo_history::View {
+        index: &theirs_index,
+        lookup: &twin_lookup,
+        source: &mut twin_source,
+        repo_id: REPO_ID,
+        ref_name: REF_NAME,
+    };
+    let mut seen = Seen::default();
+    let mut inputs = when_inputs(&commits, &theirs_index);
+    inputs.push(shared.clone());
+    inputs.push(shared.to_uppercase());
+    check_whens(&mut ours, &mut theirs, &inputs, "disk", &mut seen);
+    assert!(seen.when_commits > 50 && seen.when_refs >= 4 && seen.when_dates > 20, "{seen:?}");
+    // The shared prefix names two objects, so no commit: an error on both sides.
+    assert!(exo_history::query::resolve_when(&mut theirs, &shared, exo_history::query::WhenBound::Upper).is_err());
+    assert!(theirs_index.touches.len() > 0, "the disk index has symbol touches");
+    let mut rng = Rng(0x6469_736b);
+    for _ in 0..300 {
+        let ask = random_ask(&mut rng, &commits);
+        let cursor = if rng.below(8) == 0 { nowhere() } else { commits[rng.below(commits.len())] };
+        check_ask(&mut ours, &mut theirs, &ask, &cursor, "disk", &mut seen);
+    }
+    let mut asked = commits.clone();
+    asked.push(nowhere());
+    check_commits(&mut ours, &mut theirs, &asked, "disk", &mut seen);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(seen.whens > 100 && seen.answered > 100 && seen.refused > 10 && seen.pages > 30, "{seen:?}");
+    assert!(seen.detailed_unindexed >= 2 && seen.owners == 1 && seen.churned_out == 1 && seen.side_since_pages > 0, "{seen:?}");
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn subjects_and_bodies_are_the_twins() {
+    let mut rng = Rng(0x626f_6479);
+    let pieces = ["a", " ", "\n", "\r\n", "\r", "\t", "Fix", "é", "  \n\n", "Trailer: x"];
+    let mut messages: Vec<String> = vec![
+        String::from("Fix the cache  \n\nBody\n"),
+        String::from("Fix the cache  \n\nBody\n\nTrailer: x\n\n"),
+        String::new(),
+        String::from("one line"),
+        String::from("a\r\nb"),
+        String::from("a\r\n\r\nb\r\n"),
+        String::from("\nsecond"),
+    ];
+    for _ in 0..3_000 {
+        let mut m = String::new();
+        for _ in 0..rng.below(10) {
+            m.push_str(pieces[rng.below(pieces.len())]);
+        }
+        messages.push(m);
+    }
+    for m in &messages {
+        assert_eq!(subject_of(m), exo_history::source::subject_of(m), "{m:?}");
+        assert_eq!(body_of(m), exo_history::source::body_of(m), "{m:?}");
+    }
+}
+
+#[unconfined]
+#[partial]
+fn twin_span(s: &SymbolSpan) -> exo_history::SymbolSpan {
+    exo_history::SymbolSpan { qname: s.qname.clone(), kind: s.kind.clone(), start_line: s.start_line, end_line: s.end_line }
+}
+
+/// This crate's line hunks, as text.
+#[partial]
+fn our_hunks(status: ChangeStatus, old: &[u8], new: &[u8]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if old.len() < 4294967295 {
+        if new.len() < 4294967295 {
+            for h in crate::delta::line_hunks(status, old, new) {
+                out.push(format!("{} {} {} {}", h.old_start, h.old_lines, h.new_start, h.new_lines));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+#[partial]
+#[unconfined]
+fn symbol_touches_and_line_hunks_are_the_twins() {
+    let mut rng = Rng(0x7379_6d73);
+    let names = ["a", "b", "Client", "Client.price", "f"];
+    let kinds = ["function", "method", "struct"];
+    for _ in 0..3_000 {
+        let mut sides: Vec<Vec<SymbolSpan>> = Vec::new();
+        for _ in 0..2 {
+            let mut list = Vec::new();
+            for _ in 0..rng.below(6) {
+                let start = 1 + rng.below(20) as u32;
+                list.push(SymbolSpan {
+                    qname: String::from(names[rng.below(names.len())]),
+                    kind: String::from(kinds[rng.below(kinds.len())]),
+                    start_line: start,
+                    end_line: start + rng.below(6) as u32,
+                });
+            }
+            sides.push(list);
+        }
+        let mut hunks: Vec<exo_diff_rt::LineHunk> = Vec::new();
+        let mut twin_hunks: Vec<exo_diff::LineHunk> = Vec::new();
+        for _ in 0..rng.below(4) {
+            let (os, ol, ns, nl) = (1 + rng.below(25) as u32, rng.below(4) as u32, 1 + rng.below(25) as u32, rng.below(4) as u32);
+            hunks.push(exo_diff_rt::LineHunk { old_start: os, old_lines: ol, new_start: ns, new_lines: nl });
+            twin_hunks.push(exo_diff::LineHunk { old_start: os, old_lines: ol, new_start: ns, new_lines: nl });
+        }
+        let mut ours: Vec<String> = Vec::new();
+        for (q, k, t) in symbol_touches(&sides[0], &sides[1], &hunks) {
+            ours.push(format!("{q} {k} {}", t.letter()));
+        }
+        let old: Vec<exo_history::SymbolSpan> = sides[0].iter().map(twin_span).collect();
+        let new: Vec<exo_history::SymbolSpan> = sides[1].iter().map(twin_span).collect();
+        let mut theirs: Vec<String> = Vec::new();
+        for (q, k, t) in exo_history::delta::symbol_touches(&old, &new, &twin_hunks) {
+            theirs.push(format!("{q} {k} {}", t.letter()));
+        }
+        assert_eq!(ours, theirs, "{sides:?} {hunks:?}");
+    }
+    // Line hunks of every status over random texts.
+    let texts = ["", "a\n", "a\nb\n", "a\nB\nc\nd\n", "x", "a\r\nb", "\n\n\n", "a\nb\nc\n"];
+    for old in texts {
+        for new in texts {
+            for (status, twin_status) in [
+                (ChangeStatus::Added, exo_git::ChangeStatus::Added),
+                (ChangeStatus::Modified, exo_git::ChangeStatus::Modified),
+                (ChangeStatus::Deleted, exo_git::ChangeStatus::Deleted),
+                (ChangeStatus::TypeChanged, exo_git::ChangeStatus::TypeChanged),
+            ] {
+                let a = our_hunks(status, old.as_bytes(), new.as_bytes());
+                let mut b: Vec<String> = Vec::new();
+                for h in exo_history::delta::line_hunks(twin_status, old.as_bytes(), new.as_bytes()) {
+                    b.push(format!("{} {} {} {}", h.old_start, h.old_lines, h.new_start, h.new_lines));
+                }
+                assert_eq!(a, b, "{status:?} {old:?} {new:?}");
+            }
+        }
+    }
+    for bytes in [&b""[..], b"\0", b"abc", b"abc\0", &[b'a'; 9000][..]] {
+        assert_eq!(crate::delta::is_binary(bytes), exo_diff::is_binary(bytes));
+    }
+    // A NUL just inside and just past the first 8000 bytes.
+    for at in [7999, 8000] {
+        let mut late = vec![b'a'; at];
+        late.push(0);
+        late.push(b'a');
+        assert_eq!(crate::delta::is_binary(&late), exo_diff::is_binary(&late), "{at}");
+    }
+}

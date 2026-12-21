@@ -1,0 +1,510 @@
+//! What one changed path amounts to: its two contents, the line counts of the `change`
+//! row, and the symbols the change touched. The twin's `delta.rs`, with the line diff of
+//! `exo_diff_rt`.
+//!
+//! Symbols come from an [`Extractor`]. Only [`NoSymbols`] is here: the twin's
+//! `SyntaxExtractor` reads eleven languages with the Rust `exo_syntax`, and
+//! `exo_syntax_rt` reads five so far, so it waits for the other six (NOTES.md).
+
+use crate::model::{ChangeStatus, Touch};
+use crate::oid::{Oid, same_oid};
+use crate::repository::{Change, Repository};
+use crate::source::{Error, Result};
+use exo_diff_rt::LineHunk;
+use std::cmp::Ordering;
+
+/// A definition as the history model needs it: its identity across commits and the
+/// lines it spans.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct SymbolSpan {
+    /// Names of the enclosing symbols, outermost first, joined with `.`.
+    pub qname: String,
+    pub kind: String,
+    /// 1-based, inclusive.
+    pub start_line: u32,
+    pub end_line: u32,
+}
+
+/// Finds the definitions in one file content, given its path. Must be pure: the same
+/// path and bytes always give the same list.
+pub trait Extractor {
+    /// A number that names the extractor and its rules. An index is built with one
+    /// extractor throughout: the ingest refuses another.
+    fn tag(&self) -> u32;
+    fn symbols(&mut self, path: &str, bytes: &[u8]) -> Vec<SymbolSpan>;
+}
+
+/// No symbols at all: an index with no `symkey` or `sym_touch` row.
+#[derive(Clone, Copy, Debug, Drop)]
+pub struct NoSymbols;
+
+impl Extractor for NoSymbols {
+    fn tag(&self) -> u32 {
+        0
+    }
+
+    fn symbols(&mut self, _path: &str, _bytes: &[u8]) -> Vec<SymbolSpan> {
+        Vec::new()
+    }
+}
+
+/// Why a content has no line diff.
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Opaque {
+    /// A NUL byte in its first 8000 bytes.
+    Binary,
+    /// Larger than `max_text_bytes` (or 2^32 - 1 bytes and up, see [`MAX_DIFF_BYTES`]); never
+    /// read.
+    Oversize,
+    /// The repository does not hold the object (a partial or damaged clone).
+    Missing,
+}
+
+/// One side of a change. `Text` names a content held by [`Contents`].
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Content {
+    /// The path did not exist on this side.
+    Absent,
+    Text(usize),
+    Opaque(Opaque),
+}
+
+/// Bytes of file contents kept between changes. A commit's new content is the next
+/// commit's old content, so a small cache halves the reads of a linear history.
+const CONTENT_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Contents kept at most, whatever their size (a binary content is kept as a marker).
+const CONTENT_CACHE_ENTRIES: usize = 65_536;
+
+/// A content this long or longer is `Oversize` whatever `max_text_bytes` says:
+/// `exo_diff_rt` diffs contents of fewer than 2^32 - 1 bytes.
+pub const MAX_DIFF_BYTES: u64 = 0xffff_ffff;
+
+/// The stored facts of one changed path.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub struct Delta {
+    /// `(added, deleted)`; `None` when either content is binary, over the size limit or
+    /// missing.
+    pub lines: Option<(u64, u64)>,
+    /// `(qname, kind, touch)`, sorted and without repeats.
+    pub touches: Vec<(String, String, Touch)>,
+}
+
+impl Delta {
+    /// No line counts and no touches: the twin's `Delta::default()`.
+    pub fn none() -> Delta {
+        Delta { lines: None, touches: Vec::new() }
+    }
+}
+
+/// Ids to positions, by open addressing: the twin's `HashMap<Oid, Content>`. Every probe
+/// sequence is bounded by the table's size, and the table is kept at most half full.
+#[derive(Clone, Debug, Drop)]
+struct OidTable {
+    /// `(id, value)` or empty; the length is 0 or a power of two.
+    slots: Vec<Option<(Oid, usize)>>,
+    len: usize,
+}
+
+impl OidTable {
+    fn new() -> OidTable {
+        OidTable { slots: Vec::new(), len: 0 }
+    }
+
+    fn clear(&mut self) {
+        self.slots = Vec::new();
+        self.len = 0;
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn start(oid: &Oid, size: usize) -> usize {
+        if size == 0 {
+            return 0;
+        }
+        (crate::codec::fnv1a(oid.as_bytes()) % (size as u64)) as usize
+    }
+
+    fn get(&self, oid: &Oid) -> Option<usize> {
+        let size = self.slots.len();
+        let first = OidTable::start(oid, size);
+        // From `first` to the end, then from the start to `first`.
+        'tail: for at in first..size {
+            match &self.slots[at] {
+                None => return None,
+                Some((id, value)) => {
+                    if same_oid(id, oid) {
+                        return Some(*value);
+                    }
+                }
+            }
+        }
+        'head: for at in 0..first.min(size) {
+            match &self.slots[at] {
+                None => return None,
+                Some((id, value)) => {
+                    if same_oid(id, oid) {
+                        return Some(*value);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Adds `oid` (not in the table) with `value`.
+    fn insert(&mut self, oid: Oid, value: usize) {
+        if self.len >= self.slots.len() / 2 {
+            self.grow();
+        }
+        if let Some(at) = OidTable::free_slot(&self.slots, &oid) {
+            if at < self.slots.len() {
+                self.slots[at] = Some((oid, value));
+                self.len = self.len.saturating_add(1);
+            }
+        }
+    }
+
+    /// The first empty slot of `oid`'s probe sequence.
+    fn free_slot(slots: &[Option<(Oid, usize)>], oid: &Oid) -> Option<usize> {
+        let size = slots.len();
+        let first = OidTable::start(oid, size);
+        'tail: for at in first..size {
+            if slots[at].is_none() {
+                return Some(at);
+            }
+        }
+        'head: for at in 0..first.min(size) {
+            if slots[at].is_none() {
+                return Some(at);
+            }
+        }
+        None
+    }
+
+    /// Twice the slots (at least 16), every entry placed again.
+    fn grow(&mut self) {
+        let old = core::mem::replace(&mut self.slots, Vec::new());
+        let size = if old.len() < 8 { 16 } else { old.len().saturating_mul(2) };
+        'fill: for _ in 0..size {
+            self.slots.push(None);
+        }
+        'move: for i in 0..old.len() {
+            if let Some((id, value)) = old[i] {
+                if let Some(at) = OidTable::free_slot(&self.slots, &id) {
+                    if at < self.slots.len() {
+                        self.slots[at] = Some((id, value));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Reads file contents, with the size limit of the text index applied before anything
+/// is loaded. The cache only saves reads: every answer is a function of the object ids.
+#[derive(Drop)]
+pub struct Contents {
+    max_text_bytes: u64,
+    texts: Vec<Vec<u8>>,
+    /// Each id read, to its place in `contents`.
+    cache: OidTable,
+    contents: Vec<Content>,
+    cached_bytes: usize,
+    /// Bytes read from the repository so far, cache hits not counted: the work a capped
+    /// scan measures.
+    pub bytes_read: u64,
+}
+
+impl Contents {
+    pub fn new(max_text_bytes: u64) -> Contents {
+        Contents {
+            max_text_bytes,
+            texts: Vec::new(),
+            cache: OidTable::new(),
+            contents: Vec::new(),
+            cached_bytes: 0,
+            bytes_read: 0,
+        }
+    }
+
+    /// Forgets the kept contents when they are past their budget. Every [`Content`]
+    /// handed out before is void afterwards, so this runs only between changes.
+    fn make_room(&mut self) {
+        if self.cached_bytes > CONTENT_CACHE_BYTES || self.cache.len() >= CONTENT_CACHE_ENTRIES {
+            self.cache.clear();
+            self.contents = Vec::new();
+            self.texts = Vec::new();
+            self.cached_bytes = 0;
+        }
+    }
+
+    fn get<R: Repository>(&mut self, repo: &mut R, oid: Option<&Oid>) -> Result<Content> {
+        let oid = match oid {
+            Some(oid) => oid,
+            None => return Ok(Content::Absent),
+        };
+        if let Some(at) = self.cache.get(oid) {
+            if at < self.contents.len() {
+                return Ok(self.contents[at]);
+            }
+        }
+        let content = match repo.blob_size(oid) {
+            Ok(size) => {
+                if size > self.max_text_bytes || size >= MAX_DIFF_BYTES {
+                    Content::Opaque(Opaque::Oversize)
+                } else {
+                    match repo.blob(oid) {
+                        Ok(bytes) => {
+                            self.bytes_read = self.bytes_read.saturating_add(bytes.len() as u64);
+                            if is_binary(&bytes) {
+                                Content::Opaque(Opaque::Binary)
+                            } else if bytes.len() as u64 >= MAX_DIFF_BYTES {
+                                // The size said otherwise; the bytes are what is diffed.
+                                Content::Opaque(Opaque::Oversize)
+                            } else {
+                                self.cached_bytes = self.cached_bytes.saturating_add(bytes.len());
+                                self.texts.push(bytes);
+                                Content::Text(self.texts.len() - 1)
+                            }
+                        }
+                        Err(Error::NotFound(_)) => Content::Opaque(Opaque::Missing),
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+            // The change row is still written, without line counts.
+            Err(Error::NotFound(_)) => Content::Opaque(Opaque::Missing),
+            Err(e) => return Err(e),
+        };
+        self.contents.push(content);
+        self.cache.insert(*oid, self.contents.len() - 1);
+        Ok(content)
+    }
+
+    /// Both contents of a change. What they name stays valid until the next call.
+    pub fn sides<R: Repository>(&mut self, repo: &mut R, change: &Change) -> Result<(Content, Content)> {
+        self.make_room();
+        let old = self.get(repo, change.old.as_ref())?;
+        let new = self.get(repo, change.new.as_ref())?;
+        Ok((old, new))
+    }
+
+    /// The bytes to diff: empty for a side that does not exist, `None` when there is no
+    /// line diff to make.
+    pub fn text(&self, content: Content) -> Option<&[u8]> {
+        match content {
+            Content::Text(at) => {
+                if at < self.texts.len() {
+                    Some(self.texts[at].as_slice())
+                } else {
+                    None
+                }
+            }
+            Content::Absent => Some(&[]),
+            Content::Opaque(_) => None,
+        }
+    }
+
+    /// The symbols of the content `oid` at `path`; none for a content that is not text.
+    /// The twin keeps the last 4,096 lists; an extractor is pure, so not keeping them
+    /// changes only the work.
+    fn symbols_of<E: Extractor>(&self, extract: &mut E, path: &str, content: Content) -> Vec<SymbolSpan> {
+        match self.text(content) {
+            Some(bytes) => match content {
+                Content::Text(_) => extract.symbols(path, bytes),
+                _ => Vec::new(),
+            },
+            None => Vec::new(),
+        }
+    }
+
+    /// Everything the index stores about one changed path. `extract: None` finds no
+    /// symbols. Partial: `exo_diff_rt`'s line diff is not total.
+    #[partial]
+    pub fn delta<R: Repository, E: Extractor>(
+        &mut self,
+        repo: &mut R,
+        change: &Change,
+        extract: Option<&mut E>,
+    ) -> Result<Delta> {
+        // A change of the mode alone: same content, no lines, no symbols.
+        if let Some(old) = &change.old {
+            if let Some(new) = &change.new {
+                if same_oid(old, new) {
+                    return Ok(Delta { lines: Some((0, 0)), touches: Vec::new() });
+                }
+            }
+        }
+        let (old, new) = self.sides(repo, change)?;
+        let hunks = match self.text(old) {
+            Some(old_text) => match self.text(new) {
+                Some(new_text) => {
+                    if (old_text.len() as u64) < MAX_DIFF_BYTES && (new_text.len() as u64) < MAX_DIFF_BYTES {
+                        line_hunks(change.status, old_text, new_text)
+                    } else {
+                        return Ok(Delta::none());
+                    }
+                }
+                None => return Ok(Delta::none()),
+            },
+            None => return Ok(Delta::none()),
+        };
+        let (added, deleted) = exo_diff_rt::line_counts(&hunks);
+        let touches = match extract {
+            Some(extract) => {
+                let old_syms = match &change.old {
+                    Some(_) => self.symbols_of(extract, &change.path, old),
+                    None => Vec::new(),
+                };
+                let new_syms = match &change.new {
+                    Some(_) => self.symbols_of(extract, &change.path, new),
+                    None => Vec::new(),
+                };
+                symbol_touches(&old_syms, &new_syms, &hunks)
+            }
+            None => Vec::new(),
+        };
+        Ok(Delta { lines: Some((added, deleted)), touches })
+    }
+}
+
+/// A NUL byte in the first 8000: `exo_diff_rt::is_binary`, which is not total.
+pub fn is_binary(bytes: &[u8]) -> bool {
+    let end = bytes.len().min(8000);
+    'scan: for i in 0..end {
+        if bytes[i] == 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// The changed stretches between two text contents.
+///
+/// An added or deleted file is one stretch covering all of it, and so is each side of a
+/// type change (a file that became a symbolic link shares no lines with the link's
+/// target), which is what `git diff --numstat` counts too.
+#[partial]
+pub fn line_hunks(status: ChangeStatus, old: &[u8], new: &[u8]) -> Vec<LineHunk>
+    requires { length old.now < 4294967295 }
+    requires { length new.now < 4294967295 }
+{
+    match status {
+        ChangeStatus::Modified => exo_diff_rt::diff_lines(old, new),
+        ChangeStatus::Added => exo_diff_rt::whole_file_hunks(old, new),
+        ChangeStatus::Deleted => exo_diff_rt::whole_file_hunks(old, new),
+        ChangeStatus::TypeChanged => exo_diff_rt::whole_file_hunks(old, new),
+    }
+}
+
+/// `(qname, kind)` then position: the twin's order of `by_key`.
+fn span_cmp(syms: &[SymbolSpan], a: usize, b: usize) -> Ordering {
+    if a >= syms.len() || b >= syms.len() {
+        return a.cmp(&b);
+    }
+    match syms[a].qname.as_bytes().cmp(syms[b].qname.as_bytes()) {
+        Ordering::Equal => {}
+        other => return other,
+    }
+    match syms[a].kind.as_bytes().cmp(syms[b].kind.as_bytes()) {
+        Ordering::Equal => {}
+        other => return other,
+    }
+    a.cmp(&b)
+}
+
+/// The positions of `syms` in [`span_cmp`] order, by binary insertion.
+fn span_order(syms: &[SymbolSpan]) -> Vec<usize> {
+    let mut order: Vec<usize> = Vec::new();
+    'each: for i in 0..syms.len() {
+        let mut lo = 0;
+        let mut hi = order.len();
+        'halve: while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match span_cmp(syms, order[mid], i) {
+                Ordering::Less => lo = mid + 1,
+                _ => hi = mid,
+            }
+        }
+        order.insert(lo, i);
+    }
+    order
+}
+
+/// The spans of every symbol identity of a list: `(qname, kind, spans)`, by identity.
+fn by_key(syms: &[SymbolSpan]) -> Vec<(&str, &str, Vec<(u32, u32)>)> {
+    let order = span_order(syms);
+    let mut out: Vec<(&str, &str, Vec<(u32, u32)>)> = Vec::new();
+    'order: for k in 0..order.len() {
+        let i = order[k];
+        if i >= syms.len() {
+            continue;
+        }
+        let sym = &syms[i];
+        let span = (sym.start_line, sym.end_line);
+        let n = out.len();
+        if n > 0 && out[n - 1].0 == sym.qname.as_str() && out[n - 1].1 == sym.kind.as_str() {
+            out[n - 1].2.push(span);
+        } else {
+            let mut spans: Vec<(u32, u32)> = Vec::new();
+            spans.push(span);
+            out.push((sym.qname.as_str(), sym.kind.as_str(), spans));
+        }
+    }
+    out
+}
+
+/// Which symbols a change touched (`sym_touch`), by symbol identity `(qname, kind)`: `A`
+/// for one only the new content has, `D` for one only the old content has, and `M` for
+/// one in both when a changed stretch overlaps its span on either side.
+///
+/// Several definitions in one file may share an identity (overloads, `impl` blocks);
+/// they are one symbol here, as they are one `symkey` row. The result is sorted by
+/// identity.
+#[partial]
+pub fn symbol_touches(old: &[SymbolSpan], new: &[SymbolSpan], hunks: &[LineHunk]) -> Vec<(String, String, Touch)> {
+    let old = by_key(old);
+    let new = by_key(new);
+    let mut out: Vec<(String, String, Touch)> = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    // Both lists are sorted by identity: one pass over the two.
+    'merge: while i < old.len() || j < new.len() {
+        if i < old.len() {
+            if j < new.len() {
+                let order = match old[i].0.as_bytes().cmp(new[j].0.as_bytes()) {
+                    Ordering::Equal => old[i].1.as_bytes().cmp(new[j].1.as_bytes()),
+                    other => other,
+                };
+                match order {
+                    Ordering::Less => {
+                        out.push((String::from(old[i].0), String::from(old[i].1), Touch::Deleted));
+                        i += 1;
+                    }
+                    Ordering::Greater => {
+                        out.push((String::from(new[j].0), String::from(new[j].1), Touch::Added));
+                        j += 1;
+                    }
+                    Ordering::Equal => {
+                        if exo_diff_rt::hunks_touch(hunks, &old[i].2, &new[j].2) {
+                            out.push((String::from(old[i].0), String::from(old[i].1), Touch::Modified));
+                        }
+                        i += 1;
+                        j += 1;
+                    }
+                }
+            } else {
+                out.push((String::from(old[i].0), String::from(old[i].1), Touch::Deleted));
+                i += 1;
+            }
+        } else if j < new.len() {
+            out.push((String::from(new[j].0), String::from(new[j].1), Touch::Added));
+            j += 1;
+        } else {
+            break;
+        }
+    }
+    out
+}

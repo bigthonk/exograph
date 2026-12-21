@@ -13,6 +13,7 @@
 
 pub mod codec;
 pub mod contrib;
+pub mod delta;
 pub mod trailers;
 pub mod gitload;
 pub mod glob;
@@ -26,6 +27,8 @@ pub mod oid;
 pub mod order;
 pub mod owners;
 pub mod postings;
+pub mod query;
+pub mod repository;
 pub mod source;
 pub mod text;
 pub mod walk;
@@ -51,3 +54,5 @@ mod differential_text;
 mod differential_codec;
 #[cfg(test)]
 mod differential_notes;
+#[cfg(test)]
+mod differential_queries;

@@ -20,11 +20,16 @@ from Rattle.exo_history_rt.crate.given use
     owners-owning_rule-given,
     model-impl-Strings-find-given, model-find_change-given, model-impl-Index-symkey-given,
     model-change_bound-given, model-touch_bound-given, model-contrib_bound-given, model-attr_bound-given,
-    codec-fnv1a-given, codec-read_commits-given, gitload-find_in-given,
+    codec-fnv1a-given, codec-read_commits-given, gitload-find_in-given, gitload-next_commit-given, repository-body_of-given,
+    delta-span_order-given, delta-symbol_touches-given,
+    query-impl-SymbolLookup-keys_named-given, query-impl-SymbolLookup-commits_touching-given,
+    query-changes_matching-given, query-known_at-given, query-add_author-given, query-tally_at-given,
+    query-activity-given, query-by_path-given,
     notes-find_signal-given, notes-find_path-given, notes-find_in_sorted-given, notes-sorted_distinct-given,
     notes-parse_u32-given, notes-note_ranges-given
 from Rattle.exo_history_rt.specs.Codec use fnv, fnv_from
 from Rattle.exo_history_rt.specs.Notes use Inside
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_history_rt.specs.Owners use row_count
 from RattleGenerated.Prelude use cond, eqb
 from Rattle.exo_history_rt.specs.Glob use NoStar, Segments
@@ -495,4 +500,90 @@ notes-parse_u32 = record {
 abbrev pub notes-note_ranges {𝓁} : notes-note_ranges-given {𝓁, _}
 notes-note_ranges = record {
   rows = λ now. Inside now.paths now.contribs now.out × (length now.out ≤ 100000);
+}
+
+abbrev pub gitload-next_commit {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → gitload-next_commit-given {𝓁, _} generics
+gitload-next_commit generics = record {
+  pops = λ now. ⊤;
+  pops-measure = λ now. length now.stack;
+}
+
+abbrev pub repository-body_of {𝓁} : repository-body_of-given {𝓁, _}
+repository-body_of = record {
+  blank = λ now. now.start ≤ length now.bytes.now;
+  blank-measure = λ now. length now.bytes - now.start;
+}
+
+-- ---- Deltas (src/delta.rt)
+
+abbrev pub delta-span_order {𝓁} : delta-span_order-given {𝓁, _}
+delta-span_order = record {
+  each = λ now. length now.order ≡ now.i;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.order) × (length now.order ≡ now.i);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub delta-symbol_touches {𝓁} : delta-symbol_touches-given {𝓁, _}
+delta-symbol_touches = record {
+  merge = λ now. ⊤;
+}
+
+-- ---- Queries (src/query.rt)
+
+abbrev pub query-impl-SymbolLookup-keys_named {𝓁} : query-impl-SymbolLookup-keys_named-given {𝓁, _}
+query-impl-SymbolLookup-keys_named = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.keys.now);
+  halve-measure = λ now. now.hi - now.lo;
+  same = λ now. now.end ≤ length now.keys.now;
+  same-measure = λ now. length now.keys - now.end;
+}
+
+abbrev pub query-impl-SymbolLookup-commits_touching {𝓁} : query-impl-SymbolLookup-commits_touching-given {𝓁, _}
+query-impl-SymbolLookup-commits_touching = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.rows.now);
+  halve-measure = λ now. now.hi - now.lo;
+  same = λ now. now.end ≤ length now.rows.now;
+  same-measure = λ now. length now.rows - now.end;
+}
+
+abbrev pub query-changes_matching {𝓁} : query-changes_matching-given {𝓁, _}
+query-changes_matching = record {
+  all = λ now. now.all-end ≡ length now.rows.now;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.rows.now);
+  halve-measure = λ now. now.hi - now.lo;
+  rows = λ now. now.rows-end ≡ length now.rows.now;
+}
+
+abbrev pub query-known_at {𝓁} : query-known_at-given {𝓁, _}
+query-known_at = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.known.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub query-add_author {𝓁} : query-add_author-given {𝓁, _}
+query-add_author = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.authors.old);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub query-tally_at {𝓁} : query-tally_at-given {𝓁, _}
+query-tally_at = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.groups.old);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub query-activity {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → query-activity-given {𝓁, _} generics
+query-activity generics = record {
+  tallies = λ now. now.t ≤ length now.tallies;
+  tallies-measure = λ now. length now.tallies - now.t;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.out);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub query-by_path {𝓁} : query-by_path-given {𝓁, _}
+query-by_path = record {
+  each = λ now. now.i ≤ length now.changes.now;
+  each-measure = λ now. length now.changes - now.i;
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.out);
+  halve-measure = λ now. now.hi - now.lo;
 }

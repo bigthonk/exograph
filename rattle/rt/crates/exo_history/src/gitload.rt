@@ -1,17 +1,18 @@
-//! A [`Source`] read from a repository on disk with `exo_git_rt`: the commit part of the
-//! twin's `gitsource::RepoSource`.
+//! A [`Source`] read from a [`Repository`]: the commits some heads reach, as the twin's
+//! `ancestors` walks them over its `Source` trait.
 //!
-//! `exo_git_rt` reads the disk through `Repo`, whose reads are `#[unconfined]` and
-//! `#[partial]`, so [`load`] and [`load_from`] are too, and promise nothing beyond memory
-//! safety. The id conversions and the search of the ids seen are total. Everything the
-//! walks do with what is read is `#[total]`.
+//! [`load_through`] is total over any `Repository`. [`load`] and [`load_from`] read a
+//! repository on disk through [`GitRepository`], whose reads are `exo_git_rt`'s
+//! `#[unconfined] #[partial]` ones, so they are too, and promise nothing beyond memory
+//! safety. The id conversions are total.
 
 use crate::oid::{Oid, oid_cmp, same_oid};
+use crate::repository::{CommitInfo, GitRepository, Repository};
 use crate::source::{Error, Result, Source, SourceCommit};
 use std::cmp::Ordering;
 
 /// An `exo_git_rt` id in this crate's form. Its bytes are always 20 or 32; were they not,
-/// this would be the zero id, which [`load_from`] refuses through [`checked`].
+/// this would be the zero id. What reads a repository uses [`checked`] instead.
 pub fn from_git(oid: &exo_git_rt::Oid) -> Oid {
     match Oid::from_raw(oid.as_bytes()) {
         Some(oid) => oid,
@@ -20,7 +21,7 @@ pub fn from_git(oid: &exo_git_rt::Oid) -> Oid {
 }
 
 /// [`from_git`], with an `internal` error where it would give the zero id.
-fn checked(oid: &exo_git_rt::Oid) -> Result<Oid> {
+pub fn checked(oid: &exo_git_rt::Oid) -> Result<Oid> {
     match Oid::from_raw(oid.as_bytes()) {
         Some(ours) => Ok(ours),
         None => {
@@ -95,43 +96,69 @@ pub fn load_from(repo: &mut exo_git_rt::Repo, heads: &[exo_git_rt::Oid], limit: 
     for head in heads {
         tips.push(checked(head)?);
     }
-    let mut stack: Vec<Oid> = tips.iter().rev().copied().collect();
+    load_through(&mut GitRepository::new(repo), &tips, limit)
+}
+
+/// The commits any of `heads` reaches through `repo`, at most `limit` of them, as the
+/// twin's `ancestors` walks them: depth first, parents in order, each id once. A parent
+/// `repo` does not hold is where history starts; a head must be there.
+pub fn load_through<R: Repository>(repo: &mut R, heads: &[Oid], limit: usize) -> Result<Source> {
+    let mut stack: Vec<Oid> = Vec::with_capacity(heads.len());
+    'heads: for i in 0..heads.len() {
+        stack.push(heads[heads.len() - 1 - i]);
+    }
     let mut seen: Vec<Oid> = Vec::new();
     let mut commits: Vec<SourceCommit> = Vec::new();
-    while let Some(oid) = stack.pop() {
-        let slot = match find_in(&seen, &oid) {
+    'reads: for _ in 0..limit {
+        let info = match next_commit(repo, &mut stack, &mut seen, heads)? {
+            Some(info) => info,
+            None => return Source::new(commits),
+        };
+        'parents: for k in 0..info.parents.len() {
+            if find_in(&seen, &info.parents[k]).is_err() {
+                stack.push(info.parents[k]);
+            }
+        }
+        commits.push(SourceCommit { oid: info.oid, time: info.committer.time, parents: info.parents });
+    }
+    // `limit` commits are read: one more is one too many.
+    match next_commit(repo, &mut stack, &mut seen, heads)? {
+        Some(_) => {
+            let mut text = format!("more than {limit} commits reach ");
+            text.push_str(&oid_list(heads));
+            Err(Error::Internal(text))
+        }
+        None => Source::new(commits),
+    }
+}
+
+/// The next commit of the walk: the top of `stack` not seen yet that `repo` holds,
+/// marked as seen. `None` when the stack runs out.
+fn next_commit<R: Repository>(
+    repo: &mut R,
+    stack: &mut Vec<Oid>,
+    seen: &mut Vec<Oid>,
+    tips: &[Oid],
+) -> Result<Option<CommitInfo>> {
+    'pops: while let Some(oid) = stack.pop() {
+        let slot = match find_in(seen, &oid) {
             Ok(_) => continue,
             Err(slot) => slot,
         };
         seen.insert(slot, oid);
-        let id = match to_git(&oid) {
-            Some(id) => id,
-            None => return Err(Error::Internal(format!("commit {} has no exo_git_rt id", oid.to_hex()))),
-        };
-        match repo.commit(&id) {
-            Ok(commit) => {
-                if commits.len() >= limit {
-                    return Err(Error::Internal(format!("more than {limit} commits reach {}", oid_list(&tips))));
-                }
-                let mut parents: Vec<Oid> = Vec::with_capacity(commit.parents.len());
-                for parent in &commit.parents {
-                    let parent = checked(parent)?;
-                    parents.push(parent);
-                    if find_in(&seen, &parent).is_err() {
-                        stack.push(parent);
-                    }
-                }
-                commits.push(SourceCommit { oid, time: commit.time(), parents });
+        match repo.commit(&oid) {
+            // Recorded under the id asked for, as the twin's `ancestors` records it.
+            Ok(mut info) => {
+                info.oid = oid;
+                return Ok(Some(info));
             }
-            Err(exo_git_rt::Error::NotFound(m)) => {
-                if is_tip(&tips, &oid) {
+            Err(Error::NotFound(m)) => {
+                if is_tip(tips, &oid) {
                     return Err(Error::NotFound(m));
                 }
             }
-            Err(exo_git_rt::Error::TooLarge(m)) => return Err(Error::NotIndexed(m)),
-            Err(exo_git_rt::Error::Limit(m)) => return Err(Error::NotIndexed(m)),
-            Err(other) => return Err(Error::Internal(format!("{other}"))),
+            Err(e) => return Err(e),
         }
     }
-    Source::new(commits)
+    Ok(None)
 }
