@@ -80,11 +80,14 @@ export function TraceDrawer({
   open,
   onOpenChange,
   onSelect,
+  focusRequest = 0,
 }: {
   trace: LiveTrace;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (event: LiveEvent) => void;
+  /** Counts the requests to move focus into the open drawer (the palette's "Open trace drawer"). */
+  focusRequest?: number;
 }) {
   const titleId = useId();
   const panelId = `${titleId}-panel`;
@@ -133,6 +136,21 @@ export function TraceDrawer({
     }
     wasOpen.current = open;
   }, [open]);
+
+  // After the open effect above (keep this order): a request that opened the drawer finds
+  // focus already in it. On a drawer already open, the control the palette gave focus
+  // back to becomes the one Escape returns to (spec 7).
+  useEffect(() => {
+    if (focusRequest === 0) return;
+    const panel = panelRef.current;
+    const active = document.activeElement;
+    // Focus already in the drawer keeps its place.
+    if (!panel || (active instanceof Node && panel.contains(active))) return;
+    if (active instanceof HTMLElement && active !== document.body && active.isConnected) {
+      opener.current = active;
+    }
+    panel.focus();
+  }, [focusRequest]);
 
   useEffect(() => {
     if (!open || trace.paused || trace.visible.length === 0) return;
