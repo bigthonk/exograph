@@ -12,13 +12,30 @@ from Rattle.exo_access_rt.crate.needs use
     reach-reach_never_grows-returns-clause-decide_read-goal, reach-reach_never_grows-returns-clause-decide_write-goal,
     reach-reach_after-returns-clause-read-goal, reach-reach_after-returns-clause-written-goal,
     identity-impl-Chain-new-invariant_of-result-2-goal, credential-state-loop-step-preserved-goal,
-    credential-line_top-loop-step-preserved-goal
+    credential-line_top-loop-step-preserved-goal,
+    identity-read_part-returns-then-not-all_ascii-clause-round_trip-goal, identity-read_part-returns-clause-round_trip-goal,
+    identity-impl-Chain-parse-returns-in-Err-clause-round_trip-goal, identity-impl-Chain-parse-returns-in-None-clause-round_trip-goal,
+    identity-impl-Chain-parse-loop-i-preserved-goal, identity-impl-Chain-parse-returns-clause-round_trip-goal,
+    vault_id-impl-VaultId-parse-returns-then-kind_rank-ne0-clause-round_trip-goal,
+    vault_id-impl-VaultId-parse-returns-clause-round_trip-goal
 
 pub mod Facts
 pub mod Ct
 pub mod Lines
+pub mod Texts
 
 from Rattle.exo_access_rt.crate.proofs.Lines use line-step
+from Rattle.exo_access_rt.crate.proofs.Texts use
+    ascii_utf8, get_map, id_ascii, names_at, pieces_chain, take_all, take_next, vault_cases, vault_kind_back
+from Rattle.exo_access_rt.specs.Texts use all_ascii, id_text, pieces, vault_kind_text
+from RattleGenerated.Prelude use Ok, Some, inl, inr, take, ◌+◌, ◌%◌, ◌<◌
+from RattleLanguage.Target use address_space
+from native.List use get_elem?, length-append
+from RattleGenerated.Prelude use length, refl, []
+from native.Nat use mod-eq_of_lt
+from std.List use map
+from std.Path use ap, sym, ◌∙◌
+from Rattle.exo_access_rt.crate.proofs.Texts use length_map
 
 from Rattle.exo_access_rt.crate.proofs.Facts use
     has-append, has_again, has_inserted, may_read_prefix, may_write_prefix, ok_prefix, reads_prefix,
@@ -112,3 +129,103 @@ credential-line_top-loop-step-preserved known =
         ((known.is_live.ensures.value).0 known.if-not-is_live.is) known.in-Some.is
         (grind only (known.find.ensures.value, known.as_str-in-Some.ensures.value, known.in-Some-find.is))
         known.loop-step.invariant.1)
+
+-- ---- Reading back the texts of identities and chains (proofs/Texts.antt)
+
+-- The text of an identity is ASCII, so `read_part` does not refuse it as non-ASCII
+-- (`all_ascii`), and it is UTF-8, so `from_utf8` takes it.
+pub identity-read_part-returns-then-not-all_ascii-clause-round_trip {𝓁} : identity-read_part-returns-then-not-all_ascii-clause-round_trip-goal {𝓁}
+identity-read_part-returns-then-not-all_ascii-clause-round_trip known i ok same =
+    absurd (grind only (known.all_ascii.ensures.value, known.if-not-all_ascii.is, ap all_ascii same, id_ascii i ok))
+
+pub identity-read_part-returns-clause-round_trip {𝓁} : identity-read_part-returns-clause-round_trip-goal {𝓁}
+identity-read_part-returns-clause-round_trip known i ok same =
+    let asc : all_ascii known.args.part.now ≡ true = sym known.all_ascii.ensures.value ∙ known.if-not-all_ascii.is in
+    elim known.match-from_utf8.branch [
+        inl way ↦
+          let text_e : way.in-Ok.field-0.now ≡ known.args.part.now = grind (known.from_utf8.ensures.value, way.in-Ok.is) in
+          let parsed : way.parse.result ≡ Ok i = way.parse.ensures.round_trip i ok (text_e ∙ same) in
+          grind only (way.value-is, parsed)
+      | inr way ↦ absurd (grind (known.from_utf8.ensures.value, way.in-Err.is, ascii_utf8 known.args.part.now asc)) ]
+
+-- In `Chain::parse`, part `i` of the text of a chain is the text of identity `i`, so
+-- `read_part` gives that identity.
+pub identity-impl-Chain-parse-returns-in-Err-clause-round_trip {𝓁} : identity-impl-Chain-parse-returns-in-Err-clause-round_trip-goal {𝓁}
+identity-impl-Chain-parse-returns-in-Err-clause-round_trip known ids shape names same =
+    let whole : known.pieces-parts.result ≡ map id_text ids =
+        known.pieces-parts.ensures.value ∙ ap pieces (known.as_bytes.ensures.same ∙ same) ∙ pieces_chain ids shape.0 names in
+    let got : get_elem? (map id_text ids) known.loop-i.i ≡ Some known.element-value.value =
+        sym (ap (λ l. get_elem? l known.loop-i.i) (known.deref.ensures.value ∙ whole)) ∙ known.element-value.is in
+    let (x, at, text_x) = get_map id_text ids known.loop-i.i known.element-value.value got in
+    let read : known.read_part.result ≡ Some (Ok x) =
+        known.read_part.ensures.round_trip x (names_at ids known.loop-i.i x names at) (known.as_slice.ensures.value ∙ text_x) in
+    absurd (grind (known.in-Some.is, known.in-Err.is, read))
+
+pub identity-impl-Chain-parse-returns-in-None-clause-round_trip {𝓁} : identity-impl-Chain-parse-returns-in-None-clause-round_trip-goal {𝓁}
+identity-impl-Chain-parse-returns-in-None-clause-round_trip known ids shape names same =
+    let whole : known.pieces-parts.result ≡ map id_text ids =
+        known.pieces-parts.ensures.value ∙ ap pieces (known.as_bytes.ensures.same ∙ same) ∙ pieces_chain ids shape.0 names in
+    let got : get_elem? (map id_text ids) known.loop-i.i ≡ Some known.element-value.value =
+        sym (ap (λ l. get_elem? l known.loop-i.i) (known.deref.ensures.value ∙ whole)) ∙ known.element-value.is in
+    let (x, at, text_x) = get_map id_text ids known.loop-i.i known.element-value.value got in
+    let read : known.read_part.result ≡ Some (Ok x) =
+        known.read_part.ensures.round_trip x (names_at ids known.loop-i.i x names at) (known.as_slice.ensures.value ∙ text_x) in
+    absurd (grind (known.in-None.is, read))
+
+pub identity-impl-Chain-parse-loop-i-preserved {𝓁} : identity-impl-Chain-parse-loop-i-preserved-goal {𝓁}
+identity-impl-Chain-parse-loop-i-preserved known =
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let room : i + 1 < address_space known.target = omega (known.loop-i-test.is, known.len.range) in
+    let stepped : (i + 1) % address_space known.target ≡ i + 1 = mod-eq_of_lt room in
+    let one : length [ known.in-Ok.field-0 ] ≡ 1 = refl in
+    (omega (ap length known.push.ensures.value, length-append known.loop-i.identities [ known.in-Ok.field-0 ], one, inv.0, stepped),
+     λ ids names whole.
+       let got : get_elem? (map id_text ids) i ≡ Some known.element-value.value =
+           sym (ap (λ l. get_elem? l i) (known.deref.ensures.value ∙ whole)) ∙ known.element-value.is in
+       let (x, at, text_x) = get_map id_text ids i known.element-value.value got in
+       let read : known.read_part.result ≡ Some (Ok x) =
+           known.read_part.ensures.round_trip x (names_at ids i x names at) (known.as_slice.ensures.value ∙ text_x) in
+       let is_x : known.in-Ok.field-0 ≡ x = grind (known.in-Some.is, known.in-Ok.is, read) in
+       grind (known.push.ensures.value, inv.1 ids names whole, is_x, take_next ids i x at, stepped))
+
+pub identity-impl-Chain-parse-returns-clause-round_trip {𝓁} : identity-impl-Chain-parse-returns-clause-round_trip-goal {𝓁}
+identity-impl-Chain-parse-returns-clause-round_trip known ids shape names same =
+    let whole : known.pieces-parts.result ≡ map id_text ids =
+        known.pieces-parts.ensures.value ∙ ap pieces (known.as_bytes.ensures.same ∙ same) ∙ pieces_chain ids shape.0 names in
+    let inv = known.loop-i.invariant in
+    let n : known.loop-i.i ≡ length ids =
+        omega (known.loop-i-test.is, known.loop-i.is-between, known.len.ensures.value, ap length whole, length_map id_text ids) in
+    let all : known.loop-i.identities ≡ ids = inv.1 ids names whole ∙ ap (λ k. take k ids) n ∙ take_all ids in
+    grind (known.new.ensures.accepts, all, shape)
+
+-- `VaultId::parse` of the text of a well-formed vault id: `org` is taken by the first
+-- test; `<kind>/<name>` is cut at its `/` into the kind's text and the name, which give
+-- the kind back and pass `VaultId::new`.
+pub vault_id-impl-VaultId-parse-returns-then-kind_rank-ne0-clause-round_trip {𝓁} : vault_id-impl-VaultId-parse-returns-then-kind_rank-ne0-clause-round_trip-goal {𝓁}
+vault_id-impl-VaultId-parse-returns-then-kind_rank-ne0-clause-round_trip known v ok same =
+    elim (vault_cases v.kind v.name ok) [
+        inl c ↦ absurd (grind (known.eq.ensures.value, known.if-eq.is, same, c.2))
+      | inr c ↦
+          let cut = known.split_at_byte.ensures.vault refl v.kind v.name c.1 (same ∙ c.2) in
+          let kind_e : known.in-Some.field-0.0.now ≡ vault_kind_text v.kind = grind (cut, known.in-Some.is) in
+          let name_e : known.in-Some.field-0.1.now ≡ v.name = grind (cut, known.in-Some.is) in
+          let back : known.in-Some-parse_kind.field-0 ≡ v.kind =
+              grind (known.parse_kind.ensures.value, known.in-Some-parse_kind.is, kind_e, vault_kind_back v.kind) in
+          grind (known.new.ensures.named, back, name_e, c.0, c.1) ]
+
+pub vault_id-impl-VaultId-parse-returns-clause-round_trip {𝓁} : vault_id-impl-VaultId-parse-returns-clause-round_trip-goal {𝓁}
+vault_id-impl-VaultId-parse-returns-clause-round_trip known v ok same =
+    elim (vault_cases v.kind v.name ok) [
+        inl c ↦ absurd (grind (known.eq.ensures.value, known.if-eq.is, same, c.2))
+      | inr c ↦
+          let cut = known.split_at_byte.ensures.vault refl v.kind v.name c.1 (same ∙ c.2) in
+          absurd (elim known.after-match-split_at_byte.branch [
+              inl way ↦
+                let kind_e : way.in-Some.field-0.0.now ≡ vault_kind_text v.kind = grind (cut, way.in-Some.is) in
+                let found : way.parse_kind.result ≡ Some v.kind =
+                    grind (way.parse_kind.ensures.value, kind_e, vault_kind_back v.kind) in
+                elim way.after-match-parse_kind.branch [
+                    inl w ↦ grind (w.in-Some-parse_kind.is, found, w.kind_rank.ensures.value, w.if-kind_rank-ne0.is, c.0)
+                  | inr w ↦ grind (w.in-None-parse_kind.is, found) ]
+            | inr way ↦ grind (way.in-None.is, cut) ]) ]

@@ -1,10 +1,11 @@
 //! Vault ids (contract 7.2): a vault's path under `<root>/vaults/`.
 
 use crate::error::{Error, Result};
-use crate::identity::is_name;
+use crate::identity::{is_name, split_at_byte};
 
 ghost { use Rattle.exo_access_rt.specs.Vaults as vaults };
 ghost { use Rattle.exo_access_rt.specs.Access as access };
+ghost { use Rattle.exo_access_rt.specs.Texts as texts };
 
 /// The four kinds of vault. Also the values of an agent's `ceiling` (contract 7.1).
 #[derive(Clone, Copy, Drop, Debug)]
@@ -30,7 +31,9 @@ pub fn kind_rank(kind: VaultKind) -> u8
 
 impl VaultKind {
     #[total]
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str
+        ensures { result.now ≡ texts.vault_kind_text self.now }
+    {
         match self {
             VaultKind::Org => "org",
             VaultKind::Team => "team",
@@ -41,7 +44,9 @@ impl VaultKind {
 }
 
 /// `org`, `team`, `person` or `agent`.
-pub fn parse_kind(s: &str) -> Option<VaultKind> {
+pub fn parse_kind(s: &str) -> Option<VaultKind>
+    ensures { result ≡ texts.vault_kind_of s.now }
+{
     if s == "org" {
         Some(VaultKind::Org)
     } else if s == "team" {
@@ -93,7 +98,11 @@ impl VaultId {
 
     /// The vault of `kind` named `name`. `invalid_argument` on field `vault` when the
     /// name breaks the name rule, or when `org` is given a name.
-    pub fn new(kind: VaultKind, name: &str) -> Result<VaultId> {
+    pub fn new(kind: VaultKind, name: &str) -> Result<VaultId>
+        ensures named {
+            eqb (vaults.rank kind) 0 ≡ false → texts.name_ok name.now ≡ true → result ≡ Ok (access.mk_vault kind name.now)
+        }
+    {
         if kind_rank(kind) == 0 {
             return if name.is_empty() {
                 Ok(VaultId::org())
@@ -135,11 +144,19 @@ impl VaultId {
     }
 
     /// Parses `org` or `<kind>/<name>`.
-    pub fn parse(text: &str) -> Result<VaultId> {
+    /// Parses `org` or `<kind>/<name>`. It reads back what [`VaultId::text`] writes: the
+    /// clause `round_trip` says that the text of a well-formed vault id (the org vault with
+    /// no name, any other with a name that keeps the name rule) gives that vault id.
+    pub fn parse(text: &str) -> Result<VaultId>
+        ensures round_trip {
+            (v : types.vault_id-VaultId) → texts.vault_ok v.kind v.name ≡ true → text.now ≡ texts.vault_text v
+            → result ≡ Ok v
+        }
+    {
         if text == "org" {
             return Ok(VaultId::org());
         }
-        if let Some((kind, name)) = text.split_once('/') {
+        if let Some((kind, name)) = split_at_byte(text, b'/') {
             if let Some(kind) = parse_kind(kind) {
                 if kind_rank(kind) != 0 {
                     return VaultId::new(kind, name);
@@ -179,11 +196,25 @@ impl VaultId {
     }
 
     /// `org` or `<kind>/<name>`, as the reference's `Display` writes it.
-    pub fn text(&self) -> String {
-        if kind_rank(self.kind) == 0 {
-            String::from("org")
-        } else {
-            format!("{}/{}", self.kind.as_str(), self.name)
+    pub fn text(&self) -> String
+        ensures { result ≡ texts.vault_text self.now }
+    {
+        match self.kind {
+            VaultKind::Org => String::from("org"),
+            VaultKind::Team => named_text(VaultKind::Team, self.name.as_str()),
+            VaultKind::Person => named_text(VaultKind::Person, self.name.as_str()),
+            VaultKind::Agent => named_text(VaultKind::Agent, self.name.as_str()),
         }
     }
+}
+
+/// `<kind>/<name>`.
+#[total]
+fn named_text(kind: VaultKind, name: &str) -> String
+    ensures { result ≡ texts.vault_kind_text kind ++ (47 ∷ name.now) }
+{
+    let mut out = String::from(kind.as_str());
+    out.push_str("/");
+    out.push_str(name);
+    out
 }

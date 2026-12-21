@@ -1,0 +1,205 @@
+-- Lemmas about the texts of identities and chains (specs/Texts.antt), by induction.
+-- They cite no goal. The main one is `pieces_chain`: cutting the text of a chain at its
+-- `>`s and trimming each part gives back the text of each identity.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, length, ltb, not, refl, take, true, ℕ,
+    ⊤, ◌&&◌, ◌++◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Text.Characters use utf8_of_ascii
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exo_access_rt.specs.Texts use
+    all_ascii, all_rest, arrow, chain_text, first_ok, id_text, joined, joined_tail, kind_text, name_ok,
+    is_space, names_ok, pieces, pieces_go, rest_ok, solid, vault_kind_of, vault_kind_text, vault_ok, vault_text_of
+from Rattle.exo_access_rt.specs.Vaults use rank
+from Rattle.exo_access_rt.types use
+    identity-Identity as Identity, identity-IdentityKind as IdentityKind, vault_id-VaultKind as VaultKind
+use Rattle.exo_access_rt.types as types
+from native.List use get_elem?
+from std.List use append-nil, append_assoc, map
+from std.Path use ap, sym, ◌∙◌
+
+-- ---- Bytes
+
+-- A byte the name rule allows after the first is ASCII, and neither whitespace nor `>`.
+pub rest_space : (c : ℕ) → rest_ok c ≡ true → is_space c ≡ false
+rest_space c h = grind (h)
+
+pub rest_gt : (c : ℕ) → rest_ok c ≡ true → eqb c 62 ≡ false
+rest_gt c h = grind (h)
+
+pub rest_ascii : (c : ℕ) → rest_ok c ≡ true → ltb c 128 ≡ true
+rest_ascii c h = grind (h)
+
+pub first_rest : (c : ℕ) → first_ok c ≡ true → rest_ok c ≡ true
+first_rest c h = grind (h)
+
+-- ---- Names
+
+pub rest_solid : (cs : List ℕ) → all_rest cs ≡ true → solid cs ≡ true
+rest_solid [] _ = refl
+rest_solid (c ∷ cs) h =
+    let r : rest_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    grind (rest_space c r, rest_gt c r, rest_solid cs t)
+
+pub rest_all_ascii : (cs : List ℕ) → all_rest cs ≡ true → all_ascii cs ≡ true
+rest_all_ascii [] _ = refl
+rest_all_ascii (c ∷ cs) h =
+    let r : rest_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    grind (rest_ascii c r, rest_all_ascii cs t)
+
+pub name_solid : (n : List ℕ) → name_ok n ≡ true → solid n ≡ true
+name_solid [] h = absurd (grind (h))
+name_solid (c ∷ cs) h =
+    let f : first_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    rest_solid (c ∷ cs) (grind (first_rest c f, t))
+
+pub name_ascii : (n : List ℕ) → name_ok n ≡ true → all_ascii n ≡ true
+name_ascii [] h = absurd (grind (h))
+name_ascii (c ∷ cs) h =
+    let f : first_ok c ≡ true = grind (h) in
+    let t : all_rest cs ≡ true = grind (h) in
+    rest_all_ascii (c ∷ cs) (grind (first_rest c f, t))
+
+-- ---- The text of an identity
+
+-- `<kind>:<name>` is ASCII, not empty, and has no whitespace and no `>`.
+pub kind_ascii : (k : IdentityKind) (n : List ℕ) → all_ascii n ≡ true → all_ascii (kind_text k ++ (58 ∷ n)) ≡ true
+kind_ascii types.identity-IdentityKind.Person _ h = h
+kind_ascii types.identity-IdentityKind.Agent _ h = h
+kind_ascii types.identity-IdentityKind.Team _ h = h
+
+pub kind_solid : (k : IdentityKind) (n : List ℕ) → solid n ≡ true → solid (kind_text k ++ (58 ∷ n)) ≡ true
+kind_solid types.identity-IdentityKind.Person _ h = h
+kind_solid types.identity-IdentityKind.Agent _ h = h
+kind_solid types.identity-IdentityKind.Team _ h = h
+
+pub id_ascii : (i : Identity) → name_ok i.name ≡ true → all_ascii (id_text i) ≡ true
+id_ascii i h = kind_ascii i.kind i.name (name_ascii i.name h)
+
+-- ---- ASCII is UTF-8
+
+pub ascii_at : (xs : List ℕ) (i b : ℕ) → all_ascii xs ≡ true → get_elem? xs i ≡ Some b → b < 128
+ascii_at [] _ _ _ g = absurd (grind (g))
+ascii_at (x ∷ xs) zero b h g =
+    let e : x ≡ b = grind (g) in
+    let l : ltb x 128 ≡ true = grind (h) in
+    grind (e, l)
+ascii_at (x ∷ xs) (suc i) b h g = ascii_at xs i b (grind (h)) g
+
+pub ascii_utf8 : (xs : List ℕ) → all_ascii xs ≡ true → IsUtf8 xs
+ascii_utf8 xs h = utf8_of_ascii xs (λ i b _ g. ascii_at xs i b h g)
+
+-- ---- Cutting the text of a chain
+
+-- Each text is not empty and has no whitespace and no `>`.
+abbrev pub Words : List (List ℕ) → Type 0
+Words [] = ⊤
+Words (t ∷ ts) = (0 < length t) × (solid t ≡ true) × Words ts
+
+-- Solid bytes extend the current part.
+pub pieces_solid : (w r : List ℕ) (parts : List (List ℕ)) (cur : List ℕ)
+    → solid w ≡ true → pieces_go parts cur [] true (w ++ r) ≡ pieces_go parts (cur ++ w) [] true r
+pieces_solid [] r parts cur _ = ap (λ c. pieces_go parts c [] true r) (sym (append-nil cur))
+pieces_solid (x ∷ xs) r parts cur h =
+    let sp : is_space x ≡ false = grind (h) in
+    let gt : eqb x 62 ≡ false = grind (h) in
+    let t : solid xs ≡ true = grind (h) in
+    let step : pieces_go parts cur [] true ((x ∷ xs) ++ r) ≡ pieces_go parts ((cur ++ []) ++ [ x ]) [] true (xs ++ r) =
+        grind (sp, gt) in
+    let cur_e : ((cur ++ []) ++ [ x ]) ++ xs ≡ cur ++ (x ∷ xs) =
+        ap (λ c. (c ++ [ x ]) ++ xs) (append-nil cur) ∙ append_assoc cur [ x ] xs in
+    step ∙ pieces_solid xs r parts ((cur ++ []) ++ [ x ]) t ∙ ap (λ c. pieces_go parts c [] true r) cur_e
+
+-- A part that starts with a solid byte: what is before it is dropped.
+pub pieces_start : (x : ℕ) (xs r : List ℕ) (parts : List (List ℕ))
+    → solid (x ∷ xs) ≡ true → pieces_go parts [] [] false ((x ∷ xs) ++ r) ≡ pieces_go parts (x ∷ xs) [] true r
+pieces_start x xs r parts h =
+    let sp : is_space x ≡ false = grind (h) in
+    let gt : eqb x 62 ≡ false = grind (h) in
+    let t : solid xs ≡ true = grind (h) in
+    let step : pieces_go parts [] [] false ((x ∷ xs) ++ r) ≡ pieces_go parts [ x ] [] true (xs ++ r) =
+        grind (sp, gt) in
+    step ∙ pieces_solid xs r parts [ x ] t
+
+-- After a part, each ` > t` closes it and makes `t` the next.
+pub pieces_tail : (ts parts : List (List ℕ)) (cur : List ℕ) → Words ts
+    → pieces_go parts cur [] true (joined_tail arrow ts) ≡ (parts ++ [ cur ]) ++ ts
+pieces_tail [] parts cur _ = sym (append-nil (parts ++ [ cur ]))
+pieces_tail ([] ∷ _) _ _ w = absurd (omega (w.0))
+pieces_tail ((x ∷ xs) ∷ ts) parts cur w =
+    let skip : pieces_go parts cur [] true (joined_tail arrow ((x ∷ xs) ∷ ts))
+        ≡ pieces_go (parts ++ [ cur ]) [] [] false ((x ∷ xs) ++ joined_tail arrow ts) = refl in
+    skip ∙ pieces_start x xs (joined_tail arrow ts) (parts ++ [ cur ]) w.1
+      ∙ pieces_tail ts (parts ++ [ cur ]) (x ∷ xs) w.2
+      ∙ append_assoc (parts ++ [ cur ]) [ x ∷ xs ] ts
+
+pub pieces_joined : (ts : List (List ℕ)) → 0 < length ts → Words ts → pieces (joined arrow ts) ≡ ts
+pieces_joined [] lt _ = absurd (omega (lt))
+pieces_joined ([] ∷ _) _ w = absurd (omega (w.0))
+pieces_joined ((x ∷ xs) ∷ ts) _ w =
+    pieces_start x xs (joined_tail arrow ts) [] w.1 ∙ pieces_tail ts [] (x ∷ xs) w.2
+
+pub words_ids : (ids : List Identity) → names_ok ids ≡ true → Words (map id_text ids)
+words_ids [] _ = tt
+words_ids (i ∷ is) h =
+    let n : name_ok i.name ≡ true = grind (h) in
+    (len_id i.kind i.name, kind_solid i.kind i.name (name_solid i.name n), words_ids is (grind (h)))
+  where
+    len_id : (k : IdentityKind) (n : List ℕ) → 0 < length (kind_text k ++ (58 ∷ n))
+    len_id types.identity-IdentityKind.Person _ = omega
+    len_id types.identity-IdentityKind.Agent _ = omega
+    len_id types.identity-IdentityKind.Team _ = omega
+
+-- The parts of the text of a chain are the texts of its identities.
+pub pieces_chain : (ids : List Identity) → 0 < length ids → names_ok ids ≡ true → pieces (chain_text ids) ≡ map id_text ids
+pieces_chain [] lt _ = absurd (omega (lt))
+pieces_chain (i ∷ is) _ h = pieces_joined (map id_text (i ∷ is)) omega (words_ids (i ∷ is) h)
+
+-- ---- Lists
+
+pub length_map : {A B : Type 0} (f : A → B) (xs : List A) → length (map f xs) ≡ length xs
+length_map _ [] = refl
+length_map f (x ∷ xs) = ap suc (length_map f xs)
+
+pub get_map : {A B : Type 0} (f : A → B) (xs : List A) (i : ℕ) (y : B)
+    → get_elem? (map f xs) i ≡ Some y → (x : A) × (get_elem? xs i ≡ Some x) × (y ≡ f x)
+get_map _ [] _ _ g = absurd (grind (g))
+get_map f (x ∷ xs) zero y g = (x, refl, grind (g))
+get_map f (x ∷ xs) (suc i) y g = get_map f xs i y g
+
+pub names_at : (ids : List Identity) (i : ℕ) (x : Identity) → names_ok ids ≡ true → get_elem? ids i ≡ Some x → name_ok x.name ≡ true
+names_at [] _ _ _ g = absurd (grind (g))
+names_at (y ∷ ys) zero x h g = grind (h, g)
+names_at (y ∷ ys) (suc i) x h g = names_at ys i x (grind (h)) g
+
+pub take_next : {A : Type 0} (xs : List A) (i : ℕ) (x : A) → get_elem? xs i ≡ Some x → take (suc i) xs ≡ take i xs ++ [ x ]
+take_next [] _ _ g = absurd (grind (g))
+take_next (y ∷ ys) zero x g = grind (g)
+take_next (y ∷ ys) (suc i) x g = ap (λ r. y ∷ r) (take_next ys i x g)
+
+pub take_all : {A : Type 0} (xs : List A) → take (length xs) xs ≡ xs
+take_all [] = refl
+take_all (y ∷ ys) = ap (λ r. y ∷ r) (take_all ys)
+
+-- ---- Vault ids
+
+-- A well-formed vault id is the org vault with no name, or one whose text is
+-- `<kind>/<name>` with a name that keeps the rule.
+pub vault_cases : (k : VaultKind) (n : List ℕ) → vault_ok k n ≡ true
+    → ((k ≡ types.vault_id-VaultKind.Org) × (n ≡ []) × (vault_text_of k n ≡ [ 111, 114, 103 ]))
+      ⊎ ((eqb (rank k) 0 ≡ false) × (name_ok n ≡ true) × (vault_text_of k n ≡ vault_kind_text k ++ (47 ∷ n)))
+vault_cases types.vault_id-VaultKind.Org [] _ = inl (refl, refl, refl)
+vault_cases types.vault_id-VaultKind.Org (_ ∷ _) h = absurd (grind (h))
+vault_cases types.vault_id-VaultKind.Team _ h = inr (refl, h, refl)
+vault_cases types.vault_id-VaultKind.Person _ h = inr (refl, h, refl)
+vault_cases types.vault_id-VaultKind.Agent _ h = inr (refl, h, refl)
+
+pub vault_kind_back : (k : VaultKind) → vault_kind_of (vault_kind_text k) ≡ Some k
+vault_kind_back types.vault_id-VaultKind.Org = refl
+vault_kind_back types.vault_id-VaultKind.Team = refl
+vault_kind_back types.vault_id-VaultKind.Person = refl
+vault_kind_back types.vault_id-VaultKind.Agent = refl

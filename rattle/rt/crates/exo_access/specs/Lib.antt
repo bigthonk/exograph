@@ -3,3 +3,4 @@ pub mod Access
 pub mod Token
 pub mod Time
 pub mod Credential
+pub mod Texts
