@@ -88,8 +88,8 @@ proves the contracts listed in this section. The crate uses no `proved = False`,
    clause and the copy loop of `from_bytes`), and `to_hex` equals
    `hex (oid_bytes self)`.
 8. **Offsets.** Every scanner in `scan.rt` and `frontmatter.rt` that returns an offset
-   is proved to return one inside its text, and the loops that call them always move
-   forward.
+   is proved to return one inside its text (`key_colon` and `trailing_backslashes` got
+   their clauses in this version), and the loops that call them always move forward.
 
 The proved contracts are not vacuous. Each one was checked by planting a bug or a false
 clause and watching the build fail:
@@ -203,11 +203,16 @@ twin.
 
 ## Tests
 
-`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 111 tests:
+`bazel test //rt/crates/exo_vault:exo_vault_rt_test` runs 113 tests:
 
 - **The twin's 103 tests**, ported. Each `#[test]` also carries `#[unconfined]`.
   `parse_note_impl` becomes `parse_note`, and `Default` becomes `empty()`. Checksums
   and line ids are compared with the Rust-dialect `exo_hash`.
+- **2 pattern tests** (`src/scan/tests.rt`) check `date_len` and `next_wiki` /
+  `wiki_at` against the two patterns written out by brute force (every start, every
+  end), on every text of up to 10 bytes over `1`, `-`, `x` and of up to 8 bytes over
+  `[`, `]`, `a`, at every position up to one past the end. The twin's `scan` module is
+  private, so these compare with the regexes' definitions rather than with the twin.
 - **8 differential tests** (`src/differential.rt`) compare the `Debug` output of this
   crate and of the twin `exo_vault::` on the same inputs:
   - the fixture vault, as notes and as lines, under four repository sets;
@@ -225,11 +230,11 @@ twin.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,055 |
-| Contract clauses (`requires` / `ensures`) in that code | 112 |
+| Code (`src/*.rt` without the tests; it includes the 792-range `\w` table) | 4,059 |
+| Contract clauses (`requires` / `ensures`) in that code | 114 |
 | Specs (`specs/*.antt`) | 174 |
 | Proofs (`proofs/*.antt`: invariants 296, hand answers and ruleset 86, line counting 51, commit digits 26, positions 12, line ids 10) | 481 |
-| Tests (ported tests and `differential.rt`, which is 441) | 4,284 |
+| Tests (ported tests, the pattern tests and `differential.rt`, which is 441) | 4,411 |
 
 With Rattle std, `exo_hash_rt` and the twins in the shared disk cache, from `rattle/`:
 

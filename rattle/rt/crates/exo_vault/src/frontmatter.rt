@@ -185,7 +185,9 @@ fn closing_quote(bytes: &[u8], quote: u8) -> usize
 
 /// The first `:` of `bytes` that ends the line or is followed by a space or a tab.
 #[total]
-fn key_colon(bytes: &[u8]) -> Option<usize> {
+fn key_colon(bytes: &[u8]) -> Option<usize>
+    ensures { (p : ℕ) → result ≡ Some p → p < length bytes.now }
+{
     for pos in 0..bytes.len() {
         if bytes[pos] == b':' {
             let ends = pos + 1 == bytes.len();
@@ -369,7 +371,9 @@ fn plain_scalar(rest: &str, continuation: &[&str]) -> Value {
 
 /// The number of backslashes `s` ends with.
 #[total]
-fn trailing_backslashes(s: &str) -> usize {
+fn trailing_backslashes(s: &str) -> usize
+    ensures { result ≤ length s.now }
+{
     let bytes = s.as_bytes();
     let mut count = 0;
     while count < bytes.len() && bytes[bytes.len() - 1 - count] == b'\\' {
