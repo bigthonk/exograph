@@ -392,6 +392,10 @@ pub(crate) fn search(
         (s e : ℕ) → result ≡ Some (s, e) → specs.IsBoundary text.now s × specs.IsBoundary text.now e
     }
     ensures accepts { (s e : ℕ) → result ≡ Some (s, e) → specs.Accepts program.now text.now s e }
+    ensures complete {
+        specs.IsBoundary text.now start → specs.Searchable program.now → result ≡ None
+        → specs.NoneFrom program.now text.now start
+    }
 {
     let (found, _work) = search_counted(program, scratch, text, start, earliest);
     found
@@ -424,6 +428,10 @@ pub(crate) fn search_counted(
     }
     ensures work { result.1 ≤ (length text.now + 1) * (6 * length program.now.insts + 3) }
     ensures accepts { (s e : ℕ) → result.0 ≡ Some (s, e) → specs.Accepts program.now text.now s e }
+    ensures complete {
+        specs.IsBoundary text.now start → specs.Searchable program.now → result.0 ≡ None
+        → specs.NoneFrom program.now text.now start
+    }
 {
     text_is_utf8(text);
     let bytes = text.as_bytes();
@@ -449,6 +457,11 @@ pub(crate) fn search_counted(
     let mut work: usize = 0;
     let mut at = start;
     let mut context = context_at(text, at);
+    // Nothing is in the sets yet, and no match can end before it starts.
+    prove! {
+        matched ≡ None → specs.Searchable program.now
+        → specs.Covered program.now bytes.now start at at context scratch.old.current scratch.old.next
+    };
     'step: loop {
         let step_at = at;
         work = work.saturating_add(1);
@@ -457,6 +470,8 @@ pub(crate) fn search_counted(
                 break 'step;
             }
             if program.anchored_start && at > 0 {
+                // Every attempt before here is over, and none can start here or later.
+                prove! { matched ≡ None → specs.Searchable program.now → specs.NoneFrom program.now bytes.now start };
                 break 'step;
             }
             if !program.first_bytes.is_empty() {
@@ -476,6 +491,8 @@ pub(crate) fn search_counted(
                 }
                 if at >= bytes.len() {
                     prove! { work ≤ (length bytes.now + 1) * (6 * size + 3) };
+                    // No match starts at a byte skipped, nor at the end.
+                    prove! { matched ≡ None → specs.Searchable program.now → specs.NoneFrom program.now bytes.now start };
                     break 'step;
                 }
                 if at != from {
@@ -498,6 +515,11 @@ pub(crate) fn search_counted(
             let turns = add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
             work = work.saturating_add(turns);
         }
+        // The set holds every attempt so far, this one too.
+        prove! {
+            matched ≡ None → specs.Searchable program.now
+            → specs.Covered program.now bytes.now start (at + 1) at context scratch.old.current scratch.old.next
+        };
         let (c, width) = match decode_next(bytes, at) {
             Some((c, width)) => (Some(c), width),
             None => (None, 0),
@@ -563,6 +585,8 @@ pub(crate) fn search_counted(
         // At most one thread per instruction, and each instruction marked at most once.
         prove! { work ≤ at * (6 * size + 3) + (6 * size + 3) };
         if width == 0 {
+            // At the end of the text: every match would have ended by here.
+            prove! { matched ≡ None → specs.Searchable program.now → specs.NoneFrom program.now bytes.now start };
             break 'step;
         }
         prove! { (at < next_at) × (next_at ≤ length bytes.now) };
@@ -574,6 +598,11 @@ pub(crate) fn search_counted(
         context = next_context;
         std::mem::swap(&mut scratch.current, &mut scratch.next);
         scratch.next.clear();
+        // Every attempt so far that is still alive moved over the character.
+        prove! {
+            matched ≡ None → specs.Searchable program.now
+            → specs.Covered program.now bytes.now start at at context scratch.old.current scratch.old.next
+        };
     }
     (matched, work)
 }

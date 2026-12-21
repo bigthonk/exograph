@@ -78,6 +78,12 @@ pub(crate) fn compile(hir: &Hir, classes: Vec<ClassSet>, limit: usize) -> Result
     if !reads_back(&insts, hir, end) {
         return Err(TooBig);
     }
+    // A search finds every match when the assertions take word characters to be ASCII.
+    // The code's assertions are the pattern's, so this never refuses; it is checked
+    // rather than proved, like the reading back.
+    if ascii_words(hir) && !ascii_looks(&insts) {
+        return Err(TooBig);
+    }
     // The ranges of a `ClassSet` are always sorted; the matcher's binary search needs
     // it, so it is checked here rather than assumed.
     if !classes_sorted(&classes) {
@@ -135,6 +141,70 @@ fn ascii_table(classes: &[ClassSet]) -> Vec<bool>
 struct Compiler {
     insts: Vec<Inst>,
     limit: usize,
+}
+
+/// Whether `look` takes word characters to be Unicode's.
+#[total]
+pub(crate) fn unicode_look(look: Look) -> bool
+    ensures { result ≡ specs.look_unicode look }
+{
+    match look {
+        Look::Word { unicode } => unicode,
+        Look::NotWord { unicode } => unicode,
+        Look::WordStart { unicode } => unicode,
+        Look::WordEnd { unicode } => unicode,
+        Look::WordStartHalf { unicode } => unicode,
+        Look::WordEndHalf { unicode } => unicode,
+        _ => false,
+    }
+}
+
+/// Whether no assertion of the node takes word characters to be Unicode's. Recursion as
+/// deep as the tree.
+#[total]
+pub(crate) fn ascii_words(hir: &Hir) -> bool
+    ensures { specs.AsciiWords hir.now → result ≡ true }
+{
+    match hir {
+        Hir::Look(look) => !unicode_look(*look),
+        Hir::Repeat { sub, .. } => ascii_words(sub),
+        Hir::Capture { sub, .. } => ascii_words(sub),
+        Hir::Concat(parts) => {
+            for i in 0..parts.len() {
+                if !ascii_words(&parts[i]) {
+                    return false;
+                }
+            }
+            true
+        }
+        Hir::Alt(branches) => {
+            for i in 0..branches.len() {
+                if !ascii_words(&branches[i]) {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Whether no instruction is an assertion that takes word characters to be Unicode's.
+#[total]
+pub(crate) fn ascii_looks(insts: &[Inst]) -> bool
+    ensures { result ≡ true → specs.AsciiLooks insts.now }
+{
+    'insts: for i in 0..insts.len() {
+        match insts[i] {
+            Inst::Look(look) => {
+                if unicode_look(look) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 /// Whether the node can match the empty string. Recursion as deep as the tree.

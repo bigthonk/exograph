@@ -14,6 +14,7 @@ pub mod Complete
 pub mod Sorted
 pub mod Search
 pub mod First
+pub mod Searched
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -26,21 +27,23 @@ from native.Nat use mod-eq_of_lt
 from native.Bool use eqb-eq-true_iff
 from RattleLanguage.Target use address_space
 from Rattle.exo_regex_rt.crate.proofs.Work use mul-step, resize-length, unmarked-le
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
 from Rattle.exo_regex_rt.crate.proofs.Search use OnStack, below-set, closing-mark, closing-pop, get-append-end, get-append-left
 from Rattle.exo_regex_rt.crate.proofs.Match use Every, consumes-moves, first-last, reaches-start, threads-reach-empty, threads-reach-moved, every-push, every-take, paired-push, reaches-step, taken-some
 from Rattle.exo_regex_rt.crate.proofs.Utf8 use all_boundaries-nil, all_boundaries-push, boundary-after, boundary-at
 from Rattle.exo_regex_rt.crate.proofs.Classes use list_below-at, list_below-back, list_below-mono, list_below-push, below-mono
 from Rattle.exo_regex_rt.crate.proofs.Compile use
     ast_sizes-at, ast_sizes-back, item_sizes-at, item_sizes-back, sizes-at, sizes-back, unseen-set, within-push, within-widen, step-patched, step-pushed, step-refl, step-same, step-trans, targets-mono
-from std.Path use refl, subst, sym, ◌∙◌
+from std.Path use ap, refl, subst, sym, ◌∙◌
 from Rattle.exo_regex_rt.crate.proofs.Same use ast_list_eq-back, hir_list_eq-back, item_list_eq-back
-from Rattle.exo_regex_rt.specs use Skips, AllIn, ContextOk, Decoded, IsBoundary, IsLast, LookHolds, Reaches, ThreadsReach, unmarked
+from Rattle.exo_regex_rt.specs use ClosedAt, Consumes, Listed, Marked, Skips, AllIn, ContextOk, Decoded, IsBoundary, IsLast, LookHolds, Reaches, ThreadsReach, unmarked
 from Rattle.exo_regex_rt.types use compile-Inst
+from Rattle.exo_regex_rt.types use Match as Inst-Match
 from Rattle.exo_regex_rt.crate.needs use
     vm-add_thread-walk-preserved-goal, vm-add_thread-walk-preserved-2-goal, vm-add_thread-walk-preserved-3-goal,
     vm-add_thread-walk-preserved-4-goal, vm-search_counted-threads-init-goal, vm-search_counted-threads-preserved-4-goal,
-    vm-search_counted-prove-goal, vm-search_counted-prove-10-goal, vm-search_counted-prove-5-goal,
-    vm-search_counted-prove-6-goal
+    vm-search_counted-prove-goal, vm-search_counted-prove-12-goal, vm-search_counted-prove-7-goal,
+    vm-search_counted-prove-8-goal
 
 -- Marking an unmarked instruction leaves one fewer unmarked.
 pub unmarked-set : (g : ℕ) (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → v ≢ g
@@ -315,7 +318,7 @@ vm-add_thread-walk-preserved-4 known =
 pub vm-search_counted-threads-init {𝓁} : vm-search_counted-threads-init-goal {𝓁}
 vm-search_counted-threads-init known =
   let inv = known.step.invariant in
-  let moved = known.prove-2 in
+  let moved = known.prove-3 in
   let fitted = inv.10 in
   let current = all_in-widen known.args.start known.step.at known.if-is_empty.at
       known.step.scratch-current.starts inv.2 moved.0 in
@@ -328,7 +331,7 @@ vm-search_counted-threads-init known =
   let bytes = known.as_bytes-bytes.result.now in
   let at = known.if-is_empty.at in
   let ctx = known.if-is_empty.context in
-  let ctxok = known.prove-4 in
+  let ctxok = known.prove-5 in
   let atq : ctx.at ≡ at = ctxok.0 in
   let same : p.insts ≡ known.as_slice-insts.result.now = sym known.as_slice-insts.ensures.value in
   let cur0 : ThreadsReach p bytes at cur = elim known.if-is_empty.branch [
@@ -366,22 +369,30 @@ vm-search_counted-threads-init known =
     | inr way ↦ rw way.scratch-current-is (rw way.scratch-stack-is fitted) ]
   , elim known.if-is_none.branch [
       inl way ↦ rw way.work-is
-        (omega (known.prove-3.0, way.saturating_add-work-then-is_none.ensures.bounds.2,
+        (omega (known.prove-4.0, way.saturating_add-work-then-is_none.ensures.bounds.2,
           way.add_thread-turns.ensures.work.0, empty, unmarked-le cur.generation cur.marks, fitted.2,
           unmarked-le next.generation next.marks, fitted.3))
     | inr way ↦ rw way.work-is
-        (omega (known.prove-3.0, unmarked-le next.generation next.marks, fitted.3)) ]
-  , known.prove-3.1
+        (omega (known.prove-4.0, unmarked-le next.generation next.marks, fitted.3)) ]
+  , known.prove-4.1
   , reached
   , threads-reach-empty p bytes known.next_at.result known.step.scratch-next inv.14 inv.15
-  , inv.17 )
+  , inv.17
+  -- Into the loop, the set holds every attempt so far, and the next one nothing.
+  , λ none srch.
+      let cov = known.prove-6 none srch in
+      ( cov.0, cov.1, cov.2, cov.3, cov.4, cov.5
+      , λ q marked. absurd (cov.9 q marked)
+      , λ q q' inst marked found skips inside. absurd (cov.9 q marked)
+      , cov.8
+      , λ j q lt found. absurd (omega (lt)) ) )
 
 -- A thread that moves on started between the start of the search and here. Moving it on
 -- cost one turn, and at most one more than twice the marks its closure set.
 pub vm-search_counted-threads-preserved-4 {𝓁} : vm-search_counted-threads-preserved-4-goal {𝓁}
 vm-search_counted-threads-preserved-4 known =
   let inv = known.threads.invariant in
-  let inside = known.prove-7 in
+  let inside = known.prove-9 in
   let fitted = inv.8 in
   let empty : length known.threads.scratch-stack ≡ 0 = rw fitted.4 refl in
   let index : (known.threads.i + 1) % address_space known.target ≡ known.threads.i + 1 =
@@ -423,7 +434,7 @@ vm-search_counted-threads-preserved-4 known =
         let at = known.if-is_empty.at in
         let next = known.next_at.result in
         let ctx = known.if-width-eq0.next_context in
-        let ctxok = known.prove-6 in
+        let ctxok = known.prove-8 in
         let atq : ctx.at ≡ next = ctxok.0 in
         let same : p.insts ≡ known.as_slice-insts.result.now = sym known.as_slice-insts.ensures.value in
         let i = known.threads.i in
@@ -439,7 +450,7 @@ vm-search_counted-threads-preserved-4 known =
             (rw known.in-Some-get-4.is at known.get-4.ensures.value).1 in
         let here : Reaches p bytes ts pc at = inv.11.1 i pc ts at_pc at_s in
         let moved = consumes-moves p bytes inst known.match-decode_next.value-field-0 pc at next read
-          (known.steps_over.ensures.moves way.if-steps_over.is) known.prove-5 in
+          (known.steps_over.ensures.moves way.if-steps_over.is) known.prove-7 in
         let there : Reaches p bytes ts (pc + 1) next = reaches-step p bytes ts pc at (pc + 1) next here moved in
         rw way.scratch-next-is
           (subst (λ (n : ℕ). ThreadsReach p bytes n way.borrow-add_thread-then-steps_over.new) atq
@@ -448,14 +459,73 @@ vm-search_counted-threads-preserved-4 known =
               (subst (λ (n : ℕ). ThreadsReach p bytes n known.threads.scratch-next) (sym atq) inv.12)
               (subst (λ (n : ℕ). Reaches p bytes ts (pc + 1) n) (sym atq) there)))
     | inr way ↦ rw way.scratch-next-is inv.12 ]
-  , inv.13 )
+  , inv.13
+  -- The thread is not at `Match`, and if it reads the character, it moved on.
+  , λ none srch.
+      let mv = inv.14 none srch in
+      let p = known.args.program.now in
+      let same : p.insts ≡ known.as_slice-insts.result.now = sym known.as_slice-insts.ensures.value in
+      let ctx = known.if-width-eq0.next_context in
+      let c = known.match-decode_next.value-field-0 in
+      let old = known.threads.scratch-next in
+      let new = known.if-steps_over.scratch-next in
+      let i = known.threads.i in
+      let pc = known.in-Some-get-2.field-0.now in
+      let inst = known.in-Some-get-4.field-0.now in
+      let at_pc : get_elem? known.if-is_none.scratch-current.pcs i ≡ Some pc =
+        grind ((rw known.in-Some-get-2.is at known.get-2.ensures.value).1, known.deref-2.ensures.value) in
+      let read : get_elem? p.insts pc ≡ Some inst =
+        subst (λ (l : List compile-Inst). get_elem? l pc ≡ Some inst) (sym same)
+          (rw known.in-Some-get-4.is at known.get-4.ensures.value).1 in
+      let not_match : get_elem? p.insts pc ≡ Some Inst-Match → ⊥ = λ m.
+        let is_match : inst ≡ Inst-Match = cc (sym read ∙ m) in
+        elim known.in_default.is [
+          inl w ↦ absurd (grind (w.is, is_match))
+        | inr (inl w) ↦ absurd (grind (w.is, is_match))
+        | inr (inr (inl w)) ↦ absurd (grind (w.is, is_match))
+        | inr (inr (inr (inl w))) ↦ absurd (grind (w.is, is_match))
+        | inr (inr (inr (inr (inl w)))) ↦ absurd (grind (w.is, is_match))
+        | inr (inr (inr (inr (inr w)))) ↦ absurd (grind (w.is, is_match)) ] in
+      let moved : ((q : ℕ) → Marked old q → Marked new q) × Listed new × ClosedAt p.insts ctx new
+          × (length new.marks ≡ length p.insts)
+          × ((x : compile-Inst) → get_elem? p.insts pc ≡ Some x → Consumes p x c → pc + 1 < length p.insts
+              → Marked new (pc + 1)) =
+        elim known.if-steps_over.branch [
+          inl way ↦
+            let added = way.add_thread-turns-then-steps_over.ensures.complete
+              (mv.8 ∙ ap length same) fitted.4 in
+            rw way.scratch-next-is
+              ( added.0, added.2 mv.6
+              , subst (λ l. ClosedAt l ctx way.borrow-add_thread-then-steps_over.new) (sym same)
+                  (added.3 (subst (λ l. ClosedAt l ctx old) same mv.7))
+              , way.add_thread-turns-then-steps_over.ensures.fits.1 ∙ mv.8
+              , λ x found reads inside. added.1 (subst (λ l. pc + 1 < length l) same inside) )
+        | inr way ↦ rw way.scratch-next-is
+            ( λ q m. m, mv.6, mv.7, mv.8
+            , λ x found reads inside.
+                let same_inst : x ≡ inst = cc (sym found ∙ read) in
+                let every = known.steps_over.ensures.every srch.0 (subst (λ y. Consumes p y c) same_inst reads) in
+                absurd (grind (every, way.if-steps_over.is)) ) ] in
+      ( mv.0, mv.1, mv.2, mv.3, mv.4, mv.5, moved.1, moved.2, moved.3
+      , λ j q lt found. elim (lt-or-ge j i) [
+          inl before ↦
+            let o = mv.9 j q before found in
+            (o.0, λ x f reads inside. moved.0 (q + 1) (o.1 x f reads inside))
+        | inr now ↦
+            let j_is : j ≡ i = omega (lt, now, index) in
+            let q_is : q ≡ pc =
+              cc (sym (subst (λ k. get_elem? known.if-is_none.scratch-current.pcs k ≡ Some q) j_is found) ∙ at_pc) in
+            ( λ m. not_match (subst (λ k. get_elem? p.insts k ≡ Some Inst-Match) q_is m)
+            , λ x f reads inside. subst (λ k. Marked new (k + 1)) (sym q_is)
+                (moved.4 x (subst (λ k. get_elem? p.insts k ≡ Some x) q_is f) reads
+                  (subst (λ k. k + 1 < length p.insts) q_is inside)) ) ] ) )
 
 -- Moving on by at least one byte leaves room for this step's work and the next one's.
-pub vm-search_counted-prove-10 {𝓁} : vm-search_counted-prove-10-goal {𝓁}
-vm-search_counted-prove-10 known =
+pub vm-search_counted-prove-12 {𝓁} : vm-search_counted-prove-12-goal {𝓁}
+vm-search_counted-prove-12 known =
   let k = 6 * known.len-size.result + 3 in
-  let room = known.prove-8 in
-  let ahead = known.prove-9 in
+  let room = known.prove-10 in
+  let ahead = known.prove-11 in
   ( omega (room, mul-step known.if-is_empty.at known.next_at.result k ahead.0)
   , mul-step known.next_at.result (length known.as_bytes-bytes.result.now + 1) k (omega (ahead.1)) )
 
@@ -474,8 +544,8 @@ vm-search_counted-prove known =
     | inr way ↦ absurd ((rw way.in-None.is at known.get.ensures.value) (at_bound _ _ found)) ])
 
 -- What `decode_next` gave: the character at `at` and the byte after it, or nothing.
-pub vm-search_counted-prove-5 {𝓁} : vm-search_counted-prove-5-goal {𝓁}
-vm-search_counted-prove-5 known =
+pub vm-search_counted-prove-7 {𝓁} : vm-search_counted-prove-7-goal {𝓁}
+vm-search_counted-prove-7 known =
   let at = known.if-is_empty.at in
   let bytes = known.as_bytes-bytes.result.now in
   elim known.match-decode_next.branch [
@@ -488,20 +558,20 @@ vm-search_counted-prove-5 known =
 
 -- The context of the next position: the character just read ends there, and the one
 -- after it starts there.
-pub vm-search_counted-prove-6 {𝓁} : vm-search_counted-prove-6-goal {𝓁}
-vm-search_counted-prove-6 known =
+pub vm-search_counted-prove-8 {𝓁} : vm-search_counted-prove-8-goal {𝓁}
+vm-search_counted-prove-8 known =
   let at = known.if-is_empty.at in
   let next = known.next_at.result in
   let bytes = known.as_bytes-bytes.result.now in
-  let decoded = known.prove-5 in
+  let decoded = known.prove-7 in
   elim known.if-width-eq0.branch [
     inl way ↦
       let same : next ≡ at = omega (known.next_at.is, way.if-width-eq0.is) in
       rw way.next_context-is
-        (subst (λ (n : ℕ). ContextOk bytes n known.if-is_empty.context) (sym same) known.prove-4)
+        (subst (λ (n : ℕ). ContextOk bytes n known.if-is_empty.context) (sym same) known.prove-5)
   | inr way ↦
       let utf8 = known.step.invariant.5 in
-      let here = known.prove-2.2 in
+      let here = known.prove-3.2 in
       let ends : IsBoundary bytes next = elim known.match-decode_next.branch [
           inl w ↦ rw known.next_at.is (rw w.value-field-1-is
             (known.decode_next.ensures.boundary utf8 here w.in-Some-decode_next.field-0.0
