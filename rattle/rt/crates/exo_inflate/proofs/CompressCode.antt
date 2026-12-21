@@ -7,7 +7,7 @@
 from RattleGenerated.Prelude use Bool, ThisTarget, false, true
 mod CompressCode {𝓁} ⦃this_target : ThisTarget⦄ where
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Rattle.exo_inflate_rt.crate.needs {𝓁} as needs
 from Rattle.exo_inflate_rt.contracts use
     compress-ensures-round_trip, decompress-ensures-same_length, decompress-ensures-twin,
@@ -26,7 +26,9 @@ from Rattle.exo_inflate_rt.crate.proofs.Zlib use check-ok, decode-whole, stream-
 from Rattle.exo_inflate_rt.specs.Bounds use is_header
 from Rattle.exo_inflate_rt.specs.Encoder use Compresses, Deflates
 from Rattle.exo_inflate_rt.specs.Zlib use big_endian, decode, stream, trailer
-from native.List use drop, drop_left, drop_of_length-le, length, set, take, take-append_of_le, take_of_length-le
+from native.List use
+    drop, drop_left, drop_of_length-le, get_or, get_or-take, length, length-take_of_le, set, take, take-append_of_le,
+    take-take, take_of_length-le
 from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr
 from std.Option use Option, none, some
@@ -95,6 +97,72 @@ compress-returns-clause-round_trip known eight =
         | inr t ↦ t
       ] in
     rw wrote (zlib-stream xs (take L body1) f known.flg-head.ensures.header (known.deflate-len.ensures.decodes two))
+
+-- the front of the deflate data, which the trailer follows
+take-front : (k e : ℕ) (a b t : List ℕ) → k ≤ length a → take (k + e) b ≡ take k a ++ t → take k b ≡ take k a
+take-front k e a b t le h =
+    let m1 : min k (k + e) ≡ k = omega in
+    let m2 : min k k ≡ k = omega in
+    let size : k ≤ length (take k a) = omega (length-take_of_le k a le) in
+    sym (take-take k (k + e) b ∙ ap (λ j. take j b) m1)
+    ∙ ap (take k) h
+    ∙ take-append_of_le k (take k a) t size
+    ∙ take-take k k a ∙ ap (λ j. take j a) m2
+
+-- `compress` writes CMF 0x78 (CINFO 7: a 32 KiB window), and between the header and the
+-- trailer, `deflate`'s stored blocks or fixed-code block.
+pub compress-returns-clause-blocks : needs.compress-returns-clause-blocks-goal
+compress-returns-clause-blocks known eight =
+    let xs = known.args.data.now in
+    let L = known.deflate-len.result in
+    let body1 = known.borrow-deflate.new in
+    let body2 = known.borrow-index.new in
+    let head = known.split_at_mut-head.result.0 in
+    let f = known.flg-head.result in
+    let room : L + 4 ≤ length body1 =
+      omega (known.if-len-lt4.is, known.len-else-len-eq0.ensures.value) in
+    let idx : known.index.result.new ≡ trailer xs =
+      known.copy_from_slice.ensures.value ∙ known.to_be_bytes.ensures.value
+        ∙ ap (be 4) known.adler32.ensures.value in
+    let lent = rw idx at known.index.ensures.value.1 in
+    let tail : take (L + 4) body2 ≡ take L body1 ++ trailer xs =
+      ap (take (L + 4)) lent ∙ lent-take body1 (trailer xs) L (L + 4) omega room omega in
+    let long : 2 ≤ length known.args.out.old =
+      omega (known.compress_bound.ensures.least, known.if-len-compress_bound.is, known.len.ensures.value) in
+    let hd : head.new ≡ 120 ∷ f ∷ [] =
+      known.end-head ∙ rw known.split_at_mut-head.ensures.front (head-set known.args.out.old 120 f long) in
+    let out : known.args.out.new ≡ 120 ∷ f ∷ body2 =
+      known.end-out ∙ known.split_at_mut-head.ensures.writes_back ∙ rw (hd, known.end-body) refl in
+    let front : take L body2 ≡ take L body1 = take-front L 4 body1 body2 (trailer xs) (omega room) tail in
+    let n4 : 2 + L + 4 - 4 ≡ 2 + L = omega in
+    let mid : drop 2 (take (2 + L + 4 - 4) known.args.out.new) ≡ take L body1 =
+      rw (out, n4, take-two 120 f L body2) front in
+    let two : 2 ≤ L =
+      elim known.deflate-len.ensures.zero_or_stream [
+        | inl z ↦ absurd (known.if-len-eq0.is z)
+        | inr t ↦ t
+      ] in
+    (rw out refl, rw mid (known.deflate-len.ensures.blocks two))
+
+-- `compress_to_vec` keeps the first `result` bytes of what `compress` wrote.
+pub compress_to_vec-returns-clause-blocks : needs.compress_to_vec-returns-clause-blocks-goal
+compress_to_vec-returns-clause-blocks known eight =
+    let L = known.compress-len.result in
+    let V = known.borrow-deref_mut.new in
+    let S = known.deref_mut.result.new in
+    let same : S ≡ V = known.deref_mut.ensures.after in
+    let fits : L ≤ length V =
+      rw (sym same) (omega (known.compress-len.ensures.room, known.deref_mut.range-last_length)) in
+    let kept : known.borrow-truncate.new ≡ take L V = known.truncate.ensures.keeps in
+    let size : length known.borrow-truncate.new ≡ L = ap length kept ∙ length-take_of_le L V fits in
+    let big : 8 ≤ L = omega (eight, size) in
+    let got = rw same at (known.compress-len.ensures.blocks big) in
+    let shorter : min (L - 4) L ≡ L - 4 = omega in
+    let cut : take (length known.borrow-truncate.new - 4) known.borrow-truncate.new ≡ take (L - 4) V =
+      rw (size, kept) (take-take (L - 4) L V ∙ ap (λ j. take j V) shorter) in
+    let first : get_or known.borrow-truncate.new 0 0 ≡ get_or V 0 0 =
+      ap (λ v. get_or v 0 0) kept ∙ get_or-take L V 0 0 (omega big) in
+    (first ∙ got.0, rw cut got.1)
 
 -- The round trip over the two functions' contracts: when `compress` gives `n` (nonzero),
 -- `decompress` of the first `n` bytes it wrote, into an `out` at least as long as the

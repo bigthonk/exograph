@@ -1,7 +1,8 @@
 //! RFC 1951: writing a deflate stream. Level 0 stores. Higher levels write one block
 //! with the fixed codes, from a greedy search for repeats along hash chains, and fall
 //! back to stored blocks when that is no shorter. Either way the stream is proved to
-//! decode to the data (`deflate`'s `decodes`, NOTES.md).
+//! decode to the data (`deflate`'s `decodes`), and to be stored blocks or one fixed-code
+//! block whose matches reach back at most 32768 bytes (`blocks`, NOTES.md).
 //!
 //! The search only decides which matches to try. `emit` compares every match against
 //! the data before it is written, so a poor search gives a longer stream and never a
@@ -41,7 +42,8 @@ pub fn deflate_bound(len: usize) -> usize
 /// `out` must have `deflate_bound(data.len())` bytes. If it has fewer, the result is
 /// 0 (`short`), the length of no stream, and nothing is written. If it has
 /// that many, the result is at least 2, never 0 (`fits`). The stream decodes to `data`
-/// (`decodes`).
+/// (`decodes`). It is stored blocks or one block with the fixed codes, never one with
+/// dynamic codes, and no match in it reaches back more than 32768 bytes (`blocks`).
 #[total]
 pub fn deflate(data: &[u8], level: u8, out: &mut [u8]) -> usize
     ensures bound { result ≤ specs.deflate_bound (length data.now) }
@@ -54,6 +56,7 @@ pub fn deflate(data: &[u8], level: u8, out: &mut [u8]) -> usize
     }
     ensures stores { level ≡ 0 → 2 ≤ result → take result out.new ≡ specs.stored_stream data.now }
     ensures decodes { 2 ≤ result → specs.Deflates data.now (take result out.new) }
+    ensures blocks { 2 ≤ result → specs.StoredOrFixed data.now (take result out.new) }
 {
     let bound = deflate_bound(data.len());
     if out.len() < bound {
@@ -245,6 +248,12 @@ fn fixed(data: &[u8], level: u8, out: &mut [u8]) -> Option<usize>
           | None ↦ ⊤
         ]
     }
+    ensures blocks {
+        elim result [
+          | Some n ↦ specs.FixedBlock (take n out.new)
+          | None ↦ ⊤
+        ]
+    }
 {
     let mut sink = Sink { out, at: 0, word: 0, count: 0, full: false };
     // BFINAL, then BTYPE 01.
@@ -295,7 +304,8 @@ fn emit(sink: &mut Sink, data: &[u8], at: usize, len: usize, distance: usize) ->
              × (specs.sink_bits sink.new.out.old sink.new.at sink.new.word sink.new.count
                  ≡ specs.sink_bits sink.old.out.old sink.old.at sink.old.word sink.old.count
                    ++ written)
-             × specs.FixedTurn (take at data.now) (take (at + result) data.now) written)
+             × specs.FixedTurn (take at data.now) (take (at + result) data.now) written
+             × ((tok : specs.Token) × specs.TokenOk tok × (written ≡ specs.token_bits tok)))
     }
 {
     if is_match(data, at, len, distance) {

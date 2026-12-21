@@ -11,13 +11,15 @@ from Rattle.exo_inflate_rt.crate.contracts {𝓁} use
     tables-DISTANCE_BASES-value, tables-DISTANCE_EXTRAS-value, tables-LENGTH_BASES-value,
     tables-LENGTH_EXTRAS-value
 from Rattle.exo_inflate_rt.crate.proofs.Building use read
+from Rattle.exo_inflate_rt.crate.proofs.Tokens use distance_base-is, distance_extra-is, length_extra-is, match-token
 from Rattle.exo_inflate_rt.crate.proofs.FixedWords use fixed-distance
 from Rattle.exo_inflate_rt.crate.proofs.Turns use
     copy-run, distance-extra-most, fixed-word-long, length-extra-most, literal-turn, match-long, match-turn,
     match_bits
 from Rattle.exo_inflate_rt.specs.Bits use lsb
 from Rattle.exo_inflate_rt.specs.Deflate use fixed_distances, fixed_lengths
-from Rattle.exo_inflate_rt.specs.Encoder use FixedTurn, sink_bits
+from Rattle.exo_inflate_rt.specs.Encoder use FixedTurn, TokenOk, sink_bits
+from Rattle.exo_inflate_rt.specs.Tables use distance_base
 from Rattle.exo_inflate_rt.specs.Huffman use word
 from Rattle.exo_inflate_rt.types use
     tables-DISTANCE_BASES, tables-DISTANCE_EXTRAS, tables-LENGTH_BASES, tables-LENGTH_EXTRAS
@@ -107,8 +109,20 @@ deflate-emit-returns-clause-decodes known = λ kept.
                           rw (sym copied)
                             (match-turn before l len d dist lf.value lf.fits.0 lf.fits.1 df.value df.fits.0
                               df.fits.1 (rw size rp.0)) in
+                        let le = len - get_or tables-LENGTH_BASES l 0 in
+                        let de = dist - get_or tables-DISTANCE_BASES d 0 in
+                        let base27 : get_or tables-LENGTH_BASES 27 0 ≡ 227 = refl in
+                        let strict : l ≡ 27 → le < 31 = λ e.
+                          let not258 : len ≡ 258 → ⊥ = λ h. omega (lf.last h, e) in
+                          rw e (omega (base27, not258, v.1)) in
+                        let near : distance_base d + de ≤ 32768 =
+                          rw (distance_base-is d) (omega (df.fits.0, known.is_match.ensures.window yes)) in
+                        let ok : TokenOk (inr (l, le, d, de)) =
+                          (lf.value, rw (length_extra-is l) lf.fits.1, strict, df.value,
+                           rw (distance_extra-is d) df.fits.1, near) in
                         rw (way.value-is, r.value-is)
-                          (w1.0, (match_bits l len d dist, match-long l len d dist lf.value, added, turn))
+                          (w1.0, (match_bits l len d dist, match-long l len d dist lf.value, added, turn,
+                                  (inr (l, le, d, de), ok, match-token l len d dist)))
                   ]
               ]
           ]
@@ -122,5 +136,6 @@ deflate-emit-returns-clause-decodes known = λ kept.
             ap (λ x. before ++ [ x ]) b_is ∙ sym (take-suc xs at 0 inside) ∙ ap (λ j. take j xs) next in
           let turn : FixedTurn before (take (at + 1) xs) (word fixed_lengths b) =
             rw (sym one) (literal-turn before b small) in
-          rw way.value-is (w.0, (word fixed_lengths b, omega (fixed-word-long b (omega small)), w.1, turn))
+          rw way.value-is
+            (w.0, (word fixed_lengths b, omega (fixed-word-long b (omega small)), w.1, turn, (inl b, small, refl)))
     ]

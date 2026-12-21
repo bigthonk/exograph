@@ -33,6 +33,7 @@ pub use deflate::{deflate, deflate_bound};
 pub use inflate::inflate;
 
 ghost { from Rattle.exo_inflate_rt.specs.Claims use Decodes, DecodesPrefix, DecodesPrefixUnder, DecodesUnder };
+ghost { from native.List use drop, get_or };
 
 /// Why a stream wasn't decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +70,9 @@ pub fn compress_bound(len: usize) -> usize
 /// nonzero, the first `result` bytes are a zlib stream that decodes to `data`
 /// (`round_trip`): `decompress` of them, into an `out` at least as long as `data`, gives
 /// `Ok(data.len())` with `data` at the start of `out` (`compress-then-decompress` in
-/// `proofs/CompressCode.antt`).
+/// `proofs/CompressCode.antt`). The header declares a 32 KiB window (CMF 0x78), and the
+/// deflate data is stored blocks or one fixed-code block whose matches stay within it
+/// (`blocks`).
 #[total]
 pub fn compress(data: &[u8], level: u8, out: &mut [u8]) -> usize
     ensures bound { result ≤ specs.compress_bound (length data.now) }
@@ -81,6 +84,11 @@ pub fn compress(data: &[u8], level: u8, out: &mut [u8]) -> usize
             → length out.old < specs.compress_bound (length data.now) → result ≡ 0
     }
     ensures round_trip { 8 ≤ result → specs.Compresses data.now (take result out.new) }
+    ensures blocks {
+        8 ≤ result
+        → (get_or out.new 0 0 ≡ 120)
+          × specs.StoredOrFixed data.now (drop 2 (take (result - 4) out.new))
+    }
 {
     if out.len() < compress_bound(data.len()) {
         return 0;
@@ -204,6 +212,11 @@ pub fn compress_to_vec(data: &[u8], level: u8) -> Vec<u8>
     ensures { length result ≤ specs.compress_bound (length data.now) }
     ensures nonempty { specs.compress_bound (length data.now) < 18446744073709551616 → 8 ≤ length result }
     ensures round_trip { 8 ≤ length result → specs.Compresses data.now result }
+    ensures blocks {
+        8 ≤ length result
+        → (get_or result 0 0 ≡ 120)
+          × specs.StoredOrFixed data.now (drop 2 (take (length result - 4) result))
+    }
 {
     let mut out = vec![0u8; compress_bound(data.len())];
     let len = compress(data, level, &mut out);
