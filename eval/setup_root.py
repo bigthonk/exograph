@@ -5,12 +5,9 @@
                                       [--binary target/release/exograph]
 
 Python standard library only. The corpus is the eight public repositories listed in
-docs/EVAL.md, fetched over https by `exograph sync` (system git).
-
-The Rattle build of `rattle/` cannot clone or fetch yet (issue #7): with `--binary`
-naming it, pass `--mirrors` with a root that the reference binary built. When the first
-sync clones nothing because the binary cannot (its report says a repository "has no
-mirror yet" although fetching was on), the script stops and says so.
+docs/EVAL.md, fetched over https by `exograph sync`: with system git by the reference
+binary, in process by the Rattle build of `rattle/`. When the first sync fails, or
+reports success without a mirror of every repository, the script stops and says so.
 
 The root is of config schema 2 (docs/CONTRACT.md, section 7): vaults per scope and a
 caller with an identity.
@@ -103,22 +100,7 @@ def not_cloned(root):
     return [repo for repo, _, _, _ in CORPUS if not os.path.isfile(os.path.join(mirror_of(root, repo), "HEAD"))]
 
 
-# The error of a repository that `sync` did not try to clone: the reference's under
-# `--no-fetch`, and the Rattle build's always (rattle/crates/exo_tools/src/sync.rs).
-NO_MIRROR_YET = "has no mirror yet"
-
-
-def not_tried(report):
-    """The repositories that a fetching sync reports as never cloned, not as failed."""
-    repos = report.get("repos", []) if isinstance(report, dict) else []
-    return [r.get("repo", "?") for r in repos if isinstance(r, dict) and NO_MIRROR_YET in str(r.get("error", ""))]
-
-
-NOT_CLONED = (
-    "sync made no mirror of %s. A binary that cannot clone, such as the Rattle build of "
-    "rattle/ (issue #7), needs the mirrors of a root the reference binary built: run this "
-    "script again with --mirrors <that root>."
-)
+NOT_CLONED = "sync reported success but made no mirror of %s."
 
 
 def notes(root):
@@ -233,8 +215,6 @@ def main():
         report = json.loads(done.stdout)
     except ValueError:
         report = None
-    if not args.mirrors and not_tried(report):
-        sys.exit(NOT_CLONED % ", ".join(not_tried(report)))
     if done.returncode != 0 or not isinstance(report, dict) or not report.get("ok"):
         sys.exit("sync failed (exit %d): %s" % (done.returncode, done.stdout[:2000]))
     missing = [] if args.mirrors else not_cloned(root)
