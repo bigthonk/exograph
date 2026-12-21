@@ -392,7 +392,8 @@ impl Rng {
 
 /// Both crates on random keys, messages, salts, infos and output lengths: HMAC one-shot and
 /// in two pieces, verify of the right and of a changed tag, extract, and expand, including
-/// lengths on both sides of the 8160-byte limit.
+/// lengths on both sides of the 8160-byte limit, and expand from a pseudorandom key of any
+/// length (0 to 100 bytes, so both sides of the 64-byte HMAC block).
 #[test]
 #[unconfined]
 fn random_inputs_match_rust_twin() {
@@ -406,7 +407,7 @@ fn random_inputs_match_rust_twin() {
         let tag = hmac_sha256(&key, &msg);
         assert!(same_bytes(&tag, &exo_hkdf::hmac_sha256(&key, &msg)));
 
-        let mut cut = rng.upto(300);
+        let mut cut = rng.upto(msg_len as u32);
         if cut > msg.len() {
             cut = msg.len();
         }
@@ -445,6 +446,15 @@ fn random_inputs_match_rust_twin() {
         assert!(a.is_ok() == b.is_ok());
         assert!(a.is_ok() == (len <= HKDF_MAX_OUTPUT));
         assert!(same_bytes(&ours, &theirs));
+
+        let any_prk_len = rng.upto(100);
+        let any_prk = rng.bytes(any_prk_len);
+        let any_len = rng.upto(300);
+        let mut ours_any = repeat(0xa5, any_len);
+        let mut theirs_any = repeat(0xa5, any_len);
+        assert!(hkdf_expand(&any_prk, &info, &mut ours_any).is_ok());
+        assert!(exo_hkdf::hkdf_expand(&any_prk, &info, &mut theirs_any).is_ok());
+        assert!(same_bytes(&ours_any, &theirs_any));
         round += 1;
     }
 }

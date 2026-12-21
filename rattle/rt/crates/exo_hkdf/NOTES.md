@@ -16,7 +16,8 @@ The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved bu
   and a `Debug` that shows nothing of the key), `hmac_sha256`, `hmac_sha256_verify`,
   `hkdf_extract`, `hkdf_expand`, `HkdfError`, `HKDF_MAX_OUTPUT`.
 - Every function except the `Debug` and `Display` formatters is `#[total]`.
-- `xor_block` says the result is 64 bytes and each byte is the input byte xor the pad byte.
+- `xor_block` says each byte of the result is the input byte xor the pad byte (that it
+  has 64 bytes is the return type's).
 - `key_block` says a key of at most 64 bytes is copied and then padded with zeros.
   A longer key is hashed, and bytes 32 to 63 of the block stay zero.
 - `hkdf_expand` refuses more than 255 × 32 bytes and then leaves `out` unchanged. On
@@ -31,9 +32,11 @@ The folder is `exo_hkdf` and the Bazel target is `exo_hkdf_rt`, so the proved bu
   `//rust/crates/exo_hkdf`.
 - `random_inputs_match_rust_twin` runs both crates on 600 pseudo-random cases: keys of
   0 to 200 bytes (so both sides of the 64-byte block), messages of 0 to 300 bytes split
-  at a random point for streaming, a right and a changed tag for `verify`, salts and IKM
+  at a uniform point for streaming, a right and a changed tag for `verify`, salts and IKM
   of 0 to 100 bytes, info of 0 to 100 bytes, and outputs of 0 to 300 bytes, with every
-  20th case drawn from 8100 to 8200 bytes, across the 8160-byte limit.
+  20th case drawn from 8100 to 8200 bytes, across the 8160-byte limit. Each case also
+  expands from a pseudorandom key of 0 to 100 bytes, not only the 32-byte one `extract`
+  gives.
 
 ## Proved
 
