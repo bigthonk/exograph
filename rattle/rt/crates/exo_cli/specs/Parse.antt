@@ -1,0 +1,726 @@
+-- The argument grammar of `parse_args`, as a reference parser.
+-- `Parses args root answer` holds when `answer` is that parse. An unknown flag is
+-- refused with `unknown_option`, and the same flag always gives the same text.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Rattle.core.crate.declarations use str-RefStr-Value
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.core.types use option-Option, result-Result
+from Rattle.exo_cli_rt.specs.Quote use quote_debug
+from Rattle.exo_cli_rt.types use
+    Call, CredentialIssue, CredentialList, CredentialRevoke, Help, Init, Serve, ServeHttp, Sync, Version,
+    args-Command, args-Who
+from Rattle.std.types use path-buffer-PathBuf
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Some, [], cond, eqb, false, length, not, true, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌, ◌||◌
+from native.List use length as list_length
+from text.TextBytes use bytes
+
+abbrev pub Text : Type 0
+Text = List ℕ
+
+abbrev pub Args : Type 0
+Args = List Text
+
+abbrev pub PathBuf : Type 0
+PathBuf = path-buffer-PathBuf
+
+abbrev pub Answer : Type 0
+Answer = result-Result args-Command Text
+
+abbrev pub path_of : Text → PathBuf
+path_of text = record { bytes = text }
+
+abbrev pub who_of : option-Option Text → option-Option Text → List Text → args-Who
+who_of agent as_ for_ = record { agent = agent; as_ = as_; for_ = for_ }
+
+-- ---- Names
+
+abbrev pub version_long : Text
+version_long = bytes "--version"
+abbrev pub version_short : Text
+version_short = bytes "-V"
+abbrev pub help_long : Text
+help_long = bytes "--help"
+abbrev pub help_short : Text
+help_short = bytes "-h"
+abbrev pub help_word : Text
+help_word = bytes "help"
+abbrev pub init_name : Text
+init_name = bytes "init"
+abbrev pub serve_name : Text
+serve_name = bytes "serve"
+abbrev pub sync_name : Text
+sync_name = bytes "sync"
+abbrev pub call_name : Text
+call_name = bytes "call"
+abbrev pub credential_name : Text
+credential_name = bytes "credential"
+abbrev pub issue_name : Text
+issue_name = bytes "issue"
+abbrev pub revoke_name : Text
+revoke_name = bytes "revoke"
+abbrev pub list_name : Text
+list_name = bytes "list"
+abbrev pub issue_command : Text
+issue_command = bytes "credential-issue"
+abbrev pub revoke_command : Text
+revoke_command = bytes "credential-revoke"
+abbrev pub list_command : Text
+list_command = bytes "credential-list"
+abbrev pub root_flag : Text
+root_flag = bytes "--root"
+abbrev pub agent_flag : Text
+agent_flag = bytes "--agent"
+abbrev pub as_flag : Text
+as_flag = bytes "--as"
+abbrev pub for_flag : Text
+for_flag = bytes "--for"
+abbrev pub repo_flag : Text
+repo_flag = bytes "--repo"
+abbrev pub name_flag : Text
+name_flag = bytes "--name"
+abbrev pub org_flag : Text
+org_flag = bytes "--org"
+abbrev pub client_flag : Text
+client_flag = bytes "--client"
+abbrev pub no_clients_flag : Text
+no_clients_flag = bytes "--no-clients"
+abbrev pub http_flag : Text
+http_flag = bytes "--http"
+abbrev pub allow_remote_flag : Text
+allow_remote_flag = bytes "--allow-remote"
+abbrev pub allowed_host_flag : Text
+allowed_host_flag = bytes "--allowed-host"
+abbrev pub expires_flag : Text
+expires_flag = bytes "--expires"
+abbrev pub no_fetch_flag : Text
+no_fetch_flag = bytes "--no-fetch"
+abbrev pub dashdash : Text
+dashdash = bytes "--"
+abbrev pub empty_object : Text
+empty_object = bytes "{}"
+
+abbrev pub same : Text → Text → Bool
+same a b = text_eq a b
+
+abbrev pub looks_like_option : Text → Bool
+looks_like_option [] = false
+looks_like_option (b ∷ _) = eqb b 45
+
+abbrev pub starts_with_dashdash : Text → Bool
+starts_with_dashdash (a ∷ b ∷ _) = eqb a 45 && eqb b 45
+starts_with_dashdash _ = false
+
+abbrev pub starts_with_dash : Text → Bool
+starts_with_dash (a ∷ _) = eqb a 45
+starts_with_dash _ = false
+
+abbrev pub kept_as_positional : Text → Text → Bool → Bool
+kept_as_positional command arg have =
+  cond (same command call_name)
+    (cond (starts_with_dashdash arg) have true)
+    (cond (same command revoke_command)
+      (cond (starts_with_dash arg) false (not have))
+      false)
+
+-- ---- Messages
+
+abbrev pub unknown_option : Text → Text
+unknown_option arg = bytes "unknown option " ++ quote_debug arg
+
+abbrev pub unexpected_argument : Text → Text
+unexpected_argument arg = bytes "unexpected argument " ++ quote_debug arg
+
+abbrev pub needs_value : Text → Text
+needs_value name = name ++ bytes " needs a value"
+
+abbrev pub does_not_apply : Text → Text → Text
+does_not_apply flag command = flag ++ bytes " does not apply to `" ++ command ++ bytes "`"
+
+abbrev pub takes_no_value : Text → Text
+takes_no_value flag = flag ++ bytes " takes no value"
+
+abbrev pub claude_code : Text
+claude_code = bytes "claude-code"
+abbrev pub claude_desktop : Text
+claude_desktop = bytes "claude-desktop"
+abbrev pub cursor : Text
+cursor = bytes "cursor"
+abbrev pub codex : Text
+codex = bytes "codex"
+
+abbrev pub client_names : Text
+client_names = bytes "claude-code, claude-desktop, cursor, codex"
+
+abbrev pub unknown_client : Text → Text
+unknown_client client =
+  bytes "unknown client " ++ quote_debug client ++ bytes "; the clients are " ++ client_names
+
+abbrev pub no_command : Text
+no_command = bytes "no command given"
+
+abbrev pub credential_needs : Text
+credential_needs = bytes "`credential` needs issue, revoke or list"
+
+abbrev pub unknown_credential : Text → Text
+unknown_credential sub = bytes "unknown credential command " ++ quote_debug sub
+
+abbrev pub unknown_command : Text → Text
+unknown_command other = bytes "unknown command " ++ quote_debug other
+
+abbrev pub both_clients : Text
+both_clients = bytes "give --client or --no-clients, not both"
+
+abbrev pub both_who : Text
+both_who = bytes "give --as or --agent, not both"
+
+abbrev pub for_needs_as : Text
+for_needs_as = bytes "--for needs --as"
+
+abbrev pub remote_needs_http : Text
+remote_needs_http = bytes "--allow-remote needs --http"
+
+abbrev pub host_needs_http : Text
+host_needs_http = bytes "--allowed-host needs --http"
+
+abbrev pub http_takes_no_who : Text
+http_takes_no_who =
+  bytes "--http takes no --as, --for or --agent: over HTTP each credential names the caller"
+
+abbrev pub issue_needs_as : Text
+issue_needs_as = bytes "`credential issue` needs --as <identity>"
+
+abbrev pub revoke_needs_id : Text
+revoke_needs_id = bytes "`credential revoke` needs the credential's id"
+
+abbrev pub call_needs_tool : Text
+call_needs_tool = bytes "`call` needs a tool name"
+
+abbrev pub missing_root : Text → Text
+missing_root command =
+  bytes "`" ++ command
+    ++ bytes "` needs --root <dir>: no home directory was found, and EXOGRAPH_ROOT is not set"
+
+-- ---- Small scans
+
+abbrev pub dash_char : ℕ → ℕ
+dash_char c = cond (eqb c 45) 32 c
+
+abbrev pub dash_chars : List ℕ → List ℕ
+dash_chars [] = []
+dash_chars (c ∷ rest) = dash_char c ∷ dash_chars rest
+
+-- `command.replace('-', " ")`: each `-` character becomes a space.
+abbrev pub dash_to_space : Text → Text
+dash_to_space text = encode_all (dash_chars (characters_of text))
+
+abbrev pub client_at : ℕ → Text
+client_at i =
+  cond (eqb i 0) claude_code
+    (cond (eqb i 1) claude_desktop
+      (cond (eqb i 2) cursor codex))
+
+abbrev pub names_prefix : ℕ → Text
+names_prefix zero = []
+names_prefix (suc zero) = client_at 0
+names_prefix (suc (suc i)) = names_prefix (suc i) ++ bytes ", " ++ client_at (suc i)
+
+abbrev pub misses_name : List Text → Text → ℕ → Bool
+misses_name [] _ _ = true
+misses_name (_ ∷ _) _ zero = true
+misses_name (name ∷ rest) want (suc i) = not (same name want) && misses_name rest want i
+
+abbrev pub contains_name : List Text → Text → Bool
+contains_name [] _ = false
+contains_name (name ∷ rest) want = same name want || contains_name rest want
+
+abbrev pub known_client : Text → Bool
+known_client name =
+  same name claude_code
+    || same name claude_desktop
+    || same name cursor
+    || same name codex
+
+-- True when none of the first `i` client names equals `name`.
+abbrev pub misses_client : Text → ℕ → Bool
+misses_client _ zero = true
+misses_client name (suc i) = not (same (client_at i) name) && misses_client name i
+
+abbrev pub allowed : Text → List Text → Bool
+allowed _ [] = false
+allowed command (name ∷ rest) = same command name || allowed command rest
+
+abbrev pub texts_of : List str-RefStr-Value → List Text
+texts_of [] = []
+texts_of (name ∷ rest) = name.now ∷ texts_of rest
+
+-- True when none of the first `i` names equals `command`.
+abbrev pub misses_allowed : Text → List Text → ℕ → Bool
+misses_allowed _ [] _ = true
+misses_allowed _ (_ ∷ _) zero = true
+misses_allowed command (name ∷ rest) (suc i) = not (same command name) && misses_allowed command rest i
+
+-- The first `=`, as `split_once('=')` finds it. A later `=` stays in the value.
+abbrev pub split_eq : Text → option-Option (Text × Text)
+split_eq [] = None
+split_eq (b ∷ rest) =
+  cond (eqb b 61) (Some ([], rest))
+    (elim (split_eq rest) [
+      | None ↦ None
+      | Some parts ↦ Some (b ∷ parts.0, parts.1)
+    ])
+
+-- `--name value` and `--name=value`. A `=` counts only when the part before it starts with `--`.
+abbrev pub flag_of : Text → Text × option-Option Text
+flag_of arg =
+  elim (split_eq arg) [
+    | None ↦ (arg, None)
+    | Some parts ↦
+        cond (starts_with_dashdash parts.0) (parts.0, Some parts.1) (arg, None)
+  ]
+
+abbrev pub value_of :
+    Text → option-Option Text → Args → result-Result (Text × Args) Text
+value_of _ (Some value) rest = Ok (value, rest)
+value_of name None [] = Err (needs_value name)
+value_of _ None (next ∷ rest) = Ok (next, rest)
+
+-- `None` when the switch has no value; else the refusal.
+abbrev pub no_value : Text → option-Option Text → option-Option Text
+no_value flag (Some _) = Some (takes_no_value flag)
+no_value _ None = None
+
+abbrev pub last_of : List Text → option-Option Text
+last_of [] = None
+last_of (item ∷ []) = Some item
+last_of (_ ∷ rest) = last_of rest
+
+-- ---- The flags collected so far
+
+pub record State : Type 0 where
+  pub root : option-Option PathBuf
+  pub agent : option-Option Text
+  pub as_ : option-Option Text
+  pub for_ : List Text
+  pub repo : option-Option Text
+  pub fetch : Bool
+  pub http : option-Option Text
+  pub allow_remote : Bool
+  pub allowed_hosts : List Text
+  pub expires : option-Option Text
+  pub name : option-Option Text
+  pub org : option-Option Text
+  pub init_repos : List Text
+  pub clients : List Text
+  pub no_clients : Bool
+  pub positional : List Text
+
+abbrev pub empty_state : State
+empty_state = record {
+  root = None; agent = None; as_ = None; for_ = []; repo = None; fetch = true;
+  http = None; allow_remote = false; allowed_hosts = []; expires = None;
+  name = None; org = None; init_repos = []; clients = []; no_clients = false;
+  positional = []
+}
+
+abbrev pub with_root : State → PathBuf → State
+with_root state root = record {
+  root = Some root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_agent : State → Text → State
+with_agent state agent = record {
+  root = state.root; agent = Some agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_as : State → Text → State
+with_as state as_ = record {
+  root = state.root; agent = state.agent; as_ = Some as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_for : State → Text → State
+with_for state item = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_ ++ [ item ];
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_repo : State → Text → State
+with_repo state repo = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = Some repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_init_repo : State → Text → State
+with_init_repo state repo = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos ++ [ repo ]; clients = state.clients;
+  no_clients = state.no_clients; positional = state.positional
+}
+
+abbrev pub with_name : State → Text → State
+with_name state name = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = Some name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_org : State → Text → State
+with_org state org = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = Some org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_client : State → Text → State
+with_client state client = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos;
+  clients = cond (contains_name state.clients client) state.clients (state.clients ++ [ client ]);
+  no_clients = state.no_clients; positional = state.positional
+}
+
+abbrev pub with_no_clients : State → State
+with_no_clients state = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = true;
+  positional = state.positional
+}
+
+abbrev pub with_http : State → Text → State
+with_http state http = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = Some http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_allow_remote : State → State
+with_allow_remote state = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = true; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_host : State → Text → State
+with_host state host = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts ++ [ host ];
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_expires : State → Text → State
+with_expires state expires = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = Some expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_no_fetch : State → State
+with_no_fetch state = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = false; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional
+}
+
+abbrev pub with_positional : State → Text → State
+with_positional state arg = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional ++ [ arg ]
+}
+
+abbrev pub with_positionals : State → Args → State
+with_positionals state rest = record {
+  root = state.root; agent = state.agent; as_ = state.as_; for_ = state.for_;
+  repo = state.repo; fetch = state.fetch; http = state.http;
+  allow_remote = state.allow_remote; allowed_hosts = state.allowed_hosts;
+  expires = state.expires; name = state.name; org = state.org;
+  init_repos = state.init_repos; clients = state.clients; no_clients = state.no_clients;
+  positional = state.positional ++ rest
+}
+
+abbrev pub who_empty : State → Bool
+who_empty state =
+  elim state.agent [ | Some _ ↦ false | None ↦ true ]
+    && elim state.as_ [ | Some _ ↦ false | None ↦ true ]
+    && eqb (length state.for_) 0
+
+abbrev pub is_some : option-Option Text → Bool
+is_some (Some _) = true
+is_some None = false
+
+abbrev pub is_none : option-Option Text → Bool
+is_none (Some _) = false
+is_none None = true
+
+-- ---- After the flags
+
+abbrev pub finish_call : State → PathBuf → Answer
+finish_call state root =
+  elim state.positional [
+    | [] ↦ Err call_needs_tool
+    | tool ∷ [] ↦ Ok (Call root (who_of state.agent state.as_ state.for_) tool empty_object)
+    | tool ∷ args ∷ [] ↦ Ok (Call root (who_of state.agent state.as_ state.for_) tool args)
+    | _ ∷ _ ∷ extra ∷ _ ↦ Err (unexpected_argument extra)
+  ]
+
+abbrev pub finish_command : Text → State → PathBuf → Answer
+finish_command command state root =
+  cond (same command serve_name)
+    (elim state.http [
+      | Some addr ↦
+          cond (who_empty state)
+            (Ok (ServeHttp root addr state.allow_remote state.allowed_hosts))
+            (Err http_takes_no_who)
+      | None ↦ Ok (Serve root (who_of state.agent state.as_ state.for_))
+    ])
+    (cond (same command sync_name)
+      (Ok (Sync root state.fetch state.repo))
+      (cond (same command init_name)
+        (Ok (Init root state.name state.org state.init_repos state.clients state.no_clients))
+        (cond (same command issue_command)
+          (cond (is_none state.as_)
+            (Err issue_needs_as)
+            (Ok (CredentialIssue root (who_of state.agent state.as_ state.for_) state.expires)))
+          (cond (same command revoke_command)
+            (elim (last_of state.positional) [
+              | Some id ↦ Ok (CredentialRevoke root id)
+              | None ↦ Err revoke_needs_id
+            ])
+            (cond (same command list_command)
+              (Ok (CredentialList root))
+              (finish_call state root))))))
+
+abbrev pub after_root : Text → State → PathBuf → Answer
+after_root command state root =
+  cond (state.no_clients && not (eqb (length state.clients) 0))
+    (Err both_clients)
+    (cond (is_some state.agent && is_some state.as_)
+      (Err both_who)
+      (cond (not (eqb (length state.for_) 0) && is_none state.as_)
+        (Err for_needs_as)
+        (cond (state.allow_remote && is_none state.http)
+          (Err remote_needs_http)
+          (cond (not (eqb (length state.allowed_hosts) 0) && is_none state.http)
+            (Err host_needs_http)
+            (finish_command command state root)))))
+
+abbrev pub finish_with : Text → State → option-Option PathBuf → Answer
+finish_with command state default_root =
+  elim state.root [
+    | Some root ↦ after_root command state root
+    | None ↦
+        elim default_root [
+          | Some root ↦ after_root command state root
+          | None ↦ Err (missing_root (dash_to_space command))
+        ]
+  ]
+
+-- ---- One argument
+
+abbrev pub allowed_for : Text → List Text
+allowed_for flag =
+  cond (same flag agent_flag) (serve_name ∷ call_name ∷ [])
+    (cond (same flag as_flag) (serve_name ∷ call_name ∷ issue_command ∷ [])
+      (cond (same flag for_flag) (serve_name ∷ call_name ∷ issue_command ∷ [])
+        (cond (same flag repo_flag) (sync_name ∷ [])
+          (cond (same flag name_flag) (init_name ∷ [])
+            (cond (same flag org_flag) (init_name ∷ [])
+              (cond (same flag client_flag) (init_name ∷ [])
+                (cond (same flag no_clients_flag) (init_name ∷ [])
+                  (cond (same flag http_flag) (serve_name ∷ [])
+                    (cond (same flag allow_remote_flag) (serve_name ∷ [])
+                      (cond (same flag allowed_host_flag) (serve_name ∷ [])
+                        (cond (same flag expires_flag) (issue_command ∷ [])
+                          (cond (same flag no_fetch_flag) (sync_name ∷ [])
+                            []))))))))))))
+
+-- `None` when the flag applies; else the refusal.
+abbrev pub refuse_flag : Text → Text → option-Option Text
+refuse_flag flag command =
+  cond (allowed command (allowed_for flag)) None (Some (does_not_apply flag command))
+
+abbrev pub take_value :
+    Text → option-Option Text → Args → (Text → Args → Answer) → Answer
+take_value name inline rest next =
+  elim (value_of name inline rest) [
+    | Err message ↦ Err message
+    | Ok got ↦ next got.0 got.1
+  ]
+
+abbrev pub after_allowed : Text → Text → Answer → Answer
+after_allowed flag command answer =
+  elim (refuse_flag flag command) [
+    | Some message ↦ Err message
+    | None ↦ answer
+  ]
+
+-- One flag step. `next` scans what remains, so the step itself does not recurse.
+abbrev pub scan_with :
+    (Args → State → Answer) → Text → Text → Args → State → option-Option PathBuf → Answer
+scan_with next command arg rest state default_root =
+  let flag = (flag_of arg).0 in
+  let inline = (flag_of arg).1 in
+  cond (same flag root_flag)
+    (take_value root_flag inline rest (λ value rest. next rest (with_root state (path_of value))))
+    (cond (same flag agent_flag)
+      (after_allowed agent_flag command
+        (take_value agent_flag inline rest (λ value rest. next rest (with_agent state value))))
+      (cond (same flag as_flag)
+        (after_allowed as_flag command
+          (take_value as_flag inline rest (λ value rest. next rest (with_as state value))))
+        (cond (same flag for_flag)
+          (after_allowed for_flag command
+            (take_value for_flag inline rest (λ value rest. next rest (with_for state value))))
+          (cond (same flag repo_flag)
+            (cond (same command init_name)
+              (take_value repo_flag inline rest (λ value rest. next rest (with_init_repo state value)))
+              (after_allowed repo_flag command
+                (take_value repo_flag inline rest (λ value rest. next rest (with_repo state value)))))
+            (cond (same flag name_flag)
+              (after_allowed name_flag command
+                (take_value name_flag inline rest (λ value rest. next rest (with_name state value))))
+              (cond (same flag org_flag)
+                (after_allowed org_flag command
+                  (take_value org_flag inline rest (λ value rest. next rest (with_org state value))))
+                (cond (same flag client_flag)
+                  (after_allowed client_flag command
+                    (take_value client_flag inline rest (λ client rest. cond (known_client client) (next rest (with_client state client)) (Err (unknown_client client)))))
+                  (cond (same flag no_clients_flag)
+                    (after_allowed no_clients_flag command
+                      (elim (no_value no_clients_flag inline) [
+                        | Some message ↦ Err message
+                        | None ↦ next rest (with_no_clients state)
+                      ]))
+                    (cond (same flag http_flag)
+                      (after_allowed http_flag command
+                        (take_value http_flag inline rest (λ value rest. next rest (with_http state value))))
+                      (cond (same flag allow_remote_flag)
+                        (after_allowed allow_remote_flag command
+                          (elim (no_value allow_remote_flag inline) [
+                            | Some message ↦ Err message
+                            | None ↦ next rest (with_allow_remote state)
+                          ]))
+                        (cond (same flag allowed_host_flag)
+                          (after_allowed allowed_host_flag command
+                            (take_value allowed_host_flag inline rest
+                              (λ value rest. next rest (with_host state value))))
+                          (cond (same flag expires_flag)
+                            (after_allowed expires_flag command
+                              (take_value expires_flag inline rest
+                                (λ value rest. next rest (with_expires state value))))
+                            (cond (same flag no_fetch_flag)
+                              (after_allowed no_fetch_flag command
+                                (elim (no_value no_fetch_flag inline) [
+                                  | Some message ↦ Err message
+                                  | None ↦ next rest (with_no_fetch state)
+                                ]))
+                              (cond (same flag help_long || same flag help_short)
+                                (Ok Help)
+                                (cond (same flag dashdash)
+                                  (finish_with command (with_positionals state rest) default_root)
+                                  (cond (kept_as_positional command arg (not (eqb (length state.positional) 0)))
+                                    (next rest (with_positional state arg))
+                                    (cond (looks_like_option arg)
+                                      (Err (unknown_option arg))
+                                      (Err (unexpected_argument arg)))))))))))))))))))
+
+-- One argument, then the rest. A flag may also take the next argument, so the
+-- list does not always shrink by one. `fuel` counts the steps and is the
+-- decreasing argument. `parse_args` starts it at the length of the remaining
+-- arguments, which is enough for every step. An unrecognised flag is refused here.
+abbrev pub scan : ℕ → Text → Args → State → option-Option PathBuf → Answer
+scan _ command [] state default_root = finish_with command state default_root
+scan zero command (_ ∷ _) state default_root = finish_with command state default_root
+scan (suc fuel) command (arg ∷ rest) state default_root =
+  scan_with (λ rest' state'. scan fuel command rest' state' default_root) command arg rest state default_root
+
+-- ---- The command word
+
+abbrev pub credential_command : Text → option-Option Text
+credential_command sub =
+  cond (same sub issue_name) (Some issue_command)
+    (cond (same sub revoke_name) (Some revoke_command)
+      (cond (same sub list_name) (Some list_command) None))
+
+abbrev pub parse_args : Args → option-Option PathBuf → Answer
+parse_args [] _ = Err no_command
+parse_args (first ∷ rest) default_root =
+  cond (same first version_long || same first version_short) (Ok Version)
+    (cond (same first help_long || same first help_short || same first help_word) (Ok Help)
+      (cond (same first init_name || same first serve_name || same first sync_name || same first call_name)
+        (scan (length rest) first rest empty_state default_root)
+        (cond (same first credential_name)
+          (elim rest [
+            | [] ↦ Err credential_needs
+            | sub ∷ more ↦
+                cond (same sub help_long || same sub help_short) (Ok Help)
+                  (elim (credential_command sub) [
+                    | Some command ↦ scan (length more) command more empty_state default_root
+                    | None ↦ Err (unknown_credential sub)
+                  ])
+          ])
+          (Err (unknown_command first)))))
+
+-- The grammar as a relation: the answer is the parse, and an unknown flag is the
+-- `unknown_option` error of `unknown_or_positional`.
+abbrev pub Parses : Args → option-Option PathBuf → Answer → Type 0
+Parses args default_root answer = answer ≡ parse_args args default_root

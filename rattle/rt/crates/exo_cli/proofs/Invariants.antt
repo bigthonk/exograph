@@ -4,43 +4,72 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Rattle.exo_cli_rt.crate.given use
     args-allowed-given, args-client_names-given, args-contains_name-given, args-dash_to_space-given,
     args-parse_args-given, args-push_unicode_escape-given, args-quote_debug-given, args-utf8_args-given,
-    clients-impl-Client-parse-given, clients-shell_quote-given
-from native.List use length
-from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌, ⊤
+    clients-impl-Client-parse-given, clients-shell_quote-given, escaped-in_escaped_ranges-given
+from Rattle.exo_cli_rt.crate.proofs.Quote use kept_digits, misses_before
+from Rattle.core.specs.Text.Escape use hex_length
+from Rattle.exo_cli_rt.specs.Quote use quote_chars
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode_all
+from Rattle.exo_cli_rt.specs.Parse use
+    State, dash_chars, empty_state, finish_with, misses_allowed, misses_client, misses_name, names_prefix, scan,
+    texts_of
+from native.List use drop, length, take
+from RattleGenerated.Prelude use
+    List, [], false, true, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌, ⊤
+from std.List use ◌++◌, ◌∷◌
 
 abbrev pub args-allowed {𝓁} : args-allowed-given {𝓁, _}
 args-allowed = record {
-  loop-i = λ now. now.i ≤ length now.commands.now;
+  loop-i = λ now.
+    (now.i ≤ length now.commands.now)
+      × (misses_allowed now.command.now (texts_of now.commands.now) now.i ≡ true);
   loop-i-measure = λ now. length now.commands - now.i;
 }
 
 abbrev pub args-client_names {𝓁} : args-client_names-given {𝓁, _}
 args-client_names = record {
-  loop-i = λ now. now.i ≤ 4;
+  loop-i = λ now. (now.i ≤ 4) × (now.names ≡ names_prefix now.i);
   loop-i-measure = λ now. 4 - now.i;
 }
 
 abbrev pub args-contains_name {𝓁} : args-contains_name-given {𝓁, _}
 args-contains_name = record {
-  loop-i = λ now. now.i ≤ length now.names.now;
+  loop-i = λ now.
+    (now.i ≤ length now.names.now) × (misses_name now.names.now now.want.now now.i ≡ true);
   loop-i-measure = λ now. length now.names - now.i;
 }
 
 abbrev pub args-dash_to_space {𝓁} : args-dash_to_space-given {𝓁, _}
 args-dash_to_space = record {
-  loop-i = λ now. now.i ≤ length now.bytes.now;
-  loop-i-measure = λ now. length now.bytes - now.i;
+  loop-chars = λ now.
+    IsUtf8 now.chars
+    × ((done : List ℕ)
+        × (characters_of now.text.now ≡ done ++ characters_of now.chars)
+        × (now.out ≡ encode_all (dash_chars done)));
+  loop-chars-measure = λ now. length now.chars;
 }
 
 abbrev pub args-quote_debug {𝓁} : args-quote_debug-given {𝓁, _}
 args-quote_debug = record {
-  loop-chars = λ now. ⊤;
+  loop-chars = λ now.
+    IsUtf8 now.chars
+    × ((done : List ℕ)
+        × (characters_of now.text.now ≡ done ++ characters_of now.chars)
+        × (now.out ≡ 0x22 ∷ quote_chars done));
   loop-chars-measure = λ now. length now.chars;
 }
 
 abbrev pub args-push_unicode_escape {𝓁} : args-push_unicode_escape-given {𝓁, _}
 args-push_unicode_escape = record {
-  loop-shift = λ now. now.shift ≤ 20;
+  loop-shift = λ now.
+    (now.shift ≤ 20)
+    × (now.shift % 4 ≡ 0)
+    × ((now.started ≡ false)
+        → (now.code < 16 ^ (now.shift / 4 + 1))
+          × (now.out.old ≡ now.out-initial.old))
+    × ((now.started ≡ true)
+        → (now.shift / 4 + 1 ≤ hex_length now.code)
+          × (now.out.old ≡ now.out-initial.old ++ kept_digits now.code (now.shift / 4 + 1)));
   loop-shift-measure = λ now. now.shift;
 }
 
@@ -51,16 +80,50 @@ args-utf8_args = record {
 
 abbrev pub args-parse_args {𝓁} : args-parse_args-given {𝓁, _}
 args-parse_args = record {
-  loop-at = λ now. now.at ≤ length now.args-2.now;
+  loop-at = λ now.
+    let state : State = record {
+      root = now.root; agent = now.who.agent; as_ = now.who.as_; for_ = now.who.for_;
+      repo = now.repo; fetch = now.fetch; http = now.http; allow_remote = now.allow_remote;
+      allowed_hosts = now.allowed_hosts; expires = now.expires; name = now.name; org = now.org;
+      init_repos = now.init_repos; clients = now.clients; no_clients = now.no_clients;
+      positional = now.positional
+    } in
+    (now.at ≤ length now.args-2.now)
+      × (now.start ≤ now.at)
+      × (scan (length (drop now.start now.args-2.now)) now.command.now (drop now.start now.args-2.now)
+            empty_state now.default_root
+          ≡ scan (length (drop now.at now.args-2.now)) now.command.now (drop now.at now.args-2.now)
+            state now.default_root);
   loop-at-measure = λ now. length now.args-2 - now.at;
-  loop-at-then-eq = λ now. now.at ≤ length now.args-2.now;
+  loop-at-then-eq = λ now.
+    (now.at ≤ length now.args-2.now)
+      × (now.at-initial ≤ now.at)
+      × (now.positional
+          ≡ now.positional-initial ++ take (now.at - now.at-initial) (drop now.at-initial now.args-2.now))
+      × (scan (length (drop now.start now.args-2.now)) now.command.now (drop now.start now.args-2.now)
+            empty_state now.default_root
+          ≡ finish_with now.command.now
+              (record {
+                root = now.root; agent = now.who.agent; as_ = now.who.as_; for_ = now.who.for_;
+                repo = now.repo; fetch = now.fetch; http = now.http; allow_remote = now.allow_remote;
+                allowed_hosts = now.allowed_hosts; expires = now.expires; name = now.name; org = now.org;
+                init_repos = now.init_repos; clients = now.clients; no_clients = now.no_clients;
+                positional = now.positional-initial ++ drop now.at-initial now.args-2.now
+              })
+              now.default_root);
   loop-at-then-eq-measure = λ now. length now.args-2 - now.at;
 }
 
 abbrev pub clients-impl-Client-parse {𝓁} : clients-impl-Client-parse-given {𝓁, _}
 clients-impl-Client-parse = record {
-  loop-i = λ now. now.i ≤ 4;
+  loop-i = λ now. (now.i ≤ 4) × (misses_client now.name.now now.i ≡ true);
   loop-i-measure = λ now. 4 - now.i;
+}
+
+abbrev pub escaped-in_escaped_ranges {𝓁} : escaped-in_escaped_ranges-given {𝓁, _}
+escaped-in_escaped_ranges = record {
+  loop-i = λ now. (now.i ≤ 908) × misses_before now.code now.i;
+  loop-i-measure = λ now. 908 - now.i;
 }
 
 abbrev pub clients-shell_quote {𝓁} : clients-shell_quote-given {𝓁, _}

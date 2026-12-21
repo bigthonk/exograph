@@ -28,7 +28,17 @@ impl Client {
 
     /// The name on the command line, which is also the client's agent in the config.
     #[total]
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str
+        ensures {
+            result.now
+                ≡ elim self [
+                    | types.ClaudeCode ↦ specs.claude_code
+                    | types.ClaudeDesktop ↦ specs.claude_desktop
+                    | types.Cursor ↦ specs.cursor
+                    | types.Codex ↦ specs.codex
+                  ]
+        }
+    {
         match self {
             Client::ClaudeCode => "claude-code",
             Client::ClaudeDesktop => "claude-desktop",
@@ -49,7 +59,14 @@ impl Client {
     }
 
     #[total]
-    pub fn parse(name: &str) -> Option<Client> {
+    pub fn parse(name: &str) -> Option<Client>
+        ensures {
+            elim result [
+              | Some _ ↦ specs.known_client name.now ≡ true
+              | None ↦ specs.known_client name.now ≡ false
+            ]
+        }
+    {
         let mut i = 0;
         while i < 4 {
             let client = Client::ALL[i];
