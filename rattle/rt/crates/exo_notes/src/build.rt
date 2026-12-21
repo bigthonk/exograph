@@ -415,7 +415,9 @@ pub fn line_author(
 
 /// `obs.valid_from`: the `@effective` start, else the observation date.
 #[total]
-pub fn valid_from(obs: &Observation) -> Option<String> {
+pub fn valid_from(obs: &Observation) -> Option<String>
+    ensures { result ≡ pass.valid_from obs.now }
+{
     match &obs.effective {
         Some((from, _)) => Some(from.first_day()),
         None => match &obs.obs_date {
@@ -427,7 +429,9 @@ pub fn valid_from(obs: &Observation) -> Option<String> {
 
 /// The `@effective` end of a line, exclusive, if it has one.
 #[total]
-pub fn effective_end(obs: &Observation) -> Option<String> {
+pub fn effective_end(obs: &Observation) -> Option<String>
+    ensures { result ≡ pass.effective_end obs.now.effective }
+{
     match &obs.effective {
         Some((_, Some(to))) => Some(to.first_day()),
         _ => None,
@@ -436,7 +440,9 @@ pub fn effective_end(obs: &Observation) -> Option<String> {
 
 /// The day from which a line supersedes what it points at.
 #[total]
-pub fn supersedes_from(obs: &Observation) -> Option<String> {
+pub fn supersedes_from(obs: &Observation) -> Option<String>
+    ensures { result ≡ pass.supersedes_from obs.now }
+{
     match valid_from(obs) {
         Some(day) => Some(day),
         None => match &obs.stamp {
@@ -1131,13 +1137,15 @@ fn vault_pass(
     oversize: &[String],
 ) -> Result<VaultRows, BuildError>
     ensures notes { (rows : _) → result ≡ Ok rows → rows.tables.notes ≡ pass.note_rows vault.now notes.now }
-    ensures links { (rows : _) → result ≡ Ok rows → map pass.link_shape rows.tables.links ≡ pass.link_rows 0 notes.now }
+    ensures links { (rows : _) → result ≡ Ok rows → rows.tables.links ≡ pass.link_rows 0 notes.now }
     ensures oversize { (rows : _) → result ≡ Ok rows → rows.tables.oversize ≡ pass.oversize_rows vault.now oversize.now }
     ensures obs {
-        (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
+        (trim : _) → rs.TrimLaw trim → (trim_end : _) → rs.TrimEndLaw trim_end
+        → wr.lines_text log.now.entries notes.now ≡ true
         → (rows : _) → result ≡ Ok rows
         → map pass.obs_shape rows.tables.obs
-            ≡ pass.obs_rows 0 notes.now (wr.claims trim_end (wr.has_record log.now.records) notes.now log.now) log.now.entries
+            ≡ pass.obs_rows 0 notes.now (wr.claims trim_end (wr.has_record log.now.records) notes.now log.now)
+                log.now.entries (pass.closes_of notes.now (wr.targets trim notes.now))
     }
     ensures ignored {
         (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
@@ -1206,41 +1214,7 @@ fn vault_pass(
 
     // Pointers, resolved; and from the superseding ones, where validity closes.
     let targets = all_targets(notes, &resolver);
-    let mut closes: BTreeMap<(usize, &str), String> = BTreeMap::new();
-    for (i, doc) in docs.iter().enumerate() {
-        for (k, pointer) in doc.parsed.pointers.iter().enumerate() {
-            if !same_text(&pointer.type_, "supersedes") {
-                continue;
-            }
-            let to = match targets.get(i) {
-                Some(list) => match list.get(k) {
-                    Some(pair) => pair.0,
-                    None => None,
-                },
-                None => None,
-            };
-            let (to, line_id) = match (to, &pointer.to_line_id) {
-                (Some(to), Some(id)) => (to, id.as_str()),
-                _ => continue,
-            };
-            let mut from: Option<String> = None;
-            for obs in &doc.parsed.observations {
-                if obs.line == pointer.line {
-                    from = supersedes_from(obs);
-                    break;
-                }
-            }
-            if let Some(from) = from {
-                let earlier = match closes.get(&(to, line_id)) {
-                    Some(day) => bytes_lt(from.as_bytes(), day.as_bytes()),
-                    None => true,
-                };
-                if earlier {
-                    closes.insert((to, line_id), from);
-                }
-            }
-        }
-    }
+    let closes = all_closes(notes, &targets);
 
     // Rows.
     let mut t = Tables::empty();
@@ -1265,8 +1239,125 @@ fn vault_pass(
     })
 }
 
+/// `supersedes_from` of the first observation on line `line`, if there is one.
+#[total]
+fn line_from(observations: &[Observation], line: u32) -> Option<String>
+    ensures { result ≡ pass.line_from observations.now line }
+{
+    let mut k = 0usize;
+    while k < observations.len() {
+        if observations[k].line == line {
+            return supersedes_from(&observations[k]);
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Records that the validity of line `line_id` of note `to` closes on `from`, unless an
+/// earlier or equal day is recorded for it.
+#[total]
+fn close_at(closes: &mut Vec<BTreeMap<String, String>>, to: usize, line_id: &str, from: String)
+    ensures { closes.new ≡ pass.put_close to line_id.now from closes.old }
+{
+    if to >= closes.len() {
+        return;
+    }
+    let earlier = match closes[to].get(line_id) {
+        Some(day) => bytes_lt(from.as_bytes(), day.as_bytes()),
+        None => true,
+    };
+    if earlier {
+        closes[to].insert(String::from(line_id), from);
+    }
+}
+
+/// What `pointer`, which resolved to note `to`, of a note with observations
+/// `observations`, closes: if it is a `supersedes` pointer that names a line id, the
+/// validity of that line from the day its own line starts.
+#[total]
+fn close_pointer(
+    closes: &mut Vec<BTreeMap<String, String>>,
+    pointer: &Pointer,
+    to: Option<usize>,
+    observations: &[Observation],
+)
+    ensures { closes.new ≡ pass.pointer_close pointer.now to observations.now closes.old }
+{
+    if !same_text(&pointer.type_, "supersedes") {
+        return;
+    }
+    let to = match to {
+        Some(to) => to,
+        None => return,
+    };
+    let line_id = match &pointer.to_line_id {
+        Some(id) => id.as_str(),
+        None => return,
+    };
+    if let Some(from) = line_from(observations, pointer.line) {
+        close_at(closes, to, line_id, from);
+    }
+}
+
+/// The note pointer `k` resolved to, of a note whose pointers' targets are `targets`.
+#[total]
+fn target_to(targets: &[(Option<usize>, bool)], k: usize) -> Option<usize>
+    ensures { result ≡ pass.target_to targets.now k }
+{
+    match targets.get(k) {
+        Some(pair) => pair.0,
+        None => None,
+    }
+}
+
+/// What the pointers of a note close, in order.
+#[total]
+fn note_closes(
+    closes: &mut Vec<BTreeMap<String, String>>,
+    pointers: &[Pointer],
+    targets: &[(Option<usize>, bool)],
+    observations: &[Observation],
+)
+    ensures { closes.new ≡ pass.note_closes pointers.now targets.now 0 observations.now closes.old }
+{
+    let mut k = 0usize;
+    while k < pointers.len() {
+        close_pointer(closes, &pointers[k], target_to(targets, k), observations);
+        k += 1;
+    }
+}
+
+/// Of each note, by line id, the day that line's validity closes: the earliest day from
+/// which a `supersedes` pointer that resolved to the note and names the line id starts.
+/// The twin keeps one map keyed by note and line id; this keeps one map per note.
+#[total]
+fn all_closes(notes: &[NoteRef<'_>], targets: &[Vec<(Option<usize>, bool)>]) -> Vec<BTreeMap<String, String>>
+    ensures { result ≡ pass.closes_of notes.now targets.now }
+{
+    let mut closes: Vec<BTreeMap<String, String>> = Vec::with_capacity(notes.len());
+    let mut n = 0usize;
+    while n < notes.len() {
+        closes.push(BTreeMap::new());
+        n += 1;
+    }
+    let none: Vec<(Option<usize>, bool)> = Vec::new();
+    let mut i = 0usize;
+    while i < notes.len() {
+        let these: &[(Option<usize>, bool)] = match targets.get(i) {
+            Some(list) => list,
+            None => &none,
+        };
+        let doc = notes[i].doc;
+        note_closes(&mut closes, &doc.parsed.pointers, these, &doc.parsed.observations);
+        i += 1;
+    }
+    closes
+}
+
 /// The `obs` row of observation `k`, `obs`, of note `i`, numbered `note`: with the
 /// author `place` gave it, the end of its validity, and the write that put it there.
+/// The contract states every field but the author and shadow (`obs_shape`).
 #[total]
 fn obs_of(
     i: usize,
@@ -1274,15 +1365,15 @@ fn obs_of(
     k: usize,
     obs: &Observation,
     obs_authors: &[Vec<(String, u8)>],
-    closes: &BTreeMap<(usize, &str), String>,
+    closed: &BTreeMap<String, String>,
     slots: &[Option<usize>],
     entries: &[Entry],
 ) -> TObs
-    ensures { pass.obs_shape result ≡ pass.obs_row note obs.now slots.now entries.now }
+    ensures { pass.obs_shape result ≡ pass.obs_row note obs.now slots.now entries.now closed.now }
 {
     let valid_to = match effective_end(obs) {
         Some(day) => Some(day),
-        None => match closes.get(&(i, obs.line_id.as_str())) {
+        None => match closed.get(obs.line_id.as_str()) {
             Some(day) => Some(day.clone()),
             None => None,
         },
@@ -1346,16 +1437,16 @@ fn note_obs(
     note: u32,
     observations: &[Observation],
     obs_authors: &[Vec<(String, u8)>],
-    closes: &BTreeMap<(usize, &str), String>,
+    closed: &BTreeMap<String, String>,
     slots: &[Option<usize>],
     entries: &[Entry],
 ) -> Vec<TObs>
-    ensures { map pass.obs_shape result ≡ pass.note_obs note observations.now slots.now entries.now }
+    ensures { map pass.obs_shape result ≡ pass.note_obs note observations.now slots.now entries.now closed.now }
 {
     let mut out: Vec<TObs> = Vec::with_capacity(observations.len());
     let mut k = 0usize;
     while k < observations.len() {
-        out.push(obs_of(i, note, k, &observations[k], obs_authors, closes, slots, entries));
+        out.push(obs_of(i, note, k, &observations[k], obs_authors, closed, slots, entries));
         k += 1;
     }
     out
@@ -1366,13 +1457,17 @@ fn note_obs(
 fn obs_rows(
     notes: &[NoteRef<'_>],
     obs_authors: &[Vec<(String, u8)>],
-    closes: &BTreeMap<(usize, &str), String>,
+    closes: &[BTreeMap<String, String>],
     written: &[Vec<Option<usize>>],
     entries: &[Entry],
 ) -> Result<Vec<TObs>, BuildError>
-    ensures { (rows : _) → result ≡ Ok rows → map pass.obs_shape rows ≡ pass.obs_rows 0 notes.now written.now entries.now }
+    ensures {
+        (rows : _) → result ≡ Ok rows
+        → map pass.obs_shape rows ≡ pass.obs_rows 0 notes.now written.now entries.now closes.now
+    }
 {
     let none: Vec<Option<usize>> = Vec::new();
+    let open: BTreeMap<String, String> = BTreeMap::new();
     let mut out: Vec<TObs> = Vec::new();
     let mut i = 0usize;
     while i < notes.len() {
@@ -1381,7 +1476,11 @@ fn obs_rows(
             Some(slots) => slots,
             None => &none,
         };
-        let mut rows = note_obs(i, note, &notes[i].doc.parsed.observations, obs_authors, closes, slots, entries);
+        let closed: &BTreeMap<String, String> = match closes.get(i) {
+            Some(closed) => closed,
+            None => &open,
+        };
+        let mut rows = note_obs(i, note, &notes[i].doc.parsed.observations, obs_authors, closed, slots, entries);
         out.append(&mut rows);
         i += 1;
     }
@@ -1456,7 +1555,7 @@ fn rel_rows(notes: &[NoteRef<'_>], targets: &[Vec<(Option<usize>, bool)>]) -> Re
 /// The `link` row of anchor `a`, of note number `note`.
 #[total]
 fn link_of(note: u32, a: &(u32, u32, Anchor)) -> TLink
-    ensures { pass.link_shape result ≡ pass.link_row note a.now }
+    ensures { result ≡ pass.link_row note a.now }
 {
     let (line, ord, anchor) = a;
     TLink {
@@ -1478,7 +1577,7 @@ fn link_of(note: u32, a: &(u32, u32, Anchor)) -> TLink
 /// The `link` rows of the anchors of note number `note`, in order.
 #[total]
 fn note_links(note: u32, anchors: &[(u32, u32, Anchor)]) -> Vec<TLink>
-    ensures { map pass.link_shape result ≡ pass.note_links note anchors.now }
+    ensures { result ≡ pass.note_links note anchors.now }
 {
     let mut out: Vec<TLink> = Vec::with_capacity(anchors.len());
     let mut k = 0usize;
@@ -1492,7 +1591,7 @@ fn note_links(note: u32, anchors: &[(u32, u32, Anchor)]) -> Vec<TLink>
 /// The `link` rows of the notes, note by note, note `i` numbered `i`.
 #[total]
 fn link_rows(notes: &[NoteRef<'_>]) -> Result<Vec<TLink>, BuildError>
-    ensures { (rows : _) → result ≡ Ok rows → map pass.link_shape rows ≡ pass.link_rows 0 notes.now }
+    ensures { (rows : _) → result ≡ Ok rows → rows ≡ pass.link_rows 0 notes.now }
 {
     let mut out: Vec<TLink> = Vec::new();
     let mut i = 0usize;

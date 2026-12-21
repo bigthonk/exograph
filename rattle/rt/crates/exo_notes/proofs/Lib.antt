@@ -20,5 +20,6 @@ pub mod Resolve
 pub mod Writes
 pub mod Reads
 pub mod Load
+pub mod Closes
 
 pub ruleset default_tactic = (with_elements, append_assoc)
