@@ -263,8 +263,19 @@ pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool
 
 impl Table {
     /// Checks the table and keys sections of a run against its header.
+    ///
+    /// `round_trip`: the table and keys [`encode_run`] writes for some entries are accepted,
+    /// and the table that is returned holds those entries.
     #[total]
-    pub fn parse(header: &Header, table: Vec<u8>, keys: Vec<u8>) -> Result<Table, RunError> {
+    pub fn parse(header: &Header, table: Vec<u8>, keys: Vec<u8>) -> Result<Table, RunError>
+        ensures round_trip {
+            (es : List rtwin.Entry) → rtwin.TableOf table keys header.now.key_count es
+            → header.now.keys_len ≡ length (rtwin.keys_of es) → header.now.postings_len ≡ length (rtwin.postings_of es)
+            → header.now.table_sum ≡ twin.fnv (twin.fnv twin.FNV_OFFSET table) keys
+            → ((j : ℕ) (e : rtwin.Entry) → get_elem? es j ≡ Some e → 0 < length e.1) → rtwin.KeysAscend es
+            → (t : _) × (result ≡ Ok t) × rtwin.TableOf t.table t.keys t.count es
+        }
+    {
         if header.key_count > (table.len() as u64) {
             return Err(RunError::BadTable);
         }

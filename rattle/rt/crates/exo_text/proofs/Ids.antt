@@ -372,3 +372,11 @@ bytes_lt-ended [] [] _ = refl
 bytes_lt-ended [] (_ ∷ _) _ = grind
 bytes_lt-ended (_ ∷ _) [] _ = grind
 bytes_lt-ended (x ∷ xs) (y ∷ ys) e = elim e [ inl p ↦ absurd (cc p) | inr p ↦ absurd (cc p) ]
+
+-- The bytes of a non-empty id list are non-empty.
+pub id_list-nonempty : (xs : List ℕ) → 0 < length xs → 0 < length (id_list xs)
+id_list-nonempty [] lt = absurd (omega (lt))
+id_list-nonempty (x ∷ rest) lt =
+  let l = length-append (varint x) (gaps x rest) in
+  let n = varint-nonempty x in
+  omega (l, n)
