@@ -1347,6 +1347,8 @@ fn stacks_match_the_model() {
             assert_eq!(ours.lookup(&key).unwrap(), want, "round {round}");
             assert_eq!(theirs.lookup(&key).unwrap(), want, "round {round}");
         }
+        // A lookup keeps the documents.
+        assert_eq!(ours.ids(), live.as_slice(), "round {round}");
     }
 }
 

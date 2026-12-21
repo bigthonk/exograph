@@ -330,6 +330,7 @@ impl<S: Source> TrigramIndex<S> {
     /// of `datas` that a lookup of each key of its folded text finds ([`skt.Covered`]), and
     /// whose text, the UTF-8 of the characters `f`, has what the query demands
     /// ([`ptwin.holds`]), is a candidate. The trigram filter never drops a true hit.
+    /// For a `FileSource`, whose `holds` is `⊥`, this promises nothing.
     #[total]
     pub fn candidates(&mut self, query: &TrigramQuery) -> Result<Option<Vec<u64>>, IndexError>
         ensures complete {

@@ -198,6 +198,8 @@ impl Source for FileSource {
 ///
 /// `model`: from a source that holds `b`, the bytes there, when they are within `b` and
 /// the limit.
+///
+/// `refused`: a length past `limit` is an error, and the source is not touched.
 #[total]
 fn read_section<S: Source>(
     source: &mut S,
@@ -210,6 +212,7 @@ fn read_section<S: Source>(
           → S-Source.holds source.new b
             × (len ≤ limit → offset + len ≤ length b → result ≡ Ok (take len (drop offset b)))
     }
+    ensures refused { limit < len → (source.new ≡ source.old) × ((v : List ℕ) → result ≡ Ok v → ⊥) }
 {
     if len > limit {
         return Err(StoreError::Run(RunError::TooLarge));
