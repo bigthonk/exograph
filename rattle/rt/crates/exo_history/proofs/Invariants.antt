@@ -7,7 +7,22 @@ from Rattle.exo_history_rt.crate.given use
     order-place-given, order-sorted_range-given, source-ancestors-given, source-first_parent_chain-given,
     source-impl-Source-find-given, source-push_parents-given, walk-hidden_by-given,
     walk-impl-Walk-new-given, walk-impl-Walk-next-given, walk-mark_parents-given, walk-own_chain-given,
-    walk-reached-given, walk-since_stop-given
+    walk-reached-given, walk-since_stop-given,
+    contrib-after_last-given, contrib-combine_kinds-given, text-lines-given,
+    trailers-insert_new-given, trailers-trailer_block-given, trailers-parse_trailers-given,
+    when-push_digits-given, when-parse_rfc3339-given,
+    glob-segment_match-given, glob-segments-given, glob-settle-given, glob-falses-given,
+    glob-impl-PathGlob-matches-given, glob-path_glob_prefix-given, glob-has_star-given,
+    mailmap-find_entry-given, mailmap-find_name-given, mailmap-impl-Mailmap-identities-given,
+    mailmap-impl-Mailmap-parse-given, owners-codeowners_words-given, owners-parse_codeowners-given,
+    owners-parts-given, owners-owner_rows-given, owners-segment_match-given, owners-settle-given,
+    owners-falses-given, owners-impl-OwnerGlob-matches-given, owners-compile-given,
+    owners-owning_rule-given
+from Rattle.exo_history_rt.specs.Owners use row_count
+from RattleGenerated.Prelude use cond, eqb
+from Rattle.exo_history_rt.specs.Glob use NoStar, Segments
+from Rattle.exo_history_rt.specs.Contrib use Each, TrailerRow, has
+from RattleGenerated.Prelude use ◌||◌
 from Rattle.exo_history_rt.specs.Order use Sorted, compare, mem
 from Rattle.exo_history_rt.specs.Graph use stamps_of
 from Rattle.exo_history_rt.specs.Walks use unseen
@@ -158,4 +173,218 @@ walk-since_stop = record {
 abbrev pub walk-hidden_by {𝓁} : walk-hidden_by-given {𝓁, _}
 walk-hidden_by = record {
   loop-seq = λ now. now.seq-end ≡ length now.commits.now;
+}
+
+-- ---- Attribution (src/contrib.rt)
+
+abbrev pub contrib-after_last {𝓁} : contrib-after_last-given {𝓁, _}
+contrib-after_last = record {
+  scan = λ now. now.i ≤ length now.text.now;
+  scan-measure = λ now. now.i;
+}
+
+abbrev pub contrib-combine_kinds {𝓁} : contrib-combine_kinds-given {𝓁, _}
+contrib-combine_kinds = record {
+  loop-kind = λ now.
+      (has 1 now.kinds.now ≡ (now.ai || has 1 now.kind-iterator))
+      × (has 0 now.kinds.now ≡ (now.human || has 0 now.kind-iterator))
+      × (has 2 now.kinds.now ≡ (now.mixed || has 2 now.kind-iterator));
+}
+
+abbrev pub text-lines {𝓁} : text-lines-given {𝓁, _}
+text-lines = record {
+  bytes = λ now. (now.i ≤ now.bytes-end) × (now.bytes-end ≡ length now.bytes.now) × (now.start ≤ now.i);
+}
+
+-- ---- Trailers (src/trailers.rt)
+
+abbrev pub trailers-insert_new {𝓁} : trailers-insert_new-given {𝓁, _}
+trailers-insert_new = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.seen.old);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub trailers-trailer_block {𝓁} : trailers-trailer_block-given {𝓁, _}
+trailers-trailer_block = record {
+  rest = λ now. now.rest-end ≡ length now.all;
+  paragraphs = λ now. (now.n ≡ length now.lines) × (now.start ≤ now.n) × (now.end ≤ now.n);
+  paragraphs-measure = λ now. now.end;
+  blank = λ now. (now.n ≡ length now.lines) × (now.start ≤ now.n) × (now.end ≤ now.n) × (now.last ≤ now.end);
+  blank-measure = λ now. now.last;
+  body = λ now.
+      (now.n ≡ length now.lines) × (now.start ≤ now.n) × (now.end ≤ now.n) × (now.last ≤ now.end)
+      × (now.first ≤ now.last);
+  body-measure = λ now. now.first;
+  keep = λ now. (now.n ≡ length now.lines) × (now.i ≤ now.keep-end) × (now.keep-end ≡ now.n);
+}
+
+abbrev pub trailers-parse_trailers {𝓁} : trailers-parse_trailers-given {𝓁, _}
+trailers-parse_trailers = record {
+  lines = λ now. (now.lines-end ≡ length now.block) × (length now.out ≤ 1000) × Each TrailerRow now.out;
+}
+
+-- ---- Dates (src/when.rt)
+
+abbrev pub when-push_digits {𝓁} : when-push_digits-given {𝓁, _}
+when-push_digits = record {
+  digits = λ now. ⊤;
+  digits-measure = λ now. now.rest;
+  pad = λ now. ⊤;
+  pad-measure = λ now. now.width - now.pad;
+  write = λ now. now.i ≤ length now.digits;
+  write-measure = λ now. now.i;
+}
+
+abbrev pub when-parse_rfc3339 {𝓁} : when-parse_rfc3339-given {𝓁, _}
+when-parse_rfc3339 = record {
+  fraction = λ now. (20 ≤ length now.b.now) × (now.at ≤ length now.b.now) × (now.start ≤ now.at);
+  fraction-measure = λ now. length now.b - now.at;
+}
+
+-- ---- Path globs (src/glob.rt), as in exo_search_rt
+
+abbrev pub glob-segment_match {𝓁} : glob-segment_match-given {𝓁, _}
+glob-segment_match = record {
+  init = λ now. (now.n ≡ length now.pattern.now) × (now.j ≤ now.init-end) × (now.init-end ≡ now.n) × (length now.reach ≡ now.j + 1);
+  text = λ now. (now.n ≡ length now.pattern.now) × (now.i ≤ now.text-end) × (now.text-end ≡ length now.text.now) × (length now.reach ≡ now.n + 1);
+  row = λ now.
+    (now.n ≡ length now.pattern.now) × (now.i < length now.text.now)
+    × (now.j ≤ now.row-end) × (now.row-end ≡ now.n)
+    × (length now.reach ≡ now.n + 1) × (length now.next ≡ now.j + 1);
+}
+
+abbrev pub glob-segments {𝓁} : glob-segments-given {𝓁, _}
+glob-segments = record {
+  bytes = λ now. (now.i ≤ now.bytes-end) × (now.bytes-end ≡ length now.bytes.now) × (now.start ≤ now.i) × Segments now.out;
+}
+
+abbrev pub glob-settle {𝓁} : glob-settle-given {𝓁, _}
+glob-settle = record {
+  pat = λ now. (now.i ≤ now.pat-end) × (now.pat-end ≡ length now.pat.now) × (length now.at.old ≡ length now.pat.now + 1);
+}
+
+abbrev pub glob-falses {𝓁} : glob-falses-given {𝓁, _}
+glob-falses = record {
+  fill = λ now. (now.k ≤ now.fill-end) × (now.fill-end ≡ now.n) × (length now.out ≡ now.k);
+}
+
+abbrev pub glob-impl-PathGlob-matches {𝓁} : glob-impl-PathGlob-matches-given {𝓁, _}
+glob-impl-PathGlob-matches = record {
+  path = λ now.
+    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1);
+  clear = λ now.
+    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
+    × (now.k ≤ now.clear-end) × (now.clear-end ≡ now.done + 1);
+  step = λ now.
+    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
+    × (now.i ≤ now.step-end) × (now.step-end ≡ now.done);
+}
+
+abbrev pub glob-path_glob_prefix {𝓁} : glob-path_glob_prefix-given {𝓁, _}
+glob-path_glob_prefix = record {
+  parts = λ now. (now.parts-end ≡ length now.parts) × NoStar now.out;
+}
+
+abbrev pub glob-has_star {𝓁} : glob-has_star-given {𝓁, _}
+glob-has_star = record {
+  loop-c = λ now. NoStar now.c-iterator → NoStar now.text.now;
+}
+
+-- ---- Mailmap (src/mailmap.rt)
+
+abbrev pub mailmap-find_entry {𝓁} : mailmap-find_entry-given {𝓁, _}
+mailmap-find_entry = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.entries.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub mailmap-find_name {𝓁} : mailmap-find_name-given {𝓁, _}
+mailmap-find_name = record {
+  halve = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.names.now);
+  halve-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub mailmap-impl-Mailmap-parse {𝓁} : mailmap-impl-Mailmap-parse-given {𝓁, _}
+mailmap-impl-Mailmap-parse = record {
+  lines = λ now. now.lines-end ≡ length now.all;
+}
+
+abbrev pub mailmap-impl-Mailmap-identities {𝓁} : mailmap-impl-Mailmap-identities-given {𝓁, _}
+mailmap-impl-Mailmap-identities = record {
+  entries = λ now. (now.entries-end ≡ length now.self.now.entries) × (length now.rows ≤ now.i) × (now.i ≤ now.entries-end);
+  names = λ now.
+      (now.entries-end ≡ length now.self.now.entries) × (length now.rows ≤ now.i) × (now.i < now.entries-end)
+      × (now.names-end ≡ length now.entry.now.by_name);
+}
+
+-- ---- CODEOWNERS (src/owners.rt)
+
+abbrev pub owners-codeowners_words {𝓁} : owners-codeowners_words-given {𝓁, _}
+owners-codeowners_words = record {
+  loop-c = λ now. ⊤;
+  walk = λ now. now.i ≤ length now.chars;
+  walk-measure = λ now. length now.chars - now.i;
+}
+
+abbrev pub owners-parse_codeowners {𝓁} : owners-parse_codeowners-given {𝓁, _}
+owners-parse_codeowners = record {
+  lines = λ now. now.lines-end ≡ length now.all;
+  words = λ now. (now.lines-end ≡ length now.all) × (now.words-end ≡ length now.words) × (now.comment ≤ length now.words);
+  owners = λ now. (now.lines-end ≡ length now.all) × (now.owners-end ≡ now.comment) × (now.comment ≤ length now.words);
+}
+
+abbrev pub owners-parts {𝓁} : owners-parts-given {𝓁, _}
+owners-parts = record {
+  bytes = λ now. (now.i ≤ now.bytes-end) × (now.bytes-end ≡ length now.bytes.now) × (now.start ≤ now.i);
+}
+
+abbrev pub owners-owner_rows {𝓁} : owners-owner_rows-given {𝓁, _}
+owners-owner_rows = record {
+  loop-rule = λ now. length now.rows + row_count now.rule-iterator ≡ row_count now.rules.now;
+  loop-owner = λ now. length now.rows + length now.owner-iterator + row_count now.rule-iterator ≡ row_count now.rules.now;
+}
+
+abbrev pub owners-segment_match {𝓁} : owners-segment_match-given {𝓁, _}
+owners-segment_match = record {
+  init = λ now. (now.n ≡ length now.pattern.now) × (now.j ≤ now.init-end) × (now.init-end ≡ now.n) × (length now.reach ≡ now.j + 1);
+  text = λ now. (now.n ≡ length now.pattern.now) × (now.i ≤ now.text-end) × (now.text-end ≡ length now.text.now) × (length now.reach ≡ now.n + 1);
+  row = λ now.
+    (now.n ≡ length now.pattern.now) × (now.i < length now.text.now)
+    × (now.j ≤ now.row-end) × (now.row-end ≡ now.n)
+    × (length now.reach ≡ now.n + 1) × (length now.next ≡ now.j + 1);
+}
+
+abbrev pub owners-settle {𝓁} : owners-settle-given {𝓁, _}
+owners-settle = record {
+  pat = λ now. (now.i ≤ now.pat-end) × (now.pat-end ≡ length now.pat.now) × (length now.at.old ≡ length now.pat.now + 1);
+}
+
+abbrev pub owners-falses {𝓁} : owners-falses-given {𝓁, _}
+owners-falses = record {
+  fill = λ now. (now.k ≤ now.fill-end) × (now.fill-end ≡ now.n) × (length now.out ≡ now.k);
+}
+
+abbrev pub owners-impl-OwnerGlob-matches {𝓁} : owners-impl-OwnerGlob-matches-given {𝓁, _}
+owners-impl-OwnerGlob-matches = record {
+  path = λ now.
+    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
+    × (now.path-end ≡ length now.path_parts);
+  clear = λ now.
+    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
+    × (now.path-end ≡ length now.path_parts) × (now.k ≤ now.clear-end) × (now.clear-end ≡ now.done + 1);
+  step = λ now.
+    (now.done ≡ length now.pat.now) × (length now.at ≡ now.done + 1) × (length now.next ≡ now.done + 1)
+    × (now.path-end ≡ length now.path_parts) × (now.i < now.path-end) × (now.j ≤ now.step-end) × (now.step-end ≡ now.done);
+}
+
+abbrev pub owners-compile {𝓁} : owners-compile-given {𝓁, _}
+owners-compile = record {
+  loop-c = λ now. ⊤;
+  parts = λ now. now.parts-end ≡ length now.split;
+}
+
+abbrev pub owners-owning_rule {𝓁} : owners-owning_rule-given {𝓁, _}
+owners-owning_rule = record {
+  rules = λ now. now.i ≤ length now.rules.now;
+  rules-measure = λ now. now.i;
 }

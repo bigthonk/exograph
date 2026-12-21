@@ -1,7 +1,10 @@
 # exo_history_rt
 
-The native Rattle rewrite of the commit graph of `//rust/crates/exo_history` (issue #10):
-how a tracked ref's commits are read, numbered and walked. It is written in plain
+The native Rattle rewrite of `//rust/crates/exo_history` (issue #10): the commit graph
+(how a tracked ref's commits are read, numbered and walked) and the text parsers the
+history model reads commits and repository files with (dates, globs, attribution
+signals, trailers, `.mailmap`, `CODEOWNERS`). The port goes on in a series of PRs; see
+"Port status". It is written in plain
 Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target are
 `exo_history_rt`, so that its differential tests can link the Rust twin beside it.
 
@@ -16,11 +19,32 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `walk.rt`: `Range`, `Walk`, `reached` | `query.rs` | The walks of a range, with cursors |
 | `order.rt`, `oid.rt` | `Vec::sort_by`, `exo_git::Oid` | The three orders, binary insertion, ids |
 | `gitload.rt`: `load`, `load_from`, `from_git`, `to_git` | `gitsource.rs` (commits) | Reading the commits from a repository on disk with `exo_git` |
+| `when.rt`: `format_rfc3339`, `parse_rfc3339`, `WhenDate` (`parse`, `upper_unix`, `lower_unix`), `month_key` | `when.rs` | RFC 3339 and calendar dates, `When` bounds, the month key of `activity` |
+| `glob.rt`: `segment_match`, `segments`, `path_glob_segments`, `PathGlob` (`new`, `matches`), `path_glob_match`, `path_glob_prefix` | `glob.rs` | `PathGlob` over changed paths |
+| `contrib.rt`: `AuthorKind` (`as_str`, `parse`, `code`, `from_code`), the four signal names, `signal_code`, `signal_from_code`, `Signal`, `tokens`, `names_an_ai`, `non_empty`, `parse_person`, `person_kind`, `combine_kinds`, `tool_matches`, `model_matches` | `contrib.rs` | Attribution signals and the human/ai/unknown labels |
+| `trailers.rt`: `MAX_TRAILERS`, `parse_trailers`, `trailer_block` | `trailers.rs` | `Co-authored-by`, `Assisted-by`, `ai-assisted-by` in the trailer block |
+| `mailmap.rt`: `Mailmap` (`parse`, `is_empty`, `resolve`, `identities`), `Identity` | `mailmap.rs` | `.mailmap`, git's four forms, and the `identity` rows |
+| `owners.rt`: `CODEOWNERS_PATHS`, `OwnerLine`, `OwnerRow`, `parse_codeowners`, `owner_rows`, `owning_rule`, `owners_of` | `owners.rs` | `CODEOWNERS` rules, the `owner` rows, last matching pattern wins |
+| `text.rt`: `lines` | `str::lines` | Lines as the twin's parsers split them |
 
-Not ported: the rows that are not about the commit graph (strings, authors, subjects,
-changes, symbols, touches, contribution signals, notes), the codec, and the queries
-built on the walks (`log`, `blame`, `activity`, ...). `CommitRow` keeps the three
-fields the walks read.
+`CommitRow` keeps the three fields the walks read.
+
+## Port status
+
+Ported so far: the commit graph and walks (PR #50), and the text parsers above (this
+PR): about 60 of the twin's 146 public functions. Still to come, one PR at a time:
+
+- the model's other rows (`Strings`, authors, subjects, `ChangeRow`, `SymKey`,
+  `TouchRow`, `ContribRow`, `NoteRows`), `notes.rs`, and the codec (`encode`,
+  `decode`), with `postings.rs`;
+- the queries over the walks: `log`, `commit`, `signals`, `activity`, `churn`,
+  `owners`, `author_keys`, `resolve_when`, `Filter`, `blame`, `pickaxe`, and what the
+  rest of `ingest.rs` and `delta.rs` adds (changes, symbol touches, trailer rows);
+- ids: `oid.rt` gives way to `exo_git_rt::Oid` (`//rt/crates/exo_git:exo_git_rt`).
+  That type has no `Ord` and no clause about its bytes yet, so the order proofs here
+  (`oid_cmp` is `text_cmp` on the bytes) need a contract on it first.
+- `gitload` keeps reading repositories through the Rust twin `//rust/crates/exo_git`
+  until `exo_git_rt` ports `Repo` and the object database (another stream).
 
 ## What is proved
 
@@ -80,6 +104,34 @@ proofs (see Not proved).
   `mark_parents` keep the flags' length and do not raise the measure; `insert_commit`
   and `ensure` only add rows; `extend`'s chain loop keeps `i ≤ length chain`.
 
+### The text parsers
+
+`bazel build` proves these too, with no answer written by hand beyond the loop
+invariants in `proofs/Invariants.antt` and the lemmas in `proofs/Signals.antt` and
+`proofs/Text.antt`:
+
+- **Every parser is total**: no panic, no overflow, no index out of bounds, and every
+  loop ends, on any text. Dates are computed with unsigned numbers shifted by whole eras
+  of 400 years, so the twin's calendar arithmetic is proved free of overflow for every
+  `i64` of seconds; `format_rfc3339(i64::MIN)` and `(i64::MAX)` print.
+- **Codes round trip** (`contrib.rt`): `AuthorKind::code` is the variant's position
+  (`specs.Contrib.kind_code`), `from_code` returns a kind with that code and fails only
+  past 3, `as_str` is `kind_name`, and `parse` returns only a kind whose name is the text.
+- **`combine_kinds` is a function of which kinds occur**: its result is
+  `specs.Contrib.combine` of the list (mixed, else ai, else human, else unknown), proved
+  through the loop.
+- **Trailer rows** (`trailers.rt`): `parse_trailers` returns at most `MAX_TRAILERS`
+  signals, and every one is a `TrailerRow`: tier 2 rows are ai and name a model, tier 3
+  rows name none.
+- **Globs** (`glob.rt`): every segment `segments` returns is neither empty nor `.`, and
+  `path_glob_prefix` holds no `*`.
+- **`CODEOWNERS` row count**: `owner_rows` returns as many rows as there are owners over
+  all rules, counting a rule with none as one (`specs.Owners.row_count`). The clause says
+  nothing about what a row holds (its `ord`, `pattern`, `owner`); that is checked only by
+  `twin_agrees_on_codeowners`.
+- **`.mailmap` lookups are sound**: an entry `find_entry` or `find_name` returns holds the
+  key asked for, and a position it returns is in bounds.
+
 ## Not proved
 
 - **The walks' results have no functional spec.** Which commits `ensure` numbers in
@@ -104,8 +156,15 @@ proofs (see Not proved).
   read), but that is not proved. Everything it hands on is checked by the total code.
   An id `exo_git` refuses (none should be: every `Oid` is 20 or 32 bytes) is an
   `internal` error, not skipped.
-- **The tests are proved safe only.** `src/tests.rt` and `src/differential.rt` are in the
-  Rust dialect, and the differential tests are `#[unconfined]` because they call the
+- **The parsers' outputs have no functional spec** beyond the clauses above: which
+  signals a message gives, what a glob or a `CODEOWNERS` pattern matches, how a
+  `.mailmap` resolves, and the dates are tested against the twin, not proved. Not
+  proved either: that `parse_trailers` drops only exact repeats (it keeps the signals
+  seen so far sorted, but the sortedness is not a clause), that a rule's owners are
+  each named once, and that a `.mailmap` lookup that fails means the address is absent
+  (the entries' order is not a clause, as with `Source::find`).
+- **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt`,
+  `src/tests_text.rt` and `src/differential_text.rt` are in the Rust dialect, and the differential tests are `#[unconfined]` because they call the
   twin.
 
 ## Deliberate differences from the twin
@@ -135,12 +194,21 @@ The differential tests check that these give the same results on the same inputs
   SHA-1, 1 for SHA-256), so that byte order is `exo_git::Oid`'s derived `Ord`.
 - **`Walk` is one struct** with a mode and the fields of all three of the twin's
   `Order` variants, so that `next`'s measure can name them.
+- **Parsers.** `parse_trailers` drops repeated signals with a list kept sorted by
+  `signal_cmp` (the twin's derived `Ord` of `Signal`, which the tests compare) where the
+  twin has a `HashSet`. Glob and `CODEOWNERS` segments are matched by keeping, for each
+  pattern prefix, whether it matches the text read so far, where the twin backtracks to
+  the last `*`. Dates are computed shifted by whole eras so that every quantity is
+  unsigned. `WhenDate::upper_unix` and `lower_unix` saturate at the ends of `i64` on a day
+  count that no date gives, where the twin overflows (it panics in the Rust dialect).
+  Numbers are written by hand rather than with `format!`. Words in `contrib.rt` are
+  compared as bytes.
 - **`RefStats` has no `skipped`**: it counts commits whose changes were not read, and
   changes are not ported.
 
 ## Tests
 
-`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 18 tests:
+`bazel test //rt/crates/exo_history:exo_history_rt_test` runs 57 tests:
 
 - `src/tests.rt` (12): the twin's story graph (`tests_mem.rs`) with its rows, chain,
   `by_oid`, `chain_ord` and `by_time` spelled out; the log in both orders, with pages of
@@ -181,6 +249,41 @@ The differential tests check that these give the same results on the same inputs
 Planting a bug in the walk (`> 1` parents for a merge made `> 2`) failed 8 of the 17
 tests of the first version, 4 of them differential.
 
+- `src/tests_text.rt` (30): the twin's unit tests of `when.rs`, `glob.rs`,
+  `contrib.rs`, `trailers.rs`, `mailmap.rs` and `owners.rs`, ported, plus the ends of
+  `i64`, saturating bounds, and `lines` against `str::lines`. The twin's test of 50,000
+  and 200,000 trailer lines is cut to 5,000 and 20,000 (the same cap and the same
+  repeats, under the harness's time limit).
+- `src/differential_text.rt` (9), against the twin: `lines` against `str::lines` on
+  5,000 random texts; every day of the years 0000-0003,
+  1968-1971 and 9996-9999 (formatted, parsed back, and as a date), 40,000 random times and
+  the ends of `i64`, 5,000 mangled times, 5,000 random strings and 5,000 times with a random offset
+  (hours 0 to 29, minutes 0 to 69, either sign), through
+  `format_rfc3339`, `month_key`, `parse_rfc3339`, `WhenDate` and its bounds; 4,000 random
+  globs and paths (with newlines, tabs, backslashes, `#`, spaces and capitals among the
+  bytes)
+  through every function of `glob.rt`, each compiled `PathGlob` against five paths; 3,000 random strings (built from
+  the characters and words the parsers treat specially: Unicode spaces, `İ`, `Σ`,
+  brackets, `@`, `:`, `*`), the exact kind and signal names, and every word and address
+  of the AI and bot lists in nine forms each (alone, beside a name, as each part of an
+  address), through `tokens`, `non_empty`, `parse_person`, `signal_code` and
+  `AuthorKind::parse`, and each as a name, an address and both through `names_an_ai` and
+  `person_kind`; 6,000 random pairs through `names_an_ai`, `person_kind`,
+  `tool_matches` and `model_matches`; every code, every
+  pair of kinds through `kind_cmp` and `same_kind`, and every list of up to three kinds
+  through `combine_kinds`; the values of the twin's trailer unit tests under five keys,
+  a block of 1,100 distinct trailers (past the cap) and one of 3,000 repeats, and 8,000
+  random messages, through `trailer_block` and `parse_trailers`, with `signal_cmp`
+  against the twin's `Ord` on every pair of their signals; `signal_cmp` and `opt_cmp`
+  against the twin's derived `Ord` on every pair of 300 random signals (every kind,
+  signal name and tier, absent and present texts); 1,500 random `.mailmap` files
+  (rows, `resolve` for 70 fixed name/address pairs and for every piece of each line) and
+  1,500 random `CODEOWNERS` files (rules, rows, and `owning_rule` and `owners_of` for 16
+  fixed paths and one random one each).
+
+Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
+`Assisted-by`, failed 4 tests, 3 of them differential.
+
 ## Library gaps
 
 - **No verified sort in `std`.** An O(n log n) `sort_by` with a contract (sorted, a
@@ -188,6 +291,14 @@ tests of the first version, 4 of them differential.
 - **Slice `get` is opaque to the default tactic** (it gives a `Gets` fact that the
   proofs could not use), so the code indexes after an explicit bound check.
 - **`==` on `core::cmp::Ordering` is opaque**, so comparisons are `match`es.
+- **`str::lines` is an iterator whose `for` loop needs a measure** that the library
+  doesn't give: the proved build asks for `remaining.at_most lines.result < endless` of
+  `str-split-impl-Iterator-for-Lines-a-members`, which no lemma in `library/core`
+  answers (`grep -RnE 'Lines' library/core/src/str/split.rt` and the core specs), so
+  `text::lines` splits by bytes.
+- **Signed literals in clauses**: a clause reads an `i64` as `ℤ`, and a numeral there is
+  a `ℕ` (`neg_of_nat` is needed for a negative bound), so `when.rt` keeps its arithmetic
+  in `u64` where a range has to be stated.
 - **No `Hash` for Rust-dialect types in confined code**: `HashSet<exo_git::Oid>` is
   refused in `gitload`, which keeps a sorted list of ids instead.
 
@@ -197,6 +308,10 @@ tests of the first version, 4 of them differential.
   positions) and `mem`.
 - `specs/Graph.antt`: `stamps_of`, the stamps of a graph's rows. `specs/Walks.antt`:
   `unseen`.
+- `specs/Contrib.antt`: `kind_code`, `kind_name`, `has`, `combine`, `Each`, `TrailerRow`.
+  `specs/Glob.antt`: `Segment`, `Segments`, `NoStar`. `specs/Owners.antt`: `row_count`.
+- `proofs/Signals.antt`: `each_snoc`. `proofs/Text.antt`: `segments-snoc`,
+  `no_star_append`.
 - `proofs/Facts.antt`: the orders are total with no ties (`compare_total`,
   `compare_equal`); members of appended, sliced and inserted lists; `sorted_insert`
   and `absent` (the steps of binary insertion); `unseen_set`; `sorted_unique` and
@@ -209,12 +324,20 @@ tests of the first version, 4 of them differential.
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (9 files, tests aside) | 1,495 | 1,173 |
-| Specs | `specs/*.antt` | 70 | 46 |
-| Proofs | `proofs/*.antt` | 546 | 456 |
-| Tests | `src/tests.rt`, `src/differential.rt` | 1,113 | 960 |
+| Code | `src/` (16 files, tests aside) | 3,500 | 2,774 |
+| Specs | `specs/*.antt` | 146 | 94 |
+| Proofs | `proofs/*.antt` | 810 | 671 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 2,311 | 2,036 |
+
+The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
+along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
+`mailmap`, `owners`, `text`) need nothing from the commit graph and can be their own
+crate, `exo_history_text_rt`, once the queries that read them are ported here and the
+dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
+all loop invariants) and 1,198 of tests.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
-the test harness in about 40 to 50 s and runs the 18 tests in under a second. A `.dev` run takes
-2 to 9 s.
+the test harness in about 40 to 55 s and runs the 57 tests in about a second. A `.dev` run
+takes 2 to 10 s. The proved build of the whole crate, from the shared disk cache, takes 30
+to 50 s.

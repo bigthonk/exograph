@@ -18,14 +18,18 @@ from Rattle.exo_history_rt.crate.needs use
     order-insert_new-returns-clause-members-goal
 
 pub mod Facts
+pub mod Signals
+pub mod Text
 
+from Rattle.exo_history_rt.crate.proofs.Signals use each_snoc
+from Rattle.exo_history_rt.crate.proofs.Text use no_star_append, segments-snoc
 from Rattle.exo_history_rt.crate.proofs.Facts use
     absent, compare_equal, compare_total, mem_at, mem_inserted, sorted_insert, unseen_set
 from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
 from native.Bool use eqb-eq-true_iff
 from RattleGenerated.Prelude use eqb, true, false
 
-pub ruleset default_tactic = (auto, with_lists, append-nil, append_assoc, unseen_set, length-set)
+pub ruleset default_tactic = (auto, with_lists, append-nil, append_assoc, unseen_set, length-set, each_snoc, segments-snoc, no_star_append)
 
 pub order-place-loop-lo-init {𝓁} : order-place-loop-lo-init-goal {𝓁}
 order-place-loop-lo-init known =

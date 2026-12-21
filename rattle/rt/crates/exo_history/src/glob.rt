@@ -1,0 +1,213 @@
+//! `PathGlob` of tools-v2.json over changed paths (the twin's `glob.rs`): `*` matches
+//! inside a segment, `**` across segments, and a directory path matches everything
+//! under it. Matching is case-sensitive, and nothing but `*` is special.
+//!
+//! The code is exo_search_rt's `glob.rt` (the twin's `glob.rs` is a copy of
+//! exo_search's too), copied rather than depended on, as the twin does; both belong in
+//! a shared crate once one exists. [`path_glob_prefix`] is ported here.
+//!
+//! A pattern matches when it matches the whole path or any leading run of its
+//! segments: `src` matches `src/a/b.rs`, and `src/*.rs` matches `src/a.rs`. `*.rs`
+//! matches only at the top level; `**/*.rs` at any depth.
+//!
+//! Every function here is total, and every index is proved in bounds.
+
+ghost { from native.List use get_elem? };
+ghost { use Rattle.exo_history_rt.specs.Glob as gs };
+
+/// Matches one path segment against a pattern in which `*` stands for any run of
+/// bytes, possibly empty.
+///
+/// The twin backtracks to the last `*`; this keeps, for each prefix of the pattern,
+/// whether it matches the text read so far, which needs no measure and gives the same
+/// answer (the differential tests check it).
+pub fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
+    let n = pattern.len();
+    // `reach[j]`: the first `j` bytes of the pattern match the text read so far.
+    let mut reach: Vec<bool> = Vec::new();
+    reach.push(true);
+    'init: for j in 0..n {
+        let r = reach[j] && pattern[j] == b'*';
+        reach.push(r);
+    }
+    'text: for i in 0..text.len() {
+        let c = text[i];
+        let mut next: Vec<bool> = Vec::new();
+        next.push(false);
+        'row: for j in 0..n {
+            let r = if pattern[j] == b'*' { next[j] || reach[j + 1] } else { reach[j] && pattern[j] == c };
+            next.push(r);
+        }
+        reach = next;
+    }
+    reach[n]
+}
+
+/// The segments of a path or a pattern: the runs between `/`, without the empty ones
+/// and without `.`.
+pub fn segments(s: &str) -> Vec<&str>
+    ensures { gs.Segments result }
+{
+    let bytes = s.as_bytes();
+    let mut out: Vec<&str> = Vec::new();
+    let mut start = 0;
+    'bytes: for i in 0..bytes.len() {
+        if bytes[i] == b'/' {
+            push_segment(&mut out, s, start, i);
+            start = i + 1;
+        }
+    }
+    push_segment(&mut out, s, start, bytes.len());
+    out
+}
+
+/// Whether `b` is a segment: not empty, and not `.`.
+fn keep(b: &[u8]) -> bool
+    ensures { result ≡ true → gs.Segment b.now }
+{
+    b.len() > 1 || (b.len() == 1 && b[0] != b'.')
+}
+
+/// Adds `s[start..end]` to `out` unless it is empty or `.`. Both ends are at a `/` or
+/// at an end of the string, so they are character boundaries; `get` checks it anyway.
+fn push_segment<'a>(out: &mut Vec<&'a str>, s: &'a str, start: usize, end: usize)
+    ensures { gs.Segments out.old → gs.Segments out.new }
+{
+    let segment = match s.get(start..end) {
+        Some(segment) => segment,
+        None => "",
+    };
+    if keep(segment.as_bytes()) {
+        out.push(segment);
+    }
+}
+
+/// The number of segments of a `PathGlob`, as [`PathGlob`] counts them.
+pub fn path_glob_segments(pattern: &str) -> usize {
+    segments(pattern).len()
+}
+
+/// A pattern split once, to be matched against any number of paths. The work of one
+/// match is the number of pattern segments times the number of path segments.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct PathGlob {
+    /// The segments, with several `**` in a row as one.
+    pat: Vec<String>,
+}
+
+/// After `at[i]` for a `**` at `i`, `at[i + 1]` too: a `**` may match no segment.
+fn settle(pat: &[String], at: &mut Vec<bool>)
+    requires { length at.old ≡ length pat.now + 1 }
+    ensures { length at.new ≡ length pat.now + 1 }
+{
+    'pat: for i in 0..pat.len() {
+        if at[i] && pat[i] == "**" {
+            at[i + 1] = true;
+        }
+    }
+}
+
+/// `n` times `false`.
+fn falses(n: usize) -> Vec<bool>
+    ensures { length result ≡ n }
+{
+    let mut out: Vec<bool> = Vec::new();
+    'fill: for k in 0..n {
+        out.push(false);
+    }
+    out
+}
+
+impl PathGlob {
+    pub fn new(pattern: &str) -> PathGlob {
+        let mut pat: Vec<String> = Vec::new();
+        for segment in segments(pattern) {
+            let repeated = segment == "**" && match pat.last() {
+                Some(last) => last == "**",
+                None => false,
+            };
+            if !repeated {
+                pat.push(String::from(segment));
+            }
+        }
+        PathGlob { pat }
+    }
+
+    /// True when the glob matches `path`.
+    pub fn matches(&self, path: &str) -> bool {
+        let pat = &self.pat;
+        let done = pat.len();
+        // `at[i]`: the first `i` pattern segments can match the path segments read so
+        // far. A `**` may match nothing, so reaching it also reaches the one after it.
+        let mut at = falses(done + 1);
+        at[0] = true;
+        settle(pat, &mut at);
+        let mut next = falses(done + 1);
+        'path: for segment in segments(path) {
+            // The whole pattern matched a leading run of segments: a directory matches
+            // everything under it.
+            if at[done] {
+                return true;
+            }
+            'clear: for k in 0..next.len() {
+                next[k] = false;
+            }
+            let mut any = false;
+            'step: for i in 0..done {
+                if at[i] {
+                    if pat[i] == "**" {
+                        next[i] = true;
+                        any = true;
+                    } else if segment_match(pat[i].as_bytes(), segment.as_bytes()) {
+                        next[i + 1] = true;
+                        any = true;
+                    }
+                }
+            }
+            if !any {
+                return false;
+            }
+            settle(pat, &mut next);
+            core::mem::swap(&mut at, &mut next);
+        }
+        at[done]
+    }
+}
+
+/// [`PathGlob::matches`] for one path.
+pub fn path_glob_match(pattern: &str, path: &str) -> bool {
+    PathGlob::new(pattern).matches(path)
+}
+
+/// The directory prefix of a `PathGlob` that holds no wildcard, without a trailing slash:
+/// `src/net` for `src/net/*/mod.rs`, and the empty string for `**/*.rs`. Every path the
+/// glob matches is this prefix or lies under it, so an index can narrow by it first.
+pub fn path_glob_prefix(pattern: &str) -> String
+    ensures { gs.NoStar result }
+{
+    let mut out = String::new();
+    let parts = segments(pattern);
+    'parts: for i in 0..parts.len() {
+        let part = parts[i];
+        if has_star(part.as_bytes()) {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// Whether `text` holds a `*`.
+fn has_star(text: &[u8]) -> bool
+    ensures { result ≡ false → gs.NoStar text.now }
+{
+    for c in text {
+        if *c == b'*' {
+            return true;
+        }
+    }
+    false
+}
