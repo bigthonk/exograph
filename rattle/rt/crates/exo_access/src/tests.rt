@@ -1,7 +1,8 @@
 #![dialect(Rust)]
 
 //! Tests, in the Rust dialect: the reference's access tests (ported from
-//! `rattle/rust/crates/exo_access/src/tests/{access,properties}.rs`), and differential
+//! `rattle/rust/crates/exo_access/src/tests/{access,properties}.rs`, some of its tests
+//! merged into one here), and differential
 //! tests that give this crate and the Rust twin `exo_access` the same inputs and compare
 //! every answer: values, error codes and messages.
 
@@ -72,6 +73,27 @@ fn org() -> Org {
     build_rt(&PEOPLE, &AGENTS).unwrap()
 }
 
+/// The reference's `org_with(["platform", "ops"])`: juno is in team ops too, so it may
+/// call ops-bot.
+const AGENTS_OPS: [AgentTable; 7] = [
+    AgentTable { name: "juno", owner: Some("team:platform"), teams: &["platform", "ops"], ceiling: None },
+    AgentTable { name: "review-bot", owner: Some("team:platform"), teams: &["platform"], ceiling: None },
+    AgentTable { name: "alice-assistant", owner: Some("person:alice"), teams: &[], ceiling: None },
+    AgentTable { name: "narrow", owner: Some("team:platform"), teams: &[], ceiling: Some(&["org", "team"]) },
+    AgentTable { name: "heir", owner: Some("person:carol"), teams: &["platform"], ceiling: None },
+    AgentTable { name: "orphan", owner: Some("person:carol"), teams: &[], ceiling: None },
+    AgentTable { name: "ops-bot", owner: Some("team:ops"), teams: &["ops"], ceiling: None },
+];
+
+fn org_ops() -> Org {
+    build_rt(&PEOPLE, &AGENTS_OPS).unwrap()
+}
+
+#[unconfined]
+fn org_ops_rs() -> exo_access::Org {
+    build_rs(&PEOPLE, &AGENTS_OPS).unwrap()
+}
+
 #[unconfined]
 fn org_rs() -> exo_access::Org {
     build_rs(&PEOPLE, &AGENTS).unwrap()
@@ -99,6 +121,14 @@ fn texts_rs(list: &[exo_access::VaultId]) -> Vec<String> {
 fn same_error(rt: &Error, rs: &exo_access::Error, what: &str) {
     assert_eq!(rt.code(), rs.code(), "{what}");
     assert_eq!(rt.message(), rs.to_string(), "{what}");
+}
+
+/// Two callers are the same: chain, trust and credential.
+#[unconfined]
+fn same_caller(a: &Caller, b: &exo_access::Caller, what: &str) {
+    assert_eq!(a.chain.text(), b.chain.to_string(), "{what}");
+    assert_eq!(a.trust.as_str(), b.trust.as_str(), "{what}");
+    assert_eq!(a.credential.as_deref(), b.credential.as_deref(), "{what}");
 }
 
 fn reach_of(text: &str) -> Reach {
@@ -305,6 +335,163 @@ fn the_flags_name_a_caller() {
     assert_eq!(default_write_vault(&chain("agent:juno")).text(), "agent/juno");
 }
 
+#[test]
+fn trust_labels() {
+    assert_eq!(IdentityTrust::Local.as_str(), "local");
+    assert_eq!(IdentityTrust::parse("credential").map(|t| t.as_str()), Some("credential"));
+    assert!(IdentityTrust::parse("trusted").is_none());
+    assert_eq!(IdentityTrust::Credential.as_str(), "credential");
+    let caller = Caller::local(chain("person:alice"));
+    assert_eq!(caller.trust.as_str(), "local");
+    assert!(caller.credential.is_none());
+    assert_eq!(caller.actor().text(), "person:alice");
+}
+
+fn same_reach(a: &str, b: &str) {
+    assert_eq!(reads(a), reads(b), "{a} / {b}");
+    assert_eq!(writes(a), writes(b), "{a} / {b}");
+}
+
+/// `eval/compare/facts.py`, a1 to a8.
+#[test]
+fn the_identity_questions_of_the_evaluation() {
+    assert!(!reach_of("agent:juno").can_read(&vault("person/alice")));
+    refused_with("person:bob > agent:juno", "not in team platform");
+    assert!(reach_of("person:alice").can_read(&vault("team/platform")));
+    assert!(!reach_of("person:bob").can_read(&vault("team/platform")));
+    assert!(reach_of("person:alice").can_read(&vault("agent/juno")));
+    assert!(!reach_of("person:bob").can_read(&vault("agent/juno")));
+    let long = "person:alice > agent:alice-assistant > agent:review-bot";
+    let r = reach_of(long);
+    assert!(r.is_subset(&reach_of("person:alice")));
+    assert!(r.can_write(&vault("person/alice")));
+    assert_eq!(owner_of(&org(), "review-bot").unwrap().text(), "team:platform");
+}
+
+#[test]
+fn the_decision_is_the_reach() {
+    let org = org();
+    let (juno, alice, bob) = (chain("agent:juno"), chain("person:alice"), chain("person:bob"));
+    assert!(!may_read(&org, &juno, &vault("person/alice")));
+    assert!(may_read(&org, &alice, &vault("team/platform")));
+    assert!(!may_read(&org, &bob, &vault("team/platform")));
+    assert!(may_read(&org, &alice, &vault("agent/juno")));
+    assert!(!may_write(&org, &alice, &vault("agent/juno")));
+    assert!(may_write(&org, &alice, &vault("person/alice")));
+    assert!(may_write(&org, &juno, &vault("agent/juno")));
+    for refused in ["person:bob > agent:juno", "person:carol", "agent:orphan"] {
+        let c = chain(refused);
+        for v in ["org", "person/bob", "person/carol", "agent/orphan"] {
+            assert!(!may_read(&org, &c, &vault(v)), "{refused} reads {v}");
+            assert!(!may_write(&org, &c, &vault(v)), "{refused} writes {v}");
+        }
+    }
+    assert!(!may_read(&org, &alice, &vault("person/zed")));
+    assert!(!may_read(&org, &alice, &vault("team/ops")));
+}
+
+#[test]
+fn who_may_act_for_whom() {
+    same_reach("person:alice > agent:alice-assistant", "person:alice");
+    refused_with("agent:juno > agent:alice-assistant", "may not act for agent:juno");
+    same_reach("person:alice > agent:juno", "person:alice");
+    refused_with("person:bob > agent:review-bot", "not in team platform");
+    same_reach("agent:juno > agent:review-bot", "agent:juno");
+    refused_with("agent:narrow > agent:review-bot", "not in team platform");
+    refused_with("agent:juno > agent:ops-bot", "not in team ops");
+    refused_with("person:bob > agent:juno > agent:review-bot", "may not act for person:bob");
+    // An agent in the owning team may call it: the team holds the first identity.
+    let r = reach(&org_ops(), &chain("agent:juno > agent:ops-bot")).unwrap();
+    assert_eq!(texts(r.read()), ["org", "team/ops", "team/platform", "agent/juno"]);
+}
+
+#[test]
+fn ceilings_owners_who_left_and_unknown_identities() {
+    same_reach("person:alice > agent:narrow > agent:review-bot", "person:alice > agent:narrow");
+    assert!(reach_of("agent:narrow").can_write(&vault("agent/narrow")));
+    assert_eq!(reads("agent:narrow"), ["org", "agent/narrow"]);
+    assert_eq!(owner_of(&org(), "heir").unwrap().text(), "team:platform");
+    same_reach("person:alice > agent:heir", "person:alice");
+    let err = owner_of(&org(), "orphan").unwrap_err();
+    assert_eq!(err.code(), "refused");
+    assert!(err.message().contains("suspended"));
+    refused_with("person:alice > agent:orphan", "suspended");
+    refused_with("person:alice > agent:ghost", "not listed under [agents]");
+    assert!(may_act_for(&org(), "ghost", &Identity::person("alice").unwrap()).is_err());
+}
+
+#[test]
+fn a_write_without_a_vault_goes_to_the_chains_private_vault() {
+    assert_eq!(default_write_vault(&chain("person:alice")).text(), "person/alice");
+    assert_eq!(
+        default_write_vault(&chain("person:alice > agent:alice-assistant > agent:review-bot")).text(),
+        "person/alice"
+    );
+    assert_eq!(default_write_vault(&chain("agent:juno > agent:review-bot")).text(), "agent/juno");
+}
+
+#[test]
+fn the_start_up_flags_and_the_agent_flag() {
+    let org = org();
+    let c = caller_from_flags(&org, "agent:review-bot", Some("person:alice > agent:alice-assistant")).unwrap();
+    assert_eq!(c.chain.len(), 3);
+    assert_eq!(caller_from_flags(&org, "  person:bob ", None).unwrap().chain.text(), "person:bob");
+    let code = |as_: &str, for_: Option<&str>| caller_from_flags(&org, as_, for_).unwrap_err().code();
+    assert_eq!(code("agent:ghost", None), "refused");
+    assert_eq!(code("person:alice", Some("person:bob")), "invalid_argument");
+    assert_eq!(code("team:platform", None), "invalid_argument");
+    assert_eq!(code("agent:juno", Some("")), "invalid_argument");
+    assert_eq!(code("agent:juno", Some("person:alice >")), "invalid_argument");
+    assert_eq!(caller_from_agent_flag(&org, "orphan").unwrap_err().code(), "refused");
+    assert_eq!(caller_from_agent_flag(&org, "Claude").unwrap_err().code(), "invalid_argument");
+}
+
+/// The messages are the reference's, word for word.
+#[test]
+fn the_reasons_are_the_references() {
+    let msg = |text: &str| match reach(&org(), &chain(text)) {
+        Ok(_) => panic!("{text} is not refused"),
+        Err(e) => e.message(),
+    };
+    assert_eq!(
+        msg("person:bob > agent:juno"),
+        "agent:juno may not act for person:bob: it is owned by team:platform, and person:bob is not in team platform"
+    );
+    assert_eq!(
+        msg("person:bob > agent:alice-assistant"),
+        "agent:alice-assistant may not act for person:bob: it is owned by person:alice, and an agent owned by a person acts only for that person"
+    );
+    assert_eq!(msg("person:carol"), "person:carol is not under [people] in exograph.toml");
+    assert_eq!(
+        msg("agent:ghost"),
+        "agent \"ghost\" is not listed under [agents] in exograph.toml, so it cannot act"
+    );
+    assert_eq!(
+        msg("agent:orphan"),
+        "agent:orphan is suspended: its owner person:carol is no longer under [people] and the agent is in no team, so it has no owner until exograph.toml gives it one"
+    );
+    assert_eq!(
+        Identity::parse("alice").unwrap_err().message(),
+        "identity: \"alice\" is not an identity: write person:<name>, agent:<name> or team:<name>"
+    );
+    assert_eq!(
+        Identity::parse("robot:x").unwrap_err().message(),
+        "identity: \"robot:x\" is not an identity: the kind is person, agent or team"
+    );
+    assert_eq!(
+        Identity::parse("person:Alice").unwrap_err().message(),
+        "identity: person:Alice is not an identity: a name is a lowercase letter or digit, then letters, digits or '-'"
+    );
+    assert_eq!(
+        VaultId::parse("people/alice").unwrap_err().message(),
+        "vault: \"people/alice\" is not a vault: write org, team/<name>, person/<name> or agent/<name>"
+    );
+    assert_eq!(
+        Chain::parse("team:platform").unwrap_err().message(),
+        "chain: team:platform cannot start a chain: a team never acts, only a person or an agent"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Differential: the same inputs give the same answers as `exo_access`
 // ---------------------------------------------------------------------------
@@ -357,7 +544,12 @@ fn vault_texts() -> Vec<String> {
 #[test]
 #[unconfined]
 fn every_chain_reaches_what_the_rust_twin_reaches() {
-    let (org, org_rs) = (org(), org_rs());
+    every_chain_in(&org(), &org_rs());
+    every_chain_in(&org_ops(), &org_ops_rs());
+}
+
+#[unconfined]
+fn every_chain_in(org: &Org, org_rs: &exo_access::Org) {
     let vaults = vault_texts();
     let mut allowed = 0;
     let mut refused = 0;
@@ -371,7 +563,7 @@ fn every_chain_reaches_what_the_rust_twin_reaches() {
             _ => panic!("{text}: only one crate parses it"),
         };
         assert_eq!(c.text(), c_rs.to_string());
-        match (reach(&org, &c), exo_access::reach(&org_rs, &c_rs)) {
+        match (reach(org, &c), exo_access::reach(org_rs, &c_rs)) {
             (Ok(r), Ok(r_rs)) => {
                 allowed += 1;
                 assert_eq!(texts(r.read()), texts_rs(r_rs.read()), "{text}");
@@ -385,11 +577,11 @@ fn every_chain_reaches_what_the_rust_twin_reaches() {
         }
         for v in &vaults {
             let (id, id_rs) = (vault(v), exo_access::VaultId::parse(v).unwrap());
-            assert_eq!(may_read(&org, &c, &id), exo_access::may_read(&org_rs, &c_rs, &id_rs), "{text} {v}");
-            assert_eq!(may_write(&org, &c, &id), exo_access::may_write(&org_rs, &c_rs, &id_rs), "{text} {v}");
+            assert_eq!(may_read(org, &c, &id), exo_access::may_read(org_rs, &c_rs, &id_rs), "{text} {v}");
+            assert_eq!(may_write(org, &c, &id), exo_access::may_write(org_rs, &c_rs, &id_rs), "{text} {v}");
         }
         for agent in AGENT_NAMES {
-            match (may_act_for(&org, agent, c.for_whom()), exo_access::may_act_for(&org_rs, agent, c_rs.for_whom())) {
+            match (may_act_for(org, agent, c.for_whom()), exo_access::may_act_for(org_rs, agent, c_rs.for_whom())) {
                 (Ok(a), Ok(b)) => assert_eq!(a, b, "{text} {agent}"),
                 (Err(e), Err(e_rs)) => same_error(&e, &e_rs, agent),
                 _ => panic!("{text} {agent}: may_act_for differs"),
@@ -444,6 +636,14 @@ fn same_org(a: &Org, b: &exo_access::Org) {
 #[unconfined]
 fn the_test_organisation_is_the_rust_twins() {
     same_org(&org(), &org_rs());
+    same_org(&org_ops(), &org_ops_rs());
+    for agent in AGENT_NAMES.iter().chain(PERSONS.iter()) {
+        match (owner_of(&org_ops(), agent), exo_access::owner_of(&org_ops_rs(), agent)) {
+            (Ok(o), Ok(o_rs)) => assert_eq!(o.text(), o_rs.to_string(), "{agent}"),
+            (Err(e), Err(e_rs)) => same_error(&e, &e_rs, agent),
+            _ => panic!("{agent}: owner_of differs"),
+        }
+    }
 }
 
 /// A few chains of four to nine identities: each start, then agents picked by a fixed
@@ -530,10 +730,7 @@ fn the_agent_flag_names_the_rust_twins_caller() {
     }
     for name in names {
         match (caller_from_agent_flag(&org, name), exo_access::caller_from_agent_flag(&org_rs, name)) {
-            (Ok(a), Ok(b)) => {
-                assert_eq!(a.chain.text(), b.chain.to_string(), "{name}");
-                assert_eq!(a.trust.as_str(), b.trust.as_str(), "{name}");
-            }
+            (Ok(a), Ok(b)) => same_caller(&a, &b, name),
             (Err(e), Err(e_rs)) => same_error(&e, &e_rs, name),
             _ => panic!("{name:?}: caller_from_agent_flag differs"),
         }
@@ -723,7 +920,7 @@ fn texts_parse_as_in_the_rust_twin() {
         }
         for for_ in [None, Some("person:alice"), Some("person:bob"), Some(text)] {
             match (caller_from_flags(&org(), text, for_), exo_access::caller_from_flags(&org_rs(), text, for_)) {
-                (Ok(a), Ok(b)) => assert_eq!(a.chain.text(), b.chain.to_string()),
+                (Ok(a), Ok(b)) => same_caller(&a, &b, text),
                 (Err(e), Err(e_rs)) => same_error(&e, &e_rs, text),
                 _ => panic!("{text:?} {for_:?}: caller_from_flags differs"),
             }

@@ -11,7 +11,7 @@ Rust twin `//rust/crates/exo_access` beside it.
 | `identity.rt` | `is_name`, `IdentityKind`, `Identity`, `Chain`, `IdentityTrust`, `Caller` | accessors, `same_identity`, `copy`, `Chain::new`/`then` keep the identities; `Chain` carries the invariant `access.IsChain ids` (1 to 8 identities, no team first, agents after, none twice) |
 | `vault_id.rt` | `VaultKind`, `VaultId`, `same_vault`, `vault_lt` | accessors, `same_vault`, `org`, `unchecked`, `copy` |
 | `org.rt` | `Ceiling`, `PersonEntry`, `AgentEntry`, `Org`, `OrgBuilder` with the reference's checks and messages | every lookup the decision uses: `has_person`, `has_agent`, `person`, `agent`, `teams_of`, `is_member`, `contains`; `ceiling_all`/`ceiling_none` |
-| `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read` | each tied to its twin in `specs/Access.antt`; `caller_from_agent_flag` has none |
+| `reach.rt` | `Reach`, `owner_of`, `may_act_for`, `reach`, `may_read`, `may_write`, `default_write_vault`, `caller_from_flags`, `caller_from_agent_flag`, and the theorems `reach_never_grows`, `reach_after`, `write_within_read` | each tied to its twin in `specs/Access.antt` |
 | `tests.rt` | the reference's access tests, and the differential tests (Rust dialect, `#![dialect(Rust)]`) | tests are proved safe, and run by `rattle_test` |
 
 ## What is proved
@@ -48,8 +48,10 @@ behaviour anywhere, `#[total]` where marked, and these contracts. No `proved = F
    reaches. Two more clauses say it of the decision functions themselves
    (`decide_read`, `decide_write`: `may_read`/`may_write` of the longer chain imply them
    of the shorter). `reach_after(org, chain, agent)` composes it in code: it calls
-   `chain.then(agent)`, `reach` on both chains, and its contract says the longer chain's
-   read and write lists are within the shorter's (`vaults.Sub`). The proof is lemmas by
+   `chain.then(agent)`, `reach` on both chains, and its contract says that the two lists
+   it returns are the reaches of `chain` and of `chain ++ [agent]` (per vault, `has ≡
+   reads`/`writes` of the twin) and that the longer chain's read and write lists are
+   within the shorter's (`vaults.Sub`). The proof is lemmas by
    induction in `proofs/Facts.antt` (`ok_prefix`, `reads_prefix`, `writes_prefix`,
    `may_read_prefix`, `may_write_prefix`), which use the chain's invariant: a chain is
    never empty.
@@ -57,14 +59,17 @@ behaviour anywhere, `#[total]` where marked, and these contracts. No `proved = F
    one to eight identities, the first not a team, every later one an agent, no two the
    same (`same_id`). `Chain::new` proves it from its checks, with loop invariants for
    both of its loops; every other constructor goes through `new`.
-5. **The rest of the decision's surface.** `default_write_vault` returns a vault the
-   first identity alone writes (`base_write org first result`, for every org), and
-   `caller_from_flags` returns only chains the organisation allows (`chain_ok`).
+5. **The rest of the decision's surface.** `default_write_vault` returns exactly the
+   chain's private vault (`access.own_vault first`: `agent/A` for an agent, `person/P`
+   for a person), which the first identity alone writes (`base_write`, for every org).
+   `caller_from_flags` and `caller_from_agent_flag` return only chains the organisation
+   allows (`chain_ok`).
 
 Planted bugs were refused, so these contracts are not vacuous: adding the teams' vaults
 read-only in `base`, keeping every kind in `keep`, skipping an agent's ceiling in
 `narrow`, letting `may_read` answer `true` for a refused chain, and not comparing the
-first identity with the others in `Chain::new` each left goals.
+first identity with the others in `Chain::new`, and `default_write_vault` returning the
+org vault each left goals.
 
 ## How the proof is built
 
@@ -100,8 +105,6 @@ No goal is open. What the contracts leave unsaid:
   They follow from the twin by unfolding, but are not stated as contracts here. The
   reference's `what_a_chain_reaches` and `a_chain_that_is_refused_stays_refused_when_it_grows`
   are ported as tests over this crate's own chains (the latter up to length 4).
-- **`caller_from_agent_flag`** has no contract (it parses a name); it is
-  differential-tested.
 - **Parsing.** `is_name`, `Identity::parse`, `VaultId::parse`, `Chain::parse` and
   `OrgBuilder` are proved free of undefined behaviour, with no functional contract. They
   are differential-tested.
@@ -136,21 +139,25 @@ Behaviour is the Rust twin's unless listed here; the differential tests check it
 Each builds the same input in both crates and compares the answers as text:
 
 - every chain of one to three identities over the test organisation's names (12
-  identities, 1,884 chain texts): `Chain::parse`, `reach` (both lists in order, or the
+  identities, 1,884 chain texts), in two organisations (the reference's `org()` and
+  `org_with(["platform", "ops"])`, where juno may call ops-bot): `Chain::parse`, `reach` (both lists in order, or the
   error's code and message), `may_read` and `may_write` for 26 vaults, `may_act_for`
   for 8 agents, `default_write_vault`;
 - chains of four to nine identities (a fixed pseudo-random sequence and the
   longest distinct ones from each start): `Chain::parse`, `reach`, `prefix` for every
   length and `usize::MAX`, and `then` with each of 12 identities;
-- `owner_of` for every name; `caller_from_agent_flag` for 19 names, bad ones included;
+- `owner_of` for every name in both organisations; `caller_from_agent_flag` for 19
+  names, bad ones included (callers compared by chain, trust and credential);
 - 39 texts, hostile ones included, through `is_name`, `Identity::parse`,
   `VaultId::parse`, `Chain::parse` and `caller_from_flags` (with four `--for` values);
 - 21 organisations, most of them refused, through `OrgBuilder` (the message of each
-  refusal), and for the accepted ones and the test organisation every entry field by
+  refusal), and for the accepted ones and both test organisations every entry field by
   field (names, teams, owners, the ceiling for each kind) and the lookups `has_person`,
   `person`, `agent`, `teams_of` and `is_member`.
 
-There are 19 tests: the 10 of the reference's access tests, the 2 of its
+There are 27 tests: 18 for the reference's 19 access tests (some merged or condensed;
+what a condensed test drops is covered by the differential and property tests), the 2
+of its
 `properties.rs`, and 7 differential ones.
 
 The tests that call the Rust twin are `#[unconfined]`: a Rust-dialect crate may do any
@@ -171,14 +178,14 @@ None blocked the port. Worth knowing:
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 1,711 |
-| Tests (`src/tests.rt`) | 778 |
-| Specs (`specs/*.antt`) | 257 |
+| Code (`src/*.rt` without tests) | 1,717 |
+| Tests (`src/tests.rt`) | 975 |
+| Specs (`specs/*.antt`) | 267 |
 | Proofs (`proofs/*.antt`) | 357 |
 
 `bazel build //rt/crates/exo_access:exo_access_rt` took 86 s from scratch with the
-Rattle library already proved (from the disk cache), 24 s after the last edits, and
-`bazel test //rt/crates/exo_access:exo_access_rt_test` 18 s; `.dev` checks take about
+Rattle library already proved (from the disk cache), 16 to 24 s after later edits, and
+`bazel test //rt/crates/exo_access:exo_access_rt_test` 19 to 35 s; `.dev` checks take about
 20 s. The
 crate is over the conventions' thousand lines; the clean split is `org` + `identity` +
 `vault_id` (the data) and `reach` (the decision), if proofs grow slow.

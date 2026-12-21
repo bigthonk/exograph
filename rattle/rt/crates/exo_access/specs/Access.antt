@@ -201,6 +201,16 @@ own_write first types.identity-IdentityKind.Person v = same v (mk_vault types.va
 own_write first types.identity-IdentityKind.Agent v = same v (mk_vault types.vault_id-VaultKind.Agent first.name)
 own_write _ types.identity-IdentityKind.Team _ = false
 
+-- The private vault of a chain that starts with `first`: `agent/A` for an agent,
+-- `person/P` otherwise (a chain never starts with a team).
+abbrev pub own_kind : IdentityKind → VaultKind
+own_kind types.identity-IdentityKind.Person = types.vault_id-VaultKind.Person
+own_kind types.identity-IdentityKind.Agent = types.vault_id-VaultKind.Agent
+own_kind types.identity-IdentityKind.Team = types.vault_id-VaultKind.Person
+
+abbrev pub own_vault : Identity → VaultId
+own_vault first = mk_vault (own_kind first.kind) first.name
+
 -- What the first identity alone reads and writes.
 abbrev pub base_read : Org → Identity → VaultId → Bool
 base_read org first v = same v org_vault || team_hit (teams_of org first) v || own_read org first first.kind v

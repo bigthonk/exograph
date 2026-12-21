@@ -394,11 +394,14 @@ pub fn reach_never_grows(org: &Org, chain: &Chain)
 }
 
 /// The same theorem for the code: what `chain.then(agent)` reaches, `chain` reaches.
-/// Returns both reaches, `chain`'s first; the build checks that the second is within
-/// the first. `Err` when either chain is refused.
+/// Returns both reaches, `chain`'s first; the build checks that they are the reaches of
+/// `chain` and of `chain.then(agent)`, and that the second is within the first. `Err`
+/// when either chain is refused.
 pub fn reach_after(org: &Org, chain: &Chain, agent: Identity) -> Result<(Reach, Reach)>
     ensures read { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → vaults.Sub pair.1.read pair.0.read }
     ensures written { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → vaults.Sub pair.1.write pair.0.write }
+    ensures before { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → (v : types.vault_id-VaultId) → (vaults.has pair.0.read v ≡ access.reads org.now chain.now.ids v) × (vaults.has pair.0.write v ≡ access.writes org.now chain.now.ids v) }
+    ensures after { (pair : types.reach-Reach × types.reach-Reach) → result ≡ Ok pair → (v : types.vault_id-VaultId) → (vaults.has pair.1.read v ≡ access.reads org.now (chain.now.ids ++ [ agent ]) v) × (vaults.has pair.1.write v ≡ access.writes org.now (chain.now.ids ++ [ agent ]) v) }
 {
     let longer = match chain.then(agent) {
         Ok(longer) => longer,
@@ -451,7 +454,8 @@ pub fn may_write(org: &Org, chain: &Chain, vault: &VaultId) -> bool
 /// private vault, `person/P` when it starts with a person and `agent/A` when it starts
 /// with an agent.
 pub fn default_write_vault(chain: &Chain) -> VaultId
-    ensures { (org : types.org-Org) (first : types.identity-Identity) (rest : List types.identity-Identity) → chain.now.ids ≡ first ∷ rest → access.base_write org first result ≡ true }
+    ensures own { (first : types.identity-Identity) (rest : List types.identity-Identity) → chain.now.ids ≡ first ∷ rest → result ≡ access.own_vault first }
+    ensures written { (org : types.org-Org) (first : types.identity-Identity) (rest : List types.identity-Identity) → chain.now.ids ≡ first ∷ rest → access.base_write org first result ≡ true }
 {
     let first = chain.for_whom();
     let kind = match first.kind() {
@@ -492,6 +496,8 @@ pub fn caller_from_flags(org: &Org, as_: &str, for_: Option<&str>) -> Result<Cal
 
 /// The caller of `--agent <name>` on a schema-2 root (contract 7.4): exactly
 /// `--as agent:<name>` ([`caller_from_flags`]), checked the same way.
-pub fn caller_from_agent_flag(org: &Org, name: &str) -> Result<Caller> {
+pub fn caller_from_agent_flag(org: &Org, name: &str) -> Result<Caller>
+    ensures { (c : types.identity-Caller) → result ≡ Ok c → access.chain_ok org.now c.chain.ids ≡ true }
+{
     caller_from_flags(org, format!("agent:{name}").as_str(), None)
 }
