@@ -711,11 +711,13 @@ fn ascii_table_scan_agrees_with_search() {
     }
 }
 
-/// The matcher's class lookup (`vm::class_contains`: the ASCII table, then the binary
-/// search `in_ranges` above ASCII) finds exactly the members of each class, as the scan
-/// `in_ranges_scan` does, for the classes of every table pattern and a few more: every
-/// character below U+0800 and every 61st above. Every class `compile` keeps is sorted
-/// (`ranges_sorted`), and `ranges_sorted` tells sorted tables from the rest.
+/// The matcher's class lookup (`vm::class_contains`) finds exactly the members of each
+/// class, as the scan `in_ranges_scan` does, for the classes of every table pattern
+/// and a few more: every character below U+0800 and every 61st above. Below 128 the
+/// lookup reads the ASCII table, which `ascii_table_scan_agrees_with_search` checks;
+/// above, it is the binary search `in_ranges`. Every class the lowering builds is
+/// sorted (`ranges_sorted`), so `compile` refuses none of these patterns; and
+/// `ranges_sorted` tells sorted tables from the rest.
 #[test]
 fn class_lookup_finds_every_member() {
     let mut patterns: Vec<&str> = super::cases::CASES.iter().map(|case| case.0).collect();
@@ -726,13 +728,15 @@ fn class_lookup_finds_every_member() {
             Ok(lowered) => lowered,
             Err(_) => continue,
         };
+        for (index, class) in lowered.classes.iter().enumerate() {
+            assert!(crate::ranges::ranges_sorted(&class.ranges), "{pattern:?}: class {index} is not sorted");
+        }
         let program = match crate::compile::compile(&lowered.hir, lowered.classes, crate::DEFAULT_PROGRAM_LIMIT) {
             Ok(program) => program,
-            Err(_) => continue,
+            Err(_) => panic!("{pattern:?}: refused by compile"),
         };
         for (index, class) in program.classes.iter().enumerate() {
             classes_seen += 1;
-            assert!(crate::ranges::ranges_sorted(&class.ranges), "{pattern:?}: class {index}");
             let mut code = 0u32;
             while code <= 0x10FFFF {
                 if let Some(c) = char::from_u32(code) {

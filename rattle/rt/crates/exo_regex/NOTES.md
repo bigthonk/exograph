@@ -552,8 +552,10 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
 for every class of the table patterns and a few more (`\w`, `\p{L}`, `[^\x00-\x7f]`,
 ...), and that the two agree on 2,000 random sorted tables (property 15); and one that
 the matcher's class lookup finds what the scan finds, on every character below U+0800
-and every 61st above, for those classes, each of which `ranges_sorted` accepts, and that
-`ranges_sorted` refuses 2,000 random tables with two ranges swapped (property 16).
+and every 61st above (the binary search above 128), for those classes, that every class
+the lowering builds for them is sorted and `compile` refuses none of them, and that
+`ranges_sorted` accepts 2,000 random sorted tables and refuses each of them that has
+two ranges or more once two of its ranges are swapped (property 16).
 
 ## Open goals and what is not proved
 
@@ -714,7 +716,7 @@ Counted with `wc -l`, comments included.
 | | lines |
 |---|---|
 | plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 792, `equal` 727, `hir` 597, `vm` 544, `lib` 476, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 113, `ranges` 84, `word` 76, `raise` 31 | 7,797 |
-| dialect code: the tests, the twin's 3,400 (1,723 generated, 161 added) and `differential.rt` 824 | 4,224 |
+| dialect code: the tests, the twin's 3,404 (1,723 generated, 165 added) and `differential.rt` 824 | 4,228 |
 | specs (`specs/Lib.antt`) | 863 |
 | proofs (`proofs/Checker.antt` 928, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Invariants.antt` 555, `proofs/Covers.antt` 508, `proofs/Lib.antt` 450, `proofs/Complete.antt` 313, `proofs/Sorted.antt` 206, `proofs/Match.antt` 190, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 5,030 |
 
