@@ -513,6 +513,12 @@ fn leftmost_first_not_leftmost_longest() {
         ("foo|foobar", "foobar", (0, 3)),
         ("(?:foo|foobar)$", "foobar", (0, 6)),
         ("b+|a", "abb", (0, 1)),
+        // A match from a later start is seen first, while an attempt from an earlier
+        // start is still alive: the earlier one is reported (`search`'s `leftmost`).
+        ("abc|b", "abc", (0, 3)),
+        ("a[^x]*z|c", "abcz", (0, 4)),
+        ("a.*d|bc", "abcd", (0, 4)),
+        ("éxé|x", "éxé", (0, 5)),
     ];
     for (pattern, text, expected) in cases {
         let regex = Regex::new(pattern).unwrap();

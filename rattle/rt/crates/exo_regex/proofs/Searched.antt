@@ -19,15 +19,16 @@ from native.Bool use eqb, eqb-eq-true_iff
 from native.Nat use mod-eq_of_lt
 from RattleLanguage.Target use address_space
 from Rattle.exo_regex_rt.crate.needs use
-    vm-search_counted-prove-2-goal, vm-search_counted-prove-then-at-gt0-goal, vm-search_counted-prove-then-at-len-2-goal,
-    vm-search_counted-prove-6-goal, vm-search_counted-threads-preserved-3-goal, vm-search_counted-prove-then-width-eq0-goal,
+    vm-search_counted-prove-2-goal, vm-search_counted-prove-then-is_some-goal, vm-search_counted-prove-then-at-gt0-goal, vm-search_counted-prove-then-at-len-2-goal,
+    vm-search_counted-prove-6-goal, vm-search_counted-threads-preserved-3-goal, vm-search_counted-prove-then-width-eq0-goal, vm-search_counted-prove-then-width-eq0-2-goal,
     vm-search_counted-prove-13-goal, compile-ascii_words-returns-then-not-ascii_words-goal,
     compile-ascii_words-returns-then-not-ascii_words-2-goal, compile-ascii_looks-returns-goal,
-    impl-Regex-is_match_with-returns-clause-complete-goal, impl-Regex-find_at_with-returns-in_err-start-clause-complete-goal
+    impl-Regex-is_match_with-returns-clause-complete-goal, impl-Regex-find_at_with-returns-in_err-start-clause-complete-goal,
+    impl-Regex-find_at_with-returns-clause-leftmost-goal
 from Rattle.exo_regex_rt.crate.proofs.Complete use compiled-complete
 from Rattle.exo_regex_rt.types use Alt, Concat, Jump, Match, Split, hir-Hir, hir-Hir-list-back, compile-Inst, compile-Program, hir-Look, vm-Context, vm-Threads
 from Rattle.exo_regex_rt.specs use
-    Accepts, AsciiLooks, AsciiWords, CompiledFrom, PartsAscii, DeadFrom, Decoded, FirstBytesOk, Moving, NoneFrom, Searchable, ClosedAt, Consumes, ContextAt, ContextOk, IsBoundary, IsFirst, IsLast, Listed, LiveIn,
+    Accepts, AllIn, Ascending, AsciiLooks, AsciiWords, ClosedFrom, CompiledFrom, Covered, Held, Leftmost, PartsAscii, DeadFrom, Decoded, FirstBytesOk, Moving, NoneFrom, Searchable, bound, Consumes, ContextAt, ContextOk, IsBoundary, IsFirst, IsLast, Listed, LiveIn,
     LookHolds, Marked, Moves, MovesBy, NoneBefore, Runs, Skips, encode, is_utf8, look_unicode
 
 -- ---- Moves
@@ -186,56 +187,71 @@ runs-through p text pc0 s (state ∷ trace) pc e k utf8 here at_k lo hi inside r
 
 -- ---- Sets that hold the runs
 
--- A set closed at the context of byte `X` holds every instruction a run from `s` is at
--- there, if it holds the start when `s` is `X`, and every instruction a run gets to by
--- reading a character that ends at `X`.
-pub absorb : (p : compile-Program) (text : List ℕ) (context : vm-Context) (t : vm-Threads) (s X : ℕ)
-    → AsciiLooks p.insts → ContextOk text X context → ClosedAt p.insts context t
-    → (s ≡ X → 0 < length p.insts → Marked t 0)
+-- A property of instructions closed under the moves that read no character at the
+-- context of byte `X` holds of every instruction a run from `s` is at there, if it holds
+-- of the start when `s` is `X`, and of every instruction a run gets to by reading a
+-- character that ends at `X`.
+pub absorb : (p : compile-Program) (text : List ℕ) (context : vm-Context) (P : ℕ → Type 0) (s X : ℕ)
+    → AsciiLooks p.insts → ContextOk text X context
+    → ((pc pc' : ℕ) (inst : compile-Inst) → P pc → get_elem? p.insts pc ≡ Some inst → Skips context inst pc pc'
+        → pc' < length p.insts → P pc')
+    → (s ≡ X → 0 < length p.insts → P 0)
     → ((trace : List (ℕ × ℕ)) (q a pc : ℕ) → Runs p text 0 s trace q a → Moves p text q a pc X → a ≢ X
-        → pc < length p.insts → Marked t pc)
-    → (trace : List (ℕ × ℕ)) (pc a : ℕ) → Runs p text 0 s trace pc a → a ≡ X → pc < length p.insts → Marked t pc
-absorb p text context t s X ascii ok closed start reads [] pc a run at_x inside =
+        → pc < length p.insts → P pc)
+    → (trace : List (ℕ × ℕ)) (pc a : ℕ) → Runs p text 0 s trace pc a → a ≡ X → pc < length p.insts → P pc
+absorb p text context P s X ascii ok closed start reads [] pc a run at_x inside =
   let zero : pc ≡ 0 = run.0 in
-  subst (Marked t) (sym zero) (start (sym run.1 ∙ at_x) (omega (zero, inside)))
-absorb p text context t s X ascii ok closed start reads (state ∷ trace) pc a run at_x inside =
+  subst P (sym zero) (start (sym run.1 ∙ at_x) (omega (zero, inside)))
+absorb p text context P s X ascii ok closed start reads (state ∷ trace) pc a run at_x inside =
   let moved = subst (λ b. Moves p text state.0 state.1 pc b) at_x run.1 in
   let before : state.0 < length p.insts = at_bound p.insts state.0 moved.1 in
   elim (same_or_not state.1 X) [
     inr apart ↦ reads trace state.0 state.1 pc run.0 moved apart inside
   | inl here ↦
-      let marked = absorb p text context t s X ascii ok closed start reads trace state.0 state.1 run.0 here before in
+      let held = absorb p text context P s X ascii ok closed start reads trace state.0 state.1 run.0 here before in
       let mv = subst (λ b. MovesBy p text moved.0 state.0 b pc X) here moved.2 in
       let skips = move-skips p text context moved.0 state.0 X pc ok
         (λ look same. ascii state.0 look (subst (λ i. get_elem? p.insts state.0 ≡ Some i) same moved.1)) mv in
-      closed state.0 pc moved.0 marked moved.1 skips inside ]
+      closed state.0 pc moved.0 held moved.1 skips inside ]
 
-pub empty-set : (t : vm-Threads) → Listed t → t.pcs ≡ [] → (q : ℕ) → Marked t q → ⊥
-empty-set t listed empty q marked = let found = listed q marked in absurd (grind (found.1, empty))
+-- A set closed start by start holds, for each thread no younger than `s`, a thread no
+-- younger than `s` where it goes without reading.
+pub held-closed : (insts : List compile-Inst) (context : vm-Context) (t : vm-Threads) (s : ℕ)
+    → ClosedFrom insts context t → (pc pc' : ℕ) (inst : compile-Inst) → Held t pc s
+    → get_elem? insts pc ≡ Some inst → Skips context inst pc pc' → pc' < length insts → Held t pc' s
+held-closed insts context t s closed pc pc' inst held found skips inside =
+  let h = closed held.0 pc held.1 pc' inst held.2 held.3 found skips inside in
+  (h.0, h.1, h.2, h.3, omega (h.4, held.4))
 
--- An empty listed set at byte `at` that held every attempt from `lo` on: no match
--- starts between `lo` and `at`.
-pub dead-before : (p : compile-Program) (text : List ℕ) (start lo at : ℕ) (t : vm-Threads)
-    → is_utf8 text ≡ true → IsBoundary text at → LiveIn p text lo at at t → NoneBefore p text start at
-    → Listed t → t.pcs ≡ []
-    → (s e : ℕ) → start ≤ s → lo ≤ s → s < at → IsBoundary text s → Accepts p text s e → ⊥
-dead-before p text start lo at t utf8 here live none listed empty s e first lo_s below at_s accepts =
+pub held-later : (t : vm-Threads) (pc k s : ℕ) → Held t pc k → k ≤ s → Held t pc s
+held-later t pc k s held le = (held.0, held.1, held.2, held.3, omega (held.4, le))
+
+pub empty-held : (t : vm-Threads) (pc s : ℕ) → Held t pc s → t.pcs ≡ [] → ⊥
+empty-held t pc s held empty = absurd (grind (held.2, empty))
+
+-- An empty set at byte `at` that held every attempt from `lo` to `below`: no match
+-- starts between them.
+pub dead-before : (p : compile-Program) (text : List ℕ) (start lo below at : ℕ) (t : vm-Threads)
+    → is_utf8 text ≡ true → IsBoundary text at → below ≤ at → LiveIn p text lo below at t
+    → NoneBefore p text start below at → t.pcs ≡ []
+    → (s e : ℕ) → start ≤ s → lo ≤ s → s < below → IsBoundary text s → Accepts p text s e → ⊥
+dead-before p text start lo below at t utf8 here le live none empty s e first lo_s below_s at_s accepts =
   elim (lt-or-ge e at) [
-    inl early ↦ none s e first at_s early accepts
+    inl early ↦ none s e first below_s at_s early accepts
   | inr late ↦
       let m = accepts.0 in
       let inside : m < length p.insts = at_bound p.insts m accepts.2 in
-      let cut = runs-through p text 0 s accepts.1.0 m e at utf8 at_s here (omega (below)) late inside accepts.1.1 in
-      empty-set t listed empty cut.1 (live s cut.1 cut.0 lo_s below at_s cut.2 cut.3) ]
+      let cut = runs-through p text 0 s accepts.1.0 m e at utf8 at_s here (omega (below_s, le)) late inside accepts.1.1 in
+      empty-held t cut.1 s (live s cut.1 cut.0 lo_s below_s at_s cut.2 cut.3) empty ]
 
--- With the set empty, every attempt before `at` is over.
-pub dead-until : (p : compile-Program) (text : List ℕ) (start lo at : ℕ) (t : vm-Threads)
-    → is_utf8 text ≡ true → IsBoundary text at → DeadFrom p text start lo → LiveIn p text lo at at t
-    → NoneBefore p text start at → Listed t → t.pcs ≡ [] → DeadFrom p text start at
-dead-until p text start lo at t utf8 here dead live none listed empty s e first below at_s accepts =
+-- With the set empty, every attempt before `below` is over.
+pub dead-until : (p : compile-Program) (text : List ℕ) (start lo below at : ℕ) (t : vm-Threads)
+    → is_utf8 text ≡ true → IsBoundary text at → below ≤ at → DeadFrom p text start lo
+    → LiveIn p text lo below at t → NoneBefore p text start below at → t.pcs ≡ [] → DeadFrom p text start below
+dead-until p text start lo below at t utf8 here le dead live none empty s e first below_s at_s accepts =
   elim (lt-or-ge s lo) [
     inl early ↦ dead s e first early at_s accepts
-  | inr late ↦ dead-before p text start lo at t utf8 here live none listed empty s e first late below at_s accepts ]
+  | inr late ↦ dead-before p text start lo below at t utf8 here le live none empty s e first late below_s at_s accepts ]
 
 -- No match starts at a boundary that the skip passed.
 pub dead-skipped : (p : compile-Program) (text : List ℕ) (start from at : ℕ)
@@ -249,46 +265,51 @@ dead-skipped p text start from at first some skipped dead s e lo below at_s acce
   | inr late ↦ let b = first some text s e accepts in skipped s b.0 late below at_s b.1 b.2 ]
 
 -- What no match ending before `at` gives, with the attempts before `at` over.
-pub none-of-dead : (p : compile-Program) (text : List ℕ) (start at : ℕ) → DeadFrom p text start at
-    → NoneBefore p text start at
-none-of-dead p text start at dead s e lo at_s early accepts =
+pub none-of-dead : (p : compile-Program) (text : List ℕ) (start below at : ℕ) → DeadFrom p text start at
+    → NoneBefore p text start below at
+none-of-dead p text start below at dead s e lo below_s at_s early accepts =
   dead s e lo (omega (early, runs-forward p text 0 s accepts.1.0 accepts.0 e accepts.1.1)) at_s accepts
 
--- After the loop over every thread at `at`, no match ends by `at`.
-pub none-at : (p : compile-Program) (text : List ℕ) (start at i : ℕ) (context : vm-Context)
+-- After the loop over the threads at `at` up to `i`, where every thread that started
+-- before `below'` comes before `i`: no match from before `below'` ends by `at`.
+pub none-at : (p : compile-Program) (text : List ℕ) (start below below' at i : ℕ) (context : vm-Context)
     (current next : vm-Threads) (c : Option ℕ)
-    → Moving p text start at context current next c i → length current.pcs ≤ i
-    → (s e : ℕ) → start ≤ s → IsBoundary text s → e ≤ at → Accepts p text s e → ⊥
-none-at p text start at i context current next c moving done s e first at_s by accepts =
+    → Moving p text start below at context current next c i
+    → ((s : ℕ) → s < below' → s ≤ at → s < below)
+    → ((j pc k : ℕ) → get_elem? current.pcs j ≡ Some pc → get_elem? current.starts j ≡ Some k → k < below' → j < i)
+    → (s e : ℕ) → start ≤ s → s < below' → IsBoundary text s → e ≤ at → Accepts p text s e → ⊥
+none-at p text start below below' at i context current next c moving narrow cut s e first below_s at_s by accepts =
   let lo = moving.0 in
+  let forward = runs-forward p text 0 s accepts.1.0 accepts.0 e accepts.1.1 in
+  let s_below : s < below = narrow s below_s (omega (forward, by)) in
   elim (lt-or-ge s lo) [
     inl early ↦ moving.2 s e first early at_s accepts
   | inr late ↦ elim (lt-or-ge e at) [
-        inl before ↦ moving.4 s e first at_s before accepts
+        inl before ↦ moving.4 s e first s_below at_s before accepts
       | inr ends ↦
           let m = accepts.0 in
           let inside : m < length p.insts = at_bound p.insts m accepts.2 in
-          let forward = runs-forward p text 0 s accepts.1.0 m e accepts.1.1 in
           let same : e ≡ at = omega (ends, by) in
           let run : Runs p text 0 s accepts.1.0 m at = subst (λ x. Runs p text 0 s accepts.1.0 m x) same accepts.1.1 in
-          let marked = moving.3 s m accepts.1.0 late (omega (forward, by)) at_s run inside in
-          let found = moving.5 m marked in
-          let j_in : found.0 < length current.pcs = at_bound current.pcs found.0 found.1 in
-          (moving.9 found.0 m (omega (j_in, done)) found.1).0 accepts.2 ] ]
+          let held = moving.3 s m accepts.1.0 late s_below at_s run inside in
+          let j_lt = cut held.0 m held.1 held.2 held.3 (omega (held.4, below_s)) in
+          (moving.9 held.0 m held.1 j_lt held.2 held.3).0 accepts.2 ] ]
 
--- The new attempt at `at`: the set it was added to holds every instruction the attempts
--- up to here are at.
+-- The new attempt at `at`: the set it was added to holds, for every instruction the
+-- attempts up to here are at, a thread no younger.
 pub attempt-added : (p : compile-Program) (text : List ℕ) (lo at : ℕ) (context : vm-Context)
     (current current' : vm-Threads)
     → AsciiLooks p.insts → ContextOk text at context → LiveIn p text lo at at current
-    → ClosedAt p.insts context current' → ((q : ℕ) → Marked current q → Marked current' q)
-    → (0 < length p.insts → Marked current' 0)
+    → ClosedFrom p.insts context current' → ((q k : ℕ) → Held current q k → Held current' q k)
+    → (0 < length p.insts → Held current' 0 at)
     → LiveIn p text lo (at + 1) at current'
 attempt-added p text lo at context current current' ascii ok live closed keeps start s pc trace lo_s below at_s run inside =
   elim (lt-or-ge s at) [
-    inl early ↦ keeps pc (live s pc trace lo_s early at_s run inside)
+    inl early ↦ keeps pc s (live s pc trace lo_s early at_s run inside)
   | inr late ↦
-      absorb p text context current' s at ascii ok closed (λ same pos. start pos)
+      let s_is : s ≡ at = omega (below, late) in
+      absorb p text context (λ q. Held current' q s) s at ascii ok (held-closed p.insts context current' s closed)
+        (λ same pos. subst (λ x. Held current' 0 x) (sym s_is) (start pos))
         (λ trace' q a pc' run' moved apart inside'.
           absurd (omega (runs-forward p text 0 s trace' q a run', move-forward p text q a pc' at moved, apart, below, late)))
         trace pc at run refl inside ]
@@ -299,24 +320,28 @@ pub decoded-some : (text : List ℕ) (at next : ℕ) (c : Option ℕ) → Decode
 decoded-some text at next None decoded ahead = absurd (omega (decoded, ahead))
 decoded-some text at next (Some c0) decoded ahead = (c0, refl, decoded.0, decoded.1, decoded.2)
 
--- After the loop over every thread at `at`, the next set holds every instruction that
--- the attempts up to `at` are at, at the byte after the character there.
-pub stepped-on : (p : compile-Program) (text : List ℕ) (start at next_at i : ℕ) (c : Option ℕ)
+-- After the loop over the threads at `at` up to `i`, where every thread that started
+-- before `below'` comes before `i`: the next set holds, for every instruction that the
+-- attempts from `lo` to `below'` are at, at the byte after the character there, a thread
+-- no younger; and no match from before `below'` ends before that byte.
+pub stepped-on : (p : compile-Program) (text : List ℕ) (start below below' at next_at i : ℕ) (c : Option ℕ)
     (context : vm-Context) (current next : vm-Threads)
     → AsciiLooks p.insts → is_utf8 text ≡ true → IsBoundary text at
     → Decoded text at c next_at → at < next_at → ContextOk text next_at context
-    → (moving : Moving p text start at context current next c i) → length current.pcs ≤ i
-    → LiveIn p text moving.0 next_at next_at next × NoneBefore p text start next_at
-stepped-on p text start at next_at i c context current next ascii utf8 here decoded ahead ok moving done =
+    → (moving : Moving p text start below at context current next c i)
+    → below' ≤ next_at → ((s : ℕ) → s < below' → s ≤ at → s < below)
+    → ((j pc k : ℕ) → get_elem? current.pcs j ≡ Some pc → get_elem? current.starts j ≡ Some k → k < below' → j < i)
+    → LiveIn p text moving.0 below' next_at next × NoneBefore p text start below' next_at
+stepped-on p text start below below' at next_at i c context current next ascii utf8 here decoded ahead ok moving within narrow cut =
   let read = decoded-some text at next_at c decoded ahead in
   -- A boundary before `next_at` is at most `at`.
-  let upto : (k : ℕ) → IsBoundary text k → k < next_at → k ≤ at = λ k at_k below.
+  let upto : (k : ℕ) → IsBoundary text k → k < next_at → k ≤ at = λ k at_k below_k.
     elim (lt-or-ge at k) [
-      inl past ↦ absurd (inside-char text at read.0 k read.2 read.3 past (omega (below, read.4)) at_k)
+      inl past ↦ absurd (inside-char text at read.0 k read.2 read.3 past (omega (below_k, read.4)) at_k)
     | inr fine ↦ fine ] in
-  let live : LiveIn p text moving.0 next_at next_at next = λ s pc trace lo_s below at_s run inside.
-    let s_at : s ≤ at = upto s at_s below in
-    absorb p text context next s next_at ascii ok moving.7
+  let live : LiveIn p text moving.0 below' next_at next = λ s pc trace lo_s below_s at_s run inside.
+    let s_at : s ≤ at = upto s at_s (omega (below_s, within)) in
+    absorb p text context (λ q. Held next q s) s next_at ascii ok (held-closed p.insts context next s moving.7)
       (λ same pos. absurd (omega (same, s_at, ahead)))
       (λ trace' q a pc' run' moved apart inside'.
         elim (move-cases p text moved.0 q a pc' next_at moved.2) [
@@ -332,47 +357,81 @@ stepped-on p text start at next_at i c context current next ascii utf8 here deco
             let same_c : read.0 ≡ r.0 = (first_once read.0 r.0 read.2 r.1 read.3 first_at).0 in
             let q_in : q < length p.insts = at_bound p.insts q moved.1 in
             let run_at : Runs p text 0 s trace' q at = subst (λ x. Runs p text 0 s trace' q x) a_is run' in
-            let marked = moving.3 s q trace' lo_s (omega (s_at)) at_s run_at q_in in
-            let found = moving.5 q marked in
-            let j_in : found.0 < length current.pcs = at_bound current.pcs found.0 found.1 in
+            let held = moving.3 s q trace' lo_s (narrow s below_s s_at) at_s run_at q_in in
+            let j_lt = cut held.0 q held.1 held.2 held.3 (omega (held.4, below_s)) in
             let reads : Consumes p moved.0 c =
               subst (λ x. Consumes p moved.0 x) (sym read.1)
                 (subst (λ x. Consumes p moved.0 (Some x)) (sym same_c) r.4) in
             let pc_is : pc' ≡ q + 1 = r.5 in
-            subst (Marked next) (sym pc_is)
-              ((moving.9 found.0 q (omega (j_in, done)) found.1).1 moved.0 moved.1 reads
-                (subst (λ x. x < length p.insts) pc_is inside')) ])
+            let on = (moving.9 held.0 q held.1 j_lt held.2 held.3).1 moved.0 moved.1 reads
+                (subst (λ x. x < length p.insts) pc_is inside') in
+            subst (λ x. Held next x s) (sym pc_is) (held-later next (q + 1) held.1 s on held.4) ])
       trace pc next_at run refl inside in
-  let none : NoneBefore p text start next_at = λ s e first at_s early accepts.
+  let none : NoneBefore p text start below' next_at = λ s e first below_s at_s early accepts.
     let at_e : IsBoundary text e =
       runs-boundary p text 0 s accepts.1.0 accepts.0 e utf8 at_s accepts.1.1 in
-    none-at p text start at i context current next c moving done s e first at_s (upto e at_e early) accepts in
+    none-at p text start below below' at i context current next c moving narrow cut s e first below_s at_s
+      (upto e at_e early) accepts in
   (live, none)
 
 -- ---- The search loop
 
+-- With no match found, the attempts a search may report start before `at`.
+pub covered-none : (p : compile-Program) (text : List ℕ) (start at : ℕ) (context : vm-Context)
+    (current next : vm-Threads) (m : Option (ℕ × ℕ)) → m ≡ None
+    → Covered p text start (bound m at) at context current next → Covered p text start at at context current next
+covered-none p text start at context current next m none cov =
+  subst (λ x. Covered p text start (bound x at) at context current next) none cov
+
+-- With a match found, the bound is where it starts, wherever the search is.
+pub bound-found : (m : Option (ℕ × ℕ)) (a b : ℕ) → (m ≡ None → ⊥) → bound m a ≡ bound m b
+bound-found None a b some = absurd (some refl)
+bound-found (Some found) a b some = refl
+
+-- No match ending before `at`: none from any boundary before `below`.
+pub none-past : (p : compile-Program) (text : List ℕ) (start below at : ℕ) → NoneBefore p text start at at
+    → NoneBefore p text start below at
+none-past p text start below at none s e first below_s at_s early accepts =
+  none s e first (omega (early, runs-forward p text 0 s accepts.1.0 accepts.0 e accepts.1.1)) at_s early accepts
+
 -- Before the loop: nothing is in the sets, and no match ends before it starts.
 pub vm-search_counted-prove-2 {𝓁} : vm-search_counted-prove-2-goal {𝓁}
-vm-search_counted-prove-2 known none srch =
+vm-search_counted-prove-2 known srch =
   let p = known.args.program.now in
   let bytes = known.as_bytes-bytes.result.now in
   let start = known.args.start in
   let sized : known.len-size.result ≡ length p.insts =
     known.len-size.ensures.value ∙ ap length known.as_slice-insts.ensures.value in
   let fresh = known.reset.ensures.fresh in
+  let empty = known.reset.ensures.empty in
   let dead : DeadFrom p bytes start start = λ s e lo below at_s accepts. absurd (omega (lo, below)) in
   ( start, omega, dead
   , λ s pc trace lo below at_s run inside. absurd (omega (lo, below))
-  , none-of-dead p bytes start start dead
+  , none-of-dead p bytes start start start dead
   , λ q marked. absurd (fresh q marked)
-  , λ q q' inst marked found skips inside. absurd (fresh q marked)
+  , λ i q k q' inst at_q at_k found skips inside. absurd (grind (at_q, empty.0))
   , known.reset.ensures.fits.1 ∙ sized
   , known.reset-2.ensures.fits.1 ∙ sized
-  , known.reset-2.ensures.fresh )
+  , known.reset-2.ensures.fresh
+  , λ i j a b lt at_i at_j. absurd (grind (at_i, empty.1))
+  , λ i v found. absurd (grind (found, empty.1)) )
 
 -- The current set is empty: the attempts before here are over.
 empty-pcs : (t : vm-Threads) (r : Bool) → r ≡ eqb (length t.pcs) 0 → r ≡ true → t.pcs ≡ []
 empty-pcs t r value is = length-zero t.pcs ((eqb-eq-true_iff (length t.pcs) 0).0 (sym value ∙ is))
+
+-- With a match found and no thread left: every attempt before the match is over.
+pub vm-search_counted-prove-then-is_some {𝓁} : vm-search_counted-prove-then-is_some-goal {𝓁}
+vm-search_counted-prove-then-is_some known srch s e found =
+  let p = known.args.program.now in
+  let bytes = known.as_bytes-bytes.result.now in
+  let inv = known.step.invariant in
+  let cur = known.step.scratch-current in
+  let cov = subst (λ x. Covered p bytes known.args.start (bound x known.step.at) known.step.at known.step.context
+      cur known.step.scratch-next) found (inv.18 srch) in
+  let empty = empty-pcs cur known.is_empty.result known.is_empty.ensures.value known.if-is_empty.is in
+  let span = inv.4 s e found in
+  dead-until p bytes known.args.start cov.0 s known.step.at cur inv.5 inv.6 (omega (span.1, span.2)) cov.2 cov.3 cov.4 empty
 
 -- An anchored program with no thread left past 0: no match is left to find.
 pub vm-search_counted-prove-then-at-gt0 {𝓁} : vm-search_counted-prove-then-at-gt0-goal {𝓁}
@@ -380,10 +439,11 @@ vm-search_counted-prove-then-at-gt0 known none srch s e lo at_s accepts =
   let p = known.args.program.now in
   let bytes = known.as_bytes-bytes.result.now in
   let inv = known.step.invariant in
-  let cov = inv.18 none srch in
   let cur = known.step.scratch-current in
+  let cov = covered-none p bytes known.args.start known.step.at known.step.context cur known.step.scratch-next
+    known.step.matched none (inv.18 srch) in
   let empty = empty-pcs cur known.is_empty.result known.is_empty.ensures.value known.if-is_empty.is in
-  let dead = dead-until p bytes known.args.start cov.0 known.step.at cur inv.5 inv.6 cov.2 cov.3 cov.4 cov.5 empty in
+  let dead = dead-until p bytes known.args.start cov.0 known.step.at known.step.at cur inv.5 inv.6 (omega) cov.2 cov.3 cov.4 empty in
   elim (lt-or-ge s known.step.at) [
     inl early ↦ dead s e lo early at_s accepts
   | inr late ↦ absurd (omega (srch.3 known.if-anchored_start.is bytes s e accepts, late, known.if-at-gt0.is)) ]
@@ -394,10 +454,11 @@ vm-search_counted-prove-then-at-len-2 known none srch s e lo at_s accepts =
   let p = known.args.program.now in
   let bytes = known.as_bytes-bytes.result.now in
   let inv = known.step.invariant in
-  let cov = inv.18 none srch in
   let cur = known.step.scratch-current in
+  let cov = covered-none p bytes known.args.start known.step.at known.step.context cur known.step.scratch-next
+    known.step.matched none (inv.18 srch) in
   let empty = empty-pcs cur known.is_empty.result known.is_empty.ensures.value known.if-is_empty.is in
-  let dead = dead-until p bytes known.args.start cov.0 known.step.at cur inv.5 inv.6 cov.2 cov.3 cov.4 cov.5 empty in
+  let dead = dead-until p bytes known.args.start cov.0 known.step.at known.step.at cur inv.5 inv.6 (omega) cov.2 cov.3 cov.4 empty in
   let some : 0 < length p.first_bytes = grind (known.is_empty-then-is_empty.ensures.value, known.if-not-is_empty.is) in
   let passed = dead-skipped p bytes known.args.start known.step.at known.skip.at srch.2 some known.skip.invariant.3 dead in
   elim (lt-or-ge s known.skip.at) [
@@ -406,16 +467,18 @@ vm-search_counted-prove-then-at-len-2 known none srch s e lo at_s accepts =
       let b = srch.2 some bytes s e accepts in
       absurd (omega (at_bound bytes s b.1, late, known.if-at-len.is, known.len-then-not-is_empty-2.ensures.value)) ]
 
--- The new attempt: the set holds every instruction the attempts up to here are at.
+-- The new attempt: the set holds, for every instruction the attempts up to here are at,
+-- a thread no younger. With a match found, there is no new attempt, and nothing changes.
 pub vm-search_counted-prove-6 {𝓁} : vm-search_counted-prove-6-goal {𝓁}
-vm-search_counted-prove-6 known none srch =
+vm-search_counted-prove-6 known srch =
   let p = known.args.program.now in
   let bytes = known.as_bytes-bytes.result.now in
   let start = known.args.start in
   let inv = known.step.invariant in
-  let cov = inv.18 none srch in
+  let cov = inv.18 srch in
   let at = known.if-is_empty.at in
   let ctx = known.if-is_empty.context in
+  let m = known.step.matched in
   let cur = known.step.scratch-current in
   let moved = known.prove-3 in
   let ctxok = known.prove-5 in
@@ -423,13 +486,16 @@ vm-search_counted-prove-6 known none srch =
   let same : p.insts ≡ known.as_slice-insts.result.now = sym known.as_slice-insts.ensures.value in
   let sized : known.len-size.result ≡ length p.insts =
     known.len-size.ensures.value ∙ ap length known.as_slice-insts.ensures.value in
-  -- Before the new attempt: the attempts from `lo` on are in the set at `at`.
-  let before : (lo : ℕ) × (start ≤ lo) × DeadFrom p bytes start lo × LiveIn p bytes lo at at cur
-      × NoneBefore p bytes start at × ClosedAt p.insts ctx cur =
+  let starts_at : AllIn 0 at cur.starts = λ i v found. let w = inv.2 i v found in (omega, omega (w.1, moved.0)) in
+  -- Before the new attempt: for the attempts from `lo` on, the set at `at` holds threads.
+  let before : (lo : ℕ) × (start ≤ lo) × DeadFrom p bytes start lo × LiveIn p bytes lo (bound m at) at cur
+      × NoneBefore p bytes start (bound m at) at × ClosedFrom p.insts ctx cur × AllIn 0 (bound m at) cur.starts =
     elim known.if-is_empty.branch [
       inl way ↦
+        let none : m ≡ None = grind (way.is_some.ensures.value, way.if-is_some.is) in
         let empty = empty-pcs cur known.is_empty.result known.is_empty.ensures.value way.if-is_empty.is in
-        let dead = dead-until p bytes start cov.0 known.step.at cur inv.5 inv.6 cov.2 cov.3 cov.4 cov.5 empty in
+        let cov0 = covered-none p bytes start known.step.at known.step.context cur known.step.scratch-next m none cov in
+        let dead = dead-until p bytes start cov0.0 known.step.at known.step.at cur inv.5 inv.6 (omega) cov0.2 cov0.3 cov0.4 empty in
         let gone : DeadFrom p bytes start at = elim way.if-not-is_empty.branch [
             inl w ↦
               let some : 0 < length p.first_bytes =
@@ -437,30 +503,48 @@ vm-search_counted-prove-6 known none srch =
               subst (DeadFrom p bytes start) (sym (way.at-is ∙ w.at-is))
                 (dead-skipped p bytes start known.step.at w.skip.at srch.2 some w.skip.invariant.3 dead)
           | inr w ↦ subst (DeadFrom p bytes start) (sym (way.at-is ∙ w.at-is)) dead ] in
-        ( at, omega (inv.1, moved.0), gone
-        , λ s pc trace lo_s below at_s run inside. absurd (omega (lo_s, below))
-        , none-of-dead p bytes start at gone
-        , λ q q' inst marked found skips inside. absurd (empty-set cur cov.5 empty q marked) )
+        subst (λ x. (lo : ℕ) × (start ≤ lo) × DeadFrom p bytes start lo × LiveIn p bytes lo (bound x at) at cur
+            × NoneBefore p bytes start (bound x at) at × ClosedFrom p.insts ctx cur × AllIn 0 (bound x at) cur.starts)
+          (sym none)
+          ( at, omega (inv.1, moved.0), gone
+          , λ s pc trace lo_s below at_s run inside. absurd (omega (lo_s, below))
+          , none-of-dead p bytes start at at gone
+          , λ i q k q' inst at_q at_k found skips inside. absurd (grind (at_q, empty))
+          , starts_at )
     | inr way ↦
         let at_is : at ≡ known.step.at = way.at-is in
         let ctx_is : ctx ≡ known.step.context = way.context-is in
         ( cov.0, cov.1, cov.2
-        , subst (λ x. LiveIn p bytes cov.0 x x cur) (sym at_is) cov.3
-        , subst (NoneBefore p bytes start) (sym at_is) cov.4
-        , subst (λ x. ClosedAt p.insts x cur) (sym ctx_is) cov.6 ) ] in
+        , subst (λ x. LiveIn p bytes cov.0 (bound m x) x cur) (sym at_is) cov.3
+        , subst (λ x. NoneBefore p bytes start (bound m x) x) (sym at_is) cov.4
+        , subst (λ x. ClosedFrom p.insts x cur) (sym ctx_is) cov.6
+        , subst (λ x. AllIn 0 (bound m x) cur.starts) (sym at_is) cov.11 ) ] in
   elim known.if-is_none.branch [
     inl way ↦
+      let none : m ≡ None = grind (known.is_none.ensures.value, way.if-is_none.is) in
       let new = way.borrow-add_thread.new in
-      let added = way.add_thread-turns.ensures.complete (fitted.2 ∙ known.len-size.ensures.value) fitted.4 in
-      let closed : ClosedAt p.insts ctx new =
-        subst (λ l. ClosedAt l ctx new) (sym same) (added.3 (subst (λ l. ClosedAt l ctx cur) same before.5)) in
-      let live = attempt-added p bytes before.0 at ctx cur new srch.1 ctxok before.3 closed added.0
-        (λ pos. added.1 (subst (λ l. 0 < length l) same pos)) in
-      rw way.scratch-current-is
-        ( before.0, before.1, before.2, live, before.4, added.2 cov.5, closed
-        , way.add_thread-turns.ensures.fits.1 ∙ fitted.2 ∙ sized
-        , cov.8, cov.9 )
-  | inr way ↦ absurd (grind (known.is_none.ensures.value, way.if-is_none.is, none)) ]
+      let lengths = fitted.2 ∙ known.len-size.ensures.value in
+      let b0 = subst (λ x. (lo : ℕ) × (start ≤ lo) × DeadFrom p bytes start lo × LiveIn p bytes lo (bound x at) at cur
+            × NoneBefore p bytes start (bound x at) at × ClosedFrom p.insts ctx cur × AllIn 0 (bound x at) cur.starts)
+          none before in
+      let early = way.add_thread-turns.ensures.earliest lengths fitted.4 cov.5 inv.13.0 b0.6 cov.10
+        (subst (λ l. ClosedFrom l ctx cur) same b0.5) in
+      let closed : ClosedFrom p.insts ctx new = subst (λ l. ClosedFrom l ctx new) (sym same) early.3 in
+      let live = attempt-added p bytes b0.0 at ctx cur new srch.1 ctxok b0.3 closed early.4
+        (λ pos. early.2 (subst (λ l. 0 < length l) same pos)) in
+      subst (λ x. Covered p bytes start (bound x (at + 1)) at ctx known.if-is_none.scratch-current known.step.scratch-next)
+        (sym none)
+        (rw way.scratch-current-is
+          ( b0.0, b0.1, b0.2, live, none-past p bytes start (at + 1) at b0.4, way.add_thread-turns.ensures.listed cov.5, closed
+          , way.add_thread-turns.ensures.fits.1 ∙ fitted.2 ∙ sized
+          , cov.8, cov.9, early.1
+          , way.add_thread-turns.ensures.starts 0 (at + 1) (λ i v found. let w = b0.6 i v found in (w.0, omega (w.1))) (omega) (omega) ))
+  | inr way ↦
+      let some : m ≡ None → ⊥ = λ gone. grind (known.is_none.ensures.value, way.if-is_none.is, gone) in
+      subst (λ x. Covered p bytes start x at ctx known.if-is_none.scratch-current known.step.scratch-next)
+        (bound-found m at (at + 1) some)
+        (rw way.scratch-current-is
+          (before.0, before.1, before.2, before.3, before.4, cov.5, before.5, cov.7, cov.8, cov.9, cov.10, before.6)) ]
 
 -- A thread at no instruction: nothing to move on.
 pub vm-search_counted-threads-preserved-3 {𝓁} : vm-search_counted-threads-preserved-3-goal {𝓁}
@@ -471,8 +555,8 @@ vm-search_counted-threads-preserved-3 known =
   ( inv.0, inv.1, inv.2, inv.3, inv.4, inv.5, inv.6, inv.7, inv.8
   , omega (inv.9, index, known.saturating_add-work-2.ensures.bounds.2)
   , inv.10, inv.11, inv.12, inv.13
-  , λ none srch.
-      let mv = inv.14 none srch in
+  , λ srch.
+      let mv = inv.14 srch in
       let p = known.args.program.now in
       let same : p.insts ≡ known.as_slice-insts.result.now = sym known.as_slice-insts.ensures.value in
       let i = known.threads.i in
@@ -483,16 +567,78 @@ vm-search_counted-threads-preserved-3 known =
         (rw known.in-None-get-4.is at known.get-4.ensures.value)
           (at_bound known.as_slice-insts.result.now pc (subst (λ l. get_elem? l pc ≡ Some x) same found)) in
       ( mv.0, mv.1, mv.2, mv.3, mv.4, mv.5, mv.6, mv.7, mv.8
-      , λ j q lt found. elim (lt-or-ge j i) [
-          inl old ↦ mv.9 j q old found
+      , λ j q k lt found at_k. elim (lt-or-ge j i) [
+          inl old ↦ mv.9 j q k old found at_k
         | inr now ↦
             let j_is : j ≡ i = omega (lt, now, index) in
             let q_is : q ≡ pc = cc (sym (subst (λ k. get_elem? known.if-is_none.scratch-current.pcs k ≡ Some q) j_is found) ∙ at_pc) in
             let gone_q : (x : compile-Inst) → get_elem? p.insts q ≡ Some x → ⊥ = λ x f.
               gone x (subst (λ k. get_elem? p.insts k ≡ Some x) q_is f) in
-            (λ m. gone_q Match m, λ inst f reads inside. absurd (gone_q inst f)) ] ) )
+            (λ m. gone_q Match m, λ inst f reads inside. absurd (gone_q inst f)) ]
+      , mv.10, mv.11
+      , λ n k j m at_n le at_j. mv.12 n k j m at_n (omega (le, index)) at_j
+      , mv.13 ) )
 
--- At the end of the text, no match ends later.
+-- ---- After the loop over the threads
+
+bound-narrow : (m : Option (ℕ × ℕ)) (at X s : ℕ) → s < bound m X → s ≤ at → s < bound m (at + 1)
+bound-narrow None at X s below le = omega (le)
+bound-narrow (Some found) at X s below le = below
+
+bound-wider : (m : Option (ℕ × ℕ)) (at X : ℕ) → at < X → bound m (at + 1) ≤ bound m X
+bound-wider None at X lt = omega (lt)
+bound-wider (Some found) at X lt = omega
+
+bound-within : (m : Option (ℕ × ℕ)) (at X : ℕ) → ((s e : ℕ) → m ≡ Some (s, e) → s ≤ at) → at < X
+    → bound m X ≤ X
+bound-within None at X found lt = omega
+bound-within (Some found) at X before lt = omega (before found.0 found.1 refl, lt)
+
+-- After the loop over the threads at `at`: either it went through them all, or it stopped
+-- at a thread at `Match`, the match found now. Every thread that started before the
+-- match found, if any, came before where it stopped, and the next set holds only threads
+-- that started before it.
+pub after-loop : (p : compile-Program) (text : List ℕ) (start at X i : ℕ) (context : vm-Context)
+    (current next : vm-Threads) (c : Option ℕ) (m m' : Option (ℕ × ℕ))
+    → Moving p text start (bound m (at + 1)) at context current next c i
+    → AllIn start at current.starts → ((s e : ℕ) → m ≡ Some (s, e) → s ≤ at) → at < X
+    → ((length current.pcs ≤ i) × (m' ≡ m))
+      ⊎ ((pc ts : ℕ) × (get_elem? current.pcs i ≡ Some pc) × (get_elem? current.starts i ≡ Some ts)
+          × (m' ≡ Some (ts, at)))
+    → ((s : ℕ) → s < bound m' X → s ≤ at → s < bound m (at + 1))
+      × ((j pc k : ℕ) → get_elem? current.pcs j ≡ Some pc → get_elem? current.starts j ≡ Some k
+          → k < bound m' X → j < i)
+      × (bound m' X ≤ X) × AllIn 0 (bound m' X) next.starts
+after-loop p text start at X i context current next c m m' moving starts offsets ahead stop = elim stop [
+    inl done ↦
+      subst (λ y. ((s : ℕ) → s < bound y X → s ≤ at → s < bound m (at + 1))
+          × ((j pc k : ℕ) → get_elem? current.pcs j ≡ Some pc → get_elem? current.starts j ≡ Some k
+              → k < bound y X → j < i)
+          × (bound y X ≤ X) × AllIn 0 (bound y X) next.starts) (sym done.1)
+        ( λ s below le. bound-narrow m at X s below le
+        , λ j pc k at_j at_k early. omega (at_bound current.pcs j at_j, done.0)
+        , bound-within m at X offsets ahead
+        , λ n v found. let w = moving.13 n v found in (w.0, omega (w.1, bound-wider m at X ahead)) )
+  | inr hit ↦
+      let ts_in : hit.1 ≤ bound m (at + 1) = (moving.10 i hit.1 hit.3).1 in
+      subst (λ y. ((s : ℕ) → s < bound y X → s ≤ at → s < bound m (at + 1))
+          × ((j pc k : ℕ) → get_elem? current.pcs j ≡ Some pc → get_elem? current.starts j ≡ Some k
+              → k < bound y X → j < i)
+          × (bound y X ≤ X) × AllIn 0 (bound y X) next.starts) (sym hit.4)
+        ( λ s below le. omega (below, ts_in)
+        , λ j pc k at_j at_k early. elim (lt-or-ge j i) [
+            inl before ↦ before
+          | inr later ↦ elim (same_or_not j i) [
+                inl same ↦
+                  let both : Some k ≡ Some hit.1 = sym (subst (λ n. get_elem? current.starts n ≡ Some k) same at_k) ∙ hit.3 in
+                  let k_is : k ≡ hit.1 = cc both in
+                  absurd (omega (k_is, early))
+              | inr apart ↦ absurd (omega (moving.5 i j hit.1 k (omega (later, apart)) hit.3 at_k, early)) ] ]
+        , omega ((starts i hit.1 hit.3).1, ahead)
+        , λ n v found. (omega, moving.12 n v i hit.1 found (omega) hit.3) ) ]
+
+-- At the end of the text: the stop of the loop over the threads, as `after-loop` takes it.
+-- The text ends at `at`.
 pub vm-search_counted-prove-then-width-eq0 {𝓁} : vm-search_counted-prove-then-width-eq0-goal {𝓁}
 vm-search_counted-prove-then-width-eq0 known none srch s e lo at_s accepts =
   let p = known.args.program.now in
@@ -502,44 +648,99 @@ vm-search_counted-prove-then-width-eq0 known none srch s e lo at_s accepts =
     inl way ↦ absurd (grind (way.matched-is, none))
   | inr way ↦
       let tinv = known.threads.invariant in
-      let mv = tinv.14 (sym way.matched-is ∙ none) srch in
-      let done : length known.if-is_none.scratch-current.pcs ≤ known.threads.i =
+      let mv = tinv.14 srch in
+      let cur = known.if-is_none.scratch-current in
+      let done : length cur.pcs ≤ known.threads.i =
         omega (way.threads-test.is, known.len-2.ensures.value) in
+      let after = after-loop p bytes known.args.start at (at + 1) known.threads.i known.if-width-eq0.next_context
+        cur known.threads.scratch-next known.match-decode_next.value-field-0 known.step.matched known.after-threads.matched
+        mv tinv.0 (λ s' e' found. let o = tinv.2 s' e' found in omega (o.1, o.2)) (omega) (inl (done, way.matched-is)) in
+      let wide = subst (λ y. (s' : ℕ) → s' < bound y (at + 1) → s' ≤ at → s' < bound known.step.matched (at + 1)) none after.0 in
       let ends : length bytes ≤ at = elim known.match-decode_next.branch [
           inl w ↦
             let x = w.in-Some-decode_next.field-0 in
-            let wide = known.decode_next.ensures.width x.0 x.1 w.in-Some-decode_next.is in
-            absurd (omega (wide.0, w.value-field-1-is, known.if-width-eq0-2.is))
+            let width = known.decode_next.ensures.width x.0 x.1 w.in-Some-decode_next.is in
+            absurd (omega (width.0, w.value-field-1-is, known.if-width-eq0-2.is))
         | inr w ↦ known.decode_next.ensures.end tinv.3 known.prove-3.2 w.in-None-decode_next.is ] in
       let at_e = runs-boundary p bytes 0 s accepts.1.0 accepts.0 e tinv.3 at_s accepts.1.1 in
-      none-at p bytes known.args.start at known.threads.i known.if-width-eq0.next_context
-        known.if-is_none.scratch-current known.threads.scratch-next known.match-decode_next.value-field-0 mv done
-        s e lo at_s (omega (at_e.0, ends)) accepts ]
+      let forward = runs-forward p bytes 0 s accepts.1.0 accepts.0 e accepts.1.1 in
+      none-at p bytes known.args.start (bound known.step.matched (at + 1)) (at + 1) at known.threads.i
+        known.if-width-eq0.next_context cur known.threads.scratch-next known.match-decode_next.value-field-0 mv
+        wide (λ j pc k at_j at_k early. omega (at_bound cur.pcs j at_j, done))
+        s e lo (omega (forward, at_e.0, ends)) at_s (omega (at_e.0, ends)) accepts ]
 
--- Every attempt so far that is still alive moved over the character.
-pub vm-search_counted-prove-13 {𝓁} : vm-search_counted-prove-13-goal {𝓁}
-vm-search_counted-prove-13 known none srch =
+-- At the end of the text: the match found, if any, is from the leftmost boundary any is.
+pub vm-search_counted-prove-then-width-eq0-2 {𝓁} : vm-search_counted-prove-then-width-eq0-2-goal {𝓁}
+vm-search_counted-prove-then-width-eq0-2 known srch s e found s' e' first below at_s accepts =
   let p = known.args.program.now in
   let bytes = known.as_bytes-bytes.result.now in
-  elim known.after-threads.branch [
-    inl way ↦ absurd (grind (way.matched-is, none))
-  | inr way ↦
-      let tinv = known.threads.invariant in
-      let mv = tinv.14 (sym way.matched-is ∙ none) srch in
-      let cur = known.if-is_none.scratch-current in
-      let next = known.threads.scratch-next in
-      let done : length cur.pcs ≤ known.threads.i = omega (way.threads-test.is, known.len-2.ensures.value) in
-      let sized : known.len-size.result ≡ length p.insts =
-        known.len-size.ensures.value ∙ ap length known.as_slice-insts.ensures.value in
-      let on = stepped-on p bytes known.args.start known.if-is_empty.at known.next_at.result known.threads.i
-        known.match-decode_next.value-field-0 known.if-width-eq0.next_context cur next srch.1 tinv.3 tinv.4
-        known.prove-7 known.prove-11.0 known.prove-8 mv done in
-      let swapped : known.borrow-swap.new ≡ next = known.swap.ensures.value in
-      let swapped2 : known.borrow-swap-2.new ≡ cur = known.swap.ensures.unnamed-2 in
-      rw swapped
-        ( mv.0, mv.1, mv.2, on.0, on.1, mv.6, mv.7, mv.8
-        , known.clear-2.ensures.fits.1 ∙ ap (λ t. length t.marks) swapped2 ∙ tinv.8.2 ∙ sized
-        , known.clear-2.ensures.fresh ) ]
+  let at = known.if-is_empty.at in
+  let tinv = known.threads.invariant in
+  let mv = tinv.14 srch in
+  let cur = known.if-is_none.scratch-current in
+  let stop : ((length cur.pcs ≤ known.threads.i) × (known.after-threads.matched ≡ known.step.matched))
+      ⊎ ((pc ts : ℕ) × (get_elem? cur.pcs known.threads.i ≡ Some pc) × (get_elem? cur.starts known.threads.i ≡ Some ts)
+          × (known.after-threads.matched ≡ Some (ts, at))) = elim known.after-threads.branch [
+      inl way ↦
+        let at_pc : get_elem? cur.pcs known.threads.i ≡ Some way.in-Some-get-2.field-0.now =
+          grind ((rw way.in-Some-get-2.is at way.get-2.ensures.value).1, way.deref-2.ensures.value) in
+        let at_s : get_elem? cur.starts known.threads.i ≡ Some way.in-Some-get-3.field-0.now =
+          grind ((rw way.in-Some-get-3.is at way.get-3.ensures.value).1, way.deref-3.ensures.value) in
+        inr (way.in-Some-get-2.field-0.now, way.in-Some-get-3.field-0.now, at_pc, at_s, way.matched-is)
+    | inr way ↦ inl (omega (way.threads-test.is, known.len-2.ensures.value), way.matched-is) ] in
+  let after = after-loop p bytes known.args.start at (at + 1) known.threads.i known.if-width-eq0.next_context
+    cur known.threads.scratch-next known.match-decode_next.value-field-0 known.step.matched known.after-threads.matched
+    mv tinv.0 (λ x y f. let o = tinv.2 x y f in omega (o.1, o.2)) (omega) stop in
+  let narrow = subst (λ y. (x : ℕ) → x < bound y (at + 1) → x ≤ at → x < bound known.step.matched (at + 1)) found after.0 in
+  let cut = subst (λ y. (j pc k : ℕ) → get_elem? cur.pcs j ≡ Some pc → get_elem? cur.starts j ≡ Some k
+      → k < bound y (at + 1) → j < known.threads.i) found after.1 in
+  let ends : length bytes ≤ at = elim known.match-decode_next.branch [
+      inl w ↦
+        let x = w.in-Some-decode_next.field-0 in
+        let width = known.decode_next.ensures.width x.0 x.1 w.in-Some-decode_next.is in
+        absurd (omega (width.0, w.value-field-1-is, known.if-width-eq0-2.is))
+    | inr w ↦ known.decode_next.ensures.end tinv.3 known.prove-3.2 w.in-None-decode_next.is ] in
+  let at_e = runs-boundary p bytes 0 s' accepts.1.0 accepts.0 e' tinv.3 at_s accepts.1.1 in
+  none-at p bytes known.args.start (bound known.step.matched (at + 1)) s at known.threads.i
+    known.if-width-eq0.next_context cur known.threads.scratch-next known.match-decode_next.value-field-0 mv
+    narrow cut s' e' first below at_s (omega (at_e.0, ends)) accepts
+
+-- Every attempt so far that is still alive moved over the character, those that started
+-- before the match found, if any.
+pub vm-search_counted-prove-13 {𝓁} : vm-search_counted-prove-13-goal {𝓁}
+vm-search_counted-prove-13 known srch =
+  let p = known.args.program.now in
+  let bytes = known.as_bytes-bytes.result.now in
+  let at = known.if-is_empty.at in
+  let next_at = known.next_at.result in
+  let tinv = known.threads.invariant in
+  let mv = tinv.14 srch in
+  let cur = known.if-is_none.scratch-current in
+  let next = known.threads.scratch-next in
+  let stop : ((length cur.pcs ≤ known.threads.i) × (known.after-threads.matched ≡ known.step.matched))
+      ⊎ ((pc ts : ℕ) × (get_elem? cur.pcs known.threads.i ≡ Some pc) × (get_elem? cur.starts known.threads.i ≡ Some ts)
+          × (known.after-threads.matched ≡ Some (ts, at))) = elim known.after-threads.branch [
+      inl way ↦
+        let at_pc : get_elem? cur.pcs known.threads.i ≡ Some way.in-Some-get-2.field-0.now =
+          grind ((rw way.in-Some-get-2.is at way.get-2.ensures.value).1, way.deref-2.ensures.value) in
+        let at_s : get_elem? cur.starts known.threads.i ≡ Some way.in-Some-get-3.field-0.now =
+          grind ((rw way.in-Some-get-3.is at way.get-3.ensures.value).1, way.deref-3.ensures.value) in
+        inr (way.in-Some-get-2.field-0.now, way.in-Some-get-3.field-0.now, at_pc, at_s, way.matched-is)
+    | inr way ↦ inl (omega (way.threads-test.is, known.len-2.ensures.value), way.matched-is) ] in
+  let after = after-loop p bytes known.args.start at next_at known.threads.i known.if-width-eq0.next_context
+    cur next known.match-decode_next.value-field-0 known.step.matched known.after-threads.matched
+    mv tinv.0 (λ x y f. let o = tinv.2 x y f in omega (o.1, o.2)) known.prove-11.0 stop in
+  let on = stepped-on p bytes known.args.start (bound known.step.matched (at + 1)) (bound known.after-threads.matched next_at)
+    at next_at known.threads.i known.match-decode_next.value-field-0 known.if-width-eq0.next_context cur next
+    srch.1 tinv.3 tinv.4 known.prove-7 known.prove-11.0 known.prove-8 mv after.2 after.0 after.1 in
+  let sized : known.len-size.result ≡ length p.insts =
+    known.len-size.ensures.value ∙ ap length known.as_slice-insts.ensures.value in
+  let swapped : known.borrow-swap.new ≡ next = known.swap.ensures.value in
+  let swapped2 : known.borrow-swap-2.new ≡ cur = known.swap.ensures.unnamed-2 in
+  rw swapped
+    ( mv.0, mv.1, mv.2, on.0, on.1, mv.6, mv.7, mv.8
+    , known.clear-2.ensures.fits.1 ∙ ap (λ t. length t.marks) swapped2 ∙ tinv.8.2 ∙ sized
+    , known.clear-2.ensures.fresh, mv.11, after.3 )
 
 -- ---- The patterns whose every match a search finds
 
@@ -602,3 +803,14 @@ impl-Regex-find_at_with-returns-in_err-start-clause-complete known none ascii he
   let accepts = compiled-complete self.hir self.program known.args.text.now s e compiled matches in
   known.search-start.ensures.complete here (searchable self.hir self.program compiled ascii)
     known.in_err-start.is s e after at_s accepts
+
+-- A match found from `start`: the pattern matches no span from a boundary between `start`
+-- and where the match starts.
+pub impl-Regex-find_at_with-returns-clause-leftmost {𝓁} : impl-Regex-find_at_with-returns-clause-leftmost-goal {𝓁}
+impl-Regex-find_at_with-returns-clause-leftmost known ascii s e after before at_s matches =
+  let self = known.args.self.now in
+  let compiled = known.ranges.self-invariant.compiled in
+  let accepts = compiled-complete self.hir self.program known.args.text.now s e compiled matches in
+  let found = known.in_ok-start.field-0 in
+  known.search-start.ensures.leftmost refl (searchable self.hir self.program compiled ascii)
+    found.0 found.1 known.in_ok-start.is s e after before at_s accepts

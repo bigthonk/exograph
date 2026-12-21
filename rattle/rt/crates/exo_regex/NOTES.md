@@ -44,7 +44,7 @@ they call the twin.
 | `src/show.rt` | plain | `Debug` for `Hir`, `Look` and the syntax tree's node types, written out as the derives would |
 | `src/equal.rt` | plain, contracts | `PartialEq` and `Eq` for `Hir`, `Lowered` and the syntax tree's node types: `same_hir`, `same_ast` and their parts, each ensuring its spec |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `RunsIn`, `Confined`, `TablesOk`, `Frag`, `Frag2`, `forks`, `Means`, `InTurnL`, `OneOfL`, `RepeatMeans`, `Copies`, `CopiesBetween`, `CharInst`, `ClassInst`, `LookInst`, `MatchInst`, `ReadsBack`, `AsciiOk`, `CompiledFrom` (the compiled code against the pattern); `TablesHave`, `Covers`, `Covers2`, `AsciiFull`, `AsciiFullTo` (the pattern against the compiled code); `SortedRanges`, `ClassesSorted` (sorted classes); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries); `hir_eq`, `hirs_eq`, `lowered_eq`, `ast_eq`, `bracketed_eq`, `node_eq`, `item_eq` and their leaves (`==` on the trees); `Marked`, `Listed`, `ClosedAt`, `FirstBytesOk`, `AnchoredOk`, `AsciiWords`, `AsciiLooks`, `Searchable`, `LiveIn`, `DeadFrom`, `NoneBefore`, `NoneFrom`, `Covered`, `Stepped`, `Moving` (the search's completeness) |
+| `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `RunsIn`, `Confined`, `TablesOk`, `Frag`, `Frag2`, `forks`, `Means`, `InTurnL`, `OneOfL`, `RepeatMeans`, `Copies`, `CopiesBetween`, `CharInst`, `ClassInst`, `LookInst`, `MatchInst`, `ReadsBack`, `AsciiOk`, `CompiledFrom` (the compiled code against the pattern); `TablesHave`, `Covers`, `Covers2`, `AsciiFull`, `AsciiFullTo` (the pattern against the compiled code); `SortedRanges`, `ClassesSorted` (sorted classes); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries); `hir_eq`, `hirs_eq`, `lowered_eq`, `ast_eq`, `bracketed_eq`, `node_eq`, `item_eq` and their leaves (`==` on the trees); `Marked`, `Listed`, `FirstBytesOk`, `AnchoredOk`, `AsciiWords`, `AsciiLooks`, `Searchable`, `LiveIn`, `DeadFrom`, `NoneBefore`, `NoneFrom`, `Covered`, `Stepped`, `Moving` (the search's completeness); `HeldIn`, `Held`, `Ascending`, `ClosedFrom`, `bound`, `Leftmost` (the leftmost start) |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
 | `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, the answers for the matcher's loops |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
@@ -58,8 +58,9 @@ they call the twin.
 | `proofs/Covers.antt` | | fragments the other way (`Covers`, `Covers2`): runs put together, lists and repetitions taken apart, and a lemma for each shape of code the checker accepts |
 | `proofs/Complete.antt` | | the checker's `covers` answers, and `compiled-complete` |
 | `proofs/Sorted.antt` | | sorted tables (`sorted-lt`), the binary search's invariant, the checks that tables are sorted, and the class lookup's `every` |
-| `proofs/Search.antt` | | the pieces of the search's completeness: marks below the generation (`Threads`' invariant), and the closure's walk adding every instruction it must (`closing-pop`, `closing-mark`) |
-| `proofs/Searched.antt` | | the search's completeness: runs move forwards and stay on boundaries, the context is unique, a run passes every boundary on its way (`runs-through`), a closed set absorbs the moves that read nothing (`absorb`), the search loop's answers (`Covered`, `Moving`), `ascii_words` and `ascii_looks`, and the `None` and `false` answers of `find_at_with` and `is_match_with` |
+| `proofs/Search.antt` | | the pieces of the search's completeness: marks below the generation (`Threads`' invariant), and the closure's walk listing every instruction it marks (`closing-mark`) |
+| `proofs/Order.antt` | | the closure start by start: its walk keeps the starts in order and adds, for every instruction it must, a thread no younger (`earliest-pop`, `earliest-mark`, `earliest-done`) |
+| `proofs/Searched.antt` | | the search's completeness: runs move forwards and stay on boundaries, the context is unique, a run passes every boundary on its way (`runs-through`), a set closed start by start absorbs the moves that read nothing (`absorb`), the stop of the loop over the threads (`after-loop`), the search loop's answers (`Covered`, `Moving`), `ascii_words` and `ascii_looks`, and the `None`, `false` and `leftmost` answers of `find_at_with` and `is_match_with` |
 | `proofs/First.antt` | | `mark_range` and the walk of `first_bytes`, every match starting with a byte it marks (`first-run`), an anchored program matching only at 0 (`anchored-zero`), and `compile`'s `prove!` of both |
 | `proofs/Same.antt` | | a slice of nodes compares as the list the tree holds (`hir_list_eq-back` and the like) |
 | `proofs/Impls.antt`, `proofs/Impls/Equal.antt` | | `==` on the trees is an equivalence: refl, symm and trans by induction, exported as the impls' laws |
@@ -486,13 +487,18 @@ Changes from the twin's code, none of them visible from outside:
      `clear` and `reset`) ensures `fresh`: afterwards no instruction is in the set, the
      next generation being above every mark, or every mark 0 and the generation 1 after
      a wrap.
-   - **The closure adds everything.** `add_thread` ensures `complete`: on an empty stack
-     and marks for every instruction, it keeps what was in the set, adds `pc`, keeps every
-     instruction in the set listed among the threads (`specs.Listed`), and keeps the set
-     closed (`specs.ClosedAt`) under the moves that read nothing (`specs.Skips`: a jump,
+   - **The closure adds everything.** `add_thread` ensures `listed`: it keeps every
+     instruction in the set listed among the threads (`specs.Listed`). And it ensures
+     `earliest`: on an empty stack and marks for every instruction, given a list whose
+     starts are in order and at most the closure's, it keeps the starts in order
+     (`specs.Ascending`), keeps every thread, holds a thread at `pc` no younger than the
+     closure's start (`specs.Held`), and keeps the set closed start by start
+     (`specs.ClosedFrom`) under the moves that read nothing (`specs.Skips`: a jump,
      either branch of a split, and an assertion that holds at the context, when it takes
-     word characters to be ASCII). The walk's invariant says that each instruction it
-     must add is in the set or still on the stack.
+     word characters to be ASCII): where such a move goes from a thread, the list holds
+     a thread that started no later. The walk's invariant (`Earliest` in
+     `proofs/Order.antt`) says that each instruction it must add has such a thread or is
+     still on the stack.
    - **Moves are taken.** `look_holds` ensures `complete` for assertions that take word
      characters to be ASCII (`specs.look_unicode` false), and `steps_over` ensures
      `every` on sorted classes (from property 16).
@@ -522,18 +528,26 @@ Changes from the twin's code, none of them visible from outside:
    assertions take word characters to be ASCII when the tree's do (`ascii_words`,
    `ascii_looks`), and `CompiledFrom` holds `AsciiWords hir → AsciiLooks p.insts`. The
    parts:
-   - **The loop's invariant.** At each position `at`, `specs.Covered`: some `lo` with no
+   - **The loop's invariant.** At each position `at`, `specs.Covered` up to a bound
+     (`specs.bound`: `at`, or where the match found so far starts): some `lo` with no
      match from a boundary in `start..lo` (`DeadFrom`: the attempts the skip passed,
-     and those that died out), the current set holds every instruction that a run from
-     an attempt in `lo..at` is at, at `at` (`LiveIn`), lists it and is closed at the
-     context, no match ended before `at` (`NoneBefore`), and the next set is empty.
-     `prove!` checkpoints state it before the loop, after the new attempt is added (then
-     for the attempts up to `at` itself), and at the end of each turn; the loop's own
-     invariants carry it with no answer beyond those checkpoints.
+     and those that died out), for every instruction that a run from an attempt in
+     `lo..bound` is at, at `at`, the current set holds a thread no younger (`LiveIn`),
+     no match from before the bound ended before `at` (`NoneBefore`), the set lists what
+     it marks, is closed at the context start by start, and has its starts in order and
+     at or before the bound, and the next set is empty. `prove!` checkpoints state it before
+     the loop, after the new attempt is added (then for the attempts up to `at` itself),
+     and at the end of each turn; the loop's own invariants carry it with no answer
+     beyond those checkpoints, but for the end of a turn, whose parts the default
+     tactic proves one by one (`step-preserved`).
    - **The threads.** The loop over the threads keeps `specs.Moving`: the threads
      before `i` are not at `Match` (the search would have stopped), and each that reads
-     the character has moved on into the next set (`specs.Stepped`), which stays listed
-     and closed at the next position's context.
+     the character has moved on into the next set as a thread no younger
+     (`specs.Stepped`); the next set stays listed, closed at the next position's context
+     start by start and in order of start, and holds no thread younger than those still
+     to move. After the loop (`after-loop`): it went through every thread, or stopped
+     at one at `Match`, and then, the starts being in order, every thread that started
+     earlier came before it.
    - **Runs.** A move stays where it is or reads one character (`move-cases`); a run
      from a boundary of UTF-8 text is at boundaries (`runs-boundary`), and no boundary
      lies inside a character (`inside-char`), so a run passes every boundary on its way
@@ -545,6 +559,23 @@ Changes from the twin's code, none of them visible from outside:
      (`AnchoredOk`); a skip to the end leaves none (`FirstBytesOk`: a match starts with
      a byte of the table, so not at a byte skipped nor at the end); and at the end of the
      text, every match would have ended by now.
+19. **The match found starts at the leftmost boundary any match starts at.**
+   `vm::search` and `search_counted` ensure `leftmost`: with `earliest` false and a
+   `specs.Searchable` program, a match `(s, e)` that the search reports has no match of
+   the program from a boundary between `start` and `s` (`specs.Leftmost`). With
+   `compiled-complete` (property 15), `Regex::find_at_with`, `find_at` and `find`
+   ensure `leftmost`: for a pattern without Unicode word assertions, the pattern
+   matches no span from a boundary between `start` and the start of the match found.
+   The same invariant as property 18's, with `specs.Covered` up to the start of the
+   match found once there is one: the set's threads are in order of start, and for
+   every instruction a live attempt is at, the set holds a thread whose attempt started
+   no later (property 17's `earliest`). When a thread at `Match` stops the loop over the
+   threads, a run of an earlier attempt to `Match` would be at a thread before it,
+   which is not at `Match`; and the threads before it, which hold every live earlier
+   attempt, move on, so a later match that one of them finds starts no later.
+   `is_match` searches with `earliest`, which stops at any match, and has no such
+   clause. Which match from that start is reported (the leftmost-first one, by the
+   priority of the threads) is open (step 11d2).
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
@@ -594,6 +625,9 @@ invariant. For property 14, a `same_span` that
 compares one span's start with the other's end fails at its clause, and giving `\>` the code of `\<` in both the spec and the code (so that
 the proof still holds) fails the differential test of `==`; so does a `\B` code that
 ignores the Unicode bit, which also fails the test of values that differ in one leaf.
+For property 19, a search that returns at the first match when `earliest` is false
+fails at its `leftmost` clause, and a `specs.Leftmost` that also rules out a match from
+the start of the one found fails at the answers that give it.
 
 ## Agreement with the Rust twin
 
@@ -657,15 +691,19 @@ compiles, and the code has
 an assertion that takes word characters to be Unicode's only if the pattern has one, and
 both kinds occur, as does a pattern whose Unicode assertion has no code (`(?:\b){0}x`)
 (property 18).
+Its test of leftmost-first order (`leftmost_first_not_leftmost_longest`) has four
+cases where a match from a later start is seen first while an earlier attempt is still
+alive, one with a two-byte character (`abc|b` on `abc` is `(0, 3)`; property 19).
 
 ## Open goals and what is not proved
 
 - **The order of matches.** A search finds a match when there is one, for patterns
   without Unicode word assertions (property 18; see "Word characters beyond ASCII"),
-  and every match it reports is one the pattern has (property 13); nothing yet says
-  that it is the leftmost-first one, as a backtracking engine would report (step 11d).
-  The differential tests stand in for it, as the twin's notes already say (property 7
-  there).
+  every match it reports is one the pattern has (property 13), and it starts at the
+  leftmost boundary any match starts at (property 19). Nothing yet says that, from that
+  start, it ends where a backtracking engine's would, by the priority of the branches
+  and repetitions (step 11d2). The differential tests stand in for it, as the twin's
+  notes already say (property 7 there).
 - **The checker accepts the compiler's code.** That `check_hir` accepts the code that
   `emit_hir` makes for every tree the lowering builds, so that `compile` never refuses
   a pattern that fits its limit, is tested (every pattern of the differential tests),
@@ -759,9 +797,11 @@ a series of pull requests, each after the previous one merges:
      Unicode word assertions, so that the crates that search with this one can state
      theirs early, and then for all once the word characters beyond ASCII are pinned
      down (see "Word characters beyond ASCII"). In two parts: 11c1 (#273), the
-     pieces (property 17); 11c2 (this one), the search loop and the `None` and `false`
+     pieces (property 17); 11c2 (#292), the search loop and the `None` and `false`
      clauses for patterns without Unicode word assertions (property 18).
-   - 11d: the match found is the leftmost-first one.
+   - 11d: the match found is the leftmost-first one. 11d1 (this one): it starts at the
+     leftmost boundary a match starts at (property 19). 11d2: from there, it is the one
+     the priority of the threads gives.
 
 ## Rattle library gaps met
 
@@ -814,10 +854,10 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 878, `equal` 727, `vm` 608, `hir` 597, `lib` 502, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 117, `ranges` 84, `word` 76, `raise` 31 | 7,977 |
-| dialect code: the tests, the twin's 3,528 (1,723 generated, 289 added) and `differential.rt` 824 | 4,352 |
-| specs (`specs/Lib.antt`) | 1,028 |
-| proofs (`proofs/Checker.antt` 928, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Searched.antt` 604, `proofs/Lib.antt` 603, `proofs/Invariants.antt` 595, `proofs/Covers.antt` 508, `proofs/First.antt` 426, `proofs/Complete.antt` 313, `proofs/Sorted.antt` 206, `proofs/Search.antt` 198, `proofs/Match.antt` 190, `proofs/Compile.antt` 164, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 6,451 |
+| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 878, `equal` 727, `vm` 631, `hir` 597, `lib` 523, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 117, `ranges` 84, `word` 76, `raise` 31 | 8,021 |
+| dialect code: the tests, the twin's 3,534 (1,723 generated, 295 added) and `differential.rt` 824 | 4,358 |
+| specs (`specs/Lib.antt`) | 1,066 |
+| proofs (`proofs/Checker.antt` 928, `proofs/Searched.antt` 816, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Lib.antt` 649, `proofs/Invariants.antt` 604, `proofs/Covers.antt` 508, `proofs/First.antt` 426, `proofs/Complete.antt` 313, `proofs/Sorted.antt` 206, `proofs/Match.antt` 190, `proofs/Compile.antt` 164, `proofs/Order.antt` 163, `proofs/Search.antt` 152, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 6,835 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 90 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
