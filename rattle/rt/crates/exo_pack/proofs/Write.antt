@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod Write {𝓁} ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
-from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones, length-clones
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_appends, equal_clones, length-clones
 from Rattle.exo_pack_rt.crate.contracts {𝓁} use idx-IDX_SIGNATURE-value
 from Rattle.exo_pack_rt.crate.needs {𝓁} use
     idx-write_tables-at-loop-f-init,
@@ -29,6 +29,7 @@ from Rattle.exo_pack_rt.crate.needs {𝓁} use
     idx-write_tables-loop-i-4-preserved-goal,
     idx-write_tables-loop-i-5-init-goal,
     idx-write_tables-loop-i-5-preserved-goal,
+    idx-write-returns-clause-layout-goal,
     idx-write_tables-returns-clause-layout-goal
 from Rattle.exo_pack_rt.crate.proofs.Fan use nth-some, sum-step-add
 from Rattle.exo_pack_rt.crate.proofs.Idx use
@@ -38,8 +39,9 @@ from Rattle.exo_pack_rt.crate.proofs.Idx use
     offset-one-small, offset-snoc, running-counts, take-all, take-step, take-zero
 from Rattle.exo_pack_rt.specs use idx_header, nth_or_zero, sum_prefix
 from Rattle.exo_pack_rt.specs.Idx use
-    be4, be8, bucket, crc_bytes, fanout_bytes, first_of, ids_bytes, idx_tables,
+    be4, be8, bucket, crc_bytes, fanout_bytes, first_of, ids_bytes, idx_file, idx_tables,
     large_bytes, large_count, large_offsets, offset_bytes, running
+from Rattle.exo_hash_rt.specs.Sha1 use sha1
 from RattleGenerated.Prelude use
     Bool, List, ℕ, Some, bit_or, eqb, false, length, true, ◌*◌, ◌+◌, ◌++◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
 from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
@@ -522,3 +524,22 @@ idx-write_tables-returns-clause-layout known =
           ++ ids_bytes known.args.entries.now ++ crc_bytes known.args.entries.now
           ++ offset_bytes known.args.entries.now 0 ++ large_bytes xs)
           ++ known.args.pack_checksum.now) inv.2
+
+-- `write` appends the SHA-1 of the tables it just wrote.
+pub idx-write-returns-clause-layout : idx-write-returns-clause-layout-goal
+unfolding idx_file
+idx-write-returns-clause-layout known =
+  let tables : known.write_tables-out.result
+      ≡ idx_tables known.args.entries.now known.args.pack_checksum.now =
+    known.write_tables-out.ensures.layout in
+  let read : known.deref.result.now ≡ known.write_tables-out.result =
+    known.deref.ensures.value in
+  let digest : known.sha1-digest.result ≡ sha1 known.deref.result.now =
+    known.sha1-digest.ensures.value in
+  let grown : known.borrow-extend_from_slice.new
+      ≡ known.write_tables-out.result ++ known.sha1-digest.result =
+    equal_appends known.extend_from_slice.ensures.value in
+  grown
+    ∙ ap (λ front. front ++ known.sha1-digest.result) tables
+    ∙ ap (λ piece. idx_tables known.args.entries.now known.args.pack_checksum.now ++ piece)
+        (digest ∙ ap sha1 (read ∙ tables))

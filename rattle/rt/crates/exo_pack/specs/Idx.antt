@@ -7,6 +7,7 @@ from RattleGenerated.Prelude use
     ℕ, ⊤, ◌&&◌, ◌++◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Numbers.Bits use big_endian
 from native.List use drop, get_elem?, take
+from Rattle.exo_hash_rt.specs.Sha1 use sha1
 from Rattle.exo_pack_rt.types use Entry, Kind
 
 -- One recovered object: the id, the offset and the CRC-32. The index does not store the kind.
@@ -140,6 +141,10 @@ idx_tables es checksum =
     ++ offset_bytes es 0
     ++ large_bytes (large_offsets es)
     ++ checksum
+
+-- The index `write` returns: the tables, then their SHA-1.
+abbrev pub idx_file : List Entry → List ℕ → List ℕ
+idx_file es checksum = idx_tables es checksum ++ sha1 (idx_tables es checksum)
 
 abbrev pub row_of : Entry → Row
 row_of e = row e.oid.bytes e.offset e.crc32

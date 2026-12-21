@@ -80,15 +80,13 @@ with `proved = False`.
   and the recovered rows, checksum and blob kinds match. The large-offset bound is
   required because the writer stores a slot as `large.len() as u32`.
 - `idx::write` and `idx::decode` are `#[total]`. `write` returns at least
-  `specs.idx_min_len` of the entry count. Its body appends `exo_hash_rt::sha1`,
-  and `decode` checks that digest with `Sha1::new`, `update` and `finalize`.
+  `specs.idx_min_len` of the entry count, and its bytes are `specs.idx_file`:
+  the tables, then `sha1` of those tables.
 - Binary search in `find`, `entry_at`, `range_of_usize` and `range_of_oid` stays
   inside the slice it searches.
 
 ## Open goals
 
-- The bytes `idx::write` returns are not yet stated as the tables followed by
-  `specs.sha1` of those tables. `write` ensures only the minimum length.
 - Full index round trip through SHA-1 as a contract. `idx::round_trip` writes the
   tables, appends `sha1` of those bytes, and `idx::decode` checks that digest before
   it reads the tables. The table round trip above is proved. A contract that
@@ -138,10 +136,10 @@ with `proved = False`.
 
 ## Size
 
-- Library sources: 1633 lines (`lib`, `parse`, `idx`).
+- Library sources: 1634 lines (`lib`, `parse`, `idx`).
 - Tests and vectors: 1196 lines (`tests`, `differential`, `fixtures`, `vectors`).
-- Specs: 364 lines (`Lib`, `Idx`).
-- Proofs: 5452 lines (`Invariants`, `Invariants/ForTests`, `Leb`, `Fan`, `Idx`,
+- Specs: 369 lines (`Lib`, `Idx`).
+- Proofs: 5473 lines (`Invariants`, `Invariants/ForTests`, `Leb`, `Fan`, `Idx`,
   `Write`, `Read`, `Round`, `Recover`, `Lib`).
 - The library is past the thousand-line guide. A later split can put the pack and
   delta parsers in one crate and the index encoder and decoder in another, and

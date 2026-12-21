@@ -133,6 +133,7 @@ pub fn write_tables(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
 pub fn write(entries: &[Entry], pack_checksum: &[u8; 20]) -> Vec<u8>
     requires { length entries.now ≤ 4294967295 }
     ensures long_enough { specs.idx_min_len (length entries.now) ≤ length result }
+    ensures layout { result ≡ specs.idx_file entries.now pack_checksum.now }
 {
     let mut out = write_tables(entries, pack_checksum);
     let digest = sha1(&out);
