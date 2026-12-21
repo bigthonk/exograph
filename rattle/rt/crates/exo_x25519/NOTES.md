@@ -74,6 +74,8 @@ grep -RnE 'fn fmt' library/std/src
 
 `Cong`, `Mod`: congruence modulo p, residues, `Inverts`. `Poly`, `Form`: identities and the curve equation. `Dbl`, `DblU`, `Close`, `Ord2`, `DblRep`: doubling. `Add`, `AddU`, `Chord`, `ChordU`, `ChordId`, `ChordEq`, `AddSq`, `ChordOn`, `Diff`, `AddRep`: differential addition and the chord. `Group`: the group law. `Scalar`: the ladder invariant and the theorem. `Lib`, `Lemmas`, `Invariants`: the code's contracts.
 
+Where to split: the code is about 830 lines, but the proofs are about 6,900 and are reproved after any edit. The curve and group-law theory (`specs/Curve.antt` and the proofs `Cong` through `Group`, everything except `Scalar`, `Lib`, `Lemmas` and `Invariants`) does not depend on the code and is the clean piece to move into its own spec-only crate or a field/curve library once Rattle has a home for one.
+
 ## Public API
 
 ```

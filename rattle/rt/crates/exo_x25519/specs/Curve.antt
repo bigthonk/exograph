@@ -144,9 +144,6 @@ xdadd x1 (mont x2 z2) (mont x3 z3) =
 abbrev pub mont_u : Mont → ℕ
 mont_u (mont x z) = mulm x (finv z)
 
-abbrev pub decode_scalar : List ℕ → ℕ
-decode_scalar k = decode_le (clamp k)
-
 -- The u-coordinate of [k] (u, v) on the curve B v^2 = u^3 + A u^2 + u.
 abbrev pub scalar_u : ℕ → ℕ → ℕ → List ℕ → ℕ
 scalar_u b u v k = u_of (scalar_mul b (affine u v) k)
@@ -162,7 +159,8 @@ Assoc b =
 -- `r` is the u-coordinate of scalar multiplication by the clamped scalar, under
 -- `Inverts` and `Assoc`: on the curve when u lifts to it, and on the twist when u lifts
 -- to the twist. A u-coordinate of an order-2 point lifts to both. Every u lifts to one of
--- the two, because 2 is not a square modulo p; the base point 9 lifts to the curve
+-- the two (2 is not a square modulo p), but that is not proved here (NOTES.md); the base
+-- point 9 lifts to the curve
 -- (`base-on-curve` in proofs/Scalar.antt).
 abbrev pub is_mul_result : List ℕ → List ℕ → ℕ → Type 0
 is_mul_result scalar u r =
