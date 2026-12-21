@@ -1,10 +1,12 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
+# Native HMAC-SHA256 and HKDF-SHA256. SHA-256, hex and ct_eq come from the proved
+# exo_hash_rt crate, so HMAC and HKDF can be stated as functions of that SHA-256 spec.
 rattle_library(
     name = "exo_hkdf_rt",
     deps = [
         "@rattle//library/std",
-        "//rust/crates/exo_hash",
+        "//rt/crates/exo_hash:exo_hash_rt",
     ],
     test_deps = [
         "//rust/crates/exo_hkdf",

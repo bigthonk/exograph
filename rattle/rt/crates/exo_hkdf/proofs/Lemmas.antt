@@ -1,0 +1,387 @@
+-- Lengths and one-step equations of the HMAC and HKDF specs.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], bit_xor, false, length, refl, true, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌++◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌>◌, ◌^◌, ◌∷◌
+from std.Bool use true≢false
+from Rattle.exo_hash_rt.specs.Sha256 use sha256, sha256_compress
+from Rattle.exo_hash_rt.specs.Stream use Blocks, absorb, feed, finish, pad_tail, push, words_be
+from Rattle.exo_hash_rt.types use sha256-INIT
+from Rattle.exo_hkdf_rt.specs.Hmac use
+    hmac_done, hmac_inner_pad, hmac_inner_start, hmac_key, hmac_outer_pad, hmac_sha256,
+    hmac_update, xor_bytes
+from Rattle.exo_hkdf_rt.specs.Hkdf use
+    expand_blocks, expand_from, hkdf_block, hkdf_expand, hkdf_extract, hkdf_t, zero_salt
+from Rattle.exo_hkdf_rt.crate.proofs.Stream use absorb-append
+from Rattle.core.specs.Numbers.Bits use big_endian
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-set_same, length-append, length-replicate,
+    length-set, length-take_of_le, replicate, replicate-append-replicate, set, take, take-append,
+    take-length, take-set_of_le, take-suc, take_of_length-le
+from std.List use append-nil, append_assoc
+from std.Path use ap, sym, ◌∙◌
+
+pub length-big_endian : (n k : ℕ) → length (big_endian n k) ≡ n
+length-big_endian zero k = refl
+length-big_endian (suc n) k = ap suc (length-big_endian n k)
+
+pub words_be-cons : (w : ℕ) (rest : List ℕ) → words_be (w ∷ rest) ≡ big_endian 4 w ++ words_be rest
+words_be-cons w rest = refl
+
+pub length-words_be : (ws : List ℕ) → length (words_be ws) ≡ 4 * length ws
+length-words_be [] = refl
+length-words_be (w ∷ rest) =
+    ap length (words_be-cons w rest)
+      ∙ length-append (big_endian 4 w) (words_be rest)
+      ∙ ap (λ n. n + length (words_be rest)) (length-big_endian 4 w)
+      ∙ ap (λ n. 4 + n) (length-words_be rest)
+      ∙ omega
+
+pub length-xor_bytes : (xs : List ℕ) (byte : ℕ) → length (xor_bytes xs byte) ≡ length xs
+length-xor_bytes [] byte = refl
+length-xor_bytes (b ∷ rest) byte = ap suc (length-xor_bytes rest byte)
+
+pub xor_bytes-append : (xs ys : List ℕ) (byte : ℕ) →
+    xor_bytes (xs ++ ys) byte ≡ xor_bytes xs byte ++ xor_bytes ys byte
+xor_bytes-append [] ys byte = refl
+xor_bytes-append (b ∷ rest) ys byte = ap (λ t. bit_xor b byte ∷ t) (xor_bytes-append rest ys byte)
+
+pub xor_bytes-snoc : (xs : List ℕ) (b byte : ℕ) →
+    xor_bytes (xs ++ [ b ]) byte ≡ xor_bytes xs byte ++ [ bit_xor b byte ]
+xor_bytes-snoc xs b byte = xor_bytes-append xs [ b ] byte
+
+pub replicate-suc : (n a : ℕ) → replicate (suc n) a ≡ a ∷ replicate n a
+unfolding replicate
+replicate-suc n a = refl
+
+pub got : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → get_or l i 0 ≡ x
+got l i x found =
+    let both : Some x ≡ Some (get_or l i 0) = sym found ∙ get_elem?-eq-get_or l 0 (at_bound l i found) in
+    sym (cc both)
+
+-- Writing the next byte of a zero-padded prefix.
+pub set-pad : (xs : List ℕ) (k b : ℕ) →
+    set (xs ++ replicate (suc k) 0) (length xs) b ≡ xs ++ (b ∷ replicate k 0)
+set-pad [] k b =
+    ap (λ t. set t 0 b) (replicate-suc k 0)
+      ∙ refl
+set-pad (x ∷ xs) k b =
+    ap (λ t. x ∷ t) (set-pad xs k b)
+
+pub cons-append : (xs ys : List ℕ) (b : ℕ) → xs ++ (b ∷ ys) ≡ (xs ++ [ b ]) ++ ys
+cons-append xs ys b = sym (append_assoc xs [ b ] ys)
+
+pub xor-step : (block out : List ℕ) (i byte v : ℕ) →
+    i < 64 → length block ≡ 64 → length out ≡ 64 →
+    get_elem? block i ≡ Some v →
+    out ≡ xor_bytes (take i block) byte ++ replicate (64 - i) 0 →
+    set out i (bit_xor v byte)
+      ≡ xor_bytes (take (suc i) block) byte ++ replicate (64 - suc i) 0
+xor-step block out i byte v lt lb lo found inv =
+    let g : get_or block i 0 ≡ v = got block i v found in
+    let pref : length (xor_bytes (take i block) byte) ≡ i =
+        length-xor_bytes (take i block) byte ∙ length-take_of_le i block (omega (lt, lb)) in
+    let written : set out i (bit_xor v byte)
+          ≡ xor_bytes (take i block) byte ++ (bit_xor v byte ∷ replicate (64 - suc i) 0) =
+        ap (λ o. set o i (bit_xor v byte)) inv
+          ∙ ap (λ n. set (xor_bytes (take i block) byte ++ replicate n 0) i (bit_xor v byte))
+              (omega lt)
+          ∙ ap (λ k. set (xor_bytes (take i block) byte ++ replicate (suc (64 - suc i)) 0) k
+                (bit_xor v byte)) (sym pref)
+          ∙ set-pad (xor_bytes (take i block) byte) (64 - suc i) (bit_xor v byte) in
+    written
+      ∙ ap (λ t. xor_bytes (take i block) byte ++ (bit_xor t byte ∷ replicate (64 - suc i) 0)) (sym g)
+      ∙ cons-append (xor_bytes (take i block) byte) (replicate (64 - suc i) 0)
+          (bit_xor (get_or block i 0) byte)
+      ∙ ap (λ t. t ++ replicate (64 - suc i) 0)
+          (sym (xor_bytes-snoc (take i block) (get_or block i 0) byte))
+      ∙ ap (λ t. xor_bytes t byte ++ replicate (64 - suc i) 0)
+          (sym (take-suc block i 0 (omega (lt, lb))))
+
+pub copy-step : (src out : List ℕ) (i v : ℕ) →
+    i < length src → i < 64 → length out ≡ 64 →
+    get_elem? src i ≡ Some v →
+    out ≡ take i src ++ replicate (64 - i) 0 →
+    set out i v ≡ take (suc i) src ++ replicate (64 - suc i) 0
+copy-step src out i v lt64 lt lo found inv =
+    let g : get_or src i 0 ≡ v = got src i v found in
+    let pref : length (take i src) ≡ i = length-take_of_le i src (omega lt64) in
+    ap (λ o. set o i v) inv
+      ∙ ap (λ n. set (take i src ++ replicate n 0) i v) (omega lt)
+      ∙ ap (λ k. set (take i src ++ replicate (suc (64 - suc i)) 0) k v) (sym pref)
+      ∙ set-pad (take i src) (64 - suc i) v
+      ∙ ap (λ t. take i src ++ (t ∷ replicate (64 - suc i) 0)) (sym g)
+      ∙ cons-append (take i src) (replicate (64 - suc i) 0) (get_or src i 0)
+      ∙ ap (λ t. t ++ replicate (64 - suc i) 0) (sym (take-suc src i 0 lt64))
+
+pub sha256-is-finish : (msg : List ℕ) →
+    sha256 msg ≡ finish sha256_compress (absorb sha256_compress (sha256-INIT, [], 0) msg)
+sha256-is-finish msg = refl
+
+pub hmac-stream : (key msg : List ℕ) →
+    hmac_done (hmac_update (hmac_inner_start key) msg) (hmac_outer_pad key)
+      ≡ hmac_sha256 key msg
+hmac-stream key msg =
+    let inner : hmac_update (hmac_inner_start key) msg
+          ≡ absorb sha256_compress (sha256-INIT, [], 0) (hmac_inner_pad key ++ msg) =
+        absorb-append sha256_compress (sha256-INIT, [], 0) (hmac_inner_pad key) msg in
+    ap (λ h. hmac_done h (hmac_outer_pad key)) inner
+      ∙ ap (λ d. sha256 (hmac_outer_pad key ++ d)) (sym (sha256-is-finish (hmac_inner_pad key ++ msg)))
+
+pub hmac-done-start : (inner : List ℕ × List ℕ × ℕ) (outer digest : List ℕ) →
+    digest ≡ finish sha256_compress inner →
+    sha256 (outer ++ digest) ≡ hmac_done inner outer
+hmac-done-start inner outer digest eq = ap (λ d. sha256 (outer ++ d)) eq
+
+pub hmac_key-of-long : (key : List ℕ) → 64 < length key →
+    hmac_key key ≡ sha256 key ++ replicate (64 - 32) 0
+hmac_key-of-long key long = grind long
+
+pub hmac_key-of-short : (key : List ℕ) → length key ≤ 64 →
+    hmac_key key ≡ key ++ replicate (64 - length key) 0
+hmac_key-of-short key short = grind short
+
+-- SHA-256 is 32 bytes: eight chaining words, four bytes each.
+pub length-sha256-compress : (st block : List ℕ) → length (sha256_compress st block) ≡ 8
+unfolding sha256_compress
+length-sha256-compress st block = refl
+
+pub length-push-sha256 : (h : Blocks) (b : ℕ) → length h.0 ≡ 8 →
+    length (push sha256_compress h b).0 ≡ 8
+unfolding push
+length-push-sha256 h b eq = grind (eq, length-sha256-compress h.0 (h.1 ++ [ b ]))
+
+pub length-feed-sha256 : (h : Blocks) (xs : List ℕ) → length h.0 ≡ 8 →
+    length (feed sha256_compress h xs).0 ≡ 8
+length-feed-sha256 h [] eq = eq
+length-feed-sha256 h (x ∷ xs) eq =
+    length-feed-sha256 (push sha256_compress h x) xs (length-push-sha256 h x eq)
+
+pub length-init : length sha256-INIT ≡ 8
+length-init = refl
+
+pub length-sha256 : (msg : List ℕ) → length (sha256 msg) ≡ 32
+unfolding sha256 finish absorb
+length-sha256 msg =
+    let fed : length (feed sha256_compress (sha256-INIT, []) msg).0 ≡ 8 =
+        length-feed-sha256 (sha256-INIT, []) msg length-init in
+    let fed_blocks = feed sha256_compress (sha256-INIT, []) msg in
+    let pad = pad_tail (length fed_blocks.1) ((0 + length msg) % 2 ^ 64) in
+    let padded : length (feed sha256_compress fed_blocks pad).0 ≡ 8 =
+        length-feed-sha256 fed_blocks pad fed in
+    length-words_be _ ∙ ap (λ n. 4 * n) padded ∙ omega
+
+pub length-hmac : (key msg : List ℕ) → length (hmac_sha256 key msg) ≡ 32
+unfolding hmac_sha256
+length-hmac key msg = length-sha256 (hmac_outer_pad key ++ sha256 (hmac_inner_pad key ++ msg))
+
+pub length-hkdf_block : (prk info prev : List ℕ) (counter : ℕ) →
+    length (hkdf_block prk info prev counter) ≡ 32
+unfolding hkdf_block
+length-hkdf_block prk info prev counter = length-hmac prk (prev ++ info ++ [ counter ])
+
+pub length-hkdf_t : (prk info : List ℕ) (n : ℕ) → 1 ≤ n → length (hkdf_t prk info n) ≡ 32
+unfolding hkdf_t
+length-hkdf_t prk info zero bound = absurd (omega bound)
+length-hkdf_t prk info (suc n) bound = length-hkdf_block prk info (hkdf_t prk info n) (suc n)
+
+pub length-expand_from : (prk info prev : List ℕ) (counter n : ℕ) →
+    length prev ≡ 32 → 1 ≤ counter →
+    length (expand_from prk info prev counter n) ≡ 32 * n
+unfolding expand_from
+length-expand_from prk info prev counter zero prev_len counter_pos = refl
+length-expand_from prk info prev counter (suc n) prev_len counter_pos =
+    length-append (hkdf_block prk info prev counter)
+      (expand_from prk info (hkdf_block prk info prev counter) (counter + 1) n)
+      ∙ ap (λ k. k + length (expand_from prk info (hkdf_block prk info prev counter) (counter + 1) n))
+          (length-hkdf_block prk info prev counter)
+      ∙ ap (λ k. 32 + k)
+          (length-expand_from prk info (hkdf_block prk info prev counter) (counter + 1) n
+            (length-hkdf_block prk info prev counter) (omega counter_pos))
+      ∙ omega
+
+pub length-expand_start : (prk info : List ℕ) (n : ℕ) →
+    length (expand_from prk info [] 1 n) ≡ 32 * n
+unfolding expand_from
+length-expand_start prk info zero = refl
+length-expand_start prk info (suc n) =
+    length-append (hkdf_block prk info [] 1)
+      (expand_from prk info (hkdf_block prk info [] 1) 2 n)
+      ∙ ap (λ k. k + length (expand_from prk info (hkdf_block prk info [] 1) 2 n))
+          (length-hkdf_block prk info [] 1)
+      ∙ ap (λ k. 32 + k)
+          (length-expand_from prk info (hkdf_block prk info [] 1) 2 n
+            (length-hkdf_block prk info [] 1) omega)
+      ∙ omega
+
+-- The block Expand produces after `n` earlier blocks.
+pub block-after : List ℕ → List ℕ → List ℕ → ℕ → ℕ → List ℕ
+block-after prk info prev counter zero = hkdf_block prk info prev counter
+block-after prk info prev counter (suc n) =
+    block-after prk info (hkdf_block prk info prev counter) (counter + 1) n
+
+pub expand-from-snoc : (prk info prev : List ℕ) (counter n : ℕ) →
+    expand_from prk info prev counter (suc n)
+      ≡ expand_from prk info prev counter n ++ block-after prk info prev counter n
+unfolding expand_from block-after replicate
+expand-from-snoc prk info prev counter zero =
+    append-nil (hkdf_block prk info prev counter)
+expand-from-snoc prk info prev counter (suc n) =
+    ap (λ t. hkdf_block prk info prev counter ++ t)
+      (expand-from-snoc prk info (hkdf_block prk info prev counter) (counter + 1) n)
+      ∙ sym (append_assoc (hkdf_block prk info prev counter)
+          (expand_from prk info (hkdf_block prk info prev counter) (counter + 1) n)
+          (block-after prk info (hkdf_block prk info prev counter) (counter + 1) n))
+
+pub t-after-from : (prk info prev : List ℕ) (counter n : ℕ) →
+    hkdf_block prk info (block-after prk info prev counter n) (counter + suc n)
+      ≡ block-after prk info prev counter (suc n)
+unfolding block-after
+t-after-from prk info prev counter zero =
+    ap (λ c. hkdf_block prk info (hkdf_block prk info prev counter) c) (omega)
+t-after-from prk info prev counter (suc n) =
+    let step : counter + suc (suc n) ≡ (counter + 1) + suc n = omega in
+    ap (λ c. hkdf_block prk info
+          (block-after prk info (hkdf_block prk info prev counter) (counter + 1) n) c) step
+      ∙ t-after-from prk info (hkdf_block prk info prev counter) (counter + 1) n
+
+pub t-after : (prk info : List ℕ) (n : ℕ) →
+    hkdf_t prk info (suc n) ≡ block-after prk info [] 1 n
+unfolding hkdf_t block-after
+t-after prk info zero = refl
+t-after prk info (suc n) =
+    let step : 1 + suc n ≡ suc (suc n) = omega in
+    ap (λ prev. hkdf_block prk info prev (suc (suc n))) (t-after prk info n)
+      ∙ ap (λ c. hkdf_block prk info (block-after prk info [] 1 n) c) (sym step)
+      ∙ t-after-from prk info [] 1 n
+
+pub expand-snoc : (prk info : List ℕ) (n : ℕ) →
+    expand_from prk info [] 1 (suc n)
+      ≡ expand_from prk info [] 1 n ++ hkdf_t prk info (suc n)
+expand-snoc prk info n =
+    expand-from-snoc prk info [] 1 n
+      ∙ ap (λ t. expand_from prk info [] 1 n ++ t) (sym (t-after prk info n))
+
+pub take-zero : (l : List ℕ) → take 0 l ≡ []
+take-zero l = refl
+
+pub written-zero : (written : ℕ) (have : Bool) →
+    ((written ≡ 0) → have ≡ false) →
+    ((written > 0) → have ≡ true) →
+    have ≡ false → written ≡ 0
+written-zero zero have zero_false pos_true absent = refl
+written-zero (suc written) have zero_false pos_true absent =
+    absurd (true≢false (sym (pos_true omega) ∙ absent))
+
+-- The first Expand block has no previous block: [] ++ info is info.
+pub hmac-first-block : (prk info : List ℕ) (counter : ℕ) →
+    hmac_sha256 prk (info ++ [ counter ]) ≡ hkdf_block prk info [] counter
+unfolding hkdf_block
+hmac-first-block prk info counter = refl
+
+pub hkdf_t-one : (prk info : List ℕ) → hkdf_t prk info 1 ≡ hkdf_block prk info [] 1
+unfolding hkdf_t
+hkdf_t-one prk info = refl
+
+pub hkdf_t-step : (prk info : List ℕ) (n : ℕ) → 1 ≤ n →
+    hkdf_t prk info n ≡ hkdf_block prk info (hkdf_t prk info (n - 1)) n
+unfolding hkdf_t
+hkdf_t-step prk info n positive =
+    let up : n ≡ suc (n - 1) = omega positive in
+    ap (λ k. hkdf_t prk info k) up
+      ∙ ap (λ k. hkdf_block prk info (hkdf_t prk info (n - 1)) k) (sym up)
+
+pub blocks-of-full : (m : ℕ) → (32 * m + 31) / 32 ≡ m
+blocks-of-full m = omega
+
+pub blocks-of-partial : (m i : ℕ) → 1 ≤ i → i ≤ 32 → (32 * m + i + 31) / 32 ≡ suc m
+blocks-of-partial m i lo hi = omega
+
+pub expand-blocks-eq : (len : ℕ) → expand_blocks len ≡ (len + 31) / 32
+unfolding expand_blocks
+expand-blocks-eq len = grind
+
+-- Copying the next byte of `prev` onto the end of the written prefix.
+pub copy-out : (out prev : List ℕ) (written i v : ℕ) →
+    written < length out → i < length prev →
+    get_elem? prev i ≡ Some v →
+    take written out ≡ take (written - i) out ++ take i prev →
+    take (written + 1) (set out written v)
+      ≡ take (written - i) (set out written v) ++ take (i + 1) prev
+copy-out out prev written i v in_out in_prev found inv =
+    let g : get_or prev i 0 ≡ v = got prev i v found in
+    let grown : take (suc written) (set out written v)
+          ≡ take written (set out written v) ++ [ get_or (set out written v) written 0 ] =
+        take-suc (set out written v) written 0 (omega (in_out, length-set out written v)) in
+    let kept : take written (set out written v) ≡ take written out =
+        take-set_of_le written out written v omega in
+    let byte : get_or (set out written v) written 0 ≡ v =
+        get_or-set_same out written v 0 in_out in
+    let next : take (suc i) prev ≡ take i prev ++ [ get_or prev i 0 ] =
+        take-suc prev i 0 in_prev in
+    let front : take (written - i) (set out written v) ≡ take (written - i) out =
+        take-set_of_le (written - i) out written v (omega) in
+    let step : written + 1 ≡ suc written = omega in
+    let wider : take (written + 1) (set out written v) ≡ take (suc written) (set out written v) =
+        ap (λ n. take n (set out written v)) step in
+    let appended : take i prev ++ [ v ] ≡ take (suc i) prev =
+        ap (λ b. take i prev ++ [ b ]) (sym g) ∙ sym next in
+    wider
+      ∙ grown
+      ∙ ap (λ t. t ++ [ get_or (set out written v) written 0 ]) kept
+      ∙ ap (λ b. take written out ++ [ b ]) byte
+      ∙ ap (λ t. t ++ [ v ]) inv
+      ∙ append_assoc (take (written - i) out) (take i prev) [ v ]
+      ∙ ap (λ t. take (written - i) out ++ t) appended
+      ∙ ap (λ t. t ++ take (suc i) prev) (sym front)
+      ∙ ap (λ n. take (written - i) (set out written v) ++ take n prev)
+          (let back : suc i ≡ i + 1 = omega in back)
+
+pub hmac_update-is : (inner : List ℕ × List ℕ × ℕ) (bytes : List ℕ) →
+    hmac_update inner bytes ≡ absorb sha256_compress inner bytes
+unfolding hmac_update
+hmac_update-is inner bytes = refl
+
+pub hmac-absorb-two : (key a b : List ℕ) →
+    hmac_done (hmac_update (hmac_update (hmac_inner_start key) a) b) (hmac_outer_pad key)
+      ≡ hmac_sha256 key (a ++ b)
+hmac-absorb-two key a b =
+    ap (λ h. hmac_done (hmac_update h b) (hmac_outer_pad key)) (hmac_update-is (hmac_inner_start key) a)
+      ∙ ap (λ h. hmac_done h (hmac_outer_pad key))
+          (hmac_update-is (absorb sha256_compress (hmac_inner_start key) a) b
+            ∙ absorb-append sha256_compress (hmac_inner_start key) a b
+            ∙ sym (hmac_update-is (hmac_inner_start key) (a ++ b)))
+      ∙ hmac-stream key (a ++ b)
+
+pub hmac-absorb-three : (key a b c : List ℕ) →
+    hmac_done
+      (hmac_update (hmac_update (hmac_update (hmac_inner_start key) a) b) c)
+      (hmac_outer_pad key)
+      ≡ hmac_sha256 key (a ++ b ++ c)
+hmac-absorb-three key a b c =
+    ap (λ h. hmac_done (hmac_update (hmac_update h b) c) (hmac_outer_pad key))
+      (hmac_update-is (hmac_inner_start key) a)
+      ∙ ap (λ h. hmac_done (hmac_update h c) (hmac_outer_pad key))
+          (ap (λ s. hmac_update s b) (sym (hmac_update-is (hmac_inner_start key) a))
+            ∙ hmac_update-is (hmac_update (hmac_inner_start key) a) b
+            ∙ absorb-append sha256_compress (hmac_inner_start key) a b
+            ∙ sym (hmac_update-is (hmac_inner_start key) (a ++ b)))
+      ∙ hmac-absorb-two key (a ++ b) c
+
+pub hmac_key-empty : hmac_key [] ≡ replicate 64 0
+hmac_key-empty = grind (hmac_key-of-short [] omega)
+
+pub hmac_key-zero_salt : hmac_key zero_salt ≡ replicate 64 0
+unfolding zero_salt
+hmac_key-zero_salt =
+    hmac_key-of-short (replicate 32 0) (omega (length-replicate {A = ℕ} 32 0))
+      ∙ ap (λ n. replicate 32 0 ++ replicate n 0) (omega (length-replicate {A = ℕ} 32 0))
+      ∙ replicate-append-replicate 32 32 0
+
+pub extract-empty-salt : (ikm : List ℕ) →
+    hkdf_extract [] ikm ≡ hkdf_extract zero_salt ikm
+unfolding hkdf_extract hmac_sha256 hmac_inner_pad hmac_outer_pad
+extract-empty-salt ikm =
+    ap (λ k. sha256 (xor_bytes k 92 ++ sha256 (xor_bytes k 54 ++ ikm)))
+      (hmac_key-empty ∙ sym hmac_key-zero_salt)

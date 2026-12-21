@@ -1,0 +1,41 @@
+-- HKDF-SHA256 as RFC 5869 defines it, over HMAC-SHA256.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], cond, eqb, length, ℕ, ◌+◌, ◌++◌, ◌/◌, ◌∷◌
+from Rattle.exo_hkdf_rt.specs.Hmac use hmac_sha256
+from native.List use replicate, take
+
+abbrev pub hkdf_hash_len : ℕ
+hkdf_hash_len = 32
+
+-- RFC 5869 section 2.2: HMAC-Hash(salt, IKM). An empty salt is a zero-length HMAC key.
+abbrev pub hkdf_extract : List ℕ → List ℕ → List ℕ
+hkdf_extract salt ikm = hmac_sha256 salt ikm
+
+-- How many hash blocks Expand needs for `len` bytes. Zero bytes need no block.
+abbrev pub expand_blocks : ℕ → ℕ
+expand_blocks len = cond (eqb len 0) 0 ((len + 31) / 32)
+
+-- One Expand block: HMAC(PRK, T(i-1) ++ info ++ i).
+abbrev pub hkdf_block : List ℕ → List ℕ → List ℕ → ℕ → List ℕ
+hkdf_block prk info prev counter = hmac_sha256 prk (prev ++ info ++ [ counter ])
+
+-- T(0) is empty. T(n) is the n-th Expand block.
+unfoldable pub hkdf_t : List ℕ → List ℕ → ℕ → List ℕ
+hkdf_t _ _ zero = []
+hkdf_t prk info (suc n) = hkdf_block prk info (hkdf_t prk info n) (suc n)
+
+-- T(1) … T(n), with T(0) empty, as RFC 5869 section 2.3.
+unfoldable pub expand_from : List ℕ → List ℕ → List ℕ → ℕ → ℕ → List ℕ
+expand_from _ _ _ _ zero = []
+expand_from prk info prev counter (suc n) =
+    let t = hkdf_block prk info prev counter in
+    t ++ expand_from prk info t (counter + 1) n
+
+-- The first `len` bytes of T(1) … T(N).
+abbrev pub hkdf_expand : List ℕ → List ℕ → ℕ → List ℕ
+hkdf_expand prk info len = take len (expand_from prk info [] 1 (expand_blocks len))
+
+-- RFC 5869 section 2.2: a salt that is not provided is HashLen zero bytes.
+abbrev pub zero_salt : List ℕ
+zero_salt = replicate 32 0

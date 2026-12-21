@@ -1,0 +1,20 @@
+-- Feeding bytes in two parts is feeding them at once. exo_hash_rt keeps this proof in
+-- its own proofs/, which another crate cannot import, so it is proved again here.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], length, refl, ℕ, ◌%◌, ◌+◌, ◌++◌, ◌^◌, ◌∷◌, ◌≡◌
+from Rattle.exo_hash_rt.specs.Stream use Blocks, Compress, Hashing, absorb, feed, push
+from native.List use length-append
+from std.Path use ap, sym, ◌∙◌
+
+pub feed-append : (c : Compress) (h : Blocks) (xs ys : List ℕ) → feed c h (xs ++ ys) ≡ feed c (feed c h xs) ys
+feed-append c h [] ys = refl
+feed-append c h (x ∷ xs) ys = feed-append c (push c h x) xs ys
+
+pub absorb-append : (c : Compress) (h : Hashing) (xs ys : List ℕ) →
+    absorb c (absorb c h xs) ys ≡ absorb c h (xs ++ ys)
+absorb-append c h xs ys =
+    let blocks : feed c (feed c (h.0, h.1) xs) ys ≡ feed c (h.0, h.1) (xs ++ ys) = sym (feed-append c (h.0, h.1) xs ys) in
+    let count : ((h.2 + length xs) % 2 ^ 64 + length ys) % 2 ^ 64 ≡ (h.2 + length (xs ++ ys)) % 2 ^ 64 =
+        omega (length-append xs ys) in
+    grind (blocks, count)
