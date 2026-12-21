@@ -31,7 +31,6 @@ pub mod Texts
 from Rattle.exo_access_rt.crate.proofs.Lines use line-step
 from Rattle.exo_access_rt.crate.proofs.Order use all_before_snoc, sorted_skip
 from Rattle.exo_access_rt.crate.proofs.Bounds use agent_writer, person_reader, suspended_refused
-from Rattle.exo_access_rt.crate.proofs.Bounds use agent_writer, person_reader, suspended_unread
 from Rattle.exo_access_rt.crate.proofs.Texts use
     all_names_snoc, ascii_utf8, get_map, id_ascii, names_at, pieces_chain, take_all, take_next, vault_cases, vault_kind_back
 from Rattle.exo_access_rt.specs.Texts use all_ascii, id_text, names_ok, pieces, vault_kind_text

@@ -178,7 +178,10 @@ it.
    before the new one, `all_before`, and stops at the end or at one that is not:
    `stops_at`), and so does `keep` (`sorted_skip`). `lt` is a strict total order up to
    `same` (`lt_total`, `lt_trans`, from `text_total` of Rattle's library), so a sorted
-   list holds no vault twice: `all_after x xs → has xs x ≡ false` (`after_not_has`).
+   list holds no vault twice: `all_after x xs → has xs x ≡ false` (`after_not_has`),
+   hence `sorted_no_twice` (`vaults.no_twice`, by `same`), which `Reach::read` and
+   `Reach::write` state too, for other crates, which see neither the ghost field nor
+   this crate's lemmas.
 
 12. **What the first identity bounds** (`first_bounds`, `specs/Access.antt`,
    `proofs/Bounds.antt`), the confidentiality statements of 7.1 and 7.3 (property 4 of
@@ -234,9 +237,10 @@ and `person_read` claiming a chain that starts with an agent each left goals.
   Twelve goals are answered by hand in `proofs/Lib.antt`: the five clauses of
   `reach_never_grows`, the two of `reach_after`, the three of `first_bounds` (the
   lemmas of `proofs/Bounds.antt`), `Chain::new`'s invariant at its end (whose last part,
-  the names, is `all_named`'s contract), and `insert_sorted`'s early return. Three more
-  are in `proofs/Order.antt` (`insert_sorted`'s loop and its clause `ordered`) and
-  `proofs/Token.antt` (`format_token`'s `is_id`).
+  the names, is `all_named`'s contract), and `insert_sorted`'s early return. Five more
+  are in `proofs/Order.antt` (`insert_sorted`'s loop and its clause `ordered`, and the
+  clauses `ordered` of `Reach::read` and `Reach::write`) and `proofs/Token.antt`
+  (`format_token`'s `is_id`).
 - The parsers of point 10 are written so that the default tactic proves most of them:
   each byte-level step is a loop whose state is the arguments of a recursive twin
   (`pieces_go`, `find_from`, `all_ascii`, `all_rest`), with the invariant "the twin of
@@ -285,7 +289,9 @@ No goal is open. What the contracts leave unsaid:
 ## The `exo_hash` boundary
 
 The twin calls `exo_hash` for SHA-256, hex and the constant-time comparison. This crate
-calls the proved native crate instead, `//rt/crates/exo_hash:exo_hash_rt` (`sha256`,
+calls the proved native crate instead, `//rt/crates/exo_hash:exo_hash_rt`, a shared base
+crate that other streams' crates (`exo_tools`, `exo_write`, `exo_pack`, `exo_git`,
+`exo_notes_gate`) already depend on, now that it is merged (`sha256`,
 `hex_encode`, `hex_val`, `hex_decode_array`, `ct_eq`), so `token_hash` is SHA-256 by
 contract (`exo_hash_rt`'s FIPS 180-4 proof). `specs/Token.antt` re-exports its hex
 twins (`digit`, `hex`, `val`, `is_digit`, `all_digits`). Its proofs are not importable
@@ -446,8 +452,8 @@ None blocked the port. Worth knowing:
 |---|---|
 | Code (`src/*.rt` without tests) | 3,919 (`error`, `identity`, `lib`, `org`, `reach`, `vault_id` 2,061; the credential modules 1,858) |
 | Tests (`src/tests.rt`, `src/credential_tests.rt`) | 3,317 (1,192 and 2,125) |
-| Specs (`specs/*.antt`) | 616 (`Texts.antt` 192) |
-| Proofs (`proofs/*.antt`) | 1,271 (`Texts.antt` 211, `Order.antt` 180, `Bounds.antt` 126, answers in `Lib.antt`) |
+| Specs (`specs/*.antt`) | 618 (`Texts.antt` 192) |
+| Proofs (`proofs/*.antt`) | 1,291 (`Texts.antt` 211, `Order.antt` 201, `Bounds.antt` 126, answers in `Lib.antt`) |
 
 The twin's credential half is 1,544 lines with its unit tests (`credential.rs` 497,
 `store.rs` 304, `stored.rs` 404, `time.rs` 209, `token.rs` 130); the native one is
@@ -463,7 +469,7 @@ point 10, from the shared disk cache: a proved build 15 to 34 s, the proved test
 a `.dev` check 8 to 20 s. With points 11 and 12 and `exo_hash_rt`: a proved build about
 15 s of Bazel time from the disk cache, a `.dev` check 6 to 20 s. The
 crate is well over the conventions' thousand lines. The clean split is the one the
-twin's NOTES plan: the credential half (`token`, `hex`, `ct`, `sha256`, `time`,
-`stored`, `store`, `credential`) as its own crate, depending on this one for `Chain`,
+twin's NOTES plan: the credential half (`token`, `time`, `stored`, `store`,
+`credential`) as its own crate, depending on this one for `Chain`,
 `Org` and `reach`; then `org` + `identity` + `vault_id` (the data) and `reach` (the
 decision), if proofs grow slow.

@@ -12,7 +12,7 @@ from RattleGenerated.Prelude use
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, is_eq, is_lt, reversed, text_cmp, text_eq
 from Rattle.core.specs.Lemmas.Traits.Cmp use text_total, ties
 from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
-from Rattle.exo_access_rt.specs.Vaults use all_after, all_before, has, lt, rank, same, sorted, stops_at
+from Rattle.exo_access_rt.specs.Vaults use all_after, all_before, has, lt, no_twice, rank, same, sorted, stops_at
 from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId
 from std.Option use some
 from std.Path use ap, sym, ◌∙◌
@@ -20,7 +20,8 @@ from native.List use get_elem?
 from Rattle.exo_access_rt.crate.proofs.Texts use take_next
 from Rattle.exo_access_rt.crate.needs use
     reach-insert_sorted-loop-at-preserved-goal,
-    reach-insert_sorted-returns-clause-ordered-goal
+    reach-insert_sorted-returns-clause-ordered-goal, reach-impl-Reach-read-returns-clause-ordered-goal,
+    reach-impl-Reach-write-returns-clause-ordered-goal
 
 -- An ordering that is neither `Less` nor `Equal` is `Greater`, whose reverse is `Less`.
 pub flip_lt : (o p : Ordering) → p ≡ reversed o → is_lt (some o) ≡ false → is_eq o ≡ false → is_lt (some p) ≡ true
@@ -89,6 +90,11 @@ lt_not_same a b ab =
 pub after_not_has : (x : VaultId) (xs : List VaultId) → all_after x xs ≡ true → has xs x ≡ false
 after_not_has _ [] _ = refl
 after_not_has x (y ∷ ys) h = grind (h, lt_not_same x y (grind (h)), after_not_has x ys (grind (h)))
+
+-- A sorted list holds no vault twice.
+pub sorted_no_twice : (l : List VaultId) → sorted l ≡ true → no_twice l ≡ true
+sorted_no_twice [] _ = refl
+sorted_no_twice (x ∷ xs) s = grind (s, after_not_has x xs (grind (s)), sorted_no_twice xs (grind (s)))
 
 -- Before the first of a list, before all of it.
 pub all_after_trans : (v y : VaultId) (ys : List VaultId) → lt v y ≡ true → all_after y ys ≡ true → all_after v ys ≡ true
@@ -178,3 +184,18 @@ reach-insert_sorted-returns-clause-ordered known s =
                   (grind only (b.vault_lt.ensures.value, b.if-vault_lt.is))
         ] in
     grind (ins, sorted_insert at l v s inv.2 stop out)
+
+-- What `Reach::read` and `Reach::write` give is sorted, and so holds no vault twice.
+pub reach-impl-Reach-read-returns-clause-ordered {𝓁} : reach-impl-Reach-read-returns-clause-ordered-goal {𝓁}
+reach-impl-Reach-read-returns-clause-ordered known =
+    let o = known.ranges.self-invariant.ordered in
+    let l = known.args.self.now.read in
+    let e : known.as_slice.result.now ≡ l = grind only (known.as_slice.ensures.value) in
+    (grind (o.0, e), grind (sorted_no_twice l o.0, e))
+
+pub reach-impl-Reach-write-returns-clause-ordered {𝓁} : reach-impl-Reach-write-returns-clause-ordered-goal {𝓁}
+reach-impl-Reach-write-returns-clause-ordered known =
+    let o = known.ranges.self-invariant.ordered in
+    let l = known.args.self.now.write in
+    let e : known.as_slice.result.now ≡ l = grind only (known.as_slice.ensures.value) in
+    (grind (o.1, e), grind (sorted_no_twice l o.1, e))

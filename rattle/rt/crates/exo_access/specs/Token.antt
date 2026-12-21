@@ -1,10 +1,7 @@
 -- Tokens and credential ids (contract 7.4): the twins of src/token.rt. Hex is
 -- `exo_hash_rt`'s (`specs/Hex.antt`), whose `hex_encode` and `hex_val` this crate calls.
 
-from Prim.Native.Nat use suc, zero
-from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, true, ℕ, ◌%◌, ◌&&◌, ◌||◌, ◌+◌,
-    ◌-◌, ◌++◌, ◌/◌, ◌∷◌, ◌≡◌, length
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], ◌∷◌, eqb, false, true, ℕ, ◌&&◌, ◌-◌, ◌++◌, ◌≡◌, length
 from native.List use drop, get_elem?, take
 pub from Rattle.exo_hash_rt.specs.Hex use all_digits, digit, hex, is_digit, val
 

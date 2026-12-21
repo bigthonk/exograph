@@ -92,11 +92,11 @@ impl Reach {
     }
 
     /// The vaults the chain reads, in order (clause `ordered`: strictly in
-    /// [`vault_lt`]'s order, so no vault twice).
+    /// [`vault_lt`]'s order, and so no vault twice).
     #[total]
     pub fn read(&self) -> &[VaultId]
         ensures { result.now ≡ self.now.read }
-        ensures ordered { vaults.sorted result.now ≡ true }
+        ensures ordered { (vaults.sorted result.now ≡ true) × (vaults.no_twice result.now ≡ true) }
     {
         self.read.as_slice()
     }
@@ -106,7 +106,7 @@ impl Reach {
     #[total]
     pub fn write(&self) -> &[VaultId]
         ensures { result.now ≡ self.now.write }
-        ensures ordered { vaults.sorted result.now ≡ true }
+        ensures ordered { (vaults.sorted result.now ≡ true) × (vaults.no_twice result.now ≡ true) }
     {
         self.write.as_slice()
     }

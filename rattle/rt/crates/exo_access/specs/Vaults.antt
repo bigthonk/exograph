@@ -49,3 +49,8 @@ all_before (y ∷ ys) v = lt y v && all_before ys v
 abbrev pub stops_at : List VaultId → VaultId → Bool
 stops_at [] _ = true
 stops_at (y ∷ _) v = not (lt y v)
+
+-- No vault twice (by `same`): what a sorted list keeps (`sorted_no_twice`).
+abbrev pub no_twice : List VaultId → Bool
+no_twice [] = true
+no_twice (x ∷ xs) = not (has xs x) && no_twice xs
