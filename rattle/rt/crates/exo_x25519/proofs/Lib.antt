@@ -27,6 +27,12 @@ pub mod Pratt
 pub mod Cert
 pub mod Primes
 pub mod Fermat
+pub mod Ring
+pub mod Euler
+pub mod EdwId
+pub mod Edwards
+pub mod MontId
+pub mod Phi
 pub mod Scalar
 
 from Prim.Native.Nat use suc, zero

@@ -1,0 +1,34 @@
+-- Nonsquares modulo p, by Euler's criterion: when w^((p-1)/2) is -1, no t has t^2 = w,
+-- because t^(p-1) is 1 (Fermat). The power is computed by the kernel (`pw`).
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Nat use pow-suc, pow-zero
+from Rattle.exo_x25519_rt.crate.proofs.Cert use pw, pw-pow
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul, cof
+from Rattle.exo_x25519_rt.crate.proofs.Fermat use fermat-p
+from Rattle.exo_x25519_rt.crate.proofs.Pratt use cpow, pow-mul
+from Rattle.exo_x25519_rt.specs.Field use p
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- No residue squares to w.
+abbrev pub NonSq : ℕ → Type 0
+NonSq w = (t : ℕ) → ¬ C p (t * t) w
+
+sq-pow : (t : ℕ) → t ^ 2 ≡ t * t
+sq-pow t =
+  let o : 1 * t * t ≡ t * t = omega in
+  pow-suc t 1 ∙ ap (λ z. z * t) (pow-suc t 0 ∙ ap (λ z. z * t) (pow-zero t)) ∙ o
+
+pub nonsq : (w : ℕ) → ¬ (w % p ≡ 0) → pw 256 w ((p - 1) / 2) p ≡ p - 1 → NonSq w
+nonsq w nz e t c =
+  let h = (p - 1) / 2 in
+  let z0 : 0 * 0 % p ≡ 0 = omega in
+  let nt : ¬ (t % p ≡ 0) = λ z. nz (sym c ∙ cmul {p = p} {a = t} {b = 0} {c = t} {d = 0} z z ∙ z0) in
+  let ex : p - 1 ≡ 2 * h = omega in
+  let tp : t ^ (p - 1) ≡ (t * t) ^ h =
+    ap (λ k. t ^ k) ex ∙ pow-mul t 2 h ∙ ap (λ z. z ^ h) (sq-pow t) in
+  let lh : h < 2 ^ 256 = omega in
+  let one : 1 % p ≡ p - 1 =
+    sym (fermat-p t nt) ∙ cof tp ∙ cpow c h ∙ sym (pw-pow 256 w h p lh) ∙ e in
+  let bad : ¬ (1 % p ≡ p - 1) = omega in
+  bad one

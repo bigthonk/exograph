@@ -1,0 +1,354 @@
+-- Associativity of the chord-tangent law, for the curve and for the twist.
+--
+-- The Montgomery curve B v^2 = u^3 + A u^2 + u maps into the twisted Edwards curve
+-- a x^2 + y^2 = 1 + d x^2 y^2 with B a = A + 2 c, B d = A - 2 c and c^2 = 1 by
+--   phi(infinity) = (0, 1),  phi(u, v) = (B v / (u^2 + A u + 1), (u - c) / (u + c)).
+-- (For u /= 0 the first coordinate is u / v, the textbook map.) phi is injective on the
+-- curve and turns the chord-tangent sum into the Edwards sum, which is associative
+-- (proofs/Edwards.antt). So (q + r) + s and q + (r + s) have the same image, and are equal.
+-- The curve takes c = 1, a = A + 2, d = A - 2; the twist (B = 2) takes c = -1,
+-- a = (A - 2) / 2, d = (A + 2) / 2. In both, a is a square and d is not, so the Edwards
+-- law is complete; A^2 - 4 is not a square, so u^2 + A u + 1 never vanishes; and
+-- B (A - 2 c) is not a square, so u + c never vanishes on the curve.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from native.Bool use eqb-eq-true_iff
+from Rattle.exo_x25519_rt.crate.proofs.Chord use subm-nz
+from Rattle.exo_x25519_rt.crate.proofs.ChordOn use eq-of-c
+from Rattle.exo_x25519_rt.crate.proofs.Close use dbl-on, two-bv, v3
+from Rattle.exo_x25519_rt.crate.proofs.Cong use C, cmul-l, cmul-r, cof
+from Rattle.exo_x25519_rt.crate.proofs.DblRep use double-aff, double-inf
+from Rattle.exo_x25519_rt.crate.proofs.DblU use lam, u3, u3-plus
+from Rattle.exo_x25519_rt.crate.proofs.EdwId use e-id-l-x, e-id-l-y, e-id-r-x, e-id-r-y, e-on-id
+from Rattle.exo_x25519_rt.crate.proofs.Edwards use ESum, OnE, e-assoc
+from Rattle.exo_x25519_rt.crate.proofs.Euler use NonSq, nonsq
+from Rattle.exo_x25519_rt.crate.proofs.Fermat use inverts
+from Rattle.exo_x25519_rt.crate.proofs.Form use curve-c
+from Rattle.exo_x25519_rt.crate.proofs.Group use
+    add-chord, add-opp, add-self, chord-rel, dec, mod-eq, ne-of-mod, onC-add, onC-chord
+from Rattle.exo_x25519_rt.crate.proofs.Mod use
+    addm-c, inv-c, mulm-c, mulm-lt, nz-mul, nz-one, nz-two, sub-c
+from Rattle.exo_x25519_rt.crate.proofs.MontId use
+    fq-sq, hom-chord-x, hom-chord-y, hom-dbl-x, hom-dbl-y, inj-u, opp-v, opp-x, opp-y, ord2-x, ord2-y,
+    phi-on, u0-of, yden
+from Rattle.exo_x25519_rt.crate.proofs.Ring use cancel-l
+from Rattle.exo_x25519_rt.specs.Curve use
+    Assoc, OnC, Point, add, addm, affine, curve_a, curve_b, double, infinity, mulm, on_curve,
+    slope_add, subm, through, twist_b
+from Rattle.exo_x25519_rt.specs.Field use p
+from Rattle.exo_x25519_rt.specs.Ladder use finv
+from RattleGenerated.Prelude use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- u^2 + A u + 1.
+abbrev pub fq : ℕ → ℕ
+fq u = ((u * u) + (curve_a * u)) + 1
+
+-- The two coordinates of phi, for a given B and c.
+abbrev pub px : ℕ → Point → ℕ
+px _ infinity = 0
+px b (affine u v) = mulm (b * v) (finv (fq u))
+
+abbrev pub py : ℕ → Point → ℕ
+py _ infinity = 1
+py c (affine u v) = mulm (u + ((p - 1) * c)) (finv (u + c))
+
+-- What the proof needs of one curve: B is nonzero, c^2 = 1 and 2 c is nonzero, a and d
+-- are the Edwards parameters, s^2 = a, and d and B (A - 2 c) are not squares.
+abbrev pub Model : ℕ → ℕ → ℕ → ℕ → ℕ → Type 0
+Model b c a d s =
+  ¬ (b % p ≡ 0) × C p (c * c) 1 × ¬ C p (2 * c) 0 × C p (b * a) (curve_a + (2 * c))
+    × C p (b * d) (curve_a + ((p - 2) * c)) × C p (s * s) a × NonSq d
+    × NonSq (b * (curve_a + ((p - 2) * c)))
+
+-- phi q + phi r is phi w, as an Edwards sum.
+abbrev pub HomTo : ℕ → ℕ → ℕ → ℕ → Point → Point → Point → Type 0
+HomTo b c a d q r w = ESum a d (px b q) (py c q) (px b r) (py c r) (px b w) (py c w)
+
+pub px-lt : (b : ℕ) (q : Point) → px b q < p
+px-lt b infinity = omega
+px-lt b (affine u v) = mulm-lt (b * v) (finv (fq u))
+
+pub py-lt : (c : ℕ) (q : Point) → py c q < p
+py-lt c infinity = omega
+py-lt c (affine u v) = mulm-lt (u + ((p - 1) * c)) (finv (u + c))
+
+-- u^2 + A u + 1 is never 0: A^2 - 4 is not a square.
+pub fq-nz : (u : ℕ) → ¬ (fq u % p ≡ 0)
+fq-nz u z =
+  nonsq ((curve_a * curve_a) + (p - 4)) omega refl ((2 * u) + curve_a) (fq-sq curve_a u z)
+
+-- u + c is never 0 on the curve: B (A - 2 c) is not a square.
+pub yc-nz : (b c a d s : ℕ) → Model b c a d s → (u v : ℕ) → on_curve b u v →
+    ¬ ((u + c) % p ≡ 0)
+yc-nz b c a d s M u v on z = M.7 (b * v) (yden curve_a b c u v (curve-c b u v on) z M.1)
+
+-- Rearrangements over plain numbers, so omega does not open finv or lam.
+swap-r : (n i q : ℕ) → n * i * q ≡ n * (q * i)
+swap-r n i q = omega
+
+times-one : (n : ℕ) → n * 1 ≡ n
+times-one n = omega
+
+dbl-u : (U u L : ℕ) → C p (U + (curve_a + (u + u))) L → C p L ((U + curve_a) + (2 * u))
+dbl-u U u L k = omega k
+
+chord-u : (U S W M BL u1 u2 : ℕ) → C p (U + S) W → C p (W + curve_a) M → C p S (u1 + u2) →
+    C p M BL → C p (U + (curve_a + (u1 + u2))) BL
+chord-u U S W M BL u1 u2 k1 k2 k3 k4 = omega (k1, k2, k3, k4)
+
+two-c : (u c : ℕ) → C p (1 * (u + c)) (u + ((p - 1) * c)) → C p (2 * c) 0
+two-c u c h = omega h
+
+one-of : (y : ℕ) → y < p → (y + (p - 1)) % p ≡ 0 → y ≡ 1
+one-of y l z = omega (l, z)
+
+same-v : (v1 v2 : ℕ) → v1 < p → v2 < p → (v1 + ((p - 1) * v2)) % p ≡ 0 → v1 % p ≡ v2 % p
+same-v v1 v2 l1 l2 z = omega (l1, l2, z)
+
+-- (n / q) q = n.
+div-c : (n q : ℕ) → ¬ (q % p ≡ 0) → C p (mulm n (finv q) * q) n
+div-c n q nq =
+  let iv : C p (q * finv q) 1 = inv-c inverts q nq in
+  cmul-r (mulm-c n (finv q)) q ∙ cof (swap-r n (finv q) q) ∙ cmul-l n iv ∙ cof (times-one n)
+
+-- The relations that define phi (u, v).
+hx : (b u v : ℕ) → C p (px b (affine u v) * fq u) (b * v)
+hx b u v = div-c (b * v) (fq u) (fq-nz u)
+
+hy : (b c a d s : ℕ) → Model b c a d s → (u v : ℕ) → on_curve b u v →
+    C p (py c (affine u v) * (u + c)) (u + ((p - 1) * c))
+hy b c a d s M u v on = div-c (u + ((p - 1) * c)) (u + c) (yc-nz b c a d s M u v on)
+
+-- phi lands on the Edwards curve.
+pub on-edwards : (b c a d s : ℕ) → Model b c a d s → (q : Point) → OnC b q →
+    OnE a d (px b q) (py c q)
+on-edwards b c a d s M infinity o = e-on-id a d
+on-edwards b c a d s M (affine u v) o =
+  phi-on curve_a b c a d u v (px b (affine u v)) (py c (affine u v)) (curve-c b u v o) M.1 M.3 M.4
+    (hx b u v) (hy b c a d s M u v o) (fq-nz u) (yc-nz b c a d s M u v o) M.0
+
+-- The chord through two points with different u.
+hom-chord : (b c a d s : ℕ) → Model b c a d s → (u1 v1 u2 v2 : ℕ) →
+    on_curve b u1 v1 → on_curve b u2 v2 → ¬ (u1 % p ≡ u2 % p) →
+    HomTo b c a d (affine u1 v1) (affine u2 v2) (through b (slope_add b u1 v1 u2 v2) u1 v1 u2)
+hom-chord b c a d s M u1 v1 u2 v2 o1 o2 du =
+  let ne : ¬ (u1 ≡ u2) = ne-of-mod o1.0 o2.0 du in
+  let l = slope_add b u1 v1 u2 v2 in
+  let t = subm u2 u1 in
+  let w = subm (mulm b (mulm l l)) curve_a in
+  let U = subm w (addm u1 u2) in
+  let S = subm u1 U in
+  let V = subm (mulm l S) v1 in
+  let o3 : on_curve b U V = onC-chord inverts b u1 v1 u2 v2 o1 o2 du in
+  let tt : C p (t + u1) u2 = sub-c u2 u1 in
+  let ll : C p ((l * t) + v1) v2 = chord-rel inverts b u1 v1 u2 v2 o1.0 o2.0 ne in
+  let k1 : C p (U + addm u1 u2) w = sub-c w (addm u1 u2) in
+  let k2 : C p (w + curve_a) (mulm b (mulm l l)) = sub-c (mulm b (mulm l l)) curve_a in
+  let k3 : C p (addm u1 u2) (u1 + u2) = addm-c u1 u2 in
+  let k4 : C p (mulm b (mulm l l)) (b * (l * l)) = mulm-c b (mulm l l) ∙ cmul-l b (mulm-c l l) in
+  let uu : C p (U + (curve_a + (u1 + u2))) (b * (l * l)) = chord-u U (addm u1 u2) w (mulm b (mulm l l)) (b * (l * l)) u1 u2 k1 k2 k3 k4 in
+  let ss : C p (S + U) u1 = sub-c u1 U in
+  let vv : C p (V + v1) (l * S) = sub-c (mulm l S) v1 ∙ mulm-c l S in
+  let nt : ¬ (t % p ≡ 0) = subm-nz u2 u1 o2.0 o1.0 (λ e. ne (sym e)) in
+  let x1 = px b (affine u1 v1) in
+  let y1 = py c (affine u1 v1) in
+  let x2 = px b (affine u2 v2) in
+  let y2 = py c (affine u2 v2) in
+  ( hom-chord-x curve_a b c a d u1 v1 u2 v2 x1 y1 x2 y2 l t S U V (px b (affine U V))
+      (curve-c b u1 v1 o1) (curve-c b u2 v2 o2) M.1 M.3 M.4
+      (hx b u1 v1) (hy b c a d s M u1 v1 o1) (hx b u2 v2) (hy b c a d s M u2 v2 o2)
+      tt ll uu ss vv (hx b U V)
+      (fq-nz U) (fq-nz u1) (yc-nz b c a d s M u1 v1 o1) (fq-nz u2) (yc-nz b c a d s M u2 v2 o2)
+      M.0 nt
+  , hom-chord-y curve_a b c a d u1 v1 u2 v2 x1 y1 x2 y2 l t S U V (py c (affine U V))
+      (curve-c b u1 v1 o1) (curve-c b u2 v2 o2) M.1 M.3 M.4
+      (hx b u1 v1) (hy b c a d s M u1 v1 o1) (hx b u2 v2) (hy b c a d s M u2 v2 o2)
+      tt ll uu ss vv (hy b c a d s M U V o3)
+      (yc-nz b c a d s M U V o3) (fq-nz u1) (yc-nz b c a d s M u1 v1 o1) (fq-nz u2)
+      (yc-nz b c a d s M u2 v2 o2) M.0 nt )
+
+-- The tangent at a point with v /= 0.
+hom-dbl : (b c a d s : ℕ) → Model b c a d s → (u v : ℕ) → on_curve b u v → ¬ (v % p ≡ 0) →
+    HomTo b c a d (affine u v) (affine u v) (affine (u3 b u v) (v3 b u v))
+hom-dbl b c a d s M u v o nv =
+  let l = lam b u v in
+  let U = u3 b u v in
+  let S = subm u U in
+  let V = v3 b u v in
+  let o3 : on_curve b U V = dbl-on inverts b u v o M.0 nv o.0 in
+  let ll : C p (((2 * b) * v) * l) (((3 * (u * u)) + ((2 * curve_a) * u)) + 1) =
+    two-bv inverts b u v M.0 nv in
+  let k : C p (U + (curve_a + (u + u))) (b * (l * l)) = u3-plus b u v in
+  let uu : C p (b * (l * l)) ((U + curve_a) + (2 * u)) = dbl-u U u (b * (l * l)) k in
+  let ss : C p (S + U) u = sub-c u U in
+  let vv : C p (V + v) (l * S) = sub-c (mulm l S) v ∙ mulm-c l S in
+  let n2bv : ¬ (((2 * b) * v) % p ≡ 0) = nz-mul inverts (2 * b) v (nz-mul inverts 2 b nz-two M.0) nv in
+  let x1 = px b (affine u v) in
+  let y1 = py c (affine u v) in
+  ( hom-dbl-x curve_a b c a d u v x1 y1 l S U V (px b (affine U V))
+      (curve-c b u v o) M.1 M.3 M.4 (hx b u v) (hy b c a d s M u v o) ll uu ss vv (hx b U V)
+      (fq-nz U) (fq-nz u) (yc-nz b c a d s M u v o) M.0 n2bv
+  , hom-dbl-y curve_a b c a d u v x1 y1 l S U V (py c (affine U V))
+      (curve-c b u v o) M.1 M.3 M.4 (hx b u v) (hy b c a d s M u v o) ll uu ss vv
+      (hy b c a d s M U V o3)
+      (yc-nz b c a d s M U V o3) (fq-nz u) (yc-nz b c a d s M u v o) M.0 n2bv )
+
+-- The point of order 2: v = 0 forces u = 0, and phi (0, 0) + phi (0, 0) = (0, 1).
+hom-ord2 : (b c a d s : ℕ) → Model b c a d s → (u v : ℕ) → on_curve b u v → v % p ≡ 0 →
+    HomTo b c a d (affine u v) (affine u v) infinity
+hom-ord2 b c a d s M u v o v0 =
+  let uz : C p (fq u * u) (fq u * 0) = u0-of curve_a b u v (curve-c b u v o) v0 in
+  let u0 : C p u 0 = cancel-l (fq u) (fq-nz u) uz in
+  let x1 = px b (affine u v) in
+  let y1 = py c (affine u v) in
+  ( ord2-x curve_a b c a d u v x1 y1 M.1 (hx b u v) (hy b c a d s M u v o) v0 u0
+      (fq-nz u) (yc-nz b c a d s M u v o)
+  , ord2-y curve_a b c a d u v x1 y1 M.1 (hx b u v) (hy b c a d s M u v o) v0 u0
+      (fq-nz u) (yc-nz b c a d s M u v o) )
+
+-- Opposite points: the same u and different v, so v2 = -v1, and the sum is (0, 1).
+hom-opp : (b c a d s : ℕ) → Model b c a d s → (u v1 v2 : ℕ) →
+    on_curve b u v1 → on_curve b u v2 → ¬ (v1 % p ≡ v2 % p) →
+    HomTo b c a d (affine u v1) (affine u v2) infinity
+hom-opp b c a d s M u v1 v2 o1 o2 dv =
+  let k = opp-v curve_a b u v1 v2 (curve-c b u v1 o1) (curve-c b u v2 o2) in
+  let l1 : v1 < p = o1.1 in
+  let l2 : v2 < p = o2.1 in
+  let nd : ¬ ((v1 + ((p - 1) * v2)) % p ≡ 0) = λ z. dv (same-v v1 v2 l1 l2 z) in
+  let nv : C p (v1 + v2) 0 = cancel-l (v1 + ((p - 1) * v2)) nd (cancel-l b M.0 k) in
+  let x1 = px b (affine u v1) in
+  let y1 = py c (affine u v1) in
+  let x2 = px b (affine u v2) in
+  let y2 = py c (affine u v2) in
+  ( opp-x curve_a b c a d u v1 v2 x1 y1 x2 y2 (curve-c b u v1 o1) M.1 M.3 M.4
+      (hx b u v1) (hy b c a d s M u v1 o1) (hx b u v2) (hy b c a d s M u v2 o2) nv
+      (fq-nz u) (yc-nz b c a d s M u v1 o1)
+  , opp-y curve_a b c a d u v1 v2 x1 y1 x2 y2 (curve-c b u v1 o1) M.1 M.3 M.4
+      (hx b u v1) (hy b c a d s M u v1 o1) (hx b u v2) (hy b c a d s M u v2 o2) nv
+      (fq-nz u) (yc-nz b c a d s M u v1 o1) M.0 )
+
+hom-self : (b c a d s : ℕ) → Model b c a d s → (u v : ℕ) → on_curve b u v →
+    HomTo b c a d (affine u v) (affine u v) (add b (affine u v) (affine u v))
+hom-self b c a d s M u v o =
+  let ad : add b (affine u v) (affine u v) ≡ double b (affine u v) = add-self b (affine u v) in
+  elim (dec (v % p) 0) [
+    | inl z ↦
+        subst (HomTo b c a d (affine u v) (affine u v))
+          (sym (ad ∙ double-inf b u v ((eqb-eq-true_iff (v % p) 0).1 z)))
+          (hom-ord2 b c a d s M u v o z)
+    | inr nv ↦
+        subst (HomTo b c a d (affine u v) (affine u v))
+          (sym (ad ∙ double-aff b u v o.0 nv))
+          (hom-dbl b c a d s M u v o nv) ]
+
+hom-same : (b c a d s : ℕ) → Model b c a d s → (u v1 v2 : ℕ) →
+    on_curve b u v1 → on_curve b u v2 →
+    HomTo b c a d (affine u v1) (affine u v2) (add b (affine u v1) (affine u v2))
+hom-same b c a d s M u v1 v2 o1 o2 =
+  elim (dec (v1 % p) (v2 % p)) [
+    | inl sv ↦
+        let ev : v1 ≡ v2 = mod-eq o1.1 o2.1 sv in
+        subst (λ w. HomTo b c a d (affine u v1) (affine u w) (add b (affine u v1) (affine u w)))
+          ev (hom-self b c a d s M u v1 o1)
+    | inr dv ↦
+        subst (HomTo b c a d (affine u v1) (affine u v2))
+          (sym (add-opp b u v1 u v2 refl dv))
+          (hom-opp b c a d s M u v1 v2 o1 o2 dv) ]
+
+-- phi turns the chord-tangent sum into the Edwards sum.
+pub hom : (b c a d s : ℕ) → Model b c a d s → (q r : Point) → OnC b q → OnC b r →
+    HomTo b c a d q r (add b q r)
+hom b c a d s M infinity r oq or = (e-id-l-x a d (px b r) (py c r), e-id-l-y a d (px b r) (py c r))
+hom b c a d s M (affine u1 v1) infinity oq or =
+  ( e-id-r-x a d (px b (affine u1 v1)) (py c (affine u1 v1))
+  , e-id-r-y a d (px b (affine u1 v1)) (py c (affine u1 v1)) )
+hom b c a d s M (affine u1 v1) (affine u2 v2) oq or =
+  elim (dec (u1 % p) (u2 % p)) [
+    | inl su ↦
+        let eu : u1 ≡ u2 = mod-eq oq.0 or.0 su in
+        subst (λ w. HomTo b c a d (affine u1 v1) (affine w v2) (add b (affine u1 v1) (affine w v2)))
+          eu (hom-same b c a d s M u1 v1 v2 oq (subst (λ w. on_curve b w v2) (sym eu) or))
+    | inr du ↦
+        subst (HomTo b c a d (affine u1 v1) (affine u2 v2))
+          (sym (add-chord b u1 v1 u2 v2 du))
+          (hom-chord b c a d s M u1 v1 u2 v2 oq or du) ]
+
+-- phi (u, v) never has y = 1, the y of phi (infinity).
+y-ne : (b c a d s : ℕ) → Model b c a d s → (u v : ℕ) → on_curve b u v →
+    ¬ (py c (affine u v) ≡ 1)
+y-ne b c a d s M u v o e =
+  let h : C p (py c (affine u v) * (u + c)) (u + ((p - 1) * c)) = hy b c a d s M u v o in
+  let h1 : C p (1 * (u + c)) (u + ((p - 1) * c)) =
+    subst (λ y. C p (y * (u + c)) (u + ((p - 1) * c))) e h in
+  let two : C p (2 * c) 0 = two-c u c h1 in
+  M.2 two
+
+-- phi is injective on the curve.
+pub inj : (b c a d s : ℕ) → Model b c a d s → (q r : Point) → OnC b q → OnC b r →
+    px b q ≡ px b r → py c q ≡ py c r → q ≡ r
+inj b c a d s M infinity infinity oq or ex ey = refl
+inj b c a d s M infinity (affine u v) oq or ex ey = absurd (y-ne b c a d s M u v or (sym ey))
+inj b c a d s M (affine u v) infinity oq or ex ey = absurd (y-ne b c a d s M u v oq ey)
+inj b c a d s M (affine u1 v1) (affine u2 v2) oq or ex ey =
+  let y = py c (affine u1 v1) in
+  let h1 : C p (y * (u1 + c)) (u1 + ((p - 1) * c)) = hy b c a d s M u1 v1 oq in
+  let h2 : C p (y * (u2 + c)) (u2 + ((p - 1) * c)) =
+    subst (λ w. C p (w * (u2 + c)) (u2 + ((p - 1) * c))) (sym ey) (hy b c a d s M u2 v2 or) in
+  let yl : y < p = py-lt c (affine u1 v1) in
+  let ny : ¬ ((y + (p - 1)) % p ≡ 0) = λ z.
+    let one : y ≡ 1 = one-of y yl z in y-ne b c a d s M u1 v1 oq one in
+  let eu : u1 ≡ u2 = eq-of-c oq.0 or.0 (cancel-l (y + (p - 1)) ny (inj-u c u1 u2 y h1 h2)) in
+  let x = px b (affine u1 v1) in
+  let g1 : C p (x * fq u1) (b * v1) = hx b u1 v1 in
+  let g2 : C p (x * fq u1) (b * v2) =
+    subst (λ w. C p (x * fq w) (b * v2)) (sym eu)
+      (subst (λ w. C p (w * fq u2) (b * v2)) (sym ex) (hx b u2 v2)) in
+  let ev : v1 ≡ v2 = eq-of-c oq.1 or.1 (cancel-l b M.0 (sym g1 ∙ g2)) in
+  ap (λ w. affine w v1) eu ∙ ap (λ w. affine u2 w) ev
+
+-- So the chord-tangent law is associative wherever such a model exists.
+pub assoc-of : (b c a d s : ℕ) → Model b c a d s → Assoc b
+assoc-of b c a d s M q r t oq or ot =
+  let qr = add b q r in
+  let rt = add b r t in
+  let L = add b qr t in
+  let R = add b q rt in
+  let oqr : OnC b qr = onC-add inverts b M.0 q r oq or in
+  let ort : OnC b rt = onC-add inverts b M.0 r t or ot in
+  let oL : OnC b L = onC-add inverts b M.0 qr t oqr ot in
+  let oR : OnC b R = onC-add inverts b M.0 q rt oq ort in
+  let e = e-assoc a d s M.5 M.6
+    (px b q) (py c q) (px b r) (py c r) (px b t) (py c t) (px b qr) (py c qr) (px b L) (py c L)
+    (px b rt) (py c rt) (px b R) (py c R)
+    (on-edwards b c a d s M q oq) (on-edwards b c a d s M r or) (on-edwards b c a d s M t ot)
+    (on-edwards b c a d s M qr oqr) (on-edwards b c a d s M rt ort)
+    (hom b c a d s M q r oq or) (hom b c a d s M qr t oqr ot)
+    (hom b c a d s M r t or ot) (hom b c a d s M q rt oq ort) in
+  inj b c a d s M L R oL oR (eq-of-c (px-lt b L) (px-lt b R) e.0) (eq-of-c (py-lt c L) (py-lt c R) e.1)
+
+-- The curve: B = 1, c = 1, a = A + 2 (a square), d = A - 2.
+pub model-curve :
+    Model curve_b 1 486664 486660
+      48802004052532134862652268456126542835229456083994414501085850622543968879637
+model-curve =
+  ( nz-one, refl, omega, refl, refl, refl, nonsq 486660 omega refl
+  , nonsq (curve_b * (curve_a + ((p - 2) * 1))) omega refl )
+
+-- The twist: B = 2, c = -1, a = (A - 2) / 2 (a square), d = (A + 2) / 2.
+pub model-twist :
+    Model twist_b (p - 1) 243330 243332
+      51433253462520500264212897900760618405213415304451317506555883227270826074491
+model-twist =
+  ( nz-two, refl, omega, refl, refl, refl, nonsq 243332 omega refl
+  , nonsq (twist_b * (curve_a + ((p - 2) * (p - 1)))) omega refl )
+
+pub assoc-curve : Assoc curve_b
+assoc-curve =
+  assoc-of curve_b 1 486664 486660
+    48802004052532134862652268456126542835229456083994414501085850622543968879637 model-curve
+
+pub assoc-twist : Assoc twist_b
+assoc-twist =
+  assoc-of twist_b (p - 1) 243330 243332
+    51433253462520500264212897900760618405213415304451317506555883227270826074491 model-twist
