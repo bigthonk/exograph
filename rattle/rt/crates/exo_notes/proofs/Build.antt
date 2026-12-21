@@ -7,7 +7,7 @@ from RattleGenerated.Prelude use None, [], false, inl, inr, ◌≡◌
 from std.List use append_assoc, append-nil, map, map-append
 from std.Path use subst
 from Rattle.exo_notes_rt.specs.Build use
-    link_rows, note_rels, obs_rows, obs_shape, rel_rows
+    link_rows, note_rels, obs_rows, rel_rows
 from native.List use drop_of_length-le, get_elem?-eq-get_or, get_or
 from Rattle.exo_notes_rt.crate.proofs.Writes {𝓁} use get_or_past
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -123,10 +123,19 @@ build-obs_rows-loop-i-preserved known =
             let gone = get_or_past known.args.closes.now i [] (rw way.in-None-get.is at known.get-2.ensures.value) in
             grind (way.closed-is, known.new-open.ensures.value, gone)
       ] in
+    let ids : known.match-get-3.value.now ≡ get_or known.args.obs_authors.now i [] =
+      elim known.match-get-3.branch [
+        | inl way ↦
+            grind (way.value-is, way.deref-ids.ensures.value, way.in-Some-get-2.is, known.get-3.ensures.value,
+                   get_elem?-eq-get_or)
+        | inr way ↦
+            let gone = get_or_past known.args.obs_authors.now i [] (rw way.in-None-get-2.is at known.get-3.ensures.value) in
+            grind (way.value-is, way.deref-ids-in-None.ensures.value, known.new-no_ids.ensures.value, gone)
+      ] in
     ( omega (inv.0, known.loop-i-test.is, known.len.ensures.value, known.i.is)
-    , grind (inv.1, at, same, slots, closed, known.append.ensures.elements, known.i.is,
+    , grind (inv.1, at, same, slots, closed, ids, known.append.ensures.elements, known.i.is,
              known.note_obs-rows.ensures.value, known.deref.ensures.value,
-             append_assoc, map-append) )
+             append_assoc) )
 
 pub build-obs_rows-returns : build-obs_rows-returns-goal
 build-obs_rows-returns known rows same =
@@ -134,7 +143,8 @@ build-obs_rows-returns known rows same =
     let gone = drop_of_length-le known.args.notes.now {i = known.loop-i.i}
         (omega (inv.0, known.loop-i-test.is, known.len.ensures.value)) in
     let e : known.loop-i.out ≡ rows = cc same in
-    subst (λ r. map obs_shape r ≡ obs_rows 0 known.args.notes.now known.args.written.now known.args.entries.now known.args.closes.now) e
+    subst (λ r. r ≡ obs_rows 0 known.args.notes.now known.args.written.now known.args.entries.now known.args.closes.now
+        known.args.obs_authors.now) e
         (grind (inv.1, gone, append-nil))
 
 pub build-note_rels-loop-k-preserved : build-note_rels-loop-k-preserved-goal

@@ -5,9 +5,10 @@ from RattleGenerated.Prelude use List, [], cond, true, ℕ, ◌+◌, ◌++◌, �
 from native.List use drop, length, take
 from std.List use map
 from Rattle.exo_notes_rt.specs.Build use
-    link_rows, note_links, note_obs, note_rels, note_rows, obs_rows, obs_shape, oversize_rows,
+    link_rows, note_links, note_obs, note_rels, note_rows, obs_rows, oversize_rows,
     rel_rows
 use Rattle.exo_notes_rt.specs.Build as pass
+use Rattle.exo_notes_rt.specs.Authors as au
 from Rattle.std.specs.Collections.BTree use entries, values
 use Rattle.exo_notes_rt.specs.Writes as wr
 use Rattle.exo_notes_rt.specs.Resolve as rs
@@ -47,16 +48,16 @@ build-oversize_rows = record {
 abbrev pub build-note_obs : given.build-note_obs-given
 build-note_obs = record {
   loop-k = λ now. (now.k ≤ length now.observations.now)
-      × (map obs_shape now.out ++ note_obs now.note (drop now.k now.observations.now) now.slots.now now.entries.now now.closed.now
-          ≡ note_obs now.note now.observations.now now.slots.now now.entries.now now.closed.now);
+      × (now.out ++ note_obs now.note now.k now.ids.now (drop now.k now.observations.now) now.slots.now now.entries.now now.closed.now
+          ≡ note_obs now.note 0 now.ids.now now.observations.now now.slots.now now.entries.now now.closed.now);
   loop-k-measure = λ now. length now.observations - now.k;
 }
 
 abbrev pub build-obs_rows : given.build-obs_rows-given
 build-obs_rows = record {
   loop-i = λ now. (now.i ≤ length now.notes.now)
-      × (map obs_shape now.out ++ obs_rows now.i (drop now.i now.notes.now) now.written.now now.entries.now now.closes.now
-          ≡ obs_rows 0 now.notes.now now.written.now now.entries.now now.closes.now);
+      × (now.out ++ obs_rows now.i (drop now.i now.notes.now) now.written.now now.entries.now now.closes.now now.obs_authors.now
+          ≡ obs_rows 0 now.notes.now now.written.now now.entries.now now.closes.now now.obs_authors.now);
   loop-i-measure = λ now. length now.notes - now.i;
 }
 
@@ -83,6 +84,53 @@ build-all_closes = record {
       × (pass.closes_from (drop now.i now.notes.now) now.targets.now now.i now.closes
           ≡ pass.closes_of now.notes.now now.targets.now);
   loop-i-measure = λ now. length now.notes - now.i;
+}
+
+abbrev pub build-chain_text : given.build-chain_text-given
+build-chain_text = record {
+  loop-k = λ now. (now.k ≤ length now.chain.now)
+      × (now.out ++ au.chain_from now.k (drop now.k now.chain.now) ≡ au.chain_text now.chain.now);
+  loop-k-measure = λ now. length now.chain - now.k;
+}
+
+abbrev pub build-position_of : given.build-position_of-given
+build-position_of = record {
+  loop-i = λ now. (now.i ≤ length now.list.now)
+      × (au.find_from now.i (drop now.i now.list.now) now.author.now ≡ au.find_from 0 now.list.now now.author.now);
+  loop-i-measure = λ now. length now.list - now.i;
+}
+
+abbrev pub build-place_lines : given.build-place_lines-given
+build-place_lines = record {
+  loop-k = λ now. (now.k ≤ length now.observations.now)
+      × (au.lines_placed now.config.now now.records.now now.note_author.now (drop now.k now.observations.now)
+            now.authors.old now.ids
+          ≡ au.lines_placed now.config.now now.records.now now.note_author.now now.observations.now
+            now.authors-initial.old []);
+  loop-k-measure = λ now. length now.observations - now.k;
+}
+
+abbrev pub build-collect_authors : given.build-collect_authors-given
+build-collect_authors = record {
+  loop-i = λ now. (now.i ≤ length now.notes.now)
+      × (au.collect_from now.config.now now.records.now (drop now.i now.notes.now) now.authors now.obs_authors
+          ≡ au.collect now.config.now now.records.now now.notes.now);
+  loop-i-measure = λ now. length now.notes - now.i;
+}
+
+abbrev pub build-shadow_rows : given.build-shadow_rows-given
+build-shadow_rows = record {
+  loop-k = λ now. (now.k ≤ length now.list.now)
+      × (now.out ++ au.shadow_rows now.vault.now now.k (drop now.k now.list.now)
+          ≡ au.shadow_rows now.vault.now 0 now.list.now);
+  loop-k-measure = λ now. length now.list - now.k;
+}
+
+abbrev pub build-author_rows : given.build-author_rows-given
+build-author_rows = record {
+  loop-id = λ now. (now.id-iterator.len ≡ length now.id-iterator.left)
+      × (now.out ++ au.rows_from now.vault.now now.authors.now.shadows now.id-iterator.left
+          ≡ au.author_rows now.vault.now now.authors.now);
 }
 
 abbrev pub build-note_rels : given.build-note_rels-given

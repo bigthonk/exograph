@@ -29,6 +29,7 @@ use crate::tables::{TAuthor, TLink, TNote, TObs, TRead, TRel, TVault, TWrite, Ta
 ghost { use Rattle.exo_notes_rt.specs.Build as pass };
 ghost { use Rattle.exo_notes_rt.specs.Writes as wr };
 ghost { use Rattle.exo_notes_rt.specs.Resolve as rs };
+ghost { use Rattle.exo_notes_rt.specs.Authors as au };
 ghost { from Rattle.core.specs.Text.Str use is_utf8 };
 ghost { from Rattle.exo_notes_rt.specs.Drift use lines_of };
 ghost { from std.List use map };
@@ -333,7 +334,9 @@ fn provenance_of(provenance: exo_vault_rt::Provenance) -> Provenance
 }
 
 #[total]
-fn kind_of(kind: exo_write_rt::AuthorKind) -> AuthorKind {
+fn kind_of(kind: exo_write_rt::AuthorKind) -> AuthorKind
+    ensures { result ≡ au.kind_code kind }
+{
     match kind {
         exo_write_rt::AuthorKind::Human => AuthorKind::Human,
         exo_write_rt::AuthorKind::Ai => AuthorKind::Ai,
@@ -343,7 +346,9 @@ fn kind_of(kind: exo_write_rt::AuthorKind) -> AuthorKind {
 }
 
 #[total]
-fn trust_of(trust: &Option<exo_write_rt::Trust>) -> Option<Trust> {
+fn trust_of(trust: &Option<exo_write_rt::Trust>) -> Option<Trust>
+    ensures { result ≡ au.trust_code trust.now }
+{
     match trust {
         Some(exo_write_rt::Trust::Configured) => Some(Trust::Configured),
         Some(exo_write_rt::Trust::ClientReported) => Some(Trust::ClientReported),
@@ -352,7 +357,9 @@ fn trust_of(trust: &Option<exo_write_rt::Trust>) -> Option<Trust> {
 }
 
 #[total]
-fn identity_of(trust: exo_access_rt::IdentityTrust) -> IdentityTrust {
+fn identity_of(trust: exo_access_rt::IdentityTrust) -> IdentityTrust
+    ensures { result ≡ au.identity_code trust }
+{
     match trust {
         exo_access_rt::IdentityTrust::Credential => IdentityTrust::Credential,
         exo_access_rt::IdentityTrust::Local => IdentityTrust::Local,
@@ -360,7 +367,9 @@ fn identity_of(trust: exo_access_rt::IdentityTrust) -> IdentityTrust {
 }
 
 #[total]
-fn origin_of(origin: exo_write_rt::AuthorOrigin) -> AuthorOrigin {
+fn origin_of(origin: exo_write_rt::AuthorOrigin) -> AuthorOrigin
+    ensures { result ≡ au.origin_code origin }
+{
     match origin {
         exo_write_rt::AuthorOrigin::Record => AuthorOrigin::Record,
         exo_write_rt::AuthorOrigin::Implicit => AuthorOrigin::Implicit,
@@ -370,7 +379,9 @@ fn origin_of(origin: exo_write_rt::AuthorOrigin) -> AuthorOrigin {
 /// The implicit author of a name, unless a record has the very same fields and so the
 /// same id: then the record is the author.
 #[total]
-fn implicit_or_record(config: &Config, records: &BTreeMap<String, Author>, name: &str) -> Author {
+fn implicit_or_record(config: &Config, records: &BTreeMap<String, Author>, name: &str) -> Author
+    ensures { result ≡ au.implicit_or_record config.now records.now name.now }
+{
     let implicit = implicit_author(config, name);
     match records.get(&implicit.id) {
         Some(record) => {
@@ -384,14 +395,19 @@ fn implicit_or_record(config: &Config, records: &BTreeMap<String, Author>, name:
     }
 }
 
-/// The author a line resolves to (contract 4.2).
+/// The author a line resolves to (contract 4.2): of a stamped line, the record its
+/// stamp names if the record's actor has the stamp's name, else the implicit author of
+/// the stamp's name; of a line without a stamp, the implicit author of the note's
+/// author, or of `unknown`.
 #[total]
 pub fn line_author(
     config: &Config,
     records: &BTreeMap<String, Author>,
-    stamp: Option<&Stamp>,
-    note_author: Option<&str>,
-) -> Author {
+    stamp: &Option<Stamp>,
+    note_author: &Option<String>,
+) -> Author
+    ensures { result ≡ au.line_author config.now records.now stamp.now note_author.now }
+{
     match stamp {
         Some(stamp) => {
             if let Some(id) = &stamp.author_id {
@@ -405,7 +421,7 @@ pub fn line_author(
         }
         None => {
             let name = match note_author {
-                Some(name) => name,
+                Some(name) => name.as_str(),
                 None => UNKNOWN,
             };
             implicit_or_record(config, records, name)
@@ -585,15 +601,35 @@ pub fn possible_writes(entries: &[Entry], resolver: &Resolver, sums: &[String]) 
     out
 }
 
+/// The identities of a chain joined with ` > `, as `[String]::join(" > ")` joins them.
 #[total]
-fn author_row(vault: &str, author: &Author, shadow: u8) -> TAuthor {
+fn chain_text(chain: &[String]) -> String
+    ensures { result ≡ au.chain_text chain.now }
+{
+    let mut out = String::new();
+    let mut k = 0usize;
+    while k < chain.len() {
+        if k > 0 {
+            out.push_str(" > ");
+        }
+        out.push_str(&chain[k]);
+        k += 1;
+    }
+    out
+}
+
+/// The `author` row of `author`, numbered `shadow` among the authors with its id.
+#[total]
+fn author_row(vault: &str, author: &Author, shadow: u8) -> TAuthor
+    ensures { result ≡ au.author_row vault.now author.now shadow }
+{
     TAuthor {
         vault: bytes_of(vault),
         id: bytes_of(&author.id),
         shadow,
         kind: kind_of(author.kind),
         actor: bytes_of(&author.actor),
-        chain: bytes_of(&author.chain.join(" > ")),
+        chain: bytes_of(&chain_text(&author.chain)),
         owners: bytes_of(&owners_line(&author.chain, &author.owners)),
         identity_trust: identity_of(author.identity_trust),
         model: opt_bytes(&author.model),
@@ -604,17 +640,38 @@ fn author_row(vault: &str, author: &Author, shadow: u8) -> TAuthor {
     }
 }
 
-/// The authors of one vault as the pass collects them.
+/// The authors of one vault as the pass collects them: a row per id, and of each id the
+/// other authors with it (its shadows), in the order they were met.
 #[derive(Drop)]
 struct Authors {
     rows: BTreeMap<String, Author>,
     shadows: BTreeMap<String, Vec<Author>>,
 }
 
+/// The place of the first author of `list` that is `author`, if there is one.
+#[total]
+fn position_of(list: &[Author], author: &Author) -> Option<usize>
+    ensures { result ≡ au.find_from 0 list.now author.now }
+{
+    let mut i = 0usize;
+    while i < list.len() {
+        if same_author(&list[i], author) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 impl Authors {
-    /// Records the author of a line or a note, and says which row of its id it is.
+    /// Records the author of a line, and says which row of its id it is: 0 for the row
+    /// (a new id, or the author of the row), else its shadow's number from 1. The twin
+    /// first puts an empty list of shadows in for the id; this takes the id's list out
+    /// and puts it back, which leaves the same map.
     #[total]
-    fn place(&mut self, author: Author) -> Result<u8, BuildError> {
+    fn place(&mut self, author: Author) -> Result<u8, BuildError>
+        ensures { (n : _) → result ≡ Ok n → (self.new, n) ≡ au.place self.old author }
+    {
         match self.rows.get(&author.id) {
             None => {
                 self.rows.insert(author.id.clone(), author);
@@ -625,25 +682,24 @@ impl Authors {
                     return Ok(0);
                 }
                 let id = author.id.clone();
-                if self.shadows.get(&id).is_none() {
-                    self.shadows.insert(id.clone(), Vec::new());
-                }
-                match self.shadows.get_mut(&id) {
-                    Some(list) => {
-                        for (i, known) in list.iter().enumerate() {
-                            if same_author(known, &author) {
-                                return shadow_no(i, &id);
-                            }
-                        }
+                let mut list = match self.shadows.remove(&id) {
+                    Some(list) => list,
+                    None => Vec::new(),
+                };
+                let result = match position_of(&list, &author) {
+                    Some(i) => shadow_no(i, &id),
+                    None => {
                         if list.len() >= 255 {
-                            return Err(BuildError::TooManyShadows(id));
+                            Err(BuildError::TooManyShadows(String::from(id.as_str())))
+                        } else {
+                            let n = list.len();
+                            list.push(author);
+                            shadow_no(n, &id)
                         }
-                        let n = list.len();
-                        list.push(author);
-                        shadow_no(n, &id)
                     }
-                    None => Ok(0),
-                }
+                };
+                self.shadows.insert(id, list);
+                result
             }
         }
     }
@@ -655,12 +711,113 @@ impl Authors {
 #[total]
 fn shadow_no(i: usize, id: &str) -> Result<u8, BuildError>
     ensures { i < 255 → result ≡ Ok (i + 1) }
+    ensures number { (n : _) → result ≡ Ok n → n ≡ i + 1 }
 {
     if i >= 255 {
         Err(BuildError::TooManyShadows(String::from(id)))
     } else {
         Ok(i as u8 + 1)
     }
+}
+
+/// The note's author, if it has one, goes in as the row of its id, unless the id has
+/// a row.
+#[total]
+fn note_author_in(authors: &mut Authors, config: &Config, records: &BTreeMap<String, Author>, name: &Option<String>)
+    ensures { authors.new ≡ au.note_authored config.now records.now name.now authors.old }
+{
+    if let Some(name) = name {
+        let author = implicit_or_record(config, records, name);
+        if !authors.rows.contains_key(&author.id) {
+            authors.rows.insert(author.id.clone(), author);
+        }
+    }
+}
+
+/// The authors of a note's lines, placed in turn: the id and number of each.
+#[total]
+fn place_lines(
+    authors: &mut Authors,
+    config: &Config,
+    records: &BTreeMap<String, Author>,
+    note_author: &Option<String>,
+    observations: &[Observation],
+) -> Result<Vec<(String, u8)>, BuildError>
+    ensures {
+        (ids : _) → result ≡ Ok ids
+        → (authors.new, ids) ≡ au.lines_placed config.now records.now note_author.now observations.now authors.old []
+    }
+{
+    let mut ids: Vec<(String, u8)> = Vec::with_capacity(observations.len());
+    let mut k = 0usize;
+    while k < observations.len() {
+        let author = line_author(config, records, &observations[k].stamp, note_author);
+        let id = author.id.clone();
+        let shadow = authors.place(author)?;
+        ids.push((id, shadow));
+        k += 1;
+    }
+    Ok(ids)
+}
+
+/// The authors of the vault: its records, then note by note the note's author and its
+/// lines' authors. And of each note, of each line, the id and number of its author.
+#[total]
+fn collect_authors(
+    config: &Config,
+    records: &BTreeMap<String, Author>,
+    notes: &[NoteRef<'_>],
+) -> Result<(Authors, Vec<Vec<(String, u8)>>), BuildError>
+    ensures { (r : _) → result ≡ Ok r → r ≡ au.collect config.now records.now notes.now }
+{
+    let mut authors = Authors {
+        rows: records.clone(),
+        shadows: BTreeMap::new(),
+    };
+    let mut obs_authors: Vec<Vec<(String, u8)>> = Vec::with_capacity(notes.len());
+    let mut i = 0usize;
+    while i < notes.len() {
+        let parsed = &notes[i].doc.parsed;
+        note_author_in(&mut authors, config, records, &parsed.author);
+        let ids = place_lines(&mut authors, config, records, &parsed.author, &parsed.observations)?;
+        obs_authors.push(ids);
+        i += 1;
+    }
+    Ok((authors, obs_authors))
+}
+
+/// The `author` rows of the shadows of id `id`, numbered from 1.
+#[total]
+fn shadow_rows(vault: &str, id: &str, list: &[Author]) -> Result<Vec<TAuthor>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → rows ≡ au.shadow_rows vault.now 0 list.now }
+{
+    let mut out: Vec<TAuthor> = Vec::with_capacity(list.len());
+    let mut k = 0usize;
+    while k < list.len() {
+        let shadow = shadow_no(k, id)?;
+        out.push(author_row(vault, &list[k], shadow));
+        k += 1;
+    }
+    Ok(out)
+}
+
+/// The `author` rows: id by id in key order, the row of the id, then its shadows'.
+#[total]
+fn author_rows(vault: &str, authors: &Authors) -> Result<Vec<TAuthor>, BuildError>
+    ensures { (rows : _) → result ≡ Ok rows → rows ≡ au.author_rows vault.now authors.now }
+{
+    let none: Vec<Author> = Vec::new();
+    let mut out: Vec<TAuthor> = Vec::new();
+    for (id, author) in authors.rows.iter() {
+        out.push(author_row(vault, author, 0));
+        let list: &[Author] = match authors.shadows.get(id) {
+            Some(list) => list,
+            None => &none,
+        };
+        let mut rows = shadow_rows(vault, id, list)?;
+        out.append(&mut rows);
+    }
+    Ok(out)
 }
 
 /// The text of a line without the whitespace it ends with.
@@ -1143,9 +1300,14 @@ fn vault_pass(
         (trim : _) → rs.TrimLaw trim → (trim_end : _) → rs.TrimEndLaw trim_end
         → wr.lines_text log.now.entries notes.now ≡ true
         → (rows : _) → result ≡ Ok rows
-        → map pass.obs_shape rows.tables.obs
+        → rows.tables.obs
             ≡ pass.obs_rows 0 notes.now (wr.claims trim_end (wr.has_record log.now.records) notes.now log.now)
                 log.now.entries (pass.closes_of notes.now (wr.targets trim notes.now))
+                (au.collect config.now log.now.records notes.now).1
+    }
+    ensures authors {
+        (rows : _) → result ≡ Ok rows
+        → rows.tables.authors ≡ au.author_rows vault.now (au.collect config.now log.now.records notes.now).0
     }
     ensures ignored {
         (trim_end : _) → rs.TrimEndLaw trim_end → wr.lines_text log.now.entries notes.now ≡ true
@@ -1171,11 +1333,6 @@ fn vault_pass(
         → rows.tables.rels ≡ pass.rel_rows 0 notes.now (wr.targets trim notes.now)
     }
 {
-    let mut docs: Vec<&NoteDoc> = Vec::with_capacity(notes.len());
-    for n in notes {
-        docs.push(n.doc);
-    }
-
     // Which writes land, and which lines of the notes each put there.
     let resolver = resolver_of(notes);
     let sums = sums_of(notes);
@@ -1186,31 +1343,7 @@ fn vault_pass(
     let order = write_order(&log.entries, &landed);
 
     // Authors of notes and lines.
-    let mut authors = Authors {
-        rows: log.records.clone(),
-        shadows: BTreeMap::new(),
-    };
-    let mut obs_authors: Vec<Vec<(String, u8)>> = Vec::with_capacity(docs.len());
-    for doc in &docs {
-        if let Some(name) = &doc.parsed.author {
-            let author = implicit_or_record(config, &log.records, name);
-            if !authors.rows.contains_key(&author.id) {
-                authors.rows.insert(author.id.clone(), author);
-            }
-        }
-        let note_author: Option<&str> = match &doc.parsed.author {
-            Some(name) => Some(name.as_str()),
-            None => None,
-        };
-        let mut ids: Vec<(String, u8)> = Vec::with_capacity(doc.parsed.observations.len());
-        for obs in &doc.parsed.observations {
-            let author = line_author(config, &log.records, obs.stamp.as_ref(), note_author);
-            let id = author.id.clone();
-            let shadow = authors.place(author)?;
-            ids.push((id, shadow));
-        }
-        obs_authors.push(ids);
-    }
+    let (authors, obs_authors) = collect_authors(config, &log.records, notes)?;
 
     // Pointers, resolved; and from the superseding ones, where validity closes.
     let targets = all_targets(notes, &resolver);
@@ -1218,14 +1351,7 @@ fn vault_pass(
 
     // Rows.
     let mut t = Tables::empty();
-    for (id, author) in authors.rows.iter() {
-        t.authors.push(author_row(vault, author, 0));
-        if let Some(list) = authors.shadows.get(id) {
-            for (k, shadow) in list.iter().enumerate() {
-                t.authors.push(author_row(vault, shadow, shadow_no(k, id)?));
-            }
-        }
-    }
+    t.authors = author_rows(vault, &authors)?;
     t.writes = write_rows(vault, &log.entries, &order);
     t.reads = read_rows(vault, &log.entries, &order)?;
     t.notes = note_rows(vault, notes);
@@ -1355,21 +1481,20 @@ fn all_closes(notes: &[NoteRef<'_>], targets: &[Vec<(Option<usize>, bool)>]) -> 
     closes
 }
 
-/// The `obs` row of observation `k`, `obs`, of note `i`, numbered `note`: with the
-/// author `place` gave it, the end of its validity, and the write that put it there.
-/// The contract states every field but the author and shadow (`obs_shape`).
+/// The `obs` row of observation `k`, `obs`, of a note numbered `note`: with the id and
+/// number of its author (`ids`, from `Authors::place`), the end of its validity
+/// (`closed`), and the write that put it there.
 #[total]
 fn obs_of(
-    i: usize,
     note: u32,
     k: usize,
     obs: &Observation,
-    obs_authors: &[Vec<(String, u8)>],
+    ids: &[(String, u8)],
     closed: &BTreeMap<String, String>,
     slots: &[Option<usize>],
     entries: &[Entry],
 ) -> TObs
-    ensures { pass.obs_shape result ≡ pass.obs_row note obs.now slots.now entries.now closed.now }
+    ensures { result ≡ pass.obs_row note obs.now (au.author_in ids.now k) slots.now entries.now closed.now }
 {
     let valid_to = match effective_end(obs) {
         Some(day) => Some(day),
@@ -1378,11 +1503,8 @@ fn obs_of(
             None => None,
         },
     };
-    let (author_id, author_shadow) = match obs_authors.get(i) {
-        Some(ids) => match ids.get(k) {
-            Some(pair) => (pair.0.clone(), pair.1),
-            None => (String::new(), 0),
-        },
+    let (author_id, author_shadow) = match ids.get(k) {
+        Some(pair) => (pair.0.clone(), pair.1),
         None => (String::new(), 0),
     };
     TObs {
@@ -1430,23 +1552,23 @@ fn write_of(slots: &[Option<usize>], entries: &[Entry], line: u32) -> Option<Vec
     }
 }
 
-/// The `obs` rows of the observations of note `i`, numbered `note`, in order.
+/// The `obs` rows of the observations of the note numbered `note`, in order, with
+/// `ids` the id and number of each line's author.
 #[total]
 fn note_obs(
-    i: usize,
     note: u32,
     observations: &[Observation],
-    obs_authors: &[Vec<(String, u8)>],
+    ids: &[(String, u8)],
     closed: &BTreeMap<String, String>,
     slots: &[Option<usize>],
     entries: &[Entry],
 ) -> Vec<TObs>
-    ensures { map pass.obs_shape result ≡ pass.note_obs note observations.now slots.now entries.now closed.now }
+    ensures { result ≡ pass.note_obs note 0 ids.now observations.now slots.now entries.now closed.now }
 {
     let mut out: Vec<TObs> = Vec::with_capacity(observations.len());
     let mut k = 0usize;
     while k < observations.len() {
-        out.push(obs_of(i, note, k, &observations[k], obs_authors, closed, slots, entries));
+        out.push(obs_of(note, k, &observations[k], ids, closed, slots, entries));
         k += 1;
     }
     out
@@ -1463,11 +1585,12 @@ fn obs_rows(
 ) -> Result<Vec<TObs>, BuildError>
     ensures {
         (rows : _) → result ≡ Ok rows
-        → map pass.obs_shape rows ≡ pass.obs_rows 0 notes.now written.now entries.now closes.now
+        → rows ≡ pass.obs_rows 0 notes.now written.now entries.now closes.now obs_authors.now
     }
 {
     let none: Vec<Option<usize>> = Vec::new();
     let open: BTreeMap<String, String> = BTreeMap::new();
+    let no_ids: Vec<(String, u8)> = Vec::new();
     let mut out: Vec<TObs> = Vec::new();
     let mut i = 0usize;
     while i < notes.len() {
@@ -1480,7 +1603,11 @@ fn obs_rows(
             Some(closed) => closed,
             None => &open,
         };
-        let mut rows = note_obs(i, note, &notes[i].doc.parsed.observations, obs_authors, closed, slots, entries);
+        let ids: &[(String, u8)] = match obs_authors.get(i) {
+            Some(ids) => ids,
+            None => &no_ids,
+        };
+        let mut rows = note_obs(note, &notes[i].doc.parsed.observations, ids, closed, slots, entries);
         out.append(&mut rows);
         i += 1;
     }

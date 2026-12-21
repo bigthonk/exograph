@@ -1,0 +1,239 @@
+-- The authors of the vault pass (src/build.rt): which author each line and note has,
+-- how `Authors::place` numbers the authors that share an id, and the `author` rows.
+-- The models follow the code step by step, over std's `BTreeMap` model (`lookup`,
+-- `altered`) and `exo_write_rt`'s contracts (`ImplicitAuthor`, `same_fields`,
+-- `same_author`, `name_part`, `owners_text`).
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, false, true, ℕ, ◌+◌, ◌++◌, ◌∷◌
+from native.List use get_elem?, length
+from Rattle.core.specs.Traits.Cmp use text_cmp
+from Rattle.std.specs.Collections.BTree use BTreeMap, altered, entries, has, lookup
+from Rattle.exo_notes_rt.specs.Strings use list_eqb
+from Rattle.exo_notes_rt.types use build-Authors as Authors, build-NoteRef as NoteRef, tables-TAuthor as TAuthorOf
+from Rattle.exo_access_rt.types use identity-IdentityTrust as IdentityTrust
+from Rattle.exo_write_rt.types use
+    types-Author as Author, types-AuthorKind as AuthorKind, types-AuthorOrigin as AuthorOrigin,
+    types-Trust as Trust, store-Config as Config
+use Rattle.exo_write_rt.specs as ws
+use Rattle.exo_vault_rt.types as vt
+
+-- ---- Which author a name, a line or a note has
+
+-- The author records of a log, by id.
+abbrev pub Records : Type 0
+Records = BTreeMap (List ℕ) Author
+
+-- `implicit_author(config, name)`: the one author that `ImplicitAuthor` allows, field by
+-- field.
+abbrev pub implicit_of : Config → List ℕ → Author
+implicit_of config name = record {
+    id = ws.id_text (ws.v1_block (ws.kind_text (ws.implicit_kind config name)) config.principal name [] [] [] []);
+    kind = ws.implicit_kind config name;
+    actor = ws.implicit_actor config name;
+    chain = ws.implicit_actor config name ∷ [];
+    owners = [];
+    identity_trust = IdentityTrust.Local;
+    model = None;
+    model_trust = None;
+    harness = None;
+    harness_trust = None;
+    origin = AuthorOrigin.Implicit
+}
+
+-- The record with the implicit author's id, if it has the very same fields; else the
+-- implicit author.
+abbrev pub or_record : Author → Option Author → Author
+or_record imp None = imp
+or_record imp (Some r) = cond (ws.same_fields r imp) r imp
+
+-- `implicit_or_record`.
+abbrev pub implicit_or_record : Config → Records → List ℕ → Author
+implicit_or_record config records name =
+    or_record (implicit_of config name) (lookup (text_cmp (implicit_of config name).id) (entries records))
+
+-- `exo_write_rt::authors::UNKNOWN`: `unknown`.
+abbrev pub unknown : List ℕ
+unknown = 117 ∷ 110 ∷ 107 ∷ 110 ∷ 111 ∷ 119 ∷ 110 ∷ []
+
+abbrev pub name_or_unknown : Option (List ℕ) → List ℕ
+name_or_unknown None = unknown
+name_or_unknown (Some name) = name
+
+-- A stamp's record, if its actor's name is the stamp's name; else the implicit author
+-- of the name.
+abbrev pub by_record : Config → Records → List ℕ → Option Author → Author
+by_record config records name None = implicit_or_record config records name
+by_record config records name (Some r) =
+    cond (list_eqb (ws.name_part r.actor) name) r (implicit_or_record config records name)
+
+abbrev pub stamp_author : Config → Records → List ℕ → Option (List ℕ) → Author
+stamp_author config records name None = implicit_or_record config records name
+stamp_author config records name (Some id) = by_record config records name (lookup (text_cmp id) (entries records))
+
+-- `line_author` (contract 4.2): of a stamped line, the stamp's author; else the note's,
+-- else `unknown`'s.
+abbrev pub line_author : Config → Records → Option vt.model-Stamp → Option (List ℕ) → Author
+line_author config records None by = implicit_or_record config records (name_or_unknown by)
+line_author config records (Some s) by = stamp_author config records s.name s.author_id
+
+-- ---- `Authors::place`
+
+-- The shadows of an id: the other authors with that id, in the order they were met.
+abbrev pub Shadows : Type 0
+Shadows = BTreeMap (List ℕ) (List Author)
+
+-- `position_of`: the place of the first author of the list that is `a`.
+abbrev pub find_from : ℕ → List Author → Author → Option ℕ
+find_from i [] a = None
+find_from i (x ∷ rest) a = cond (ws.same_author x a) (Some i) (find_from (i + 1) rest a)
+
+abbrev pub list_of : Option (List Author) → List Author
+list_of None = []
+list_of (Some list) = list
+
+-- The shadows with the list of `id` taken out (`remove`) and put back as `list`.
+abbrev pub put_list : List ℕ → List Author → Shadows → Shadows
+put_list id list s = altered (text_cmp id) (Some (id, list)) (Some list) (altered (text_cmp id) None None s)
+
+-- The shadows after `a`, which differs from the row of its id, and its number: one past
+-- the place of the first shadow that is the same author, else a new last shadow.
+abbrev pub shadow_at : Shadows → Author → List Author → Option ℕ → Shadows × ℕ
+shadow_at s a list (Some i) = (put_list a.id list s, i + 1)
+shadow_at s a list None = (put_list a.id (list ++ [ a ]) s, length list + 1)
+
+abbrev pub shadow_place : Shadows → Author → Shadows × ℕ
+shadow_place s a =
+    shadow_at s a (list_of (lookup (text_cmp a.id) (entries s)))
+        (find_from 0 (list_of (lookup (text_cmp a.id) (entries s))) a)
+
+abbrev pub with_shadows : Authors → Shadows × ℕ → Authors × ℕ
+with_shadows st p = (record { rows = st.rows; shadows = p.0 }, p.1)
+
+-- What `place` makes of the authors, and the number it gives `a`: 0 for the row of
+-- its id (new, or the same author), else its shadow's number. Past 255 shadows `place`
+-- gives an error, so this says what an `Ok` gives.
+abbrev pub place_at : Authors → Author → Option Author → Authors × ℕ
+place_at st a None = (record { rows = altered (text_cmp a.id) (Some (a.id, a)) (Some a) st.rows; shadows = st.shadows }, 0)
+place_at st a (Some row) = cond (ws.same_author row a) (st, 0) (with_shadows st (shadow_place st.shadows a))
+
+abbrev pub place : Authors → Author → Authors × ℕ
+place st a = place_at st a (lookup (text_cmp a.id) (entries st.rows))
+
+-- ---- The authors of the notes and their lines
+
+-- The note's author goes in as a row of its id, unless the id has one.
+abbrev pub put_absent : BTreeMap (List ℕ) Author → Author → BTreeMap (List ℕ) Author
+put_absent rows a = cond (has (text_cmp a.id) rows) rows (altered (text_cmp a.id) (Some (a.id, a)) (Some a) rows)
+
+abbrev pub note_authored : Config → Records → Option (List ℕ) → Authors → Authors
+note_authored config records None st = st
+note_authored config records (Some name) st =
+    record { rows = put_absent st.rows (implicit_or_record config records name); shadows = st.shadows }
+
+-- Each line's author placed in turn, its id and number put after `ids`, in order.
+abbrev pub lines_placed :
+    Config → Records → Option (List ℕ) → List vt.model-Observation → Authors → List (List ℕ × ℕ)
+    → Authors × List (List ℕ × ℕ)
+lines_placed config records by [] st ids = (st, ids)
+lines_placed config records by (o ∷ rest) st ids =
+    lines_placed config records by rest (place st (line_author config records o.stamp by)).0
+        (ids ++ [ ((line_author config records o.stamp by).id, (place st (line_author config records o.stamp by)).1) ])
+
+-- `collect_authors`: note by note, the note's author, then its lines' authors.
+abbrev pub collect_from :
+    Config → Records → List NoteRef → Authors → List (List (List ℕ × ℕ))
+    → Authors × List (List (List ℕ × ℕ))
+collect_from config records [] st out = (st, out)
+collect_from config records (n ∷ ns) st out =
+    collect_from config records ns
+        (lines_placed config records n.doc.now.parsed.author n.doc.now.parsed.observations
+            (note_authored config records n.doc.now.parsed.author st) []).0
+        (out ++ [ (lines_placed config records n.doc.now.parsed.author n.doc.now.parsed.observations
+            (note_authored config records n.doc.now.parsed.author st) []).1 ])
+
+-- The authors of the vault: the records, then what the notes add. And of each note, of
+-- each line, the id and number of its author.
+-- Like `place`, this says what the pass gives when it returns `Ok`.
+abbrev pub collect : Config → Records → List NoteRef → Authors × List (List (List ℕ × ℕ))
+collect config records notes = collect_from config records notes (record { rows = records; shadows = [] }) []
+
+-- The id and number of the author of line `k` of a note, of whose lines `ids` gives them.
+-- `collect` gives one pair per observation, so the default is not reached for a real line.
+abbrev pub author_in : List (List ℕ × ℕ) → ℕ → List ℕ × ℕ
+author_in ids k = elim (get_elem? ids k) [
+    | Some p ↦ p
+    | None ↦ ([], 0)
+  ]
+
+-- ---- The `author` rows
+
+abbrev pub TAuthor : Type 0
+TAuthor = TAuthorOf ℕ ℕ ℕ ℕ
+
+abbrev pub kind_code : AuthorKind → ℕ
+kind_code AuthorKind.Human = 0
+kind_code AuthorKind.Ai = 1
+kind_code AuthorKind.Mixed = 2
+kind_code AuthorKind.Unknown = 3
+
+abbrev pub trust_code : Option Trust → Option ℕ
+trust_code None = None
+trust_code (Some Trust.Configured) = Some 1
+trust_code (Some Trust.ClientReported) = Some 2
+
+abbrev pub identity_code : IdentityTrust → ℕ
+identity_code IdentityTrust.Credential = 0
+identity_code IdentityTrust.Local = 1
+
+abbrev pub origin_code : AuthorOrigin → ℕ
+origin_code AuthorOrigin.Record = 0
+origin_code AuthorOrigin.Implicit = 1
+
+-- `chain_text`: the chain joined with ` > `, as `[String]::join(" > ")` joins it.
+abbrev pub part : ℕ → List ℕ → List ℕ
+part zero x = x
+part (suc k) x = (32 ∷ 62 ∷ 32 ∷ []) ++ x
+
+abbrev pub chain_from : ℕ → List (List ℕ) → List ℕ
+chain_from k [] = []
+chain_from k (x ∷ rest) = part k x ++ chain_from (k + 1) rest
+
+abbrev pub chain_text : List (List ℕ) → List ℕ
+chain_text chain = chain_from 0 chain
+
+-- `author_row`.
+abbrev pub author_row : List ℕ → Author → ℕ → TAuthor
+author_row vault a shadow = record {
+    vault = vault;
+    id = a.id;
+    shadow = shadow;
+    kind = kind_code a.kind;
+    actor = a.actor;
+    chain = chain_text a.chain;
+    owners = ws.owners_text a.chain (entries a.owners);
+    identity_trust = identity_code a.identity_trust;
+    model = a.model;
+    model_trust = trust_code a.model_trust;
+    harness = a.harness;
+    harness_trust = trust_code a.harness_trust;
+    origin = origin_code a.origin
+}
+
+-- The rows of the shadows of an id, from number `k + 1`.
+abbrev pub shadow_rows : List ℕ → ℕ → List Author → List TAuthor
+shadow_rows vault k [] = []
+shadow_rows vault k (a ∷ rest) = author_row vault a (k + 1) ∷ shadow_rows vault (k + 1) rest
+
+-- The rows of an id: its row, numbered 0, then its shadows'.
+abbrev pub id_rows : List ℕ → Shadows → (List ℕ × Author) → List TAuthor
+id_rows vault s e = author_row vault e.1 0 ∷ shadow_rows vault 0 (list_of (lookup (text_cmp e.0) (entries s)))
+
+abbrev pub rows_from : List ℕ → Shadows → List (List ℕ × Author) → List TAuthor
+rows_from vault s [] = []
+rows_from vault s (e ∷ rest) = id_rows vault s e ++ rows_from vault s rest
+
+-- `author_rows`: id by id, in key order.
+abbrev pub author_rows : List ℕ → Authors → List TAuthor
+author_rows vault st = rows_from vault st.shadows (entries st.rows)
