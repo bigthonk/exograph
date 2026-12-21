@@ -1,0 +1,667 @@
+//! Differential tests: this crate and its Rust twin, `//rust/crates/exo_search`, give the
+//! same answers on the same inputs. The twin's crate root is a `.rs` file, so these
+//! tests are unconfined; they are in the Rust dialect, and `#[partial]`.
+//!
+//! Inputs: the twin's corpus and its 300-odd queries (literal, words and regex, both
+//! cases, with and without the literal fast path), through `search` with filters, groups,
+//! pages and detail; `order` and `group_counts` on searches built to tie; every path glob
+//! of a generated set against every path; needles from an alphabet of case pairs against
+//! random text from every start; the argument rules at each of their edges; and the
+//! compiled pattern, its literal and its required literals for every query of the corpus.
+//! The generator is the twin's xorshift with fixed seeds, so a failure repeats.
+
+#![dialect(Rust)]
+
+use std::collections::BTreeMap;
+
+use exo_code::{BlobSource, Inputs};
+use exo_git::Oid;
+use exo_text::plan::{Pattern, SearchMode, query_words as twin_query_words};
+use exo_text::rank::{CodeSearch, FileLine, FileMatch, GroupBy, Ranked, SymSpan};
+use exo_text::store::MemSource;
+
+use crate::tests::fixture::{code_fixture, corpus, queries, texts};
+use crate::tests::testkit::{MemBlobs, REPO, Rng, commit_of, pattern};
+use crate::*;
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// Both indexes of one commit: ours and the twin's, over the same contents.
+#[partial]
+#[unconfined]
+fn both_indexes(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> (MemBlobs, CodeIndex<MemSource>, exo_search::CodeIndex<MemSource>) {
+    let (mut blobs, inputs) = commit_of(files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let (text, stats) = memory_index(&inputs, &mut blobs).unwrap();
+    let (twin_text, twin_stats) = exo_search::memory_index(&inputs, &mut blobs).unwrap();
+    same_build_stats(&stats, &twin_stats);
+    let commit = Oid::from_hex(COMMIT).unwrap();
+    let graph = exo_code::build(&inputs).unwrap();
+    let twin_graph = exo_code::build(&inputs).unwrap();
+    let ours = CodeIndex { repo: REPO.to_string(), commit, inputs: inputs.clone(), graph: Some(graph), text };
+    let twin = exo_search::CodeIndex { repo: REPO.to_string(), commit, inputs, graph: Some(twin_graph), text: twin_text };
+    (blobs, ours, twin)
+}
+
+#[partial]
+#[unconfined]
+fn same_build_stats(a: &BuildStats, b: &exo_search::BuildStats) {
+    assert!(a.added == b.added && a.bytes == b.bytes && a.removed == b.removed && a.not_text == b.not_text);
+    assert!(a.failed == b.failed);
+}
+
+#[partial]
+#[unconfined]
+fn same_error(a: &SearchError, b: &exo_search::SearchError, what: &str) {
+    assert!(a.code == b.code, "{what}: code {} against {}", a.code, b.code);
+    assert!(a.field == b.field, "{what}: field");
+    assert!(a.message == b.message, "{what}: {:?} against {:?}", a.message, b.message);
+}
+
+#[partial]
+#[unconfined]
+fn same_stats(a: &SearchStats, b: &exo_search::SearchStats) {
+    assert!(a.fallback == b.fallback);
+    assert!(a.candidates == b.candidates);
+    assert!(a.verified == b.verified);
+    assert!(a.verified_bytes == b.verified_bytes);
+    assert!(a.skipped_not_utf8 == b.skipped_not_utf8);
+    assert!(a.matched_files == b.matched_files);
+    assert!(a.matched_lines == b.matched_lines);
+}
+
+#[partial]
+#[unconfined]
+fn same_hit(a: &Hit, b: &exo_search::Hit, what: &str) {
+    assert!(a.repo == b.repo && a.path == b.path && a.commit == b.commit, "{what}: place");
+    assert!(a.line == b.line, "{what}: line {} against {}", a.line, b.line);
+    assert!(a.symbol == b.symbol, "{what}: symbol");
+    assert!(a.score.to_bits() == b.score.to_bits(), "{what}: score {} against {}", a.score, b.score);
+    assert!(a.refs == b.refs && a.tier == b.tier, "{what}: refs");
+    assert!(a.text == b.text && a.signature == b.signature, "{what}: detail");
+}
+
+#[partial]
+#[unconfined]
+fn same_result(
+    a: &Result<SearchResult, SearchError>,
+    b: &Result<exo_search::SearchResult, exo_search::SearchError>,
+    what: &str,
+) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert!(a.more == b.more, "{what}: more");
+            assert!(a.next_offset == b.next_offset, "{what}: next_offset");
+            assert!(a.total == b.total, "{what}: total {} against {}", a.total, b.total);
+            same_stats(&a.stats, &b.stats);
+            assert!(a.groups == b.groups, "{what}: groups");
+            match (&a.hits, &b.hits) {
+                (Some(x), Some(y)) => {
+                    assert!(x.len() == y.len(), "{what}: page length");
+                    let mut k = 0;
+                    while k < x.len() {
+                        same_hit(&x[k], &y[k], what);
+                        k += 1;
+                    }
+                }
+                (None, None) => {}
+                _ => panic!("{what}: hits against groups"),
+            }
+        }
+        (Err(a), Err(b)) => same_error(a, b, what),
+        _ => panic!("{what}: one refused and the other did not"),
+    }
+}
+
+/// The same call through both crates.
+#[partial]
+#[unconfined]
+fn twin_request(r: &Request) -> exo_search::Request {
+    exo_search::Request {
+        query: exo_search::CodeQuery {
+            pattern: r.query.pattern.clone(),
+            path: r.query.path.clone(),
+            langs: r.query.langs.clone(),
+            kinds: r.query.kinds.clone(),
+        },
+        group_by: r.group_by,
+        limit: r.limit,
+        offset: r.offset,
+        detailed: r.detailed,
+        literal_fast_path: r.literal_fast_path,
+    }
+}
+
+#[partial]
+#[unconfined]
+fn compare_search(
+    blobs: &mut MemBlobs,
+    ours: &mut CodeIndex<MemSource>,
+    twin: &mut exo_search::CodeIndex<MemSource>,
+    request: &Request,
+) -> usize {
+    let a = search(ours, blobs, request);
+    let b = exo_search::search(twin, blobs, &twin_request(request));
+    let what = format!("{:?} {:?} {:?}", request.query.pattern, request.query.path, request.group_by);
+    same_result(&a, &b, &what);
+    match a {
+        Ok(result) => result.total,
+        Err(_) => 0,
+    }
+}
+
+/// Every query of the twin's corpus, with and without the fast path, each through every
+/// page of 200 until 2,000 hits, detailed, and once per group.
+#[test]
+#[partial]
+#[unconfined]
+fn searches_of_the_corpus_agree() {
+    let files = corpus(&mut Rng(0x9E37_79B9_7F4A_7C15));
+    let (mut blobs, mut ours, mut twin) = both_indexes(&files);
+    let mut compared = 0;
+    for p in queries(0xD1B5_4A32_D192_ED03, &files) {
+        for fast in [true, false] {
+            let mut request = Request::new(p.clone());
+            request.literal_fast_path = fast;
+            request.limit = 200;
+            request.detailed = true;
+            loop {
+                let total = compare_search(&mut blobs, &mut ours, &mut twin, &request);
+                compared += 1;
+                request.offset += 200;
+                if request.offset >= total || request.offset >= 2000 {
+                    break;
+                }
+            }
+            if fast {
+                for by in [GroupBy::Path, GroupBy::Lang, GroupBy::Kind, GroupBy::Repo] {
+                    let mut grouped = Request::new(p.clone());
+                    grouped.group_by = Some(by);
+                    grouped.limit = 7;
+                    compare_search(&mut blobs, &mut ours, &mut twin, &grouped);
+                    grouped.offset = 7;
+                    compare_search(&mut blobs, &mut ours, &mut twin, &grouped);
+                }
+            }
+        }
+    }
+    assert!(compared > 600, "{compared}");
+}
+
+/// Filters, refusals, small pages and offsets past the end, on the code fixture (which
+/// has symbols, a graph and references) and on the corpus.
+#[test]
+#[partial]
+#[unconfined]
+fn filters_pages_and_refusals_agree() {
+    for files in [code_fixture(), corpus(&mut Rng(7))] {
+        let (mut blobs, mut ours, mut twin) = both_indexes(&files);
+        let paths: [Option<&str>; 9] = [
+            None,
+            Some("src"),
+            Some("src/*.rs"),
+            Some("**/*.rs"),
+            Some("*.md"),
+            Some("./src//"),
+            Some(""),
+            Some("nowhere/**"),
+            Some("src/**/x*"),
+        ];
+        let langs: [&[&str]; 4] = [&[], &["rust"], &["python", "rust"], &["nothing"]];
+        let kinds: [&[&str]; 4] = [&[], &["function"], &["struct", "method"], &["nothing"]];
+        let queries: [(&str, SearchMode, bool); 10] = [
+            ("price", SearchMode::Literal, false),
+            ("price quote", SearchMode::Words, false),
+            ("Quote", SearchMode::Literal, true),
+            (r"fn \w+\(", SearchMode::Regex, false),
+            ("p", SearchMode::Literal, false),
+            ("", SearchMode::Literal, false),
+            ("(unclosed", SearchMode::Regex, false),
+            ("   ", SearchMode::Words, false),
+            ("q.base", SearchMode::Regex, true),
+            ("price_lookup", SearchMode::Words, true),
+        ];
+        for (q, mode, case_sensitive) in queries {
+            for path in paths {
+                for lang in langs {
+                    for kind in kinds {
+                        let mut request = Request::new(pattern(q, mode, case_sensitive));
+                        request.query.path = path.map(String::from);
+                        request.query.langs = lang.iter().map(|s| s.to_string()).collect();
+                        request.query.kinds = kind.iter().map(|s| s.to_string()).collect();
+                        for (limit, offset) in [(20, 0), (1, 0), (3, 2), (200, 0), (5, 1000), (0, 0), (201, 0)] {
+                            request.limit = limit;
+                            request.offset = offset;
+                            request.detailed = offset == 2;
+                            compare_search(&mut blobs, &mut ours, &mut twin, &request);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A search result built to tie: several searches, repositories and paths that sort
+/// the other way from their indices, equal scores, lines out of order.
+#[partial]
+#[unconfined]
+fn tie_searches(rng: &mut Rng) -> Vec<CodeSearch> {
+    let repos = ["b.test/r", "a.test/r", "a.test/r"];
+    let names = ["src/z.rs", "src/a.rs", "lib/m.rs", "src/a.rs", "a", "ä.rs"];
+    let mut out = Vec::new();
+    for repo in repos {
+        let mut files = Vec::new();
+        let n = 1 + rng.below(4);
+        for _ in 0..n {
+            let mut lines = Vec::new();
+            for _ in 0..(1 + rng.below(5)) {
+                lines.push(FileLine {
+                    line: 1 + rng.below(6) as u32,
+                    terms: 1 + rng.below(3) as u32,
+                    def: None,
+                    named: rng.below(3) == 0,
+                    symbol: None,
+                });
+            }
+            files.push(FileMatch {
+                path: rng.pick(&names).to_string(),
+                lang: None,
+                total_lines: rng.below(40) as u64,
+                term_lines: vec![rng.below(4) as u32, rng.below(2) as u32],
+                lines,
+                symbols: Vec::<SymSpan>::new(),
+                name_terms: rng.below(3) as u32,
+                path_terms: rng.below(3) as u32,
+            });
+        }
+        out.push(CodeSearch { repo: repo.to_string(), terms: 1 + rng.below(2), files });
+    }
+    out
+}
+
+#[partial]
+#[unconfined]
+fn same_ranked(a: &[Ranked], b: &[Ranked]) {
+    assert!(a.len() == b.len());
+    let mut k = 0;
+    while k < a.len() {
+        assert!(a[k].search == b[k].search && a[k].file == b[k].file && a[k].line == b[k].line, "at {k}");
+        assert!(a[k].score.to_bits() == b[k].score.to_bits(), "score at {k}");
+        k += 1;
+    }
+}
+
+/// The served order and the group order, on the same searches.
+#[test]
+#[partial]
+#[unconfined]
+fn the_order_and_the_groups_agree() {
+    let mut rng = Rng(0x5EED);
+    for _ in 0..400 {
+        let searches = tie_searches(&mut rng);
+        same_ranked(&order(&searches), &exo_search::order(&searches));
+        for by in [GroupBy::Path, GroupBy::Lang, GroupBy::Kind, GroupBy::Repo] {
+            assert!(group_counts(&searches, by) == exo_search::group_counts(&searches, by));
+        }
+    }
+    same_ranked(&order(&[]), &exo_search::order(&[]));
+    // The searches of the corpus.
+    let files = corpus(&mut Rng(3));
+    let (mut blobs, mut ours, mut twin) = both_indexes(&files);
+    for p in queries(11, &files) {
+        let matcher = match Matcher::new(&p) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let twin_matcher = exo_search::Matcher::new(&p).unwrap();
+        let query = CodeQuery { pattern: p.clone(), path: None, langs: Vec::new(), kinds: Vec::new() };
+        let twin_query = exo_search::CodeQuery { pattern: p.clone(), path: None, langs: Vec::new(), kinds: Vec::new() };
+        let a = collect(&mut ours, &mut blobs, &query, &matcher).unwrap();
+        let b = exo_search::collect(&mut twin, &mut blobs, &twin_query, &twin_matcher).unwrap();
+        assert!(a.search == b.search && a.blobs == b.blobs && a.commit == b.commit, "{p:?}");
+        same_stats(&a.stats, &b.stats);
+        let searches = [a.search.clone(), b.search.clone()];
+        same_ranked(&order(&searches), &exo_search::order(&searches));
+    }
+}
+
+/// Scores as shares, bit for bit, at the edges.
+#[test]
+#[partial]
+#[unconfined]
+fn score_shares_agree() {
+    let values = [
+        0.0, -0.0, 1.0, 0.5, 0.33333, 0.99995, 0.00005, 0.000049, 2.5, 1e-300, 1e300, -1.0,
+        f64::INFINITY, f64::NEG_INFINITY, f64::NAN, f64::MIN_POSITIVE, f64::MAX, 12.3456789,
+    ];
+    for score in values {
+        for best in values {
+            let a = score_share(score, best);
+            let b = exo_search::score_share(score, best);
+            assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()), "{score} {best}");
+        }
+    }
+}
+
+/// Every pattern of a generated set against every path of another.
+#[test]
+#[partial]
+#[unconfined]
+fn path_globs_agree() {
+    let parts = ["**", "*", "a", "b", "a*", "*.rs", "x.rs", ".", "", "*b*", "ä*"];
+    let names = ["a", "b", "ab", "x.rs", "c", ".", "", "äb"];
+    let mut patterns: Vec<String> = vec![String::new()];
+    for _ in 0..3 {
+        let mut longer = Vec::new();
+        for p in &patterns {
+            for s in parts {
+                longer.push(format!("{p}/{s}"));
+                longer.push(format!("{p}{s}"));
+            }
+        }
+        patterns.extend(longer);
+        patterns.sort();
+        patterns.dedup();
+    }
+    let mut paths: Vec<String> = vec![String::new()];
+    for _ in 0..3 {
+        let mut longer = Vec::new();
+        for p in &paths {
+            for s in names {
+                longer.push(format!("{p}/{s}"));
+            }
+        }
+        paths.extend(longer);
+        paths.sort();
+        paths.dedup();
+    }
+    for pattern in &patterns {
+        let glob = PathGlob::new(pattern);
+        assert!(segments(pattern) == exo_search::segments(pattern), "{pattern:?}");
+        assert!(path_glob_segments(pattern) == exo_search::path_glob_segments(pattern));
+        for path in &paths {
+            let ours = glob.matches(path);
+            assert!(ours == exo_search::path_glob_match(pattern, path), "{pattern:?} against {path:?}");
+            assert!(ours == path_glob_match(pattern, path));
+        }
+    }
+    // Segments with stars, at every length up to 5 over a small alphabet.
+    let alphabet = [b'a', b'b', b'*'];
+    let mut words: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut k = 0;
+    while k < words.len() {
+        if words[k].len() < 5 {
+            for c in alphabet {
+                let mut w = words[k].clone();
+                w.push(c);
+                words.push(w);
+            }
+        }
+        k += 1;
+    }
+    for p in &words {
+        for t in &words {
+            if !t.contains(&b'*') {
+                assert!(segment_match(p, t) == exo_search::segment_match(p, t));
+            }
+        }
+    }
+}
+
+/// Characters with case partners, line breaks and multi-byte forms.
+const NEEDLE_ALPHABET: [char; 22] = [
+    'a', 'A', 'k', 'K', '\u{212A}', 's', 'S', '\u{17F}', 'ß', 'Σ', 'σ', 'ς', 'İ', 'ı', 'i', ' ', '\n', '\r',
+    '_', '🙂', 'é', 'É',
+];
+
+#[partial]
+#[unconfined]
+fn random_text(rng: &mut Rng, max: usize) -> String {
+    let n = rng.below(max + 1);
+    let mut s = String::new();
+    for _ in 0..n {
+        s.push(*rng.pick(&NEEDLE_ALPHABET));
+    }
+    s
+}
+
+/// Needles against random text, from every start.
+#[test]
+#[partial]
+#[unconfined]
+fn needles_agree() {
+    let mut rng = Rng(0xA11CE);
+    for _ in 0..3000 {
+        let literal = random_text(&mut rng, 4);
+        let case_sensitive = rng.below(2) == 0;
+        let ours = Needle::new(&literal, case_sensitive);
+        let twin = exo_search::Needle::new(&literal, case_sensitive);
+        assert!(ours.len() == twin.len() && ours.is_empty() == twin.is_empty());
+        assert!(ours.has_line_break() == twin.has_line_break());
+        for _ in 0..4 {
+            let hay = random_text(&mut rng, 24);
+            let bytes = hay.as_bytes();
+            assert!(ours.is_match(&hay) == twin.is_match(&hay), "{literal:?} in {hay:?}");
+            let mut from = 0;
+            while from <= bytes.len() + 1 {
+                assert!(ours.find(bytes, from) == twin.find(bytes, from), "{literal:?} in {hay:?} from {from}");
+                from += 1;
+            }
+            assert!(ours.find(bytes, usize::MAX) == twin.find(bytes, usize::MAX));
+        }
+    }
+}
+
+/// The argument rules at each edge.
+#[test]
+#[partial]
+#[unconfined]
+fn the_argument_rules_agree() {
+    let long_ascii = "a".repeat(1024);
+    let longer_ascii = "a".repeat(1025);
+    let long_wide = "ä".repeat(1024);
+    let longer_wide = "ä".repeat(1025);
+    let segs_64 = vec!["s"; 64].join("/");
+    let segs_65 = vec!["s"; 65].join("/");
+    let paths: Vec<Option<&str>> = vec![
+        None,
+        Some(""),
+        Some("src"),
+        Some(&long_ascii),
+        Some(&longer_ascii),
+        Some(&long_wide),
+        Some(&longer_wide),
+        Some(&segs_64),
+        Some(&segs_65),
+        Some("./././"),
+    ];
+    for query in ["", "x", " "] {
+        for limit in [0, 1, 20, 199, 200, 201, usize::MAX] {
+            for path in &paths {
+                let mut request = Request::new(pattern(query, SearchMode::Literal, false));
+                request.limit = limit;
+                request.query.path = path.map(String::from);
+                match (validate(&request), exo_search::validate(&twin_request(&request))) {
+                    (Ok(()), Ok(())) => {}
+                    (Err(a), Err(b)) => same_error(&a, &b, "validate"),
+                    _ => panic!("validate: {query:?} {limit} {path:?}"),
+                }
+            }
+        }
+    }
+}
+
+/// Words, expressions, compile errors, literals and required literals of every query of
+/// the corpus, and of hostile ones.
+#[test]
+#[partial]
+#[unconfined]
+fn compiled_patterns_agree() {
+    let files = corpus(&mut Rng(5));
+    let mut all = queries(17, &files);
+    let long = "x".repeat(4097);
+    let many = (0..70).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ");
+    for q in [
+        "",
+        "  \t ",
+        long.as_str(),
+        many.as_str(),
+        "Price PRICE price pRiCe",
+        "a\u{85}b\u{a0}c\u{3000}d\u{1f}e\u{7f}f\u{9f}g",
+        "(",
+        "[z-a]",
+        "a{3,1}",
+        "(?P<n>x)",
+        "\\",
+        "x\ny",
+        "Straße STRASSE",
+    ] {
+        for mode in [SearchMode::Words, SearchMode::Literal, SearchMode::Regex] {
+            all.push(pattern(q, mode, false));
+            all.push(pattern(q, mode, true));
+        }
+    }
+    for p in &all {
+        let words = query_words(&p.query);
+        assert!(words == twin_query_words(&p.query), "{p:?}");
+        match (expressions(&p.query, mode_of(p.mode), p.case_sensitive), p.expressions()) {
+            (Ok(a), Ok(b)) => {
+                assert!(a.len() == b.len());
+                let mut k = 0;
+                while k < a.len() {
+                    assert!(a[k].text == b[k].text && a[k].literal == b[k].literal, "{p:?}");
+                    k += 1;
+                }
+            }
+            (Err(a), Err(b)) => assert!(a.message() == b.message(), "{p:?}"),
+            _ => panic!("{p:?}: expressions"),
+        }
+        for fast in [true, false] {
+            match (Matcher::with_options(p, fast), exo_search::Matcher::with_options(p, fast)) {
+                (Ok(a), Ok(b)) => {
+                    assert!(a.terms() == b.terms() && a.literal_terms() == b.literal_terms(), "{p:?}");
+                    for (_, text) in texts(&files) {
+                        assert!(a.match_text(text) == b.match_text(text), "{p:?}");
+                    }
+                    for s in ["src/price.rs", "price", "", "PRICE quote"] {
+                        assert!(a.terms_matching(s) == b.terms_matching(s));
+                    }
+                }
+                (Err(a), Err(b)) => same_error(&a, &b, "compile"),
+                _ => panic!("{p:?}: compile"),
+            }
+        }
+        if p.mode == SearchMode::Regex {
+            for case_sensitive in [true, false] {
+                assert!(regex_literal(&p.query, case_sensitive) == exo_search::regex_literal(&p.query, case_sensitive));
+            }
+            assert!(required_literals(&p.query) == exo_search::required_literals(&p.query), "{p:?}");
+        }
+    }
+}
+
+/// Pages of every length, from every offset, with every limit up to past the end.
+#[test]
+#[partial]
+#[unconfined]
+fn pages_agree() {
+    let items: Vec<u32> = (0..12).collect();
+    let mut n = 0;
+    while n <= items.len() {
+        let list = &items[..n];
+        for offset in [0, 1, 2, 5, 11, 12, 13, usize::MAX - 1, usize::MAX] {
+            for limit in [0, 1, 2, 3, 7, 12, 200, usize::MAX - 1, usize::MAX] {
+                let (a, more_a) = page(list, offset, limit);
+                let (b, more_b) = exo_search::page(list, offset, limit);
+                assert!(a == b && more_a == more_b, "{n} {offset} {limit}");
+            }
+        }
+        n += 1;
+    }
+}
+
+/// `text_batch` against an index that holds some of the contents and some others.
+#[test]
+#[partial]
+#[unconfined]
+fn text_batches_agree() {
+    let files = corpus(&mut Rng(13));
+    let (mut blobs, inputs): (MemBlobs, Inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
+    let mut present: Vec<u64> = Vec::new();
+    let mut k = 0;
+    for oid in &inputs.oids {
+        if k % 3 == 0 {
+            present.push(exo_code::blob_id(oid));
+        }
+        k += 1;
+    }
+    present.push(u64::MAX);
+    present.sort_unstable();
+    for p in [Vec::new(), present] {
+        let (a, sa) = text_batch(&p, &inputs, &mut blobs);
+        let (b, sb) = exo_search::text_batch(&p, &inputs, &mut blobs);
+        same_build_stats(&sa, &sb);
+        assert!(a.is_empty() == b.is_empty());
+        if !a.is_empty() {
+            assert!(a.encode().unwrap() == b.encode().unwrap());
+        }
+    }
+    // A content that cannot be read now.
+    let missing = *inputs.oids.first().unwrap();
+    blobs.blobs.remove(&missing);
+    let (_, sa) = text_batch(&[], &inputs, &mut blobs);
+    let (_, sb) = exo_search::text_batch(&[], &inputs, &mut blobs);
+    same_build_stats(&sa, &sb);
+    assert!(blobs.size(&missing).is_err());
+}
+
+/// `annotate` and `definition_line` on the code fixture's symbols, for every set of
+/// lines and every kind filter.
+#[test]
+#[partial]
+#[unconfined]
+fn annotations_agree() {
+    let files = code_fixture();
+    let (mut blobs, mut ours, mut twin) = both_indexes(&files);
+    for (path, bytes) in &files {
+        let text = std::str::from_utf8(bytes).unwrap();
+        let at = ours.inputs.files.iter().position(|f| &f.path == path).unwrap();
+        let oid = ours.inputs.files[at].oid;
+        let blob = ours.inputs.blob_index(&oid).unwrap();
+        let mut symbols: Vec<SymSpan> = Vec::new();
+        if let Some(facts) = ours.inputs.facts.get(blob) {
+            for s in &facts.syms {
+                symbols.push(SymSpan {
+                    local_id: s.local_id,
+                    kind: s.kind.clone(),
+                    name: s.name.clone(),
+                    qname: s.qname.clone(),
+                    start_line: s.start_line,
+                    end_line: s.end_line,
+                    signature: s.signature.clone(),
+                });
+            }
+        }
+        let lines = exo_text::verify::split_lines(text);
+        for sym in &symbols {
+            assert!(definition_line(sym, &lines) == exo_search::definition_line(sym, &lines));
+        }
+        for q in ["price", "q", "Quote", "fn", "e"] {
+            let p = pattern(q, SearchMode::Literal, false);
+            let m = Matcher::new(&p).unwrap();
+            let tm = exo_search::Matcher::new(&p).unwrap();
+            let found = match m.match_text(text) {
+                Some(found) => found.lines,
+                None => continue,
+            };
+            for kinds in [vec![], vec!["function".to_string()], vec!["struct".to_string(), "field".to_string()]] {
+                let a = annotate(&found, symbols.clone(), text, &kinds, &m);
+                let b = exo_search::annotate(&found, symbols.clone(), text, &kinds, &tm);
+                assert!(a == b, "{path} {q}");
+            }
+        }
+    }
+    let _ = (&mut blobs, &mut twin);
+}

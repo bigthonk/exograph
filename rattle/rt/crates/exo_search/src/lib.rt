@@ -1,0 +1,61 @@
+//! exo_search_rt: the native Rattle rewrite of `//rust/crates/exo_search` (issue #10),
+//! the code path of the `search` tool. A query becomes a requirement on trigrams
+//! (`exo_text`), the trigram index gives candidate contents, each candidate is read
+//! (`exo_git`) and checked line by line (`exo_regex`, or a substring search for
+//! literals), and the verified lines are tied to symbols (`exo_code`, `exo_graph`),
+//! ordered and paged as the Rust reference does. It gives the same answers as the twin
+//! on the same inputs.
+//!
+//! | File | Holds | Dialect |
+//! |---|---|---|
+//! | `query.rt` | the query as expressions, the argument rules, `SearchError` | plain, total |
+//! | `glob.rt` | `PathGlob`, the `path` filter | plain, total |
+//! | `needle.rt` | `Needle`: substring search with simple case folding | plain, total (but `new`) |
+//! | `lines.rt` | lines of a text, the whole-text pass of a literal | plain, total |
+//! | `places.rt` | which symbol a line is in, membership, file order | plain, total |
+//! | `order.rt` | paging, the served order of hits and groups | plain, total |
+//! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex` | Rust, unconfined |
+//! | `index.rt` | `CodeIndex`, `text_batch`: the text index of a commit | Rust, unconfined |
+//! | `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
+//! | `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |
+//!
+//! The crate is `#![total]`. The modules in plain Rattle are total and carry the
+//! contracts; the four in the Rust dialect call the Rust-dialect crates (whose roots
+//! are `.rs` files, so calling them is unconfined) and are `#[partial]` and
+//! `#[unconfined]`. See `NOTES.md` for what is proved.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod collect;
+mod glob;
+mod hits;
+mod index;
+mod lines;
+mod matcher;
+mod needle;
+mod order;
+mod places;
+mod query;
+
+pub use collect::{CodeQuery, Found, SearchStats, annotate, collect, definition_line};
+pub use glob::{
+    PATH_GLOB_MAX_CHARS, PATH_GLOB_MAX_SEGMENTS, PathGlob, path_glob_match, path_glob_segments,
+    segment_match, segments,
+};
+pub use hits::{Hit, Request, SearchResult, group_counts, hits, order, score_share, search, validate};
+pub use index::{BuildStats, CodeIndex, memory_index, text_batch};
+pub use lines::{count_line_feeds, line_start, needle_pass, next_line, saturating_u32, term_bit};
+pub use matcher::{Matcher, engine_config, mode_of, regex_literal, required_literals};
+pub use needle::Needle;
+pub use order::{RankKey, group_order, page, rank_key, sort_keys, total_key};
+pub use places::{
+    DEFINITION_SCAN_LINES, definition_line_of, dense_ranks, file_name, holds, is_among, lang_passes,
+    path_order, position, symbol_around,
+};
+pub use query::{
+    DEFAULT_LIMIT, Expr, MAX_LIMIT, MAX_QUERY_BYTES, MAX_QUERY_WORDS, Mode, PatternError, SearchError,
+    char_count, expressions, is_word_break, push_decimal, query_words, validate_args,
+};
+#[cfg(test)]
+mod tests;

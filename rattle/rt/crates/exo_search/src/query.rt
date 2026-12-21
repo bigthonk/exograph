@@ -1,0 +1,261 @@
+//! Reading a `search` call's arguments: the query as expressions (`exo_text`'s
+//! `Pattern::expressions`, which the twin calls), and the schema's rules for `query`,
+//! `limit` and `path` (the twin's `validate`). Every function here is total: no query,
+//! limit or path makes one panic or loop, and each index is proved in bounds.
+
+ghost { from native.List use get_elem? };
+
+use crate::glob::{PATH_GLOB_MAX_CHARS, PATH_GLOB_MAX_SEGMENTS, path_glob_segments};
+
+/// The longest `query` a search takes, in bytes (`exo_text::plan::MAX_QUERY_BYTES`).
+pub const MAX_QUERY_BYTES: usize = 4096;
+/// The most different words of a `words` query (`exo_text::plan::MAX_QUERY_WORDS`).
+pub const MAX_QUERY_WORDS: usize = 64;
+/// `limit` when a call gives none.
+pub const DEFAULT_LIMIT: usize = 20;
+/// The largest `limit` (tools-v2.json, `Limit`).
+pub const MAX_LIMIT: usize = 200;
+
+/// How the `query` of a search is read (tools-v2.json, `search.mode`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Ranked match on all the words.
+    Words,
+    /// Exact substring.
+    Literal,
+    /// A regular expression matched line by line.
+    Regex,
+}
+
+/// One expression of a pattern, for whoever compiles it.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Expr {
+    /// The literal text, or the regular expression as written.
+    pub text: String,
+    /// True when `text` is to be matched as it stands; false for a regular expression.
+    pub literal: bool,
+}
+
+/// Why a pattern is refused (`exo_text::plan::PatternError`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PatternError {
+    /// The query is this many bytes long.
+    TooLong(usize),
+    /// The query has this many different words.
+    TooManyWords(usize),
+    Empty,
+}
+
+/// Why a search is refused: the reference's error envelope (`code`, `field`,
+/// `message`).
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct SearchError {
+    /// `invalid_argument`, `not_indexed` or `internal`.
+    pub code: &'static str,
+    /// The argument at fault, for `invalid_argument`.
+    pub field: Option<&'static str>,
+    /// As the reference's answer spells it: the field, a colon, the reason.
+    pub message: String,
+}
+
+impl SearchError {
+    pub fn invalid(field: &'static str, message: String) -> SearchError {
+        let mut text = String::new();
+        text.push_str(field);
+        text.push_str(": ");
+        text.push_str(&message);
+        SearchError { code: "invalid_argument", field: Some(field), message: text }
+    }
+
+    pub fn internal(message: String) -> SearchError {
+        SearchError { code: "internal", field: None, message }
+    }
+}
+
+/// Appends `n` in decimal.
+pub fn push_decimal(out: &mut String, n: usize) {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut rest = n;
+    'digits: loop {
+        digits.push((rest % 10) as u8);
+        rest = rest / 10;
+        if rest == 0 {
+            break 'digits;
+        }
+    }
+    let mut k = digits.len();
+    'emit: while k > 0 {
+        k -= 1;
+        out.push(char::from(b'0' + digits[k] % 10));
+    }
+}
+
+impl PatternError {
+    /// The reference's message, word for word.
+    pub fn message(&self) -> String {
+        let mut out = String::new();
+        match self {
+            PatternError::TooLong(n) => {
+                out.push_str("the query is ");
+                push_decimal(&mut out, *n);
+                out.push_str(" bytes long; at most 4096 are searched for (a query is matched within single lines)");
+            }
+            PatternError::TooManyWords(n) => {
+                out.push_str("the query has ");
+                push_decimal(&mut out, *n);
+                out.push_str(" different words; at most 64 are searched for in one call");
+            }
+            PatternError::Empty => out.push_str("the query is empty"),
+        }
+        out
+    }
+}
+
+/// True for the characters that separate the words of a `words` query: whitespace and
+/// control characters (general category Cc).
+pub fn is_word_break(c: char) -> bool {
+    let code = c as u32;
+    c.is_whitespace() || code < 0x20 || (code >= 0x7F && code <= 0x9F)
+}
+
+/// The words of a `words` query: the runs of text between whitespace and control
+/// characters, in order.
+pub fn query_words(query: &str) -> Vec<&str> {
+    let mut words: Vec<&str> = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut at: usize = 0;
+    for c in query.chars() {
+        if is_word_break(c) {
+            match start {
+                Some(s) => match query.get(s..at) {
+                    Some(word) => words.push(word),
+                    None => {}
+                },
+                None => {}
+            }
+            start = None;
+        } else if start == None {
+            start = Some(at);
+        }
+        // `at` stays within the query: it is where the next character starts.
+        at = at.saturating_add(c.len_utf8());
+    }
+    match start {
+        Some(s) => match query.get(s..query.len()) {
+            Some(word) => words.push(word),
+            None => {}
+        },
+        None => {}
+    }
+    words
+}
+
+/// Whether `seen` holds `key`.
+fn holds_key(seen: &[String], key: &str) -> bool {
+    for s in seen {
+        if s.as_str() == key {
+            return true;
+        }
+    }
+    false
+}
+
+/// The pattern as expressions over single lines, before compilation
+/// (`exo_text::plan::Pattern::expressions`).
+///
+/// - `Literal`: one literal expression, the query.
+/// - `Regex`: one regular expression, the query as written.
+/// - `Words`: one literal expression per different word ([`query_words`]). A word
+///   that repeats an earlier one (in another case too, unless the search is
+///   case-sensitive) adds nothing and is left out.
+pub fn expressions(query: &str, mode: Mode, case_sensitive: bool) -> Result<Vec<Expr>, PatternError>
+    ensures ok {
+        (es : _) → result ≡ Ok es
+        → (length query.now ≤ 4096) × (0 < length es) × (length es ≤ 64)
+    }
+{
+    if query.len() > MAX_QUERY_BYTES {
+        return Err(PatternError::TooLong(query.len()));
+    }
+    let mut out: Vec<Expr> = Vec::new();
+    match mode {
+        Mode::Literal => out.push(Expr { text: String::from(query), literal: true }),
+        Mode::Regex => out.push(Expr { text: String::from(query), literal: false }),
+        Mode::Words => {
+            let mut seen: Vec<String> = Vec::new();
+            for word in query_words(query) {
+                let key = if case_sensitive { String::from(word) } else { word.to_lowercase() };
+                if !holds_key(&seen, &key) {
+                    seen.push(key);
+                    out.push(Expr { text: String::from(word), literal: true });
+                }
+            }
+            if out.len() > MAX_QUERY_WORDS {
+                return Err(PatternError::TooManyWords(out.len()));
+            }
+        }
+    }
+    if query.is_empty() || out.is_empty() {
+        return Err(PatternError::Empty);
+    }
+    Ok(out)
+}
+
+/// The number of characters of `s`: its bytes that do not continue a character.
+pub fn char_count(s: &str) -> usize
+    ensures { result ≡ specs.char_count s.now }
+{
+    let mut n: usize = 0;
+    let bytes = s.as_bytes();
+    for b in bytes {
+        if *b < 0x80 || *b >= 0xC0 {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The schema's rules for the arguments a code search reads, with the reference's
+/// messages: `query` not empty, `limit` within 1 to 200, `path` not empty and at most
+/// 1024 characters and 64 segments.
+pub fn validate_args(query: &str, limit: usize, path: Option<&str>) -> Result<(), SearchError>
+    ensures ok {
+        result ≡ Ok tt
+        → (query.now ≢ []) × (1 ≤ limit) × (limit ≤ 200)
+          × ((p : _) → path ≡ Some p → (p.now ≢ []) × (specs.char_count p.now ≤ 1024))
+    }
+    ensures complete {
+        (query.now ≢ []) → (1 ≤ limit) → (limit ≤ 200) → (path ≡ None) → result ≡ Ok tt
+    }
+{
+    if query.is_empty() {
+        return Err(SearchError::invalid("query", String::from("must not be empty")));
+    }
+    if limit < 1 {
+        return Err(SearchError::invalid("limit", String::from("must be at least 1")));
+    }
+    if limit > MAX_LIMIT {
+        return Err(SearchError::invalid("limit", String::from("must be at most 200")));
+    }
+    match path {
+        Some(path) => {
+            if path.is_empty() {
+                return Err(SearchError::invalid("path", String::from("must not be empty")));
+            }
+            let chars = char_count(path);
+            if chars > PATH_GLOB_MAX_CHARS {
+                let mut message = String::from("must be at most 1024 characters long, and is ");
+                push_decimal(&mut message, chars);
+                return Err(SearchError::invalid("path", message));
+            }
+            let segments = path_glob_segments(path);
+            if segments > PATH_GLOB_MAX_SEGMENTS {
+                let mut message = String::from("a path glob has at most 64 segments, and this one has ");
+                push_decimal(&mut message, segments);
+                return Err(SearchError::invalid("path", message));
+            }
+        }
+        None => {}
+    }
+    Ok(())
+}

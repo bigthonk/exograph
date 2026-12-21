@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Order
+
+use Rattle.exo_search_rt.crate.needs as needs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, max,
+    min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+from native.List use get_elem?
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
+from std.List use append-nil, append_assoc
+from Rattle.core.crate.declarations use str-RefStr-Value
+from Rattle.exo_search_rt.specs use KeysSorted, Segment, Segments, char_count
+from std.List use Perm
+use std.List.Perm
+from Order use sorted-unique
+
+pub segments-snoc : (xs : List str-RefStr-Value) (x : str-RefStr-Value) → Segments xs → Segment x.now → Segments (xs ++ [ x ])
+segments-snoc [] x _ one zero s found = let e : x ≡ s = grind only (found) in subst (λ t. Segment t.now) e one
+segments-snoc [] x _ one (suc i) s found = absurd (grind only (found))
+segments-snoc (y ∷ ys) x all one zero s found = all zero s found
+segments-snoc (y ∷ ys) x all one (suc i) s found = segments-snoc ys x (λ j t f. all (suc j) t f) one i s found
+
+pub char_count-le : (xs : List ℕ) → char_count xs ≤ length xs
+char_count-le [] = omega
+char_count-le (b ∷ bs) = grind (char_count-le bs)
+
+pub ruleset default_tactic = (auto, with_lists, with_elements, append-nil, append_assoc, segments-snoc, char_count-le)
+
+pub order-sort_keys-returns-clause-determined {𝓁} : needs.order-sort_keys-returns-clause-determined-goal {𝓁}
+order-sort_keys-returns-clause-determined known other p s =
+  let perm : Perm known.args.keys.old known.args.keys.new = grind (known.sort_unstable.ensures.permutes) in
+  let sorted : KeysSorted known.args.keys.new = grind (known.sort_unstable.ensures.sorts) in
+  sym (sorted-unique known.args.keys.new other sorted s (Perm.trans (Perm.symm perm) p))

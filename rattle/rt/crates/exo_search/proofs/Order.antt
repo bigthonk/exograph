@@ -1,0 +1,58 @@
+-- The served order is determined: two lists of keys that are both sorted and are
+-- permutations of each other are equal. `key_le` is a total order (reflexive,
+-- antisymmetric), so this holds without asking the keys to differ.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], eqb, false, leb, length, ltb, true, ◌&&◌, ◌||◌, ◌<◌, ◌≤◌,
+    ◌≡◌, ◌∷◌, ◌⊎◌, inl, inr, refl
+from native.List use get_elem?
+from std.List use Perm
+use std.List.Perm
+use std.List.Permᴰ
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_search_rt.types use order-RankKey
+from Rattle.exo_search_rt.specs use KeysSorted, key_le, key_leb
+
+pub key_le-refl : (a : order-RankKey) → key_le a a
+key_le-refl a = grind
+
+pub key_le-antisym : (a b : order-RankKey) → key_le a b → key_le b a → a ≡ b
+key_le-antisym a b ab ba =
+  let ew : a.worse ≡ b.worse = grind (ab, ba) in
+  let ep : a.place ≡ b.place = grind (ab, ba, ew) in
+  let el : a.line ≡ b.line = grind (ab, ba, ew, ep) in
+  let er : a.raw ≡ b.raw = grind (ab, ba, ew, ep, el) in
+  λ i. record { worse = ew i; place = ep i; line = el i; raw = er i }
+
+pub sorted-tail : (x : order-RankKey) (xs : List order-RankKey) → KeysSorted (x ∷ xs) → KeysSorted xs
+sorted-tail x xs s i j a b lt fa fb = s (suc i) (suc j) a b (omega only (lt)) fa fb
+
+-- The head of a sorted list is at most every key in it.
+pub head-least : (x y : order-RankKey) (xs : List order-RankKey) → KeysSorted (x ∷ xs)
+    → (i : ℕ) → get_elem? (x ∷ xs) i ≡ Some y → key_le x y
+head-least x y xs s zero found = let e : x ≡ y = grind only (found) in subst (λ z. key_le x z) e (key_le-refl x)
+head-least x y xs s (suc i) found = s zero (suc i) x y omega refl found
+
+-- The heads of two sorted permutations are equal.
+pub heads-equal : (x y : order-RankKey) (xs ys : List order-RankKey)
+    → KeysSorted (x ∷ xs) → KeysSorted (y ∷ ys) → Perm (x ∷ xs) (y ∷ ys) → x ≡ y
+heads-equal x y xs ys sa sb p =
+  let y-in : key_le x y =
+    ∥∥₁_rec hlevel
+      (λ moves. let (j, at) = moves_to (Permᴰ.symm moves) 0 y refl in head-least x y xs sa j at) p in
+  let x-in : key_le y x =
+    ∥∥₁_rec hlevel
+      (λ moves. let (j, at) = moves_to moves 0 x refl in head-least y x ys sb j at) p in
+  key_le-antisym x y y-in x-in
+
+pub sorted-unique : (a b : List order-RankKey) → KeysSorted a → KeysSorted b → Perm a b → a ≡ b
+sorted-unique [] [] _ _ _ = refl
+sorted-unique [] (y ∷ ys) _ _ p = absurd (grind only (Perm.nil-eq p))
+sorted-unique (x ∷ xs) [] _ _ p = absurd (grind only (Perm.eq-nil p))
+sorted-unique (x ∷ xs) (y ∷ ys) sa sb p =
+  let e : x ≡ y = heads-equal x y xs ys sa sb p in
+  let q : Perm (x ∷ xs) (x ∷ ys) = subst (λ z. Perm (x ∷ xs) (z ∷ ys)) (sym e) p in
+  let rest : xs ≡ ys = sorted-unique xs ys (sorted-tail x xs sa) (sorted-tail y ys sb) (Perm.cons_inv q) in
+  λ i. e i ∷ rest i

@@ -1,0 +1,189 @@
+# exo_search_rt
+
+The native Rattle rewrite of `//rust/crates/exo_search` (issue #10): the code path of
+the `search` tool. A query becomes expressions and a trigram requirement, the index
+gives candidate contents, each candidate is checked line by line, and the verified
+lines are tied to symbols, ordered, paged and grouped as the twin does. The crate and
+Bazel target are `exo_search_rt`, so that its differential tests can link the Rust twin
+beside it.
+
+## Layout
+
+The pure parts are in plain Rattle, total and with contracts; the parts that drive the
+Rust-dialect crates (`exo_code`, `exo_git`, `exo_graph`, `exo_regex`, `exo_text`, whose
+roots are `.rs` files, so calling them is unconfined) are in the Rust dialect and are
+`#[partial]` and `#[unconfined]`.
+
+| File | Holds | Dialect |
+|---|---|---|
+| `query.rt` | query words, expressions, the argument rules, `SearchError`, `PatternError` | plain, total |
+| `glob.rt` | `PathGlob`, the `path` filter | plain, total |
+| `needle.rt` | `Needle`: substring search with simple case folding | plain, total (but `new`) |
+| `lines.rt` | lines of a text, the whole-text pass of a literal | plain, total |
+| `places.rt` | which symbol a line is in, membership, the definition line, file order | plain, total |
+| `order.rt` | paging, the served order of hits and groups | plain, total |
+| `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex` | Rust, unconfined |
+| `index.rt` | `CodeIndex`, `text_batch`, `memory_index` | Rust, unconfined |
+| `collect.rt` | `collect`: candidates, verification, symbols | Rust, unconfined |
+| `hits.rt` | `search`: order, page, hits, groups | Rust, unconfined |
+
+The shell files call the plain modules for every decision they make (the expressions,
+the needle pass, which symbol a line is in, file order, the served order, paging), so
+those decisions carry the proofs.
+
+## What is proved
+
+`bazel build //rt/crates/exo_search:exo_search_rt` proves all of the following. No goal
+is left open, no contract was weakened to close one, and nothing uses `proved = False`,
+`unproved` or an axiom.
+
+- **Totality of the plain modules, and so of query parsing.** The crate is `#![total]`.
+  In the six plain modules no function panics, every loop ends (each `while` has a
+  measure in `proofs/Invariants.antt`) and every `+`, `-`, `*`, cast, index and slice is
+  a proof obligation, so nothing overflows and **nothing reads out of bounds** on any
+  input. That covers parsing a query (`query_words`, `expressions`, `validate_args`,
+  `PatternError::message`, `PathGlob::new`, `Needle::of_spellings`) and every lookup in
+  the text: `Needle::find`/`matches_at`, `next_line`, `line_start`, `needle_pass`,
+  `symbol_around`, `definition_line_of`, `segment_match`.
+- **Query parsing.** `expressions` succeeds only on a query of at most 4096 bytes and
+  gives 1 to 64 expressions (`ok`). `validate_args` accepts only a non-empty query, a
+  limit from 1 to 200 and a path that is not empty and at most 1024 characters (`ok`),
+  and accepts every such call without a path (`complete`). `char_count` is
+  `specs.char_count` (the bytes that do not continue a UTF-8 character).
+- **Lookups stay in bounds.** `Needle::find` returns a position from `from` to the end of
+  the text; `next_line` gives `start ≤ end ≤ next ≤ len` and `start < next`, or `None` at
+  the end; `line_start(bytes, at) ≤ at`; `count_line_feeds ≤ len`; `symbol_around` gives
+  an index of the spans whose span holds the line; `position` gives an index below the
+  length of its list; `definition_line_of` stays in the symbol's lines; `dense_ranks` and
+  `path_order` give one entry per input and `group_order` at most one per key.
+- **Paths.** `segments` gives only segments that are not empty and not `.`
+  (`specs.Segments`).
+- **Pages.** `page(items, offset, limit)` is `specs.page` (the items from
+  `min offset len` to `min (start + limit) len`), and its flag says whether items are
+  left after the page.
+- **Ranking is deterministic.** A hit's place in the served order is a `RankKey`
+  (`worse = u64::MAX - total_key(share)`, then the file's dense (repository, path) rank,
+  the line, and the raw index), built by `rank_key` (proved field by field, with
+  `total_key` proved to be `specs.total_key` of the float's bits, the monotone map from
+  IEEE-754 total order to `u64`). `sort_keys` is proved to give a permutation of its keys
+  (`permutes`) that is sorted by the lexicographic order `specs.key_le` (`sorted`), and
+  that **it is the only sorted permutation** (`determined`): any other list that is a
+  permutation of the keys and is sorted is equal to it. The theorem behind it is
+  `sorted-unique` in `proofs/Order.antt` (sorted lists that are permutations of each
+  other are equal, by the antisymmetry of `key_le`). So the order cannot depend on the
+  sort algorithm or on the order of the candidates, and the differential tests check
+  that it is the twin's.
+- **Smaller facts:** `byte_weight ≤ 200`, `saturating_u32` is `min n (2^32 - 1)`,
+  `Needle::len`/`is_empty`, `needle_pass` only adds, `settle` and `falses` keep the row
+  lengths that `PathGlob::matches` indexes with.
+
+## Not proved (open goals)
+
+- **Functional correctness of the matching itself.** `Needle::find` is proved in bounds,
+  not proved to find the first match; `segment_match`/`PathGlob::matches` are proved total
+  but have no spec of glob matching; `query_words` has no spec of word breaks. The
+  differential tests compare them with the twin (below).
+- **The shell is proved safe only, not correct.** `matcher.rt`, `index.rt`, `collect.rt`
+  and `hits.rt` are in the Rust dialect: their arithmetic and indexing are checked at
+  run time, and they have no contracts. A spec of `search` as a whole (candidates →
+  verified lines → order → page) would need specs of `exo_text`, `exo_regex` and
+  `exo_code`, which are Rust crates.
+- **`score_share`** is in the Rust dialect, since it is float arithmetic (`f64` division
+  and rounding to four places) that the plain dialect does not model; the tests compare it
+  with the twin bit for bit.
+- **`group_order` and `dense_ranks`** are proved in bounds and the right length, not
+  proved sorted; the group order is checked against the twin.
+- **`Needle::new`** calls `exo_regex::case_fold_partners` and so is
+  `#[partial] #[unconfined]`; what it builds goes through `of_spellings`, which is total.
+- **`repo.rs` is not ported.** `open_search`, `sync_text_dir` and `RepoSource` open a
+  repository directory on disk; per the issue's design this IO edge stays in the twin.
+  The twin's test that needs it (`the_index_directory_follows_commits`) is left out; the
+  other 32 of its tests are ported.
+
+## Deliberate differences from the twin
+
+All give the same results on the same inputs; the differential tests check it.
+
+- `segment_match` matches a glob segment by dynamic programming over rows (proved total
+  and in bounds) where the twin backtracks.
+- `Needle` adds its anchor weights and offsets with `saturating_add`, `query_words`
+  advances its offset with `saturating_add`: these cannot overflow for texts that fit in
+  memory, and saturating makes it provable.
+- The served order is one sort of `RankKey`s with the derived `Ord`, where the twin sorts
+  hits with a comparison closure on (share, repository, path, line, index); the
+  (repository, path) pair becomes a dense rank first (`dense_ranks`). The tests compare
+  the orders on 400 searches made to tie.
+- `collect` orders files with `path_order` (a sort of indices by path) instead of the
+  twin's `sort_by` closure; `group_counts` uses `group_order` (count descending, then key
+  by bytes, then index).
+- Types that hold Rust-crate values have hand-written `Debug` impls (see the gaps below);
+  `CodeIndex<S>` is `Debug` when `S` is.
+
+## Tests
+
+`bazel test //rt/crates/exo_search:exo_search_rt_test` runs 43 tests:
+
+- 32 tests ported from the twin (`tests/fixture.rt`, `tests/matcher.rt`,
+  `tests/owed.rt`, `tests/glob.rt`, with `tests/testkit.rt`), run against this crate.
+- 11 differential tests (`tests/differential.rt`) that run the same inputs through this
+  crate and through `//rust/crates/exo_search` (`test_deps`) and compare every field of
+  every result and error:
+  - `searches_of_the_corpus_agree`: every query of a generated corpus (literal, words,
+    regex, case-sensitive or not), with and without the literal fast path, in pages of
+    200 up to 2000 hits, detailed, and grouped by path, language, kind and repository
+    (more than 600 searches);
+  - `filters_pages_and_refusals_agree`: path, language, symbol-kind and repository
+    filters, small pages, offsets past the end, and refusals, on the code fixture (with
+    symbols, a graph and references) and on the corpus;
+  - `the_order_and_the_groups_agree`: 400 generated searches built to tie (equal
+    scores, repeated repositories and paths that sort against their indices, lines out of
+    order) through `order` and `group_counts` by each grouping, and the corpus's collected
+    hits through `collect` and `order`;
+  - `score_shares_agree`: `score_share` on every pair of 18 edge values (zeros, NaN,
+    infinities, the smallest normal and the largest value), bit for bit;
+  - `path_globs_agree`: every pattern of up to three levels of 11 parts (`**`, `*`,
+    `*.rs`, `.`, empty, multi-byte…) against every path of up to three levels of 8 names,
+    and `segment_match` on every pair of words of up to 5 letters over `a`, `b`, `*`;
+  - `needles_agree`: 3000 random literals, case-sensitive or not, `find` from every
+    position (and `usize::MAX`) of random texts over 22 characters with case partners,
+    line breaks and multi-byte forms;
+  - `the_argument_rules_agree`, `compiled_patterns_agree` (query words, expressions,
+    `Matcher`, `match_text`, `terms_matching`, `regex_literal`, `required_literals`),
+    `pages_agree`, `text_batches_agree`, `annotations_agree`.
+
+## Proof layout
+
+- `specs/Lib.antt`: `Segment`/`Segments`, `char_count`, `page_start`/`page_end`/`page`,
+  `total_key`, and the served order `key_leb`/`key_le`/`KeysSorted`.
+- `proofs/Invariants.antt`: invariants and measures of the loops of `glob`, `lines`,
+  `needle`, `query`, `order` and `places`.
+- `proofs/Order.antt`: `key_le-refl`, `key_le-antisym`, `sorted-tail`, `head-least`,
+  `heads-equal`, `sorted-unique`.
+- `proofs/Lib.antt`: lemmas `segments-snoc` and `char_count-le`, the default tactic, and
+  the one answer it leaves (`sort_keys`' `determined` clause).
+
+## Library gaps and surprises
+
+- A `derive(Debug)` on a type with a field from a Rust-dialect crate "may do any IO", so
+  in a `#![total]` crate it does not build; `#[partial]` on the type fixes it for
+  derived impls but is refused on a generic struct with no derives (`CodeIndex<S>`), and
+  `#[unconfined]` is not accepted on a type at all (on a `Copy` type it gave an
+  unrelated `false ≡ true` error). Hand-written `Debug` impls marked
+  `#[partial] #[unconfined]` work; `core::fmt` is not in scope there, `std::fmt` is.
+- `.rt` files reject invisible characters such as U+200D even inside string literals;
+  the ported test uses `\u{200D}`.
+- `ghost { … }` imports are per file, not per crate.
+- `&str` elements are `str-RefStr-Value`, not lists, so specs over a `Vec<&str>` go
+  through `get_elem?` and `.now`.
+- The index of `std.List.get_elem?_of_mem` is `std.Nat.ℕ`, which does not unify with the
+  prelude's `ℕ` used by `native.List.get_elem?`; `moves_to` from
+  `Rattle.core.specs.Lemmas.Lists` (on `Permᴰ`) avoids it.
+- For truncation elimination (`Perm` is a truncated `Permᴰ`), the order is stated with a
+  `Bool` (`key_leb … ≡ true`), which is a proposition.
+
+## Build
+
+From `rattle/`: `bazel build //rt/crates/exo_search:exo_search_rt` proves the crate,
+`bazel test //rt/crates/exo_search:exo_search_rt_test` runs the tests, and
+`bazel run //rt/crates/exo_search:exo_search_rt.dev` (and `exo_search_rt.tests.dev`)
+rechecks only what changed.

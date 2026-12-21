@@ -1,0 +1,164 @@
+//! The text index of one commit: the text contents `exo_code` lists, each distinct
+//! content once in an `exo_text` trigram index under `exo_code::blob_id`.
+//!
+//! `exo_code::update` has already read every content once to extract its rows. It has
+//! no hook for a second consumer yet, so the contents are read again here, from the
+//! same `BlobSource`: one more read per text content (the twin's NOTES.md).
+//!
+//! This module drives `exo_code` and `exo_text`, whose crate roots are `.rs` files, so
+//! it is unconfined, in the Rust dialect, and `#[partial]`. The membership test is the
+//! total `places::holds`.
+
+#![dialect(Rust)]
+
+use exo_code::{BlobSource, Inputs, TextClass, blob_id};
+use exo_git::Oid;
+use exo_graph::Graph;
+use exo_text::index::{Batch, IndexError, TrigramIndex};
+use exo_text::store::{MemSource, Source};
+
+use crate::places::holds;
+
+/// What a batch was made of.
+#[partial]
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct BuildStats {
+    /// Contents added to the batch.
+    pub added: u64,
+    /// Bytes of those contents.
+    pub bytes: u64,
+    /// Contents removed by the batch.
+    pub removed: u64,
+    /// Contents left out because they are not text (oversize, binary, not UTF-8,
+    /// unreadable when the commit was indexed).
+    pub not_text: u64,
+    /// Text contents that could not be read now, or turned out not to be UTF-8:
+    /// content id and reason. They are not in the index.
+    pub failed: Vec<(Oid, String)>,
+}
+
+/// Whether content `at` of `inputs` is text.
+#[partial]
+#[unconfined]
+fn is_text(inputs: &Inputs, at: usize) -> bool {
+    match inputs.metas.get(at) {
+        Some(meta) => meta.class == TextClass::Text,
+        None => false,
+    }
+}
+
+/// The batch that brings an index holding the documents `present` (ascending, as
+/// `TrigramIndex::docs` gives them) to the text contents of `inputs`: every text
+/// content that is not there is read and added, every document that is no text content
+/// of `inputs` is removed. With nothing present it is the first index of a commit.
+///
+/// A content is a function of its id, so a document that is present is never read
+/// again.
+#[partial]
+#[unconfined]
+pub fn text_batch<B: BlobSource>(present: &[u64], inputs: &Inputs, source: &mut B) -> (Batch, BuildStats) {
+    let mut batch = Batch::new();
+    let mut stats = BuildStats::default();
+    let mut wanted: Vec<u64> = Vec::with_capacity(inputs.oids.len());
+    let mut at = 0;
+    while at < inputs.oids.len() {
+        let oid = &inputs.oids[at];
+        let here = at;
+        at += 1;
+        if !is_text(inputs, here) {
+            stats.not_text += 1;
+            continue;
+        }
+        let id = blob_id(oid);
+        wanted.push(id);
+        if holds(present, id) {
+            continue;
+        }
+        let bytes = match source.read(oid) {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                stats.failed.push((*oid, message));
+                continue;
+            }
+        };
+        match batch.add(id, &bytes) {
+            Ok(()) => {
+                stats.added += 1;
+                stats.bytes += bytes.len() as u64;
+            }
+            Err(_) => stats.failed.push((*oid, String::from("the content is not UTF-8"))),
+        }
+    }
+    // `oids` ascend and `blob_id` is their first eight bytes, so `wanted` ascends too;
+    // sorted all the same, because the search below depends on it.
+    wanted.sort_unstable();
+    for id in present {
+        if !holds(&wanted, *id) {
+            batch.remove(*id);
+            stats.removed += 1;
+        }
+    }
+    (batch, stats)
+}
+
+/// The trigram index of the text contents of `inputs`, held in memory.
+#[partial]
+#[unconfined]
+pub fn memory_index<B: BlobSource>(
+    inputs: &Inputs,
+    source: &mut B,
+) -> Result<(TrigramIndex<MemSource>, BuildStats), IndexError> {
+    let (batch, stats) = text_batch(&[], inputs, source);
+    let index = if batch.is_empty() {
+        TrigramIndex::from_files(&[])?
+    } else {
+        TrigramIndex::from_files(&[batch.encode()?])?
+    };
+    Ok((index, stats))
+}
+
+/// Everything a code search of one commit reads, apart from the contents themselves.
+pub struct CodeIndex<S: Source> {
+    /// The repository id hits are reported under.
+    pub repo: String,
+    pub commit: Oid,
+    /// Files, contents, languages, line counts and definitions (`exo_code`).
+    pub inputs: Inputs,
+    /// The linked graph, for the reference counts of a hit's symbol. Without it hits
+    /// carry no `refs` and no `tier`.
+    pub graph: Option<Graph>,
+    /// The trigram index over the text contents of `inputs`.
+    pub text: TrigramIndex<S>,
+}
+
+// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
+// and may do IO, so this one is unconfined.
+impl std::fmt::Debug for BuildStats {
+    #[partial]
+    #[unconfined]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuildStats")
+            .field("added", &self.added)
+            .field("bytes", &self.bytes)
+            .field("removed", &self.removed)
+            .field("not_text", &self.not_text)
+            .field("failed", &self.failed)
+            .finish()
+    }
+}
+
+// Written out, as the derive would: the fields' `Debug` impls are in Rust-dialect crates
+// and may do IO, so this one is unconfined.
+impl<S: Source + std::fmt::Debug> std::fmt::Debug for CodeIndex<S> {
+    #[partial]
+    #[unconfined]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodeIndex")
+            .field("repo", &self.repo)
+            .field("commit", &self.commit)
+            .field("inputs", &self.inputs)
+            .field("graph", &self.graph)
+            .field("text", &self.text)
+            .finish()
+    }
+}
