@@ -182,7 +182,11 @@ module, no axiom.
    - its author is `AuthorOf`: the columns (id, actor, model, harness) of an author
      row whose vault is `Visible`, and each identity of its chain and each agent and
      owner of its owners is a run of that row's chain or owners string (`Within`;
-     `split_on`, `split_once` and `sorted` say so of what they give);
+     `split_on`, `split_once` and `sorted` say so of what they give); its kind,
+     identity trust, model and harness trusts and origin are the row's codes as the
+     twin reads them (`kind_col`, `trust_col`, `code_or`: `exo_notes_rt`'s `kind_of`,
+     `trust_of`, `identity_trust_of` and `origin_of`, with the twin's `unknown`,
+     none, `local` and `implicit` for a code that names none);
    - each source and pointer is the columns of a relation row of a `NoteSeen` note
      (`RelSeen`) at that observation row's note and line; each anchor is `AnchorOf`;
      its write id is the id of a write row whose vault is `Visible`.
@@ -192,7 +196,9 @@ module, no axiom.
    refused: a line's `written` taken from its observation date, a write id from the
    write's session, a pointer's line id from its target, an author's id from its
    actor, a line's place given the category as its line id, an author's chain split
-   from the owners string, sources and pointers taken from every line of the note.
+   from the owners string, sources and pointers taken from every line of the note,
+   an identity trust of `credential` for a code that names none, a harness trust
+   read from the model trust's column.
 
    `AuthorOf` is `unfoldable`: the tactic proving `obs_line` sees it whole, and
    `line_author`'s hand answer (`proofs/Lib.antt`) opens it.
@@ -227,8 +233,9 @@ module, no axiom.
    - an anchor link ends in its anchor's repository and, in code, at its path
      (`AnchorEnd`, `EndCols`): the columns of the same link row;
    - its name is the type of a relation row of a `NoteSeen` note (`NameOf`), its
-     anchor is `AnchorOf`, and its author is the actor of an author row of a `Visible`
-     vault (`ByOf`);
+     anchor is `AnchorOf`, and its author is the actor and the kind of one author row
+     of a `Visible` vault (`ByOf`; planted bug refused: the kind read from another
+     column of the row);
    - its text, at `detailed`, is a run of the bytes bound for a `NoteSeen` note
      (when they are UTF-8, as for `read`) whose place its start is in (`NoteAt`,
      `TextOf`).
@@ -247,7 +254,8 @@ module, no axiom.
    `search_partial`, `search_with` and a ranking's `page` answer with is `HitOf`
    (`specs/Lib.antt`):
    - its place is `Shown` and is a note's (`NoteAt`);
-   - its author is the actor of an author row of a `Visible` vault (`ByOf`);
+   - its author is the actor and the kind of one author row of a `Visible` vault
+     (`ByOf`; planted bug refused: the kind decoded from the row's origin);
    - its text, at `detailed`, is a run of the bytes bound for the `NoteSeen` note at
      its place (the same note `id` as the `NoteAt`), when they are UTF-8 (`TextOf`);
    - its line in full is `LineOf`, and the lines that supersede it are `Shown`.
@@ -368,8 +376,7 @@ No goal is open. What the contracts leave unsaid:
   other string by id. The differential tests compare all of it.
 - **The lines' answers beyond their rows.** Not claimed: that an author's `chain` and
   `owners` are exactly the pieces the twin gives (split, sorted and made unique by
-  agent), only that each is a run of the row's string; its kind, trusts and origin;
-  which lines
+  agent), only that each is a run of the row's string; which lines
   a filter passes, the page's bounds and `more`; the order, depths and `cut` of a
   supersession chain; that `superseded_by` lists every superseding line. The
   differential tests compare all of it.
@@ -400,8 +407,7 @@ No goal is open. What the contracts leave unsaid:
 - **The search beyond its rows.** Not claimed: a hit's score, `matched` and order,
   and the ranking's `stopped`; anything of `rank_with`'s ranking (its length, and
   each `Ranked`'s line, words and score: that it holds only hits of the notes looked
-  in rests on reading `scan`); the kind of a hit's (and a link's) author, which
-  `ByOf` does not tie to the row whose actor it names; that a hit is a match of the query, or that the search
+  in rests on reading `scan`); that a hit is a match of the query, or that the search
   finds every match; that the scores count only notes the caller may read (the
   notes looked in are the gate's, so they do, but no clause says what a score is);
   that a hit's place is that of the note whose text it gives beyond `NoteAt` (the
@@ -412,10 +418,16 @@ No goal is open. What the contracts leave unsaid:
   of the three); what `Literal` matches; which line a hit's place names (its lines
   and line id: the code gives the note's place for a title hit, else the line's, with
   the observation row's line id); that a hit's author is the line's own (the row at
-  its `author` in the note's vault; only an author row of a visible vault). As for
+  its `author` in the note's vault; only an author row of a visible vault, whose actor
+  and kind it gives). As for
   `read`, `TextOf` says nothing of the text of a note that is not UTF-8, so for such
   a note no clause rules out a hit's text from elsewhere; that it is the note's own
   rests on reading `text_of` and on the tests. The differential tests compare all of it.
+- **How the index came by an author's kind.** An author's kind (and the rest of an
+  author row) is the code the index stores, read as the twin reads it. That the code
+  is the kind `exo_write_rt`'s `implicit_author`, `Config::legacy_kind` and the
+  author records give (now contracts there) is the index builder's to say, not the
+  gate's: this crate reads a sealed index and never sees the config.
 - **Every query module of the twin is ported.** `exo_notes`' `names.rs`, `citing.rs`,
   `readset.rs`, `lines.rs`, `read.rs`, `links.rs` and `search.rs` all have their
   counterparts here (`gate.rs` is `gate.rt`, `snapshot.rt`, `lookups.rt` and
@@ -760,9 +772,9 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,325 |
+| Code (`src/*.rt` without tests) | 6,329 |
 | Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,403 |
-| Specs (`specs/*.antt`) | 466 |
+| Specs (`specs/*.antt`) | 493 |
 | Proofs (`proofs/*.antt`) | 1,167 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
