@@ -1452,8 +1452,9 @@ fn made_pack(objects: &[&Made]) -> Vec<u8> {
 /// links on has an object only reading it reaches: `two` (through the tag) reaches
 /// `top2`, `top2` reaches `sub`, `sub` reaches `b2`, and `one`, reached only as a
 /// parent when `two` alone is listed, reaches `top1`. A clone whose pack has every
-/// object succeeds; a clone whose pack leaves out any one of them fails in both crates
-/// with the same message, naming that object, and leaves the same files.
+/// object succeeds; a clone whose pack leaves out any one object a listed ref reaches
+/// fails in both crates with the same message, naming that object, and leaves the same
+/// files (leaving out the tag when only `two` is listed succeeds).
 #[unconfined]
 #[partial]
 #[test]

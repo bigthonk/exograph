@@ -23,7 +23,7 @@ function that talks to the remote stays `#[unconfined]` and `#[partial]`.
 | `src/repack.rt` | `merge_count` (total, proved bound); merging small packs (IO) | mixed |
 | `src/layout.rt` | the mirror's directory checks, `write_new`, clone leftovers | IO; `head_is_sound`, `space_*` and `is_clone_leftover` total |
 | `src/refs.rt` | writing `packed-refs`, HEAD, removing loose refs | IO; `is_lock_name` total |
-| `src/connect.rt` | the connectivity check | IO; `position`, `queue`, `links_of` and `missing` total |
+| `src/connect.rt` | the connectivity check | IO; `position`, `queue`, `links_of`, `read_all` (the `AllRead` checkpoint) and `missing` total |
 | `src/seal.rt` | whether a pack's trailer is the SHA-1 of its contents (`is_sealed`) | total, functional contract |
 | `src/lib.rt` | `ensure`, `fetch`, `update`, `Error`, `Options` | IO; `choose`, `choose_native`, `to_listed`, `parse_oid` and `missing_object` total |
 | `specs/Lib.antt` | the twins the contracts use | |
@@ -272,7 +272,7 @@ the build fail.
 - `is_sealed` is new; it is crate-private.
 - The walk turns a pack entry's id into a git id with `Oid::from_bytes`, and fails with
   "a pack id that is not 20 bytes" if that gives none. It cannot happen (`exo_pack_rt`'s
-  ids are 20 bytes, and `from_bytes` takes 20 to 32); the twin has no such case.
+  ids are 20 bytes, and `from_bytes` takes 20 or 32); the twin has no such case.
 - A pack is checked against its trailer once more before it is written (`is_sealed`),
   which the twin leaves to `index_pack`. A pack `index_pack` accepted always passes.
 - `peel` compares `kind != Kind::Tag`. `exo_git_rt::Kind` is a native enum.
@@ -401,6 +401,6 @@ bytes.
 ## Size
 
 The crate is 2,099 lines of library `.rt` (1,697 that are neither blank nor comments),
-338 of spec, 952 of proof and 2,271 of tests. The library is above the thousand
+338 of spec, 952 of proof and 2,272 of tests. The library is above the thousand
 lines `CONVENTIONS.md` asks for. If it grows, split the total core (`names`, `choose`,
 `text`, `merge_count`) from the IO shell.
