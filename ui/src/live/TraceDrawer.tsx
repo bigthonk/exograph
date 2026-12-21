@@ -9,7 +9,13 @@ import { Kbd } from '../components/Kbd';
 import { EmptyState, LoadingState } from '../components/states';
 import { agentName, agentTone, eventSummary, eventTime, handleLine } from './format';
 import type { LiveEvent } from './types';
-import type { LiveTrace } from './useLiveTrace';
+import type { LiveTrace, TraceSession } from './useLiveTrace';
+
+/** A session in the chooser: its agent, its latest step's time, and its size. */
+function sessionLabel(session: TraceSession): string {
+  const steps = session.steps === 1 ? '1 step' : `${String(session.steps)} steps`;
+  return `${session.agent} · ${eventTime(session.latest)} · ${steps}`;
+}
 
 function LostState({ message, onRetry }: { message: string; onRetry: () => void }) {
   const lost = message === 'Live connection lost';
@@ -185,6 +191,27 @@ export function TraceDrawer({
               <span className="text-xs text-warning">Some earlier steps were dropped</span>
             ) : null}
             <div className="ml-auto flex items-center gap-2">
+              {trace.sessions.length > 0 ? (
+                <label className="flex items-center gap-2 text-xs text-fg-muted">
+                  Session
+                  <select
+                    className="h-8 max-w-56 min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg"
+                    value={trace.sessionChosen && trace.session ? trace.session : ''}
+                    onChange={(event) => {
+                      // A replay plays one session: another choice ends it.
+                      if (trace.replaying) trace.stopReplay();
+                      trace.setSession(event.target.value || null);
+                    }}
+                  >
+                    <option value="">Follow the latest</option>
+                    {trace.sessions.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        {sessionLabel(session)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
               <label className="flex min-h-6 items-center gap-2 text-xs text-fg-muted">
                 <input
                   type="checkbox"

@@ -1,7 +1,7 @@
 // The trace drawer in the signed-in frame: design spec 8.6, 9, 11 and 13.8.
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -406,6 +406,151 @@ describe('the live trace drawer', () => {
     } finally {
       unsubscribe();
     }
+  });
+
+  describe('the session chosen in the drawer', () => {
+    const ada = (seq: number, t: string) =>
+      finishedCall({
+        seq,
+        t,
+        session: 'sess-ada',
+        tool: 'search',
+        args_summary: `ada ${String(seq)}`,
+      });
+    const bo = (seq: number, t: string) =>
+      finishedCall({
+        seq,
+        t,
+        session: 'sess-bo',
+        tool: 'read',
+        args_summary: `bo ${String(seq)}`,
+        chain: ['person:bo', 'agent:claude-bo'],
+        client: 'claude-bo',
+      });
+
+    /** A source whose calls the test sends after it opened, and its reset. */
+    function liveSource() {
+      let handlers: Parameters<LiveSource['start']>[0] | null = null;
+      const source: LiveSource = {
+        start(next) {
+          handlers = next;
+          next.onEvent(ada(1, '2026-12-21T10:00:00Z'));
+          next.onEvent(bo(2, '2026-12-21T10:00:01Z'));
+          next.onOpen();
+        },
+      };
+      const send = (event: LiveEvent) => {
+        act(() => {
+          handlers?.onEvent(event);
+        });
+      };
+      const reset = () => {
+        act(() => {
+          handlers?.onReset();
+        });
+      };
+      return { source, send, reset };
+    }
+
+    async function openDrawer(source: LiveSource) {
+      const user = userEvent.setup();
+      renderHost(source);
+      await user.click(await screen.findByRole('button', { name: /trace/i }));
+      const log = await screen.findByRole('log', { name: 'Live trace' });
+      const chooser = screen.getByRole('combobox', { name: 'Session' });
+      return { user, log, chooser };
+    }
+
+    const steps = (log: HTMLElement) =>
+      within(log)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent);
+
+    it('lists the sessions by agent, most recent first, and follows the latest by default', async () => {
+      const { log, chooser } = await openDrawer(liveSource().source);
+      expect(chooser).toHaveValue('');
+      expect(
+        within(chooser)
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual([
+        'Follow the latest',
+        expect.stringMatching(/^claude-bo · .+ · 1 step$/),
+        expect.stringMatching(/^cursor-ada · .+ · 1 step$/),
+      ]);
+      // Following, the drawer shows the latest call's session.
+      expect(steps(log)).toEqual([expect.stringContaining('bo 2')]);
+    });
+
+    it('shows only the chosen session, and Follow the latest lets it go', async () => {
+      const { source, send } = liveSource();
+      const { user, log, chooser } = await openDrawer(source);
+      await user.selectOptions(chooser, 'sess-ada');
+      expect(steps(log)).toEqual([expect.stringContaining('ada 1')]);
+      send(bo(3, '2026-12-21T10:00:02Z'));
+      // Another session's call does not take the drawer from the chosen one.
+      expect(chooser).toHaveValue('sess-ada');
+      expect(steps(log)).toEqual([expect.stringContaining('ada 1')]);
+      await user.selectOptions(chooser, '');
+      expect(steps(log)).toEqual([
+        expect.stringContaining('bo 2'),
+        expect.stringContaining('bo 3'),
+      ]);
+    });
+
+    it('paints on the atlas only the chosen session’s calls, and every call while following', async () => {
+      const published: LiveEvent[] = [];
+      const unsubscribe = subscribeLiveEvents((event) => {
+        published.push(event);
+      });
+      try {
+        const { source, send } = liveSource();
+        const { user, chooser } = await openDrawer(source);
+        await user.selectOptions(chooser, 'sess-ada');
+        const adaCall = ada(3, '2026-12-21T10:00:02Z');
+        const boCall = bo(4, '2026-12-21T10:00:03Z');
+        send(adaCall);
+        send(boCall);
+        expect(published).toEqual([adaCall]);
+        await user.selectOptions(chooser, '');
+        const boNext = bo(5, '2026-12-21T10:00:04Z');
+        const adaNext = ada(6, '2026-12-21T10:00:05Z');
+        send(boNext);
+        send(adaNext);
+        expect(published).toEqual([adaCall, boNext, adaNext]);
+      } finally {
+        unsubscribe();
+      }
+    });
+
+    it('follows the latest again when the trace starts over', async () => {
+      const published: LiveEvent[] = [];
+      const unsubscribe = subscribeLiveEvents((event) => {
+        published.push(event);
+      });
+      try {
+        const { source, send, reset } = liveSource();
+        const { user, chooser } = await openDrawer(source);
+        await user.selectOptions(chooser, 'sess-ada');
+        reset();
+        const boCall = bo(1, '2026-12-21T11:00:00Z');
+        send(boCall);
+        expect(published).toEqual([boCall]);
+        const log = screen.getByRole('log', { name: 'Live trace' });
+        expect(steps(log)).toEqual([expect.stringContaining('bo 1')]);
+        expect(screen.getByRole('combobox', { name: 'Session' })).toHaveValue('');
+      } finally {
+        unsubscribe();
+      }
+    });
+
+    it('ends a replay when another session is chosen', async () => {
+      const { user, chooser } = await openDrawer(liveSource().source);
+      await user.click(screen.getByRole('button', { name: 'Replay this session' }));
+      expect(screen.getByRole('button', { name: 'Stop replay' })).toBeInTheDocument();
+      await user.selectOptions(chooser, 'sess-ada');
+      expect(screen.getByRole('button', { name: 'Replay this session' })).toBeInTheDocument();
+    });
   });
 
   it('redraws replayed steps on the atlas too', async () => {
