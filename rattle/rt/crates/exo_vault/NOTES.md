@@ -29,7 +29,12 @@ contract is a statement about FIPS 180-4 SHA-256.
 `bazel build //rt/crates/exo_vault:exo_vault_rt` proves every function `#[total]`: no
 panic, no overflow, no index out of bounds, no division by zero, and it ends. There is
 no exception: the three `#[unconfined]` wrappers of the first version are gone. That
-includes the `Display` and `Debug` impls of `Provenance`, `NoteDate` and `Oid`. It also
+includes the `Display` and `Debug` impls of `Provenance`, `NoteDate` and `Oid`. With
+`#![total(derives)]` the derived `Clone`, `PartialEq`, `Eq`, `PartialOrd`, `Ord` and
+`Debug` impls are total as well, so a crate that compares this crate's types (such as
+`exo_write_rt`, with `Layer` and `Provenance`) can use `==` in total code. The one
+exception is `Frontmatter`'s `Debug`, written out by hand as `#[partial]`, since
+`BTreeMap`'s `Debug` is not total. It also
 proves the contracts listed in this section. The crate uses no `proved = False`, no
 `unproved` module and no axiom.
 
@@ -200,6 +205,9 @@ Each one is behaviour-preserving, and the differential tests check that.
 - **No `.to_string()` on `&str`**: it uses `String::from`. Rattle's blanket
   `ToString` goes through `Display`, whose totality is a goal of its own (see the
   library gaps).
+- **`Frontmatter`'s `Debug`** is written out (`debug_struct` with the two fields)
+  instead of derived, so that it can be `#[partial]` under `#![total(derives)]`. The
+  text is the derived one; the differential tests compare it with the twin's.
 - **`reads_as_another_type`** compares words with `eq_ignore_ascii_case` instead of
   allocating `to_ascii_lowercase()`.
 - **`word::WORD_RANGES`**, a table of pairs, became two arrays, `WORD_FIRST` and

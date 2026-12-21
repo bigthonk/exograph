@@ -23,6 +23,7 @@
 //! `exo_hash_rt`, so every function, `parse_note` included, is `#[total]`.
 
 #![targets("x86_64-linux")]
+#![total(derives)]
 
 pub mod anchor;
 pub mod date;
