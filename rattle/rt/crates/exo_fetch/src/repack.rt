@@ -24,6 +24,7 @@ const DERIVED: [&str; 2] = ["rev", "bitmap"];
 /// How many of `sizes` (smallest first), from the front, fit in `budget` together; 0
 /// when fewer than two do, since merging one pack changes nothing.
 pub fn merge_count(sizes: &[u64], budget: u64) -> usize
+    ensures value { result ≡ specs.merge_count sizes.now budget }
     ensures fits { result ≤ length sizes.now }
     ensures within { specs.sum (take result sizes.now) ≤ budget }
     ensures worth { (result ≡ 0) ⊎ (2 ≤ result) }

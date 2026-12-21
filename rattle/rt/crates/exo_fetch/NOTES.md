@@ -44,7 +44,11 @@ out-of-bounds access, and carry the contracts below about bounds and the order o
   often as listed: none lost, none invented, and the server's peeled ids never taken.
 - `choose_listed`, `sound`: on `Ok`, every such ref had a name git takes
   (`specs.safe_name`, the twin of `exo_git::is_safe_ref_name`) and a well-formed id
-  (`specs.is_oid`). Otherwise the listing is refused.
+  (`specs.is_oid`), and a detached HEAD a well-formed id (`specs.all_sound`).
+- `choose_listed`, `refused`: on `Err`, either `all_sound` is false or the refusal is
+  `Twice`: a listing is refused only for a bad name, a bad id or a name listed twice.
+- `choose_listed`, `head`: on `Ok`, `(head, head_unborn, head_detached)` is
+  `specs.heads_of listed`, what the listing's HEAD entries say in turn.
 - `choose_listed`, `apart`: on `Ok`, neighbouring refs have different names (the list is
   sorted, and a name listed twice is refused).
 - `peel_all`: on `Ok`, `map id_of refs.new ≡ map id_of refs.old`; filling in peeled ids
@@ -55,11 +59,12 @@ out-of-bounds access, and carry the contracts below about bounds and the order o
   (`proofs/Lib.antt`, `update-commit_refs-requires-clause-exact`).
 - `packed_refs_text` (total): `result ≡ specs.packed_text refs`, the header line and one
   `<id> <name>` line per ref, in order, each annotated tag followed by its `^` line.
-  `write_refs` writes that text as the new `packed-refs` and then removes every loose ref
-  file under `refs/`, so after a fetch the mirror holds those refs and no others.
+  That `write_refs` then writes this text as the new `packed-refs` and removes every loose
+  ref file is tested, not proved (see "Open"): the proof ends at the refs handed to it.
 - `head_for` (total): HEAD is set only to the remote's default branch when the mirror has
   it, or (in a new clone) to that branch when unborn or to the object a detached HEAD
-  names; and it always follows the default branch when the mirror has it.
+  names (`named`); and it is set in each of those cases (`follows`, `unborn`,
+  `detached`).
 - `is_safe_ref_name`, `is_oid`, `keeps`, `needs_own_refspec`, `in_kept_namespace`,
   `starts_with`, `same` (total): each equals its twin in `specs/Lib.antt`.
 
@@ -68,24 +73,34 @@ out-of-bounds access, and carry the contracts below about bounds and the order o
 - `write_pack` requires `length pack ≤ max_pack_bytes`. Both callers prove it:
   `fetch_objects` checks the fetched pack's length before indexing it, and
   `merge_small_packs` checks the merged pack's.
-- `merge_count` (total): the packs merged add up to at most `budget`
-  (`specs.sum (take result sizes) ≤ budget`, half of `max_pack_bytes`), the count is at
-  most the number of packs, and it is 0 or at least 2.
-- `haves`: on `Ok`, at most 1000 haves.
+- `merge_count` (total): `result ≡ specs.merge_count sizes budget`, the longest run of
+  packs from the smallest that fits in `budget` (half of `max_pack_bytes`), or 0 when
+  fewer than two fit. Also stated on their own: the packs merged add up to at most
+  `budget` (`specs.sum (take result sizes) ≤ budget`), and the count is at most the
+  number of packs.
+- `haves`: on `Ok`, at most 1000 haves. That is all it states: which ids they are is not
+  in the contract.
+- The bound is on pack bytes. The index written beside a pack (`idx_bytes`) is not
+  bounded by a contract; its size follows from the pack's object count.
 - Not as contracts, but bounded in the code: `write_new` tries at most 101 temporary
   names, `peel` follows at most 64 tags, and the walks of `refs/` stop at 64 directories.
 
 **Fails closed on network and verification errors.**
 
-- `commit_refs` requires `connected ≡ Ok tt`, where `connected` is the result of
-  `fetch_objects`: the pack fetch (network), the size check, `index_pack` and the
-  connectivity check. `update` returns the error before any ref is written; removing that
-  return makes the build fail (checked). A failed `ls-refs` or a refused listing returns
-  earlier, and the `Perm` requirement above can only be met from a listing that succeeded.
+- `commit_refs` takes a `connect::Connected`. Its field is private to `connect.rt`, so
+  only two places make one: the end of `connect::check`, reached when the walk finds no
+  object missing; and `connect::nothing_new`, which requires `length wants ≡ 0` (no
+  object was fetched). `fetch_objects` gets its `Connected` only from `check`, after the
+  pack fetch (network), the size check, `index_pack` and writing the pack all returned
+  `Ok`. So a network or verification failure returns its error before any ref is
+  written. Calling `nothing_new` when objects were wanted makes the build fail
+  (checked).
+- A failed `ls-refs` or a refused listing returns earlier, and the `Perm` requirement
+  above can only be met from a listing that succeeded.
 - `fetch_objects` removes the pack it wrote when the connectivity check fails.
 
 The contracts were checked not to be vacuous: pushing a wrong id in `choose_listed`,
-dropping the connectivity return in `update`, or dropping the pack size check each makes
+dropping the pack size check, or making the `Connected` token without a check each makes
 the build fail.
 
 ## Open
@@ -128,15 +143,18 @@ the build fail.
   implements only the dialect's loose `Eq` and `Hash`.
 - `Error` and `Options` write their `Debug` out by hand: the derived `Debug` of
   `FetchError`, `PackError`, `exo_git::Error` and `exo_pack::Limits` may do IO.
+- `ensure` and `fetch` take `C: Connector + Drop`, where the twin takes `C: Connector`:
+  type parameters are linear in Rattle, and the connector is dropped with the remote.
+- `connect::check` returns the `Connected` evidence instead of `()`.
 
 ## Tests
 
-`bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: 16 passed.
+`bazel test //rt/crates/exo_fetch:exo_fetch_rt_test`: 17 passed.
 
 - 8 ported from the twin's `src/tests.rs` (recorded clone and fetch, cut packs, the choice
   of refs, `packed-refs`, foreign entries, links and deep refs), plus `merge_count` and
   the HEAD and leftover checks.
-- 8 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
+- 9 differential tests against `//rust/crates/exo_fetch` (`src/tests/differential.rt`):
   ref names (every string of up to four pieces over two alphabets, about 44,000) and
   4,000 generated ids against `exo_git`; 3,000 generated listings through both `choose`
   (more than 300 kept and more than 300 refused); 200 generated `packed-refs`; a recorded
@@ -144,7 +162,14 @@ the build fail.
   the limit failing with the same message; cut clones; 24 HEAD texts and 22 broken
   layouts (foreign entries, alternates, links, deep refs, the mirror a link or a file)
   failing with the same message and leaving the same files; clone leftovers; and pack merges at six settings, with a
-  `.keep` and at the budget's edge, leaving the same packs.
+  `.keep` and at the budget's edge, leaving the same packs. A scripted server (the
+  recorded capabilities and pack, a made-up `ls-refs`) checks that both crates send the
+  same requests (so the same `ls-refs` prefixes, wants and haves), end the same way and
+  leave the same files for: tracked refs (an exact name taken, a longer name under the
+  same prefix and `refs/pull` dropped, a wrong server-peeled id ignored), a fetch that
+  prunes them, a pack that leaves out a wanted object, four bad listings, a clone of an
+  empty repository (unborn default branch), a detached HEAD in a clone and a fetch, and a
+  HEAD naming a tag.
 
 The twin's cargo-only `tests/git.rs` (system git) is not ported: Rattle's rules read only
 `src/`, and the library cannot start a process.

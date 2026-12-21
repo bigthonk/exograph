@@ -7,12 +7,30 @@ use exo_git::{Kind, MODE_GITLINK, Oid, Repo, parse_commit, parse_tag, parse_tree
 use exo_pack::Indexed;
 use std::collections::HashSet;
 
+/// Evidence that every object the new refs reach is in the mirror. Its field is private,
+/// so only this module makes one: `check`, when the walk finds nothing missing, and
+/// `nothing_new`, which requires that the fetch asked for no object. Writing refs takes
+/// one (`commit_refs`), so refs move only after the check passed.
+#[derive(Drop)]
+pub struct Connected {
+    checked: (),
+}
+
+/// When the mirror already had every tip, no object was fetched and nothing needs a
+/// check.
+pub fn nothing_new(wants: &[Oid]) -> Connected
+    requires { length wants.now ≡ 0 }
+{
+    Connected { checked: () }
+}
+
 /// Checks that `wants` and everything they reach through the new pack `indexed` are in
 /// the mirror. Submodule commits (gitlinks) are not followed, as git does not. Each new
-/// object is read at most once, so the walk ends.
+/// object is read at most once, so the walk ends. Returns the evidence when nothing is
+/// missing.
 #[unconfined]
 #[partial]
-pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<()> {
+pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<Connected> {
     let mut seen: HashSet<Vec<u8>> = HashSet::new();
     let mut stack: Vec<Oid> = Vec::new();
     for w in wants {
@@ -75,7 +93,7 @@ pub fn check(repo: &mut Repo, indexed: &Indexed, wants: &[Oid]) -> Result<()> {
             Kind::Blob => {}
         }
     }
-    Ok(())
+    Ok(Connected { checked: () })
 }
 
 #[unconfined]

@@ -7,8 +7,12 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_fetch_rt.crate.needs use
     choose-choose_listed-twice-preserved-goal, choose-choose_listed-returns-clause-apart-goal,
-    update-commit_refs-requires-clause-exact-goal
-from Rattle.exo_fetch_rt.specs use id_of, same, sum, wanted
+    update-commit_refs-requires-clause-exact-goal, repack-merge_count-sizes-preserved-goal,
+    repack-merge_count-returns-goal
+from Rattle.exo_fetch_rt.specs use fit, id_of, same, sum, wanted
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop, drop_of_length-le
+from Prim.Native.Nat use ◌^◌
 from Rattle.std.contracts use string-String-read-Hidden
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use [], ◌∷◌, Ok
@@ -57,6 +61,7 @@ choose-choose_listed-twice-preserved known =
           grind (x_is, y_is, known.same-2.ensures.value, known.if-same-2.is, known.as_bytes-2.ensures.same,
                  known.as_bytes-3.ensures.same)
       ]
+  , inv.4
   )
 
 -- Every pair was compared by the time the loop ends.
@@ -92,3 +97,48 @@ update-commit_refs-requires-clause-exact _ known =
     ap (λ l. map id_of (wanted known.args.tracked.now l)) same_listed in
   subst (λ l. Perm (map id_of (wanted known.args.tracked.now known.deref-6.result.now)) l) (sym written)
     (subst (λ l. Perm l (map id_of w.refs)) (sym listed) mapped)
+
+-- One more pack fits: the count, the sum and what is left to fit all move by one.
+pub repack-merge_count-sizes-preserved {𝓁} : repack-merge_count-sizes-preserved-goal {𝓁}
+repack-merge_count-sizes-preserved known =
+  let inv = known.sizes.invariant in
+  let x = known.element-sizes.value in
+  let sum_ok : known.in-Some.field-0 ≡ known.sizes.total + x =
+    grind (known.checked_add.ensures.value, known.in-Some.is, known.wide_words.address_space, known.target-width) in
+  let dropped : drop known.sizes.count known.args.sizes.now ≡ x ∷ drop (known.sizes.count + 1) known.args.sizes.now =
+    drop_next known.args.sizes.now known.sizes.count known.element-sizes.is in
+  let bound : known.sizes.count < length known.args.sizes.now = grind (known.sizes-test.is, known.len.ensures.value) in
+  let summed : known.in-Some.field-0 ≡ sum (take known.count.result known.args.sizes.now) =
+    grind (inv.1, sum_ok, known.count.is, sum-take-next known.args.sizes.now known.sizes.count x known.element-sizes.is) in
+  let fits : known.sizes.total + x ≤ known.args.budget = grind (sum_ok, known.if-next-budget.is) in
+  let rest : known.count.result + fit known.in-Some.field-0 (drop known.count.result known.args.sizes.now) known.args.budget
+           ≡ fit 0 known.args.sizes.now known.args.budget =
+    grind (inv.3, dropped, sum_ok, fits, known.count.is) in
+  ( grind (bound, known.count.is), summed, known.if-next-budget.is, rest )
+
+-- When the loop stops, nothing more fits: the count is `fit`.
+pub repack-merge_count-returns {𝓁} : repack-merge_count-returns-goal {𝓁}
+repack-merge_count-returns known =
+  let inv = known.sizes.invariant in
+  let nothing : fit known.sizes.total (drop known.sizes.count known.args.sizes.now) known.args.budget ≡ 0 =
+    elim known.after-sizes.branch [
+      | inl way ↦
+        let dropped : drop known.sizes.count known.args.sizes.now
+                    ≡ way.element-sizes.value ∷ drop (known.sizes.count + 1) known.args.sizes.now =
+          drop_next known.args.sizes.now known.sizes.count way.element-sizes.is in
+        let over : 2 ^ 64 ≤ known.sizes.total + way.element-sizes.value =
+          grind (way.checked_add.ensures.value, way.in-None.is, known.wide_words.address_space, known.target-width) in
+        grind (dropped, over, known.ranges.budget)
+      | inr (inl way) ↦
+        let dropped : drop known.sizes.count known.args.sizes.now
+                    ≡ way.element-sizes.value ∷ drop (known.sizes.count + 1) known.args.sizes.now =
+          drop_next known.args.sizes.now known.sizes.count way.element-sizes.is in
+        let sum_ok : way.in-Some.field-0 ≡ known.sizes.total + way.element-sizes.value =
+          grind (way.checked_add.ensures.value, way.in-Some.is, known.wide_words.address_space, known.target-width) in
+        grind (dropped, sum_ok, way.if-next-budget.is)
+      | inr (inr way) ↦
+        let gone : drop known.sizes.count known.args.sizes.now ≡ [] =
+          drop_of_length-le known.args.sizes.now (grind (way.sizes-test.is, known.len.ensures.value)) in
+        grind gone
+    ] in
+  grind (inv.3, nothing, known.if-count-lt2.is)

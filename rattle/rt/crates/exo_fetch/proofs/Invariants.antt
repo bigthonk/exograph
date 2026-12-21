@@ -9,8 +9,8 @@ from Rattle.exo_fetch_rt.crate.given use
     repack-merge_count-given, peel_all-given, haves-given
 from Rattle.exo_fetch_rt.specs use
     all_hex, all_sound, has_name, is_oid, is_tracked, lock_part, packed_lines, packed_text, same, scan,
-    starts_with, wanted, sum, id_of
-from native.List use take
+    starts_with, wanted, sum, id_of, heads, heads_of, fit
+from native.List use take, drop
 from std.List use map
 from Rattle.std.contracts use string-String-read-Hidden
 from RattleGenerated.Prelude use
@@ -74,13 +74,15 @@ abbrev pub choose-choose_listed {𝓁} : choose-choose_listed-given {𝓁, _}
 choose-choose_listed = record {
   loop-r = λ now.
       (now.refs ++ wanted now.tracked.now now.r-iterator ≡ wanted now.tracked.now now.listed.now)
-    × (all_sound now.tracked.now now.listed.now ≡ all_sound now.tracked.now now.r-iterator);
+    × (all_sound now.tracked.now now.listed.now ≡ all_sound now.tracked.now now.r-iterator)
+    × (heads (now.head, now.head_unborn, now.head_detached) now.r-iterator ≡ heads_of now.listed.now);
   twice = λ now.
       (1 ≤ now.i)
     × Perm (wanted now.tracked.now now.listed.now) now.refs
     × (all_sound now.tracked.now now.listed.now ≡ true)
     × ((k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → k + 1 < now.i →
-         get_elem? now.refs k ≡ Some x → get_elem? now.refs (k + 1) ≡ Some y → same x.0 y.0 ≡ false);
+         get_elem? now.refs k ≡ Some x → get_elem? now.refs (k + 1) ≡ Some y → same x.0 y.0 ≡ false)
+    × ((now.head, now.head_unborn, now.head_detached) ≡ heads_of now.listed.now);
   twice-measure = λ now. length now.refs - now.i;
 }
 
@@ -104,7 +106,8 @@ repack-merge_count = record {
   sizes = λ now.
       (now.count ≤ length now.sizes.now)
     × (now.total ≡ sum (take now.count now.sizes.now))
-    × (now.total ≤ now.budget);
+    × (now.total ≤ now.budget)
+    × (now.count + fit now.total (drop now.count now.sizes.now) now.budget ≡ fit 0 now.sizes.now now.budget);
   sizes-measure = λ now. length now.sizes - now.count;
 }
 

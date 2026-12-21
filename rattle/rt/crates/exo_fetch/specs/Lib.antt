@@ -133,11 +133,45 @@ abbrev pub id_ok : Option (List ℕ) → Bool
 id_ok None = true
 id_ok (Some id) = is_oid id
 
--- Every taken entry has a safe name and a well-formed id.
+-- A HEAD entry's id is checked only when HEAD is detached (no symref target).
+abbrev pub head_sound : Option (List ℕ) → Option (List ℕ) → Bool
+head_sound (Some _) _ = true
+head_sound None oid = id_ok oid
+
+-- Every taken entry has a safe name and a well-formed id, and a detached HEAD a
+-- well-formed id.
 abbrev pub all_sound : List (List ℕ) → List choose-Listed → Bool
 all_sound _ [] = true
 all_sound tracked (r ∷ rest) =
-  cond (taken tracked r) (safe_name r.name && id_ok r.oid) true && all_sound tracked rest
+  cond (same r.name head_name) (head_sound r.symref_target r.oid)
+    (cond (keeps tracked r.name) (safe_name r.name && id_ok r.oid) true)
+    && all_sound tracked rest
+
+-- ---- HEAD as listed: (default branch, whether it is unborn, detached object)
+
+abbrev pub is_absent : Option (List ℕ) → Bool
+is_absent None = true
+is_absent (Some _) = false
+
+-- A HEAD entry: a symref to a branch git takes names the default branch, and whether it
+-- is unborn; one with no symref target and an object is detached there. Anything else
+-- leaves what earlier HEAD entries said.
+abbrev pub head_entry :
+    Option (List ℕ) × Bool × Option (List ℕ) → Option (List ℕ) → Option (List ℕ)
+    → Option (List ℕ) × Bool × Option (List ℕ)
+head_entry s (Some target) oid =
+  cond (starts_with heads_prefix target && safe_name target) (Some target, is_absent oid, s.2) s
+head_entry s None (Some hex) = (s.0, s.1, Some hex)
+head_entry s None None = s
+
+-- What the listing says of HEAD, from the state `s`, every HEAD entry in turn.
+abbrev pub heads :
+    Option (List ℕ) × Bool × Option (List ℕ) → List choose-Listed → Option (List ℕ) × Bool × Option (List ℕ)
+heads s [] = s
+heads s (r ∷ rest) = heads (cond (same r.name head_name) (head_entry s r.symref_target r.oid) s) rest
+
+abbrev pub heads_of : List choose-Listed → Option (List ℕ) × Bool × Option (List ℕ)
+heads_of listed = heads (None, false, None) listed
 
 -- ---- HEAD
 
@@ -177,6 +211,15 @@ packed_text refs = packed_header ++ packed_lines refs
 abbrev pub sum : List ℕ → ℕ
 sum [] = 0
 sum (x ∷ rest) = x + sum rest
+
+-- How many sizes from the front fit together in `budget`, `used` already taken.
+abbrev pub fit : ℕ → List ℕ → ℕ → ℕ
+fit _ [] _ = 0
+fit used (x ∷ rest) budget = cond (leb (used + x) budget) (1 + fit (used + x) rest budget) 0
+
+-- How many packs are merged: those that fit, when two or more do.
+abbrev pub merge_count : List ℕ → ℕ → ℕ
+merge_count sizes budget = cond (ltb (fit 0 sizes budget) 2) 0 (fit 0 sizes budget)
 
 -- A ref's name and id, which peeling leaves as they are.
 abbrev pub id_of : List ℕ × List ℕ × Option (List ℕ) → List ℕ × List ℕ

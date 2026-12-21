@@ -53,13 +53,22 @@ pub enum Refusal {
 /// On `Ok`, the refs are a permutation of `specs.wanted`: every listed ref that is not
 /// HEAD, that the mirror keeps and that has an object, with its name and id as listed.
 /// None is lost and none is invented. Every such ref had a name git takes and a
-/// well-formed id: otherwise the listing is refused.
+/// well-formed id, and HEAD is what the listing says (`specs.heads_of`). A listing is
+/// refused only when one of those checks fails (`all_sound`) or a name comes twice.
 pub fn choose_listed(listed: &[Listed], tracked: &[String]) -> Result<Wanted, Refusal>
     ensures exact {
         (w : types.choose-Wanted) → result ≡ Ok w → Perm (specs.wanted tracked.now listed.now) w.refs
     }
     ensures sound {
         (w : types.choose-Wanted) → result ≡ Ok w → specs.all_sound tracked.now listed.now ≡ true
+    }
+    ensures head {
+        (w : types.choose-Wanted) → result ≡ Ok w →
+          (w.head, w.head_unborn, w.head_detached) ≡ specs.heads_of listed.now
+    }
+    ensures refused {
+        (e : types.choose-Refusal) → result ≡ Err e →
+          (specs.all_sound tracked.now listed.now ≡ false) ⊎ ((name : List ℕ) × (e ≡ types.Twice name))
     }
     ensures apart {
         (w : types.choose-Wanted) (k : ℕ) (x y : List ℕ × List ℕ × Option (List ℕ)) → result ≡ Ok w →
@@ -144,6 +153,12 @@ pub fn head_for(wanted: &Wanted, cloning: bool) -> Option<String>
     }
     ensures follows {
         (b : List ℕ) → wanted.now.head ≡ Some b → specs.has_name wanted.now.refs b ≡ true → result ≡ Some b
+    }
+    ensures unborn {
+        (b : List ℕ) → cloning ≡ true → wanted.now.head ≡ Some b → wanted.now.head_unborn ≡ true → result ≡ Some b
+    }
+    ensures detached {
+        (d : List ℕ) → cloning ≡ true → wanted.now.head ≡ None → wanted.now.head_detached ≡ Some d → result ≡ Some d
     }
 {
     match &wanted.head {

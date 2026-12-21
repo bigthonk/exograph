@@ -824,3 +824,248 @@ fn pack_merges_agree_with_the_twin() {
         assert_eq!(reads_everything(&b), objects);
     }
 }
+
+/// A server made up for the test: it answers `info/refs` with the recorded capability
+/// advertisement, `ls-refs` with `listing` (one pkt-line each), and `fetch` with the
+/// recorded clone's pack, which holds every object of the recorded clone's refs. It
+/// logs each request, so that both crates can be checked to send the same ones.
+struct Scripted {
+    listing: Vec<String>,
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+struct ScriptedStream {
+    listing: Vec<String>,
+    log: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    written: Vec<u8>,
+    response: Option<Vec<u8>>,
+    at: usize,
+}
+
+impl Connector for Scripted {
+    type Stream = ScriptedStream;
+    #[unconfined]
+    #[partial]
+    fn connect(&mut self, _url: &Url) -> core::result::Result<ScriptedStream, FetchError> {
+        Ok(ScriptedStream {
+            listing: self.listing.clone(),
+            log: self.log.clone(),
+            written: Vec::new(),
+            response: None,
+            at: 0,
+        })
+    }
+}
+
+#[unconfined]
+#[partial]
+fn hex_bytes(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let hi = (b[i] as char).to_digit(16).unwrap();
+        let lo = (b[i + 1] as char).to_digit(16).unwrap();
+        out.push((hi * 16 + lo) as u8);
+        i += 2;
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn respond(request: &[u8], listing: &[String]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(request);
+    if text.starts_with("GET ") {
+        return hex_bytes(CLONE[0].1);
+    }
+    if text.contains("command=ls-refs") {
+        let mut body = String::new();
+        for line in listing {
+            body.push_str(&format!("{:04x}{line}\n", line.len() + 5));
+        }
+        body.push_str("0000");
+        return format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes();
+    }
+    if text.contains("command=fetch") {
+        return hex_bytes(CLONE[2].1);
+    }
+    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n".to_vec()
+}
+
+impl std::io::Write for ScriptedStream {
+    #[unconfined]
+    #[partial]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.written.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    #[unconfined]
+    #[partial]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Read for ScriptedStream {
+    #[unconfined]
+    #[partial]
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.response.is_none() {
+            self.log
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&self.written).into_owned());
+            self.response = Some(respond(&self.written, &self.listing));
+        }
+        let response = self.response.as_ref().unwrap();
+        let n = std::cmp::min(buf.len(), response.len() - self.at);
+        buf[..n].copy_from_slice(&response[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+type Log = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+#[unconfined]
+#[partial]
+fn scripted(listing: &[&str], log: &Log) -> Scripted {
+    Scripted {
+        listing: listing.iter().map(|l| l.to_string()).collect(),
+        log: log.clone(),
+    }
+}
+
+/// Clones (or, with `cloning` false, fetches into the existing mirrors) `listing` into
+/// `a` with the twin and into `b` with this crate, and checks that both send the same
+/// requests, end the same way and leave the same files.
+#[unconfined]
+#[partial]
+fn both_sync(a: &Path, b: &Path, listing: &[&str], tracked: &[&str], cloning: bool) -> String {
+    let tracked: Vec<String> = tracked.iter().map(|t| t.to_string()).collect();
+    let log_a: Log = Default::default();
+    let log_b: Log = Default::default();
+    let (theirs, ours) = if cloning {
+        let theirs = match exo_fetch::ensure(a, &url(), scripted(listing, &log_a), &tracked, &exo_fetch::Options::DEFAULT) {
+            Ok(v) => format!("{v}"),
+            Err(e) => format!("error {e}"),
+        };
+        let ours = match ensure(b, &url(), scripted(listing, &log_b), &tracked, &Options::DEFAULT) {
+            Ok(v) => format!("{v}"),
+            Err(e) => format!("error {e}"),
+        };
+        (theirs, ours)
+    } else {
+        (
+            theirs_unit(exo_fetch::fetch(a, &url(), scripted(listing, &log_a), &tracked, &exo_fetch::Options::DEFAULT)),
+            ours_unit(fetch(b, &url(), scripted(listing, &log_b), &tracked, &Options::DEFAULT)),
+        )
+    };
+    let ours = ours.replace(&b.display().to_string(), "MIRROR");
+    let theirs = theirs.replace(&a.display().to_string(), "MIRROR");
+    assert_eq!(ours, theirs, "{listing:?} tracked {tracked:?}");
+    assert_eq!(*log_b.lock().unwrap(), *log_a.lock().unwrap(), "requests for {listing:?}");
+    assert_eq!(mirror_files_or_none(b), mirror_files_or_none(a), "{listing:?}");
+    ours
+}
+
+const DEV: &str = "f7666cf41d3b2d268ec37cb4aa45c38fe818a50d";
+const MAIN: &str = "e5e09b29ba78c3d2add7508992915cfa20efc911";
+const NOTES_ID: &str = "0c07145d9ecac4ff71f02578020233707d84c589";
+const V1: &str = "bd9ed5b71452010e532b1e92777892fcae90317b";
+
+#[unconfined]
+#[partial]
+#[test]
+fn tracked_refs_and_head_cases_agree_with_the_twin() {
+    let tmp = TempDir::new("diff-scripted");
+    // Tracked refs outside the kept namespaces: an exact name is taken, a longer name
+    // that the same prefix reaches is not, and refs/pull is dropped. The server's
+    // peeled id for the tag is wrong and must not be taken.
+    let a = tmp.0.join("a/repo");
+    let b = tmp.0.join("b/repo");
+    let first = [
+        format!("{DEV} HEAD symref-target:refs/heads/dev"),
+        format!("{DEV} refs/heads/dev"),
+        format!("{MAIN} refs/heads/main"),
+        format!("{MAIN} refs/changes/1/1"),
+        format!("{DEV} refs/changes/1/10"),
+        format!("{DEV} refs/pull/1/head"),
+        format!("{V1} refs/tags/v1 peeled:{DEV}"),
+        format!("{NOTES_ID} refs/notes/commits"),
+    ];
+    let first: Vec<&str> = first.iter().map(|s| s.as_str()).collect();
+    let tracked = ["refs/changes/1/1", "main", "refs/changes/1/1", "refs/pull"];
+    assert_eq!(both_sync(&a, &b, &first, &tracked, true), "true");
+    let packed = std::fs::read_to_string(b.join("packed-refs")).unwrap();
+    assert!(packed.contains(" refs/changes/1/1\n") && !packed.contains("refs/changes/1/10"));
+    assert!(!packed.contains("refs/pull"));
+    // A fetch that drops the tracked ref, deletes main and moves HEAD to main's old
+    // commit by name: the mirror loses them, and needs no objects.
+    let second = [
+        format!("{DEV} HEAD symref-target:refs/heads/dev"),
+        format!("{DEV} refs/heads/dev"),
+        format!("{V1} refs/tags/v1"),
+        format!("{MAIN} refs/heads/other"),
+    ];
+    let second: Vec<&str> = second.iter().map(|s| s.as_str()).collect();
+    assert_eq!(both_sync(&a, &b, &second, &tracked, false), "ok");
+    let packed = std::fs::read_to_string(b.join("packed-refs")).unwrap();
+    assert!(!packed.contains("refs/changes/1/1") && !packed.contains("refs/heads/main"));
+    // A ref whose object the pack leaves out: the connectivity check fails, and the
+    // refs stay as they were.
+    let missing = [format!("{DEV} refs/heads/dev"), format!("{} refs/heads/x", "1".repeat(40))];
+    let missing: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
+    let out = both_sync(&a, &b, &missing, &[], false);
+    assert!(out.starts_with("error") && out.contains("leaves out"), "{out}");
+    assert_eq!(std::fs::read_to_string(b.join("packed-refs")).unwrap(), packed);
+    // A name git refuses, an id that is not one, a name twice, and a line exo_smart
+    // cannot read.
+    for bad in [
+        vec![format!("{DEV} refs/heads/a..b")],
+        vec![format!("{} refs/heads/dev", "g".repeat(40))],
+        vec![format!("{DEV} refs/heads/dev"), format!("{MAIN} refs/heads/dev")],
+        vec!["not a ref line".to_string()],
+    ] {
+        let bad: Vec<&str> = bad.iter().map(|s| s.as_str()).collect();
+        let out = both_sync(&a, &b, &bad, &[], false);
+        assert!(out.starts_with("error"), "{out}");
+        assert_eq!(std::fs::read_to_string(b.join("packed-refs")).unwrap(), packed);
+    }
+    // An empty repository: HEAD names its unborn default branch, and no refs.
+    let a = tmp.0.join("a/empty");
+    let b = tmp.0.join("b/empty");
+    assert_eq!(both_sync(&a, &b, &["unborn HEAD symref-target:refs/heads/trunk"], &[], true), "true");
+    assert_eq!(std::fs::read(b.join("HEAD")).unwrap(), b"ref: refs/heads/trunk\n");
+    // A fetch does not follow an unborn default branch.
+    assert_eq!(both_sync(&a, &b, &["unborn HEAD symref-target:refs/heads/next"], &[], false), "ok");
+    assert_eq!(std::fs::read(b.join("HEAD")).unwrap(), b"ref: refs/heads/trunk\n");
+    // A detached HEAD at a commit no listed ref names: a clone takes it and its object.
+    let a = tmp.0.join("a/detached");
+    let b = tmp.0.join("b/detached");
+    let detached = [format!("{MAIN} HEAD"), format!("{DEV} refs/heads/dev")];
+    let detached: Vec<&str> = detached.iter().map(|s| s.as_str()).collect();
+    assert_eq!(both_sync(&a, &b, &detached, &[], true), "true");
+    assert_eq!(std::fs::read_to_string(b.join("HEAD")).unwrap(), format!("{MAIN}\n"));
+    // A fetch leaves a detached HEAD as it is.
+    let moved = [format!("{DEV} HEAD"), format!("{DEV} refs/heads/dev")];
+    let moved: Vec<&str> = moved.iter().map(|s| s.as_str()).collect();
+    assert_eq!(both_sync(&a, &b, &moved, &[], false), "ok");
+    assert_eq!(std::fs::read_to_string(b.join("HEAD")).unwrap(), format!("{MAIN}\n"));
+    // A HEAD naming a tag, or a branch git refuses, is not followed.
+    let a = tmp.0.join("a/odd");
+    let b = tmp.0.join("b/odd");
+    let odd = [
+        format!("{V1} HEAD symref-target:refs/tags/v1"),
+        format!("{DEV} refs/heads/dev"),
+        format!("{V1} refs/tags/v1"),
+    ];
+    let odd: Vec<&str> = odd.iter().map(|s| s.as_str()).collect();
+    assert_eq!(both_sync(&a, &b, &odd, &[], true), "true");
+    assert_eq!(std::fs::read(b.join("HEAD")).unwrap(), b"ref: refs/heads/master\n");
+}

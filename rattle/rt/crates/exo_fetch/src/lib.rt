@@ -128,6 +128,8 @@ impl std::fmt::Display for Error {
     }
 }
 
+impl std::error::Error for Error {}
+
 pub type Result<T> = core::result::Result<T, Error>;
 
 #[unconfined]
@@ -360,22 +362,22 @@ fn peel_all(repo: &mut Repo, refs: &mut Vec<Ref>) -> Result<()>
     Ok(())
 }
 
-/// Writes the refs. The caller must prove two things: the connectivity check passed
-/// (its result is `Ok`), so every object the refs reach is in the mirror; and the refs'
-/// names and ids are a permutation of those of `specs.wanted` for what the remote
-/// listed, so no ref is lost or invented. `write_refs` writes exactly these refs into
-/// `packed-refs` and removes every loose ref, so the mirror is left with them alone.
+/// Writes the refs. The caller must hold a [`connect::Connected`], which only the
+/// connectivity check (or a fetch that asked for no object) makes, so every object the
+/// refs reach is in the mirror; and must prove that the refs' names and ids are a
+/// permutation of those of `specs.wanted` for what the remote listed, so no ref is lost
+/// or invented. `write_refs` writes exactly these refs into `packed-refs` and removes
+/// every loose ref.
 #[unconfined]
 #[partial]
 fn commit_refs(
     git_dir: &Path,
     refs: &[Ref],
     head: Option<&str>,
-    connected: &Result<()>,
+    connected: &connect::Connected,
     listed: &[Listed],
     tracked: &[String],
 ) -> Result<()>
-    requires connected { connected.now ≡ Ok tt }
     requires exact { Perm (map specs.id_of (specs.wanted tracked.now listed.now)) (map specs.id_of refs.now) }
 {
     write_refs(git_dir, refs, head)
@@ -383,8 +385,8 @@ fn commit_refs(
 
 /// Fetches the pack for `wants`, refuses one over `options.max_pack_bytes`, indexes it,
 /// writes it with its index, and checks that every object the wants reach is in the
-/// mirror. A failure after the pack was written removes it again. `Ok` only when the
-/// check passed.
+/// mirror. A failure after the pack was written removes it again. The evidence it
+/// returns comes only from `connect::check`.
 #[unconfined]
 #[partial]
 fn fetch_objects<C: Connector + Drop>(
@@ -393,7 +395,7 @@ fn fetch_objects<C: Connector + Drop>(
     remote: &mut Remote<C>,
     wants: &[Oid],
     options: &Options,
-) -> Result<()> {
+) -> Result<connect::Connected> {
     let haves = haves(repo)?;
     let mut want_hex: Vec<String> = Vec::new();
     for w in wants {
@@ -420,21 +422,23 @@ fn fetch_objects<C: Connector + Drop>(
         Ok(_) => connect::check(repo, &indexed, wants),
         Err(e) => Err(Error::Git(e)),
     };
-    if let Err(e) = checked {
-        if let Some((pack_path, idx_path)) = written {
-            let _ = std::fs::remove_file(idx_path);
-            let _ = std::fs::remove_file(pack_path);
+    match checked {
+        Ok(connected) => Ok(connected),
+        Err(e) => {
+            if let Some((pack_path, idx_path)) = written {
+                let _ = std::fs::remove_file(idx_path);
+                let _ = std::fs::remove_file(pack_path);
+            }
+            Err(e)
         }
-        return Err(e);
     }
-    Ok(())
 }
 
 /// One fetch into the mirror at `git_dir`. `cloning`: the mirror was just made, so an
 /// unborn default branch of the remote is taken for HEAD, as `git clone` takes it.
 ///
 /// Fails closed: a failure to list refs, fetch, index or connect returns before any ref
-/// is written, because `commit_refs` requires the connectivity check's `Ok`.
+/// is written, because `commit_refs` takes the evidence only `connect` makes.
 #[unconfined]
 #[partial]
 fn update<C: Connector + Drop>(
@@ -491,14 +495,14 @@ fn update<C: Connector + Drop>(
             }
         }
     }
-    let connected: Result<()> = if wants.is_empty() {
-        Ok(())
+    let connected = if wants.is_empty() {
+        connect::nothing_new(&wants)
     } else {
-        fetch_objects(git_dir, &mut repo, &mut remote, &wants, options)
+        match fetch_objects(git_dir, &mut repo, &mut remote, &wants, options) {
+            Ok(c) => c,
+            Err(e) => return Err(e),
+        }
     };
-    if connected.is_err() {
-        return connected;
-    }
     peel_all(&mut repo, &mut wanted.refs)?;
     let head = head_for(&wanted, cloning);
     let head_text: Option<&str> = match &head {
