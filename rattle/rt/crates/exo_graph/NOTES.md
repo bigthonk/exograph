@@ -91,9 +91,11 @@ length (see Differences).
   `enclosing` and `names` do state content.
 
   `finish` proves all four from the contracts of `enclosing_rows`, `by_name`, `file_rows` and
-  `directories`. The first three build their rows the way `reverse_rows` does: packed words,
-  `sorted`, `split_rows`, `values_of`. `proofs/Packed.antt` proves that route once for any
-  list of pairs, and `Files.antt` and `Packed.antt` apply it.
+  `directories`. `enclosing_rows` and `file_rows` build their rows the way `reverse_rows` does:
+  packed words, `sorted`, `split_rows`, `values_of`. `proofs/Packed.antt` proves that route once
+  for any list of pairs and applies it to `enclosing_rows`; `Files.antt` applies it to
+  `file_rows`. `by_name` keeps only the values of its sorted `(name, node)` words
+  (`proofs/Derived.antt`).
 
   Every `Primary` comes from `primary()`, and both `assemble` and `decode` call it. `primary()`
   checks the invariant at run time and returns `None` if it fails. The checks the callers already
@@ -168,8 +170,8 @@ length (see Differences).
   not state:
   - that `dep` holds exactly the pairs of different files that an edge joins, each once. It
     states their bounds and that `use` is their transpose. `file_pairs` ensures only that its
-    words ascend and name files, and `distinct` only that it returns an ascending sublist of
-    its input;
+    words ascend and name files, and `distinct` only that its result ascends and holds words
+    of its input (repeats or dropped words would meet that);
   - that a row of the enclosing, reverse or file rows names each entry once, or ascends;
   - that `by_name` ascends by `(name, node)`, or that `file_dir` and `dir_file` number the
     directories of the paths in name order.
