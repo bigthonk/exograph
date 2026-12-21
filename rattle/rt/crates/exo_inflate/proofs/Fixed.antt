@@ -1,0 +1,26 @@
+-- The fixed codes of RFC 1951 3.2.6 are prefix codes.
+
+from Prim.Native.Nat use ℕ
+from Rattle.exo_inflate_rt.specs.Codes use Kraft, Short
+from Rattle.exo_inflate_rt.specs.Deflate use fixed_distances, fixed_lengths
+from Rattle.exo_inflate_rt.specs.Huffman use used
+from Rattle.exo_inflate_rt.crate.proofs.Lengths use short-append, short-replicate
+from native.Bool use leb-eq-true_iff
+from native.List use replicate
+from std.Path use refl
+
+pub fixed-short : Short fixed_lengths
+unfolding fixed_lengths
+fixed-short =
+    short-append _ _
+      (short-append _ _ (short-append _ _ (short-replicate 144 8 omega) (short-replicate 112 9 omega))
+        (short-replicate 24 7 omega))
+      (short-replicate 8 8 omega)
+
+pub fixed-kraft : Kraft fixed_lengths
+unfolding fixed_lengths replicate used
+fixed-kraft = (fixed-short, (leb-eq-true_iff _ _).0 refl)
+
+pub distances-kraft : Kraft fixed_distances
+unfolding fixed_distances replicate used
+distances-kraft = (short-replicate 32 5 omega, (leb-eq-true_iff _ _).0 refl)

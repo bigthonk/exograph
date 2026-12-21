@@ -1,0 +1,109 @@
+-- the stored block's parser, step by step
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Bits use from_lsb, number
+from Rattle.exo_inflate_rt.specs.Deflate use stored
+from Rattle.exo_inflate_rt.specs.Parser use Parser, and_then, next, pure, require, skip, times, if◌then◌else◌, ◌==◌, ◌>>=◌, ◌>>◌
+from native.Bool use eqb-eq-false_iff, eqb-eq-true_iff
+from native.List use drop, length, length-drop, take
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use ◌⊎◌, inl, inr
+from Rattle.exo_inflate_rt.crate.proofs.Kraft use lt_or_ge
+from Rattle.exo_inflate_rt.crate.proofs.Parsing use then_gave
+
+mod _ where
+  unfolding times next and_then
+
+  pub times-next : (k : ℕ) (s : List ℕ) → k ≤ length s → times k next s ≡ some (take k s, drop k s)
+  times-next zero s _ = refl
+  times-next (suc k) [] bad = absurd (omega bad)
+  times-next (suc k) (x ∷ s) le = rw (times-next k s (omega le)) refl
+
+  pub times-next-short : (k : ℕ) (s : List ℕ) → length s < k → times k next s ≡ none
+  times-next-short zero s bad = absurd (omega bad)
+  times-next-short (suc k) [] _ = refl
+  times-next-short (suc k) (x ∷ s) lt = rw (times-next-short k s (omega lt)) refl
+
+mod _ where
+  unfolding number and_then
+
+  pub number-some : (k : ℕ) (s : List ℕ) → k ≤ length s → number k s ≡ some (from_lsb (take k s), drop k s)
+  number-some k s le = rw (times-next k s le) refl
+
+  pub number-short : (k : ℕ) (s : List ℕ) → length s < k → number k s ≡ none
+  number-short k s lt = rw (times-next-short k s lt) refl
+
+  pub number-rest : (k : ℕ) (s : List ℕ) (v : ℕ) (r : List ℕ) → number k s ≡ some (v, r) → r ≡ drop k s
+  number-rest k s v r is = by (lt_or_ge (length s) k)
+    where
+      by : (length s < k) ⊎ (k ≤ length s) → r ≡ drop k s
+      by (inl lt) = let bad : none ≡ some (v, r) = sym (number-short k s lt) ∙ is in absurd cc
+      by (inr le) = let e : some (from_lsb (take k s), drop k s) ≡ some (v, r) = sym (number-some k s le) ∙ is in
+          cc
+
+-- n numbers of k bits each want n * k bits
+pub times-number-short : (n k : ℕ) (s : List ℕ) → length s < n * k → times n (number k) s ≡ none
+unfolding times and_then
+times-number-short zero k s bad = absurd (omega bad)
+times-number-short (suc n) k s lt =
+    by (lt_or_ge (length s) k) (λ le. times-number-short n k (drop k s) (omega (length-drop k s, lt, le)))
+  where
+    by : (length s < k) ⊎ (k ≤ length s) → (k ≤ length s → times n (number k) (drop k s) ≡ none)
+        → times (suc n) (number k) s ≡ none
+    by (inl short) _ = rw (number-short k s short) refl
+    by (inr le) more = rw (number-some k s le, more le) refl
+
+pub times-length : {A : Type 0} (n : ℕ) (p : Parser A) (s : List ℕ) (xs : List A) (r : List ℕ)
+    → times n p s ≡ some (xs, r) → length xs ≡ n
+unfolding times and_then
+times-length zero p s xs r is = let e : [] ≡ xs = cc in rw (← e) refl
+times-length (suc n) p s xs r is =
+    let (x, r1, one, two) = then_gave (p s) _ _ is in
+    let (ys, r2, three, four) = then_gave (times n p r1) _ _ two in
+    let e : (x ∷ ys) ≡ xs = cc in
+    rw (← e) (ap suc (times-length n p r1 ys r2 three))
+
+pub skip-drop : (k : ℕ) (s : List ℕ) → k ≤ length s → skip k s ≡ some (tt, drop k s)
+unfolding and_then
+skip-drop k s le = rw (times-next k s le) refl
+
+pub stored-no-len : {out s : List ℕ} → number 16 (drop (length s % 8) s) ≡ none → stored out s ≡ none
+unfolding stored and_then
+stored-no-len {s = s} e = rw (skip-drop (length s % 8) s omega, e) refl
+
+mod _ {out s s1 : List ℕ} {len : ℕ} where
+  unfolding stored and_then if◌then◌else◌
+
+  mod _ (first : number 16 (drop (length s % 8) s) ≡ some (len, s1)) where
+    pub stored-no-check : number 16 s1 ≡ none → stored out s ≡ none
+    stored-no-check e = rw (skip-drop (length s % 8) s omega, first, e) refl
+
+    mod _ {check : ℕ} {s2 : List ℕ} (second : number 16 s1 ≡ some (check, s2)) where
+      pub stored-bad-check : (len + check ≡ 65535 → ⊥) → stored out s ≡ none
+      stored-bad-check ne =
+          rw (skip-drop (length s % 8) s omega, first, second, (eqb-eq-false_iff (len + check) 65535).1 ne) refl
+
+      pub stored-go : len + check ≡ 65535
+          → stored out s ≡ and_then (times len (number 8) s2) (λ bytes. pure (out ++ bytes))
+      stored-go eq =
+          rw (skip-drop (length s % 8) s omega, first, second, (eqb-eq-true_iff (len + check) 65535).1 eq) refl
+
+-- a turn of the stored block's loop: one byte more
+pub times-step : {A X : Type 0} (n : ℕ) (p : Parser A) (s s1 : List ℕ) (v : A) (K K' : List A → Parser X)
+    → p s ≡ some (v, s1)
+    → ((xs : List A) → K (v ∷ xs) ≡ K' xs)
+    → and_then (times (suc n) p s) K ≡ and_then (times n p s1) K'
+unfolding times and_then
+times-step n p s s1 v K K' e same = rw e (by (times n p s1))
+  where
+    by : (o : Option (List _ × List ℕ)) → and_then (and_then o (λ xs. pure (v ∷ xs))) K ≡ and_then o K'
+    by none = refl
+    by (some found) = ap (λ f. f found.1) (same found.0)
+
+pub times-fails : {A X : Type 0} (n : ℕ) (p : Parser A) (s : List ℕ) (K : List A → Parser X)
+    → p s ≡ none → and_then (times (suc n) p s) K ≡ none
+unfolding times and_then
+times-fails n p s K e = rw e refl
+

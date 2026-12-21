@@ -1,0 +1,45 @@
+-- a turn of the symbols' loop, by its first symbol
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.exo_inflate_rt.specs.Parser use again, and_then, done, if◌then◌else◌
+from Rattle.exo_inflate_rt.specs.Deflate use copy_back, match_distance, match_length, next_symbol
+from Rattle.exo_inflate_rt.specs.Huffman use symbol
+from native.Bool use eqb-eq-false_iff, leb-eq-false_iff, leb-eq-true_iff, ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+mod _ {literals distances out input rest : List ℕ} {s : ℕ} (found : symbol literals input ≡ some (s, rest)) where
+  unfolding next_symbol and_then if◌then◌else◌
+
+  pub step-literal : s < 256 → next_symbol literals distances out input ≡ some (again (out ++ [ s ]), rest)
+  step-literal is = rw (found, (ltb-eq-true_iff s 256).1 is) refl
+
+  pub step-end : s ≡ 256 → next_symbol literals distances out input ≡ some (done out, rest)
+  step-end is = rw (found, is) refl
+
+  mod _ (high : 256 ≤ s) (other : s ≡ 256 → ⊥) where
+    pub step-no-length : match_length s rest ≡ none → next_symbol literals distances out input ≡ none
+    step-no-length e = rw (found, (ltb-eq-false_iff s 256).1 high, (eqb-eq-false_iff s 256).1 other, e) refl
+
+    mod _ {len : ℕ} {r2 : List ℕ} (got : match_length s rest ≡ some (len, r2)) where
+      pub step-no-symbol : symbol distances r2 ≡ none → next_symbol literals distances out input ≡ none
+      step-no-symbol e = rw (found, (ltb-eq-false_iff s 256).1 high, (eqb-eq-false_iff s 256).1 other, got, e) refl
+
+      mod _ {ds : ℕ} {r3 : List ℕ} (dgot : symbol distances r2 ≡ some (ds, r3)) where
+        pub step-no-distance : match_distance ds r3 ≡ none → next_symbol literals distances out input ≡ none
+        step-no-distance e =
+            rw (found, (ltb-eq-false_iff s 256).1 high, (eqb-eq-false_iff s 256).1 other, got, dgot, e) refl
+
+        mod _ {d : ℕ} {r4 : List ℕ} (far : match_distance ds r3 ≡ some (d, r4)) where
+          pub step-far : length out < d → next_symbol literals distances out input ≡ none
+          step-far is =
+              rw (found, (ltb-eq-false_iff s 256).1 high, (eqb-eq-false_iff s 256).1 other, got, dgot, far,
+                  (leb-eq-false_iff d (length out)).1 is) refl
+
+          pub step-match : d ≤ length out
+              → next_symbol literals distances out input ≡ some (again (copy_back len d out), r4)
+          step-match is =
+              rw (found, (ltb-eq-false_iff s 256).1 high, (eqb-eq-false_iff s 256).1 other, got, dgot, far,
+                  (leb-eq-true_iff d (length out)).1 is) refl

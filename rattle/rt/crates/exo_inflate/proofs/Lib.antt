@@ -10,6 +10,9 @@ mod Parsing
 mod Takes
 mod Lengths
 mod Grows
+pub mod Steps
+pub mod Fixed
+pub mod Stored
 pub mod Codes
 pub mod Inflate
 mod Reader

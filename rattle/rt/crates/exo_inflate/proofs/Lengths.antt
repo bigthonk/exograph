@@ -86,7 +86,7 @@ length_code_last given t = place_last length_code_order given (replicate 19 0) t
 abbrev pub Short : List ℕ → Type 0
 Short ls = (v : ℕ) → get_or ls v 0 ≤ 15
 
-short-append : (xs ys : List ℕ) → Short xs → Short ys → Short (xs ++ ys)
+pub short-append : (xs ys : List ℕ) → Short xs → Short ys → Short (xs ++ ys)
 short-append [] ys _ it v = it v
 short-append (_ ∷ _) ys it _ zero = it 0
 short-append (_ ∷ xs) ys it more (suc v) = short-append xs ys (λ w. it (suc w)) more v
