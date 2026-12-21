@@ -17,7 +17,7 @@ use exo_config::init::NewRoot;
 use crate::clients::{self, Client, Env, Launch, Outcome, Runner};
 
 /// What `init` was asked for: the flags.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InitOptions {
     pub root: PathBuf,
     pub name: Option<String>,
@@ -28,7 +28,7 @@ pub struct InitOptions {
 }
 
 /// What `init` reads from the process it runs in.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct InitEnv {
     /// The home directory and `PATH`; `None` without a home directory.
     pub clients: Option<Env>,
@@ -163,7 +163,7 @@ pub fn existing_person(root: &OpenRoot, name: Option<&str>, env: &InitEnv) -> Re
 
 /// What `init` did: the text to print, and whether a client named with `--client`
 /// could not be registered (exit code 1).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InitReport {
     pub text: String,
     pub failed: bool,

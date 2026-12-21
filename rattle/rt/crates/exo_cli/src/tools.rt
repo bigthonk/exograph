@@ -104,7 +104,7 @@ pub struct SyncDone {
 }
 
 /// No tools: `status` is answered by this crate, the other seven are [`not_built`].
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct NoTools;
 
 impl ToolSet for NoTools {

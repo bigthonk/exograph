@@ -135,7 +135,7 @@ pub trait Log: Send + Sync + 'static {
 
 /// Standard error, each line starting `exograph: `. A line that cannot be written is
 /// dropped.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StderrLog;
 
 impl Log for StderrLog {
@@ -163,7 +163,7 @@ pub trait Shutdown: Send + 'static {
 }
 
 /// Nothing asks: the default disposition of SIGTERM and SIGINT ends the process.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct NoSignals;
 
 impl Shutdown for NoSignals {

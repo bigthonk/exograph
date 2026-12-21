@@ -139,6 +139,16 @@ fn differential_parser_matches_the_rust_twin() {
         &["serve", "--root", "/r", "e\u{301}"],
         &["call", "--root", "/r", "-x"],
         &["call", "--root", "/r", "status", "--bogus"],
+        &["serve", "--root", "/r", "--agent"],
+        &["serve", "--root", "/r", "--help"],
+        &["serve", "--root", "/r", "--", "x"],
+        &["serve", "--root", "/r", "-x=1"],
+        &["serve", "--root", "/r", "a\0b"],
+        &["serve", "--root", "/r", "a\tb"],
+        &["serve", "--root", "/r", "a\nb"],
+        &["serve", "--root", "/r", "a\rb"],
+        &["serve", "--root", "/r", "a\"b"],
+        &["serve", "--root", "/r", "a\\b"],
     ];
     let mut i = 0;
     while i < cases.len() {
@@ -247,6 +257,22 @@ fn differential_utf8_args_match_the_rust_twin() {
     same_utf8(&[0xff]);
     same_utf8(&[b'a', 0xc3, 0x28]);
     same_utf8("e\u{301}".as_bytes());
+}
+
+/// `quote_debug` writes the escapes the twin's `Debug` writes.
+#[test]
+#[partial]
+#[unconfined]
+fn quote_debug_writes_the_twin_escapes() {
+    assert!(crate::args::quote_debug("--verbose") == "\"--verbose\"");
+    assert!(crate::args::quote_debug("a\"b") == "\"a\\\"b\"");
+    assert!(crate::args::quote_debug("a\\b") == "\"a\\\\b\"");
+    assert!(crate::args::quote_debug("a\tb") == "\"a\\tb\"");
+    assert!(crate::args::quote_debug("a\nb") == "\"a\\nb\"");
+    assert!(crate::args::quote_debug("a\rb") == "\"a\\rb\"");
+    assert!(crate::args::quote_debug("a\0b") == "\"a\\0b\"");
+    assert!(crate::args::quote_debug("-\u{1b}") == "\"-\\u{1b}\"");
+    assert!(crate::args::quote_debug("e\u{301}") == "\"e\\u{301}\"");
 }
 
 /// The same unknown flag, refused twice, gives the same message.
