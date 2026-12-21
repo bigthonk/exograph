@@ -1,6 +1,6 @@
 use exo_json::Value;
 
-use super::j;
+use super::{j, jr, text_of};
 use crate::jsonrpc::{DecodeError, Incoming, Outgoing, RequestId, RpcError, decode, is_standard_method};
 
 fn request(text: &str) -> crate::jsonrpc::Request {
@@ -109,7 +109,7 @@ fn the_shape_of_a_message() {
 
 #[test]
 fn ids() {
-    let id = |text: &str| RequestId::from_value(&j(text));
+    let id = |text: &str| RequestId::from_value(&jr(text));
     assert_eq!(id("1"), Some(RequestId::Number(1)));
     assert_eq!(id("-9223372036854775808"), Some(RequestId::Number(i64::MIN)));
     assert_eq!(id("9223372036854775807"), Some(RequestId::Number(i64::MAX)));
@@ -140,13 +140,13 @@ fn ids() {
 fn params_meta_and_repeated_keys() {
     let got = request(r#" { "jsonrpc" : "2.0" , "id" : 1 , "method" : "tools/call" , "params" : { "name" : "a\"}" , "_meta" : { "k" : 1 } , "name" : "b" , "arguments" : { "name" : 1 , "name" : 2 } } } "#);
     assert_eq!(got.method, "tools/call");
-    assert_eq!(got.meta.get("k"), Some(&j("1")));
+    assert_eq!(text_of(got.meta.get("k")), Some("1".to_string()));
     let params = got.params.unwrap();
     assert!(!params.contains_key("_meta"));
-    assert_eq!(params.get("name"), Some(&j(r#""b""#)));
+    assert_eq!(text_of(params.get("name")), Some(r#""b""#.to_string()));
     assert_eq!(got.repeated, ["name"], "only the keys of params itself");
     let plain = request(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
-    assert_eq!(plain.params, None);
+    assert!(plain.params.is_none());
     assert!(plain.meta.is_empty());
     assert!(plain.repeated.is_empty());
     // An escaped key is the key it spells.

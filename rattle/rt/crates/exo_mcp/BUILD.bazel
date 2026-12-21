@@ -12,6 +12,9 @@ rattle_library(
         "//rust/crates/exo_http",
         "//rust/crates/exo_json",
         "//rust/crates/exo_regex",
+        # Decoding and the opening decision read exo_json_rt values, so they can be
+        # total. The tools and the schema still use the twin's values.
+        "//rt/crates/exo_json:exo_json_rt",
     ],
     test_deps = [
         "//rust/crates/exo_mcp",

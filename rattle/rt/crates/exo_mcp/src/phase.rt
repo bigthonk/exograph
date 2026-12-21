@@ -5,8 +5,8 @@
 //! Plain Rattle. These functions are the decision table. `answers` is true for a
 //! request unless the session has already failed, and false for a notification, a
 //! response or an error response. `next` moves the phase only along the edges its
-//! contracts name. Whether `handle` follows the table is tested: `handle` is dialect
-//! code and has no contract.
+//! contracts name. `crate::machine::handle` has a contract that says it follows the
+//! table.
 
 ghost { from Rattle.exo_mcp_rt.types use Start, Open, Failed };
 
@@ -29,6 +29,9 @@ pub enum Phase {
 pub fn answers(phase: Phase, request: bool) -> bool
     ensures exactly {
         (result ≡ true) ↔ (request ≡ true × ¬ (phase ≡ Failed))
+    }
+    ensures refused_request {
+        result ≡ false → request ≡ true → phase ≡ Failed
     }
 {
     match phase {
@@ -61,6 +64,9 @@ pub fn next(phase: Phase, request: bool, opens: bool) -> Phase
     }
     ensures never_returns {
         result ≡ Start → phase ≡ Start
+    }
+    ensures opened_by_bit {
+        phase ≡ Start → result ≡ Open → request ≡ true × opens ≡ true
     }
     ensures open_only_from_start {
         result ≡ Open → phase ≡ Open ⊎ phase ≡ Start

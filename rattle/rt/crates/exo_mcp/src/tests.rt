@@ -31,6 +31,19 @@ pub fn j(text: &str) -> Value {
     }
 }
 
+/// The same text as an `exo_json_rt` value, the kind [`crate::jsonrpc::decode`] reads.
+pub fn jr(text: &str) -> exo_json_rt::Value {
+    match exo_json_rt::parse(text) {
+        Ok(value) => value,
+        Err(e) => panic!("{text}: {e}"),
+    }
+}
+
+/// An `exo_json_rt` value as compact JSON, for comparing.
+pub fn text_of(value: Option<&exo_json_rt::Value>) -> Option<String> {
+    value.map(exo_json_rt::to_string)
+}
+
 pub fn server() -> ServerInfo {
     ServerInfo::new("exograph", "0.1.0")
 }

@@ -1,0 +1,95 @@
+#![dialect(Rattle)]
+
+//! [`handle`]: one message of a session, in plain Rattle, with a contract.
+//!
+//! `handle` is unconfined, because the answer comes from the tools and the twin's JSON
+//! (`crate::session::start` and `dispatch`, in the Rust dialect). The decisions do not:
+//! the number of answers is [`crate::phase::answers`], the next phase is
+//! [`crate::phase::next`], and the bit `next` reads is [`crate::opening::opens`] of
+//! [`crate::opening::classify`]. All of those are total and proved. The contract below
+//! says that `handle` follows them, whatever the tools do.
+
+use exo_access::Caller;
+
+use crate::jsonrpc::Incoming;
+use crate::opening::{classify, opens};
+use crate::phase::{self, Phase};
+use crate::session::{Session, Step, Tools};
+
+ghost { from Rattle.exo_mcp_rt.types use Start, Open, Failed };
+
+/// Handles one message of a session.
+///
+/// A request gets exactly one answer unless the session has failed; a notification, a
+/// response or an error response gets none. The phase moves only as
+/// [`crate::phase::next`] says: a failed session stays failed, an open one stays open,
+/// a session whose first message is not a request fails, and `ping` never opens one.
+/// The bit `next` reads is [`crate::opening::opens`] of [`crate::opening::classify`];
+/// the contract says only that a session opens on a request named `initialize` or not
+/// named `ping`, because a clause cannot name `classify` (NOTES.md, "Open goals").
+#[unconfined]
+pub fn handle<T: Tools>(state: Session, message: Incoming, caller: Option<&Caller>, tools: &mut T) -> Step
+    ensures one_answer {
+        specs.is_request message ≡ true → ¬ (state.phase ≡ Failed) → length result.out ≡ 1
+    }
+    ensures no_answer {
+        specs.is_request message ≡ false → length result.out ≡ 0
+    }
+    ensures failed_answers_nothing {
+        state.phase ≡ Failed → length result.out ≡ 0
+    }
+    ensures request_not_fatal {
+        specs.is_request message ≡ true → result.fatal ≡ None
+    }
+    ensures failed_stays {
+        state.phase ≡ Failed → result.state.phase ≡ Failed
+    }
+    ensures open_stays {
+        state.phase ≡ Open → result.state.phase ≡ Open
+    }
+    ensures start_fails {
+        state.phase ≡ Start → specs.is_request message ≡ false → result.state.phase ≡ Failed
+    }
+    ensures start_request {
+        state.phase ≡ Start → specs.is_request message ≡ true
+            → result.state.phase ≡ Start ⊎ result.state.phase ≡ Open
+    }
+    ensures ping_waits {
+        state.phase ≡ Start → specs.IsPing message → result.state.phase ≡ Start
+    }
+    ensures opens_only {
+        state.phase ≡ Start → result.state.phase ≡ Open → specs.Opens message
+    }
+{
+    let mut state = state;
+    let was = state.phase;
+    match message {
+        Incoming::Request(request) => {
+            if !phase::answers(was, true) {
+                state.phase = phase::next(was, true, false);
+                return Step { state, out: Vec::new(), fatal: None };
+            }
+            let opening = classify(&request);
+            let opened = opens(&opening);
+            let answer = match was {
+                Phase::Start => crate::session::start(&mut state, &request, opening, caller, tools),
+                Phase::Open => crate::session::dispatch(&mut state, &request, caller, tools, false),
+                Phase::Failed => crate::session::dispatch(&mut state, &request, caller, tools, false),
+            };
+            // `start` and `dispatch` do not write the phase. This is the only write.
+            state.phase = phase::next(was, true, opened);
+            let mut out = Vec::new();
+            out.push(answer);
+            Step { state, out, fatal: None }
+        }
+        other => {
+            let fatal = match was {
+                Phase::Start => Some(crate::session::refusal(&other)),
+                Phase::Open => None,
+                Phase::Failed => None,
+            };
+            state.phase = phase::next(was, false, false);
+            Step { state, out: Vec::new(), fatal }
+        }
+    }
+}

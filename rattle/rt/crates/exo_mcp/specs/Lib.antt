@@ -1,7 +1,8 @@
 -- Framing facts the contracts of exo_mcp_rt name. The contracts themselves state the
 -- bounds; these names are here so a later clause can cite them.
 
-from RattleGenerated.Prelude use ℕ, List, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, Some
+from RattleGenerated.Prelude use ℕ, List, Bool, true, false, [], ◌∷◌, ◌⊎◌, ◌≤◌, ◌<◌, ◌≡◌, ◌≢◌, Some
+from Rattle.exo_mcp_rt.types use Request, jsonrpc-Request, jsonrpc-Incoming as Incoming
 from native.List use get_elem?, length
 
 abbrev pub max_line : ℕ
@@ -14,3 +15,35 @@ no_nl bs at upto = (i : ℕ) → at ≤ i → i < upto → get_elem? bs i ≢ So
 -- The newline that ends the line at at is at i, and nowhere earlier.
 abbrev pub first_nl : List ℕ → ℕ → ℕ → Type 0
 first_nl bs at i = at ≤ i × i < length bs × get_elem? bs i ≡ Some 10 × no_nl bs at i
+
+-- Method names and protocol versions, as the bytes of their text.
+
+abbrev pub ping : List ℕ
+ping = [ 112, 105, 110, 103 ]
+
+abbrev pub initialize : List ℕ
+initialize = [ 105, 110, 105, 116, 105, 97, 108, 105, 122, 101 ]
+
+abbrev pub discover : List ℕ
+discover = [ 115, 101, 114, 118, 101, 114, 47, 100, 105, 115, 99, 111, 118, 101, 114 ]
+
+-- The versions the server speaks (`opening::SUPPORTED_VERSIONS`).
+abbrev pub Supported : List ℕ → Type 0
+Supported v = (v ≡ [ 50, 48, 50, 52, 45, 49, 49, 45, 48, 53 ]) ⊎ (v ≡ [ 50, 48, 50, 53, 45, 48, 51, 45, 50, 54 ]) ⊎ (v ≡ [ 50, 48, 50, 53, 45, 48, 54, 45, 49, 56 ]) ⊎ (v ≡ [ 50, 48, 50, 53, 45, 49, 49, 45, 50, 53 ]) ⊎ (v ≡ [ 50, 48, 50, 54, 45, 48, 55, 45, 50, 56 ])
+
+-- Whether a message is a request.
+abbrev pub is_request : Incoming → Bool
+is_request (Request _) = true
+is_request _ = false
+
+-- A request named `ping`.
+abbrev pub IsPing : Incoming → Type 0
+IsPing message = (r : jsonrpc-Request) × (message ≡ Request r) × (r.method ≡ ping)
+
+-- A request that may open a session: one named `initialize`, or one not named `ping`.
+-- (Which version a request names is not here: a clause cannot read a map's contents,
+-- see NOTES.md, "Open goals".)
+abbrev pub Opens : Incoming → Type 0
+Opens message =
+    (r : jsonrpc-Request) × (message ≡ Request r)
+    × ((r.method ≡ initialize) ⊎ ¬ (r.method ≡ ping))
