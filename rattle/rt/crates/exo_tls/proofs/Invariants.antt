@@ -2,12 +2,16 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_tls_rt.crate.given use
-    impl-TlsStream-S-fill-given, wire-encrypted_extensions-given, wire-offered-given, record-inner_plaintext-given,
-    record-read_record-given, wire-certificate-given, wire-same-given
+    impl-Handshake-a-S-next_message-given, impl-TlsStream-S-fill-given,
+    impl-TlsStream-S-post_handshake_messages-given, server_name-given, wire-encrypted_extensions-given, wire-offered-given, record-inner_plaintext-given,
+    record-read_record-given, record-read_some-given, wire-certificate-given, wire-same-given, wire-extensions-given,
+    wire-server_hello-given
 from native.List use get_elem?, length
-from RattleGenerated.Prelude use Some, ℕ, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+from RattleGenerated.Prelude use Some, [], ◌∷◌, ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
 from Rattle.std.contracts use string-String-read-Hidden
-from Rattle.exo_tls_rt.specs use Offered
+from Rattle.exo_tls_rt.specs use Offered, entries, extensions_of
+from std.List use map, ◌++◌
+from native.List use take
 from RattleGenerated.Prelude use List
 
 abbrev pub wire-offered {𝓁} : wire-offered-given {𝓁, _}
@@ -38,18 +42,66 @@ record-inner_plaintext = record {
   loop-end-measure = λ now. now.end;
 }
 
+abbrev pub record-read_some {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → record-read_some-given {𝓁, _} g
+record-read_some = λ g. record {
+  loop-stream = λ now. now.interrupts ≤ 1048576;
+  loop-stream-measure = λ now. 1048576 - now.interrupts;
+}
+
 abbrev pub record-read_record {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → record-read_record-given {𝓁, _} g
 record-read_record = λ g. record {
   loop-got = λ now. now.got ≤ 5;
+  loop-got-measure = λ now. 5 - now.got;
   loop-filled = λ now. (now.filled ≤ now.len) × (length now.body ≡ now.len) × (now.len ≤ 16640);
+  loop-filled-measure = λ now. now.len - now.filled;
 }
 
 abbrev pub wire-certificate {𝓁} : wire-certificate-given {𝓁, _}
 wire-certificate = record {
-  loop-_pass = λ now. length now.out ≤ 16;
+  loop-_pass = λ now.
+      (length now.out ≤ 16) × (now.list.bytes ≡ now.entries)
+        × (take now.list.pos now.list.bytes.now ≡ entries now.out);
 }
 
 abbrev pub impl-TlsStream-S-fill {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → impl-TlsStream-S-fill-given {𝓁, _} g
 impl-TlsStream-S-fill = λ g. record {
-  loop-self = λ now. now.self.old.pending_at ≤ length now.self.old.pending;
+  loop-self = λ now. (now.self.old.pending_at ≤ length now.self.old.pending) × (now.records ≤ 4096);
+  loop-self-measure = λ now. 4096 - now.records;
+}
+
+abbrev pub impl-Handshake-a-S-next_message {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → impl-Handshake-a-S-next_message-given {𝓁, _} g
+impl-Handshake-a-S-next_message = λ g. record {
+  loop-self = λ now. ⊤;
+  loop-self-measure = λ now. (8 - now.self.ccs_dropped) * 131077 + (131076 - length now.self.buffer);
+}
+
+abbrev pub impl-TlsStream-S-post_handshake_messages {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (g : _) → impl-TlsStream-S-post_handshake_messages-given {𝓁, _} g
+impl-TlsStream-S-post_handshake_messages = λ g. record {
+  loop-self = λ now. ⊤;
+  loop-self-measure = λ now. length now.self.post_handshake;
+}
+
+abbrev pub server_name {𝓁} : server_name-given {𝓁, _}
+server_name = record {
+  loop-bytes = λ now. ⊤;
+  loop-bytes-measure = λ now. length now.bytes;
+}
+
+abbrev pub wire-extensions {𝓁} : wire-extensions-given {𝓁, _}
+wire-extensions = record {
+  loop-_pass = λ now.
+      (now.r.bytes ≡ now.data)
+        × (take now.r.pos now.r.bytes.now
+             ≡ extensions_of (map (λ e. e.0) now.out) (map (λ e. e.1.now) now.out));
+  loop-prev = λ now. ⊤;
+}
+
+abbrev pub wire-server_hello {𝓁} : wire-server_hello-given {𝓁, _}
+wire-server_hello = record {
+  loop-i = λ now.
+      (now.i ≤ length now.found)
+        × ((k : List ℕ) → now.key ≡ Some k
+             → (j : ℕ) × (get_elem? (map (λ e. e.0) now.found) j ≡ Some 51)
+                 × (get_elem? (map (λ e. e.1.now) now.found) j ≡ Some ([ 0, 29, 0, 32 ] ++ k)));
+  loop-i-measure = λ now. length now.found - now.i;
 }

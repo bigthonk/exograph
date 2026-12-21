@@ -16,6 +16,8 @@ pub mod Trace
 pub mod Alpn
 pub mod Handshake
 pub mod Record
+pub mod Wire
+pub mod Auth
 
 pub ruleset default_tactic = (auto)
 
@@ -44,5 +46,5 @@ pub handshake-returns-2-clause-authenticated {𝓁} :
     ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄
     → handshake-returns-2-clause-authenticated-goal {𝓁}
 handshake-returns-2-clause-authenticated _ known d ok =
-    connected_needs_every_check d.trace
+    connected_needs_every_check known.args.trace.new
         (grind (ok, known.advance-8.ensures.replay, known.eq.ensures.value, known.if-not-eq.is))
