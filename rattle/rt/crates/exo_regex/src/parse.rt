@@ -72,7 +72,9 @@ pub fn parse(pattern: &str) -> Result<Ast, Error> {
 /// Parses `pattern`. Of the flags only `ignore_whitespace` changes how a pattern is
 /// read; the others take effect in [`crate::lower_with`].
 #[total]
-pub fn parse_with(pattern: &str, config: &Config) -> Result<Ast, Error> {
+pub fn parse_with(pattern: &str, config: &Config) -> Result<Ast, Error>
+    ensures limit { elim result [ Ok _ ↦ length pattern.now ≤ config.now.pattern_limit | Err _ ↦ ⊤ ] }
+{
     if pattern.len() > config.pattern_limit {
         return Err(Error::limit(ErrorKind::PatternTooLong(config.pattern_limit)));
     }
