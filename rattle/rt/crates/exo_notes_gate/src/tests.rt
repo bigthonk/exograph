@@ -904,11 +904,15 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
                         if let Some(row) = gate.author_by_id(*n, &moved) {
                             for bad in [0u8, 1, 2, 3, 4, 9, 255] {
                                 let mut m = row;
-                                m.kind = bad;
-                                m.identity_trust = bad;
-                                m.model_trust = bad;
-                                m.harness_trust = bad;
-                                m.origin = bad;
+                                // A different code in each column, so that one read from another
+                                // column would show.
+                                let [kind, identity, model, harness, origin] =
+                                    [bad, bad.wrapping_add(1), bad.wrapping_add(2), bad.wrapping_add(3), bad.wrapping_add(4)];
+                                m.kind = kind;
+                                m.identity_trust = identity;
+                                m.model_trust = model;
+                                m.harness_trust = harness;
+                                m.origin = origin;
                                 let a = crate::lines::author_out(&gate, &m);
                                 let got = (
                                     exo_notes_rt::codes::kind_code(a.kind),
@@ -917,16 +921,16 @@ fn author_by_id_finds_the_record_that_shares_the_id() {
                                     exo_notes_rt::codes::trust_code(a.harness_trust),
                                     exo_notes_rt::codes::origin_code(a.origin),
                                 );
-                                let trust = exo_notes::rows::trust_code(exo_notes::rows::trust_of(bad).unwrap_or(None));
+                                let trust = |c: u8| exo_notes::rows::trust_code(exo_notes::rows::trust_of(c).unwrap_or(None));
                                 let want = (
-                                    exo_notes::rows::kind_code(exo_notes::rows::kind_of(bad).unwrap_or(exo_write::AuthorKind::Unknown)),
+                                    exo_notes::rows::kind_code(exo_notes::rows::kind_of(kind).unwrap_or(exo_write::AuthorKind::Unknown)),
                                     exo_notes::rows::identity_trust_code(
-                                        exo_notes::rows::identity_trust_of(bad).unwrap_or(exo_access::IdentityTrust::Local),
+                                        exo_notes::rows::identity_trust_of(identity).unwrap_or(exo_access::IdentityTrust::Local),
                                     ),
-                                    trust,
-                                    trust,
+                                    trust(model),
+                                    trust(harness),
                                     exo_notes::rows::origin_code(
-                                        exo_notes::rows::origin_of(bad).unwrap_or(exo_write::AuthorOrigin::Implicit),
+                                        exo_notes::rows::origin_of(origin).unwrap_or(exo_write::AuthorOrigin::Implicit),
                                     ),
                                 );
                                 assert_eq!(got, want, "{chain} {k} {bad}");

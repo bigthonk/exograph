@@ -255,7 +255,8 @@ module, no axiom.
    (`specs/Lib.antt`):
    - its place is `Shown` and is a note's (`NoteAt`);
    - its author is the actor and the kind of one author row of a `Visible` vault
-     (`ByOf`; planted bug refused: the kind decoded from the row's origin);
+     (`ByOf`; planted bugs refused: the kind decoded from the row's origin, and in
+     `hit_by`'s own clause, the row `author_by_id` finds for the line's);
    - its text, at `detailed`, is a run of the bytes bound for the `NoteSeen` note at
      its place (the same note `id` as the `NoteAt`), when they are UTF-8 (`TextOf`);
    - its line in full is `LineOf`, and the lines that supersede it are `Shown`.
@@ -419,9 +420,10 @@ No goal is open. What the contracts leave unsaid:
   `notes_of`, `holders` and `scan`); that a key is of the kind `group_by` names (only that it is one
   of the three); what `Literal` matches; which line a hit's place names (its lines
   and line id: the code gives the note's place for a title hit, else the line's, with
-  the observation row's line id); that a hit's author is the line's own (the row at
-  its `author` in the note's vault; only an author row of a visible vault, whose actor
-  and kind it gives). As for
+  the observation row's line id); that a hit's author is the line's own (`HitOf` has
+  only the actor and kind of one author row of a visible vault; `hit_by`, which gives
+  it, also states that the row is the one at the line's `author`, of the note's
+  vault). As for
   `read`, `TextOf` says nothing of the text of a note that is not UTF-8, so for such
   a note no clause rules out a hit's text from elsewhere; that it is the note's own
   rests on reading `text_of` and on the tests. The differential tests compare all of it.
@@ -596,8 +598,8 @@ not hold, and a note's right bytes after wrong ones) and checks:
   `claude-code` under `old-bot`'s implicit id, built with `exo_notes::build::build`):
   the lines' author is the shadow and `author_by_id` finds the record, as the twin
   does, also with the line's author moved to every author row; `line_by` gives that
-  row's actor and kind, and `author_out` of that row with each of its code columns set
-  to 0 to 4, 9 and 255 (codes that name no variant, as a corrupt index could hold)
+  row's actor and kind, and `author_out` of that row with its five code columns set
+  to five consecutive codes from each of 0 to 4, 9 and 255 (codes that name no variant, as a corrupt index could hold)
   reads them as the twin's `exo_notes::rows` readers and `unwrap_or` defaults do (the
   twin's `line_by` and `author_out` are crate-private, so the test copies their reads);
 - views made for every place of the index, handed to each chain's gate, give nothing
@@ -779,8 +781,8 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,329 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,403 |
+| Code (`src/*.rt` without tests) | 6,340 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,446 |
 | Specs (`specs/*.antt`) | 493 |
 | Proofs (`proofs/*.antt`) | 1,167 |
 
