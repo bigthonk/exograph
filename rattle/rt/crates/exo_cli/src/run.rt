@@ -19,17 +19,13 @@ use exo_mcp::{CallContext, ToolError};
 
 use crate::args::{Command, USAGE, Who, parse_args, utf8_args};
 use crate::clients::Runner;
+use crate::exit;
 use crate::init::{InitEnv, InitOptions, OpenRoot, init, open_root};
 use crate::serve::{Shutdown, StderrLog, contract_catalog, now_unix, serve_http, serve_stdio};
 use crate::status::VERSION;
 use crate::tools::{SessionTools, ToolSource, tool_error};
 
-/// The exit code of a command that worked.
-pub const EXIT_OK: u8 = 0;
-/// The exit code of a command that failed.
-pub const EXIT_FAILED: u8 = 1;
-/// The exit code of a command line that could not be read.
-pub const EXIT_USAGE: u8 = 2;
+pub use crate::exit::{EXIT_FAILED, EXIT_OK, EXIT_USAGE};
 
 /// What the program is built with: the tools, how another program is started, and what
 /// stops a server. `src/main.rs` gives [`crate::NoTools`], [`crate::NoRunner`] and
@@ -190,21 +186,21 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             let options = InitOptions { root, name, org, repos, clients, no_clients };
             let report = init(&options, &env, &mut platform.runner)?;
             print_out(out, &report.text)?;
-            Ok(if report.failed { EXIT_FAILED } else { EXIT_OK })
+            Ok(exit::command_exit(report.failed))
         }
         Command::Version => {
             print_out(out, &format!("exograph {VERSION}\n"))?;
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
         Command::Help => {
             print_out(out, USAGE)?;
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
         Command::Serve { root, who } => {
             let root = open_root(&root)?;
             let caller = caller_of(&who, &root)?;
             serve_stdio(&root.dir, root.config, caller, &platform.tools, stdin, out, err)?;
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
         Command::ServeHttp { root, addr, allow_remote, allowed_hosts } => {
             let root = open_root(&root)?;
@@ -218,7 +214,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
                 StderrLog,
                 platform.shutdown,
             )?;
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
         Command::CredentialIssue { root, who, expires } => {
             let root = open_root(&root)?;
@@ -246,14 +242,14 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             }
             print_json(out, &shown)?;
             print_err(err, "exograph: the token is shown once; the root keeps only its SHA-256\n");
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
         Command::CredentialRevoke { root, id } => {
             let root = open_root(&root)?;
             let mut store = DirStore::new(&root.dir);
             let revoked = credential::revoke(&mut store, &id, now_unix())?;
             print_json(out, &credential_json(&revoked, "revoked"))?;
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
         Command::CredentialList { root } => {
             let root = open_root(&root)?;
@@ -268,7 +264,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
                 listed.push(credential_json(one, credential::state(&all, one, now)));
             }
             print_json(out, &Value::Array(listed))?;
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
         Command::Sync { root, fetch, repo } => {
             let root = open_root(&root)?;
@@ -287,7 +283,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
                 Some(Value::Bool(ok)) => *ok,
                 _ => false,
             };
-            Ok(if ok { EXIT_OK } else { EXIT_FAILED })
+            Ok(exit::command_exit(!ok))
         }
         Command::Call { root, who, tool, args } => {
             let args = match exo_json::parse(&args) {
@@ -298,7 +294,7 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
             let caller = caller_of(&who, &root)?;
             let answer = call(&root, caller, &tool, args, &platform.tools)?;
             print_json(out, &answer)?;
-            Ok(EXIT_OK)
+            Ok(exit::EXIT_OK)
         }
     }
 }
@@ -323,12 +319,12 @@ pub fn run_main<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Wri
         Ok(command) => command,
         Err(message) => {
             print_err(err, &format!("exograph: {message}\n\n{USAGE}"));
-            return EXIT_USAGE;
+            return exit::exit_code(true, false);
         }
     };
     let is_call = matches!(command, Command::Call { .. });
     match run(command, platform, stdin, out, err) {
-        Ok(code) => code,
+        Ok(code) => exit::exit_code(false, exit::after_command(code) != exit::EXIT_OK),
         Err(failure) => match &failure {
             Failure::Command(e) => {
                 if is_call {
@@ -337,11 +333,11 @@ pub fn run_main<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Wri
                     let _ = print_json(out, &e.to_json());
                 }
                 print_err(err, &format!("exograph: {}\n", e.message));
-                EXIT_FAILED
+                exit::exit_code(false, true)
             }
             Failure::Output(e) => {
                 print_err(err, &format!("exograph: could not write the output: {e}\n"));
-                EXIT_FAILED
+                exit::exit_code(false, true)
             }
         },
     }
