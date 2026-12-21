@@ -42,7 +42,10 @@ describe('the app shell', () => {
     const client = fakeClient({ status: STATUS });
     renderApp(client, '/status');
     expect(await screen.findByText('payments')).toBeInTheDocument();
-    expect(client.calls).toEqual([{ tool: 'status', args: { verbosity: 'detailed' } }]);
+    // Besides the Review badge's count, the view makes the one call it needs.
+    expect(client.calls.filter((c) => c.tool !== 'review')).toEqual([
+      { tool: 'status', args: { verbosity: 'detailed' } },
+    ]);
   });
 
   it('says so for an address it does not know', async () => {

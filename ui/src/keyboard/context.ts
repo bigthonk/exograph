@@ -8,6 +8,11 @@ export interface KeyboardValue {
   /** A dialog or the palette is open: the keys belong to it, not to the view behind. */
   overlayOpen: boolean;
   openKeyboardMap: () => void;
+  /**
+   * A view's own dialog opened: the frame's keys go quiet as for its own overlays, all
+   * but Cmd+K. Returns the call that says it closed. Use it through `useOverlay`.
+   */
+  registerOverlay?: () => () => void;
 }
 
 export const KeyboardContext = createContext<KeyboardValue | null>(null);

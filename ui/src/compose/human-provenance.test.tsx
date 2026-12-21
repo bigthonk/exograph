@@ -1,0 +1,161 @@
+// Issue 34's write invariant, end to end through the app: every write the UI makes is
+// one `note_append` with `provenance: "stated"` and no `model`, sent by the composer in
+// a write session of its own (`Exograph-Session`), while browse calls carry none
+// (design spec 1, 8.4, 15, 17).
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { RouterProvider, createMemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+
+import type { NoteAppendArgs, ReviewItem } from '../api/generated';
+import { ROUTES } from '../app/router';
+import { SessionProvider } from '../app/session';
+import { CHECKSUM, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
+import { ThemeProvider } from '../theme/theme';
+import { appendResult, fakeApi } from './testing';
+
+const ITEM: ReviewItem = {
+  kind: 'drift',
+  vault: VAULT,
+  note: NOTE,
+  line_id: '7eb7bae91f7a',
+  reason: 'changed',
+  text: NOTE_TEXT.split('\n')[8] ?? '',
+  provenance: 'inferred',
+};
+
+function app() {
+  const api = fakeApi(
+    (route, args) => {
+      switch (route) {
+        case 'review':
+          return { total: 1, items: [ITEM], more: false };
+        case 'read':
+          return NOTE_READ;
+        case 'graph':
+          return { vaults: [], reefs: [], edges: [], ticks: [], more: false };
+        case 'note_append':
+          return appendResult(args as NoteAppendArgs);
+        default:
+          return new Error(`unexpected ${route}`);
+      }
+    },
+    { sessions: true },
+  );
+  const router = createMemoryRouter(ROUTES, { initialEntries: ['/atlas'] });
+  render(
+    <ThemeProvider>
+      <SessionProvider client={api}>
+        <RouterProvider router={router} />
+      </SessionProvider>
+    </ThemeProvider>,
+  );
+  return { api, router, user: userEvent.setup() };
+}
+
+describe('every write from the UI', () => {
+  it('is one #stated note_append, in its own write session, from the Review Inbox', async () => {
+    const { api, router, user } = app();
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('gr');
+    expect(await screen.findByRole('heading', { name: 'Review', level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/review');
+
+    await user.click(await screen.findByRole('button', { name: 'Supersede' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Supersede line 7eb7bae91f7a' });
+    expect(within(dialog).getByText('Writing as', { exact: false })).toHaveTextContent(
+      'Writing as person:ada',
+    );
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Append' })).not.toHaveAttribute(
+        'aria-disabled',
+      );
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Append' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // One write session, opened for this composer and ended by the server's answer.
+    expect(api.opened).toEqual(['w1']);
+    expect(api.closed).toEqual([]);
+    const writes = api.calls.filter((c) => c.tool === 'note_append');
+    expect(writes).toHaveLength(1);
+    const write = writes[0];
+    expect(write?.session).toBe('w1');
+    const args = write?.args as NoteAppendArgs;
+    expect(args).not.toHaveProperty('model');
+    expect(args.expected_checksum).toBe(CHECKSUM);
+    expect(args.observations).toEqual([
+      expect.objectContaining({ category: 'supersedes', provenance: 'stated' }),
+    ]);
+    // The composer read its note in the write session; browsing never carried one.
+    expect(api.calls).toContainEqual({
+      tool: 'read',
+      args: { vault: VAULT, note: NOTE, verbosity: 'concise' },
+      session: 'w1',
+    });
+    for (const call of api.calls) {
+      if (call.tool !== 'note_append' && !(call.tool === 'read' && call.session === 'w1')) {
+        expect(call.session).toBeUndefined();
+      }
+    }
+  });
+
+  it('ends the write session when the person cancels, and no frame key drops the draft', async () => {
+    const { api, router, user } = app();
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('gr');
+    await user.click(await screen.findByRole('button', { name: 'Endorse' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Endorse line 7eb7bae91f7a' });
+    await waitFor(() => {
+      expect(api.opened).toEqual(['w1']);
+    });
+    within(dialog).getByRole('button', { name: 'Cancel' }).focus();
+    await user.keyboard('ga');
+    expect(router.state.location.pathname).toBe('/review');
+    expect(dialog).toBeInTheDocument();
+    expect(api.closed).toEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(api.closed).toEqual(['w1']);
+    expect(api.calls.filter((c) => c.tool === 'note_append')).toEqual([]);
+    // Focus goes back to the control that opened the composer.
+    expect(screen.getByRole('button', { name: 'Endorse' })).toHaveFocus();
+  });
+
+  it('lists the Review and Activity keys in the keyboard map', async () => {
+    const { user } = app();
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('?');
+    const map = await screen.findByRole('dialog', { name: 'Keyboard map' });
+    expect(within(map).getByText('Next item')).toBeInTheDocument();
+    expect(within(map).getByText('Next write')).toBeInTheDocument();
+  });
+});
+
+describe('the code that writes', () => {
+  const sources = import.meta.glob<string>(
+    ['../**/*.ts', '../**/*.tsx', '!../**/*.test.*', '!../**/testing.ts'],
+    {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    },
+  );
+
+  it('calls note_append from one place, the composer’s write transport', () => {
+    const callers = Object.entries(sources)
+      .filter(([, text]) => /call\(\s*'note_append'/.test(text))
+      .map(([file]) => file);
+    expect(callers).toEqual(['./transport.ts']);
+  });
+
+  it('never sends a provenance other than stated, nor a model', () => {
+    for (const [file, text] of Object.entries(sources)) {
+      if (file.startsWith('../api/')) continue;
+      expect([file, /provenance:\s*'(inferred|hunch)'/.test(text)]).toEqual([file, false]);
+      expect([file, /\bmodel:\s*['"`]/.test(text)]).toEqual([file, false]);
+    }
+  });
+});

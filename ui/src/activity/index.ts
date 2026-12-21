@@ -23,4 +23,9 @@ export const activity: Feature = {
       },
     },
   ],
+  keys: [
+    { keys: ['j'], action: 'Next write' },
+    { keys: ['k'], action: 'Previous write' },
+    { keys: ['Enter'], action: 'Open the line in the Inspector' },
+  ],
 };
