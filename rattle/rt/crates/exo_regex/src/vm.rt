@@ -217,6 +217,22 @@ fn class_contains(program: &Program, index: usize, c: char) -> bool
     }
 }
 
+/// Whether a thread at `inst` moves over the character `c`: only the instructions that
+/// read a character do, and only over one they accept.
+#[total]
+fn steps_over(program: &Program, inst: Inst, c: Option<char>) -> bool
+    ensures moves { result ≡ true → specs.Consumes program.now inst c }
+{
+    match inst {
+        Inst::Char(expected) => is_char(c, expected),
+        Inst::Class(index) => match c {
+            Some(c) => class_contains(program, index, c),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 /// Adds the thread at `pc` and every thread reachable from it without consuming a
 /// character, in priority order. `stack` is empty on entry and on return.
 ///
@@ -334,6 +350,7 @@ pub(crate) fn search(
     ensures boundaries {
         (s e : ℕ) → result ≡ Some (s, e) → specs.IsBoundary text.now s × specs.IsBoundary text.now e
     }
+    ensures accepts { (s e : ℕ) → result ≡ Some (s, e) → specs.Accepts program.now text.now s e }
 {
     let (found, _work) = search_counted(program, scratch, text, start, earliest);
     found
@@ -365,6 +382,7 @@ pub(crate) fn search_counted(
         → specs.IsBoundary text.now s × specs.IsBoundary text.now e
     }
     ensures work { result.1 ≤ (length text.now + 1) * (6 * length program.now.insts + 3) }
+    ensures accepts { (s e : ℕ) → result.0 ≡ Some (s, e) → specs.Accepts program.now text.now s e }
 {
     text_is_utf8(text);
     let bytes = text.as_bytes();
@@ -433,6 +451,7 @@ pub(crate) fn search_counted(
             (work ≤ at * (6 * size + 3) + 2)
             × (at * (6 * size + 3) + (6 * size + 3) ≤ (length bytes.now + 1) * (6 * size + 3))
         };
+        prove! { specs.ContextOk bytes.now at context };
         if matched.is_none() {
             // A new attempt starting here, after every attempt that started earlier.
             let turns = add_thread(insts, &mut scratch.current, &mut scratch.stack, 0, at, &context);
@@ -443,6 +462,7 @@ pub(crate) fn search_counted(
             None => (None, 0),
         };
         let next_at = at + width;
+        prove! { specs.Decoded bytes.now at c next_at };
         let next_context = if width == 0 {
             context
         } else {
@@ -457,6 +477,8 @@ pub(crate) fn search_counted(
                 after,
             }
         };
+        // The context of the next position, for the threads that move there.
+        prove! { specs.ContextOk bytes.now next_at next_context };
         'threads: for i in 0..scratch.current.pcs.len() {
             work = work.saturating_add(1);
             let pc = match scratch.current.pcs.get(i) {
@@ -472,8 +494,10 @@ pub(crate) fn search_counted(
                 Some(inst) => *inst,
                 None => continue 'threads,
             };
-            let consumed = match inst {
+            match inst {
                 Inst::Match => {
+                    // The thread is a run of the program from where it started to here.
+                    prove! { specs.Accepts program.now bytes.now thread_start at };
                     matched = Some((thread_start, at));
                     if earliest {
                         return (matched, work);
@@ -481,17 +505,9 @@ pub(crate) fn search_counted(
                     // Threads after this one are of lower priority.
                     break 'threads;
                 }
-                Inst::Char(expected) => is_char(c, expected),
-                Inst::Class(index) => match c {
-                    Some(c) => class_contains(program, index, c),
-                    None => false,
-                },
-                Inst::Look(_) => false,
-                Inst::Split(_, _) => false,
-                Inst::Jump(_) => false,
-                Inst::Fail => false,
-            };
-            if consumed {
+                _ => {}
+            }
+            if steps_over(program, inst, c) {
                 let turns = add_thread(
                     insts,
                     &mut scratch.next,

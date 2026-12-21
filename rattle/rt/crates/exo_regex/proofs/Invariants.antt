@@ -20,7 +20,7 @@ from Rattle.exo_regex_rt.crate.given use
     ranges-in_ranges-given, ranges-partition_id-given, utf8-next_boundary-given, vm-add_thread-given, vm-search_counted-given
 from Rattle.exo_regex_rt.specs use
     ast_size, ast_sizes, bracketed_size, group_size, item_size, item_sizes, node_size, repetition_size,
-    AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
+    Accepts, AllBoundaries, AllIn, ContextOk, Fits, Fitted, IsBoundary, Reaches, ThreadsReach, ListBelow, Moved, is_utf8, Step, Within, left, hir_size, sizes, unmarked, unseen
 from Prim.Native.Nat use suc, zero
 from Rattle.exo_regex_rt.types use compile-Inst, compile-Program, vm-Context, vm-Threads
 from native.List use get_elem?
@@ -92,7 +92,11 @@ vm-search_counted = record {
       × ((s e : ℕ) → now.matched ≡ Some (s, e) → IsBoundary now.bytes.now s × IsBoundary now.bytes.now e)
       × Fitted now.size now.scratch.old
       × (now.work ≤ now.at * (6 * now.size + 3))
-      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3));
+      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3))
+      × ThreadsReach now.program.now now.bytes.now now.at now.scratch.old.current
+      × (now.scratch.old.next.pcs ≡ []) × (now.scratch.old.next.starts ≡ [])
+      × ContextOk now.bytes.now now.at now.context
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → Accepts now.program.now now.bytes.now s e);
   step-measure = λ now. length now.bytes - now.at;
   skip = λ now. (now.from ≤ now.at) × (now.at ≤ length now.bytes.now)
       × (now.work ≤ now.from * (6 * now.size + 3) + 1 + (now.at - now.from));
@@ -107,7 +111,10 @@ vm-search_counted = record {
       × Fitted now.size now.scratch.old
       × (now.work + 2 * unmarked now.scratch.old.next.generation now.scratch.old.next.marks
           ≤ now.at * (6 * now.size + 3) + 4 * now.size + 3 + 2 * now.i)
-      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3));
+      × (now.at * (6 * now.size + 3) + (6 * now.size + 3) ≤ (length now.bytes.now + 1) * (6 * now.size + 3))
+      × ThreadsReach now.program.now now.bytes.now now.at now.scratch.old.current
+      × ThreadsReach now.program.now now.bytes.now now.next_at now.scratch.old.next
+      × ((s e : ℕ) → now.matched ≡ Some (s, e) → Accepts now.program.now now.bytes.now s e);
 }
 
 -- The compiler's recursion takes the tree apart: each call is on a smaller part, and

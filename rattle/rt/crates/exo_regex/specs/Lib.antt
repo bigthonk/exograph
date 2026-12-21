@@ -160,6 +160,19 @@ Reaches p text start pc at = (trace : List (ℕ × ℕ)) × Runs p text 0 start 
 abbrev pub Accepts : compile-Program → List ℕ → (s e : ℕ) → Type 0
 Accepts p text s e = (pc : ℕ) × Reaches p text s pc e × (get_elem? p.insts pc ≡ Some Match)
 
+-- `vm::steps_over`: a thread at `inst` moves over the character `c`.
+abbrev pub Consumes : compile-Program → compile-Inst → Option ℕ → Type 0
+Consumes p (compile-Inst.Char wanted) c = is_char_at c wanted ≡ true
+Consumes p (compile-Inst.Class index) c = (x : ℕ) × (c ≡ Some x) × InClass p index x
+Consumes _ _ _ = ⊥
+
+-- What a search decoded at byte `at`: the character there and the byte after it, or no
+-- character and `next` is `at`.
+abbrev pub Decoded : List ℕ → ℕ → Option ℕ → ℕ → Type 0
+Decoded text at None next = next ≡ at
+Decoded text at (Some c) next =
+    (rest : List ℕ) × IsFirst (drop at text) c rest × (next ≡ at + length (encode c))
+
 -- Every thread of the list, at byte `at`, is at an instruction that a run from its start
 -- reaches.
 abbrev pub ThreadsReach : compile-Program → List ℕ → ℕ → vm-Threads → Type 0

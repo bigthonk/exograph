@@ -3,14 +3,17 @@ mod Match ⦃this_target : ThisTarget⦄ where
 
 -- What the matcher reports is a run of the program over the text.
 
-from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌
 from Prim.Native.Nat use suc, zero
-from native.List use drop, get_elem?, take
+from native.List use drop, get_elem?, take, take-add, take-append_of_le, take-length
+from native.Nat use le_refl
+from native.Bool use eqb-eq-true_iff
 from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
-from Rattle.core.specs.Text.Utf8 use IsFirst
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.exo_regex_rt.specs use Moves, Reaches, WordIs, ascii_word
-from Rattle.exo_regex_rt.types use compile-Program
+from Rattle.exo_regex_rt.specs use Consumes, Decoded, InClass, Moves, Reaches, ThreadsReach, WordIs, ascii_word
+from Rattle.exo_regex_rt.types use compile-Inst, compile-Program, vm-Threads
 from Rattle.exo_regex_rt.crate.needs use
     vm-context_at-returns-clause-context-goal, vm-look_holds-returns-clause-holds-goal,
     ranges-in_ranges-returns-else-c-end-clause-found-goal
@@ -130,3 +133,51 @@ paired-push P (x ∷ xs) [] pc s same all this i q t at_pc at_s = absurd (grind 
 paired-push P (x ∷ xs) (y ∷ ys) pc s same all this zero q t at_pc at_s = all zero q t at_pc at_s
 paired-push P (x ∷ xs) (y ∷ ys) pc s same all this (suc i) q t at_pc at_s =
   paired-push P xs ys pc s (grind (same)) (λ j u v a b. all (suc j) u v a b) this i q t at_pc at_s
+
+-- A run that has not moved yet: every attempt of a search starts at instruction 0.
+pub reaches-start : (p : compile-Program) (text : List ℕ) (at : ℕ) → Reaches p text at 0 at
+reaches-start p text at = ([], (refl, refl))
+
+-- An empty thread list is reached wherever the search is.
+pub threads-reach-empty : (p : compile-Program) (text : List ℕ) (at : ℕ) (t : vm-Threads)
+    → t.pcs ≡ [] → t.starts ≡ [] → ThreadsReach p text at t
+threads-reach-empty p text at t pcs starts =
+  ( grind (pcs, starts)
+  , λ i pc s found _. absurd (grind_qf (rw pcs at found)) )
+
+-- A list with no thread is reached wherever the search moves it.
+pub threads-reach-moved : (p : compile-Program) (text : List ℕ) (a b : ℕ) (t : vm-Threads)
+    → ThreadsReach p text a t → length t.pcs ≡ 0 → ThreadsReach p text b t
+threads-reach-moved p text a b t reach none =
+  (reach.0, λ i pc s found _. absurd (omega (at_bound t.pcs i found, none)))
+
+-- The character that starts at `at` is the last one of the text up to where it ends.
+pub first-last : (text : List ℕ) (at c : ℕ) (rest : List ℕ) → IsFirst (drop at text) c rest
+    → IsLast (take (at + length (encode c)) text) c (take at text)
+first-last text at c rest first =
+  let n = length (encode c) in
+  let head : take n (drop at text) ≡ encode c =
+    ap (take n) first.1 ∙ take-append_of_le n (encode c) rest (le_refl n) ∙ take-length (encode c) in
+  (first.0, take-add at n text ∙ ap (λ (r : List ℕ). take at text ++ r) head)
+
+-- A thread at an instruction that reads the character decoded at `at` moves past it.
+pub consumes-moves : (p : compile-Program) (text : List ℕ) (inst : compile-Inst) (c : Option ℕ)
+    (pc at next : ℕ) → get_elem? p.insts pc ≡ Some inst → Consumes p inst c → Decoded text at c next
+    → Moves p text pc at (pc + 1) next
+consumes-moves p text (compile-Inst.Char w) None pc at next read takes decoded = absurd (grind_qf takes)
+consumes-moves p text (compile-Inst.Char w) (Some x) pc at next read takes decoded =
+  let same : x ≡ w = (eqb-eq-true_iff x w).0 takes in
+  ( compile-Inst.Char w, read
+  , subst (λ (y : ℕ). (pc + 1 ≡ pc + 1) × (rest : List ℕ) × IsFirst (drop at text) y rest
+        × (next ≡ at + length (encode y)))
+      same (refl, decoded.0, decoded.1, decoded.2) )
+consumes-moves p text (compile-Inst.Class i) None pc at next read takes decoded = absurd (grind_qf takes.1)
+consumes-moves p text (compile-Inst.Class i) (Some y) pc at next read takes decoded =
+  let same : y ≡ takes.0 = cc takes.1 in
+  ( compile-Inst.Class i, read
+  , (refl, y, decoded.0, decoded.1, subst (λ (z : ℕ). InClass p i z) (sym same) takes.2, decoded.2) )
+consumes-moves p text (compile-Inst.Look l) c pc at next read takes decoded = absurd takes
+consumes-moves p text (compile-Inst.Split a b) c pc at next read takes decoded = absurd takes
+consumes-moves p text (compile-Inst.Jump a) c pc at next read takes decoded = absurd takes
+consumes-moves p text compile-Inst.Match c pc at next read takes decoded = absurd takes
+consumes-moves p text compile-Inst.Fail c pc at next read takes decoded = absurd takes
