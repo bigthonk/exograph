@@ -6,7 +6,8 @@
 //! `exo_git_rt`'s `Repo::open`, `resolve_rev`, `blob` and `blob_size`,
 //! `exo_code_rt::index_commit` (which parses with the Rust `exo_syntax`), and
 //! `exo_git_rt`'s `Error` `Display` (its message in `size`, `read` and `RepoError`'s
-//! `Display`), and `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`. `RepoSource`
+//! `Display`), `exo_text_rt`'s `IndexError` `Debug` (in `RepoError`'s `Display` and
+//! `Debug`), and `exo_text_rt`'s `TrigramDir` and `TrigramIndex::docs`. `RepoSource`
 //! and `RepoSearch` are `#[partial]` types, since dropping a `Repo` may do IO;
 //! `RepoSource::new`, `cached_bytes` and `clear_cache` are total. The batch
 //! it commits is the one `index::text_batch` makes.

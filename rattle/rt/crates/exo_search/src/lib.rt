@@ -18,15 +18,14 @@
 //! | `matcher.rt` | `Matcher`: the compiled pattern over `exo_regex_rt` | plain; matching total, compiling partial |
 //! | `index.rt` | `CodeIndex`, `text_batch`: the text index of a commit | plain; `text_batch`, `memory_index` partial (`exo_text_rt` batches) |
 //! | `collect.rt` | `collect`: candidates, verification, symbols | plain; `annotate` total, `collect` partial |
-//! | `hits.rt` | `search`: order, page, hits, groups | plain; `search` partial, the rest total |
-//! | `repo.rt` | `open_search`: a repository and an index directory | plain; the IO edge, partial |
+//! | `hits.rt` | `search`: order, page, hits, groups | plain; `search` and the `Request`/`SearchResult` derives partial, the rest total |
+//! | `repo.rt` | `open_search`: a repository and an index directory | plain; the IO edge, partial but for `RepoSource`'s helpers |
 //!
 //! The crate is `#![total]` and every module is plain Rattle; only the tests are in the
 //! Rust dialect. A function is `#[partial]` only where it calls one that is not total
-//! in another crate, and its module docs name that callee: `exo_text_rt`'s `plan`,
-//! batches and trigram index, `exo_regex_rt`'s `Error` `Display` (compiling a pattern),
-//! and in `repo.rt`, the IO edge, `exo_git_rt`'s repository reads and
-//! `exo_code_rt::index_commit`. See `NOTES.md` for what is proved.
+//! in another crate (or holds a type whose derive is not), and its module docs name
+//! that callee; the table in `NOTES.md` ("Layout") lists them all. See `NOTES.md` for
+//! what is proved.
 
 #![targets("x86_64-linux")]
 #![total]
