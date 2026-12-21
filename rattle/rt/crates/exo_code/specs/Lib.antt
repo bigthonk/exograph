@@ -10,6 +10,8 @@ from Rattle.core.specs.Text.Char use to_ascii_lowercase
 from Rattle.core.specs.Traits.Cmp use text_eq
 -- UTF-8 as core's `str::from_utf8` states it.
 pub use Rattle.core.specs.Text.Utf8 as utf8
+-- ASCII as core's `str::is_ascii` states it.
+pub use Rattle.core.specs.Text.Str as text
 
 abbrev pub header_len : ℕ
 header_len = 32

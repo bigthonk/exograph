@@ -117,8 +117,8 @@ twin's code.
   - The `next_word` and `ws_len` bounds.
   - Short inputs have no shebang.
   - The reader advances on success and stays inside its slice.
-  - `decode_record` refuses a short header. A successful key is at most 64 bytes, and
-    each row list is no longer than the input.
+  - `decode_record` refuses a short header. A successful key is at most 64 ASCII
+    bytes (`specs.text.IsAscii`), and each row list is no longer than the input.
 - `analyze` records `meta.size ≡ length bytes`.
 
 ## Open goals
@@ -156,7 +156,9 @@ twin's code.
 
 - `Record` and `Inputs` have no `Clone` or `PartialEq` (see the library gaps). They
   have `copy` and `same`. The `same_tells_records_and_inputs_apart` test checks that
-  `same` notices a change in any single field.
+  `same` notices a change in any single field of a record. For inputs, it checks one
+  change to each list. The row and meta helpers are the ones the record checks
+  cover.
 - Counters in `RunStats`, `CacheDir` and `Summary` use `saturating_add`, where the
   twin uses `+=`. They cannot overflow on real input.
 - `count_lines` is a single walk with a pending-line flag. `package_key` works on

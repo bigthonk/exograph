@@ -1601,8 +1601,10 @@ fn flip_text(value: &Option<String>) -> Option<String> {
 }
 
 /// Many tests compare records and inputs with `Record::same` and `Inputs::same`, which
-/// are written by hand (the rows of `exo_graph_rt` have no `PartialEq`). Each must tell
-/// apart two values that differ in any one field, or those tests would pass vacuously.
+/// are written by hand (the rows of `exo_graph_rt` have no `PartialEq`). `Record::same`
+/// must tell apart two records that differ in any one field. `Inputs::same` must notice
+/// a change to each of its lists, including a row in each kind of fact list. It uses the
+/// same row and meta helpers. Without these checks, those tests could pass vacuously.
 #[test]
 #[unconfined]
 #[partial]

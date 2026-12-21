@@ -798,6 +798,9 @@ pub fn decode_record(bytes: &[u8]) -> Result<(String, Record), CacheError>
         (k r : _) → result ≡ Ok (k, r)
             → length k ≤ specs.max_key_bytes
     }
+    ensures ascii {
+        (k r : _) → result ≡ Ok (k, r) → specs.text.IsAscii k
+    }
     ensures rows {
         (k r : _) → result ≡ Ok (k, r)
             → length r.syms ≤ length bytes.now
