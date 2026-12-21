@@ -23,7 +23,7 @@ of pull requests to main, each opened after the previous one merges.
 | 2 | `core` plain, `insert` (new), the inserted slice of `insert_block` | done (#137) |
 | 3 | `types` with the modules that share its maps: `resolver`, `logjson`, `logline`, `authors` (`observation_line` and `plan` stay partial: see the open goals) | done (#156) |
 | 4 | `store`, `fsio` (`locate`), `writelog`, `append`: plain, with the IO in `#[unconfined]` functions | done (#165) |
-| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`) | this PR |
+| 5 | `logjson`'s reader `#[total]` (and through it most of `logline`'s parsing); `locate` proves its path lies under the base (`inside`); `observation_line`, `plan` and the author comparisons `#[total]` after `exo_vault_rt`'s total derives (#176) | this PR |
 
 After step 4 every module of the library is plain; only the tests (`src/tests/`,
 `src/chars/tests.rt`, `src/skeleton/tests.rt`, `src/testkit.rt`), which call the twin,
@@ -185,6 +185,19 @@ them unmarked; the callers that hand it a `File` are the ones marked.
 - Also `#[total]` now, with no change to their bodies: `authors::implicit_author`,
   `config_identities` and `session_author`, and `error::Error::io` and
   `Display::fmt` for `Error`.
+- `exo_vault_rt` makes its derives total (#176), so `validate::observation_line` and
+  `core::plan`, which compare its values with `==`, and `authors::collision` are
+  `#[total]`. One change in `observation_line`: the message for an `effective_to` not
+  after `effective_from` formats `to.text()` and `from.text()` rather than the dates
+  themselves. `text` is what `NoteDate`'s `Display` writes, so the message is the
+  same; but `format!` over a `Display` owes a goal that the `Display` never fails,
+  which `NoteDate`'s does not state.
+- `types::same_author` and `authors::same_fields` are `#[total]`: they compare
+  `AuthorKind`, `Option<Trust>` and `AuthorOrigin` through `types::same_kind`,
+  `same_opt_trust` and `same_origin`, matches with the derived `==`'s answers. This
+  crate's own derived `PartialEq` does not promise to end, and the types derive
+  `Debug`, which a `#[total]` mark on them would not cover; `#![total(derives)]` on the
+  crate would take in a dozen derived `Debug` and `Drop` impls that do not prove.
 
 ## Proved
 
@@ -251,12 +264,10 @@ goal is closed with `proved = False`, and there is no axiom.
 
 ## Open goals
 
-- Not yet `#[total]`: `types::same_author` (it compares maps and options with `==`),
-  `validate::observation_line` and so `core::plan` (they compare
-  `exo_vault_rt` values with `==`; see the library gaps), `logline::in_write_order`
-  (its loops run over a `Vec`'s `IntoIter`, whose `finite` goal no proof here answers
-  yet; a version over `pop` would need its order kept for the stable sorts), and in
-  `authors` `same_fields`, `collision`, `parse_record` and `render_record`; in `store`
+- Not yet `#[total]`: `logline::in_write_order` (its loops run over a `Vec`'s
+  `IntoIter`, whose `finite` goal no proof here answers yet; a version over `pop` would
+  need its order kept for the stable sorts), in `authors` `parse_record` and
+  `render_record`; in `store`
   `WriteGate::enter`/`is_closed`/`state`, `WriteTurn::drop`, `RootState::new` and
   `forget_order_scans` (they lock a `Mutex` or use the derived `Default`, which the
   trial does not take as total), and in `writelog`
@@ -290,11 +301,16 @@ goal is closed with `proved = False`, and there is no axiom.
 
 ## Library gaps
 
-- The `PartialEq` that `exo_vault_rt` derives for `Provenance`, `Stamp`, `NoteDate`,
-  `Anchor` and its other model types does not promise to end (`eq-ends` goals), so a
-  `#[total]` function cannot compare them with `==`. `core` and `resolver` match on
-  `LineKind` and `Layer` instead; `observation_line` compares too many of them for that.
-  The fix belongs in `exo_vault_rt`, outside this crate.
+- Closed by #176: the `PartialEq` that `exo_vault_rt` derives for `Provenance`,
+  `Stamp`, `NoteDate`, `Anchor` and its other model types did not promise to end
+  (`eq-ends` goals), so a `#[total]` function could not compare them with `==`; its
+  `#![total(derives)]` makes them total, and `observation_line` and `plan` are total.
+- A derived `PartialEq` in this crate does not promise to end either, and its types
+  derive `Debug`, so neither a type mark nor `#![total(derives)]` (which also takes in
+  derived `Debug` and `Drop` impls that do not prove) is a cheap way out; the author
+  comparisons match by hand (`same_kind`, `same_opt_trust`, `same_origin`).
+- `NoteDate`'s `Display` is `#[total]` but does not state that it never fails, so a
+  `format!` of a date owes a `panics_only_if` goal; `NoteDate::text` gives the same text.
 
 - `std::fs::rename` has no atomicity contract: `library/std/src/fs/rename.rt`, the public
   function is `#[unconfined]` with `panics_only_if` only; `File::rename` ensures

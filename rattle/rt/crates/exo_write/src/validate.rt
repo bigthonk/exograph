@@ -444,6 +444,7 @@ fn note_in(list: &[(usize, Option<&str>)], note: usize, place: Option<&str>) -> 
 }
 
 /// Validates one observation and renders its canonical line.
+#[total]
 pub fn observation_line<T: Titles>(
     index: usize,
     o: &NewObservation,
@@ -499,8 +500,12 @@ pub fn observation_line<T: Titles>(
             if to.first_day() <= from.first_day() {
                 return Err(bad(
                     index,
+                    // `text` is what `NoteDate`'s `Display` writes; `format!` cannot
+                    // show that a `Display` never fails, and the text is a `String`.
                     format!(
-                        "effective_to {to} is exclusive and must be later than effective_from {from}"
+                        "effective_to {} is exclusive and must be later than effective_from {}",
+                        to.text(),
+                        from.text()
                     ),
                 ));
             }

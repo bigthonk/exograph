@@ -254,16 +254,17 @@ pub fn implicit_author(config: &Config, name: &str) -> Author {
 }
 
 /// True when two authors have the same fields, whatever their ids and origins.
+#[total]
 pub fn same_fields(a: &Author, b: &Author) -> bool {
-    a.kind == b.kind
+    crate::types::same_kind(a.kind, b.kind)
         && a.actor == b.actor
         && a.chain == b.chain
         && a.owners == b.owners
         && crate::types::same_trust(a.identity_trust, b.identity_trust)
         && a.model == b.model
-        && a.model_trust == b.model_trust
+        && crate::types::same_opt_trust(a.model_trust, b.model_trust)
         && a.harness == b.harness
-        && a.harness_trust == b.harness_trust
+        && crate::types::same_opt_trust(a.harness_trust, b.harness_trust)
 }
 
 /// The agent names of the config, in name order.
@@ -303,6 +304,7 @@ pub fn config_identities(config: &Config) -> Vec<Author> {
 }
 
 /// The first of `known` that has `candidate`'s id and other fields.
+#[total]
 pub fn collision<'a>(known: &'a [Author], candidate: &Author) -> Option<&'a Author> {
     for k in known {
         if k.id == candidate.id && !same_fields(k, candidate) {
