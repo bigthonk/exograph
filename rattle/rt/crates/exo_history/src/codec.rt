@@ -172,6 +172,31 @@ fn put_bytes(out: &mut Vec<u8>, values: &[u8]) {
     out.extend_from_slice(values);
 }
 
+/// The byte the codec stores for a change status.
+fn status_code(status: ChangeStatus) -> u8
+    ensures { result < 4 }
+{
+    match status {
+        ChangeStatus::Added => 0,
+        ChangeStatus::Modified => 1,
+        ChangeStatus::Deleted => 2,
+        ChangeStatus::TypeChanged => 3,
+    }
+}
+
+/// The change status a byte names.
+fn status_from(code: u8) -> Option<ChangeStatus>
+    ensures { code < 4 → result ≢ None }
+{
+    match code {
+        0 => Some(ChangeStatus::Added),
+        1 => Some(ChangeStatus::Modified),
+        2 => Some(ChangeStatus::Deleted),
+        3 => Some(ChangeStatus::TypeChanged),
+        _ => None,
+    }
+}
+
 /// Bit `bit` when `field` is there.
 fn flag(field: Option<u32>, bit: u8) -> u8 {
     match field {
@@ -262,7 +287,7 @@ fn changes_section(rows: &[ChangeRow], h: usize) -> Result<Vec<u8>, CodecError> 
     for row in rows {
         put_u32(&mut out, row.commit);
         put_u32(&mut out, row.path);
-        out.push(row.status.code());
+        out.push(status_code(row.status));
         let mut flags = 0u8;
         if row.old.is_some() {
             flags = flags | 1;
@@ -740,7 +765,7 @@ fn read_changes(
     'rows: for _ in 0..n {
         let commit = read_u32(section, &mut at)?;
         let path = read_u32(section, &mut at)?;
-        let status = match ChangeStatus::from_code(read_u8(section, &mut at)?) {
+        let status = match status_from(read_u8(section, &mut at)?) {
             Some(status) => status,
             None => return Err(CodecError::Value("a change status that does not exist")),
         };

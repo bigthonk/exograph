@@ -7,13 +7,17 @@ rattle_library(
     name = "exo_history_rt",
     deps = [
         "@rattle//library/std",
-        # Only src/gitload.rt calls it, to read commits from a repository on disk. Confined
-        # code can't call a crate whose root is a .rs file, so those functions are
-        # #[unconfined].
+        # The native git crate (issue #10): src/gitload.rt reads commits from a repository
+        # on disk with its Repo, and the change rows use its ChangeStatus. The task names
+        # it as the one rt crate this crate builds on.
+        "//rt/crates/exo_git:exo_git_rt",
+    ],
+    # The differential tests run the twin on the same inputs; the twin reads repositories
+    # with the Rust exo_git.
+    test_deps = [
+        "//rust/crates/exo_history",
         "//rust/crates/exo_git",
     ],
-    # The differential tests (src/differential.rt) run the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_history"],
     # The tests name their repository with a &str const.
     const_eval = True,
     visibility = ["//visibility:public"],

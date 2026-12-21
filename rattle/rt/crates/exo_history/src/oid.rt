@@ -1,6 +1,6 @@
 //! Object ids, as the history model compares them.
 //!
-//! `exo_git::Oid` is a Rust-dialect type, and confined code can't call its methods, so
+//! `exo_git_rt::Oid` keeps its bytes private and has no `Ord` or clause about them, so
 //! this crate keeps its own copy of the 20 or 32 bytes. The layout makes the order of
 //! `exo_git::Oid` (its derived `Ord`: the 32 bytes padded with zeros, then the hash kind)
 //! the plain byte order of [`Oid::bytes`], which is `text_cmp` in a clause.

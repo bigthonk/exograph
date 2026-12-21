@@ -26,10 +26,25 @@ struct TwinSource {
     commits: HashMap<exo_git::Oid, exo_history::source::CommitInfo>,
 }
 
+/// This crate's id as the Rust `exo_git` id the twin reads.
 #[unconfined]
 #[partial]
 fn git(oid: &Oid) -> exo_git::Oid {
-    to_git(oid).unwrap()
+    exo_git::Oid::from_bytes(oid.as_bytes()).unwrap()
+}
+
+/// A Rust `exo_git` id in this crate's form.
+#[unconfined]
+#[partial]
+fn from_rust(oid: &exo_git::Oid) -> Oid {
+    Oid::from_raw(oid.as_bytes()).unwrap()
+}
+
+/// A Rust `exo_git` id as the `exo_git_rt` id `gitload` reads.
+#[unconfined]
+#[partial]
+fn rt(oid: &exo_git::Oid) -> exo_git_rt::Oid {
+    exo_git_rt::Oid::from_bytes(oid.as_bytes()).unwrap()
 }
 
 #[unconfined]
@@ -510,11 +525,13 @@ fn ids_cross_to_exo_git_and_back() {
     for n in [0u8, 1, 127, 255] {
         let short = id(n);
         assert_eq!(git(&short).to_string(), short.to_hex());
-        assert!(same_oid(&from_git(&git(&short)), &short));
+        assert_eq!(to_git(&short).unwrap().to_hex(), short.to_hex());
+        assert!(same_oid(&from_git(&to_git(&short).unwrap()), &short));
         let raw: Vec<u8> = (0..32u8).map(|b| b ^ n).collect();
         let long = Oid::from_raw(&raw).unwrap();
         assert_eq!(git(&long).to_string(), long.to_hex());
-        assert!(same_oid(&from_git(&git(&long)), &long));
+        assert_eq!(to_git(&long).unwrap().to_hex(), long.to_hex());
+        assert!(same_oid(&from_git(&to_git(&long).unwrap()), &long));
         // Byte order here is exo_git's derived order.
         assert_eq!(oid_cmp(&short, &long), git(&short).cmp(&git(&long)));
         assert_eq!(oid_cmp(&long, &short), git(&long).cmp(&git(&short)));
@@ -538,6 +555,8 @@ fn ids_cross_to_exo_git_and_back() {
         let y = Oid::from_raw(&b[..lb]).unwrap();
         assert_eq!(oid_cmp(&x, &y), git(&x).cmp(&git(&y)), "{} vs {}", x.to_hex(), y.to_hex());
         assert_eq!(same_oid(&x, &y), git(&x) == git(&y));
+        assert_eq!(same_oid(&x, &y), to_git(&x).unwrap() == to_git(&y).unwrap());
+        assert!(same_oid(&from_git(&to_git(&x).unwrap()), &x));
     }
 }
 
@@ -619,38 +638,45 @@ fn load_agrees_with_the_twins_repo_source() {
     let c5 = write_commit(&dir, &tree, &[c4, c4], 1_702_000_060, "c5");
     let side = write_commit(&dir, &tree, &[b1], 1_700_000_100, "side");
     let all = [c1, c2, b1, b2, c3, c4, c5, side];
+    // The twin reads it with the Rust `exo_git`, this crate with `exo_git_rt`.
     let mut repo = exo_git::Repo::open(&dir).unwrap();
+    let mut ours_repo = exo_git_rt::Repo::open(&dir).unwrap();
 
     // What one head reaches.
-    let source = load(&mut repo, &c5, 100).unwrap();
+    let source = load(&mut ours_repo, &rt(&c5), 100).unwrap();
     assert_eq!(source.len(), 7);
-    assert!(!source.has_commit(&from_git(&side)) && !source.has_commit(&from_git(&gone)));
-    let source = load(&mut repo, &b2, 100).unwrap();
+    assert!(!source.has_commit(&from_rust(&side)) && !source.has_commit(&from_rust(&gone)));
+    let source = load(&mut ours_repo, &rt(&b2), 100).unwrap();
     assert_eq!(source.len(), 3);
     // The limit, and heads that are not there.
-    assert_eq!(load(&mut repo, &c5, 6).err().unwrap().code(), "internal");
-    assert!(load(&mut repo, &c5, 7).is_ok());
+    let over = load(&mut ours_repo, &rt(&c5), 6).err().unwrap();
+    assert_eq!(over.code(), "internal");
+    assert_eq!(over.message(), format!("more than 6 commits reach {c5}"));
+    assert!(load(&mut ours_repo, &rt(&c5), 7).is_ok());
     let theirs = exo_history::source::ancestors(&mut exo_history::RepoSource::new(&mut repo), &gone).unwrap_err();
-    let ours = load(&mut repo, &gone, 100).err().unwrap();
+    let ours = load(&mut ours_repo, &rt(&gone), 100).err().unwrap();
     assert_eq!(ours_error(&ours), theirs_error(&theirs));
-    let ours = load_from(&mut repo, &[c5, gone], 100).err().unwrap();
+    let ours = load_from(&mut ours_repo, &[rt(&c5), rt(&gone)], 100).err().unwrap();
     assert_eq!(ours_error(&ours), theirs_error(&theirs));
-    // An object over exo_git's size limit: `not_indexed`, as `RepoSource` maps it.
+    // An object over the size limit: `not_indexed`, as `RepoSource` maps it.
     let small = exo_git::Limits { max_object_bytes: 16, ..exo_git::Limits::DEFAULT };
     let mut capped = exo_git::Repo::open_with(&dir, small).unwrap();
+    let ours_small = exo_git_rt::Limits { max_object_bytes: 16, ..exo_git_rt::Limits::DEFAULT };
+    let mut ours_capped = exo_git_rt::Repo::open_with(&dir, ours_small).unwrap();
     let theirs = exo_history::source::ancestors(&mut exo_history::RepoSource::new(&mut capped), &c5).unwrap_err();
-    let ours = load(&mut capped, &c5, 100).err().unwrap();
+    let ours = load(&mut ours_capped, &rt(&c5), 100).err().unwrap();
     assert_eq!(theirs.code(), "not_indexed");
     assert_eq!(ours_error(&ours), theirs_error(&theirs));
 
     // From every head: the same graph and the same walks as the twin reading git.
-    let source = load_from(&mut repo, &all, 100).unwrap();
+    let rt_all: Vec<exo_git_rt::Oid> = all.iter().map(rt).collect();
+    let source = load_from(&mut ours_repo, &rt_all, 100).unwrap();
     assert_eq!(source.len(), all.len());
-    let mut ids: Vec<Oid> = all.iter().map(from_git).collect();
-    ids.push(from_git(&gone));
+    let mut ids: Vec<Oid> = all.iter().map(from_rust).collect();
+    ids.push(from_rust(&gone));
     for head in &all {
         let label = format!("on disk, head {head}");
-        let (graph, _) = build(&source, &from_git(head)).unwrap();
+        let (graph, _) = build(&source, &from_rust(head)).unwrap();
         let (index, _) = exo_history::build(
             &mut exo_history::RepoSource::new(&mut repo),
             &mut exo_history::NoSymbols,
