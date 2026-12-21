@@ -88,7 +88,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 19 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 23 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -106,6 +106,13 @@ differential tests against `//rust/crates/exo_notes`:
   same rows.
 - Crafted string sections (bad UTF-8, ends out of order, past the text, inside a
   character, strings not ascending) are refused alike.
+- The twin's `rows_that_break_a_rule_are_refused`: each broken row rule is refused by
+  both seals, and the two messages are the same bytes. The small fixture has no
+  writes or reads, so the write and read-set cases run only when those arrays are
+  present. Its last note shares the first relation's vault, so the cross-vault
+  relation case names note 0, which is in the other vault. A vault name with a
+  capital after its first character (`person/aB`) is read alike. A row rule broken
+  in the file, with both checksums made right, is `BadRows` with the twin's message.
 - `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
   `lower_bound` agree with the twin's `Strings` over a set of tables and queries. The
   same goes for `from_parts`, both on those tables' parts and on crafted cases, and the
@@ -151,6 +158,13 @@ a part not ported yet. No goal is closed by weakening a contract.
   loop test, `assert!` of a size bound before a cast).
 - `DecodeError::BadRows` holds a `Vec<u8>`, so the error is not `Copy`. A test that
   needs the error code binds it once.
+- A vault name follows the twin's `is_name`: the first character is a lowercase letter
+  or a digit, and each later character is a letter, a digit, or `-`. A capital after
+  the first character is allowed.
+- The derived orders (`rels_in`, `obs_by_write`, `reads_by_target`, `links_by_repo`)
+  are built by insertion. Each insert scans the order built so far, so the work is
+  quadratic in the number of rows. The order matches the twin's. A later slice can
+  replace the scan if a large index needs it.
 - No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
   `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
   `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,

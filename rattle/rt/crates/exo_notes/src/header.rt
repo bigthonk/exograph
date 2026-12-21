@@ -30,8 +30,7 @@ pub const HEAD: usize = 64;
 /// The header with its checksum.
 pub const HEADER_LEN: usize = 72;
 
-/// Why bytes are not an index, as far as this stage reads them. The twin's `BadFlag` and
-/// `BadRows` come from the row arrays, which this crate does not decode.
+/// Why bytes are not an index. `BadFlag` and `BadRows` come from the row arrays.
 #[derive(Clone, Drop)]
 pub enum DecodeError {
     /// Shorter than a header.

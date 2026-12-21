@@ -258,8 +258,9 @@ fn copy_err(s: Vec<u8>) -> Vec<u8> {
     s
 }
 
-/// Reads an index back. Total: any bytes give an index that keeps every rule, or an
-/// error.
+/// Reads an index back. Total: any bytes give an index, or an error. A successful
+/// decode has passed `Index::seal`. The `Index` invariant records the row-count bound;
+/// the row rules themselves are open goal 1 in NOTES.md.
 #[total]
 pub fn decode(bytes: &[u8]) -> Result<Index, DecodeError> {
     let h = match decode_header(bytes) {
@@ -471,15 +472,3 @@ pub fn decode(bytes: &[u8]) -> Result<Index, DecodeError> {
         Err(why) => Err(DecodeError::BadRows(copy_err(why))),
     }
 }
-
-/// Unused here: the twin hashes with the same FNV-1a.
-#[total]
-pub fn body_sum(body: &[u8]) -> u64 {
-    fnv1a(body)
-}
-
-#[total]
-pub fn header_of(bytes: &[u8]) -> Result<Header, DecodeError> {
-    decode_header(bytes)
-}
-

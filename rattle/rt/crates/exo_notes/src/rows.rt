@@ -265,7 +265,10 @@ fn is_name(name: &[u8]) -> bool {
     let mut i = 1usize;
     while i < name.len() {
         let c = name[i];
-        let ok = (c >= b'a' && c <= b'z') || (c >= b'0' && c <= b'9') || c == b'-';
+        let ok = (c >= b'a' && c <= b'z')
+            || (c >= b'A' && c <= b'Z')
+            || (c >= b'0' && c <= b'9')
+            || c == b'-';
         if !ok {
             return false;
         }
@@ -382,7 +385,9 @@ impl Index {
                 if name.len() == 0 {
                     return Err(copy_msg(b"a vault id is not one"));
                 }
-                // parse failed vs not canonical: twin distinguishes. Recheck parse.
+                // The twin distinguishes a failed parse from a non-canonical id.
+                // A parsed id prints back as the text it parsed, so this branch
+                // is the one that runs; the next message stays for the twin's wording.
                 if !vault_parses(name) {
                     return Err(copy_msg(b"a vault id is not one"));
                 }
