@@ -6,11 +6,11 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from RattleGenerated.Prelude use
     Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
-    ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop
-from Rattle.exo_vault_rt.specs use lines_after, hex, is_lower_hex, all_digits, unhex, prepend
+    ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop, take
+from Rattle.exo_vault_rt.specs use lines_after, newlines, Ids12, all_digits, NoBracket, WikiAt
 from Rattle.exo_vault_rt.crate.given use
-    text-count_lines-given, ids-hex_encode-given, ids-is_lower_hex-given, text-char_before-given, text-find_bytes-given,
-    word-is_word_char-given, ids-hex_decode-given,
+    text-count_lines-given, text-split_lines-given, text-char_before-given, text-find_bytes-given,
+    word-is_word_char-given, ids-impl-Oid-from_bytes-given,
     scan-digits_end-given, scan-name_end_from-given, scan-last_stamp-given,
     scan-last_unsourced-given, scan-blanks_end-given, scan-last_effective-given,
     scan-bracket_from-given, scan-next_wiki-given, scan-word_end_from-given,
@@ -23,7 +23,7 @@ from Rattle.exo_vault_rt.crate.given use
     anchor-third_segment_end-given, anchor-plain_start-given, anchor-utf8_suffixes-given,
     anchor-impl-Fragments-is_utf8_after-given,
     parse-run_of-given, parse-title_of-given, parse-read_anchors-given, parse-read_links-given,
-    parse-first_not_before-given, parse-blank_spans-given, parse-read_text-given
+    parse-first_not_before-given, parse-blank_spans-given, parse-parse_text-given
 
 -- text.rt
 
@@ -32,6 +32,13 @@ text-count_lines = record {
   loop-b = λ now.
     (now.lines + lines_after now.started now.b-iterator ≡ lines_after false now.bytes.now)
     × (now.lines + cond now.started 1 0 + length now.b-iterator ≤ length now.bytes.now);
+}
+
+abbrev pub text-split_lines {𝓁} : text-split_lines-given {𝓁, _}
+text-split_lines = record {
+  loop-i = λ now.
+    (now.i ≤ now.end) × (now.end ≤ length now.bytes.now) × (length now.lines ≡ newlines (take now.i now.bytes.now));
+  loop-i-measure = λ now. now.end - now.i;
 }
 
 abbrev pub text-char_before {𝓁} : text-char_before-given {𝓁, _}
@@ -58,24 +65,12 @@ word-is_word_char = record {
 
 -- ids.rt
 
-abbrev pub ids-hex_encode {𝓁} : ids-hex_encode-given {𝓁, _}
-ids-hex_encode = record {
-  loop-b = λ now. now.out ++ hex now.b-iterator ≡ hex now.bytes.now;
-}
-
-abbrev pub ids-is_lower_hex {𝓁} : ids-is_lower_hex-given {𝓁, _}
-ids-is_lower_hex = record {
-  loop-c = λ now.
-    (now.h.now ≡ now.s.now) × (is_lower_hex now.h.now ≡ all_digits now.c-iterator);
-}
-
-abbrev pub ids-hex_decode {𝓁} : ids-hex_decode-given {𝓁, _}
-ids-hex_decode = record {
+abbrev pub ids-impl-Oid-from_bytes {𝓁} : ids-impl-Oid-from_bytes-given {𝓁, _}
+ids-impl-Oid-from_bytes = record {
   loop-i = λ now.
-      (now.h.now ≡ now.hex.now) × (2 * now.i ≤ length now.h.now) × (length now.h.now % 2 ≡ 0)
-      × (length now.out ≡ now.i)
-      × (unhex now.h.now ≡ prepend now.out (unhex (drop (2 * now.i) now.h.now)));
-  loop-i-measure = λ now. length now.h / 2 - now.i;
+    (now.i ≤ now.n) × (now.n ≡ length now.bytes.now) × (now.n ≤ 32) × (length now.buf ≡ 32)
+    × (take now.i now.buf ≡ take now.i now.bytes.now);
+  loop-i-measure = λ now. now.n - now.i;
 }
 
 -- scan.rt
@@ -118,14 +113,14 @@ scan-last_effective = record {
 
 abbrev pub scan-bracket_from {𝓁} : scan-bracket_from-given {𝓁, _}
 scan-bracket_from = record {
-  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now) × NoBracket now.bytes.now now.at now.end;
   loop-bytes-measure = λ now. length now.bytes - now.end;
 }
 
 abbrev pub scan-next_wiki {𝓁} : scan-next_wiki-given {𝓁, _}
 scan-next_wiki = record {
-  loop-bytes = λ now. (now.from ≤ now.pos) × (now.pos ≤ length now.bytes.now + now.from);
-  loop-bytes-measure = λ now. length now.bytes + 1 - now.pos;
+  loop-pos = λ now. (now.from ≤ now.pos) × ((p e : ℕ) → now.from ≤ p → p < now.pos → WikiAt now.bytes.now p e → ⊥);
+  loop-pos-measure = λ now. length now.bytes - now.pos;
 }
 
 abbrev pub scan-word_end_from {𝓁} : scan-word_end_from-given {𝓁, _}
@@ -224,7 +219,8 @@ anchor-decode_with_hashes = record {
 abbrev pub anchor-commit_marker {𝓁} : anchor-commit_marker-given {𝓁, _}
 anchor-commit_marker = record {
   loop-at = λ now.
-    (now.at + now.digits ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.token.now);
+    (now.at + now.digits ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.token.now)
+    × (now.bytes.now ≡ now.token.now) × (all_digits (take now.digits (drop now.at now.bytes.now)) ≡ true);
   loop-at-measure = λ now. now.at;
 }
 
@@ -292,9 +288,9 @@ parse-blank_spans = record {
   loop-i-measure = λ now. now.end - now.i;
 }
 
-abbrev pub parse-read_text {𝓁} : parse-read_text-given {𝓁, _}
-parse-read_text = record {
-  loop-i = λ now. ⊤;
-  loop-anchor = λ now. ⊤;
-  loop-pointer = λ now. ⊤;
+abbrev pub parse-parse_text {𝓁} : parse-parse_text-given {𝓁, _}
+parse-parse_text = record {
+  loop-i = λ now. Ids12 (λ (o : _). o.line_id) now.observations;
+  loop-pointer = λ now. Ids12 (λ (o : _). o.line_id) now.observations;
+  loop-anchor = λ now. Ids12 (λ (o : _). o.line_id) now.observations;
 }

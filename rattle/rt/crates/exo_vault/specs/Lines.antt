@@ -14,3 +14,8 @@ lines_after started (b ∷ rest) = cond (eqb b 10) (1 + lines_after false rest) 
 -- line that none ends. Empty content has none.
 abbrev pub count_lines : List ℕ → ℕ
 count_lines bytes = lines_after false bytes
+
+-- The number of line feeds.
+abbrev pub newlines : List ℕ → ℕ
+newlines [] = 0
+newlines (b ∷ rest) = cond (eqb b 10) 1 0 + newlines rest

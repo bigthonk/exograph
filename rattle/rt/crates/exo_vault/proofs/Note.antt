@@ -1,0 +1,10 @@
+-- Facts about the note-level specs of specs/Note.antt that the tactic uses.
+
+from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌≡◌, ◌++◌, length
+from Rattle.exo_vault_rt.specs use Ids12
+
+-- An element with a 12-character id, put after elements that all have one.
+pub ids12-snoc : {S : Type 0} (id : S → List ℕ) (xs : List S) (x : S)
+  → Ids12 id xs → length (id x) ≡ 12 → Ids12 id (xs ++ x ∷ [])
+ids12-snoc id [] x h e = (e, h)
+ids12-snoc id (y ∷ rest) x h e = (h.0, ids12-snoc id rest x h.1 e)

@@ -277,3 +277,130 @@ fn relation_types() {
         assert_eq!(relation_type(bad), None, "{bad:?}");
     }
 }
+
+// ---- The DATE and wiki-link scanners against their patterns, by definition.
+//
+// `specs/Patterns.antt` states the patterns and the contracts of `date_len`, `wiki_at`
+// and `next_wiki` are proved against it. These tests check the same thing against the
+// patterns written out by brute force, on every short text over a small alphabet, so a
+// spec that drifted from the regex would show here too.
+
+/// Whether `shape` (`d` for a decimal digit, any other byte for itself) matches the
+/// bytes at `at`.
+#[unconfined]
+fn shape_at(bytes: &[u8], at: usize, shape: &[u8]) -> bool {
+    if at + shape.len() > bytes.len() {
+        return false;
+    }
+    let mut k = 0;
+    while k < shape.len() {
+        let b = bytes[at + k];
+        let ok = if shape[k] == b'd' { b >= b'0' && b <= b'9' } else { b == shape[k] };
+        if !ok {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// The longest match of `[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?` at `at`, or 0.
+#[unconfined]
+fn longest_date(bytes: &[u8], at: usize) -> usize {
+    if shape_at(bytes, at, b"dddd-dd-dd") {
+        10
+    } else if shape_at(bytes, at, b"dddd-dd") {
+        7
+    } else if shape_at(bytes, at, b"dddd") {
+        4
+    } else {
+        0
+    }
+}
+
+/// Whether `\[\[([^\[\]]+)\]\]` matches exactly `bytes[p..e]`.
+#[unconfined]
+fn wiki_by_definition(bytes: &[u8], p: usize, e: usize) -> bool {
+    if e > bytes.len() || p + 5 > e {
+        return false;
+    }
+    if !(bytes[p] == b'[' && bytes[p + 1] == b'[' && bytes[e - 2] == b']' && bytes[e - 1] == b']') {
+        return false;
+    }
+    let mut i = p + 2;
+    while i < e - 2 {
+        if bytes[i] == b'[' || bytes[i] == b']' {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The leftmost match of the wiki-link pattern that starts at or after `from`, trying
+/// every start and every end.
+#[unconfined]
+fn leftmost_wiki(bytes: &[u8], from: usize) -> Option<(usize, usize)> {
+    let mut p = from;
+    while p < bytes.len() {
+        let mut e = p;
+        while e <= bytes.len() {
+            if wiki_by_definition(bytes, p, e) {
+                return Some((p, e));
+            }
+            e += 1;
+        }
+        p += 1;
+    }
+    None
+}
+
+/// The text with number `code` among the `len`-byte texts over `alphabet`.
+#[unconfined]
+fn text_number(alphabet: &[u8], len: usize, code: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut c = code;
+    for _ in 0..len {
+        bytes.push(alphabet[c % alphabet.len()]);
+        c /= alphabet.len();
+    }
+    bytes
+}
+
+#[test]
+
+#[unconfined]
+fn dates_are_the_longest_match_of_the_pattern() {
+    let alphabet = [b'1', b'-', b'x'];
+    let mut count = 1;
+    for len in 0..=10 {
+        for code in 0..count {
+            let bytes = text_number(&alphabet, len, code);
+            for at in 0..len + 2 {
+                assert_eq!(date_len(&bytes, at), longest_date(&bytes, at), "{bytes:?} at {at}");
+            }
+        }
+        count *= alphabet.len();
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn wiki_links_are_the_leftmost_match_of_the_pattern() {
+    let alphabet = [b'[', b']', b'a'];
+    let mut count = 1;
+    for len in 0..=8 {
+        for code in 0..count {
+            let bytes = text_number(&alphabet, len, code);
+            for from in 0..len + 2 {
+                assert_eq!(next_wiki(&bytes, from), leftmost_wiki(&bytes, from), "{bytes:?} from {from}");
+                match wiki_at(&bytes, from) {
+                    Some(end) => assert!(wiki_by_definition(&bytes, from, end)),
+                    None => assert!(leftmost_wiki(&bytes, from).map_or(true, |(p, _)| p != from)),
+                }
+            }
+        }
+        count *= alphabet.len();
+    }
+}

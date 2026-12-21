@@ -1,15 +1,86 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, inl, inr, eqb, false, length, ◌≡◌, ◌-◌, ◌≤◌, [], ◌∷◌, take
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-pub mod Hex
+pub mod Note
+pub mod Anchor
+pub mod Scan
+pub mod Lines
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
-from Rattle.exo_vault_rt.crate.proofs.Hex use
-    encode-digit-of, prepend-step, unhex-bad-first, unhex-bad-second, unhex-odd
+from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
+from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits
+from Rattle.exo_vault_rt.crate.proofs.Scan use inside-some
+from Rattle.exo_vault_rt.crate.proofs.Lines use newlines-snoc, count-nl, count-other
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next, written_next
+from Rattle.exo_vault_rt.crate.needs use
+    anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
+    ids-impl-Oid-from_bytes-returns-goal
+from native.List use length-append, get_elem?, take-length, take_of_length-le
+from std.Path use ap, sym, ◌∙◌
+from std.Option use some
 from native.List use drop_of_length-le
 from std.List use append-nil, append_assoc
 
-pub ruleset default_tactic = (
-    auto, encode-digit-of, append-nil, append_assoc, drop_next, drop_of_length-le, prepend-step,
-    unhex-bad-first, unhex-bad-second, unhex-odd)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, take_next, written_next, drop_of_length-le, ids12-snoc, newlines-snoc)
+
+-- The commit is the run of digits `commit_marker` vouches for, copied by `String::from`.
+pub anchor-parse-returns-clause-commit {𝓁} : anchor-parse-returns-clause-commit-goal {𝓁}
+anchor-parse-returns-clause-commit known =
+  let m = known.in_ok-at.field-0 in
+  let marker = known.commit_marker-at.ensures.value m known.in_ok-at.is in
+  let digits = known.commit_marker-at.ensures.digits m known.in_ok-at.is in
+  grind (commit-digits known.in_ok-token.field-0.now m.0 m.1 marker.0 marker.1 digits)
+
+-- The scan stops at a `[`, at a `]`, or at the end, where there is no byte.
+pub scan-bracket_from-returns-clause-stops {𝓁} : scan-bracket_from-returns-clause-stops-goal {𝓁}
+scan-bracket_from-returns-clause-stops known lt =
+  let byte = known.byte_at.ensures.byte in
+  elim known.after-loop-bytes.branch [
+    inl way ↦ elim way.after-if-b-eq91-in-Some.branch [
+        inl w ↦ grind (byte, way.in-Some.is, w.if-b-eq91.is)
+      | inr w ↦ grind (byte, way.in-Some.is, w.if-b-eq93.is)
+      ]
+  | inr way ↦ absurd (inside-some known.args.bytes.now known.loop-bytes.end lt (grind (byte, way.in-None.is)))
+  ]
+
+-- After the loop, the lines are the line feeds of the body and the last line.
+pub text-split_lines-returns {𝓁} : text-split_lines-returns-goal {𝓁}
+text-split_lines-returns known =
+  let inv = known.loop-i.invariant in
+  let text = known.args.text.now in
+  let same = known.as_bytes-bytes.ensures.same in
+  let n = known.len-n.ensures.value in
+  let ne : 1 ≤ length text = grind (n, same, known.if-n-eq0.is) in
+  let grown = length-append known.loop-i.lines [ known.without_cr-2.result ] in
+  elim known.if-bytes-eq10.branch [
+    inl way ↦
+      let found : get_elem? text (length text - 1) ≡ some 10 =
+        grind (same, n, known.element-bytes.is, way.if-bytes-eq10.is) in
+      let c = count-nl text ne found in
+      grind (c, inv, known.push-2.ensures.value, grown, known.loop-i-test.is, way.end.is, way.end-is, same, n)
+  | inr way ↦
+      let found : get_elem? text (length text - 1) ≡ some known.element-bytes.value =
+        grind (same, n, known.element-bytes.is) in
+      let other : eqb known.element-bytes.value 10 ≡ false = grind (way.if-bytes-eq10.is) in
+      let c = count-other text known.element-bytes.value ne found other in
+      grind (c, inv, known.push-2.ensures.value, grown, known.loop-i-test.is, way.end-is, same, n)
+  ]
+
+-- The copy loop leaves the first `n` bytes of the buffer equal to the bytes, and `n` is
+-- 20 (the id keeps its first 20) or 32 (all of them).
+pub ids-impl-Oid-from_bytes-returns {𝓁} : ids-impl-Oid-from_bytes-returns-goal {𝓁}
+ids-impl-Oid-from_bytes-returns known o e =
+  let inv = known.loop-i.invariant in
+  let bytes = known.args.bytes.now in
+  let buf = known.loop-i.buf in
+  let n = known.len-n.result in
+  let i_n : known.loop-i.i ≡ n = omega (inv.0, known.loop-i-test.is) in
+  let tb : take n buf ≡ bytes =
+    ap (λ k. take k buf) (sym i_n) ∙ inv.4 ∙ ap (λ k. take k bytes) i_n ∙ ap (λ k. take k bytes) inv.1
+      ∙ take-length bytes in
+  let whole : take 32 buf ≡ buf = take_of_length-le buf {i = 32} (omega (inv.3)) in
+  elim known.not-then-n-ne20.branch [
+    inl way ↦ grind (e, tb, way.if-n-ne20.is)
+  | inr way ↦ grind (e, tb, whole, way.if-n-ne20.is, way.if-n-ne32.is)
+  ]

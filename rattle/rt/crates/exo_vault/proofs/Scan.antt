@@ -1,0 +1,12 @@
+-- Facts that the contracts of src/scan.rt need about bytes by position.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, ℕ, [], ◌∷◌, ◌≡◌, ◌<◌, length
+from native.List use get_elem?
+from std.Option use none
+
+-- A position inside the bytes holds a byte.
+pub inside-some : (xs : List ℕ) (i : ℕ) → i < length xs → get_elem? xs i ≡ none → ⊥
+inside-some [] i lt _ = absurd (omega lt)
+inside-some (x ∷ r) zero lt e = absurd (grind_qf only (e))
+inside-some (x ∷ r) (suc i) lt e = inside-some r i (omega lt) e

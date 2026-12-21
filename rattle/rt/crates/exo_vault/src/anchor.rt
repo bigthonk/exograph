@@ -334,6 +334,7 @@ pub fn format_anchor(anchor: &Anchor) -> String {
 #[total]
 fn commit_marker(token: &str) -> Option<(usize, usize)>
     ensures { (m : _) → result ≡ Some m → (7 ≤ m.1) × (m.0 + 1 + m.1 ≤ length token.now) }
+    ensures digits { (m : _) → result ≡ Some m → specs.all_digits (take m.1 (drop (m.0 + 1) token.now)) ≡ true }
 {
     let bytes = token.as_bytes();
     let mut at = bytes.len();
@@ -376,6 +377,8 @@ fn commit_marker(token: &str) -> Option<(usize, usize)>
 pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
     ensures { (a : _) → result ≡ Some a → (7 ≤ length a.commit) × (length a.commit ≤ 64) }
     ensures { (a : _) → result ≡ Some a → a.fragment ≢ None → 1 ≤ length a.path }
+    ensures commit { (a : _) → result ≡ Some a → specs.is_lower_hex a.commit ≡ true }
+    ensures span { (a : _) (first last : ℕ) → result ≡ Some a → a.fragment ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
 {
     let rest = text.strip_prefix(SCHEME)?;
     let token_end = match find_whitespace(rest) {
@@ -506,7 +509,9 @@ fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)>
 /// The fragment of an anchor whose path is not empty, read from the raw text between
 /// the `#` and the commit. `None` when it is not well-formed.
 #[total]
-fn fragment_of(raw: &str) -> Option<Fragment> {
+fn fragment_of(raw: &str) -> Option<Fragment>
+    ensures { (first last : ℕ) → result ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
+{
     if raw.is_empty() {
         return None;
     }

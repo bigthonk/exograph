@@ -5,16 +5,14 @@
 //! Everything here is pure. Reading is by token and ignores order; a line that fits no
 //! rule is plain text.
 //!
-//! The readers are `#[total]`. The two that hash (`parse_line` for the line id,
-//! `parse_text` for the checksum) call the Rust-dialect `exo_hash`, which carries no
-//! contract, so they are `#[unconfined]` wrappers of `read_line` and `read_text`.
+//! Every function is `#[total]`. Line ids and the checksum come from `exo_hash_rt`,
+//! whose `sha256` is proved to be FIPS 180-4 SHA-256.
 
-use exo_hash::{line_id, sha256};
+use exo_hash_rt::{is_lower_hex, line_id, sha256};
 
 use crate::anchor::{LineAnchors, SCHEME};
 use crate::date::NoteDate;
 use crate::frontmatter::{self, Frontmatter};
-use crate::ids::is_lower_hex;
 use crate::model::{Anchor, Layer, Observation, ParsedNote, Pointer, Provenance};
 use crate::scan;
 use crate::text::{char_at, char_before, count_lines, find_bytes, indent_of, split_lines};
@@ -230,7 +228,9 @@ pub struct ParsedLine {
 impl ParsedLine {
     /// Nothing read.
     #[total]
-    pub fn empty() -> ParsedLine {
+    pub fn empty() -> ParsedLine
+        ensures { result.observation ≡ None }
+    {
         ParsedLine {
             observation: None,
             pointers: Vec::new(),
@@ -567,11 +567,13 @@ fn blank_spans(bytes: &mut Vec<u8>, spans: &[Span]) {
     }
 }
 
-/// Reads one line of a derived note that is neither frontmatter nor fenced code, but
-/// for its line id, which it leaves empty (`parse_line` fills it in). `line_no` is
-/// 1-based.
+/// Reads one line of a derived note that is neither frontmatter nor fenced code.
+/// `line_no` is 1-based. An observation it reads has that line number and a line id
+/// of 12 digits.
 #[total]
-pub fn read_line(line_no: u32, line: &str, repo_ids: &[&str]) -> ParsedLine {
+pub fn parse_line(line_no: u32, line: &str, repo_ids: &[&str]) -> ParsedLine
+    ensures { (o : _) → result.observation ≡ Some o → (o.line ≡ line_no) × (length o.line_id ≡ 12) }
+{
     let mut out = ParsedLine::empty();
     // Cheap exits: most lines of a note hold no token at all.
     let has_link = line.contains("[[");
@@ -612,7 +614,7 @@ pub fn read_line(line_no: u32, line: &str, repo_ids: &[&str]) -> ParsedLine {
     let has_evidence = has_source || !out.anchors.is_empty() || unsourced.is_some();
     out.observation = Some(Observation {
         line: line_no,
-        line_id: String::new(),
+        line_id: line_id(line),
         category: String::from(category),
         provenance: provenance_in(&masked),
         stamp: scan::last_stamp(&masked),
@@ -624,95 +626,81 @@ pub fn read_line(line_no: u32, line: &str, repo_ids: &[&str]) -> ParsedLine {
     out
 }
 
-/// Reads one line of a derived note that is neither frontmatter nor fenced code.
-/// `line_no` is 1-based. `read_line`, with the line id of an observation, which
-/// `exo_hash` computes.
-#[unconfined]
-pub fn parse_line(line_no: u32, line: &str, repo_ids: &[&str]) -> ParsedLine {
-    let mut out = read_line(line_no, line, repo_ids);
-    match &mut out.observation {
-        Some(observation) => observation.line_id = line_id(line),
-        None => {}
-    }
-    out
-}
-
 // ---------------------------------------------------------------------------
 // A whole note
 // ---------------------------------------------------------------------------
 
 /// Parses a note whose bytes were already read as text (lossily, when they are not
-/// UTF-8), but for its checksum and line ids: the checksum is zero and the line ids are
-/// empty (`parse_text` fills them in). `line_count` is `count_lines` of its bytes, and
-/// the text holds that many lines. Also returns the number of lines its frontmatter
-/// takes.
+/// UTF-8). Also returns the number of lines its frontmatter takes.
+///
+/// The checksum is the SHA-256 of `bytes`, `lines` is their `count_lines` (at most
+/// `u32::MAX`), and every observation has a line id of 12 digits.
 #[total]
-pub fn read_text(path: &str, text: &str, line_count: u64, repo_ids: &[&str]) -> (ParsedNote, usize) {
+pub fn parse_text(path: &str, text: &str, bytes: &[u8], repo_ids: &[&str]) -> (ParsedNote, usize)
+    ensures checksum { result.0.checksum ≡ specs.sha256 bytes.now }
+    ensures lines { specs.count_lines bytes.now ≤ 4294967295 → result.0.lines ≡ specs.count_lines bytes.now }
+    ensures line_ids { specs.Ids12 (λ (o : _). o.line_id) result.0.observations }
+{
     let lines = split_lines(text);
     let (front, kinds) = classify(&lines);
     let layer = Layer::of_path(path);
-    let mut note = ParsedNote {
-        title: title_of(path, &front, &lines, &kinds),
-        type_: front.text("type"),
-        author: front.text("author"),
-        layer,
-        checksum: [0u8; 32],
-        lines: if line_count > 4294967295 { 4294967295 } else { line_count as u32 },
-        observations: Vec::new(),
-        pointers: Vec::new(),
-        anchors: Vec::new(),
-    };
+    let title = title_of(path, &front, &lines, &kinds);
+    let type_ = front.text("type");
+    let author = front.text("author");
+    let checksum = sha256(bytes);
+    let line_count = count_lines(bytes);
+    let line_count = if line_count > 4294967295 { 4294967295 } else { line_count as u32 };
     let front_lines = front.lines;
-    match layer {
-        Layer::Source => return (note, front_lines),
-        _ => {}
-    }
-    for i in 0..lines.len() {
-        match kinds.get(i) {
-            Some(LineKind::Text) => {}
-            _ => continue,
-        }
-        if i >= 4294967295 {
-            break;
-        }
-        let line_no = (i + 1) as u32;
-        let parsed = read_line(line_no, lines[i], repo_ids);
-        let ParsedLine {
-            observation,
-            pointers,
-            anchors,
-        } = parsed;
-        match observation {
-            Some(observation) => note.observations.push(observation),
-            None => {}
-        }
-        for pointer in pointers {
-            note.pointers.push(pointer);
-        }
-        let mut ord = 0u32;
-        for anchor in anchors {
-            note.anchors.push((line_no, ord, anchor));
-            ord = ord.saturating_add(1);
-        }
-    }
-    (note, front_lines)
-}
-
-/// Parses a note whose bytes were already read as text (lossily, when they are not
-/// UTF-8). Also returns the number of lines its frontmatter takes. `read_text`, with
-/// the checksum and the line ids, which `exo_hash` computes.
-#[unconfined]
-pub fn parse_text(path: &str, text: &str, bytes: &[u8], repo_ids: &[&str]) -> (ParsedNote, usize) {
-    let (mut note, front_lines) = read_text(path, text, count_lines(bytes), repo_ids);
-    note.checksum = sha256(bytes);
-    let lines = split_lines(text);
-    for observation in &mut note.observations {
-        let index = (observation.line as usize).saturating_sub(1);
-        match lines.get(index) {
-            Some(&line) => observation.line_id = line_id(line),
-            None => {}
+    // The twin builds the note first and pushes into it; the lists are built here and
+    // moved in at the end, which gives the same note.
+    let mut observations: Vec<Observation> = Vec::new();
+    let mut pointers: Vec<Pointer> = Vec::new();
+    let mut anchors: Vec<(u32, u32, Anchor)> = Vec::new();
+    let derived = match layer {
+        Layer::Source => false,
+        Layer::Derived => true,
+    };
+    if derived {
+        for i in 0..lines.len() {
+            match kinds.get(i) {
+                Some(LineKind::Text) => {}
+                _ => continue,
+            }
+            if i >= 4294967295 {
+                break;
+            }
+            let line_no = (i + 1) as u32;
+            let parsed = parse_line(line_no, lines[i], repo_ids);
+            let ParsedLine {
+                observation,
+                pointers: line_pointers,
+                anchors: line_anchors,
+            } = parsed;
+            match observation {
+                Some(observation) => observations.push(observation),
+                None => {}
+            }
+            for pointer in line_pointers {
+                pointers.push(pointer);
+            }
+            let mut ord = 0u32;
+            for anchor in line_anchors {
+                anchors.push((line_no, ord, anchor));
+                ord = ord.saturating_add(1);
+            }
         }
     }
+    let note = ParsedNote {
+        title,
+        type_,
+        author,
+        layer,
+        checksum,
+        lines: line_count,
+        observations,
+        pointers,
+        anchors,
+    };
     (note, front_lines)
 }
 

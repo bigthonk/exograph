@@ -1,0 +1,63 @@
+-- Two of the token patterns of src/scan.rt, stated on the bytes of a text by position:
+-- DATE and the wiki-link. Each says which spans the reference's regex can match when it
+-- is anchored at a position; the contracts of `scan::date_len`, `scan::wiki_at` and
+-- `scan::next_wiki` then say which of those spans the scanner picks (the longest DATE,
+-- the leftmost wiki-link), and that it finds one whenever there is one.
+
+from RattleGenerated.Prelude use
+    Bool, List, Option, ℕ, false, true, eqb, leb, ◌&&◌, ◌||◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌
+from native.List use get_elem?
+from std.Option use some, none
+
+-- The byte at `i`, if there is one (`get_elem?`, under a name that clauses can use).
+abbrev pub byte : List ℕ → ℕ → Option ℕ
+byte xs i = get_elem? xs i
+
+-- Whether there is a byte and it passes `p`.
+abbrev pub holds_at : (ℕ → Bool) → Option ℕ → Bool
+holds_at p none = false
+holds_at p (some c) = p c
+
+-- `[0-9]`
+abbrev pub is_dec : ℕ → Bool
+is_dec c = leb 48 c && leb c 57
+
+-- `xs[i]` is a decimal digit.
+abbrev pub dec_at : List ℕ → ℕ → Bool
+dec_at xs i = holds_at is_dec (get_elem? xs i)
+
+-- `xs[i]` is the byte `b`.
+abbrev pub byte_is : List ℕ → ℕ → ℕ → Bool
+byte_is xs i b = holds_at (eqb b) (get_elem? xs i)
+
+-- `[0-9]{4}` at `at`.
+abbrev pub date4 : List ℕ → ℕ → Bool
+date4 xs at = dec_at xs at && dec_at xs (at + 1) && dec_at xs (at + 2) && dec_at xs (at + 3)
+
+-- `[0-9]{4}-[0-9]{2}` at `at`.
+abbrev pub date7 : List ℕ → ℕ → Bool
+date7 xs at = date4 xs at && byte_is xs (at + 4) 45 && dec_at xs (at + 5) && dec_at xs (at + 6)
+
+-- `[0-9]{4}-[0-9]{2}-[0-9]{2}` at `at`.
+abbrev pub date10 : List ℕ → ℕ → Bool
+date10 xs at = date7 xs at && byte_is xs (at + 7) 45 && dec_at xs (at + 8) && dec_at xs (at + 9)
+
+-- DATE, `[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?`, matches the `n` bytes at `at`.
+abbrev pub DateAt : List ℕ → ℕ → ℕ → Type 0
+DateAt xs at n =
+    ((n ≡ 4) × (date4 xs at ≡ true)) ⊎ ((n ≡ 7) × (date7 xs at ≡ true)) ⊎ ((n ≡ 10) × (date10 xs at ≡ true))
+
+-- `[` or `]`.
+abbrev pub is_bracket : ℕ → Bool
+is_bracket c = eqb c 91 || eqb c 93
+
+-- No `[` or `]` from `from` up to, but not including, `to`.
+abbrev pub NoBracket : List ℕ → ℕ → ℕ → Type 0
+NoBracket xs from to = (i : ℕ) → from ≤ i → i < to → holds_at is_bracket (get_elem? xs i) ≡ false
+
+-- `\[\[([^\[\]]+)\]\]` matches `xs[s..e]`: `[[`, at least one byte that is neither `[`
+-- nor `]`, then `]]`.
+abbrev pub WikiAt : List ℕ → ℕ → ℕ → Type 0
+WikiAt xs s e =
+    (s + 5 ≤ e) × (byte_is xs s 91 ≡ true) × (byte_is xs (s + 1) 91 ≡ true)
+    × NoBracket xs (s + 2) (e - 2) × (byte_is xs (e - 2) 93 ≡ true) × (byte_is xs (e - 1) 93 ≡ true)

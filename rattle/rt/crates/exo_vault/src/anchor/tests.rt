@@ -446,7 +446,7 @@ fn check_parsed(text: &str, anchor: &Anchor) {
     assert!(anchor.raw.starts_with(SCHEME));
     assert!(anchor.raw.ends_with(&format!("@{}", anchor.commit)));
     assert!((7..=64).contains(&anchor.commit.len()));
-    assert!(crate::ids::is_lower_hex(&anchor.commit));
+    assert!(exo_hash_rt::is_lower_hex(&anchor.commit));
     assert!(!anchor.repo.is_empty());
     assert!(!anchor.repo.starts_with('/') && !anchor.repo.ends_with('/'));
     assert!(!anchor.path.starts_with('/') && !anchor.path.ends_with('/'));

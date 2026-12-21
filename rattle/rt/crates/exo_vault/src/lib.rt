@@ -20,10 +20,7 @@
 //! | `parse` | lines, notes, and the canonical form of written lines |
 //!
 //! Nothing here reads a file, a clock or a database. SHA-256 and line ids come from
-//! the Rust-dialect `exo_hash`, whose functions carry no contract; the few functions
-//! that call it (`parse_line`, `parse_note`, `parse::parse_text`) are therefore
-//! `#[unconfined]`, and each is a thin wrapper around a `#[total]` reader that does
-//! everything else (`parse::read_line`, `parse::read_text`).
+//! `exo_hash_rt`, so every function, `parse_note` included, is `#[total]`.
 
 #![targets("x86_64-linux")]
 
@@ -72,11 +69,13 @@ pub fn parse_anchor(text: &str, repo_ids: &[&str]) -> Option<Anchor> {
 /// to split anchors.
 ///
 /// Pure: no file system, no database, no clock. Never fails: bytes that are not UTF-8
-/// are read lossily, and a line that fits no rule is plain text. Unconfined only since
-/// it calls `exo_hash` for the checksum and the line ids; the rest is
-/// `parse::read_text`, which is total.
-#[unconfined]
-pub fn parse_note(path: &str, bytes: &[u8], repo_ids: &[&str]) -> ParsedNote {
+/// are read lossily, and a line that fits no rule is plain text. The checksum is the
+/// SHA-256 of `bytes`, and every observation has a line id of 12 digits.
+#[total]
+pub fn parse_note(path: &str, bytes: &[u8], repo_ids: &[&str]) -> ParsedNote
+    ensures checksum { result.checksum ≡ specs.sha256 bytes.now }
+    ensures line_ids { specs.Ids12 (λ (o : _). o.line_id) result.observations }
+{
     let text = String::from_utf8_lossy(bytes);
     parse::parse_text(path, text.as_ref(), bytes, repo_ids).0
 }
