@@ -1,0 +1,426 @@
+//! Identities, chains and callers (contract 7.1 and 7.3).
+
+use crate::error::{Error, Result};
+
+ghost { use Rattle.exo_access_rt.specs.Access as access };
+
+/// The `name` rule of contract 4.2: a lowercase letter or digit, then letters, digits or
+/// `-`. (`is_agent_name` in the reference's `src/store/config.rs`.)
+#[total]
+pub fn is_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    for i in 1..bytes.len() {
+        let c = bytes[i];
+        if !(c.is_ascii_alphanumeric() || c == b'-') {
+            return false;
+        }
+    }
+    true
+}
+
+/// The three kinds of identity.
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum IdentityKind {
+    /// A human member of the organisation.
+    Person,
+    /// A lasting identity with credentials of its own.
+    Agent,
+    /// A group of people and agents. It owns a vault and holds grants; it never acts.
+    Team,
+}
+
+/// The kind's place: person 0, agent 1, team 2.
+#[total]
+pub fn identity_rank(kind: IdentityKind) -> u8
+    ensures { result ≡ access.id_rank kind }
+{
+    match kind {
+        IdentityKind::Person => 0,
+        IdentityKind::Agent => 1,
+        IdentityKind::Team => 2,
+    }
+}
+
+impl IdentityKind {
+    #[total]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            IdentityKind::Person => "person",
+            IdentityKind::Agent => "agent",
+            IdentityKind::Team => "team",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<IdentityKind> {
+        if s == "person" {
+            Some(IdentityKind::Person)
+        } else if s == "agent" {
+            Some(IdentityKind::Agent)
+        } else if s == "team" {
+            Some(IdentityKind::Team)
+        } else {
+            None
+        }
+    }
+}
+
+/// `person:<name>`, `agent:<name>` or `team:<name>`. The name follows the name rule of
+/// contract 4.2 ([`is_name`]).
+#[derive(Drop, Debug)]
+pub struct Identity {
+    kind: IdentityKind,
+    name: String,
+}
+
+/// Whether two identities are the same.
+#[total]
+pub fn same_identity(a: &Identity, b: &Identity) -> bool
+    ensures { result ≡ access.same_id a.now b.now }
+{
+    identity_rank(a.kind) == identity_rank(b.kind) && a.name == b.name
+}
+
+impl Identity {
+    /// An identity of `kind` named `name`. `invalid_argument` on field `identity` when
+    /// the name breaks the name rule.
+    pub fn new(kind: IdentityKind, name: &str) -> Result<Identity> {
+        if !is_name(name) {
+            return Err(Error::invalid(
+                "identity",
+                format!(
+                    "{}:{name} is not an identity: a name is a lowercase letter or digit, then letters, digits or '-'",
+                    kind.as_str()
+                ),
+            ));
+        }
+        Ok(Identity { kind, name: String::from(name) })
+    }
+
+    /// An identity whose name the caller has checked already (a name out of an `Org`).
+    #[total]
+    pub(crate) fn unchecked(kind: IdentityKind, name: &str) -> Identity
+        ensures { (result.kind ≡ kind) × (result.name ≡ name.now) }
+    {
+        Identity { kind, name: String::from(name) }
+    }
+
+    pub fn person(name: &str) -> Result<Identity> {
+        Identity::new(IdentityKind::Person, name)
+    }
+
+    pub fn agent(name: &str) -> Result<Identity> {
+        Identity::new(IdentityKind::Agent, name)
+    }
+
+    pub fn team(name: &str) -> Result<Identity> {
+        Identity::new(IdentityKind::Team, name)
+    }
+
+    /// Parses `<kind>:<name>`.
+    pub fn parse(text: &str) -> Result<Identity> {
+        let (kind, name) = match text.split_once(':') {
+            Some(parts) => parts,
+            None => {
+                return Err(Error::invalid(
+                    "identity",
+                    format!(
+                        "{text:?} is not an identity: write person:<name>, agent:<name> or team:<name>"
+                    ),
+                ));
+            }
+        };
+        match IdentityKind::parse(kind) {
+            Some(kind) => Identity::new(kind, name),
+            None => Err(Error::invalid(
+                "identity",
+                format!("{text:?} is not an identity: the kind is person, agent or team"),
+            )),
+        }
+    }
+
+    #[total]
+    pub fn kind(&self) -> IdentityKind
+        ensures { result ≡ self.now.kind }
+    {
+        self.kind
+    }
+
+    #[total]
+    pub fn name(&self) -> &str
+        ensures { result.now ≡ self.now.name }
+    {
+        self.name.as_str()
+    }
+
+    #[total]
+    pub fn is_person(&self) -> bool
+        ensures { result ≡ eqb (access.id_rank self.now.kind) 0 }
+    {
+        identity_rank(self.kind) == 0
+    }
+
+    #[total]
+    pub fn is_agent(&self) -> bool
+        ensures { result ≡ eqb (access.id_rank self.now.kind) 1 }
+    {
+        identity_rank(self.kind) == 1
+    }
+
+    #[total]
+    pub fn is_team(&self) -> bool
+        ensures { result ≡ eqb (access.id_rank self.now.kind) 2 }
+    {
+        identity_rank(self.kind) == 2
+    }
+
+    /// The same identity again.
+    #[total]
+    pub fn copy(&self) -> Identity
+        ensures { result ≡ self.now }
+    {
+        Identity { kind: self.kind, name: self.name.clone() }
+    }
+
+    /// `<kind>:<name>`, as the reference's `Display` writes it.
+    pub fn text(&self) -> String {
+        format!("{}:{}", self.kind.as_str(), self.name)
+    }
+}
+
+/// A caller's chain (contract 7.3): the identity the work is for, then each agent that
+/// acted, last of all the one making the call.
+///
+/// Built only through [`Chain::new`], so a `Chain` always holds one to [`Chain::MAX_LEN`]
+/// identities, the first a person or an agent and every later one an agent. Whether the
+/// agents may act for the first identity depends on the organisation and is checked by
+/// [`crate::reach`].
+#[derive(Drop, Debug)]
+pub struct Chain {
+    ids: Vec<Identity>,
+    ghost shape: { access.IsChain ids },
+}
+
+/// The longest chain (contract 7.4).
+pub const MAX_LEN: usize = 8;
+
+impl Chain {
+    /// `invalid_argument` on field `chain` when the identities do not form a chain.
+    pub fn new(identities: Vec<Identity>) -> Result<Chain>
+        ensures { (c : types.identity-Chain) → result ≡ Ok c → c.ids ≡ identities }
+    {
+        if identities.is_empty() {
+            return Err(Error::invalid("chain", String::from("a chain names at least one identity")));
+        }
+        if identities.len() > MAX_LEN {
+            return Err(Error::invalid("chain", format!(
+                "a chain has at most {} identities, not {}",
+                MAX_LEN,
+                identities.len()
+            )));
+        }
+        if identities[0].is_team() {
+            return Err(Error::invalid("chain", format!(
+                "{} cannot start a chain: a team never acts, only a person or an agent",
+                identities[0].text()
+            )));
+        }
+        for i in 1..identities.len() {
+            if !identities[i].is_agent() {
+                return Err(Error::invalid("chain", format!(
+                    "{} cannot follow another identity in a chain: only agents act for someone else",
+                    identities[i].text()
+                )));
+            }
+            for j in 0..i {
+                if same_identity(&identities[j], &identities[i]) {
+                    return Err(Error::invalid("chain", format!("{} is in the chain twice", identities[i].text())));
+                }
+            }
+        }
+        Ok(Chain { ids: identities })
+    }
+
+    /// A chain of one.
+    pub fn of(identity: Identity) -> Result<Chain> {
+        let mut ids = Vec::new();
+        ids.push(identity);
+        Chain::new(ids)
+    }
+
+    /// Parses `a > b > c`; the spaces around `>` are optional.
+    pub fn parse(text: &str) -> Result<Chain> {
+        let mut identities = Vec::new();
+        for part in text.split('>') {
+            match Identity::parse(part.trim()) {
+                Ok(identity) => identities.push(identity),
+                Err(e) => return Err(e),
+            }
+        }
+        Chain::new(identities)
+    }
+
+    /// The same chain with `agent` added at the end: what a token exchange gives
+    /// (contract 7.4).
+    pub fn then(&self, agent: Identity) -> Result<Chain>
+        ensures { (c : types.identity-Chain) → result ≡ Ok c → c.ids ≡ self.now.ids ++ [ agent ] }
+    {
+        let mut identities = copy_all(&self.ids);
+        identities.push(agent);
+        Chain::new(identities)
+    }
+
+    /// The first `n` identities as a chain. `invalid_argument` when `n` is 0 or more
+    /// than the chain holds.
+    pub fn prefix(&self, n: usize) -> Result<Chain> {
+        if n == 0 || n > self.ids.len() {
+            return Err(Error::invalid("chain", format!(
+                "a chain of {} identities has no prefix of {n}",
+                self.ids.len()
+            )));
+        }
+        let mut identities = Vec::with_capacity(n);
+        for i in 0..n {
+            identities.push(self.ids[i].copy());
+        }
+        Chain::new(identities)
+    }
+
+    /// In chain order. Never empty.
+    #[total]
+    pub fn identities(&self) -> &[Identity]
+        ensures { result.now ≡ self.now.ids }
+    {
+        self.ids.as_slice()
+    }
+
+    /// The identity making the call: the last one.
+    #[total]
+    pub fn actor(&self) -> &Identity {
+        &self.ids[self.ids.len() - 1]
+    }
+
+    /// The identity the work is for: the first one.
+    #[total]
+    pub fn for_whom(&self) -> &Identity
+        ensures { (rest : List types.identity-Identity) × (self.now.ids ≡ result.now ∷ rest) }
+    {
+        &self.ids[0]
+    }
+
+    /// The agents after the first identity, in order.
+    #[total]
+    pub fn delegates(&self) -> &[Identity]
+        ensures { (first : types.identity-Identity) × (self.now.ids ≡ first ∷ result.now) }
+    {
+        &self.ids[1..]
+    }
+
+    #[total]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.ids }
+    {
+        self.ids.len()
+    }
+
+    /// Always false: a chain is never empty.
+    #[total]
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
+    /// Each identity as text, in order: the `chain` of an author record.
+    pub fn to_strings(&self) -> Vec<String> {
+        let mut out = Vec::with_capacity(self.ids.len());
+        for identity in self.ids.as_slice() {
+            out.push(identity.text());
+        }
+        out
+    }
+
+    /// `a > b > c`, as the reference's `Display` writes it.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for i in 0..self.ids.len() {
+            if i > 0 {
+                out.push_str(" > ");
+            }
+            out.push_str(self.ids[i].text().as_str());
+        }
+        out
+    }
+
+    /// The same chain again.
+    pub fn copy(&self) -> Chain {
+        Chain { ids: copy_all(&self.ids) }
+    }
+}
+
+/// A copy of each identity, in order.
+#[total]
+fn copy_all(ids: &[Identity]) -> Vec<Identity>
+    ensures { result ≡ ids.now }
+{
+    let mut out = Vec::with_capacity(ids.len());
+    for identity in ids {
+        out.push(identity.copy());
+    }
+    out
+}
+
+/// How the server knows the chain (contract 7.4 and 7.5).
+#[derive(Clone, Copy, Drop, Debug)]
+pub enum IdentityTrust {
+    /// From a credential presented over HTTP.
+    Credential,
+    /// From the start-up flags of a local stdio server.
+    Local,
+}
+
+impl IdentityTrust {
+    /// Also the JSON form (`"credential"`, `"local"`).
+    #[total]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            IdentityTrust::Credential => "credential",
+            IdentityTrust::Local => "local",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<IdentityTrust> {
+        if s == "credential" {
+            Some(IdentityTrust::Credential)
+        } else if s == "local" {
+            Some(IdentityTrust::Local)
+        } else {
+            None
+        }
+    }
+}
+
+/// Who is calling: a chain and how the server knows it.
+#[derive(Drop, Debug)]
+pub struct Caller {
+    pub chain: Chain,
+    pub trust: IdentityTrust,
+    /// The reference of the credential the chain came from; `None` over stdio.
+    pub credential: Option<String>,
+}
+
+impl Caller {
+    /// A caller from start-up flags over stdio: trust `local`, no credential.
+    pub fn local(chain: Chain) -> Caller {
+        Caller { chain, trust: IdentityTrust::Local, credential: None }
+    }
+
+    /// The identity making the call.
+    pub fn actor(&self) -> &Identity {
+        self.chain.actor()
+    }
+}

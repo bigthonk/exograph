@@ -1,0 +1,508 @@
+//! The organisation as the access rules see it: the `[people]` and `[agents]` tables of
+//! `exograph.toml` (contract 7.1), validated.
+//!
+//! This crate does not read TOML. A config crate parses the file and hands each table to
+//! an [`OrgBuilder`], which applies the reference's checks (`Config::parse` and
+//! `check_identities` in `src/store/config.rs`) with the same messages.
+
+use crate::error::{Error, Result};
+use crate::identity::{Identity, IdentityKind, is_name};
+use crate::vault_id::{VaultKind, kind_rank};
+
+ghost { use Rattle.exo_access_rt.specs.Access as access };
+ghost { use Rattle.exo_access_rt.specs.Vaults as vaults };
+
+/// The vault kinds an agent may reach when it acts for someone else (`ceiling`).
+#[derive(Clone, Copy, Drop, Debug)]
+pub struct Ceiling {
+    org: bool,
+    team: bool,
+    person: bool,
+    agent: bool,
+}
+
+/// All four kinds: the default.
+#[total]
+pub fn ceiling_all() -> Ceiling {
+    Ceiling { org: true, team: true, person: true, agent: true }
+}
+
+/// No kind at all.
+#[total]
+pub fn ceiling_none() -> Ceiling
+    ensures { result ≡ access.no_ceiling }
+{
+    Ceiling { org: false, team: false, person: false, agent: false }
+}
+
+impl Ceiling {
+    #[total]
+    pub fn allows(&self, kind: VaultKind) -> bool
+        ensures { result ≡ access.allows self.now kind }
+    {
+        match kind {
+            VaultKind::Org => self.org,
+            VaultKind::Team => self.team,
+            VaultKind::Person => self.person,
+            VaultKind::Agent => self.agent,
+        }
+    }
+
+    /// Adds `kind`. False when it was there already.
+    #[total]
+    pub fn insert(&mut self, kind: VaultKind) -> bool {
+        let was = self.allows(kind);
+        match kind {
+            VaultKind::Org => self.org = true,
+            VaultKind::Team => self.team = true,
+            VaultKind::Person => self.person = true,
+            VaultKind::Agent => self.agent = true,
+        }
+        !was
+    }
+}
+
+/// One `[people.<name>]` table.
+#[derive(Drop, Debug)]
+pub struct PersonEntry {
+    name: String,
+    teams: Vec<String>,
+}
+
+impl PersonEntry {
+    #[total]
+    pub fn name(&self) -> &str {
+        self.name.as_str()
+    }
+
+    /// The teams the person is in, as written.
+    #[total]
+    pub fn teams(&self) -> &[String] {
+        self.teams.as_slice()
+    }
+}
+
+/// One `[agents.<name>]` table, without `kind`, `model` and `harness`, which decide no
+/// access.
+#[derive(Drop, Debug)]
+pub struct AgentEntry {
+    name: String,
+    owner: Identity,
+    teams: Vec<String>,
+    ceiling: Ceiling,
+}
+
+impl AgentEntry {
+    #[total]
+    pub fn name(&self) -> &str
+        ensures { result.now ≡ self.now.name }
+    {
+        self.name.as_str()
+    }
+
+    /// The person or team that answers for the agent, as written.
+    #[total]
+    pub fn owner(&self) -> &Identity
+        ensures { result.now ≡ self.now.owner }
+    {
+        &self.owner
+    }
+
+    /// The teams the agent is in when it acts as itself, as written.
+    #[total]
+    pub fn teams(&self) -> &[String]
+        ensures { result.now ≡ self.now.teams }
+    {
+        self.teams.as_slice()
+    }
+
+    #[total]
+    pub fn ceiling(&self) -> Ceiling
+        ensures { result ≡ self.now.ceiling }
+    {
+        self.ceiling
+    }
+}
+
+/// A validated organisation. People and agents are each in name order, and no name is
+/// used twice across people, agents and teams.
+#[derive(Drop, Debug)]
+pub struct Org {
+    people: Vec<PersonEntry>,
+    agents: Vec<AgentEntry>,
+}
+
+/// Collects the tables of an organisation; [`OrgBuilder::finish`] checks the rules that
+/// span them.
+#[derive(Drop, Debug)]
+pub struct OrgBuilder {
+    people: Vec<PersonEntry>,
+    agents: Vec<AgentEntry>,
+}
+
+/// Whether the list holds the text.
+#[total]
+fn contains(list: &[String], item: &str) -> bool
+    ensures { result ≡ access.has_text list.now item.now }
+{
+    for entry in list {
+        if entry.as_str() == item {
+            return true;
+        }
+    }
+    false
+}
+
+/// A list of team names: each a name, none twice.
+fn team_list(table: &str, teams: &[&str]) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::with_capacity(teams.len());
+    for team in teams {
+        if !is_name(team) {
+            return Err(Error::config(format!(
+                "{table}: team {team:?} is not a name: a lowercase letter or digit, then letters, digits or '-'"
+            )));
+        }
+        if contains(&out, team) {
+            return Err(Error::config(format!("{table}: team {team:?} is listed twice")));
+        }
+        out.push(String::from(*team));
+    }
+    Ok(out)
+}
+
+fn parse_ceiling(table: &str, ceiling: Option<&[&str]>) -> Result<Ceiling> {
+    let list = match ceiling {
+        None => return Ok(ceiling_all()),
+        Some(list) => list,
+    };
+    let mut set = ceiling_none();
+    for value in list {
+        let kind = match crate::vault_id::parse_kind(value) {
+            Some(kind) => kind,
+            None => {
+                return Err(Error::config(format!(
+                    "{table}: ceiling holds {value:?}; the vault kinds are org, team, person and agent"
+                )));
+            }
+        };
+        if !set.insert(kind) {
+            return Err(Error::config(format!("{table}: ceiling lists {value:?} twice")));
+        }
+    }
+    Ok(set)
+}
+
+/// ASCII lower case; names are ASCII (contract 4.2).
+fn fold(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for b in name.as_bytes() {
+        out.push(b.to_ascii_lowercase() as char);
+    }
+    out
+}
+
+const NAME_RULE: &str = "a name is a lowercase letter or digit, then letters, digits or '-'";
+
+impl OrgBuilder {
+    pub fn new() -> OrgBuilder {
+        OrgBuilder { people: Vec::new(), agents: Vec::new() }
+    }
+
+    /// Adds `[people.<name>]` with its `teams` (empty when the key is absent).
+    pub fn person(&mut self, name: &str, teams: &[&str]) -> Result<()> {
+        if !is_name(name) {
+            return Err(Error::config(format!("[people.{name}]: {NAME_RULE}")));
+        }
+        let table = format!("[people.{name}]");
+        let teams = match team_list(table.as_str(), teams) {
+            Ok(teams) => teams,
+            Err(e) => return Err(e),
+        };
+        let mut at = 0;
+        while at < self.people.len() && self.people[at].name.as_str() < name {
+            at += 1;
+        }
+        if at < self.people.len() && self.people[at].name.as_str() == name {
+            return Err(Error::config(format!("{table} is given twice")));
+        }
+        self.people.insert(at, PersonEntry { name: String::from(name), teams });
+        Ok(())
+    }
+
+    /// Adds `[agents.<name>]`: `owner` as written (`None` when the key is absent, which
+    /// is refused), `teams` (empty when absent) and `ceiling` (`None` when absent: all
+    /// four kinds).
+    pub fn agent(
+        &mut self,
+        name: &str,
+        owner: Option<&str>,
+        teams: &[&str],
+        ceiling: Option<&[&str]>,
+    ) -> Result<()> {
+        let table = format!("[agents.{name}]");
+        if !is_name(name) {
+            return Err(Error::config(format!("{table}: {NAME_RULE}")));
+        }
+        let owner = match owner {
+            Some(owner) => owner,
+            None => {
+                return Err(Error::config(format!(
+                    "{table}: owner is required: a person or a team, such as owner = \"person:alice\""
+                )));
+            }
+        };
+        let owner = match Identity::parse(owner) {
+            Ok(owner) => owner,
+            Err(e) => return Err(Error::config(format!("{table}: owner: {}", e.message()))),
+        };
+        if owner.is_agent() {
+            return Err(Error::config(format!(
+                "{table}: owner {} is an agent; an owner is a person or a team",
+                owner.text()
+            )));
+        }
+        let teams = match team_list(table.as_str(), teams) {
+            Ok(teams) => teams,
+            Err(e) => return Err(e),
+        };
+        let ceiling = match parse_ceiling(table.as_str(), ceiling) {
+            Ok(ceiling) => ceiling,
+            Err(e) => return Err(e),
+        };
+        let mut at = 0;
+        while at < self.agents.len() && self.agents[at].name.as_str() < name {
+            at += 1;
+        }
+        if at < self.agents.len() && self.agents[at].name.as_str() == name {
+            return Err(Error::config(format!("{table} is given twice")));
+        }
+        self.agents.insert(at, AgentEntry { name: String::from(name), owner, teams, ceiling });
+        Ok(())
+    }
+
+    /// The rules that span tables (contract 7.1): names are unique across people,
+    /// agents and teams, with case ignored, and an owner names a person or a team that
+    /// exists. A person owner who is not among the people has left; that is not an
+    /// error.
+    pub fn finish(self) -> Result<Org> {
+        let OrgBuilder { people, agents } = self;
+        let org = Org { people, agents };
+        match org.check() {
+            Ok(()) => Ok(org),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl Org {
+    fn check(&self) -> Result<()> {
+        for person in self.people.as_slice() {
+            if self.has_agent(person.name.as_str()) {
+                return Err(Error::config(format!(
+                    "{} is both a person and an agent; names are unique across people, agents and teams",
+                    person.name
+                )));
+            }
+        }
+        let teams = self.team_names();
+        for team in teams.as_slice() {
+            let what = if self.has_person(team.as_str()) {
+                "a person"
+            } else if self.has_agent(team.as_str()) {
+                "an agent"
+            } else {
+                ""
+            };
+            if !what.is_empty() {
+                return Err(Error::config(format!(
+                    "{team} is both a team and {what}; names are unique across people, agents and teams"
+                )));
+            }
+        }
+        // A name is a directory name (`vaults/person/<name>`), and a file system that
+        // folds case would give two names that differ only in case one directory.
+        let mut all: Vec<Identity> = Vec::new();
+        for person in self.people.as_slice() {
+            all.push(Identity::unchecked(IdentityKind::Person, person.name.as_str()));
+        }
+        for agent in self.agents.as_slice() {
+            all.push(Identity::unchecked(IdentityKind::Agent, agent.name.as_str()));
+        }
+        for team in teams.as_slice() {
+            all.push(Identity::unchecked(IdentityKind::Team, team.as_str()));
+        }
+        // Each name folded, with the identity's text, in order.
+        let mut folded: Vec<(String, String)> = Vec::with_capacity(all.len());
+        for identity in all.as_slice() {
+            let key = fold(identity.name());
+            for (seen, text) in folded.as_slice() {
+                if *seen == key {
+                    return Err(Error::config(format!(
+                        "{} and {} differ only in case; names are unique across people, agents and teams with case ignored, since a file system that ignores case would give them one vault directory",
+                        text,
+                        identity.text()
+                    )));
+                }
+            }
+            folded.push((key, identity.text()));
+        }
+        for agent in self.agents.as_slice() {
+            let owner = &agent.owner;
+            match owner.kind() {
+                IdentityKind::Team => {
+                    if !contains(teams.as_slice(), owner.name()) {
+                        return Err(Error::config(format!(
+                            "[agents.{}]: owner {} is a team that no person or agent names",
+                            agent.name,
+                            owner.text()
+                        )));
+                    }
+                }
+                IdentityKind::Person => {
+                    if self.has_agent(owner.name()) || contains(teams.as_slice(), owner.name()) {
+                        return Err(Error::config(format!(
+                            "[agents.{}]: owner {} is not a person; {} is an agent or a team",
+                            agent.name,
+                            owner.text(),
+                            owner.name()
+                        )));
+                    }
+                }
+                IdentityKind::Agent => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// In name order.
+    #[total]
+    pub fn people(&self) -> &[PersonEntry] {
+        self.people.as_slice()
+    }
+
+    /// In name order.
+    #[total]
+    pub fn agents(&self) -> &[AgentEntry]
+        ensures { result.now ≡ self.now.agents }
+    {
+        self.agents.as_slice()
+    }
+
+    /// Whether a person of this name is under `[people]`.
+    #[total]
+    pub fn has_person(&self, name: &str) -> bool
+        ensures { result ≡ access.has_person self.now name.now }
+    {
+        has_person_in(self.people.as_slice(), name)
+    }
+
+    /// Whether an agent of this name is under `[agents]`.
+    #[total]
+    pub fn has_agent(&self, name: &str) -> bool
+        ensures { result ≡ access.has_agent self.now name.now }
+    {
+        match agent_in(self.agents.as_slice(), name) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// The entry of the agent of this name.
+    #[total]
+    pub fn agent(&self, name: &str) -> Option<&AgentEntry>
+        ensures { access.ref_option result ≡ access.find_agent self.now.agents name.now }
+    {
+        agent_in(self.agents.as_slice(), name)
+    }
+
+    /// Every team, in name order. A team exists when a person or an agent names it.
+    pub fn team_names(&self) -> Vec<String> {
+        let mut teams: Vec<String> = Vec::new();
+        for person in self.people.as_slice() {
+            for team in person.teams.as_slice() {
+                insert_text(&mut teams, team.as_str());
+            }
+        }
+        for agent in self.agents.as_slice() {
+            for team in agent.teams.as_slice() {
+                insert_text(&mut teams, team.as_str());
+            }
+        }
+        teams
+    }
+
+    /// The teams `identity` is in, as configured: a person's `[people]` teams, an
+    /// agent's `teams`. Empty for a team or an identity the organisation does not hold.
+    #[total]
+    pub fn teams_of(&self, identity: &Identity) -> &[String]
+        ensures { result.now ≡ access.teams_of self.now identity.now }
+    {
+        match identity.kind() {
+            IdentityKind::Person => match person_in(self.people.as_slice(), identity.name()) {
+                Some(person) => person.teams.as_slice(),
+                None => &[],
+            },
+            IdentityKind::Agent => match agent_in(self.agents.as_slice(), identity.name()) {
+                Some(agent) => agent.teams.as_slice(),
+                None => &[],
+            },
+            IdentityKind::Team => &[],
+        }
+    }
+
+    /// True when `identity` is a member of `team`.
+    #[total]
+    pub fn is_member(&self, team: &str, identity: &Identity) -> bool
+        ensures { result ≡ access.is_member self.now team.now identity.now }
+    {
+        contains(self.teams_of(identity), team)
+    }
+}
+
+/// The first person of this name.
+#[total]
+fn person_in<'a>(people: &'a [PersonEntry], name: &str) -> Option<&'a PersonEntry>
+    ensures { access.ref_option result ≡ access.find_person people.now name.now }
+{
+    for person in people {
+        if person.name.as_str() == name {
+            return Some(person);
+        }
+    }
+    None
+}
+
+#[total]
+fn has_person_in(people: &[PersonEntry], name: &str) -> bool
+    ensures { result ≡ access.is_some (access.find_person people.now name.now) }
+{
+    match person_in(people, name) {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The first agent of this name.
+#[total]
+fn agent_in<'a>(agents: &'a [AgentEntry], name: &str) -> Option<&'a AgentEntry>
+    ensures { access.ref_option result ≡ access.find_agent agents.now name.now }
+{
+    for agent in agents {
+        if agent.name.as_str() == name {
+            return Some(agent);
+        }
+    }
+    None
+}
+
+/// Inserts `item` into the sorted list `list` unless it is there.
+fn insert_text(list: &mut Vec<String>, item: &str) {
+    let mut at = 0;
+    while at < list.len() && list[at].as_str() < item {
+        at += 1;
+    }
+    if at < list.len() && list[at].as_str() == item {
+        return;
+    }
+    list.insert(at, String::from(item));
+}

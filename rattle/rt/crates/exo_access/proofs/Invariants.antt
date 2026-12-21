@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_access_rt.crate.given use
+    identity-copy_all-given, org-agent_in-given, org-contains-given, org-person_in-given,
+    reach-add_owned_agents-given, reach-all_in-given, reach-check_all-given, reach-base-given, reach-holds-given,
+    reach-insert_sorted-given, reach-keep-given, reach-narrow-given
+from Rattle.exo_access_rt.specs.Vaults use Sub, has, same
+from Rattle.exo_access_rt.specs.Access use
+    agents_hit, all_act, all_allow, all_known, allows, find_agent, find_person, has_text, org_vault, team_hit,
+    teams_of
+from Rattle.exo_access_rt.types use vault_id-VaultId as VaultId
+from RattleGenerated.Prelude use length, true, ◌&&◌, ◌++◌, ◌-◌, ◌||◌, ◌≡◌, ◌≤◌
+
+abbrev pub reach-holds {𝓁} : reach-holds-given {𝓁, _}
+reach-holds = record {
+  loop-entry = λ now. has now.list.now now.vault.now ≡ has now.entry-iterator now.vault.now;
+}
+
+abbrev pub reach-all_in {𝓁} : reach-all_in-given {𝓁, _}
+reach-all_in = record {
+  loop-entry = λ now. Sub now.entry-iterator now.other.now → Sub now.list.now now.other.now;
+}
+
+abbrev pub org-contains {𝓁} : org-contains-given {𝓁, _}
+org-contains = record {
+  loop-entry = λ now. has_text now.list.now now.item.now ≡ has_text now.entry-iterator now.item.now;
+}
+
+abbrev pub org-person_in {𝓁} : org-person_in-given {𝓁, _}
+org-person_in = record {
+  loop-person = λ now. find_person now.people.now now.name.now ≡ find_person now.person-iterator now.name.now;
+}
+
+abbrev pub org-agent_in {𝓁} : org-agent_in-given {𝓁, _}
+org-agent_in = record {
+  loop-agent = λ now. find_agent now.agents.now now.name.now ≡ find_agent now.agent-iterator now.name.now;
+}
+
+abbrev pub identity-copy_all {𝓁} : identity-copy_all-given {𝓁, _}
+identity-copy_all = record {
+  loop-identity = λ now. now.out ++ now.identity-iterator ≡ now.ids.now;
+}
+
+abbrev pub reach-keep {𝓁} : reach-keep-given {𝓁, _}
+reach-keep = record {
+  loop-vault = λ now. (v : VaultId)
+      → (has now.out v || (has now.vault-iterator v && allows now.ceiling v.kind))
+        ≡ (has now.list.now v && allows now.ceiling v.kind);
+}
+
+abbrev pub reach-insert_sorted {𝓁} : reach-insert_sorted-given {𝓁, _}
+reach-insert_sorted = record {
+  loop-at = λ now. (now.list.old ≡ now.args.list.old) × (now.at ≤ length now.list.old);
+  loop-at-measure = λ now. length now.list - now.at;
+}
+
+abbrev pub reach-add_owned_agents {𝓁} : reach-add_owned_agents-given {𝓁, _}
+reach-add_owned_agents = record {
+  loop-agent = λ now.
+      ((v : VaultId) → (has now.reach.old.read v || agents_hit now.org.now now.first.now now.agent-iterator v)
+        ≡ (agents_hit now.org.now now.first.now now.org.now.agents v || has now.args.reach.old.read v))
+      × ((v : VaultId) → has now.reach.old.write v ≡ has now.args.reach.old.write v);
+}
+
+abbrev pub reach-base {𝓁} : reach-base-given {𝓁, _}
+reach-base = record {
+  loop-team = λ now.
+      ((v : VaultId) → (has now.reach.read v || team_hit now.team-iterator v)
+        ≡ (same v org_vault || team_hit (teams_of now.org.now now.first.now) v))
+      × ((v : VaultId) → (has now.reach.write v || team_hit now.team-iterator v)
+        ≡ (same v org_vault || team_hit (teams_of now.org.now now.first.now) v));
+}
+
+abbrev pub reach-narrow {𝓁} : reach-narrow-given {𝓁, _}
+reach-narrow = record {
+  loop-agent = λ now.
+      (all_act now.org.now now.first.now now.delegates.now ≡ all_act now.org.now now.first.now now.agent-iterator)
+      × ((v : VaultId) → (has now.reach.old.read v && all_allow now.org.now now.agent-iterator v.kind)
+        ≡ (has now.args.reach.old.read v && all_allow now.org.now now.delegates.now v.kind))
+      × ((v : VaultId) → (has now.reach.old.write v && all_allow now.org.now now.agent-iterator v.kind)
+        ≡ (has now.args.reach.old.write v && all_allow now.org.now now.delegates.now v.kind));
+}
+
+abbrev pub reach-check_all {𝓁} : reach-check_all-given {𝓁, _}
+reach-check_all = record {
+  loop-identity = λ now. all_known now.org.now now.ids.now ≡ all_known now.org.now now.identity-iterator;
+}

@@ -1,0 +1,35 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use with_lists
+from Rattle.exo_access_rt.specs.Vaults use has, same
+from RattleGenerated.Prelude use true, ◌≡◌
+from std.List use append-nil, append_assoc
+from Rattle.exo_access_rt.crate.needs use
+    reach-reach_never_grows-returns-clause-ok-goal, reach-reach_never_grows-returns-clause-read-goal,
+    reach-reach_never_grows-returns-clause-written-goal, reach-insert_sorted-returns-then-holds-goal
+
+pub mod Facts
+
+from Rattle.exo_access_rt.crate.proofs.Facts use
+    has-append, has_again, has_inserted, ok_prefix, reads_prefix, writes_prefix
+
+pub ruleset default_tactic = (with_lists, has-append, has_inserted, append-nil, append_assoc)
+
+pub reach-insert_sorted-returns-then-holds {𝓁} : reach-insert_sorted-returns-then-holds-goal {𝓁}
+reach-insert_sorted-returns-then-holds known v =
+    let held : has known.args.list.old known.args.vault ≡ true =
+        grind only (known.holds.ensures.value, known.if-holds.is, known.as_slice.ensures.value) in
+    grind only (known.end-list, has_again known.args.list.old known.args.vault held v)
+
+pub reach-reach_never_grows-returns-clause-ok {𝓁} : reach-reach_never_grows-returns-clause-ok-goal {𝓁}
+reach-reach_never_grows-returns-clause-ok known more h =
+    ok_prefix known.args.org.now known.args.chain.now.ids more known.ranges.chain-invariant.shape h
+
+pub reach-reach_never_grows-returns-clause-read {𝓁} : reach-reach_never_grows-returns-clause-read-goal {𝓁}
+reach-reach_never_grows-returns-clause-read known more v h =
+    reads_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape h
+
+pub reach-reach_never_grows-returns-clause-written {𝓁} : reach-reach_never_grows-returns-clause-written-goal {𝓁}
+reach-reach_never_grows-returns-clause-written known more v h =
+    writes_prefix known.args.org.now known.args.chain.now.ids more v known.ranges.chain-invariant.shape h

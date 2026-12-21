@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The pure half of exo_access in plain Rattle, with contracts (NOTES.md). Its tests
+# compare every answer with the Rust twin, //rust/crates/exo_access.
+rattle_library(
+    name = "exo_access_rt",
+    test_deps = ["//rust/crates/exo_access"],
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_access_rt_test",
+    size = "medium",
+    crate = ":exo_access_rt",
+)
