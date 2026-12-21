@@ -807,7 +807,8 @@ fn read_touches(
     let n = rows(section, 9)?;
     let mut at: usize = 0;
     let mut touches: Vec<TouchRow> = Vec::new();
-    let mut next_new_key: usize = 0;
+    // A u32 that wraps, as the twin's does (in a release build) past 2^32 keys.
+    let mut next_new_key: u32 = 0;
     'rows: for _ in 0..n {
         let commit = read_u32(section, &mut at)?;
         let key = read_u32(section, &mut at)?;
@@ -824,9 +825,9 @@ fn read_touches(
                 return Err(CodecError::Value("touch rows out of order"));
             }
         }
-        if key as usize == next_new_key {
-            next_new_key += 1;
-        } else if key as usize > next_new_key {
+        if key == next_new_key {
+            next_new_key = next_new_key.wrapping_add(1);
+        } else if key > next_new_key {
             return Err(CodecError::Value("symbol keys that are not numbered by first touch"));
         }
         let path = strings.get(symkeys[key as usize].path);
@@ -835,7 +836,7 @@ fn read_touches(
         }
         touches.push(TouchRow { commit, key, touch });
     }
-    if next_new_key != n_keys {
+    if next_new_key as usize != n_keys {
         return Err(CodecError::Value("a symbol key no commit touched"));
     }
     Ok(touches)

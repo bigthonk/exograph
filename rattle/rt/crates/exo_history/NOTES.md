@@ -248,11 +248,9 @@ except where a point below names an input on which they differ.
   are found by one sort, so a repeat before a broken string is still named first.
   `fnv1a` is written here (the twin calls `exo_text::run::fnv1a`). Time fields are
   stored as the twin's `as u64` casts, written out (`wrap_i64`, `unwrap_i64`), since a
-  cast here must fit. The count of keys numbered by first touch is a `usize`, where the
-  twin's is a `u32`: on an index of exactly 2^32 symbol keys (a key section of 48 GiB)
-  the twin's count wraps (or panics, in a debug build) and it refuses the bytes, where
-  this crate accepts them. No other input gets a different answer from the two decoders
-  that the tests know of. Some checks no bytes can reach, here or in the twin: an id of
+  cast here must fit. The count of keys numbered by first touch is a `u32` that wraps, as
+  the twin's does in a release build (a debug build of the twin panics past 2^32 keys).
+  No input is known to get a different answer from the two decoders. Some checks no bytes can reach, here or in the twin: an id of
   the wrong length (the length is 20 or 32 by then) and rows of width 0. A string pool
   over 4 GiB needs an input over 4 GiB, and is not tested.
 - **The model**: `ChangeStatus` is this crate's copy of `exo_git::ChangeStatus` (with
