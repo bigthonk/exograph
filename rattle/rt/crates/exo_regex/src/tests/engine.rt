@@ -196,6 +196,7 @@ fn reference_schema_patterns() {
 /// tests/audit_p1_10b.rs, `malformed_and_extreme_regexes_are_refused_or_answered_quickly`:
 /// which of the fuzzer's favourites compile is the `regex` crate's answer.
 #[test]
+#[unconfined]
 fn reference_malformed_and_extreme_patterns() {
     let deep = "(".repeat(300) + &")".repeat(300);
     let cases: &[(&str, bool)] = &[
@@ -241,6 +242,7 @@ fn reference_malformed_and_extreme_patterns() {
 
 // ---- linear time
 
+#[unconfined]
 fn assert_quick(pattern: &str, text: &str, expected: Option<(usize, usize)>) {
     let regex = match Regex::new(pattern) {
         Ok(regex) => regex,
@@ -256,6 +258,7 @@ fn assert_quick(pattern: &str, text: &str, expected: Option<(usize, usize)>) {
 
 /// Patterns that take a backtracking matcher exponential or quadratic time.
 #[test]
+#[unconfined]
 fn pathological_patterns_finish_quickly() {
     let n = 20_000;
     let a = "a".repeat(n);
@@ -285,6 +288,7 @@ fn pathological_patterns_finish_quickly() {
 /// The work of a search is bounded by the size of the program times the length of the
 /// text: doubling the text about doubles the time, for the largest program allowed.
 #[test]
+#[unconfined]
 fn a_large_program_is_still_linear_in_the_text() {
     let regex = match Regex::new("(a|b|ab|ba|aa|bb){1,400}c") {
         Ok(regex) => regex,
@@ -300,6 +304,7 @@ fn a_large_program_is_still_linear_in_the_text() {
 // ---- limits
 
 #[test]
+#[unconfined]
 fn limits_are_errors() {
     // Length of the pattern.
     let long = "a".repeat(crate::DEFAULT_PATTERN_LIMIT + 1);
@@ -375,6 +380,7 @@ fn limits_are_errors() {
 /// The server's own bound is 4,096 bytes. Whatever fits in the engine's bound and is
 /// hostile is refused or compiled without a panic, a deep recursion or a long wait.
 #[test]
+#[unconfined]
 fn hostile_patterns_do_not_panic() {
     let started = Instant::now();
     for piece in ["(a|", "[", "\\", "a{", "(", "(?:", "[^", "(?i", "\\p{", "a|", "[a&&", "(?x: #", "*", "\\b{", "[[:", "(?P<a"] {
