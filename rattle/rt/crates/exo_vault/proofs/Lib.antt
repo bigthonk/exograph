@@ -7,6 +7,8 @@ pub mod Scan
 pub mod Lines
 pub mod Dates
 pub mod Word
+pub mod Reader
+pub mod Suffixes
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
@@ -14,6 +16,12 @@ from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use starts-get, byte-at, ascii-boundary, first-byte-boundary,
     space-boundary, marker-facts, digits-boundary, commit-range, upto-byte, upto-le
 from Rattle.exo_vault_rt.specs use scheme, commit_marker, starts
+from Rattle.exo_vault_rt.specs use TokenOk, FirstOk, Cached, marker_at, token_of, place_of, body_of, after_scheme, marker_below
+from Rattle.exo_vault_rt.crate.proofs.Reader use upto-step, upto-later, upto-take, token-later, cut_marker, marker-cases,
+    marker-drop, marker-below, slashes-none, take-le, take-drop-at, take-get
+from Rattle.exo_vault_rt.crate.proofs.Anchor use upto-found
+from native.List use drop-drop, length-take_of_le, length-take
+from Rattle.exo_vault_rt.crate.proofs.Scan use get-drop-at
 from Rattle.core.specs.Lemmas.Text.Str use test_cut, boundary_in_front
 from Rattle.exo_vault_rt.crate.proofs.Anchor use space-drop, commit-digits, decode-byte, decode-escape, longest-prefixes,
     prefix-ends, segments-end-at, slashes-boundary, slash-boundary, upto-tail, digits-at, number-over
@@ -57,11 +65,18 @@ from Rattle.exo_vault_rt.crate.needs use
     anchor-place_of-returns-in_err-repo-goal, anchor-place_of-returns-in_err-get-2-goal,
     anchor-number-returns-else-b-ge48-goal, anchor-number-returns-in_err-checked_mul-goal,
     anchor-number-returns-in_err-value-goal, anchor-dash_l-returns-goal, text-space_end-loop-i-preserved-goal,
-    anchor-parse-returns-in_err-rest-clause-exact-goal, anchor-parse-returns-in_err-token-clause-exact-goal,
-    anchor-parse-returns-in_err-body-clause-exact-goal, anchor-parse-returns-in_err-location-clause-exact-goal,
-    anchor-parse-returns-in_err-get-clause-exact-goal, anchor-parse-returns-in_err-anchor-clause-exact-goal,
-    anchor-parse-returns-in_err-get-2-clause-exact-goal,
-    anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
+    anchor-parse-returns-in_err-get-clause-exact-goal,
+    anchor-first_from-loop-i-preserved-goal, anchor-first_before-returns-goal,
+    anchor-impl-Token-marker_from-returns-goal, anchor-impl-Token-marker_from-returns-clause-token-goal,
+    anchor-impl-Token-read-returns-goal, anchor-impl-LineAnchors-a-at-answer-result-requires-clause-ok-goal,
+    anchor-impl-LineAnchors-a-at-answer-result-requires-clause-rest-goal,
+    anchor-impl-LineAnchors-a-at-returns-in_err-rest-clause-exact-goal,
+    anchor-impl-Token-answer-returns-then-first_before-hash-clause-exact-goal,
+    anchor-impl-Token-answer-fragment-requires-clause-raw-goal, anchor-read_after_scheme-returns-in_err-token-clause-exact-goal,
+    anchor-read_after_scheme-returns-in_err-body-clause-exact-goal, anchor-read_after_scheme-returns-in_err-location-clause-exact-goal,
+    anchor-read_after_scheme-returns-in_err-get-clause-exact-goal, anchor-read_after_scheme-returns-in_err-anchor-clause-exact-goal,
+    anchor-read_after_scheme-returns-in_err-get-2-clause-exact-goal,
+    anchor-read_after_scheme-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
     ids-impl-Oid-from_bytes-returns-goal, date-civil_from_days-returns-clause-inverse-goal,
     word-is_word_char-returns-then-code-goal, word-is_word_char-returns-goal,
     scan-word_ends_at-returns-clause-sound-goal, scan-word_ends_at-returns-clause-complete-goal,
@@ -71,7 +86,24 @@ from Rattle.exo_vault_rt.crate.needs use
     scan-stamp_at-ascii_text-id-requires-goal, scan-last_stamp-loop-bytes-preserved-goal, scan-last_stamp-returns-goal,
     scan-effective_at-returns-in_err-len-clause-none-goal, scan-effective_at-returns-then-marker-eq58-clause-some-goal,
     scan-effective_at-returns-then-not-eq-2-clause-none-goal,
-    scan-last_effective-loop-bytes-preserved-goal, scan-last_effective-returns-goal
+    scan-last_effective-loop-bytes-preserved-goal, scan-last_effective-returns-goal,
+    anchor-decode_with_hashes-loop-i-preserved-goal, anchor-utf8_bytes-returns-goal,
+    anchor-utf8_suffixes-loop-j-init-goal, anchor-utf8_suffixes-loop-j-preserved-goal,
+    anchor-impl-Fragments-read-returns-goal, anchor-impl-Token-fragment-returns-clause-exact-goal,
+    text-split_lines-loop-i-preserved-goal, text-split_lines-returns-clause-lines-goal
+from Rattle.exo_vault_rt.specs use prepend, pieces, strip_cr, text_lines, body_end, ends_with, onto, newlines
+from Rattle.exo_vault_rt.crate.proofs.Lines use prepend-open, prepend-snoc, map-snoc, nl-boundary
+from Rattle.core.specs.Text.Str use IsRange
+from std.List use map
+from native.List use drop-append_of_le
+from Rattle.exo_vault_rt.crate.proofs.Suffixes use hashes-wider, hashes-push, suffixes-end, suffixes-set,
+    utf8-step-good, utf8-step-bad, nonplain-span
+from Rattle.exo_vault_rt.specs use HashesBelow, SuffixesFrom, FragmentsOk, Utf8After, announced, plain_at,
+    fragment_of, symbol_of, decoded, looks_like_span
+from native.List use length-set, set, drop-take
+from Rattle.exo_vault_rt.specs use HashesOk, SuffixesOk, is_plain
+from RattleGenerated.Prelude use ⊤, eqb
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same
 from Rattle.exo_vault_rt.specs use
     EffectiveMatch, EffectiveColon, effective_bracket, open_period, DateEnd, effective_marker, EffectivesFrom, LastEffective, date_len_of, is_blank
 from Rattle.exo_vault_rt.types use date-NoteDate as NoteDate
@@ -84,8 +116,8 @@ from std.List use append-nil, append_assoc
 pub ruleset default_tactic = (auto, append-nil, append_assoc, drop_next, take_next, written_next, drop_of_length-le, ids12-snoc, newlines-snoc)
 
 -- The commit is the run of digits `commit_marker` vouches for, copied by `String::from`.
-pub anchor-parse-returns-clause-commit {𝓁} : anchor-parse-returns-clause-commit-goal {𝓁}
-anchor-parse-returns-clause-commit known =
+pub anchor-read_after_scheme-returns-clause-commit {𝓁} : anchor-read_after_scheme-returns-clause-commit-goal {𝓁}
+anchor-read_after_scheme-returns-clause-commit known =
   let m = known.in_ok-at.field-0 in
   let marker = known.commit_marker-at.ensures.value m known.in_ok-at.is in
   let digits = known.commit_marker-at.ensures.digits m known.in_ok-at.is in
@@ -866,8 +898,8 @@ text-space_end-loop-i-preserved known =
 -- ---- `anchor::parse`: every slice it takes is at character boundaries
 
 -- After `code://`, which ends with an ASCII `/`.
-pub anchor-parse-returns-in_err-rest-clause-exact {𝓁} : anchor-parse-returns-in_err-rest-clause-exact-goal {𝓁}
-anchor-parse-returns-in_err-rest-clause-exact known =
+pub anchor-parse-returns-in_err-get-clause-exact {𝓁} : anchor-parse-returns-in_err-get-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-get-clause-exact known =
   let xs = known.args.text.now in
   let utf8 : is_utf8 xs ≡ true = test_in known.as_bytes.ensures.is_utf8 in
   let st : starts scheme xs ≡ true =
@@ -876,20 +908,20 @@ anchor-parse-returns-in_err-rest-clause-exact known =
   let six : get_elem? xs 6 ≡ some 47 = starts-get scheme xs 6 47 st refl in
   let bnd : IsBoundary xs 7 = after_ascii xs 6 47 utf8 six (omega) in
   let seven : known.len.result ≡ 7 = grind (known.len.ensures.value) in
-  absurd (grind (known.in_err-rest.is, known.get-rest.ensures.value, bnd, seven))
+  absurd (grind (known.in_err-get.is, known.get.ensures.value, bnd, seven))
 
 -- The token ends at whitespace or at the end.
-pub anchor-parse-returns-in_err-token-clause-exact {𝓁} : anchor-parse-returns-in_err-token-clause-exact-goal {𝓁}
-anchor-parse-returns-in_err-token-clause-exact known =
-  let r = known.in_ok-rest.field-0.now in
-  let same : known.as_bytes-3.result.now ≡ r = known.as_bytes-3.ensures.same in
+pub anchor-read_after_scheme-returns-in_err-token-clause-exact {𝓁} : anchor-read_after_scheme-returns-in_err-token-clause-exact-goal {𝓁}
+anchor-read_after_scheme-returns-in_err-token-clause-exact known =
+  let r = known.args.rest.now in
+  let same : known.as_bytes.result.now ≡ r = known.as_bytes.ensures.same in
   let e_is : known.space_end.result ≡ upto is_space r = known.space_end.ensures.value ∙ ap (upto is_space) same in
   let bnd : IsBoundary r known.space_end.result = subst (λ q. IsBoundary r q) (sym e_is) (space-boundary r) in
   absurd (grind (known.in_err-token.is, known.get-token.ensures.value, bnd))
 
 -- The body ends at the commit's `@`.
-pub anchor-parse-returns-in_err-body-clause-exact {𝓁} : anchor-parse-returns-in_err-body-clause-exact-goal {𝓁}
-anchor-parse-returns-in_err-body-clause-exact known =
+pub anchor-read_after_scheme-returns-in_err-body-clause-exact {𝓁} : anchor-read_after_scheme-returns-in_err-body-clause-exact-goal {𝓁}
+anchor-read_after_scheme-returns-in_err-body-clause-exact known =
   let t = known.in_ok-token.field-0.now in
   let m = known.in_ok-at.field-0 in
   let found : commit_marker t ≡ some m = sym known.commit_marker-at.ensures.marker ∙ known.in_ok-at.is in
@@ -899,10 +931,10 @@ anchor-parse-returns-in_err-body-clause-exact known =
   absurd (grind (known.in_err-body.is, known.get-body.ensures.value, bnd))
 
 -- The place ends at the first `#` or at the end of the body.
-pub anchor-parse-returns-in_err-location-clause-exact {𝓁} : anchor-parse-returns-in_err-location-clause-exact-goal {𝓁}
-anchor-parse-returns-in_err-location-clause-exact known =
+pub anchor-read_after_scheme-returns-in_err-location-clause-exact {𝓁} : anchor-read_after_scheme-returns-in_err-location-clause-exact-goal {𝓁}
+anchor-read_after_scheme-returns-in_err-location-clause-exact known =
   let b = known.in_ok-body.field-0.now in
-  let same : known.as_bytes-4.result.now ≡ b = known.as_bytes-4.ensures.same in
+  let same : known.as_bytes-2.result.now ≡ b = known.as_bytes-2.ensures.same in
   let h_is : known.hash_at-hash.result ≡ upto (starts (35 ∷ [])) b =
     known.hash_at-hash.ensures.value ∙ ap (upto (starts (35 ∷ []))) same in
   let bnd : IsBoundary b known.hash_at-hash.result =
@@ -910,29 +942,29 @@ anchor-parse-returns-in_err-location-clause-exact known =
   absurd (grind (known.in_err-location.is, known.get-location.ensures.value, bnd))
 
 -- The fragment starts after the `#`.
-pub anchor-parse-returns-in_err-get-clause-exact {𝓁} : anchor-parse-returns-in_err-get-clause-exact-goal {𝓁}
-anchor-parse-returns-in_err-get-clause-exact known =
+pub anchor-read_after_scheme-returns-in_err-get-clause-exact {𝓁} : anchor-read_after_scheme-returns-in_err-get-clause-exact-goal {𝓁}
+anchor-read_after_scheme-returns-in_err-get-clause-exact known =
   let b = known.in_ok-body.field-0.now in
-  let same : known.as_bytes-4.result.now ≡ b = known.as_bytes-4.ensures.same in
+  let same : known.as_bytes-2.result.now ≡ b = known.as_bytes-2.ensures.same in
   let h = known.hash_at-hash.result in
   let h_is : h ≡ upto (starts (35 ∷ [])) b =
     known.hash_at-hash.ensures.value ∙ ap (upto (starts (35 ∷ []))) same in
-  let utf8 : is_utf8 b ≡ true = test_in known.as_bytes-4.ensures.is_utf8 in
-  let lt : upto (starts (35 ∷ [])) b < length b = grind (known.if-hash-len.is, known.len-2.ensures.value, h_is) in
+  let utf8 : is_utf8 b ≡ true = test_in known.as_bytes-2.ensures.is_utf8 in
+  let lt : upto (starts (35 ∷ [])) b < length b = grind (known.if-hash-len.is, known.len.ensures.value, h_is) in
   let hash : get_elem? b h ≡ some 35 =
     subst (λ q. get_elem? b q ≡ some 35) (sym h_is) (byte-at b (upto (starts (35 ∷ [])) b) 35 (upto-byte b 35 lt)) in
   let bnd : IsBoundary b (h + 1) = subst (λ q. IsBoundary b q) (omega) (after_ascii b h 35 utf8 hash (omega)) in
   absurd (grind (known.in_err-get.is, known.get.ensures.value, bnd))
 
 -- The anchor ends with the commit's last digit.
-pub anchor-parse-returns-in_err-anchor-clause-exact {𝓁} : anchor-parse-returns-in_err-anchor-clause-exact-goal {𝓁}
-anchor-parse-returns-in_err-anchor-clause-exact known =
-  let r = known.in_ok-rest.field-0.now in
-  let same : known.as_bytes-3.result.now ≡ r = known.as_bytes-3.ensures.same in
+pub anchor-read_after_scheme-returns-in_err-anchor-clause-exact {𝓁} : anchor-read_after_scheme-returns-in_err-anchor-clause-exact-goal {𝓁}
+anchor-read_after_scheme-returns-in_err-anchor-clause-exact known =
+  let r = known.args.rest.now in
+  let same : known.as_bytes.result.now ≡ r = known.as_bytes.ensures.same in
   let e = known.space_end.result in
   let e_is : e ≡ upto is_space r = known.space_end.ensures.value ∙ ap (upto is_space) same in
   let bnd_r : IsBoundary r e = subst (λ q. IsBoundary r q) (sym e_is) (space-boundary r) in
-  let utf8r : is_utf8 r ≡ true = test_in known.as_bytes-3.ensures.is_utf8 in
+  let utf8r : is_utf8 r ≡ true = test_in known.as_bytes.ensures.is_utf8 in
   let t = known.in_ok-token.field-0.now in
   let tk : t ≡ take e r = grind (known.get-token.ensures.value, known.in_ok-token.is) in
   let utf8t : is_utf8 t ≡ true = subst (λ ys. is_utf8 ys ≡ true) (sym tk) (test_cut e r utf8r bnd_r).0 in
@@ -943,14 +975,14 @@ anchor-parse-returns-in_err-anchor-clause-exact known =
   absurd (grind (known.in_err-anchor.is, known.get-anchor.ensures.value, bnd))
 
 -- The commit starts after the `@`.
-pub anchor-parse-returns-in_err-get-2-clause-exact {𝓁} : anchor-parse-returns-in_err-get-2-clause-exact-goal {𝓁}
-anchor-parse-returns-in_err-get-2-clause-exact known =
-  let r = known.in_ok-rest.field-0.now in
-  let same : known.as_bytes-3.result.now ≡ r = known.as_bytes-3.ensures.same in
+pub anchor-read_after_scheme-returns-in_err-get-2-clause-exact {𝓁} : anchor-read_after_scheme-returns-in_err-get-2-clause-exact-goal {𝓁}
+anchor-read_after_scheme-returns-in_err-get-2-clause-exact known =
+  let r = known.args.rest.now in
+  let same : known.as_bytes.result.now ≡ r = known.as_bytes.ensures.same in
   let e = known.space_end.result in
   let e_is : e ≡ upto is_space r = known.space_end.ensures.value ∙ ap (upto is_space) same in
   let bnd_r : IsBoundary r e = subst (λ q. IsBoundary r q) (sym e_is) (space-boundary r) in
-  let utf8r : is_utf8 r ≡ true = test_in known.as_bytes-3.ensures.is_utf8 in
+  let utf8r : is_utf8 r ≡ true = test_in known.as_bytes.ensures.is_utf8 in
   let t = known.in_ok-token.field-0.now in
   let tk : t ≡ take e r = grind (known.get-token.ensures.value, known.in_ok-token.is) in
   let utf8t : is_utf8 t ≡ true = subst (λ ys. is_utf8 ys ≡ true) (sym tk) (test_cut e r utf8r bnd_r).0 in
@@ -963,3 +995,660 @@ anchor-parse-returns-in_err-get-2-clause-exact known =
   let bnd : IsBoundary a (m.0 + 1) =
     subst (λ ys. IsBoundary ys (m.0 + 1)) (sym ak) (boundary_in_front t (m.0 + 1) (m.0 + 1 + m.1) range) in
   absurd (grind (known.in_err-get-2.is, known.get-2.ensures.value, bnd))
+
+-- ---- `LineAnchors`: searches from a later start
+
+-- A byte where `needle` does not start: the search goes on.
+pub anchor-first_from-loop-i-preserved {𝓁} : anchor-first_from-loop-i-preserved-goal {𝓁}
+anchor-first_from-loop-i-preserved known =
+  let xs = known.args.bytes.now in
+  let n = known.args.needle.now in
+  let i = known.loop-i.i in
+  let inv = known.loop-i.invariant in
+  let lt : i < length xs = grind (known.if-i-len.is, known.len.ensures.value) in
+  let miss : starts n (drop i xs) ≡ false =
+    grind (known.starts_with_bytes.ensures.value, known.if-not-starts_with_bytes.is, known.index.ensures.value) in
+  let step = upto-step (starts n) xs i lt miss in
+  (grind (inv.0, known.i.is), grind (inv.1, step, known.i.is))
+
+-- What was found from an earlier start, up to it, is what a search from here finds; then
+-- the search in the first `stop` bytes finds it when it ends by `stop`.
+pub anchor-first_before-returns {𝓁} : anchor-first_before-returns-goal {𝓁}
+anchor-first_before-returns known =
+  let xs = known.args.bytes.now in
+  let n = known.args.needle.now in
+  let st = known.args.start in
+  let fits = known.requires.unnamed-2 in
+  let found_is : known.after-match-cache.found ≡ st + upto (starts n) (drop st xs) =
+    elim known.after-match-cache.branch [
+      inl way ↦
+        let c = way.in-Some.field-0 in
+        let ok : c.1 ≡ c.0 + upto (starts n) (drop c.0 xs) =
+          subst (λ o. FirstOk xs n o) way.in-Some.is known.requires.unnamed-1 in
+        let later = upto-later (starts n) xs c.0 st way.if-cache-start.is (grind (ok, way.if-start-cache.is)) in
+        way.found-is ∙ ok ∙ sym later
+    | inr way ↦ way.found-is ∙ way.first_from-found.ensures.value
+    ] in
+  let y = drop st xs in
+  let le : known.args.stop ≤ length y = let l = length-drop st xs in omega (fits.1, l) in
+  let t = upto-take n y known.args.stop fits.0 le in
+  elim known.after-if-found-stop.branch [
+    inl way ↦ grind (way.value-is, way.if-found-stop.is, way.len.ensures.value, way.if-len-stop.is, found_is, t)
+  | inr way ↦ elim way.not-then-found-stop.branch [
+        inl w ↦ grind (way.value-is, w.if-found-stop.is, found_is, t)
+      | inr w ↦ grind (way.value-is, w.if-found-stop.is, w.len.ensures.value, w.if-len-stop.is, found_is, t)
+      ]
+  ]
+
+-- The token from a later start inside this one is the rest of this one.
+pub anchor-impl-Token-marker_from-returns-clause-token {𝓁} : anchor-impl-Token-marker_from-returns-clause-token-goal {𝓁}
+anchor-impl-Token-marker_from-returns-clause-token known =
+  let t = known.args.self.now in
+  let ok = known.requires.ok in
+  (token-later known.args.line.now t.start known.args.start t.end ok.1
+    known.requires.inside.0 known.requires.inside.1).1
+
+-- Its marker is this one's, when it comes after the start.
+pub anchor-impl-Token-marker_from-returns {𝓁} : anchor-impl-Token-marker_from-returns-goal {𝓁}
+anchor-impl-Token-marker_from-returns known =
+  let t = known.args.self.now in
+  let line = known.args.line.now in
+  let st = known.args.start in
+  let ok = known.requires.ok in
+  let lo = known.requires.inside.0 in
+  let hi = known.requires.inside.1 in
+  let y = drop t.start line in
+  let u = upto is_space y in
+  let le_u = upto-le is_space y in
+  let len0 : length (token_of y) ≡ u = length-take_of_le u y le_u in
+  let a = token-later line t.start t.start t.end ok.1 (omega) ok.0 in
+  let b = token-later line t.start st t.end ok.1 lo hi in
+  let k = st - t.start in
+  let sum : t.start + k ≡ st = omega lo in
+  let split : drop st (take t.end line) ≡ drop k (drop t.start (take t.end line)) =
+    ap (λ m. drop m (take t.end line)) (sym sum) ∙ sym (drop-drop k t.start (take t.end line)) in
+  let tok : token_of (drop st line) ≡ drop k (token_of y) = sym b.1 ∙ split ∙ ap (λ z. drop k z) a.1 in
+  let kle : k ≤ length (token_of y) = omega (len0, hi, ok.1, lo) in
+  let eq : commit_marker (token_of (drop st line)) ≡ cut_marker k (commit_marker (token_of y)) =
+    ap commit_marker tok ∙ marker-drop (token_of y) k kle in
+  elim (marker-cases (commit_marker (token_of y))) [
+    inl nothing ↦ elim known.match-marker.branch [
+        inl way ↦ absurd (grind (way.in-Some.is, ok.2, nothing))
+      | inr way ↦ grind (way.value-is, eq, nothing)
+      ]
+  | inr got ↦ elim known.match-marker.branch [
+        inl way ↦ elim way.if-at-start.branch [
+            inl w ↦ grind (way.in-Some.is, ok.2, got.1, w.if-at-start.is, w.value-is, way.value-is, eq, sum)
+          | inr w ↦ grind (way.in-Some.is, ok.2, got.1, w.if-at-start.is, w.value-is, way.value-is, eq, sum)
+          ]
+      | inr way ↦ absurd (grind (way.in-None.is, ok.2, got.1))
+      ]
+  ]
+
+-- A token read from `start`.
+pub anchor-impl-Token-read-returns {𝓁} : anchor-impl-Token-read-returns-goal {𝓁}
+anchor-impl-Token-read-returns known t is =
+  let line = known.args.line.now in
+  let st = known.args.start in
+  let rest_is : known.in_ok-rest.field-0.now ≡ drop st line = grind (known.get-rest.ensures.value, known.in_ok-rest.is) in
+  let u : known.space_end.result ≡ upto is_space (drop st line) =
+    known.space_end.ensures.value ∙ ap (upto is_space) (known.as_bytes.ensures.same ∙ rest_is) in
+  let e = known.in_ok-end.field-0 in
+  let e_is : e ≡ st + upto is_space (drop st line) =
+    grind (known.checked_add-end.ensures.value, known.in_ok-end.is, u) in
+  let tl = token-later line st st e e_is (omega) (omega e_is) in
+  let tok : known.in_ok-get.field-0.now ≡ token_of (drop st line) =
+    grind (known.get.ensures.value, known.in_ok-get.is) ∙ tl.1 in
+  let cm : known.commit_marker.result ≡ commit_marker (token_of (drop st line)) =
+    known.commit_marker.ensures.marker ∙ ap commit_marker tok in
+  let mk : known.match-commit_marker.marker ≡ marker_at st (commit_marker (token_of (drop st line))) =
+    elim known.match-commit_marker.branch [
+      inl way ↦ grind (way.marker-is, way.in-Some.is, way.checked_add.ensures.value, way.in_ok-checked_add.is, cm)
+    | inr way ↦ grind (way.marker-is, way.in-None.is, cm)
+    ] in
+  let ts : t.start ≡ st = grind (is) in
+  let te : t.end ≡ e = grind (is) in
+  let tm : t.marker ≡ known.match-commit_marker.marker = grind (is) in
+  let th : t.hash ≡ none = grind (is) in
+  let tsl : t.slashes ≡ none = grind (is) in
+  let tf : t.fragments ≡ none = grind (is) in
+  ( ( grind (ts, te, e_is)
+    , grind (ts, te, e_is)
+    , grind (ts, tm, mk)
+    , grind (th)
+    , grind (tsl)
+    , λ f got. absurd (grind (got, tf)) )
+  , ts )
+
+-- The token kept from an earlier call, or the one read now.
+pub anchor-impl-LineAnchors-a-at-answer-result-requires-clause-ok {𝓁} : anchor-impl-LineAnchors-a-at-answer-result-requires-clause-ok-goal {𝓁}
+anchor-impl-LineAnchors-a-at-answer-result-requires-clause-ok known =
+  let line = known.args.self.old.line.now in
+  elim known.after-match-replace.branch [
+    inl way ↦
+      let c : Cached line known.args.self.old.token = known.ranges.self-invariant.cached in
+      let got : known.args.self.old.token ≡ some way.in-Some-replace.field-0 =
+        sym known.replace.ensures.value ∙ way.in-Some-replace.is in
+      subst (λ x. TokenOk line x) (sym way.token-is) (subst (λ o. Cached line o) got c)
+  | inr way ↦
+      let r = way.read.ensures.value way.in-Some-read.field-0 way.in-Some-read.is in
+      subst (λ x. TokenOk line x) (sym way.token-is) r.0
+  ]
+
+-- The rest after `code://` is the line from `pos + 7`.
+pub anchor-impl-LineAnchors-a-at-answer-result-requires-clause-rest {𝓁} : anchor-impl-LineAnchors-a-at-answer-result-requires-clause-rest-goal {𝓁}
+anchor-impl-LineAnchors-a-at-answer-result-requires-clause-rest known =
+  let line = known.args.self.old.line.now in
+  let pos = known.args.pos in
+  let n = known.len.result in
+  let t_is : known.in_ok-text.field-0.now ≡ drop pos line = grind (known.get-text.ensures.value, known.in_ok-text.is) in
+  let r_is : known.in_ok-rest.field-0.now ≡ drop n known.in_ok-text.field-0.now =
+    grind (known.get-rest.ensures.value, known.in_ok-rest.is) in
+  let s_is : known.in-Some.field-0 ≡ pos + n =
+    grind (known.checked_add.ensures.value, known.in-Some.is, known.len.ensures.value, known.len-2.ensures.value) in
+  r_is ∙ ap (λ z. drop n z) t_is ∙ drop-drop n pos line ∙ ap (λ m. drop m line) (sym s_is)
+
+-- After `code://`, which ends with an ASCII `/`.
+pub anchor-impl-LineAnchors-a-at-returns-in_err-rest-clause-exact {𝓁} : anchor-impl-LineAnchors-a-at-returns-in_err-rest-clause-exact-goal {𝓁}
+anchor-impl-LineAnchors-a-at-returns-in_err-rest-clause-exact known _ =
+  let xs = known.in_ok-text.field-0.now in
+  let utf8 : is_utf8 xs ≡ true = test_in known.as_bytes.ensures.is_utf8 in
+  let st : starts scheme xs ≡ true =
+    grind (known.starts_with_bytes.ensures.value, known.if-not-starts_with_bytes.is,
+      known.as_bytes.ensures.same, known.as_bytes-2.ensures.same) in
+  let six : get_elem? xs 6 ≡ some 47 = starts-get scheme xs 6 47 st refl in
+  let bnd : IsBoundary xs 7 = after_ascii xs 6 47 utf8 six (omega) in
+  let seven : known.len.result ≡ 7 = grind (known.len.ensures.value) in
+  absurd (grind (known.in_err-rest.is, known.get-rest.ensures.value, bnd, seven))
+
+-- A `//` before the first `#` and the commit makes an empty segment.
+pub anchor-impl-Token-answer-returns-then-first_before-hash-clause-exact {𝓁} : anchor-impl-Token-answer-returns-then-first_before-hash-clause-exact-goal {𝓁}
+anchor-impl-Token-answer-returns-then-first_before-hash-clause-exact known =
+  let line = known.args.line.now in
+  let st = known.args.start in
+  let ids = known.args.repo_ids.now in
+  let tt = token_of (drop st line) in
+  let m = known.in_ok-at.field-0 in
+  let cm : commit_marker tt ≡ some m = sym known.marker_from-at.ensures.value ∙ known.in_ok-at.is in
+  let below : m.0 < length tt = marker-below tt (length tt) m cm in
+  let tb : known.in-Some-get-2.field-0.now ≡ take known.args.self.old.end line =
+    grind (known.get-3.ensures.value, known.in-Some-get-2.is, known.as_bytes.ensures.same) in
+  let from_st : drop st known.in-Some-get-2.field-0.now ≡ tt = ap (λ z. drop st z) tb ∙ known.marker_from-at.ensures.token in
+  let h = known.first_before-hash.result in
+  let h_is : h ≡ upto (starts (35 ∷ [])) (take m.0 tt) =
+    known.first_before-hash.ensures.value ∙ ap (λ z. upto (starts (35 ∷ [])) (take m.0 z)) from_st in
+  let h_le : h ≤ m.0 = known.first_before-hash.ensures.bound in
+  let s2 = known.first_before.result in
+  let s2_is : s2 ≡ upto (starts (47 ∷ 47 ∷ [])) (take h tt) =
+    known.first_before.ensures.value ∙ ap (λ z. upto (starts (47 ∷ 47 ∷ [])) (take h z)) from_st in
+  let len_h : length (take h tt) ≡ h = length-take_of_le h tt (omega (h_le, below)) in
+  let found : starts (47 ∷ 47 ∷ []) (drop s2 (take h tt)) ≡ true =
+    subst (λ q. starts (47 ∷ 47 ∷ []) (drop q (take h tt)) ≡ true) (sym s2_is)
+      (upto-found (starts (47 ∷ 47 ∷ [])) (take h tt) (omega (s2_is, len_h, known.if-first_before-hash.is))) in
+  let loc : take h (take m.0 tt) ≡ take h tt = take-le h m.0 tt h_le in
+  let none_place : place_of (λ s. s.now) ids (take h (take m.0 tt)) ≡ none =
+    subst (λ z. place_of (λ s. s.now) ids z ≡ none) (sym loc) (slashes-none (λ s. s.now) ids (take h tt) s2 found) in
+  let rest_is : known.args.rest.now ≡ drop st line = known.requires.rest in
+  grind (rest_is, cm, known.if-digits-gt64.is, none_place, h_is)
+
+-- The fragment's text is the line from after the `#` to the commit's `@`.
+pub anchor-impl-Token-answer-fragment-requires-clause-raw {𝓁} : anchor-impl-Token-answer-fragment-requires-clause-raw-goal {𝓁}
+anchor-impl-Token-answer-fragment-requires-clause-raw known =
+  let line = known.args.line.now in
+  let st = known.args.start in
+  let e = known.args.self.old.end in
+  let tt = token_of (drop st line) in
+  let m = known.in_ok-at.field-0 in
+  let cm : commit_marker tt ≡ some m = sym known.marker_from-at.ensures.value ∙ known.in_ok-at.is in
+  let below : m.0 < length tt = marker-below tt (length tt) m cm in
+  let tok : known.in-Some.field-0.now ≡ drop st (take e line) = grind (known.get.ensures.value, known.in-Some.is) in
+  let tok2 : known.in-Some.field-0.now ≡ tt = tok ∙ known.marker_from-at.ensures.token in
+  let same : length tt ≡ length (drop st (take e line)) = ap length (sym tok2 ∙ tok) in
+  let ltt : length tt ≤ e - st =
+    let l1 = length-drop st (take e line) in let l2 = length-take e line in grind (l1, l2, same) in
+  let body_is : known.in-Some-get.field-0.now ≡ take m.0 (drop st (take e line)) =
+    grind (known.get-2.ensures.value, known.in-Some-get.is, tok) in
+  let body2 : take m.0 (drop st (take e line)) ≡ drop st (take (st + m.0) line) =
+    take-drop-at m.0 st (take e line) ∙ ap (λ z. drop st z) (take-le (st + m.0) e line (omega (below, ltt))) in
+  let h = known.first_before-hash.result in
+  let raw_is : known.in-Some-get-4.field-0.now ≡ drop (h + 1) known.in-Some-get.field-0.now =
+    grind (known.get-then-hash-len.ensures.value, known.in-Some-get-4.is) in
+  let raw2 : known.in-Some-get-4.field-0.now ≡ drop (st + h + 1) (take (st + m.0) line) =
+    raw_is ∙ ap (λ z. drop (h + 1) z) (body_is ∙ body2) ∙ drop-drop (h + 1) st (take (st + m.0) line)
+      ∙ ap (λ q. drop q (take (st + m.0) line)) (omega) in
+  let b = known.in-Some-get.field-0.now in
+  let tb : known.in-Some-get-2.field-0.now ≡ take e line =
+    grind (known.get-3.ensures.value, known.in-Some-get-2.is, known.as_bytes.ensures.same) in
+  let from_st : drop st known.in-Some-get-2.field-0.now ≡ drop st (take e line) = ap (λ z. drop st z) tb in
+  let h_is : h ≡ upto (starts (35 ∷ [])) b =
+    known.first_before-hash.ensures.value ∙ ap (λ z. upto (starts (35 ∷ [])) (take m.0 z)) from_st
+      ∙ ap (upto (starts (35 ∷ []))) (sym body_is) in
+  let lt : upto (starts (35 ∷ [])) b < length b = grind (known.if-hash-len.is, known.len.ensures.value, h_is) in
+  let hash_b : get_elem? b h ≡ some 35 =
+    subst (λ q. get_elem? b q ≡ some 35) (sym h_is) (byte-at b (upto (starts (35 ∷ [])) b) 35 (upto-byte b 35 lt)) in
+  let blen : h < m.0 =
+    let l = length-take_of_le m.0 (drop st (take e line)) (omega (below, same)) in
+    let lb : length b ≡ length (take m.0 (drop st (take e line))) = ap length body_is in
+    omega (lt, h_is, lb, l) in
+  let at_line : get_elem? line (st + h) ≡ some 35 =
+    sym (take-get (st + m.0) (st + h) line (omega blen)) ∙ sym (get-drop-at (take (st + m.0) line) st h)
+      ∙ ap (λ z. get_elem? z h) (sym (body_is ∙ body2)) ∙ hash_b in
+  ( omega
+  , raw2 ∙ ap (λ q. drop q (take (st + m.0) line)) (omega)
+  , grind (at_line) )
+
+-- ---- The fragment cache: `decode_with_hashes`, `utf8_suffixes`, `Fragments::read`, `fragment`
+
+-- One step of `decode_bytes`, and the `#` it reads listed where it stands.
+pub anchor-decode_with_hashes-loop-i-preserved {𝓁} : anchor-decode_with_hashes-loop-i-preserved-goal {𝓁}
+anchor-decode_with_hashes-loop-i-preserved known =
+  let xs = known.as_bytes-bytes.result.now in
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let out = known.loop-i.out in
+  let hs = known.loop-i.hashes in
+  let base = known.args.base in
+  let lt : i < length xs = grind (known.loop-i-test.is, known.len-2.ensures.value) in
+  let goes_on = λ (v j : ℕ) (step : decode (drop i xs) ≡ v ∷ decode (drop j xs)).
+    append_assoc out (v ∷ []) (decode (drop j xs)) ∙ ap (λ r. out ++ r) (sym step) ∙ inv.4 in
+  let listed = λ (h2 : List (ℕ × ℕ)) (j : ℕ) (eh : known.match-escape_at.hashes ≡ h2) (ej : known.match-escape_at.i ≡ j)
+      (below : HashesBelow xs base j h2).
+    subst (λ h. HashesBelow xs base known.match-escape_at.i h) (sym eh)
+      (subst (λ k. HashesBelow xs base k h2) (sym ej) below) in
+  elim known.match-escape_at.branch [
+    inl way ↦
+      let v = way.in-Some.field-0 in
+      let found : escape (drop i xs) ≡ some v = sym known.escape_at.ensures.escape ∙ way.in-Some.is in
+      let fits = known.escape_at.ensures.value v way.in-Some.is in
+      let new_out : known.match-escape_at.out ≡ out ++ (v ∷ []) = way.out-is ∙ way.push.ensures.value in
+      let new_i : known.match-escape_at.i ≡ i + 3 = way.i-is ∙ way.i.is in
+      let longer = length-append out (v ∷ []) in
+      ( grind (new_i, fits)
+      , grind (new_out, new_i, longer, inv.1)
+      , grind (way.hashes-is, new_i, inv.2)
+      , inv.3
+      , subst (λ o. o ++ decode (drop known.match-escape_at.i xs) ≡ decode xs) (sym new_out)
+          (subst (λ j. (out ++ (v ∷ [])) ++ decode (drop j xs) ≡ decode xs) (sym new_i)
+            (goes_on v (i + 3) (decode-escape xs i v lt found)))
+      , listed hs (i + 3) way.hashes-is new_i (hashes-wider xs base i (i + 3) hs (omega) inv.5) )
+  | inr way ↦
+      let x = way.element-bytes.value in
+      let gone : escape (drop i xs) ≡ none = sym known.escape_at.ensures.escape ∙ way.in-None.is in
+      let new_out : known.match-escape_at.out ≡ out ++ (x ∷ []) = way.out-is ∙ way.push-in-None.ensures.value in
+      let new_i : known.match-escape_at.i ≡ i + 1 = way.i-is ∙ way.i.is in
+      let longer = length-append out (x ∷ []) in
+      let step : decode (drop i xs) ≡ x ∷ decode (drop (i + 1) xs) = decode-byte xs i x way.element-bytes.is gone in
+      let hashes_ok : (length known.match-escape_at.hashes ≤ i + 1)
+          × HashesBelow xs base (i + 1) known.match-escape_at.hashes =
+        elim way.if-bytes-eq35.branch [
+          inl h ↦
+            let pair : ℕ × ℕ = (base + i, length out) in
+            let pushed : known.match-escape_at.hashes ≡ hs ++ [ pair ] =
+              way.hashes-is ∙ h.hashes-is ∙ h.push-then-bytes-eq35.ensures.value
+                ∙ ap (λ l. hs ++ [ (base + i, l) ]) h.len-then-bytes-eq35.ensures.value in
+            let step35 : decode (drop i xs) ≡ 35 ∷ decode (drop (i + 1) xs) =
+              subst (λ b. decode (drop i xs) ≡ b ∷ decode (drop (i + 1) xs)) h.if-bytes-eq35.is step in
+            ( grind (pushed, length-append hs [ pair ], inv.2)
+            , subst (λ l. HashesBelow xs base (i + 1) l) (sym pushed)
+                (hashes-push xs base i hs out inv.5 inv.4 step35) )
+        | inr h ↦
+            let same : known.match-escape_at.hashes ≡ hs = way.hashes-is ∙ h.hashes-is in
+            ( grind (same, inv.2)
+            , subst (λ l. HashesBelow xs base (i + 1) l) (sym same) (hashes-wider xs base i (i + 1) hs (omega) inv.5) )
+        ] in
+      ( grind (new_i, lt)
+      , grind (new_out, new_i, longer, inv.1)
+      , grind (new_i, hashes_ok.0)
+      , inv.3
+      , subst (λ o. o ++ decode (drop known.match-escape_at.i xs) ≡ decode xs) (sym new_out)
+          (subst (λ j. (out ++ (x ∷ [])) ++ decode (drop j xs) ≡ decode xs) (sym new_i)
+            (goes_on x (i + 1) step))
+      , subst (λ k. HashesBelow xs base k known.match-escape_at.hashes) (sym new_i) hashes_ok.1 )
+  ]
+
+-- `str::from_utf8` accepts exactly the UTF-8 bytes.
+pub anchor-utf8_bytes-returns {𝓁} : anchor-utf8_bytes-returns-goal {𝓁}
+anchor-utf8_bytes-returns known =
+  let bytes = known.args.bytes.now in
+  elim known.match-from_utf8.branch [
+    inl way ↦
+      let utf : IsUtf8 bytes =
+        (subst (λ r. elim r [ | Ok t ↦ IsUtf8 bytes × (t.now ≡ bytes) | Err _ ↦ IsUtf8 bytes → ⊥ ])
+          way.in-Ok.is known.from_utf8.ensures.value).0 in
+      way.value-is ∙ sym (test_in utf)
+  | inr way ↦
+      let bad : IsUtf8 bytes → ⊥ =
+        subst (λ r. elim r [ | Ok t ↦ IsUtf8 bytes × (t.now ≡ bytes) | Err _ ↦ IsUtf8 bytes → ⊥ ])
+          way.in-Err.is known.from_utf8.ensures.value in
+      elim (bool-cases (is_utf8 bytes)) [
+        inl yes_utf ↦ absurd (bad (test_out bytes yes_utf))
+      | inr not_utf ↦ way.value-is ∙ sym not_utf
+      ]
+  ]
+
+-- Only the end is set: the empty suffix is UTF-8.
+pub anchor-utf8_suffixes-loop-j-init {𝓁} : anchor-utf8_suffixes-loop-j-init-goal {𝓁}
+anchor-utf8_suffixes-loop-j-init known =
+  let d = known.args.decoded.now in
+  let n = known.len-n.result in
+  let en : n ≡ length d = known.len-n.ensures.value in
+  let v0 = known.vec!from_zero-utf8_from.result in
+  let lenv : length v0 ≡ n + 1 = known.vec!from_zero-utf8_from.ensures.len in
+  let u = known.borrow-deref_mut.new in
+  let set_u : u ≡ set v0 n true =
+    sym known.deref_mut.ensures.after ∙ known.end-value ∙ ap (λ l. set l n true) known.deref_mut.ensures.before in
+  let lenu : length u ≡ n + 1 = ap length set_u ∙ length-set v0 n true ∙ lenv in
+  let last : get_elem? u n ≡ some true = ap (λ l. get_elem? l n) set_u ∙ at_set_same v0 n true (omega (lenv)) in
+  let ends : SuffixesFrom d (length d) u =
+    suffixes-end d u (lenu ∙ ap (λ k. k + 1) en) (subst (λ k. get_elem? u k ≡ some true) en last) in
+  ( omega, en, lenu, subst (λ k. SuffixesFrom d k u) (sym en) ends )
+
+-- One more offset, set to whether the bytes from there are UTF-8.
+pub anchor-utf8_suffixes-loop-j-preserved {𝓁} : anchor-utf8_suffixes-loop-j-preserved-goal {𝓁}
+anchor-utf8_suffixes-loop-j-preserved known =
+  let d = known.args.decoded.now in
+  let inv = known.loop-j.invariant in
+  let u = known.loop-j.utf8_from in
+  let j = known.j.result in
+  let a = known.announced_len-len.result in
+  let c = known.element-decoded.value in
+  let at : get_elem? d j ≡ some c = known.element-decoded.is in
+  let ea : announced c ≡ a = sym known.announced_len-len.ensures.announced in
+  let en : known.len-n.result ≡ length d = known.len-n.ensures.value in
+  let e1 : known.loop-j.j ≡ j + 1 = omega (known.j.is, known.loop-j-test.is) in
+  let later : SuffixesFrom d (j + 1) u = subst (λ k. SuffixesFrom d k u) e1 inv.3 in
+  let ok = known.after-if-len-gt0.ok in
+  let piece = λ (idx : List ℕ) (ie : idx ≡ drop j (take (j + a) d)).
+    let k : j + a - j ≡ a = omega in
+    ie ∙ drop-take j (j + a) d ∙ ap (λ n. take n (drop j d)) k in
+  let right : ok ≡ is_utf8 (drop j d) = elim known.after-if-len-gt0.branch [
+      inl way ↦
+        let st = utf8-step-good d j c a at ea way.if-len-gt0.is in
+        let le : leb (j + a) (length d) ≡ true = grind (way.if-j-n.is, en) in
+        let sl : is_utf8 (take a (drop j d)) ≡ true =
+          sym (ap is_utf8 (piece way.index.result.now way.index.ensures.value)) ∙ sym way.utf8_bytes.ensures.value
+            ∙ way.if-utf8_bytes.is in
+        let el : get_elem? u (j + a) ≡ some way.element-value-2.value =
+          ap (λ l. get_elem? l (j + a)) (sym way.deref.ensures.value) ∙ way.element-value-2.is in
+        let rest : is_utf8 (drop (j + a) d) ≡ true =
+          sym (later (j + a) way.element-value-2.value (omega (way.if-len-gt0.is)) el) ∙ way.if-deref.is in
+        grind (way.ok-is, st, le, sl, rest)
+    | inr way ↦ elim way.not-then-len-gt0.branch [
+        inl w ↦ way.ok-is ∙ sym (utf8-step-bad d j c at (ea ∙ omega (w.if-len-gt0.is)))
+      | inr w1 ↦ elim w1 [
+          inl w ↦
+            let st = utf8-step-good d j c a at ea w.if-len-gt0.is in
+            let le : leb (j + a) (length d) ≡ false = grind (w.if-j-n.is, en) in
+            grind (way.ok-is, st, le)
+        | inr w2 ↦ elim w2 [
+            inl w ↦
+              let st = utf8-step-good d j c a at ea w.if-len-gt0.is in
+              let sl : is_utf8 (take a (drop j d)) ≡ false =
+                sym (ap is_utf8 (piece w.index.result.now w.index.ensures.value)) ∙ sym w.utf8_bytes.ensures.value
+                  ∙ w.if-utf8_bytes.is in
+              grind (way.ok-is, st, sl)
+          | inr w ↦
+              let st = utf8-step-good d j c a at ea w.if-len-gt0.is in
+              let el : get_elem? u (j + a) ≡ some w.element-value-2.value =
+                ap (λ l. get_elem? l (j + a)) (sym w.deref.ensures.value) ∙ w.element-value-2.is in
+              let rest : is_utf8 (drop (j + a) d) ≡ false =
+                sym (later (j + a) w.element-value-2.value (omega (w.if-len-gt0.is)) el) ∙ w.if-deref.is in
+              grind (way.ok-is, st, rest)
+          ]
+        ]
+      ]
+    ] in
+  let set_u : known.borrow-deref_mut-2.new ≡ set u j ok =
+    sym known.deref_mut-2.ensures.after ∙ known.end-value-2 ∙ ap (λ l. set l j ok) known.deref_mut-2.ensures.before in
+  let lt : j < length u = omega (inv.2, inv.0, e1) in
+  ( omega (inv.0, e1)
+  , inv.1
+  , ap length set_u ∙ length-set u j ok ∙ inv.2
+  , subst (λ l. SuffixesFrom d j l) (sym set_u) (suffixes-set d j u ok lt later right) )
+
+-- What `Fragments::read` builds: the `#` before `from`, the plain run, the `#`s and the
+-- UTF-8 suffixes of `line[from - 1..at]`.
+pub anchor-impl-Fragments-read-returns {𝓁} : anchor-impl-Fragments-read-returns-goal {𝓁}
+anchor-impl-Fragments-read-returns known f made =
+  let line = known.args.line.now in
+  let from = known.args.from in
+  let at = known.args.at in
+  let req = known.requires in
+  let raw = known.as_bytes-raw.result.now in
+  let raw_is : raw ≡ drop from (take at line) =
+    grind (known.as_bytes-raw.ensures.same, known.get.ensures.value, known.in_ok-get.is) in
+  let fits : (from ≤ at) × (at ≤ length line) = grind (known.get.ensures.value, known.in_ok-get.is) in
+  let text_is : known.in_ok-get-2.field-0.now ≡ drop (from - 1) (take at line) =
+    grind (known.get-2.ensures.value, known.in_ok-get-2.is) in
+  let p = known.plain_start-plain_from.result in
+  let pv = known.plain_start-plain_from.ensures.value in
+  let rlen : length raw ≡ at - from =
+    ap length raw_is ∙ length-drop from (take at line) ∙ ap (λ n. n - from) (length-take_of_le at line fits.1) in
+  let plain : (p ≡ from - 1 + 1) ⊎ (plain_at line (p - 1) ≡ false) =
+    elim known.plain_start-plain_from.ensures.plain [
+      inl e ↦ inl (omega (e, req.0))
+    | inr e ↦ elim (bool-cases (ltb from p)) [
+        inl more_b ↦
+          let more : from < p = grind (more_b) in
+          let k : from + (p - from - 1) ≡ p - 1 = omega (more) in
+          let lt : p - from - 1 < at - from = omega (more, pv.1, rlen) in
+          let below : p - 1 < at = omega (more, pv.1, rlen, fits.0) in
+          let eq : get_elem? raw (p - from - 1) ≡ get_elem? line (p - 1) =
+            ap (λ xs. get_elem? xs (p - from - 1)) raw_is ∙ get-drop-at (take at line) from (p - from - 1)
+              ∙ ap (λ i. get_elem? (take at line) i) k ∙ take-get at (p - 1) line below in
+          let e2 : holds_at is_plain (get_elem? line (p - 1)) ≡ false = sym (ap (holds_at is_plain) eq) ∙ e in
+          inr e2
+      | inr less ↦
+          let le : p ≤ from = grind (less) in
+          inl (omega (le, pv.0, req.0))
+      ]
+    ] in
+  let hashes_ok = subst (λ t. HashesOk t (from - 1) known.decode_with_hashes-decoded.result.1) text_is
+    known.decode_with_hashes-decoded.ensures.hashes in
+  let dec_is : known.deref.result.now ≡ decode (drop (from - 1) (take at line)) =
+    known.deref.ensures.value ∙ known.decode_with_hashes-decoded.ensures.value ∙ ap decode text_is in
+  let suffixes_ok = subst (λ t. SuffixesOk t known.utf8_suffixes-utf8_from.result) dec_is
+    known.utf8_suffixes-utf8_from.ensures.suffixes in
+  subst (λ q. elim q [ none ↦ ⊤ | some g ↦ FragmentsOk line at g ]) made
+    ( omega (fits.0, req.0), fits.1, req.1, omega (pv.0, req.0), omega (pv.1, rlen, fits.0), plain, hashes_ok, suffixes_ok )
+
+-- The cache's answer: past the plain run, the `#` before `from` is listed, and the decoded
+-- bytes after it are UTF-8 exactly when the raw text decodes; the raw text holds a byte
+-- outside `[0-9L-]`, so it is no span.
+pub anchor-impl-Token-fragment-returns-clause-exact {𝓁} : anchor-impl-Token-fragment-returns-clause-exact-goal {𝓁}
+anchor-impl-Token-fragment-returns-clause-exact known =
+  let line = known.args.line.now in
+  let raw = known.args.raw.now in
+  let from = known.args.from in
+  let at = known.args.at in
+  let req = known.requires.raw in
+  let raw_is : raw ≡ drop from (take at line) = req.1 in
+  let fr = known.match-replace.fragments in
+  let ok : FragmentsOk line at fr = elim known.match-replace.branch [
+      inl way ↦
+        let cached : known.args.self.old.fragments ≡ some way.in-Some.field-0 =
+          sym known.replace.ensures.value ∙ way.in-Some.is in
+        subst (λ g. FragmentsOk line at g) (sym way.fragments-is)
+          (known.requires.ok.5 way.in-Some.field-0 cached at known.args.digits known.requires.marker)
+    | inr way ↦
+        subst (λ g. FragmentsOk line at g) (sym way.fragments-is)
+          (way.read.ensures.value way.in-Some-read.field-0 way.in-Some-read.is)
+    ] in
+  let notempty : eqb (length raw) 0 ≡ false = sym known.is_empty.ensures.value ∙ known.if-is_empty.is in
+  elim known.if-from-plain_from.branch [
+    inl way ↦ way.result-is ∙ way.fragment_of-result.ensures.exact
+  | inr way ↦
+      let lt : from < fr.plain_from = way.if-from-plain_from.is in
+      let span : looks_like_span raw ≡ false = elim ok.5 [
+          inl first ↦
+            let hash : plain_at line fr.base ≡ false = grind (byte-at line fr.base 35 ok.2) in
+            ap looks_like_span raw_is ∙ nonplain-span line from at fr.base hash (omega (first, lt)) ok.0 ok.1
+        | inr other ↦
+            ap looks_like_span raw_is
+              ∙ nonplain-span line from at (fr.plain_from - 1) other (omega (lt)) (omega (lt, ok.4)) ok.1
+        ] in
+      let frag : fragment_of raw ≡ symbol_of (decoded raw) = grind (notempty, span) in
+      elim way.match-is_utf8_after.branch [
+        inl w ↦
+          let b = w.in-Some-is_utf8_after.field-0 in
+          let after : Utf8After fr (from - 1) b = way.is_utf8_after.ensures.value b w.in-Some-is_utf8_after.is in
+          let t = drop fr.base (take at line) in
+          let h = ok.6 after.0 (from - 1) after.1 after.2 in
+          let s = ok.7 (after.1 + 1) b (omega) after.3 in
+          let k : fr.base + (from - 1 - fr.base + 1) ≡ from = omega (h.0, req.0) in
+          let tr : drop (from - 1 - fr.base + 1) t ≡ raw =
+            drop-drop (from - 1 - fr.base + 1) fr.base (take at line) ∙ ap (λ n. drop n (take at line)) k ∙ sym raw_is in
+          let utf : b ≡ is_utf8 (decode raw) = s ∙ ap is_utf8 (h.2 ∙ ap decode tr) in
+          elim w.if-is_utf8_after.branch [
+            inl v ↦
+              let dec : v.decode.result ≡ decoded raw = v.decode.ensures.value in
+              elim v.match-decode.branch [
+                inl u ↦
+                  way.result-is ∙ w.result-is ∙ v.result-is ∙ u.result-is
+                    ∙ sym (frag ∙ ap symbol_of (sym dec ∙ u.in-Some-decode.is))
+              | inr u ↦
+                  way.result-is ∙ w.result-is ∙ v.result-is ∙ u.result-is
+                    ∙ sym (frag ∙ ap symbol_of (sym dec ∙ u.in-None-decode.is))
+              ]
+          | inr v ↦
+              let gone : decoded raw ≡ none = grind (utf, v.if-is_utf8_after.is) in
+              way.result-is ∙ w.result-is ∙ v.result-is ∙ sym (frag ∙ ap symbol_of gone)
+          ]
+      | inr w ↦ way.result-is ∙ w.result-is ∙ w.fragment_of-result-in-None.ensures.exact
+      ]
+  ]
+
+-- ---- `text::split_lines`: the lines are `text_lines` of the text
+
+-- One byte more: a line feed closes the run since the last one as a line, and any other
+-- byte joins that run.
+pub text-split_lines-loop-i-preserved {𝓁} : text-split_lines-loop-i-preserved-goal {𝓁}
+text-split_lines-loop-i-preserved known =
+  let text = known.args.text.now in
+  let b = known.as_bytes-bytes.result.now in
+  let same : b ≡ text = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let st = known.loop-i.start in
+  let lines = known.loop-i.lines in
+  let e = known.if-bytes-eq10.end in
+  let ee = take e b in
+  let x = known.element-bytes-2.value in
+  let at : get_elem? b i ≡ some x = known.element-bytes-2.is in
+  let lt : i < e = known.loop-i-test.is in
+  let ni : known.i.result ≡ i + 1 = known.i.is in
+  let next : drop i ee ≡ x ∷ drop (i + 1) ee = drop_next ee i (take-get e i b lt ∙ at) in
+  let rest = pieces (drop (i + 1) ee) in
+  let cur = drop st (take i b) in
+  let tn : take (i + 1) b ≡ take i b ++ (x ∷ []) = take_next b i at in
+  let G = λ (ls : _) (s k : ℕ).
+    map (λ l. l.now) ls ++ map strip_cr (prepend (drop s (take k b)) (pieces (drop k ee))) ≡ map strip_cr (pieces ee) in
+  let B = λ (s : ℕ). (s ≡ 0) ⊎ (byte_is b (s - 1) 10 ≡ true) in
+  elim known.if-bytes-eq10-2.branch [
+    inl way ↦
+      let is10 : x ≡ 10 = way.if-bytes-eq10-2.is in
+      let pe : pieces (drop i ee) ≡ [] ∷ rest = grind (next, is10) in
+      let utf : is_utf8 text ≡ true = test_in known.as_bytes-bytes.ensures.is_utf8 in
+      let at_t : get_elem? text i ≡ some 10 = grind (same, at, is10) in
+      let st_b : IsBoundary text st =
+        nl-boundary text st utf (grind (inv.3, inv.0, inv.1, lt, same)) (subst (λ ys. (st ≡ 0) ⊎ (byte_is ys (st - 1) 10 ≡ true)) same inv.4) in
+      let range : IsRange text st i = (inv.3, st_b, before_ascii text i 10 at_t (omega)) in
+      let line_is : way.match-get.line.now ≡ drop st (take i text) = elim way.match-get.branch [
+          inl w ↦
+            let got : w.in-Some.field-0.now ≡ drop st (take i text) = grind (way.get.ensures.value, w.in-Some.is) in
+            ap (λ l. l.now) w.line-is ∙ got
+        | inr w ↦ absurd (grind (w.in-None.is, way.get.ensures.value, range))
+        ] in
+      let w = way.without_cr.result in
+      let w_now : w.now ≡ strip_cr cur =
+        way.without_cr.ensures.value ∙ ap strip_cr (line_is ∙ ap (λ t. drop st (take i t)) (sym same)) in
+      let pushed : known.if-bytes-eq10-2.lines ≡ lines ++ (w ∷ []) = way.lines-is ∙ way.push.ensures.value in
+      let st_eq : known.if-bytes-eq10-2.start ≡ i + 1 = way.start-is ∙ way.start.is in
+      let empty : drop (i + 1) (take (i + 1) b) ≡ [] = drop_of_length-le (take (i + 1) b) (grind (length-take (i + 1) b)) in
+      let main : G (lines ++ (w ∷ [])) (i + 1) (i + 1) =
+        ap (λ q. q ++ map strip_cr (prepend (drop (i + 1) (take (i + 1) b)) rest)) (map-snoc (λ l. l.now) lines w)
+          ∙ ap (λ c. (map (λ l. l.now) lines ++ (w.now ∷ [])) ++ map strip_cr (prepend c rest)) empty
+          ∙ append_assoc (map (λ l. l.now) lines) (w.now ∷ []) (map strip_cr rest)
+          ∙ ap (λ h. map (λ l. l.now) lines ++ (h ∷ map strip_cr rest)) w_now
+          ∙ ap (λ q. map (λ l. l.now) lines ++ map strip_cr q) (sym (prepend-open cur rest) ∙ ap (prepend cur) (sym pe))
+          ∙ inv.5 in
+      ( omega (lt, ni)
+      , inv.1
+      , grind (pushed, length-append lines (w ∷ []), ni, inv.2, tn, newlines-snoc (take i b) x, is10)
+      , omega (st_eq, ni)
+      , subst B (sym st_eq) (inr (grind (at, is10)))
+      , subst (λ ls. G ls known.if-bytes-eq10-2.start known.i.result) (sym pushed)
+          (subst (λ s. G (lines ++ (w ∷ [])) s known.i.result) (sym st_eq)
+            (subst (λ k. G (lines ++ (w ∷ [])) (i + 1) k) (sym ni) main)) )
+  | inr way ↦
+      let not10 : eqb x 10 ≡ false = grind (way.if-bytes-eq10-2.is) in
+      let pe : pieces (drop i ee) ≡ onto x rest = grind (next, not10) in
+      let ti : length (take i b) ≡ i = length-take_of_le i b (omega (lt, inv.1)) in
+      let cur2 : drop st (take (i + 1) b) ≡ cur ++ (x ∷ []) =
+        ap (drop st) tn ∙ drop-append_of_le st (take i b) (x ∷ []) (omega (inv.3, ti)) in
+      let pre : prepend (drop st (take (i + 1) b)) rest ≡ prepend cur (pieces (drop i ee)) =
+        ap (λ c. prepend c rest) cur2 ∙ prepend-snoc cur x rest ∙ ap (prepend cur) (sym pe) in
+      let main : G lines st (i + 1) = ap (λ q. map (λ l. l.now) lines ++ map strip_cr q) pre ∙ inv.5 in
+      let lines_eq : known.if-bytes-eq10-2.lines ≡ lines = way.lines-is in
+      let st_eq : known.if-bytes-eq10-2.start ≡ st = way.start-is in
+      ( omega (lt, ni)
+      , inv.1
+      , grind (lines_eq, ni, inv.2, tn, newlines-snoc (take i b) x, not10)
+      , omega (st_eq, ni, inv.3)
+      , subst B (sym st_eq) inv.4
+      , subst (λ ls. G ls known.if-bytes-eq10-2.start known.i.result) (sym lines_eq)
+          (subst (λ s. G lines s known.i.result) (sym st_eq)
+            (subst (λ k. G lines st k) (sym ni) main)) )
+  ]
+
+-- The last run, up to the end of the body, is the last line.
+pub text-split_lines-returns-clause-lines {𝓁} : text-split_lines-returns-clause-lines-goal {𝓁}
+text-split_lines-returns-clause-lines known =
+  let text = known.args.text.now in
+  let b = known.as_bytes-bytes.result.now in
+  let same : b ≡ text = known.as_bytes-bytes.ensures.same in
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let st = known.loop-i.start in
+  let lines = known.loop-i.lines in
+  let e = known.if-bytes-eq10.end in
+  let n : known.len-n.result ≡ length b = known.len-n.ensures.value in
+  let ie : i ≡ e = omega (inv.0, known.loop-i-test.is) in
+  let utf : is_utf8 text ≡ true = test_in known.as_bytes-bytes.ensures.is_utf8 in
+  let cur = drop st (take e b) in
+  let e_le : e ≤ length text = grind (inv.1, same) in
+  let last_byte : get_elem? text (length text - 1) ≡ some known.element-bytes.value = grind (same, n, known.element-bytes.is) in
+  let ne : eqb (length text) 0 ≡ false = grind (known.if-n-eq0.is, n, same) in
+  let ends : IsBoundary text e × (body_end text ≡ e) = elim known.if-bytes-eq10.branch [
+      inl way ↦
+        let ev : e ≡ length text - 1 = grind (way.end-is, way.end.is, n, same) in
+        let at10 : get_elem? text e ≡ some 10 = grind (ev, last_byte, way.if-bytes-eq10.is) in
+        (before_ascii text e 10 at10 (omega), grind (ev, last_byte, way.if-bytes-eq10.is, ne))
+    | inr way ↦
+        let ev : e ≡ length text = grind (way.end-is, n, same) in
+        (ascii-boundary text e 10 (omega) e_le (inl ev), grind (ev, last_byte, way.if-bytes-eq10.is, ne))
+    ] in
+  let st_b : IsBoundary text st =
+    nl-boundary text st utf (omega (inv.3, ie, e_le)) (subst (λ ys. (st ≡ 0) ⊎ (byte_is ys (st - 1) 10 ≡ true)) same inv.4) in
+  let range : IsRange text st e = (omega (inv.3, ie), st_b, ends.0) in
+  let last_is : known.match-get-2.last.now ≡ drop st (take e text) = elim known.match-get-2.branch [
+      inl way ↦
+        let got : way.in-Some-get.field-0.now ≡ drop st (take e text) = grind (known.get-2.ensures.value, way.in-Some-get.is) in
+        ap (λ l. l.now) way.last-is ∙ got
+    | inr way ↦ absurd (grind (way.in-None-get.is, known.get-2.ensures.value, range))
+    ] in
+  let w = known.without_cr-2.result in
+  let w_now : w.now ≡ strip_cr cur =
+    known.without_cr-2.ensures.value ∙ ap strip_cr (last_is ∙ ap (λ t. drop st (take e t)) (sym same)) in
+  let empty : drop e (take e b) ≡ [] = drop_of_length-le (take e b) (grind (length-take e b)) in
+  let inv5 : map (λ l. l.now) lines ++ map strip_cr (prepend cur (pieces (drop e (take e b)))) ≡ map strip_cr (pieces (take e b)) =
+    subst (λ k. map (λ l. l.now) lines ++ map strip_cr (prepend (drop st (take k b)) (pieces (drop k (take e b))))
+      ≡ map strip_cr (pieces (take e b))) ie inv.5 in
+  let fin : map (λ l. l.now) lines ++ (strip_cr cur ∷ []) ≡ map strip_cr (pieces (take e b)) =
+    ap (λ q. map (λ l. l.now) lines ++ map strip_cr q) (sym (prepend-open cur []) ∙ ap (λ r. prepend cur (pieces r)) (sym empty))
+      ∙ inv5 in
+  let tl0 : text_lines text ≡ map strip_cr (pieces (take (body_end text) text)) = grind (ne) in
+  let tl : text_lines text ≡ map strip_cr (pieces (take e b)) =
+    tl0 ∙ ap (λ k. map strip_cr (pieces (take k text))) ends.1 ∙ ap (λ t. map strip_cr (pieces (take e t))) (sym same) in
+  ap (map (λ l. l.now)) known.push-2.ensures.value ∙ map-snoc (λ l. l.now) lines w
+    ∙ ap (λ h. map (λ l. l.now) lines ++ (h ∷ [])) w_now ∙ fin ∙ sym tl

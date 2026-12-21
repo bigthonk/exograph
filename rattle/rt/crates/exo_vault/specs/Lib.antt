@@ -12,3 +12,4 @@ pub from Note use *
 pub from Patterns use *
 pub from Scans use *
 pub from Anchors use *
+pub from Rattle.core.specs.Text.Str use is_utf8

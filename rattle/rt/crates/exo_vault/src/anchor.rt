@@ -18,7 +18,7 @@
 use crate::ids::Oid;
 use crate::model::{Anchor, CodeLoc, Fragment};
 use crate::scan::{byte_at, is_lower_hex_byte};
-use crate::text::{find_bytes, find_whitespace, space_end};
+use crate::text::space_end;
 
 /// The scheme every anchor starts with.
 pub const SCHEME: &str = "code://";
@@ -127,6 +127,8 @@ fn decode_bytes(text: &str) -> Vec<u8>
 #[total]
 fn decode_with_hashes(text: &str, base: usize) -> (Vec<u8>, Vec<(usize, usize)>)
     requires { base + length text.now ≤ 18446744073709551615 }
+    ensures { result.0 ≡ specs.decode text.now }
+    ensures hashes { specs.HashesOk text.now base result.1 }
 {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -444,7 +446,18 @@ pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
     if !starts_with_bytes(text.as_bytes(), SCHEME.as_bytes()) {
         return None;
     }
-    let rest = text.get(SCHEME.len()..)?;
+    read_after_scheme(text.get(SCHEME.len()..)?, repo_ids)
+}
+
+/// [`parse`] after the `code://`: `rest` is the text that follows it.
+#[total]
+fn read_after_scheme(rest: &str, repo_ids: &[&str]) -> Option<Anchor>
+    ensures { (a : _) → result ≡ Some a → (7 ≤ length a.commit) × (length a.commit ≤ 64) }
+    ensures { (a : _) → result ≡ Some a → a.fragment ≢ None → 1 ≤ length a.path }
+    ensures commit { (a : _) → result ≡ Some a → specs.is_lower_hex a.commit ≡ true }
+    ensures span { (a : _) (first last : ℕ) → result ≡ Some a → a.fragment ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
+    ensures exact { result ≡ specs.after_scheme (λ s. s.now) repo_ids.now rest.now }
+{
     let token = rest.get(..space_end(rest.as_bytes()))?;
     let (at, digits) = commit_marker(token)?;
     if digits > MAX_COMMIT_DIGITS {
@@ -639,32 +652,41 @@ fn fragment_of(raw: &str) -> Option<Fragment>
     Some(Fragment::Symbol(decode(raw)?))
 }
 
-/// Reads the anchors of one line, at the `code://` positions its caller asks about, in
-/// increasing order. [`LineAnchors::at`] answers what [`parse`] answers for the text from
-/// that position, but what the answers have in common is found once: where the token
-/// ends, its commit, the next `#` and `//`, and what the fragments ending at the commit
-/// decode to. Calling [`parse`] at every `code://` reads the rest of the token each
-/// time, so a token of n of them costs n times its length; this costs about its length.
+/// Reads the anchors of one line, at the `code://` positions its caller asks about.
+/// [`LineAnchors::at`] answers what [`parse`] answers for the text from that position
+/// (proved), but what the answers have in common is found once: where the token ends,
+/// its commit, the next `#` and `//`, and what the fragments ending at the commit decode
+/// to. Calling [`parse`] at every `code://` reads the rest of the token each time, so a
+/// token of n of them costs n times its length; asked in increasing order, this costs
+/// about its length. Any order gives the same answers.
 #[derive(Drop)]
 pub struct LineAnchors<'a> {
     line: &'a str,
     repo_ids: &'a [&'a str],
-    /// The end of the token last read (its first whitespace, or the end of the line),
-    /// and its commit marker as [`commit_marker`] finds it, at offsets in the line.
-    token_end: usize,
+    /// The token last read, with what was found in it.
+    token: Option<Token>,
+    ghost cached: { specs.Cached line.now token },
+}
+
+/// A token of the line, at offsets in the line: where it was read from (just after a
+/// `code://`), where it ends (its first whitespace, or the end of the line), and its
+/// commit marker as [`commit_marker`] finds it. `hash` and `slashes` are the first `#`
+/// and `//` of the token at or after an offset, with that offset. `fragments` is what
+/// the fragments that end at the commit read as, once one is asked for.
+#[derive(Drop)]
+struct Token {
+    start: usize,
+    end: usize,
     marker: Option<(usize, usize)>,
-    /// The first `#` and the first `//` at or after where they were last looked for,
-    /// within the token; the token's end when it has none.
-    hash: usize,
-    slashes: usize,
-    /// What fragments ending at the token's commit read as, once one is asked for.
+    hash: Option<(usize, usize)>,
+    slashes: Option<(usize, usize)>,
     fragments: Option<Fragments>,
 }
 
-/// The fragments of one token: those that end at its commit and start after a `#` at or
-/// after the first one asked about.
 #[derive(Drop)]
 struct Fragments {
+    /// The offset in the line of the `#` before the first fragment read.
+    base: usize,
     /// Where the run of `0`-`9`, `L` and `-` that ends at the commit starts. Only a
     /// fragment inside it can have the form of a line span.
     plain_from: usize,
@@ -682,6 +704,7 @@ struct Fragments {
 #[total]
 fn announced_len(first: u8) -> usize
     ensures { result ≤ 4 }
+    ensures announced { result ≡ specs.announced first }
 {
     if first <= 0x7f {
         1
@@ -700,6 +723,8 @@ fn announced_len(first: u8) -> usize
 #[total]
 fn plain_start(raw: &[u8], from: usize) -> usize
     requires { from + length raw.now ≤ 18446744073709551615 }
+    ensures { (from ≤ result) × (result ≤ from + length raw.now) }
+    ensures plain { (result ≡ from) ⊎ (specs.plain_at raw.now (result - from - 1) ≡ false) }
 {
     let mut i = raw.len();
     while i > 0 {
@@ -712,11 +737,23 @@ fn plain_start(raw: &[u8], from: usize) -> usize
     from
 }
 
+/// Whether `bytes` are UTF-8.
+#[total]
+fn utf8_bytes(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.is_utf8 bytes.now }
+{
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
 /// For each offset in `decoded`, and its end, whether the bytes from there to the end
 /// are UTF-8.
 #[total]
 fn utf8_suffixes(decoded: &[u8]) -> Vec<bool>
     ensures { length result ≡ length decoded.now + 1 }
+    ensures suffixes { specs.SuffixesOk decoded.now result }
 {
     let n = decoded.len();
     let mut utf8_from = vec![false; n + 1];
@@ -727,7 +764,7 @@ fn utf8_suffixes(decoded: &[u8]) -> Vec<bool>
         let len = announced_len(decoded[j]);
         let ok = len > 0
             && j + len <= n
-            && std::str::from_utf8(&decoded[j..j + len]).is_ok()
+            && utf8_bytes(&decoded[j..j + len])
             && utf8_from[j + len];
         utf8_from[j] = ok;
     }
@@ -739,13 +776,15 @@ impl Fragments {
     /// `at` is the token's commit marker.
     #[total]
     fn read(line: &str, from: usize, at: usize) -> Option<Fragments>
-        requires { 1 ≤ from }
+        requires { (1 ≤ from) × (specs.byte_is line.now (from - 1) 35 ≡ true) }
+        ensures { (f : _) → result ≡ Some f → specs.FragmentsOk line.now at f }
     {
         let raw = line.get(from..at)?.as_bytes();
         let plain_from = plain_start(raw, from);
         let (decoded, hashes) = decode_with_hashes(line.get(from - 1..at)?, from - 1);
         let utf8_from = utf8_suffixes(&decoded);
         Some(Fragments {
+            base: from - 1,
             plain_from,
             hashes,
             utf8_from,
@@ -755,7 +794,9 @@ impl Fragments {
     /// Whether the fragment that starts after the `#` at `hash` decodes to UTF-8, when
     /// that `#` is one of these fragments'.
     #[total]
-    fn is_utf8_after(&self, hash: usize) -> Option<bool> {
+    fn is_utf8_after(&self, hash: usize) -> Option<bool>
+        ensures { (b : Bool) → result ≡ Some b → specs.Utf8After self.now hash b }
+    {
         let mut low = 0usize;
         let mut high = self.hashes.len();
         while low < high {
@@ -766,8 +807,11 @@ impl Fragments {
             } else if offset > hash {
                 high = middle;
             } else {
-                return match self.utf8_from.get(decoded_offset.saturating_add(1)) {
-                    Some(&ok) => Some(ok),
+                return match decoded_offset.checked_add(1) {
+                    Some(next) => match self.utf8_from.get(next) {
+                        Some(&ok) => Some(ok),
+                        None => None,
+                    },
                     None => None,
                 };
             }
@@ -782,80 +826,127 @@ impl<'a> LineAnchors<'a> {
         LineAnchors {
             line,
             repo_ids,
-            token_end: 0,
-            marker: None,
-            hash: 0,
-            slashes: 0,
-            fragments: None,
+            token: None,
         }
     }
 
     /// The anchor that starts at `pos`, where the line holds `code://`: what
-    /// [`parse`]`(&line[pos..])` answers. Each call must ask about a later position than
-    /// the call before. `None` also when `pos` is not an offset of the line.
+    /// [`parse`]`(&line[pos..])` answers. The token read for one position is kept for
+    /// the next when that one is inside it, so asking in increasing order costs about
+    /// the length of the line. `None` also when `pos` is not a character boundary of the
+    /// line.
     #[total]
-    pub fn at(&mut self, pos: usize) -> Option<Anchor> {
+    pub fn at(&mut self, pos: usize) -> Option<Anchor>
+        ensures exact {
+            specs.Boundary self.old.line.now pos
+              → result ≡ specs.parse_anchor (λ s. s.now) self.old.repo_ids.now (drop pos self.old.line.now)
+        }
+    {
         let line = self.line;
-        if !line.get(pos..)?.starts_with(SCHEME) {
+        let text = line.get(pos..)?;
+        if !starts_with_bytes(text.as_bytes(), SCHEME.as_bytes()) {
             return None;
         }
-        let start = pos.checked_add(SCHEME.len())?;
-        if start > self.token_end {
-            // A new token: the last one ended before this one starts.
-            let rest = line.get(start..)?;
-            let token_len = match find_whitespace(rest) {
-                Some(end) => end,
-                None => rest.len(),
-            };
-            self.token_end = start.checked_add(token_len)?;
-            self.marker = match commit_marker(line.get(start..self.token_end)?) {
-                Some((at, digits)) => Some((start.checked_add(at)?, digits)),
-                None => None,
-            };
-            self.fragments = None;
-        }
-        // The last marker of the token from an earlier start is the last of this one
-        // when it comes after this start, and this one has none when it does not.
-        let (at, digits) = self.marker?;
-        if at < start {
-            return None;
-        }
+        let rest = text.get(SCHEME.len()..)?;
+        let start = match pos.checked_add(SCHEME.len()) {
+            Some(start) => start,
+            None => return read_after_scheme(rest, self.repo_ids),
+        };
+        let token = match std::mem::replace(&mut self.token, None) {
+            Some(token) if token.start <= start && start <= token.end => token,
+            _ => match Token::read(line, start) {
+                Some(token) => token,
+                None => return read_after_scheme(rest, self.repo_ids),
+            },
+        };
+        let mut token = token;
+        let result = token.answer(line, rest, self.repo_ids, start);
+        self.token = Some(token);
+        result
+    }
+}
+
+impl Token {
+    /// The token that starts at `start`.
+    #[total]
+    fn read(line: &str, start: usize) -> Option<Token>
+        ensures { (t : _) → result ≡ Some t → specs.TokenOk line.now t × (t.start ≡ start) }
+    {
+        let rest = line.get(start..)?;
+        let end = start.checked_add(space_end(rest.as_bytes()))?;
+        let marker = match commit_marker(line.get(start..end)?) {
+            Some((at, digits)) => Some((start.checked_add(at)?, digits)),
+            None => None,
+        };
+        Some(Token {
+            start,
+            end,
+            marker,
+            hash: None,
+            slashes: None,
+            fragments: None,
+        })
+    }
+
+    /// [`read_after_scheme`]`(rest)`, where `rest` is the line from `start`, inside this
+    /// token.
+    #[total]
+    fn answer(&mut self, line: &str, rest: &str, repo_ids: &[&str], start: usize) -> Option<Anchor>
+        requires ok { specs.TokenOk line.now self.old }
+        requires inside { (self.old.start ≤ start) × (start ≤ self.old.end) }
+        requires rest { rest.now ≡ drop start line.now }
+        ensures ok { specs.TokenOk line.now self.new }
+        ensures exact { result ≡ specs.after_scheme (λ s. s.now) repo_ids.now rest.now }
+    {
+        let token = match line.get(start..self.end) {
+            Some(token) => token,
+            None => return read_after_scheme(rest, repo_ids),
+        };
+        let (at, digits) = self.marker_from(line, start)?;
         if digits > MAX_COMMIT_DIGITS {
             return None;
         }
-        let token_bytes = line.as_bytes().get(..self.token_end)?;
-        if self.hash < start {
-            self.hash = match find_bytes(token_bytes, b"#", start) {
-                Some(found) => found,
-                None => self.token_end,
-            };
-        }
-        if self.slashes < start {
-            self.slashes = match find_bytes(token_bytes, b"//", start) {
-                Some(found) => found,
-                None => self.token_end,
-            };
-        }
-        let location_end = if self.hash < at { self.hash } else { at };
+        let body = match token.get(..at) {
+            Some(body) => body,
+            None => return read_after_scheme(rest, repo_ids),
+        };
+        let token_bytes = match line.as_bytes().get(..self.end) {
+            Some(bytes) => bytes,
+            None => return read_after_scheme(rest, repo_ids),
+        };
+        let hash = first_before(&mut self.hash, token_bytes, b"#", start, at);
         // A `//` stands for itself when decoded, so it makes an empty segment. This also
         // keeps the location read below shorter than the gap to the next `code://`.
-        if self.slashes.saturating_add(2) <= location_end {
+        if first_before(&mut self.slashes, token_bytes, b"//", start, hash) < hash {
             return None;
         }
-        let (repo, repo_known, path) = place_of(line.get(start..location_end)?, self.repo_ids)?;
-        let fragment = if self.hash < at {
+        let location = match body.get(..hash) {
+            Some(location) => location,
+            None => return read_after_scheme(rest, repo_ids),
+        };
+        let (repo, repo_known, path) = place_of(location, repo_ids)?;
+        let fragment = if hash < body.len() {
             if path.is_empty() {
                 return None;
             }
-            let from = self.hash + 1;
-            Some(self.fragment(from, at)?)
+            let raw = match body.get(hash + 1..) {
+                Some(raw) => raw,
+                None => return read_after_scheme(rest, repo_ids),
+            };
+            Some(self.fragment(line, raw, start + hash + 1, start + at, digits)?)
         } else {
             None
         };
-        let end = at.checked_add(1)?.checked_add(digits)?;
+        let anchor = match token.get(..at + 1 + digits) {
+            Some(anchor) => anchor,
+            None => return read_after_scheme(rest, repo_ids),
+        };
+        let commit = match anchor.get(at + 1..) {
+            Some(commit) => String::from(commit),
+            None => return read_after_scheme(rest, repo_ids),
+        };
         let mut raw = String::from(SCHEME);
-        raw.push_str(line.get(start..end)?);
-        let commit = String::from(line.get(at + 1..end)?);
+        raw.push_str(anchor);
         Some(Anchor {
             raw,
             repo,
@@ -866,31 +957,105 @@ impl<'a> LineAnchors<'a> {
         })
     }
 
-    /// [`fragment_of`] the text from `from`, just after a `#`, to the commit at `at`.
+    /// The commit marker of the token from `start` (inside this one), at offsets from
+    /// `start`: this token's, when it comes after `start`.
     #[total]
-    fn fragment(&mut self, from: usize, at: usize) -> Option<Fragment>
-        requires { 1 ≤ from }
+    fn marker_from(&self, line: &str, start: usize) -> Option<(usize, usize)>
+        requires ok { specs.TokenOk line.now self.now }
+        requires inside { (self.now.start ≤ start) × (start ≤ self.now.end) }
+        ensures { result ≡ specs.commit_marker (specs.token_of (drop start line.now)) }
+        ensures token { drop start (take self.now.end line.now) ≡ specs.token_of (drop start line.now) }
+        ensures at { (m : _) → result ≡ Some m → self.now.marker ≡ Some (start + m.0, m.1) }
     {
-        let raw = self.line.get(from..at)?;
+        match self.marker {
+            Some((at, digits)) => {
+                if at >= start {
+                    Some((at - start, digits))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// [`fragment_of`]`(raw)`, where `raw` is the line from `from`, just after a `#`, to
+    /// the commit's `@` at `at`.
+    #[total]
+    fn fragment(&mut self, line: &str, raw: &str, from: usize, at: usize, digits: usize) -> Option<Fragment>
+        requires ok { specs.TokenOk line.now self.old }
+        requires marker { self.old.marker ≡ Some (at, digits) }
+        requires raw { (1 ≤ from) × (raw.now ≡ drop from (take at line.now)) × (specs.byte_is line.now (from - 1) 35 ≡ true) }
+        ensures ok { specs.TokenOk line.now self.new }
+        ensures exact { result ≡ specs.fragment_of raw.now }
+    {
         if raw.is_empty() {
             return None;
         }
-        if self.fragments.is_none() {
-            self.fragments = Some(Fragments::read(self.line, from, at)?);
-        }
-        let fragments = self.fragments.as_ref()?;
-        if from >= fragments.plain_from {
+        let fragments = match std::mem::replace(&mut self.fragments, None) {
+            Some(fragments) => fragments,
+            None => match Fragments::read(line, from, at) {
+                Some(fragments) => fragments,
+                None => return fragment_of(raw),
+            },
+        };
+        let result = if from >= fragments.plain_from {
             // It may be a line span: read it as `parse` does, which costs no more than
             // the run, and only one fragment of a token can start inside it.
-            return fragment_of(raw);
-        }
-        // Not a line span, so a symbol when its decoded bytes are UTF-8.
-        match fragments.is_utf8_after(from - 1) {
-            Some(true) => Some(Fragment::Symbol(decode(raw)?)),
-            Some(false) => None,
-            None => fragment_of(raw),
-        }
+            fragment_of(raw)
+        } else {
+            // Not a line span, so a symbol when its decoded bytes are UTF-8.
+            match fragments.is_utf8_after(from - 1) {
+                Some(true) => match decode(raw) {
+                    Some(name) => Some(Fragment::Symbol(name)),
+                    None => None,
+                },
+                Some(false) => None,
+                None => fragment_of(raw),
+            }
+        };
+        self.fragments = Some(fragments);
+        result
     }
+}
+
+/// Where the first `needle` of `bytes` from `start` is, from `start`, when it ends by
+/// `start + stop`; else `stop`. `cache` keeps the last search for the first `needle` at or
+/// after an offset, which answers for any later offset up to what it found.
+#[total]
+fn first_before(cache: &mut Option<(usize, usize)>, bytes: &[u8], needle: &[u8], start: usize, stop: usize) -> usize
+    requires { specs.FirstOk bytes.now needle.now cache.old }
+    requires { (1 ≤ length needle.now) × (start + stop ≤ length bytes.now) }
+    ensures { result ≡ specs.upto (specs.starts needle.now) (take stop (drop start bytes.now)) }
+    ensures bound { result ≤ stop }
+    ensures cache { specs.FirstOk bytes.now needle.now cache.new }
+{
+    let found = match *cache {
+        Some((from, found)) if from <= start && start <= found => found,
+        _ => {
+            let found = first_from(bytes, needle, start);
+            *cache = Some((start, found));
+            found
+        }
+    };
+    if found - start <= stop && needle.len() <= stop - (found - start) {
+        found - start
+    } else {
+        stop
+    }
+}
+
+/// The first `needle` of `bytes` at or after `from`, or their length when there is none
+/// (`from` when it is past the end).
+#[total]
+fn first_from(bytes: &[u8], needle: &[u8], from: usize) -> usize
+    ensures { result ≡ from + specs.upto (specs.starts needle.now) (drop from bytes.now) }
+{
+    let mut i = from;
+    while i < bytes.len() && !starts_with_bytes(&bytes[i..], needle) {
+        i += 1;
+    }
+    i
 }
 
 #[cfg(test)]

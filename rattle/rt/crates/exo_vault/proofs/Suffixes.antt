@@ -1,0 +1,228 @@
+-- Why the fragment cache answers what `fragment_of` answers: which suffixes of the decoded
+-- bytes are UTF-8 (one character at a time), and where each `#` stands in them.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Option, ℕ, [], ◌∷◌, ◌≡◌, ◌<◌, ◌≤◌, ◌+◌, ◌-◌, length, take, ltb, leb, eqb, cond, true, false,
+    inl, inr, ◌⊎◌, ◌++◌, ◌&&◌, ◌||◌, None, Some
+from native.List use drop, get_elem?, drop_of_length-le, drop-drop, length-drop, length-append, drop_left,
+    get_elem?-eq-none, length-set, length-replicate, set
+from std.Option use none, some
+from std.Path use ap, sym, subst, refl, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, at_set_same, at_set_other, at_front, at_end,
+    same_or_not
+from Rattle.core.specs.Text.Str use is_utf8, passes, following, lowest_after, highest_after
+from Rattle.exo_vault_rt.specs use announced, SuffixesFrom, HashesBelow, decode
+from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
+from Rattle.exo_vault_rt.specs use looks_like_span, is_plain, plain_at, has_dash_l, dash_l, dec_digits, starts, upto
+from Rattle.exo_vault_rt.crate.proofs.Anchor use digits-at, upto-found, starts-get
+from Rattle.exo_vault_rt.crate.proofs.Reader use take-get
+from Rattle.exo_vault_rt.crate.proofs.Scan use get-drop-at, opt-cases, inside-some
+
+-- ---- UTF-8, one character at a time
+
+-- With no bytes still owed, the byte before does not matter.
+pub passes-zero : (r : List ℕ) (p : ℕ) → passes r 0 p ≡ passes r 0 0
+passes-zero [] p = refl
+passes-zero (b ∷ r) p = refl
+
+-- The `f` bytes still owed are there and continue the character, and what follows passes
+-- from scratch.
+pub passes-split : (r : List ℕ) (f p : ℕ)
+  → passes r f p ≡ ((leb f (length r) && passes (take f r) f p) && passes (drop f r) 0 0)
+passes-split [] zero p = grind
+passes-split [] (suc g) p = grind
+passes-split (b ∷ r) zero p = grind (passes-zero (b ∷ r) p)
+passes-split (b ∷ r) (suc g) p =
+  let ih = passes-split r g b in
+  grind (ih)
+
+-- A byte that starts a character announces one more byte than it leaves owed.
+pub announced-good : (c : ℕ) → (ltb c 0x80 || (leb 0xc2 c && leb c 0xf4)) ≡ true
+  → announced c ≡ suc (following c)
+announced-good c ok = grind (ok)
+
+-- A byte that starts none announces nothing.
+pub announced-bad : (c : ℕ) → (ltb c 0x80 || (leb 0xc2 c && leb c 0xf4)) ≡ false → announced c ≡ 0
+announced-bad c bad = grind (bad)
+
+-- A first byte that announces nothing is not UTF-8.
+pub utf8-head-bad : (c : ℕ) (r : List ℕ) → announced c ≡ 0 → is_utf8 (c ∷ r) ≡ false
+utf8-head-bad c r none_ = elim (bool-cases (ltb c 0x80 || (leb 0xc2 c && leb c 0xf4))) [
+    inl ok ↦ let a = announced-good c ok in grind (a, none_)
+  | inr bad ↦ grind (bad)
+  ]
+
+-- A first byte that announces `f + 1` bytes: those are there and UTF-8, and so is the rest.
+pub utf8-head-good : (c f : ℕ) (r : List ℕ) → announced c ≡ suc f
+  → is_utf8 (c ∷ r) ≡ ((leb f (length r) && is_utf8 (c ∷ take f r)) && is_utf8 (drop f r))
+utf8-head-good c f r a = elim (bool-cases (ltb c 0x80 || (leb 0xc2 c && leb c 0xf4))) [
+    inl ok ↦
+      let fol : following c ≡ f = grind (announced-good c ok, a) in
+      let split = passes-split r f c in
+      let split2 = passes-split (take f r) f c in
+      grind (ok, fol, split)
+  | inr bad ↦ grind (announced-bad c bad, a)
+  ]
+
+-- At offset `j` of `xs`, whose byte announces `f + 1` bytes.
+pub utf8-step-suc : (xs : List ℕ) (j c f : ℕ) → get_elem? xs j ≡ some c → announced c ≡ suc f
+  → is_utf8 (drop j xs)
+    ≡ ((leb (j + suc f) (length xs) && is_utf8 (take (suc f) (drop j xs))) && is_utf8 (drop (j + suc f) xs))
+utf8-step-suc xs j c f at a =
+  let split : drop j xs ≡ c ∷ drop (j + 1) xs = drop_next xs j at in
+  let rest = drop (j + 1) xs in
+  let head = utf8-head-good c f rest a in
+  let lt : j < length xs = grind (at, get_elem?-eq-none xs {n = j}) in
+  let lens : length rest ≡ length xs - (j + 1) = length-drop (j + 1) xs in
+  let le : leb f (length rest) ≡ leb (j + suc f) (length xs) = grind (lens, lt) in
+  let tk : is_utf8 (c ∷ take f rest) ≡ is_utf8 (take (suc f) (drop j xs)) =
+    ap (λ x. is_utf8 (take (suc f) x)) (sym split) in
+  let k : j + 1 + f ≡ j + suc f = omega in
+  let dr : is_utf8 (drop f rest) ≡ is_utf8 (drop (j + suc f) xs) =
+    ap is_utf8 (drop-drop f (j + 1) xs ∙ ap (λ n. drop n xs) k) in
+  ap is_utf8 split ∙ head ∙ grind (le, tk, dr)
+
+-- The same, for an announced length `a` that is not 0.
+pub utf8-step-good : (xs : List ℕ) (j c a : ℕ) → get_elem? xs j ≡ some c → announced c ≡ a → 0 < a
+  → is_utf8 (drop j xs) ≡ ((leb (j + a) (length xs) && is_utf8 (take a (drop j xs))) && is_utf8 (drop (j + a) xs))
+utf8-step-good xs j c a at e pos =
+  let s : suc (a - 1) ≡ a = omega (pos) in
+  subst (λ n. is_utf8 (drop j xs) ≡ ((leb (j + n) (length xs) && is_utf8 (take n (drop j xs))) && is_utf8 (drop (j + n) xs)))
+    s (utf8-step-suc xs j c (a - 1) at (e ∙ sym s))
+
+-- At offset `j` of `xs`, whose byte announces nothing.
+pub utf8-step-bad : (xs : List ℕ) (j c : ℕ) → get_elem? xs j ≡ some c → announced c ≡ 0
+  → is_utf8 (drop j xs) ≡ false
+utf8-step-bad xs j c at a = ap is_utf8 (drop_next xs j at) ∙ utf8-head-bad c (drop (j + 1) xs) a
+
+-- ---- `SuffixesFrom`
+
+-- Only the end: the empty suffix is UTF-8.
+pub suffixes-end : (xs : List ℕ) (bs : List Bool) → length bs ≡ length xs + 1
+  → get_elem? bs (length xs) ≡ some true → SuffixesFrom xs (length xs) bs
+suffixes-end xs bs len last k b ge got =
+  let lt : k < length xs + 1 = grind (got, len, get_elem?-eq-none bs {n = k}) in
+  let at : k ≡ length xs = omega (ge, lt) in
+  let gone : drop k xs ≡ [] = drop_of_length-le xs (omega (at)) in
+  let same : some b ≡ some true = sym got ∙ ap (λ i. get_elem? bs i) at ∙ last in
+  grind (same, gone)
+
+-- One more offset, set to what it should be.
+pub suffixes-set : (xs : List ℕ) (j : ℕ) (bs : List Bool) (ok : Bool) → j < length bs
+  → SuffixesFrom xs (j + 1) bs → ok ≡ is_utf8 (drop j xs) → SuffixesFrom xs j (set bs j ok)
+suffixes-set xs j bs ok lt later right k b ge got = elim (same_or_not k j) [
+    inl here ↦
+      let same : some b ≡ some ok =
+        sym got ∙ ap (λ i. get_elem? (set bs j ok) i) here ∙ at_set_same bs j ok lt in
+      grind (same, right, here)
+  | inr other ↦
+      later k b (omega (ge, other)) (sym (at_set_other bs j k ok other) ∙ got)
+  ]
+
+-- ---- `HashesBelow`
+
+-- Listed below `i`, so below any later offset.
+pub hashes-wider : (text : List ℕ) (base i j : ℕ) (hs : List (ℕ × ℕ)) → i ≤ j
+  → HashesBelow text base i hs → HashesBelow text base j hs
+hashes-wider text base i j hs le below m o d got =
+  let h = below m o d got in
+  (h.0, omega (h.1, le), h.2)
+
+-- The `#` at `i`, read whole, with the decoded bytes so far `out`.
+pub hashes-push : (text : List ℕ) (base i : ℕ) (hs : List (ℕ × ℕ)) (out : List ℕ)
+  → HashesBelow text base i hs
+  → out ++ decode (drop i text) ≡ decode text
+  → decode (drop i text) ≡ 35 ∷ decode (drop (i + 1) text)
+  → HashesBelow text base (i + 1) (hs ++ [ (base + i, length out) ])
+hashes-push text base i hs out below whole step m o d got =
+  let pushed = hs ++ [ (base + i, length out) ] in
+  elim (bool-cases (ltb m (length hs))) [
+    inl front ↦
+      let h = below m o d (sym (at_front hs [ (base + i, length out) ] m (grind (front))) ∙ got) in
+      (h.0, omega (h.1), h.2)
+  | inr back ↦ elim (same_or_not m (length hs)) [
+      inl here ↦
+        let same : some (base + i, length out) ≡ some (o, d) =
+          sym (at_end hs (base + i, length out)) ∙ ap (λ k. get_elem? pushed k) (sym here) ∙ got in
+        let eo : base + i ≡ o = ap (λ q. elim q [ none ↦ 0 | some p ↦ p.0 ]) same in
+        let ed : length out ≡ d = ap (λ q. elim q [ none ↦ 0 | some p ↦ p.1 ]) same in
+        let tail = decode (drop (i + 1) text) in
+        let dec : decode text ≡ out ++ (35 ∷ tail) = sym whole ∙ ap (λ r. out ++ r) step in
+        let past : drop (length out + 1) (decode text) ≡ tail =
+          ap (λ r. drop (length out + 1) r) dec ∙ sym (drop-drop 1 (length out) (out ++ (35 ∷ tail)))
+            ∙ ap (λ r. drop 1 r) (drop_left out (35 ∷ tail)) in
+        let k : o - base + 1 ≡ i + 1 = omega (eo) in
+        ( omega (eo)
+        , omega (eo)
+        , subst (λ e. drop (e + 1) (decode text) ≡ decode (drop (o - base + 1) text)) ed
+            (past ∙ ap (λ n. decode (drop n text)) (sym k)) )
+    | inr other ↦
+        let gone : get_elem? pushed m ≡ none =
+          get_elem?-eq-none pushed (grind (length-append hs [ (base + i, length out) ], back, other)) in
+        absurd (grind (sym gone ∙ got))
+    ]
+  ]
+
+-- ---- Spans
+
+-- Every byte of what looks like a span is in `[0-9L-]`.
+pub span-plain : (xs : List ℕ) (k c : ℕ) → looks_like_span xs ≡ true → get_elem? xs k ≡ some c
+  → is_plain c ≡ true
+span-plain [] k c h _ = absurd (grind (h))
+span-plain (x ∷ rest) zero c h got = grind (h, got)
+span-plain (x ∷ rest) (suc k) c h got =
+  let at : get_elem? rest k ≡ some c = grind (got) in
+  let d = dash_l rest in
+  elim (bool-cases (has_dash_l rest)) [
+    inl dash ↦
+      let lt : d < length rest = grind (dash) in
+      let both : (dec_digits (take d rest) ≡ true) × (dec_digits (drop (d + 2) rest) ≡ true) = grind (h, dash) in
+      elim (bool-cases (ltb k d)) [
+        inl before ↦
+          let in_take : get_elem? (take d rest) k ≡ some c = take-get d k rest (grind (before)) ∙ at in
+          grind (digits-at (take d rest) k c (grind (both.0)) in_take)
+      | inr after ↦ elim (bool-cases (ltb k (d + 2))) [
+          inl mid ↦
+            let found : starts (45 ∷ 76 ∷ []) (drop d rest) ≡ true = upto-found (starts (45 ∷ 76 ∷ [])) rest lt in
+            elim (same_or_not k d) [
+              inl here ↦
+                let g = starts-get (45 ∷ 76 ∷ []) (drop d rest) 0 45 found refl in
+                let k0 : k ≡ d + 0 = omega (here) in
+                let e : some c ≡ some 45 = sym at ∙ ap (λ i. get_elem? rest i) k0 ∙ sym (get-drop-at rest d 0) ∙ g in
+                grind (e)
+            | inr other ↦
+                let g = starts-get (45 ∷ 76 ∷ []) (drop d rest) 1 76 found refl in
+                let ge : d ≤ k = grind (after) in
+                let lt2 : k < d + 2 = grind (mid) in
+                let k1 : k ≡ d + 1 = omega (other, ge, lt2) in
+                let e : some c ≡ some 76 = sym at ∙ ap (λ i. get_elem? rest i) k1 ∙ sym (get-drop-at rest d 1) ∙ g in
+                grind (e)
+            ]
+        | inr past ↦
+            let ge2 : d + 2 ≤ k = grind (past) in
+            let k2 : d + 2 + (k - (d + 2)) ≡ k = omega (ge2) in
+            let in_drop : get_elem? (drop (d + 2) rest) (k - (d + 2)) ≡ some c =
+              get-drop-at rest (d + 2) (k - (d + 2)) ∙ ap (λ i. get_elem? rest i) k2 ∙ at in
+            grind (digits-at (drop (d + 2) rest) (k - (d + 2)) c (grind (both.1)) in_drop)
+        ]
+      ]
+  | inr nodash ↦ grind (digits-at rest k c (grind (h, nodash)) at)
+  ]
+
+-- A byte outside `[0-9L-]` inside `line[from..at]`: that text is no span.
+pub nonplain-span : (line : List ℕ) (from at q : ℕ) → plain_at line q ≡ false → from ≤ q → q < at
+  → at ≤ length line → looks_like_span (drop from (take at line)) ≡ false
+nonplain-span line from at q bad le lt fits = elim (bool-cases (looks_like_span (drop from (take at line)))) [
+    inl span ↦ elim (opt-cases (get_elem? line q)) [
+        inl gone ↦ absurd (inside-some line q (omega (lt, fits)) gone)
+      | inr got ↦
+          let e : from + (q - from) ≡ q = omega (le) in
+          let at_raw : get_elem? (drop from (take at line)) (q - from) ≡ some got.0 =
+            get-drop-at (take at line) from (q - from) ∙ ap (λ i. get_elem? (take at line) i) e
+              ∙ take-get at q line lt ∙ got.1 in
+          let p = span-plain (drop from (take at line)) (q - from) got.0 span at_raw in
+          absurd (grind (bad, got.1, p))
+      ]
+  | inr nospan ↦ nospan
+  ]

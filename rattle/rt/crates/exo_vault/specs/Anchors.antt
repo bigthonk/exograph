@@ -13,6 +13,9 @@ from Rattle.exo_vault_rt.specs.Patterns use byte_is, is_dec, holds_at
 from native.List use get_elem?
 from Rattle.exo_vault_rt.specs.Scans use run_len, run_end
 from Rattle.exo_vault_rt.types use model-Anchor as Anchor, model-Fragment as Fragment
+from Rattle.exo_vault_rt.types use anchor-Token as Token, anchor-Fragments as Fragments
+from Rattle.core.specs.Text.Str use IsBoundary
+from RattleGenerated.Prelude use ⊤, ◌⊎◌
 use Rattle.exo_vault_rt.types as types
 
 -- ---- Searching
@@ -257,12 +260,95 @@ body_of txt ids token at digits =
 abbrev pub token_of : List ℕ → List ℕ
 token_of rest = take (upto is_space rest) rest
 
+-- What `anchor::parse` reads from `rest`, the text after `code://`.
+abbrev pub after_scheme : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option Anchor
+after_scheme txt ids rest =
+    elim (commit_marker (token_of rest)) [
+      None ↦ None
+    | Some m ↦ cond (leb m.1 64) (body_of txt ids (token_of rest) m.0 m.1) None
+    ]
+
 -- What `anchor::parse` returns for the text `xs`, with the configured ids `ids`.
 abbrev pub parse_anchor : {S : Type 0} → (S → List ℕ) → List S → List ℕ → Option Anchor
-parse_anchor txt ids xs =
-    cond (starts scheme xs)
-      (elim (commit_marker (token_of (drop 7 xs))) [
-          None ↦ None
-        | Some m ↦ cond (leb m.1 64) (body_of txt ids (token_of (drop 7 xs)) m.0 m.1) None
-        ])
-      None
+parse_anchor txt ids xs = cond (starts scheme xs) (after_scheme txt ids (drop 7 xs)) None
+
+-- ---- `LineAnchors`: what its cache holds
+
+-- A character boundary of `xs`.
+abbrev pub Boundary : List ℕ → ℕ → Type 0
+Boundary xs p = IsBoundary xs p
+
+-- `[0-9L-]`
+abbrev pub is_plain : ℕ → Bool
+is_plain c = is_dec c || eqb c 76 || eqb c 45
+
+-- A marker found in a token read from `k`, at offsets in the line.
+abbrev pub marker_at : ℕ → Option (ℕ × ℕ) → Option (ℕ × ℕ)
+marker_at k None = None
+marker_at k (Some m) = Some (k + m.0, m.1)
+
+-- A cached search for the first `needle` of `xs` at or after an offset: the offset and
+-- what was found.
+abbrev pub FirstOk : List ℕ → List ℕ → Option (ℕ × ℕ) → Type 0
+FirstOk xs needle None = ⊤
+FirstOk xs needle (Some c) = c.1 ≡ c.0 + upto (starts needle) (drop c.0 xs)
+
+-- Whether the byte at `i` is in `[0-9L-]`.
+abbrev pub plain_at : List ℕ → ℕ → Bool
+plain_at xs i = holds_at is_plain (get_elem? xs i)
+
+-- Each `#` before `i` that `decode_with_hashes` lists: its offset in `text` plus `base`,
+-- and where in the decoded bytes it stands, whose bytes after it are those of the text
+-- after it.
+abbrev pub HashesBelow : List ℕ → ℕ → ℕ → List (ℕ × ℕ) → Type 0
+HashesBelow text base i hs = (m o d : ℕ) → get_elem? hs m ≡ Some (o, d)
+    → (base ≤ o) × (o < base + i) × (drop (d + 1) (decode text) ≡ decode (drop (o - base + 1) text))
+
+abbrev pub HashesOk : List ℕ → ℕ → List (ℕ × ℕ) → Type 0
+HashesOk text base hs = HashesBelow text base (length text) hs
+
+-- Which suffixes of `xs` from `j` on are UTF-8.
+abbrev pub SuffixesFrom : List ℕ → ℕ → List Bool → Type 0
+SuffixesFrom xs j bs = (k : ℕ) (b : Bool) → j ≤ k → get_elem? bs k ≡ Some b → b ≡ is_utf8 (drop k xs)
+
+abbrev pub SuffixesOk : List ℕ → List Bool → Type 0
+SuffixesOk xs bs = SuffixesFrom xs 0 bs
+
+-- The length that the first byte of a UTF-8 character announces; 0 for a byte that
+-- starts none.
+abbrev pub announced : ℕ → ℕ
+announced b =
+    cond (leb b 127) 1
+      (cond (leb 194 b && leb b 223) 2 (cond (leb 224 b && leb b 239) 3 (cond (leb 240 b && leb b 244) 4 0)))
+
+-- The fragments of a token that end at its `@` at `a`: the `#` at `base` before the first
+-- one read; where the run of `[0-9L-]` that ends at `a` starts (just after that `#`, or
+-- after a byte that is not in it); each `#` after `base` with where the decoded bytes
+-- after it start; and which suffixes of the decoded bytes are UTF-8.
+abbrev pub FragmentsOk : List ℕ → ℕ → Fragments → Type 0
+FragmentsOk line a f =
+    (f.base < a) × (a ≤ length line) × (byte_is line f.base 35 ≡ true)
+  × (f.base < f.plain_from) × (f.plain_from ≤ a)
+  × ((f.plain_from ≡ f.base + 1) ⊎ (plain_at line (f.plain_from - 1) ≡ false))
+  × HashesOk (drop f.base (take a line)) f.base f.hashes
+  × SuffixesOk (decode (drop f.base (take a line))) f.utf8_from
+
+-- What `Fragments::is_utf8_after` answers: the `#` at `hash` is listed, and whether the
+-- decoded bytes after it are UTF-8.
+abbrev pub Utf8After : Fragments → ℕ → Bool → Type 0
+Utf8After f hash b =
+    (m : ℕ) × (d : ℕ) × (get_elem? f.hashes m ≡ Some (hash, d)) × (get_elem? f.utf8_from (d + 1) ≡ Some b)
+
+-- A token of `line` read from `t.start`, and what was found in it.
+abbrev pub TokenOk : List ℕ → Token → Type 0
+TokenOk line t =
+    (t.start ≤ t.end) × (t.end ≡ t.start + upto is_space (drop t.start line))
+  × (t.marker ≡ marker_at t.start (commit_marker (token_of (drop t.start line))))
+  × FirstOk (take t.end line) (35 ∷ []) t.hash
+  × FirstOk (take t.end line) (47 ∷ 47 ∷ []) t.slashes
+  × ((f : Fragments) → t.fragments ≡ Some f → (a d : ℕ) → t.marker ≡ Some (a, d) → FragmentsOk line a f)
+
+-- What `LineAnchors` keeps between calls.
+abbrev pub Cached : List ℕ → Option Token → Type 0
+Cached line None = ⊤
+Cached line (Some t) = TokenOk line t
