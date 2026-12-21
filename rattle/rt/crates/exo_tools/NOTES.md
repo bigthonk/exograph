@@ -376,10 +376,11 @@ reaches the rules.
   twin. The test root's repositories are unfetched, so those answers come mostly
   from the twin's handling of a repository with no index. Their content is not
   compared on real indexes; the twin's own tests cover that.
-- **The executor is the only code that may do IO, panic or loop.** An impl that reads
-  the index marks its method `#[unconfined]` and `#[partial]`. Whenever `run` returns,
-  its text is bounded. `source.rt` and `twin.rt` are the other such code: they run the
-  twin's tools and convert its values, and are tested, not proved.
+- **The executor is the only code of the stages that may do IO, panic or loop.** An
+  impl that reads the index marks its method `#[unconfined]` and `#[partial]`.
+  Whenever `run` returns, its text is bounded. `source.rt`, `twin.rt`, `tools.rt` and
+  the tool modules under `tools/` are the other such code: they run the twin's tools
+  (through `tools::delegate`) and convert its values, and are tested, not proved.
 - **Every tool still runs in the twin.** See "The native dispatch": the dispatch,
   the cut, the read set and the call are native, and each tool module delegates.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
