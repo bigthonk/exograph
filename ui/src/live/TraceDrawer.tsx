@@ -216,7 +216,7 @@ export function TraceDrawer({
               <label className="flex items-center gap-2 text-xs text-fg-muted">
                 Session
                 <select
-                  className="h-8 max-w-56 min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg"
+                  className="h-8 max-w-80 min-w-0 rounded-md border border-line-control bg-surface-2 px-2 text-sm text-fg"
                   value={trace.sessionChosen && trace.session ? trace.session : ''}
                   onChange={(event) => {
                     trace.setSession(event.target.value || null);
