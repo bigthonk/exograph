@@ -98,14 +98,21 @@ describe('the Search view', () => {
     expect(within(results).getByText('stated')).toBeInTheDocument();
     expect(within(results).getByText(/human/)).toBeInTheDocument();
     expect(document.querySelector('mark')).toHaveTextContent('refund');
-    expect(
-      client.calls.some(
-        (call) =>
-          call.tool === 'search' &&
-          (call.args as { query?: string; verbosity?: string }).query === 'refund' &&
-          (call.args as { verbosity?: string }).verbosity === 'detailed',
-      ),
-    ).toBe(true);
+    // Exactly one search, for the query in the URL, with every argument. The frame makes
+    // calls of its own (the Review badge reads GET /api/review), so the search is picked
+    // out by its tool rather than its place in the list.
+    expect(client.calls.filter((c) => c.tool === 'search')).toEqual([
+      {
+        tool: 'search',
+        args: {
+          query: 'refund',
+          mode: 'words',
+          scope: ['notes', 'code'],
+          verbosity: 'detailed',
+          limit: 20,
+        },
+      },
+    ]);
     await user.click(within(results).getByRole('link', { name: /refund/i }));
     expect(router.state.location.pathname).toBe('/inspect');
     expect(router.state.location.search).toContain('note=refund.md');
