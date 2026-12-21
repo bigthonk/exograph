@@ -1,7 +1,7 @@
 // The keyboard-map dialog (design spec 6 and 13.16): every key the frame and the views
 // bind, and the two switches that change how keys and motion behave.
 
-import { useId } from 'react';
+import { useId, type RefObject } from 'react';
 
 import type { Feature } from '../app/feature';
 import { Button } from '../components/Button';
@@ -55,9 +55,12 @@ function Section({
 export function KeyboardMap({
   features,
   onClose,
+  returnFocus,
 }: {
   features: readonly Feature[];
   onClose: () => void;
+  /** The control to give focus back to on close (see Dialog). */
+  returnFocus?: RefObject<Element | null>;
 }) {
   const { characterKeys, setCharacterKeys } = useKeyboard();
   const { motion, setMotion } = useTheme();
@@ -73,7 +76,7 @@ export function KeyboardMap({
   ];
 
   return (
-    <Dialog title="Keyboard map" onClose={onClose}>
+    <Dialog title="Keyboard map" onClose={onClose} {...(returnFocus ? { returnFocus } : {})}>
       <div className="flex flex-col gap-4 overflow-y-auto px-6 pt-4 pb-6">
         <div className="flex items-center justify-between gap-4">
           <span id={switchLabel} className="text-md text-fg">

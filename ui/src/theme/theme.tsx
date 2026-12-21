@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { DARK, MOTION_KEY, REDUCE, THEME_KEY } from './initial';
 import { readStored, writeStored } from './storage';
 import {
   ThemeContext,
@@ -8,11 +9,6 @@ import {
   type ThemePreference,
   type ThemeValue,
 } from './theme-context';
-
-const THEME_KEY = 'exograph.theme';
-const MOTION_KEY = 'exograph.motion';
-const DARK = '(prefers-color-scheme: dark)';
-const REDUCE = '(prefers-reduced-motion: reduce)';
 
 /** Whether a media query matches, kept up to date. */
 function useMedia(query: string): boolean {

@@ -127,11 +127,15 @@
   --hit: #f0b45a;
 }
 
-/* Before the script has run and set data-theme, a dark system gets a dark page, not a flash. */
+/*
+ * Before the script has set data-theme (and when scripts are off, for the <noscript>
+ * line), a dark system gets a dark page with light text, not a flash of light.
+ */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
     --bg: #0b0d11;
+    --fg: #eef0f4;
   }
 }
 

@@ -20,6 +20,7 @@ export function Dialog({
   hideTitle = false,
   onClose,
   initialFocus,
+  returnFocus,
   onKeyDown,
   width = 'max-w-[560px]',
   children,
@@ -30,6 +31,12 @@ export function Dialog({
   onClose: () => void;
   /** What gets focus on open; else the first control in it. */
   initialFocus?: RefObject<HTMLElement | null>;
+  /**
+   * What gets focus back on close. Pass it when the page behind turns inert as the
+   * dialog opens: a browser blurs a focused element that becomes inert, so by the time
+   * the dialog mounts, the control that opened it no longer has focus.
+   */
+  returnFocus?: RefObject<Element | null>;
   /** Keys the content handles first; call preventDefault to keep them from the dialog. */
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   width?: string;
@@ -39,13 +46,13 @@ export function Dialog({
   const titleId = useId();
 
   useEffect(() => {
-    const opener = document.activeElement;
+    const opener = returnFocus?.current ?? document.activeElement;
     const first = initialFocus?.current ?? panel.current?.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? panel.current)?.focus();
     return () => {
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
-  }, [initialFocus]);
+  }, [initialFocus, returnFocus]);
 
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);

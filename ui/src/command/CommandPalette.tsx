@@ -2,7 +2,15 @@
 // and its list of commands, operated entirely from the keyboard. Up and Down move and
 // wrap, Home and End jump, Enter runs, Escape closes and gives focus back.
 
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from 'react';
 
 import { Dialog } from '../components/Dialog';
 import { ArrowRightIcon, SearchIcon } from '../components/icons';
@@ -18,6 +26,8 @@ export interface CommandPaletteProps {
   /** Commands for what was typed. */
   commandsFor?: (query: string) => Command[];
   context: CommandContext;
+  /** The control to give focus back to on close (see Dialog). */
+  returnFocus?: RefObject<Element | null>;
 }
 
 export function CommandPalette({
@@ -26,6 +36,7 @@ export function CommandPalette({
   commands,
   commandsFor,
   context,
+  returnFocus,
 }: CommandPaletteProps) {
   if (!open) return null;
   return (
@@ -34,6 +45,7 @@ export function CommandPalette({
       commands={commands}
       context={context}
       {...(commandsFor ? { commandsFor } : {})}
+      {...(returnFocus ? { returnFocus } : {})}
     />
   );
 }
@@ -43,6 +55,7 @@ function PaletteDialog({
   commands,
   commandsFor,
   context,
+  returnFocus,
 }: Omit<CommandPaletteProps, 'open'>) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -112,6 +125,7 @@ function PaletteDialog({
       onClose={onClose}
       initialFocus={input}
       onKeyDown={onKeyDown}
+      {...(returnFocus ? { returnFocus } : {})}
     >
       <div className="flex items-center gap-3 border-b border-line px-4">
         <SearchIcon className="shrink-0 text-fg-subtle" />
@@ -124,7 +138,7 @@ function PaletteDialog({
           aria-activedescendant={results.length > 0 ? `${listId}-${String(selected)}` : undefined}
           aria-label="Search commands, views and notes"
           placeholder="Search or jump to…"
-          className="h-12 w-full bg-transparent text-md text-fg outline-none placeholder:text-fg-subtle"
+          className="h-12 w-full bg-transparent text-md text-fg placeholder:text-fg-subtle"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);

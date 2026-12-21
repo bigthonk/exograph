@@ -67,6 +67,8 @@ failed call is an `ApiError` with the contract's `code`, `message`, `field` and 
 and defined for both themes in `src/theme/tokens.css`; use them as Tailwind classes
 (`bg-surface`, `text-prov-hunch`). Do not write raw colours in components.
 
-**Rules**: no inline scripts or styles that need `unsafe-eval` (the server's content
-security policy forbids them); no request to any other origin; no new runtime dependency
+**Rules**: the page loads only its own scripts, styles and images, with nothing inline
+and no `data:` URL (the server's content security policy, from `docs/ui/DESIGN.md`
+section 14, refuses anything else; a `style` prop set by React is fine); no request to any
+other origin; no new runtime dependency
 without a licence check recorded in `docs/DEPENDENCIES.md`.

@@ -399,7 +399,10 @@ mod tests {
     fn the_content_security_policy_is_the_one_the_design_spec_sets() {
         let spec = include_str!("../../../docs/ui/DESIGN.md");
         let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let stated = format!("Content security policy: `{}`.", words(CONTENT_SECURITY_POLICY));
+        let stated = format!(
+            "Content security policy: `{}`.",
+            words(CONTENT_SECURITY_POLICY)
+        );
         assert!(words(spec).contains(&stated), "{stated}");
     }
 

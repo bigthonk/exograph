@@ -2,7 +2,7 @@
 // tab bar below 768px), the top bar, the current view, and the two overlays the frame
 // owns: the command palette and the keyboard map.
 
-import { Suspense, useCallback, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
 import { BUILTIN_COMMANDS } from '../command/builtins';
@@ -181,15 +181,31 @@ export function Shell() {
   const [mapOpen, setMapOpen] = useState(false);
   const [characterKeys, setCharacterKeys] = useStoredSwitch(SHORTCUTS_KEY);
   const overlayOpen = paletteOpen || mapOpen;
+  // The control that had focus before the first overlay opened. It is read here, before
+  // the frame turns inert and the browser blurs it, and gets focus back on close.
+  const opener = useRef<Element | null>(null);
+  const overlayOpenRef = useRef(overlayOpen);
+  useEffect(() => {
+    overlayOpenRef.current = overlayOpen;
+  }, [overlayOpen]);
+  const rememberOpener = useCallback(() => {
+    if (!overlayOpenRef.current) opener.current = document.activeElement;
+  }, []);
 
   const togglePalette = useCallback(() => {
+    rememberOpener();
     setMapOpen(false);
     setPaletteOpen((open) => !open);
-  }, []);
+  }, [rememberOpener]);
+  const openPalette = useCallback(() => {
+    rememberOpener();
+    setPaletteOpen(true);
+  }, [rememberOpener]);
   const openKeyboardMap = useCallback(() => {
+    rememberOpener();
     setPaletteOpen(false);
     setMapOpen(true);
-  }, []);
+  }, [rememberOpener]);
 
   useFrameKeys({
     characterKeys,
@@ -198,7 +214,7 @@ export function Shell() {
     onSlash: () => {
       const field = document.querySelector<HTMLElement>(`#main [${SEARCH_FIELD}]`);
       if (field && pathname.startsWith('/search')) field.focus();
-      else setPaletteOpen(true);
+      else openPalette();
     },
     onHelp: openKeyboardMap,
     chords: Object.fromEntries(
@@ -310,6 +326,7 @@ export function Shell() {
         commands={commands}
         commandsFor={commandsFor}
         context={context}
+        returnFocus={opener}
       />
       {mapOpen ? (
         <KeyboardMap
@@ -317,6 +334,7 @@ export function Shell() {
           onClose={() => {
             setMapOpen(false);
           }}
+          returnFocus={opener}
         />
       ) : null}
     </KeyboardContext.Provider>

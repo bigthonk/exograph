@@ -30,3 +30,16 @@ if (!('matchMedia' in window)) {
 Element.prototype.scrollIntoView = function scrollIntoView() {
   return undefined;
 };
+
+// Browsers blur a focused element when it, or an ancestor, becomes inert; jsdom does
+// not. Do it here, so focus restoring is tested against what a browser does.
+const setAttribute = Object.getOwnPropertyDescriptor(Element.prototype, 'setAttribute')?.value as (
+  this: Element,
+  name: string,
+  value: string,
+) => void;
+Element.prototype.setAttribute = function inertBlurs(this: Element, name: string, value: string) {
+  setAttribute.call(this, name, value);
+  const active = document.activeElement;
+  if (name === 'inert' && active instanceof HTMLElement && this.contains(active)) active.blur();
+};
