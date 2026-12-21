@@ -113,7 +113,11 @@ by tests, not proved, because `exo_cli` is a Rust-dialect crate with no contract
   `the_tools_answer_through_exo_cli_rt_as_through_exo_cli` (`init`, two `sync`s, four
   `call`s and `credential list` in a new root). Each runs this crate's program, which
   is `exo_cli_rt` with `tools::Source`, against `exo_cli::run_main` with
-  `exo_tools::Source`, the Rust binary's whole `main`.
+  `exo_tools::Source`, the Rust binary's whole `main`. `exo_tools` answers `status`
+  itself, with its own role, so these never reach `Set::role`;
+  `the_role_and_the_serving_hooks_are_handed_on` checks `role`, `start_serving` and
+  `stop_serving` through both seams (a reader, the indexer while serving, a reader
+  after).
 
 ### Planted bugs
 
@@ -129,7 +133,8 @@ reporting a made-up argument. Changing the version text or dropping
 the `{:?}` from the unknown-command message failed both differential tests (6 cases of
 `exograph_rt_vs_rust` and 3 in-process tests). In `tools.rt`, a `sync` that added a
 note of its own failed `the_tools_answer_through_exo_cli_rt_as_through_exo_cli` and the
-`sync` case of `exograph_rt_vs_rust`.
+`sync` case of `exograph_rt_vs_rust`, and a `role` that always said `reader` failed
+`the_role_and_the_serving_hooks_are_handed_on`.
 
 ## The binary against the twin
 
@@ -166,7 +171,7 @@ No goal is open. What the contracts leave unsaid:
   the whole line again (`run_main` is its entry point, and its `run` takes a parsed
   `Command`), so for a routed line the dispatch is done twice, to the same answer.
 - **`tools.rt`.** It hands each call on unchanged; nothing proves that, since a
-  dialect module has no contracts. The two differential tests and
+  dialect module has no contracts. The three tests of it in `src/tests.rt` and
   `exograph_rt_vs_rust` (`sync`s, `call`s and a stdio session) run it.
 - **`main`, and what `shell` prints.** They do IO, so they are `#[unconfined]` and
   cannot be total. An unconfined `main` cannot have an `ensures` (`GUIDE.md`,

@@ -14,7 +14,8 @@ rattle_binary(
         # The IO shell (src/tools.rt): exo_tools is the tools, the index and `sync`, and
         # implements the seam of the dialect exo_cli; exo_cli_rt's seam is written in
         # the dialect types of exo_access, exo_config, exo_json and exo_mcp, so the
-        # adapter between the two names them. Nothing else in this crate uses them.
+        # adapter between the two names them. Nothing else in this crate uses them but
+        # the tests (src/tests.rt), whose twin is the dialect exo_cli.
         "//rust/crates/exo_access",
         "//rust/crates/exo_cli",
         "//rust/crates/exo_config",
