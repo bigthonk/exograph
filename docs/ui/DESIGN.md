@@ -906,8 +906,10 @@ that no readable `[endorsed]` or `[supersedes]` line points at. The
 sidebar badge is the length of that queue, not `status.vault.drifted`,
 which counts anchors. Each item shows the line, the reason, and Open.
 Endorse, Dismiss and the replacement action are offered only when the vault is
-writable. Each posts to `POST /api/review/accept`, `/dismiss` or `/correct`
-after `POST /api/review/draft` has given the checksum and the draft. The
+writable. Opening an action creates a write session, as the composer does
+(section 8.4). The page sends that id as `Exograph-Session` on
+`POST /api/review/draft` and on `POST /api/review/accept`, `/dismiss` or
+`/correct`. The draft gives the checksum and the draft text. The
 replacement action uses the same label rule as the
 inspector: Supersede on an `#inferred` or `#hunch` line, Correct
 otherwise, including when the line has no provenance tag. A defect or

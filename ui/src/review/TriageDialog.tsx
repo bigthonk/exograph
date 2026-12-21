@@ -1,9 +1,8 @@
-// The review inbox's write (design spec 8.4 and 8.5). Opening an action drafts the
-// line through POST /api/review/draft, which keeps the checksum the person is shown.
-// Confirming evidence posts accept, correct or dismiss. The server appends through
-// note_append, as the signed-in person, #stated. When the client can open a write
-// session, the draft and the write carry it as Exograph-Session; until those routes
-// land, the call goes without one.
+// The review inbox's write (design spec 8.4 and 8.5). Opening an action opens a write
+// session, drafts the line through POST /api/review/draft in that session, and keeps
+// the checksum the person is shown. Confirming evidence posts accept, correct or
+// dismiss in the same session. The server appends through note_append, as the
+// signed-in person, #stated. Cancel ends the session.
 
 import { useEffect, useId, useRef, useState } from 'react';
 
@@ -30,13 +29,18 @@ function titleOf(kind: TriageKind, item: ReviewItem, label: string): string {
   return `${label} line ${item.line_id}`;
 }
 
-function startingText(kind: TriageKind, draft: CorrectionDraft): string {
+function startingText(kind: TriageKind, item: ReviewItem, draft: CorrectionDraft): string {
   if (kind === 'replace') return draft.text;
   const pointer = `[[${draft.title}#^${draft.line_id}]]`;
   const verb = kind === 'dismiss' ? 'Dismissed' : 'Accepted';
-  const anchors = draft.anchors.length > 0 ? ` ${draft.anchors.join(' ')}` : '';
+  // A drifted anchor is the old commit. Prefilling it would enable Append and then
+  // the server would refuse the write. The person confirms the current anchor.
+  const anchors =
+    item.kind !== 'drift' && draft.anchors.length > 0 ? ` ${draft.anchors.join(' ')}` : '';
   return `${verb} ${pointer}${anchors}`;
 }
+
+const MAX_TEXT = 2000;
 
 function hasEvidence(
   text: string,
@@ -47,10 +51,6 @@ function hasEvidence(
   if (mode === 'anchor') return /code:\/\//.test(text);
   if (mode === 'source') return source.trim() !== '';
   return unsourced.trim() !== '';
-}
-
-function canOpenSession(api: object): boolean {
-  return typeof (api as { openSession?: unknown }).openSession === 'function';
 }
 
 export function TriageDialog({
@@ -75,19 +75,19 @@ export function TriageDialog({
   const [text, setText] = useState('');
   const [mode, setMode] = useState<'source' | 'unsourced' | 'anchor'>('unsourced');
   const [source, setSource] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
   const [unsourced, setUnsourced] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<ApiError | null>(null);
   const [writeSession, setWriteSession] = useState<string | undefined>();
-  const [sessionReady, setSessionReady] = useState(!canOpenSession(api));
+  const [sessionReady, setSessionReady] = useState(false);
   const finished = useRef(false);
   const sessionRef = useRef<string | undefined>(undefined);
   const epoch = useRef(0);
   useOverlay(true);
 
-  // A write session, when the client can open one. StrictMode remounts close a late open.
+  // A write session of this review. StrictMode remounts close a late open.
   useEffect(() => {
-    if (!canOpenSession(api)) return;
     const mine = ++epoch.current;
     let live = true;
     transport.open().then(
@@ -129,8 +129,8 @@ export function TriageDialog({
         (next) => {
           if (controller.signal.aborted) return;
           setDraft(next);
-          setText(startingText(kind, next));
-          if (next.anchors.length > 0) setMode('anchor');
+          setText(startingText(kind, item, next));
+          if (item.kind === 'drift' || next.anchors.length > 0) setMode('anchor');
         },
         (error: unknown) => {
           if (!controller.signal.aborted) setLoadError(error as ApiError);
@@ -139,20 +139,25 @@ export function TriageDialog({
     return () => {
       controller.abort();
     };
-  }, [api, item.vault, item.note, item.line_id, kind, sessionReady, writeSession, loadError]);
+  }, [api, item, kind, sessionReady, writeSession, loadError]);
 
+  const sourceReady = mode !== 'source' || picked.length > 0 || source.trim() !== '';
   const ready =
     draft !== null &&
     sessionReady &&
-    hasEvidence(text, source, unsourced, mode) &&
-    text.trim() !== '';
+    writeSession !== undefined &&
+    text.trim() !== '' &&
+    text.length <= MAX_TEXT &&
+    (mode === 'source' ? sourceReady : hasEvidence(text, source, unsourced, mode));
   const reason = !sessionReady
     ? 'Opening a write session…'
     : !draft
       ? 'The draft is still loading.'
       : text.trim() === ''
         ? 'The line needs text.'
-        : 'Confirm a source, a code:// anchor, or an unsourced marker.';
+        : text.length > MAX_TEXT
+          ? 'The line is longer than 2,000 characters.'
+          : 'Confirm a source, a code:// anchor, or an unsourced marker.';
 
   const submit = () => {
     if (!draft || !ready || saving) return;
@@ -164,12 +169,20 @@ export function TriageDialog({
       line_id: item.line_id,
       expected_checksum: draft.expected_checksum,
       text,
-      ...(mode === 'source' ? { sources: [{ title: source.trim() }] } : {}),
+      ...(mode === 'source'
+        ? {
+            sources: [
+              ...picked.map((title) => ({ title })),
+              ...(source.trim() !== '' && !picked.includes(source.trim())
+                ? [{ title: source.trim() }]
+                : []),
+            ],
+          }
+        : {}),
       ...(mode === 'unsourced' ? { unsourced: unsourced.trim() } : {}),
     };
-    const posted = writeSession
-      ? api.post(ROUTE[kind], body, { session: writeSession })
-      : api.post(ROUTE[kind], body);
+    if (!writeSession) return;
+    const posted = api.post(ROUTE[kind], body, { session: writeSession });
     posted.then(
       (result) => {
         finished.current = true;
@@ -177,8 +190,42 @@ export function TriageDialog({
         onDone(result, draft.title);
       },
       (error: unknown) => {
-        setSaving(false);
-        setSaveError(error as ApiError);
+        const problem =
+          error instanceof ApiError ? error : new ApiError(0, 'internal', String(error));
+        if (problem.code !== 'stale_checksum') {
+          setSaving(false);
+          setSaveError(problem);
+          return;
+        }
+        // Spec 8.4: reload the draft, keep the person's text, and ask them to submit again.
+        const options = writeSession ? { session: writeSession } : undefined;
+        api
+          .post(
+            'review_draft',
+            { vault: item.vault, note: item.note, line_id: item.line_id },
+            options,
+          )
+          .then(
+            (next) => {
+              setDraft(next);
+              setSaving(false);
+              setSaveError(
+                new ApiError(
+                  problem.status,
+                  problem.code,
+                  'The note changed since this draft. Your text is kept; submit again.',
+                  problem.body,
+                  problem.field,
+                ),
+              );
+            },
+            (reload: unknown) => {
+              setSaving(false);
+              setSaveError(
+                reload instanceof ApiError ? reload : new ApiError(0, 'internal', String(reload)),
+              );
+            },
+          );
       },
     );
   };
@@ -229,6 +276,7 @@ export function TriageDialog({
               id={`${id}-text`}
               className="min-h-28 rounded-md border border-line-control bg-surface px-3 py-2 text-md font-normal text-fg"
               value={text}
+              aria-invalid={text.length > MAX_TEXT || undefined}
               onChange={(event) => {
                 setText(event.target.value);
               }}
@@ -239,11 +287,23 @@ export function TriageDialog({
             <p className="text-sm text-fg-muted">
               Sources from the original line are offered unchecked. Confirm the evidence you mean.
             </p>
-            {draft.offered_sources.length > 0 ? (
-              <p className="text-sm text-fg-muted">
-                Offered: {draft.offered_sources.map((entry) => entry.title).join(', ')}
-              </p>
-            ) : null}
+            {draft.offered_sources.map((entry) => (
+              <label key={entry.title} className="flex items-center gap-2 text-md text-fg">
+                <input
+                  type="checkbox"
+                  checked={picked.includes(entry.title)}
+                  onChange={() => {
+                    setMode('source');
+                    setPicked((prev) =>
+                      prev.includes(entry.title)
+                        ? prev.filter((title) => title !== entry.title)
+                        : [...prev, entry.title],
+                    );
+                  }}
+                />
+                {entry.title}
+              </label>
+            ))}
             {(
               [
                 ['unsourced', 'Unsourced'],
@@ -297,21 +357,7 @@ export function TriageDialog({
               </label>
             ) : null}
           </fieldset>
-          {saveError ? (
-            <ErrorState
-              error={
-                saveError.code === 'stale_checksum'
-                  ? new ApiError(
-                      saveError.status,
-                      saveError.code,
-                      'The note changed since this draft. Cancel, open the action again, and submit the new draft.',
-                      saveError.body,
-                      saveError.field,
-                    )
-                  : saveError
-              }
-            />
-          ) : null}
+          {saveError ? <ErrorState error={saveError} /> : null}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Button type="button" onClick={onCancel}>
               Cancel

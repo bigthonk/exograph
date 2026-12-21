@@ -10,7 +10,8 @@
 //! - Over HTTP, hosted, each of the six callers drafts a line of every vault it
 //!   reads, and the answer is the in-process draft. A vault it does not read is
 //!   `not_found`, and the answer names nothing of that vault.
-//! - `Exograph-Session` may be omitted or present. `GET` is 405. The answers match
+//! - `Exograph-Session` names a write session, as on a tool call. A missing header
+//!   still runs in the credential session. `GET` is 405. The answers match
 //!   `docs/contract/api-v1.json`.
 
 mod ui_api_schema;
@@ -59,6 +60,12 @@ fn draft_body(item: &Value) -> Value {
     })
 }
 
+fn open_write(server: &Server, token: &str) -> String {
+    let opened = post_json(server, "/api/session/new", token, &json!({}), &[]);
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    opened.json()["session"].as_str().unwrap().to_string()
+}
+
 #[test]
 fn a_person_drafts_and_accepts_with_human_provenance() {
     let o = org();
@@ -67,12 +74,14 @@ fn a_person_drafts_and_accepts_with_human_provenance() {
     let item = defect(&server, &token, "org", "handbook.md");
     let before = note_text(&o, "org", "handbook.md");
 
+    let session = open_write(&server, &token);
+    let header = [("Exograph-Session", session.as_str())];
     let drafted = post_json(
         &server,
         "/api/review/draft",
         &token,
         &draft_body(&item),
-        &[],
+        &header,
     );
     assert_eq!(drafted.status, 200, "{}", drafted.body);
     let draft = drafted.json();
@@ -103,7 +112,7 @@ fn a_person_drafts_and_accepts_with_human_provenance() {
             "expected_checksum": draft["expected_checksum"],
             "unsourced": "review inbox",
         }),
-        &[("Exograph-Session", "0123456789abcdef0123456789abcdef")],
+        &header,
     );
     assert_eq!(accepted.status, 200, "{}", accepted.body);
     let answer = accepted.json();
@@ -117,7 +126,21 @@ fn a_person_drafts_and_accepts_with_human_provenance() {
     assert!(written.contains("[endorsed]"), "{written}");
     let after = note_text(&o, "org", "handbook.md");
     assert!(after.contains(written), "{after}");
-    assert!(after.starts_with(&before) || after.contains("- [fact] The orgword gap"));
+    for line in before.lines().filter(|line| !line.is_empty()) {
+        assert!(
+            after.contains(line),
+            "the original line stayed: {line}\n{after}"
+        );
+    }
+    let ended = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &header,
+    );
+    assert_eq!(ended.status, 404, "{}", ended.body);
+    assert_eq!(ended.json()["error"]["code"], "not_found");
 }
 
 #[test]
@@ -359,5 +382,163 @@ fn the_triage_routes_want_post_json_and_a_token() {
     );
     assert_eq!(stale.status, 409, "{}", stale.body);
     assert_eq!(stale.json()["error"]["code"], "stale_checksum");
-    let _ = draft;
+    assert_eq!(draft["line_id"], item["line_id"]);
+
+    // A POST with no body has no Content-Type, so the route answers 415.
+    let bare = server.send("POST", "/api/review/draft", Some(&token));
+    assert_eq!(bare.status, 415, "{}", bare.body);
+
+    let unknown = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "extra": true,
+        }),
+        &[],
+    );
+    assert_eq!(unknown.status, 400, "{}", unknown.body);
+    assert_eq!(unknown.json()["error"]["code"], "invalid_argument");
+
+    let missing_text = post_json(
+        &server,
+        "/api/review/correct",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "unsourced": "review",
+        }),
+        &[],
+    );
+    assert_eq!(missing_text.status, 400, "{}", missing_text.body);
+    assert_eq!(missing_text.json()["error"]["code"], "invalid_argument");
+}
+
+#[test]
+fn endorsing_a_drifted_line_needs_a_current_anchor() {
+    let o = org();
+    let server = Server::hosted(o.root());
+    let token = issue(o.root(), "person:carol");
+    let listed = server.get(
+        &format!("/api/review?kind={}&limit=200", encode("drift")),
+        &token,
+    );
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let item = listed.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["vault"] == "org")
+        .cloned()
+        .expect("org has a drift item");
+    let draft = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &[],
+    )
+    .json();
+    let old = draft["anchors"]
+        .as_array()
+        .and_then(|anchors| anchors.first())
+        .and_then(Value::as_str)
+        .expect("the drifted line carries an anchor");
+    let refused = post_json(
+        &server,
+        "/api/review/accept",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "text": format!(
+                "Accepted [[{}#^{}]] {old}",
+                draft["title"].as_str().unwrap(),
+                item["line_id"].as_str().unwrap()
+            ),
+            "unsourced": "review",
+        }),
+        &[],
+    );
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.json()["error"]["code"], "invalid_argument");
+}
+
+#[test]
+fn a_write_session_is_this_credential_s_and_a_failed_write_leaves_it_open() {
+    let o = org();
+    let server = Server::hosted(o.root());
+    let token = issue(o.root(), "person:carol");
+    let other = issue(o.root(), "person:bob");
+    let item = defect(&server, &token, "org", "handbook.md");
+
+    let unknown = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &[("Exograph-Session", "0123456789abcdef0123456789abcdef")],
+    );
+    assert_eq!(unknown.status, 404, "{}", unknown.body);
+    assert_eq!(unknown.json()["error"]["code"], "not_found");
+
+    let session = open_write(&server, &token);
+    let header = [("Exograph-Session", session.as_str())];
+    let stolen = post_json(
+        &server,
+        "/api/review/draft",
+        &other,
+        &draft_body(&item),
+        &header,
+    );
+    assert_eq!(stolen.status, 404, "{}", stolen.body);
+    assert_eq!(stolen.json()["error"]["code"], "not_found");
+
+    let drafted = post_json(
+        &server,
+        "/api/review/draft",
+        &token,
+        &draft_body(&item),
+        &header,
+    );
+    assert_eq!(drafted.status, 200, "{}", drafted.body);
+    let draft = drafted.json();
+    let stale = post_json(
+        &server,
+        "/api/review/accept",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "unsourced": "review",
+        }),
+        &header,
+    );
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    assert_eq!(stale.json()["error"]["code"], "stale_checksum");
+
+    let accepted = post_json(
+        &server,
+        "/api/review/accept",
+        &token,
+        &json!({
+            "vault": item["vault"],
+            "note": item["note"],
+            "line_id": item["line_id"],
+            "expected_checksum": draft["expected_checksum"],
+            "unsourced": "review inbox",
+        }),
+        &header,
+    );
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
 }

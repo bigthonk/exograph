@@ -26,12 +26,15 @@ server applies the curation rules rather than trusting the page to assemble the
 2. **The write is `note_append`.** Accept, correct and dismiss call
    `vault::curation::triage`, which appends through `note_append` only. The line is
    `#stated`, the caller is a person chain of one, and `model` is absent. The call
-   runs on the credential's API session, with the same caller, lease and write lock
-   as `POST /api/note_append`, and a successful write nudges the indexer.
-3. **`Exograph-Session` is optional for now.** The write-session routes are a
-   separate change. Until they land, a triage call may omit the header, and a
-   header that is present still runs in the credential session. A missing header
-   is not an error.
+   uses the same caller, lease and write lock as `POST /api/note_append`, and a
+   successful write nudges the indexer.
+3. **`Exograph-Session` names the write session.** A triage call with the header
+   runs in that write session, as a tool call does, so the draft and the write
+   share one read-set. An id that is not an open session of this credential is
+   `not_found`. A successful accept, correct or dismiss ends the session; a
+   refused or failed write leaves it open. Without the header the call runs in
+   the credential's API session, as a tool call without the header does. The
+   Review Inbox always opens a write session and sends it.
 4. **Reach is the tools'.** A vault the caller cannot read is `not_found`, worded
    as for a vault that does not exist. A caller that is not a person chain of one
    may draft a line it can read, and is `refused` on a write. The checksum the

@@ -33,7 +33,7 @@
 //! 5.2). Its calls run one at a time, the others queued, as in an MCP session. At most
 //! [`MAX_API_SESSIONS`] are kept; one idle for [`API_SESSION_IDLE`] makes room. A call
 //! with the `Exograph-Session` header runs in that write session instead, which a
-//! composer opens for its reads and its one write ([`session`]).
+//! composer or the review inbox opens for its reads and its one write ([`session`]).
 //!
 //! **UI writes.** `/api/note_append` writes only for a person chain of one, `stated`
 //! lines only, and drops `model` ([`session::ui_write`], design spec 8.4).
@@ -560,6 +560,66 @@ impl Api {
         )
     }
 
+    /// Runs one review-inbox call. With `write_session`, the call runs in that write
+    /// session, as a tool call with `Exograph-Session` does; without it, in the
+    /// credential's API session. A successful write ends the write session.
+    pub(super) async fn run_triage<F>(
+        &self,
+        caller: &ApiCaller,
+        write_session: Option<&str>,
+        write: bool,
+        recorded: Value,
+        job: F,
+    ) -> std::result::Result<Value, (StatusCode, Error)>
+    where
+        F: FnOnce(&mut Ctx) -> crate::error::Result<Value> + Send + 'static,
+    {
+        let (handler, turn) = match write_session {
+            Some(id) => match self
+                .writes
+                .begin(id, &caller.session, write, Instant::now())
+            {
+                Ok((handler, turn)) => (handler, Some(turn)),
+                Err(not_now) => {
+                    let error = not_now.error();
+                    return Err((status_of(error.code()), error));
+                }
+            },
+            None => match self.session_handler(&caller.session) {
+                Some(handler) => (handler, None),
+                None => {
+                    return Err((
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        Error::refused(format!(
+                            "the server has {MAX_API_SESSIONS} API sessions open, the most it \
+                             keeps; try again later"
+                        )),
+                    ));
+                }
+            },
+        };
+        let client = Implementation::new(UI_CLIENT_NAME, env!("CARGO_PKG_VERSION"));
+        let kind = super::server::JobKind {
+            slot: if write { "note_append" } else { "read" },
+            record_as: if write { "note_append" } else { "read" },
+            write,
+        };
+        let outcome = handler
+            .run_job(
+                kind,
+                recorded,
+                Some(client),
+                Some(caller.access.clone().for_ui()),
+                job,
+            )
+            .await;
+        if let Some(turn) = turn {
+            turn.end(outcome.is_ok(), Instant::now());
+        }
+        drop(handler);
+        outcome.map_err(|error| (status_of(error.code()), error))
+    }
+
     /// The handler of API session `key`, made when it has none. `None` when
     /// [`MAX_API_SESSIONS`] are open and none has been idle for [`API_SESSION_IDLE`].
     fn session_handler(&self, key: &str) -> Option<Arc<Handler>> {
@@ -608,6 +668,23 @@ impl Api {
             calls: Arc::new(SessionCalls::hosted()),
             announced: Arc::default(),
         }))
+    }
+}
+
+/// The write session a request names, if it names one. A value that is not text is
+/// answered as a session that is not open, as a tool call answers it.
+pub(super) fn write_session_of<B>(
+    request: &Request<B>,
+) -> std::result::Result<Option<String>, Response<Body>> {
+    match request.headers().get(session::SESSION_HEADER) {
+        None => Ok(None),
+        Some(value) => match value.to_str() {
+            Ok(id) => Ok(Some(id.to_string())),
+            Err(_) => Err(api_error(
+                StatusCode::NOT_FOUND,
+                &session::no_such_session(),
+            )),
+        },
     }
 }
 

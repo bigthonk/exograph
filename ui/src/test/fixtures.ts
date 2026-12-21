@@ -1,7 +1,13 @@
 // Made-up answers for tests, shaped as the contract says.
 
 import type { ApiClient } from '../api/client';
-import type { GetRouteName, PostRouteName, Session, StatusResult, ToolName } from '../api/generated';
+import type {
+  GetRouteName,
+  PostRouteName,
+  Session,
+  StatusResult,
+  ToolName,
+} from '../api/generated';
 import { TOOLS } from '../api/generated';
 
 export const SESSION: Session = {
@@ -79,7 +85,7 @@ export function fakeClient(
     },
     post: (route, body, options) => {
       calls.push({
-        tool: route as FakeCall['tool'],
+        tool: route,
         args: body,
         ...(options?.session ? { session: options.session } : {}),
       });

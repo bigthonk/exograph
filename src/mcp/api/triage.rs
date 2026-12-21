@@ -9,12 +9,11 @@
 //! | `POST /api/review/dismiss` | Appends an `[endorsed]` line whose text records the dismissal |
 //!
 //! Every write is [`crate::vault::curation::triage`], which appends through
-//! `note_append` only, as the signed-in person, with `#stated`. The call runs on
-//! the credential's API session, so the read-set of a draft is the read-set of
-//! the write that follows. `Exograph-Session` is accepted when the client sends
-//! it. Until the write-session routes land, a present header does not select
-//! another session: the credential session is used either way, and a missing
-//! header is not an error.
+//! `note_append` only, as the signed-in person, with `#stated`. A call with
+//! `Exograph-Session` runs in that write session, so the draft and the write
+//! share one read-set; without the header the call runs in the credential's
+//! API session. A successful write ends the write session, as `note_append`
+//! does. A refused or failed write leaves it open.
 //!
 //! The body is JSON. A vault the caller cannot read is `not_found`, as `read`
 //! answers. A caller that is not a person chain of one is `refused` on a write.
@@ -27,19 +26,13 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::http::Body;
-use super::{
-    Api, ApiCaller, UI_CLIENT_NAME, api_error, is_json, json_answer, not_allowed, status_of,
-};
+use super::{Api, ApiCaller, api_error, is_json, json_answer, not_allowed};
 use crate::error::{Error, Result};
 use crate::mcp::Ctx;
 use crate::vault::NewSource;
 use crate::vault::curation::{
     CorrectionDraft, Evidence, LineRef, Triage, TriageAction, draft_correction, triage,
 };
-use rmcp::model::Implementation;
-
-/// The header a write session is named by, once those routes land.
-const SESSION_HEADER: &str = "exograph-session";
 
 /// One curation route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,16 +121,12 @@ pub(super) async fn serve(
             ),
         );
     }
-    // Optional until the write-session routes land. A present value is kept so a
-    // client that already sends the header is not refused; the credential session
-    // still runs the call.
-    let _session = request
-        .headers()
-        .get(SESSION_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
+    // The write session the call names, if it names one: any value that is not an
+    // open session of this credential is answered alike.
+    let write_session = match super::write_session_of(&request) {
+        Ok(session) => session,
+        Err(refused) => return refused,
+    };
     let declared = request
         .headers()
         .get(http::header::CONTENT_LENGTH)
@@ -146,35 +135,19 @@ pub(super) async fn serve(
         Ok(arguments) => arguments,
         Err(refused) => return refused,
     };
-    let Some(handler) = api.session_handler(&caller.session) else {
-        return api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &Error::refused(format!(
-                "the server has {} API sessions open, the most it keeps; try again later",
-                super::MAX_API_SESSIONS
-            )),
-        );
-    };
-    let client = Implementation::new(UI_CLIENT_NAME, env!("CARGO_PKG_VERSION"));
     let recorded = recorded_args(&arguments);
-    let write = route.write();
-    let kind = crate::mcp::server::JobKind {
-        slot: if write { "note_append" } else { "read" },
-        record_as: if write { "note_append" } else { "read" },
-        write,
-    };
-    let outcome = handler
-        .run_job(
-            kind,
+    match api
+        .run_triage(
+            &caller,
+            write_session.as_deref(),
+            route.write(),
             recorded,
-            Some(client),
-            Some(caller.access.for_ui()),
             move |ctx| answer(ctx, route, &arguments),
         )
-        .await;
-    match outcome {
+        .await
+    {
         Ok(answer) => json_answer(StatusCode::OK, &answer),
-        Err(error) => api_error(status_of(error.code()), &error),
+        Err((status, error)) => api_error(status, &error),
     }
 }
 

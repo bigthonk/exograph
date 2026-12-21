@@ -409,35 +409,47 @@ export default function ReviewPage() {
           onDone={(result, title) => {
             const { key, item, kind } = triage;
             setTriage(null);
-            const mark = (replaces: IndexCheck['replaces']) => {
-              setPending((prev) => ({
-                ...prev,
-                [key]: {
-                  label:
-                    kind === 'replace'
-                      ? 'Superseded'
-                      : kind === 'dismiss'
-                        ? 'Dismissed'
-                        : 'Endorsed',
-                  at: Date.now(),
-                  stalled: false,
-                  check: { written: result, replaces },
+            const label =
+              kind === 'replace' ? 'Superseded' : kind === 'dismiss' ? 'Dismissed' : 'Endorsed';
+            setPending((prev) => ({
+              ...prev,
+              [key]: {
+                label,
+                at: Date.now(),
+                stalled: false,
+                check: {
+                  written: result,
+                  replacesRequired: kind === 'replace',
                 },
-              }));
-            };
+              },
+            }));
             if (kind === 'replace') {
               void api
-                .call('read', { vault: item.vault, note: item.note, verbosity: 'detailed' })
+                .call('read', {
+                  vault: item.vault,
+                  note: item.note,
+                  verbosity: 'detailed',
+                  max_lines: 2000,
+                })
                 .then(
-                  (read) => {
-                    mark(read.lines?.find((line) => line.loc.line_id === item.line_id));
-                  },
-                  () => {
-                    mark(undefined);
-                  },
-                );
-            } else {
-              mark(undefined);
+                  (read) => read.lines?.find((line) => line.loc.line_id === item.line_id),
+                  () => undefined,
+                )
+                .then((replaces) => {
+                  // The read is done: check the original line when it was found, and
+                  // otherwise only the written lines, so the item cannot wait forever.
+                  setPending((prev) => {
+                    const current = prev[key];
+                    if (!current) return prev;
+                    return {
+                      ...prev,
+                      [key]: {
+                        ...current,
+                        check: { ...current.check, replaces, replacesRequired: false },
+                      },
+                    };
+                  });
+                });
             }
             const n = result.written.length || 1;
             setAnnouncement(`Appended ${String(n)} ${n === 1 ? 'line' : 'lines'} to ${title}.`);

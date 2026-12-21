@@ -6,10 +6,11 @@
 // string and answers the same way. The caller is whoever the token names; nothing the UI
 // sends can change that.
 //
-// A composer works in a write session of its own (design spec 8.4): openSession() opens
-// one, every call made with { session } runs in it (the Exograph-Session header), so its
-// note_append records what the composer read and not what the tab browsed, and the
-// write ends it. closeSession() ends it when the composer is cancelled.
+// A composer or the review inbox works in a write session of its own (design spec 8.4):
+// openSession() opens one, every call made with { session } runs in it (the
+// Exograph-Session header), so its write records what that session read and not what
+// the tab browsed, and the write ends it. closeSession() ends it when the person
+// cancels.
 
 import {
   ROUTES,
