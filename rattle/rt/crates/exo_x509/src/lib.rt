@@ -4,9 +4,11 @@
 //! subjectAltName (RFC 6125).
 //!
 //! It parses what server authentication needs and refuses what it cannot judge: an
-//! unknown critical extension, a duplicate extension, a signature or key algorithm
-//! outside the short list below, or anything that is not strict DER. Chain building and
-//! the trust store are `exo_trust`'s.
+//! unknown critical extension, a duplicate extension, or anything that is not strict
+//! DER. A signature or key algorithm outside the supported ones (`SignatureAlgorithm`,
+//! `PublicKeyInfo`) still parses, as a `signature_algorithm` of None or an `Unsupported`
+//! key, and `verify_signature` refuses it. Chain building and the trust store are
+//! `exo_trust`'s.
 //!
 //! What is proved (NOTES.md has the details):
 //! - the crate is `#![total]`, `verify_signature` included: no function panics, loops

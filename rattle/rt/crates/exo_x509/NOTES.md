@@ -210,10 +210,10 @@ nameConstraints from `is_known`.
 
 | | Lines (`wc -l`) |
 |---|---|
-| Code, `src/*.rt` without tests | 1,369 (1,073 without comments and blank lines) |
+| Code, `src/*.rt` without tests | 1,371 (1,073 without comments and blank lines) |
 | Specs, `specs/*.antt` | 691 |
 | Proofs, `proofs/*.antt` | 1,060 |
-| Tests, `src/tests.rt`, `src/tests/*.rt` | 1,316 (47 of them vectors), 29 tests |
+| Tests, `src/tests.rt`, `src/tests/*.rt` | 1,317 (47 of them vectors), 29 tests |
 
 A proved build of the crate takes about 25 s with a warm disk cache, and the test about
 5 s.
