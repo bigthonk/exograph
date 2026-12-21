@@ -18,7 +18,8 @@ from Rattle.exo_text_rt.crate.needs use
     trigram-impl-TrigramQuery-limited-loop-part-init-goal, trigram-impl-TrigramQuery-limited-loop-part-preserved-goal,
     trigram-impl-TrigramQuery-limited-loop-tri-preserved-goal, trigram-impl-TrigramQuery-limited-loop-part-2-init-goal,
     trigram-impl-TrigramQuery-limited-loop-part-2-preserved-goal,
-    fold-fold_str-loop-c-preserved-goal, plan-plan-loop-word-init-goal, plan-plan-loop-word-preserved-goal
+    fold-fold_str-loop-c-preserved-goal, plan-plan-loop-word-init-goal,
+    plan-query_words-loop-at-init-goal, plan-query_words-loop-at-preserved-goal, plan-query_words-returns-clause-words-goal, plan-plan-loop-word-preserved-goal
 from Rattle.core.specs.Traits.Iterator use Lifted, YieldsFirst
 from Rattle.exo_text_rt.contracts use trigram-TrigramQuery-impl-Ord-members, trigram-TrigramQuery-impl-Ord-cmp-steps
 from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, and_then, is_eq, list_cmp, nat_cmp
@@ -28,19 +29,25 @@ from Rattle.std.specs.Collections.BTree use Alters, BTreeMap, altered, keys, pic
 from Rattle.core.specs.Traits.Iterator.Counted use Counted, IsExact, WhileExact
 from std.Option use Option, none, some
 from Rattle.exo_text_rt.specs.Text use Folds, FoldsChars, fold_ascii
-from Rattle.exo_text_rt.specs.Plan use FoldEach, OccursAll, Occurs, holds, holds_all, holds_any, every, some_of, members
+from Rattle.exo_text_rt.specs.Plan use Spells, WordsSoFar, flush, words_from, is_break, FoldEach, OccursAll, Occurs, holds, holds_all, holds_any, every, some_of, members
 from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-list, trigram-TrigramQuery-list-back,
     trigram-TrigramQuery-list-view, trigram-TrigramQuery-list-cons, trigram-TrigramQuery-list-nil, All, Tri, And, Or
 from Rattle.core.specs.Text.Str.Pattern use NoneStarts, IsFirstMatch, StartsWith
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.core.specs.Text.Utf8 use IsFirst, Takes, encode, encode_all
 from Rattle.core.specs.Lemmas.Text.Str use test_out
-from native.List use drop, drop_left, get_elem?, length, length-append, take, take_left
-from std.List use Permᴰ, append-nil, append_assoc
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange, YieldsFirstIndexed, between
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Text.Utf8 use IsScalar
+from native.List use drop, drop_left, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take, length-take_of_le, take, take-add, take_left, take_of_length-le
+from std.List use Permᴰ, append-nil, append_assoc, map
 use std.List.Permᴰ
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, [], false, inl, inr, refl, Some, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    Bool, List, None, [], cond, false, inl, inr, refl, Some, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from std.Path use ap, subst, sym, ◌∙◌
 
 -- ---- Between a `Vec` of parts and the ring's list
@@ -630,15 +637,247 @@ occurs_all_snoc _ [] _ h = (tt, h.0)
 occurs_all_snoc text (_ ∷ fs) f h = let rest = occurs_all_snoc text fs f h.1 in ((h.0, rest.0), rest.1)
 
 pub plan-plan-loop-word-init {𝓁} : plan-plan-loop-word-init-goal {𝓁}
-plan-plan-loop-word-init known = ([], [], tt, λ text _. subst (every text) (sym known.new-parts.ensures.value) tt)
+plan-plan-loop-word-init known = ([], [], tt, refl, λ text _. subst (every text) (sym known.new-parts.ensures.value) tt)
 
 pub plan-plan-loop-word-preserved {𝓁} : plan-plan-loop-word-preserved-goal {𝓁}
 plan-plan-loop-word-preserved known =
-  let (ws, fs, each, sound) = known.loop-word.invariant in
+  let (ws, fs, each, order, sound) = known.loop-word.invariant in
   let (f, folds, lit) = known.literal.ensures.sound in
-  let w = known.in-Some.field-0.now in
-  ( ws ++ [ w ], fs ++ [ f ], fold_each_snoc ws fs w f each folds
+  let w = known.in-Some.field-0 in
+  let st = stepped known.loop-word.word-iterator known.borrow-next.new known.next.result w known.in-Some.is
+    known.next.ensures.value in
+  ( ws ++ [ w.now ], fs ++ [ f ], fold_each_snoc ws fs w.now f each folds
+  , order ∙ ap (λ l. ws ++ map (λ (v : _). v.now) l) st
+    ∙ sym (append_assoc ws [ w.now ] (map (λ (v : _). v.now) known.borrow-next.new))
   , λ text all.
       let both = occurs_all_snoc text fs f all in
       subst (every text) (sym known.push.ensures.value)
         (every_snoc text known.loop-word.parts _ (sound text both.0) (lit text both.1)) )
+
+-- ---- `query_words`
+
+pub map_snoc : {A B : Type 0} (f : A → B) (xs : List A) (x : A) → map f (xs ++ [ x ]) ≡ map f xs ++ [ f x ]
+map_snoc _ [] _ = refl
+map_snoc f (y ∷ ys) x = ap (λ l. f y ∷ l) (map_snoc f ys x)
+
+-- A text has one spelling in characters.
+spells_same : (a b text : List ℕ) → Spells a text → Spells b text → a ≡ b
+spells_same a b _ sa sb = sym (characters_back a sa.0) ∙ ap characters_of (sym sa.1 ∙ sb.1) ∙ characters_back b sb.0
+
+spells_empty : (rest : List ℕ) → Spells rest [] → rest ≡ []
+spells_empty [] _ = refl
+spells_empty (c ∷ cs) s =
+  absurd (grind only ((encode_length c).0, ap length s.1, length-append (encode c) (encode_all cs)))
+
+spells_cons : (c : ℕ) (rest src : List ℕ) → IsScalar c → Spells rest src → Spells (c ∷ rest) (encode c ++ src)
+spells_cons c _ _ scalar s = ((scalar, s.0), ap (λ l. encode c ++ l) s.1)
+
+at_drop : (xs : List ℕ) (k : ℕ) → get_elem? xs k ≡ get_elem? (drop k xs) 0
+at_drop [] zero = refl
+at_drop [] (suc _) = refl
+at_drop (_ ∷ _) zero = refl
+at_drop (_ ∷ rest) (suc k) = at_drop rest k
+
+head_of : (xs : List ℕ) (b : ℕ) → get_elem? xs 0 ≡ Some b → xs ≡ b ∷ drop 1 xs
+head_of [] _ e = absurd (grind only e)
+head_of (x ∷ rest) b e = ap (λ y. y ∷ rest) (grind only e)
+
+-- A character starts where it is read.
+pub boundary_at : (text : List ℕ) (k c : ℕ) (rest : List ℕ) → drop k text ≡ encode c ++ rest → IsBoundary text k
+boundary_at text k c rest e =
+  ( grind (length-drop k text, ap length e, length-append (encode c) rest, (encode_length c).0)
+  , λ byte _ at.
+      let first : get_elem? (encode c ++ rest) 0 ≡ Some byte = sym (ap (λ l. get_elem? l 0) e) ∙ sym (at_drop text k) ∙ at in
+      lead_byte c byte (drop 1 (encode c ++ rest)) rest (head_of (encode c ++ rest) byte first) )
+
+drop_add : (k n : ℕ) (xs : List ℕ) → drop (k + n) xs ≡ drop n (drop k xs)
+drop_add zero n xs = ap (λ m. drop m xs) {x = 0 + n} {y = n} (grind)
+drop_add (suc k) n [] = grind
+drop_add (suc k) n (x ∷ rest) = ap (λ m. drop m (x ∷ rest)) {x = suc k + n} {y = suc (k + n)} (grind) ∙ drop_add k n rest
+
+drop_append_le : (s : ℕ) (xs ys : List ℕ) → s ≤ length xs → drop s (xs ++ ys) ≡ drop s xs ++ ys
+drop_append_le zero _ _ _ = refl
+drop_append_le (suc _) [] _ le = absurd (grind only le)
+drop_append_le (suc s) (_ ∷ xs) ys le = drop_append_le s xs ys (grind only le)
+
+-- The bytes of a word grow by the character read.
+between_step : (text : List ℕ) (s k : ℕ) (pre rest : List ℕ)
+    → s ≤ k → k ≤ length text → drop k text ≡ pre ++ rest → between text s (k + length pre) ≡ between text s k ++ pre
+between_step text s k pre rest le fits e =
+  ap (drop s) (take-add k (length pre) text ∙ ap (λ l. take k text ++ take (length pre) l) e
+    ∙ ap (λ l. take k text ++ l) (take_left pre rest))
+  ∙ drop_append_le s (take k text) pre (grind (length-take_of_le k text fits, le))
+
+between_self : (text : List ℕ) (k : ℕ) → between text k k ≡ []
+between_self text k = drop_of_length-le (take k text) (grind (length-take k text))
+
+
+flush_full : (run : List ℕ) (words : List (List ℕ)) → 0 < length run → flush run words ≡ run ∷ words
+flush_full [] _ e = absurd (grind only e)
+flush_full (_ ∷ _) _ _ = refl
+
+-- The four ways a character is read.
+break_none : (text : List ℕ) (found : List (List ℕ)) (k k' c : ℕ) (rest chars : List ℕ)
+    → is_break c ≡ true → WordsSoFar text found None k (c ∷ rest) chars → WordsSoFar text found None k' rest chars
+break_none text found k k' c rest chars b h = ap (λ l. found ++ l) (sym (ap (λ x. cond x (flush [] (words_from [] rest)) (words_from ([] ++ encode c) rest)) b)) ∙ h
+
+break_some : (text : List ℕ) (found : List (List ℕ)) (s k k' c : ℕ) (rest chars : List ℕ)
+    → k ≤ length text → is_break c ≡ true → WordsSoFar text found (Some s) k (c ∷ rest) chars
+    → WordsSoFar text (found ++ [ between text s k ]) None k' rest chars
+break_some text found s k k' c rest chars fits b h =
+  let run = between text s k in
+  let full : 0 < length run = grind (h.0, fits, length-drop s (take k text), length-take_of_le k text fits) in
+  append_assoc found [ run ] (words_from [] rest)
+  ∙ ap (λ l. found ++ l) (sym (flush_full run (words_from [] rest) full))
+  ∙ ap (λ l. found ++ l) (sym (ap (λ x. cond x (flush run (words_from [] rest)) (words_from (run ++ encode c) rest)) b))
+  ∙ h.2
+
+go_none : (text : List ℕ) (found : List (List ℕ)) (k c : ℕ) (src rest chars : List ℕ)
+    → drop k text ≡ encode c ++ src → is_break c ≡ false → WordsSoFar text found None k (c ∷ rest) chars
+    → WordsSoFar text found (Some k) (k + length (encode c)) rest chars
+go_none text found k c src rest chars e b h =
+  ( grind ((encode_length c).0)
+  , boundary_at text k c src e
+  , ap (λ l. found ++ words_from l rest) (between_step text k k (encode c) src (grind) (boundary_at text k c src e).0 e ∙ ap (λ l. l ++ encode c) (between_self text k))
+    ∙ ap (λ l. found ++ l) (sym (ap (λ x. cond x (flush [] (words_from [] rest)) (words_from ([] ++ encode c) rest)) b))
+    ∙ h )
+
+go_some : (text : List ℕ) (found : List (List ℕ)) (s k c : ℕ) (src rest chars : List ℕ)
+    → drop k text ≡ encode c ++ src → is_break c ≡ false → WordsSoFar text found (Some s) k (c ∷ rest) chars
+    → WordsSoFar text found (Some s) (k + length (encode c)) rest chars
+go_some text found s k c src rest chars e b h =
+  ( grind (h.0)
+  , h.1
+  , ap (λ l. found ++ words_from l rest) (between_step text s k (encode c) src (grind (h.0)) (boundary_at text k c src e).0 e)
+    ∙ ap (λ l. found ++ l)
+        (sym (ap (λ x. cond x (flush (between text s k) (words_from [] rest)) (words_from (between text s k ++ encode c) rest)) b))
+    ∙ h.2 )
+
+wsf_at : (text : List ℕ) (f f' : List (List ℕ)) (o o' : Option ℕ) (k k' : ℕ) (rest chars : List ℕ)
+    → f ≡ f' → o ≡ o' → k ≡ k' → WordsSoFar text f o k rest chars → WordsSoFar text f' o' k' rest chars
+wsf_at text f f' o o' k k' rest chars ef eo ek h =
+  subst (λ g. WordsSoFar text g o' k' rest chars) ef
+    (subst (λ p. WordsSoFar text f p k' rest chars) eo (subst (λ m. WordsSoFar text f o m rest chars) ek h))
+
+none_of : (o : Option ℕ) → elim o [ | Some _ ↦ false | None ↦ true ] ≡ true → o ≡ None
+none_of None _ = refl
+none_of (Some _) e = absurd (grind only e)
+
+some_of_false : (o : Option ℕ) → elim o [ | Some _ ↦ false | None ↦ true ] ≡ false → (s : ℕ) × (o ≡ Some s)
+some_of_false None e = absurd (grind only e)
+some_of_false (Some s) _ = (s, refl)
+
+pub plan-query_words-loop-at-init {𝓁} : plan-query_words-loop-at-init-goal {𝓁}
+plan-query_words-loop-at-init known =
+  let ci = known.char_indices.ensures.value in
+  let Q = known.args.query.now in
+  ( ci.0 ∙ ap (λ m. drop m Q) (sym ci.1)
+  , grind (ci.0, ci.1)
+  , λ chars rest sp sr.
+      let same = spells_same rest chars Q (subst (Spells rest) ci.0 sr) sp in
+      ap (λ ws. map (λ (w : _). w.now) ws ++ words_from [] rest) known.new-words.ensures.value ∙ ap (words_from []) same )
+
+pub plan-query_words-loop-at-preserved {𝓁} : plan-query_words-loop-at-preserved-goal {𝓁}
+plan-query_words-loop-at-preserved known =
+  let Q = known.args.query.now in
+  let O = known.loop-at.at-iterator in
+  let N = known.borrow-next.new in
+  let inv = known.loop-at.invariant in
+  let it = known.in-Some.field-0 in
+  let st = (subst (λ r. Lifted YieldsFirstIndexed O r N) known.in-Some.is known.next.ensures.value).lower in
+  let c = it.1 in
+  let k = O.count in
+  let n = length (encode c) in
+  let e : drop k Q ≡ encode c ++ N.source = sym inv.0 ∙ st.0.1 in
+  let fits = (boundary_at Q k c N.source e).0 in
+  let cnt : N.count ≡ k + n = grind (st.2) in
+  let found = map (λ (w : _). w.now) known.loop-at.words in
+  let brk : known.is_word_break.result ≡ is_break c = known.is_word_break.ensures.value in
+  ( sym (ap (λ m. drop m Q) cnt ∙ drop_add k n Q ∙ ap (drop n) e ∙ drop_left (encode c) N.source)
+  , grind (inv.1, cnt, ap length st.0.1, length-append (encode c) N.source)
+  , λ chars rest sp sr.
+      let ih = inv.2 chars (c ∷ rest) sp (subst (Spells (c ∷ rest)) (sym st.0.1) (spells_cons c rest N.source st.0.0 sr)) in
+      elim known.if-is_word_break.branch [
+        | inl way ↦
+            let b : is_break c ≡ true = sym brk ∙ way.if-is_word_break.is in
+            elim way.after-match-start.branch [
+              | inl w ↦
+                  let s = w.in-Some-start.field-0 in
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) w.in-Some-start.is ih in
+                  elim w.after-match-get.branch [
+                    | inl g ↦
+                        let word = g.in-Some-get.field-0 in
+                        let gets = subst (λ r. Gets (IsRange Q s it.0) (λ (part : _). part.now ≡ between Q s it.0) r)
+                          g.in-Some-get.is w.get.ensures.value in
+                        let words : map (λ (v : _). v.now) known.if-is_word_break.words ≡ found ++ [ between Q s k ] =
+                          ap (map (λ (v : _). v.now)) (way.words-is ∙ w.words-is ∙ g.words-is ∙ g.push.ensures.value)
+                          ∙ map_snoc (λ (v : _). v.now) known.loop-at.words word
+                          ∙ ap (λ x. found ++ [ x ]) (gets.1 ∙ ap (between Q s) st.1) in
+                        wsf_at Q _ _ _ _ _ _ rest chars (sym words) (sym way.start-is) refl
+                          (break_some Q found s k N.count c rest chars fits b ih')
+                    | inr g ↦
+                        let gets = subst (λ r. Gets (IsRange Q s it.0) (λ (part : _). part.now ≡ between Q s it.0) r)
+                          g.in-None-get.is w.get.ensures.value in
+                        absurd (gets (grind (ih'.0, st.1), ih'.1, subst (IsBoundary Q) (sym st.1) (boundary_at Q k c N.source e)))
+                  ]
+              | inr w ↦
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) w.in-None.is ih in
+                  wsf_at Q _ _ _ _ _ _ rest chars (ap (map (λ (v : _). v.now)) (sym (way.words-is ∙ w.words-is)))
+                    (sym way.start-is) refl (break_none Q found k N.count c rest chars b ih')
+            ]
+        | inr way ↦
+            let b : is_break c ≡ false = sym brk ∙ way.if-is_word_break.is in
+            let same_words = ap (map (λ (v : _). v.now)) (sym way.words-is) in
+            elim way.if-is_none.branch [
+              | inl w ↦
+                  let is_none = none_of known.loop-at.start (sym way.is_none.ensures.value ∙ w.if-is_none.is) in
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) is_none ih in
+                  wsf_at Q _ _ _ _ _ _ rest chars same_words
+                    (ap Some (sym st.1) ∙ sym w.start-is ∙ sym way.start-is) (sym cnt)
+                    (go_none Q found k c N.source rest chars e b ih')
+              | inr w ↦
+                  let (s, is_some) = some_of_false known.loop-at.start (sym way.is_none.ensures.value ∙ w.if-is_none.is) in
+                  let ih' = subst (λ o. WordsSoFar Q found o k (c ∷ rest) chars) is_some ih in
+                  wsf_at Q _ _ _ _ _ _ rest chars same_words
+                    (sym is_some ∙ sym w.start-is ∙ sym way.start-is) (sym cnt)
+                    (go_some Q found s k c N.source rest chars e b ih')
+            ]
+      ] )
+
+pub plan-query_words-returns-clause-words {𝓁} : plan-query_words-returns-clause-words-goal {𝓁}
+plan-query_words-returns-clause-words known = λ chars sp.
+  let Q = known.args.query.now in
+  let O = known.loop-at.at-iterator in
+  let inv = known.loop-at.invariant in
+  let st = (subst (λ r. Lifted YieldsFirstIndexed O r known.borrow-next.new) known.in-None-next.is known.next.ensures.value).lower in
+  let empty : O.source ≡ [] = st.0.2 in
+  let ih = inv.2 chars [] sp (subst (Spells []) (sym empty) (tt, refl)) in
+  let found = map (λ (w : _). w.now) known.loop-at.words in
+  let whole : O.count ≡ length Q = grind (inv.1, empty) in
+  elim known.after-match-start-2.branch [
+    | inl w ↦
+        let s = w.in-Some-start-2.field-0 in
+        let ih' = subst (λ o. WordsSoFar Q found o O.count [] chars) w.in-Some-start-2.is ih in
+        elim w.after-match-get-in-Some.branch [
+          | inl g ↦
+              let word = g.in-Some-get-2.field-0 in
+              let gets = subst (λ r. Gets (IsBoundary Q s) (λ (part : _). part.now ≡ drop s Q) r)
+                g.in-Some-get-2.is w.get-in-Some.ensures.value in
+              let run : between Q s O.count ≡ word.now =
+                ap (drop s) (take_of_length-le Q (grind (whole))) ∙ sym gets.1 in
+              let full : 0 < length (between Q s O.count) =
+                grind (ih'.0, whole, length-drop s (take O.count Q), length-take_of_le O.count Q (grind (whole))) in
+              ap (map (λ (v : _). v.now)) (w.words-is ∙ g.words-is ∙ g.push-in-Some.ensures.value)
+              ∙ map_snoc (λ (v : _). v.now) known.loop-at.words word
+              ∙ ap (λ x. found ++ [ x ]) (sym run)
+              ∙ ap (λ l. found ++ l) (sym (flush_full (between Q s O.count) [] full))
+              ∙ ih'.2
+          | inr g ↦
+              let gets = subst (λ r. Gets (IsBoundary Q s) (λ (part : _). part.now ≡ drop s Q) r)
+                g.in-None-get-2.is w.get-in-Some.ensures.value in
+              absurd (gets ih'.1)
+        ]
+    | inr w ↦
+        let ih' = subst (λ o. WordsSoFar Q found o O.count [] chars) w.in-None-start.is ih in
+        ap (map (λ (v : _). v.now)) w.words-is ∙ sym (append-nil found) ∙ ih'
+  ]

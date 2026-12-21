@@ -8,14 +8,15 @@ from Rattle.exo_text_rt.crate.given use
     run-impl-Table-find-given, run-check_data-given, run-encode_run-given, run-parse_run-given, run-merge_runs-given,
     verify-split_lines-given, verify-count_lines-given, verify-terms_matching-given,
     verify-match_by_line-given, current-parse_current-given, current-run_file_digits-given,
-    digits-read_number-given, trigram-impl-TrigramQuery-literal_folded-given, fold-fold_str-given, plan-plan-given, trigram-impl-TrigramQuery-limited-given,
+    digits-read_number-given, trigram-impl-TrigramQuery-literal_folded-given, fold-fold_str-given, plan-plan-given, plan-query_words-given, trigram-impl-TrigramQuery-limited-given,
     trigram-impl-TrigramQuery-terms_at-size-type, trigram-impl-TrigramQuery-well_formed_at-size-type,
     trigram-impl-TrigramQuery-accepts_at-size-type, trigram-impl-TrigramQuery-accepts_at-given, trigram-from_set-given, trigram-impl-TrigramQuery-and-given, trigram-impl-TrigramQuery-or-given, rank-corpus_of-given, rank-file_weight-given, rank-rank-given,
     plan-impl-Parser-class-given, plan-impl-Parser-repetition-given, plan-impl-Parser-escape-given,
     store-impl-Stack-S-new-given, store-run_file_name-given
 from Rattle.exo_text_rt.specs.Text use newlines, last_from, FoldsChars
 use Rattle.exo_text_rt.specs.Plan as ptwin
-from Rattle.core.specs.Text.Utf8 use encode_all
+from Rattle.core.specs.Text.Utf8 use IsUtf8, encode_all
+from std.List use map
 from Rattle.exo_text_rt.specs.Store use decimal, ascii
 from Rattle.exo_text_rt.types use current-CURRENT_MAGIC
 from Rattle.exo_text_rt.specs.Digits use run_value, run_len
@@ -219,10 +220,21 @@ digits-read_number = record {
   loop-at-measure = λ now. length now.chars - now.at;
 }
 
--- The words so far and their folds: a text that holds all those folds holds every part.
+-- What is left of the text after the bytes read, and the words found in those.
+abbrev pub plan-query_words {𝓁} : plan-query_words-given {𝓁, _}
+plan-query_words = record {
+  loop-at = λ now. (now.at-iterator.source ≡ drop now.at-iterator.count now.args.query.now)
+    × (now.at-iterator.count + length now.at-iterator.source ≡ length now.args.query.now)
+    × ((chars rest : List ℕ) → ptwin.Spells chars now.args.query.now → ptwin.Spells rest now.at-iterator.source
+        → ptwin.WordsSoFar now.args.query.now (map (λ (w : _). w.now) now.words) now.start now.at-iterator.count rest chars);
+}
+
+-- The words so far, which come before those left, and their folds: a text that holds
+-- all those folds holds every part.
 abbrev pub plan-plan {𝓁} : plan-plan-given {𝓁, _}
 plan-plan = record {
   loop-word = λ now. (words : List (List ℕ)) × (folds : List (List ℕ)) × ptwin.FoldEach words folds
+    × (map (λ (w : _). w.now) now.word-iterator-initial ≡ words ++ map (λ (w : _). w.now) now.word-iterator)
     × ((text : List ℕ) → ptwin.OccursAll text folds → ptwin.every text now.parts);
 }
 
