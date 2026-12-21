@@ -1,0 +1,388 @@
+//! The rules of a tool call that its JSON Schema cannot state: a port of
+//! `exo_mcp::rules`. They run on the arguments as the caller gave them, after the
+//! schema passed and before any default is applied, and read nothing else.
+
+use crate::doc::{Doc, Node, has_byte, push_u64, round_to_double};
+use crate::error::ToolError;
+
+/// The most segments of a `PathGlob` a tool takes.
+pub const PATH_GLOB_MAX_SEGMENTS: usize = 64;
+
+/// Checks the rules of `tool` on `given` (the node `at` of `doc`), which passed the
+/// tool's schema. A tool with no rule passes.
+pub fn check(tool: &str, doc: &Doc, at: usize) -> Result<(), ToolError> {
+    if tool == "read" {
+        return read(doc, at);
+    }
+    if tool == "symbol" {
+        path_glob(doc, at)?;
+        return symbol(doc, at);
+    }
+    if tool == "history" {
+        path_glob(doc, at)?;
+        return history(doc, at);
+    }
+    if tool == "links" {
+        return links(doc, at);
+    }
+    if tool == "note_append" {
+        return note_append(doc, at);
+    }
+    if tool == "search" {
+        return path_glob(doc, at);
+    }
+    Ok(())
+}
+
+/// The number of segments of a `PathGlob`: empty segments and `.` are not counted.
+pub fn path_glob_segments(pattern: &str) -> usize {
+    let bytes = pattern.as_bytes();
+    let mut count: usize = 0;
+    // The current segment: where it starts, and whether it is empty or `.`.
+    let mut start: usize = 0;
+    for i in 0..bytes.len() + 1 {
+        let at_end = i >= bytes.len();
+        let slash = match bytes.get(i) {
+            Some(b) => *b == b'/',
+            None => false,
+        };
+        if at_end || slash {
+            let len = i.saturating_sub(start);
+            let dot = len == 1 && match bytes.get(start) {
+                Some(b) => *b == b'.',
+                None => false,
+            };
+            if len > 0 && !dot {
+                count = count.saturating_add(1);
+            }
+            start = i.saturating_add(1);
+        }
+    }
+    count
+}
+
+/// `path` as a `PathGlob` of at most [`PATH_GLOB_MAX_SEGMENTS`] segments.
+fn path_glob(doc: &Doc, at: usize) -> Result<(), ToolError> {
+    let glob = match doc.str_of(at, "path") {
+        Some(glob) => glob,
+        None => return Ok(()),
+    };
+    let segments = path_glob_segments(glob);
+    if segments > PATH_GLOB_MAX_SEGMENTS {
+        let mut why = String::from("a path glob has at most 64 segments, and this one has ");
+        push_u64(&mut why, segments as u64);
+        return Err(ToolError::invalid("path", why.as_str()));
+    }
+    Ok(())
+}
+
+fn op(doc: &Doc, at: usize) -> &str {
+    match doc.str_of(at, "op") {
+        Some(op) => op,
+        None => "",
+    }
+}
+
+/// Fails naming `key` when it was given.
+fn none_of(doc: &Doc, at: usize, key: &str, why: &str) -> Result<(), ToolError> {
+    if doc.has(at, key) {
+        return Err(ToolError::invalid(key, why));
+    }
+    Ok(())
+}
+
+/// Fails when `key` was given with anything but the integer `default`. An integer
+/// and a float never compare equal, so `1.0` is not `1`.
+fn only_default_int(doc: &Doc, at: usize, key: &str, default: u64, why: &str) -> Result<(), ToolError> {
+    match doc.get(at, key) {
+        Some(value) => match doc.node(value) {
+            Some(Node::Pos(n)) => {
+                if *n == default {
+                    Ok(())
+                } else {
+                    Err(ToolError::invalid(key, why))
+                }
+            }
+            _ => Err(ToolError::invalid(key, why)),
+        },
+        None => Ok(()),
+    }
+}
+
+/// Fails when `key` was given with anything but the string `default`.
+fn only_default_str(doc: &Doc, at: usize, key: &str, default: &str, why: &str) -> Result<(), ToolError> {
+    match doc.get(at, key) {
+        Some(value) => match doc.as_str(value) {
+            Some(text) => {
+                if text == default {
+                    Ok(())
+                } else {
+                    Err(ToolError::invalid(key, why))
+                }
+            }
+            None => Err(ToolError::invalid(key, why)),
+        },
+        None => Ok(()),
+    }
+}
+
+/// `repo` as exactly one repository id with no `*`, for an `op` that reads one file.
+fn one_repo(doc: &Doc, at: usize, what: &str) -> Result<(), ToolError> {
+    let repos = match doc.get(at, "repo") {
+        Some(repo) => match doc.items(repo) {
+            Some(items) => items,
+            None => {
+                let mut why = String::from(what);
+                why.push_str(" needs one repository id");
+                return Err(ToolError::invalid("repo", why.as_str()));
+            }
+        },
+        None => {
+            let mut why = String::from(what);
+            why.push_str(" needs one repository id");
+            return Err(ToolError::invalid("repo", why.as_str()));
+        }
+    };
+    let one = if repos.len() == 1 {
+        match repos.get(0) {
+            Some(first) => match doc.as_str(*first) {
+                Some(id) => !has_byte(id, b'*'),
+                None => false,
+            },
+            None => false,
+        }
+    } else {
+        false
+    };
+    if !one {
+        let mut why = String::from(what);
+        why.push_str(" reads one file: give exactly one repository id, without '*'");
+        return Err(ToolError::invalid("repo", why.as_str()));
+    }
+    Ok(())
+}
+
+/// A JSON number as the integer that `as_f64` would give for it, when that is an
+/// integer: an integer rounded to a double, or a float with no fraction. `None` when
+/// it is 2^64 or more, and for anything else.
+fn as_double_integer(doc: &Doc, at: Option<&usize>) -> Option<u64> {
+    let index = match at {
+        Some(index) => *index,
+        None => return Some(0),
+    };
+    match doc.node(index) {
+        Some(Node::Pos(n)) => round_to_double(*n),
+        Some(Node::Float(bits, _)) => match crate::doc::float_integer(*bits) {
+            Some(n) => {
+                if n < 0 {
+                    Some(0)
+                } else {
+                    Some(n.unsigned_abs())
+                }
+            }
+            None => Some(0),
+        },
+        _ => Some(0),
+    }
+}
+
+/// A `Lines` value: the schema guarantees two integers of at least 1.
+fn lines(doc: &Doc, at: usize) -> Result<(), ToolError> {
+    let span = match doc.get(at, "lines") {
+        Some(lines) => match doc.items(lines) {
+            Some(items) => items,
+            None => return Ok(()),
+        },
+        None => return Ok(()),
+    };
+    // `None` stands for 2^64, above every other value here.
+    let first = as_double_integer(doc, span.get(0));
+    let last = as_double_integer(doc, span.get(1));
+    let after = match (first, last) {
+        (Some(a), Some(b)) => a > b,
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    if after {
+        return Err(ToolError::invalid("lines", "the first line must not be after the last"));
+    }
+    let wide = match last {
+        Some(b) => b > 0xffff_ffff,
+        None => true,
+    };
+    if wide {
+        return Err(ToolError::invalid("lines", "line numbers must fit 32 bits"));
+    }
+    Ok(())
+}
+
+/// `read`: exactly one target: `anchor`; `repo` with `path`; `repo` with `commit`; or
+/// `note`.
+fn read(doc: &Doc, at: usize) -> Result<(), ToolError> {
+    let mut targets: Vec<&str> = Vec::new();
+    if doc.has(at, "anchor") {
+        targets.push("anchor");
+    }
+    if doc.has(at, "repo") {
+        targets.push("repo");
+    }
+    if doc.has(at, "note") {
+        targets.push("note");
+    }
+    let target: &str = match (targets.get(0), targets.get(1)) {
+        (None, _) => {
+            return Err(ToolError::invalid(
+                "anchor|repo|note",
+                "give exactly one target: anchor; repo with path; repo with commit; or note",
+            ));
+        }
+        (Some(one), None) => *one,
+        (Some(first), Some(second)) => {
+            let mut why = String::from(*first);
+            why.push_str(" and ");
+            why.push_str(*second);
+            why.push_str(" are two targets; give exactly one");
+            return Err(ToolError::invalid(*second, why.as_str()));
+        }
+    };
+    if target != "note" {
+        none_of(doc, at, "vault", "applies to a note target only")?;
+    }
+    if target == "anchor" {
+        let why = "does not apply to an anchor, which names its own file, span and commit";
+        none_of(doc, at, "path", why)?;
+        none_of(doc, at, "symbol", why)?;
+        none_of(doc, at, "commit", why)?;
+        none_of(doc, at, "ref", why)?;
+        none_of(doc, at, "as_of", why)?;
+    } else if target == "note" {
+        let why = "does not apply to a note";
+        none_of(doc, at, "path", why)?;
+        none_of(doc, at, "symbol", why)?;
+        none_of(doc, at, "commit", why)?;
+        none_of(doc, at, "ref", why)?;
+        none_of(doc, at, "as_of", why)?;
+    } else {
+        if !doc.has(at, "path") && !doc.has(at, "commit") {
+            return Err(ToolError::invalid(
+                "path|commit",
+                "with repo, give path to read a file or commit to read a diff",
+            ));
+        }
+        if doc.has(at, "commit") {
+            let why = "does not apply to a commit's diff; with commit, only path narrows it";
+            none_of(doc, at, "symbol", why)?;
+            none_of(doc, at, "ref", why)?;
+            none_of(doc, at, "as_of", why)?;
+        }
+    }
+    lines(doc, at)
+}
+
+/// `symbol`: `name` unless `op` is `outline`; `outline` takes one repository and the
+/// path of one file; `depth` belongs to `callers` and `callees`.
+fn symbol(doc: &Doc, at: usize) -> Result<(), ToolError> {
+    let op = op(doc, at);
+    if op == "outline" {
+        one_repo(doc, at, "op outline")?;
+        if !doc.has(at, "path") {
+            return Err(ToolError::invalid("path", "op outline needs the path of one file"));
+        }
+        none_of(doc, at, "name", "does not apply to op outline, which lists every symbol of the file")?;
+    } else if !doc.has(at, "name") {
+        return Err(ToolError::invalid("name", "is required unless op is outline"));
+    }
+    if op != "callers" && op != "callees" {
+        only_default_int(doc, at, "depth", 1, "applies to op callers and op callees only")?;
+    }
+    Ok(())
+}
+
+/// `history`: `symbol` with `log`, `lines` with `blame`, `query` and `mode` with
+/// `pickaxe`, `group_by` with `activity`; `pickaxe` needs `query`, `activity` needs
+/// `group_by`, `blame` needs one repository and one path.
+fn history(doc: &Doc, at: usize) -> Result<(), ToolError> {
+    let op = op(doc, at);
+    if op != "log" {
+        none_of(doc, at, "symbol", "applies to op log only")?;
+    } else if doc.has(at, "symbol") && !doc.has(at, "path") {
+        return Err(ToolError::invalid("path", "symbol is a qualified name inside path: give the path too"));
+    }
+    if op == "blame" {
+        one_repo(doc, at, "op blame")?;
+        if !doc.has(at, "path") {
+            return Err(ToolError::invalid("path", "op blame needs the path of one file"));
+        }
+    } else {
+        none_of(doc, at, "lines", "applies to op blame only")?;
+    }
+    if op == "pickaxe" {
+        if !doc.has(at, "query") {
+            return Err(ToolError::invalid("query", "is required for op pickaxe"));
+        }
+    } else {
+        none_of(doc, at, "query", "applies to op pickaxe only")?;
+        only_default_str(doc, at, "mode", "literal", "applies to op pickaxe only")?;
+    }
+    if op == "activity" {
+        if !doc.has(at, "group_by") {
+            return Err(ToolError::invalid("group_by", "is required for op activity"));
+        }
+    } else {
+        none_of(doc, at, "group_by", "applies to op activity only")?;
+    }
+    lines(doc, at)
+}
+
+/// `links`: exactly one subject: `repo` (optionally with `path` and `symbol`), or `note`
+/// (optionally with `line_id`).
+fn links(doc: &Doc, at: usize) -> Result<(), ToolError> {
+    let repo = doc.has(at, "repo");
+    let note = doc.has(at, "note");
+    if !repo && !note {
+        return Err(ToolError::invalid("repo|note", "give exactly one subject: repo, or note"));
+    }
+    if repo && note {
+        return Err(ToolError::invalid("note", "repo and note are two subjects; give exactly one"));
+    }
+    if repo {
+        none_of(doc, at, "line_id", "applies to a note subject only")?;
+        return none_of(doc, at, "vault", "applies to a note subject only");
+    }
+    none_of(doc, at, "path", "applies to a repo subject only")?;
+    none_of(doc, at, "symbol", "applies to a repo subject only")
+}
+
+/// `note_append`: at least one observation or relation; `title` and `type` only when
+/// creating a note, which is when `expected_checksum` is left out; `effective_to` needs
+/// `effective_from`.
+fn note_append(doc: &Doc, at: usize) -> Result<(), ToolError> {
+    if doc.count(at, "observations").saturating_add(doc.count(at, "relations")) == 0 {
+        return Err(ToolError::invalid("observations|relations", "give at least one observation or relation"));
+    }
+    if doc.has(at, "expected_checksum") {
+        let why = "is for creating a note; expected_checksum says the note already exists";
+        none_of(doc, at, "title", why)?;
+        none_of(doc, at, "type", why)?;
+    }
+    let observations = match doc.get(at, "observations") {
+        Some(list) => match doc.items(list) {
+            Some(items) => items,
+            None => return Ok(()),
+        },
+        None => return Ok(()),
+    };
+    for i in 0..observations.len() {
+        let observation = match observations.get(i) {
+            Some(observation) => *observation,
+            None => continue,
+        };
+        if doc.has(observation, "effective_to") && !doc.has(observation, "effective_from") {
+            let mut field = String::from("observations[");
+            push_u64(&mut field, i as u64);
+            field.push_str("].effective_to");
+            return Err(ToolError::invalid(field.as_str(), "needs effective_from"));
+        }
+    }
+    Ok(())
+}

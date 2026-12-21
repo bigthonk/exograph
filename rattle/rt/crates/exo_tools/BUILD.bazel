@@ -1,0 +1,43 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of //rust/crates/exo_tools (issue #10). The crate is called
+# exo_tools_rt so that its differential tests can link the Rust-dialect twin beside it.
+# `bazel build //rt/crates/exo_tools` follows this alias.
+alias(
+    name = "exo_tools",
+    actual = ":exo_tools_rt",
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "exo_tools_rt",
+    # The differential corpus is constant arrays of `&str` (src/differential.rt), which
+    # Rattle's REFERENCE.md says need const_eval.
+    const_eval = True,
+    deps = [
+        "@rattle//library/std",
+        # The shell of lib.rt: exo_json values to and from the arena, exo_mcp's error
+        # type at the seam, and exo_hash for the digests of a cursor's scope. Confined
+        # code can't call a crate whose root is a .rs file, so those functions are
+        # #[unconfined]; the handlers' stages 1 and 3 call none of them.
+        "//rust/crates/exo_hash",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_mcp",
+    ],
+    # The differential tests (src/differential.rt) run the twin, exo_mcp's validation
+    # and exo_cli's answer cut on the same inputs, on a root exo_config reads.
+    test_deps = [
+        "//rust/crates/exo_cli",
+        "//rust/crates/exo_config",
+        "//rust/crates/exo_git",
+        "//rust/crates/exo_tools",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md).
+rattle_test(
+    name = "exo_tools_rt_test",
+    size = "large",
+    crate = ":exo_tools_rt",
+)

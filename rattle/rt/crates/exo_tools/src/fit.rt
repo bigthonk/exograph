@@ -1,0 +1,393 @@
+//! The byte cap of every answer (contract 3.2, "Cuts"): a port of `exo_cli::fit`,
+//! which the twin's `Tools::run` applies, over this crate's arena.
+//!
+//! [`fit_answer`] expects an answer with its keys sorted, as the twin's does, so that
+//! the walks visit the same members in the same order and pick the same list on a
+//! tie. [`finish`] is what the handlers end with: an answer leaves it as text of at
+//! most [`ANSWER_MAX_BYTES`] bytes, or as an error.
+
+use crate::doc::{Doc, MAX_DEPTH, Node, push_u64};
+use crate::error::{ANSWER_MAX_BYTES, ToolError};
+
+/// What a shortened content string keeps at least, in bytes.
+const CUT_KEEPS: usize = 256;
+
+/// The bytes `"cut":true,` adds to an object.
+const CUT_MARK_BYTES: usize = 11;
+
+/// How many times the last guard cuts a nested list before it gives up.
+const LIST_ROUNDS: usize = 64;
+
+/// The keys whose strings are verbatim content, and so may be shortened.
+fn is_content_key(key: &str) -> bool {
+    key == "text" || key == "body" || key == "signature" || key == "subject"
+}
+
+/// The keys whose strings are locations, ids or cursors, which a client passes back.
+fn is_location_key(key: &str) -> bool {
+    key == "repo"
+        || key == "path"
+        || key == "commit"
+        || key == "symbol"
+        || key == "note"
+        || key == "checksum"
+        || key == "line_id"
+        || key == "vault"
+        || key == "cursor"
+        || key == "id"
+        || key == "write_id"
+        || key == "anchor"
+        || key == "head"
+        || key == "ref"
+        || key == "parents"
+        || key == "stopped_at"
+        || key == "key"
+        || key == "node"
+}
+
+/// Which strings a round of shortening may shorten: those under content keys, or
+/// every string but those under location keys.
+fn under(content_only: bool, key: &str) -> bool {
+    if content_only {
+        is_content_key(key)
+    } else {
+        !is_location_key(key)
+    }
+}
+
+/// Marks an object as cut, keeping its keys sorted.
+fn mark_cut(doc: &mut Doc, at: usize) {
+    let is_object = match doc.node(at) {
+        Some(Node::Obj(_)) => true,
+        _ => false,
+    };
+    if is_object {
+        let flag = doc.push(Node::Bool(true));
+        doc.insert_sorted(at, "cut", flag);
+    }
+}
+
+/// Keeps a sorted answer (the node `root` of `doc`) within `cap` bytes of compact
+/// JSON, and says whether it cut anything: content strings first, then the longest
+/// list of the answer's own fields, then every string but locations, then the
+/// longest nested list, until it fits or nothing more can go.
+pub fn fit_answer(doc: &mut Doc, root: usize, cap: usize) -> bool {
+    let mut cut = shorten_strings(doc, root, cap, true);
+    if doc.text_len(root) <= cap {
+        return cut;
+    }
+    if cut_top_list(doc, root, cap) {
+        cut = true;
+    }
+    if doc.text_len(root) <= cap {
+        return cut;
+    }
+    if shorten_strings(doc, root, cap, false) {
+        cut = true;
+    }
+    for _ in 0..LIST_ROUNDS {
+        if doc.text_len(root) <= cap || !cut_longest_list(doc, root, cap) {
+            break;
+        }
+        cut = true;
+    }
+    cut
+}
+
+/// What shortening every string longer than `keep` to `keep` bytes saves.
+fn saves(lens: &Vec<usize>, keep: usize) -> usize {
+    let mut total: usize = 0;
+    for n in lens.iter() {
+        if *n > keep {
+            total = total.saturating_add((*n - keep).saturating_sub(CUT_MARK_BYTES));
+        }
+    }
+    total
+}
+
+fn shorten_strings(doc: &mut Doc, root: usize, cap: usize, content_only: bool) -> bool {
+    let mut cut = false;
+    // Escapes make the JSON longer than the strings, so it may take a few rounds.
+    for _ in 0..4 {
+        let size = doc.text_len(root);
+        if size <= cap {
+            return cut;
+        }
+        let mut lens: Vec<usize> = Vec::new();
+        string_lens(doc, root, false, content_only, &mut lens, 0);
+        let mut longest: usize = 0;
+        for n in lens.iter() {
+            if *n > longest {
+                longest = *n;
+            }
+        }
+        if lens.is_empty() || longest <= CUT_KEEPS {
+            break;
+        }
+        let over = size - cap;
+        // The longest length to keep that saves enough, or the floor.
+        let mut lo = CUT_KEEPS;
+        let mut hi = longest;
+        if saves(&lens, lo) < over {
+            hi = lo;
+        }
+        for _ in 0..70 {
+            if lo >= hi {
+                break;
+            }
+            let gap = hi - lo;
+            let mid = lo.saturating_add(gap / 2 + gap % 2);
+            if saves(&lens, mid) >= over {
+                lo = mid;
+            } else {
+                hi = mid.saturating_sub(1);
+            }
+        }
+        shorten(doc, root, lo, false, content_only, 0);
+        cut = true;
+    }
+    cut
+}
+
+/// Drops items from the end of the list at `list`, keeping one, until `over` bytes
+/// are gone.
+fn drop_tail(doc: &mut Doc, list: usize, over: usize) {
+    let mut items: Vec<usize> = match doc.node(list) {
+        Some(Node::Arr(items)) => items.clone(),
+        _ => return,
+    };
+    let mut over = over;
+    for _ in 0..items.len() {
+        if over == 0 || items.len() <= 1 {
+            break;
+        }
+        let gone = match items.pop() {
+            Some(item) => doc.text_len(item).saturating_add(1),
+            None => 0,
+        };
+        over = over.saturating_sub(gone);
+    }
+    match doc.nodes.get_mut(list) {
+        Some(node) => *node = Node::Arr(items),
+        None => {}
+    }
+}
+
+/// The longest list of the answer's own fields loses items from its end, keeping one,
+/// and the answer gets `"cut": true`. False when no such list has two items.
+fn cut_top_list(doc: &mut Doc, root: usize, cap: usize) -> bool {
+    let size = doc.text_len(root);
+    let members: Vec<(String, usize)> = match doc.node(root) {
+        Some(Node::Obj(members)) => members.clone(),
+        _ => return false,
+    };
+    let mut longest: Option<(usize, usize)> = None;
+    for member in members.iter() {
+        let count = match doc.node(member.1) {
+            Some(Node::Arr(items)) => items.len(),
+            _ => 0,
+        };
+        if count > 1 {
+            let len = doc.text_len(member.1);
+            // The last of equals, as `max_by_key` picks.
+            let better = match &longest {
+                Some((best, _)) => len >= *best,
+                None => true,
+            };
+            if better {
+                longest = Some((len, member.1));
+            }
+        }
+    }
+    let list = match longest {
+        Some((_, list)) => list,
+        None => return false,
+    };
+    drop_tail(doc, list, size.saturating_add(CUT_MARK_BYTES).saturating_sub(cap));
+    mark_cut(doc, root);
+    true
+}
+
+/// The biggest list found so far: its size, the list and the value that holds it.
+#[derive(Drop, Clone, Copy)]
+struct Best {
+    size: usize,
+    list: usize,
+    holder: usize,
+}
+
+/// The longest list with more than one item anywhere below the answer, by its bytes
+/// of JSON, loses items from its end, keeping one; the value that holds it and the
+/// answer get `"cut": true`. False when there is no such list.
+fn cut_longest_list(doc: &mut Doc, root: usize, cap: usize) -> bool {
+    let size = doc.text_len(root);
+    let mut best: Option<Best> = None;
+    longest_list(doc, root, root, false, &mut best, 0);
+    let found = match best {
+        Some(found) => found,
+        None => return false,
+    };
+    drop_tail(doc, found.list, size.saturating_add(2 * CUT_MARK_BYTES).saturating_sub(cap));
+    mark_cut(doc, found.holder);
+    mark_cut(doc, root);
+    true
+}
+
+/// Walks the value `at` (held by `holder`; `nested` is false for the answer itself)
+/// and keeps in `best` the biggest list with more than one item. Returns the bytes of
+/// the value as compact JSON, near enough to compare lists.
+fn longest_list(doc: &Doc, at: usize, holder: usize, nested: bool, best: &mut Option<Best>, depth: usize) -> usize {
+    if depth >= MAX_DEPTH {
+        return doc.text_len(at);
+    }
+    match doc.node(at) {
+        Some(Node::Obj(members)) => {
+            let mut size: usize = 2usize.saturating_add(members.len().saturating_sub(1));
+            for member in members.iter() {
+                let inner = longest_list(doc, member.1, at, true, best, depth + 1);
+                size = size.saturating_add(member.0.len()).saturating_add(3).saturating_add(inner);
+            }
+            size
+        }
+        Some(Node::Arr(items)) => {
+            let mut size: usize = 2usize.saturating_add(items.len().saturating_sub(1));
+            for item in items.iter() {
+                size = size.saturating_add(longest_list(doc, *item, at, true, best, depth + 1));
+            }
+            if items.len() > 1 && nested {
+                let better = match best {
+                    Some(b) => size > b.size,
+                    None => true,
+                };
+                if better {
+                    *best = Some(Best { size, list: at, holder });
+                }
+            }
+            size
+        }
+        _ => doc.text_len(at),
+    }
+}
+
+/// The byte lengths of the strings under `at` that a round shortens.
+fn string_lens(doc: &Doc, at: usize, wanted: bool, content_only: bool, out: &mut Vec<usize>, depth: usize) {
+    if depth >= MAX_DEPTH {
+        return;
+    }
+    match doc.node(at) {
+        Some(Node::Obj(members)) => {
+            for member in members.iter() {
+                string_lens(doc, member.1, under(content_only, member.0.as_str()), content_only, out, depth + 1);
+            }
+        }
+        Some(Node::Arr(items)) => {
+            for item in items.iter() {
+                string_lens(doc, *item, wanted, content_only, out, depth + 1);
+            }
+        }
+        Some(Node::Str(text)) => {
+            if wanted {
+                out.push(text.len());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Shortens the strings under `at` that a round shortens to at most `keep` bytes, on
+/// a character boundary. Each object that held one gets `"cut": true`; returns
+/// whether a string was shortened that no object below has flagged yet.
+fn shorten(doc: &mut Doc, at: usize, keep: usize, wanted: bool, content_only: bool, depth: usize) -> bool {
+    if depth >= MAX_DEPTH {
+        return false;
+    }
+    let node = match doc.node(at) {
+        Some(node) => node.clone(),
+        None => return false,
+    };
+    match node {
+        Node::Obj(members) => {
+            let mut any = false;
+            for member in members.iter() {
+                if shorten(doc, member.1, keep, under(content_only, member.0.as_str()), content_only, depth + 1) {
+                    any = true;
+                }
+            }
+            if any {
+                mark_cut(doc, at);
+            }
+            false
+        }
+        Node::Arr(items) => {
+            let mut any = false;
+            for item in items.iter() {
+                if shorten(doc, *item, keep, wanted, content_only, depth + 1) {
+                    any = true;
+                }
+            }
+            any
+        }
+        Node::Str(text) => {
+            if wanted && text.len() > keep {
+                let mut cut_at = keep;
+                // A character has at most four bytes.
+                for _ in 0..4 {
+                    if cut_at > 0 && !text.is_char_boundary(cut_at) {
+                        cut_at -= 1;
+                    }
+                }
+                let mut shorter = text;
+                if shorter.is_char_boundary(cut_at) {
+                    shorter.truncate(cut_at);
+                }
+                match doc.nodes.get_mut(at) {
+                    Some(slot) => *slot = Node::Str(shorter),
+                    None => {}
+                }
+                true
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// [`fit_answer`] at the contract's cap, then the check of what is left: `Err` holds
+/// the size of an answer that is over even with its text and lists cut.
+pub fn fit_or_size(doc: &mut Doc, root: usize) -> Result<(), usize> {
+    fit_answer(doc, root, ANSWER_MAX_BYTES);
+    let size = doc.text_len(root);
+    if size > ANSWER_MAX_BYTES {
+        Err(size)
+    } else {
+        Ok(())
+    }
+}
+
+/// The last step of every handler: the answer (the node `root` of `doc`, keys sorted)
+/// cut to the cap and printed. An answer that leaves here is at most
+/// [`ANSWER_MAX_BYTES`] bytes of JSON; one that cannot be cut that far is the twin's
+/// `invalid_argument` on `arguments`.
+pub fn finish(doc: &mut Doc, root: usize) -> Result<String, ToolError>
+    ensures bounded { (text : List ℕ) → result ≡ Ok text → length text ≤ 262144 }
+{
+    match fit_or_size(doc, root) {
+        Ok(()) => {}
+        Err(size) => return Err(too_big(size)),
+    }
+    let text = doc.to_text(root);
+    if text.len() > ANSWER_MAX_BYTES {
+        return Err(too_big(text.len()));
+    }
+    Ok(text)
+}
+
+fn too_big(size: usize) -> ToolError {
+    let mut why = String::from("the answer is ");
+    push_u64(&mut why, size as u64);
+    why.push_str(
+        " bytes of JSON even with its text and lists cut, more than the 262144 an answer holds; ask for less: a narrower range, a smaller limit, or verbosity concise",
+    );
+    ToolError::invalid("arguments", why.as_str())
+}

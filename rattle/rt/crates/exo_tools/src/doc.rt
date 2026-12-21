@@ -1,0 +1,634 @@
+//! A JSON value as the handlers read and write it: an arena of nodes, so that no
+//! type here is recursive and every value can be dropped in total code.
+//!
+//! A container holds the indices of its members. Nothing checks that an index is in
+//! range or that the nodes form a tree: a lookup that misses answers `None`, and every
+//! walk is bounded by a depth, so a malformed arena can make a wrong answer but never
+//! a panic or a loop. The shell (`lib.rt`) builds arenas from `exo_json` values, with
+//! each member pushed before its container.
+
+/// The deepest a walk goes. Deeper nodes are not visited.
+pub const MAX_DEPTH: usize = 128;
+
+/// One JSON value. A float keeps its bits and the text `exo_json` prints for it, so
+/// that printing needs no float formatting here.
+#[derive(Drop, Clone)]
+pub enum Node {
+    Null,
+    Bool(bool),
+    /// An integer from 0 to `u64::MAX`.
+    Pos(u64),
+    /// An integer below 0.
+    Neg(i64),
+    /// A finite float: its IEEE 754 bits and its JSON text.
+    Float(u64, String),
+    Str(String),
+    Arr(Vec<usize>),
+    /// Members in order; keys are unique.
+    Obj(Vec<(String, usize)>),
+}
+
+#[derive(Drop, Clone)]
+pub struct Doc {
+    pub nodes: Vec<Node>,
+}
+
+impl Doc {
+    pub fn new() -> Doc {
+        Doc { nodes: Vec::new() }
+    }
+
+    /// Adds a node and returns its index.
+    pub fn push(&mut self, node: Node) -> usize {
+        let at = self.nodes.len();
+        self.nodes.push(node);
+        at
+    }
+
+    pub fn node(&self, at: usize) -> Option<&Node> {
+        self.nodes.get(at)
+    }
+
+    /// The member `key` of the object at `at`.
+    pub fn get(&self, at: usize, key: &str) -> Option<usize> {
+        match self.nodes.get(at) {
+            Some(Node::Obj(members)) => find_key(members, key),
+            _ => None,
+        }
+    }
+
+    /// Whether the object at `at` has the member `key`.
+    pub fn has(&self, at: usize, key: &str) -> bool {
+        match self.get(at, key) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    pub fn as_str(&self, at: usize) -> Option<&str> {
+        match self.nodes.get(at) {
+            Some(Node::Str(text)) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    /// The string member `key` of the object at `at`.
+    pub fn str_of(&self, at: usize, key: &str) -> Option<&str> {
+        match self.get(at, key) {
+            Some(member) => self.as_str(member),
+            None => None,
+        }
+    }
+
+    pub fn as_bool(&self, at: usize) -> Option<bool> {
+        match self.nodes.get(at) {
+            Some(Node::Bool(flag)) => Some(*flag),
+            _ => None,
+        }
+    }
+
+    /// The integer at `at`, if it is one and is not negative (`exo_json`'s `as_u64`).
+    pub fn as_u64(&self, at: usize) -> Option<u64> {
+        match self.nodes.get(at) {
+            Some(Node::Pos(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    /// The members of the array at `at`.
+    pub fn items(&self, at: usize) -> Option<&Vec<usize>> {
+        match self.nodes.get(at) {
+            Some(Node::Arr(items)) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// The number of items of the array member `key`, 0 when it is no array.
+    pub fn count(&self, at: usize, key: &str) -> usize {
+        match self.get(at, key) {
+            Some(member) => match self.items(member) {
+                Some(items) => items.len(),
+                None => 0,
+            },
+            None => 0,
+        }
+    }
+
+    /// Sets or adds the member `key` of the object at `at`, keeping the keys sorted when
+    /// they were (exo_json's `insert` followed by `sort_keys`).
+    pub fn insert_sorted(&mut self, at: usize, key: &str, value: usize) {
+        match self.nodes.get_mut(at) {
+            Some(Node::Obj(members)) => {
+                let mut found: Option<usize> = None;
+                for i in 0..members.len() {
+                    match members.get(i) {
+                        Some(member) => {
+                            if member.0.as_str() == key {
+                                found = Some(i);
+                                break;
+                            }
+                        }
+                        None => {}
+                    }
+                }
+                match found {
+                    Some(i) => match members.get_mut(i) {
+                        Some(member) => member.1 = value,
+                        None => {}
+                    },
+                    None => {
+                        members.push((String::from(key), value));
+                        sort_members(members);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Compact JSON of the value at `at`, as `exo_json::to_string` prints it.
+    pub fn to_text(&self, at: usize) -> String {
+        let mut out = String::new();
+        write_at(self, at, 0, false, &mut out);
+        out
+    }
+
+    /// Compact JSON with the keys of every object in byte order (exo_mcp's
+    /// `canonical_json`): equal values give the same text.
+    pub fn canonical_text(&self, at: usize) -> String {
+        let mut out = String::new();
+        write_at(self, at, 0, true, &mut out);
+        out
+    }
+
+    /// The number of bytes `to_text` gives, without building the text.
+    pub fn text_len(&self, at: usize) -> usize {
+        len_at(self, at, 0)
+    }
+
+    /// A copy of the value at `at` in `self` appended to `out`, with its index there.
+    pub fn copy_into(&self, at: usize, out: &mut Doc) -> usize {
+        copy_at(self, at, out, 0)
+    }
+}
+
+/// The index of `key` among `members`.
+pub fn find_key(members: &Vec<(String, usize)>, key: &str) -> Option<usize> {
+    for member in members.iter() {
+        if member.0.as_str() == key {
+            return Some(member.1);
+        }
+    }
+    None
+}
+
+/// Whether `a` sorts before `b` byte by byte, as `str`'s `Ord` does.
+pub fn bytes_lt(a: &[u8], b: &[u8]) -> bool {
+    let n = if a.len() < b.len() { a.len() } else { b.len() };
+    for i in 0..n {
+        match (a.get(i), b.get(i)) {
+            (Some(x), Some(y)) => {
+                if *x != *y {
+                    return *x < *y;
+                }
+            }
+            _ => {}
+        }
+    }
+    a.len() < b.len()
+}
+
+/// Sorts members by key. Keys of an object are unique, so this is the order of
+/// `exo_json`'s `sort_keys`.
+pub fn sort_members(members: &mut Vec<(String, usize)>) {
+    members.sort_unstable();
+}
+
+/// Sorts strings byte by byte.
+pub fn sort_strings(items: &mut Vec<String>) {
+    items.sort_unstable();
+}
+
+fn write_at(doc: &Doc, at: usize, depth: usize, sorted: bool, out: &mut String) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    match doc.nodes.get(at) {
+        None => out.push_str("null"),
+        Some(Node::Null) => out.push_str("null"),
+        Some(Node::Bool(flag)) => {
+            if *flag {
+                out.push_str("true");
+            } else {
+                out.push_str("false");
+            }
+        }
+        Some(Node::Pos(n)) => push_u64(out, *n),
+        Some(Node::Neg(n)) => {
+            out.push('-');
+            push_u64(out, n.unsigned_abs());
+        }
+        Some(Node::Float(_, text)) => out.push_str(text.as_str()),
+        Some(Node::Str(text)) => write_escaped(out, text.as_str()),
+        Some(Node::Arr(items)) => {
+            out.push('[');
+            let mut first = true;
+            for item in items.iter() {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                write_at(doc, *item, depth + 1, sorted, out);
+            }
+            out.push(']');
+        }
+        Some(Node::Obj(members)) => {
+            out.push('{');
+            let mut order = members.clone();
+            if sorted {
+                sort_members(&mut order);
+            }
+            let mut first = true;
+            for member in order.iter() {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                write_escaped(out, member.0.as_str());
+                out.push(':');
+                write_at(doc, member.1, depth + 1, sorted, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn len_at(doc: &Doc, at: usize, depth: usize) -> usize {
+    if depth > MAX_DEPTH {
+        return 0;
+    }
+    match doc.nodes.get(at) {
+        None => 4,
+        Some(Node::Null) => 4,
+        Some(Node::Bool(flag)) => {
+            if *flag {
+                4
+            } else {
+                5
+            }
+        }
+        Some(Node::Pos(n)) => digits(*n),
+        Some(Node::Neg(n)) => digits(n.unsigned_abs()).saturating_add(1),
+        Some(Node::Float(_, text)) => text.len(),
+        Some(Node::Str(text)) => escaped_len(text.as_str()),
+        Some(Node::Arr(items)) => {
+            let mut total: usize = 2;
+            let mut first = true;
+            for item in items.iter() {
+                if !first {
+                    total = total.saturating_add(1);
+                }
+                first = false;
+                total = total.saturating_add(len_at(doc, *item, depth + 1));
+            }
+            total
+        }
+        Some(Node::Obj(members)) => {
+            let mut total: usize = 2;
+            let mut first = true;
+            for member in members.iter() {
+                if !first {
+                    total = total.saturating_add(1);
+                }
+                first = false;
+                total = total.saturating_add(escaped_len(member.0.as_str())).saturating_add(1);
+                total = total.saturating_add(len_at(doc, member.1, depth + 1));
+            }
+            total
+        }
+    }
+}
+
+fn copy_at(doc: &Doc, at: usize, out: &mut Doc, depth: usize) -> usize {
+    if depth > MAX_DEPTH {
+        return out.push(Node::Null);
+    }
+    match doc.nodes.get(at) {
+        None => out.push(Node::Null),
+        Some(Node::Arr(items)) => {
+            let mut copied = Vec::new();
+            for item in items.iter() {
+                copied.push(copy_at(doc, *item, out, depth + 1));
+            }
+            out.push(Node::Arr(copied))
+        }
+        Some(Node::Obj(members)) => {
+            let mut copied = Vec::new();
+            for member in members.iter() {
+                let value = copy_at(doc, member.1, out, depth + 1);
+                copied.push((member.0.clone(), value));
+            }
+            out.push(Node::Obj(copied))
+        }
+        Some(scalar) => {
+            let node = scalar.clone();
+            out.push(node)
+        }
+    }
+}
+
+/// The number of decimal digits of `n`.
+pub fn digits(n: u64) -> usize {
+    for i in 1..20usize {
+        if n < pow10(i) {
+            return i;
+        }
+    }
+    20
+}
+
+/// 10^k for k up to 19, and 10^19 above.
+pub fn pow10(k: usize) -> u64
+    ensures { 1 ≤ result }
+{
+    match k {
+        0 => 1,
+        1 => 10,
+        2 => 100,
+        3 => 1_000,
+        4 => 10_000,
+        5 => 100_000,
+        6 => 1_000_000,
+        7 => 10_000_000,
+        8 => 100_000_000,
+        9 => 1_000_000_000,
+        10 => 10_000_000_000,
+        11 => 100_000_000_000,
+        12 => 1_000_000_000_000,
+        13 => 10_000_000_000_000,
+        14 => 100_000_000_000_000,
+        15 => 1_000_000_000_000_000,
+        16 => 10_000_000_000_000_000,
+        17 => 100_000_000_000_000_000,
+        18 => 1_000_000_000_000_000_000,
+        _ => 10_000_000_000_000_000_000,
+    }
+}
+
+/// Appends `n` in decimal.
+pub fn push_u64(out: &mut String, n: u64) {
+    let count = digits(n);
+    for i in 0..20usize {
+        let k = 19 - i;
+        if k < count {
+            let digit = (n / pow10(k)) % 10;
+            out.push(digit_char(digit as u8));
+        }
+    }
+}
+
+/// Appends `n` in decimal, with a `-` when it is negative.
+pub fn push_i64(out: &mut String, n: i64) {
+    if n < 0 {
+        out.push('-');
+    }
+    push_u64(out, n.unsigned_abs());
+}
+
+fn digit_char(digit: u8) -> char {
+    match digit {
+        0 => '0',
+        1 => '1',
+        2 => '2',
+        3 => '3',
+        4 => '4',
+        5 => '5',
+        6 => '6',
+        7 => '7',
+        8 => '8',
+        _ => '9',
+    }
+}
+
+/// Appends `text` as a JSON string, as `exo_json` prints one: `"`, `\` and the
+/// characters below U+0020 are escaped, and nothing else.
+pub fn write_escaped(out: &mut String, text: &str) {
+    out.push('"');
+    for character in text.chars() {
+        let code = character as u32;
+        if code == 0x22 || code == 0x5c || code < 0x20 {
+            write_escape(out, code);
+        } else {
+            out.push(character);
+        }
+    }
+    out.push('"');
+}
+
+/// The bytes `write_escaped` gives for `text`.
+pub fn escaped_len(text: &str) -> usize {
+    let mut total: usize = 2;
+    for &byte in text.as_bytes() {
+        let add: usize = if byte == 0x22 || byte == 0x5c || byte == 0x08 || byte == 0x09 || byte == 0x0a
+            || byte == 0x0c || byte == 0x0d
+        {
+            2
+        } else if byte < 0x20 {
+            6
+        } else {
+            1
+        };
+        total = total.saturating_add(add);
+    }
+    total
+}
+
+fn write_escape(out: &mut String, code: u32) {
+    if code == 0x22 {
+        out.push_str("\\\"");
+    } else if code == 0x5c {
+        out.push_str("\\\\");
+    } else if code == 0x08 {
+        out.push_str("\\b");
+    } else if code == 0x09 {
+        out.push_str("\\t");
+    } else if code == 0x0a {
+        out.push_str("\\n");
+    } else if code == 0x0c {
+        out.push_str("\\f");
+    } else if code == 0x0d {
+        out.push_str("\\r");
+    } else {
+        out.push_str("\\u00");
+        out.push(hex_char(code / 16));
+        out.push(hex_char(code % 16));
+    }
+}
+
+/// The lower-case hex digit of `nibble % 16`.
+pub fn hex_char(nibble: u32) -> char {
+    match nibble % 16 {
+        0 => '0',
+        1 => '1',
+        2 => '2',
+        3 => '3',
+        4 => '4',
+        5 => '5',
+        6 => '6',
+        7 => '7',
+        8 => '8',
+        9 => '9',
+        10 => 'a',
+        11 => 'b',
+        12 => 'c',
+        13 => 'd',
+        14 => 'e',
+        _ => 'f',
+    }
+}
+
+/// The number of characters of a UTF-8 text: the bytes that do not continue a
+/// character (JSON Schema counts characters, as `chars().count()` does).
+pub fn char_count(text: &str) -> u64 {
+    let mut count: u64 = 0;
+    for &byte in text.as_bytes() {
+        if byte & 0xc0 != 0x80 {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+/// Whether `s` holds `needle` as a byte.
+pub fn has_byte(s: &str, needle: u8) -> bool {
+    for &byte in s.as_bytes() {
+        if byte == needle {
+            return true;
+        }
+    }
+    false
+}
+
+/// The integer a JSON number is as JSON Schema reads one (exo_mcp's `as_integer`): an
+/// integer literal that fits `i64`, or a float with no fraction whose magnitude is at
+/// most 2^53. `None` otherwise, and for anything that is no number.
+pub fn as_integer(node: &Node) -> Option<i64> {
+    match node {
+        Node::Pos(n) => {
+            if *n <= 0x7fff_ffff_ffff_ffff {
+                Some(*n as i64)
+            } else {
+                None
+            }
+        }
+        Node::Neg(n) => Some(*n),
+        Node::Float(bits, _) => float_integer(*bits),
+        _ => None,
+    }
+}
+
+/// Whether the node is a JSON number.
+pub fn is_number(node: &Node) -> bool {
+    match node {
+        Node::Pos(_) => true,
+        Node::Neg(_) => true,
+        Node::Float(_, _) => true,
+        _ => false,
+    }
+}
+
+/// The integer value of the double with bits `bits`, when it has no fraction and its
+/// magnitude is at most 2^53; read from the bits, with no float arithmetic.
+pub fn float_integer(bits: u64) -> Option<i64> {
+    let negative = bits >> 63 == 1;
+    let exponent = (bits >> 52) & 0x7ff;
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    if exponent == 0x7ff {
+        return None;
+    }
+    if exponent == 0 {
+        // Zero, or a subnormal, which has a fraction.
+        if fraction == 0 {
+            return Some(0);
+        }
+        return None;
+    }
+    // The value is (2^52 + fraction) * 2^(exponent - 1075).
+    let mantissa: u64 = fraction | 0x0010_0000_0000_0000;
+    let magnitude: u64 = if exponent >= 1075 {
+        let shift = exponent - 1075;
+        // 2^53 is the largest magnitude taken: mantissa < 2^53, so at most one doubling.
+        if shift > 1 {
+            return None;
+        }
+        if shift == 1 {
+            if mantissa != 0x0010_0000_0000_0000 {
+                return None;
+            }
+            0x0020_0000_0000_0000
+        } else {
+            mantissa
+        }
+    } else {
+        let shift = 1075 - exponent;
+        if shift >= 64 {
+            return None;
+        }
+        let kept = mantissa >> shift;
+        if kept << shift != mantissa {
+            return None;
+        }
+        kept
+    };
+    if magnitude > 0x0020_0000_0000_0000 {
+        return None;
+    }
+    let value = magnitude as i64;
+    if negative {
+        Some(0 - value)
+    } else {
+        Some(value)
+    }
+}
+
+/// `n` rounded to the nearest double (ties to even), as `n as f64` does, given as the
+/// integer it then is; `None` when that is 2^64, which no `u64` holds.
+pub fn round_to_double(n: u64) -> Option<u64> {
+    if n < 0x0020_0000_0000_0000 {
+        return Some(n);
+    }
+    // The bits below the 53 a double keeps: n < 2^64 has at most 11 of them.
+    let shift: u32 = if n >= 1u64 << 63 {
+        11
+    } else if n >= 1u64 << 62 {
+        10
+    } else if n >= 1u64 << 61 {
+        9
+    } else if n >= 1u64 << 60 {
+        8
+    } else if n >= 1u64 << 59 {
+        7
+    } else if n >= 1u64 << 58 {
+        6
+    } else if n >= 1u64 << 57 {
+        5
+    } else if n >= 1u64 << 56 {
+        4
+    } else if n >= 1u64 << 55 {
+        3
+    } else if n >= 1u64 << 54 {
+        2
+    } else {
+        1
+    };
+    let base = (n >> shift) << shift;
+    let unit: u64 = 1u64 << shift;
+    let half = unit >> 1;
+    let low = n.wrapping_sub(base);
+    let up = low > half || (low == half && (n >> shift) & 1 == 1);
+    if up {
+        base.checked_add(unit)
+    } else {
+        Some(base)
+    }
+}

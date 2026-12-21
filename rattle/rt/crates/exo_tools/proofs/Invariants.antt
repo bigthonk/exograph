@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌+◌, ◌*◌
+use Rattle.exo_tools_rt.crate.given as given
+
+-- Walks of a document go one level deeper at each call and stop past MAX_DEPTH (128).
+abbrev pub doc-write_at-size {𝓁} : given.doc-write_at-size-type {𝓁}
+doc-write_at-size doc at depth sorted out = 129 - depth
+
+abbrev pub doc-len_at-size {𝓁} : given.doc-len_at-size-type {𝓁}
+doc-len_at-size doc at depth = 129 - depth
+
+abbrev pub doc-copy_at-size {𝓁} : given.doc-copy_at-size-type {𝓁}
+doc-copy_at-size doc at out depth = 129 - depth
+
+-- The schema walk goes one level deeper through walk_array or walk_object, and stops
+-- past MAX_SCHEMA_DEPTH (32).
+abbrev pub schema-walk-size {𝓁} : given.schema-walk-size-type {𝓁}
+schema-walk-size cat s doc v path depth out = 2 * (33 - depth) + 1
+
+abbrev pub schema-walk_array-size {𝓁} : given.schema-walk_array-size-type {𝓁}
+schema-walk_array-size cat node doc v field depth out = 2 * (33 - depth)
+
+abbrev pub schema-walk_object-size {𝓁} : given.schema-walk_object-size-type {𝓁}
+schema-walk_object-size cat node doc v path field depth out = 2 * (33 - depth)
+
+-- The walks of fit stop at MAX_DEPTH (128).
+abbrev pub fit-longest_list-size {𝓁} : given.fit-longest_list-size-type {𝓁}
+fit-longest_list-size doc at holder nested best depth = 128 - depth
+
+abbrev pub fit-string_lens-size {𝓁} : given.fit-string_lens-size-type {𝓁}
+fit-string_lens-size doc at wanted content_only out depth = 128 - depth
+
+abbrev pub fit-shorten-size {𝓁} : given.fit-shorten-size-type {𝓁}
+fit-shorten-size doc at keep wanted content_only depth = 128 - depth
+
+abbrev pub sort_all-size {𝓁} : given.sort_all-size-type {𝓁}
+sort_all-size doc at depth = 128 - depth

@@ -1,0 +1,595 @@
+//! Differential tests: the native handlers and the Rust-dialect twin give the same
+//! answers on the same inputs.
+//!
+//! The corpus is generated: for each tool, a few valid calls, each changed at one
+//! member to every value of a list of hostile and borderline values, and then at two
+//! members at a time. Each call goes through both pipelines:
+//!
+//! - the twin's: `exo_mcp`'s schema validation and rules, as `exo_mcp::session::run_tool`
+//!   runs them, then the twin's `exo_tools::Tools::run` on a root on disk;
+//! - the native one: [`crate::run`], whose executor is the same twin `Tools::run`.
+//!
+//! and the two answers (or errors) must print alike. The schema walk alone is also
+//! compared with `exo_mcp`'s on every call, and the answer cut with `exo_cli::fit`.
+
+#![dialect(Rust)]
+
+use crate::doc::Doc;
+use crate::tests::doc_of;
+use exo_json::{Map, Value};
+
+const CONFIG: &str = r#"schema       = 2
+organisation = "alex"
+
+[[repo]]
+url = "https://example.test/acme/absent.git"
+id  = "example.test/acme/absent"
+
+[[repo]]
+url  = "https://example.test/acme/tiny.git"
+id   = "example.test/acme/tiny"
+refs = ["HEAD", "feature"]
+
+[people.alex]
+
+[people.blake]
+"#;
+
+const NOTE: &str = "---\ntitle: Ledger\ntype: decision\n---\n# Ledger\n\n- [decision] The ledger is append-only. #design\n";
+
+/// Valid calls of each tool, the starting points of the corpus.
+const BASES: [(&str, &str); 19] = [
+    ("status", r#"{}"#),
+    ("status", r#"{"repo":["example.test/*"],"verbosity":"detailed"}"#),
+    ("search", r#"{"query":"ledger"}"#),
+    ("search", r#"{"query":"x","scope":["notes","commits"],"since":"2024-01-01","author":{"person":"alex"}}"#),
+    ("read", r#"{"note":"person/alex/decisions/ledger.md"}"#),
+    ("read", r#"{"repo":"example.test/acme/tiny","path":"src/lib.rs","lines":[1,2]}"#),
+    ("read", r#"{"repo":"example.test/acme/tiny","commit":"abcdef1"}"#),
+    ("read", r#"{"anchor":"code://example.test/acme/tiny/src/lib.rs@abcdef1"}"#),
+    ("symbol", r#"{"op":"definitions","name":"add"}"#),
+    ("symbol", r#"{"op":"outline","repo":["example.test/acme/tiny"],"path":"src/lib.rs"}"#),
+    ("map", r#"{}"#),
+    ("history", r#"{"op":"log"}"#),
+    ("history", r#"{"op":"blame","repo":["example.test/acme/tiny"],"path":"src/lib.rs","lines":[1,3]}"#),
+    ("history", r#"{"op":"pickaxe","query":"add","mode":"regex"}"#),
+    ("history", r#"{"op":"activity","group_by":"month"}"#),
+    ("links", r#"{"repo":"example.test/acme/tiny","path":"src/lib.rs"}"#),
+    ("links", r#"{"note":"person/alex/decisions/ledger.md","line_id":"0123456789ab"}"#),
+    (
+        "note_append",
+        r#"{"note":"person/alex/decisions/ledger.md","expected_checksum":"sha256:0000000000000000000000000000000000000000000000000000000000000000","observations":[{"category":"decision","text":"t","provenance":"stated","sources":[{"title":"s","at":"m12"}]}]}"#,
+    ),
+    ("note_append", r#"{"note":"team/x/new.md","title":"New","relations":[{"type":"relates_to","target":"a.md"}]}"#),
+];
+
+/// Values every member is tried with.
+const VALUES: [&str; 54] = [
+    "null", "true", "false", "0", "1", "2", "5", "6", "-1", "1.5", "20.0", "1e2", "-0.0", "200", "201", "199", "2000",
+    "2001", "20000", "20001", "9007199254740993", "18446744073709551615", "-9223372036854775808", "4294967296",
+    "\"\"", "\"x\"", "\"*\"", "\"a/b\"", "\"org\"", "\"team/a-b\"", "\"team/\"", "\"Team/x\"", "\"0123456789ab\"",
+    "\"0123456789AB\"", "\"0123abcd\"", "\"a.md\"", "\"a.md\\n\"", "\"code://r/p@abcdef1\"", "\"m12\"", "\"p.3\"",
+    "\"2024-01-02\"", "\"2024-1-2\"", "\"anthropic/claude-x:1\"", "\"literal\"", "\"regex\"", "\"words\"", "\"detailed\"",
+    "\"outline\"", "\"callers\"", "\"log\"", "\"é\"", "[]", "{}", "[1]",
+];
+
+/// Values tried for members that hold lists or objects.
+const SHAPES: [&str; 30] = [
+    r#"["a"]"#,
+    r#"["a","a"]"#,
+    r#"["a","b"]"#,
+    r#"["*"]"#,
+    r#"[""]"#,
+    r#"[1,2]"#,
+    r#"[2,1]"#,
+    r#"[1,1]"#,
+    r#"[0,3]"#,
+    r#"[1,4294967296]"#,
+    r#"[1.0,3.0]"#,
+    r#"[1,2,3]"#,
+    r#"["code"]"#,
+    r#"["notes","code","code"]"#,
+    r#"["commits","diffs"]"#,
+    r#"["route"]"#,
+    r#"["anchor","evidence"]"#,
+    r#"["function","fn"]"#,
+    r#"{"person":"alex"}"#,
+    r#"{"id":"0123abcd"}"#,
+    r#"{"principal":"p"}"#,
+    r#"{"kind":"robot"}"#,
+    r#"{"kind":"ai","agent":"a"}"#,
+    r#"{"zz":"1"}"#,
+    r#"[{"category":"c","text":"t","provenance":"hunch"}]"#,
+    r#"[{"category":"C","text":"t","provenance":"hunch"}]"#,
+    r#"[{"category":"c","text":"t","provenance":"stated","effective_to":"2024"}]"#,
+    r#"[{"category":"c","text":"t","provenance":"stated","sources":[{"title":"a"},{"title":"a"}]}]"#,
+    r#"[{"type":"rel","target":"x.md"}]"#,
+    r#"[{"type":"Rel","target":""}]"#,
+];
+
+/// Members tried on every tool, whether or not its schema has them.
+const KEYS: [&str; 48] = [
+    "query", "mode", "scope", "case_sensitive", "repo", "vault", "ref", "path", "lang", "kind", "author", "since",
+    "until", "as_of", "group_by", "limit", "cursor", "verbosity", "anchor", "symbol", "commit", "note", "lines",
+    "max_lines", "op", "name", "depth", "node", "budget_tokens", "first_parent", "line_id", "direction",
+    "expected_checksum", "type", "title", "observations", "relations", "model", "unknown", "category", "text",
+    "provenance", "sources", "unsourced", "date", "effective_from", "effective_to", "target",
+];
+
+/// The twin's pipeline up to the tool: what `exo_mcp::session::run_tool` checks.
+#[unconfined]
+#[partial]
+fn twin_validate(catalog: &exo_mcp::Catalog, tool: &str, args: &Map) -> Result<Map, exo_mcp::ToolError> {
+    let validated = catalog.validate_arguments(tool, &Value::Object(args.clone()))?;
+    let Value::Object(validated) = validated else {
+        return Err(exo_mcp::ToolError::internal("validated arguments are not an object"));
+    };
+    exo_mcp::rules::check(tool, args)?;
+    Ok(validated)
+}
+
+/// The text of an outcome, for comparing.
+#[unconfined]
+#[partial]
+fn outcome_text(outcome: &Result<Value, exo_mcp::ToolError>) -> String {
+    match outcome {
+        Ok(value) => {
+            let mut sorted = value.clone();
+            sorted.sort_all_keys();
+            exo_json::to_string(&sorted)
+        }
+        Err(e) => exo_json::to_string(&e.to_json()),
+    }
+}
+
+/// A root on disk: the config (no mirror is fetched) and a vault of one note.
+#[unconfined]
+#[partial]
+fn root(what: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-{}-{what}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("vaults/person/alex/decisions")).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    std::fs::write(dir.join("vaults/person/alex/decisions/ledger.md"), NOTE).unwrap();
+    dir
+}
+
+/// The twin's tools of one session, as the executor of the native pipeline.
+struct Twin<'a> {
+    tools: &'a mut exo_tools::Tools,
+    root: &'a std::path::Path,
+    config: &'a exo_config::Config,
+}
+
+impl<'a> crate::Executor for Twin<'a> {
+    #[unconfined]
+    #[partial]
+    fn execute(
+        &mut self,
+        tool: &str,
+        validated: &Map,
+        given: &Map,
+        _request: &crate::request::Request,
+    ) -> Result<Value, exo_mcp::ToolError> {
+        match self.tools.run(tool, validated, given, None, None, self.root, self.config) {
+            Some(result) => result,
+            None => Err(exo_mcp::ToolError::internal("the twin has no such tool")),
+        }
+    }
+}
+
+/// The corpus: every base, changed at one member, then at two.
+/// The member names of an object answer, in order.
+#[unconfined]
+#[partial]
+fn keys_of(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(map) = v.as_object() {
+        for key in map.keys() {
+            out.push(key.to_string());
+        }
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn corpus() -> Vec<(String, Map)> {
+    let mut calls: Vec<(String, Map)> = Vec::new();
+    let mut values: Vec<&str> = Vec::new();
+    for v in VALUES {
+        values.push(v);
+    }
+    for v in SHAPES {
+        values.push(v);
+    }
+    let mut keys: Vec<&str> = Vec::new();
+    for k in KEYS {
+        keys.push(k);
+    }
+    for (tool, text) in BASES {
+        let base = match exo_json::parse(text).unwrap() {
+            Value::Object(map) => map,
+            _ => unreachable!(),
+        };
+        calls.push((tool.to_string(), base.clone()));
+        for key in &keys {
+            let mut gone = base.clone();
+            if gone.remove(key).is_some() {
+                calls.push((tool.to_string(), gone));
+            }
+            for value in &values {
+                let mut changed = base.clone();
+                changed.insert(*key, exo_json::parse(value).unwrap());
+                calls.push((tool.to_string(), changed));
+            }
+        }
+    }
+    // Two members at a time, chosen by a fixed sequence.
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = |n: usize| -> usize {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % (n as u64)) as usize
+    };
+    for _ in 0..6000 {
+        let (tool, text) = BASES[next(BASES.len())];
+        let mut changed = match exo_json::parse(text).unwrap() {
+            Value::Object(map) => map,
+            _ => unreachable!(),
+        };
+        for _ in 0..2 {
+            let key = keys[next(keys.len())];
+            let value = values[next(values.len())];
+            changed.insert(key, exo_json::parse(value).unwrap());
+        }
+        calls.push((tool.to_string(), changed));
+    }
+    calls
+}
+
+#[unconfined]
+#[partial]
+fn strip(value: &Value, members: bool) -> Value {
+    // `members` says `value` is a `properties` object, whose keys are member names
+    // (a member may be called `title`) and not annotations.
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (key, child) in map.entries() {
+                if !members && (key == "description" || key == "title" || key == "$comment") {
+                    continue;
+                }
+                out.insert(key.clone(), strip(child, !members && key == "properties"));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => {
+            let mut out = Vec::new();
+            for item in items {
+                out.push(strip(item, false));
+            }
+            Value::Array(out)
+        }
+        other => other.clone(),
+    }
+}
+#[unconfined]
+#[partial]
+fn strings(items: &[String]) -> Value {
+    let mut out = Vec::new();
+    for item in items {
+        out.push(Value::from(item.as_str()));
+    }
+    Value::Array(out)
+}
+
+#[unconfined]
+#[partial]
+fn render(cat: &crate::schema::Catalog, s: usize) -> Value {
+    use crate::schema::{Dflt, Ty};
+    let node = &cat.nodes[s];
+    let mut out = Map::new();
+    match node.ty {
+        Ty::Any => {}
+        Ty::Str => {
+            out.insert("type", "string");
+        }
+        Ty::Int => {
+            out.insert("type", "integer");
+        }
+        Ty::Bool => {
+            out.insert("type", "boolean");
+        }
+        Ty::Arr => {
+            out.insert("type", "array");
+        }
+        Ty::Obj => {
+            out.insert("type", "object");
+        }
+    }
+    if let Some(n) = node.min_len {
+        out.insert("minLength", n);
+    }
+    if let Some(n) = node.max_len {
+        out.insert("maxLength", n);
+    }
+    if node.pattern != crate::schema::Pat::Nothing {
+        out.insert("pattern", crate::schema::pattern_text(node.pattern));
+    }
+    if let Some(n) = node.minimum {
+        out.insert("minimum", n);
+    }
+    if let Some(n) = node.maximum {
+        out.insert("maximum", n);
+    }
+    if let Some(n) = node.min_items {
+        out.insert("minItems", n);
+    }
+    if let Some(n) = node.max_items {
+        out.insert("maxItems", n);
+    }
+    if node.unique {
+        out.insert("uniqueItems", true);
+    }
+    if let Some(items) = node.items {
+        out.insert("items", render(cat, items));
+    }
+    if !node.props.is_empty() || node.ty == Ty::Obj {
+        let mut props = Map::new();
+        for (name, child) in &node.props {
+            props.insert(name.clone(), render(cat, *child));
+        }
+        if !node.props.is_empty() {
+            out.insert("properties", Value::Object(props));
+        }
+    }
+    if !node.required.is_empty() {
+        out.insert("required", strings(&node.required));
+    }
+    if node.closed {
+        out.insert("additionalProperties", false);
+    }
+    if let Some(n) = node.min_props {
+        out.insert("minProperties", n);
+    }
+    if !node.choices.is_empty() {
+        out.insert("enum", strings(&node.choices));
+    }
+    match &node.default {
+        Dflt::Nothing => {}
+        Dflt::Str(s) => {
+            out.insert("default", s.as_str());
+        }
+        Dflt::Int(n) => {
+            out.insert("default", *n);
+        }
+        Dflt::Bool(b) => {
+            out.insert("default", *b);
+        }
+        Dflt::Strs(items) => {
+            out.insert("default", strings(items));
+        }
+    }
+    Value::Object(out)
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_catalog_is_the_contract() {
+    // The native catalog, printed back as JSON Schema, is exo_mcp's inlined schema of
+    // each tool without its annotations.
+    let ours = crate::catalog::catalog();
+    let theirs = exo_mcp::Catalog::contract().unwrap();
+    assert_eq!(ours.tools.len(), theirs.defs().len());
+    for def in theirs.defs() {
+        let s = ours.tool(&def.name).expect("tool in the native catalog");
+        let mut expected = strip(&def.input_schema, false);
+        expected.sort_all_keys();
+        let mut got = render(&ours, s);
+        got.sort_all_keys();
+        assert_eq!(exo_json::to_string(&got), exo_json::to_string(&expected), "{}", def.name);
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn validation_agrees_with_exo_mcp_on_the_corpus() {
+    let ours = crate::catalog::catalog();
+    let theirs = exo_mcp::Catalog::contract().unwrap();
+    let mut accepted = 0usize;
+    let mut refused = 0usize;
+    for (tool, args) in corpus() {
+        let twin = twin_validate(&theirs, &tool, &args);
+        let mut given = Doc::new();
+        let given_at = crate::from_map(&args, &mut given);
+        let mut out = Doc::new();
+        let schema = ours.tool(&tool).unwrap();
+        let walked = crate::schema::walk(&ours, schema, &given, given_at, "", 0, &mut out);
+        let native = match walked {
+            Ok(at) => match crate::rules::check(&tool, &given, given_at) {
+                Ok(()) => Ok(crate::to_value(&out, at, 0)),
+                Err(e) => Err(crate::to_mcp(&e)),
+            },
+            Err(e) => Err(crate::to_mcp(&e)),
+        };
+        let twin_text = match &twin {
+            Ok(map) => exo_json::to_string(&Value::Object(map.clone())),
+            Err(e) => exo_json::to_string(&e.to_json()),
+        };
+        let native_text = match &native {
+            Ok(value) => exo_json::to_string(value),
+            Err(e) => exo_json::to_string(&e.to_json()),
+        };
+        assert_eq!(native_text, twin_text, "{tool} {}", exo_json::to_string(&Value::Object(args.clone())));
+        if twin.is_ok() {
+            accepted += 1;
+        } else {
+            refused += 1;
+        }
+    }
+    assert!(accepted > 1000 && refused > 1000, "accepted {accepted}, refused {refused}");
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn every_call_answers_as_the_twin_answers() {
+    let dir = root("front");
+    let config = exo_config::Config::parse(CONFIG).unwrap();
+    let theirs = exo_mcp::Catalog::contract().unwrap();
+    let ours = crate::catalog::catalog();
+    let mut twin_tools = exo_tools::Tools::new();
+    let mut native_tools = exo_tools::Tools::new();
+    let mut compared = 0usize;
+    for (tool, args) in corpus() {
+        // note_append writes, and its answer holds the session's random id: it is
+        // compared until the twin would write, which is where every refusal is.
+        let twin = match twin_validate(&theirs, &tool, &args) {
+            Ok(validated) => {
+                if tool == "note_append" {
+                    continue;
+                }
+                match twin_tools.run(&tool, &validated, &args, None, None, &dir, &config) {
+                    Some(result) => result,
+                    None => Err(exo_mcp::ToolError::internal("the twin has no such tool")),
+                }
+            }
+            Err(e) => Err(e),
+        };
+        let mut executor = Twin { tools: &mut native_tools, root: &dir, config: &config };
+        let native = crate::run(&mut executor, &ours, &tool, &args).unwrap();
+        let (twin_text, native_text) = (outcome_text(&twin), outcome_text(&native));
+        if tool == "status" && twin.is_ok() && native.is_ok() {
+            // The answer names the session; everything else is compared through the
+            // keys it has.
+            assert_eq!(keys_of(twin.as_ref().unwrap()), keys_of(native.as_ref().unwrap()));
+            continue;
+        }
+        assert_eq!(native_text, twin_text, "{tool} {}", exo_json::to_string(&Value::Object(args.clone())));
+        compared += 1;
+    }
+    assert!(compared > 5000, "compared {compared}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn note_append_refuses_as_the_twin_refuses() {
+    // Both pipelines on their own copy of the root, so that a write by one is not seen
+    // by the other; answers are compared when either refuses.
+    let twin_dir = root("append-twin");
+    let native_dir = root("append-native");
+    let config = exo_config::Config::parse(CONFIG).unwrap();
+    let theirs = exo_mcp::Catalog::contract().unwrap();
+    let ours = crate::catalog::catalog();
+    let mut twin_tools = exo_tools::Tools::new();
+    let mut native_tools = exo_tools::Tools::new();
+    let mut refused = 0usize;
+    for (tool, args) in corpus() {
+        if tool != "note_append" {
+            continue;
+        }
+        let twin = match twin_validate(&theirs, &tool, &args) {
+            Ok(validated) => twin_tools.run(&tool, &validated, &args, None, None, &twin_dir, &config).unwrap(),
+            Err(e) => Err(e),
+        };
+        let mut executor = Twin { tools: &mut native_tools, root: &native_dir, config: &config };
+        let native = crate::run(&mut executor, &ours, &tool, &args).unwrap();
+        assert_eq!(twin.is_ok(), native.is_ok(), "{}", exo_json::to_string(&Value::Object(args.clone())));
+        if twin.is_err() {
+            assert_eq!(outcome_text(&native), outcome_text(&twin), "{}", exo_json::to_string(&Value::Object(args.clone())));
+            refused += 1;
+        }
+    }
+    assert!(refused > 500, "refused {refused}");
+    let _ = std::fs::remove_dir_all(&twin_dir);
+    let _ = std::fs::remove_dir_all(&native_dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_answer_cut_agrees_with_exo_cli() {
+    let mut cases: Vec<String> = Vec::new();
+    let big = "y".repeat(300_000);
+    let mid = "z".repeat(90_000);
+    cases.push(format!(r#"{{"hits":[{{"text":"{big}"}},{{"text":"short"}}],"total":2}}"#));
+    cases.push(format!(r#"{{"a":[{{"body":"{mid}"}},{{"body":"{mid}"}},{{"body":"{mid}"}},{{"body":"{mid}"}}],"b":[1,2]}}"#));
+    cases.push(format!(r#"{{"lines":["{mid}","{mid}","{mid}","{mid}"],"path":"p"}}"#));
+    cases.push(format!(r#"{{"x":{{"y":[{{"name":"{mid}","path":"a"}},{{"name":"{mid}","path":"b"}},{{"name":"{mid}","path":"c"}}]}}}}"#));
+    cases.push(format!(r#"{{"path":"{big}"}}"#));
+    cases.push(format!(r#"{{"text":"{}"}}"#, "é".repeat(150_000)));
+    cases.push(format!(r#"{{"text":"{}"}}"#, "\\u0001".repeat(70_000)));
+    let mut many = String::from(r#"{"items":["#);
+    for i in 0..30_000 {
+        if i > 0 {
+            many.push(',');
+        }
+        many.push_str(&format!(r#"{{"id":"{i}","subject":"commit message number {i}"}}"#));
+    }
+    many.push_str("]}");
+    cases.push(many);
+    cases.push(r#"{"small":[1,2,3],"text":"fits"}"#.to_string());
+    for case in &cases {
+        let mut theirs = exo_json::parse(case).unwrap();
+        theirs.sort_all_keys();
+        let twin = exo_cli::fit::fit_or_size(&mut theirs);
+        let (mut doc, root) = doc_of(case);
+        crate::sort_all(&mut doc, root, 0);
+        let native = crate::fit::fit_or_size(&mut doc, root);
+        assert_eq!(native, twin);
+        if twin.is_ok() {
+            assert_eq!(doc.to_text(root), exo_json::to_string(&theirs));
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn an_error_answer_prints_as_exo_mcp_prints_it() {
+    use crate::error::ToolError;
+    let mut errors: Vec<ToolError> = Vec::new();
+    let ours = crate::catalog::catalog();
+    for (tool, args) in corpus() {
+        let mut given = Doc::new();
+        let given_at = crate::from_map(&args, &mut given);
+        if let Some(Err(e)) = crate::handle(&ours, &tool, &given, given_at) {
+            errors.push(e);
+        }
+    }
+    assert!(errors.len() > 1000, "{} errors", errors.len());
+    // Texts past the cap: one byte and multibyte characters at the cut, escapes, and
+    // a field that is long too.
+    let mut long = String::new();
+    for _ in 0..140_000 {
+        long.push_str("a\"");
+    }
+    let mut accents = String::from("x");
+    for _ in 0..140_000 {
+        accents.push('é');
+    }
+    let mut wide = String::from("ab");
+    for _ in 0..70_000 {
+        wide.push('😀');
+    }
+    for message in [long.as_str(), accents.as_str(), wide.as_str()] {
+        errors.push(ToolError::new("internal", message));
+        errors.push(ToolError::invalid("path", message));
+        errors.push(ToolError {
+            code: String::from("invalid_argument"),
+            message: String::from(message),
+            field: Some(String::from(message)),
+        });
+    }
+    for e in &errors {
+        let text = e.to_text();
+        assert!(text.len() <= crate::error::ANSWER_MAX_BYTES);
+        assert_eq!(text, exo_json::to_string(&crate::to_mcp(e).to_json()), "{}", e.code);
+    }
+}

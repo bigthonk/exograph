@@ -1,0 +1,305 @@
+//! Unit tests of the native crate: the twin's tests of what is ported here (cursors,
+//! base64url), and cases for each stage of a handler.
+
+#![dialect(Rust)]
+
+use crate::cursor::*;
+use crate::doc::*;
+use crate::error::ToolError;
+use crate::request::*;
+use crate::*;
+
+#[unconfined]
+#[partial]
+pub fn doc_of(text: &str) -> (Doc, usize) {
+    let value = exo_json::parse(text).unwrap();
+    let mut doc = Doc::new();
+    let at = crate::from_value(&value, &mut doc, 0);
+    (doc, at)
+}
+
+#[unconfined]
+#[partial]
+fn validate(tool: &str, text: &str) -> Result<Validated, ToolError> {
+    let catalog = crate::catalog::catalog();
+    let (doc, at) = doc_of(text);
+    crate::handle(&catalog, tool, &doc, at).unwrap()
+}
+
+#[unconfined]
+#[partial]
+fn refused(tool: &str, text: &str) -> (String, Option<String>) {
+    match validate(tool, text) {
+        Ok(_) => panic!("{tool} {text} was accepted"),
+        Err(e) => (e.message, e.field),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn oid(hex: &str) -> Vec<u8> {
+    exo_git::Oid::from_hex(hex).unwrap().as_bytes().to_vec()
+}
+
+#[unconfined]
+#[partial]
+fn head(repo: &str, ref_name: &str, hex: &str) -> HeadKey {
+    HeadKey { repo: repo.to_string(), ref_name: ref_name.to_string(), commit: oid(hex) }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn doc_prints_as_exo_json_does() {
+    for text in [
+        r#"{"k":"a\"b\n\u0001\u001f","n":42,"m":-7,"f":1.5,"z":[],"o":{},"t":true,"x":null}"#,
+        r#"[1,[2,[3,{"a":[]}]],"é ✓ 𝄞"]"#,
+        r#"{"big":18446744073709551615,"small":-9223372036854775808,"e":1e300,"neg0":-0.0}"#,
+    ] {
+        let value = exo_json::parse(text).unwrap();
+        let (doc, at) = doc_of(text);
+        assert_eq!(doc.to_text(at), exo_json::to_string(&value));
+        assert_eq!(doc.text_len(at), exo_json::to_string(&value).len());
+        let mut sorted = value.clone();
+        sorted.sort_all_keys();
+        assert_eq!(doc.canonical_text(at), exo_json::to_string(&sorted));
+        assert_eq!(crate::to_value(&doc, at, 0), value);
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn integers_of_floats_and_rounding() {
+    assert_eq!(float_integer(20.0f64.to_bits()), Some(20));
+    assert_eq!(float_integer((-3.0f64).to_bits()), Some(-3));
+    assert_eq!(float_integer(0.5f64.to_bits()), None);
+    assert_eq!(float_integer(9007199254740992.0f64.to_bits()), Some(9007199254740992));
+    assert_eq!(float_integer(18014398509481984.0f64.to_bits()), None);
+    assert_eq!(float_integer((-0.0f64).to_bits()), Some(0));
+    assert_eq!(float_integer(f64::MIN_POSITIVE.to_bits()), None);
+    for n in [0u64, 1, 9007199254740993, 9007199254740995, 18446744073709551615, 18446744073709550592, 12345678901234567891] {
+        let rounded = n as f64;
+        let expected = if rounded >= 18446744073709551616.0 { None } else { Some(rounded as u64) };
+        assert_eq!(round_to_double(n), expected, "{n}");
+    }
+    let mut text = String::new();
+    push_i64(&mut text, i64::MIN);
+    assert_eq!(text, "-9223372036854775808");
+    for n in [0u64, 9, 10, 99, 100, 18446744073709551615] {
+        let mut text = String::new();
+        push_u64(&mut text, n);
+        assert_eq!(text, n.to_string());
+        assert_eq!(digits(n), n.to_string().len());
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn base64url_round_trips_and_refuses_what_no_encoding_is() {
+    for len in 0..40usize {
+        let bytes: Vec<u8> = (0..len).map(|i| (i * 37 + len) as u8).collect();
+        let text = base64url_encode(&bytes);
+        assert_eq!(text, exo_tools::cursor::base64url_encode(&bytes));
+        if len == 0 {
+            assert_eq!(base64url_decode(&text), None);
+        } else {
+            assert_eq!(base64url_decode(&text), Some(bytes));
+        }
+    }
+    assert_eq!(base64url_decode("A"), None);
+    assert_eq!(base64url_decode("AB"), None, "spare bits");
+    assert_eq!(base64url_decode("AA=="), None);
+    assert_eq!(base64url_decode("A+"), None);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_reference_reads_this_cursor_the_same() {
+    // Issued by the reference binary for
+    // history {"op":"log","repo":["example.test/acme/tiny"],"limit":2}.
+    let reference = "eyJ2IjoxLCJ0IjoiaGlzdG9yeSIsImEiOiI3YWNlM2FlNWZiZjUxNWI3IiwiaCI6IjllNmNkOWE4YjlkYWEyM2UiLCJvIjoyLCJzIjp7ImMiOiJhYTlmOTJmNGJiMzBlMjBhNDM5OTY1OTE3NjZmNTY0MTViNTMxZTI0IiwiayI6ImFmdGVyIiwiciI6ImV4YW1wbGUudGVzdC9hY21lL3RpbnkifX0";
+    let (args, at) = doc_of(
+        r#"{"limit":2,"mode":"literal","op":"log","repo":["example.test/acme/tiny"],"verbosity":"concise"}"#,
+    );
+    let heads = vec![head("example.test/acme/tiny", "refs/heads/main", "a70eb0895e30dc63b738ec01d29e48dbf32fcd96")];
+    let scope = crate::cursor_scope("history", &args, at, &heads);
+    let position = crate::decode_cursor(&scope, reference).ok().unwrap();
+    assert_eq!(position.offset, 2);
+    assert_eq!(scope.encode(position.offset, &position.doc, position.state), reference);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_cursor_is_checked_against_tool_arguments_and_heads() {
+    let (a, a_at) = doc_of(r#"{"query":"x","limit":5}"#);
+    let main = head("r", "refs/heads/main", "a70eb0895e30dc63b738ec01d29e48dbf32fcd96");
+    let scope = crate::cursor_scope("search", &a, a_at, &vec![main.clone()]);
+    let cursor = scope.encode(7, &Doc::new(), None);
+    assert_eq!(crate::decode_cursor(&scope, &cursor).ok().unwrap().offset, 7);
+    // limit, verbosity and cursor are free.
+    let (b, b_at) = doc_of(r#"{"query":"x","limit":9,"verbosity":"detailed","cursor":"zz"}"#);
+    assert!(crate::decode_cursor(&crate::cursor_scope("search", &b, b_at, &vec![main.clone()]), &cursor).is_ok());
+    let (c, c_at) = doc_of(r#"{"query":"y"}"#);
+    let other = crate::cursor_scope("search", &c, c_at, &vec![main.clone()]);
+    assert_eq!(crate::decode_cursor(&other, &cursor).err().unwrap().field, Some("cursor".to_string()));
+    let tool = crate::cursor_scope("symbol", &a, a_at, &vec![main]);
+    assert_eq!(crate::decode_cursor(&tool, &cursor).err().unwrap().code, "invalid_argument");
+    let moved = head("r", "refs/heads/main", "4ad93fc553d17484346a7de9236846e4933aeb83");
+    let expired = crate::cursor_scope("search", &a, a_at, &vec![moved]);
+    assert_eq!(crate::decode_cursor(&expired, &cursor).err().unwrap().code, "cursor_expired");
+    for bad in ["", "!!!", "e30", "bm90IGpzb24"] {
+        let e = crate::decode_cursor(&scope, bad).err().unwrap();
+        assert_eq!(e.message, "cursor: is not a cursor this server issued", "{bad}");
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_heads_digest_ignores_order_and_repeats() {
+    let a = head("r", "refs/heads/main", "a70eb0895e30dc63b738ec01d29e48dbf32fcd96");
+    let b = head("q", "refs/heads/dev", "4ad93fc553d17484346a7de9236846e4933aeb83");
+    let one = heads_text(&vec![a.clone(), b.clone()]);
+    assert_eq!(one, heads_text(&vec![b.clone(), a.clone(), b.clone()]));
+    let twin = exo_tools::cursor::heads_digest(&[
+        exo_tools::cursor::HeadKey::new("r", "refs/heads/main", exo_git::Oid::from_hex("a70eb0895e30dc63b738ec01d29e48dbf32fcd96").unwrap()),
+        exo_tools::cursor::HeadKey::new("q", "refs/heads/dev", exo_git::Oid::from_hex("4ad93fc553d17484346a7de9236846e4933aeb83").unwrap()),
+    ]);
+    assert_eq!(crate::digest(&one), twin);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn pages_are_slices_and_say_whether_more_follow() {
+    let items: Vec<u32> = (0..10).collect();
+    assert_eq!(crate::page::page(items.clone(), 0, 3), (vec![0, 1, 2], true));
+    assert_eq!(crate::page::page(items.clone(), 8, 3), (vec![8, 9], false));
+    assert_eq!(crate::page::page(items.clone(), 7, 3), (vec![7, 8, 9], false));
+    assert_eq!(crate::page::page(items.clone(), 20, 3), (vec![], false));
+    assert_eq!(crate::page::page(items.clone(), usize::MAX, usize::MAX), (vec![], false));
+    for offset in 0..13usize {
+        for limit in 0..13usize {
+            assert_eq!(
+                crate::page::page(items.clone(), offset, limit),
+                exo_tools::support::page(items.clone(), offset, limit),
+                "{offset} {limit}"
+            );
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_schema_walk_fills_defaults_and_refuses_with_the_first_violation() {
+    let ok = validate("search", r#"{"query":"x","limit":20.0}"#).ok().unwrap();
+    assert_eq!(
+        ok.args.to_text(ok.at),
+        r#"{"case_sensitive":false,"limit":20,"mode":"words","query":"x","scope":["code","notes"],"verbosity":"concise"}"#
+    );
+    assert_eq!(refused("search", r#"{}"#), ("query: is required".to_string(), Some("query".to_string())));
+    assert_eq!(refused("search", r#"{"query":""}"#).0, "query: must not be empty");
+    assert_eq!(refused("search", r#"{"query":"x","limit":0}"#).0, "limit: must be at least 1");
+    assert_eq!(refused("search", r#"{"query":"x","limit":1.5}"#).0, "limit: must be a whole number in range");
+    assert_eq!(refused("search", r#"{"query":"x","limit":"1"}"#).0, "limit: must be an integer");
+    assert_eq!(
+        refused("search", r#"{"query":"x","mode":"fuzzy"}"#).0,
+        r#"mode: must be one of "words", "literal", "regex""#
+    );
+    assert_eq!(refused("search", r#"{"query":"x","repo":["a","b","a"]}"#).0, r#"repo: must not repeat an item: "a""#);
+    assert_eq!(refused("search", r#"{"query":"x","zz":1,"aa":2}"#).1, Some("aa".to_string()));
+    assert_eq!(refused("note_append", r#"{"note":"a.txt"}"#).0, "note: must match the pattern \\.md$");
+    assert_eq!(
+        refused("note_append", r#"{"note":"a.md","observations":[{"category":"c","text":"t","provenance":"stated","effective_to":"2024"}]}"#).1,
+        Some("observations[0].effective_to".to_string())
+    );
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn requests_carry_what_each_tool_reads() {
+    match validate("links", r#"{"note":"a.md","kind":["route","anchor"]}"#) {
+        Err(e) => assert_eq!(
+            e.message,
+            "kind: route edges run between repositories, and the subject is a note: give repo, or ask for kind anchor, relation and evidence"
+        ),
+        Ok(_) => panic!("accepted"),
+    }
+    match validate("links", r#"{"note":"a.md"}"#).ok().unwrap().request {
+        Request::Links(links) => {
+            assert_eq!(links.kinds, vec!["anchor".to_string(), "evidence".to_string(), "relation".to_string()]);
+            assert_eq!(links.page.limit, 20);
+            assert!(links.outgoing && links.incoming);
+        }
+        _ => panic!("not links"),
+    }
+    match validate("history", r#"{"op":"blame","repo":["r"],"path":"p","first_parent":false}"#) {
+        Err(e) => assert_eq!(e.field, Some("first_parent".to_string())),
+        Ok(_) => panic!("accepted"),
+    }
+    match validate("history", r#"{"op":"log","path":"p"}"#).ok().unwrap().request {
+        Request::History(history) => assert!(!history.first_parent),
+        _ => panic!("not history"),
+    }
+    match validate("history", r#"{"op":"log","author":{"id":"0123abcd"}}"#) {
+        Err(e) => assert_eq!(e.field, Some("author.id".to_string())),
+        Ok(_) => panic!("accepted"),
+    }
+    match validate("symbol", r#"{"op":"definitions","name":"f","kind":["fn"]}"#) {
+        Err(e) => assert_eq!(
+            e.message,
+            "kind: \"fn\" is not a symbol kind; the kinds are function, method, class, struct, enum, interface, trait, module, type, const, var, field, macro"
+        ),
+        Ok(_) => panic!("accepted"),
+    }
+    match validate("read", r#"{"repo":"r","path":"p","lines":[3,7],"max_lines":2000}"#).ok().unwrap().request {
+        Request::Read(read) => {
+            assert_eq!(read.max_lines, 2000);
+            assert_eq!((read.lines.unwrap().first, read.lines.unwrap().last), (3, 7));
+        }
+        _ => panic!("not read"),
+    }
+    assert!(crate::handle(&crate::catalog::catalog(), "sync", &Doc::new(), 0).is_none());
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_search_plan_skips_scopes_a_filter_rules_out() {
+    let request = match validate("search", r#"{"query":"x","scope":["diffs","notes","code"],"repo":["r"],"since":"main"}"#)
+        .ok()
+        .unwrap()
+        .request
+    {
+        Request::Search(search) => search,
+        _ => panic!("not search"),
+    };
+    let plan = crate::plan::plan(&request, crate::plan::Dates { since: false, until: false, as_of: false });
+    assert!(!plan.code && !plan.notes && plan.diffs && !plan.commits);
+    let skipped: Vec<(&str, &str)> = plan.skipped.iter().map(|(s, f)| (s.name(), *f)).collect();
+    assert_eq!(skipped, vec![("code", "since"), ("notes", "repo"), ("notes", "since")]);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn finish_cuts_answers_to_the_cap_or_refuses_them() {
+    let long = "x".repeat(400_000);
+    let text = format!(r#"{{"hits":[{{"text":"{long}"}},{{"text":"short"}}],"total":2}}"#);
+    let (mut doc, root) = doc_of(&text);
+    let out = crate::fit::finish(&mut doc, root).ok().unwrap();
+    assert!(out.len() <= crate::error::ANSWER_MAX_BYTES);
+    assert!(out.contains("\"cut\":true"));
+    // A location is never shortened, so an answer of one huge path cannot fit.
+    let path = format!(r#"{{"path":"{}"}}"#, "p".repeat(300_000));
+    let (mut doc, root) = doc_of(&path);
+    let e = crate::fit::finish(&mut doc, root).err().unwrap();
+    assert_eq!(e.field, Some("arguments".to_string()));
+    assert!(e.message.starts_with("arguments: the answer is 300011 bytes of JSON"));
+}

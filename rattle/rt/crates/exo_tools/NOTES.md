@@ -1,0 +1,201 @@
+# exo_tools_rt
+
+Native Rattle rewrite of `//rust/crates/exo_tools` (issue #10), the handlers of the
+eight MCP tools: `search`, `read`, `symbol`, `map`, `history`, `links`, `note_append`
+and `status`. The crate is named `exo_tools_rt` so the differential tests can link
+the Rust-dialect twin beside it.
+
+## What is native and what stays in the twin
+
+The twin is 16,272 lines. Most of them read the index and the vault: `store`, `sync`,
+`indexer`, `remote`, `drift`, `localtime`, and the bodies of `search`, `read`,
+`symbol`, `map`, `history` and `links` that walk git objects and index rows. Issue #10
+leaves that IO layer in the Rust-dialect crates, so it is not ported here.
+
+This crate is the part of every handler that touches no IO. A call goes through
+three stages (`src/lib.rt`):
+
+1. `handle` (total and confined). It runs the tool's input schema (`schema.rt`, over
+   the contract's schemas in `catalog.rt`), then the rules a schema cannot state
+   (`rules.rt`), then the checks each tool makes on its arguments alone (`request.rt`).
+   It returns a typed `Request` or the twin's error, with the same code, message and
+   field.
+2. `Executor::execute` (unconfined). This reads the index. In the tests it is the
+   twin's `Tools::run`.
+3. `fit::finish` (total). It cuts the answer to the contract's cap and prints it.
+
+Also native, because they are pure and shared by the tools:
+
+- cursors and base64url (`cursor.rt`),
+- pages (`page.rt`),
+- the plan of a search: which scopes a filter rules out (`plan.rt`),
+- the error answer (`error.rt`).
+
+JSON is held in an arena, `doc::Doc`: a `Vec` of nodes that refer to their children
+by index. It is not a recursive type, so it is `Drop` and every walk over it is a
+depth-bounded recursion with a size. `exo_json::Value` is a Rust-dialect type that
+confined code cannot touch, so the unconfined shell at the end of `lib.rt` converts
+between the two.
+
+`catalog.rt` is generated from `docs/contract/tools-v2.json`, with its `$ref`s
+inlined. Each regex `pattern` of the contract is matched by hand in
+`schema::matches`, and `schema::pattern_text` holds its source text. The test
+`the_catalog_is_the_contract` prints the native catalog back as JSON Schema and
+compares it, tool by tool, with `exo_mcp::Catalog::contract()`, annotations removed.
+That test fails if the contract file changes without the catalog.
+
+## Proved
+
+`bazel build //rt/crates/exo_tools:exo_tools_rt` checks every contract. The crate is
+`#![total]`, and nothing uses `proved = False`. Every function outside the shell
+(listed under Open) is shown, by the checker, to end and never panic, with every
+index, cast and arithmetic step in range.
+
+### Every tool handler is total
+
+`handle` and everything it calls are total and confined: `schema::walk`,
+`rules::check`, `request::request`, and the per-tool builders `read`, `symbol`, `map`,
+`history`, `links`, `search` and `note_append`. On every input they end, do not
+panic, and do no IO. The same holds for `fit::finish`, the cursor encoder and checker,
+`page`, `plan`, and `ToolError::to_text`.
+
+The recursions have sizes in `proofs/Invariants.antt`:
+
+- the schema walk is mutually recursive, has `requires { depth ≤ 32 }`, and has
+  measure `2*(33-depth)` for the helpers and `2*(33-depth)+1` for `walk`;
+- the arena walks (`write_at`, `len_at`, `copy_at`, `sort_all`, and the cut's
+  `longest_list`, `string_lens` and `shorten`) stop at `MAX_DEPTH` = 128.
+
+### Validation rejects malformed arguments before any side effect
+
+- `handle` is confined, so it cannot do IO. An argument is refused before anything
+  has been read or written.
+- `run` reaches `Executor::execute` only with the `Request` that `handle` returned.
+- Request types hold their argument ranges as struct invariants (`ghost` fields), so
+  no request outside these ranges can be built, even inside this crate:
+  - `Page`: `1 ≤ limit ≤ 200`
+  - `Span`: `1 ≤ first ≤ last`
+  - `ReadRequest`: `1 ≤ max_lines ≤ 2000`
+  - `SymbolRequest` and `LinksRequest`: `1 ≤ depth ≤ 5`
+  - `MapRequest`: `200 ≤ budget_tokens ≤ 20000`
+
+  A planted bug (a limit of 201 allowed) failed the contract check.
+- The executor still gets the validated arguments as an `exo_json::Map`, because the
+  twin's executor reads them. Only the typed `Request` carries the proved ranges.
+
+### Output size is bounded
+
+- `fit::finish`:
+  `ensures bounded { (text : List ℕ) → result ≡ Ok text → length text ≤ 262144 }`.
+  An answer that leaves stage 3 is at most `ANSWER_MAX_BYTES` bytes of JSON. One that
+  cannot be cut that far is the twin's `invalid_argument` on `arguments`.
+- `ToolError::to_text`: `ensures bounded { length result ≤ 262144 }`. This is the
+  error answer, cut as `exo_mcp::ToolError::to_json` cuts it.
+
+### Smaller contracts
+
+- `page`: `result.0 ≡ take limit (drop offset items)` and
+  `result.1 ≡ ltb (offset + limit) (length items)`.
+- `base64url_decode`: `None` for empty input, and for input whose length is 1 mod 4.
+- `sextet_of`: `Some s` only for `s < 64`.
+- `pow10`: `1 ≤ result`.
+- `schema::walk`, `walk_array` and `walk_object` require `depth ≤ 32`. Every call
+  establishes this.
+
+## Tests
+
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 17 tests.
+
+Unit tests (`src/tests.rt`):
+
+- doc printing against `exo_json`;
+- float integers and rounding;
+- base64url against the twin's encoder;
+- a cursor the reference made;
+- cursor scope checks;
+- the heads digest against the twin's;
+- pages against the twin's `support::page`;
+- schema defaults and messages;
+- the request each tool builds;
+- search plans;
+- the answer cut.
+
+Differential tests (`src/differential.rt`), with test_deps on `//rust/crates/exo_tools`,
+`exo_cli`, `exo_config` and `exo_git`:
+
+- **Corpus.** 19 valid calls across the eight tools. Each member of each call is
+  removed, and set to each of 84 hostile or borderline values, for 48 member names
+  (the schema's names and others). Then 6,000 random two-member changes are added.
+  That makes about 82,000 calls.
+- **`validation_agrees_with_exo_mcp_on_the_corpus`.** The native schema walk and rules
+  against `exo_mcp`'s `validate_arguments` and `rules::check`. It compares the
+  validated arguments or the error JSON, and requires more than 1,000 calls accepted
+  and more than 1,000 refused.
+- **`every_call_answers_as_the_twin_answers`.** It compares `crate::run`, whose executor
+  is the twin, with the twin's pipeline (`exo_mcp` validation, then `Tools::run`) on
+  a root on disk with two configured, unfetched repositories. Answers or errors must
+  print alike. `status` answers name the session, so they are compared by their keys.
+  It requires more than 5,000 calls compared. `note_append` calls that pass
+  validation are skipped, because they write and their answer holds a random id.
+- **`note_append_refuses_as_the_twin_refuses`.** It covers those refusals.
+- **`the_answer_cut_agrees_with_exo_cli`.** `fit::finish` against `exo_cli`'s fit.
+- **`an_error_answer_prints_as_exo_mcp_prints_it`.** `ToolError::to_text` against
+  `exo_mcp`'s `to_json`. It runs on every native refusal in the corpus, and on
+  messages and fields past the cap with escapes and two-, three- and four-byte
+  characters at the cut.
+- **`the_catalog_is_the_contract`.** See above.
+
+A one-character change to one rules message failed both corpus tests, so the corpus
+reaches the rules.
+
+## Open
+
+- **Not proved: that the executor's answer is correct.** The executor is the twin's
+  IO layer, so the answers to calls past validation are only tested, through the
+  twin. The test root's repositories are unfetched, so those answers come mostly
+  from the twin's handling of a repository with no index. Their content is not
+  compared on real indexes; the twin's own tests cover that.
+- **The shell is `#[unconfined]` and `#[partial]`:** `run`, `from_value`, `from_map`,
+  `to_value`, `to_mcp`, `digest`, `cursor_scope`, `decode_cursor`, and the
+  `Executor::execute` method. They call Rust-dialect crates (`exo_json`, `exo_mcp`,
+  `exo_hash`), which confined code cannot call. `run` returns the cut answer as an
+  `exo_json::Value`, not as the proved text. Its print equals `finish`'s text, but
+  that is tested, not proved.
+- **Errors from the executor** pass through as `exo_mcp::ToolError`. They are bounded
+  by `exo_mcp`'s `to_json`, not by `ToolError::to_text`.
+- **Left to the executor, as in the twin's call order:**
+  - checks that need a regex engine, an anchor or vault parser, or a date
+    classifier: the validity of a `regex` query, the parse of an anchor string, and
+    the parse of the dates `since`, `until` and `as_of`, which requests carry as text;
+  - every check that needs the index.
+
+  The native crate does not depend on another stream's rt crate (`exo_regex_rt`), and
+  `exo_regex` is Rust-dialect.
+- **`to_text` difference from the twin.** If a body is still over the cap after its
+  message and field are cut, `to_text` returns a fixed `internal` error. Only a code
+  of about 256 KiB could cause that, and every code is a constant. The twin would
+  return the oversized body.
+- **No functional contracts, only totality and the differential tests,** for:
+  - the schema walk against the JSON Schema semantics;
+  - the rules;
+  - the plan;
+  - the base64url round trip, which is a test.
+
+## Library gaps
+
+Found while writing the crate, by searching Rattle's guide, `errors.md` and the std
+sources for each failing goal:
+
+- A trait method cannot be `#[partial]` unless it is `final`, so the `Executor` method
+  is only `#[unconfined]`, and each impl says `#[partial]`.
+- A hand-written loop over `char::escape_debug` leaves a `loop-c-finite` goal.
+  `format!("{:?}", s)` passes, so the `symbol` kind message uses it.
+- `while` loops need a hand-written invariant and measure. Every loop here is a `for`
+  over a range or an iterator, with runtime guards, `get` in place of indexing, and
+  saturating arithmetic. Sorting uses std's `sort_unstable`, and pages use
+  `Vec::split_off` and `truncate`, whose take/drop contracts prove `page`.
+- `exo_json`, `exo_mcp` and `exo_regex` are Rust-dialect crates, so confined code
+  cannot use their types or their regex engine. Because of that, this crate has its
+  own arena, printer and escaper, and hand matchers for the contract's 11 patterns.
+  Native JSON and regex crates exist in other streams, but this stream may not
+  depend on them.

@@ -1,0 +1,116 @@
+//! A failed tool call: the error body of contract 3.3, as `exo_mcp::ToolError` holds
+//! it. Only `field` of the extra members is made here; the others (`candidates`, ...)
+//! come from what the shell reads.
+
+use crate::doc::{push_u64, write_escaped};
+
+/// The most bytes of compact JSON one answer holds (contract 3.2).
+pub const ANSWER_MAX_BYTES: usize = 262_144;
+/// What a shortened text of an error answer keeps, in bytes, before `...`.
+pub const ERROR_TEXT_KEEPS: usize = 4096;
+
+#[derive(Drop, Clone, PartialEq)]
+pub struct ToolError {
+    /// One of the codes of contract 3.3.
+    pub code: String,
+    /// The message as a client reads it; for `invalid_argument` it starts with the
+    /// field.
+    pub message: String,
+    /// The `field` of an `invalid_argument`.
+    pub field: Option<String>,
+}
+
+impl ToolError {
+    pub fn new(code: &str, message: &str) -> ToolError {
+        ToolError { code: String::from(code), message: String::from(message), field: None }
+    }
+
+    /// `invalid_argument` naming `field`; the message reads `field: message`.
+    pub fn invalid(field: &str, message: &str) -> ToolError {
+        let mut text = String::from(field);
+        text.push_str(": ");
+        text.push_str(message);
+        ToolError { code: String::from("invalid_argument"), message: text, field: Some(String::from(field)) }
+    }
+
+    /// `internal`; the message reads `internal: message`.
+    pub fn internal(message: &str) -> ToolError {
+        let mut text = String::from("internal: ");
+        text.push_str(message);
+        ToolError { code: String::from("internal"), message: text, field: None }
+    }
+
+    pub fn not_found(message: &str) -> ToolError {
+        ToolError::new("not_found", message)
+    }
+
+    pub fn is_invalid(&self) -> bool {
+        self.code.as_str() == "invalid_argument"
+    }
+
+    /// The error answer `{"error":{"code":..,"field":..,"message":..}}`, keys sorted,
+    /// as `exo_mcp::ToolError::to_json` prints it: over [`ANSWER_MAX_BYTES`], the
+    /// message and the field keep their first [`ERROR_TEXT_KEEPS`] bytes (back to a
+    /// character boundary) and `...`. A body still over the cap, which only a code of
+    /// about that size could make, is a fixed `internal` error instead.
+    pub fn to_text(&self) -> String
+        ensures bounded { length result ≤ 262144 }
+    {
+        let whole = body(self.code.as_str(), self.field.as_ref(), self.message.as_str(), false);
+        if whole.len() <= ANSWER_MAX_BYTES {
+            return whole;
+        }
+        let cut = body(self.code.as_str(), self.field.as_ref(), self.message.as_str(), true);
+        if cut.len() <= ANSWER_MAX_BYTES {
+            return cut;
+        }
+        String::from("{\"error\":{\"code\":\"internal\",\"message\":\"internal: an error answer over the cap\"}}")
+    }
+}
+
+/// The printed error body; `shorten` cuts the message and the field.
+fn body(code: &str, field: Option<&String>, message: &str, shorten: bool) -> String {
+    let mut out = String::from("{\"error\":{\"code\":");
+    write_escaped(&mut out, code);
+    match field {
+        Some(field) => {
+            out.push_str(",\"field\":");
+            write_text(&mut out, field.as_str(), shorten);
+        }
+        None => {}
+    }
+    out.push_str(",\"message\":");
+    write_text(&mut out, message, shorten);
+    out.push_str("}}");
+    out
+}
+
+/// `text` as a JSON string; with `shorten`, a text over [`ERROR_TEXT_KEEPS`] bytes keeps
+/// that many (back to a character boundary) and then `...`, as the twin's `shorten`.
+fn write_text(out: &mut String, text: &str, shorten: bool) {
+    if !shorten || text.len() <= ERROR_TEXT_KEEPS {
+        write_escaped(out, text);
+        return;
+    }
+    let mut at = ERROR_TEXT_KEEPS;
+    // A character has at most four bytes.
+    for _ in 0..4 {
+        if at > 0 && !text.is_char_boundary(at) {
+            at -= 1;
+        }
+    }
+    let mut kept = String::from(text);
+    if kept.is_char_boundary(at) {
+        kept.truncate(at);
+    }
+    kept.push_str("...");
+    write_escaped(out, kept.as_str());
+}
+
+/// A message with a number in it: `before`, `n`, `after`.
+pub fn with_number(before: &str, n: u64, after: &str) -> String {
+    let mut text = String::from(before);
+    push_u64(&mut text, n);
+    text.push_str(after);
+    text
+}

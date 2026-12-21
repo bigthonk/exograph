@@ -1,0 +1,669 @@
+//! Validation of a tool call's arguments against its input schema: a port of
+//! `exo_mcp::schema::Catalog::walk` for the keywords the contract's tool schemas use,
+//! with the same first violation and the same message.
+//!
+//! A schema is a node of a [`Catalog`] (`catalog.rt` holds the eight tools of
+//! `docs/contract/tools-v2.json`, with every `$ref` inlined). The validated value is
+//! the input with every absent property that has a default filled in, every integer
+//! written as one (`20.0` becomes `20`) and every object's keys sorted. The walk reads
+//! nothing but its arguments and is total: it ends at `MAX_SCHEMA_DEPTH`.
+
+use crate::doc::{
+    Doc, Node, as_integer, char_count, find_key, is_number, push_i64, push_u64, sort_members,
+    sort_strings,
+};
+use crate::error::{ToolError, with_number};
+
+/// How deep a schema may nest (exo_mcp's `MAX_SCHEMA_DEPTH`).
+pub const MAX_SCHEMA_DEPTH: usize = 32;
+
+/// The `type` of a schema; `Any` when it has none.
+#[derive(Drop, Clone, Copy, PartialEq)]
+pub enum Ty {
+    Any,
+    Str,
+    Int,
+    Bool,
+    Arr,
+    Obj,
+}
+
+/// The `pattern`s of the contract, each matched by hand (see [`matches`]).
+#[derive(Drop, Clone, Copy, PartialEq)]
+pub enum Pat {
+    Nothing,
+    /// `^code://`
+    CodeUri,
+    /// `^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$`
+    Vault,
+    /// `^[0-9a-f]{12}$`
+    Hex12,
+    /// `^[0-9a-f]{8}$`
+    Hex8,
+    /// `\.md$`
+    MdSuffix,
+    /// `^sha256:[0-9a-f]{64}$`
+    Sha256,
+    /// `^[a-z][a-z0-9_-]*$`
+    Category,
+    /// `^[a-z][a-z0-9_]*$`
+    RelationType,
+    /// `^(m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\.[0-9]+)$`
+    At,
+    /// `^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$`
+    Date,
+    /// `^[a-z0-9._-]+/[A-Za-z0-9._:-]+$`
+    Model,
+}
+
+/// A schema's `default`.
+#[derive(Drop, Clone)]
+pub enum Dflt {
+    Nothing,
+    Str(String),
+    Int(i64),
+    Bool(bool),
+    Strs(Vec<String>),
+}
+
+/// One schema.
+#[derive(Drop, Clone)]
+pub struct SNode {
+    pub ty: Ty,
+    pub min_len: Option<u64>,
+    pub max_len: Option<u64>,
+    pub pattern: Pat,
+    pub minimum: Option<i64>,
+    pub maximum: Option<i64>,
+    pub min_items: Option<u64>,
+    pub max_items: Option<u64>,
+    pub unique: bool,
+    /// The schema of an array's items.
+    pub items: Option<usize>,
+    /// An object's properties, in the order of the contract file.
+    pub props: Vec<(String, usize)>,
+    pub required: Vec<String>,
+    /// `additionalProperties: false`.
+    pub closed: bool,
+    pub min_props: Option<u64>,
+    /// `enum`; every enum of the contract lists strings.
+    pub choices: Vec<String>,
+    pub default: Dflt,
+}
+
+impl SNode {
+    pub fn of(ty: Ty) -> SNode {
+        SNode {
+            ty,
+            min_len: None,
+            max_len: None,
+            pattern: Pat::Nothing,
+            minimum: None,
+            maximum: None,
+            min_items: None,
+            max_items: None,
+            unique: false,
+            items: None,
+            props: Vec::new(),
+            required: Vec::new(),
+            closed: false,
+            min_props: None,
+            choices: Vec::new(),
+            default: Dflt::Nothing,
+        }
+    }
+}
+
+/// The schemas of the tools: the nodes, and each tool's input schema.
+#[derive(Drop, Clone)]
+pub struct Catalog {
+    pub nodes: Vec<SNode>,
+    pub tools: Vec<(String, usize)>,
+}
+
+impl Catalog {
+    pub fn new() -> Catalog {
+        Catalog { nodes: Vec::new(), tools: Vec::new() }
+    }
+
+    pub fn add(&mut self, node: SNode) -> usize {
+        let at = self.nodes.len();
+        self.nodes.push(node);
+        at
+    }
+
+    /// The input schema of `tool`.
+    pub fn tool(&self, tool: &str) -> Option<usize> {
+        find_key(&self.tools, tool)
+    }
+
+    /// Validates `arguments` (the node `at` of `doc`) against the input schema of
+    /// `tool`. `Ok` holds the validated arguments in `out`.
+    pub fn validate(&self, tool: &str, doc: &Doc, at: usize, out: &mut Doc) -> Result<usize, ToolError> {
+        match self.tool(tool) {
+            Some(schema) => walk(self, schema, doc, at, "", 0, out),
+            None => {
+                let mut message = String::from("no definition for tool ");
+                message.push_str(tool);
+                Err(ToolError::internal(message.as_str()))
+            }
+        }
+    }
+}
+
+/// `parent.key`, or `key` at the root.
+pub fn child_path(parent: &str, key: &str) -> String {
+    let mut path = String::new();
+    if !parent.is_empty() {
+        path.push_str(parent);
+        path.push('.');
+    }
+    path.push_str(key);
+    path
+}
+
+/// Validates the value `v` of `doc` against the schema `s`, appending the validated
+/// value to `out` and returning its index there. `path` names the value from the
+/// root (empty for the root, which errors call `arguments`).
+pub fn walk(cat: &Catalog, s: usize, doc: &Doc, v: usize, path: &str, depth: usize, out: &mut Doc) -> Result<usize, ToolError> {
+    if depth > MAX_SCHEMA_DEPTH {
+        return Err(ToolError::internal("the schema is nested too deeply"));
+    }
+    let node = match cat.nodes.get(s) {
+        Some(node) => node,
+        None => return Err(ToolError::internal("a schema must be an object")),
+    };
+    let field: &str = if path.is_empty() { "arguments" } else { path };
+    let at = match node.ty {
+        Ty::Any => doc.copy_into(v, out),
+        Ty::Str => {
+            let text = match doc.node(v) {
+                Some(Node::Str(text)) => text.as_str(),
+                _ => return Err(ToolError::invalid(field, "must be a string")),
+            };
+            let length = char_count(text);
+            match node.min_len {
+                Some(min) => {
+                    if length < min {
+                        if min == 1 {
+                            return Err(ToolError::invalid(field, "must not be empty"));
+                        }
+                        let why = with_number("must be at least ", min, " characters long");
+                        return Err(ToolError::invalid(field, why.as_str()));
+                    }
+                }
+                None => {}
+            }
+            match node.max_len {
+                Some(max) => {
+                    if length > max {
+                        let mut why = with_number("must be at most ", max, " characters long, and is ");
+                        push_u64(&mut why, length);
+                        return Err(ToolError::invalid(field, why.as_str()));
+                    }
+                }
+                None => {}
+            }
+            if !matches(node.pattern, text) {
+                let mut why = String::from("must match the pattern ");
+                why.push_str(pattern_text(node.pattern));
+                return Err(ToolError::invalid(field, why.as_str()));
+            }
+            out.push(Node::Str(String::from(text)))
+        }
+        Ty::Int => {
+            let n = match doc.node(v) {
+                Some(value) => match as_integer(value) {
+                    Some(n) => n,
+                    None => {
+                        if is_number(value) {
+                            return Err(ToolError::invalid(field, "must be a whole number in range"));
+                        }
+                        return Err(ToolError::invalid(field, "must be an integer"));
+                    }
+                },
+                None => return Err(ToolError::invalid(field, "must be an integer")),
+            };
+            match node.minimum {
+                Some(min) => {
+                    if n < min {
+                        let mut why = String::from("must be at least ");
+                        push_i64(&mut why, min);
+                        return Err(ToolError::invalid(field, why.as_str()));
+                    }
+                }
+                None => {}
+            }
+            match node.maximum {
+                Some(max) => {
+                    if n > max {
+                        let mut why = String::from("must be at most ");
+                        push_i64(&mut why, max);
+                        return Err(ToolError::invalid(field, why.as_str()));
+                    }
+                }
+                None => {}
+            }
+            out.push(integer_node(n))
+        }
+        Ty::Bool => match doc.node(v) {
+            Some(Node::Bool(flag)) => out.push(Node::Bool(*flag)),
+            _ => return Err(ToolError::invalid(field, "must be true or false")),
+        },
+        Ty::Arr => walk_array(cat, node, doc, v, field, depth, out)?,
+        Ty::Obj => walk_object(cat, node, doc, v, path, field, depth, out)?,
+    };
+    if !node.choices.is_empty() {
+        let allowed = match out.as_str(at) {
+            Some(text) => listed(&node.choices, text),
+            None => false,
+        };
+        if !allowed {
+            let mut why = String::from("must be one of ");
+            let mut first = true;
+            for choice in node.choices.iter() {
+                if !first {
+                    why.push_str(", ");
+                }
+                first = false;
+                crate::doc::write_escaped(&mut why, choice.as_str());
+            }
+            return Err(ToolError::invalid(field, why.as_str()));
+        }
+    }
+    Ok(at)
+}
+
+fn walk_array(cat: &Catalog, node: &SNode, doc: &Doc, v: usize, field: &str, depth: usize, out: &mut Doc) -> Result<usize, ToolError>
+    requires { depth ≤ 32 }
+{
+    let items = match doc.node(v) {
+        Some(Node::Arr(items)) => items,
+        _ => return Err(ToolError::invalid(field, "must be an array")),
+    };
+    let count = items.len() as u64;
+    match node.min_items {
+        Some(min) => {
+            if count < min {
+                let why = with_number("must have at least ", min, " item(s)");
+                return Err(ToolError::invalid(field, why.as_str()));
+            }
+        }
+        None => {}
+    }
+    match node.max_items {
+        Some(max) => {
+            if count > max {
+                let mut why = with_number("must have at most ", max, " item(s), and has ");
+                push_u64(&mut why, count);
+                return Err(ToolError::invalid(field, why.as_str()));
+            }
+        }
+        None => {}
+    }
+    let mut walked: Vec<usize> = Vec::new();
+    for i in 0..items.len() {
+        let item = match items.get(i) {
+            Some(item) => *item,
+            None => continue,
+        };
+        match node.items {
+            Some(item_schema) => {
+                let mut at = String::from(field);
+                at.push('[');
+                push_u64(&mut at, i as u64);
+                at.push(']');
+                let one = walk(cat, item_schema, doc, item, at.as_str(), depth + 1, out)?;
+                walked.push(one);
+            }
+            None => {
+                let one = doc.copy_into(item, out);
+                walked.push(one);
+            }
+        }
+    }
+    if node.unique {
+        match first_repeat(out, &walked) {
+            Some(repeated) => {
+                let mut why = String::from("must not repeat an item: ");
+                why.push_str(out.to_text(repeated).as_str());
+                return Err(ToolError::invalid(field, why.as_str()));
+            }
+            None => {}
+        }
+    }
+    Ok(out.push(Node::Arr(walked)))
+}
+
+fn walk_object(
+    cat: &Catalog,
+    node: &SNode,
+    doc: &Doc,
+    v: usize,
+    path: &str,
+    field: &str,
+    depth: usize,
+    out: &mut Doc,
+) -> Result<usize, ToolError>
+    requires { depth ≤ 32 }
+{
+    let members = match doc.node(v) {
+        Some(Node::Obj(members)) => members,
+        _ => return Err(ToolError::invalid(field, "must be an object")),
+    };
+    for name in node.required.iter() {
+        match find_key(members, name.as_str()) {
+            Some(_) => {}
+            None => {
+                let at = child_path(path, name.as_str());
+                return Err(ToolError::invalid(at.as_str(), "is required"));
+            }
+        }
+    }
+    // In key order, so the first violation reported does not depend on the order the
+    // caller wrote the keys in.
+    let mut keys: Vec<String> = Vec::new();
+    for member in members.iter() {
+        keys.push(member.0.clone());
+    }
+    sort_strings(&mut keys);
+    let mut walked: Vec<(String, usize)> = Vec::new();
+    for key in keys.iter() {
+        let child = match find_key(members, key.as_str()) {
+            Some(child) => child,
+            None => continue,
+        };
+        match find_key(&node.props, key.as_str()) {
+            Some(child_schema) => {
+                let at = child_path(path, key.as_str());
+                let one = walk(cat, child_schema, doc, child, at.as_str(), depth + 1, out)?;
+                walked.push((key.clone(), one));
+            }
+            None => {
+                if node.closed {
+                    let mut known: Vec<String> = Vec::new();
+                    for prop in node.props.iter() {
+                        known.push(prop.0.clone());
+                    }
+                    sort_strings(&mut known);
+                    let mut why = String::from("is not a known parameter; the parameters are: ");
+                    let mut first = true;
+                    for name in known.iter() {
+                        if !first {
+                            why.push_str(", ");
+                        }
+                        first = false;
+                        why.push_str(name.as_str());
+                    }
+                    let at = child_path(path, key.as_str());
+                    return Err(ToolError::invalid(at.as_str(), why.as_str()));
+                }
+                let one = doc.copy_into(child, out);
+                walked.push((key.clone(), one));
+            }
+        }
+    }
+    match node.min_props {
+        Some(min) => {
+            if (members.len() as u64) < min {
+                let why = with_number("must have at least ", min, " field(s)");
+                return Err(ToolError::invalid(field, why.as_str()));
+            }
+        }
+        None => {}
+    }
+    for prop in node.props.iter() {
+        match find_key(&walked, prop.0.as_str()) {
+            Some(_) => {}
+            None => match cat.nodes.get(prop.1) {
+                Some(child) => match default_node(&child.default, out) {
+                    Some(at) => walked.push((prop.0.clone(), at)),
+                    None => {}
+                },
+                None => {}
+            },
+        }
+    }
+    sort_members(&mut walked);
+    Ok(out.push(Node::Obj(walked)))
+}
+
+/// The node of an integer as `exo_json`'s `Value::from(i64)` makes it.
+pub fn integer_node(n: i64) -> Node {
+    if n < 0 {
+        Node::Neg(n)
+    } else {
+        Node::Pos(n.unsigned_abs())
+    }
+}
+
+/// Appends a default to `out`.
+fn default_node(default: &Dflt, out: &mut Doc) -> Option<usize> {
+    match default {
+        Dflt::Nothing => None,
+        Dflt::Str(text) => Some(out.push(Node::Str(text.clone()))),
+        Dflt::Int(n) => Some(out.push(integer_node(*n))),
+        Dflt::Bool(flag) => Some(out.push(Node::Bool(*flag))),
+        Dflt::Strs(texts) => {
+            let mut items = Vec::new();
+            for text in texts.iter() {
+                items.push(out.push(Node::Str(text.clone())));
+            }
+            Some(out.push(Node::Arr(items)))
+        }
+    }
+}
+
+/// Whether `text` is one of `choices`.
+pub fn listed(choices: &Vec<String>, text: &str) -> bool {
+    for choice in choices.iter() {
+        if choice.as_str() == text {
+            return true;
+        }
+    }
+    false
+}
+
+/// The first item, in the order written, that an earlier item equals (as canonical
+/// JSON), as exo_mcp's `first_repeat` finds it.
+fn first_repeat(doc: &Doc, items: &Vec<usize>) -> Option<usize> {
+    let mut texts: Vec<String> = Vec::new();
+    for item in items.iter() {
+        texts.push(doc.canonical_text(*item));
+    }
+    for j in 0..texts.len() {
+        for i in 0..j {
+            match (texts.get(i), texts.get(j)) {
+                (Some(a), Some(b)) => {
+                    if a.as_str() == b.as_str() {
+                        return items.get(j).copied();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// The text of a pattern, as the contract writes it.
+pub fn pattern_text(pattern: Pat) -> &'static str {
+    match pattern {
+        Pat::Nothing => "",
+        Pat::CodeUri => "^code://",
+        Pat::Vault => "^(org|(team|person|agent)/[a-z0-9][a-z0-9-]*)$",
+        Pat::Hex12 => "^[0-9a-f]{12}$",
+        Pat::Hex8 => "^[0-9a-f]{8}$",
+        Pat::MdSuffix => "\\.md$",
+        Pat::Sha256 => "^sha256:[0-9a-f]{64}$",
+        Pat::Category => "^[a-z][a-z0-9_-]*$",
+        Pat::RelationType => "^[a-z][a-z0-9_]*$",
+        Pat::At => "^(m[0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2}|p\\.[0-9]+)$",
+        Pat::Date => "^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$",
+        Pat::Model => "^[a-z0-9._-]+/[A-Za-z0-9._:-]+$",
+    }
+}
+
+fn is_digit(b: u8) -> bool {
+    b >= b'0' && b <= b'9'
+}
+
+fn is_lower(b: u8) -> bool {
+    b >= b'a' && b <= b'z'
+}
+
+fn is_hex(b: u8) -> bool {
+    is_digit(b) || (b >= b'a' && b <= b'f')
+}
+
+/// Whether every byte of `bytes` from `from` on passes `class`.
+fn all_from(bytes: &[u8], from: usize, class: u8) -> bool {
+    for i in from..bytes.len() {
+        match bytes.get(i) {
+            Some(b) => {
+                if !in_class(*b, class) {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+const DIGIT: u8 = 0;
+const HEX: u8 = 1;
+/// `[a-z0-9-]`
+const VAULT_TAIL: u8 = 2;
+/// `[a-z0-9_-]`
+const CATEGORY_TAIL: u8 = 3;
+/// `[a-z0-9_]`
+const RELATION_TAIL: u8 = 4;
+/// `[a-z0-9._-]`
+const MODEL_LEFT: u8 = 5;
+/// `[A-Za-z0-9._:-]`
+const MODEL_RIGHT: u8 = 6;
+
+fn in_class(b: u8, class: u8) -> bool {
+    match class {
+        0 => is_digit(b),
+        1 => is_hex(b),
+        2 => is_lower(b) || is_digit(b) || b == b'-',
+        3 => is_lower(b) || is_digit(b) || b == b'_' || b == b'-',
+        4 => is_lower(b) || is_digit(b) || b == b'_',
+        5 => is_lower(b) || is_digit(b) || b == b'.' || b == b'_' || b == b'-',
+        _ => is_lower(b) || (b >= b'A' && b <= b'Z') || is_digit(b) || b == b'.' || b == b'_' || b == b':' || b == b'-',
+    }
+}
+
+fn starts_with(bytes: &[u8], prefix: &[u8]) -> bool {
+    if bytes.len() < prefix.len() {
+        return false;
+    }
+    for i in 0..prefix.len() {
+        match (bytes.get(i), prefix.get(i)) {
+            (Some(a), Some(b)) => {
+                if *a != *b {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn byte_at(bytes: &[u8], i: usize) -> u8 {
+    match bytes.get(i) {
+        Some(b) => *b,
+        None => 0,
+    }
+}
+
+/// `[0-9]{2}` at `i`.
+fn two_digits(bytes: &[u8], i: usize) -> bool {
+    is_digit(byte_at(bytes, i)) && is_digit(byte_at(bytes, i.saturating_add(1)))
+}
+
+/// `[0-9]{4}` at the start.
+fn year(bytes: &[u8]) -> bool {
+    two_digits(bytes, 0) && two_digits(bytes, 2)
+}
+
+/// Whether `text` matches `pattern`. `$` is the end of the text, as in Rust's regex
+/// without the multi-line flag, and every class is ASCII.
+pub fn matches(pattern: Pat, text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let n = bytes.len();
+    match pattern {
+        Pat::Nothing => true,
+        Pat::CodeUri => starts_with(bytes, b"code://"),
+        Pat::Vault => {
+            if text == "org" {
+                return true;
+            }
+            let start = if starts_with(bytes, b"team/") {
+                5
+            } else if starts_with(bytes, b"person/") {
+                7
+            } else if starts_with(bytes, b"agent/") {
+                6
+            } else {
+                return false;
+            };
+            if n <= start {
+                return false;
+            }
+            let first = byte_at(bytes, start);
+            (is_lower(first) || is_digit(first)) && all_from(bytes, start + 1, VAULT_TAIL)
+        }
+        Pat::Hex12 => n == 12 && all_from(bytes, 0, HEX),
+        Pat::Hex8 => n == 8 && all_from(bytes, 0, HEX),
+        Pat::MdSuffix => n >= 3 && byte_at(bytes, n - 3) == b'.' && byte_at(bytes, n - 2) == b'm' && byte_at(bytes, n - 1) == b'd',
+        Pat::Sha256 => n == 71 && starts_with(bytes, b"sha256:") && all_from(bytes, 7, HEX),
+        Pat::Category => n >= 1 && is_lower(byte_at(bytes, 0)) && all_from(bytes, 1, CATEGORY_TAIL),
+        Pat::RelationType => n >= 1 && is_lower(byte_at(bytes, 0)) && all_from(bytes, 1, RELATION_TAIL),
+        Pat::At => {
+            if n >= 2 && byte_at(bytes, 0) == b'm' && all_from(bytes, 1, DIGIT) {
+                return true;
+            }
+            if n >= 3 && byte_at(bytes, 0) == b'p' && byte_at(bytes, 1) == b'.' && all_from(bytes, 2, DIGIT) {
+                return true;
+            }
+            n == 10 && year(bytes) && byte_at(bytes, 4) == b'-' && two_digits(bytes, 5) && byte_at(bytes, 7) == b'-' && two_digits(bytes, 8)
+        }
+        Pat::Date => {
+            if n == 4 {
+                return year(bytes);
+            }
+            if n == 7 {
+                return year(bytes) && byte_at(bytes, 4) == b'-' && two_digits(bytes, 5);
+            }
+            n == 10 && year(bytes) && byte_at(bytes, 4) == b'-' && two_digits(bytes, 5) && byte_at(bytes, 7) == b'-' && two_digits(bytes, 8)
+        }
+        Pat::Model => {
+            // One `/`: neither class holds it.
+            let mut slash: Option<usize> = None;
+            for i in 0..n {
+                if byte_at(bytes, i) == b'/' {
+                    slash = Some(i);
+                    break;
+                }
+            }
+            match slash {
+                Some(at) => {
+                    if at == 0 || at + 1 >= n {
+                        return false;
+                    }
+                    for i in 0..at {
+                        if !in_class(byte_at(bytes, i), MODEL_LEFT) {
+                            return false;
+                        }
+                    }
+                    all_from(bytes, at + 1, MODEL_RIGHT)
+                }
+                None => false,
+            }
+        }
+    }
+}
