@@ -238,9 +238,10 @@ impl Config {
     /// `config.document` names the table the text parsed to. The contracts say what
     /// the configuration reads from it: the table is at most `TABLE_DEPTH_LIMIT` deep,
     /// a missing or empty `[index]`, `[fetch]` or `[hosted]` gives the default, and the
-    /// organisation is the string under `organisation`, on one line. Each setting is
-    /// the number its table holds (`settings`), or its default when the table is
-    /// missing or empty. The repository ids are unique.
+    /// organisation is the string under `organisation` (`named`: the key is there and
+    /// holds it), on one line. Each setting is the number its table holds
+    /// (`settings`), or its default when the table is missing or empty. The
+    /// repository ids are unique.
     pub fn parse(text: &str) -> Result<Config>
         ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
         ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
@@ -255,6 +256,10 @@ impl Config {
                     → config.commit_seconds ≡ specs.default_commit_seconds)
                 × ((name : _) → specs.TableString specs.organisation_key name config.document.1
                     → config.principal ≡ name)
+        }
+        ensures named {
+            (config : _) → result ≡ Ok config
+                → specs.table_string specs.organisation_key config.document.1 ≡ Some config.principal
         }
         ensures settings {
             (config : _) → result ≡ Ok config →
@@ -291,6 +296,10 @@ impl Config {
         ensures principal { (config : _) → result ≡ Ok config → specs.SingleLine config.principal }
         ensures repos { (config : _) → result ≡ Ok config → specs.IdsUnique config.repos }
         ensures source { (config : _) → result ≡ Ok config → config.document.1 ≡ table.now }
+        ensures named {
+            (config : _) → result ≡ Ok config
+                → specs.table_string specs.organisation_key table.now ≡ Some config.principal
+        }
         ensures settings {
             (config : _) → result ≡ Ok config →
                 (config.max_text_bytes ≡ specs.or_default

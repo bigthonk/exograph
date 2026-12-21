@@ -122,6 +122,7 @@ impl<'a> Parser<'a> {
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
         ensures some { (token : _) → result ≡ Some token → (self.new.at ≡ self.old.at + 1) × (self.old.at < length self.old.tokens.now) }
         ensures none { result ≡ None → self.new.at ≡ self.old.at }
+        ensures same_events { self.new.events ≡ self.old.events }
         ensures kept { self.new.tokens.now ≡ self.old.tokens.now }
     {
         match self.tokens.get(self.at) {
@@ -148,6 +149,7 @@ impl<'a> Parser<'a> {
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
         ensures some { (token : _) → result ≡ Some token → (self.new.at ≡ self.old.at + 1) × (self.old.at < length self.old.tokens.now) }
         ensures none { result ≡ None → self.new.at ≡ self.old.at }
+        ensures same_events { self.new.events ≡ self.old.events }
         ensures kept { self.new.tokens.now ≡ self.old.tokens.now }
     {
         match self.tokens.get(self.at) {
@@ -165,6 +167,7 @@ impl<'a> Parser<'a> {
 
     fn unread(&mut self)
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures same_events { self.new.events ≡ self.old.events }
         ensures kept {
             (self.new.at ≡ self.old.at - 1) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -197,6 +200,15 @@ impl<'a> Parser<'a> {
               → specs.Nested self.new.events (specs.nest_step self.old.depth kind)
         }
         ensures same_depth { self.new.depth ≡ self.old.depth }
+        ensures keys {
+            specs.KeysFrom false self.old.events
+              → (specs.waiting_after false self.old.events ≡ true → specs.KeyComes kind)
+              → specs.KeysFrom false self.new.events
+        }
+        ensures waits {
+            specs.waiting_after false self.new.events
+              ≡ specs.waits_after (specs.waiting_after false self.old.events) kind
+        }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -214,6 +226,15 @@ impl<'a> Parser<'a> {
               → specs.Nested self.new.events (specs.nest_step self.old.depth kind)
         }
         ensures same_depth { self.new.depth ≡ self.old.depth }
+        ensures keys {
+            specs.KeysFrom false self.old.events
+              → (specs.waiting_after false self.old.events ≡ true → specs.KeyComes kind)
+              → specs.KeysFrom false self.new.events
+        }
+        ensures waits {
+            specs.waiting_after false self.new.events
+              ≡ specs.waits_after (specs.waiting_after false self.old.events) kind
+        }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -225,6 +246,8 @@ impl<'a> Parser<'a> {
 
     fn simple_key(&mut self, span: Span, encoding: Encoding) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys { specs.KeysFrom false self.old.events → specs.KeysFrom false self.new.events }
+        ensures closed { (r : _) → result ≡ Ok r → specs.waiting_after false self.new.events ≡ false }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -240,6 +263,7 @@ impl<'a> Parser<'a> {
 
     fn key_sep(&mut self, span: Span)
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys { specs.KeysClosed self.old.events → specs.KeysFrom false self.new.events }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -252,6 +276,7 @@ impl<'a> Parser<'a> {
 
     fn key_val_sep(&mut self, span: Span)
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys { specs.KeysClosed self.old.events → specs.KeysClosed self.new.events }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -264,6 +289,10 @@ impl<'a> Parser<'a> {
         ensures nest {
             specs.Nested self.old.events self.old.depth → specs.nest_step self.old.depth kind ≡ suc self.old.depth
               → specs.Nested self.new.events self.new.depth
+        }
+        ensures keys {
+            specs.KeysClosed self.old.events → specs.waits_after false kind ≡ false
+              → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
         }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
@@ -284,6 +313,10 @@ impl<'a> Parser<'a> {
             specs.Nested self.old.events self.old.depth → specs.nest_step self.old.depth kind ≡ self.old.depth - 1
               → specs.Nested self.new.events self.new.depth
         }
+        ensures keys {
+            specs.KeysClosed self.old.events → specs.waits_after false kind ≡ false
+              → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -294,6 +327,9 @@ impl<'a> Parser<'a> {
 
     fn comment(&mut self, span: Span) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -319,6 +355,9 @@ impl<'a> Parser<'a> {
 
     fn newline(&mut self, span: Span) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -336,6 +375,7 @@ impl<'a> Parser<'a> {
 
     fn opt_whitespace(&mut self)
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys { specs.KeysClosed self.old.events → specs.KeysClosed self.new.events }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -349,6 +389,9 @@ impl<'a> Parser<'a> {
 
     fn document(&mut self) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -400,6 +443,9 @@ impl<'a> Parser<'a> {
     /// the line.
     fn rest_of_expression(&mut self, no_equals: &str) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -425,6 +471,9 @@ impl<'a> Parser<'a> {
 
     fn key_value_from(&mut self, eq: Token) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -437,6 +486,9 @@ impl<'a> Parser<'a> {
 
     fn on_table(&mut self, open: Token) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -522,6 +574,9 @@ impl<'a> Parser<'a> {
     /// The key of a table header. False when there was none, or it ended in a dot.
     fn key(&mut self) -> Result<bool, TomlError>
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -569,6 +624,9 @@ impl<'a> Parser<'a> {
     /// The key after a dot that has already been read. False when the dot had no key.
     fn key_after_dot(&mut self, dot: Span) -> Result<bool, TomlError>
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysFrom false self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -613,6 +671,9 @@ impl<'a> Parser<'a> {
     /// `. key` any number of times. False when a dot had no key after it.
     fn opt_dot_keys(&mut self) -> Result<bool, TomlError>
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -629,6 +690,9 @@ impl<'a> Parser<'a> {
 
     fn value(&mut self) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -684,6 +748,7 @@ impl<'a> Parser<'a> {
     /// one run of white space (a date, a space, a time).
     fn on_scalar(&mut self, scalar: Token)
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys { specs.KeysClosed self.old.events → specs.KeysClosed self.new.events }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -730,6 +795,9 @@ impl<'a> Parser<'a> {
 
     fn on_array_open(&mut self, open: Token) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -804,6 +872,9 @@ impl<'a> Parser<'a> {
 
     fn on_inline_table_open(&mut self, open: Token) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -952,6 +1023,9 @@ impl<'a> Parser<'a> {
     /// What may follow a value or a table header on its line.
     fn ws_comment_newline(&mut self) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -976,6 +1050,9 @@ impl<'a> Parser<'a> {
 
     fn on_comment(&mut self, comment: Token) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -999,6 +1076,9 @@ impl<'a> Parser<'a> {
     /// Skips the rest of a line that was given up on without a report.
     fn ignore_to_newline(&mut self) -> Step
         ensures nest { specs.Nested self.old.events self.old.depth → specs.Nested self.new.events self.new.depth }
+        ensures keys {
+            specs.KeysClosed self.old.events → (r : _) → result ≡ Ok r → specs.KeysClosed self.new.events
+        }
         ensures kept {
             (self.old.at ≤ self.new.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
@@ -1025,9 +1105,11 @@ fn depth_error(span: Span) -> TomlError {
 }
 
 /// The events of a document, or the first error of the grammar. No prefix of the
-/// events leaves more than [`DEPTH_LIMIT`] arrays and inline tables open.
+/// events leaves more than [`DEPTH_LIMIT`] arrays and inline tables open, and past
+/// white space every key separator is followed by a key (`KeysClosed`).
 pub fn parse_events(input: &str, tokens: &[Token]) -> Result<Vec<Event>, TomlError>
     ensures nest { (events : _) → result ≡ Ok events → specs.EventsNest events }
+    ensures keys { (events : _) → result ≡ Ok events → specs.KeysClosed events }
 {
     let mut parser = Parser {
         input: input.as_bytes(),

@@ -209,6 +209,9 @@ struct Builder<'a> {
     input: &'a str,
     events: &'a [Event],
     at: usize,
+    // The events are `parse_events`': past white space, every key separator is
+    // followed by a key.
+    ghost keys: { specs.KeysClosed events.now },
 }
 
 impl<'a> Builder<'a> {
@@ -223,6 +226,7 @@ impl<'a> Builder<'a> {
         ensures some { (event : _) → result ≡ Some event → (self.new.at ≡ self.old.at + 1) × (self.old.at < length self.old.events.now) }
         ensures none { result ≡ None → self.new.at ≡ self.old.at }
         ensures kept { self.new.events.now ≡ self.old.events.now }
+        ensures kind { (event : _) → result ≡ Some event → specs.kind_at self.old.events.now self.old.at ≡ Some event.kind }
     {
         match self.events.get(self.at) {
             Some(event) => {
@@ -233,7 +237,17 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn kind_ahead(&self, ahead: usize) -> Option<EventKind> {
+    /// The key shape of the events (the ghost `keys`), named for the contracts.
+    fn keys_closed(&self)
+        ensures { specs.KeysClosed self.now.events.now }
+    {
+    }
+
+    fn kind_ahead(&self, ahead: usize) -> Option<EventKind>
+        ensures kind {
+            (kind : _) → result ≡ Some kind → specs.kind_at self.now.events.now (self.now.at + ahead) ≡ Some kind
+        }
+    {
         match self.events.get(self.at.saturating_add(ahead)) {
             Some(event) => Some(event.kind),
             None => None,
@@ -247,14 +261,26 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn more_key(&self) -> bool {
-        let first = self.kind_ahead(0);
-        first == Some(EventKind::KeySep)
-            || (first == Some(EventKind::Whitespace)
-                && self.kind_ahead(1) == Some(EventKind::KeySep))
+    fn more_key(&self) -> bool
+        ensures dot_next {
+            result ≡ true → specs.solid_from self.now.events.now self.now.at ≡ Some types.events-EventKind.KeySep
+        }
+    {
+        match self.kind_ahead(0) {
+            Some(EventKind::KeySep) => true,
+            Some(EventKind::Whitespace) => match self.kind_ahead(1) {
+                Some(EventKind::KeySep) => true,
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
-    fn close_key(&self, current: &mut Option<Event>, path: &mut Vec<Key>, last: &mut Option<Key>) -> Result<(), TomlError> {
+    fn close_key(&self, current: &mut Option<Event>, path: &mut Vec<Key>, last: &mut Option<Key>) -> Result<(), TomlError>
+        ensures closed {
+            (r : _) → result ≡ Ok r → last.new ≡ None → (current.old ≡ None) × (last.old ≡ None)
+        }
+    {
         let event = match current.take() {
             Some(event) => event,
             None => return Ok(()),
@@ -279,6 +305,7 @@ impl<'a> Builder<'a> {
         }
         ensures short { (pair : _) → result ≡ Ok pair → specs.KeyFits (Some pair) }
     {
+        self.keys_closed();
         let mut path = Vec::new();
         let mut last: Option<Key> = None;
         let mut current = Some(first);
@@ -293,13 +320,10 @@ impl<'a> Builder<'a> {
                     }
                     EventKind::KeySep => self.close_key(&mut current, &mut path, &mut last)?,
                     EventKind::Whitespace => {}
-                    // A key is keys, dots and white space. Anything else is the
-                    // caller's, so it is read again there and a key never moves the
-                    // nesting of the events.
-                    _ => {
-                        self.at -= 1;
-                        break;
-                    }
+                    // A key is keys, dots and white space: past white space, a dot
+                    // is followed by a key (`KeysClosed`), and the loop goes on
+                    // after a key only when a dot comes next (`more_key`).
+                    _ => unreachable!(),
                 }
             }
         }
@@ -310,7 +334,7 @@ impl<'a> Builder<'a> {
         match last {
             Some(key) => Ok((path, key)),
             // `current` held `first`, so one key was closed.
-            None => Err(TomlError::custom("recursion limit".to_string(), None)),
+            None => unreachable!(),
         }
     }
 

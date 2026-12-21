@@ -10,8 +10,8 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,341 lines of code besides the tests (1,134), the differential tests
-(839) and the corpus (1,287). The specs are 515 lines and the proofs 2,601. A later
+The crate is 6,462 lines of code besides the tests (1,156), the differential tests
+(839) and the corpus (1,287). The specs are 630 lines and the proofs 2,907. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -21,7 +21,7 @@ the typed config (`raw`, `plain`, `config`, `init`).
 `bazel build //rt/crates/exo_config:exo_config_rt` proves the library theorem and
 the tests theorem. No goal uses `proved = False`.
 
-- **Totality.** The crate is `#![total]`, and 225 of its 230 functions outside
+- **Totality.** The crate is `#![total]`, and 226 of its 231 functions outside
   the tests are total: they end, do no IO, and discharge every index, slice, cast
   and overflow. The five `#[partial]` ones do IO (see "Not total"). Loops have
   invariants and measures in `proofs/Invariants.antt`. Recursion of `on_array` and
@@ -51,6 +51,23 @@ the tests theorem. No goal uses `proved = False`.
   `depth + 1 ≤ open_at events at ≤ 80`, which makes `depth < 80` a theorem, so
   they have no depth check. Their loops keep `depth + 1 ≤ open_at`, and they
   return with `depth ≤ open_at`. `on_key` leaves `open_at` as it found it.
+- **The shape of keys, from the parser to the builder.** `parse_events` ensures
+  `specs.KeysClosed events`: past white space, every `KeySep` is followed by a
+  `SimpleKey`, and the events do not end waiting for one (`KeysFrom`,
+  `waiting_after`, `waits_after` and `KeyComes` in `specs/Lib.antt`). Every
+  `&mut self` method of the event parser keeps it: `push` and `plain` keep
+  `KeysFrom false` when what they push may come where it does and move the
+  waiting flag by its step (`proofs/Keys.antt`), `simple_key` ends the wait,
+  `key_sep` and `key_after_dot` start and end it, and the rest keep
+  `KeysClosed`. The builder carries it as the ghost field `Builder::keys`.
+  `more_key` ensures (`dot_next`) that a `KeySep` comes next, past white space
+  (`solid_from`), and `Builder::next` names the kind of the event it read
+  (`kind_at`). `on_key`'s loop keeps "a dot comes next, or a key is awaited",
+  so the event it reads is a key, a dot or white space; its other arm is
+  `unreachable!()` and proved so (`proofs/Keys.antt`). The loop also keeps that
+  `current` or `last` holds a key, and `close_key` ensures (`closed`) that
+  `last` is empty after it only if both were, so the `None` arm after the loop is
+  `unreachable!()` too.
 - **Defaults, on the functions that apply them.** `default_max_text_bytes`,
   `default_poll_seconds` and `default_commit_seconds` each ensure
   `result ≡ elim value [ Some found ↦ found | None ↦ specs.default_… ]`. A present
@@ -104,7 +121,12 @@ the tests theorem. No goal uses `proved = False`.
   ensures (`read`) that `config.document.1` is within `TABLE_DEPTH_LIMIT`, that
   an unset `[index]`, `[fetch]` or `[hosted]` in it gives the default, and that
   `config.principal` is the string under its `organisation` key
-  (`specs.TableString`). That last fact is carried by `read_string` (`ensures
+  (`specs.TableString`). It also ensures (`named`) that the key is there:
+  `table_string organisation_key config.document.1 ≡ Some config.principal`,
+  the string under the root's `organisation` key, read by a fold over the
+  root's entries like `table_setting`. `read_string` ensures `found` (`item_string item ≡ Some
+  text`) and `read_config`'s loop carries the fold (`settings`).
+  The `TableString` fact is carried by `read_string` (`ensures
   string`), a fifth part of `read_config`'s loop invariant, `single_line`
   (`ensures given`), and `proofs/Read.antt`. Two clauses are about the output
   only: `specs.SingleLine config.principal` (no line feed, from `single_line`'s `line`
@@ -128,7 +150,7 @@ the tests theorem. No goal uses `proved = False`.
   (below), and `differential_defaults` checks the three settings tables absent,
   empty and set, in all 27 combinations.
   `empty_settings_tables` in `src/tests.rt` checks the empty tables on their own.
-  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 49 tests.
+  `bazel test //rt/crates/exo_config:exo_config_rt_test` passed, 53 tests.
 
 `Value`, `Item`, `Array`, `Entry` and `Table` recur through `BTreeMap`, so they
 have hand-written `Drop`, `Clone`, `Debug` and `Default`, and models in
@@ -272,18 +294,6 @@ No goal uses `proved = False`. These are things the contracts do not say:
   table `document::parse` returned for the text, but no spec says which table a
   text parses to (there is no TOML grammar in `specs/`). The differential tests
   compare that table with the twin's on the corpus.
-- **`on_key`'s `None` arm is argued, not proved.** After `close_key` there is
-  always a last key, since `current` held the first one, but `close_key` has no
-  contract that says so; the arm returns a "recursion limit" error.
-- **That the `organisation` key is present is implied, not stated.** The `read`
-  clause holds for every `name` with `TableString organisation_key name`, and
-  that premise holds for every `name` when the key is absent, so two different
-  names make it say the key is there. A separate presence clause would be easier for callers.
-- **`on_key` steps back over an event that is not part of a key.** Inside keys
-  the event parser emits only `SimpleKey`, `KeySep` and `Whitespace`, so on its
-  events this never happens and the builder reads what it read before. It lets
-  `on_key` leave the nesting count unchanged. No contract of `parse_events` states
-  the shape of a key; the corpus and the differential tests cover keys.
 
 ## Library gaps
 
@@ -314,4 +324,4 @@ From `rattle/`:
 /home/ubuntu/.cache/prove-slot.sh bazel --output_base=$HOME/.cache/bz-exo_config_rt --host_jvm_args=-Xmx2g test --override_module=rattle=/home/ubuntu/rattle/rattle --disk_cache=/home/ubuntu/.cache/bazel-disk-cache --experimental_disk_cache_gc_max_size=100G --local_resources=cpu=4 --local_resources=memory=8192 --nocache_test_results //rt/crates/exo_config:exo_config_rt_test
 ```
 
-The proved build completed successfully. The test run passed: 52 passed, 0 failed.
+The proved build completed successfully. The test run passed: 53 passed, 0 failed.

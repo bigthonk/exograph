@@ -60,16 +60,17 @@ from Rattle.exo_config_rt.crate.given use
     value-impl-fmt-Debug-for-Table-fmt-given
 use Rattle.exo_config_rt.crate.given as given
 from Rattle.exo_config_rt.specs use
-    EntriesWithin, IdFresh, IdsUnique, KeyString, Nested, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
+    EntriesWithin, IdFresh, IdsUnique, KeyString, KeysClosed, KeysFrom, Nested, solid_from, waiting_after, open_at, organisation_key, ItemsWithin, KeyFits, KeyUnset, PendingFits, TableShape, TableWithin, header_level,
     value_budget, entries_of, fetch_key, hosted_key, index_key, items_of,
-    commit_seconds_key, digits_value, entry_natural, entry_setting, last_of, max_text_bytes_key,
+    commit_seconds_key, digits_value, entry_natural, entry_setting, entry_string, last_of, max_text_bytes_key,
     poll_seconds_key,
     size_array, size_entry, size_item, size_table, size_value
-from native.List use drop
+from native.List use drop, take
+from std.Logic use ◌⊎◌
 from Rattle.exo_config_rt.contracts use value-Item-Value as Item
 from Rattle.exo_config_rt.types use events-Parser
 use Rattle.exo_config_rt.types as types
-from RattleGenerated.Prelude use List, None, Some, [], ◌∷◌, ◌+◌
+from RattleGenerated.Prelude use List, None, Some, [], false, true, ◌∷◌, ◌+◌
 from RattleOwnership.References use MutValue, RefValue
 from std.List use IsSuffix
 
@@ -317,70 +318,85 @@ events-impl-Parser-a-last_before_whitespace = record {
 abbrev pub events-impl-Parser-a-document {𝓁} : events-impl-Parser-a-document-given {𝓁, _}
 events-impl-Parser-a-document = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-key {𝓁} : events-impl-Parser-a-key-given {𝓁, _}
 events-impl-Parser-a-key = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysFrom false now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-key_after_dot {𝓁} : events-impl-Parser-a-key_after_dot-given {𝓁, _}
 events-impl-Parser-a-key_after_dot = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysFrom false now.self-initial.old.events → KeysFrom false now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-opt_dot_keys {𝓁} : events-impl-Parser-a-opt_dot_keys-given {𝓁, _}
 events-impl-Parser-a-opt_dot_keys = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-on_scalar {𝓁} : events-impl-Parser-a-on_scalar-given {𝓁, _}
 events-impl-Parser-a-on_scalar = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-on_array_open {𝓁} : events-impl-Parser-a-on_array_open-given {𝓁, _}
 events-impl-Parser-a-on_array_open = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-on_inline_table_open {𝓁} : events-impl-Parser-a-on_inline_table_open-given {𝓁, _}
 events-impl-Parser-a-on_inline_table_open = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-ws_comment_newline {𝓁} : events-impl-Parser-a-ws_comment_newline-given {𝓁, _}
 events-impl-Parser-a-ws_comment_newline = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub events-impl-Parser-a-ignore_to_newline {𝓁} : events-impl-Parser-a-ignore_to_newline-given {𝓁, _}
 events-impl-Parser-a-ignore_to_newline = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.tokens.now ≡ now.self-initial.old.tokens.now)
-    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth);
+    × (Nested now.self-initial.old.events now.self-initial.old.depth → Nested now.self.old.events now.self.old.depth)
+    × (KeysClosed now.self-initial.old.events → KeysClosed now.self.old.events);
   loop-self-measure = λ now. length now.self.tokens.now - now.self.at;
 }
 
 abbrev pub document-impl-Builder-a-on_key {𝓁} : document-impl-Builder-a-on_key-given {𝓁, _}
 document-impl-Builder-a-on_key = record {
   loop-self = λ now. (now.self-initial.old.at ≤ now.self.old.at) × (now.self.old.events.now ≡ now.self-initial.old.events.now)
-    × (open_at now.self.old.events.now now.self.old.at ≡ open_at now.self-initial.old.events.now now.self-initial.old.at);
+    × (open_at now.self.old.events.now now.self.old.at ≡ open_at now.self-initial.old.events.now now.self-initial.old.at)
+    × ((solid_from now.self.old.events.now now.self.old.at ≡ Some types.events-EventKind.KeySep)
+        ⊎ (waiting_after false (take now.self.old.at now.self.old.events.now) ≡ true))
+    × (now.last ≡ None → now.current ≡ None → ⊥)
+    -- The ghost `Builder::keys` is not among a loop step's facts, so the loop
+    -- carries it from `keys_closed()`.
+    × KeysClosed now.self.old.events.now;
   loop-self-measure = λ now. length now.self.events.now - now.self.at;
 }
 
@@ -464,7 +480,9 @@ raw-read_config = record {
     × (last_of fetch_key (entry_setting poll_seconds_key) None (entries_of now.fields_of-root.entries)
         ≡ last_of fetch_key (entry_setting poll_seconds_key) now.raw.poll_seconds (entries_of now.key-iterator.left))
     × (last_of hosted_key (entry_setting commit_seconds_key) None (entries_of now.fields_of-root.entries)
-        ≡ last_of hosted_key (entry_setting commit_seconds_key) now.raw.commit_seconds (entries_of now.key-iterator.left));
+        ≡ last_of hosted_key (entry_setting commit_seconds_key) now.raw.commit_seconds (entries_of now.key-iterator.left))
+    × (last_of organisation_key entry_string None (entries_of now.fields_of-root.entries)
+        ≡ last_of organisation_key entry_string now.raw.organisation (entries_of now.key-iterator.left));
 }
 
 -- What is left of a struct of one setting gives the last value of its key.

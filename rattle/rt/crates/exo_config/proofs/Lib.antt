@@ -37,7 +37,7 @@ from Rattle.exo_config_rt.crate.needs use
     value-impl-Drop-for-Table-drop-drop-value-entries-ends-goal
 from Rattle.exo_config_rt.specs use
     ArrayWithin, EntriesWithin, EntryEmpty, EntryString, ItemEmpty, ItemString, ItemsWithin, KeyString, KeyUnset, TableWithin, ValueWithin, entries_cons,
-    fetch_key, hosted_key, index_key, organisation_key, commit_seconds_key, entry_setting, last_of,
+    fetch_key, hosted_key, index_key, organisation_key, commit_seconds_key, entry_setting, entry_string, last_of,
     max_text_bytes_key, poll_seconds_key, VString, VInteger, VFloat, VBoolean, VDatetime, VArray, VTable, items_cons, make_entry, make_item,
     entries_of, items_of, make_array, make_table, size_entries, size_entry, size_item, size_items,
     size_array, size_table, size_value
@@ -50,10 +50,15 @@ pub mod Shape
 pub mod Builder
 pub mod Repos
 pub mod Digits
+pub mod Keys
 pub mod Nest
 pub mod Read
 pub from Rattle.exo_config_rt.crate.proofs.Digits use
     value-digits_value-returns-in-None-2-clause-complete, value-digits_value-returns-in-None-3-clause-complete
+pub from Rattle.exo_config_rt.crate.proofs.Keys use
+    document-impl-Builder-a-more_key-returns-clause-dot_next, document-impl-Builder-a-on_key-loop-self-preserved,
+    document-impl-Builder-a-on_key-unreachable!abort-allowed,
+    events-impl-Parser-a-push-returns-clause-keys, events-impl-Parser-a-push-returns-clause-waits
 pub from Rattle.exo_config_rt.crate.proofs.Nest use
     document-impl-Builder-a-next-returns-clause-nest, events-impl-Parser-a-push-returns-clause-nest
 pub from Rattle.exo_config_rt.crate.proofs.Read use
@@ -488,7 +493,7 @@ item_string_same _ _ (make_item _ (VArray _)) never _ = absurd never
 item_string_same _ _ (make_item _ (VTable _)) never _ = absurd never
 
 -- One more entry read: the fold over what is left goes on from the new value.
-step_setting : (name : List ℕ) (g : value-Entry-Value → Option ℕ) (acc new : Option ℕ)
+step_setting : {A : Type 0} (name : List ℕ) (g : value-Entry-Value → Option A) (acc new : Option A)
     (key : List ℕ) (entry : value-Entry-Value) (rest left all : List (List ℕ × value-Entry-Value))
     → last_of name g None (entries_of all) ≡ last_of name g acc (entries_of left)
     → left ≡ (key, entry) ∷ rest
@@ -499,13 +504,13 @@ step_setting name g acc new key entry rest left all before yielded stepped =
       ∙ ap (λ a. last_of name g a (entries_of rest)) stepped
 
 -- An entry of another key leaves the setting as it was.
-skip_cond : (name : List ℕ) (g : value-Entry-Value → Option ℕ) (acc : Option ℕ)
+skip_cond : {A : Type 0} (name : List ℕ) (g : value-Entry-Value → Option A) (acc : Option A)
     (key : List ℕ) (entry : value-Entry-Value)
     → text_eq key name ≡ false → cond (text_eq key name) (g entry) acc ≡ acc
 skip_cond name g acc key entry differ = ap (λ b. cond b (g entry) acc) differ
 
 -- An entry of the key sets it.
-hit_cond : (name : List ℕ) (g : value-Entry-Value → Option ℕ) (acc : Option ℕ)
+hit_cond : {A : Type 0} (name : List ℕ) (g : value-Entry-Value → Option A) (acc : Option A)
     (key : List ℕ) (entry : value-Entry-Value)
     → text_eq key name ≡ true → cond (text_eq key name) (g entry) acc ≡ g entry
 hit_cond name g acc key entry same = ap (λ b. cond b (g entry) acc) same
@@ -570,7 +575,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (115 ∷ 99 ∷ 104 ∷ 101 ∷ 109 ∷ 97 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (115 ∷ 99 ∷ 104 ∷ 101 ∷ 109 ∷ 97 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inl way) ↦
       let named : text_eq key (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) ≡ true = keyed (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) _ way.eq-else-eq.ensures.value way.if-eq-else-eq.is in
       (suffix, exact,
@@ -586,7 +594,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (112 ∷ 114 ∷ 105 ∷ 110 ∷ 99 ∷ 105 ∷ 112 ∷ 97 ∷ 108 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inl way)) ↦
       let named : text_eq key (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) ≡ true = keyed (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) _ way.eq-else-eq-2.ensures.value way.if-eq-else-eq-2.is in
       (suffix, exact,
@@ -615,7 +626,12 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (111 ∷ 114 ∷ 103 ∷ 97 ∷ 110 ∷ 105 ∷ 115 ∷ 97 ∷ 116 ∷ 105 ∷ 111 ∷ 110 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (hit_cond organisation_key entry_string _ key entry named
+            ∙ ap entry_string known.fields_of-entry.is
+            ∙ way.read_string-then-eq.ensures.found _ way.in_ok-read_string-2.is
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inl way))) ↦
       let named : text_eq key (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) ≡ true = keyed (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) _ way.eq-else-eq-3.ensures.value way.if-eq-else-eq-3.is in
       (suffix, exact,
@@ -631,7 +647,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (118 ∷ 97 ∷ 117 ∷ 108 ∷ 116 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inr (inl way)))) ↦
       let named : text_eq key (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) ≡ true = keyed (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) _ way.eq-else-eq-4.ensures.value way.if-eq-else-eq-4.is in
       (suffix, exact,
@@ -652,7 +671,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (105 ∷ 110 ∷ 100 ∷ 101 ∷ 120 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inr (inr (inl way))))) ↦
       let named : text_eq key (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) ≡ true = keyed (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) _ way.eq-else-eq-5.ensures.value way.if-eq-else-eq-5.is in
       (suffix, exact,
@@ -673,7 +695,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (102 ∷ 101 ∷ 116 ∷ 99 ∷ 104 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
       let named : text_eq key (104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []) ≡ true = keyed (104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []) _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is in
       (suffix, exact,
@@ -694,7 +719,10 @@ raw-read_config-loop-key-preserved known =
             (hit_cond hosted_key (entry_setting commit_seconds_key) _ key entry (keyed hosted_key _ way.eq-else-eq-6.ensures.value way.if-eq-else-eq-6.is)
             ∙ ap (entry_setting commit_seconds_key) known.fields_of-entry.is
             ∙ sym (way.read_one_u64-commit_seconds.ensures.setting _ way.in_ok-commit_seconds.is)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (104 ∷ 111 ∷ 115 ∷ 116 ∷ 101 ∷ 100 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
       let named : text_eq key (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) ≡ true = keyed (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) _ way.eq-else-eq-7.ensures.value way.if-eq-else-eq-7.is in
       (suffix, exact,
@@ -710,7 +738,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (114 ∷ 101 ∷ 112 ∷ 111 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
       let named : text_eq key (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) ≡ true = keyed (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) _ way.eq-else-eq-8.ensures.value way.if-eq-else-eq-8.is in
       (suffix, exact,
@@ -726,7 +757,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (112 ∷ 101 ∷ 111 ∷ 112 ∷ 108 ∷ 101 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
       let named : text_eq key (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) ≡ true = keyed (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) _ way.eq-else-eq-9.ensures.value way.if-eq-else-eq-9.is in
       (suffix, exact,
@@ -742,7 +776,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (97 ∷ 103 ∷ 101 ∷ 110 ∷ 116 ∷ 115 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
   | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr way))))))))) ↦
       let named : text_eq key (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) ≡ true = keyed (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) _ way.eq-else-eq-10.ensures.value way.if-eq-else-eq-10.is in
       (suffix, exact,
@@ -758,7 +795,10 @@ raw-read_config-loop-key-preserved known =
             ∙ sym way.raw-poll_seconds-is),
       step_setting hosted_key (entry_setting commit_seconds_key) _ _ key entry rest _ all invariant.8 yielded
             (skip_cond hosted_key (entry_setting commit_seconds_key) _ key entry (other_key key (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) hosted_key named refl)
-            ∙ sym way.raw-commit_seconds-is))
+            ∙ sym way.raw-commit_seconds-is),
+      step_setting organisation_key entry_string _ _ key entry rest _ all invariant.9 yielded
+            (skip_cond organisation_key entry_string _ key entry (other_key key (108 ∷ 101 ∷ 103 ∷ 97 ∷ 99 ∷ 121 ∷ []) organisation_key named refl)
+            ∙ sym way.raw-organisation-is))
     ]
 
 -- The plain-table check `check_value`, the same steps as `value_within`.
