@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_hkdf_rt.crate.given use
+    hkdf_expand-given, key_block-given, xor_block-given
+from native.List use get_elem?, get_or, length
+from RattleGenerated.Prelude use Some, ℕ, bit_xor, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+
+abbrev pub xor_block {𝓁} : xor_block-given {𝓁, _}
+xor_block = record {
+  loop-i = λ now.
+      (now.i ≤ 64)
+      × (length now.out ≡ 64)
+      × ((j : ℕ) → j < now.i → get_elem? now.out j ≡ Some (bit_xor (get_or now.block.now j 0) now.byte));
+  loop-i-measure = λ now. 64 - now.i;
+}
+
+abbrev pub key_block {𝓁} : key_block-given {𝓁, _}
+key_block = record {
+  loop-i = λ now.
+      (now.i ≤ 32)
+      × (length now.block ≡ 64)
+      × ((j : ℕ) → now.i ≤ j → j < 64 → get_elem? now.block j ≡ Some 0);
+  loop-i-else-len-gt64 = λ now.
+      (now.i ≤ length now.key.now)
+      × (now.i ≤ 64)
+      × (length now.block ≡ 64)
+      × ((j : ℕ) → j < now.i → get_elem? now.block j ≡ get_elem? now.key.now j)
+      × ((j : ℕ) → now.i ≤ j → j < 64 → get_elem? now.block j ≡ Some 0);
+}
+
+abbrev pub hkdf_expand {𝓁} : hkdf_expand-given {𝓁, _}
+hkdf_expand = record {
+  loop-written = λ now.
+      (now.written ≤ length now.out.old)
+      × (length now.out.old ≤ 8160)
+      × (length now.out.old ≡ length now.args.out.old)
+      × (length now.previous ≡ 32)
+      × ((now.written < length now.out.old)
+          → (1 ≤ now.counter)
+            × (now.counter ≤ 255)
+            × (now.written ≡ 32 * (now.counter - 1)));
+  loop-i = λ now.
+      (now.i ≤ 32)
+      × (now.written ≤ length now.out.old)
+      × (length now.out.old ≡ length now.args.out.old)
+      × (length now.previous ≡ 32)
+      × (1 ≤ now.counter)
+      × (now.counter ≤ 255)
+      × (now.written ≡ now.written-initial + now.i);
+}

@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_hkdf_rt.crate.given use tests-repeat-given
+from native.List use length
+from RattleGenerated.Prelude use ◌≤◌, ◌≡◌
+
+abbrev pub tests-repeat {𝓁} : tests-repeat-given {𝓁, _}
+tests-repeat = record {
+  loop-i = λ now. (now.i ≤ now.args.n) × (length now.out ≡ now.i);
+}
