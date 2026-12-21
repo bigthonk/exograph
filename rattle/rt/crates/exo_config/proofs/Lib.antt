@@ -47,6 +47,9 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 pub mod Shape
 pub mod Builder
 pub mod Repos
+pub mod Nest
+pub from Rattle.exo_config_rt.crate.proofs.Nest use
+    document-impl-Builder-a-next-returns-clause-nest, events-impl-Parser-a-push-returns-clause-nest
 pub from Rattle.exo_config_rt.crate.proofs.Repos use config-impl-Config-from_table-loop-r-preserved
 pub from Rattle.exo_config_rt.crate.proofs.Builder use
     document-descend_inline-returns-clause-within, document-descend_path-returns-clause-shape,
