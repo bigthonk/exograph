@@ -1,0 +1,813 @@
+//! The note reader: lines and tokens (contract 4.1, 4.2 and 4.4), and the canonical
+//! form of the lines `note_append` writes. `code://` anchors (4.3) are read by
+//! [`crate::anchor`], the one implementation of that rule.
+//!
+//! Everything here is pure. Reading is by token and ignores order; a line that fits no
+//! rule is plain text.
+//!
+//! The readers are `#[total]`. The two that hash (`parse_line` for the line id,
+//! `parse_text` for the checksum) call the Rust-dialect `exo_hash`, which carries no
+//! contract, so they are `#[unconfined]` wrappers of `read_line` and `read_text`.
+
+use exo_hash::{line_id, sha256};
+
+use crate::anchor::{LineAnchors, SCHEME};
+use crate::date::NoteDate;
+use crate::frontmatter::{self, Frontmatter};
+use crate::ids::is_lower_hex;
+use crate::model::{Anchor, Layer, Observation, ParsedNote, Pointer, Provenance};
+use crate::scan;
+use crate::text::{char_at, char_before, count_lines, find_bytes, indent_of, split_lines};
+
+/// Categories whose `[[Title#^line-id]]` pointers are reviews of the line pointed at
+/// (contract 4.4), with the relation type each gives. A line that replaces another is
+/// `supersedes`; `superseded` is the older name for the same thing, still read.
+pub const REVIEW_CATEGORIES: [(&str, &str); 4] = [
+    ("endorsed", "endorses"),
+    ("supersedes", "supersedes"),
+    ("superseded", "supersedes"),
+    ("contradiction", "contradicts"),
+];
+
+/// The category a line is answered and written with: `superseded`, which older notes
+/// use for a line that replaces the one it points at, is `supersedes` (contract 4.4).
+#[total]
+pub fn canonical_category(category: &str) -> &str {
+    if category == "superseded" {
+        "supersedes"
+    } else {
+        category
+    }
+}
+
+/// The relation type that a line pointer in a line of `category` has, when the
+/// category is one of [`REVIEW_CATEGORIES`].
+#[total]
+fn review_type(category: &str) -> Option<&'static str> {
+    if category == "endorsed" {
+        Some("endorses")
+    } else if category == "supersedes" || category == "superseded" {
+        Some("supersedes")
+    } else if category == "contradiction" {
+        Some("contradicts")
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lines of a note
+// ---------------------------------------------------------------------------
+
+/// What a line of a note is, before its tokens are read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineKind {
+    /// Inside the frontmatter block, its `---` lines included.
+    Front,
+    /// A fence line or a line inside a fenced code block.
+    Fence,
+    /// Everything else: the lines that are parsed.
+    Text,
+}
+
+/// The length of the run of `c` at the start of `bytes`.
+#[total]
+fn run_of(bytes: &[u8], c: u8) -> usize
+    ensures { result ≤ length bytes.now }
+{
+    let mut len = 0;
+    while len < bytes.len() && bytes[len] == c {
+        len += 1;
+    }
+    len
+}
+
+/// If `line` opens or closes a fenced code block: the fence character and its length,
+/// and whether anything but whitespace follows the fence.
+#[total]
+fn fence_of(line: &str) -> Option<(u8, usize, bool)> {
+    let t = line.trim_start();
+    let bytes = t.as_bytes();
+    let c = *bytes.first()?;
+    if c != b'`' && c != b'~' {
+        return None;
+    }
+    let len = run_of(bytes, c);
+    if len < 3 {
+        return None;
+    }
+    let rest = t.get(len..)?;
+    // An opening backtick fence may not carry a backtick in its info string.
+    if c == b'`' && rest.contains('`') {
+        return None;
+    }
+    Some((c, len, !rest.trim().is_empty()))
+}
+
+/// Reads the frontmatter and marks every line as frontmatter, fenced code or text.
+#[total]
+pub fn classify(lines: &[&str]) -> (Frontmatter, Vec<LineKind>) {
+    let front = frontmatter::parse(lines);
+    let mut kinds = Vec::with_capacity(lines.len());
+    let mut open: Option<(u8, usize)> = None;
+    for i in 0..lines.len() {
+        if i < front.lines {
+            kinds.push(LineKind::Front);
+            continue;
+        }
+        let fence = fence_of(lines[i]);
+        match open {
+            None => match fence {
+                Some((c, len, _)) => {
+                    open = Some((c, len));
+                    kinds.push(LineKind::Fence);
+                }
+                None => kinds.push(LineKind::Text),
+            },
+            Some((c, len)) => {
+                match fence {
+                    Some((c2, len2, info)) => {
+                        if c == c2 && len2 >= len && !info {
+                            open = None;
+                        }
+                    }
+                    None => {}
+                }
+                kinds.push(LineKind::Fence);
+            }
+        }
+    }
+    (front, kinds)
+}
+
+/// `text` without the `#` it ends with.
+#[total]
+fn without_closing_hashes(text: &str) -> &str {
+    text.trim_end_matches('#')
+}
+
+/// The text of an ATX heading line and its level, or `None`.
+#[total]
+pub fn heading_of(line: &str) -> Option<(usize, &str)> {
+    let t = line.trim_start();
+    if line.len().saturating_sub(t.len()) > 3 {
+        return None;
+    }
+    let bytes = t.as_bytes();
+    let level = run_of(bytes, b'#');
+    if level < 1 || level > 6 {
+        return None;
+    }
+    let rest = t.get(level..)?;
+    if !rest.is_empty() && !rest.starts_with(' ') && !rest.starts_with('\t') {
+        return None;
+    }
+    let text = rest.trim();
+    // A closing run of '#' is decoration.
+    let without = without_closing_hashes(text);
+    let text = if without.len() < text.len() && (without.is_empty() || without.ends_with(' ')) {
+        without.trim_end()
+    } else {
+        text
+    };
+    Some((level, text))
+}
+
+/// The title of a note: the frontmatter `title`, else the first heading, else the file
+/// name without `.md`.
+#[total]
+pub fn title_of(path: &str, front: &Frontmatter, lines: &[&str], kinds: &[LineKind]) -> String {
+    match front.text("title") {
+        Some(title) => return title,
+        None => {}
+    }
+    for i in 0..lines.len() {
+        match kinds.get(i) {
+            Some(LineKind::Text) => {}
+            _ => continue,
+        }
+        match heading_of(lines[i]) {
+            Some((_, text)) => {
+                if !text.is_empty() {
+                    return String::from(text);
+                }
+            }
+            None => {}
+        }
+    }
+    String::from(file_stem(path))
+}
+
+/// The file name of a vault path without its `.md`.
+#[total]
+pub fn file_stem(path: &str) -> &str {
+    let name = match path.rfind('/') {
+        Some(slash) => match path.get(slash + 1..) {
+            Some(name) => name,
+            None => path,
+        },
+        None => path,
+    };
+    match name.strip_suffix(".md") {
+        Some(stem) => stem,
+        None => name,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// One line
+// ---------------------------------------------------------------------------
+
+/// Everything read from one text line of a derived note.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct ParsedLine {
+    pub observation: Option<Observation>,
+    /// In the order they appear; `ord` counts from 0.
+    pub pointers: Vec<Pointer>,
+    pub anchors: Vec<Anchor>,
+}
+
+impl ParsedLine {
+    /// Nothing read.
+    #[total]
+    pub fn empty() -> ParsedLine {
+        ParsedLine {
+            observation: None,
+            pointers: Vec::new(),
+            anchors: Vec::new(),
+        }
+    }
+}
+
+/// The category of an observation line and the byte offset at which its text starts,
+/// or `None` when the line is not an observation.
+#[total]
+pub(crate) fn observation_head(line: &str) -> Option<(&str, usize)> {
+    let indent = indent_of(line);
+    let rest = line.get(indent..)?.strip_prefix("- [")?;
+    let close = rest.find(']')?;
+    let category = rest.get(..close)?;
+    if category.trim().is_empty() || category == "x" || category == "X" || category == "-" {
+        return None;
+    }
+    let after = rest.get(close + 1..)?;
+    if !after.starts_with(' ') || after.trim().is_empty() {
+        return None;
+    }
+    let start = indent.checked_add(3)?.checked_add(close)?.checked_add(2)?;
+    Some((category, start))
+}
+
+/// The relation type of a relation line, or `None`.
+#[total]
+pub(crate) fn relation_head(line: &str) -> Option<&str> {
+    let body = line.trim_start().strip_prefix("- ")?;
+    scan::relation_type(body)
+}
+
+/// True when `tail`, the text after a `#`, starts with the word of `p` and the word
+/// ends there.
+#[total]
+fn tag_at(tail: &str, p: Provenance) -> bool {
+    match tail.strip_prefix(p.as_str()) {
+        Some(after) => match char_at(after, 0) {
+            Some(c) => !(c.is_alphanumeric() || c == '_' || c == '-'),
+            None => true,
+        },
+        None => false,
+    }
+}
+
+#[total]
+fn is_ascii_whitespace(b: u8) -> bool {
+    b == b' ' || b == b'\t' || b == b'\n' || b == 0x0c || b == b'\r'
+}
+
+/// The last provenance tag of `masked`: a `#` at the start or after ASCII whitespace,
+/// then one of the three words, then no letter, digit, `_` or `-`.
+#[total]
+pub(crate) fn provenance_in(masked: &str) -> Option<Provenance> {
+    let bytes = masked.as_bytes();
+    let mut found = None;
+    for pos in 0..bytes.len() {
+        if bytes[pos] != b'#' {
+            continue;
+        }
+        if pos > 0 && !is_ascii_whitespace(bytes[pos - 1]) {
+            continue;
+        }
+        let tail = match masked.get(pos + 1..) {
+            Some(tail) => tail,
+            None => "",
+        };
+        for p in Provenance::ALL {
+            if tag_at(tail, p) {
+                found = Some(p);
+            }
+        }
+    }
+    found
+}
+
+/// A span of bytes of a line: its start and its end.
+type Span = (usize, usize);
+
+#[total]
+fn count_u32(count: usize) -> u32 {
+    if count > 4294967295 {
+        4294967295
+    } else {
+        count as u32
+    }
+}
+
+/// Reads the anchors of `line` into `anchors`, and returns their spans, in order and
+/// apart from each other. An anchor does not start right after a letter or a digit,
+/// nor inside the anchor before it.
+#[total]
+fn read_anchors(line: &str, repo_ids: &[&str], anchors: &mut Vec<Anchor>) -> Vec<Span> {
+    let mut spans: Vec<Span> = Vec::new();
+    let mut reader = LineAnchors::new(line, repo_ids);
+    let bytes = line.as_bytes();
+    // The end of the last anchor read, or 0.
+    let mut last_end = 0;
+    let mut from = 0;
+    loop {
+        let pos = match find_bytes(bytes, SCHEME.as_bytes(), from) {
+            Some(pos) => pos,
+            None => break,
+        };
+        from = pos + SCHEME.len();
+        // Every earlier anchor starts before `pos` and ends at or before the start of
+        // the last one, so only the last can hold `pos`.
+        if pos < last_end {
+            continue;
+        }
+        let glued = match char_before(line, pos) {
+            Some(c) => c.is_alphanumeric(),
+            None => false,
+        };
+        if glued {
+            continue;
+        }
+        match reader.at(pos) {
+            Some(anchor) => {
+                let end = pos.saturating_add(anchor.raw.len());
+                spans.push((pos, end));
+                last_end = end;
+                anchors.push(anchor);
+            }
+            None => {}
+        }
+    }
+    spans
+}
+
+#[total]
+fn overlaps(span: Option<&Span>, start: usize, end: usize) -> bool {
+    match span {
+        Some(&(s, e)) => start < e && end > s,
+        None => false,
+    }
+}
+
+/// The target of a wiki-link from the text between its brackets, and the line id it
+/// points at. `[[target|shown text]]`: the text after the bar is not the target.
+#[total]
+fn link_target(inner: &str) -> (&str, Option<&str>) {
+    let target = match inner.find('|') {
+        Some(bar) => match inner.get(..bar) {
+            Some(target) => target,
+            None => inner,
+        },
+        None => inner,
+    };
+    let target = target.trim();
+    match target.rsplit_once("#^") {
+        Some((title, id)) => {
+            if id.len() == 12 && is_lower_hex(id) {
+                return (title.trim(), Some(id));
+            }
+        }
+        None => {}
+    }
+    (target, None)
+}
+
+/// True when `line[..at]` ends with `src:` that stands alone: not after a letter, a
+/// digit or `_`.
+#[total]
+fn cited_at(line: &str, at: usize) -> bool
+    ensures { result ≡ true → 4 ≤ at }
+{
+    if at < 4 {
+        return false;
+    }
+    match line.as_bytes().get(at - 4..at) {
+        Some(part) => {
+            if part != b"src:" {
+                return false;
+            }
+        }
+        None => return false,
+    }
+    match char_before(line, at - 4) {
+        Some(c) => !(c.is_alphanumeric() || c == '_'),
+        None => true,
+    }
+}
+
+/// What the lines before a link decide about its type.
+#[derive(Drop)]
+struct LinkContext<'a> {
+    line_no: u32,
+    /// The relation type, when the line is a relation line.
+    relation: Option<&'a str>,
+    /// The type of a line pointer, when the line's category is a review.
+    review: Option<&'static str>,
+}
+
+/// Reads the wiki-links of `line` into `pointers`, and returns their spans (with the
+/// `src:` before a citation and the position after it) and whether any is a citation.
+#[total]
+fn read_links(
+    line: &str,
+    context: &LinkContext<'_>,
+    anchor_spans: &[Span],
+    pointers: &mut Vec<Pointer>,
+) -> (Vec<Span>, bool) {
+    let bytes = line.as_bytes();
+    let mut link_spans: Vec<Span> = Vec::new();
+    let mut has_source = false;
+    // The first anchor that does not end before the link being read. Links come left
+    // to right, so an anchor that ends before one link ends before every later link
+    // too, and the anchor after this one starts after it ends.
+    let mut next_anchor = 0;
+    // The last link span kept, if any.
+    let mut last_link: Option<Span> = None;
+    let mut from = 0;
+    loop {
+        let (whole_start, whole_end) = match scan::next_wiki(bytes, from) {
+            Some(found) => found,
+            None => break,
+        };
+        from = whole_end;
+        next_anchor = first_not_before(anchor_spans, next_anchor, whole_start);
+        if overlaps(anchor_spans.get(next_anchor), whole_start, whole_end)
+            || overlaps(last_link.as_ref(), whole_start, whole_end)
+        {
+            continue;
+        }
+        let inner = match line.get(whole_start + 2..whole_end - 2) {
+            Some(inner) => inner,
+            None => "",
+        };
+        let (target, to_line_id) = link_target(inner);
+        if target.is_empty() {
+            continue;
+        }
+        let mut start = whole_start;
+        let mut end = whole_end;
+        let mut at = None;
+        let type_ = if cited_at(line, whole_start) {
+            start = whole_start - 4;
+            has_source = true;
+            match scan::citation_at(line, whole_end) {
+                Some((at_start, at_end)) => {
+                    at = match line.get(at_start..at_end) {
+                        Some(text) => Some(String::from(text)),
+                        None => None,
+                    };
+                    end = at_end;
+                }
+                None => {}
+            }
+            "src"
+        } else {
+            match context.relation {
+                Some(relation) => {
+                    if pointers.is_empty() {
+                        relation
+                    } else {
+                        review_or_mention(context.review, &to_line_id)
+                    }
+                }
+                None => review_or_mention(context.review, &to_line_id),
+            }
+        };
+        link_spans.push((start, end));
+        last_link = Some((start, end));
+        let ord = count_u32(pointers.len());
+        pointers.push(Pointer {
+            line: context.line_no,
+            ord,
+            type_: String::from(type_),
+            target: String::from(target),
+            to_line_id: match to_line_id {
+                Some(id) => Some(String::from(id)),
+                None => None,
+            },
+            at,
+        });
+    }
+    (link_spans, has_source)
+}
+
+/// The type of a link that is neither a citation nor a relation's: the review type of a
+/// line pointer in a review line, else `mentions`.
+#[total]
+fn review_or_mention<'a>(review: Option<&'static str>, to_line_id: &Option<&'a str>) -> &'static str {
+    match review {
+        Some(review) => {
+            if to_line_id.is_some() {
+                review
+            } else {
+                "mentions"
+            }
+        }
+        None => "mentions",
+    }
+}
+
+/// The first index from `from` whose span does not end at or before `start`.
+#[total]
+fn first_not_before(spans: &[Span], from: usize, start: usize) -> usize {
+    let mut i = from;
+    while i < spans.len() && spans[i].1 <= start {
+        i += 1;
+    }
+    i
+}
+
+/// The text of an observation line from `text_start`, with the spans blanked, so that
+/// nothing inside an anchor or a link reads as a token. Offsets from `text_start` stay
+/// the same.
+#[total]
+fn masked_text(line: &str, text_start: usize, anchor_spans: &[Span], link_spans: &[Span]) -> String {
+    let mut masked = line.as_bytes().to_vec();
+    blank_spans(&mut masked, anchor_spans);
+    blank_spans(&mut masked, link_spans);
+    let from = if text_start < masked.len() { text_start } else { masked.len() };
+    let kept = match masked.get(from..) {
+        Some(kept) => kept,
+        None => &[],
+    };
+    String::from(String::from_utf8_lossy(kept).as_ref())
+}
+
+/// Writes a space over every byte of `bytes` inside one of `spans`.
+#[total]
+fn blank_spans(bytes: &mut Vec<u8>, spans: &[Span]) {
+    for &(start, end) in spans {
+        let mut i = start;
+        while i < end && i < bytes.len() {
+            bytes[i] = b' ';
+            i += 1;
+        }
+    }
+}
+
+/// Reads one line of a derived note that is neither frontmatter nor fenced code, but
+/// for its line id, which it leaves empty (`parse_line` fills it in). `line_no` is
+/// 1-based.
+#[total]
+pub fn read_line(line_no: u32, line: &str, repo_ids: &[&str]) -> ParsedLine {
+    let mut out = ParsedLine::empty();
+    // Cheap exits: most lines of a note hold no token at all.
+    let has_link = line.contains("[[");
+    let has_anchor = line.contains(SCHEME);
+    let head = observation_head(line);
+    if !has_link && !has_anchor && head.is_none() {
+        return out;
+    }
+
+    // Spans that other tokens are not looked for in: anchors and wiki-links. Each list
+    // is found left to right and its spans do not overlap, so a new token is compared
+    // with one span of each, not with every span before it: a line of n links costs n.
+    let anchor_spans = if has_anchor {
+        read_anchors(line, repo_ids, &mut out.anchors)
+    } else {
+        Vec::new()
+    };
+    let context = LinkContext {
+        line_no,
+        relation: if head.is_none() { relation_head(line) } else { None },
+        review: match head {
+            Some((category, _)) => review_type(category),
+            None => None,
+        },
+    };
+    let (link_spans, has_source) = if has_link {
+        read_links(line, &context, &anchor_spans, &mut out.pointers)
+    } else {
+        (Vec::new(), false)
+    };
+
+    let (category, text_start) = match head {
+        Some(head) => head,
+        None => return out,
+    };
+    let masked = masked_text(line, text_start, &anchor_spans, &link_spans);
+    let unsourced = scan::last_unsourced(&masked);
+    let has_evidence = has_source || !out.anchors.is_empty() || unsourced.is_some();
+    out.observation = Some(Observation {
+        line: line_no,
+        line_id: String::new(),
+        category: String::from(category),
+        provenance: provenance_in(&masked),
+        stamp: scan::last_stamp(&masked),
+        obs_date: scan::closing_date(masked.trim_end()),
+        effective: scan::last_effective(&masked),
+        unsourced,
+        has_evidence,
+    });
+    out
+}
+
+/// Reads one line of a derived note that is neither frontmatter nor fenced code.
+/// `line_no` is 1-based. `read_line`, with the line id of an observation, which
+/// `exo_hash` computes.
+#[unconfined]
+pub fn parse_line(line_no: u32, line: &str, repo_ids: &[&str]) -> ParsedLine {
+    let mut out = read_line(line_no, line, repo_ids);
+    match &mut out.observation {
+        Some(observation) => observation.line_id = line_id(line),
+        None => {}
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// A whole note
+// ---------------------------------------------------------------------------
+
+/// Parses a note whose bytes were already read as text (lossily, when they are not
+/// UTF-8), but for its checksum and line ids: the checksum is zero and the line ids are
+/// empty (`parse_text` fills them in). `line_count` is `count_lines` of its bytes, and
+/// the text holds that many lines. Also returns the number of lines its frontmatter
+/// takes.
+#[total]
+pub fn read_text(path: &str, text: &str, line_count: u64, repo_ids: &[&str]) -> (ParsedNote, usize) {
+    let lines = split_lines(text);
+    let (front, kinds) = classify(&lines);
+    let layer = Layer::of_path(path);
+    let mut note = ParsedNote {
+        title: title_of(path, &front, &lines, &kinds),
+        type_: front.text("type"),
+        author: front.text("author"),
+        layer,
+        checksum: [0u8; 32],
+        lines: if line_count > 4294967295 { 4294967295 } else { line_count as u32 },
+        observations: Vec::new(),
+        pointers: Vec::new(),
+        anchors: Vec::new(),
+    };
+    let front_lines = front.lines;
+    match layer {
+        Layer::Source => return (note, front_lines),
+        _ => {}
+    }
+    for i in 0..lines.len() {
+        match kinds.get(i) {
+            Some(LineKind::Text) => {}
+            _ => continue,
+        }
+        if i >= 4294967295 {
+            break;
+        }
+        let line_no = (i + 1) as u32;
+        let parsed = read_line(line_no, lines[i], repo_ids);
+        let ParsedLine {
+            observation,
+            pointers,
+            anchors,
+        } = parsed;
+        match observation {
+            Some(observation) => note.observations.push(observation),
+            None => {}
+        }
+        for pointer in pointers {
+            note.pointers.push(pointer);
+        }
+        let mut ord = 0u32;
+        for anchor in anchors {
+            note.anchors.push((line_no, ord, anchor));
+            ord = ord.saturating_add(1);
+        }
+    }
+    (note, front_lines)
+}
+
+/// Parses a note whose bytes were already read as text (lossily, when they are not
+/// UTF-8). Also returns the number of lines its frontmatter takes. `read_text`, with
+/// the checksum and the line ids, which `exo_hash` computes.
+#[unconfined]
+pub fn parse_text(path: &str, text: &str, bytes: &[u8], repo_ids: &[&str]) -> (ParsedNote, usize) {
+    let (mut note, front_lines) = read_text(path, text, count_lines(bytes), repo_ids);
+    note.checksum = sha256(bytes);
+    let lines = split_lines(text);
+    for observation in &mut note.observations {
+        let index = (observation.line as usize).saturating_sub(1);
+        match lines.get(index) {
+            Some(&line) => observation.line_id = line_id(line),
+            None => {}
+        }
+    }
+    (note, front_lines)
+}
+
+// ---------------------------------------------------------------------------
+// Canonical rendering
+// ---------------------------------------------------------------------------
+
+/// One observation to write, already validated.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct RenderObservation<'a> {
+    pub category: &'a str,
+    pub effective: Option<(NoteDate, Option<NoteDate>)>,
+    pub text: &'a str,
+    pub provenance: Provenance,
+    pub agent: &'a str,
+    pub author_id: &'a str,
+    pub today: NoteDate,
+    /// `(title, at)`.
+    pub sources: Vec<(&'a str, Option<&'a str>)>,
+    pub unsourced: Option<&'a str>,
+    pub date: NoteDate,
+}
+
+/// The canonical line of contract 4.2: category, `@effective`, text, provenance, stamp,
+/// sources or the unsourced marker, observation date.
+#[total]
+pub fn render_observation(o: &RenderObservation<'_>) -> String {
+    let mut out = String::from("- [");
+    out.push_str(o.category);
+    out.push_str("] ");
+    match o.effective {
+        Some((from, Some(to))) => {
+            out.push_str("@effective[");
+            out.push_str(&from.text());
+            out.push(',');
+            out.push_str(&to.text());
+            out.push_str(") ");
+        }
+        Some((from, None)) => {
+            out.push_str("@effective:");
+            out.push_str(&from.text());
+            out.push(' ');
+        }
+        None => {}
+    }
+    out.push_str(o.text);
+    out.push_str(" #");
+    out.push_str(o.provenance.as_str());
+    out.push_str(" (by:");
+    out.push_str(o.agent);
+    out.push('@');
+    out.push_str(o.author_id);
+    out.push(' ');
+    out.push_str(&o.today.text());
+    out.push(')');
+    for &(title, at) in &o.sources {
+        out.push_str(" src:[[");
+        out.push_str(title);
+        out.push_str("]]");
+        match at {
+            Some(at) => {
+                if at.starts_with("p.") {
+                    out.push(' ');
+                } else {
+                    out.push_str(" @");
+                }
+                out.push_str(at);
+            }
+            None => {}
+        }
+    }
+    match o.unsourced {
+        Some(place) => {
+            out.push_str(" (unsourced - owner fiat, ");
+            out.push_str(place);
+            out.push(')');
+        }
+        None => {}
+    }
+    out.push_str(" (");
+    out.push_str(&o.date.text());
+    out.push(')');
+    out
+}
+
+/// The canonical relation line.
+#[total]
+pub fn render_relation(type_: &str, target: &str) -> String {
+    let mut out = String::from("- ");
+    out.push_str(type_);
+    out.push_str(" [[");
+    out.push_str(target);
+    out.push_str("]]");
+    out
+}
+
+#[cfg(test)]
+mod tests;

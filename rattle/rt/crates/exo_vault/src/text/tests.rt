@@ -1,0 +1,73 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `text.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+
+#[test]
+
+#[unconfined]
+fn counting_lines() {
+    assert_eq!(count_lines(b""), 0);
+    assert_eq!(count_lines(b"a"), 1);
+    assert_eq!(count_lines(b"a\n"), 1);
+    assert_eq!(count_lines(b"a\nb"), 2);
+    assert_eq!(count_lines(b"a\nb\n"), 2);
+    assert_eq!(count_lines(b"\n\n"), 2);
+}
+
+#[test]
+
+#[unconfined]
+fn split_lines_matches_the_line_count() {
+    for text in ["", "a", "a\n", "a\nb", "a\n\n", "\n", "\r\n", "a\r\nb\r\n", "\r", "é\n日本\r\n"] {
+        assert_eq!(
+            split_lines(text).len() as u64,
+            count_lines(text.as_bytes()),
+            "{text:?}"
+        );
+    }
+    assert_eq!(split_lines("a\r\nb\r\n"), ["a", "b"]);
+    assert_eq!(split_lines("a\n\n"), ["a", ""]);
+    assert_eq!(split_lines("\n"), [""]);
+    assert_eq!(split_lines("a\r\r\n\rb"), ["a\r", "\rb"]);
+}
+
+#[test]
+
+#[unconfined]
+fn characters_around_an_offset() {
+    let s = "aé日😀z";
+    assert_eq!(char_at(s, 0), Some('a'));
+    assert_eq!(char_at(s, 1), Some('é'));
+    assert_eq!(char_at(s, 2), None, "inside a character");
+    assert_eq!(char_at(s, s.len()), None);
+    assert_eq!(char_at(s, s.len() + 5), None);
+    assert_eq!(char_before(s, 0), None);
+    assert_eq!(char_before(s, 1), Some('a'));
+    assert_eq!(char_before(s, 3), Some('é'));
+    assert_eq!(char_before(s, 6), Some('日'));
+    assert_eq!(char_before(s, 10), Some('😀'));
+    assert_eq!(char_before(s, s.len()), Some('z'));
+    assert_eq!(char_before(s, 2), None, "inside a character");
+    assert_eq!(char_before(s, s.len() + 1), None);
+}
+
+#[test]
+
+#[unconfined]
+fn finding() {
+    assert_eq!(find_bytes(b"abcabc", b"bc", 0), Some(1));
+    assert_eq!(find_bytes(b"abcabc", b"bc", 2), Some(4));
+    assert_eq!(find_bytes(b"abcabc", b"bc", 5), None);
+    assert_eq!(find_bytes(b"abc", b"abcd", 0), None);
+    assert_eq!(find_bytes(b"abc", b"", 0), None);
+    assert_eq!(find_bytes(b"abc", b"c", usize::MAX), None);
+    assert!(has_at(b"abc", 1, b"bc"));
+    assert!(!has_at(b"abc", 2, b"bc"));
+    assert!(!has_at(b"abc", usize::MAX, b"bc"));
+    assert_eq!(find_whitespace("ab\u{3000}c d"), Some(2));
+    assert_eq!(find_whitespace("abc"), None);
+    assert_eq!(indent_of(" \t\u{a0}x "), 4);
+}

@@ -1,0 +1,116 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `date.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+
+#[unconfined]
+fn leap_by_the_rule(year: i64) -> bool {
+    if year % 400 == 0 {
+        true
+    } else if year % 100 == 0 {
+        false
+    } else {
+        year % 4 == 0
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn civil_round_trip() {
+    for days in [-800_000, -1, 0, 1, 59, 60, 11_016, 20_000, 2_932_896] {
+        // The contracts' ranges, which every value here is well inside.
+        assert!(days > -(1 << 40) && days < (1 << 40));
+        let (y, m, d) = civil_from_days(days);
+        assert!(y > -1_000_000 && y < 1_000_000);
+        assert_eq!(days_from_civil(y, m, d), days, "{y}-{m}-{d}");
+    }
+    assert_eq!(civil_from_days(0), (1970, 1, 1));
+    assert_eq!(civil_from_days(20_787), (2026, 11, 30));
+}
+
+#[test]
+
+#[unconfined]
+fn the_twenty_ninth_of_february_exists_only_in_a_leap_year() {
+    for year in 1600..=2500_i64 {
+        let text = format!("{year:04}-02-29");
+        assert_eq!(
+            NoteDate::parse(&text).is_some(),
+            leap_by_the_rule(year),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn note_dates() {
+    let y = NoteDate::parse("2026").unwrap();
+    assert_eq!(y.to_string(), "2026");
+    assert_eq!(y.first_day(), "2026-01-01");
+    assert_eq!(y.day_after(), "2027-01-01");
+    assert_eq!(y.start_unix(), 1_767_225_600);
+    assert_eq!(y.end_unix(), 1_798_761_600);
+
+    let m = NoteDate::parse("2026-12").unwrap();
+    assert_eq!(m.to_string(), "2026-12");
+    assert_eq!(m.first_day(), "2026-12-01");
+    assert_eq!(m.day_after(), "2027-01-01");
+
+    let feb = NoteDate::parse("2024-02").unwrap();
+    assert_eq!(feb.day_after(), "2024-03-01");
+    assert_eq!(feb.end_unix() - feb.start_unix(), 29 * 86_400);
+
+    let d = NoteDate::parse("2026-11-30").unwrap();
+    assert_eq!(d.to_string(), "2026-11-30");
+    assert_eq!(d.first_day(), "2026-11-30");
+    assert_eq!(d.day_after(), "2026-12-01");
+    assert_eq!(d.end_unix() - d.start_unix(), 86_400);
+
+    for bad in [
+        "",
+        "26",
+        "2026-",
+        "2026-1",
+        "2026-13",
+        "2026-00",
+        "2026-02-30",
+        "2025-02-29",
+        "2026-11-3",
+        "2026/11/30",
+        "2026-11-30T00:00:00Z",
+        "abcd",
+        "+026",
+        "2026-0;",
+        "2026-01-0;",
+        "2026-11-00",
+        "２０２６",
+        "2026-1é",
+        "20é",
+        "2026\u{0}11",
+    ] {
+        assert_eq!(NoteDate::parse(bad), None, "{bad:?}");
+    }
+    assert!(NoteDate::parse("2024-02-29").is_some());
+    assert_eq!(NoteDate::parse("0000").unwrap().to_string(), "0000");
+    assert_eq!(NoteDate::parse("9999-12-31").unwrap().day_after(), "10000-01-01");
+    assert_eq!(NoteDate::from_unix(1_796_076_845).to_string(), "2026-11-30");
+    assert_eq!(NoteDate::from_unix(-1).to_string(), "1969-12-31");
+    assert!(
+        y < d && d < m,
+        "a year sorts before its months, and months in order"
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn far_times_are_clamped_and_never_overflow() {
+    assert_eq!(NoteDate::from_unix(i64::MAX).year, 9999);
+    assert_eq!(NoteDate::from_unix(i64::MIN).year, 0);
+    assert_eq!(NoteDate::from_unix(i64::MAX).to_string().len(), 10);
+}

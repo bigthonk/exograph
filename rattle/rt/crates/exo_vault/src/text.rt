@@ -1,0 +1,171 @@
+//! Lines of a text, and the small scanning helpers the readers share.
+
+/// The number of lines in a file content: the number of `\n` bytes, plus one when the
+/// content does not end with one. Empty content has 0. (The reference's
+/// `text::count_lines`.)
+#[total]
+pub fn count_lines(bytes: &[u8]) -> u64
+    ensures { result ≡ specs.count_lines bytes.now }
+    ensures { result ≤ length bytes.now }
+{
+    // `started` is true while the bytes since the last `\n` (or the start) are not empty.
+    let mut lines = 0u64;
+    let mut started = false;
+    for &b in bytes {
+        if b == b'\n' {
+            lines += 1;
+            started = false;
+        } else {
+            started = true;
+        }
+    }
+    if started {
+        lines + 1
+    } else {
+        lines
+    }
+}
+
+/// `line` without one `\r` at its end.
+#[total]
+fn without_cr(line: &str) -> &str {
+    match line.strip_suffix('\r') {
+        Some(kept) => kept,
+        None => line,
+    }
+}
+
+/// Splits text into lines the way line numbers count them: at `\n`, without the line
+/// end and without a `\r` before it. Text that ends with a line feed has no empty last
+/// line, so the number of lines equals [`count_lines`].
+#[total]
+pub fn split_lines(text: &str) -> Vec<&str>
+{
+    let mut lines = Vec::new();
+    if text.is_empty() {
+        return lines;
+    }
+    let body = match text.strip_suffix('\n') {
+        Some(body) => body,
+        None => text,
+    };
+    let bytes = body.as_bytes();
+    let mut start = 0;
+    for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            // `\n` is one byte of its own in UTF-8, so both ends are character
+            // boundaries.
+            let line = match body.get(start..i) {
+                Some(line) => line,
+                None => "",
+            };
+            lines.push(without_cr(line));
+            start = i + 1;
+        }
+    }
+    let last = match body.get(start..) {
+        Some(line) => line,
+        None => "",
+    };
+    lines.push(without_cr(last));
+    lines
+}
+
+/// The character that starts at byte `pos` of `s`. `None` at the end, past it, or
+/// inside a character.
+#[total]
+pub(crate) fn char_at(s: &str, pos: usize) -> Option<char> {
+    match s.get(pos..) {
+        Some(rest) => rest.chars().next(),
+        None => None,
+    }
+}
+
+/// The character that starts at byte `pos` of `s`, and the offset just after it.
+#[total]
+pub(crate) fn next_char(s: &str, pos: usize) -> Option<(char, usize)>
+    ensures { (m : _) → result ≡ Some m → (pos < m.1) × (m.1 ≤ length s.now) }
+{
+    let c = char_at(s, pos)?;
+    let next = pos.saturating_add(c.len_utf8());
+    // A character is one to four bytes and ends inside `s`, so this never returns.
+    if next <= pos || next > s.len() {
+        return None;
+    }
+    Some((c, next))
+}
+
+/// The character that ends at byte `pos` of `s`. `None` at the start, or when `pos` is
+/// not the end of a character.
+#[total]
+pub(crate) fn char_before(s: &str, pos: usize) -> Option<char> {
+    let bytes = s.as_bytes();
+    if pos == 0 || pos > bytes.len() {
+        return None;
+    }
+    let mut start = pos - 1;
+    let mut steps = 0;
+    while start > 0 && steps < 3 && (bytes[start] & 0xc0) == 0x80 {
+        start -= 1;
+        steps += 1;
+    }
+    match s.get(start..pos) {
+        Some(part) => part.chars().next(),
+        None => None,
+    }
+}
+
+/// The offset of the first whitespace character of `s`.
+#[total]
+pub(crate) fn find_whitespace(s: &str) -> Option<usize>
+{
+    for (i, c) in s.char_indices() {
+        if c.is_whitespace() {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// True when `needle` occurs in `hay` at `at`.
+#[total]
+pub(crate) fn has_at(hay: &[u8], at: usize, needle: &[u8]) -> bool
+    ensures { result ≡ true → at + length needle.now ≤ length hay.now }
+{
+    match at.checked_add(needle.len()) {
+        Some(end) => match hay.get(at..end) {
+            Some(part) => part == needle,
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// The first offset at or after `from` where `needle` occurs in `hay`. `needle` is one
+/// of this crate's short markers, so comparing at every offset is cheap.
+#[total]
+pub(crate) fn find_bytes(hay: &[u8], needle: &[u8], from: usize) -> Option<usize>
+    ensures { (i : ℕ) → result ≡ Some i → (from ≤ i) × (i + length needle.now ≤ length hay.now) × (1 ≤ length needle.now) }
+{
+    if needle.is_empty() || hay.len() < needle.len() {
+        return None;
+    }
+    let last = hay.len() - needle.len();
+    let mut i = from;
+    while i <= last {
+        if has_at(hay, i, needle) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The number of bytes of `s` before its first character that is not whitespace.
+#[total]
+pub(crate) fn indent_of(s: &str) -> usize {
+    s.len().saturating_sub(s.trim_start().len())
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,32 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `model.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+
+#[test]
+
+#[unconfined]
+fn provenance_words() {
+    for p in Provenance::ALL {
+        assert_eq!(Provenance::parse(p.as_str()), Some(p));
+        assert_eq!(p.to_string(), p.as_str());
+    }
+    for odd in ["", "Stated", "stated ", "extracted", "hunch\0"] {
+        assert_eq!(Provenance::parse(odd), None, "{odd:?}");
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn layers() {
+    assert_eq!(Layer::of_path("sources/a.md"), Layer::Source);
+    assert_eq!(Layer::of_path("sources"), Layer::Source);
+    assert_eq!(Layer::of_path("sources2/a.md"), Layer::Derived);
+    assert_eq!(Layer::of_path("a/sources/b.md"), Layer::Derived);
+    assert_eq!(Layer::of_path(""), Layer::Derived);
+    assert_eq!(Layer::Source.as_str(), "source");
+    assert_eq!(Layer::Derived.as_str(), "derived");
+}

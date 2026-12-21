@@ -1,0 +1,595 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `anchor.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+
+const REPOS: [&str; 3] = [
+    "github.com/acme/payments",
+    "github.com/acme/payments/vendored",
+    "example.test/acme/my repo",
+];
+const COMMIT: &str = "4f2a9c0d1e5b7a8c9d0e1f2a3b4c5d6e7f8a9b0c";
+
+#[unconfined]
+fn oid() -> Oid {
+    Oid::from_hex(COMMIT).unwrap()
+}
+
+#[test]
+
+#[unconfined]
+fn the_contract_example_is_canonical() {
+    let text =
+        format!("code://github.com/acme/payments/src/price.rs#PricingClient.price@{COMMIT}");
+    let anchor = parse(&text, &REPOS).unwrap();
+    assert_eq!(anchor.raw, text);
+    assert_eq!(anchor.repo, "github.com/acme/payments");
+    assert!(anchor.repo_known);
+    assert_eq!(anchor.path, "src/price.rs");
+    assert_eq!(
+        anchor.fragment,
+        Some(Fragment::Symbol("PricingClient.price".into()))
+    );
+    assert_eq!(anchor.commit, COMMIT);
+    assert_eq!(format_anchor(&anchor), text);
+    assert_eq!(
+        format_code(
+            "github.com/acme/payments",
+            "src/price.rs",
+            Some(&Fragment::Symbol("PricingClient.price".into())),
+            &oid()
+        ),
+        text
+    );
+    // The whole-commit example of contract 5.2.
+    assert_eq!(
+        format_commit("github.com/acme/payments", &oid()),
+        format!("code://github.com/acme/payments@{COMMIT}")
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn the_three_granularities_and_a_whole_commit() {
+    let file = format_code("github.com/acme/payments", "src/price.rs", None, &oid());
+    assert_eq!(
+        file,
+        format!("code://github.com/acme/payments/src/price.rs@{COMMIT}")
+    );
+    let parsed = parse(&file, &REPOS).unwrap();
+    assert_eq!(parsed.fragment, None);
+    assert_eq!(parsed.path, "src/price.rs");
+
+    let span = format_code(
+        "github.com/acme/payments",
+        "src/price.rs",
+        Some(&Fragment::Lines(10, 42)),
+        &oid(),
+    );
+    assert!(span.ends_with(&format!("src/price.rs#L10-L42@{COMMIT}")));
+    assert_eq!(
+        parse(&span, &REPOS).unwrap().fragment,
+        Some(Fragment::Lines(10, 42))
+    );
+    let line = format_code("r", "a", Some(&Fragment::Lines(7, 7)), &oid());
+    assert!(line.contains("#L7@"), "{line}");
+    assert_eq!(
+        parse(
+            &format!("code://github.com/acme/payments/a#L7@{COMMIT}"),
+            &REPOS
+        )
+        .unwrap()
+        .fragment,
+        Some(Fragment::Lines(7, 7))
+    );
+
+    let commit = parse(&format!("code://github.com/acme/payments@{COMMIT}"), &REPOS).unwrap();
+    assert_eq!(commit.path, "");
+    assert_eq!(commit.fragment, None);
+    assert_eq!(commit.repo, "github.com/acme/payments");
+    assert_eq!(format_anchor(&commit), commit.raw);
+}
+
+#[test]
+
+#[unconfined]
+fn a_served_location_becomes_the_anchor_of_its_granularity() {
+    let mut loc = CodeLoc {
+        repo: "github.com/acme/payments".into(),
+        path: "src/price.rs".into(),
+        commit: oid(),
+        lines: Some([10, 42]),
+        symbol: Some("PricingClient.price".into()),
+    };
+    assert!(format_loc(&loc).contains("#PricingClient.price@"));
+    loc.symbol = None;
+    assert!(format_loc(&loc).contains("#L10-L42@"));
+    loc.lines = None;
+    assert!(format_loc(&loc).ends_with(&format!("src/price.rs@{COMMIT}")));
+    loc.symbol = Some(String::new());
+    assert!(
+        !format_loc(&loc).contains('#'),
+        "an empty symbol is no symbol"
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn whitespace_percent_and_hash_are_encoded() {
+    let text = format_code(
+        "example.test/acme/my repo",
+        "docs/100% done #1.md",
+        Some(&Fragment::Symbol("operator #\t%".into())),
+        &oid(),
+    );
+    assert_eq!(
+        text,
+        format!(
+            "code://example.test/acme/my%20repo/docs/100%25%20done%20%231.md#operator%20#%09%25@{COMMIT}"
+        )
+    );
+    assert!(!text.contains(char::is_whitespace));
+    let anchor = parse(&text, &REPOS).unwrap();
+    assert_eq!(anchor.repo, "example.test/acme/my repo");
+    assert!(anchor.repo_known);
+    assert_eq!(anchor.path, "docs/100% done #1.md");
+    assert_eq!(
+        anchor.fragment,
+        Some(Fragment::Symbol("operator #\t%".into()))
+    );
+    assert_eq!(format_anchor(&anchor), text);
+
+    // Other characters stand for themselves, including non-ASCII ones and '@'.
+    let plain = format_code("h/o/r", "src/naïve@v2/λ.rs", None, &oid());
+    assert_eq!(plain, format!("code://h/o/r/src/naïve@v2/λ.rs@{COMMIT}"));
+    assert_eq!(parse(&plain, &[]).unwrap().path, "src/naïve@v2/λ.rs");
+    // Non-breaking and other Unicode spaces are whitespace too.
+    let nbsp = format_code("h/o/r", "a\u{a0}b", None, &oid());
+    assert!(nbsp.contains("a%C2%A0b"), "{nbsp}");
+    assert_eq!(parse(&nbsp, &[]).unwrap().path, "a\u{a0}b");
+}
+
+#[test]
+
+#[unconfined]
+fn format_and_parse_round_trip() {
+    let repos = [
+        "github.com/acme/payments",
+        "example.test/acme/my repo",
+        "h/o/r",
+    ];
+    let paths = [
+        "a.rs",
+        "src/deep/er/x.rs",
+        "with space/and#hash/100%.txt",
+        "trailing@1234567",
+        "tab\there",
+        "L10",
+        "%41 literal",
+        "ünï/cödé.md",
+    ];
+    let symbols = [
+        "main",
+        "PricingClient.price",
+        "operator==",
+        "a b",
+        "weird#name",
+        "at@deadbeef",
+        "L10",
+        "L10-L42",
+        "Lx",
+        "100%",
+        "%4C10",
+        "mod.Type<T, U>.method",
+    ];
+    let mut fragments: Vec<Option<Fragment>> = vec![
+        None,
+        Some(Fragment::Lines(1, 1)),
+        Some(Fragment::Lines(10, 42)),
+        Some(Fragment::Lines(4_000_000, 4_000_001)),
+    ];
+    fragments.extend(
+        symbols
+            .iter()
+            .map(|s| Some(Fragment::Symbol(s.to_string()))),
+    );
+    for repo in repos {
+        for path in paths {
+            for fragment in &fragments {
+                let text = format_code(repo, path, fragment.as_ref(), &oid());
+                assert!(!text.contains(char::is_whitespace), "{text}");
+                let anchor =
+                    parse(&text, &repos).unwrap_or_else(|| panic!("{text} does not parse"));
+                assert_eq!(anchor.raw, text);
+                assert_eq!(anchor.repo, repo, "{text}");
+                assert_eq!(anchor.path, path, "{text}");
+                assert_eq!(&anchor.fragment, fragment, "{text}");
+                assert_eq!(anchor.commit, COMMIT);
+                assert_eq!(format_anchor(&anchor), text);
+                // The same anchor inside a sentence ends where its commit ends.
+                let line = format!("{text}). More text @abcdef0123 follows");
+                assert_eq!(parse(&line, &repos).unwrap().raw, text);
+            }
+        }
+        let commit = format_commit(repo, &oid());
+        let anchor = parse(&commit, &repos).unwrap();
+        assert_eq!((anchor.repo.as_str(), anchor.path.as_str()), (repo, ""));
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn the_stored_form_of_a_fragment() {
+    assert_eq!(Fragment::Lines(7, 7).as_text(), "L7");
+    assert_eq!(Fragment::Lines(7, 9).as_text(), "L7-L9");
+    assert_eq!(Fragment::Symbol("a.b c".into()).as_text(), "a.b c");
+    assert_eq!(Fragment::from_text("L7"), Fragment::Lines(7, 7));
+    assert_eq!(Fragment::from_text("L7-L9"), Fragment::Lines(7, 9));
+    assert_eq!(Fragment::from_text("a.b"), Fragment::Symbol("a.b".into()));
+    for odd in ["L0", "L5-L2", "L5-", "L5-9", "Lines", "L99999999999"] {
+        assert_eq!(Fragment::from_text(odd), Fragment::Symbol(odd.into()));
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn a_fragment_with_the_form_of_a_line_span_is_one() {
+    let at = |fragment: &str| {
+        parse(
+            &format!("code://github.com/acme/payments/a.rs#{fragment}@{COMMIT}"),
+            &REPOS,
+        )
+        .map(|a| a.fragment)
+    };
+    assert_eq!(at("L7-L7"), Some(Some(Fragment::Lines(7, 7))));
+    // The form of a span with numbers no span can have: not an anchor.
+    assert_eq!(at("L0"), None);
+    assert_eq!(at("L5-L2"), None);
+    // Not the form of a span: a symbol name.
+    for name in ["L5-", "L5-9", "Lines", "L", "l7"] {
+        assert_eq!(
+            at(name),
+            Some(Some(Fragment::Symbol(name.into()))),
+            "{name}"
+        );
+    }
+    // A symbol that is named like a span is written with its first letter encoded.
+    assert_eq!(at("%4C7"), Some(Some(Fragment::Symbol("L7".into()))));
+}
+
+#[test]
+
+#[unconfined]
+fn format_parts_keeps_the_commit_as_written() {
+    assert_eq!(
+        format_parts("github.com/acme/payments", "", None, "4f2a9c0"),
+        "code://github.com/acme/payments@4f2a9c0"
+    );
+    assert_eq!(
+        format_parts(
+            "github.com/acme/payments",
+            "",
+            Some(&Fragment::Lines(1, 2)),
+            "4f2a9c0"
+        ),
+        "code://github.com/acme/payments@4f2a9c0",
+        "a whole commit has no part to name"
+    );
+    assert_eq!(
+        format_parts(
+            "github.com/acme/payments",
+            "docs/My File#v2%.md",
+            Some(&Fragment::Symbol("Outer.inner fn".into())),
+            COMMIT
+        ),
+        format!(
+            "code://github.com/acme/payments/docs/My%20File%23v2%25.md#Outer.inner%20fn@{COMMIT}"
+        )
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn the_repository_is_the_longest_configured_prefix() {
+    let inner = parse(
+        &format!("code://github.com/acme/payments/vendored/lib/a.c@{COMMIT}"),
+        &REPOS,
+    )
+    .unwrap();
+    assert_eq!(inner.repo, "github.com/acme/payments/vendored");
+    assert_eq!(inner.path, "lib/a.c");
+    // A configured id is a prefix only at a segment boundary.
+    let other = parse(
+        &format!("code://github.com/acme/payments-old/src/a.rs@{COMMIT}"),
+        &REPOS,
+    )
+    .unwrap();
+    assert_eq!(other.repo, "github.com/acme/payments-old");
+    assert!(!other.repo_known);
+    assert_eq!(other.path, "src/a.rs");
+    // Unknown repository: the first three segments.
+    let unknown = parse(&format!("code://gitlab.com/x/y/z/w.py#f@{COMMIT}"), &REPOS).unwrap();
+    assert_eq!(unknown.repo, "gitlab.com/x/y");
+    assert!(!unknown.repo_known);
+    assert_eq!(unknown.path, "z/w.py");
+    // Fewer than three segments: all of them, as a whole-commit anchor.
+    let short = parse(&format!("code://localhost/tool@{COMMIT}"), &REPOS).unwrap();
+    assert_eq!(short.repo, "localhost/tool");
+    assert_eq!(short.path, "");
+    assert!(!short.repo_known);
+}
+
+#[test]
+
+#[unconfined]
+fn the_commit_is_the_last_run_of_seven_or_more_hex_digits() {
+    let short = parse("code://github.com/acme/payments/a.rs@4f2a9c0", &REPOS).unwrap();
+    assert_eq!(short.commit, "4f2a9c0");
+    // What follows the run is not part of the anchor.
+    for tail in [")", ".", ",", "]]", "G", "@x", "\n- next"] {
+        let text = format!("code://github.com/acme/payments/a.rs#f@4f2a9c0d{tail}");
+        let anchor = parse(&text, &REPOS).unwrap();
+        assert_eq!(anchor.commit, "4f2a9c0d", "{tail:?}");
+        assert_eq!(
+            anchor.raw,
+            "code://github.com/acme/payments/a.rs#f@4f2a9c0d"
+        );
+    }
+    // An earlier '@' with hex after it belongs to the path.
+    let two = parse(
+        &format!("code://github.com/acme/payments/pkg@1234567/a.rs@{COMMIT}"),
+        &REPOS,
+    )
+    .unwrap();
+    assert_eq!(two.path, "pkg@1234567/a.rs");
+    assert_eq!(two.commit, COMMIT);
+    // A scoped package directory, and a mention after the commit.
+    let scoped = parse(
+        &format!(
+            "code://github.com/acme/payments/node_modules/@types/node/index.d.ts@{COMMIT}"
+        ),
+        &REPOS,
+    )
+    .unwrap();
+    assert_eq!(scoped.path, "node_modules/@types/node/index.d.ts");
+    let mention = parse(
+        &format!("code://github.com/acme/payments/a.rs@{COMMIT}@alex"),
+        &REPOS,
+    )
+    .unwrap();
+    assert_eq!(
+        (mention.path.as_str(), mention.commit.as_str()),
+        ("a.rs", COMMIT)
+    );
+    // The run stops at the first character that is not a lowercase hex digit.
+    let cut = parse("code://github.com/acme/payments/a.rs@abcdef0123XYZ", &REPOS).unwrap();
+    assert_eq!(cut.raw, "code://github.com/acme/payments/a.rs@abcdef0123");
+    // A later '@' with too few digits is skipped.
+    let skipped = parse(
+        "code://github.com/acme/payments/a.rs@4f2a9c0d1e@abc",
+        &REPOS,
+    )
+    .unwrap();
+    assert_eq!(skipped.commit, "4f2a9c0d1e");
+    // A full SHA-256 id is accepted; one digit more is not an id.
+    let long = "a".repeat(64);
+    assert_eq!(
+        parse(&format!("code://h/o/r/a@{long}"), &[])
+            .unwrap()
+            .commit,
+        long
+    );
+    assert_eq!(parse(&format!("code://h/o/r/a@{long}a"), &[]), None);
+}
+
+#[test]
+
+#[unconfined]
+fn malformed_anchors_are_not_anchors() {
+    for text in [
+        "",
+        "code://",
+        "code:/github.com/acme/payments/a.rs@4f2a9c0d",
+        "https://github.com/acme/payments/a.rs@4f2a9c0d",
+        "code://github.com/acme/payments/a.rs",
+        "code://github.com/acme/payments/a.rs@",
+        "code://github.com/acme/payments/a.rs@4f2a9c",
+        "code://github.com/acme/payments/a.rs@4F2A9C0D",
+        "code://@4f2a9c0d",
+        "code://github.com/acme/payments#f@4f2a9c0d",
+        "code://github.com/acme/payments#L1@4f2a9c0d",
+        "code://github.com//payments/a.rs@4f2a9c0d",
+        "code://github.com/acme/payments/@4f2a9c0d",
+        "code://github.com/acme/payments/src//a.rs@4f2a9c0d",
+        "code://github.com/acme/payments/a.rs@main",
+        "code://github.com/acme/payments/a.rs#@4f2a9c0d",
+        "code://github.com/acme/payments/a.rs#L0@4f2a9c0d",
+        "code://github.com/acme/payments/a.rs#L9-L3@4f2a9c0d",
+        "code://github.com/acme/payments/a.rs#L99999999999@4f2a9c0d",
+        "code://github.com/acme/payments/%FF.rs@4f2a9c0d",
+        "code://github.com/acme/payments/a.rs#%C3@4f2a9c0d",
+        " code://github.com/acme/payments/a.rs@4f2a9c0d",
+        "code:// github.com/acme/payments/a.rs@4f2a9c0d",
+    ] {
+        assert_eq!(parse(text, &REPOS), None, "{text:?}");
+    }
+    // A broken escape stands for itself.
+    let literal = parse("code://h/o/r/100%zz.txt@4f2a9c0d", &[]).unwrap();
+    assert_eq!(literal.path, "100%zz.txt");
+    let at_end = parse("code://h/o/r/50%@4f2a9c0d", &[]).unwrap();
+    assert_eq!(at_end.path, "50%");
+    // Lowercase escapes are read; the canonical form writes them uppercase.
+    let lower = parse("code://h/o/r/a%c2%a0b#c%09d@4f2a9c0d", &[]).unwrap();
+    assert_eq!(lower.path, "a\u{a0}b");
+    assert_eq!(lower.fragment, Some(Fragment::Symbol("c\td".into())));
+    assert_eq!(
+        format_anchor(&lower),
+        "code://h/o/r/a%C2%A0b#c%09d@4f2a9c0d"
+    );
+}
+
+// ---- cases the reference does not have ----
+
+/// What a reader may rely on: a parsed anchor's parts cannot lead outside the
+/// repository's tree by an empty segment, and its text is the start of what was
+/// read.
+#[unconfined]
+fn check_parsed(text: &str, anchor: &Anchor) {
+    assert!(text.starts_with(&anchor.raw), "{text:?}");
+    assert!(anchor.raw.starts_with(SCHEME));
+    assert!(anchor.raw.ends_with(&format!("@{}", anchor.commit)));
+    assert!((7..=64).contains(&anchor.commit.len()));
+    assert!(crate::ids::is_lower_hex(&anchor.commit));
+    assert!(!anchor.repo.is_empty());
+    assert!(!anchor.repo.starts_with('/') && !anchor.repo.ends_with('/'));
+    assert!(!anchor.path.starts_with('/') && !anchor.path.ends_with('/'));
+    assert!(!anchor.repo.contains("//") && !anchor.path.contains("//"));
+    if anchor.path.is_empty() {
+        assert_eq!(anchor.fragment, None);
+    }
+    match &anchor.fragment {
+        Some(Fragment::Lines(first, last)) => assert!(*first >= 1 && first <= last),
+        Some(Fragment::Symbol(name)) => assert!(!name.is_empty()),
+        None => {}
+    }
+    // The canonical form reads back as the same anchor.
+    let canonical = format_anchor(anchor);
+    let again = parse(&canonical, &[anchor.repo.as_str()]).unwrap();
+    assert_eq!(again.raw, canonical);
+    assert_eq!(
+        (&again.repo, &again.path, &again.fragment, &again.commit),
+        (&anchor.repo, &anchor.path, &anchor.fragment, &anchor.commit),
+        "{text:?}"
+    );
+}
+
+#[test]
+
+#[unconfined]
+fn hostile_anchors_never_panic_and_never_break_the_rules() {
+    let commit = "@4f2a9c0d";
+    let bodies = [
+        "",
+        "/",
+        "//",
+        "a",
+        "a/",
+        "/a",
+        "a//b",
+        "a/b/c/",
+        "a/b/c//d",
+        "%2F",
+        "%2f/%2F/x",
+        "a/b/c/%2F",
+        "a/b/c/..",
+        "a/b/c/../../../etc/passwd",
+        "../../x",
+        "./.",
+        "a/b/c/d#",
+        "a/b/c/d##",
+        "a/b/c/d#%",
+        "a/b/c/d#%4",
+        "a/b/c/d#%4C",
+        "a/b/c/d#%4C1",
+        "a/b/c/d#L",
+        "a/b/c/d#L-L",
+        "a/b/c/d#L1-L",
+        "a/b/c/d#L1-L2-L3",
+        "a/b/c/d#L4294967295",
+        "a/b/c/d#L4294967296",
+        "a/b/c/d#L4294967295-L4294967296",
+        "a/b/c/d#L00000000000000000001",
+        "a/b/c/d#L1#L2",
+        "a/b/c/d#%FF",
+        "a/b/c/d#%F0%9F%98",
+        "a/b/c/d#%F0%9F%98%80",
+        "a/b/c/d#%ED%A0%80",
+        "a/b/c/d#%C0%80",
+        "a/b/c/%00",
+        "a/b/c/%0A",
+        "a/b/%20/c",
+        "%20/b/c",
+        "a/b/c/d@",
+        "a/b/c/d@@",
+        "@@@",
+        "#@",
+        "é/ü/日/本#語",
+        "\u{feff}/b/c",
+        "a/b/c/d%",
+        "a/b/c/d%4",
+        "a/b/c/%%%%",
+    ];
+    let repo_sets: [&[&str]; 4] = [&[], &["a/b"], &["a", "a/b", "a/b/c", ""], &["é/ü", "%20/b"]];
+    for body in bodies {
+        for tail in ["", ")", "@1234567", "x", "@", "#f", " more"] {
+            let text = format!("code://{body}{commit}{tail}");
+            for repos in repo_sets {
+                let parsed = parse(&text, repos);
+                if let Some(anchor) = &parsed {
+                    check_parsed(&text, anchor);
+                }
+                let line = format!("x {text}");
+                assert_eq!(LineAnchors::new(&line, repos).at(2), parsed, "{text:?}");
+            }
+        }
+    }
+    // A path may hold `..`: it is a name here, and the reader of the repository
+    // decides what it means. It cannot hold an empty segment or start with `/`.
+    let dots = parse("code://a/b/c/../x@4f2a9c0d", &[]).unwrap();
+    assert_eq!(dots.path, "../x");
+    assert_eq!(parse("code://a/b/c/%2Fetc@4f2a9c0d", &[]), None);
+    // An encoded slash is a slash once decoded, so it separates segments.
+    let encoded = parse("code://a%2Fb%2Fc%2Fd@4f2a9c0d", &[]).unwrap();
+    assert_eq!((encoded.repo.as_str(), encoded.path.as_str()), ("a/b/c", "d"));
+    assert_eq!(format_anchor(&encoded), "code://a/b/c/d@4f2a9c0d");
+}
+
+#[test]
+
+#[unconfined]
+fn the_line_reader_refuses_offsets_that_are_not_the_line_s() {
+    let line = "é code://a/b/c/d@4f2a9c0d";
+    let mut reader = LineAnchors::new(line, &[]);
+    assert_eq!(reader.at(1), None, "inside a character");
+    assert_eq!(reader.at(0), None);
+    assert!(reader.at(3).is_some());
+    assert_eq!(reader.at(line.len()), None);
+    assert_eq!(reader.at(line.len() + 1), None);
+    assert_eq!(reader.at(usize::MAX - 3), None);
+}
+
+#[test]
+
+#[unconfined]
+fn a_long_token_of_many_schemes() {
+    let line = format!("{}@4f2a9c0d", "code://a/b#".repeat(2_000));
+    let mut reader = LineAnchors::new(&line, &[]);
+    let mut found = 0;
+    let mut pos = 0;
+    while let Some(at) = find_bytes(line.as_bytes(), b"code://", pos) {
+        if reader.at(at).is_some() {
+            found += 1;
+        }
+        pos = at + 1;
+    }
+    assert_eq!(found, 0, "`a/b` is a repository with no path, so no fragment");
+    let line = format!("{}@4f2a9c0d", "code://a/b/c/d#".repeat(2_000));
+    let mut reader = LineAnchors::new(&line, &[]);
+    let mut pos = 0;
+    while let Some(at) = find_bytes(line.as_bytes(), b"code://", pos) {
+        if reader.at(at).is_some() {
+            found += 1;
+        }
+        pos = at + 1;
+    }
+    // All but the last, whose fragment is empty. An earlier one reads the rest of
+    // the token as a symbol name; `//` is allowed in a fragment.
+    assert_eq!(found, 1_999);
+}

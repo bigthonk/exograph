@@ -1,0 +1,300 @@
+-- Loop invariants and measures, one record per function with loops, in source order.
+-- Most are bounds: the index stays inside the bytes it reads, and the measure is the
+-- distance left. `⊤` marks a loop whose goals need no fact carried between turns.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Some, length, pos, true, false, ℕ, ℤ, ⊤, ◌*◌, ◌+◌, ◌+ℤ◌, ◌-◌, ◌/◌, ◌<◌,
+    ◌<ℤ◌, ◌≡◌, ◌≤◌, ◌≤ℤ◌, ◌⊎◌, ◌++◌, ◌%◌, cond, drop
+from Rattle.exo_vault_rt.specs use lines_after, hex, is_lower_hex, all_digits, unhex, prepend
+from Rattle.exo_vault_rt.crate.given use
+    text-count_lines-given, ids-hex_encode-given, ids-is_lower_hex-given, text-char_before-given, text-find_bytes-given,
+    word-is_word_char-given, ids-hex_decode-given,
+    scan-digits_end-given, scan-name_end_from-given, scan-last_stamp-given,
+    scan-last_unsourced-given, scan-blanks_end-given, scan-last_effective-given,
+    scan-bracket_from-given, scan-next_wiki-given, scan-word_end_from-given,
+    frontmatter-parse-given, frontmatter-continuation_end-given, frontmatter-closing_quote-given,
+    frontmatter-trailing_backslashes-given, frontmatter-without_trailing_blanks-given,
+    frontmatter-numeric_escape-given, frontmatter-double_quoted-given,
+    frontmatter-single_quoted-given, frontmatter-skip_blanks-given,
+    frontmatter-separator_from-given, frontmatter-flow_list-given,
+    anchor-decode_bytes-given, anchor-decode_with_hashes-given, anchor-commit_marker-given,
+    anchor-third_segment_end-given, anchor-plain_start-given, anchor-utf8_suffixes-given,
+    anchor-impl-Fragments-is_utf8_after-given,
+    parse-run_of-given, parse-title_of-given, parse-read_anchors-given, parse-read_links-given,
+    parse-first_not_before-given, parse-blank_spans-given, parse-read_text-given
+
+-- text.rt
+
+abbrev pub text-count_lines {𝓁} : text-count_lines-given {𝓁, _}
+text-count_lines = record {
+  loop-b = λ now.
+    (now.lines + lines_after now.started now.b-iterator ≡ lines_after false now.bytes.now)
+    × (now.lines + cond now.started 1 0 + length now.b-iterator ≤ length now.bytes.now);
+}
+
+abbrev pub text-char_before {𝓁} : text-char_before-given {𝓁, _}
+text-char_before = record {
+  loop-start = λ now. now.start < length now.bytes.now;
+  loop-start-measure = λ now. now.start;
+}
+
+abbrev pub text-find_bytes {𝓁} : text-find_bytes-given {𝓁, _}
+text-find_bytes = record {
+  loop-i = λ now.
+    (now.from ≤ now.i) × (1 ≤ length now.needle.now)
+    × (now.last + length now.needle.now ≡ length now.hay.now);
+  loop-i-measure = λ now. now.last + 1 - now.i;
+}
+
+-- word.rt
+
+abbrev pub word-is_word_char {𝓁} : word-is_word_char-given {𝓁, _}
+word-is_word_char = record {
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ 792);
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+-- ids.rt
+
+abbrev pub ids-hex_encode {𝓁} : ids-hex_encode-given {𝓁, _}
+ids-hex_encode = record {
+  loop-b = λ now. now.out ++ hex now.b-iterator ≡ hex now.bytes.now;
+}
+
+abbrev pub ids-is_lower_hex {𝓁} : ids-is_lower_hex-given {𝓁, _}
+ids-is_lower_hex = record {
+  loop-c = λ now.
+    (now.h.now ≡ now.s.now) × (is_lower_hex now.h.now ≡ all_digits now.c-iterator);
+}
+
+abbrev pub ids-hex_decode {𝓁} : ids-hex_decode-given {𝓁, _}
+ids-hex_decode = record {
+  loop-i = λ now.
+      (now.h.now ≡ now.hex.now) × (2 * now.i ≤ length now.h.now) × (length now.h.now % 2 ≡ 0)
+      × (length now.out ≡ now.i)
+      × (unhex now.h.now ≡ prepend now.out (unhex (drop (2 * now.i) now.h.now)));
+  loop-i-measure = λ now. length now.h / 2 - now.i;
+}
+
+-- scan.rt
+
+abbrev pub scan-digits_end {𝓁} : scan-digits_end-given {𝓁, _}
+scan-digits_end = record {
+  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-bytes-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub scan-name_end_from {𝓁} : scan-name_end_from-given {𝓁, _}
+scan-name_end_from = record {
+  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-bytes-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub scan-last_stamp {𝓁} : scan-last_stamp-given {𝓁, _}
+scan-last_stamp = record {
+  loop-bytes = λ now. (now.pos ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.text.now);
+  loop-bytes-measure = λ now. length now.bytes - now.pos;
+}
+
+abbrev pub scan-last_unsourced {𝓁} : scan-last_unsourced-given {𝓁, _}
+scan-last_unsourced = record {
+  loop-bytes = λ now. (now.pos ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.text.now);
+  loop-bytes-measure = λ now. length now.bytes - now.pos;
+}
+
+abbrev pub scan-blanks_end {𝓁} : scan-blanks_end-given {𝓁, _}
+scan-blanks_end = record {
+  loop-bytes = λ now. (now.at ≤ now.to) × (now.to ≤ length now.bytes.now);
+  loop-bytes-measure = λ now. length now.bytes - now.to;
+}
+
+abbrev pub scan-last_effective {𝓁} : scan-last_effective-given {𝓁, _}
+scan-last_effective = record {
+  loop-bytes = λ now. (now.pos ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.text.now);
+  loop-bytes-measure = λ now. length now.bytes - now.pos;
+}
+
+abbrev pub scan-bracket_from {𝓁} : scan-bracket_from-given {𝓁, _}
+scan-bracket_from = record {
+  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-bytes-measure = λ now. length now.bytes - now.end;
+}
+
+abbrev pub scan-next_wiki {𝓁} : scan-next_wiki-given {𝓁, _}
+scan-next_wiki = record {
+  loop-bytes = λ now. (now.from ≤ now.pos) × (now.pos ≤ length now.bytes.now + now.from);
+  loop-bytes-measure = λ now. length now.bytes + 1 - now.pos;
+}
+
+abbrev pub scan-word_end_from {𝓁} : scan-word_end_from-given {𝓁, _}
+scan-word_end_from = record {
+  loop-bytes = λ now. (now.at ≤ now.end) × (now.end ≤ length now.bytes.now);
+  loop-bytes-measure = λ now. length now.bytes - now.end;
+}
+
+-- frontmatter.rt
+
+abbrev pub frontmatter-continuation_end {𝓁} : frontmatter-continuation_end-given {𝓁, _}
+frontmatter-continuation_end = record {
+  loop-j = λ now. (now.from ≤ now.j) × (now.j ≤ length now.content.now);
+  loop-j-measure = λ now. length now.content - now.j;
+}
+
+abbrev pub frontmatter-closing_quote {𝓁} : frontmatter-closing_quote-given {𝓁, _}
+frontmatter-closing_quote = record {
+  loop-close = λ now. (1 ≤ now.close) × (now.close ≤ length now.bytes.now + 1);
+  loop-close-measure = λ now. length now.bytes + 1 - now.close;
+}
+
+abbrev pub frontmatter-parse {𝓁} : frontmatter-parse-given {𝓁, _}
+frontmatter-parse = record {
+  loop-i = λ now. now.end < length now.lines.now;
+  loop-i-2 = λ now. (now.i ≤ length now.content.now) × (now.end < length now.lines.now);
+  loop-i-2-measure = λ now. length now.content - now.i;
+}
+
+abbrev pub frontmatter-trailing_backslashes {𝓁} : frontmatter-trailing_backslashes-given {𝓁, _}
+frontmatter-trailing_backslashes = record {
+  loop-count = λ now. now.count ≤ length now.bytes.now;
+  loop-count-measure = λ now. length now.bytes - now.count;
+}
+
+abbrev pub frontmatter-without_trailing_blanks {𝓁} : frontmatter-without_trailing_blanks-given {𝓁, _}
+frontmatter-without_trailing_blanks = record {
+  loop-end = λ now. now.end ≤ length now.bytes.now;
+  loop-end-measure = λ now. now.end;
+}
+
+abbrev pub frontmatter-numeric_escape {𝓁} : frontmatter-numeric_escape-given {𝓁, _}
+frontmatter-numeric_escape = record {
+  loop-taken = λ now.
+    (now.pos ≤ now.at) × (now.at ≤ length now.s.now) × (now.taken ≤ now.want) × (now.want ≤ 8);
+  loop-taken-measure = λ now. now.want - now.taken;
+}
+
+abbrev pub frontmatter-double_quoted {𝓁} : frontmatter-double_quoted-given {𝓁, _}
+frontmatter-double_quoted = record {
+  loop-s = λ now. now.pos ≤ length now.s.now;
+  loop-s-measure = λ now. length now.s.now - now.pos;
+}
+
+abbrev pub frontmatter-single_quoted {𝓁} : frontmatter-single_quoted-given {𝓁, _}
+frontmatter-single_quoted = record {
+  loop-s = λ now. now.pos ≤ length now.s.now;
+  loop-s-measure = λ now. length now.s.now - now.pos;
+}
+
+abbrev pub frontmatter-skip_blanks {𝓁} : frontmatter-skip_blanks-given {𝓁, _}
+frontmatter-skip_blanks = record {
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub frontmatter-separator_from {𝓁} : frontmatter-separator_from-given {𝓁, _}
+frontmatter-separator_from = record {
+  loop-at = λ now. (now.pos ≤ now.at) × (now.at ≤ length now.bytes.now);
+  loop-at-measure = λ now. length now.bytes - now.at;
+}
+
+abbrev pub frontmatter-flow_list {𝓁} : frontmatter-flow_list-given {𝓁, _}
+frontmatter-flow_list = record {
+  loop-line = λ now. ⊤;
+  loop-pos = λ now. now.pos ≤ length now.bytes.now;
+  loop-pos-measure = λ now. length now.bytes + 1 - now.pos;
+}
+
+-- anchor.rt
+
+abbrev pub anchor-decode_bytes {𝓁} : anchor-decode_bytes-given {𝓁, _}
+anchor-decode_bytes = record {
+  loop-i = λ now. (now.i ≤ length now.bytes.now) × (length now.out ≤ now.i);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-decode_with_hashes {𝓁} : anchor-decode_with_hashes-given {𝓁, _}
+anchor-decode_with_hashes = record {
+  loop-i = λ now.
+    (now.i ≤ length now.bytes.now) × (length now.out ≤ now.i) × (length now.hashes ≤ now.i)
+    × (length now.bytes.now ≡ length now.text.now);
+  loop-i-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub anchor-commit_marker {𝓁} : anchor-commit_marker-given {𝓁, _}
+anchor-commit_marker = record {
+  loop-at = λ now.
+    (now.at + now.digits ≤ length now.bytes.now) × (length now.bytes.now ≡ length now.token.now);
+  loop-at-measure = λ now. now.at;
+}
+
+abbrev pub anchor-third_segment_end {𝓁} : anchor-third_segment_end-given {𝓁, _}
+anchor-third_segment_end = record {
+  loop-i = λ now. now.slashes ≤ 2;
+}
+
+abbrev pub anchor-plain_start {𝓁} : anchor-plain_start-given {𝓁, _}
+anchor-plain_start = record {
+  loop-i = λ now. now.i ≤ length now.raw.now;
+  loop-i-measure = λ now. now.i;
+}
+
+abbrev pub anchor-utf8_suffixes {𝓁} : anchor-utf8_suffixes-given {𝓁, _}
+anchor-utf8_suffixes = record {
+  loop-j = λ now.
+    (now.j ≤ now.n) × (now.n ≡ length now.decoded.now) × (length now.utf8_from ≡ now.n + 1);
+  loop-j-measure = λ now. now.j;
+}
+
+abbrev pub anchor-impl-Fragments-is_utf8_after {𝓁} : anchor-impl-Fragments-is_utf8_after-given {𝓁, _}
+anchor-impl-Fragments-is_utf8_after = record {
+  loop-low = λ now. (now.low ≤ now.high) × (now.high ≤ length now.self.now.hashes);
+  loop-low-measure = λ now. now.high - now.low;
+}
+
+-- parse.rt
+
+abbrev pub parse-run_of {𝓁} : parse-run_of-given {𝓁, _}
+parse-run_of = record {
+  loop-len = λ now. now.len ≤ length now.bytes.now;
+  loop-len-measure = λ now. length now.bytes - now.len;
+}
+
+abbrev pub parse-title_of {𝓁} : parse-title_of-given {𝓁, _}
+parse-title_of = record {
+  loop-i = λ now. ⊤;
+}
+
+abbrev pub parse-read_anchors {𝓁} : parse-read_anchors-given {𝓁, _}
+parse-read_anchors = record {
+  loop-bytes = λ now. (now.from ≤ length now.bytes.now) × (length now.spans ≤ now.from);
+  loop-bytes-measure = λ now. length now.bytes + 1 - now.from;
+}
+
+abbrev pub parse-read_links {𝓁} : parse-read_links-given {𝓁, _}
+parse-read_links = record {
+  loop-bytes = λ now.
+    (now.from ≤ length now.bytes.now) × (length now.link_spans ≤ now.from)
+    × (length now.bytes.now ≡ length now.line.now);
+  loop-bytes-measure = λ now. length now.bytes + 1 - now.from;
+}
+
+abbrev pub parse-first_not_before {𝓁} : parse-first_not_before-given {𝓁, _}
+parse-first_not_before = record {
+  loop-i = λ now. now.from ≤ now.i;
+  loop-i-measure = λ now. length now.spans - now.i;
+}
+
+abbrev pub parse-blank_spans {𝓁} : parse-blank_spans-given {𝓁, _}
+parse-blank_spans = record {
+  loop-start = λ now. ⊤;
+  loop-i = λ now. now.start ≤ now.i;
+  loop-i-measure = λ now. now.end - now.i;
+}
+
+abbrev pub parse-read_text {𝓁} : parse-read_text-given {𝓁, _}
+parse-read_text = record {
+  loop-i = λ now. ⊤;
+  loop-anchor = λ now. ⊤;
+  loop-pointer = λ now. ⊤;
+}

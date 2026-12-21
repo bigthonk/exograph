@@ -1,0 +1,279 @@
+#![dialect(Rust)]
+
+//! The tests of the Rust-dialect twin's `scan.rs`, ported: the same cases, run on this
+//! crate. In the Rust dialect, so that an `assert!` may panic.
+
+use super::*;
+
+#[unconfined]
+fn date(s: &str) -> NoteDate {
+    NoteDate::parse(s).unwrap()
+}
+
+#[test]
+
+#[unconfined]
+fn date_shapes() {
+    for (text, len) in [
+        ("2026", 4),
+        ("2026-11", 7),
+        ("2026-11-28", 10),
+        ("2026-11-28-01", 10),
+        ("2026-1", 4),
+        ("2026-11-2", 7),
+        ("2026-", 4),
+        ("20261128", 4),
+        ("202", 0),
+        ("", 0),
+        ("x2026", 0),
+        ("２０２６", 0),
+        ("9999-99-99", 10),
+    ] {
+        assert_eq!(date_len(text.as_bytes(), 0), len, "{text:?}");
+    }
+    assert_eq!(date_len(b"ab2026-11", 2), 7);
+    assert_eq!(date_len(b"2026", 4), 0);
+    assert_eq!(date_len(b"2026", usize::MAX - 20), 0);
+}
+
+#[test]
+
+#[unconfined]
+fn a_date_gives_a_part_back_to_reach_a_boundary() {
+    assert_eq!(date_then_boundary("2026-06-10", 0), Some(10));
+    assert_eq!(date_then_boundary("2026-06-10 x", 0), Some(10));
+    assert_eq!(date_then_boundary("2026-06-10x", 0), Some(7));
+    assert_eq!(date_then_boundary("2026-06x", 0), Some(4));
+    assert_eq!(date_then_boundary("2026-06-1", 0), Some(7));
+    assert_eq!(date_then_boundary("2026x", 0), None);
+    assert_eq!(date_then_boundary("20260", 0), None);
+    assert_eq!(date_then_boundary("2026_", 0), None);
+    assert_eq!(date_then_boundary("2026é", 0), None);
+    // `²` is alphanumeric to `char` and not a word character to the pattern; a
+    // combining mark is the other way round.
+    assert_eq!(date_then_boundary("2026²", 0), Some(4));
+    assert_eq!(date_then_boundary("2026\u{301}", 0), None);
+    assert_eq!(date_then_boundary("2026-06-10\u{301}", 0), Some(7));
+}
+
+#[test]
+
+#[unconfined]
+fn stamps() {
+    let s = last_stamp("x (by:claude-code@015ee0e9 2026-11-30) y").unwrap();
+    assert_eq!(
+        (s.name.as_str(), s.author_id.as_deref(), s.date),
+        ("claude-code", Some("015ee0e9"), date("2026-11-30"))
+    );
+    assert_eq!(last_stamp("(by:a 2026)").unwrap().name, "a");
+    // A match with an impossible date is a match: it hides nothing before it, and
+    // the scan goes on after it.
+    assert_eq!(last_stamp("(by:a 2026) (by:b 2026-99)").unwrap().name, "a");
+    assert_eq!(last_stamp("(by:b 2026-99)(by:a 2026)").unwrap().name, "a");
+    // A failed start is passed by one character.
+    assert_eq!(last_stamp("(by:(by:a 2026)").unwrap().name, "a");
+    for bad in [
+        "",
+        "(by:",
+        "(by:a",
+        "(by:a ",
+        "(by:a 2026",
+        "(by:a 202)",
+        "(by:a@ 2026)",
+        "(by:a@1234567 2026)",
+        "(by:a@123456789 2026)",
+        "(by:a@1234567g 2026)",
+        "(by:a@12345678@12345678 2026)",
+        "(by:A 2026)",
+        "(by:é 2026)",
+        "(by:a\t2026)",
+        "(by:a 2026-11-30x)",
+        "(by:a 2026-1)",
+    ] {
+        assert_eq!(last_stamp(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn unsourced_markers_do_not_overlap() {
+    assert_eq!(
+        last_unsourced("(unsourced - owner fiat,  chat \u{a0})").as_deref(),
+        Some("chat")
+    );
+    assert_eq!(
+        last_unsourced("(unsourced - owner fiat, (unsourced - owner fiat, x)").as_deref(),
+        Some("(unsourced - owner fiat, x")
+    );
+    assert_eq!(
+        last_unsourced("(unsourced - owner fiat, a) (unsourced - owner fiat, )").as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        last_unsourced("(unsourced - owner fiat, a) (unsourced - owner fiat, b").as_deref(),
+        Some("a")
+    );
+    assert_eq!(last_unsourced("(unsourced - owner fiat, "), None);
+    assert_eq!(last_unsourced("(unsourced - owner fiat,)"), None);
+    assert_eq!(last_unsourced(""), None);
+}
+
+#[test]
+
+#[unconfined]
+fn effective_periods() {
+    assert_eq!(
+        last_effective("@effective:2026-06-10"),
+        Some((date("2026-06-10"), None))
+    );
+    assert_eq!(
+        last_effective("@effective:2026-06-10x"),
+        Some((date("2026-06"), None))
+    );
+    // The part given back must still be a real date: `2026-13` matches and is not.
+    assert_eq!(last_effective("@effective:2026-13-10x"), None);
+    assert_eq!(
+        last_effective("@effective[2026,\t 2027)"),
+        Some((date("2026"), Some(date("2027"))))
+    );
+    assert_eq!(last_effective("@effective[2026,)"), Some((date("2026"), None)));
+    assert_eq!(last_effective("@effective[2026, )"), Some((date("2026"), None)));
+    assert_eq!(last_effective("@effective[2026,2027-13)"), None);
+    assert_eq!(
+        last_effective("@effective:2025 @effective[2026,2027-13)"),
+        Some((date("2025"), None)),
+        "a match with an impossible date hides nothing"
+    );
+    assert_eq!(
+        last_effective("@effective@effective:2025"),
+        Some((date("2025"), None))
+    );
+    for bad in [
+        "",
+        "@effective",
+        "@effective:",
+        "@effective[",
+        "@effective[2026",
+        "@effective[2026,",
+        "@effective[2026,2027",
+        "@effective[2026 ,2027)",
+        "@effective[2026,\u{a0}2027)",
+        "@effective[2026,2027 )",
+        "@effective:20260",
+    ] {
+        assert_eq!(last_effective(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+
+#[unconfined]
+fn closing_dates() {
+    assert_eq!(closing_date("t (2026)"), Some(date("2026")));
+    assert_eq!(closing_date("(2026-11)"), Some(date("2026-11")));
+    assert_eq!(closing_date("(2026-11-28)"), Some(date("2026-11-28")));
+    for bad in [
+        "",
+        ")",
+        "()",
+        "2026)",
+        "(2026-1)",
+        "(2026-11-2)",
+        "(2026-11-28-01)",
+        "(2026-13)",
+        "(2026) ",
+        "((2026)x)",
+        "(20é)",
+    ] {
+        assert_eq!(closing_date(bad), None, "{bad:?}");
+    }
+    assert_eq!(closing_date("((2026)"), Some(date("2026")));
+}
+
+#[test]
+
+#[unconfined]
+fn wiki_links() {
+    #[unconfined]
+    fn all(text: &str) -> Vec<&str> {
+        let mut found = Vec::new();
+        let mut pos = 0;
+        while let Some((start, end)) = next_wiki(text.as_bytes(), pos) {
+            found.push(&text[start..end]);
+            pos = end;
+        }
+        found
+    }
+    assert_eq!(all("[[a]] [[b|c]]"), ["[[a]]", "[[b|c]]"]);
+    assert_eq!(all("[[[a]]]"), ["[[a]]"]);
+    assert_eq!(all("[[a]][[b]]"), ["[[a]]", "[[b]]"]);
+    assert_eq!(all("[[a] ] [[ ]] [[]] [[b"), ["[[ ]]"]);
+    assert_eq!(all("[[a[[b]]c]]"), ["[[b]]"]);
+    assert_eq!(all("[[日本]]"), ["[[日本]]"]);
+    assert!(all("[[").is_empty());
+    assert!(all("[[a]").is_empty());
+    assert!(all("").is_empty());
+}
+
+#[test]
+
+#[unconfined]
+fn citations() {
+    let at = |text: &'static str| citation_at(text, 0).map(|(from, to)| &text[from..to]);
+    assert_eq!(at(" @m12 x"), Some("m12"));
+    assert_eq!(at(" @m12"), Some("m12"));
+    assert_eq!(at(" @m12."), Some("m12"));
+    assert_eq!(at(" @2026-11-28)"), Some("2026-11-28"));
+    assert_eq!(at(" @2026-11-28x"), Some("2026-11"));
+    assert_eq!(at(" p.41,"), Some("p.41"));
+    assert_eq!(at(" @m4²"), Some("m4"));
+    for bad in [
+        "",
+        " ",
+        " @",
+        " @m",
+        " @m4x",
+        " @m4_",
+        " @m4\u{301}",
+        " @M4",
+        "  @m4",
+        "@m4",
+        " @2026-13-40",
+        " @2026-13-40x",
+        " @202",
+        " p41",
+        " p.",
+        " p.4x",
+        "\tp.4",
+    ] {
+        assert_eq!(at(bad), None, "{bad:?}");
+    }
+    assert_eq!(citation_at("ab @m1", 2), Some((4, 6)));
+    assert_eq!(citation_at("ab @m1", 99), None);
+}
+
+#[test]
+
+#[unconfined]
+fn relation_types() {
+    assert_eq!(relation_type("part_of [[X]]"), Some("part_of"));
+    assert_eq!(relation_type("a [[X]] more"), Some("a"));
+    for bad in [
+        "",
+        "a",
+        "a ",
+        "a [[",
+        "a [[]]",
+        "a  [[X]]",
+        "A [[X]]",
+        "1a [[X]]",
+        "a-b [[X]]",
+        "a: [[X]]",
+        "é [[X]]",
+        "a [[X]",
+        "a [X]]",
+    ] {
+        assert_eq!(relation_type(bad), None, "{bad:?}");
+    }
+}
