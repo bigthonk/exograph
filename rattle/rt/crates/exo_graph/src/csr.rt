@@ -524,7 +524,12 @@ pub fn primary(
     fwd_off: Vec<u32>,
     fwd_dst: Vec<u32>,
     fwd_res: Vec<u8>,
-) -> Option<Primary> {
+) -> Option<Primary>
+    ensures {
+        (q : _) → result ≡ Some q
+          → (q.str_off ≡ str_off) × (q.str_text ≡ str_text) × (q.files ≡ files) × (q.file_sym ≡ file_sym) × (q.file_site ≡ file_site) × (q.syms ≡ syms) × (q.sites ≡ sites) × (q.fwd_off ≡ fwd_off) × (q.fwd_dst ≡ fwd_dst) × (q.fwd_res ≡ fwd_res)
+    }
+{
     if sites.len() >= 4294967295 || syms.len() >= 4294967295 || fwd_dst.len() >= 4294967296 || files.len() >= 4294967295 {
         return None;
     }
@@ -642,7 +647,9 @@ fn key_below(edge: &Edge, file: u32, local_id: u32) -> bool {
 
 /// Derives the rest of a graph from the arrays that define it.
 #[total]
-pub fn finish(p: Primary) -> Graph {
+pub fn finish(p: Primary) -> Graph
+    ensures { (result.str_off ≡ p.str_off) × (result.str_text ≡ p.str_text) × (result.files ≡ p.files) × (result.file_sym ≡ p.file_sym) × (result.file_site ≡ p.file_site) × (result.syms ≡ p.syms) × (result.sites ≡ p.sites) × (result.fwd_off ≡ p.fwd_off) × (result.fwd_dst ≡ p.fwd_dst) × (result.fwd_res ≡ p.fwd_res) }
+{
     let sym_count = p.syms.len();
     let (rev_off, rev_src) = reverse_rows(&p.fwd_off, &p.fwd_dst, sym_count);
     let (enc_off, enc_site) = enclosing_rows(&p.sites, sym_count);
@@ -1054,27 +1061,37 @@ fn row_u8<'a>(offsets: &[u32], values: &'a [u8], key: u32) -> &'a [u8] {
 
 impl Graph {
     #[total]
-    pub fn file_count(&self) -> u32 {
+    pub fn file_count(&self) -> u32
+        ensures { result ≡ specs.clamp32 (length self.now.files) }
+    {
         clamp(self.files.len())
     }
 
     #[total]
-    pub fn symbol_count(&self) -> u32 {
+    pub fn symbol_count(&self) -> u32
+        ensures { result ≡ specs.clamp32 (length self.now.syms) }
+    {
         clamp(self.syms.len())
     }
 
     #[total]
-    pub fn site_count(&self) -> u32 {
+    pub fn site_count(&self) -> u32
+        ensures { result ≡ specs.clamp32 (length self.now.sites) }
+    {
         clamp(self.sites.len())
     }
 
     #[total]
-    pub fn edge_count(&self) -> u32 {
+    pub fn edge_count(&self) -> u32
+        ensures { result ≡ specs.clamp32 (length self.now.fwd_dst) }
+    {
         clamp(self.fwd_dst.len())
     }
 
     #[total]
-    pub fn string_count(&self) -> u32 {
+    pub fn string_count(&self) -> u32
+        ensures { result ≡ specs.clamp32 (length self.now.str_off - 1) }
+    {
         clamp(self.str_off.len().saturating_sub(1))
     }
 
@@ -1184,7 +1201,9 @@ impl Graph {
 }
 
 #[total]
-fn clamp(value: usize) -> u32 {
+fn clamp(value: usize) -> u32
+    ensures { result ≡ specs.clamp32 value }
+{
     if value < 4294967295 { value as u32 } else { NONE }
 }
 

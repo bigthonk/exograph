@@ -30,7 +30,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `src/linker_tests.rt` | Differential tests of the linker in every language family, and the text helpers against `str`. |
 | `src/query_tests.rt` | `compare_queries`: every query asked of both graphs. |
 | `src/fixtures.rt` | The twin's reference fixtures, copied for the tests. |
-| `specs/Lib.antt` | `le32`, `Le32At`, and FNV-1a as `fnv`. |
+| `specs/Lib.antt` | `le32`, `Le32At`, FNV-1a as `fnv`, and the codec's layout: `put32`, `put64`, `put_each`, `clamp32`, `header`, `layout` and `sealed`. |
 | `specs/Csr.antt` | `Ascends`, `InRow`, `Has`, `Transposed`, `AllBelow`, `IdOrNone`, `Each`, `field_of`, `Joins` (an edge joins two files), `RowsAscend`, and the packed-pair specs `key_of`, `value_of`, `Nondecreasing`, `Ascending`, `KeysBelow`, `ValuesBelow`, `Splits`, `ValuesOf`; the strings and directories `string_spec`, `dir_spec`, `dir_of_file`, `TextBefore`, `Covers`, `DirsNamed`; what `normalise` gives, `OrderOf`, `Picked`, `SortedRel`, `Distinct`, `KeySorted`, `KeyPrefix`, `SlotOf`, `same_opt`, and the input relations `SameElems` and `SameUpTo`. |
 | `proofs/Invariants.antt` | The loop invariants and measures. |
 | `proofs/Offsets.antt` | Lemmas on `Ascends`: every entry is at most the total, and entries never descend. |
@@ -45,6 +45,7 @@ The only dependency is `@rattle//library/std`. Tests link `//rust/crates/exo_gra
 | `proofs/Ids.antt` | `files_ok`, `syms_ok` and `sites_ok`: the ids checks `primary()` makes. |
 | `proofs/Order.antt` | `sorted-unique`: two sorted permutations of a list of words are equal; so are the rows and values cut from them. |
 | `proofs/Words.antt` | The codec round trip for one word. |
+| `proofs/Codec.antt` | `encode` writes `sealed (layout …)` of its graph, and the bytes `decode` accepts are `sealed (layout …)` of the graph it returns. The list lemmas `put_step`, `put_each_snoc`, `put_more`, `of_gets_from`, `take_snoc`, `take4` and `split_take`. |
 
 ## Proved
 
@@ -144,6 +145,27 @@ length (see Differences).
     `read_u32` reads them (`Le32At (front ++ le32 v ++ back) (length front) v`).
 
   So reading a written word gives it back, and writing a read word gives the same bytes.
+- **The bytes of a whole graph, and what `decode` accepts.** `specs.layout` spells out the
+  format as a chain of appends: the header (`"EXOGRAPH"`, version 1, six counts), then each
+  array in turn, each record field by field (`put32`, `put64`, `put_each`), and `specs.sealed`
+  adds the FNV-1a checksum of everything before it. The counts are `clamp32` of the lengths:
+  the length itself when it is below `NONE`, `NONE` otherwise. Five come from `Graph`'s count
+  accessors, which ensure exactly that; the text length goes through `clamp`, which does too.
+  - `encode(graph)` returns `sealed (layout …)` of `graph`'s ten arrays (`proofs/Codec.antt`).
+  - When `decode(bytes)` returns `Ok(g)`, `bytes` is `sealed (layout …)` of `g`'s ten arrays,
+    the same expression. So re-encoding any graph `decode` accepts gives back the very bytes it
+    read: each graph has one encoding, and two different byte strings never decode to the same
+    graph.
+
+  The read side rests on clauses of the form "the bytes up to the new `at` are the bytes up to
+  the old `at` with this appended": `read_u32` (`took`), `read_u64`, `read_u32s`, `read_bytes`,
+  `read_syms` and `read_sites`. `is_magic` gives the eight magic bytes, `primary` and `finish`
+  keep the ten arrays, and the counts are tied to the lengths through the checks `decode`
+  makes (the length of each array it reads, and the last entry of `file_sym` and `file_site`,
+  which `Primary`'s invariant ties to the number of symbols and sites).
+
+  Planted bugs fail the proved build: the symbol and site counts swapped in `decode`'s clause,
+  and the checksum taken one array early in `encode`'s proof.
 - **The order of the pairs does not matter** (`proofs/Order.antt`). `sorted-unique`: two
   `Nondecreasing` lists that are permutations of each other are equal. `rows_unique` and
   `values_unique`: the cut that `Splits` describes and the values that `ValuesOf` describes are
@@ -197,11 +219,22 @@ length (see Differences).
 
 ## Open goals
 
-- **Codec round trip for whole graphs.** Two statements are not proved: `decode(encode(g)) = Ok(g)`,
-  and `decode(bytes) = Ok(g)` implies `encode(g) = bytes`. Each needs a functional spec of the
-  whole layout: a header, ten arrays, the string text and a checksum over the body. `encode` and
-  `decode` would each need loop invariants stating that spec, field by field. Only the word level
-  above is proved. These tests check the graph level against the twin:
+- **`decode(encode(g)) = Ok(g)`.** The other direction is proved (Proved, the bytes of a whole
+  graph); this one is not, for two reasons:
+  - `decode` checks more than `Graph`'s invariant states, and each check would need a clause
+    on the graphs `Graph::build` makes: the strings are in strictly ascending order and cut on
+    character boundaries (`strings_ascend`), paths ascend strictly, each file's symbols and sites
+    name that file, a parent or enclosing symbol lies in the same file's block, sites ascend by
+    `local_id` within a file, each site's targets ascend strictly (`targets_ok`), tiers are 2 to
+    4, and the string, file, symbol and site counts are below `NONE`. None of these is in
+    `Graph`'s invariant or `build`'s contract. `Primary`'s `counts` bounds the files, symbols and
+    sites but not the strings, and `Graph` does not keep it.
+  - `decode` returns `finish` of the arrays, so `Ok(g)` needs `g`'s derived rows to be the ones
+    `finish` computes. The derived rows are not pinned down that far: the order within the
+    reverse, enclosing and `use` rows and `by_name`'s order are not stated (What the derived rows
+    mean, below), and `DirsNamed` lets `dir_file[d]` be any file of directory `d`.
+
+  These tests check the whole-graph round trip against the twin:
   - `a_graph_survives_encoding_and_decoding`
   - `the_layout_of_the_bytes_is_fixed`
   - `bytes_cut_short_or_changed_anywhere_agree_with_the_twin`
@@ -277,7 +310,7 @@ length (see Differences).
 - **`ApiFact`.** `BlobFacts.apis` holds the twin's `api` rows. Neither the linker nor the graph
   reads them.
 - **Size.** The crate is about 5,900 lines of code outside the tests and fixtures, and about
-  4,200 lines of specs and proofs. `csr.rt` (1,200 lines) and `queries.rt` (1,060) are the
+  4,700 lines of specs and proofs. `csr.rt` (1,200 lines) and `queries.rt` (1,060) are the
   largest. If the crate grows further, split it into two crates at `csr`: the linker (`text`,
   `world`, `imports`, `linker`) depends only on `facts`, and the graph, queries and codec need
   only `link_normal` from it. Within `csr.rt`, the derived rows (`finish`, `reverse_rows`,
@@ -350,6 +383,10 @@ the tests use none.
   (`files_by_dir`) the default tactic likewise gives the byte order of the strings
   (`text_cmp x.0 y.0 ≢ Greater`) with no answer.
 - `hlevel` does not prove `IsProp (a < b)` on `ℕ` by itself; `hlevel (le_prop)` does.
+- No lemma that a list of length `n` whose places `0 … n-1` hold known values equals the list
+  of those values, nor that `take e xs` is `take s xs` followed by `drop s (take e xs)` when
+  `s ≤ e`. `proofs/Codec.antt` proves both (`of_gets_from`, `split_take`); `decode` needs the first for
+  its counts and for each symbol and site record it reads as a run of words.
 - `==` on `&str` has no contract a proof can use: the default tactic proves neither direction of
   `a == b ↔ a.now ≡ b.now`. Comparing `as_bytes()` does have one, through
   `Lemmas.Text.Pattern.same_bytes`, so `directories` compares neighbouring directories with
