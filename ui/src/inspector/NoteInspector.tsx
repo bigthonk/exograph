@@ -4,11 +4,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router';
 
+import { MAX_RETRY_AFTER } from '../api/client';
 import type { AppendResult, Loc, NoteLoc } from '../api/generated';
+import { useRetryAfter } from '../api/useRetryAfter';
 import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
-import { EmptyState, ErrorState, LoadingState } from '../components/states';
+import { ServerError } from '../components/RetryLater';
+import { EmptyState, LoadingState } from '../components/states';
 import { InspectorIcon, LockIcon } from '../components/icons';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
@@ -359,16 +362,20 @@ export function NoteInspector({
   }, [lineToName, update]);
 
   // While waiting, re-read a second after each read settles, never over one in flight,
-  // for at most 15 seconds (spec 8.4, 12).
+  // for at most 15 seconds (spec 8.4, 12); and never before a 429 or 503's Retry-After.
   const waiting = pending !== undefined && !pending.timedOut;
   const { reload, busy } = query;
+  // At most a day (MAX_RETRY_AFTER), so the timer below can always hold it.
+  const holdOff = Math.min(query.error?.retryAfter ?? 0, MAX_RETRY_AFTER);
+  // Retry after the 15 seconds waits out a 429 or 503 too (spec 9).
+  const { wait: retryWait } = useRetryAfter(query.error);
   useEffect(() => {
     if (!waiting || busy) return;
-    const poll = window.setTimeout(reload, INDEX_POLL_MS);
+    const poll = window.setTimeout(reload, Math.max(INDEX_POLL_MS, holdOff * 1000));
     return () => {
       window.clearTimeout(poll);
     };
-  }, [waiting, busy, reload]);
+  }, [waiting, busy, reload, holdOff]);
   useEffect(() => {
     if (!waiting) return;
     const stop = window.setTimeout(() => {
@@ -585,7 +592,7 @@ export function NoteInspector({
       ) : null}
       {query.error ? (
         <div className="mb-4">
-          <ErrorState error={query.error} onRetry={query.reload} />
+          <ServerError error={query.error} onRetry={query.reload} />
         </div>
       ) : null}
 
@@ -685,13 +692,26 @@ export function NoteInspector({
                 </span>
                 <Button
                   variant="secondary"
+                  aria-disabled={retryWait > 0 || undefined}
+                  aria-describedby={retryWait > 0 ? 'inspector-pending-wait' : undefined}
                   onClick={() => {
+                    if (retryWait > 0) return;
                     setPending((p) => (p ? { ...p, timedOut: false } : p));
                     query.reload();
                   }}
+                  className={
+                    retryWait > 0
+                      ? 'cursor-not-allowed border-line-control bg-surface-2 text-fg-subtle hover:bg-surface-2'
+                      : ''
+                  }
                 >
                   Retry
                 </Button>
+                {retryWait > 0 ? (
+                  <span id="inspector-pending-wait" className="sr-only">
+                    The server asked to wait before trying again.
+                  </span>
+                ) : null}
               </div>
             ) : null}
             {query.continuing ? (
@@ -809,5 +829,5 @@ function NoteError({
     error.code === 'network' ||
     error.status >= 500 ||
     error.status === 429;
-  return <ErrorState error={error} {...(retry ? { onRetry } : {})} />;
+  return <ServerError error={error} {...(retry ? { onRetry } : {})} />;
 }

@@ -39,6 +39,11 @@ export class ApiError extends Error {
   readonly field: string | undefined;
   /** The whole error body, when the server sent one. */
   readonly body: ErrorBody | undefined;
+  /**
+   * For a `429` or a `503`: how many seconds the server asked to wait before trying
+   * again (its `Retry-After`), when it said.
+   */
+  readonly retryAfter: number | undefined;
 
   constructor(
     status: number,
@@ -46,12 +51,14 @@ export class ApiError extends Error {
     message: string,
     body?: ErrorBody,
     field?: string,
+    retryAfter?: number,
   ) {
     super(message);
     this.status = status;
     this.code = code;
     this.body = body;
     this.field = field;
+    this.retryAfter = retryAfter;
   }
 
   /** The token is missing, wrong, expired or revoked: sign in again. */
@@ -133,6 +140,61 @@ export function queryString(query: object | undefined): string {
   return text ? `?${text}` : '';
 }
 
+// The three forms of an HTTP-date (RFC 9110 5.6.7), each in GMT, with named groups.
+const IMF_DATE =
+  /^[A-Z][a-z]{2}, (?<day>\d{2}) (?<month>[A-Z][a-z]{2}) (?<year>\d{4}) (?<time>\d{2}:\d{2}:\d{2}) GMT$/;
+const RFC850_DATE =
+  /^[A-Z][a-z]+, (?<day>\d{2})-(?<month>[A-Z][a-z]{2})-(?<year>\d{2}) (?<time>\d{2}:\d{2}:\d{2}) GMT$/;
+const ASCTIME_DATE =
+  /^[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) (?<day>[ \d]\d) (?<time>\d{2}:\d{2}:\d{2}) (?<year>\d{4})$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** An HTTP-date as milliseconds since the epoch; undefined when it is not one. */
+function httpDate(value: string, now: number): number | undefined {
+  const match = IMF_DATE.exec(value) ?? RFC850_DATE.exec(value) ?? ASCTIME_DATE.exec(value);
+  const groups = match?.groups;
+  if (!groups) return undefined;
+  const month = MONTHS.indexOf(groups['month'] ?? '');
+  const day = Number(groups['day']);
+  const [hour = NaN, minute = NaN, second = NaN] = (groups['time'] ?? '').split(':').map(Number);
+  let year = Number(groups['year']);
+  if ((groups['year'] ?? '').length === 2) {
+    // RFC 9110: a two-digit year more than 50 years ahead is the latest past one.
+    const thisYear = new Date(now).getUTCFullYear();
+    year += thisYear - (thisYear % 100);
+    if (year > thisYear + 50) year -= 100;
+  }
+  if (month < 0 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 60) {
+    return undefined;
+  }
+  const at = Date.UTC(year, month, day, hour, minute, second);
+  // A day the month does not have (31 Feb) rolls over: not a date.
+  return new Date(at).getUTCDate() === day ? at : undefined;
+}
+
+/** The longest wait taken from `Retry-After`: a day. Longer asks are read as a day. */
+export const MAX_RETRY_AFTER = 86_400;
+
+/**
+ * A `Retry-After` header as whole seconds from `now`: delta-seconds as given, an
+ * HTTP-date as the seconds until then (rounded up, 0 once it has passed), at most
+ * MAX_RETRY_AFTER. Anything else, or no header, is undefined.
+ */
+export function parseRetryAfter(
+  header: string | null | undefined,
+  now: number = Date.now(),
+): number | undefined {
+  const value = header?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) {
+    // Any run of digits is a wait; one too long for a number is the longest (RFC 9111 1.2.2).
+    return Math.min(Number(value), MAX_RETRY_AFTER);
+  }
+  const at = httpDate(value, now);
+  if (at === undefined) return undefined;
+  return Math.min(MAX_RETRY_AFTER, Math.max(0, Math.ceil((at - now) / 1000)));
+}
+
 function isErrorBody(value: unknown): value is ErrorBody {
   if (typeof value !== 'object' || value === null || !('error' in value)) return false;
   const { error } = value;
@@ -190,6 +252,11 @@ export function createClient(options: ClientOptions): ApiClient {
       throw new ApiError(response.status, 'internal', 'The server answered without JSON.');
     }
     if (response.status === 401) options.onUnauthorized?.(token);
+    // Only a 429 or a 503 asks the caller to wait (contract 7.4, 7.5).
+    const retryAfter =
+      response.status === 429 || response.status === 503
+        ? parseRetryAfter(response.headers.get('Retry-After'))
+        : undefined;
     if (isErrorBody(parsed)) {
       throw new ApiError(
         response.status,
@@ -197,12 +264,16 @@ export function createClient(options: ClientOptions): ApiClient {
         parsed.error.message,
         parsed,
         parsed.error.field,
+        retryAfter,
       );
     }
     throw new ApiError(
       response.status,
       response.status >= 500 ? 'internal' : 'refused',
       `The server answered ${response.status}.`,
+      undefined,
+      undefined,
+      retryAfter,
     );
   }
 

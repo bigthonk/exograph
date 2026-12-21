@@ -1,14 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError, SESSION_HEADER, createClient, type CallOptions } from './client';
+import {
+  ApiError,
+  SESSION_HEADER,
+  createClient,
+  MAX_RETRY_AFTER,
+  parseRetryAfter,
+  type CallOptions,
+} from './client';
 import { ERROR_STATUS, GET_ROUTES, ROUTES, TOOLS } from './generated';
 
-function respond(status: number, body: unknown) {
+function respond(status: number, body: unknown, headers: Record<string, string> = {}) {
   return vi.fn<typeof fetch>(() =>
     Promise.resolve(
       new Response(typeof body === 'string' ? body : JSON.stringify(body), {
         status,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...headers },
       }),
     ),
   );
@@ -280,5 +287,117 @@ describe('write sessions', () => {
     expect(onUnauthorized).toHaveBeenCalledWith('exgui_old');
     const down = createClient({ getToken: () => 't', fetch: respond(503, 'unavailable') });
     await expect(down.closeSession(id)).rejects.toMatchObject({ status: 503, code: 'internal' });
+  });
+});
+
+describe('Retry-After', () => {
+  const NOW = Date.parse('2026-12-21T10:00:00Z');
+
+  it('reads delta-seconds', () => {
+    expect(parseRetryAfter('120', NOW)).toBe(120);
+    expect(parseRetryAfter(' 0 ', NOW)).toBe(0);
+  });
+
+  it('reads each form of an HTTP-date as the seconds until then, rounded up', () => {
+    expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:30 GMT', NOW)).toBe(30);
+    expect(parseRetryAfter('Monday, 21-Dec-26 10:01:00 GMT', NOW)).toBe(60);
+    expect(parseRetryAfter('Mon Dec 21 10:00:05 2026', NOW)).toBe(5);
+    expect(parseRetryAfter('Tue Dec  1 10:00:05 2026', Date.parse('2026-12-01T10:00:00Z'))).toBe(5);
+    expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:00 GMT', NOW - 500)).toBe(1);
+  });
+
+  it('reads every HTTP-date as GMT, whatever the local zone', () => {
+    vi.stubEnv('TZ', 'America/Los_Angeles');
+    try {
+      // A local reading of a zoneless asctime date would be 8 hours off here.
+      expect(new Date(NOW).getHours()).toBe(2);
+      expect(parseRetryAfter('Mon Dec 21 10:00:05 2026', NOW)).toBe(5);
+      expect(parseRetryAfter('Mon, 21 Dec 2026 10:00:05 GMT', NOW)).toBe(5);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reads a two-digit year as RFC 9110 says: not more than 50 years ahead', () => {
+    // 76 is 2076, 50 years ahead, so still to come (and capped at a day); 77 would be 51
+    // ahead, so it is 1977 and long past.
+    expect(parseRetryAfter('Monday, 21-Dec-76 10:00:00 GMT', NOW)).toBe(MAX_RETRY_AFTER);
+    expect(parseRetryAfter('Tuesday, 21-Dec-77 10:00:00 GMT', NOW)).toBe(0);
+    // Near enough to read the exact wait: 26 is this year.
+    expect(parseRetryAfter('Monday, 21-Dec-26 10:00:09 GMT', NOW)).toBe(9);
+  });
+
+  it('refuses a day the month does not have', () => {
+    expect(parseRetryAfter('Wed, 31 Feb 2027 10:00:00 GMT', NOW)).toBeUndefined();
+  });
+
+  it('takes at most a day, so a timer can always hold it', () => {
+    expect(parseRetryAfter('3000000', NOW)).toBe(MAX_RETRY_AFTER);
+    expect(parseRetryAfter('9'.repeat(20), NOW)).toBe(MAX_RETRY_AFTER);
+    expect(parseRetryAfter('9'.repeat(400), NOW)).toBe(MAX_RETRY_AFTER);
+    expect(parseRetryAfter('Fri, 21 Dec 2029 10:00:00 GMT', NOW)).toBe(MAX_RETRY_AFTER);
+    expect(MAX_RETRY_AFTER * 1000).toBeLessThan(2 ** 31 - 1);
+  });
+
+  it('takes a date already past as no wait', () => {
+    expect(parseRetryAfter('Sun, 20 Dec 2026 10:00:00 GMT', NOW)).toBe(0);
+  });
+
+  it('ignores what is not delta-seconds or an HTTP-date', () => {
+    for (const header of [
+      null,
+      undefined,
+      '',
+      '-5',
+      '1.5',
+      '2026-12-21',
+      'soon',
+      'Mon, 21 Dec 2026 10:00:05 UTC',
+      'Mon, 21 Foo 2026 10:00:05 GMT',
+      'Mon, 21 Dec 2026 25:00:05 GMT',
+    ]) {
+      expect(parseRetryAfter(header, NOW)).toBeUndefined();
+    }
+  });
+
+  it('puts the wait of a 429 and a 503 on the ApiError, from a call and from a get', async () => {
+    const body = { error: { code: 'refused', message: 'Too many failed tokens.' } };
+    const limited = createClient({
+      getToken: () => 't',
+      fetch: respond(429, body, { 'Retry-After': '42' }),
+    });
+    const error = await limited.call('search', { query: 'x' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 429, code: 'refused', retryAfter: 42 });
+
+    const busy = createClient({
+      getToken: () => 't',
+      fetch: respond(503, 'Service Unavailable', { 'Retry-After': '7' }),
+    });
+    const got = await busy.get('graph', {}).catch((e: unknown) => e);
+    expect(got).toMatchObject({ status: 503, code: 'internal', retryAfter: 7 });
+  });
+
+  it('leaves the wait out when the server gives none, and for any other status', async () => {
+    const body = { error: { code: 'refused', message: 'No.' } };
+    const none = createClient({ getToken: () => 't', fetch: respond(429, body) });
+    expect(await none.call('search', { query: 'x' }).catch((e: unknown) => e)).toMatchObject({
+      status: 429,
+      retryAfter: undefined,
+    });
+    const other = createClient({
+      getToken: () => 't',
+      fetch: respond(403, body, { 'Retry-After': '42' }),
+    });
+    expect(await other.call('search', { query: 'x' }).catch((e: unknown) => e)).toMatchObject({
+      status: 403,
+      retryAfter: undefined,
+    });
+  });
+
+  it('keeps the constructor as it was for every other caller', () => {
+    const error = new ApiError(500, 'internal', 'boom');
+    expect(error.retryAfter).toBeUndefined();
+    expect(new ApiError(429, 'refused', 'wait', undefined, undefined, 3).retryAfter).toBe(3);
   });
 });

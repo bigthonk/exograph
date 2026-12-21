@@ -9,6 +9,7 @@ import { Link as RouterLink } from 'react-router';
 import type { ApiError } from '../api/client';
 import type { Author, CodeLoc, CommitLoc, Link, LinkEnd, NoteLoc, ObsLine } from '../api/generated';
 import { Button } from '../components/Button';
+import { ServerError } from '../components/RetryLater';
 import { ErrorState, LoadingState } from '../components/states';
 import { AuthorChip, DriftChip, ProvenanceChip } from './chips';
 import {
@@ -206,7 +207,7 @@ function PageError({ links, loaded }: { links: PagedLinks; loaded: boolean }) {
   if (!links.error || !loaded) return null;
   return (
     <div className="mt-2">
-      <ErrorState error={links.error} onRetry={links.more ? links.loadMore : links.reload} />
+      <ServerError error={links.error} onRetry={links.more ? links.loadMore : links.reload} />
     </div>
   );
 }
@@ -323,7 +324,7 @@ export function EvidenceSection({
             )}
           </h4>
           {evidence.error && evidence.edges.length === 0 ? (
-            <ErrorState error={evidence.error} onRetry={evidence.reload} />
+            <ServerError error={evidence.error} onRetry={evidence.reload} />
           ) : evidence.loading && evidence.edges.length === 0 ? (
             <LoadingState label="Loading what the writer had read" lines={2} />
           ) : evidence.edges.length === 0 ? (
@@ -439,7 +440,7 @@ function StepFailure({
   asOf: string | undefined;
   onRetry: () => void;
 }) {
-  if (error.code !== 'ambiguous') return <ErrorState error={error} onRetry={onRetry} />;
+  if (error.code !== 'ambiguous') return <ServerError error={error} onRetry={onRetry} />;
   const candidates = (error.body?.error.candidates ?? []).filter((c): c is NoteLoc => 'note' in c);
   return (
     <div className="flex flex-col gap-2">
@@ -607,7 +608,7 @@ export function CitedBySection({
       count={citedBy.loading && edges.length === 0 ? undefined : edges.length}
     >
       {citedBy.error && citedBy.edges.length === 0 ? (
-        <ErrorState error={citedBy.error} onRetry={citedBy.reload} />
+        <ServerError error={citedBy.error} onRetry={citedBy.reload} />
       ) : citedBy.loading && edges.length === 0 ? (
         <LoadingState label="Loading the lines that cite this one" lines={2} />
       ) : edges.length === 0 ? (
