@@ -1,0 +1,405 @@
+// The atlas beside a selected note, in the whole app (design spec 8.1, 8.3, 9, 12): its
+// lines, what a selected line's author had read ("Had read"), its [supersedes] steps
+// both ways, and the folders of a vault past the 2,000-note cap.
+
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import type { Link, LinksArgs, NoteLoc, ReadResult, ToolName } from '../api/generated';
+import { CHECKSUM, COMMIT, LINES, NOTE_TEXT } from '../provenance/testing';
+import { SESSION } from '../test/fixtures';
+import { MEMORY_CAP } from './data';
+import { makeFixtureWorld } from './fixture';
+import { graphClient, quietCanvas, renderApp, type GraphClient } from './test-helpers';
+
+const world = makeFixtureWorld(SESSION.vaults.read, 60);
+const eng = world.vaults.find((v) => v.id === 'eng');
+function must<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error('fixture too small');
+  return value;
+}
+const withLines = eng?.notes.filter((n) => n.lines > 0) ?? [];
+const first = must(withLines[0]);
+const second = must(withLines[1]);
+
+const at = (path: string, line: number, lineId: string): NoteLoc => ({
+  vault: 'eng',
+  note: path,
+  checksum: CHECKSUM,
+  lines: [line, line],
+  line_id: lineId,
+});
+
+/** `read` of the first note: the shared four-line note, moved to eng. */
+const READ: ReadResult = {
+  loc: { vault: 'eng', note: first.path, checksum: CHECKSUM },
+  text: NOTE_TEXT,
+  truncated: false,
+  lines: LINES.map((l) => ({
+    ...l,
+    loc: { ...l.loc, vault: 'eng', note: first.path },
+    // Its replacements are lines of the same note, moved with it.
+    ...(l.superseded_by
+      ? { superseded_by: l.superseded_by.map((by) => ({ ...by, vault: 'eng', note: first.path })) }
+      : {}),
+  })),
+};
+const FIRST_LINE = LINES[0]?.loc.line_id ?? '';
+const SECOND_LINE = LINES[1]?.loc.line_id ?? '';
+
+/** `links` answers: the second note's line replaces the first's; the first line had read the second note and some code. */
+function links(args: LinksArgs): { more: boolean; edges: Link[] } {
+  if (args.kind?.includes('relation')) {
+    return {
+      more: false,
+      edges: [
+        {
+          kind: 'relation',
+          name: 'supersedes',
+          from: at(second.path, 12, 'eeeeeeeeeeee'),
+          to: at(first.path, 8, FIRST_LINE),
+          depth: 1,
+        },
+        {
+          kind: 'relation',
+          name: 'depends_on',
+          from: at(first.path, 14, 'ffffffffffff'),
+          to: at(second.path, 1, 'aaaaaaaaaaaa'),
+          depth: 1,
+        },
+      ],
+    };
+  }
+  const from = at(first.path, 8, args.line_id ?? '');
+  // The second line's author had read only code.
+  if (args.line_id === SECOND_LINE) {
+    return {
+      more: false,
+      edges: [
+        {
+          kind: 'evidence',
+          from,
+          to: { repo: 'acme/ledger', commit: COMMIT },
+          depth: 1,
+        },
+      ],
+    };
+  }
+  return {
+    more: false,
+    edges: [
+      {
+        kind: 'evidence',
+        from,
+        to: { vault: 'eng', note: second.path, checksum: CHECKSUM },
+        depth: 1,
+      },
+      {
+        kind: 'evidence',
+        from,
+        to: { repo: 'acme/payments', path: 'src/refund.rs', commit: COMMIT, lines: [1, 9] },
+        depth: 1,
+      },
+      // A server would never send this; the page still never names it.
+      {
+        kind: 'evidence',
+        from,
+        to: { vault: 'team/secret', note: 'plans.md', checksum: CHECKSUM },
+        depth: 1,
+      },
+    ],
+  };
+}
+
+/** `client` with `read` and `links` answered by their arguments. */
+function withTools(
+  client: GraphClient,
+  answers: { read?: ReadResult; links?: typeof links } = {},
+): GraphClient & { toolCalls: Array<[ToolName, unknown]> } {
+  const toolCalls: Array<[ToolName, unknown]> = [];
+  return {
+    ...client,
+    toolCalls,
+    call: ((tool: ToolName, args: unknown) => {
+      toolCalls.push([tool, args]);
+      if (tool === 'read') return Promise.resolve(answers.read ?? READ);
+      if (tool === 'links') return Promise.resolve((answers.links ?? links)(args as LinksArgs));
+      return Promise.reject(new Error(`no answer for ${tool}`));
+    }) as GraphClient['call'],
+  };
+}
+
+beforeEach(() => {
+  quietCanvas();
+});
+
+describe('a selected note beside the atlas', () => {
+  it('lists its lines, its replacements both ways, and what a selected line’s author had read', async () => {
+    const user = userEvent.setup();
+    const client = withTools(graphClient({ world }));
+    const router = renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    const search = () => Object.fromEntries(new URLSearchParams(router.state.location.search));
+    await screen.findByRole('heading', { name: first.title, level: 2 });
+
+    const lines = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+    const options = within(lines).getAllByRole('option');
+    expect(options).toHaveLength(4);
+    expect(options.every((o) => o.getAttribute('aria-selected') === 'false')).toBe(true);
+
+    // Supersedes from links, both ways; a depends_on is not a replacement.
+    const replaced = await screen.findByRole('button', {
+      name: new RegExp(`Replaced by.*${second.title}`),
+    });
+    expect(replaced).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Replaces/ })).toBeNull();
+    expect(client.toolCalls).toContainEqual([
+      'links',
+      { vault: 'eng', note: first.path, kind: ['relation'], direction: 'both', limit: 200 },
+    ]);
+
+    // No line selected: nothing about evidence is asked or shown.
+    expect(client.toolCalls.some(([, a]) => (a as LinksArgs).kind?.includes('evidence'))).toBe(
+      false,
+    );
+    expect(screen.queryByRole('heading', { name: /^Had read/ })).toBeNull();
+
+    // Selecting a line puts it in the address and lists what its author had read.
+    await user.click(options[0] as HTMLElement);
+    expect(search()['line']).toBe(FIRST_LINE);
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('heading', { name: 'Had read 1 note' })).toBeVisible();
+    expect(client.toolCalls).toContainEqual([
+      'links',
+      {
+        vault: 'eng',
+        note: first.path,
+        line_id: FIRST_LINE,
+        kind: ['evidence'],
+        direction: 'out',
+        limit: 200,
+      },
+    ]);
+    const had = screen
+      .getByRole('heading', { name: 'Had read 1 note' })
+      .closest('section') as HTMLElement;
+    expect(within(had).getByRole('button', { name: new RegExp(second.title) })).toBeVisible();
+    expect(had).toHaveTextContent(`acme/payments · src/refund.rs:1-9 @ ${COMMIT.slice(0, 12)}`);
+    expect(document.body).not.toHaveTextContent('secret');
+
+    // The arrows move the selection, replacing the address entry, and what is listed
+    // follows the line.
+    expect(router.state.historyAction).toBe('PUSH');
+    // The click left focus on the list, so the arrows go on from there.
+    expect(lines).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(search()['line']).toBe(SECOND_LINE);
+    expect(router.state.historyAction).toBe('REPLACE');
+    expect(lines).toHaveAttribute('aria-activedescendant', options[1]?.id);
+    expect(await screen.findByRole('heading', { name: 'Had read 0 notes' })).toBeVisible();
+    expect(client.toolCalls).toContainEqual([
+      'links',
+      expect.objectContaining({ line_id: SECOND_LINE, kind: ['evidence'] }),
+    ]);
+    const now = screen
+      .getByRole('heading', { name: 'Had read 0 notes' })
+      .closest('section') as HTMLElement;
+    expect(now).toHaveTextContent(`acme/ledger @ ${COMMIT.slice(0, 12)}`);
+    expect(within(now).queryByRole('button', { name: new RegExp(second.title) })).toBeNull();
+
+    // Escape lets go of the line first, then of the note.
+    await user.keyboard('{Escape}');
+    expect(search()['line']).toBeUndefined();
+    expect(search()['note']).toBe(first.path);
+    await user.keyboard('{Escape}');
+    expect(search()['note']).toBeUndefined();
+  });
+
+  it('opens on the line the address names, and Back returns to the note alone', async () => {
+    const user = userEvent.setup();
+    const client = withTools(graphClient({ world }));
+    const router = renderApp(
+      client,
+      `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&line=${SECOND_LINE}`,
+    );
+    const lines = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+    await waitFor(() => {
+      expect(within(lines).getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+    });
+    expect(await screen.findByRole('heading', { name: 'Had read 0 notes' })).toBeVisible();
+    await user.click(within(lines).getAllByRole('option')[0] as HTMLElement);
+    expect(await screen.findByRole('heading', { name: 'Had read 1 note' })).toBeVisible();
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe(FIRST_LINE);
+    act(() => {
+      void router.navigate(-1);
+    });
+    await waitFor(() => {
+      expect(new URLSearchParams(router.state.location.search).get('line')).toBe(SECOND_LINE);
+    });
+  });
+});
+
+describe('a note on a past date', () => {
+  it('lists the lines that held that day, reading the note without as_of', async () => {
+    // The first line has no end date of its own: only when its replacement (the third
+    // line, from the 28th) starts says it was not yet replaced on the 25th.
+    const lines = (READ.lines ?? []).map((l, i) =>
+      i === 0 ? { ...l, valid: { from: '2026-11-01' } } : l,
+    );
+    const client = withTools(graphClient({ world }), { read: { ...READ, lines } });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&as_of=2026-11-25`);
+    const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+    // Held on the 25th: the first and the second (from the 20th). Not the third, which
+    // holds from the 28th, nor the undated fourth, which GET /api/graph does not count
+    // on a past date either.
+    const options = within(list).getAllByRole('option');
+    expect(options).toHaveLength(2);
+    expect(list).not.toHaveTextContent('The window becomes 45 days');
+    expect(list).not.toHaveTextContent('Customers asked about it');
+    expect(options[0]?.querySelector('[data-mark="superseded"]')).toBeNull();
+    const reads = client.toolCalls.filter(([tool]) => tool === 'read');
+    expect(reads.length).toBeGreaterThan(0);
+    for (const [, args] of reads) expect(args).not.toHaveProperty('as_of');
+  });
+
+  it('reads a time as the UTC day it falls on, as the graph counts it', async () => {
+    const lines = (READ.lines ?? []).map((l, i) =>
+      i === 0 ? { ...l, valid: { from: '2026-11-01' } } : l,
+    );
+    const client = withTools(graphClient({ world }), { read: { ...READ, lines } });
+    // 23:30 on the 27th at -02:00 is the 28th in UTC: the third line, and its
+    // replacement of the first, already hold.
+    const asOf = encodeURIComponent('2026-11-27T23:30:00-02:00');
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}&as_of=${asOf}`);
+    const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+    await waitFor(() => {
+      expect(within(list).getAllByRole('option')).toHaveLength(3);
+    });
+    expect(list).toHaveTextContent('The window becomes 45 days');
+    expect(
+      within(list).getAllByRole('option')[0]?.querySelector('[data-mark="superseded"]'),
+    ).not.toBeNull();
+  });
+
+  it('marks a line replaced once its replacement holds', async () => {
+    const client = withTools(graphClient({ world }));
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    const list = await screen.findByRole('listbox', { name: `Lines of ${first.title}` });
+    expect(
+      within(list).getAllByRole('option')[0]?.querySelector('[data-mark="superseded"]'),
+    ).not.toBeNull();
+  });
+});
+
+describe('a long note, or one with many relations', () => {
+  it('says the lines were cut, and that replacements may be past what was listed', async () => {
+    const client = withTools(graphClient({ world }), {
+      read: { ...READ, truncated: true, next: [2001, 4000] },
+      links: (args) =>
+        args.kind?.includes('relation')
+          ? {
+              more: true,
+              edges: [
+                {
+                  kind: 'relation',
+                  name: 'depends_on',
+                  from: at(first.path, 14, 'ffffffffffff'),
+                  to: at(second.path, 1, 'aaaaaaaaaaaa'),
+                  depth: 1,
+                },
+              ],
+            }
+          : { more: false, edges: [] },
+    });
+    renderApp(client, `/atlas?vault=eng&note=${encodeURIComponent(first.path)}`);
+    expect(
+      await screen.findByText(/The note is longer than one read: only its first lines are listed/),
+    ).toBeVisible();
+    expect(client.toolCalls).toContainEqual([
+      'read',
+      expect.objectContaining({ note: first.path, max_lines: 2000, verbosity: 'detailed' }),
+    ]);
+    const replacements = await screen.findByRole('heading', { name: 'Replacements' });
+    expect(replacements.closest('section')).toHaveTextContent(
+      'some replacements may not be listed',
+    );
+    expect(screen.queryByRole('button', { name: /^Replace/ })).toBeNull();
+  });
+});
+
+describe('a vault past the 2,000-note cap', () => {
+  const big = makeFixtureWorld(SESSION.vaults.read, 5200);
+  const huge = big.vaults.find((v) => v.notes.length > MEMORY_CAP);
+  if (!huge) throw new Error('no vault past the cap');
+  const counts = new Map<string, number>();
+  for (const n of huge.notes) {
+    const top = n.path.includes('/') ? (n.path.split('/')[0] ?? '') : '';
+    counts.set(top, (counts.get(top) ?? 0) + 1);
+  }
+
+  it('names every folder, with its count, and loads one the cap kept out', async () => {
+    const user = userEvent.setup();
+    const client = graphClient({ world: big, pageSize: 500 });
+    renderApp(client, `/atlas?vault=${encodeURIComponent(huge.id)}`);
+    const vault = await within(
+      await screen.findByRole('tree', { name: 'Vaults you can read' }),
+    ).findByRole('treeitem', { name: new RegExp(`^${huge.id}, `) });
+    await waitFor(() => {
+      expect(vault).toHaveAttribute('aria-expanded', 'true');
+      expect(vault).not.toHaveAttribute('aria-busy');
+    });
+    expect(await screen.findByText(/Pick a folder in Filters to draw the rest/)).toBeVisible();
+
+    // Filters list every folder of the vault, held or not, with its count.
+    const select = screen.getByRole('combobox', { name: `Folder in ${huge.id}` });
+    const named = within(select)
+      .getAllByRole('option')
+      .map((o) => o.textContent);
+    const expected = [...counts.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([path, n]) => `${path || 'Top level'} (${n.toLocaleString()})`);
+    expect(named).toEqual(['All folders', ...expected]);
+
+    // A folder the cap cut short says so.
+    const cut = within(vault).getAllByRole('treeitem', { name: /, partly loaded$/ });
+    expect(cut.length).toBeGreaterThan(0);
+    expect(cut[0]).toHaveAccessibleDescription(/Only part of its [\d,]+ notes are loaded/);
+
+    // The tree names the folders the cap kept out, and Enter loads one.
+    const unloaded = within(vault).getAllByRole('treeitem', { name: /, not loaded$/ });
+    expect(unloaded.length).toBeGreaterThan(0);
+    const row = unloaded[0] as HTMLElement;
+    const path = (row.getAttribute('aria-label') ?? '').split(',')[0] ?? '';
+    expect(row).toHaveAccessibleDescription(/Press Enter to load this folder/);
+    row.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => {
+      expect(client.graphCalls.at(-1)).toMatchObject({ vault: huge.id, folder: path });
+    });
+    const loaded = await within(vault).findByRole('treeitem', {
+      name: `${path}, ${(counts.get(path) ?? 0).toLocaleString()} notes`,
+    });
+    expect(loaded).toHaveAttribute('aria-expanded');
+    expect(select).toHaveValue(path);
+    // The folder filter now hides the other folders in the tree, as it hides their
+    // notes; Filters still names every one, so another can be picked.
+    expect(within(vault).queryAllByRole('treeitem', { name: /, not loaded$/ })).toEqual([]);
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(named);
+    // Listed whole again, up to the cap: the folders it kept out are named again.
+    const before = client.graphCalls.length;
+    await user.click(screen.getAllByRole('button', { name: 'Clear filters' })[0] as HTMLElement);
+    await waitFor(
+      () => {
+        expect(client.graphCalls.slice(before)).toContainEqual({ vault: huge.id });
+        expect(
+          within(vault).getAllByRole('treeitem', { name: /, not loaded$/ }).length,
+        ).toBeGreaterThan(0);
+      },
+      { timeout: 3000 },
+    );
+  });
+});

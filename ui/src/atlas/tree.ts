@@ -30,6 +30,16 @@ export interface TreeRow {
   expanded: boolean;
   /** Notes are still loading under this vault. */
   busy: boolean;
+  /**
+   * A folder of a vault too big to hold whole whose notes are not loaded: named from
+   * the server's folder index, with its count. Activating it loads that folder.
+   */
+  unloaded?: boolean;
+  /**
+   * A loaded folder the memory cap cut short: how many notes the whole folder has, from
+   * the server's folder index.
+   */
+  partOf?: number;
   parent: string | null;
 }
 
@@ -66,6 +76,8 @@ export interface TreeInput {
   asOf: string | null;
   /** Notes the filters let through; the tree lists only those. */
   visible: (note: GraphNote) => boolean;
+  /** Folders the folder filter lets through, for folders whose notes are not loaded. */
+  folderVisible?: (vault: string, folder: string) => boolean;
 }
 
 /** The visible rows, in reading order. */
@@ -100,10 +112,53 @@ export function treeRows(input: TreeInput): TreeRow[] {
       .filter((f) => f.notes.length > 0);
     const named = folders.filter((f) => f.path !== '');
     const top = folders.find((f) => f.path === '')?.notes ?? [];
-    const siblings = named.length + top.length;
-    named.forEach((folder, f) => {
+    // A vault past the memory cap, or listed for one folder, names its other folders
+    // from the index, so none is out of reach (spec 12).
+    const held = new Set(state.folders.map((f) => f.path));
+    const unloaded =
+      state.folderIndex && (state.partial || state.folder !== null)
+        ? state.folderIndex.filter(
+            (f) =>
+              f.path !== '' &&
+              f.notes > 0 &&
+              !held.has(f.path) &&
+              (input.folderVisible?.(vault.id, f.path) ?? true),
+          )
+        : [];
+    const siblings = named.length + unloaded.length + top.length;
+    // Folders in path order, loaded or not.
+    const listed = [
+      ...named.map((f) => ({ path: f.path, folder: f, index: undefined })),
+      ...unloaded.map((f) => ({ path: f.path, folder: undefined, index: f })),
+    ].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const indexed = new Map((state.folderIndex ?? []).map((f) => [f.path, f.notes]));
+    const heldIn = new Map(state.folders.map((f) => [f.path, f.notes.length]));
+    listed.forEach(({ path, folder, index }, f) => {
+      if (index) {
+        rows.push({
+          id: folderRowId(vault.id, path),
+          kind: 'folder',
+          level: 2,
+          setsize: siblings,
+          posinset: f + 1,
+          text: path,
+          name: `${path}, ${plural(index.notes, 'note', 'notes')}, not loaded`,
+          vault: vault.id,
+          folder: path,
+          count: index.notes,
+          expandable: false,
+          expanded: false,
+          busy: false,
+          unloaded: true,
+          parent: id,
+        });
+        return;
+      }
       const fid = folderRowId(vault.id, folder.path);
       const open = input.expanded.has(fid);
+      // Cut short by the memory cap: fewer notes held than the folder has.
+      const whole = indexed.get(folder.path);
+      const cut = state.partial && whole !== undefined && (heldIn.get(folder.path) ?? 0) < whole;
       rows.push({
         id: fid,
         kind: 'folder',
@@ -111,13 +166,16 @@ export function treeRows(input: TreeInput): TreeRow[] {
         setsize: siblings,
         posinset: f + 1,
         text: folder.path,
-        name: `${folder.path}, ${plural(folder.notes.length, 'note', 'notes')}`,
+        name: `${folder.path}, ${plural(folder.notes.length, 'note', 'notes')}${
+          cut ? `, partly loaded` : ''
+        }`,
         vault: vault.id,
         folder: folder.path,
         count: folder.notes.length,
         expandable: true,
         expanded: open,
         busy: false,
+        ...(cut ? { partOf: whole } : {}),
         parent: id,
       });
       if (!open) return;
@@ -153,7 +211,7 @@ export function treeRows(input: TreeInput): TreeRow[] {
           kind: 'note',
           level: 2,
           setsize: siblings,
-          posinset: named.length + n + 1,
+          posinset: named.length + unloaded.length + n + 1,
           text: note.title,
           name: noteName(note, input.asOf),
           vault: vault.id,

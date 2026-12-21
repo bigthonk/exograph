@@ -16,7 +16,15 @@ import {
 import { subscribeAtlas, type AtlasPulse, type FiringPlace } from './firing';
 import { noteKey, type VaultKind } from './layout';
 import { lodFor, planFrame, type Lod } from './lod';
-import { boundsOf, hitIsland, hitNote, passes, type Filters, type Scene } from './model';
+import {
+  boundsOf,
+  hitIsland,
+  hitNote,
+  passes,
+  type Filters,
+  type Scene,
+  type SceneEdge,
+} from './model';
 import { drawFrame, readPalette, type LineMark, type LivePulse, type Palette } from './render';
 
 export interface ViewInfo {
@@ -34,6 +42,8 @@ export interface EngineInputs {
   asOf: string | null;
   treeFocus: { kind: 'vault'; id: string } | { kind: 'note'; key: string } | null;
   lineMarks: readonly LineMark[] | null;
+  /** The selection's supersedes and evidence edges, from `links`. */
+  extraEdges: readonly SceneEdge[];
   counts: ReadonlyMap<string, number>;
   onSelectNote: (key: string | null) => void;
   onFocusVault: (id: string) => void;
@@ -318,6 +328,7 @@ export class AtlasEngine {
         neighbourhood: p.neighbourhood,
         filters: p.filters,
         asOf: p.asOf,
+        extraEdges: p.extraEdges,
       });
       const kinds = new Map<string, VaultKind>(p.scene.world.islands.map((i) => [i.id, i.kind]));
       const shelves = new Map([...p.scene.vaults].map(([id, v]) => [id, v.shelf]));

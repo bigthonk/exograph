@@ -14,14 +14,19 @@ import { Page } from '../components/Page';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
+import { holdsOn, rawLine, replacedCount } from '../provenance';
+import type { NoteLoc } from '../api/generated';
 import { AtlasCanvas, type AtlasCanvasHandle, type ViewInfo } from './AtlasCanvas';
 import { AtlasFilters, FilterSummary } from './AtlasFilters';
 import { AtlasToolbar } from './AtlasToolbar';
 import { AtlasTree } from './AtlasTree';
 import { ZOOM_STEP } from './camera';
 import { MEMORY_CAP, sourceFor, useAtlasStore } from './data';
+import { asOfDay } from './day';
 import { noteKey } from './layout';
+import { evidenceOf, supersedesAt } from './links';
 import { NotePanel } from './NotePanel';
+import { HadRead, LineList, Replacements } from './NoteLines';
 import { lineMarksFromRead } from './marks';
 import {
   activeFilterCount,
@@ -40,6 +45,9 @@ import {
 import { AsOfBanner, Scrubber } from './Scrubber';
 import { folderRowId, noteRowId, pathTo, treeRows, vaultRowId, type TreeRow } from './tree';
 import { atlasSearch, inspectorHref, readAtlasLocation, type AtlasLocation } from './url';
+
+/** The most lines one `read` gives (its schema's `max_lines` maximum). */
+const READ_MAX_LINES = 2000;
 
 /** Keeps a box as tall as the window allows below its top, less the view's padding. */
 function useFillHeight() {
@@ -271,6 +279,10 @@ export default function AtlasPage() {
         asOf,
         // The tree lists a vault's notes as they come, before the map draws them.
         visible: (note) => passesNote(filters, note, topFolder(note.path), focusedVault),
+        folderVisible: (vault, folder) =>
+          filters.hiddenVaults.has(vault)
+            ? false
+            : filters.folder === null || vault !== focusedVault || folder === filters.folder,
       }),
     [overview, snapshot.vaults, expanded, asOf, filters, focusedVault],
   );
@@ -377,7 +389,8 @@ export default function AtlasPage() {
   const escape = useRef<() => boolean>(() => false);
   useEffect(() => {
     escape.current = () => {
-      if (selectedKey) deselect();
+      if (selectedKey && loc.line !== null) update({ line: null });
+      else if (selectedKey) deselect();
       else if (hood) setHood(null);
       else return false;
       return true;
@@ -426,26 +439,116 @@ export default function AtlasPage() {
     [store, keep],
   );
 
-  // The selected note's lines, for line marks above zoom 1.2.
-  const wantLines = selected !== null && view.lod === 3;
+  // The selected note's lines: listed beside the map, and drawn as line marks above
+  // zoom 1.2. `read` takes no as_of for a note (contract): on a past date the lines are
+  // those whose valid range holds that day (spec 8.1). An undated line is not counted
+  // then, as GET /api/graph does not count it, so the list matches the note's count.
   const read = useToolQuery(
     'read',
-    wantLines
+    selected
       ? {
           note: selected.note.path,
           vault: selected.note.vault,
           verbosity: 'detailed',
-          ...(asOf !== null ? { as_of: asOf } : {}),
+          // As many lines as one read gives; a longer note says it was cut.
+          max_lines: READ_MAX_LINES,
         }
       : null,
   );
   // While the next note's answer is on its way the hook still holds the last one; it
   // is never painted onto another note or date.
-  const readLines = read.loading ? undefined : read.data?.lines;
+  const readData = read.loading ? undefined : read.data;
+  // The day the graph counts a past note's lines on: the UTC day of a time, as
+  // `resolved` names it. The list and the marks follow that day, not the text of as_of.
+  const resolvedDay = overview?.resolved?.input === asOf ? overview.resolved.date : undefined;
+  const lineDay = asOf === null ? null : (resolvedDay ?? asOfDay(asOf) ?? asOf);
+  const readLines = useMemo(() => {
+    const lines = readData?.lines;
+    return lines && lineDay !== null
+      ? lines.filter((line) => line.valid !== undefined && holdsOn(line, lineDay))
+      : lines;
+  }, [readData, lineDay]);
+  // When each line of the note starts to hold, so a line seen on a past day is marked
+  // replaced only once its replacement had started (as the inspector marks it).
+  const startOf = useMemo(() => {
+    const starts = new Map<string, string>();
+    for (const line of readData?.lines ?? []) {
+      if (line.loc.line_id && line.valid)
+        starts.set(`${line.loc.vault}\n${line.loc.note}\n${line.loc.line_id}`, line.valid.from);
+    }
+    return (loc: NoteLoc) => starts.get(`${loc.vault}\n${loc.note}\n${loc.line_id ?? ''}`);
+  }, [readData]);
+  const shownLines = useMemo(
+    () =>
+      readData ? (readLines ?? []).map((line) => ({ line, raw: rawLine(readData, line) })) : [],
+    [readData, readLines],
+  );
+  // The line the address names, once the note's lines show it is one of them.
+  const selectedLine =
+    loc.line !== null && (readLines ?? []).some((l) => l.loc.line_id === loc.line)
+      ? loc.line
+      : null;
+  const selectLine = useCallback(
+    (line: string | null, how: 'push' | 'replace') => {
+      update({ line }, how);
+    },
+    [update],
+  );
+
+  // The selection's [supersedes] steps both ways, and what its selected line's author
+  // had read, from `links` (GET /api/graph leaves both out). `links` has no as_of.
+  const replacedLinks = useToolQuery(
+    'links',
+    selected
+      ? {
+          vault: selected.note.vault,
+          note: selected.note.path,
+          kind: ['relation'],
+          direction: 'both',
+          limit: 200,
+        }
+      : null,
+  );
+  const evidenceLinks = useToolQuery(
+    'links',
+    selected && selectedLine !== null
+      ? {
+          vault: selected.note.vault,
+          note: selected.note.path,
+          line_id: selectedLine,
+          kind: ['evidence'],
+          direction: 'out',
+          limit: 200,
+        }
+      : null,
+  );
+  const replacedData = replacedLinks.loading ? undefined : replacedLinks.data;
+  const evidenceData = evidenceLinks.loading ? undefined : evidenceLinks.data;
+  const supersedes = useMemo(
+    () => (selected ? supersedesAt(scene, selected.key, replacedData?.edges ?? []) : null),
+    [scene, selected, replacedData],
+  );
+  const evidence = useMemo(
+    () =>
+      selected && selectedLine !== null
+        ? evidenceOf(scene, selected.key, evidenceData?.edges ?? [])
+        : null,
+    [scene, selected, selectedLine, evidenceData],
+  );
+  const extraEdges = useMemo(
+    () => [...(supersedes?.edges ?? []), ...(evidence?.edges ?? [])],
+    [supersedes, evidence],
+  );
   const lineMarks = useMemo(() => {
     if (!selected || view.lod !== 3) return null;
-    return readLines ? lineMarksFromRead(readLines) : null;
-  }, [selected, view.lod, readLines]);
+    if (!readLines || !readData) return null;
+    // Struck through only when replaced on the day shown, as the list marks it.
+    return lineMarksFromRead(
+      readLines,
+      (line) =>
+        replacedCount(line, lineDay ?? undefined, { raw: rawLine(readData, line), startOf }) > 0,
+    );
+  }, [selected, view.lod, readLines, readData, lineDay, startOf]);
   const drift = useMemo(
     () =>
       (readLines ?? [])
@@ -463,6 +566,10 @@ export default function AtlasPage() {
 
   const describe = useCallback(
     (row: TreeRow) => {
+      if (row.unloaded)
+        return 'Its notes are not loaded: the vault holds more notes than the map keeps. Press Enter to load this folder.';
+      if (row.partOf !== undefined)
+        return `Only part of its ${row.partOf.toLocaleString()} notes are loaded: the vault holds more notes than the map keeps. Pick it in Filters to load it whole.`;
       if (row.kind !== 'note' || !row.key || !row.note) return null;
       const parts: string[] = [];
       if (row.note.cites) parts.push('Cites a source.');
@@ -493,7 +600,14 @@ export default function AtlasPage() {
     return [...set].sort();
   }, [scene]);
   const focusedState = focusedVault ? snapshot.vaults.get(focusedVault) : undefined;
-  const folders = useMemo(() => (focusedState?.folders ?? []).map((f) => f.path), [focusedState]);
+  // Every folder of the focused vault, with its count, even past the memory cap (the
+  // server's folder_index); else the folders of the notes held.
+  const folders = useMemo(
+    () =>
+      focusedState?.folderIndex ??
+      (focusedState?.folders ?? []).map((f) => ({ path: f.path, notes: null })),
+    [focusedState],
+  );
   const canWriteVault = selected ? session.vaults.write.includes(selected.note.vault) : false;
   const empty =
     snapshot.status === 'ready' && overview !== null && overview.vaults.every((v) => v.notes === 0);
@@ -514,6 +628,13 @@ export default function AtlasPage() {
         store.loadFolder(focusedVault, next.folder, keep);
     }
     setFilters(next);
+  };
+  // A folder the tree names from the index: its vault is focused (the row's focus put
+  // it in the address) and listed for that folder, as picking it in Filters does.
+  const loadFolder = (row: TreeRow) => {
+    if (row.folder === undefined || row.folder === '') return;
+    store.loadFolder(row.vault, row.folder, [...keep, row.vault]);
+    setChosen({ filters: { ...filters, folder: row.folder }, vault: row.vault });
   };
 
   const sidePanel = (
@@ -543,6 +664,7 @@ export default function AtlasPage() {
                 describe={describe}
                 onFocusRow={onFocusRow}
                 onToggle={onToggle}
+                onLoadFolder={loadFolder}
                 onOpen={(row) => {
                   if (row.note) openNote(row.vault, row.note.path);
                 }}
@@ -572,7 +694,7 @@ export default function AtlasPage() {
             >
               {[
                 v.partial
-                  ? `${id} has ${v.total.toLocaleString()} notes; ${v.loaded.toLocaleString()} are drawn. Pick a folder in Filters to draw the rest.`
+                  ? `${id} has ${v.total.toLocaleString()} notes; ${v.loaded.toLocaleString()} are drawn. Pick a folder in Filters to draw the rest; notes at the vault's top that are not drawn can be found with Search.`
                   : null,
                 v.cut
                   ? `The server cut part of ${id} at its size limit; some of its notes are not drawn.`
@@ -708,6 +830,7 @@ export default function AtlasPage() {
               asOf={asOf}
               treeFocus={treeFocus}
               lineMarks={lineMarks}
+              extraEdges={extraEdges}
               counts={counts}
               onSelectNote={select}
               onFocusVault={(id) => {
@@ -800,7 +923,46 @@ export default function AtlasPage() {
               onClose={() => {
                 deselect();
               }}
-            />
+            >
+              <Replacements
+                items={supersedes?.items ?? []}
+                more={replacedData?.more ?? false}
+                error={replacedLinks.error}
+                onSelectNote={(key) => {
+                  select(key);
+                  canvas.current?.revealNote(key);
+                }}
+                onOpenNote={openNote}
+                onRetry={replacedLinks.reload}
+              />
+              <LineList
+                title={selected.note.title}
+                lines={shownLines}
+                truncated={readData?.truncated === true}
+                startOf={startOf}
+                loading={read.loading}
+                error={read.error}
+                selected={selectedLine}
+                day={lineDay}
+                onSelect={selectLine}
+                onRetry={read.reload}
+              />
+              {evidence ? (
+                <HadRead
+                  items={evidence.items}
+                  notes={evidence.notes}
+                  more={evidenceData?.more ?? false}
+                  loading={evidenceLinks.loading}
+                  error={evidenceLinks.error}
+                  onSelectNote={(key) => {
+                    select(key);
+                    canvas.current?.revealNote(key);
+                  }}
+                  onOpenNote={openNote}
+                  onRetry={evidenceLinks.reload}
+                />
+              ) : null}
+            </NotePanel>
           ) : null}
         </div>
         <Scrubber

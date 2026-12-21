@@ -4,6 +4,7 @@
 // given, which are the vaults the session reads: never a vault outside reach.
 
 import { ApiError } from '../api/client';
+import { asOfDay } from './day';
 import { hashString, seeded } from './hash';
 import type { GraphSource } from './data';
 import type { Graph, GraphEdge, GraphNote, GraphQuery, GraphVault } from './types';
@@ -189,18 +190,6 @@ export function makeFixtureWorld(vaultIds: readonly string[], notes = 1200): Fix
   return { ticks, vaults, reefs: [...reefs].sort(), edges };
 }
 
-/** The day an `as_of` names, or null when it is not a day or an RFC 3339 time. */
-export function asOfDay(asOf: string): string | null {
-  const day =
-    /^(\d{4}-\d{2}-\d{2})(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:\d{2}))?$/.exec(
-      asOf.trim(),
-    );
-  if (!day?.[1]) return null;
-  const parsed = new Date(`${day[1]}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== day[1]) return null;
-  return day[1];
-}
-
 /** A note as it reads on `day`: its lines that are valid then. */
 function noteOn(note: FixtureNote, ticks: string[], day: string | null): GraphNote {
   const { born, ...shown } = note;
@@ -328,6 +317,19 @@ export function answerFromWorld(
           .filter((s) => day === null || (world.ticks[s.born] ?? '') <= day)
           .map(({ path, title }) => ({ path, title }))
       : [];
+  // The first page also names every top folder of the whole vault, whatever `folder`
+  // says, with its count, as the server's `folder_index` does.
+  if (start === 0) {
+    const counts = new Map<string, number>();
+    for (const note of vault.notes) {
+      const slash = note.path.indexOf('/');
+      const top = slash < 0 ? '' : note.path.slice(0, slash);
+      counts.set(top, (counts.get(top) ?? 0) + 1);
+    }
+    answerVault.folder_index = [...counts.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([path, notes]) => ({ path, notes }));
+  }
   // A citation or an anchor is shown only when the line carrying it is valid on the
   // day; here, when its note has a line then.
   const born = new Map(page.map((n) => [n.path, world.ticks[n.born] ?? '']));

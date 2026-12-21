@@ -14,11 +14,18 @@ export function markShape(line: Pick<ObsLine, 'author'>): LineMark['shape'] {
   return chain.length > 1 && chain[0]?.startsWith('person:') ? 'ai-for-person' : 'ai';
 }
 
-export function lineMarksFromRead(lines: readonly ObsLine[]): LineMark[] {
+/**
+ * The marks of a note's lines. `superseded` says whether a line was replaced on the day
+ * shown (by default, whether anything replaces it now).
+ */
+export function lineMarksFromRead(
+  lines: readonly ObsLine[],
+  superseded: (line: ObsLine) => boolean = (line) => (line.superseded_by?.length ?? 0) > 0,
+): LineMark[] {
   return lines.map((line) => ({
     shape: markShape(line),
     prov: line.provenance,
-    superseded: (line.superseded_by?.length ?? 0) > 0,
+    superseded: superseded(line),
     anchored: line.anchors.length > 0,
   }));
 }

@@ -1010,6 +1010,13 @@ export type Graph = {
       /** The server shortened this object to the byte cap (contract 3.2). */
       cut?: true;
     }>;
+    /** On a vault's first page: every top folder of the whole vault, whatever folder says ("" for the vault's top), with its count of derived notes, in path order. Shortened only in an answer marked cut. */
+    folder_index?: Array<{
+      path: string;
+      notes: number;
+      /** The server shortened this object to the byte cap (contract 3.2). */
+      cut?: true;
+    }>;
     /** The vault's source notes, on the first page. */
     sources?: Array<{
       path: string;

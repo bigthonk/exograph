@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '../api/client';
 import { AtlasStore, MAX_IN_FLIGHT, MEMORY_CAP, sourceFor, type GraphSource } from './data';
-import { answerFromWorld, asOfDay, makeFixtureWorld, sampleSource } from './fixture';
+import { asOfDay } from './day';
+import { answerFromWorld, makeFixtureWorld, sampleSource } from './fixture';
 import type { Graph, GraphQuery } from './types';
 import { fakeClient } from '../test/fixtures';
 
@@ -362,6 +363,67 @@ describe('the atlas data', () => {
   });
 });
 
+describe('folders past the cap', () => {
+  it("names every folder of a vault too big to hold, from its first page's index", async () => {
+    const world = makeFixtureWorld(['huge'], 2600);
+    const notes = world.vaults[0]?.notes ?? [];
+    const expected = new Map<string, number>();
+    for (const n of notes) {
+      const top = n.path.includes('/') ? (n.path.split('/')[0] ?? '') : '';
+      expected.set(top, (expected.get(top) ?? 0) + 1);
+    }
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 500 }));
+    const store = new AtlasStore(source, ['huge']);
+    await store.load();
+    store.ensureVault('huge');
+    await settle(store);
+    const huge = store.getSnapshot().vaults.get('huge');
+    expect(huge?.partial).toBe(true);
+    const index = new Map((huge?.folderIndex ?? []).map((f) => [f.path, f.notes]));
+    expect(index).toEqual(expected);
+    // Some folder has notes the cap kept out entirely, and the index still names it.
+    const held = new Set(huge?.folders.map((f) => f.path));
+    const past = [...index.keys()].filter((path) => path !== '' && !held.has(path));
+    expect(past.length).toBeGreaterThan(0);
+
+    // Listing one folder keeps the whole index, so every other folder stays named.
+    const folder = past[0] ?? '';
+    store.loadFolder('huge', folder);
+    await settle(store);
+    const narrowed = store.getSnapshot().vaults.get('huge');
+    expect(narrowed?.folder).toBe(folder);
+    expect(narrowed?.folders.map((f) => f.path)).toEqual([folder]);
+    expect(narrowed?.loaded).toBe(expected.get(folder));
+    expect(new Map((narrowed?.folderIndex ?? []).map((f) => [f.path, f.notes]))).toEqual(expected);
+  });
+
+  it('keeps the index of the first page when later pages carry none', async () => {
+    const world = makeFixtureWorld(['eng'], 300);
+    const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 40 }));
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    expect(source.queries.filter((q) => q.vault === 'eng').length).toBeGreaterThan(1);
+    const index = store.getSnapshot().vaults.get('eng')?.folderIndex ?? [];
+    expect(index.reduce((n, f) => n + f.notes, 0)).toBe(300);
+  });
+
+  it('has no index from a server that does not send one', async () => {
+    const world = makeFixtureWorld(['eng'], 30);
+    const source = recordingSource((q) => {
+      const answer = answerFromWorld(world, q);
+      for (const v of answer.vaults) delete v.folder_index;
+      return answer;
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    store.ensureVault('eng');
+    await settle(store);
+    expect(store.getSnapshot().vaults.get('eng')?.folderIndex).toBeNull();
+  });
+});
+
 describe('the graph source', () => {
   it('asks GET /api/graph through the client', async () => {
     const empty: Graph = { vaults: [], reefs: [], edges: [], ticks: [], more: false };
@@ -380,6 +442,10 @@ describe('the graph source', () => {
     expect(asOfDay('2026-06-01')).toBe('2026-06-01');
     expect(asOfDay('2026-06-01T10:00:00Z')).toBe('2026-06-01');
     expect(asOfDay('2026-06-01T10:00:00+02:00')).toBe('2026-06-01');
+    // A time is the UTC day it falls on, as GET /api/graph reads it.
+    expect(asOfDay('2026-03-01T23:30:00-02:00')).toBe('2026-03-02');
+    expect(asOfDay('2026-03-02T00:30:00+02:00')).toBe('2026-03-01');
+    expect(asOfDay('2026-03-01t23:30z')).toBe('2026-03-01');
     expect(asOfDay('2026-02-30')).toBeNull();
     expect(asOfDay('main')).toBeNull();
     expect(asOfDay('3c9d0e1f2a')).toBeNull();

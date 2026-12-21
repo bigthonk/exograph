@@ -6,9 +6,11 @@
 //!   paged to its end, lists exactly its derived notes; each note is one `read` serves
 //!   that caller, with the counts `read` gives (lines, provenance, author kinds,
 //!   categories, lines valid today, drift, superseded lines, citations, anchors), and its
-//!   edges are the relation, citation and anchor edges `links` gives. A vault the caller does not read is
-//!   `not_found`, worded as for one that does not exist, and nothing of it (its id, a
-//!   note's path, a word only it holds) is in any answer.
+//!   edges are the relation, citation and anchor edges `links` gives. The first page's
+//!   `folder_index` counts exactly those notes by top folder, whatever `folder` says. A
+//!   vault the caller does not read is `not_found`, worded as for one that does not
+//!   exist, and nothing of it (its id, a note's path, a word only it holds) is in any
+//!   answer.
 //! - `folder`, `as_of` (counts, edges and ticks follow the day), the pages of a vault
 //!   of more than one page, and the cursor: bound to its query, and expired by a change
 //!   to a readable vault but not by one to a vault the caller does not read.
@@ -20,7 +22,7 @@
 mod ui_api_schema;
 mod ui_routes;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use exograph::error::Error;
 use exograph::mcp::api::graph::{GraphQuery, PAGE_NOTES, answer};
@@ -54,6 +56,19 @@ fn derived(vault: &str) -> Vec<String> {
     }
     out.sort();
     out
+}
+
+/// The `folder_index` of `vault`: its derived notes counted by top folder, in path order.
+fn folder_index(vault: &str) -> Value {
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    for path in derived(vault) {
+        let top = path.split_once('/').map_or("", |(top, _)| top).to_string();
+        *counts.entry(top).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(path, notes)| json!({"path": path, "notes": notes}))
+        .collect()
 }
 
 fn query(vault: Option<&str>) -> GraphQuery {
@@ -178,6 +193,29 @@ fn every_caller_sees_exactly_its_vaults_and_what_the_tools_serve_it() {
             let all = pages(&mut ctx, &query(Some(vault)));
             let mut notes = Vec::new();
             let mut edges = BTreeSet::new();
+            // The first page indexes every top folder of the vault, counting only the
+            // notes it lists; the pages after it do not repeat the index.
+            assert_eq!(
+                all[0]["vaults"][0]["folder_index"],
+                folder_index(vault),
+                "{} {vault}",
+                who.chain
+            );
+            let indexed: u64 = all[0]["vaults"][0]["folder_index"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["notes"].as_u64().unwrap())
+                .sum();
+            assert_eq!(
+                indexed,
+                derived(vault).len() as u64,
+                "{} {vault}",
+                who.chain
+            );
+            for page in &all[1..] {
+                assert!(page["vaults"][0].get("folder_index").is_none(), "{page}");
+            }
             for page in &all {
                 who.assert_nothing_unreadable(page, vault);
                 assert_eq!(page["vaults"].as_array().unwrap().len(), 1);
@@ -460,6 +498,30 @@ fn a_vault_of_many_notes_comes_in_pages_whose_cursor_keeps_to_its_query() {
         assert_eq!(page["vaults"][0]["notes"], MANY + 1);
     }
     let cursor = all[0]["cursor"].as_str().unwrap().to_string();
+
+    // A folder's first page still indexes the whole vault, so a client holding one
+    // folder (or a capped part of the vault) can name the others.
+    assert_eq!(
+        all[0]["vaults"][0]["folder_index"],
+        folder_index("person/carol")
+    );
+    assert!(all[1]["vaults"][0].get("folder_index").is_none());
+    for folder in ["many", "nowhere"] {
+        let scoped = answer(
+            &mut ctx,
+            &GraphQuery {
+                vault: Some("person/carol".into()),
+                folder: Some(folder.into()),
+                ..GraphQuery::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            scoped["vaults"][0]["folder_index"],
+            folder_index("person/carol"),
+            "{folder}"
+        );
+    }
 
     // A cursor belongs to its vault, folder and day, and wants its vault.
     for other in [

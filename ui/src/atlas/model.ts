@@ -18,8 +18,15 @@ import type { GraphEdge, GraphFolder, GraphNote } from './types';
 export type ProvKey = 'stated' | 'inferred' | 'hunch' | 'none';
 export type KindKey = 'human' | 'ai';
 
+/**
+ * The graph's edge kinds, and the two `links` gives for the selection: `supersedes`
+ * (from the replacing note to the replaced one) and `evidence` (from a selected line's
+ * note to what its author had read).
+ */
+export type SceneEdgeKind = GraphEdge['kind'] | 'supersedes' | 'evidence';
+
 export interface SceneEdge {
-  kind: GraphEdge['kind'];
+  kind: SceneEdgeKind;
   name?: string;
   from: PlacedNote;
   /** A note at the other end, when it is a note this page has loaded. */

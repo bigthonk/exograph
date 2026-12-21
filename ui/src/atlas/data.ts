@@ -32,9 +32,20 @@ export interface Overview {
   cut: boolean;
 }
 
+/** A top folder of a whole vault and its count of notes, from the vault's first page. */
+export interface FolderCount {
+  path: string;
+  notes: number;
+}
+
 export interface VaultState {
   status: 'loading' | 'ready' | 'error';
   folders: readonly GraphFolder[];
+  /**
+   * Every top folder of the vault with its count (`folder_index`), held or not, so a
+   * vault past the memory cap can still name its folders; null until a server sends it.
+   */
+  folderIndex: readonly FolderCount[] | null;
   sources: ReadonlyArray<{ path: string; title: string }>;
   edges: readonly GraphEdge[];
   /** Notes received so far. */
@@ -105,10 +116,15 @@ class Gate {
   }
 }
 
-function emptyVault(total: number, folder: string | null): VaultState {
+function emptyVault(
+  total: number,
+  folder: string | null,
+  folderIndex: readonly FolderCount[] | null = null,
+): VaultState {
   return {
     status: 'loading',
     folders: [],
+    folderIndex,
     sources: [],
     edges: [],
     loaded: 0,
@@ -389,8 +405,10 @@ export class AtlasStore {
     const asOf = this.snapshot.asOf;
     const previous = this.snapshot.vaults.get(id);
     const total = this.snapshot.overview?.vaults.find((v) => v.id === id)?.notes ?? 0;
+    // The vault's folder names stay known while it is listed again.
+    let folderIndex = previous?.folderIndex ?? null;
     // A refresh keeps the old notes on screen until the new ones arrive.
-    if (!refresh || !previous) this.putVault(id, emptyVault(total, folder));
+    if (!refresh || !previous) this.putVault(id, emptyVault(total, folder, folderIndex));
     const folders = new Map<string, GraphFolder>();
     let sources: VaultState['sources'] = [];
     const edges: GraphEdge[] = [];
@@ -443,8 +461,11 @@ export class AtlasStore {
           const kept = keepUpTo(vault.folders ?? [], room);
           over = kept.dropped > 0;
           mergeFolders(folders, kept.folders);
-          // Sources come on a listing's first page; later pages carry an empty list.
+          // Sources and the folder index come on a listing's first page; later pages
+          // carry an empty list of sources and no index.
           if (cursor === undefined && vault.sources) sources = vault.sources;
+          if (cursor === undefined && vault.folder_index)
+            folderIndex = vault.folder_index.map(({ path, notes }) => ({ path, notes }));
           loaded += kept.count;
         }
         edges.push(...page.edges);
@@ -457,6 +478,7 @@ export class AtlasStore {
             folders: [...folders.values()].sort((a, b) =>
               a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
             ),
+            folderIndex,
             sources,
             edges: [...edges],
             loaded,
@@ -476,7 +498,7 @@ export class AtlasStore {
       const failure = toApiError(error);
       const current = this.snapshot.vaults.get(id);
       this.putVault(id, {
-        ...(current ?? emptyVault(total, folder)),
+        ...(current ?? emptyVault(total, folder, folderIndex)),
         status: 'error',
         error: failure,
       });
