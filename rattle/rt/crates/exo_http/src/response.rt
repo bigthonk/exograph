@@ -85,7 +85,9 @@ fn push_data(data: &[u8], out: &mut Vec<u8>) {
 
 /// Appends `n` in decimal.
 #[total]
-pub fn push_decimal(n: u64, out: &mut Vec<u8>) {
+pub fn push_decimal(n: u64, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.decimal_digits n }
+{
     let mut digits = [0u8; 20];
     let mut at = digits.len();
     let mut rest = n;
@@ -109,7 +111,9 @@ pub fn push_decimal(n: u64, out: &mut Vec<u8>) {
 }
 
 #[total]
-fn push_hex(n: usize, out: &mut Vec<u8>) {
+fn push_hex(n: usize, out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.hex_digits n }
+{
     let mut digits = [0u8; 16];
     let mut at = digits.len();
     let mut rest = n;
@@ -136,7 +140,9 @@ fn push_hex(n: usize, out: &mut Vec<u8>) {
 /// Appends `data` as one chunk of a chunked body. Empty data appends nothing, since an
 /// empty chunk would end the body.
 #[total]
-pub fn encode_chunk(data: &[u8], out: &mut Vec<u8>) {
+pub fn encode_chunk(data: &[u8], out: &mut Vec<u8>)
+    ensures { out.new ≡ out.old ++ specs.encode_chunk data.now }
+{
     if data.is_empty() {
         return;
     }
@@ -286,7 +292,9 @@ pub enum ResponseError {
 
 /// The standard phrase of a status.
 #[total]
-pub fn reason(status: u16) -> &'static str {
+pub fn reason(status: u16) -> &'static str
+    ensures { result.now ≡ specs.reason status }
+{
     match status {
         100 => "Continue",
         101 => "Switching Protocols",
@@ -331,12 +339,16 @@ pub fn reason(status: u16) -> &'static str {
 
 /// Whether a response of this status has no body and no `content-length`.
 #[total]
-pub fn bodiless(status: u16) -> bool {
+pub fn bodiless(status: u16) -> bool
+    ensures { result ≡ specs.bodiless status }
+{
     status < 200 || status == 204 || status == 304
 }
 
 #[total]
-fn managed(name: &str) -> bool {
+fn managed(name: &str) -> bool
+    ensures { result ≡ specs.managed name.now }
+{
     name.eq_ignore_ascii_case("content-length")
         || name.eq_ignore_ascii_case("transfer-encoding")
         || name.eq_ignore_ascii_case("connection")
@@ -344,7 +356,9 @@ fn managed(name: &str) -> bool {
 }
 
 #[total]
-fn valid_name(name: &str) -> bool {
+fn valid_name(name: &str) -> bool
+    ensures { result ≡ specs.token name.now }
+{
     if name.is_empty() {
         return false;
     }
@@ -357,7 +371,9 @@ fn valid_name(name: &str) -> bool {
 }
 
 #[total]
-fn valid_value(value: &str) -> bool {
+fn valid_value(value: &str) -> bool
+    ensures { result ≡ specs.all specs.field_byte value.now }
+{
     for &b in value.as_bytes() {
         if (b < 0x20 && b != b'\t') || b == 0x7f {
             return false;
@@ -378,7 +394,108 @@ pub fn encode_head(
     headers: &[(String, String)],
     delimit: Delimit,
     options: HeadOptions<'_>,
-) -> Result<Vec<u8>, ResponseError> {
+) -> Result<Vec<u8>, ResponseError>
+    ensures {
+        elim options.version [
+          types.Http10 ↦
+            elim delimit [
+              types.Length n ↦
+                elim options.date [
+                  None ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 0 n 0 options.keep_alive None ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 0 n 0 options.keep_alive None ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 0 n 0 options.keep_alive None ≡ Err 2
+                    ]
+                | Some text ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 0 n 0 options.keep_alive (Some text.now) ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 0 n 0 options.keep_alive (Some text.now) ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 0 n 0 options.keep_alive (Some text.now) ≡ Err 2
+                    ]
+                ]
+            | types.Chunked ↦
+                elim options.date [
+                  None ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 1 0 0 options.keep_alive None ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 1 0 0 options.keep_alive None ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 1 0 0 options.keep_alive None ≡ Err 2
+                    ]
+                | Some text ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 1 0 0 options.keep_alive (Some text.now) ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 1 0 0 options.keep_alive (Some text.now) ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 1 0 0 options.keep_alive (Some text.now) ≡ Err 2
+                    ]
+                ]
+            | types.UntilClose ↦
+                elim options.date [
+                  None ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 2 0 0 options.keep_alive None ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 2 0 0 options.keep_alive None ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 2 0 0 options.keep_alive None ≡ Err 2
+                    ]
+                | Some text ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 2 0 0 options.keep_alive (Some text.now) ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 2 0 0 options.keep_alive (Some text.now) ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 2 0 0 options.keep_alive (Some text.now) ≡ Err 2
+                    ]
+                ]
+            ]
+        | types.Http11 ↦
+            elim delimit [
+              types.Length n ↦
+                elim options.date [
+                  None ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 0 n 1 options.keep_alive None ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 0 n 1 options.keep_alive None ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 0 n 1 options.keep_alive None ≡ Err 2
+                    ]
+                | Some text ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 0 n 1 options.keep_alive (Some text.now) ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 0 n 1 options.keep_alive (Some text.now) ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 0 n 1 options.keep_alive (Some text.now) ≡ Err 2
+                    ]
+                ]
+            | types.Chunked ↦
+                elim options.date [
+                  None ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 1 0 1 options.keep_alive None ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 1 0 1 options.keep_alive None ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 1 0 1 options.keep_alive None ≡ Err 2
+                    ]
+                | Some text ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 1 0 1 options.keep_alive (Some text.now) ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 1 0 1 options.keep_alive (Some text.now) ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 1 0 1 options.keep_alive (Some text.now) ≡ Err 2
+                    ]
+                ]
+            | types.UntilClose ↦
+                elim options.date [
+                  None ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 2 0 1 options.keep_alive None ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 2 0 1 options.keep_alive None ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 2 0 1 options.keep_alive None ≡ Err 2
+                    ]
+                | Some text ↦
+                    elim result [
+                      Ok bytes ↦ specs.encode_head status headers.now 2 0 1 options.keep_alive (Some text.now) ≡ Ok bytes
+                    | Err types.BadStatus ↦ specs.encode_head status headers.now 2 0 1 options.keep_alive (Some text.now) ≡ Err 1
+                    | Err types.BadHeader ↦ specs.encode_head status headers.now 2 0 1 options.keep_alive (Some text.now) ≡ Err 2
+                    ]
+                ]
+            ]
+        ]
+    }
+{
     if !(status >= 100 && status <= 999) {
         return Err(ResponseError::BadStatus);
     }
@@ -439,7 +556,42 @@ pub fn encode_full(
     body: &[u8],
     head_only: bool,
     options: HeadOptions<'_>,
-) -> Result<Vec<u8>, ResponseError> {
+) -> Result<Vec<u8>, ResponseError>
+    ensures {
+        elim options.version [
+          types.Http10 ↦
+            elim options.date [
+              None ↦
+                elim result [
+                  Ok bytes ↦ specs.encode_full status headers.now body.now head_only 0 options.keep_alive None ≡ Ok bytes
+                | Err types.BadStatus ↦ specs.encode_full status headers.now body.now head_only 0 options.keep_alive None ≡ Err 1
+                | Err types.BadHeader ↦ specs.encode_full status headers.now body.now head_only 0 options.keep_alive None ≡ Err 2
+                ]
+            | Some text ↦
+                elim result [
+                  Ok bytes ↦ specs.encode_full status headers.now body.now head_only 0 options.keep_alive (Some text.now) ≡ Ok bytes
+                | Err types.BadStatus ↦ specs.encode_full status headers.now body.now head_only 0 options.keep_alive (Some text.now) ≡ Err 1
+                | Err types.BadHeader ↦ specs.encode_full status headers.now body.now head_only 0 options.keep_alive (Some text.now) ≡ Err 2
+                ]
+            ]
+        | types.Http11 ↦
+            elim options.date [
+              None ↦
+                elim result [
+                  Ok bytes ↦ specs.encode_full status headers.now body.now head_only 1 options.keep_alive None ≡ Ok bytes
+                | Err types.BadStatus ↦ specs.encode_full status headers.now body.now head_only 1 options.keep_alive None ≡ Err 1
+                | Err types.BadHeader ↦ specs.encode_full status headers.now body.now head_only 1 options.keep_alive None ≡ Err 2
+                ]
+            | Some text ↦
+                elim result [
+                  Ok bytes ↦ specs.encode_full status headers.now body.now head_only 1 options.keep_alive (Some text.now) ≡ Ok bytes
+                | Err types.BadStatus ↦ specs.encode_full status headers.now body.now head_only 1 options.keep_alive (Some text.now) ≡ Err 1
+                | Err types.BadHeader ↦ specs.encode_full status headers.now body.now head_only 1 options.keep_alive (Some text.now) ≡ Err 2
+                ]
+            ]
+        ]
+    }
+{
     let mut out = encode_head(status, headers, Delimit::Length(body.len()), options)?;
     if !head_only && !bodiless(status) {
         out.extend_from_slice(body);

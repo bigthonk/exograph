@@ -8,8 +8,8 @@ use crate::policy::{
     AllowedHost, Refusal, bearer, hosts_served, names_allowed_host, refused_host_or_origin, source_of,
 };
 use crate::response::{
-    Delimit, Event, HeadOptions, encode_chunk, encode_event, encode_full, encode_head, http_date,
-    reason,
+    Delimit, Event, HeadOptions, ResponseError, encode_chunk, encode_event, encode_full, encode_head,
+    http_date, reason,
 };
 
 // The twin is the Rust dialect, whose functions are unconfined, so every comparison
@@ -163,6 +163,7 @@ fn refusals() -> Vec<&'static [u8]> {
         b"GET /caf\xc3\xa9 HTTP/1.1\r\n\r\n",
         b"GET /a\x00b HTTP/1.1\r\n\r\n",
         b"GET http:/// HTTP/1.1\r\n\r\n",
+        b"GET http://?x HTTP/1.1\r\n\r\n",
         b"GET ftp://host/ HTTP/1.1\r\n\r\n",
         b"CONNECT host:443 HTTP/1.1\r\n\r\n",
         b"GET / HTTP/2.0\r\n\r\n",
@@ -231,7 +232,7 @@ fn refusals() -> Vec<&'static [u8]> {
 #[test]
 #[unconfined]
 fn parse_agrees_with_the_twin() {
-    let inputs: [&[u8]; 10] = [
+    let inputs: [&[u8]; 13] = [
         b"GET /mcp?x=1 HTTP/1.1\r\nHost: localhost:7000\r\n\r\n",
         b"POST /mcp HTTP/1.1\r\nContent-Length: 5\r\n\r\nhello",
         b"POST /mcp HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
@@ -242,6 +243,9 @@ fn parse_agrees_with_the_twin() {
         b"GET http://Localhost:7000/mcp?a=b HTTP/1.1\r\n\r\n",
         b"POST / HTTP/1.1\r\nContent-Length: 002\r\n\r\nab",
         b"GET / HTTP/1.1\r\nX-Thing: \t a b \t \r\nx-thing:second\r\n\r\n",
+        b"OPTIONS * HTTP/1.1\r\nHost: localhost:7000\r\n\r\n",
+        b"GET HTTPS://Example.COM/mcp HTTP/1.1\r\n\r\n",
+        b"GET / HTTP/1.1\r\nX-High: caf\xc3\xa9\t\x80\r\n\r\n",
     ];
     for input in inputs {
         same_parse(input, 64);
@@ -280,6 +284,33 @@ fn pure_pieces_agree_with_the_twin() {
         (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
         _ => assert!(false),
     }
+    match (parse_request_line(b"OPTIONS * HTTP/1.1"), exo_http::parse::parse_request_line(b"OPTIONS * HTTP/1.1")) {
+        (Ok((method, target, version)), Ok((twin_method, twin_target, twin_version))) => {
+            assert!(method.as_str() == twin_method.as_str());
+            assert!(target.as_str() == twin_target.as_str());
+            match (version, twin_version) {
+                (Version::Http11, exo_http::parse::Version::Http11) => {}
+                (Version::Http10, exo_http::parse::Version::Http10) => {}
+                _ => assert!(false),
+            }
+        }
+        _ => assert!(false),
+    }
+    match (parse_request_line(b"GET HTTPS://Example.COM/mcp HTTP/1.1"), exo_http::parse::parse_request_line(b"GET HTTPS://Example.COM/mcp HTTP/1.1")) {
+        (Ok((_, target, _)), Ok((_, twin_target, _))) => assert!(target.as_str() == twin_target.as_str()),
+        _ => assert!(false),
+    }
+    match (parse_request_line(b"GET http://?x HTTP/1.1"), exo_http::parse::parse_request_line(b"GET http://?x HTTP/1.1")) {
+        (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
+        _ => assert!(false),
+    }
+    match (parse_header_line(b"X-High: caf\xc3\xa9\t\x80"), exo_http::parse::parse_header_line(b"X-High: caf\xc3\xa9\t\x80")) {
+        (Ok((name, value)), Ok((twin_name, twin_value))) => {
+            assert!(name.as_str() == twin_name.as_str());
+            assert!(value == twin_value);
+        }
+        _ => assert!(false),
+    }
     match (parse_header_line(b"Name:  value "), exo_http::parse::parse_header_line(b"Name:  value ")) {
         (Ok((name, value)), Ok((twin_name, twin_value))) => {
             assert!(name.as_str() == twin_name.as_str());
@@ -289,13 +320,100 @@ fn pure_pieces_agree_with_the_twin() {
     }
     assert!(parse_decimal(b"18446744073709551615") == exo_http::parse::parse_decimal(b"18446744073709551615"));
     assert!(parse_decimal(b"18446744073709551616") == exo_http::parse::parse_decimal(b"18446744073709551616"));
+    // Targets the RFC refuses and both crates accept, and their neighbours.
+    let lines: [&[u8]; 10] = [
+        b"GET * HTTP/1.1",
+        b"GET http://:80/ HTTP/1.1",
+        b"GET http://@/ HTTP/1.1",
+        b"GET /a{b}|c^d HTTP/1.1",
+        b"GET /%zz HTTP/1.1",
+        b"GET /a#b HTTP/1.1",
+        b"GET http:// HTTP/1.1",
+        b"GET http:/// HTTP/1.1",
+        b"CONNECT example.com:443 HTTP/1.1",
+        b"GET HTTP/1.1",
+    ];
+    for line in lines {
+        same_request_line(line);
+    }
     match (parse_chunk_size(b"fF"), exo_http::parse::parse_chunk_size(b"fF")) {
         (Ok(a), Ok(b)) => assert!(a == b),
         _ => assert!(false),
     }
-    match (parse_chunk_size(b"5;a=b"), exo_http::parse::parse_chunk_size(b"5;a=b")) {
+    let sizes: [&[u8]; 9] = [
+        b"5;a=b",
+        b"",
+        b"g",
+        b"ffffffffffffffff",
+        b"10000000000000000",
+        b"00000000000000005",
+        b"5 ;x",
+        b"0",
+        b" 5",
+    ];
+    for size in sizes {
+        match (parse_chunk_size(size), exo_http::parse::parse_chunk_size(size)) {
+            (Ok(a), Ok(b)) => assert!(a == b),
+            (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
+            _ => assert!(false),
+        }
+    }
+}
+
+#[unconfined]
+fn same_request_line(line: &[u8]) {
+    match (parse_request_line(line), exo_http::parse::parse_request_line(line)) {
+        (Ok((method, target, version)), Ok((twin_method, twin_target, twin_version))) => {
+            assert!(method.as_str() == twin_method.as_str());
+            assert!(target.as_str() == twin_target.as_str());
+            assert!(version_code(version) == twin_version_code(twin_version));
+        }
         (Err(a), Err(b)) => assert!(error_code(a) == twin_error_code(b)),
         _ => assert!(false),
+    }
+}
+
+#[unconfined]
+fn same_full_result(status: u16, headers: &[(String, String)], body: &[u8], head_only: bool, version: Version, keep_alive: bool) {
+    let ours = encode_full(status, headers, body, head_only, HeadOptions { version, keep_alive, date: None });
+    let theirs = exo_http::response::encode_full(
+        status,
+        headers,
+        body,
+        head_only,
+        exo_http::response::HeadOptions { version: twin_version(version), keep_alive, date: None },
+    );
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => assert!(a == b),
+        (Err(a), Err(b)) => assert!(response_error_code(a) == twin_response_error_code(b)),
+        _ => assert!(false),
+    }
+}
+
+#[test]
+#[unconfined]
+fn refusals_agree_with_the_twin_in_every_mode() {
+    let fine = [("x-ok".to_string(), "1".to_string())];
+    let bad_name = [("bad name".to_string(), "x".to_string())];
+    let empty_name = [(String::new(), "x".to_string())];
+    let bad_value = [("x".to_string(), "a\r\nb".to_string())];
+    let managed_bad = [("Content-Length".to_string(), "a\nb".to_string())];
+    let del = [("x-del".to_string(), "a\u{7f}b".to_string())];
+    let header_sets: [&[(String, String)]; 6] = [&fine, &bad_name, &empty_name, &bad_value, &managed_bad, &del];
+    for version in [Version::Http10, Version::Http11] {
+        for keep_alive in [false, true] {
+            for status in [99u16, 100, 200, 204, 304, 999, 1000] {
+                for headers in header_sets {
+                    for head_only in [false, true] {
+                        same_full_result(status, headers, b"body", head_only, version, keep_alive);
+                    }
+                    for delimit in [Delimit::Length(4), Delimit::Chunked, Delimit::UntilClose] {
+                        same_head_result_in(status, headers, delimit, None, version, keep_alive);
+                        same_head_result_in(status, headers, delimit, Some("bad\ndate"), version, keep_alive);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -327,26 +445,30 @@ fn response_bytes_agree_with_the_twin() {
             _ => assert!(false),
         }
     }
-    let bad = encode_head(
-        99,
-        &[],
-        Delimit::Length(0),
-        HeadOptions { version: Version::Http11, keep_alive: true, date: None },
-    );
-    assert!(bad.is_err());
-    assert!(
-        exo_http::response::encode_head(
-            99,
-            &[],
-            exo_http::response::Delimit::Length(0),
-            exo_http::response::HeadOptions {
-                version: exo_http::parse::Version::Http11,
-                keep_alive: true,
-                date: None,
-            },
-        )
-        .is_err()
-    );
+    same_head_result(99, &[], Delimit::Length(0), None);
+    same_head_result(1000, &[], Delimit::Length(0), None);
+    for status in [100u16, 101, 199, 304, 999] {
+        same_head_result(status, &[], Delimit::Length(0), None);
+        assert!(reason(status) == exo_http::response::reason(status));
+    }
+    assert!(reason(199) == "Unknown");
+    assert!(reason(999) == exo_http::response::reason(999));
+    let mixed = [("X-Thing".to_string(), "Yes".to_string())];
+    same_head_result(200, &mixed, Delimit::Length(0), None);
+    let bad_name = [("bad name".to_string(), "x".to_string())];
+    same_head_result(200, &bad_name, Delimit::Length(0), None);
+    let empty_name = [(String::new(), "x".to_string())];
+    same_head_result(200, &empty_name, Delimit::Length(0), None);
+    let managed_bad = [("Content-Length".to_string(), "a\nb".to_string())];
+    same_head_result(200, &managed_bad, Delimit::Length(3), None);
+    let tab = [("x-tab".to_string(), "a\tb".to_string())];
+    same_head_result(200, &tab, Delimit::Length(0), None);
+    let high = [("x-high".to_string(), "caf\u{00e9}".to_string())];
+    same_head_result(200, &high, Delimit::Length(0), None);
+    let del = [("x-del".to_string(), "a\u{7f}b".to_string())];
+    same_head_result(200, &del, Delimit::Length(0), None);
+    same_head_result(200, &[], Delimit::Length(0), Some("bad\ndate"));
+    same_head_result(200, &[], Delimit::Length(0), Some("Sun, 06 Nov 1994 08:49:37 GMT"));
     for seconds in [0u64, 784_111_777, 951_782_400, 4_107_542_400, u64::MAX] {
         assert!(http_date(seconds) == exo_http::response::http_date(seconds));
     }
@@ -360,6 +482,48 @@ fn response_bytes_agree_with_the_twin() {
     same_event(Some("ok"), Some("data"), Some("a\0b"), None);
     same_event(Some("a\0b"), Some("data"), Some("id"), None);
     same_event(Some("ok"), Some("data"), Some("a\nb"), None);
+}
+
+fn response_error_code(error: ResponseError) -> u8 {
+    match error {
+        ResponseError::BadStatus => 1,
+        ResponseError::BadHeader => 2,
+    }
+}
+
+fn twin_response_error_code(error: exo_http::response::ResponseError) -> u8 {
+    match error {
+        exo_http::response::ResponseError::BadStatus => 1,
+        exo_http::response::ResponseError::BadHeader => 2,
+    }
+}
+
+#[unconfined]
+fn same_head_result(status: u16, headers: &[(String, String)], delimit: Delimit, date: Option<&str>) {
+    same_head_result_in(status, headers, delimit, date, Version::Http11, true);
+}
+
+#[unconfined]
+fn same_head_result_in(
+    status: u16,
+    headers: &[(String, String)],
+    delimit: Delimit,
+    date: Option<&str>,
+    version: Version,
+    keep_alive: bool,
+) {
+    let ours = encode_head(status, headers, delimit, HeadOptions { version, keep_alive, date });
+    let theirs = exo_http::response::encode_head(
+        status,
+        headers,
+        twin_delimit(delimit),
+        exo_http::response::HeadOptions { version: twin_version(version), keep_alive, date },
+    );
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => assert!(a == b),
+        (Err(a), Err(b)) => assert!(response_error_code(a) == twin_response_error_code(b)),
+        _ => assert!(false),
+    }
 }
 
 #[unconfined]

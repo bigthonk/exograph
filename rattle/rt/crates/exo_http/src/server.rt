@@ -101,10 +101,12 @@ pub trait Handler: Send + Sync + Drop + 'static {
 
     /// Answers an admitted request whose body is over its limit. The connection is
     /// closed after it.
+    #[total]
     fn too_large(&self, _ticket: Self::Ticket, _head: &Head, _max_body: usize) -> Response<Self::Stream> {
         Response::text(413, "Payload Too Large\n")
     }
 
+    #[total]
     fn notice(&self, _notice: Notice) {}
 }
 

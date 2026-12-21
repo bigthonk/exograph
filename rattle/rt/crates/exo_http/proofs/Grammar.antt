@@ -1,0 +1,1126 @@
+-- Lemmas that `trim_ows` needs: dropping optional white space, and the windows the
+-- two loops cut out of a byte list.
+
+from Prim.Native.Nat use suc, zero, ◌/◌, ◌%◌
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.core.specs.Text.Char use to_ascii_lowercase
+from Rattle.core.specs.Text.Str use IsAscii, SameButCase, SameButCaseBefore, in_lowercase
+from Rattle.exo_http_rt.specs.Rfc9112 use
+    decimal_digits, decimal_digits_fuel, hex_acc, hex_digits, hex_digits_fuel, hex_value, scan_line
+from Rattle.exo_http_rt.specs use
+    LF, all, count_name, drop_ows, field_byte, field_wire, fields_wire, find_byte, find_from, first_value,
+    list_eq, managed, ows_byte, request_target, tchar, token, trim_ows, visible_target_byte
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, inl, inr, length, ltb, not, take, true, ℕ,
+    ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌≤◌, ◌>◌, ◌⊎◌, ◌||◌
+from native.List use
+    drop-length, drop-take, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or, length-map, length-replicate, length-set,
+    replicate, set, take-append-drop, take-length, take_of_length-le
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_at
+from std.List use append-nil, append_assoc, reverse, reverse-append, reverse-cons, reverse-reverse
+from std.Option use none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌
+
+-- A leading OWS byte is dropped.
+pub drops_ows : (b : ℕ) (bs : List ℕ) → ows_byte b ≡ true → drop_ows (b ∷ bs) ≡ drop_ows bs
+drops_ows b bs is_ows = rw is_ows refl
+
+-- A byte that is not OWS stays.
+pub keeps_ows : (b : ℕ) (bs : List ℕ) → ows_byte b ≡ false → drop_ows (b ∷ bs) ≡ b ∷ bs
+keeps_ows b bs not_ows = rw not_ows refl
+
+-- Taking every byte leaves the list.
+pub take_all : (bytes : List ℕ) (end : ℕ) → end ≡ length bytes → take end bytes ≡ bytes
+take_all bytes end same = ap (λ n. take n bytes) same ∙ take-length bytes
+
+-- The window `start .. end` is that prefix of the suffix.
+pub window : (bytes : List ℕ) (start end : ℕ)
+    → drop start (take end bytes) ≡ take (end - start) (drop start bytes)
+window bytes start end = drop-take start end bytes
+
+-- `xs ++ [b]` reversed starts with `b`.
+pub reverse_snoc : (xs : List ℕ) (b : ℕ) → reverse (xs ++ [ b ]) ≡ b ∷ reverse xs
+reverse_snoc xs b =
+  reverse-append xs [ b ]
+  ∙ ap (λ tail. tail ++ reverse xs) (reverse-cons b [])
+  ∙ ap (λ tail. tail ++ reverse xs) (append-nil [ b ])
+
+-- An index into what `drop` leaves.
+pub at_drop : (n : ℕ) (l : List ℕ) (t : ℕ) → get_elem? (drop n l) t ≡ get_elem? l (n + t)
+at_drop zero l t =
+  let same : t ≡ zero + t = omega in
+  ap (λ q. get_elem? l q) same
+at_drop (suc n) [] t = refl
+at_drop (suc n) (x ∷ xs) t =
+  let same : suc (n + t) ≡ suc n + t = omega in
+  at_drop n xs t ∙ ap (λ q. get_elem? (x ∷ xs) q) same
+
+-- One more byte on the right of a window, when that index holds it.
+pub window_snoc : (bytes : List ℕ) (start end : ℕ) (b : ℕ)
+    → start ≤ end
+    → get_elem? bytes end ≡ Some b
+    → drop start (take (end + 1) bytes) ≡ drop start (take end bytes) ++ [ b ]
+window_snoc bytes start end b ordered found =
+  let index : start + (end - start) ≡ end = omega ordered in
+  let shifted : get_elem? (drop start bytes) (end - start) ≡ Some b =
+    at_drop start bytes (end - start) ∙ ap (λ q. get_elem? bytes q) index ∙ found in
+  let grown : take (suc (end - start)) (drop start bytes)
+      ≡ take (end - start) (drop start bytes) ++ [ b ] =
+    take_at (drop start bytes) (end - start) shifted in
+  let next : end + 1 - start ≡ suc (end - start) = omega ordered in
+  window bytes start (end + 1)
+    ∙ ap (λ n. take n (drop start bytes)) next
+    ∙ grown
+    ∙ ap (λ w. w ++ [ b ]) (sym (window bytes start end))
+
+-- `take n` never keeps more than `n` bytes, so dropping `n` of it is empty.
+pub drop_take_same : (n : ℕ) (xs : List ℕ) → drop n (take n xs) ≡ []
+drop_take_same zero _ = refl
+drop_take_same (suc _) [] = refl
+drop_take_same (suc n) (_ ∷ xs) = drop_take_same n xs
+
+-- An all-OWS list stays empty when one more OWS byte is written at the end.
+pub drop_ows_snoc_nil : (xs : List ℕ) (b : ℕ)
+    → drop_ows xs ≡ [] → ows_byte b ≡ true → drop_ows (xs ++ [ b ]) ≡ []
+drop_ows_snoc_nil [] _ _ ows = rw ows refl
+drop_ows_snoc_nil (c ∷ cs) b empty ows =
+  by_bool (ows_byte c)
+    (λ blank.
+      let reduced : drop_ows (c ∷ cs) ≡ drop_ows cs = rw blank refl in
+      let rest : drop_ows (cs ++ [ b ]) ≡ [] =
+        drop_ows_snoc_nil cs b (sym reduced ∙ empty) ows in
+      rw blank rest)
+    (λ kept.
+      let reduced : drop_ows (c ∷ cs) ≡ c ∷ cs = rw kept refl in
+      absurd (grind only (sym reduced ∙ empty)))
+
+-- Optional white space is optional from either end: an all-OWS list reverses to one.
+pub drop_ows_reverse_nil : (xs : List ℕ) → drop_ows xs ≡ [] → drop_ows (reverse xs) ≡ []
+drop_ows_reverse_nil [] empty = empty
+drop_ows_reverse_nil (b ∷ bs) empty =
+  by_bool (ows_byte b)
+    (λ blank.
+      let reduced : drop_ows (b ∷ bs) ≡ drop_ows bs = rw blank refl in
+      ap drop_ows (reverse-cons b bs)
+      ∙ drop_ows_snoc_nil (reverse bs) b (drop_ows_reverse_nil bs (sym reduced ∙ empty)) blank)
+    (λ kept.
+      let reduced : drop_ows (b ∷ bs) ≡ b ∷ bs = rw kept refl in
+      absurd (grind only (sym reduced ∙ empty)))
+
+-- What `trim_ows` is, once the loops have cut the window `start .. end`.
+pub trim_is_window : (bytes : List ℕ) (start end : ℕ)
+    → drop_ows bytes ≡ drop_ows (drop start bytes)
+    → drop_ows (drop start bytes) ≡ drop start bytes
+    → drop_ows (reverse (drop start (take end bytes))) ≡ drop_ows (reverse (drop start bytes))
+    → trim_ows bytes ≡ reverse (drop_ows (reverse (drop start (take end bytes))))
+trim_is_window _ start end leading stopped trailing =
+  ap (λ xs. reverse (drop_ows (reverse xs))) (leading ∙ stopped)
+  ∙ ap reverse (sym trailing)
+
+-- The window is empty, and so is the trimmed list: the suffix was only white space.
+pub trim_empty : (bytes : List ℕ) (start : ℕ)
+    → drop_ows bytes ≡ drop_ows (drop start bytes)
+    → drop_ows (drop start bytes) ≡ drop start bytes
+    → drop_ows (reverse (drop start (take start bytes))) ≡ drop_ows (reverse (drop start bytes))
+    → trim_ows bytes ≡ []
+trim_empty bytes start leading stopped trailing =
+  let window : drop start (take start bytes) ≡ [] = drop_take_same start bytes in
+  let cleared : drop_ows (reverse (drop start bytes)) ≡ [] =
+    sym trailing ∙ ap (λ w. drop_ows (reverse w)) window in
+  let both : drop_ows (drop start bytes) ≡ [] =
+    ap drop_ows (sym (reverse-reverse (drop start bytes)))
+    ∙ drop_ows_reverse_nil (reverse (drop start bytes)) cleared in
+  ap (λ xs. reverse (drop_ows (reverse xs))) (leading ∙ both)
+
+-- Dropping one trailing OWS byte does not change what `drop_ows` of the reversed window drops.
+pub trailing_step : (bytes : List ℕ) (start end : ℕ) (b : ℕ)
+    → start ≤ end
+    → get_elem? bytes end ≡ Some b
+    → ows_byte b ≡ true
+    → drop_ows (reverse (drop start (take (end + 1) bytes)))
+      ≡ drop_ows (reverse (drop start (take end bytes)))
+trailing_step bytes start end b below found ows =
+  let grown = window_snoc bytes start end b below found in
+  let rev =
+    ap reverse grown ∙ reverse_snoc (drop start (take end bytes)) b in
+  ap drop_ows rev ∙ drops_ows b (reverse (drop start (take end bytes))) ows
+
+-- A window whose last byte is not OWS is what `drop_ows` of its reverse leaves.
+pub window_kept : (bytes : List ℕ) (start end : ℕ) (b : ℕ)
+    → start ≤ end
+    → get_elem? bytes end ≡ Some b
+    → ows_byte b ≡ false
+    → drop_ows (reverse (drop start (take (end + 1) bytes)))
+      ≡ reverse (drop start (take (end + 1) bytes))
+window_kept bytes start end b below found not_ows =
+  let grown = window_snoc bytes start end b below found in
+  let rev =
+    ap reverse grown ∙ reverse_snoc (drop start (take end bytes)) b in
+  ap drop_ows rev
+    ∙ keeps_ows b (reverse (drop start (take end bytes))) not_ows
+    ∙ sym rev
+
+-- ---- Finding a byte
+
+abbrev shift_found : Option ℕ → Option ℕ
+shift_found None = None
+shift_found (Some k) = Some (k + 1)
+
+-- Starting one byte later reports every index one larger.
+pub find_from_step : (xs : List ℕ) (needle i : ℕ)
+    → find_from xs needle (i + 1) ≡ shift_found (find_from xs needle i)
+find_from_step [] _ _ = refl
+find_from_step (x ∷ xs) needle i =
+  by_bool (eqb x needle)
+    (λ hit. rw hit refl)
+    (λ miss. rw miss (find_from_step xs needle (i + 1)))
+
+-- The first byte decides, and a miss looks one place further on.
+pub find_cons : (b : ℕ) (rest : List ℕ) (needle : ℕ)
+    → find_byte (b ∷ rest) needle
+      ≡ cond (eqb b needle) (Some 0) (shift_found (find_byte rest needle))
+find_cons b rest needle =
+  by_bool (eqb b needle)
+    (λ hit. rw hit refl)
+    (λ miss.
+      let start : 0 + 1 ≡ 1 = omega in
+      rw miss (ap (λ n. find_from rest needle n) start ∙ find_from_step rest needle 0))
+
+-- A prefix with no `needle`, then one more byte that is not `needle`, still misses.
+pub find_miss_snoc : (xs : List ℕ) (b needle : ℕ)
+    → find_byte xs needle ≡ None
+    → b ≢ needle
+    → find_byte (xs ++ [ b ]) needle ≡ None
+find_miss_snoc [] b needle _ differs =
+  let same : eqb b needle ≡ false = grind only differs in
+  rw same refl
+find_miss_snoc (x ∷ xs) b needle missed differs =
+  let head_miss : x ≢ needle =
+    λ same. grind only (missed, find_cons x xs needle, same) in
+  let head : eqb x needle ≡ false = grind only head_miss in
+  let tail : find_byte xs needle ≡ None =
+    grind only (missed, find_cons x xs needle, head) in
+  find_cons x (xs ++ [ b ]) needle
+  ∙ rw head (ap shift_found (find_miss_snoc xs b needle tail differs))
+
+-- No `needle` in the first `i` bytes, and `needle` at `i`, so the first hit is `i`.
+pub find_hit : (bytes : List ℕ) (i needle : ℕ)
+    → find_byte (take i bytes) needle ≡ None
+    → get_elem? bytes i ≡ Some needle
+    → find_byte bytes needle ≡ Some i
+find_hit [] zero _ _ found = absurd (grind only found)
+find_hit [] (suc _) _ _ found = absurd (grind only found)
+find_hit (x ∷ xs) zero needle _ found =
+  let here : x ≡ needle = grind only found in
+  let hit : eqb x needle ≡ true = grind only here in
+  subst (λ bit. find_byte (x ∷ xs) needle ≡ cond bit (Some 0) (shift_found (find_byte xs needle)))
+    hit (find_cons x xs needle)
+find_hit (x ∷ xs) (suc i) needle missed found =
+  let tail_miss : find_byte (take i xs) needle ≡ None =
+    grind only (missed, find_cons x (take i xs) needle) in
+  let head_miss : eqb x needle ≡ false =
+    grind only (missed, find_cons x (take i xs) needle) in
+  let later : find_byte xs needle ≡ Some i = find_hit xs i needle tail_miss found in
+  let next : i + 1 ≡ suc i = omega in
+  let shifted : shift_found (find_byte xs needle) ≡ Some (suc i) =
+    ap shift_found later ∙ ap Some next in
+  find_cons x xs needle ∙ rw head_miss shifted
+
+-- A shifted hit comes from a hit one place earlier.
+shift_is_some : (found : Option ℕ) (i : ℕ)
+    → shift_found found ≡ Some i
+    → (k : ℕ) × ((found ≡ Some k) × (i ≡ k + 1))
+shift_is_some none _ hit = absurd (grind only hit)
+shift_is_some (some k) i hit = (k, (refl, grind only hit))
+
+-- A hit names an index inside the list, and that byte is the needle.
+pub find_some : (bytes : List ℕ) (needle i : ℕ)
+    → find_byte bytes needle ≡ Some i
+    → (i < length bytes) × (get_elem? bytes i ≡ Some needle)
+find_some [] _ _ hit = absurd (grind only hit)
+find_some (b ∷ bs) needle i hit =
+  by_bool (eqb b needle)
+    (λ yes.
+      let here : find_byte (b ∷ bs) needle ≡ Some 0 = find_cons b bs needle ∙ rw yes refl in
+      let zero : i ≡ 0 = grind only (hit, here) in
+      let byte : b ≡ needle = grind only yes in
+      (grind only zero, ap (λ k. get_elem? (b ∷ bs) k) zero ∙ grind only byte))
+    (λ no.
+      let later : find_byte (b ∷ bs) needle ≡ shift_found (find_byte bs needle) =
+        find_cons b bs needle ∙ rw no refl in
+      let shifted : shift_found (find_byte bs needle) ≡ Some i = sym later ∙ hit in
+      let (k, (tail, index)) = shift_is_some (find_byte bs needle) i shifted in
+      let found : (k < length bs) × (get_elem? bs k ≡ Some needle) =
+        find_some bs needle k tail in
+      (grind only (index, found.0),
+       ap (λ n. get_elem? (b ∷ bs) n) index ∙ grind only found.1))
+
+-- An index inside the list holds the byte `get_or` reports.
+pub byte_of_get : (bytes : List ℕ) (i b : ℕ)
+    → i < length bytes
+    → get_elem? bytes i ≡ Some b
+    → get_or bytes i 0 ≡ b
+byte_of_get bytes i b inside at =
+  let linked : get_elem? bytes i ≡ some (get_or bytes i 0) =
+    get_elem?-eq-get_or bytes 0 {n = i} inside in
+  grind only (linked, at)
+
+-- ---- Case-insensitive prefixes
+
+-- Bytes that agree up to case have the same lower-case spelling.
+pub same_lower : (one other : List ℕ) → SameButCase one other
+    → list_eq (in_lowercase one) (in_lowercase other) ≡ true
+same_lower [] [] _ = refl
+same_lower [] (_ ∷ _) (same, _) = absurd (grind only same)
+same_lower (_ ∷ _) [] (same, _) = absurd (grind only same)
+same_lower (x ∷ xs) (y ∷ ys) (same, before) =
+  let head : _ = before 0 x y omega refl refl in
+  let tail_len : length xs ≡ length ys = grind only same in
+  let tail : SameButCaseBefore (length xs) xs ys =
+    λ i a b below got_a got_b.
+      before (suc i) a b (omega only below) got_a got_b in
+  let rest : list_eq (in_lowercase xs) (in_lowercase ys) ≡ true =
+    same_lower xs ys (tail_len, tail) in
+  grind (head, rest)
+
+-- Equal lengths and a lower-case mismatch mean the bytes do not agree up to case.
+pub differ_lower : (one other : List ℕ)
+    → length one ≡ length other
+    → list_eq (in_lowercase one) (in_lowercase other) ≡ false
+    → SameButCase one other → ⊥
+differ_lower [] [] _ mismatched _ = absurd (grind only mismatched)
+differ_lower [] (_ ∷ _) same _ _ = absurd (grind only same)
+differ_lower (_ ∷ _) [] same _ _ = absurd (grind only same)
+differ_lower (x ∷ xs) (y ∷ ys) same mismatched (len_same, before) =
+  by_bool (eqb (to_ascii_lowercase x) (to_ascii_lowercase y))
+    (λ hit.
+      let tail : list_eq (in_lowercase xs) (in_lowercase ys) ≡ false = grind only (mismatched, hit) in
+      let tail_len : length xs ≡ length ys = grind only same in
+      let agrees : SameButCase xs ys =
+        (tail_len, λ i a b below got_a got_b. before (suc i) a b (omega only below) got_a got_b) in
+      differ_lower xs ys tail_len tail agrees)
+    (λ miss.
+      let heads : to_ascii_lowercase x ≡ to_ascii_lowercase y = before 0 x y omega refl refl in
+      absurd (grind only (heads, miss)))
+
+-- Indexing a cons is the head at zero, and the tail after that.
+at_cons : (x : ℕ) (rest : List ℕ) (i : ℕ)
+    → get_elem? (x ∷ rest) i ≡ cond (eqb i 0) (some x) (get_elem? rest (i - 1))
+at_cons _ _ zero = refl
+at_cons _ _ (suc _) = grind
+
+-- Lower-casing keeps the length.
+pub length_lower : (bytes : List ℕ) → length (in_lowercase bytes) ≡ length bytes
+length_lower bytes = length-map bytes to_ascii_lowercase
+
+-- Equal RFC lists have the same length.
+pub list_eq_lengths : (one other : List ℕ) → list_eq one other ≡ true → length one ≡ length other
+list_eq_lengths [] [] _ = refl
+list_eq_lengths [] (_ ∷ _) hit = absurd (grind only hit)
+list_eq_lengths (_ ∷ _) [] hit = absurd (grind only hit)
+list_eq_lengths (_ ∷ xs) (_ ∷ ys) hit =
+  let rest : list_eq xs ys ≡ true = grind only hit in
+  ap suc (list_eq_lengths xs ys rest)
+
+-- Equal lengths and the same lower-case spelling mean the bytes agree up to case.
+pub lower_agrees : (one other : List ℕ)
+    → length one ≡ length other
+    → list_eq (in_lowercase one) (in_lowercase other) ≡ true
+    → SameButCase one other
+lower_agrees [] [] _ _ = (refl, λ i x y below _ _. absurd (grind only below))
+lower_agrees [] (_ ∷ _) same _ = absurd (grind only same)
+lower_agrees (_ ∷ _) [] same _ = absurd (grind only same)
+lower_agrees (x ∷ xs) (y ∷ ys) same lowered =
+  let head : eqb (to_ascii_lowercase x) (to_ascii_lowercase y) ≡ true = grind only lowered in
+  let heads : to_ascii_lowercase x ≡ to_ascii_lowercase y = grind only head in
+  let tail_eq : list_eq (in_lowercase xs) (in_lowercase ys) ≡ true = grind only (lowered, head) in
+  let tail_len : length xs ≡ length ys = grind only same in
+  let agreed : SameButCase xs ys = lower_agrees xs ys tail_len tail_eq in
+  (same,
+   λ i a b below got_a got_b.
+     let seen_a : cond (eqb i 0) (some x) (get_elem? xs (i - 1)) ≡ some a =
+       sym (at_cons x xs i) ∙ got_a in
+     let seen_b : cond (eqb i 0) (some y) (get_elem? ys (i - 1)) ≡ some b =
+       sym (at_cons y ys i) ∙ got_b in
+     by_bool (eqb i 0)
+       (λ hit.
+         let ax : a ≡ x = grind only (seen_a, hit) in
+         let by : b ≡ y = grind only (seen_b, hit) in
+         ap to_ascii_lowercase ax ∙ heads ∙ sym (ap to_ascii_lowercase by))
+       (λ miss.
+         let later_a : get_elem? xs (i - 1) ≡ some a = grind only (seen_a, miss) in
+         let later_b : get_elem? ys (i - 1) ≡ some b = grind only (seen_b, miss) in
+         let away : i ≢ 0 = grind only miss in
+         agreed.1 (i - 1) a b (omega (below, away)) later_a later_b))
+
+-- ---- Decimal and hex digits written from the right
+
+abbrev pub pow10 : ℕ → ℕ
+pow10 zero = 1
+pow10 (suc k) = 10 * pow10 k
+
+abbrev pub pow16 : ℕ → ℕ
+pow16 zero = 1
+pow16 (suc k) = 16 * pow16 k
+
+-- The last `width` decimal digits of `n`, most significant first, with leading zeros.
+abbrev pub padded : ℕ → ℕ → List ℕ
+padded zero _ = []
+padded (suc width) n = padded width (n / 10) ++ [ 0x30 + (n % 10) ]
+
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit d = cond (ltb d 10) (0x30 + d) (0x61 + (d - 10))
+
+-- The byte `push_hex` writes is the RFC twin's hex digit.
+pub hex_low : (d : ℕ) → d < 10 → 48 + d ≡ hex_digit d
+hex_low d low = grind only low
+
+pub hex_high : (d : ℕ) → 10 ≤ d → d < 16 → 97 + (d - 10) ≡ hex_digit d
+hex_high d low high = grind only (low, high)
+
+-- A number smaller than the divisor has quotient zero.
+pub div_under : (n k : ℕ) → n < k → n / k ≡ 0
+div_under n k under = grind only under
+
+abbrev pub padded16 : ℕ → ℕ → List ℕ
+padded16 zero _ = []
+padded16 (suc width) n = padded16 width (n / 16) ++ [ hex_digit (n % 16) ]
+
+pub pow10_pos : (width : ℕ) → 0 < pow10 width
+pow10_pos zero = omega
+pow10_pos (suc width) =
+  let positive : 0 < pow10 width = pow10_pos width in
+  omega only positive
+
+pub pow16_pos : (width : ℕ) → 0 < pow16 width
+pow16_pos zero = omega
+pow16_pos (suc width) =
+  let positive : 0 < pow16 width = pow16_pos width in
+  omega only positive
+
+-- Writing one more digit puts that digit in front of the digits already written.
+pub padded_cons : (width n : ℕ)
+    → padded (suc width) n ≡ (0x30 + ((n / pow10 width) % 10)) ∷ padded width n
+padded_cons zero n =
+  let one : n / 1 ≡ n = grind in
+  sym (ap (λ q. [ 0x30 + (q % 10) ]) one)
+padded_cons (suc width) n =
+  let step : (n / 10) / pow10 width ≡ n / pow10 (suc width) = grind in
+  let split : padded (suc width) (n / 10)
+      ≡ (0x30 + (((n / 10) / pow10 width) % 10)) ∷ padded width (n / 10) =
+    padded_cons width (n / 10) in
+  ap (λ digits. digits ++ [ 0x30 + (n % 10) ]) split
+  ∙ ap (λ digit. (digit ∷ padded width (n / 10)) ++ [ 0x30 + (n % 10) ])
+      (ap (λ q. 0x30 + (q % 10)) step)
+
+pub padded16_cons : (width n : ℕ)
+    → padded16 (suc width) n ≡ hex_digit ((n / pow16 width) % 16) ∷ padded16 width n
+padded16_cons zero n =
+  let one : n / 1 ≡ n = grind in
+  sym (ap (λ q. [ hex_digit (q % 16) ]) one)
+padded16_cons (suc width) n =
+  let step : (n / 16) / pow16 width ≡ n / pow16 (suc width) = grind in
+  let split : padded16 (suc width) (n / 16)
+      ≡ hex_digit (((n / 16) / pow16 width) % 16) ∷ padded16 width (n / 16) =
+    padded16_cons width (n / 16) in
+  ap (λ digits. digits ++ [ hex_digit (n % 16) ]) split
+  ∙ ap (λ digit. (digit ∷ padded16 width (n / 16)) ++ [ hex_digit (n % 16) ])
+      (ap (λ q. hex_digit (q % 16)) step)
+
+-- A write at `index` is the new byte, then the old suffix.
+pub drop_set : (bytes : List ℕ) (index byte : ℕ)
+    → index < length bytes
+    → drop index (set bytes index byte) ≡ byte ∷ drop (index + 1) bytes
+drop_set [] _ _ inside = absurd (grind only inside)
+drop_set (_ ∷ _) zero _ _ = refl
+drop_set (x ∷ rest) (suc index) byte inside =
+  let smaller : index < length rest = omega only inside in
+  let stepped : drop index (set rest index byte) ≡ byte ∷ drop (index + 1) rest =
+    drop_set rest index byte smaller in
+  let back : suc index + 1 ≡ suc (index + 1) = omega in
+  stepped ∙ ap (λ tail. byte ∷ tail) (ap (λ k. drop k (x ∷ rest)) (sym back))
+
+-- Dropping the whole buffer leaves nothing.
+pub drop_all : (count : ℕ) → drop count (replicate {A = ℕ} count 0) ≡ []
+unfolding replicate
+drop_all zero = refl
+drop_all (suc count) = drop_all count
+
+-- `n / 10^width` is zero exactly when `n` has fewer than `width` digits.
+pub rest_zero : (n width : ℕ) → n / pow10 width ≡ 0 → n < pow10 width
+rest_zero n width gone =
+  let positive : 0 < pow10 width = pow10_pos width in
+  grind (gone, positive)
+
+pub rest_zero16 : (n width : ℕ) → n / pow16 width ≡ 0 → n < pow16 width
+rest_zero16 n width gone =
+  let positive : 0 < pow16 width = pow16_pos width in
+  grind (gone, positive)
+
+-- A `u64` is shorter than twenty decimal digits, and a `usize` is at most sixteen hex digits.
+pub below_pow10_20 : (n : ℕ) → n < 18446744073709551616 → n < pow10 20
+below_pow10_20 n small =
+  let size : pow10 20 ≡ 100000000000000000000 = grind in
+  omega only (small, size)
+
+pub below_pow16_16 : (n : ℕ) → n < 18446744073709551616 → n ≤ pow16 16
+below_pow16_16 n small =
+  let size : pow16 16 ≡ 18446744073709551616 = grind in
+  omega only (small, size)
+
+-- A number below the base is one digit.
+decimal_small : (n : ℕ) → n < 10 → decimal_digits n ≡ [ 0x30 + (n % 10) ]
+unfolding decimal_digits decimal_digits_fuel
+decimal_small zero _ = refl
+decimal_small (suc n) under =
+  let small : ltb (suc n) 10 ≡ true = grind only under in
+  let same : suc n % 10 ≡ suc n = grind only under in
+  rw small (ap (λ d. [ 0x30 + d ]) (sym same))
+
+hex_small : (n : ℕ) → n < 16 → hex_digits n ≡ [ hex_digit (n % 16) ]
+unfolding hex_digits hex_digits_fuel
+hex_small zero _ = refl
+hex_small (suc n) under =
+  let small : ltb (suc n) 16 ≡ true = grind only under in
+  let same : suc n % 16 ≡ suc n = grind only under in
+  rw small (ap (λ d. [ hex_digit d ]) (sym same))
+
+-- Zero is one digit, whatever fuel is left.
+decimal_zero : (fuel : ℕ) → decimal_digits_fuel fuel 0 ≡ [ 0x30 + (0 % 10) ]
+unfolding decimal_digits_fuel
+decimal_zero zero = refl
+decimal_zero (suc fuel) = refl
+
+hex_zero : (fuel : ℕ) → hex_digits_fuel fuel 0 ≡ hex_digits_fuel zero 0
+unfolding hex_digits_fuel
+hex_zero zero = refl
+hex_zero (suc _) = refl
+
+-- A number below the base is one digit, whatever fuel is left.
+decimal_short : (fuel n : ℕ) → ltb n 10 ≡ true → decimal_digits_fuel (suc fuel) n ≡ [ 0x30 + n ]
+unfolding decimal_digits_fuel
+decimal_short _ n small = rw small refl
+
+hex_one : (fuel n : ℕ) → ltb n 16 ≡ true → hex_digits_fuel (suc fuel) n ≡ [ hex_digit n ]
+unfolding hex_digits_fuel
+hex_one _ n small = rw small refl
+
+-- Two fuels that are both at least `m` spell `m` the same way.
+decimal_fuel_same : (a b m : ℕ) → m ≤ a → m ≤ b → decimal_digits_fuel a m ≡ decimal_digits_fuel b m
+unfolding decimal_digits_fuel
+decimal_fuel_same zero b m ma _ =
+  let gone : m ≡ 0 = omega only ma in
+  rw gone (decimal_zero zero ∙ sym (decimal_zero b))
+decimal_fuel_same (suc a) zero m _ mb =
+  let gone : m ≡ 0 = omega only mb in
+  rw gone refl
+decimal_fuel_same (suc a) (suc b) m ma mb =
+  by_bool (ltb m 10)
+    (λ small.
+      let left : decimal_digits_fuel (suc a) m ≡ [ 0x30 + m ] = decimal_short a m small in
+      let right : decimal_digits_fuel (suc b) m ≡ [ 0x30 + m ] = decimal_short b m small in
+      left ∙ sym right)
+    (λ big.
+      let wide : 10 ≤ m = grind only big in
+      let left : m / 10 ≤ a = omega only (ma, wide) in
+      let right : m / 10 ≤ b = omega only (mb, wide) in
+      rw big (ap (λ digits. digits ++ [ 0x30 + (m % 10) ]) (decimal_fuel_same a b (m / 10) left right)))
+
+hex_fuel_same : (a b m : ℕ) → m ≤ a → m ≤ b → hex_digits_fuel a m ≡ hex_digits_fuel b m
+unfolding hex_digits_fuel
+hex_fuel_same zero b m ma _ =
+  let gone : m ≡ 0 = omega only ma in
+  rw gone (sym (hex_zero b))
+hex_fuel_same (suc a) zero m _ mb =
+  let gone : m ≡ 0 = omega only mb in
+  rw gone refl
+hex_fuel_same (suc a) (suc b) m ma mb =
+  by_bool (ltb m 16)
+    (λ small.
+      let left : hex_digits_fuel (suc a) m ≡ [ hex_digit m ] = hex_one a m small in
+      let right : hex_digits_fuel (suc b) m ≡ [ hex_digit m ] = hex_one b m small in
+      left ∙ sym right)
+    (λ big.
+      let wide : 16 ≤ m = grind only big in
+      let left : m / 16 ≤ a = omega only (ma, wide) in
+      let right : m / 16 ≤ b = omega only (mb, wide) in
+      rw big (ap (λ digits. digits ++ [ hex_digit (m % 16) ]) (hex_fuel_same a b (m / 16) left right)))
+
+-- Fuel at least `n` spells `n` the same way `decimal_digits` does.
+pub decimal_fuel_stable : (fuel n : ℕ) → n ≤ fuel → decimal_digits_fuel fuel n ≡ decimal_digits n
+unfolding decimal_digits decimal_digits_fuel
+decimal_fuel_stable zero n room =
+  let gone : n ≡ 0 = omega only room in
+  rw gone refl
+decimal_fuel_stable (suc fuel) zero _ = refl
+decimal_fuel_stable (suc fuel) (suc n) room =
+  by_bool (ltb (suc n) 10)
+    (λ small. rw small refl)
+    (λ big.
+      let wide : 10 ≤ suc n = grind only big in
+      let shorter : suc n / 10 ≤ fuel = omega only (room, wide) in
+      let here : suc n / 10 ≤ n = omega only wide in
+      let rest : decimal_digits_fuel fuel (suc n / 10) ≡ decimal_digits_fuel n (suc n / 10) =
+        decimal_fuel_same fuel n (suc n / 10) shorter here in
+      rw big (ap (λ digits. digits ++ [ 0x30 + (suc n % 10) ]) rest))
+
+pub hex_fuel_stable : (fuel n : ℕ) → n ≤ fuel → hex_digits_fuel fuel n ≡ hex_digits n
+unfolding hex_digits hex_digits_fuel
+hex_fuel_stable zero n room =
+  let gone : n ≡ 0 = omega only room in
+  rw gone refl
+hex_fuel_stable (suc fuel) zero _ = refl
+hex_fuel_stable (suc fuel) (suc n) room =
+  by_bool (ltb (suc n) 16)
+    (λ small. rw small refl)
+    (λ big.
+      let wide : 16 ≤ suc n = grind only big in
+      let shorter : suc n / 16 ≤ fuel = omega only (room, wide) in
+      let here : suc n / 16 ≤ n = omega only wide in
+      let rest : hex_digits_fuel fuel (suc n / 16) ≡ hex_digits_fuel n (suc n / 16) =
+        hex_fuel_same fuel n (suc n / 16) shorter here in
+      rw big (ap (λ digits. digits ++ [ hex_digit (suc n % 16) ]) rest))
+
+-- At least two digits: the spelling is the spelling of `n / 10`, then the last digit.
+decimal_step : (n : ℕ) → 10 ≤ n → n / 10 ≤ n - 1
+    → decimal_digits n ≡ decimal_digits (n / 10) ++ [ 0x30 + (n % 10) ]
+unfolding decimal_digits decimal_digits_fuel
+decimal_step zero wide _ = absurd (grind only wide)
+decimal_step (suc n) wide fuel =
+  let big : ltb (suc n) 10 ≡ false = grind only wide in
+  let room : suc n / 10 ≤ n = omega only fuel in
+  let rest : decimal_digits_fuel n (suc n / 10) ≡ decimal_digits (suc n / 10) =
+    decimal_fuel_stable n (suc n / 10) room in
+  rw big (ap (λ digits. digits ++ [ 0x30 + (suc n % 10) ]) rest)
+
+hex_step : (n : ℕ) → 16 ≤ n → n / 16 ≤ n - 1
+    → hex_digits n ≡ hex_digits (n / 16) ++ [ hex_digit (n % 16) ]
+unfolding hex_digits hex_digits_fuel
+hex_step zero wide _ = absurd (grind only wide)
+hex_step (suc n) wide fuel =
+  let big : ltb (suc n) 16 ≡ false = grind only wide in
+  let room : suc n / 16 ≤ n = omega only fuel in
+  let rest : hex_digits_fuel n (suc n / 16) ≡ hex_digits (suc n / 16) =
+    hex_fuel_stable n (suc n / 16) room in
+  rw big (ap (λ digits. digits ++ [ hex_digit (suc n % 16) ]) rest)
+
+-- Once the remaining value is zero, the padded digits are the decimal spelling, if no
+-- leading zero was written.
+pub padded_is_digits : (n width : ℕ)
+    → 0 < width
+    → n / pow10 width ≡ 0
+    → (1 < width → n / pow10 (width - 1) ≢ 0)
+    → padded width n ≡ decimal_digits n
+unfolding decimal_digits
+padded_is_digits n zero positive _ _ = absurd (grind only positive)
+padded_is_digits n (suc zero) _ gone _ =
+  let under : n < 10 = rest_zero n 1 gone in
+  let same : n % 10 ≡ n = grind only under in
+  let spelled : decimal_digits n ≡ [ 0x30 + (n % 10) ] =
+    decimal_small n under in
+  sym spelled
+padded_is_digits n (suc (suc width)) _ gone tight =
+  let wide : 10 ≤ n =
+    let pred : suc (suc width) - 1 ≡ suc width = omega in
+    let kept : n / pow10 (suc width) ≢ 0 =
+      subst (λ k. n / pow10 k ≢ 0) pred (tight omega) in
+    let at_least : 1 ≤ n / pow10 (suc width) = omega only kept in
+    let scaled : pow10 (suc width) ≤ n = grind (at_least, pow10_pos (suc width)) in
+    let ten : 10 ≤ pow10 (suc width) = omega only (pow10_pos width) in
+    omega only (scaled, ten) in
+  let shorter : (n / 10) / pow10 (suc width) ≡ 0 = grind only gone in
+  let tight_rest : 1 < suc width → (n / 10) / pow10 (suc width - 1) ≢ 0 =
+    λ more.
+      let pred : suc (suc width) - 1 ≡ suc width = omega in
+      let kept : n / pow10 (suc width) ≢ 0 =
+        subst (λ k. n / pow10 k ≢ 0) pred (tight omega) in
+      let same : (n / 10) / pow10 width ≡ n / pow10 (suc width) = grind in
+      let back : suc width - 1 ≡ width = omega in
+      subst (λ k. (n / 10) / pow10 k ≢ 0) (sym back) (rw same kept) in
+  let rest : padded (suc width) (n / 10) ≡ decimal_digits (n / 10) =
+    padded_is_digits (n / 10) (suc width) omega shorter tight_rest in
+  let fuel : n / 10 ≤ n - 1 = omega only wide in
+  let spelled : decimal_digits n ≡ decimal_digits (n / 10) ++ [ 0x30 + (n % 10) ] =
+    decimal_step n wide fuel in
+  ap (λ digits. digits ++ [ 0x30 + (n % 10) ]) rest ∙ sym spelled
+
+pub padded16_is_digits : (n width : ℕ)
+    → 0 < width
+    → n / pow16 width ≡ 0
+    → (1 < width → n / pow16 (width - 1) ≢ 0)
+    → padded16 width n ≡ hex_digits n
+unfolding hex_digits
+padded16_is_digits n zero positive _ _ = absurd (grind only positive)
+padded16_is_digits n (suc zero) _ gone _ =
+  let under : n < 16 = rest_zero16 n 1 gone in
+  let spelled : hex_digits n ≡ [ hex_digit (n % 16) ] =
+    hex_small n under in
+  sym spelled
+padded16_is_digits n (suc (suc width)) _ gone tight =
+  let wide : 16 ≤ n =
+    let pred : suc (suc width) - 1 ≡ suc width = omega in
+    let kept : n / pow16 (suc width) ≢ 0 =
+      subst (λ k. n / pow16 k ≢ 0) pred (tight omega) in
+    let at_least : 1 ≤ n / pow16 (suc width) = omega only kept in
+    let scaled : pow16 (suc width) ≤ n = grind (at_least, pow16_pos (suc width)) in
+    let sixteen : 16 ≤ pow16 (suc width) = omega only (pow16_pos width) in
+    omega only (scaled, sixteen) in
+  let shorter : (n / 16) / pow16 (suc width) ≡ 0 = grind only gone in
+  let tight_rest : 1 < suc width → (n / 16) / pow16 (suc width - 1) ≢ 0 =
+    λ more.
+      let pred : suc (suc width) - 1 ≡ suc width = omega in
+      let kept : n / pow16 (suc width) ≢ 0 =
+        subst (λ k. n / pow16 k ≢ 0) pred (tight omega) in
+      let same : (n / 16) / pow16 width ≡ n / pow16 (suc width) = grind in
+      let back : suc width - 1 ≡ width = omega in
+      subst (λ k. (n / 16) / pow16 k ≢ 0) (sym back) (rw same kept) in
+  let rest : padded16 (suc width) (n / 16) ≡ hex_digits (n / 16) =
+    padded16_is_digits (n / 16) (suc width) omega shorter tight_rest in
+  let fuel : n / 16 ≤ n - 1 = omega only wide in
+  let spelled : hex_digits n ≡ hex_digits (n / 16) ++ [ hex_digit (n % 16) ] =
+    hex_step n wide fuel in
+  ap (λ digits. digits ++ [ hex_digit (n % 16) ]) rest ∙ sym spelled
+
+-- Dividing by the next power is dividing the quotient once more.
+pub div_pow10 : (n width : ℕ) → (n / pow10 width) / 10 ≡ n / pow10 (suc width)
+div_pow10 n width = grind
+
+pub div_pow16 : (n width : ℕ) → (n / pow16 width) / 16 ≡ n / pow16 (suc width)
+div_pow16 n width = grind
+
+-- A token byte is ASCII, so a token is UTF-8.
+pub tchar_ascii : (b : ℕ) → tchar b ≡ true → b < 128
+tchar_ascii b holds = grind only holds
+
+pub ascii_of_tchar : (bytes : List ℕ) → all tchar bytes ≡ true → IsAscii bytes
+ascii_of_tchar [] _ i _ below _ = absurd (grind only below)
+ascii_of_tchar (b ∷ bs) holds zero byte _ found =
+  let head : b ≡ byte = grind only found in
+  let yes_b : tchar b ≡ true = grind only holds in
+  subst (λ k. k < 128) head (tchar_ascii b yes_b)
+ascii_of_tchar (b ∷ bs) holds (suc i) byte below found =
+  let rest : all tchar bs ≡ true = grind only holds in
+  let later : get_elem? bs i ≡ Some byte = grind only found in
+  ascii_of_tchar bs rest i byte (omega only below) later
+
+pub ascii_of_token : (bytes : List ℕ) → token bytes ≡ true → IsAscii bytes
+ascii_of_token bytes holds =
+  let kept : all tchar bytes ≡ true = grind only holds in
+  ascii_of_tchar bytes kept
+
+pub visible_ascii : (b : ℕ) → visible_target_byte b ≡ true → b < 128
+visible_ascii b holds = grind only holds
+
+pub ascii_of_visible : (bytes : List ℕ) → all visible_target_byte bytes ≡ true → IsAscii bytes
+ascii_of_visible [] _ i _ below _ = absurd (grind only below)
+ascii_of_visible (b ∷ bs) holds zero byte _ found =
+  let head : b ≡ byte = grind only found in
+  let yes_b : visible_target_byte b ≡ true = grind only holds in
+  subst (λ k. k < 128) head (visible_ascii b yes_b)
+ascii_of_visible (b ∷ bs) holds (suc i) byte below found =
+  let rest : all visible_target_byte bs ≡ true = grind only holds in
+  let later : get_elem? bs i ≡ Some byte = grind only found in
+  ascii_of_visible bs rest i byte (omega only below) later
+
+pub ascii_of_target : (bytes : List ℕ) → request_target bytes ≡ true → IsAscii bytes
+ascii_of_target bytes holds =
+  let kept : all visible_target_byte bytes ≡ true = grind only holds in
+  ascii_of_visible bytes kept
+
+-- The header-value test the code writes is `field_byte`.
+pub field_yes : (b : ℕ)
+    → (b ≡ 9) ⊎ ((32 ≤ b) × (b ≤ 126)) ⊎ (128 ≤ b)
+    → field_byte b ≡ true
+field_yes b (inl tab) = grind only tab
+field_yes b (inr (inl (low, high))) = grind only (low, high)
+field_yes b (inr (inr high)) = grind only high
+
+pub field_no : (b : ℕ)
+    → b ≢ 9
+    → (b < 32) ⊎ (126 < b)
+    → b < 128
+    → field_byte b ≡ false
+field_no b not_tab (inl low) below = grind only (not_tab, low, below)
+field_no b not_tab (inr high) below = grind only (not_tab, high, below)
+
+-- A hex digit the chunk parser accepts, and a byte it refuses.
+pub not_hex : (b : ℕ)
+    → ((b < 48) ⊎ (57 < b))
+    → ((b < 97) ⊎ (102 < b))
+    → ((b < 65) ⊎ (70 < b))
+    → hex_value b ≡ None
+not_hex b digit lower upper = grind only (digit, lower, upper)
+
+pub hex_of_digit : (b : ℕ) → 48 ≤ b → b ≤ 57 → hex_value b ≡ Some (b - 48)
+hex_of_digit b low high = grind only (low, high)
+
+pub hex_of_lower : (b : ℕ) → 97 ≤ b → b ≤ 102 → hex_value b ≡ Some (b - 97 + 10)
+hex_of_lower b low high = grind only (low, high)
+
+pub hex_of_upper : (b : ℕ) → 65 ≤ b → b ≤ 70 → hex_value b ≡ Some (b - 65 + 10)
+hex_of_upper b low high = grind only (low, high)
+
+-- A write leaves the bytes after it as they were.
+pub drop_after_set : (bytes : List ℕ) (index byte : ℕ)
+    → index < length bytes
+    → drop (index + 1) (set bytes index byte) ≡ drop (index + 1) bytes
+drop_after_set [] _ _ inside = absurd (grind only inside)
+drop_after_set (_ ∷ rest) zero _ _ = refl
+drop_after_set (x ∷ rest) (suc index) byte inside =
+  let smaller : index < length rest = omega only inside in
+  let stepped : drop (index + 1) (set rest index byte) ≡ drop (index + 1) rest =
+    drop_after_set rest index byte smaller in
+  let back : suc index + 1 ≡ suc (index + 1) = omega in
+  ap (λ k. drop k (x ∷ set rest index byte)) back
+  ∙ stepped
+  ∙ ap (λ k. drop k (x ∷ rest)) (sym back)
+
+-- One hex step of the chunk accumulator.
+pub hex_acc_done : (n : ℕ) → hex_acc n [] ≡ Some n
+hex_acc_done _ = refl
+
+pub hex_acc_none : (n b : ℕ) (bs : List ℕ) → hex_value b ≡ None → hex_acc n (b ∷ bs) ≡ None
+hex_acc_none n b bs missing = rw missing refl
+
+pub hex_acc_step : (n b d : ℕ) (bs : List ℕ)
+    → hex_value b ≡ Some d
+    → n * 16 + d ≤ 18446744073709551615
+    → hex_acc n (b ∷ bs) ≡ hex_acc (n * 16 + d) bs
+hex_acc_step n b d bs holds room =
+  let fits : ltb 18446744073709551615 (n * 16 + d) ≡ false = grind only room in
+  rw holds (rw fits refl)
+
+pub hex_acc_over : (n b d : ℕ) (bs : List ℕ)
+    → hex_value b ≡ Some d
+    → 18446744073709551615 < n * 16 + d
+    → hex_acc n (b ∷ bs) ≡ None
+hex_acc_over n b d bs holds over =
+  let wide : ltb 18446744073709551615 (n * 16 + d) ≡ true = grind only over in
+  rw holds (rw wide refl)
+
+-- A whole line has its content, the CR and the LF.
+whole_hit : (bytes : List ℕ) (max len lf : ℕ)
+    → find_byte bytes LF ≡ Some lf
+    → scan_line bytes max ≡ (1, len)
+    → len + 2 ≤ length bytes
+unfolding scan_line
+whole_hit bytes max len lf hit found =
+  let inside : lf < length bytes = (find_some bytes LF lf hit).0 in
+  grind only (found, hit, inside)
+
+whole_miss : (bytes : List ℕ) (max len : ℕ)
+    → find_byte bytes LF ≡ None
+    → scan_line bytes max ≡ (1, len)
+    → ⊥
+unfolding scan_line
+whole_miss bytes max len miss found = grind only (found, miss)
+
+whole_cases : (bytes : List ℕ) (max len : ℕ) (hit : Option ℕ)
+    → find_byte bytes LF ≡ hit
+    → scan_line bytes max ≡ (1, len)
+    → len + 2 ≤ length bytes
+whole_cases bytes max len None miss found = absurd (whole_miss bytes max len miss found)
+whole_cases bytes max len (Some lf) hit found = whole_hit bytes max len lf hit found
+
+pub whole_fits : (bytes : List ℕ) (max len : ℕ)
+    → scan_line bytes max ≡ (1, len)
+    → len + 2 ≤ length bytes
+whole_fits bytes max len found = whole_cases bytes max len (find_byte bytes LF) refl found
+
+-- A list of length zero is empty.
+pub empty_of_length : (bytes : List ℕ) → length bytes ≡ 0 → bytes ≡ []
+empty_of_length [] _ = refl
+empty_of_length (_ ∷ _) same = absurd (grind only same)
+
+-- Taking at least the length leaves the whole list.
+pub take_past : (bytes : List ℕ) (n : ℕ) → length bytes ≤ n → take n bytes ≡ bytes
+take_past bytes n past = take_of_length-le bytes past
+
+-- A miss in a prefix and a miss in the suffix is a miss in the whole list.
+pub find_split_none : (bytes : List ℕ) (start needle : ℕ)
+    → find_byte (take start bytes) needle ≡ None
+    → find_byte (drop start bytes) needle ≡ None
+    → find_byte bytes needle ≡ None
+find_split_none bytes zero needle _ miss =
+  let same : drop zero bytes ≡ bytes = refl in
+  rw same miss
+find_split_none [] (suc _) needle _ miss = miss
+find_split_none (b ∷ bs) (suc start) needle prefix suffix =
+  let head : eqb b needle ≡ false =
+    grind only (prefix, find_cons b (take start bs) needle) in
+  let tail_prefix : find_byte (take start bs) needle ≡ None =
+    grind only (prefix, find_cons b (take start bs) needle, head) in
+  let tail : find_byte bs needle ≡ None =
+    find_split_none bs start needle tail_prefix suffix in
+  find_cons b bs needle ∙ rw head (ap shift_found tail)
+
+-- A miss in a prefix and a hit in the suffix is that hit, shifted by the prefix.
+pub find_split_some : (bytes : List ℕ) (start at needle : ℕ)
+    → start ≤ length bytes
+    → find_byte (take start bytes) needle ≡ None
+    → find_byte (drop start bytes) needle ≡ Some at
+    → find_byte bytes needle ≡ Some (start + at)
+find_split_some bytes zero at needle _ _ hit =
+  let same : drop zero bytes ≡ bytes = refl in
+  let index : zero + at ≡ at = omega in
+  rw same hit ∙ ap Some (sym index)
+find_split_some [] (suc start) at needle room _ _ = absurd (omega only room)
+find_split_some (b ∷ bs) (suc start) at needle room prefix hit =
+  let head : eqb b needle ≡ false =
+    grind only (prefix, find_cons b (take start bs) needle) in
+  let tail_prefix : find_byte (take start bs) needle ≡ None =
+    grind only (prefix, find_cons b (take start bs) needle, head) in
+  let inside : start ≤ length bs = omega only room in
+  let later : find_byte bs needle ≡ Some (start + at) =
+    find_split_some bs start at needle inside tail_prefix hit in
+  let shifted : shift_found (find_byte bs needle) ≡ Some (suc start + at) =
+    ap shift_found later ∙ ap Some (omega) in
+  find_cons b bs needle ∙ rw head shifted
+
+-- The resume point names the same prefix as `scanned`, once a count past the end is clamped.
+pub clean_start : (bytes : List ℕ) (scanned start : ℕ)
+    → (scanned < length bytes → start ≡ scanned)
+    → (length bytes ≤ scanned → start ≡ length bytes)
+    → find_byte (take scanned bytes) LF ≡ None
+    → find_byte (take start bytes) LF ≡ None
+clean_start bytes scanned start before after clean =
+  by_bool (ltb scanned (length bytes))
+    (λ yes.
+      let same : start ≡ scanned = before (grind only yes) in
+      rw same clean)
+    (λ no.
+      let past : length bytes ≤ scanned = grind only no in
+      let start_is : start ≡ length bytes = after past in
+      let whole : take scanned bytes ≡ bytes = take_past bytes scanned past in
+      let kept : take start bytes ≡ bytes =
+        rw start_is (take-length bytes) in
+      let miss : find_byte bytes LF ≡ None =
+        subst (λ xs. find_byte xs LF ≡ None) whole clean in
+      subst (λ xs. find_byte xs LF ≡ None) (sym kept) miss)
+
+-- One header line changes the count of a name by one when the names agree.
+pub count_hit : (key value name : List ℕ) (rest : List (List ℕ × List ℕ))
+    → list_eq key name ≡ true
+    → count_name ((key, value) ∷ rest) name ≡ 1 + count_name rest name
+count_hit key value name rest hit = rw hit refl
+
+pub count_miss : (key value name : List ℕ) (rest : List (List ℕ × List ℕ))
+    → list_eq key name ≡ false
+    → count_name ((key, value) ∷ rest) name ≡ count_name rest name
+count_miss key value name rest miss = rw miss refl
+
+pub first_hit : (key value name : List ℕ) (rest : List (List ℕ × List ℕ))
+    → list_eq key name ≡ true
+    → first_value ((key, value) ∷ rest) name ≡ Some value
+first_hit key value name rest hit = rw hit refl
+
+pub first_miss : (key value name : List ℕ) (rest : List (List ℕ × List ℕ))
+    → list_eq key name ≡ false
+    → first_value ((key, value) ∷ rest) name ≡ first_value rest name
+first_miss key value name rest miss = rw miss refl
+
+-- A name occurs at most once per line.
+pub count_bound : (lines : List (List ℕ × List ℕ)) (name : List ℕ)
+    → count_name lines name ≤ length lines
+count_bound [] _ = omega
+count_bound ((key, value) ∷ rest) name =
+  by_bool (list_eq key name)
+    (λ hit.
+      let step : count_name ((key, value) ∷ rest) name ≡ 1 + count_name rest name =
+        count_hit key value name rest hit in
+      let tail : count_name rest name ≤ length rest = count_bound rest name in
+      grind only (step, tail))
+    (λ miss.
+      let step : count_name ((key, value) ∷ rest) name ≡ count_name rest name =
+        count_miss key value name rest miss in
+      let tail : count_name rest name ≤ length rest = count_bound rest name in
+      grind only (step, tail))
+
+-- The RFC twin's list equality decides ordinary equality.
+rfc_refl : (xs : List ℕ) → list_eq xs xs ≡ true
+rfc_refl [] = refl
+rfc_refl (x ∷ xs) =
+  let head : eqb x x ≡ true = grind in
+  rw head (rfc_refl xs)
+
+pub rfc_eq : (xs ys : List ℕ) → xs ≡ ys → list_eq xs ys ≡ true
+rfc_eq xs ys same = rw same (rfc_refl ys)
+
+-- A managed name is left out of the written fields.
+pub fields_skip : (name value : List ℕ) (rest : List (List ℕ × List ℕ))
+    → managed name ≡ true
+    → fields_wire ((name, value) ∷ rest) ≡ fields_wire rest
+unfolding fields_wire
+fields_skip name value rest skipped = rw skipped refl
+
+-- `||` reads its left side, so a true on the right still needs that side to be a constructor.
+or_true : (flag : Bool) → (flag || true) ≡ true
+or_true true = refl
+or_true false = refl
+
+true_or : (flag : Bool) → (true || flag) ≡ true
+true_or _ = refl
+
+-- An unmanaged name that is not a token, or a value that is not a field, is refused.
+pub fields_bad : (name value : List ℕ) (rest : List (List ℕ × List ℕ))
+    → managed name ≡ false
+    → (token name ≡ false) ⊎ (all field_byte value ≡ false)
+    → fields_wire ((name, value) ∷ rest) ≡ Err 2
+unfolding fields_wire
+fields_bad name value rest plain bad =
+  let refused : (not (token name) || not (all field_byte value)) ≡ true =
+    elim bad [
+      inl bad_name ↦ rw bad_name (true_or (not (all field_byte value)))
+    | inr bad_value ↦ rw bad_value (or_true (not (token name)))
+    ] in
+  rw plain (rw refused refl)
+
+-- A good unmanaged header is written, then the rest.
+pub fields_keep : (name value : List ℕ) (rest : List (List ℕ × List ℕ)) (tail : List ℕ)
+    → managed name ≡ false
+    → token name ≡ true
+    → all field_byte value ≡ true
+    → fields_wire rest ≡ Ok tail
+    → fields_wire ((name, value) ∷ rest) ≡ Ok (field_wire name value ++ tail)
+unfolding fields_wire
+fields_keep name value rest tail plain named valued kept =
+  let allowed : (not (token name) || not (all field_byte value)) ≡ false =
+    rw named (rw valued refl) in
+  rw plain (rw allowed (rw kept refl))
+
+-- A good unmanaged header writes its field, then the rest of the prefix.
+kept_answer : (name value : List ℕ) (prefix : List (List ℕ × List ℕ)) (written : List ℕ)
+    → managed name ≡ false
+    → token name ≡ true
+    → all field_byte value ≡ true
+    → fields_wire ((name, value) ∷ prefix) ≡ Ok written
+    → (answer : Result (List ℕ) ℕ)
+    → answer ≡ fields_wire prefix
+    → (P : Type 0)
+    → ((part : List ℕ) → fields_wire prefix ≡ Ok part → written ≡ field_wire name value ++ part → P)
+    → P
+unfolding fields_wire
+kept_answer name value prefix written plain named valued ready (Err code) same _ _ =
+  absurd (grind only (ready, same))
+kept_answer name value prefix written plain named valued ready (Ok part) same _ next =
+  let prior : fields_wire prefix ≡ Ok part = sym same in
+  let held : fields_wire ((name, value) ∷ prefix) ≡ Ok (field_wire name value ++ part) =
+    fields_keep name value prefix part plain named valued prior in
+  let same_written : written ≡ field_wire name value ++ part = grind only (ready, held) in
+  next part prior same_written
+
+-- A refused suffix stays refused after a prefix the twin accepts.
+pub fields_after_bad : (prefix rest : List (List ℕ × List ℕ)) (written : List ℕ)
+    → fields_wire prefix ≡ Ok written
+    → fields_wire rest ≡ Err 2
+    → fields_wire (prefix ++ rest) ≡ Err 2
+unfolding fields_wire
+fields_after_bad [] rest written ready refused = refused
+fields_after_bad ((name, value) ∷ prefix) rest written ready refused =
+  by_bool (managed name)
+    (λ skipped.
+      let prior : fields_wire prefix ≡ Ok written = rw (sym (fields_skip name value prefix skipped)) ready in
+      rw skipped (fields_after_bad prefix rest written prior refused))
+    (λ plain.
+      by_bool (token name)
+        (λ named.
+          by_bool (all field_byte value)
+            (λ valued.
+              kept_answer name value prefix written plain named valued ready (fields_wire prefix) refl
+                (fields_wire (((name, value) ∷ prefix) ++ rest) ≡ Err 2)
+                (λ part prior _same_written.
+                  let later : fields_wire (prefix ++ rest) ≡ Err 2 =
+                    fields_after_bad prefix rest part prior refused in
+                  rw plain (rw named (rw valued (rw later refl)))))
+            (λ bad_value.
+              let failed : fields_wire ((name, value) ∷ prefix) ≡ Err 2 =
+                fields_bad name value prefix plain (inr bad_value) in
+              absurd (grind only (ready, failed))))
+        (λ bad_name.
+          let failed : fields_wire ((name, value) ∷ prefix) ≡ Err 2 =
+            fields_bad name value prefix plain (inl bad_name) in
+          absurd (grind only (ready, failed))))
+
+-- Two accepted runs write one run after the other.
+pub fields_after_ok : (prefix rest : List (List ℕ × List ℕ)) (written tail : List ℕ)
+    → fields_wire prefix ≡ Ok written
+    → fields_wire rest ≡ Ok tail
+    → fields_wire (prefix ++ rest) ≡ Ok (written ++ tail)
+unfolding fields_wire
+fields_after_ok [] rest written tail ready kept =
+  let empty : written ≡ [] = grind only ready in
+  rw empty kept
+fields_after_ok ((name, value) ∷ prefix) rest written tail ready kept =
+  by_bool (managed name)
+    (λ skipped.
+      let prior : fields_wire prefix ≡ Ok written = rw (sym (fields_skip name value prefix skipped)) ready in
+      rw skipped (fields_after_ok prefix rest written tail prior kept))
+    (λ plain.
+      by_bool (token name)
+        (λ named.
+          by_bool (all field_byte value)
+            (λ valued.
+              kept_answer name value prefix written plain named valued ready (fields_wire prefix) refl
+                (fields_wire (((name, value) ∷ prefix) ++ rest) ≡ Ok (written ++ tail))
+                (λ part prior same_written.
+                  let later : fields_wire (prefix ++ rest) ≡ Ok (part ++ tail) =
+                    fields_after_ok prefix rest part tail prior kept in
+                  rw plain (rw named (rw valued
+                    (rw same_written (rw later
+                      (ap (λ bytes. Ok bytes)
+                        (sym (append_assoc (field_wire name value) part tail)))))))))
+            (λ bad_value.
+              let failed : fields_wire ((name, value) ∷ prefix) ≡ Err 2 =
+                fields_bad name value prefix plain (inr bad_value) in
+              absurd (grind only (ready, failed))))
+        (λ bad_name.
+          let failed : fields_wire ((name, value) ∷ prefix) ≡ Err 2 =
+            fields_bad name value prefix plain (inl bad_name) in
+          absurd (grind only (ready, failed))))
+
+-- Taking every line leaves the list.
+pub take_lines : (lines : List (List ℕ × List ℕ)) (end : ℕ)
+    → end ≡ length lines → take end lines ≡ lines
+take_lines lines end same = ap (λ n. take n lines) same ∙ take-length lines
+
+-- A prefix and the suffix after it are the whole list.
+pub split_lines : (count : ℕ) (lines : List (List ℕ × List ℕ))
+    → take count lines ++ drop count lines ≡ lines
+split_lines zero _ = refl
+split_lines (suc _) [] = refl
+split_lines (suc count) (line ∷ lines) = ap (line ∷◌) (split_lines count lines)
+
+-- The suffix after one more line is the tail of the current suffix.
+pub drop_step : (count : ℕ) (lines : List (List ℕ × List ℕ))
+    (line : List ℕ × List ℕ) (rest : List (List ℕ × List ℕ))
+    → drop count lines ≡ line ∷ rest
+    → drop (suc count) lines ≡ rest
+drop_step zero lines line rest step = rw step refl
+drop_step (suc _) [] _ _ step = absurd (grind only step)
+drop_step (suc count) (_ ∷ lines) line rest step = drop_step count lines line rest step
+
+-- The prefix through one more line adds that line.
+pub take_step : (count : ℕ) (lines : List (List ℕ × List ℕ))
+    (line : List ℕ × List ℕ) (rest : List (List ℕ × List ℕ))
+    → drop count lines ≡ line ∷ rest
+    → take (suc count) lines ≡ take count lines ++ [ line ]
+take_step zero lines line rest step =
+  let headed : lines ≡ line ∷ rest = step in
+  rw headed refl
+take_step (suc _) [] _ _ step = absurd (grind only step)
+take_step (suc count) (head ∷ lines) line rest step =
+  ap (head ∷◌) (take_step count lines line rest step)
+  ∙ sym (append_assoc [ head ] (take count lines) [ line ])
+
+pub rfc_diff : (xs ys : List ℕ) → xs ≢ ys → list_eq xs ys ≡ false
+rfc_diff [] [] same = absurd (same refl)
+rfc_diff [] (_ ∷ _) _ = refl
+rfc_diff (_ ∷ _) [] _ = refl
+rfc_diff (x ∷ xs) (y ∷ ys) same =
+  by_bool (eqb x y)
+    (λ hit.
+      let heads : x ≡ y = grind only hit in
+      let tails : xs ≢ ys = λ rest. same (ap (λ h. h ∷ xs) heads ∙ ap (λ t. y ∷ t) rest) in
+      rw hit (rfc_diff xs ys tails))
+    (λ miss. rw miss refl)
+

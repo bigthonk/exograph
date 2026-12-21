@@ -1,0 +1,284 @@
+-- A whole request, RFC 9112 section 2.1: the request line, field lines up to an empty
+-- line, then a body framed as section 6.3 says, either a fixed length (section 6.2)
+-- or chunked (section 7.1). Empty lines before the request line are skipped (section
+-- 2.2). The leaves are the twins in Rfc9112.antt; this file strings them together.
+--
+-- The crate's limits are part of the rule: a request line longer than
+-- `max_request_line`, a field line longer than `max_header_line`, more than
+-- `max_headers` field lines, a head of more than `max_head_bytes` bytes, or a body of
+-- more than the caller's limit is refused. A chunked body is stricter than the RFC: no chunk extensions
+-- and no trailer fields.
+--
+-- Each rule steps through the states the parser goes through, one line or one run of
+-- body bytes at a time, from a position `pos` in the bytes `buf`. `Ok None` means the
+-- bytes end before the rule does. The fuel bounds the steps; `request` gives more fuel
+-- than any input needs.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌
+from Rattle.exo_http_rt.specs.Rfc9112 use
+    scan_line, request_line, field_line, framing, chunk_size
+from Rattle.exo_http_rt.types use
+    parse-Framing, parse-Head, parse-Limits, parse-ParseError, parse-Request, parse-State,
+    parse-Version, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer,
+    Http10, Http11, Length, Chunked,
+    RequestLineTooLong, HeaderLineTooLong, TooManyHeaders, HeadTooLarge, BareLf, BareCr,
+    BadRequestLine, BadMethod, BadTarget, BadVersion, ObsFold, BadHeaderLine, BadHeaderName,
+    BadHeaderValue, DuplicateContentLength, BadContentLength, ContentLengthWithTransferEncoding,
+    BadTransferEncoding, BodyTooLarge, BadChunkSize, ChunkExtension, BadChunkEnd, Trailers
+use Rattle.exo_http_rt.types as types
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length,
+    ltb, take, true, ◌++◌, ◌||◌, ◌&&◌, ◌∷◌, ◌≡◌
+
+-- ---- The leaves, with the crate's error and value types
+
+-- The codes of Rfc9112.antt are ParseError's variants, counted from 1.
+abbrev pub error_of : ℕ → parse-ParseError
+error_of c =
+  cond (eqb c 1) RequestLineTooLong (cond (eqb c 2) HeaderLineTooLong
+  (cond (eqb c 3) TooManyHeaders (cond (eqb c 4) HeadTooLarge
+  (cond (eqb c 5) BareLf (cond (eqb c 6) BareCr
+  (cond (eqb c 7) BadRequestLine (cond (eqb c 8) BadMethod
+  (cond (eqb c 9) BadTarget (cond (eqb c 10) BadVersion
+  (cond (eqb c 11) ObsFold (cond (eqb c 12) BadHeaderLine
+  (cond (eqb c 13) BadHeaderName (cond (eqb c 14) BadHeaderValue
+  (cond (eqb c 15) DuplicateContentLength (cond (eqb c 16) BadContentLength
+  (cond (eqb c 17) ContentLengthWithTransferEncoding (cond (eqb c 18) BadTransferEncoding
+  (cond (eqb c 19) BodyTooLarge (cond (eqb c 20) BadChunkSize
+  (cond (eqb c 21) ChunkExtension (cond (eqb c 22) BadChunkEnd Trailers)))))))))))))))))))))
+
+-- 0 is HTTP/1.0, any other code HTTP/1.1.
+abbrev pub version_of : ℕ → parse-Version
+version_of v = cond (eqb v 0) Http10 Http11
+
+abbrev pub version_code : parse-Version → ℕ
+version_code Http10 = 0
+version_code Http11 = 1
+
+unfoldable pub request_line_t : List ℕ → Result (List ℕ × List ℕ × parse-Version) parse-ParseError
+request_line_t line =
+  elim (request_line line) [
+    Err c ↦ Err (error_of c)
+  | Ok parts ↦ Ok (parts.0, parts.1, version_of parts.2)
+  ]
+
+unfoldable pub field_line_t : List ℕ → Result (List ℕ × List ℕ) parse-ParseError
+field_line_t line =
+  elim (field_line line) [
+    Err c ↦ Err (error_of c)
+  | Ok nv ↦ Ok nv
+  ]
+
+unfoldable pub framing_t : List (List ℕ × List ℕ) → parse-Version → Result parse-Framing parse-ParseError
+framing_t fields v =
+  elim (framing fields (version_code v)) [
+    Err c ↦ Err (error_of c)
+  | Ok f ↦ cond (eqb f.0 0) (Ok types.None) (cond (eqb f.0 1) (Ok (Length f.1)) (Ok Chunked))
+  ]
+
+unfoldable pub chunk_size_t : List ℕ → Result ℕ parse-ParseError
+chunk_size_t line =
+  elim (chunk_size line) [
+    Err c ↦ Err (error_of c)
+  | Ok n ↦ Ok n
+  ]
+
+-- ---- Lines (RFC 9112 section 2.2)
+
+-- The line at the start of `rest`, of at most `max` bytes: not all there yet, its
+-- content without CRLF, or refused. `too_long` is the error of a longer line.
+unfoldable pub line_of : List ℕ → ℕ → parse-ParseError → Result (Option (List ℕ)) parse-ParseError
+line_of rest max too_long =
+  let s = scan_line rest max in
+  cond (eqb s.0 0) (Ok None)
+    (cond (eqb s.0 1) (Ok (Some (take s.1 rest)))
+      (cond (eqb s.0 2) (Err too_long)
+        (cond (eqb s.0 3) (Err BareLf) (Err BareCr))))
+
+-- The head bytes counted after a line, its CRLF included.
+abbrev pub head_count : ℕ → List ℕ → ℕ
+head_count counted line = counted + length line + 2
+
+-- A line of a head: as `line_of`, and refused when the head grows past `max_head`.
+unfoldable pub head_line_of :
+    List ℕ → ℕ → parse-ParseError → ℕ → ℕ → Result (Option (List ℕ)) parse-ParseError
+head_line_of rest max too_long counted max_head =
+  elim (line_of rest max too_long) [
+    Err e ↦ Err e
+  | Ok found ↦
+      elim found [
+        None ↦ Ok None
+      | Some line ↦
+          cond (ltb (max_head - counted) (length line + 2)) (Err HeadTooLarge) (Ok (Some line))
+      ]
+  ]
+
+-- ---- The head
+
+abbrev pub head_record :
+    List ℕ → List ℕ → parse-Version → List (List ℕ × List ℕ) → parse-Framing → parse-Head
+head_record m t v fields f =
+  record { method = m; target = t; version = v; headers = record { entries = fields }; framing = f }
+
+-- From state `st` at `pos`, with `counted` head bytes, the request line's parts `m`,
+-- `t`, `v` and the fields so far: the head and the position after its empty line.
+unfoldable pub head_from :
+    ℕ → parse-Limits → List ℕ → ℕ → ℕ → parse-State
+    → List ℕ → List ℕ → parse-Version → List (List ℕ × List ℕ)
+    → Result (Option (parse-Head × ℕ)) parse-ParseError
+head_from zero lim buf pos counted st m t v fields = Ok None
+head_from (suc fuel) lim buf pos counted RequestLine m t v fields =
+  elim (head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong counted lim.max_head_bytes) [
+    Err e ↦ Err e
+  | Ok found ↦
+      elim found [
+        None ↦ Ok None
+      | Some line ↦
+          cond (eqb (length line) 0)
+            (head_from fuel lim buf (pos + length line + 2) (head_count counted line) RequestLine m t v fields)
+            (elim (request_line_t line) [
+              Err e ↦ Err e
+            | Ok parts ↦
+                head_from fuel lim buf (pos + length line + 2) (head_count counted line) Headers
+                  parts.0 parts.1 parts.2 []
+            ])
+      ]
+  ]
+head_from (suc fuel) lim buf pos counted Headers m t v fields =
+  elim (head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong counted lim.max_head_bytes) [
+    Err e ↦ Err e
+  | Ok found ↦
+      elim found [
+        None ↦ Ok None
+      | Some line ↦
+          cond (eqb (length line) 0)
+            (elim (framing_t fields v) [
+              Err e ↦ Err e
+            | Ok f ↦ Ok (Some (head_record m t v fields f, pos + length line + 2))
+            ])
+            (cond (leb lim.max_headers (length fields)) (Err TooManyHeaders)
+              (elim (field_line_t line) [
+                Err e ↦ Err e
+              | Ok nv ↦
+                  head_from fuel lim buf (pos + length line + 2) (head_count counted line) Headers
+                    m t v (fields ++ (nv ∷ []))
+              ]))
+      ]
+  ]
+head_from (suc fuel) lim buf pos counted BodyStart m t v fields = Ok None
+head_from (suc fuel) lim buf pos counted (Fixed _) m t v fields = Ok None
+head_from (suc fuel) lim buf pos counted ChunkSize m t v fields = Ok None
+head_from (suc fuel) lim buf pos counted (ChunkData _) m t v fields = Ok None
+head_from (suc fuel) lim buf pos counted ChunkEnd m t v fields = Ok None
+head_from (suc fuel) lim buf pos counted Trailer m t v fields = Ok None
+
+-- ---- The body
+
+-- `more` further body bytes when `have` are already in: refused past `limit`.
+abbrev pub fits : ℕ → ℕ → ℕ → Result ℕ parse-ParseError
+fits more limit have = cond (ltb limit (have + more)) (Err BodyTooLarge) (Ok more)
+
+-- The longest chunk-size line: sixteen hex digits.
+abbrev pub max_chunk_line : ℕ
+max_chunk_line = 16
+
+-- A rank of each body state. A step that consumes no byte lowers it.
+abbrev pub body_rank : parse-State → ℕ
+body_rank BodyStart = 6
+body_rank ChunkSize = 5
+body_rank (ChunkData _) = 4
+body_rank ChunkEnd = 3
+body_rank Trailer = 2
+body_rank (Fixed _) = 1
+body_rank RequestLine = 0
+body_rank Headers = 0
+
+-- What a body step may consume and what it may still take: the fuel `request` gives.
+abbrev pub body_measure : List ℕ → ℕ → parse-State → ℕ
+body_measure buf pos st = (length buf - pos) * 8 + body_rank st
+
+-- How `rest` ends a chunk: 0 when it starts with CRLF, 1 when it is a strict prefix of
+-- CRLF (more bytes may finish it), 2 when it can't.
+abbrev pub crlf_end : List ℕ → ℕ
+crlf_end [] = 1
+crlf_end (a ∷ []) = cond (eqb a 13) 1 2
+crlf_end (a ∷ b ∷ _) = cond (eqb a 13 && eqb b 10) 0 2
+
+-- From state `st` at `pos`, framed by `f`, with `got` body bytes so far: the body and
+-- the position after it.
+unfoldable pub body_from :
+    ℕ → parse-Limits → ℕ → parse-Framing → List ℕ → ℕ → parse-State → List ℕ
+    → Result (Option (List ℕ × ℕ)) parse-ParseError
+body_from zero lim limit f buf pos st got = Ok None
+body_from (suc fuel) lim limit f buf pos RequestLine got = Ok None
+body_from (suc fuel) lim limit f buf pos Headers got = Ok None
+body_from (suc fuel) lim limit types.None buf pos BodyStart got = Ok (Some (got, pos))
+body_from (suc fuel) lim limit Chunked buf pos BodyStart got =
+  body_from fuel lim limit Chunked buf pos ChunkSize got
+body_from (suc fuel) lim limit (Length n) buf pos BodyStart got =
+  elim (fits n limit 0) [
+    Err e ↦ Err e
+  | Ok r ↦ body_from fuel lim limit (Length n) buf pos (Fixed r) got
+  ]
+body_from (suc fuel) lim limit f buf pos (Fixed r) got =
+  cond (ltb (length (drop pos buf)) r) (Ok None)
+    (Ok (Some (got ++ take r (drop pos buf), pos + r)))
+body_from (suc fuel) lim limit f buf pos ChunkSize got =
+  elim (line_of (drop pos buf) max_chunk_line BadChunkSize) [
+    Err e ↦ Err e
+  | Ok found ↦
+      elim found [
+        None ↦ Ok None
+      | Some line ↦
+          elim (chunk_size_t line) [
+            Err e ↦ Err e
+          | Ok size ↦
+              cond (eqb size 0)
+                (body_from fuel lim limit f buf (pos + length line + 2) Trailer got)
+                (elim (fits size limit (length got)) [
+                  Err e ↦ Err e
+                | Ok r ↦ body_from fuel lim limit f buf (pos + length line + 2) (ChunkData r) got
+                ])
+          ]
+      ]
+  ]
+body_from (suc fuel) lim limit f buf pos (ChunkData r) got =
+  cond (ltb (length (drop pos buf)) r) (Ok None)
+    (body_from fuel lim limit f buf (pos + r) ChunkEnd (got ++ take r (drop pos buf)))
+body_from (suc fuel) lim limit f buf pos ChunkEnd got =
+  cond (eqb (crlf_end (drop pos buf)) 0) (body_from fuel lim limit f buf (pos + 2) ChunkSize got)
+    (cond (eqb (crlf_end (drop pos buf)) 1) (Ok None) (Err BadChunkEnd))
+body_from (suc fuel) lim limit f buf pos Trailer got =
+  elim (line_of (drop pos buf) lim.max_header_line HeaderLineTooLong) [
+    Err e ↦ Err e
+  | Ok found ↦
+      elim found [
+        None ↦ Ok None
+      | Some line ↦
+          cond (eqb (length line) 0) (Ok (Some (got, pos + length line + 2))) (Err Trailers)
+      ]
+  ]
+
+-- ---- A whole request from the start of `input`
+
+-- The request, and how many bytes of `input` it took.
+unfoldable pub request :
+    List ℕ → parse-Limits → ℕ → Result (Option (parse-Request × ℕ)) parse-ParseError
+request input lim limit =
+  elim (head_from (suc (length input)) lim input 0 0 RequestLine [] [] Http11 []) [
+    Err e ↦ Err e
+  | Ok found ↦
+      elim found [
+        None ↦ Ok None
+      | Some hp ↦
+          elim (body_from (suc (body_measure input hp.1 BodyStart)) lim limit hp.0.framing input hp.1
+                  BodyStart []) [
+            Err e ↦ Err e
+          | Ok got ↦
+              elim got [
+                None ↦ Ok None
+              | Some bp ↦ Ok (Some (record { head = hp.0; body = bp.0 }, bp.1))
+              ]
+          ]
+      ]
+  ]
