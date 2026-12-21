@@ -12,6 +12,7 @@ pub from Paths use *
 pub from Insert use *
 pub from Rattle.core.specs.Text.Characters use characters_of
 pub from Rattle.core.specs.Text.Utf8 use IsUtf8
+pub from Rattle.std.specs.System.Path.Parts use joined as path_joined
 
 from Prim.Native.Nat use ℕ
 from RattleGenerated.Prelude use List, Some, drop, length, take, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌≢◌, ◌∷◌, ◌++◌, []

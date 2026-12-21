@@ -1,4 +1,3 @@
-#![dialect(Rust)]
 //! `note_append`: the one way the server writes to a vault (`append_impl` of
 //! `src/vault/append.rs`). This is the thin edge around [`crate::core::plan`]: who may
 //! write and where, the lock, the files read, and the files written in the
@@ -33,17 +32,19 @@ pub trait Clock {
 }
 
 /// A clock that stands still.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Drop, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FixedClock {
     pub now: i64,
     pub today: NoteDate,
 }
 
 impl Clock for FixedClock {
+    #[total]
     fn now_unix(&self) -> i64 {
         self.now
     }
 
+    #[total]
     fn today(&self) -> NoteDate {
         self.today
     }
@@ -52,7 +53,7 @@ impl Clock for FixedClock {
 /// The system's clock, with the date taken in UTC. (The reference stamps with the
 /// server's local date; a time zone database is not something this crate reads, so a
 /// server that wants the local date passes its own [`Clock`].)
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Drop, Clone, Copy, Debug, Default)]
 pub struct UtcClock;
 
 impl Clock for UtcClock {
@@ -73,6 +74,7 @@ impl Clock for UtcClock {
 /// The vault a write goes to (contract 7.3): the one `vault` names, else the chain's
 /// own private vault. `invalid_argument` on field `vault` for text that is no vault
 /// id; `refused` when there is no caller to take a default from.
+#[total]
 pub fn target_vault(caller: Option<&Caller>, vault: Option<&str>) -> Result<VaultId> {
     match vault {
         Some(text) => Ok(VaultId::parse(text)?),
@@ -85,6 +87,7 @@ pub fn target_vault(caller: Option<&Caller>, vault: Option<&str>) -> Result<Vaul
 
 /// `Ok` when `caller` may write to `vault`; else `refused`, with the reason. The check
 /// a write makes before it looks at anything else.
+#[total]
 pub fn may_write(root: &Root<'_>, caller: Option<&Caller>, vault: &VaultId) -> Result<()> {
     let caller = match caller {
         Some(caller) => caller,
@@ -114,7 +117,7 @@ pub fn may_write(root: &Root<'_>, caller: Option<&Caller>, vault: &VaultId) -> R
 /// caller's step, as in the reference, and [`crate::fsio::temp_name_excludes`] gives
 /// the pathspecs that keep temporary files out of the commit.
 #[unconfined]
-pub fn append<G: VaultInit, R: RandomSource>(
+pub fn append<G: VaultInit, R: RandomSource + Drop>(
     root: &Root<'_>,
     writer: &Writer<'_>,
     request: &AppendRequest,
@@ -131,7 +134,7 @@ pub fn append<G: VaultInit, R: RandomSource>(
 /// [`append`], waiting at most `lock_wait` for the root's write lock.
 #[allow(clippy::too_many_arguments)]
 #[unconfined]
-pub fn append_within<G: VaultInit, R: RandomSource>(
+pub fn append_within<G: VaultInit, R: RandomSource + Drop>(
     root: &Root<'_>,
     writer: &Writer<'_>,
     request: &AppendRequest,

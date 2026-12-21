@@ -7,10 +7,9 @@
 //!
 //! The root is plain Rattle, so the crate is confined: a function does IO only if it
 //! says `#[unconfined]`. The port to plain, `#[total]` Rattle with contracts goes module
-//! by module, in a series of pull requests. `chars`, `skeleton`, `skeleton_table`,
-//! `error`, `validate`, `insert`, `core`, `types`, `resolver`, `logjson`, `logline` and
-//! `authors` are plain; `store`, `fsio`, `writelog` and `append` are still
-//! `#![dialect(Rust)]` modules, with `#[unconfined]` on each function that does IO.
+//! by module, in a series of pull requests. Every module of the library is plain now,
+//! with `#[unconfined]` on each function that does IO; only the tests, which call the
+//! Rust twin, are `#![dialect(Rust)]`.
 //! `NOTES.md` says what is proved and what is open.
 //!
 //! The crate is laid out so that each group of modules could be a crate of its own:
