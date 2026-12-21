@@ -19,8 +19,8 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `trigram` | plain Rattle | no overflow or bad index; every function `#[total]`, the written-out `Hash` and `Debug` included; `Ord` is a total order; the constructors never lose what holds |
 | `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
-| `store` | plain Rattle | no overflow or bad index, `Stack`'s shadow per run, the run file name and its order; `#[total]` and confined but for the file system |
-| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it (no real index has such postings yet: `Stack`'s `covers` is `⊥`) |
+| `store` | plain Rattle | no overflow or bad index; `Run::open`'s round trip from the bytes of a valid run, `Table::find`, `Run::postings`, and `Stack::new`/`lookup` against the model of `specs/Stack.antt`, for in-memory sources; the run file name and its order; `#[total]` and confined but for the file system |
+| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it; `TrigramIndex::candidates` is complete for documents the stack's lookups find (`skt.Covered`), for in-memory sources (a `FileSource`'s `holds` is `⊥`) |
 
 Every module is plain Rattle. Only the tests are in the Rust dialect: each module's
 tests are in `src/<module>_tests.rt` (where a failed assertion panics), and
@@ -486,8 +486,8 @@ only samples inputs.
   scores have no functional contract (they are floating point, now free of NaN
   preconditions).
 - **`store`**: `RunDir`'s rename protocol, and anything about `FileSource` (its
-  `holds` is `⊥`). `Run::read_all` and `Stack::merged` have no functional contract. `first ≤ next` in `RunDir` is kept by the code but not stated as a type
-  invariant.
+  `holds` is `⊥`). `Run::read_all` and `Stack::merged` have no functional contract.
+  `first ≤ next` in `RunDir` is kept by the code but not stated as a type invariant.
 - **The run round trip needs `Fits`**: `parse_run`'s `round_trip` asks that the numbers
   of the run fit their types. `encode_run`'s `encodes` gives that, so the composition is
   closed, but a `RunData` built in a spec with ids past `2^64` is outside it.

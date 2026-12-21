@@ -1277,7 +1277,7 @@ fn stores_agree() {
     }
 }
 
-/// `skt.cover`, `skt.live_of` and `skt.look` of specs/Stack.antt, read as sets.
+/// `skt.cover` of specs/Stack.antt, read as a set: every id and tombstone of the runs.
 #[unconfined]
 fn model_cover(datas: &[crate::run::RunData]) -> std::collections::BTreeSet<u64> {
     let mut out = std::collections::BTreeSet::new();
@@ -1288,6 +1288,7 @@ fn model_cover(datas: &[crate::run::RunData]) -> std::collections::BTreeSet<u64>
     out
 }
 
+/// `skt.live_of`: each run's ids that no newer run names.
 #[unconfined]
 fn model_live(datas: &[crate::run::RunData]) -> Vec<u64> {
     let mut out = std::collections::BTreeSet::new();
@@ -1298,6 +1299,7 @@ fn model_live(datas: &[crate::run::RunData]) -> Vec<u64> {
     out.into_iter().collect()
 }
 
+/// `skt.look key [] datas`: each run's list under `key`, less what newer runs name.
 #[unconfined]
 fn model_look(key: &[u8], datas: &[crate::run::RunData]) -> Vec<u64> {
     let mut out = std::collections::BTreeSet::new();
