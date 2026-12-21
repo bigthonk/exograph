@@ -1,0 +1,161 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_history_rt.crate.given use
+    graph-impl-Graph-commit_seq-given, graph-stamps_of-given, ingest-ensure-given, ingest-extend-given,
+    ingest-push_missing-given, lookup-impl-Lookup-new-given, oid-impl-Oid-from_raw-given,
+    order-place-given, order-sorted_range-given, source-ancestors-given, source-first_parent_chain-given,
+    source-impl-Source-find-given, source-push_parents-given, walk-hidden_by-given,
+    walk-impl-Walk-new-given, walk-impl-Walk-next-given, walk-mark_parents-given, walk-own_chain-given,
+    walk-reached-given, walk-since_stop-given
+from Rattle.exo_history_rt.specs.Order use Sorted, compare, mem
+from Rattle.exo_history_rt.specs.Graph use stamps_of
+from Rattle.exo_history_rt.specs.Walks use unseen
+from Rattle.exo_history_rt.types use order-Order as Order
+use Rattle.exo_history_rt.types as types
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Less
+from native.List use get_elem?
+from RattleGenerated.Prelude use Some, length, ltb, ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌-◌, ◌≡◌, ◌≤◌
+
+-- ---- Binary searches: the range left to search shrinks.
+
+abbrev pub oid-impl-Oid-from_raw {𝓁} : oid-impl-Oid-from_raw-given {𝓁, _}
+oid-impl-Oid-from_raw = record {
+  loop-i = λ now. (now.i ≤ length now.raw.now) × (length now.raw.now ≤ 32) × (length now.bytes ≡ 33);
+  loop-i-measure = λ now. length now.raw - now.i;
+}
+
+abbrev pub order-place {𝓁} : order-place-given {𝓁, _}
+order-place = record {
+  loop-lo = λ now.
+      (now.lo ≤ now.hi) × (now.hi ≤ length now.list.now)
+      × ((j y : ℕ) → j < now.lo → get_elem? now.list.now j ≡ Some y
+          → compare now.stamps.now now.order y now.x ≡ Less)
+      × ((j y : ℕ) → now.hi ≤ j → get_elem? now.list.now j ≡ Some y
+          → IsAtMost (compare now.stamps.now now.order) now.x y);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub source-impl-Source-find {𝓁} : source-impl-Source-find-given {𝓁, _}
+source-impl-Source-find = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.commits);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+abbrev pub graph-impl-Graph-commit_seq {𝓁} : graph-impl-Graph-commit_seq-given {𝓁, _}
+graph-impl-Graph-commit_seq = record {
+  loop-lo = λ now. (now.lo ≤ now.hi) × (now.hi ≤ length now.self.now.by_oid);
+  loop-lo-measure = λ now. now.hi - now.lo;
+}
+
+-- ---- Sorting
+
+abbrev pub order-sorted_range {𝓁} : order-sorted_range-given {𝓁, _}
+order-sorted_range = record {
+  loop-x = λ now.
+      Sorted (compare now.stamps.now now.order) now.out
+      × ((y : ℕ) → mem y now.out ≡ ltb y now.x)
+      × (length now.out ≡ now.x);
+}
+
+abbrev pub graph-stamps_of {𝓁} : graph-stamps_of-given {𝓁, _}
+graph-stamps_of = record {
+  loop-row = λ now. now.out ++ stamps_of now.row-iterator ≡ stamps_of now.commits.now;
+}
+
+-- ---- Walks: each step sets a clear flag, so a stack plus the clear flags falls.
+
+abbrev pub source-push_parents {𝓁} : source-push_parents-given {𝓁, _}
+source-push_parents = record {
+  loop-parent = λ now.
+      (length now.stack.old + unseen now.seen.old ≤ length now.args.stack.old + unseen now.args.seen.old)
+      × (length now.seen.old ≡ length now.args.seen.old);
+}
+
+abbrev pub ingest-push_missing {𝓁} : ingest-push_missing-given {𝓁, _}
+ingest-push_missing = record {
+  loop-parent = λ now.
+      (length now.stack.old + unseen now.seen.old ≤ length now.args.stack.old + unseen now.args.seen.old)
+      × (length now.seen.old ≡ length now.args.seen.old);
+}
+
+abbrev pub walk-mark_parents {𝓁} : walk-mark_parents-given {𝓁, _}
+walk-mark_parents = record {
+  loop-parent = λ now.
+      (length now.stack.old + unseen now.flags.old ≤ length now.args.stack.old + unseen now.args.flags.old)
+      × (length now.flags.old ≡ length now.args.flags.old);
+}
+
+abbrev pub source-first_parent_chain {𝓁} : source-first_parent_chain-given {𝓁, _}
+source-first_parent_chain = record {
+  chain = λ now. ⊤;
+  chain-measure = λ now. unseen now.seen;
+}
+
+abbrev pub source-ancestors {𝓁} : source-ancestors-given {𝓁, _}
+source-ancestors = record {
+  dfs = λ now. ⊤;
+  dfs-measure = λ now. length now.stack + unseen now.seen;
+}
+
+abbrev pub walk-reached {𝓁} : walk-reached-given {𝓁, _}
+walk-reached = record {
+  dfs = λ now. ⊤;
+  dfs-measure = λ now. length now.stack + unseen now.flags;
+}
+
+abbrev pub ingest-ensure {𝓁} : ingest-ensure-given {𝓁, _}
+ingest-ensure = record {
+  dfs = λ now.
+      Sorted (compare now.stamps.now types.order-Order.OldestFirst) now.missing
+      × (length now.args.graph.old.commits ≤ length now.graph.old.commits);
+  dfs-measure = λ now. length now.stack + unseen now.seen;
+  loop-p = λ now. length now.args.graph.old.commits ≤ length now.graph.old.commits;
+}
+
+-- ---- Building
+
+abbrev pub ingest-extend {𝓁} : ingest-extend-given {𝓁, _}
+ingest-extend = record {
+  loop-commit = λ now. ⊤;
+  loop-seq = λ now. now.seq-end ≡ length now.graph.commits;
+  chain = λ now. (now.i ≤ length now.chain) × (now.commits_before ≤ length now.graph.commits);
+  chain-measure = λ now. now.i;
+}
+
+abbrev pub lookup-impl-Lookup-new {𝓁} : lookup-impl-Lookup-new-given {𝓁, _}
+lookup-impl-Lookup-new = record {
+  loop-ord = λ now. now.ord-end ≡ length now.chain.now;
+}
+
+-- ---- The walk
+
+abbrev pub walk-impl-Walk-new {𝓁} : walk-impl-Walk-new-given {𝓁, _}
+walk-impl-Walk-new = record {
+  loop-seq = λ now. now.seq-end ≡ length now.wanted;
+}
+
+-- Along the chain `next` falls; listed or by time, `at` rises and stays below the list's
+-- length while the walk goes on.
+abbrev pub walk-impl-Walk-next {𝓁} : walk-impl-Walk-next-given {𝓁, _}
+walk-impl-Walk-next = record {
+  visit = λ now. ⊤;
+  visit-measure = λ now. now.self.next + (length now.self.seqs + length now.lookup.by_time - now.self.at);
+}
+
+abbrev pub walk-own_chain {𝓁} : walk-own_chain-given {𝓁, _}
+walk-own_chain = record {
+  own = λ now. ⊤;
+  own-measure = λ now. length now.graph.commits - length now.seqs;
+}
+
+abbrev pub walk-since_stop {𝓁} : walk-since_stop-given {𝓁, _}
+walk-since_stop = record {
+  back = λ now. ⊤;
+  back-measure = λ now. now.ord;
+}
+
+abbrev pub walk-hidden_by {𝓁} : walk-hidden_by-given {𝓁, _}
+walk-hidden_by = record {
+  loop-seq = λ now. now.seq-end ≡ length now.commits.now;
+}

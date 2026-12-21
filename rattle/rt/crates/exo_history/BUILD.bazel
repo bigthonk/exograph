@@ -1,0 +1,28 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# The native Rattle rewrite of the commit graph of //rust/crates/exo_history (issue #10).
+# The crate is called exo_history_rt so that its differential tests can link the
+# Rust-dialect twin beside it.
+rattle_library(
+    name = "exo_history_rt",
+    deps = [
+        "@rattle//library/std",
+        # Only src/gitload.rt calls it, to read commits from a repository on disk. Confined
+        # code can't call a crate whose root is a .rs file, so those functions are
+        # #[unconfined].
+        "//rust/crates/exo_git",
+    ],
+    # The differential tests (src/tests/differential.rt) run the twin on the same inputs.
+    test_deps = ["//rust/crates/exo_history"],
+    # The tests name their repository with a &str const.
+    const_eval = True,
+    visibility = ["//visibility:public"],
+)
+
+# Runs the #[test] functions in src/ (Rattle's tests/runner/README.md): the ported unit
+# tests, the hostile graphs, and the differential tests against the Rust twin.
+rattle_test(
+    name = "exo_history_rt_test",
+    size = "medium",
+    crate = ":exo_history_rt",
+)

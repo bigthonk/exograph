@@ -1,0 +1,162 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_lists
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.core.specs.Lemmas.Traits.Cmp use at_most_unless_less, less_of_at_most
+from Rattle.core.specs.Traits.Cmp use IsAtMost, Less
+from RattleGenerated.Prelude use Some, drop, inl, inr, length, take, ℕ, ◌++◌, ◌∷◌, ◌≢◌, ◌+◌, ◌<◌, ◌⊎◌, ◌≡◌, ◌≤◌
+from native.List use get_elem?, get_elem?-eq-none, length-set
+from std.List use append-nil, append_assoc
+from std.Path use subst, sym
+from Rattle.exo_history_rt.specs.Order use Sorted, compare, mem
+from Rattle.exo_history_rt.crate.needs use
+    order-place-loop-lo-init-goal, order-place-loop-lo-preserved-goal,
+    order-insert_sorted-returns-clause-sorted-goal, order-insert_sorted-returns-clause-members-goal,
+    order-stamp_at-returns-goal, order-holds_at-returns-clause-missing-goal,
+    order-insert_new-returns-then-holds_at-clause-members-goal, order-insert_new-returns-clause-sorted-goal,
+    order-insert_new-returns-clause-members-goal
+
+pub mod Facts
+
+from Rattle.exo_history_rt.crate.proofs.Facts use
+    absent, compare_equal, compare_total, mem_at, mem_inserted, sorted_insert, unseen_set
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from native.Bool use eqb-eq-true_iff
+from RattleGenerated.Prelude use eqb, true, false
+
+pub ruleset default_tactic = (auto, with_lists, append-nil, append_assoc, unseen_set, length-set)
+
+pub order-place-loop-lo-init {𝓁} : order-place-loop-lo-init-goal {𝓁}
+order-place-loop-lo-init known =
+    let len = known.len-hi.ensures.value in
+    (omega, grind only (len), λ j y lt _. absurd (omega only lt),
+     λ j y le g. absurd (omega only (le, len, at_bound known.args.list.now j g)))
+
+pub order-place-loop-lo-preserved {𝓁} : order-place-loop-lo-preserved-goal {𝓁}
+order-place-loop-lo-preserved known =
+    let list = known.args.list.now in
+    let stamps = known.args.stamps.now in
+    let o = known.args.order in
+    let x = known.args.x in
+    let order = compare_total stamps o in
+    let inv = known.loop-lo.invariant in
+    let lo = known.loop-lo.lo in
+    let hi = known.loop-lo.hi in
+    let mid = known.mid.result in
+    let m = known.element-list.value in
+    let at_mid : get_elem? list mid ≡ Some m = known.element-list.is in
+    let below : mid < hi = omega only (known.mid.is, known.loop-lo-test.is) in
+    let from_lo : lo ≤ mid = omega only (known.mid.is, known.loop-lo-test.is) in
+    let cmp_m = known.compare.ensures.value in
+    elim known.match-compare.branch [
+      | inl way ↦
+          let less : compare stamps o m x ≡ Less = grind only (cmp_m, way.in-Less.is) in
+          (grind only (way.lo.is, way.lo-is, way.hi-is, below),
+           grind only (inv.1, way.hi-is),
+           λ j y lt g.
+             let cases : (j < mid) ⊎ (j ≡ mid) = omega only (lt, way.lo.is, way.lo-is) in
+             elim cases [
+               | inl l ↦ order.trans y m x (known.requires j mid y m l g at_mid) less
+               | inr e ↦ grind only (e, g, at_mid, less)
+             ],
+           λ j y le g. inv.3 j y (grind only (le, way.hi-is)) g)
+      | inr way ↦
+          let not_less : compare stamps o m x ≡ Less → ⊥ = λ e.
+              elim way.in_default.is [
+                | inl q ↦ absurd (grind only (cmp_m, q.is, e))
+                | inr q ↦ absurd (grind only (cmp_m, q.is, e))
+              ] in
+          let x_m : IsAtMost (compare stamps o) x m = at_most_unless_less order x m not_less in
+          (grind only (way.lo-is, way.hi-is, from_lo),
+           grind only (way.hi-is, below, inv.1),
+           λ j y lt g. inv.2 j y (grind only (lt, way.lo-is)) g,
+           λ j y le g.
+             let cases : (mid < j) ⊎ (j ≡ mid) = omega only (le, way.hi-is) in
+             elim cases [
+               | inl l ↦ λ e. absurd (grind only (e,
+                   less_of_at_most order x m y x_m (known.requires mid j m y l at_mid g)))
+               | inr e ↦ grind only (e, g, at_mid, x_m)
+             ])
+    ]
+
+pub order-insert_sorted-returns-clause-sorted {𝓁} : order-insert_sorted-returns-clause-sorted-goal {𝓁}
+order-insert_sorted-returns-clause-sorted known =
+    let s = known.args.stamps.now in
+    let o = known.args.order in
+    let x = known.args.x in
+    let old = known.args.list.old in
+    let at = known.place-at.result in
+    let slice : known.as_slice.result.now ≡ old = known.as_slice.ensures.value in
+    let new : known.args.list.new ≡ take at old ++ x ∷ drop at old = known.insert.ensures.value in
+    let ins = sorted_insert (compare s o) (compare_total s o) (compare_equal s o) old at x
+        known.requires.sorted
+        (subst (λ l. at ≤ length l) slice known.place-at.ensures.bound)
+        known.requires.fresh
+        (subst (λ l. (j y : ℕ) → j < at → get_elem? l j ≡ Some y → compare s o y x ≡ Less) slice
+          known.place-at.ensures.before)
+        (subst (λ l. (j y : ℕ) → at ≤ j → get_elem? l j ≡ Some y → IsAtMost (compare s o) x y) slice
+          known.place-at.ensures.after) in
+    subst (λ l. Sorted (compare s o) l) (sym new) ins
+
+pub order-insert_sorted-returns-clause-members {𝓁} : order-insert_sorted-returns-clause-members-goal {𝓁}
+order-insert_sorted-returns-clause-members known y =
+    let new = known.insert.ensures.value in
+    grind only (new, mem_inserted y known.place-at.result known.args.x known.args.list.old)
+
+pub order-stamp_at-returns {𝓁} : order-stamp_at-returns-goal {𝓁}
+order-stamp_at-returns known = elim known.if-at-len.branch [
+  | inl way ↦ grind only (way.value-is, way.element-stamps.is, known.at.is)
+  | inr way ↦
+      let none = get_elem?-eq-none known.args.stamps.now {n = known.args.at}
+          (omega only (way.if-at-len.is, known.len.ensures.value, known.at.is)) in
+      grind only (way.value-is, way.zero.ensures.value, none)
+]
+
+pub order-holds_at-returns-clause-missing {𝓁} : order-holds_at-returns-clause-missing-goal {𝓁}
+order-holds_at-returns-clause-missing known is_false v g = elim known.after-if-at-len.branch [
+  | inl way ↦ absurd (grind only (way.value-is, is_false))
+  | inr way ↦ elim way.not-then-at-len.branch [
+      | inl w ↦ absurd (omega only (w.if-at-len.is, known.len.ensures.value,
+          at_bound known.args.list.now known.args.at g))
+      | inr w ↦ λ e. w.if-list-x.is (grind only (w.element-list.is, g, e))
+    ]
+]
+
+pub order-insert_new-returns-then-holds_at-clause-members {𝓁} :
+    order-insert_new-returns-then-holds_at-clause-members-goal {𝓁}
+order-insert_new-returns-then-holds_at-clause-members known y =
+    let old = known.args.list.old in
+    let x = known.args.x in
+    let found : get_elem? old known.place-at.result ≡ Some x =
+        grind only (known.holds_at.ensures.found, known.if-holds_at.is, known.as_slice-2.ensures.value) in
+    let held : mem x old ≡ true = mem_at old known.place-at.result x found in
+    by_bool (eqb y x)
+      (λ h. let same : y ≡ x = (eqb-eq-true_iff y x).0 h in grind only (h, same, held, known.end-list))
+      (λ h. grind only (h, known.end-list))
+
+pub order-insert_new-returns-clause-sorted {𝓁} : order-insert_new-returns-clause-sorted-goal {𝓁}
+order-insert_new-returns-clause-sorted known =
+    let s = known.args.stamps.now in
+    let o = known.args.order in
+    let x = known.args.x in
+    let old = known.args.list.old in
+    let at = known.place-at.result in
+    let slice : known.as_slice.result.now ≡ old = known.as_slice.ensures.value in
+    let slice2 : known.as_slice-2.result.now ≡ old = known.as_slice-2.ensures.value in
+    let new : known.args.list.new ≡ take at old ++ x ∷ drop at old = known.insert.ensures.value in
+    let before = subst (λ l. (j y : ℕ) → j < at → get_elem? l j ≡ Some y → compare s o y x ≡ Less) slice
+        known.place-at.ensures.before in
+    let after = subst (λ l. (j y : ℕ) → at ≤ j → get_elem? l j ≡ Some y → IsAtMost (compare s o) x y) slice
+        known.place-at.ensures.after in
+    let not_at = subst (λ l. (v : ℕ) → get_elem? l at ≡ Some v → v ≢ x) slice2
+        (known.holds_at.ensures.missing known.if-holds_at.is) in
+    let fresh = absent (compare s o) (compare_total s o) old at x known.requires before after not_at in
+    let ins = sorted_insert (compare s o) (compare_total s o) (compare_equal s o) old at x known.requires
+        (subst (λ l. at ≤ length l) slice known.place-at.ensures.bound) fresh before after in
+    subst (λ l. Sorted (compare s o) l) (sym new) ins
+
+pub order-insert_new-returns-clause-members {𝓁} : order-insert_new-returns-clause-members-goal {𝓁}
+order-insert_new-returns-clause-members known y =
+    let new = known.insert.ensures.value in
+    grind only (new, mem_inserted y known.place-at.result known.args.x known.args.list.old)

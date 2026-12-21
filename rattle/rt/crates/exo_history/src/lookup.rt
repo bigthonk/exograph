@@ -1,0 +1,73 @@
+//! Orders of the graph that the walks need and the graph does not store: the twin's
+//! `Lookup::chain_ord` and `Lookup::by_time`, made once after a graph is built.
+
+use crate::graph::{Graph, NONE};
+use crate::order::{Order, sorted_range};
+
+ghost { use Rattle.exo_history_rt.specs.Order as sorting };
+ghost { use Rattle.exo_history_rt.specs.Graph as rows };
+
+/// See the module text. Made by [`Lookup::new`], and valid for that graph only.
+#[derive(Drop)]
+pub struct Lookup {
+    /// For every commit, its position on the chain; [`NONE`] off the chain.
+    pub(crate) chain_ord: Vec<u32>,
+    /// Commit numbers by committer time descending, then id ascending (then number): the
+    /// order of a walk that is not along the first-parent chain.
+    pub(crate) by_time: Vec<u32>,
+}
+
+impl Lookup {
+    /// `by_time` holds every commit number once, sorted by `NewestFirst`.
+    #[total]
+    pub fn new(graph: &Graph) -> Lookup
+        ensures sorted {
+            sorting.Sorted (sorting.compare (rows.stamps_of graph.now.commits) types.order-Order.NewestFirst)
+              result.by_time
+        }
+        ensures members {
+            length graph.now.commits ≤ 4294967295
+            → (y : ℕ) → sorting.mem y result.by_time ≡ ltb y (length graph.now.commits)
+        }
+    {
+        let count = graph.len();
+        let mut chain_ord = vec![NONE; count];
+        let chain = graph.chain();
+        for ord in 0..chain.len() {
+            if ord > 0xffff_ffff {
+                break;
+            }
+            let seq = chain[ord] as usize;
+            if seq < chain_ord.len() {
+                chain_ord[seq] = ord as u32;
+            }
+        }
+        let stamps = graph.stamps();
+        let count = if count > 0xffff_ffff { 0xffff_ffff } else { count as u32 };
+        let by_time = sorted_range(stamps.as_slice(), Order::NewestFirst, count);
+        Lookup { chain_ord, by_time }
+    }
+
+    /// The chain position of a commit.
+    #[total]
+    pub fn ord_of(&self, seq: u32) -> Option<u32> {
+        let seq = seq as usize;
+        if seq < self.chain_ord.len() && self.chain_ord[seq] != NONE {
+            Some(self.chain_ord[seq])
+        } else {
+            None
+        }
+    }
+
+    #[total]
+    pub fn chain_ord(&self) -> &[u32] {
+        self.chain_ord.as_slice()
+    }
+
+    #[total]
+    pub fn by_time(&self) -> &[u32]
+        ensures { result.now ≡ self.now.by_time }
+    {
+        self.by_time.as_slice()
+    }
+}

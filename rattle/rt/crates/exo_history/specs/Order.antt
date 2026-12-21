@@ -1,0 +1,46 @@
+-- The orders of commit numbers (src/order.rt), and what sorted means.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, pos, true, ℕ, ℤ, ◌&&◌, ◌||◌,
+    ◌∷◌, ◌≡◌, ◌<◌
+from native.List use get_elem?, replicate
+from Rattle.core.specs.Traits.Cmp use Less, Ordering, and_then, int_cmp, nat_cmp, text_cmp
+from Rattle.exo_history_rt.types use oid-Oid as Oid, order-Order as Order, order-Stamp as Stamp
+use Rattle.exo_history_rt.types as types
+
+abbrev pub zero_oid : Oid
+zero_oid = record { bytes = replicate 33 0 }
+
+abbrev pub zero_stamp : Stamp
+zero_stamp = record { oid = zero_oid; time = pos 0 }
+
+abbrev pub stamp_of : Option Stamp → Stamp
+stamp_of None = zero_stamp
+stamp_of (Some s) = s
+
+-- The stamp of commit `i`, and a zero stamp past the end.
+abbrev pub stamp_at : List Stamp → ℕ → Stamp
+stamp_at xs i = stamp_of (get_elem? xs i)
+
+-- By id, then by number.
+abbrev pub by_id : List Stamp → ℕ → ℕ → Ordering
+by_id xs a b = and_then (text_cmp (stamp_at xs a).oid.bytes (stamp_at xs b).oid.bytes) (nat_cmp a b)
+
+-- The twin of `order::compare`.
+abbrev pub compare : List Stamp → Order → ℕ → ℕ → Ordering
+compare xs types.order-Order.NewestFirst a b =
+    and_then (int_cmp (stamp_at xs b).time (stamp_at xs a).time) (by_id xs a b)
+compare xs types.order-Order.OldestFirst a b =
+    and_then (int_cmp (stamp_at xs a).time (stamp_at xs b).time) (by_id xs a b)
+compare xs types.order-Order.ById a b = by_id xs a b
+
+-- Strictly sorted: every number orders before each one after it.
+abbrev pub Sorted : (ℕ → ℕ → Ordering) → List ℕ → Type 0
+Sorted cmp xs =
+    (i j x y : ℕ) → i < j → get_elem? xs i ≡ Some x → get_elem? xs j ≡ Some y → cmp x y ≡ Less
+
+-- Whether a list holds a number.
+abbrev pub mem : ℕ → List ℕ → Bool
+mem _ [] = false
+mem y (x ∷ xs) = eqb y x || mem y xs

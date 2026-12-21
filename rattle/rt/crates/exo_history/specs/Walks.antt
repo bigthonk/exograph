@@ -1,0 +1,9 @@
+-- What the walks' measures count.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use Bool, List, [], cond, false, true, ℕ, ◌+◌, ◌∷◌
+
+-- The flags that are still clear. A walk sets one each step, so this falls.
+abbrev pub unseen : List Bool → ℕ
+unseen [] = 0
+unseen (b ∷ bs) = cond b 0 1 + unseen bs
