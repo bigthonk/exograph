@@ -3,13 +3,27 @@
 Native Rattle rewrite of `//rust/crates/exo_trust` (issue #10). The crate is named
 `exo_trust_rt` so the differential tests can link the Rust-dialect twin beside it.
 
-Certificates are parsed by the native `//rt/crates/exo_x509:exo_x509_rt`. Its `parse` is
-total, and its contract says that a certificate it returns fails closed
-(`specs.CertFailsClosed`: strict DER, with no unknown critical extension and no malformed
-extension entry). Before this follow-up, the crate called the Rust-dialect
-`//rust/crates/exo_x509`, which has no contracts. `exo_x509_rt` is the only rt crate it
-depends on. `exo_der_rt`, `exo_rsa_rt` and `exo_ecdsa_rt` were not added, because none of
-them would discharge a goal (see "Open").
+Certificates are parsed, and signatures checked, by the native
+`//rt/crates/exo_x509:exo_x509_rt`, the only rt crate this one depends on. Its contracts
+are what this crate's are built on:
+
+- `parse` is total. A certificate it returns fails closed (`specs.CertFailsClosed`:
+  strict DER, with no unknown critical extension and no malformed extension entry). It is
+  what the input bytes encode (`specs.CertIs`), and `c.der` is the input. Every field is
+  tied to the bytes except notBefore, notAfter and a `signature_algorithm` of `None`.
+  `None` means the algorithm is not one exo_x509_rt verifies. `trusted_path` requires
+  `Some` on every certificate of the path. It does not read the anchor's own algorithm,
+  since an anchor is trusted by its subject and key.
+- `verify_signature` is total. Its `Ok` means `specs.Verified`: RFC 8017 verification
+  (RSASSA-PKCS1-v1_5 or RSASSA-PSS) for an RSA key. For an EC key, it means FIPS 186-5
+  ECDSA verification over the given message, under exo_ecdsa_rt's hypothesis `Inverts`
+  (the curve's p is prime).
+- `matches_dns_name` and `matches_ip` are total. Their results are `specs.any_dns` (RFC
+  6125, section 6.4) and `specs.any_ip`.
+
+The first follow-up moved this crate from the Rust-dialect `//rust/crates/exo_x509`, which
+has no contracts, to `exo_x509_rt`. This second follow-up uses those three contracts. They
+were added in #92.
 
 ## Proved
 
@@ -18,10 +32,13 @@ them would discharge a goal (see "Open").
 
 **Total** (no panic, always ends, no IO, on any input): host parsing, base64, PEM,
 `TrustStore::from_pem`, `len`, `is_empty`, `skipped`, `valid_at`, `allows_server_auth`,
-`allows_key_usage`, `same`, `check_leaf`, `may_issue`, `path_has`, and `TrustError`'s
-derives and `Display`. Before this follow-up,
-`from_pem`, `valid_at`, `check_leaf` and `may_issue` were `#[unconfined] #[partial]`,
-because they called the Rust-dialect `exo_x509`.
+`allows_key_usage`, `same`, `check_leaf`, `may_issue`, `path_has`, `verify_server`, and
+`TrustError`'s derives and `Display`.
+
+- `from_pem`, `valid_at`, `check_leaf` and `may_issue` became total in the first
+  follow-up.
+- `verify_server` became total in this one. Its search loop now has a proved measure (see
+  below).
 
 **Contracts carried over unchanged:**
 
@@ -39,7 +56,8 @@ because they called the Rust-dialect `exo_x509`.
 - The anchor loop keeps a parsed certificate only when `has_name_constraints` is false
   (`specs.kept_clear`).
 
-**New in this follow-up** (`specs/Lib.antt` has the definitions):
+**New in the first follow-up** (`specs/Lib.antt` has the definitions; the second follow-up
+extends several of these, as described in the next list):
 
 - `from_pem` ensures `all_fail_closed result.anchors`. Every certificate that the store
   keeps is DER that `exo_x509_rt::parse` accepted, so it fails closed.
@@ -56,8 +74,8 @@ because they called the Rust-dialect `exo_x509`.
   absent or has every bit asked for (`key_usage_allows`). exo_x509_rt's methods have no
   contract. A differential test checks that both copies give the same answers as
   exo_x509_rt's and the twin's methods.
-- `check_leaf` ensures `leaf_passes` on `Ok`. That covers every check `check_leaf` makes
-  except the host name:
+- `check_leaf` ensures `leaf_passes` on `Ok`. That covered every check `check_leaf` makes
+  except the host name, which the second follow-up adds (`names_host`):
   - the leaf is valid at `now`;
   - it is not a CA by basicConstraints;
   - it is allowed for server authentication (extKeyUsage) and for digitalSignature
@@ -71,21 +89,24 @@ because they called the Rust-dialect `exo_x509`.
   - it is allowed for keyCertSign (keyUsage) and server authentication (extKeyUsage);
   - it has no nameConstraints;
   - its signature algorithm is one that can be verified.
-- **`Ok` means a path from the leaf to a kept anchor** (`specs.trusted_path`). The only
-  `return Ok(())` comes right after the call `path_found(&nodes, &anchors, &stack,
-  candidate, now)`, whose `requires` is `trusted_path`. So these hold of the parsed
-  certificates at that point:
-  - the leaf is the first of them and passed `check_leaf`'s checks other than the host
-    name (`leaf_ok`);
+- **`Ok` means a path from the leaf to a kept anchor** (`specs.trusted_path`). In the
+  first follow-up, the only `return Ok(())` came right after a checkpoint call
+  `path_found(..)`, whose `requires` was `trusted_path`. The second follow-up states it in
+  `verify_server`'s `ensures trusted` instead, and adds the signatures and the host name.
+  These hold of the parsed certificates at that point. The items marked (2) are new in the
+  second follow-up:
+  - the leaf is the first of them and meets `leaf_passes`: `check_leaf`'s checks,
+    including (2) the host name as loosely as `names_host` states it (`leaf_ok`);
   - the stack is a path of 1 to 7 certificates (at most 6 intermediates) that starts at
     the leaf (`path_ok`), and no certificate is on it twice (`distinct`, from `path_has`'s
     new contract `absent`);
   - each certificate above the leaf is named as the issuer of the one below it (subject
     bytes equal to issuer bytes), and passed all of `may_issue`'s checks with the right
-    number of intermediates below it; the one below it has a signature algorithm that can
-    be verified (`link`);
-  - the top certificate has a signature algorithm that can be verified too, so every
-    certificate on the path has one, the leaf included;
+    number of intermediates below it; (2) its key verified the signature of the one below
+    (`signed_by`, in `link`);
+  - (2) the anchor's key verified the top certificate's signature (`signed_by`), so every
+    certificate on the path has a signature algorithm that can be verified, the leaf
+    included;
   - the anchor tried is one the filter kept, so it has no nameConstraints, and its
     subject is the top certificate's issuer.
 
@@ -96,6 +117,63 @@ because they called the Rust-dialect `exo_x509`.
 
   This replaces the earlier `anchor_may_vouch`, whose one requirement (the anchor has no
   nameConstraints) is part of `trusted_path`.
+
+**New in the second follow-up** (`specs/Lib.antt` has the definitions):
+
+- **`verify_server`'s `Ok` is stated from the bytes** (`ensures trusted`,
+  `specs.chain_trusted`). There are certificates such that:
+  - each is what one of the server's DER blobs encodes, byte for byte, and the leaf is
+    what the first blob encodes (`from_chain`, via `CertIs`);
+  - each anchor is what one of the store's blobs encodes (`from_store`, via `CertIs`);
+  - and among them is a `trusted_path`.
+
+  This replaces the `path_found` checkpoint. Its `requires` held only of the local
+  `Certificate` values. The clause is now on the public function, so exo_tls_rt sees it.
+  By `CertIs`, every field that `trusted_path` reads is the one the DER holds, with
+  notBefore and notAfter as the exceptions (see "Open"). Those fields are subject, issuer,
+  public key, TBS bytes, signature bytes, signature algorithm, basicConstraints,
+  keyUsage, extKeyUsage, subjectAltName and the presence of nameConstraints.
+- **Every link's signature verified** (`signed_by`, in `link` and in `trusted_path`'s top
+  step). Each certificate on the path has a signature algorithm. With it,
+  `verify_signature` accepted the certificate's signature over its own TBSCertificate
+  bytes, under the key of the certificate above it. For the top certificate, the key is
+  the anchor's. `Verified` is RFC 8017 for RSA keys. For EC keys, the key is a point on its
+  curve, the signature is strict DER, and FIPS 186-5 accepts it, given exo_ecdsa_rt's
+  hypothesis `Inverts` (the curve's p is prime).
+- **The leaf names the host** (`names_host`, now part of `leaf_passes` and so of
+  `check_leaf`'s `passes` and of `trusted_path`). The leaf has a subjectAltName, and one
+  of two things holds:
+  - some dNSName covers the host's bytes by exo_x509_rt's `any_dns` (RFC 6125, section
+    6.4: the whole host, a wildcard only as the whole left-most label, ASCII case
+    ignored);
+  - or the host is shaped as an address (`ip_shaped`) and some iPAddress equals a 4- or
+    16-byte address, byte for byte. `ip_shaped` holds when the host is in brackets, or
+    has a colon, or is one or more digits and dots. So nothing names the empty host, and
+    a host with a letter in it, no colon and no brackets, such as `example.com`, is named
+    only through a dNSName.
+
+  `parse_host` gains two clauses:
+  - `dns`: `Some(Dns d)` has `d` equal to the host's bytes;
+  - `ip_shape`: `Some(Ip a)` only for an `ip_shaped` host. `ipv4` gains `dotted`: `Some`
+    only for non-empty text in which every byte is a digit or a dot.
+  The code now writes `String::from(host)` where it wrote `host.to_string()`. Both make
+  the same string, but only the first has a contract that gives it.
+- **The vouching anchor's DER has no nameConstraints extension.** It was parsed with
+  `has_name_constraints` false, and by `CertIs` that field is "the extensions hold
+  2.5.29.30". So a store whose certificates all carry nameConstraints never yields `Ok`.
+  That closes the old open item.
+- **The search ends.** The measure is `specs.pot (candidates + 2) 8 stack`. It reads the
+  stack as a number in base `candidates + 2`, with `candidates + 1 - next` as each
+  frame's digit and the leaf's frame as the most significant digit.
+  - Moving a frame's `next` on lowers its digit.
+  - A pop drops a digit.
+  - A push lowers the top digit by one and adds a digit of at most `candidates + 1` one
+    place down. With at most 7 frames, every place stays at least the base.
+
+  The loop invariant also carries `nexts_le` (every `next` is at most `candidates`). The
+  lemmas `pot_set`, `pot_pop` and `pot_push` are proved by induction on the stack.
+- `verify_signature` is now called through `match` rather than `.is_ok()`, so the `Ok`
+  branch has the fact that the clause needs. The behaviour is the same.
 
 ### Non-vacuity
 
@@ -119,6 +197,22 @@ Each of these planted bugs was refused by `exo_trust_rt.dev`, where the property
 - `path_has` asked about the child rather than the candidate, or missing a match;
 - the signature algorithm read from the leaf rather than the top certificate.
 
+New in the second follow-up. Each of these was refused by the proved build:
+
+- `check_leaf` accepting any dNSName host, or any IP host (`passes`);
+- `parse_host` returning another name (`dns`);
+- `parse_host`'s bracket test changed to `(`, or its colon test to `z` (`ip_shape`);
+- `ipv4` accepting `x` as the separator, or returning an address for empty text
+  (`dotted`);
+- an intermediate's signature checked with the child's key rather than the issuer's;
+- the anchor step checking the signature over the whole DER rather than the TBS bytes;
+- `next += 0` in place of `next += 1`, which breaks the measure.
+
+Two plants are not on this list: a node parsed from `chain[0]` and an anchor parsed from
+`store.anchors[0]`. Both were refused, but only because the proofs' structure changed.
+They do not break `from_chain` or `from_store` either, since those blobs are in the
+input.
+
 `allows_key_usage` returning true for a missing keyUsage is what the twin does. Making it
 false instead keeps the contract true, and that plant was caught by the tests (4 of them
 fail).
@@ -127,45 +221,35 @@ fail).
 
 Still not proved, and why:
 
-- **That a successful signature check means the issuer signed the certificate.**
-  `exo_x509_rt::verify_signature` is `#[unconfined] #[partial]` with no functional
-  contract, because it calls the Rust-dialect `exo_hash`, `exo_sha512`, `exo_rsa` and
-  `exo_ecdsa`. Calling `exo_rsa_rt` or `exo_ecdsa_rt` directly would not help either:
-  - `exo_rsa_rt`'s `verify_pkcs1v15` and `verify_pss` are unconfined, with no functional
-    contract. Only its EMSA padding checks are specified.
-  - `exo_ecdsa_rt::verify_raw` has no contract tying it to `specs.verifies_raw`. Its
-    `verify` only promises to refuse a signature that is not strict DER.
-  - Both would still need the Rust-dialect hashes for the digest.
+- **Which address an IP host's text spells.** `names_host`'s IP case says only that the
+  host is `ip_shaped` and that some listed iPAddress equals some 4- or 16-byte address.
+  So for `1.2.3.4`, a leaf listing only `5.6.7.8` meets the clause, though the code
+  refuses it (the tests check that). The clause is also looser than the code the other
+  way: for a host that `parse_host` reads as an address, such as `192.0.2.7`, a dNSName
+  spelled `192.0.2.7` meets `any_dns`. The code matches such a host only against
+  iPAddresses. `parse_host` has no functional
+  contract for IPv4 or IPv6 text. Writing one means a spec of RFC 4291 text (`::`, an
+  IPv4 tail, leading zeros) plus proofs over `ipv4` and `ipv6`'s six loops. The
+  differential tests check these parsers against the twin, on every form in
+  `hosts_are_read_as_addresses_or_names`.
+- **notBefore and notAfter.** exo_x509_rt's `CertIs` leaves the times unspecified,
+  because exo_der_rt's `time` has no contract. So `valid_at` in `leaf_passes` and
+  `ca_passes` is about the parsed values: sound for what `parse` returned, but not tied to
+  the bytes. The differential tests check validity against the twin at both ends of each
+  period.
+- **That `Ok` means RSA or ECDSA "mathematically" verifies.** This crate relies on
+  exo_x509_rt's `Verified`. That rests on exo_rsa_rt's and exo_ecdsa_rt's specs of RFC
+  8017 and FIPS 186-5, and on exo_ecdsa_rt's hypothesis `Inverts` (the curve's p is
+  prime). Nothing here adds to or weakens that.
+- **`Err` reasons.** Only the shape of `Ok` is specified, beyond `bad_len` and `empty`.
+  For example, nothing says that `UnknownIssuer` means "no path exists". The search's
+  completeness is not stated, so a refusal is checked by the tests only.
 
-  So `trusted_path` covers every check on the parsed certificates except the signatures
-  and the host name (next item). That each link's signature verified is in the code, at
-  the `push` and at the `Ok`, but no contract states it.
-- **That `Ok` means the leaf names the host.** `matches_dns_name` and `matches_ip` are
-  total in `exo_x509_rt`, but they have no functional contract.
-- **That a store whose certificate bytes all carry nameConstraints never yields `Ok`.**
-  `exo_x509_rt::parse`'s contract says only `CertFailsClosed der`. No field of the
-  returned `Certificate` (here `has_name_constraints`) is tied to the input bytes, and
-  `CertFailsClosed` does not say which extensions are present. What is proved: the
-  filter on the parsed field (`kept_clear`), and the anchor that vouches has that field
-  false (`trusted_path`). Closing this needs a clause on `parse` in `exo_x509_rt`, such
-  as `c.has_name_constraints ≡ true ↔` "the extensions hold 2.5.29.30".
-- **Which DER each parsed certificate came from.** `parse`'s contract does not say that
-  `c.der` is the input. So the certificates on the path and the vouching anchor cannot be
-  tied to their own bytes, and their bytes cannot be shown to fail closed one by one.
-  What is proved: the leaf's DER fails closed (`leaf_parsed`), some store certificate's
-  DER does (`anchor_parsed`), and every DER the store keeps does (`all_fail_closed`).
-  A clause `result ≡ Ok c → c.der.now ≡ der.now` on `parse` would close this.
-- **Field values in general.** The same gap makes `leaf_passes`, `ca_passes` and
-  `trusted_path` statements about the parsed fields, not about the DER. They are sound
-  for the `Certificate` values that `parse` returned in this run, because those are the
-  values the code checks. But no contract says that `parse` read those fields correctly.
-  The differential tests check that against the twin.
-
-Still `#[unconfined] #[partial]`:
-
-- `verify_server`, which calls `verify_signature`;
-- `from_file`, `system` and `read_at_most`, because `File::open`, `File::read`,
-  `Path::is_file` and `std::env::var` are unconfined.
+Still `#[unconfined] #[partial]`: `from_file`, `system` and `read_at_most`. They call
+`File::open`, `File::read` and `Path::is_file`, which are unconfined in Rattle's std
+unless the caller has `io` clauses under a claim (std's README). `std::env::var` is
+confined. No rt crate uses `io` clauses yet. Moving these three would change their
+public signatures, and `verify_server` and `from_pem` do not reach them.
 
 IPv4 parsing returns `None` before the multiply when the value is already above 25 or
 the part already has three digits. The twin multiplies first and then rejects a value
@@ -174,9 +258,11 @@ above 255. Both reject the same inputs, and the differential tests check that.
 ## Library gaps
 
 - No clause can mention another function's result, such as "what `parse` returns for
-  these bytes". A postcondition about a parsed certificate inside `verify_server` is
-  therefore stated as the `requires` of a call at the return point (`path_found`,
-  `leaf_cleared`), as the earlier version did with `anchor_may_vouch`.
+  these bytes". `CertIs` gets around this: `chain_trusted` quantifies over certificates
+  that the bytes encode, so `verify_server` states its `Ok` as an `ensures`. The checkpoint
+  `path_found` is gone. `leaf_cleared` is kept.
+- A loop's measure is a single ℕ, so the backtracking search needs the positional
+  `pot` rather than a lexicographic order on the stack.
 - Vec's `has_elements` (equality) and `AreClones Equal` (`all_equal same`) were enough
   to carry facts through `&ders[i]` and `der.clone()`. `at_take`, `at_set_same`,
   `at_set_other`, `at_front`, `at_end` and `length-take_of_le` covered the stack's
@@ -186,10 +272,10 @@ above 255. Both reject the same inputs, and the differential tests check that.
 
 ## Tests
 
-`bazel test //rt/crates/exo_trust:exo_trust_rt_test` passes 19 tests:
+`bazel test //rt/crates/exo_trust:exo_trust_rt_test` passes 20 tests:
 
 - the twin's 10 unit tests and its 4 file-loading cases;
-- 5 differential tests against `//rust/crates/exo_trust` (and `//rust/crates/exo_x509`)
+- 6 differential tests against `//rust/crates/exo_trust` (and `//rust/crates/exo_x509`)
   on the same inputs:
   - hosts, base64 and PEM;
   - chains, including:
@@ -213,7 +299,13 @@ above 255. Both reject the same inputs, and the differential tests check that.
     with exo_x509, so this checks that they agree wherever a trust answer depends on them;
   - new: `allows_server_auth` and `allows_key_usage` against exo_x509_rt's and exo_x509's
     methods, on every certificate of both vector files, with six keyUsage masks. Both
-    parsers must also accept the same certificates.
+    parsers must also accept the same certificates;
+  - new in the second follow-up: wrong signatures, made by flipping the last byte of a
+    DER, which is the signature's last byte (`wrong_signatures_on_the_path_agree_with_the_twin`).
+    A wrong signature on the leaf, on the intermediate, on a leaf straight under the root,
+    or on an RSA leaf gives `UnknownIssuer` on both sides. A store root with a wrong
+    signature still anchors on both sides, since an anchor is trusted by its subject and
+    key.
 
 The tests use `exo_x509_rt::parse` and `exo_x509_rt::X509Error` where they used the
 Rust-dialect crate. `//rust/crates/exo_x509` is a `test_deps` only, for the twin's errors

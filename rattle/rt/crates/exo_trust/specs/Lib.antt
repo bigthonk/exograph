@@ -1,10 +1,16 @@
 -- Specs of exo_trust_rt. The contracts in src/ use the prelude, `types`, these
--- definitions, and exo_x509_rt's `CertFailsClosed` (its `parse`'s contract).
+-- definitions, and exo_x509_rt's specs: `CertFailsClosed` and `CertIs` (its `parse`'s
+-- contract), `Verified` (its `verify_signature`'s: RFC 8017 for RSA keys; for EC keys,
+-- FIPS 186-5 under exo_ecdsa_rt's hypothesis that the curve's p is prime) and `any_dns`
+-- (RFC 6125, section 6.4) and `any_ip` (its name matching's).
 
 from RattleGenerated.Prelude use List, ℕ, ℤ, ⊤, ◌≤ℤ◌, ◌⊎◌
-from Prim.Native.Nat use bit_and, ◌-◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use bit_and, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
 from native.List use get_elem?, length
-from Rattle.exo_x509_rt.types use cert-BasicConstraints, cert-Certificate
+from Rattle.exo_x509_rt.types use
+    cert-BasicConstraints, cert-Certificate, cert-GeneralName, cert-PublicKeyInfo,
+    sig-SignatureAlgorithm
+from Rattle.exo_x509_rt.specs use CertIs, Verified, any_dns, any_ip
 from Rattle.exo_trust_rt.types use Frame
 from std.Bool use false, true
 from std.List use [], ◌∷◌
@@ -60,16 +66,48 @@ eku_allows_server bytes (some purposes) =
   (i : ℕ) × (p : _) × (get_elem? purposes i ≡ some p)
     × ((bytes p ≡ server_auth) ⊎ (bytes p ≡ any_purpose))
 
+-- A byte of dotted-decimal text: a digit or '.'.
+abbrev pub dotted_byte : ℕ → Type 0
+dotted_byte x = ((48 ≤ x) × (x ≤ 57)) ⊎ (x ≡ 46)
+
+-- The first `n` bytes of `s` are digits or dots.
+abbrev pub dotted_upto : List ℕ → ℕ → Type 0
+dotted_upto s n = (k x : ℕ) → k < n → get_elem? s k ≡ some x → dotted_byte x
+
+-- Text that `parse_host` may read as an address: in brackets ('[' first, ']' last), or with
+-- a colon, or only digits and dots (at least one byte). A DNS name with a letter in it is
+-- none of these, and nor is the empty host.
+abbrev pub ip_shaped : List ℕ → Type 0
+ip_shaped host =
+  ((2 ≤ length host) × (get_elem? host 0 ≡ some 91) × (get_elem? host (length host - 1) ≡ some 93))
+    ⊎ ((k : ℕ) × (get_elem? host k ≡ some 58))
+    ⊎ ((0 < length host) × dotted_upto host (length host))
+
+-- The leaf names the host: it has a subjectAltName, and either one of its dNSNames covers
+-- the host's bytes (exo_x509_rt's `any_dns`, which follows RFC 6125, section 6.4: the
+-- reference identifier is the whole host, a wildcard only as a whole left-most label,
+-- ASCII case ignored), or the host is shaped as an address (`ip_shaped`) and one of the
+-- leaf's iPAddresses is an address of 4 or 16 bytes (RFC 5280's iPAddress, compared byte for
+-- byte by exo_x509_rt's `any_ip`). Which address the host's text spells is not stated:
+-- `parse_host` has no functional contract for IPv4 and IPv6 text. This is what `Ok`
+-- implies; the code is stricter (for example, a host that `parse_host` reads as an address
+-- is matched only against iPAddresses, never against a dNSName).
+abbrev pub names_host : Option (List cert-GeneralName) → List ℕ → Type 0
+names_host none host = ⊥
+names_host (some names) host =
+  (any_dns names host ≡ true)
+    ⊎ (ip_shaped host × (a : List ℕ) × ((length a ≡ 4) ⊎ (length a ≡ 16)) × (any_ip names a ≡ true))
+
 -- The leaf's own checks that `check_leaf` passes, on the parsed fields: valid at `now`,
 -- not a CA, allowed for server authentication (extKeyUsage) and digital signatures
--- (keyUsage 0x8000), and no nameConstraints. Its name is checked by exo_x509_rt functions
--- that have no functional contract, so this says nothing of it.
-abbrev pub leaf_passes : cert-Certificate → ℤ → Type 0
-leaf_passes leaf now =
+-- (keyUsage 0x8000), no nameConstraints, and `names_host`.
+abbrev pub leaf_passes : cert-Certificate → List ℕ → ℤ → Type 0
+leaf_passes leaf host now =
   valid_at leaf now × not_ca leaf.basic_constraints
     × eku_allows_server (λ p. p.now) leaf.ext_key_usage
     × key_usage_allows leaf.key_usage 0x8000
     × (leaf.has_name_constraints ≡ false)
+    × names_host leaf.subject_alt_names host
 
 -- A pathLenConstraint, if any, allows `below` intermediates under the CA.
 abbrev pub path_len_allows : Option ℕ → ℕ → Type 0
@@ -96,22 +134,33 @@ ca_passes ca below now =
 abbrev pub node_at : List Frame → ℕ → Option ℕ
 node_at stack k = option_map (λ f. f.node) (get_elem? stack k)
 
--- The leaf is first among the parsed certificates, and passed `check_leaf`'s checks other
--- than the host name.
-abbrev pub leaf_ok : List cert-Certificate → ℤ → Type 0
-leaf_ok nodes now =
-  (leaf : cert-Certificate) × (get_elem? nodes 0 ≡ some leaf) × leaf_passes leaf now
+-- The leaf is first among the parsed certificates and meets `leaf_passes`: `check_leaf`'s
+-- checks, with the host name as loosely as `names_host` states it.
+abbrev pub leaf_ok : List cert-Certificate → List ℕ → ℤ → Type 0
+leaf_ok nodes host now =
+  (leaf : cert-Certificate) × (get_elem? nodes 0 ≡ some leaf) × leaf_passes leaf host now
+
+-- `child`'s signature verifies under `key`: `child` has a signature algorithm, and with it
+-- exo_x509_rt's `verify_signature` accepted the signature over the TBSCertificate's bytes
+-- (`Verified`: for an RSA key, RFC 8017's RSASSA-PKCS1-v1_5 or RSASSA-PSS verification
+-- answers "valid signature" with the algorithm's hash; for an EC key, the key is a point
+-- on its curve, the signature is strict DER, and FIPS 186-5's ECDSA verification accepts
+-- it if the curve's p is prime, exo_ecdsa_rt's `Inverts`).
+abbrev pub signed_by : cert-Certificate → cert-PublicKeyInfo → Type 0
+signed_by child key =
+  (a : sig-SignatureAlgorithm) × (child.signature_algorithm ≡ some a)
+    × Verified a key child.tbs.now child.signature.now
 
 -- Position `k` of the stack (k ≥ 1) holds an issuer of the certificate at `k - 1`: its
--- subject is that certificate's issuer, byte for byte, the certificate at `k - 1` has a
--- signature algorithm (its signature was checked against the issuer's key), and the
--- issuer passed `may_issue`'s checks with `k - 1` intermediates below it.
+-- subject is that certificate's issuer, byte for byte, the certificate at `k - 1` is
+-- signed by the issuer's key (`signed_by`), and the issuer passed `may_issue`'s checks
+-- with `k - 1` intermediates below it.
 abbrev pub link : List cert-Certificate → List Frame → ℤ → ℕ → Type 0
 link nodes stack now k =
   (below above : ℕ) × (child issuer : cert-Certificate)
     × (node_at stack (k - 1) ≡ some below) × (node_at stack k ≡ some above)
     × (get_elem? nodes below ≡ some child) × (get_elem? nodes above ≡ some issuer)
-    × (issuer.subject.now ≡ child.issuer.now) × (child.signature_algorithm ≡ none → ⊥)
+    × (issuer.subject.now ≡ child.issuer.now) × signed_by child issuer.public_key
     × ca_passes issuer (k - 1) now
 
 -- The stack is a path up from the leaf: it starts at the leaf, and each frame above the
@@ -130,19 +179,61 @@ abbrev pub distinct : List Frame → Type 0
 distinct stack =
   (i j a b : ℕ) → i < j → node_at stack i ≡ some a → node_at stack j ≡ some b → a ≡ b → ⊥
 
--- What holds when `verify_server` returns `Ok`: the leaf passed its checks other than the
--- host name, the stack is a path of 1 to 7 distinct certificates up from it (at most 6
--- intermediates), every certificate on it has a signature algorithm that can be verified,
--- and the anchor at `candidate` was kept (no nameConstraints) and is named as the issuer
--- of the top certificate. Signatures and the host name are checked too, by exo_x509_rt
--- functions with no functional contract, so this says nothing of them.
+-- What holds when `verify_server` returns `Ok`: the leaf meets `leaf_passes` (its checks,
+-- with the host name as `names_host` states it); the stack is a path of 1 to 7 distinct certificates up from it (at
+-- most 6 intermediates), each signed by the key of the one above it; and the anchor at
+-- `candidate` was kept (no nameConstraints), is named as the issuer of the top
+-- certificate, and its key signed the top certificate.
 abbrev pub trusted_path :
-    List cert-Certificate → List cert-Certificate → List Frame → ℕ → ℤ → Type 0
-trusted_path nodes anchors stack candidate now =
-  leaf_ok nodes now × path_ok nodes stack now × distinct stack
+    List cert-Certificate → List cert-Certificate → List Frame → ℕ → List ℕ → ℤ → Type 0
+trusted_path nodes anchors stack candidate host now =
+  leaf_ok nodes host now × path_ok nodes stack now × distinct stack
     × (0 < length stack) × (length stack ≤ 7)
     × ((top : ℕ) × (node anchor : cert-Certificate)
         × (node_at stack (length stack - 1) ≡ some top) × (get_elem? nodes top ≡ some node)
-        × (node.signature_algorithm ≡ none → ⊥)
+        × signed_by node anchor.public_key
         × (get_elem? anchors candidate ≡ some anchor)
         × (anchor.subject.now ≡ node.issuer.now) × (anchor.has_name_constraints ≡ false))
+
+-- ---- From bytes to certificates (exo_x509_rt's `CertIs`).
+
+-- Every parsed certificate of the server's is what one of the DER blobs it sent encodes,
+-- byte for byte, and the first (the leaf) is what the first blob encodes. `bytes` reads a
+-- blob.
+abbrev pub from_chain : {S : Type 0} → (S → List ℕ) → List S → List cert-Certificate → Type 0
+from_chain bytes chain nodes =
+  (k : ℕ) (c : cert-Certificate) → get_elem? nodes k ≡ some c →
+    (j : ℕ) × (d : _) × (get_elem? chain j ≡ some d) × ((k ≡ 0) → (j ≡ 0)) × CertIs (bytes d) c
+
+-- Every anchor is what one of the store's DER blobs encodes, byte for byte.
+abbrev pub from_store : List (List ℕ) → List cert-Certificate → Type 0
+from_store ders anchors =
+  (k : ℕ) (c : cert-Certificate) → get_elem? anchors k ≡ some c →
+    (j : ℕ) × (d : List ℕ) × (get_elem? ders j ≡ some d) × CertIs d c
+
+-- `verify_server`'s `Ok`, from the bytes: there are certificates that the server's blobs
+-- encode (`from_chain`, the leaf from the first blob) and certificates that the store's
+-- blobs encode (`from_store`), and among them a trusted path from the leaf to an anchor
+-- (`trusted_path`). By `CertIs`, every field `trusted_path` reads is the one the DER holds,
+-- except notBefore and notAfter, whose reading exo_x509_rt does not specify.
+abbrev pub chain_trusted :
+    {S : Type 0} → (S → List ℕ) → List (List ℕ) → List S → List ℕ → ℤ → Type 0
+chain_trusted bytes ders chain host now =
+  (nodes anchors : List cert-Certificate) × (stack : List Frame) × (candidate : ℕ)
+    × from_chain bytes chain nodes × from_store ders anchors
+    × trusted_path nodes anchors stack candidate host now
+
+-- ---- The search ends.
+
+-- Every frame's next candidate is at most `c`, the number of candidates.
+abbrev pub nexts_le : List Frame → ℕ → Type 0
+nexts_le stack c = (k : ℕ) (f : Frame) → get_elem? stack k ≡ some f → f.next ≤ c
+
+-- The search's measure: the stack read as a number in base `b` (the number of candidates
+-- plus 2), with `b - 1 - next` as the digit of each frame, the leaf's frame the most
+-- significant, at `b ^ d`. Moving a frame's `next` on lowers its digit; a pop drops a digit;
+-- a push lowers the top digit by one and adds a smaller place below it. With at most 7
+-- frames, `d = 8` keeps every place at least `b`.
+abbrev pub pot : ℕ → ℕ → List Frame → ℕ
+pot b d [] = 0
+pot b d (f ∷ fs) = (b - 1 - f.next) * b ^ d + pot b (d - 1) fs

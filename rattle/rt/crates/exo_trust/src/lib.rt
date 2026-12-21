@@ -19,11 +19,12 @@
 //! certificate once per path, and is bounded: at most 16 certificates from the server,
 //! 6 intermediates in a path and 64 signature checks per verification. Nothing recurses.
 //!
-//! Host parsing, base64, PEM, loading a store from PEM, and the leaf's and each CA's own
-//! checks are total: certificates are parsed by the native `exo_x509_rt`, whose `parse`
-//! is total and fails closed. Checking a signature calls `exo_x509_rt::verify_signature`,
-//! which calls the Rust-dialect crypto crates, so `verify_server` is unconfined. File and
-//! environment access are unconfined too.
+//! Host parsing, base64, PEM, loading a store from PEM, and the whole chain check are
+//! total: certificates are parsed by the native `exo_x509_rt`, whose `parse` is total and
+//! ties the fields to the bytes (`CertIs`: all but the validity times, and an algorithm
+//! it does not support, which it reports as `None`), and signatures are checked by its
+//! total `verify_signature` (RFC 8017, FIPS 186-5). Only file access (`from_file`,
+//! `system`) is unconfined.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -33,7 +34,7 @@ ghost { from std.Option use some };
 ghost {
     from Rattle.exo_trust_rt.specs use
         CertFailsClosed, all_fail_closed, ca_passes, kept_clear, leaf_passes, not_on,
-        some_fails_closed, trusted_path
+        some_fails_closed
 };
 
 mod host;
@@ -309,7 +310,7 @@ fn check_leaf(leaf: &Certificate<'_>, host: &str, now: i64) -> Result<(), TrustE
         leaf.now.has_name_constraints ≡ true → result ≢ Ok tt
     }
     ensures passes {
-        result ≡ Ok tt → leaf_passes leaf.now now
+        result ≡ Ok tt → leaf_passes leaf.now host.now now
     }
 {
     if now < leaf.not_before {
@@ -375,23 +376,6 @@ fn leaf_cleared(leaf: &Certificate<'_>)
 {
 }
 
-/// What holds where `verify_server` returns `Ok` (`specs.trusted_path`): the leaf passed
-/// `check_leaf`'s checks other than the host name; the stack is a path of 1 to 7 distinct
-/// parsed certificates up from it, each above the leaf named as the issuer of the one
-/// below and passing all of `may_issue`'s checks; every certificate on it has a signature
-/// algorithm; and the anchor at `candidate` was kept by the filter (no nameConstraints)
-/// and is named as the issuer of the top certificate. The call is the proof obligation.
-fn path_found(
-    nodes: &Vec<Certificate<'_>>,
-    anchors: &Vec<Certificate<'_>>,
-    stack: &Vec<Frame>,
-    candidate: usize,
-    now: i64,
-)
-    requires { trusted_path nodes.now anchors.now stack.now candidate now }
-{
-}
-
 /// One step of the search: a certificate of the path, and the next candidate issuer to
 /// try for it (anchors first, then the server's other certificates).
 #[derive(Drop, Clone, Copy)]
@@ -423,12 +407,25 @@ fn path_has(stack: &[Frame], index: usize) -> bool
 /// range, whose leaf exo_x509_rt's `parse` accepted (so it is strict DER with no unknown
 /// critical extension), and against a store with such a certificate. A store
 /// certificate with nameConstraints is left out of the anchors, so it cannot vouch for a
-/// name. Where it returns `Ok`, `path_found` proves the path it found (see there).
+/// name.
 ///
-/// Unconfined because `exo_x509_rt::verify_signature` calls the Rust-dialect crypto
-/// crates.
-#[unconfined]
-#[partial]
+/// `Ok` means `specs.chain_trusted` (`trusted`). The server's blobs encode certificates
+/// (exo_x509_rt's `CertIs`), the leaf is the first blob's, and the store's blobs encode
+/// anchors, such that:
+/// - the leaf passes `check_leaf`'s checks, and names `host`: a dNSName covers it by
+///   RFC 6125's rules (`any_dns`), or `host` is shaped as an address and the leaf lists a
+///   4- or 16-byte iPAddress (`names_host`);
+/// - a path of 1 to 7 distinct certificates runs up from it, each above the leaf named as
+///   the issuer of the one below, passing `may_issue`'s checks, and with a key that
+///   verified that one's signature (exo_x509_rt's `Verified`: RFC 8017, or FIPS 186-5 for
+///   a curve whose p is prime);
+/// - the top one is named as issued by a kept anchor, and that anchor's key verified the
+///   top one's signature.
+///
+/// Every field these read is tied to the DER by `CertIs`, except notBefore and notAfter,
+/// so the validity checks are about the times `parse` returned.
+///
+/// Total: it ends (the search's measure is `specs.pot`), never panics and does no IO.
 pub fn verify_server(
     store: &TrustStore,
     chain: &[&[u8]],
@@ -449,6 +446,9 @@ pub fn verify_server(
     }
     ensures anchor_parsed {
         result ≡ Ok tt → some_fails_closed store.now.anchors
+    }
+    ensures trusted {
+        result ≡ Ok tt → specs.chain_trusted (λ d. d.now) store.now.anchors chain.now host.now now
     }
 {
     if chain.is_empty() || chain.len() > MAX_PRESENTED {
@@ -522,20 +522,18 @@ pub fn verify_server(
                 return Err(TrustError::TooManySteps);
             }
             checks += 1;
-            if verify_signature(
+            match verify_signature(
                 algorithm,
                 &anchors[candidate].public_key,
                 nodes[node].tbs,
                 nodes[node].signature,
-            )
-            .is_ok()
-            {
+            ) {
                 // The only `Ok`: the stack is a path up from the leaf, and the top
-                // certificate's signature was checked against an anchor the filter kept.
-                path_found(&nodes, &anchors, &stack, candidate, now);
-                return Ok(());
+                // certificate's signature verified under the key of an anchor the filter
+                // kept (`trusted`).
+                Ok(()) => return Ok(()),
+                Err(_) => continue,
             }
-            continue;
         }
         let index = candidate - anchors.len() + 1;
         let depth = stack.len(); // certificates in the path so far, the leaf included
@@ -551,18 +549,17 @@ pub fn verify_server(
             return Err(TrustError::TooManySteps);
         }
         checks += 1;
-        if verify_signature(
+        match verify_signature(
             algorithm,
             &nodes[index].public_key,
             nodes[node].tbs,
             nodes[node].signature,
-        )
-        .is_ok()
-        {
-            stack.push(Frame {
+        ) {
+            Ok(()) => stack.push(Frame {
                 node: index,
                 next: 0,
-            });
+            }),
+            Err(_) => {}
         }
     }
     Err(TrustError::UnknownIssuer)

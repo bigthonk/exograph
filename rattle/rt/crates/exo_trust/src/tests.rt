@@ -1,8 +1,8 @@
 //! Tests against chains made by `gen/vectors.py` and github.com's real chain.
 //!
 //! In the Rust dialect, as the twin's are. The crate is `#![total]`, so each test is
-//! `#[partial]` (an assertion may panic) and `#[unconfined]` (verification calls the
-//! `exo_x509_rt::verify_signature`, which calls the Rust-dialect crypto crates).
+//! `#[partial]` (an assertion may panic) and `#[unconfined]` (some read files, and the
+//! assertions print).
 
 #![dialect(Rust)]
 
