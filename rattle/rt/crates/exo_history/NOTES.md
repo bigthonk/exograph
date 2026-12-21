@@ -327,14 +327,14 @@ Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
 | Code | `src/` (16 files, tests aside) | 3,500 | 2,774 |
 | Specs | `specs/*.antt` | 146 | 94 |
 | Proofs | `proofs/*.antt` | 810 | 671 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 2,109 | 1,855 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 2,311 | 2,036 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
 `mailmap`, `owners`, `text`) need nothing from the commit graph and can be their own
 crate, `exo_history_text_rt`, once the queries that read them are ported here and the
 dependency can be named. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
-all loop invariants) and 996 of tests.
+all loop invariants) and 1,198 of tests.
 
 On a warm Bazel cache, with `--local_resources=cpu=4`, a change to one module re-checks
 the crate in 6 to 9 s (`bazel build`, critical path), and `bazel test` builds and checks
