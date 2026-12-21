@@ -1,7 +1,7 @@
 // The inspector in the real app shell (router, keyboard, session), against a scripted
 // server: design spec 8.3, and the inspector rows of sections 6, 7, 9 and 11.
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
@@ -121,7 +121,7 @@ describe('the inspector', () => {
     expect(list).toHaveAttribute('aria-activedescendant', option?.id);
     const lineage = screen.getByRole('complementary', { name: 'Lineage' });
     expect(within(lineage).getByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
-    for (const name of ['Author', 'Evidence', 'Time', 'Replacement']) {
+    for (const name of ['Author', 'Evidence', 'Time', 'Replacement', 'Cited by']) {
       expect(within(lineage).getByRole('heading', { name })).toBeInTheDocument();
     }
     await waitFor(() => {
@@ -147,11 +147,41 @@ describe('the inspector', () => {
     expect(params(router).get('line')).toBe('0f1e2d3c4b5a');
     await user.keyboard('{Home}');
     expect(params(router).get('line')).toBe('d7e2abc9b87a');
+    // A click selects the line and gives the list the focus, so its keys work next.
+    screen.getByRole('slider', { name: 'View the brain as of' }).focus();
     await user.click(within(list).getAllByRole('option')[2] as HTMLElement);
     expect(params(router).get('line')).toBe('a1b2c3d4e5f6');
+    expect(list).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(params(router).get('line')).toBe('7eb7bae91f7a');
   });
 
-  it('clears the selection on Escape', async () => {
+  it('goes to the last line on Up or k with nothing selected, and the first on Down or j', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(server(), HREF);
+    const list = await listbox();
+    list.focus();
+    await user.keyboard('{ArrowUp}');
+    expect(params(router).get('line')).toBe('0f1e2d3c4b5a');
+    await user.keyboard('{Escape}');
+    await user.keyboard('{ArrowDown}');
+    expect(params(router).get('line')).toBe('d7e2abc9b87a');
+  });
+
+  it('keeps each line in the history, so Back returns to the last one', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(server(), `${HREF}&line=d7e2abc9b87a`);
+    await listbox();
+    await user.keyboard('jj');
+    expect(params(router).get('line')).toBe('a1b2c3d4e5f6');
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(params(router).get('line')).toBe('7eb7bae91f7a');
+    expect(await screen.findByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
+  });
+
+  it('clears the selection on Escape, from the list or anywhere on the page', async () => {
     const user = userEvent.setup();
     const router = renderApp(server(), `${HREF}&line=d7e2abc9b87a`);
     const list = await listbox();
@@ -159,6 +189,21 @@ describe('the inspector', () => {
     await user.keyboard('{Escape}');
     expect(params(router).get('line')).toBeNull();
     expect(list).not.toHaveAttribute('aria-activedescendant');
+    // With the focus on an action or the slider, Escape still clears it.
+    await user.keyboard('j');
+    expect(params(router).get('line')).toBe('d7e2abc9b87a');
+    screen.getByRole('button', { name: /^Correct/ }).focus();
+    await user.keyboard('{Escape}');
+    expect(params(router).get('line')).toBeNull();
+    await user.keyboard('j');
+    screen.getByRole('slider', { name: 'View the brain as of' }).focus();
+    await user.keyboard('{Escape}');
+    expect(params(router).get('line')).toBeNull();
+    // Typing in the date field keeps Escape for the field.
+    await user.keyboard('j');
+    screen.getByLabelText('As of date').focus();
+    await user.keyboard('{Escape}');
+    expect(params(router).get('line')).toBe('d7e2abc9b87a');
   });
 
   it('puts the vault and path into the address once the note is found by its title', async () => {
@@ -171,6 +216,12 @@ describe('the inspector', () => {
     expect(params(router).get('note')).toBe(NOTE);
     expect(params(router).get('line')).toBe('d7e2abc9b87a');
     expect(client.calls[0]?.args).toEqual({ note: 'Refund window', verbosity: 'detailed' });
+    // The same note, named by its path: not a new view, and not read again.
+    const list = await listbox();
+    expect(screen.queryByText('Loading the note')).not.toBeInTheDocument();
+    expect(within(list).getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true');
+    // One read of the note (the lineage reads its replacement chain on its own).
+    expect(client.calls.filter((c) => c.tool === 'read' && !c.args['lines'])).toHaveLength(1);
   });
 
   it('labels the replacement Supersede on an inferred line and Correct otherwise', async () => {
@@ -255,7 +306,8 @@ describe('the inspector', () => {
       screen.getByText(
         (_, el) =>
           el?.getAttribute('role') === 'status' &&
-          /Viewing lines valid on 2026-11-15\. Writes are off\./.test(el.textContent),
+          el.textContent ===
+            'Viewing lines valid on 2026-11-15. Edges are current. Writes are off.Return to Now',
       ),
     ).toBeInTheDocument();
     const correct = screen.getByRole('button', { name: /^Correct/ });
@@ -274,6 +326,39 @@ describe('the inspector', () => {
     );
   });
 
+  it('refuses an as_of that is not a date, and keeps showing Now', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(server(), `${HREF}&as_of=main`);
+    const list = await listbox();
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('as_of: “main” is not a date.');
+    expect(alert).toHaveTextContent('invalid_argument');
+    // Every line, as at Now, and no banner of a past day.
+    expect(within(list).getAllByRole('option')).toHaveLength(5);
+    expect(screen.queryByText(/Viewing lines valid on/)).not.toBeInTheDocument();
+    await user.click(within(alert).getByRole('button', { name: 'Return to Now' }));
+    expect(params(router).get('as_of')).toBeNull();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the last good date when as_of turns invalid', async () => {
+    const router = renderApp(server(), `${HREF}&as_of=2026-11-15`);
+    const list = await listbox();
+    await act(async () => {
+      await router.navigate(`${HREF}&as_of=2026-02-30`);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('“2026-02-30” is not a date');
+    expect(within(list).getAllByRole('option')).toHaveLength(3);
+    expect(screen.getByText(/Viewing lines valid on/)).toHaveTextContent('2026-11-15');
+  });
+
+  it('takes an RFC 3339 time for as_of', async () => {
+    renderApp(server(), `${HREF}&as_of=2026-11-15T09:30:00Z`);
+    const list = await listbox();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(list).getAllByRole('option')).toHaveLength(3);
+  });
+
   it('steps the time-travel slider through the note’s dates', async () => {
     const router = renderApp(server(), HREF);
     await listbox();
@@ -281,8 +366,8 @@ describe('the inspector', () => {
     // Ticks: the dates lines start or stop holding, oldest first; the last step is Now.
     expect(slider).toHaveAttribute('max', '3');
     expect(slider).toHaveValue('3');
-    // The browser's own Left, Right, Home and End move the native slider; each step
-    // arrives as a change.
+    // The browser's own Left, Right, Home and End move the native slider, and each step
+    // arrives as a change event; jsdom has no slider keys, so the change is sent here.
     fireEvent.change(slider, { target: { value: '2' } });
     expect(params(router).get('as_of')).toBe('2026-11-28');
     fireEvent.change(await screen.findByRole('slider', { name: 'View the brain as of' }), {
@@ -369,6 +454,61 @@ describe('the inspector', () => {
     ]);
   });
 
+  it('reads on to the end of a long note unless stopped', async () => {
+    const span = (from: number): ReadResult => ({
+      loc: { vault: VAULT, note: NOTE, checksum: CHECKSUM, lines: [from, from] },
+      text: from === 1 ? '# Refund window\n' : 'x\n',
+      truncated: from < 12,
+      ...(from < 12 ? { next: [from + 1, from + 1] as [number, number] } : {}),
+      lines: [],
+    });
+    // Twelve spans, past any fixed count: all are read with no question asked.
+    const all = server({ read: (args) => span((args['lines'] as number[] | undefined)?.[0] ?? 1) });
+    renderApp(all, HREF);
+    await waitFor(() => {
+      expect(all.calls.filter((c) => c.tool === 'read')).toHaveLength(12);
+    });
+    expect(screen.queryByRole('button', { name: 'Load the rest' })).not.toBeInTheDocument();
+  });
+
+  it('stops reading a long note on Stop, and Load the rest reads on', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    let held = false;
+    const client = server({
+      read: (args) => {
+        const from = (args['lines'] as number[] | undefined)?.[0] ?? 1;
+        const answer: ReadResult = {
+          loc: { vault: VAULT, note: NOTE, checksum: CHECKSUM, lines: [from, from] },
+          text: from === 1 ? '# Refund window\n' : 'x\n',
+          truncated: from < 3,
+          ...(from < 3 ? { next: [from + 1, from + 1] as [number, number] } : {}),
+          lines: [],
+        };
+        // The second span, the first time it is asked for, waits until released.
+        if (from !== 2 || held) return answer;
+        held = true;
+        return new Promise((resolve) => (release = () => resolve(answer)));
+      },
+    });
+    renderApp(client, HREF);
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    act(() => {
+      release();
+    });
+    expect(await screen.findByText('The note goes on from line 2.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Load the rest' }));
+    await waitFor(() => {
+      expect(client.calls.filter((c) => c.tool === 'read').map((c) => c.args['lines'])).toEqual([
+        undefined,
+        [2, 2],
+        [2, 2],
+        [3, 3],
+      ]);
+    });
+    expect(screen.queryByRole('button', { name: 'Load the rest' })).not.toBeInTheDocument();
+  });
+
   it('opens the composer for the selected line with c, and Escape gives focus back', async () => {
     const user = userEvent.setup();
     const router = renderApp(server(), `${HREF}&line=7eb7bae91f7a`);
@@ -430,6 +570,10 @@ describe('the inspector', () => {
     await user.keyboard('?');
     const map = await screen.findByRole('dialog', { name: 'Keyboard map' });
     expect(within(map).getByText('Inspector: next or previous line')).toBeInTheDocument();
+    expect(
+      within(map).getAllByText('Inspector: correct or supersede the selected line'),
+    ).toHaveLength(2);
     expect(within(map).getByText('Inspector: endorse the selected line')).toBeInTheDocument();
+    expect(within(map).getByText('Inspector: new observation on this note')).toBeInTheDocument();
   });
 });

@@ -84,13 +84,19 @@ async function tick(seconds: number) {
   }
 }
 
-function setup(indexAfter: number) {
+function setup(indexAfter: number, readMs = 0) {
   let reads = 0;
-  const client = scriptedClient((tool) => {
+  const at: number[] = [];
+  const client = scriptedClient((tool, args) => {
     if (tool === 'links') return { more: false, edges: [] };
+    // The replacement chain of the selected line reads on its own; only note reads count.
+    if (args['lines']) return NOTE_READ;
     reads += 1;
+    at.push(Date.now());
     // The first read, then `indexAfter` re-reads that do not have the line yet.
-    return reads > 1 + indexAfter ? INDEXED : NOTE_READ;
+    const answer = reads > 1 + indexAfter ? INDEXED : NOTE_READ;
+    if (readMs === 0 || reads === 1) return answer;
+    return new Promise((resolve) => setTimeout(() => resolve(answer), readMs));
   });
   const withSession = Object.assign(client, { session: () => Promise.resolve(SESSION_ADA) });
   const router = createMemoryRouter(ROUTES, {
@@ -105,7 +111,7 @@ function setup(indexAfter: number) {
       </SessionProvider>
     </ThemeProvider>,
   );
-  return { client, router, reads: () => reads };
+  return { client, router, reads: () => reads, at };
 }
 
 describe('after an append', () => {
@@ -137,6 +143,8 @@ describe('after an append', () => {
     expect(list).toHaveFocus();
     expect(list).toHaveAttribute('aria-activedescendant', option?.id);
     expect(option).toHaveTextContent('Refunds go through the new path');
+    // One selected option: the provisional row, not the line it replaces (spec 11).
+    expect(within(list).getAllByRole('option', { selected: true })).toEqual([option]);
     expect(screen.getByText('Superseded (indexing…)')).toBeInTheDocument();
     expect(screen.getByText('Appended 1 line to Refund window.')).toBeInTheDocument();
     expect(new URLSearchParams(router.state.location.search).get('compose')).toBeNull();
@@ -149,6 +157,23 @@ describe('after an append', () => {
     expect(screen.queryByText('Superseded (indexing…)')).not.toBeInTheDocument();
     expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
     expect(within(list).getAllByRole('option')).toHaveLength(6);
+    expect(within(list).getAllByRole('option', { selected: true })).toHaveLength(1);
+  });
+
+  it('re-reads a second after each read settles, and lets a slow read finish', async () => {
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    // Each re-read takes 2.5 seconds; the index lists the line on the second one.
+    const { reads, at } = setup(1, 2500);
+    await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    await user.click(screen.getByRole('button', { name: /^Supersede/ }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Append' }));
+    await screen.findByText('Appended (indexing…)');
+    await tick(8);
+    // Never a read over one in flight: each starts at least 2.5 s + 1 s after the last.
+    expect(reads()).toBe(3);
+    const gaps = at.slice(2).map((t, i) => t - (at[i + 1] ?? 0));
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(3500);
+    expect(screen.queryByText('Appended (indexing…)')).not.toBeInTheDocument();
   });
 
   it('keeps the pending mark after 15 seconds and offers Retry', async () => {
@@ -167,5 +192,9 @@ describe('after an append', () => {
     expect(reads()).toBe(settled);
     await user.click(retry);
     expect(reads()).toBeGreaterThan(settled);
+    // And it waits again, re-reading each second.
+    const retried = reads();
+    await tick(3);
+    expect(reads()).toBeGreaterThanOrEqual(retried + 2);
   });
 });

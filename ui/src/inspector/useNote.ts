@@ -9,9 +9,6 @@ import type { ApiError } from '../api/client';
 import type { ReadArgs, ReadResult } from '../api/generated';
 import { useApi } from '../app/session-context';
 
-/** Spans read one after another before the inspector asks whether to go on. */
-export const AUTO_SPANS = 8;
-
 /**
  * The note to read. `read` takes no `as_of` for a note: the inspector reads it whole
  * and shows the lines valid on a past date itself (spec 8.1, valid time).
@@ -29,7 +26,9 @@ export interface NoteQuery {
   loading: boolean;
   /** More spans are being read. */
   continuing: boolean;
-  /** The note has more lines than were read, and reading stopped. */
+  /** A read is in flight (the first span, a next span, or a reload). */
+  busy: boolean;
+  /** The note has more lines than were read, and the person stopped reading. */
   paused: { next: [number, number] } | undefined;
   /** Reads the rest of a paused note. */
   resume: () => void;
@@ -52,7 +51,6 @@ export function useNote(target: NoteTarget): NoteQuery {
   const api = useApi();
   const key = JSON.stringify([target.note, target.vault ?? null]);
   const [generation, setGeneration] = useState(0);
-  const [allowance, setAllowance] = useState(AUTO_SPANS);
   // What is shown: the last complete (or stopped) read of this key.
   const [shown, setShown] = useState<{ key: string; reads: ReadResult[] } | null>(null);
   // The read in progress.
@@ -73,7 +71,6 @@ export function useNote(target: NoteTarget): NoteQuery {
     (last === undefined || (last.truncated && last.next !== undefined));
   const nextLines = last?.truncated ? last.next : undefined;
   const spans = current?.reads.length ?? 0;
-  const mayContinue = spans < allowance;
 
   // Start a run for a new key or a reload.
   if (current === null && (run?.key !== key || run.generation !== generation)) {
@@ -81,7 +78,7 @@ export function useNote(target: NoteTarget): NoteQuery {
   }
 
   useEffect(() => {
-    if (!wantsMore || !mayContinue) return;
+    if (!wantsMore) return;
     const controller = new AbortController();
     const parsed = JSON.parse(key) as [string, string | null];
     const request = argsFor(
@@ -110,22 +107,21 @@ export function useNote(target: NoteTarget): NoteQuery {
     };
     // `nextLines` and `current` follow from `spans`, `key` and `generation`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, key, generation, spans, wantsMore, mayContinue]);
+  }, [api, key, generation, spans, wantsMore]);
 
   // A finished or stopped run becomes what is shown.
-  const settled = current !== null && current.reads.length > 0 && (current.done || !mayContinue);
+  const settled = current !== null && current.reads.length > 0 && current.done;
   if (settled && (shown?.key !== key || shown.reads !== current.reads)) {
     setShown({ key, reads: current.reads });
   }
 
   const resume = useCallback(() => {
-    setAllowance((a) => a + AUTO_SPANS);
+    setRun((r) => (r ? { ...r, done: false } : r));
   }, []);
   const stop = useCallback(() => {
     setRun((r) => (r ? { ...r, done: true } : r));
   }, []);
   const reload = useCallback(() => {
-    setAllowance(AUTO_SPANS);
     setGeneration((g) => g + 1);
   }, []);
 
@@ -138,15 +134,10 @@ export function useNote(target: NoteTarget): NoteQuery {
     reads,
     error: current?.error,
     loading: reads.length === 0 && current?.error === undefined,
-    continuing: wantsMore && mayContinue && spans > 0,
-    paused:
-      stoppedEarly && (current.done || !mayContinue) && last.next ? { next: last.next } : undefined,
-    resume: () => {
-      if (current?.done) {
-        setRun((r) => (r ? { ...r, done: false } : r));
-      }
-      resume();
-    },
+    continuing: wantsMore && spans > 0,
+    busy: wantsMore,
+    paused: stoppedEarly && current.done && last.next ? { next: last.next } : undefined,
+    resume,
     stop,
     reload,
   };

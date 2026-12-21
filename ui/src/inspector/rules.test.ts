@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { LINES } from '../provenance/testing';
 import { SESSION } from '../test/fixtures';
 import { REASON_AS_OF, REASON_READ_ONLY, isSinglePerson, writeGate } from './gate';
-import { noteTicks, tickIndex } from './ticks';
+import { dayOf, isAsOf, noteTicks, tickIndex } from './ticks';
 
 const person = {
   ...SESSION,
@@ -79,5 +79,30 @@ describe('the time-travel ticks', () => {
     expect(tickIndex(ticks, '2026-02-15')).toBe(1);
     expect(tickIndex(ticks, '2026-03-01T10:00:00Z')).toBe(2);
     expect(tickIndex(ticks, '2025-01-01')).toBe(0);
+  });
+
+  it('name a year or a month date by its first day', () => {
+    expect(dayOf('2026')).toBe('2026-01-01');
+    expect(dayOf('2026-06')).toBe('2026-06-01');
+    expect(dayOf('2026-06-10')).toBe('2026-06-10');
+    expect(dayOf('2026-13')).toBeUndefined();
+    const line = LINES[0];
+    if (!line) throw new Error('no line');
+    expect(
+      noteTicks([{ ...line, date: '2025', valid: { from: '2026-06', to: '2026-07-27' } }]),
+    ).toEqual(['2025-01-01', '2026-06-01', '2026-07-27']);
+  });
+});
+
+describe('the as_of the inspector takes (spec 2)', () => {
+  it('is a real day or an RFC 3339 time, nothing else', () => {
+    expect(isAsOf('2026-11-15')).toBe(true);
+    expect(isAsOf('2026-11-15T09:30:00Z')).toBe(true);
+    expect(isAsOf('2026-11-15T09:30:00.250+02:00')).toBe(true);
+    expect(isAsOf('2026-02-30')).toBe(false);
+    expect(isAsOf('2026-11')).toBe(false);
+    expect(isAsOf('main')).toBe(false);
+    expect(isAsOf('a1b2c3d')).toBe(false);
+    expect(isAsOf('2026-11-15 09:30')).toBe(false);
   });
 });

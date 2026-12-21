@@ -39,7 +39,7 @@ export function AsOfBar({
       aria-label="Time travel"
       className="sticky bottom-2 z-10 mt-6 flex h-12 items-center gap-4 rounded-lg border border-line bg-surface px-4 shadow-md"
     >
-      <span className="w-24 shrink-0 text-md font-medium text-fg tabular-nums">
+      <span className="hidden w-24 shrink-0 text-md font-medium text-fg tabular-nums sm:inline">
         {asOf ?? 'Now'}
       </span>
       <input
@@ -60,9 +60,9 @@ export function AsOfBar({
       <input
         id={dateId}
         type="date"
-        value={asOf && DATE.test(asOf) ? asOf : ''}
+        value={asOf ? asOf.slice(0, 10) : ''}
         onChange={typed}
-        className="hidden h-8 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg tabular-nums sm:block"
+        className="h-8 shrink-0 rounded-md border border-line-control bg-surface-2 px-2 text-md text-fg tabular-nums"
       />
       <Button
         variant={asOf ? 'primary' : 'secondary'}

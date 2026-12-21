@@ -1,3 +1,4 @@
+import { useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import { InspectorIcon } from '../components/icons';
@@ -20,6 +21,18 @@ export default function InspectorPage() {
   const note = params.get('note');
   const vault = params.get('vault') ?? undefined;
   const asOf = params.get('as_of') ?? undefined;
+
+  // A new note is a new view: selection and pending writes start over. The address
+  // naming the same note by its vault and path once it is found (by its title, say) is
+  // not a new note, and neither is a new date: the note is read once.
+  const asked = JSON.stringify([vault ?? null, note]);
+  const [view, setView] = useState({ id: 0, asked, resolved: '' });
+  if (asked !== view.asked && asked !== view.resolved) {
+    setView({ id: view.id + 1, asked, resolved: '' });
+  }
+  const resolved = useCallback((vaultId: string, path: string) => {
+    setView((v) => ({ ...v, resolved: JSON.stringify([vaultId, path]) }));
+  }, []);
 
   if (anchor) {
     return (
@@ -58,14 +71,7 @@ export default function InspectorPage() {
 
   return (
     <Page title="Inspector" description={DESCRIPTION} wide>
-      {/* A new note is a new view: selection and pending writes start over. A new date is
-          not: the note is read once, and the lines valid on the date are shown. */}
-      <NoteInspector
-        key={JSON.stringify([vault ?? null, note])}
-        note={note}
-        vault={vault}
-        asOf={asOf}
-      />
+      <NoteInspector key={view.id} note={note} vault={vault} asOf={asOf} onResolved={resolved} />
     </Page>
   );
 }

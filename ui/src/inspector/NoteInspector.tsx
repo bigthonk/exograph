@@ -10,6 +10,7 @@ import { Button } from '../components/Button';
 import { Kbd } from '../components/Kbd';
 import { EmptyState, ErrorState, LoadingState } from '../components/states';
 import { InspectorIcon, LockIcon } from '../components/icons';
+import { useKeyboard } from '../keyboard/context';
 import { useCharacterKeys } from '../keyboard/useCharacterKeys';
 import {
   LineagePanel,
@@ -29,7 +30,7 @@ import { ComposerHost } from './ComposerHost';
 import { writeGate, type WriteGate } from './gate';
 import { optionId, provisionalId, type ProvisionalRow } from './ids';
 import { LineList } from './LineList';
-import { noteTicks } from './ticks';
+import { isAsOf, noteTicks } from './ticks';
 import { useNote } from './useNote';
 
 /** How long the page waits for the index to list an appended line (spec 8.4). */
@@ -45,6 +46,18 @@ interface Pending {
   replaced: string | undefined;
   text: string[] | undefined;
   timedOut: boolean;
+}
+
+/** Not text entry: a slider, a button or a checkbox does not take Escape for itself. */
+const NOT_TYPED = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color']);
+
+/** Whether a key event's target is something being typed into. */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') {
+    return true;
+  }
+  return target instanceof HTMLInputElement && !NOT_TYPED.has(target.type);
 }
 
 function isNoteLoc(loc: Loc): loc is NoteLoc {
@@ -105,19 +118,35 @@ function GateReason({ gate, id }: { gate: WriteGate; id: string }) {
 export function NoteInspector({
   note: notePath,
   vault,
-  asOf,
+  asOf: asOfParam,
+  onResolved,
 }: {
   note: string;
   vault: string | undefined;
+  /** `as_of` as the address has it, valid or not. */
   asOf: string | undefined;
+  /** The note was found: its vault and path, which the address is about to name. */
+  onResolved: (vault: string, path: string) => void;
 }) {
   const session = useReadySession();
+  const { overlayOpen } = useKeyboard();
   const [params, setParams] = useSearchParams();
   const lineParam = params.get('line') ?? undefined;
   const composeParam = params.get('compose');
   const compose: ComposeKind | undefined = isComposeKind(composeParam) ? composeParam : undefined;
 
-  const query = useNote({ note: notePath, vault });
+  // `as_of` is a day or an RFC 3339 time (spec 2). Anything else is refused, and the
+  // last good date (or Now) stays shown (spec 8.1, 9).
+  const asOfOk = asOfParam === undefined || isAsOf(asOfParam);
+  const [lastGood, setLastGood] = useState(asOfOk ? asOfParam : undefined);
+  if (asOfOk && asOfParam !== lastGood) setLastGood(asOfParam);
+  const asOf = asOfOk ? asOfParam : lastGood;
+  const badAsOf = asOfOk ? undefined : asOfParam;
+
+  // The note this view reads: as first asked, by title or path. The address may name it
+  // by its vault and path once found; that is the same note, read once.
+  const [target] = useState({ note: notePath, vault });
+  const query = useNote(target);
   const note = useMemo(() => buildNote(query.reads), [query.reads]);
   const allRows = useMemo(() => note?.rows ?? [], [note]);
   // At a past date, the lines valid on it; relations are current (spec 8.1).
@@ -155,6 +184,7 @@ export function NoteInspector({
   const knownPath = note?.path;
   useEffect(() => {
     if (!knownVault || !knownPath || (vault === knownVault && notePath === knownPath)) return;
+    onResolved(knownVault, knownPath);
     setParams(
       (current) => {
         const next = new URLSearchParams(current);
@@ -164,7 +194,7 @@ export function NoteInspector({
       },
       { replace: true },
     );
-  }, [knownVault, knownPath, vault, notePath, setParams]);
+  }, [knownVault, knownPath, vault, notePath, setParams, onResolved]);
 
   // ---- selection ----
   const [selectedNumber, setSelectedNumber] = useState<number | undefined>(undefined);
@@ -195,10 +225,11 @@ export function NoteInspector({
       if (!row) return;
       setSelectedNumber(number);
       setActiveProvisional(undefined);
+      // A new line is a new entry in the history, so Back returns to the last one (spec 2).
       update((next) => {
         if (row.line.loc.line_id) next.set('line', row.line.loc.line_id);
         else next.delete('line');
-      }, true);
+      });
       document.getElementById(optionId(number))?.scrollIntoView({ block: 'nearest' });
     },
     [observations, update],
@@ -242,6 +273,14 @@ export function NoteInspector({
         }
       : undefined;
 
+  const clearSelection = useCallback(() => {
+    setSelectedNumber(undefined);
+    setActiveProvisional(undefined);
+    update((next) => {
+      next.delete('line');
+    });
+  }, [update]);
+
   const closeComposer = useCallback(() => {
     update((next) => {
       next.delete('compose');
@@ -275,31 +314,47 @@ export function NoteInspector({
           o.line.loc.line_id === pending.replaced &&
           (o.line.superseded_by ?? []).some((s) => s.line_id && pending.ids.includes(s.line_id)),
       ));
+  // Once caught up, the new line is selected; the address names it after render, as a
+  // router update may not happen during one.
+  const [lineToName, setLineToName] = useState<string | undefined>(undefined);
   if (pending && caughtUp) {
     setPending(undefined);
+    setActiveProvisional(undefined);
     const first = observations.find((o) => o.line.loc.line_id === pending.ids[0]);
     if (first) {
       setSelectedNumber(first.number);
-      setActiveProvisional(undefined);
-      update((next) => {
-        if (first.line.loc.line_id) next.set('line', first.line.loc.line_id);
-      }, true);
+      setLineToName(first.line.loc.line_id);
     }
   }
+  const named = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!lineToName || named.current === lineToName) return;
+    named.current = lineToName;
+    update((next) => {
+      next.set('line', lineToName);
+    }, true);
+  }, [lineToName, update]);
 
+  // While waiting, re-read a second after each read settles, never over one in flight,
+  // for at most 15 seconds (spec 8.4, 12).
   const waiting = pending !== undefined && !pending.timedOut;
-  const { reload } = query;
+  const { reload, busy } = query;
+  useEffect(() => {
+    if (!waiting || busy) return;
+    const poll = window.setTimeout(reload, INDEX_POLL_MS);
+    return () => {
+      window.clearTimeout(poll);
+    };
+  }, [waiting, busy, reload]);
   useEffect(() => {
     if (!waiting) return;
-    const poll = window.setInterval(reload, INDEX_POLL_MS);
     const stop = window.setTimeout(() => {
       setPending((p) => (p ? { ...p, timedOut: true } : p));
     }, INDEX_WAIT_MS);
     return () => {
-      window.clearInterval(poll);
       window.clearTimeout(stop);
     };
-  }, [waiting, reload]);
+  }, [waiting]);
 
   // After an append, the provisional row takes the focus (spec 7).
   useEffect(() => {
@@ -308,11 +363,13 @@ export function NoteInspector({
     document.getElementById(provisionalId(activeProvisional))?.scrollIntoView({ block: 'nearest' });
   }, [activeProvisional]);
 
-  const provisional: ProvisionalRow[] = pending
-    ? pending.ids
-        .map((id, i) => ({ line_id: id, text: pending.text?.[i] }))
-        .filter((p) => !listedIds.has(p.line_id))
-    : [];
+  // A provisional row is a line written now; a past day does not show it (spec 8.1).
+  const provisional: ProvisionalRow[] =
+    pending && !asOf
+      ? pending.ids
+          .map((id, i) => ({ line_id: id, text: pending.text?.[i] }))
+          .filter((p) => !listedIds.has(p.line_id))
+      : [];
   const supersedingFor = new Set(pending?.replaced ? [pending.replaced] : []);
 
   // ---- keys (spec 6) ----
@@ -341,6 +398,23 @@ export function NoteInspector({
         },
   );
 
+  // Escape clears the selection wherever the focus is on the page, when no dialog is open
+  // and nothing is being typed into (spec 6). The list handles it first when focused.
+  const hasSelection = selected !== undefined || activeProvisional !== undefined;
+  useEffect(() => {
+    if (overlayOpen || compose || !hasSelection) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (isTyping(event.target)) return;
+      event.preventDefault();
+      clearSelection();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [overlayOpen, compose, hasSelection, clearSelection]);
+
   // The scrubber never covers a focused control (spec 7).
   useEffect(() => {
     const main = document.getElementById('main');
@@ -367,23 +441,43 @@ export function NoteInspector({
     </div>
   );
 
+  const badDate = badAsOf ? (
+    <div
+      role="alert"
+      className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-danger bg-danger-soft px-4 py-3 text-md"
+    >
+      <span className="min-w-0 break-words text-fg">
+        as_of: “{badAsOf}” is not a date. Use a day (YYYY-MM-DD) or an RFC 3339 time.
+        <code className="ml-2 rounded-sm bg-surface px-1 text-mono text-fg-muted">
+          invalid_argument
+        </code>
+      </span>
+      <Button variant="secondary" className="h-8" onClick={() => setAsOf(undefined)}>
+        Return to Now
+      </Button>
+    </div>
+  ) : null;
+  // The bar is always there (spec 4); without the note's dates it has no ticks yet.
+  const bar = <AsOfBar ticks={ticks} asOf={asOf} onChange={setAsOf} />;
+
   if (query.error && query.reads.length === 0) {
     return (
-      <>
-        <NoteError
-          error={query.error}
-          asOf={asOf}
-          onRetry={query.reload}
-          onNow={() => setAsOf(undefined)}
-        />
+      <div className="flex flex-col">
+        {badDate}
+        <NoteError error={query.error} asOf={asOf} onRetry={query.reload} />
+        {bar}
         {live}
-      </>
+      </div>
     );
   }
   if (!note) {
     return (
-      <div className="rounded-lg border border-line bg-surface p-6">
-        <LoadingState label="Loading the note" lines={6} />
+      <div className="flex flex-col">
+        {badDate}
+        <div className="rounded-lg border border-line bg-surface p-6">
+          <LoadingState label="Loading the note" lines={6} />
+        </div>
+        {bar}
       </div>
     );
   }
@@ -399,14 +493,15 @@ export function NoteInspector({
 
   return (
     <div className="flex flex-col">
+      {badDate}
       {asOf ? (
         <div
           role="status"
           className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning bg-warning-soft px-4 py-3 text-md text-fg"
         >
           <span>
-            Viewing lines valid on <span className="font-medium tabular-nums">{asOf}</span>. Writes
-            are off.
+            Viewing lines valid on <span className="font-medium tabular-nums">{asOf}</span>. Edges
+            are current. Writes are off.
           </span>
           <Button variant="secondary" className="h-8" onClick={() => setAsOf(undefined)}>
             Return to Now
@@ -487,12 +582,7 @@ export function NoteInspector({
               </EmptyState>
             ) : (
               <LineList
-                onClear={() => {
-                  setSelectedNumber(undefined);
-                  update((next) => {
-                    next.delete('line');
-                  }, true);
-                }}
+                onClear={clearSelection}
                 listRef={listRef}
                 title={note.title}
                 rows={rows}
@@ -608,7 +698,7 @@ export function NoteInspector({
         </aside>
       </div>
 
-      <AsOfBar ticks={ticks} asOf={asOf} onChange={setAsOf} />
+      {bar}
 
       {request ? (
         <ComposerHost request={request} onDone={appended} onCancel={closeComposer} />
@@ -624,12 +714,10 @@ function NoteError({
   error,
   asOf,
   onRetry,
-  onNow,
 }: {
   error: NonNullable<ReturnType<typeof useNote>['error']>;
   asOf: string | undefined;
   onRetry: () => void;
-  onNow: () => void;
 }) {
   if (error.code === 'not_found') {
     return (
@@ -676,18 +764,6 @@ function NoteError({
           ))}
         </ul>
       </section>
-    );
-  }
-  if (error.code === 'invalid_argument' && asOf) {
-    return (
-      <div className="flex flex-col gap-3">
-        <ErrorState error={error} />
-        <div>
-          <Button variant="secondary" onClick={onNow}>
-            Return to Now
-          </Button>
-        </div>
-      </div>
     );
   }
   const retry =

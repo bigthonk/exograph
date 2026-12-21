@@ -5,7 +5,9 @@
 // and says that appending from the inspector is not available yet.
 //
 // The compose stream replaces `Composer` below with its own component (ComposerProps),
-// and nothing else in the inspector changes.
+// and nothing else in the inspector changes. The Dialog keeps Tab inside and gives the
+// focus back on close; the frame's own keys (g chords, /, ?) go quiet behind it once the
+// keyboard layer's useOverlay, which the compose stream adds, is called here.
 
 import { useReadySession } from '../app/session-context';
 import { Button } from '../components/Button';

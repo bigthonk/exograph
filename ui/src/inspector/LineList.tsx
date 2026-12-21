@@ -64,8 +64,10 @@ export function LineList({
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const at = selected === undefined ? -1 : selectable.indexOf(selected);
     let target: number | undefined;
+    // With nothing selected, Down goes to the first line and Up to the last, as j and k.
     if (event.key === 'ArrowDown') target = selectable[Math.min(at + 1, selectable.length - 1)];
-    else if (event.key === 'ArrowUp') target = selectable[at <= 0 ? 0 : at - 1];
+    else if (event.key === 'ArrowUp')
+      target = selectable[at < 0 ? selectable.length - 1 : Math.max(at - 1, 0)];
     else if (event.key === 'Home') target = selectable[0];
     else if (event.key === 'End') target = selectable[selectable.length - 1];
     else if (event.key === 'Escape' && selected !== undefined) {
@@ -100,10 +102,12 @@ export function LineList({
             key={row.number}
             id={optionId(row.number)}
             role="option"
-            aria-selected={row.number === selected}
+            aria-selected={row.number === selected && activeProvisional === undefined}
             data-line-id={row.line.loc.line_id}
             onClick={() => {
               onSelect(row.number);
+              // The list keeps the focus, so its keys work after a click.
+              listRef.current?.focus({ preventScroll: true });
             }}
             className={`relative cursor-pointer rounded-md border px-4 py-3 transition-colors duration-(--duration-fast) ${
               row.number === selected && activeProvisional === undefined
