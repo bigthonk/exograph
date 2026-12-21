@@ -1,0 +1,106 @@
+-- The meaning of a batch (src/run.rt's `RunBuilder`, src/index.rt's `Batch`): what it
+-- says of each document, and which keys it files the document under.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], ℕ, Bool, true, false, cond, eqb, ◌∷◌, ◌≡◌, ◌⊎◌
+from std.Option use Option, none, some
+from Rattle.exo_text_rt.specs.Index use In, InKeys, chars_keys
+from Rattle.exo_text_rt.specs.Text use FoldsChars
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from Rattle.std.specs.Collections.BTree use lookup, Ascends
+from Rattle.core.specs.Traits.Cmp use nat_cmp, list_cmp, is_eq
+from Rattle.exo_text_rt.specs.Run use RunData
+from Rattle.exo_text_rt.specs.Stack use posted_of
+
+-- What a `BTreeMap` with `u64` keys has at `d`, and the list one with byte-string keys
+-- has at `k` (none: empty).
+abbrev pub at_id : {V : Type 0} → List (ℕ × V) → ℕ → Option V
+at_id entries d = lookup (nat_cmp d) entries
+
+abbrev pub or_empty : Option (List ℕ) → List ℕ
+or_empty none = []
+or_empty (some l) = l
+
+abbrev pub posted_at : List (List ℕ × List ℕ) → List ℕ → List ℕ
+posted_at entries k = or_empty (lookup (list_cmp nat_cmp k) entries)
+
+-- What `state` has for a document added, removed.
+abbrev pub present : Option Bool
+present = some true
+
+abbrev pub gone : Option Bool
+gone = some false
+
+-- A builder's maps are sound: their keys ascend, and only present documents are posted.
+abbrev pub Sound : List (ℕ × Bool) → List (List ℕ × List ℕ) → Type 0
+Sound state posted = Ascends nat_cmp state × Ascends (list_cmp nat_cmp) posted
+  × ((k : List ℕ) (d : ℕ) → In d (posted_at posted k) → at_id state d ≡ present)
+
+-- Every document other than `d` has the same state, and is posted under the same keys,
+-- in both.
+abbrev pub Others : ℕ → List (ℕ × Bool) → List (List ℕ × List ℕ) → List (ℕ × Bool) → List (List ℕ × List ℕ) → Type 0
+Others d state posted state2 posted2 = (x : ℕ) → (x ≡ d → ⊥)
+  → (at_id state2 x ≡ at_id state x)
+    × ((k : List ℕ) → In x (posted_at posted2 k) → In x (posted_at posted k))
+    × ((k : List ℕ) → In x (posted_at posted k) → In x (posted_at posted2 k))
+
+-- After adding `d` with `content` to sound maps: they are sound, `d` is present, every
+-- other document keeps its state and keys, `content` is the UTF-8 of the characters
+-- `cs`, and `d` is posted under exactly the keys of the three-character windows of the
+-- folded characters `f` of `cs`. (Folding past ASCII is not specified, so `f` is only
+-- known to fold `cs`.)
+abbrev pub Added : ℕ → List ℕ → List (ℕ × Bool) → List (List ℕ × List ℕ) → List (ℕ × Bool) → List (List ℕ × List ℕ) → Type 0
+Added d content state posted state2 posted2 =
+  Sound state2 posted2 × Others d state posted state2 posted2 × (at_id state2 d ≡ present)
+  × (cs : List ℕ) × AreScalars cs × (content ≡ encode_all cs)
+  × (f : List ℕ) × FoldsChars cs f × AreScalars f
+  × ((k : List ℕ) → In d (posted_at posted2 k) → InKeys k (chars_keys f))
+  × ((k : List ℕ) → InKeys k (chars_keys f) → In d (posted_at posted2 k))
+
+-- After removing `d`: the maps are sound, `d` is removed and posted under no key, and
+-- every other document keeps its state and keys.
+abbrev pub Removed : ℕ → List (ℕ × Bool) → List (List ℕ × List ℕ) → List (ℕ × Bool) → List (List ℕ × List ℕ) → Type 0
+Removed d state posted state2 posted2 =
+  Sound state2 posted2 × Others d state posted state2 posted2 × (at_id state2 d ≡ gone)
+  × ((k : List ℕ) → In d (posted_at posted2 k) → ⊥)
+
+-- A run made of the maps: it lists the present documents and the removed ones, and under
+-- each key (as a reader finds it, `posted_of`) the documents posted under it.
+abbrev pub DataOf : List (ℕ × Bool) → List (List ℕ × List ℕ) → RunData → Type 0
+DataOf state posted run =
+  ((d : ℕ) → In d run.ids → at_id state d ≡ present)
+  × ((d : ℕ) → at_id state d ≡ present → In d run.ids)
+  × ((d : ℕ) → In d run.removed → at_id state d ≡ gone)
+  × ((d : ℕ) → at_id state d ≡ gone → In d run.removed)
+  × ((k : List ℕ) (d : ℕ) → In d (posted_of k run.entries) → In d (posted_at posted k))
+  × ((k : List ℕ) (d : ℕ) → In d (posted_at posted k) → In d (posted_of k run.entries))
+
+-- What a batch says of a document: nothing (`none`), present (`some true`) or removed
+-- (`some false`). `keyed d k`: the batch files `d` under `k`, which it means only while
+-- `d` is present.
+abbrev pub Says : Type 0
+Says = ℕ → Option Bool
+
+abbrev pub Keyed : Type 1
+Keyed = ℕ → List ℕ → Type 0
+
+-- A builder's `state` and `posted` maps hold the model `(says, keyed)`: their keys
+-- ascend, `state` has the state of each document, and a document is in the list posted
+-- under a key exactly when it is present and filed under that key.
+abbrev pub BuilderOf : List (ℕ × Bool) → List (List ℕ × List ℕ) → Says → Keyed → Type 0
+BuilderOf state posted says keyed =
+  Ascends nat_cmp state × Ascends (list_cmp nat_cmp) posted
+  × ((d : ℕ) → at_id state d ≡ says d)
+  × ((k : List ℕ) (d : ℕ) → In d (posted_at posted k) → (says d ≡ some true) × keyed d k)
+  × ((k : List ℕ) (d : ℕ) → says d ≡ some true → keyed d k → In d (posted_at posted k))
+
+-- `says` with document `d` now saying `v`.
+abbrev pub said : Says → ℕ → Option Bool → Says
+said says d v = λ x. cond (is_eq (nat_cmp x d)) v (says x)
+
+-- `d` starts afresh: no key.
+abbrev pub cleared : Keyed → ℕ → Keyed
+cleared keyed d = λ x k. (x ≡ d → ⊥) × keyed x k
+
+-- `d` has exactly the keys `P`, and every other document keeps its own.
+abbrev pub keyed_as : Keyed → ℕ → (List ℕ → Type 0) → Keyed
+keyed_as keyed d P = λ x k. ((x ≡ d) × P k) ⊎ ((x ≡ d → ⊥) × keyed x k)

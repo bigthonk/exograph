@@ -2,6 +2,7 @@
 
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Text.Utf8 use encode_all
+from std.Path use ap
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
     inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
@@ -29,6 +30,37 @@ Folds text folded = (chars : List ℕ) × (folds : List ℕ)
 -- A trigram key: three code points of 21 bits each, the first highest.
 abbrev pub tri_key : ℕ → ℕ → ℕ → ℕ
 tri_key a b c = a * 2 ^ 42 + b * 2 ^ 21 + c
+
+-- The keys of the three-character windows of a list of characters, in order: from the
+-- window that starts with `a` and `b`.
+abbrev pub tri_from : ℕ → ℕ → List ℕ → List ℕ
+tri_from _ _ [] = []
+tri_from a b (c ∷ rest) = tri_key a b c ∷ tri_from b c rest
+
+abbrev pub tri_list : List ℕ → List ℕ
+tri_list [] = []
+tri_list (_ ∷ []) = []
+tri_list (a ∷ b ∷ rest) = tri_from a b rest
+
+-- One more character adds the key of the last window.
+pub tri_from_snoc : (p q : ℕ) (g : List ℕ) (a b c : ℕ)
+    → tri_from p q ((g ++ [ a, b ]) ++ [ c ]) ≡ tri_from p q (g ++ [ a, b ]) ++ [ tri_key a b c ]
+tri_from_snoc p q [] a b c = refl
+tri_from_snoc p q (x ∷ g) a b c = ap (λ l. tri_key p q x ∷ l) (tri_from_snoc q x g a b c)
+
+pub tri_snoc : (g : List ℕ) (a b c : ℕ)
+    → tri_list ((g ++ [ a, b ]) ++ [ c ]) ≡ tri_list (g ++ [ a, b ]) ++ [ tri_key a b c ]
+tri_snoc [] a b c = refl
+tri_snoc (x ∷ []) a b c = refl
+tri_snoc (x ∷ y ∷ g) a b c = tri_from_snoc x y g a b c
+
+-- A character more on each side keeps `FoldsChars`.
+pub folds_snoc : (xs ys : List ℕ) (c d : ℕ) → FoldsChars xs ys → (c < 128 → d ≡ fold_ascii c)
+    → FoldsChars (xs ++ [ c ]) (ys ++ [ d ])
+folds_snoc [] [] c d h k = (k, tt)
+folds_snoc [] (_ ∷ _) c d h k = absurd h
+folds_snoc (_ ∷ _) [] c d h k = absurd h
+folds_snoc (x ∷ xs) (y ∷ ys) c d h k = (h.0, folds_snoc xs ys c d h.1 k)
 
 -- The number of line feeds (byte 10).
 abbrev pub newlines : List ℕ → ℕ

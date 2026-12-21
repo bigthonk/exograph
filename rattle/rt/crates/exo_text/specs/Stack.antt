@@ -5,8 +5,9 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use List, [], ℕ, Option, Some, drop, take, length, refl, cond, eqb, ◌+◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌
 from std.Path use ap, sym
 from Rattle.exo_text_rt.specs.Ids use id_list, uni, diff, ascending, skip, starts_with
-from Rattle.exo_text_rt.specs.Index use In, InKeys, bcase, asc_tail, asc_cons, asc_lt, uni_asc
-from RattleGenerated.Prelude use true, inl, inr
+from Rattle.exo_text_rt.specs.Index use In, InKeys, bcase, asc_tail, asc_cons, asc_lt, uni_asc, uni_in, uni_in_left, uni_in_right, skip_in
+from native.Bool use eqb-eq-true_iff
+from RattleGenerated.Prelude use true, false, inl, inr, ◌<◌
 from std.Path use subst
 from native.List use get_elem?
 from Rattle.exo_text_rt.specs.Run use RunData, Entry, Valid, Fits, TableOf, run_bytes, keys_of, bytes_lt
@@ -144,3 +145,113 @@ look_asc key found (d ∷ ds) a h =
       ] in
   look_asc key (cond (eqb (length (posted_of key d.entries)) 0) found
       (uni found (diff (posted_of key d.entries) (cover ds)))) ds na (λ i x g. h (suc i) x g)
+
+-- ---- A document that a run lists and no newer run names is found.
+
+pub starts_in : (x : ℕ) (s : List ℕ) → starts_with x s ≡ true → In x s
+starts_in x [] e = absurd (cc e)
+starts_in x (b ∷ bs) e = inl (sym ((eqb-eq-true_iff b x).0 e))
+
+-- `diff` keeps a member of the first list that the second lacks.
+pub diff_in : (d : ℕ) (xs bs : List ℕ) → In d xs → (In d bs → ⊥) → In d (diff xs bs)
+diff_in d [] bs h n = absurd h
+diff_in d (x ∷ xs) bs h n = elim (bcase (starts_with x (skip x bs))) [
+    inl e ↦
+      let z : diff (x ∷ xs) bs ≡ diff xs (skip x bs) = grind (e) in
+      elim h [
+        inl dx ↦ absurd (n (skip_in d x bs (subst (λ y. In y (skip x bs)) (sym dx) (starts_in x (skip x bs) e))))
+      | inr later ↦ subst (λ l. In d l) (sym z) (diff_in d xs (skip x bs) later (λ k. n (skip_in d x bs k)))
+      ]
+  | inr e ↦
+      let z : diff (x ∷ xs) bs ≡ x ∷ diff xs (skip x bs) = grind (e) in
+      elim h [
+        inl dx ↦ subst (λ l. In d l) (sym z) (inl dx)
+      | inr later ↦ subst (λ l. In d l) (sym z) (inr (diff_in d xs (skip x bs) later (λ k. n (skip_in d x bs k))))
+      ]
+  ]
+
+-- No run names `d`, so neither does their cover.
+pub not_in_cover : (d : ℕ) (ds : List RunData)
+    → ((i : ℕ) (x : RunData) → get_elem? ds i ≡ Some x → (In d x.ids → ⊥) × (In d x.removed → ⊥))
+    → In d (cover ds) → ⊥
+not_in_cover d [] h c = c
+not_in_cover d (x ∷ ds) h c = elim (uni_in d (cover ds) (uni x.ids x.removed) c) [
+    inl k ↦ not_in_cover d ds (λ i y g. h (suc i) y g) k
+  | inr k ↦ elim (uni_in d x.ids x.removed k) [
+      inl a ↦ (h 0 x refl).0 a
+    | inr b ↦ (h 0 x refl).1 b
+    ]
+  ]
+
+-- What a lookup has found stays found.
+pub look_keeps : (d : ℕ) (key found : List ℕ) (ds : List RunData) → In d found → In d (look key found ds)
+look_keeps d key found [] h = h
+look_keeps d key found (x ∷ ds) h =
+  look_keeps d key (cond (eqb (length (posted_of key x.entries)) 0) found
+      (uni found (diff (posted_of key x.entries) (cover ds)))) ds
+    (elim (bcase (eqb (length (posted_of key x.entries)) 0)) [
+      inl e ↦ subst (λ b. In d (cond b found (uni found (diff (posted_of key x.entries) (cover ds))))) (sym e) h
+    | inr e ↦ subst (λ b. In d (cond b found (uni found (diff (posted_of key x.entries) (cover ds))))) (sym e)
+        (uni_in_left d found (diff (posted_of key x.entries) (cover ds)) h)
+    ])
+
+-- Run `j` is `dj`, and no newer run names `d` (as an id or a tombstone).
+abbrev pub LastSaid : ℕ → List RunData → ℕ → RunData → Type 0
+LastSaid d datas j dj =
+  (get_elem? datas j ≡ Some dj)
+  × ((l : ℕ) (x : RunData) → j < l → get_elem? datas l ≡ Some x → (In d x.ids → ⊥) × (In d x.removed → ⊥))
+
+-- The runs after `j`, in `drop (j + 1)`, do not name `d`.
+newer_silent : (d : ℕ) (datas : List RunData) (j : ℕ) (dj : RunData) → LastSaid d datas j dj
+    → (i : ℕ) (x : RunData) → get_elem? (drop (j + 1) datas) i ≡ Some x → (In d x.ids → ⊥) × (In d x.removed → ⊥)
+newer_silent d [] j dj s i x g = absurd (cc g)
+newer_silent d (y ∷ ys) zero dj s i x g = s.1 (suc i) x (omega) g
+newer_silent d (y ∷ ys) (suc j) dj s i x g =
+  let n : suc j + 1 ≡ suc (j + 1) = omega in
+  let g2 : get_elem? (drop (j + 1) ys) i ≡ Some x = subst (λ k. get_elem? (drop k (y ∷ ys)) i ≡ Some x) n g in
+  newer_silent d ys j dj (s.0, λ l z lt gl. s.1 (suc l) z (omega (lt)) gl) i x g2
+
+pub live_of_last : (d : ℕ) (datas : List RunData) (j : ℕ) (dj : RunData) → LastSaid d datas j dj
+    → In d dj.ids → In d (live_of datas)
+live_of_last d [] j dj s h = absurd (cc s.0)
+live_of_last d (y ∷ ys) zero dj s h =
+  let yv : y ≡ dj = cc s.0 in
+  let silent = newer_silent d (y ∷ ys) zero dj s in
+  uni_in_right d (live_of ys) (diff y.ids (cover ys))
+    (diff_in d y.ids (cover ys) (subst (λ z. In d z.ids) (sym yv) h) (not_in_cover d ys silent))
+live_of_last d (y ∷ ys) (suc j) dj s h =
+  uni_in_left d (live_of ys) (diff y.ids (cover ys))
+    (live_of_last d ys j dj (s.0, λ l z lt gl. s.1 (suc l) z (omega (lt)) gl) h)
+
+empty_not_in : (d : ℕ) (l : List ℕ) → length l ≡ 0 → In d l → ⊥
+empty_not_in d [] e h = h
+empty_not_in d (x ∷ xs) e h = absurd (omega (e))
+
+pub look_last : (d : ℕ) (key found : List ℕ) (datas : List RunData) (j : ℕ) (dj : RunData)
+    → LastSaid d datas j dj → In d (posted_of key dj.entries) → In d (look key found datas)
+look_last d key found [] j dj s h = absurd (cc s.0)
+look_last d key found (y ∷ ys) zero dj s h =
+  let yv : y ≡ dj = cc s.0 in
+  let silent = newer_silent d (y ∷ ys) zero dj s in
+  let p = posted_of key y.entries in
+  let hp : In d p = subst (λ z. In d (posted_of key z.entries)) (sym yv) h in
+  let ne : eqb (length p) 0 ≡ false = elim (bcase (eqb (length p) 0)) [
+      inl e ↦ absurd (empty_not_in d p ((eqb-eq-true_iff (length p) 0).0 e) hp)
+    | inr e ↦ e
+    ] in
+  look_keeps d key (cond (eqb (length p) 0) found (uni found (diff p (cover ys)))) ys
+    (subst (λ b. In d (cond b found (uni found (diff p (cover ys))))) (sym ne)
+      (uni_in_right d found (diff p (cover ys)) (diff_in d p (cover ys) hp (not_in_cover d ys silent))))
+look_last d key found (y ∷ ys) (suc j) dj s h =
+  look_last d key (cond (eqb (length (posted_of key y.entries)) 0) found
+      (uni found (diff (posted_of key y.entries) (cover ys)))) ys j dj
+    (s.0, λ l z lt gl. s.1 (suc l) z (omega (lt)) gl) h
+
+-- A document that run `j` lists under each of `keys`, and that no newer run names, is
+-- covered: it is a document of the stack, and a lookup of each key finds it.
+pub covered_last : (d : ℕ) (keys : List (List ℕ)) (datas : List RunData) (j : ℕ) (dj : RunData)
+    → LastSaid d datas j dj → In d dj.ids
+    → ((key : List ℕ) → InKeys key keys → In d (posted_of key dj.entries))
+    → Covered d keys datas
+covered_last d keys datas j dj s h k =
+  (live_of_last d datas j dj s h, λ key ik. look_last d key [] datas j dj s (k key ik))

@@ -8,9 +8,9 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | Module | Written in | What the build checks |
 |---|---|---|
 | `ids` | plain Rattle | totality, no overflow or bad index, and the contracts below |
-| `run` | plain Rattle | every function `#[total]`, and the list and run round trips below |
+| `run` | plain Rattle | every function `#[total]`, the list and run round trips below, and `RunBuilder` against the batch model of `specs/Batch.antt` |
 | `fold` | plain Rattle | `#[total]`, and the fold on ASCII |
-| `keys` | plain Rattle | `#[total]`, the key layout and its round trip |
+| `keys` | plain Rattle | `#[total]`, the key layout and its round trip, and `text_keys` as the window keys of the folded characters |
 | `verify` | plain Rattle | `#[total]` where the function is not generic, `count_lines` exactly |
 | `paging` | plain Rattle | `#[total]`, `rank::page` exactly |
 | `current` | plain Rattle | `#[total]`, the `CURRENT` file round trip, its canonical form, and the run file digits and their order |
@@ -20,7 +20,7 @@ reference: `src/differential.rt` runs both on the same inputs and compares the r
 | `plan` | plain Rattle | no overflow or bad index; every function `#[total]`; `query_words` exactly; `plan` never under-selects in literal and words mode |
 | `rank` | plain Rattle | every function `#[total]`, no NaN precondition left on the scores |
 | `store` | plain Rattle | no overflow or bad index; `Run::open`'s round trip from the bytes of a valid run, `Table::find`, `Run::postings`, and `Stack::new`/`lookup` against the model of `specs/Stack.antt`, for in-memory sources; the run file name and its order; `#[total]` and confined but for the file system |
-| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it; `TrigramIndex::candidates` is complete for documents the stack's lookups find (`skt.Covered`), for in-memory sources (a `FileSource`'s `holds` is `⊥`) |
+| `index` | plain Rattle | no overflow or bad index; `Batch` and `TrigramIndex` `#[total]` and confined; the generic query evaluation never drops a document whose postings cover it; `TrigramIndex::candidates` is complete for documents the stack's lookups find (`skt.Covered`), for in-memory sources (a `FileSource`'s `holds` is `⊥`); `Batch` against the batch model, and the lemmas by which a stack of batch runs covers each document whose last word is an `add` (composed by hand, for files of at most `2^30` bytes; see "Batches") |
 
 Every module is plain Rattle. Only the tests are in the Rust dialect: each module's
 tests are in `src/<module>_tests.rt` (where a failed assertion panics), and
@@ -55,8 +55,10 @@ invariants and measures in `proofs/Invariants.antt`, lemmas in `proofs/Ids.antt`
 `proofs/Run.antt`, `proofs/Names.antt` and `proofs/Current.antt`, the hand-written answers
 in `proofs/Lib.antt`, the planner's lemmas and answers in `proofs/Plan.antt`, the laws of
 `TrigramQuery`'s impls in `proofs/Impls.antt`, the answers about its `Clone`, `Drop` and
-`Hash` (and the sizes of its `Debug`) in `proofs/Derives.antt`, and the index's answers in
-`proofs/Index.antt`.
+`Hash` (and the sizes of its `Debug`) in `proofs/Derives.antt`, the index's answers in
+`proofs/Index.antt`, the byte level's in `proofs/Store.antt`, `text_keys`'s in
+`proofs/Keys.antt`, and the batch model (`specs/Batch.antt`) with its answers in
+`proofs/Batch.antt`.
 
 ### The round trips
 
@@ -351,10 +353,7 @@ A swapped `difference(&shadow, run.ids())` in `Stack::new`, and a shadow off by 
 `skt.ShadowsOf` (`cover (drop i datas)`), were planted; the first failed at the `live_of`
 step, the second in both `Stack::new` and `Stack::lookup`.
 
-What is left between this and "every document added is a candidate" is that a stack
-built from batches covers the documents added to it: that the `Batch` encodes a run
-whose `look` finds each key of each document added, and that newer runs keep that. That
-is the `Batch` model, next.
+The next section closes the step from batches to `skt.Covered`.
 
 The differential test `stacks_match_the_model` checks `skt.live_of` and `skt.look`,
 transcribed over sets, against both crates' `mem_stack` (documents and lookups of every
@@ -440,6 +439,79 @@ Two limits:
 - **`accepts` on unfolded text** has no contract, because it folds first and the fold has
   no full spec; `accepts_folded` has one.
 
+### Batches: what a batch run holds
+
+`specs/Batch.antt` holds the model, `proofs/Batch.antt` the proofs. A builder's maps are
+read through the `BTreeMap` model of the library (a map is its list of entries):
+`at_id state d` is what `state` has for `d`, `posted_at posted k` the list posted under
+`k` (empty if none).
+
+- **`Sound state posted`**: the keys of both maps ascend, and only present documents
+  are posted. Each contract below that changes the maps assumes it of the maps it starts
+  from and gives it back; `data` and `encode` assume it; `unpost` needs and keeps only
+  ascending keys.
+- **`RunBuilder::unpost`** (`model`): a document is posted under a key afterwards
+  exactly when it was before and is not `id`; the state and kind stay.
+- **`RunBuilder::put`, `remove`** (`model`): `id` is present (removed) and posted under
+  no key; every other document keeps its state and its keys (`Others`).
+- **`RunBuilder::post`** (`model`): `id` is present and posted under `key` on top of the
+  keys it had; every other document keeps its state and keys. Keys are compared with
+  `list_cmp nat_cmp` (the order of `Vec<u8>`); `list_equal` turns a tie into `≡`.
+- **`RunBuilder::new`, `Batch::new`**: sound, and nothing is said of any document.
+  `Batch::default` calls `Batch::new`, but an impl of a trait method takes its contract
+  from the trait, so it has none of its own: the chain starts from `Batch::new`.
+- **`RunBuilder::data`, `Batch::data`** (`model`, `DataOf`): the run lists exactly the
+  present documents in `ids`, exactly the removed ones in `removed`, and under each key,
+  as a reader finds it (`skt.posted_of`), exactly the documents posted under it. (The
+  code keeps the non-empty lists, sorted and deduplicated, in key order; `encode`'s
+  `Valid` states that.) `posted_lookup` shows that `posted_of` on ascending keys is the map's look-up
+  (`bytes_lt_cmp`: `bytes_lt` is `list_cmp nat_cmp`'s `Less`).
+- **`RunBuilder::encode`, `Batch::encode`** (`model`): the bytes are `run_bytes` of a run
+  that is `Valid`, `Fits` and `DataOf` the maps, so `parse_run`, `Run::open` and the
+  stack read it back.
+- **`text_keys`** (`windows`): for text that is the UTF-8 of the scalars `cs`, there are
+  characters `f` that fold `cs` (`FoldsChars`), and the keys returned are exactly the
+  window keys of `f` (`tri_list f`), as a set.
+- **`Batch::add`** (`model`): an error changes nothing; on sound maps success is `Added`: `doc` is
+  present, every other document keeps its state and keys, and `doc` is posted under
+  exactly `chars_keys f` (the keys `candidates`' `complete` asks for). The fold past
+  ASCII is not specified (see the library gaps), so `f` is only known to fold `cs`.
+- **`Batch::remove`** (`model`): `Removed`, as for `RunBuilder::remove`.
+
+On top of these, the model without maps: `BuilderOf state posted says keyed` says that
+the maps hold `says : ℕ → Option Bool` (nothing, present, removed) and
+`keyed : ℕ → List ℕ → Type` (the keys a present document is filed under).
+`new_model` (nothing), `adds` (`said says d present`, and `d` keyed exactly by
+`chars_keys f`: `keyed_as`), `removes` (`said says d gone`, `cleared`) and `model_data`
+(the run lists what the model says) step it. `model_covered` is the composition with the
+byte level: a document that run `j` of `datas` (a batch's run) holds present under each
+of `keys`, and that no newer run names (`skt.LastSaid`), is `skt.Covered d keys datas`.
+With `keys = chars_keys f` for the `f` of `adds`, `TrigramIndex::candidates`' `complete`
+then makes it a candidate of every query that holds on `encode_all f`, its folded text
+(past ASCII the fold is not specified, so for such text `f` is only known to exist;
+`Added` gives the characters `cs` of the content, and `f` with `FoldsChars cs f` and
+`AreScalars f`, which `complete` asks for).
+Steps on other documents keep what the model says of `d` (`said_other`,
+`keyed_as_keeps`, `cleared_keeps`).
+
+The end-to-end statement is not one lemma: the reader composes, per batch, `Batch::new`
+with `new_model`, each `add` or `remove` with `adds` or `removes`, and `Batch::encode`'s
+`model` (the bytes are `run_bytes` of a `Valid`, `Fits` run with the batch's kind,
+`DataOf` the maps); then `mem_stack`'s or `from_files`' contract (files that are
+`run_bytes` of `datas`, each at most `2^30` bytes, give a stack that stands for `datas`,
+`skt.StackOf`), `model_covered`, and `candidates`' `complete`. The size bound is not
+given by `encode`.
+
+`remove` writing `true` into `state` was planted and failed the build (`false` against
+`true` in `remove`'s answer).
+
+The test `builders_and_batches_match_the_model` checks the model: random `put`, `post`
+and `remove` on a `RunBuilder`, and `add` and `remove` on a `Batch`, against sets of
+what the batch says and the keys of each document (the windows of `fold_str`), then
+files of up to four batches, where each document whose last word is an `add` must be
+live and found under each key of its text, and each whose last word is a `remove` must
+be neither; a failed `add` (bytes that are not UTF-8) leaves `data` as it was.
+
 ### `fold`, `keys`, `verify`
 
 - `fold_char`: for `c < 128`, the result is `fold_ascii c` (ASCII lower case) and is
@@ -463,7 +535,7 @@ helpers with their own contracts would shorten them.
 ## Open goals
 
 These are properties the build does not check yet. The tests run each of these paths
-(66 ported from the twin, 21 differential against it or the spec model), but a test
+(66 ported from the twin, 22 differential against it or the spec model), but a test
 only samples inputs.
 
 - **The planner in regex mode, and `needs_query`**: literal and words mode are proved
@@ -483,10 +555,13 @@ only samples inputs.
   compare `regex_query` and `needs_query` with the twin.
 - **`accepts` on unfolded text**: see the limits of the planner above.
 - **`index`**: `candidates` is complete for a document that the stack's lookups find
-  (`skt.Covered`, see "The byte level" above). Not proved yet: that a stack built from
-  batches covers the documents added to it, that `Batch`'s `add`, `remove` and `encode`
-  match a model, and that a merge keeps the latest posting. Nothing is proved of an
-  index read from files (`FileSource`'s `holds` is `⊥`).
+  (`skt.Covered`), and a stack of batch runs covers each document whose last word is an
+  `add` (see "Batches" above). The chain from a batch's steps and `Batch::encode`'s bytes
+  to a candidate is composed by hand from several contracts and lemmas (listed there),
+  not stated as one lemma, and needs the files to be at most `2^30` bytes. Not proved yet: that a merge keeps the latest posting,
+  and that `Batch::encode` never fails (it returns `Err` only if the run breaks a rule,
+  which the batch's maps should never give; the contract covers the `Ok` case). Nothing
+  is proved of an index read from files (`FileSource`'s `holds` is `⊥`).
 - **`rank`**: the order is total and stable. Paging is proved (`paging::page`); the
   scores have no functional contract (they are floating point, now free of NaN
   preconditions).
@@ -553,14 +628,14 @@ only samples inputs.
 
 | Part | Lines (`wc -l`) |
 |---|---|
-| Code (`src/*.rt` but the tests), all plain Rattle | 4,732 |
-| Tests (`*_tests.rt`, `differential.rt`) | 4,073 |
-| Specs (`specs/*.antt`) | 1,519 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, and 146 `specs/Stack.antt`, the model of a stack of runs) |
-| Proofs (`proofs/*.antt`) | 6,297 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, 164 the index's, in `proofs/Index.antt`, and 1,362 the byte level's, in `proofs/Store.antt`) |
+| Code (`src/*.rt` but the tests), all plain Rattle | 4,869 |
+| Tests (`*_tests.rt`, `differential.rt`) | 4,219 |
+| Specs (`specs/*.antt`) | 1,769 (of which 250 are `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, 257 `specs/Stack.antt`, the model of a stack of runs, and 106 `specs/Batch.antt`, the batch model) |
+| Proofs (`proofs/*.antt`) | 7,628 (of which about 1,400 are the `parse_run` answers, 814 the planner's, in `proofs/Plan.antt`, 164 the index's, in `proofs/Index.antt`, 1,362 the byte level's, in `proofs/Store.antt`, 1,018 the batch model's, in `proofs/Batch.antt`, and 224 `text_keys`'s, in `proofs/Keys.antt`) |
 
-A full proved build (`bazel build //rt/crates/exo_text:exo_text_rt`) took 5 min 24 s
-after the last change to `store` and `index`, and the tests of `exo_text` and
-`exo_search` 6 min 22 s with the prover rerun (dependencies in the disk cache), on the
+A full proved build of `exo_text_rt` and `exo_search_rt` took 3 min 18 s after the last
+change to the batch model, and the tests of `exo_text` and `exo_search`
+(`--nocache_test_results`) under a minute, with dependencies in the disk cache, on the
 build machine.
 
 ## Checking

@@ -1,0 +1,1018 @@
+-- A batch (src/run.rt's `RunBuilder`) against its model, specs/Batch.antt.
+from RattleGenerated.Prelude use ThisTarget
+mod Batch ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use inl, inr, List, ℕ, [], length, eqb, Bool, true, false, cond, ◌++◌, ◌∷◌, ◌+◌, ◌<◌, ◌≤◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.List use append_assoc, append-nil
+from std.Path use ap, sym, subst, refl, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Traits.Cmp use and_then, Ordering, Less, Equal, Greater, IsTotalOrder, is_eq, nat_cmp, list_cmp
+from Rattle.core.specs.Lemmas.Traits.Cmp use flipped, same_on_the_right, tied, text_total, nat_total, equals_itself
+from Rattle.std.specs.Collections.BTree use Ascends, Each, lookup, pick, altered
+from Rattle.std.specs.Lemmas.Ordered use lookup-inserted
+from Rattle.exo_text_rt.specs.Index use In
+from Rattle.exo_text_rt.specs.Batch use posted_at, or_empty
+from Rattle.exo_text_rt.crate.proofs.Keys use in_snoc, snoc_in_left, snoc_in_right
+from Rattle.core.specs.Traits.Iterator use YieldsFirstBy
+from Rattle.std.specs.Collections.BTree use both_now
+from Rattle.std.specs.Collections.Walking use Reads
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.exo_text_rt.specs.Run use bytes_lt
+from Rattle.exo_text_rt.specs.Stack use posted_of
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from std.List use Permᴰ
+use std.List.Permᴰ
+from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u64-members
+from Rattle.exo_text_rt.crate.proofs.Keys use moved_in, dedup_out, dedup_in
+from RattleGenerated.Prelude use ltb
+from Rattle.std.specs.Collections.BTree use seen
+from Rattle.exo_text_rt.specs.Batch use at_id, present, gone, Sound
+from Rattle.exo_text_rt.specs.Batch use Others, Added, Removed, DataOf, BuilderOf, Says, Keyed, said, keyed_as, cleared
+from Rattle.exo_text_rt.specs.Run use RunData
+from Rattle.exo_text_rt.specs.Stack use Covered, LastSaid, covered_last
+from Rattle.exo_text_rt.specs.Text use FoldsChars
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from Rattle.exo_text_rt.specs.Index use InKeys, chars_keys, key_bytes, tri_bytes, windows, window_keys
+from Rattle.exo_text_rt.specs.Text use tri_list, tri_from
+from std.List use map
+from Rattle.exo_text_rt.crate.needs use index-impl-Batch-add-loop-key-init-goal, index-impl-Batch-add-loop-key-preserved-goal,
+    index-impl-Batch-add-returns-clause-model-goal,
+    run-impl-RunBuilder-unpost-loop-other-preserved-goal,
+    run-impl-RunBuilder-data-loop-id-preserved-goal, run-impl-RunBuilder-data-loop-key-preserved-goal,
+    run-impl-RunBuilder-data-returns-clause-model-goal, run-impl-RunBuilder-encode-returns-clause-model-goal,
+    run-impl-RunBuilder-put-returns-clause-model-goal, run-impl-RunBuilder-post-returns-clause-model-goal, run-impl-RunBuilder-remove-returns-clause-model-goal,
+    run-impl-RunBuilder-unpost-loop-key-preserved-goal
+
+-- ---- Orderings and look-ups
+
+pub ord_cases : (r : Ordering) → (r ≡ Less) ⊎ ((r ≡ Equal) ⊎ (r ≡ Greater))
+ord_cases Less = inl refl
+ord_cases Equal = inr (inl refl)
+ord_cases Greater = inr (inr refl)
+
+mod _ {K V : Type 0} where
+  -- An entry of a list.
+  abbrev pub Mem : K × V → List (K × V) → Type 0
+  Mem _ [] = ⊥
+  Mem y (x ∷ xs) = (y ≡ x) ⊎ Mem y xs
+
+  pub each_mem : (P : K × V → Type 0) (y : K × V) (xs : List (K × V)) → Each P xs → Mem y xs → P y
+  each_mem P y [] e m = absurd m
+  each_mem P y (x ∷ xs) e m = elim m [ inl a ↦ subst P (sym a) e.0 | inr b ↦ each_mem P y xs e.1 b ]
+
+  -- What a look-up finds is an entry whose key ties with the one sought.
+  pub found_entry : (q : K → Ordering) (xs : List (K × V)) (v : V) → lookup q xs ≡ some v
+      → (y : K × V) × Mem y xs × (q y.0 ≡ Equal) × (y.1 ≡ v)
+  found_entry q [] v h = cc only (h)
+  found_entry q (x ∷ xs) v h = elim (ord_cases (q x.0)) [
+      inl l ↦ absurd (cc only (sym h ∙ ap (λ r. pick r none (some x.1) (lookup q xs)) l))
+    | inr r2 ↦ elim r2 [
+        inl e ↦ (x, inl refl, e, cc (sym (ap (λ r. pick r none (some x.1) (lookup q xs)) e) ∙ h))
+      | inr g ↦
+          let f = found_entry q xs v (sym (ap (λ r. pick r none (some x.1) (lookup q xs)) g) ∙ h) in
+          (f.0, inr f.1, f.2, f.3)
+      ]
+    ]
+
+  mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) where
+    -- An entry past the first is found past it.
+    pub lookup_past : (k : K) (x : K × V) (xs : List (K × V)) (v : V) → Ascends cmp (x ∷ xs)
+        → lookup (cmp k) xs ≡ some v → lookup (cmp k) (x ∷ xs) ≡ some v
+    lookup_past k x xs v asc h =
+      let f = found_entry (cmp k) xs v h in
+      let lt : cmp x.0 f.0.0 ≡ Less = each_mem (λ (it : K × V). cmp x.0 it.0 ≡ Less) f.0 xs asc.0 f.1 in
+      let yk : cmp f.0.0 k ≡ Equal = flipped order f.2 in
+      let xk : cmp x.0 k ≡ Less = same_on_the_right order x.0 f.0.0 k yk ∙ lt in
+      let kx : cmp k x.0 ≡ Greater = flipped order xk in
+      ap (λ r. pick r none (some x.1) (lookup (cmp k) xs)) kx ∙ h
+
+    -- A key that ties with no entry left is not found in front of them either, unless it
+    -- ties with the first.
+    pub lookup_none_past : (k : K) (x : K × V) (xs : List (K × V)) → is_eq (cmp k x.0) ≡ false
+        → lookup (cmp k) xs ≡ none → lookup (cmp k) (x ∷ xs) ≡ none
+    lookup_none_past k x xs ne h = elim (ord_cases (cmp k x.0)) [
+        inl l ↦ ap (λ r. pick r none (some x.1) (lookup (cmp k) xs)) l
+      | inr r2 ↦ elim r2 [
+          inl e ↦ absurd (cc only (sym ne ∙ ap is_eq e))
+        | inr g ↦ ap (λ r. pick r none (some x.1) (lookup (cmp k) xs)) g ∙ h
+        ]
+      ]
+
+  pub each_snoc : (P : K × V → Type 0) (xs : List (K × V)) (x : K × V) → Each P xs → P x → Each P (xs ++ [ x ])
+  each_snoc P [] x _ p = (p, tt)
+  each_snoc P (y ∷ ys) x e p = (e.0, each_snoc P ys x e.1 p)
+
+  pub each_map : (P Q : K × V → Type 0) → ((y : K × V) → P y → Q y) → (xs : List (K × V)) → Each P xs → Each Q xs
+  each_map P Q f [] e = e
+  each_map P Q f (y ∷ ys) e = (f y e.0, each_map P Q f ys e.1)
+
+  -- An entry put last is not found by a key that does not tie with it.
+  pub lookup_snoc_ne : (q : K → Ordering) (xs : List (K × V)) (x : K × V) → is_eq (q x.0) ≡ false
+      → lookup q (xs ++ [ x ]) ≡ lookup q xs
+  lookup_snoc_ne q [] x n = elim (ord_cases (q x.0)) [
+      inl l ↦ ap (λ r. pick r none (some x.1) none) l
+    | inr r2 ↦ elim r2 [
+        inl e ↦ absurd (cc only (sym n ∙ ap is_eq e))
+      | inr g ↦ ap (λ r. pick r none (some x.1) none) g
+      ]
+    ]
+  lookup_snoc_ne q (y ∷ ys) x n = ap (λ l. pick (q y.0) none (some y.1) l) (lookup_snoc_ne q ys x n)
+
+  -- It is found by a key that ties with it and is above all the others.
+  pub lookup_snoc_eq : (q : K → Ordering) (xs : List (K × V)) (x : K × V) → q x.0 ≡ Equal
+      → Each (λ (e : K × V). q e.0 ≡ Greater) xs → lookup q (xs ++ [ x ]) ≡ some x.1
+  lookup_snoc_eq q [] x e _ = ap (λ r. pick r none (some x.1) none) e
+  lookup_snoc_eq q (y ∷ ys) x e g =
+      ap (λ r. pick r none (some y.1) (lookup q (ys ++ [ x ]))) g.0 ∙ lookup_snoc_eq q ys x e g.1
+
+  pub asc_snoc : (cmp : K → K → Ordering) (xs : List (K × V)) (x : K × V) → Ascends cmp xs
+      → Each (λ (e : K × V). cmp e.0 x.0 ≡ Less) xs → Ascends cmp (xs ++ [ x ])
+  asc_snoc cmp [] x _ _ = (tt, tt)
+  asc_snoc cmp (y ∷ ys) x a l = (each_snoc (λ (it : K × V). cmp y.0 it.0 ≡ Less) ys x a.0 l.0, asc_snoc cmp ys x a.1 l.1)
+
+  mod _ {cmp : K → K → Ordering} (order : IsTotalOrder cmp) where
+    -- A key that ties with one above all entries is above them too.
+    pub above_all : (k k0 : K) (es : List (K × V)) → cmp k k0 ≡ Equal
+        → Each (λ (e : K × V). cmp e.0 k0 ≡ Less) es → Each (λ (e : K × V). cmp k e.0 ≡ Greater) es
+    above_all k k0 es e l = each_map (λ (y : K × V). cmp y.0 k0 ≡ Less) (λ (y : K × V). cmp k y.0 ≡ Greater)
+        (λ y h. flipped order (same_on_the_right order y.0 k0 k (flipped order e) ∙ h)) es l
+
+  -- The first entry is found by a key that ties with its own.
+  pub lookup_first : (q : K → Ordering) (x : K × V) (xs : List (K × V)) → q x.0 ≡ Equal → lookup q (x ∷ xs) ≡ some x.1
+  lookup_first q x xs e = ap (λ r. pick r none (some x.1) (lookup q xs)) e
+
+pub eq_cases : (r : Ordering) → (r ≡ Equal) ⊎ (is_eq r ≡ false)
+eq_cases Less = inr refl
+eq_cases Equal = inl refl
+eq_cases Greater = inr refl
+
+-- A list whose length is zero has no member.
+pub none_in_empty : (d : ℕ) (xs : List ℕ) → eqb (length xs) 0 ≡ true → In d xs → ⊥
+none_in_empty d [] _ h = h
+none_in_empty d (x ∷ xs) e _ = grind only (e)
+
+pub opt_cases : {A : Type 0} (o : Option A) → (o ≡ none) ⊎ ((v : A) × (o ≡ some v))
+opt_cases none = inl refl
+opt_cases (some v) = inr (v, refl)
+
+pub nat_equal : (x y : ℕ) → nat_cmp x y ≡ Equal → x ≡ y
+nat_equal x y e = grind only (e)
+
+pub nat_dec : (x y : ℕ) → (x ≡ y) ⊎ (x ≡ y → ⊥)
+nat_dec x y = elim (eq_cases (nat_cmp x y)) [
+    inl e ↦ inl (nat_equal x y e)
+  | inr n ↦ inr (λ h. let t : is_eq (nat_cmp y y) ≡ false = subst (λ z. is_eq (nat_cmp z y) ≡ false) h n in
+      let u : is_eq Equal ≡ false = ap is_eq (sym (equals_itself nat_total y)) ∙ t in cc only (u))
+  ]
+
+pub nat_ne : (x y : ℕ) → (x ≡ y → ⊥) → is_eq (nat_cmp x y) ≡ false
+nat_ne x y ne = elim (eq_cases (nat_cmp x y)) [ inl e ↦ absurd (ne (nat_equal x y e)) | inr n ↦ n ]
+
+pub list_equal : (xs ys : List ℕ) → list_cmp nat_cmp xs ys ≡ Equal → xs ≡ ys
+list_equal [] [] _ = refl
+list_equal [] (y ∷ ys) e = let f : Less ≡ Equal = e in cc only (f)
+list_equal (x ∷ xs) [] e = let f : Greater ≡ Equal = e in cc only (f)
+list_equal (x ∷ xs) (y ∷ ys) e = elim (ord_cases (nat_cmp x y)) [
+    inl l ↦ let f : Less ≡ Equal = sym (ap (λ r. and_then r (list_cmp nat_cmp xs ys)) l) ∙ e in cc only (f)
+  | inr r2 ↦ elim r2 [
+      inl q ↦
+        let rest : list_cmp nat_cmp xs ys ≡ Equal = sym (ap (λ r. and_then r (list_cmp nat_cmp xs ys)) q) ∙ e in
+        let h : x ≡ y = nat_equal x y q in
+        let t : xs ≡ ys = list_equal xs ys rest in
+        subst (λ z. x ∷ xs ≡ z ∷ ys) h (ap (λ l. x ∷ l) t)
+    | inr g ↦ let f : Greater ≡ Equal = sym (ap (λ r. and_then r (list_cmp nat_cmp xs ys)) g) ∙ e in cc only (f)
+    ]
+  ]
+
+abbrev C : List ℕ → List ℕ → Ordering
+C = list_cmp nat_cmp
+
+-- ---- The state of one document
+
+-- After `state.insert(id, v)`: `id` has `v`, every other document what it had.
+mod _ (id : ℕ) (v : Bool) (old new : List (ℕ × Bool)) (asc : Ascends nat_cmp old)
+    (ent : new ≡ altered (nat_cmp id) (some (id, v)) (some v) old) where
+  pub state_at : (x : ℕ) → at_id new x ≡ cond (is_eq (nat_cmp x id)) (some v) (at_id old x)
+  state_at x = ap (lookup (nat_cmp x)) ent ∙ lookup-inserted nat_total id v x old asc
+
+  pub state_same : at_id new id ≡ some v
+  state_same = state_at id ∙ ap (λ r. cond (is_eq r) (some v) (at_id old id)) (equals_itself nat_total id)
+
+  pub state_other : (x : ℕ) → (x ≡ id → ⊥) → at_id new x ≡ at_id old x
+  state_other x ne = state_at x ∙ ap (λ b. cond b (some v) (at_id old x)) (nat_ne x id ne)
+
+-- ---- `put` and `remove`
+
+-- Both: `state.insert(id, v)`, then `unpost(id)` when `id` was present.
+mod _ (id : ℕ) (v : Bool) (kind kind2 : ℕ) (state state1 state2 : List (ℕ × Bool)) (posted posted2 : List (List ℕ × List ℕ))
+    (sound : Sound state posted)
+    (asc1 : Ascends nat_cmp state1)
+    (ent : state1 ≡ altered (nat_cmp id) (some (id, v)) (some v) state) where
+  abbrev Goal : Type 0
+  Goal = Sound state2 posted2
+    × ((x : ℕ) → (x ≡ id → ⊥)
+      → (at_id state2 x ≡ at_id state x)
+        × ((k : List ℕ) → In x (posted_at posted2 k) → In x (posted_at posted k))
+        × ((k : List ℕ) → In x (posted_at posted k) → In x (posted_at posted2 k)))
+    × (at_id state2 id ≡ some v) × ((k : List ℕ) → In id (posted_at posted2 k) → ⊥) × (kind2 ≡ kind)
+
+  -- `unpost` ran.
+  pub put_unposted : (state2 ≡ state1) → (kind2 ≡ kind)
+      → ((k : List ℕ) (d : ℕ) → In d (posted_at posted2 k) → (d ≡ id → ⊥) × In d (posted_at posted k))
+      → ((k : List ℕ) (d : ℕ) → In d (posted_at posted k) → (d ≡ id → ⊥) → In d (posted_at posted2 k))
+      → Ascends (list_cmp nat_cmp) posted2 → Goal
+  put_unposted s2 k2 out back asc2 =
+    let at2 : (x : ℕ) → (x ≡ id → ⊥) → at_id state2 x ≡ at_id state x =
+        λ x ne. ap (λ m. at_id m x) s2 ∙ state_other id v state state1 sound.0 ent x ne in
+    ( ( subst (λ m. Ascends nat_cmp m) (sym s2) asc1, asc2
+      , λ k d h. let o = out k d h in at2 d o.0 ∙ sound.2 k d o.1 )
+    , λ x ne. (at2 x ne, λ k h. (out k x h).1, λ k h. back k x h ne)
+    , ap (λ m. at_id m id) s2 ∙ state_same id v state state1 sound.0 ent
+    , λ k h. (out k id h).0 refl
+    , k2 )
+
+  -- `unpost` did not run: `id` was not present, so it was posted under no key.
+  pub put_kept : (state2 ≡ state1) → (kind2 ≡ kind) → (posted2 ≡ posted)
+      → (at_id state id ≡ present → ⊥) → Goal
+  put_kept s2 k2 p2 absent =
+    let at2 : (x : ℕ) → (x ≡ id → ⊥) → at_id state2 x ≡ at_id state x =
+        λ x ne. ap (λ m. at_id m x) s2 ∙ state_other id v state state1 sound.0 ent x ne in
+    let not_id : (k : List ℕ) (d : ℕ) → In d (posted_at posted k) → d ≡ id → ⊥ =
+        λ k d h e. absurd (absent (subst (λ z. at_id state z ≡ present) e (sound.2 k d h))) in
+    let to_old : (k : List ℕ) (d : ℕ) → In d (posted_at posted2 k) → In d (posted_at posted k) =
+        λ k d h. subst (λ m. In d (posted_at m k)) p2 h in
+    let to_new : (k : List ℕ) (d : ℕ) → In d (posted_at posted k) → In d (posted_at posted2 k) =
+        λ k d h. subst (λ m. In d (posted_at m k)) (sym p2) h in
+    ( ( subst (λ m. Ascends nat_cmp m) (sym s2) asc1, subst (λ m. Ascends (list_cmp nat_cmp) m) (sym p2) sound.1
+      , λ k d h. let o = to_old k d h in at2 d (not_id k d o) ∙ sound.2 k d o )
+    , λ x ne. (at2 x ne, λ k. to_old k x, λ k. to_new k x)
+    , ap (λ m. at_id m id) s2 ∙ state_same id v state state1 sound.0 ent
+    , λ k h. not_id k id (to_old k id h) refl
+    , k2 )
+
+-- ---- `data`
+
+abbrev lt_of : Ordering → Bool
+lt_of Less = true
+lt_of Equal = false
+lt_of Greater = false
+
+-- `bytes_lt` (specs/Run.antt) is the order of `Vec<u8>`.
+pub bytes_lt_cmp : (a b : List ℕ) → bytes_lt a b ≡ lt_of (C a b)
+bytes_lt_cmp [] [] = refl
+bytes_lt_cmp [] (y ∷ ys) = refl
+bytes_lt_cmp (x ∷ xs) [] = refl
+bytes_lt_cmp (x ∷ xs) (y ∷ ys) = elim (ord_cases (nat_cmp x y)) [
+    inl l ↦
+      let a : cond (eqb x y) (bytes_lt xs ys) (ltb x y) ≡ true = grind only (l) in
+      a ∙ sym (ap (λ r. lt_of (and_then r (C xs ys))) l)
+  | inr r2 ↦ elim r2 [
+      inl q ↦
+        let h : x ≡ y = nat_equal x y q in
+        let a : cond (eqb x y) (bytes_lt xs ys) (ltb x y) ≡ bytes_lt xs ys = grind only (h) in
+        a ∙ bytes_lt_cmp xs ys ∙ sym (ap (λ r. lt_of (and_then r (C xs ys))) q)
+    | inr g ↦
+        let a : cond (eqb x y) (bytes_lt xs ys) (ltb x y) ≡ false = grind only (g) in
+        a ∙ sym (ap (λ r. lt_of (and_then r (C xs ys))) g)
+    ]
+  ]
+
+-- A key below every entry has nothing posted.
+pub posted_below : (k : List ℕ) (es : List (List ℕ × List ℕ)) → Each (λ (e : List ℕ × List ℕ). C k e.0 ≡ Less) es
+    → posted_of k es ≡ []
+posted_below k [] _ = refl
+posted_below k (e ∷ es) l =
+  let l0 : C k e.0 ≡ Less = l.0 in
+  let r1 : C e.0 k ≡ Greater = flipped text_total {x = k} {y = e.0} l0 in
+  let b1 : bytes_lt e.0 k ≡ false = bytes_lt_cmp e.0 k ∙ ap lt_of r1 in
+  let b2 : bytes_lt k e.0 ≡ true = bytes_lt_cmp k e.0 ∙ ap lt_of l0 in
+  ap (λ b. cond b (posted_of k es) (cond (bytes_lt k e.0) (posted_of k es) e.1)) b1
+  ∙ ap (λ b. cond b (posted_of k es) e.1) b2 ∙ posted_below k es l.1
+
+-- On ascending keys, `posted_of` (what a reader finds under a key) is the look-up.
+pub posted_lookup : (k : List ℕ) (es : List (List ℕ × List ℕ)) → Ascends C es
+    → posted_of k es ≡ or_empty (lookup (C k) es)
+posted_lookup k [] _ = refl
+posted_lookup k (e ∷ es) a = elim (ord_cases (C k e.0)) [
+    inl l ↦
+      let r1 : C e.0 k ≡ Greater = flipped text_total {x = k} {y = e.0} l in
+      let b1 : bytes_lt e.0 k ≡ false = bytes_lt_cmp e.0 k ∙ ap lt_of r1 in
+      let b2 : bytes_lt k e.0 ≡ true = bytes_lt_cmp k e.0 ∙ ap lt_of l in
+      let below : Each (λ (y : List ℕ × List ℕ). C k y.0 ≡ Less) es =
+          each_map (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) (λ (y : List ℕ × List ℕ). C k y.0 ≡ Less)
+            (λ y h. text_total.trans k e.0 y.0 l h) es a.0 in
+      ap (λ b. cond b (posted_of k es) (cond (bytes_lt k e.0) (posted_of k es) e.1)) b1
+      ∙ ap (λ b. cond b (posted_of k es) e.1) b2 ∙ posted_below k es below
+      ∙ sym (ap or_empty (ap (λ r. pick r none (some e.1) (lookup (C k) es)) l))
+  | inr r2 ↦ elim r2 [
+      inl q ↦
+        let r1 : C e.0 k ≡ Equal = flipped text_total {x = k} {y = e.0} q in
+        let b1 : bytes_lt e.0 k ≡ false = bytes_lt_cmp e.0 k ∙ ap lt_of r1 in
+        let b2 : bytes_lt k e.0 ≡ false = bytes_lt_cmp k e.0 ∙ ap lt_of q in
+        ap (λ b. cond b (posted_of k es) (cond (bytes_lt k e.0) (posted_of k es) e.1)) b1
+        ∙ ap (λ b. cond b (posted_of k es) e.1) b2
+        ∙ sym (ap or_empty (ap (λ r. pick r none (some e.1) (lookup (C k) es)) q))
+    | inr g ↦
+        let r1 : C e.0 k ≡ Less = flipped text_total {x = k} {y = e.0} g in
+        let b1 : bytes_lt e.0 k ≡ true = bytes_lt_cmp e.0 k ∙ ap lt_of r1 in
+        ap (λ b. cond b (posted_of k es) (cond (bytes_lt k e.0) (posted_of k es) e.1)) b1
+        ∙ posted_lookup k es a.1
+        ∙ sym (ap or_empty (ap (λ r. pick r none (some e.1) (lookup (C k) es)) g))
+    ]
+  ]
+
+pub length_zero : {A : Type 0} (l : List A) → length l ≡ 0 → l ≡ []
+length_zero [] _ = refl
+length_zero (x ∷ xs) e = absurd (grind only (e))
+
+-- ---- `post`
+
+-- After `posted.insert(key, ps)`: what is posted under `key` is `ps`, under any other key what was.
+mod _ (key ps : List ℕ) (old new : List (List ℕ × List ℕ)) (asc : Ascends C old)
+    (ent : new ≡ altered (C key) (some (key, ps)) (some ps) old) where
+  pub posted_at_key : (k : List ℕ) → C k key ≡ Equal → posted_at new k ≡ ps
+  posted_at_key k e = ap or_empty (ap (lookup (C k)) ent ∙ lookup-inserted text_total key ps k old asc
+      ∙ ap (λ r. cond (is_eq r) (some ps) (lookup (C k) old)) e)
+
+  pub posted_at_other : (k : List ℕ) → is_eq (C k key) ≡ false → posted_at new k ≡ posted_at old k
+  posted_at_other k n = ap or_empty (ap (lookup (C k)) ent ∙ lookup-inserted text_total key ps k old asc
+      ∙ ap (λ b. cond b (some ps) (lookup (C k) old)) n)
+
+mod _ (id : ℕ) (key : List ℕ) (kind kind2 : ℕ) (state state1 state2 : List (ℕ × Bool))
+    (posted posted2 : List (List ℕ × List ℕ)) (ids ps : List ℕ)
+    (sound : Sound state posted)
+    (asc1 : Ascends nat_cmp state1) (at1 : at_id state1 id ≡ present)
+    (other1 : (x : ℕ) → (x ≡ id → ⊥) → at_id state1 x ≡ at_id state x)
+    (s2 : state2 ≡ state1) (k2 : kind2 ≡ kind)
+    (ids_is : ids ≡ posted_at posted key) (pushed : ps ≡ ids ++ [ id ])
+    (pent : posted2 ≡ altered (C key) (some (key, ps)) (some ps) posted) (pasc : Ascends C posted2) where
+  pub post_goal : Sound state2 posted2
+    × ((x : ℕ) → (x ≡ id → ⊥)
+      → (at_id state2 x ≡ at_id state x)
+        × ((k : List ℕ) → In x (posted_at posted2 k) → In x (posted_at posted k))
+        × ((k : List ℕ) → In x (posted_at posted k) → In x (posted_at posted2 k)))
+    × (at_id state2 id ≡ present)
+    × ((k : List ℕ) → In id (posted_at posted2 k) → (k ≡ key) ⊎ In id (posted_at posted k))
+    × ((k : List ℕ) → (k ≡ key) ⊎ In id (posted_at posted k) → In id (posted_at posted2 k))
+    × (kind2 ≡ kind)
+  post_goal =
+    let at_key : (k : List ℕ) → C k key ≡ Equal → posted_at posted2 k ≡ ids ++ [ id ] =
+        λ k e. posted_at_key key ps posted posted2 sound.1 pent k e ∙ pushed in
+    let at_other : (k : List ℕ) → is_eq (C k key) ≡ false → posted_at posted2 k ≡ posted_at posted k =
+        posted_at_other key ps posted posted2 sound.1 pent in
+    let at2 : at_id state2 id ≡ present = ap (λ m. at_id m id) s2 ∙ at1 in
+    let other2 : (x : ℕ) → (x ≡ id → ⊥) → at_id state2 x ≡ at_id state x =
+        λ x ne. ap (λ m. at_id m x) s2 ∙ other1 x ne in
+    let still : (d : ℕ) → at_id state d ≡ present → at_id state2 d ≡ present =
+        λ d h. elim (nat_dec d id) [
+            inl e ↦ subst (λ z. at_id state2 z ≡ present) (sym e) at2
+          | inr ne ↦ other2 d ne ∙ h
+          ] in
+    -- What was posted under a key still is.
+    let keep : (x : ℕ) (k : List ℕ) → In x (posted_at posted k) → In x (posted_at posted2 k) =
+        λ x k h. elim (eq_cases (C k key)) [
+            inl e ↦
+              let h1 : In x (posted_at posted key) = subst (λ kk. In x (posted_at posted kk)) (list_equal k key e) h in
+              subst (λ l. In x l) (sym (at_key k e)) (snoc_in_left x id ids (subst (λ l. In x l) (sym ids_is) h1))
+          | inr n ↦ subst (λ l. In x l) (sym (at_other k n)) h
+          ] in
+    -- What is posted now was before, or is `id` under `key`.
+    let came : (x : ℕ) (k : List ℕ) → In x (posted_at posted2 k)
+          → (In x (posted_at posted k)) ⊎ ((x ≡ id) × (k ≡ key)) =
+        λ x k h. elim (eq_cases (C k key)) [
+            inl e ↦
+              let ke : k ≡ key = list_equal k key e in
+              elim (in_snoc x id ids (subst (λ l. In x l) (at_key k e) h)) [
+                inl a ↦ inl (subst (λ kk. In x (posted_at posted kk)) (sym ke) (subst (λ l. In x l) ids_is a))
+              | inr q ↦ inr (q, ke)
+              ]
+          | inr n ↦ inl (subst (λ l. In x l) (at_other k n) h)
+          ] in
+    ( ( subst (λ m. Ascends nat_cmp m) (sym s2) asc1, pasc
+      , λ k d h. elim (came d k h) [
+            inl a ↦ still d (sound.2 k d a)
+          | inr q ↦ subst (λ z. at_id state2 z ≡ present) (sym q.0) at2
+          ] )
+    , λ x ne. ( other2 x ne
+      , λ k h. elim (came x k h) [ inl a ↦ a | inr q ↦ absurd (ne q.0) ]
+      , keep x )
+    , at2
+    , λ k h. elim (came id k h) [ inl a ↦ inr a | inr q ↦ inl q.1 ]
+    , λ k h. elim h [
+          inl q ↦ subst (λ kk. In id (posted_at posted2 kk)) (sym q)
+              (subst (λ l. In id l) (sym (at_key key (equals_itself text_total key))) (snoc_in_right id ids))
+        | inr a ↦ keep id k a
+        ]
+    , k2 )
+
+-- ---- `Batch::add`
+
+pub others_trans : (d : ℕ) (s : List (ℕ × Bool)) (p : List (List ℕ × List ℕ)) (s1 : List (ℕ × Bool))
+    (p1 : List (List ℕ × List ℕ)) (s2 : List (ℕ × Bool)) (p2 : List (List ℕ × List ℕ))
+    → Others d s p s1 p1 → Others d s1 p1 s2 p2 → Others d s p s2 p2
+others_trans d s p s1 p1 s2 p2 o1 o2 = λ x ne.
+  let a = o1 x ne in
+  let b = o2 x ne in
+  (b.0 ∙ a.0, λ k h. a.1 k (b.1 k h), λ k h. b.2 k (a.2 k h))
+
+-- The keys of a text are the bytes of its window keys.
+pub windows_map : (a b : ℕ) (rest : List ℕ) → windows tri_bytes a b rest ≡ map key_bytes (tri_from a b rest)
+windows_map a b [] = refl
+windows_map a b (c ∷ rest) = ap (λ l. tri_bytes a b c ∷ l) (windows_map b c rest)
+
+pub chars_keys_map : (f : List ℕ) → chars_keys f ≡ map key_bytes (tri_list f)
+chars_keys_map [] = refl
+chars_keys_map (a ∷ []) = refl
+chars_keys_map (a ∷ b ∷ rest) = windows_map a b rest
+
+pub inkeys_map : (k : List ℕ) (l : List ℕ) → InKeys k (map key_bytes l) → (t : ℕ) × In t l × (k ≡ key_bytes t)
+inkeys_map k [] h = absurd h
+inkeys_map k (x ∷ xs) h = elim h [
+    inl e ↦ (x, inl refl, e)
+  | inr r ↦ let s = inkeys_map k xs r in (s.0, inr s.1, s.2)
+  ]
+
+pub map_inkeys : (t : ℕ) (l : List ℕ) → In t l → InKeys (key_bytes t) (map key_bytes l)
+map_inkeys t [] h = absurd h
+map_inkeys t (x ∷ xs) h = elim h [
+    inl e ↦ inl (ap key_bytes e)
+  | inr r ↦ inr (map_inkeys t xs r)
+  ]
+
+-- ---- `unpost`
+
+pub run-impl-RunBuilder-unpost-loop-other-preserved {𝓁} : run-impl-RunBuilder-unpost-loop-other-preserved-goal {𝓁}
+run-impl-RunBuilder-unpost-loop-other-preserved known =
+  let inv = known.loop-other.invariant in
+  let x = known.in-Some-next.field-0.now in
+  let step : known.loop-other.other-iterator ≡ x ∷ known.borrow-next-2.new =
+      rw known.in-Some-next.is at known.next-2.ensures.value.lower in
+  let done = inv.0 in
+  let ids : known.in-Some.field-0.1.now ≡ (done ++ [ x ]) ++ known.borrow-next-2.new =
+      inv.1 ∙ ap (λ l. done ++ l) step ∙ sym (append_assoc done [ x ] known.borrow-next-2.new) in
+  let id = known.args.id in
+  elim known.if-other-id.branch [
+    inl w ↦
+      let kv : known.if-other-id.kept ≡ known.loop-other.kept ++ [ x ] = w.kept-is ∙ w.push.ensures.value in
+      ( done ++ [ x ], ids
+      , λ d h. elim (in_snoc d x known.loop-other.kept (subst (λ l. In d l) kv h)) [
+            inl a ↦ let s = inv.2 d a in (s.0, snoc_in_left d x done s.1)
+          | inr e ↦ (λ di. w.if-other-id.is (sym e ∙ di), subst (λ y. In y (done ++ [ x ])) (sym e) (snoc_in_right x done))
+          ]
+      , λ d h ne. subst (λ l. In d l) (sym kv) (elim (in_snoc d x done h) [
+            inl a ↦ snoc_in_left d x known.loop-other.kept (inv.3 d a ne)
+          | inr e ↦ subst (λ y. In y (known.loop-other.kept ++ [ x ])) (sym e) (snoc_in_right x known.loop-other.kept)
+          ]) )
+  | inr w ↦
+      let kv : known.if-other-id.kept ≡ known.loop-other.kept = w.kept-is in
+      ( done ++ [ x ], ids
+      , λ d h. let s = inv.2 d (subst (λ l. In d l) kv h) in (s.0, snoc_in_left d x done s.1)
+      , λ d h ne. subst (λ l. In d l) (sym kv) (elim (in_snoc d x done h) [
+            inl a ↦ inv.3 d a ne
+          | inr e ↦ absurd (ne (e ∙ w.if-other-id.is))
+          ]) )
+  ]
+
+
+pub run-impl-RunBuilder-unpost-loop-key-preserved {𝓁} : run-impl-RunBuilder-unpost-loop-key-preserved-goal {𝓁}
+run-impl-RunBuilder-unpost-loop-key-preserved known =
+  let inv = known.loop-key.invariant in
+  let id = known.args.id in
+  let posted = known.args.self.old.posted in
+  let k0 = known.in-Some.field-0.0.now in
+  let v0 = known.in-Some.field-0.1.now in
+  let rest = known.borrow-next.new.left in
+  let old_map = known.loop-key.kept_map in
+  let kept = known.loop-other.kept in
+  let stepped = subst
+      (λ result. Reads (YieldsFirstBy both_now) known.loop-key.key-iterator result known.borrow-next.new)
+      known.in-Some.is known.next.ensures.value.lower in
+  let yielded : known.loop-key.key-iterator.left ≡ (k0, v0) ∷ rest = stepped.0 in
+  let counted : known.loop-key.key-iterator.len ≡ known.borrow-next.new.len + 1 = stepped.1 in
+  let lengths : length known.loop-key.key-iterator.left ≡ suc (length rest) = ap length yielded in
+  let len_now : known.borrow-next.new.len ≡ length rest = omega only (counted, inv.0, lengths) in
+  -- The ids of this entry, read to the end.
+  let oi = known.loop-other.invariant in
+  let ended : known.loop-other.other-iterator ≡ [] =
+      (rw known.in-None.is at known.next-2.ensures.value.lower).0 in
+  let ids : v0 ≡ oi.0 = oi.1 ∙ ap (λ l. oi.0 ++ l) ended ∙ append-nil oi.0 in
+  let kept_in : (d : ℕ) → In d v0 → (d ≡ id → ⊥) → In d kept =
+      λ d h ne. oi.3 d (subst (λ l. In d l) ids h) ne in
+  let kept_sound : (d : ℕ) → In d kept → (d ≡ id → ⊥) × In d v0 =
+      λ d h. let s = oi.2 d h in (s.0, subst (λ l. In d l) (sym ids) s.1) in
+  ( len_now
+  , λ asc.
+      let I = inv.1 asc in
+      let al : Ascends C ((k0, v0) ∷ rest) = subst (λ l. Ascends C l) yielded I.0 in
+      let found_old : (k v : List ℕ) → lookup (C k) rest ≡ some v → lookup (C k) posted ≡ some v =
+          λ k v h. I.1 k v (subst (λ l. lookup (C k) l ≡ some v) (sym yielded) (lookup_past text_total k (k0, v0) rest v al h)) in
+      let at_head : (k : List ℕ) → C k k0 ≡ Equal → lookup (C k) posted ≡ some v0 =
+          λ k e. I.1 k v0 (subst (λ l. lookup (C k) l ≡ some v0) (sym yielded) (lookup_first (C k) (k0, v0) rest e)) in
+      let none_old : (k : List ℕ) → is_eq (C k k0) ≡ false → lookup (C k) rest ≡ none
+            → lookup (C k) known.loop-key.key-iterator.left ≡ none =
+          λ k n h. subst (λ l. lookup (C k) l ≡ none) (sym yielded) (lookup_none_past text_total k (k0, v0) rest n h) in
+      elim known.if-not-is_empty.branch [
+        inl w ↦
+          let ck : w.clone.result ≡ k0 = equal_clones k0 w.clone.result w.clone.ensures.value in
+          let alters = w.insert.ensures.value.1 in
+          let ent0 : w.borrow-insert.new
+                ≡ altered (C w.clone.result) (some (w.clone.result, kept)) (some kept) old_map = alters.1 in
+          let km : known.if-not-is_empty.kept_map ≡ altered (C k0) (some (k0, kept)) (some kept) old_map =
+              w.kept_map-is ∙ subst (λ c. w.borrow-insert.new ≡ altered (C c) (some (c, kept)) (some kept) old_map) ck ent0 in
+          let asc_new : Ascends C w.borrow-insert.new = alters.0.1.ascends in
+          let looked : (k : List ℕ) → lookup (C k) known.if-not-is_empty.kept_map
+                ≡ cond (is_eq (C k k0)) (some kept) (lookup (C k) old_map) =
+              λ k. ap (lookup (C k)) km ∙ lookup-inserted text_total k0 kept k old_map I.2 in
+          let eq_case : (k : List ℕ) → C k k0 ≡ Equal → lookup (C k) known.if-not-is_empty.kept_map ≡ some kept =
+              λ k e. looked k ∙ ap (λ r. cond (is_eq r) (some kept) (lookup (C k) old_map)) e in
+          let ne_case : (k : List ℕ) → is_eq (C k k0) ≡ false
+                → lookup (C k) known.if-not-is_empty.kept_map ≡ lookup (C k) old_map =
+              λ k n. looked k ∙ ap (λ b. cond b (some kept) (lookup (C k) old_map)) n in
+          ( al.1
+          , found_old
+          , subst (λ m. Ascends C m) (sym w.kept_map-is) asc_new
+          , λ k d h. elim (eq_cases (C k k0)) [
+                inl e ↦
+                  let s = kept_sound d (subst (λ o. In d (or_empty o)) (eq_case k e) h) in
+                  (s.0, subst (λ o. In d (or_empty o)) (sym (at_head k e)) s.1)
+              | inr n ↦ I.3 k d (subst (λ o. In d (or_empty o)) (ne_case k n) h)
+              ]
+          , λ k d h ne gone. elim (eq_cases (C k k0)) [
+                inl e ↦
+                  let hv : In d v0 = subst (λ o. In d (or_empty o)) (at_head k e) h in
+                  subst (λ o. In d (or_empty o)) (sym (eq_case k e)) (kept_in d hv ne)
+              | inr n ↦ subst (λ o. In d (or_empty o)) (sym (ne_case k n)) (I.4 k d h ne (none_old k n gone))
+              ] )
+      | inr w ↦
+          let same : known.if-not-is_empty.kept_map ≡ old_map = w.kept_map-is in
+          let empty : eqb (length kept) 0 ≡ true = sym known.is_empty.ensures.value ∙ w.if-not-is_empty.is in
+          ( al.1
+          , found_old
+          , subst (λ m. Ascends C m) (sym same) I.2
+          , λ k d h. I.3 k d (subst (λ m. In d (posted_at m k)) same h)
+          , λ k d h ne gone. elim (eq_cases (C k k0)) [
+                inl e ↦
+                  let hv : In d v0 = subst (λ o. In d (or_empty o)) (at_head k e) h in
+                  absurd (none_in_empty d kept empty (kept_in d hv ne))
+              | inr n ↦ subst (λ m. In d (posted_at m k)) (sym same) (I.4 k d h ne (none_old k n gone))
+              ] )
+      ] )
+
+pub run-impl-RunBuilder-put-returns-clause-model {𝓁} : run-impl-RunBuilder-put-returns-clause-model-goal {𝓁}
+run-impl-RunBuilder-put-returns-clause-model known sound =
+  let old = known.args.self.old in
+  let ins = known.insert.ensures.value in
+  let ent : known.borrow-insert.new ≡ altered (nat_cmp known.args.id) (some (known.args.id, true)) (some true) old.state = ins.1.1 in
+  let asc1 : Ascends nat_cmp known.borrow-insert.new = ins.1.0.1.ascends in
+  let was : known.insert.result ≡ at_id old.state known.args.id = ins.0 in
+  elim known.if-eq.branch [
+    inl w ↦
+      let u = w.unpost.ensures.model sound.1 in
+      put_unposted known.args.id true old.kind known.args.self.new.kind old.state known.borrow-insert.new known.args.self.new.state
+        old.posted known.args.self.new.posted sound asc1 ent u.3 u.4 u.0 u.1 u.2
+  | inr w ↦
+      let absent : at_id old.state known.args.id ≡ present → ⊥ =
+          λ h. grind only (w.if-eq.is, known.eq.ensures.value, was, h) in
+      put_kept known.args.id true old.kind known.args.self.new.kind old.state known.borrow-insert.new known.args.self.new.state
+        old.posted known.args.self.new.posted sound asc1 ent
+        (ap (λ s. s.state) w.end-self) (ap (λ s. s.kind) w.end-self) (ap (λ s. s.posted) w.end-self) absent
+  ]
+
+pub run-impl-RunBuilder-remove-returns-clause-model {𝓁} : run-impl-RunBuilder-remove-returns-clause-model-goal {𝓁}
+run-impl-RunBuilder-remove-returns-clause-model known sound =
+  let old = known.args.self.old in
+  let ins = known.insert.ensures.value in
+  let ent : known.borrow-insert.new ≡ altered (nat_cmp known.args.id) (some (known.args.id, false)) (some false) old.state = ins.1.1 in
+  let asc1 : Ascends nat_cmp known.borrow-insert.new = ins.1.0.1.ascends in
+  let was : known.insert.result ≡ at_id old.state known.args.id = ins.0 in
+  elim known.if-eq.branch [
+    inl w ↦
+      let u = w.unpost.ensures.model sound.1 in
+      put_unposted known.args.id false old.kind known.args.self.new.kind old.state known.borrow-insert.new known.args.self.new.state
+        old.posted known.args.self.new.posted sound asc1 ent u.3 u.4 u.0 u.1 u.2
+  | inr w ↦
+      let absent : at_id old.state known.args.id ≡ present → ⊥ =
+          λ h. grind only (w.if-eq.is, known.eq.ensures.value, was, h) in
+      put_kept known.args.id false old.kind known.args.self.new.kind old.state known.borrow-insert.new known.args.self.new.state
+        old.posted known.args.self.new.posted sound asc1 ent
+        (ap (λ s. s.state) w.end-self) (ap (λ s. s.kind) w.end-self) (ap (λ s. s.posted) w.end-self) absent
+  ]
+
+pub run-impl-RunBuilder-post-returns-clause-model {𝓁} : run-impl-RunBuilder-post-returns-clause-model-goal {𝓁}
+run-impl-RunBuilder-post-returns-clause-model known sound =
+  let old = known.args.self.old in
+  let id = known.args.id in
+  let key = known.args.key.now in
+  let got : seen known.get.result ≡ at_id old.state id = known.get.ensures.value in
+  let state1 = known.if-not-eq.self-state in
+  let st : Ascends nat_cmp state1 × (at_id state1 id ≡ present)
+        × ((x : ℕ) → (x ≡ id → ⊥) → at_id state1 x ≡ at_id old.state x) =
+      elim known.if-not-eq.branch [
+        inl w ↦
+          let ins = w.insert.ensures.value in
+          let ent : w.borrow-insert.new ≡ altered (nat_cmp id) (some (id, true)) (some true) old.state = ins.1.1 in
+          let asc1 : Ascends nat_cmp w.borrow-insert.new = ins.1.0.1.ascends in
+          ( subst (λ m. Ascends nat_cmp m) (sym w.self-state-is) asc1
+          , ap (λ m. at_id m id) w.self-state-is ∙ state_same id true old.state w.borrow-insert.new sound.0 ent
+          , λ x ne. ap (λ m. at_id m x) w.self-state-is ∙ state_other id true old.state w.borrow-insert.new sound.0 ent x ne )
+      | inr w ↦
+          let was : at_id old.state id ≡ present = elim (opt_cases known.get.result) [
+              inl n ↦ absurd (grind only (w.if-not-eq.is, known.eq.ensures.value, n))
+            | inr sv ↦
+                let vt : sv.0.now ≡ true = grind only (w.if-not-eq.is, known.eq.ensures.value, sv.1) in
+                sym got ∙ ap seen sv.1 ∙ ap some vt
+            ] in
+          ( subst (λ m. Ascends nat_cmp m) (sym w.self-state-is) sound.0
+          , ap (λ m. at_id m id) w.self-state-is ∙ was
+          , λ x ne. ap (λ m. at_id m x) w.self-state-is )
+      ] in
+  let got2 : seen known.get-2.result ≡ lookup (C key) old.posted = known.get-2.ensures.value in
+  let ids_is : known.match-get.ids ≡ posted_at old.posted key = elim known.match-get.branch [
+      inl w ↦
+        let c : w.clone-ids.result ≡ w.in-Some.field-0.now =
+            equal_clones w.in-Some.field-0.now w.clone-ids.result w.clone-ids.ensures.value in
+        w.ids-is ∙ c ∙ ap or_empty (sym (ap seen w.in-Some.is) ∙ got2)
+    | inr w ↦ w.ids-is ∙ w.new-ids.ensures.value ∙ ap or_empty (sym (ap seen w.in-None.is) ∙ got2)
+    ] in
+  let kv : known.to_vec.result ≡ key = equal_clones key known.to_vec.result known.to_vec.ensures.value in
+  let ins2 = known.insert-2.ensures.value in
+  let pent0 : known.borrow-insert-2.new ≡ altered (C known.to_vec.result)
+        (some (known.to_vec.result, known.borrow-push.new)) (some known.borrow-push.new) old.posted = ins2.1.1 in
+  let pent : known.borrow-insert-2.new ≡ altered (C key) (some (key, known.borrow-push.new)) (some known.borrow-push.new) old.posted =
+      subst (λ c. known.borrow-insert-2.new ≡ altered (C c) (some (c, known.borrow-push.new)) (some known.borrow-push.new) old.posted) kv pent0 in
+  let pasc : Ascends C known.borrow-insert-2.new = ins2.1.0.1.ascends in
+  let ends = known.end-self in
+  let s2 : known.args.self.new.state ≡ state1 = ap (λ s. s.state) ends in
+  let p2 : known.args.self.new.posted ≡ known.borrow-insert-2.new = ap (λ s. s.posted) ends in
+  post_goal id key old.kind known.args.self.new.kind old.state state1 known.args.self.new.state
+    old.posted known.args.self.new.posted known.match-get.ids known.borrow-push.new sound st.0 st.1 st.2
+    s2 (ap (λ s. s.kind) ends) ids_is known.push.ensures.value (p2 ∙ pent) (subst (λ m. Ascends C m) (sym p2) pasc)
+
+pub run-impl-RunBuilder-data-loop-id-preserved {𝓁} : run-impl-RunBuilder-data-loop-id-preserved-goal {𝓁}
+run-impl-RunBuilder-data-loop-id-preserved known =
+  let inv = known.loop-id.invariant in
+  let state = known.args.self.now.state in
+  let k0 = known.in-Some.field-0.0.now in
+  let v0 = known.in-Some.field-0.1.now in
+  let rest = known.borrow-next.new.left in
+  let ids0 = known.loop-id.ids in
+  let rm0 = known.loop-id.removed in
+  let stepped = subst
+      (λ result. Reads (YieldsFirstBy both_now) known.loop-id.id-iterator result known.borrow-next.new)
+      known.in-Some.is known.next.ensures.value.lower in
+  let yielded : known.loop-id.id-iterator.left ≡ (k0, v0) ∷ rest = stepped.0 in
+  let counted : known.loop-id.id-iterator.len ≡ known.borrow-next.new.len + 1 = stepped.1 in
+  let lengths : length known.loop-id.id-iterator.left ≡ suc (length rest) = ap length yielded in
+  ( omega only (counted, inv.0, lengths)
+  , λ asc.
+      let I = inv.1 asc in
+      let al : Ascends nat_cmp ((k0, v0) ∷ rest) = subst (λ l. Ascends nat_cmp l) yielded I.0 in
+      let found_old : (k : ℕ) (v : Bool) → lookup (nat_cmp k) rest ≡ some v → lookup (nat_cmp k) state ≡ some v =
+          λ k v h. I.1 k v (subst (λ l. lookup (nat_cmp k) l ≡ some v) (sym yielded) (lookup_past nat_total k (k0, v0) rest v al h)) in
+      let at_head : at_id state k0 ≡ some v0 =
+          I.1 k0 v0 (subst (λ l. lookup (nat_cmp k0) l ≡ some v0) (sym yielded)
+            (lookup_first (nat_cmp k0) (k0, v0) rest (equals_itself nat_total k0))) in
+      let none_old : (d : ℕ) → (d ≡ k0 → ⊥) → lookup (nat_cmp d) rest ≡ none
+            → lookup (nat_cmp d) known.loop-id.id-iterator.left ≡ none =
+          λ d ne h. subst (λ l. lookup (nat_cmp d) l ≡ none) (sym yielded)
+            (lookup_none_past nat_total d (k0, v0) rest (nat_ne d k0 ne) h) in
+      elim known.if-present.branch [
+        inl w ↦
+          let ids : known.if-present.ids ≡ ids0 ++ [ k0 ] = w.ids-is ∙ w.push.ensures.value in
+          let rm : known.if-present.removed ≡ rm0 = w.removed-is in
+          let at0 : at_id state k0 ≡ present = at_head ∙ ap some w.if-present.is in
+          ( al.1, found_old
+          , λ d h. elim (in_snoc d k0 ids0 (subst (λ l. In d l) ids h)) [
+                inl a ↦ I.2 d a
+              | inr e ↦ subst (λ z. at_id state z ≡ present) (sym e) at0
+              ]
+          , λ d h. I.3 d (subst (λ l. In d l) rm h)
+          , λ d p nl. subst (λ l. In d l) (sym ids) (elim (nat_dec d k0) [
+                inl e ↦ subst (λ z. In z (ids0 ++ [ k0 ])) (sym e) (snoc_in_right k0 ids0)
+              | inr ne ↦ snoc_in_left d k0 ids0 (I.4 d p (none_old d ne nl))
+              ])
+          , λ d g nl. elim (nat_dec d k0) [
+                inl e ↦ let f : some false ≡ some true = sym g ∙ subst (λ z. at_id state z ≡ present) (sym e) at0 in cc only (f)
+              | inr ne ↦ subst (λ l. In d l) (sym rm) (I.5 d g (none_old d ne nl))
+              ] )
+      | inr w ↦
+          let rm : known.if-present.removed ≡ rm0 ++ [ k0 ] = w.removed-is ∙ w.push-else-present.ensures.value in
+          let ids : known.if-present.ids ≡ ids0 = w.ids-is in
+          let at0 : at_id state k0 ≡ gone = at_head ∙ ap some w.if-present.is in
+          ( al.1, found_old
+          , λ d h. I.2 d (subst (λ l. In d l) ids h)
+          , λ d h. elim (in_snoc d k0 rm0 (subst (λ l. In d l) rm h)) [
+                inl a ↦ I.3 d a
+              | inr e ↦ subst (λ z. at_id state z ≡ gone) (sym e) at0
+              ]
+          , λ d p nl. elim (nat_dec d k0) [
+                inl e ↦ let f : some true ≡ some false = sym p ∙ subst (λ z. at_id state z ≡ gone) (sym e) at0 in cc only (f)
+              | inr ne ↦ subst (λ l. In d l) (sym ids) (I.4 d p (none_old d ne nl))
+              ]
+          , λ d g nl. subst (λ l. In d l) (sym rm) (elim (nat_dec d k0) [
+                inl e ↦ subst (λ z. In z (rm0 ++ [ k0 ])) (sym e) (snoc_in_right k0 rm0)
+              | inr ne ↦ snoc_in_left d k0 rm0 (I.5 d g (none_old d ne nl))
+              ]) )
+      ] )
+
+pub run-impl-RunBuilder-data-loop-key-preserved {𝓁} : run-impl-RunBuilder-data-loop-key-preserved-goal {𝓁}
+run-impl-RunBuilder-data-loop-key-preserved known =
+  let inv = known.loop-key.invariant in
+  let posted = known.args.self.now.posted in
+  let k0 = known.in-Some-next.field-0.0.now in
+  let v0 = known.in-Some-next.field-0.1.now in
+  let rest = known.borrow-next-2.new.left in
+  let ents = known.loop-key.entries in
+  let sorted = known.borrow-dedup.new in
+  let stepped = subst
+      (λ result. Reads (YieldsFirstBy both_now) known.loop-key.key-iterator result known.borrow-next-2.new)
+      known.in-Some-next.is known.next-2.ensures.value.lower in
+  let yielded : known.loop-key.key-iterator.left ≡ (k0, v0) ∷ rest = stepped.0 in
+  let counted : known.loop-key.key-iterator.len ≡ known.borrow-next-2.new.len + 1 = stepped.1 in
+  let lengths : length known.loop-key.key-iterator.left ≡ suc (length rest) = ap length yielded in
+  -- The sorted list without repeats has the members of `v0`.
+  let ded = known.dedup.ensures.value in
+  let a1 : known.borrow-deref_mut.new ≡ known.deref_mut.result.new = grind (known.deref_mut.ensures.after) in
+  let cl : known.clone-sorted.result ≡ v0 = equal_clones v0 known.clone-sorted.result known.clone-sorted.ensures.value in
+  let a00 : known.deref_mut.result.old ≡ known.clone-sorted.result = grind (known.deref_mut.ensures.before) in
+  let a0 : known.deref_mut.result.old ≡ v0 = a00 ∙ cl in
+  let mv = known.sort_unstable.ensures.moves in
+  let ueq = (cmp-scalars-impl-PartialEq-for-u64-members {𝓁}).eq in
+  let sound_eq : (x y : ℕ) → ueq x y ≡ true → x ≡ y = λ x y e. grind (e) in
+  let s_out : (d : ℕ) → In d sorted → In d v0 = λ d h.
+      elim (dedup_out ueq sound_eq d [] known.borrow-deref_mut.new (subst (λ l. In d l) ded h)) [
+        inl a ↦ absurd a
+      | inr b ↦ subst (λ l. In d l) a0
+          (moved_in known.deref_mut.result.new known.deref_mut.result.old (Permᴰ.symm mv) d (subst (λ l. In d l) a1 b))
+      ] in
+  let s_in : (d : ℕ) → In d v0 → In d sorted = λ d h.
+      let b3 : In d known.deref_mut.result.old = subst (λ l. In d l) (sym a0) h in
+      let b2 = moved_in known.deref_mut.result.old known.deref_mut.result.new mv d b3 in
+      subst (λ l. In d l) (sym ded) (dedup_in ueq sound_eq d [] known.borrow-deref_mut.new (subst (λ l. In d l) (sym a1) b2)) in
+  ( omega only (counted, inv.0, lengths)
+  , λ asc.
+      let I = inv.1 asc in
+      let al : Ascends C ((k0, v0) ∷ rest) = subst (λ l. Ascends C l) yielded I.0 in
+      let found_old : (k v : List ℕ) → lookup (C k) rest ≡ some v → lookup (C k) posted ≡ some v =
+          λ k v h. I.1 k v (subst (λ l. lookup (C k) l ≡ some v) (sym yielded) (lookup_past text_total k (k0, v0) rest v al h)) in
+      let at_head : (k : List ℕ) → C k k0 ≡ Equal → lookup (C k) posted ≡ some v0 =
+          λ k e. I.1 k v0 (subst (λ l. lookup (C k) l ≡ some v0) (sym yielded) (lookup_first (C k) (k0, v0) rest e)) in
+      let none_old : (k : List ℕ) → is_eq (C k k0) ≡ false → lookup (C k) rest ≡ none
+            → lookup (C k) known.loop-key.key-iterator.left ≡ none =
+          λ k n h. subst (λ l. lookup (C k) l ≡ none) (sym yielded) (lookup_none_past text_total k (k0, v0) rest n h) in
+      let moved : (e : List ℕ × List ℕ) → Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) known.loop-key.key-iterator.left
+            → Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) ((k0, v0) ∷ rest) =
+          λ e h. subst (λ l. Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) l) yielded h in
+      let below : Each (λ (e : List ℕ × List ℕ). C e.0 k0 ≡ Less) ents =
+          each_map (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) known.loop-key.key-iterator.left)
+            (λ (e : List ℕ × List ℕ). C e.0 k0 ≡ Less) (λ e h. (moved e h).0) ents I.3 in
+      let below_rest : Each (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) rest) ents =
+          each_map (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) known.loop-key.key-iterator.left)
+            (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) rest) (λ e h. (moved e h).1) ents I.3 in
+      elim known.if-not-is_empty.branch [
+        inl w ↦
+          let ck : w.clone.result ≡ k0 = equal_clones k0 w.clone.result w.clone.ensures.value in
+          let ent2 : known.if-not-is_empty.entries ≡ ents ++ [ (k0, sorted) ] =
+              w.entries-is ∙ w.push-then-not-is_empty.ensures.value ∙ ap (λ c. ents ++ [ (c, sorted) ]) ck in
+          let looked_eq : (k : List ℕ) → C k k0 ≡ Equal → lookup (C k) (ents ++ [ (k0, sorted) ]) ≡ some sorted =
+              λ k e. lookup_snoc_eq (C k) ents (k0, sorted) e (above_all text_total k k0 ents e below) in
+          let looked_ne : (k : List ℕ) → is_eq (C k k0) ≡ false
+                → lookup (C k) (ents ++ [ (k0, sorted) ]) ≡ lookup (C k) ents =
+              λ k n. lookup_snoc_ne (C k) ents (k0, sorted) n in
+          let asc2 : Ascends C (ents ++ [ (k0, sorted) ]) = asc_snoc C ents (k0, sorted) I.2 below in
+          let each2 : Each (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) rest) (ents ++ [ (k0, sorted) ]) =
+              each_snoc (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) rest) ents (k0, sorted) below_rest al.0 in
+          ( al.1, found_old
+          , subst (λ m. Ascends C m) (sym ent2) asc2
+          , subst (λ m. Each (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) rest) m) (sym ent2) each2
+          , λ k d h.
+              let h1 : In d (posted_at (ents ++ [ (k0, sorted) ]) k) = subst (λ m. In d (posted_at m k)) ent2 h in
+              elim (eq_cases (C k k0)) [
+                inl e ↦
+                  let hs : In d sorted = subst (λ o. In d (or_empty o)) (looked_eq k e) h1 in
+                  subst (λ o. In d (or_empty o)) (sym (at_head k e)) (s_out d hs)
+              | inr n ↦ I.4 k d (subst (λ o. In d (or_empty o)) (looked_ne k n) h1)
+              ]
+          , λ k d h nl. subst (λ m. In d (posted_at m k)) (sym ent2) (elim (eq_cases (C k k0)) [
+                inl e ↦ subst (λ o. In d (or_empty o)) (sym (looked_eq k e))
+                  (s_in d (subst (λ o. In d (or_empty o)) (at_head k e) h))
+              | inr n ↦ subst (λ o. In d (or_empty o)) (sym (looked_ne k n)) (I.5 k d h (none_old k n nl))
+              ]) )
+      | inr w ↦
+          let same : known.if-not-is_empty.entries ≡ ents = w.entries-is in
+          let empty : eqb (length sorted) 0 ≡ true = sym known.is_empty.ensures.value ∙ w.if-not-is_empty.is in
+          ( al.1, found_old
+          , subst (λ m. Ascends C m) (sym same) I.2
+          , subst (λ m. Each (λ (e : List ℕ × List ℕ). Each (λ (y : List ℕ × List ℕ). C e.0 y.0 ≡ Less) rest) m) (sym same) below_rest
+          , λ k d h. I.4 k d (subst (λ m. In d (posted_at m k)) same h)
+          , λ k d h nl. subst (λ m. In d (posted_at m k)) (sym same) (elim (eq_cases (C k k0)) [
+                inl e ↦ absurd (none_in_empty d sorted empty (s_in d (subst (λ o. In d (or_empty o)) (at_head k e) h)))
+              | inr n ↦ I.5 k d h (none_old k n nl)
+              ]) )
+      ] )
+
+pub run-impl-RunBuilder-data-returns-clause-model {𝓁} : run-impl-RunBuilder-data-returns-clause-model-goal {𝓁}
+run-impl-RunBuilder-data-returns-clause-model known sound =
+  let I1 = known.loop-id.invariant in
+  let end1 = rw known.in-None.is at known.next.ensures.value.lower in
+  let left1 : known.loop-id.id-iterator.left ≡ [] = elim end1.0 [
+      inl z ↦ length_zero known.loop-id.id-iterator.left (sym I1.0 ∙ z)
+    | inr e ↦ e
+    ] in
+  let J1 = I1.1 sound.0 in
+  let I2 = known.loop-key.invariant in
+  let end2 = rw known.in-None-next.is at known.next-2.ensures.value.lower in
+  let left2 : known.loop-key.key-iterator.left ≡ [] = elim end2.0 [
+      inl z ↦ length_zero known.loop-key.key-iterator.left (sym I2.0 ∙ z)
+    | inr e ↦ e
+    ] in
+  let J2 = I2.1 sound.1 in
+  let ents = known.loop-key.entries in
+  ( refl
+  , ( J1.2
+  , λ d p. J1.4 d p (subst (λ l. lookup (nat_cmp d) l ≡ none) (sym left1) refl)
+  , J1.3
+  , λ d g. J1.5 d g (subst (λ l. lookup (nat_cmp d) l ≡ none) (sym left1) refl)
+  , λ k d h. J2.4 k d (subst (λ l. In d l) (posted_lookup k ents J2.2) h)
+  , λ k d h. subst (λ l. In d l) (sym (posted_lookup k ents J2.2))
+      (J2.5 k d h (subst (λ l. lookup (C k) l ≡ none) (sym left2) refl)) ) )
+
+pub run-impl-RunBuilder-encode-returns-clause-model {𝓁} : run-impl-RunBuilder-encode-returns-clause-model-goal {𝓁}
+run-impl-RunBuilder-encode-returns-clause-model known sound b ok =
+  let m = known.data.ensures.model sound in
+  let e = known.encode_run.ensures.encodes b ok in
+  (known.data.result, e.0, e.1, e.2, m.0, m.1)
+
+pub index-impl-Batch-add-loop-key-init {𝓁} : index-impl-Batch-add-loop-key-init-goal {𝓁}
+index-impl-Batch-add-loop-key-init known =
+  ( [], refl, λ sound.
+      let u = known.put.ensures.model sound in
+      (u.0, u.1, u.2, u.4, λ k h. absurd (u.3 k h), λ t h. absurd h) )
+
+pub index-impl-Batch-add-loop-key-preserved {𝓁} : index-impl-Batch-add-loop-key-preserved-goal {𝓁}
+index-impl-Batch-add-loop-key-preserved known =
+  let inv = known.loop-key.invariant in
+  let x = known.in-Some.field-0 in
+  let step : known.loop-key.key-iterator ≡ x ∷ known.borrow-next.new = rw known.in-Some.is at known.next.ensures.value.lower in
+  let done = inv.0 in
+  let old = known.args.self.old.builder in
+  ( done ++ [ x ]
+  , append_assoc done [ x ] known.borrow-next.new ∙ ap (λ l. done ++ l) (sym step) ∙ inv.1
+  , λ sound.
+      let I = inv.2 sound in
+      let b0 = known.loop-key.self-builder in
+      let kb : known.key_bytes.result ≡ key_bytes x = known.key_bytes.ensures.value in
+      let u = known.post.ensures.model I.0 in
+      ( u.0
+      , others_trans known.args.doc old.state old.posted b0.state b0.posted known.borrow-post.new.state known.borrow-post.new.posted I.1 u.1
+      , u.2
+      , u.5 ∙ I.3
+      , λ k h. elim (u.3 k h) [
+            inl e ↦ (x, snoc_in_right x done, e ∙ kb)
+          | inr a ↦ let s = I.4 k a in (s.0, snoc_in_left s.0 x done s.1, s.2)
+          ]
+      , λ t h. elim (in_snoc t x done h) [
+            inl a ↦ u.4 (key_bytes t) (inr (I.5 t a))
+          | inr e ↦ u.4 (key_bytes t) (inl (ap key_bytes e ∙ sym kb))
+          ] ) )
+
+pub index-impl-Batch-add-returns-clause-model {𝓁} : index-impl-Batch-add-returns-clause-model-goal {𝓁}
+index-impl-Batch-add-returns-clause-model known =
+  ( λ e h. absurd (cc only (h))
+  , λ sound u h.
+        let inv = known.loop-key.invariant in
+        let ended : known.loop-key.key-iterator ≡ [] = (rw known.in-None.is at known.next.ensures.value.lower).0 in
+        let done = inv.0 in
+        let all : done ≡ known.text_keys.result =
+            sym (append-nil done) ∙ ap (λ l. done ++ l) (sym ended) ∙ inv.1 ∙ known.into_iter.ensures.value in
+        let I = inv.2 sound in
+        let old = known.args.self.old.builder in
+        let b0 = known.loop-key.self-builder in
+        let doc = known.args.doc in
+        let nb : known.args.self.new.builder ≡ b0 = ap (λ s. s.builder) known.end-self in
+        let utf = rw known.in-Ok.is at known.from_utf8.ensures.value in
+        let added : Added doc known.args.content.now old.state old.posted b0.state b0.posted =
+            let u8 = utf.0 in
+            let cs = u8.0 in
+            let w = known.text_keys.ensures.windows cs u8.1 (utf.1 ∙ u8.2) in
+            let f = w.0 in
+            let km : chars_keys f ≡ map key_bytes (tri_list f) = chars_keys_map f in
+            ( I.0, I.1, I.2, cs, u8.1, u8.2, f, w.1, w.2
+                , λ k h.
+                    let s = I.4 k h in
+                    let inl0 : In s.0 (tri_list f) = w.3 s.0 (subst (λ l. In s.0 l) all s.1) in
+                    subst (λ l. InKeys k l) (sym km)
+                      (subst (λ z. InKeys z (map key_bytes (tri_list f))) (sym s.2) (map_inkeys s.0 (tri_list f) inl0))
+                , λ k h.
+                    let s = inkeys_map k (tri_list f) (subst (λ l. InKeys k l) km h) in
+                    subst (λ z. In doc (posted_at b0.posted z)) (sym s.2) (I.5 s.0 (subst (λ l. In s.0 l) (sym all) (w.4 s.0 s.1))) ) in
+        subst (λ b. Added doc known.args.content.now old.state old.posted b.state b.posted × (b.kind ≡ old.kind))
+          (sym nb) (added, I.3) )
+
+-- ---- The model: what a batch says of each document, and the keys it files it under
+
+pub said_same : (says : Says) (d : ℕ) (v : Option Bool) → said says d v d ≡ v
+said_same says d v = ap (λ r. cond (is_eq r) v (says d)) (equals_itself nat_total d)
+
+pub said_other : (says : Says) (d : ℕ) (v : Option Bool) (x : ℕ) → (x ≡ d → ⊥) → said says d v x ≡ says x
+said_other says d v x ne = ap (λ b. cond b v (says x)) (nat_ne x d ne)
+
+-- Maps that hold a model are sound.
+pub sound_of : (s : List (ℕ × Bool)) (p : List (List ℕ × List ℕ)) (says : Says) (keyed : Keyed)
+    → BuilderOf s p says keyed → Sound s p
+sound_of s p says keyed b = (b.0, b.1, λ k d h. b.2 d ∙ (b.3 k d h).0)
+
+-- `Batch::new`: the empty model.
+pub new_model : (s : List (ℕ × Bool)) (p : List (List ℕ × List ℕ)) → Sound s p
+    → ((d : ℕ) → at_id s d ≡ none) → ((k : List ℕ) → posted_at p k ≡ [])
+    → BuilderOf s p (λ _. none) (λ _ _. ⊥)
+new_model s p sd ns np =
+  ( sd.0, sd.1, ns
+  , λ k d h. absurd (subst (λ l. In d l) (np k) h)
+  , λ k d e _. let f : none ≡ some true = e in absurd (cc only (f)) )
+
+-- `Batch::add`: `d` is present, with exactly the keys of its folded text `f`, the
+-- characters (scalars) that fold the characters `cs` of `content`.
+pub adds : (d : ℕ) (content : List ℕ) (s : List (ℕ × Bool)) (p : List (List ℕ × List ℕ))
+    (s2 : List (ℕ × Bool)) (p2 : List (List ℕ × List ℕ)) (says : Says) (keyed : Keyed)
+    → BuilderOf s p says keyed → Added d content s p s2 p2
+    → (cs : List ℕ) × AreScalars cs × (content ≡ encode_all cs)
+      × (f : List ℕ) × FoldsChars cs f × AreScalars f
+      × BuilderOf s2 p2 (said says d present) (keyed_as keyed d (λ k. InKeys k (chars_keys f)))
+adds d content s p s2 p2 says keyed b a =
+  let o = a.1 in
+  ( a.3, a.4, a.5, a.6, a.7, a.8
+  , ( a.0.0, a.0.1
+    , λ x. elim (nat_dec x d) [
+          inl e ↦ subst (λ z. at_id s2 z ≡ said says d present z) (sym e) (a.2 ∙ sym (said_same says d present))
+        | inr ne ↦ (o x ne).0 ∙ b.2 x ∙ sym (said_other says d present x ne)
+        ]
+    , λ k x h. elim (nat_dec x d) [
+          inl e ↦
+            let h2 : In d (posted_at p2 k) = subst (λ z. In z (posted_at p2 k)) e h in
+            (subst (λ z. said says d present z ≡ present) (sym e) (said_same says d present), inl (e, a.9 k h2))
+        | inr ne ↦ let q = b.3 k x ((o x ne).1 k h) in (said_other says d present x ne ∙ q.0, inr (ne, q.1))
+        ]
+    , λ k x sp kx. elim kx [
+          inl q ↦ subst (λ z. In z (posted_at p2 k)) (sym q.0) (a.10 k q.1)
+        | inr q ↦ (o x q.0).2 k (b.4 k x (sym (said_other says d present x q.0) ∙ sp) q.1)
+        ] ) )
+
+-- `Batch::remove`: `d` is removed, with no keys.
+pub removes : (d : ℕ) (s : List (ℕ × Bool)) (p : List (List ℕ × List ℕ))
+    (s2 : List (ℕ × Bool)) (p2 : List (List ℕ × List ℕ)) (says : Says) (keyed : Keyed)
+    → BuilderOf s p says keyed → Removed d s p s2 p2
+    → BuilderOf s2 p2 (said says d gone) (cleared keyed d)
+removes d s p s2 p2 says keyed b r =
+  let o = r.1 in
+  ( r.0.0, r.0.1
+  , λ x. elim (nat_dec x d) [
+        inl e ↦ subst (λ z. at_id s2 z ≡ said says d gone z) (sym e) (r.2 ∙ sym (said_same says d gone))
+      | inr ne ↦ (o x ne).0 ∙ b.2 x ∙ sym (said_other says d gone x ne)
+      ]
+  , λ k x h. elim (nat_dec x d) [
+        inl e ↦ absurd (r.3 k (subst (λ z. In z (posted_at p2 k)) e h))
+      | inr ne ↦ let q = b.3 k x ((o x ne).1 k h) in (said_other says d gone x ne ∙ q.0, (ne, q.1))
+      ]
+  , λ k x sp kx. (o x kx.0).2 k (b.4 k x (sym (said_other says d gone x kx.0) ∙ sp) kx.1) )
+
+-- `Batch::data`, `Batch::encode`: the run lists what the model says.
+pub model_data : (s : List (ℕ × Bool)) (p : List (List ℕ × List ℕ)) (says : Says) (keyed : Keyed) (run : RunData)
+    → BuilderOf s p says keyed → DataOf s p run
+    → ((d : ℕ) → In d run.ids → says d ≡ present) × ((d : ℕ) → says d ≡ present → In d run.ids)
+      × ((d : ℕ) → In d run.removed → says d ≡ gone) × ((d : ℕ) → says d ≡ gone → In d run.removed)
+      × ((k : List ℕ) (d : ℕ) → In d (posted_of k run.entries) → (says d ≡ present) × keyed d k)
+      × ((k : List ℕ) (d : ℕ) → says d ≡ present → keyed d k → In d (posted_of k run.entries))
+model_data s p says keyed run b r =
+  ( λ d h. sym (b.2 d) ∙ r.0 d h
+  , λ d e. r.1 d (b.2 d ∙ e)
+  , λ d h. sym (b.2 d) ∙ r.2 d h
+  , λ d e. r.3 d (b.2 d ∙ e)
+  , λ k d h. b.3 k d (r.4 k d (h))
+  , λ k d e kk. r.5 k d (b.4 k d e kk) )
+
+-- Files of batches: a document that run `j` (a batch's run) holds present under each of
+-- `keys`, and that no newer run names, is covered (and so a candidate of every query its
+-- text satisfies, by `TrigramIndex::candidates`'s `complete`).
+pub model_covered : (d : ℕ) (keys : List (List ℕ)) (datas : List RunData) (j : ℕ) (dj : RunData)
+    (s : List (ℕ × Bool)) (p : List (List ℕ × List ℕ)) (says : Says) (keyed : Keyed)
+    → BuilderOf s p says keyed → DataOf s p dj → LastSaid d datas j dj
+    → says d ≡ present → ((k : List ℕ) → InKeys k keys → keyed d k)
+    → Covered d keys datas
+model_covered d keys datas j dj s p says keyed b r ls e ks =
+  let m = model_data s p says keyed dj b r in
+  covered_last d keys datas j dj ls (m.1 d e) (λ k ik. m.5 k d e (ks k ik))
+
+-- Later steps on other documents keep what the model says of `d`.
+pub keyed_as_keeps : (keyed : Keyed) (e : ℕ) (P : List ℕ → Type 0) (d : ℕ) (k : List ℕ)
+    → (d ≡ e → ⊥) → keyed d k → keyed_as keyed e P d k
+keyed_as_keeps keyed e P d k ne h = inr (ne, h)
+
+pub cleared_keeps : (keyed : Keyed) (e d : ℕ) (k : List ℕ) → (d ≡ e → ⊥) → keyed d k → cleared keyed e d k
+cleared_keeps keyed e d k ne h = (ne, h)
+
+-- What `add` files `d` under: the keys of its folded text.
+pub added_keyed : (keyed : Keyed) (d : ℕ) (f : List ℕ) (k : List ℕ) → InKeys k (chars_keys f)
+    → keyed_as keyed d (λ k2. InKeys k2 (chars_keys f)) d k
+added_keyed keyed d f k h = inl (refl, h)

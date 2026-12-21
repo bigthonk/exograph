@@ -1,0 +1,224 @@
+-- `text_keys`: the keys of the windows of the folded characters (src/keys.rt).
+from RattleGenerated.Prelude use ThisTarget
+mod Keys ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use inl, inr, List, ℕ, [], length, ◌++◌, ◌∷◌, ◌+◌, ◌<◌, ◌≤◌, ◌⊎◌
+from Rattle.exo_text_rt.crate.needs use keys-text_keys-loop-c-preserved-goal, keys-text_keys-returns-clause-windows-goal
+from Rattle.core.specs.Text.Utf8 use Takes, IsFirst, IsUtf8, IsScalar, AreScalars, encode_all
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back, has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use took_first, utf8_after
+from Rattle.exo_text_rt.specs.Text use FoldsChars, fold_ascii, tri_key, tri_list, tri_snoc, folds_snoc
+from std.List use append_assoc, append-nil
+from native.Bool use eqb, eqb-eq-true_iff
+from Rattle.core.contracts use cmp-scalars-impl-PartialEq-for-u64-members
+from std.Path use ap, sym, subst, refl, ◌∙◌, ◌≡◌
+from std.Option use Option, none, some
+from RattleGenerated.Prelude use Bool, true, cond, ◌-◌
+from native.List use get_elem?
+from Rattle.core.specs.Sequences.Slice use HasAt
+from Rattle.core.specs.Lemmas.Lists use moves_to
+from std.List use Permᴰ
+use std.List.Permᴰ
+from Rattle.alloc.specs.Lists use dedup_onto, repeats
+from Rattle.exo_text_rt.specs.Index use In, bcase
+
+-- The characters of a text are its first character and the characters of the rest.
+pub characters_after :
+    (text : List ℕ) (c : ℕ) (rest : List ℕ)
+    → IsUtf8 text → IsFirst text c rest
+    → characters_of text ≡ c ∷ characters_of rest
+characters_after text c rest whole first =
+    let encoded = has_its_characters text whole in
+    let taken = took_first (characters_of text) c rest encoded.0 (first.0, sym encoded.1 ∙ first.1) in
+    let rest_chars : characters_of rest ≡ taken.0 =
+      ap characters_of taken.2 ∙ characters_back taken.0 taken.1 in
+    ap characters_of encoded.1
+      ∙ characters_back (characters_of text) encoded.0
+      ∙ taken.3
+      ∙ ap (λ later. c ∷ later) (sym rest_chars)
+
+pub scalars_snoc : (xs : List ℕ) (d : ℕ) → AreScalars xs → IsScalar d → AreScalars (xs ++ [ d ])
+scalars_snoc [] d h s = (s, tt)
+scalars_snoc (x ∷ xs) d h s = (h.0, scalars_snoc xs d h.1 s)
+
+pub keys-text_keys-loop-c-preserved {𝓁} : keys-text_keys-loop-c-preserved-goal {𝓁}
+keys-text_keys-loop-c-preserved known =
+  let inv = known.loop-c.invariant in
+  let c = known.in-Some.field-0 in
+  let first : IsFirst known.loop-c.c-iterator c known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+  let later = utf8_after c known.borrow-next.new first inv.0 in
+  let done = inv.1.0 in
+  let grown : characters_of known.args.text.now ≡ (done ++ [ c ]) ++ characters_of known.borrow-next.new =
+      inv.1.1
+      ∙ ap (λ rest. done ++ rest) (characters_after known.loop-c.c-iterator c known.borrow-next.new inv.0 first)
+      ∙ sym (append_assoc done [ c ] (characters_of known.borrow-next.new)) in
+  let fs = inv.1.2 in
+  let d = known.fold_char-c.result in
+  let fsc : FoldsChars (done ++ [ c ]) (fs ++ [ d ]) = folds_snoc done fs c d inv.1.3 known.fold_char-c.ensures.ascii in
+  let sd : IsScalar d = grind (known.fold_char-c.range-is_char) in
+  let sc : AreScalars (fs ++ [ d ]) = scalars_snoc fs d inv.1.4 sd in
+  let a = known.loop-c.a in
+  let b = known.loop-c.b in
+  let rest : (known.if-seen-ge2.keys ≡ tri_list (fs ++ [ d ]))
+      × (((known.if-seen-ge2.seen ≡ 0) × (fs ++ [ d ] ≡ []))
+        ⊎ (((known.if-seen-ge2.seen ≡ 1) × (fs ++ [ d ] ≡ [ d ]))
+        ⊎ ((known.if-seen-ge2.seen ≡ 2) × (g : List ℕ) × (fs ++ [ d ] ≡ g ++ [ b, d ])))) =
+    elim known.if-seen-ge2.branch [
+      inl w ↦ elim inv.1.6 [
+          inl e ↦ absurd (omega (w.if-seen-ge2.is, e.0))
+        | inr e2 ↦ elim e2 [
+            inl e ↦ absurd (omega (w.if-seen-ge2.is, e.0))
+          | inr e ↦
+              let g = e.1 in
+              let fseq : fs ≡ g ++ [ a, b ] = e.2 in
+              let keys : known.if-seen-ge2.keys ≡ tri_list (fs ++ [ d ]) =
+                  w.keys-is ∙ w.push.ensures.value
+                  ∙ ap (λ l. l ++ [ w.tri_key.result ]) inv.1.5
+                  ∙ ap (λ t. tri_list fs ++ [ t ]) w.tri_key.ensures.value
+                  ∙ rw fseq (sym (tri_snoc g a b d)) in
+              let tail : fs ++ [ d ] ≡ (g ++ [ a ]) ++ [ b, d ] =
+                  ap (λ l. l ++ [ d ]) fseq ∙ append_assoc g [ a, b ] [ d ] ∙ sym (append_assoc g [ a ] [ b, d ]) in
+              (keys, inr (inr (w.seen-is ∙ e.0, g ++ [ a ], tail)))
+          ]
+        ]
+    | inr w ↦ elim inv.1.6 [
+          inl e ↦
+            let fseq : fs ≡ [] = e.1 in
+            ( w.keys-is ∙ inv.1.5 ∙ ap (λ l. tri_list l) fseq ∙ sym (ap (λ l. tri_list (l ++ [ d ])) fseq)
+            , inr (inl (omega (w.seen-is, w.seen.is, e.0), ap (λ l. l ++ [ d ]) fseq)) )
+        | inr e2 ↦ elim e2 [
+            inl e ↦
+              let fseq : fs ≡ [ b ] = e.1 in
+              ( w.keys-is ∙ inv.1.5 ∙ ap (λ l. tri_list l) fseq ∙ sym (ap (λ l. tri_list (l ++ [ d ])) fseq)
+              , inr (inr (omega (w.seen-is, w.seen.is, e.0), [], ap (λ l. l ++ [ d ]) fseq)) )
+          | inr e ↦ absurd (omega (w.if-seen-ge2.is, e.0))
+          ]
+        ]
+    ] in
+  (later, (done ++ [ c ], grown, fs ++ [ d ], fsc, sc, rest.0, rest.1))
+
+-- ---- Membership through a sort and a dedup
+
+pub at_in : (l : List ℕ) (i t : ℕ) → HasAt l i t → In t l
+at_in [] i t h = absurd (cc h)
+at_in (x ∷ xs) zero t h = inl (cc (sym h))
+at_in (x ∷ xs) (suc i) t h = inr (at_in xs i t h)
+
+pub in_at : (l : List ℕ) (t : ℕ) → In t l → (i : ℕ) × HasAt l i t
+in_at [] t h = absurd h
+in_at (x ∷ xs) t h = elim h [
+    inl e ↦ (zero, ap some (sym e))
+  | inr k ↦ let r = in_at xs t k in (suc r.0, r.1)
+  ]
+
+pub moved_in : (old new : List ℕ) → Permᴰ old new → (t : ℕ) → In t old → In t new
+moved_in old new p t h = let a = in_at old t h in let b = moves_to p a.0 t a.1 in at_in new b.0 t b.1
+
+pub in_snoc : (t x : ℕ) (l : List ℕ) → In t (l ++ [ x ]) → In t l ⊎ (t ≡ x)
+in_snoc t x [] h = elim h [ inl e ↦ inr e | inr k ↦ absurd k ]
+in_snoc t x (y ∷ ys) h = elim h [
+    inl e ↦ inl (inl e)
+  | inr k ↦ elim (in_snoc t x ys k) [ inl a ↦ inl (inr a) | inr b ↦ inr b ]
+  ]
+
+pub snoc_in_left : (t x : ℕ) (l : List ℕ) → In t l → In t (l ++ [ x ])
+snoc_in_left t x [] h = absurd h
+snoc_in_left t x (y ∷ ys) h = elim h [ inl e ↦ inl e | inr k ↦ inr (snoc_in_left t x ys k) ]
+
+pub snoc_in_right : (x : ℕ) (l : List ℕ) → In x (l ++ [ x ])
+snoc_in_right x [] = inl refl
+snoc_in_right x (y ∷ ys) = inr (snoc_in_right x ys)
+
+bcase_opt : (o : Option ℕ) → (o ≡ none) ⊎ ((v : ℕ) × (o ≡ some v))
+bcase_opt none = inl refl
+bcase_opt (some v) = inr (v, refl)
+
+mod _ (eq : ℕ → ℕ → Bool) (sound : (x y : ℕ) → eq x y ≡ true → x ≡ y) where
+  -- What is kept is what was kept before, and what came.
+  pub dedup_out : (t : ℕ) (kept xs : List ℕ) → In t (dedup_onto eq kept xs) → In t kept ⊎ In t xs
+  dedup_out t kept [] h = inl h
+  dedup_out t kept (x ∷ rest) h =
+    let k = cond (repeats eq x (get_elem? kept (length kept - 1))) kept (kept ++ [ x ]) in
+    elim (dedup_out t k rest h) [
+      inl a ↦ elim (bcase (repeats eq x (get_elem? kept (length kept - 1)))) [
+          inl e ↦ inl (subst (λ b. In t (cond b kept (kept ++ [ x ]))) e a)
+        | inr e ↦ elim (in_snoc t x kept (subst (λ b. In t (cond b kept (kept ++ [ x ]))) e a)) [
+            inl a2 ↦ inl a2
+          | inr tx ↦ inr (inl tx)
+          ]
+        ]
+    | inr b ↦ inr (inr b)
+    ]
+
+  pub dedup_keeps : (t : ℕ) (kept xs : List ℕ) → In t kept → In t (dedup_onto eq kept xs)
+  dedup_keeps t kept [] h = h
+  dedup_keeps t kept (x ∷ rest) h =
+    dedup_keeps t (cond (repeats eq x (get_elem? kept (length kept - 1))) kept (kept ++ [ x ])) rest
+      (elim (bcase (repeats eq x (get_elem? kept (length kept - 1)))) [
+          inl e ↦ subst (λ b. In t (cond b kept (kept ++ [ x ]))) (sym e) h
+        | inr e ↦ subst (λ b. In t (cond b kept (kept ++ [ x ]))) (sym e) (snoc_in_left t x kept h)
+        ])
+
+  latest_in : (x : ℕ) (kept : List ℕ) → repeats eq x (get_elem? kept (length kept - 1)) ≡ true → In x kept
+  latest_in x kept e = elim (bcase_opt (get_elem? kept (length kept - 1))) [
+      inl n ↦ absurd (cc (sym e ∙ ap (repeats eq x) n))
+    | inr s ↦
+        let r : eq x s.0 ≡ true = sym (ap (repeats eq x) s.1) ∙ e in
+        subst (λ y. In y kept) (sym (sound x s.0 r)) (at_in kept (length kept - 1) s.0 s.1)
+    ]
+
+  pub dedup_in : (t : ℕ) (kept xs : List ℕ) → In t xs → In t (dedup_onto eq kept xs)
+  dedup_in t kept [] h = absurd h
+  dedup_in t kept (x ∷ rest) h =
+    let k = cond (repeats eq x (get_elem? kept (length kept - 1))) kept (kept ++ [ x ]) in
+    elim h [
+      inl tx ↦ dedup_keeps t k rest
+        (elim (bcase (repeats eq x (get_elem? kept (length kept - 1)))) [
+            inl e ↦ subst (λ b. In t (cond b kept (kept ++ [ x ]))) (sym e)
+                (subst (λ y. In y kept) (sym tx) (latest_in x kept e))
+          | inr e ↦ subst (λ b. In t (cond b kept (kept ++ [ x ]))) (sym e)
+                (subst (λ y. In y (kept ++ [ x ])) (sym tx) (snoc_in_right x kept))
+          ])
+    | inr k2 ↦ dedup_in t k rest k2
+    ]
+
+-- Past the last character: `done` is every character, and the sort and the dedup keep
+-- the keys as a set.
+pub keys-text_keys-returns-clause-windows {𝓁} : keys-text_keys-returns-clause-windows-goal {𝓁}
+keys-text_keys-returns-clause-windows known cs sc te =
+  let inv = known.loop-c.invariant in
+  let ended : Takes IsFirst known.loop-c.c-iterator none known.borrow-next.new =
+      rw known.in-None.is at known.next.ensures.value.lower in
+  let empty : known.loop-c.c-iterator ≡ [] = ended.2 in
+  let done = inv.1.0 in
+  let ct : characters_of known.args.text.now ≡ done =
+      inv.1.1 ∙ ap (λ l. done ++ characters_of l) empty ∙ append-nil done in
+  let cb : characters_of known.args.text.now ≡ cs = ap characters_of te ∙ characters_back cs sc in
+  let dc : done ≡ cs = sym ct ∙ cb in
+  let fs = inv.1.2 in
+  let ded = known.dedup.ensures.value in
+  let a1 : known.borrow-deref_mut.new ≡ known.deref_mut.result.new = grind (known.deref_mut.ensures.after) in
+  let a0 : known.deref_mut.result.old ≡ known.loop-c.keys = grind (known.deref_mut.ensures.before) in
+  let mv = known.sort_unstable.ensures.moves in
+  let ueq = (cmp-scalars-impl-PartialEq-for-u64-members {𝓁}).eq in
+  let sound : (x y : ℕ) → ueq x y ≡ true → x ≡ y = λ x y e. grind (e) in
+  ( fs
+  , subst (λ l. FoldsChars l fs) dc inv.1.3
+  , inv.1.4
+  , λ t h.
+      let h1 = subst (λ l. In t l) ded h in
+      elim (dedup_out ueq sound t [] known.borrow-deref_mut.new h1) [
+        inl a ↦ absurd a
+      | inr b ↦
+          let b2 : In t known.deref_mut.result.new = subst (λ l. In t l) a1 b in
+          let b3 = moved_in known.deref_mut.result.new known.deref_mut.result.old (Permᴰ.symm mv) t b2 in
+          subst (λ l. In t l) (a0 ∙ inv.1.5) b3
+      ]
+  , λ t h.
+      let b3 : In t known.deref_mut.result.old = subst (λ l. In t l) (sym (a0 ∙ inv.1.5)) h in
+      let b2 = moved_in known.deref_mut.result.old known.deref_mut.result.new mv t b3 in
+      let b1 : In t known.borrow-deref_mut.new = subst (λ l. In t l) (sym a1) b2 in
+      subst (λ l. In t l) (sym ded) (dedup_in ueq sound t [] known.borrow-deref_mut.new b1) )
