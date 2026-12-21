@@ -127,8 +127,12 @@ differential tests against `//rust/crates/exo_notes`:
   `links_of_note`, `reads_of_write`, `rels_to`, `obs_of_write`, `reads_with_target`
   and `links_into`. Each is also asked for an owner past the end. `reads_with_target`
   is asked for every kind over the whole string table and over each read's own
-  target. `links_into` is asked for every link's repository and for a repository
-  that is not in the table. Those calls read the derived offsets and orders.
+  target. `links_into` is asked for every link's repository, for a note path that
+  is in the table, and for a repository that is not in the table. The rich fixture
+  has two relations to one note, one write that owns two observations, two links
+  into one repository and a link into another, and two reads of one target, and the
+  test asserts those groups before it compares them. Those calls read the derived
+  offsets and orders, including the order of rows that share a key.
 - `from_sorted`, `get`, `opt` (every id up to past the end, and `NONE`), `find` and
   `lower_bound` agree with the twin's `Strings` over a set of tables and queries. The
   same goes for `from_parts`, both on those tables' parts and on crafted cases, and the
