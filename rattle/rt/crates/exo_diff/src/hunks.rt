@@ -122,6 +122,10 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
         result.cut ≡ Some types.Lines →
             limits.max_lines < length (specs.split_lines old.now) + length (specs.split_lines new.now)
     }
+    ensures lines_fit {
+        result.cut ≢ Some types.Lines → result.cut ≢ Some types.Internal →
+            specs.lines_fit_after_ends (specs.split_lines old.now) (specs.split_lines new.now) limits.max_lines
+    }
 {
     let (raw, cut, work) = match intern(old, new) {
         Some(input) => raw_diff(&input, Some(limits.max_lines), limits.max_work),

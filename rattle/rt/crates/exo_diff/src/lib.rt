@@ -63,6 +63,10 @@ fn checked_diff(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
         result.cut ≡ Some types.hunks-Cut.Lines →
             limits.max_lines < length (specs.split_lines old.now) + length (specs.split_lines new.now)
     }
+    ensures lines_fit {
+        result.cut ≢ Some types.hunks-Cut.Lines → result.cut ≢ Some types.hunks-Cut.Internal →
+            specs.lines_fit_after_ends (specs.split_lines old.now) (specs.split_lines new.now) limits.max_lines
+    }
 {
     let mut diff = hunks::diff_lines_limited(old, new, limits);
     if same_bytes(old, new) && intern_fits(old, new) && !diff.hunks.is_empty() {
@@ -108,6 +112,10 @@ pub fn diff_lines_limited(old: &[u8], new: &[u8], limits: Limits) -> LineDiff
     ensures lines_over {
         result.cut ≡ Some types.hunks-Cut.Lines →
             limits.max_lines < length (specs.split_lines old.now) + length (specs.split_lines new.now)
+    }
+    ensures lines_fit {
+        result.cut ≢ Some types.hunks-Cut.Lines → result.cut ≢ Some types.hunks-Cut.Internal →
+            specs.lines_fit_after_ends (specs.split_lines old.now) (specs.split_lines new.now) limits.max_lines
     }
 {
     checked_diff(old, new, limits)

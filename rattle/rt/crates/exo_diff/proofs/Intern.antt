@@ -9,12 +9,14 @@ from Rattle.exo_diff_rt.crate.needs use
     lines-same_line-returns-clause-same-goal, lines-intern_sorted-loop-i-preserved-goal,
     lines-intern_sorted-loop-n-preserved-goal, lines-intern_sorted-loop-i-2-preserved-goal,
     lines-intern_hashed-loop-i-preserved-goal, lines-intern-returns-clause-sides-goal,
-    lines-intern-returns-clause-sound-goal
+    lines-intern-returns-clause-sound-goal, hunks-diff_lines_limited-returns-clause-lines_fit-goal,
+    checked_diff-returns-clause-lines_fit-goal
 from RattleLanguage.Target use address_space
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from native.Nat use mod-eq_of_lt
 from RattleGenerated.Prelude use Ok, Err, Result, ◌%◌
-from Rattle.exo_diff_rt.specs use split_lines, below_upto, firsts_sound, identity, line_at, lines_now, sound_upto, tokens_sound
+from Rattle.exo_diff_rt.specs use common_ends, common_line_ends, fits_after_ends, lines_fit_after_ends, same_bytes_go,
+    split_lines, below_upto, firsts_sound, identity, line_at, lines_now, sound_upto, tokens_sound
 from Rattle.core.specs.Sequences.Slice use Gets, HasAt
 from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
 from RattleGenerated.Prelude use
@@ -25,7 +27,8 @@ from std.Path use ap, subst, sym, ◌∙◌
 from Rattle.exo_diff_rt.crate.proofs use get_or_some, length_lines_now, line_at_now
 from Rattle.core.specs.Traits.Clone use Equal, all_equal, same
 from std.Option use some-injective
-from native.List use take-append-drop
+from native.List use drop-take, ext_get_or, get_or-drop, get_or-take, length-drop, length-take, take-append-drop
+from Rattle.exo_diff_rt.crate.proofs use same_bytes_go_eq
 
 pub lines-same_line-returns-clause-same {𝓁} : lines-same_line-returns-clause-same-goal {𝓁}
 lines-same_line-returns-clause-same known is_same =
@@ -446,3 +449,110 @@ lines-intern-returns-clause-sound known input is =
     subst (λ r. tokens_sound (split_lines old ++ split_lines new) (r.before ++ r.after)) built
       (subst (λ t. tokens_sound (split_lines old ++ split_lines new) t) (sym parts)
         (subst (λ L. tokens_sound L T) lines_all sound_T))
+
+-- ---- The line cut's converse, on lines
+
+-- With sound tokens, common token ends are common line ends: tokens that fit, lines fit.
+pub lift_fit :
+    (A B : List (List ℕ)) (bt at : List ℕ) (m : ℕ) →
+    length bt ≡ length A → length bt + length at ≡ length A + length B →
+    tokens_sound (A ++ B) (bt ++ at) → fits_after_ends bt at m → lines_fit_after_ends A B m
+unfolding line_at
+lift_fit A B bt at m sides sized sound fit =
+    let p = fit.0 in
+    let s = fit.1 in
+    let ends : common_ends bt at p s = fit.2 in
+    let mid : (((length bt - p) - s) + ((length at - p) - s)) ≤ m = fit.3 in
+    let pb : p + s ≤ length bt = ends.0 in
+    let pa : p + s ≤ length at = ends.1 in
+    let la : length at ≡ length B = omega in
+    let whole : length (bt ++ at) ≡ length bt + length at = length-append bt at in
+    -- Equal tokens across the sides stand for equal lines.
+    let cross : (i j : ℕ) → i < length bt → j < length at → get_or bt i 0 ≡ get_or at j 0 →
+        get_or A i [] ≡ get_or B j [] = λ i j li lj same.
+      let k2 = length bt + j in
+      let g1 : get_or (bt ++ at) i 0 ≡ get_or bt i 0 = get_or-append bt at 0 i li in
+      let back : k2 - length bt ≡ j = omega in
+      let g2 : get_or (bt ++ at) k2 0 ≡ get_or at j 0 =
+        get_or-append_right bt at 0 k2 (omega) ∙ ap (λ k. get_or at k 0) back in
+      let l1 : i < length (bt ++ at) = omega in
+      let l2 : k2 < length (bt ++ at) = omega in
+      let lines : get_or (A ++ B) i [] ≡ get_or (A ++ B) k2 [] = sound i k2 l1 l2 (g1 ∙ same ∙ sym g2) in
+      let ia : i < length A = omega in
+      let backA : k2 - length A ≡ j = omega in
+      sym (get_or-append A B [] i ia) ∙ lines
+        ∙ get_or-append_right A B [] k2 (omega) ∙ ap (λ k. get_or B k []) backA in
+    let takes : take p A ≡ take p B =
+      let lA : length (take p A) ≡ p = length-take p A ∙ omega in
+      let lB : length (take p B) ≡ p = length-take p B ∙ omega in
+      ext_get_or [] (take p A) (take p B) (lA ∙ sym lB) (λ i lt.
+        let ip : i < p = omega in
+        let tok : get_or bt i 0 ≡ get_or at i 0 =
+          sym (get_or-take p bt i 0 ip) ∙ ap (λ xs. get_or xs i 0) ends.2 ∙ get_or-take p at i 0 ip in
+        get_or-take p A i [] ip ∙ cross i i (omega) (omega) tok ∙ sym (get_or-take p B i [] ip)) in
+    let drops : drop (length A - s) A ≡ drop (length B - s) B =
+      let lA : length (drop (length A - s) A) ≡ s = length-drop (length A - s) A ∙ omega in
+      let lB : length (drop (length B - s) B) ≡ s = length-drop (length B - s) B ∙ omega in
+      ext_get_or [] (drop (length A - s) A) (drop (length B - s) B) (lA ∙ sym lB) (λ i lt.
+        let is : i < s = omega in
+        let kb : (length bt - s) + i ≡ (length A - s) + i = omega in
+        let ka : (length at - s) + i ≡ (length B - s) + i = omega in
+        let tok : get_or bt ((length A - s) + i) 0 ≡ get_or at ((length B - s) + i) 0 =
+          ap (λ k. get_or bt k 0) (sym kb)
+            ∙ sym (get_or-drop (length bt - s) bt i 0)
+            ∙ ap (λ xs. get_or xs i 0) ends.3
+            ∙ get_or-drop (length at - s) at i 0
+            ∙ ap (λ k. get_or at k 0) ka in
+        get_or-drop (length A - s) A i []
+          ∙ cross ((length A - s) + i) ((length B - s) + i) (omega) (omega) tok
+          ∙ sym (get_or-drop (length B - s) B i [])) in
+    let pA : p + s ≤ length A = omega in
+    let pB : p + s ≤ length B = omega in
+    let fitted : (((length A - p) - s) + ((length B - p) - s)) ≤ m = omega in
+    (p, s, (pA, pB, takes, drops), fitted)
+
+-- Equal contents have every line in common.
+pub fits_self : (A : List (List ℕ)) (m : ℕ) → lines_fit_after_ends A A m
+fits_self A m =
+    let le : length A + 0 ≤ length A = omega in
+    let none : (((length A - length A) - 0) + ((length A - length A) - 0)) ≤ m = omega in
+    (length A, 0, (le, le, refl, refl), none)
+
+pub hunks-diff_lines_limited-returns-clause-lines_fit {𝓁} :
+    hunks-diff_lines_limited-returns-clause-lines_fit-goal {𝓁}
+hunks-diff_lines_limited-returns-clause-lines_fit known not_lines not_internal =
+    elim known.match-intern.branch [
+    | inl way ↦
+        let input = way.in-Some.field-0 in
+        let max = known.args.limits.max_lines in
+        let fit = way.raw_diff-raw.ensures.lines_fit max refl (λ e. not_lines (way.value-field-1-is ∙ e)) in
+        lift_fit (split_lines known.args.old.now) (split_lines known.args.new.now) input.before input.after max
+          (known.intern.ensures.sides input way.in-Some.is)
+          (known.intern.ensures.sized input way.in-Some.is)
+          (known.intern.ensures.sound input way.in-Some.is)
+          fit
+    | inr way ↦ absurd (not_internal way.value-field-1-is)
+    ]
+
+pub checked_diff-returns-clause-lines_fit {𝓁} : checked_diff-returns-clause-lines_fit-goal {𝓁}
+checked_diff-returns-clause-lines_fit known not_lines not_internal =
+    let A = split_lines known.args.old.now in
+    let B = split_lines known.args.new.now in
+    let max = known.args.limits.max_lines in
+    elim known.if-not-hunks_apply.branch [
+    | inl way ↦ absurd (not_internal way.diff-cut-is)
+    | inr kept ↦
+        elim known.after-if-same_bytes.branch [
+        | inl cleared ↦
+            let bit : same_bytes_go known.args.old.now known.args.new.now ≡ true =
+              sym known.same_bytes.ensures.value ∙ cleared.if-same_bytes.is in
+            let same : known.args.old.now ≡ known.args.new.now =
+              same_bytes_go_eq known.args.old.now known.args.new.now bit in
+            subst (λ bytes. lines_fit_after_ends A (split_lines bytes) max) same (fits_self A max)
+        | inr algorithm ↦
+            let cut_is : known.if-not-hunks_apply.diff-cut ≡ known.diff_lines_limited-diff.result.cut =
+              kept.diff-cut-is ∙ algorithm.diff-cut-is in
+            known.diff_lines_limited-diff.ensures.lines_fit
+              (λ e. not_lines (cut_is ∙ e)) (λ e. not_internal (cut_is ∙ e))
+        ]
+    ]
