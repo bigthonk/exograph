@@ -126,10 +126,11 @@ or an axiom.
 
 Except for the OFS_DELTA overflow below, these give the same results on the same inputs; the differential tests check it.
 
-- **`Error`** has three cases. `Corrupt` keeps a `&'static str`. `TooLarge` and
+- **`Error`** has three cases.   `Corrupt` keeps a `&'static str`. `TooLarge` and
   `Unsupported` hold a `String`, because the twin formats a size or a version into those
   texts and the differential tests compare the texts. The twin's `Error` has seven cases;
-  the other four come from its IO layers. Every text this crate returns is the twin's.
+  the other four come from its IO layers. Pack and index texts match the twin.
+  `inflate_loose` uses two pinned texts of its own, named below.
 - **`by_name` puts each entry in place**, scanning back from the end, instead of a stable
   sort and a pass that keeps the last of each name. The result is the same: each name once,
   the last one stored, in the order of bytes. Entries that come in order (git's order
@@ -209,8 +210,9 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
     sampled cuts of the index, 4,000 mutated pack headers, entry headers taken from the
     pack and mutated, hand-built entry headers of each type, deltas with copy and insert
     instructions mutated against a matching base, 2,000 mutated indexes, a hand-built
-    index whose offsets live in the 64-bit table, `Limits::DEFAULT` against the twin, and
-    the twin's hand-written header and delta cases;
+    index whose offsets live in the 64-bit table, for SHA-1 and for SHA-256, a SHA-256
+    ref-delta header, `Limits::DEFAULT` against the twin, and the twin's hand-written
+    header and delta cases;
   - ref names: every string of up to four of 14 characters (one of them two bytes long),
     every bad character (`^:?*[\~`, space, tab, NUL, 0x1f, DEL) alone, first, last and
     inside a path, every string of up to four of 11 pieces (`""`, `.lock`, `..`, `@{`,
@@ -266,13 +268,16 @@ from the loop invariants alone.
   `IsSorted`.
 - An `ensures` clause cannot call a function of the crate, so `apply_delta` cannot name
   the size `delta_sizes` returns.
+- A ghost clause cannot name `HashKind::Sha1`, so the `Index` invariant says `hl` is 20
+  or 32 and does not also say that `hl` is `hash`'s length. `parse` sets both from the
+  same `hash`, and the SHA-256 index tests read the tables at that length.
 
 ## Size
 
 | | Lines |
 |---|---|
 | Code (`src/`, without tests) | 2,084 |
-| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,128 |
+| Tests (`tests.rt`, `differential.rt`, `fixtures.rt`) | 2,133 |
 | Specs (`specs/`) | 87 |
 | Proofs (`proofs/`) | 717 |
 
