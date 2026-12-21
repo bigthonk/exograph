@@ -1,0 +1,471 @@
+//! Commits, trees and tags, parsed from the bytes of an object.
+
+use crate::error::Error;
+use crate::id::{HashKind, Kind, Oid};
+
+/// The mode of a directory entry in a tree (040000).
+pub const MODE_TREE: u32 = 0o040000;
+/// The mode of a symbolic link (0120000); its blob holds the target.
+pub const MODE_SYMLINK: u32 = 0o120000;
+/// The mode of a submodule (0160000); its id names a commit of another repository.
+pub const MODE_GITLINK: u32 = 0o160000;
+/// The bits of a mode that say what kind of entry it is.
+const MODE_TYPE_MASK: u32 = 0o170000;
+
+/// Who and when, from an `author`, `committer` or `tagger` header.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Signature {
+    /// Trimmed of ASCII whitespace, as written otherwise.
+    pub name: Vec<u8>,
+    pub email: Vec<u8>,
+    /// Unix seconds; 0 when the header's time cannot be read.
+    pub time: i64,
+    /// The zone as minutes east of UTC: `-0730` is -450. 0 when it cannot be read.
+    pub tz_minutes: i32,
+}
+
+/// A commit.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub tree: Oid,
+    /// First parent first.
+    pub parents: Vec<Oid>,
+    /// The `author` header's value, unparsed; see [`parse_signature`].
+    pub author: Vec<u8>,
+    pub committer: Vec<u8>,
+    /// The `encoding` header, when there is one. The message is in that encoding.
+    pub encoding: Option<Vec<u8>>,
+    /// Every other header (`gpgsig`, `mergetag`, ...), with continuation lines joined
+    /// by a newline.
+    pub extra: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Everything after the blank line that ends the headers.
+    pub message: Vec<u8>,
+}
+
+impl Commit {
+    pub fn author(&self) -> Option<Signature> {
+        parse_signature(&self.author)
+    }
+
+    pub fn committer(&self) -> Option<Signature> {
+        parse_signature(&self.committer)
+    }
+
+    /// The committer's time, or 0: what commit walks order by.
+    pub fn time(&self) -> i64 {
+        match self.committer() {
+            Some(s) => s.time,
+            None => 0,
+        }
+    }
+}
+
+/// An annotated tag.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct Tag {
+    pub target: Oid,
+    pub target_kind: Kind,
+    pub name: Vec<u8>,
+    /// The `tagger` header's value; very old tags have none.
+    pub tagger: Option<Vec<u8>>,
+    pub message: Vec<u8>,
+}
+
+/// One entry of a tree.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct TreeEntry {
+    pub name: Vec<u8>,
+    /// As an integer: 0o100644, 0o100755, 0o120000, 0o040000 or 0o160000.
+    pub mode: u32,
+    pub oid: Oid,
+}
+
+impl TreeEntry {
+    pub fn is_tree(&self) -> bool {
+        self.mode & MODE_TYPE_MASK == MODE_TREE
+    }
+
+    pub fn is_gitlink(&self) -> bool {
+        self.mode == MODE_GITLINK
+    }
+
+    pub fn is_symlink(&self) -> bool {
+        self.mode == MODE_SYMLINK
+    }
+
+    /// False for a name git never writes, because the path it makes would mean
+    /// something else: empty, `.`, `..`, or one that holds a `/`.
+    pub fn has_sound_name(&self) -> bool {
+        let name = &self.name;
+        let n = name.len();
+        if n == 0 {
+            return false;
+        }
+        if n == 1 && name[0] == b'.' {
+            return false;
+        }
+        if n == 2 && name[0] == b'.' && name[1] == b'.' {
+            return false;
+        }
+        for &b in name.iter() {
+            if b == b'/' {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The position of the first `wanted` in `data` at or after `start`.
+fn find_byte(data: &[u8], start: usize, wanted: u8) -> Option<usize>
+    ensures found { (s : ℕ) → result ≡ Some s → (start ≤ s) × (s < length data.now) }
+{
+    let mut i = start;
+    while i < data.len() {
+        if data[i] == wanted {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `u8::is_ascii_whitespace`: tab, line feed, form feed, carriage return and space.
+fn is_space(b: u8) -> bool {
+    b == b'\t' || b == b'\n' || b == 0x0c || b == b'\r' || b == b' '
+}
+
+fn trim_ascii(s: &[u8]) -> &[u8]
+    ensures { length result.now ≤ length s.now }
+{
+    let mut start = 0;
+    while start < s.len() && is_space(s[start]) {
+        start += 1;
+    }
+    let mut end = s.len();
+    while end > start && is_space(s[end - 1]) {
+        end -= 1;
+    }
+    &s[start..end]
+}
+
+/// The headers of a commit or tag, and the message after them. A line that starts with
+/// a space continues the header before it (this is how `gpgsig` spans lines).
+#[derive(Drop)]
+struct Headers {
+    fields: Vec<(Vec<u8>, Vec<u8>)>,
+    message: Vec<u8>,
+}
+
+/// Each header line holds at least one byte, so there are at most as many headers as
+/// bytes; no header's name and value, together, are longer than the bytes; and the
+/// message is a suffix of the bytes.
+///
+/// The header being read is kept aside until the next header (or the blank line, or the
+/// end) shows that no more continuation lines follow, so that `fields` only grows by
+/// `push`.
+fn parse_headers(data: &[u8]) -> Result<Headers, Error>
+    ensures bounded {
+        (h : _) → result ≡ Ok h → (length h.fields ≤ length data.now) × (length h.message ≤ length data.now)
+    }
+    ensures fields_bounded { (h : _) → result ≡ Ok h → specs.FieldsWithin (length data.now) h.fields }
+{
+    let mut fields: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut has_cur = false;
+    let mut cur_name: Vec<u8> = Vec::new();
+    let mut cur_value: Vec<u8> = Vec::new();
+    let mut pos = 0;
+    while pos < data.len() {
+        let end = match find_byte(data, pos, b'\n') {
+            Some(e) => e,
+            None => data.len(),
+        };
+        let line = &data[pos..end];
+        let next = if end < data.len() { end + 1 } else { end };
+        if line.is_empty() {
+            // The blank line: the rest is the message.
+            if has_cur {
+                fields.push((cur_name, cur_value));
+            }
+            return Ok(Headers { fields, message: data[next..].to_vec() });
+        }
+        if line[0] == b' ' {
+            if !has_cur {
+                return Err(Error::Corrupt("object: a continuation line before any header"));
+            }
+            cur_value.push(b'\n');
+            cur_value.extend_from_slice(&line[1..]);
+        } else {
+            if has_cur {
+                let name = std::mem::replace(&mut cur_name, Vec::new());
+                let value = std::mem::replace(&mut cur_value, Vec::new());
+                fields.push((name, value));
+            }
+            match find_byte(line, 0, b' ') {
+                Some(sp) => {
+                    cur_name = line[..sp].to_vec();
+                    cur_value = line[sp + 1..].to_vec();
+                }
+                None => {
+                    cur_name = line.to_vec();
+                    cur_value = Vec::new();
+                }
+            }
+            has_cur = true;
+        }
+        pos = next;
+    }
+    if has_cur {
+        fields.push((cur_name, cur_value));
+    }
+    Ok(Headers { fields, message: Vec::new() })
+}
+
+const TREE_FIELD: &[u8] = b"tree";
+const PARENT_FIELD: &[u8] = b"parent";
+const AUTHOR_FIELD: &[u8] = b"author";
+const COMMITTER_FIELD: &[u8] = b"committer";
+const ENCODING_FIELD: &[u8] = b"encoding";
+const OBJECT_FIELD: &[u8] = b"object";
+const TYPE_FIELD: &[u8] = b"type";
+const TAG_FIELD: &[u8] = b"tag";
+const TAGGER_FIELD: &[u8] = b"tagger";
+
+/// Parses a commit. It must start with `tree`, and have `author` and `committer`; the
+/// other headers may come in any order. There are at most as many parents and other
+/// headers, together, as bytes, and no header value is longer than the bytes.
+pub fn parse_commit(data: &[u8]) -> Result<Commit, Error>
+    ensures bounded {
+        (c : _) → result ≡ Ok c → (length c.parents + length c.extra ≤ length data.now) × (length c.message ≤ length data.now)
+    }
+    ensures fields_bounded {
+        (c : _) → result ≡ Ok c
+            → (length c.author ≤ length data.now) × (length c.committer ≤ length data.now)
+              × ((e : _) → c.encoding ≡ Some e → length e ≤ length data.now)
+              × specs.FieldsWithin (length data.now) c.extra
+    }
+{
+    let Headers { fields, message } = parse_headers(data)?;
+    let mut tree: Option<Oid> = None;
+    let mut parents: Vec<Oid> = Vec::new();
+    let mut author: Option<Vec<u8>> = None;
+    let mut committer: Option<Vec<u8>> = None;
+    let mut encoding: Option<Vec<u8>> = None;
+    let mut extra: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut first = true;
+    for field in fields {
+        let (name, value) = field;
+        if first {
+            first = false;
+            if name.as_slice() != TREE_FIELD {
+                return Err(Error::Corrupt("commit: does not start with a tree"));
+            }
+            match Oid::from_hex_bytes(&value) {
+                Some(id) => tree = Some(id),
+                None => return Err(Error::Corrupt("commit: bad tree id")),
+            }
+        } else if name.as_slice() == PARENT_FIELD {
+            match Oid::from_hex_bytes(&value) {
+                Some(id) => parents.push(id),
+                None => return Err(Error::Corrupt("commit: bad parent id")),
+            }
+        } else if name.as_slice() == AUTHOR_FIELD && author.is_none() {
+            author = Some(value);
+        } else if name.as_slice() == COMMITTER_FIELD && committer.is_none() {
+            committer = Some(value);
+        } else if name.as_slice() == ENCODING_FIELD && encoding.is_none() {
+            encoding = Some(value);
+        } else {
+            extra.push((name, value));
+        }
+    }
+    let tree = match tree {
+        Some(t) => t,
+        None => return Err(Error::Corrupt("commit: no tree")),
+    };
+    match (author, committer) {
+        (Some(author), Some(committer)) => Ok(Commit { tree, parents, author, committer, encoding, extra, message }),
+        _ => Err(Error::Corrupt("commit: no author or no committer")),
+    }
+}
+
+/// Parses an annotated tag: `object`, `type`, `tag`, an optional `tagger`, the message.
+/// None of them is longer than the bytes.
+pub fn parse_tag(data: &[u8]) -> Result<Tag, Error>
+    ensures bounded {
+        (t : _) → result ≡ Ok t
+            → (length t.message ≤ length data.now) × (length t.name ≤ length data.now)
+              × ((g : _) → t.tagger ≡ Some g → length g ≤ length data.now)
+    }
+{
+    let Headers { fields, message } = parse_headers(data)?;
+    let mut target: Option<Oid> = None;
+    let mut target_kind: Option<Kind> = None;
+    let mut name: Option<Vec<u8>> = None;
+    let mut tagger: Option<Vec<u8>> = None;
+    for field in fields {
+        let (key, value) = field;
+        if key.as_slice() == OBJECT_FIELD && target.is_none() {
+            target = Oid::from_hex_bytes(&value);
+            if target.is_none() {
+                return Err(Error::Corrupt("tag: bad object id"));
+            }
+        } else if key.as_slice() == TYPE_FIELD && target_kind.is_none() {
+            target_kind = Kind::from_name(&value);
+            if target_kind.is_none() {
+                return Err(Error::Corrupt("tag: unknown type"));
+            }
+        } else if key.as_slice() == TAG_FIELD && name.is_none() {
+            name = Some(value);
+        } else if key.as_slice() == TAGGER_FIELD && tagger.is_none() {
+            tagger = Some(value);
+        }
+    }
+    match (target, target_kind, name) {
+        (Some(target), Some(target_kind), Some(name)) => Ok(Tag { target, target_kind, name, tagger, message }),
+        _ => Err(Error::Corrupt("tag: no object, type or tag header")),
+    }
+}
+
+/// A decimal of optional sign and digits; `None` for anything else.
+fn parse_i64(s: &[u8]) -> Option<i64> {
+    let mut negative = false;
+    let mut start = 0;
+    if s.len() > 0 && s[0] == b'-' {
+        negative = true;
+        start = 1;
+    } else if s.len() > 0 && s[0] == b'+' {
+        start = 1;
+    }
+    if start >= s.len() {
+        return None;
+    }
+    let mut value: i64 = 0;
+    for &d in &s[start..] {
+        if d < b'0' || d > b'9' {
+            return None;
+        }
+        let digit = (d - b'0') as i64;
+        value = value.checked_mul(10)?;
+        value = if negative { value.checked_sub(digit)? } else { value.checked_add(digit)? };
+    }
+    Some(value)
+}
+
+/// The value of a decimal digit.
+fn dec_digit(c: u8) -> Option<u32>
+    ensures { (v : ℕ) → result ≡ Some v → v < 10 }
+{
+    if c >= b'0' && c <= b'9' { Some((c - b'0') as u32) } else { None }
+}
+
+/// `+hhmm` or `-hhmm` as minutes east of UTC.
+fn parse_zone(s: &[u8]) -> Option<i32> {
+    if s.len() != 5 {
+        return None;
+    }
+    let negative = match s[0] {
+        b'+' => false,
+        b'-' => true,
+        _ => return None,
+    };
+    let d0 = dec_digit(s[1])?;
+    let d1 = dec_digit(s[2])?;
+    let d2 = dec_digit(s[3])?;
+    let d3 = dec_digit(s[4])?;
+    let minutes = ((d0 * 10 + d1) * 60 + d2 * 10 + d3) as i32;
+    if negative { Some(0 - minutes) } else { Some(minutes) }
+}
+
+/// Parses `Name <email> seconds zone`. The name is what stands before the first `<`,
+/// the email what stands between it and the last `>`; both are trimmed. `None` when
+/// there is no `<...>`. A time or zone that cannot be read is 0, as in the reference.
+/// The name and the email, together, are no longer than the header.
+pub fn parse_signature(raw: &[u8]) -> Option<Signature>
+    ensures bounded { (g : _) → result ≡ Some g → length g.name + length g.email ≤ length raw.now }
+{
+    let lt = find_byte(raw, 0, b'<')?;
+    let mut gt: Option<usize> = None;
+    let mut i = raw.len();
+    while i > lt {
+        i -= 1;
+        if raw[i] == b'>' {
+            gt = Some(i);
+            break;
+        }
+    }
+    let gt = gt?;
+    let name = trim_ascii(raw.get(..lt)?);
+    let email = trim_ascii(raw.get(lt + 1..gt)?);
+    let rest = trim_ascii(raw.get(gt + 1..)?);
+    let (time_text, zone_text) = match find_byte(rest, 0, b' ') {
+        Some(sp) => (&rest[..sp], trim_ascii(&rest[sp + 1..])),
+        None => (rest, &rest[..0]),
+    };
+    Some(Signature {
+        name: name.to_vec(),
+        email: email.to_vec(),
+        time: match parse_i64(time_text) {
+            Some(t) => t,
+            None => 0,
+        },
+        tz_minutes: match parse_zone(zone_text) {
+            Some(z) => z,
+            None => 0,
+        },
+    })
+}
+
+/// Octal digits as a mode, the twin's `(mode << 3) | digit`.
+fn parse_mode(digits: &[u8]) -> Option<u32> {
+    let mut mode: u32 = 0;
+    for &d in digits {
+        if d < b'0' || d > b'7' {
+            return None;
+        }
+        mode = (mode << 3) | ((d - b'0') as u32);
+    }
+    Some(mode)
+}
+
+/// Parses a tree: entries of `<octal mode> <name>\0<id>`, in the order they are stored.
+/// git sorts them by name, a directory's name compared as if it ended in `/`; that
+/// order is not checked here (as in the twin). `by_name` gives the sorted view.
+///
+/// Every entry takes at least 23 bytes (a mode digit, a space, a NUL and an id of at
+/// least 20 bytes), so a tree of `n` bytes has at most `n / 23` entries.
+pub fn parse_tree(data: &[u8], hash: HashKind) -> Result<Vec<TreeEntry>, Error>
+    ensures bounded { (es : _) → result ≡ Ok es → length es * 23 ≤ length data.now }
+{
+    let id_len = hash.byte_len();
+    let mut entries: Vec<TreeEntry> = Vec::new();
+    let mut pos = 0;
+    while pos < data.len() {
+        let space = match find_byte(data, pos, b' ') {
+            Some(s) => s,
+            None => return Err(Error::Corrupt("tree: entry without a mode")),
+        };
+        if space == pos || space - pos > 7 {
+            return Err(Error::Corrupt("tree: bad mode"));
+        }
+        let mode = match parse_mode(&data[pos..space]) {
+            Some(m) => m,
+            None => return Err(Error::Corrupt("tree: bad mode")),
+        };
+        let nul = match find_byte(data, space + 1, 0) {
+            Some(n) => n,
+            None => return Err(Error::Corrupt("tree: entry without a name")),
+        };
+        if data.len() - (nul + 1) < id_len {
+            return Err(Error::Corrupt("tree: entry cut short"));
+        }
+        let id_end = nul + 1 + id_len;
+        let oid = match Oid::from_bytes(&data[nul + 1..id_end]) {
+            Some(o) => o,
+            None => return Err(Error::Corrupt("tree: entry cut short")),
+        };
+        entries.push(TreeEntry { name: data[space + 1..nul].to_vec(), mode, oid });
+        pos = id_end;
+    }
+    Ok(entries)
+}

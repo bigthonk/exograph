@@ -1,0 +1,303 @@
+//! Ref files and `packed-refs`, parsed; which names are safe refs; and which names a short
+//! ref name may mean.
+
+use crate::error::Error;
+use crate::id::Oid;
+
+/// What a ref file holds.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub enum RefValue {
+    /// An object id.
+    Direct(Oid),
+    /// `ref: <name>`: another ref.
+    Symbolic(String),
+}
+
+/// One line of `packed-refs`, with the `^` line under it when there is one.
+#[derive(Drop, Clone, Debug, PartialEq, Eq)]
+pub struct PackedRef {
+    pub name: String,
+    pub oid: Oid,
+    /// For an annotated tag: the object it leads to, as git wrote it down.
+    pub peeled: Option<Oid>,
+}
+
+/// `u8::is_ascii_whitespace`: tab, line feed, form feed, carriage return and space.
+fn is_space(b: u8) -> bool {
+    b == b'\t' || b == b'\n' || b == 0x0c || b == b'\r' || b == b' '
+}
+
+/// `u8::is_ascii_hexdigit`.
+fn is_hex(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')
+}
+
+fn trim_end(s: &[u8]) -> &[u8]
+    ensures { length result.now ≤ length s.now }
+{
+    let mut end = s.len();
+    while end > 0 && is_space(s[end - 1]) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn trim_start(s: &[u8]) -> &[u8]
+    ensures { length result.now ≤ length s.now }
+{
+    let mut start = 0;
+    while start < s.len() && is_space(s[start]) {
+        start += 1;
+    }
+    &s[start..]
+}
+
+/// The position of the first `wanted` in `data` at or after `start`.
+fn find_byte(data: &[u8], start: usize, wanted: u8) -> Option<usize>
+    ensures found { (s : ℕ) → result ≡ Some s → (start ≤ s) × (s < length data.now) }
+{
+    let mut i = start;
+    while i < data.len() {
+        if data[i] == wanted {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// An owned copy of `s`.
+fn owned(s: &str) -> String
+    ensures { result ≡ s.now }
+{
+    let mut out = String::new();
+    out.push_str(s);
+    out
+}
+
+/// The id at the start of `line`: 40 or 64 hex digits, then the end or whitespace.
+fn leading_oid(line: &[u8]) -> Option<(Oid, &[u8])> {
+    let mut n = 0;
+    while n < line.len() && is_hex(line[n]) {
+        n += 1;
+    }
+    let id = Oid::from_hex_bytes(&line[..n])?;
+    let rest = &line[n..];
+    if rest.is_empty() || is_space(rest[0]) {
+        Some((id, rest))
+    } else {
+        None
+    }
+}
+
+/// Parses a loose ref file: `ref: <name>`, or an id followed by nothing or by
+/// whitespace and anything (`FETCH_HEAD` has text after its id). A symbolic ref's name
+/// is no longer than the file.
+pub fn parse_ref_file(data: &[u8]) -> Result<RefValue, Error>
+    ensures bounded { (n : _) → result ≡ Ok (types.Symbolic n) → length n ≤ length data.now }
+{
+    if data.len() >= 4 && data[0] == b'r' && data[1] == b'e' && data[2] == b'f' && data[3] == b':' {
+        let rest = &data[4..];
+        let line = match find_byte(rest, 0, b'\n') {
+            Some(nl) => &rest[..nl],
+            None => rest,
+        };
+        let name = trim_end(trim_start(line));
+        if let Ok(name) = std::str::from_utf8(name) {
+            if !name.is_empty() {
+                return Ok(RefValue::Symbolic(owned(name)));
+            }
+        }
+        return Err(Error::Corrupt("ref: a symbolic ref without a name"));
+    }
+    match leading_oid(data) {
+        Some((id, _)) => Ok(RefValue::Direct(id)),
+        None => Err(Error::Corrupt("ref: neither `ref: <name>` nor an object id")),
+    }
+}
+
+/// Parses `packed-refs`: `<id> <name>` lines, `^<id>` lines that give the line above
+/// its peeled object, and `#` comments. Entries whose name is not UTF-8 are left out.
+/// Each entry has a line of at least 42 bytes of its own, so there are at most as many
+/// entries as bytes.
+pub fn parse_packed_refs(data: &[u8]) -> Result<Vec<PackedRef>, Error>
+    ensures bounded { (rs : _) → result ≡ Ok rs → length rs ≤ length data.now }
+{
+    let mut refs: Vec<PackedRef> = Vec::new();
+    // Whether the last entry line was kept, so that a `^` line has an owner.
+    let mut last_kept = false;
+    let mut pos = 0;
+    while pos < data.len() {
+        let end = match find_byte(data, pos, b'\n') {
+            Some(nl) => nl,
+            None => data.len(),
+        };
+        let line = trim_end(&data[pos..end]);
+        pos = if end < data.len() { end + 1 } else { data.len() };
+        if line.is_empty() || line[0] == b'#' {
+            continue;
+        }
+        if line[0] == b'^' {
+            let id = match Oid::from_hex_bytes(&line[1..]) {
+                Some(id) => id,
+                None => return Err(Error::Corrupt("packed-refs: bad peeled id")),
+            };
+            if last_kept {
+                if let Some(last) = refs.last_mut() {
+                    last.peeled = Some(id);
+                }
+            }
+            continue;
+        }
+        let (oid, rest) = match leading_oid(line) {
+            Some(found) => found,
+            None => return Err(Error::Corrupt("packed-refs: a line without an id")),
+        };
+        let name = trim_start(rest);
+        match std::str::from_utf8(name) {
+            Ok(name) => {
+                if name.is_empty() {
+                    return Err(Error::Corrupt("packed-refs: a line without a name"));
+                }
+                refs.push(PackedRef { name: owned(name), oid, peeled: None });
+                last_kept = true;
+            }
+            Err(_) => last_kept = false,
+        }
+    }
+    Ok(refs)
+}
+
+/// The rule for one byte of a ref name, given the byte before it (`/` before the first):
+/// no control character, space or any of `~^:?*[\`, no empty part, no part that starts
+/// with a dot, no `..`, no `@{`.
+fn byte_ok(previous: u8, b: u8) -> bool
+    ensures { result ≡ specs.byte_ok previous b }
+{
+    if b < 0x20 || b == 0x7f {
+        return false;
+    }
+    if b == b' ' || b == b'~' || b == b'^' || b == b':' || b == b'?' || b == b'*' || b == b'[' || b == b'\\' {
+        return false;
+    }
+    if previous == b'/' && (b == b'/' || b == b'.') {
+        return false;
+    }
+    if previous == b'.' && b == b'.' {
+        return false;
+    }
+    if previous == b'@' && b == b'{' {
+        return false;
+    }
+    true
+}
+
+/// Every byte passes `byte_ok`, and the name does not end in `/` or `.`.
+fn bytes_ok(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.scan 47 bytes.now }
+{
+    let mut previous: u8 = b'/';
+    for &b in bytes {
+        if !byte_ok(previous, b) {
+            return false;
+        }
+        previous = b;
+    }
+    previous != b'/' && previous != b'.'
+}
+
+/// `.lock` at the start of `s`, and then the end of `s` or a `/`: the end of a part.
+fn lock_here(s: &[u8]) -> bool
+    ensures { result ≡ specs.lock_here s.now }
+{
+    match s {
+        [b'.', b'l', b'o', b'c', b'k'] => true,
+        [b'.', b'l', b'o', b'c', b'k', b'/', ..] => true,
+        _ => false,
+    }
+}
+
+/// Whether a part of the name ends in `.lock`.
+fn has_lock(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.has_lock bytes.now }
+{
+    let mut i = 0;
+    while i < bytes.len() {
+        if lock_here(&bytes[i..]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// True for a name that is safe to look up as a file under the git directory and that
+/// git would take for a ref: `/`-separated parts, none empty, none starting with `.`
+/// or ending in `.lock`, no `..`, no `@{`, no control character, space or any of
+/// `~^:?*[\`, and not ending in `/` or `.`. At most 4096 bytes.
+///
+/// The contract states the twin's rule as `specs.safe_ref_name`, a function on the bytes,
+/// and `stays_inside` what it rules out (`proofs/Refs.antt`): an absolute name, and a part
+/// that is empty or starts with a dot, so `.` and `..` too.
+pub fn is_safe_ref_name(name: &str) -> bool
+    ensures { result ≡ specs.safe_ref_name name.now }
+    ensures stays_inside { result ≡ true → specs.PartsOk 47 name.now }
+{
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 4096 {
+        return false;
+    }
+    if !bytes_ok(bytes) {
+        return false;
+    }
+    !has_lock(bytes)
+}
+
+/// True for a name such as `HEAD` or `FETCH_HEAD`: capitals, digits, `_` and `-` only.
+/// git takes only such names for refs directly under the git directory, which keeps
+/// `config` and the like from being read as refs.
+fn is_root_ref_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    for &b in bytes {
+        let ok = (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') || b == b'_' || b == b'-';
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn joined(head: &str, name: &str, tail: &str) -> String {
+    let mut out = String::new();
+    out.push_str(head);
+    out.push_str(name);
+    out.push_str(tail);
+    out
+}
+
+/// The full names a short name may mean, in git's order: the name itself (when it is
+/// under `refs/` or a root name such as `HEAD`), `refs/<name>`, `refs/tags/<name>`,
+/// `refs/heads/<name>`, `refs/remotes/<name>`, `refs/remotes/<name>/HEAD`. None for a
+/// name that is not safe.
+pub fn ref_candidates(name: &str) -> Vec<String>
+    ensures { result ≡ [] ↔ specs.safe_ref_name name.now ≡ false }
+{
+    let mut out: Vec<String> = Vec::new();
+    if !is_safe_ref_name(name) {
+        return out;
+    }
+    let b = name.as_bytes();
+    let under_refs = b.len() >= 5 && b[0] == b'r' && b[1] == b'e' && b[2] == b'f' && b[3] == b's' && b[4] == b'/';
+    if under_refs || is_root_ref_name(name) {
+        out.push(owned(name));
+    }
+    out.push(joined("refs/", name, ""));
+    out.push(joined("refs/tags/", name, ""));
+    out.push(joined("refs/heads/", name, ""));
+    out.push(joined("refs/remotes/", name, ""));
+    out.push(joined("refs/remotes/", name, "/HEAD"));
+    out
+}

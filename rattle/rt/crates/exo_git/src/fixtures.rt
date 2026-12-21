@@ -1,0 +1,51 @@
+//! Bytes that git 2.39.5 wrote, copied from the twin's `src/git_bytes.rs`, and the twin's
+//! tree writer from its `src/testkit.rs`, so that the ported tests use the same inputs.
+
+#![dialect(Rust)]
+
+use crate::Oid;
+
+/// The second commit, `refs/heads/main`.
+pub const HEAD: &str = "f045514ab88872f72b85ef3faaf8b56ac789aacb";
+/// The first commit, which `v1` tags.
+pub const FIRST: &str = "d41eb4439cd7736fd52601ab52588714e49706af";
+pub const TAG: &str = "21505f082884c309fef63152ec6ab4d01c126c98";
+
+/// `packed-refs` after `git gc --aggressive`.
+pub const PACKED_REFS: &str = "# pack-refs with: peeled fully-peeled sorted \n\
+f045514ab88872f72b85ef3faaf8b56ac789aacb refs/heads/main\n\
+21505f082884c309fef63152ec6ab4d01c126c98 refs/tags/v1\n\
+^d41eb4439cd7736fd52601ab52588714e49706af\n";
+
+/// The first commit as a loose object file (`.git/objects/d4/1eb4...`), before gc.
+pub const LOOSE_COMMIT: &[&str] = &[
+    "7801758dc10a02310c443df72b7217a5d99a5a611197fd9234cda2b0b5522af8f916146fce69dec0cc48c9f9d6003d6d",
+    "5a55852462d39282c785f8c0728a017d548c8e50dc80e43dd1e083e167bb960a5362983e76e4c4177d717eacba9792cf",
+    "8047fb156c2d3a6b7adadf9a5698b9ae30ff7094ce7fca043bdb878c2977356f78a83472",
+];
+
+/// Decodes one of the constants above.
+#[partial]
+#[unconfined]
+pub fn bytes(hex_lines: &[&str]) -> Vec<u8> {
+    let mut hex = String::new();
+    for line in hex_lines {
+        hex.push_str(line);
+    }
+    exo_hash::hex_decode(&hex).unwrap_or_default()
+}
+
+/// A tree object's bytes from rows of mode, name and id.
+#[partial]
+#[unconfined]
+pub fn tree_bytes(rows: &[(&str, &[u8], Oid)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (mode, name, id) in rows {
+        out.extend_from_slice(mode.as_bytes());
+        out.push(b' ');
+        out.extend_from_slice(name);
+        out.push(0);
+        out.extend_from_slice(id.as_bytes());
+    }
+    out
+}

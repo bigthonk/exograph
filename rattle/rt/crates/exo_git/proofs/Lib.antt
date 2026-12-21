@@ -1,0 +1,129 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Fields
+pub mod Names
+pub mod Refs
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
+    length, ltb, not, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌&&◌, ◌∷◌,
+    ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
+from native.List use drop-drop, length-drop
+from std.List use append-nil, append_assoc
+
+
+
+use Rattle.exo_git_rt.crate.needs as needs
+from native.List use get_elem?, set
+from Rattle.exo_git_rt.specs use Rising, name_cmp
+from Rattle.exo_git_rt.types use object-TreeEntry as TreeEntry
+from Rattle.exo_git_rt.crate.proofs.Names use
+    name_cmp-eq, name_cmp-flip, name_cmp-self, name_cmp-short, name_cmp-trans, rising-insert,
+    rising-pairwise, rising-set
+from Rattle.exo_git_rt.crate.proofs.Refs use safe-parts, scan-parts
+from Rattle.exo_git_rt.crate.proofs.Fields use fields-snoc
+
+pub ruleset default_tactic = (auto, append_assoc, append-nil, drop_next, drop-drop, length-drop, safe-parts, fields-snoc)
+
+-- ---- order.rt
+
+pub order-insert_by_name-returns {𝓁} : needs.order-insert_by_name-returns-goal {𝓁}
+order-insert_by_name-returns known =
+  let inv = known.loop-k.invariant in
+  let k = known.loop-k.k in
+  let e = known.args.e in
+  let old = known.args.out.old in
+  elim known.after-if-k-gt0-2.branch [
+    inl way ↦
+      let ev = way.element-value.value in
+      let before : way.deref_mut.result.old ≡ old = way.deref_mut.ensures.before in
+      let after : way.deref_mut.result.new ≡ known.args.out.new = way.deref_mut.ensures.after in
+      let s3 : way.deref-then-k-gt0-3.result.now ≡ e.name = way.deref-then-k-gt0-3.ensures.value in
+      let s4 : way.deref-then-k-gt0-4.result.now ≡ old = way.deref-then-k-gt0-4.ensures.value in
+      let s5 : way.deref-then-k-gt0-5.result.now ≡ ev.name = way.deref-then-k-gt0-5.ensures.value in
+      let c0 = way.compare_names-then-k-gt0.ensures.value in
+      let c1 = way.if-compare_names-eq1.is in
+      let c : name_cmp e.name ev.name ≡ 1 = cc in
+      let g0 = way.element-value.is in
+      let g : get_elem? old (k - 1) ≡ Some ev = cc in
+      let end = way.end-value in
+      let r = rising-set old (k - 1) ev e known.requires g (name_cmp-eq e.name ev.name c) in
+      let new : known.args.out.new ≡ set old (k - 1) e = cc in
+      rw new r
+  | inr way ↦
+      let below : (j : ℕ) (a : TreeEntry) → suc j ≡ k → get_elem? old j ≡ Some a → name_cmp a.name e.name ≡ 0 =
+        λ j a ej ga.
+          elim known.not-then-k-gt0.branch [
+            inl w1 ↦ absurd (omega (w1.if-k-gt0.is, ej))
+          | inr w1 ↦
+              elim way.not-then-k-gt0-2.branch [
+                inl w2 ↦ absurd (omega (w2.if-k-gt0-2.is, ej))
+              | inr w2 ↦
+                  let jk : k - 1 ≡ j = omega (ej) in
+                  let ga1 : get_elem? old (k - 1) ≡ Some a = rw jk ga in
+                  let d1 : w1.deref.result.now ≡ e.name = w1.deref.ensures.value in
+                  let d2 : w1.deref-then-k-gt0.result.now ≡ old = w1.deref-then-k-gt0.ensures.value in
+                  let d3 : w1.deref-then-k-gt0-2.result.now ≡ w1.element-value.value.name =
+                    w1.deref-then-k-gt0-2.ensures.value in
+                  let gv1 = w1.element-value.is in
+                  let ea1 : w1.element-value.value ≡ a = cc in
+                  let r1 = w1.compare_names.ensures.value in
+                  let m1 : w1.compare_names.result ≡ name_cmp e.name a.name = cc in
+                  let n0 : name_cmp e.name a.name ≢ 0 = λ z. w1.if-compare_names-eq0.is (m1 ∙ z) in
+                  let f1 : w2.deref-then-k-gt0-3.result.now ≡ e.name = w2.deref-then-k-gt0-3.ensures.value in
+                  let f2 : w2.deref-then-k-gt0-4.result.now ≡ old = w2.deref-then-k-gt0-4.ensures.value in
+                  let f3 : w2.deref-then-k-gt0-5.result.now ≡ w2.element-value.value.name =
+                    w2.deref-then-k-gt0-5.ensures.value in
+                  let gv2 = w2.element-value.is in
+                  let ea2 : w2.element-value.value ≡ a = cc in
+                  let r2 = w2.compare_names-then-k-gt0.ensures.value in
+                  let m2 : w2.compare_names-then-k-gt0.result ≡ name_cmp e.name a.name = cc in
+                  let n1 : name_cmp e.name a.name ≢ 1 = λ z. w2.if-compare_names-eq1.is (m2 ∙ z) in
+                  name_cmp-flip e.name a.name n0 n1
+              ]
+          ] in
+      rw way.insert.ensures.value (rising-insert old k e known.requires inv.0 below inv.2)
+  ]
+
+pub order-by_name-returns-clause-unique {𝓁} : needs.order-by_name-returns-clause-unique-goal {𝓁}
+order-by_name-returns-clause-unique known i j x y lt hx hy =
+  let pw = rising-pairwise known.loop-e.out known.loop-e.invariant i j x y lt hx hy in
+  (pw, λ same. absurd (omega (name_cmp-self x.name, subst (λ n. name_cmp x.name n ≡ 0) (sym same) pw)))
+
+pub order-compare_names-returns {𝓁} : needs.order-compare_names-returns-goal {𝓁}
+order-compare_names-returns known =
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let a = known.args.a.now in
+  let b = known.args.b.now in
+  let da : length (drop i a) ≡ length a - i = length-drop i a in
+  let db : length (drop i b) ≡ length b - i = length-drop i b in
+  let short : (length (drop i a) ≡ 0) ⊎ (length (drop i b) ≡ 0) =
+    elim known.not-then-i-a_len.branch [
+      inl w ↦ inl (omega (da, inv.0, inv.2, w.if-i-a_len.is))
+    | inr w ↦ inr (omega (db, inv.1, inv.3, w.if-i-b_len.is))
+    ] in
+  let s = name_cmp-short (drop i a) (drop i b) short in
+  let m = inv.4 in
+  elim known.if-i-b_len-2.branch [
+    inl w ↦
+      let a0 : length (drop i a) ≡ 0 = elim short [ inl z ↦ z | inr z ↦ absurd (omega (z, db, inv.3, w.if-i-b_len-2.is)) ] in
+      let b1 : 0 < length (drop i b) = omega (db, inv.3, w.if-i-b_len-2.is) in
+      grind only (w.value-is, m, s, a0, b1)
+  | inr w ↦
+      let b0 : length (drop i b) ≡ 0 = omega (db, inv.1, inv.3, w.if-i-b_len-2.is) in
+      elim w.if-i-a_len-else-i-b_len.branch [
+        inl w2 ↦
+          let a1 : 0 < length (drop i a) = omega (da, inv.2, w2.if-i-a_len-else-i-b_len.is) in
+          grind only (w.value-is, w2.value-is, m, s, b0, a1)
+      | inr w2 ↦
+          let a0 : length (drop i a) ≡ 0 = omega (da, inv.0, inv.2, w2.if-i-a_len-else-i-b_len.is) in
+          grind only (w.value-is, w2.value-is, m, s, b0, a0)
+      ]
+  ]
