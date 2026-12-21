@@ -152,8 +152,7 @@ run_digits (x ∷ xs) = is_dec x && run_digits xs
 
 -- A run of ASCII digits, not empty.
 abbrev pub dec_digits : List ℕ → Bool
-dec_digits [] = false
-dec_digits (x ∷ xs) = is_dec x && run_digits xs
+dec_digits xs = ltb 0 (length xs) && run_digits xs
 
 -- The number the digits spell, most significant first, from `acc`.
 abbrev pub digits_value : ℕ → List ℕ → ℕ

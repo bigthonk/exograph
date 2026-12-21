@@ -12,13 +12,14 @@ from native.List use drop-drop
 from native.List use get_elem?
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.specs use escape, decode_n, decode, starts, prefixes, longest_id, segments_end, is_slash,
-    run_end, run_len, byte_is, holds_at
+    run_end, run_len, byte_is, holds_at, upto, dash_l, run_digits, dec_digits, digits_value, number, is_dec
+from native.List use drop_of_length-le
 from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
 from Rattle.exo_vault_rt.crate.proofs.Scan use run_end-passes, run_end-fails
 from native.List use get_elem?-eq-none
 from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
 from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii
-from RattleGenerated.Prelude use Bool, cond, eqb, ltb, leb, ◌&&◌, ◌||◌, None, Some, ◌⊎◌
+from RattleGenerated.Prelude use Bool, cond, eqb, ltb, leb, ◌&&◌, ◌||◌, None, Some, ◌⊎◌, ◌*◌
 from Rattle.exo_vault_rt.crate.proofs.Scan use opt-cases, inside-some
 
 -- A run of at least one lowercase digit is lowercase hex.
@@ -186,3 +187,44 @@ slash-boundary xs a fits at = elim at [
           before_ascii xs a 47 (got.1 ∙ ap some is) (omega)
       ]
   ]
+
+-- ---- The fragment
+
+-- The last byte, or none, holds no `-L`.
+pub upto-tail : (xs : List ℕ) (i : ℕ) → i ≤ length xs → length xs ≤ i + 1
+  → upto (starts (45 ∷ 76 ∷ [])) (drop i xs) ≡ length xs - i
+upto-tail xs i fits short = elim (bool-cases (ltb i (length xs))) [
+    inl inside ↦ elim (opt-cases (get_elem? xs i)) [
+        inl gone ↦ absurd (inside-some xs i (grind (inside)) gone)
+      | inr got ↦
+          let split : drop i xs ≡ got.0 ∷ drop (i + 1) xs = drop_next xs i got.1 in
+          let rest : drop (i + 1) xs ≡ [] = drop_of_length-le xs (omega short) in
+          let one : length xs - i ≡ 1 = grind (inside, short) in
+          grind (split, rest, one)
+      ]
+  | inr outside ↦
+      let none_left : drop i xs ≡ [] = drop_of_length-le xs (grind (outside)) in
+      grind (none_left, outside, fits)
+  ]
+
+-- Every byte of a run of digits is a digit.
+pub digits-at : (xs : List ℕ) (i c : ℕ) → run_digits xs ≡ true → get_elem? xs i ≡ some c → is_dec c ≡ true
+digits-at [] i c _ got = absurd (grind (got))
+digits-at (x ∷ rest) zero c h got = grind (h, got)
+digits-at (x ∷ rest) (suc i) c h got = digits-at rest i c (grind (h)) got
+
+-- The number only grows as digits are read.
+pub digits-grow : (acc : ℕ) (ys : List ℕ) → acc ≤ digits_value acc ys
+digits-grow acc [] = omega
+digits-grow acc (y ∷ ys) = let ih = digits-grow (acc * 10 + (y - 48)) ys in omega ih
+
+-- Past `u32::MAX` on the way, past it at the end.
+pub number-over : (xs : List ℕ) (i value c : ℕ) → get_elem? xs i ≡ some c
+  → digits_value 0 xs ≡ digits_value value (drop i xs)
+  → 4294967296 ≤ value * 10 + (c - 48) → number xs ≡ none
+number-over xs i value c got same big =
+  let split : drop i xs ≡ c ∷ drop (i + 1) xs = drop_next xs i got in
+  let grows = digits-grow (value * 10 + (c - 48)) (drop (i + 1) xs) in
+  let total : digits_value 0 xs ≡ digits_value (value * 10 + (c - 48)) (drop (i + 1) xs) =
+    same ∙ ap (λ ys. digits_value value ys) split in
+  grind (total, grows, big)

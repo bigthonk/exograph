@@ -150,58 +150,111 @@ fn decode_with_hashes(text: &str, base: usize) -> (Vec<u8>, Vec<(usize, usize)>)
     (out, hashes)
 }
 
+/// A run of ASCII digits, not empty (`specs.dec_digits`).
 #[total]
-fn all_digits(s: &str) -> bool {
-    if s.is_empty() {
+fn all_digits(bytes: &[u8]) -> bool
+    ensures { result ≡ specs.dec_digits bytes.now }
+{
+    if bytes.len() == 0 {
         return false;
     }
-    for &b in s.as_bytes() {
-        if !(b >= b'0' && b <= b'9') {
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i] >= b'0' && bytes[i] <= b'9') {
             return false;
         }
+        i += 1;
     }
     true
 }
 
 /// The number that a run of ASCII digits spells. `None` when `digits` is empty, holds
-/// anything else, or spells more than a `u32` holds.
+/// anything else, or spells more than a `u32` holds (`specs.number`).
 #[total]
-fn number(digits: &str) -> Option<u32> {
+fn number(digits: &[u8]) -> Option<u32>
+    ensures { result ≡ specs.number digits.now }
+{
     if !all_digits(digits) {
         return None;
     }
     let mut value = 0u32;
-    for &b in digits.as_bytes() {
+    let mut i = 0;
+    while i < digits.len() {
+        let b = digits[i];
         if !(b >= b'0' && b <= b'9') {
             return None;
         }
         value = value.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+        i += 1;
     }
     Some(value)
 }
 
-/// `Some((first, last))` when `fragment` has the form of a line span: `L10` or `L10-L42`.
+/// Where the first `-L` of `bytes` starts, or its length when it has none
+/// (`specs.dash_l`).
 #[total]
-fn line_span(fragment: &str) -> Option<(u32, u32)> {
-    let rest = fragment.strip_prefix('L')?;
-    match rest.split_once("-L") {
-        Some((first, last)) => Some((number(first)?, number(last)?)),
-        None => {
-            let line = number(rest)?;
-            Some((line, line))
+fn dash_l(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.dash_l bytes.now }
+    ensures bound { result ≤ length bytes.now }
+    ensures found { result < length bytes.now → result + 2 ≤ length bytes.now }
+{
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'-' && bytes[i + 1] == b'L' {
+            return i;
         }
+        i += 1;
+    }
+    bytes.len()
+}
+
+/// `Some((first, last))` when `fragment` has the form of a line span: `L10` or `L10-L42`
+/// (`specs.line_span`).
+#[total]
+fn line_span(fragment: &str) -> Option<(u32, u32)>
+    ensures { result ≡ specs.line_span fragment.now }
+{
+    let bytes = fragment.as_bytes();
+    if bytes.len() == 0 || bytes[0] != b'L' {
+        return None;
+    }
+    let rest = bytes.get(1..)?;
+    let d = dash_l(rest);
+    if d < rest.len() {
+        let first = number(rest.get(..d)?);
+        let last = number(rest.get(d + 2..)?);
+        match (first, last) {
+            (Some(first), Some(last)) => Some((first, last)),
+            _ => None,
+        }
+    } else {
+        let line = number(rest)?;
+        Some((line, line))
     }
 }
 
-/// True when `fragment` starts like a line span, whether or not its numbers are usable.
+/// True when `fragment` starts like a line span, whether or not its numbers are usable
+/// (`specs.looks_like_span`).
 #[total]
-fn looks_like_line_span(fragment: &str) -> bool {
-    match fragment.strip_prefix('L') {
-        None => false,
-        Some(rest) => match rest.split_once("-L") {
-            Some((first, last)) => all_digits(first) && all_digits(last),
-            None => all_digits(rest),
-        },
+fn looks_like_line_span(fragment: &str) -> bool
+    ensures { result ≡ specs.looks_like_span fragment.now }
+{
+    let bytes = fragment.as_bytes();
+    if bytes.len() == 0 || bytes[0] != b'L' {
+        return false;
+    }
+    let rest = match bytes.get(1..) {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let d = dash_l(rest);
+    if d < rest.len() {
+        match (rest.get(..d), rest.get(d + 2..)) {
+            (Some(first), Some(last)) => all_digits(first) && all_digits(last),
+            _ => false,
+        }
+    } else {
+        all_digits(rest)
     }
 }
 
@@ -559,6 +612,7 @@ fn place_of(location: &str, repo_ids: &[&str]) -> Option<(String, bool, String)>
 #[total]
 fn fragment_of(raw: &str) -> Option<Fragment>
     ensures { (first last : ℕ) → result ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
+    ensures exact { result ≡ specs.fragment_of raw.now }
 {
     if raw.is_empty() {
         return None;

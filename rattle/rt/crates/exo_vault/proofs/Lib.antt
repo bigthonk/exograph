@@ -12,8 +12,8 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
 from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits, decode-byte, decode-escape, longest-prefixes,
-    prefix-ends, segments-end-at, slashes-boundary, slash-boundary
-from Rattle.exo_vault_rt.specs use prefixes, longest_id, is_slash, segments_end
+    prefix-ends, segments-end-at, slashes-boundary, slash-boundary, upto-tail, digits-at, number-over
+from Rattle.exo_vault_rt.specs use prefixes, longest_id, is_slash, segments_end, run_digits, dec_digits, number, dash_l
 from Rattle.exo_vault_rt.specs use decode, escape
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Lemmas.Text.Str use test_out
@@ -30,7 +30,7 @@ from Rattle.exo_vault_rt.types use model-Stamp as Stamp
 from Rattle.core.specs.Text.Str.Pattern use Trims
 from Rattle.core.specs.Text.Char use is_whitespace
 from native.List use get_elem?-eq-none
-from RattleGenerated.Prelude use List, Option, ◌-◌, [], ◌⊎◌, ◌++◌
+from RattleGenerated.Prelude use List, Option, ◌-◌, [], ◌⊎◌, ◌++◌, ◌*◌
 from Rattle.exo_vault_rt.crate.proofs.Lines use newlines-snoc, count-nl, count-other
 from Rattle.exo_vault_rt.crate.proofs.Dates use yoe_of, yoe-range, date-fit, doe-range
 from Rattle.exo_vault_rt.specs use march_year, era_of, day_of_year, day_of_era, range_holds, ranges_below, is_ascii_word, is_word,
@@ -51,6 +51,8 @@ from Rattle.exo_vault_rt.crate.needs use
     anchor-starts_with_bytes-returns-then-hay-needle-goal,
     anchor-place_of-slashes_end-from-requires-goal, anchor-place_of-returns-in_err-get-goal,
     anchor-place_of-returns-in_err-repo-goal, anchor-place_of-returns-in_err-get-2-goal,
+    anchor-number-returns-else-b-ge48-goal, anchor-number-returns-in_err-checked_mul-goal,
+    anchor-number-returns-in_err-value-goal, anchor-dash_l-returns-goal,
     anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
     ids-impl-Oid-from_bytes-returns-goal, date-civil_from_days-returns-clause-inverse-goal,
     word-is_word_char-returns-then-code-goal, word-is_word_char-returns-goal,
@@ -793,3 +795,43 @@ anchor-place_of-returns-in_err-get-2 known =
     subst (λ ys. IsBoundary ys known.slashes_end-from-in-None.result) same
       (subst (λ q. IsBoundary xs q) (sym from_is) bnd) in
   absurd (grind (known.in_err-get-2.is, known.get-in-None.ensures.value, bnd2))
+
+-- ---- `anchor::number` and `anchor::dash_l`
+
+-- `all_digits` passed, so every byte is a digit.
+pub anchor-number-returns-else-b-ge48 {𝓁} : anchor-number-returns-else-b-ge48-goal {𝓁}
+anchor-number-returns-else-b-ge48 known =
+  let xs = known.args.digits.now in
+  let inv = known.loop-i.invariant in
+  let digit = digits-at xs known.loop-i.i known.element-digits.value (grind (inv.1)) known.element-digits.is in
+  elim known.not-then-b-ge48.branch [
+    inl way ↦ absurd (grind (digit, way.if-b-ge48.is))
+  | inr way ↦ absurd (grind (digit, way.if-b-le57.is))
+  ]
+
+pub anchor-number-returns-in_err-checked_mul {𝓁} : anchor-number-returns-in_err-checked_mul-goal {𝓁}
+anchor-number-returns-in_err-checked_mul known =
+  let inv = known.loop-i.invariant in
+  let big : 4294967296 ≤ known.loop-i.value * 10 + (known.element-digits.value - 48) =
+    grind (known.checked_mul.ensures.value, known.in_err-checked_mul.is) in
+  sym (number-over known.args.digits.now known.loop-i.i known.loop-i.value known.element-digits.value
+    known.element-digits.is inv.2 big)
+
+pub anchor-number-returns-in_err-value {𝓁} : anchor-number-returns-in_err-value-goal {𝓁}
+anchor-number-returns-in_err-value known =
+  let inv = known.loop-i.invariant in
+  let big : 4294967296 ≤ known.loop-i.value * 10 + (known.element-digits.value - 48) =
+    grind (known.checked_mul.ensures.value, known.in_ok-checked_mul.is, known.checked_add-value.ensures.value,
+      known.in_err-value.is, known.if-b-ge48.is) in
+  sym (number-over known.args.digits.now known.loop-i.i known.loop-i.value known.element-digits.value
+    known.element-digits.is inv.2 big)
+
+-- No `-L` starts in the last byte.
+pub anchor-dash_l-returns {𝓁} : anchor-dash_l-returns-goal {𝓁}
+anchor-dash_l-returns known =
+  let xs = known.args.bytes.now in
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let short : length xs ≤ i + 1 = grind (known.loop-i-test.is, known.len.ensures.value) in
+  let tail = upto-tail xs i inv.0 short in
+  grind (inv.1, tail, known.len-2.ensures.value, inv.0)
