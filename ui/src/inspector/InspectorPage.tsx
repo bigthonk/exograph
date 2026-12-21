@@ -1,11 +1,14 @@
-import { useCallback, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { InspectorIcon } from '../components/icons';
 import { Page } from '../components/Page';
 import { EmptyState } from '../components/states';
+import { useReadySession } from '../app/session-context';
 import { CodeReader } from '../provenance';
 import { AsOfBar, BadAsOf } from './AsOfBar';
+import { NewNoteComposer } from './NewNote';
+import { appendedOf, newNoteBlocked } from './new-note';
 import { NoteInspector } from './NoteInspector';
 import { useAsOf } from './useAsOf';
 
@@ -15,7 +18,8 @@ const DESCRIPTION =
 /**
  * `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`: one note, line by line
  * (design spec 2, 8.3). `/inspect?anchor=<code://…>` opens the code reader for an anchor
- * (8.2, 13.15).
+ * (8.2, 13.15). `/inspect?compose=new` with no note opens the New observation composer
+ * for any note the person may write, new or not (5, 8.4).
  */
 export default function InspectorPage() {
   const [params, setParams] = useSearchParams();
@@ -24,6 +28,15 @@ export default function InspectorPage() {
   const vault = params.get('vault') ?? undefined;
   const asOfParam = params.get('as_of') ?? undefined;
   const { asOf, bad } = useAsOf(asOfParam);
+  const session = useReadySession();
+  const location = useLocation();
+  const navigate = useNavigate();
+  // A write from the composer on its own, handed to the note's view once.
+  const appended = appendedOf(location.state);
+  useEffect(() => {
+    // Read once: a reload or Back does not announce the write again.
+    if (appended) void navigate(location, { replace: true, state: null });
+  }, [appended, location, navigate]);
 
   // A new note is a new view: selection and pending writes start over. The address
   // naming the same note by its vault and path once it is found (by its title, say) is
@@ -72,6 +85,8 @@ export default function InspectorPage() {
   }
 
   if (!note) {
+    const composing = params.get('compose') === 'new';
+    const blocked = composing ? newNoteBlocked(session, asOfParam) : undefined;
     return (
       <Page title="Inspector" description={DESCRIPTION} wide>
         {badDate}
@@ -88,9 +103,10 @@ export default function InspectorPage() {
               </Link>
             }
           >
-            Open a note from the Atlas or Search, or find one in the command palette.
+            {blocked ?? 'Open a note from the Atlas or Search, or find one in the command palette.'}
           </EmptyState>
         </div>
+        {composing && blocked === undefined ? <NewNoteComposer /> : null}
         {bar}
       </Page>
     );
@@ -104,6 +120,7 @@ export default function InspectorPage() {
         vault={vault}
         asOf={asOfParam}
         onResolved={resolved}
+        appended={appended}
       />
     </Page>
   );

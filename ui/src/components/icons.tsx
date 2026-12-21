@@ -142,6 +142,21 @@ export const TraceIcon = (p: IconProps) => (
   </Icon>
 );
 
+/** A line added: New observation (spec 5). */
+export const PlusIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M10 4.25v11.5M4.25 10h11.5" />
+  </Icon>
+);
+
+/** A page with a line added: New note (spec 5). */
+export const NewNoteIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M11.25 2.75H5.5a1.75 1.75 0 0 0-1.75 1.75v11a1.75 1.75 0 0 0 1.75 1.75h9a1.75 1.75 0 0 0 1.75-1.75V7.75z" />
+    <path d="M11.25 2.75v5h5M10 10.25v4.5M7.75 12.5h4.5" />
+  </Icon>
+);
+
 export const KeyboardIcon = (p: IconProps) => (
   <Icon {...p}>
     <rect x="2.75" y="5.25" width="14.5" height="9.5" rx="1.75" />

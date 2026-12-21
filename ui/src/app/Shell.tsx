@@ -22,6 +22,7 @@ import {
 import { LoadingState } from '../components/states';
 import { KeyboardContext, type KeyboardValue } from '../keyboard/context';
 import { LiveHost } from '../live';
+import { COMPOSE_COMMANDS } from '../inspector/commands';
 import { liveCommands } from '../live/commands';
 import { KeyboardMap } from '../keyboard/KeyboardMap';
 import { SEARCH_FIELD } from '../keyboard/keys';
@@ -243,7 +244,12 @@ export function Shell() {
 
   const commands = useMemo<Command[]>(
     // Go to (the views), then Actions, then Theme (spec 5).
-    () => [...FEATURES.flatMap((f) => f.commands ?? []), ...liveCommands(), ...BUILTIN_COMMANDS],
+    () => [
+      ...FEATURES.flatMap((f) => f.commands ?? []),
+      ...COMPOSE_COMMANDS,
+      ...liveCommands(),
+      ...BUILTIN_COMMANDS,
+    ],
     [],
   );
   const commandsFor = useCallback(

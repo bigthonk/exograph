@@ -14,6 +14,9 @@ export type WriteGate =
 
 export const REASON_AS_OF = 'Writes are off while you view a past date. Return to Now to write.';
 export const REASON_READ_ONLY = 'You can read this vault and cannot write to it.';
+export const REASON_NOT_A_PERSON =
+  'Only a person signed in as themselves writes from the inspector.';
+export const REASON_NO_VAULT = 'You can read vaults here and cannot write to any of them.';
 
 /** Whether the caller is one person, the only caller the UI writes for. */
 export function isSinglePerson(session: Session): boolean {
