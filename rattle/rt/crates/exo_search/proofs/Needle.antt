@@ -283,3 +283,8 @@ anchor-sem needle hay q ok pos occ =
     anchor-at needle.bytes needle.spell_ends needle.position_ends hay (Cand needle.anchor_byte needle.anchor_first)
       (length needle.position_ends) 0 needle.anchor q needle.anchor_offset ok.0 ok.1 occ a.0 a.1
       (subst (λ x. Heads needle.bytes needle.spell_ends needle.position_ends x (Cand needle.anchor_byte needle.anchor_first)) (sym z) a.2)
+
+-- An occurrence starts inside the bytes, or at their end.
+pub occurs-le : (needle : needle-Needle) (hay : List ℕ) (q : ℕ) → Occurs needle hay q → q ≤ length hay
+occurs-le needle hay q occ =
+    fit-le needle.bytes needle.spell_ends needle.position_ends (length needle.position_ends) 0 hay q occ

@@ -3,20 +3,20 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, drop, eqb, false, length, min, take, true, ℕ, ◌+◌, ◌-◌,
-    ◌<◌, ◌≡◌, ◌≤◌, ◌∷◌, ◌++◌, ◌⊎◌, inl, inr
+    ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌++◌, ◌⊎◌, inl, inr
 from native.List use
-    get_elem?, get_elem?-eq-get_or, get_or, length-append, take-append-drop, take-append_of_le, take-suc,
+    get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default, length-append, take-append-drop, take-append_of_le, take-suc, length-take, take_of_length-le,
     take-take
 from native.Bool use eqb-eq-false_iff
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_back, at_bound, at_front
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.exo_search_rt.specs use AllLineStarts, AllPositive, FoundAt, FoundFrom, LineStart, NoLf, Within, lf_count
+from Rattle.exo_search_rt.specs use AllLineStarts, AllPositive, FoundAt, FoundFrom, LineEnd, LineStart, NoLf, Within, lf_count
 from std.List use Permᴰ
 use std.List.Permᴰ
 from Rattle.core.specs.Lemmas.Lists use moves_to
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take
-from Rattle.exo_search_rt.specs use AtFor, LineHolds, Reported, Rising, TermAt, TermHolds, line_of
-from Rattle.exo_search_rt.types use matcher-Term
+from Rattle.exo_search_rt.specs use AtFor, LineHolds, Reported, Rising, TermAt, TermHolds, line_of, Covers, AllFound, TermHit
+from Rattle.exo_search_rt.types use matcher-Term, needle-Needle
 from Rattle.exo_regex_rt.types use compile-Program
 
 pub cond-le-one : (c : Bool) → cond c 1 0 ≤ 1
@@ -192,10 +192,10 @@ starts-within t xs ys w all i v hv =
     all j v at
 
 -- What `line_pass` and `required_pass` prove of a line gives `AtFor`.
-pub holds-at : {A : Type 0} (n : Option A) (program : compile-Program) (text : List ℕ) (p : ℕ)
+pub holds-at : (n : Option needle-Needle) (program : compile-Program) (text : List ℕ) (p : ℕ)
     → LineHolds (TermHolds n program) text p → AtFor n program text p
 holds-at None program text p h = inr h
-holds-at (Some _) program text p h = h.0.0
+holds-at (Some m) program text p h = inr h
 
 -- A pass of term `i` keeps the pairs that were there and adds pairs of which `Pred`
 -- holds; when `Pred p` gives `TermAt term text p`, every pair is still reported.
@@ -278,3 +278,128 @@ last-of-push xs ys x push =
     let k : length ys - 1 ≡ length xs = omega (len) in
     let back : get_elem? (xs ++ [ x ]) (length xs) ≡ get_elem? [ x ] 0 = at_back xs [ x ] (length xs) 0 (omega) in
     subst (λ q. get_elem? ys q ≡ Some x) (sym k) (subst (λ l. get_elem? l (length xs) ≡ Some x) (sym push) back)
+
+-- ---- Completeness: every line a term hits is reported
+
+-- A pass of term `i` that finds every `p` the term hits keeps the earlier terms
+-- covered, and covers term `i` too.
+pub covers-pass : (terms : List matcher-Term) (text : List ℕ) (i : ℕ) (term : matcher-Term) (bit : ℕ)
+    (old new : List (ℕ × ℕ))
+    → get_elem? terms i ≡ Some term → take (length old) new ≡ old
+    → Covers (λ pr. pr.0) (take i terms) text old
+    → AllFound (λ p. TermHit term text p) text bit (length old) new
+    → Covers (λ pr. pr.0) (take (i + 1) terms) text new
+covers-pass terms text i term bit old new at keep before after j t ht p hit =
+    let cases : (j < i) ⊎ (i ≤ j) = omega in
+    elim cases [
+    | inl lt ↦
+        let h0 : get_elem? (take i terms) j ≡ Some t =
+          at_take terms i j lt ∙ sym (at_take terms (i + 1) j (omega (lt))) ∙ ht in
+        let c = before j t h0 p hit in
+        let inold : c.0 < length old = at_bound old c.0 c.2 in
+        let hk : get_elem? new c.0 ≡ Some c.1 =
+          sym (at_take new (length old) c.0 inold) ∙ ap (λ l. get_elem? l c.0) keep ∙ c.2 in
+        (c.0, c.1, hk, c.3)
+    | inr ge ↦
+        let b = at_bound (take (i + 1) terms) j ht in
+        let lt : length (take (i + 1) terms) ≡ min (i + 1) (length terms) = length-take (i + 1) terms in
+        let ji : j ≡ i = omega (b, lt, ge) in
+        let ht2 : get_elem? terms i ≡ Some t =
+          subst (λ x. get_elem? terms x ≡ Some t) ji (sym (at_take terms (i + 1) j (omega (b, lt))) ∙ ht) in
+        let tt : term ≡ t = cc (sym at ∙ ht2) in
+        let a = after p (subst (λ x. TermHit x text p) (sym tt) hit) in
+        (a.0, (line_of text p, bit), a.2, refl)
+    ]
+
+-- A permutation (the sort) keeps every hit covered.
+pub covers-moves : {T : Type 0} (key : T → ℕ) (terms : List matcher-Term) (text : List ℕ) (xs ys : List T)
+    → Permᴰ xs ys → Covers key terms text xs → Covers key terms text ys
+covers-moves key terms text xs ys moves cov i t ht p hit =
+    let c = cov i t ht p hit in
+    let (j, at) = moves_to moves c.0 c.1 c.2 in
+    (j, c.1, at, c.3)
+
+-- Covering the first `i` terms, with no more terms than `i`, covers them all.
+pub covers-all : {T : Type 0} (key : T → ℕ) (terms : List matcher-Term) (text : List ℕ) (xs : List T) (i : ℕ)
+    → length terms ≤ i → Covers key (take i terms) text xs → Covers key terms text xs
+covers-all key terms text xs i le cov = subst (λ l. Covers key l text xs) (take_of_length-le terms le) cov
+
+-- A pass that added nothing found nothing: `Hit` holds nowhere.
+pub found-none : (Hit : ℕ → Type 0) (text : List ℕ) (bit : ℕ) (old new : List (ℕ × ℕ)) (p : ℕ)
+    → AllFound Hit text bit (length old) new → length new ≡ length old → Hit p → false ≡ true
+found-none Hit text bit old new p all same hit =
+    let a = all p hit in
+    absurd (omega (at_bound new a.0 a.2, a.1, same))
+
+-- What a pass proves of its pairs, weakened.
+pub found-from-conv : (A B : ℕ → Type 0) (text : List ℕ) (bit from : ℕ) (found : List (ℕ × ℕ))
+    → ((p : ℕ) → A p → B p) → FoundFrom A text bit from found → FoundFrom B text bit from found
+found-from-conv A B text bit from found conv ff i pair le hi =
+    let fa = ff i pair le hi in
+    (fa.0, (fa.1.0, conv fa.1.0 fa.1.1, fa.1.2))
+
+-- What a pass finds, for a stronger premise.
+pub all-found-conv : (A B : ℕ → Type 0) (text : List ℕ) (bit from : ℕ) (found : List (ℕ × ℕ))
+    → ((p : ℕ) → B p → A p) → AllFound A text bit from found → AllFound B text bit from found
+all-found-conv A B text bit from found conv all p hit = all p (conv p hit)
+
+-- A push keeps every element where it was.
+pub still-push : {A : Type 0} (xs ys : List A) (x : A) (j : ℕ) (v : A) → ys ≡ xs ++ [ x ]
+    → get_elem? xs j ≡ Some v → get_elem? ys j ≡ Some v
+still-push xs ys x j v push h =
+    subst (λ l. get_elem? l j ≡ Some v) (sym push) (at_front xs [ x ] j (at_bound xs j h) ∙ h)
+
+-- The element a push adds is at the old length.
+pub at-push : {A : Type 0} (xs ys : List A) (x : A) → ys ≡ xs ++ [ x ] → get_elem? ys (length xs) ≡ Some x
+at-push xs ys x push =
+    subst (λ l. get_elem? l (length xs) ≡ Some x) (sym push) (at_back xs [ x ] (length xs) 0 (omega))
+
+-- Bytes with no line feed between them are on one line.
+pub line-same : (text : List ℕ) (a b : ℕ) → lf_count (take b text) ≡ lf_count (take a text)
+    → line_of text b ≡ line_of text a
+line-same text a b e = ap (λ n. min (n + 1) 4294967295) e
+
+-- An end of the line at `s` before another end of it is impossible: the line feed (or
+-- carriage return and line feed) at the first would lie inside the line of the second.
+end-before : (t : List ℕ) (s a b : ℕ) → LineEnd t s a → LineEnd t s b → a < b → false ≡ true
+end-before t s a b ea eb lt =
+  let noa : get_or t a 0 ≢ 10 = eb.3 a ea.1 lt in
+  elim ea.4 [
+  | inl full ↦ absurd (omega (full, lt, eb.2))
+  | inr (inl lf) ↦ absurd (noa lf.0)
+  | inr (inr cr) ↦
+      let cases : (a + 1 < b) ⊎ (a + 1 ≡ b) = omega (lt) in
+      elim cases [
+      | inl more ↦ absurd (eb.3 (a + 1) (omega (ea.1)) more cr.1)
+      | inr one ↦
+          elim eb.4 [
+          | inl full ↦
+              let out : get_or t (a + 1) 0 ≡ 0 = get_or-eq_default t 0 {n = a + 1} (omega (one, full)) in
+              absurd (omega (out, cr.1))
+          | inr (inl lf) ↦
+              elim lf.1 [
+              | inl bs ↦ absurd (omega (bs, one, ea.1))
+              | inr notcr ↦
+                  let back : b - 1 ≡ a = omega (one) in
+                  absurd (notcr (subst (λ j. get_or t j 0 ≡ 13) (sym back) cr.0))
+              ]
+          | inr (inr cr2) ↦
+              let e : get_or t b 0 ≡ get_or t (a + 1) 0 = ap (λ j. get_or t j 0) (sym one) in
+              absurd (omega (e, cr2.0, cr.1))
+          ]
+      ]
+  ]
+
+-- A line has one end (`LineEnd`).
+pub end-unique : (t : List ℕ) (s a b : ℕ) → LineEnd t s a → LineEnd t s b → a ≡ b
+end-unique t s a b ea eb =
+  let cases : (a < b) ⊎ ((b < a) ⊎ (a ≡ b)) = omega in
+  elim cases [
+  | inl lt ↦ absurd (cc (end-before t s a b ea eb lt))
+  | inr (inl gt) ↦ absurd (cc (end-before t s b a eb ea gt))
+  | inr (inr e) ↦ e
+  ]
+
+-- No line starts strictly inside a line, before the start `n` of the next one.
+pub inside-not-start : (t : List ℕ) (s n p : ℕ) → NoLf t s (n - 1) → s < p → p < n → LineStart t p → false ≡ true
+inside-not-start t s n p none lo hi st = absurd (none (p - 1) (omega (lo)) (omega (lo, hi)) (st.1 (omega (lo))))

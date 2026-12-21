@@ -3,10 +3,11 @@
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Option, Some, [], cond, eqb, length, min, take, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, true, min, take, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌∷◌, ◌⊎◌
 from native.List use get_elem?, get_or
 from Rattle.exo_regex_rt.types use compile-Program
-from Rattle.exo_search_rt.types use matcher-Term
+from Rattle.exo_search_rt.types use matcher-Term, needle-Needle
+from Rattle.exo_search_rt.specs.Needle use Occurs
 pub from Rattle.core.specs.Text.Str use IsBoundary
 pub from Rattle.exo_regex_rt.specs use Accepts
 pub from Rattle.core.specs.Text.Str use between
@@ -25,8 +26,8 @@ line_of text p = min (lf_count (take p text) + 1) 4294967295
 -- that bit, and its line is the line of `text` that holds some position `p` of which
 -- `At p` holds. `whole_pass` passes "a boundary where the regex's compiled program
 -- accepts a match starting" (`StartsMatch`), `line_pass` and `required_pass` "`p`
--- starts a line the term accepts" (`LineHolds (TermHolds …)`), and `needle_pass` only
--- `p ≤ length text` (`Needle::find` has bounds, not a spec of what it finds).
+-- starts a line the term accepts" (`LineHolds (TermHolds …)`), and `needle_pass` "the
+-- needle occurs at `p`" (`Occurs`).
 abbrev pub FoundAt : (ℕ → Type 0) → List ℕ → ℕ → ℕ × ℕ → Type 0
 FoundAt At text bit pair = (pair.1 ≡ bit) × ((p : ℕ) × At p × (pair.0 ≡ line_of text p))
 
@@ -80,11 +81,18 @@ abbrev pub LineAccepts : compile-Program → List ℕ → Type 0
 LineAccepts program line = (s : ℕ) × (e : ℕ) × (s ≤ e) × (e ≤ length line) × Accepts program line s e
 
 -- What a term's test proves of a line it accepts: a regular expression (no needle) has
--- a match the compiled program accepts in the line; a literal's needle has bounds, not
--- a spec of what it finds, so nothing.
-abbrev pub TermHolds : {A : Type 0} → Option A → compile-Program → List ℕ → Type 0
+-- a match the compiled program accepts in the line; a literal's needle occurs in it.
+abbrev pub TermHolds : Option needle-Needle → compile-Program → List ℕ → Type 0
 TermHolds None program line = LineAccepts program line
-TermHolds (Some _) program line = ⊤
+TermHolds (Some n) program line = (q : ℕ) × Occurs n line q
+
+-- What a term's test is proved to accept: a line in which a literal's needle occurs.
+-- For a regular expression, nothing yet (`exo_regex_rt`'s `find_at_with` is not proved
+-- to find a match whenever there is one), so the clauses that use it say nothing of
+-- regular expressions.
+abbrev pub TermHits : Option needle-Needle → compile-Program → List ℕ → Type 0
+TermHits None program line = false ≡ true
+TermHits (Some n) program line = (q : ℕ) × Occurs n line q
 
 -- `p` starts a line of `text` (`LineStart`), and that line, up to its end as
 -- `next_line` cuts it (`LineEnd`, which also puts `p` inside the text), is one of which
@@ -103,10 +111,36 @@ Within xs ys = (i x : ℕ) → get_elem? xs i ≡ Some x → (j : ℕ) × (get_e
 -- What a pass proves of the position `p` behind a line it reports for a term with this
 -- needle and program: for a regular expression, a match of the program starts at `p`
 -- (`whole_pass`), or `p` starts a line in which the program accepts a match
--- (`line_pass`, `required_pass`); for a literal, only that `p` is in the text.
-abbrev pub AtFor : {A : Type 0} → Option A → compile-Program → List ℕ → ℕ → Type 0
+-- (`line_pass`, `required_pass`); for a literal, its needle occurs at `p`
+-- (`needle_pass`), or `p` starts a line in which it occurs (`line_pass`).
+abbrev pub AtFor : Option needle-Needle → compile-Program → List ℕ → ℕ → Type 0
 AtFor None program text p = StartsMatch program text p ⊎ LineHolds (LineAccepts program) text p
-AtFor (Some _) program text p = p ≤ length text
+AtFor (Some n) program text p = Occurs n text p ⊎ LineHolds (TermHolds (Some n) program) text p
+
+-- What `match_text` is proved to report for a term (`line_safe`, needle, program): a
+-- literal that holds no line break is found wherever its needle occurs in the text
+-- (`needle_pass`); any other term on each line it is proved to accept (`TermHits`:
+-- `line_pass`). A regular expression that cannot match a line end (`whole_pass`) has
+-- nothing yet.
+abbrev pub HitAt : Bool → Option needle-Needle → compile-Program → List ℕ → ℕ → Type 0
+HitAt true (Some n) program text p = Occurs n text p
+HitAt true None program text p = false ≡ true
+HitAt false n program text p = LineHolds (TermHits n program) text p
+
+abbrev pub TermHit : matcher-Term → List ℕ → ℕ → Type 0
+TermHit term text p = HitAt term.line_safe term.needle term.regex.program text p
+
+-- A pass found every `p` of which `Hit` holds: from index `from` on, `found` has the
+-- pair of `p`'s line and `bit`.
+abbrev pub AllFound : (ℕ → Type 0) → List ℕ → ℕ → ℕ → List (ℕ × ℕ) → Type 0
+AllFound Hit text bit from found =
+    (p : ℕ) → Hit p → (i : ℕ) × (from ≤ i) × (get_elem? found i ≡ Some (line_of text p, bit))
+
+-- Every `p` that some term of `terms` hits (`TermHit`) has its line (`key`) in `xs`.
+abbrev pub Covers : {T : Type 0} → (T → ℕ) → List matcher-Term → List ℕ → List T → Type 0
+Covers {T = T} key terms text xs =
+    (i : ℕ) (term : matcher-Term) → get_elem? terms i ≡ Some term → (p : ℕ) → TermHit term text p
+    → (k : ℕ) × (x : T) × (get_elem? xs k ≡ Some x) × (key x ≡ line_of text p)
 
 abbrev pub TermAt : matcher-Term → List ℕ → ℕ → Type 0
 TermAt term text p = AtFor term.needle term.regex.program text p

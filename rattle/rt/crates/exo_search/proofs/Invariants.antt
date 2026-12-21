@@ -6,10 +6,10 @@ use Rattle.exo_search_rt.crate.given as given
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, leb, length, ltb, max, ⊤,
-    min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
+    min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_or, take
 from Rattle.core.specs.Text.Str use IsBoundary
-from Rattle.exo_search_rt.specs use AllLineStarts, AllPositive, Reported, Rising, FoundFrom, LineHolds, Within, LineStart, NoLf, StartsMatch, TermHolds, lf_count,
+from Rattle.exo_search_rt.specs use line_of, Covers, AllFound, TermHit, TermHits, AllLineStarts, AllPositive, Reported, Rising, FoundFrom, LineHolds, Within, LineStart, NoLf, StartsMatch, TermHolds, lf_count,
     Segments, any_flag, bytes_of_refs, char_count, collapse, falses, glob_exact, glob_from, glob_go,
     keep_seg, reading_ok, row_after, seg_match, settled, shortest, split_segments, step_row, step_upto
 from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-BTreeMap-read-Hidden
@@ -118,14 +118,20 @@ lines-needle_pass = record {
     (now.line ≤ now.at) × (now.at ≤ length now.text.now) × (length now.args.found.old ≤ length now.found.old)
     × (now.line ≡ lf_count (take now.at now.text.now))
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
-    × FoundFrom (λ p. p ≤ length now.text.now) now.text.now now.bit (length now.args.found.old) now.found.old;
+    × FoundFrom (λ p. Occurs now.needle.now now.text.now p) now.text.now now.bit (length now.args.found.old) now.found.old
+    × ((p : ℕ) → p < now.at → Occurs now.needle.now now.text.now p
+       → (i : ℕ) × (length now.args.found.old ≤ i) × (get_elem? now.found.old i ≡ Some (line_of now.text.now p, now.bit)));
   matches-measure = λ now. length now.text + 1 - now.at;
   eol = λ now.
     (now.line ≤ now.start) × (now.at ≤ now.start) × (now.start ≤ now.k) × (now.k ≤ length now.text.now)
     × (length now.args.found.old < length now.found.old)
     × (now.line ≡ lf_count (take now.k now.text.now))
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
-    × FoundFrom (λ p. p ≤ length now.text.now) now.text.now now.bit (length now.args.found.old) now.found.old;
+    × FoundFrom (λ p. Occurs now.needle.now now.text.now p) now.text.now now.bit (length now.args.found.old) now.found.old
+    × ((i : ℕ) × (length now.args.found.old ≤ i)
+       × (get_elem? now.found.old i ≡ Some (min (now.line + 1) 4294967295, now.bit)))
+    × ((p : ℕ) → p ≤ now.k → Occurs now.needle.now now.text.now p
+       → (i : ℕ) × (length now.args.found.old ≤ i) × (get_elem? now.found.old i ≡ Some (line_of now.text.now p, now.bit)));
   eol-measure = λ now. length now.text - now.k;
 }
 
@@ -290,7 +296,8 @@ abbrev pub matcher-impl-Matcher-match_text {𝓁} : matcher-impl-Matcher-match_t
 matcher-impl-Matcher-match_text = record {
   terms = λ now.
     (now.i ≤ length now.self.now.terms) × (length now.term_lines ≡ now.i) × AllPositive now.term_lines
-    × Reported (λ pr. pr.0) now.self.now.terms now.text.now now.found;
+    × Reported (λ pr. pr.0) now.self.now.terms now.text.now now.found
+    × Covers (λ pr. pr.0) (take now.i now.self.now.terms) now.text.now now.found;
   terms-measure = λ now. length now.self.terms - now.i;
   found = λ now.
     (now.f ≤ length now.found)
@@ -301,11 +308,16 @@ matcher-impl-Matcher-match_text = record {
        → (m : _) × (get_elem? now.lines (length now.lines - 1) ≡ Some m)
          × (pr : _) × (get_elem? now.found (now.f - 1) ≡ Some pr) × (m.line ≡ pr.0))
     × ((pr qr : _) → 0 < now.f → get_elem? now.found (now.f - 1) ≡ Some pr → get_elem? now.found now.f ≡ Some qr
-       → pr.0 < qr.0);
+       → pr.0 < qr.0)
+    × Covers (λ pr. pr.0) now.self.now.terms now.text.now now.found
+    × ((k : ℕ) (pr : _) → k < now.f → get_elem? now.found k ≡ Some pr
+       → (j : ℕ) × (m : _) × (get_elem? now.lines j ≡ Some m) × (m.line ≡ pr.0));
   found-measure = λ now. length now.found - now.f;
   same = λ now.
     (now.f ≤ length now.found) × (0 < now.f) × (now.f-initial ≤ now.f)
-    × ((pr : _) → get_elem? now.found (now.f - 1) ≡ Some pr → pr.0 ≡ now.line);
+    × ((pr : _) → get_elem? now.found (now.f - 1) ≡ Some pr → pr.0 ≡ now.line)
+    × ((k : ℕ) (pr : _) → k < now.f → get_elem? now.found k ≡ Some pr
+       → ((j : ℕ) × (m : _) × (get_elem? now.lines j ≡ Some m) × (m.line ≡ pr.0)) ⊎ (pr.0 ≡ now.line));
   same-measure = λ now. length now.found - now.f;
 }
 
@@ -317,7 +329,9 @@ matcher-impl-Matcher-line_pass = record {
     × (length now.args.found.old ≤ length now.found.old)
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
     × FoundFrom (λ p. LineHolds (TermHolds now.term.now.needle now.term.now.regex.program) now.text.now p) now.text.now now.bit
-        (length now.args.found.old) now.found.old;
+        (length now.args.found.old) now.found.old
+    × ((p : ℕ) → p < now.start → LineHolds (TermHits now.term.now.needle now.term.now.regex.program) now.text.now p
+       → (i : ℕ) × (length now.args.found.old ≤ i) × (get_elem? now.found.old i ≡ Some (line_of now.text.now p, now.bit)));
   lines-measure = λ now. length now.bytes - now.start;
 }
 

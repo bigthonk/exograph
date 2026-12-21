@@ -8,7 +8,7 @@ from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, length, ltb, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌<◌, ◌≡◌,
     ◌≤◌, ◌∷◌
-from native.List use get_elem?
+pub from native.List use get_elem?
 pub from native.List use get_or
 from Rattle.exo_search_rt.types use needle-Needle
 pub from Rattle.core.specs.Text.Str use between
