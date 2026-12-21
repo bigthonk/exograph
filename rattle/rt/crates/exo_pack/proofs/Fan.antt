@@ -1,0 +1,156 @@
+-- The fan-out counts: each bucket, their prefix sums, and what an increment does.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.exo_pack_rt.specs use nth_or_zero, sum_prefix
+from RattleGenerated.Prelude use
+    List, None, Option, Some, length, ℕ, ◌+◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, refl
+from native.List use get_elem?, length-replicate, length-set, replicate, set
+from native.Nat use eq-or-lt_of_le
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use subst, sym, ◌∙◌
+
+pub nth-some : (xs : List ℕ) (at v : ℕ) →
+    get_elem? xs at ≡ Some v → nth_or_zero xs at ≡ v
+unfolding nth_or_zero
+nth-some xs at v found = grind found
+
+pub nth-none : (xs : List ℕ) (at : ℕ) →
+    get_elem? xs at ≡ None → nth_or_zero xs at ≡ 0
+unfolding nth_or_zero
+nth-none xs at found = grind found
+
+pub get-replicate : (n at v : ℕ) → at < n → get_elem? (replicate n v) at ≡ Some v
+unfolding replicate get_elem?
+get-replicate zero _ _ below = absurd (omega only below)
+get-replicate (suc n) zero v _ = refl
+get-replicate (suc n) (suc at) v below = get-replicate n at v (omega only below)
+
+pub nth-replicate : (n at : ℕ) → at < n → nth_or_zero (replicate n 0) at ≡ 0
+nth-replicate n at below = nth-some (replicate n 0) at 0 (get-replicate n at 0 below)
+
+pub sum-zero : (xs : List ℕ) → sum_prefix xs 0 ≡ 0
+unfolding sum_prefix
+sum-zero xs = refl
+
+pub sum-step : (xs : List ℕ) (n : ℕ) →
+    sum_prefix xs (suc n) ≡ sum_prefix xs n + nth_or_zero xs n
+unfolding sum_prefix
+sum-step xs n = refl
+
+pub sum-step-add : (xs : List ℕ) (n : ℕ) →
+    sum_prefix xs (n + 1) ≡ sum_prefix xs n + nth_or_zero xs n
+sum-step-add xs n =
+  let same : n + 1 ≡ suc n = omega in
+  subst
+    (λ k. sum_prefix xs k ≡ sum_prefix xs n + nth_or_zero xs n)
+    (sym same)
+    (sum-step xs n)
+
+pub sum-replicate : (n k : ℕ) → k ≤ n → sum_prefix (replicate n 0) k ≡ 0
+sum-replicate n zero _ = sum-zero (replicate n 0)
+sum-replicate n (suc k) below =
+  let prev : sum_prefix (replicate n 0) k ≡ 0 = sum-replicate n k (omega only below) in
+  let nth : nth_or_zero (replicate n 0) k ≡ 0 = nth-replicate n k (omega only below) in
+  sum-step (replicate n 0) k ∙ grind (prev, nth)
+
+pub sum-mono-step : (xs : List ℕ) (n : ℕ) → sum_prefix xs n ≤ sum_prefix xs (suc n)
+sum-mono-step xs n = omega only (sum-step xs n)
+
+pub sum-mono : (xs : List ℕ) (a b : ℕ) → a ≤ b → sum_prefix xs a ≤ sum_prefix xs b
+sum-mono xs a zero le =
+  let same : a ≡ 0 = omega only le in
+  let here : sum_prefix xs 0 ≤ sum_prefix xs 0 = omega only (sum-zero xs) in
+  subst (λ k. sum_prefix xs k ≤ sum_prefix xs 0) (sym same) here
+sum-mono xs a (suc b) le =
+  elim (eq-or-lt_of_le le) [
+    inl same ↦
+      let here : sum_prefix xs (suc b) ≤ sum_prefix xs (suc b) = omega in
+      subst (λ k. sum_prefix xs k ≤ sum_prefix xs (suc b)) (sym same) here
+  | inr less ↦
+      let prev : sum_prefix xs a ≤ sum_prefix xs b = sum-mono xs a b (omega only less) in
+      omega only (prev, sum-mono-step xs b)
+  ]
+
+pub nth-le-sum : (xs : List ℕ) (n at : ℕ) → at < n → nth_or_zero xs at ≤ sum_prefix xs n
+nth-le-sum xs zero at below = absurd (omega only below)
+nth-le-sum xs (suc n) at below =
+  let bound : at ≤ n = omega only below in
+  elim (eq-or-lt_of_le bound) [
+    inl same ↦
+      let step : sum_prefix xs (suc n) ≡ sum_prefix xs n + nth_or_zero xs n =
+        sum-step xs n in
+      subst (λ k. nth_or_zero xs k ≤ sum_prefix xs (suc n)) (sym same) (omega only step)
+  | inr less ↦
+      let prev : nth_or_zero xs at ≤ sum_prefix xs n = nth-le-sum xs n at less in
+      omega only (prev, sum-mono-step xs n)
+  ]
+
+pub nth-set-same : (xs : List ℕ) (at v : ℕ) →
+    at < length xs → nth_or_zero (set xs at v) at ≡ v
+nth-set-same xs at v inside =
+  nth-some (set xs at v) at v (at_set_same xs at v inside)
+
+pub nth-set-other : (xs : List ℕ) (at k v : ℕ) →
+    k ≢ at → nth_or_zero (set xs at v) k ≡ nth_or_zero xs k
+unfolding nth_or_zero
+nth-set-other xs at k v differs = grind (at_set_other xs at k v differs)
+
+pub sum-set-before : (xs : List ℕ) (at v n : ℕ) →
+    n ≤ at → sum_prefix (set xs at v) n ≡ sum_prefix xs n
+sum-set-before xs at v zero _ = refl
+sum-set-before xs at v (suc n) below =
+  let prev : sum_prefix (set xs at v) n ≡ sum_prefix xs n =
+    sum-set-before xs at v n (omega only below) in
+  let nth : nth_or_zero (set xs at v) n ≡ nth_or_zero xs n =
+    nth-set-other xs at n v (omega only below) in
+  sum-step (set xs at v) n
+    ∙ grind (prev, nth)
+    ∙ sym (sum-step xs n)
+
+pub sum-set-bump : (xs : List ℕ) (at c n : ℕ) →
+    at < n →
+    get_elem? xs at ≡ Some c →
+    sum_prefix (set xs at (c + 1)) n ≡ sum_prefix xs n + 1
+sum-set-bump xs at c zero below _ = absurd (omega only below)
+sum-set-bump xs at c (suc n) below found =
+  let bound : at ≤ n = omega only below in
+  elim (eq-or-lt_of_le bound) [
+    inl same ↦
+      let inside : at < length xs = at_bound xs at found in
+      let bumped : nth_or_zero (set xs at (c + 1)) n ≡ c + 1 =
+        subst (λ k. nth_or_zero (set xs at (c + 1)) k ≡ c + 1) same
+          (nth-set-same xs at (c + 1) inside) in
+      let old : nth_or_zero xs n ≡ c =
+        subst (λ k. nth_or_zero xs k ≡ c) same (nth-some xs at c found) in
+      let before : sum_prefix (set xs at (c + 1)) n ≡ sum_prefix xs n =
+        subst (λ k. sum_prefix (set xs at (c + 1)) k ≡ sum_prefix xs k) same
+          (sum-set-before xs at (c + 1) at (omega)) in
+      let stepped : sum_prefix (set xs at (c + 1)) (suc n)
+          ≡ sum_prefix (set xs at (c + 1)) n + nth_or_zero (set xs at (c + 1)) n =
+        sum-step (set xs at (c + 1)) n in
+      let raised : sum_prefix (set xs at (c + 1)) (suc n) ≡ sum_prefix xs n + (c + 1) =
+        stepped ∙ grind (before, bumped) in
+      let old-step : sum_prefix xs (suc n) ≡ sum_prefix xs n + nth_or_zero xs n =
+        sum-step xs n in
+      let old-sum : sum_prefix xs (suc n) ≡ sum_prefix xs n + c =
+        old-step ∙ grind old in
+      raised ∙ grind old-sum
+  | inr less ↦
+      let prev : sum_prefix (set xs at (c + 1)) n ≡ sum_prefix xs n + 1 =
+        sum-set-bump xs at c n less found in
+      let nth : nth_or_zero (set xs at (c + 1)) n ≡ nth_or_zero xs n =
+        nth-set-other xs at n (c + 1) (omega only less) in
+      let stepped : sum_prefix (set xs at (c + 1)) (suc n)
+          ≡ sum_prefix (set xs at (c + 1)) n + nth_or_zero (set xs at (c + 1)) n =
+        sum-step (set xs at (c + 1)) n in
+      let raised : sum_prefix (set xs at (c + 1)) (suc n)
+          ≡ sum_prefix xs n + 1 + nth_or_zero xs n =
+        stepped ∙ grind (prev, nth) in
+      let old-step : sum_prefix xs (suc n) ≡ sum_prefix xs n + nth_or_zero xs n =
+        sum-step xs n in
+      raised ∙ grind old-step
+  ]
+
+pub length-set-same : (xs : List ℕ) (at v : ℕ) → length (set xs at v) ≡ length xs
+length-set-same xs at v = length-set xs at v

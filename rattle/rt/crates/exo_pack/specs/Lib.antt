@@ -88,3 +88,16 @@ delta_result delta =
     None ↦ None
   | Some h ↦ Some h.1
   ]
+
+-- The count in one fan-out bucket, or 0 past the end of the table.
+abbrev pub nth_or_zero : List ℕ → ℕ → ℕ
+nth_or_zero xs at =
+  elim (get_elem? xs at) [
+    None ↦ 0
+  | Some v ↦ v
+  ]
+
+-- The sum of the first `n` buckets.
+abbrev pub sum_prefix : List ℕ → ℕ → ℕ
+sum_prefix _ zero = 0
+sum_prefix xs (suc n) = sum_prefix xs n + nth_or_zero xs n

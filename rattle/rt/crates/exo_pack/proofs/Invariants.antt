@@ -20,7 +20,7 @@ from Rattle.exo_pack_rt.crate.given use
     range_of_usize-given,
     read_entries-given
 from native.List use length
-from Rattle.exo_pack_rt.specs use delta_leb
+from Rattle.exo_pack_rt.specs use delta_leb, sum_prefix
 from RattleGenerated.Prelude use
     List, None, Option, Some, [], ℕ, ⊤, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌^◌
 
@@ -224,27 +224,30 @@ concatenate = record {
 
 abbrev pub idx-write {𝓁} : idx-write-given {𝓁, _}
 idx-write = record {
-  loop-f = λ now.
-      (now.f ≤ 256)
-      × (now.counted ≤ length now.entries.now)
-      × (length now.entries.now ≤ 4294967295)
-      × (length now.out ≡ 8 + 4 * now.f);
-  loop-counted = λ now.
-      (now.counted ≤ length now.entries.now)
-      × (now.f < 256)
-      × (length now.entries.now ≤ 4294967295);
   loop-i = λ now.
       (now.i ≤ length now.entries.now)
-      × (length now.out ≡ 1032 + 20 * now.i);
+      × (length now.fanout ≡ 256)
+      × (sum_prefix now.fanout 256 ≡ now.i)
+      × (length now.entries.now ≤ 4294967295);
+  loop-f = λ now.
+      (now.f ≤ 256)
+      × (length now.fanout ≡ 256)
+      × (sum_prefix now.fanout 256 ≡ length now.entries.now)
+      × (now.total ≡ sum_prefix now.fanout now.f)
+      × (length now.entries.now ≤ 4294967295)
+      × (length now.out ≡ 8 + 4 * now.f);
   loop-i-2 = λ now.
       (now.i ≤ length now.entries.now)
-      × (length now.out ≡ 1032 + 20 * length now.entries.now + 4 * now.i);
+      × (length now.out ≡ 1032 + 20 * now.i);
   loop-i-3 = λ now.
+      (now.i ≤ length now.entries.now)
+      × (length now.out ≡ 1032 + 20 * length now.entries.now + 4 * now.i);
+  loop-i-4 = λ now.
       (now.i ≤ length now.entries.now)
       × (length now.large ≤ now.i)
       × (length now.entries.now ≤ 4294967295)
       × (length now.out ≡ 1032 + 24 * length now.entries.now + 4 * now.i);
-  loop-i-4 = λ now.
+  loop-i-5 = λ now.
       (now.i ≤ length now.large)
       × (length now.out
           ≡ 1032 + 28 * length now.entries.now + 8 * now.i);

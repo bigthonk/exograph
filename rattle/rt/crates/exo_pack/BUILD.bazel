@@ -16,6 +16,7 @@ rattle_library(
         "//rust/crates/exo_inflate",
     ],
     test_deps = [
+        "//rust/crates/exo_git",
         "//rust/crates/exo_pack",
     ],
     visibility = ["//visibility:public"],

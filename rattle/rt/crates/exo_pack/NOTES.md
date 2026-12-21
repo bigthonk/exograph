@@ -25,9 +25,16 @@ so this crate does not depend on `//rt/crates/exo_hash` or `//rt/crates/exo_infl
   compares ids, offsets, CRCs, kinds, the pack checksum, the index bytes and the pack
   name. Failure compares the error variant, because the twin wraps `exo_git` messages
   and this crate does not.
-- The fan-out writer walks the sorted entries once. A forward pointer advances while
-  the next id's first byte is at most the current bucket, so writing the table is
-  linear in the entry count plus 256.
+- `differential` also compares `idx_bytes` with the twin, including offsets at
+  `0x7fff_ffff`, `0x8000_0000` and `0x1_2345_6789`, and including an entry list that
+  is not sorted. `exo_git::Index::parse` reads those indexes back. The four exported
+  parsers are compared with `exo_git` on cuts, a bad signature, version 3 and 4,
+  size LEBs at the 64-bit edge, a copy whose size field is 0, a copy at the edge of
+  the base, and an insert that runs past the delta. `test_deps` includes
+  `//rust/crates/exo_git` for those checks.
+- The fan-out writer counts each first byte, then writes the running totals. The
+  table matches the twin for any order of entries, and the two loops are linear in
+  the entry count plus 256.
 
 ## Proved
 
@@ -36,8 +43,8 @@ with `proved = False`.
 
 - Pack-header parsing, entry-header parsing, delta-size parsing and delta application
   are `#[total]`: they end and do not panic on any input. A short pack header is
-  refused. A successful pack header returns the object count named by
-  `specs.pack_count` when `specs.pack_header_ok` holds. A successful entry header or
+  refused. A successful pack header means `specs.pack_header_ok` holds, and it
+  returns the object count named by `specs.pack_count`. A successful entry header or
   delta header consumes between 1 byte and the length of the input.
 - A successful `delta_varint` agrees with `specs.delta_leb`: the value and the new
   position are the spec's. A successful `delta_sizes` agrees with `specs.delta_header`.
@@ -57,14 +64,17 @@ with `proved = False`.
 
 ## Open goals
 
-- Index encode/decode round trip as a contract. `idx::write`, `idx::decode` and
-  `idx::round_trip` call SHA-1 in `//rust/crates/exo_hash`. That crate's root is a
-  `.rs` file, so those functions are unconfined and cannot be `#[total]`. Search:
-  `grep -n ensures rattle/rust/crates/exo_hash/src/*.rs` finds no contract that a
-  digest equals the SHA-1 of its input. The unit tests call `idx_round_trip` on the
-  git packs and on a table with 64-bit offsets, and the differential tests compare
-  the index bytes with the twin. The index does not store the object kind, so a
-  decoded entry is reported as a blob.
+- Index encode/decode round trip as a contract. `idx::write` appends SHA-1 and
+  `idx::decode` checks it, both through `//rust/crates/exo_hash`. That crate's root
+  is a `.rs` file, so those functions are unconfined and cannot be `#[total]`.
+  Search: `grep -n ensures rattle/rust/crates/exo_hash/src/*.rs` finds no contract
+  that a digest equals the SHA-1 of its input. The tables themselves do not call
+  SHA-1, but this crate does not yet state a contract that decoding the tables
+  recovers the ids, offsets, CRCs and pack checksum. The unit tests call
+  `idx_round_trip` on the git packs and on a table with 64-bit offsets, and the
+  differential tests compare the index bytes with the twin and read them with
+  `exo_git::Index::parse`. The index does not store the object kind, so a decoded
+  entry is reported as a blob.
 - `index_pack`, `concatenate` and the index reader are unconfined for the same
   reason: they call SHA-1, CRC-32 or zlib inflate. Their contracts state the bounds
   that do not depend on those callees. The twin's unit tests and the differential
@@ -78,8 +88,9 @@ with `proved = False`.
   live in `specs/Lib.antt`.
 - `//rust/crates/exo_pack` exports no contracts. Search:
   `grep -n ensures rattle/rust/crates/exo_pack/src/*.rs` finds none.
-- The fan-out writer relies on the entries being sorted by id, so the first bytes are
-  nondecreasing. The git indexes in the unit tests match the bytes it writes.
+- The fan-out writer counts first bytes, as the twin does, so the table does not
+  depend on the order of the entries. The git indexes in the unit tests match the
+  bytes it writes.
 
 ## Differences from the twin that the tests still match
 
@@ -91,9 +102,10 @@ with `proved = False`.
 
 ## Size
 
-- Library sources: 1490 lines (`lib`, `parse`, `idx`).
-- Tests and vectors: 753 lines (`tests`, `differential`, `fixtures`, `vectors`).
-- Specs: 90 lines. Proofs: 542 lines (`Invariants`, `Leb`, `Lib`).
+- Library sources: 1496 lines (`lib`, `parse`, `idx`).
+- Tests and vectors: 990 lines (`tests`, `differential`, `fixtures`, `vectors`).
+- Specs: 103 lines. Proofs: 802 lines (`Invariants`, `Invariants/ForTests`, `Leb`,
+  `Fan`, `Lib`).
 
 ## Build labels
 

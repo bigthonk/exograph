@@ -215,3 +215,240 @@ fn twin_bounds_agree() {
     };
     same_index(&pack, &small_chain);
 }
+
+#[unconfined]
+fn twin_kind(kind: Kind) -> exo_git::Kind {
+    match kind {
+        Kind::Commit => exo_git::Kind::Commit,
+        Kind::Tree => exo_git::Kind::Tree,
+        Kind::Blob => exo_git::Kind::Blob,
+        Kind::Tag => exo_git::Kind::Tag,
+    }
+}
+
+#[unconfined]
+fn same_idx_bytes(entries: &[Entry], checksum: &[u8; 20])
+    requires { length entries.now ≤ 4294967295 }
+{
+    let mut theirs = Vec::new();
+    let mut i = 0usize;
+    while i < entries.len() {
+        theirs.push(exo_pack::Entry {
+            oid: exo_git::Oid::from_bytes(entries[i].oid.as_bytes()).unwrap(),
+            offset: entries[i].offset,
+            crc32: entries[i].crc32,
+            kind: twin_kind(entries[i].kind),
+        });
+        i += 1;
+    }
+    let ours = Indexed {
+        entries: entries.to_vec(),
+        checksum: *checksum,
+    };
+    let twin = exo_pack::Indexed {
+        entries: theirs,
+        checksum: *checksum,
+    };
+    assert_eq!(ours.idx_bytes(), twin.idx_bytes());
+    let read = exo_git::Index::parse(ours.idx_bytes(), exo_git::HashKind::Sha1).unwrap();
+    assert_eq!(read.count(), entries.len() as u64);
+    i = 0;
+    while i < entries.len() {
+        match read.oid_at(i as u64) {
+            Some(oid) => assert_eq!(oid.as_bytes(), entries[i].oid.as_bytes()),
+            None => panic!("git index has no id at {i}"),
+        }
+        assert_eq!(read.offset_at(i as u64).unwrap(), entries[i].offset);
+        assert_eq!(read.crc_at(i as u64), Some(entries[i].crc32));
+        i += 1;
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_idx_bytes_agree() {
+    let pack = unhex(OFS_PACK);
+    let indexed = index_pack(&pack, &Limits::DEFAULT).unwrap();
+    same_idx_bytes(&indexed.entries, &indexed.checksum);
+
+    let mut wide = vec![
+        Entry {
+            oid: blob(b"a"),
+            offset: 0x7fff_ffff,
+            crc32: 1,
+            kind: Kind::Blob,
+        },
+        Entry {
+            oid: blob(b"b"),
+            offset: 0x8000_0000,
+            crc32: 2,
+            kind: Kind::Tree,
+        },
+        Entry {
+            oid: blob(b"c"),
+            offset: 0x1_2345_6789,
+            crc32: 3,
+            kind: Kind::Commit,
+        },
+    ];
+    same_idx_bytes(&wide, &[7; 20]);
+    wide.sort_by(|a, b| a.oid.as_bytes().cmp(b.oid.as_bytes()));
+    same_idx_bytes(&wide, &[7; 20]);
+    wide.reverse();
+    same_idx_bytes(&wide, &[9; 20]);
+}
+
+#[unconfined]
+fn same_pack_header(buf: &[u8]) {
+    let ours = parse_pack_header(buf);
+    let theirs = exo_git::parse_pack_header(buf);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b),
+        (Err(_), Err(_)) => {}
+        (Ok(n), Err(e)) => panic!("native header accepted {n}, git refused: {e:?}"),
+        (Err(e), Ok(n)) => panic!("native header refused {e:?}, git accepted {n}"),
+    }
+}
+
+#[unconfined]
+fn same_entry_kind(ours: &EntryKind, theirs: &exo_git::EntryKind) {
+    match (ours, theirs) {
+        (EntryKind::Base(a), exo_git::EntryKind::Base(b)) => {
+            assert_eq!(a.name(), b.name());
+        }
+        (EntryKind::OfsDelta { distance: a }, exo_git::EntryKind::OfsDelta { distance: b }) => {
+            assert_eq!(a, b);
+        }
+        (EntryKind::RefDelta { base: a }, exo_git::EntryKind::RefDelta { base: b }) => {
+            assert_eq!(a.as_bytes(), b.as_bytes());
+        }
+        _ => panic!("entry kind differs: {ours:?} vs {theirs:?}"),
+    }
+}
+
+#[unconfined]
+fn same_entry_header(buf: &[u8]) {
+    let ours = parse_entry_header(buf);
+    let theirs = exo_git::parse_entry_header(buf, exo_git::HashKind::Sha1);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.size, b.size);
+            assert_eq!(a.header_len, b.header_len);
+            same_entry_kind(&a.kind, &b.kind);
+        }
+        (Err(_), Err(_)) => {}
+        (Ok(h), Err(e)) => panic!("native entry accepted {h:?}, git refused: {e:?}"),
+        (Err(e), Ok(h)) => panic!("native entry refused {e:?}, git accepted {h:?}"),
+    }
+}
+
+#[unconfined]
+fn same_delta_sizes(delta: &[u8]) {
+    let ours = delta_sizes(delta);
+    let theirs = exo_git::delta_sizes(delta);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a.base, b.base);
+            assert_eq!(a.result, b.result);
+            assert_eq!(a.header_len, b.header_len);
+        }
+        (Err(_), Err(_)) => {}
+        (Ok(s), Err(e)) => panic!("native delta sizes accepted {s:?}, git refused: {e:?}"),
+        (Err(e), Ok(s)) => panic!("native delta sizes refused {e:?}, git accepted {s:?}"),
+    }
+}
+
+#[unconfined]
+fn same_apply(base: &[u8], delta: &[u8], max_result: u64) {
+    let ours = apply_delta(base, delta, max_result);
+    let theirs = exo_git::apply_delta(base, delta, max_result);
+    match (ours, theirs) {
+        (Ok(a), Ok(b)) => assert_eq!(a, b),
+        (Err(_), Err(_)) => {}
+        (Ok(_), Err(e)) => panic!("native delta accepted, git refused: {e:?}"),
+        (Err(e), Ok(_)) => panic!("native delta refused {e:?}, git accepted"),
+    }
+}
+
+#[test]
+#[unconfined]
+fn twin_parsers_agree() {
+    let mut header = b"PACK".to_vec();
+    header.extend_from_slice(&2u32.to_be_bytes());
+    header.extend_from_slice(&3u32.to_be_bytes());
+    let mut cut = 0usize;
+    while cut <= header.len() {
+        same_pack_header(&header[..cut]);
+        cut += 1;
+    }
+    header[0] ^= 1;
+    same_pack_header(&header);
+    header[0] ^= 1;
+    header[7] = 4;
+    same_pack_header(&header);
+    header[7] = 3;
+    same_pack_header(&header);
+
+    for pack_hex in [OFS_PACK, REF_PACK] {
+        let pack = unhex(pack_hex);
+        let mut at = 12usize;
+        while at < pack.len() {
+            let mut end = at;
+            while end <= pack.len() && end < at + 64 {
+                same_entry_header(&pack[at..end]);
+                end += 1;
+            }
+            at += 1;
+        }
+    }
+    let mut code = 0u8;
+    while code < 8 {
+        let mut header = entry_header(code, 300);
+        if code == 6 {
+            header.extend_from_slice(&ofs_distance(5));
+        } else if code == 7 {
+            header.extend_from_slice(&[7u8; 20]);
+        }
+        let mut end = 0usize;
+        while end <= header.len() {
+            same_entry_header(&header[..end]);
+            end += 1;
+        }
+        code += 1;
+    }
+    // A size whose continuation is still set at shift 57, and one that stops there.
+    let overrun = [0x80u8 | 3 << 4 | 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+    same_entry_header(&overrun);
+    let edge = [0x80u8 | 3 << 4 | 1, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01];
+    same_entry_header(&edge);
+
+    let mut size = delta(4, 4, b"ab");
+    let mut end = 0usize;
+    while end <= size.len() {
+        same_delta_sizes(&size[..end]);
+        end += 1;
+    }
+    let leb_over = [0x80u8, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0x01];
+    same_delta_sizes(&leb_over);
+    let leb_edge = [0x80u8, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0x01];
+    same_delta_sizes(&leb_edge);
+
+    let base = b"base-bytes";
+    // Copy command with every offset and size bit clear: offset 0, size 0x10000.
+    let whole = [4u8, 10, 0x80];
+    same_apply(base, &whole, 0x10000);
+    same_apply(base, &whole, 16);
+    // Copy of the last byte, and a copy one byte past the base.
+    let last = [10u8, 1, 0x91, 9, 1];
+    same_apply(base, &last, 16);
+    let past = [10u8, 1, 0x91, 10, 1];
+    same_apply(base, &past, 16);
+    // Insert that runs past the end of the delta, and the reserved command 0.
+    let short_insert = [1u8, 1, 3, b'x'];
+    same_apply(base, &short_insert, 16);
+    let reserved = [1u8, 1, 0];
+    same_apply(base, &reserved, 16);
+    let ok = delta(base.len(), base.len(), b"!");
+    same_apply(base, &ok, 16);
+    same_apply(base, &ok, 4);
+}

@@ -108,6 +108,9 @@ pub fn parse_pack_header(buf: &[u8]) -> Result<u32, PackError>
     ensures ok_header {
         specs.pack_header_ok buf.now → (e : _) → result ≡ Err e → ⊥
     }
+    ensures accepted {
+        (n : _) → result ≡ Ok n → specs.pack_header_ok buf.now
+    }
 {
     if buf.len() < 12 {
         return Err(corrupt("pack: shorter than its header"));
