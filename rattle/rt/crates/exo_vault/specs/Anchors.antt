@@ -9,7 +9,8 @@ from RattleGenerated.Prelude use
 from native.List use drop
 from Rattle.core.specs.Text.Str use is_utf8
 from Rattle.exo_hash_rt.specs.Hex use is_digit
-from Rattle.exo_vault_rt.specs.Patterns use byte_is, is_dec
+from Rattle.exo_vault_rt.specs.Patterns use byte_is, is_dec, holds_at
+from native.List use get_elem?
 from Rattle.exo_vault_rt.specs.Scans use run_len, run_end
 from Rattle.exo_vault_rt.types use model-Anchor as Anchor, model-Fragment as Fragment
 use Rattle.exo_vault_rt.types as types
@@ -30,21 +31,26 @@ upto p (x ∷ xs) = cond (p (x ∷ xs)) 0 (suc (upto p xs))
 
 -- The byte at `i` is from `low` to `high`.
 abbrev pub in_range : List ℕ → ℕ → ℕ → ℕ → Bool
-in_range xs i low high = elim (drop i xs) [ [] ↦ false | (c ∷ _) ↦ leb low c && leb c high ]
+in_range xs i low high = holds_at (λ c. leb low c && leb c high) (get_elem? xs i)
 
--- `xs` starts with a whitespace character (`char::is_whitespace`: U+0009 to U+000D,
--- U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F,
--- U+3000), by its UTF-8 bytes.
+-- A whitespace character (`char::is_whitespace`: U+0009 to U+000D, U+0020, U+0085,
+-- U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000) starts at
+-- `i`, by its UTF-8 bytes. None of them starts with a byte inside a character, so in
+-- UTF-8 this holds only where a character starts.
+abbrev pub space_at : List ℕ → ℕ → Bool
+space_at xs i =
+    (in_range xs i 9 13 || byte_is xs i 32)
+    || (byte_is xs i 194 && (byte_is xs (i + 1) 133 || byte_is xs (i + 1) 160))
+    || (byte_is xs i 225 && byte_is xs (i + 1) 154 && byte_is xs (i + 2) 128)
+    || (byte_is xs i 226 && byte_is xs (i + 1) 128
+        && (in_range xs (i + 2) 128 138 || byte_is xs (i + 2) 168 || byte_is xs (i + 2) 169
+          || byte_is xs (i + 2) 175))
+    || (byte_is xs i 226 && byte_is xs (i + 1) 129 && byte_is xs (i + 2) 159)
+    || (byte_is xs i 227 && byte_is xs (i + 1) 128 && byte_is xs (i + 2) 128)
+
+-- `xs` starts with a whitespace character.
 abbrev pub is_space : List ℕ → Bool
-is_space xs =
-    ((byte_is xs 0 9 || byte_is xs 0 10 || byte_is xs 0 11 || byte_is xs 0 12 || byte_is xs 0 13)
-      || byte_is xs 0 32)
-    || (byte_is xs 0 194 && (byte_is xs 1 133 || byte_is xs 1 160))
-    || (byte_is xs 0 225 && byte_is xs 1 154 && byte_is xs 2 128)
-    || (byte_is xs 0 226 && byte_is xs 1 128
-        && (in_range xs 2 128 138 || byte_is xs 2 168 || byte_is xs 2 169 || byte_is xs 2 175))
-    || (byte_is xs 0 226 && byte_is xs 1 129 && byte_is xs 2 159)
-    || (byte_is xs 0 227 && byte_is xs 1 128 && byte_is xs 2 128)
+is_space xs = space_at xs 0
 
 -- ---- The commit: the last `@` that at least seven lowercase hex digits follow
 
@@ -227,7 +233,7 @@ anchor_of token at digits (repo, known, path) (Some fragment) =
       repo_known = known;
       path = path;
       fragment = fragment;
-      commit = take digits (drop (at + 1) token);
+      commit = drop (at + 1) (take (at + 1 + digits) token);
     })
 
 -- The body (before the commit's `@`) and the token: the place before the first `#`,

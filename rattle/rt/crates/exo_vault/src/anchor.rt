@@ -18,7 +18,7 @@
 use crate::ids::Oid;
 use crate::model::{Anchor, CodeLoc, Fragment};
 use crate::scan::{byte_at, is_lower_hex_byte};
-use crate::text::{find_bytes, find_whitespace};
+use crate::text::{find_bytes, find_whitespace, space_end};
 
 /// The scheme every anchor starts with.
 pub const SCHEME: &str = "code://";
@@ -394,6 +394,7 @@ pub fn format_anchor(anchor: &Anchor) -> String {
 fn commit_marker(token: &str) -> Option<(usize, usize)>
     ensures { (m : _) → result ≡ Some m → (7 ≤ m.1) × (m.0 + 1 + m.1 ≤ length token.now) }
     ensures digits { (m : _) → result ≡ Some m → specs.all_digits (take m.1 (drop (m.0 + 1) token.now)) ≡ true }
+    ensures marker { result ≡ specs.commit_marker token.now }
 {
     let bytes = token.as_bytes();
     let mut at = bytes.len();
@@ -438,35 +439,33 @@ pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
     ensures { (a : _) → result ≡ Some a → a.fragment ≢ None → 1 ≤ length a.path }
     ensures commit { (a : _) → result ≡ Some a → specs.is_lower_hex a.commit ≡ true }
     ensures span { (a : _) (first last : ℕ) → result ≡ Some a → a.fragment ≡ Some (types.Lines first last) → (1 ≤ first) × (first ≤ last) }
+    ensures exact { result ≡ specs.parse_anchor (λ s. s.now) repo_ids.now text.now }
 {
-    let rest = text.strip_prefix(SCHEME)?;
-    let token_end = match find_whitespace(rest) {
-        Some(end) => end,
-        None => rest.len(),
-    };
-    let token = rest.get(..token_end)?;
+    if !starts_with_bytes(text.as_bytes(), SCHEME.as_bytes()) {
+        return None;
+    }
+    let rest = text.get(SCHEME.len()..)?;
+    let token = rest.get(..space_end(rest.as_bytes()))?;
     let (at, digits) = commit_marker(token)?;
     if digits > MAX_COMMIT_DIGITS {
         return None;
     }
     let body = token.get(..at)?;
-    let (location, fragment) = match body.split_once('#') {
-        Some((location, fragment)) => (location, Some(fragment)),
-        None => (body, None),
-    };
+    let hash = hash_at(body.as_bytes());
+    let location = body.get(..hash)?;
     let (repo, repo_known, path) = place_of(location, repo_ids)?;
-    let fragment = match fragment {
-        None => None,
-        Some(raw) => {
-            if path.is_empty() {
-                return None;
-            }
-            Some(fragment_of(raw)?)
+    let fragment = if hash < body.len() {
+        if path.is_empty() {
+            return None;
         }
+        Some(fragment_of(body.get(hash + 1..)?)?)
+    } else {
+        None
     };
+    let anchor = token.get(..at + 1 + digits)?;
+    let commit = String::from(anchor.get(at + 1..)?);
     let mut raw = String::from(SCHEME);
-    raw.push_str(token.get(..at + 1 + digits)?);
-    let commit = String::from(token.get(at + 1..at + 1 + digits)?);
+    raw.push_str(anchor);
     Some(Anchor {
         raw,
         repo,
@@ -475,6 +474,19 @@ pub fn parse(text: &str, repo_ids: &[&str]) -> Option<Anchor>
         fragment,
         commit,
     })
+}
+
+/// Where the first `#` of `bytes` is, or its length when it has none.
+#[total]
+fn hash_at(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.upto (specs.starts (35 ∷ [])) bytes.now }
+    ensures bound { result ≤ length bytes.now }
+{
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] != b'#' {
+        i += 1;
+    }
+    i
 }
 
 /// True when a `/`-separated text has an empty segment: it is empty, starts or ends

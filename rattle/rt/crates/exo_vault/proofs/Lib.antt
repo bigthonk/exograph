@@ -11,10 +11,14 @@ pub mod Word
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.crate.proofs.Note use ids12-snoc
-from Rattle.exo_vault_rt.crate.proofs.Anchor use commit-digits, decode-byte, decode-escape, longest-prefixes,
+from Rattle.exo_vault_rt.crate.proofs.Anchor use starts-get, byte-at, ascii-boundary, first-byte-boundary,
+    space-boundary, marker-facts, digits-boundary, commit-range, upto-byte, upto-le
+from Rattle.exo_vault_rt.specs use scheme, commit_marker, starts
+from Rattle.core.specs.Lemmas.Text.Str use test_cut, boundary_in_front
+from Rattle.exo_vault_rt.crate.proofs.Anchor use space-drop, commit-digits, decode-byte, decode-escape, longest-prefixes,
     prefix-ends, segments-end-at, slashes-boundary, slash-boundary, upto-tail, digits-at, number-over
 from Rattle.exo_vault_rt.specs use prefixes, longest_id, is_slash, segments_end, run_digits, dec_digits, number, dash_l
-from Rattle.exo_vault_rt.specs use decode, escape
+from Rattle.exo_vault_rt.specs use decode, escape, upto, is_space, space_at
 from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.core.specs.Lemmas.Text.Str use test_out
 from RattleGenerated.Prelude use Ok, Err
@@ -52,7 +56,11 @@ from Rattle.exo_vault_rt.crate.needs use
     anchor-place_of-slashes_end-from-requires-goal, anchor-place_of-returns-in_err-get-goal,
     anchor-place_of-returns-in_err-repo-goal, anchor-place_of-returns-in_err-get-2-goal,
     anchor-number-returns-else-b-ge48-goal, anchor-number-returns-in_err-checked_mul-goal,
-    anchor-number-returns-in_err-value-goal, anchor-dash_l-returns-goal,
+    anchor-number-returns-in_err-value-goal, anchor-dash_l-returns-goal, text-space_end-loop-i-preserved-goal,
+    anchor-parse-returns-in_err-rest-clause-exact-goal, anchor-parse-returns-in_err-token-clause-exact-goal,
+    anchor-parse-returns-in_err-body-clause-exact-goal, anchor-parse-returns-in_err-location-clause-exact-goal,
+    anchor-parse-returns-in_err-get-clause-exact-goal, anchor-parse-returns-in_err-anchor-clause-exact-goal,
+    anchor-parse-returns-in_err-get-2-clause-exact-goal,
     anchor-parse-returns-clause-commit-goal, scan-bracket_from-returns-clause-stops-goal, text-split_lines-returns-goal,
     ids-impl-Oid-from_bytes-returns-goal, date-civil_from_days-returns-clause-inverse-goal,
     word-is_word_char-returns-then-code-goal, word-is_word_char-returns-goal,
@@ -835,3 +843,123 @@ anchor-dash_l-returns known =
   let short : length xs ≤ i + 1 = grind (known.loop-i-test.is, known.len.ensures.value) in
   let tail = upto-tail xs i inv.0 short in
   grind (inv.1, tail, known.len-2.ensures.value, inv.0)
+
+-- A byte that starts no whitespace character adds one to the run before the first.
+pub text-space_end-loop-i-preserved {𝓁} : text-space_end-loop-i-preserved-goal {𝓁}
+text-space_end-loop-i-preserved known =
+  let xs = known.args.bytes.now in
+  let inv = known.loop-i.invariant in
+  let i = known.loop-i.i in
+  let lt : i < length xs = grind (known.if-i-len.is, known.len.ensures.value) in
+  let no : space_at xs i ≡ false = sym known.space_at.ensures.value ∙ known.if-not-space_at.is in
+  elim (opt-cases (get_elem? xs i)) [
+      inl gone ↦ absurd (inside-some xs i lt gone)
+    | inr got ↦
+        let split : drop i xs ≡ got.0 ∷ drop (i + 1) xs = drop_next xs i got.1 in
+        let first : is_space (drop i xs) ≡ false = space-drop xs i ∙ no in
+        let step : upto is_space (drop i xs) ≡ suc (upto is_space (drop (i + 1) xs)) =
+          grind (split, first) in
+        ( grind (known.i.is, lt)
+        , grind (inv.1, step, known.i.is) )
+  ]
+
+-- ---- `anchor::parse`: every slice it takes is at character boundaries
+
+-- After `code://`, which ends with an ASCII `/`.
+pub anchor-parse-returns-in_err-rest-clause-exact {𝓁} : anchor-parse-returns-in_err-rest-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-rest-clause-exact known =
+  let xs = known.args.text.now in
+  let utf8 : is_utf8 xs ≡ true = test_in known.as_bytes.ensures.is_utf8 in
+  let st : starts scheme xs ≡ true =
+    grind (known.starts_with_bytes.ensures.value, known.if-not-starts_with_bytes.is,
+      known.as_bytes.ensures.same, known.as_bytes-2.ensures.same) in
+  let six : get_elem? xs 6 ≡ some 47 = starts-get scheme xs 6 47 st refl in
+  let bnd : IsBoundary xs 7 = after_ascii xs 6 47 utf8 six (omega) in
+  let seven : known.len.result ≡ 7 = grind (known.len.ensures.value) in
+  absurd (grind (known.in_err-rest.is, known.get-rest.ensures.value, bnd, seven))
+
+-- The token ends at whitespace or at the end.
+pub anchor-parse-returns-in_err-token-clause-exact {𝓁} : anchor-parse-returns-in_err-token-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-token-clause-exact known =
+  let r = known.in_ok-rest.field-0.now in
+  let same : known.as_bytes-3.result.now ≡ r = known.as_bytes-3.ensures.same in
+  let e_is : known.space_end.result ≡ upto is_space r = known.space_end.ensures.value ∙ ap (upto is_space) same in
+  let bnd : IsBoundary r known.space_end.result = subst (λ q. IsBoundary r q) (sym e_is) (space-boundary r) in
+  absurd (grind (known.in_err-token.is, known.get-token.ensures.value, bnd))
+
+-- The body ends at the commit's `@`.
+pub anchor-parse-returns-in_err-body-clause-exact {𝓁} : anchor-parse-returns-in_err-body-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-body-clause-exact known =
+  let t = known.in_ok-token.field-0.now in
+  let m = known.in_ok-at.field-0 in
+  let found : commit_marker t ≡ some m = sym known.commit_marker-at.ensures.marker ∙ known.in_ok-at.is in
+  let facts = marker-facts t (length t) m found in
+  let fits = known.commit_marker-at.ensures.value m known.in_ok-at.is in
+  let bnd : IsBoundary t m.0 = ascii-boundary t m.0 64 (omega) (omega fits.1) (inr facts.0) in
+  absurd (grind (known.in_err-body.is, known.get-body.ensures.value, bnd))
+
+-- The place ends at the first `#` or at the end of the body.
+pub anchor-parse-returns-in_err-location-clause-exact {𝓁} : anchor-parse-returns-in_err-location-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-location-clause-exact known =
+  let b = known.in_ok-body.field-0.now in
+  let same : known.as_bytes-4.result.now ≡ b = known.as_bytes-4.ensures.same in
+  let h_is : known.hash_at-hash.result ≡ upto (starts (35 ∷ [])) b =
+    known.hash_at-hash.ensures.value ∙ ap (upto (starts (35 ∷ []))) same in
+  let bnd : IsBoundary b known.hash_at-hash.result =
+    subst (λ q. IsBoundary b q) (sym h_is) (first-byte-boundary b 35 (omega)) in
+  absurd (grind (known.in_err-location.is, known.get-location.ensures.value, bnd))
+
+-- The fragment starts after the `#`.
+pub anchor-parse-returns-in_err-get-clause-exact {𝓁} : anchor-parse-returns-in_err-get-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-get-clause-exact known =
+  let b = known.in_ok-body.field-0.now in
+  let same : known.as_bytes-4.result.now ≡ b = known.as_bytes-4.ensures.same in
+  let h = known.hash_at-hash.result in
+  let h_is : h ≡ upto (starts (35 ∷ [])) b =
+    known.hash_at-hash.ensures.value ∙ ap (upto (starts (35 ∷ []))) same in
+  let utf8 : is_utf8 b ≡ true = test_in known.as_bytes-4.ensures.is_utf8 in
+  let lt : upto (starts (35 ∷ [])) b < length b = grind (known.if-hash-len.is, known.len-2.ensures.value, h_is) in
+  let hash : get_elem? b h ≡ some 35 =
+    subst (λ q. get_elem? b q ≡ some 35) (sym h_is) (byte-at b (upto (starts (35 ∷ [])) b) 35 (upto-byte b 35 lt)) in
+  let bnd : IsBoundary b (h + 1) = subst (λ q. IsBoundary b q) (omega) (after_ascii b h 35 utf8 hash (omega)) in
+  absurd (grind (known.in_err-get.is, known.get.ensures.value, bnd))
+
+-- The anchor ends with the commit's last digit.
+pub anchor-parse-returns-in_err-anchor-clause-exact {𝓁} : anchor-parse-returns-in_err-anchor-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-anchor-clause-exact known =
+  let r = known.in_ok-rest.field-0.now in
+  let same : known.as_bytes-3.result.now ≡ r = known.as_bytes-3.ensures.same in
+  let e = known.space_end.result in
+  let e_is : e ≡ upto is_space r = known.space_end.ensures.value ∙ ap (upto is_space) same in
+  let bnd_r : IsBoundary r e = subst (λ q. IsBoundary r q) (sym e_is) (space-boundary r) in
+  let utf8r : is_utf8 r ≡ true = test_in known.as_bytes-3.ensures.is_utf8 in
+  let t = known.in_ok-token.field-0.now in
+  let tk : t ≡ take e r = grind (known.get-token.ensures.value, known.in_ok-token.is) in
+  let utf8t : is_utf8 t ≡ true = subst (λ ys. is_utf8 ys ≡ true) (sym tk) (test_cut e r utf8r bnd_r).0 in
+  let m = known.in_ok-at.field-0 in
+  let found : commit_marker t ≡ some m = sym known.commit_marker-at.ensures.marker ∙ known.in_ok-at.is in
+  let fits = known.commit_marker-at.ensures.value m known.in_ok-at.is in
+  let bnd : IsBoundary t (m.0 + 1 + m.1) = (commit-range t (length t) m utf8t (omega fits.0) found).2 in
+  absurd (grind (known.in_err-anchor.is, known.get-anchor.ensures.value, bnd))
+
+-- The commit starts after the `@`.
+pub anchor-parse-returns-in_err-get-2-clause-exact {𝓁} : anchor-parse-returns-in_err-get-2-clause-exact-goal {𝓁}
+anchor-parse-returns-in_err-get-2-clause-exact known =
+  let r = known.in_ok-rest.field-0.now in
+  let same : known.as_bytes-3.result.now ≡ r = known.as_bytes-3.ensures.same in
+  let e = known.space_end.result in
+  let e_is : e ≡ upto is_space r = known.space_end.ensures.value ∙ ap (upto is_space) same in
+  let bnd_r : IsBoundary r e = subst (λ q. IsBoundary r q) (sym e_is) (space-boundary r) in
+  let utf8r : is_utf8 r ≡ true = test_in known.as_bytes-3.ensures.is_utf8 in
+  let t = known.in_ok-token.field-0.now in
+  let tk : t ≡ take e r = grind (known.get-token.ensures.value, known.in_ok-token.is) in
+  let utf8t : is_utf8 t ≡ true = subst (λ ys. is_utf8 ys ≡ true) (sym tk) (test_cut e r utf8r bnd_r).0 in
+  let m = known.in_ok-at.field-0 in
+  let found : commit_marker t ≡ some m = sym known.commit_marker-at.ensures.marker ∙ known.in_ok-at.is in
+  let fits = known.commit_marker-at.ensures.value m known.in_ok-at.is in
+  let range = commit-range t (length t) m utf8t (omega fits.0) found in
+  let a = known.in_ok-anchor.field-0.now in
+  let ak : a ≡ take (m.0 + 1 + m.1) t = grind (known.get-anchor.ensures.value, known.in_ok-anchor.is) in
+  let bnd : IsBoundary a (m.0 + 1) =
+    subst (λ ys. IsBoundary ys (m.0 + 1)) (sym ak) (boundary_in_front t (m.0 + 1) (m.0 + 1 + m.1) range) in
+  absurd (grind (known.in_err-get-2.is, known.get-2.ensures.value, bnd))

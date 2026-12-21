@@ -12,13 +12,16 @@ from native.List use drop-drop
 from native.List use get_elem?
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next
 from Rattle.exo_vault_rt.specs use escape, decode_n, decode, starts, prefixes, longest_id, segments_end, is_slash,
-    run_end, run_len, byte_is, holds_at, upto, dash_l, run_digits, dec_digits, digits_value, number, is_dec
+    run_end, run_len, byte_is, holds_at, upto, dash_l, run_digits, dec_digits, digits_value, number, is_dec,
+    space_at, is_space, in_range, marker_below, is_digit
+from Rattle.exo_vault_rt.crate.proofs.Scan use get-drop-at
 from native.List use drop_of_length-le
 from Rattle.exo_vault_rt.crate.proofs.Dates use bool-cases
 from Rattle.exo_vault_rt.crate.proofs.Scan use run_end-passes, run_end-fails
 from native.List use get_elem?-eq-none
 from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
 from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii
+from Rattle.core.specs.Text.Str use IsRange
 from RattleGenerated.Prelude use Bool, cond, eqb, ltb, leb, ◌&&◌, ◌||◌, None, Some, ◌⊎◌, ◌*◌
 from Rattle.exo_vault_rt.crate.proofs.Scan use opt-cases, inside-some
 
@@ -228,3 +231,127 @@ number-over xs i value c got same big =
   let total : digits_value 0 xs ≡ digits_value (value * 10 + (c - 48)) (drop (i + 1) xs) =
     same ∙ ap (λ ys. digits_value value ys) split in
   grind (total, grows, big)
+
+-- ---- The token
+
+-- Whether a whitespace character starts the rest at `i` is `space_at` at `i`.
+pub space-drop : (xs : List ℕ) (i : ℕ) → is_space (drop i xs) ≡ space_at xs i
+space-drop xs i =
+  let b0 = get-drop-at xs i 0 in
+  let b1 = get-drop-at xs i 1 in
+  let b2 = get-drop-at xs i 2 in
+  grind (b0, b1, b2)
+
+-- ---- `anchor::parse`
+
+-- A text that starts with `ys` holds the bytes of `ys` where `ys` does.
+pub starts-get : (ys xs : List ℕ) (i c : ℕ) → starts ys xs ≡ true → get_elem? ys i ≡ some c
+  → get_elem? xs i ≡ some c
+starts-get [] xs i c _ g = absurd (grind (g))
+starts-get (y ∷ ys) [] i c h _ = absurd (grind (h))
+starts-get (y ∷ ys) (x ∷ xs) zero c h g = grind (h, g)
+starts-get (y ∷ ys) (x ∷ xs) (suc i) c h g = starts-get ys xs i c (grind (h)) g
+
+-- `byte_is` says which byte is there.
+pub byte-at : (xs : List ℕ) (i b : ℕ) → byte_is xs i b ≡ true → get_elem? xs i ≡ some b
+byte-at xs i b h = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (grind (h, gone))
+  | inr got ↦ grind (h, got.1)
+  ]
+
+-- An ASCII byte `b`, or the end, is a character boundary.
+pub ascii-boundary : (xs : List ℕ) (a b : ℕ) → b < 128 → a ≤ length xs
+  → (a ≡ length xs) ⊎ (byte_is xs a b ≡ true) → IsBoundary xs a
+ascii-boundary xs a b small fits at = elim at [
+    inl at_end ↦ (fits, λ byte _ got. absurd (grind (got, get_elem?-eq-none, at_end)))
+  | inr here ↦ before_ascii xs a b (byte-at xs a b here) small
+  ]
+
+-- The first position whose suffix passes `p` is at most the length.
+pub upto-le : (p : List ℕ → Bool) (xs : List ℕ) → upto p xs ≤ length xs
+upto-le p [] = omega
+upto-le p (x ∷ xs) =
+  let ih = upto-le p xs in
+  elim (bool-cases (p (x ∷ xs))) [ inl hit ↦ grind (hit) | inr miss ↦ grind (miss, ih) ]
+
+-- Inside the text, the suffix at the first position whose suffix passes `p` passes.
+pub upto-found : (p : List ℕ → Bool) (xs : List ℕ) → upto p xs < length xs → p (drop (upto p xs) xs) ≡ true
+upto-found p [] lt = absurd (grind (lt))
+upto-found p (x ∷ xs) lt = elim (bool-cases (p (x ∷ xs))) [
+    inl hit ↦ grind (hit)
+  | inr miss ↦ let ih = upto-found p xs (grind (lt, miss)) in grind (ih, miss)
+  ]
+
+-- The first `b`, when there is one, is a `b`.
+pub upto-byte : (xs : List ℕ) (b : ℕ) → upto (starts (b ∷ [])) xs < length xs
+  → byte_is xs (upto (starts (b ∷ [])) xs) b ≡ true
+upto-byte xs b lt =
+  let u = upto (starts (b ∷ [])) xs in
+  let found : starts (b ∷ []) (drop u xs) ≡ true = upto-found (starts (b ∷ [])) xs lt in
+  let at : get_elem? (drop u xs) 0 ≡ some b = starts-get (b ∷ []) (drop u xs) 0 b found refl in
+  let shift = get-drop-at xs u 0 in
+  grind (at, shift)
+
+-- The first ASCII byte `b`, or the end, is a character boundary.
+pub first-byte-boundary : (xs : List ℕ) (b : ℕ) → b < 128 → IsBoundary xs (upto (starts (b ∷ [])) xs)
+first-byte-boundary xs b small =
+  let u = upto (starts (b ∷ [])) xs in
+  let le = upto-le (starts (b ∷ [])) xs in
+  elim (bool-cases (ltb u (length xs))) [
+    inl inside ↦ ascii-boundary xs u b small le (inr (upto-byte xs b (grind (inside))))
+  | inr outside ↦ ascii-boundary xs u b small le (inl (grind (outside, le)))
+  ]
+
+-- A whitespace character starts with a lead byte, so it is at a character boundary.
+pub space-lead : (xs : List ℕ) (i : ℕ) → space_at xs i ≡ true → IsBoundary xs i
+space-lead xs i h = elim (opt-cases (get_elem? xs i)) [
+    inl gone ↦ absurd (grind (h, gone))
+  | inr got ↦ (grind (got.1, get_elem?-eq-none), λ byte _ e. grind (h, got.1, e))
+  ]
+
+-- The token ends at a character boundary: at whitespace, or at the end.
+pub space-boundary : (xs : List ℕ) → IsBoundary xs (upto is_space xs)
+space-boundary xs =
+  let u = upto is_space xs in
+  let le = upto-le is_space xs in
+  elim (bool-cases (ltb u (length xs))) [
+    inl inside ↦
+      let found : is_space (drop u xs) ≡ true = upto-found is_space xs (grind (inside)) in
+      space-lead xs u (sym (space-drop xs u) ∙ found)
+  | inr outside ↦
+      let e : u ≡ length xs = grind (outside, le) in
+      (le, λ byte _ got. absurd (grind (got, get_elem?-eq-none, e)))
+  ]
+
+-- The commit's marker is an `@`, and its digits are the run of digits after it.
+pub marker-facts : (xs : List ℕ) (n : ℕ) (m : ℕ × ℕ) → marker_below xs n ≡ some m
+  → (byte_is xs m.0 64 ≡ true) × (m.1 ≡ run_len is_digit (drop (m.0 + 1) xs))
+marker-facts xs zero m h = absurd (grind (h))
+marker-facts xs (suc k) m h =
+  elim (bool-cases (byte_is xs k 64 && leb 7 (run_len is_digit (drop (k + 1) xs)))) [
+    inl hit ↦ grind (h, hit)
+  | inr miss ↦ marker-facts xs k m (grind (h, miss))
+  ]
+
+-- The commit's last digit is ASCII, so the anchor ends at a character boundary.
+pub digits-boundary : (xs : List ℕ) (at d : ℕ) → is_utf8 xs ≡ true → 1 ≤ d
+  → d ≡ run_len is_digit (drop (at + 1) xs) → IsBoundary xs (at + 1 + d)
+digits-boundary xs at d utf8 one run =
+  let q = at + d in
+  let pass = run_end-passes is_digit xs (at + 1) q (omega one) (grind (run, one)) in
+  elim (opt-cases (get_elem? xs q)) [
+    inl gone ↦ absurd (grind (pass, gone))
+  | inr got ↦
+      let small : got.0 < 128 = grind (pass, got.1) in
+      let e : suc q ≡ at + 1 + d = omega in
+      subst (λ p. IsBoundary xs p) e (after_ascii xs q got.0 utf8 got.1 small)
+  ]
+
+-- The commit runs from just after its `@` to the end of its digits.
+pub commit-range : (xs : List ℕ) (n : ℕ) (m : ℕ × ℕ) → is_utf8 xs ≡ true → 1 ≤ m.1
+  → marker_below xs n ≡ some m → IsRange xs (m.0 + 1) (m.0 + 1 + m.1)
+commit-range xs n m utf8 one found =
+  let facts = marker-facts xs n m found in
+  ( omega
+  , subst (λ p. IsBoundary xs p) (omega) (after_ascii xs m.0 64 utf8 (byte-at xs m.0 64 facts.0) (omega))
+  , digits-boundary xs m.0 m.1 utf8 one facts.1 )
