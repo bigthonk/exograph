@@ -18,9 +18,8 @@ from Rattle.exo_smart_rt.specs use
     dots, remove_dots, after_slash, cut_from, first_of, last_from, offset, scheme_at, is_absolute,
     printable, all_hex_lower, ref_shaped, all_shaped, first_word, after_space, starts_with,
     ref_line_of, with_attrs, words
-from RattleGenerated.Prelude use cond, ltb
 from Rattle.std.contracts use string-String-read-Hidden
-from RattleGenerated.Prelude use List, drop, take, length, eqb, true, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
+from RattleGenerated.Prelude use cond, ltb, List, drop, take, length, eqb, true, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
 
 -- The pack so far, and what the lines left will add, is the whole pack.
 abbrev pub sideband-demux {𝓁} : sideband-demux-given {𝓁, _}
@@ -255,7 +254,6 @@ protocol-is_oid = record {
   loop-c = λ now. (all_hex_lower now.s.now ≡ all_hex_lower now.c-iterator) × (length now.s.now ≡ 40);
 }
 
--- The ref read so far has its shape.
 -- The bytes passed so far are not spaces: the first word and what follows it are those
 -- of the bytes left.
 abbrev pub protocol-word_end {𝓁} : protocol-word_end-given {𝓁, _}

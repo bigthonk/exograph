@@ -331,17 +331,18 @@ loopback servers), plus:
   ls-refs and an advertisement (every tenth also in 7- and 1-byte reads), the
   capability-line and no-pack-line bounds and the longest pkt-line at their edges,
   3,000 generated `ls-refs` responses of one to three lines (ids, upper-case and short
-  ids, `unborn`, names with `é` or a control byte or 4,097 bytes, good and bad
-  `symref-target:` and `peeled:` words, near misses, empty words from doubled spaces, a
-  trailing space or newline; the test checks that more than 300 and fewer than 2,700
-  are taken), and both clients over loopback TCP through their own `NetConnector`, which must
+  ids, `unborn` as the id or the name, names with `é` or a control byte or 4,097 bytes,
+  good and bad `symref-target:` and `peeled:` words (upper-case and 41-digit peeled
+  ids among them), near misses, empty words from doubled spaces, a trailing space,
+  newline or both; every tenth also in 7- and 1-byte reads; the test checks that more
+  than 300 and fewer than 2,700 are taken), and both clients over loopback TCP through their own `NetConnector`, which must
   give the same refs, pack and requests.
 
 ## Size
 
 The library is about 2,880 lines (contracts and comments included), with 766 lines of
-specs and 1,069 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
-tests are 2,398 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
+specs and 1,067 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+tests are 2,416 lines (`tests.rt`, `differential.rt`, `vectors.rt`). As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 

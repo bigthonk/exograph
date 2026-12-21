@@ -603,6 +603,8 @@ fn random_ref_line(rng: &mut Rng) -> Vec<u8> {
         "peeled:".to_string(),
         format!("peeled:{}", &id[1..]),
         "peeled:ZZ".to_string(),
+        format!("peeled:{}", id.to_uppercase()),
+        format!("peeled:{id}0"),
         "symref-targe".to_string(),
         "peel".to_string(),
         "x".to_string(),
@@ -617,14 +619,16 @@ fn random_ref_line(rng: &mut Rng) -> Vec<u8> {
         let w = match (k, rng.below(4)) {
             (0, 0) | (0, 1) => 1,
             (0, 2) => 4,
-            (1, 0) | (1, 1) | (1, 2) => 7 + rng.below(3) as usize,
+            (1, 0) | (1, 1) => 7 + rng.below(3) as usize,
+            (1, 2) => 4,
             _ => rng.below(words.len() as u64) as usize,
         };
         line.push_str(&words[w]);
     }
-    match rng.below(5) {
+    match rng.below(6) {
         0 => line.push(' '),
         1 | 2 => line.push('\n'),
+        3 => line.push_str(" \n"),
         _ => {}
     }
     line.into_bytes()
