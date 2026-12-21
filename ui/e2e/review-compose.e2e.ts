@@ -104,6 +104,7 @@ function expectHumanLine(
   before: string[],
   category: string,
   browsed: string[] = [],
+  made = false,
 ) {
   const after = noteLines(root, vault, path);
   const added = after.filter((line) => !before.includes(line));
@@ -129,10 +130,15 @@ function expectHumanLine(
   expect(entry, 'the write log holds the write').toBeDefined();
   expect(entry?.author).toBe(stamp?.id);
   expect(entry?.note).toBe(path);
-  expect(
-    entry?.served.notes.map((n) => n.path),
-    'the write session read the note first',
-  ).toContain(path);
+  if (made) {
+    // A note made by the write: the session looked it up, found nothing, and read nothing.
+    expect(entry?.served.notes ?? [], 'the write session served no note').toEqual([]);
+  } else {
+    expect(
+      entry?.served.notes.map((n) => n.path),
+      'the write session read the note first',
+    ).toContain(path);
+  }
   for (const other of browsed) {
     expect(
       entry?.served.notes.map((n) => n.path),
@@ -357,6 +363,49 @@ test.describe('human writes from the browser', () => {
       expect(line).toContain('The rota handover is at nine #stated');
       // The page shows the new line, provisionally, until the index has it.
       await expect(page.getByRole('listbox').first()).toContainText('The rota handover is at nine');
+    },
+  );
+
+  writes(
+    'New note from the palette, by keyboard: a note made on disk under alice, opened on its line',
+    async ({ page, desk }) => {
+      const path = 'decisions/palette-notes.md';
+      const sessions = watchSessions(page);
+      await open(page, desk.alice, '/atlas');
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.keyboard.type('New note');
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('dialog', { name: 'New observation' });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('Writing as person:alice');
+      // The person's own vault first; a path that does not exist yet makes a new note.
+      await expect(dialog.getByRole('combobox', { name: 'Vault' })).toHaveValue('person/alice');
+      await dialog.getByRole('textbox', { name: 'Note' }).fill(path);
+      const title = dialog.getByRole('textbox', { name: 'Title' });
+      await expect(title).toBeEnabled();
+      await title.fill('Palette notes');
+      await dialog.getByRole('combobox', { name: 'Category' }).fill('decision');
+      await dialog.getByRole('textbox', { name: /^Text/ }).fill('New notes start from the palette');
+      await evidence(dialog, 'Unsourced');
+      await dialog
+        .getByRole('textbox', { name: 'Where the owner stated it' })
+        .fill('design review, 2026-12-21');
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await expect(dialog).toHaveCount(0);
+      // The Inspector opens the new note on its line.
+      await expect(page).toHaveURL(
+        /\/inspect\?vault=person%2Falice&note=decisions%2Fpalette-notes\.md/,
+      );
+      const lines = page.getByRole('listbox').first();
+      await expect(lines).toContainText('New notes start from the palette');
+      await expect(lines).toBeFocused();
+      const made = noteLines(desk.root, 'person/alice', path);
+      expect(made).toContain('title: Palette notes');
+      // A new note: its frontmatter and headings, and one observation line.
+      const frame = made.filter((l) => !l.startsWith('- ['));
+      const line = expectHumanLine(desk.root, 'person/alice', path, frame, 'decision', [], true);
+      await expectWriteSession(desk.alice, sessions, '/api/note_append');
+      expect(line).toContain('New notes start from the palette #stated');
     },
   );
 });
