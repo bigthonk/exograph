@@ -111,6 +111,7 @@ describe('the palette’s live actions', () => {
     const user = userEvent.setup();
     renderApp(graphClient({ world }), '/status');
     await screen.findByRole('heading', { name: 'Status', level: 1 });
+    screen.getByRole('button', { name: 'Refresh' }).focus();
     await runInPalette(user, 'Open trace drawer');
     expect(drawer()).toHaveAttribute('data-trace-drawer', 'open');
     const elsewhere = screen.getByRole('button', { name: 'Keyboard map' });
@@ -119,5 +120,8 @@ describe('the palette’s live actions', () => {
     await runInPalette(user, 'Open trace drawer');
     expect(drawer()).toHaveAttribute('data-trace-drawer', 'open');
     expect(panel()).toContainElement(document.activeElement as HTMLElement);
+    // Escape returns to the control left to reopen it, not the first opener.
+    await user.keyboard('{Escape}');
+    expect(elsewhere).toHaveFocus();
   });
 });

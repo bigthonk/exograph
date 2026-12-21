@@ -137,8 +137,23 @@ export function TraceDrawer({
     wasOpen.current = open;
   }, [open]);
 
+  // After the open effect above (keep this order): a request that opened the drawer finds
+  // focus already in it. On a drawer already open, the control the palette gave focus
+  // back to becomes the one Escape returns to (spec 7).
   useEffect(() => {
-    if (focusRequest > 0) panelRef.current?.focus();
+    if (focusRequest === 0) return;
+    const panel = panelRef.current;
+    const active = document.activeElement;
+    if (
+      panel &&
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active.isConnected &&
+      !panel.contains(active)
+    ) {
+      opener.current = active;
+    }
+    panel?.focus();
   }, [focusRequest]);
 
   useEffect(() => {
