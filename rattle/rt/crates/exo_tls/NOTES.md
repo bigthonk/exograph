@@ -191,8 +191,9 @@ Certificate (11), CertificateVerify (15) and Finished (20). `whole_message`'s an
 `read_message`'s `header` / `framed` clauses give the length, and `read_message`'s
 `whole` the first byte; `advance` going on says that `step` took a `Got(k)` for the
 type that state waits for (`proofs/Framing.antt`: `got`, `passed`, `frame`). The
-clauses over the logged messages therefore cover every byte that went into the
-transcript, not only the bodies.
+clauses over the logged server messages therefore cover every byte of them that went
+into the transcript, not only the bodies. The ClientHello, the transcript's first
+message, is not covered (see Open goals).
 
 **The client's Finished (section 4.4.4).** `handshake`'s `client_finished` clause, on
 `Ok d`: `d.client_finished.1`, the message the client sealed (into the flight that it
@@ -203,8 +204,10 @@ HMAC under the client's finished_key over the transcript through the server's Fi
 and the client's own Certificate. Either the server sent no CertificateRequest and the
 client sent no Certificate, or it sent one (at least a header) and the client sent the
 empty Certificate `0b 00 00 04 00 00 00 00` (section 4.4.2: no certificate is
-available). `wire::message`'s `body` / `framed` clauses and `keys::finished_mac`'s
-`length` clause (32 bytes, so the 3-byte length is exact) give the frame.
+available). `4 ≤ length d.certificate_request.1` is meant to be read with `framed`,
+whose CertificateRequest part says that a non-empty one is a whole type-13 message.
+`wire::message`'s `body` / `framed` clauses and `keys::finished_mac`'s `length` clause
+(32 bytes, so the 3-byte length is exact) give the frame.
 
 **The record keys follow the traffic secrets (sections 7.2, 7.3).** `TlsStream` has a
 ghost invariant `keyed`: its read and write keys' key and IV are always
@@ -335,6 +338,16 @@ and the buffer only grows to its bound, and `fill` reads at most
   KeyUpdate (section 5.3; `Keys::new` gives `sequence ≡ 0`, but `TlsStream` states
   nothing about it). The code is the plain one, and the KeyUpdate differential tests
   compare the records with the twin's.
+
+- The client's flight is proved to be what was sealed, not what was written: no clause
+  ties `d.client_certificate` / `d.client_finished` to the bytes passed to `write_all`,
+  nor says that they were sealed under the client handshake keys (`write_keys`) rather
+  than other keys. The flight code is the twin's, and the recorded handshakes and
+  differential tests compare every byte written.
+- No clause describes the ClientHello (`d.client_hello.1`), the first input of every
+  transcript hash in `keyed`, `finished` and `client_finished`: neither its fields nor
+  that it equals the bytes written. `wire::client_hello` has no contract; the
+  differential tests compare it with the twin's byte for byte.
 
 Closed in part 5 (this PR): the ServerHello extras (HelloRetryRequest random, distinct
 extensions, supported_versions) are in `server_hello_key`, and the message headers are
