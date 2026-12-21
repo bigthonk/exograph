@@ -398,8 +398,8 @@ No goal is open. What the contracts leave unsaid:
   and path are proved to be), nor any of an evidence link's code end (parsed from
   the target of a read-set row of a `WriteSeen` write by `exo_vault_rt::parse_anchor`,
   which has no contract on them); a link's kind
-  and depth; that its author is its line's author (only an actor of a visible
-  author row); the order, that repeats are dropped, that a walk reports each link
+  and depth; that its author is its line's author (only the actor and kind of one
+  visible author row); the order, that repeats are dropped, that a walk reports each link
   once at the depth it first reached and stops at `MAX_DEPTH`; which links a call
   finds, or all of them; the groups' counts, and their keys by `kind`, `repo` and
   `tier` (which are of the links handed in); that `line_texts`' text is of the place
@@ -666,7 +666,8 @@ In `tests/lines.rt`:
 
 The test root adds, beside the fixture, an author record (written with the twin's
 `exo_write::authors`) whose chain has three agents, so that the index holds its
-owners out of order, with a line by it; a chain of 35 notes, each line superseding the
+owners out of order, with a line by it (the root's one `mixed` author, and its one
+with a `credential` identity trust); a chain of 35 notes, each line superseding the
 one before, so that a chain is cut at its depth; and a note of 1,100 lines, so that a
 call lists `MAX_LISTED` lines and says there are more (counted). Two branches are
 covered by reasoning only: a chain cut at `MAX_CHAIN_LINES` (it needs more than a

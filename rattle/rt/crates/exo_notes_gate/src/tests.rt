@@ -147,14 +147,15 @@ fn extras() -> Vec<(&'static str, String, Vec<u8>)> {
         out.push(("team/platform", String::from(rel), format!("---\ntitle: {title}\n---\n# {title}\n").into_bytes()));
     }
     // An author whose chain has three agents: the index holds its owners in chain order,
-    // which the answer sorts. And a line by it.
+    // which the answer sorts. And a line by it. It is the only author of the root with a
+    // `credential` identity trust and the kind `mixed`.
     let mut owners = std::collections::BTreeMap::new();
     owners.insert(String::from("agent:zeta"), String::from("person:sam"));
     owners.insert(String::from("agent:beta"), String::from("person:lee"));
     owners.insert(String::from("agent:alpha"), String::from("person:pat"));
     let mut author = exo_write::Author {
         id: String::new(),
-        kind: exo_write::AuthorKind::Ai,
+        kind: exo_write::AuthorKind::Mixed,
         actor: String::from("agent:alpha"),
         chain: vec![
             String::from("person:sam"),
