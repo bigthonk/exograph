@@ -82,8 +82,8 @@ length (see Differences).
     to the lengths of `dep_dst` and `use_src`, every entry of those is a file, and
     `Transposed dep_off dep_dst use_off use_src`: file `g` is in row `f` of `dep` exactly
     when `f` is in row `g` of `use`.
-  - `dirs`: `file_dir` has one entry per file, `dir_file` has at most one per file, every entry
-    of `dir_file` is a file, and every entry of `file_dir` is a directory.
+  - `dirs`: `file_dir` has one entry per file, `dir_file` is no longer than the list of files,
+    every entry of `dir_file` is a file, and every entry of `file_dir` is a directory.
 
   `files` and `dirs` state shape only: bounds, and for `files` the transpose. Empty `dep` and
   `use` rows, or every file in directory 0, would meet them too. What the rows hold is checked
@@ -214,7 +214,11 @@ length (see Differences).
   at the limits themselves.
 - **Rows from packed words.** `enclosing_rows`, `by_name` and `file_rows` sort packed `u64` words
   `key * 2^32 + value` where the twin sorts `(u32, u32)` tuples; the order is the same. Three
-  tests differ in form from the twin and agree on every graph:
+  tests differ in form from the twin. They agree on every graph that `assemble` builds or
+  `decode` accepts: `assemble` sets each site's and symbol's `file` to its own file and
+  `enclosing` to a symbol or `NONE`, and `decode` checks the same at run time (`read_syms`,
+  `read_sites`). The ghost invariant does not carry these bounds (Open goals: ids in range), so
+  this rests on those checks and on the differential tests.
   - `enclosing_rows` keeps the sites whose `enclosing` is below the symbol count, where the twin
     keeps those whose `enclosing` is not `NONE`. In a graph, `enclosing` is a symbol or `NONE`.
   - `file_pairs` keeps a pair only when both files are below the file count. In a graph, every
