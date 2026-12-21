@@ -444,7 +444,7 @@ fn loose_objects_match_the_twin() {
             assert_eq!(loose_path(&ours), exo_git::loose_path(&theirs));
             let mut object = format!("{} {}\0", kind.name(), body.len()).into_bytes();
             object.extend_from_slice(&body);
-            let packed = exo_inflate::compress_to_vec(&object, 6);
+            let packed = exo_inflate_rt::compress_to_vec(&object, 6);
             check_inflate(&packed, 1 << 20);
             check_inflate(&packed, body.len() as u64);
             check_inflate(&packed, 0);
@@ -468,15 +468,15 @@ fn check_inflate(raw: &[u8], max: u64) {
     // with this crate's two texts pinned; the header step is compared to the twin's
     // `parse_loose`, text and all.
     let limit = usize::try_from(max.saturating_add(64)).unwrap_or(usize::MAX);
-    let theirs = match exo_inflate::decompress_to_vec(raw, limit) {
+    let theirs = match exo_inflate_rt::decompress_to_vec(raw, limit) {
         Ok(v) => match exo_git::parse_loose(&v) {
             Ok((k, body)) => Ok((k, body.to_vec())),
             Err(e) => Err(e),
         },
-        Err(exo_inflate::Error::TooSmall) => {
+        Err(exo_inflate_rt::Error::TooSmall) => {
             Err(exo_git::Error::TooLarge(String::from("loose object: more than the limit")))
         }
-        Err(exo_inflate::Error::Invalid) => {
+        Err(exo_inflate_rt::Error::Invalid) => {
             Err(exo_git::Error::Corrupt(String::from("loose object: not a zlib stream")))
         }
     };
@@ -1339,7 +1339,7 @@ fn object_database_matches_the_twin() {
     std::fs::create_dir_all(objects.join(&sub)).unwrap();
     let mut raw = format!("blob {}\0", body.len()).into_bytes();
     raw.extend_from_slice(body);
-    std::fs::write(objects.join(&sub).join(&file), exo_inflate::compress_to_vec(&raw, 6)).unwrap();
+    std::fs::write(objects.join(&sub).join(&file), exo_inflate_rt::compress_to_vec(&raw, 6)).unwrap();
     let bad = Oid::from_hex("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
     let (bad_sub, bad_file) = loose_path(&bad);
     std::fs::create_dir_all(objects.join(&bad_sub)).unwrap();
@@ -1372,7 +1372,7 @@ fn object_database_matches_the_twin() {
     std::fs::create_dir_all(alt_objects.join(&sub)).unwrap();
     std::fs::write(
         alt_objects.join(&sub).join(&file),
-        exo_inflate::compress_to_vec(&raw, 6),
+        exo_inflate_rt::compress_to_vec(&raw, 6),
     )
     .unwrap();
     let empty = root.join("empty");

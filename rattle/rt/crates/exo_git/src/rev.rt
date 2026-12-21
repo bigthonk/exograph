@@ -267,7 +267,7 @@ impl Repo {
                 Err(e) => Err(e),
             };
         }
-        if rev.len() < 7 && exo_hash::is_lower_hex(rev) && self.resolve_ref(rev).is_err() {
+        if rev.len() < 7 && exo_hash_rt::is_lower_hex(rev) && self.resolve_ref(rev).is_err() {
             return Err(Error::NotFound(format!(
                 "{rev} is too short for a commit id (7 hex digits or more) and is not a ref"
             )));

@@ -4,14 +4,14 @@
 //! tree that the twin's diffs walk. It gives the same answers as the twin on the same
 //! inputs; the differential tests check it.
 //!
-//! The parsers are pure and total. `hash_object` and `inflate_loose` call the
-//! Rust-dialect crates `exo_hash` (SHA-1) and `exo_inflate` (zlib) and so are
-//! unconfined. The object database (`io`, `odb`) reads the disk and is unconfined and
-//! partial. The crate is `#![total]`: no parser panics or loops on any input, and plain
-//! Rattle makes every index, slice and sum a proof obligation, so none reads out of bounds
-//! or overflows. See `NOTES.md` for what each contract says and what is left open.
+//! The parsers are pure and total. `hash_object` and `inflate_loose` call the native
+//! crates `exo_hash_rt` (SHA-1) and `exo_inflate_rt` (zlib) and are total. The object
+//! database (`io`, `odb`) reads the disk and is unconfined and partial. The crate is
+//! `#![total]`: no parser panics or loops on any input, and plain Rattle makes every
+//! index, slice and sum a proof obligation, so none reads out of bounds or overflows.
+//! See `NOTES.md` for what each contract says and what is left open.
 //!
-//! The pack index, the pack parsers, the object database, repository discovery, refs
+//! The pack index, the pack parsers, the object database, repository discovery, refs,
 //! revisions and walks are here too.
 
 #![targets("x86_64-linux")]
