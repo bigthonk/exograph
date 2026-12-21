@@ -149,8 +149,8 @@ length (see Differences).
   format as a chain of appends: the header (`"EXOGRAPH"`, version 1, six counts), then each
   array in turn, each record field by field (`put32`, `put64`, `put_each`), and `specs.sealed`
   adds the FNV-1a checksum of everything before it. The counts are `clamp32` of the lengths:
-  the length itself when it is below `NONE`, `NONE` otherwise, as `Graph`'s accessors return
-  them.
+  the length itself when it is below `NONE`, `NONE` otherwise. Five come from `Graph`'s count
+  accessors, which ensure exactly that; the text length goes through `clamp`, which does too.
   - `encode(graph)` returns `sealed (layout …)` of `graph`'s ten arrays (`proofs/Codec.antt`).
   - When `decode(bytes)` returns `Ok(g)`, `bytes` is `sealed (layout …)` of `g`'s ten arrays,
     the same expression. So re-encoding any graph `decode` accepts gives back the very bytes it
@@ -225,11 +225,13 @@ length (see Differences).
     on the graphs `Graph::build` makes: the strings are in strictly ascending order and cut on
     character boundaries (`strings_ascend`), paths ascend strictly, each file's symbols and sites
     name that file, a parent or enclosing symbol lies in the same file's block, sites ascend by
-    `local_id` within a file, every edge target is a symbol (`targets_ok`), and tiers are 2 to 4.
-    None of these is in `Graph`'s invariant or `build`'s contract.
+    `local_id` within a file, each site's targets ascend strictly (`targets_ok`), tiers are 2 to
+    4, and the string, file, symbol and site counts are below `NONE` (`Primary`'s `counts`,
+    which `Graph` does not keep). None of these is in `Graph`'s invariant or `build`'s contract.
   - `decode` returns `finish` of the arrays, so `Ok(g)` needs `g`'s derived rows to be the ones
-    `finish` computes. The derived rows are not pinned down that far: `by_name`'s order and the
-    order within the `use` rows are not stated (What the derived rows mean, below).
+    `finish` computes. The derived rows are not pinned down that far: the order within the
+    reverse, enclosing and `use` rows and `by_name`'s order are not stated (What the derived rows
+    mean, below), and `DirsNamed` lets `dir_file[d]` be any file of directory `d`.
 
   These tests check the whole-graph round trip against the twin:
   - `a_graph_survives_encoding_and_decoding`
