@@ -904,9 +904,11 @@ fn differential_root_texts_match_the_twin() {
             twice += 1;
         }
     }
-    // The link is longer than what it resolves to, so it comes first.
+    // The link and what it resolves to: both kept, the longer first.
     let ours = crate::tools::root_texts(std::path::Path::new(shown_link.as_str()));
-    assert!(twice >= 2 && ours.len() == 2 && ours[0] == shown_link && ours[1] == std::fs::canonicalize(&real).unwrap().to_str().unwrap());
+    let resolved = std::fs::canonicalize(&real).unwrap().to_str().unwrap().to_string();
+    assert!(twice >= 2 && ours.len() == 2 && ours[0].len() >= ours[1].len());
+    assert!((ours[0] == shown_link && ours[1] == resolved) || (ours[0] == resolved && ours[1] == shown_link));
     let _ = std::fs::remove_dir_all(&parent);
 }
 
@@ -970,12 +972,13 @@ fn differential_server_refusals_match_the_twin() {
         let ours = crate::serve::allowed_hosts(&single);
         let theirs = exo_cli::serve::allowed_hosts(&single);
         match (&ours, &theirs) {
-            (Ok(a), Ok(b)) => assert!(a.len() == b.len()),
+            (Ok(a), Ok(b)) => assert!(a == b),
             (Err(a), Err(b)) => assert!(a.code() == b.code() && a.to_string() == b.to_string()),
             _ => assert!(false),
         }
     }
     assert!(crate::serve::allowed_hosts(&owned_list(&["bad host"])).is_err());
+    assert!(crate::serve::allowed_hosts(&owned_list(&[" spaced.example "])).is_ok());
 }
 
 /// The tool seam's own refusals, as the twin words them.
@@ -997,4 +1000,26 @@ fn differential_seam_messages_match_the_twin() {
         assert!(crate::seam::too_big_message(size) == expected);
     }
     assert!(crate::seam::log_line("listening") == "exograph: listening\n");
+}
+
+/// A stdio session that the client closes at once, in each crate: the same log
+/// (`serving <root> as reader`, through the `exograph: ` writer) and no output.
+#[test]
+#[partial]
+#[unconfined]
+fn differential_stdio_log_matches_the_twin() {
+    let (parent, config) = root_with_repos();
+    let root = parent.join("root");
+    let mut ours_out: Vec<u8> = Vec::new();
+    let mut ours_log: Vec<u8> = Vec::new();
+    let mut theirs_out: Vec<u8> = Vec::new();
+    let mut theirs_log: Vec<u8> = Vec::new();
+    let ours = crate::serve::serve_stdio(&root, config.clone(), None, &crate::NoTools, &b""[..], &mut ours_out, &mut ours_log);
+    let theirs = exo_cli::serve::serve_stdio(&root, config, None, &exo_cli::NoTools, &b""[..], &mut theirs_out, &mut theirs_log);
+    assert!(ours.is_ok() && theirs.is_ok());
+    assert!(ours_out == theirs_out && ours_out.is_empty());
+    assert!(ours_log == theirs_log);
+    let shown = String::from_utf8(ours_log).unwrap();
+    assert!(shown.starts_with(&format!("exograph: serving {} as reader\n", root.display())));
+    let _ = std::fs::remove_dir_all(&parent);
 }

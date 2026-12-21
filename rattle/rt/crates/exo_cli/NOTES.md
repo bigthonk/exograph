@@ -62,7 +62,7 @@ depend on the proved crate `exo_json_rt`.
    through both `run_main` functions. `differential_command_output_matches_the_rust_twin`
    runs `init --no-clients`, `call status`, `credential list` and `sync` on a fresh root
    in each crate, replaces that root's path with `<root>`, and requires the same exit
-   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 53 passed,
+   code and streams. `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 54 passed,
    0 failed. `quote_debug_writes_the_twin_escapes` pins the quoted text for `"`, `\`,
    tab, newline, return, `\0`, ESC, a combining mark, U+E0001, an emoji and `é`.
    `debug_escaped_matches_is_escaped_for_every_scalar` checks every Unicode scalar:
@@ -187,10 +187,14 @@ depend on the proved crate `exo_json_rt`.
    missing place. `differential_prefixed_lines_match_the_twin` feeds both writers the
    same bytes in chunks of 1, 2, 3, 7 and 64.
    `differential_server_refusals_match_the_twin` compares `bind_addresses` on eight
-   addresses with and without `--allow-remote`, and `allowed_hosts` on seven values; no
-   name is looked up. `the_root_texts_are_trimmed_kept_once_and_longest_first` pins
-   ties. A `without_root` that put the root back, and a sort that swapped equal lengths,
-   each failed a test.
+   addresses with and without `--allow-remote`, and `allowed_hosts` on seven values,
+   comparing the parsed hosts too; no name is looked up.
+   `differential_stdio_log_matches_the_twin` runs a stdio session that ends at once in
+   each crate and compares the log, which starts with `serving_line`.
+   `the_root_texts_are_trimmed_kept_once_and_longest_first` pins ties. A `without_root`
+   that put the root back, and a sort that swapped equal lengths, each failed a test.
+   These tests are the evidence that the texts equal the twin's; the contracts only
+   prove that the functions return.
 
 ## Open goals
 
@@ -220,8 +224,8 @@ which this crate does not state as contracts:
   `fit_or_size` returns `Err` when the fitted size is over 262144, and `call` turns that
   into the twin's error. `call` is unconfined, so the 256 KiB claim is the ported
   session test, not a contract. `without_root` is `#[total]`; that its result names no
-  root is not a contract either (a root such as `<` overlaps the mark itself), and the
-  differential test compares it with the twin's.
+  root is not a contract either (a root such as `root`, from `--root root`, overlaps the
+  mark itself), and the differential test compares it with the twin's.
 - `selected_clients` with `--client` keeps the names given, in order, and drops the
   unknown ones; `report`'s text is the twin's; `people_names` lists the people or says
   `no person`. Those are tests, not contracts. The contracts cover the `--no-clients`
@@ -341,7 +345,7 @@ the session over `exo_mcp`'s `Tools`, the value conversions, and `canonicalize`;
 | | Lines |
 |---|---|
 | Code (`src/*.rt` without tests) | 5,071 |
-| Tests (`tests.rt` and `differential.rt`) | 2,717 |
+| Tests (`tests.rt` and `differential.rt`) | 2,742 |
 | Specs (`specs/*.antt`) | 1,775 |
 | Proofs (`proofs/*.antt`) | 10,927 |
 
@@ -353,6 +357,6 @@ From `rattle/`, with a private output base, the shared disk cache, and
 
 - `bazel build //rt/crates/exo_cli:exo_cli_rt` completed successfully in 19.0 s, with
   Rattle's library already in the disk cache.
-- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 53 passed, 0 failed.
+- `bazel test //rt/crates/exo_cli:exo_cli_rt_test` passed: 54 passed, 0 failed.
 - `bazel run //rt/crates/exo_cli:exo_cli_rt.dev` and `exo_cli_rt.tests.dev` each printed
   `exo_cli_rt passes its trial.`

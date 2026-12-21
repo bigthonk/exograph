@@ -1,15 +1,15 @@
 //! exo_cli_rt: the `exograph` command line, written in plain Rattle.
 //!
-//! Native twin of `//rust/crates/exo_cli` (issue #10). Argument parsing is total:
-//! every argument list returns, and an unknown flag is refused with a message that
-//! depends only on that flag. `add_server` is total and uses `exo_json_rt`.
-//! `fit_answer` is total and uses `exo_json_rt`. The exit code is 0, 1, or 2, and 2
-//! exactly when the command line could not be read. The decisions of `init` are total,
-//! and the proved `root_step` chooses to write an `exograph.toml` only when the root has
-//! none; the unconfined `init` that acts on it is tested, not proved. The matching and
-//! the answer of `status`, and the texts of the tool seam and the servers, are total. The commands, the servers, and the IO of `init`
-//! and `status` still call crates whose roots are `.rs` files, so those functions are
-//! unconfined.
+//! Native twin of `//rust/crates/exo_cli` (issue #10). Argument parsing is total: every
+//! argument list returns, and an unknown flag is refused with a message that depends
+//! only on that flag. `add_server` is total and uses `exo_json_rt`. `fit_answer` is
+//! total and uses `exo_json_rt`. The exit code is 0, 1, or 2, and 2 exactly when the
+//! command line could not be read. The decisions of `init` are total, and the proved
+//! `root_step` chooses to write an `exograph.toml` only when the root has none; the
+//! unconfined `init` that acts on it is tested, not proved. The matching and the answer
+//! of `status`, and the texts of the tool seam and the servers, are total. The
+//! commands, the servers, and the IO of `init` and `status` still call crates whose
+//! roots are `.rs` files, so those functions are unconfined.
 
 #![targets("x86_64-linux")]
 #![total(derives)]
