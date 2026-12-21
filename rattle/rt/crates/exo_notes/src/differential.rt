@@ -4030,6 +4030,33 @@ fn load_agrees_with_the_twin() {
         &vaults.join("person").join("alex").join("topic.md"),
         b"---\ntype: topic\n---\n# Topic\n\n- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\n",
     );
+    write_file(
+        &vaults.join("person").join("alex").join(".exograph").join("authors").join("21087dc5.md"),
+        b"---\ntype: author\nid: 21087dc5\nkind: human\nactor: person:alex\nchain: person:alex\nidentity_trust: local\ncreated: 2026-12-02\n---\n",
+    );
+    write_file(
+        &vaults.join("person").join("alex").join(".exograph").join("authors").join("deadbeef.md"),
+        b"---\ntype: author\nid: deadbeef\nkind: human\nprincipal: alex\nagent: claude-code\ncreated: 2026-10-10\n---\n",
+    );
+    write_file(
+        &vaults
+            .join("person")
+            .join("alex")
+            .join(".exograph")
+            .join("writes")
+            .join("2026-12")
+            .join("a1a1a1a1a1a1.jsonl"),
+        b"{\"v\":1,\"id\":\"a1a1a1a1a1a1.1\",\"order\":1,\"time\":\"2026-12-02T17:05:00Z\",\"session\":\"a1a1a1a1a1a1\",\"author\":\"21087dc5\",\"vault\":\"person/alex\",\"note\":\"topic.md\",\"before\":null,\"after\":null,\"lines\":[\"- [fact] one #hunch (by:alex 2026-12-02) (unsourced - owner fiat, test)\"],\"served\":{\"code\":[],\"commits\":[],\"notes\":[],\"tools\":{}}}\nnot a log line\n",
+    );
+    write_file(
+        &vaults
+            .join("org")
+            .join(".exograph")
+            .join("writes")
+            .join("2026-12")
+            .join("b2b2b2b2b2b2.jsonl"),
+        b"{\"v\":1,\"write\":\"a1a1a1a1a1a1.1\",\"time\":\"2026-12-02T17:06:00Z\",\"vault\":\"person/alex\",\"notes\":[{\"path\":\"topic.md\",\"checksum\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"at\":0}]}\n",
+    );
     write_file(&vaults.join("person").join("not a vault"), b"no\n");
     write_file(&vaults.join("person").join("sam"), b"no\n");
     std::fs::create_dir_all(vaults.join("person").join(".hidden")).unwrap();
@@ -4061,7 +4088,7 @@ fn load_agrees_with_the_twin() {
         assert!(ours_vaults[i].1 == twin_vaults[i].1);
         i += 1;
     }
-    assert!(ours_skipped >= 4);
+    assert!(ours_skipped == 4);
     assert!(ours_unlistable == 1);
 
     let mut ours = build::World::new(&config);
@@ -4075,6 +4102,25 @@ fn load_agrees_with_the_twin() {
         _ => assert!(false),
     }
     same_world(&mut ours, &mut theirs);
+    match theirs.tables() {
+        Ok(tables) => {
+            assert!(tables.writes.len() >= 1);
+            assert!(tables.reads.len() >= 1);
+            assert!(tables.authors.len() >= 1);
+            let mut rejected = false;
+            let mut damaged = false;
+            let mut i = 0usize;
+            while i < tables.vaults.len() {
+                if tables.vaults[i].name == "person/alex" {
+                    rejected = tables.vaults[i].rejected_authors >= 1;
+                    damaged = tables.vaults[i].ignored_writes >= 1;
+                }
+                i += 1;
+            }
+            assert!(rejected && damaged);
+        }
+        Err(_) => assert!(false),
+    }
     assert!(ours.has_vault("org"));
     assert!(ours.has_vault("person/alex"));
     assert!(!ours.has_vault("team/Bad"));

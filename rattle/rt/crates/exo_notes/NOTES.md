@@ -149,7 +149,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
 
 ## Tests
 
-`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 30 tests. The ported twin
+`bazel test //rt/crates/exo_notes:exo_notes_rt_test` runs 31 tests. The ported twin
 tests (string tables, refused tables, `from_parts` checks, byte order, line and symbol
 spans, names, integers with the FNV-1a vectors, refused headers) run alongside these
 differential tests against `//rust/crates/exo_notes`:
@@ -280,9 +280,15 @@ differential tests against `//rust/crates/exo_notes`:
   root with `org`, `person/alex`, a name that is not a vault id, a valid id that
   is a file, a valid id that is a symbolic link, a dot name, `vaults/agent` as a
   file, an oversize note and a note that is a symbolic link. A second root has
-  `vaults/org` as a file, so `org` is left out. The vault ids, the skipped and
-  unlistable counts, and the world's index match. `load.rt` is unconfined, like
-  `build.rt`. There is no contract that the loaded world equals the twin's.
+  `vaults/org` as a file, so `org` is left out. `person/alex` has a write log
+  with an entry and a damaged line, and author records with one valid record
+  and one rejected record. `org` has a read line that names the write in
+  `person/alex`, because a read of the vault that holds the write is not a row
+  of its own. The test asserts that the twin's tables have the write, the read,
+  an author, a rejected author and an ignored write. The vault ids, the skipped
+  and unlistable counts, and the world's index match.
+  `load.rt` is unconfined, like `build.rt`. There is no contract that the loaded
+  world equals the twin's.
 
 ## Open goals
 
