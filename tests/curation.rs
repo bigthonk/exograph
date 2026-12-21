@@ -321,7 +321,7 @@ fn a_correction_draft_appends_a_supersedes_line_and_leaves_the_original() {
                 sources: draft.offered_sources.clone(),
                 unsourced: None,
             },
-            expected_checksum: Some(draft.expected_checksum.clone()),
+            expected_checksum: draft.expected_checksum.clone(),
             date: None,
             effective_from: None,
             effective_to: None,
@@ -459,6 +459,7 @@ fn triage_accept_and_correct_clear_inbox_items_with_human_provenance() {
     .unwrap();
     assert!(before.items.iter().any(|item| item.line_id == line_id));
 
+    let checksum = checksum_of(&mut alex, PRICING);
     let accepted = triage(
         &mut alex,
         &Triage {
@@ -470,7 +471,7 @@ fn triage_accept_and_correct_clear_inbox_items_with_human_provenance() {
             action: TriageAction::Accept,
             text: None,
             evidence: unsourced_evidence(),
-            expected_checksum: None,
+            expected_checksum: checksum,
         },
     )
     .unwrap();
@@ -493,7 +494,7 @@ fn triage_accept_and_correct_clear_inbox_items_with_human_provenance() {
 }
 
 #[test]
-fn a_drifted_anchor_enters_the_inbox_and_leaves_when_superseded() {
+fn a_drifted_anchor_enters_the_inbox_and_leaves_when_dismissed_with_a_current_anchor() {
     let mut fx = fixture();
     let first = fx.repo.head();
     let mut alex = holder(&fx.t, Some("alex"));
@@ -543,7 +544,8 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_superseded() {
         inbox.items
     );
 
-    let dismissed = triage(
+    let checksum = checksum_of(&mut alex, PRICING);
+    let refused = triage(
         &mut alex,
         &Triage {
             line: LineRef {
@@ -554,7 +556,27 @@ fn a_drifted_anchor_enters_the_inbox_and_leaves_when_superseded() {
             action: TriageAction::Dismiss,
             text: None,
             evidence: unsourced_evidence(),
-            expected_checksum: None,
+            expected_checksum: checksum.clone(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refused.code(), "invalid_argument");
+
+    let head = fx.repo.head();
+    let dismissed = triage(
+        &mut alex,
+        &Triage {
+            line: LineRef {
+                vault: VAULT.into(),
+                note: PRICING.into(),
+                line_id: line_id.clone(),
+            },
+            action: TriageAction::Dismiss,
+            text: Some(format!(
+                "Dismissed [[Pricing#^{line_id}]] code://{PAYMENTS}/src/price.rs@{head}"
+            )),
+            evidence: unsourced_evidence(),
+            expected_checksum: checksum,
         },
     )
     .unwrap();
@@ -608,7 +630,7 @@ fn an_agent_cannot_triage() {
             action: TriageAction::Dismiss,
             text: None,
             evidence: unsourced_evidence(),
-            expected_checksum: None,
+            expected_checksum: "0".repeat(64),
         },
     )
     .unwrap_err();
@@ -622,6 +644,7 @@ fn endorse_requires_the_pointer_and_human_provenance() {
     sync(&alex);
     let raw = "- [fact] Pricing is owned by the payments team #stated (by:alex 2026-11-01) (unsourced - owner fiat, planning 2026-11-01) (2026-11-01)";
     let id = line_id(raw);
+    let checksum = checksum_of(&mut alex, PRICING);
     let err = endorse(
         &mut alex,
         &LineRef {
@@ -631,7 +654,7 @@ fn endorse_requires_the_pointer_and_human_provenance() {
         },
         "Looks right",
         &unsourced_evidence(),
-        None,
+        &checksum,
     )
     .unwrap_err();
     assert_eq!(err.code(), "invalid_line");
@@ -645,7 +668,7 @@ fn endorse_requires_the_pointer_and_human_provenance() {
         },
         &format!("Still current [[Pricing#^{id}]]"),
         &unsourced_evidence(),
-        None,
+        &checksum,
     )
     .unwrap();
     assert_eq!(ok.author.kind, AuthorKind::Human);
@@ -770,7 +793,7 @@ fn a_stated_line_drafts_as_correct_and_a_correction_needs_the_pointer() {
             line,
             text: "Pricing stays with payments".into(),
             evidence: unsourced_evidence(),
-            expected_checksum: Some(draft.expected_checksum),
+            expected_checksum: draft.expected_checksum,
             date: None,
             effective_from: None,
             effective_to: None,
@@ -811,6 +834,7 @@ fn triage_correct_clears_an_inference_with_human_provenance() {
         .as_str()
         .unwrap()
         .to_string();
+    let checksum = checksum_of(&mut alex, PRICING);
     let corrected = triage(
         &mut alex,
         &Triage {
@@ -828,7 +852,7 @@ fn triage_correct_clears_an_inference_with_human_provenance() {
                 }],
                 unsourced: None,
             },
-            expected_checksum: None,
+            expected_checksum: checksum,
         },
     )
     .unwrap();
@@ -927,7 +951,7 @@ fn a_correction_does_not_supersede_another_line_the_draft_mentions() {
                 sources: draft.offered_sources,
                 unsourced: draft.offered_unsourced,
             },
-            expected_checksum: Some(draft.expected_checksum),
+            expected_checksum: draft.expected_checksum,
             date: None,
             effective_from: None,
             effective_to: None,
@@ -999,7 +1023,7 @@ fn a_person_reads_an_agent_vault_and_cannot_write_it() {
             action: TriageAction::Accept,
             text: None,
             evidence: unsourced_evidence(),
-            expected_checksum: None,
+            expected_checksum: written["checksum"].as_str().unwrap().to_string(),
         },
     )
     .unwrap_err();
@@ -1082,7 +1106,7 @@ fn triage_of_an_unread_vault_is_not_found_as_mcp_read_is() {
             action: TriageAction::Dismiss,
             text: None,
             evidence: unsourced_evidence(),
-            expected_checksum: None,
+            expected_checksum: "0".repeat(64),
         },
     )
     .unwrap_err();
@@ -1102,6 +1126,7 @@ fn triage_refuses_a_line_that_is_not_in_the_inbox() {
     let mut alex = holder(&fx.t, Some("alex"));
     sync(&alex);
     let raw = "- [fact] Pricing is owned by the payments team #stated (by:alex 2026-11-01) (unsourced - owner fiat, planning 2026-11-01) (2026-11-01)";
+    let checksum = checksum_of(&mut alex, PRICING);
     let err = triage(
         &mut alex,
         &Triage {
@@ -1113,7 +1138,188 @@ fn triage_refuses_a_line_that_is_not_in_the_inbox() {
             action: TriageAction::Accept,
             text: None,
             evidence: unsourced_evidence(),
-            expected_checksum: None,
+            expected_checksum: checksum,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "invalid_argument");
+}
+
+#[test]
+fn a_correction_with_a_stale_checksum_is_refused() {
+    let fx = fixture();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let raw = "- [fact] Pricing is owned by the payments team #stated (by:alex 2026-11-01) (unsourced - owner fiat, planning 2026-11-01) (2026-11-01)";
+    let line = LineRef {
+        vault: VAULT.into(),
+        note: PRICING.into(),
+        line_id: line_id(raw),
+    };
+    let draft = draft_correction(&mut alex, &line).unwrap();
+    append_stated(
+        &mut alex,
+        &StatedAppend {
+            vault: Some(VAULT.into()),
+            note: PRICING.into(),
+            expected_checksum: Some(draft.expected_checksum.clone()),
+            title: None,
+            type_: None,
+            observations: vec![stated("fact", "The note changed after the draft")],
+            relations: Vec::new(),
+        },
+    )
+    .unwrap();
+    let err = apply_correction(
+        &mut alex,
+        &exograph::vault::curation::Correction {
+            line,
+            text: draft.text,
+            evidence: unsourced_evidence(),
+            expected_checksum: draft.expected_checksum,
+            date: None,
+            effective_from: None,
+            effective_to: None,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code(), "stale_checksum");
+}
+
+#[test]
+fn a_supersedes_line_clears_a_drift_item_and_a_stale_draft_anchor_is_drift_again() {
+    let mut fx = fixture();
+    let first = fx.repo.head();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let checksum = checksum_of(&mut alex, PRICING);
+    let anchor = format!("code://{PAYMENTS}/src/price.rs@{first}");
+    let written = append_stated(
+        &mut alex,
+        &StatedAppend {
+            vault: Some(VAULT.into()),
+            note: PRICING.into(),
+            expected_checksum: Some(checksum),
+            title: None,
+            type_: None,
+            observations: vec![StatedObservation {
+                category: "fact".into(),
+                text: format!("Price lives in {anchor}"),
+                sources: Vec::new(),
+                unsourced: None,
+                date: None,
+                effective_from: None,
+                effective_to: None,
+            }],
+            relations: Vec::new(),
+        },
+    )
+    .unwrap();
+    let line_id = written.written[0].line_id.clone();
+    drop(alex);
+
+    fx.repo
+        .write("src/price.rs", "pub fn price() -> u32 { 2 }\n");
+    fx.repo.commit("Raise the price");
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let line = LineRef {
+        vault: VAULT.into(),
+        note: PRICING.into(),
+        line_id: line_id.clone(),
+    };
+    let draft = draft_correction(&mut alex, &line).unwrap();
+    assert!(
+        draft.text.contains(&anchor),
+        "the draft keeps the original anchor: {}",
+        draft.text
+    );
+    let corrected = apply_correction(
+        &mut alex,
+        &exograph::vault::curation::Correction {
+            line,
+            text: draft.text,
+            evidence: unsourced_evidence(),
+            expected_checksum: draft.expected_checksum,
+            date: None,
+            effective_from: None,
+            effective_to: None,
+        },
+    )
+    .unwrap();
+    let new_id = corrected.written[0].line_id.clone();
+    let inbox = review_inbox(
+        &mut alex,
+        &ReviewQuery {
+            kind: Some(ReviewKind::Drift),
+            ..ReviewQuery::default()
+        },
+    )
+    .unwrap();
+    assert!(
+        inbox.items.iter().all(|item| item.line_id != line_id),
+        "a supersedes line clears the original drift item: {:?}",
+        inbox.items
+    );
+    assert!(
+        inbox.items.iter().any(|item| item.line_id == new_id),
+        "the replacement still carries the stale anchor: {:?}",
+        inbox.items
+    );
+}
+
+#[test]
+fn dismiss_of_a_gone_anchor_is_refused() {
+    let mut fx = fixture();
+    let first = fx.repo.head();
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let checksum = checksum_of(&mut alex, PRICING);
+    let anchor = format!("code://{PAYMENTS}/src/price.rs@{first}");
+    let written = append_stated(
+        &mut alex,
+        &StatedAppend {
+            vault: Some(VAULT.into()),
+            note: PRICING.into(),
+            expected_checksum: Some(checksum),
+            title: None,
+            type_: None,
+            observations: vec![StatedObservation {
+                category: "fact".into(),
+                text: format!("Price lives in {anchor}"),
+                sources: Vec::new(),
+                unsourced: None,
+                date: None,
+                effective_from: None,
+                effective_to: None,
+            }],
+            relations: Vec::new(),
+        },
+    )
+    .unwrap();
+    let line_id = written.written[0].line_id.clone();
+    drop(alex);
+
+    fx.repo.remove("src/price.rs");
+    fx.repo.commit("Remove price");
+    let mut alex = holder(&fx.t, Some("alex"));
+    sync(&alex);
+    let head = fx.repo.head();
+    let checksum = checksum_of(&mut alex, PRICING);
+    let err = triage(
+        &mut alex,
+        &Triage {
+            line: LineRef {
+                vault: VAULT.into(),
+                note: PRICING.into(),
+                line_id: line_id.clone(),
+            },
+            action: TriageAction::Dismiss,
+            text: Some(format!(
+                "Dismissed [[Pricing#^{line_id}]] code://{PAYMENTS}/src/price.rs@{head}"
+            )),
+            evidence: unsourced_evidence(),
+            expected_checksum: checksum,
         },
     )
     .unwrap_err();

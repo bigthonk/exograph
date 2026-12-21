@@ -147,7 +147,9 @@ pub struct Correction {
     /// The body to append. Must contain `[[Title#^line_id]]`.
     pub text: String,
     pub evidence: Evidence,
-    pub expected_checksum: Option<String>,
+    /// The checksum the person was shown. A note that changed since then is
+    /// `stale_checksum`; the library does not fill this in from a fresh read.
+    pub expected_checksum: String,
     pub date: Option<String>,
     pub effective_from: Option<String>,
     pub effective_to: Option<String>,
@@ -223,8 +225,8 @@ pub enum TriageAction {
     /// Replace the line with a `[supersedes]` line.
     Correct,
     /// Record that the person sets the item aside. The line is endorsed and the
-    /// text says so. A drifted line is endorsed with its anchors re-pinned to
-    /// the indexed head; if a drifted target cannot be re-pinned, dismiss is
+    /// text says so. A drifted line is dismissed only when the endorsement text
+    /// carries a current anchor for every drifted target; otherwise dismiss is
     /// refused and the line is corrected instead.
     Dismiss,
 }
@@ -235,10 +237,13 @@ pub struct Triage {
     pub line: LineRef,
     pub action: TriageAction,
     /// Body of the new line. When absent, a default that names the pointer is used.
-    /// [`TriageAction::Correct`] requires a body, or uses [`draft_correction`].
+    /// [`TriageAction::Correct`] uses [`draft_correction`] when the body is absent.
+    /// A default accept or dismiss is refused when the line has a drifted anchor:
+    /// the person confirms the current anchors in the text.
     pub text: Option<String>,
     pub evidence: Evidence,
-    pub expected_checksum: Option<String>,
+    /// The checksum the person was shown. See [`Correction::expected_checksum`].
+    pub expected_checksum: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -315,14 +320,10 @@ pub fn apply_correction(ctx: &mut Ctx, correction: &Correction) -> Result<Append
         &loaded,
         &correction.line.line_id,
     )?;
-    let checksum = correction
-        .expected_checksum
-        .clone()
-        .unwrap_or(loaded.checksum);
     let request = StatedAppend {
         vault: Some(correction.line.vault.clone()),
         note: loaded.path,
-        expected_checksum: Some(checksum),
+        expected_checksum: Some(correction.expected_checksum.clone()),
         title: None,
         type_: None,
         observations: vec![StatedObservation {
@@ -339,24 +340,23 @@ pub fn apply_correction(ctx: &mut Ctx, correction: &Correction) -> Result<Append
     append_stated(ctx, &request)
 }
 
-/// Appends an `[endorsed]` line that points at `line`.
+/// Appends an `[endorsed]` line that points at `line`. `expected_checksum` is
+/// the checksum the person was shown; a note that changed since then is
+/// `stale_checksum`.
 pub fn endorse(
     ctx: &mut Ctx,
     line: &LineRef,
     text: &str,
     evidence: &Evidence,
-    expected_checksum: Option<&str>,
+    expected_checksum: &str,
 ) -> Result<AppendResult> {
     require_person(ctx)?;
     let loaded = load_line(ctx, line)?;
     require_review_line(ctx, "endorsed", text, &loaded, &line.line_id)?;
-    let checksum = expected_checksum
-        .map(str::to_string)
-        .unwrap_or(loaded.checksum);
     let request = StatedAppend {
         vault: Some(line.vault.clone()),
         note: loaded.path,
-        expected_checksum: Some(checksum),
+        expected_checksum: Some(expected_checksum.to_string()),
         title: None,
         type_: None,
         observations: vec![StatedObservation {
@@ -391,26 +391,26 @@ pub fn triage(ctx: &mut Ctx, triage: &Triage) -> Result<AppendResult> {
                 &triage.line,
                 &text,
                 &triage.evidence,
-                triage.expected_checksum.as_deref(),
+                &triage.expected_checksum,
             )
         }
         TriageAction::Dismiss => {
-            if line_has_open_drift(ctx, &loaded)? && !drift_clears_by_endorsement(ctx, &loaded)? {
-                return Err(Error::invalid(
-                    "line",
-                    "a drifted line whose target cannot be re-pinned is corrected, not dismissed",
-                ));
-            }
             let text = match &triage.text {
                 Some(text) => text.clone(),
                 None => default_review_text(ctx, "Dismissed", &loaded)?,
             };
+            if line_has_open_drift(ctx, &loaded)? && !text_clears_drift(ctx, &loaded, &text)? {
+                return Err(Error::invalid(
+                    "line",
+                    "a drifted line is dismissed only by an endorsement whose anchors are current; otherwise correct it",
+                ));
+            }
             endorse(
                 ctx,
                 &triage.line,
                 &text,
                 &triage.evidence,
-                triage.expected_checksum.as_deref(),
+                &triage.expected_checksum,
             )
         }
         TriageAction::Correct => {
@@ -753,10 +753,15 @@ fn require_review_line(
 }
 
 fn default_review_text(ctx: &Ctx, verb: &str, loaded: &LoadedLine) -> Result<String> {
+    if line_has_open_drift(ctx, loaded)? {
+        return Err(Error::invalid(
+            "text",
+            "this line has a drifted anchor; confirm the current anchors in the text",
+        ));
+    }
     let mut text = format!("{verb} [[{}#^{}]]", loaded.title, line_id_of(loaded));
-    // Copy only anchors whose drift is `none`. A stale anchor would put a new drift
-    // item in the queue. When the same target is current at the indexed head, re-pin
-    // it so an endorsement can clear the original drift item (design spec 8.5).
+    // Anchors already at drift `none` stay. A drifted anchor is never re-pinned
+    // here: that would assert the claim at a commit the person has not confirmed.
     for anchor in current_anchors(ctx, loaded)? {
         text.push(' ');
         text.push_str(&anchor);
@@ -804,17 +809,16 @@ fn line_has_open_drift(ctx: &Ctx, loaded: &LoadedLine) -> Result<bool> {
     Ok(false)
 }
 
-/// True when every drifted anchor can be re-pinned to the same target at the
-/// indexed head, so an endorsement that carries those anchors clears the item.
-fn drift_clears_by_endorsement(ctx: &Ctx, loaded: &LoadedLine) -> Result<bool> {
+/// True when `text` carries a current anchor for every drifted target of `loaded`,
+/// which is the rule that takes a drift item out of the queue (design spec 8.5).
+fn text_clears_drift(ctx: &Ctx, loaded: &LoadedLine, text: &str) -> Result<bool> {
     let repo_ids = repo_ids(&ctx.root);
     let parsed = parse_line(loaded.line, &loaded.raw, &repo_ids);
+    let written = parse_line(1, &format!("- [endorsed] {text}"), &repo_ids);
     let mut engine = DriftEngine::new(&ctx.root, &default_extract);
-    let current = current_anchors(ctx, loaded)?;
     let mut current_keys = Vec::new();
-    for raw in &current {
-        let line = parse_line(1, &format!("- [probe] {raw}"), &repo_ids);
-        for anchor in &line.anchors {
+    for anchor in &written.anchors {
+        if engine.check(anchor)?.state == DriftState::None {
             current_keys.push((
                 anchor.repo.clone(),
                 anchor.path.clone(),
