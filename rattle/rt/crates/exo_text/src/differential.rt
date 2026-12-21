@@ -297,6 +297,152 @@ fn builders_agree() {
     }
 }
 
+/// The keys an index files a text under, as specs/Batch.antt `Added` says: the eight bytes
+/// of the key of each three-character window of the folded characters. `fold_str` stands
+/// in for the folded characters `f`, which the spec leaves open past ASCII, so this checks
+/// the windows and the filing, not the fold.
+#[unconfined]
+fn model_keys(text: &str) -> std::collections::BTreeSet<Vec<u8>> {
+    let f: Vec<char> = crate::fold::fold_str(text).chars().collect();
+    let mut out = std::collections::BTreeSet::new();
+    for w in f.windows(3) {
+        out.insert(crate::keys::key_bytes(crate::keys::tri_key(w[0], w[1], w[2])).to_vec());
+    }
+    out
+}
+
+/// What a run lists under `key` (`skt.posted_of`), as a set.
+#[unconfined]
+fn posted_set(data: &crate::run::RunData, key: &[u8]) -> std::collections::BTreeSet<u64> {
+    match data.entries.iter().find(|(k, _)| k.as_slice() == key) {
+        Some((_, posted)) => posted.iter().copied().collect(),
+        None => std::collections::BTreeSet::new(),
+    }
+}
+
+/// `RunBuilder` and `Batch` against their spec model (specs/Batch.antt `BuilderOf`): what
+/// the batch says of each document (present, removed), and the keys it files the present
+/// ones under; `data` (`DataOf`) lists exactly that. Then files of batches: a document
+/// whose last word is an `add` is a live document of the runs, found under every key of
+/// its text (`model_covered`).
+#[test]
+#[unconfined]
+fn builders_and_batches_match_the_model() {
+    let mut rng = Rng(21);
+    for _ in 0..300 {
+        let mut builder = crate::run::RunBuilder::new(4);
+        let mut says: std::collections::BTreeMap<u64, bool> = std::collections::BTreeMap::new();
+        let mut keyed: std::collections::BTreeMap<u64, std::collections::BTreeSet<Vec<u8>>> = std::collections::BTreeMap::new();
+        for _ in 0..rng.below(30) {
+            let id = rng.below(8) as u64;
+            let key = vec![b'k', rng.below(4) as u8];
+            match rng.below(3) {
+                0 => {
+                    builder.put(id);
+                    says.insert(id, true);
+                    keyed.insert(id, std::collections::BTreeSet::new());
+                }
+                1 => {
+                    builder.post(&key, id);
+                    if says.get(&id) != Some(&true) {
+                        keyed.insert(id, std::collections::BTreeSet::new());
+                    }
+                    says.insert(id, true);
+                    keyed.entry(id).or_default().insert(key);
+                }
+                _ => {
+                    builder.remove(id);
+                    says.insert(id, false);
+                    keyed.remove(&id);
+                }
+            }
+        }
+        let data = builder.data();
+        assert_eq!(data.kind, 4);
+        let ids: Vec<u64> = says.iter().filter(|(_, p)| **p).map(|(d, _)| *d).collect();
+        let removed: Vec<u64> = says.iter().filter(|(_, p)| !**p).map(|(d, _)| *d).collect();
+        assert_eq!(data.ids, ids);
+        assert_eq!(data.removed, removed);
+        for k in 0..5u8 {
+            let key = vec![b'k', k];
+            let want: std::collections::BTreeSet<u64> =
+                keyed.iter().filter(|(_, ks)| ks.contains(&key)).map(|(d, _)| *d).collect();
+            assert_eq!(posted_set(&data, &key), want);
+        }
+        for (key, posted) in &data.entries {
+            assert!(key.len() == 2 && key[0] == b'k' && key[1] < 4);
+            assert!(!posted.is_empty());
+        }
+        let bytes = builder.encode().unwrap();
+        assert_eq!(crate::run::parse_run(&bytes).ok(), Some(data.clone()));
+    }
+    let alphabet = ['a', 'b', 'B', 'σ', 'Σ', ' ', '語'];
+    for _ in 0..100 {
+        let mut datas: Vec<crate::run::RunData> = Vec::new();
+        let mut last: std::collections::BTreeMap<u64, Option<String>> = std::collections::BTreeMap::new();
+        for _ in 0..1 + rng.below(4) {
+            let mut batch = if rng.below(2) == 0 { crate::index::Batch::new() } else { crate::index::Batch::default() };
+            let mut says: std::collections::BTreeMap<u64, Option<String>> = std::collections::BTreeMap::new();
+            for _ in 0..rng.below(12) {
+                let id = rng.below(10) as u64;
+                if rng.below(4) == 0 {
+                    batch.remove(id);
+                    says.insert(id, None);
+                } else {
+                    let text = rng.text(&alphabet, 8);
+                    batch.add(id, text.as_bytes()).unwrap();
+                    says.insert(id, Some(text));
+                }
+            }
+            let before = batch.data();
+            let named = rng.below(10) as u64;
+            assert!(batch.add(named, &[0xff, 0xfe]).is_err());
+            let data = batch.data();
+            assert_eq!(data, before);
+            assert_eq!(data.kind, crate::index::TRIGRAM_KIND);
+            let ids: Vec<u64> = says.iter().filter(|(_, t)| t.is_some()).map(|(d, _)| *d).collect();
+            let removed: Vec<u64> = says.iter().filter(|(_, t)| t.is_none()).map(|(d, _)| *d).collect();
+            assert_eq!(data.ids, ids);
+            assert_eq!(data.removed, removed);
+            let mut keys = std::collections::BTreeSet::new();
+            for text in says.values().flatten() {
+                keys.extend(model_keys(text));
+            }
+            for key in &keys {
+                let want: std::collections::BTreeSet<u64> = says
+                    .iter()
+                    .filter(|(_, t)| t.as_ref().is_some_and(|t| model_keys(t).contains(key)))
+                    .map(|(d, _)| *d)
+                    .collect();
+                assert_eq!(posted_set(&data, key), want);
+            }
+            for entry in &data.entries {
+                assert!(keys.contains(&entry.0));
+            }
+            let bytes = batch.encode().unwrap();
+            assert_eq!(crate::run::parse_run(&bytes).ok(), Some(data.clone()));
+            datas.push(data);
+            last.extend(says);
+        }
+        let live = model_live(&datas);
+        for (doc, text) in &last {
+            if let Some(text) = text {
+                assert!(live.contains(doc));
+                for key in model_keys(text) {
+                    assert!(model_look(&key, &datas).contains(doc));
+                }
+            } else {
+                assert!(!live.contains(doc));
+                for data in &datas {
+                    for (key, _) in &data.entries {
+                        assert!(!model_look(key, &datas).contains(doc));
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 #[unconfined]
 fn folds_and_keys_agree() {

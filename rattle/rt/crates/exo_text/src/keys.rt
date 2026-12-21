@@ -7,7 +7,7 @@
 use crate::fold::fold_char;
 
 ghost { use Rattle.exo_text_rt.specs.Text as twin };
-ghost { from Rattle.core.specs.Text.Utf8 use IsScalar, encode_all };
+ghost { from Rattle.core.specs.Text.Utf8 use IsScalar, AreScalars, encode_all };
 ghost { use Rattle.exo_text_rt.specs.Index as itwin };
 
 /// A trigram as an index key: `c0 << 42 | c1 << 21 | c2`.
@@ -88,8 +88,20 @@ pub fn key_chars(key: TriKey) -> Option<[char; 3]>
 
 /// The keys of every folded three-character window of `text`, ascending, each once.
 /// This is all an index keeps of a document.
+///
+/// `windows`: for the characters `cs` that `text` is the UTF-8 of, there is their fold
+/// `f` ([`twin.FoldsChars`]: exact on ASCII, one character for one beyond it), and the
+/// result holds exactly the keys of the three-character windows of `f`
+/// ([`twin.tri_list`]).
 #[total]
-pub fn text_keys(text: &str) -> Vec<TriKey> {
+pub fn text_keys(text: &str) -> Vec<TriKey>
+    ensures windows {
+        (cs : List ℕ) → AreScalars cs → text.now ≡ encode_all cs
+        → (f : List ℕ) × twin.FoldsChars cs f × AreScalars f
+          × ((t : ℕ) → itwin.In t result → itwin.In t (twin.tri_list f))
+          × ((t : ℕ) → itwin.In t (twin.tri_list f) → itwin.In t result)
+    }
+{
     let mut keys: Vec<TriKey> = Vec::new();
     let mut a: char = ' ';
     let mut b: char = ' ';

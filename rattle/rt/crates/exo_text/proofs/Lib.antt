@@ -9,6 +9,8 @@ pub mod Plan
 pub mod Derives
 pub mod Index
 pub mod Store
+pub mod Keys
+pub mod Batch
 
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next

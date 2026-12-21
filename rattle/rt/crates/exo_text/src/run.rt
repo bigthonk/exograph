@@ -10,6 +10,10 @@ use std::collections::BTreeMap;
 ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
 ghost { use Rattle.exo_text_rt.specs.Ids as twin };
 ghost { from native.List use get_elem? };
+ghost { use Rattle.exo_text_rt.specs.Batch as btwin };
+ghost { use Rattle.exo_text_rt.specs.Index as itwin };
+ghost { use Rattle.core.specs.Traits.Cmp as cmp };
+ghost { use Rattle.std.specs.Collections.BTree as bt };
 
 pub use crate::ids::{
     RunError, Section, difference, fnv1a, fnv1a_more, get_ids, get_varint, intersect,
@@ -669,8 +673,16 @@ pub struct RunBuilder {
 }
 
 impl RunBuilder {
+    /// An empty batch for runs of this kind.
+    ///
+    /// `model`: the maps are sound, and say nothing of any document.
     #[total]
-    pub fn new(kind: u32) -> RunBuilder {
+    pub fn new(kind: u32) -> RunBuilder
+        ensures model {
+            btwin.Sound result.state result.posted × (result.kind ≡ kind)
+              × ((d : ℕ) → btwin.at_id result.state d ≡ None) × ((k : List ℕ) → btwin.posted_at result.posted k ≡ [])
+        }
+    {
         RunBuilder { kind, state: BTreeMap::new(), posted: BTreeMap::new() }
     }
 
@@ -681,8 +693,22 @@ impl RunBuilder {
     }
 
     /// Forgets what this batch posted for `id`.
+    ///
+    /// `model`: when the keys of `posted` ascend, a document is in the list posted under
+    /// a key afterwards exactly when it was before and is not `id`; the keys still ascend,
+    /// and the state and kind stay.
     #[total]
-    fn unpost(&mut self, id: u64) {
+    fn unpost(&mut self, id: u64)
+        ensures model {
+            bt.Ascends (cmp.list_cmp cmp.nat_cmp) self.old.posted
+            → ((k : List ℕ) (d : ℕ) → itwin.In d (btwin.posted_at self.new.posted k)
+                → (d ≡ id → ⊥) × itwin.In d (btwin.posted_at self.old.posted k))
+              × ((k : List ℕ) (d : ℕ) → itwin.In d (btwin.posted_at self.old.posted k) → (d ≡ id → ⊥)
+                → itwin.In d (btwin.posted_at self.new.posted k))
+              × bt.Ascends (cmp.list_cmp cmp.nat_cmp) self.new.posted
+              × (self.new.state ≡ self.old.state) × (self.new.kind ≡ self.old.kind)
+        }
+    {
         let mut kept_map: BTreeMap<Vec<u8>, Vec<u64>> = BTreeMap::new();
         for (key, ids) in &self.posted {
             let mut kept: Vec<u64> = Vec::new();
@@ -700,8 +726,20 @@ impl RunBuilder {
 
     /// Starts document `id` afresh: it is in this run, with no postings yet. Whatever
     /// this batch or an older run said about `id` is replaced.
+    ///
+    /// `model`: on sound maps, `id` is present and posted under no key, and every other
+    /// document keeps its state and keys.
     #[total]
-    pub fn put(&mut self, id: u64) {
+    pub fn put(&mut self, id: u64)
+        ensures model {
+            btwin.Sound self.old.state self.old.posted
+            → btwin.Sound self.new.state self.new.posted
+              × btwin.Others id self.old.state self.old.posted self.new.state self.new.posted
+              × (btwin.at_id self.new.state id ≡ btwin.present)
+              × ((k : List ℕ) → itwin.In id (btwin.posted_at self.new.posted k) → ⊥)
+              × (self.new.kind ≡ self.old.kind)
+        }
+    {
         if self.state.insert(id, true) == Some(true) {
             self.unpost(id);
         }
@@ -709,8 +747,23 @@ impl RunBuilder {
 
     /// Posts document `id` under `key`. A document not yet [`RunBuilder::put`] (or
     /// removed) in this batch is put first.
+    ///
+    /// `model`: on sound maps, `id` is present and posted under `key` on top of the keys
+    /// it had, and every other document keeps its state and keys.
     #[total]
-    pub fn post(&mut self, key: &[u8], id: u64) {
+    pub fn post(&mut self, key: &[u8], id: u64)
+        ensures model {
+            btwin.Sound self.old.state self.old.posted
+            → btwin.Sound self.new.state self.new.posted
+              × btwin.Others id self.old.state self.old.posted self.new.state self.new.posted
+              × (btwin.at_id self.new.state id ≡ btwin.present)
+              × ((k : List ℕ) → itwin.In id (btwin.posted_at self.new.posted k)
+                  → (k ≡ key.now) ⊎ itwin.In id (btwin.posted_at self.old.posted k))
+              × ((k : List ℕ) → (k ≡ key.now) ⊎ itwin.In id (btwin.posted_at self.old.posted k)
+                  → itwin.In id (btwin.posted_at self.new.posted k))
+              × (self.new.kind ≡ self.old.kind)
+        }
+    {
         if self.state.get(&id) != Some(&true) {
             self.state.insert(id, true);
         }
@@ -723,16 +776,36 @@ impl RunBuilder {
     }
 
     /// Deletes document `id`, here and in every older run.
+    ///
+    /// `model`: on sound maps, `id` is removed and posted under no key, and every other
+    /// document keeps its state and keys.
     #[total]
-    pub fn remove(&mut self, id: u64) {
+    pub fn remove(&mut self, id: u64)
+        ensures model {
+            btwin.Sound self.old.state self.old.posted
+            → btwin.Sound self.new.state self.new.posted
+              × btwin.Others id self.old.state self.old.posted self.new.state self.new.posted
+              × (btwin.at_id self.new.state id ≡ btwin.gone)
+              × ((k : List ℕ) → itwin.In id (btwin.posted_at self.new.posted k) → ⊥)
+              × (self.new.kind ≡ self.old.kind)
+        }
+    {
         if self.state.insert(id, false) == Some(true) {
             self.unpost(id);
         }
     }
 
     /// The batch as a run.
+    ///
+    /// `model`: on sound maps, the run lists the present documents and the removed ones,
+    /// and under each key the documents posted under it.
     #[total]
-    pub fn data(&self) -> RunData {
+    pub fn data(&self) -> RunData
+        ensures model {
+            btwin.Sound self.now.state self.now.posted
+            → (result.kind ≡ self.now.kind) × btwin.DataOf self.now.state self.now.posted result
+        }
+    {
         let mut removed: Vec<u64> = Vec::new();
         let mut ids: Vec<u64> = Vec::new();
         for (&id, &present) in &self.state {
@@ -755,8 +828,17 @@ impl RunBuilder {
     }
 
     /// The batch as the bytes of a run file.
+    ///
+    /// `model`: on sound maps, the bytes are those of a valid run that [`RunBuilder::data`]'s
+    /// `model` describes.
     #[total]
-    pub fn encode(&self) -> Result<Vec<u8>, RunError> {
+    pub fn encode(&self) -> Result<Vec<u8>, RunError>
+        ensures model {
+            btwin.Sound self.now.state self.now.posted → (b : List ℕ) → result ≡ Ok b
+            → (run : rtwin.RunData) × (b ≡ rtwin.run_bytes run) × rtwin.Valid run × rtwin.Fits run
+              × (run.kind ≡ self.now.kind) × btwin.DataOf self.now.state self.now.posted run
+        }
+    {
         encode_run(&self.data())
     }
 }

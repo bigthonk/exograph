@@ -32,6 +32,7 @@ ghost { use Rattle.exo_text_rt.specs.Ids as idtwin };
 ghost { from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all };
 ghost { use Rattle.exo_text_rt.specs.Stack as skt };
 ghost { use Rattle.exo_text_rt.specs.Run as rtwin };
+ghost { use Rattle.exo_text_rt.specs.Batch as btwin };
 
 /// The `kind` of a trigram run: `TR` and the version of the fold. A run written under
 /// another fold is refused, since its keys would not be the keys queries ask for.
@@ -89,8 +90,15 @@ impl Default for Batch {
 }
 
 impl Batch {
+    /// `model`: an empty batch, whose maps are sound.
     #[total]
-    pub fn new() -> Batch {
+    pub fn new() -> Batch
+        ensures model {
+            btwin.Sound result.builder.state result.builder.posted × (result.builder.kind ≡ types.index-TRIGRAM_KIND)
+              × ((d : ℕ) → btwin.at_id result.builder.state d ≡ None)
+              × ((k : List ℕ) → btwin.posted_at result.builder.posted k ≡ [])
+        }
+    {
         Batch {
             builder: RunBuilder::new(TRIGRAM_KIND),
         }
@@ -103,8 +111,20 @@ impl Batch {
 
     /// Adds document `doc` with this content, in place of whatever the index holds
     /// under that id. On an error nothing changes.
+    ///
+    /// `model`: an error changes nothing, and on sound maps success is [`btwin.Added`]:
+    /// `doc` is posted under exactly the keys of its folded text.
     #[total]
-    pub fn add(&mut self, doc: u64, content: &[u8]) -> Result<(), IndexError> {
+    pub fn add(&mut self, doc: u64, content: &[u8]) -> Result<(), IndexError>
+        ensures model {
+            ((e : _) → result ≡ Err e → self.new ≡ self.old)
+            × (btwin.Sound self.old.builder.state self.old.builder.posted
+              → (u : _) → result ≡ Ok u
+              → btwin.Added doc content.now self.old.builder.state self.old.builder.posted
+                  self.new.builder.state self.new.builder.posted
+                × (self.new.builder.kind ≡ self.old.builder.kind))
+        }
+    {
         let text = match std::str::from_utf8(content) {
             Ok(text) => text,
             Err(_) => return Err(IndexError::NotUtf8(doc)),
@@ -118,20 +138,43 @@ impl Batch {
 
     /// Removes document `doc` by id alone; the index does not need its text back.
     /// Removing a document that is not there is allowed.
+    ///
+    /// `model`: on sound maps, [`btwin.Removed`].
     #[total]
-    pub fn remove(&mut self, doc: u64) {
+    pub fn remove(&mut self, doc: u64)
+        ensures model {
+            btwin.Sound self.old.builder.state self.old.builder.posted
+            → btwin.Removed doc self.old.builder.state self.old.builder.posted self.new.builder.state self.new.builder.posted
+              × (self.new.builder.kind ≡ self.old.builder.kind)
+        }
+    {
         self.builder.remove(doc);
     }
 
     /// The batch as a run.
+    ///
+    /// `model`: on sound maps, [`btwin.DataOf`] the maps.
     #[total]
-    pub fn data(&self) -> RunData {
+    pub fn data(&self) -> RunData
+        ensures model {
+            btwin.Sound self.now.builder.state self.now.builder.posted
+            → (result.kind ≡ self.now.builder.kind) × btwin.DataOf self.now.builder.state self.now.builder.posted result
+        }
+    {
         self.builder.data()
     }
 
     /// The batch as the bytes of a run file.
+    ///
+    /// `model`: on sound maps, the bytes of a valid run that is [`btwin.DataOf`] the maps.
     #[total]
-    pub fn encode(&self) -> Result<Vec<u8>, IndexError> {
+    pub fn encode(&self) -> Result<Vec<u8>, IndexError>
+        ensures model {
+            btwin.Sound self.now.builder.state self.now.builder.posted → (b : List ℕ) → result ≡ Ok b
+            → (run : rtwin.RunData) × (b ≡ rtwin.run_bytes run) × rtwin.Valid run × rtwin.Fits run
+              × (run.kind ≡ self.now.builder.kind) × btwin.DataOf self.now.builder.state self.now.builder.posted run
+        }
+    {
         Ok(self.builder.encode()?)
     }
 }
