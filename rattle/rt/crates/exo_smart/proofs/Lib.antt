@@ -1,0 +1,70 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], cond, drop, eqb, false, length, true, ℕ,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.exo_smart_rt.specs use band_of, pack_of, head_of, head_of4
+from Rattle.exo_smart_rt.crate.needs use pktline-split_pkt-returns-in_err-h-goal, pktline-split_pkt-returns-goal
+from native.List use get_elem?
+from Rattle.exo_smart_rt.types use PackData, Progress
+from std.List use append-nil, append_assoc
+
+-- A band-1 line adds its payload to the pack.
+pub pack_of_write : (l : List ℕ) (rest : List (List ℕ)) → band_of l ≡ Ok PackData → pack_of (l ∷ rest) ≡ drop 1 l ++ pack_of rest
+pack_of_write [] rest bad = grind bad
+pack_of_write (b ∷ t) rest good = grind good
+
+-- Progress, and a band-1 line with nothing after its band byte, add nothing.
+pub pack_of_skip :
+    (l : List ℕ) (rest : List (List ℕ))
+    → (band_of l ≡ Ok Progress) ⊎ ((band_of l ≡ Ok PackData) × (length l ≡ 1))
+    → pack_of (l ∷ rest) ≡ pack_of rest
+pack_of_skip [] rest bad = elim bad [ inl p ↦ grind p | inr p ↦ grind p.0 ]
+pack_of_skip (b ∷ t) rest good = elim good [ inl p ↦ grind p | inr p ↦ grind (p.0, p.1) ]
+
+-- The head of bytes in memory is the head of their first four.
+pub head_of_elements :
+    (b : List ℕ) (v0 v1 v2 v3 : ℕ)
+    → get_elem? b 0 ≡ Some v0 → get_elem? b 1 ≡ Some v1 → get_elem? b 2 ≡ Some v2 → get_elem? b 3 ≡ Some v3
+    → head_of b ≡ head_of4 v0 v1 v2 v3
+head_of_elements [] _ _ _ _ e0 _ _ _ = grind e0
+head_of_elements (x0 ∷ []) _ _ _ _ _ e1 _ _ = grind e1
+head_of_elements (x0 ∷ x1 ∷ []) _ _ _ _ _ _ e2 _ = grind e2
+head_of_elements (x0 ∷ x1 ∷ x2 ∷ []) _ _ _ _ _ _ _ e3 = grind e3
+head_of_elements (x0 ∷ x1 ∷ x2 ∷ x3 ∷ rest) _ _ _ _ e0 e1 e2 e3 = grind (e0, e1, e2, e3)
+
+pub pktline-split_pkt-returns-in_err-h {𝓁} : pktline-split_pkt-returns-in_err-h-goal {𝓁}
+pktline-split_pkt-returns-in_err-h known =
+  let same : head_of known.args.bytes.now ≡ head_of4 known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value =
+    head_of_elements known.args.bytes.now known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value
+      known.element-bytes.is known.element-bytes-2.is known.element-bytes-3.is known.element-bytes-4.is in
+  grind (same, known.decode_head-h.ensures.value, known.in_err-h.is, known.if-len-lt4.is, known.len.ensures.value)
+
+pub pktline-split_pkt-returns {𝓁} : pktline-split_pkt-returns-goal {𝓁}
+pktline-split_pkt-returns known =
+  let same : head_of known.args.bytes.now ≡ head_of4 known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value =
+    head_of_elements known.args.bytes.now known.element-bytes.value known.element-bytes-2.value known.element-bytes-3.value known.element-bytes-4.value
+      known.element-bytes.is known.element-bytes-2.is known.element-bytes-3.is known.element-bytes-4.is in
+  let decoded : head_of known.args.bytes.now ≡ Ok known.in_ok-h.field-0 =
+    grind (same, known.decode_head-h.ensures.value, known.in_ok-h.is) in
+  elim known.match-h.branch [
+    | inl way ↦
+      elim way.if-len-n.branch [
+        | inl w ↦ grind (decoded, way.in-HeadData.is, way.len-in-HeadData.ensures.value, w.if-len-n.is, w.value-is, way.value-is, known.if-len-lt4.is, known.len.ensures.value)
+        | inr w ↦ grind (decoded, way.in-HeadData.is, way.len-in-HeadData.ensures.value, w.if-len-n.is, w.value-is, way.value-is, known.if-len-lt4.is, known.len.ensures.value)
+      ]
+    | inr way ↦
+      elim way.in_default.is [
+        | inl a ↦ grind (decoded, a.is, way.value-is, known.if-len-lt4.is, known.len.ensures.value)
+        | inr r ↦
+          elim r [
+            | inl b ↦ grind (decoded, b.is, way.value-is, known.if-len-lt4.is, known.len.ensures.value)
+            | inr c ↦ grind (decoded, c.is, way.value-is, known.if-len-lt4.is, known.len.ensures.value)
+          ]
+      ]
+  ]
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, pack_of_write, pack_of_skip)

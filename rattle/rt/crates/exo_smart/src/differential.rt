@@ -1,0 +1,926 @@
+//! Differential tests: the native crate and its Rust-dialect twin,
+//! `//rust/crates/exo_smart`, give the same answers on the same inputs.
+//!
+//! The twin exports only its URL functions, `is_oid` and `Remote`, so pkt-lines, the
+//! side band and HTTP framing are compared through `Remote` over replayed connections:
+//! the same responses go to both clients, and the results, the errors (by `Debug`,
+//! which names the variant and its text), the pack bytes and the requests each client
+//! wrote must be equal. Besides fixed cases, a seeded generator makes a few thousand
+//! pkt-line streams: random markers, lengths, bands, payloads, cut ends and bad digits.
+//!
+//! In the Rust dialect, as the twin's tests are. Each function is `#[unconfined]`.
+
+#![dialect(Rust)]
+
+use crate::vectors::*;
+use std::cell::RefCell;
+use std::io::{Read, Write};
+use std::rc::Rc;
+
+#[unconfined]
+fn unhex(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let hi = (b[i] as char).to_digit(16).unwrap();
+        let lo = (b[i + 1] as char).to_digit(16).unwrap();
+        out.push((hi * 16 + lo) as u8);
+        i += 2;
+    }
+    out
+}
+
+/// One replayed connection: serves `response` in reads of at most `chunk` bytes and
+/// logs what the client writes.
+struct Stream {
+    response: Vec<u8>,
+    at: usize,
+    chunk: usize,
+    log: Rc<RefCell<Vec<u8>>>,
+}
+
+impl Read for Stream {
+    #[unconfined]
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = std::cmp::min(std::cmp::min(buf.len(), self.chunk), self.response.len() - self.at);
+        buf[..n].copy_from_slice(&self.response[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+impl Write for Stream {
+    #[unconfined]
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.log.borrow_mut().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    #[unconfined]
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serves one response per connection, in order, and logs every request.
+struct Replay {
+    responses: Vec<Vec<u8>>,
+    next: usize,
+    chunk: usize,
+    log: Rc<RefCell<Vec<u8>>>,
+}
+
+impl Replay {
+    #[unconfined]
+    fn new(responses: &[Vec<u8>], chunk: usize) -> Replay {
+        Replay {
+            responses: responses.to_vec(),
+            next: 0,
+            chunk,
+            log: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+
+    #[unconfined]
+    fn open(&mut self) -> Option<Stream> {
+        if self.next == self.responses.len() {
+            return None;
+        }
+        let response = self.responses[self.next].clone();
+        self.next += 1;
+        Some(Stream { response, at: 0, chunk: self.chunk, log: self.log.clone() })
+    }
+}
+
+impl crate::Connector for Replay {
+    type Stream = Stream;
+    #[unconfined]
+    fn connect(&mut self, _url: &crate::Url) -> Result<Stream, crate::FetchError> {
+        match self.open() {
+            Some(s) => Ok(s),
+            None => Err(crate::FetchError::Protocol("no more connections".to_string())),
+        }
+    }
+}
+
+impl exo_smart::Connector for Replay {
+    type Stream = Stream;
+    #[unconfined]
+    fn connect(&mut self, _url: &exo_smart::Url) -> Result<Stream, exo_smart::FetchError> {
+        match self.open() {
+            Some(s) => Ok(s),
+            None => Err(exo_smart::FetchError::Protocol("no more connections".to_string())),
+        }
+    }
+}
+
+/// What one session gave: each step's result in `Debug` text, the pack bytes, and every
+/// request written.
+#[derive(Debug, PartialEq)]
+struct Session {
+    steps: Vec<String>,
+    pack: Vec<u8>,
+    requests: Vec<u8>,
+}
+
+/// A remote's script: open `url`, then list refs under `prefixes`, then fetch `wants`
+/// with `haves` into a sink of at most `limit` bytes.
+#[derive(Clone)]
+struct Script {
+    url: String,
+    responses: Vec<Vec<u8>>,
+    prefixes: Option<Vec<String>>,
+    fetch: Option<(Vec<String>, Vec<String>, u64)>,
+}
+
+#[unconfined]
+fn ours(script: &Script, chunk: usize) -> Session {
+    let replay = Replay::new(&script.responses, chunk);
+    let log = replay.log.clone();
+    let mut steps = Vec::new();
+    let mut pack = Vec::new();
+    match crate::Remote::open(replay, &script.url) {
+        Err(e) => steps.push(format!("open: {e:?}")),
+        Ok(mut remote) => {
+            steps.push(format!("open: {:?} {:?}", remote.url(), remote.capabilities()));
+            if let Some(prefixes) = &script.prefixes {
+                let p: Vec<&str> = prefixes.iter().map(|s| s.as_str()).collect();
+                steps.push(format!("ls-refs: {:?}", remote.ls_refs(&p)));
+            }
+            if let Some((wants, haves, limit)) = &script.fetch {
+                steps.push(format!("fetch: {:?}", remote.fetch(wants, haves, &mut pack, *limit)));
+            }
+        }
+    }
+    let requests = log.borrow().clone();
+    Session { steps, pack, requests }
+}
+
+#[unconfined]
+fn theirs(script: &Script, chunk: usize) -> Session {
+    let replay = Replay::new(&script.responses, chunk);
+    let log = replay.log.clone();
+    let mut steps = Vec::new();
+    let mut pack = Vec::new();
+    match exo_smart::Remote::open(replay, &script.url) {
+        Err(e) => steps.push(format!("open: {e:?}")),
+        Ok(mut remote) => {
+            steps.push(format!("open: {:?} {:?}", remote.url(), remote.capabilities()));
+            if let Some(prefixes) = &script.prefixes {
+                let p: Vec<&str> = prefixes.iter().map(|s| s.as_str()).collect();
+                steps.push(format!("ls-refs: {:?}", remote.ls_refs(&p)));
+            }
+            if let Some((wants, haves, limit)) = &script.fetch {
+                steps.push(format!("fetch: {:?}", remote.fetch(wants, haves, &mut pack, *limit)));
+            }
+        }
+    }
+    let requests = log.borrow().clone();
+    Session { steps, pack, requests }
+}
+
+/// Both clients run `script` in whole reads and in reads of 7 and 1 bytes.
+#[unconfined]
+fn same(script: &Script) {
+    for chunk in [usize::MAX, 7, 1] {
+        let a = ours(script, chunk);
+        let b = theirs(script, chunk);
+        assert_eq!(a, b, "chunk {chunk}, responses {:?}", script.responses);
+    }
+}
+
+/// Both clients run `script` in whole reads only (for long generated cases).
+#[unconfined]
+fn same_once(script: &Script) {
+    let a = ours(script, usize::MAX);
+    let b = theirs(script, usize::MAX);
+    assert_eq!(a, b, "responses {:?}", script.responses);
+}
+
+const ADVERTISEMENT_HEAD: &[u8] =
+    b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\n\r\n";
+const RESULT_HEAD: &[u8] =
+    b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\n\r\n";
+const OK_ADVERTISEMENT: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\n\r\n000eversion 2\n000cls-refs\n000afetch\n0000";
+
+#[unconfined]
+fn joined(head: &[u8], body: &[u8]) -> Vec<u8> {
+    let mut out = head.to_vec();
+    out.extend_from_slice(body);
+    out
+}
+
+/// A script that reads `body` as an advertisement.
+#[unconfined]
+fn advertised(body: &[u8]) -> Script {
+    Script {
+        url: "https://h.test/a".to_string(),
+        responses: vec![joined(ADVERTISEMENT_HEAD, body)],
+        prefixes: None,
+        fetch: None,
+    }
+}
+
+/// A script that reads `body` as an ls-refs response.
+#[unconfined]
+fn listed(body: &[u8]) -> Script {
+    Script {
+        url: "https://h.test/a".to_string(),
+        responses: vec![OK_ADVERTISEMENT.to_vec(), joined(RESULT_HEAD, body)],
+        prefixes: Some(vec!["refs/heads/".to_string(), "refs/tags/".to_string()]),
+        fetch: None,
+    }
+}
+
+/// A script that reads `body` as a fetch response with a pack limit.
+#[unconfined]
+fn fetched(body: &[u8], limit: u64) -> Script {
+    Script {
+        url: "https://h.test/a".to_string(),
+        responses: vec![OK_ADVERTISEMENT.to_vec(), joined(RESULT_HEAD, body)],
+        prefixes: None,
+        fetch: Some((vec!["a".repeat(40)], vec!["b".repeat(40)], limit)),
+    }
+}
+
+#[unconfined]
+fn pkt(data: &[u8]) -> Vec<u8> {
+    crate::pktline::pkt(data)
+}
+
+#[unconfined]
+fn band(b: u8, data: &[u8]) -> Vec<u8> {
+    let mut d = vec![b];
+    d.extend_from_slice(data);
+    pkt(&d)
+}
+
+#[test]
+#[unconfined]
+fn urls_agree_with_the_twin() {
+    let texts = [
+        "https://github.com/bigthonk/exograph.git/",
+        "HTTP://x%40y:p%3Ass@[::1]:8080/r",
+        "https://token@10.0.0.1:443/a/b",
+        "ssh://git@github.com/a/b",
+        "git@github.com:a/b",
+        "git://h/a",
+        "file:///tmp/a",
+        "/tmp/a",
+        "ftp://h/a",
+        "https://github.com",
+        "https://github.com/",
+        "https:///a",
+        "https://h/a b",
+        "https://h/a\tb",
+        "https://h/a?x=1",
+        "https://h/a#f",
+        "https://h:0/a",
+        "https://h:+1/a",
+        "https://h:65536/a",
+        "https://h:65535/a",
+        "https://h:00080/a",
+        "https://h:/a",
+        "https://[::1/a",
+        "https://[::1]x/a",
+        "https://[::1]:x/a",
+        "https://a:b:c/a",
+        "https://u%zz@h/a",
+        "https://u%2@h/a",
+        "https://u%ff@h/a",
+        "https://u%C3%A9@h/a",
+        "https://h\\x/a",
+        "https://bad_host!/a",
+        "https://u:secret@h/a?q",
+        "https://u:p/ss@h/a?q",
+        "https://u:p/ss@h/a",
+        "https://h/a@b",
+        "not a url",
+        "u:secret@h:a/b",
+        "https:/\u{e9}x",
+        "http:/\u{e9}",
+        "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}",
+        "https://h/\u{e9}",
+        "https://\u{e9}/a",
+        "https://h.test/caf\u{e9}",
+        "https://GitHub.COM/a",
+        "https://a@b@c/d",
+        "https://u:@h/a",
+        "https://:p@h/a",
+        "http://h:80/a//",
+        "https://1.2.3.4:443/x",
+        "https://[2001:db8::1]/x",
+        "https://[2001:DB8::1]:8443/x",
+        "https://h.test/a/info/refs",
+        "",
+        "https://",
+        "http://",
+        "https:/",
+    ];
+    for text in texts {
+        let a = match crate::parse_url(text) {
+            Ok(u) => format!("{} {} {} {} {:?} {:?} {} {} {:?}", u.secure, u.host, u.port, u.path, u.user, u.password, u.display(), u.host_header(), u),
+            Err(e) => format!("{e:?}"),
+        };
+        let b = match exo_smart::parse_url(text) {
+            Ok(u) => format!("{} {} {} {} {:?} {:?} {} {} {:?}", u.secure, u.host, u.port, u.path, u.user, u.password, u.display(), u.host_header(), u),
+            Err(e) => format!("{e:?}"),
+        };
+        assert_eq!(a, b, "{text:?}");
+        assert_eq!(crate::redact(text), exo_smart::redact(text), "{text:?}");
+        assert_eq!(crate::is_oid(text), exo_smart::is_oid(text), "{text:?}");
+    }
+    for id in ["a".repeat(40), "A".repeat(40), "g".repeat(40), "0123456789abcdef0123456789abcdef01234567".to_string(), "a".repeat(39), "a".repeat(41)] {
+        assert_eq!(crate::is_oid(&id), exo_smart::is_oid(&id), "{id}");
+    }
+    assert_eq!(crate::USER_AGENT, exo_smart::USER_AGENT);
+    assert_eq!(crate::MAX_REFS, exo_smart::MAX_REFS);
+    assert_eq!(crate::MAX_REFS_BYTES, exo_smart::MAX_REFS_BYTES);
+    assert_eq!(crate::MAX_REDIRECTS, exo_smart::MAX_REDIRECTS);
+}
+
+#[test]
+#[unconfined]
+fn the_recorded_session_agrees_with_the_twin() {
+    let mut responses = Vec::new();
+    for (_, got) in EXCHANGES {
+        responses.push(unhex(got));
+    }
+    let refs: Vec<String> = vec![
+        "75be2b9e77c36e64386aeaedb344e00a5ee22bd7".to_string(),
+        "a63562bc898ae981f40c783702ec898a33daf19d".to_string(),
+        "5e450de17273bd32bd8bcf245c1128351d5808bd".to_string(),
+        "1850b3ceb49ef040c51ea3134d759cd46dfb07e5".to_string(),
+    ];
+    let pack_len = unhex(PACK).len() as u64;
+    for limit in [1u64 << 20, pack_len, pack_len - 1, 0] {
+        let script = Script {
+            url: format!("http://127.0.0.1:{PORT}/old.git"),
+            responses: responses[..4].to_vec(),
+            prefixes: Some(vec!["refs/heads/".to_string(), "refs/tags/".to_string(), "refs/notes/".to_string()]),
+            fetch: Some((refs.clone(), Vec::new(), limit)),
+        };
+        same(&script);
+    }
+    // The thin fetch, on its own connection after the advertisement.
+    let script = Script {
+        url: format!("http://127.0.0.1:{PORT}/repo.git"),
+        responses: vec![responses[1].clone(), responses[4].clone()],
+        prefixes: None,
+        fetch: Some((vec![refs[0].clone()], vec![HAVE.to_string()], 1 << 20)),
+    };
+    same(&script);
+    // Each recorded response cut at many places.
+    for which in 0..4 {
+        let full = &responses[which];
+        let mut cut = 0;
+        while cut < full.len() {
+            let mut rs = responses.clone();
+            rs[which] = full[..cut].to_vec();
+            let script = Script {
+                url: format!("http://127.0.0.1:{PORT}/old.git"),
+                responses: rs[..4].to_vec(),
+                prefixes: Some(vec!["refs/heads/".to_string()]),
+                fetch: Some((refs.clone(), Vec::new(), 1 << 20)),
+            };
+            same_once(&script);
+            cut += 1 + cut / 8;
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn pkt_lines_and_bands_agree_with_the_twin() {
+    let id = "1111111111111111111111111111111111111abc";
+    let advertisements: Vec<Vec<u8>> = vec![
+        b"".to_vec(),
+        b"0000".to_vec(),
+        b"001e# service=git-upload-pack\n0000000eversion 2\n000cls-refs\n000afetch\n0000".to_vec(),
+        b"001e# service=git-upload-pack\n000eversion 2\n".to_vec(),
+        b"000eversion 2\n0001".to_vec(),
+        b"000eversion 2\n0013ls-refs=unborn\n000afetch\n0000".to_vec(),
+        b"000eversion 2\n000cls-refs\n000afetch\n0017object-format=sha256\n0000".to_vec(),
+        b"000eversion 1\n0000".to_vec(),
+        b"0013ERR no such repo\n".to_vec(),
+        b"0003".to_vec(),
+        b"fff1".to_vec(),
+        b"00g5a".to_vec(),
+        b"000".to_vec(),
+        b"0008abc".to_vec(),
+        b"000EVERSION 2\n".to_vec(),
+        b"000Eversion 2\n000Cls-refs\n000Afetch\n0000".to_vec(),
+        b"000eversion 2\n0002".to_vec(),
+        b"0006\xff\n".to_vec(),
+    ];
+    for body in &advertisements {
+        same(&advertised(body));
+    }
+    let mut ls = Vec::new();
+    ls.extend(pkt(b"unborn HEAD symref-target:refs/heads/main\n"));
+    ls.extend(pkt(format!("{id} refs/tags/t peeled:{}\n", "2".repeat(40)).as_bytes()));
+    ls.extend_from_slice(b"0000");
+    let listings: Vec<Vec<u8>> = vec![
+        ls.clone(),
+        ls[..ls.len() - 1].to_vec(),
+        b"0001".to_vec(),
+        b"0000".to_vec(),
+        [pkt(format!("{} refs/heads/a", &id[..39]).as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(format!("{id} refs/heads/\x01").as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(format!("{id} refs/tags/t peeled:xyz").as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(format!("{id} {}", "r".repeat(4097)).as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(format!("{id} {}", "r".repeat(4096)).as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(format!("{id} HEAD symref-target:").as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(format!("{id} HEAD symref-target:a symref-target:b x:y").as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(b"ERR stop\n"), b"0000".to_vec()].concat(),
+        [pkt(format!("{id}").as_bytes()), b"0000".to_vec()].concat(),
+        [pkt(format!("{id}  refs/heads/a").as_bytes()), b"0000".to_vec()].concat(),
+    ];
+    for body in &listings {
+        same(&listed(body));
+    }
+    let mut good = pkt(b"acknowledgments\n");
+    good.extend(pkt(b"ready\n"));
+    good.extend_from_slice(b"0001");
+    good.extend(pkt(b"packfile\n"));
+    good.extend(band(2, b"Counting objects\r"));
+    good.extend(band(1, b"PACK"));
+    good.extend(band(1, b""));
+    good.extend(band(1, b"rest"));
+    good.extend_from_slice(b"0000");
+    let fetches: Vec<Vec<u8>> = vec![
+        good.clone(),
+        [pkt(b"packfile\n"), band(3, b"pack-objects died\n  \t")].concat(),
+        [pkt(b"packfile\n"), band(3, b"\xff\xfe bad utf-8")].concat(),
+        [pkt(b"packfile\n"), band(3, b"")].concat(),
+        [pkt(b"surprise\n"), b"0001".to_vec()].concat(),
+        [pkt(b"packfile\n"), band(4, b"x"), b"0000".to_vec()].concat(),
+        [pkt(b"packfile\n"), band(0, b"x"), b"0000".to_vec()].concat(),
+        [pkt(b"packfile\n"), pkt(b""), b"0000".to_vec()].concat(),
+        [pkt(b"packfile\n"), band(1, b"PACK")].concat(),
+        [pkt(b"packfile\n"), band(1, b"PACK"), b"0001".to_vec()].concat(),
+        [pkt(b"packfile\n"), band(1, b"PACK"), b"0002".to_vec()].concat(),
+        [pkt(b"acknowledgments\n"), b"0000".to_vec()].concat(),
+        [pkt(b"acknowledgments\n"), b"0002".to_vec()].concat(),
+        [pkt(b"shallow-info\n"), pkt(b"x\n"), b"0001".to_vec(), pkt(b"wanted-refs\n"), b"0001".to_vec(), pkt(b"packfile-uris\n"), b"0001".to_vec(), pkt(b"packfile\n"), band(1, b"P"), b"0000".to_vec()].concat(),
+        [pkt(b"acknowledgments\n"), pkt(b"ERR nope\n")].concat(),
+        b"0000".to_vec(),
+        b"0001".to_vec(),
+        b"".to_vec(),
+        [pkt(b"packfile"), b"0000".to_vec()].concat(),
+    ];
+    for body in &fetches {
+        for limit in [0u64, 3, 4, 8, 9, 100] {
+            same(&fetched(body, limit));
+        }
+    }
+}
+
+/// A small seeded generator (xorshift), so the corpus is the same on every run.
+struct Rng(u64);
+
+impl Rng {
+    #[unconfined]
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    #[unconfined]
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// One random pkt-line stream: sections, then packfile lines of random bands and
+/// lengths, sometimes a bad length, a marker in the wrong place, or a cut end.
+#[unconfined]
+fn random_fetch(rng: &mut Rng) -> Vec<u8> {
+    let mut out = Vec::new();
+    let sections = rng.below(3);
+    for _ in 0..sections {
+        let names: [&[u8]; 5] = [b"acknowledgments\n", b"shallow-info\n", b"wanted-refs\n", b"packfile-uris\n", b"bogus\n"];
+        out.extend(pkt(names[rng.below(5) as usize]));
+        for _ in 0..rng.below(3) {
+            out.extend(pkt(b"NAK\n"));
+        }
+        out.extend_from_slice(if rng.below(10) == 0 { b"0000" } else { b"0001" });
+    }
+    out.extend(pkt(if rng.below(20) == 0 { b"packfil\n" } else { b"packfile\n" }));
+    let lines = rng.below(12);
+    for _ in 0..lines {
+        let kind = rng.below(40);
+        if kind == 0 {
+            out.extend_from_slice(b"0001");
+        } else if kind == 1 {
+            out.extend_from_slice(b"0002");
+        } else if kind == 2 {
+            out.extend_from_slice(b"0003");
+        } else if kind == 3 {
+            out.extend_from_slice(b"00x4");
+        } else if kind == 4 {
+            out.extend_from_slice(b"fff1");
+        } else if kind == 5 {
+            out.extend(pkt(b""));
+        } else {
+            let b = match rng.below(10) {
+                0 => 2,
+                1 => 3,
+                2 => rng.below(256) as u8,
+                _ => 1,
+            };
+            let cap = if rng.below(30) == 0 { 2000 } else { 9 };
+            let len = rng.below(cap) as usize;
+            let mut payload = Vec::new();
+            for _ in 0..len {
+                payload.push(rng.below(256) as u8);
+            }
+            out.extend(band(b, &payload));
+        }
+    }
+    if rng.below(4) != 0 {
+        out.extend_from_slice(b"0000");
+    }
+    if rng.below(5) == 0 && !out.is_empty() {
+        let cut = rng.below(out.len() as u64) as usize;
+        out.truncate(cut);
+    }
+    if rng.below(8) == 0 && !out.is_empty() {
+        let at = rng.below(out.len() as u64) as usize;
+        out[at] = rng.below(256) as u8;
+    }
+    out
+}
+
+#[test]
+#[unconfined]
+fn random_pkt_streams_agree_with_the_twin() {
+    let mut rng = Rng(0x9e3779b97f4a7c15);
+    for i in 0..3000 {
+        let body = random_fetch(&mut rng);
+        let limit = rng.below(40);
+        if i % 10 == 0 {
+            // Every tenth also in reads of 7 and 1 bytes.
+            same(&fetched(&body, limit));
+            same(&listed(&body));
+            same(&advertised(&body));
+        } else {
+            same_once(&fetched(&body, limit));
+            same_once(&listed(&body));
+            same_once(&advertised(&body));
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn http_framing_agrees_with_the_twin() {
+    let body = b"000eversion 2\n000cls-refs\n000afetch\n0000";
+    let heads: Vec<Vec<u8>> = vec![
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 41\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 40\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 99\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 41\r\nContent-Length: 41\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 41\r\nContent-Length: 42\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: +41\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 99999999999999999999999\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: \r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nTransfer-Encoding: gzip, chunked\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Encoding: gzip\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Encoding: IDENTITY\r\n\r\n".to_vec(),
+        b"HTTP/1.0 200 OK\r\ncontent-type: Application/X-Git-Upload-Pack-Advertisement ; charset=utf-8\r\n\r\n".to_vec(),
+        b"HTTP/2 200 OK\r\n\r\n".to_vec(),
+        b"HTTP/1.1 20 OK\r\n\r\n".to_vec(),
+        b"HTTP/1.1 2x0 OK\r\n\r\n".to_vec(),
+        b"HTTP/1.1 099 Low\r\n\r\n".to_vec(),
+        b"HTTP/1.1 600 High\r\n\r\n".to_vec(),
+        b"HTTP/1.1 +20 OK\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200\r\nContent-Type: application/x-git-upload-pack-advertisement\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nX: y\r\n folded\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nno colon\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nBad Name: x\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\n: x\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nX: a\x01b\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nX: \xff\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: \t application/x-git-upload-pack-advertisement \t\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n".to_vec(),
+        b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_vec(),
+        b"HTTP/1.1 403 Forbidden\r\n\r\n".to_vec(),
+        b"HTTP/1.1 404 Not Found\r\n\r\n".to_vec(),
+        b"HTTP/1.1 500 Oops\r\n\r\n".to_vec(),
+        b"HTTP/1.1 301 Moved\r\n\r\n".to_vec(),
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n".to_vec(),
+    ];
+    for head in &heads {
+        let mut r = head.clone();
+        r.extend_from_slice(body);
+        let script = Script { url: "https://u:p@h.test/a".to_string(), responses: vec![r], prefixes: None, fetch: None };
+        same(&script);
+    }
+    // Chunked bodies: sizes, extensions, trailers, bad CRLFs.
+    let chunked = |chunks: &[u8]| {
+        let mut r = b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: 3\r\nTransfer-Encoding: Chunked\r\n\r\n".to_vec();
+        r.extend_from_slice(chunks);
+        Script { url: "https://h.test/a".to_string(), responses: vec![r], prefixes: None, fetch: None }
+    };
+    let bodies: Vec<Vec<u8>> = vec![
+        b"29\r\n000eversion 2\n000cls-refs\n000afetch\n0000\r\n0\r\n\r\n".to_vec(),
+        b"e;a=b\r\n000eversion 2\n\r\n1B\r\n000cls-refs\n000afetch\n0000\r\n0\r\nT: v\r\n\r\n".to_vec(),
+        b"29\r\n000eversion 2\n000cls-refs\n000afetch\n0000X\r\n0\r\n\r\n".to_vec(),
+        b"29\n000eversion 2\n000cls-refs\n000afetch\n0000\r\n0\r\n\r\n".to_vec(),
+        b"zz\r\n".to_vec(),
+        b"1000000000000000\r\n".to_vec(),
+        b"\r\n".to_vec(),
+        b"5\r\n000ev".to_vec(),
+        b"29\r\n000eversion 2\n000cls-refs\n000afetch\n0000\r\n0\r\n".to_vec(),
+        b"0\r\n\r\n".to_vec(),
+    ];
+    for b in &bodies {
+        same(&chunked(b));
+    }
+    let mut many = b"0\r\n".to_vec();
+    for _ in 0..129 {
+        many.extend_from_slice(b"T: v\r\n");
+    }
+    many.extend_from_slice(b"\r\n");
+    same(&chunked(&many));
+    let mut ext = b"1;".to_vec();
+    ext.extend_from_slice(&[b'e'; 4095]);
+    ext.extend_from_slice(b"\r\na\r\n0\r\n\r\n");
+    same(&chunked(&ext));
+    // Long heads and many headers.
+    for len in [64 * 1024 - 10, 64 * 1024, 64 * 1024 + 1, 64 * 1024 + 100, 70_000] {
+        let mut h = b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nX: ".to_vec();
+        h.resize(len - 4, b'a');
+        h.extend_from_slice(b"\r\n\r\n");
+        h.extend_from_slice(body);
+        same_once(&Script { url: "https://h.test/a".to_string(), responses: vec![h], prefixes: None, fetch: None });
+    }
+    for n in [127, 128, 129] {
+        let mut h = b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\n".to_vec();
+        for _ in 0..n - 1 {
+            h.extend_from_slice(b"X: y\r\n");
+        }
+        h.extend_from_slice(b"\r\n");
+        h.extend_from_slice(body);
+        same_once(&Script { url: "https://h.test/a".to_string(), responses: vec![h], prefixes: None, fetch: None });
+    }
+}
+
+#[test]
+#[unconfined]
+fn redirects_and_requests_agree_with_the_twin() {
+    let redirect = |code: &str, location: &str| {
+        format!("HTTP/1.1 {code} Moved\r\nLocation: {location}\r\n\r\n").into_bytes()
+    };
+    let froms = ["https://u:p@h.test/a", "http://u:p@h.test/a", "http://u:p@h.test:8080/a", "https://h.test/a/b"];
+    let locations = [
+        "/b/info/refs?service=git-upload-pack",
+        "https://h.test/c/info/refs?service=git-upload-pack",
+        "https://H.TEST/c/info/refs?service=git-upload-pack",
+        "https://other.test/d/info/refs?service=git-upload-pack",
+        "https://x:y@other.test/d/info/refs?service=git-upload-pack",
+        "https://h.test:8443/e/info/refs?service=git-upload-pack",
+        "http://h.test/a/info/refs?service=git-upload-pack",
+        "https://h.test/login",
+        "/info/refs?service=git-upload-pack",
+        "/a b/info/refs?service=git-upload-pack",
+        "ssh://h.test/a/info/refs?service=git-upload-pack",
+        "https://h.test/a/info/refs?service=git-receive-pack",
+        "info/refs?service=git-upload-pack",
+        "../../b/info/refs?service=git-upload-pack",
+        "x.git/info/refs?service=git-upload-pack",
+        "./../../c/./info/refs?service=git-upload-pack",
+        "//other.test/d/info/refs?service=git-upload-pack",
+        "https://h.test/not-a-repoinfo/refs?service=git-upload-pack",
+        "../../info/refs?service=git-upload-pack",
+        "/b/info/refs?service=git-upload-pack&x=1",
+        "/b/info/refs?service=git-upload-pack#f",
+        "/b/../../c/./d/..//info/refs?service=git-upload-pack",
+        "/b/./info/refs?service=git-upload-pack",
+        "\u{e9}\u{e9}\u{e9}\u{e9}",
+        "https:/\u{e9}x/info/refs?service=git-upload-pack",
+        "/\u{e9}/info/refs?service=git-upload-pack",
+        "a/b://c/info/refs?service=git-upload-pack",
+        "https://h.test:443/f/info/refs?service=git-upload-pack",
+    ];
+    for from in froms {
+        for location in locations {
+            for code in ["301", "302", "303", "307", "308"] {
+                let script = Script {
+                    url: from.to_string(),
+                    responses: vec![redirect(code, location), OK_ADVERTISEMENT.to_vec(), joined(RESULT_HEAD, b"0000")],
+                    prefixes: Some(vec!["refs/heads/".to_string()]),
+                    fetch: None,
+                };
+                same_once(&script);
+            }
+        }
+    }
+    // Five redirects are followed, six are not; a redirect without a Location.
+    for n in [5, 6] {
+        let mut rs = vec![redirect("302", "/b/info/refs?service=git-upload-pack"); n];
+        rs.push(OK_ADVERTISEMENT.to_vec());
+        same(&Script { url: "https://h.test/a".to_string(), responses: rs, prefixes: None, fetch: None });
+    }
+    same(&Script { url: "https://h.test/a".to_string(), responses: vec![b"HTTP/1.1 301 Moved\r\n\r\n".to_vec()], prefixes: None, fetch: None });
+    // The requests both write: prefixes, wants and haves, object-format and unborn.
+    let full = b"HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\n\r\n000eversion 2\n0013ls-refs=unborn\n000afetch\n0017object-format=sha1\n0000".to_vec();
+    let long = "r".repeat(crate::MAX_PREFIX);
+    let too_long = "r".repeat(crate::MAX_PREFIX + 1);
+    let prefix_lists: Vec<Vec<String>> = vec![
+        vec![],
+        vec!["refs/heads/".to_string(), "refs/tags/".to_string()],
+        vec![long.clone()],
+        vec![too_long],
+        vec!["refs/heads/\nfetch".to_string()],
+        vec!["".to_string()],
+        vec!["a b".to_string()],
+    ];
+    for advertisement in [OK_ADVERTISEMENT.to_vec(), full.clone()] {
+        for prefixes in &prefix_lists {
+            same(&Script {
+                url: "https://u%20s:p%40ss@example.test:8443/r.git".to_string(),
+                responses: vec![advertisement.clone(), joined(RESULT_HEAD, b"0000")],
+                prefixes: Some(prefixes.clone()),
+                fetch: None,
+            });
+        }
+        let wants_lists: Vec<(Vec<String>, Vec<String>)> = vec![
+            (vec![], vec![]),
+            (vec!["a".repeat(40)], vec![]),
+            (vec!["a".repeat(40), "b".repeat(40)], vec!["c".repeat(40)]),
+            (vec!["HEAD".to_string()], vec![]),
+            (vec!["a".repeat(40)], vec!["A".repeat(40)]),
+        ];
+        for (wants, haves) in &wants_lists {
+            same(&Script {
+                url: "https://token@example.test/r".to_string(),
+                responses: vec![advertisement.clone(), joined(RESULT_HEAD, b"000dpackfile\n0000")],
+                prefixes: None,
+                fetch: Some((wants.clone(), haves.clone(), 10)),
+            });
+        }
+    }
+    // Command responses of the wrong status or type.
+    for response in [
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n0000".to_vec(),
+        b"HTTP/1.1 403 Forbidden\r\n\r\n".to_vec(),
+        b"HTTP/1.1 404 Not Found\r\n\r\n".to_vec(),
+        b"HTTP/1.1 401 Unauthorized\r\n\r\n".to_vec(),
+    ] {
+        for url in ["https://h.test/a", "https://ghp_token@h.test/a"] {
+            same(&Script {
+                url: url.to_string(),
+                responses: vec![OK_ADVERTISEMENT.to_vec(), response.clone()],
+                prefixes: Some(vec![]),
+                fetch: Some((vec!["a".repeat(40)], vec![], 10)),
+            });
+        }
+    }
+}
+
+#[test]
+#[unconfined]
+fn limits_at_their_edges_agree_with_the_twin() {
+    // 1000 capability lines are read, 1001 are not; the flush is not one of them.
+    for n in [999, 1000, 1001] {
+        let mut body = pkt(b"version 2\n");
+        body.extend(pkt(b"ls-refs\n"));
+        body.extend(pkt(b"fetch\n"));
+        for _ in 0..n - 2 {
+            body.extend(pkt(b"x\n"));
+        }
+        body.extend_from_slice(b"0000");
+        same_once(&advertised(&body));
+    }
+    // Lines without pack data: progress, empty band-1 lines, and section lines.
+    for n in [999_998, 999_999, 1_000_000] {
+        for filler in [band(2, b"."), band(1, b"")] {
+            let mut body = pkt(b"packfile\n");
+            for _ in 0..n {
+                body.extend_from_slice(&filler);
+            }
+            body.extend(band(1, b"PACK"));
+            body.extend_from_slice(b"0000");
+            same_once(&fetched(&body, 100));
+        }
+        let mut body = pkt(b"acknowledgments\n");
+        let nak = pkt(b"NAK\n");
+        for _ in 0..n {
+            body.extend_from_slice(&nak);
+        }
+        body.extend_from_slice(b"0001");
+        body.extend(pkt(b"packfile\n"));
+        body.extend(band(1, b"PACK"));
+        body.extend_from_slice(b"0000");
+        same_once(&fetched(&body, 100));
+    }
+    // The longest pkt-line, and one byte more.
+    for len in [65516usize, 65517] {
+        let mut data = vec![1u8];
+        data.resize(len, b'x');
+        let n = len + 4;
+        let mut body = pkt(b"packfile\n");
+        body.extend_from_slice(format!("{:04x}", n).as_bytes());
+        body.extend_from_slice(&data);
+        body.extend_from_slice(b"0000");
+        same_once(&fetched(&body, 1 << 20));
+    }
+}
+
+/// A loopback server that answers each connection with the next of `responses`, after
+/// reading the whole request, and logs the requests.
+#[unconfined]
+fn serve(responses: Vec<Vec<u8>>) -> (u16, std::thread::JoinHandle<Vec<Vec<u8>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let mut requests = Vec::new();
+        for response in responses {
+            let (mut conn, _) = match listener.accept() {
+                Ok(c) => c,
+                Err(_) => break,
+            };
+            let mut got = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text[..end]
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("Content-Length: "))
+                        .next()
+                        .map(|v| v.parse::<usize>().unwrap())
+                        .unwrap_or(0);
+                    if got.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                match conn.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            requests.push(got);
+            let _ = conn.write_all(&response);
+            let _ = conn.shutdown(std::net::Shutdown::Write);
+        }
+        requests
+    });
+    (port, server)
+}
+
+#[test]
+#[unconfined]
+fn net_connections_agree_with_the_twin() {
+    let mut responses = Vec::new();
+    for (_, got) in EXCHANGES {
+        responses.push(unhex(got));
+    }
+    let wants: Vec<String> = vec!["75be2b9e77c36e64386aeaedb344e00a5ee22bd7".to_string()];
+    let mut sessions = Vec::new();
+    for which in 0..2 {
+        // The redirect, the advertisement, ls-refs, and the fetch with a have.
+        let served = vec![responses[0].clone(), responses[1].clone(), responses[2].clone(), responses[4].clone()];
+        let (port, server) = serve(served);
+        let url = format!("http://127.0.0.1:{port}/old.git");
+        let timeout = std::time::Duration::from_secs(10);
+        let mut steps = Vec::new();
+        let mut pack = Vec::new();
+        if which == 0 {
+            let connector = crate::NetConnector { store: exo_tls::exo_trust::TrustStore::default(), timeout, limit: timeout };
+            match crate::Remote::open(connector, &url) {
+                Err(e) => steps.push(format!("open: {e:?}")),
+                Ok(mut remote) => {
+                    steps.push(format!("open: {:?}", remote.capabilities()));
+                    steps.push(format!("ls-refs: {:?}", remote.ls_refs(&["refs/heads/", "refs/tags/", "refs/notes/"])));
+                    steps.push(format!("fetch: {:?}", remote.fetch(&wants, &[HAVE.to_string()], &mut pack, 1 << 20)));
+                }
+            }
+        } else {
+            let connector = exo_smart::NetConnector { store: exo_tls::exo_trust::TrustStore::default(), timeout, limit: timeout };
+            match exo_smart::Remote::open(connector, &url) {
+                Err(e) => steps.push(format!("open: {e:?}")),
+                Ok(mut remote) => {
+                    steps.push(format!("open: {:?}", remote.capabilities()));
+                    steps.push(format!("ls-refs: {:?}", remote.ls_refs(&["refs/heads/", "refs/tags/", "refs/notes/"])));
+                    steps.push(format!("fetch: {:?}", remote.fetch(&wants, &[HAVE.to_string()], &mut pack, 1 << 20)));
+                }
+            }
+        }
+        let requests = server.join().unwrap();
+        // The port is in each Host header; take it out before comparing.
+        let requests: Vec<String> = requests
+            .iter()
+            .map(|r| String::from_utf8_lossy(r).replace(&format!(":{port}"), ":PORT"))
+            .collect();
+        sessions.push((steps, pack, requests));
+    }
+    assert!(sessions[0].0.iter().all(|s| !s.contains("Err")), "{:?}", sessions[0].0);
+    assert_eq!(sessions[0].1, unhex(THIN));
+    assert_eq!(sessions[0], sessions[1]);
+}

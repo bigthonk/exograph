@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_smart_rt.crate.given use
+    sideband-demux-given, http-base64-given, http-find-given, url-parse_port-given,
+    protocol-ls_refs_response_within-given, protocol-fetch_response-given
+from Rattle.exo_smart_rt.specs use pack_of
+from Rattle.std.contracts use string-String-read-Hidden
+from RattleGenerated.Prelude use length, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌
+
+-- The pack so far, and what the lines left will add, is the whole pack.
+abbrev pub sideband-demux {𝓁} : sideband-demux-given {𝓁, _}
+sideband-demux = record {
+  loop-line = λ now.
+      (now.out ++ pack_of now.line-iterator ≡ pack_of now.lines.now)
+      × (length now.out ≡ now.state.written)
+      × (now.state.written ≤ now.args.limit)
+      × (now.state.limit ≡ now.args.limit)
+      × (now.state.other_lines ≤ 1000000);
+}
+
+abbrev pub http-base64 {𝓁} : http-base64-given {𝓁, _}
+http-base64 = record {
+  groups = λ now. now.i ≤ length now.bytes.now + 2;
+  groups-measure = λ now. length now.bytes - now.i;
+}
+
+abbrev pub http-find {𝓁} : http-find-given {𝓁, _}
+http-find = record {
+  at = λ now. now.i ≤ length now.haystack.now + 1;
+  at-measure = λ now. length now.haystack + 1 - now.i;
+}
+
+abbrev pub url-parse_port {𝓁} : url-parse_port-given {𝓁, _}
+url-parse_port = record {
+  loop-c = λ now. now.n ≤ 65535;
+}
+
+abbrev pub protocol-ls_refs_response_within {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-ls_refs_response_within-given {𝓁, _} generics
+protocol-ls_refs_response_within _ = record {
+  loop-r = λ now. length now.refs ≤ now.args.max_refs;
+  loop-attr = λ now. ⊤;
+}
+
+-- Lines without pack data stay within the bound, and the pack within its limit.
+abbrev pub protocol-fetch_response {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-fetch_response-given {𝓁, _} generics
+protocol-fetch_response _ = record {
+  sections = λ now. now.other_lines ≤ 1000000;
+  section = λ now. now.other_lines ≤ 1000001;
+  pack = λ now. (now.demux.written ≤ now.args.limit) × (now.demux.limit ≡ now.args.limit);
+}

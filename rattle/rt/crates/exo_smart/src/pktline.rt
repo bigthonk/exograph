@@ -1,0 +1,269 @@
+//! pkt-lines (git's gitprotocol-common): a 4-digit hex length that counts itself, then
+//! the data. 0000 is a flush, 0001 a delimiter and 0002 the end of a response.
+//!
+//! `decode_head` and `split_pkt` are total and read nothing outside their input.
+//! `PktReader` reads exactly the four length bytes and then the data that they announce,
+//! so a line never holds more than `MAX_DATA` bytes.
+
+use crate::FetchError;
+use std::io::{ErrorKind, Read};
+
+/// Most bytes in one pkt-line, its length included (LARGE_PACKET_MAX).
+pub const MAX_PKT: usize = 65520;
+/// Most data bytes in one pkt-line.
+pub const MAX_DATA: usize = 65516;
+
+pub const FLUSH: &[u8] = b"0000";
+pub const DELIM: &[u8] = b"0001";
+
+/// One pkt-line read.
+#[derive(Debug, PartialEq, Eq, Drop)]
+pub enum Pkt {
+    Data(Vec<u8>),
+    Flush,
+    Delim,
+    ResponseEnd,
+}
+
+/// What four length bytes announce.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Head {
+    HeadFlush,
+    HeadDelim,
+    HeadEnd,
+    /// This many data bytes follow, at most `MAX_DATA`.
+    HeadData(usize),
+}
+
+/// Why four length bytes are refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum HeadError {
+    NotHex,
+    LengthThree,
+    TooLong,
+}
+
+/// The value of one hex digit, either case.
+#[total]
+pub fn hex_digit(c: u8) -> Option<usize>
+    ensures value { result ≡ specs.hex_value c }
+    ensures small { (d : ℕ) → result ≡ Some d → d < 16 }
+{
+    if c >= b'0' && c <= b'9' {
+        Some((c - b'0') as usize)
+    } else if c >= b'a' && c <= b'f' {
+        Some((c - b'a') as usize + 10)
+    } else if c >= b'A' && c <= b'F' {
+        Some((c - b'A') as usize + 10)
+    } else {
+        None
+    }
+}
+
+/// Reads a pkt-line's four length bytes, the first the most significant digit.
+#[total]
+pub fn decode_head(d0: u8, d1: u8, d2: u8, d3: u8) -> Result<Head, HeadError>
+    ensures value { result ≡ specs.head_of4 d0 d1 d2 d3 }
+    ensures bounded { (n : ℕ) → result ≡ Ok (types.HeadData n) → n ≤ 65516 }
+{
+    let a = hex_digit(d0);
+    let b = hex_digit(d1);
+    let c = hex_digit(d2);
+    let d = hex_digit(d3);
+    let n = match (a, b, c, d) {
+        (Some(a), Some(b), Some(c), Some(d)) => a * 4096 + b * 256 + c * 16 + d,
+        _ => return Err(HeadError::NotHex),
+    };
+    match n {
+        0 => Ok(Head::HeadFlush),
+        1 => Ok(Head::HeadDelim),
+        2 => Ok(Head::HeadEnd),
+        3 => Err(HeadError::LengthThree),
+        _ => {
+            if n > MAX_PKT {
+                Err(HeadError::TooLong)
+            } else {
+                Ok(Head::HeadData(n - 4))
+            }
+        }
+    }
+}
+
+/// The message for a refused length, as the Rust twin words it.
+#[total]
+fn head_message(e: HeadError) -> &'static str {
+    match e {
+        HeadError::NotHex => "a pkt-line length is not hex",
+        HeadError::LengthThree => "a pkt-line length of 3",
+        HeadError::TooLong => "a pkt-line is too long",
+    }
+}
+
+/// One pkt-line at the start of `bytes`, from memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Drop)]
+pub enum Split {
+    /// `bytes` holds no whole pkt-line yet.
+    Short,
+    /// A pkt-line of `used` bytes: its head, and for data its `used - 4` data bytes.
+    Line { head: Head, used: usize },
+}
+
+/// Splits the first pkt-line off `bytes`: total, never past the end, and exactly the
+/// spec `split_of`: fewer than four bytes or a data line not all there is `Short`, a
+/// refused length is its error, and otherwise the line's head and length.
+#[total]
+pub fn split_pkt(bytes: &[u8]) -> Result<Split, HeadError>
+    ensures value { result ≡ specs.split_of bytes.now }
+    ensures within {
+        (head : types.pktline-Head) (used : ℕ) → result ≡ Ok (types.Line head used)
+            → (4 ≤ used) × (used ≤ length bytes.now)
+    }
+    ensures data_len {
+        (head : types.pktline-Head) (used n : ℕ) → result ≡ Ok (types.Line head used)
+            → head ≡ types.HeadData n → (used ≡ n + 4) × (n ≤ 65516)
+    }
+{
+    if bytes.len() < 4 {
+        return Ok(Split::Short);
+    }
+    let h = decode_head(bytes[0], bytes[1], bytes[2], bytes[3])?;
+    match h {
+        Head::HeadData(n) => {
+            if bytes.len() - 4 < n {
+                Ok(Split::Short)
+            } else {
+                Ok(Split::Line { head: h, used: n + 4 })
+            }
+        }
+        _ => Ok(Split::Line { head: h, used: 4 }),
+    }
+}
+
+/// Reads pkt-lines from a stream.
+#[derive(Drop)]
+pub struct PktReader<R: Read + Drop> {
+    inner: R,
+}
+
+#[total]
+fn protocol(why: &str) -> FetchError {
+    FetchError::Protocol(why.to_string())
+}
+
+impl<R: Read + Drop> PktReader<R> {
+    #[total]
+    pub fn new(inner: R) -> PktReader<R> {
+        PktReader { inner }
+    }
+
+    /// Fills `buf` from the stream. A reader that claims more bytes than it was lent
+    /// is an error here (the twin would panic on the slice).
+    fn fill(&mut self, buf: &mut [u8]) -> Result<(), FetchError> {
+        let mut got: usize = 0;
+        while got < buf.len() {
+            let room = buf.len() - got;
+            match self.inner.read(&mut buf[got..]) {
+                Ok(0) => return Err(protocol("the response ended inside a pkt-line")),
+                Ok(n) => {
+                    if n > room {
+                        return Err(protocol("a reader returned more bytes than it was lent"));
+                    }
+                    got += n;
+                }
+                Err(e) => {
+                    if e.kind() != ErrorKind::Interrupted {
+                        return Err(FetchError::Io(e));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The next pkt-line. A clean end of the stream before one is `Ok(None)`.
+    pub fn next(&mut self) -> Result<Option<Pkt>, FetchError>
+        ensures bounded { (d : List ℕ) → result ≡ Ok (Some (types.Data d)) → length d ≤ 65516 }
+    {
+        let mut head = [0u8; 4];
+        loop {
+            match self.inner.read(&mut head[..1]) {
+                Ok(0) => return Ok(None),
+                Ok(_) => break,
+                Err(e) => {
+                    if e.kind() != ErrorKind::Interrupted {
+                        return Err(FetchError::Io(e));
+                    }
+                }
+            }
+        }
+        self.fill(&mut head[1..])?;
+        let h = match decode_head(head[0], head[1], head[2], head[3]) {
+            Ok(h) => h,
+            Err(e) => return Err(protocol(head_message(e))),
+        };
+        match h {
+            Head::HeadFlush => Ok(Some(Pkt::Flush)),
+            Head::HeadDelim => Ok(Some(Pkt::Delim)),
+            Head::HeadEnd => Ok(Some(Pkt::ResponseEnd)),
+            Head::HeadData(n) => {
+                let mut data = vec![0u8; n];
+                self.fill(&mut data)?;
+                Ok(Some(Pkt::Data(data)))
+            }
+        }
+    }
+
+    /// The next pkt-line, which must be there.
+    pub fn expect(&mut self) -> Result<Pkt, FetchError>
+        ensures bounded { (d : List ℕ) → result ≡ Ok (types.Data d) → length d ≤ 65516 }
+    {
+        match self.next()? {
+            Some(p) => Ok(p),
+            None => Err(protocol("the response ended early")),
+        }
+    }
+}
+
+/// `bytes` as a pkt-line: four hex digits of `bytes.len() + 4`, then `bytes`. Callers
+/// keep `bytes` within `MAX_DATA` (the twin would write a fifth digit past it; this
+/// keeps the low four, and no caller gets there).
+#[total]
+pub fn pkt(bytes: &[u8]) -> Vec<u8>
+    ensures { length result ≡ length bytes.now + 4 }
+{
+    let n = bytes.len() + 4;
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Vec::with_capacity(n);
+    out.push(DIGITS[(n >> 12) & 15]);
+    out.push(DIGITS[(n >> 8) & 15]);
+    out.push(DIGITS[(n >> 4) & 15]);
+    out.push(DIGITS[n & 15]);
+    out.extend_from_slice(bytes);
+    out
+}
+
+/// `text` and a newline, as a pkt-line. Callers keep `text` under `MAX_DATA` bytes.
+#[total]
+pub fn pkt_line(text: &str) -> Vec<u8>
+{
+    let mut data = text.as_bytes().to_vec();
+    data.push(b'\n');
+    pkt(&data)
+}
+
+/// A data line without its trailing newline, as text. An `ERR` line from the server is
+/// its error.
+pub fn text(data: &[u8]) -> Result<&str, FetchError> {
+    let line = match data.strip_suffix(b"\n") {
+        Some(l) => l,
+        None => data,
+    };
+    let line = match std::str::from_utf8(line) {
+        Ok(s) => s,
+        Err(_) => return Err(protocol("a pkt-line is not UTF-8")),
+    };
+    if let Some(message) = line.strip_prefix("ERR ") {
+        return Err(FetchError::Remote(message.to_string()));
+    }
+    Ok(line)
+}
