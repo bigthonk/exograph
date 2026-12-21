@@ -307,9 +307,11 @@ The pipeline:
   - `exo_syntax_rt::normalized_route` has no contract. `RepoFacts::from_inputs` stores
     its result with each client URL, and the spec of `derive` takes that stored route as
     given; `from_inputs` itself has no functional contract.
-  - That the keys of `derived_rows` are distinct, so that the sorted permutation is
-    unique. `put_row` keeps them distinct by construction; the lemma is not written,
-    and the library has no uniqueness lemma for sorted permutations.
+  - That the sorted permutation is unique, which needs three facts that are not
+    written: the keys of `derived_rows` are distinct (`put_row` keeps them distinct by
+    construction); `row_order a b ≡ Equal` only when the keys are equal (true of
+    `text_cmp` and `nat_cmp`, but `IsTotalOrder` does not say it); and a uniqueness
+    lemma for sorted permutations, which the library does not have.
   - The spec mirrors three branches that cannot run: the method and service names are
     cut at an ASCII `/`, so `String::from_utf8` never fails, and the `/` that
     `slash_at` finds is never past the end. They are in the spec (`is_utf8`, `ltb`) so

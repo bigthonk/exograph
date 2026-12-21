@@ -217,8 +217,8 @@ fn contains_usize(items: &Vec<usize>, want: usize) -> bool
 }
 
 /// The repositories a route's edges may go to: the first `ROUTE_PROVIDER_CAP` (8)
-/// distinct ones of `matches`, in its order. The contract says only that there are at
-/// most 8 and that each is the repository of some match.
+/// distinct ones of `matches`, in its order (`specs.capped`): a new repository is kept
+/// while fewer than 8 are, and the walk stops at the first new one past 8.
 #[total]
 fn allowed_repos(matches: &Vec<Provider>) -> Vec<usize>
     ensures cap { length result ≤ 8 }
@@ -1067,6 +1067,7 @@ pub fn derive(repos: &[RepoFacts]) -> Vec<XEdge>
     }
 {
     // Keys are distinct (`put` keeps the first value of each), so any sort gives the
-    // twin's order.
+    // twin's order. That is tested, not proved: the contract is up to the order of rows
+    // that compare `Equal`.
     to_edges(sort_rows(derive_rows(repos)))
 }

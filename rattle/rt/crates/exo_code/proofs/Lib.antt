@@ -595,7 +595,6 @@ index-update-loop-e-preserved generics known =
     , kept-push known.loop-e.inputs-oids known.borrow-push.new known.loop-e.inputs-metas known.borrow-push-2.new
         files max row.0 meta po pm (inv.1 ∙ sym inv.2) one inv.5 )
 
--- A repository is pushed only while fewer than 8 are kept, and only from a match.
 -- `sort_unstable_by` with `by_key` sorts by `row_order`, a total order.
 pub xlink-sort_rows-returns-clause-sorted {𝓁} : xlink-sort_rows-returns-clause-sorted-goal {𝓁}
 xlink-sort_rows-returns-clause-sorted known =
@@ -603,6 +602,7 @@ xlink-sort_rows-returns-clause-sorted known =
     let same : known.borrow.new ≡ known.borrow-as_mut_slice.new = sym (known.as_mut_slice.ensures.after ∙ known.end-value) in
     subst (IsSorted row_order) same sorted
 
+-- A repository is pushed only while fewer than 8 are kept, and only from a match.
 pub xlink-allowed_repos-cap-preserved {𝓁} : xlink-allowed_repos-cap-preserved-goal {𝓁}
 xlink-allowed_repos-cap-preserved known =
     let inv = known.cap.invariant in
