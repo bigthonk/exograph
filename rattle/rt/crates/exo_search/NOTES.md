@@ -164,9 +164,10 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   (`specs.Reported`, `specs.TermAt`): for a regular expression, a match of its
   compiled program starts at `p` (`whole_pass`) or `p` starts a line in which the
   program accepts a match (`line_pass`, `required_pass`); for a literal, its needle
-  occurs at `p` (`needle_pass`) or in the line `p` starts (`line_pass`). The pairs are carried through `sort_unstable` (`Permᴰ`, and `IsSorted` on
-  the line) and through the merge, which pushes one `LineMatch` per run of equal
-  lines. Which bits a merged line's `terms` holds is not stated.
+  occurs at `p` (`needle_pass`) or in the line `p` starts (`line_pass`). The pairs
+  are carried through `sort_unstable` (`Permᴰ`, and `IsSorted` on the line) and
+  through the merge, which pushes one `LineMatch` per run of equal lines. Which bits
+  a merged line's `terms` holds is not stated.
 - **No literal hit is dropped.** Each pass is also proved complete for what it is
   proved to accept (`complete`, `specs.AllFound`): every position `p` of which the
   term's `specs.TermHit` holds has the pair of its line and the term's bit among the
@@ -181,12 +182,14 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   routes each term to its pass and carries both clauses. So `match_text` is complete
   for literals: on `Some`, every line some term hits is among `matched.lines`
   (`complete`, `specs.Covers`), and it returns `None` only when some term hits no
-  position at all (`none`). With the soundness above, a literal's pass reports a
-  position, or a line start, exactly when its needle occurs there, or in that line. `Needle::is_match` is true exactly when
-  the needle occurs in the text (`sound`, `complete`). For a regular expression,
-  `TermHit` is empty (open goals). Planting a `term_pass` that sends a line-safe
-  literal to `line_pass`, or a `line_at_matches` that searches a line from byte 1,
-  fails the build.
+  position at all (`none`). A regular expression's `TermHit` is empty (open goals),
+  so `none` constrains only queries made entirely of literals. With the soundness
+  above, a literal's pass reports a line exactly when its needle occurs in it (at a
+  position on it for `needle_pass`, inside the line as `next_line` cuts it for
+  `line_pass`). `Needle::is_match` is true exactly when the needle occurs in the text
+  (`sound`, `complete`). Planting a `term_pass` that sends a line-safe literal to
+  `line_pass`, or a `line_at_matches` that searches a line from byte 1, fails the
+  build.
 - **The needle finds exactly the occurrences of its spellings** (`specs/Needle.antt`,
   `proofs/Needle.antt`). `specs.Occurs needle hay at` says the needle occurs at byte
   `at`: one of its spellings per position, in sequence, each equal to the bytes of

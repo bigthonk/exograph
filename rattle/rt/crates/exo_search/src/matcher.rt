@@ -521,7 +521,8 @@ impl Matcher {
     /// `complete`: no hit is dropped. Every position some term hits (`specs.TermHit`:
     /// for a literal, where its needle occurs, or a line start whose line holds it) has
     /// its line among the merged lines (`specs.Covers`). `none`: `None` only when some
-    /// term hits nowhere. Regular expressions have no `TermHit` yet (NOTES, open goals).
+    /// term hits nowhere. Regular expressions have no `TermHit` yet (NOTES, open goals),
+    /// so `none` constrains only queries made entirely of literals.
     pub fn match_text(&self, text: &str) -> Option<TextMatch>
         ensures some {
             (matched : _) → result ≡ Some matched
