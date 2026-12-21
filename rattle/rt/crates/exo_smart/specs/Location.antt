@@ -1,0 +1,101 @@
+-- What src/lib.rt's `resolve_location` and src/url.rt's `redact` give, and the byte
+-- searches they are made of.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.exo_smart_rt.specs.Url use has_byte, host_header_of
+from Rattle.exo_smart_rt.specs.Dots use remove_dots
+from native.List use drop, get_elem?, length, take
+from std.Bool use ◌&&◌
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌
+
+-- Byte `k` is `x`.
+abbrev pub at_byte : List ℕ → ℕ → ℕ → Type 0
+at_byte xs k x = get_elem? xs k ≡ Some x
+
+-- The first two bytes are `//`.
+abbrev pub slash2 : List ℕ → Bool
+slash2 [] = false
+slash2 (_ ∷ []) = false
+slash2 (x ∷ y ∷ _) = eqb x 47 && eqb y 47
+
+abbrev pub shift : Option ℕ → Option ℕ
+shift None = None
+shift (Some k) = Some (suc k)
+
+-- A position found in the bytes from `i` on, as a position in the whole.
+abbrev pub offset : ℕ → Option ℕ → Option ℕ
+offset _ None = None
+offset i (Some k) = Some (i + k)
+
+-- Where the first `b` is.
+abbrev pub first_of : ℕ → List ℕ → Option ℕ
+first_of _ [] = None
+first_of b (x ∷ rest) = cond (eqb x b) (Some 0) (shift (first_of b rest))
+
+-- Where the last `b` is among the first `k` bytes.
+abbrev pub last_from : ℕ → List ℕ → ℕ → Option ℕ
+last_from _ _ zero = None
+last_from b xs (suc k) = cond (has_byte b (take 1 (drop k xs))) (Some k) (last_from b xs k)
+
+-- Where the last `b` is.
+abbrev pub last_of : ℕ → List ℕ → Option ℕ
+last_of b xs = last_from b xs (length xs)
+
+-- Where the first `://` starts.
+abbrev pub scheme_at : List ℕ → Option ℕ
+scheme_at [] = None
+scheme_at (x ∷ rest) = cond (eqb x 58 && slash2 rest) (Some 0) (shift (scheme_at rest))
+
+-- Whether a Location is an absolute URL: a `://` comes before any other `/`.
+abbrev pub is_absolute : List ℕ → Bool
+is_absolute [] = false
+is_absolute (x ∷ rest) = cond (eqb x 47) false (cond (eqb x 58 && slash2 rest) true (is_absolute rest))
+
+-- `https:` or `http:`.
+abbrev pub scheme_text : Bool → List ℕ
+scheme_text secure = cond secure [ 104, 116, 116, 112, 115, 58 ] [ 104, 116, 116, 112, 58 ]
+
+-- A Location's path on the repository's server: as it is when it starts with `/`,
+-- else after the directory of `<repo>/info/refs`.
+abbrev pub joined_of : List ℕ → List ℕ → List ℕ
+joined_of base path = cond (has_byte 47 (take 1 path)) path (base ++ [ 47, 105, 110, 102, 111, 47 ] ++ path)
+
+-- The position found, or `n`.
+abbrev pub or_end : Option ℕ → ℕ → ℕ
+or_end None n = n
+or_end (Some k) _ = k
+
+-- A Location resolved against the advertisement URL of the repository at `secure`,
+-- `host`, `port` and `base` (RFC 3986, section 5.2): an absolute URL as it is, a
+-- network path (`//host/...`) with the scheme, and a path, before any query, made
+-- absolute and without dot segments, on the same server, with its query after it.
+abbrev pub resolved_of : Bool → List ℕ → ℕ → List ℕ → List ℕ → List ℕ
+resolved_of secure host port base loc =
+    cond (is_absolute loc) loc
+      (cond (slash2 loc) (scheme_text secure ++ loc)
+        (scheme_text secure ++ [ 47, 47 ] ++ host_header_of secure host port
+          ++ remove_dots (joined_of base (take (or_end (first_of 63 loc) (length loc)) loc))
+          ++ drop (or_end (first_of 63 loc) (length loc)) loc))
+
+-- A user without a scheme: the part before any `:` (the ssh login), and `:***` for
+-- the password.
+abbrev pub user_part : List ℕ → Option ℕ → List ℕ
+user_part userinfo None = userinfo
+user_part userinfo (Some c) = take c userinfo ++ [ 58, 42, 42, 42 ]
+
+-- What follows the scheme's `:` (from its `//` on), or all of the URL with no scheme.
+abbrev pub rest_of : Option ℕ → List ℕ → List ℕ
+rest_of None url = url
+rest_of (Some p) url = drop (p + 1) url
+
+-- The URL for messages, given where `://` starts and the last `@` after it: with no
+-- `@` the URL as it is; with a scheme, the scheme and `://***` in place of everything
+-- up to the last `@`; without one, the user before any `:` and `:***` for the password.
+abbrev pub redact_at : Option ℕ → List ℕ → Option ℕ → List ℕ
+redact_at _ url None = url
+redact_at (Some p) url (Some a) = take p url ++ [ 58, 47, 47, 42, 42, 42 ] ++ drop a (drop (p + 1) url)
+redact_at None url (Some a) = user_part (take a url) (first_of 58 (take a url)) ++ drop a url
+
+abbrev pub redacted_of : List ℕ → List ℕ
+redacted_of url = redact_at (scheme_at url) url (last_of 64 (rest_of (scheme_at url) url))

@@ -5,7 +5,7 @@
 //! `decode_head`, `split_pkt`, `band_of`, `Demux::step` and `demux`.
 //!
 //! In the Rust dialect, as the twin's are. Each function is `#[unconfined]`: the tests
-//! parse URLs, which calls the Rust-dialect `exo_tls`, and open loopback sockets.
+//! format errors (a `TlsError`'s formatting is unconfined) and open loopback sockets.
 
 #![dialect(Rust)]
 
@@ -1060,7 +1060,7 @@ fn slow_server(send: usize, every: u64) -> (u16, std::thread::JoinHandle<()>) {
 #[unconfined]
 fn net(limit_ms: u64) -> NetConnector {
     NetConnector {
-        store: exo_tls::exo_trust::TrustStore::default(),
+        store: exo_tls_rt::exo_trust::TrustStore::default(),
         timeout: Duration::from_secs(10),
         limit: Duration::from_millis(limit_ms),
     }
@@ -1207,4 +1207,49 @@ fn demux_gives_the_band_1_payloads_as_fetch_response_writes_them() {
     // The sum of pack bytes past u64 is over the limit.
     let mut d = Demux { written: u64::MAX, other_lines: 0, limit: u64::MAX };
     assert_eq!(d.step(b"\x01a"), Err(StepError::OverLimit));
+}
+
+/// A reader interrupted before each read it passes on, or, `stuck`, on every read.
+struct Interrupting<'a> {
+    inner: &'a [u8],
+    stuck: bool,
+    turn: bool,
+}
+
+impl<'a> Read for Interrupting<'a> {
+    #[unconfined]
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.turn = !self.turn;
+        if self.stuck || self.turn {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
+        }
+        self.inner.read(buf)
+    }
+}
+
+#[unconfined]
+#[test]
+#[unconfined]
+fn interrupted_reads_are_retried_up_to_a_bound() {
+    let lines: &[u8] = b"0009abcde0000";
+    let mut r = PktReader::new(Interrupting { inner: lines, stuck: false, turn: false });
+    assert_eq!(r.next().unwrap(), Some(Pkt::Data(b"abcde".to_vec())));
+    assert_eq!(r.next().unwrap(), Some(Pkt::Flush));
+    assert_eq!(r.next().unwrap(), None);
+    // A stream that is always interrupted ends with that error (the twin would retry
+    // for ever).
+    match PktReader::new(Interrupting { inner: lines, stuck: true, turn: false }).next() {
+        Err(FetchError::Io(e)) => assert_eq!(e.kind(), std::io::ErrorKind::Interrupted),
+        other => panic!("{other:?}"),
+    }
+    let head: &[u8] = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n";
+    let mut r = read_response(Interrupting { inner: head, stuck: false, turn: false }).unwrap();
+    let mut body = Vec::new();
+    r.body.read_to_end(&mut body).unwrap();
+    assert_eq!(body, b"abc");
+    match read_response(Interrupting { inner: head, stuck: true, turn: false }) {
+        Err(FetchError::Io(e)) => assert_eq!(e.kind(), std::io::ErrorKind::Interrupted),
+        Err(e) => panic!("{e:?}"),
+        Ok(_) => panic!("a response from a stream that gave nothing"),
+    }
 }

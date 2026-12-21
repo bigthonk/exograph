@@ -13,6 +13,12 @@ pub const MAX_PKT: usize = 65520;
 /// Most data bytes in one pkt-line.
 pub const MAX_DATA: usize = 65516;
 
+/// Most interrupted reads (`ErrorKind::Interrupted`) one retry loop takes before it gives
+/// the error up: one `fill`, the first byte of `next`, one response head, one byte of a
+/// chunk line, each with its own count. The twin retries for ever; the bound makes the
+/// readers total.
+pub const MAX_INTERRUPTS: u32 = 1 << 20;
+
 pub const FLUSH: &[u8] = b"0000";
 pub const DELIM: &[u8] = b"0001";
 
@@ -169,12 +175,16 @@ impl<R: Read + Drop> PktReader<R> {
     }
 
     /// Fills `buf` from the stream. A reader that claims more bytes than it was lent
-    /// is an error here (the twin would panic on the slice).
+    /// is an error here (the twin would panic on the slice). Total: each read either
+    /// fills more of `buf`, ends the call, or is one of at most `MAX_INTERRUPTS`
+    /// interrupted reads.
+    #[total]
     fn fill(&mut self, buf: &mut [u8]) -> Result<(), FetchError>
         ensures { length buf.new ≡ length buf.old }
     {
         let mut got: usize = 0;
-        while got < buf.len() {
+        let mut interrupts: u32 = 0;
+        'bytes: while got < buf.len() {
             let room = buf.len() - got;
             match self.inner.read(&mut buf[got..]) {
                 Ok(0) => return Err(protocol("the response ended inside a pkt-line")),
@@ -185,9 +195,10 @@ impl<R: Read + Drop> PktReader<R> {
                     got += n;
                 }
                 Err(e) => {
-                    if e.kind() != ErrorKind::Interrupted {
+                    if e.kind() != ErrorKind::Interrupted || interrupts >= MAX_INTERRUPTS {
                         return Err(FetchError::Io(e));
                     }
+                    interrupts += 1;
                 }
             }
         }
@@ -199,6 +210,7 @@ impl<R: Read + Drop> PktReader<R> {
     /// `framed` is the byte framing: the line returned is the one `split_pkt` finds at
     /// the start of its own bytes, the four length bytes kept in `head` followed by its
     /// data, and those bytes are exactly that line.
+    #[total]
     pub fn next(&mut self) -> Result<Option<Pkt>, FetchError>
         ensures bounded { (d : List ℕ) → result ≡ Ok (Some (types.Data d)) → length d ≤ 65516 }
         ensures framed {
@@ -206,14 +218,16 @@ impl<R: Read + Drop> PktReader<R> {
         }
     {
         let mut head = [0u8; 4];
-        loop {
+        let mut interrupts: u32 = 0;
+        'first: loop {
             match self.inner.read(&mut head[..1]) {
                 Ok(0) => return Ok(None),
                 Ok(_) => break,
                 Err(e) => {
-                    if e.kind() != ErrorKind::Interrupted {
+                    if e.kind() != ErrorKind::Interrupted || interrupts >= MAX_INTERRUPTS {
                         return Err(FetchError::Io(e));
                     }
+                    interrupts += 1;
                 }
             }
         }
@@ -237,6 +251,7 @@ impl<R: Read + Drop> PktReader<R> {
     }
 
     /// The next pkt-line, which must be there. Framed as `next` says.
+    #[total]
     pub fn expect(&mut self) -> Result<Pkt, FetchError>
         ensures bounded { (d : List ℕ) → result ≡ Ok (types.Data d) → length d ≤ 65516 }
         ensures framed {

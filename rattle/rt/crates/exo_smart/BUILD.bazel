@@ -13,12 +13,16 @@ rattle_library(
     name = "exo_smart_rt",
     deps = [
         "@rattle//library/std",
-        # TLS for https and the host check of URLs. Confined code cannot call a crate
-        # whose root is a .rs file, so the functions that call it are #[unconfined].
+        # TLS for https and the host check of URLs (exo_trust_rt, re-exported as
+        # exo_tls_rt::exo_trust).
+        "//rt/crates/exo_tls:exo_tls_rt",
+    ],
+    # The differential tests in src/differential.rt run the twin on the same inputs. The
+    # twin's NetConnector takes the Rust-dialect exo_tls's TrustStore.
+    test_deps = [
+        "//rust/crates/exo_smart",
         "//rust/crates/exo_tls",
     ],
-    # The differential tests in src/differential.rt run the twin on the same inputs.
-    test_deps = ["//rust/crates/exo_smart"],
     visibility = ["//visibility:public"],
 )
 

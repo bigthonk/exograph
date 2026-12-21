@@ -5,8 +5,12 @@ pub mod Build
 pub mod Sink
 pub mod Url
 pub mod Http
+pub mod Dots
+pub mod Location
 unfoldable pub from Pkt use *
 unfoldable pub from Build use *
 pub from Sink use *
 pub from Url use *
 pub from Http use *
+pub from Dots use *
+pub from Location use *
