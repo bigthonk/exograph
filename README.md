@@ -477,6 +477,9 @@ What is in git:
   `rattle_library` or, for the two programs, a `rattle_binary`, and a `rattle_test`
   that runs the crate's `#[test]` functions. Some set `const_eval = True`, and four
   leave their test modules unproved with `unproved_tests`.
+- `rattle/rt/crates/`: the place for the native rewrite, crates in plain Rattle (`.rt`)
+  with contracts, `specs/*.antt` and `proofs/*.antt`, built only by Bazel. None is written
+  yet; `rattle/rt/crates/README.md` says how one is added.
 - The theorems and other build outputs are not committed: Bazel writes them under its
   output directory, reached through the `bazel-*` links.
 

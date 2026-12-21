@@ -11,7 +11,8 @@ and is the behavioural reference.
 - Read once: `rattle/docs/GUIDE.md`, `rattle/tests/dialect/README.md`, `skills/rattle/SKILL.md`.
 - The Rust reference: `../src`, `../tests`, `../docs/contract/`, `../docs/CONTRACT.md`.
 - The crates: `rust/crates/NAME`, Bazel label `//rust/crates/NAME`. This folder is the
-  Bazel module; the cargo workspace is `rust/Cargo.toml`.
+  Bazel module; the cargo workspace is `rust/Cargo.toml`. The native `.rt` crates go in
+  `rt/crates/NAME` (`//rt/crates/NAME`, no cargo), as `rt/crates/README.md` says.
 
 ## How a crate is written
 
