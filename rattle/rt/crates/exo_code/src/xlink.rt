@@ -187,6 +187,32 @@ fn contains_usize(items: &Vec<usize>, want: usize) -> bool {
     false
 }
 
+/// The repositories a route's edges may go to: the first `ROUTE_PROVIDER_CAP` (8)
+/// distinct ones of `matches`, in its order. Each is the repository of some match.
+#[total]
+fn allowed_repos(matches: &Vec<Provider>) -> Vec<usize>
+    ensures cap { length result ≤ 8 }
+    ensures from_matches {
+        (k : ℕ) (r : ℕ) → specs.at result k ≡ Some r
+            → (m : ℕ) × (p : _) × (specs.at matches.now m ≡ Some p) × (p.repo ≡ r)
+    }
+{
+    let mut allowed: Vec<usize> = Vec::new();
+    let mut m = 0;
+    'cap: while m < matches.len() {
+        let repo = matches[m].repo;
+        let known = contains_usize(&allowed, repo);
+        if allowed.len() >= ROUTE_PROVIDER_CAP && !known {
+            break 'cap;
+        }
+        if !known {
+            allowed.push(repo);
+        }
+        m += 1;
+    }
+    allowed
+}
+
 /// By name in byte order, equal names in the order the caller gave them (the twin's
 /// stable insertion sort).
 #[total]
@@ -410,18 +436,7 @@ fn client_edges(
     }
     // Providers in repository-id order (the order of `order`), then file order.
     matches.as_mut_slice().sort_unstable_by(|a: &Provider, b: &Provider| provider_cmp(a, b));
-    let mut allowed: Vec<usize> = Vec::new();
-    let mut m = 0;
-    'cap: while m < matches.len() {
-        let known = contains_usize(&allowed, matches[m].repo);
-        if allowed.len() >= ROUTE_PROVIDER_CAP && !known {
-            break 'cap;
-        }
-        if !known {
-            allowed.push(matches[m].repo);
-        }
-        m += 1;
-    }
+    let allowed = allowed_repos(&matches);
     let mut m = 0;
     'matches: while m < matches.len() {
         let provider = &matches[m];

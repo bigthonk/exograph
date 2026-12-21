@@ -114,6 +114,14 @@ impl Record {
     #[total]
     pub fn not_text(size: u64, class: TextClass) -> Record
         ensures { result.meta.size ≡ size × result.meta.class ≡ class }
+        ensures meta {
+            result.meta.lines ≡ 0
+                × result.meta.shebang ≡ None
+                × result.meta.lang ≡ None
+                × result.meta.manifest ≡ None
+                × result.meta.parse ≡ types.record-Parse.None
+                × result.meta.manifest_read ≡ false
+        }
         ensures empty {
             length result.syms ≡ 0
                 × length result.refs ≡ 0
@@ -495,6 +503,11 @@ pub fn classify(bytes: &[u8], max_text_bytes: u64) -> TextClass
             → ¬ (specs.utf8.IsUtf8 bytes.now)
             → result ≡ types.record-TextClass.NotUtf8
     }
+    ensures classes {
+        (result ≡ types.record-TextClass.Unreadable → ⊥)
+            × (result ≡ types.record-TextClass.Oversize → max_text_bytes < length bytes.now)
+            × ((result ≡ types.record-TextClass.Oversize → ⊥) → length bytes.now ≤ max_text_bytes)
+    }
     ensures is_text {
         result ≡ types.record-TextClass.Text
             → (length bytes.now ≤ max_text_bytes)
@@ -618,12 +631,85 @@ fn dep_fact(dep: exo_syntax_rt::Dep) -> DepFact {
 #[total]
 pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
     ensures size { result.meta.size ≡ length bytes.now }
+    ensures oversize {
+        length bytes.now > options.now.max_text_bytes
+            → result.meta.class ≡ types.record-TextClass.Oversize
+    }
+    ensures binary {
+        length bytes.now ≤ options.now.max_text_bytes
+            → specs.has_nul_in specs.binary_prefix bytes.now ≡ true
+            → result.meta.class ≡ types.record-TextClass.Binary
+    }
+    ensures text {
+        length bytes.now ≤ options.now.max_text_bytes
+            → specs.has_nul_in specs.binary_prefix bytes.now ≡ false
+            → specs.utf8.IsUtf8 bytes.now
+            → result.meta.class ≡ types.record-TextClass.Text
+    }
+    ensures not_utf8 {
+        length bytes.now ≤ options.now.max_text_bytes
+            → specs.has_nul_in specs.binary_prefix bytes.now ≡ false
+            → ¬ (specs.utf8.IsUtf8 bytes.now)
+            → result.meta.class ≡ types.record-TextClass.NotUtf8
+    }
+    ensures not_text {
+        (result.meta.class ≡ types.record-TextClass.Text → ⊥)
+            → result.meta.lines ≡ 0
+              × result.meta.shebang ≡ None
+              × result.meta.lang ≡ None
+              × result.meta.manifest ≡ None
+              × result.meta.parse ≡ types.record-Parse.None
+              × result.meta.manifest_read ≡ false
+              × length result.syms ≡ 0
+              × length result.refs ≡ 0
+              × length result.deps ≡ 0
+              × length result.apis ≡ 0
+    }
+    ensures lines {
+        result.meta.class ≡ types.record-TextClass.Text
+            → result.meta.lines ≡ specs.line_count bytes.now
+    }
+    ensures no_parser {
+        result.meta.lang ≡ None
+            → result.meta.parse ≡ types.record-Parse.None × length result.syms ≡ 0
+    }
+    ensures no_manifest {
+        result.meta.manifest ≡ None
+            → result.meta.manifest_read ≡ false × length result.deps ≡ 0
+    }
+    ensures classes {
+        (result.meta.class ≡ types.record-TextClass.Unreadable → ⊥)
+            × (result.meta.class ≡ types.record-TextClass.Oversize
+                → options.now.max_text_bytes < length bytes.now)
+            × ((result.meta.class ≡ types.record-TextClass.Oversize → ⊥)
+                → length bytes.now ≤ options.now.max_text_bytes)
+    }
+    ensures recipe {
+        result.meta.class ≡ types.record-TextClass.Text
+            → (specs.opt_map (λ l. l.code) result.meta.lang
+                  ≡ specs.recipe_lang path.now (specs.opt_map (λ l. l.code) result.meta.shebang))
+              × (specs.opt_map (λ k. k.code) result.meta.manifest ≡ specs.recipe_manifest path.now)
+    }
+    ensures fits {
+        ((result.meta.class ≡ types.record-TextClass.Text)
+              × (specs.fits_text result.meta.size options.now.max_text_bytes
+                    (specs.opt_map (λ l. l.code) result.meta.lang)
+                    (specs.opt_map (λ l. l.code) result.meta.shebang)
+                    (specs.opt_map (λ k. k.code) result.meta.manifest)
+                    path.now ≡ true))
+            ⊎ ((result.meta.class ≡ types.record-TextClass.Oversize) × (options.now.max_text_bytes < result.meta.size))
+            ⊎ ((result.meta.class ≡ types.record-TextClass.Binary) × (result.meta.size ≤ options.now.max_text_bytes))
+            ⊎ ((result.meta.class ≡ types.record-TextClass.NotUtf8) × (result.meta.size ≤ options.now.max_text_bytes))
+    }
 {
     let size = bytes.len() as u64;
     let class = classify(bytes, options.max_text_bytes);
     match class {
         TextClass::Text => {}
-        _ => return Record::not_text(size, class),
+        TextClass::Oversize => return Record::not_text(size, class),
+        TextClass::Binary => return Record::not_text(size, class),
+        TextClass::NotUtf8 => return Record::not_text(size, class),
+        TextClass::Unreadable => return Record::not_text(size, class),
     }
     let shebang = shebang_lang(bytes);
     let how = recipe(path, shebang);
@@ -680,6 +766,9 @@ pub fn analyze(path: &str, bytes: &[u8], options: &Options) -> Record
 #[total]
 fn interface_rows(path: &str, bytes: &[u8], record: &mut Record)
     ensures size { record.new.meta.size ≡ record.old.meta.size }
+    ensures meta { record.new.meta ≡ record.old.meta }
+    ensures syms { record.new.syms ≡ record.old.syms }
+    ensures deps { record.new.deps ≡ record.old.deps }
 {
     if bytes.len() > MAX_IFACE_BYTES {
         return;
@@ -709,6 +798,19 @@ fn interface_rows(path: &str, bytes: &[u8], record: &mut Record)
 #[total]
 fn manifest_rows(path: &str, bytes: &[u8], record: &mut Record)
     ensures size { record.new.meta.size ≡ record.old.meta.size }
+    ensures meta {
+        record.new.meta.lines ≡ record.old.meta.lines
+            × record.new.meta.class ≡ record.old.meta.class
+            × record.new.meta.shebang ≡ record.old.meta.shebang
+            × record.new.meta.lang ≡ record.old.meta.lang
+            × record.new.meta.manifest ≡ record.old.meta.manifest
+            × record.new.meta.parse ≡ record.old.meta.parse
+    }
+    ensures rows {
+        record.new.syms ≡ record.old.syms
+            × record.new.refs ≡ record.old.refs
+            × record.new.apis ≡ record.old.apis
+    }
 {
     match exo_syntax_rt::manifest(path, bytes) {
         Ok(deps) => {

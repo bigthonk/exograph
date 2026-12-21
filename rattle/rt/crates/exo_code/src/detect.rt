@@ -36,41 +36,7 @@ const MANIFEST_NAMES: [&str; 10] = [
     "requirements",
 ];
 
-const EXTENSIONS: [(&str, &str); 31] = [
-    ("rs", "rust"),
-    ("py", "python"),
-    ("pyi", "python"),
-    ("pyw", "python"),
-    ("js", "javascript"),
-    ("jsx", "javascript"),
-    ("mjs", "javascript"),
-    ("cjs", "javascript"),
-    ("ts", "typescript"),
-    ("mts", "typescript"),
-    ("cts", "typescript"),
-    ("tsx", "tsx"),
-    ("go", "go"),
-    ("java", "java"),
-    ("c", "c"),
-    ("h", "c"),
-    ("cc", "cpp"),
-    ("cpp", "cpp"),
-    ("cxx", "cpp"),
-    ("c++", "cpp"),
-    ("hpp", "cpp"),
-    ("hh", "cpp"),
-    ("hxx", "cpp"),
-    ("h++", "cpp"),
-    ("ipp", "cpp"),
-    ("tpp", "cpp"),
-    ("inl", "cpp"),
-    ("cs", "c_sharp"),
-    ("rb", "ruby"),
-    ("rake", "ruby"),
-    ("gemspec", "ruby"),
-];
 
-const RUBY_FILE_NAMES: [&str; 4] = ["Gemfile", "Rakefile", "Guardfile", "Vagrantfile"];
 
 #[total]
 fn code_of(names: &[&str], name: &str) -> u8
@@ -182,18 +148,60 @@ impl ManifestKind {
 
     /// The format of the manifest at `path`, by its file name.
     #[total]
-    pub fn of_path(path: &str) -> Option<ManifestKind> {
+    pub fn of_path(path: &str) -> Option<ManifestKind>
+        ensures { specs.opt_map (λ k. k.code) result ≡ specs.recipe_manifest path.now }
+    {
         match manifest_name(path) {
-            Some(name) => ManifestKind::from_name(name),
+            Some(name) => ManifestKind::named(name.as_bytes()),
             None => None,
         }
+    }
+
+    /// The format a name of `MANIFEST_NAMES` stands for.
+    #[total]
+    fn named(name: &[u8]) -> Option<ManifestKind>
+        ensures { specs.opt_map (λ k. k.code) result ≡ specs.manifest_code name.now }
+    {
+        if same_bytes(name, b"cargo") {
+            return Some(ManifestKind { code: 1 });
+        }
+        if same_bytes(name, b"npm") {
+            return Some(ManifestKind { code: 2 });
+        }
+        if same_bytes(name, b"pyproject") {
+            return Some(ManifestKind { code: 3 });
+        }
+        if same_bytes(name, b"setup.cfg") {
+            return Some(ManifestKind { code: 4 });
+        }
+        if same_bytes(name, b"go.mod") {
+            return Some(ManifestKind { code: 5 });
+        }
+        if same_bytes(name, b"pom") {
+            return Some(ManifestKind { code: 6 });
+        }
+        if same_bytes(name, b"gemfile") {
+            return Some(ManifestKind { code: 7 });
+        }
+        if same_bytes(name, b"csproj") {
+            return Some(ManifestKind { code: 8 });
+        }
+        if same_bytes(name, b"gemspec") {
+            return Some(ManifestKind { code: 9 });
+        }
+        if same_bytes(name, b"requirements") {
+            return Some(ManifestKind { code: 10 });
+        }
+        None
     }
 }
 
 /// The manifest format of the file at `path`, by its name: `exo_syntax_rt`'s
 /// `manifest_kind`, whose contract is the twin's ten rules.
 #[total]
-pub fn manifest_name(path: &str) -> Option<&'static str> {
+pub fn manifest_name(path: &str) -> Option<&'static str>
+    ensures { specs.opt_map (λ k. k.now) result ≡ specs.manifest_kind path.now }
+{
     exo_syntax_rt::manifest_kind(path)
 }
 
@@ -216,34 +224,208 @@ pub fn basename(path: &str) -> &str
     }
 }
 
+/// ASCII upper case to lower case; every other byte as it is.
+#[total]
+fn lower(byte: u8) -> u8
+    ensures { result ≡ specs.lower byte }
+{
+    if byte >= b'A' && byte <= b'Z' {
+        byte + 32
+    } else {
+        byte
+    }
+}
+
+/// The same bytes.
+#[total]
+fn same_bytes(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.same_bytes a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The same bytes but for the case of ASCII letters.
+#[total]
+fn eq_ignore_case(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.eq_ignore_case a.now b.now }
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if lower(a[i]) != lower(b[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Where the last part of a path starts: just after its last `/`, or 0.
+#[total]
+fn base_start(path: &[u8]) -> usize
+    ensures value { result ≡ specs.base_start 0 0 path.now }
+    ensures within { result ≤ length path.now }
+{
+    let mut start = 0;
+    let mut k = 0;
+    for &c in path {
+        k += 1;
+        if c == b'/' {
+            start = k;
+        }
+    }
+    start
+}
+
+/// The last part of a path: what follows its last `/` (`basename`, as bytes).
+#[total]
+fn base_name(path: &[u8]) -> &[u8]
+    ensures { result.now ≡ specs.base_name path.now }
+{
+    let start = base_start(path);
+    &path[start..]
+}
+
+/// Just after the last `.` of a file name, or 0.
+#[total]
+fn dot_start(name: &[u8]) -> usize
+    ensures value { result ≡ specs.dot_start 0 0 name.now }
+    ensures within { result ≤ length name.now }
+{
+    let mut start = 0;
+    let mut k = 0;
+    for &c in name {
+        k += 1;
+        if c == b'.' {
+            start = k;
+        }
+    }
+    start
+}
+
 /// The extension of a file name, without the dot, as written. A leading dot
 /// (`.bashrc`) is not an extension, nor is a trailing one.
 #[total]
-fn extension(path: &str) -> Option<&[u8]> {
-    let name = basename(path).as_bytes();
-    let mut at = name.len();
-    while at > 0 {
-        if name[at - 1] == b'.' {
-            break;
-        }
-        at -= 1;
-    }
-    // `at` is one past the last dot, or 0 without one.
+fn extension(path: &str) -> Option<&[u8]>
+    ensures { specs.opt_map (λ e. e.now) result ≡ specs.extension path.now }
+{
+    let name = base_name(path.as_bytes());
+    let at = dot_start(name);
     if at <= 1 || at == name.len() {
         return None;
     }
-    name.get(at..)
+    Some(&name[at..])
 }
 
+/// The parser of an extension, in any case: the reference's table, in its order.
 #[total]
-fn by_extension(ext: &[u8]) -> Option<Lang> {
-    let mut i = 0;
-    while i < EXTENSIONS.len() {
-        let (known, lang) = EXTENSIONS[i];
-        if ext.eq_ignore_ascii_case(known.as_bytes()) {
-            return Lang::from_name(lang);
-        }
-        i += 1;
+fn by_extension(ext: &[u8]) -> Option<Lang>
+    ensures { specs.opt_map (λ l. l.code) result ≡ specs.ext_code ext.now }
+{
+    if eq_ignore_case(ext, b"rs") {
+        return Some(Lang { code: 9 });
+    }
+    if eq_ignore_case(ext, b"py") {
+        return Some(Lang { code: 7 });
+    }
+    if eq_ignore_case(ext, b"pyi") {
+        return Some(Lang { code: 7 });
+    }
+    if eq_ignore_case(ext, b"pyw") {
+        return Some(Lang { code: 7 });
+    }
+    if eq_ignore_case(ext, b"js") {
+        return Some(Lang { code: 6 });
+    }
+    if eq_ignore_case(ext, b"jsx") {
+        return Some(Lang { code: 6 });
+    }
+    if eq_ignore_case(ext, b"mjs") {
+        return Some(Lang { code: 6 });
+    }
+    if eq_ignore_case(ext, b"cjs") {
+        return Some(Lang { code: 6 });
+    }
+    if eq_ignore_case(ext, b"ts") {
+        return Some(Lang { code: 11 });
+    }
+    if eq_ignore_case(ext, b"mts") {
+        return Some(Lang { code: 11 });
+    }
+    if eq_ignore_case(ext, b"cts") {
+        return Some(Lang { code: 11 });
+    }
+    if eq_ignore_case(ext, b"tsx") {
+        return Some(Lang { code: 10 });
+    }
+    if eq_ignore_case(ext, b"go") {
+        return Some(Lang { code: 4 });
+    }
+    if eq_ignore_case(ext, b"java") {
+        return Some(Lang { code: 5 });
+    }
+    if eq_ignore_case(ext, b"c") {
+        return Some(Lang { code: 1 });
+    }
+    if eq_ignore_case(ext, b"h") {
+        return Some(Lang { code: 1 });
+    }
+    if eq_ignore_case(ext, b"cc") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"cpp") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"cxx") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"c++") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"hpp") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"hh") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"hxx") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"h++") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"ipp") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"tpp") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"inl") {
+        return Some(Lang { code: 3 });
+    }
+    if eq_ignore_case(ext, b"cs") {
+        return Some(Lang { code: 2 });
+    }
+    if eq_ignore_case(ext, b"rb") {
+        return Some(Lang { code: 8 });
+    }
+    if eq_ignore_case(ext, b"rake") {
+        return Some(Lang { code: 8 });
+    }
+    if eq_ignore_case(ext, b"gemspec") {
+        return Some(Lang { code: 8 });
     }
     None
 }
@@ -252,17 +434,19 @@ fn by_extension(ext: &[u8]) -> Option<Lang> {
 /// is then final, a parser or none) or a well-known name; `None` when only the content
 /// can say (a `#!` line).
 #[total]
-pub fn extension_lang(path: &str) -> Option<Option<Lang>> {
+pub fn extension_lang(path: &str) -> Option<Option<Lang>>
+    ensures { specs.opt_map (specs.opt_map (λ l. l.code)) result ≡ specs.path_lang path.now }
+{
     if let Some(ext) = extension(path) {
         return Some(by_extension(ext));
     }
-    let name = basename(path);
-    let mut i = 0;
-    while i < RUBY_FILE_NAMES.len() {
-        if RUBY_FILE_NAMES[i] == name {
-            return Some(Lang::from_name("ruby"));
-        }
-        i += 1;
+    let name = base_name(path.as_bytes());
+    if same_bytes(name, b"Gemfile")
+        || same_bytes(name, b"Rakefile")
+        || same_bytes(name, b"Guardfile")
+        || same_bytes(name, b"Vagrantfile")
+    {
+        return Some(Some(Lang { code: 8 }));
     }
     None
 }
@@ -432,7 +616,9 @@ pub fn detect_lang(path: &str, bytes: &[u8]) -> Option<Lang> {
 
 /// True when both name the same parser, or both none.
 #[total]
-pub fn same_lang(a: Option<Lang>, b: Option<Lang>) -> bool {
+pub fn same_lang(a: Option<Lang>, b: Option<Lang>) -> bool
+    ensures { result ≡ specs.same_code (specs.opt_map (λ l. l.code) a) (specs.opt_map (λ l. l.code) b) }
+{
     match (a, b) {
         (Some(x), Some(y)) => x.code == y.code,
         (None, None) => true,
@@ -442,7 +628,9 @@ pub fn same_lang(a: Option<Lang>, b: Option<Lang>) -> bool {
 
 /// True when both name the same manifest format, or both none.
 #[total]
-pub fn same_manifest(a: Option<ManifestKind>, b: Option<ManifestKind>) -> bool {
+pub fn same_manifest(a: Option<ManifestKind>, b: Option<ManifestKind>) -> bool
+    ensures { result ≡ specs.same_code (specs.opt_map (λ k. k.code) a) (specs.opt_map (λ k. k.code) b) }
+{
     match (a, b) {
         (Some(x), Some(y)) => x.code == y.code,
         (None, None) => true,
@@ -461,7 +649,13 @@ pub struct Recipe {
 /// path and of one fact about the content, so a cached record can be checked against a
 /// new path without reading the content again.
 #[total]
-pub fn recipe(path: &str, shebang: Option<Lang>) -> Recipe {
+pub fn recipe(path: &str, shebang: Option<Lang>) -> Recipe
+    ensures lang {
+        specs.opt_map (λ l. l.code) result.lang
+            ≡ specs.recipe_lang path.now (specs.opt_map (λ l. l.code) shebang)
+    }
+    ensures manifest { specs.opt_map (λ k. k.code) result.manifest ≡ specs.recipe_manifest path.now }
+{
     let lang = match extension_lang(path) {
         Some(answer) => answer,
         None => shebang,

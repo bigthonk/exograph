@@ -1,0 +1,122 @@
+-- The model of `detect.rt`'s `recipe`: which parser and which manifest reader a path
+-- gets. Languages and manifest formats are their codes (`LANG_NAMES` and
+-- `MANIFEST_NAMES` in `src/detect.rt`, from 1).
+
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, true, ℕ, ◌&&◌, ◌||◌, ◌+◌, ◌∷◌
+from text.TextBytes use bytes
+from Rattle.exo_syntax_rt.specs use base_name, eq_ignore_case, manifest_kind, same_bytes
+
+-- `dot_start k start rest`: after `k` bytes, of which the last `.` ends at `start`.
+abbrev pub dot_start : ℕ → ℕ → List ℕ → ℕ
+dot_start _ start [] = start
+dot_start k start (c ∷ rest) = dot_start (k + 1) (cond (eqb c 46) (k + 1) start) rest
+
+-- What follows the last `.` of a file name, unless the dot is its first or last byte.
+abbrev pub extension_of_name : List ℕ → Option (List ℕ)
+extension_of_name name =
+    cond (leb (dot_start 0 0 name) 1 || eqb (dot_start 0 0 name) (length name))
+      None
+      (Some (drop (dot_start 0 0 name) name))
+
+abbrev pub extension : List ℕ → Option (List ℕ)
+extension path = extension_of_name (base_name path)
+
+abbrev pub code_or : Bool → ℕ → Option ℕ → Option ℕ
+code_or test code rest = cond test (Some code) rest
+
+-- The parser of an extension, in any case (`EXTENSIONS`' table).
+abbrev pub ext_code : List ℕ → Option ℕ
+ext_code ext =
+    code_or (eq_ignore_case ext (bytes "rs")) 9
+      (code_or (eq_ignore_case ext (bytes "py")) 7
+      (code_or (eq_ignore_case ext (bytes "pyi")) 7
+      (code_or (eq_ignore_case ext (bytes "pyw")) 7
+      (code_or (eq_ignore_case ext (bytes "js")) 6
+      (code_or (eq_ignore_case ext (bytes "jsx")) 6
+      (code_or (eq_ignore_case ext (bytes "mjs")) 6
+      (code_or (eq_ignore_case ext (bytes "cjs")) 6
+      (code_or (eq_ignore_case ext (bytes "ts")) 11
+      (code_or (eq_ignore_case ext (bytes "mts")) 11
+      (code_or (eq_ignore_case ext (bytes "cts")) 11
+      (code_or (eq_ignore_case ext (bytes "tsx")) 10
+      (code_or (eq_ignore_case ext (bytes "go")) 4
+      (code_or (eq_ignore_case ext (bytes "java")) 5
+      (code_or (eq_ignore_case ext (bytes "c")) 1
+      (code_or (eq_ignore_case ext (bytes "h")) 1
+      (code_or (eq_ignore_case ext (bytes "cc")) 3
+      (code_or (eq_ignore_case ext (bytes "cpp")) 3
+      (code_or (eq_ignore_case ext (bytes "cxx")) 3
+      (code_or (eq_ignore_case ext (bytes "c++")) 3
+      (code_or (eq_ignore_case ext (bytes "hpp")) 3
+      (code_or (eq_ignore_case ext (bytes "hh")) 3
+      (code_or (eq_ignore_case ext (bytes "hxx")) 3
+      (code_or (eq_ignore_case ext (bytes "h++")) 3
+      (code_or (eq_ignore_case ext (bytes "ipp")) 3
+      (code_or (eq_ignore_case ext (bytes "tpp")) 3
+      (code_or (eq_ignore_case ext (bytes "inl")) 3
+      (code_or (eq_ignore_case ext (bytes "cs")) 2
+      (code_or (eq_ignore_case ext (bytes "rb")) 8
+      (code_or (eq_ignore_case ext (bytes "rake")) 8
+      (code_or (eq_ignore_case ext (bytes "gemspec")) 8 None))))))))))))))))))))))))))))))
+
+-- The file names that are Ruby without an extension.
+abbrev pub ruby_name : List ℕ → Bool
+ruby_name name = same_bytes name (bytes "Gemfile") || same_bytes name (bytes "Rakefile") || same_bytes name (bytes "Guardfile") || same_bytes name (bytes "Vagrantfile")
+
+abbrev pub path_lang_from : Option (List ℕ) → List ℕ → Option (Option ℕ)
+path_lang_from (Some ext) _ = Some (ext_code ext)
+path_lang_from None name = cond (ruby_name name) (Some (Some 8)) None
+
+-- `extension_lang`: `Some answer` when the path decides (an extension, or a Ruby
+-- file name), `None` when only a `#!` line can.
+abbrev pub path_lang : List ℕ → Option (Option ℕ)
+path_lang path = path_lang_from (extension path) (base_name path)
+
+abbrev pub or_shebang : Option (Option ℕ) → Option ℕ → Option ℕ
+or_shebang (Some answer) _ = answer
+or_shebang None shebang = shebang
+
+-- The parser of the content at `path` whose `#!` line names `shebang`.
+abbrev pub recipe_lang : List ℕ → Option ℕ → Option ℕ
+recipe_lang path shebang = or_shebang (path_lang path) shebang
+
+-- The code of a manifest format's name.
+abbrev pub manifest_code : List ℕ → Option ℕ
+manifest_code name =
+    code_or (same_bytes name (bytes "cargo")) 1
+      (code_or (same_bytes name (bytes "npm")) 2
+      (code_or (same_bytes name (bytes "pyproject")) 3
+      (code_or (same_bytes name (bytes "setup.cfg")) 4
+      (code_or (same_bytes name (bytes "go.mod")) 5
+      (code_or (same_bytes name (bytes "pom")) 6
+      (code_or (same_bytes name (bytes "gemfile")) 7
+      (code_or (same_bytes name (bytes "csproj")) 8
+      (code_or (same_bytes name (bytes "gemspec")) 9
+      (code_or (same_bytes name (bytes "requirements")) 10 None)))))))))
+
+abbrev pub manifest_code_of : Option (List ℕ) → Option ℕ
+manifest_code_of (Some name) = manifest_code name
+manifest_code_of None = None
+
+-- The manifest reader of the content at `path`.
+abbrev pub recipe_manifest : List ℕ → Option ℕ
+recipe_manifest path = manifest_code_of (manifest_kind path)
+
+-- What a clause sees of an `Option<Lang>` or `Option<ManifestKind>`: its code.
+abbrev pub opt_map : {A B : Type 0} → (A → B) → Option A → Option B
+opt_map f (Some a) = Some (f a)
+opt_map _ None = None
+
+-- `same_lang` and `same_manifest`.
+abbrev pub same_code : Option ℕ → Option ℕ → Bool
+same_code (Some a) (Some b) = eqb a b
+same_code (Some _) None = false
+same_code None (Some _) = false
+same_code None None = true
+
+-- `fits` on a text record: within the size limit, and read with the parser and the
+-- manifest reader that `path` asks for.
+abbrev pub fits_text : ℕ → ℕ → Option ℕ → Option ℕ → Option ℕ → List ℕ → Bool
+fits_text size max lang shebang manifest path =
+    leb size max && same_code lang (recipe_lang path shebang) && same_code manifest (recipe_manifest path)

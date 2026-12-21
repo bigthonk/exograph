@@ -1,7 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
+from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.exo_code_rt.crate.given use
+    detect-same_bytes-given,
+    detect-eq_ignore_case-given,
+    detect-base_start-given,
+    detect-dot_start-given,
     codec-apis_dense-given,
     codec-deps_dense-given,
     codec-fnv1a-given,
@@ -22,11 +27,8 @@ from Rattle.exo_code_rt.crate.given use
     codec-refs_dense-given,
     codec-syms_dense-given,
     detect-basename-given,
-    detect-by_extension-given,
     detect-code_of-given,
     detect-contains_byte-given,
-    detect-extension-given,
-    detect-extension_lang-given,
     detect-next_word-given,
     detect-shebang_interpreter-given,
     detect-shebang_lang-given,
@@ -43,6 +45,7 @@ from Rattle.exo_code_rt.crate.given use
     index-search_oids-given,
     index-snapshot-given,
     index-unique_paths-given,
+    index-update-given,
     index-without_losers-given,
     record-copy_apis-given,
     record-copy_deps-given,
@@ -73,6 +76,7 @@ from Rattle.exo_code_rt.crate.given use
     xlink-find_group-given,
     xlink-has_own-given,
     xlink-contains_usize-given,
+    xlink-allowed_repos-given,
     xlink-sort_repos-given,
     xlink-package_edges-given,
     xlink-matching_routes-given,
@@ -81,8 +85,36 @@ from Rattle.exo_code_rt.crate.given use
     xlink-services_of-given,
     xlink-import_edges-given,
     xlink-derive-given
-from Rattle.exo_code_rt.specs use cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go
-from RattleGenerated.Prelude use cond, false, length, ◌++◌, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
+from native.List use get_elem?
+use Rattle.exo_code_rt.types as types
+from Rattle.exo_git_rt.types use id-Oid as Oid
+from RattleGenerated.Prelude use true
+from Rattle.exo_code_rt.specs use fits_text, opt_map, cargo_key, has_nul_in, lower_key, newlines, open_after, pypi_go, same_bytes, eq_ignore_case, base_start, dot_start
+from RattleGenerated.Prelude use Option, Some, List, cond, drop, false, length, ◌++◌, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌⊎◌, ⊤
+
+-- Each `(oid, at)` names a file that holds `oid`.
+abbrev Holders : List (Oid × ℕ) → List types.index-Listed → Type 0
+Holders distinct files =
+    (i : ℕ) (d : Oid × ℕ) → get_elem? distinct i ≡ Some d
+      → (f : types.index-Listed) × (get_elem? files d.1 ≡ Some f) × (f.oid ≡ d.0)
+
+-- `fits` of a record for the content at `path`, as `update`'s `kept` clause states it.
+abbrev FitsAt : types.record-BlobMeta → List ℕ → ℕ → Type 0
+FitsAt m path max =
+    ((m.class ≡ types.record-TextClass.Text)
+      × (fits_text m.size max (opt_map (λ l. l.code) m.lang) (opt_map (λ l. l.code) m.shebang)
+           (opt_map (λ k. k.code) m.manifest) path ≡ true))
+    ⊎ ((m.class ≡ types.record-TextClass.Oversize) × (max < m.size))
+    ⊎ ((m.class ≡ types.record-TextClass.Binary) × (m.size ≤ max))
+    ⊎ ((m.class ≡ types.record-TextClass.NotUtf8) × (m.size ≤ max))
+
+-- Each record so far fits a file that holds its content, or could not be read.
+abbrev Kept : List Oid → List types.record-BlobMeta → List types.index-Listed → ℕ → Type 0
+Kept oids metas files max =
+    (k : ℕ) (o : Oid) (m : types.record-BlobMeta)
+      → get_elem? oids k ≡ Some o → get_elem? metas k ≡ Some m
+      → (m.class ≡ types.record-TextClass.Unreadable)
+        ⊎ ((j : ℕ) × (f : types.index-Listed) × (get_elem? files j ≡ Some f) × (f.oid ≡ o) × FitsAt m f.path max)
 
 abbrev pub codec-fnv1a {𝓁} : codec-fnv1a-given {𝓁, _}
 codec-fnv1a = record {
@@ -230,24 +262,6 @@ abbrev pub detect-basename {𝓁} : detect-basename-given {𝓁, _}
 detect-basename = record {
   loop-i = λ now. now.i ≤ length now.bytes.now;
   loop-i-measure = λ now. now.i;
-}
-
-abbrev pub detect-extension {𝓁} : detect-extension-given {𝓁, _}
-detect-extension = record {
-  loop-at = λ now. now.at ≤ length now.name.now;
-  loop-at-measure = λ now. now.at;
-}
-
-abbrev pub detect-by_extension {𝓁} : detect-by_extension-given {𝓁, _}
-detect-by_extension = record {
-  loop-i = λ now. now.i ≤ 31;
-  loop-i-measure = λ now. 31 - now.i;
-}
-
-abbrev pub detect-extension_lang {𝓁} : detect-extension_lang-given {𝓁, _}
-detect-extension_lang = record {
-  loop-i = λ now. now.i ≤ 4;
-  loop-i-measure = λ now. 4 - now.i;
 }
 
 abbrev pub detect-word_basename {𝓁} : detect-word_basename-given {𝓁, _}
@@ -428,17 +442,18 @@ index-impl-Inputs-same = record {
 
 abbrev pub index-unique_paths {𝓁} : index-unique_paths-given {𝓁, _}
 index-unique_paths = record {
-  loop-i = λ now. now.i ≤ length now.files.now;
+  loop-i = λ now. (now.i ≤ length now.files.now) × (length now.keyed ≡ now.i);
   loop-i-measure = λ now. length now.files - now.i;
-  loop-n = λ now. now.n ≤ length now.keyed;
+  loop-n = λ now. (now.n ≤ length now.keyed) × (length now.unique ≤ now.n) × (length now.keyed ≡ length now.files.now);
   loop-n-measure = λ now. length now.keyed - now.n;
 }
 
 abbrev pub index-distinct_contents {𝓁} : index-distinct_contents-given {𝓁, _}
 index-distinct_contents = record {
-  loop-i = λ now. now.i ≤ length now.files.now;
+  loop-i = λ now. (now.i ≤ length now.files.now) × (length now.keyed ≡ now.i);
   loop-i-measure = λ now. length now.files - now.i;
-  loop-n = λ now. now.n ≤ length now.keyed;
+  loop-n = λ now. (now.n ≤ length now.keyed) × (length now.distinct ≤ now.n) × (length now.keyed ≡ length now.files.now)
+    × Holders now.distinct now.files.now;
   loop-n-measure = λ now. length now.keyed - now.n;
 }
 
@@ -454,9 +469,21 @@ index-colliding = record {
   loop-k-measure = λ now. length now.distinct - now.k;
 }
 
+abbrev pub index-update {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → index-update-given {𝓁, _} generics
+index-update generics = record {
+  loop-e = λ now.
+    (now.e ≤ length now.distinct)
+      × (length now.inputs.oids ≡ now.e)
+      × (length now.inputs.metas ≡ now.e)
+      × (length now.inputs.facts ≡ now.e)
+      × Holders now.distinct now.files
+      × Kept now.inputs.oids now.inputs.metas now.files now.options.now.max_text_bytes;
+  loop-e-measure = λ now. length now.distinct - now.e;
+}
+
 abbrev pub index-without_losers {𝓁} : index-without_losers-given {𝓁, _}
 index-without_losers = record {
-  loop-i = λ now. now.i ≤ length now.files;
+  loop-i = λ now. (now.i ≤ length now.files) × (length now.kept ≤ now.i);
   loop-i-measure = λ now. length now.files - now.i;
 }
 
@@ -586,6 +613,14 @@ xlink-contains_usize = record {
   items-measure = λ now. length now.items - now.i;
 }
 
+abbrev pub xlink-allowed_repos {𝓁} : xlink-allowed_repos-given {𝓁, _}
+xlink-allowed_repos = record {
+  cap = λ now. (now.m ≤ length now.matches.now) × (length now.allowed ≤ 8)
+    × ((k r : ℕ) → get_elem? now.allowed k ≡ Some r
+        → (m : ℕ) × (p : types.xlink-Provider) × (get_elem? now.matches.now m ≡ Some p) × (p.repo ≡ r));
+  cap-measure = λ now. length now.matches - now.m;
+}
+
 abbrev pub xlink-sort_repos {𝓁} : xlink-sort_repos-given {𝓁, _}
 xlink-sort_repos = record {
   repos = λ now. ⊤;
@@ -618,8 +653,6 @@ abbrev pub xlink-client_edges {𝓁} : xlink-client_edges-given {𝓁, _}
 xlink-client_edges = record {
   providers = λ now. ⊤;
   providers-measure = λ now. length now.providers - now.q;
-  cap = λ now. ⊤;
-  cap-measure = λ now. length now.matches - now.m;
   matches = λ now. ⊤;
   matches-measure = λ now. length now.matches - now.m;
 }
@@ -662,4 +695,34 @@ xlink-derive = record {
   import = λ now. ⊤;
   import-measure = λ now. length now.repo.proto_imports - now.im;
   rows = λ now. ⊤;
+}
+
+abbrev pub detect-same_bytes {𝓁} : detect-same_bytes-given {𝓁, _}
+detect-same_bytes = record {
+  loop-i = λ now.
+    (same_bytes (drop now.i now.a.now) (drop now.i now.b.now) ≡ same_bytes now.a.now now.b.now)
+    × (length now.a.now ≡ length now.b.now) × (now.i ≤ length now.a.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub detect-eq_ignore_case {𝓁} : detect-eq_ignore_case-given {𝓁, _}
+detect-eq_ignore_case = record {
+  loop-i = λ now.
+    (eq_ignore_case (drop now.i now.a.now) (drop now.i now.b.now) ≡ eq_ignore_case now.a.now now.b.now)
+    × (length now.a.now ≡ length now.b.now) × (now.i ≤ length now.a.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub detect-base_start {𝓁} : detect-base_start-given {𝓁, _}
+detect-base_start = record {
+  loop-c = λ now.
+    (base_start now.k now.start now.c-iterator ≡ base_start 0 0 now.path.now)
+    × (now.start ≤ now.k) × (now.k + length now.c-iterator ≡ length now.path.now);
+}
+
+abbrev pub detect-dot_start {𝓁} : detect-dot_start-given {𝓁, _}
+detect-dot_start = record {
+  loop-c = λ now.
+    (dot_start now.k now.start now.c-iterator ≡ dot_start 0 0 now.name.now)
+    × (now.start ≤ now.k) × (now.k + length now.c-iterator ≡ length now.name.now);
 }

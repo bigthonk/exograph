@@ -270,6 +270,81 @@ fn differential_detect_and_classify_match_the_twin() {
     }
 }
 
+/// Every extension of the twin's table (`EXTENSIONS`, 31 rows), the four Ruby file
+/// names and every manifest name, in several cases and places, with near misses:
+/// `extension_lang`, `recipe` and `ManifestKind::of_path` agree with the twin's. The
+/// native detection is a chain of comparisons whose contracts are the spec model
+/// (`specs/Recipe.antt`); this test ties the model to the twin's tables.
+#[test]
+#[unconfined]
+#[partial]
+fn differential_every_extension_and_name_matches_the_twin() {
+    let extensions = [
+        "rs", "py", "pyi", "pyw", "js", "jsx", "mjs", "cjs", "ts", "mts", "cts", "tsx", "go",
+        "java", "c", "h", "cc", "cpp", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "tpp",
+        "inl", "cs", "rb", "rake", "gemspec",
+    ];
+    let misses = [
+        "", "r", "rss", "pyx", "j", "jsonc", "t", "tsxx", "g", "jav", "cp", "c+", "h+", "hp",
+        "csx", "rbx", "gem", "txt", "md", "toml", "json", "yaml", "proto", "\u{e9}",
+    ];
+    let names = [
+        "Gemfile", "Rakefile", "Guardfile", "Vagrantfile", "gemfile", "GEMFILE", "Gemfile.lock",
+        "Cargo.toml", "cargo.toml", "package.json", "pyproject.toml", "setup.cfg", "go.mod",
+        "pom.xml", "App.csproj", "x.gemspec", "requirements.txt", "requirements-dev.txt",
+        "requirements.in", "README", ".bashrc", "x.", "..", ".", "a.b.rs", ".rs", "..rs",
+    ];
+    let dirs = ["", "src/", "a/b/", "requirements/", ".hidden/", "x.rs/"];
+    let mut cases: Vec<String> = Vec::new();
+    for ext in extensions.iter().chain(misses.iter()) {
+        let upper = ext.to_ascii_uppercase();
+        let mut mixed = String::new();
+        for (i, c) in ext.chars().enumerate() {
+            if i % 2 == 0 { mixed.push(c.to_ascii_uppercase()); } else { mixed.push(c); }
+        }
+        for e in [ext.to_string(), upper, mixed] {
+            cases.push(format!("file.{e}"));
+            cases.push(format!("a.b.{e}"));
+            cases.push(format!(".{e}"));
+        }
+    }
+    for name in names {
+        cases.push(name.to_string());
+    }
+    let shebangs: [&[u8]; 3] = [b"", b"#!/usr/bin/env python\n", b"#!/usr/bin/ruby\n"];
+    let mut checked = 0;
+    let mut with_lang = 0;
+    for dir in dirs {
+        for case in &cases {
+            let path = format!("{dir}{case}");
+            let path = path.as_str();
+            assert_eq!(
+                extension_lang(path).map(|inner| inner.map(|l| l.name())),
+                exo_code::extension_lang(path).map(|inner| inner.map(|l| l.name())),
+                "{path}"
+            );
+            if let Some(Some(_)) = extension_lang(path) {
+                with_lang += 1;
+            }
+            assert_eq!(
+                ManifestKind::of_path(path).map(|k| k.name()),
+                exo_code::ManifestKind::of_path(path).map(|k| k.name()),
+                "{path}"
+            );
+            for bytes in shebangs {
+                let native = recipe(path, shebang_lang(bytes));
+                let twin = exo_code::recipe(path, exo_code::shebang_lang(bytes));
+                assert_eq!(lang_name(native.lang), twin_lang_name(twin.lang), "{path}");
+                assert_eq!(native.manifest.map(|k| k.name()), twin.manifest.map(|k| k.name()), "{path}");
+            }
+            checked += 1;
+        }
+    }
+    eprintln!("extensions and names: {checked} paths, {with_lang} with a language by path");
+    // Every row of the table is reached in each of three cases, twice per directory.
+    assert!(with_lang >= 31 * 3 * 2 * dirs.len());
+}
+
 #[test]
 #[unconfined]
 #[partial]
@@ -1246,4 +1321,27 @@ fn differential_generated_analyze_matches_the_twin() {
     assert!(parses[1] >= 250 && parses[2] >= 300, "parse outcomes");
     assert!(parses[5] == 11 && parses[6] == 11, "one too deep and one too long per language");
     assert!(rows[0] >= 2000 && rows[1] >= 3000 && rows[2] >= 200, "rows");
+}
+
+/// The twin keeps a record whose path changed from `.proto` to `.txt` as the native
+/// pipeline does: both list the proto's interface rows where a fresh run finds none
+/// (`tests::a_kept_record_keeps_the_interface_rows_of_its_first_path`).
+#[test]
+#[unconfined]
+#[partial]
+fn differential_a_kept_record_keeps_its_interface_rows_in_the_twin_too() {
+    let proto: &[u8] = b"syntax = \"proto3\";\npackage acme.v1;\nservice Pricing {\n  rpc Get (A) returns (B);\n}\n";
+    let mut native_src = NativeSource::default();
+    let mut twin_src = TwinSource::default();
+    let (native_a, twin_a) = both_trees(&[("api/pricing.proto", proto)], &mut native_src, &mut twin_src);
+    let (native_b, twin_b) = both_trees(&[("notes/pricing.txt", proto)], &mut native_src, &mut twin_src);
+    let small = Options { max_text_bytes: 4096 };
+    let twin_small = exo_code::Options { max_text_bytes: 4096 };
+    let na = update(index::Inputs::default(), &native_a, &mut native_src, &mut index::NoCache, &small);
+    let ta = exo_code::update(exo_code::Inputs::default(), &twin_a, &mut twin_src, &mut exo_code::NoCache, &twin_small);
+    let nb = update(na.inputs.copy(), &native_b, &mut native_src, &mut index::NoCache, &small);
+    let tb = exo_code::update(ta.inputs.clone(), &twin_b, &mut twin_src, &mut exo_code::NoCache, &twin_small);
+    indexed_agree(&nb, &tb);
+    assert_eq!(nb.inputs.facts[0].apis.len(), 1);
+    assert_eq!(tb.run.reused_previous, 1);
 }
