@@ -1,0 +1,1105 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.exo_x25519_rt.crate.needs use
+    field-carry_wide-returns-clause-unnamed-2-goal, field-cswap-loop-i-preserved-goal,
+    field-invert-loop-step-preserved-goal, field-invert-returns-clause-unnamed-2-goal,
+    field-load64-returns-goal, field-mul-carry_wide-requires-goal,
+    field-mul-overflow_add-result-4-goal, field-mul-overflow_add-result-8-goal,
+    field-mul-overflow_add-result-12-goal, field-mul-overflow_add-result-16-goal,
+    field-mul-overflow_add-result-20-goal, field-to_bytes-loop-acc_bits-init-goal,
+    field-to_bytes-loop-acc_bits-preserved-goal, field-to_bytes-loop-i-init-goal,
+    field-to_bytes-returns-clause-unnamed-2-goal, field-to_bytes-returns-goal,
+    shared_secret-loop-i-preserved-goal, shared_secret-returns-goal,
+    shared_secret-returns-then-black_box-eq0-goal, x25519-loop-step-init-goal,
+    x25519-loop-step-preserved-goal, x25519-mul-requires-goal, x25519-returns-goal,
+    x25519-to_bytes-requires-goal
+from Rattle.exo_x25519_rt.crate.proofs.Lemmas use
+    add_mod_f, and_one, bit_le_one, bounded52_cond, bounded51_bounded52, bounded51_bounded54,
+    bounded52_bounded54,
+    bounded_limb, carried, carried_shape, carried_tight, carry_mod, and_mask51, bounded_limb,
+    byte_split, cswap_limb, exp_bit, finv_mod, five_limbs, ladder_after_suc, limb_of_elem,
+    limb_sum_step, limb_sum_value, load64_of_word, mul_mod_f, mul_mod_p, mul_small_mod_f,
+    decode_zeros, nonzero_bytes, of_le_append, of_le_byte, or_upto_zero_prefix, partial_bit, p_pos,
+    partial_full, place_limb,
+    placed_bound, pow_double, pow_double_odd, pow_mod_reduced, prod19, reduce_correct, reduce_q,
+    reduced_at0, reduced_at1, reduced_at2, reduced_at3, reduced_at4, reduced_len, reduced_of,
+    sub_mod_f, swap_choice, value_below_4p, value_limbs, xor_le_one, prod54, shr_bound, sum5_fits,
+    word_matches
+from Rattle.exo_x25519_rt.specs.Field use
+    bounded51, bounded52, bounded54, canonical_bytes, carried_limbs, cswap_left, cswap_right,
+    decode_le, from_bytes_limbs, limb, limb_sum, load64_le, or_upto, p, p_minus_2, packed,
+    partial_exp, pow_mod, value, wide_fits, wide_value
+from Rattle.exo_x25519_rt.specs.Ladder use
+    any_nonzero, clamp, fadd, finv, fmul, fsub, ladder_after, ladder_init, ladder_out, ladder_step,
+    scalar_bit, shared_secret_ok, u_coordinate, x25519_value
+from native.Bits use bit_and-two-pow-sub-one, mul-two-pow-lt-two-pow
+from native.List use
+    ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-replicate, get_or-set-ne,
+    get_or-set_same, length, length-replicate, length-set, length-take, replicate, set, take-length
+from native.Nat use mod-add-div, mod-eq_of_lt, mod-lt, pow-suc
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, take_written
+from Rattle.exo_x25519_rt.specs.Field use widen_limbs
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic =
+    (auto, with_elements, with_lists, with_powers, bounded51_bounded52, bounded52_bounded54,
+      bounded51_bounded54)
+
+pub x25519-loop-step-init {𝓁} : x25519-loop-step-init-goal {𝓁}
+unfolding ladder_after ladder_init u_coordinate
+x25519-loop-step-init known =
+    ( omega
+    , omega
+    , known.clamp-k.ensures.value
+    , known.from_bytes-x1.ensures.value
+    , known.from_bytes-x1.ensures.unnamed-2
+    , (refl, omega, omega, omega, omega, omega)
+    , (refl, omega, omega, omega, omega, omega)
+    , bounded51_bounded52 known.from_bytes-x1.result known.from_bytes-x1.ensures.unnamed-2
+    , (refl, omega, omega, omega, omega, omega)
+    , refl
+    , refl
+    , grind (known.from_bytes-x1.ensures.value)
+    , refl
+    , refl )
+
+pub x25519-loop-step-preserved {𝓁} : x25519-loop-step-preserved-goal {𝓁}
+unfolding ladder_step scalar_bit
+x25519-loop-step-preserved known =
+    let inv = known.loop-step.invariant in
+    let step_lt : known.loop-step.step < 255 = known.loop-step-test.is in
+    let t_is : known.t.result ≡ 254 - known.loop-step.step = known.t.is in
+    let index_is : known.index.result ≡ known.t.result / 8 = known.index.is in
+    let below : known.index.result < length known.clamp-k.result =
+      at_bound known.clamp-k.result known.index.result known.element-k.is in
+    let named :
+        get_elem? known.clamp-k.result known.index.result
+          ≡ Some (get_or known.clamp-k.result known.index.result 0) =
+      get_elem?-eq-get_or known.clamp-k.result 0 below in
+    let elem : known.element-k.value ≡ get_or known.clamp-k.result known.index.result 0 =
+      grind (known.element-k.is, named) in
+    let bit_mod : known.bit.result ≡ known.element-k.value / 2 ^ (known.t.result % 8) % 2 =
+      known.bit.is ∙ and_one (known.element-k.value / 2 ^ (known.t.result % 8)) in
+    let bit_is :
+        known.bit.result
+          ≡ scalar_bit known.clamp-k.result (254 - known.loop-step.step) =
+      grind (bit_mod, elem, index_is, t_is) in
+    let bit_small : known.bit.result ≤ 1 =
+      rw bit_mod (bit_le_one (known.element-k.value / 2 ^ (known.t.result % 8))) in
+    let swap_is : known.swap.result ≡ bit_xor known.loop-step.swap known.bit.result =
+      known.swap.is in
+    let swap_small : known.swap.result ≤ 1 =
+      rw swap_is (xor_le_one known.loop-step.swap known.bit.result inv.1 bit_small) in
+    let choice_x = swap_choice known.swap.result known.loop-step.x2 known.loop-step.x3 swap_small in
+    let choice_z = swap_choice known.swap.result known.loop-step.z2 known.loop-step.z3 swap_small in
+    let x2_is :
+        known.borrow-cswap.new
+          ≡ cond (eqb known.swap.result 0) known.loop-step.x2 known.loop-step.x3 =
+      known.cswap.ensures.value ∙ choice_x.0 in
+    let x3_is :
+        known.borrow-cswap-2.new
+          ≡ cond (eqb known.swap.result 0) known.loop-step.x3 known.loop-step.x2 =
+      known.cswap.ensures.unnamed-2 ∙ choice_x.1 in
+    let z2_is :
+        known.borrow-cswap-3.new
+          ≡ cond (eqb known.swap.result 0) known.loop-step.z2 known.loop-step.z3 =
+      known.cswap-2.ensures.value ∙ choice_z.0 in
+    let z3_is :
+        known.borrow-cswap-4.new
+          ≡ cond (eqb known.swap.result 0) known.loop-step.z3 known.loop-step.z2 =
+      known.cswap-2.ensures.unnamed-2 ∙ choice_z.1 in
+    let st = ladder_after (u_coordinate known.args.u.now) (clamp known.args.scalar.now)
+      known.loop-step.step in
+    let swap_st : known.swap.result ≡ bit_xor st.swap known.bit.result =
+      grind (swap_is, inv.13) in
+    let x2_val : value known.borrow-cswap.new % p
+        ≡ cond (eqb known.swap.result 0) st.x2 st.x3 =
+      grind (x2_is, inv.9, inv.11) in
+    let x3_val : value known.borrow-cswap-2.new % p
+        ≡ cond (eqb known.swap.result 0) st.x3 st.x2 =
+      grind (x3_is, inv.9, inv.11) in
+    let z2_val : value known.borrow-cswap-3.new % p
+        ≡ cond (eqb known.swap.result 0) st.z2 st.z3 =
+      grind (z2_is, inv.10, inv.12) in
+    let z3_val : value known.borrow-cswap-4.new % p
+        ≡ cond (eqb known.swap.result 0) st.z3 st.z2 =
+      grind (z3_is, inv.10, inv.12) in
+    let x2_b : bounded52 known.borrow-cswap.new =
+      rw x2_is (bounded52_cond known.swap.result known.loop-step.x2 known.loop-step.x3
+        inv.5 inv.7) in
+    let z2_b : bounded52 known.borrow-cswap-3.new =
+      rw z2_is (bounded52_cond known.swap.result known.loop-step.z2 known.loop-step.z3
+        inv.6 inv.8) in
+    let x3_b : bounded52 known.borrow-cswap-2.new =
+      rw x3_is (bounded52_cond known.swap.result known.loop-step.x3 known.loop-step.x2
+        inv.7 inv.5) in
+    let z3_b : bounded52 known.borrow-cswap-4.new =
+      rw z3_is (bounded52_cond known.swap.result known.loop-step.z3 known.loop-step.z2
+        inv.8 inv.6) in
+    let a_val : value known.add-a.result % p
+        ≡ fadd (value known.borrow-cswap.new % p) (value known.borrow-cswap-3.new % p) =
+      known.add-a.ensures.unnamed-2 ∙ add_mod_f _ _ in
+    let b_val : value known.sub-b.result % p
+        ≡ fsub (value known.borrow-cswap.new % p) (value known.borrow-cswap-3.new % p) =
+      known.sub-b.ensures.unnamed-2
+        ∙ sub_mod_f (value known.borrow-cswap.new) (value known.borrow-cswap-3.new)
+            (value_below_4p known.borrow-cswap-3.new z2_b) in
+    let aa_val : value known.square-aa.result % p
+        ≡ fmul (value known.add-a.result % p) (value known.add-a.result % p) =
+      known.square-aa.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let bb_val : value known.square-bb.result % p
+        ≡ fmul (value known.sub-b.result % p) (value known.sub-b.result % p) =
+      known.square-bb.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let e_val : value known.sub-e.result % p
+        ≡ fsub (value known.square-aa.result % p) (value known.square-bb.result % p) =
+      known.sub-e.ensures.unnamed-2
+        ∙ sub_mod_f (value known.square-aa.result) (value known.square-bb.result)
+            (value_below_4p known.square-bb.result known.square-bb.ensures.value) in
+    let c_val : value known.add-c.result % p
+        ≡ fadd (value known.borrow-cswap-2.new % p) (value known.borrow-cswap-4.new % p) =
+      known.add-c.ensures.unnamed-2 ∙ add_mod_f _ _ in
+    let d_val : value known.sub-d.result % p
+        ≡ fsub (value known.borrow-cswap-2.new % p) (value known.borrow-cswap-4.new % p) =
+      known.sub-d.ensures.unnamed-2
+        ∙ sub_mod_f (value known.borrow-cswap-2.new) (value known.borrow-cswap-4.new)
+            (value_below_4p known.borrow-cswap-4.new z3_b) in
+    let da_val : value known.mul-da.result % p
+        ≡ fmul (value known.sub-d.result % p) (value known.add-a.result % p) =
+      known.mul-da.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let cb_val : value known.mul-cb.result % p
+        ≡ fmul (value known.add-c.result % p) (value known.sub-b.result % p) =
+      known.mul-cb.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let sum_val : value known.add.result % p
+        ≡ fadd (value known.mul-da.result % p) (value known.mul-cb.result % p) =
+      known.add.ensures.unnamed-2 ∙ add_mod_f _ _ in
+    let x3_out : value known.square-x3.result % p
+        ≡ fmul (value known.add.result % p) (value known.add.result % p) =
+      known.square-x3.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let diff_val : value known.sub.result % p
+        ≡ fsub (value known.mul-da.result % p) (value known.mul-cb.result % p) =
+      known.sub.ensures.unnamed-2
+        ∙ sub_mod_f (value known.mul-da.result) (value known.mul-cb.result)
+            (value_below_4p known.mul-cb.result known.mul-cb.ensures.value) in
+    let sq_val : value known.square.result % p
+        ≡ fmul (value known.sub.result % p) (value known.sub.result % p) =
+      known.square.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let z3_out : value known.mul-z3.result % p
+        ≡ fmul (value known.from_bytes-x1.result % p) (value known.square.result % p) =
+      known.mul-z3.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let x2_out : value known.mul-x2.result % p
+        ≡ fmul (value known.square-aa.result % p) (value known.square-bb.result % p) =
+      known.mul-x2.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let small_val : value known.mul_small.result % p
+        ≡ fmul (value known.sub-e.result % p) 121665 =
+      known.mul_small.ensures.unnamed-2 ∙ mul_small_mod_f (value known.sub-e.result) in
+    let aa_e : value known.add-2.result % p
+        ≡ fadd (value known.square-aa.result % p) (value known.mul_small.result % p) =
+      known.add-2.ensures.unnamed-2 ∙ add_mod_f _ _ in
+    let z2_out : value known.mul-z2.result % p
+        ≡ fmul (value known.sub-e.result % p) (value known.add-2.result % p) =
+      known.mul-z2.ensures.unnamed-2 ∙ mul_mod_f _ _ in
+    let stepped : known.step.result ≡ known.loop-step.step + 1 = known.step.is in
+    let unfolded :
+        ladder_after (u_coordinate known.args.u.now) (clamp known.args.scalar.now) known.step.result
+          ≡ ladder_step (u_coordinate known.args.u.now) (clamp known.args.scalar.now)
+              known.loop-step.step st =
+      rw stepped (ladder_after_suc (u_coordinate known.args.u.now)
+        (clamp known.args.scalar.now) known.loop-step.step) in
+    let k_is : known.clamp-k.result ≡ clamp known.args.scalar.now = inv.2 in
+    let bit_k :
+        known.bit.result ≡ scalar_bit (clamp known.args.scalar.now) (254 - known.loop-step.step) =
+      rw (sym k_is) bit_is in
+    ( omega (inv.0, step_lt, stepped)
+    , bit_small
+    , inv.2
+    , inv.3
+    , inv.4
+    , known.mul-x2.ensures.value
+    , known.mul-z2.ensures.value
+    , known.square-x3.ensures.value
+    , known.mul-z3.ensures.value
+    , grind (unfolded, x2_out, aa_val, bb_val, a_val, b_val, x2_val, z2_val, swap_st, bit_k, inv.13)
+    , grind (unfolded, z2_out, e_val, aa_e, small_val, aa_val, a_val, b_val, x2_val, z2_val, swap_st,
+        bit_k)
+    , grind (unfolded, x3_out, sum_val, da_val, cb_val, d_val, a_val, c_val, b_val, x2_val, z2_val,
+        x3_val, z3_val, swap_st, bit_k)
+    , grind (unfolded, z3_out, sq_val, diff_val, da_val, cb_val, d_val, a_val, c_val, b_val, x2_val,
+        z2_val, x3_val, z3_val, swap_st, bit_k, inv.3)
+    , grind (unfolded, bit_k) )
+
+pub x25519-returns {𝓁} : x25519-returns-goal {𝓁}
+unfolding x25519_value ladder_out
+x25519-returns known =
+    let inv = known.loop-step.invariant in
+    let done : known.loop-step.step ≡ 255 = omega (inv.0, known.loop-step-test.is) in
+    let choice_x = swap_choice known.loop-step.swap known.loop-step.x2 known.loop-step.x3 inv.1 in
+    let choice_z = swap_choice known.loop-step.swap known.loop-step.z2 known.loop-step.z3 inv.1 in
+    let x2_is :
+        known.borrow-cswap-5.new
+          ≡ cond (eqb known.loop-step.swap 0) known.loop-step.x2 known.loop-step.x3 =
+      known.cswap-3.ensures.value ∙ choice_x.0 in
+    let z2_is :
+        known.borrow-cswap-7.new
+          ≡ cond (eqb known.loop-step.swap 0) known.loop-step.z2 known.loop-step.z3 =
+      known.cswap-4.ensures.value ∙ choice_z.0 in
+    let held = ladder_after (u_coordinate known.args.u.now) (clamp known.args.scalar.now)
+      known.loop-step.step in
+    let st = ladder_after (u_coordinate known.args.u.now) (clamp known.args.scalar.now) 255 in
+    let st_is : held ≡ st = rw done refl in
+    let swap_held : known.loop-step.swap ≡ held.swap = inv.13 in
+    let swap_st : known.loop-step.swap ≡ st.swap = swap_held ∙ ap (λ s. s.swap) st_is in
+    let pick : (known.loop-step.swap ≡ 0) ⊎ (known.loop-step.swap ≡ 1) = omega inv.1 in
+    let x2_val : value known.borrow-cswap-5.new % p ≡ cond (eqb st.swap 0) st.x2 st.x3 =
+      elim pick
+        [ inl clear ↦
+            let left : known.borrow-cswap-5.new ≡ known.loop-step.x2 =
+              rw clear at x2_is in
+            let bit : st.swap ≡ 0 = sym swap_st ∙ clear in
+            rw (left, bit, inv.9, done) refl
+        | inr set ↦
+            let left : known.borrow-cswap-5.new ≡ known.loop-step.x3 =
+              rw set at x2_is in
+            let bit : st.swap ≡ 1 = sym swap_st ∙ set in
+            rw (left, bit, inv.11, done) refl ] in
+    let z2_val : value known.borrow-cswap-7.new % p ≡ cond (eqb st.swap 0) st.z2 st.z3 =
+      elim pick
+        [ inl clear ↦
+            let left : known.borrow-cswap-7.new ≡ known.loop-step.z2 =
+              rw clear at z2_is in
+            let bit : st.swap ≡ 0 = sym swap_st ∙ clear in
+            rw (left, bit, inv.10, done) refl
+        | inr set ↦
+            let left : known.borrow-cswap-7.new ≡ known.loop-step.z3 =
+              rw set at z2_is in
+            let bit : st.swap ≡ 1 = sym swap_st ∙ set in
+            rw (left, bit, inv.12, done) refl ] in
+    let inv_val : value known.invert.result % p ≡ finv (value known.borrow-cswap-7.new % p) =
+      known.invert.ensures.unnamed-2 ∙ finv_mod (value known.borrow-cswap-7.new) in
+    let prod : value known.mul.result % p
+        ≡ fmul (value known.borrow-cswap-5.new % p) (value known.invert.result % p) =
+      known.mul.ensures.unnamed-2 ∙ mul_mod_f (value known.borrow-cswap-5.new)
+        (value known.invert.result) in
+    let inv_cond : value known.invert.result % p
+        ≡ finv (cond (eqb st.swap 0) st.z2 st.z3) =
+      inv_val ∙ ap finv z2_val in
+    let out : value known.mul.result % p
+        ≡ fmul (cond (eqb st.swap 0) st.x2 st.x3) (finv (cond (eqb st.swap 0) st.z2 st.z3)) =
+      prod
+        ∙ ap (λ x. fmul x (value known.invert.result % p)) x2_val
+        ∙ ap (λ z. fmul (cond (eqb st.swap 0) st.x2 st.x3) z) inv_cond in
+    known.to_bytes.ensures.value ∙ out
+
+pub x25519-mul-requires {𝓁} : x25519-mul-requires-goal {𝓁}
+x25519-mul-requires known = record {
+  unnamed-1 = known.cswap-3.ensures.unnamed-3;
+  unnamed-2 = bounded52_bounded54 known.invert.result known.invert.ensures.value;
+}
+
+pub x25519-to_bytes-requires {𝓁} : x25519-to_bytes-requires-goal {𝓁}
+x25519-to_bytes-requires known = bounded52_bounded54 known.mul.result known.mul.ensures.value
+
+pub shared_secret-loop-i-preserved {𝓁} : shared_secret-loop-i-preserved-goal {𝓁}
+unfolding or_upto
+shared_secret-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let byte : get_or known.x25519-secret.result known.loop-i.i 0 ≡ known.element-secret.value =
+      limb_of_elem known.x25519-secret.result known.loop-i.i known.element-secret.value
+        known.element-secret.is in
+    let stepped : known.i.result ≡ suc known.loop-i.i = grind known.i.is in
+    ( omega (inv.0, known.loop-i-test.is)
+    , inv.1
+    , grind (known.any.is, known.black_box.ensures.value, inv.2, byte, stepped) )
+
+pub shared_secret-returns {𝓁} : shared_secret-returns-goal {𝓁}
+unfolding shared_secret_ok
+shared_secret-returns known =
+    let inv = known.loop-i.invariant in
+    let done : known.loop-i.i ≡ 32 = omega (inv.0, known.loop-i-test.is) in
+    let any_is : known.loop-i.any ≡ or_upto known.x25519-secret.result 32 = rw done at inv.2 in
+    let nz : or_upto known.x25519-secret.result 32 ≢ 0 =
+      λ z. known.if-black_box-eq0.is (known.black_box-2.ensures.value ∙ any_is ∙ z) in
+    ( known.x25519-secret.ensures.unnamed-2
+    , nonzero_bytes known.x25519-secret.result known.x25519-secret.range-length nz
+    , known.x25519-secret.ensures.value )
+
+pub shared_secret-returns-then-black_box-eq0 {𝓁} :
+    shared_secret-returns-then-black_box-eq0-goal {𝓁}
+unfolding shared_secret_ok decode_le
+shared_secret-returns-then-black_box-eq0 known =
+    let inv = known.loop-i.invariant in
+    let done : known.loop-i.i ≡ 32 = omega (inv.0, known.loop-i-test.is) in
+    let any_is : known.loop-i.any ≡ or_upto known.x25519-secret.result 32 = rw done at inv.2 in
+    let zero : or_upto known.x25519-secret.result 32 ≡ 0 =
+      sym any_is ∙ sym known.black_box-2.ensures.value ∙ known.if-black_box-eq0.is in
+    let bytes : (j : ℕ) → j < 32 → get_or known.x25519-secret.result j 0 ≡ 0 =
+      or_upto_zero_prefix known.x25519-secret.result 32 zero in
+    let len : length known.x25519-secret.result ≡ 32 = known.x25519-secret.range-length in
+    let decoded : decode_le known.x25519-secret.result ≡ 0 =
+      decode_zeros known.x25519-secret.result (λ j lt. bytes j (rw (sym len) lt)) in
+    sym known.x25519-secret.ensures.value ∙ decoded
+
+pub field-load64-returns {𝓁} : field-load64-returns-goal {𝓁}
+unfolding load64_le
+field-load64-returns known =
+    let inv = known.loop-i.invariant in
+    let full : known.loop-i.i ≡ 8 = omega (inv.0, known.loop-i-test.is) in
+    let same : (j : ℕ) → j < 8 →
+        get_or known.loop-i.word j 0 ≡ get_or known.args.bytes.now (known.args.at + j) 0 =
+      λ j lt. inv.2 j (rw full lt) in
+    let word_is = word_matches known.loop-i.word known.args.bytes.now known.args.at
+      known.ranges-loop-i.word-length known.ranges.bytes-length known.requires same in
+    known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian word_is
+
+pub field-carry_wide-returns-clause-unnamed-2 {𝓁} : field-carry_wide-returns-clause-unnamed-2-goal {𝓁}
+unfolding carried
+field-carry_wide-returns-clause-unnamed-2 known =
+    let r0 = known.element-r.value in
+    let r1 = known.element-r-2.value in
+    let r2 = known.element-r-3.value in
+    let r3 = known.element-r-4.value in
+    let r4 = known.element-r-5.value in
+    let same_in : known.args.r ≡ (r0 ∷ r1 ∷ r2 ∷ r3 ∷ r4 ∷ []) = grind
+      (known.ranges.r-length, known.element-r.is, known.element-r-2.is, known.element-r-3.is,
+        known.element-r-4.is, known.element-r-5.is) in
+    let same_out :
+        (known.r0-3.result ∷ known.r1-3.result ∷ known.r2-2.result ∷ known.r3-2.result
+          ∷ known.r4-2.result ∷ [])
+          ≡ carried r0 r1 r2 r3 r4 =
+      grind (known.mask.is, known.r0.is, known.r1.is, known.r1-2.is, known.r2.is, known.r2-2.is,
+        known.r3.is, known.r3-2.is, known.r4.is, known.r4-2.is, known.r0-2.is, known.r0-3.is,
+        known.r1-3.is) in
+    let on_out = subst (λ xs. value xs % p ≡ value (r0 ∷ r1 ∷ r2 ∷ r3 ∷ r4 ∷ []) % p)
+      (sym same_out) (carry_mod r0 r1 r2 r3 r4) in
+    subst (λ xs. value (known.r0-3.result ∷ known.r1-3.result ∷ known.r2-2.result ∷ known.r3-2.result
+        ∷ known.r4-2.result ∷ []) % p ≡ value xs % p) (sym same_in) on_out
+
+limb54 : (xs : List ℕ) (i v : ℕ) → bounded54 xs → get_elem? xs i ≡ Some v → i < 5 → v < 2 ^ 54
+limb54 xs i v bound got lt =
+    let same : limb xs i ≡ v = limb_of_elem xs i v got in
+    rw (sym same) (bounded_limb (2 ^ 54) xs i bound lt)
+
+-- Each schoolbook term is below 2^113 once both limbs are below 2^54.
+term_lt : (a b : ℕ) → a < 2 ^ 54 → b < 2 ^ 54 → a * b < 2 ^ 113
+term_lt a b ha hb = omega (prod54 a b ha hb)
+
+term19_lt : (a b : ℕ) → a < 2 ^ 54 → b < 2 ^ 54 → a * (b * 19) < 2 ^ 113
+term19_lt = prod19
+
+pub field-mul-overflow_add-result-4 {𝓁} : field-mul-overflow_add-result-4-goal {𝓁}
+unfolding widen_limbs
+field-mul-overflow_add-result-4 known =
+    let ba : bounded54 known.widen-a0.result = rw known.widen-a0.ensures.value known.requires.unnamed-1 in
+    let bb : bounded54 known.widen-b0.result = rw known.widen-b0.ensures.value known.requires.unnamed-2 in
+    let a0 = limb54 known.widen-a0.result 0 known.element-value.value ba known.element-value.is omega in
+    let a1 = limb54 known.widen-a0.result 1 known.element-value-2.value ba known.element-value-2.is omega in
+    let a2 = limb54 known.widen-a0.result 2 known.element-value-3.value ba known.element-value-3.is omega in
+    let a3 = limb54 known.widen-a0.result 3 known.element-value-4.value ba known.element-value-4.is omega in
+    let a4 = limb54 known.widen-a0.result 4 known.element-value-5.value ba known.element-value-5.is omega in
+    let b0 = limb54 known.widen-b0.result 0 known.element-value-6.value bb known.element-value-6.is omega in
+    let b1 = limb54 known.widen-b0.result 1 known.element-value-7.value bb known.element-value-7.is omega in
+    let b2 = limb54 known.widen-b0.result 2 known.element-value-8.value bb known.element-value-8.is omega in
+    let b3 = limb54 known.widen-b0.result 3 known.element-value-9.value bb known.element-value-9.is omega in
+    let b4 = limb54 known.widen-b0.result 4 known.element-value-10.value bb known.element-value-10.is omega in
+    let t0 = term_lt known.element-value.value known.element-value-6.value a0 b0 in
+    let t1 : known.element-value-2.value * known.b4_19.result < 2 ^ 113 =
+      rw (sym known.b4_19.is) at (term19_lt known.element-value-2.value known.element-value-10.value a1 b4) in
+    let t2 : known.element-value-3.value * known.b3_19.result < 2 ^ 113 =
+      rw (sym known.b3_19.is) at (term19_lt known.element-value-3.value known.element-value-9.value a2 b3) in
+    let t3 : known.element-value-4.value * known.b2_19.result < 2 ^ 113 =
+      rw (sym known.b2_19.is) at (term19_lt known.element-value-4.value known.element-value-8.value a3 b2) in
+    let t4 : known.element-value-5.value * known.b1_19.result < 2 ^ 113 =
+      rw (sym known.b1_19.is) at (term19_lt known.element-value-5.value known.element-value-7.value a4 b1) in
+    omega (sum5_fits _ _ _ _ _ t0 t1 t2 t3 t4)
+
+-- Shared limb bounds for the other schoolbook sums. Each goal has its own `known`.
+pub field-mul-overflow_add-result-8 {𝓁} : field-mul-overflow_add-result-8-goal {𝓁}
+unfolding widen_limbs
+field-mul-overflow_add-result-8 known =
+    let ba : bounded54 known.widen-a0.result = rw known.widen-a0.ensures.value known.requires.unnamed-1 in
+    let bb : bounded54 known.widen-b0.result = rw known.widen-b0.ensures.value known.requires.unnamed-2 in
+    let a0 = limb54 known.widen-a0.result 0 known.element-value.value ba known.element-value.is omega in
+    let a1 = limb54 known.widen-a0.result 1 known.element-value-2.value ba known.element-value-2.is omega in
+    let a2 = limb54 known.widen-a0.result 2 known.element-value-3.value ba known.element-value-3.is omega in
+    let a3 = limb54 known.widen-a0.result 3 known.element-value-4.value ba known.element-value-4.is omega in
+    let a4 = limb54 known.widen-a0.result 4 known.element-value-5.value ba known.element-value-5.is omega in
+    let b0 = limb54 known.widen-b0.result 0 known.element-value-6.value bb known.element-value-6.is omega in
+    let b1 = limb54 known.widen-b0.result 1 known.element-value-7.value bb known.element-value-7.is omega in
+    let b2 = limb54 known.widen-b0.result 2 known.element-value-8.value bb known.element-value-8.is omega in
+    let b3 = limb54 known.widen-b0.result 3 known.element-value-9.value bb known.element-value-9.is omega in
+    let b4 = limb54 known.widen-b0.result 4 known.element-value-10.value bb known.element-value-10.is omega in
+    let t0 = term_lt known.element-value.value known.element-value-7.value a0 b1 in
+    let t1 = term_lt known.element-value-2.value known.element-value-6.value a1 b0 in
+    let t2 : known.element-value-3.value * known.b4_19.result < 2 ^ 113 =
+      rw (sym known.b4_19.is) at (term19_lt known.element-value-3.value known.element-value-10.value a2 b4) in
+    let t3 : known.element-value-4.value * known.b3_19.result < 2 ^ 113 =
+      rw (sym known.b3_19.is) at (term19_lt known.element-value-4.value known.element-value-9.value a3 b3) in
+    let t4 : known.element-value-5.value * known.b2_19.result < 2 ^ 113 =
+      rw (sym known.b2_19.is) at (term19_lt known.element-value-5.value known.element-value-8.value a4 b2) in
+    omega (sum5_fits _ _ _ _ _ t0 t1 t2 t3 t4)
+
+pub field-mul-overflow_add-result-12 {𝓁} : field-mul-overflow_add-result-12-goal {𝓁}
+unfolding widen_limbs
+field-mul-overflow_add-result-12 known =
+    let ba : bounded54 known.widen-a0.result = rw known.widen-a0.ensures.value known.requires.unnamed-1 in
+    let bb : bounded54 known.widen-b0.result = rw known.widen-b0.ensures.value known.requires.unnamed-2 in
+    let a0 = limb54 known.widen-a0.result 0 known.element-value.value ba known.element-value.is omega in
+    let a1 = limb54 known.widen-a0.result 1 known.element-value-2.value ba known.element-value-2.is omega in
+    let a2 = limb54 known.widen-a0.result 2 known.element-value-3.value ba known.element-value-3.is omega in
+    let a3 = limb54 known.widen-a0.result 3 known.element-value-4.value ba known.element-value-4.is omega in
+    let a4 = limb54 known.widen-a0.result 4 known.element-value-5.value ba known.element-value-5.is omega in
+    let b0 = limb54 known.widen-b0.result 0 known.element-value-6.value bb known.element-value-6.is omega in
+    let b1 = limb54 known.widen-b0.result 1 known.element-value-7.value bb known.element-value-7.is omega in
+    let b2 = limb54 known.widen-b0.result 2 known.element-value-8.value bb known.element-value-8.is omega in
+    let b3 = limb54 known.widen-b0.result 3 known.element-value-9.value bb known.element-value-9.is omega in
+    let b4 = limb54 known.widen-b0.result 4 known.element-value-10.value bb known.element-value-10.is omega in
+    let t0 = term_lt known.element-value.value known.element-value-8.value a0 b2 in
+    let t1 = term_lt known.element-value-2.value known.element-value-7.value a1 b1 in
+    let t2 = term_lt known.element-value-3.value known.element-value-6.value a2 b0 in
+    let t3 : known.element-value-4.value * known.b4_19.result < 2 ^ 113 =
+      rw (sym known.b4_19.is) at (term19_lt known.element-value-4.value known.element-value-10.value a3 b4) in
+    let t4 : known.element-value-5.value * known.b3_19.result < 2 ^ 113 =
+      rw (sym known.b3_19.is) at (term19_lt known.element-value-5.value known.element-value-9.value a4 b3) in
+    omega (sum5_fits _ _ _ _ _ t0 t1 t2 t3 t4)
+
+pub field-mul-overflow_add-result-16 {𝓁} : field-mul-overflow_add-result-16-goal {𝓁}
+unfolding widen_limbs
+field-mul-overflow_add-result-16 known =
+    let ba : bounded54 known.widen-a0.result = rw known.widen-a0.ensures.value known.requires.unnamed-1 in
+    let bb : bounded54 known.widen-b0.result = rw known.widen-b0.ensures.value known.requires.unnamed-2 in
+    let a0 = limb54 known.widen-a0.result 0 known.element-value.value ba known.element-value.is omega in
+    let a1 = limb54 known.widen-a0.result 1 known.element-value-2.value ba known.element-value-2.is omega in
+    let a2 = limb54 known.widen-a0.result 2 known.element-value-3.value ba known.element-value-3.is omega in
+    let a3 = limb54 known.widen-a0.result 3 known.element-value-4.value ba known.element-value-4.is omega in
+    let a4 = limb54 known.widen-a0.result 4 known.element-value-5.value ba known.element-value-5.is omega in
+    let b0 = limb54 known.widen-b0.result 0 known.element-value-6.value bb known.element-value-6.is omega in
+    let b1 = limb54 known.widen-b0.result 1 known.element-value-7.value bb known.element-value-7.is omega in
+    let b2 = limb54 known.widen-b0.result 2 known.element-value-8.value bb known.element-value-8.is omega in
+    let b3 = limb54 known.widen-b0.result 3 known.element-value-9.value bb known.element-value-9.is omega in
+    let b4 = limb54 known.widen-b0.result 4 known.element-value-10.value bb known.element-value-10.is omega in
+    let t0 = term_lt known.element-value.value known.element-value-9.value a0 b3 in
+    let t1 = term_lt known.element-value-2.value known.element-value-8.value a1 b2 in
+    let t2 = term_lt known.element-value-3.value known.element-value-7.value a2 b1 in
+    let t3 = term_lt known.element-value-4.value known.element-value-6.value a3 b0 in
+    let t4 : known.element-value-5.value * known.b4_19.result < 2 ^ 113 =
+      rw (sym known.b4_19.is) at (term19_lt known.element-value-5.value known.element-value-10.value a4 b4) in
+    omega (sum5_fits _ _ _ _ _ t0 t1 t2 t3 t4)
+
+pub field-mul-overflow_add-result-20 {𝓁} : field-mul-overflow_add-result-20-goal {𝓁}
+unfolding widen_limbs
+field-mul-overflow_add-result-20 known =
+    let ba : bounded54 known.widen-a0.result = rw known.widen-a0.ensures.value known.requires.unnamed-1 in
+    let bb : bounded54 known.widen-b0.result = rw known.widen-b0.ensures.value known.requires.unnamed-2 in
+    let a0 = limb54 known.widen-a0.result 0 known.element-value.value ba known.element-value.is omega in
+    let a1 = limb54 known.widen-a0.result 1 known.element-value-2.value ba known.element-value-2.is omega in
+    let a2 = limb54 known.widen-a0.result 2 known.element-value-3.value ba known.element-value-3.is omega in
+    let a3 = limb54 known.widen-a0.result 3 known.element-value-4.value ba known.element-value-4.is omega in
+    let a4 = limb54 known.widen-a0.result 4 known.element-value-5.value ba known.element-value-5.is omega in
+    let b0 = limb54 known.widen-b0.result 0 known.element-value-6.value bb known.element-value-6.is omega in
+    let b1 = limb54 known.widen-b0.result 1 known.element-value-7.value bb known.element-value-7.is omega in
+    let b2 = limb54 known.widen-b0.result 2 known.element-value-8.value bb known.element-value-8.is omega in
+    let b3 = limb54 known.widen-b0.result 3 known.element-value-9.value bb known.element-value-9.is omega in
+    let b4 = limb54 known.widen-b0.result 4 known.element-value-10.value bb known.element-value-10.is omega in
+    let t0 = term_lt known.element-value.value known.element-value-10.value a0 b4 in
+    let t1 = term_lt known.element-value-2.value known.element-value-9.value a1 b3 in
+    let t2 = term_lt known.element-value-3.value known.element-value-8.value a2 b2 in
+    let t3 = term_lt known.element-value-4.value known.element-value-7.value a3 b1 in
+    let t4 = term_lt known.element-value-5.value known.element-value-6.value a4 b0 in
+    omega (sum5_fits _ _ _ _ _ t0 t1 t2 t3 t4)
+
+pub field-mul-carry_wide-requires {𝓁} : field-mul-carry_wide-requires-goal {𝓁}
+unfolding wide_fits limb widen_limbs
+field-mul-carry_wide-requires known =
+    let ba : bounded54 known.widen-a0.result = rw known.widen-a0.ensures.value known.requires.unnamed-1 in
+    let bb : bounded54 known.widen-b0.result = rw known.widen-b0.ensures.value known.requires.unnamed-2 in
+    let a0 = limb54 known.widen-a0.result 0 known.element-value.value ba known.element-value.is omega in
+    let a1 = limb54 known.widen-a0.result 1 known.element-value-2.value ba known.element-value-2.is omega in
+    let a2 = limb54 known.widen-a0.result 2 known.element-value-3.value ba known.element-value-3.is omega in
+    let a3 = limb54 known.widen-a0.result 3 known.element-value-4.value ba known.element-value-4.is omega in
+    let a4 = limb54 known.widen-a0.result 4 known.element-value-5.value ba known.element-value-5.is omega in
+    let b0 = limb54 known.widen-b0.result 0 known.element-value-6.value bb known.element-value-6.is omega in
+    let b1 = limb54 known.widen-b0.result 1 known.element-value-7.value bb known.element-value-7.is omega in
+    let b2 = limb54 known.widen-b0.result 2 known.element-value-8.value bb known.element-value-8.is omega in
+    let b3 = limb54 known.widen-b0.result 3 known.element-value-9.value bb known.element-value-9.is omega in
+    let b4 = limb54 known.widen-b0.result 4 known.element-value-10.value bb known.element-value-10.is omega in
+    let s0 = sum5_fits _ _ _ _ _
+      (term_lt known.element-value.value known.element-value-6.value a0 b0)
+      (rw (sym known.b4_19.is) at (term19_lt known.element-value-2.value known.element-value-10.value a1 b4))
+      (rw (sym known.b3_19.is) at (term19_lt known.element-value-3.value known.element-value-9.value a2 b3))
+      (rw (sym known.b2_19.is) at (term19_lt known.element-value-4.value known.element-value-8.value a3 b2))
+      (rw (sym known.b1_19.is) at (term19_lt known.element-value-5.value known.element-value-7.value a4 b1)) in
+    let s1 = sum5_fits _ _ _ _ _
+      (term_lt known.element-value.value known.element-value-7.value a0 b1)
+      (term_lt known.element-value-2.value known.element-value-6.value a1 b0)
+      (rw (sym known.b4_19.is) at (term19_lt known.element-value-3.value known.element-value-10.value a2 b4))
+      (rw (sym known.b3_19.is) at (term19_lt known.element-value-4.value known.element-value-9.value a3 b3))
+      (rw (sym known.b2_19.is) at (term19_lt known.element-value-5.value known.element-value-8.value a4 b2)) in
+    let s2 = sum5_fits _ _ _ _ _
+      (term_lt known.element-value.value known.element-value-8.value a0 b2)
+      (term_lt known.element-value-2.value known.element-value-7.value a1 b1)
+      (term_lt known.element-value-3.value known.element-value-6.value a2 b0)
+      (rw (sym known.b4_19.is) at (term19_lt known.element-value-4.value known.element-value-10.value a3 b4))
+      (rw (sym known.b3_19.is) at (term19_lt known.element-value-5.value known.element-value-9.value a4 b3)) in
+    let s3 = sum5_fits _ _ _ _ _
+      (term_lt known.element-value.value known.element-value-9.value a0 b3)
+      (term_lt known.element-value-2.value known.element-value-8.value a1 b2)
+      (term_lt known.element-value-3.value known.element-value-7.value a2 b1)
+      (term_lt known.element-value-4.value known.element-value-6.value a3 b0)
+      (rw (sym known.b4_19.is) at (term19_lt known.element-value-5.value known.element-value-10.value a4 b4)) in
+    let s4 = sum5_fits _ _ _ _ _
+      (term_lt known.element-value.value known.element-value-10.value a0 b4)
+      (term_lt known.element-value-2.value known.element-value-9.value a1 b3)
+      (term_lt known.element-value-3.value known.element-value-8.value a2 b2)
+      (term_lt known.element-value-4.value known.element-value-7.value a3 b1)
+      (term_lt known.element-value-5.value known.element-value-6.value a4 b0) in
+    (refl, s0, s1, s2, s3, s4)
+
+pub field-cswap-loop-i-preserved {𝓁} : field-cswap-loop-i-preserved-goal {𝓁}
+field-cswap-loop-i-preserved known =
+    let inv = known.loop-i.invariant in
+    let alen : length known.loop-i.a-field-0 ≡ 5 = inv.1 in
+    let blen : length known.loop-i.b-field-0 ≡ 5 = inv.2 in
+    let i_lt : known.loop-i.i < 5 = known.loop-i-test.is in
+    let a_in : known.loop-i.i < length known.loop-i.a-field-0 = omega (i_lt, alen) in
+    let b_in : known.loop-i.i < length known.loop-i.b-field-0 = omega (i_lt, blen) in
+    let a_now : get_or known.loop-i.a-field-0 known.loop-i.i 0 ≡ known.element-a-field-0.value =
+      limb_of_elem known.loop-i.a-field-0 known.loop-i.i known.element-a-field-0.value
+        known.element-a-field-0.is in
+    let b_now : get_or known.loop-i.b-field-0 known.loop-i.i 0 ≡ known.element-b-field-0.value =
+      limb_of_elem known.loop-i.b-field-0 known.loop-i.i known.element-b-field-0.value
+        known.element-b-field-0.is in
+    let mask_is :
+        known.wrapping_sub-mask.result
+          ≡ (0 + 2 ^ 64 - bit_and known.args.swap 1) % 2 ^ 64 =
+      known.wrapping_sub-mask.ensures.value in
+    let swapped = cswap_limb known.args.swap known.wrapping_sub-mask.result
+      known.element-a-field-0.value known.element-b-field-0.value mask_is
+      known.ranges-a-field-0.value known.ranges-b-field-0.value in
+    let t_is : known.t.result
+        ≡ bit_and known.wrapping_sub-mask.result
+            (bit_xor known.element-a-field-0.value known.element-b-field-0.value) =
+      known.t.is in
+    let next : known.i.result ≡ known.loop-i.i + 1 = known.i.is in
+    let wrote_a = bit_xor known.element-a-field-0.value known.t.result in
+    let wrote_b = bit_xor known.element-b-field-0.value known.t.result in
+    ( omega (inv.0, i_lt, next)
+    , length-set known.loop-i.a-field-0 known.loop-i.i wrote_a ∙ alen
+    , length-set known.loop-i.b-field-0 known.loop-i.i wrote_b ∙ blen
+    , λ j lt.
+        let before : (j < known.loop-i.i) ⊎ (j ≡ known.loop-i.i) = omega (lt, next) in
+        elim before
+          [ inl early ↦
+              let ne : known.loop-i.i ≢ j = omega early in
+              let a_same = get_or-set-ne known.loop-i.a-field-0 known.loop-i.i j wrote_a 0 ne in
+              let b_same = get_or-set-ne known.loop-i.b-field-0 known.loop-i.i j wrote_b 0 ne in
+              let old = inv.3 j early in
+              (a_same ∙ old.0, b_same ∙ old.1)
+          | inr here ↦
+              let a_set = get_or-set_same known.loop-i.a-field-0 known.loop-i.i wrote_a 0 a_in in
+              let b_set = get_or-set_same known.loop-i.b-field-0 known.loop-i.i wrote_b 0 b_in in
+              let old = inv.4 known.loop-i.i (omega) i_lt in
+              let a_old : known.element-a-field-0.value
+                  ≡ get_or known.fields_of-a.field-0 known.loop-i.i 0 =
+                sym a_now ∙ old.0 in
+              let b_old : known.element-b-field-0.value
+                  ≡ get_or known.fields_of-b.field-0 known.loop-i.i 0 =
+                sym b_now ∙ old.1 in
+              ( grind (here, a_set, t_is, swapped.0, a_old, b_old)
+              , grind (here, b_set, t_is, swapped.1, a_old, b_old) ) ]
+    , λ j ge lt.
+        let later : known.loop-i.i < j = omega (ge, next) in
+        let ne : known.loop-i.i ≢ j = omega later in
+        let a_same = get_or-set-ne known.loop-i.a-field-0 known.loop-i.i j wrote_a 0 ne in
+        let b_same = get_or-set-ne known.loop-i.b-field-0 known.loop-i.i j wrote_b 0 ne in
+        let old = inv.4 j (omega later) lt in
+        (a_same ∙ old.0, b_same ∙ old.1) )
+
+pub field-invert-loop-step-preserved {𝓁} : field-invert-loop-step-preserved-goal {𝓁}
+unfolding partial_exp pow_mod
+field-invert-loop-step-preserved known =
+    let inv = known.loop-step.invariant in
+    let step_lt : known.loop-step.step < 255 = known.loop-step-test.is in
+    let next : known.step.result ≡ known.loop-step.step + 1 = known.step.is in
+    let bit_is : known.bit.result ≡ 254 - known.loop-step.step = known.bit.is in
+    let squared :
+        value known.square-result.result % p
+          ≡ pow_mod (value known.args.a.now) (2 * partial_exp known.loop-step.step) p =
+      grind (known.square-result.ensures.unnamed-2, inv.2, mul_mod_p,
+        pow_mod_reduced (value known.args.a.now) (partial_exp known.loop-step.step),
+        pow_double (value known.args.a.now) (partial_exp known.loop-step.step)) in
+    let bit_now = exp_bit known.loop-step.step step_lt in
+    let grown = partial_bit known.loop-step.step step_lt in
+    elim known.after-if-bit-ne2.branch
+      [ inl way ↦
+          let multiplied :
+              value way.mul-result.result % p
+                ≡ pow_mod (value known.args.a.now)
+                    (2 * partial_exp known.loop-step.step + 1) p =
+            grind (way.mul-result.ensures.unnamed-2, squared, mul_mod_p,
+              pow_mod_reduced (value known.args.a.now)
+                (2 * partial_exp known.loop-step.step),
+              pow_double_odd (value known.args.a.now) (partial_exp known.loop-step.step)) in
+          let bit_one : partial_exp (known.loop-step.step + 1) % 2 ≡ 1 =
+            grind (bit_now, bit_is, way.if-bit-ne2.is, way.if-bit-ne4.is) in
+          let exp_is : partial_exp known.step.result
+              ≡ 2 * partial_exp known.loop-step.step + 1 =
+            grind (next, grown, bit_one) in
+          ( omega (inv.0, step_lt, next)
+          , rw way.result-is way.mul-result.ensures.value
+          , grind (way.result-is, multiplied, exp_is) )
+      | inr way ↦
+          let skipped : (known.bit.result ≡ 2) ⊎ (known.bit.result ≡ 4) =
+            elim way.not-then-bit-ne2.branch
+              [ inl hit ↦ inl hit.if-bit-ne2.is
+              | inr miss ↦ inr miss.if-bit-ne4.is ] in
+          let bit_zero : partial_exp (known.loop-step.step + 1) % 2 ≡ 0 =
+            grind (bit_now, bit_is, skipped) in
+          let exp_is : partial_exp known.step.result
+              ≡ 2 * partial_exp known.loop-step.step =
+            grind (next, grown, bit_zero) in
+          ( omega (inv.0, step_lt, next)
+          , rw way.result-is known.square-result.ensures.value
+          , grind (way.result-is, squared, exp_is) ) ]
+
+pub field-invert-returns-clause-unnamed-2 {𝓁} : field-invert-returns-clause-unnamed-2-goal {𝓁}
+unfolding partial_exp
+field-invert-returns-clause-unnamed-2 known =
+    let inv = known.loop-step.invariant in
+    let done : known.loop-step.step ≡ 255 = omega (inv.0, known.loop-step-test.is) in
+    let full : partial_exp known.loop-step.step ≡ p_minus_2 = rw done partial_full in
+    rw full at inv.2
+
+pub field-to_bytes-loop-i-init {𝓁} : field-to_bytes-loop-i-init-goal {𝓁}
+unfolding packed limb_sum decode_le reduce_q
+field-to_bytes-loop-i-init known =
+    let out_len : length (replicate 32 0) ≡ 32 = length-replicate 32 0 in
+    let t0 = known.fields_of-t.field-0 in
+    let s1 = set t0 0 (known.element-h.value + 19 * known.q-5.result) in
+    let s2 = set s1 1 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51) in
+    let s3 = set s2 0 (bit_and known.element-h-8.value 2251799813685247) in
+    let s4 = set s3 2 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51) in
+    let s5 = set s4 1 (bit_and known.element-h-11.value 2251799813685247) in
+    let s6 = set s5 3 (known.element-h-13.value + known.element-h-12.value / 2 ^ 51) in
+    let s7 = set s6 2 (bit_and known.element-h-14.value 2251799813685247) in
+    let s8 = set s7 4 (known.element-h-16.value + known.element-h-15.value / 2 ^ 51) in
+    let s9 = set s8 3 (bit_and known.element-h-17.value 2251799813685247) in
+    let reduced = set s9 4 (bit_and known.element-h-18.value 2251799813685247) in
+    let tlen : length t0 ≡ 5 = known.ranges-fields_of-t.t-field-0-length in
+    let rlen : length reduced ≡ 5 =
+      length-set s9 4 _ ∙ length-set s8 3 _ ∙ length-set s7 4 _ ∙ length-set s6 2 _
+        ∙ length-set s5 3 _ ∙ length-set s4 1 _ ∙ length-set s3 2 _ ∙ length-set s2 0 _
+        ∙ length-set s1 1 _ ∙ length-set t0 0 _ ∙ tlen in
+    let in0 : 0 < length s2 = omega (length-set s1 1 _ ∙ length-set t0 0 _ ∙ tlen) in
+    let in1 : 1 < length s4 = omega (length-set s3 2 _ ∙ length-set s2 0 _ ∙ length-set s1 1 _
+      ∙ length-set t0 0 _ ∙ tlen) in
+    let in2 : 2 < length s6 = omega (length-set s5 3 _ ∙ length-set s4 1 _ ∙ length-set s3 2 _
+      ∙ length-set s2 0 _ ∙ length-set s1 1 _ ∙ length-set t0 0 _ ∙ tlen) in
+    let in3 : 3 < length s8 = omega (length-set s7 4 _ ∙ length-set s6 2 _ ∙ length-set s5 3 _
+      ∙ length-set s4 1 _ ∙ length-set s3 2 _ ∙ length-set s2 0 _ ∙ length-set s1 1 _
+      ∙ length-set t0 0 _ ∙ tlen) in
+    let in4 : 4 < length s9 = omega (length-set s8 3 _ ∙ length-set s7 4 _ ∙ length-set s6 2 _
+      ∙ length-set s5 3 _ ∙ length-set s4 1 _ ∙ length-set s3 2 _ ∙ length-set s2 0 _
+      ∙ length-set s1 1 _ ∙ length-set t0 0 _ ∙ tlen) in
+    let l0 : limb reduced 0 ≡ bit_and known.element-h-8.value 2251799813685247 =
+      get_or-set-ne s9 4 0 _ 0 omega
+        ∙ get_or-set-ne s8 3 0 _ 0 omega
+        ∙ get_or-set-ne s7 4 0 _ 0 omega
+        ∙ get_or-set-ne s6 2 0 _ 0 omega
+        ∙ get_or-set-ne s5 3 0 _ 0 omega
+        ∙ get_or-set-ne s4 1 0 _ 0 omega
+        ∙ get_or-set-ne s3 2 0 _ 0 omega
+        ∙ get_or-set_same s2 0 _ 0 in0 in
+    let l1 : limb reduced 1 ≡ bit_and known.element-h-11.value 2251799813685247 =
+      get_or-set-ne s9 4 1 _ 0 omega
+        ∙ get_or-set-ne s8 3 1 _ 0 omega
+        ∙ get_or-set-ne s7 4 1 _ 0 omega
+        ∙ get_or-set-ne s6 2 1 _ 0 omega
+        ∙ get_or-set-ne s5 3 1 _ 0 omega
+        ∙ get_or-set_same s4 1 _ 0 in1 in
+    let l2 : limb reduced 2 ≡ bit_and known.element-h-14.value 2251799813685247 =
+      get_or-set-ne s9 4 2 _ 0 omega
+        ∙ get_or-set-ne s8 3 2 _ 0 omega
+        ∙ get_or-set-ne s7 4 2 _ 0 omega
+        ∙ get_or-set_same s6 2 _ 0 in2 in
+    let l3 : limb reduced 3 ≡ bit_and known.element-h-17.value 2251799813685247 =
+      get_or-set-ne s9 4 3 _ 0 omega
+        ∙ get_or-set_same s8 3 _ 0 in3 in
+    let l4 : limb reduced 4 ≡ bit_and known.element-h-18.value 2251799813685247 =
+      get_or-set_same s9 4 _ 0 in4 in
+    let low : (n : ℕ) → bit_and n 2251799813685247 < 2 ^ 51 =
+      λ n. rw (and_mask51 n) (mod-lt n omega) in
+    let first_wide : known.widen.result ≡ known.args.a.now = known.widen.ensures.value in
+    let second_wide : known.widen-2.result ≡ known.carry_wide.result = known.widen-2.ensures.value in
+    let second_shape : known.carry_wide-t.result ≡ carried_limbs known.widen-2.result =
+      known.carry_wide-t.ensures.unnamed-3 in
+    let t_is : known.carry_wide-t.result ≡ t0 = known.fields_of-t.is in
+    let t_shape : t0 ≡ carried_limbs known.widen-2.result = sym t_is ∙ second_shape in
+    let first_bound : bounded52 known.carry_wide.result = known.carry_wide.ensures.value in
+    let wlen : length known.widen-2.result ≡ 5 = rw second_wide first_bound.0 in
+    let in0b : limb known.widen-2.result 0 < 2 ^ 52 = rw second_wide first_bound.1 in
+    let in1b : limb known.widen-2.result 1 < 2 ^ 52 = rw second_wide first_bound.2 in
+    let in2b : limb known.widen-2.result 2 < 2 ^ 52 = rw second_wide first_bound.3 in
+    let in3b : limb known.widen-2.result 3 < 2 ^ 52 = rw second_wide first_bound.4 in
+    let in4b : limb known.widen-2.result 4 < 2 ^ 52 = rw second_wide first_bound.5 in
+    let tight_c = carried_tight
+      (limb known.widen-2.result 0) (limb known.widen-2.result 1) (limb known.widen-2.result 2)
+      (limb known.widen-2.result 3) (limb known.widen-2.result 4)
+      in0b in1b in2b in3b in4b in
+    let shaped : t0 ≡ carried
+        (limb known.widen-2.result 0) (limb known.widen-2.result 1) (limb known.widen-2.result 2)
+        (limb known.widen-2.result 3) (limb known.widen-2.result 4) =
+      t_shape ∙ carried_shape known.widen-2.result in
+    let tight :
+        (limb t0 0 < 2 ^ 51) × (limb t0 1 ≤ 2 ^ 51) × (limb t0 2 < 2 ^ 51)
+          × (limb t0 3 < 2 ^ 51) × (limb t0 4 < 2 ^ 51) =
+      ( rw shaped tight_c.0
+      , rw shaped tight_c.1
+      , rw shaped tight_c.2
+      , rw shaped tight_c.3
+      , rw shaped tight_c.4 ) in
+    let e0 : limb t0 0 ≡ known.element-h.value =
+      limb_of_elem t0 0 known.element-h.value known.element-h.is in
+    let e1 : limb t0 1 ≡ known.element-h-2.value =
+      limb_of_elem t0 1 known.element-h-2.value known.element-h-2.is in
+    let e2 : limb t0 2 ≡ known.element-h-3.value =
+      limb_of_elem t0 2 known.element-h-3.value known.element-h-3.is in
+    let e3 : limb t0 3 ≡ known.element-h-4.value =
+      limb_of_elem t0 3 known.element-h-4.value known.element-h-4.is in
+    let e4 : limb t0 4 ≡ known.element-h-5.value =
+      limb_of_elem t0 4 known.element-h-5.value known.element-h-5.is in
+    let q0 : known.q.result ≡ (limb t0 0 + 19) / 2 ^ 51 =
+      known.q.is ∙ ap (λ n. (n + 19) / 2 ^ 51) (sym e0) in
+    let q1 : known.q-2.result ≡ (limb t0 1 + known.q.result) / 2 ^ 51 =
+      known.q-2.is ∙ ap (λ n. (n + known.q.result) / 2 ^ 51) (sym e1) in
+    let q2 : known.q-3.result ≡ (limb t0 2 + known.q-2.result) / 2 ^ 51 =
+      known.q-3.is ∙ ap (λ n. (n + known.q-2.result) / 2 ^ 51) (sym e2) in
+    let q3 : known.q-4.result ≡ (limb t0 3 + known.q-3.result) / 2 ^ 51 =
+      known.q-4.is ∙ ap (λ n. (n + known.q-3.result) / 2 ^ 51) (sym e3) in
+    let q4 : known.q-5.result ≡ (limb t0 4 + known.q-4.result) / 2 ^ 51 =
+      known.q-5.is ∙ ap (λ n. (n + known.q-4.result) / 2 ^ 51) (sym e4) in
+    let q_is : known.q-5.result ≡ reduce_q (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4) =
+      q4 ∙ ap (λ n. (limb t0 4 + n) / 2 ^ 51)
+        (q3 ∙ ap (λ n. (limb t0 3 + n) / 2 ^ 51)
+          (q2 ∙ ap (λ n. (limb t0 2 + n) / 2 ^ 51)
+            (q1 ∙ ap (λ n. (limb t0 1 + n) / 2 ^ 51) q0))) in
+    let len_s1 : length s1 ≡ 5 = length-set t0 0 _ ∙ tlen in
+    let h0_is : known.element-h-6.value ≡ limb t0 0 + 19 * known.q-5.result =
+      sym (limb_of_elem s1 0 known.element-h-6.value known.element-h-6.is)
+        ∙ get_or-set_same t0 0 (known.element-h.value + 19 * known.q-5.result) 0 (omega tlen)
+        ∙ ap (λ n. n + 19 * known.q-5.result) (sym e0) in
+    let h1_is : known.element-h-7.value ≡ limb t0 1 =
+      sym (limb_of_elem s1 1 known.element-h-7.value known.element-h-7.is)
+        ∙ get_or-set-ne t0 0 1 (known.element-h.value + 19 * known.q-5.result) 0 omega in
+    let len_s2 : length s2 ≡ 5 = length-set s1 1 _ ∙ len_s1 in
+    let h0b : known.element-h-8.value ≡ known.element-h-6.value =
+      sym (limb_of_elem s2 0 known.element-h-8.value known.element-h-8.is)
+        ∙ get_or-set-ne s1 1 0 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51) 0 omega
+        ∙ limb_of_elem s1 0 known.element-h-6.value known.element-h-6.is in
+    let len_s3 : length s3 ≡ 5 =
+      length-set s2 0 (bit_and known.element-h-8.value 2251799813685247) ∙ len_s2 in
+    let h1b : known.element-h-9.value ≡ known.element-h-7.value + known.element-h-6.value / 2 ^ 51 =
+      sym (limb_of_elem s3 1 known.element-h-9.value known.element-h-9.is)
+        ∙ get_or-set-ne s2 0 1 (bit_and known.element-h-8.value 2251799813685247) 0 omega
+        ∙ get_or-set_same s1 1 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51) 0
+          (omega len_s1) in
+    let h2_is : known.element-h-10.value ≡ limb t0 2 =
+      sym (limb_of_elem s3 2 known.element-h-10.value known.element-h-10.is)
+        ∙ get_or-set-ne s2 0 2 (bit_and known.element-h-8.value 2251799813685247) 0 omega
+        ∙ get_or-set-ne s1 1 2 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51) 0 omega
+        ∙ get_or-set-ne t0 0 2 (known.element-h.value + 19 * known.q-5.result) 0 omega in
+    let len_s4 : length s4 ≡ 5 =
+      length-set s3 2 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51) ∙ len_s3 in
+    let h1c : known.element-h-11.value ≡ known.element-h-9.value =
+      sym (limb_of_elem s4 1 known.element-h-11.value known.element-h-11.is)
+        ∙ get_or-set-ne s3 2 1 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51) 0 omega
+        ∙ limb_of_elem s3 1 known.element-h-9.value known.element-h-9.is in
+    let len_s5 : length s5 ≡ 5 =
+      length-set s4 1 (bit_and known.element-h-11.value 2251799813685247) ∙ len_s4 in
+    let h2b : known.element-h-12.value ≡ known.element-h-10.value + known.element-h-9.value / 2 ^ 51 =
+      sym (limb_of_elem s5 2 known.element-h-12.value known.element-h-12.is)
+        ∙ get_or-set-ne s4 1 2 (bit_and known.element-h-11.value 2251799813685247) 0 omega
+        ∙ get_or-set_same s3 2 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51) 0
+          (omega len_s3) in
+    let h3_is : known.element-h-13.value ≡ limb t0 3 =
+      sym (limb_of_elem s5 3 known.element-h-13.value known.element-h-13.is)
+        ∙ get_or-set-ne s4 1 3 (bit_and known.element-h-11.value 2251799813685247) 0 omega
+        ∙ get_or-set-ne s3 2 3 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51) 0 omega
+        ∙ get_or-set-ne s2 0 3 (bit_and known.element-h-8.value 2251799813685247) 0 omega
+        ∙ get_or-set-ne s1 1 3 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51) 0 omega
+        ∙ get_or-set-ne t0 0 3 (known.element-h.value + 19 * known.q-5.result) 0 omega in
+    let len_s6 : length s6 ≡ 5 =
+      length-set s5 3 (known.element-h-13.value + known.element-h-12.value / 2 ^ 51) ∙ len_s5 in
+    let h2c : known.element-h-14.value ≡ known.element-h-12.value =
+      sym (limb_of_elem s6 2 known.element-h-14.value known.element-h-14.is)
+        ∙ get_or-set-ne s5 3 2 (known.element-h-13.value + known.element-h-12.value / 2 ^ 51) 0 omega
+        ∙ limb_of_elem s5 2 known.element-h-12.value known.element-h-12.is in
+    let len_s7 : length s7 ≡ 5 =
+      length-set s6 2 (bit_and known.element-h-14.value 2251799813685247) ∙ len_s6 in
+    let h3b : known.element-h-15.value ≡ known.element-h-13.value + known.element-h-12.value / 2 ^ 51 =
+      sym (limb_of_elem s7 3 known.element-h-15.value known.element-h-15.is)
+        ∙ get_or-set-ne s6 2 3 (bit_and known.element-h-14.value 2251799813685247) 0 omega
+        ∙ get_or-set_same s5 3 (known.element-h-13.value + known.element-h-12.value / 2 ^ 51) 0
+          (omega len_s5) in
+    let h4_is : known.element-h-16.value ≡ limb t0 4 =
+      sym (limb_of_elem s7 4 known.element-h-16.value known.element-h-16.is)
+        ∙ get_or-set-ne s6 2 4 (bit_and known.element-h-14.value 2251799813685247) 0 omega
+        ∙ get_or-set-ne s5 3 4 (known.element-h-13.value + known.element-h-12.value / 2 ^ 51) 0 omega
+        ∙ get_or-set-ne s4 1 4 (bit_and known.element-h-11.value 2251799813685247) 0 omega
+        ∙ get_or-set-ne s3 2 4 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51) 0 omega
+        ∙ get_or-set-ne s2 0 4 (bit_and known.element-h-8.value 2251799813685247) 0 omega
+        ∙ get_or-set-ne s1 1 4 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51) 0 omega
+        ∙ get_or-set-ne t0 0 4 (known.element-h.value + 19 * known.q-5.result) 0 omega in
+    let h3c : known.element-h-17.value ≡ known.element-h-15.value =
+      sym (limb_of_elem s8 3 known.element-h-17.value known.element-h-17.is)
+        ∙ get_or-set-ne s7 4 3 (known.element-h-16.value + known.element-h-15.value / 2 ^ 51) 0 omega
+        ∙ limb_of_elem s7 3 known.element-h-15.value known.element-h-15.is in
+    let len_s9 : length s9 ≡ 5 =
+      length-set s8 3 (bit_and known.element-h-17.value 2251799813685247)
+        ∙ length-set s7 4 (known.element-h-16.value + known.element-h-15.value / 2 ^ 51) ∙ len_s7 in
+    let h4b : known.element-h-18.value ≡ known.element-h-16.value + known.element-h-15.value / 2 ^ 51 =
+      sym (limb_of_elem s9 4 known.element-h-18.value known.element-h-18.is)
+        ∙ get_or-set-ne s8 3 4 (bit_and known.element-h-17.value 2251799813685247) 0 omega
+        ∙ get_or-set_same s7 4 (known.element-h-16.value + known.element-h-15.value / 2 ^ 51) 0
+          (omega len_s7) in
+    let r0 : limb reduced 0
+        ≡ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 0 =
+      l0 ∙ ap (λ n. bit_and n 2251799813685247) (h0b ∙ h0_is ∙ grind (e0, q_is))
+        ∙ sym (reduced_at0 (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) in
+    let r1 : limb reduced 1
+        ≡ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 1 =
+      l1 ∙ ap (λ n. bit_and n 2251799813685247)
+          (h1c ∙ h1b ∙ grind (h1_is, h0_is, e0, e1, q_is))
+        ∙ sym (reduced_at1 (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) in
+    let r2 : limb reduced 2
+        ≡ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 2 =
+      l2 ∙ ap (λ n. bit_and n 2251799813685247)
+          (h2c ∙ h2b ∙ grind (h2_is, h1c, h1b, h1_is, h0_is, e0, e1, e2, q_is))
+        ∙ sym (reduced_at2 (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) in
+    let r3 : limb reduced 3
+        ≡ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 3 =
+      l3 ∙ ap (λ n. bit_and n 2251799813685247)
+          (h3c ∙ h3b ∙ grind (h3_is, h2c, h2b, h2_is, h1c, h1b, h1_is, h0_is, e0, e1, e2, e3, q_is))
+        ∙ sym (reduced_at3 (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) in
+    let r4 : limb reduced 4
+        ≡ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 4 =
+      l4 ∙ ap (λ n. bit_and n 2251799813685247)
+          (h4b ∙ grind (h4_is, h3c, h3b, h3_is, h2c, h2b, h2_is, h1c, h1b, h1_is, h0_is,
+            e0, e1, e2, e3, e4, q_is))
+        ∙ sym (reduced_at4 (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) in
+    let reduced_is :
+        reduced ≡ reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4) =
+      five_limbs reduced rlen
+        ∙ ap (λ n. n ∷ limb reduced 1 ∷ limb reduced 2 ∷ limb reduced 3 ∷ limb reduced 4 ∷ []) r0
+        ∙ ap (λ n. limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 0
+            ∷ n ∷ limb reduced 2 ∷ limb reduced 3 ∷ limb reduced 4 ∷ []) r1
+        ∙ ap (λ n. limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 0
+            ∷ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 1
+            ∷ n ∷ limb reduced 3 ∷ limb reduced 4 ∷ []) r2
+        ∙ ap (λ n. limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 0
+            ∷ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 1
+            ∷ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 2
+            ∷ n ∷ limb reduced 4 ∷ []) r3
+        ∙ ap (λ n. limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 0
+            ∷ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 1
+            ∷ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 2
+            ∷ limb (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)) 3
+            ∷ n ∷ []) r4
+        ∙ sym (five_limbs
+            (reduced_of (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4))
+            (reduced_len (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4))) in
+    let reduced_ok = reduce_correct (limb t0 0) (limb t0 1) (limb t0 2) (limb t0 3) (limb t0 4)
+      tight.0 tight.1 tight.2 tight.3 tight.4 in
+    let second_mod :
+        value known.carry_wide-t.result % p ≡ value known.widen-2.result % p =
+      known.carry_wide-t.ensures.unnamed-2 in
+    let first_mod :
+        value known.carry_wide.result % p ≡ value known.widen.result % p =
+      known.carry_wide.ensures.unnamed-2 in
+    let value_mod : value t0 % p ≡ value known.args.a.now % p =
+      ap (λ xs. value xs % p) (sym t_is)
+        ∙ second_mod
+        ∙ ap (λ xs. value xs % p) second_wide
+        ∙ first_mod
+        ∙ ap (λ xs. value xs % p) first_wide in
+    let listed :
+        value (limb t0 0 ∷ limb t0 1 ∷ limb t0 2 ∷ limb t0 3 ∷ limb t0 4 ∷ []) ≡ value t0 =
+      value_limbs t0 in
+    ( omega
+    , omega
+    , out_len
+    , omega
+    , refl
+    , omega
+    , grind
+    , λ j ge lt. get_or-replicate 0 0 32 lt
+    , ( rlen
+      , rw l0 (low known.element-h-8.value)
+      , rw l1 (low known.element-h-11.value)
+      , rw l2 (low known.element-h-14.value)
+      , rw l3 (low known.element-h-17.value)
+      , rw l4 (low known.element-h-18.value) )
+    , rw reduced_is (reduced_ok.0 ∙ ap (λ n. n % p) listed ∙ value_mod)
+    , rw reduced_is reduced_ok.1 )
+
+pub field-to_bytes-loop-acc_bits-init {𝓁} : field-to_bytes-loop-acc_bits-init-goal {𝓁}
+unfolding packed limb_sum limb
+field-to_bytes-loop-acc_bits-init known =
+    let reduced =
+      set (set (set (set (set (set (set (set (set (set known.fields_of-t.field-0
+        0 (known.element-h.value + 19 * known.q-5.result))
+        1 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51))
+        0 (bit_and known.element-h-8.value 2251799813685247))
+        2 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51))
+        1 (bit_and known.element-h-11.value 2251799813685247))
+        3 (known.element-h-13.value + known.element-h-12.value / 2 ^ 51))
+        2 (bit_and known.element-h-14.value 2251799813685247))
+        4 (known.element-h-16.value + known.element-h-15.value / 2 ^ 51))
+        3 (bit_and known.element-h-17.value 2251799813685247))
+        4 (bit_and known.element-h-18.value 2251799813685247) in
+    let inv = known.loop-i.invariant in
+    let i_lt : known.loop-i.i < 5 = known.loop-i-test.is in
+    let limb_is : limb reduced known.loop-i.i ≡ known.element-h-19.value =
+      limb_of_elem reduced known.loop-i.i known.element-h-19.value known.element-h-19.is in
+    let limb_lt : known.element-h-19.value < 2 ^ 51 =
+      rw (sym limb_is) (bounded_limb (2 ^ 51) reduced known.loop-i.i inv.8 i_lt) in
+    let bits_lt : known.loop-i.acc_bits < 8 = inv.3 in
+    let fits : known.element-h-19.value * 2 ^ known.loop-i.acc_bits < 2 ^ 128 =
+      mul-two-pow-lt-two-pow 51 known.loop-i.acc_bits 128 known.element-h-19.value limb_lt
+        (omega bits_lt) in
+    let unmod : (known.element-h-19.value * 2 ^ known.loop-i.acc_bits) % 2 ^ 128
+        ≡ known.element-h-19.value * 2 ^ known.loop-i.acc_bits =
+      mod-eq_of_lt fits in
+    let joined : known.acc.result
+        ≡ known.loop-i.acc + known.element-h-19.value * 2 ^ known.loop-i.acc_bits =
+      grind (known.acc.is, unmod,
+        place_limb known.loop-i.acc known.element-h-19.value known.loop-i.acc_bits inv.5 limb_lt bits_lt) in
+    let bits_is : known.acc_bits.result ≡ known.loop-i.acc_bits + 51 = known.acc_bits.is in
+    let step : limb_sum reduced (suc known.loop-i.i)
+        ≡ limb_sum reduced known.loop-i.i
+          + limb reduced known.loop-i.i * 2 ^ (51 * known.loop-i.i) =
+      limb_sum_step reduced known.loop-i.i in
+    let place : 51 * known.loop-i.i ≡ known.loop-i.next * 8 + known.loop-i.acc_bits = sym inv.4 in
+    ( inv.1
+    , inv.2
+    , omega (bits_lt, bits_is)
+    , grind (inv.4, bits_is)
+    , rw (joined, bits_is) (placed_bound known.loop-i.acc known.element-h-19.value known.loop-i.acc_bits inv.5 limb_lt)
+    , grind (inv.6, joined, limb_is, step, place, bits_is)
+    , inv.7 )
+
+pub field-to_bytes-loop-acc_bits-preserved {𝓁} : field-to_bytes-loop-acc_bits-preserved-goal {𝓁}
+unfolding packed
+field-to_bytes-loop-acc_bits-preserved known =
+    let inv = known.loop-acc_bits.invariant in
+    let next_lt : known.loop-acc_bits.next < 32 = known.if-next-lt32.is in
+    let bits_ge : 8 ≤ known.loop-acc_bits.acc_bits = known.if-acc_bits-ge8.is in
+    let out_len : length known.loop-acc_bits.out ≡ 32 = inv.1 in
+    let in_range : known.loop-acc_bits.next < length known.loop-acc_bits.out = omega (next_lt, out_len) in
+    let byte_is : bit_and known.loop-acc_bits.acc 255 ≡ known.loop-acc_bits.acc % 256 =
+      bit_and-two-pow-sub-one 8 known.loop-acc_bits.acc in
+    let written :
+        take (suc known.loop-acc_bits.next)
+          (set known.loop-acc_bits.out known.loop-acc_bits.next (bit_and known.loop-acc_bits.acc 255))
+          ≡ take known.loop-acc_bits.next known.loop-acc_bits.out
+            ++ [ bit_and known.loop-acc_bits.acc 255 ] =
+      take_written known.loop-acc_bits.out known.loop-acc_bits.next
+        (bit_and known.loop-acc_bits.acc 255) in_range in
+    let prefix_len : length (take known.loop-acc_bits.next known.loop-acc_bits.out)
+        ≡ known.loop-acc_bits.next =
+      grind (length-take known.loop-acc_bits.next known.loop-acc_bits.out, out_len, next_lt) in
+    let decoded :
+        of_little_endian
+          (take (suc known.loop-acc_bits.next)
+            (set known.loop-acc_bits.out known.loop-acc_bits.next (bit_and known.loop-acc_bits.acc 255)))
+          ≡ of_little_endian (take known.loop-acc_bits.next known.loop-acc_bits.out)
+            + (known.loop-acc_bits.acc % 256) * 256 ^ known.loop-acc_bits.next =
+      grind (written, of_le_append, of_le_byte, prefix_len, byte_is) in
+    let acc_is : known.acc-2.result ≡ known.loop-acc_bits.acc / 256 = known.acc-2.is in
+    let bits_is : known.acc_bits-2.result ≡ known.loop-acc_bits.acc_bits - 8 = known.acc_bits-2.is in
+    let next_is : known.next.result ≡ known.loop-acc_bits.next + 1 = known.next.is in
+    let rebuilt : known.loop-acc_bits.acc % 256 + 256 * (known.loop-acc_bits.acc / 256)
+        ≡ known.loop-acc_bits.acc =
+      byte_split known.loop-acc_bits.acc in
+    ( omega (inv.0, next_lt, next_is)
+    , length-set known.loop-acc_bits.out known.loop-acc_bits.next _ ∙ out_len
+    , omega (inv.2, bits_ge, bits_is)
+    , grind (inv.3, bits_is, next_is, bits_ge)
+    , rw (acc_is, bits_is) (shr_bound known.loop-acc_bits.acc known.loop-acc_bits.acc_bits bits_ge inv.4)
+    , grind only (inv.5, decoded, acc_is, next_is, rebuilt, bits_is)
+    , λ j ge lt.
+        let later : known.loop-acc_bits.next < j = omega (ge, next_is) in
+        let ne : known.loop-acc_bits.next ≢ j = omega later in
+        get_or-set-ne known.loop-acc_bits.out known.loop-acc_bits.next j
+          (bit_and known.loop-acc_bits.acc 255) 0 ne
+          ∙ inv.6 j (omega later) lt )
+
+pub field-to_bytes-returns {𝓁} : field-to_bytes-returns-goal {𝓁}
+unfolding packed decode_le canonical_bytes
+field-to_bytes-returns known =
+    let reduced =
+      set (set (set (set (set (set (set (set (set (set known.fields_of-t.field-0
+        0 (known.element-h.value + 19 * known.q-5.result))
+        1 (known.element-h-7.value + known.element-h-6.value / 2 ^ 51))
+        0 (bit_and known.element-h-8.value 2251799813685247))
+        2 (known.element-h-10.value + known.element-h-9.value / 2 ^ 51))
+        1 (bit_and known.element-h-11.value 2251799813685247))
+        3 (known.element-h-13.value + known.element-h-12.value / 2 ^ 51))
+        2 (bit_and known.element-h-14.value 2251799813685247))
+        4 (known.element-h-16.value + known.element-h-15.value / 2 ^ 51))
+        3 (bit_and known.element-h-17.value 2251799813685247))
+        4 (bit_and known.element-h-18.value 2251799813685247) in
+    let inv = known.loop-i.invariant in
+    let done : known.loop-i.i ≡ 5 = omega (inv.0, known.loop-i-test.is) in
+    let bits : known.loop-i.next * 8 + known.loop-i.acc_bits ≡ 255 = grind (inv.4, done) in
+    let next_is : known.loop-i.next ≡ 31 = omega (bits, inv.1, inv.3) in
+    let h_len : length reduced ≡ 5 = inv.8.0 in
+    let summed : limb_sum reduced 5 ≡ value reduced = limb_sum_value reduced h_len in
+    elim known.if-next-lt32-2.branch
+      [ inl way ↦
+          let bits7 : known.loop-i.acc_bits ≡ 7 = omega (bits, next_is) in
+          let acc_lt : known.loop-i.acc < 2 ^ 7 = rw bits7 at inv.5 in
+          let acc_small : known.loop-i.acc < 256 = omega acc_lt in
+          let byte_is : bit_and known.loop-i.acc 255 ≡ known.loop-i.acc =
+            bit_and-two-pow-sub-one 8 known.loop-i.acc ∙ mod-eq_of_lt acc_small in
+          let in_range : known.loop-i.next < length known.loop-i.out = omega (next_is, inv.2) in
+          let last : suc known.loop-i.next ≡ 32 = omega next_is in
+          let written :
+              take 32 (set known.loop-i.out known.loop-i.next (bit_and known.loop-i.acc 255))
+                ≡ take known.loop-i.next known.loop-i.out ++ [ bit_and known.loop-i.acc 255 ] =
+            rw (sym last) (take_written known.loop-i.out known.loop-i.next
+              (bit_and known.loop-i.acc 255) in_range) in
+          let written_out = set known.loop-i.out known.loop-i.next (bit_and known.loop-i.acc 255) in
+          let full : take 32 written_out ≡ written_out =
+            rw (sym (length-set known.loop-i.out known.loop-i.next
+                (bit_and known.loop-i.acc 255) ∙ inv.2))
+              (take-length written_out) in
+          let prefix_len : length (take known.loop-i.next known.loop-i.out) ≡ known.loop-i.next =
+            grind only (length-take known.loop-i.next known.loop-i.out, inv.2, next_is) in
+          let decoded_out :
+              of_little_endian written_out
+                ≡ of_little_endian (take known.loop-i.next known.loop-i.out)
+                  + known.loop-i.acc * 256 ^ known.loop-i.next =
+            grind only (full, written, of_le_append, of_le_byte, prefix_len, byte_is) in
+          let packed_is :
+              packed known.loop-i.out known.loop-i.next known.loop-i.acc
+                ≡ limb_sum reduced 5 =
+            rw done at inv.6 in
+          grind only (way.out-is, decoded_out, packed_is, summed, inv.9)
+      | inr way ↦ absurd (omega (way.if-next-lt32-2.is, next_is)) ]
+
+pub field-to_bytes-returns-clause-unnamed-2 {𝓁} : field-to_bytes-returns-clause-unnamed-2-goal {𝓁}
+unfolding canonical_bytes decode_le
+field-to_bytes-returns-clause-unnamed-2 known =
+    let decoded = field-to_bytes-returns known in
+    let inv = known.loop-i.invariant in
+    ( known.ranges-if-next-lt32-2.out-length
+    , rw decoded (mod-lt (value known.args.a.now) p_pos) )

@@ -1,0 +1,936 @@
+-- Lemmas the field and ladder proofs share. None of these cite a goal.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, same_or_not
+from Rattle.core.specs.Numbers.Bits use of_little_endian
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_written
+from Rattle.exo_x25519_rt.specs.Field use
+    bounded, bounded51, bounded52, bounded54, carried_limbs, cswap_left, cswap_right, four_p, limb,
+    limb_sum, mask51, or_upto, p, p_minus_2, partial_exp, pow_mod, radix, value
+from Rattle.exo_x25519_rt.specs.Ladder use
+    any_nonzero, fadd, finv, fmul, fsub, ladder_after, ladder_step
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_and-zero, bit_or-eq-zero_iff, bit_or-zero, bit_or_assoc, bit_or_comm,
+    bit_and_comm, bit_or_comm, bit_xor-lt-two-pow, bit_xor-zero, bit_xor_assoc, bit_xor_cancel_left,
+    bit_xor_cancel_right, bit_xor_comm, bit_xor_self, mul-two-pow-bit_or, mul-two-pow-lt-two-pow,
+    two-pow-le-two-pow, two-pow-pos, zero-bit_and
+from native.List use
+    ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, get_or-set-ne, get_or-set_same,
+    get_or-replicate, get_or-set-ne, get_or-take, length, length-append, length-drop, length-set,
+    length-take, set, take-length
+from native.Nat use
+    add-mod, add-mul-mod_self_right, div-add-mod', div-div-eq-div-mul, div-eq_of_lt-le,
+    div-lt_iff_lt-mul, mod-add-div, div-le_of_le-mul, lt-mul-div-succ, mod-eq-sub-mod, mod-eq_of_lt,
+    mod-lt, mod-mod, mul-le-mul, mul-le-mul_right, mul-mod, mul-mod-mod, mul-mod_left, mul-sub,
+    mul_comm, pow-add, pow-suc
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub limb_of_elem : (xs : List ℕ) (i v : ℕ) → get_elem? xs i ≡ Some v → limb xs i ≡ v
+unfolding limb
+limb_of_elem xs i v got =
+    let below : i < length xs = at_bound xs i got in
+    let named : get_elem? xs i ≡ Some (get_or xs i 0) = get_elem?-eq-get_or xs 0 below in
+    grind (got, named)
+
+pub bounded_limb : (b : ℕ) (xs : List ℕ) (i : ℕ) → bounded b xs → i < 5 → limb xs i < b
+unfolding bounded
+bounded_limb b xs i held lt =
+    let c0 : (i < 1) ⊎ (1 ≤ i) = omega in
+    elim c0
+      [ inl z ↦ let eq : i ≡ 0 = omega z in rw eq held.1
+      | inr ge1 ↦
+          let c1 : (i < 2) ⊎ (2 ≤ i) = omega in
+          elim c1
+            [ inl z ↦ let eq : i ≡ 1 = omega (z, ge1) in rw eq held.2
+            | inr ge2 ↦
+                let c2 : (i < 3) ⊎ (3 ≤ i) = omega in
+                elim c2
+                  [ inl z ↦ let eq : i ≡ 2 = omega (z, ge2) in rw eq held.3
+                  | inr ge3 ↦
+                      let c3 : (i < 4) ⊎ (4 ≤ i) = omega in
+                      elim c3
+                        [ inl z ↦ let eq : i ≡ 3 = omega (z, ge3) in rw eq held.4
+                        | inr ge4 ↦ let eq : i ≡ 4 = omega (lt, ge4) in rw eq held.5 ] ] ] ]
+
+pub looser_bound : (small big : ℕ) (xs : List ℕ) → small ≤ big → bounded small xs → bounded big xs
+unfolding bounded
+looser_bound small big xs le (len, l0, l1, l2, l3, l4) =
+    (len, omega (l0, le), omega (l1, le), omega (l2, le), omega (l3, le), omega (l4, le))
+
+pub bounded51_bounded52 : (xs : List ℕ) → bounded51 xs → bounded52 xs
+bounded51_bounded52 xs = looser_bound (2 ^ 51) (2 ^ 52) xs omega
+
+pub bounded52_bounded54 : (xs : List ℕ) → bounded52 xs → bounded54 xs
+bounded52_bounded54 xs = looser_bound (2 ^ 52) (2 ^ 54) xs omega
+
+pub bounded51_bounded54 : (xs : List ℕ) → bounded51 xs → bounded54 xs
+bounded51_bounded54 xs = looser_bound (2 ^ 51) (2 ^ 54) xs omega
+
+pub mask_is : 2251799813685247 ≡ mask51
+mask_is = refl
+
+pub and_mask51 : (n : ℕ) → bit_and n 2251799813685247 ≡ n % 2 ^ 51
+and_mask51 n = rw mask_is (bit_and-two-pow-sub-one 51 n)
+
+pub split51 : (n : ℕ) → n % 2 ^ 51 + 2 ^ 51 * (n / 2 ^ 51) ≡ n
+split51 n = mod-add-div n (2 ^ 51)
+
+pub low51_lt : (n : ℕ) → n % 2 ^ 51 < 2 ^ 51
+low51_lt n = mod-lt n omega
+
+-- One carry from a limb into the next keeps the weighted sum.
+pub carry_step_value :
+    (low high : ℕ) →
+    low % 2 ^ 51 + 2 ^ 51 * (high + low / 2 ^ 51) ≡ low + 2 ^ 51 * high
+carry_step_value low high = omega (split51 low)
+
+pub p_pos : 0 < p
+p_pos = omega
+
+pub radix_pow5 : radix ^ 5 ≡ 2 ^ 255
+radix_pow5 = refl
+
+pub p_succ : p + 19 ≡ 2 ^ 255
+p_succ = refl
+
+-- value of five limbs, written out so a carry proof can rewrite it.
+pub value5 : (a0 a1 a2 a3 a4 : ℕ) →
+    value (a0 ∷ a1 ∷ a2 ∷ a3 ∷ a4 ∷ [])
+        ≡ a0 + a1 * radix + a2 * radix ^ 2 + a3 * radix ^ 3 + a4 * radix ^ 4
+unfolding value limb
+value5 a0 a1 a2 a3 a4 = refl
+
+pub four_p_limb : (i : ℕ) → i < 5 → 2 ^ 52 ≤ limb four_p i
+unfolding limb four_p
+four_p_limb i lt =
+    let c0 : (i < 1) ⊎ (1 ≤ i) = omega in
+    elim c0
+      [ inl z ↦ let eq : i ≡ 0 = omega z in rw eq omega
+      | inr ge1 ↦
+          let c1 : (i < 2) ⊎ (2 ≤ i) = omega in
+          elim c1
+            [ inl z ↦ let eq : i ≡ 1 = omega (z, ge1) in rw eq omega
+            | inr ge2 ↦
+                let c2 : (i < 3) ⊎ (3 ≤ i) = omega in
+                elim c2
+                  [ inl z ↦ let eq : i ≡ 2 = omega (z, ge2) in rw eq omega
+                  | inr ge3 ↦
+                      let c3 : (i < 4) ⊎ (4 ≤ i) = omega in
+                      elim c3
+                        [ inl z ↦ let eq : i ≡ 3 = omega (z, ge3) in rw eq omega
+                        | inr ge4 ↦ let eq : i ≡ 4 = omega (lt, ge4) in rw eq omega ] ] ] ]
+
+pub four_p_value : value four_p ≡ 4 * p
+unfolding value limb four_p radix p
+four_p_value = refl
+
+pub sub_limb_safe : (a b fp : ℕ) → b < 2 ^ 52 → 2 ^ 52 ≤ fp → b ≤ a + fp
+sub_limb_safe a b fp hb hf = omega (hb, hf)
+
+pub or_upto_zero_prefix :
+    (xs : List ℕ) (n : ℕ) → or_upto xs n ≡ 0 → (j : ℕ) → j < n → get_or xs j 0 ≡ 0
+unfolding or_upto
+or_upto_zero_prefix xs zero z j lt = absurd omega
+or_upto_zero_prefix xs (suc n) z j lt =
+    let parts : (or_upto xs n ≡ 0) × (get_or xs n 0 ≡ 0) = (bit_or-eq-zero_iff _ _).0 z in
+    let c : (j < n) ⊎ (j ≡ n) = omega lt in
+    elim c
+      [ inl before ↦ or_upto_zero_prefix xs n parts.0 j before
+      | inr last ↦ rw last parts.1 ]
+
+pub or_cons :
+    (x : ℕ) (xs : List ℕ) (n : ℕ) → or_upto (x ∷ xs) (suc n) ≡ bit_or x (or_upto xs n)
+unfolding or_upto
+or_cons x xs zero = grind (bit_or-zero x, bit_or_comm 0 x)
+or_cons x xs (suc n) =
+    let ih : or_upto (x ∷ xs) (suc n) ≡ bit_or x (or_upto xs n) = or_cons x xs n in
+    let at : get_or (x ∷ xs) (suc n) 0 ≡ get_or xs n 0 = refl in
+    grind (ih, at, bit_or_assoc x (or_upto xs n) (get_or xs n 0))
+
+pub any_nonzero_of_or :
+    (xs : List ℕ) → or_upto xs (length xs) ≢ 0 → any_nonzero xs
+unfolding any_nonzero
+any_nonzero_of_or [] nz = absurd (nz refl)
+any_nonzero_of_or (x ∷ xs) nz =
+    let shaped : or_upto (x ∷ xs) (suc (length xs)) ≡ bit_or x (or_upto xs (length xs)) =
+      or_cons x xs (length xs) in
+    let nz' : bit_or x (or_upto xs (length xs)) ≢ 0 = λ e. nz (shaped ∙ e) in
+    let split : (x ≡ 0) ⊎ (x ≢ 0) = grind in
+    elim split
+      [ inl z ↦
+          let rest_nz : or_upto xs (length xs) ≢ 0 =
+            λ e. nz' (rw (z, e) (bit_or-zero 0)) in
+          inr (any_nonzero_of_or xs rest_nz)
+      | inr nzx ↦ inl nzx ]
+
+pub nonzero_bytes : (xs : List ℕ) → length xs ≡ 32 → or_upto xs 32 ≢ 0 → any_nonzero xs
+nonzero_bytes xs len nz =
+    let same : length xs ≡ 32 = len in
+    any_nonzero_of_or xs (rw same nz)
+
+pub word_matches :
+    (word bytes : List ℕ) (at : ℕ) →
+    length word ≡ 8 →
+    length bytes ≡ 32 →
+    at + 7 < 32 →
+    ((j : ℕ) → j < 8 → get_or word j 0 ≡ get_or bytes (at + j) 0) →
+    word ≡ take 8 (drop at bytes)
+word_matches word bytes at wlen blen room same =
+    let dlen : length (drop at bytes) ≡ length bytes - at = length-drop at bytes in
+    let tlen : length (take 8 (drop at bytes)) ≡ 8 = grind (length-take 8 (drop at bytes), dlen, blen, room) in
+    ext_get_or 0 word (take 8 (drop at bytes)) (wlen ∙ sym tlen) λ j lt.
+        let small : j < 8 = omega (lt, wlen) in
+        let left : get_or word j 0 ≡ get_or bytes (at + j) 0 = same j small in
+        let mid : get_or (take 8 (drop at bytes)) j 0 ≡ get_or (drop at bytes) j 0 = get_or-take 8 (drop at bytes) j 0 small in
+        let right : get_or (drop at bytes) j 0 ≡ get_or bytes (at + j) 0 = get_or-drop at bytes j 0 in
+        left ∙ sym (mid ∙ right)
+
+pub load64_of_word :
+    (word bytes : List ℕ) (at : ℕ) →
+    word ≡ take 8 (drop at bytes) →
+    of_little_endian word ≡ of_little_endian (take 8 (drop at bytes))
+load64_of_word word bytes at same = ap of_little_endian same
+
+pub mask_zero_or_ones : (swap : ℕ) →
+    let bit = bit_and swap 1 in
+    (bit ≡ 0) ⊎ (bit ≡ 1)
+mask_zero_or_ones swap =
+    let is : bit_and swap 1 ≡ swap % 2 = bit_and-two-pow-sub-one 1 swap in
+    grind is
+
+pub xor_zero : (a : ℕ) → bit_xor a 0 ≡ a
+xor_zero = bit_xor-zero
+
+pub and_zero : (a : ℕ) → bit_and a 0 ≡ 0
+and_zero = bit_and-zero
+
+pub partial_zero : partial_exp 0 ≡ 0
+unfolding partial_exp p_minus_2
+partial_zero = grind
+
+pub partial_full : partial_exp 255 ≡ p_minus_2
+unfolding partial_exp
+partial_full = grind
+
+pub p_minus_2_low : p_minus_2 % 32 ≡ 11
+unfolding p_minus_2
+p_minus_2_low = refl
+
+pub p_minus_2_high : p_minus_2 / 32 ≡ 2 ^ 250 - 1
+unfolding p_minus_2
+p_minus_2_high = grind
+
+pub pow_mod_zero : (a m : ℕ) → pow_mod a 0 m ≡ 1 % m
+unfolding pow_mod
+pow_mod_zero a m = refl
+
+pub one_mod_p : 1 % p ≡ 1
+one_mod_p = mod-eq_of_lt {m = p} omega
+
+pub below_pow : (n k : ℕ) → n < 2 ^ k → n ≤ 2 ^ k - 1
+below_pow n k h = omega h
+
+pub prod54 : (a b : ℕ) → a < 2 ^ 54 → b < 2 ^ 54 → a * b < 2 ^ 108
+prod54 a b ha hb =
+    let bound : a * b ≤ (2 ^ 54 - 1) * (2 ^ 54 - 1) =
+      mul-le-mul (below_pow a 54 ha) (below_pow b 54 hb) in
+    omega bound
+
+pub prod19 : (a b : ℕ) → a < 2 ^ 54 → b < 2 ^ 54 → a * (b * 19) < 2 ^ 113
+prod19 a b ha hb =
+    let b19 : b * 19 ≤ (2 ^ 54 - 1) * 19 = mul-le-mul_right 19 (below_pow b 54 hb) in
+    let bound : a * (b * 19) ≤ (2 ^ 54 - 1) * ((2 ^ 54 - 1) * 19) =
+      mul-le-mul (below_pow a 54 ha) b19 in
+    omega bound
+
+pub sum5_fits : (t0 t1 t2 t3 t4 : ℕ) →
+    t0 < 2 ^ 113 → t1 < 2 ^ 113 → t2 < 2 ^ 113 → t3 < 2 ^ 113 → t4 < 2 ^ 113 →
+    t0 + t1 + t2 + t3 + t4 < 2 ^ 120
+sum5_fits t0 t1 t2 t3 t4 h0 h1 h2 h3 h4 = omega (h0, h1, h2, h3, h4)
+
+unfoldable pub carried : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+carried r0 r1 r2 r3 r4 =
+    let mask : ℕ = 2251799813685247 in
+    let s1 = r1 + r0 / 2 ^ 51 in
+    let t0 = bit_and r0 mask in
+    let s2 = r2 + s1 / 2 ^ 51 in
+    let t1 = bit_and s1 mask in
+    let s3 = r3 + s2 / 2 ^ 51 in
+    let t2 = bit_and s2 mask in
+    let s4 = r4 + s3 / 2 ^ 51 in
+    let t3 = bit_and s3 mask in
+    let u0 = t0 + s4 / 2 ^ 51 * 19 in
+    let t4 = bit_and s4 mask in
+    let u1 = t1 + u0 / 2 ^ 51 in
+    let u0b = bit_and u0 mask in
+    u0b ∷ u1 ∷ t2 ∷ t3 ∷ t4 ∷ []
+
+pub top_carry : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+top_carry r0 r1 r2 r3 r4 =
+    let s1 = r1 + r0 / 2 ^ 51 in
+    let s2 = r2 + s1 / 2 ^ 51 in
+    let s3 = r3 + s2 / 2 ^ 51 in
+    let s4 = r4 + s3 / 2 ^ 51 in
+    s4 / 2 ^ 51
+
+-- The carry pass changes the represented integer by a multiple of p.
+pub carry_sum :
+    (r0 r1 r2 r3 r4 : ℕ) →
+    value (carried r0 r1 r2 r3 r4) + top_carry r0 r1 r2 r3 r4 * p
+        ≡ value (r0 ∷ r1 ∷ r2 ∷ r3 ∷ r4 ∷ [])
+unfolding carried top_carry value limb radix p
+carry_sum r0 r1 r2 r3 r4 =
+    let m0 : bit_and r0 2251799813685247 ≡ r0 % 2 ^ 51 = and_mask51 r0 in
+    let m1 : bit_and (r1 + r0 / 2 ^ 51) 2251799813685247 ≡ (r1 + r0 / 2 ^ 51) % 2 ^ 51 =
+      and_mask51 (r1 + r0 / 2 ^ 51) in
+    let m2 : bit_and (r2 + (r1 + r0 / 2 ^ 51) / 2 ^ 51) 2251799813685247
+        ≡ (r2 + (r1 + r0 / 2 ^ 51) / 2 ^ 51) % 2 ^ 51 =
+      and_mask51 (r2 + (r1 + r0 / 2 ^ 51) / 2 ^ 51) in
+    let m3 : bit_and (r3 + (r2 + (r1 + r0 / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) 2251799813685247
+        ≡ (r3 + (r2 + (r1 + r0 / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) % 2 ^ 51 =
+      and_mask51 (r3 + (r2 + (r1 + r0 / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) in
+    let s1 = r1 + r0 / 2 ^ 51 in
+    let s2 = r2 + s1 / 2 ^ 51 in
+    let s3 = r3 + s2 / 2 ^ 51 in
+    let s4 = r4 + s3 / 2 ^ 51 in
+    let m4 : bit_and s4 2251799813685247 ≡ s4 % 2 ^ 51 = and_mask51 s4 in
+    let u0 = r0 % 2 ^ 51 + s4 / 2 ^ 51 * 19 in
+    let m5 : bit_and u0 2251799813685247 ≡ u0 % 2 ^ 51 = and_mask51 u0 in
+    grind (m0, m1, m2, m3, m4, m5, split51 r0, split51 s1, split51 s2, split51 s3, split51 s4, split51 u0,
+      radix_pow5, p_succ)
+
+pub carry_mod :
+    (r0 r1 r2 r3 r4 : ℕ) →
+    value (carried r0 r1 r2 r3 r4) % p ≡ value (r0 ∷ r1 ∷ r2 ∷ r3 ∷ r4 ∷ []) % p
+carry_mod r0 r1 r2 r3 r4 =
+    let sum = carry_sum r0 r1 r2 r3 r4 in
+    let gone : top_carry r0 r1 r2 r3 r4 * p % p ≡ 0 = mul-mod_left (top_carry r0 r1 r2 r3 r4) p in
+    -- (v + c * p) % p ≡ v % p, and v + c * p is the input value.
+    rw (sym sum) (grind (add-mod (value (carried r0 r1 r2 r3 r4)) (top_carry r0 r1 r2 r3 r4 * p) p, gone,
+      mod-eq_of_lt {m = p} (mod-lt (value (carried r0 r1 r2 r3 r4)) p_pos)))
+
+-- wrapping_sub 0 (swap & 1) is the swap mask: 0 or 2^64 - 1.
+pub swap_mask : (swap mask : ℕ) →
+    mask ≡ (0 + 2 ^ 64 - bit_and swap 1) % 2 ^ 64 →
+    (mask ≡ 0) ⊎ (mask ≡ 2 ^ 64 - 1)
+swap_mask swap mask is =
+    let bit : bit_and swap 1 ≡ swap % 2 = bit_and-two-pow-sub-one 1 swap in
+    let small : swap % 2 < 2 = mod-lt swap omega in
+    let cases : (swap % 2 ≡ 0) ⊎ (swap % 2 ≡ 1) = omega small in
+    elim cases
+      [ inl z ↦ inl (grind (is, bit, z))
+      | inr o ↦ inr (grind (is, bit, o)) ]
+
+pub mask_keeps : (x : ℕ) → x < 2 ^ 64 → bit_and (2 ^ 64 - 1) x ≡ x
+mask_keeps x lt =
+    bit_and_comm (2 ^ 64 - 1) x ∙ bit_and-two-pow-sub-one 64 x ∙ mod-eq_of_lt lt
+
+-- One limb of the masked swap, on the left and on the right.
+pub cswap_limb :
+    (swap mask a b : ℕ) →
+    mask ≡ (0 + 2 ^ 64 - bit_and swap 1) % 2 ^ 64 →
+    a < 2 ^ 64 →
+    b < 2 ^ 64 →
+    let t = bit_and mask (bit_xor a b) in
+    (bit_xor a t ≡ cond (eqb (swap % 2) 0) a b)
+        × (bit_xor b t ≡ cond (eqb (swap % 2) 0) b a)
+cswap_limb swap mask a b mask_is ha hb =
+    let t = bit_and mask (bit_xor a b) in
+    let choice = swap_mask swap mask mask_is in
+    let bit : bit_and swap 1 ≡ swap % 2 = bit_and-two-pow-sub-one 1 swap in
+    elim choice
+      [ inl zero_mask ↦
+          let t0 : t ≡ 0 = rw zero_mask (zero-bit_and (bit_xor a b)) in
+          let left : bit_xor a t ≡ a = grind (t0, bit_xor-zero a) in
+          let right : bit_xor b t ≡ b = grind (t0, bit_xor-zero b) in
+          let stay : swap % 2 ≡ 0 = grind (bit, mask_is, zero_mask) in
+          ( grind (left, stay)
+          , grind (right, stay) )
+      | inr ones ↦
+          let wide : bit_xor a b < 2 ^ 64 = bit_xor-lt-two-pow 64 a b ha hb in
+          let t_is : t ≡ bit_xor a b = grind (ones, mask_keeps (bit_xor a b) wide) in
+          let left : bit_xor a t ≡ b = rw t_is (bit_xor_cancel_left a b) in
+          let right : bit_xor b t ≡ a =
+            rw t_is (ap (bit_xor b) (bit_xor_comm a b) ∙ bit_xor_cancel_left b a) in
+          let flip : swap % 2 ≡ 1 = grind (bit, mask_is, ones) in
+          ( grind (left, flip)
+          , grind (right, flip) ) ]
+
+-- The exponent bit that invert consumes on this step.
+pub partial_succ : (step : ℕ) → step < 255 →
+    partial_exp (step + 1) ≡ p_minus_2 / 2 ^ (254 - step)
+unfolding partial_exp
+partial_succ step lt =
+    let same : 255 - (step + 1) ≡ 254 - step = omega lt in
+    rw same refl
+
+pub partial_half : (step : ℕ) → step < 255 →
+    partial_exp step ≡ partial_exp (step + 1) / 2
+unfolding partial_exp
+partial_half step lt =
+    let split : 255 - step ≡ suc (254 - step) = omega lt in
+    let later : 255 - (step + 1) ≡ 254 - step = omega lt in
+    let pow : 2 ^ (255 - step) ≡ 2 ^ (254 - step) * 2 =
+      rw split (pow-suc 2 (254 - step)) in
+    rw (pow, later) (sym (div-div-eq-div-mul p_minus_2 (2 ^ (254 - step)) 2))
+
+pub partial_bit : (step : ℕ) → step < 255 →
+    partial_exp (step + 1) ≡ 2 * partial_exp step + partial_exp (step + 1) % 2
+partial_bit step lt =
+    let half = partial_half step lt in
+    let rebuilt : partial_exp (step + 1) % 2 + 2 * (partial_exp (step + 1) / 2)
+        ≡ partial_exp (step + 1) =
+      mod-add-div (partial_exp (step + 1)) 2 in
+    grind (half, rebuilt)
+
+pub low_exp_bit : (k : ℕ) → k < 5 →
+    p_minus_2 / 2 ^ k % 2 ≡ cond (eqb k 2 || eqb k 4) 0 1
+unfolding p_minus_2
+low_exp_bit k lt =
+    let c0 : (k ≡ 0) ⊎ (k ≡ 1) ⊎ (k ≡ 2) ⊎ (k ≡ 3) ⊎ (k ≡ 4) = omega lt in
+    elim c0
+      [ inl e ↦ rw e refl
+      | inr rest ↦ elim rest
+        [ inl e ↦ rw e refl
+        | inr rest2 ↦ elim rest2
+          [ inl e ↦ rw e refl
+          | inr rest3 ↦ elim rest3
+            [ inl e ↦ rw e refl
+            | inr e ↦ rw e refl ] ] ] ]
+
+pub high_exp_bit : (k : ℕ) → 5 ≤ k → k ≤ 254 → p_minus_2 / 2 ^ k % 2 ≡ 1
+unfolding p_minus_2
+high_exp_bit k lo hi =
+    let wide : 32 ≤ 2 ^ k =
+      let five : 2 ^ 5 ≡ 32 = refl in
+      rw five (two-pow-le-two-pow 5 k lo) in
+    let room : k ≤ 255 = omega hi in
+    let joined : (255 - k) + k ≡ 255 = omega room in
+    let powered : 2 ^ ((255 - k) + k) ≡ 2 ^ (255 - k) * 2 ^ k = pow-add 2 (255 - k) k in
+    let split : 2 ^ (255 - k) * 2 ^ k ≡ 2 ^ 255 = sym powered ∙ ap (λ e. 2 ^ e) joined in
+    let quot = 2 ^ (255 - k) - 1 in
+    let prod : quot * 2 ^ k ≡ 2 ^ 255 - 2 ^ k =
+      grind (mul_comm quot (2 ^ k), mul-sub (2 ^ k) (2 ^ (255 - k)) 1, split) in
+    let below : quot * 2 ^ k ≤ 2 ^ 255 - 21 = omega (prod, wide) in
+    let above : 2 ^ 255 - 21 < (quot + 1) * 2 ^ k =
+      let back : (quot + 1) ≡ 2 ^ (255 - k) = omega (two-pow-pos (255 - k)) in
+      omega (back, split) in
+    let div_is : (2 ^ 255 - 21) / 2 ^ k ≡ quot =
+      div-eq_of_lt-le {k = quot} (2 ^ k) {m = 2 ^ 255 - 21} below above in
+    let shaped : 255 - k ≡ suc (254 - k) = omega hi in
+    let even : 2 ^ (255 - k) % 2 ≡ 0 =
+      rw shaped (rw (pow-suc 2 (254 - k)) (grind)) in
+    let odd : quot % 2 ≡ 1 = omega (even, two-pow-pos (255 - k)) in
+    grind (div_is, odd)
+
+pub exp_bit : (step : ℕ) → step < 255 →
+    partial_exp (step + 1) % 2
+        ≡ cond (eqb (254 - step) 2 || eqb (254 - step) 4) 0 1
+exp_bit step lt =
+    let bit = 254 - step in
+    let named : partial_exp (step + 1) ≡ p_minus_2 / 2 ^ bit = partial_succ step lt in
+    let range : bit ≤ 254 = omega lt in
+    let split : (bit < 5) ⊎ (5 ≤ bit) = omega in
+    rw named (elim split
+      [ inl low ↦ low_exp_bit bit low
+      | inr high ↦
+          let one : p_minus_2 / 2 ^ bit % 2 ≡ 1 = high_exp_bit bit high range in
+          let neither : (eqb bit 2 || eqb bit 4) ≡ false = grind (high) in
+          grind (one, neither) ])
+
+pub pow_mod_reduced : (a e : ℕ) → pow_mod a e p % p ≡ pow_mod a e p
+unfolding pow_mod
+pow_mod_reduced a zero = grind (mod-mod 1 p)
+pow_mod_reduced a (suc e) = mod-mod (a * pow_mod a e p) p
+
+pub mul_mod_p : (x y : ℕ) → x * y % p ≡ (x % p) * (y % p) % p
+mul_mod_p x y = mul-mod x y p
+
+-- Square and multiply: the next exponent bit doubles, and adds the base when it is set.
+pub pow_double : (a e : ℕ) →
+    pow_mod a e p * pow_mod a e p % p ≡ pow_mod a (2 * e) p
+unfolding pow_mod
+pow_double a zero = grind (mod-mod 1 p, one_mod_p)
+pow_double a (suc e) =
+    let ih = pow_double a e in
+    let twice : 2 * suc e ≡ suc (suc (2 * e)) = omega in
+    rw twice (grind (ih, mul-mod, mod-mod, pow_mod_reduced a (suc (2 * e)),
+      pow_mod_reduced a (2 * e), mul-mod-mod))
+
+pub pow_double_odd : (a e : ℕ) →
+    a * (pow_mod a e p * pow_mod a e p % p) % p ≡ pow_mod a (2 * e + 1) p
+unfolding pow_mod
+pow_double_odd a e =
+    let twice : 2 * e + 1 ≡ suc (2 * e) = omega in
+    let doubled = pow_double a e in
+    rw twice (grind (doubled, mul-mod-mod, mul-mod, pow_mod_reduced a (2 * e)))
+
+pub of_le_append : (xs ys : List ℕ) →
+    of_little_endian (xs ++ ys)
+        ≡ of_little_endian xs + 256 ^ length xs * of_little_endian ys
+unfolding of_little_endian
+of_le_append [] ys = grind
+of_le_append (x ∷ xs) ys =
+    let ih = of_le_append xs ys in
+    grind (ih, length)
+
+pub of_le_byte : (b : ℕ) → of_little_endian (b ∷ []) ≡ b
+unfolding of_little_endian
+of_le_byte b = grind
+
+pub limb_sum_step : (h : List ℕ) (i : ℕ) →
+    limb_sum h (suc i) ≡ limb_sum h i + limb h i * 2 ^ (51 * i)
+unfolding limb_sum
+limb_sum_step h i = refl
+
+pub limb_sum_value : (h : List ℕ) → length h ≡ 5 → limb_sum h 5 ≡ value h
+unfolding limb_sum value limb radix
+limb_sum_value h len = grind len
+
+pub place_limb : (acc limb bits : ℕ) →
+    acc < 2 ^ bits →
+    limb < 2 ^ 51 →
+    bits < 8 →
+    bit_or acc (limb * 2 ^ bits) ≡ acc + limb * 2 ^ bits
+place_limb acc limb bits ha hl hb =
+    let fits : limb * 2 ^ bits < 2 ^ 128 =
+      mul-two-pow-lt-two-pow 51 bits 128 limb hl (omega hb) in
+    let joined : bit_or (limb * 2 ^ bits) acc ≡ limb * 2 ^ bits + acc =
+      mul-two-pow-bit_or bits limb acc ha in
+    grind (fits, joined, bit_or_comm acc (limb * 2 ^ bits))
+
+pub placed_bound : (acc limb bits : ℕ) →
+    acc < 2 ^ bits →
+    limb < 2 ^ 51 →
+    acc + limb * 2 ^ bits < 2 ^ (bits + 51)
+placed_bound acc limb bits ha hl =
+    let limb_le : limb ≤ 2 ^ 51 - 1 = omega hl in
+    let prod : limb * 2 ^ bits ≤ (2 ^ 51 - 1) * 2 ^ bits =
+      mul-le-mul_right (2 ^ bits) limb_le in
+    let joined : 2 ^ (bits + 51) ≡ 2 ^ bits * 2 ^ 51 = pow-add 2 bits 51 in
+    let wide : (2 ^ 51 - 1) * 2 ^ bits ≡ 2 ^ (bits + 51) - 2 ^ bits =
+      grind (joined, mul-sub (2 ^ bits) (2 ^ 51) 1, mul_comm (2 ^ 51) (2 ^ bits)) in
+    omega (ha, prod, wide)
+
+pub byte_split : (acc : ℕ) → acc % 256 + 256 * (acc / 256) ≡ acc
+byte_split acc = mod-add-div acc 256
+
+pub shr_bound : (acc bits : ℕ) → 8 ≤ bits → acc < 2 ^ bits → acc / 256 < 2 ^ (bits - 8)
+shr_bound acc bits ge lt =
+    let back : bits ≡ (bits - 8) + 8 = sym (omega ge) in
+    let powered : 2 ^ ((bits - 8) + 8) ≡ 2 ^ (bits - 8) * 2 ^ 8 = pow-add 2 (bits - 8) 8 in
+    let eight : 2 ^ 8 ≡ 256 = refl in
+    let scaled : 2 ^ (bits - 8) * 2 ^ 8 ≡ 2 ^ (bits - 8) * 256 = ap (λ x. 2 ^ (bits - 8) * x) eight in
+    let split : 2 ^ bits ≡ 2 ^ (bits - 8) * 256 =
+      subst (λ x. 2 ^ x ≡ 2 ^ (bits - 8) * 256) (sym back) (powered ∙ scaled) in
+    let below : acc < 2 ^ (bits - 8) * 256 = rw (sym split) lt in
+    (div-lt_iff_lt-mul {k = 256} omega).1 below
+
+-- A carry of a limb below 2^52 leaves a quotient of at most 1.
+pub quot52 : (n : ℕ) → n < 2 ^ 52 → n / 2 ^ 51 ≤ 1
+quot52 n lt =
+    let half : n / 2 ^ 51 < 2 = (div-lt_iff_lt-mul {k = 2 ^ 51} omega).1 lt in
+    omega half
+
+-- Two carry passes leave limb 0 below 2^51, limb 1 at most 2^51, and the rest below 2^51.
+pub carried_tight :
+    (r0 r1 r2 r3 r4 : ℕ) →
+    r0 < 2 ^ 52 → r1 < 2 ^ 52 → r2 < 2 ^ 52 → r3 < 2 ^ 52 → r4 < 2 ^ 52 →
+    (limb (carried r0 r1 r2 r3 r4) 0 < 2 ^ 51)
+        × (limb (carried r0 r1 r2 r3 r4) 1 ≤ 2 ^ 51)
+        × (limb (carried r0 r1 r2 r3 r4) 2 < 2 ^ 51)
+        × (limb (carried r0 r1 r2 r3 r4) 3 < 2 ^ 51)
+        × (limb (carried r0 r1 r2 r3 r4) 4 < 2 ^ 51)
+unfolding carried limb
+carried_tight r0 r1 r2 r3 r4 b0 b1 b2 b3 b4 =
+    let s1 = r1 + r0 / 2 ^ 51 in
+    let s2 = r2 + s1 / 2 ^ 51 in
+    let s3 = r3 + s2 / 2 ^ 51 in
+    let s4 = r4 + s3 / 2 ^ 51 in
+    let q0 : r0 / 2 ^ 51 ≤ 1 = quot52 r0 b0 in
+    let s1_lt : s1 < 2 ^ 52 + 1 = omega (b1, q0) in
+    let s1_wide : s1 < 3 * 2 ^ 51 = omega s1_lt in
+    let q1 : s1 / 2 ^ 51 ≤ 2 =
+      omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = s1} {y = 3} omega).1 s1_wide) in
+    let s2_lt : s2 < 2 ^ 52 + 2 = omega (b2, q1) in
+    let s2_wide : s2 < 3 * 2 ^ 51 = omega s2_lt in
+    let q2 : s2 / 2 ^ 51 ≤ 2 =
+      omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = s2} {y = 3} omega).1 s2_wide) in
+    let s3_lt : s3 < 2 ^ 52 + 2 = omega (b3, q2) in
+    let s3_wide : s3 < 3 * 2 ^ 51 = omega s3_lt in
+    let q3 : s3 / 2 ^ 51 ≤ 2 =
+      omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = s3} {y = 3} omega).1 s3_wide) in
+    let s4_lt : s4 < 2 ^ 52 + 2 = omega (b4, q3) in
+    let s4_wide : s4 < 3 * 2 ^ 51 = omega s4_lt in
+    let q4 : s4 / 2 ^ 51 ≤ 2 =
+      omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = s4} {y = 3} omega).1 s4_wide) in
+    let masked0 : bit_and r0 2251799813685247 < 2 ^ 51 =
+      rw (and_mask51 r0) (low51_lt r0) in
+    let u0 = bit_and r0 2251799813685247 + s4 / 2 ^ 51 * 19 in
+    let u0_lt : u0 < 2 ^ 51 + 38 = omega (masked0, q4) in
+    let u0_wide : u0 < 2 * 2 ^ 51 = omega u0_lt in
+    let top : u0 / 2 ^ 51 ≤ 1 =
+      omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = u0} {y = 2} omega).1 u0_wide) in
+    let out0 : bit_and u0 2251799813685247 < 2 ^ 51 = rw (and_mask51 u0) (low51_lt u0) in
+    let mid1 : bit_and s1 2251799813685247 < 2 ^ 51 = rw (and_mask51 s1) (low51_lt s1) in
+    let out1 : bit_and s1 2251799813685247 + u0 / 2 ^ 51 ≤ 2 ^ 51 = omega (mid1, top) in
+    let out2 : bit_and s2 2251799813685247 < 2 ^ 51 = rw (and_mask51 s2) (low51_lt s2) in
+    let out3 : bit_and s3 2251799813685247 < 2 ^ 51 = rw (and_mask51 s3) (low51_lt s3) in
+    let out4 : bit_and s4 2251799813685247 < 2 ^ 51 = rw (and_mask51 s4) (low51_lt s4) in
+    (out0, out1, out2, out3, out4)
+
+-- The fully reduced limbs `to_bytes` writes, from the twice-carried limbs.
+unfoldable pub reduced_of : ℕ → ℕ → ℕ → ℕ → ℕ → List ℕ
+reduced_of t0 t1 t2 t3 t4 =
+    let q0 = (t0 + 19) / 2 ^ 51 in
+    let q1 = (t1 + q0) / 2 ^ 51 in
+    let q2 = (t2 + q1) / 2 ^ 51 in
+    let q3 = (t3 + q2) / 2 ^ 51 in
+    let q4 = (t4 + q3) / 2 ^ 51 in
+    let h0 = t0 + 19 * q4 in
+    let h1 = t1 + h0 / 2 ^ 51 in
+    let h2 = t2 + h1 / 2 ^ 51 in
+    let h3 = t3 + h2 / 2 ^ 51 in
+    let h4 = t4 + h3 / 2 ^ 51 in
+    bit_and h0 2251799813685247
+        ∷ bit_and h1 2251799813685247
+        ∷ bit_and h2 2251799813685247
+        ∷ bit_and h3 2251799813685247
+        ∷ bit_and h4 2251799813685247
+        ∷ []
+
+-- Carry out of bit 255 after adding 19, which is 1 exactly when the value is at least p.
+unfoldable pub reduce_q : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+reduce_q t0 t1 t2 t3 t4 =
+    let q0 = (t0 + 19) / 2 ^ 51 in
+    let q1 = (t1 + q0) / 2 ^ 51 in
+    let q2 = (t2 + q1) / 2 ^ 51 in
+    let q3 = (t3 + q2) / 2 ^ 51 in
+    (t4 + q3) / 2 ^ 51
+
+-- Top carry of the second pass, after 19q has been added back.
+unfoldable pub reduce_top : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+reduce_top t0 t1 t2 t3 t4 =
+    let h0 = t0 + 19 * reduce_q t0 t1 t2 t3 t4 in
+    let h1 = t1 + h0 / 2 ^ 51 in
+    let h2 = t2 + h1 / 2 ^ 51 in
+    let h3 = t3 + h2 / 2 ^ 51 in
+    (t4 + h3 / 2 ^ 51) / 2 ^ 51
+
+-- One masked carry keeps the weighted sum, and the last mask drops the top carry.
+pub reduce_sum :
+    (t0 t1 t2 t3 t4 : ℕ) →
+    value (reduced_of t0 t1 t2 t3 t4) + reduce_top t0 t1 t2 t3 t4 * 2 ^ 255
+        ≡ value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19 * reduce_q t0 t1 t2 t3 t4
+unfolding reduced_of reduce_q reduce_top value limb radix
+reduce_sum t0 t1 t2 t3 t4 =
+    let q0 = (t0 + 19) / 2 ^ 51 in
+    let q1 = (t1 + q0) / 2 ^ 51 in
+    let q2 = (t2 + q1) / 2 ^ 51 in
+    let q3 = (t3 + q2) / 2 ^ 51 in
+    let q4 = (t4 + q3) / 2 ^ 51 in
+    let h0 = t0 + 19 * q4 in
+    let h1 = t1 + h0 / 2 ^ 51 in
+    let h2 = t2 + h1 / 2 ^ 51 in
+    let h3 = t3 + h2 / 2 ^ 51 in
+    let h4 = t4 + h3 / 2 ^ 51 in
+    let m0 : bit_and h0 2251799813685247 ≡ h0 % 2 ^ 51 = and_mask51 h0 in
+    let m1 : bit_and h1 2251799813685247 ≡ h1 % 2 ^ 51 = and_mask51 h1 in
+    let m2 : bit_and h2 2251799813685247 ≡ h2 % 2 ^ 51 = and_mask51 h2 in
+    let m3 : bit_and h3 2251799813685247 ≡ h3 % 2 ^ 51 = and_mask51 h3 in
+    let m4 : bit_and h4 2251799813685247 ≡ h4 % 2 ^ 51 = and_mask51 h4 in
+    grind (m0, m1, m2, m3, m4, split51 h0, split51 h1, split51 h2, split51 h3, split51 h4, radix_pow5)
+
+pub reduce_q_le :
+    (t0 t1 t2 t3 t4 : ℕ) →
+    t0 < 2 ^ 51 → t1 ≤ 2 ^ 51 → t2 < 2 ^ 51 → t3 < 2 ^ 51 → t4 < 2 ^ 51 →
+    reduce_q t0 t1 t2 t3 t4 ≤ 1
+unfolding reduce_q
+reduce_q_le t0 t1 t2 t3 t4 b0 b1 b2 b3 b4 =
+    let q0 = (t0 + 19) / 2 ^ 51 in
+    let q1 = (t1 + q0) / 2 ^ 51 in
+    let q2 = (t2 + q1) / 2 ^ 51 in
+    let q3 = (t3 + q2) / 2 ^ 51 in
+    let s0 : t0 + 19 < 2 * 2 ^ 51 = omega b0 in
+    let q0_le : q0 ≤ 1 = omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = t0 + 19} {y = 2} omega).1 s0) in
+    let s1 : t1 + q0 < 2 * 2 ^ 51 = omega (b1, q0_le) in
+    let q1_le : q1 ≤ 1 = omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = t1 + q0} {y = 2} omega).1 s1) in
+    let s2 : t2 + q1 < 2 * 2 ^ 51 = omega (b2, q1_le) in
+    let q2_le : q2 ≤ 1 = omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = t2 + q1} {y = 2} omega).1 s2) in
+    let s3 : t3 + q2 < 2 * 2 ^ 51 = omega (b3, q2_le) in
+    let q3_le : q3 ≤ 1 = omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = t3 + q2} {y = 2} omega).1 s3) in
+    let s4 : t4 + q3 < 2 * 2 ^ 51 = omega (b4, q3_le) in
+    omega ((div-lt_iff_lt-mul {k = 2 ^ 51} {x = t4 + q3} {y = 2} omega).1 s4)
+
+pub value_tight :
+    (t0 t1 t2 t3 t4 : ℕ) →
+    t0 < 2 ^ 51 → t1 ≤ 2 ^ 51 → t2 < 2 ^ 51 → t3 < 2 ^ 51 → t4 < 2 ^ 51 →
+    value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) < 2 ^ 255 + 2 ^ 205
+unfolding value limb radix
+value_tight t0 t1 t2 t3 t4 b0 b1 b2 b3 b4 = omega (b0, b1, b2, b3, b4)
+
+-- The carry out of bit 255 decides whether the value is at least p.
+pub reduce_correct :
+    (t0 t1 t2 t3 t4 : ℕ) →
+    t0 < 2 ^ 51 → t1 ≤ 2 ^ 51 → t2 < 2 ^ 51 → t3 < 2 ^ 51 → t4 < 2 ^ 51 →
+    (value (reduced_of t0 t1 t2 t3 t4) ≡ value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) % p)
+        × (value (reduced_of t0 t1 t2 t3 t4) < p)
+unfolding reduced_of reduce_q reduce_top value limb radix p
+reduce_correct t0 t1 t2 t3 t4 b0 b1 b2 b3 b4 =
+    let q4 = reduce_q t0 t1 t2 t3 t4 in
+    let q_le : q4 ≤ 1 = reduce_q_le t0 t1 t2 t3 t4 b0 b1 b2 b3 b4 in
+    let summed = reduce_sum t0 t1 t2 t3 t4 in
+    let wide : value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) < 2 ^ 255 + 2 ^ 205 =
+      value_tight t0 t1 t2 t3 t4 b0 b1 b2 b3 b4 in
+    let quot : q4 ≡ (value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19) / 2 ^ 255 =
+      grind (split51 (t0 + 19), split51 (t1 + (t0 + 19) / 2 ^ 51),
+        split51 (t2 + (t1 + (t0 + 19) / 2 ^ 51) / 2 ^ 51),
+        split51 (t3 + (t2 + (t1 + (t0 + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51),
+        split51 (t4 + (t3 + (t2 + (t1 + (t0 + 19) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51),
+        radix_pow5, q_le) in
+    let top_is : reduce_top t0 t1 t2 t3 t4 ≡ q4 = grind (q_le, summed) in
+    let cases : (q4 ≡ 0) ⊎ (q4 ≡ 1) = omega q_le in
+    elim cases
+      [ inl zero_q ↦
+          let kept : value (reduced_of t0 t1 t2 t3 t4) ≡ value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) =
+            grind (summed, zero_q, top_is) in
+          let quot0 : (value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19) / 2 ^ 255 ≡ 0 =
+            sym quot ∙ zero_q in
+          let step :
+              value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19
+                < 2 ^ 255 * ((value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19) / 2 ^ 255 + 1) =
+            lt-mul-div-succ (value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19) omega in
+          let small : value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19 < 2 ^ 255 =
+            omega (rw quot0 at step) in
+          let below : value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) < p = omega small in
+          (kept ∙ sym (mod-eq_of_lt below), rw kept below)
+      | inr one_q ↦
+          let dropped :
+              value (reduced_of t0 t1 t2 t3 t4) + 2 ^ 255
+                ≡ value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) + 19 =
+            grind (summed, one_q, top_is) in
+          let below : value (reduced_of t0 t1 t2 t3 t4) < p = omega (dropped, wide) in
+          let shifted : value (reduced_of t0 t1 t2 t3 t4) + p
+              ≡ value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) =
+            grind (dropped, p_succ) in
+          let reduced_mod : value (reduced_of t0 t1 t2 t3 t4) % p
+              ≡ value (reduced_of t0 t1 t2 t3 t4) =
+            mod-eq_of_lt below in
+          let same : value (reduced_of t0 t1 t2 t3 t4)
+              ≡ value (t0 ∷ t1 ∷ t2 ∷ t3 ∷ t4 ∷ []) % p =
+            sym reduced_mod
+              ∙ sym (grind (add-mod (value (reduced_of t0 t1 t2 t3 t4)) p p,
+                  mul-mod_left 1 p, reduced_mod))
+              ∙ ap (λ n. n % p) shifted in
+          (same, below) ]
+
+-- A length-5 list is the five limbs it holds.
+pub five_limbs : (xs : List ℕ) → length xs ≡ 5 →
+    xs ≡ limb xs 0 ∷ limb xs 1 ∷ limb xs 2 ∷ limb xs 3 ∷ limb xs 4 ∷ []
+unfolding limb
+five_limbs xs len =
+    let packed = limb xs 0 ∷ limb xs 1 ∷ limb xs 2 ∷ limb xs 3 ∷ limb xs 4 ∷ [] in
+    let packed_len : length packed ≡ 5 = refl in
+    ext_get_or 0 xs packed (len ∙ sym packed_len) (λ i lt.
+      let c0 : (i < 1) ⊎ (1 ≤ i) = omega in
+      elim c0
+        [ inl z ↦ let eq : i ≡ 0 = omega z in rw eq refl
+        | inr ge1 ↦
+            let c1 : (i < 2) ⊎ (2 ≤ i) = omega in
+            elim c1
+              [ inl z ↦ let eq : i ≡ 1 = omega (z, ge1) in rw eq refl
+              | inr ge2 ↦
+                  let c2 : (i < 3) ⊎ (3 ≤ i) = omega in
+                  elim c2
+                    [ inl z ↦ let eq : i ≡ 2 = omega (z, ge2) in rw eq refl
+                    | inr ge3 ↦
+                        let c3 : (i < 4) ⊎ (4 ≤ i) = omega in
+                        elim c3
+                          [ inl z ↦ let eq : i ≡ 3 = omega (z, ge3) in rw eq refl
+                          | inr ge4 ↦ let eq : i ≡ 4 = omega (lt, ge4) in rw eq refl ] ] ] ])
+
+-- The value of those five limbs is the value of the list.
+pub value_limbs : (xs : List ℕ) →
+    value (limb xs 0 ∷ limb xs 1 ∷ limb xs 2 ∷ limb xs 3 ∷ limb xs 4 ∷ []) ≡ value xs
+unfolding value limb
+value_limbs xs = refl
+
+-- The spec of a carry pass is the same list as the limb form used in the proofs.
+pub carried_shape : (xs : List ℕ) →
+    carried_limbs xs ≡ carried (limb xs 0) (limb xs 1) (limb xs 2) (limb xs 3) (limb xs 4)
+unfolding carried_limbs carried limb
+carried_shape xs = refl
+
+pub reduced_len : (a b c d e : ℕ) → length (reduced_of a b c d e) ≡ 5
+unfolding reduced_of
+reduced_len a b c d e = refl
+
+pub reduced_at0 : (a b c d e : ℕ) →
+    limb (reduced_of a b c d e) 0
+      ≡ bit_and (a + 19 * reduce_q a b c d e) 2251799813685247
+unfolding reduced_of reduce_q limb
+reduced_at0 a b c d e = refl
+
+pub reduced_at1 : (a b c d e : ℕ) →
+    limb (reduced_of a b c d e) 1
+      ≡ bit_and (b + (a + 19 * reduce_q a b c d e) / 2 ^ 51) 2251799813685247
+unfolding reduced_of reduce_q limb
+reduced_at1 a b c d e = refl
+
+pub reduced_at2 : (a b c d e : ℕ) →
+    limb (reduced_of a b c d e) 2
+      ≡ bit_and
+          (c + (b + (a + 19 * reduce_q a b c d e) / 2 ^ 51) / 2 ^ 51)
+          2251799813685247
+unfolding reduced_of reduce_q limb
+reduced_at2 a b c d e = refl
+
+pub reduced_at3 : (a b c d e : ℕ) →
+    limb (reduced_of a b c d e) 3
+      ≡ bit_and
+          (d + (c + (b + (a + 19 * reduce_q a b c d e) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51)
+          2251799813685247
+unfolding reduced_of reduce_q limb
+reduced_at3 a b c d e = refl
+
+pub reduced_at4 : (a b c d e : ℕ) →
+    limb (reduced_of a b c d e) 4
+      ≡ bit_and
+          (e + (d + (c + (b + (a + 19 * reduce_q a b c d e) / 2 ^ 51) / 2 ^ 51) / 2 ^ 51)
+            / 2 ^ 51)
+          2251799813685247
+unfolding reduced_of reduce_q limb
+reduced_at4 a b c d e = refl
+
+-- Ladder arithmetic: the field contracts speak of unreduced limb values, and the
+-- ladder spec speaks of residues below p.
+
+pub value_below_4p : (xs : List ℕ) → bounded52 xs → value xs < 4 * p
+unfolding bounded52 bounded value limb radix p
+value_below_4p xs (len, b0, b1, b2, b3, b4) = omega (b0, b1, b2, b3, b4)
+
+pub add_mod_f : (a b : ℕ) → (a + b) % p ≡ fadd (a % p) (b % p)
+unfolding fadd
+add_mod_f a b = add-mod a b p
+
+pub mul_mod_f : (a b : ℕ) → a * b % p ≡ fmul (a % p) (b % p)
+unfolding fmul
+mul_mod_f a b = mul-mod a b p
+
+pub small_mod : 121665 % p ≡ 121665
+small_mod =
+    let below : 121665 < p = omega in
+    mod-eq_of_lt below
+
+pub mul_small_mod_f : (a : ℕ) → a * 121665 % p ≡ fmul (a % p) 121665
+unfolding fmul
+mul_small_mod_f a =
+    let reduced : a * 121665 % p ≡ a % p * (121665 % p) % p = mul-mod a 121665 p in
+    rw small_mod at reduced
+
+pub residue_lt : (n : ℕ) → n % p < p
+residue_lt n = mod-lt n p_pos
+
+-- (a + 4p - b) mod p is the field subtraction of the two residues, when b < 4p.
+pub sub_mod_p : (a b : ℕ) → b < 4 * p →
+    (a + 4 * p - b) % p ≡ (a % p + p - b % p) % p
+sub_mod_p a b small =
+    let ar = a % p in
+    let br = b % p in
+    let a_split : ar + p * (a / p) ≡ a = mod-add-div a p in
+    let b_split : br + p * (b / p) ≡ b = mod-add-div b p in
+    let ar_lt : ar < p = mod-lt a p_pos in
+    let br_lt : br < p = mod-lt b p_pos in
+    let wide : b ≤ a + 4 * p = omega small in
+    let cases : (br ≤ ar) ⊎ (ar < br) = omega in
+    elim cases
+      [ inl ge ↦
+          let left : a + 4 * p - b ≡ ar + 4 * p - br + p * (a / p) - p * (b / p) =
+            omega (a_split, b_split, wide, ge, ar_lt, br_lt) in
+          let right : ar + p - br ≡ ar + p - br = refl in
+          grind (left, mod-eq-sub-mod, add-mul-mod_self_right, p_pos, ge, ar_lt, br_lt)
+      | inr lt ↦
+          grind (a_split, b_split, wide, lt, ar_lt, br_lt, mod-eq-sub-mod,
+            add-mul-mod_self_right, p_pos) ]
+
+pub sub_mod_f : (a b : ℕ) → b < 4 * p →
+    (a + 4 * p - b) % p ≡ fsub (a % p) (b % p)
+unfolding fsub
+sub_mod_f a b small =
+    let once = sub_mod_p a b small in
+    let ar : a % p % p ≡ a % p = mod-mod a p in
+    let br : b % p % p ≡ b % p = mod-mod b p in
+    grind (once, ar, br)
+
+pub pow_mod_base : (a e : ℕ) → pow_mod a e p ≡ pow_mod (a % p) e p
+unfolding pow_mod
+pow_mod_base a zero = refl
+pow_mod_base a (suc e) =
+    let ih = pow_mod_base a e in
+    grind (ih, mul-mod a (pow_mod a e p) p, mul-mod (a % p) (pow_mod (a % p) e p) p,
+      mod-mod a p)
+
+pub finv_mod : (a : ℕ) → pow_mod a p_minus_2 p ≡ finv (a % p)
+unfolding finv
+finv_mod a = pow_mod_base a p_minus_2
+
+pub and_one : (n : ℕ) → bit_and n 1 ≡ n % 2
+and_one n = bit_and-two-pow-sub-one 1 n
+
+pub bit_le_one : (n : ℕ) → n % 2 ≤ 1
+bit_le_one n =
+    let below : n % 2 < 2 = mod-lt n omega in
+    omega below
+
+pub xor_le_one : (a b : ℕ) → a ≤ 1 → b ≤ 1 → bit_xor a b ≤ 1
+xor_le_one a b ha hb =
+    let ca : (a ≡ 0) ⊎ (a ≡ 1) = omega ha in
+    let cb : (b ≡ 0) ⊎ (b ≡ 1) = omega hb in
+    elim ca
+      [ inl a0 ↦ elim cb
+          [ inl b0 ↦ grind (a0, b0, bit_xor-zero 0)
+          | inr b1 ↦ grind (a0, b1) ]
+      | inr a1 ↦ elim cb
+          [ inl b0 ↦ grind (a1, b0, bit_xor-zero 1)
+          | inr b1 ↦ grind (a1, b1) ] ]
+
+pub mod2_of_le_one : (n : ℕ) → n ≤ 1 → n % 2 ≡ n
+mod2_of_le_one n le = mod-eq_of_lt (omega le)
+
+pub swap_choice : (s : ℕ) (a b : List ℕ) → s ≤ 1 →
+    cswap_left (s % 2) a b ≡ cond (eqb s 0) a b
+        × (cswap_right (s % 2) a b ≡ cond (eqb s 0) b a)
+unfolding cswap_left cswap_right
+swap_choice s a b le =
+    let same : s % 2 ≡ s = mod2_of_le_one s le in
+    (rw same refl, rw same refl)
+
+pub ladder_after_suc : (x1 : ℕ) (k : List ℕ) (s : ℕ) →
+    ladder_after x1 k (s + 1) ≡ ladder_step x1 k s (ladder_after x1 k s)
+unfolding ladder_after
+ladder_after_suc x1 k s =
+    let next : s + 1 ≡ suc s = omega in
+    rw next refl
+
+pub decode_zeros : (xs : List ℕ) →
+    ((j : ℕ) → j < length xs → get_or xs j 0 ≡ 0) → of_little_endian xs ≡ 0
+unfolding of_little_endian
+decode_zeros [] zeros = refl
+decode_zeros (b ∷ rest) zeros =
+    let head : b ≡ 0 = zeros 0 omega in
+    let tail : (j : ℕ) → j < length rest → get_or rest j 0 ≡ 0 =
+      λ j lt. zeros (suc j) (omega lt) in
+    grind (head, decode_zeros rest tail)
+
+pub bounded52_cond : (s : ℕ) (a b : List ℕ) →
+    bounded52 a → bounded52 b → bounded52 (cond (eqb s 0) a b)
+bounded52_cond s a b ha hb =
+    let pick : (eqb s 0 ≡ true) ⊎ (eqb s 0 ≡ false) = grind in
+    elim pick
+      [ inl hit ↦ rw hit ha
+      | inr miss ↦ rw miss hb ]
+

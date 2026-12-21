@@ -1,0 +1,111 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from Rattle.exo_x25519_rt.specs.Field use
+    canonical_bytes, decode_le, from_bytes_limbs, p, p_minus_2, pow_mod, value
+from Rattle.exo_x25519_rt.types use LowOrderPoint
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub clamp : List ℕ → List ℕ
+clamp k =
+    let a = set k 0 (bit_and (get_or k 0 0) 248) in
+    let b = set a 31 (bit_and (get_or a 31 0) 127) in
+    set b 31 (bit_or (get_or b 31 0) 64)
+
+abbrev pub any_nonzero : List ℕ → Type 0
+any_nonzero [] = ⊥
+any_nonzero (b ∷ rest) = (b ≢ 0) ⊎ any_nonzero rest
+
+-- Field operations on residues. The ladder below keeps every coordinate below p.
+abbrev pub fadd : ℕ → ℕ → ℕ
+fadd a b = (a + b) % p
+
+abbrev pub fmul : ℕ → ℕ → ℕ
+fmul a b = (a * b) % p
+
+abbrev pub fsub : ℕ → ℕ → ℕ
+fsub a b = (a % p + p - b % p) % p
+
+abbrev pub finv : ℕ → ℕ
+finv a = pow_mod a p_minus_2 p
+
+abbrev pub a24 : ℕ
+a24 = 121665
+
+abbrev pub base_point : List ℕ
+base_point =
+    [ 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 ]
+
+-- The u-coordinate RFC 7748 decodes: five limbs, top bit ignored, then reduced.
+abbrev pub u_coordinate : List ℕ → ℕ
+u_coordinate u = value (from_bytes_limbs u) % p
+
+-- Bit t of the clamped scalar, least significant bit of each byte first.
+abbrev pub scalar_bit : List ℕ → ℕ → ℕ
+scalar_bit k t = get_or k (t / 8) 0 / 2 ^ (t % 8) % 2
+
+pub record Ladder : Type 0 where
+  pub x2 : ℕ
+  pub z2 : ℕ
+  pub x3 : ℕ
+  pub z3 : ℕ
+  pub swap : ℕ
+
+abbrev pub ladder_init : ℕ → Ladder
+ladder_init x1 = record { x2 = 1; z2 = 0; x3 = x1; z3 = 1; swap = 0 }
+
+-- One Montgomery step. `step` counts up from 0, and the scalar bit is bit (254 - step),
+-- the same order as the loop in `x25519`.
+unfoldable pub ladder_step : ℕ → List ℕ → ℕ → Ladder → Ladder
+ladder_step x1 k step st =
+    let bit = scalar_bit k (254 - step) in
+    let swap = bit_xor st.swap bit in
+    let x2 = cond (eqb swap 0) st.x2 st.x3 in
+    let x3 = cond (eqb swap 0) st.x3 st.x2 in
+    let z2 = cond (eqb swap 0) st.z2 st.z3 in
+    let z3 = cond (eqb swap 0) st.z3 st.z2 in
+    let aa = fmul (fadd x2 z2) (fadd x2 z2) in
+    let bb = fmul (fsub x2 z2) (fsub x2 z2) in
+    let e = fsub aa bb in
+    let da = fmul (fsub x3 z3) (fadd x2 z2) in
+    let cb = fmul (fadd x3 z3) (fsub x2 z2) in
+    record {
+      x2 = fmul aa bb;
+      z2 = fmul e (fadd aa (fmul e a24));
+      x3 = fmul (fadd da cb) (fadd da cb);
+      z3 = fmul x1 (fmul (fsub da cb) (fsub da cb));
+      swap = bit
+    }
+
+-- The ladder state after `steps` turns. Unfoldable, so a proof can open one step;
+-- a goal does not compute all 255 steps unless a proof asks it to.
+unfoldable pub ladder_after : ℕ → List ℕ → ℕ → Ladder
+ladder_after x1 k zero = ladder_init x1
+ladder_after x1 k (suc steps) = ladder_step x1 k steps (ladder_after x1 k steps)
+
+-- The last swap, then x2 / z2. `finv 0` is 0, so a zero z2 gives 0.
+unfoldable pub ladder_out : ℕ → List ℕ → ℕ
+ladder_out x1 k =
+    let st = ladder_after x1 k 255 in
+    let x2 = cond (eqb st.swap 0) st.x2 st.x3 in
+    let z2 = cond (eqb st.swap 0) st.z2 st.z3 in
+    fmul x2 (finv z2)
+
+abbrev pub x25519_value : List ℕ → List ℕ → ℕ
+x25519_value scalar u = ladder_out (u_coordinate u) (clamp scalar)
+
+-- Ok carries the X25519 output, canonical and not all zeros. Err happens only when that
+-- output is the residue 0, which `to_bytes` writes as 32 zero bytes.
+abbrev pub shared_secret_ok : Result (List ℕ) LowOrderPoint → List ℕ → List ℕ → Type 0
+shared_secret_ok (Ok bytes) scalar peer =
+    canonical_bytes bytes × any_nonzero bytes × (decode_le bytes ≡ x25519_value scalar peer)
+shared_secret_ok (Err _) scalar peer = x25519_value scalar peer ≡ 0

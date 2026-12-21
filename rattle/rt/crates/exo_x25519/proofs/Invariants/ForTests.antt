@@ -1,0 +1,62 @@
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.exo_x25519_rt.crate.given use
+    differential-arr-given, differential-twin_iterated_1000-given,
+    differential-twin_small_order_points-given, tests-arr-given, tests-field_round_trips-given,
+    tests-points_of_small_order_are_refused-given, tests-rfc7748_5_2_iterated_1_and_1000_times-given
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub tests-arr {𝓁} : tests-arr-given {𝓁, _}
+tests-arr = record {
+  loop-i = λ now. (now.i ≤ 32) × (length now.out ≡ 32) × (length now.b.now ≡ 64);
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub differential-arr {𝓁} : differential-arr-given {𝓁, _}
+differential-arr = record {
+  loop-i = λ now. (now.i ≤ 32) × (length now.out ≡ 32) × (length now.b.now ≡ 64);
+  loop-i-measure = λ now. 32 - now.i;
+}
+
+abbrev pub tests-field_round_trips {𝓁} : tests-field_round_trips-given {𝓁, _}
+tests-field_round_trips = record {
+  loop-i = λ now. (now.i ≤ 5) × (length now.samples ≡ 5);
+  loop-i-measure = λ now. 5 - now.i;
+}
+
+abbrev pub tests-points_of_small_order_are_refused {𝓁} :
+    tests-points_of_small_order_are_refused-given {𝓁, _}
+tests-points_of_small_order_are_refused = record {
+  loop-i = λ now. (now.i ≤ 6) × (length now.points ≡ 6);
+  loop-i-measure = λ now. 6 - now.i;
+}
+
+abbrev pub tests-rfc7748_5_2_iterated_1_and_1000_times {𝓁} :
+    tests-rfc7748_5_2_iterated_1_and_1000_times-given {𝓁, _}
+tests-rfc7748_5_2_iterated_1_and_1000_times = record {
+  loop-i = λ now. (now.i ≤ 1000) × (length now.k ≡ 32) × (length now.u ≡ 32);
+  loop-i-measure = λ now. 1000 - now.i;
+}
+
+abbrev pub differential-twin_small_order_points {𝓁} :
+    differential-twin_small_order_points-given {𝓁, _}
+differential-twin_small_order_points = record {
+  loop-i = λ now. (now.i ≤ 6) × (length now.points ≡ 6);
+}
+
+abbrev pub differential-twin_iterated_1000 {𝓁} : differential-twin_iterated_1000-given {𝓁, _}
+differential-twin_iterated_1000 = record {
+  loop-i = λ now.
+    (now.i ≤ 1000)
+        × (length now.k ≡ 32)
+        × (length now.u ≡ 32)
+        × (length now.twin_k ≡ 32)
+        × (length now.twin_u ≡ 32);
+}
