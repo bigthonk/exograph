@@ -703,7 +703,6 @@ fn annotations_agree() {
 #[partial]
 #[unconfined]
 fn text_directories_agree() {
-    sweep_temps("exo_search_rt_diff_");
     let stamp = format!("exo_search_rt_diff_{}", std::process::id());
     let ours_dir = std::env::temp_dir().join(format!("{stamp}_ours")).join("text");
     let twin_dir = std::env::temp_dir().join(format!("{stamp}_twin")).join("text");
@@ -835,7 +834,6 @@ fn text_directories_agree() {
 #[partial]
 #[unconfined]
 fn repo_open_errors_agree() {
-    sweep_temps("exo_search_rt_missing_");
     let missing = std::env::temp_dir().join(format!("exo_search_rt_missing_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&missing);
     match (open_repo(&missing, "HEAD"), exo_search::open_repo(&missing, "HEAD")) {
@@ -856,28 +854,6 @@ fn repo_open_errors_agree() {
             assert!(format!("{a:?}") == format!("{b:?}"), "open_search debug");
         }
         _ => panic!("open_search of a missing repository should fail on both"),
-    }
-}
-
-/// Removes leftover directories of an earlier run of these tests. A failed assertion
-/// aborts the process, so the cleanup at the end of a test does not run.
-#[partial]
-#[unconfined]
-fn sweep_temps(prefix: &str) {
-    let dir = std::env::temp_dir();
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
-    };
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => continue,
-        };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(prefix) {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
     }
 }
 
@@ -998,7 +974,6 @@ fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
 #[partial]
 #[unconfined]
 fn repo_search_of_a_checkout_agrees() {
-    sweep_temps("exo_search_rt_repo_");
     let stamp = format!("exo_search_rt_repo_{}", std::process::id());
     let root = std::env::temp_dir().join(format!("{stamp}_root"));
     let ours_dir = std::env::temp_dir().join(format!("{stamp}_ours"));
@@ -1068,7 +1043,18 @@ fn repo_search_of_a_checkout_agrees() {
     assert!(twin_tight.read(&a).unwrap() == b"fn price_lookup() {}\n", "twin read from the cache");
     let mut fresh = RepoSource::new(Repo::open(&root).unwrap(), 0);
     let mut twin_fresh = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
-    assert!(fresh.size(&a).is_err() && twin_fresh.size(&a).is_err(), "without the object and without the cache");
+    match (fresh.size(&a), twin_fresh.size(&a)) {
+        (Err(ours_err), Err(twin_err)) => {
+            assert!(ours_err == twin_err, "size without the object: {ours_err} against {twin_err}");
+        }
+        _ => panic!("size of a missing object should fail on both"),
+    }
+    match (fresh.read(&a), twin_fresh.read(&a)) {
+        (Err(ours_err), Err(twin_err)) => {
+            assert!(ours_err == twin_err, "read without the object: {ours_err} against {twin_err}");
+        }
+        _ => panic!("read of a missing object should fail on both"),
+    }
     std::fs::write(&object, &saved).unwrap();
     assert!(tight.read(&b).unwrap() == twin_tight.read(&b).unwrap());
     assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len, "a full budget keeps nothing more");

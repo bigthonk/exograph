@@ -194,16 +194,18 @@ All give the same results on the same inputs; the differential tests check it.
     nothing at budget 0 and stops when the budget is full. A content past
     `DEFAULT_MAX_TEXT_BYTES` is read through a source whose budget still has room,
     and it is not kept. After a kept content's object file is removed, `size` and
-    `read` still answer from the cache, and a fresh source cannot size that id. An
-    unknown revision and a commit the repository does not have fail on both with
-    the same `Display` and `Debug`. A text directory whose `CURRENT` file is not an
-    index fails on both with the same `Display` and `Debug` of the `Index` error.
-    These branches are not reached by a test: the sum in `checked_add` cannot
-    overflow on contents that fit in memory; `sync_text_dir` fails its later
-    `index`, `commit` or `merge` only if the directory changes under it; and
-    `open_search` sets `graph` to `None` only when `exo_code::build` fails, which
-    this fixture does not. A failed assertion aborts the process, so each of these
-    tests first removes leftover directories of an earlier run.
+    `read` still answer from the cache. A fresh source cannot size or read that
+    id, and the two error strings agree. An unknown revision and a commit the
+    repository does not have fail on both with the same `Display` and `Debug`. A
+    text directory whose `CURRENT` file is not an index fails on both with the
+    same `Display` and `Debug` of the `Index` error. These branches are not
+    reached by a test: the sum in `checked_add` cannot overflow on contents that
+    fit in memory; `sync_text_dir` fails its later `index`, `commit` or `merge`
+    only if the directory changes under it; `open_search` sets `graph` to `None`
+    only when `exo_code::build` fails, which this fixture does not; and
+    `BuildStats.failed` stays empty on the repository path, because every text
+    content of the fixture can be read. Each test names its directories with the
+    process id and removes only those.
   Errors are compared by code, field, message and `Display`.
 
 ## Proof layout
