@@ -1,0 +1,627 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sound ⦃this_target : ThisTarget⦄ where
+
+-- The other direction of proofs/Whole.antt: what `request` (specs/Message.antt) reads
+-- has the shape of `IsRequest` (specs/Abnf.antt), and the bytes it took are the rule's
+-- bytes.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.exo_http_rt.crate.proofs.Grammar use find_some, empty_of_length
+from Rattle.exo_http_rt.crate.proofs.RoundTrip use take_front, drop_line, size_step, data_step, end_step, drop_on
+from Rattle.exo_http_rt.crate.proofs.Leaves use
+    request_line_sound, field_line_sound, framing_sound, chunk_size_sound
+from Rattle.exo_http_rt.crate.proofs.Whole use drop_all, chunk_shape, request_complete
+from Rattle.exo_http_rt.crate.proofs.Request use
+    parse-parse_request-returns, parse-parse_request-returns-in-None, parse-parse_request-returns-in_err-poll_request
+from Rattle.exo_http_rt.crate.needs use
+    parse-parse_request-returns-clause-grammar_sound-goal, parse-parse_request-returns-clause-grammar_complete-goal,
+    parse-parse_request-returns-in-None-clause-grammar_complete-goal,
+    parse-parse_request-returns-in_err-poll_request-clause-grammar_complete-goal
+from Rattle.exo_http_rt.specs use
+    find_byte, has_byte, scan_line, line_of, head_from, head_line_of, head_record, body_from, body_measure,
+    request, request_at, framing_t, request_line_t, field_line_t, chunk_size_t, max_chunk_line, crlf_end,
+    IsRequestLine, IsChunkSize, lines_wire, blank_lines, FieldLines, Framed, IsHead, chunk_lines, chunk_data,
+    Chunks, IsBody, IsRequest
+from Rattle.exo_http_rt.contracts use
+    parse-ParseError-Value, parse-Version-Value, parse-Limits-Value, parse-Framing-Value, parse-Head-Value,
+    parse-Request-Value
+from Rattle.exo_http_rt.types use
+    Http11, Headers, RequestLine, BodyStart, ChunkSize, ChunkData, ChunkEnd, Trailer, Length, Chunked,
+    HeaderLineTooLong, RequestLineTooLong, BadChunkSize, BareLf, BareCr, HeadTooLarge, TooManyHeaders,
+    BodyTooLarge, BadChunkEnd, Trailers
+use Rattle.exo_http_rt.types as types
+from native.List use drop, take, get_elem?, get_or, length-append, take-append-drop, length-take_of_le
+from std.List use append-nil, append_assoc
+from std.Path use ap, refl, sym, subst, ◌∙◌
+from RattleGenerated.Prelude use
+    List, None, Ok, Err, Option, Result, Some, [], eqb, false, leb, length, ltb, true, ℕ,
+    ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌∷◌, ◌≡◌, ◌&&◌
+
+on_res : {A P : Type 0} (r : Result A parse-ParseError-Value)
+    → ((e : parse-ParseError-Value) → r ≡ Err e → P) → ((a : A) → r ≡ Ok a → P) → P
+on_res (Err e) k1 k2 = k1 e refl
+on_res (Ok a) k1 k2 = k2 a refl
+
+on_opt : {A P : Type 0} (o : Option A) → (o ≡ None → P) → ((a : A) → o ≡ Some a → P) → P
+on_opt None k1 k2 = k1 refl
+on_opt (Some a) k1 k2 = k2 a refl
+
+on_nat : {P : Type 0} (n : ℕ) → (n ≡ 0 → P) → ((m : ℕ) → n ≡ suc m → P) → P
+on_nat zero k1 k2 = k1 refl
+on_nat (suc m) k1 k2 = k2 m refl
+
+-- ---- Lines
+
+-- A CR at `i` and an LF after it cut the list there.
+crlf_cut : (rest : List ℕ) (i : ℕ) → get_or rest i 0 ≡ 13 → get_elem? rest (suc i) ≡ Some 10
+    → rest ≡ take i rest ++ (13 ∷ (10 ∷ drop (suc (suc i)) rest))
+crlf_cut [] i cr lf = absurd (grind only lf)
+crlf_cut (x ∷ []) zero cr lf = absurd (grind only lf)
+crlf_cut (x ∷ (y ∷ ys)) zero cr lf =
+  let xc : x ≡ 13 = grind only cr in
+  let yl : y ≡ 10 = grind only lf in
+  ap (λ a. a ∷ (y ∷ ys)) xc ∙ ap (λ b. 13 ∷ (b ∷ ys)) yl
+crlf_cut (x ∷ xs) (suc i) cr lf = ap (λ t. x ∷ t) (crlf_cut xs i cr lf)
+
+take_le : (n : ℕ) (l : List ℕ) → length (take n l) ≤ n
+take_le zero l = omega
+take_le (suc n) [] = omega
+take_le (suc n) (x ∷ xs) = omega only (take_le n xs)
+
+-- A line `line_of` reads is followed by CRLF, and is within its limit.
+pub line_sound : (rest : List ℕ) (max : ℕ) (e : parse-ParseError-Value) (line : List ℕ)
+    → line_of rest max e ≡ Ok (Some line)
+    → (z : List ℕ) × (rest ≡ line ++ (13 ∷ (10 ∷ z))) × (length line ≤ max)
+unfolding line_of scan_line
+line_sound rest max e line got =
+  on_opt (find_byte rest 10)
+    (λ miss.
+      by_bool (ltb (max + 1) (length rest))
+        (λ long.
+          let bad : line_of rest max e ≡ Err e = rw (miss, long) refl in
+          absurd (grind only (sym bad ∙ got)))
+        (λ short.
+          let bad : line_of rest max e ≡ Ok None = rw (miss, short) refl in
+          absurd (grind only (sym bad ∙ got))))
+    (λ lf hit.
+      by_bool (ltb 0 lf && eqb (get_or rest (lf - 1) 0) 13)
+        (λ cr.
+          by_bool (ltb max (lf - 1))
+            (λ long.
+              let bad : line_of rest max e ≡ Err e = rw (hit, cr, long) refl in
+              absurd (grind only (sym bad ∙ got)))
+            (λ fits.
+              by_bool (has_byte (take (lf - 1) rest) 13)
+                (λ bare.
+                  let bad : line_of rest max e ≡ Err BareCr = rw (hit, cr, fits, bare) refl in
+                  absurd (grind only (sym bad ∙ got)))
+                (λ clean.
+                  let r : line_of rest max e ≡ Ok (Some (take (lf - 1) rest)) = rw (hit, cr, fits, clean) refl in
+                  let same : take (lf - 1) rest ≡ line = grind only (sym r ∙ got) in
+                  let at = find_some rest 10 lf hit in
+                  let back : suc (lf - 1) ≡ lf = grind only cr in
+                  let crb : get_or rest (lf - 1) 0 ≡ 13 = grind only cr in
+                  let lfb : get_elem? rest (suc (lf - 1)) ≡ Some 10 = ap (get_elem? rest) back ∙ at.1 in
+                  let cut = crlf_cut rest (lf - 1) crb lfb in
+                  let short : lf - 1 ≤ max = grind only fits in
+                  (drop (suc (suc (lf - 1))) rest,
+                   subst (λ x. rest ≡ x ++ (13 ∷ (10 ∷ drop (suc (suc (lf - 1))) rest))) same cut,
+                   subst (λ x. length x ≤ max) same (omega only (take_le (lf - 1) rest, short))))))
+        (λ nocr.
+          by_bool (ltb max lf)
+            (λ long.
+              let bad : line_of rest max e ≡ Err e = rw (hit, nocr, long) refl in
+              absurd (grind only (sym bad ∙ got)))
+            (λ fits.
+              let bad : line_of rest max e ≡ Err BareLf = rw (hit, nocr, fits) refl in
+              absurd (grind only (sym bad ∙ got)))))
+
+-- A line `head_line_of` reads, and the head bytes it leaves room for.
+head_line_sound : (rest : List ℕ) (max : ℕ) (e : parse-ParseError-Value) (counted mh : ℕ) (line : List ℕ)
+    → head_line_of rest max e counted mh ≡ Ok (Some line)
+    → (line_of rest max e ≡ Ok (Some line)) × (counted + length line + 2 ≤ mh)
+unfolding head_line_of
+head_line_sound rest max e counted mh line got =
+  on_res (line_of rest max e)
+    (λ e2 le.
+      let bad : head_line_of rest max e counted mh ≡ Err e2 = rw le refl in
+      absurd (grind only (sym bad ∙ got)))
+    (λ found le.
+      on_opt found
+        (λ none.
+          let bad : head_line_of rest max e counted mh ≡ Ok None = rw (le, none) refl in
+          absurd (grind only (sym bad ∙ got)))
+        (λ l some.
+          by_bool (ltb (mh - counted) (length l + 2))
+            (λ big.
+              let bad : head_line_of rest max e counted mh ≡ Err HeadTooLarge = rw (le, some, big) refl in
+              absurd (grind only (sym bad ∙ got)))
+            (λ ok.
+              let r : head_line_of rest max e counted mh ≡ Ok (Some l) = rw (le, some, ok) refl in
+              let same : l ≡ line = grind only (sym r ∙ got) in
+              let read : line_of rest max e ≡ Ok (Some line) = le ∙ ap (λ o. Ok o) some ∙ ap (λ x. Ok (Some x)) same in
+              (read, subst (λ x. counted + length x + 2 ≤ mh) same (grind only ok)))))
+
+-- What is left after a line read at `pos`.
+after_line : (buf line z : List ℕ) (pos : ℕ) → drop pos buf ≡ line ++ (13 ∷ (10 ∷ z))
+    → drop (pos + length line + 2) buf ≡ z
+after_line buf line z pos at =
+  ap (λ j. drop j buf) (omega) ∙ drop_on buf pos (length line + 2) ∙ ap (drop (length line + 2)) at ∙ drop_line line z
+
+-- ---- The head
+
+-- From the field lines on: the field lines and the empty line, within the limits.
+fields_sound : (fuel : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos counted : ℕ) (m t : List ℕ)
+    (v : parse-Version-Value) (acc : List (List ℕ × List ℕ)) (h : parse-Head-Value) (end : ℕ)
+    → length acc ≤ lim.max_headers
+    → head_from fuel lim buf pos counted Headers m t v acc ≡ Ok (Some (h, end))
+    → (raws : List (List ℕ)) × (fs : List (List ℕ × List ℕ)) × (f : parse-Framing-Value) × (z : List ℕ)
+      × (drop pos buf ≡ lines_wire raws ++ (13 ∷ (10 ∷ z)))
+      × FieldLines lim.max_header_line raws fs
+      × (length acc + length fs ≤ lim.max_headers)
+      × (counted + length (lines_wire raws) + 2 ≤ lim.max_head_bytes)
+      × Framed (acc ++ fs) v f
+      × (h ≡ head_record m t v (acc ++ fs) f)
+      × (end ≡ pos + length (lines_wire raws) + 2)
+unfolding head_from
+fields_sound zero lim buf pos counted m t v acc h end few got = absurd (grind only got)
+fields_sound (suc fuel) lim buf pos counted m t v acc h end few got =
+  on_res (head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong counted lim.max_head_bytes)
+    (λ e hl.
+      let bad : head_from (suc fuel) lim buf pos counted Headers m t v acc ≡ Err e = rw hl refl in
+      absurd (grind only (sym bad ∙ got)))
+    (λ found hl.
+      on_opt found
+        (λ none.
+          let bad : head_from (suc fuel) lim buf pos counted Headers m t v acc ≡ Ok None = rw (hl, none) refl in
+          absurd (grind only (sym bad ∙ got)))
+        (λ line some.
+          let hls : head_line_of (drop pos buf) lim.max_header_line HeaderLineTooLong counted lim.max_head_bytes
+              ≡ Ok (Some line) = hl ∙ ap (λ o. Ok o) some in
+          let hs = head_line_sound (drop pos buf) lim.max_header_line HeaderLineTooLong counted lim.max_head_bytes line hls in
+          let ls = line_sound (drop pos buf) lim.max_header_line HeaderLineTooLong line hs.0 in
+          let next_at : drop (pos + length line + 2) buf ≡ ls.0 = after_line buf line ls.0 pos ls.1 in
+          by_bool (eqb (length line) 0)
+            (λ empty.
+              let none : line ≡ [] = empty_of_length line (grind only empty) in
+              on_res (framing_t acc v)
+                (λ e fe.
+                  let bad : head_from (suc fuel) lim buf pos counted Headers m t v acc ≡ Err e = rw (hls, empty, fe) refl in
+                  absurd (grind only (sym bad ∙ got)))
+                (λ f fe.
+                  let r : head_from (suc fuel) lim buf pos counted Headers m t v acc
+                      ≡ Ok (Some (head_record m t v acc f, pos + length line + 2)) = rw (hls, empty, fe) refl in
+                  let hh : head_record m t v acc f ≡ h = grind only (sym r ∙ got) in
+                  let ee : pos + length line + 2 ≡ end = grind only (sym r ∙ got) in
+                  let zero_len : length line ≡ 0 = ap length none in
+                  ([], [], f, ls.0,
+                   subst (λ x. drop pos buf ≡ x ++ (13 ∷ (10 ∷ ls.0))) none ls.1,
+                   tt,
+                   omega only few,
+                   omega only (hs.1, zero_len),
+                   subst (λ x. Framed x v f) (sym (append-nil acc)) (framing_sound acc v f fe),
+                   sym hh ∙ ap (λ x. head_record m t v x f) (sym (append-nil acc)),
+                   sym ee ∙ omega only zero_len)))
+            (λ nonempty.
+              by_bool (leb lim.max_headers (length acc))
+                (λ full.
+                  let bad : head_from (suc fuel) lim buf pos counted Headers m t v acc ≡ Err TooManyHeaders =
+                    rw (hls, nonempty, full) refl in
+                  absurd (grind only (sym bad ∙ got)))
+                (λ room.
+                  on_res (field_line_t line)
+                    (λ e fe.
+                      let bad : head_from (suc fuel) lim buf pos counted Headers m t v acc ≡ Err e =
+                        rw (hls, nonempty, room, fe) refl in
+                      absurd (grind only (sym bad ∙ got)))
+                    (λ nv fe.
+                      let step : head_from (suc fuel) lim buf pos counted Headers m t v acc
+                          ≡ head_from fuel lim buf (pos + length line + 2) (counted + length line + 2) Headers m t v
+                              (acc ++ (nv ∷ [])) = rw (hls, nonempty, room, fe) refl in
+                      let few1 : length (acc ++ (nv ∷ [])) ≤ lim.max_headers =
+                        rw (length-append acc (nv ∷ [])) (grind only room) in
+                      let ih = fields_sound fuel lim buf (pos + length line + 2) (counted + length line + 2) m t v
+                        (acc ++ (nv ∷ [])) h end few1 (sym step ∙ got) in
+                      let z0 : ls.0 ≡ lines_wire ih.0 ++ (13 ∷ (10 ∷ ih.3)) = sym next_at ∙ ih.4 in
+                      let at : drop pos buf ≡ lines_wire (line ∷ ih.0) ++ (13 ∷ (10 ∷ ih.3)) =
+                        ls.1 ∙ ap (λ x. line ++ (13 ∷ (10 ∷ x))) z0
+                          ∙ sym (append_assoc line (13 ∷ (10 ∷ lines_wire ih.0)) (13 ∷ (10 ∷ ih.3))) in
+                      let grown : length (lines_wire (line ∷ ih.0)) ≡ length line + 2 + length (lines_wire ih.0) =
+                        length-append line (13 ∷ (10 ∷ lines_wire ih.0)) ∙ omega in
+                      let joined : (acc ++ (nv ∷ [])) ++ ih.1 ≡ acc ++ (nv ∷ ih.1) = append_assoc acc (nv ∷ []) ih.1 in
+                      (line ∷ ih.0, nv ∷ ih.1, ih.2, ih.3, at,
+                       (field_line_sound line nv.0 nv.1 fe, ls.2, ih.5),
+                       omega only (ih.6, length-append acc (nv ∷ [])),
+                       omega only (ih.7, grown),
+                       subst (λ x. Framed x v ih.2) joined ih.8,
+                       ih.9 ∙ ap (λ x. head_record m t v x ih.2) joined,
+                       ih.10 ∙ omega only grown))))))
+
+-- From the start of a head: empty lines, the request line, the fields.
+rl_sound : (fuel : ℕ) (lim : parse-Limits-Value) (buf : List ℕ) (pos counted : ℕ) (m0 t0 : List ℕ)
+    (v0 : parse-Version-Value) (fs0 : List (List ℕ × List ℕ)) (h : parse-Head-Value) (end : ℕ)
+    → head_from fuel lim buf pos counted RequestLine m0 t0 v0 fs0 ≡ Ok (Some (h, end))
+    → (k : ℕ) × (line : List ℕ) × (raws : List (List ℕ)) × (m : List ℕ) × (t : List ℕ)
+      × (v : parse-Version-Value) × (fields : List (List ℕ × List ℕ)) × (f : parse-Framing-Value) × (z : List ℕ)
+      × (drop pos buf ≡ blank_lines k ++ (line ++ (13 ∷ (10 ∷ (lines_wire raws ++ (13 ∷ (10 ∷ z)))))))
+      × IsRequestLine line m t v × (length line ≤ lim.max_request_line)
+      × FieldLines lim.max_header_line raws fields × (length fields ≤ lim.max_headers)
+      × (counted + length (blank_lines k) + length line + 2 + length (lines_wire raws) + 2 ≤ lim.max_head_bytes)
+      × Framed fields v f × (h ≡ head_record m t v fields f)
+      × (end ≡ pos + length (blank_lines k) + length line + 2 + length (lines_wire raws) + 2)
+unfolding head_from
+rl_sound zero lim buf pos counted m0 t0 v0 fs0 h end got = absurd (grind only got)
+rl_sound (suc fuel) lim buf pos counted m0 t0 v0 fs0 h end got =
+  on_res (head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong counted lim.max_head_bytes)
+    (λ e hl.
+      let bad : head_from (suc fuel) lim buf pos counted RequestLine m0 t0 v0 fs0 ≡ Err e = rw hl refl in
+      absurd (grind only (sym bad ∙ got)))
+    (λ found hl.
+      on_opt found
+        (λ none.
+          let bad : head_from (suc fuel) lim buf pos counted RequestLine m0 t0 v0 fs0 ≡ Ok None = rw (hl, none) refl in
+          absurd (grind only (sym bad ∙ got)))
+        (λ line some.
+          let hls : head_line_of (drop pos buf) lim.max_request_line RequestLineTooLong counted lim.max_head_bytes
+              ≡ Ok (Some line) = hl ∙ ap (λ o. Ok o) some in
+          let hs = head_line_sound (drop pos buf) lim.max_request_line RequestLineTooLong counted lim.max_head_bytes line hls in
+          let ls = line_sound (drop pos buf) lim.max_request_line RequestLineTooLong line hs.0 in
+          let next_at : drop (pos + length line + 2) buf ≡ ls.0 = after_line buf line ls.0 pos ls.1 in
+          by_bool (eqb (length line) 0)
+            (λ empty.
+              let none : line ≡ [] = empty_of_length line (grind only empty) in
+              let zero_len : length line ≡ 0 = ap length none in
+              let step : head_from (suc fuel) lim buf pos counted RequestLine m0 t0 v0 fs0
+                  ≡ head_from fuel lim buf (pos + length line + 2) (counted + length line + 2) RequestLine m0 t0 v0 fs0 =
+                rw (hls, empty) refl in
+              let ih = rl_sound fuel lim buf (pos + length line + 2) (counted + length line + 2) m0 t0 v0 fs0 h end
+                (sym step ∙ got) in
+              let rest_of = ih.1 ++ (13 ∷ (10 ∷ (lines_wire ih.2 ++ (13 ∷ (10 ∷ ih.8))))) in
+              let z0 : ls.0 ≡ blank_lines ih.0 ++ rest_of = sym next_at ∙ ih.9 in
+              let at : drop pos buf ≡ blank_lines (suc ih.0) ++ rest_of =
+                ls.1 ∙ ap (λ x. x ++ (13 ∷ (10 ∷ ls.0))) none ∙ ap (λ x. 13 ∷ (10 ∷ x)) z0 in
+              let bl : length (blank_lines (suc ih.0)) ≡ length (blank_lines ih.0) + 2 = omega in
+              (suc ih.0, ih.1, ih.2, ih.3, ih.4, ih.5, ih.6, ih.7, ih.8, at, ih.10, ih.11, ih.12, ih.13,
+               omega only (ih.14, bl, zero_len),
+               ih.15, ih.16, ih.17 ∙ omega only (bl, zero_len)))
+            (λ nonempty.
+              on_res (request_line_t line)
+                (λ e re.
+                  let bad : head_from (suc fuel) lim buf pos counted RequestLine m0 t0 v0 fs0 ≡ Err e =
+                    rw (hls, nonempty, re) refl in
+                  absurd (grind only (sym bad ∙ got)))
+                (λ parts re.
+                  let step : head_from (suc fuel) lim buf pos counted RequestLine m0 t0 v0 fs0
+                      ≡ head_from fuel lim buf (pos + length line + 2) (counted + length line + 2) Headers
+                          parts.0 parts.1 parts.2 [] = rw (hls, nonempty, re) refl in
+                  let fsd = fields_sound fuel lim buf (pos + length line + 2) (counted + length line + 2)
+                    parts.0 parts.1 parts.2 [] h end (omega) (sym step ∙ got) in
+                  let z0 : ls.0 ≡ lines_wire fsd.0 ++ (13 ∷ (10 ∷ fsd.3)) = sym next_at ∙ fsd.4 in
+                  (0, line, fsd.0, parts.0, parts.1, parts.2, fsd.1, fsd.2, fsd.3,
+                   ls.1 ∙ ap (λ x. line ++ (13 ∷ (10 ∷ x))) z0,
+                   request_line_sound line parts.0 parts.1 parts.2 re, ls.2, fsd.5,
+                   omega only fsd.6,
+                   omega only fsd.7,
+                   fsd.8, fsd.9, fsd.10 ∙ omega)))))
+
+-- A head `head_from` reads from the start: a head of the grammar, and its end.
+head_sound : (lim : parse-Limits-Value) (input : List ℕ) (g : ℕ) (h : parse-Head-Value) (end : ℕ)
+    → head_from g lim input 0 0 RequestLine [] [] Http11 [] ≡ Ok (Some (h, end))
+    → (hw : List ℕ) × (z : List ℕ) × (input ≡ hw ++ z) × IsHead lim hw h × (end ≡ length hw)
+head_sound lim input g h end got =
+  let r = rl_sound g lim input 0 0 [] [] Http11 [] h end got in
+  let blanks = blank_lines r.0 in
+  let line = r.1 in
+  let lw = lines_wire r.2 in
+  let hw = blanks ++ (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ [])))))) in
+  let shape : hw ++ r.8 ≡ blanks ++ (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ r.8)))))) =
+    append_assoc blanks (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ [])))))) r.8
+      ∙ ap (λ x. blanks ++ x)
+          (append_assoc line (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ []))))) r.8
+            ∙ ap (λ x. line ++ (13 ∷ (10 ∷ x))) (append_assoc lw (13 ∷ (10 ∷ [])) r.8)) in
+  let len : length hw ≡ length blanks + (length line + 2 + (length lw + 2)) =
+    length-append blanks (line ++ (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ []))))))
+      ∙ ap (λ x. length blanks + x)
+          (length-append line (13 ∷ (10 ∷ (lw ++ (13 ∷ (10 ∷ []))))) ∙ ap (λ x. length line + suc (suc x))
+            (length-append lw (13 ∷ (10 ∷ [])))) ∙ omega in
+  (hw, r.8, r.9 ∙ sym shape,
+   (r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, refl, r.10, r.11, r.12, r.13, omega only (r.14, len), r.15, r.16),
+   r.17 ∙ omega only len)
+
+-- ---- The body
+
+-- An empty trailer: the CRLF that ends a chunked body.
+trailer_sound : (k limit : ℕ) (lim : parse-Limits-Value) (buf got body : List ℕ) (pos end : ℕ)
+    → body_from k lim limit Chunked buf pos Trailer got ≡ Ok (Some (body, end))
+    → (z : List ℕ) × (drop pos buf ≡ 13 ∷ (10 ∷ z)) × (body ≡ got) × (end ≡ pos + 2)
+unfolding body_from
+trailer_sound zero limit lim buf got body pos end res = absurd (grind only res)
+trailer_sound (suc k) limit lim buf got body pos end res =
+  on_res (line_of (drop pos buf) lim.max_header_line HeaderLineTooLong)
+    (λ e le.
+      let bad : body_from (suc k) lim limit Chunked buf pos Trailer got ≡ Err e = rw le refl in
+      absurd (grind only (sym bad ∙ res)))
+    (λ found le.
+      on_opt found
+        (λ none.
+          let bad : body_from (suc k) lim limit Chunked buf pos Trailer got ≡ Ok None = rw (le, none) refl in
+          absurd (grind only (sym bad ∙ res)))
+        (λ line some.
+          let les : line_of (drop pos buf) lim.max_header_line HeaderLineTooLong ≡ Ok (Some line) =
+            le ∙ ap (λ o. Ok o) some in
+          by_bool (eqb (length line) 0)
+            (λ empty.
+              let r : body_from (suc k) lim limit Chunked buf pos Trailer got ≡ Ok (Some (got, pos + length line + 2)) =
+                rw (les, empty) refl in
+              let bb : got ≡ body = grind only (sym r ∙ res) in
+              let ee : pos + length line + 2 ≡ end = grind only (sym r ∙ res) in
+              let none : line ≡ [] = empty_of_length line (grind only empty) in
+              let ls = line_sound (drop pos buf) lim.max_header_line HeaderLineTooLong line les in
+              (ls.0, subst (λ x. drop pos buf ≡ x ++ (13 ∷ (10 ∷ ls.0))) none ls.1, sym bb,
+               sym ee ∙ omega only (ap length none)))
+            (λ full.
+              let bad : body_from (suc k) lim limit Chunked buf pos Trailer got ≡ Err Trailers = rw (les, full) refl in
+              absurd (grind only (sym bad ∙ res)))))
+
+-- A chunk's data, when the step reads it.
+data_peel : (k limit r : ℕ) (lim : parse-Limits-Value) (buf got body : List ℕ) (pos end : ℕ)
+    → body_from k lim limit Chunked buf pos (ChunkData r) got ≡ Ok (Some (body, end))
+    → (k1 : ℕ) × (k ≡ suc k1) × (r ≤ length (drop pos buf))
+      × (body_from k1 lim limit Chunked buf (pos + r) ChunkEnd (got ++ take r (drop pos buf)) ≡ Ok (Some (body, end)))
+unfolding body_from
+data_peel zero limit r lim buf got body pos end res = absurd (grind only res)
+data_peel (suc k) limit r lim buf got body pos end res =
+  by_bool (ltb (length (drop pos buf)) r)
+    (λ short.
+      let bad : body_from (suc k) lim limit Chunked buf pos (ChunkData r) got ≡ Ok None = rw short refl in
+      absurd (grind only (sym bad ∙ res)))
+    (λ long. (k, refl, grind only long, sym (data_step k limit r lim buf got pos long) ∙ res))
+
+-- The CRLF after a chunk's data.
+end_peel : (k limit : ℕ) (lim : parse-Limits-Value) (buf got body : List ℕ) (pos end : ℕ)
+    → body_from k lim limit Chunked buf pos ChunkEnd got ≡ Ok (Some (body, end))
+    → (k1 : ℕ) × (k ≡ suc k1) × (crlf_end (drop pos buf) ≡ 0)
+      × (body_from k1 lim limit Chunked buf (pos + 2) ChunkSize got ≡ Ok (Some (body, end)))
+unfolding body_from
+end_peel zero limit lim buf got body pos end res = absurd (grind only res)
+end_peel (suc k) limit lim buf got body pos end res =
+  by_bool (eqb (crlf_end (drop pos buf)) 0)
+    (λ yes.
+      let c : crlf_end (drop pos buf) ≡ 0 = grind only yes in
+      (k, refl, c, sym (end_step k limit lim buf got pos c) ∙ res))
+    (λ no.
+      by_bool (eqb (crlf_end (drop pos buf)) 1)
+        (λ one.
+          let bad : body_from (suc k) lim limit Chunked buf pos ChunkEnd got ≡ Ok None = rw (no, one) refl in
+          absurd (grind only (sym bad ∙ res)))
+        (λ two.
+          let bad : body_from (suc k) lim limit Chunked buf pos ChunkEnd got ≡ Err BadChunkEnd = rw (no, two) refl in
+          absurd (grind only (sym bad ∙ res))))
+
+crlf_shape : (l : List ℕ) → crlf_end l ≡ 0 → l ≡ 13 ∷ (10 ∷ drop 2 l)
+crlf_shape [] h = absurd (grind only h)
+crlf_shape (a ∷ []) h =
+  by_bool (eqb a 13)
+    (λ cr. let bad : crlf_end (a ∷ []) ≡ 1 = rw cr refl in absurd (grind only (sym bad ∙ h)))
+    (λ no. let bad : crlf_end (a ∷ []) ≡ 2 = rw no refl in absurd (grind only (sym bad ∙ h)))
+crlf_shape (a ∷ (b ∷ rest)) h =
+  by_bool (eqb a 13 && eqb b 10)
+    (λ yes.
+      let ac : a ≡ 13 = grind only yes in
+      let bc : b ≡ 10 = grind only yes in
+      ap (λ x. x ∷ (b ∷ rest)) ac ∙ ap (λ x. 13 ∷ (x ∷ rest)) bc)
+    (λ no. let bad : crlf_end (a ∷ (b ∷ rest)) ≡ 2 = rw no refl in absurd (grind only (sym bad ∙ h)))
+
+-- From a chunk-size line on: chunks, the last chunk and the empty trailer, within the
+-- body limit. `b` bounds the fuel, so each chunk's three steps recurse on a smaller `b`.
+chunks_sound : (b k limit : ℕ) (lim : parse-Limits-Value) (buf got body : List ℕ) (pos end : ℕ)
+    → k ≤ b → length got ≤ limit
+    → body_from k lim limit Chunked buf pos ChunkSize got ≡ Ok (Some (body, end))
+    → (cs : List (List ℕ × List ℕ)) × (zeros : List ℕ) × (z : List ℕ)
+      × (drop pos buf ≡ chunk_lines cs ++ (zeros ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ z))))))
+      × Chunks cs × IsChunkSize zeros 0 × (body ≡ got ++ chunk_data cs) × (length body ≤ limit)
+      × (end ≡ pos + length (chunk_lines cs) + length zeros + 4)
+unfolding body_from
+chunks_sound b zero limit lim buf got body pos end kb room res = absurd (grind only res)
+chunks_sound zero (suc k) limit lim buf got body pos end kb room res = absurd (omega only kb)
+chunks_sound (suc b) (suc k) limit lim buf got body pos end kb room res =
+  on_res (line_of (drop pos buf) max_chunk_line BadChunkSize)
+    (λ e le.
+      let bad : body_from (suc k) lim limit Chunked buf pos ChunkSize got ≡ Err e = rw le refl in
+      absurd (grind only (sym bad ∙ res)))
+    (λ found le.
+      on_opt found
+        (λ none.
+          let bad : body_from (suc k) lim limit Chunked buf pos ChunkSize got ≡ Ok None = rw (le, none) refl in
+          absurd (grind only (sym bad ∙ res)))
+        (λ d some.
+          let les : line_of (drop pos buf) max_chunk_line BadChunkSize ≡ Ok (Some d) = le ∙ ap (λ o. Ok o) some in
+          let ls = line_sound (drop pos buf) max_chunk_line BadChunkSize d les in
+          let p1 = pos + length d + 2 in
+          let at1 : drop p1 buf ≡ ls.0 = after_line buf d ls.0 pos ls.1 in
+          on_res (chunk_size_t d)
+            (λ e ce.
+              let bad : body_from (suc k) lim limit Chunked buf pos ChunkSize got ≡ Err e = rw (les, ce) refl in
+              absurd (grind only (sym bad ∙ res)))
+            (λ size ce.
+              let cs0 : IsChunkSize d size = chunk_size_sound d size ce in
+              by_bool (eqb size 0)
+                (λ zero_s.
+                  let step : body_from (suc k) lim limit Chunked buf pos ChunkSize got
+                      ≡ body_from k lim limit Chunked buf p1 Trailer got = rw (les, ce, zero_s) refl in
+                  let tr = trailer_sound k limit lim buf got body p1 end (sym step ∙ res) in
+                  let s0 : size ≡ 0 = grind only zero_s in
+                  ([], d, tr.0,
+                   ls.1 ∙ ap (λ x. d ++ (13 ∷ (10 ∷ x))) (sym at1 ∙ tr.1),
+                   tt, subst (IsChunkSize d) s0 cs0, tr.2 ∙ sym (append-nil got),
+                   subst (λ x. length x ≤ limit) (sym tr.2) room,
+                   tr.3 ∙ omega))
+                (λ nonzero.
+                  by_bool (ltb limit (length got + size))
+                    (λ over.
+                      let bad : body_from (suc k) lim limit Chunked buf pos ChunkSize got ≡ Err BodyTooLarge =
+                        rw (les, ce, nonzero, over) refl in
+                      absurd (grind only (sym bad ∙ res)))
+                    (λ fits_ok.
+                      let g1 = sym (size_step k limit size lim buf got d pos les ce nonzero fits_ok) ∙ res in
+                      let dp = data_peel k limit size lim buf got body p1 end g1 in
+                      let p2 = p1 + size in
+                      let bytes = take size (drop p1 buf) in
+                      let ep = end_peel dp.0 limit lim buf (got ++ bytes) body p2 end dp.3 in
+                      let blen : length bytes ≡ size = length-take_of_le size (drop p1 buf) dp.2 in
+                      let positive : 1 ≤ size = grind only nonzero in
+                      let under : length got + size ≤ limit = grind only fits_ok in
+                      let room2 : length (got ++ bytes) ≤ limit =
+                        rw (length-append got bytes) (omega only (under, blen)) in
+                      let ih = chunks_sound b ep.0 limit lim buf (got ++ bytes) body (p2 + 2) end
+                        (omega only (kb, dp.1, ep.1)) room2 ep.3 in
+                      let tail = ih.1 ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ ih.2)))) in
+                      let after_data : drop p2 buf ≡ 13 ∷ (10 ∷ drop (p2 + 2) buf) =
+                        crlf_shape (drop p2 buf) ep.2 ∙ ap (λ x. 13 ∷ (10 ∷ x)) (sym (drop_on buf p2 2)) in
+                      let at_data : drop p1 buf ≡ bytes ++ (13 ∷ (10 ∷ (chunk_lines ih.0 ++ tail))) =
+                        sym (take-append-drop size (drop p1 buf))
+                          ∙ ap (λ x. bytes ++ x) (sym (drop_on buf p1 size) ∙ after_data ∙ ap (λ x. 13 ∷ (10 ∷ x)) ih.3) in
+                      let at : drop pos buf ≡ chunk_lines ((d, bytes) ∷ ih.0) ++ tail =
+                        ls.1 ∙ ap (λ x. d ++ (13 ∷ (10 ∷ x))) (sym at1 ∙ at_data)
+                          ∙ sym (chunk_shape d bytes (chunk_lines ih.0) tail) in
+                      let wl : length (chunk_lines ((d, bytes) ∷ ih.0)) ≡ length d + 2 + size + 2 + length (chunk_lines ih.0) =
+                        length-append d (13 ∷ (10 ∷ (bytes ++ (13 ∷ (10 ∷ chunk_lines ih.0)))))
+                          ∙ ap (λ x. length d + suc (suc x)) (length-append bytes (13 ∷ (10 ∷ chunk_lines ih.0)))
+                          ∙ omega only blen in
+                      ((d, bytes) ∷ ih.0, ih.1, ih.2, at,
+                       (subst (IsChunkSize d) (sym blen) cs0, omega only (blen, positive), ih.4),
+                       ih.5,
+                       ih.6 ∙ append_assoc got bytes (chunk_data ih.0),
+                       ih.7,
+                       ih.8 ∙ omega only wl))))))
+
+-- A body `body_from` reads from its start: a body of the grammar, as the head frames it.
+body_sound : (f : parse-Framing-Value) (k limit : ℕ) (lim : parse-Limits-Value) (buf body : List ℕ) (pos end : ℕ)
+    → body_from (suc k) lim limit f buf pos BodyStart [] ≡ Ok (Some (body, end))
+    → (bw : List ℕ) × (z : List ℕ) × (drop pos buf ≡ bw ++ z) × IsBody limit f bw body × (end ≡ pos + length bw)
+unfolding body_from
+body_sound types.None k limit lim buf body pos end res =
+  let bb : [] ≡ body = grind only res in
+  let ee : pos ≡ end = grind only res in
+  ([], drop pos buf, refl, (refl, sym bb), sym ee ∙ omega)
+body_sound (Length n) k limit lim buf body pos end res =
+  by_bool (ltb limit (0 + n))
+    (λ over.
+      let bad : body_from (suc k) lim limit (Length n) buf pos BodyStart [] ≡ Err BodyTooLarge = rw over refl in
+      absurd (grind only (sym bad ∙ res)))
+    (λ ok.
+      on_nat k
+        (λ k0.
+          let bad : body_from (suc k) lim limit (Length n) buf pos BodyStart [] ≡ Ok None = rw (ok, k0) refl in
+          absurd (grind only (sym bad ∙ res)))
+        (λ k1 ks.
+          by_bool (ltb (length (drop pos buf)) n)
+            (λ short.
+              let bad : body_from (suc k) lim limit (Length n) buf pos BodyStart [] ≡ Ok None = rw (ok, ks, short) refl in
+              absurd (grind only (sym bad ∙ res)))
+            (λ long.
+              let bytes = take n (drop pos buf) in
+              let r : body_from (suc k) lim limit (Length n) buf pos BodyStart [] ≡ Ok (Some (bytes, pos + n)) =
+                rw (ok, ks, long) refl in
+              let bb : bytes ≡ body = grind only (sym r ∙ res) in
+              let ee : pos + n ≡ end = grind only (sym r ∙ res) in
+              let blen : length bytes ≡ n = length-take_of_le n (drop pos buf) (grind only long) in
+              (bytes, drop n (drop pos buf), sym (take-append-drop n (drop pos buf)),
+               (bb, ap length (sym bb) ∙ blen, grind only ok),
+               sym ee ∙ ap (λ x. pos + x) (sym blen)))))
+body_sound Chunked k limit lim buf body pos end res =
+  let cs = chunks_sound k k limit lim buf [] body pos end (omega) (omega) res in
+  let tail = 13 ∷ (10 ∷ (13 ∷ (10 ∷ []))) in
+  let bw = chunk_lines cs.0 ++ (cs.1 ++ tail) in
+  let shape : bw ++ cs.2 ≡ chunk_lines cs.0 ++ (cs.1 ++ (13 ∷ (10 ∷ (13 ∷ (10 ∷ cs.2))))) =
+    append_assoc (chunk_lines cs.0) (cs.1 ++ tail) cs.2 ∙ ap (λ x. chunk_lines cs.0 ++ x) (append_assoc cs.1 tail cs.2) in
+  let len : length bw ≡ length (chunk_lines cs.0) + length cs.1 + 4 =
+    length-append (chunk_lines cs.0) (cs.1 ++ tail)
+      ∙ ap (λ x. length (chunk_lines cs.0) + x) (length-append cs.1 tail) ∙ omega in
+  (bw, cs.2, cs.3 ∙ sym shape, ((cs.0, cs.1, refl, cs.4, cs.5, cs.6), cs.7), cs.8 ∙ omega only len)
+
+-- ---- A whole request
+
+-- What `request` reads is a request of the grammar, and the bytes it took are that
+-- request's bytes.
+pub request_sound : (input : List ℕ) (lim : parse-Limits-Value) (limit : ℕ) (req : parse-Request-Value) (used : ℕ)
+    → request input lim limit ≡ Ok (Some (req, used))
+    → IsRequest lim limit (take used input) req
+unfolding request request_at
+request_sound input lim limit req used res =
+  on_res (head_from (suc (length input - 0)) lim input 0 0 RequestLine [] [] Http11 [])
+    (λ e he.
+      let bad : request input lim limit ≡ Err e = rw he refl in
+      absurd (grind only (sym bad ∙ res)))
+    (λ found he.
+      on_opt found
+        (λ none.
+          let bad : request input lim limit ≡ Ok None = rw (he, none) refl in
+          absurd (grind only (sym bad ∙ res)))
+        (λ hp some.
+          let hes : head_from (suc (length input - 0)) lim input 0 0 RequestLine [] [] Http11 [] ≡ Ok (Some (hp.0, hp.1)) =
+            he ∙ ap (λ o. Ok o) some in
+          let hd = head_sound lim input (suc (length input - 0)) hp.0 hp.1 hes in
+          on_res (body_from (suc (body_measure input hp.1 BodyStart)) lim limit hp.0.framing input hp.1 BodyStart [])
+            (λ e be.
+              let bad : request input lim limit ≡ Err e = rw (hes, be) refl in
+              absurd (grind only (sym bad ∙ res)))
+            (λ got be.
+              on_opt got
+                (λ none.
+                  let bad : request input lim limit ≡ Ok None = rw (hes, be, none) refl in
+                  absurd (grind only (sym bad ∙ res)))
+                (λ bp some2.
+                  let bes : body_from (suc (body_measure input hp.1 BodyStart)) lim limit hp.0.framing input hp.1 BodyStart []
+                      ≡ Ok (Some (bp.0, bp.1)) = be ∙ ap (λ o. Ok o) some2 in
+                  let r : request input lim limit ≡ Ok (Some (record { head = hp.0; body = bp.0 }, bp.1)) =
+                    rw (hes, bes) refl in
+                  let rr : req ≡ record { head = hp.0; body = bp.0 } = grind only (sym res ∙ r) in
+                  let uu : used ≡ bp.1 = grind only (sym res ∙ r) in
+                  let bd = body_sound hp.0.framing (body_measure input hp.1 BodyStart) limit lim input bp.0 hp.1 bp.1 bes in
+                  let hw = hd.0 in
+                  let bw = bd.0 in
+                  let at_body : drop hp.1 input ≡ hd.1 =
+                    ap (λ j. drop j input) hd.4 ∙ ap (drop (length hw)) hd.2 ∙ drop_all hw hd.1 in
+                  let whole : input ≡ (hw ++ bw) ++ bd.1 =
+                    hd.2 ∙ ap (λ x. hw ++ x) (sym at_body ∙ bd.2) ∙ sym (append_assoc hw bw bd.1) in
+                  let count : used ≡ length (hw ++ bw) =
+                    uu ∙ bd.4 ∙ ap (λ x. x + length bw) hd.4 ∙ sym (length-append hw bw) in
+                  let taken : take used input ≡ hw ++ bw =
+                    ap (λ j. take j input) count ∙ ap (take (length (hw ++ bw))) whole ∙ take_front (hw ++ bw) bd.1 in
+                  (hw, bw, hp.0, bp.0, taken, hd.3, bd.3, rr)))))
+
+-- ---- `parse_request` against the grammar, both ways
+
+-- Its first clause makes its result `request`'s; the two above then answer the
+-- `grammar_sound` and `grammar_complete` clauses at each return.
+
+pub parse-parse_request-returns-clause-grammar_sound {𝓁} : parse-parse_request-returns-clause-grammar_sound-goal {𝓁}
+parse-parse_request-returns-clause-grammar_sound known =
+  λ req used same.
+    request_sound known.args.input.now known.args.limits known.args.max_body req used
+      (sym (parse-parse_request-returns known) ∙ same)
+
+pub parse-parse_request-returns-clause-grammar_complete {𝓁} : parse-parse_request-returns-clause-grammar_complete-goal {𝓁}
+parse-parse_request-returns-clause-grammar_complete known =
+  λ wire rest req split is.
+    parse-parse_request-returns known
+      ∙ ap (λ x. request x known.args.limits known.args.max_body) split
+      ∙ request_complete wire rest known.args.limits known.args.max_body req is
+
+pub parse-parse_request-returns-in-None-clause-grammar_complete {𝓁}
+    : parse-parse_request-returns-in-None-clause-grammar_complete-goal {𝓁}
+parse-parse_request-returns-in-None-clause-grammar_complete known =
+  λ wire rest req split is.
+    absurd (grind only (parse-parse_request-returns-in-None known
+      ∙ ap (λ x. request x known.args.limits known.args.max_body) split
+      ∙ request_complete wire rest known.args.limits known.args.max_body req is))
+
+pub parse-parse_request-returns-in_err-poll_request-clause-grammar_complete {𝓁}
+    : parse-parse_request-returns-in_err-poll_request-clause-grammar_complete-goal {𝓁}
+parse-parse_request-returns-in_err-poll_request-clause-grammar_complete known =
+  λ wire rest req split is.
+    absurd (grind only (parse-parse_request-returns-in_err-poll_request known
+      ∙ ap (λ x. request x known.args.limits known.args.max_body) split
+      ∙ request_complete wire rest known.args.limits known.args.max_body req is))

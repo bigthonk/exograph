@@ -179,6 +179,15 @@ the `#[test]` functions.
   `wire` as `req` and takes exactly `length wire` bytes, whatever `rest` is. Unlike the
   round trips, the head may have leading empty lines, any OWS and any case in field
   names, and the chunk sizes may have leading zeros or upper-case digits.
+  `request_sound` in `proofs/Sound.antt` is the other direction: when `request input
+  lim limit` is `Ok (Some (req, used))`, `take used input` is a request of the rule
+  and `req` is the one it gives. `parse_request` carries both as contract clauses,
+  `grammar_sound` and `grammar_complete`, answered from its contract `result ≡
+  specs.request …`. So the parser takes exactly the requests of the rule, each as the
+  rule says. When it answers `Ok None` or an error, completeness says no prefix of the
+  input is a request of the rule. Which of those two answers it gives, and which error,
+  the rule does not say; that is `specs/Message.antt`'s state machine, checked by the
+  differential tests.
 - Round trips in `proofs/RoundTrip.antt` check the parse twins against the serialize
   twins, apart from the code: `decimal (decimal_digits n) ≡ Some n` and
   `chunk_size (hex_digits n) ≡ Ok n` for every `u64`; `scan_line` and `line_of` on a line
@@ -341,16 +350,13 @@ the ways its header lists, and looser in these, which the differential tests pin
 ## Open goals
 
 - `specs/Message.antt` joins the leaf twins with the parser's own state machine (its
-  `State`, the `body_rank` measure, `crlf_end`'s codes). The round trips check that
-  joining for requests written by `request_wire`, with a body framed by `content-length`
-  or chunked; inputs the round trips do not reach (bad framing, chunk extensions,
-  trailer fields, limits exceeded) are checked against RFC 9112 sections
-  2.1 and 6.3 only by the differential tests. Closing that gap needs an independent
-  statement of RFC 9112's message grammar, and a proof that the parser agrees with it
-  in both directions. The rules (`specs/Abnf.antt`), the leaves' proofs in both
-  directions (`proofs/Leaves.antt`) and completeness for a whole request
-  (`proofs/Whole.antt`) are done. Soundness, that what `request` reads has the rule's
-  shape, is the next change.
+  `State`, the `body_rank` measure, `crlf_end`'s codes). The grammar of
+  `specs/Abnf.antt` now pins down which inputs it accepts and what it reads from them,
+  both ways. What it answers otherwise, `Ok None` (more bytes needed) or which
+  `ParseError`, is stated only by that state machine. It is checked against RFC 9112
+  sections 2.1 and 6.3 only by the differential tests. A grammar of prefixes and of
+  error causes would close that, but RFC 9112 does not rank the causes of an error,
+  so that grammar would have to copy the parser's own order.
 - Functions with no functional contract, and why:
   - `forget_closed` reads each connection's `AtomicBool`, which other threads set, so
     which connections it keeps depends on them and an exact contract is out of reach.

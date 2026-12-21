@@ -80,7 +80,7 @@ nonempty (x ∷ xs) ys good = grind
 
 -- ---- Lists
 
-drop_all : (xs z : List ℕ) → drop (length xs) (xs ++ z) ≡ z
+pub drop_all : (xs z : List ℕ) → drop (length xs) (xs ++ z) ≡ z
 drop_all [] z = refl
 drop_all (x ∷ xs) z = drop_all xs z
 
@@ -272,7 +272,7 @@ last_back : (k limit : ℕ) (lim : parse-Limits-Value) (buf got zeros : List ℕ
 unfolding body_from
 last_back k limit lim buf got zeros pos read sized trailer = rw (read, sized, trailer) refl
 
-chunk_shape : (a b w r : List ℕ)
+pub chunk_shape : (a b w r : List ℕ)
     → (a ++ (13 ∷ (10 ∷ (b ++ (13 ∷ (10 ∷ w)))))) ++ r ≡ a ++ (13 ∷ (10 ∷ (b ++ (13 ∷ (10 ∷ (w ++ r))))))
 chunk_shape a b w r =
   append_assoc a (13 ∷ (10 ∷ (b ++ (13 ∷ (10 ∷ w))))) r
