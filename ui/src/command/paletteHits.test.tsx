@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { RouterProvider, createMemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Hit, SearchResult } from '../api/generated';
 import { ApiError } from '../api/client';
@@ -10,6 +10,7 @@ import { SessionProvider } from '../app/session';
 import { fakeClient } from '../test/fixtures';
 import { ThemeProvider } from '../theme/theme';
 import { rememberNote, resetRecentNotes } from './recent';
+import { resetPalettePause } from './usePaletteHits';
 
 const NOTE: Hit = {
   loc: {
@@ -59,6 +60,7 @@ function renderApp(client: ReturnType<typeof fakeClient>, path = '/atlas') {
 
 afterEach(() => {
   resetRecentNotes();
+  resetPalettePause();
 });
 
 describe('palette note hits', () => {
@@ -205,5 +207,209 @@ describe('palette note hits', () => {
     ).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Search for/ })).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('searches again when the error row is chosen and a retry can help', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    let searches = 0;
+    client.call = (tool, args) => {
+      client.calls.push({ tool, args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      searches += 1;
+      return searches === 1
+        ? Promise.reject(new ApiError(409, 'not_indexed', 'the index cannot answer yet'))
+        : Promise.resolve({ more: false, hits: [NOTE], vaults: ['eng'] } as never);
+    };
+    renderApp(client);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}');
+    await user.keyboard('refund');
+    const row = await screen.findByRole('option', { name: /index cannot answer yet/ });
+    expect(row).toHaveTextContent('not_indexed · Choose to search again');
+    expect(row).not.toHaveAttribute('aria-disabled');
+    await user.click(row);
+    expect(
+      await screen.findByRole('option', { name: /The refund window is 30 days/ }),
+    ).toBeInTheDocument();
+    expect(searches).toBe(2);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('only shows the message of a refusal a retry cannot help', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    let searches = 0;
+    client.call = (tool, args) => {
+      client.calls.push({ tool, args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      searches += 1;
+      return Promise.reject(new ApiError(403, 'refused', 'not a vault you can read'));
+    };
+    renderApp(client);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}');
+    await user.keyboard('refund');
+    const row = await screen.findByRole('option', { name: /not a vault you can read/ });
+    expect(row).not.toHaveTextContent('search again');
+    expect(row).toHaveAttribute('aria-disabled', 'true');
+    await user.click(row);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(searches).toBe(1);
+  });
+
+  it('searches again for a query that failed, when it is typed again', async () => {
+    const user = userEvent.setup();
+    const client = fakeClient();
+    const queries: string[] = [];
+    client.call = (tool, args) => {
+      client.calls.push({ tool, args });
+      if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+      queries.push((args as { query: string }).query);
+      return Promise.reject(
+        new ApiError(0, 'network', 'The Exograph server could not be reached.'),
+      );
+    };
+    renderApp(client);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('{Control>}k{/Control}');
+    await user.keyboard('refund');
+    await screen.findByRole('option', { name: /could not be reached/ });
+    await user.keyboard('s{Backspace}');
+    await waitFor(() => {
+      expect(queries.filter((q) => q === 'refund')).toHaveLength(2);
+    });
+  });
+
+  describe('after a 429 with Retry-After', () => {
+    /** A server that refuses the first search with Retry-After: 3, then answers. */
+    function limited() {
+      const client = fakeClient();
+      const queries: string[] = [];
+      client.call = (tool, args) => {
+        client.calls.push({ tool, args });
+        if (tool !== 'search') return Promise.reject(new Error(`no answer for ${tool}`));
+        queries.push((args as { query: string }).query);
+        return queries.length === 1
+          ? Promise.reject(new ApiError(429, 'refused', 'Slow down.', undefined, undefined, 3))
+          : Promise.resolve({ more: false, hits: [NOTE], vaults: ['eng'] } as never);
+      };
+      return { client, queries };
+    }
+    const PAUSED =
+      'refused · Paused: the server asked to wait 3 seconds; you can search again then.';
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    beforeEach(() => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('pauses live search for the wait, then sends what was typed since', async () => {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const { client, queries } = limited();
+      renderApp(client);
+      await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+      await user.keyboard('{Control>}k{/Control}');
+      await user.keyboard('refund');
+      // The server's message and code, and the wait, in words that stay put.
+      const row = await screen.findByRole('option', { name: /Slow down\./ });
+      expect(row).toHaveTextContent(PAUSED);
+      expect(row).toHaveAttribute('aria-disabled', 'true');
+      expect(queries).toEqual(['refund']);
+      // More typing during the wait sends nothing.
+      await user.keyboard(' window');
+      await advance(1000);
+      expect(queries).toEqual(['refund']);
+      expect(screen.getByRole('option', { name: /Slow down\./ })).toHaveTextContent(PAUSED);
+      // Once the wait is over, the query typed since is sent, without a keystroke.
+      await advance(2500);
+      await waitFor(() => {
+        expect(queries).toEqual(['refund', 'refund window']);
+      });
+      expect(
+        await screen.findByRole('option', { name: /The refund window is 30 days/ }),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('option', { name: /Slow down\./ })).toBeNull();
+    });
+
+    it('does nothing on Enter on the paused row', async () => {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const { client, queries } = limited();
+      renderApp(client);
+      await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+      await user.keyboard('{Control>}k{/Control}');
+      await user.keyboard('refund');
+      const row = await screen.findByRole('option', { name: /Slow down\./ });
+      for (let i = 0; i < 10 && row.getAttribute('aria-selected') !== 'true'; i += 1) {
+        await user.keyboard('{ArrowDown}');
+      }
+      expect(row).toHaveAttribute('aria-selected', 'true');
+      await user.keyboard('{Enter}');
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      // Had Enter asked for a retry, the refused query would go out once the wait is over.
+      const said = () =>
+        screen.getAllByRole('status').filter((r) => r.textContent === 'You can search again now.');
+      expect(said()).toHaveLength(0);
+      await advance(5000);
+      expect(queries).toEqual(['refund']);
+      // The end of the wait is said once.
+      expect(said()).toHaveLength(1);
+      expect(screen.getByRole('option', { name: /Slow down\./ })).toHaveTextContent(
+        'refused · Choose to search again',
+      );
+    });
+
+    it('does not resend the refused query on its own; choosing the row does', async () => {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const { client, queries } = limited();
+      renderApp(client);
+      await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+      await user.keyboard('{Control>}k{/Control}');
+      await user.keyboard('refund');
+      expect(await screen.findByRole('option', { name: /Slow down\./ })).toHaveTextContent(PAUSED);
+      await advance(5000);
+      expect(queries).toEqual(['refund']);
+      const row = screen.getByRole('option', { name: /Slow down\./ });
+      expect(row).toHaveTextContent('refused · Choose to search again');
+      await user.click(row);
+      await waitFor(() => {
+        expect(queries).toEqual(['refund', 'refund']);
+      });
+      expect(
+        await screen.findByRole('option', { name: /The refund window is 30 days/ }),
+      ).toBeInTheDocument();
+    });
+
+    it('keeps what is left of the wait when the palette is closed and opened again', async () => {
+      const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+      const { client, queries } = limited();
+      renderApp(client);
+      await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+      await user.keyboard('{Control>}k{/Control}');
+      await user.keyboard('refund');
+      await screen.findByRole('option', { name: /Slow down\./ });
+      await advance(2000);
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      await user.keyboard('{Control>}k{/Control}');
+      await user.keyboard('window');
+      // Still paused, naming the whole wait the server asked for, and nothing sent.
+      const row = await screen.findByRole('option', { name: /Slow down\./ });
+      expect(row).toHaveTextContent(PAUSED);
+      expect(queries).toEqual(['refund']);
+      // About a second was left: the query goes out then, not three seconds later.
+      await advance(1300);
+      await waitFor(() => {
+        expect(queries).toEqual(['refund', 'window']);
+      });
+    });
   });
 });
