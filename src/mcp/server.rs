@@ -500,7 +500,14 @@ pub(crate) fn close_running(
     if let Err(e) = closed {
         log(format!("closing the server failed: {e}"));
     }
+    // The calls are done: their events go to the file before the process ends.
+    if !events::flush(EVENTS_GRACE) {
+        log("live activity: the last calls' events were not all written before exit");
+    }
 }
+
+/// How long a closing server waits for the events of its calls to be written.
+const EVENTS_GRACE: Duration = Duration::from_secs(2);
 
 /// Turns of the runtime a closing server gives the tasks of requests it has received,
 /// so that each reaches its count before the server stops taking calls. A task gets one

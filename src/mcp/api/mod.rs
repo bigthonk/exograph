@@ -5,6 +5,7 @@
 //! ```text
 //! GET  /api/session     who the caller is, the vaults it reads and writes, the API version
 //! GET  /api/events      live activity: the calls the caller may see, as server-sent events
+//! GET  /api/trace       the newest of those calls, newest first, a page at a time
 //! POST /api/<tool>      one of the eight tools: the body is its arguments, the answer
 //!                       its result, a failure the error body of contract 3.3
 //! GET  anything else    a page of the UI (assets), or the UI's index for its routes
@@ -27,12 +28,14 @@
 //! | File | Holds |
 //! |---|---|
 //! | [`assets`] | The UI's files, built into the binary with the `ui` feature, and how they are served |
-//! | [`live`] | `GET /api/events`: live activity as server-sent events, cut to the caller ([`super::events`]) |
+//! | [`events`] | `GET /api/events`: live activity as server-sent events, cut to the caller ([`super::events`]) |
 //! | [`local`] | `exograph ui`: a loopback server for one person, behind a token made at start |
+//! | [`trace`] | `GET /api/trace`: the newest calls the caller may see, paged back by cursor, for the Trace tab ([`super::events`]) |
 
 pub mod assets;
-pub mod live;
+pub mod events;
 pub mod local;
+pub mod trace;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -125,7 +128,7 @@ pub(crate) struct ApiCaller {
     pub(crate) access: RequestAccess,
     pub(crate) mode: Mode,
     /// How a live activity stream checks this caller again while it is open.
-    pub(crate) recheck: live::Recheck,
+    pub(crate) recheck: events::Recheck,
 }
 
 /// One API session, and when it last had a call.
@@ -144,7 +147,7 @@ pub(crate) struct Api {
     slots: Arc<CallSlots>,
     tools: Arc<Vec<Tool>>,
     sessions: Mutex<HashMap<String, ApiSession>>,
-    /// The root's live activity, for `GET /api/events`.
+    /// The root's live activity, for `GET /api/events` and `GET /api/trace`.
     events: super::events::EventHub,
 }
 
@@ -187,18 +190,17 @@ impl Api {
                 _ => not_allowed("GET, HEAD"),
             };
         }
-        if name == "events" {
-            return match *request.method() {
-                Method::GET => live::events(&self.events, &request, caller).await,
-                _ => not_allowed("GET"),
-            };
+        match name {
+            "events" => return events::serve(&self.events, &request, caller).await,
+            "trace" => return trace::serve(&self.events, &request, caller).await,
+            _ => {}
         }
         if !TOOL_NAMES.contains(&name) {
             return api_error(
                 StatusCode::NOT_FOUND,
                 &Error::not_found(format!(
-                    "no API route {path}; the routes are /api/session and /api/<tool> for the \
-                     tools {}",
+                    "no API route {path}; the routes are /api/session, /api/events, \
+                     /api/trace and /api/<tool> for the tools {}",
                     TOOL_NAMES.join(", ")
                 )),
             );

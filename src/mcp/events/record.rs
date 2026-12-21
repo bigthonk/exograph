@@ -159,7 +159,8 @@ impl Recorded {
             .subject
             .take()
             .or_else(|| args.and_then(|a| subject_of_args(call.tool, a, call.caller, &found)));
-        let summary = args.and_then(|a| summary_of(call.tool, a, subject.as_ref()));
+        let answer = call.outcome.ok();
+        let summary = args.and_then(|a| summary_of(call.tool, a, answer, subject.as_ref()));
         let error = call.outcome.err().map(|error| kept_error(root, error));
         Recorded {
             t_ms: millis_of(call.finished),
@@ -493,8 +494,13 @@ fn strings(value: Option<&Value>) -> Vec<String> {
     }
 }
 
-/// The query or target of a call, with the vaults it names.
-fn summary_of(tool: &str, args: &Map<String, Value>, subject: Option<&Place>) -> Option<Summary> {
+/// The query or target of a call, with the vaults it names or, for a search, covers.
+fn summary_of(
+    tool: &str,
+    args: &Map<String, Value>,
+    answer: Option<&Value>,
+    subject: Option<&Place>,
+) -> Option<Summary> {
     let code = |text: String| Summary {
         text,
         scope: Scope::default(),
@@ -502,16 +508,21 @@ fn summary_of(tool: &str, args: &Map<String, Value>, subject: Option<&Place>) ->
     let summary = match tool {
         "search" => {
             let query = text(args, "query")?;
-            // A glob such as `team/*` names no one vault; it is kept as it is.
-            let vaults: Vec<String> = strings(args.get("vault"))
-                .into_iter()
-                .filter(|v| !v.contains('*'))
-                .collect();
+            // The query is shown only to a viewer who reads every vault the search
+            // covered: those its answer lists as searched (a glob, or no `vault` at
+            // all, covers every vault of the caller's it matches), and those named.
+            let named = strings(args.get("vault"));
+            let mut vaults: BTreeSet<String> =
+                named.iter().filter(|v| !v.contains('*')).cloned().collect();
+            let searched = answer.and_then(|a| a.get("vaults"));
+            vaults.extend(strings(searched));
+            // A glob whose vaults no answer lists (the call failed) could be any vault.
+            let unknown = searched.is_none() && named.iter().any(|v| v.contains('*'));
             Summary {
                 text: query,
                 scope: Scope {
-                    vaults,
-                    unknown: false,
+                    vaults: vaults.into_iter().collect(),
+                    unknown,
                 },
             }
         }
@@ -637,12 +648,32 @@ pub(crate) fn enqueue(path: PathBuf, recorded: Recorded) {
         DROPPED.fetch_add(1, Ordering::Relaxed);
         return;
     };
+    // Counted before it is sent, so that the recorder never takes it below zero.
+    UNWRITTEN.fetch_add(1, Ordering::AcqRel);
     match sender.try_send(Job { path, recorded }) {
         Ok(()) => {}
         Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+            UNWRITTEN.fetch_sub(1, Ordering::AcqRel);
             DROPPED.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+/// Events handed to the recorder thread and not yet written (or dropped).
+static UNWRITTEN: AtomicU64 = AtomicU64::new(0);
+
+/// Waits, at most `within`, until every event handed to the recorder thread has been
+/// written (or dropped). True when none is left. A closing server calls it, so that
+/// the events of its last calls are not lost with the process.
+pub fn flush(within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    while UNWRITTEN.load(Ordering::Acquire) > 0 {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    true
 }
 
 /// The recorder thread's queue, started the first time it is needed. `None` when the
@@ -699,6 +730,7 @@ fn run_recorder(receiver: Receiver<Job>) {
                     failures.report(&path, &e);
                 }
             }
+            UNWRITTEN.fetch_sub(count, Ordering::AcqRel);
         }
         open.retain(|_, (_, used)| used.elapsed() < IDLE);
     }

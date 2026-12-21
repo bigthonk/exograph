@@ -1,6 +1,6 @@
 //! The web UI's API contract, `docs/contract/api-v1.json`, against the server.
 //!
-//! - The file's routes are the eight tools and `session`, each tool route's request is
+//! - The file's routes are the eight tools, `session` and `trace`, each tool route's request is
 //!   that tool's input schema in `tools-v2.json`, every `$ref` resolves, and the HTTP
 //!   status of each error code is the one the server gives.
 //! - Real answers of every tool, at both verbosities, over a root with a repository of
@@ -127,15 +127,18 @@ fn person(t: &TestRoot) -> Ctx {
 }
 
 #[test]
-fn the_routes_are_the_eight_tools_and_the_session() {
+fn the_routes_are_the_eight_tools_the_session_and_the_trace() {
     let contract = Contract::load();
     let tools_v2: Value = serde_json::from_str(exograph::mcp::TOOLS_V2_JSON).unwrap();
     let routes = contract.doc["routes"].as_object().unwrap();
     let mut names: Vec<&str> = routes.keys().map(String::as_str).collect();
-    names.retain(|n| *n != "session");
+    names.retain(|n| !["session", "trace"].contains(n));
     let mut tools = TOOL_NAMES.to_vec();
     tools.sort_unstable();
-    assert_eq!(names, tools, "one route per tool, and the session");
+    assert_eq!(
+        names, tools,
+        "one route per tool, the session and the trace"
+    );
     for tool in TOOL_NAMES {
         let route = &routes[tool];
         assert_eq!(route["method"], "POST", "{tool}");
@@ -152,6 +155,10 @@ fn the_routes_are_the_eight_tools_and_the_session() {
     assert_eq!(routes["session"]["method"], "GET");
     assert_eq!(routes["session"]["path"], "/api/session");
     assert_eq!(contract.response_of("session"), "Session");
+    assert_eq!(routes["trace"]["method"], "GET");
+    assert_eq!(routes["trace"]["path"], "/api/trace");
+    assert_eq!(contract.response_of("trace"), "TracePage");
+    assert_eq!(contract.doc["streams"]["events"]["path"], "/api/events");
     assert_eq!(contract.doc["version"], 1);
     assert_eq!(exograph::mcp::api::API_VERSION, 1);
     assert_eq!(contract.def("Session")["properties"]["api"]["const"], 1);
@@ -690,10 +697,45 @@ fn live_events_are_values_of_the_event_type() {
             _ => unreachable!(),
         }
     }
-    for name in ["Event", "EventCounts", "Place"] {
+
+    // The same events as `GET /api/trace` pages them for the same person: newest
+    // first, each page a `TracePage`, the next page from the last one's `older`.
+    let server = UiServer::start(f.t.root.dir(), &me);
+    let (status, body) = server.get("/api/trace?limit=4");
+    assert_eq!(status, 200, "{body}");
+    let page: Value = serde_json::from_str(&body).unwrap();
+    contract.assert_valid("TracePage", &page, "GET /api/trace");
+    let tools_of = |page: &Value| -> Vec<String> {
+        page["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["tool"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let newest_first: Vec<String> = calls.iter().rev().map(|(t, _)| t.to_string()).collect();
+    assert_eq!(tools_of(&page), newest_first[..4]);
+    let replayed: Vec<Value> = events
+        .iter()
+        .rev()
+        .map(|item| match item {
+            Item::Event { event, .. } => serde_json::to_value(event).unwrap(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(page["events"].as_array().unwrap()[..], replayed[..4]);
+    let older = page["older"].as_str().expect("older calls are kept");
+    let (status, body) = server.get(&format!("/api/trace?before={older}"));
+    assert_eq!(status, 200, "{body}");
+    let rest: Value = serde_json::from_str(&body).unwrap();
+    contract.assert_valid("TracePage", &rest, "GET /api/trace?before=");
+    assert_eq!(tools_of(&rest), newest_first[4..]);
+    assert!(rest.get("older").is_none(), "{rest}");
+    assert_eq!(page["newest"], rest["newest"]);
+    for name in ["Event", "EventCounts", "Place", "TracePage"] {
         assert!(
             contract.visited.contains(name),
-            "no event went through $defs/{name}"
+            "no answer went through $defs/{name}"
         );
     }
 }

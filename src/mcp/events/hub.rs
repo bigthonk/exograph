@@ -22,9 +22,10 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
+use tokio::task::{JoinError, JoinHandle};
 
 use super::Event;
 use super::record::{Wake, watch as watch_writes};
@@ -39,6 +40,8 @@ pub const POLL: Duration = Duration::from_millis(50);
 pub const IDLE_POLL: Duration = Duration::from_millis(500);
 /// The most events a subscription reads at once.
 pub const BATCH: usize = 256;
+/// How old the viewer an event was cut for may be when the event is handed out.
+pub const RECHECK: Duration = Duration::from_secs(1);
 /// The most events one [`EventHub::replay`] returns.
 pub const MAX_REPLAY: usize = 1_000;
 /// How long a subscription waits for the hub before it looks at the file itself, in
@@ -149,6 +152,23 @@ pub struct Replay {
     pub more: bool,
 }
 
+/// A page of the newest events, read by [`EventHub::recent`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recent {
+    /// The events the viewer may see, newest first.
+    pub events: Vec<Event>,
+    /// Where the next, older page starts (its `before`); `None` when no older event is
+    /// kept.
+    pub older: Option<Cursor>,
+    /// The newest event of the file when the page was read, seen or not: a stream from
+    /// it ([`Start::After`]) goes on where the page starts, with nothing missed and
+    /// nothing twice. `None` while the root has no event file.
+    pub newest: Option<Cursor>,
+    /// True when `before` named a file that is gone (the index was deleted): the page is
+    /// of the new file, from its newest event.
+    pub reset: bool,
+}
+
 /// The newest `seq` a hub saw, and in which file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Head {
@@ -217,31 +237,31 @@ impl EventHub {
     ///
     /// [`Start::Now`] is fixed here, not at the first read: every event recorded after
     /// this returns is delivered, however late the subscriber first reads. Fixing it
-    /// reads the file, so with [`Start::Now`] call this from a blocking thread.
-    pub fn subscribe(&self, source: impl ViewerSource + 'static, start: Start) -> Subscription {
+    /// reads the file, so with [`Start::Now`] call this from a blocking thread; it
+    /// fails when the file cannot be read.
+    pub fn subscribe(
+        &self,
+        source: impl ViewerSource + 'static,
+        start: Start,
+    ) -> Result<Subscription> {
         self.subscribe_shared(Arc::new(source), start)
     }
 
     /// [`EventHub::subscribe`] with a source that is already shared.
-    pub fn subscribe_shared(&self, source: Arc<dyn ViewerSource>, start: Start) -> Subscription {
-        let mut position = Position::at(start);
-        if position.start == Some(Start::Now) {
-            // On a failure the first read fixes it instead, and most likely fails too.
-            if let Ok(start) = self.inner.now() {
-                position = Position::at(start);
-            }
-        }
-        Subscription {
-            inner: self.inner.clone(),
+    pub fn subscribe_shared(
+        &self,
+        source: Arc<dyn ViewerSource>,
+        start: Start,
+    ) -> Result<Subscription> {
+        let start = match start {
+            Start::Now => self.inner.now()?,
+            start => start,
+        };
+        Ok(Subscription::new(
+            self.inner.clone(),
             source,
-            head: self.inner.head.subscribe(),
-            state: Arc::new(Mutex::new(State {
-                position,
-                queue: VecDeque::new(),
-                failure: None,
-                ended: false,
-            })),
-        }
+            Position::at(start),
+        ))
     }
 
     /// At most `limit` (and at most [`MAX_REPLAY`]) events after `after`, or from the
@@ -259,6 +279,53 @@ impl EventHub {
             items,
             cursor: position.cursor,
             more: !caught_up,
+        })
+    }
+
+    /// The newest events `viewer` may see, newest first: at most `limit` (and at most
+    /// [`MAX_REPLAY`]) of those before `before`, or of all kept without one. Reads the
+    /// file: call it from a blocking thread.
+    ///
+    /// Events the viewer may not see do not count against `limit`: the page is full
+    /// unless no older event is kept. A `before` of a file that is gone reads the new
+    /// file from its newest event, with [`Recent::reset`] set.
+    pub fn recent(&self, viewer: &Viewer, before: Option<&Cursor>, limit: usize) -> Result<Recent> {
+        let limit = limit.clamp(1, MAX_REPLAY);
+        self.inner.with_store(|store| {
+            let mut page = Recent::default();
+            let Some(store) = store else {
+                return Ok(page);
+            };
+            let epoch = store.epoch();
+            let head = store.head()?;
+            page.newest = Some(Cursor::new(epoch, head));
+            let mut from = match before {
+                Some(cursor) if cursor.epoch() == epoch => cursor.seq().min(head + 1),
+                Some(_) => {
+                    page.reset = true;
+                    head + 1
+                }
+                None => head + 1,
+            };
+            loop {
+                let rows = store.before(from, BATCH)?;
+                let last_batch = rows.len() < BATCH;
+                for (seq, recorded) in rows {
+                    from = seq;
+                    if let Some(event) = recorded.and_then(|r| viewer.view(seq, &r)) {
+                        page.events.push(event);
+                        if page.events.len() == limit {
+                            if !store.before(seq, 1)?.is_empty() {
+                                page.older = Some(Cursor::new(epoch, seq));
+                            }
+                            return Ok(page);
+                        }
+                    }
+                }
+                if last_batch {
+                    return Ok(page);
+                }
+            }
         })
     }
 
@@ -339,10 +406,7 @@ impl Inner {
     ) -> Result<(Vec<Item>, bool)> {
         self.with_store(|store| {
             let Some(store) = store else {
-                // No file yet: whatever file comes is new, and is read from its start.
-                if position.start == Some(Start::Now) {
-                    position.start = Some(Start::Oldest);
-                }
+                // No file yet: whatever file comes is read from its start.
                 return Ok((Vec::new(), true));
             };
             let epoch = store.epoch();
@@ -350,10 +414,8 @@ impl Inner {
             let mut items = Vec::new();
             let at = |seq| Cursor::new(epoch, seq);
             let resume = match position.start.take() {
-                Some(Start::Now) => {
-                    position.cursor = Some(at(head));
-                    return Ok((items, true));
-                }
+                // Fixed by `subscribe`; never left to a read.
+                Some(Start::Now) => Some(at(head)),
                 Some(Start::Oldest) => None,
                 Some(Start::After(cursor)) => Some(cursor),
                 None => position.cursor.clone(),
@@ -370,9 +432,10 @@ impl Inner {
             };
             let rows = store.after(after, limit)?;
             let mut last = after;
-            if resumed && after > 0 {
+            if resumed {
                 // `seq` has no holes, so a first event past `after + 1` means the ones
                 // between were pruned; so does a head past `after` with nothing kept.
+                // From 0 too: a file's first `seq` is 1.
                 let skipped_to = match rows.first() {
                     Some((first, _)) if *first > after + 1 => Some(first - 1),
                     None if head > after => Some(head),
@@ -417,113 +480,216 @@ fn poll(inner: Weak<Inner>, wake: Arc<Wake>) {
 
 /// The events of a root as one viewer may see them, from a start, then live.
 ///
-/// [`Subscription::next`] is async and never blocks the runtime: the file is read on a
-/// blocking thread (`tokio::task::spawn_blocking`), so it needs a Tokio runtime with
-/// time enabled. It is cancel-safe: a `next` dropped while it reads (by a timeout, say)
-/// loses nothing, because what the read finds is queued in the subscription itself.
+/// [`Subscription::next`] is async and never blocks the runtime: the file is read, and
+/// the viewer asked for, on a blocking thread (`tokio::task::spawn_blocking`), and no
+/// lock is held across that work, so it needs a Tokio runtime with time enabled. It is
+/// cancel-safe: a `next` dropped while that work runs (by a timeout, say) loses
+/// nothing, because the work is kept and the next `next` waits for it.
 pub struct Subscription {
     inner: Arc<Inner>,
     source: Arc<dyn ViewerSource>,
     head: watch::Receiver<Head>,
-    state: Arc<Mutex<State>>,
-}
-
-/// What a subscription's reads share with it.
-struct State {
+    /// Where the next read starts.
     position: Position,
+    /// Where the subscription started: read again from there when the viewer changed
+    /// before anything was handed out.
+    origin: Position,
+    /// The cursor of the last item handed out.
+    delivered: Option<Cursor>,
+    /// Items read and cut, not yet handed out.
     queue: VecDeque<Item>,
+    /// The viewer the queue was cut for, and when the source gave it.
+    viewer: Option<(Viewer, Instant)>,
+    /// Work on a blocking thread that a dropped `next` left running.
+    pending: Option<Pending>,
     /// The failure that ended the subscription, until `next` reports it.
     failure: Option<Error>,
     ended: bool,
 }
 
+/// What a subscription's blocking thread is doing.
+enum Pending {
+    Read(JoinHandle<Result<Read>>),
+    Check(JoinHandle<Result<(Viewer, Instant)>>),
+}
+
+/// One batch read from the file and cut for the viewer of the moment.
+struct Read {
+    viewer: Viewer,
+    asked: Instant,
+    position: Position,
+    items: Vec<Item>,
+    caught_up: bool,
+}
+
 impl Subscription {
+    fn new(inner: Arc<Inner>, source: Arc<dyn ViewerSource>, position: Position) -> Self {
+        Subscription {
+            head: inner.head.subscribe(),
+            inner,
+            source,
+            origin: position.clone(),
+            position,
+            delivered: None,
+            queue: VecDeque::new(),
+            viewer: None,
+            pending: None,
+            failure: None,
+            ended: false,
+        }
+    }
+
     /// The next item, waiting for one as long as it takes. `Some(Err)` once, and then
     /// `None`, when the viewer's source fails (the viewer may no longer watch) or the
     /// file cannot be read.
+    ///
+    /// An item is handed out only while the viewer it was cut for is at most
+    /// [`RECHECK`] old: an older one is asked for again first, and when it changed (a
+    /// narrower reach, an agent given away) what is queued is read and cut again.
     pub async fn next(&mut self) -> Option<Result<Item>> {
         loop {
-            {
-                let mut state = self.lock();
-                if let Some(item) = state.queue.pop_front() {
-                    return Some(Ok(item));
+            match self.pending.as_mut() {
+                Some(Pending::Read(work)) => {
+                    let read = work.await;
+                    self.pending = None;
+                    let caught_up = self.apply_read(read);
+                    if caught_up && self.queue.is_empty() && !self.ended {
+                        let _ = tokio::time::timeout(FALLBACK, self.head.changed()).await;
+                    }
+                    continue;
                 }
-                if let Some(failure) = state.failure.take() {
-                    return Some(Err(failure));
+                Some(Pending::Check(work)) => {
+                    let checked = work.await;
+                    self.pending = None;
+                    if let Err(e) = self.apply_check(joined(checked)) {
+                        self.failure = Some(e);
+                    }
+                    continue;
                 }
-                if state.ended {
-                    return None;
+                None => {}
+            }
+            if let Some(failure) = self.failure.take() {
+                return Some(Err(failure));
+            }
+            if self.ended {
+                return None;
+            }
+            if !self.queue.is_empty() {
+                let stale = self
+                    .viewer
+                    .as_ref()
+                    .is_none_or(|(_, asked)| asked.elapsed() > RECHECK);
+                if stale {
+                    self.pending = Some(Pending::Check(self.ask()));
+                    continue;
                 }
+                let item = self.queue.pop_front()?;
+                self.delivered = Some(item.cursor().clone());
+                return Some(Ok(item));
             }
             // Marked seen before the read: a head that moves after it wakes the wait.
             self.head.borrow_and_update();
-            let caught_up = self.read().await;
-            if caught_up && self.lock().queue.is_empty() {
-                let _ = tokio::time::timeout(FALLBACK, self.head.changed()).await;
-            }
+            let inner = self.inner.clone();
+            let source = self.source.clone();
+            let mut position = self.position.clone();
+            self.pending = Some(Pending::Read(tokio::task::spawn_blocking(move || {
+                let asked = Instant::now();
+                let viewer = source.viewer()?;
+                let (items, caught_up) = inner.read_batch(&mut position, &viewer, BATCH)?;
+                Ok(Read {
+                    viewer,
+                    asked,
+                    position,
+                    items,
+                    caught_up,
+                })
+            })));
         }
     }
 
     /// Asks the viewer's source again, as a heartbeat does: `Err` when the viewer may
     /// no longer watch, after which the subscription yields nothing more.
     pub async fn check(&mut self) -> Result<()> {
-        let source = self.source.clone();
-        let checked = tokio::task::spawn_blocking(move || source.viewer().map(|_| ()))
-            .await
-            .unwrap_or_else(|e| Err(Error::internal(format!("the viewer check failed: {e}"))));
-        if checked.is_err() {
-            let mut state = self.lock();
-            state.ended = true;
-            state.queue.clear();
-        }
-        checked
+        let checked = self.ask().await;
+        self.apply_check(joined(checked))
     }
 
     /// Where the subscription is: the cursor after the last event read, once it has
     /// read the file.
     pub fn cursor(&self) -> Option<Cursor> {
-        self.lock().position.cursor.clone()
+        self.position.cursor.clone()
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    /// Reads the next batch into the queue. True when it caught up with the file, or
-    /// the subscription ended.
-    async fn read(&self) -> bool {
-        let inner = self.inner.clone();
+    /// The viewer, from the source, on a blocking thread.
+    fn ask(&self) -> JoinHandle<Result<(Viewer, Instant)>> {
         let source = self.source.clone();
-        let state = self.state.clone();
-        let done = tokio::task::spawn_blocking(move || {
-            let viewer = source.viewer();
-            let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-            if state.ended {
-                return true;
-            }
-            let read = viewer.and_then(|viewer| {
-                let state = &mut *state;
-                inner.read_batch(&mut state.position, &viewer, BATCH)
-            });
-            match read {
-                Ok((items, caught_up)) => {
-                    state.queue.extend(items);
-                    caught_up
-                }
-                Err(e) => {
-                    state.queue.clear();
-                    state.failure = Some(e);
-                    state.ended = true;
-                    true
-                }
-            }
-        })
-        .await;
-        done.unwrap_or_else(|e| {
-            let mut state = self.lock();
-            state.failure = Some(Error::internal(format!("reading the events failed: {e}")));
-            state.ended = true;
-            true
+        tokio::task::spawn_blocking(move || {
+            let asked = Instant::now();
+            source.viewer().map(|viewer| (viewer, asked))
         })
     }
+
+    /// Takes in a batch the blocking thread read. True when it caught up with the
+    /// file, or the subscription ended.
+    fn apply_read(&mut self, read: std::result::Result<Result<Read>, JoinError>) -> bool {
+        if self.ended {
+            return true;
+        }
+        let read = read
+            .unwrap_or_else(|e| Err(Error::internal(format!("reading the events failed: {e}"))));
+        match read {
+            Ok(read) => {
+                self.position = read.position;
+                self.queue.extend(read.items);
+                self.viewer = Some((read.viewer, read.asked));
+                read.caught_up
+            }
+            Err(e) => {
+                self.end();
+                self.failure = Some(e);
+                true
+            }
+        }
+    }
+
+    /// Takes in the viewer the source gave again, or ends the subscription.
+    fn apply_check(&mut self, checked: Result<(Viewer, Instant)>) -> Result<()> {
+        let (viewer, asked) = match checked {
+            Ok(checked) => checked,
+            Err(e) => {
+                self.end();
+                return Err(e);
+            }
+        };
+        if self
+            .viewer
+            .as_ref()
+            .is_some_and(|(cut_for, _)| *cut_for != viewer)
+        {
+            // Cut for a viewer that is no more: read it again from the last item handed
+            // out. A read still running was started for that viewer too.
+            self.queue.clear();
+            self.pending = None;
+            self.position = match &self.delivered {
+                Some(cursor) => Position {
+                    start: None,
+                    cursor: Some(cursor.clone()),
+                },
+                None => self.origin.clone(),
+            };
+        }
+        self.viewer = Some((viewer, asked));
+        Ok(())
+    }
+
+    fn end(&mut self) {
+        self.ended = true;
+        self.queue.clear();
+        self.pending = None;
+    }
+}
+
+/// The outcome of a blocking task, a panic in it as an internal error.
+fn joined<T>(outcome: std::result::Result<Result<T>, JoinError>) -> Result<T> {
+    outcome.unwrap_or_else(|e| Err(Error::internal(format!("the viewer check failed: {e}"))))
 }

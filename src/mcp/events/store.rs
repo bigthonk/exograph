@@ -26,7 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
 use super::record::Recorded;
 use super::{EVENTS_FILE, KEEP, MAX_EVENTS, PER_SESSION};
@@ -81,36 +81,44 @@ impl EventStore {
             crate::util::create_private_dir_all(dir)
                 .map_err(|e| Error::io(format!("create {}", dir.display()), e))?;
         }
-        if path.exists() {
-            match EventStore::open(path) {
-                Ok(store) => return Ok(store),
-                Err(e) if e.is_damaged_index() || matches!(e, Error::NotIndexed(_)) => {
-                    EventStore::remove(path)?;
-                }
-                Err(e) => return Err(e),
+        match EventStore::open(path) {
+            Ok(Some(store)) => return Ok(store),
+            Ok(None) => {}
+            Err(e) if e.is_damaged_index() || matches!(e, Error::NotIndexed(_)) => {
+                EventStore::remove(path)?;
             }
+            Err(e) => return Err(e),
         }
         create(path)?;
-        EventStore::open(path)
+        EventStore::open(path)?.ok_or_else(|| {
+            Error::internal(format!("{} was deleted as it was made", path.display()))
+        })
     }
 
     /// Opens the event file at `path` to read it. `Ok(None)` when there is none yet.
+    /// Never makes one: only a recorder does, whole, under a temporary name.
     pub fn open_existing(path: &Path) -> Result<Option<EventStore>> {
-        if !path.exists() {
-            return Ok(None);
-        }
         match EventStore::open(path) {
-            Ok(store) => Ok(Some(store)),
-            // Not made whole yet, or being made again: as good as none.
+            Ok(store) => Ok(store),
+            // Something else, or damaged: as good as none until a recorder makes it again.
             Err(Error::NotIndexed(_)) => Ok(None),
             Err(e) if e.is_damaged_index() => Ok(None),
             Err(e) => Err(e),
         }
     }
 
-    fn open(path: &Path) -> Result<EventStore> {
+    /// Opens the file at `path`, `Ok(None)` when there is none (or `index/` is gone).
+    /// SQLite is not let make it: a file made by opening it would be no event file.
+    fn open(path: &Path) -> Result<Option<EventStore>> {
         let identity = FileId::of(path);
-        let conn = Connection::open(path)?;
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = match Connection::open_with_flags(path, flags) {
+            Ok(conn) => conn,
+            Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == ErrorCode::CannotOpen => {
+                return Ok(None);
+            }
+            Err(e) => return Err(e.into()),
+        };
         conn.busy_timeout(BUSY)?;
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -150,12 +158,12 @@ impl EventStore {
                 path.display()
             )));
         };
-        Ok(EventStore {
+        Ok(Some(EventStore {
             conn,
             path: path.to_path_buf(),
             identity,
             epoch,
-        })
+        }))
     }
 
     /// Deletes the event file at `path`, with its `-wal` and `-shm` files.
@@ -251,11 +259,29 @@ impl EventStore {
 
     /// At most `limit` events after `seq`, oldest first.
     pub(crate) fn after(&self, seq: u64, limit: usize) -> Result<Vec<Row>> {
-        let mut query = self
-            .conn
-            .prepare_cached("SELECT seq, body FROM event WHERE seq > ?1 ORDER BY seq LIMIT ?2")?;
+        self.rows(
+            "SELECT seq, body FROM event WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+            seq,
+            limit,
+        )
+    }
+
+    /// At most `limit` events before `seq`, newest first.
+    pub(crate) fn before(&self, seq: u64, limit: usize) -> Result<Vec<Row>> {
+        self.rows(
+            "SELECT seq, body FROM event WHERE seq < ?1 ORDER BY seq DESC LIMIT ?2",
+            seq,
+            limit,
+        )
+    }
+
+    fn rows(&self, sql: &str, seq: u64, limit: usize) -> Result<Vec<Row>> {
+        let mut query = self.conn.prepare_cached(sql)?;
         let rows = query.query_map(
-            params![i64::try_from(seq).unwrap_or(i64::MAX), limit as i64],
+            params![
+                i64::try_from(seq).unwrap_or(i64::MAX),
+                i64::try_from(limit).unwrap_or(i64::MAX)
+            ],
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
         )?;
         let mut out = Vec::new();

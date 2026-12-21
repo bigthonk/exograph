@@ -140,7 +140,7 @@ fn code_loc(path: &str) -> Value {
     json!({"repo": "example.test/acme/app", "path": path, "commit": "a".repeat(40), "symbol": "main"})
 }
 
-/// A search answer with a hit in each of `vaults`, then one in code.
+/// A search answer that searched `vaults`, with a hit in each, then one in code.
 fn search_answer(vaults: &[&str]) -> Value {
     let mut hits: Vec<Value> = vaults
         .iter()
@@ -148,7 +148,7 @@ fn search_answer(vaults: &[&str]) -> Value {
         .map(|(i, v)| json!({"loc": note_loc(v, &format!("n{i}.md"), &format!("{i:012x}")), "scope": "notes", "score": 1.0}))
         .collect();
     hits.push(json!({"loc": code_loc("src/main.rs"), "scope": "code", "score": 0.5}));
-    json!({"more": false, "hits": hits})
+    json!({"more": false, "hits": hits, "vaults": vaults})
 }
 
 fn every_vault() -> Vec<&'static str> {
@@ -297,8 +297,55 @@ fn a_search_is_recorded_with_its_hits_ranked_and_counted_per_vault() {
     );
     let summary = recorded.summary.unwrap();
     assert_eq!(summary.text, "everyword");
-    // The glob names no one vault and is left out of the scope.
+    // The scope is every vault the answer says it searched, the glob's included.
     assert_eq!(summary.scope.vaults, ["org", "team/secret"]);
+    assert!(!summary.scope.unknown);
+}
+
+/// The query of a search is shown only to a viewer who reads every vault the search
+/// covered, whether the vaults were named, matched by a glob, or the caller's default.
+#[test]
+fn a_searchs_query_is_shown_only_to_who_reads_every_vault_it_covered() {
+    let o = org();
+    let bot = caller("agent:alice-bot");
+    let summary_for = |args: &Value, outcome: std::result::Result<&Value, &Error>, who: &str| {
+        let recorded = Recorded::of(&o.t.root, &call("search", args, outcome, Some(&bot)));
+        viewer(&o.t.root, who)
+            .view(1, &recorded)
+            .unwrap()
+            .args_summary
+    };
+    // The answer searched `team/secret`, which alice does not read.
+    let covered = search_answer(&["org", "team/secret"]);
+    for args in [
+        json!({"query": "salary bands", "vault": "team/*"}),
+        json!({"query": "salary bands", "vault": ["team/secret*"]}),
+        json!({"query": "salary bands"}),
+    ] {
+        assert_eq!(
+            summary_for(&args, Ok(&covered), "person:alice"),
+            None,
+            "{args}"
+        );
+        assert_eq!(
+            summary_for(&args, Ok(&covered), "agent:alice-bot").as_deref(),
+            Some("salary bands"),
+            "{args}"
+        );
+    }
+    // Only vaults alice reads: she sees the query.
+    let open = search_answer(&["org", "person/alice"]);
+    let args = json!({"query": "pricing", "vault": "*"});
+    assert_eq!(
+        summary_for(&args, Ok(&open), "person:alice").as_deref(),
+        Some("pricing")
+    );
+    // A glob whose search failed could have covered any vault: no one sees the query.
+    let failed = Error::invalid("vault", "no such vault");
+    let args = json!({"query": "salary bands", "vault": "team/*"});
+    for who in ["person:alice", "agent:alice-bot"] {
+        assert_eq!(summary_for(&args, Err(&failed), who), None, "{who}");
+    }
 }
 
 #[test]
@@ -593,7 +640,7 @@ fn an_error_message_is_shown_to_the_caller_alone_and_its_code_to_its_owner() {
 }
 
 #[test]
-fn the_uis_own_calls_are_hidden_unless_asked_for() {
+fn a_viewers_own_ui_calls_are_hidden_unless_asked_for_and_no_one_elses() {
     let o = org();
     let args = json!({"query": "q"});
     let answer = search_answer(&["org"]);
@@ -611,6 +658,19 @@ fn the_uis_own_calls_are_hidden_unless_asked_for() {
         .view(1, &recorded)
         .unwrap();
     assert_eq!(shown.via, Some(Via::Ui));
+    // Anyone with a token can call `/api/<tool>`: an agent's calls there are on its
+    // owner's stream, marked, whether or not the owner asks for its own UI calls.
+    let bot = caller("agent:alice-bot");
+    let mut agent = call("search", &args, Ok(&answer), Some(&bot));
+    agent.via_ui = true;
+    let recorded = Recorded::of(&o.t.root, &agent);
+    for include in [false, true] {
+        let shown = viewer(&o.t.root, "person:alice")
+            .with_ui_calls(include)
+            .view(1, &recorded)
+            .expect("the agent's UI call is shown to its owner");
+        assert_eq!(shown.via, Some(Via::Ui));
+    }
 }
 
 /// The parity the issue asks for: for every chain and every vault, an event's place in
@@ -825,6 +885,40 @@ fn an_open_file_knows_when_it_was_deleted_or_made_again() {
     assert_ne!(again.epoch(), store.epoch());
 }
 
+/// `flush` returns once every event handed to the recorder is in the file: what a
+/// closing server waits for.
+#[test]
+fn flush_returns_once_every_event_handed_over_is_written() {
+    let (_tmp, path) = temp_events();
+    let before = dropped();
+    for i in 0..2_000 {
+        record_into(&path, &format!("t{i}"));
+    }
+    assert!(flush(Duration::from_secs(30)));
+    let head = EventStore::open_existing(&path)
+        .unwrap()
+        .unwrap()
+        .head()
+        .unwrap();
+    assert_eq!(head + (dropped() - before), 2_000);
+    assert!(head > 0);
+}
+
+/// Only a recorder makes the file, whole: a reader that finds none, or no `index/`,
+/// finds none and makes nothing.
+#[test]
+fn a_reader_never_makes_the_file() {
+    let (_tmp, path) = temp_events();
+    assert!(EventStore::open_existing(&path).unwrap().is_none());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    assert!(EventStore::open_existing(&path).unwrap().is_none());
+    assert!(!path.exists(), "a reader made {}", path.display());
+    let hub = EventHub::at(path.clone());
+    assert_eq!(hub.newest().unwrap(), None);
+    assert!(hub.replay(&alice(), None, 10).unwrap().items.is_empty());
+    assert!(!path.exists());
+}
+
 // ---------------------------------------------------------------------------
 // The hub
 // ---------------------------------------------------------------------------
@@ -862,7 +956,7 @@ fn a_subscription_started_before_any_file_gets_the_first_events() {
     let (_tmp, path) = temp_events();
     let hub = EventHub::at(path.clone());
     runtime().block_on(async {
-        let mut sub = hub.subscribe(alice(), Start::Now);
+        let mut sub = hub.subscribe(alice(), Start::Now).unwrap();
         // Nothing yet, and no file: the first read finds nothing.
         assert!(
             tokio::time::timeout(Duration::from_millis(100), sub.next())
@@ -888,7 +982,7 @@ fn now_starts_after_what_is_recorded_and_a_cursor_resumes_after_it() {
     wait_for_seq(&path, 2);
     let hub = EventHub::at(path.clone());
     runtime().block_on(async {
-        let mut live = hub.subscribe(alice(), Start::Now);
+        let mut live = hub.subscribe(alice(), Start::Now).unwrap();
         assert!(
             tokio::time::timeout(Duration::from_millis(100), live.next())
                 .await
@@ -899,7 +993,9 @@ fn now_starts_after_what_is_recorded_and_a_cursor_resumes_after_it() {
         assert_eq!(tool_of(&item), "three");
 
         let epoch = item.cursor().epoch().to_string();
-        let mut resumed = hub.subscribe(alice(), Start::After(Cursor::new(&epoch, 1)));
+        let mut resumed = hub
+            .subscribe(alice(), Start::After(Cursor::new(&epoch, 1)))
+            .unwrap();
         let tools = [
             tool_of(&next_item(&mut resumed, Duration::from_secs(10)).await).to_string(),
             tool_of(&next_item(&mut resumed, Duration::from_secs(10)).await).to_string(),
@@ -907,7 +1003,9 @@ fn now_starts_after_what_is_recorded_and_a_cursor_resumes_after_it() {
         assert_eq!(tools, ["two", "three"]);
 
         // A seq past the head of this file skips nothing that comes later.
-        let mut ahead = hub.subscribe(alice(), Start::After(Cursor::new(&epoch, 999)));
+        let mut ahead = hub
+            .subscribe(alice(), Start::After(Cursor::new(&epoch, 999)))
+            .unwrap();
         assert!(
             tokio::time::timeout(Duration::from_millis(100), ahead.next())
                 .await
@@ -929,7 +1027,7 @@ fn now_is_fixed_when_subscribing_not_at_the_first_read() {
     record_into(&path, "before");
     wait_for_seq(&path, 1);
     let hub = EventHub::at(path.clone());
-    let mut sub = hub.subscribe(alice(), Start::Now);
+    let mut sub = hub.subscribe(alice(), Start::Now).unwrap();
     record_into(&path, "between");
     wait_for_seq(&path, 2);
     runtime().block_on(async {
@@ -940,7 +1038,7 @@ fn now_is_fixed_when_subscribing_not_at_the_first_read() {
     // With no file yet, whatever file comes is read from its start.
     let (_tmp, path) = temp_events();
     let hub = EventHub::at(path.clone());
-    let mut sub = hub.subscribe(alice(), Start::Now);
+    let mut sub = hub.subscribe(alice(), Start::Now).unwrap();
     record_into(&path, "first");
     wait_for_seq(&path, 1);
     runtime().block_on(async {
@@ -981,7 +1079,7 @@ fn a_file_made_anew_resets_a_subscriber_and_pruned_events_are_a_gap() {
     wait_for_seq(&path, 1);
     let hub = EventHub::at(path.clone());
     runtime().block_on(async {
-        let mut sub = hub.subscribe(alice(), Start::Oldest);
+        let mut sub = hub.subscribe(alice(), Start::Oldest).unwrap();
         let before = next_item(&mut sub, Duration::from_secs(10)).await;
         assert_eq!(tool_of(&before), "before");
         // `rm -rf index/` under a running server.
@@ -1033,7 +1131,7 @@ fn a_stream_tells_of_pruned_events_with_a_gap_frame() {
         .to_string();
     let hub = EventHub::at(path.clone());
     runtime().block_on(async {
-        let mut stream = sse::SseStream::new(hub.subscribe(alice(), Start::Now));
+        let mut stream = sse::SseStream::new(hub.subscribe(alice(), Start::Now).unwrap());
         let opening = stream.next_frame().await.unwrap();
         assert!(opening.starts_with(b"retry: "));
         // Ten more events of one session than it keeps: seqs 2 to 11 are pruned at once.
@@ -1062,6 +1160,102 @@ fn a_stream_tells_of_pruned_events_with_a_gap_frame() {
     });
 }
 
+/// A cursor at `seq` 0 (an empty file, or a reset) is resumed like any other: events
+/// pruned before the first read are a gap.
+#[test]
+fn events_pruned_past_a_cursor_at_zero_are_a_gap() {
+    let (_tmp, path) = temp_events();
+    let mut store = EventStore::open_or_create(&path).unwrap();
+    let epoch = store.epoch().to_string();
+    let hub = EventHub::at(path.clone());
+    let mut sub = hub.subscribe(alice(), Start::Now).unwrap();
+    let now = now_millis();
+    let flood: Vec<Recorded> = (0..PER_SESSION + 10).map(|_| bare("flood", now)).collect();
+    store.append(&flood, now).unwrap();
+    runtime().block_on(async {
+        let first = next_item(&mut sub, Duration::from_secs(10)).await;
+        assert_eq!(
+            first,
+            Item::Gap {
+                cursor: Cursor::new(&epoch, 10)
+            }
+        );
+        assert_eq!(
+            next_item(&mut sub, Duration::from_secs(10))
+                .await
+                .cursor()
+                .seq(),
+            11
+        );
+    });
+    let replay = hub
+        .replay(&alice(), Some(&Cursor::new(&epoch, 0)), 1)
+        .unwrap();
+    assert_eq!(
+        replay.items[0],
+        Item::Gap {
+            cursor: Cursor::new(&epoch, 10)
+        }
+    );
+}
+
+/// What a subscription queued is handed out only while the viewer it was cut for is
+/// at most `RECHECK` old: past that the viewer is asked for again, and a viewer who
+/// changed gets the queue cut again, one who may no longer watch gets nothing more.
+#[test]
+fn queued_events_are_cut_again_for_a_viewer_who_changed_or_withheld() {
+    use std::sync::atomic::AtomicU8;
+    let (_tmp, path) = temp_events();
+    let now = now_millis();
+    let mut ui = bare("hub-test", now);
+    ui.tool = "from-the-ui".into();
+    ui.ui = true;
+    let mut events = vec![bare("hub-test", now), ui, bare("hub-test", now)];
+    events[0].tool = "first".into();
+    events[2].tool = "last".into();
+    EventStore::open_or_create(&path)
+        .unwrap()
+        .append(&events, now)
+        .unwrap();
+    let hub = EventHub::at(path.clone());
+    // 0: alice with her UI calls; 1: without them; 2: refused.
+    let state = Arc::new(AtomicU8::new(0));
+    let source = {
+        let state = state.clone();
+        move || match state.load(Ordering::SeqCst) {
+            0 => Ok(alice().with_ui_calls(true)),
+            1 => Ok(alice()),
+            _ => Err(Error::refused("the credential was revoked")),
+        }
+    };
+    runtime().block_on(async {
+        let mut sub = hub.subscribe(source.clone(), Start::Oldest).unwrap();
+        let first = next_item(&mut sub, Duration::from_secs(10)).await;
+        assert_eq!(tool_of(&first), "first");
+        // The other two are queued, cut with her UI calls. She turns them off.
+        state.store(1, Ordering::SeqCst);
+        tokio::time::sleep(hub::RECHECK + Duration::from_millis(100)).await;
+        let next = next_item(&mut sub, Duration::from_secs(10)).await;
+        assert_eq!(tool_of(&next), "last", "the queue was not cut again");
+        assert_eq!(next.cursor().seq(), 3);
+
+        // Revoked while events are queued: none of them is handed out.
+        state.store(0, Ordering::SeqCst);
+        let mut sub = hub.subscribe(source, Start::Oldest).unwrap();
+        assert_eq!(
+            tool_of(&next_item(&mut sub, Duration::from_secs(10)).await),
+            "first"
+        );
+        state.store(2, Ordering::SeqCst);
+        tokio::time::sleep(hub::RECHECK + Duration::from_millis(100)).await;
+        match tokio::time::timeout(Duration::from_secs(10), sub.next()).await {
+            Ok(Some(Err(e))) => assert_eq!(e.code(), "refused"),
+            other => panic!("expected the refusal, got {other:?}"),
+        }
+        assert!(sub.next().await.is_none());
+    });
+}
+
 #[test]
 fn a_viewer_who_may_no_longer_watch_ends_the_subscription() {
     let (_tmp, path) = temp_events();
@@ -1076,7 +1270,7 @@ fn a_viewer_who_may_no_longer_watch_ends_the_subscription() {
         }
     };
     runtime().block_on(async {
-        let mut sub = hub.subscribe(source, Start::Now);
+        let mut sub = hub.subscribe(source, Start::Now).unwrap();
         record_into(&path, "seen");
         assert_eq!(
             tool_of(&next_item(&mut sub, Duration::from_secs(10)).await),
@@ -1172,7 +1366,7 @@ fn the_body_streams_events_and_heartbeats_and_ends_when_the_viewer_is_refused() 
         }
     };
     runtime().block_on(async {
-        let stream = sse::SseStream::new(hub.subscribe(source, Start::Now))
+        let stream = sse::SseStream::new(hub.subscribe(source, Start::Now).unwrap())
             .with_heartbeat(Duration::from_millis(150));
         let response = sse::response(sse::SseBody::new(stream));
         assert_eq!(
@@ -1217,7 +1411,7 @@ fn a_stream_loses_no_event_to_its_heartbeat_timer() {
     let hub = EventHub::at(path.clone());
     const N: usize = 300;
     runtime().block_on(async {
-        let mut stream = sse::SseStream::new(hub.subscribe(alice(), Start::Oldest))
+        let mut stream = sse::SseStream::new(hub.subscribe(alice(), Start::Oldest).unwrap())
             .with_heartbeat(Duration::from_millis(10));
         let writer_path = path.clone();
         let writer = std::thread::spawn(move || {
@@ -1280,8 +1474,12 @@ fn every_call_the_handler_runs_reaches_a_subscriber_within_the_budget() {
     let hub = EventHub::open(&o.t.root);
     let handler = handler_for(&o.t.root, "agent:alice-bot");
     runtime().block_on(async {
-        let mut sub = hub.subscribe(viewer(&o.t.root, "person:alice"), Start::Now);
-        let mut bob = hub.subscribe(viewer(&o.t.root, "person:bob"), Start::Now);
+        let mut sub = hub
+            .subscribe(viewer(&o.t.root, "person:alice"), Start::Now)
+            .unwrap();
+        let mut bob = hub
+            .subscribe(viewer(&o.t.root, "person:bob"), Start::Now)
+            .unwrap();
         let mut last = None;
         let calls = [
             (
@@ -1429,10 +1627,12 @@ fn deleting_the_index_loses_live_history_only() {
     let hub = EventHub::open(root);
     let handler = handler_for(root, "person:alice");
     runtime().block_on(async {
-        let mut sub = hub.subscribe(
-            viewer(root, "person:alice"),
-            Start::After(Cursor::new(&epoch, 3)),
-        );
+        let mut sub = hub
+            .subscribe(
+                viewer(root, "person:alice"),
+                Start::After(Cursor::new(&epoch, 3)),
+            )
+            .unwrap();
         assert_eq!(run(&handler, "read", read_args).await.unwrap(), answer_read);
         let search = run(&handler, "search", search_args).await.unwrap();
         let hit_notes = |answer: &Value| -> BTreeSet<String> {

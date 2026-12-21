@@ -70,7 +70,7 @@ fn subscribe(root: &Root, viewer: &str) -> Receiver<Received> {
         runtime.block_on(async move {
             // `Now` is fixed when the subscription is made: every call from here on is
             // delivered.
-            let mut sub = hub.subscribe(viewer, Start::Now);
+            let mut sub = hub.subscribe(viewer, Start::Now).unwrap();
             let _ = ready_tx.send(());
             while let Some(item) = sub.next().await {
                 if let Ok(Item::Event { event, .. }) = item {
@@ -146,7 +146,8 @@ fn within_budget(rx: &Receiver<Received>, answered: Instant, tool: &str) -> Even
 
 struct StdioServer {
     child: Child,
-    stdin: ChildStdin,
+    /// `None` once closed.
+    stdin: Option<ChildStdin>,
     stdout: Receiver<String>,
     next_id: u64,
 }
@@ -181,7 +182,7 @@ impl StdioServer {
         });
         let mut server = StdioServer {
             child,
-            stdin,
+            stdin: Some(stdin),
             stdout,
             next_id: 1,
         };
@@ -195,8 +196,15 @@ impl StdioServer {
     }
 
     fn send(&mut self, message: &Value) {
-        writeln!(self.stdin, "{message}").unwrap();
-        self.stdin.flush().unwrap();
+        let stdin = self.stdin.as_mut().expect("the server's input is open");
+        writeln!(stdin, "{message}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    /// Ends the server's input, as a client that is done does, and waits for it to exit.
+    fn close(&mut self) -> std::process::ExitStatus {
+        self.stdin = None;
+        self.child.wait().unwrap()
     }
 
     fn request(&mut self, method: &str, params: Value) -> Value {
@@ -782,4 +790,206 @@ fn the_events_route_wants_a_token_a_get_and_a_cursor() {
     let plain = HttpServer::start(root.dir());
     let (status, _, _) = open_stream(&plain.addr, Some(&alice), "/api/events", None, "GET");
     assert_ne!(status, 200);
+}
+
+/// `GET /api/trace` with `token`: the status and the JSON answer.
+fn trace(addr: &str, token: &str, query: &str) -> (u16, Value) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(ANSWER)).unwrap();
+    write!(
+        stream,
+        "GET /api/trace{query} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\
+         Authorization: Bearer {token}\r\n\r\n"
+    )
+    .unwrap();
+    let mut text = String::new();
+    stream.read_to_string(&mut text).unwrap();
+    let status = text.split(' ').nth(1).unwrap().parse().unwrap();
+    let body = text.split_once("\r\n\r\n").unwrap().1;
+    (status, serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+/// Waits until the root's event file holds `seq`.
+fn recorded(root: &Root, seq: u64) {
+    let path = exograph::mcp::events::store::events_path(root);
+    let deadline = Instant::now() + ANSWER;
+    loop {
+        let head = exograph::mcp::events::store::EventStore::open_existing(&path)
+            .ok()
+            .flatten()
+            .and_then(|s| s.head().ok());
+        if head.is_some_and(|h| h >= seq) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{seq} calls were not recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The parity of the trace route, caller by caller, over HTTP: `GET /api/trace`
+/// holds exactly the events, cut exactly alike, that `GET /api/events?from=oldest`
+/// streams to the same token, and that the hub gives the same chain under the vault
+/// decision MCP makes (`Viewer::new`, which is `access::reach`), newest first.
+#[test]
+fn over_http_the_trace_page_holds_what_the_stream_and_mcp_decide_for_each_caller() {
+    let (_tmp, root) = root();
+    let diary = root.dir().join("vaults/person/bob/diary.md");
+    std::fs::create_dir_all(diary.parent().unwrap()).unwrap();
+    std::fs::write(
+        &diary,
+        "---\ntitle: Diary\n---\n# Diary\n\n- [fact] Thursday is my day off #stated\n",
+    )
+    .unwrap();
+    let callers = ["person:alice", "person:bob", "agent:alice-assistant"];
+    let tokens: Vec<String> = callers.iter().map(|c| issue(root.dir(), c)).collect();
+    let server = HttpServer::start_with(root.dir(), &["--ui"]);
+    let mut made = 0;
+    for caller in callers {
+        let mut agent = StdioServer::start(root.dir(), caller, None);
+        for (tool, arguments) in [
+            ("search", json!({"query": "Thursday"})),
+            ("read", json!({"note": "diary.md", "vault": "person/bob"})),
+            ("status", json!({})),
+        ] {
+            agent.request("tools/call", json!({"name": tool, "arguments": arguments}));
+            made += 1;
+        }
+        // Recorded before the server is killed: a killed process loses what its
+        // recorder had not written yet.
+        recorded(&root, made);
+    }
+    // One call of alice's through the API: hers with own=1, and no one else's.
+    assert_eq!(
+        api_call(&server.addr, &tokens[0], "status", &json!({})),
+        200
+    );
+    made += 1;
+    recorded(&root, made);
+
+    let hub = EventHub::open(&root);
+    let mut shown = Vec::new();
+    for (caller, token) in callers.iter().zip(&tokens) {
+        for own in [false, true] {
+            let query = if own {
+                "?own=1&limit=1000"
+            } else {
+                "?limit=1000"
+            };
+            let (status, page) = trace(&server.addr, token, query);
+            assert_eq!(status, 200, "{caller}: {page}");
+            let events: Vec<Event> = serde_json::from_value(page["events"].clone()).unwrap();
+            assert!(page.get("older").is_none(), "{caller}: {page}");
+
+            // The hub, for the same chain, under the decision MCP makes.
+            let chain = Chain::parse(caller).unwrap();
+            let viewer = Viewer::new(&root.config, &chain)
+                .unwrap()
+                .with_ui_calls(own);
+            let replay = hub.replay(&viewer, None, 1000).unwrap();
+            let mut expected: Vec<Event> = replay
+                .items
+                .into_iter()
+                .map(|item| match item {
+                    Item::Event { event, .. } => *event,
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            expected.reverse();
+            assert_eq!(events, expected, "{caller}, own {own}");
+            assert_eq!(
+                page["newest"].as_str(),
+                replay.cursor.map(|c| c.to_string()).as_deref(),
+                "{caller}"
+            );
+
+            // The stream from the oldest, for the same token: the same events.
+            let path = format!("/api/events?from=oldest{}", if own { "&own=1" } else { "" });
+            let (status, _, rx) = open_stream(&server.addr, Some(token), &path, None, "GET");
+            assert_eq!(status, 200);
+            let mut streamed = Vec::new();
+            while streamed.len() < events.len() {
+                let (_, _, event) = next_call(&rx, Duration::from_secs(10))
+                    .unwrap_or_else(|| panic!("{caller}: the stream ended early"));
+                streamed.push(event);
+            }
+            assert!(
+                next_call(&rx, Duration::from_millis(300)).is_none(),
+                "{caller}: the stream holds more than the page"
+            );
+            streamed.reverse();
+            assert_eq!(streamed, events, "{caller}, own {own}");
+            shown.push((caller.to_string(), own, events));
+        }
+    }
+
+    // What the parity was over: each caller's own calls, alice's agent's for alice,
+    // bob's diary to bob alone, and alice's API call to her alone, with own=1.
+    let of = |caller: &str, own: bool| -> &Vec<Event> {
+        &shown
+            .iter()
+            .find(|(c, o, _)| c == caller && *o == own)
+            .unwrap()
+            .2
+    };
+    let diary_shown = |events: &Vec<Event>| {
+        events.iter().any(|e| {
+            e.subject
+                .as_ref()
+                .is_some_and(|p| p.vault.as_deref() == Some("person/bob"))
+        })
+    };
+    assert_eq!(
+        of("person:alice", false).len(),
+        6,
+        "her calls and her agent's"
+    );
+    assert_eq!(of("person:alice", true).len(), 7, "and her API call");
+    assert_eq!(of("person:bob", false).len(), 3);
+    assert_eq!(of("agent:alice-assistant", false).len(), 3);
+    assert!(diary_shown(of("person:bob", false)));
+    assert!(!diary_shown(of("person:alice", true)));
+    assert!(!diary_shown(of("agent:alice-assistant", true)));
+    assert!(of("person:bob", true).iter().all(|e| e.via.is_none()));
+}
+
+#[test]
+fn the_trace_route_wants_a_token_a_get_and_a_good_query() {
+    let (_tmp, root) = root();
+    let alice = issue(root.dir(), "person:alice");
+    let server = HttpServer::start_with(root.dir(), &["--ui"]);
+    let (status, _, _) = open_stream(&server.addr, None, "/api/trace", None, "GET");
+    assert_eq!(status, 401);
+    let (status, headers, _) = open_stream(&server.addr, Some(&alice), "/api/trace", None, "POST");
+    assert_eq!(status, 405);
+    assert!(
+        headers.iter().any(|(n, v)| n == "allow" && v == "GET"),
+        "{headers:?}"
+    );
+    for query in ["?before=nonsense", "?limit=0", "?limit=1001", "?limit=ten"] {
+        let (status, body) = trace(&server.addr, &alice, query);
+        assert_eq!(status, 400, "{query}: {body}");
+        assert_eq!(body["error"]["code"], "invalid_argument", "{query}: {body}");
+    }
+    // No event file yet: an empty page, no cursors.
+    let (status, page) = trace(&server.addr, &alice, "");
+    assert_eq!((status, page), (200, json!({"events": []})));
+}
+
+/// A server that exits after its client is done writes the events of its last calls
+/// before it ends, so none is lost with the process.
+#[test]
+fn a_server_writes_the_events_of_its_last_calls_before_it_exits() {
+    let (_tmp, root) = root();
+    let mut agent = StdioServer::start(root.dir(), "person:alice", None);
+    agent.request("tools/call", json!({"name": "status", "arguments": {}}));
+    agent.request(
+        "tools/call",
+        json!({"name": "read", "arguments": {"note": "handbook.md"}}),
+    );
+    assert!(agent.close().success());
+    let path = exograph::mcp::events::store::events_path(&root);
+    let store = exograph::mcp::events::store::EventStore::open_existing(&path)
+        .unwrap()
+        .expect("the event file was made");
+    assert_eq!(store.head().unwrap(), 2);
 }

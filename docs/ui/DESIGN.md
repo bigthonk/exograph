@@ -941,10 +941,12 @@ event is omitted: no
 grey pulse, no tool name, no time. A write into a vault the viewer reads
 may include the new line ids. A refusal is shown only for a call the
 viewer is allowed to see. Before each batch of events it reads from the
-file (at most 256, read and cut together), and at least at every 15s
-heartbeat, the server checks the credential, its parents, the chain and
-the reach again. On failure it ends the stream, and the page treats that
-as `401`. Reach cuts use the reach at send time.
+file (at most 256, read and cut together), before any event once its last
+check is a second old, and at least at every 15s heartbeat, the server
+checks the credential, its parents, the chain and the reach again. On
+failure it ends the stream, and the page treats that as `401`. Reach cuts
+use the reach of a check at most a second old: when it changed, what is
+queued is read and cut again.
 
 Every server process of the root appends its calls to one SQLite file,
 `index/events-v1.sqlite`, mode 0600, beside the catalog and not part of it
@@ -959,21 +961,26 @@ Recording does not wait on the UI or on the file: a call hands its event to
 a recorder thread and returns. Each subscriber reads the file at its own
 pace from its own cursor, so a slow one holds at most one batch in memory
 and misses only events pruned before it read them, which it is told about
-(`gap`). The 500ms budget is measured from a stdio or HTTP call finishing
+(`gap`). `GET /api/trace` gives the same events, cut the same way, newest
+first and paged back by cursor, for the Trace tab's history; its `newest`
+cursor is where `GET /api/events?from=` picks up with nothing missed or
+twice. The 500ms budget is measured from a stdio or HTTP call finishing
 to the first paint.
 
 Event fields: `seq`, `t`, `session`, `tool`, `ok`, `ms`, `transport`
-(`stdio` or `http`), optional `via` (`ui` when the call came from this
-inspector), optional `chain`, optional `client` (the name and version the
+(`stdio` or `http`), optional `via` (`ui` when the call came through this
+inspector's API), optional `chain`, optional `client` (the name and version the
 client reported), optional `error` (`code`, and `message` only for a viewer
 with the call's own chain),
-optional `args_summary` (query or target, cut to 200 characters and to
-the viewer's reach), optional `counts` (`hits`, `edges`, `lines`),
+optional `args_summary` (query or target, cut to 200 characters, and
+shown only to a viewer who reads every vault the call named or, for a
+search, covered), optional `counts` (`hits`, `edges`, `lines`),
 optional `subject` and `touched` (kind, vault, note, line id, rank,
 repo, path, symbol), optional `write` (vault, note, new line ids).
 `links` sets `subject` to the note or code place the call started from.
-Calls with `via: "ui"` are hidden from Live and the trace unless the
-person turns on "Show my own calls". A heartbeat comment is sent every
+The viewer's own calls with `via: "ui"` are hidden from Live and the
+trace unless the person turns on "Show my own calls". Anyone else's calls
+through the API (an agent holding a token, say) are always shown. A heartbeat comment is sent every
 15s.
 Each event's SSE id is its cursor, `<epoch>-<seq>`; `Last-Event-ID`
 resumes after it when that event is still kept. Besides `event: call`, the
@@ -1485,6 +1492,7 @@ to the HTTP status of that error code.
 | `GET /api/activity` | Activity | AI writes from the catalog `write` table, newest first |
 | `GET /api/review` | Review | defects, drifted lines, unreviewed inferences |
 | `GET /api/events` | Live, Trace | server-sent events, filtered as in 8.6 |
+| `GET /api/trace` | Trace | the same events, newest first, paged back by cursor (`before`, `limit`); its `newest` is where a stream picks up |
 
 `GET` routes take their query object as query parameters.
 

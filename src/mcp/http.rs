@@ -1014,7 +1014,7 @@ impl Hosted {
                     self.pending.clone(),
                 ),
                 mode: api::Mode::Hosted,
-                recheck: api::live::Recheck::Hosted {
+                recheck: api::events::Recheck::Hosted {
                     root_dir: self.root_dir.clone(),
                     token: token.unwrap_or_default(),
                 },

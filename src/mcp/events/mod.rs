@@ -66,8 +66,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-pub use hub::{Cursor, EventHub, Item, Replay, Start, Subscription};
-pub use record::{Call, dropped, record};
+pub use hub::{Cursor, EventHub, Item, Recent, Replay, Start, Subscription};
+pub use record::{Call, dropped, flush, record};
 pub use view::{Viewer, ViewerSource};
 
 /// The file under `index/` that holds the events. The version is in the name, so that

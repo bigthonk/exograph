@@ -11,7 +11,7 @@
   },
   "requests": {
     "content_type": "a tool route takes POST with Content-Type: application/json, else 415; at most 4 MiB, else 413",
-    "methods": "session takes GET or HEAD, a tool route POST; another method is 405 with Allow",
+    "methods": "session takes GET or HEAD, events and trace GET, a tool route POST; another method is 405 with Allow",
     "unknown": "any other path under /api/ is 404 not_found"
   },
   "x-every-object-may-carry": {
@@ -81,16 +81,27 @@
       "tool": "status",
       "request": {"$ref": "tools-v2.json#/tools/status/inputSchema"},
       "response": {"$ref": "#/$defs/StatusResult"}
+    },
+    "trace": {
+      "method": "GET",
+      "path": "/api/trace",
+      "description": "M4 of issue 34, for the Trace tab: the newest tool calls the caller may see, newest first, a page at a time. The same calls, cut the same way, as GET /api/events streams to the same caller (streams.events); calls the caller may not see do not count against limit. docs/decisions/2026-12-21-live-activity-events.md.",
+      "query": {
+        "before": "<epoch>-<seq>: the calls before that cursor (a page's older); absent: the newest. Anything else is 400 invalid_argument on before.",
+        "limit": "calls a page, 1 to 1000; 100 when absent. Anything else is 400 invalid_argument on limit.",
+        "own": "1 or true: include the caller's own calls through this API (via: ui), hidden otherwise; anyone else's calls through it are always included"
+      },
+      "response": {"$ref": "#/$defs/TracePage"}
     }
   },
   "streams": {
     "events": {
       "method": "GET",
       "path": "/api/events",
-      "description": "M4 of issue 34: live activity as server-sent events (text/event-stream), read with fetch so that Authorization can be sent. Each tool call any server of the root ran, over stdio, MCP HTTP or this API, that the caller may see: its own calls, and when the caller is one person, the calls of agents that person owns (not of team-owned agents); a longer chain sees only calls made with that exact chain. Each event is cut to the vaults the caller reads now, decided as MCP decides it; counts are recounted and search ranks renumbered over what is left. The caller is checked again before each batch of events and at each heartbeat. docs/decisions/2026-12-21-live-activity-events.md.",
+      "description": "M4 of issue 34: live activity as server-sent events (text/event-stream), read with fetch so that Authorization can be sent. Each tool call any server of the root ran, over stdio, MCP HTTP or this API, that the caller may see: its own calls, and when the caller is one person, the calls of agents that person owns (not of team-owned agents); a longer chain sees only calls made with that exact chain. Each event is cut to the vaults the caller reads now, decided as MCP decides it; counts are recounted and search ranks renumbered over what is left. The caller is checked again before each batch of events, before any event once the last check is a second old (a changed reach cuts what is queued again), and at each heartbeat. docs/decisions/2026-12-21-live-activity-events.md.",
       "query": {
         "from": "oldest: every event still kept, then live; <epoch>-<seq>: the events after that cursor, then live; absent: from now on. Anything else is 400 invalid_argument on from.",
-        "own": "1 or true: include the web UI's own calls (via: ui), hidden otherwise"
+        "own": "1 or true: include the caller's own calls through this API (via: ui), hidden otherwise; anyone else's calls through it are always included"
       },
       "headers": {
         "Last-Event-ID": "a reconnect: resume after this cursor; wins over from. A value that is no cursor starts over with event: reset."
@@ -141,10 +152,10 @@
         "ok": {"type": "boolean"},
         "ms": {"description": "How long the tool ran.", "type": "integer", "minimum": 0},
         "transport": {"type": "string", "enum": ["stdio", "http"]},
-        "via": {"description": "ui: a call of the web UI's own API.", "const": "ui"},
+        "via": {"description": "ui: a call made through this API (POST /api/<tool>).", "const": "ui"},
         "chain": {"description": "The caller's chain, first the identity the work is for, last the actor.", "type": "array", "items": {"type": "string"}},
         "client": {"description": "The client's name and version as it reported them.", "type": "string"},
-        "args_summary": {"description": "The query or target, at most 200 characters; absent when it names a vault the caller does not read.", "type": "string"},
+        "args_summary": {"description": "The query or target, at most 200 characters; absent when it names a vault the caller does not read, or, for a search, covered one.", "type": "string"},
         "counts": {"$ref": "#/$defs/EventCounts"},
         "subject": {"$ref": "#/$defs/Place"},
         "touched": {"description": "What the answer served, at most 50 places, cut to the caller's reach.", "type": "array", "items": {"$ref": "#/$defs/Place"}},
@@ -193,6 +204,18 @@
         "path": {"type": "string"},
         "symbol": {"type": "string"},
         "commit": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "TracePage": {
+      "description": "GET /api/trace: a page of the newest calls the caller may see.",
+      "type": "object",
+      "required": ["events"],
+      "properties": {
+        "events": {"description": "Newest first.", "type": "array", "items": {"$ref": "#/$defs/Event"}},
+        "older": {"description": "The cursor the next, older page starts before (its before); absent when no older call is kept.", "type": "string"},
+        "newest": {"description": "The cursor of the newest call recorded when the page was read, seen or not: GET /api/events?from=<newest> goes on live from the top of this page, nothing missed or twice. Absent while the root has no event file.", "type": "string"},
+        "reset": {"description": "before named an event file that is gone (the index was deleted): this page is of the new file, from its newest call.", "const": true}
       },
       "additionalProperties": false
     },

@@ -6,23 +6,26 @@
 //! GET /api/events?from=oldest        every event still kept, then live
 //! GET /api/events?from=<cursor>      the events after a cursor, then live
 //! Last-Event-ID: <cursor>            the same, and wins over `from` (a reconnect)
-//! ?own=1                             the UI's own calls too (`via: "ui"`), hidden otherwise
+//! ?own=1                             the caller's own calls through this API too (`via: "ui"`)
 //! ```
 //!
 //! The request is authenticated as every API request is. The stream then asks again,
-//! before each batch of events and at each heartbeat, as [`Recheck`] says: the hosted
-//! credential and its parents are read from their files and the config is read anew,
-//! so a revoked credential, a person who left or a narrowed reach ends the stream
-//! (`event: denied`) or cuts what it shows from the next event on.
+//! before each batch of events, before any event when the last answer is more than a
+//! second old ([`crate::mcp::events::hub::RECHECK`]), and at each heartbeat, as
+//! [`Recheck`] says: the hosted credential and its parents are read from their files
+//! and the config is read anew, so a revoked credential, a person who left or a
+//! narrowed reach ends the stream (`event: denied`) or cuts what it shows from the
+//! next event on. `GET /api/trace` ([`super::trace`]) pages back from where a
+//! stream starts.
 
 use std::path::PathBuf;
 
-use http::{Request, Response, StatusCode, header};
+use http::{Method, Request, Response, StatusCode, header};
 use http_body_util::BodyExt;
 
 use super::super::events::{Cursor, EventHub, Start, Viewer, sse};
 use super::super::http::Body;
-use super::{ApiCaller, api_error};
+use super::{ApiCaller, api_error, not_allowed};
 use crate::access::{Caller, credential};
 use crate::error::{Error, Result};
 use crate::store::Config;
@@ -41,7 +44,7 @@ pub(crate) enum Recheck {
 
 impl Recheck {
     /// The viewer as of now, or `refused` when the caller may no longer watch.
-    fn viewer(&self, own_calls: bool) -> Result<Viewer> {
+    pub(super) fn viewer(&self, own_calls: bool) -> Result<Viewer> {
         let viewer = match self {
             Recheck::Local { root_dir, caller } => {
                 let config = Config::load(root_dir)?;
@@ -63,14 +66,17 @@ impl Recheck {
     }
 }
 
-/// Answers `GET /api/events` for `caller`, whose request passed the API's checks.
-pub(super) async fn events<B>(
+/// Answers `/api/events` for `caller`, whose request passed the API's checks.
+pub(super) async fn serve<B>(
     hub: &EventHub,
     request: &Request<B>,
     caller: ApiCaller,
 ) -> Response<Body> {
+    if request.method() != Method::GET {
+        return not_allowed("GET");
+    }
     let query = request.uri().query().unwrap_or("");
-    let own_calls = param(query, "own").is_some_and(|v| v == "1" || v == "true");
+    let own_calls = own_calls(query);
     let last_event_id = request
         .headers()
         .get("last-event-id")
@@ -98,7 +104,7 @@ pub(super) async fn events<B>(
     let subscribed = tokio::task::spawn_blocking(move || {
         recheck.viewer(own_calls)?;
         let source = move || recheck.viewer(own_calls);
-        Ok(hub.subscribe(source, start))
+        hub.subscribe(source, start)
     })
     .await
     .unwrap_or_else(|e| Err(Error::internal(format!("checking the caller: {e}"))));
@@ -116,9 +122,14 @@ pub(super) async fn events<B>(
     Response::from_parts(parts, body.boxed())
 }
 
-/// The value of `name` in a query string, as it is (cursors and flags need no
-/// decoding).
-fn param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+/// `own=1` (or `true`): the caller's own calls through the API are shown too.
+pub(super) fn own_calls(query: &str) -> bool {
+    param(query, "own").is_some_and(|v| v == "1" || v == "true")
+}
+
+/// The value of `name` in a query string, as it is (cursors, numbers and flags need
+/// no decoding).
+pub(super) fn param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
     query
         .split('&')
         .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
@@ -128,7 +139,7 @@ fn param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::param;
+    use super::{own_calls, param};
 
     #[test]
     fn query_parameters_are_found_by_name() {
@@ -138,5 +149,7 @@ mod tests {
         assert_eq!(param("own", "own"), Some(""));
         assert_eq!(param("", "own"), None);
         assert_eq!(param("owner=1", "own"), None);
+        assert!(own_calls("own=1") && own_calls("from=oldest&own=true"));
+        assert!(!own_calls("own=0") && !own_calls("own") && !own_calls(""));
     }
 }

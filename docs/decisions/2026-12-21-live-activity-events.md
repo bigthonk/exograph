@@ -52,15 +52,24 @@ server records live events outside the rebuilt catalog.
    event; `Last-Event-ID` resumes after it. A subscriber reads the file at its own pace
    from its cursor, so live and replay are one path, a slow subscriber holds one batch
    at most, and only events pruned before it read them are missed (`event: gap`). A file
-   made anew is `event: reset`. The viewer is asked again before each batch and at each
-   15-second heartbeat; a refusal ends the stream with `event: denied`.
+   made anew is `event: reset`. The viewer is asked again before each batch, before any
+   queued event once the last answer is a second old (`hub::RECHECK`; a viewer who
+   changed gets the queue read and cut again), and at each 15-second heartbeat; a
+   refusal ends the stream with `event: denied`. Asking before every event would read
+   the credential files and the config once per event; a second bounds how long a
+   revoked credential or a narrowed reach can still be served.
 
 ## What it costs, and what is left open
 
 - `seq` counts every call of the root, so the gaps between the events one viewer sees
   say how many calls it did not see, and nothing else about them. Hiding that would
   take per-viewer cursors; not done.
-- `GET /api/events` is served by the web UI's API (`src/mcp/api/live.rs`) and specified
+- `GET /api/events` is served by the web UI's API (`src/mcp/api/events.rs`) and specified
   in `docs/contract/api-v1.json` under `streams`, with `$defs/Event`. The UI's own calls
   are marked `via: "ui"` by the API itself (a flag on the request's access that no
-  client can set), and hidden unless the stream asks for them with `?own=1`.
+  client can set). A viewer's own such calls are hidden unless the stream asks for
+  them with `?own=1`; anyone else's are always shown, since any token holder can
+  call `/api/<tool>` and an agent must not hide its calls from its owner that way.
+- `GET /api/trace` (`src/mcp/api/trace.rs`) pages back through the same events,
+  newest first, for the Trace tab. `GET /api/activity` stays the catalog-writes route
+  of `docs/ui/DESIGN.md` 8.5, since an event carries no line text.

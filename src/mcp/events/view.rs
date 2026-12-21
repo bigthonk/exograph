@@ -13,7 +13,8 @@
 //!    A note in a vault outside reach is dropped from `subject` and `touched`, a count
 //!    that involves such a vault is not added up, search ranks are renumbered over what
 //!    is left, the summary of the arguments is dropped when it names such a vault (or a
-//!    note whose vault is not known), and so is a write into one. Code, commits and
+//!    note whose vault is not known; for a search, when it covered one), and so is a
+//!    write into one. Code, commits and
 //!    repositories are visible to every caller of a root, as in MCP.
 //!
 //! The error message of a failed call is shown only to a viewer with the call's own
@@ -70,7 +71,8 @@ impl Viewer {
         Viewer::new(config, &caller.chain)
     }
 
-    /// Whether the web UI's own calls (`via: "ui"`) are shown. Off by default.
+    /// Whether the viewer's own calls through the web UI's API (`via: "ui"`) are
+    /// shown. Off by default; anyone else's calls there are always shown.
     pub fn with_ui_calls(mut self, include: bool) -> Viewer {
         self.include_ui = include;
         self
@@ -126,13 +128,15 @@ impl Viewer {
     /// The event `seq` as this viewer may see it, or `None` when the viewer may not see
     /// the call at all.
     pub(crate) fn view(&self, seq: u64, recorded: &Recorded) -> Option<Event> {
-        if recorded.ui && !self.include_ui {
-            return None;
-        }
         if !self.sees_call(recorded.chain.as_deref()) {
             return None;
         }
         let own = recorded.chain.as_deref() == Some(self.chain.as_slice());
+        // Only the viewer's own UI calls are left out: anyone with a token can call
+        // `/api/<tool>`, and an agent's calls there stay on its owner's stream.
+        if recorded.ui && own && !self.include_ui {
+            return None;
+        }
         let mut rank = 0u32;
         let touched = recorded
             .touched
