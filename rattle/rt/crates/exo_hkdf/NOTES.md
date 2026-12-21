@@ -14,21 +14,31 @@ SHA-256, hex and `ct_eq` come from `//rust/crates/exo_hash`. Differential tests 
 - `xor_block` is `#[total]`. Its contract says the result is 64 bytes and each byte is
   the input byte xor the pad byte.
 - `key_block` says a key of at most 64 bytes is copied and then padded with zeros.
+  A longer key is hashed, and bytes 32 to 63 of the block stay zero.
 - `hkdf_expand` refuses more than 255 × 32 bytes and then leaves `out` unchanged. On
-  success it returns `Ok` and keeps `out`'s length.
+  success it returns `Ok`. A slice cannot change length, so the length fact in that
+  clause is the type's, and the proved content is `Ok` and the refusal.
+- While another expand block is still to be written, the counter is between 1 and 255
+  and the bytes already written are `32 * (counter - 1)`.
 - RFC 4231 cases 1 to 7 (case 5 truncated) and RFC 5869 cases 1 to 3, plus the twin's
   other unit tests, run as `#[test]` functions.
 - `differential_matches_rust_twin` checks HMAC, verify, extract, expand, the length
-  refusal, and streaming splits against `//rust/crates/exo_hkdf`.
+  refusal, the 8160-byte success case, empty salt, keys of 64 and 65 bytes, an empty
+  key, an empty output, a wrong or short tag, and streaming splits against
+  `//rust/crates/exo_hkdf`.
 
 ## Proved
 
 - Memory safety of the crate, including the tests. The proved build exits 0.
-- `xor_block`: totality, length 64, and the bytewise xor.
-- `key_block`: length 64, and for a short key the copy-and-zero pad.
-- `hmac_sha256` and `hkdf_extract`: the result is 32 bytes.
+- `xor_block`: totality, and the bytewise xor. The length 64 follows from the return type.
+- `key_block`: for a short key the copy-and-zero pad, and for a long key a zero tail
+  from byte 32. The length 64 follows from the return type.
+- `hmac_sha256` and `hkdf_extract`: the contracts state length 32, which follows from
+  the return type `[u8; 32]`.
 - `hkdf_expand`: the RFC 5869 length bound. Over-long output is refused and `out` is
-  unchanged. Output within the bound returns `Ok` and keeps the length.
+  unchanged. Output within the bound returns `Ok`.
+- `hkdf_expand`: while `written` is still below `out`'s length, the counter is in
+  1 to 255, so the wrapping increment after the last block is never used as a counter.
 
 ## Open goals
 

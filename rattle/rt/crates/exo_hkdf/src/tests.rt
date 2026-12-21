@@ -299,4 +299,57 @@ fn differential_matches_rust_twin() {
         assert!(same_bytes(&mac.finalize(), &twin.finalize()));
         cut += 1;
     }
+
+    let ikm3 = repeat(0x0b, 22);
+    assert!(same_bytes(
+        &hkdf_extract(b"", &ikm3),
+        &exo_hkdf::hkdf_extract(b"", &ikm3)
+    ));
+    let prk3 = hkdf_extract(b"", &ikm3);
+    let mut ours3 = repeat(0, 42);
+    let mut theirs3 = repeat(0, 42);
+    assert!(hkdf_expand(&prk3, b"", &mut ours3) == Ok(()));
+    assert!(exo_hkdf::hkdf_expand(&prk3, b"", &mut theirs3).is_ok());
+    assert!(same_bytes(&ours3, &theirs3));
+
+    let salt2 = range(0x60, 0xaf);
+    let ikm2 = range(0x00, 0x4f);
+    let info2 = range(0xb0, 0xff);
+    let prk2 = hkdf_extract(&salt2, &ikm2);
+    assert!(same_bytes(&prk2, &exo_hkdf::hkdf_extract(&salt2, &ikm2)));
+    let mut ours2 = repeat(0, 82);
+    let mut theirs2 = repeat(0, 82);
+    assert!(hkdf_expand(&prk2, &info2, &mut ours2) == Ok(()));
+    assert!(exo_hkdf::hkdf_expand(&prk2, &info2, &mut theirs2).is_ok());
+    assert!(same_bytes(&ours2, &theirs2));
+
+    let mut ours_limit = repeat(0, HKDF_MAX_OUTPUT);
+    let mut theirs_limit = repeat(0, HKDF_MAX_OUTPUT);
+    assert!(hkdf_expand(&prk, b"", &mut ours_limit) == Ok(()));
+    assert!(exo_hkdf::hkdf_expand(&prk, b"", &mut theirs_limit).is_ok());
+    assert!(same_bytes(&ours_limit, &theirs_limit));
+
+    let k64 = repeat(7, 64);
+    let k65 = repeat(7, 65);
+    assert!(same_bytes(&hmac_sha256(&k64, b"m"), &exo_hkdf::hmac_sha256(&k64, b"m")));
+    assert!(same_bytes(&hmac_sha256(&k65, b"m"), &exo_hkdf::hmac_sha256(&k65, b"m")));
+    assert!(same_bytes(&hmac_sha256(b"", b"m"), &exo_hkdf::hmac_sha256(b"", b"m")));
+
+    let mut ours_empty: [u8; 0] = [];
+    let mut theirs_empty: [u8; 0] = [];
+    assert!(hkdf_expand(&prk, b"info", &mut ours_empty) == Ok(()));
+    assert!(exo_hkdf::hkdf_expand(&prk, b"info", &mut theirs_empty).is_ok());
+
+    let tag = hmac_sha256(b"key", b"data");
+    let mut wrong = tag;
+    wrong[31] ^= 1;
+    assert!(
+        hmac_sha256_verify(b"key", b"data", &wrong)
+            == exo_hkdf::hmac_sha256_verify(b"key", b"data", &wrong)
+    );
+    assert!(
+        hmac_sha256_verify(b"key", b"data", &tag[..31])
+            == exo_hkdf::hmac_sha256_verify(b"key", b"data", &tag[..31])
+    );
+    assert!(!hmac_sha256_verify(b"key", b"data", &wrong));
 }

@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Rattle.core.specs.Lemmas.Auto use with_elements
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
 from native.List use get_elem?-eq-get_or as get_elem_get_or, length-set
+from Rattle.exo_hkdf_rt.crate.needs use hkdf_expand-loop-written-preserved-goal
 
 pub ruleset default_tactic = (
     with_elements,
@@ -12,3 +13,12 @@ pub ruleset default_tactic = (
     get_elem_get_or,
     length-set,
 )
+
+pub hkdf_expand-loop-written-preserved {𝓁} : hkdf_expand-loop-written-preserved-goal {𝓁}
+hkdf_expand-loop-written-preserved known =
+    ( grind_qf
+    , grind_qf
+    , grind_qf
+    , grind_qf
+    , λ still. grind_qf
+    )

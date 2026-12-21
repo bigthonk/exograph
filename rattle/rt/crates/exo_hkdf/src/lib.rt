@@ -33,14 +33,18 @@ pub struct HmacSha256 {
 /// otherwise copied and padded with zeros.
 #[unconfined]
 fn key_block(key: &[u8]) -> [u8; BLOCK]
-    ensures len { length result ≡ types.BLOCK }
+    ensures len { length result ≡ specs.block_len }
     ensures copied {
-        length key.now ≤ types.BLOCK
+        length key.now ≤ specs.block_len
             → (i : ℕ) → i < length key.now → get_elem? result i ≡ get_elem? key.now i
     }
     ensures padded {
-        length key.now ≤ types.BLOCK
-            → (i : ℕ) → length key.now ≤ i → i < types.BLOCK → get_elem? result i ≡ Some 0
+        length key.now ≤ specs.block_len
+            → (i : ℕ) → length key.now ≤ i → i < specs.block_len → get_elem? result i ≡ Some 0
+    }
+    ensures hashed_tail {
+        specs.block_len < length key.now
+            → (i : ℕ) → specs.digest_len ≤ i → i < specs.block_len → get_elem? result i ≡ Some 0
     }
 {
     let mut block = [0u8; BLOCK];
@@ -64,9 +68,9 @@ fn key_block(key: &[u8]) -> [u8; BLOCK]
 /// `block` xor `byte`, as HMAC's inner and outer pads.
 #[total]
 fn xor_block(block: &[u8; BLOCK], byte: u8) -> [u8; BLOCK]
-    ensures len { length result ≡ types.BLOCK }
+    ensures len { length result ≡ specs.block_len }
     ensures each {
-        (i : ℕ) → i < types.BLOCK
+        (i : ℕ) → i < specs.block_len
             → get_elem? result i ≡ Some (bit_xor (get_or block.now i 0) byte)
     }
 {
@@ -118,7 +122,7 @@ impl std::fmt::Debug for HmacSha256 {
 /// HMAC-SHA256 of `data` under `key`.
 #[unconfined]
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; SHA256_LEN]
-    ensures { length result ≡ 32 }
+    ensures { length result ≡ specs.digest_len }
 {
     let mut mac = HmacSha256::new(key);
     mac.update(data);
@@ -137,7 +141,7 @@ pub fn hmac_sha256_verify(key: &[u8], data: &[u8], tag: &[u8]) -> bool {
 /// block.
 #[unconfined]
 pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> [u8; SHA256_LEN]
-    ensures { length result ≡ 32 }
+    ensures { length result ≡ specs.digest_len }
 {
     hmac_sha256(salt, ikm)
 }
@@ -169,11 +173,11 @@ impl std::error::Error for HkdfError {}
 #[unconfined]
 pub fn hkdf_expand(prk: &[u8], info: &[u8], out: &mut [u8]) -> Result<(), HkdfError>
     ensures refused {
-        length out.old > types.HKDF_MAX_OUTPUT
+        length out.old > specs.hkdf_max_output
             → (result ≡ Err types.HkdfError.OutputTooLong) × (out.new ≡ out.old)
     }
     ensures accepted {
-        length out.old ≤ types.HKDF_MAX_OUTPUT
+        specs.within_hkdf_limit (length out.old)
             → (result ≡ Ok tt) × (length out.new ≡ length out.old)
     }
 {
