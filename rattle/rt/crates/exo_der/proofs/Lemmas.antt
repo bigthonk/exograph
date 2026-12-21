@@ -1,0 +1,104 @@
+-- Lemmas on the specs, for the default tactic and the answers in Lib.antt.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, cond, drop, eqb, false, leb,
+    length, ltb, not, take, true, ℕ, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌,
+    ◌≢◌, ◌≤◌
+from native.List use drop-drop, drop-take, get_elem?, get_or, length-drop, lengths, elements
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_der_rt.specs use Bytes, be, cap, contents, header, long_length, read, with_tag
+
+-- Reading one more byte of a number.
+pub be-snoc : (acc : ℕ) (xs : List ℕ) (b : ℕ) → be acc (xs ++ [ b ]) ≡ be acc xs * 256 + b
+be-snoc acc [] b = refl
+be-snoc acc (x ∷ xs) b = be-snoc (acc * 256 + x) xs b
+
+pub cap-step : (k : ℕ) → cap (k + 1) ≡ cap k * 256
+cap-step k = let e : k + 1 ≡ suc k = omega in ap cap e
+
+pub cap-bound : (len k b : ℕ) → len < cap k → b < 256 → len * 256 + b < cap (k + 1)
+cap-bound len k b below byte = let e : cap (k + 1) ≡ cap k * 256 = cap-step k in omega (e, below, byte)
+
+-- The byte after the first `i` of a list.
+pub take-snoc : {A : Type 0} (l : List A) (i : ℕ) (b : A) (r : List A) → drop i l ≡ b ∷ r → take (i + 1) l ≡ take i l ++ [ b ]
+take-snoc [] zero b r e = cc
+take-snoc [] (suc i) b r e = cc
+take-snoc (x ∷ xs) zero b r e = cc
+take-snoc (x ∷ xs) (suc i) b r e =
+  let n : suc i + 1 ≡ suc (i + 1) = omega in
+  ap (λ k. take k (x ∷ xs)) n ∙ ap (λ t. x ∷ t) (take-snoc xs i b r e)
+
+pub cap-le : (k : ℕ) → k ≤ 3 → cap k ≤ 16777216
+cap-le zero _ = omega
+cap-le (suc zero) _ = omega
+cap-le (suc (suc zero)) _ = omega
+cap-le (suc (suc (suc zero))) _ = omega
+cap-le (suc (suc (suc (suc k)))) h = absurd (omega only h)
+
+-- `read`, once the header is known.
+pub read-step : (xs : List ℕ) (p vs len tag : ℕ)
+    → header (drop p xs) ≡ Some (tag, len, drop vs xs) → p ≤ vs → vs + len ≤ length xs
+    → read (drop p xs)
+      ≡ Some (tag, drop vs (take (vs + len) xs), drop p (take (vs + len) xs), drop (vs + len) xs)
+read-step xs p vs len tag h le fits =
+  let lp : length (drop p xs) ≡ length xs - p = length-drop p xs in
+  let lv : length (drop vs xs) ≡ length xs - vs = length-drop vs xs in
+  let fit : leb len (length (drop vs xs)) ≡ true = grind (lv, fits) in
+  let v : take len (drop vs xs) ≡ drop vs (take (vs + len) xs) =
+    let e : len ≡ vs + len - vs = omega in
+    ap (λ k. take k (drop vs xs)) e ∙ sym (drop-take vs (vs + len) xs) in
+  let r : take (length (drop p xs) - length (drop vs xs) + len) (drop p xs) ≡ drop p (take (vs + len) xs) =
+    let e : length (drop p xs) - length (drop vs xs) + len ≡ vs + len - p = omega (lp, lv, le, fits) in
+    ap (λ k. take k (drop p xs)) e ∙ sym (drop-take p (vs + len) xs) in
+  let d : drop len (drop vs xs) ≡ drop (vs + len) xs = drop-drop len vs xs in
+  ap (contents (drop p xs)) h ∙ rw (fit, v, r, d) refl
+
+pub header-short : (xs : List ℕ) (p tag first : ℕ)
+    → drop p xs ≡ tag ∷ first ∷ drop (p + 2) xs → bit_and tag 31 ≢ 31 → first < 128
+    → header (drop p xs) ≡ Some (tag, first, drop (p + 2) xs)
+header-short xs p tag first e high short = ap header e ∙ grind_qf (high, short)
+
+pub header-long : (xs : List ℕ) (p tag first len vs : ℕ)
+    → drop p xs ≡ tag ∷ first ∷ drop (p + 2) xs → bit_and tag 31 ≢ 31 → 128 ≤ first
+    → long_length (first - 128) (drop (p + 2) xs) ≡ Some (len, drop vs xs)
+    → header (drop p xs) ≡ Some (tag, len, drop vs xs)
+header-long xs p tag first len vs e high long found = ap header e ∙ grind_qf (high, long, found)
+
+-- Two bytes read one after the other.
+pub two-bytes : {R : Type 0} (now : R → List ℕ) (xs : List ℕ) (ys zs : R) (p p1 p2 tag first : ℕ)
+    → now ys ≡ xs → now zs ≡ xs → p1 ≡ p + 1 → p2 ≡ p1 + 1
+    → drop p xs ≡ tag ∷ drop p1 (now ys) → drop p1 (now ys) ≡ first ∷ drop p2 (now zs)
+    → drop p xs ≡ tag ∷ first ∷ drop (p + 2) xs
+two-bytes now xs ys zs p p1 p2 tag first eys ezs e1 e2 d1 d2 =
+  let e : p2 ≡ p + 2 = omega in
+  let d3 : drop p2 (now zs) ≡ drop (p + 2) xs = ap (λ k. drop k (now zs)) e ∙ ap (drop (p + 2)) ezs in
+  d1 ∙ ap (λ r. tag ∷ r) (d2 ∙ ap (λ r. first ∷ r) d3)
+
+pub cap-le-7 : (k : ℕ) → k ≤ 7 → cap k ≤ 72057594037927936
+cap-le-7 zero _ = omega
+cap-le-7 (suc zero) _ = omega
+cap-le-7 (suc (suc zero)) _ = omega
+cap-le-7 (suc (suc (suc zero))) _ = omega
+cap-le-7 (suc (suc (suc (suc zero)))) _ = omega
+cap-le-7 (suc (suc (suc (suc (suc zero))))) _ = omega
+cap-le-7 (suc (suc (suc (suc (suc (suc zero)))))) _ = omega
+cap-le-7 (suc (suc (suc (suc (suc (suc (suc zero))))))) _ = omega
+cap-le-7 (suc (suc (suc (suc (suc (suc (suc (suc k)))))))) h = absurd (omega only h)
+
+pub get-drop : {A : Type 0} (l : List A) (p i : ℕ) → get_elem? (drop p l) i ≡ get_elem? l (p + i)
+get-drop [] zero i = let e : i ≡ zero + i = omega in ap (get_elem? []) e
+get-drop [] (suc p) i = refl
+get-drop (x ∷ xs) zero i = let e : i ≡ zero + i = omega in ap (get_elem? (x ∷ xs)) e
+get-drop (x ∷ xs) (suc p) i =
+  let e : suc p + i ≡ suc (p + i) = omega in
+  get-drop xs p i ∙ ap (get_elem? (x ∷ xs)) (sym e)
+
+pub bytes-drop : (l : List ℕ) (p : ℕ) → Bytes l → Bytes (drop p l)
+bytes-drop l p each i x found = each (p + i) x (sym (get-drop l p i) ∙ found)
+
+pub get-or-of : {A : Type 0} (l : List A) (i : ℕ) (x d : A) → get_elem? l i ≡ Some x → get_or l i d ≡ x
+get-or-of [] i x d e = absurd (none-ne-some _ e)
+get-or-of (y ∷ ys) zero x d e = some-injective _ _ e
+get-or-of (y ∷ ys) (suc i) x d e = get-or-of ys i x d e

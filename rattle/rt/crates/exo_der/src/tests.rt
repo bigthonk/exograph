@@ -1,0 +1,215 @@
+//! The Rust twin's unit tests (`rust/crates/exo_der/src/tests.rs`), ported, with the same
+//! cases, plus the encoder's. Expected times are from Python's `calendar.timegm`.
+
+use crate::*;
+
+fn is_err<T: Drop>(r: Result<T, DerError>) -> bool {
+    match r {
+        Ok(_) => false,
+        Err(_) => true,
+    }
+}
+
+fn bytes_are(r: Result<&[u8], DerError>, want: &[u8]) -> bool {
+    match r {
+        Ok(got) => got == want,
+        Err(_) => false,
+    }
+}
+
+/// The value that `bytes` start with: its tag, its contents and the length of its encoding.
+fn reads_as(bytes: &[u8], tag: u8, value: &[u8], raw_len: usize) -> bool {
+    match Reader::new(bytes).read() {
+        Ok(t) => t.tag == tag && t.value == value && t.raw.len() == raw_len,
+        Err(_) => false,
+    }
+}
+
+fn read_fails(bytes: &[u8]) -> bool {
+    is_err(Reader::new(bytes).read())
+}
+
+#[test]
+fn short_and_long_lengths()
+    panics_only_if { ⊤ }
+{
+    let bytes = [0x04, 0x02, 0xaa, 0xbb, 0x05, 0x00];
+    let mut r = Reader::new(&bytes);
+    match r.read() {
+        Ok(t) => assert!(t.tag == 0x04 && t.value == &[0xaa, 0xbb][..] && t.raw.len() == 4),
+        Err(_) => assert!(false),
+    }
+    assert!(bytes_are(r.expect(tag::NULL), &[]));
+    assert!(r.is_empty());
+    assert!(r.finish() == Ok(()));
+
+    let mut long = vec![0x04, 0x81, 0x80];
+    long.extend_from_slice(&[7u8; 0x80]);
+    assert!(reads_as(&long, 0x04, &[7u8; 0x80], 0x83));
+    let mut two = vec![0x04, 0x82, 0x01, 0x00];
+    two.extend_from_slice(&[7u8; 0x100]);
+    assert!(reads_as(&two, 0x04, &[7u8; 0x100], 0x104));
+}
+
+#[test]
+fn lengths_that_are_not_der_are_refused()
+    panics_only_if { ⊤ }
+{
+    assert!(read_fails(&[0x30, 0x80, 0x00, 0x00]), "indefinite");
+    assert!(read_fails(&[0x04, 0x81, 0x05, 1, 2, 3, 4, 5]), "long form for a short length");
+    assert!(read_fails(&[0x04, 0x82, 0x00, 0x80]), "leading zero in a long length");
+    assert!(read_fails(&[0x04, 0x85, 1, 0, 0, 0, 0]), "five length bytes");
+    assert!(read_fails(&[0x04, 0x03, 1, 2]), "past the end");
+    assert!(read_fails(&[0x04]), "no length");
+    assert!(read_fails(&[0x04, 0x82, 0x01]), "long length cut short");
+    assert!(read_fails(&[0x1f, 0x81, 0x01, 0x00]), "high tag number");
+    assert!(read_fails(&[]), "empty");
+}
+
+#[test]
+fn huge_lengths_do_not_overflow()
+    panics_only_if { ⊤ }
+{
+    assert!(read_fails(&[0x04, 0x84, 0xff, 0xff, 0xff, 0xff, 0x00]));
+}
+
+#[test]
+fn expect_optional_and_finish()
+    panics_only_if { ⊤ }
+{
+    let bytes = [0x02, 0x01, 0x05, 0xa0, 0x03, 0x02, 0x01, 0x02];
+    let mut r = Reader::new(&bytes);
+    match r.optional(tag::BOOLEAN) {
+        Ok(None) => {}
+        _ => assert!(false),
+    }
+    assert!(r.peek_tag() == Some(tag::INTEGER));
+    assert!(bytes_are(r.expect(tag::INTEGER), &[5]));
+    assert!(r.finish() == Err(DerError));
+    match r.optional(tag::context_constructed(0)) {
+        Ok(Some(t)) => assert!(t.value == &[0x02, 0x01, 0x02][..]),
+        _ => assert!(false),
+    }
+    assert!(r.finish() == Ok(()));
+    assert!(is_err(Reader::new(&[0x02, 0x01, 0x05]).expect(tag::OID)));
+    assert!(tag::context_primitive(2) == 0x82);
+}
+
+#[test]
+fn integers()
+    panics_only_if { ⊤ }
+{
+    assert!(bytes_are(unsigned_integer(&[0x00]), &[0x00]));
+    assert!(bytes_are(unsigned_integer(&[0x7f]), &[0x7f]));
+    assert!(bytes_are(unsigned_integer(&[0x00, 0x80]), &[0x80]));
+    assert!(is_err(unsigned_integer(&[])));
+    assert!(is_err(unsigned_integer(&[0x80])), "negative");
+    assert!(is_err(unsigned_integer(&[0x00, 0x7f])), "needless zero");
+    assert!(is_err(unsigned_integer(&[0xff, 0x80])), "negative");
+    assert!(small_unsigned(&[0x02]) == Ok(2));
+    assert!(small_unsigned(&[0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]) == Ok(u64::MAX));
+    assert!(is_err(small_unsigned(&[0x01, 0, 0, 0, 0, 0, 0, 0, 0])), "past u64");
+}
+
+#[test]
+fn booleans()
+    panics_only_if { ⊤ }
+{
+    assert!(boolean(&[0x00]) == Ok(false));
+    assert!(boolean(&[0xff]) == Ok(true));
+    assert!(is_err(boolean(&[0x01])));
+    assert!(is_err(boolean(&[])));
+    assert!(is_err(boolean(&[0xff, 0xff])));
+}
+
+#[test]
+fn bit_strings()
+    panics_only_if { ⊤ }
+{
+    assert!(bytes_are(bit_string_bytes(&[0x00, 1, 2]), &[1, 2]));
+    assert!(is_err(bit_string_bytes(&[0x01, 1, 2])));
+    assert!(is_err(bit_string_bytes(&[])));
+    // KeyUsage digitalSignature | keyCertSign: 1000 0100, unused 2.
+    assert!(bytes_are(bit_string_flags(&[0x02, 0x84]), &[0x84]));
+    assert!(is_err(bit_string_flags(&[0x02, 0x85])), "unused bit set");
+    assert!(is_err(bit_string_flags(&[0x08, 0x00])), "8 unused bits");
+    assert!(is_err(bit_string_flags(&[0x01])), "unused bits of nothing");
+    assert!(bytes_are(bit_string_flags(&[0x00]), &[]));
+}
+
+#[test]
+fn times()
+    panics_only_if { ⊤ }
+{
+    let cases: [(u8, &[u8], i64); 8] = [
+        (tag::UTC_TIME, b"500101000000Z", -631152000),
+        (tag::UTC_TIME, b"491231235959Z", 2524607999),
+        (tag::UTC_TIME, b"000229120000Z", 951825600),
+        (tag::UTC_TIME, b"700101000000Z", 0),
+        (tag::UTC_TIME, b"691231235959Z", -1),
+        (tag::GENERALIZED_TIME, b"99991231235959Z", 253402300799),
+        (tag::GENERALIZED_TIME, b"20261220090000Z", 1797757200),
+        (tag::GENERALIZED_TIME, b"21000301000000Z", 4107542400),
+    ];
+    for (t, s, want) in cases {
+        assert!(time(t, s) == Ok(want));
+    }
+}
+
+#[test]
+fn times_rfc5280_does_not_allow_are_refused()
+    panics_only_if { ⊤ }
+{
+    let cases: [(u8, &[u8]); 13] = [
+        (tag::UTC_TIME, b"5001010000Z"),       // no seconds
+        (tag::UTC_TIME, b"500101000000+0100"), // offset
+        (tag::UTC_TIME, b"500101000000z"),
+        (tag::GENERALIZED_TIME, b"20261220090000.5Z"),
+        (tag::GENERALIZED_TIME, b"20261220090000"),
+        (tag::UTC_TIME, b"20261220090000Z"), // a GeneralizedTime under the UTCTime tag
+        (tag::GENERALIZED_TIME, b"261220090000Z"),
+        (tag::UTC_TIME, b"010229000000Z"),          // 2001 is not a leap year
+        (tag::GENERALIZED_TIME, b"21000229000000Z"), // nor is 2100
+        (tag::UTC_TIME, b"501301000000Z"),
+        (tag::UTC_TIME, b"501200000000Z"),
+        (tag::UTC_TIME, b"500101240000Z"),
+        (tag::UTC_TIME, b"500101235960Z"), // no leap seconds
+    ];
+    for (t, s) in cases {
+        assert!(is_err(time(t, s)));
+    }
+    assert!(is_err(time(tag::OCTET_STRING, b"500101000000Z")));
+    assert!(is_err(time(tag::UTC_TIME, b"5a0101000000Z")));
+}
+
+#[test]
+fn object_identifiers()
+    panics_only_if { ⊤ }
+{
+    // 1.2.840.113549.1.1.11 (sha256WithRSAEncryption).
+    let rsa = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b];
+    assert!(bytes_are(oid(&rsa), &rsa));
+    assert!(is_err(oid(&[])));
+    assert!(is_err(oid(&[0x2a, 0x86])), "cut inside an arc");
+    assert!(is_err(oid(&[0x2a, 0x80, 0x01])), "arc padded with 0x80");
+}
+
+#[test]
+fn encode_writes_the_shortest_length()
+    panics_only_if { ⊤ }
+{
+    match encode(tag::NULL, &[]) {
+        Ok(out) => assert!(out.as_slice() == &[0x05, 0x00][..]),
+        Err(_) => assert!(false),
+    }
+    match encode(tag::OCTET_STRING, &[7u8; 0x80]) {
+        Ok(out) => assert!(out.len() == 0x83 && out[0] == 0x04 && out[1] == 0x81 && out[2] == 0x80),
+        Err(_) => assert!(false),
+    }
+    match encode(tag::OCTET_STRING, &[7u8; 0x100]) {
+        Ok(out) => assert!(out.len() == 0x104 && out[1] == 0x82 && out[2] == 0x01 && out[3] == 0x00),
+        Err(_) => assert!(false),
+    }
+    assert!(is_err(encode(0x1f, &[])), "high tag number");
+    assert!(is_err(encode(0xff, &[1, 2])), "high tag number, constructed");
+}

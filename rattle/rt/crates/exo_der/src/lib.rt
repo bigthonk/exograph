@@ -1,0 +1,34 @@
+//! exo_der_rt: a strict reader of DER (ITU-T X.690), the encoding of X.509 certificates,
+//! written in plain Rattle with contracts. It is the native twin of `//rust/crates/exo_der`
+//! (issue #10), and gives the same answers on the same inputs.
+//!
+//! Strict means DER, not BER: lengths in the shortest form, no indefinite lengths, no
+//! multi-byte tags, INTEGERs without needless leading bytes, BOOLEANs of 00 or FF only,
+//! and times in exactly the forms RFC 5280 (section 4.1.2.5) allows. Anything else is an
+//! error, so a certificate has one reading.
+//!
+//! Every function is total: the crate is `#![total]`, so nothing panics or loops on any
+//! input, and plain Rattle makes each index and slice a proof obligation, so nothing reads
+//! out of bounds. `Reader::read` is proved equal to `specs.read`, and `encode` (which the
+//! Rust twin lacks) is proved to be its inverse in both directions.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod tag;
+
+mod encode;
+mod reader;
+mod time;
+mod values;
+
+pub use encode::encode;
+pub use reader::{DerError, Reader, Tlv};
+pub use time::time;
+pub use values::{bit_string_bytes, bit_string_flags, boolean, oid, small_unsigned, unsigned_integer};
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod differential;

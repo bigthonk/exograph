@@ -1,0 +1,62 @@
+//! Writing a value's DER encoding: the inverse of `Reader::read`. The Rust twin has no
+//! writer. This one is here so that the round trip can be stated and proved.
+
+use crate::reader::DerError;
+
+/// The DER encoding of a value with tag `tag` and contents `value`, with the length in
+/// its shortest form. Refuses what `Reader::read` would refuse: a tag number of 31 (a
+/// multi-byte tag) and contents of 2^32 bytes or more.
+pub fn encode(tag: u8, value: &[u8]) -> Result<Vec<u8>, DerError>
+    ensures ok { (out : _) → result ≡ Ok out → out ≡ specs.encode tag value.now }
+    ensures round_trip {
+        (out : _) → result ≡ Ok out
+        → (rest : List ℕ) → specs.read (out ++ rest) ≡ Some (tag, value.now, out, rest)
+    }
+    ensures err { (e : _) → result ≡ Err e → ¬ specs.Encodable tag (length value.now) }
+{
+    let len = value.len();
+    if tag & 0x1f == 0x1f || len > 0xffff_ffff {
+        return Err(DerError);
+    }
+    let mut out = Vec::new();
+    out.push(tag);
+    push_length(&mut out, len);
+    for &b in value {
+        out.push(b);
+    }
+    Ok(out)
+}
+
+/// Appends the shortest length field for `n`.
+fn push_length(out: &mut Vec<u8>, n: usize)
+    requires { n < 4294967296 }
+    ensures { out.new ≡ out.old ++ specs.encode_length n }
+{
+    if n < 0x80 {
+        out.push(n as u8);
+        return;
+    }
+    if n < 0x100 {
+        out.push(0x81);
+        out.push(n as u8);
+        return;
+    }
+    if n < 0x1_0000 {
+        out.push(0x82);
+        out.push((n / 0x100) as u8);
+        out.push((n % 0x100) as u8);
+        return;
+    }
+    if n < 0x100_0000 {
+        out.push(0x83);
+        out.push((n / 0x1_0000) as u8);
+        out.push((n / 0x100 % 0x100) as u8);
+        out.push((n % 0x100) as u8);
+        return;
+    }
+    out.push(0x84);
+    out.push((n / 0x100_0000) as u8);
+    out.push((n / 0x1_0000 % 0x100) as u8);
+    out.push((n / 0x100 % 0x100) as u8);
+    out.push((n % 0x100) as u8);
+}

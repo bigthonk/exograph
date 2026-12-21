@@ -1,0 +1,104 @@
+//! The contents of the primitive types that X.509 uses.
+
+use crate::reader::DerError;
+
+/// The magnitude of a non-negative INTEGER (the contents without a sign byte). Refuses
+/// an empty, negative or not minimally encoded INTEGER.
+pub fn unsigned_integer(value: &[u8]) -> Result<&[u8], DerError>
+    ensures ok { (m : _) → result ≡ Ok m → specs.unsigned_integer value.now ≡ Some m.now }
+    ensures err { (e : _) → result ≡ Err e → specs.unsigned_integer value.now ≡ None }
+{
+    // `>= 0x80` is the twin's `& 0x80 != 0` on a byte.
+    if value.is_empty() || value[0] >= 0x80 {
+        return Err(DerError);
+    }
+    if value.len() > 1 && value[0] == 0 {
+        if value[1] < 0x80 {
+            return Err(DerError);
+        }
+        return Ok(&value[1..]);
+    }
+    Ok(value)
+}
+
+/// A non-negative INTEGER that fits in a u64.
+pub fn small_unsigned(value: &[u8]) -> Result<u64, DerError>
+    ensures ok { (v : ℕ) → result ≡ Ok v → specs.small_unsigned value.now ≡ Some v }
+    ensures err { (e : _) → result ≡ Err e → specs.small_unsigned value.now ≡ None }
+{
+    let mag = unsigned_integer(value)?;
+    if mag.len() > 8 {
+        return Err(DerError);
+    }
+    let mut v: u64 = 0;
+    for &b in mag {
+        // The twin's `(v << 8) | b`: the low byte of `v << 8` is zero.
+        v = v * 256 + b as u64;
+    }
+    Ok(v)
+}
+
+/// A DER BOOLEAN: 00 is false, FF is true, anything else an error.
+pub fn boolean(value: &[u8]) -> Result<bool, DerError>
+    ensures ok { (b : Bool) → result ≡ Ok b → specs.boolean value.now ≡ Some b }
+    ensures err { (e : _) → result ≡ Err e → specs.boolean value.now ≡ None }
+{
+    match value {
+        [0x00] => Ok(false),
+        [0xff] => Ok(true),
+        _ => Err(DerError),
+    }
+}
+
+/// The bytes of a BIT STRING with no unused bits (keys and signatures).
+pub fn bit_string_bytes(value: &[u8]) -> Result<&[u8], DerError>
+    ensures ok { (r : _) → result ≡ Ok r → specs.bit_string_bytes value.now ≡ Some r.now }
+    ensures err { (e : _) → result ≡ Err e → specs.bit_string_bytes value.now ≡ None }
+{
+    match value {
+        [0, rest @ ..] => Ok(rest),
+        _ => Err(DerError),
+    }
+}
+
+/// The bits of a BIT STRING of flags (`KeyUsage`): the bytes, with the unused bits of
+/// the last byte checked to be zero, as DER requires.
+pub fn bit_string_flags(value: &[u8]) -> Result<&[u8], DerError>
+    ensures ok { (r : _) → result ≡ Ok r → specs.bit_string_flags value.now ≡ Some r.now }
+    ensures err { (e : _) → result ≡ Err e → specs.bit_string_flags value.now ≡ None }
+{
+    let [unused, rest @ ..] = value else {
+        return Err(DerError);
+    };
+    let unused = *unused;
+    if unused > 7 || (rest.is_empty() && unused != 0) {
+        return Err(DerError);
+    }
+    if !rest.is_empty() {
+        let last = rest[rest.len() - 1];
+        let mask = (1u8 << unused) - 1;
+        if last & mask != 0 {
+            return Err(DerError);
+        }
+    }
+    Ok(rest)
+}
+
+/// An OBJECT IDENTIFIER's contents, checked to be well formed: non-empty, each arc's
+/// last byte without the high bit, no arc starting with 0x80.
+pub fn oid(value: &[u8]) -> Result<&[u8], DerError>
+    ensures ok { (r : _) → result ≡ Ok r → specs.oid value.now ≡ Some r.now }
+    ensures err { (e : _) → result ≡ Err e → specs.oid value.now ≡ None }
+{
+    if value.is_empty() || value[value.len() - 1] >= 0x80 {
+        return Err(DerError);
+    }
+    let mut start_of_arc = true;
+    for &b in value {
+        if start_of_arc && b == 0x80 {
+            return Err(DerError);
+        }
+        start_of_arc = b < 0x80;
+    }
+    Ok(value)
+}
