@@ -181,14 +181,24 @@ export function Shell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [characterKeys, setCharacterKeys] = useStoredSwitch(SHORTCUTS_KEY);
-  const overlayOpen = paletteOpen || mapOpen;
+  const frameOverlayOpen = paletteOpen || mapOpen;
+  // Dialogs views open (useOverlay): the keys go quiet, but the frame stays live, since
+  // such a dialog is inside it.
+  const [viewOverlays, setViewOverlays] = useState(0);
+  const registerOverlay = useCallback(() => {
+    setViewOverlays((n) => n + 1);
+    return () => {
+      setViewOverlays((n) => n - 1);
+    };
+  }, []);
+  const overlayOpen = frameOverlayOpen || viewOverlays > 0;
   // The control that had focus before the first overlay opened. It is read here, before
   // the frame turns inert and the browser blurs it, and gets focus back on close.
   const opener = useRef<Element | null>(null);
-  const overlayOpenRef = useRef(overlayOpen);
+  const overlayOpenRef = useRef(frameOverlayOpen);
   useEffect(() => {
-    overlayOpenRef.current = overlayOpen;
-  }, [overlayOpen]);
+    overlayOpenRef.current = frameOverlayOpen;
+  }, [frameOverlayOpen]);
   const rememberOpener = useCallback(() => {
     if (!overlayOpenRef.current) opener.current = document.activeElement;
   }, []);
@@ -247,14 +257,14 @@ export function Shell() {
     [navigate, setPreference, openKeyboardMap],
   );
   const keyboard = useMemo<KeyboardValue>(
-    () => ({ characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap }),
-    [characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap],
+    () => ({ characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap, registerOverlay }),
+    [characterKeys, setCharacterKeys, overlayOpen, openKeyboardMap, registerOverlay],
   );
 
   return (
     <KeyboardContext.Provider value={keyboard}>
       {/* While an overlay is open, the frame behind it can be neither reached nor read. */}
-      <div className="flex h-full" inert={overlayOpen}>
+      <div className="flex h-full" inert={frameOverlayOpen}>
         <a
           href="#main"
           className="sr-only rounded-md bg-surface px-3 py-2 text-md text-fg shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
