@@ -2066,4 +2066,44 @@ fn tables_round_trip_and_refusals_agree_with_the_twin() {
         tables_agree(bytes);
     }
     tables_agree(&rich_index());
+    duplicate_vaults_are_refused_alike();
+}
+
+/// Two vaults with the same name. `Index::seal` refuses the rows, and both seals
+/// give that refusal. A decoded index has no duplicate vault, so this case is
+/// built by hand. Last-match and first-match cannot change a seal that succeeds:
+/// a second row with the same key fails the order check.
+#[unconfined]
+fn duplicate_vaults_are_refused_alike() {
+    let mut ours = crate::tables::Tables::empty();
+    ours.vaults.push(crate::tables::TVault {
+        name: b"org".to_vec(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    ours.vaults.push(crate::tables::TVault {
+        name: b"org".to_vec(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    let mut theirs = twin_rows::Tables::default();
+    theirs.vaults.push(twin_rows::TVault {
+        name: "org".to_string(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    theirs.vaults.push(twin_rows::TVault {
+        name: "org".to_string(),
+        rejected_authors: 0,
+        ignored_writes: 0,
+        unreadable: 0,
+        skipped: 0,
+    });
+    tables_refuse_alike(&ours, &theirs);
 }

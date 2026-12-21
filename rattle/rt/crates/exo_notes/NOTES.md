@@ -166,7 +166,9 @@ differential tests against `//rust/crates/exo_notes`:
   an author that is not listed, an observation that names a write that is not listed,
   an observation whose note is past the end, an author or a write whose vault is not
   listed, and an oversize row whose vault is not listed are refused by both seals with
-  the same message.
+  the same message. Two vaults with the same name are refused alike. A decoded index
+  has no duplicate key, and `Index::seal` refuses a second row with the same key, so
+  a seal that succeeds cannot tell last-match from first-match.
 
 ## Open goals
 
@@ -194,8 +196,11 @@ a part not ported yet. No goal is closed by weakening a contract.
 6. **Non-ASCII names in the missing-vault message.** For an ASCII name the message
    quotes the name as Rust's `Debug` does, including `\0` for NUL. Rust also escapes
    non-printing characters and combining marks above ASCII (`\u{85}`, `\u{301}`).
-   Those names are copied through as UTF-8 bytes here. A vault name that `Index::seal`
-   accepts is ASCII, but `Tables::seal` quotes the name before that check.
+   Those names are copied through as UTF-8 bytes here. The quoted name is one that is
+   not in the vault list, so `Index::seal`'s ASCII check never sees it. The gap is
+   only in the error text: both seals still agree on whether they succeed or refuse.
+   The production caller, `World::index`, builds rows from vaults it listed itself,
+   so this message appears only if that build has a bug.
 7. **Not ported yet:** `build`/`World` and `resolve` (and "World after edits = build
    anew", order independence), the gate (exo_access stream), the queries (`names`,
    `lines`, `read`, `links`, `citing`, `readset`, `out`, `error`, `glob`), text and
@@ -228,6 +233,10 @@ which is what reads them.
   quadratic in the number of rows. A later slice can replace the scan if a large
   index needs it. The differential test compares the lookups that read those orders
   with the twin's.
+- `Tables::seal` collects strings with a linear scan and an insertion sort, so that
+  step is quadratic in the number of strings. Each write or author lookup scans the
+  whole list and resolves each row's vault. `build` will call this seal on every
+  index. A later slice can replace the scans if a large index needs it.
 - A vault, write or author list of `2^32 − 1` rows or more cannot name a row with a
   `u32`. The lookup returns no row in that case. `Tables::seal` refuses such a list
   before it looks a name up.
@@ -235,6 +244,8 @@ which is what reads them.
   `str`: a quote, a backslash, tab, newline and return are escaped, NUL is `\0`, and
   any other byte below 32 or equal to 127 is written `\u{..}` with no leading zero.
   The differential test compares one such message. Non-ASCII escapes are open goal 6.
+  The quoted name is absent from the vault list, so the ASCII rule on vault names
+  does not limit this message. Both seals still agree on success or refusal.
 - No library gap blocked this slice. The proofs needed `native.List` (`take`, `drop`,
   `get_elem?`, `length-append`, `take-length`, `drop-append_of_le`, `length-take_of_le`,
   `get_or-take`), `native.Bool`, `native.Nat`, `Rattle.core.specs.Lemmas.Unsafe.Elements`,
