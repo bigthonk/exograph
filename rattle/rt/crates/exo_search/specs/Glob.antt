@@ -72,9 +72,10 @@ seg_match (p ∷ ps) (c ∷ cs) =
     (seg_match ps (c ∷ cs) || seg_match (p ∷ ps) cs)
     (eqb p c && seg_match ps cs)
 
--- The recursive definition the twin's tests call `by_trying`: an empty pattern matches
--- any remaining path (a directory covers what is under it); `**` skips any number of
--- segments; any other segment matches the next path segment.
+-- The recursive definition the twin's tests call `by_trying`, on segments already
+-- split: an empty pattern matches any remaining path (a directory covers what is
+-- under it); `**` skips any number of segments; any other segment matches the next
+-- path segment. `glob_match` splits the pattern and collapses repeated `**` first.
 abbrev pub glob_go : List (List ℕ) → List (List ℕ) → Bool
 glob_go [] _ = true
 glob_go (p ∷ ps) [] = cond (is_starstar p) (glob_go ps []) false
@@ -127,12 +128,6 @@ settled (p ∷ ps) (a ∷ b ∷ rest) =
 abbrev pub falses : ℕ → List Bool
 falses zero = []
 falses (suc n) = false ∷ falses n
-
--- Set flag `i`, leaving the others. Out of range leaves the list as it is.
-abbrev pub set_true : List Bool → ℕ → List Bool
-set_true [] _ = []
-set_true (_ ∷ xs) zero = true ∷ xs
-set_true (x ∷ xs) (suc i) = x ∷ set_true xs i
 
 -- One transition of `PathGlob::matches`: a reached `**` stays, any other reached
 -- segment that matches the path segment reaches the next place.

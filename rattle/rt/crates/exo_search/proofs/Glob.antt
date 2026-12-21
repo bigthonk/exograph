@@ -20,7 +20,7 @@ from Rattle.core.specs.Text.Utf8 use IsUtf8
 from Rattle.exo_search_rt.specs use
     any_flag, apply_step, bytes_of_refs, collapse, collapse_acc, collapse_snoc, eq_bytes, falses,
     glob_exact, glob_from, glob_go, is_starstar, keep_seg, kept_one, reading_ok, rev, rev_acc,
-    row_after, row_from, seg_match, set_true, settled, slash, split_acc, split_segments, star,
+    row_after, row_from, seg_match, settled, slash, split_acc, split_segments, star,
     starstar, step_row, step_upto
 from native.List use set
 

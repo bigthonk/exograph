@@ -67,7 +67,9 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
 - **Required literals.** `weakest` is `specs.shortest` (0 on an empty set, otherwise the
   length of the shortest string). `keep_better` leaves `specs.kept`: the candidate when
   there was no set yet, or when its shortest string is longer, or equally long and the
-  set has fewer strings.
+  set has fewer strings. The loop starts `least` at `usize::MAX`, written in the
+  invariant as `18446744073709551615`, the same 64-bit value the other contracts of
+  this `x86_64-linux` crate use.
 - **Pages.** `page(items, offset, limit)` is `specs.page` (the items from
   `min offset len` to `min (start + limit) len`), and its flag says whether items are
   left after the page.
@@ -169,23 +171,31 @@ All give the same results on the same inputs; the differential tests check it.
   - `unreadable_contents_fail_alike`: four contents of the corpus gone in turn, every
     query with and without the fast path, so that searches fail with the twin's error.
   - `text_directories_agree`: `sync_text_dir` of this crate and of the twin, on the same
-    contents, give the same stats, run counts and search answers. A second commit with
-    `max_runs` 2 leaves two runs. A third commit takes the count past `max_runs`, both
-    sides merge to one run, and a search after the merge agrees. A path that is a file
-    fails on both with the same IO reason once the path is set aside (the two
-    directories differ, and the message starts with the path);
+    contents, give the same stats, run counts and search answers. A second commit
+    drops the last copy of a content, so `removed` is compared, and a search after
+    that commit agrees. With `max_runs` 2 the second commit leaves two runs. A third
+    commit takes the count past `max_runs`, both sides merge to one run, and a search
+    after the merge agrees. Syncing that commit again adds nothing and removes
+    nothing. A path that is a file fails on both with the same IO reason once the
+    path is set aside (the two directories differ, and the message starts with the
+    path);
   - `repo_open_errors_agree`: a missing repository fails `open_repo` and `open_search`
     on both, with the same `Display` and `Debug` of the `Git` error;
   - `repo_search_of_a_checkout_agrees`: the test writes a small git repository (loose
     objects, stored zlib) and opens it. `open_search` and `RepoSource` agree on every
     field of the build, the cache, a cleared cache, and a search of HEAD. The twin's
-    `RepoSearch` has no `Debug`; this crate's hand-written one names the struct, the
-    commit and the build. The cache keeps
-    nothing at budget 0, stops when the budget is full, skips a content past
-    `DEFAULT_MAX_TEXT_BYTES`, and answers `size` of a kept content from the cache. A
-    text directory whose `CURRENT` file is not an index fails on both with the same
-    `Display` and `Debug` of the `Index` error. The sum in `checked_add` cannot
-    overflow on contents that fit in memory, so that branch is not reached.
+    `RepoSearch` has no `Debug`; this crate's hand-written one names the struct and
+    writes `index` and `built`. The cache keeps nothing at budget 0 and stops when
+    the budget is full. A content past `DEFAULT_MAX_TEXT_BYTES` is read through a
+    source whose budget still has room, and it is not kept. After a kept content's
+    object file is removed, `size` still answers from the cache, and a fresh source
+    cannot size that id. An unknown revision and a commit the repository does not
+    have fail on both with the same `Display` and `Debug`. A text directory whose
+    `CURRENT` file is not an index fails on both with the same `Display` and `Debug`
+    of the `Index` error. The sum in `checked_add` cannot overflow on contents that
+    fit in memory, so that branch is not reached. A failed assertion aborts the
+    process, so each of these tests first removes leftover directories of an earlier
+    run.
   Errors are compared by code, field, message and `Display`.
 
 ## Proof layout
@@ -194,7 +204,7 @@ All give the same results on the same inputs; the differential tests check it.
   `total_key`, and the served order `key_leb`/`key_le`/`KeysSorted`.
 - `specs/Glob.antt`: `seg_match`, `split_segments`, `split_ok`, `bytes_of_refs`,
   `kept_one`, `collapse`, `collapse_snoc`, `glob_go`, `glob_match`, `glob_match_pat`,
-  `glob_exact`, `settled`, `falses`, `set_true`, `apply_step`, `step_upto`, `step_row`,
+  `glob_exact`, `settled`, `falses`, `apply_step`, `step_upto`, `step_row`,
   `row_from`, `row_after`, `any_flag`, `glob_from`, and `reading_ok`. The row is what
   `PathGlob::matches` keeps.
 - `specs/Required.antt`: `shortest`, `prefers` and `kept`.

@@ -703,6 +703,7 @@ fn annotations_agree() {
 #[partial]
 #[unconfined]
 fn text_directories_agree() {
+    sweep_temps("exo_search_rt_diff_");
     let stamp = format!("exo_search_rt_diff_{}", std::process::id());
     let ours_dir = std::env::temp_dir().join(format!("{stamp}_ours")).join("text");
     let twin_dir = std::env::temp_dir().join(format!("{stamp}_twin")).join("text");
@@ -741,12 +742,33 @@ fn text_directories_agree() {
 
     files.insert("src/extra.rs".to_string(), b"fn price_lookup_extra() {}\n".to_vec());
     files.remove("copy/README.md");
+    files.remove("README.md");
     let (mut blobs, inputs) = commit_of(&files, exo_code::DEFAULT_MAX_TEXT_BYTES);
     let (ours_opened, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
     let (twin_opened, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
     same_build_stats(&ours_stats, &twin_stats);
+    assert!(ours_stats.removed > 0, "the README content left with its last copy");
     assert!(ours_opened.run_count() == twin_opened.run_count());
     assert!(ours_opened.run_count() == 2, "the second commit is a second run, and 2 is not past max_runs");
+    let mut ours_index = CodeIndex {
+        repo: REPO.to_string(),
+        commit: Oid::from_hex(COMMIT).unwrap(),
+        inputs: inputs.clone(),
+        graph: Some(exo_code::build(&inputs).unwrap()),
+        text: ours_opened.index().unwrap(),
+    };
+    let mut twin_index = exo_search::CodeIndex {
+        repo: REPO.to_string(),
+        commit: Oid::from_hex(COMMIT).unwrap(),
+        inputs: inputs.clone(),
+        graph: Some(exo_code::build(&inputs).unwrap()),
+        text: twin_opened.index().unwrap(),
+    };
+    same_result(
+        &search(&mut ours_index, &mut blobs, &request),
+        &exo_search::search(&mut twin_index, &mut blobs, &twin_request(&request)),
+        "on-disk second commit",
+    );
 
     // A third commit takes the run count past max_runs, so both sides merge.
     files.insert("src/extra2.rs".to_string(), b"fn price_lookup_again() {}\n".to_vec());
@@ -775,6 +797,13 @@ fn text_directories_agree() {
         "on-disk after merge",
     );
 
+    // The same commit again: nothing added, nothing removed, and the run count stays.
+    let (ours_again, ours_stats) = sync_text_dir(&ours_dir, &inputs, &mut blobs, 2).unwrap();
+    let (twin_again, twin_stats) = exo_search::sync_text_dir(&twin_dir, &inputs, &mut blobs, 2).unwrap();
+    same_build_stats(&ours_stats, &twin_stats);
+    assert!(ours_stats.added == 0 && ours_stats.removed == 0, "an unchanged commit writes nothing");
+    assert!(ours_again.run_count() == 1 && twin_again.run_count() == 1);
+
     let file = ours_dir.parent().unwrap().join("file");
     std::fs::write(&file, b"x").unwrap();
     let twin_file = twin_dir.parent().unwrap().join("file");
@@ -802,12 +831,11 @@ fn text_directories_agree() {
 }
 
 /// Opening a missing repository fails on both with the same `Display` and `Debug`.
-/// A text directory whose `CURRENT` file is not an index fails the same way, which is
-/// the `Index` case of `RepoError`.
 #[test]
 #[partial]
 #[unconfined]
 fn repo_open_errors_agree() {
+    sweep_temps("exo_search_rt_missing_");
     let missing = std::env::temp_dir().join(format!("exo_search_rt_missing_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&missing);
     match (open_repo(&missing, "HEAD"), exo_search::open_repo(&missing, "HEAD")) {
@@ -828,6 +856,28 @@ fn repo_open_errors_agree() {
             assert!(format!("{a:?}") == format!("{b:?}"), "open_search debug");
         }
         _ => panic!("open_search of a missing repository should fail on both"),
+    }
+}
+
+/// Removes leftover directories of an earlier run of these tests. A failed assertion
+/// aborts the process, so the cleanup at the end of a test does not run.
+#[partial]
+#[unconfined]
+fn sweep_temps(prefix: &str) {
+    let dir = std::env::temp_dir();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(prefix) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -901,8 +951,8 @@ fn tree_bytes(files: &[(&str, Oid)]) -> Vec<u8> {
 }
 
 /// A small repository the test owns: two text files that share a search word, a
-/// second text file, a binary file, and a text file past the text-size limit.
-/// Gives the root, the id of `a.rs`, the id of `b.rs`, and the id of the large file.
+/// binary file, and a text file past the text-size limit. Gives the id of `a.rs`,
+/// the id of `b.rs`, and the id of the large file.
 #[partial]
 #[unconfined]
 fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
@@ -930,13 +980,15 @@ fn write_fixture_repo(root: &std::path::Path) -> (Oid, Oid, Oid) {
 }
 
 /// `open_search` of a repository this test wrote, and `RepoSource` on that repository,
-/// agree with the twin: the build, the cache, a cleared cache, a search of HEAD, and
-/// the cache rules (nothing kept at budget 0, a full budget, a content past the text
-/// limit, and a size read from the cache).
+/// agree with the twin: the build, the cache, a cleared cache, a search of HEAD, an
+/// unknown revision, a missing commit, a bad index directory, and the cache rules
+/// (nothing kept at budget 0, a full budget, a content past the text limit, and a
+/// size that still answers after the object file is gone).
 #[test]
 #[partial]
 #[unconfined]
 fn repo_search_of_a_checkout_agrees() {
+    sweep_temps("exo_search_rt_repo_");
     let stamp = format!("exo_search_rt_repo_{}", std::process::id());
     let root = std::env::temp_dir().join(format!("{stamp}_root"));
     let ours_dir = std::env::temp_dir().join(format!("{stamp}_ours"));
@@ -954,7 +1006,7 @@ fn repo_search_of_a_checkout_agrees() {
     assert!(ours.source.cached_bytes() == twin.source.cached_bytes());
     assert!(ours.source.cached_bytes() > 0, "opening reads the text contents into the cache");
     // The twin's `RepoSearch` has no `Debug`. This crate's hand-written one names the
-    // struct, the commit and the build, and the build's `Debug` matches the twin's.
+    // struct and writes `index` and `built`. The build's `Debug` matches the twin's.
     let ours_debug = format!("{:?}", ours);
     assert!(ours_debug.starts_with("RepoSearch"), "RepoSearch debug");
     assert!(ours_debug.contains(&format!("{:?}", ours.built)), "RepoSearch debug holds the build");
@@ -991,14 +1043,46 @@ fn repo_search_of_a_checkout_agrees() {
     let mut twin_tight = exo_search::RepoSource::new(twin_repo, a_len);
     assert!(tight.read(&a).unwrap() == twin_tight.read(&a).unwrap());
     assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len);
-    assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&a).unwrap() == a_len);
+    // Take the object away: a size that still answers came from the cache, and a
+    // fresh source cannot size the same id.
+    let (sub, file) = loose_path(&a);
+    let object = root.join(".git").join("objects").join(&sub).join(&file);
+    let saved = std::fs::read(&object).unwrap();
+    std::fs::remove_file(&object).unwrap();
+    assert!(tight.size(&a).unwrap() == a_len && twin_tight.size(&a).unwrap() == a_len, "size from the cache");
+    let mut fresh = RepoSource::new(Repo::open(&root).unwrap(), 0);
+    let mut twin_fresh = exo_search::RepoSource::new(Repo::open(&root).unwrap(), 0);
+    assert!(fresh.size(&a).is_err() && twin_fresh.size(&a).is_err(), "without the object and without the cache");
+    std::fs::write(&object, &saved).unwrap();
     assert!(tight.read(&b).unwrap() == twin_tight.read(&b).unwrap());
     assert!(tight.cached_bytes() == a_len && twin_tight.cached_bytes() == a_len, "a full budget keeps nothing more");
-    let before = tight.cached_bytes();
-    assert!(tight.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
-    assert!(tight.cached_bytes() == before, "a content past the text limit is not kept");
-    assert!(twin_tight.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
-    assert!(twin_tight.cached_bytes() == before);
+
+    // A budget with room still does not keep a content past the text limit.
+    let mut roomy = RepoSource::new(Repo::open(&root).unwrap(), DEFAULT_CACHE_BYTES);
+    let mut twin_roomy = exo_search::RepoSource::new(Repo::open(&root).unwrap(), exo_search::DEFAULT_CACHE_BYTES);
+    assert!(roomy.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(roomy.cached_bytes() == 0, "a content past the text limit is not kept");
+    assert!(twin_roomy.read(&big).unwrap().len() as u64 == exo_code::DEFAULT_MAX_TEXT_BYTES + 1);
+    assert!(twin_roomy.cached_bytes() == 0);
+
+    // An unknown revision, and a commit the repository does not have.
+    match (open_repo(&root, "no-such-rev"), exo_search::open_repo(&root, "no-such-rev")) {
+        (Err(ours_err), Err(twin_err)) => {
+            assert!(format!("{ours_err}") == format!("{twin_err}"), "unknown rev");
+            assert!(format!("{ours_err:?}") == format!("{twin_err:?}"), "unknown rev debug");
+        }
+        _ => panic!("an unknown revision should fail on both"),
+    }
+    let (mut source, _) = open_repo(&root, "HEAD").unwrap();
+    let (mut twin_source, _) = exo_search::open_repo(&root, "HEAD").unwrap();
+    let missing_commit = Oid::from_hex("ffffffffffffffffffffffffffffffffffffffff").unwrap();
+    match (commit_inputs(&mut source, &missing_commit), exo_search::commit_inputs(&mut twin_source, &missing_commit)) {
+        (Err(ours_err), Err(twin_err)) => {
+            assert!(format!("{ours_err}") == format!("{twin_err}"), "missing commit");
+            assert!(format!("{ours_err:?}") == format!("{twin_err:?}"), "missing commit debug");
+        }
+        _ => panic!("a commit the repository does not have should fail on both"),
+    }
 
     // A bad CURRENT file is an index error, with the same Display and Debug.
     let bad = std::env::temp_dir().join(format!("{stamp}_bad"));
