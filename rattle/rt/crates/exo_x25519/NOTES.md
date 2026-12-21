@@ -404,7 +404,7 @@ grep -RnE 'fn fmt' library/std/src
 Where to split: the code is about 830 lines, but the hand-written proofs are about 8,400 lines, plus 0.76 MB of generated identities (`EdwId`, `MontId`), and they are reproved after any edit. Three pieces do not depend on the code and are the clean ones to move out. All three sit on the congruence calculus `Cong` (with `Mod` for residues):
 - the number theory: `PH`, `Pratt` and `Cert`, which do not mention p, with `Primes` and `Fermat` for p. It belongs in a shared library once Rattle has a home for one; other crates (P-256 in exo_ecdsa) need the same Pratt check;
 - the normalizer `Ring`, which uses p as its modulus and `fermat-p` for `cancel-l`;
-- the curve and group-law theory: `specs/Curve.antt`, and the proofs `Poly` through `Group`, then `Euler`, `EdwId`, `Edwards`, `MontId` and `Phi`. `Euler`, `EdwId`, `MontId` and `Phi` use the number theory (`Cert`, `Pratt`, `Fermat`).
+- the curve and group-law theory: `specs/Curve.antt`, and the proofs `Poly` through `Group`, then `Euler`, `EdwId`, `Edwards`, `MontId` and `Phi`. `Euler`, `EdwId`, `MontId` and `Phi` use the number theory (`Cert`, `Pratt`, `Fermat`). `EdwId`, `Edwards`, `MontId` and `Phi` also use the normalizer `Ring`.
 
 The pieces also use `p_pos` and `residue_lt` from `Lemmas.antt`, which would have to move with them.
 
