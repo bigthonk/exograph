@@ -14,9 +14,10 @@ from Rattle.exo_smart_rt.crate.contracts use pktline-DELIM-value, pktline-FLUSH-
 from Rattle.exo_smart_rt.specs use
     band_of, pack_of, head_of, head_of4, without_nl, ls_refs_of, split_of,
     nibble, pkt_of, pkt_line_of, command_of, bytes_of, prefix_lines, flush, fetch_of,
-    want_lines, have_lines, ends_nl, Framed, percent_decoded, prepend, escape, after_decoded, Wrote, nothing, another, concat_all, b64
+    want_lines, have_lines, ends_nl, Framed, dots, remove_dots, after_slash, close, finish, has_byte,
+    offset, shift, percent_decoded, prepend, escape, after_decoded, Wrote, nothing, another, concat_all, b64
 from Rattle.core.specs.Text.Utf8 use encode
-from Rattle.core.specs.Text.Str use in_lowercase
+from Rattle.core.specs.Text.Str use IsBoundary, in_lowercase
 from Rattle.core.specs.Text.Char use to_ascii_lowercase
 from Rattle.std.specs.System.Io.Streams use Writing
 from Rattle.std.specs.System.Io.Memory use AppendsAll
@@ -30,6 +31,10 @@ from Rattle.exo_smart_rt.crate.needs use
     pktline-pkt_line-returns-goal,
     pktline-text-returns-clause-shown-goal,
     protocol-fetch_response-pack-init-goal, protocol-fetch_response-pack-preserved-goal,
+    protocol-fetch_response-pack-smaller-goal,
+    remove_dot_segments-bytes-init-goal, remove_dot_segments-bytes-preserved-goal,
+    remove_dot_segments-returns-clause-rfc-goal,
+    resolve_location-index-path-requires-goal, resolve_location-index-requires-goal,
     protocol-ls_refs_request-loop-p-init-goal,
     http-request_bytes-returns-goal,
     redirect_base-returns-goal, url-percent_decode-returns-then-i-len-clause-refused-goal, carry_credentials-returns-clause-same_host-goal
@@ -212,8 +217,13 @@ wrote_appends {before} nothing = sym (append-nil before)
 wrote_appends {before} (another chunks middle chunk after w g) =
   grind (wrote_appends w, g.1, concat_all_snoc chunks chunk, append_assoc before (concat_all chunks) chunk)
 
+-- A step leaves the count of lines without pack data within the pack loop's bound.
+pub low : {old new : ℕ} → (new ≤ 1000000) ⊎ (new ≡ old) → old ≤ 1000001 → new ≤ 1000001
+low {old} {new} (inl a) _ = omega only (a)
+low {old} {new} (inr b) o = grind (b, o)
+
 pub protocol-fetch_response-pack-init {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-fetch_response-pack-init-goal {𝓁}
-protocol-fetch_response-pack-init generics known = (grind, refl, ([], nothing, refl))
+protocol-fetch_response-pack-init generics known = (grind, refl, ([], nothing, refl), grind known.sections.invariant.0)
 
 pub protocol-fetch_response-pack-preserved {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-fetch_response-pack-preserved-goal {𝓁}
 protocol-fetch_response-pack-preserved generics known =
@@ -235,11 +245,33 @@ protocol-fetch_response-pack-preserved generics known =
       let l3 : length known.deref-2.result.now ≡ length known.in-Data-expect-3.field-0 = ap length line in
       let len : length (concat_all (so_far.0 ++ [ way.index.result.now ])) ≡ known.borrow-step.new.written =
         omega only (l1, l2, l3, so_far.2, wr.1) in
-      (grind (wr.2, inv.1), kept, (so_far.0 ++ [ way.index.result.now ], wrote, len))
+      (grind (wr.2, inv.1), kept, (so_far.0 ++ [ way.index.result.now ], wrote, len),
+        low (known.step.ensures.stays_low Write isw) inv.3)
     | inr way ↦
       let iss : known.step.result ≡ Ok Skip = grind (known.in-Ok.is, way.in-Skip.is) in
       let sk = known.step.ensures.skipped iss in
-      (grind (sk.1, inv.0), kept, (so_far.0, wrote_at so_far.1 (sym way.sink-is), grind (so_far.2, sk.1)))
+      (grind (sk.1, inv.0), kept, (so_far.0, wrote_at so_far.1 (sym way.sink-is), grind (so_far.2, sk.1)),
+        low (known.step.ensures.stays_low Skip iss) inv.3)
+  ]
+
+-- Each packfile line counts one more line without pack data or writes more of the pack,
+-- and both stay within their bounds.
+pub protocol-fetch_response-pack-smaller {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → protocol-fetch_response-pack-smaller-goal {𝓁}
+protocol-fetch_response-pack-smaller generics known =
+  let inv = known.pack.invariant in
+  elim known.match-step-in-Ok.branch [
+    | inl way ↦
+      let isw : known.step.result ≡ Ok Write = grind (known.in-Ok.is, way.in-Write.is) in
+      let wr = known.step.ensures.written isw in
+      let mv = known.step.ensures.moves Write isw in
+      let c = low (known.step.ensures.stays_low Write isw) inv.3 in
+      grind (mv.0, mv.1, mv.2, c, wr.2, inv.1, inv.0, inv.3)
+    | inr way ↦
+      let iss : known.step.result ≡ Ok Skip = grind (known.in-Ok.is, way.in-Skip.is) in
+      let sk = known.step.ensures.skipped iss in
+      let mv = known.step.ensures.moves Skip iss in
+      let c = low (known.step.ensures.stays_low Skip iss) inv.3 in
+      grind (mv.0, mv.1, mv.2, c, sk.1, inv.0, inv.3)
   ]
 
 pub protocol-ls_refs_request-loop-p-init {𝓁} : protocol-ls_refs_request-loop-p-init-goal {𝓁}
@@ -367,4 +399,149 @@ url-percent_decode-returns-then-i-len-clause-refused known e _ =
   let whole : percent_decoded b ≡ None = grind (cut, known.bytes.invariant.1) in
   inl (grind (whole, known.as_bytes-b.ensures.same))
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, pack_of_write, pack_of_skip, equal_appends, equal_clones, head_of_elements, frame_data, frame_flush, frame_delim, frame_end, b64_ascii, drop_at, drop_past, lower_length, lower_twice, decoded_plain, after_nil, after_plain, after_escape)
+-- A position found one byte further on.
+pub offset_shift : (i : ℕ) (found : Option ℕ) → offset i (shift found) ≡ offset (i + 1) found
+offset_shift i None = refl
+offset_shift i (Some k) = grind
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc, pack_of_write, pack_of_skip, equal_appends, equal_clones, head_of_elements, frame_data, frame_flush, frame_delim, frame_end, b64_ascii, drop_at, drop_past, lower_length, lower_twice, decoded_plain, after_nil, after_plain, after_escape, offset_shift)
+
+-- The one byte at `i`, as a range.
+pub between_one : (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ Some x → drop i (take (i + 1) xs) ≡ [ x ]
+between_one [] i x e = grind e
+between_one (y ∷ rest) zero x e = grind e
+between_one (y ∷ rest) (suc i) x e = grind (between_one rest i x (grind e))
+
+-- A range from `i` grows by the byte at its end.
+pub between_snoc : (xs : List ℕ) (i j x : ℕ) → i ≤ j → get_elem? xs j ≡ Some x
+    → drop i (take (j + 1) xs) ≡ drop i (take j xs) ++ [ x ]
+between_snoc [] i j x _ e = grind e
+between_snoc (y ∷ rest) zero zero x _ e = grind e
+between_snoc (y ∷ rest) zero (suc j) x _ e = grind (between_snoc rest zero j x (grind) (grind e))
+between_snoc (y ∷ rest) (suc i) zero x le e = grind le
+between_snoc (y ∷ rest) (suc i) (suc j) x le e = grind (between_snoc rest i j x (grind le) (grind e))
+
+pub take_all : (xs : List ℕ) → take (length xs) xs ≡ xs
+take_all [] = refl
+take_all (y ∷ rest) = grind (take_all rest)
+
+-- The first `/` starts the first segment: the RFC's output from there is the path's.
+pub remove_dot_segments-bytes-init {𝓁} : remove_dot_segments-bytes-init-goal {𝓁}
+remove_dot_segments-bytes-init known =
+  let sv = known.start.invariant in
+  let b = known.as_bytes-b.result.now in
+  let i = known.start.i in
+  elim known.not-then-i-len.branch [
+    | inl way ↦ grind (way.if-i-len.is, sv.0, known.if-i-len-2.is, known.len.ensures.value, known.len-2.ensures.value)
+    | inr way ↦
+      let is47 : get_elem? b i ≡ Some 47 = grind (way.element-b.is, way.if-b-ne47.is) in
+      let at : drop i b ≡ 47 ∷ drop (i + 1) b = drop_at b i 47 is47 in
+      let one : drop i (take (i + 1) b) ≡ [ 47 ] = between_one b i 47 is47 in
+      let has : has_byte 47 b ≡ true = grind (sv.1, at) in
+      let after : after_slash b ≡ drop (i + 1) b = grind (sv.2, at) in
+      let spec : remove_dots b ≡ dots [] [ 47 ] (drop (i + 1) b) = grind (has, after) in
+      ( grind known.j.is,
+        grind (known.j.is, way.if-i-len.is, known.len.ensures.value),
+        grind at,
+        grind (spec, one, known.j.is, known.new-out.ensures.value, known.as_bytes-b.ensures.same) )
+  ]
+
+-- A `/` closes the segment so far and starts the next; any other byte joins it.
+pub remove_dot_segments-bytes-preserved {𝓁} : remove_dot_segments-bytes-preserved-goal {𝓁}
+remove_dot_segments-bytes-preserved known =
+  let inv = known.bytes.invariant in
+  let b = known.as_bytes-b.result.now in
+  let i = known.bytes.i in
+  let j = known.bytes.j in
+  let c = known.element-b.value in
+  let at : drop j b ≡ c ∷ drop (j + 1) b = drop_at b j c known.element-b.is in
+  let below : j + 1 ≤ length b = grind (known.bytes-test.is, known.len-3.ensures.value) in
+  elim known.if-b-eq47.branch [
+    | inl way ↦
+      let is47 : get_elem? b j ≡ Some 47 = grind (known.element-b.is, way.if-b-eq47.is) in
+      let one : drop j (take (j + 1) b) ≡ [ 47 ] = between_one b j 47 is47 in
+      let seg : way.index.result.now ≡ drop i (take j b) =
+        grind (way.index.ensures.value, known.as_bytes-b.ensures.same) in
+      let step : dots known.bytes.out (drop i (take j b)) (drop j b)
+               ≡ dots (close known.bytes.out (drop i (take j b))) [ 47 ] (drop (j + 1) b) =
+        grind (at, way.if-b-eq47.is) in
+      ( grind (way.i-is, known.j-2.is),
+        grind (known.j-2.is, below),
+        grind (way.i-is, at, way.if-b-eq47.is),
+        grind (inv.3, step, one, seg, way.i-is, way.out-is, way.close_segment.ensures.value, known.j-2.is) )
+    | inr way ↦
+      let grown : drop i (take (j + 1) b) ≡ drop i (take j b) ++ [ c ] =
+        between_snoc b i j c (grind inv.0) known.element-b.is in
+      let step : dots known.bytes.out (drop i (take j b)) (drop j b)
+               ≡ dots known.bytes.out (drop i (take j b) ++ [ c ]) (drop (j + 1) b) =
+        grind (at, way.if-b-eq47.is) in
+      ( grind (way.i-is, known.j-2.is, inv.0),
+        grind (known.j-2.is, below),
+        grind (way.i-is, inv.2),
+        grind (inv.3, step, grown, way.i-is, way.out-is, known.j-2.is) )
+  ]
+
+-- At the end of the path the last segment is finished.
+pub remove_dot_segments-returns-clause-rfc {𝓁} : remove_dot_segments-returns-clause-rfc-goal {𝓁}
+remove_dot_segments-returns-clause-rfc known =
+  let inv = known.bytes.invariant in
+  let b = known.as_bytes-b.result.now in
+  let j = known.bytes.j in
+  let at_end : j ≡ length b = grind (known.bytes-test.is, known.len-3.ensures.value, inv.1) in
+  let gone : drop j b ≡ [] = drop_past b j (grind at_end) in
+  let whole : take j b ≡ b = grind (at_end, take_all b) in
+  let seg : known.index-2.result.now ≡ drop known.bytes.i b =
+    grind (known.index-2.ensures.value, known.as_bytes-b.ensures.same) in
+  grind (inv.3, gone, whole, seg, known.finish_segment.ensures.value, known.as_bytes-b.ensures.same)
+
+
+pub get_elem_below : (xs : List ℕ) (k x : ℕ) → get_elem? xs k ≡ Some x → k < length xs
+get_elem_below [] k x e = grind e
+get_elem_below (y ∷ rest) zero x e = grind
+get_elem_below (y ∷ rest) (suc k) x e = grind (get_elem_below rest k x (grind e))
+
+pub get_elem_end : (xs : List ℕ) → get_elem? xs (length xs) ≡ None
+get_elem_end [] = refl
+get_elem_end (y ∷ rest) = grind (get_elem_end rest)
+
+-- An ASCII byte starts a character, and so does the end.
+pub ascii_boundary : (xs : List ℕ) (k x : ℕ) → get_elem? xs k ≡ Some x → x < 128 → IsBoundary xs k
+ascii_boundary xs k x e small =
+  (grind (get_elem_below xs k x e), λ byte _ e2. let same : byte ≡ x = grind (e, e2) in grind (same, small))
+
+pub end_boundary : (xs : List ℕ) → IsBoundary xs (length xs)
+end_boundary xs = (grind, λ byte _ e. grind (e, get_elem_end xs))
+
+-- The query starts at a `?` or at the end: a boundary either way.
+pub query_boundary : (loc : List ℕ) (found : Option ℕ) (q : ℕ)
+    → ((k : ℕ) → found ≡ Some k → get_elem? loc k ≡ Some 63)
+    → ((k : ℕ) → found ≡ Some k → q ≡ k) → (found ≡ None → q ≡ length loc)
+    → IsBoundary loc q
+query_boundary loc (Some k) q at is _ = subst (λ p. IsBoundary loc p) (sym (is k refl)) (ascii_boundary loc k 63 (at k refl) grind)
+query_boundary loc None q _ _ none = subst (λ p. IsBoundary loc p) (sym (none refl)) (end_boundary loc)
+
+pub resolve_location-index-path-requires {𝓁} : resolve_location-index-path-requires-goal {𝓁}
+resolve_location-index-path-requires known =
+  let loc = known.args.location.now in
+  let same : known.as_bytes-2.result.now ≡ loc = known.as_bytes-2.ensures.same in
+  query_boundary loc known.first_byte.result known.match-first_byte.q
+    (λ k e. subst (λ l. get_elem? l k ≡ Some 63) same (known.first_byte.ensures.found k e))
+    (λ k e. elim known.match-first_byte.branch [
+        | inl way ↦ grind (way.q-is, way.in-Some.is, e)
+        | inr way ↦ grind (way.in-None.is, e) ])
+    (λ e. elim known.match-first_byte.branch [
+        | inl way ↦ grind (way.in-Some.is, e)
+        | inr way ↦ grind (way.q-is, way.len-q.ensures.value) ])
+
+pub resolve_location-index-requires {𝓁} : resolve_location-index-requires-goal {𝓁}
+resolve_location-index-requires known =
+  let loc = known.args.location.now in
+  let same : known.as_bytes-2.result.now ≡ loc = known.as_bytes-2.ensures.same in
+  query_boundary loc known.first_byte.result known.match-first_byte.q
+    (λ k e. subst (λ l. get_elem? l k ≡ Some 63) same (known.first_byte.ensures.found k e))
+    (λ k e. elim known.match-first_byte.branch [
+        | inl way ↦ grind (way.q-is, way.in-Some.is, e)
+        | inr way ↦ grind (way.in-None.is, e) ])
+    (λ e. elim known.match-first_byte.branch [
+        | inl way ↦ grind (way.in-Some.is, e)
+        | inr way ↦ grind (way.q-is, way.len-q.ensures.value) ])

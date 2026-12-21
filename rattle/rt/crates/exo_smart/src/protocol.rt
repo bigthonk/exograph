@@ -59,6 +59,11 @@ fn protocol(why: &str) -> FetchError {
 }
 
 #[total]
+fn unsupported(why: &str) -> FetchError {
+    FetchError::Unsupported(why.to_string())
+}
+
+#[total]
 fn too_large(why: &str) -> FetchError {
     FetchError::TooLarge(why.to_string())
 }
@@ -123,6 +128,7 @@ fn capability(line: &str, caps: &mut Capabilities, ls_refs: &mut bool, fetch: &m
 
 /// Reads the advertisement of `GET info/refs?service=git-upload-pack`: the optional
 /// `# service=` line and flush (smart HTTP), then `version 2` and the capabilities.
+#[total]
 pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError> {
     let mut r = PktReader::new(body);
     let mut first = r.expect()?;
@@ -133,8 +139,9 @@ pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError>
         }
     }
     if service {
-        if r.expect()? != Pkt::Flush {
-            return Err(protocol("no flush after the service line"));
+        match r.expect()? {
+            Pkt::Flush => {}
+            _ => return Err(protocol("no flush after the service line")),
         }
         first = r.expect()?;
     }
@@ -143,15 +150,16 @@ pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError>
         _ => return Err(protocol("an empty advertisement")),
     };
     if !version_2 {
-        return Err(FetchError::Unsupported(
-            "the server does not speak git protocol version 2".to_string(),
-        ));
+        return Err(unsupported("the server does not speak git protocol version 2"));
     }
-    let mut caps = Capabilities::default();
+    let mut caps = Capabilities {
+        unborn: false,
+        object_format: false,
+    };
     let mut ls_refs = false;
     let mut fetch = false;
     let mut lines: usize = 0;
-    loop {
+    'lines: loop {
         let d = match r.expect()? {
             Pkt::Flush => break,
             Pkt::Data(d) => d,
@@ -165,9 +173,7 @@ pub fn capabilities<R: Read + Drop>(body: R) -> Result<Capabilities, FetchError>
         capability(line, &mut caps, &mut ls_refs, &mut fetch)?;
     }
     if !ls_refs || !fetch {
-        return Err(FetchError::Unsupported(
-            "the server does not offer ls-refs and fetch".to_string(),
-        ));
+        return Err(unsupported("the server does not offer ls-refs and fetch"));
     }
     Ok(caps)
 }
@@ -283,11 +289,13 @@ fn ref_line(line: &str) -> Result<(RemoteRef, usize), FetchError>
 }
 
 /// Reads an `ls-refs` response: one line per ref, then a flush.
+#[total]
 pub fn ls_refs_response<R: Read + Drop>(body: R) -> Result<Vec<RemoteRef>, FetchError> {
     ls_refs_response_within(body, MAX_REFS, MAX_REFS_BYTES)
 }
 
 /// `ls_refs_response` with other limits, for tests.
+#[total]
 pub fn ls_refs_response_within<R: Read + Drop>(
     body: R,
     max_refs: usize,
@@ -369,6 +377,7 @@ fn step_error(e: StepError, line: &[u8], limit: u64) -> FetchError {
 /// Reads a `fetch` response and writes the pack it carries to `sink`, at most `limit`
 /// bytes. Sections before the packfile are read past; band 2 (progress) is dropped;
 /// band 3 is the server's error. Returns the pack's length.
+#[total]
 pub fn fetch_response<R: Read + Drop, W: Write>(
     body: R,
     sink: &mut W,
@@ -384,9 +393,12 @@ pub fn fetch_response<R: Read + Drop, W: Write>(
 {
     let mut r = PktReader::new(body);
     let mut other_lines: usize = 0;
+    // Sections read, at most `other_lines`: the measure of the loop below.
+    let mut sections: usize = 0;
     // Sections up to `packfile`, each ended by a delimiter.
     'sections: loop {
         other_lines += 1;
+        sections += 1;
         let header = match r.expect()? {
             Pkt::Data(d) => d,
             _ => return Err(protocol("a fetch response without a packfile")),

@@ -1,0 +1,53 @@
+-- RFC 3986, section 5.2.4 (remove_dot_segments), as src/lib.rt's `remove_dot_segments`
+-- does it.
+--
+-- For a path that starts with `/` the input buffer always starts with `/` too, so of
+-- the RFC's steps only B (`/./` and `/.`), C (`/../` and `/..`) and E (move the first
+-- segment, with its `/`) apply. Here the input is read one byte at a time: `seg` is the
+-- segment being read, with its `/`, and a `/` after it, or the end of the input, says
+-- which step takes it.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Rattle.core.specs.Traits.Cmp use text_eq
+from Rattle.exo_smart_rt.specs.Url use has_byte
+from native.List use drop, length, take
+from RattleGenerated.Prelude use List, [], cond, eqb, ◌++◌, ◌∷◌
+
+-- The first `k` bytes of the output buffer, with the last `/` among them and what
+-- follows it removed; nothing if they hold no `/`.
+abbrev pub cut_from : List ℕ → ℕ → List ℕ
+cut_from _ zero = []
+cut_from out (suc k) = cond (has_byte 47 (take 1 (drop k out))) (take k out) (cut_from out k)
+
+-- Steps C's "removing the last segment and its preceding "/" (if any) from the output
+-- buffer".
+abbrev pub drop_segment : List ℕ → List ℕ
+drop_segment out = cut_from out (length out)
+
+-- A segment that another `/` follows: B drops `/.`, C drops `/..` and the output's
+-- last segment, and E moves any other.
+abbrev pub close : List ℕ → List ℕ → List ℕ
+close out seg =
+    cond (text_eq seg [ 47, 46 ]) out
+      (cond (text_eq seg [ 47, 46, 46 ]) (drop_segment out) (out ++ seg))
+
+-- The last segment: B and C leave a `/` in place of `/.` and `/..`, which E then moves.
+abbrev pub finish : List ℕ → List ℕ → List ℕ
+finish out seg =
+    cond (text_eq seg [ 47, 46 ]) (out ++ [ 47 ])
+      (cond (text_eq seg [ 47, 46, 46 ]) (drop_segment out ++ [ 47 ]) (out ++ seg))
+
+-- The rest of the input, read with `out` the output buffer and `seg` the segment so far.
+abbrev pub dots : List ℕ → List ℕ → List ℕ → List ℕ
+dots out seg [] = finish out seg
+dots out seg (c ∷ rest) = cond (eqb c 47) (dots (close out seg) [ 47 ] rest) (dots out (seg ++ [ c ]) rest)
+
+-- What follows the first `/`.
+abbrev pub after_slash : List ℕ → List ℕ
+after_slash [] = []
+after_slash (c ∷ rest) = cond (eqb c 47) rest (after_slash rest)
+
+-- The path with its dot segments removed. Bytes before the first `/` are not a
+-- segment and are dropped; a path with no `/` is `/`.
+abbrev pub remove_dots : List ℕ → List ℕ
+remove_dots path = cond (has_byte 47 path) (dots [] [ 47 ] (after_slash path)) [ 47 ]

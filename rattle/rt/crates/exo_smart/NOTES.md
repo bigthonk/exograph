@@ -5,8 +5,10 @@ protocol, version 2, as a client. The folder is `exo_smart` and the crate and Ba
 target are `exo_smart_rt`, so the differential tests can link the Rust-dialect twin
 beside it. `//rt/crates/exo_smart` is an alias of `:exo_smart_rt`.
 
-TLS, the trust store and the host check come from `//rust/crates/exo_tls` (and the
-`exo_trust` it re-exports), the twin's own dependency.
+TLS, the trust store and the host check come from the native `//rt/crates/exo_tls`
+(`exo_tls_rt`, with `exo_trust_rt` re-exported as `exo_tls_rt::exo_trust`). The twin
+keeps the Rust-dialect `//rust/crates/exo_tls`, which the differential tests link to
+build the twin's `NetConnector`.
 
 Every source file is plain Rattle except the tests (`tests.rt`, `differential.rt`,
 `vectors.rt`), which are in the Rust dialect as the twin's are. So every `+`, `-`,
@@ -15,9 +17,9 @@ index, slice and cast in the library is proved in range, not checked at run time
 ## Proved
 
 `bazel build //rt/crates/exo_smart:exo_smart_rt` proves the contracts. No
-`proved = False`, no `unproved`, no axioms. Every function that reads no stream and
-calls no Rust-dialect crate is `#[total]`; the stream readers and the `exo_tls` callers
-are listed under open goals.
+`proved = False`, no `unproved`, no axioms. Every function is `#[total]` but the ones
+that use the network, the clock or `TlsError`'s formatting (listed under open goals),
+the stream readers included.
 
 **pkt-lines (`src/pktline.rt`, specs in `specs/Pkt.antt` and `specs/Build.antt`).**
 
@@ -62,10 +64,12 @@ are listed under open goals.
   ends with exactly those bytes appended; for a generic stream whose members are the
   default `⊤` it names no bytes (see Library gaps).
 
-**URLs (`src/url.rt`, `src/lib.rt`; `specs/Url.antt`).**
+**URLs (`src/url.rt`, `src/lib.rt`; `specs/Url.antt`, `specs/Dots.antt`,
+`specs/Location.antt`).**
 
-- `parse_url_parts` is `#[total]` and is all of `parse_url` but `exo_trust`'s host
-  check. An accepted URL is `https` only when the text starts with `https://` and
+- `parse_url` is `#[total]`: `parse_url_parts`, then `exo_trust_rt`'s total
+  `parse_host` on the host. `parse_url_parts` is `#[total]` and is all of `parse_url`
+  but that host check. An accepted URL is `https` only when the text starts with `https://` and
   `http` only when it starts with `http://`, ASCII case aside (`SchemeOf`); its host is
   not empty and is in lower case (`lowercase host ≡ host`); its port is not 0; its path
   is `/` and at least one more byte whose last character is not `/` (`RepoPath`).
@@ -77,11 +81,30 @@ are listed under open goals.
   read the user's name or the password, so no message built from it can show them.
   `host_header` equals `host_header_of` and `host_text` equals `host_text_of` (an
   address with a colon in brackets). `push_decimal` writes `of_natural`.
+- `redact` equals `redacted_of`: with no `@` after the scheme, the URL as it is; with
+  a scheme, the scheme, `://***` and the rest from the last `@` on, so nothing between
+  `://` and the last `@` (a user, a token, a password, with or without `/`) is in the
+  result; without a scheme (`user@host:path`), the user before any `:`, `:***` for the
+  password, and the rest from the last `@`. The positions are the specs `scheme_at`
+  (first `://`), `last_of` and `first_of`, which the byte scans `scheme_end`,
+  `last_byte` and `first_byte` equal.
+- `remove_dot_segments` equals `remove_dots`, RFC 3986 section 5.2.4 (`specs/Dots.antt`):
+  for a path that starts with `/` only steps B, C and E apply, and the spec reads the
+  path a byte at a time, each `/` or the end closing a segment (`/.` dropped, `/..`
+  dropping the output's last segment and its `/`, any other moved), `/.` and `/..` at
+  the end leaving a `/`. Text before the first `/` is dropped, and a path with no `/`
+  is `/`, as in the twin.
+- `resolve_location` equals `resolved_of`: an absolute URL (`is_absolute`: a `://`
+  before any other `/`) as it is; a network path (`//...`) after `https:` or `http:`;
+  otherwise the scheme, `//`, `host_header_of`, the path before the first `?` (as it is
+  if it starts with `/`, else after `<repo>/info/`) through `remove_dots`, and the
+  query from its `?` on.
 - `carry_credentials` (the credential rules of a redirect) is `#[total]`: the URL it
   returns is the target's scheme, host, port and path; it never goes from https to
   http; and on a host other than the first it has neither user nor password.
-  `redirect_target` carries `never_down` and `same_host`. `redirect_base` gives a base
-  that, with `/info/refs?service=git-upload-pack` after it, is the resolved Location.
+  `redirect_target` is `#[total]` and carries `never_down` and `same_host`.
+  `redirect_base` gives a base that, with `/info/refs?service=git-upload-pack` after
+  it, is the resolved Location.
 
 **Side band (`src/sideband.rt`).**
 
@@ -89,12 +112,15 @@ are listed under open goals.
 - `Demux::step` is `#[total]`, with each case in both directions (`Write` only for a
   band-1 payload, counted exactly and within the limit; `Skip`, `OverLimit`,
   `Unbanded`, `TooManyLines`, `ServerError` and `Unknown` exactly where gitprotocol-v2
-  puts them).
+  puts them). Each step that succeeds counts one more line without pack data or
+  writes more of the pack (`moves`), and never takes the line count past its bound
+  (`stays_low`), which is the measure of `fetch_response`'s pack loop.
 - `demux` (the steps over lines in memory) is `#[total]`; when it succeeds its result
   is exactly `pack_of lines`, at most the limit long.
 
-**The sink of `fetch_response` (`specs/Sink.antt`).** `fetch_response` streams as the
-twin does, a `write_all` per band-1 line. When it returns `Ok(n)`, `sink` states
+**The sink of `fetch_response` (`specs/Sink.antt`).** `fetch_response` streams, a
+`write_all` per band-1 line with a payload (the twin also writes empty ones; see the
+differences). When it returns `Ok(n)`, `sink` states
 `Wrote W-Write.write_all_gives sink.old chunks sink.new` and
 `length (concat_all chunks) ≡ n`: the sink went from its first value to its last
 through one successful `write_all` per chunk, in order, and the count returned is the
@@ -105,28 +131,37 @@ Like `sent`, this is only as strong as the stream's own `write_all_gives`. For a
 a generic sink whose `write_all_gives` is the default `⊤`, `Wrote` can be built
 without any write, and the clause names neither the bytes nor what `n` counts.
 
+**The stream readers are total.** `PktReader::fill`, `next` and `expect`,
+`read_response`, `Body`'s `raw`, `raw_byte`, `line`, `next_chunk` and `read`,
+`capabilities`, `ls_refs_response(_within)` and `fetch_response` are `#[total]`. Each
+loop has a measure: a read either adds to a bounded buffer (the line, the head, the
+pack), ends the call, or is one of at most `MAX_INTERRUPTS` (2^20) interrupted reads in
+that retry loop (one `fill`, one first byte, one head, one byte of a chunk line); the
+line loops are bounded by `MAX_CAPABILITIES`, `max_refs`, `MAX_OTHER_LINES`,
+`MAX_TRAILERS` and the pack limit. As for any generic function,
+this holds as long as the stream's own `read` returns (THREAT_MODEL_DETAILS: a generic
+`#[total]` holds only if its bounds' methods do).
+
 **Pure parts of the stream readers, total.** `parse_head` (status 100 to 599, at most
 128 headers, framing), `header_line`, `chunk_size`, `ref_line` (a listed name is 1 to
 4096 bytes), `capability`, `status_code`, `decimal`, `find`, `is_oid`, `is_prefix`,
-`is_listable_name`, `has_word`, `is_media_type`, `resolve_location`,
-`remove_dot_segments`, `status_error`, `step_error`, `redact` and the other small
-helpers.
+`is_listable_name`, `has_word`, `is_media_type`, `status_error`, `step_error` and the
+other small helpers.
 
 Memory safety and freedom from overflow of the whole crate, the tests included.
 
 **Planted bugs.** Each of these, made one at a time in a scratch copy, fails the proof:
 the sink written with the band byte (`&data[..]`), `Connection: keep` in the request
 head, a password pushed into `display`, a length byte of the kept head overwritten,
-`h * 15 + l` in `percent_decode`, `no-progres` in the fetch request, and a password
-left on a URL redirected to another host.
+`h * 15 + l` in `percent_decode`, `no-progres` in the fetch request, a password left on
+a URL redirected to another host; and, for this round, `/.` moved instead of dropped,
+`drop_segment` keeping the `/`, `/..` at the end leaving no `/`, `/info` for `/info/`,
+`redact` writing the userinfo after `://`, or the whole userinfo without a scheme, or
+cutting at the first `@`, `is_absolute` not stopping at the first `/`, and `fill` not
+counting its interrupted reads (no measure).
 
 ## Open goals
 
-- Totality of the stream code: `PktReader::fill`, `next` and `expect`,
-  `read_response`, `Body`'s reads, `capabilities`, `ls_refs_response(_within)` and
-  `fetch_response`. They loop on `Interrupted` (as the twin does), so they end only if
-  the stream does. They are proved safe and bounded, and their parsing is in the total
-  functions above.
 - That `PktReader` reads its stream's bytes. A generic `Read` has the default
   `read_gives` (`λ _ _ _ _ _. ⊤`), so no contract can name the bytes it gave; the
   framing above is about the bytes the reader kept. A test checks that the reader and
@@ -137,15 +172,26 @@ left on a URL redirected to another host.
 - That the chunks `fetch_response` writes are `pack_of` of the packfile lines. The
   lines come from the stream, which no clause can name (see above); `demux` proves the
   same steps give `pack_of`, and tests compare the sink with `demux` and the twin.
-- `redact`, `resolve_location` and `remove_dot_segments` are total with no functional
-  contract (`resolve_location` only keeps a non-empty Location non-empty); the
-  differential tests cover them (57 URLs, 4 origins × 28 locations × 5 codes).
-- Totality of `parse_url`, `redirect_target`, `Remote` and `NetConnector`. They call
-  `exo_tls`, a crate whose root is a `.rs` file, so they are `#[unconfined]`;
-  `parse_url` only for `exo_trust::parse_host`. The `exo_tls` dependency is left as it
-  is while the tls follow-up is in flight.
-- `FetchError`'s `Debug` and `Display` are written out and `#[unconfined]`, because
-  `TlsError`'s formatting is in the Rust-dialect `exo_tls`.
+- `#[unconfined]`, now only for the network, the clock and formatting:
+  - `NetConnector::connect`, `NetStream`'s and `Timed`'s `Read` and `Write`,
+    `Deadline::left`: sockets, `SystemTime::now`, and `exo_tls_rt`'s
+    `TlsStream::connect` and its `Read`/`Write`, which are `#[unconfined]` there (they
+    read `/dev/urandom` and the clock).
+  - `Connector::connect` is declared `#[unconfined]` so that `NetConnector` can
+    implement it, and so `Remote::open`, `ls_refs`, `fetch`, `post` and `get`, which
+    call it, are too. `Remote::url` and `capabilities` are total.
+  - `FetchError`'s `Debug` and `Display`, because `exo_tls_rt` formats a `TlsError`
+    in unconfined code.
+- `redact`, `remove_dot_segments` and `resolve_location` now have functional
+  contracts. What `redact` hides follows from `redacted_of`, not from a separate
+  clause: with a scheme, nothing between `://` and the last `@`; without one, the
+  password after the login's `:` (the login itself, an ssh user, stays).
+- `capabilities` and `ls_refs_response(_within)` are total, but say only what their
+  clauses say (`ls_refs_response_within`: at most `max_refs` refs). Their lines go
+  through `capability` and `ref_line`, which are total but also say little: once set,
+  the `ls-refs` and `fetch` flags stay set (`fetch_kept`, `ls_refs_kept`), and an
+  accepted ref name is 1 to 4096 bytes (`named`). The parse itself is covered by the
+  differential tests.
 
 ## Differences from the twin
 
@@ -161,6 +207,18 @@ None on any input the differential tests found. By design:
   `is_oid` first.
 - A `Read` that claims more bytes than it was lent is an error here, where the twin
   panics on the slice.
+- An empty band-1 payload (a packfile line of just `\x01`) is a `Skip` here, so the
+  sink sees no `write_all` of zero bytes, where the twin calls `write_all(&[])`. The
+  sink's bytes and the count are the same.
+- A read that fails with `ErrorKind::Interrupted` is retried at most `MAX_INTERRUPTS`
+  (2^20) times in one retry loop (one `fill`, one first byte, one response head, one
+  byte of a chunk line); the next is returned as `FetchError::Io` (or the `io::Error`). The twin
+  retries for ever. The bound is what makes the readers total.
+- `remove_dot_segments`, `resolve_location` and `redact` scan bytes (`/`, `?`, `://`,
+  the last `@`, the first `:`) where the twin uses `split`, `find`, `split_once` and
+  `rsplit_once`. A seeded test (20,000 generated texts of `/`, `.`, `..`, `:`, `//`,
+  `://`, `@`, `?`, `é` and letters) finds them equal to the twin's `redact` and to
+  copies of its private `remove_dot_segments` and `resolve_location`.
 - `parse_url` checks the host with `exo_trust::parse_host` after lowering it, where the
   twin checks it as written. `parse_host` ignores ASCII case (DNS names, IPv4 digits,
   IPv6 hex digits), so both accept the same hosts.
@@ -175,6 +233,10 @@ unchanged apart from `#[unconfined]` (the recorded session replayed in whole, 7-
 1-byte reads, every refusal, the bounds at their edges, and `NetConnector` against
 loopback servers), plus:
 
+- `interrupted_reads_are_retried_up_to_a_bound`: a stream interrupted before every
+  read gives the same lines and body, and one that is always interrupted ends with
+  `Interrupted` (pkt-lines and an HTTP response);
+- `locations_and_redaction_agree_on_generated_text` (above);
 - `pkt_heads_decode_as_the_spec_says`, `split_pkt_agrees_with_the_reader` and
   `demux_gives_the_band_1_payloads_as_fetch_response_writes_them`, for the contracts'
   functions;
@@ -194,8 +256,9 @@ loopback servers), plus:
 
 ## Size
 
-The library is about 2,560 lines (contracts and comments included), with 420 lines of
-specs and 490 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. As the twin's notes say, the clean
+The library is about 2,770 lines (contracts and comments included), with 580 lines of
+specs and 785 of proofs, over the thousand-line guide in `rattle/CONVENTIONS.md`. The
+tests are 2,320 lines. As the twin's notes say, the clean
 split is to move the HTTP client and URLs (`http.rt`, `url.rt`) into a crate of their
 own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
 
@@ -205,17 +268,23 @@ own; `pktline.rt`, `sideband.rt` and `protocol.rt` would stay.
   contract over a generic stream can only state calls (as `sink` and `sent` do), not
   bytes. `std::io::Cursor` and `Vec<u8>` give them; a caller with such a stream gets
   bytes from `sent` and `sink` directly.
-- `Read::read` has no contract that bounds the count it returns, so each read is
-  checked against the room lent.
+- `Read::read` has no contract that bounds the count it returns, so each read whose
+  count is used (`fill`, `read_response`, `Body::raw`) is checked against the room
+  lent. The first-byte read of `PktReader::next` only asks for a count above 0, as the
+  twin does; the byte is in `head[0]` whatever the count.
 - `SystemTime::now` is `#[unconfined]` (`library/std/src/time/system.rt`), so the
   `Read` and `Write` impls of the timed TCP stream are `#[unconfined]`.
+- `exo_tls_rt`'s `TlsStream::connect`, `Read`/`Write` and `TlsError` formatting are
+  `#[unconfined]` (another stream's crate).
+- `Read::read` is not marked `#[total]` in std, so the readers' totality is relative to
+  their stream's `read` returning.
 - The generic readers' invariants must take `string-String-read-Hidden`
   (`Rattle.std.contracts`), because they format strings.
 
 ## Public API
 
 As the twin's, plus the proved core: `pub mod pktline` (`decode_head`, `split_pkt`,
-`hex_digit`, `PktReader`, `pkt`, `pkt_line`, `text`) and `pub mod sideband` (`band_of`,
+`hex_digit`, `PktReader`, `pkt`, `pkt_line`, `text`, `MAX_INTERRUPTS`) and `pub mod sideband` (`band_of`,
 `Demux`, `demux`), and the protocol functions `capabilities`, `ls_refs_request`,
 `ls_refs_response`, `ls_refs_response_within`, `fetch_request`, `fetch_response`,
 `is_prefix`, `MAX_PREFIX` and `base64`.
@@ -229,3 +298,8 @@ pub struct NetConnector { store, timeout, limit }
 pub struct Remote<C>;  // open(connector, url), url(), capabilities(), ls_refs, fetch
 pub enum FetchError { Url, Unsupported, Io, Tls, Http { status, message }, Protocol, Remote, TooLarge }
 ```
+
+The names and signatures are unchanged from the first two rounds; `FetchError::Tls`
+holds `exo_tls_rt::TlsError` and `NetConnector::store` is
+`exo_tls_rt::exo_trust::TrustStore` (`exo_trust_rt`'s), the native crates' types under
+the twin's names.

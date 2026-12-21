@@ -3,15 +3,19 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Rattle.exo_smart_rt.crate.given use
     sideband-demux-given, http-base64-given, http-find-given, url-parse_port-given,
-    url-percent_decode-given, url-has_byte-given, http-chunk_size-given, http-parse_head-given, pktline-impl-PktReader-R-next-given,
+    url-percent_decode-given, url-has_byte-given, http-chunk_size-given, http-parse_head-given, pktline-impl-PktReader-R-next-given, pktline-impl-PktReader-R-fill-given,
     http-impl-Response-R-header-given, protocol-ls_refs_request-given,
     protocol-fetch_request-given, protocol-ls_refs_response_within-given,
-    protocol-fetch_response-given
+    protocol-fetch_response-given, http-read_response-given, http-impl-Body-R-raw_byte-given,
+    http-impl-Body-R-line-given, http-impl-Read-for-Body-R-read-given, protocol-capabilities-given,
+    remove_dot_segments-given, drop_segment-given, url-first_byte-given, url-last_byte-given,
+    url-scheme_end-given, url-is_absolute-given
 from Rattle.exo_smart_rt.specs use
     pack_of, prefix_lines, want_lines, have_lines, bytes_of, ls_refs_head, fetch_head,
-    Wrote, concat_all, has_byte, base64_of, after_decoded, percent_decoded
+    Wrote, concat_all, has_byte, base64_of, after_decoded, percent_decoded,
+    dots, remove_dots, after_slash, cut_from, first_of, last_from, offset, scheme_at, is_absolute
 from Rattle.std.contracts use string-String-read-Hidden
-from RattleGenerated.Prelude use List, drop, length, eqb, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
+from RattleGenerated.Prelude use List, drop, take, length, eqb, ℕ, ⊤, ◌++◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌≡◌, ◌∷◌, []
 
 -- The pack so far, and what the lines left will add, is the whole pack.
 abbrev pub sideband-demux {𝓁} : sideband-demux-given {𝓁, _}
@@ -77,7 +81,17 @@ url-percent_decode = record {
 -- The first byte's read is retried only while it is interrupted.
 abbrev pub pktline-impl-PktReader-R-next {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → pktline-impl-PktReader-R-next-given {𝓁, _} generics
 pktline-impl-PktReader-R-next _ = record {
-  loop-self = λ now. ⊤;
+  first = λ now. now.interrupts ≤ 1048576;
+  first-measure = λ now. 1048576 - now.interrupts;
+}
+
+-- `buf` keeps its length; each read fills more of it or is one more interruption.
+abbrev pub pktline-impl-PktReader-R-fill {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → pktline-impl-PktReader-R-fill-given {𝓁, _} generics
+pktline-impl-PktReader-R-fill _ = record {
+  bytes = λ now.
+      (now.got ≤ length now.buf.old) × (length now.buf.old ≡ length now.args.buf.old)
+      × (now.interrupts ≤ 1048576);
+  bytes-measure = λ now. (length now.buf - now.got) + (1048576 - now.interrupts);
 }
 
 -- What is left of the headers is no longer than the headers.
@@ -110,17 +124,115 @@ protocol-fetch_request = record {
 abbrev pub protocol-ls_refs_response_within {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-ls_refs_response_within-given {𝓁, _} generics
 protocol-ls_refs_response_within _ = record {
   loop-r = λ now. length now.refs ≤ now.args.max_refs;
+  loop-r-measure = λ now. now.args.max_refs - length now.refs;
 }
 
 -- Lines without pack data stay within the bound, and the pack within its limit.
 abbrev pub protocol-fetch_response {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-fetch_response-given {𝓁, _} generics
 protocol-fetch_response generics = record {
-  sections = λ now. now.other_lines ≤ 1000000;
-  section = λ now. now.other_lines ≤ 1000001;
+  sections = λ now. (now.other_lines ≤ 1000000) × (now.sections ≤ now.other_lines);
+  sections-measure = λ now. 1000001 - now.sections;
+  section = λ now. (now.other_lines ≤ 1000001) × (now.sections ≤ now.other_lines);
+  section-measure = λ now. 1000001 - now.other_lines;
   pack = λ now.
       (now.demux.written ≤ now.args.limit)
       × (now.demux.limit ≡ now.args.limit)
       × ((chunks : List (List ℕ))
           × Wrote generics.W-Write.write_all_gives now.args.sink.old chunks now.sink.old
-          × (length (concat_all chunks) ≡ now.demux.written));
+          × (length (concat_all chunks) ≡ now.demux.written))
+      × (now.demux.other_lines ≤ 1000001);
+  pack-measure = λ now. (1000001 - now.demux.other_lines) + (now.args.limit - now.demux.written);
+}
+
+-- The head read so far is bounded, and so are the interrupted reads.
+abbrev pub http-read_response {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → http-read_response-given {𝓁, _} generics
+http-read_response _ = record {
+  head = λ now.
+      (length now.chunk ≡ 4096) × (length now.buffer ≤ 65536 + 4096) × (now.interrupts ≤ 1048576);
+  head-measure = λ now. (65537 - length now.buffer) + (1048576 - now.interrupts);
+}
+
+abbrev pub http-impl-Body-R-raw_byte {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → http-impl-Body-R-raw_byte-given {𝓁, _} generics
+http-impl-Body-R-raw_byte _ = record {
+  byte = λ now. (length now.b ≡ 1) × (now.interrupts ≤ 1048576);
+  byte-measure = λ now. 1048576 - now.interrupts;
+}
+
+-- A chunk line is at most its bound and a CR long.
+abbrev pub http-impl-Body-R-line {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → http-impl-Body-R-line-given {𝓁, _} generics
+http-impl-Body-R-line _ = record {
+  bytes = λ now. length now.out ≤ 4097;
+  bytes-measure = λ now. 4098 - length now.out;
+}
+
+abbrev pub http-impl-Read-for-Body-R-read {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → http-impl-Read-for-Body-R-read-given {𝓁, _} generics
+http-impl-Read-for-Body-R-read _ = record {
+  trailers = λ now. now.trailers ≤ 128;
+  trailers-measure = λ now. 128 - now.trailers;
+}
+
+abbrev pub protocol-capabilities {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ → (generics : _) → protocol-capabilities-given {𝓁, _} generics
+protocol-capabilities _ = record {
+  lines = λ now. now.lines ≤ 1000;
+  lines-measure = λ now. 1000 - now.lines;
+}
+
+-- No `/` before `i`; the segment being read starts at `i`, and with the bytes from `j`
+-- on, it gives the RFC's output.
+abbrev pub remove_dot_segments {𝓁} : remove_dot_segments-given {𝓁, _}
+remove_dot_segments = record {
+  start = λ now.
+      (now.i ≤ length now.b.now)
+      × (has_byte 47 (drop now.i now.b.now) ≡ has_byte 47 now.b.now)
+      × (after_slash (drop now.i now.b.now) ≡ after_slash now.b.now);
+  start-measure = λ now. length now.b - now.i;
+  bytes = λ now.
+      (now.i < now.j) × (now.j ≤ length now.b.now)
+      × (take 1 (drop now.i now.b.now) ≡ [ 47 ])
+      × (dots now.out (drop now.i (take now.j now.b.now)) (drop now.j now.b.now)
+          ≡ remove_dots now.args.path.now);
+  bytes-measure = λ now. length now.b - now.j;
+}
+
+-- `out` is not changed until the loop ends, and its last `/` is at or before `k`.
+abbrev pub drop_segment {𝓁} : drop_segment-given {𝓁, _}
+drop_segment = record {
+  back = λ now.
+      (now.k ≤ length now.out.old) × (now.out.old ≡ now.args.out.old)
+      × (cut_from now.out.old now.k ≡ cut_from now.out.old (length now.out.old));
+  back-measure = λ now. now.k;
+}
+
+-- A first `x` in the bytes left is the first in all of them.
+abbrev pub url-first_byte {𝓁} : url-first_byte-given {𝓁, _}
+url-first_byte = record {
+  bytes = λ now.
+      (now.i ≤ length now.b.now)
+      × (first_of now.x now.b.now ≡ offset now.i (first_of now.x (drop now.i now.b.now)));
+  bytes-measure = λ now. length now.b - now.i;
+}
+
+-- No `x` after the first `k` bytes.
+abbrev pub url-last_byte {𝓁} : url-last_byte-given {𝓁, _}
+url-last_byte = record {
+  back = λ now.
+      (now.k ≤ length now.b.now)
+      × (last_from now.x now.b.now now.k ≡ last_from now.x now.b.now (length now.b.now));
+  back-measure = λ now. now.k;
+}
+
+abbrev pub url-scheme_end {𝓁} : url-scheme_end-given {𝓁, _}
+url-scheme_end = record {
+  bytes = λ now.
+      (now.i ≤ length now.b.now)
+      × (scheme_at now.b.now ≡ offset now.i (scheme_at (drop now.i now.b.now)));
+  bytes-measure = λ now. length now.b - now.i;
+}
+
+-- No `/` and no `://` before `i`.
+abbrev pub url-is_absolute {𝓁} : url-is_absolute-given {𝓁, _}
+url-is_absolute = record {
+  bytes = λ now.
+      (now.i ≤ length now.b.now) × (is_absolute (drop now.i now.b.now) ≡ is_absolute now.b.now);
+  bytes-measure = λ now. length now.b - now.i;
 }

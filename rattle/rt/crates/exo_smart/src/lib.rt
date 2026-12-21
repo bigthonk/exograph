@@ -1,17 +1,21 @@
 //! exo_smart_rt: git's smart HTTP protocol, version 2, as a client (gitprotocol-http,
-//! gitprotocol-v2), in native Rattle. Same behaviour as `rattle/rust/crates/exo_smart`.
+//! gitprotocol-v2), in native Rattle. Same behaviour as `rattle/rust/crates/exo_smart`,
+//! but for the differences that NOTES.md lists.
 //!
 //! `Remote::open` reads a repository's capability advertisement (following up to five
 //! redirects, never from https to http), `ls_refs` lists its refs, and `fetch` streams a
 //! pack of the objects some refs reach into a writer. Connections go through a
-//! `Connector`: `NetConnector` opens TCP with timeouts and TLS with `exo_tls` against a
-//! trust store; tests replay recorded exchanges.
+//! `Connector`: `NetConnector` opens TCP with timeouts and TLS with `exo_tls_rt` against
+//! a trust store; tests replay recorded exchanges.
 //!
 //! The URL's user and password, if any, are sent as HTTP Basic credentials and never
 //! appear in messages.
 //!
-//! The pkt-line decoder (`pktline`) and the side-band demultiplexer (`sideband`) carry
-//! the contracts; `specs/Pkt.antt` says what they mean.
+//! Everything but the network, the clock and formatting a `TlsError` is `#[total]`, the
+//! readers included: their successful reads are bounded by the line, head and pack
+//! limits, and the interrupted reads of each retry loop (one `fill`, one first byte, one
+//! response head, one byte of a chunk line) by `pktline::MAX_INTERRUPTS`. NOTES.md
+//! lists which functions carry functional contracts and what they say.
 
 #![targets("x86_64-linux")]
 
@@ -27,9 +31,10 @@ pub use protocol::{
     fetch_response, is_oid, is_prefix, ls_refs_request, ls_refs_response, ls_refs_response_within,
 };
 pub use url::{Url, parse_url, redact};
+use url::{first_byte, is_absolute, two_slashes};
 
-use exo_tls::exo_trust::TrustStore;
-use exo_tls::{Config, TlsError, TlsStream};
+use exo_tls_rt::exo_trust::TrustStore;
+use exo_tls_rt::{Config, TlsError, TlsStream};
 use http::{Response, read_response, write_request};
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -62,7 +67,7 @@ pub enum FetchError {
     TooLarge(String),
 }
 
-// `TlsError` comes from the Rust-dialect `exo_tls`, whose formatting is unconfined, so
+// `exo_tls_rt` formats a `TlsError` in unconfined code (its `Display` and `Debug`), so
 // both impls are written out and marked so. They print what the twin's derive and
 // Display print.
 impl std::fmt::Debug for FetchError {
@@ -331,72 +336,131 @@ fn status_error(url: &Url, status: u16) -> FetchError {
 }
 
 /// `path` with its `.` and `..` segments resolved (RFC 3986, section 5.2.4). `path`
-/// starts with `/`; `..` above the root stays at the root.
+/// starts with `/`; `..` above the root stays at the root. `rfc` is the RFC's algorithm
+/// (`specs/Dots.antt`); text before the first `/` is dropped, and with no `/` the path
+/// is `/`.
 #[total]
 fn remove_dot_segments(path: &str) -> String
     ensures rooted { 0 < length result }
+    ensures rfc { result ≡ specs.remove_dots path.now }
 {
-    let mut kept: Vec<&str> = Vec::new();
-    let mut last_was_dot = false;
-    let mut first = true;
-    for segment in path.split('/') {
-        // The part before the leading `/` is not a segment.
-        if first {
-            first = false;
-            continue;
-        }
-        last_was_dot = segment == "." || segment == "..";
-        if segment == ".." {
-            kept.pop();
-        } else if segment != "." {
-            kept.push(segment);
-        }
+    let b = path.as_bytes();
+    // The part before the first `/` is not a segment.
+    let mut i: usize = 0;
+    'start: while i < b.len() && b[i] != b'/' {
+        i += 1;
     }
+    if i == b.len() {
+        return "/".to_string();
+    }
+    // `path[i..j]` is the segment being read, with its `/`.
     let mut out = String::new();
-    for segment in &kept {
-        out.push('/');
-        out.push_str(segment);
+    let mut j = i + 1;
+    'bytes: while j < b.len() {
+        if b[j] == b'/' {
+            close_segment(&mut out, &path[i..j]);
+            i = j;
+        }
+        j += 1;
     }
-    if last_was_dot || out.is_empty() {
-        out.push('/');
-    }
+    finish_segment(&mut out, &path[i..]);
     out
+}
+
+/// A segment (with its `/`) that another `/` follows: `/.` is dropped, `/..` drops the
+/// output's last segment, and any other is moved to the output.
+#[total]
+fn close_segment(out: &mut String, seg: &str)
+    ensures { out.new ≡ specs.close out.old seg.now }
+{
+    if seg == "/." {
+    } else if seg == "/.." {
+        drop_segment(out);
+    } else {
+        out.push_str(seg);
+    }
+}
+
+/// The last segment: as `close_segment`, but `/.` and `/..` leave a `/`.
+#[total]
+fn finish_segment(out: &mut String, seg: &str)
+    ensures { out.new ≡ specs.finish out.old seg.now }
+{
+    if seg == "/." {
+        out.push_str("/");
+    } else if seg == "/.." {
+        drop_segment(out);
+        out.push_str("/");
+    } else {
+        out.push_str(seg);
+    }
+}
+
+/// Cuts `out` at its last `/`, or empties it if it has none.
+#[total]
+fn drop_segment(out: &mut String)
+    ensures { out.new ≡ specs.drop_segment out.old }
+{
+    let mut k = out.len();
+    'back: while k > 0 {
+        if out.as_bytes()[k - 1] == b'/' {
+            out.truncate(k - 1);
+            return;
+        }
+        k -= 1;
+    }
+    out.clear();
 }
 
 /// A Location header resolved against the advertisement URL of `from` (RFC 3986,
 /// section 5.2, as curl does for git): an absolute URL as it is, `//host/...` with
 /// `from`'s scheme, `/path` on `from`'s server, and any other path relative to the
-/// directory of `<repo>/info/refs`.
+/// directory of `<repo>/info/refs`. `resolved` says so (`specs/Location.antt`).
 #[total]
 fn resolve_location(from: &Url, location: &str) -> String
     ensures nonempty { 0 < length location.now → 0 < length result }
+    ensures resolved {
+        result ≡ specs.resolved_of from.now.secure from.now.host from.now.port from.now.path location.now
+    }
 {
-    let scheme = if from.secure { "https:" } else { "http:" };
+    let mut out = String::new();
     // Absolute when `://` comes before the first `/`, or with no `/` at all.
-    let absolute = match location.split_once("://") {
-        Some((before, _)) => !before.contains('/'),
-        None => false,
-    };
-    if absolute {
-        return location.to_string();
+    if is_absolute(location) {
+        out.push_str(location);
+        return out;
     }
-    if location.starts_with("//") {
-        return format!("{scheme}{location}");
+    out.push_str(if from.secure { "https:" } else { "http:" });
+    if two_slashes(location.as_bytes(), 0) {
+        out.push_str(location);
+        return out;
     }
-    let (path, query) = match location.split_once('?') {
-        Some((p, q)) => (p, format!("?{q}")),
-        None => (location, String::new()),
+    let q = match first_byte(location.as_bytes(), b'?') {
+        Some(q) => q,
+        None => location.len(),
     };
-    let joined = if path.starts_with('/') {
-        path.to_string()
+    let path = &location[..q];
+    out.push_str("//");
+    out.push_str(&from.host_header());
+    let dotted = if starts_with_slash(path.as_bytes()) {
+        remove_dot_segments(path)
     } else {
-        format!("{}/info/{path}", from.path)
-    };
-    format!(
-        "{scheme}//{}{}{query}",
-        from.host_header(),
+        let mut joined = String::new();
+        joined.push_str(&from.path);
+        joined.push_str("/info/");
+        joined.push_str(path);
         remove_dot_segments(&joined)
-    )
+    };
+    out.push_str(&dotted);
+    out.push_str(&location[q..]);
+    out
+}
+
+/// Whether `b` starts with `/`.
+#[total]
+fn starts_with_slash(b: &[u8]) -> bool
+    ensures { result ≡ specs.has_byte 47 (take 1 b.now) }
+{
+    !b.is_empty() && b[0] == b'/'
 }
 
 /// The repository URL that a resolved Location names: it must end with
@@ -447,8 +511,7 @@ fn carry_credentials(from: &Url, to: Url) -> Result<Url, FetchError>
 }
 
 /// Where a redirect from the advertisement of `from` points: the new repository URL.
-/// Unconfined only through `parse_url`'s host check.
-#[unconfined]
+#[total]
 fn redirect_target(from: &Url, location: &str) -> Result<Url, FetchError>
     ensures never_down { (u : _) → result ≡ Ok u → from.now.secure ≡ true → u.secure ≡ true }
     ensures same_host {

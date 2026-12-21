@@ -3,7 +3,7 @@
 //! end of the connection.
 
 use crate::FetchError;
-use crate::pktline::hex_digit;
+use crate::pktline::{MAX_INTERRUPTS, hex_digit};
 use crate::url::{Url, push_decimal};
 use std::io::{ErrorKind, Read, Write};
 
@@ -267,10 +267,13 @@ fn status_code(code: &[u8]) -> Option<u16>
     Some(n)
 }
 
-/// Reads a response head, leaving the body to be read.
+/// Reads a response head, leaving the body to be read. Total: each read adds to the
+/// head, which is bounded, or is one of at most `MAX_INTERRUPTS` interrupted reads.
+#[total]
 pub fn read_response<R: Read + Drop>(mut inner: R) -> Result<Response<R>, FetchError> {
     let mut buffer: Vec<u8> = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
+    let mut interrupts: u32 = 0;
     let head_end = 'head: loop {
         if let Some(i) = find(&buffer, b"\r\n\r\n") {
             // The last read may have brought the end of a head already too long.
@@ -286,7 +289,8 @@ pub fn read_response<R: Read + Drop>(mut inner: R) -> Result<Response<R>, FetchE
             Ok(0) => return Err(bad("the connection ended in the head")),
             Ok(n) => n,
             Err(e) => {
-                if e.kind() == ErrorKind::Interrupted {
+                if e.kind() == ErrorKind::Interrupted && interrupts < MAX_INTERRUPTS {
+                    interrupts += 1;
                     continue;
                 }
                 return Err(FetchError::Io(e));
@@ -465,6 +469,7 @@ fn cut(why: &str) -> std::io::Error {
 impl<R: Read + Drop> Body<R> {
     /// Reads raw bytes: what was buffered, then the stream. Never claims more than `buf`
     /// holds.
+    #[total]
     fn raw(&mut self, buf: &mut [u8]) -> std::io::Result<usize>
         ensures { (n : ℕ) → result ≡ Ok n → n ≤ length buf.old }
     {
@@ -481,25 +486,29 @@ impl<R: Read + Drop> Body<R> {
         Ok(n)
     }
 
+    #[total]
     fn raw_byte(&mut self) -> std::io::Result<u8> {
         let mut b = [0u8; 1];
-        loop {
+        let mut interrupts: u32 = 0;
+        'byte: loop {
             match self.raw(&mut b) {
                 Ok(0) => return Err(cut("the connection ended in a chunked body")),
                 Ok(_) => return Ok(b[0]),
                 Err(e) => {
-                    if e.kind() != ErrorKind::Interrupted {
+                    if e.kind() != ErrorKind::Interrupted || interrupts >= MAX_INTERRUPTS {
                         return Err(e);
                     }
+                    interrupts += 1;
                 }
             }
         }
     }
 
     /// One CRLF-ended line of a chunked body, without the CRLF.
+    #[total]
     fn line(&mut self) -> std::io::Result<Vec<u8>> {
         let mut out: Vec<u8> = Vec::new();
-        loop {
+        'bytes: loop {
             let b = self.raw_byte()?;
             if b == b'\n' {
                 if out.last() == Some(&b'\r') {
@@ -517,6 +526,7 @@ impl<R: Read + Drop> Body<R> {
     }
 
     /// Reads the next chunk's size; 0 is the last chunk.
+    #[total]
     fn next_chunk(&mut self) -> std::io::Result<u64> {
         let line = self.line()?;
         chunk_size(&line)
@@ -562,6 +572,7 @@ fn chunk_size(line: &[u8]) -> std::io::Result<u64> {
 }
 
 impl<R: Read + Drop> Read for Body<R> {
+    #[total]
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);

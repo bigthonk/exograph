@@ -1,7 +1,8 @@
 //! Repository URLs: `https://` (and `http://`), with an optional user and password.
 //!
-//! Text is cut only by `split_once`, `rsplit_once`, `strip_prefix` and `get`, so no cut
-//! can fall inside a character.
+//! Text is cut by `split_once`, `rsplit_once`, `strip_prefix`, `trim_end_matches` and
+//! `get`, or, in `redact`, at an ASCII byte (`:`, `/`, `@`) that a byte scan found, or
+//! at the end. No cut can fall inside a character: each slice's boundary is proved.
 
 use crate::FetchError;
 use crate::pktline::hex_digit;
@@ -50,23 +51,127 @@ fn bad_url(url: &str, why: &str) -> FetchError {
 /// password, wherever a `/` falls, so that a password with a `/` in it (which no URL
 /// parser would take for one) is still hidden; a path with an `@` in it may lose a part,
 /// which only costs a message some detail.
+///
+/// `redacted` is that, as `specs/Location.antt`'s `redacted_of` says it.
 #[total]
-pub fn redact(url: &str) -> String {
-    let (scheme, rest) = match url.split_once("://") {
-        Some((s, r)) => (Some(s), r),
-        None => (None, url),
+pub fn redact(url: &str) -> String
+    ensures redacted { result ≡ specs.redacted_of url.now }
+{
+    let scheme = scheme_end(url);
+    // From the scheme's `//` on, or all of it.
+    let rest = match scheme {
+        Some(p) => &url[p + 1..],
+        None => url,
     };
-    let (userinfo, after) = match rest.rsplit_once('@') {
-        Some(parts) => parts,
-        None => return url.to_string(),
+    let mut out = String::new();
+    let at = match last_byte(rest.as_bytes(), b'@') {
+        Some(a) => a,
+        None => {
+            out.push_str(url);
+            return out;
+        }
     };
     match scheme {
-        Some(s) => format!("{s}://***@{after}"),
-        None => match userinfo.split_once(':') {
-            Some((user, _)) => format!("{user}:***@{after}"),
-            None => format!("{userinfo}@{after}"),
-        },
+        Some(p) => {
+            out.push_str(&url[..p]);
+            out.push_str("://***");
+        }
+        None => {
+            let userinfo = &rest[..at];
+            match first_byte(userinfo.as_bytes(), b':') {
+                Some(c) => {
+                    out.push_str(&userinfo[..c]);
+                    out.push_str(":***");
+                }
+                None => out.push_str(userinfo),
+            }
+        }
     }
+    out.push_str(&rest[at..]);
+    out
+}
+
+/// Where the first `x` is in `b`.
+#[total]
+pub(crate) fn first_byte(b: &[u8], x: u8) -> Option<usize>
+    ensures { result ≡ specs.first_of x b.now }
+    ensures found { (k : ℕ) → result ≡ Some k → specs.at_byte b.now k x }
+{
+    let mut i: usize = 0;
+    'bytes: while i < b.len() {
+        if b[i] == x {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where the last `x` is in `b`.
+#[total]
+pub(crate) fn last_byte(b: &[u8], x: u8) -> Option<usize>
+    ensures { result ≡ specs.last_of x b.now }
+    ensures found { (k : ℕ) → result ≡ Some k → specs.at_byte b.now k x }
+{
+    let mut k = b.len();
+    'back: while k > 0 {
+        if b[k - 1] == x {
+            return Some(k - 1);
+        }
+        k -= 1;
+    }
+    None
+}
+
+/// Whether `b` has `//` at `j`.
+#[total]
+pub(crate) fn two_slashes(b: &[u8], j: usize) -> bool
+    ensures { result ≡ specs.slash2 (drop j b.now) }
+    ensures first { result ≡ true → specs.at_byte b.now j 47 }
+{
+    if j >= b.len() || b.len() - j < 2 {
+        return false;
+    }
+    b[j] == b'/' && b[j + 1] == b'/'
+}
+
+/// Where the first `://` starts.
+#[total]
+pub(crate) fn scheme_end(text: &str) -> Option<usize>
+    ensures { result ≡ specs.scheme_at text.now }
+    ensures at {
+        (p : ℕ) → result ≡ Some p
+            → specs.at_byte text.now p 58 × specs.at_byte text.now (p + 1) 47
+    }
+{
+    let b = text.as_bytes();
+    let mut i: usize = 0;
+    'bytes: while i < b.len() {
+        if b[i] == b':' && two_slashes(b, i + 1) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Whether a Location is an absolute URL: a `://` comes before any other `/`.
+#[total]
+pub(crate) fn is_absolute(text: &str) -> bool
+    ensures { result ≡ specs.is_absolute text.now }
+{
+    let b = text.as_bytes();
+    let mut i: usize = 0;
+    'bytes: while i < b.len() {
+        if b[i] == b'/' {
+            return false;
+        }
+        if b[i] == b':' && two_slashes(b, i + 1) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// A URL error whose message is `why`.
@@ -258,11 +363,11 @@ fn parse_url_parts(text: &str) -> Result<Url, FetchError>
 }
 
 /// Parses a repository URL. Other schemes (ssh, git, file, a bare path) are refused with
-/// a message that says what this build supports. Unconfined only for the host check,
-/// `exo_trust::parse_host` in the Rust-dialect `exo_tls`; the rest is the total
-/// `parse_url_parts`. The host is checked in lower case, which `parse_host` reads as it
-/// reads any other case (its DNS names, IPv4 digits and IPv6 hex digits ignore case).
-#[unconfined]
+/// a message that says what this build supports. Total: `parse_url_parts`, then the
+/// host check, `exo_trust::parse_host` (total in `exo_tls_rt`'s `exo_trust_rt`). The
+/// host is checked in lower case, which `parse_host` reads as it reads any other case
+/// (its DNS names, IPv4 digits and IPv6 hex digits ignore case).
+#[total]
 pub fn parse_url(text: &str) -> Result<Url, FetchError>
     ensures scheme { (u : _) → result ≡ Ok u → specs.SchemeOf text.now u.secure }
     ensures host { (u : _) → result ≡ Ok u → (0 < length u.host) × (specs.lowercase u.host ≡ u.host) }
@@ -270,7 +375,7 @@ pub fn parse_url(text: &str) -> Result<Url, FetchError>
     ensures path { (u : _) → result ≡ Ok u → specs.RepoPath u.path }
 {
     let url = parse_url_parts(text)?;
-    if exo_tls::exo_trust::parse_host(&url.host).is_none() {
+    if exo_tls_rt::exo_trust::parse_host(&url.host).is_none() {
         return Err(bad_url(text, "bad host"));
     }
     Ok(url)

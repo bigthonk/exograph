@@ -892,7 +892,7 @@ fn net_connections_agree_with_the_twin() {
         let mut steps = Vec::new();
         let mut pack = Vec::new();
         if which == 0 {
-            let connector = crate::NetConnector { store: exo_tls::exo_trust::TrustStore::default(), timeout, limit: timeout };
+            let connector = crate::NetConnector { store: exo_tls_rt::exo_trust::TrustStore::default(), timeout, limit: timeout };
             match crate::Remote::open(connector, &url) {
                 Err(e) => steps.push(format!("open: {e:?}")),
                 Ok(mut remote) => {
@@ -923,4 +923,98 @@ fn net_connections_agree_with_the_twin() {
     assert!(sessions[0].0.iter().all(|s| !s.contains("Err")), "{:?}", sessions[0].0);
     assert_eq!(sessions[0].1, unhex(THIN));
     assert_eq!(sessions[0], sessions[1]);
+}
+
+/// The twin's `remove_dot_segments`, which it keeps private: copied from
+/// `rust/crates/exo_smart/src/lib.rs`.
+#[unconfined]
+fn twin_remove_dot_segments(path: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut last_was_dot = false;
+    for segment in path.split('/').skip(1) {
+        last_was_dot = segment == "." || segment == "..";
+        if segment == ".." {
+            kept.pop();
+        } else if segment != "." {
+            kept.push(segment);
+        }
+    }
+    let mut out = String::new();
+    for segment in &kept {
+        out.push('/');
+        out.push_str(segment);
+    }
+    if last_was_dot || out.is_empty() {
+        out.push('/');
+    }
+    out
+}
+
+/// The twin's `resolve_location`, also private: copied from the same file.
+#[unconfined]
+fn twin_resolve_location(from: &crate::Url, location: &str) -> String {
+    let scheme = if from.secure { "https:" } else { "http:" };
+    let scheme_end = location.find("://");
+    let first_slash = location.find('/');
+    let absolute = match (scheme_end, first_slash) {
+        (Some(c), Some(s)) => c < s,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    if absolute {
+        return location.to_string();
+    }
+    if location.starts_with("//") {
+        return format!("{scheme}{location}");
+    }
+    let (path, query) = match location.find('?') {
+        Some(q) => (&location[..q], &location[q..]),
+        None => (location, ""),
+    };
+    let joined = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("{}/info/{path}", from.path)
+    };
+    format!(
+        "{scheme}//{}{}{query}",
+        from.host_header(),
+        twin_remove_dot_segments(&joined)
+    )
+}
+
+/// `redact`, `remove_dot_segments` and `resolve_location` (byte scans here, `split`
+/// and `find` in the twin) on generated text: pieces that matter to them (`/`, `.`,
+/// `..`, `:`, `//`, `://`, `@`, `?`) and other bytes, a two-byte character among them.
+#[unconfined]
+#[test]
+fn locations_and_redaction_agree_on_generated_text() {
+    let pieces = [
+        "/", "/", ".", ".", "..", ":", "//", "://", "@", "?", "a", "b", "\u{e9}", "h", "%", "***",
+    ];
+    let froms = [
+        crate::parse_url("https://h.test/a").unwrap(),
+        crate::parse_url("http://u:p@[::1]:8080/r/s").unwrap(),
+    ];
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..20000 {
+        let n = (next() % 10) as usize;
+        let mut text = String::new();
+        for _ in 0..n {
+            text.push_str(pieces[(next() % pieces.len() as u64) as usize]);
+        }
+        assert_eq!(crate::redact(&text), exo_smart::redact(&text), "{text:?}");
+        let rooted = format!("/{text}");
+        assert_eq!(crate::remove_dot_segments(&rooted), twin_remove_dot_segments(&rooted), "{rooted:?}");
+        assert_eq!(crate::remove_dot_segments(&text), twin_remove_dot_segments(&text), "{text:?}");
+        for from in &froms {
+            assert_eq!(crate::resolve_location(from, &text), twin_resolve_location(from, &text), "{text:?}");
+        }
+    }
 }

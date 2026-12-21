@@ -104,6 +104,15 @@ impl Demux {
                 → (s : types.sideband-Step) → result ≡ Ok s → self.new.other_lines ≤ 1000000
         }
         ensures payload { result ≡ Ok types.Write → 2 ≤ length line.now }
+        ensures stays_low {
+            (s : types.sideband-Step) → result ≡ Ok s
+                → (self.new.other_lines ≤ 1000000) ⊎ (self.new.other_lines ≡ self.old.other_lines)
+        }
+        ensures moves {
+            (s : types.sideband-Step) → result ≡ Ok s
+                → (self.old.other_lines ≤ self.new.other_lines) × (self.old.written ≤ self.new.written)
+                  × (self.old.other_lines + self.old.written < self.new.other_lines + self.new.written)
+        }
         ensures over {
             result ≡ Err types.OverLimit → self.old.limit < self.old.written + (length line.now - 1)
         }
