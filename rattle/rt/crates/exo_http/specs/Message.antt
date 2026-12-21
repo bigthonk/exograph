@@ -16,7 +16,7 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌
 from Rattle.exo_http_rt.specs.Rfc9112 use
-    scan_line, request_line, field_line, framing, chunk_size
+    scan_line, request_line, field_line, framing, chunk_size, encode_chunk
 from Rattle.exo_http_rt.types use
     parse-Framing, parse-Head, parse-Limits, parse-ParseError, parse-Request, parse-State,
     parse-Version, RequestLine, Headers, BodyStart, Fixed, ChunkSize, ChunkData, ChunkEnd, Trailer,
@@ -321,3 +321,24 @@ fields_lines (nv ∷ rest) = field_line_wire nv.0 nv.1 ++ (13 ∷ (10 ∷ fields
 abbrev pub request_wire : List ℕ → List ℕ → parse-Version → List (List ℕ × List ℕ) → List ℕ → List ℕ
 request_wire m t v fields body =
   request_line_wire m t v ++ (13 ∷ (10 ∷ (fields_lines fields ++ (13 ∷ (10 ∷ body)))))
+
+-- ---- A chunked body (RFC 9112 section 7.1)
+
+-- `last-chunk = 1*("0") [ chunk-ext ] CRLF`, then an empty `trailer-section` and the
+-- CRLF that ends the body: `0` CRLF CRLF.
+abbrev pub last_chunk : List ℕ
+last_chunk = 0x30 ∷ 13 ∷ 10 ∷ 13 ∷ 10 ∷ []
+
+-- `chunked-body = *chunk last-chunk trailer-section CRLF`, with no chunk extensions and
+-- no trailer fields: each chunk as `encode_chunk` writes it (nothing for an empty one,
+-- since a chunk of size 0 would end the body), then the last chunk. The request round
+-- trip reads this back; the server's own chunked writing is tied to it only through
+-- `encode_chunk` and `last_chunk`.
+abbrev pub chunks_wire : List (List ℕ) → List ℕ
+chunks_wire [] = last_chunk
+chunks_wire (c ∷ cs) = encode_chunk c ++ chunks_wire cs
+
+-- The body the chunks carry: their data, in order.
+abbrev pub chunks_data : List (List ℕ) → List ℕ
+chunks_data [] = []
+chunks_data (c ∷ cs) = c ++ chunks_data cs

@@ -1124,3 +1124,17 @@ rfc_diff (x ∷ xs) (y ∷ ys) same =
       rw hit (rfc_diff xs ys tails))
     (λ miss. rw miss refl)
 
+-- A decided case-insensitive comparison is the twin's lower-case equality.
+pub ci_bool : (a b : List ℕ) (r : Bool)
+    → (r ≡ true → SameButCase a b) → (SameButCase a b → r ≡ true)
+    → r ≡ list_eq (in_lowercase a) (in_lowercase b)
+ci_bool a b r fw bw =
+  by_bool r
+    (λ yes. rw yes (sym (same_lower a b (fw yes))))
+    (λ no.
+      by_bool (list_eq (in_lowercase a) (in_lowercase b))
+        (λ eq.
+          let lens : length a ≡ length b =
+            sym (length_lower a) ∙ list_eq_lengths (in_lowercase a) (in_lowercase b) eq ∙ length_lower b in
+          absurd (grind only (no, bw (lower_agrees a b lens eq))))
+        (λ ne. no ∙ sym ne))

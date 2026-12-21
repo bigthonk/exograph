@@ -5,6 +5,8 @@ pub mod Grammar
 pub mod Request
 pub mod Policy
 pub mod RoundTrip
+pub mod Date
+pub mod Hosts
 
 from Prim.Native.Nat use suc, zero, ◌^◌
 from RattleTyping.Ranges use length_in
@@ -74,7 +76,7 @@ from Rattle.exo_http_rt.crate.proofs.Grammar use
     div_under, find_miss_snoc, find_some, find_split_none, find_split_some, clean_start, take_past,
     hex_acc_done, hex_acc_none, hex_acc_over, hex_acc_step, hex_digit,
     hex_high, hex_low, hex_of_digit, hex_of_lower, hex_of_upper, keeps_ows, length_lower, list_eq_lengths,
-    lower_agrees, not_hex, padded,
+    lower_agrees, not_hex, padded, ci_bool,
     padded_cons, padded_is_digits, padded16, padded16_cons, padded16_is_digits, pow10, pow16, rfc_diff, rfc_eq,
     same_lower, take_all, window_snoc, reverse_snoc, trim_empty, trim_is_window, trailing_step, whole_fits, window_kept,
     count_hit, count_miss, count_bound, first_hit, first_miss,
@@ -4130,21 +4132,6 @@ parse-impl-Headers-get-loop-key-preserved known =
     other_name item.0 name
       (ap (λ bytes. text_eq bytes name) (sym known.as_str.ensures.value) ∙ sym known.eq.ensures.value ∙ known.if-eq.is) in
   inv ∙ ap (λ lines. first_value lines name) step ∙ first_miss item.0 item.1 name known.borrow-next.new miss
-
--- A decided case-insensitive comparison is the twin's lower-case equality.
-pub ci_bool : (a b : List ℕ) (r : Bool)
-    → (r ≡ true → SameButCase a b) → (SameButCase a b → r ≡ true)
-    → r ≡ list_eq (in_lowercase a) (in_lowercase b)
-ci_bool a b r fw bw =
-  by_bool r
-    (λ yes. rw yes (sym (same_lower a b (fw yes))))
-    (λ no.
-      by_bool (list_eq (in_lowercase a) (in_lowercase b))
-        (λ eq.
-          let lens : length a ≡ length b =
-            sym (length_lower a) ∙ list_eq_lengths (in_lowercase a) (in_lowercase b) eq ∙ length_lower b in
-          absurd (grind only (no, bw (lower_agrees a b lens eq))))
-        (λ ne. no ∙ sym ne))
 
 pub parse-impl-Head-expects_continue-returns {𝓁} : parse-impl-Head-expects_continue-returns-goal {𝓁}
 parse-impl-Head-expects_continue-returns known =

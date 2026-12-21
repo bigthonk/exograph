@@ -252,7 +252,14 @@ impl Headers {
 
 /// `value` as text, when it holds visible ASCII, spaces and tabs only.
 #[total]
-pub fn ascii_text(value: &[u8]) -> Option<&str> {
+pub fn ascii_text(value: &[u8]) -> Option<&str>
+    ensures {
+        elim result [
+          None ↦ specs.all specs.text_byte value.now ≡ false
+        | Some text ↦ (specs.all specs.text_byte value.now ≡ true) × (text.now ≡ value.now)
+        ]
+    }
+{
     for &b in value {
         if !(b == b'\t' || (b >= 0x20 && b <= 0x7e)) {
             return None;
@@ -452,15 +459,29 @@ impl Head {
 
 #[total]
 fn authority_end(after_scheme: &str) -> usize {
-    let bytes = after_scheme.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes.get(i) {
-            Some(&b'/') | Some(&b'?') => return i,
-            _ => i += 1,
+    path_start(after_scheme.as_bytes())
+}
+
+/// Where the authority after `://` ends: at the first `/` or `?`, or at the end.
+#[total]
+pub(crate) fn path_start(bytes: &[u8]) -> usize
+    ensures { result ≡ specs.path_start bytes.now }
+    ensures fits { result ≤ length bytes.now }
+{
+    let mut rest = bytes;
+    let mut n = 0usize;
+    loop {
+        match rest.split_first() {
+            Some((&b, tail)) => {
+                if b == b'/' || b == b'?' {
+                    return n;
+                }
+                n += 1;
+                rest = tail;
+            }
+            None => return n,
         }
     }
-    bytes.len()
 }
 
 /// A whole request.
@@ -515,7 +536,7 @@ fn ascii_string(bytes: &[u8]) -> Option<String>
 
 /// Where the first `needle` is in `bytes`.
 #[total]
-fn find_byte(bytes: &[u8], needle: u8) -> Option<usize>
+pub(crate) fn find_byte(bytes: &[u8], needle: u8) -> Option<usize>
     ensures { result ≡ specs.find_byte bytes.now needle }
 {
     let mut i = 0usize;
