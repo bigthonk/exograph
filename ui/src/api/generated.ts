@@ -1123,6 +1123,59 @@ export type Review = {
   cut?: true;
 };
 
+/** GET /api/activity parameters. Each filter narrows the list, and they all apply together. vault: the writes to one vault the caller reads; any other is not_found. */
+export type ActivityQuery = {
+  /** The writes of one agent: its actor (agent:juno) or its name (juno). */
+  agent?: string;
+  vault?: VaultId;
+  /** The writes with a line of this tag, with only those lines. */
+  provenance?: 'stated' | 'inferred' | 'hunch';
+  /** Writes at or after: a day (YYYY-MM-DD, UTC, from its start) or an RFC 3339 time. */
+  since?: string;
+  /** Writes at or before: a day (YYYY-MM-DD, UTC, through its end) or an RFC 3339 time. */
+  until?: string;
+  cursor?: string;
+  /** Writes to a page; 50 when absent. */
+  limit?: number;
+};
+
+/** A line a write added, as the note has it now. */
+export type ActivityLine = {
+  line_id: string;
+  category: string;
+  provenance: Provenance;
+  /** The line as the note has it. */
+  text: string;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** One note_append by an agent (author kind ai or mixed) that the index holds. */
+export type ActivityWrite = {
+  /** When it was written, RFC 3339 UTC, to the second. */
+  t: string;
+  /** The write log's id: the session, a dot and the write's number in it. */
+  write_id: string;
+  author: Author;
+  vault: VaultId;
+  /** Path relative to the vault. */
+  note: string;
+  /** Its lines the note still holds, in note order; a line edited or removed since is left out. A write with no observation line in the index (all gone, its note moved, or it added only relations) is not listed; one may have none here when its note changed on disk after the index read it. */
+  lines: Array<ActivityLine>;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
+/** GET /api/activity: the AI writes to the vaults the caller reads (design spec 8.5), newest first: by time, then vault and write_id. */
+export type Activity = {
+  writes: Array<ActivityWrite>;
+  more: boolean;
+  /** Holds the place of the last write sent; writes made in a later second do not move the pages after it. */
+  cursor?: string;
+  /** The server shortened this object to the byte cap (contract 3.2). */
+  cut?: true;
+};
+
 export type ErrorCode =
   | 'invalid_argument'
   | 'not_found'
@@ -1198,7 +1251,7 @@ export interface ToolResult {
 }
 
 /** The read routes of the views, each served at GET /api/<route> with its query in the query string. */
-export const GET_ROUTES = ['graph', 'review', 'trace'] as const;
+export const GET_ROUTES = ['graph', 'review', 'activity', 'trace'] as const;
 
 /** One of the read routes. */
 export type GetRouteName = (typeof GET_ROUTES)[number];
@@ -1207,6 +1260,7 @@ export type GetRouteName = (typeof GET_ROUTES)[number];
 export interface GetQuery {
   graph: GraphQuery;
   review: ReviewQuery;
+  activity: ActivityQuery;
   trace: TraceQuery;
 }
 
@@ -1214,6 +1268,7 @@ export interface GetQuery {
 export interface GetResult {
   graph: Graph;
   review: Review;
+  activity: Activity;
   trace: TracePage;
 }
 
@@ -1255,6 +1310,7 @@ export const ROUTES = {
   review_accept: '/api/review/accept',
   review_correct: '/api/review/correct',
   review_dismiss: '/api/review/dismiss',
+  activity: '/api/activity',
   search: '/api/search',
   read: '/api/read',
   symbol: '/api/symbol',

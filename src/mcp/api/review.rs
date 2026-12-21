@@ -434,12 +434,12 @@ fn target_of(raw: &str, repo_ids: &[&str]) -> Option<Target> {
 }
 
 /// An observation line as `read` gives it, with its text.
-type Scanned = (ObsLine, String);
+pub(super) type Scanned = (ObsLine, String);
 
 /// The checksum of a note's file as it was read, and every observation line of the note
 /// with its text, as `read` gives them at `detailed`. `None` when the note is gone since
 /// the index saw it.
-fn scan(
+pub(super) fn scan(
     catalog: &Connection,
     root: &Root,
     vaults: &Vaults,

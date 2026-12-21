@@ -11,10 +11,10 @@
   },
   "requests": {
     "content_type": "a tool route, session_new and a review triage route take POST with Content-Type: application/json, else 415 (session_new also takes an empty body); at most 4 MiB, else 413",
-    "methods": "session takes GET or HEAD, events, trace, graph and review GET, session_new, a tool route and review/draft, review/accept, review/correct and review/dismiss POST, session_close DELETE; another method is 405 with Allow",
+    "methods": "session takes GET or HEAD, events, trace, graph, review and activity GET, session_new, a tool route and review/draft, review/accept, review/correct and review/dismiss POST, session_close DELETE; another method is 405 with Allow",
     "write_session": "Exograph-Session: <id>, on a tool route or a review triage route, runs the call in that write session (session_new), with its own read-set and write-log session, instead of the credential's one API session; an id that is not an open write session of this credential is 404 not_found. A write session ends when a note_append or a triage write (review/accept, review/correct, review/dismiss) in it succeeds, on session_close, or after 5 minutes without a request, counted from the end of its last call; a refused or failed write leaves it open. One write runs in a session at a time: another sent while one runs is 403 refused, and one whose request is abandoned ends the session. A session belongs to the credential that opened it, and any other gets 404. Hosted, write sessions count toward the caps of MCP sessions (contract 7.4): one line of credentials (an issued credential and those exchanged from it) may have 32 sessions open, MCP and write sessions together, and one more is 429 refused; the server's total is shared the same way, and one more is 503 refused. Both caps are lower when the server has few file descriptors. Under exograph ui the person may have 32 open",
     "ui_write": "note_append through the API writes only for a person chain of one (person:<name>), else 403 refused; every observation's provenance is stated, else 400 invalid_argument on observations[<i>].provenance; a model field is ignored. The checks come before the tool runs, so a refused write leaves nothing and does not end its write session",
-    "query": "graph, review, trace and events take their parameters in the query string, percent-encoded, each at most once and not empty; an unknown, repeated or empty parameter is 400 invalid_argument on it",
+    "query": "graph, review, activity, trace and events take their parameters in the query string, percent-encoded, each at most once and not empty; an unknown, repeated or empty parameter is 400 invalid_argument on it",
     "unknown": "any other path under /api/ is 404 not_found"
   },
   "x-every-object-may-carry": {
@@ -79,6 +79,12 @@
       "description": "M3 of issue 34: dismisses one review-inbox item by appending an [endorsed] line whose text records the dismissal, through note_append, as the signed-in person, #stated. docs/decisions/2026-12-21-api-triage-routes.md.",
       "request": {"$ref": "#/$defs/ReviewTriageRequest"},
       "response": {"$ref": "#/$defs/AppendResult"}
+    },
+    "activity": {
+      "method": "GET",
+      "path": "/api/activity",
+      "query": {"$ref": "#/$defs/ActivityQuery"},
+      "response": {"$ref": "#/$defs/Activity"}
     },
     "search": {
       "method": "POST",
@@ -1356,6 +1362,61 @@
         "items": {"type": "array", "items": {"$ref": "#/$defs/ReviewItem"}},
         "more": {"type": "boolean"},
         "cursor": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "ActivityQuery": {
+      "description": "GET /api/activity parameters. Each filter narrows the list, and they all apply together. vault: the writes to one vault the caller reads; any other is not_found.",
+      "type": "object",
+      "properties": {
+        "agent": {"description": "The writes of one agent: its actor (agent:juno) or its name (juno).", "type": "string"},
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "provenance": {"description": "The writes with a line of this tag, with only those lines.", "type": "string", "enum": ["stated", "inferred", "hunch"]},
+        "since": {"description": "Writes at or after: a day (YYYY-MM-DD, UTC, from its start) or an RFC 3339 time.", "type": "string"},
+        "until": {"description": "Writes at or before: a day (YYYY-MM-DD, UTC, through its end) or an RFC 3339 time.", "type": "string"},
+        "cursor": {"type": "string"},
+        "limit": {"description": "Writes to a page; 50 when absent.", "type": "integer", "minimum": 1, "maximum": 200}
+      },
+      "additionalProperties": false
+    },
+    "ActivityLine": {
+      "description": "A line a write added, as the note has it now.",
+      "type": "object",
+      "required": ["line_id", "category", "provenance", "text"],
+      "properties": {
+        "line_id": {"type": "string"},
+        "category": {"type": "string"},
+        "provenance": {"$ref": "#/$defs/Provenance"},
+        "text": {"description": "The line as the note has it.", "type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "ActivityWrite": {
+      "description": "One note_append by an agent (author kind ai or mixed) that the index holds.",
+      "type": "object",
+      "required": ["t", "write_id", "author", "vault", "note", "lines"],
+      "properties": {
+        "t": {"description": "When it was written, RFC 3339 UTC, to the second.", "type": "string"},
+        "write_id": {"description": "The write log's id: the session, a dot and the write's number in it.", "type": "string"},
+        "author": {"$ref": "#/$defs/Author"},
+        "vault": {"$ref": "#/$defs/VaultId"},
+        "note": {"description": "Path relative to the vault.", "type": "string"},
+        "lines": {
+          "description": "Its lines the note still holds, in note order; a line edited or removed since is left out. A write with no observation line in the index (all gone, its note moved, or it added only relations) is not listed; one may have none here when its note changed on disk after the index read it.",
+          "type": "array",
+          "items": {"$ref": "#/$defs/ActivityLine"}
+        }
+      },
+      "additionalProperties": false
+    },
+    "Activity": {
+      "description": "GET /api/activity: the AI writes to the vaults the caller reads (design spec 8.5), newest first: by time, then vault and write_id.",
+      "type": "object",
+      "required": ["writes", "more"],
+      "properties": {
+        "writes": {"type": "array", "items": {"$ref": "#/$defs/ActivityWrite"}},
+        "more": {"type": "boolean"},
+        "cursor": {"description": "Holds the place of the last write sent; writes made in a later second do not move the pages after it.", "type": "string"}
       },
       "additionalProperties": false
     },
