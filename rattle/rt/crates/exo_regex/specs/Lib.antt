@@ -1,7 +1,13 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, None, Some, [], cond, eqb, false, length, true, ℕ, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+    Bool, List, None, Option, Some, [], cond, eqb, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌∷◌, ◌≡◌, ◌≤◌,
+    ◌<◌
 from native.List use get_elem?
+from Rattle.core.specs.Traits.Iterator use Lifted
+from Rattle.core.specs.Traits.Iterator.Ending use Remaining
+from Rattle.exo_regex_rt.types use
+    Alt, Capture, Concat, Jump, Repeat, Split, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons,
+    hir-Hir-list-nil, compile-Compiler, Match, Match-Type, Matches
 
 -- The number of instructions whose mark is not the current generation `g`: those not
 -- yet in a thread list. Adding a thread lowers it by one, so twice it plus the size of
@@ -13,3 +19,85 @@ unmarked g (x ∷ rest) = cond (eqb x g) 0 1 + unmarked g rest
 -- Every element of `xs` lies in `lo..=hi`: where the threads of a search started.
 abbrev pub AllIn : ℕ → ℕ → List ℕ → Type 0
 AllIn lo hi xs = (i v : ℕ) → get_elem? xs i ≡ Some v → (lo ≤ v) × (v ≤ hi)
+
+-- The number of nodes of a lowered pattern: what the compiler's recursion takes apart.
+abbrev mutual
+  pub hir_size : hir-Hir → ℕ
+  hir_size (Repeat _ _ _ sub) = hir_size sub + 1
+  hir_size (Capture _ _ sub) = hir_size sub + 1
+  hir_size (Concat parts) = hirs_size parts + 1
+  hir_size (Alt branches) = hirs_size branches + 1
+  hir_size _ = 1
+
+  pub hirs_size : hir-Hir-list → ℕ
+  hirs_size hir-Hir-list-nil = 0
+  hirs_size (hir-Hir-list-cons first rest) = hir_size first + hirs_size rest
+
+-- The same sum over a list, as a slice of nodes is seen.
+abbrev pub sizes : List hir-Hir → ℕ
+sizes [] = 0
+sizes (first ∷ rest) = hir_size first + sizes rest
+
+-- An instruction goes nowhere past `n`.
+abbrev pub targets_at_most : ℕ → compile-Inst → Type 0
+targets_at_most n (Split first second) = (first ≤ n) × (second ≤ n)
+targets_at_most n (Jump target) = target ≤ n
+targets_at_most _ _ = ⊤
+
+-- Every instruction of `insts` goes nowhere past `n`.
+abbrev pub AtMost : ℕ → List compile-Inst → Type 0
+AtMost n insts = (i : ℕ) (inst : compile-Inst) → get_elem? insts i ≡ Some inst → targets_at_most n inst
+
+-- Every jump of a program under construction stays within it, or goes to the instruction
+-- that comes next.
+abbrev pub Closed : List compile-Inst → Type 0
+Closed insts = AtMost (length insts) insts
+
+-- The compiler only appends and patches what it appended itself.
+abbrev pub Grows : List compile-Inst → List compile-Inst → Type 0
+Grows old new = (length old ≤ length new) × (take (length old) new ≡ old)
+
+-- What `compile` makes: at most `limit` instructions, the last of which is `Match`, and
+-- every `Split` and `Jump` goes to an instruction of the program.
+abbrev pub Compiled : ℕ → List compile-Inst → Type 0
+Compiled limit insts = (length insts ≤ limit) × (0 < length insts)
+    × (get_elem? insts (length insts - 1) ≡ Some Match) × AtMost (length insts - 1) insts
+
+-- What every emitting method of the compiler does to it: the program only grows (what
+-- it patches, it appended itself), stays closed, and stays within the limit, which does
+-- not change.
+abbrev pub Step : compile-Compiler → compile-Compiler → Type 0
+Step old new = Grows old.insts new.insts × (Closed old.insts → Closed new.insts)
+    × (new.limit ≡ old.limit) × (length old.insts ≤ old.limit → length new.insts ≤ new.limit)
+
+-- The instructions not yet seen by `first_bytes`.
+abbrev pub unseen : List Bool → ℕ
+unseen [] = 0
+unseen (x ∷ rest) = cond x 0 1 + unseen rest
+
+-- Every element of a list of instruction indices lies in `lo..hi`: the placeholders that
+-- the current call appended and has yet to patch.
+abbrev pub Within : ℕ → ℕ → List ℕ → Type 0
+Within _ _ [] = ⊤
+Within lo hi (x ∷ rest) = (lo ≤ x) × (x < hi) × Within lo hi rest
+
+-- Whether the last match ended at `at`.
+abbrev pub ended_at : Option ℕ → ℕ → Bool
+ended_at (Some e) at = eqb e at
+ended_at None _ = false
+
+-- A bound on the matches that `find_iter` has left: each moves `at` forward, or is the
+-- one empty match allowed where the last match ended.
+abbrev pub matches_left : Matches → ℕ
+matches_left it = 2 * (length it.text.now + 1 - it.at) + cond (ended_at it.last_end it.at) 0 1
+
+abbrev pub MatchesStep : Matches → Option Match-Type → Matches → Type 0
+MatchesStep before (Some _) after = matches_left after < matches_left before
+MatchesStep _ None _ = ⊤
+
+mod _ {ℓ} where
+  abbrev pub matches_gives : Matches → Option Match-Type → Matches → Type ℓ
+  matches_gives = Lifted {ℓ} MatchesStep
+
+  abbrev pub matches_remaining : Remaining (Lifted {ℓ} MatchesStep)
+  matches_remaining = record { at_most = matches_left; shrinks = λ before x after step _. step.lower }

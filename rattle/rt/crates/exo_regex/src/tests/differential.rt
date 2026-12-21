@@ -14,6 +14,7 @@
 use super::Rng;
 use super::cases;
 
+#[unconfined]
 fn ours(pattern: &str, i: bool, m: bool) -> Result<crate::Regex, crate::Error> {
     crate::RegexBuilder::new(pattern)
         .case_insensitive(i)
@@ -21,6 +22,7 @@ fn ours(pattern: &str, i: bool, m: bool) -> Result<crate::Regex, crate::Error> {
         .build()
 }
 
+#[unconfined]
 fn twin(pattern: &str, i: bool, m: bool) -> Result<exo_regex::Regex, exo_regex::Error> {
     exo_regex::RegexBuilder::new(pattern)
         .case_insensitive(i)
@@ -28,6 +30,7 @@ fn twin(pattern: &str, i: bool, m: bool) -> Result<exo_regex::Regex, exo_regex::
         .build()
 }
 
+#[unconfined]
 fn our_spans(regex: &crate::Regex, text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for m in regex.find_iter(text) {
@@ -36,6 +39,7 @@ fn our_spans(regex: &crate::Regex, text: &str) -> Vec<(usize, usize)> {
     out
 }
 
+#[unconfined]
 fn twin_spans(regex: &exo_regex::Regex, text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for m in regex.find_iter(text) {
@@ -46,10 +50,12 @@ fn twin_spans(regex: &exo_regex::Regex, text: &str) -> Vec<(usize, usize)> {
 
 /// Compiles `pattern` both ways and compares everything on `texts`, with `scratch`
 /// reused from earlier calls. Returns whether it compiled.
+#[unconfined]
 fn agree(pattern: &str, i: bool, m: bool, texts: &[&str], scratch: &mut crate::Scratch) -> bool {
     agree_built(pattern, ours(pattern, i, m), twin(pattern, i, m), texts, scratch)
 }
 
+#[unconfined]
 fn agree_built(
     pattern: &str,
     a: Result<crate::Regex, crate::Error>,
@@ -72,7 +78,9 @@ fn agree_built(
     assert_eq!(a.as_str(), b.as_str());
     assert_eq!(a.program_len(), b.program_len(), "{pattern:?}");
     for text in texts {
-        assert_eq!(our_spans(&a, text), twin_spans(&b, text), "{pattern:?} on {text:?}");
+        let spans = twin_spans(&b, text);
+        assert_eq!(our_spans(&a, text), spans, "{pattern:?} on {text:?}");
+        assert_eq!(crate::count_matches(&a, text), spans.len(), "{pattern:?} on {text:?}");
         assert_eq!(a.is_match(text), b.is_match(text), "{pattern:?} on {text:?}");
         assert_eq!(a.is_match_with(scratch, text), b.is_match(text), "{pattern:?} on {text:?}");
         // Every offset, also inside a character and one past the end.
@@ -91,6 +99,7 @@ fn agree_built(
 }
 
 #[test]
+#[unconfined]
 fn the_table_patterns_agree_with_the_twin() {
     let mut compiled = 0usize;
     let mut last: &str = "";
@@ -112,6 +121,7 @@ fn the_table_patterns_agree_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn the_error_patterns_agree_with_the_twin() {
     let mut scratch = crate::Scratch::new();
     for (pattern, _) in cases::ERRORS {
@@ -150,10 +160,12 @@ const WORDS: &[&str] = &[
     "\u{1F600}", "_", "-", "aa", "bb",
 ];
 
+#[unconfined]
 fn pick<'a>(rng: &mut Rng, items: &[&'a str]) -> &'a str {
     items[rng.below(items.len())]
 }
 
+#[unconfined]
 fn gen_concat(rng: &mut Rng, depth: usize, out: &mut String) {
     let parts = 1 + rng.below(4);
     for _ in 0..parts {
@@ -168,6 +180,7 @@ fn gen_concat(rng: &mut Rng, depth: usize, out: &mut String) {
     }
 }
 
+#[unconfined]
 fn gen_alt(rng: &mut Rng, depth: usize, out: &mut String) {
     gen_concat(rng, depth, out);
     while rng.below(4) == 0 {
@@ -177,6 +190,7 @@ fn gen_alt(rng: &mut Rng, depth: usize, out: &mut String) {
 }
 
 #[test]
+#[unconfined]
 fn random_expressions_agree_with_the_twin() {
     let mut rng = Rng(0x1234_5678_9ABC_DEF1);
     let mut lines: Vec<String> = Vec::new();
@@ -206,6 +220,7 @@ fn random_expressions_agree_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn random_noise_agrees_with_the_twin() {
     let alphabet: Vec<char> = r"aabbc(|)[]{}*+?\.^$-,:<>!=#&~ 0123PpxiUusmdwSbBAzté".chars().collect();
     let texts = [
@@ -233,6 +248,7 @@ fn random_noise_agrees_with_the_twin() {
 }
 
 #[test]
+#[unconfined]
 fn syntax_trees_and_helpers_agree_with_the_twin() {
     let mut last: &str = "";
     for (pattern, _, _, _) in cases::CASES {
@@ -262,6 +278,7 @@ fn syntax_trees_and_helpers_agree_with_the_twin() {
 
 /// The plain-Rattle word test (`word.rt`) and the table lookups, on every code point.
 #[test]
+#[unconfined]
 fn character_properties_agree_with_the_twin() {
     let mut code = 0u32;
     while code <= crate::MAX_CODE_POINT {
@@ -288,6 +305,7 @@ fn character_properties_agree_with_the_twin() {
 /// Long texts and the pathological patterns: the same matches, and the matcher stays
 /// linear (both are Pike VMs).
 #[test]
+#[unconfined]
 fn long_texts_agree_with_the_twin() {
     let mut text = String::new();
     for i in 0..3000 {
@@ -314,6 +332,7 @@ fn long_texts_agree_with_the_twin() {
 /// `dot_matches_new_line`, `swap_greed`, `ignore_whitespace`, and small nest, pattern
 /// and program limits, with one scratch for them all.
 #[test]
+#[unconfined]
 fn builder_options_agree_with_the_twin() {
     let mut rng = Rng(0x5EED_0F_B011_DE25);
     let texts = [
@@ -352,6 +371,7 @@ fn builder_options_agree_with_the_twin() {
 /// billion steps. Start a scratch a few steps short of it, and check that searches
 /// across the wrap still agree with the twin.
 #[test]
+#[unconfined]
 fn searches_across_the_generation_wrap_agree_with_the_twin() {
     let mut last: &str = "";
     let mut checked = 0usize;

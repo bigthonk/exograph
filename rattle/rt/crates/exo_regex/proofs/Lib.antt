@@ -1,12 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
+pub mod Compile
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Some, [], cond, eqb, false, inl, inr, length, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≢◌,
     ◌≤◌, ◌<◌
 from Rattle.core.specs.Lemmas.Auto use with_elements
-from native.List use get_elem?, length-append, set, take, take-append_of_le, take-length
+from native.List use get_elem?, length-append, set, set_of_length-le, take, take-append_of_le, take-length
+from Rattle.exo_regex_rt.crate.proofs.Compile use
+    sizes-at, sizes-back, unseen-set, within-push, within-widen, step-patched, step-pushed, step-refl, step-same, step-trans, targets-mono
 from std.Path use ◌∙◌
 from Rattle.exo_regex_rt.specs use AllIn, unmarked
 from Rattle.exo_regex_rt.crate.needs use
@@ -34,7 +37,8 @@ pub all_in-widen : (lo hi top : ℕ) (xs : List ℕ) → AllIn lo hi xs → hi �
 all_in-widen lo hi top xs all le i v found = let inside = all i v found in (inside.0, omega)
 
 pub ruleset default_tactic =
-  (with_elements, unmarked-set, all_in-nil, all_in-push, all_in-widen, take-length)
+  (with_elements, unmarked-set, all_in-nil, all_in-push, all_in-widen, take-length, set_of_length-le,
+   sizes-at, sizes-back, unseen-set, within-push, within-widen, step-refl, step-same, step-pushed, step-patched, step-trans, targets-mono)
 
 pub vm-add_thread-walk-preserved-4 {𝓁} : vm-add_thread-walk-preserved-4-goal {𝓁}
 vm-add_thread-walk-preserved-4 known =

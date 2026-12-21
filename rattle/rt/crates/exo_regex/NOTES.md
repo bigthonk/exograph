@@ -11,23 +11,27 @@ which parts are plain Rattle with contracts, what is proved, and what is not.
 
 ## Layout
 
-The crate mixes the two dialects, as Rattle allows (`tests/dialect/README.md`). The
-matcher and everything it calls are plain Rattle with contracts; the parser, the
-lowering, the compiler and the tables are the twin's code, carried over in `.rt` files
-that say `#![dialect(Rust)]` (proved free of undefined behaviour, no contracts).
+The crate mixes the two dialects, as Rattle allows (`tests/dialect/README.md`). Its root,
+`src/lib.rt`, is plain Rattle, so the crate is confined: no function in it does IO, and
+confined callers (such as `exo_mcp_rt`) can call it. The matcher, the compiler and
+everything they call are plain Rattle with contracts; the parser, the lowering and the
+tables are the twin's code, carried over in `.rt` files that say `#![dialect(Rust)]`
+(proved free of undefined behaviour and of IO, no contracts).
 
 | File | Dialect | What |
 |---|---|---|
+| `src/lib.rt` | plain, contracts on the search methods, `Match`, `find_iter` | the public API, as in the twin |
+| `src/compile.rt` | plain, contracts | the Thompson construction, `first_bytes`, the ASCII table |
 | `src/vm.rt` | plain, contracts | the Pike VM: `search`, `add_thread`, the thread sets, assertions, class lookup |
 | `src/utf8.rt` | plain, contracts | `decode`, `decode_before`, `is_continuation`, `next_boundary` |
 | `src/ranges.rt` | plain, contracts | binary searches over range tables and `(start, id)` partitions |
 | `src/word.rt` | plain, contracts | `is_word`, `is_word_ascii`, the general-category bits, from the tables |
-| `src/lib.rt` | Rust, with contracts on the search methods | the public API, as in the twin |
-| `src/{ast,parse,error,hir,class,compile,unicode,tables}.rt` | Rust | the twin's files |
+| `src/{ast,parse,error,hir,class,unicode,tables}.rt` | Rust | the twin's files |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
-| `specs/Lib.antt` | | `unmarked` (the closure's measure), `AllIn` (where threads started) |
-| `proofs/Invariants.antt` | | every loop invariant and measure |
-| `proofs/Lib.antt` | | the tactic's rule set, four lemmas, three answers to open goals |
+| `specs/Lib.antt` | | `unmarked`, `AllIn` (the matcher); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `matches_left` (`find_iter`) |
+| `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
+| `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, three answers to open goals |
+| `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
 
 Changes from the twin's code, none of them visible from outside:
 
@@ -36,6 +40,15 @@ Changes from the twin's code, none of them visible from outside:
   next generation, and a wrap past `u32::MAX` resets every mark. Both answer
   `contains` and `insert` the same way. The generation mark only ever goes from absent to
   present within one closure, which gives the closure its measure.
+- `compile.rs` became `compile.rt` in plain Rattle. `compile` takes the tree by
+  reference and the classes by value, and returns `Err(TooBig)`, which
+  `Regex::with_config` turns into the twin's `ProgramTooBig` error (the dialect's `Error`
+  constructors can't be called from total code). `Concat` is emitted by its own method,
+  `emit_concat`, as `Alt` already was; loops over parts index them; `first_bytes` reads a
+  class's ranges with an index; `Look`'s `pc + 1` is checked; the ASCII table calls
+  `ranges::in_ranges` where the twin calls `ClassSet::contains_code`, which calls the
+  same function. `Inst` and `Program` no longer derive `PartialEq`, which
+  nothing used.
 - Reads that the twin knows are in range (`pcs[i]`, `starts[i]`, `bytes[at]` after a
   check) are `get`s with a fallback that never runs, and `index * 128 + code` in the class
   lookup is checked, so that no fact about the compiled program is needed for totality.
@@ -45,6 +58,9 @@ Changes from the twin's code, none of them visible from outside:
   `ClassSet::contains_code` calls `ranges::in_ranges`. `is_word_ascii` compares code
   points instead of calling `char::is_ascii_alphanumeric`.
 - `next_boundary` (`lib.rs`) moved to `utf8.rt`, and takes the bytes.
+- `Match` holds `start ≤ end` as a ghost field, which is what lets `len` subtract.
+- `count_matches` is new: the number of matches of `find_iter`, as a total function.
+- Tests that call the twin (an unconfined crate) or read the clock are `#[unconfined]`.
 
 ## What is proved
 
@@ -54,9 +70,10 @@ Changes from the twin's code, none of them visible from outside:
 1. **Termination and no panic in the matcher.** Every function of `vm.rt`, `utf8.rt`,
    `ranges.rt` and `word.rt` is `#[total]`: on any compiled program (well-formed or not)
    and any text, no index is out of range, no arithmetic overflows, and every loop ends.
-   `Regex::is_match`, `is_match_with`, `find`, `find_at`, `find_at_with`,
-   `Match::as_str`, `escape` and `is_meta_character` are `#[total]` too. A search cannot
-   hang or abort, whatever the pattern.
+   `Regex::is_match`, `is_match_with`, `find`, `find_at`, `find_at_with`, `find_iter`,
+   `Matches::next`, `count_matches`, `Match::as_str`, `start`, `end`, `len`, `is_empty`,
+   `range`, `escape` and `is_meta_character` are `#[total]` too. A search cannot hang or
+   abort, whatever the pattern.
 2. **No catastrophic backtracking.** There is no backtracking to bound. The measures in
    `proofs/Invariants.antt` prove the two halves of the linear-time argument:
    - `add_thread` (the closure over empty moves): measure
@@ -84,29 +101,54 @@ Changes from the twin's code, none of them visible from outside:
    `add_thread` ensures that every start in the list after the call lies in any range
    that held every start before the call and its own `start`, and that it only appends
    (the old list is a prefix of the new one). `reset` and `clear` ensure both lists are
-   empty.
+   empty. Every `Match` holds `start ≤ end` (a ghost field), and `end()` ensures it.
 4. **UTF-8 bounds.** `decode` ensures a width of 1 to 4 that stays inside the bytes;
    `next_boundary` ensures it moves forward and stays within the text.
-5. **Memory safety of the rest.** The dialect files are proved free of undefined
-   behaviour, as in the twin; their checked operations abort rather than corrupt.
+5. **The compiler terminates, never panics, and builds a well-formed program.** Every
+   function of `compile.rt` is `#[total]`. The recursion over the tree (`emit_hir`,
+   `emit_concat`, `emit_alt`, `emit_repeat`, `emit_at_least`, `emit_plus`, and
+   `nullable`) has the size `4 × hir_size` (`proofs/Invariants.antt`), where
+   `specs.hir_size` counts the nodes of the tree; the methods that pass the same node on
+   add 1 to 3, so that each call is to a smaller size. `first_bytes`'s walk has the
+   measure `2 × unseen + length stack`, as the matcher's closure does. `compile` ensures
+   `specs.Compiled limit p.insts`: the program has at most `limit` instructions, at least
+   one, the last is `Match`, and every `Split` and `Jump` goes to an instruction of the
+   program (so a `Look`, which is never last, also has a next instruction). The
+   emitting methods each ensure `specs.Step self.old self.new`: the program only grows
+   (the old one is a prefix of the new: what a method patches, it appended itself), and,
+   if every jump of the old program stayed at or before its end and its length was
+   within the limit, the same holds of the new one. `compile` starts from the empty
+   program, for which both hold. `emit_repeat`'s truncation of an empty body is covered by the same relation.
+6. **`find_iter` ends.** `Matches` gives `Iterator`'s `next_gives` and `remaining`
+   (`specs.matches_gives`, `specs.matches_remaining`): each match that `next` returns
+   lowers `matches_left = 2 × (length text + 1 - at) + (0 if the last match ended at
+   at, else 1)`. A match either moves `at` forward, or is the one empty match allowed
+   where the last match did not end; after an empty match where the last one ended,
+   `next` moves on by `next_boundary`, which moves forward. So a `for` loop over
+   `find_iter` is total: `count_matches` is one.
+7. **Memory safety and no IO in the rest.** The dialect files are proved free of
+   undefined behaviour, as in the twin, and, under the plain root, of IO; their checked
+   operations abort rather than corrupt.
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
-the dialect function `escape`, all fail the build at the expected goals. A planted change
-of behaviour (`$` under `m` before `\r` instead of `\n`) fails the differential tests. So
-does a wrap of the generation counter that skips resetting the marks.
-
-Not total: `Matches::next` (`find_iter`). It is dialect code, and a trait method takes
-its clauses from the trait, so it can't say `#[total]`. Each call is a total search, and
-`next_boundary` is proved to move forward, but that the iterator ends is not proved.
+the dialect function `escape`, all fail the build at the expected goals. So do a `Split`
+in `emit_alt` that jumps one past its target (`next + 1`), a limit check in `emit` that
+lets the program grow one past its limit (`>` for `>=`), a `next` that forgets where
+the last match ended (`last_end = None`), which could return the same empty match
+forever, and leaving out `remaining`, after which the loop in `count_matches` is
+refused. A planted change of behaviour (`$` under `m` before `\r` instead of `\n`)
+fails the differential tests. So does a wrap of the generation counter that skips
+resetting the marks.
 
 ## Agreement with the Rust twin
 
 `src/tests/differential.rt` runs this crate and `//rust/crates/exo_regex` on the same
 inputs (`test_deps` in `BUILD.bazel`). Compiling must agree (both accept, or both refuse
-with the same message, kind, span and text), and every match must be the same:
-`find_iter`, `is_match`, `is_match_with`, and `find_at` / `find_at_with` at every offset
-of every text, including offsets inside a character and past the end. One `Scratch` is
+with the same message, kind, span and text, and both programs have the same number of
+instructions), and every match must be the same: `find_iter`, `count_matches`,
+`is_match`, `is_match_with`, and `find_at` / `find_at_with` at every offset of every
+text, including offsets inside a character and past the end. One `Scratch` is
 reused across all the patterns of a test, large and small, as the server reuses it.
 
 - every distinct pattern of the generated table (`cases.rs`, computed by the `regex`
@@ -149,18 +191,38 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   tests check `as_str` against slicing for `find`, and the differential tests compare
   `as_str` with the twin's and check that `text.get(start..end)` succeeds for every
   `find_at`.
-- **`find_iter` ends.** See above: `Matches::next` is not total.
-- **The compiled program.** Nothing proves that `compile` keeps jump targets in range or
-  stays within `program_limit`; the matcher does not need it, since it checks every read.
-- **The parser, lowering and compiler** are dialect code: memory-safe, no contracts.
-  Their termination (no recursion in the parser, recursion bounded by the nest limit in
-  `hir` and `compile`) is argued in the twin's notes, not proved. Moving them to plain
-  Rattle is the next step; `compile.rt` first, since its recursion follows the tree.
+- **Class indices of the compiled program.** `specs.Compiled` covers jump targets, not
+  that every `Class(i)` has `i < length classes`: that is a fact about the lowering (each
+  `Hir::Class` index it makes is in range), which is dialect code. The matcher does not
+  need it, since it checks every read.
+- **The compiled tables against the twin's.** The differential tests compare the
+  number of instructions and every match, not the instruction list, `first_bytes`, the
+  ASCII table or `anchored_start` (the twin's `Program` is private to it). A table that
+  only marked extra first bytes would match the same and only skip less.
+- **The compiler against the matcher.** `Compiled` is what the matcher could rely on, but
+  `vm::search` is total on any program and does not take it as a `requires`.
+- **The parser and lowering** are dialect code: memory-safe, no IO, no contracts. Their
+  termination (no recursion in the parser, recursion bounded by the nest limit in `hir`)
+  is argued in the twin's notes, not proved. Moving `hir.rt`, then `parse.rt`, to plain
+  Rattle is the next step of the series (see "Plan").
 - **`ClassSet`'s invariant** (sorted, disjoint, not touching) and the set laws of its
   operations: not stated. `in_ranges` is total on any table, sorted or not, but it only
   answers correctly on a sorted one.
 - **Completeness of the binary searches** (`in_ranges` finds a range that contains `c`
   when the table is sorted) is not stated; only their totality is.
+
+## Plan
+
+The follow-up to the first port (issue #10) moves the rest to plain `#[total]` Rattle in
+a series of pull requests, each after the previous one merges:
+
+1. (this one) a plain root, so that the crate is confined; `compile.rt` total with
+   `Compiled`; `find_iter` ends.
+2. `hir.rt` and `class.rt`: lowering total over the syntax tree, with the class-index
+   fact that `Compiled` lacks.
+3. `parse.rt` and `ast.rt`: the parser total (its loops are already explicit stacks).
+4. Matching: a spec of `Hir` matching, and the matcher's result, work bound and character
+   boundaries against it.
 
 ## Rattle library gaps met
 
@@ -173,6 +235,13 @@ The twin's own tests (`tests/{cases,engine,syntax,unicode}.rt`) run here unchang
   `all_in-widen` and `unmarked-set` are proved here.
 - `char::is_ascii_alphanumeric` was not used in plain code (written as comparisons), to
   keep `word.rt` independent of the library's Unicode tables.
+- A dialect function, even a constructor such as `Error::limit`, can't be called from
+  total code, so `compile` returns its own `TooBig` and its caller builds the `Error`.
+- `char as u32` on a `char` read out of a slice (`Inst::Char(c)` from `insts[pc]`) leaves
+  the goal `c < 2^32`, since an element read from a slice carries no range fact; it is
+  done in a small total function (`code_of`) whose parameter does.
+- `for x in &vec` over a field of a dialect type (`classes[i].ranges`) left `remaining`
+  goals of the slice iterator; an index loop has none.
 
 ## Size
 
@@ -180,16 +249,16 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle with contracts: `vm` 420, `utf8` 106, `ranges` 45, `word` 70 | 641 |
-| dialect code: `lib` and the twin's eight files | 5,117 |
+| plain Rattle with contracts: `vm` 421, `compile` 404, `lib` 388, `utf8` 106, `word` 70, `ranges` 45 | 1,434 |
+| dialect code: the twin's seven files `ast`, `class`, `error`, `hir`, `parse`, `tables`, `unicode` | 4,444 |
 | of which the generated tables | 1,226 |
-| tests: the twin's 3,233 (1,723 generated) and `differential.rt` 376 | 3,609 |
-| specs (`specs/Lib.antt`) | 15 |
-| proofs (`proofs/Invariants.antt` 62, `proofs/Lib.antt` 78) | 140 |
+| tests: the twin's 3,239 (1,723 generated) and `differential.rt` 399 | 3,638 |
+| specs (`specs/Lib.antt`) | 103 |
+| proofs (`proofs/Invariants.antt` 133, `proofs/Compile.antt` 144, `proofs/Lib.antt` 82) | 359 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
-takes about two minutes on four cores; a `.dev` recheck about 30 seconds. The tests run
-in about three seconds.
+takes about 80 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
+in about four seconds.
 
 ## Where to split
 
@@ -197,7 +266,7 @@ Over the thousand-line guide, as the twin is. The cut the twin's notes give fits
 too, and it puts the verified code in the smallest crate: `exo_unicode` (`tables`,
 `unicode`, `class`, `ranges`, `word`), `exo_regex_syntax` (`ast`, `parse`, `error`), and
 `exo_regex` (`hir`, `compile`, `vm`, `utf8`, `lib`). Until the rest has contracts, a
-split would only shorten rebuilds, which take about two minutes now.
+split would only shorten rebuilds, which take under two minutes now.
 
 ## Commands
 
