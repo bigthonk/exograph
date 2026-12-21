@@ -147,9 +147,9 @@ fn top_limit(unused: usize) -> u32
     }
 }
 
-/// Steps 1 to 6 of EMSA-PSS-VERIFY, on the output of RSAVP1 as `n.byte_len()` bytes:
-/// where EM starts in `opened` (0, or 1 when emLen is a byte shorter than the modulus and
-/// the first byte is zero), after checking that emLen ≥ hLen + sLen + 2 with sLen = hLen,
+/// Steps 1 to 6 of EMSA-PSS-VERIFY, on the output of RSAVP1, which must be k = ⌈modBits / 8⌉
+/// bytes: where EM starts in `opened` (0, or 1 when emLen is a byte shorter than the modulus
+/// and the first byte is zero), after checking that emLen ≥ hLen + sLen + 2 with sLen = hLen,
 /// that EM ends in BC, and that the top 8 emLen - emBits bits of EM are zero.
 #[total]
 pub fn pss_split(opened: &[u8], mod_bits: usize, h_len: usize) -> Option<usize>
@@ -161,6 +161,9 @@ pub fn pss_split(opened: &[u8], mod_bits: usize, h_len: usize) -> Option<usize>
     }
     let em_len = pss_em_len(mod_bits);
     let len = opened.len();
+    if len != mod_bits / 8 + (mod_bits % 8 + 7) / 8 {
+        return None;
+    }
     // I2OSP(m, emLen): EM is the whole opened value, or all of it but a first byte of zero.
     if len < em_len || len - em_len > 1 {
         return None;
@@ -249,12 +252,15 @@ pub fn strip_leading_zeros(e: &[u8]) -> Vec<u8>
 }
 
 /// Whether an exponent without leading zeros is odd and at least 3. A one-byte exponent
-/// of 1 is refused, and an empty one too.
+/// of 1 is refused, and an empty one, and one with a leading zero byte.
 #[total]
 pub fn exponent_shape(e: &[u8]) -> bool
     ensures { (result ≡ true) ↔ specs.ExponentShape e.now }
 {
     if e.is_empty() {
+        return false;
+    }
+    if e[0] == 0 {
         return false;
     }
     if e[e.len() - 1] % 2 != 1 {

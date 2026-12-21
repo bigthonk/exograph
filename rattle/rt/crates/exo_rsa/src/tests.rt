@@ -461,6 +461,11 @@ fn pss_framing() {
     assert_eq!(pss_split(&em, 2048, h_len), None);
     em[255] = 0xbc;
     assert_eq!(pss_split(&em[1..], 2048, h_len), None);
+    // RSAVP1's output is k = ⌈modBits / 8⌉ bytes: 256 at 2048 bits, 257 at 2049.
+    let mut padded = vec![0u8];
+    padded.extend_from_slice(&em);
+    assert_eq!(pss_split(&padded, 2048, h_len), None);
+    assert_eq!(pss_split(&em, 2049, h_len), None);
     // 2049 bits: emLen is 256 of 257 opened bytes, the first of which must be zero.
     let mut opened = vec![0u8];
     opened.extend_from_slice(&em);
@@ -527,7 +532,9 @@ fn exponents() {
         (&[3][..], true),
         (&[1, 0][..], false),
         (&[1, 1][..], true),
-        (&[0, 3][..], true),
+        (&[0, 3][..], false),
+        (&[0, 1][..], false),
+        (&[0, 0, 1][..], false),
         (&[1, 0, 1][..], true),
     ] {
         assert_eq!(exponent_shape(e), ok, "{e:?}");

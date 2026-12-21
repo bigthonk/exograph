@@ -35,12 +35,12 @@ Their `ensures`, in terms of `specs/Lib.antt`:
 | `pkcs1v15_encoded(em, prefix, digest)` | `true` ↔ `Pkcs1Encoded em prefix digest`: emLen ≥ tLen + 11 and `em ≡ [0, 1] ++ replicate (emLen - tLen - 3) 255 ++ (0 ∷ prefix ++ digest)` (EMSA-PKCS1-v1_5, section 9.2, and step 4 of 8.2.2). Both directions, so the check accepts exactly the one valid block and nothing else: no parsing, no room for the padding-parsing forgeries of lenient verifiers. |
 | `digest_info_prefix(hash)` | `≡ digest_info hash`, the DER headers of section 9.2, note 1. |
 | `Hash::output_len` | `≡ hash_len hash` (32, 48, 64). |
-| `pss_split(opened, mod_bits, h_len)` | `Some start` → `PssFramed`; `None` → no start is framed. `PssFramed` is steps 3, 4 and 6 of EMSA-PSS-VERIFY (section 9.1.2) on I2OSP(m, emLen): emLen = ⌈(modBits - 1) / 8⌉, EM starts at 0, or at 1 when the opened value is a byte longer and that byte is 0; emLen ≥ hLen + sLen + 2 with sLen = hLen; EM ends in 0xBC; maskedDB's leftmost 8 emLen - emBits bits are zero. |
+| `pss_split(opened, mod_bits, h_len)` | `Some start` → `PssFramed`; `None` → no start is framed. `PssFramed` is steps 3, 4 and 6 of EMSA-PSS-VERIFY (section 9.1.2) on I2OSP(m, emLen): the opened value is k = ⌈modBits / 8⌉ bytes; emLen = ⌈(modBits - 1) / 8⌉, EM starts at 0, or at 1 when the opened value is a byte longer (modBits ≡ 1 mod 8) and that byte is 0; emLen ≥ hLen + sLen + 2 with sLen = hLen; EM ends in 0xBC; maskedDB's leftmost 8 emLen - emBits bits are zero. |
 | `pss_salt(masked_db, mask, mod_bits, s_len)` | `Some salt` → `PssSalted (pss_db mod_bits masked_db mask) s_len salt`; `None` → no salt is. `pss_db` is steps 8 and 9 (DB = maskedDB ⊕ mask with the leftmost bits cleared), `PssSalted` steps 10 and 11 (DB = zeros ‖ 0x01 ‖ salt, the salt `s_len` bytes long). |
 | `bytes_equal(a, b)` | `true` ↔ `a ≡ b` (step 14, H = H'). |
 | `pss_em_len`, `pss_unused_bits` | `≡ pss_em_len mod_bits`, `≡ pss_unused mod_bits` (and `< 8`). |
 | `strip_leading_zeros(e)` | `≡ strip_zeros e`. |
-| `exponent_shape(e)` | `true` ↔ `ExponentShape e`: not empty, last byte odd, and not the single byte 1 or below. |
+| `exponent_shape(e)` | `true` ↔ `ExponentShape e`: not empty, no leading zero byte, last byte odd, and not the single byte 1 or below, so an odd number of at least 3. |
 | `mgf1` (`#[unconfined]`) | `length result ≡ len`, if it returns. |
 
 The tests are proved too (memory safety, as every Rattle test is), and every index and
@@ -48,12 +48,14 @@ slice in the `#[unconfined]` wrappers is proved in bounds from these contracts: 
 example `verify_pss` slices maskedDB and H out of the opened value using only what
 `pss_split` promises.
 
-**Non-vacuity.** Eleven planted bugs were each refused by `exo_rsa_rt.dev`: 0xFE padding,
-seven bytes of padding allowed, `bytes_equal` skipping the last byte, no 0xBC check, no
-top-bit check, no check of the leading zero byte, no PS zero check, 0x02 for 0x01, no
-top-bit clearing in DB, exponent 1 allowed, and stripping a leading 0x01. Six fail on a
-goal that the tactic can't close; five on an answer that no longer fits, where the
-property is a named part of the spec (`PssFramed`, `PssSalted`, `strip_zeros`).
+**Non-vacuity.** Thirteen planted bugs were each refused by `exo_rsa_rt.dev`: 0xFE
+padding, seven bytes of padding allowed, `bytes_equal` skipping the last byte, no 0xBC
+check, no top-bit check, no check of the leading zero byte, no check that the opened value
+is k bytes, no PS zero check, 0x02 for 0x01, no top-bit clearing in DB, exponent 1
+allowed, an exponent with a leading zero byte allowed, and stripping a leading 0x01. Six
+fail on a goal that the tactic can't close; seven on an answer that no longer fits, where
+the property is a named part of the spec (`PssFramed`, `PssSalted`, `ExponentShape`,
+`strip_zeros`).
 
 ## Open goals and why
 
@@ -125,10 +127,10 @@ that reaches a Rust-dialect crate is `#[unconfined]`.
 
 | | Lines |
 |---|---|
-| Code (`lib.rt`, `emsa.rt`) | 506 |
-| Specs (`specs/Lib.antt`) | 104 |
-| Proofs (`proofs/*.antt`) | 588 |
-| Tests (`tests.rt`, without the copied vectors) | 535 |
+| Code (`lib.rt`, `emsa.rt`) | 512 |
+| Specs (`specs/Lib.antt`) | 110 |
+| Proofs (`proofs/*.antt`) | 591 |
+| Tests (`tests.rt`, without the copied vectors) | 542 |
 
 The proved build of the crate and its tests takes about 20 s once Rattle's std is cached
 (`exo_rsa_rt.dev` about 16 s), and the tests run in under a second. The proofs took about

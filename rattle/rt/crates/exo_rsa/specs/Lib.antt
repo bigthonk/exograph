@@ -38,6 +38,10 @@ Pkcs1Encoded em prefix digest =
 
 -- ---- EMSA-PSS (section 9.1), with sLen = hLen
 
+-- k = ⌈modBits / 8⌉, the length of the modulus and of RSAVP1's output in bytes.
+abbrev pub modulus_len : ℕ → ℕ
+modulus_len mod_bits = (mod_bits + 7) / 8
+
 -- emLen = ⌈emBits / 8⌉, where emBits = modBits - 1 (section 8.1.2, step 2c).
 abbrev pub pss_em_len : ℕ → ℕ
 pss_em_len mod_bits = (mod_bits - 1 + 7) / 8
@@ -51,9 +55,9 @@ abbrev pub pss_limit : ℕ → ℕ
 pss_limit mod_bits = 2 ^ (8 - pss_unused mod_bits)
 
 -- `opened` is RSAVP1's output as k = ⌈modBits / 8⌉ bytes, and EM = I2OSP(m, emLen) starts at
--- `start` in it: `start` is 0, or 1 when emLen is a byte shorter and that byte is zero. Then
--- emLen ≥ hLen + sLen + 2 (step 3), EM ends in 0xBC (step 4), and the leftmost bits of
--- maskedDB, EM's first byte, are zero (step 6).
+-- `start` in it: `start` is 0, or 1 when emLen is a byte shorter (modBits ≡ 1 mod 8) and that
+-- byte is zero. Then emLen ≥ hLen + sLen + 2 (step 3), EM ends in 0xBC (step 4), and the
+-- leftmost bits of maskedDB, EM's first byte, are zero (step 6).
 abbrev pub PssFramed : List ℕ → ℕ → ℕ → ℕ → Type 0
 PssFramed opened mod_bits h_len start =
     (1 ≤ mod_bits)
@@ -63,6 +67,7 @@ PssFramed opened mod_bits h_len start =
     × (h_len + h_len + 2 ≤ pss_em_len mod_bits)
     × (get_elem? opened (length opened - 1) ≡ Some 188)
     × (get_or opened start 0 < pss_limit mod_bits)
+    × (length opened ≡ modulus_len mod_bits)
 
 -- maskedDB ⊕ dbMask, byte by byte (step 8), as long as the shorter of the two.
 abbrev pub xor_bytes : List ℕ → List ℕ → List ℕ
@@ -95,10 +100,11 @@ abbrev pub strip_zeros : List ℕ → List ℕ
 strip_zeros [] = []
 strip_zeros (x ∷ xs) = cond (eqb x 0) (strip_zeros xs) (x ∷ xs)
 
--- An exponent without leading zeros that is odd and at least 3: not empty, its last byte odd,
--- and not the single byte 1.
+-- An exponent written without leading zeros that is odd and at least 3: not empty, its first
+-- byte not zero, its last byte odd, and not the single byte 1.
 abbrev pub ExponentShape : List ℕ → Type 0
 ExponentShape e =
     (1 ≤ length e)
+    × (1 ≤ get_or e 0 0)
     × (get_or e (length e - 1) 0 % 2 ≡ 1)
     × ((length e ≡ 1) → 3 ≤ get_or e 0 0)

@@ -127,7 +127,8 @@ emsa-pss_split-returns-clause-some known s same =
          first,
          omega (known.if-em_len-lt2.is, known.if-em_len-h_len.is, em_len_is),
          last,
-         omega (got, lim, known.if-opened-top_limit.is)) in
+         omega (got, lim, known.if-opened-top_limit.is),
+         omega (known.if-len-mod_bits.is, known.len-len.ensures.value)) in
     subst (λ t. PssFramed opened known.args.mod_bits known.args.h_len t) (cc same) framed
 
 -- ---- pss_salt
@@ -289,19 +290,21 @@ emsa-strip_leading_zeros-returns known =
 pub emsa-exponent_shape-returns-then-e-ne1 {𝓁} : emsa-exponent_shape-returns-then-e-ne1-goal {𝓁}
 emsa-exponent_shape-returns-then-e-ne1 known =
     let e = known.args.e.now in
-    let got : get_or e (length e - 1) 0 ≡ known.element-e.value =
+    let got : get_or e (length e - 1) 0 ≡ known.element-e-2.value =
         Spec.get_or-of-at e (length e - 1) _ 0
-          (ap (λ q. get_elem? e (q - 1)) (sym known.len.ensures.value) ∙ known.element-e.is) in
+          (ap (λ q. get_elem? e (q - 1)) (sym known.len.ensures.value) ∙ known.element-e-2.is) in
     (λ wrong. absurd (grind_qf only (wrong)),
-     λ shape. absurd (known.if-e-ne1.is (omega (shape.1, got))))
+     λ shape. absurd (known.if-e-ne1.is (omega (shape.2, got))))
 
 pub emsa-exponent_shape-returns-then-len-ne1 {𝓁} : emsa-exponent_shape-returns-then-len-ne1-goal {𝓁}
 emsa-exponent_shape-returns-then-len-ne1 known =
     let e = known.args.e.now in
-    let got : get_or e (length e - 1) 0 ≡ known.element-e.value =
+    let got : get_or e (length e - 1) 0 ≡ known.element-e-2.value =
         Spec.get_or-of-at e (length e - 1) _ 0
-          (ap (λ q. get_elem? e (q - 1)) (sym known.len.ensures.value) ∙ known.element-e.is) in
+          (ap (λ q. get_elem? e (q - 1)) (sym known.len.ensures.value) ∙ known.element-e-2.is) in
+    let first : get_or e 0 0 ≡ known.element-e.value = Spec.get_or-of-at e 0 _ 0 known.element-e.is in
     (λ _. (grind (known.is_empty.ensures.value, known.if-is_empty.is),
+           omega (first, known.if-e-eq0.is),
            omega (got, known.if-e-ne1.is),
            λ one. absurd (known.if-len-ne1.is (omega (one, known.len-2.ensures.value)))),
      λ _. refl)
