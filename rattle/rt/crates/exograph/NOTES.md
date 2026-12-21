@@ -127,7 +127,7 @@ the `{:?}` from the unknown-command message failed both differential tests (6 ca
 that added a note of its own failed `the_tools_answer_through_exo_cli_rt_as_through_exo_cli`
 and the `sync` case of `exograph_rt_vs_rust`; a `role` that always said `reader` failed
 `the_role_and_the_serving_hooks_are_handed_on`; and dropping the caller there (or in
-`exo_cli_rt`'s `call_set`) failed the `stdio-session` case of `exograph_rt_vs_rust`.
+what was then `exo_cli_rt`'s `call_set`) failed the `stdio-session` case of `exograph_rt_vs_rust`.
 
 ## The binary against the twin
 
@@ -158,8 +158,9 @@ No goal is open. What the contracts leave unsaid:
 
 - **The commands.** `init`, `serve`, `sync`, `call` and `credential ...` run in
   `exo_cli_rt` and `exo_tools_rt::Source`, over the dialect `exo_tools`.
-  `exo_cli_rt`'s `run_main` is unconfined (its command shell calls Rust-dialect
-  crates) and has no contract on what it prints; `Source` and the tools under it have
+  `exo_cli_rt`'s `run_main` is unconfined (it does the process's IO; its library names
+  no Rust-dialect crate) and has no contract on what it prints, though the messages and
+  JSON it builds equal specs in `exo_cli_rt`; `Source` and the tools under it have
   no functional contracts. Their exit codes are whatever `exo_cli_rt::run_main`
   returns, passed to `ExitCode::from` unchanged, as in the twin. `exo_cli_rt` parses
   the whole line again (`run_main` is its entry point, and its `run` takes a parsed
@@ -183,8 +184,8 @@ No goal is open. What the contracts leave unsaid:
   `genrule` and a `file_test`, outside Rattle.
 - `std::io::Write`'s methods have no functional contracts, so "help exits 0 exactly when
   its text was written" is proved of `answer_exit` given `written`, not of the write.
-- A Rust-dialect crate is unconfined, so nothing that runs a command can be
-  `#[total]`: `exo_cli_rt::run_main` is unconfined, and so are `shell.rt` and
-  `main.rt`, which call it.
+- Code that does IO is unconfined, so nothing that runs a command can be `#[total]`:
+  `exo_cli_rt::run_main` is unconfined, and so are `shell.rt` and `main.rt`, which call
+  it.
 - The tools are still the dialect `exo_tools`, behind `exo_tools_rt::Source`, which
   reads the config a second time with `exo_config` (`exo_tools_rt`'s NOTES.md).
