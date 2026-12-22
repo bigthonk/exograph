@@ -168,47 +168,48 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   are carried through `sort_unstable` (`Permᴰ`, and `IsSorted` on the line) and
   through the merge, which pushes one `LineMatch` per run of equal lines. Which bits
   a merged line's `terms` holds is not stated.
-- **No literal hit is dropped, nor a regex hit outside `required_pass`.** Each pass but
-  `required_pass` is also proved complete for what it is proved to accept (`complete`,
-  `specs.AllFound`): every position `p` of which the term's `specs.TermHit` holds has
-  the pair of its line and the term's bit among the pairs the pass adds. For a literal
-  that holds no line break (`needle_pass`) that is every position where its needle
-  occurs (`specs.Occurs`); `find`'s `first` and `complete` show that the scan skips
-  none, and the jump to the next line skips only positions on the line just reported.
-  For any other literal (`line_pass`) it is every line start whose line, as `next_line`
-  cuts it, holds the needle (`specs.LineHolds`, `specs.TermHits`): `line_at_matches` is
-  true on such a line (`complete`, from `find`'s `complete`), `next_line`'s `inside`
-  puts no line start strictly inside a line, and a line has only one end (`end-unique`).
-  A regular expression that `line_pass` runs (one that may match a line end and whose
-  `required` list is empty: it has no required literal, or the literal fast path is off)
-  is complete the same way, under `exo_regex_rt`'s premise that its word assertions take
-  word characters to be ASCII (`specs.AsciiWords`): every line start whose line holds a
-  span, starting at a character boundary of the line, that the pattern matches
-  (`specs.HirMatches` on the lowered tree the `Regex` keeps) is reported.
-  `regex_line_matches` gets that from `find_at_with`'s `complete`, and the line's bounds
-  are character boundaries (`boundary-line-start`, `boundary-line-end`: next to a line
-  feed or a carriage return, or an end of the text), so cutting the line out never
-  fails. Soundness is stated against the compiled program (`specs.Accepts`, from
-  `find_at_with`'s `accepts`) and completeness against the tree (`specs.HirMatches`,
-  from its `complete`). Its `pattern` clause would also give soundness against the tree,
-  but that is not carried here (open goals). `term_pass` routes each term to its pass
-  and carries both clauses. So `match_text` is complete for these terms: on `Some`,
-  every line some term hits is among `matched.lines` (`complete`, `specs.Covers`), and
-  it returns `None` only when some term hits no position at all (`none`). `TermHit` is
-  empty for a regular expression that `required_pass` runs, or whose word assertions are
-  Unicode (open goals), so `none` constrains only queries whose every term is a literal
-  or a regular expression with ASCII word assertions that `whole_pass` or `line_pass`
-  runs. With the soundness above, a literal's pass reports a line exactly when its
-  needle occurs in it (at a position on it for `needle_pass`, inside the line as
-  `next_line` cuts it for `line_pass`). `Needle::is_match` is true exactly when the
-  needle occurs in the text (`sound`, `complete`). Planting a `term_pass` that sends a
-  line-safe literal to `line_pass` or a regular expression with no required literals to
-  `required_pass`, or a `line_at_matches` or `regex_line_matches` that searches a line
-  from byte 1, fails the build. So does one that sends a line-safe regular expression to
-  `required_pass`, or a `whole_pass` that stops at the end of the text without searching
-  there (it misses an empty match after a final line feed).
-- **`whole_pass` drops no match start.** Under the same `specs.AsciiWords` premise, every
-  character boundary of the text where a match of the term's pattern starts
+- **No literal hit is dropped, nor, with ASCII word assertions, a regex hit outside
+  `required_pass`.** Each pass but `required_pass` is also proved complete for what it
+  is proved to accept (`complete`, `specs.AllFound`): every position `p` of which the
+  term's `specs.TermHit` holds has the pair of its line and the term's bit among the
+  pairs the pass adds. For a literal that holds no line break (`needle_pass`) that is
+  every position where its needle occurs (`specs.Occurs`); `find`'s `first` and
+  `complete` show that the scan skips none, and the jump to the next line skips only
+  positions on the line just reported. For any other literal (`line_pass`) it is every
+  line start whose line, as `next_line` cuts it, holds the needle (`specs.LineHolds`,
+  `specs.TermHits`): `line_at_matches` is true on such a line (`complete`, from `find`'s
+  `complete`), `next_line`'s `inside` puts no line start strictly inside a line, and a
+  line has only one end (`end-unique`). A regular expression that `line_pass` runs (one
+  that may match a line end and whose `required` list is empty: it has no required
+  literal, or the literal fast path is off) is complete the same way, under
+  `exo_regex_rt`'s premise that its word assertions take word characters to be ASCII
+  (`specs.AsciiWords`): every line start whose line holds a span, starting at a
+  character boundary of the line, that the pattern matches (`specs.HirMatches` on the
+  lowered tree the `Regex` keeps) is reported. `regex_line_matches` gets that from
+  `find_at_with`'s `complete`, and the line's bounds are character boundaries
+  (`boundary-line-start`, `boundary-line-end`: next to a line feed or a carriage return,
+  or an end of the text), so cutting the line out never fails. Soundness is stated
+  against the compiled program (`specs.Accepts`, from `find_at_with`'s `accepts`) and
+  completeness against the tree (`specs.HirMatches`, from its `complete`). Its `pattern`
+  clause would also give soundness against the tree, but that is not carried here (open
+  goals). `term_pass` routes each term to its pass and carries both clauses. So
+  `match_text` is complete for these terms: on `Some`, every line some term hits is
+  among `matched.lines` (`complete`, `specs.Covers`), and it returns `None` only when
+  some term hits no position at all (`none`). `TermHit` is empty for a regular
+  expression that `required_pass` runs, or whose word assertions are Unicode (open
+  goals), so `none` constrains only queries whose every term is a literal or a regular
+  expression with ASCII word assertions that `whole_pass` or `line_pass` runs. With the
+  soundness above, a literal's pass reports a line exactly when its needle occurs in it
+  (at a position on it for `needle_pass`, inside the line as `next_line` cuts it for
+  `line_pass`). `Needle::is_match` is true exactly when the needle occurs in the text
+  (`sound`, `complete`). Planting a `term_pass` that sends a line-safe literal to
+  `line_pass` or a regular expression with no required literals to `required_pass`, or a
+  `line_at_matches` or `regex_line_matches` that searches a line from byte 1, fails the
+  build. So does one that sends a line-safe regular expression to `required_pass`, or a
+  `whole_pass` that stops at the end of the text without searching there (it misses an
+  empty match after a final line feed).
+- **`whole_pass` drops no match start.** Under the same `specs.AsciiWords` premise,
+  every character boundary of the text where a match of the term's pattern starts
   (`specs.WholeHit`, `specs.MatchStarts`: `HirMatches` in the whole text) has its line
   reported (`complete`). A search from `at` skips no match start before the one it
   returns (`find_at_with`'s `leftmost`), the starts from there to the line's end are on
@@ -219,8 +220,8 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   a literal or a word without a line break and the literal fast path is off (it is then
   its `escape`d text, run as in the reference); a free-form regular expression goes to
   `line_pass` or `required_pass`, or, when it is itself a literal and the fast path is
-  on (`regex_literal`), is searched for by its needle. `term_pass` and `match_text` do not rely on that: they
-  take the pass from the term's fields.
+  on (`regex_literal`), is searched for by its needle. `term_pass` and `match_text` do
+  not rely on that: they take the pass from the term's fields.
 - **The needle finds exactly the occurrences of its spellings** (`specs/Needle.antt`,
   `proofs/Needle.antt`). `specs.Occurs needle hay at` says the needle occurs at byte
   `at`: one of its spellings per position, in sequence, each equal to the bytes of
@@ -314,9 +315,9 @@ All give the same results on the same inputs; the differential tests check it.
   `exo_regex_rt`'s `find_at_with` from the line's start (`line_at_matches`), where the
   twin calls `is_match_with` on its Rust `exo_regex` engine, since `exo_regex_rt`'s
   `is_match_with` has no `accepts` clause, which `specs.LineAccepts` needs.
-  `exo_regex_rt`'s two run the same `vm::search` from the same place; `is_match_with` stops at the first thread that matches, so they
-  agree on whether there is a match. The owed and differential tests hold the result
-  against the twin's engine.
+  `exo_regex_rt`'s two run the same `vm::search` from the same place; `is_match_with`
+  stops at the first thread that matches, so they agree on whether there is a match. The
+  owed and differential tests hold the result against the twin's engine.
 - `required_pass` counts the line feeds before a start from the last start counted,
   and from the start of the text should a start come before it; the starts ascend
   (sorted with several literals, found in order with one), so the second never runs.
@@ -470,7 +471,7 @@ All give the same results on the same inputs; the differential tests check it.
   `#[partial] #[derive(Drop)]`. `RepoError` needs no mark: `exo_git_rt::Error` and
   `IndexError` drop without IO.
 - A contract cannot name `Regex::is_match_with` or `find_at_with`, only what their
-  contracts give over the field `program`. `find_at_with` has `accepts`
+  contracts give over the fields `program` and `hir`. `find_at_with` has `accepts`
   (`specs.Accepts`); `is_match_with` speaks only of the tree (`pattern`, `complete`), so
   the passes that report lines call `find_at_with`.
 - `exo_regex_rt`'s `Error` `Display` is not marked total, so `format!("{error}")` is
