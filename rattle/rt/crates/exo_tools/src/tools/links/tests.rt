@@ -274,7 +274,7 @@ fn line_ids(tools: &mut exo_tools::Tools, dir: &Path, vault: &str, path: &str) -
 }
 
 /// The notes `alex` reads: `(vault, path)`.
-const NOTES: [(&str, &str); 8] = [
+const NOTES: [(&str, &str); 9] = [
     ("person/alex", "decisions/ledger.md"),
     ("person/alex", "notes/cited.md"),
     ("person/alex", "notes/pointers.md"),
@@ -282,6 +282,7 @@ const NOTES: [(&str, &str); 8] = [
     ("person/alex", "decisions/written.md"),
     ("org", "decisions/ledger.md"),
     ("org", "decisions/plan.md"),
+    ("org", "decisions/shared.md"),
     ("agent/claude-code", "notes/seen.md"),
 ];
 
@@ -290,7 +291,7 @@ const NOTES: [(&str, &str); 8] = [
 /// four vaults, one of them closed to `alex`: anchors of every drift state and basis
 /// and of commits of 7 to 64 digits, whole, cut short and unknown, several on one line; relations, wiki links and
 /// pointers to lines in and across vaults, back to where they came from, to a title
-/// two vaults hold and to nothing; and a write whose read-set holds a file, a symbol,
+/// two vaults hold and to nothing; and writes, one in `org`, whose read-sets hold a file, a symbol,
 /// lines, a commit, a note and a note deleted since. Synced by the twin when `sync`.
 #[unconfined]
 #[partial]
@@ -358,6 +359,9 @@ fn fixture(what: &str, sync: bool) -> Fixture {
         "code://example.test/other/unknown/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(),
         "code://example.test/other/unknown/a.rs@0123456".to_string(),
         format!("code://{APP}/src/client.py#load@{}", app_main.to_hex()),
+        // Abbreviated, with what a pinned commit must leave as it was.
+        format!("{t}/src/lib.rs#add@{}", &b[..7]),
+        format!("{t}/src/lib.rs#L1-L2@{}", &b[..7]),
         // One digit short of a whole commit of each kind, and the longer kind.
         format!("{t}/README.md@{}", &b[..39]),
         format!("code://{ABSENT}/src/a.rs@{}", "0123456789".repeat(4).split_at(39).0),
@@ -426,13 +430,23 @@ fn fixture(what: &str, sync: bool) -> Fixture {
             "note_append",
             r#"{"vault":"person/alex","note":"decisions/written.md","title":"Written","type":"decision","observations":[{"category":"fact","text":"Written after reading [[Cited]].","provenance":"stated","unsourced":"read"},{"category":"rule","text":"Another line.","provenance":"inferred","unsourced":"read"}],"relations":[{"type":"applies_to","target":"Plan"}]}"#,
         );
+        // One that others read, after reading what they may not.
+        let _ = ask(&mut writer, &dir, "person:alex", "read", r#"{"vault":"person/alex","note":"decisions/ledger.md"}"#);
+        let _ = ask(&mut writer, &dir, "person:alex", "read", r#"{"vault":"org","note":"decisions/plan.md"}"#);
+        let _ = ask(
+            &mut writer,
+            &dir,
+            "person:alex",
+            "note_append",
+            r#"{"vault":"org","note":"decisions/shared.md","title":"Shared","type":"decision","observations":[{"category":"fact","text":"Shared after reading more.","provenance":"stated","unsourced":"read"}]}"#,
+        );
         std::fs::remove_file(dir.join("vaults/person/alex/notes/doomed.md")).unwrap();
         sync_now(&dir);
     }
     let mut lines: Vec<(String, String, String)> = Vec::new();
     let mut reader = exo_tools::Tools::new();
     for (vault, path) in NOTES {
-        if path == "decisions/written.md" && !sync {
+        if (path == "decisions/written.md" || path == "decisions/shared.md") && !sync {
             continue;
         }
         for id in line_ids(&mut reader, &dir, vault, path) {
@@ -573,10 +587,11 @@ impl Pair {
         let mut args = object(text);
         let mut cursors: Vec<String> = Vec::new();
         loop {
+            assert!(cursors.len() < 400);
             let answer = self.call(&args, true);
             match cursor_of(&answer) {
                 Some(cursor) => {
-                    assert!(!cursors.contains(&cursor) && cursors.len() < 400);
+                    assert!(!cursors.contains(&cursor));
                     cursors.push(cursor.clone());
                     args.insert("cursor", Value::String(cursor));
                 }
@@ -643,7 +658,7 @@ fn note_subjects(f: &Fixture) -> Vec<String> {
     for (vault, path) in NOTES {
         out.push(format!("\"note\":\"{path}\",\"vault\":\"{vault}\""));
     }
-    for name in ["notes/cited.md", "Cited", "Ledger", "decisions/ledger.md", "Plan", "Closed", "notes/closed.md", "Nowhere", "Odd \\\"q\\\" é", "a\\u0001b\\u009fc\\u00a0d\\u200be\\u0301 é \\ue000"] {
+    for name in ["notes/cited.md", "Cited", "Ledger", "decisions/ledger.md", "Plan", "Pointers", "Seen", "Written", "Shared", "Closed", "notes/closed.md", "Nowhere", "Odd \\\"q\\\" é", "a\\u0001b\\u009fc\\u00a0d\\u200be\\u0301 é \\ue000"] {
         out.push(format!("\"note\":\"{name}\""));
     }
     out.push("\"note\":\"Closed\",\"vault\":\"person/blake\"".to_string());
@@ -779,6 +794,8 @@ fn links_of_notes_answer_as_the_twin() {
             "\"code\":\"ambiguous\"", "\"code\":\"not_found\"", "\"depth\":4", "\"cursor\":",
         ],
     );
+    let shared = "same {\"note\":\"decisions/shared.md\",\"vault\":\"org\"}: ";
+    assert!(report.lines().any(|line| line.starts_with(shared) && line.contains("\"note\":\"decisions/ledger.md\"")));
     // The closed vault never shows.
     assert!(!answered(&report, "\"vault\":\"person/blake\"}"));
     assert!(compared > 600);
@@ -804,6 +821,10 @@ fn links_answer_other_callers_as_the_twin() {
         said.push(pair.close());
     }
     let _ = std::fs::remove_dir_all(&f.dir);
+    // The write in `org` shows its evidence, and not that it read a note of `alex`.
+    let shared = "same {\"note\":\"decisions/shared.md\",\"vault\":\"org\"}: ";
+    let line = said[0].lines().find(|line| line.starts_with(shared)).unwrap();
+    assert!(line.contains("\"kind\":\"evidence\"") && line.contains("decisions/plan.md") && !line.contains("ledger"));
     expect(&said[0], &["\"vault\":\"person/blake\"}", "\"vault\":\"org\"}", "\"kind\":\"package\""]);
     assert!(!answered(&said[0], "\"vault\":\"person/alex\"}"));
     for report in [&said[1], &said[2]] {
@@ -822,7 +843,7 @@ fn links_answer_without_an_index_as_the_twin() {
     let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-unsynced.txt");
     let mut subjects = code_subjects();
     for subject in note_subjects(&f) {
-        if !subject.contains("line_id") && !subject.contains("written") {
+        if !subject.contains("line_id") && !(subject.contains("written") || subject.contains("shared")) {
             subjects.push(subject);
         }
     }

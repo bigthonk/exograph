@@ -1239,14 +1239,14 @@ row; the digest is of the same bytes as the twin's.
 
 `src/tools/links/tests.rt` runs each call through the native dispatch (`tools::run`) and
 the twin's `Tools::run`; the answers or errors, each printed by its own JSON crate, must
-be the same text, every cursor is followed to the last page on both sides, and the two
-sessions' read sets must be equal at the end. The root has four configured repositories,
-one without a mirror, whose manifests, routes and protos name each other in a circle,
-and notes in four vaults, one closed to the caller. The notes hold anchors of every
-drift state and basis with whole, abbreviated and unknown commits, several on one line;
-relations, wiki links and pointers to lines; and a write whose read-set names a note
-deleted since. A file's path and a note's title have quotes and `é`, for the `Debug`
-text.
+be the same text, every call of the corpus is followed to its last page on both sides,
+and the two sessions' read sets must be equal at the end. The root has four configured
+repositories, one without a mirror, whose manifests, routes and protos name each other
+in a circle, and notes in four vaults, one closed to the caller. The notes hold anchors
+of every drift state and basis with whole, abbreviated and unknown commits, several on
+one line; relations, wiki links and pointers to lines; and two writes, one in `org`,
+whose read-sets name a note deleted since and a private one. A file's path and a note's
+title have quotes and `é`, for the `Debug` text.
 
 - **`links_of_code_answer_as_the_twin`** and **`links_of_notes_answer_as_the_twin`**.
   Every subject (each repository, files, directories, symbols; each note by path, by
@@ -1254,8 +1254,9 @@ text.
   shapes of `direction`, `kind`, `depth`, `group_by`, `limit` and `verbosity`, and code
   with 9 more that name the repository kinds. The tests assert that every kind of edge,
   every drift state and basis, every resolver and hops 3 and 4 were among the answers.
-- **`links_answer_other_callers_as_the_twin`**. A caller who reads other vaults, one the
-  organisation does not know, and none.
+- **`links_answer_other_callers_as_the_twin`**. A caller who reads other vaults (and
+  not that a write in `org` read a private note), one the organisation does not know, and
+  none.
 - **`links_answer_without_an_index_as_the_twin`**. A root never synced; a mirror that
   goes away before and after the session derived the edges; an index without its graph.
 - **`a_session_of_links_follows_the_root_as_the_twin`**. Cursors and derived edges over
