@@ -677,6 +677,87 @@ sources for each failing goal:
   `exo_regex_rt` is possible now, but it is not done here: this change moves only the
   dependencies at the crate's edges.
 
+## G3a: history
+
+`history` (the twin's `history.rs`) runs natively. `tools/history.rt` (Rust dialect)
+only builds `run::Env` from `Ctx`: the root, the native config and the session's views.
+The rest is native, in `tools/history/`:
+
+- `request.rt`: the call read once (`Request`), its refusals in the twin's order, and
+  the pickaxe pattern (`Lines`: `exo_history_rt`'s `Needles`, or `exo_search_rt`'s
+  `Matcher` line by line).
+- `place.rt`: a repository's range (`Plan`), what a cursor of `log` and `pickaxe` holds
+  (`Place`, read from and written to the cursor's state), and where a scan that was cut
+  goes on (`started_at`, `after_cut`).
+- `groups.rt`: the groups of `activity`, summed over the repositories. The twin keeps a
+  `BTreeMap` of sets; here the tallies are sorted by key and equal neighbours summed.
+- `json.rt`: the JSON of commits, spans and groups.
+- `run.rt`: the order of the twin's `history::run`: the plans, the queries of
+  `exo_history_rt` over each, the page and the cursor, up to three times when an
+  indexed head moves meanwhile.
+
+`delegate` keeps its `history` arm, which nothing reaches now; the change that drops
+the twin's state drops it. Until then, read `history` as another exception where the
+sections above say that every tool but `search` runs in the twin, or list the files with
+`#[unconfined]` and `#[partial]` functions.
+
+**Proved.** Every function that does not read the disk is total: no panic, no loop
+without end, no IO. That is everything in `request.rt`, `place.rt`, `groups.rt` and
+`json.rt`, and the helpers of `run.rt`. The functions of `run.rt` that read a view are
+`#[unconfined]` and `#[partial]`. There are no functional contracts: that the answers
+are the twin's is tested, not proved.
+
+**Tests.** `src/tools/history/tests.rt` (13 tests, on top of the number under "Tests"
+above) runs calls through the native dispatch and the
+twin's `Tools::run` and compares each answer or error byte for byte, following cursors.
+Its root is the shared fixture with two repositories more: `more` (two merges, one of
+which takes a parent's tree whole; attribution trailers, git-ai notes and a `.mailmap`;
+commits in four months; a commit of 520 files and symbols, past the detail caps of 500;
+a file with `*` in its name; a second tracked ref) and `wide` (in the test of the caps, a
+commit of 5,010 paths, past the 5,000 one pickaxe scan reads), and with six configured
+ones that have no mirror.
+
+- **`a_log_of_a_range_answers_as_the_twin`**, **`a_log_of_an_author_answers_as_the_twin`**,
+  **`a_log_of_a_path_or_symbol_answers_as_the_twin`**, **`blame_answers_as_the_twin`**,
+  **`activity_answers_as_the_twin`**, **`a_pickaxe_answers_as_the_twin`** and
+  **`a_pickaxe_of_a_range_or_an_author_answers_as_the_twin`**: repositories named or
+  matched by a glob, refs, `since` and `until` (dates, refs, ids short, long and in
+  capitals, ends on the other ref), authors by every member, paths, symbols, lines,
+  queries in both modes and every `group_by`. Each call is made as given, `detailed`
+  with `limit` 3, and with `limit` 1, for up to four pages. The tests assert that cut
+  details, both sources of attribution, signals, spans and groups were among the
+  answers. A test is a process with a minute to run, hence the split.
+- **`a_root_without_an_index_answers_as_the_twin`** and
+  **`a_session_without_a_caller_answers_as_the_twin`**: a root never synced, and a
+  synced one without a caller, with no, one and several repositories without an index.
+- **`a_call_the_seam_did_not_check_is_refused_as_the_twin_refuses_it`**: arguments the
+  seam's validation refuses, handed to the tool all the same.
+- **`a_forged_cursor_is_read_as_the_twin_reads_it`**: a real cursor of `log` and
+  of `pickaxe` with 25 other states and with other counts, and one of `blame` and of
+  `activity`, which keep no state, with other counts.
+- **`a_cursor_expires_with_its_head_as_the_twin_expires_it`**: cursors from before a
+  head moved, and one of another call.
+- **`a_cut_scan_goes_on_as_the_twin_goes_on`**: 5,100 more commits on `main` that
+  each change one file: a scan cut inside the range and followed to its end; and `wide`,
+  where a scan cannot get past one commit, alone, on every parent, and after another
+  repository's commits were served.
+
+Planted, each caught by the test named: a commit's detail given with every span of a
+blame (`blame_answers`); an author counted twice in a group (`activity_answers`); a cut
+scan called stuck when it is not (`a_cut_scan_goes_on`); `first_parent` left at true for a
+log of a path (`a_log_of_a_path_or_symbol`); a regular expression that matches no line
+(`a_pickaxe_answers`); a range that ends on the other ref read from the wrong index
+(`a_log_of_a_range`); a contributor's tool given as its model (`a_log_of_an_author`); a
+float taken for a count in a cursor (`a_forged_cursor`); a wrong number of unnamed
+repositories in an error (`a_session_without_a_caller`); one letter of a refusal of `op`
+(`a_call_the_seam_did_not_check`).
+
+**Open.**
+
+- The start over when a head moves during a call is not tested: nothing in a test can
+  move one between a call's plan and its queries. A blame cut at its limit on work
+  (`cut` on a span) is not reached either.
+
 ## G5: note_append and status
 
 Group 5 of the tool port: `note_append` (the twin's `note_append.rs`, with its clock,

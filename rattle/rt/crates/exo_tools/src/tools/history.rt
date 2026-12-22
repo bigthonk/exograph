@@ -1,7 +1,27 @@
 #![dialect(Rust)]
 
-//! The `history` tool. Not ported yet: it hands the call to the twin's
-//! `exo_tools::history` ([`super::delegate`]).
+//! The `history` tool, native: the commit log for a path, symbol or range; blame for a
+//! line span; pickaxe; activity counts. The twin's `exo_tools::history`.
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `history/request.rt` | the call read once (`Request`) and the pickaxe pattern (`Lines`) |
+//! | `history/place.rt` | what a cursor of `log` and `pickaxe` holds, and where a cut scan goes on |
+//! | `history/groups.rt` | the groups of `activity`, summed over the repositories |
+//! | `history/json.rt` | the JSON of commits, spans and groups |
+//! | `history/run.rt` | the repositories of a call, the queries, the page |
+//!
+//! Those files name no dialect crate, and only `run.rt` reads the disk. This one only
+//! hands it the parts of [`Ctx`] it reads.
+
+pub mod groups;
+pub mod json;
+pub mod place;
+pub mod request;
+pub mod run;
+
+#[cfg(test)]
+mod tests;
 
 use exo_json_rt::Value;
 use exo_mcp_rt::ToolError;
@@ -11,5 +31,6 @@ use super::{Call, Ctx};
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    super::delegate(ctx, call)
+    let mut env = run::Env { root_dir: ctx.root_dir, config: ctx.config, views: &mut *ctx.views };
+    run::run(&mut env, call)
 }

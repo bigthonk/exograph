@@ -1,0 +1,229 @@
+//! Where the pages of `log` and `pickaxe` go on from: the state of their cursor
+//! (`{"r","k","c"}`, and `"g"` for the signals counted on the first page), and the
+//! next place of a scan that was cut.
+
+use exo_history_rt::{Oid, same_oid};
+use exo_history_rt::query::Signals;
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_mcp_rt::ToolError;
+
+use crate::shared::cursor::{CursorScope, Position};
+use crate::shared::err::{Result, invalid};
+
+/// One selected repository: the head the call reads, and its range.
+#[derive(Drop)]
+pub struct Plan {
+    pub repo: String,
+    pub ref_name: String,
+    pub head: exo_git_rt::Oid,
+    pub since: Option<Oid>,
+    pub until: Option<Oid>,
+    /// A bound selects nothing here.
+    pub nothing: bool,
+}
+
+/// Where the commits of one repository go on from.
+#[derive(Clone, Copy, Drop)]
+pub enum Resume {
+    /// At the first commit of the range.
+    Start,
+    /// After this commit: the last one served.
+    After(Oid),
+    /// At this commit: the one a scan that was cut stopped at.
+    From(Oid),
+}
+
+/// What a cursor of `log` and `pickaxe` holds.
+#[derive(Drop)]
+pub struct Place {
+    /// The plan the next page starts in.
+    pub index: usize,
+    pub resume: Resume,
+    /// Counted on the first page and carried, so that every page says the same.
+    pub signals: Option<Signals>,
+    /// Commits served so far.
+    pub served: u64,
+}
+
+pub fn unreadable_cursor() -> ToolError {
+    invalid("cursor", "is not a cursor this server issued")
+}
+
+fn state_text<'a>(state: &'a Value, key: &str) -> Option<&'a str> {
+    match state.get(key) {
+        Some(value) => value.as_str(),
+        None => None,
+    }
+}
+
+fn state_commit(state: &Value) -> Result<Oid> {
+    let hex = match state_text(state, "c") {
+        Some(hex) => hex,
+        None => return Err(unreadable_cursor()),
+    };
+    match exo_git_rt::Oid::from_hex(hex) {
+        Some(oid) => match Oid::from_raw(oid.as_bytes()) {
+            Some(oid) => Ok(oid),
+            None => Err(unreadable_cursor()),
+        },
+        None => Err(unreadable_cursor()),
+    }
+}
+
+/// An unsigned integer of a cursor's state; a float or a negative number is not one.
+fn state_count(value: &Value) -> Result<u64> {
+    match value {
+        Value::Number(n) => {
+            if n.is_f64() {
+                return Err(unreadable_cursor());
+            }
+            match n.as_u64() {
+                Some(n) => Ok(n),
+                None => Err(unreadable_cursor()),
+            }
+        }
+        _ => Err(unreadable_cursor()),
+    }
+}
+
+/// The signals a cursor carries: `null`, or the two counts.
+fn state_signals(state: &Value) -> Result<Option<Signals>> {
+    let pair = match state.get("g") {
+        None => return Ok(None),
+        Some(Value::Null) => return Ok(None),
+        Some(Value::Array(pair)) => pair,
+        Some(_) => return Err(unreadable_cursor()),
+    };
+    if pair.len() != 2 {
+        return Err(unreadable_cursor());
+    }
+    match (pair.get(0), pair.get(1)) {
+        (Some(commits), Some(with_signal)) => {
+            let commits = state_count(commits)?;
+            let with_signal = state_count(with_signal)?;
+            Ok(Some(Signals { commits, with_signal }))
+        }
+        _ => Err(unreadable_cursor()),
+    }
+}
+
+/// The first plan of the repository `repo`.
+fn plan_of(plans: &[Plan], repo: &str) -> Option<usize> {
+    for i in 0..plans.len() {
+        if plans[i].repo.as_str() == repo {
+            return Some(i);
+        }
+    }
+    None
+}
+
+impl Place {
+    pub fn start() -> Place {
+        Place { index: 0, resume: Resume::Start, signals: None, served: 0 }
+    }
+
+    /// The place a presented cursor names. A cursor is not signed, so nothing in it is
+    /// trusted: the place read is always in one of `plans`.
+    pub fn read(plans: &[Plan], position: &Position) -> Result<Place> {
+        let state = match &position.state {
+            Some(state) => state,
+            None => return Err(unreadable_cursor()),
+        };
+        let repo = match state_text(state, "r") {
+            Some(repo) => repo,
+            None => return Err(unreadable_cursor()),
+        };
+        let index = match plan_of(plans, repo) {
+            Some(index) => index,
+            None => return Err(unreadable_cursor()),
+        };
+        let kind = match state_text(state, "k") {
+            Some(kind) => kind,
+            None => return Err(unreadable_cursor()),
+        };
+        let resume = if kind == "start" {
+            Resume::Start
+        } else if kind == "after" {
+            Resume::After(state_commit(state)?)
+        } else if kind == "from" {
+            Resume::From(state_commit(state)?)
+        } else {
+            return Err(unreadable_cursor());
+        };
+        let signals = state_signals(state)?;
+        Ok(Place { index, resume, signals, served: position.offset })
+    }
+
+    /// The cursor for this place.
+    pub fn write(&self, plans: &[Plan], scope: &CursorScope) -> String {
+        let repo = match plans.get(self.index) {
+            Some(plan) => plan.repo.as_str(),
+            None => "",
+        };
+        let mut state = ObjectBuilder::new().field("r", repo);
+        match self.resume {
+            Resume::Start => state = state.field("k", "start"),
+            Resume::After(commit) => state = state.field("k", "after").field("c", commit.to_hex()),
+            Resume::From(commit) => state = state.field("k", "from").field("c", commit.to_hex()),
+        }
+        match &self.signals {
+            Some(signals) => {
+                let mut pair: Vec<Value> = Vec::with_capacity(2);
+                pair.push(Value::from(signals.commits));
+                pair.push(Value::from(signals.with_signal));
+                state = state.field("g", Value::Array(pair));
+            }
+            None => {}
+        }
+        scope.encode(&Position { offset: self.served, state: Some(state.build()) })
+    }
+
+    /// Goes on to the next repository.
+    pub fn next_plan(&mut self) {
+        self.index = self.index.saturating_add(1);
+        self.resume = Resume::Start;
+    }
+}
+
+/// The commit a scan starts at, when that is known: the one it goes on from, or the
+/// end of the range on a walk along the first-parent chain.
+pub fn started_at(resume: Resume, plan: &Plan, first_parent: bool) -> Option<Oid> {
+    match resume {
+        Resume::From(at) => Some(at),
+        Resume::Start => {
+            if !first_parent {
+                return None;
+            }
+            match plan.until {
+                Some(until) => Some(until),
+                None => Some(exo_history_rt::gitload::from_git(&plan.head)),
+            }
+        }
+        Resume::After(_) => None,
+    }
+}
+
+/// Where a scan that was cut goes on from: at the commit it stopped at, else after the
+/// last commit it found. `None` when it would stop at the same place again, having
+/// found nothing where it started, or when it names no place at all.
+pub fn after_cut(started_at: Option<Oid>, cut_at: Option<Oid>, last: Option<Oid>) -> Option<Resume> {
+    match cut_at {
+        Some(at) => {
+            if last.is_none() {
+                match started_at {
+                    Some(start) => {
+                        if same_oid(&start, &at) {
+                            return None;
+                        }
+                    }
+                    None => {}
+                }
+            }
+            Some(Resume::From(at))
+        }
+        None => match last {
+            Some(last) => Some(Resume::After(last)),
+            None => None,
+        },
+    }
+}

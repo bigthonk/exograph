@@ -1,0 +1,127 @@
+//! The JSON of a `history` answer. The keys are sorted later, by the dispatch.
+
+use exo_history_rt::blame::BlameSpan;
+use exo_history_rt::query::{Commit, Contrib, FileChange, Signals, SymbolTouch};
+use exo_history_rt::when::format_rfc3339;
+use exo_json_rt::{ObjectBuilder, Value};
+
+use super::groups::Group;
+use crate::shared::out;
+
+pub fn signals_json(signals: &Signals) -> Value {
+    ObjectBuilder::new().field("commits", signals.commits).field("with_signal", signals.with_signal).build()
+}
+
+fn files_json(files: &[FileChange]) -> Value {
+    let mut list: Vec<Value> = Vec::with_capacity(files.len());
+    for file in files.iter() {
+        list.push(
+            ObjectBuilder::new()
+                .field("path", file.path.as_str())
+                .field("status", file.status.letter())
+                .field_opt("added", file.added)
+                .field_opt("deleted", file.deleted)
+                .build(),
+        );
+    }
+    Value::Array(list)
+}
+
+fn symbols_json(symbols: &[SymbolTouch]) -> Value {
+    let mut list: Vec<Value> = Vec::with_capacity(symbols.len());
+    for touch in symbols.iter() {
+        list.push(
+            ObjectBuilder::new()
+                .field("path", touch.path.as_str())
+                .field("symbol", touch.symbol.as_str())
+                .field("touch", touch.touch.letter())
+                .build(),
+        );
+    }
+    Value::Array(list)
+}
+
+fn contribs_json(contribs: &[Contrib]) -> Value {
+    let mut list: Vec<Value> = Vec::with_capacity(contribs.len());
+    for contrib in contribs.iter() {
+        list.push(
+            ObjectBuilder::new()
+                .field("kind", contrib.kind.as_str())
+                .field_opt("name", contrib.name.as_deref())
+                .field_opt("tool", contrib.tool.as_deref())
+                .field_opt("model", contrib.model.as_deref())
+                .field("signal", contrib.signal)
+                .field("tier", contrib.tier as u64)
+                .build(),
+        );
+    }
+    Value::Array(list)
+}
+
+/// A commit as an answer holds it: the members after `subject` only when set.
+pub fn commit_json(repo: &str, commit: &Commit) -> Value {
+    // `out::commit_loc` over the history index's own id, which prints the same hex.
+    let loc = ObjectBuilder::new().field("repo", repo).field("commit", commit.oid.to_hex()).build();
+    let mut out = ObjectBuilder::new()
+        .field("loc", loc)
+        .field("time", format_rfc3339(commit.time))
+        .field("subject", commit.subject.as_str());
+    match &commit.author {
+        Some((name, email)) => {
+            out = out.field("author", ObjectBuilder::new().field("name", name.as_str()).field("email", email.as_str()).build());
+        }
+        None => {}
+    }
+    match &commit.parents {
+        Some(parents) => {
+            let mut list: Vec<Value> = Vec::with_capacity(parents.len());
+            for parent in parents.iter() {
+                list.push(Value::from(parent.to_hex()));
+            }
+            out = out.field("parents", Value::Array(list));
+        }
+        None => {}
+    }
+    match &commit.body {
+        Some(body) => out = out.field("body", body.as_str()),
+        None => {}
+    }
+    match &commit.files {
+        Some(files) => out = out.field("files", files_json(files.as_slice())),
+        None => {}
+    }
+    match &commit.symbols {
+        Some(symbols) => out = out.field("symbols", symbols_json(symbols.as_slice())),
+        None => {}
+    }
+    match &commit.contrib {
+        Some(contribs) => out = out.field("contrib", contribs_json(contribs.as_slice())),
+        None => {}
+    }
+    if commit.cut {
+        out = out.field("cut", true);
+    }
+    out.build()
+}
+
+/// A span of `blame`.
+pub fn span_json(repo: &str, span: &BlameSpan) -> Value {
+    let mut one = ObjectBuilder::new()
+        .field("lines", out::lines((span.lines[0], span.lines[1])))
+        .field("commit", commit_json(repo, &span.commit));
+    if span.cut {
+        one = one.field("cut", true);
+    }
+    one.build()
+}
+
+/// A group of `activity`.
+pub fn group_json(group: &Group) -> Value {
+    ObjectBuilder::new()
+        .field("key", group.key.as_str())
+        .field("commits", group.commits)
+        .field("added", group.added)
+        .field("deleted", group.deleted)
+        .field("authors", group.authors)
+        .build()
+}

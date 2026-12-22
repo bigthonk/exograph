@@ -1,0 +1,738 @@
+//! The `history` tool over the native crates: which repositories a call is about, its
+//! dates in each, the queries of `exo_history_rt`, the page and the cursor. The twin's
+//! `history.rs`.
+//!
+//! | `op` | Member | Order |
+//! |---|---|---|
+//! | `log`, `pickaxe` | `commits` | repository id ascending; inside a repository head first along the first-parent chain, or with `first_parent: false` committer time descending, then commit id ascending |
+//! | `blame` | `blame` | line order |
+//! | `activity` | `groups` | commits descending, then key ascending |
+//!
+//! A cursor of `log` and `pickaxe` names the repository and the commit to go on from
+//! ([`Place`]); `blame` and `activity` compute their whole list again and skip what was
+//! served.
+
+use std::path::Path;
+
+use exo_config_rt::Config;
+use exo_history_rt::blame::BlameSpan;
+use exo_history_rt::gitload::from_git;
+use exo_history_rt::pickaxe::ScanFrom;
+use exo_history_rt::query::{ActivityTally, Commit, HistoryQuery, Signals, View, bound_detail, without_detail};
+use exo_history_rt::repository::GitRepository;
+use exo_history_rt::{Oid, same_oid};
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_mcp_rt::ToolError;
+
+use super::groups::merged;
+use super::json::{commit_json, group_json, signals_json, span_json};
+use super::place::{Place, Plan, Resume, after_cut, started_at, unreadable_cursor};
+use super::request::{Op, Request};
+use crate::call::Call;
+use crate::cursor::HeadKey;
+use crate::shared::cursor::{CursorScope, Position, head_key};
+use crate::shared::err::{self, Result, invalid, not_found, not_indexed};
+use crate::shared::store::{RepoView, Views, find_head};
+use crate::shared::support::{
+    Bound, ResolvedSet, WHEN_REF, WHEN_SINCE, WHEN_UNTIL, WhenArg, expand_repos, page, resolved_ref,
+};
+
+/// How often a call starts over when an indexed head moves while it runs.
+const ATTEMPTS: usize = 3;
+
+/// Repository ids named in the message about repositories that are not indexed.
+const NAMED_IN_MESSAGE: usize = 5;
+
+/// What `history` runs with: the parts of the session's context it reads.
+#[derive(Drop)]
+pub struct Env<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a Config,
+    pub views: &'a mut Views,
+}
+
+#[unconfined]
+#[partial]
+pub fn run(env: &mut Env<'_>, call: &Call<'_>) -> core::result::Result<Value, ToolError> {
+    let request = Request::of(call)?;
+    for _ in 0..ATTEMPTS {
+        match attempt(env, call, &request)? {
+            Some(answer) => return Ok(answer),
+            None => {}
+        }
+    }
+    Err(not_indexed("the index kept changing while the call ran; make the call again"))
+}
+
+// ---------------------------------------------------------------------------
+// The repositories of a call
+// ---------------------------------------------------------------------------
+
+/// Whether `patterns` names the repository `id` instead of matching several.
+fn is_named(patterns: Option<&[String]>, id: &str) -> bool {
+    let patterns = match patterns {
+        Some(patterns) => patterns,
+        None => return false,
+    };
+    for pattern in patterns.iter() {
+        if !pattern.contains('*') && exo_cli_rt::status_plan::repo_glob_match(pattern.as_str(), id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The error of a call that selects several repositories with no index yet.
+fn several_unindexed(unindexed: &[String], selected: usize) -> ToolError {
+    let mut named = String::new();
+    let mut count = 0usize;
+    for repo in unindexed.iter() {
+        if count >= NAMED_IN_MESSAGE {
+            break;
+        }
+        if count > 0 {
+            named.push_str(", ");
+        }
+        named.push_str(repo.as_str());
+        count = count.saturating_add(1);
+    }
+    let rest = unindexed.len().saturating_sub(count);
+    let rest = if rest == 0 { String::new() } else { format!(" and {rest} more") };
+    not_indexed(
+        format!(
+            "{} of the {selected} selected repositories are not indexed yet: {named}{rest}; status lists them, and repo can name the ones that are",
+            unindexed.len()
+        )
+        .as_str(),
+    )
+}
+
+fn is_nothing(bound: &Bound) -> bool {
+    match bound {
+        Bound::Nothing => true,
+        _ => false,
+    }
+}
+
+/// A `when` bound as the history index names commits.
+fn history_bound(bound: &Bound) -> Option<Oid> {
+    match bound {
+        Bound::At(commit) => Some(from_git(commit)),
+        _ => None,
+    }
+}
+
+#[unconfined]
+#[partial]
+fn plans_of(env: &mut Env<'_>, request: &Request) -> Result<(Vec<Plan>, ResolvedSet)> {
+    let repos = expand_repos(env.config, request.repos.as_deref())?;
+    let selected = repos.len();
+    let mut plans: Vec<Plan> = Vec::with_capacity(selected);
+    let mut resolved = ResolvedSet::new();
+    let mut since = WhenArg::new(WHEN_SINCE, "since", request.since.as_deref());
+    let mut until = WhenArg::new(WHEN_UNTIL, "until", request.until.as_deref());
+    let mut unindexed: Vec<String> = Vec::new();
+    let mut unindexed_error: Option<ToolError> = None;
+    let mut indexed = 0usize;
+    for repo in repos.into_iter() {
+        let view = match env.views.repo(env.root_dir, env.config, repo.as_str()) {
+            Ok(view) => view,
+            Err(e) => {
+                if err::is(&e, "not_indexed") {
+                    unindexed.push(repo);
+                    unindexed_error = Some(e);
+                    continue;
+                }
+                return Err(e);
+            }
+        };
+        indexed = indexed.saturating_add(1);
+        let head = match find_head(view.heads.as_slice(), request.ref_name.as_deref()) {
+            Some(head) => head,
+            None => {
+                if is_named(request.repos.as_deref(), repo.as_str()) {
+                    let wanted = match &request.ref_name {
+                        Some(name) => name.as_str(),
+                        None => "HEAD",
+                    };
+                    return Err(not_found(format!("repository {repo} does not track ref {wanted}").as_str()));
+                }
+                continue;
+            }
+        };
+        let (ref_name, commit) = match view.heads.get(head) {
+            Some(h) => (h.ref_name.clone(), h.commit),
+            None => continue,
+        };
+        match &request.ref_name {
+            Some(input) => {
+                let entry = resolved_ref(view, head, input.as_str())?;
+                resolved.add(WHEN_REF, entry);
+            }
+            None => {}
+        }
+        let from = since.resolve(view, head, &mut resolved)?;
+        let to = until.resolve(view, head, &mut resolved)?;
+        match (request.op, until.input()) {
+            (Op::Blame, Some(input)) => {
+                if is_nothing(&to) && until.is_date() {
+                    let input = input.trim();
+                    return Err(not_found(format!("no commit on {ref_name} of {repo} is as old as {input}").as_str()));
+                }
+            }
+            _ => {}
+        }
+        plans.push(Plan {
+            repo,
+            ref_name,
+            head: commit,
+            since: history_bound(&from),
+            until: history_bound(&to),
+            nothing: is_nothing(&from) || is_nothing(&to),
+        });
+    }
+    // One repository says why itself; several are listed.
+    match unindexed_error {
+        Some(e) => {
+            if unindexed.len() == 1 {
+                return Err(e);
+            }
+            return Err(several_unindexed(unindexed.as_slice(), selected));
+        }
+        None => {}
+    }
+    match &request.ref_name {
+        Some(wanted) => {
+            if indexed > 0 && plans.is_empty() {
+                return Err(not_found(format!("no selected repository tracks ref {wanted}").as_str()));
+            }
+        }
+        None => {}
+    }
+    since.check()?;
+    until.check()?;
+    Ok((plans, resolved))
+}
+
+/// The repository of a plan and the place of the plan's head in it, while the index
+/// still has that head; `None` when the head moved since the plan was made.
+#[unconfined]
+#[partial]
+fn view_of<'a>(env: &'a mut Env<'_>, plan: &Plan) -> Result<Option<(&'a mut RepoView, usize)>> {
+    let view = env.views.repo(env.root_dir, env.config, plan.repo.as_str())?;
+    let mut at: Option<usize> = None;
+    for i in 0..view.heads.len() {
+        let head = &view.heads[i];
+        if head.ref_name.as_str() == plan.ref_name.as_str() && head.commit == plan.head {
+            at = Some(i);
+            break;
+        }
+    }
+    match at {
+        Some(at) => Ok(Some((view, at))),
+        None => Ok(None),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn holds(view: &mut RepoView, head: usize, commit: &Oid) -> Result<bool> {
+    Ok(view.history_parts(head)?.index.commit_seq(commit).is_some())
+}
+
+/// The head whose history index answers for a plan. The reference keeps the commits of
+/// every tracked ref of a repository in one table, so a range may end at a commit
+/// that only another ref reaches; here each ref has its own index, and the one that
+/// holds the end of the range is the one that knows everything the range can hold.
+#[unconfined]
+#[partial]
+fn index_head(view: &mut RepoView, head: usize, plan: &Plan) -> Result<usize> {
+    let until = match plan.until {
+        Some(until) => until,
+        None => return Ok(head),
+    };
+    if holds(view, head, &until)? {
+        return Ok(head);
+    }
+    for other in 0..view.heads.len() {
+        if other != head && holds(view, other, &until)? {
+            return Ok(other);
+        }
+    }
+    Ok(head)
+}
+
+fn query_of(request: &Request, plan: &Plan, limit: usize) -> HistoryQuery {
+    HistoryQuery {
+        path: request.path.clone(),
+        symbol: request.symbol.clone(),
+        lines: request.lines,
+        since: plan.since,
+        until: plan.until,
+        first_parent: request.first_parent,
+        author: request.author.clone(),
+        group_by: request.group_by.clone(),
+        limit,
+        detailed: request.detailed,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The answer
+// ---------------------------------------------------------------------------
+
+/// One page of an answer.
+#[derive(Drop)]
+struct Paged {
+    items: Vec<Value>,
+    more: bool,
+    cursor: Option<String>,
+    signals: Option<Signals>,
+}
+
+fn answer(resolved: ResolvedSet, member: &str, paged: Paged) -> Value {
+    let mut out = ObjectBuilder::new();
+    if !resolved.is_empty() {
+        out = out.field("resolved", resolved.into_json());
+    }
+    out = out.field("more", paged.more);
+    match paged.cursor {
+        Some(cursor) => out = out.field("cursor", cursor),
+        None => {}
+    }
+    out = out.field(member, Value::Array(paged.items));
+    match &paged.signals {
+        Some(signals) => out = out.field("signals", signals_json(signals)),
+        None => {}
+    }
+    out.build()
+}
+
+/// The answer against the heads as they are now; `None` when one moved meanwhile.
+#[unconfined]
+#[partial]
+fn attempt(env: &mut Env<'_>, call: &Call<'_>, request: &Request) -> Result<Option<Value>> {
+    let (plans, resolved) = plans_of(env, request)?;
+    let mut heads: Vec<HeadKey> = Vec::with_capacity(plans.len());
+    for plan in plans.iter() {
+        heads.push(head_key(plan.repo.as_str(), plan.ref_name.as_str(), &plan.head));
+    }
+    let scope = CursorScope::new("history", call.args, heads.as_slice());
+    let position = match call.cursor() {
+        Some(text) => Some(scope.decode(text)?),
+        None => None,
+    };
+    let plans = plans.as_slice();
+    let (member, paged) = match request.op {
+        Op::Log | Op::Pickaxe => ("commits", commits(env, request, plans, &scope, position.as_ref())?),
+        Op::Blame => ("blame", blame(env, request, plans, &scope, position.as_ref())?),
+        Op::Activity => ("groups", activity(env, request, plans, &scope, position.as_ref())?),
+    };
+    match paged {
+        Some(paged) => Ok(Some(answer(resolved, member, paged))),
+        None => Ok(None),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// log and pickaxe
+// ---------------------------------------------------------------------------
+
+/// Commits of one repository, and whether a scan stopped before the end of the range.
+#[derive(Drop)]
+struct Batch {
+    items: Vec<Commit>,
+    cut: bool,
+    cut_at: Option<Oid>,
+}
+
+#[unconfined]
+#[partial]
+fn fetch(view: &mut RepoView, head: usize, plan: &Plan, request: &Request, resume: Resume, limit: usize) -> Result<Batch> {
+    let query = query_of(request, plan, limit);
+    let head = index_head(view, head, plan)?;
+    let parts = view.history_parts(head)?;
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index: parts.index,
+        lookup: parts.lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: plan.ref_name.as_str(),
+    };
+    match (request.op, &request.pattern) {
+        (Op::Log, _) => {
+            let after = match resume {
+                Resume::Start => None,
+                Resume::After(after) => Some(after),
+                Resume::From(_) => return Err(unreadable_cursor()),
+            };
+            match exo_history_rt::query::log(&mut hv, &query, after.as_ref()) {
+                Ok(items) => Ok(Batch { items, cut: false, cut_at: None }),
+                Err(e) => Err(err::history(&e)),
+            }
+        }
+        (Op::Pickaxe, Some(pattern)) => {
+            let from = match resume {
+                Resume::Start => ScanFrom::Start,
+                Resume::After(after) => ScanFrom::After(after),
+                Resume::From(at) => ScanFrom::At(at),
+            };
+            match exo_history_rt::pickaxe::pickaxe(&mut hv, &query, pattern, from) {
+                Ok(scan) => Ok(Batch { items: scan.items, cut: scan.truncated, cut_at: scan.resume }),
+                Err(e) => Err(err::history(&e)),
+            }
+        }
+        _ => Err(unreadable_cursor()),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn plan_signals(view: &mut RepoView, head: usize, plan: &Plan, request: &Request) -> Result<Signals> {
+    let query = query_of(request, plan, 0);
+    let head = index_head(view, head, plan)?;
+    let parts = view.history_parts(head)?;
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index: parts.index,
+        lookup: parts.lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: plan.ref_name.as_str(),
+    };
+    match exo_history_rt::query::signals(&mut hv, &query) {
+        Ok(signals) => Ok(signals),
+        Err(e) => Err(err::history(&e)),
+    }
+}
+
+fn add_signals(total: Signals, one: &Signals) -> Signals {
+    Signals {
+        commits: total.commits.saturating_add(one.commits),
+        with_signal: total.with_signal.saturating_add(one.with_signal),
+    }
+}
+
+/// `signals` of a `log` or `pickaxe`: summed over the repositories. `None` when a head
+/// moved.
+#[unconfined]
+#[partial]
+fn commit_signals(env: &mut Env<'_>, request: &Request, plans: &[Plan]) -> Result<Option<Signals>> {
+    let mut total = Signals::zero();
+    for plan in plans.iter() {
+        if plan.nothing {
+            continue;
+        }
+        let (view, head) = match view_of(env, plan)? {
+            Some(found) => found,
+            None => return Ok(None),
+        };
+        let one = plan_signals(view, head, plan, request)?;
+        total = add_signals(total, &one);
+    }
+    Ok(Some(total))
+}
+
+/// The error of a scan that cannot get past one commit.
+fn stuck(plan: &Plan, at: Option<Oid>) -> ToolError {
+    let place = match at {
+        Some(at) => format!(" at commit {}", at.to_hex()),
+        None => String::new(),
+    };
+    not_indexed(
+        format!(
+            "the scan of changed lines in {} reached its limit on work{place} and cannot go on from there; narrow it with path, since or until",
+            plan.repo
+        )
+        .as_str(),
+    )
+}
+
+/// Adds commits to a page, their detail bounded.
+fn serve(out: &mut Vec<Value>, repo: &str, items: Vec<Commit>) {
+    for commit in items.into_iter() {
+        let mut commit = commit;
+        bound_detail(&mut commit);
+        out.push(commit_json(repo, &commit));
+    }
+}
+
+fn last_of(items: &[Commit]) -> Option<Oid> {
+    match items.last() {
+        Some(commit) => Some(commit.oid),
+        None => None,
+    }
+}
+
+#[unconfined]
+#[partial]
+fn commits(
+    env: &mut Env<'_>,
+    request: &Request,
+    plans: &[Plan],
+    scope: &CursorScope,
+    position: Option<&Position>,
+) -> Result<Option<Paged>> {
+    let mut place = match position {
+        Some(position) => Place::read(plans, position)?,
+        None => Place::start(),
+    };
+    if request.wants_signals() && place.signals.is_none() {
+        match commit_signals(env, request, plans)? {
+            Some(signals) => place.signals = Some(signals),
+            None => return Ok(None),
+        }
+    }
+
+    let mut out: Vec<Value> = Vec::new();
+    let mut more = false;
+    for index in place.index..plans.len() {
+        let plan = &plans[index];
+        if plan.nothing {
+            place.next_plan();
+            continue;
+        }
+        let (view, head) = match view_of(env, plan)? {
+            Some(found) => found,
+            None => return Ok(None),
+        };
+        // One more than the page still needs: whether anything follows is then known
+        // without a second question.
+        let need = request.limit.saturating_sub(out.len());
+        let mut batch = fetch(view, head, plan, request, place.resume, need.saturating_add(1))?;
+        if batch.items.len() > need {
+            batch.items.truncate(need);
+            match last_of(batch.items.as_slice()) {
+                Some(last) => place.resume = Resume::After(last),
+                None => {}
+            }
+            serve(&mut out, plan.repo.as_str(), batch.items);
+            more = true;
+            break;
+        }
+        let last = last_of(batch.items.as_slice());
+        serve(&mut out, plan.repo.as_str(), batch.items);
+        if !batch.cut {
+            // This repository is done.
+            place.next_plan();
+            continue;
+        }
+        match after_cut(started_at(place.resume, plan, request.first_parent), batch.cut_at, last) {
+            Some(next) => place.resume = next,
+            // Nothing to hand out and nowhere to go on from. With commits of earlier
+            // repositories on the page they are served first, and the next call says it.
+            None => {
+                if out.is_empty() {
+                    return Err(stuck(plan, batch.cut_at));
+                }
+            }
+        }
+        more = true;
+        break;
+    }
+
+    // A cursor is not signed, so its count can be anything; one this server wrote never
+    // comes near the end of u64.
+    place.served = match place.served.checked_add(out.len() as u64) {
+        Some(served) => served,
+        None => return Err(unreadable_cursor()),
+    };
+    let cursor = if more { Some(place.write(plans, scope)) } else { None };
+    Ok(Some(Paged { items: out, more, cursor, signals: place.signals }))
+}
+
+// ---------------------------------------------------------------------------
+// blame
+// ---------------------------------------------------------------------------
+
+fn offset_of(position: Option<&Position>) -> usize {
+    match position {
+        Some(position) => match usize::try_from(position.offset) {
+            Ok(offset) => offset,
+            Err(_) => usize::MAX,
+        },
+        None => 0,
+    }
+}
+
+fn offset_cursor(scope: &CursorScope, offset: usize, served: usize) -> String {
+    scope.encode(&Position::at(offset.saturating_add(served) as u64))
+}
+
+fn one_repo() -> ToolError {
+    invalid("repo", "op blame reads one file: give exactly one repository id, without '*'")
+}
+
+#[unconfined]
+#[partial]
+fn plan_blame(
+    view: &mut RepoView,
+    head: usize,
+    plan: &Plan,
+    query: &HistoryQuery,
+) -> Result<core::result::Result<Vec<BlameSpan>, exo_history_rt::Error>> {
+    let head = index_head(view, head, plan)?;
+    let parts = view.history_parts(head)?;
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index: parts.index,
+        lookup: parts.lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: plan.ref_name.as_str(),
+    };
+    Ok(exo_history_rt::blame::blame(&mut hv, query))
+}
+
+/// The spans of a page. A commit's detail is given once: with the first of its spans on
+/// the page.
+fn spans_json(repo: &str, spans: Vec<BlameSpan>) -> Vec<Value> {
+    let mut seen: Vec<Oid> = Vec::new();
+    let mut out: Vec<Value> = Vec::with_capacity(spans.len());
+    for span in spans.into_iter() {
+        let mut span = span;
+        let mut repeated = false;
+        for oid in seen.iter() {
+            if same_oid(oid, &span.commit.oid) {
+                repeated = true;
+                break;
+            }
+        }
+        if repeated {
+            without_detail(&mut span.commit);
+        } else {
+            seen.push(span.commit.oid);
+            bound_detail(&mut span.commit);
+        }
+        out.push(span_json(repo, &span));
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn blame(
+    env: &mut Env<'_>,
+    request: &Request,
+    plans: &[Plan],
+    scope: &CursorScope,
+    position: Option<&Position>,
+) -> Result<Option<Paged>> {
+    // The rules give `blame` exactly one repository id, and an id that is not
+    // configured was `not_found` before this.
+    if plans.len() != 1 {
+        return Err(one_repo());
+    }
+    let plan = &plans[0];
+    let path = match &request.path {
+        Some(path) => path.as_str(),
+        None => return Err(invalid("path", "op blame needs the path of one file")),
+    };
+    let (view, head) = match view_of(env, plan)? {
+        Some(found) => found,
+        None => return Ok(None),
+    };
+    let offset = offset_of(position);
+    let wanted = offset.saturating_add(request.limit).saturating_add(1);
+    let query = query_of(request, plan, wanted);
+    let spans = match plan_blame(view, head, plan, &query)? {
+        Ok(spans) => spans,
+        // A file may have `*` in its name, so the path is tried as it is first.
+        Err(exo_history_rt::Error::NotFound(message)) => {
+            if path.contains('*') {
+                return Err(invalid(
+                    "path",
+                    format!("op blame reads one file; give its path, not a glob ({message})").as_str(),
+                ));
+            }
+            return Err(not_found(message.as_str()));
+        }
+        Err(e) => return Err(err::history(&e)),
+    };
+    let (spans, more) = page(spans, offset, request.limit);
+    let items = spans_json(plan.repo.as_str(), spans);
+    let cursor = if more { Some(offset_cursor(scope, offset, items.len())) } else { None };
+    Ok(Some(Paged { items, more, cursor, signals: None }))
+}
+
+// ---------------------------------------------------------------------------
+// activity
+// ---------------------------------------------------------------------------
+
+#[unconfined]
+#[partial]
+fn plan_tallies(
+    view: &mut RepoView,
+    head: usize,
+    plan: &Plan,
+    request: &Request,
+) -> Result<(Vec<ActivityTally>, Option<Signals>)> {
+    let query = query_of(request, plan, 0);
+    let head = index_head(view, head, plan)?;
+    let parts = view.history_parts(head)?;
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index: parts.index,
+        lookup: parts.lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: plan.ref_name.as_str(),
+    };
+    match exo_history_rt::query::activity_tallies(&mut hv, &query) {
+        Ok(found) => Ok(found),
+        Err(e) => Err(err::history(&e)),
+    }
+}
+
+/// A tally's key across repositories: a path means nothing without its repository.
+fn across(repo: &str, tally: ActivityTally) -> ActivityTally {
+    let mut key = String::from(repo);
+    key.push('/');
+    key.push_str(tally.key.as_str());
+    ActivityTally { key, commits: tally.commits, added: tally.added, deleted: tally.deleted, authors: tally.authors }
+}
+
+#[unconfined]
+#[partial]
+fn activity(
+    env: &mut Env<'_>,
+    request: &Request,
+    plans: &[Plan],
+    scope: &CursorScope,
+    position: Option<&Position>,
+) -> Result<Option<Paged>> {
+    let by_path = request.groups_by("path");
+    let mut tallies: Vec<ActivityTally> = Vec::new();
+    let mut signals = Signals::zero();
+    for plan in plans.iter() {
+        if plan.nothing {
+            continue;
+        }
+        let (view, head) = match view_of(env, plan)? {
+            Some(found) => found,
+            None => return Ok(None),
+        };
+        let (found, counted) = plan_tallies(view, head, plan, request)?;
+        match &counted {
+            Some(counted) => signals = add_signals(signals, counted),
+            None => {}
+        }
+        for tally in found.into_iter() {
+            tallies.push(if by_path { across(plan.repo.as_str(), tally) } else { tally });
+        }
+    }
+    let offset = offset_of(position);
+    let (groups, more) = page(merged(tallies), offset, request.limit);
+    let mut items: Vec<Value> = Vec::with_capacity(groups.len());
+    for group in groups.iter() {
+        items.push(group_json(group));
+    }
+    let cursor = if more { Some(offset_cursor(scope, offset, items.len())) } else { None };
+    let signals = if request.wants_signals() { Some(signals) } else { None };
+    Ok(Some(Paged { items, more, cursor, signals }))
+}
