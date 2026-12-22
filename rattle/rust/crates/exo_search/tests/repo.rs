@@ -214,15 +214,16 @@ fn this_repository_at_head() {
         assert!(hit.refs.is_none() || hit.symbol.is_some());
     }
     // While the Rust reference is in the tree: its fold is found, defined and used, and
-    // only another definition of the same function (the port in `rattle/rust` copies it,
-    // and may be referred to more) can come before it.
+    // only another definition of the same function can come before it (the port in
+    // `rattle/rust` copies it, in a shorter file with more matching lines).
     if by_path.contains_key("src/text/fold.rs") {
         let mut request = Request::new(pattern("fold_char", SearchMode::Literal, true));
         request.detailed = true;
         let answer = search(&mut opened.index, &mut opened.source, &request).unwrap();
         let hits = answer.hits.as_ref().unwrap();
         assert_eq!(hits[0].score, 1.0);
-        let at = hits.iter().position(|hit| hit.path == "src/text/fold.rs").unwrap();
+        let at = hits.iter().position(|hit| hit.path == "src/text/fold.rs");
+        let at = at.expect("the reference's fold on the first page");
         for hit in &hits[..=at] {
             assert_eq!(hit.symbol.as_deref(), Some("fold_char"), "{hit:?}");
             assert_eq!(hit.signature.as_deref(), Some("pub fn fold_char(c: char) -> char"), "{hit:?}");
