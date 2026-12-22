@@ -15,7 +15,7 @@ use exo_notes_gate_rt::{CodeLoc, LinkEnd, LinkSubject};
 use super::repos::line_at;
 use super::request::{Request, Subject};
 use super::walk::{Node, end_debug};
-use crate::tests::{rt_map, twin_error, twin_value};
+use crate::tests::{rt_map, twin_error};
 
 const CONFIG: &str = r#"schema       = 2
 organisation = "alex"
@@ -288,7 +288,7 @@ const NOTES: [(&str, &str); 8] = [
 /// Four configured repositories, one without a mirror, whose manifests, routes and
 /// protos name each other in a circle (`app` to `tiny` to `core` to `app`); notes in
 /// four vaults, one of them closed to `alex`: anchors of every drift state and basis
-/// and of every length of commit, several on one line; relations, wiki links and
+/// and of commits of 7 to 64 digits, whole, cut short and unknown, several on one line; relations, wiki links and
 /// pointers to lines in and across vaults, back to where they came from, to a title
 /// two vaults hold and to nothing; and a write whose read-set holds a file, a symbol,
 /// lines, a commit, a note and a note deleted since. Synced by the twin when `sync`.
@@ -358,6 +358,11 @@ fn fixture(what: &str, sync: bool) -> Fixture {
         "code://example.test/other/unknown/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(),
         "code://example.test/other/unknown/a.rs@0123456".to_string(),
         format!("code://{APP}/src/client.py#load@{}", app_main.to_hex()),
+        // One digit short of a whole commit of each kind, and the longer kind.
+        format!("{t}/README.md@{}", &b[..39]),
+        format!("code://{ABSENT}/src/a.rs@{}", "0123456789".repeat(4).split_at(39).0),
+        format!("code://{ABSENT}/src/a.rs@{}", "0123456789".repeat(7).split_at(63).0),
+        format!("code://{ABSENT}/src/a.rs@{}", "0123456789".repeat(7).split_at(64).0),
         // Several on one line, told apart by symbol, by lines and by how the commit
         // is written.
         format!(
@@ -540,8 +545,8 @@ impl Pair {
             let rt_given = rt_map(args);
             let call = crate::tools::Call { tool: "links", args: &rt_args, given: &rt_given };
             match crate::tools::run(&mut self.state, given, &call) {
-                Some(Ok(value)) => exo_json::to_string(&twin_value(&value)),
-                Some(Err(e)) => format!("error {}", exo_json::to_string(&twin_error(&e).to_json())),
+                Some(Ok(value)) => exo_json_rt::to_string(&value),
+                Some(Err(e)) => format!("error {}", exo_json_rt::to_string(&e.to_json())),
                 None => "none".to_string(),
             }
         };
@@ -561,15 +566,18 @@ impl Pair {
         theirs
     }
 
-    /// The call, then its next pages, at most `pages` in all.
+    /// The call, then its next pages to the last one.
     #[unconfined]
     #[partial]
-    fn follow(&mut self, text: &str, pages: usize) {
+    fn follow(&mut self, text: &str) {
         let mut args = object(text);
-        for _ in 0..pages {
+        let mut cursors: Vec<String> = Vec::new();
+        loop {
             let answer = self.call(&args, true);
             match cursor_of(&answer) {
                 Some(cursor) => {
+                    assert!(!cursors.contains(&cursor) && cursors.len() < 400);
+                    cursors.push(cursor.clone());
                     args.insert("cursor", Value::String(cursor));
                 }
                 None => return,
@@ -688,7 +696,7 @@ const REPO_SHAPES: [&str; 9] = [
 fn ask_all(pair: &mut Pair, subjects: &[String], shapes: &[&str]) {
     for subject in subjects.iter() {
         for shape in shapes.iter() {
-            pair.follow(&format!("{{{subject}{shape}}}"), 4);
+            pair.follow(&format!("{{{subject}{shape}}}"));
         }
     }
 }
@@ -928,7 +936,7 @@ fn a_session_of_links_follows_the_root_as_the_twin() {
     sync_now(&f.dir);
     assert!(pair.call(&args, true).contains("cursor_expired"));
     assert!(cursor_of(&pair.call(&object(&routes), true)).is_none());
-    pair.follow(anchors, 20);
+    pair.follow(anchors);
     let _ = pair.close();
     let _ = std::fs::remove_dir_all(&f.dir);
 }
@@ -1029,9 +1037,9 @@ fn links_at_the_caps_answer_as_the_twin() {
         ",\"group_by\":\"drift\"",
         ",\"group_by\":\"kind\"",
     ] {
-        pair.follow(&format!("{{\"note\":\"Bulk\"{shape}}}"), 5);
+        pair.follow(&format!("{{\"note\":\"Bulk\"{shape}}}"));
     }
-    pair.follow(&format!("{{\"repo\":\"{TINY}\",\"direction\":\"in\",\"limit\":200}}"), 5);
+    pair.follow(&format!("{{\"repo\":\"{TINY}\",\"direction\":\"in\",\"limit\":200}}"));
     let report = pair.close();
     let mut largest = 0usize;
     for line in report.lines() {

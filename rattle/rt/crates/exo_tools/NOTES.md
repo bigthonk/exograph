@@ -1224,11 +1224,12 @@ delegate no longer covers `links`.
 - `run.rt`: the order of the twin's `links::run`, the heads and the vault digest a
   cursor is bound to, the groups, the page and the JSON.
 
-Everything is total but what reads the disk, git or the drift engine, which is
-`#[unconfined]` and `#[partial]`: `links::run`, `run::run`, `run::indexed_heads`,
-`run::groups_by_drift`, `run::edges_json`, `walk::run`, `walk::vault_edges`,
-`repos::repository_edges`, `SourceReader::line` and `repos::read_file`. What an edge
-adds to the walk, the sorts, the groups, the digest and the JSON are total.
+Outside the tests everything is total but what reads the disk, git or the drift engine,
+which is `#[unconfined]` and `#[partial]`: `links::run`, `run::run`,
+`run::indexed_heads`, `run::groups_by_drift`, `run::edges_json`, `walk::run`,
+`walk::vault_edges`, `repos::repository_edges`, `SourceReader::line` and
+`repos::read_file`. What an edge adds to the walk, the sorts, the groups, the digest and
+the JSON are total.
 
 Text is bytes, as the gate gives it; bytes sort as the twin's strings do. The digest
 takes a note's checksum from its location (`sha256:` and hex), since the gate shows no
@@ -1237,14 +1238,14 @@ row; the digest is of the same bytes as the twin's.
 ### Tests
 
 `src/tools/links/tests.rt` runs each call through the native dispatch (`tools::run`) and
-the twin's `Tools::run`; the answers or errors must print alike, a cursor is followed on
-both sides, and the two sessions' read sets must be equal at the end. The root has four
-configured repositories, one without a mirror, whose manifests, routes and protos name
+the twin's `Tools::run`; the answers or errors, each printed by its own JSON crate, must
+be the same text, every cursor is followed to the last page on both sides, and the two
+sessions' read sets must be equal at the end. The root has four configured repositories, one without a mirror, whose manifests, routes and protos name
 each other in a circle, and notes in four vaults, one closed to the caller. The notes
 hold anchors of every drift state and basis with whole, abbreviated and unknown commits,
 several on one line; relations, wiki links and pointers to lines; and a write whose
-read-set names a note deleted since. A file and a note have quotes and `é` in their
-paths, for the `Debug` text.
+read-set names a note deleted since. A file's path and a note's title have quotes and
+`é`, for the `Debug` text.
 
 - **`links_of_code_answer_as_the_twin`** and **`links_of_notes_answer_as_the_twin`**.
   Every subject (each repository, files, directories, symbols; each note by path, by
