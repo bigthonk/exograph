@@ -479,9 +479,50 @@ a part not ported yet. No goal is closed by weakening a contract.
    test checks that a decoded index has the twin's rows. The `Index` invariant does not
    yet record the row rules themselves (order, references, used strings), and `seal`
    has no contract that an `Ok` result keeps them.
-2. **The whole-index round trip.** The differential test checks
-   `encode(decode(b)) == b` and that a decoded index encodes back to the same bytes.
-   There is no contract `decode (encode i) ≡ Ok i`.
+2. **The whole-index round trip.** There is no contract `decode (encode i) ≡ Ok i`.
+   A round trip up to the rows was proved for `exo_notes_gate_rt`'s own copy of the codec
+   (PR #56), which was deleted when the gate moved to this crate. That proof does not
+   carry over:
+   - **It stopped before `Index::seal`.** The copy decoded to `Parts`, so its theorem
+     gave the strings and rows back and said nothing of the rules on the rows. `decode`
+     here ends in `Index::seal`, which can refuse (`BadRows`), and gives an `Index`,
+     which also holds eight offset arrays and four sorted orders.
+     `decode (encode i) ≡ Ok i` needs three facts about `seal`: it keeps the parts it is
+     given, it accepts the parts of every index it made, and it derives the same arrays
+     from them again. `seal` has no contract, and the `Index` invariant records only a
+     bound on each row count (goal 1). The first fact is small. The other two together
+     need a model of all of `seal`: each row rule, the used strings, the offsets and the
+     insertion sorts. The invariant would have to carry that model for every `Index`.
+     The old proof has no part of it.
+   - **The code is not tied to a layout.** The old lemmas are about spec functions for
+     the bytes of each row and each table. A contract on one function per row and per
+     table tied the old code to them. Here `encode` and `decode` are each one function
+     with a loop per table, and neither they nor their private helpers have a contract
+     on the bytes. The old lemmas would have to be ported to this crate's types and
+     specs, and the code split up the same way or every loop given an invariant on the
+     bytes. A write's `time` is also an `i64` here, and `i64_bits` and `u64_bits`, which
+     turn it into its 64 bits and back, have no contract.
+
+   Three pieces that the codec uses are proved: a `u32` or a `u64` reads back as it was
+   written, a header reads back when its counts give the body's length, and
+   `Strings::from_parts` accepts the parts of every table and returns them. That the
+   counts `encode` writes give its body's length is not proved. Nor is anything about the
+   string bytes: `encode` does not call `encode_strings`, and `decode` does not call
+   `decode_strings`.
+
+   The rest is tested, on three indexes that the twin builds. One is empty, and one has
+   all nine row types. For each file `b`, `the_twins_indexes_are_read_alike` and
+   `whole_indexes_round_trip_against_the_twin` check that `decode(b)` is `Ok(i)` with the
+   twin's strings and rows, that `encode(i)` is `b`, byte for byte, and that
+   `decode(encode(i))` is `Ok` with as many strings and notes. Since `encode(i)` is `b`,
+   that second decode reads the bytes that gave `i`.
+   `the_ported_lookups_agree_with_the_twin` compares the lookups that read the derived
+   arrays. `tables_round_trip_and_refusals_agree_with_the_twin` seals the tables of each
+   decoded index again and gets the same rows and the same file.
+   `a_capital_in_a_vault_name_is_read_alike` reads and writes back a fourth index of the
+   twin's. An index that this crate's own `build` makes is checked to encode to the
+   twin's bytes and to have the twin's tables, but these tests do not decode it again.
+   These are fixed cases: no test here makes indexes at random.
 3. **The string section's decode of an encode.** `encode_strings` writes the section
    and a successful `decode_strings` returns a table whose section is the slice it
    read. The contract that decoding a freshly written section gives the same table is
