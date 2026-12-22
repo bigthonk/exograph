@@ -318,7 +318,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 48 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 51 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -542,12 +542,20 @@ caller reads notes in `org` and `agent/claude-code`, written before the twin's
 `sync` on the synced root, so a `vault` filter of two runs a ranking per vault and
 merges them.
 
-- **`search_answers_as_the_twin_on_a_synced_root`.** The corpus with a local caller
-  `person:alex`. It asserts that hits of each of the four scopes, groups, a partial
-  match, and a merge of two vaults that put `person/alex`'s line before `org`'s were
+The harness gives each test a process and a minute, so the corpus is split over tests
+that a busy machine still finishes:
+
+- **`search_answers_as_the_twin_on_a_synced_root`.** The 17 queries with a local caller
+  `person:alex`. It asserts that hits of each of the four scopes and a partial match
+  were among the answers compared, and that both commits holding `pear` and `plum`
+  were ranked.
+- **`filtered_searches_answer_as_the_twin_on_a_synced_root_1`** and **`_2`.** The
+  filters, with two of the 4 queries each, and the same caller. Each asserts that
+  groups, and a merge of two vaults that put `person/alex`'s line before `org`'s, were
   among the answers compared.
-- **`search_answers_as_the_twin_without_a_caller_or_an_index`.** The corpus on a root
-  never synced, and on a synced root with no caller (no vault readable).
+- **`search_answers_as_the_twin_without_an_index`.** The corpus on a root never synced.
+- **`search_answers_as_the_twin_without_a_caller`.** The corpus on a synced root with
+  no caller (no vault readable).
 - **`search_answers_as_the_twin_past_its_caps`.** A root with 20,005 more commits on
   `main`, each changing `src/lib.rs` (past the 20,000 messages a commit scan reads and
   the 5,000 changes a diff scan examines), and 101 notes of 1,000 lines (past the
@@ -556,8 +564,8 @@ merges them.
   scan that found nothing (`partial`, not `not_indexed`), the notes' `{}`, and the
   words fallback over notes that stops.
 
-Planted in `tools/search/`, each failed `search_answers_as_the_twin_on_a_synced_root`
-(and the ones marked * also the test without a caller or an index): a `lang` filter
+Planted in `tools/search/`, each failed the corpus on a synced root when it was one
+test (and the ones marked * also the corpus without a caller or an index): a `lang` filter
 not reported as skipped for notes* (it also failed
 `the_source_answers_through_the_native_seam_as_the_twin`); scores not normalised to
 the best one in the merge*; the author filter's `agent` dropped for commits*; code hits

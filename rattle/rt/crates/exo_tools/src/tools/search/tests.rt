@@ -60,13 +60,11 @@ fn widen(f: &mut Fixture, sync: bool) {
     }
 }
 
-/// The calls of the corpus, before `verbosity` and `limit` are varied.
+/// The corpus's calls of every query in every scope, before `verbosity` and `limit`
+/// are varied.
 #[unconfined]
 #[partial]
-fn bases(f: &Fixture) -> Vec<String> {
-    let first = f.first.to_hex();
-    let main = f.main.to_hex();
-    let feature = f.feature.to_hex();
+fn query_bases() -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let queries = [
         r#""query":"add""#,
@@ -102,6 +100,24 @@ fn bases(f: &Fixture) -> Vec<String> {
             out.push(format!("{{{query}{scope}}}"));
         }
     }
+    out
+}
+
+/// The queries the corpus's filters are tried with, two a test.
+const FILTERED: [[&str; 2]; 2] = [
+    ["\"query\":\"add\"", "\"query\":\"ledger\""],
+    ["\"query\":\"cache add tool greet pinned\"", "\"query\":\"a\",\"mode\":\"literal\""],
+];
+
+/// The corpus's calls of `queries` under every filter, before `verbosity` and `limit`
+/// are varied.
+#[unconfined]
+#[partial]
+fn filter_bases(f: &Fixture, queries: &[&str]) -> Vec<String> {
+    let first = f.first.to_hex();
+    let main = f.main.to_hex();
+    let feature = f.feature.to_hex();
+    let mut out: Vec<String> = Vec::new();
     let all = r#""scope":["code","notes","commits","diffs"]"#;
     let filters = [
         String::from(r#""path":"src/*""#),
@@ -150,12 +166,7 @@ fn bases(f: &Fixture) -> Vec<String> {
         String::from(r#""group_by":"author""#),
         String::from(r#""path":"src/*","group_by":"path""#),
     ];
-    for query in [
-        "\"query\":\"add\"",
-        "\"query\":\"ledger\"",
-        "\"query\":\"cache add tool greet pinned\"",
-        "\"query\":\"a\",\"mode\":\"literal\"",
-    ] {
+    for query in queries.iter() {
         for filter in filters.iter() {
             out.push(format!("{{{query},{all},{filter}}}"));
             out.push(format!("{{{query},{filter}}}"));
@@ -203,13 +214,6 @@ fn variants(bases: &[String]) -> Vec<String> {
     texts
 }
 
-/// The corpus on one root with one caller.
-#[unconfined]
-#[partial]
-fn run_corpus(f: &Fixture, chain: Option<&str>, file: &str, report: &mut String) -> usize {
-    run_calls(f, chain, &variants(&bases(f)), file, report)
-}
-
 /// Calls on one root with one caller: each call validated as the seam does, then run
 /// on both sides, then its cursor followed.
 #[unconfined]
@@ -227,7 +231,12 @@ fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, rep
         None => None,
     };
     let mut compared = 0usize;
-    for text in texts.iter() {
+    for (done, text) in texts.iter().enumerate() {
+        // `same` keeps the report on a difference; this keeps it now and then for a
+        // test that ends otherwise. (Each write is of the whole report.)
+        if done % 200 == 199 {
+            keep(file, report);
+        }
         let mut args = match exo_json::parse(text) {
             Ok(Value::Object(map)) => map,
             _ => panic!("not an object: {text}"),
@@ -271,11 +280,15 @@ fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, rep
                 None => break,
             }
         }
-        keep(file, report);
     }
+    keep(file, report);
     compared
 }
 
+// The corpus is split over the tests below, because each test is a process with a
+// minute to run, also on a busy machine.
+
+/// Every query in every scope on a synced root.
 #[unconfined]
 #[partial]
 #[test]
@@ -283,18 +296,40 @@ fn search_answers_as_the_twin_on_a_synced_root() {
     let mut f = fixture("search-synced", true);
     widen(&mut f, true);
     let mut report = String::new();
-    let file = "search-synced.txt";
-    let n = run_corpus(&f, Some("person:alex"), file, &mut report);
-    keep(file, &report);
+    let n = run_calls(&f, Some("person:alex"), &variants(&query_bases()), "search-synced.txt", &mut report);
     // Hits of every scope were compared, not only refusals.
     // (A hit prints its score after its scope; a `skipped` entry does not.)
     for scope in ["code", "notes", "commits", "diffs"] {
         let hit = format!("\"scope\":\"{scope}\",\"score\":");
         assert!(report.contains(&hit), "no hit of {scope}");
     }
-    assert!(report.contains("\"groups\":[{"));
     assert!(report.contains("\"match\":\"partial\""));
-    // A merge of two vaults' rankings in which a later vault's line comes first.
+    // Both commits of `ORCHARD` that hold `pear` and `plum` were ranked.
+    let mut ranked = false;
+    for line in report.lines() {
+        if line.starts_with("same {\"query\":\"pear plum\",\"scope\":[\"commits\"]} page 0: {")
+            && line.matches("\"scope\":\"commits\"").count() == 2
+        {
+            ranked = true;
+        }
+    }
+    assert!(ranked, "pear plum did not rank two commits");
+    assert!(n > 300);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The queries `FILTERED[part]` under every filter on a synced root. Each half has to
+/// compare groups, and a merge of two vaults' rankings in which a later vault's line
+/// comes first.
+#[unconfined]
+#[partial]
+fn filters_on_a_synced_root(part: usize) {
+    let mut f = fixture(&format!("search-filters-{part}"), true);
+    widen(&mut f, true);
+    let mut report = String::new();
+    let texts = variants(&filter_bases(&f, &FILTERED[part]));
+    let n = run_calls(&f, Some("person:alex"), &texts, &format!("search-filters-{part}.txt"), &mut report);
+    assert!(report.contains("\"groups\":[{"));
     let mut merged = false;
     for line in report.lines() {
         if !line.contains("\"vault\":[\"org\",\"person/*\"]") {
@@ -309,32 +344,56 @@ fn search_answers_as_the_twin_on_a_synced_root() {
         }
     }
     assert!(merged, "no merge put person/alex before org");
-    // Both commits of `ORCHARD` that hold `pear` and `plum` were ranked.
-    let mut ranked = false;
-    for line in report.lines() {
-        if line.starts_with("same {\"query\":\"pear plum\",\"scope\":[\"commits\"]} page 0: {")
-            && line.matches("\"scope\":\"commits\"").count() == 2
-        {
-            ranked = true;
-        }
-    }
-    assert!(ranked, "pear plum did not rank two commits");
     assert!(n > 500);
+    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 #[unconfined]
 #[partial]
 #[test]
-fn search_answers_as_the_twin_without_a_caller_or_an_index() {
-    let mut unsynced = fixture("search-unsynced", false);
-    widen(&mut unsynced, false);
+fn filtered_searches_answer_as_the_twin_on_a_synced_root_1() {
+    filters_on_a_synced_root(0);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn filtered_searches_answer_as_the_twin_on_a_synced_root_2() {
+    filters_on_a_synced_root(1);
+}
+
+/// The whole corpus on one root with one caller.
+#[unconfined]
+#[partial]
+fn whole_corpus(f: &Fixture, chain: Option<&str>, file: &str, report: &mut String) {
+    let mut bases = query_bases();
+    for queries in FILTERED.iter() {
+        bases.append(&mut filter_bases(f, queries));
+    }
+    run_calls(f, chain, &variants(&bases), file, report);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn search_answers_as_the_twin_without_an_index() {
+    let mut f = fixture("search-unsynced", false);
+    widen(&mut f, false);
     let mut report = String::new();
-    let file = "search-unsynced.txt";
-    run_corpus(&unsynced, Some("person:alex"), file, &mut report);
-    let synced = fixture("search-nobody", true);
-    run_corpus(&synced, None, file, &mut report);
-    keep(file, &report);
+    whole_corpus(&f, Some("person:alex"), "search-unsynced.txt", &mut report);
     assert!(report.contains("not_indexed"));
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn search_answers_as_the_twin_without_a_caller() {
+    let f = fixture("search-nobody", true);
+    let mut report = String::new();
+    whole_corpus(&f, None, "search-nobody.txt", &mut report);
+    assert!(report.contains("\"scope\":\"code\",\"score\":"), "no hit of code");
+    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 /// A root past search's caps: 20,005 commits on `main` that each change `src/lib.rs`
