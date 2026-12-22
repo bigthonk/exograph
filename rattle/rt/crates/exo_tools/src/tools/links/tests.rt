@@ -381,7 +381,7 @@ fn fixture(what: &str, sync: bool) -> Fixture {
         &note("Plan", "decision", &format!("- [plan] First {t}/server.py@{b} then [[Seen]]. #inferred\n\n## Relations\n\n- depends_on [[Seen]]\n")),
     );
     put(&dir, "agent/claude-code", "notes/seen.md", &note("Seen", "note", "- [fact] Seen with [[Plan]]. #hunch\n"));
-    put(&dir, "person/blake", "notes/closed.md", &note("Closed", "note", "- [fact] About [[Plan]]. #hunch\n"));
+    put(&dir, "person/blake", "notes/closed.md", &note("Closed", "note", &format!("- [fact] About [[Plan]] and {t}/server.py@{b}. #hunch\n")));
     put(&dir, "person/alex", "notes/doomed.md", &note("Doomed", "note", "- [fact] Soon gone. #hunch\n"));
 
     // Pointers name lines by id, so the lines are read first.
@@ -630,7 +630,7 @@ fn note_subjects(f: &Fixture) -> Vec<String> {
     for (vault, path) in NOTES {
         out.push(format!("\"note\":\"{path}\",\"vault\":\"{vault}\""));
     }
-    for name in ["notes/cited.md", "Cited", "Ledger", "decisions/ledger.md", "Plan", "Closed", "notes/closed.md", "Nowhere", "Odd \\\"q\\\" é"] {
+    for name in ["notes/cited.md", "Cited", "Ledger", "decisions/ledger.md", "Plan", "Closed", "notes/closed.md", "Nowhere", "Odd \\\"q\\\" é", "a\\u0001b\\u009fc\\u00a0d\\u200be\\u0301 é \\ue000"] {
         out.push(format!("\"note\":\"{name}\""));
     }
     out.push("\"note\":\"Closed\",\"vault\":\"person/blake\"".to_string());
@@ -688,11 +688,28 @@ fn ask_all(pair: &mut Pair, subjects: &[String], shapes: &[&str]) {
     }
 }
 
+/// Whether some answer of a report, not a call, has `text`.
+#[unconfined]
+#[partial]
+fn answered(report: &str, text: &str) -> bool {
+    for line in report.lines() {
+        match line.find("}: ") {
+            Some(at) => {
+                if line[at..].contains(text) {
+                    return true;
+                }
+            }
+            None => {}
+        }
+    }
+    false
+}
+
 #[unconfined]
 #[partial]
 fn expect(report: &str, wanted: &[&str]) {
     for text in wanted.iter() {
-        if !report.contains(text) {
+        if !answered(report, text) {
             keep("links-missing.txt", text);
             panic!("the corpus never answered with {text}");
         }
@@ -750,7 +767,7 @@ fn links_of_notes_answer_as_the_twin() {
         ],
     );
     // The closed vault never shows.
-    assert!(!report.contains("person/blake\",\"note"));
+    assert!(!answered(&report, "\"vault\":\"person/blake\"}"));
     assert!(compared > 600);
 }
 
@@ -774,10 +791,10 @@ fn links_answer_other_callers_as_the_twin() {
         said.push(pair.close());
     }
     let _ = std::fs::remove_dir_all(&f.dir);
-    expect(&said[0], &["\"vault\":\"person/blake\"", "\"vault\":\"org\"", "\"kind\":\"package\""]);
-    assert!(!said[0].contains("\"vault\":\"person/alex\",") && !said[0].contains("\"vault\":\"person/alex\"}"));
+    expect(&said[0], &["\"vault\":\"person/blake\"}", "\"vault\":\"org\"}", "\"kind\":\"package\""]);
+    assert!(!answered(&said[0], "\"vault\":\"person/alex\"}"));
     for report in [&said[1], &said[2]] {
-        assert!(!report.contains("\"kind\":\"relation\""));
+        assert!(!answered(report, "\"kind\":\"relation\""));
         expect(report, &["\"kind\":\"route\"", "\"vaults\":[]"]);
     }
 }
