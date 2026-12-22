@@ -697,7 +697,7 @@ fn note_subjects(f: &Fixture) -> Vec<String> {
 }
 
 /// What each subject is asked with.
-const SHAPES: [&str; 12] = [
+const SHAPES: [&str; 13] = [
     "",
     ",\"verbosity\":\"detailed\",\"limit\":100",
     ",\"depth\":2,\"limit\":7",
@@ -710,6 +710,7 @@ const SHAPES: [&str; 12] = [
     ",\"depth\":2,\"group_by\":\"kind\",\"limit\":2",
     ",\"depth\":2,\"group_by\":\"drift\"",
     ",\"depth\":3,\"group_by\":\"author\"",
+    ",\"kind\":[\"relation\"],\"direction\":\"out\"",
 ];
 
 /// What the subjects that can meet a repository edge are asked with besides.
@@ -820,6 +821,10 @@ fn links_of_notes_answer_as_the_twin() {
     );
     let shared = "same {\"note\":\"decisions/shared.md\",\"vault\":\"org\"}: ";
     assert!(report.lines().any(|line| line.starts_with(shared) && line.contains("\"note\":\"decisions/ledger.md\"")));
+    let written = "same {\"note\":\"decisions/written.md\",\"vault\":\"person/alex\",\"kind\":[\"relation\"],\"direction\":\"out\"}: ";
+    assert!(report.lines().any(|line| {
+        line.starts_with(written) && line.contains("\"kind\":\"relation\"") && !line.contains("\"kind\":\"evidence\"")
+    }));
     // The closed vault never shows.
     assert!(!answered(&report, "\"vault\":\"person/blake\"}"));
     assert!(compared > 600);
@@ -920,6 +925,18 @@ fn links_of_a_broken_mirror_fail_as_the_twin() {
     let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-lost-blob.txt");
     pair.broken = true;
     ask_all(&mut pair, &subjects, &shapes);
+    // One edge a page: only the page that shows the lost line fails.
+    let mut args = object(&format!("{{\"repo\":\"{APP}\",\"verbosity\":\"detailed\",\"limit\":1}}"));
+    let mut pages = 0;
+    loop {
+        let answer = pair.call(&args, true);
+        if answer.starts_with("error") {
+            assert!(pages > 0 && answer.contains("\"code\":\"internal\""));
+            break;
+        }
+        pages += 1;
+        args.insert("cursor", Value::String(cursor_of(&answer).unwrap()));
+    }
     let report = pair.close();
     let app = format!("same {{\"repo\":\"{APP}\"");
     assert!(report.contains(&format!("{app},\"verbosity\":\"detailed\"}}: error {{\"error\":{{\"code\":\"internal\"")));
@@ -936,6 +953,28 @@ fn links_of_a_broken_mirror_fail_as_the_twin() {
     assert!(!report.contains(&format!("{app}}}: error {{\"error\":{{\"code\":\"invalid_argument")));
     assert!(report.contains(&format!("{app},\"cursor\":\"bm90IGEgY3Vyc29y\"}}: error {{\"error\":{{\"code\":\"invalid_argument")));
     let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The checksum at the far end of the evidence edge to the plan.
+#[unconfined]
+#[partial]
+fn plan_read_at(answer: &str) -> String {
+    let value = exo_json::parse(answer).unwrap();
+    match value.get("edges") {
+        Some(Value::Array(edges)) => {
+            for edge in edges.iter() {
+                let to = edge.get("to").unwrap();
+                if to.get("note") == Some(&Value::from("decisions/plan.md")) {
+                    match to.get("checksum") {
+                        Some(Value::String(sum)) => return sum.clone(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    panic!("no evidence of the plan")
 }
 
 /// One session over changes: a cursor and the derived edges go stale when a head
@@ -963,7 +1002,11 @@ fn a_session_of_links_follows_the_root_as_the_twin() {
     let mut swapped = object(&routes);
     swapped.insert("cursor", next[1].get("cursor").unwrap().clone());
     assert!(pair.call(&swapped, true).contains("invalid_argument"));
+    // What a write read keeps the checksum it was read at, whatever the note is now.
+    let evidence = object(r#"{"note":"decisions/shared.md","vault":"org","kind":["evidence"],"direction":"out"}"#);
+    let read_at = plan_read_at(&pair.call(&evidence, true));
     put(&f.dir, "org", "decisions/plan.md", &note("Plan", "decision", "- [plan] Otherwise. #inferred\n"));
+    assert!(read_at.starts_with("sha256:") && plan_read_at(&pair.call(&evidence, true)) == read_at);
     for args in next.iter() {
         assert!(pair.call(args, true).contains("cursor_expired"));
     }

@@ -1215,8 +1215,8 @@ delegate no longer covers `links`.
 - `request.rt`: the call read once (`Request`), with the twin's checks, order and
   messages. The twin's set of kind names is a struct of six flags.
 - `walk.rt`: the walk (`depth` hops, breadth first), what tells two edges apart
-  (`Identity`), and the answer's order (`SortKey`, with the `Debug` text of the
-  reference's `LinkEnd` as the last resort). The edges at a note or at code come from
+  (`Identity`), and the answer's order (`SortKey`, whose last keys are the `Debug` text
+  of the reference's `LinkEnd` and the anchor as written). The edges at a note or at code come from
   `exo_notes_gate_rt::links`, one subject and one hop at a time, through the gate.
 - `repos.rt`: the edges between repositories (`exo_code_rt::derive_xedges`, kept in the
   session's `Views` until a default head moves), and the consumer's line that states
@@ -1251,7 +1251,7 @@ a note's title have quotes and `é`, for the `Debug` text.
 
 - **`links_of_code_answer_as_the_twin`** and **`links_of_notes_answer_as_the_twin`**.
   Every subject (each repository, files, directories, symbols; each note by path, by
-  title and by each of its lines, an ambiguous title, a closed note, none) with 12
+  title and by each of its lines, an ambiguous title, a closed note, none) with 13
   shapes of `direction`, `kind`, `depth`, `group_by`, `limit` and `verbosity`, and code
   with 9 more that name the repository kinds. The tests assert that every kind of edge,
   every drift state and basis, every resolver and hops 3 and 4 were among the answers.
@@ -1264,8 +1264,8 @@ a note's title have quotes and `é`, for the `Debug` text.
   a changed note, a changed closed note (which expires nothing) and a head that moved;
   a cursor of another call.
 - **`links_of_a_broken_mirror_fail_as_the_twin`**. A file that states an edge gone from
-  its mirror, and a mirror that is no repository: errors, where a missing one is passed
-  over, and a bad cursor is told first.
+  its mirror, which fails only the page that shows its line, and a mirror that is no
+  repository: errors, where a missing one is passed over, and a bad cursor is told first.
 - **`links_refuse_as_the_twin`**. Arguments the schema would refuse, given to the tool
   as they are, its own refusals, cut cursors, and cursors past the end.
 - **`links_at_the_caps_answer_as_the_twin`**. A note of 460 edges in pages of 200, a
@@ -1285,7 +1285,7 @@ expanded again.
 
 ### Open
 
-- Nothing under `src/tools/links/` has a functional contract: it is total where it does
-  no IO, and tested against the twin.
+- Nothing under `src/tools/links/` has a functional contract: outside the tests it is
+  total where it does no IO, and tested against the twin.
 - That an edge keeps the checksum its note was read at when it is told from another
   (two entries of one read-set for one note, at two checksums) is not tested.
