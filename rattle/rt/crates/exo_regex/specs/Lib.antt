@@ -1,3 +1,5 @@
+pub mod Words
+
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, [], cond, false, length, take, true, ℕ, ⊤, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌∷◌, ◌≡◌, ◌≤◌,
@@ -9,6 +11,7 @@ pub from Rattle.core.specs.Text.Str use IsBoundary, is_utf8
 pub from Rattle.core.specs.Text.Utf8 use IsFirst, IsLast, encode
 from Rattle.core.specs.Traits.Iterator use Lifted
 from Rattle.core.specs.Traits.Cmp use text_eq
+pub from Rattle.exo_regex_rt.specs.Words use unicode_word, pairs, perl_word
 from Rattle.core.specs.Traits.Iterator.Ending use Remaining
 from Rattle.exo_regex_rt.types use
     Alt, Capture, Concat, Jump, Repeat, Split, compile-Inst, hir-Hir, hir-Hir-list, hir-Hir-list-cons,
@@ -73,13 +76,16 @@ abbrev pub ascii_word : ℕ → Bool
 ascii_word c = (leb 0x30 c && leb c 0x39) || (leb 0x41 c && leb c 0x5a) || (leb 0x61 c && leb c 0x7a)
     || eqb c 0x5f
 
--- What `word::is_word_char` gives for the character on one side: no word character at
--- an end, and for an ASCII character (any character without Unicode) whether it is in
--- `[0-9A-Za-z_]`. Under Unicode the tables decide for other characters, and this spec
--- does not say how.
+-- Whether the character on one side is a word character: none at an end; with Unicode,
+-- one of regex-syntax's `PERL_WORD` (`specs/Words.antt`); without, one of
+-- `[0-9A-Za-z_]`.
+abbrev pub word_at : Bool → Option ℕ → Bool
+word_at _ None = false
+word_at unicode (Some c) = cond unicode (unicode_word c) (ascii_word c)
+
+-- What `word::is_word_char` gives for the character on one side: `word_at`.
 abbrev pub WordIs : Bool → Option ℕ → Bool → Type 0
-WordIs _ None w = w ≡ false
-WordIs unicode (Some c) w = (ltb c 0x80 ≡ true ⊎ unicode ≡ false) → w ≡ ascii_word c
+WordIs unicode x w = w ≡ word_at unicode x
 
 -- The Unicode flag of a word assertion.
 abbrev pub look_unicode : hir-Look → Bool

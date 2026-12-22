@@ -194,8 +194,7 @@ fn look_holds(look: Look, context: &Context) -> bool
         → specs.LookHolds look context.now.before context.now.after context.now.at context.now.len
     }
     ensures complete {
-        specs.look_unicode look ≡ false
-        → specs.LookHolds look context.now.before context.now.after context.now.at context.now.len
+        specs.LookHolds look context.now.before context.now.after context.now.at context.now.len
         → result ≡ true
     }
 {

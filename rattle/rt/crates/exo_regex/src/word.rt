@@ -2,8 +2,8 @@
 //! Word characters for `\b` and its kin, from the tables. Plain Rattle and total, so
 //! that the matcher, which asks at every position, is total too.
 
-use crate::ranges::{in_ranges, partition_id};
-use crate::tables::{GENERAL_CATEGORY, OTHER_ALPHABETIC};
+use crate::ranges::{in_split_ranges, partition_id};
+use crate::tables::{GENERAL_CATEGORY, PERL_WORD_HI, PERL_WORD_LO};
 
 // Ids of the general categories, as in `tables::GC_SHORT`.
 pub(crate) const GC_LU: u32 = 1 << 0;
@@ -11,13 +11,9 @@ pub(crate) const GC_LL: u32 = 1 << 1;
 pub(crate) const GC_LT: u32 = 1 << 2;
 pub(crate) const GC_LM: u32 = 1 << 3;
 pub(crate) const GC_LO: u32 = 1 << 4;
-pub(crate) const GC_MN: u32 = 1 << 5;
-pub(crate) const GC_MC: u32 = 1 << 6;
-pub(crate) const GC_ME: u32 = 1 << 7;
 pub(crate) const GC_ND: u32 = 1 << 8;
 pub(crate) const GC_NL: u32 = 1 << 9;
 pub(crate) const GC_NO: u32 = 1 << 10;
-pub(crate) const GC_PC: u32 = 1 << 11;
 pub(crate) const GC_CN: u32 = 1 << 28;
 pub(crate) const GC_LETTER: u32 = GC_LU | GC_LL | GC_LT | GC_LM | GC_LO;
 
@@ -43,19 +39,19 @@ pub fn is_word_ascii(c: char) -> bool
         || code == 0x5F
 }
 
-/// Whether `c` is a word character in the sense of `\w` without `(?-u)`.
+/// Whether `c` is a word character in the sense of `\w` without `(?-u)`: in
+/// regex-syntax's `PERL_WORD` table (`specs.unicode_word`), which with Unicode 16 is
+/// Alphabetic, the marks (M), Nd, Pc and the join controls U+200C and U+200D.
 #[total]
 pub fn is_word(c: char) -> bool
     ensures ascii { c < 0x80 → result ≡ specs.ascii_word c }
+    ensures word { result ≡ specs.unicode_word c }
 {
     let code = c as u32;
     if code < 0x80 {
         return is_word_ascii(c);
     }
-    gc_bit(c) & (GC_LETTER | GC_NL | GC_MN | GC_MC | GC_ME | GC_ND | GC_PC) != 0
-        || in_ranges(OTHER_ALPHABETIC, code)
-        || code == 0x200C
-        || code == 0x200D
+    in_split_ranges(&PERL_WORD_LO, &PERL_WORD_HI, code)
 }
 
 /// Whether the character before or after a position is a word character.

@@ -1,0 +1,315 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+-- The word characters with Unicode on: the binary search over the two halves of the
+-- table (`ranges::in_split_ranges`) finds every member, and `word::is_word` is
+-- `specs.unicode_word` exactly, through the fast path for ASCII too.
+
+from RattleGenerated.Prelude use Bool, false, true, List, None, Option, Some, [], inl, inr, length, ℕ, ◌-◌, ◌+◌, ◌%◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌<◌, ◌⊎◌
+from Prim.Native.Nat use suc, zero
+from native.List use drop, get_elem?, length-take_of_le, take
+from native.Nat use mod-eq_of_lt
+from RattleLanguage.Target use address_space
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.exo_regex_rt.specs use InRanges, SortedRanges, ascii_word, pairs, unicode_word
+from Rattle.exo_regex_rt.specs.Words use all_from, in_table, perl_word, sorted_b, code-is-perl-word,
+    perl-word-sorted, perl-word-ascii, perl-word-past-ascii
+from Rattle.exo_regex_rt.types use tables-PERL_WORD_LO, tables-PERL_WORD_HI
+from Rattle.exo_regex_rt.crate.proofs.Fragments use lt-or-ge
+from Rattle.exo_regex_rt.crate.proofs.Sorted use same-at, sorted-lt
+from Rattle.exo_regex_rt.crate.needs use
+    ranges-in_split_ranges-loop-a-init-goal, ranges-in_split_ranges-loop-a-preserved-goal,
+    ranges-in_split_ranges-returns-else-c-end-clause-found-goal, word-is_word-returns-then-code-lt128-clause-word-goal,
+    word-is_word-returns-clause-word-goal, word-is_word_char-returns-clause-word-goal,
+    unicode-split_class-ranges-preserved-goal, unicode-split_class-returns-clause-ranges-goal
+
+-- ---- Two lists read as one list of ranges
+
+-- An entry of both lists is an entry of their pairs.
+pub pairs-at : (lo hi : List ℕ) (k a b : ℕ) → get_elem? lo k ≡ Some a → get_elem? hi k ≡ Some b
+    → get_elem? (pairs lo hi) k ≡ Some (a, b)
+pairs-at [] hi k a b x y = absurd (grind (x))
+pairs-at (l ∷ lo) [] k a b x y = absurd (grind (y))
+pairs-at (l ∷ lo) (h ∷ hi) zero a b x y = grind (x, y)
+pairs-at (l ∷ lo) (h ∷ hi) (suc k) a b x y = pairs-at lo hi k a b x y
+
+-- An entry of the pairs is an entry of both lists.
+pub pairs-at-inv : (lo hi : List ℕ) (k a b : ℕ) → get_elem? (pairs lo hi) k ≡ Some (a, b)
+    → (get_elem? lo k ≡ Some a) × (get_elem? hi k ≡ Some b)
+pairs-at-inv [] hi k a b p = absurd (grind (p))
+pairs-at-inv (l ∷ lo) [] k a b p = absurd (grind (p))
+pairs-at-inv (l ∷ lo) (h ∷ hi) zero a b p =
+  let both : (l, h) ≡ (a, b) = cc (p) in
+  (grind (ap (λ (q : ℕ × ℕ). q.0) both), grind (ap (λ (q : ℕ × ℕ). q.1) both))
+pairs-at-inv (l ∷ lo) (h ∷ hi) (suc k) a b p = pairs-at-inv lo hi k a b p
+
+-- Equal halves give equal pairs.
+pub pairs-cong : (a a' b b' : List ℕ) → a ≡ a' → b ≡ b' → pairs a b ≡ pairs a' b'
+pairs-cong a a' b b' p q =
+  subst (λ (x : List ℕ). pairs a b ≡ pairs x b') p (subst (λ (y : List ℕ). pairs a b ≡ pairs a y) q refl)
+
+-- One more item of each half is one more range.
+pub pairs-snoc : (a b : List ℕ) (x y : ℕ) → length a ≡ length b → pairs (a ++ [ x ]) (b ++ [ y ]) ≡ pairs a b ++ [ (x, y) ]
+pairs-snoc [] [] x y h = refl
+pairs-snoc [] (q ∷ b) x y h = absurd (omega (h))
+pairs-snoc (p ∷ a) [] x y h = absurd (omega (h))
+pairs-snoc (p ∷ a) (q ∷ b) x y h = ap (λ (t : List (ℕ × ℕ)). (p, q) ∷ t) (pairs-snoc a b x y (omega (h)))
+
+-- The first `i + 1` items are the first `i` and the one at `i`.
+pub take-snoc : (l : List ℕ) (i x : ℕ) → get_elem? l i ≡ Some x → take (i + 1) l ≡ take i l ++ [ x ]
+take-snoc [] i x h = absurd (grind (h))
+take-snoc (y ∷ l) zero x h = grind (h)
+take-snoc (y ∷ l) (suc i) x h =
+  let more = take-snoc l i x h in
+  let next : suc i + 1 ≡ suc (i + 1) = omega in
+  subst (λ (n : ℕ). take n (y ∷ l) ≡ take (suc i) (y ∷ l) ++ [ x ]) (sym next) (ap (λ (t : List ℕ). y ∷ t) more)
+
+-- Taking as many items as one half has keeps all the pairs.
+pub pairs-take : (n : ℕ) (lo hi : List ℕ) → (length lo ≤ n) ⊎ (length hi ≤ n) → pairs (take n lo) (take n hi) ≡ pairs lo hi
+pairs-take zero [] hi s = grind
+pairs-take zero (l ∷ lo) [] s = grind
+pairs-take zero (l ∷ lo) (h ∷ hi) s = absurd (elim s [ inl a ↦ omega (a) | inr b ↦ omega (b) ])
+pairs-take (suc n) [] hi s = grind
+pairs-take (suc n) (l ∷ lo) [] s = grind
+pairs-take (suc n) (l ∷ lo) (h ∷ hi) s =
+  ap (λ (t : List (ℕ × ℕ)). (l, h) ∷ t)
+    (pairs-take n lo hi (elim s [ inl a ↦ inl (omega (a)) | inr b ↦ inr (omega (b)) ]))
+
+-- ---- The table read in order
+
+-- A range found in order holds `c`.
+pub in_table-sound : (t : List (ℕ × ℕ)) (c : ℕ) → in_table t c ≡ true → InRanges t c
+in_table-sound [] c h = absurd (grind (h))
+in_table-sound (r ∷ rest) c h =
+  let later : in_table rest c ≡ true → InRanges (r ∷ rest) c = λ more.
+    let found = in_table-sound rest c more in
+    (suc found.0, found.1, found.2, found.3, found.4, found.5) in
+  elim (lt-or-ge c r.0) [
+      inl below ↦ later (grind (h, below))
+    | inr low ↦ elim (lt-or-ge r.1 c) [
+          inl above ↦ later (grind (h, above))
+        | inr high ↦ (zero, r.0, r.1, refl, low, high) ] ]
+
+-- A range at `k` that holds `c` is found in order.
+pub in_table-at : (t : List (ℕ × ℕ)) (k lo hi c : ℕ) → get_elem? t k ≡ Some (lo, hi) → lo ≤ c → c ≤ hi
+    → in_table t c ≡ true
+in_table-at [] k lo hi c found low high = absurd (grind (found))
+in_table-at (r ∷ rest) zero lo hi c found low high =
+  let both : r ≡ (lo, hi) = cc (found) in
+  let first : r.0 ≡ lo = ap (λ (q : ℕ × ℕ). q.0) both in
+  let last : r.1 ≡ hi = ap (λ (q : ℕ × ℕ). q.1) both in
+  grind (first, last, low, high)
+in_table-at (r ∷ rest) (suc k) lo hi c found low high =
+  let more = in_table-at rest k lo hi c found low high in
+  grind (more)
+
+pub in_table-complete : (t : List (ℕ × ℕ)) (c : ℕ) → InRanges t c → in_table t c ≡ true
+in_table-complete t c m = in_table-at t m.0 m.1 m.2 c m.3 m.4 m.5
+
+-- No range that starts at `n` or above holds a character below `n`.
+pub in_table-above : (n c : ℕ) (t : List (ℕ × ℕ)) → all_from n t ≡ true → c < n → in_table t c ≡ false
+in_table-above n c [] h lt = refl
+in_table-above n c (r ∷ rest) h lt =
+  let more = in_table-above n c rest (grind (h)) lt in
+  grind (h, lt, more)
+
+-- ---- Sorted, computed
+
+pub sorted-nonempty : (t : List (ℕ × ℕ)) (k lo hi : ℕ) → sorted_b t ≡ true → get_elem? t k ≡ Some (lo, hi) → lo ≤ hi
+sorted-nonempty [] k lo hi s found = absurd (grind (found))
+sorted-nonempty (r ∷ []) zero lo hi s found =
+  let both : r ≡ (lo, hi) = cc (found) in
+  grind (s, ap (λ (q : ℕ × ℕ). q.0) both, ap (λ (q : ℕ × ℕ). q.1) both)
+sorted-nonempty (r ∷ []) (suc k) lo hi s found = absurd (grind (found))
+sorted-nonempty (r ∷ q ∷ rest) zero lo hi s found =
+  let both : r ≡ (lo, hi) = cc (found) in
+  grind (s, ap (λ (p : ℕ × ℕ). p.0) both, ap (λ (p : ℕ × ℕ). p.1) both)
+sorted-nonempty (r ∷ q ∷ rest) (suc k) lo hi s found = sorted-nonempty (q ∷ rest) k lo hi (grind (s)) found
+
+pub sorted-next : (t : List (ℕ × ℕ)) (k lo hi lo' hi' : ℕ) → sorted_b t ≡ true → get_elem? t k ≡ Some (lo, hi)
+    → get_elem? t (k + 1) ≡ Some (lo', hi') → hi < lo'
+sorted-next [] k lo hi lo' hi' s found found' = absurd (grind (found))
+sorted-next (r ∷ []) k lo hi lo' hi' s found found' = absurd (grind (found'))
+sorted-next (r ∷ q ∷ rest) zero lo hi lo' hi' s found found' =
+  let both : r ≡ (lo, hi) = cc (found) in
+  let both' : q ≡ (lo', hi') = cc (found') in
+  grind (s, ap (λ (p : ℕ × ℕ). p.1) both, ap (λ (p : ℕ × ℕ). p.0) both')
+sorted-next (r ∷ q ∷ rest) (suc k) lo hi lo' hi' s found found' =
+  let next : suc k + 1 ≡ suc (k + 1) = omega in
+  sorted-next (q ∷ rest) k lo hi lo' hi' (grind (s)) found
+    (subst (λ (n : ℕ). get_elem? (r ∷ q ∷ rest) n ≡ Some (lo', hi')) next found')
+
+pub sorted_b-sound : (t : List (ℕ × ℕ)) → sorted_b t ≡ true → SortedRanges t
+sorted_b-sound t s = (λ k lo hi found. sorted-nonempty t k lo hi s found,
+  λ k lo hi lo' hi' found found'. sorted-next t k lo hi lo' hi' s found found')
+
+-- ---- The table of word characters
+
+pub perl-word-sorted-ranges : SortedRanges perl_word
+perl-word-sorted-ranges = sorted_b-sound perl_word perl-word-sorted
+
+-- `[0-9A-Za-z_]` is the four ranges in front of ones that do not hold `c`.
+pub ascii-prefix : (c : ℕ) (rest : List (ℕ × ℕ)) → in_table rest c ≡ false
+    → ascii_word c ≡ in_table ((0x30, 0x39) ∷ (0x41, 0x5A) ∷ (0x5F, 0x5F) ∷ (0x61, 0x7A) ∷ rest) c
+ascii-prefix c rest h = grind only (h)
+
+-- Below 0x80 the table says what `[0-9A-Za-z_]` says.
+pub ascii-is-unicode-word : (c : ℕ) → c < 0x80 → ascii_word c ≡ unicode_word c
+ascii-is-unicode-word c lt =
+  let tail = in_table-above 0x80 c (drop 4 perl_word) perl-word-past-ascii lt in
+  let split : in_table perl_word c
+      ≡ in_table ((0x30, 0x39) ∷ (0x41, 0x5A) ∷ (0x5F, 0x5F) ∷ (0x61, 0x7A) ∷ drop 4 perl_word) c =
+    ap (λ (t : List (ℕ × ℕ)). in_table t c) perl-word-ascii in
+  ascii-prefix c (drop 4 perl_word) tail ∙ sym split
+
+-- Two booleans true together are equal.
+pub bool-ext : (x y : Bool) → (x ≡ true → y ≡ true) → (y ≡ true → x ≡ true) → x ≡ y
+bool-ext true true f g = refl
+bool-ext false false f g = refl
+bool-ext true false f g = absurd (grind (f refl))
+bool-ext false true f g = absurd (grind (g refl))
+
+-- ---- Answers
+
+-- At first every range that holds `c` is between the bounds, which are within both lists.
+pub ranges-in_split_ranges-loop-a-init {𝓁} : ranges-in_split_ranges-loop-a-init-goal {𝓁}
+ranges-in_split_ranges-loop-a-init known =
+  let lo = known.args.lo.now in
+  let hi = known.args.hi.now in
+  elim known.if-len-len.branch [
+      inl way ↦
+        ( omega, omega (way.n-is, way.len-n.ensures.value)
+        , omega (way.n-is, way.len-n.ensures.value, way.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+        , λ sorted k a b found low high.
+            let both = pairs-at-inv lo hi k a b found in
+            (omega, omega (at_bound lo k both.0, way.n-is, way.len-n.ensures.value)) )
+    | inr way ↦
+        ( omega, omega (way.n-is, way.len-n-else-len-len.ensures.value, way.if-len-len.is, known.len.ensures.value, known.len-2.ensures.value)
+        , omega (way.n-is, way.len-n-else-len-len.ensures.value)
+        , λ sorted k a b found low high.
+            let both = pairs-at-inv lo hi k a b found in
+            (omega, omega (at_bound hi k both.1, way.n-is, way.len-n-else-len-len.ensures.value)) ) ]
+
+-- A range that holds `c` is not on the side of the middle that the search leaves.
+pub ranges-in_split_ranges-loop-a-preserved {𝓁} : ranges-in_split_ranges-loop-a-preserved-goal {𝓁}
+ranges-in_split_ranges-loop-a-preserved known =
+  let inv = known.loop-a.invariant in
+  let lo = known.args.lo.now in
+  let hi = known.args.hi.now in
+  let t = pairs lo hi in
+  let c = known.args.c in
+  let m = known.mid.result in
+  let s = known.element-lo.value in
+  let e = known.element-hi.value in
+  let at_mid : get_elem? t m ≡ Some (s, e) = pairs-at lo hi m s e known.element-lo.is known.element-hi.is in
+  elim known.if-c-start.branch [
+      inl way ↦
+        ( omega (way.a-is, way.b-is, known.mid.is, known.loop-a-test.is)
+        , omega (way.b-is, known.mid.is, known.loop-a-test.is, inv.1)
+        , omega (way.b-is, known.mid.is, known.loop-a-test.is, inv.2)
+        , λ sorted k a b found low high.
+            let old = inv.3 sorted k a b found low high in
+            let below : k < m = elim (lt-or-ge k m) [
+                inl lt ↦ lt
+              | inr ge ↦ elim (lt-or-ge m k) [
+                    inl gt ↦
+                      let past = sorted-lt t sorted m k s e a b gt at_mid found in
+                      let wide = sorted.0 m s e at_mid in
+                      absurd (omega (past, wide, low, way.if-c-start.is))
+                  | inr le ↦
+                      let here : get_elem? t m ≡ Some (a, b) =
+                        subst (λ (n : ℕ). get_elem? t n ≡ Some (a, b)) (omega (ge, le)) found in
+                      let same = same-at t m a b s e here at_mid in
+                      absurd (omega (same.0, low, way.if-c-start.is)) ] ] in
+            (omega (old.0, way.a-is), omega (below, way.b-is)) )
+    | inr way ↦
+        ( omega (way.a-is, way.b-is, way.a.is, known.mid.is, known.loop-a-test.is)
+        , omega (way.b-is, inv.1)
+        , omega (way.b-is, inv.2)
+        , λ sorted k a b found low high.
+            let old = inv.3 sorted k a b found low high in
+            let above : m < k = elim (lt-or-ge m k) [
+                inl lt ↦ lt
+              | inr ge ↦ elim (lt-or-ge k m) [
+                    inl lt ↦
+                      let before = sorted-lt t sorted k m a b s e lt found at_mid in
+                      absurd (omega (before, high, way.if-c-start.is))
+                  | inr le ↦
+                      let here : get_elem? t m ≡ Some (a, b) =
+                        subst (λ (n : ℕ). get_elem? t n ≡ Some (a, b)) (omega (ge, le)) found in
+                      let same = same-at t m a b s e here at_mid in
+                      absurd (omega (same.1, high, way.if-c-end.is)) ] ] in
+            (omega (above, way.a-is, way.a.is), omega (old.1, way.b-is)) ) ]
+
+-- The middle range holds `c`.
+pub ranges-in_split_ranges-returns-else-c-end-clause-found {𝓁} : ranges-in_split_ranges-returns-else-c-end-clause-found-goal {𝓁}
+ranges-in_split_ranges-returns-else-c-end-clause-found known _ =
+  ( known.mid.result, known.element-lo.value, known.element-hi.value
+  , pairs-at known.args.lo.now known.args.hi.now known.mid.result known.element-lo.value known.element-hi.value
+      known.element-lo.is known.element-hi.is
+  , known.if-c-start.is, known.if-c-end.is )
+
+pub word-is_word-returns-then-code-lt128-clause-word {𝓁} : word-is_word-returns-then-code-lt128-clause-word-goal {𝓁}
+word-is_word-returns-then-code-lt128-clause-word known =
+  known.is_word_ascii.ensures.ascii
+    ∙ ascii-is-unicode-word known.args.c (omega (known.if-code-lt128.is, known.code.is))
+
+pub word-is_word-returns-clause-word {𝓁} : word-is_word-returns-clause-word-goal {𝓁}
+word-is_word-returns-clause-word known =
+  let ens = known.in_split_ranges.ensures in
+  let c = known.args.c in
+  let same_c : known.code.result ≡ c = known.code.is in
+  let to_table : (n : ℕ) → InRanges (pairs tables-PERL_WORD_LO tables-PERL_WORD_HI) n → InRanges perl_word n =
+    λ n m. subst (λ (r : List (ℕ × ℕ)). InRanges r n) code-is-perl-word m in
+  let from_table : (n : ℕ) → InRanges perl_word n → InRanges (pairs tables-PERL_WORD_LO tables-PERL_WORD_HI) n =
+    λ n m. subst (λ (r : List (ℕ × ℕ)). InRanges r n) (sym code-is-perl-word) m in
+  let sorted : SortedRanges (pairs tables-PERL_WORD_LO tables-PERL_WORD_HI) =
+    subst (λ (r : List (ℕ × ℕ)). SortedRanges r) (sym code-is-perl-word) perl-word-sorted-ranges in
+  bool-ext known.in_split_ranges.result (unicode_word c)
+    (λ h. in_table-complete perl_word c
+      (subst (λ (n : ℕ). InRanges perl_word n) same_c (to_table known.code.result (ens.found h))))
+    (λ h. ens.every sorted
+      (from_table known.code.result
+        (subst (λ (n : ℕ). InRanges perl_word n) (sym same_c) (in_table-sound perl_word c h))))
+
+pub word-is_word_char-returns-clause-word {𝓁} : word-is_word_char-returns-clause-word-goal {𝓁}
+word-is_word_char-returns-clause-word known = elim known.match-c.branch [
+    inl way ↦ grind (way.in-None.is, way.value-is)
+  | inr way ↦ elim way.if-unicode.branch [
+        inl inner ↦ grind (way.in-Some.is, way.value-is, inner.if-unicode.is, inner.value-is, inner.is_word.ensures.word)
+      | inr inner ↦ grind (way.in-Some.is, way.value-is, inner.if-unicode.is, inner.value-is, inner.is_word_ascii.ensures.ascii) ] ]
+
+-- The ranges of `\w`: one more pair of items is one more range.
+pub unicode-split_class-ranges-preserved {𝓁} : unicode-split_class-ranges-preserved-goal {𝓁}
+unicode-split_class-ranges-preserved known =
+  let lo = known.args.lo.now in
+  let hi = known.args.hi.now in
+  let i = known.ranges-2.i in
+  let x = known.element-lo.value in
+  let y = known.element-hi.value in
+  let wrapped : (i + 1) % address_space known.target ≡ i + 1 =
+    mod-eq_of_lt (omega (known.ranges-test.is, known.ranges-if-len-len.n)) in
+  let len_lo : length (take i lo) ≡ i = length-take_of_le i lo (omega (at_bound lo i known.element-lo.is)) in
+  let len_hi : length (take i hi) ≡ i = length-take_of_le i hi (omega (at_bound hi i known.element-hi.is)) in
+  let grown : pairs (take i lo ++ [ x ]) (take i hi ++ [ y ]) ≡ pairs (take i lo) (take i hi) ++ [ (x, y) ] =
+    pairs-snoc (take i lo) (take i hi) x y (len_lo ∙ sym len_hi) in
+  let taken : pairs (take i lo ++ [ x ]) (take i hi ++ [ y ]) ≡ pairs (take (i + 1) lo) (take (i + 1) hi) =
+    pairs-cong (take i lo ++ [ x ]) (take (i + 1) lo) (take i hi ++ [ y ]) (take (i + 1) hi)
+      (sym (take-snoc lo i x known.element-lo.is)) (sym (take-snoc hi i y known.element-hi.is)) in
+  let now : known.borrow-push.new ≡ pairs (take (i + 1) lo) (take (i + 1) hi) =
+    known.push.ensures.value
+      ∙ ap (λ (l : List (ℕ × ℕ)). l ++ [ (x, y) ]) known.ranges-2.invariant
+      ∙ sym grown ∙ taken in
+  subst (λ (n : ℕ). known.borrow-push.new ≡ pairs (take n lo) (take n hi)) (sym wrapped) now
+
+-- At the end as many items as the shorter half has are taken.
+pub unicode-split_class-returns-clause-ranges {𝓁} : unicode-split_class-returns-clause-ranges-goal {𝓁}
+unicode-split_class-returns-clause-ranges known =
+  let lo = known.args.lo.now in
+  let hi = known.args.hi.now in
+  let i = known.ranges-2.i in
+  let short : (length lo ≤ i) ⊎ (length hi ≤ i) = elim known.if-len-len.branch [
+      inl way ↦ inl (omega (way.n-is, way.len-n.ensures.value, known.ranges-test.is))
+    | inr way ↦ inr (omega (way.n-is, way.len-n-else-len-len.ensures.value, known.ranges-test.is)) ] in
+  known.ranges-2.invariant ∙ pairs-take i lo hi short

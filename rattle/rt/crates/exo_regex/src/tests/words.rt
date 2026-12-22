@@ -1,0 +1,82 @@
+#![dialect(Rust)]
+//! Word characters with Unicode on: `is_word`, the class `\w` and the word assertions
+//! against the twin, whose tables come from the same Unicode data, at every code point.
+
+use super::spans;
+use crate::{MAX_CODE_POINT, Regex};
+
+/// Every `char`: the code points but the surrogates.
+fn every_char() -> impl Iterator<Item = char> {
+    (0..=MAX_CODE_POINT).filter_map(char::from_u32)
+}
+
+#[test]
+#[unconfined]
+fn is_word_agrees_with_the_twin_everywhere() {
+    let mut words = 0usize;
+    for c in every_char() {
+        let ours = crate::is_word(c);
+        assert_eq!(ours, exo_regex::is_word(c), "is_word {:#x}", c as u32);
+        assert_eq!(crate::word::is_word_char(Some(c), true), ours, "with Unicode {:#x}", c as u32);
+        assert_eq!(
+            crate::word::is_word_char(Some(c), false),
+            exo_regex::is_word_ascii(c),
+            "without Unicode {:#x}",
+            c as u32
+        );
+        if c.is_ascii() {
+            assert_eq!(ours, crate::is_word_ascii(c), "the fast path {:#x}", c as u32);
+        }
+        words += ours as usize;
+    }
+    // The sizes of the ranges of `PERL_WORD` (Unicode 16), added up.
+    assert_eq!(words, 144_667);
+    assert!(!crate::word::is_word_char(None, true));
+    assert!(!crate::word::is_word_char(None, false));
+}
+
+#[test]
+#[unconfined]
+fn the_class_holds_exactly_the_word_characters() {
+    let class = crate::unicode::perl_word();
+    let ranges = class.ranges();
+    assert_eq!(ranges.len(), 796);
+    for pair in ranges.windows(2) {
+        assert!(pair[0].0 <= pair[0].1 && pair[0].1 + 1 < pair[1].0, "{pair:?}");
+    }
+    for c in every_char() {
+        assert_eq!(class.contains(c), crate::is_word(c), "\\w {:#x}", c as u32);
+    }
+    for pattern in [r"\w", r"\W", r"[\w]", r"[^\w]", r"[\w--\d]", r"(?i)\w", r"(?-u:\w)", r"\b", r"\B"] {
+        assert!(crate::lower(pattern).is_ok(), "{pattern:?}");
+        let a = format!("{:?}", crate::lower(pattern));
+        let b = format!("{:?}", exo_regex::lower(pattern));
+        assert_eq!(a, b, "lower {pattern:?}");
+    }
+}
+
+/// The word assertions beside characters that are word characters only with Unicode.
+#[test]
+#[unconfined]
+fn word_boundaries_beyond_ascii_agree_with_the_twin() {
+    let texts = [
+        "café olé", "naïve", "e\u{301}t\u{e9}", "٣٤ ٥", "x\u{200c}y \u{200d}", "日本語 テキスト",
+        "Ⅻ ⅻ", "a‿b", "𝒳𝒴 z", "\u{1e900}\u{1e922}!", "ß-ẞ", "a\u{a0}b", "¹²³ ½", "_é_", "",
+        "\u{2c6}\u{2c5}", "ǅx", "🙂a🙂",
+    ];
+    let patterns = [
+        r"\b", r"\B", r"\b\w+\b", r"\B\w", r"\w\B", r"\<\w+", r"\w+\>", r"\b{start}\w", r"\w\b{end}",
+        r"\b{start-half}.", r".\b{end-half}", r"(?-u:\b)", r"(?-u:\B)", r"\W+", r"[\w&&\p{L}]+",
+    ];
+    for pattern in patterns {
+        let ours = Regex::new(pattern);
+        let twin = exo_regex::Regex::new(pattern);
+        assert!(ours.is_ok() && twin.is_ok(), "{pattern:?}");
+        let (Ok(ours), Ok(twin)) = (ours, twin) else { continue };
+        for text in texts {
+            let theirs: Vec<(usize, usize)> = twin.find_iter(text).map(|m| (m.start(), m.end())).collect();
+            assert_eq!(spans(&ours, text), theirs, "{pattern:?} on {text:?}");
+            assert_eq!(ours.is_match(text), twin.is_match(text), "{pattern:?} on {text:?}");
+        }
+    }
+}

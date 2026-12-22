@@ -8,6 +8,7 @@ mod engine;
 mod syntax;
 mod unicode;
 mod differential;
+mod words;
 
 use crate::{Config, Regex, RegexBuilder};
 

@@ -16,6 +16,7 @@ pub mod Search
 pub mod Order
 pub mod First
 pub mod Searched
+pub mod Words
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
@@ -240,7 +241,7 @@ vm-add_thread-walk-preserved-4 known =
             ( λ r on. rw way.stack-is (rw look.stack-is on)
             , λ q' skips inside.
                 let held = rw way.in-Look.is at skips in
-                absurd (grind only (look.if-look_holds.is, way.look_holds.ensures.complete held.1 held.2)) ) ]
+                absurd (grind only (look.if-look_holds.is, way.look_holds.ensures.complete held.2)) ) ]
     | inr (inr (inr (inl way))) ↦
         (λ r on. rw way.stack-is on, λ q' skips inside. absurd (rw way.in-Char.is at skips))
     | inr (inr (inr (inr (inl way)))) ↦
