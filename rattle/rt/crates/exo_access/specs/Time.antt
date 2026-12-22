@@ -6,7 +6,8 @@
 from RattleGenerated.Prelude use
     Bool, List, None, Option, Some, cond, eqb, false, leb, ltb, true, ℕ, ℤ, pos, ⊤, [], ◌∷◌, ◌++◌,
     ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌, ◌-ℤ◌, ◌+ℤ◌, ◌*ℤ◌, ◌<◌, ◌≤◌, ◌≤ℤ◌, ◌≡◌, ◌||◌
-from RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ◌/ℤ◌, ◌%ℤ◌
+from RattleIntegers.Integer use eqb_ℤ, leb_ℤ, ltb_ℤ, positive_part, ◌/ℤ◌, ◌%ℤ◌
+from Rattle.core.specs.Numbers.Int use div_euclid, rem_euclid
 from native.List use get_elem?
 
 -- Within 2^20 of year 0, either way.
@@ -84,6 +85,44 @@ march_year_days yoe = cond (is_leap (yoe +ℤ pos 1)) (pos 366) (pos 365)
 abbrev pub march_month_days : ℕ → ℕ
 march_month_days m = (153 * (march_month m + 1) + 2) / 5 - (153 * march_month m + 2) / 5
 
+-- ---- `civil_from_days` as formulas: the arithmetic of `era_of_days`, `year_of_era` and
+-- `month_day`, step by step, so that the text of a time is a function of it.
+
+-- The era of a day count, and the day of that era.
+abbrev pub era_d : ℤ → ℤ
+era_d days = cond (leb_ℤ (pos 0) (days +ℤ pos 719468)) (days +ℤ pos 719468) (days +ℤ pos 719468 -ℤ pos 146096) /ℤ pos 146097
+
+abbrev pub doe_d : ℤ → ℤ
+doe_d days = days +ℤ pos 719468 -ℤ era_d days *ℤ pos 146097
+
+-- The year of the era, and the day of that year, of a day of the era.
+abbrev pub yoe_d : ℤ → ℤ
+yoe_d doe = (doe -ℤ doe /ℤ pos 1460 +ℤ doe /ℤ pos 36524 -ℤ doe /ℤ pos 146096) /ℤ pos 365
+
+abbrev pub doy_d : ℤ → ℤ
+doy_d doe = doe -ℤ (pos 365 *ℤ yoe_d doe +ℤ yoe_d doe /ℤ pos 4 -ℤ yoe_d doe /ℤ pos 100)
+
+-- The month and the day of a day of a year that starts on March 1.
+abbrev pub mp_d : ℤ → ℤ
+mp_d doy = (pos 5 *ℤ doy +ℤ pos 2) /ℤ pos 153
+
+abbrev pub month_d : ℤ → ℕ
+month_d doy = positive_part (cond (ltb_ℤ (mp_d doy) (pos 10)) (mp_d doy +ℤ pos 3) (mp_d doy -ℤ pos 9))
+
+abbrev pub day_d : ℤ → ℕ
+day_d doy = positive_part (doy -ℤ (pos 153 *ℤ mp_d doy +ℤ pos 2) /ℤ pos 5 +ℤ pos 1)
+
+-- The date of a day count since 1970-01-01.
+abbrev pub civil_month : ℤ → ℕ
+civil_month days = month_d (doy_d (doe_d days))
+
+abbrev pub civil_day : ℤ → ℕ
+civil_day days = day_d (doy_d (doe_d days))
+
+abbrev pub civil_year : ℤ → ℤ
+civil_year days =
+    yoe_d (doe_d days) +ℤ era_d days *ℤ pos 400 +ℤ cond (leb (civil_month days) 2) (pos 1) (pos 0)
+
 -- ---- The times this crate writes and reads back.
 
 -- The Unix times of the years 0 to 9999: from 0000-01-01T00:00:00Z (day -719,528) to
@@ -117,6 +156,13 @@ abbrev pub stamp : ℕ → ℕ → ℕ → ℕ → List ℕ
 stamp y m d s =
     four y ++ (45 ∷ two m) ++ (45 ∷ two d) ++ (84 ∷ two (s / 3600)) ++ (58 ∷ two (s % 3600 / 60))
       ++ (58 ∷ two (s % 60)) ++ (90 ∷ [])
+
+-- The text `format_rfc3339` writes for a time of the years 0 to 9999: the stamp of its
+-- day's date and of the second of the day.
+abbrev pub rfc_text : ℤ → List ℕ
+rfc_text t =
+    stamp (positive_part (civil_year (div_euclid t (pos 86400)))) (civil_month (div_euclid t (pos 86400)))
+      (civil_day (div_euclid t (pos 86400))) (positive_part (rem_euclid t (pos 86400)))
 
 -- A text is the stamp of the Unix time `t`: of a real date with a year of 0 to 9999, and
 -- the second of its day.

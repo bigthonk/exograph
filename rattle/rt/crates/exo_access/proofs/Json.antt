@@ -1,0 +1,664 @@
+-- Why `from_json` reads back what `to_json` writes: what the lookups of a credential's
+-- object give, key by key (`json_value`), and that compact printing gives one text per
+-- value with no float (`shows-unique`), so that the text of the credential read back is
+-- the text read.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Json ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, Option, None, Some, ℕ, ℤ, Bool, true, false, refl, inl, inr, [], ◌∷◌, ◌++◌, ◌≡◌
+from text.TextBytes use bytes
+from std.Path use ap, sym, subst, ◌∙◌
+from Rattle.exo_json_rt.types use
+    value-Value as Value, value-Value-list as Values, value-Value-list-cons as cons, value-Value-list-nil as nil,
+    make, map-Map as Map, Null, Bool as Flag, String as Text, Number as Numeric, Array, Object, Pos, Neg, Float,
+    number-Repr as Repr, value-Value-list-view-back
+from Rattle.exo_json_rt.specs use lookup, map_of, keys_of, values_of, index_of, value_at, Shows, ShowsItems, ShowsFields,
+    ShowsRepr, Plain, PlainItems, PlainMap, PlainRepr
+from Rattle.exo_access_rt.types use credential-Credential as Credential, identity-Chain as Chain
+from Rattle.exo_access_rt.specs.Json use
+    json_keys, json_values, json_value, time_value, maybe, opt_value, text_value, put_opt, opt_holds, Hashed
+from Rattle.exo_json_rt.specs use inserted, Utf8Texts, Utf8Keys, Utf8Items, Utf8Map, depth, depths, map_depth
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.exo_access_rt.specs.Time use rfc_text
+from Rattle.exo_hash_rt.specs.Hex use unhex, unhex_exact, digit
+from native.List use length
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use ◌*◌, ◌+◌, ◌≤◌
+from Rattle.exo_json_rt.specs use Fits, Parses
+from Rattle.exo_access_rt.specs.Json use Writable, JsonOf, Stamped
+from Rattle.exo_access_rt.crate.needs use stored-to_json-returns-clause-json-goal
+from Rattle.exo_access_rt.crate.proofs.Texts use ascii_utf8
+from Rattle.exo_access_rt.specs.Time use Stamp
+from Rattle.exo_json_rt.specs use seen, object_of
+from RattleOwnership.References use RefValue
+from RattleGenerated.Prelude use Result, Ok, Err
+from Rattle.exo_access_rt.specs.Token use is_id
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.exo_access_rt.crate.needs use
+    stored-read_written-returns-in-None-clause-round_trip-goal, stored-read_written-returns-in_err-id-clause-round_trip-goal,
+    stored-read_written-returns-then-not-is_id-clause-round_trip-goal,
+    stored-read_written-returns-in_err-text_at-clause-round_trip-goal, stored-read_written-returns-in-Err-2-clause-round_trip-goal,
+    stored-read_written-returns-in_err-text_at-2-clause-round_trip-goal,
+    stored-read_written-returns-in_err-created-clause-round_trip-goal,
+    stored-read_written-returns-in_err-expires-clause-round_trip-goal,
+    stored-read_written-returns-in_err-parent-clause-round_trip-goal,
+    stored-read_written-returns-in_err-revoked-clause-round_trip-goal,
+    stored-read_written-returns-in_err-text_at-3-clause-round_trip-goal,
+    stored-read_written-returns-in_err-token_sha256-clause-round_trip-goal,
+    stored-read_written-returns-clause-round_trip-goal
+from RattleGenerated.Prelude use ◌⊎◌
+from Rattle.exo_access_rt.specs.Texts use chain_text
+from Rattle.exo_access_rt.specs.Token use hex
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Lemmas.Text.Str use before_ascii
+from RattleGenerated.Prelude use take
+from native.List use get_elem?
+from Rattle.exo_access_rt.crate.needs use stored-without_line_feed-returns-goal
+
+-- ---- The lookups of a credential's object
+
+abbrev pub json_map : Credential → Map
+json_map c = map_of (json_keys c) (json_values c)
+
+pub lookup-id : (c : Credential) → lookup (json_map c) (bytes "id") ≡ Some (Text c.id)
+lookup-id c = grind (value-Value-list-view-back (json_values c))
+
+pub lookup-chain : (c : Credential) → lookup (json_map c) (bytes "chain") ≡ Some (Text (chain_text c.chain.ids))
+lookup-chain c = grind (value-Value-list-view-back (json_values c))
+
+pub lookup-created : (c : Credential) → lookup (json_map c) (bytes "created") ≡ Some (time_value c.created)
+lookup-created c = grind (value-Value-list-view-back (json_values c))
+
+-- An option is none, or some value, with the equation kept.
+pub opt-cases : {A : Type 0} (o : Option A) → (o ≡ None) ⊎ ((a : A) × (o ≡ Some a))
+opt-cases None = inl refl
+opt-cases (Some a) = inr (a, refl)
+
+-- The optional fields, and the last one, after them: one case for each of the three
+-- options.
+pub lookup-rest : (c : Credential) →
+  (lookup (json_map c) (bytes "expires") ≡ opt_value time_value c.expires)
+    × (lookup (json_map c) (bytes "parent") ≡ opt_value text_value c.parent)
+    × (lookup (json_map c) (bytes "revoked") ≡ opt_value time_value c.revoked)
+    × (lookup (json_map c) (bytes "token_sha256") ≡ Some (Text (hex c.token_sha256)))
+lookup-rest c =
+  let vb = value-Value-list-view-back (json_values c) in
+  elim (opt-cases c.expires) [
+      inl e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (vb, e, p, r) | inr r ↦ grind (vb, e, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (vb, e, p.1, r) | inr r ↦ grind (vb, e, p.1, r.1) ]
+        ]
+    | inr e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (vb, e.1, p, r) | inr r ↦ grind (vb, e.1, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (vb, e.1, p.1, r) | inr r ↦ grind (vb, e.1, p.1, r.1) ]
+        ]
+    ]
+
+-- ---- What `to_json` builds
+
+-- The map `to_json` builds, field by field, is the credential's.
+pub built : (c : Credential) (m0 m1 m2 m3 m4 m5 m6 m7 m8 : Map)
+  → keys_of m0 ≡ [] → values_of m0 ≡ []
+  → m1 ≡ inserted m0 (bytes "v") (Numeric (record { repr = Pos 1 }))
+  → m2 ≡ inserted m1 (bytes "id") (Text c.id)
+  → m3 ≡ inserted m2 (bytes "chain") (Text (chain_text c.chain.ids))
+  → m4 ≡ inserted m3 (bytes "created") (time_value c.created)
+  → m5 ≡ put_opt m4 (bytes "expires") (opt_value time_value c.expires)
+  → m6 ≡ put_opt m5 (bytes "parent") (opt_value text_value c.parent)
+  → m7 ≡ put_opt m6 (bytes "revoked") (opt_value time_value c.revoked)
+  → m8 ≡ inserted m7 (bytes "token_sha256") (Text (hex c.token_sha256))
+  → m8 ≡ json_map c
+built c m0 m1 m2 m3 m4 m5 m6 m7 m8 k0 v0 e1 e2 e3 e4 e5 e6 e7 e8 =
+  elim (opt-cases c.expires) [
+      inl e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e, p, r)
+            | inr r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e, p.1, r)
+            | inr r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e, p.1, r.1) ]
+        ]
+    | inr e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e.1, p, r)
+            | inr r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e.1, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e.1, p.1, r)
+            | inr r ↦ grind (value-Value-list-view-back, k0, v0, e1, e2, e3, e4, e5, e6, e7, e8, e.1, p.1, r.1) ]
+        ]
+    ]
+
+-- A credential's object has no float, distinct keys and a value for each, and nests
+-- one deep.
+pub plain-json : (c : Credential) → Plain (json_value c) × (depth (json_value c) ≤ 127)
+plain-json c =
+  elim (opt-cases c.expires) [
+      inl e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (e, p, r) | inr r ↦ grind (e, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (e, p.1, r) | inr r ↦ grind (e, p.1, r.1) ]
+        ]
+    | inr e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (e.1, p, r) | inr r ↦ grind (e.1, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [ inl r ↦ grind (e.1, p.1, r) | inr r ↦ grind (e.1, p.1, r.1) ]
+        ]
+    ]
+
+-- Its keys and strings are UTF-8 when each is.
+pub utf8-json : (c : Credential)
+  → IsUtf8 (bytes "v") → IsUtf8 (bytes "id") → IsUtf8 (bytes "chain") → IsUtf8 (bytes "created")
+  → IsUtf8 (bytes "expires") → IsUtf8 (bytes "parent") → IsUtf8 (bytes "revoked") → IsUtf8 (bytes "token_sha256")
+  → IsUtf8 c.id → IsUtf8 (chain_text c.chain.ids) → IsUtf8 (rfc_text c.created)
+  → opt_holds (λ t. IsUtf8 (rfc_text t)) c.expires → opt_holds IsUtf8 c.parent → opt_holds (λ t. IsUtf8 (rfc_text t)) c.revoked
+  → IsUtf8 (hex c.token_sha256)
+  → Utf8Texts (json_value c)
+utf8-json c kv ki kc kd ke kp kr kt i ch cr ex pa re h =
+  let vb = value-Value-list-view-back (json_values c) in
+  elim (opt-cases c.expires) [
+      inl e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e, p, r)
+            | inr r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e, p.1, r)
+            | inr r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e, p.1, r.1) ]
+        ]
+    | inr e ↦ elim (opt-cases c.parent) [
+          inl p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e.1, p, r)
+            | inr r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e.1, p, r.1) ]
+        | inr p ↦ elim (opt-cases c.revoked) [
+              inl r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e.1, p.1, r)
+            | inr r ↦ grind (kv, ki, kc, kd, ke, kp, kr, kt, i, ch, cr, ex, pa, re, h, e.1, p.1, r.1) ]
+        ]
+    ]
+
+-- Two hex digits a byte.
+pub hex-length : (bytes : List ℕ) → length (hex bytes) ≡ 2 * length bytes
+hex-length [] = refl
+hex-length (b ∷ rest) = let more = hex-length rest in grind (more)
+
+-- 32 bytes whose hex reads back read back from exactly 64 digits.
+pub hashed : (h : List ℕ) → length h ≡ 32 → unhex (hex h) ≡ Some h → Hashed h
+hashed h n back = let len = hex-length h in grind (len, n, back)
+
+
+-- ---- Compact text is one text per value with no float
+
+pub repr-unique : (r : Repr) (a b : List ℕ) → PlainRepr r → ShowsRepr r a → ShowsRepr r b → a ≡ b
+repr-unique (Pos _) a b _ sa sb = sa ∙ sym sb
+repr-unique (Neg _) a b _ sa sb = sa ∙ sym sb
+repr-unique (Float _) a b p _ _ = absurd p
+
+mutual
+  pub shows-unique : (v : Value) (a b : List ℕ) → Plain v → Shows v a → Shows v b → a ≡ b
+  shows-unique Null a b _ sa sb = sa ∙ sym sb
+  shows-unique (Flag f) a b _ sa sb = sa ∙ sym sb
+  shows-unique (Numeric n) a b p sa sb = repr-unique n.repr a b p sa sb
+  shows-unique (Text t) a b _ sa sb = sa ∙ sym sb
+  shows-unique (Array items) a b p sa sb =
+    let inner = items-unique true items sa.0 sb.0 p sa.2 sb.2 in
+    sa.1 ∙ ap (λ i. (91 ∷ i) ++ [ 93 ]) inner ∙ sym sb.1
+  shows-unique (Object (make keys values)) a b p sa sb =
+    let inner = fields-unique true keys values sa.0 sb.0 p.2 sa.2 sb.2 in
+    sa.1 ∙ ap (λ i. (123 ∷ i) ++ [ 125 ]) inner ∙ sym sb.1
+
+  pub items-unique : (first : Bool) (items : Values) (a b : List ℕ) → PlainItems items
+      → ShowsItems first items a → ShowsItems first items b → a ≡ b
+  items-unique first nil a b _ sa sb = sa ∙ sym sb
+  items-unique first (cons v rest) a b p sa sb =
+    let h = shows-unique v sa.0 sb.0 p.0 sa.2 sb.2 in
+    let t = items-unique false rest sa.1 sb.1 p.1 sa.3 sb.3 in
+    sa.4 ∙ grind (h, t) ∙ sym sb.4
+
+  pub fields-unique : (first : Bool) (keys : List (List ℕ)) (values : Values) (a b : List ℕ) → PlainItems values
+      → ShowsFields first keys values a → ShowsFields first keys values b → a ≡ b
+  fields-unique first [] values a b _ sa sb = sa ∙ sym sb
+  fields-unique first (k ∷ ks) nil a b _ sa sb = sa ∙ sym sb
+  fields-unique first (k ∷ ks) (cons v rest) a b p sa sb =
+    let h = shows-unique v sa.0 sb.0 p.0 sa.2 sb.2 in
+    let t = fields-unique false ks rest sa.1 sb.1 p.1 sa.3 sb.3 in
+    sa.4 ∙ grind (h, t) ∙ sym sb.4
+
+-- ---- What `read_written` reads from the text of a credential
+
+-- `parse` gives the credential's object, and `as_object` its map.
+pub written-map : {E : Type 0} (c : Credential) (text : List ℕ) (r : Result Value E) (v : Value)
+  (m : Option (RefValue Map)) → JsonOf c text → (Fits text 127 → (x : Value) × (r ≡ Ok x))
+  → ((x : Value) → r ≡ Ok x → Parses text x) → r ≡ Ok v → seen m ≡ object_of v
+  → (x : RefValue Map) × (m ≡ Some x) × (x.now ≡ json_map c)
+written-map c text r v m j complete grammar ok obj =
+  let got = complete j.1 in
+  let same : got.0 ≡ json_value c = j.2 got.0 (grammar got.0 got.1) in
+  let vis : v ≡ json_value c = grind (ok, got.1, same) in
+  elim (opt-cases m) [
+      inl none ↦ absurd (grind (obj, vis, none))
+    | inr some ↦ (some.0, some.1, grind (obj, vis, some.1))
+    ]
+
+-- An optional time: absent, or the time its stamp reads as.
+pub time-read : (o : Option ℤ) (found : Option Value) (r : Option (Option ℤ)) → found ≡ opt_value time_value o
+  → (found ≡ None → r ≡ Some None) → ((t : ℤ) → found ≡ Some (time_value t) → Stamped t → r ≡ Some (Some t))
+  → opt_holds Stamped o → r ≡ Some o
+time-read None found r is absent present _ = absent is
+time-read (Some t) found r is absent present st = present t is st
+
+-- An optional parent: absent, or its id.
+pub parent-read : (o : Option (List ℕ)) (found : Option Value) (r : Option (Option (List ℕ)))
+  → found ≡ opt_value text_value o → (found ≡ None → r ≡ Some None)
+  → ((p : List ℕ) → found ≡ Some (text_value p) → is_id p ≡ true → r ≡ Some (Some p))
+  → opt_holds (λ p. is_id p ≡ true) o → r ≡ Some o
+parent-read None found r is absent present _ = absent is
+parent-read (Some p) found r is absent present ok = present p is ok
+
+-- A credential is its fields.
+pub fields-same : (c : Credential) (i : List ℕ) (ch : Chain) (cr : ℤ) (e r : Option ℤ) (p : Option (List ℕ)) (h : List ℕ)
+  → i ≡ c.id → ch ≡ c.chain → cr ≡ c.created → e ≡ c.expires → r ≡ c.revoked → p ≡ c.parent → h ≡ c.token_sha256
+  → record { id = i; chain = ch; created = cr; expires = e; revoked = r; parent = p; token_sha256 = h } ≡ c
+fields-same c i ch cr e r p h a b d f g k l = grind (a, b, d, f, g, k, l)
+
+-- ---- The answers
+
+pub stored-to_json-returns-clause-json {𝓁} : stored-to_json-returns-clause-json-goal {𝓁}
+stored-to_json-returns-clause-json known w =
+  let c = known.args.credential.now in
+  let ins = known.insert.ensures.value in
+  let m1 : known.borrow-insert.new ≡ inserted known.new-map.result (bytes "v") (Numeric (record { repr = Pos 1 })) =
+    grind (ins, known.from.ensures.value) in
+  let id : known.clone.result ≡ c.id = grind (known.clone.ensures.value) in
+  let created : known.format_rfc3339.result ≡ rfc_text c.created = known.format_rfc3339.ensures.exact w.2 in
+  let hx : known.hex_encode.result ≡ hex c.token_sha256 = known.hex_encode.ensures.value in
+  let map : known.borrow-put_text-4.new ≡ json_map c =
+    built c known.new-map.result known.borrow-insert.new known.borrow-put_text.new known.borrow-put_text-2.new
+      known.borrow-put_text-3.new known.borrow-put_time.new known.borrow-put_parent.new known.borrow-put_time-2.new
+      known.borrow-put_text-4.new known.new-map.ensures.empty.0 known.new-map.ensures.empty.1 m1
+      (grind (known.put_text.ensures.value, id)) (grind (known.put_text-2.ensures.value, known.text.ensures.value))
+      (grind (known.put_text-3.ensures.value, created)) (known.put_time.ensures.value w.3) known.put_parent.ensures.value
+      (known.put_time-2.ensures.value w.4) (grind (known.put_text-4.ensures.value, hx)) in
+  let vv : Object known.borrow-put_text-4.new ≡ json_value c = ap Object map in
+  let pd = plain-json c in
+  let plain : Plain (Object known.borrow-put_text-4.new) = subst Plain (sym vv) pd.0 in
+  let u = utf8-json c (ascii_utf8 (bytes "v") refl) known.put_text.ensures.utf8.0 known.put_text-2.ensures.utf8.0
+      known.put_text-3.ensures.utf8.0 known.put_time.ensures.utf8.0 known.put_parent.ensures.utf8.0
+      known.put_time-2.ensures.utf8.0 known.put_text-4.ensures.utf8.0
+      (subst IsUtf8 id known.put_text.ensures.utf8.1)
+      (subst IsUtf8 known.text.ensures.value known.put_text-2.ensures.utf8.1)
+      (subst IsUtf8 created known.put_text-3.ensures.utf8.1)
+      (known.put_time.ensures.utf8.1 w.3) known.put_parent.ensures.utf8.1 (known.put_time-2.ensures.utf8.1 w.4)
+      (subst IsUtf8 hx known.put_text-4.ensures.utf8.1) in
+  let utf : Utf8Texts (Object known.borrow-put_text-4.new) = subst Utf8Texts (sym vv) u in
+  let dep : depth (Object known.borrow-put_text-4.new) ≤ 127 = subst (λ x. depth x ≤ 127) (sym vv) pd.1 in
+  ( subst (λ x. Shows x known.to_string.result) vv known.to_string.ensures.shows
+  , known.to_string.ensures.fits plain utf dep
+  , (λ w2 p. known.to_string.ensures.reparses w2 plain p ∙ vv)
+  , known.text.ensures.shape
+  , subst (λ x. Stamp c.created x) created (known.format_rfc3339.ensures.text w.2)
+  , known.put_time.ensures.stamped w.3
+  , known.put_time-2.ensures.stamped w.4
+  , hashed c.token_sha256 known.ranges.credential-token_sha256-length
+      (subst (λ x. unhex x ≡ Some c.token_sha256) hx known.hex_encode.ensures.round_trip) )
+
+pub stored-read_written-returns-in-None-clause-round_trip {𝓁} : stored-read_written-returns-in-None-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in-None-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  absurd (grind (mm.1, known.in-None.is))
+
+pub stored-read_written-returns-in_err-id-clause-round_trip {𝓁} : stored-read_written-returns-in_err-id-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-id-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  absurd (grind (id, known.in_err-id.is))
+
+pub stored-read_written-returns-then-not-is_id-clause-round_trip {𝓁} : stored-read_written-returns-then-not-is_id-clause-round_trip-goal {𝓁}
+stored-read_written-returns-then-not-is_id-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  absurd (grind (idv, w.0, known.is_id.ensures.value, known.as_str.ensures.value, known.if-not-is_id.is))
+
+pub stored-read_written-returns-in_err-text_at-clause-round_trip {𝓁} : stored-read_written-returns-in_err-text_at-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-text_at-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  absurd (grind (ch, known.in_err-text_at.is))
+
+pub stored-read_written-returns-in-Err-2-clause-round_trip {𝓁} : stored-read_written-returns-in-Err-2-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in-Err-2-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  absurd (grind (cp, known.in-Err-parse.is))
+
+pub stored-read_written-returns-in_err-text_at-2-clause-round_trip {𝓁} : stored-read_written-returns-in_err-text_at-2-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-text_at-2-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  absurd (grind (cr, known.in_err-text_at-2.is))
+
+pub stored-read_written-returns-in_err-created-clause-round_trip {𝓁} : stored-read_written-returns-in_err-created-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-created-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  let crv : known.in_ok-text_at-2.field-0 ≡ rfc_text c.created = grind (cr, known.in_ok-text_at-2.is) in
+  let created : known.parse_rfc3339-created.result ≡ Some c.created =
+    known.parse_rfc3339-created.ensures.round_trip c.created
+      (subst (λ x. Stamp c.created x) (sym (known.as_str-3.ensures.value ∙ crv)) j.4) in
+  absurd (grind (created, known.in_err-created.is))
+
+pub stored-read_written-returns-in_err-expires-clause-round_trip {𝓁} : stored-read_written-returns-in_err-expires-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-expires-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  let crv : known.in_ok-text_at-2.field-0 ≡ rfc_text c.created = grind (cr, known.in_ok-text_at-2.is) in
+  let created : known.parse_rfc3339-created.result ≡ Some c.created =
+    known.parse_rfc3339-created.ensures.round_trip c.created
+      (subst (λ x. Stamp c.created x) (sym (known.as_str-3.ensures.value ∙ crv)) j.4) in
+  let createdv : known.in_ok-created.field-0 ≡ c.created = grind (created, known.in_ok-created.is) in
+  let rest = lookup-rest c in
+  let exp : known.time_at-expires.result ≡ Some c.expires =
+    time-read c.expires (lookup known.in-Some.field-0.now (bytes "expires")) known.time_at-expires.result
+      (ap (λ m. lookup m (bytes "expires")) map ∙ rest.0) known.time_at-expires.ensures.absent
+      known.time_at-expires.ensures.present j.5 in
+  absurd (grind (exp, known.in_err-expires.is))
+
+pub stored-read_written-returns-in_err-parent-clause-round_trip {𝓁} : stored-read_written-returns-in_err-parent-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-parent-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  let crv : known.in_ok-text_at-2.field-0 ≡ rfc_text c.created = grind (cr, known.in_ok-text_at-2.is) in
+  let created : known.parse_rfc3339-created.result ≡ Some c.created =
+    known.parse_rfc3339-created.ensures.round_trip c.created
+      (subst (λ x. Stamp c.created x) (sym (known.as_str-3.ensures.value ∙ crv)) j.4) in
+  let createdv : known.in_ok-created.field-0 ≡ c.created = grind (created, known.in_ok-created.is) in
+  let rest = lookup-rest c in
+  let exp : known.time_at-expires.result ≡ Some c.expires =
+    time-read c.expires (lookup known.in-Some.field-0.now (bytes "expires")) known.time_at-expires.result
+      (ap (λ m. lookup m (bytes "expires")) map ∙ rest.0) known.time_at-expires.ensures.absent
+      known.time_at-expires.ensures.present j.5 in
+  let expv : known.in_ok-expires.field-0 ≡ c.expires = grind (exp, known.in_ok-expires.is) in
+  let par : known.parent_at-parent.result ≡ Some c.parent =
+    parent-read c.parent (lookup known.in-Some.field-0.now (bytes "parent")) known.parent_at-parent.result
+      (ap (λ m. lookup m (bytes "parent")) map ∙ rest.1) known.parent_at-parent.ensures.absent
+      known.parent_at-parent.ensures.present w.1 in
+  absurd (grind (par, known.in_err-parent.is))
+
+pub stored-read_written-returns-in_err-revoked-clause-round_trip {𝓁} : stored-read_written-returns-in_err-revoked-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-revoked-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  let crv : known.in_ok-text_at-2.field-0 ≡ rfc_text c.created = grind (cr, known.in_ok-text_at-2.is) in
+  let created : known.parse_rfc3339-created.result ≡ Some c.created =
+    known.parse_rfc3339-created.ensures.round_trip c.created
+      (subst (λ x. Stamp c.created x) (sym (known.as_str-3.ensures.value ∙ crv)) j.4) in
+  let createdv : known.in_ok-created.field-0 ≡ c.created = grind (created, known.in_ok-created.is) in
+  let rest = lookup-rest c in
+  let exp : known.time_at-expires.result ≡ Some c.expires =
+    time-read c.expires (lookup known.in-Some.field-0.now (bytes "expires")) known.time_at-expires.result
+      (ap (λ m. lookup m (bytes "expires")) map ∙ rest.0) known.time_at-expires.ensures.absent
+      known.time_at-expires.ensures.present j.5 in
+  let expv : known.in_ok-expires.field-0 ≡ c.expires = grind (exp, known.in_ok-expires.is) in
+  let par : known.parent_at-parent.result ≡ Some c.parent =
+    parent-read c.parent (lookup known.in-Some.field-0.now (bytes "parent")) known.parent_at-parent.result
+      (ap (λ m. lookup m (bytes "parent")) map ∙ rest.1) known.parent_at-parent.ensures.absent
+      known.parent_at-parent.ensures.present w.1 in
+  let parv : known.in_ok-parent.field-0 ≡ c.parent = grind (par, known.in_ok-parent.is) in
+  let rev : known.time_at-revoked.result ≡ Some c.revoked =
+    time-read c.revoked (lookup known.in-Some.field-0.now (bytes "revoked")) known.time_at-revoked.result
+      (ap (λ m. lookup m (bytes "revoked")) map ∙ rest.2) known.time_at-revoked.ensures.absent
+      known.time_at-revoked.ensures.present j.6 in
+  absurd (grind (rev, known.in_err-revoked.is))
+
+pub stored-read_written-returns-in_err-text_at-3-clause-round_trip {𝓁} : stored-read_written-returns-in_err-text_at-3-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-text_at-3-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  let crv : known.in_ok-text_at-2.field-0 ≡ rfc_text c.created = grind (cr, known.in_ok-text_at-2.is) in
+  let created : known.parse_rfc3339-created.result ≡ Some c.created =
+    known.parse_rfc3339-created.ensures.round_trip c.created
+      (subst (λ x. Stamp c.created x) (sym (known.as_str-3.ensures.value ∙ crv)) j.4) in
+  let createdv : known.in_ok-created.field-0 ≡ c.created = grind (created, known.in_ok-created.is) in
+  let rest = lookup-rest c in
+  let exp : known.time_at-expires.result ≡ Some c.expires =
+    time-read c.expires (lookup known.in-Some.field-0.now (bytes "expires")) known.time_at-expires.result
+      (ap (λ m. lookup m (bytes "expires")) map ∙ rest.0) known.time_at-expires.ensures.absent
+      known.time_at-expires.ensures.present j.5 in
+  let expv : known.in_ok-expires.field-0 ≡ c.expires = grind (exp, known.in_ok-expires.is) in
+  let par : known.parent_at-parent.result ≡ Some c.parent =
+    parent-read c.parent (lookup known.in-Some.field-0.now (bytes "parent")) known.parent_at-parent.result
+      (ap (λ m. lookup m (bytes "parent")) map ∙ rest.1) known.parent_at-parent.ensures.absent
+      known.parent_at-parent.ensures.present w.1 in
+  let parv : known.in_ok-parent.field-0 ≡ c.parent = grind (par, known.in_ok-parent.is) in
+  let rev : known.time_at-revoked.result ≡ Some c.revoked =
+    time-read c.revoked (lookup known.in-Some.field-0.now (bytes "revoked")) known.time_at-revoked.result
+      (ap (λ m. lookup m (bytes "revoked")) map ∙ rest.2) known.time_at-revoked.ensures.absent
+      known.time_at-revoked.ensures.present j.6 in
+  let revv : known.in_ok-revoked.field-0 ≡ c.revoked = grind (rev, known.in_ok-revoked.is) in
+  let tk : known.text_at-3.result ≡ Some (hex c.token_sha256) =
+    known.text_at-3.ensures.value (hex c.token_sha256) (ap (λ m. lookup m (bytes "token_sha256")) map ∙ rest.3) in
+  absurd (grind (tk, known.in_err-text_at-3.is))
+
+pub stored-read_written-returns-in_err-token_sha256-clause-round_trip {𝓁} : stored-read_written-returns-in_err-token_sha256-clause-round_trip-goal {𝓁}
+stored-read_written-returns-in_err-token_sha256-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  let crv : known.in_ok-text_at-2.field-0 ≡ rfc_text c.created = grind (cr, known.in_ok-text_at-2.is) in
+  let created : known.parse_rfc3339-created.result ≡ Some c.created =
+    known.parse_rfc3339-created.ensures.round_trip c.created
+      (subst (λ x. Stamp c.created x) (sym (known.as_str-3.ensures.value ∙ crv)) j.4) in
+  let createdv : known.in_ok-created.field-0 ≡ c.created = grind (created, known.in_ok-created.is) in
+  let rest = lookup-rest c in
+  let exp : known.time_at-expires.result ≡ Some c.expires =
+    time-read c.expires (lookup known.in-Some.field-0.now (bytes "expires")) known.time_at-expires.result
+      (ap (λ m. lookup m (bytes "expires")) map ∙ rest.0) known.time_at-expires.ensures.absent
+      known.time_at-expires.ensures.present j.5 in
+  let expv : known.in_ok-expires.field-0 ≡ c.expires = grind (exp, known.in_ok-expires.is) in
+  let par : known.parent_at-parent.result ≡ Some c.parent =
+    parent-read c.parent (lookup known.in-Some.field-0.now (bytes "parent")) known.parent_at-parent.result
+      (ap (λ m. lookup m (bytes "parent")) map ∙ rest.1) known.parent_at-parent.ensures.absent
+      known.parent_at-parent.ensures.present w.1 in
+  let parv : known.in_ok-parent.field-0 ≡ c.parent = grind (par, known.in_ok-parent.is) in
+  let rev : known.time_at-revoked.result ≡ Some c.revoked =
+    time-read c.revoked (lookup known.in-Some.field-0.now (bytes "revoked")) known.time_at-revoked.result
+      (ap (λ m. lookup m (bytes "revoked")) map ∙ rest.2) known.time_at-revoked.ensures.absent
+      known.time_at-revoked.ensures.present j.6 in
+  let revv : known.in_ok-revoked.field-0 ≡ c.revoked = grind (rev, known.in_ok-revoked.is) in
+  let tk : known.text_at-3.result ≡ Some (hex c.token_sha256) =
+    known.text_at-3.ensures.value (hex c.token_sha256) (ap (λ m. lookup m (bytes "token_sha256")) map ∙ rest.3) in
+  let tkv : known.in_ok-text_at-3.field-0 ≡ hex c.token_sha256 = grind (tk, known.in_ok-text_at-3.is) in
+  let hash : known.hex_decode_array-token_sha256.result ≡ Some c.token_sha256 =
+    known.hex_decode_array-token_sha256.ensures.value ∙ grind (known.as_str-4.ensures.value, tkv, j.7) in
+  absurd (grind (hash, known.in_err-token_sha256.is))
+
+-- The credential read is `c`, field by field; `to_json` of it is the text read, since
+-- compact text is one text per value.
+pub stored-read_written-returns-clause-round_trip {𝓁} : stored-read_written-returns-clause-round_trip-goal {𝓁}
+stored-read_written-returns-clause-round_trip known c w j =
+  let mm = written-map c known.args.text.now known.parse.result known.in-Ok.field-0 known.as_object.result j
+    known.parse.ensures.complete known.parse.ensures.grammar known.in-Ok.is known.as_object.ensures.value in
+  let map : known.in-Some.field-0.now ≡ json_map c = grind (mm.1, mm.2, known.in-Some.is) in
+  let id : known.text_at-id.result ≡ Some c.id =
+    known.text_at-id.ensures.value c.id (ap (λ m. lookup m (bytes "id")) map ∙ lookup-id c) in
+  let idv : known.in_ok-id.field-0 ≡ c.id = grind (id, known.in_ok-id.is) in
+  let ch : known.text_at.result ≡ Some (chain_text c.chain.ids) =
+    known.text_at.ensures.value (chain_text c.chain.ids) (ap (λ m. lookup m (bytes "chain")) map ∙ lookup-chain c) in
+  let chv : known.in_ok-text_at.field-0 ≡ chain_text c.chain.ids = grind (ch, known.in_ok-text_at.is) in
+  let cp = known.parse-2.ensures.round_trip c.chain.ids j.3 (known.as_str-2.ensures.value ∙ chv) in
+  let chain : known.in-Ok-parse.field-0 ≡ c.chain = grind (cp, known.in-Ok-parse.is) in
+  let cr : known.text_at-2.result ≡ Some (rfc_text c.created) =
+    known.text_at-2.ensures.value (rfc_text c.created) (ap (λ m. lookup m (bytes "created")) map ∙ lookup-created c) in
+  let crv : known.in_ok-text_at-2.field-0 ≡ rfc_text c.created = grind (cr, known.in_ok-text_at-2.is) in
+  let created : known.parse_rfc3339-created.result ≡ Some c.created =
+    known.parse_rfc3339-created.ensures.round_trip c.created
+      (subst (λ x. Stamp c.created x) (sym (known.as_str-3.ensures.value ∙ crv)) j.4) in
+  let createdv : known.in_ok-created.field-0 ≡ c.created = grind (created, known.in_ok-created.is) in
+  let rest = lookup-rest c in
+  let exp : known.time_at-expires.result ≡ Some c.expires =
+    time-read c.expires (lookup known.in-Some.field-0.now (bytes "expires")) known.time_at-expires.result
+      (ap (λ m. lookup m (bytes "expires")) map ∙ rest.0) known.time_at-expires.ensures.absent
+      known.time_at-expires.ensures.present j.5 in
+  let expv : known.in_ok-expires.field-0 ≡ c.expires = grind (exp, known.in_ok-expires.is) in
+  let par : known.parent_at-parent.result ≡ Some c.parent =
+    parent-read c.parent (lookup known.in-Some.field-0.now (bytes "parent")) known.parent_at-parent.result
+      (ap (λ m. lookup m (bytes "parent")) map ∙ rest.1) known.parent_at-parent.ensures.absent
+      known.parent_at-parent.ensures.present w.1 in
+  let parv : known.in_ok-parent.field-0 ≡ c.parent = grind (par, known.in_ok-parent.is) in
+  let rev : known.time_at-revoked.result ≡ Some c.revoked =
+    time-read c.revoked (lookup known.in-Some.field-0.now (bytes "revoked")) known.time_at-revoked.result
+      (ap (λ m. lookup m (bytes "revoked")) map ∙ rest.2) known.time_at-revoked.ensures.absent
+      known.time_at-revoked.ensures.present j.6 in
+  let revv : known.in_ok-revoked.field-0 ≡ c.revoked = grind (rev, known.in_ok-revoked.is) in
+  let tk : known.text_at-3.result ≡ Some (hex c.token_sha256) =
+    known.text_at-3.ensures.value (hex c.token_sha256) (ap (λ m. lookup m (bytes "token_sha256")) map ∙ rest.3) in
+  let tkv : known.in_ok-text_at-3.field-0 ≡ hex c.token_sha256 = grind (tk, known.in_ok-text_at-3.is) in
+  let hash : known.hex_decode_array-token_sha256.result ≡ Some c.token_sha256 =
+    known.hex_decode_array-token_sha256.ensures.value ∙ grind (known.as_str-4.ensures.value, tkv, j.7) in
+  let hashv : known.in_ok-token_sha256.field-0 ≡ c.token_sha256 = grind (hash, known.in_ok-token_sha256.is) in
+  let eqc = fields-same c known.in_ok-id.field-0 known.in-Ok-parse.field-0 known.in_ok-created.field-0
+      known.in_ok-expires.field-0 known.in_ok-revoked.field-0 known.in_ok-parent.field-0 known.in_ok-token_sha256.field-0
+      idv chain createdv expv revv parv hashv in
+  let jj = subst (λ x. JsonOf x known.to_json.result) eqc (known.to_json.ensures.json (subst Writable (sym eqc) w)) in
+  let su : known.to_json.result ≡ known.args.text.now =
+    shows-unique (json_value c) known.to_json.result known.args.text.now (plain-json c).0 jj.0 j.0 in
+  let te = (text_eq-eq known.as_str-5.result.now known.args.text.now).1 (known.as_str-5.ensures.value ∙ su) in
+  let same : known.eq.result ≡ true = grind (known.eq.ensures.value, te) in
+  elim known.if-eq.branch [
+      inl way ↦ way.value-is ∙ ap Some eqc
+    | inr way ↦ absurd (grind (way.if-eq.is, same))
+    ]
+
+-- ---- A credential file is the object's text and a line feed
+
+pub lf-at : (t : List ℕ) → get_elem? (t ++ [ 10 ]) (length t) ≡ Some 10
+lf-at [] = refl
+lf-at (x ∷ xs) = let more = lf-at xs in grind (more)
+
+pub lf-take : (t : List ℕ) → take (length t) (t ++ [ 10 ]) ≡ t
+lf-take [] = refl
+lf-take (x ∷ xs) = let more = lf-take xs in grind (more)
+
+pub lf-length : (t : List ℕ) → length (t ++ [ 10 ]) ≡ suc (length t)
+lf-length [] = refl
+lf-length (x ∷ xs) = let more = lf-length xs in grind (more)
+
+pub gets-some : {A : Type 0} {F : Type 0} {P : A → Type 0} (r : Option A) (a : A) → Gets F P r → r ≡ Some a → F × P a
+gets-some r a g e = subst (Gets _ _) e g
+
+pub gets-none : {A : Type 0} {F : Type 0} {P : A → Type 0} (r : Option A) → Gets F P r → r ≡ None → F → ⊥
+gets-none r g e = subst (Gets _ _) e g
+
+pub stored-without_line_feed-returns {𝓁} : stored-without_line_feed-returns-goal {𝓁}
+stored-without_line_feed-returns known t h =
+  let len : known.len-n.result ≡ suc (length t) = grind (known.len-n.ensures.value, h, lf-length t) in
+  let at : get_elem? known.args.text.now (length t) ≡ Some 10 = grind (h, lf-at t) in
+  elim known.after-if-n-gt0.branch [
+      inl way ↦ elim way.match-get.branch [
+          inl w ↦
+            let g = gets-some way.get.result w.in-Some.field-0 way.get.ensures.value w.in-Some.is in
+            grind (way.value-is, w.value-is, g.1, len, h, lf-take t)
+        | inr w ↦
+            let bound : IsBoundary known.args.text.now (length t) = before_ascii known.args.text.now (length t) 10 at grind in
+            absurd (gets-none way.get.result way.get.ensures.value w.in-None.is (grind (bound, len)))
+        ]
+    | inr way ↦ elim way.not-then-n-gt0.branch [
+          inl w ↦ absurd (grind (w.if-n-gt0.is, len))
+        | inr w ↦ absurd (w.if-as_bytes-eq10.is (grind (w.element-value.is, w.as_bytes.ensures.same, at, len)))
+        ]
+    ]
