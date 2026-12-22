@@ -1,0 +1,513 @@
+//! Differential tests of the native `note_append` ([`super`]) against the twin's
+//! `exo_tools::note_append`: the request read from the arguments, the errors of the
+//! write path as the caller gets them, and the answer of a write.
+
+#![dialect(Rust)]
+
+use crate::tests::{rt_map, twin_error};
+
+/// The tool error's JSON text.
+#[unconfined]
+#[partial]
+fn error_text(error: &exo_mcp::ToolError) -> String {
+    exo_json::to_string(&error.to_json())
+}
+
+/// Arguments: valid ones, and every shape the schema would refuse but the tool must
+/// still answer for (it never trusts the schema).
+const ARGS: &[&str] = &[
+    r#"{"note":"notes/a.md","vault":"org","title":"A","type":"decision","model":"x/y","observations":[{"category":"fact","text":"t","provenance":"inferred","sources":[{"title":"S","at":"m3"},{"title":"T"}],"unsourced":"said","date":"2026","effective_from":"2026-01","effective_to":"2026-02"}],"relations":[{"type":"relates_to","target":"B"}],"verbosity":"detailed"}"#,
+    r#"{"note":"n.md"}"#,
+    r#"{"note":"n.md","expected_checksum":"sha256:00","observations":[],"relations":[]}"#,
+    r#"{"note":"é/ñ.md","observations":[{"category":"c","text":"\u0000","provenance":"hunch"},{"category":"d","text":"x","provenance":"stated","sources":[]}]}"#,
+    r#"{"observations":[]}"#,
+    r#"{"note":7}"#,
+    r#"{"note":"n.md","vault":7,"title":null,"type":["x"],"model":{}}"#,
+    r#"{"note":"n.md","observations":[1]}"#,
+    r#"{"note":"n.md","observations":"x"}"#,
+    r#"{"note":"n.md","observations":[{"category":"c","text":"t","provenance":"guess"}]}"#,
+    r#"{"note":"n.md","observations":[{"category":"c","text":"t"}]}"#,
+    r#"{"note":"n.md","observations":[{"text":"t","provenance":"stated"}]}"#,
+    r#"{"note":"n.md","observations":[{"category":"c","provenance":"stated"}]}"#,
+    r#"{"note":"n.md","observations":[{"category":"c","text":"t","provenance":"stated","sources":[7]}]}"#,
+    r#"{"note":"n.md","observations":[{"category":"c","text":"t","provenance":"stated","sources":[{"at":"x"}]}]}"#,
+    r#"{"note":"n.md","observations":[{"category":"c","text":"t","provenance":"stated","sources":[{"title":"S","at":3}]}]}"#,
+    r#"{"note":"n.md","observations":[{"category":"c","text":"t","provenance":"Stated"}]}"#,
+    r#"{"note":"n.md","relations":[[]]}"#,
+    r#"{"note":"n.md","relations":[{"type":"t"}]}"#,
+    r#"{"note":"n.md","relations":[{"target":"t"}]}"#,
+    r#"{"note":"n.md","relations":[{"type":"t","target":"u"},{"type":1,"target":"u"}]}"#,
+    r#"{"relations":[{"type":1}],"observations":[2]}"#,
+    r#"{}"#,
+];
+
+#[test]
+#[unconfined]
+#[partial]
+fn requests_are_read_as_the_twin_reads_them() {
+    for text in ARGS {
+        let exo_json::Value::Object(args) = exo_json::parse(text).unwrap() else { panic!("{text}") };
+        let ours = super::read_request(&rt_map(&args));
+        let theirs = exo_tools::note_append::read_request(&args);
+        match (ours, theirs) {
+            (Ok(ours), Ok(theirs)) => assert_eq!(format!("{ours:?}"), format!("{theirs:?}"), "{text}"),
+            (Err(ours), Err(theirs)) => assert_eq!(error_text(&twin_error(&ours)), error_text(&theirs), "{text}"),
+            (ours, theirs) => panic!("{text}: {} vs {}", ours.is_ok(), theirs.is_ok()),
+        }
+    }
+}
+
+/// Each error of the write path, in both crates.
+#[unconfined]
+#[partial]
+fn errors() -> Vec<(exo_write_rt::Error, exo_write::Error)> {
+    let io = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+    let mut out = Vec::new();
+    for (field, message) in [("title", "give a title to create it"), ("vault", "no such vault"), ("", "")] {
+        out.push((
+            exo_write_rt::Error::invalid(field, message.to_string()),
+            exo_write::Error::invalid(field, message.to_string()),
+        ));
+    }
+    out.push((
+        exo_write_rt::Error::StaleChecksum { checksum: "sha256:ab".to_string(), message: "moved".to_string() },
+        exo_write::Error::StaleChecksum { checksum: "sha256:ab".to_string(), message: "moved".to_string() },
+    ));
+    out.push((exo_write_rt::Error::invalid_line(2, "too long".to_string()), exo_write::Error::invalid_line(2, "too long".to_string())));
+    out.push((exo_write_rt::Error::invalid_line(0, "é\n".to_string()), exo_write::Error::invalid_line(0, "é\n".to_string())));
+    out.push((exo_write_rt::Error::not_found("gone".to_string()), exo_write::Error::not_found("gone".to_string())));
+    out.push((exo_write_rt::Error::refused("no".to_string()), exo_write::Error::refused("no".to_string())));
+    out.push((exo_write_rt::Error::io("write /x".to_string(), io()), exo_write::Error::io("write /x".to_string(), io())));
+    out.push((exo_write_rt::Error::Git("git: no".to_string()), exo_write::Error::Git("git: no".to_string())));
+    out.push((exo_write_rt::Error::Config("bad".to_string()), exo_write::Error::Config("bad".to_string())));
+    out.push((exo_write_rt::Error::internal("x".to_string()), exo_write::Error::internal("x".to_string())));
+    out
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn errors_reach_the_caller_as_the_twins_do() {
+    for (ours, theirs) in errors() {
+        assert_eq!(
+            error_text(&twin_error(&super::write_error(&ours))),
+            error_text(&exo_tools::note_append::write_error(&theirs)),
+            "{theirs:?}"
+        );
+    }
+    // The twin's own cases of `for_the_caller`, which it keeps private.
+    let mut request = exo_write_rt::AppendRequest { note: "n.md".to_string(), ..exo_write_rt::AppendRequest::default() };
+    let error = exo_write_rt::Error::invalid("title", "give a title to create it".to_string());
+    assert_eq!(super::for_the_caller(&error, &request).code, "invalid_argument");
+    request.expected_checksum = Some("sha256:00".to_string());
+    let e = super::for_the_caller(&error, &request);
+    assert_eq!(e.code, "not_found");
+    assert_eq!(e.message, "note \"n.md\" does not exist; to create it, leave out expected_checksum and give a title");
+    request.note = "a\"b\\c\u{7}é\n".to_string();
+    assert_eq!(
+        super::for_the_caller(&error, &request).message,
+        format!("note {:?} does not exist; to create it, leave out expected_checksum and give a title", request.note)
+    );
+    request.title = Some("T".to_string());
+    assert_eq!(super::for_the_caller(&error, &request).code, "invalid_argument");
+    let other = exo_write_rt::Error::invalid("vault", "no".to_string());
+    request.title = None;
+    assert_eq!(super::for_the_caller(&other, &request).code, "invalid_argument");
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_logged_id_is_found_among_damaged_lines() {
+    let text = "not json\n{\"id\":\"abc.1\"}\n[1]\n{\"id\":7}\n";
+    assert!(super::logs_id(text, "abc.1"));
+    assert!(!super::logs_id(text, "abc.2"));
+    assert!(!super::logs_id("", "abc.1"));
+    assert!(super::logs_id("{\"id\":\"abc.1\"}\r\n", "abc.1"));
+    assert!(!super::logs_id("{\"id\":\"abc.1\"", "abc.1"));
+}
+
+/// A read set with every member, in both crates.
+#[unconfined]
+#[partial]
+fn read_sets() -> (exo_write_rt::ReadSet, exo_write::ReadSet) {
+    let mut ours = exo_write_rt::ReadSet::default();
+    let mut theirs = exo_write::ReadSet::default();
+    for (vault, path, checksum) in [("person/alex", "decisions/ledger.md", "sha256:01"), ("", "old.md", "sha256:02")] {
+        ours.notes.push(exo_write_rt::NoteRead { vault: vault.to_string(), path: path.to_string(), checksum: checksum.to_string() });
+        theirs.notes.push(exo_write::NoteRead { vault: vault.to_string(), path: path.to_string(), checksum: checksum.to_string() });
+    }
+    for code in ["code://example.test/acme/tiny/src/lib.rs@abcdef1"] {
+        ours.code.push(code.to_string());
+        theirs.code.push(code.to_string());
+    }
+    for commit in ["0101010101010101010101010101010101010101", "ab"] {
+        ours.commits.push(commit.to_string());
+        theirs.commits.push(commit.to_string());
+    }
+    for (tool, count) in [("read", 2u64), ("search", 1)] {
+        ours.tools.insert(tool.to_string(), count);
+        theirs.tools.insert(tool.to_string(), count);
+    }
+    (ours, theirs)
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn read_sets_print_as_the_twins() {
+    let (ours, theirs) = read_sets();
+    assert_eq!(
+        exo_json_rt::to_string(&super::read_set_json(&ours)),
+        exo_json::to_string(&exo_tools::note_append::read_set_json(&theirs))
+    );
+    assert_eq!(
+        exo_json_rt::to_string(&super::read_set_json(&exo_write_rt::ReadSet::default())),
+        exo_json::to_string(&exo_tools::note_append::read_set_json(&exo_write::ReadSet::default()))
+    );
+}
+
+const CONFIG: &str = r#"schema       = 2
+organisation = "alex"
+
+[[repo]]
+url = "https://example.test/acme/tiny.git"
+id  = "example.test/acme/tiny"
+
+[people.alex]
+
+[people.blake]
+
+[agents.bot]
+owner = "person:alex"
+"#;
+
+const NOTE: &str = "---\ntitle: Ledger\ntype: decision\n---\n# Ledger\n\n- [decision] The ledger is append-only. #design\n";
+
+/// A root of its own for one side: the config and a vault of one note.
+#[unconfined]
+#[partial]
+fn root(side: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-{}-answers-{side}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("vaults/person/alex/decisions")).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    std::fs::write(dir.join("vaults/person/alex/decisions/ledger.md"), NOTE).unwrap();
+    dir
+}
+
+/// An answer to a call, whole, with the side's session id masked; or an error,
+/// [`masked`]. Nothing else in an answer is random: line ids and checksums are digests
+/// of text that names no session.
+#[unconfined]
+#[partial]
+fn shape(outcome: &Option<Result<exo_json::Value, exo_mcp::ToolError>>, dir: &std::path::Path, session: &str) -> String {
+    match outcome {
+        Some(Ok(answer)) => exo_json::to_string(answer).replace(session, "<session>"),
+        Some(Err(e)) => format!("error {}", masked(&exo_json::to_string(&e.to_json()), dir)),
+        None => "none".to_string(),
+    }
+}
+
+/// The session id in the `write_id` of a write's answer.
+#[unconfined]
+#[partial]
+fn session_of(outcome: &Option<Result<exo_json::Value, exo_mcp::ToolError>>) -> Option<String> {
+    let Some(Ok(answer)) = outcome else { return None };
+    let id = answer.as_object()?.get("write_id")?.as_str()?;
+    let (session, _) = id.rsplit_once('.')?;
+    Some(session.to_string())
+}
+
+/// An error's text with the side's root and the name of its session's log (which
+/// is random) masked.
+#[unconfined]
+#[partial]
+fn masked(text: &str, dir: &std::path::Path) -> String {
+    let mut text = text.replace(dir.to_str().unwrap(), "<root>");
+    let mut from = 0;
+    while let Some(at) = text[from..].find(".jsonl").map(|at| at + from) {
+        let start = text[..at].rfind('/').map_or(at, |slash| slash + 1);
+        text.replace_range(start..at, "<log>");
+        from = start + "<log>.jsonl".len();
+    }
+    text
+}
+
+/// The steps of one session, in order: who calls which tool with what, and what is
+/// expected (an error code, `answer`, or `seq N` for a write numbered N). Steps whose
+/// tool is `fs` change both roots instead. `$CHECKSUM` stands for the checksum the
+/// side's last write answered with. The refusals come first, while both notes are the
+/// same; then a read, which the writes cite; then writes to two vaults, an append to a
+/// written note, and three `internal` failures: one that keeps its number (the
+/// session's log cannot be read, so the number may be in it), one that frees it (the
+/// note cannot be read, which is found before the log is written, with a stray file
+/// among the log's months), and one that keeps it because the session's log in the
+/// other vault holds it; a refusal between the last two; and last two writes by a person's agent
+/// ([`chain_of`]) under a client that names itself, one naming its model.
+const STEPS: &[(&str, &str, &str, &str)] = &[
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/ledger.md","expected_checksum":"sha256:0000000000000000000000000000000000000000000000000000000000000000","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "stale_checksum"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/missing.md","expected_checksum":"sha256:0000000000000000000000000000000000000000000000000000000000000000","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "not_found"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/missing.md","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "invalid_argument"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/new.md","title":"New","observations":[{"category":"fact","text":"a","provenance":"stated","unsourced":"x"},{"category":"fact","text":"b","provenance":"stated","unsourced":"x","date":"2026-13-45"}]}"#, "invalid_line"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/new.md","title":"New","observations":[{"category":"fact","text":"two\nlines","provenance":"stated","unsourced":"x"}]}"#, "invalid_line"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/new.md","title":"New","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x","effective_from":"2026-02","effective_to":"2026-01"}]}"#, "invalid_line"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/new.md","title":"New","observations":[{"category":"decision","text":"We write.","provenance":"stated","sources":[{"title":"Meeting","at":"2026-12-01"}]}]}"#, "invalid_line"),
+    ("blake", "note_append", r#"{"vault":"person/alex","note":"decisions/new.md","title":"New","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "refused"),
+    ("alex", "note_append", r#"{"vault":"team/none","note":"n.md","title":"N","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "refused"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"../escape.md","title":"E","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "refused"),
+    ("alex", "read", r#"{"vault":"person/alex","note":"decisions/ledger.md"}"#, "answer"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/new.md","title":"New","type":"decision","observations":[{"category":"decision","text":"We write.","provenance":"stated","unsourced":"the meeting","date":"2026-12"}],"relations":[{"type":"relates_to","target":"Ledger"}],"verbosity":"detailed"}"#, "seq 1"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/second.md","title":"Second","observations":[{"category":"fact","text":"b","provenance":"hunch","unsourced":"guess"}]}"#, "seq 2"),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/second.md","expected_checksum":"$CHECKSUM","observations":[{"category":"fact","text":"appended","provenance":"stated","unsourced":"x"}],"verbosity":"detailed"}"#, "seq 3"),
+    ("alex", "note_append", r#"{"vault":"org","note":"decisions/shared.md","title":"Shared","observations":[{"category":"fact","text":"shared","provenance":"stated","unsourced":"x"}],"verbosity":"detailed"}"#, "seq 4"),
+    ("-", "fs", "make the session's log a directory", ""),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/kept.md","title":"Kept","observations":[{"category":"fact","text":"kept","provenance":"stated","unsourced":"x"}]}"#, "internal"),
+    ("-", "fs", "put the session's log back", ""),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/fourth.md","title":"Fourth","observations":[{"category":"fact","text":"more","provenance":"stated","unsourced":"x","effective_from":"2026-01","effective_to":"2026-02"}],"verbosity":"detailed"}"#, "seq 6"),
+    ("-", "fs", "put a stray file among the months", ""),
+    ("-", "fs", "make the ledger unreadable", ""),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/ledger.md","expected_checksum":"sha256:64a3440e62c1f2b23b5b7e13648b4ecf6f55c51f3d97e2db4076d07b86374049","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "internal"),
+    ("-", "fs", "make the ledger readable", ""),
+    ("blake", "note_append", r#"{"vault":"person/alex","note":"decisions/third.md","title":"Third","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "refused"),
+    ("alex", "note_append", r#"{"note":"decisions/third.md","title":"Third","observations":[{"category":"fact","text":"c","provenance":"inferred","unsourced":"x"}],"verbosity":"detailed"}"#, "seq 7"),
+    ("-", "fs", "log write 8 in the org vault", ""),
+    ("-", "fs", "make the ledger unreadable", ""),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/ledger.md","expected_checksum":"sha256:64a3440e62c1f2b23b5b7e13648b4ecf6f55c51f3d97e2db4076d07b86374049","observations":[{"category":"fact","text":"t","provenance":"stated","unsourced":"x"}]}"#, "internal"),
+    ("-", "fs", "make the ledger readable", ""),
+    ("alex", "note_append", r#"{"vault":"person/alex","note":"decisions/fifth.md","title":"Fifth","observations":[{"category":"fact","text":"last","provenance":"stated","unsourced":"x"}]}"#, "seq 9"),
+    ("bot", "note_append", r#"{"vault":"person/alex","note":"decisions/agent.md","title":"Agent","model":"example/model-1","observations":[{"category":"fact","text":"by an agent","provenance":"inferred","unsourced":"x"}],"verbosity":"detailed"}"#, "seq 10"),
+    ("bot", "note_append", r#"{"vault":"org","note":"decisions/agent.md","title":"Agent","observations":[{"category":"fact","text":"by an agent","provenance":"stated","unsourced":"x"}]}"#, "seq 11"),
+];
+
+/// The chain of a step's caller: a person, or `bot`, the agent of `alex`.
+#[unconfined]
+#[partial]
+fn chain_of(who: &str) -> String {
+    match who {
+        "bot" => "person:alex > agent:bot".to_string(),
+        _ => format!("person:{who}"),
+    }
+}
+
+/// What a step's answer must hold: the author's members that only an agent with a
+/// model and a client has, each with its trust.
+#[unconfined]
+#[partial]
+fn members_of(who: &str, text: &str) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    if who == "bot" {
+        out.push("\"owners\":{\"agent:bot\":\"person:alex\"}");
+        out.push("\"harness\":\"test-client 1.2\"");
+        out.push("\"harness_trust\":\"client-reported\"");
+        if text.contains("\"model\"") {
+            out.push("\"model\":\"example/model-1\"");
+            out.push("\"model_trust\":\"client-reported\"");
+        }
+    }
+    out
+}
+
+/// Waits when a day, in any zone, is about to end (offsets are whole quarters of an
+/// hour), so that both sides stamp the same day and log under the same month.
+#[unconfined]
+#[partial]
+fn away_from_midnight() {
+    let left = 900 - crate::shared::store::now_unix().rem_euclid(900);
+    if left <= 30 {
+        std::thread::sleep(std::time::Duration::from_secs(u64::try_from(left).unwrap() + 1));
+    }
+}
+
+/// Every file under `dir`, below `at`, in order: its path and its text, with the
+/// session's id and the times of the log lines masked. A time must lie between `from`
+/// and now, and a log must be in the month of `from`.
+#[unconfined]
+#[partial]
+fn files(dir: &std::path::Path, at: &std::path::Path, from: i64, session: &str, out: &mut String) {
+    for path in entries(at) {
+        if path.is_dir() {
+            files(dir, &path, from, session, out);
+            continue;
+        }
+        let (first, last) = (exo_history::when::format_rfc3339(from), exo_history::when::format_rfc3339(crate::shared::store::now_unix()));
+        let name = path.strip_prefix(dir).unwrap().to_str().unwrap().replace(&format!("/writes/{}/", &first[..7]), "/writes/<month>/");
+        let mut text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+        let mark = "\"time\":\"";
+        let mut done = 0;
+        while let Some(start) = text[done..].find(mark).map(|k| k + done + mark.len()) {
+            let end = start + text[start..].find('"').unwrap();
+            let time = text[start..end].to_string();
+            assert!(first <= time && time <= last, "{name}: {time} is not in {first}..{last}");
+            text.replace_range(start..end, "<time>");
+            done = start;
+        }
+        out.push_str(&format!("== {name}\n{text}\n").replace(session, "<session>"));
+    }
+}
+
+/// The entries of a directory, sorted.
+#[unconfined]
+#[partial]
+fn entries(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out: Vec<std::path::PathBuf> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    out.sort();
+    out
+}
+
+/// A change to a root on disk, between calls: the write log of the session in
+/// `person/alex` (one month, one file of this session's) made a directory, or a note
+/// made unreadable, and each put back; a file put where the log's months are; or a
+/// line added to the session's log in `org`.
+#[unconfined]
+#[partial]
+fn change(dir: &std::path::Path, what: &str) {
+    let writes = dir.join("vaults/person/alex/.exograph/writes");
+    let aside = |path: &std::path::Path| path.with_extension("aside");
+    match what {
+        "make the session's log a directory" => {
+            for month in entries(&writes) {
+                for log in entries(&month) {
+                    std::fs::rename(&log, aside(&log)).unwrap();
+                    std::fs::create_dir(&log).unwrap();
+                }
+            }
+        }
+        "put the session's log back" => {
+            for month in entries(&writes) {
+                for log in entries(&month) {
+                    if log.is_dir() {
+                        std::fs::remove_dir(&log).unwrap();
+                        std::fs::rename(aside(&log), &log).unwrap();
+                    }
+                }
+            }
+        }
+        "put a stray file among the months" => std::fs::write(writes.join("stray"), "not a month\n").unwrap(),
+        "log write 8 in the org vault" => {
+            // A line of the session's log in the other vault that holds the number
+            // the next write would take (the log's name is the session's id).
+            for month in entries(&dir.join("vaults/org/.exograph/writes")) {
+                for log in entries(&month) {
+                    let session = log.file_stem().unwrap().to_str().unwrap().to_string();
+                    let mut text = std::fs::read_to_string(&log).unwrap();
+                    assert!(text.ends_with('\n'));
+                    text.push_str(&format!("{{\"id\":\"{session}.8\"}}\n"));
+                    std::fs::write(&log, text).unwrap();
+                }
+            }
+        }
+        "make the ledger unreadable" | "make the ledger readable" => {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if what.ends_with("unreadable") { 0o000 } else { 0o644 };
+            let ledger = dir.join("vaults/person/alex/decisions/ledger.md");
+            std::fs::set_permissions(&ledger, std::fs::Permissions::from_mode(mode)).unwrap();
+            // Run with rights that read any file, the step would test nothing.
+            assert!(mode != 0o000 || std::fs::read(&ledger).is_err(), "the ledger is still readable");
+        }
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn a_session_of_writes_answers_as_the_twins() {
+    away_from_midnight();
+    let from = crate::shared::store::now_unix();
+    let native_dir = root("native");
+    let twin_dir = root("twin");
+    let config = exo_config::Config::load(&twin_dir).unwrap();
+    let native_config = exo_config_rt::Config::load(&native_dir).ok().unwrap();
+    let catalog = exo_mcp::Catalog::contract().unwrap();
+    let source = crate::Source::new();
+    let mut ours = exo_cli_rt::ToolSource::open(&source, &native_dir, &native_config);
+    let mut twin_tools = exo_tools::Tools::new();
+    let session = exo_cli_rt::SessionInfo { root_dir: &native_dir, config: &native_config };
+    let id = exo_mcp_rt::RequestId::Number(1);
+    // Each side's session id, once its first write has answered with it.
+    let (mut ours_session, mut theirs_session) = ("\u{0}".to_string(), "\u{0}".to_string());
+    let client = exo_mcp_rt::ClientInfo { name: "test-client".to_string(), version: "1.2".to_string() };
+    let mut report = String::new();
+    let (mut ours_checksum, mut theirs_checksum) = (String::new(), String::new());
+    for (who, tool, text, expected) in STEPS {
+        if *tool == "fs" {
+            change(&native_dir, text);
+            change(&twin_dir, text);
+            report.push_str(&format!("({text})\n"));
+            continue;
+        }
+        let twin_caller = exo_access::Caller::local(exo_access::Chain::parse(&chain_of(who)).unwrap());
+        let native_caller = exo_access_rt::Caller::local(exo_access_rt::Chain::parse(&chain_of(who)).ok().unwrap());
+        // The agent's calls come from a client that says what it is.
+        let from_client = *who == "bot";
+        // Each side's arguments, with its own checksum where the step cites one.
+        let parse = |checksum: &str| -> (exo_json::Map, exo_json::Map) {
+            let text = text.replace("$CHECKSUM", checksum);
+            let exo_json::Value::Object(args) = exo_json::parse(&text).unwrap() else { panic!("{text}") };
+            match catalog.validate_arguments(tool, &exo_json::Value::Object(args.clone())) {
+                Ok(exo_json::Value::Object(validated)) => (args, validated),
+                other => panic!("not valid: {text}: {other:?}"),
+            }
+        };
+        let (native_args, native_validated) = parse(&ours_checksum);
+        let (args, validated) = parse(&theirs_checksum);
+        let given = rt_map(&native_args);
+        let context = exo_mcp_rt::CallContext { given: &given, client: if from_client { Some(&client) } else { None }, protocol_version: None, request_id: &id };
+        let native = match exo_cli_rt::ToolSet::call(&mut ours, tool, &rt_map(&native_validated), Some(&native_caller), &context, &session) {
+            Some(Ok(value)) => Some(Ok(crate::tests::twin_value(&value))),
+            Some(Err(e)) => Some(Err(twin_error(&e))),
+            None => None,
+        };
+        let twin = twin_tools.run(tool, &validated, &args, Some(&twin_caller), if from_client { Some("test-client 1.2".to_string()) } else { None }, &twin_dir, &config);
+        if let Some(session) = session_of(&native) {
+            ours_session = session;
+        }
+        if let Some(session) = session_of(&twin) {
+            theirs_session = session;
+        }
+        let (ours_shape, theirs_shape) = (shape(&native, &native_dir, &ours_session), shape(&twin, &twin_dir, &theirs_session));
+        let checksum_of = |outcome: &Option<Result<exo_json::Value, exo_mcp::ToolError>>| match outcome {
+            Some(Ok(answer)) => answer.as_object().and_then(|m| m.get("checksum")).and_then(|v| v.as_str()).map(str::to_string),
+            _ => None,
+        };
+        if *tool == "note_append" {
+            if let Some(checksum) = checksum_of(&native) {
+                ours_checksum = checksum;
+            }
+            if let Some(checksum) = checksum_of(&twin) {
+                theirs_checksum = checksum;
+            }
+        }
+        report.push_str(&format!("{who} {tool} {text}\n  native {ours_shape}\n  twin   {theirs_shape}\n"));
+        let as_expected = match *expected {
+            "answer" => !ours_shape.starts_with("error") && ours_shape != "none",
+            code if code.starts_with("seq ") => ours_shape.contains(&format!("\"write_id\":\"<session>.{}\"", &code[4..])),
+            code => ours_shape.starts_with("error {\"error\":{") && ours_shape.contains(&format!("\"code\":\"{code}\"")),
+        };
+        if ours_shape != theirs_shape || !as_expected {
+            eprintln!("{report}expected {expected}");
+        }
+        assert_eq!(ours_shape, theirs_shape, "{report}");
+        assert!(as_expected, "{report}expected {expected}");
+        for member in members_of(who, text) {
+            assert!(ours_shape.contains(member), "{report}expected {member}");
+        }
+    }
+    // What the writes left: the notes, the author records and the write logs.
+    let (mut ours_files, mut theirs_files) = (String::new(), String::new());
+    files(&native_dir, &native_dir.join("vaults"), from, &ours_session, &mut ours_files);
+    files(&twin_dir, &twin_dir.join("vaults"), from, &theirs_session, &mut theirs_files);
+    if ours_files != theirs_files {
+        eprintln!("native\n{ours_files}\ntwin\n{theirs_files}");
+    }
+    assert_eq!(ours_files, theirs_files);
+    assert!(ours_session != theirs_session);
+    // Both vaults' logs are among them, with their times and months in range.
+    for log in ["== vaults/org/.exograph/writes/<month>/<session>.jsonl\n", "== vaults/person/alex/.exograph/writes/<month>/<session>.jsonl\n"] {
+        assert!(ours_files.contains(log), "{ours_files}");
+    }
+    assert!(ours_files.contains("\"time\":\"<time>\""), "{ours_files}");
+    let _ = std::fs::remove_dir_all(&native_dir);
+    let _ = std::fs::remove_dir_all(&twin_dir);
+}

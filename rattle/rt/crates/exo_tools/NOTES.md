@@ -681,7 +681,46 @@ sources for each failing goal:
 
 Group 5 of the tool port: `note_append` (the twin's `note_append.rs`, with its clock,
 `localtime.rs`) and `status` (the twin's `status.rs`, with the read side of its mirror
-state, `remote.rs`). The parts that need nothing of the shared helpers came first:
+state, `remote.rs`). Both tools are native now: their arms are gone from
+`tools::delegate`, and `tools::run` reaches `tools/note_append.rt` and
+`tools/status.rt`, which no longer call the twin. Where a section above, or a doc
+comment of `src/lib.rt`, `src/source.rt` or `src/differential.rt`, says that every tool
+module but `search` delegates, or that a session's read set reaches the twin's
+`note_append`, these two are native as well. `delegate` still converts the read set and
+passes the session's id, start, writes and `RootState`, because the twin's `Ctx` has
+those fields, but no tool left in it reads them; they go with the last tool that
+delegates.
+
+- `src/tools/note_append.rt`: `run` reads the request (`read_request`), opens the root
+  with the session's `RootState` (`ctx.root_state`), stamps the write with `LocalClock`,
+  and calls `exo_write_rt::append`. As in the twin, the write number (`writes + 1`) is
+  kept when the write lands, or when an `internal` error came after a log line might
+  have been written (`number_is_free` reads each vault's write logs for
+  `<session>.<seq>`). The one error rewritten for the caller is `for_the_caller`'s.
+  `write_error` takes the message from `exo_write_rt::Error::text` (the same text as
+  `Display`), because a `format!` over a `Display` leaves a goal.
+  `config.write_config()` fails only for tables `Config::parse` refuses. The twin's
+  cannot fail at all; here such an error would be an `internal` one, worded as
+  `shared::notes` words it. `run`, `number_is_free` and `number_is_free_in` are IO
+  (`#[unconfined]`) and `#[partial]`: `read_dir`, `vaults_on_disk` and `LocalClock`,
+  which they call, are not total. The request, the errors and the answer's JSON
+  (`result_json`, `author_json`, `read_set_json`, `logs_id`) are total.
+  `exo_write_rt::append` can refuse a note after its log line is written (its first
+  directory turns out to be `sources` on a file system that folds names), and the number
+  is then given again; so does the twin.
+- `src/tools/status.rt`: `run` gets the base object from `exo_cli_rt::status::run`,
+  the repositories from `shared::support::expand_repos`, and each repository's state
+  file (`shared::store::read_state`) and remote file (`remote::read`). The entries,
+  whether a repository is behind, and its largest lag come from `repo_entries`, which
+  is total. The vault block is the session's notes (`ctx.notes.refresh` and
+  `snapshot`), the caller's gate (`ctx.gate`), its counts, and the drift of its
+  anchors (`shared::drift::drifted` over `ctx.drift_engine()`).
+
+**Open:** no function of the two modules has a functional contract. `repo_entries`,
+`read_request`, `write_error`, `for_the_caller`, `logs_id` and the answer's JSON are
+proved total, and what they return is tested against the twin, not proved.
+
+The twin's clock and remote file came first, as their own modules:
 
 - `src/tools/note_append/localtime.rt`: the server's local date for a line's stamp.
   TZif (versions 1 to 4) and the POSIX TZ rule of its footer, the zone lookup (`TZ`,
@@ -740,3 +779,58 @@ Differential tests (`src/tools/note_append/differential.rt`,
 
 A bug planted in each module (a daylight-saving start one second late; an empty ref
 name let through) failed three of these tests.
+
+The tools themselves are compared end to end, through the native seam
+(`exo_cli_rt::ToolSource`) and the twin's `Tools::run`:
+
+- `src/tools/status/answers.rt`: `status` on a root whose state and remote files the
+  twin's indexer functions wrote (`store::write_state`, `remote::write`). The root has a
+  repository never indexed, one behind its remote, one whose fetch failed, one at its
+  remote with a ref never checked and skipped commits, one seen elsewhere with no time
+  it moved, and configured refs not indexed. Its vault has two notes with lines that are
+  defects and five `code://` anchors, of which one is unchanged at the head of a mirror
+  the test writes object by object; an oversize note, unreadable ones, and author
+  records that are not records. Each count of the vault block is thus a number no other
+  count has, and the test expects the block whole. Eleven argument sets (patterns,
+  `detailed`, unknown repositories) are run under no caller and three callers. Each
+  answer is compared with the twin's just before and just after it, because a lag counts
+  seconds, and again when two seconds turned. The test checks that the detailed members
+  were reached. The round is run twice: first with no stored notes index, then with the
+  index and its stamp written (the native codec over the loaded notes). Both sides are
+  checked to read that index (`from_disk`), and the second round must give the same
+  vault blocks as the first. The agent's calls come from a client that names itself.
+- `src/tools/note_append/answers.rt`: one session of calls on two copies of a root, one
+  for each side, each with an expected outcome (an error code, an answer, or the write's
+  number). It covers a stale checksum, a missing note with and without a checksum, three
+  `invalid_line` cases (a bad date, a line break, an empty effective range), a source
+  that names no note, writes refused for another person's vault and for a vault that
+  does not exist, and a path that leaves the vault. Then a `read`, which the writes
+  cite, and writes: with relations, at `detailed`, an append to a written note (each
+  side cites its own last checksum), and one to a second vault (`org`). Three `internal`
+  failures follow. In the first, the session's log is made a directory, so the log line
+  cannot be appended and the number is kept (5; the next write is 6). In the second, a
+  note is made unreadable, which is found before the log is written, so the number is
+  freed (the next write is 7), though a stray file lies among the log's months. The
+  third is the same failure with a line for write 8 put in the session's log in `org`,
+  so the number is kept (the next write is 9). A refusal comes between the last two. The
+  last two writes are by a person's agent under a client that names itself, one naming
+  its model, so the author has owners, a harness, a model and the trust of each. An
+  error is compared whole, with each side's root and the log's random name masked. Any
+  other answer is compared whole with only the session's id masked: line ids and
+  checksums are digests of text both sides share. At the end every file under the two
+  `vaults/` is compared (notes, author records, write logs), with the session's id and
+  the times of the log lines masked. Each time must lie within the test, and each log in
+  the month the test began in; the test does not start in the last 30 seconds of a
+  quarter of an hour, so no day ends while it runs, as long as it takes less than that.
+  Both tests make files unreadable by their mode, so they fail when run as root. The
+  same file compares `read_request` over 23 argument shapes, `write_error` over every
+  error, `read_set_json`, and the twin's own cases of `for_the_caller` and `logs_id`.
+
+The tests that already ran each tool through the native seam (`src/differential.rt`)
+now reach the native `status` too, and the session test there reaches the native
+`note_append`. A bug planted in each body (the skipped-commits member printed when
+zero; an `invalid_line` error's `reason` member renamed) failed three tests. Three
+more in `note_append` (a failed write that always keeps its number, a free number looked
+for in every vault but `org`, a written line answered with the note's checksum as its
+id) and two in `status` (every anchor counted as drifted, the client left out) failed
+the test of their own tool.

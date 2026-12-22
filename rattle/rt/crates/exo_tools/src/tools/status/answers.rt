@@ -1,0 +1,386 @@
+//! Differential tests of the native `status` ([`super::run`]) against the twin's
+//! `exo_tools::status`, through the native seam (`exo_cli_rt::ToolSource`) and the
+//! twin's `Tools::run`, on one root whose index files the twin wrote: repositories
+//! never indexed, behind, failing, at their remote and never checked, refs configured
+//! but not indexed, and notes whose anchors name them, with every count of the vault
+//! block a number of its own.
+
+#![dialect(Rust)]
+
+use crate::tests::{rt_map, twin_error, twin_value};
+use exo_json::Value;
+
+const CONFIG: &str = r#"schema       = 2
+organisation = "alex"
+
+[[repo]]
+url = "https://example.test/acme/absent.git"
+id  = "example.test/acme/absent"
+
+[[repo]]
+url  = "https://example.test/acme/tiny.git"
+id   = "example.test/acme/tiny"
+refs = ["HEAD", "feature"]
+
+[[repo]]
+url = "https://example.test/acme/fails.git"
+id  = "example.test/acme/fails"
+
+[[repo]]
+url  = "https://example.test/acme/even.git"
+id   = "example.test/acme/even"
+refs = ["HEAD", "dev"]
+
+[[repo]]
+url = "https://example.test/other/stale.git"
+id  = "example.test/other/stale"
+
+[people.alex]
+
+[people.blake]
+
+[agents.bot]
+owner = "person:alex"
+"#;
+
+/// Three lines without a provenance (defects), one with an anchor at a commit the
+/// mirror does not have.
+const NOTE: &str = "---\ntitle: Ledger\ntype: decision\n---\n# Ledger\n\n- [decision] The ledger is append-only. #design\n- [fact] Adding is in code://example.test/acme/tiny/src/lib.rs@0101010101010101010101010101010101010101 #code\n- [fact] Nothing backs this.\n";
+
+/// Four lines with a provenance and anchors: one unchanged at the head of tiny, one
+/// at a path tiny does not have, one in a repository never indexed, one in a
+/// repository not configured.
+#[unconfined]
+#[partial]
+fn cited(commit: &str) -> String {
+    let mut text = String::from("---\ntitle: Cited\ntype: note\nauthor: alex\n---\n# Cited\n\n## Observations\n\n");
+    let anchors = [
+        format!("example.test/acme/tiny/src/lib.rs@{commit}"),
+        format!("example.test/acme/tiny/src/gone.rs@{commit}"),
+        "example.test/acme/absent/src/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(),
+        "example.test/other/unknown/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(),
+    ];
+    for anchor in anchors.iter() {
+        text.push_str(&format!(
+            "- [fact] Pinned code://{anchor} #stated (by:alex 2026-12-02) (unsourced - read the code) (2026-12-02)\n"
+        ));
+    }
+    text
+}
+
+/// Notes left out of the vault's notes and counted instead: unreadable ones (mode
+/// 000) and author records that are not records.
+const UNREADABLE: usize = 6;
+const REJECTED: usize = 5;
+
+/// A zlib stream of stored blocks, which needs no compressor (bodies here are short).
+#[unconfined]
+#[partial]
+fn zlib_stored(bytes: &[u8]) -> Vec<u8> {
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in bytes {
+        a = (a + u32::from(*byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    let len = u16::try_from(bytes.len()).unwrap();
+    let mut out = vec![0x78, 0x01, 1];
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+/// Writes one loose object of a bare repository.
+#[unconfined]
+#[partial]
+fn object(git: &std::path::Path, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
+    let oid = exo_git::hash_object(kind, body);
+    let mut data = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+    data.extend_from_slice(body);
+    let hex = oid.to_hex();
+    let dir = git.join("objects").join(&hex[..2]);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(&hex[2..]), zlib_stored(&data)).unwrap();
+    oid
+}
+
+/// A tree of one entry, `<mode> <name>`.
+#[unconfined]
+#[partial]
+fn tree(git: &std::path::Path, entry: &str, oid: exo_git::Oid) -> exo_git::Oid {
+    let mut body = entry.as_bytes().to_vec();
+    body.push(0);
+    body.extend_from_slice(oid.as_bytes());
+    object(git, exo_git::Kind::Tree, &body)
+}
+
+/// The mirror of tiny: one commit of `src/lib.rs`, on `main`.
+#[unconfined]
+#[partial]
+fn mirror(dir: &std::path::Path) -> exo_git::Oid {
+    let git = dir.join("mirrors/example.test/acme/tiny.git");
+    std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(git.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n").unwrap();
+    let lib = object(&git, exo_git::Kind::Blob, b"pub fn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n");
+    let src = tree(&git, "100644 lib.rs", lib);
+    let top = tree(&git, "40000 src", src);
+    let author = "Alex Example <alex@example.test> 1700000060 +0000";
+    let body = format!("tree {}\nauthor {author}\ncommitter {author}\n\nStart\n", top.to_hex());
+    let commit = object(&git, exo_git::Kind::Commit, body.as_bytes());
+    std::fs::write(git.join("refs/heads/main"), format!("{}\n", commit.to_hex())).unwrap();
+    commit
+}
+
+#[unconfined]
+#[partial]
+fn oid(byte: u8) -> exo_git::Oid {
+    exo_git::Oid::from_hex(&format!("{byte:02x}").repeat(20)).unwrap()
+}
+
+#[unconfined]
+#[partial]
+fn head(name: &str, byte: u8, indexed_at: i64) -> exo_tools::store::Head {
+    exo_tools::store::Head { ref_name: name.to_string(), commit: oid(byte), indexed_at }
+}
+
+#[unconfined]
+#[partial]
+fn head_at(name: &str, commit: exo_git::Oid, indexed_at: i64) -> exo_tools::store::Head {
+    exo_tools::store::Head { ref_name: name.to_string(), commit, indexed_at }
+}
+
+#[unconfined]
+#[partial]
+fn seen(name: &str, byte: u8, checked_at: i64, behind_since: Option<i64>) -> exo_tools::remote::RemoteRef {
+    exo_tools::remote::RemoteRef { ref_name: name.to_string(), remote: oid(byte), checked_at, behind_since }
+}
+
+/// A root with the config, a vault (two notes, an oversize one, unreadable ones and
+/// author records that are not records), the mirror of tiny, and the index files of
+/// four of the five repositories, as the twin's indexer writes them.
+#[unconfined]
+#[partial]
+fn root() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-{}-status", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("vaults/person/alex/decisions")).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    std::fs::write(dir.join("vaults/person/alex/decisions/ledger.md"), NOTE).unwrap();
+    let tiny = mirror(&dir);
+    let notes = dir.join("vaults/person/alex/notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join("cited.md"), cited(&tiny.to_hex())).unwrap();
+    let big = vec![b'x'; usize::try_from(exo_notes_rt::build::MAX_NOTE_BYTES).unwrap() + 1];
+    std::fs::write(notes.join("big.md"), big).unwrap();
+    for i in 0..UNREADABLE {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = notes.join(format!("locked-{i}.md"));
+        std::fs::write(&locked, NOTE).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Run with rights that read any file, the count would test nothing.
+        assert!(std::fs::read(&locked).is_err(), "a locked note is still readable");
+    }
+    let authors = dir.join("vaults/person/alex/.exograph/authors");
+    std::fs::create_dir_all(&authors).unwrap();
+    for i in 0..REJECTED {
+        std::fs::write(authors.join(format!("junk-{i}.md")), "not a record\n").unwrap();
+    }
+    let counts = exo_tools::store::Counts {
+        blobs: 12,
+        text_bytes: 3456,
+        symbols: 78,
+        commits: 9,
+        skipped_binary: 1,
+        skipped_oversize: 2,
+        skipped_not_utf8: 3,
+        skipped_commits: 0,
+    };
+    let mut with_skipped = counts;
+    with_skipped.skipped_commits = 4;
+    let states = [
+        // Behind on main since 1000; `feature` is configured and not indexed.
+        ("example.test/acme/tiny", vec![head_at("refs/heads/main", tiny, 900)], counts),
+        // Its last fetch failed (since 500); main is at its remote.
+        ("example.test/acme/fails", vec![head("refs/heads/main", 1, 400)], counts),
+        // main at its remote, dev never checked.
+        ("example.test/acme/even", vec![head("refs/heads/main", 1, 300), head("refs/heads/dev", 2, 301)], with_skipped),
+        // The remote was seen elsewhere, with no time it moved: behind since the check.
+        ("example.test/other/stale", vec![head("refs/heads/trunk", 3, 200)], counts),
+    ];
+    for (id, heads, counts) in states {
+        let state = exo_tools::store::RepoState { heads, counts, max_text_bytes: 1 << 20 };
+        exo_tools::store::write_state(&dir, id, &state).unwrap();
+    }
+    let remotes = [
+        ("example.test/acme/tiny", vec![seen("refs/heads/main", 2, 1500, Some(1000))], None),
+        ("example.test/acme/fails", vec![seen("refs/heads/main", 1, 600, None)], Some((500, "git: HTTP 503: unavailable".to_string()))),
+        ("example.test/acme/even", vec![seen("refs/heads/main", 1, 700, None)], None),
+        ("example.test/other/stale", vec![seen("refs/heads/trunk", 4, 800, None)], None),
+    ];
+    for (id, refs, error) in remotes {
+        exo_tools::remote::write(&dir, id, &exo_tools::remote::RemoteState { refs, error }).unwrap();
+    }
+    dir
+}
+
+/// The text of an answer or an error.
+#[unconfined]
+#[partial]
+fn outcome_text(outcome: &Option<Result<Value, exo_mcp::ToolError>>) -> String {
+    match outcome {
+        Some(Ok(value)) => exo_json::to_string(value),
+        Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+        None => "none".to_string(),
+    }
+}
+
+const ARGS: &[&str] = &[
+    r#"{}"#,
+    r#"{"verbosity":"detailed"}"#,
+    r#"{"verbosity":"concise"}"#,
+    r#"{"repo":["example.test/*"]}"#,
+    r#"{"repo":["example.test/acme/*"],"verbosity":"detailed"}"#,
+    r#"{"repo":["example.test/acme/tiny"],"verbosity":"detailed"}"#,
+    r#"{"repo":["example.test/acme/even","example.test/acme/fails"]}"#,
+    r#"{"repo":["example.test/acme/absent"],"verbosity":"detailed"}"#,
+    r#"{"repo":["example.test/other/stale"]}"#,
+    r#"{"repo":["nomatch/*"]}"#,
+    r#"{"repo":["example.test/acme/tiny","nomatch"]}"#,
+];
+
+/// Marks of the members a round must reach: when a head was indexed, the remote
+/// seen, the counts, a skipped-commits count, and the client's name; then the vault
+/// block the caller who may read the vault is given (each count a number no other
+/// count has).
+const MARKS: [&str; 5] = ["\"indexed_at\"", "\"checked_at\"", "\"blobs\":12", "\"commits\":4", "test-client 1.2"];
+const VAULT: &str = r#""vault":{"defects":3,"drifted":4,"lines":7,"notes":2,"rejected_authors":5,"skipped":{"oversize":1,"unreadable":6}}"#;
+
+/// The client's name and version, as the twin takes it.
+#[unconfined]
+#[partial]
+fn harness(from_client: bool) -> Option<String> {
+    if from_client { Some("test-client 1.2".to_string()) } else { None }
+}
+
+/// One session on each side, every argument set under every caller; returns which
+/// of [`MARKS`] the answers held, and the `vault` blocks seen.
+#[unconfined]
+#[partial]
+fn round(dir: &std::path::Path, config: &exo_config::Config, native_config: &exo_config_rt::Config) -> ([bool; 6], Vec<String>) {
+    let catalog = exo_mcp::Catalog::contract().unwrap();
+    let source = crate::Source::new();
+    let mut ours = exo_cli_rt::ToolSource::open(&source, dir, native_config);
+    let mut twin_tools = exo_tools::Tools::new();
+    let twin_callers = [
+        exo_access::Caller::local(exo_access::Chain::parse("person:alex").unwrap()),
+        exo_access::Caller::local(exo_access::Chain::parse("person:blake").unwrap()),
+        exo_access::Caller {
+            chain: exo_access::Chain::parse("person:alex > agent:bot").unwrap(),
+            trust: exo_access::IdentityTrust::Credential,
+            credential: Some("cred-1".to_string()),
+        },
+    ];
+    let native_callers = [
+        exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:alex").ok().unwrap()),
+        exo_access_rt::Caller::local(exo_access_rt::Chain::parse("person:blake").ok().unwrap()),
+        exo_access_rt::Caller {
+            chain: exo_access_rt::Chain::parse("person:alex > agent:bot").ok().unwrap(),
+            trust: exo_access_rt::IdentityTrust::Credential,
+            credential: Some("cred-1".to_string()),
+        },
+    ];
+    let session = exo_cli_rt::SessionInfo { root_dir: dir, config: native_config };
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let client = exo_mcp_rt::ClientInfo { name: "test-client".to_string(), version: "1.2".to_string() };
+    let mut reached = [false; 6];
+    let mut vaults: Vec<String> = Vec::new();
+    for text in ARGS {
+        let Value::Object(args) = exo_json::parse(text).unwrap() else { panic!("{text}") };
+        let validated = match catalog.validate_arguments("status", &Value::Object(args.clone())) {
+            Ok(Value::Object(validated)) => validated,
+            _ => panic!("{text}"),
+        };
+        let given = rt_map(&args);
+        for which in [None, Some(0usize), Some(1usize), Some(2usize)] {
+            // The agent's calls come from a client that says what it is.
+            let from_client = which == Some(2);
+            let context = exo_mcp_rt::CallContext { given: &given, client: if from_client { Some(&client) } else { None }, protocol_version: None, request_id: &id };
+            let twin_caller = which.map(|i| &twin_callers[i]);
+            let native_caller = which.map(|i| &native_callers[i]);
+            // The twin before and after ours: a lag counts seconds, and a second may
+            // turn between the calls. When two turned, ours may lie between: again.
+            let (mut before, mut native, mut after) = (String::new(), String::new(), String::new());
+            for _ in 0..5 {
+                before = outcome_text(&twin_tools.run("status", &validated, &args, twin_caller, harness(from_client), dir, config));
+                let outcome = match exo_cli_rt::ToolSet::call(&mut ours, "status", &rt_map(&validated), native_caller, &context, &session) {
+                    Some(Ok(value)) => Some(Ok(twin_value(&value))),
+                    Some(Err(e)) => Some(Err(twin_error(&e))),
+                    None => None,
+                };
+                native = outcome_text(&outcome);
+                after = outcome_text(&twin_tools.run("status", &validated, &args, twin_caller, harness(from_client), dir, config));
+                if native == before || native == after || before == after {
+                    break;
+                }
+            }
+            if native != before && native != after {
+                eprintln!("{text} {which:?}\nnative {native}\ntwin   {before}");
+            }
+            assert!(native == before || native == after, "{text} {which:?}\nnative {native}\ntwin {before}");
+            for (k, mark) in MARKS.iter().enumerate() {
+                if native.contains(mark) {
+                    reached[k] = true;
+                }
+            }
+            if native.contains(VAULT) {
+                reached[5] = true;
+            }
+            if let Some(at) = native.find("\"vault\":{") {
+                let block = native[at..].split('}').next().unwrap_or("").to_string();
+                if !vaults.contains(&block) {
+                    vaults.push(block);
+                }
+            }
+        }
+    }
+    (reached, vaults)
+}
+
+#[test]
+#[unconfined]
+#[partial]
+fn status_answers_as_the_twin_on_an_indexed_root() {
+    let dir = root();
+    let config = exo_config::Config::parse(CONFIG).unwrap();
+    let native_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    // The notes as each session builds them from the files.
+    let (reached, vaults) = round(&dir, &config, &native_config);
+    // The detailed members were reached, and the caller who may read the vault was
+    // given its counts.
+    if reached != [true; 6] {
+        eprintln!("{reached:?} {vaults:?}");
+    }
+    assert_eq!(reached, [true; 6]);
+    assert!(vaults.len() >= 2, "{vaults:?}");
+    // The notes as `sync` stores them: the index and the stamp of the files it was
+    // built from, which a new session reads instead of the files.
+    let loaded = match crate::shared::notes::load(&dir, &native_config) {
+        Ok(loaded) => loaded,
+        Err(e) => panic!("{}", e.message),
+    };
+    std::fs::create_dir_all(crate::shared::store::vault_index_path(&dir).parent().unwrap()).unwrap();
+    std::fs::write(crate::shared::store::vault_index_path(&dir), exo_notes_rt::codec::encode(&loaded.index)).unwrap();
+    std::fs::write(crate::shared::store::vault_stamp_path(&dir), crate::shared::notes::vault_stamp(&dir)).unwrap();
+    // Both sides read that index, not the files.
+    let mut native_notes = crate::shared::notes::NotesState::new();
+    assert!(native_notes.refresh(&dir, &native_config).is_ok());
+    let mut twin_notes = exo_tools::notes::NotesState::new();
+    twin_notes.refresh(&dir, &config).unwrap();
+    assert!(native_notes.from_disk && twin_notes.from_disk, "{} {}", native_notes.from_disk, twin_notes.from_disk);
+    let (stored, stored_vaults) = round(&dir, &config, &native_config);
+    assert_eq!(stored, [true; 6]);
+    assert_eq!(stored_vaults, vaults);
+    let _ = std::fs::remove_dir_all(&dir);
+}
