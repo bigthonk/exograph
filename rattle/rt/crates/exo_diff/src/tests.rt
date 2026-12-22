@@ -320,8 +320,9 @@ fn literal_cases_match_the_reference() {
 #[unconfined]
 fn the_table_and_the_sort_give_the_same_tokens() {
     let lines = split_lines(b"b\na\nb\nc\nc\nc\nb\nd\n");
+    assert_eq!(lines.len(), 8);
     let hashed = intern_hashed(&lines, 8 * lines.len() + 64).unwrap();
-    let sorted = intern_sorted(&lines).unwrap();
+    let sorted = intern_sorted(&lines);
     assert_eq!(hashed, sorted);
     let mut i = 0;
     while i < lines.len() {
@@ -348,10 +349,11 @@ fn a_flooded_table_gives_way_to_the_sort() {
     }
     let lines = split_lines(&data);
     assert!(lines.len() > 100);
+    assert!(lines.len() < 1000);
     assert_eq!(intern_hashed(&lines, lines.len() - 1), None);
     assert_eq!(intern_hashed(&lines, 0), None);
     assert_eq!(intern_hashed(&[], 0), Some(Vec::new()));
-    let sorted = intern_sorted(&lines).unwrap();
+    let sorted = intern_sorted(&lines);
     assert_eq!(sorted.len(), lines.len());
     let input = intern(&data, b"").unwrap();
     assert_eq!(input.before, sorted);
@@ -555,6 +557,7 @@ fn indents_are_gits() {
     tokens.push(0);
     tokens.push(0);
     tokens.push(0);
+    assert_eq!(tokens.len(), 303);
     let mut indents = Indents::new(&lines);
     let at_blanks = split_score(&tokens, tokens.len() - 4, &mut indents);
     let in_code = split_score(&tokens, 100, &mut indents);
