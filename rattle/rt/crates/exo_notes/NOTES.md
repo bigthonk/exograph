@@ -489,31 +489,34 @@ a part not ported yet. No goal is closed by weakening a contract.
      also holds eight offset arrays and four sorted orders. `decode (encode i) ≡ Ok i`
      needs two facts about `seal`: it accepts the parts of every index it made, and it
      derives the same arrays from them again. `seal` has no contract, and the `Index`
-     invariant records only the row counts (goal 1). Both facts need a model of all of
-     `seal`: each row rule, the used strings, the offsets and the insertion sorts. The
-     old proof has no part of that.
-   - **The code has another shape.** The copy had one function with a contract for each
-     row and each table, and its lemmas are about those. Here `encode` and `decode` are
-     each one function with a loop per table and no contract on the bytes, `at` is a bare
-     position, and a write's `time` is an `i64` and not its 64 bits. The lemmas about the
-     layout could be reused, but the code would have to be split up again and every loop
-     given a new invariant.
+     invariant records only the row counts (goal 1). Together they need a model of all
+     of `seal`: each row rule, the used strings, the offsets and the insertion sorts. The
+     invariant would have to carry that model for every `Index`. The old proof has no
+     part of it.
+   - **The code is not tied to a layout.** The old lemmas are about spec functions for
+     the bytes of each row and each table. A contract on one function per row and per
+     table tied the old code to them. Here `encode` and `decode` are each one function
+     with a loop per table and no contract on the bytes. The old lemmas could be reused,
+     but the code would have to be split up again and every loop given a new invariant.
+     A write's `time` is also an `i64` here, and `i64_bits` and `u64_bits`, which turn it
+     into its 64 bits and back, have no contract.
 
-   What is proved is the round trip of the integers and of the header (when its counts
-   give the body's length), that `encode_strings` writes the string section, and that
-   `Strings::from_parts` accepts the parts of every table and returns them (see What is
-   proved).
+   Three pieces that the codec uses are proved: a `u32` or a `u64` reads back as it was
+   written, a header reads back when its counts give the body's length, and
+   `Strings::from_parts` accepts the parts of every table and returns them. That the
+   counts `encode` writes give its body's length is not proved. Nor is anything about the
+   string bytes it writes, since it does not call `encode_strings`.
 
-   The rest is tested, on three indexes that the twin builds. One is empty, and the
-   other two have rows of every kind between them. For each file `b`,
-   `the_twins_indexes_are_read_alike` and `whole_indexes_round_trip_against_the_twin`
-   check that `decode(b)` is `Ok(i)` with the twin's strings and rows, that `encode(i)` is
-   `b`, byte for byte, and that `decode(encode(i))` is `Ok` with as many strings and
-   notes. Since `encode(i)` is `b`, that second decode reads the bytes that gave `i`.
+   The rest is tested, on three indexes that the twin builds. One is empty, and one has
+   all nine row types. For each file `b`, `the_twins_indexes_are_read_alike` and
+   `whole_indexes_round_trip_against_the_twin` check that `decode(b)` is `Ok(i)` with the
+   twin's strings and rows, that `encode(i)` is `b`, byte for byte, and that
+   `decode(encode(i))` is `Ok` with as many strings and notes. Since `encode(i)` is `b`,
+   that second decode reads the bytes that gave `i`.
    `the_ported_lookups_agree_with_the_twin` compares the lookups that read the derived
    arrays. An index that this crate's own `build` makes is checked to encode to the
-   twin's bytes and to have the twin's tables, but is not decoded again. These are fixed
-   cases: no test makes indexes at random.
+   twin's bytes and to have the twin's tables, but these tests do not decode it again.
+   These are fixed cases: no test here makes indexes at random.
 3. **The string section's decode of an encode.** `encode_strings` writes the section
    and a successful `decode_strings` returns a table whose section is the slice it
    read. The contract that decoding a freshly written section gives the same table is
