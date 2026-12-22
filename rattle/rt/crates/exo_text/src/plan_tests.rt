@@ -405,7 +405,7 @@ fn literal_plans_accept_every_text_that_contains_the_literal() {
 /// A random item of the syntax `regex_query` reads, and a text it matches under the
 /// reading of specs/Regex.antt (each construct matches at least what the engine's does).
 fn sample_item(rng: &mut Rng, depth: usize) -> (String, String) {
-    let alphabet: Vec<char> = "abcxyzXYZ_é語-".chars().collect();
+    let alphabet: Vec<char> = "abcskxyzXYZ_é語-".chars().collect();
     let kinds = if depth >= 3 { 7 } else { 9 };
     match rng.below(kinds) {
         0 | 1 | 2 => {
@@ -426,6 +426,9 @@ fn sample_item(rng: &mut Rng, depth: usize) -> (String, String) {
                 (r"\>", ""),
                 ("(?i)", ""),
                 ("(?-s)", ""),
+                ("(?U)", ""),
+                ("(?R)", ""),
+                ("(?u)", ""),
                 ("()", ""),
                 (r"\.", "."),
                 (r"\-", "-"),
@@ -434,6 +437,12 @@ fn sample_item(rng: &mut Rng, depth: usize) -> (String, String) {
                 (r"\(", "("),
                 (r"\t", "\t"),
                 (r"\n", "\n"),
+                (r"\r", "\r"),
+                (r"\a", "\u{7}"),
+                (r"\f", "\u{C}"),
+                (r"\v", "\u{B}"),
+                ("]", "]"),
+                ("}", "}"),
                 ("[a-c]", "b"),
                 ("[^x]", "q"),
                 ("[]a]", "]"),
@@ -442,7 +451,7 @@ fn sample_item(rng: &mut Rng, depth: usize) -> (String, String) {
             (item.to_string(), text.to_string())
         }
         6 => {
-            let (item, text) = *rng.pick(&[(r"\p{L}", "q"), (r"\P{L}", "7"), (r"\pL", "é"), (r"\w", "_")]);
+            let (item, text) = *rng.pick(&[(r"\p{L}", "q"), (r"\P{L}", "7"), (r"\pL", "é"), (r"\w", "_"), (r"\D", "x"), (r"\W", "-"), (r"\s", " "), (r"\S", "é")]);
             (item.to_string(), text.to_string())
         }
         _ => {
@@ -460,7 +469,7 @@ fn sample_concat(rng: &mut Rng, depth: usize) -> (String, String) {
     for _ in 0..1 + rng.below(4) {
         if rng.below(3) == 0 {
             // A run of literal characters, which the query keeps.
-            let alphabet: Vec<char> = "abcxyzXYZ_é語-".chars().collect();
+            let alphabet: Vec<char> = "abcskxyzXYZ_é語-".chars().collect();
             for _ in 0..3 + rng.below(3) {
                 let c = *rng.pick(&alphabet);
                 source.push(c);
@@ -480,6 +489,7 @@ fn sample_concat(rng: &mut Rng, depth: usize) -> (String, String) {
             ("{1,3}", 1, 3),
             ("{0,2}", 0, 2),
             ("{2,}", 2, 4),
+            ("{0,}", 0, 2),
             ("{0}", 0, 0),
             ("{0,0}", 0, 0),
             ("{2,5}", 2, 5),
@@ -527,8 +537,8 @@ fn sample_alternation(rng: &mut Rng, depth: usize) -> (String, String) {
 /// The texts are also run through the regex engine as exo_search configures it (case
 /// insensitive, `^` and `$` at line ends), on the built text and on texts not built from
 /// the reading (the built text with a character dropped or added, and random texts): wherever the
-/// engine finds a match, the plan accepts. That checks the reading against the engine,
-/// which specs/Regex.antt does not claim.
+/// engine finds a match, the plan accepts. That checks the plan against the engine end to
+/// end, which specs/Regex.antt does not claim.
 // Unconfined: the Rust-dialect `exo_regex::Regex`'s `Drop` is not marked confined.
 #[test]
 #[unconfined]
@@ -613,6 +623,8 @@ fn regex_plans_accept_every_text_that_contains_a_match() {
         let query = plan(&pattern(source, SearchMode::Regex));
         assert!(!query.is_all(), "{source:?}");
         assert!(query.accepts(text), "{source:?} in {text:?}");
+        let engine = exo_regex::Regex::with_config(source, &config);
+        assert!(engine.is_ok_and(|engine| engine.is_match(text)), "engine: {source:?} in {text:?}");
     }
 }
 

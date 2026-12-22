@@ -420,7 +420,8 @@ build checks.
    words found so far, and the start of the word being read as a UTF-8 boundary.
 
 A false `ensures` planted next to `accepts_at`, `and`, `or`, `limited`, `literal_folded`,
-`literal` and both clauses of `plan` fails, so those contracts are not vacuous. The differential test `folded_literals_and_words_agree` checks
+`literal` and the literal and words clauses of `plan` fails, so those contracts are not
+vacuous (the regex clause's plants are in "Regex mode" below). The differential test `folded_literals_and_words_agree` checks
 the new pieces, on strings with non-ASCII, whitespace and control characters:
 `literal_folded(fold_str(s))` equals `literal(s)` and the twin's, `fold_str` keeps the
 number of characters and folds each one as `fold_char` does, `query_words` equals a
@@ -460,15 +461,17 @@ written for this crate, and nothing ties it to what the matcher in `exo_regex` r
   whitespace in the pattern (`RegexBuilder::ignore_whitespace`, `Config::ignore_whitespace`);
   exo_search does not set it, and an in-pattern `(?x)` is rejected by the reader. What is not proved is that each construct's meaning in the
   engine, on the folded text, is inside its reading here; the list above is that argument,
-  made by hand. Under `(?i)` beyond ASCII it also rests on `fold_char` giving every
-  character the engine treats as equal (`ſ` and `s`, the Kelvin sign and `k`, …) one
-  key, which its upper-then-lower mapping is built for but which has no contract (see
-  "The fold beyond ASCII" above).
+  made by hand. When matching ignores case (the search's own flag, or `(?i)`), beyond
+  ASCII it also rests on `fold_char` giving every character the engine treats as equal
+  (`ſ` and `s`, the Kelvin sign and `k`, …) one key, which its upper-then-lower mapping,
+  with three pairs added by hand, is built for but which has no contract (see "The fold
+  beyond ASCII" above).
 - **The grammar.** `Reads cs r` (`AltFrom cs 0 (length cs) r`) is a grammar of the
   pattern's characters `cs`, as inductive families over positions (`Atom`, `CatFrom`,
   `AltFrom`, mutually, and `OpsFrom`, `Op`, `Class`, `Members`, `Escape`, `Braced`,
   `Opens`, `Flags`, `Name`), containing what the reader accepts (a little looser: a capture
-  name may hold any character beyond ASCII, which the reader rejects, giving `All`). The
+  name may hold any character beyond ASCII, where the reader takes only alphanumeric
+  ones, and groups may nest deeper than `MAX_DEPTH`; the reader gives `All` for both). The
   reader, and so the grammar, accepts some patterns the engine rejects, such as `(?)`,
   an empty name or `{3,1}`; the engine never matches those, so this costs nothing. A literal character `c` reads as
   `lit d` with `FoldChar c d`: `c < 128 → d ≡ fold_ascii c`. Beyond ASCII the fold is
@@ -509,9 +512,10 @@ characters at random, puts it between other text, and checks that the plan accep
 (3,000 patterns; more than 1,000 of the plans are not `All`). A few fixed cases check `ſ`
 and the Kelvin sign under `(?i)`. The same test also runs the regex engine (the
 Rust-dialect `exo_regex`, a test dependency, configured as exo_search configures it: case
-insensitive, `^` and `$` at line ends), which compares the reading with the engine where
-the proof does not: on the built text (the engine matches it for more than 95% of the
-patterns it compiles; the rest have assertions that the surrounding text breaks), and on
+insensitive, `^` and `$` at line ends), which checks the plan against the engine end to
+end, and so the reading only indirectly: on the built text (the engine matches it for
+more than 95% of the patterns it compiles; the rest have assertions that do not hold
+where they fall), and on
 texts not built from the reading (the built text with a character dropped or added, and
 random texts). Wherever the engine finds a match, the plan must accept; it does for
 several thousand such matches, some hundreds of them under plans that are not `All`.
@@ -703,8 +707,8 @@ only samples inputs.
 | Part | Lines (`wc -l`) |
 |---|---|
 | Code (`src/*.rt` but the tests), all plain Rattle | 4,916 |
-| Tests (`*_tests.rt`, `differential.rt`) | 4,433 |
-| Specs (`specs/*.antt`) | 2,048 (of which 277 are `specs/Regex.antt`, the regex reading, 250 `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, 257 `specs/Stack.antt`, the model of a stack of runs, and 106 `specs/Batch.antt`, the batch model) |
+| Tests (`*_tests.rt`, `differential.rt`) | 4,445 |
+| Specs (`specs/*.antt`) | 2,049 (of which 278 are `specs/Regex.antt`, the regex reading, 250 `specs/Order.antt`, `TrigramQuery`'s order, 579 `specs/Index.antt`, the completeness lemmas, 257 `specs/Stack.antt`, the model of a stack of runs, and 106 `specs/Batch.antt`, the batch model) |
 | Proofs (`proofs/*.antt`) | 8,648 (of which about 1,400 are the `parse_run` answers, 819 the planner's, in `proofs/Plan.antt`, 164 the index's, in `proofs/Index.antt`, 1,362 the byte level's, in `proofs/Store.antt`, 1,018 the batch model's, in `proofs/Batch.antt`, 224 `text_keys`'s, in `proofs/Keys.antt`, and 994 the regex reader's, in `proofs/Regex.antt`) |
 
 A full proved build of `exo_text_rt` and `exo_search_rt` took 3 min 18 s after the last

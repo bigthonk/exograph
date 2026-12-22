@@ -9,12 +9,13 @@
 -- matches one or more, any other (`*`, `?`, `{0,3}`, ...) zero or more, and flags change
 -- nothing. Each of these matches at least what the engine's construct matches, so a
 -- query implied by the reading is implied by the engine's matches too. That is argued
--- by hand, not proved, and under `(?i)` beyond ASCII it rests on `fold_char` (see NOTES.md,
+-- by hand, not proved. It assumes that the engine does not ignore whitespace in the pattern,
+-- and, where matching ignores case beyond ASCII, it rests on `fold_char` (see NOTES.md,
 -- "Regex mode").
 --
 -- Matching is over folded text: the expression's literal characters are the pattern's
--- folded as `FoldsChars` pins it (exactly on ASCII), and a match is the UTF-8 of
--- characters of the folded text.
+-- folded as `FoldsChars` pins it (exactly on ASCII), and a match is a run of bytes of the
+-- folded text (`gap` may even cut a character, which only makes the reading looser).
 
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
