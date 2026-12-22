@@ -1218,7 +1218,7 @@ fn the_waits_are_the_twins() {
 /// need longer.
 #[unconfined]
 #[partial]
-pub(crate) fn wait_for_lease(dir: &Path) {
+fn wait_for_lease(dir: &Path) {
     let started = std::time::Instant::now();
     while rt_lease(dir).is_none() {
         assert!(started.elapsed() < std::time::Duration::from_secs(20), "the lease is not given back");
@@ -1234,6 +1234,138 @@ fn wait_for_role(source: &crate::Source, f: &Fixture, role: &str) {
     while exo_cli_rt::ToolSet::role(&exo_cli_rt::ToolSource::open(source, &f.dir, &f.rt_config)) != role {
         assert!(started.elapsed() < std::time::Duration::from_secs(20), "never {role}");
         std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// What `exograph.toml` says when it changed after the program read `f`'s config: another
+/// repository in tiny's place, and text that is no config.
+#[unconfined]
+#[partial]
+fn changed_files(f: &Fixture) -> [String; 2] {
+    [config_text(f).replace("acme/tiny", "acme/other"), String::from("no toml")]
+}
+
+/// Which of tiny, absent and the changed file's repository a JSON text has as a string.
+#[unconfined]
+#[partial]
+fn named(text: &str) -> [bool; 3] {
+    [TINY, ABSENT, "example.test/acme/other"].map(|id| text.contains(&format!("\"{id}\"")))
+}
+
+/// Which repositories a native session's `status` lists when it is called with `config`.
+#[unconfined]
+#[partial]
+fn rt_status(set: &mut crate::source::Set, dir: &Path, config: &exo_config_rt::Config) -> [bool; 3] {
+    let mut given = exo_json_rt::Map::new();
+    given.insert("verbosity", exo_json_rt::Value::from("detailed"));
+    let id = exo_mcp_rt::RequestId::Number(1);
+    let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    let session = exo_cli_rt::SessionInfo { root_dir: dir, config };
+    match exo_cli_rt::ToolSet::call(set, "status", &given, None, &context, &session) {
+        Some(Ok(answer)) => named(&rt_json(&answer)),
+        Some(Err(e)) => panic!("status: {}", rt_err(&e)),
+        None => panic!("no status"),
+    }
+}
+
+/// The same of a session of the twin.
+#[unconfined]
+#[partial]
+fn twin_status(set: &mut exo_tools::Tools, dir: &Path, config: &exo_config::Config) -> [bool; 3] {
+    let mut given = exo_json::Map::new();
+    given.insert("verbosity", exo_json::Value::from("detailed"));
+    let id = exo_mcp::RequestId::Number(1);
+    let context = exo_mcp::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
+    let session = exo_cli::SessionInfo { root_dir: dir, config };
+    match exo_cli::ToolSet::call(set, "status", &given, None, &context, &session) {
+        Some(Ok(answer)) => named(&twin_json(&answer)),
+        Some(Err(e)) => panic!("the twin's status: {}", twin_err(&e)),
+        None => panic!("no status of the twin"),
+    }
+}
+
+/// A session runs on the config each call is handed, as the twin's does: not on the file
+/// on disk, nor on the config it was opened with, nor on an earlier call's.
+#[unconfined]
+#[partial]
+#[test]
+fn a_session_runs_on_the_config_a_call_is_handed() {
+    let tiny = [true, true, false];
+    let other = [false, true, true];
+    for i in 0..2usize {
+        let f = fixture(&format!("handed-call-{i}"), true);
+        let changed = changed_files(&f);
+        std::fs::write(f.dir.join("exograph.toml"), &changed[0]).unwrap();
+        let twin_other = exo_config::Config::load(&f.dir).unwrap();
+        let rt_other = exo_config_rt::Config::load(&f.dir).ok().unwrap();
+        std::fs::write(f.dir.join("exograph.toml"), &changed[i]).unwrap();
+        let ours = crate::Source::new();
+        let theirs = exo_tools::Source::new();
+
+        // Opened with the config of before the change.
+        let mut set = exo_cli_rt::ToolSource::open(&ours, &f.dir, &f.rt_config);
+        let mut twin_set = exo_cli::ToolSource::open(&theirs, &f.dir, &f.config);
+        assert_eq!(rt_status(&mut set, &f.dir, &f.rt_config), tiny);
+        assert_eq!(twin_status(&mut twin_set, &f.dir, &f.config), tiny);
+        assert_eq!(rt_status(&mut set, &f.dir, &rt_other), other);
+        assert_eq!(twin_status(&mut twin_set, &f.dir, &twin_other), other);
+
+        // Opened with another than it is called with.
+        let mut set = exo_cli_rt::ToolSource::open(&ours, &f.dir, &rt_other);
+        let mut twin_set = exo_cli::ToolSource::open(&theirs, &f.dir, &twin_other);
+        assert_eq!(rt_status(&mut set, &f.dir, &f.rt_config), tiny);
+        assert_eq!(twin_status(&mut twin_set, &f.dir, &f.config), tiny);
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
+}
+
+/// `sync` indexes the repositories of the config it is handed, as the twin's does,
+/// whatever `exograph.toml` says by then.
+#[unconfined]
+#[partial]
+#[test]
+fn a_sync_runs_on_the_config_it_is_handed() {
+    for i in 0..2usize {
+        let [a, b] = pair(&format!("handed-sync-{i}"));
+        for f in [&a, &b] {
+            std::fs::write(f.dir.join("exograph.toml"), &changed_files(f)[i]).unwrap();
+        }
+        let ours = rt_sync(&a, false, None);
+        assert_eq!(ours, twin_sync(&b, false, None));
+        assert_eq!(named(&ours), [true, true, false], "{ours}");
+        assert!(store::read_state(&a.dir, TINY).is_some());
+        for f in [&a, &b] {
+            let _ = std::fs::remove_dir_all(&f.dir);
+        }
+    }
+}
+
+/// A server indexes the repositories of the config it was started with, whatever
+/// `exograph.toml` says by then.
+#[unconfined]
+#[partial]
+#[test]
+fn a_server_runs_on_the_config_it_is_handed() {
+    for i in 0..2usize {
+        let mut f = fixture(&format!("handed-serve-{i}"), false);
+        // URLs this build cannot fetch from, so that nothing goes to the network.
+        let text = config_text(&f)
+            .replace("https://example.test/acme/absent.git", "../upstream/absent.git")
+            .replace("https://example.test/acme/tiny.git", "../upstream/tiny.git");
+        set_config(&mut f, &text);
+        std::fs::write(f.dir.join("exograph.toml"), &changed_files(&f)[i]).unwrap();
+        let source = crate::Source::new();
+        exo_cli_rt::ToolSource::start_serving(&source, &f.dir, &f.rt_config);
+        wait_for_role(&source, &f, "indexer");
+        let started = std::time::Instant::now();
+        while store::read_state(&f.dir, TINY).is_none() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "tiny was not indexed");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        exo_cli_rt::ToolSource::stop_serving(&source);
+        wait_for_lease(&f.dir);
+        assert!(!store::repo_dir(&f.dir, "example.test/acme/other").exists());
+        let _ = std::fs::remove_dir_all(&f.dir);
     }
 }
 

@@ -351,9 +351,7 @@ impl Pair {
             let given = crate::tools::Given {
                 root_dir: &root.dir,
                 config: &root.rt_config,
-                twin_config: &root.config,
                 caller: self.native_caller.as_ref(),
-                twin_caller: self.twin_caller.as_ref(),
                 client: None,
                 role: "reader",
             };

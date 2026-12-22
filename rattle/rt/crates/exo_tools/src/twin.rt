@@ -1,22 +1,9 @@
 #![dialect(Rust)]
 
-//! The twin's values and the native ones, both ways: what [`crate::source`] needs to
-//! hand a call from `exo_cli_rt`'s native seam to the Rust-dialect `exo_tools` and its
-//! answer back. Each conversion keeps the value: the same JSON (numbers as the same
-//! `u64`, `i64` or float, keys in the same order), the same caller (by the chain text
-//! both crates write and parse, the trust and the credential), and the same error
-//! code, message and members.
-//!
-//! Copied from `exo_cli_rt`'s `tools.rt`, which held them while its seam converted the
-//! twin's calls, so that the conversions live in this crate.
+//! The twin's values as native ones and a read set as the twin's, for the tests that
+//! compare the two.
 
-use exo_access::Caller;
 use exo_json::{Map, Value};
-use exo_mcp::ToolError;
-
-/// The message of a call whose caller could not be handed to the tools: the native
-/// chain the twin's parser refused. The call is refused rather than run without it.
-pub const CALLER_NOT_PASSED: &str = "the caller could not be handed to the tools";
 
 /// The `exo_json_rt` value for a twin value: the same JSON.
 #[unconfined]
@@ -63,77 +50,6 @@ pub fn map_to_rt(map: &Map) -> exo_json_rt::Map {
         out.insert(key, value_to_rt(value));
     }
     out
-}
-
-/// The twin's value for an `exo_json_rt` value: the same JSON.
-#[unconfined]
-#[partial]
-pub fn value_from_rt(value: &exo_json_rt::Value) -> Value {
-    match value {
-        exo_json_rt::Value::Null => Value::Null,
-        exo_json_rt::Value::Bool(b) => Value::Bool(*b),
-        exo_json_rt::Value::Number(number) => Value::Number(number_from_rt(number)),
-        exo_json_rt::Value::String(text) => Value::String(text.clone()),
-        exo_json_rt::Value::Array(items) => {
-            let mut out = Vec::new();
-            for item in items {
-                out.push(value_from_rt(item));
-            }
-            Value::Array(out)
-        }
-        exo_json_rt::Value::Object(map) => Value::Object(map_from_rt(map)),
-    }
-}
-
-#[unconfined]
-#[partial]
-fn number_from_rt(number: &exo_json_rt::Number) -> exo_json::Number {
-    if number.is_f64() {
-        match exo_json::Number::from_f64(number.as_f64()) {
-            Some(n) => n,
-            None => exo_json::Number::from_f64(0.0).unwrap(),
-        }
-    } else if let Some(n) = number.as_u64() {
-        exo_json::Value::from(n).as_number().unwrap().clone()
-    } else if let Some(n) = number.as_i64() {
-        exo_json::Value::from(n).as_number().unwrap().clone()
-    } else {
-        exo_json::Number::from_f64(0.0).unwrap()
-    }
-}
-
-#[unconfined]
-#[partial]
-pub fn map_from_rt(map: &exo_json_rt::Map) -> Map {
-    let mut out = Map::new();
-    for (key, value) in map.iter() {
-        out.insert(key, value_from_rt(value));
-    }
-    out
-}
-
-/// The twin's caller for an `exo_access_rt` caller: the same chain, trust and
-/// credential. `None` only if the twin's parser refused the chain the native crate
-/// wrote, which the two crates' differential tests say does not happen.
-#[unconfined]
-#[partial]
-pub fn caller_from_rt(caller: &exo_access_rt::Caller) -> Option<Caller> {
-    let chain = match exo_access::Chain::parse(&caller.chain.text()) {
-        Ok(chain) => chain,
-        Err(_) => return None,
-    };
-    let trust = match exo_access::IdentityTrust::parse(caller.trust.as_str()) {
-        Some(trust) => trust,
-        None => return None,
-    };
-    Some(Caller { chain, trust, credential: caller.credential.clone() })
-}
-
-/// The `exo_mcp_rt` error for a twin error: the same code, message and members.
-#[unconfined]
-#[partial]
-pub fn tool_error_to_rt(error: &ToolError) -> exo_mcp_rt::ToolError {
-    exo_mcp_rt::ToolError { code: error.code.clone(), message: error.message.clone(), extra: map_to_rt(&error.extra) }
 }
 
 /// The twin's read set for an `exo_write_rt` one: the same anchors, notes and counts,

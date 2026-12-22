@@ -29,13 +29,11 @@
 //! native dispatch ([`tools::run`], `tools.rt`): the tool's module under `tools/`, then
 //! the sort and cut ([`answer::finish`]), then the session's read set
 //! ([`readset::SessionReads`]), which records what was served after the cut. The
-//! arguments are read through [`call::Call`]. The ported tools answer natively, and
-//! the differential tests compare their answers with the twin's. The module of a tool
-//! not ported yet hands its call to the twin's module of the same name ([`tools::delegate`],
-//! converting with `twin.rt`), so for those a program runs the code the Rust binary
-//! runs; a tool ported to the native crates replaces its module's body. The shell and
-//! the tool modules are `#[unconfined]`, as the twin is; the stages above, the read
-//! set, the cut and the call's accessors are native.
+//! arguments are read through [`call::Call`]. Every tool, `sync` and the indexer
+//! (`indexing/`) are native, and the differential tests compare their answers with the
+//! twin's; the library names no Rust-dialect crate. The shell and the tool modules are
+//! `#[unconfined]`, as the twin is; the stages above (but for what a program's
+//! [`Executor`] does), the read set, the cut and the call's accessors are not.
 
 #![targets("x86_64-linux")]
 #![total]
@@ -57,7 +55,6 @@ pub mod schema;
 pub mod shared;
 pub mod source;
 pub mod tools;
-pub mod twin;
 
 pub use source::Source;
 
@@ -65,6 +62,8 @@ pub use source::Source;
 mod tests;
 #[cfg(test)]
 mod differential;
+#[cfg(test)]
+mod twin;
 
 use crate::doc::{Doc, MAX_DEPTH, Node};
 use crate::error::ToolError;

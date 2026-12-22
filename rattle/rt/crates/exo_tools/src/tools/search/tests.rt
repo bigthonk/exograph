@@ -253,9 +253,7 @@ fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, rep
                 let given = crate::tools::Given {
                     root_dir: &f.dir,
                     config: &f.rt_config,
-                    twin_config: &f.config,
                     caller: native_caller.as_ref(),
-                    twin_caller: twin_caller.as_ref(),
                     client: None,
                     role: "reader",
                 };

@@ -1124,9 +1124,9 @@ fn an_executor_error_prints_as_exo_mcp_prints_it() {
 }
 
 /// The tools behind `exo_cli_rt`'s seam (`crate::Source`, the IO shell in
-/// `source.rt`) answer every call of the corpus that the twin's validation accepts as
-/// the twin's `Tools::run` answers it, with no caller, a local one and a credential's:
-/// the call is converted to the twin's values and back without a change.
+/// `source.rt`) answer every call of the corpus that the twin's validation accepts, but
+/// for `note_append`'s (`a_session_carries_its_writes_and_reads_as_the_twin`), as
+/// the twin's `Tools::run` answers it, with no caller, a local one and a credential's.
 #[unconfined]
 #[partial]
 #[test]
@@ -1139,7 +1139,7 @@ fn the_source_answers_through_the_native_seam_as_the_twin() {
     let mut ours = exo_cli_rt::ToolSource::open(&source, &dir, &native_config);
     let mut twin_tools = exo_tools::Tools::new();
     // A local caller, and a credential's two-step chain, each built on both sides by
-    // hand, so that the seam's own conversion is what is tested.
+    // hand.
     let twin_callers = [
         exo_access::Caller::local(exo_access::Chain::parse("person:blake").unwrap()),
         exo_access::Caller {
@@ -1200,106 +1200,14 @@ fn the_source_answers_through_the_native_seam_as_the_twin() {
     assert!(compared > 100, "{compared}");
 }
 
-/// A session whose `exograph.toml` changed between the native read and the shell's own
-/// read does not run on either: every call is `internal` with why. Its role is still
-/// the indexer while a server runs, else a reader. `sync` and the server are native
-/// and run on the config they are handed.
+/// `twin.rt` gives the same JSON for a twin value of every kind.
 #[unconfined]
 #[partial]
 #[test]
-fn a_config_that_changed_while_opening_is_not_used() {
-    let dir = root("changed");
-    // URLs this build cannot fetch from, so that the server's first pass asks no network.
-    let config = CONFIG.replace("https://example.test/", "../upstream/");
-    std::fs::write(dir.join("exograph.toml"), &config).unwrap();
-    let native_config = exo_config_rt::Config::load(&dir).ok().unwrap();
-    assert!(crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
-    std::fs::write(dir.join("exograph.toml"), config.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
-    assert!(!crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
-    std::fs::write(dir.join("exograph.toml"), config.replace("refs = [\"HEAD\", \"feature\"]", "refs = [\"HEAD\"]")).unwrap();
-    assert!(!crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
-    // An agent: the same file is the same, and a ceiling that changed is not.
-    let with_agent = format!("{config}\n[agents.bot]\nowner = \"person:alex\"\nceiling = [\"org\", \"person\"]\n");
-    std::fs::write(dir.join("exograph.toml"), &with_agent).unwrap();
-    let agent_config = exo_config_rt::Config::load(&dir).ok().unwrap();
-    assert_eq!(agent_config.agents.len(), 1);
-    assert!(crate::source::same_config(&agent_config, &exo_config::Config::load(&dir).unwrap()));
-    std::fs::write(dir.join("exograph.toml"), with_agent.replace("[\"org\", \"person\"]", "[\"org\"]")).unwrap();
-    assert!(!crate::source::same_config(&agent_config, &exo_config::Config::load(&dir).unwrap()));
-    // While a server runs, a session whose read fails is still the server's: it has
-    // the indexer's role.
-    std::fs::write(dir.join("exograph.toml"), &config).unwrap();
-    let source = crate::Source::new();
-    exo_cli_rt::ToolSource::start_serving(&source, &dir, &native_config);
-    std::fs::write(dir.join("exograph.toml"), config.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
-    let serving_role = exo_cli_rt::ToolSet::role(&exo_cli_rt::ToolSource::open(&source, &dir, &native_config));
-    exo_cli_rt::ToolSource::stop_serving(&source);
-    assert_eq!(serving_role, "indexer");
-
-    let mut set = exo_cli_rt::ToolSource::open(&source, &dir, &native_config);
-    let given = exo_json_rt::Map::new();
-    let id = exo_mcp_rt::RequestId::Number(1);
-    let context = exo_mcp_rt::CallContext { given: &given, client: None, protocol_version: None, request_id: &id };
-    let session = exo_cli_rt::SessionInfo { root_dir: &dir, config: &native_config };
-    match exo_cli_rt::ToolSet::call(&mut set, "status", &given, None, &context, &session) {
-        Some(Err(e)) => {
-            assert_eq!(e.code, "internal");
-            assert_eq!(e.message, format!("config: {}", crate::source::CONFIG_CHANGED));
-        }
-        _ => panic!("a changed config was used"),
-    }
-    assert_eq!(exo_cli_rt::ToolSet::role(&set), "reader");
-    crate::indexing::tests::wait_for_lease(&dir);
-    match exo_cli_rt::ToolSource::sync(&source, &dir, &native_config, false, None) {
-        Some(Ok(_)) => {}
-        _ => panic!("sync did not run on the config it was handed"),
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// `twin.rt`'s conversions keep every field: callers with and without a credential
-/// (built on both sides by hand), an error with members, and JSON of every kind,
-/// both ways.
-#[unconfined]
-#[partial]
-#[test]
-fn the_twin_conversions_keep_every_field() {
-    for (chain, local, credential) in [
-        ("person:blake", true, None),
-        ("person:alex > agent:bot", false, Some("cred-1".to_string())),
-        ("person:alex", false, None),
-    ] {
-        let native = exo_access_rt::Caller {
-            chain: exo_access_rt::Chain::parse(chain).ok().unwrap(),
-            trust: if local { exo_access_rt::IdentityTrust::Local } else { exo_access_rt::IdentityTrust::Credential },
-            credential: credential.clone(),
-        };
-        let twin = exo_access::Caller {
-            chain: exo_access::Chain::parse(chain).unwrap(),
-            trust: if local { exo_access::IdentityTrust::Local } else { exo_access::IdentityTrust::Credential },
-            credential,
-        };
-        assert_eq!(crate::twin::caller_from_rt(&native), Some(twin));
-    }
-    let error = exo_mcp::ToolError::invalid("path", "no such path")
-        .with("candidates", exo_json::parse("[\"a\",1,-2,2.5,null,{\"k\":true}]").unwrap());
-    let native = crate::twin::tool_error_to_rt(&error);
-    assert_eq!((native.code.as_str(), native.message.as_str()), ("invalid_argument", "path: no such path"));
-    assert_eq!(exo_json_rt::to_string(&native.to_json()), exo_json::to_string(&error.to_json()));
+fn the_twins_values_convert_to_the_same_json() {
     let text = "{\"z\":1,\"a\":[18446744073709551615,-9223372036854775808,0.5,1e300,\"\\u00e9\",null,true],\"m\":{}}";
     let value = exo_json::parse(text).unwrap();
-    let native = crate::twin::value_to_rt(&value);
-    assert_eq!(exo_json_rt::to_string(&native), exo_json::to_string(&value));
-    // `exo_json::Map`'s equality ignores key order, so the printed text is compared too.
-    let back = crate::twin::value_from_rt(&native);
-    assert_eq!(back, value);
-    // The printer keeps insertion order (`z` before `a`), so equal texts mean equal order.
-    assert!(exo_json::to_string(&value).starts_with("{\"z\":1,\"a\":"));
-    assert_eq!(exo_json::to_string(&back), exo_json::to_string(&value));
-    let Value::Object(map) = &value else { panic!("not an object") };
-    let map_back = crate::twin::map_from_rt(&crate::twin::map_to_rt(map));
-    assert_eq!(&map_back, map);
-    assert_eq!(exo_json::to_string(&Value::Object(map_back)), exo_json::to_string(&value));
+    assert_eq!(exo_json_rt::to_string(&crate::twin::value_to_rt(&value)), exo_json::to_string(&value));
 }
 
 /// Answers with locations at every granularity, and near misses: extra keys, ids that

@@ -18,9 +18,7 @@ rattle_library(
         "@rattle//library/std",
         # The end of lib.rt: exo_json_rt values to and from the arena, exo_mcp_rt's
         # error type at the executor seam, and exo_hash_rt for the digests of a
-        # cursor's scope. All plain and total, so that code is too; the executor that
-        # reads the index is the only part left in the Rust dialect, and its impl lives
-        # with whoever plugs it in.
+        # cursor's scope. All plain and total, so that code is too.
         "//rt/crates/exo_hash:exo_hash_rt",
         "//rt/crates/exo_json:exo_json_rt",
         "//rt/crates/exo_mcp:exo_mcp_rt",
@@ -57,32 +55,23 @@ rattle_library(
         "//rt/crates/exo_syntax:exo_syntax_rt",
         "//rt/crates/exo_text:exo_text_rt",
         "//rt/crates/exo_trust:exo_trust_rt",
-        # ... and what is still Rust-dialect, the tools not ported yet (those whose
-        # module calls tools::delegate): exo_tools, exo_config and exo_access for the config it runs on,
-        # exo_json and exo_mcp for the values and errors src/twin.rt converts, and
-        # exo_write for the read set and the write-log state the twin's tools take
-        # (src/tools.rt).
-        "//rust/crates/exo_access",
-        "//rust/crates/exo_config",
-        "//rust/crates/exo_json",
-        "//rust/crates/exo_mcp",
-        "//rust/crates/exo_tools",
-        "//rust/crates/exo_write",
     ],
-    # Crates only the tests name, beside the dialect deps above: the tests
-    # (src/tests.rt, src/differential.rt, src/shared/tests.rt, src/indexing/tests.rt)
-    # also use exo_cli, exo_git, exo_history, exo_notes, exo_search, exo_smart and
-    # exo_text.
-    # The other twins they compare with (exo_tools, exo_mcp's validation, exo_config,
-    # exo_json values and exo_mcp errors) are deps already.
+    # The Rust-dialect twins, for the tests only: exo_tools, which every tool, `sync` and
+    # the dispatch are compared with, and the crates its values and roots are made of.
     test_deps = [
+        "//rust/crates/exo_access",
         "//rust/crates/exo_cli",
+        "//rust/crates/exo_config",
         "//rust/crates/exo_git",
         "//rust/crates/exo_history",
+        "//rust/crates/exo_json",
+        "//rust/crates/exo_mcp",
         "//rust/crates/exo_notes",
         "//rust/crates/exo_search",
         "//rust/crates/exo_smart",
         "//rust/crates/exo_text",
+        "//rust/crates/exo_tools",
+        "//rust/crates/exo_write",
     ],
     visibility = ["//visibility:public"],
 )

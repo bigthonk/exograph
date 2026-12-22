@@ -6,17 +6,7 @@
 //! [`run`] picks the tool's module, then [`crate::answer::finish`] sorts and cuts the
 //! answer, then the session's read set ([`crate::readset`]) takes what was served after
 //! the cut. Each tool module has a `run(ctx, call)` over the native [`Ctx`] and
-//! [`Call`]. A ported tool answers natively; the module of one that is not hands the call
-//! to the twin's module of the same name through [`delegate`], which is the only place
-//! the twin's per-call state is put together.
-//!
-//! A session keeps two copies of the per-session state the tools read: the native one
-//! ([`State`]'s views, notes, drift cache and write-log state, over the helpers in
-//! [`crate::shared`]) for the tools that are ported, and the twin's ([`Twin`]) for the
-//! tools that still delegate. [`Twin`] goes once the last tool that reads it is native.
-//! The read set, the session id, its start and its write count are native and shared.
-//!
-//! Dialect only because of the twin: `#[unconfined]` and `#[partial]` throughout.
+//! [`Call`]. [`State`] is what a session keeps between calls.
 
 pub mod history;
 pub mod links;
@@ -37,36 +27,6 @@ use crate::readset::SessionReads;
 use crate::shared::drift::{DriftCache, DriftEngine};
 use crate::shared::notes::NotesState;
 use crate::shared::store::{RepoView, Views};
-use crate::twin::{map_from_rt, read_set_from_rt, tool_error_to_rt, value_to_rt};
-
-/// The twin's state of a session: what its tools keep between calls.
-pub struct Twin {
-    views: exo_tools::store::Views,
-    notes: exo_tools::notes::NotesState,
-    drift: exo_tools::drift::DriftCache,
-    /// Read by no delegating tool since `note_append` is native; the twin's `Ctx` still
-    /// takes one.
-    root_state: exo_write::store::RootState,
-}
-
-impl Twin {
-    #[unconfined]
-    #[partial]
-    pub fn new() -> Twin {
-        Twin {
-            views: exo_tools::store::Views::new(),
-            notes: exo_tools::notes::NotesState::new(),
-            drift: exo_tools::drift::DriftCache::new(),
-            root_state: exo_write::store::RootState::new(),
-        }
-    }
-}
-
-impl Drop for Twin {
-    #[unconfined]
-    #[partial]
-    fn drop(&mut self);
-}
 
 /// What a session keeps between calls.
 pub struct State {
@@ -86,8 +46,6 @@ pub struct State {
     pub drift: DriftCache,
     /// The write log's state for `note_append`.
     pub root_state: exo_write_rt::store::RootState,
-    /// The twin's copy of the four above, for the tools that delegate.
-    pub twin: Twin,
 }
 
 impl State {
@@ -104,7 +62,6 @@ impl State {
             notes: NotesState::new(),
             drift: DriftCache::new(),
             root_state: exo_write_rt::store::RootState::new(),
-            twin: Twin::new(),
         }
     }
 }
@@ -162,11 +119,6 @@ pub struct Ctx<'a> {
     pub notes: &'a mut NotesState,
     pub drift: &'a mut DriftCache,
     pub root_state: &'a exo_write_rt::store::RootState,
-    /// The twin's state and its copies of the config and the caller, for the tools
-    /// that still hand their call to the twin.
-    pub twin: &'a mut Twin,
-    pub twin_config: &'a exo_config::Config,
-    pub twin_caller: Option<&'a exo_access::Caller>,
 }
 
 impl<'a> Ctx<'a> {
@@ -231,14 +183,12 @@ impl<'a> Ctx<'a> {
     }
 }
 
-/// What [`run`] needs of a call besides the session's state: the root, the config in
-/// both crates' values, the caller in both, the client and the role.
+/// What [`run`] needs of a call besides the session's state: the root, the config,
+/// the caller, the client and the role.
 pub struct Given<'a> {
     pub root_dir: &'a Path,
     pub config: &'a exo_config_rt::Config,
-    pub twin_config: &'a exo_config::Config,
     pub caller: Option<&'a exo_access_rt::Caller>,
-    pub twin_caller: Option<&'a exo_access::Caller>,
     pub client: Option<String>,
     pub role: &'static str,
 }
@@ -264,9 +214,6 @@ pub fn run(state: &mut State, given: Given<'_>, call: &Call<'_>) -> Option<Resul
             notes: &mut state.notes,
             drift: &mut state.drift,
             root_state: &state.root_state,
-            twin: &mut state.twin,
-            twin_config: given.twin_config,
-            twin_caller: given.twin_caller,
         };
         match call.tool {
             "status" => status::run(&mut ctx, call),
@@ -290,45 +237,4 @@ pub fn run(state: &mut State, given: Given<'_>, call: &Call<'_>) -> Option<Resul
     }
     state.reads.record(call.tool, &answer);
     Some(Ok(answer))
-}
-
-/// Hands a call to the twin's module of the tool: the twin's context, made of `ctx`
-/// and the twin's state, and the call, converted, then the answer or the error back.
-/// The twin's answer is neither sorted nor cut here; [`run`] does that.
-#[unconfined]
-#[partial]
-pub fn delegate(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    let args = map_from_rt(call.args);
-    let given = map_from_rt(call.given);
-    let twin_call = exo_tools::call::Call { tool: call.tool, args: &args, given: &given };
-    let mut reads = exo_tools::readset::SessionReads::new();
-    reads.read_set = read_set_from_rt(&ctx.reads.read_set);
-    let mut twin = exo_tools::Ctx {
-        root_dir: ctx.root_dir,
-        config: ctx.twin_config,
-        caller: ctx.twin_caller,
-        client: ctx.client.clone(),
-        role: ctx.role,
-        views: &mut ctx.twin.views,
-        notes: &mut ctx.twin.notes,
-        drift: &mut ctx.twin.drift,
-        reads: &reads,
-        session: ctx.session,
-        session_started: ctx.session_started,
-        writes: &mut *ctx.writes,
-        root_state: &ctx.twin.root_state,
-    };
-    let result = match call.tool {
-        "read" => exo_tools::read::run(&mut twin, &twin_call),
-        "symbol" => exo_tools::symbol::run(&mut twin, &twin_call),
-        "map" => exo_tools::map::run(&mut twin, &twin_call),
-        "history" => exo_tools::history::run(&mut twin, &twin_call),
-        "links" => exo_tools::links::run(&mut twin, &twin_call),
-        "search" => exo_tools::search::run(&mut twin, &twin_call),
-        _ => return Err(ToolError::new("internal", "no twin tool has this name")),
-    };
-    match result {
-        Ok(answer) => Ok(value_to_rt(&answer)),
-        Err(e) => Err(tool_error_to_rt(&e)),
-    }
 }

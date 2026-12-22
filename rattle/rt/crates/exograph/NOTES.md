@@ -22,8 +22,8 @@ as the twin hands them to `exo_cli` with `exo_tools`.
 
 The crate names no Rust-dialect crate. `exo_cli_rt`'s tool seam is written in the
 native types (`exo_json_rt`, `exo_access_rt`, `exo_config_rt`, `exo_mcp_rt`), and
-`exo_tools_rt::Source` implements it; the tools under it are still the dialect
-`exo_tools`, which `exo_tools_rt` keeps as its IO shell (`exo_tools_rt/src/source.rt`).
+`exo_tools_rt::Source` implements it with the native tools. No crate the program links
+is a Rust-dialect twin.
 The dialect `exo_cli`, `exo_config` and `exo_tools` are `test_deps`: the tests' twin is
 the Rust binary's `main`, `exo_cli::run_main` with `exo_tools::Source`.
 
@@ -157,7 +157,7 @@ twin is a binary, which no test can link, so the in-process differential tests c
 No goal is open. What the contracts leave unsaid:
 
 - **The commands.** `init`, `serve`, `sync`, `call` and `credential ...` run in
-  `exo_cli_rt` and `exo_tools_rt::Source`, over the dialect `exo_tools`.
+  `exo_cli_rt` and `exo_tools_rt::Source`.
   `exo_cli_rt`'s `run_main` is unconfined (it does the process's IO; its library names
   no Rust-dialect crate) and has no contract on what it prints, though the messages and
   JSON it builds equal specs in `exo_cli_rt`; `Source` and the tools under it have
@@ -187,5 +187,3 @@ No goal is open. What the contracts leave unsaid:
 - Code that does IO is unconfined, so nothing that runs a command can be `#[total]`:
   `exo_cli_rt::run_main` is unconfined, and so are `shell.rt` and `main.rt`, which call
   it.
-- The tools are still the dialect `exo_tools`, behind `exo_tools_rt::Source`, which
-  reads the config a second time with `exo_config` (`exo_tools_rt`'s NOTES.md).

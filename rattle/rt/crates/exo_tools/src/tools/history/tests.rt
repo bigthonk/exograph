@@ -312,9 +312,7 @@ impl<'a> Pair<'a> {
             let env = crate::tools::Given {
                 root_dir: &self.f.dir,
                 config: &self.f.rt_config,
-                twin_config: &self.f.config,
                 caller: self.native_caller.as_ref(),
-                twin_caller: self.twin_caller.as_ref(),
                 client: None,
                 role: "reader",
             };
