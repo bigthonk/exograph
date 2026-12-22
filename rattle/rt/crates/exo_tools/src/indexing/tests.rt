@@ -207,6 +207,10 @@ fn age(f: &Fixture) {
             if words.len() > 2 && (words[0] == "head" || words[0] == "ref" || words[0] == "error") {
                 words[1] = "1000";
             }
+            // When a remote ref was first seen ahead.
+            if words.len() > 2 && words[0] == "ref" && words[2] != "-" {
+                words[2] = "2000";
+            }
             out.push_str(&words.join(" "));
             out.push('\n');
         }
@@ -675,6 +679,12 @@ fn a_poll_asks_records_and_decides_as_the_twin() {
         let (ours, theirs) = polls(&roots, &[], answer);
         same(&mut report, file, what, &ours, &theirs);
         same_tree(&mut report, file, what, "index", &roots[0].dir, &roots[1].dir, started);
+        if i == 3 {
+            let seen = crate::tools::status::remote::read(&roots[0].dir, TINY);
+            let main = seen.find("refs/heads/main").unwrap();
+            assert_eq!(main.behind_since, Some(2000), "the time main was first seen ahead is not kept");
+            assert!(main.checked_at >= started);
+        }
     }
     let level = Ok(Some((refs(&main, Some(&feature)), on_main.clone())));
     let (ours, theirs) = polls(&roots, &[TINY.to_string()], &level);
