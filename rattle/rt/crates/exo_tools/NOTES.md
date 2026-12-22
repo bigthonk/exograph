@@ -1203,3 +1203,68 @@ Not reached by a test: a call that starts over because the index moved while it 
 (the three attempts, and `detailed_page` finding another list). `exhaustive` is always
 false on a real graph, on both sides, since it takes an edge of tier 1 and the linker
 gives tiers 2 to 4.
+
+## G4b: links
+
+`links` runs natively. `src/tools/links.rt` (Rust dialect) only builds `run::Env` from
+`Ctx`; the rest is plain Rattle in `src/tools/links/`, one file per part of the twin's
+`links.rs`. `tools::delegate` keeps its `links` arm, which nothing reaches now; the PR
+that drops the twin's state removes it.
+
+- `request.rt`: the call read once (`Request`), with the twin's checks, order and
+  messages. The twin's set of kind names is a struct of six flags.
+- `walk.rt`: the walk (`depth` hops, breadth first), what tells two edges apart
+  (`Identity`), and the answer's order (`SortKey`, with the `Debug` text of the
+  reference's `LinkEnd` as the last resort). The edges at a note or at code come from
+  `exo_notes_gate_rt::links`, one subject and one hop at a time, through the gate.
+- `repos.rt`: the edges between repositories (`exo_code_rt::derive_xedges`, kept in the
+  session's `Views` until a default head moves), and the consumer's line that states
+  one, read from its mirror.
+- `run.rt`: the order of the twin's `links::run`, the heads and the vault digest a
+  cursor is bound to, the groups, the page and the JSON.
+
+Everything is total but what reads the disk, git or the drift engine, which is
+`#[unconfined]` and `#[partial]`: `links::run`, `run::run`, `run::indexed_heads`,
+`run::groups_by_drift`, `run::edges_json`, `walk::run`, `walk::vault_edges`,
+`repos::repository_edges`, `SourceReader::line` and `repos::read_file`. What an edge
+adds to the walk, the sorts, the groups, the digest and the JSON are total.
+
+Text is bytes, as the gate gives it; bytes sort as the twin's strings do. The digest
+takes a note's checksum from its location (`sha256:` and hex), since the gate shows no
+row; the digest is of the same bytes as the twin's.
+
+### Tests
+
+`src/tools/links/tests.rt` runs each call through the native dispatch (`tools::run`) and
+the twin's `Tools::run`; the answers or errors must print alike, a cursor is followed on
+both sides, and the two sessions' read sets must be equal at the end. The root has four
+configured repositories, one without a mirror, whose manifests, routes and protos name
+each other in a circle, and notes in four vaults, one closed to the caller. The notes
+hold anchors of every drift state and basis with whole, abbreviated and unknown commits,
+several on one line; relations, wiki links and pointers to lines; and a write whose
+read-set names a note deleted since. A file and a note have quotes and `é` in their
+paths, for the `Debug` text.
+
+- **`links_of_code_answer_as_the_twin`** and **`links_of_notes_answer_as_the_twin`**.
+  Every subject (each repository, files, directories, symbols; each note by path, by
+  title and by each of its lines, an ambiguous title, a closed note, none) with 12
+  shapes of `direction`, `kind`, `depth`, `group_by`, `limit` and `verbosity`, and code
+  with 9 more that name the repository kinds. The tests assert that every kind of edge,
+  every drift state and basis, every resolver and hops 3 and 4 were among the answers.
+- **`links_answer_other_callers_as_the_twin`**. A caller who reads other vaults, one the
+  organisation does not know, and none.
+- **`links_answer_without_an_index_as_the_twin`**. A root never synced; a mirror that
+  goes away before and after the session derived the edges; an index without its graph.
+- **`a_session_of_links_follows_the_root_as_the_twin`**. Cursors and derived edges over
+  a changed note, a changed closed note (which expires nothing) and a head that moved;
+  a cursor of another call.
+- **`links_refuse_as_the_twin`**. Arguments the schema would refuse, given to the tool
+  as they are, its own refusals, and cut cursors.
+- **`links_at_the_caps_answer_as_the_twin`**. A note of 460 edges in pages of 200, a
+  detailed page cut to the contract's size, and a text limit at and one byte under the
+  size of a file that states an edge.
+
+### Open
+
+- The walk, the order and the groups have no functional contract against a
+  specification; they are total and tested against the twin.

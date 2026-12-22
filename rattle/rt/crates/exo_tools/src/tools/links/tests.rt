@@ -1,0 +1,992 @@
+#![dialect(Rust)]
+
+//! The native `links` against the twin's, call by call: calls through the native
+//! dispatch (`tools::run`) and through the twin's `Tools::run`, on one root with four
+//! repositories that name each other and four vaults of notes. Each answer, cursor
+//! included, or each error must print alike, and every cursor is followed on both
+//! sides.
+
+use std::path::{Path, PathBuf};
+
+use exo_json::{Map, Value};
+
+use crate::tests::{rt_map, twin_error, twin_value};
+
+const CONFIG: &str = r#"schema       = 2
+organisation = "alex"
+
+[[repo]]
+url = "https://example.test/acme/tiny.git"
+id  = "example.test/acme/tiny"
+refs = ["HEAD", "feature"]
+
+[[repo]]
+url = "https://example.test/acme/absent.git"
+id  = "example.test/acme/absent"
+
+[[repo]]
+url = "https://example.test/acme/core.git"
+id  = "example.test/acme/core"
+
+[[repo]]
+url = "https://example.test/acme/app.git"
+id  = "example.test/acme/app"
+
+[people.alex]
+
+[people.blake]
+
+[agents.claude-code]
+kind  = "ai"
+owner = "person:alex"
+"#;
+
+const TINY: &str = "example.test/acme/tiny";
+const APP: &str = "example.test/acme/app";
+const CORE: &str = "example.test/acme/core";
+const ABSENT: &str = "example.test/acme/absent";
+const ALEX: &str = "Alex Example <alex@example.test>";
+
+const LIB_V1: &str = "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n";
+const LIB_V2: &str =
+    "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn twice(a: i32) -> i32 {\n    add(a, a)\n}\n";
+const TINY_CARGO: &str = "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore-lib = \"1\"\n";
+const TINY_SERVER: &str = "@app.get(\"/v1/items/{id}\")\ndef item(id):\n    pass\n\n\n@app.get(\"/v1/items/{id}/parts\")\ndef parts(id):\n    pass\n";
+const TINY_PROTO: &str = "syntax = \"proto3\";\npackage acme.items;\n\nmessage Item {\n  string id = 1;\n}\n\nservice Items {\n  rpc Get(Item) returns (Item);\n  rpc List(Item) returns (Item);\n}\n";
+const APP_CARGO: &str = "[package]\nname = \"app\"\n\n[dependencies]\ntiny = \"0.1\"\ncore_lib = \"1\"\n";
+const APP_ODD_CARGO: &str = "[package]\nname = \"odd\"\n\n[dependencies]\ntiny = \"0.1\"\n";
+const APP_CLIENT: &str = "import requests\n\n\ndef load():\n    return requests.get(\"http://tiny.test/v1/items/7\")\r\n\n\ndef parts():\n    return requests.get(\"http://tiny.test/v1/items/7/parts\")";
+const APP_CALLS: &str = "import requests\n\n\ndef get(channel):\n    return requests.post(\"/acme.items.Items/Get\")\n";
+const APP_PROTO: &str = "syntax = \"proto3\";\npackage acme.app;\n\nimport \"items/items.proto\";\n\nmessage Cart {\n  string id = 1;\n}\n";
+const CORE_CARGO: &str = "[package]\nname = \"core-lib\"\nversion = \"1.0.0\"\n\n[dependencies]\napp = \"0.1\"\n";
+
+// ---------------------------------------------------------------------------
+// The fixture
+// ---------------------------------------------------------------------------
+
+#[unconfined]
+#[partial]
+fn adler32(bytes: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for byte in bytes {
+        a = (a + u32::from(*byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+/// A zlib stream of one stored block: valid, and needs no compressor.
+#[unconfined]
+#[partial]
+fn zlib_stored(bytes: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01, 1];
+    let len = u16::try_from(bytes.len()).unwrap();
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(bytes);
+    out.extend_from_slice(&adler32(bytes).to_be_bytes());
+    out
+}
+
+/// A bare repository being written.
+struct Bare {
+    dir: PathBuf,
+    clock: i64,
+}
+
+impl Bare {
+    #[unconfined]
+    #[partial]
+    fn create(root: &Path, id: &str) -> Bare {
+        let dir = root.join("mirrors").join(format!("{id}.git"));
+        std::fs::create_dir_all(dir.join("objects")).unwrap();
+        std::fs::create_dir_all(dir.join("refs/heads")).unwrap();
+        std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(dir.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n").unwrap();
+        Bare { dir, clock: 1_700_000_000 }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn object(&self, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
+        let oid = exo_git::hash_object(kind, body);
+        let mut data = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+        data.extend_from_slice(body);
+        let hex = oid.to_hex();
+        let dir = self.dir.join("objects").join(&hex[..2]);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(&hex[2..]), zlib_stored(&data)).unwrap();
+        oid
+    }
+
+    /// A tree of the files given as `(path, content)`; directories are made as needed.
+    #[unconfined]
+    #[partial]
+    fn tree(&self, files: &[(String, String)]) -> exo_git::Oid {
+        let mut names: Vec<String> = Vec::new();
+        for file in files {
+            let first = file.0.split('/').next().unwrap().to_string();
+            if !names.contains(&first) {
+                names.push(first);
+            }
+        }
+        // Git's order: a directory sorts as if its name ended in '/'.
+        let mut entries: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        for name in names.iter() {
+            let below_of = format!("{name}/");
+            let mut below: Vec<(String, String)> = Vec::new();
+            let mut blob: Option<exo_git::Oid> = None;
+            for file in files {
+                if file.0 == *name {
+                    blob = Some(self.object(exo_git::Kind::Blob, file.1.as_bytes()));
+                } else if let Some(rest) = file.0.strip_prefix(below_of.as_str()) {
+                    below.push((rest.to_string(), file.1.clone()));
+                }
+            }
+            let mut entry: Vec<u8> = Vec::new();
+            match blob {
+                Some(oid) => {
+                    entry.extend_from_slice(b"100644 ");
+                    entry.extend_from_slice(name.as_bytes());
+                    entry.push(0);
+                    entry.extend_from_slice(oid.as_bytes());
+                    entries.push((name.as_bytes().to_vec(), entry));
+                }
+                None => {
+                    entry.extend_from_slice(b"40000 ");
+                    entry.extend_from_slice(name.as_bytes());
+                    entry.push(0);
+                    entry.extend_from_slice(self.tree(&below).as_bytes());
+                    entries.push((below_of.as_bytes().to_vec(), entry));
+                }
+            }
+        }
+        entries.sort();
+        let mut body: Vec<u8> = Vec::new();
+        for entry in entries.iter() {
+            body.extend_from_slice(&entry.1);
+        }
+        self.object(exo_git::Kind::Tree, &body)
+    }
+
+    /// A commit of `files` on `parents`, a minute after the last one, that `name` then
+    /// points at.
+    #[unconfined]
+    #[partial]
+    fn commit(&mut self, files: &[(&str, &str)], parents: &[exo_git::Oid], message: &str, name: &str) -> exo_git::Oid {
+        let mut owned: Vec<(String, String)> = Vec::new();
+        for file in files {
+            owned.push((file.0.to_string(), file.1.to_string()));
+        }
+        let tree = self.tree(&owned);
+        self.clock += 60;
+        let mut body = format!("tree {}\n", tree.to_hex());
+        for parent in parents {
+            body.push_str(&format!("parent {}\n", parent.to_hex()));
+        }
+        body.push_str(&format!(
+            "author {ALEX} {} +0000\ncommitter {ALEX} {} +0000\n\n{message}\n",
+            self.clock, self.clock
+        ));
+        let oid = self.object(exo_git::Kind::Commit, body.as_bytes());
+        std::fs::write(self.dir.join("refs/heads").join(name), format!("{}\n", oid.to_hex())).unwrap();
+        oid
+    }
+}
+
+/// A root and what a corpus asks about.
+struct Fixture {
+    dir: PathBuf,
+    tiny: Bare,
+    main: exo_git::Oid,
+    /// `(vault, path, line id)` of every observation line of the notes `alex` reads.
+    lines: Vec<(String, String, String)>,
+}
+
+#[unconfined]
+#[partial]
+fn put(dir: &Path, vault: &str, path: &str, text: &str) {
+    let file = dir.join("vaults").join(vault).join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+#[unconfined]
+#[partial]
+fn note(title: &str, kind: &str, body: &str) -> String {
+    format!("---\ntitle: {title}\ntype: {kind}\nauthor: alex\n---\n# {title}\n\n## Observations\n\n{body}")
+}
+
+/// One call of the twin's, which must answer.
+#[unconfined]
+#[partial]
+fn ask(tools: &mut exo_tools::Tools, dir: &Path, chain: &str, tool: &str, text: &str) -> Value {
+    let catalog = exo_mcp::Catalog::contract().unwrap();
+    let config = exo_config::Config::load(dir).unwrap();
+    let caller = exo_access::Caller::local(exo_access::Chain::parse(chain).unwrap());
+    let args = object(text);
+    let validated = match catalog.validate_arguments(tool, &Value::Object(args.clone())) {
+        Ok(Value::Object(map)) => map,
+        _ => panic!("not valid"),
+    };
+    match tools.run(tool, &validated, &args, Some(&caller), None, dir, &config) {
+        Some(Ok(value)) => value,
+        Some(Err(e)) => {
+            keep("links-ask.txt", &format!("{tool} {text}: {}", exo_json::to_string(&e.to_json())));
+            panic!("the twin refused")
+        }
+        None => panic!("no such tool"),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn object(text: &str) -> Map {
+    match exo_json::parse(text) {
+        Ok(Value::Object(map)) => map,
+        _ => panic!("not an object: {text}"),
+    }
+}
+
+/// `(path, line id)` of the observation lines of one note, as the twin reads it.
+#[unconfined]
+#[partial]
+fn line_ids(tools: &mut exo_tools::Tools, dir: &Path, vault: &str, path: &str) -> Vec<String> {
+    let text = format!(r#"{{"vault":"{vault}","note":"{path}","verbosity":"detailed"}}"#);
+    let answer = ask(tools, dir, "person:alex", "read", &text);
+    let mut out: Vec<String> = Vec::new();
+    if let Some(Value::Array(lines)) = answer.get("lines") {
+        for line in lines.iter() {
+            if let Some(Value::Object(loc)) = line.get("loc") {
+                if let Some(Value::String(id)) = loc.get("line_id") {
+                    out.push(id.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The notes `alex` reads: `(vault, path)`.
+const NOTES: [(&str, &str); 8] = [
+    ("person/alex", "decisions/ledger.md"),
+    ("person/alex", "notes/cited.md"),
+    ("person/alex", "notes/pointers.md"),
+    ("person/alex", "notes/odd é.md"),
+    ("person/alex", "decisions/written.md"),
+    ("org", "decisions/ledger.md"),
+    ("org", "decisions/plan.md"),
+    ("agent/claude-code", "notes/seen.md"),
+];
+
+/// Four configured repositories, one without a mirror, whose manifests, routes and
+/// protos name each other in a circle (`app` to `tiny` to `core` to `app`); notes in
+/// four vaults, one of them closed to `alex`: anchors of every drift state and basis
+/// and of every length of commit, several on one line; relations, wiki links and
+/// pointers to lines in and across vaults, back to where they came from, to a title
+/// two vaults hold and to nothing; and a write whose read-set holds a file, a symbol,
+/// lines, a commit, a note and a note deleted since. Synced by the twin when `sync`.
+#[unconfined]
+#[partial]
+fn fixture(what: &str, sync: bool) -> Fixture {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-links-{}-{what}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+
+    let mut tiny = Bare::create(&dir, TINY);
+    let first = tiny.commit(&[("Cargo.toml", TINY_CARGO), ("README.md", "# tiny\n"), ("src/lib.rs", LIB_V1)], &[], "Start", "main");
+    let main = tiny.commit(
+        &[
+            ("Cargo.toml", TINY_CARGO),
+            ("README.md", "# tiny\n"),
+            ("items/items.proto", TINY_PROTO),
+            ("server.py", TINY_SERVER),
+            ("src/lib.rs", LIB_V2),
+        ],
+        &[first],
+        "Serve items",
+        "main",
+    );
+    let _feature = tiny.commit(&[("Cargo.toml", TINY_CARGO), ("src/lib.rs", LIB_V2)], &[main], "Less", "feature");
+    let mut app = Bare::create(&dir, APP);
+    let app_main = app.commit(
+        &[
+            ("Cargo.toml", APP_CARGO),
+            ("odd \"q\" é/Cargo.toml", APP_ODD_CARGO),
+            ("proto/app.proto", APP_PROTO),
+            ("src/calls.py", APP_CALLS),
+            ("src/client.py", APP_CLIENT),
+        ],
+        &[],
+        "Start",
+        "main",
+    );
+    let mut core = Bare::create(&dir, CORE);
+    let _core_main = core.commit(&[("Cargo.toml", CORE_CARGO)], &[], "Start", "main");
+
+    let ledger = note(
+        "Ledger",
+        "decision",
+        "- [decision] The ledger is append-only. #stated (by:alex 2026-12-02) (unsourced - said) (2026-12-02)\n- [fact] Kept with [[Plan]] and [[Nowhere]]. #hunch\n\n## Relations\n\n- applies_to [[Cited]]\n- part_of [[org/decisions/plan.md]]\n",
+    );
+    put(&dir, "person/alex", "decisions/ledger.md", &ledger);
+    put(&dir, "org", "decisions/ledger.md", &note("Ledger", "decision", "- [decision] Another ledger. #stated\n"));
+    let t = format!("code://{TINY}");
+    let (a, b) = (first.to_hex(), main.to_hex());
+    let anchors = [
+        format!("{t}/src/lib.rs#add@{a}"),
+        format!("{t}/src/lib.rs#twice@{a}"),
+        format!("{t}/src/lib.rs#nope@{b}"),
+        format!("{t}/src/lib.rs#L1-L4@{a}"),
+        format!("{t}/src/lib.rs#L4-L7@{a}"),
+        format!("{t}/src/lib.rs@{a}"),
+        format!("{t}/README.md@{}", &a[..9]),
+        format!("{t}/server.py@{}", &b[..7]),
+        format!("{t}/gone.rs@{b}"),
+        format!("{t}@{a}"),
+        format!("{t}@{}", &b[..12]),
+        format!("{t}/README.md#L1-L1@0123456789abcdef0123456789abcdef01234567"),
+        format!("{t}/README.md@0123456"),
+        format!("code://{ABSENT}/src/a.rs#f@0123456789abcdef0123456789abcdef01234567"),
+        "code://example.test/other/unknown/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(),
+        "code://example.test/other/unknown/a.rs@0123456".to_string(),
+        format!("code://{APP}/src/client.py#load@{}", app_main.to_hex()),
+        // Several on one line, told apart by symbol, by lines and by how the commit
+        // is written.
+        format!(
+            "{t}/src/lib.rs#twice@{b} {t}/src/lib.rs#add@{b} {t}/src/lib.rs@{b} {t}/src/lib.rs@{} {t}/src/lib.rs@{} {t}@{b} {t}/README.md@0123457",
+            &b[..10],
+            &b[..8]
+        ),
+    ];
+    let mut body = String::new();
+    for anchor in anchors.iter() {
+        body.push_str(&format!("- [fact] Pinned {anchor} #stated (by:alex 2026-12-02) (unsourced - read) (2026-12-02)\n"));
+    }
+    body.push_str("- [decision] Said by an agent. #hunch (by:agent:claude-code 2026-12-03) (2026-12-03)\n");
+    body.push_str("\n## Relations\n\n- relates_to [[Ledger]]\n- follows [[Pointers]]\n");
+    put(&dir, "person/alex", "notes/cited.md", &note("Cited", "note", &body));
+    put(
+        &dir,
+        "person/alex",
+        "notes/odd é.md",
+        &note("Odd \"q\" é", "note", "- [fact] Quotes [[Cited]] and [[notes/odd é.md]]. #stated\n- [fact] More of [[Pointers]]. src:[[Cited]] @m2 #stated\n"),
+    );
+    put(
+        &dir,
+        "org",
+        "decisions/plan.md",
+        &note("Plan", "decision", &format!("- [plan] First {t}/server.py@{b} then [[Seen]]. #inferred\n\n## Relations\n\n- depends_on [[Seen]]\n")),
+    );
+    put(&dir, "agent/claude-code", "notes/seen.md", &note("Seen", "note", "- [fact] Seen with [[Plan]]. #hunch\n"));
+    put(&dir, "person/blake", "notes/closed.md", &note("Closed", "note", "- [fact] About [[Plan]]. #hunch\n"));
+    put(&dir, "person/alex", "notes/doomed.md", &note("Doomed", "note", "- [fact] Soon gone. #hunch\n"));
+
+    // Pointers name lines by id, so the lines are read first.
+    let mut tools = exo_tools::Tools::new();
+    let ledger_ids = line_ids(&mut tools, &dir, "person/alex", "decisions/ledger.md");
+    let cited_ids = line_ids(&mut tools, &dir, "person/alex", "notes/cited.md");
+    let pointers = format!(
+        "- [superseded] Now otherwise, replacing [[decisions/ledger.md#^{}]] #stated\n- [endorsed] Holds [[Cited#^{}]] #stated\n- [contradiction] Not so [[Cited#^000000000000]] #stated\n- [fact] Back to [[Pointers]]. #stated\n",
+        ledger_ids[0], cited_ids[0]
+    );
+    put(&dir, "person/alex", "notes/pointers.md", &note("Pointers", "note", &pointers));
+
+    if sync {
+        // A sync before the write: what its session reads of the code needs one.
+        sync_now(&dir);
+        let mut writer = exo_tools::Tools::new();
+        for (tool, text) in [
+            ("read", format!(r#"{{"repo":"{TINY}","path":"src/lib.rs"}}"#)),
+            ("read", format!(r#"{{"repo":"{TINY}","path":"src/lib.rs","symbol":"twice"}}"#)),
+            ("read", format!(r#"{{"repo":"{TINY}","path":"server.py","lines":[1,2]}}"#)),
+            ("read", format!(r#"{{"repo":"{TINY}","commit":"{b}"}}"#)),
+            ("read", r#"{"vault":"person/alex","note":"decisions/ledger.md"}"#.to_string()),
+            ("read", r#"{"vault":"org","note":"decisions/plan.md"}"#.to_string()),
+            ("read", r#"{"vault":"person/alex","note":"notes/doomed.md"}"#.to_string()),
+        ] {
+            let _ = ask(&mut writer, &dir, "person:alex", tool, &text);
+        }
+        let _ = ask(
+            &mut writer,
+            &dir,
+            "person:alex",
+            "note_append",
+            r#"{"vault":"person/alex","note":"decisions/written.md","title":"Written","type":"decision","observations":[{"category":"fact","text":"Written after reading [[Cited]].","provenance":"stated","unsourced":"read"},{"category":"rule","text":"Another line.","provenance":"inferred","unsourced":"read"}],"relations":[{"type":"applies_to","target":"Plan"}]}"#,
+        );
+        std::fs::remove_file(dir.join("vaults/person/alex/notes/doomed.md")).unwrap();
+        sync_now(&dir);
+    }
+    let mut lines: Vec<(String, String, String)> = Vec::new();
+    let mut reader = exo_tools::Tools::new();
+    for (vault, path) in NOTES {
+        if path == "decisions/written.md" && !sync {
+            continue;
+        }
+        for id in line_ids(&mut reader, &dir, vault, path) {
+            lines.push((vault.to_string(), path.to_string(), id));
+        }
+    }
+    Fixture { dir, tiny, main, lines }
+}
+
+#[unconfined]
+#[partial]
+fn sync_now(dir: &Path) {
+    let config = exo_config::Config::load(dir).unwrap();
+    let report = exo_tools::sync::sync(dir, &config, &exo_tools::sync::SyncOptions::default()).unwrap();
+    assert!(report.repos[1].error.is_some());
+    assert!(report.repos[0].error.is_none() && report.repos[2].error.is_none() && report.repos[3].error.is_none());
+}
+
+// ---------------------------------------------------------------------------
+// One session on each side
+// ---------------------------------------------------------------------------
+
+/// Keeps a test's report where Bazel keeps a test's outputs: the harness prints only
+/// that a test panicked.
+#[unconfined]
+#[partial]
+fn keep(name: &str, report: &str) {
+    let dir = match std::env::var("TEST_UNDECLARED_OUTPUTS_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => std::env::temp_dir(),
+    };
+    let _ = std::fs::write(dir.join(name), report);
+}
+
+/// A native session and a twin session of one caller on one root, and what they said.
+struct Pair {
+    dir: PathBuf,
+    config: exo_config::Config,
+    rt_config: exo_config_rt::Config,
+    catalog: exo_mcp::Catalog,
+    state: crate::tools::State,
+    twin: exo_tools::Tools,
+    twin_caller: Option<exo_access::Caller>,
+    native_caller: Option<exo_access_rt::Caller>,
+    file: String,
+    report: String,
+    compared: usize,
+}
+
+impl Drop for Pair {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl Pair {
+    #[unconfined]
+    #[partial]
+    fn open(dir: &Path, chain: Option<&str>, file: &str) -> Pair {
+        Pair {
+            dir: dir.to_path_buf(),
+            config: exo_config::Config::load(dir).unwrap(),
+            rt_config: exo_config_rt::Config::load(dir).ok().unwrap(),
+            catalog: exo_mcp::Catalog::contract().unwrap(),
+            state: crate::tools::State::new(),
+            twin: exo_tools::Tools::new(),
+            twin_caller: match chain {
+                Some(chain) => Some(exo_access::Caller::local(exo_access::Chain::parse(chain).unwrap())),
+                None => None,
+            },
+            native_caller: match chain {
+                Some(chain) => Some(exo_access_rt::Caller::local(exo_access_rt::Chain::parse(chain).ok().unwrap())),
+                None => None,
+            },
+            file: file.to_string(),
+            report: String::new(),
+            compared: 0,
+        }
+    }
+
+    /// One call on both sides, whose outcomes must print alike; the twin's, as text.
+    /// The arguments go through the twin's validation, as the seam's do, when
+    /// `validated`; else they reach the tool as they are.
+    #[unconfined]
+    #[partial]
+    fn call(&mut self, args: &Map, validated: bool) -> String {
+        let full = if validated {
+            match self.catalog.validate_arguments("links", &Value::Object(args.clone())) {
+                Ok(Value::Object(map)) => map,
+                _ => {
+                    self.report.push_str(&format!("NOT VALID {}\n", exo_json::to_string(&Value::Object(args.clone()))));
+                    keep(&self.file, &self.report);
+                    panic!("not valid")
+                }
+            }
+        } else {
+            args.clone()
+        };
+        let ours = {
+            let given = crate::tools::Given {
+                root_dir: &self.dir,
+                config: &self.rt_config,
+                twin_config: &self.config,
+                caller: self.native_caller.as_ref(),
+                twin_caller: self.twin_caller.as_ref(),
+                client: None,
+                role: "reader",
+            };
+            let rt_args = rt_map(&full);
+            let rt_given = rt_map(args);
+            let call = crate::tools::Call { tool: "links", args: &rt_args, given: &rt_given };
+            match crate::tools::run(&mut self.state, given, &call) {
+                Some(Ok(value)) => exo_json::to_string(&twin_value(&value)),
+                Some(Err(e)) => format!("error {}", exo_json::to_string(&twin_error(&e).to_json())),
+                None => "none".to_string(),
+            }
+        };
+        let theirs = match self.twin.run("links", &full, args, self.twin_caller.as_ref(), None, &self.dir, &self.config) {
+            Some(Ok(value)) => exo_json::to_string(&value),
+            Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+            None => "none".to_string(),
+        };
+        let asked = exo_json::to_string(&Value::Object(args.clone()));
+        if ours != theirs {
+            self.report.push_str(&format!("DIFFERENT {asked}\n  native: {ours}\n  twin:   {theirs}\n"));
+            keep(&self.file, &self.report);
+            panic!("different");
+        }
+        self.report.push_str(&format!("same {asked}: {ours}\n"));
+        self.compared += 1;
+        theirs
+    }
+
+    /// The call, then its next pages, at most `pages` in all.
+    #[unconfined]
+    #[partial]
+    fn follow(&mut self, text: &str, pages: usize) {
+        let mut args = object(text);
+        for _ in 0..pages {
+            let answer = self.call(&args, true);
+            match cursor_of(&answer) {
+                Some(cursor) => {
+                    args.insert("cursor", Value::String(cursor));
+                }
+                None => return,
+            }
+        }
+    }
+
+    /// Ends the session: what both sides keep as served must be the same.
+    #[unconfined]
+    #[partial]
+    fn close(self) -> String {
+        keep(&self.file, &self.report);
+        let ours = crate::twin::read_set_from_rt(&self.state.reads.read_set);
+        assert!(ours == *self.twin.read_set());
+        self.report.clone()
+    }
+}
+
+/// The cursor of an answer, when it has one.
+#[unconfined]
+#[partial]
+fn cursor_of(text: &str) -> Option<String> {
+    match exo_json::parse(text) {
+        Ok(value) => match value.get("cursor") {
+            Some(Value::String(cursor)) => Some(cursor.clone()),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The corpus
+// ---------------------------------------------------------------------------
+
+/// Every subject of code: each repository, its files and directories, a symbol.
+#[unconfined]
+#[partial]
+fn code_subjects() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for repo in [TINY, APP, CORE, ABSENT, "example.test/acme/unknown"] {
+        out.push(format!("\"repo\":\"{repo}\""));
+    }
+    for path in ["src", "/src/", "/", "src/lib.rs", "src/li", "server.py", "Cargo.toml", "items", "nope"] {
+        out.push(format!("\"repo\":\"{TINY}\",\"path\":\"{path}\""));
+    }
+    for path in ["src", "src/client.py", "src/calls.py", "proto/app.proto", "odd \\\"q\\\" é"] {
+        out.push(format!("\"repo\":\"{APP}\",\"path\":\"{path}\""));
+    }
+    out.push(format!("\"repo\":\"{TINY}\",\"symbol\":\"add\""));
+    out.push(format!("\"repo\":\"{TINY}\",\"path\":\"src/lib.rs\",\"symbol\":\"twice\""));
+    out.push(format!("\"repo\":\"{TINY}\",\"path\":\"src/lib.rs\",\"symbol\":\"none\""));
+    out.push(format!("\"repo\":\"{ABSENT}\",\"symbol\":\"f\""));
+    out
+}
+
+/// Every subject among the notes: by path with and without the vault, by title, a
+/// title two vaults hold, a closed one, none; then every line.
+#[unconfined]
+#[partial]
+fn note_subjects(f: &Fixture) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (vault, path) in NOTES {
+        out.push(format!("\"note\":\"{path}\",\"vault\":\"{vault}\""));
+    }
+    for name in ["notes/cited.md", "Cited", "Ledger", "decisions/ledger.md", "Plan", "Closed", "notes/closed.md", "Nowhere", "Odd \\\"q\\\" é"] {
+        out.push(format!("\"note\":\"{name}\""));
+    }
+    out.push("\"note\":\"Closed\",\"vault\":\"person/blake\"".to_string());
+    out.push("\"note\":\"Cited\",\"vault\":\"org\"".to_string());
+    out.push("\"note\":\"Cited\",\"vault\":\"team/none\"".to_string());
+    out.push("\"note\":\"Cited\",\"line_id\":\"000000000000\"".to_string());
+    for line in f.lines.iter() {
+        out.push(format!("\"note\":\"{}\",\"vault\":\"{}\",\"line_id\":\"{}\"", line.1, line.0, line.2));
+    }
+    // A line by the note's title and without its vault: the walk names the place.
+    for line in f.lines.iter() {
+        if line.1 == "notes/pointers.md" {
+            out.push(format!("\"note\":\"Pointers\",\"line_id\":\"{}\"", line.2));
+        }
+    }
+    out
+}
+
+/// What each subject is asked with.
+const SHAPES: [&str; 12] = [
+    "",
+    ",\"verbosity\":\"detailed\",\"limit\":100",
+    ",\"depth\":2,\"limit\":7",
+    ",\"depth\":5,\"verbosity\":\"detailed\",\"limit\":200",
+    ",\"direction\":\"out\",\"depth\":3,\"limit\":3",
+    ",\"direction\":\"in\",\"depth\":3,\"limit\":100",
+    ",\"kind\":[\"anchor\"],\"depth\":2,\"limit\":50",
+    ",\"kind\":[\"relation\",\"evidence\"],\"depth\":4,\"limit\":50",
+    ",\"kind\":[\"evidence\"],\"limit\":2",
+    ",\"depth\":2,\"group_by\":\"kind\",\"limit\":2",
+    ",\"depth\":2,\"group_by\":\"drift\"",
+    ",\"depth\":3,\"group_by\":\"author\"",
+];
+
+/// What the subjects that can meet a repository edge are asked with besides.
+const REPO_SHAPES: [&str; 9] = [
+    ",\"kind\":[\"package\"],\"depth\":3,\"verbosity\":\"detailed\"",
+    ",\"kind\":[\"schema\"],\"verbosity\":\"detailed\"",
+    ",\"kind\":[\"route\"],\"verbosity\":\"detailed\"",
+    ",\"kind\":[\"package\",\"schema\",\"route\"],\"direction\":\"out\",\"depth\":2,\"limit\":2",
+    ",\"kind\":[\"package\",\"schema\",\"route\"],\"direction\":\"in\",\"depth\":5,\"verbosity\":\"detailed\"",
+    ",\"kind\":[\"route\",\"anchor\"],\"group_by\":\"tier\"",
+    ",\"group_by\":\"repo\",\"depth\":2,\"limit\":1",
+    ",\"group_by\":\"tier\",\"depth\":5",
+    ",\"kind\":[\"package\"],\"group_by\":\"author\"",
+];
+
+#[unconfined]
+#[partial]
+fn ask_all(pair: &mut Pair, subjects: &[String], shapes: &[&str]) {
+    for subject in subjects.iter() {
+        for shape in shapes.iter() {
+            pair.follow(&format!("{{{subject}{shape}}}"), 4);
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+fn expect(report: &str, wanted: &[&str]) {
+    for text in wanted.iter() {
+        if !report.contains(text) {
+            keep("links-missing.txt", text);
+            panic!("the corpus never answered with {text}");
+        }
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn links_of_code_answer_as_the_twin() {
+    let f = fixture("code", true);
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-code.txt");
+    let subjects = code_subjects();
+    ask_all(&mut pair, &subjects, &SHAPES);
+    ask_all(&mut pair, &subjects, &REPO_SHAPES);
+    let compared = pair.compared;
+    let report = pair.close();
+    let _ = std::fs::remove_dir_all(&f.dir);
+    expect(
+        &report,
+        &[
+            "\"kind\":\"package\"", "\"kind\":\"schema\"", "\"kind\":\"route\"", "\"kind\":\"anchor\"", "\"kind\":\"evidence\"",
+            "\"resolver\":\"manifest\",\"tier\":1", "\"resolver\":\"proto\",\"tier\":2", "\"resolver\":\"route-literal\"",
+            // The consumer's line, without its carriage return, and a last line
+            // without a line break.
+            "\"text\":\"    return requests.get(\\\"http://tiny.test/v1/items/7\\\")\"",
+            "\"text\":\"    return requests.get(\\\"http://tiny.test/v1/items/7/parts\\\")\"",
+            "\"text\":\"tiny = \\\"0.1\\\"\"",
+            "\"path\":\"odd \\\"q\\\" é/Cargo.toml\"",
+            "\"depth\":3", "has no indexed head yet", "no such repository", "edges are recorded for files, not symbols",
+            "\"cursor\":", "{\"count\":",
+        ],
+    );
+    assert!(compared > 480);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn links_of_notes_answer_as_the_twin() {
+    let f = fixture("notes", true);
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-notes.txt");
+    ask_all(&mut pair, &note_subjects(&f), &SHAPES);
+    let compared = pair.compared;
+    let report = pair.close();
+    let _ = std::fs::remove_dir_all(&f.dir);
+    expect(
+        &report,
+        &[
+            "\"kind\":\"anchor\"", "\"kind\":\"relation\"", "\"kind\":\"evidence\"",
+            "\"drift\":\"none\"", "\"drift\":\"changed\"", "\"drift\":\"gone\"", "\"drift\":\"unresolved\"",
+            "\"basis\":\"symbol\"", "\"basis\":\"lines\"", "\"basis\":\"blob\"",
+            "\"name\":\"applies_to\"", "\"line_id\":", "\"to\":{\"commit\":", "\"to\":{\"repo\":\"example.test/other/unknown\"}",
+            "\"code\":\"ambiguous\"", "\"code\":\"not_found\"", "\"depth\":4", "\"cursor\":",
+        ],
+    );
+    // The closed vault never shows.
+    assert!(!report.contains("person/blake\",\"note"));
+    assert!(compared > 600);
+}
+
+/// A caller who reads other vaults, one the organisation does not know, and none.
+#[unconfined]
+#[partial]
+#[test]
+fn links_answer_other_callers_as_the_twin() {
+    let f = fixture("callers", true);
+    let mut subjects = code_subjects();
+    for subject in note_subjects(&f) {
+        if !subject.contains("line_id") {
+            subjects.push(subject);
+        }
+    }
+    let shapes = [SHAPES[0], SHAPES[3], SHAPES[4], REPO_SHAPES[6]];
+    let mut said: Vec<String> = Vec::new();
+    for (i, chain) in [Some("person:blake"), Some("person:nobody"), None].into_iter().enumerate() {
+        let mut pair = Pair::open(&f.dir, chain, &format!("links-caller{i}.txt"));
+        ask_all(&mut pair, &subjects, &shapes);
+        said.push(pair.close());
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+    expect(&said[0], &["\"vault\":\"person/blake\"", "\"vault\":\"org\"", "\"kind\":\"package\""]);
+    assert!(!said[0].contains("\"vault\":\"person/alex\",") && !said[0].contains("\"vault\":\"person/alex\"}"));
+    for report in [&said[1], &said[2]] {
+        assert!(!report.contains("\"kind\":\"relation\""));
+        expect(report, &["\"kind\":\"route\"", "\"vaults\":[]"]);
+    }
+}
+
+/// A root never synced, then one whose index lost its parts: a mirror gone, a graph
+/// gone, and a session that derived the edges before a mirror went.
+#[unconfined]
+#[partial]
+#[test]
+fn links_answer_without_an_index_as_the_twin() {
+    let f = fixture("unsynced", false);
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-unsynced.txt");
+    let mut subjects = code_subjects();
+    for subject in note_subjects(&f) {
+        if !subject.contains("line_id") && !subject.contains("written") {
+            subjects.push(subject);
+        }
+    }
+    ask_all(&mut pair, &subjects, &[SHAPES[1], SHAPES[4], SHAPES[6], SHAPES[10], REPO_SHAPES[0]]);
+    let report = pair.close();
+    expect(&report, &["\"code\":\"not_indexed\"", "\"drift\":\"unresolved\"", "\"kind\":\"relation\""]);
+    let _ = std::fs::remove_dir_all(&f.dir);
+
+    let f = fixture("damaged", true);
+    let all = [SHAPES[1], REPO_SHAPES[0], REPO_SHAPES[2], REPO_SHAPES[4], REPO_SHAPES[7]];
+    let subjects = [format!("\"repo\":\"{TINY}\""), format!("\"repo\":\"{APP}\""), format!("\"repo\":\"{CORE}\"")];
+    let mut before = Pair::open(&f.dir, Some("person:alex"), "links-damaged.txt");
+    ask_all(&mut before, &subjects, &all);
+    let whole = before.report.len();
+    std::fs::rename(f.dir.join("mirrors/example.test/acme/app.git"), f.dir.join("app.git")).unwrap();
+    ask_all(&mut before, &subjects, &all);
+    let report = before.close();
+    // The edges are still known, and the line in the lost mirror is not.
+    let line = "\"text\":\"tiny = \\\"0.1\\\"\"";
+    assert!(report[..whole].contains(line) && !report[whole..].contains(line));
+    assert!(report[whole..].contains("\"resolver\":\"manifest\""));
+    let mut after = Pair::open(&f.dir, Some("person:alex"), "links-lost-mirror.txt");
+    ask_all(&mut after, &subjects, &all);
+    let report = after.close();
+    assert!(!report.contains("\"kind\":\"route\"") && report.contains("\"resolver\":\"manifest\""));
+    std::fs::rename(f.dir.join("app.git"), f.dir.join("mirrors/example.test/acme/app.git")).unwrap();
+    std::fs::remove_dir_all(f.dir.join("index/rattle-v1/repos/example.test/acme/core/refs")).unwrap();
+    let mut after = Pair::open(&f.dir, Some("person:alex"), "links-lost-graph.txt");
+    ask_all(&mut after, &subjects, &all);
+    let report = after.close();
+    assert!(report.contains("\"kind\":\"route\"") && !report.contains("\"name\":\"core-lib\""));
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// One session over changes: a cursor and the derived edges go stale when a head
+/// moves, and a cursor does when a readable note changes, not when a closed one does.
+#[unconfined]
+#[partial]
+#[test]
+fn a_session_of_links_follows_the_root_as_the_twin() {
+    let mut f = fixture("moves", true);
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-moves.txt");
+    let routes = format!(r#"{{"repo":"{APP}","kind":["route"],"direction":"out","limit":1}}"#);
+    let anchors = r#"{"note":"notes/cited.md","kind":["anchor"],"limit":2}"#;
+    let mut next: Vec<Map> = Vec::new();
+    for text in [routes.as_str(), anchors] {
+        let mut args = object(text);
+        let answer = pair.call(&args, true);
+        args.insert("cursor", Value::String(cursor_of(&answer).unwrap()));
+        next.push(args);
+    }
+    put(&f.dir, "person/blake", "notes/closed.md", &note("Closed", "note", "- [fact] Otherwise. #hunch\n"));
+    for args in next.iter() {
+        assert!(!pair.call(args, true).starts_with("error"));
+    }
+    // A cursor of another call.
+    let mut swapped = object(&routes);
+    swapped.insert("cursor", next[1].get("cursor").unwrap().clone());
+    assert!(pair.call(&swapped, true).contains("invalid_argument"));
+    put(&f.dir, "org", "decisions/plan.md", &note("Plan", "decision", "- [plan] Otherwise. #inferred\n"));
+    for args in next.iter() {
+        assert!(pair.call(args, true).contains("cursor_expired"));
+    }
+    // The provider stops serving a route.
+    let before = pair.call(&object(&routes), true);
+    assert!(cursor_of(&before).is_some());
+    let mut args = object(&routes);
+    args.insert("cursor", Value::String(cursor_of(&before).unwrap()));
+    let server = "@app.get(\"/v1/items/{id}\")\ndef item(id):\n    pass\n";
+    let parent = f.main;
+    let _ = f.tiny.commit(
+        &[("Cargo.toml", TINY_CARGO), ("server.py", server), ("src/lib.rs", LIB_V1)],
+        &[parent],
+        "Serve less",
+        "main",
+    );
+    sync_now(&f.dir);
+    assert!(pair.call(&args, true).contains("cursor_expired"));
+    assert!(cursor_of(&pair.call(&object(&routes), true)).is_none());
+    pair.follow(anchors, 20);
+    let _ = pair.close();
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// Arguments the schema and the rules would refuse, given to the tools as they are,
+/// and those the tools refuse themselves.
+#[unconfined]
+#[partial]
+#[test]
+fn links_refuse_as_the_twin() {
+    let f = fixture("refusals", true);
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-refusals.txt");
+    let raw = [
+        "{}",
+        r#"{"path":"src"}"#,
+        r#"{"repo":7}"#,
+        r#"{"note":"Cited","vault":"no such kind/x"}"#,
+        r#"{"note":"Cited","vault":"person/"}"#,
+        r#"{"note":"Cited","vault":"Person/alex"}"#,
+        r#"{"note":"Cited","vault":""}"#,
+        r#"{"note":"Cited","kind":["anchor","route","package"]}"#,
+        r#"{"note":"Cited","kind":["schema"]}"#,
+        r#"{"note":"Cited","kind":["nothing"]}"#,
+        r#"{"note":"Cited","kind":[]}"#,
+        r#"{"note":"Cited","kind":"anchor"}"#,
+        r#"{"note":"Cited","kind":[3,"relation"]}"#,
+        r#"{"note":"Cited","group_by":"lang"}"#,
+        r#"{"note":"Cited","group_by":"a \"b\" é\n"}"#,
+        r#"{"note":"Cited","direction":"sideways"}"#,
+        r#"{"note":"Cited","depth":0}"#,
+        r#"{"note":"Cited","depth":9}"#,
+        r#"{"note":"Cited","depth":4294967297}"#,
+        r#"{"note":"Cited","depth":-1}"#,
+        r#"{"note":"Cited","limit":0}"#,
+        r#"{"note":"Cited","limit":18446744073709551615}"#,
+        r#"{"note":"Cited","cursor":""}"#,
+        r#"{"note":"Cited","cursor":"bm90IGEgY3Vyc29y"}"#,
+        r#"{"note":"Nowhere","cursor":"x"}"#,
+        r#"{"note":"Cited","verbosity":"loud"}"#,
+        r#"{"note":"","line_id":""}"#,
+        r#"{"note":"Cited","line_id":"zz"}"#,
+        r#"{"repo":"example.test/acme/tiny","note":"Cited","vault":"bad"}"#,
+        r#"{"repo":"example.test/acme/tiny","path":""}"#,
+        r#"{"repo":"example.test/acme/tiny","path":"///"}"#,
+        r#"{"repo":"example.test/acme/tiny","path":"//src//lib.rs//"}"#,
+        r#"{"repo":"example.test/acme/tiny","symbol":""}"#,
+        r#"{"repo":"example.test/acme/tiny","symbol":"add","kind":["schema"]}"#,
+        r#"{"repo":"example.test/acme/unknown","kind":["nothing"],"group_by":"x"}"#,
+        r#"{"repo":"example.test/acme/unknown","symbol":"a","kind":["route"]}"#,
+        r#"{"repo":"example.test/acme/absent","kind":["anchor"]}"#,
+        r#"{"repo":"example.test/acme/absent","kind":["anchor","route"]}"#,
+    ];
+    for text in raw.iter() {
+        let _ = pair.call(&object(text), false);
+    }
+    // Cursors past the end and far past it, of the right scope.
+    let base = r#"{"note":"notes/cited.md","limit":2}"#;
+    let mut args = object(base);
+    let answer = pair.call(&args, true);
+    let cursor = cursor_of(&answer).unwrap();
+    for cut in [1, 5, cursor.len() / 2, cursor.len() - 1] {
+        args.insert("cursor", Value::String(cursor[..cut].to_string()));
+        let _ = pair.call(&args, true);
+    }
+    let _ = pair.close();
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The caps: pages of 200 of the 460 edges of one note, with lines long enough that a
+/// detailed page is cut to the contract's size, every page followed; and a text limit
+/// under the size of the files the repository edges are stated in.
+#[unconfined]
+#[partial]
+#[test]
+fn links_at_the_caps_answer_as_the_twin() {
+    let f = fixture("caps", true);
+    let b = f.main.to_hex();
+    let padding = "word ".repeat(360);
+    let mut body = String::new();
+    for i in 0..230 {
+        body.push_str(&format!("- [fact] {i} [[Cited]] code://{TINY}/src/lib.rs#L1-L{}@{b} {padding}#stated\n", i + 1));
+    }
+    put(&f.dir, "person/alex", "notes/bulk.md", &note("Bulk", "note", &body));
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-caps.txt");
+    for shape in [
+        "",
+        ",\"limit\":200",
+        ",\"limit\":200,\"verbosity\":\"detailed\"",
+        ",\"limit\":200,\"depth\":5",
+        ",\"group_by\":\"drift\"",
+        ",\"group_by\":\"kind\"",
+    ] {
+        pair.follow(&format!("{{\"note\":\"Bulk\"{shape}}}"), 5);
+    }
+    pair.follow(&format!("{{\"repo\":\"{TINY}\",\"direction\":\"in\",\"limit\":200}}"), 5);
+    let report = pair.close();
+    let mut largest = 0usize;
+    for line in report.lines() {
+        largest = std::cmp::max(largest, line.len());
+    }
+    // A detailed page would be over 360,000 bytes: it was cut.
+    assert!(largest > 200_000 && largest < 270_000);
+
+    let detailed = [REPO_SHAPES[0], REPO_SHAPES[1], REPO_SHAPES[2]];
+    let subjects = [format!("\"repo\":\"{APP}\"")];
+    // `APP_CALLS` is longer than `APP_CARGO`.
+    for (limit, cargo) in [(APP_CARGO.len(), true), (APP_CARGO.len() - 1, false)] {
+        let config = format!("{CONFIG}\n[index]\nmax_text_bytes = {limit}\n");
+        std::fs::write(f.dir.join("exograph.toml"), config).unwrap();
+        let mut pair = Pair::open(&f.dir, Some("person:alex"), &format!("links-text{limit}.txt"));
+        ask_all(&mut pair, &subjects, &detailed);
+        let report = pair.close();
+        assert!(report.contains("\"kind\":\"route\"") && !report.contains("requests.post"));
+        assert!(report.contains("\"text\":\"core_lib = \\\"1\\\"\"") == cargo);
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}

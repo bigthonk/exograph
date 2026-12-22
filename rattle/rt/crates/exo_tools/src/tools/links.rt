@@ -1,7 +1,32 @@
 #![dialect(Rust)]
 
-//! The `links` tool. Not ported yet: it hands the call to the twin's
-//! `exo_tools::links` ([`super::delegate`]).
+//! The `links` tool, native: edges that are not symbol references. The twin's
+//! `exo_tools::links`.
+//!
+//! | Kind | From | To |
+//! |---|---|---|
+//! | `anchor` | the note line that holds a `code://` anchor | the code it pins |
+//! | `relation` | a note line | a note, or one line of it (`name`: the relation type) |
+//! | `evidence` | a note line written through `note_append` | what its author was served |
+//! | `package`, `schema`, `route` | a repository | a repository |
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `links/request.rt` | the call read once: subject, directions, kinds, depth, grouping |
+//! | `links/walk.rt` | the walk over the edges, what tells edges apart and their order |
+//! | `links/repos.rt` | the edges between repositories, and the line that states one |
+//! | `links/run.rt` | the checks, the cursor, the page or the groups, the JSON |
+//!
+//! Those files name no dialect crate. This one only hands them the parts of [`Ctx`]
+//! they read.
+
+pub mod repos;
+pub mod request;
+pub mod run;
+pub mod walk;
+
+#[cfg(test)]
+mod tests;
 
 use exo_json_rt::Value;
 use exo_mcp_rt::ToolError;
@@ -11,5 +36,18 @@ use super::{Call, Ctx};
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    super::delegate(ctx, call)
+    let readable = ctx.readable_vaults();
+    let reach = ctx.reach();
+    let repo_ids = ctx.repo_ids();
+    let mut env = run::Env {
+        root_dir: ctx.root_dir,
+        config: ctx.config,
+        views: &mut *ctx.views,
+        notes: &mut *ctx.notes,
+        drift: &mut *ctx.drift,
+        readable,
+        reach,
+        repo_ids,
+    };
+    run::run(&mut env, call)
 }

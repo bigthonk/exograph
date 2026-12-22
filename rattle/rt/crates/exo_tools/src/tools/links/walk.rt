@@ -1,0 +1,620 @@
+#![dialect(Rattle)]
+
+//! The walk over the edges: `depth` hops, breadth first. The twin's `Walk`, with the
+//! order of its answer.
+//!
+//! Hop 1 is the subject's own edges; each later hop takes the edges of every place the
+//! hop before reached and that was not expanded yet. An edge is reported once, at the
+//! hop it was first found. A note reached is expanded whole; a line reached through a
+//! pointer followed outwards is expanded alone; code is expanded (into the lines that
+//! cite it) only when edges inwards are taken.
+//!
+//! Only [`run`] and [`vault_edges`] do IO: an anchor that abbreviates its commit is
+//! spelled out from the repository. What an edge adds to the walk is total.
+//!
+//! Text is bytes here, as in `exo_notes_gate_rt`; bytes sort as the twin's strings do.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use exo_code_rt::XEdge;
+use exo_git_rt::Oid;
+use exo_notes_gate_rt::{
+    CodeLoc, Error, Gate, Link, LinkEnd, LinkKind, LinkSubject, NoteLoc, abbreviated_anchor, links, pin_anchor,
+};
+
+use super::request::{Request, Subject};
+use crate::shared::drift::DriftEngine;
+use crate::shared::err::{self, Result, text};
+
+/// A place a walk can stand on and go on from. The order is the twin's.
+#[derive(Clone, Drop, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Node {
+    /// A repository, or a directory or file of it.
+    Repo { repo: Vec<u8>, path: Option<Vec<u8>> },
+    /// A file or a symbol, reached through an anchor or a read-set entry.
+    Code { repo: Vec<u8>, path: Option<Vec<u8>>, symbol: Option<Vec<u8>> },
+    Note { vault: Option<Vec<u8>>, note: Vec<u8> },
+    Line { vault: Option<Vec<u8>>, note: Vec<u8>, line_id: Vec<u8> },
+}
+
+fn bytes(text: &String) -> Vec<u8> {
+    text.as_bytes().to_vec()
+}
+
+fn opt_bytes(text: &Option<String>) -> Option<Vec<u8>> {
+    match text {
+        Some(text) => Some(bytes(text)),
+        None => None,
+    }
+}
+
+fn or_empty(text: &Option<Vec<u8>>) -> Vec<u8> {
+    match text {
+        Some(text) => text.clone(),
+        None => Vec::new(),
+    }
+}
+
+impl Node {
+    pub fn of_subject(subject: &Subject) -> Node {
+        match subject {
+            Subject::Code { repo, path, symbol } => match symbol {
+                None => Node::Repo { repo: bytes(repo), path: opt_bytes(path) },
+                Some(_) => Node::Code { repo: bytes(repo), path: opt_bytes(path), symbol: opt_bytes(symbol) },
+            },
+            Subject::Note { vault, note, line_id } => match line_id {
+                None => Node::Note { vault: opt_bytes(vault), note: bytes(note) },
+                Some(line_id) => {
+                    Node::Line { vault: opt_bytes(vault), note: bytes(note), line_id: bytes(line_id) }
+                }
+            },
+        }
+    }
+
+    /// The place as the vault tables are asked for it.
+    pub fn vault_subject(&self) -> LinkSubject {
+        match self {
+            Node::Repo { repo, path } => LinkSubject::Code { repo: repo.clone(), path: path.clone(), symbol: None },
+            Node::Code { repo, path, symbol } => {
+                LinkSubject::Code { repo: repo.clone(), path: path.clone(), symbol: symbol.clone() }
+            }
+            Node::Note { vault, note } => LinkSubject::Note { vault: vault.clone(), note: note.clone(), line_id: None },
+            Node::Line { vault, note, line_id } => {
+                LinkSubject::Note { vault: vault.clone(), note: note.clone(), line_id: Some(line_id.clone()) }
+            }
+        }
+    }
+
+    pub fn is_code(&self) -> bool {
+        match self {
+            Node::Repo { .. } => true,
+            Node::Code { .. } => true,
+            Node::Note { .. } => false,
+            Node::Line { .. } => false,
+        }
+    }
+}
+
+/// The note `loc` names, as a place to go on from.
+fn whole_note(loc: &NoteLoc) -> Node {
+    Node::Note { vault: Some(loc.vault().to_vec()), note: loc.note().to_vec() }
+}
+
+// ---------------------------------------------------------------------------
+// Edges, and what orders them and tells them apart
+// ---------------------------------------------------------------------------
+
+/// Repository, vault, path and line of an end.
+type EndKey = (Vec<u8>, Vec<u8>, Vec<u8>, u32);
+
+fn note_key(loc: &NoteLoc) -> EndKey {
+    (Vec::new(), loc.vault().to_vec(), loc.note().to_vec(), loc.first_line())
+}
+
+fn end_key(end: &LinkEnd) -> EndKey {
+    match end {
+        LinkEnd::Repo(repo) => (repo.clone(), Vec::new(), Vec::new(), 0),
+        LinkEnd::Commit { repo, commit: _ } => (repo.clone(), Vec::new(), Vec::new(), 0),
+        LinkEnd::Code(c) => {
+            let line = match c.lines {
+                Some((first, _)) => first,
+                None => 0,
+            };
+            (c.repo.clone(), Vec::new(), c.path.clone(), line)
+        }
+        LinkEnd::Note(n) => note_key(n),
+    }
+}
+
+/// A string as Rust's `Debug` writes it.
+fn debug_text(bytes: &[u8]) -> String {
+    let text = text(bytes);
+    format!("{:?}", text)
+}
+
+fn debug_opt(bytes: Option<&[u8]>) -> String {
+    match bytes {
+        Some(bytes) => format!("Some({})", debug_text(bytes)),
+        None => String::from("None"),
+    }
+}
+
+fn debug_lines(lines: Option<(u32, u32)>) -> String {
+    match lines {
+        Some((first, last)) => format!("Some([{}, {}])", first, last),
+        None => String::from("None"),
+    }
+}
+
+/// The far end as the `Debug` text of the reference's `LinkEnd` spells it: what the
+/// reference's order falls back on, so that ties break the same way.
+pub fn end_debug(end: &LinkEnd) -> String {
+    match end {
+        LinkEnd::Repo(repo) => format!("Repo(RepoRef {{ repo: {} }})", debug_text(repo.as_slice())),
+        LinkEnd::Commit { repo, commit } => format!(
+            "Loc(Commit(CommitLoc {{ repo: {}, commit: Oid({}) }}))",
+            debug_text(repo.as_slice()),
+            text(commit.as_slice())
+        ),
+        LinkEnd::Code(c) => format!(
+            "Loc(Code(CodeLoc {{ repo: {}, path: {}, commit: Oid({}), lines: {}, symbol: {} }}))",
+            debug_text(c.repo.as_slice()),
+            debug_text(c.path.as_slice()),
+            text(c.commit.as_slice()),
+            debug_lines(c.lines),
+            debug_opt(c.symbol.as_deref())
+        ),
+        LinkEnd::Note(n) => format!(
+            "Loc(Note(NoteLoc {{ vault: {}, note: {}, checksum: {}, lines: {}, line_id: {} }}))",
+            debug_text(n.vault()),
+            debug_text(n.note()),
+            debug_text(n.checksum()),
+            debug_lines(n.lines()),
+            debug_opt(n.line_id())
+        ),
+    }
+}
+
+pub fn kind_name(kind: LinkKind) -> &'static str {
+    match kind {
+        LinkKind::Anchor => "anchor",
+        LinkKind::Relation => "relation",
+        LinkKind::Evidence => "evidence",
+    }
+}
+
+/// A `package`, `schema` or `route` edge: one `xedge` row seen from the walk.
+#[derive(Drop)]
+pub struct RepoLink {
+    pub kind: &'static str,
+    /// The consumer's file and line, or the bare repository.
+    pub from: LinkEnd,
+    /// The provider's file and line, or the bare repository.
+    pub to: LinkEnd,
+    pub depth: u32,
+    /// The package, service, rpc or route.
+    pub name: String,
+    pub resolver: &'static str,
+    pub tier: u8,
+    /// The line that states the edge: (repository, commit, path, line).
+    pub source: Option<(String, Oid, String, u32)>,
+}
+
+#[derive(Drop)]
+pub enum Edge {
+    Vault(Link),
+    Repo(RepoLink),
+}
+
+#[derive(Drop)]
+pub struct Found {
+    pub edge: Edge,
+    /// The repository at the far end of the hop that found the edge; empty for an
+    /// edge between notes.
+    pub far_repo: Vec<u8>,
+}
+
+/// What tells two edges apart, whatever hop found them.
+type Identity = (&'static str, EndKey, Vec<u8>, String, Vec<u8>, Vec<u8>);
+
+fn anchor_text(link: &Link) -> Vec<u8> {
+    match &link.anchor {
+        Some(anchor) => anchor.anchor.clone(),
+        None => Vec::new(),
+    }
+}
+
+fn identity(link: &Link) -> Identity {
+    let line_id = match link.from.line_id() {
+        Some(id) => id.to_vec(),
+        None => Vec::new(),
+    };
+    (
+        kind_name(link.kind),
+        note_key(&link.from),
+        line_id,
+        end_debug(&link.to),
+        or_empty(&link.name),
+        anchor_text(link),
+    )
+}
+
+fn repo_identity(link: &RepoLink) -> Identity {
+    (
+        link.kind,
+        end_key(&link.from),
+        end_debug(&link.from).into_bytes(),
+        end_debug(&link.to),
+        bytes(&link.name),
+        Vec::new(),
+    )
+}
+
+type SortKey = (u32, EndKey, &'static str, EndKey, Vec<u8>, String, Vec<u8>);
+
+/// Depth, the `from` end by repository, vault, path and line, kind, the `to` end
+/// likewise, the name, and then what tells the remaining edges apart.
+fn sort_key(edge: &Edge) -> SortKey {
+    match edge {
+        Edge::Vault(link) => (
+            link.depth,
+            note_key(&link.from),
+            kind_name(link.kind),
+            end_key(&link.to),
+            or_empty(&link.name),
+            end_debug(&link.to),
+            anchor_text(link),
+        ),
+        Edge::Repo(link) => (
+            link.depth,
+            end_key(&link.from),
+            link.kind,
+            end_key(&link.to),
+            bytes(&link.name),
+            end_debug(&link.to),
+            Vec::new(),
+        ),
+    }
+}
+
+/// The edges in the answer's order; edges with one key stay in the order found.
+fn sorted(found: Vec<Found>) -> Vec<Found> {
+    let mut keyed: Vec<(SortKey, Found)> = Vec::with_capacity(found.len());
+    for found in found.into_iter() {
+        keyed.push((sort_key(&found.edge), found));
+    }
+    keyed.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out: Vec<Found> = Vec::with_capacity(keyed.len());
+    for (_, found) in keyed.into_iter() {
+        out.push(found);
+    }
+    out
+}
+
+/// The repository an end is in; none for a note.
+fn repo_of(end: &LinkEnd) -> Vec<u8> {
+    match end {
+        LinkEnd::Repo(repo) => repo.clone(),
+        LinkEnd::Code(c) => c.repo.clone(),
+        LinkEnd::Commit { repo, commit: _ } => repo.clone(),
+        LinkEnd::Note(_) => Vec::new(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The edges between repositories
+// ---------------------------------------------------------------------------
+
+/// The edges between repositories, in the reference's reading order, and the commit
+/// each repository's edges were derived from.
+#[derive(Drop)]
+pub struct RepoEdges {
+    pub edges: Vec<XEdge>,
+    pub derived: BTreeMap<String, Oid>,
+}
+
+/// True when `path` is `at`, or lies under it.
+pub fn at_or_below(path: &str, at: &str) -> bool {
+    match path.strip_prefix(at) {
+        Some(rest) => rest.is_empty() || rest.starts_with('/'),
+        None => false,
+    }
+}
+
+/// One end of a repository edge: the file and line the row names at the commit the row
+/// was derived from, or the bare repository when it names no file or the commit is not
+/// known.
+fn xedge_end(repo: &String, head: Option<&Oid>, path: &String, line: u32) -> LinkEnd {
+    match head {
+        Some(commit) => {
+            if !path.is_empty() {
+                return LinkEnd::Code(CodeLoc {
+                    repo: bytes(repo),
+                    path: bytes(path),
+                    commit: commit.to_hex().into_bytes(),
+                    lines: if line > 0 { Some((line, line)) } else { None },
+                    symbol: None,
+                });
+            }
+        }
+        None => {}
+    }
+    LinkEnd::Repo(bytes(repo))
+}
+
+/// The edge of one `xedge` row, found at `hop`.
+fn repo_link(x: &XEdge, derived: &BTreeMap<String, Oid>, hop: u32) -> RepoLink {
+    let src_head = derived.get(x.src.as_str());
+    let from = xedge_end(&x.src, src_head, &x.src_path, x.src_line);
+    let to = xedge_end(&x.dst, derived.get(x.dst.as_str()), &x.dst_path, x.dst_line);
+    let source = match src_head {
+        Some(commit) => {
+            if !x.src_path.is_empty() && x.src_line > 0 {
+                Some((x.src.clone(), *commit, x.src_path.clone(), x.src_line))
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
+    RepoLink { kind: x.kind, from, to, depth: hop, name: x.name.clone(), resolver: x.resolver, tier: x.tier, source }
+}
+
+// ---------------------------------------------------------------------------
+// The walk
+// ---------------------------------------------------------------------------
+
+#[derive(Drop)]
+struct Walk {
+    found: Vec<Found>,
+    reported: BTreeSet<Identity>,
+    visited: BTreeSet<Node>,
+    next: BTreeSet<Node>,
+}
+
+/// Whether some text is these bytes.
+fn is_text(bytes: &Vec<u8>, text: &String) -> bool {
+    bytes.as_slice() == text.as_bytes()
+}
+
+impl Walk {
+    fn new() -> Walk {
+        Walk { found: Vec::new(), reported: BTreeSet::new(), visited: BTreeSet::new(), next: BTreeSet::new() }
+    }
+
+    /// The package, schema and route edges at a repository, narrowed to the consumer's
+    /// files at or below `path` on the way out and to the provider's on the way in.
+    fn repo_edges(&mut self, request: &Request, repos: &RepoEdges, repo: &Vec<u8>, path: &Option<Vec<u8>>, hop: u32) {
+        let at = match path {
+            Some(path) => Some(text(path.as_slice())),
+            None => None,
+        };
+        for outgoing in [true, false] {
+            let wanted = if outgoing { request.outgoing } else { request.incoming };
+            if !wanted {
+                continue;
+            }
+            for x in repos.edges.iter() {
+                let side = if outgoing { &x.src } else { &x.dst };
+                if !is_text(repo, side) || !request.kinds.has(x.kind) {
+                    continue;
+                }
+                match &at {
+                    Some(at) => {
+                        let near = if outgoing { x.src_path.as_str() } else { x.dst_path.as_str() };
+                        if !at_or_below(near, at.as_str()) {
+                            continue;
+                        }
+                    }
+                    None => {}
+                }
+                let far = if outgoing { bytes(&x.dst) } else { bytes(&x.src) };
+                let _new = self.next.insert(Node::Repo { repo: far.clone(), path: None });
+                let link = repo_link(x, &repos.derived, hop);
+                if self.reported.insert(repo_identity(&link)) {
+                    self.found.push(Found { edge: Edge::Repo(link), far_repo: far });
+                }
+            }
+        }
+    }
+
+    /// The subject was given by title, or without its vault: the place it turned out
+    /// to be is visited too, so that an edge back to it does not expand it again.
+    fn name_the_subject(&mut self, subject: &Node, near: &NoteLoc) {
+        match subject {
+            Node::Note { .. } => {
+                let _new = self.visited.insert(whole_note(near));
+            }
+            Node::Line { line_id, .. } => {
+                let _new = self.visited.insert(Node::Line {
+                    vault: Some(near.vault().to_vec()),
+                    note: near.note().to_vec(),
+                    line_id: line_id.clone(),
+                });
+            }
+            Node::Repo { .. } => {}
+            Node::Code { .. } => {}
+        }
+    }
+
+    /// Takes one edge of the vault tables found at `node`, its anchor already pinned.
+    fn vault_edge(&mut self, request: &Request, node: &Node, outgoing: bool, hop: u32, link: Link) {
+        let mut link = link;
+        if hop == 1 {
+            // Outwards the near end is the line the edge starts at; inwards it is the
+            // note the edge ends at.
+            if outgoing {
+                self.name_the_subject(node, &link.from);
+            } else {
+                match &link.to {
+                    LinkEnd::Note(near) => self.name_the_subject(node, near),
+                    _ => {}
+                }
+            }
+        }
+        let reached = if outgoing { landing(&link.to, request.incoming) } else { Some(whole_note(&link.from)) };
+        match reached {
+            Some(reached) => {
+                let _new = self.next.insert(reached);
+            }
+            None => {}
+        }
+        let far_repo = repo_of(&link.to);
+        link.depth = hop;
+        link.text = None;
+        if self.reported.insert(identity(&link)) {
+            self.found.push(Found { edge: Edge::Vault(link), far_repo });
+        }
+    }
+
+    /// The places the last hop reached that are to be expanded, in order: not visited
+    /// yet, and no line of a note that is expanded whole.
+    fn fresh(&self, reached: &BTreeSet<Node>) -> Vec<Node> {
+        let mut fresh: Vec<Node> = Vec::new();
+        for node in reached.iter() {
+            if self.visited.contains(node) {
+                continue;
+            }
+            match node {
+                Node::Line { vault, note, .. } => {
+                    let whole = Node::Note { vault: vault.clone(), note: note.clone() };
+                    if self.visited.contains(&whole) || reached.contains(&whole) {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            fresh.push(node.clone());
+        }
+        fresh
+    }
+
+    /// Goes on to the next hop: what it expands, which is visited from now on.
+    fn advance(&mut self) -> Vec<Node> {
+        let reached = std::mem::replace(&mut self.next, BTreeSet::new());
+        let fresh = self.fresh(&reached);
+        for node in fresh.iter() {
+            let _new = self.visited.insert(node.clone());
+        }
+        fresh
+    }
+}
+
+/// Where an edge followed outwards lands.
+fn landing(far: &LinkEnd, incoming: bool) -> Option<Node> {
+    match far {
+        LinkEnd::Note(loc) => Some(match loc.line_id() {
+            // A pointer names one line, and what that line rests on is the line's own
+            // edges.
+            Some(line_id) => Node::Line {
+                vault: Some(loc.vault().to_vec()),
+                note: loc.note().to_vec(),
+                line_id: line_id.to_vec(),
+            },
+            None => whole_note(loc),
+        }),
+        // Code has no edges out, so it is a place to go on from only when edges in are
+        // taken too.
+        LinkEnd::Code(loc) => {
+            if incoming {
+                Some(Node::Code { repo: loc.repo.clone(), path: Some(loc.path.clone()), symbol: loc.symbol.clone() })
+            } else {
+                None
+            }
+        }
+        // A commit, or a repository an anchor names without a usable commit, is not a
+        // place in a tree.
+        LinkEnd::Commit { .. } => None,
+        LinkEnd::Repo(_) => None,
+    }
+}
+
+/// Whether a place an edge names is one the index does not hold, such as a note a
+/// read-set lists that was deleted since: it has no edges.
+fn is_absent(error: &Error) -> bool {
+    match error {
+        Error::NotFound(_) => true,
+        Error::NotIndexed(_) => true,
+        Error::Ambiguous { .. } => true,
+        Error::InvalidArgument { .. } => false,
+    }
+}
+
+/// Every edge from the subject, `request.depth` hops, in the answer's order.
+#[unconfined]
+#[partial]
+pub fn run(gate: &Gate, request: &Request, engine: &mut DriftEngine<'_>, repos: &RepoEdges) -> Result<Vec<Found>> {
+    let mut walk = Walk::new();
+    let start = Node::of_subject(&request.subject);
+    let _new = walk.visited.insert(start.clone());
+    let mut frontier: Vec<Node> = vec![start];
+    for hop in 1..=request.depth {
+        if frontier.is_empty() {
+            break;
+        }
+        if request.kinds.any_repo() {
+            for node in frontier.iter() {
+                match node {
+                    Node::Repo { repo, path } => walk.repo_edges(request, repos, repo, path, hop),
+                    _ => {}
+                }
+            }
+        }
+        if request.kinds.any_vault() {
+            if request.outgoing {
+                vault_edges(&mut walk, gate, request, engine, frontier.as_slice(), true, hop)?;
+            }
+            if request.incoming {
+                vault_edges(&mut walk, gate, request, engine, frontier.as_slice(), false, hop)?;
+            }
+        }
+        frontier = walk.advance();
+    }
+    Ok(sorted(walk.found))
+}
+
+#[unconfined]
+#[partial]
+fn vault_edges(
+    walk: &mut Walk,
+    gate: &Gate,
+    request: &Request,
+    engine: &mut DriftEngine<'_>,
+    frontier: &[Node],
+    outgoing: bool,
+    hop: u32,
+) -> Result<()> {
+    for node in frontier.iter() {
+        // Nothing in the vault tables starts at code.
+        if outgoing && node.is_code() {
+            continue;
+        }
+        let found = match links(gate, &node.vault_subject(), outgoing, !outgoing, false) {
+            Ok(found) => found,
+            Err(e) => {
+                if hop > 1 && is_absent(&e) {
+                    continue;
+                }
+                return Err(err::notes(&e));
+            }
+        };
+        for link in found.into_iter() {
+            let mut link = link;
+            if !request.kinds.has(kind_name(link.kind)) {
+                continue;
+            }
+            // An anchor that abbreviates its commit ends at the commit the repository
+            // says it is, as the reference stores it.
+            let pinned = match abbreviated_anchor(&link) {
+                Some(anchor) => engine.of(anchor).commit,
+                None => None,
+            };
+            match pinned {
+                Some(commit) => pin_anchor(&mut link, commit.as_bytes()),
+                None => {}
+            }
+            walk.vault_edge(request, node, outgoing, hop, link);
+        }
+    }
+    Ok(())
+}

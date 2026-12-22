@@ -1,0 +1,216 @@
+#![dialect(Rattle)]
+
+//! The edges between repositories, and the consumer's line that states one. The twin's
+//! `repository_edges` and `SourceReader`.
+//!
+//! The edges are derived by `exo_code_rt::derive_xedges` from the rows at the default
+//! head of every repository with an indexed head, on the first call that needs them,
+//! and kept in the session's [`Views`] until a default head moves.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use exo_code_rt::{RepoFacts, XEdge, derive_xedges};
+use exo_config_rt::Config;
+use exo_git_rt::Oid;
+
+use super::walk::RepoEdges;
+use crate::shared::err::{self, Result, internal, text};
+use crate::shared::store::{Views, read_blob, read_state};
+
+/// Whether two lists of default heads are the same.
+fn same_heads(a: &[(String, Oid)], b: &[(String, Oid)]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        if a[i].0.as_str() != b[i].0.as_str() || a[i].1.as_bytes() != b[i].1.as_bytes() {
+            return false;
+        }
+    }
+    true
+}
+
+/// The default heads by repository id.
+fn by_id(heads: &[(String, Oid)]) -> BTreeMap<String, Oid> {
+    let mut out: BTreeMap<String, Oid> = BTreeMap::new();
+    for (id, commit) in heads.iter() {
+        let _old = out.insert(id.clone(), *commit);
+    }
+    out
+}
+
+/// The heads in the order of the repository ids, which the config holds once each.
+fn in_id_order(heads: Vec<(String, Oid)>) -> Vec<(String, Oid)> {
+    let mut heads = heads;
+    heads.sort_by(|a, b| a.0.cmp(&b.0));
+    heads
+}
+
+/// The edges between repositories at their default heads, and those heads: derived on
+/// the first call that needs them, and again when a default head moved.
+#[unconfined]
+#[partial]
+pub fn repository_edges(root_dir: &Path, config: &Config, views: &mut Views) -> Result<RepoEdges> {
+    let mut heads: Vec<(String, Oid)> = Vec::new();
+    for repo in config.repos.iter() {
+        match read_state(root_dir, repo.id.as_str()) {
+            Some(state) => match state.heads.first() {
+                Some(first) => heads.push((repo.id.clone(), first.commit)),
+                None => {}
+            },
+            None => {}
+        }
+    }
+    let key = in_id_order(heads);
+    let derived = by_id(key.as_slice());
+    match &views.xedges {
+        Some((known, edges)) => {
+            if same_heads(known.as_slice(), key.as_slice()) {
+                return Ok(RepoEdges { edges: edges.clone(), derived });
+            }
+        }
+        None => {}
+    }
+    let mut facts: Vec<RepoFacts> = Vec::with_capacity(key.len());
+    for (id, _) in key.iter() {
+        // A repository whose mirror or index went away has no rows, as a shard the
+        // reference cannot open.
+        let view = match views.repo(root_dir, config, id.as_str()) {
+            Ok(view) => view,
+            Err(e) => {
+                if err::is(&e, "not_indexed") {
+                    continue;
+                }
+                return Err(e);
+            }
+        };
+        match view.graph_parts(0) {
+            Ok((_, inputs, _)) => facts.push(RepoFacts::from_inputs(id.as_str(), inputs)),
+            Err(e) => {
+                if err::is(&e, "not_indexed") {
+                    continue;
+                }
+                return Err(e);
+            }
+        }
+    }
+    let edges: Vec<XEdge> = derive_xedges(facts.as_slice());
+    views.xedges = Some((key, edges.clone()));
+    Ok(RepoEdges { edges, derived })
+}
+
+// ---------------------------------------------------------------------------
+// The line that states a repository edge
+// ---------------------------------------------------------------------------
+
+/// A line without the carriage return it may end in.
+fn without_return(line: &[u8]) -> &[u8] {
+    match line.split_last() {
+        Some((last, rest)) => {
+            if *last == b'\r' { rest } else { line }
+        }
+        None => line,
+    }
+}
+
+/// Line `line` of a content, counted from 1, without its line break. The text after the
+/// last line break is a line too, if only an empty one.
+pub fn line_at(bytes: &[u8], line: u32) -> Option<&[u8]> {
+    if line == 0 {
+        return None;
+    }
+    let mut left = line - 1;
+    let mut start = 0usize;
+    for i in 0..bytes.len() {
+        if bytes[i] != b'\n' {
+            continue;
+        }
+        if left == 0 {
+            return match bytes.get(start..i) {
+                Some(line) => Some(without_return(line)),
+                None => None,
+            };
+        }
+        left -= 1;
+        start = i + 1;
+    }
+    if left > 0 {
+        return None;
+    }
+    match bytes.get(start..) {
+        Some(line) => Some(without_return(line)),
+        None => None,
+    }
+}
+
+/// Reads source lines from mirrors, each file once per call.
+#[derive(Drop)]
+pub struct SourceReader {
+    /// By repository, commit and path; `None` for a file that cannot be served.
+    files: BTreeMap<(String, Vec<u8>, String), Option<Vec<u8>>>,
+}
+
+impl SourceReader {
+    pub fn new() -> SourceReader {
+        SourceReader { files: BTreeMap::new() }
+    }
+
+    /// The line, without its line break. `None` when the repository, the commit, the
+    /// file or the line is not there to read, or the file is over the text size limit.
+    #[unconfined]
+    #[partial]
+    pub fn line(
+        &mut self,
+        root_dir: &Path,
+        config: &Config,
+        views: &mut Views,
+        source: &(String, Oid, String, u32),
+    ) -> Result<Option<String>> {
+        let (repo, commit, path, line) = source;
+        let key = (repo.clone(), commit.as_bytes().to_vec(), path.clone());
+        if !self.files.contains_key(&key) {
+            let bytes = match read_file(root_dir, config, views, repo.as_str(), commit, path.as_str()) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    if err::is(&e, "not_found") || err::is(&e, "not_indexed") {
+                        None
+                    } else {
+                        return Err(e);
+                    }
+                }
+            };
+            let _old = self.files.insert(key.clone(), bytes);
+        }
+        match self.files.get(&key) {
+            Some(Some(bytes)) => match line_at(bytes.as_slice(), *line) {
+                Some(line) => Ok(Some(text(line))),
+                None => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
+}
+
+/// The content at `path` in `commit` of a repository, unless it is larger than the
+/// text size limit.
+#[unconfined]
+#[partial]
+fn read_file(
+    root_dir: &Path,
+    config: &Config,
+    views: &mut Views,
+    repo: &str,
+    commit: &Oid,
+    path: &str,
+) -> Result<Option<Vec<u8>>> {
+    let limit = config.max_text_bytes;
+    let view = views.repo(root_dir, config, repo)?;
+    let entry = match view.git.repo.entry_at(commit, path.as_bytes()) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Ok(None),
+        Err(exo_git_rt::Error::NotFound(_)) => return Ok(None),
+        Err(e) => return Err(internal(format!("git: {e}").as_str())),
+    };
+    read_blob(&mut view.git, &entry.oid, limit)
+}
