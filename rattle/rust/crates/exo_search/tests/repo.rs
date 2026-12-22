@@ -2,8 +2,9 @@
 //! path comes from `CARGO_MANIFEST_DIR`. Skips when there is no git metadata to read (a
 //! source archive, a shallow or partial clone that lacks the objects).
 //!
-//! Nothing here depends on what the repository holds: every answer of the index is
-//! held against a scan of every text file of the commit.
+//! The answers of the index are held against a scan of every text file of the commit,
+//! whatever the repository holds. Only the last check names a function of it
+//! (`fold_char`), while the file that defines it is there.
 //!
 //! An integration test, outside `src/`, so Rattle never reads it (its rules take only
 //! `src/**`, and `env!` there sees only a rule's `crate_env`).
@@ -230,6 +231,7 @@ fn this_repository_at_head() {
             let before: Vec<&str> = hits[..at].iter().map(|hit| hit.path.as_str()).collect();
             assert!(before.is_empty() || (path.is_none() && before == [port]), "{before:?} in {path:?}");
             assert_eq!(hits[0].score, 1.0);
+            assert!(hits.windows(2).all(|w| w[0].score >= w[1].score), "{hits:?}");
             for hit in &hits[..=at] {
                 let line = by_path[hit.path.as_str()].lines().nth(hit.line as usize - 1).unwrap();
                 assert!(line.starts_with(signature), "{hit:?}");
