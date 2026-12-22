@@ -1,0 +1,230 @@
+//! `entry_points`: where a program under a node starts. The twin's `map/entry.rs`.
+
+use exo_code_rt::Inputs;
+use exo_git_rt::Oid;
+use exo_json_rt::Value;
+use exo_search_rt::RepoSource;
+
+use super::head::in_dir;
+use crate::shared::out;
+use crate::shared::store::read_blob;
+
+/// A `package.json` larger than this names no entry points here.
+const MAX_PACKAGE_JSON_BYTES: u64 = 16777216;
+
+/// An entry point: its path, its lines (0 for a whole file) and its qualified name.
+/// [`entries_json`] sorts them and leaves out repeats.
+pub type Found = Vec<(String, u32, u32, String)>;
+
+pub fn basename(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some((_, name)) => name,
+        None => path,
+    }
+}
+
+pub fn dirname(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some((dir, _)) => dir,
+        None => "",
+    }
+}
+
+/// `rel` read from `dir`: `None` when `..` leaves the tree.
+pub fn join_path(dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for s in dir.split('/') {
+        if !s.is_empty() {
+            parts.push(s);
+        }
+    }
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            if parts.pop().is_none() {
+                return None;
+            }
+            continue;
+        }
+        parts.push(part);
+    }
+    let mut out = String::new();
+    let mut first = true;
+    for part in parts.iter() {
+        if !first {
+            out.push('/');
+        }
+        first = false;
+        out.push_str(part);
+    }
+    Some(out)
+}
+
+/// The files a `package.json` names as `main` or `bin`.
+pub fn package_json_entries(bytes: &[u8]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let doc = match exo_json_rt::parse_bytes(bytes) {
+        Ok(Value::Object(doc)) => doc,
+        _ => return found,
+    };
+    match doc.get("main") {
+        Some(Value::String(main)) => found.push(main.clone()),
+        _ => {}
+    }
+    match doc.get("bin") {
+        Some(Value::String(bin)) => found.push(bin.clone()),
+        Some(Value::Object(bins)) => {
+            for target in bins.values().iter() {
+                match target {
+                    Value::String(target) => found.push(target.clone()),
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+    found
+}
+
+/// Whether the head has a file at `path`: `inputs.files` is ascending by path.
+pub fn has_file(inputs: &Inputs, path: &str) -> bool {
+    let mut low = 0usize;
+    let mut high = inputs.files.len();
+    // Each round halves what is left, and 64 halve any `usize` to nothing.
+    for _ in 0..64u32 {
+        if low >= high {
+            return false;
+        }
+        let middle = low + (high - low) / 2;
+        match inputs.files.get(middle) {
+            Some(file) => {
+                if file.path.as_str() == path {
+                    return true;
+                }
+                if file.path.as_str() < path {
+                    low = middle.saturating_add(1);
+                } else {
+                    high = middle;
+                }
+            }
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Whether a symbol named `main` or `Main` is where a program starts, by the language.
+pub fn is_entry(lang: &str, kind: &str, qname: &str, signature: Option<&str>) -> bool {
+    let is_static = match signature {
+        Some(s) => s.contains("static"),
+        None => false,
+    };
+    if lang == "java" {
+        kind == "method" && qname.ends_with(".main") && is_static
+    } else if lang == "c_sharp" {
+        kind == "method" && qname.ends_with(".Main") && is_static
+    } else {
+        kind == "function" && qname == "main"
+    }
+}
+
+/// The `main` symbols of the content at `at`, for the file `path`.
+fn add_mains(inputs: &Inputs, at: usize, path: &str, found: &mut Found) {
+    let lang = match inputs.metas.get(at) {
+        Some(meta) => match meta.lang {
+            Some(lang) => lang.name(),
+            None => return,
+        },
+        None => return,
+    };
+    let facts = match inputs.facts.get(at) {
+        Some(facts) => facts,
+        None => return,
+    };
+    for sym in facts.syms.iter() {
+        if sym.name.as_str() != "main" && sym.name.as_str() != "Main" {
+            continue;
+        }
+        if is_entry(lang, sym.kind.as_str(), sym.qname.as_str(), sym.signature.as_deref()) {
+            found.push((String::from(path), sym.start_line, sym.end_line, sym.qname.clone()));
+        }
+    }
+}
+
+/// The files of the head that the `package.json` at `path` names, those under `dir`.
+fn add_named(inputs: &Inputs, bytes: &[u8], path: &str, dir: Option<&str>, found: &mut Found) {
+    for named in package_json_entries(bytes).iter() {
+        let target = match join_path(dirname(path), named.as_str()) {
+            Some(target) => target,
+            None => continue,
+        };
+        if in_dir(target.as_str(), dir) && has_file(inputs, target.as_str()) {
+            found.push((target, 0, 0, String::new()));
+        }
+    }
+}
+
+fn same_entry(a: &(String, u32, u32, String), b: &(String, u32, u32, String)) -> bool {
+    a.0.as_str() == b.0.as_str() && a.1 == b.1 && a.2 == b.2 && a.3.as_str() == b.3.as_str()
+}
+
+fn entries_json(mut found: Found, repo: &str, commit: &Oid) -> Vec<Value> {
+    found.sort_unstable();
+    let mut out: Vec<Value> = Vec::with_capacity(found.len());
+    let mut before: Option<&(String, u32, u32, String)> = None;
+    for entry in found.iter() {
+        let repeated = match before {
+            Some(before) => same_entry(before, entry),
+            None => false,
+        };
+        before = Some(entry);
+        if repeated {
+            continue;
+        }
+        let (path, first, last, qname) = entry;
+        if *first == 0 {
+            out.push(out::code_loc(repo, path.as_str(), commit, None, None));
+        } else {
+            out.push(out::code_loc(repo, path.as_str(), commit, Some((*first, *last)), Some(qname.as_str())));
+        }
+    }
+    out
+}
+
+/// The entry points under `dir`: `main` functions, `__main__.py` files and what a
+/// `package.json` names as `main` or `bin`, in path order. A `package.json` anywhere
+/// in the tree may name a file under `dir`, so each one is read.
+#[unconfined]
+#[partial]
+pub fn entry_points(
+    inputs: &Inputs,
+    git: &mut RepoSource,
+    repo: &str,
+    commit: &Oid,
+    dir: Option<&str>,
+) -> Vec<Value> {
+    let mut found: Found = Vec::new();
+    for file in inputs.files.iter() {
+        let path = file.path.as_str();
+        let name = basename(path);
+        let at = match inputs.blob_index(&file.oid) {
+            Some(at) => at,
+            None => continue,
+        };
+        if in_dir(path, dir) {
+            add_mains(inputs, at, path, &mut found);
+            if name == "__main__.py" {
+                found.push((String::from(path), 0, 0, String::new()));
+            }
+        }
+        if name == "package.json" {
+            match read_blob(git, &file.oid, MAX_PACKAGE_JSON_BYTES) {
+                Ok(Some(bytes)) => add_named(inputs, bytes.as_slice(), path, dir, &mut found),
+                _ => {}
+            }
+        }
+    }
+    entries_json(found, repo, commit)
+}

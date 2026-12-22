@@ -1,0 +1,306 @@
+//! The lists of `map` that describe one indexed head: the children of a directory, its
+//! totals, languages, manifests, routes and most depended on files. The middle of the
+//! twin's `map.rs`. All of it is computed from a loaded index, without IO.
+
+use exo_code_rt::{BlobMeta, Inputs, Listed};
+use exo_git_rt::Oid;
+use exo_graph_rt::csr::Graph;
+use exo_graph_rt::facts::{ApiFact, BlobFacts};
+use exo_history_rt::owners::OwnerLine;
+use exo_history_rt::query::Churn;
+use exo_json_rt::{ObjectBuilder, Value};
+
+use super::node::{Sum, join, shown};
+use super::owners::can_apply_under;
+use crate::shared::err::{Result, invalid, not_found};
+use crate::shared::out;
+
+/// How many files `top_modules` lists at most.
+pub const TOP_MODULES: usize = 20;
+
+/// True when `path` is `dir` or under it. No directory, or an empty one, holds
+/// everything.
+pub fn in_dir(path: &str, dir: Option<&str>) -> bool {
+    let dir = match dir {
+        Some(dir) => dir.trim_matches('/'),
+        None => return true,
+    };
+    if dir.is_empty() || path == dir {
+        return true;
+    }
+    match path.strip_prefix(dir) {
+        Some(rest) => rest.starts_with('/'),
+        None => false,
+    }
+}
+
+/// What the head knows of a file's content.
+fn meta_of<'a>(inputs: &'a Inputs, file: &Listed) -> Option<&'a BlobMeta> {
+    match inputs.blob_index(&file.oid) {
+        Some(at) => inputs.metas.get(at),
+        None => None,
+    }
+}
+
+/// What was extracted from a file's content.
+fn facts_of<'a>(inputs: &'a Inputs, file: &Listed) -> Option<&'a BlobFacts> {
+    match inputs.blob_index(&file.oid) {
+        Some(at) => inputs.facts.get(at),
+        None => None,
+    }
+}
+
+fn size_of(inputs: &Inputs, file: &Listed) -> u64 {
+    match meta_of(inputs, file) {
+        Some(meta) => meta.size,
+        None => 0,
+    }
+}
+
+pub fn child_json(node: &str, kind: &str, sum: Sum) -> Value {
+    ObjectBuilder::new()
+        .field("node", node)
+        .field("kind", kind)
+        .field("files", sum.files)
+        .field("bytes", sum.bytes)
+        .build()
+}
+
+fn named_json(base: &str, name: &str, is_dir: bool, sum: Sum) -> Value {
+    child_json(join(base, name).as_str(), if is_dir { "dir" } else { "file" }, sum)
+}
+
+/// What a path of the tree is called below `dir` (`""` for the top of the tree).
+fn rest_below<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    if dir.is_empty() {
+        return Some(path);
+    }
+    match path.strip_prefix(dir) {
+        Some(rest) => rest.strip_prefix('/'),
+        None => None,
+    }
+}
+
+/// The directories and files directly inside `dir` of `repo` (`""` for the top of the
+/// tree), by name. `not_found` when a directory has no file below it; `invalid_argument`
+/// on `node` when it is a file.
+pub fn children(inputs: &Inputs, repo: &str, dir: &str) -> Result<Vec<Value>> {
+    let base = join(repo, dir);
+    // (name, the place of the file, is a directory, bytes)
+    let mut found: Vec<(&str, usize, bool, u64)> = Vec::new();
+    for file in inputs.files.iter() {
+        let rest = match rest_below(file.path.as_str(), dir) {
+            Some(rest) => rest,
+            None => continue,
+        };
+        let (name, is_dir) = match rest.split_once('/') {
+            Some((name, _)) => (name, true),
+            None => (rest, false),
+        };
+        if name.is_empty() {
+            continue;
+        }
+        found.push((name, found.len(), is_dir, size_of(inputs, file)));
+    }
+    if found.is_empty() && !dir.is_empty() {
+        let mut is_file = false;
+        for file in inputs.files.iter() {
+            if file.path.as_str() == dir {
+                is_file = true;
+            }
+        }
+        return Err(if is_file {
+            invalid(
+                "node",
+                format!(
+                    "{} is a file; map describes a repository or a directory (read returns a file's text, symbol its outline)",
+                    shown(base.as_str())
+                )
+                .as_str(),
+            )
+        } else {
+            not_found(format!("no such path in {repo}: {}", shown(dir)).as_str())
+        });
+    }
+    // Equal names are neighbours now, in the order of the files.
+    found.sort_unstable();
+    let mut out: Vec<Value> = Vec::new();
+    let mut last: Option<(&str, bool, Sum)> = None;
+    for (name, _, is_dir, bytes) in found.iter() {
+        let one = Sum { files: 1, bytes: *bytes };
+        match last {
+            Some((before, was_dir, mut sum)) => {
+                if before == *name {
+                    sum.add(one);
+                    last = Some((before, was_dir, sum));
+                    continue;
+                }
+                out.push(named_json(base.as_str(), before, was_dir, sum));
+            }
+            None => {}
+        }
+        last = Some((*name, *is_dir, one));
+    }
+    match last {
+        Some((name, is_dir, sum)) => out.push(named_json(base.as_str(), name, is_dir, sum)),
+        None => {}
+    }
+    Ok(out)
+}
+
+/// The files and bytes of a head.
+pub fn totals(inputs: &Inputs) -> Sum {
+    let mut sum = Sum { files: 0, bytes: 0 };
+    for file in inputs.files.iter() {
+        sum.add(Sum { files: 1, bytes: size_of(inputs, file) });
+    }
+    sum
+}
+
+/// Bytes per language, each language once.
+pub type Languages = Vec<(&'static str, u64)>;
+
+fn count_language(totals: &mut Languages, lang: &'static str, bytes: u64) {
+    for slot in totals.iter_mut() {
+        if slot.0 == lang {
+            slot.1 = slot.1.saturating_add(bytes);
+            return;
+        }
+    }
+    totals.push((lang, bytes));
+}
+
+/// Bytes per language under `dir`, unordered. Files with no recognised language are
+/// left out.
+pub fn add_languages(inputs: &Inputs, dir: Option<&str>, totals: &mut Languages) {
+    for file in inputs.files.iter() {
+        if !in_dir(file.path.as_str(), dir) {
+            continue;
+        }
+        match meta_of(inputs, file) {
+            Some(meta) => match meta.lang {
+                Some(lang) => count_language(totals, lang.name(), meta.size),
+                None => {}
+            },
+            None => {}
+        }
+    }
+}
+
+/// Largest first, then by name.
+pub fn languages_json(totals: &Languages) -> Vec<Value> {
+    let mut keys: Vec<(u64, &'static str)> = Vec::with_capacity(totals.len());
+    for (lang, bytes) in totals.iter() {
+        keys.push((u64::MAX - *bytes, *lang));
+    }
+    keys.sort_unstable();
+    let mut out: Vec<Value> = Vec::with_capacity(keys.len());
+    for (key, lang) in keys.iter() {
+        out.push(ObjectBuilder::new().field("lang", *lang).field("bytes", u64::MAX - *key).build());
+    }
+    out
+}
+
+/// The files under `dir` that a manifest reader took packages from, in path order.
+pub fn manifests(inputs: &Inputs, repo: &str, commit: &Oid, dir: Option<&str>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for file in inputs.files.iter() {
+        if !in_dir(file.path.as_str(), dir) {
+            continue;
+        }
+        let has_deps = match facts_of(inputs, file) {
+            Some(facts) => !facts.deps.is_empty(),
+            None => false,
+        };
+        if has_deps {
+            out.push(out::code_loc(repo, file.path.as_str(), commit, None, None));
+        }
+    }
+    out
+}
+
+/// The qualified name of the symbol `id` of a file.
+fn qname_of(facts: &BlobFacts, id: Option<u32>) -> Option<&str> {
+    let id = id?;
+    for sym in facts.syms.iter() {
+        if sym.local_id == id {
+            return Some(sym.qname.as_str());
+        }
+    }
+    None
+}
+
+fn route_json(repo: &str, path: &str, commit: &Oid, facts: &BlobFacts, api: &ApiFact) -> Value {
+    let span = match api.line {
+        Some(line) => Some((line, line)),
+        None => None,
+    };
+    let mut route = ObjectBuilder::new().field("name", api.name.as_str());
+    match &api.method {
+        Some(method) => route = route.field("method", method.as_str()),
+        None => {}
+    }
+    route.field("loc", out::code_loc(repo, path, commit, span, qname_of(facts, api.sym))).build()
+}
+
+/// The interfaces provided under `dir`, by path and then as the file lists them.
+pub fn routes(inputs: &Inputs, repo: &str, commit: &Oid, dir: Option<&str>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for file in inputs.files.iter() {
+        if !in_dir(file.path.as_str(), dir) {
+            continue;
+        }
+        let facts = match facts_of(inputs, file) {
+            Some(facts) => facts,
+            None => continue,
+        };
+        // By `local_id`, then in the file's order, as the twin's stable sort leaves them.
+        let mut order: Vec<(u32, usize)> = Vec::new();
+        for i in 0..facts.apis.len() {
+            if facts.apis[i].role.as_str() == "provides" {
+                order.push((facts.apis[i].local_id, i));
+            }
+        }
+        order.sort_unstable();
+        for (_, i) in order.iter() {
+            match facts.apis.get(*i) {
+                Some(api) => out.push(route_json(repo, file.path.as_str(), commit, facts, api)),
+                None => {}
+            }
+        }
+    }
+    out
+}
+
+/// The files most depended on under `dir`.
+pub fn top_modules(graph: &Graph, dir: Option<&str>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for top in graph.top_files(dir, TOP_MODULES).iter() {
+        out.push(ObjectBuilder::new().field("path", graph.path(top.file)).field("in_degree", top.in_degree).build());
+    }
+    out
+}
+
+pub fn churn_json(churn: &Churn) -> Value {
+    ObjectBuilder::new()
+        .field("days", churn.days)
+        .field("commits", churn.commits)
+        .field("authors", churn.authors)
+        .build()
+}
+
+/// The `CODEOWNERS` rules that can apply under `dir`, in file order.
+pub fn owners_json(rules: &[OwnerLine], dir: &str) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for rule in rules.iter() {
+        if can_apply_under(rule.pattern.as_str(), dir) {
+            out.push(
+                ObjectBuilder::new()
+                    .field("pattern", rule.pattern.as_str())
+                    .field("owners", out::strings(rule.owners.as_slice()))
+                    .build(),
+            );
+        }
+    }
+    out
+}

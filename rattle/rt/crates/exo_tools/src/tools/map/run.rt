@@ -1,0 +1,304 @@
+//! The order of a `map` call over the native crates: the node, then the repositories
+//! below it or the head and directory it names, the notes anchored there, and the cut
+//! to the budget. The twin's `map.rs` (`run`, `above_repositories`, `in_repository`).
+
+use std::path::Path;
+
+use exo_config_rt::Config;
+use exo_history_rt::query::View;
+use exo_history_rt::repository::GitRepository;
+use exo_json_rt::Value;
+use exo_mcp_rt::ToolError;
+use exo_notes_gate_rt::citing::{notes_citing, notes_citing_repos};
+use exo_notes_gate_rt::{Gate, NoteLoc};
+
+use super::budget::{DEFAULT_BUDGET_TOKENS, Detail, Whole, cut_to_budget};
+use super::entry::entry_points;
+use super::head;
+use super::node::{self, Node, Sum};
+use crate::call::Call;
+use crate::shared::err::{self, Result, internal, invalid};
+use crate::shared::notes::NotesState;
+use crate::shared::out;
+use crate::shared::store::{RepoView, Views};
+use crate::shared::support::resolved_ref;
+
+/// What a `map` runs with: the parts of the session's context it reads.
+#[derive(Drop)]
+pub struct Env<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a Config,
+    pub views: &'a mut Views,
+    pub notes: &'a mut NotesState,
+    /// The vaults the caller may read, as text, sorted.
+    pub readable: Vec<String>,
+    /// The caller's reach; `None` reaches nothing.
+    pub reach: Option<exo_access_rt::Reach>,
+    /// The configured repository ids.
+    pub repo_ids: Vec<&'a str>,
+}
+
+#[unconfined]
+#[partial]
+pub fn run(env: &mut Env<'_>, call: &Call<'_>) -> core::result::Result<Value, ToolError> {
+    let node = Node::parse(
+        env.config,
+        match call.str("node") {
+            Some(node) => node,
+            None => "",
+        },
+    )?;
+    let given_ref = call.str("ref");
+    let whole = match &node {
+        Node::Repo { repo, dir } => {
+            in_repository(env, &node, repo.as_str(), dir.as_str(), given_ref, call.detailed())?
+        }
+        _ => {
+            if given_ref.is_some() {
+                return Err(invalid(
+                    "ref",
+                    "a ref applies to one repository; give a repository id, or a path inside one, as node",
+                ));
+            }
+            above_repositories(env, &node, call.detailed())?
+        }
+    };
+    let budget = match call.u64("budget_tokens") {
+        Some(budget) => budget,
+        None => DEFAULT_BUDGET_TOKENS,
+    };
+    Ok(cut_to_budget(&whole, budget))
+}
+
+// ---------------------------------------------------------------------------
+// The notes
+// ---------------------------------------------------------------------------
+
+/// Which anchors the notes of a node hold.
+#[derive(Drop)]
+enum Cited<'a> {
+    /// Into one repository, at or below a directory of it.
+    Under(&'a str, &'a str),
+    /// Into any of these repositories.
+    Any(&'a [String]),
+}
+
+/// The notes anchored at a node, as locations.
+fn notes_json(locs: &[NoteLoc]) -> Vec<Value> {
+    let mut list: Vec<Value> = Vec::with_capacity(locs.len());
+    for loc in locs.iter() {
+        list.push(out::note_loc(loc));
+    }
+    list
+}
+
+fn cited_through(gate: &Gate, cited: &Cited<'_>) -> Vec<NoteLoc> {
+    match cited {
+        Cited::Under(repo, dir) => notes_citing(gate, repo.as_bytes(), dir.as_bytes(), None),
+        Cited::Any(repos) => {
+            let mut ids: Vec<Vec<u8>> = Vec::with_capacity(repos.len());
+            for id in repos.iter() {
+                ids.push(id.as_bytes().to_vec());
+            }
+            notes_citing_repos(gate, ids.as_slice())
+        }
+    }
+}
+
+/// The observation lines with such an anchor, among the vaults the caller reads.
+#[unconfined]
+#[partial]
+fn notes_of(env: &mut Env<'_>, cited: &Cited<'_>) -> Result<Vec<Value>> {
+    env.notes.refresh(env.root_dir, env.config)?;
+    let snapshot = env.notes.snapshot(env.repo_ids.as_slice())?;
+    let gate = match &env.reach {
+        Some(reach) => Gate::new(snapshot, reach),
+        None => Gate::refused(snapshot),
+    };
+    Ok(notes_json(cited_through(&gate, cited).as_slice()))
+}
+
+// ---------------------------------------------------------------------------
+// The root and the groups
+// ---------------------------------------------------------------------------
+
+/// The lists of `detailed` that several repositories add up to.
+#[derive(Drop)]
+struct Added {
+    languages: head::Languages,
+    manifests: Vec<Value>,
+    entry_points: Vec<Value>,
+    routes: Vec<Value>,
+}
+
+fn extend(list: &mut Vec<Value>, more: Vec<Value>) {
+    for value in more.into_iter() {
+        list.push(value);
+    }
+}
+
+/// Adds one repository at its default head: its files and bytes, and at `detailed`
+/// its lists.
+#[unconfined]
+#[partial]
+fn add_repository(env: &mut Env<'_>, id: &str, detailed: bool, added: &mut Added) -> Result<Sum> {
+    let nothing = Sum { files: 0, bytes: 0 };
+    let view = match env.views.repo(env.root_dir, env.config, id) {
+        Ok(view) => view,
+        Err(e) => {
+            // Not fetched or not indexed yet: it has nothing to describe and counts
+            // nothing. `brief` counts nothing for one that fails otherwise, too.
+            if detailed && !err::is(&e, "not_indexed") {
+                return Err(e);
+            }
+            return Ok(nothing);
+        }
+    };
+    let commit = match view.heads.first() {
+        Some(head) => head.commit,
+        None => return Err(internal("a repository view has no head")),
+    };
+    match view.graph_parts(0) {
+        Ok((_, inputs, git)) => {
+            if detailed {
+                head::add_languages(inputs, None, &mut added.languages);
+                extend(&mut added.manifests, head::manifests(inputs, id, &commit, None));
+                extend(&mut added.entry_points, entry_points(inputs, git, id, &commit, None));
+                extend(&mut added.routes, head::routes(inputs, id, &commit, None));
+            }
+            Ok(head::totals(inputs))
+        }
+        Err(e) => {
+            if detailed {
+                return Err(e);
+            }
+            Ok(nothing)
+        }
+    }
+}
+
+/// The whole root, or a host or organisation: the repositories below it added up.
+#[unconfined]
+#[partial]
+fn above_repositories(env: &mut Env<'_>, node: &Node, detailed: bool) -> Result<Whole> {
+    let prefix = node.name();
+    let repos = node::repos_under(env.config, prefix.as_str());
+    let notes = notes_of(env, &Cited::Any(repos.as_slice()))?;
+
+    let mut sums: Vec<(String, Sum)> = Vec::with_capacity(repos.len());
+    let mut added =
+        Added { languages: Vec::new(), manifests: Vec::new(), entry_points: Vec::new(), routes: Vec::new() };
+    // In repository id order, so the lists are by repository and then path.
+    for id in repos.iter() {
+        let sum = add_repository(env, id.as_str(), detailed, &mut added)?;
+        sums.push((id.clone(), sum));
+    }
+    let mut children: Vec<Value> = Vec::new();
+    for child in node::group_children(env.config, prefix.as_str(), sums.as_slice()).iter() {
+        children.push(head::child_json(child.node.as_str(), child.kind, child.sum));
+    }
+    let mut detail = Detail::none();
+    if detailed {
+        detail.languages = Some(head::languages_json(&added.languages));
+        detail.manifests = Some(added.manifests);
+        detail.entry_points = Some(added.entry_points);
+        detail.routes = Some(added.routes);
+    }
+    let kind = match node {
+        Node::Root => "root",
+        _ => "group",
+    };
+    Ok(Whole { resolved: None, node: prefix, kind, children, notes, detail, churn: None, vaults: env.readable.clone() })
+}
+
+// ---------------------------------------------------------------------------
+// A repository and its directories
+// ---------------------------------------------------------------------------
+
+/// `churn` and `owners` of one head, at or below `dir`.
+#[unconfined]
+#[partial]
+fn churn_and_owners(view: &mut RepoView, at: usize, dir: &str) -> Result<(Value, Vec<Value>)> {
+    let parts = view.history_parts(at)?;
+    let mut repo = GitRepository::new(parts.repo);
+    let mut hv = View {
+        index: parts.index,
+        lookup: parts.lookup,
+        symbols: parts.symbols,
+        repo: &mut repo,
+        repo_id: parts.repo_id,
+        ref_name: parts.ref_name,
+    };
+    let under = if dir.is_empty() { None } else { Some(dir) };
+    let churn = match exo_history_rt::query::churn(&mut hv, under) {
+        Ok(churn) => churn,
+        Err(e) => return Err(err::history(&e)),
+    };
+    let rules = match exo_history_rt::query::owners(&mut hv) {
+        Ok(rules) => rules,
+        Err(e) => return Err(err::history(&e)),
+    };
+    Ok((head::churn_json(&churn), head::owners_json(rules.as_slice(), dir)))
+}
+
+/// A repository (`dir` empty) or a directory inside it, at the head `given_ref` names.
+#[unconfined]
+#[partial]
+fn in_repository(
+    env: &mut Env<'_>,
+    node: &Node,
+    repo: &str,
+    dir: &str,
+    given_ref: Option<&str>,
+    detailed: bool,
+) -> Result<Whole> {
+    let view = env.views.repo(env.root_dir, env.config, repo)?;
+    let at = view.head(given_ref)?;
+    let commit = match view.heads.get(at) {
+        Some(h) => h.commit,
+        None => return Err(internal("no such head")),
+    };
+    let under = if dir.is_empty() { None } else { Some(dir) };
+    let mut detail = Detail::none();
+    let children;
+    {
+        let (graph, inputs, git) = view.graph_parts(at)?;
+        // First of all: whether the node exists.
+        children = head::children(inputs, repo, dir)?;
+        if detailed {
+            let mut languages: head::Languages = Vec::new();
+            head::add_languages(inputs, under, &mut languages);
+            detail.languages = Some(head::languages_json(&languages));
+            detail.manifests = Some(head::manifests(inputs, repo, &commit, under));
+            detail.entry_points = Some(entry_points(inputs, git, repo, &commit, under));
+            detail.routes = Some(head::routes(inputs, repo, &commit, under));
+            detail.top_modules = Some(head::top_modules(graph, under));
+        }
+    }
+    // `HEAD` is the first tracked ref, which is what an omitted `ref` means.
+    let resolved = resolved_ref(
+        view,
+        at,
+        match given_ref {
+            Some(name) => name,
+            None => "HEAD",
+        },
+    )?;
+    let mut churn: Option<Value> = None;
+    if detailed {
+        let (counted, owners) = churn_and_owners(view, at, dir)?;
+        churn = Some(counted);
+        detail.owners = Some(owners);
+    }
+    let notes = notes_of(env, &Cited::Under(repo, dir))?;
+    Ok(Whole {
+        resolved: Some(Value::Array(vec![resolved.to_json()])),
+        node: node.name(),
+        kind: if dir.is_empty() { "repo" } else { "dir" },
+        children,
+        notes,
+        detail,
+        churn,
+        vaults: env.readable.clone(),
+    })
+}

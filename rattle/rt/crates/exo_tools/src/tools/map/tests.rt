@@ -1,0 +1,956 @@
+#![dialect(Rust)]
+
+//! The native `map` against the twin's, call by call: a corpus of nodes, refs,
+//! verbosities and budgets through the native dispatch (`tools::run`) and through the
+//! twin's `Tools::run`, on a root the twin's `sync` indexed, on one never synced, on
+//! ones whose index is damaged, with a caller who reads the vaults and with none. Each
+//! answer or error must print alike. Then the matchers `map` keeps to itself, against
+//! the twin's code or its unit tests' cases.
+
+use std::path::{Path, PathBuf};
+
+use exo_json::{Map, Value};
+
+use super::budget::{Detail, Whole, cut, cut_to_budget, json_tokens};
+use super::entry::{basename, dirname, is_entry, join_path, package_json_entries};
+use super::head::in_dir;
+use super::node::{below, join, shown};
+use super::owners::{can_apply_under, segment_match};
+use crate::shared::tests::{GitDir, keep, same};
+use crate::tests::{rt_map, twin_error, twin_value};
+
+/// The repositories are not in id order, which `map` lists and adds them in. Of the two
+/// ids that continue another, one comes before it and one after.
+const CONFIG: &str = r#"schema       = 2
+organisation = "alex"
+
+[[repo]]
+url  = "https://solo.test/solo.git"
+id   = "solo"
+
+[[repo]]
+url  = "https://example.test/beta/lib.git"
+id   = "example.test/beta/lib"
+
+[[repo]]
+url  = "https://example.test/beta/lib/extra.git"
+id   = "example.test/beta/lib/extra"
+
+[[repo]]
+url  = "https://example.test/acme/app/plugin.git"
+id   = "example.test/acme/app/plugin"
+
+[[repo]]
+url = "https://example.test/acme/absent.git"
+id  = "example.test/acme/absent"
+
+[[repo]]
+url  = "https://example.test/acme/app.git"
+id   = "example.test/acme/app"
+refs = ["HEAD", "feature"]
+
+[[repo]]
+url  = "https://other.test/x/y/z.git"
+id   = "other.test/x/y/z"
+
+[people.alex]
+
+[people.blake]
+
+[agents.claude-code]
+kind  = "ai"
+owner = "person:alex"
+"#;
+
+const APP: &str = "example.test/acme/app";
+const PLUGIN: &str = "example.test/acme/app/plugin";
+const LIB: &str = "example.test/beta/lib";
+
+/// `CODEOWNERS` rules of every shape the reach of a rule turns on: at any depth,
+/// anchored, deeper than a directory, with `*`, `?`, `**` and escapes.
+const CODEOWNERS: &str = "# who owns what
+*           @all
+*.rs        @rust alex@example.test
+docs/       @docs
+/src/       @src
+/src/*      @src-files
+/src/deep/  @deep @deeper
+/src/deep/er/mod.rs @one
+/s?c/**/x   @stars
+/s*/d*p/    @globs
+/s**c/      @twostars
+/*/deep     @middle
+/t*ls/j*a/  @java
+/nope/      @nobody
+/a\\ b/c     @space
+/a\\*b/      @literal
+src/deep    @unanchored
+lib/index.js @js
+/web        @web
+/we?/       @web2
+/web/?      @web3
+**/er       @er
+/**         @every
+/src//deep/ @double
+/no-owners/
+";
+
+// ---------------------------------------------------------------------------
+// The fixture
+// ---------------------------------------------------------------------------
+
+const WEB_PACKAGE: &str = "{\"name\":\"web\",\"main\":\"../lib/index.js\",\"bin\":\"cli.js\"}";
+
+/// The files of a commit: path and contents.
+type Files = Vec<(String, Vec<u8>)>;
+
+#[unconfined]
+#[partial]
+fn put(files: &mut Files, path: &str, text: &str) {
+    files.push((path.to_string(), text.as_bytes().to_vec()));
+}
+
+/// The tree of the files whose paths start with `prefix`.
+#[unconfined]
+#[partial]
+fn tree_of(git: &GitDir, files: &Files, prefix: &str) -> exo_git::Oid {
+    // (the name as git orders it, the name, is a directory)
+    let mut names: Vec<(String, String, bool)> = Vec::new();
+    for file in files.iter() {
+        let rest = match file.0.strip_prefix(prefix) {
+            Some(rest) => rest,
+            None => continue,
+        };
+        match rest.split_once('/') {
+            Some((name, _)) => names.push((format!("{name}/"), name.to_string(), true)),
+            None => names.push((rest.to_string(), rest.to_string(), false)),
+        }
+    }
+    names.sort();
+    names.dedup();
+    let mut entries: Vec<(&str, bool, exo_git::Oid)> = Vec::new();
+    for name in names.iter() {
+        let path = format!("{prefix}{}", name.1);
+        let oid = if name.2 {
+            tree_of(git, files, &format!("{path}/"))
+        } else {
+            let mut found = None;
+            for file in files.iter() {
+                if file.0 == path {
+                    found = Some(git.blob(&file.1));
+                }
+            }
+            found.unwrap()
+        };
+        entries.push((name.1.as_str(), name.2, oid));
+    }
+    git.tree(&entries)
+}
+
+/// A commit of `files` at `time`, on `parent`.
+#[unconfined]
+#[partial]
+fn commit_of(git: &mut GitDir, files: &Files, parent: Option<exo_git::Oid>, author: &str, time: i64, message: &str) -> exo_git::Oid {
+    let tree = tree_of(git, files, "");
+    let mut parents: Vec<exo_git::Oid> = Vec::new();
+    if let Some(parent) = parent {
+        parents.push(parent);
+    }
+    // A commit is a minute after the clock.
+    git.clock = time - 60;
+    git.commit(tree, &parents, author, message)
+}
+
+/// The files of `app` at its first commit.
+#[unconfined]
+#[partial]
+fn app_v1() -> Files {
+    let mut f: Files = Vec::new();
+    put(&mut f, "README.md", "# app\n");
+    put(&mut f, "src/lib.rs", "/// Adds.\npub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n");
+    f
+}
+
+/// The files of `app` at `main`: entry points of every kind, manifests, routes, names
+/// that sort differently as paths and as names, and one content at two paths.
+#[unconfined]
+#[partial]
+fn app_v2() -> Files {
+    let mut f: Files = Vec::new();
+    put(&mut f, "README.md", "# app\n");
+    put(&mut f, "docs/README.md", "# app\n");
+    put(&mut f, ".github/CODEOWNERS", CODEOWNERS);
+    put(&mut f, ".mailmap", "Alex Example <alex@example.test> <alex@old.test>\n");
+    put(&mut f, "Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n");
+    put(&mut f, "package.json", "{\"name\":\"app\",\"main\":\"./lib/index.js\",\"bin\":{\"app\":\"bin/app.js\",\"gone\":\"nope.js\",\"n\":3,\"up\":\"../x.js\",\"rs\":\"src/./deep/../main.rs\"},\"dependencies\":{\"left\":\"1\"}}");
+    put(&mut f, "web/package.json", WEB_PACKAGE);
+    put(&mut f, "broken/package.json", "{\"main\":\"index.js\"");
+    put(&mut f, "broken/index.js", "");
+    put(&mut f, "list/package.json", "[{\"main\":\"index.js\"}]");
+    put(&mut f, "lib/index.js", "const app = require('express')();\napp.get('/v1/items/:id', show);\napp.post('/v1/items', make);\nfunction show() {}\nfunction make() {}\n");
+    put(&mut f, "bin/app.js", "require('../lib/index.js');\n");
+    put(&mut f, "web/cli.js", "require('../lib/index.js');\n");
+    put(&mut f, "src/lib.rs", "pub mod util;\n\n/// Adds.\npub fn add(a: i32, b: i32) -> i32 {\n    util::sum(a, b)\n}\n");
+    put(&mut f, "src/util.rs", "pub fn sum(a: i32, b: i32) -> i32 {\n    a + b\n}\n");
+    put(&mut f, "src/main.rs", "mod util;\n\nfn main() {\n    println!(\"{}\", util::sum(1, 2));\n}\n");
+    put(&mut f, "src/deep/er/mod.rs", "use crate::util::sum;\n\npub fn deep() -> i32 {\n    sum(3, 4)\n}\n\nmod tests {\n    fn main() {}\n}\n");
+    put(&mut f, "src/deep/serve.rs", "fn app() -> Router {\n    Router::new()\n        .route(\"/a/:id\", get(show).post(handlers::create))\n        .route(\"/b\", any_service(x))\n}\nfn show() {}\n");
+    put(&mut f, "tools/__main__.py", "from server import f\n\ndef main():\n    f()\n");
+    put(&mut f, "tools/server.py", "@app.route(\"/a\", methods=[\"POST\", 'put'])\ndef f():\n    pass\n\n@bp.route('/b')\ndef g():\n    pass\n");
+    put(&mut f, "tools/java/App.java", "public class App {\n    public static void main(String[] args) {\n    }\n}\n");
+    put(&mut f, "tools/java/NoStatic.java", "public class NoStatic {\n    void main(String[] args) {\n    }\n}\n");
+    put(&mut f, "tools/cs/Program.cs", "class Program {\n    static void Main() {\n    }\n}\n");
+    put(&mut f, "tools/cs/NoStatic.cs", "class NoStatic {\n    void Main() {\n    }\n}\n");
+    put(&mut f, "tools/go/main.go", "package main\n\nfunc main() {\n}\n");
+    put(&mut f, "tools/c/main.c", "int main(void) {\n    return 0;\n}\n");
+    put(&mut f, "tools/requirements.txt", "flask==2.0\n");
+    put(&mut f, "api/users.proto", "syntax = \"proto3\";\npackage users.v1;\n\nservice Users {\n  rpc Get (GetRequest) returns (User);\n  rpc List (ListRequest) returns (Users);\n}\n");
+    put(&mut f, "api/openapi.yaml", "openapi: 3.0.0\npaths:\n  /v1/users/{id}:\n    get:\n      operationId: getUser\n    delete:\n      operationId: dropUser\n");
+    put(&mut f, "a-b.txt", "one\n");
+    put(&mut f, "a/b.txt", "two\n");
+    put(&mut f, "a/a/b.txt", "three\n");
+    put(&mut f, "a.b/c", "four\n");
+    put(&mut f, "a b/c/d", "five\n");
+    put(&mut f, "srcs/lib.rs", "fn other() {}\n");
+    put(&mut f, "empty", "");
+    put(&mut f, "h\u{e9}llo/w\u{f6}rld.txt", "\u{e9}\n");
+    // More files depended on than `top_modules` lists.
+    let mut all = String::new();
+    for i in 0..25 {
+        put(&mut f, &format!("hub/h{i:02}.py"), &format!("def hub{i}():\n    pass\n"));
+        all.push_str(&format!("from h{i:02} import hub{i}\n"));
+    }
+    all.push_str("\ndef go():\n");
+    for i in 0..25 {
+        all.push_str(&format!("    hub{i}()\n"));
+    }
+    put(&mut f, "hub/all.py", &all);
+    // Three languages of equal size.
+    put(&mut f, "tie/a.rb", "x = 1\n");
+    put(&mut f, "tie/b.py", "y = 2\n");
+    put(&mut f, "tie/c.js", "z = 3\n");
+    f.push(("bin/blob.bin".to_string(), vec![0, 159, 146, 150]));
+    for i in 0..400 {
+        put(&mut f, &format!("many/file{i:04}.py"), &format!("def f{i}():\n    return {i}\n\ndef main():\n    f{i}()\n"));
+    }
+    f
+}
+
+/// A root and both crates' configs of it.
+struct Fixture {
+    dir: PathBuf,
+    config: exo_config::Config,
+    rt_config: exo_config_rt::Config,
+}
+
+/// A root with the mirrors of `app` (with a second tracked ref, commits inside and
+/// outside the churn window, and an author under two addresses), `app/plugin`,
+/// `beta/lib` and `solo`; three configured repositories without one; and notes in three
+/// vaults citing them. Synced by the twin when `sync` holds.
+#[unconfined]
+#[partial]
+fn fixture(what: &str, sync: bool) -> Fixture {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-map-{}-{what}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    let alex = "Alex Example <alex@example.test>";
+    let day = 86_400i64;
+    let start = 1_700_000_000i64;
+
+    let mut app = GitDir::create(&dir.join("mirrors/example.test/acme/app.git"));
+    let first = commit_of(&mut app, &app_v1(), None, "Old Hand <old@example.test>", start - 200 * day, "Start");
+    let mut middle = app_v1();
+    put(&mut middle, "src/util.rs", "pub fn sum() {}\n");
+    // The last second before the window, and the first inside it.
+    let head_time = start + 5 * day;
+    let edge = head_time - 90 * day;
+    let before = commit_of(&mut app, &middle, Some(first), "Edge Out <out@example.test>", edge, "Outside");
+    put(&mut middle, "web/cli.js", "\n");
+    let inside = commit_of(&mut app, &middle, Some(before), "Edge In <in@example.test>", edge + 1, "Inside");
+    put(&mut middle, "tools/server.py", "\n");
+    let old_name = commit_of(&mut app, &middle, Some(inside), "Alex <alex@old.test>", start, "Tools");
+    let main = commit_of(&mut app, &app_v2(), Some(old_name), alex, head_time, "Everything");
+    let mut other = app_v1();
+    put(&mut other, "only/here.go", "package main\n\nfunc main() {}\n");
+    let feature = commit_of(&mut app, &other, Some(main), "Blake Example <blake@example.test>", head_time + day, "Less");
+    app.set_ref("refs/heads/main", &main);
+    app.set_ref("refs/heads/feature", &feature);
+
+    let mut small: Files = Vec::new();
+    put(&mut small, "main.py", "def main():\n    pass\n");
+    put(&mut small, "go.mod", "module plugin\n\nrequire example.test/x v1.0.0\n");
+    put(&mut small, "web/routes.py", "@app.get(\"/plugin\")\ndef p():\n    pass\n");
+    let mut plugin = GitDir::create(&dir.join("mirrors/example.test/acme/app/plugin.git"));
+    let head = commit_of(&mut plugin, &small, None, alex, start, "Plug");
+    plugin.set_ref("refs/heads/main", &head);
+
+    let mut library: Files = Vec::new();
+    put(&mut library, "lib.rb", "get '/ruby' do\nend\n");
+    put(&mut library, "src/lib.rs", "pub fn nothing() {}\n");
+    let mut lib = GitDir::create(&dir.join("mirrors/example.test/beta/lib.git"));
+    let head = commit_of(&mut lib, &library, None, alex, start, "Library");
+    lib.set_ref("refs/heads/main", &head);
+
+    let mut one: Files = Vec::new();
+    put(&mut one, "x.md", "# solo\n");
+    let mut solo = GitDir::create(&dir.join("mirrors/solo.git"));
+    let head = commit_of(&mut solo, &one, None, alex, start, "Solo");
+    solo.set_ref("refs/heads/main", &head);
+
+    let at = main.to_hex();
+    let mut cited = String::from("---\ntitle: Cited\ntype: note\n---\n# Cited\n\n");
+    let anchors = [
+        format!("{APP}/src/lib.rs#add@{at}"),
+        format!("{APP}/src/deep/er/mod.rs#L1-L2@{at}"),
+        format!("{APP}/src@{at}"),
+        format!("{APP}/srcs/lib.rs@{at}"),
+        format!("{APP}@{at}"),
+        format!("{APP}/tools/server.py@{at}"),
+        format!("{PLUGIN}/main.py@{at}"),
+        format!("{LIB}/lib.rb@{at}"),
+        format!("example.test/acme/absent/a.rs@{at}"),
+        format!("example.test/acme/unknown/a.rs@{at}"),
+        format!("solo@{at}"),
+    ];
+    for anchor in anchors.iter() {
+        cited.push_str(&format!("- [fact] Pinned code://{anchor} #stated\n"));
+    }
+    cited.push_str(&format!("- [fact] Two of them code://{LIB}@{at} and code://{APP}/web@{at}.\n"));
+    write_note(&dir, "person/alex/notes/cited.md", &cited);
+    let mut bulk = String::from("---\ntitle: Bulk\ntype: note\n---\n# Bulk\n\n");
+    for i in 0..60 {
+        bulk.push_str(&format!("- [fact] Number {i} code://{APP}/many/file{i:04}.py@{at}\n"));
+    }
+    write_note(&dir, "org/notes/bulk.md", &bulk);
+    write_note(
+        &dir,
+        "person/blake/notes/hidden.md",
+        &format!("---\ntitle: Hidden\ntype: note\n---\n# Hidden\n\n- [fact] Seen by Blake code://{APP}/src/lib.rs@{at}\n"),
+    );
+
+    let config = exo_config::Config::load(&dir).unwrap();
+    let rt_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    if sync {
+        let report = exo_tools::sync::sync(&dir, &config, &exo_tools::sync::SyncOptions::default()).unwrap();
+        let mut failed = 0usize;
+        for repo in report.repos.iter() {
+            if repo.error.is_some() {
+                failed += 1;
+            }
+        }
+        assert_eq!(failed, 3);
+    }
+    Fixture { dir, config, rt_config }
+}
+
+#[unconfined]
+#[partial]
+fn write_note(dir: &Path, path: &str, text: &str) {
+    let file = dir.join("vaults").join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, text).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// The corpus
+// ---------------------------------------------------------------------------
+
+/// Every node called: the root, groups, repositories, directories, files, and nodes
+/// that are none of these.
+#[unconfined]
+#[partial]
+fn nodes() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for node in [
+        "",
+        "/",
+        "///",
+        "example.test",
+        "/example.test/",
+        "example.test/acme",
+        "example.test/beta",
+        "other.test",
+        "other.test/x/y",
+        "other.test/x/y/z",
+        "solo",
+        "solo/",
+        "solo/x.md",
+        "exam",
+        "example.test/ac",
+        "example.test//acme",
+        "example.test/acme/absent",
+        "example.test/acme/absent/src",
+        "example.test/acme/unknown",
+        "nowhere\u{7}\"\\",
+        PLUGIN,
+        LIB,
+        "example.test/acme/app/plugin/web",
+        "example.test/acme/app/plugin/main.py",
+        "example.test/acme/app/plugins",
+        "example.test/beta/lib/extra",
+        "example.test/beta/lib/extra/x",
+    ] {
+        out.push(node.to_string());
+    }
+    for dir in [
+        "", "/", "/src", "/src/", "//src", "/src/deep", "/src/deep/er", "/src//deep", "/src/de", "/srcs", "/web", "/tools",
+        "/tools/java", "/lib", "/bin", "/api", "/a", "/a/a", "/a.b", "/a b", "/a b/c", "/many", "/broken", "/docs",
+        "/.github", "/h\u{e9}llo", "/a-b.txt", "/src/lib.rs", "/src/lib.rs/x", "/empty", "/nope", "/src/nope\n", "/only",
+        "/.", "/../app", "/hub", "/tie",
+    ] {
+        out.push(format!("{APP}{dir}"));
+    }
+    // Characters `Debug` escapes or not: a combining mark, zero-width ones.
+    out.push("e\u{301}\u{301}x\u{200b}\u{ad}\u{202e}".to_string());
+    out.push("\u{301}".to_string());
+    // Texts an error quotes, at and past 200 bytes, with the cut inside a character.
+    out.push("n".repeat(200));
+    out.push("n".repeat(201));
+    out.push(format!("x{}", "\u{e9}".repeat(150)));
+    out.push(format!("{}\u{1f600}", "n".repeat(197)));
+    out.push(format!("{APP}/{}", "d".repeat(300)));
+    out.push(format!("{APP}/{}\u{20ac}\u{20ac}", "d".repeat(199)));
+    out
+}
+
+const REFS: [&str; 5] = ["", ",\"ref\":\"HEAD\"", ",\"ref\":\"refs/heads/main\"", ",\"ref\":\"feature\"", ",\"ref\":\"nope\""];
+
+const BUDGETS: [&str; 6] = [
+    "",
+    ",\"budget_tokens\":200",
+    ",\"budget_tokens\":333",
+    ",\"budget_tokens\":1000",
+    ",\"budget_tokens\":5001",
+    ",\"budget_tokens\":20000",
+];
+
+#[unconfined]
+#[partial]
+fn calls() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for node in nodes().iter() {
+        let node = exo_json::to_string(&Value::from(node.as_str()));
+        for given_ref in REFS.iter() {
+            for verbosity in ["", ",\"verbosity\":\"detailed\""] {
+                for budget in BUDGETS.iter() {
+                    out.push(format!("{{\"node\":{node}{given_ref}{verbosity}{budget}}}"));
+                }
+            }
+        }
+    }
+    out.push("{}".to_string());
+    out.push("{\"verbosity\":\"detailed\"}".to_string());
+    out.push("{\"ref\":\"main\"}".to_string());
+    out
+}
+
+#[unconfined]
+#[partial]
+fn text_of(outcome: &Option<Result<Value, exo_mcp::ToolError>>) -> String {
+    match outcome {
+        Some(Ok(value)) => exo_json::to_string(value),
+        Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+        None => "none".to_string(),
+    }
+}
+
+/// Runs each call on both sides, in one session each, and compares the outcomes; adds
+/// a line per call to `report`. With `validate`, a call goes through the seam's
+/// validation first, as in a server, and one it refuses is left out; without, the tool
+/// gets the arguments as they are.
+#[unconfined]
+#[partial]
+fn compare(f: &Fixture, chain: Option<&str>, texts: &[String], validate: bool, file: &str, report: &mut String) -> usize {
+    let catalog = exo_mcp::Catalog::contract().unwrap();
+    let mut state = crate::tools::State::new();
+    let mut twin = exo_tools::Tools::new();
+    let twin_caller = match chain {
+        Some(chain) => Some(exo_access::Caller::local(exo_access::Chain::parse(chain).unwrap())),
+        None => None,
+    };
+    let native_caller = match chain {
+        Some(chain) => Some(exo_access_rt::Caller::local(exo_access_rt::Chain::parse(chain).ok().unwrap())),
+        None => None,
+    };
+    let mut compared = 0usize;
+    for text in texts.iter() {
+        let args: Map = match exo_json::parse(text) {
+            Ok(Value::Object(map)) => map,
+            _ => panic!("not an object"),
+        };
+        let validated = if validate {
+            match catalog.validate_arguments("map", &Value::Object(args.clone())) {
+                Ok(Value::Object(map)) => map,
+                _ => continue,
+            }
+        } else {
+            args.clone()
+        };
+        let native = {
+            let given = crate::tools::Given {
+                root_dir: &f.dir,
+                config: &f.rt_config,
+                twin_config: &f.config,
+                caller: native_caller.as_ref(),
+                twin_caller: twin_caller.as_ref(),
+                client: None,
+                role: "reader",
+            };
+            let rt_args = rt_map(&validated);
+            let rt_given = rt_map(&args);
+            let call = crate::tools::Call { tool: "map", args: &rt_args, given: &rt_given };
+            match crate::tools::run(&mut state, given, &call) {
+                Some(Ok(value)) => Some(Ok(twin_value(&value))),
+                Some(Err(e)) => Some(Err(twin_error(&e))),
+                None => None,
+            }
+        };
+        let theirs = twin.run("map", &validated, &args, twin_caller.as_ref(), None, &f.dir, &f.config);
+        let ours = text_of(&native);
+        let theirs = text_of(&theirs);
+        same(report, file, text, &ours, &theirs);
+        compared += 1;
+    }
+    keep(file, report);
+    compared
+}
+
+/// The answer to `call` in a report.
+#[unconfined]
+#[partial]
+fn answer_to(report: &str, call: &str) -> Value {
+    let start = format!("same {call}: ");
+    for line in report.lines() {
+        if let Some(text) = line.strip_prefix(start.as_str()) {
+            return exo_json::parse(text).unwrap();
+        }
+    }
+    panic!("no such call")
+}
+
+#[unconfined]
+#[partial]
+fn len(value: &Value, key: &str) -> usize {
+    match value.get(key) {
+        Some(Value::Array(items)) => items.len(),
+        _ => usize::MAX,
+    }
+}
+
+#[unconfined]
+#[partial]
+fn number(value: &Value, key: &str) -> u64 {
+    match value.get(key) {
+        Some(n) => n.as_u64().unwrap(),
+        None => u64::MAX,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The tests
+// ---------------------------------------------------------------------------
+
+#[unconfined]
+#[partial]
+#[test]
+fn map_answers_as_the_twin_on_a_synced_root() {
+    let f = fixture("synced", true);
+    let mut report = String::new();
+    let n = compare(&f, Some("person:alex"), &calls(), true, "map-synced.txt", &mut report);
+    assert!(n > 3000);
+
+    // The answers compared hold what each part of `map` computes.
+    let full = answer_to(&report, &format!("{{\"node\":\"{APP}/src\",\"verbosity\":\"detailed\",\"budget_tokens\":20000}}"));
+    for key in ["children", "notes", "languages", "entry_points", "routes", "top_modules", "owners"] {
+        let items = len(&full, key);
+        assert!(items > 0 && items != usize::MAX, "{key}");
+    }
+    assert_eq!(full.get("truncated").unwrap().as_bool(), Some(false));
+    // Of the 24 rules, those that cannot reach `src` are left out.
+    let owners = len(&full, "owners");
+    assert!(owners > 5 && owners < 23);
+    let repo = answer_to(&report, &format!("{{\"node\":\"{APP}\",\"verbosity\":\"detailed\",\"budget_tokens\":20000}}"));
+    assert!(len(&repo, "manifests") >= 3);
+    // The window holds the commit on its first second and not the one before; the two
+    // addresses of one author count once.
+    let churn = repo.get("churn").unwrap();
+    assert_eq!((number(churn, "commits"), number(churn, "authors")), (3, 2));
+    // The root adds up four repositories. Its children are `example.test`, `other.test`
+    // (which holds only a repository that is not indexed) and `solo`.
+    let root = answer_to(&report, "{\"node\":\"\",\"verbosity\":\"detailed\",\"budget_tokens\":20000}");
+    assert_eq!(root.get("kind").unwrap().as_str(), Some("root"));
+    assert!(len(&root, "children") == 3 && len(&root, "languages") > 5);
+    // Repositories in id order, not the config's.
+    let mut last = String::new();
+    for point in root.get("manifests").unwrap().as_array().unwrap().iter() {
+        let repo = point.get("repo").unwrap().as_str().unwrap().to_string();
+        assert!(last <= repo);
+        last = repo;
+    }
+    assert!(last == PLUGIN);
+    assert_eq!(len(&answer_to(&report, &detailed_dir("hub")), "top_modules"), 20);
+    let tie = answer_to(&report, &detailed_dir("tie"));
+    assert_eq!(
+        exo_json::to_string(tie.get("languages").unwrap()),
+        "[{\"bytes\":6,\"lang\":\"javascript\"},{\"bytes\":6,\"lang\":\"python\"},{\"bytes\":6,\"lang\":\"ruby\"}]"
+    );
+    // Budgets that cut the children, and budgets that keep them and cut the detail.
+    let many = format!("{APP}/many");
+    let cut_children = answer_to(&report, &format!("{{\"node\":\"{many}\",\"budget_tokens\":1000}}"));
+    assert!(len(&cut_children, "children") > 0 && len(&cut_children, "children") < 400);
+    let cut_detail = answer_to(&report, &format!("{{\"node\":\"{APP}\",\"verbosity\":\"detailed\",\"budget_tokens\":5001}}"));
+    assert!(len(&cut_detail, "entry_points") > 0 && len(&cut_detail, "entry_points") < len(&repo, "entry_points"));
+    for text in ["is a file; map describes", "no such path in", "no such node", "a ref applies to one", "does not track ref"] {
+        assert!(report.contains(text), "{text}");
+    }
+
+    // Arguments the seam refuses and the tool reads all the same: budgets outside the
+    // contract's range, and members of other types.
+    let mut odd: Vec<String> = Vec::new();
+    for node in ["", "example.test/acme/app", "example.test/acme/app/many"] {
+        for budget in ["0", "1", "50", "199", "20001", "60000", "18446744073709551615", "-1", "\"x\"", "300.5"] {
+            odd.push(format!("{{\"node\":\"{node}\",\"budget_tokens\":{budget}}}"));
+            odd.push(format!("{{\"node\":\"{node}\",\"verbosity\":\"detailed\",\"budget_tokens\":{budget}}}"));
+        }
+    }
+    odd.push("{\"node\":3,\"ref\":4,\"verbosity\":5}".to_string());
+    let mut report = String::new();
+    compare(&f, Some("person:alex"), &odd, false, "map-odd.txt", &mut report);
+
+    // Another caller reads other vaults.
+    let few = [format!("{{\"node\":\"{APP}/src\"}}"), format!("{{\"node\":\"{APP}\",\"budget_tokens\":20000}}"), "{}".to_string()];
+    for chain in ["person:blake", "person:alex > agent:claude-code"] {
+        let mut report = String::new();
+        compare(&f, Some(chain), &few, true, "map-callers.txt", &mut report);
+        assert!(!report.contains("\"vaults\":[]"), "{chain}");
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn map_answers_as_the_twin_without_a_caller_or_an_index() {
+    let unsynced = fixture("unsynced", false);
+    let mut report = String::new();
+    compare(&unsynced, Some("person:alex"), &calls(), true, "map-unsynced.txt", &mut report);
+    assert!(report.contains("not_indexed"));
+    let _ = std::fs::remove_dir_all(&unsynced.dir);
+
+    let synced = fixture("nobody", true);
+    let mut few: Vec<String> = Vec::new();
+    for (i, call) in calls().into_iter().enumerate() {
+        if i % 6 == 0 || i % 6 == 5 {
+            few.push(call);
+        }
+    }
+    let mut report = String::new();
+    compare(&synced, None, &few, true, "map-nobody.txt", &mut report);
+    assert!(report.contains("\"vaults\":[]") && !report.contains("\"note\":"));
+    let _ = std::fs::remove_dir_all(&synced.dir);
+}
+
+/// The call for all there is to say of a directory of `app`.
+#[unconfined]
+#[partial]
+fn detailed_dir(dir: &str) -> String {
+    format!("{{\"node\":\"{APP}/{dir}\",\"verbosity\":\"detailed\",\"budget_tokens\":20000}}")
+}
+
+/// Every file under `dir` whose name starts with `prefix`.
+#[unconfined]
+#[partial]
+fn files_named(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        for entry in std::fs::read_dir(&at).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if entry.file_name().to_str().unwrap().starts_with(prefix) {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+/// A part of one repository that cannot be read: `brief` above it counts nothing for
+/// it, `detailed` fails with its error, and a call inside it fails in the twin's order.
+#[unconfined]
+#[partial]
+#[test]
+fn map_fails_as_the_twin_on_a_damaged_repository() {
+    let f = fixture("damaged", true);
+    let mut texts: Vec<String> = Vec::new();
+    for node in ["", "example.test", "example.test/acme", "example.test/beta", APP, "example.test/acme/app/src", "example.test/acme/app/nope", PLUGIN, "example.test/acme/app/plugin/nope", "example.test/acme/app/plugin/main.py", LIB] {
+        for rest in ["", ",\"verbosity\":\"detailed\"", ",\"ref\":\"nope\"", ",\"ref\":\"feature\",\"verbosity\":\"detailed\""] {
+            texts.push(format!("{{\"node\":\"{node}\"{rest}}}"));
+        }
+    }
+    let index = f.dir.join("index/rattle-v1/repos/example.test/acme/app");
+    let mut report = String::new();
+
+    // A `package.json` whose content is gone from the mirror names nothing, and the rest
+    // of the answer stands: its facts are in the index.
+    let web = "{\"node\":\"example.test/acme/app/web\",\"verbosity\":\"detailed\"}".to_string();
+    compare(&f, Some("person:alex"), &[web.clone()], true, "map-blob.txt", &mut report);
+    let before = len(&answer_to(&report, &web), "entry_points");
+    let hex = exo_git::hash_object(exo_git::Kind::Blob, WEB_PACKAGE.as_bytes()).to_hex();
+    let objects = f.dir.join("mirrors/example.test/acme/app.git/objects");
+    std::fs::remove_file(objects.join(&hex[..2]).join(&hex[2..])).unwrap();
+    report.clear();
+    compare(&f, Some("person:alex"), &[web.clone()], true, "map-blob.txt", &mut report);
+    assert!(before == 1 && len(&answer_to(&report, &web), "entry_points") == 0);
+    report.clear();
+
+    // No history: only `detailed` inside the repository reads it.
+    let history = files_named(&index.join("refs"), "history-");
+    assert_eq!(history.len(), 2);
+    for file in history.iter() {
+        std::fs::remove_file(file).unwrap();
+    }
+    compare(&f, Some("person:alex"), &texts, true, "map-history.txt", &mut report);
+    assert!(report.contains("cannot be read (history"));
+
+    // No graph: every call inside the repository, and `detailed` above it.
+    for file in files_named(&index.join("refs"), "graph-").iter() {
+        std::fs::remove_file(file).unwrap();
+    }
+    report.clear();
+    compare(&f, Some("person:alex"), &texts, true, "map-graph.txt", &mut report);
+    assert!(report.contains("cannot be read (graph"));
+    assert!(report.contains("same {\"node\":\"example.test\",\"verbosity\":\"detailed\"}: error"));
+    assert!(report.contains("same {\"node\":\"example.test\"}: {"));
+
+    // A mirror that is no repository.
+    let mirror = f.dir.join("mirrors/example.test/beta/lib.git");
+    std::fs::remove_dir_all(mirror.join("objects")).unwrap();
+    std::fs::remove_file(mirror.join("HEAD")).unwrap();
+    report.clear();
+    compare(&f, Some("person:alex"), &texts, true, "map-mirror.txt", &mut report);
+    assert!(report.contains("same {\"node\":\"example.test/beta\",\"verbosity\":\"detailed\"}: error {\"error\":{\"code\":\"not_found\""));
+    assert!(report.contains("same {\"node\":\"example.test/beta\"}: {"));
+
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The twin's `map/owners.rs` `segment_match`, which is private to it.
+#[unconfined]
+#[partial]
+fn twin_segment_match(pattern: &[u8], text: &[u8]) -> bool {
+    let mut p = 0usize;
+    let mut t = 0usize;
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        let here = pattern.get(p).copied();
+        if here == Some(b'*') {
+            star = Some((p, t));
+            p += 1;
+        } else if here == Some(b'?') || (here.is_some() && here == text.get(t).copied()) {
+            p += 1;
+            t += 1;
+        } else {
+            match star {
+                Some((star_p, star_t)) => {
+                    p = star_p + 1;
+                    t = star_t + 1;
+                    star = Some((star_p, star_t + 1));
+                }
+                None => return false,
+            }
+        }
+    }
+    while p < pattern.len() {
+        if pattern.get(p).copied() != Some(b'*') {
+            return false;
+        }
+        p += 1;
+    }
+    true
+}
+
+/// Every text over `letters` of at most `most` bytes.
+#[unconfined]
+#[partial]
+fn all_texts(letters: &[u8], most: usize) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut from = 0usize;
+    for _ in 0..most {
+        let to = out.len();
+        for i in from..to {
+            for letter in letters.iter() {
+                let mut text = out[i].clone();
+                text.push(*letter);
+                out.push(text);
+            }
+        }
+        from = to;
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_segment_matches_as_the_twin_matches_it() {
+    let texts = all_texts(b"ab*", 5);
+    let mut matched = 0usize;
+    for pattern in all_texts(b"ab*?", 5).iter() {
+        for text in texts.iter() {
+            let ours = segment_match(pattern, text);
+            assert!(ours == twin_segment_match(pattern, text));
+            if ours {
+                matched += 1;
+            }
+        }
+    }
+    assert!(matched > 10_000);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn rules_are_kept_for_the_directories_they_can_reach() {
+    assert!(can_apply_under("*.rs", "src/mcp"));
+    assert!(can_apply_under("docs/", "src"));
+    assert!(can_apply_under("/src/", "src/mcp"));
+    assert!(can_apply_under("/src/mcp/tools/", "src/mcp"));
+    assert!(!can_apply_under("/docs/", "src"));
+    assert!(!can_apply_under("/src/*", "src/mcp"));
+    assert!(can_apply_under("/src/*", "src"));
+    assert!(can_apply_under("/s?c/**/x", "src/deep/er"));
+    assert!(can_apply_under("/a\\ b/c", "a b"));
+    assert!(can_apply_under("/anything/", ""));
+    assert!(can_apply_under("/a\\", "a"));
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_package_json_names_main_and_bin() {
+    let named = package_json_entries("{\"main\":\"./lib/a.js\",\"bin\":{\"x\":\"bin/x.js\",\"y\":3}}".as_bytes());
+    assert!(named.len() == 2 && named[0].as_str() == "./lib/a.js" && named[1].as_str() == "bin/x.js");
+    let named = package_json_entries("{\"bin\":\"cli.js\"}".as_bytes());
+    assert!(named.len() == 1 && named[0].as_str() == "cli.js");
+    assert!(package_json_entries("[1]".as_bytes()).is_empty() && package_json_entries("{".as_bytes()).is_empty());
+    assert!(join_path("pkg/a", "./lib/../x.js").unwrap().as_str() == "pkg/a/x.js");
+    assert!(join_path("", "../x.js").is_none());
+    assert!(dirname("a/b/c") == "a/b" && basename("a/b/c") == "c" && dirname("c") == "");
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn main_is_an_entry_by_its_language() {
+    assert!(is_entry("rust", "function", "main", None));
+    assert!(!is_entry("rust", "function", "tests.main", None));
+    assert!(is_entry("java", "method", "App.main", Some("public static void main(String[] a)")));
+    assert!(!is_entry("java", "method", "App.main", Some("void main()")));
+    assert!(is_entry("c_sharp", "method", "P.Main", Some("static void Main()")));
+    assert!(!is_entry("c_sharp", "method", "P.Main", Some("void Main()")));
+    assert!(!is_entry("c_sharp", "function", "main", None));
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_prefix_ends_at_a_segment() {
+    assert!(below("a/b/c", "a/b") == Some("c"));
+    assert!(below("a/b", "a/b") == Some(""));
+    assert!(below("a/bc", "a/b") == None);
+    assert!(below("a", "") == Some("a"));
+    assert!(join("a", "").as_str() == "a" && join("", "b").as_str() == "b" && join("a", "b").as_str() == "a/b");
+    assert!(in_dir("src/a.rs", Some("src")) && in_dir("src", Some("/src/")) && in_dir("x", None));
+    assert!(!in_dir("srcs/a.rs", Some("src")) && in_dir("a", Some("")));
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn tokens_round_up() {
+    assert_eq!(json_tokens(&exo_json_rt::Value::from("ab")), 1);
+    assert_eq!(json_tokens(&exo_json_rt::Value::from("abc")), 2);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_long_text_is_shown_cut_at_a_character() {
+    let long = "\u{e9}".repeat(150);
+    assert_eq!(shown(&long).len(), 200);
+    assert_eq!(shown("short"), "short");
+    let odd = format!("x{long}");
+    assert_eq!(shown(&odd).len(), 199);
+    let wide = format!("{}\u{1f600}", "n".repeat(197));
+    assert_eq!(shown(&wide).len(), 197);
+}
+
+/// `n` objects of one member each.
+#[unconfined]
+#[partial]
+fn items(key: &str, n: usize) -> Vec<exo_json_rt::Value> {
+    let mut out = Vec::new();
+    for i in 0..n {
+        out.push(exo_json_rt::ObjectBuilder::new().field(key, format!("{key}{i:04}").as_str()).build());
+    }
+    out
+}
+
+/// An answer of so many children, notes and languages, and no routes.
+#[unconfined]
+#[partial]
+fn whole_of(children: usize, notes: usize, languages: usize) -> Whole {
+    let mut detail = Detail::none();
+    detail.languages = Some(items("lang", languages));
+    detail.routes = Some(Vec::new());
+    Whole {
+        resolved: None,
+        node: "h/o/r".to_string(),
+        kind: "repo",
+        children: items("child", children),
+        notes: items("note", notes),
+        detail,
+        churn: None,
+        vaults: Vec::new(),
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn an_answer_within_the_budget_is_whole() {
+    let answer = twin_value(&cut_to_budget(&whole_of(3, 1, 2), 2000));
+    assert_eq!((len(&answer, "children"), len(&answer, "languages"), len(&answer, "routes")), (3, 2, 0));
+    assert_eq!(answer.get("truncated").unwrap().as_bool(), Some(false));
+    assert!(answer.get("resolved").is_none() && answer.get("churn").is_none() && answer.get("owners").is_none());
+}
+
+/// One more child does not fit even without the detail, and one more language does not
+/// fit beside these children: the cut is the largest there is.
+#[unconfined]
+#[partial]
+#[test]
+fn the_cut_is_the_largest_that_fits() {
+    let whole = whole_of(400, 50, 300);
+    for budget in [200u64, 333, 1000, 2000, 3500] {
+        let answer = cut_to_budget(&whole, budget);
+        assert!(json_tokens(&answer) <= budget);
+        let printed = twin_value(&answer);
+        assert_eq!(printed.get("truncated").unwrap().as_bool(), Some(true));
+        let main = len(&printed, "children");
+        let detail = len(&printed, "languages");
+        assert_eq!(len(&printed, "notes"), if main < 50 { main } else { 50 });
+        if main < 400 {
+            assert!(json_tokens(&cut(&whole, main + 1, 0)) > budget);
+        }
+        if detail < 300 {
+            assert!(json_tokens(&cut(&whole, main, detail + 1)) > budget);
+        }
+    }
+    let tiny = twin_value(&cut_to_budget(&whole, 1));
+    assert_eq!((len(&tiny, "children"), len(&tiny, "notes"), len(&tiny, "languages")), (0, 0, 0));
+}

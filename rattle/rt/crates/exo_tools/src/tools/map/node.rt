@@ -1,0 +1,203 @@
+//! What a `node` argument names, and the children of the nodes above the repositories:
+//! the twin's `map/node.rs`.
+
+use exo_config_rt::Config;
+
+use crate::shared::err::{Result, not_found};
+
+/// What a `node` names.
+#[derive(Drop)]
+pub enum Node {
+    Root,
+    /// A leading run of whole segments of at least one repository id.
+    Group(String),
+    /// A repository, and a directory inside it (`""` for the repository itself).
+    Repo { repo: String, dir: String },
+}
+
+impl Node {
+    /// Reads a `node` argument. Slashes at either end are ignored.
+    pub fn parse(config: &Config, raw: &str) -> Result<Node> {
+        let node = raw.trim_matches('/');
+        if node.is_empty() {
+            return Ok(Node::Root);
+        }
+        // The longest repository id the node is or continues; the last of equals.
+        let mut repo: Option<(&str, &str)> = None;
+        for r in config.repos.iter() {
+            match below(node, r.id.as_str()) {
+                Some(dir) => {
+                    let longer = match repo {
+                        Some((best, _)) => r.id.len() >= best.len(),
+                        None => true,
+                    };
+                    if longer {
+                        repo = Some((r.id.as_str(), dir));
+                    }
+                }
+                None => {}
+            }
+        }
+        match repo {
+            Some((repo, dir)) => return Ok(Node::Repo { repo: String::from(repo), dir: String::from(dir) }),
+            None => {}
+        }
+        for r in config.repos.iter() {
+            match below(r.id.as_str(), node) {
+                Some(rest) => {
+                    if !rest.is_empty() {
+                        return Ok(Node::Group(String::from(node)));
+                    }
+                }
+                None => {}
+            }
+        }
+        Err(not_found(
+            format!(
+                "no such node: {:?} is not a host, an organisation, a configured repository or a path inside one",
+                shown(node)
+            )
+            .as_str(),
+        ))
+    }
+
+    /// The node as the response writes it.
+    pub fn name(&self) -> String {
+        match self {
+            Node::Root => String::new(),
+            Node::Group(prefix) => prefix.clone(),
+            Node::Repo { repo, dir } => join(repo.as_str(), dir.as_str()),
+        }
+    }
+}
+
+/// What follows `prefix` in `path` when `path` is `prefix` or continues it after a `/`:
+/// `""` when they are equal. An empty prefix is above everything.
+pub fn below<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_empty() {
+        return Some(path);
+    }
+    let rest = match path.strip_prefix(prefix) {
+        Some(rest) => rest,
+        None => return None,
+    };
+    if rest.is_empty() { Some(rest) } else { rest.strip_prefix('/') }
+}
+
+/// The most bytes of a caller's text an error message quotes.
+const MOST_SHOWN: usize = 200;
+
+/// A caller's text as an error message quotes it: at most 200 bytes of it, cut at a
+/// character. No character is longer than 4 bytes, so one of the four cuts is at one.
+pub fn shown(text: &str) -> &str {
+    if text.len() <= MOST_SHOWN {
+        return text;
+    }
+    for back in 0..4usize {
+        match text.get(..MOST_SHOWN - back) {
+            Some(head) => return head,
+            None => {}
+        }
+    }
+    ""
+}
+
+/// `a/b`, or the one that is not empty.
+pub fn join(a: &str, b: &str) -> String {
+    if b.is_empty() {
+        return String::from(a);
+    }
+    if a.is_empty() {
+        return String::from(b);
+    }
+    let mut out = String::from(a);
+    out.push('/');
+    out.push_str(b);
+    out
+}
+
+/// The configured repositories strictly below `prefix` (`""` for all), by id. The
+/// config names each id once.
+pub fn repos_under(config: &Config, prefix: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for r in config.repos.iter() {
+        match below(r.id.as_str(), prefix) {
+            Some(rest) => {
+                if !rest.is_empty() {
+                    ids.push(r.id.clone());
+                }
+            }
+            None => {}
+        }
+    }
+    ids.sort_unstable();
+    ids
+}
+
+/// The files and bytes of a repository, or of a child of a node.
+#[derive(Clone, Copy, Drop, Default)]
+pub struct Sum {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+impl Sum {
+    /// Adds `other`; a count that would overflow stays at the largest.
+    pub fn add(&mut self, other: Sum) {
+        self.files = self.files.saturating_add(other.files);
+        self.bytes = self.bytes.saturating_add(other.bytes);
+    }
+}
+
+/// A child of the root or of a group.
+#[derive(Drop)]
+pub struct Child {
+    pub node: String,
+    /// `repo` or `group`.
+    pub kind: &'static str,
+    pub sum: Sum,
+}
+
+/// The children of the root or of a group, by node. `sums` gives the files and bytes
+/// of each repository under `prefix`.
+pub fn group_children(config: &Config, prefix: &str, sums: &[(String, Sum)]) -> Vec<Child> {
+    // (node, the place of the repository, is a repository, files, bytes)
+    let mut parts: Vec<(String, usize, bool, u64, u64)> = Vec::with_capacity(sums.len());
+    for (id, sum) in sums.iter() {
+        let rest = match below(id.as_str(), prefix) {
+            Some(rest) => rest,
+            None => continue,
+        };
+        if rest.is_empty() {
+            continue;
+        }
+        let segment = match rest.split_once('/') {
+            Some((segment, _)) => segment,
+            None => rest,
+        };
+        let step = join(prefix, segment);
+        let at = parts.len();
+        if config.repo(step.as_str()).is_some() {
+            parts.push((id.clone(), at, true, sum.files, sum.bytes));
+        } else {
+            parts.push((step, at, false, sum.files, sum.bytes));
+        }
+    }
+    // Equal nodes are neighbours now, in the order the repositories came.
+    parts.sort_unstable();
+    let mut out: Vec<Child> = Vec::new();
+    for (node, _, is_repo, files, bytes) in parts.into_iter() {
+        let sum = Sum { files, bytes };
+        match out.last_mut() {
+            Some(child) => {
+                if child.node.as_str() == node.as_str() {
+                    child.sum.add(sum);
+                    continue;
+                }
+            }
+            None => {}
+        }
+        out.push(Child { node, kind: if is_repo { "repo" } else { "group" }, sum });
+    }
+    out
+}

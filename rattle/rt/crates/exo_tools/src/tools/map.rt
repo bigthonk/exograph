@@ -1,7 +1,30 @@
 #![dialect(Rust)]
 
-//! The `map` tool. Not ported yet: it hands the call to the twin's
-//! `exo_tools::map` ([`super::delegate`]).
+//! The `map` tool, native: the deterministic descriptor and children of the whole
+//! root, an organisation, a repository or a directory, with the notes anchored there.
+//! The twin's `exo_tools::map`.
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `map/node.rt` | what `node` names, and the children above the repositories |
+//! | `map/head.rt` | the lists of one head: children, languages, manifests, routes, ... |
+//! | `map/entry.rt` | `entry_points` |
+//! | `map/owners.rt` | which `CODEOWNERS` rules can apply below a directory |
+//! | `map/budget.rt` | the whole answer, and its cut to `budget_tokens` |
+//! | `map/run.rt` | the order of a call: the node, the repositories, the notes |
+//!
+//! Those files name no dialect crate. This one only hands them the parts of [`Ctx`]
+//! they read.
+
+pub mod budget;
+pub mod entry;
+pub mod head;
+pub mod node;
+pub mod owners;
+pub mod run;
+
+#[cfg(test)]
+mod tests;
 
 use exo_json_rt::Value;
 use exo_mcp_rt::ToolError;
@@ -11,5 +34,17 @@ use super::{Call, Ctx};
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    super::delegate(ctx, call)
+    let readable = ctx.readable_vaults();
+    let reach = ctx.reach();
+    let repo_ids = ctx.repo_ids();
+    let mut env = run::Env {
+        root_dir: ctx.root_dir,
+        config: ctx.config,
+        views: &mut *ctx.views,
+        notes: &mut *ctx.notes,
+        readable,
+        reach,
+        repo_ids,
+    };
+    run::run(&mut env, call)
 }
