@@ -42,7 +42,7 @@ pub use ingest::{RefStats, build, extend};
 pub use lookup::Lookup;
 pub use oid::{OID_BYTES, Oid, oid_cmp, same_oid};
 pub use order::{Order, Stamp, compare, insert_new, insert_sorted, place, sorted_range};
-pub use source::{Error, Result, Source, SourceCommit, ancestors, first_parent_chain};
+pub use source::{Error, Result, Source, SourceCommit, ancestors, first_parent_chain, reachable};
 pub use walk::{Range, Walk, reached};
 
 #[cfg(test)]
