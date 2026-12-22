@@ -213,21 +213,29 @@ fn this_repository_at_head() {
         assert!(lower.contains("search") || lower.contains("index"), "{line:?}");
         assert!(hit.refs.is_none() || hit.symbol.is_some());
     }
-    // While the Rust reference is in the tree: its fold is found, defined and used, and
-    // only another definition of the same function can come before it (the port in
-    // `rattle/rust` copies it, in a shorter file with more matching lines).
-    if by_path.contains_key("src/text/fold.rs") {
+    // While the Rust reference is in the tree: its fold is found, defined and used. In
+    // `src` it is the best hit; in the whole repository only the port's copy of it can
+    // come before it (a shorter file with more matching lines).
+    let (reference, port) = ("src/text/fold.rs", "rattle/rust/crates/exo_text/src/fold.rs");
+    if by_path.contains_key(reference) {
+        let signature = "pub fn fold_char(c: char) -> char";
         let mut request = Request::new(pattern("fold_char", SearchMode::Literal, true));
         request.detailed = true;
-        let answer = search(&mut opened.index, &mut opened.source, &request).unwrap();
-        let hits = answer.hits.as_ref().unwrap();
-        assert_eq!(hits[0].score, 1.0);
-        let at = hits.iter().position(|hit| hit.path == "src/text/fold.rs");
-        let at = at.expect("the reference's fold on the first page");
-        for hit in &hits[..=at] {
-            assert_eq!(hit.symbol.as_deref(), Some("fold_char"), "{hit:?}");
-            assert_eq!(hit.signature.as_deref(), Some("pub fn fold_char(c: char) -> char"), "{hit:?}");
-            assert!(hit.refs.unwrap_or(0) > 0 && hit.tier.is_some(), "{hit:?}");
+        for path in [Some("src"), None] {
+            request.query.path = path.map(String::from);
+            let answer = search(&mut opened.index, &mut opened.source, &request).unwrap();
+            let hits = answer.hits.as_ref().unwrap();
+            let at = hits.iter().position(|hit| hit.path == reference);
+            let at = at.expect("the reference's fold on the first page");
+            let before: Vec<&str> = hits[..at].iter().map(|hit| hit.path.as_str()).collect();
+            assert!(before.is_empty() || (path.is_none() && before == [port]), "{before:?} in {path:?}");
+            assert_eq!(hits[0].score, 1.0);
+            for hit in &hits[..=at] {
+                let line = by_path[hit.path.as_str()].lines().nth(hit.line as usize - 1).unwrap();
+                assert!(line.starts_with(signature), "{hit:?}");
+                assert_eq!((hit.symbol.as_deref(), hit.signature.as_deref()), (Some("fold_char"), Some(signature)));
+                assert!(hit.refs.unwrap_or(0) > 0 && hit.tier.is_some(), "{hit:?}");
+            }
         }
     }
 
