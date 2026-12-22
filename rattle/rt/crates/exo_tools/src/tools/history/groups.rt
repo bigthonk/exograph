@@ -1,0 +1,71 @@
+//! The groups of `activity`, summed over the repositories of a call.
+
+use exo_history_rt::query::ActivityTally;
+
+/// One group.
+#[derive(Drop)]
+pub struct Group {
+    pub key: String,
+    pub commits: u64,
+    pub added: u64,
+    pub deleted: u64,
+    /// Distinct author emails.
+    pub authors: u64,
+}
+
+/// How many different texts `authors` holds.
+fn distinct(mut authors: Vec<String>) -> u64 {
+    authors.sort_unstable();
+    let mut count: u64 = 0;
+    for i in 0..authors.len() {
+        let repeated = i > 0 && authors[i - 1].as_str() == authors[i].as_str();
+        if !repeated {
+            count = count.saturating_add(1);
+        }
+    }
+    count
+}
+
+fn finished(tally: ActivityTally) -> Group {
+    Group {
+        key: tally.key,
+        commits: tally.commits,
+        added: tally.added,
+        deleted: tally.deleted,
+        authors: distinct(tally.authors),
+    }
+}
+
+/// The tallies of every repository as one list of groups, those of one key summed:
+/// commits descending, then key ascending (contract 3.2).
+pub fn merged(mut tallies: Vec<ActivityTally>) -> Vec<Group> {
+    tallies.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut groups: Vec<Group> = Vec::new();
+    let mut current: Option<ActivityTally> = None;
+    for tally in tallies.into_iter() {
+        current = match current {
+            None => Some(tally),
+            Some(mut sum) => {
+                if sum.key.as_str() == tally.key.as_str() {
+                    // Saturating sums of counts are the same in any order.
+                    sum.commits = sum.commits.saturating_add(tally.commits);
+                    sum.added = sum.added.saturating_add(tally.added);
+                    sum.deleted = sum.deleted.saturating_add(tally.deleted);
+                    for author in tally.authors.into_iter() {
+                        sum.authors.push(author);
+                    }
+                    Some(sum)
+                } else {
+                    groups.push(finished(sum));
+                    Some(tally)
+                }
+            }
+        };
+    }
+    match current {
+        Some(sum) => groups.push(finished(sum)),
+        None => {}
+    }
+    groups.sort_by(|a, b| b.commits.cmp(&a.commits).then(a.key.cmp(&b.key)));
+    groups
+}

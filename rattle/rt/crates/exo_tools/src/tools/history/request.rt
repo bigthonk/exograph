@@ -1,0 +1,244 @@
+//! The arguments of a `history` call, read once, and the pattern of a pickaxe.
+
+use exo_history_rt::contrib::AuthorKind;
+use exo_history_rt::pickaxe::{LineMatch, Needles};
+use exo_history_rt::query::{AuthorFilter, author_filter_unsupported};
+use exo_json_rt::{Map, Value};
+use exo_search_rt::Matcher;
+use exo_text_rt::plan::{Pattern, SearchMode};
+
+use crate::call::Call;
+use crate::shared::err::{self, Result, invalid};
+
+#[derive(Clone, Copy, Drop)]
+pub enum Op {
+    Log,
+    Blame,
+    Pickaxe,
+    Activity,
+}
+
+/// The pattern of a pickaxe: a literal, or a regular expression run line by line.
+#[derive(Drop)]
+pub enum Lines {
+    Literal(Needles),
+    Regex(Matcher),
+}
+
+impl LineMatch for Lines {
+    fn parts(&self) -> usize {
+        match self {
+            Lines::Literal(needles) => needles.parts(),
+            Lines::Regex(_) => 1,
+        }
+    }
+
+    fn matches(&self, part: usize, text: &str) -> bool {
+        match self {
+            Lines::Literal(needles) => needles.matches(part, text),
+            Lines::Regex(matcher) => part == 0 && matcher.terms_matching(text) > 0,
+        }
+    }
+
+    fn whole_text_first(&self) -> bool {
+        match self {
+            Lines::Literal(_) => true,
+            Lines::Regex(_) => false,
+        }
+    }
+}
+
+/// The arguments of one call.
+#[derive(Drop)]
+pub struct Request {
+    pub op: Op,
+    pub repos: Option<Vec<String>>,
+    pub ref_name: Option<String>,
+    pub path: Option<String>,
+    pub symbol: Option<String>,
+    pub lines: Option<[u32; 2]>,
+    pub pattern: Option<Lines>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub first_parent: bool,
+    pub author: Option<AuthorFilter>,
+    pub group_by: Option<String>,
+    pub limit: usize,
+    pub detailed: bool,
+}
+
+fn opt_string(map: &Map, key: &str) -> Option<String> {
+    match map.get(key) {
+        Some(Value::String(text)) => Some(text.clone()),
+        _ => None,
+    }
+}
+
+/// The `author` argument. The schema already checked its shape.
+fn author_filter(call: &Call<'_>) -> Result<Option<AuthorFilter>> {
+    let map = match call.object("author") {
+        Some(map) => map,
+        None => return Ok(None),
+    };
+    let kind = match map.get("kind") {
+        Some(Value::String(text)) => match AuthorKind::parse(text.as_str()) {
+            Some(kind) => Some(kind),
+            None => {
+                return Err(invalid(
+                    "author",
+                    format!("unknown variant `{text}`, expected one of `human`, `ai`, `mixed`, `unknown`").as_str(),
+                ));
+            }
+        },
+        _ => None,
+    };
+    Ok(Some(AuthorFilter {
+        person: opt_string(map, "person"),
+        kind,
+        agent: opt_string(map, "agent"),
+        model: opt_string(map, "model"),
+        id: opt_string(map, "id"),
+        principal: opt_string(map, "principal"),
+    }))
+}
+
+fn owned(text: Option<&str>) -> Option<String> {
+    match text {
+        Some(text) => Some(String::from(text)),
+        None => None,
+    }
+}
+
+/// The `op` argument.
+fn op_of(call: &Call<'_>) -> Result<Op> {
+    let text = match call.str("op") {
+        Some(text) => text,
+        None => return Err(invalid("op", "None is not one of log, blame, pickaxe, activity")),
+    };
+    if text == "log" {
+        Ok(Op::Log)
+    } else if text == "blame" {
+        Ok(Op::Blame)
+    } else if text == "pickaxe" {
+        Ok(Op::Pickaxe)
+    } else if text == "activity" {
+        Ok(Op::Activity)
+    } else {
+        Err(invalid("op", format!("Some({text:?}) is not one of log, blame, pickaxe, activity").as_str()))
+    }
+}
+
+/// The pattern of a pickaxe: `query`, a literal unless `mode` is `regex`.
+fn pattern_of(call: &Call<'_>) -> Result<Lines> {
+    let query = match call.str("query") {
+        Some(query) => query,
+        None => return Err(invalid("query", "is required for op pickaxe")),
+    };
+    let regex = match call.str("mode") {
+        Some(mode) => mode == "regex",
+        None => false,
+    };
+    let pattern = Pattern {
+        query: String::from(query),
+        mode: if regex { SearchMode::Regex } else { SearchMode::Literal },
+        case_sensitive: true,
+    };
+    // Compiled for both modes: the length rule and its message are shared.
+    let matcher = match Matcher::new(&pattern) {
+        Ok(matcher) => matcher,
+        Err(e) => return Err(err::search(&e)),
+    };
+    if regex { Ok(Lines::Regex(matcher)) } else { Ok(Lines::Literal(Needles::new(&[query], false))) }
+}
+
+impl Request {
+    pub fn of(call: &Call<'_>) -> Result<Request> {
+        let op = op_of(call)?;
+        let scans_commits = match op {
+            Op::Log | Op::Pickaxe => true,
+            Op::Blame | Op::Activity => false,
+        };
+        let first_parent = match call.bool("first_parent") {
+            Some(given) => given,
+            None => !(scans_commits && call.was_given("path")),
+        };
+        match op {
+            Op::Blame => {
+                let why = "does not apply to op blame, which reads one file at one revision";
+                if call.was_given("since") {
+                    return Err(invalid("since", why));
+                }
+                if call.was_given("author") {
+                    return Err(invalid("author", why));
+                }
+                if !first_parent {
+                    return Err(invalid("first_parent", why));
+                }
+            }
+            _ => {}
+        }
+        let author = author_filter(call)?;
+        match &author {
+            Some(filter) => match author_filter_unsupported(filter) {
+                Some(field) => {
+                    return Err(invalid(
+                        field,
+                        "this describes the author of a note line; commits have author.person, author.kind, author.agent and author.model",
+                    ));
+                }
+                None => {}
+            },
+            None => {}
+        }
+        let pattern = match op {
+            Op::Pickaxe => Some(pattern_of(call)?),
+            _ => None,
+        };
+        let group_by = owned(call.str("group_by"));
+        match op {
+            Op::Activity => {
+                if group_by.is_none() {
+                    return Err(invalid("group_by", "is required for op activity"));
+                }
+            }
+            _ => {}
+        }
+        let lines = match call.lines("lines") {
+            Some((first, last)) => Some([first, last]),
+            None => None,
+        };
+        Ok(Request {
+            op,
+            repos: call.strings("repo"),
+            ref_name: owned(call.str("ref")),
+            path: owned(call.str("path")),
+            symbol: owned(call.str("symbol")),
+            lines,
+            pattern,
+            since: owned(call.str("since")),
+            until: owned(call.str("until")),
+            first_parent,
+            author,
+            group_by,
+            limit: call.limit(),
+            detailed: call.detailed(),
+        })
+    }
+
+    /// Whether `group_by` is `wanted`.
+    pub fn groups_by(&self, wanted: &str) -> bool {
+        match &self.group_by {
+            Some(by) => by.as_str() == wanted,
+            None => false,
+        }
+    }
+
+    /// Whether the answer says how many commits carry an attribution signal.
+    pub fn wants_signals(&self) -> bool {
+        let by_kind = match self.op {
+            Op::Activity => self.groups_by("kind"),
+            _ => false,
+        };
+        self.author.is_some() || by_kind
+    }
+}

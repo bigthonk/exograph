@@ -1,0 +1,909 @@
+#![dialect(Rust)]
+
+//! The native `history` against the twin's, call by call: a corpus of calls through the
+//! native dispatch (`tools::run`) and through the twin's `Tools::run`, on a root the
+//! twin's `sync` indexed and on one never synced, with a caller and with none. Each
+//! answer, cursor included, or each error must print alike, and every cursor is followed
+//! for a few pages on both sides.
+//!
+//! The root is the shared fixture's with two repositories more: `more`, whose history has
+//! merges, attribution trailers and git-ai notes, a `.mailmap`, commits in several months,
+//! a commit past the detail caps and a file with `*` in its name; and `wide`, whose head
+//! changes, in the test of the caps, more paths than one pickaxe scan reads.
+//!
+//! A test is a process with a minute to run, so the corpus is split over several.
+
+use exo_json::{Map, Value};
+
+use crate::shared::tests::{Fixture, GitDir, fixture, keep, same};
+use crate::tests::{rt_map, twin_error, twin_value};
+
+const TINY: &str = "example.test/acme/tiny";
+const MORE: &str = "example.test/acme/more";
+const WIDE: &str = "example.test/acme/wide";
+
+/// The repositories added to the shared fixture's config. The `gone` ones have no
+/// mirror: with `absent`, more than an error message names.
+const EXTRA_CONFIG: &str = r#"
+[[repo]]
+url  = "https://example.test/acme/more.git"
+id   = "example.test/acme/more"
+refs = ["HEAD", "side"]
+
+[[repo]]
+url  = "https://example.test/acme/wide.git"
+id   = "example.test/acme/wide"
+
+[[repo]]
+url  = "https://example.test/gone/a.git"
+id   = "example.test/gone/a"
+
+[[repo]]
+url  = "https://example.test/gone/b.git"
+id   = "example.test/gone/b"
+
+[[repo]]
+url  = "https://example.test/gone/c.git"
+id   = "example.test/gone/c"
+
+[[repo]]
+url  = "https://example.test/gone/d.git"
+id   = "example.test/gone/d"
+
+[[repo]]
+url  = "https://example.test/gone/e.git"
+id   = "example.test/gone/e"
+
+[[repo]]
+url  = "https://example.test/gone/f.git"
+id   = "example.test/gone/f"
+"#;
+
+const ALEX: &str = "Alex Example <alex@example.test>";
+const ALEX_WORK: &str = "alex at work <Alex@Work.test>";
+const BLAKE: &str = "Blake Example <blake@example.test>";
+const BOT: &str = "dependabot[bot] <bot@example.test>";
+
+/// Files of the commit past the detail caps (500 files, 500 symbols).
+const BULK: usize = 520;
+/// Paths the head of `wide` changes: past the 5,000 one scan reads.
+const WIDE_PATHS: usize = 5_010;
+
+/// The commits of `more` the calls name.
+struct More {
+    root: exo_git::Oid,
+    side: exo_git::Oid,
+    merge: exo_git::Oid,
+    head: exo_git::Oid,
+}
+
+/// The tree of `more` with these texts of `src/a.rs` and `src/b.rs`.
+#[unconfined]
+#[partial]
+fn more_tree(git: &GitDir, a: &str, b: Option<&str>, bulk: Option<exo_git::Oid>, binary: u8) -> exo_git::Oid {
+    let mailmap = git.blob(b"Alex Example <alex@example.test> <alex@work.test>\n");
+    let star = git.blob(b"one\ntwo\n");
+    let bin = git.blob(&[0, 159, binary]);
+    let mut src: Vec<(&str, bool, exo_git::Oid)> = vec![("a.rs", false, git.blob(a.as_bytes()))];
+    if let Some(b) = b {
+        src.push(("b.rs", false, git.blob(b.as_bytes())));
+    }
+    let src = git.tree(&src);
+    let mut entries: Vec<(&str, bool, exo_git::Oid)> = vec![(".mailmap", false, mailmap), ("bin.dat", false, bin)];
+    if let Some(bulk) = bulk {
+        entries.push(("bulk", true, bulk));
+    }
+    entries.push(("odd*name.txt", false, star));
+    entries.push(("src", true, src));
+    git.tree(&entries)
+}
+
+/// `n` lines of a function each, numbered from `from`.
+#[unconfined]
+#[partial]
+fn functions(from: usize, n: usize) -> String {
+    let mut text = String::new();
+    for i in from..from + n {
+        text.push_str(&format!("pub fn f{i}() -> usize {{ {i} }}\n"));
+    }
+    text
+}
+
+#[unconfined]
+#[partial]
+fn write_more(f: &Fixture) -> More {
+    let mut git = GitDir::create(&f.dir.join("mirrors/example.test/acme/more.git"));
+    let month = 31 * 86_400;
+    let a1 = functions(0, 4);
+    let a2 = functions(0, 6);
+    let a3 = format!("{}{}", functions(2, 4), "// needle é here\n");
+    let b1 = "pub struct B;\nimpl B {\n    pub fn go(&self) {}\n}\n";
+    let b2 = "pub struct B;\nimpl B {\n    pub fn go(&self) { f0(); }\n}\n";
+
+    let t = more_tree(&git, &a1, None, None, 1);
+    let root = git.commit(t, &[], ALEX, "Start more\n\nThe body.\n\n  Indented.\n");
+    git.clock += month;
+    let t = more_tree(&git, &a2, Some(b1), None, 1);
+    let second = git.commit(
+        t,
+        &[root],
+        ALEX_WORK,
+        "Add f4 and B\n\nWith help.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nAssisted-by: cursor:gpt-5",
+    );
+    // A side branch that changes `src/b.rs`, and one commit on main meanwhile.
+    let t = more_tree(&git, &a2, Some(b2), None, 1);
+    let side = git.commit(t, &[second], BLAKE, "Call f0 in B::go\n\nAI-Assisted-By: Copilot");
+    let t = more_tree(&git, &a3, Some(b1), None, 2);
+    let main = git.commit(t, &[second], ALEX, "Drop f0 and f1, leave a needle é");
+    // The merge's `src/b.rs` differs from both parents, its `src/a.rs` from one.
+    git.clock += month;
+    let t = more_tree(&git, &a3, Some("pub struct B;\n// merged needle\n"), None, 2);
+    let merge = git.commit(t, &[main, side], BLAKE, "Merge side");
+    // A second merge that takes main's tree whole: no path differs from every parent.
+    let t = more_tree(&git, &a3, Some("pub struct B;\n// merged needle\n"), None, 2);
+    let merge = git.commit(t, &[merge, side], BLAKE, "Merge side again");
+    // Past the detail caps.
+    let mut names: Vec<String> = Vec::new();
+    for i in 0..BULK {
+        names.push(format!("f{i:04}.rs"));
+    }
+    let mut entries: Vec<(&str, bool, exo_git::Oid)> = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        entries.push((name.as_str(), false, git.blob(format!("pub fn bulk{i}() {{}}\n").as_bytes())));
+    }
+    let bulk = git.tree(&entries);
+    let t = more_tree(&git, &a3, Some("pub struct B;\n// merged needle\n"), Some(bulk), 2);
+    let big = git.commit(t, &[merge], BOT, "Bulk");
+    // `src/b.rs` goes, and so does the bulk.
+    git.clock += month;
+    let t = more_tree(&git, &a3, None, None, 2);
+    let head = git.commit(t, &[big], ALEX, "Remove B and the bulk \u{1F9F9}");
+    git.set_ref("refs/heads/main", &head);
+    git.set_ref("refs/heads/side", &side);
+
+    let note = "src/a.rs\n  s_aaaaaaaaaaaaaa::t_1 1-2\n  h_bbbbbbbbbbbbbb 3\n---\n{\"schema_version\":\"authorship/3.0.0\",\"sessions\":{\"s_aaaaaaaaaaaaaa\":{\"agent_id\":{\"tool\":\"claude\",\"id\":\"1\",\"model\":\"claude-opus\"}}},\"humans\":{\"h_bbbbbbbbbbbbbb\":{\"author\":\"Dev Fixture <dev@example.test>\"}}}\n";
+    let note = git.blob(note.as_bytes());
+    let mut noted = [root.to_hex(), main.to_hex()];
+    noted.sort();
+    let notes = git.tree(&[(noted[0].as_str(), false, note), (noted[1].as_str(), false, note)]);
+    let notes = git.commit(notes, &[], ALEX, "Notes");
+    git.set_ref("refs/notes/ai", &notes);
+    More { root, side, merge, head }
+}
+
+/// `wide`: one commit of one file, then one that adds `paths` files.
+#[unconfined]
+#[partial]
+fn write_wide(f: &Fixture, paths: usize) {
+    let mut git = GitDir::create(&f.dir.join("mirrors/example.test/acme/wide.git"));
+    let line = git.blob(b"a line\n");
+    let small = git.tree(&[("top.txt", false, line)]);
+    let first = git.commit(small, &[], ALEX, "One file");
+    let mut names: Vec<String> = Vec::new();
+    for i in 0..paths {
+        names.push(format!("w{i:05}.txt"));
+    }
+    let mut entries: Vec<(&str, bool, exo_git::Oid)> = vec![("top.txt", false, line)];
+    for name in names.iter() {
+        entries.push((name.as_str(), false, line));
+    }
+    let wide = git.tree(&entries);
+    let head = git.commit(wide, &[first], ALEX, "Many files");
+    git.set_ref("refs/heads/main", &head);
+}
+
+/// The shared fixture with `more` and `wide` (its head adding `paths` files), synced by
+/// the twin when `sync` holds.
+#[unconfined]
+#[partial]
+fn root(what: &str, sync: bool, paths: usize) -> (Fixture, More) {
+    let mut f = fixture(what, false);
+    let mut config = std::fs::read_to_string(f.dir.join("exograph.toml")).unwrap();
+    config.push_str(EXTRA_CONFIG);
+    std::fs::write(f.dir.join("exograph.toml"), config).unwrap();
+    f.config = exo_config::Config::load(&f.dir).unwrap();
+    f.rt_config = exo_config_rt::Config::load(&f.dir).ok().unwrap();
+    let more = write_more(&f);
+    write_wide(&f, paths);
+    if sync {
+        resync(&f);
+    }
+    (f, more)
+}
+
+#[unconfined]
+#[partial]
+fn resync(f: &Fixture) {
+    let report = exo_tools::sync::sync(&f.dir, &f.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+    let mut indexed = 0;
+    for repo in report.repos.iter() {
+        if repo.error.is_none() {
+            indexed += 1;
+        }
+    }
+    assert_eq!(indexed, 3);
+}
+
+// ---------------------------------------------------------------------------
+// Both sides of a call
+// ---------------------------------------------------------------------------
+
+/// One session of each side on one root.
+struct Pair<'a> {
+    f: &'a Fixture,
+    state: crate::tools::State,
+    twin: exo_tools::Tools,
+    twin_caller: Option<exo_access::Caller>,
+    native_caller: Option<exo_access_rt::Caller>,
+    catalog: exo_mcp::Catalog,
+    report: String,
+    file: &'static str,
+    compared: usize,
+}
+
+impl Drop for Pair<'_> {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+#[unconfined]
+#[partial]
+fn outcome(result: &Option<Result<Value, exo_mcp::ToolError>>) -> String {
+    match result {
+        Some(Ok(value)) => exo_json::to_string(value),
+        Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+        None => "none".to_string(),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn object(text: &str) -> Map {
+    match exo_json::parse(text) {
+        Ok(Value::Object(map)) => map,
+        _ => panic!("not an object: {text}"),
+    }
+}
+
+/// The cursor of an answer, when it has one.
+#[unconfined]
+#[partial]
+fn cursor_of(text: &str) -> Option<String> {
+    match exo_json::parse(text) {
+        Ok(value) => match value.get("cursor") {
+            Some(Value::String(cursor)) => Some(cursor.clone()),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
+impl<'a> Pair<'a> {
+    #[unconfined]
+    #[partial]
+    fn new(f: &'a Fixture, chain: Option<&str>, file: &'static str) -> Pair<'a> {
+        let twin_caller = match chain {
+            Some(chain) => Some(exo_access::Caller::local(exo_access::Chain::parse(chain).unwrap())),
+            None => None,
+        };
+        let native_caller = match chain {
+            Some(chain) => Some(exo_access_rt::Caller::local(exo_access_rt::Chain::parse(chain).ok().unwrap())),
+            None => None,
+        };
+        Pair {
+            f,
+            state: crate::tools::State::new(),
+            twin: exo_tools::Tools::new(),
+            twin_caller,
+            native_caller,
+            catalog: exo_mcp::Catalog::contract().unwrap(),
+            report: String::new(),
+            file,
+            compared: 0,
+        }
+    }
+
+    /// Runs one call on both sides, as the arguments are, and compares the outcomes.
+    #[unconfined]
+    #[partial]
+    fn call(&mut self, args: &Map, given: &Map) -> String {
+        let native = {
+            let env = crate::tools::Given {
+                root_dir: &self.f.dir,
+                config: &self.f.rt_config,
+                twin_config: &self.f.config,
+                caller: self.native_caller.as_ref(),
+                twin_caller: self.twin_caller.as_ref(),
+                client: None,
+                role: "reader",
+            };
+            let rt_args = rt_map(args);
+            let rt_given = rt_map(given);
+            let call = crate::tools::Call { tool: "history", args: &rt_args, given: &rt_given };
+            match crate::tools::run(&mut self.state, env, &call) {
+                Some(Ok(value)) => Some(Ok(twin_value(&value))),
+                Some(Err(e)) => Some(Err(twin_error(&e))),
+                None => None,
+            }
+        };
+        let theirs =
+            self.twin.run("history", args, given, self.twin_caller.as_ref(), None, &self.f.dir, &self.f.config);
+        let ours = outcome(&native);
+        let theirs = outcome(&theirs);
+        let what = exo_json::to_string(&Value::Object(given.clone()));
+        same(&mut self.report, self.file, &what, &ours, &theirs);
+        self.compared += 1;
+        theirs
+    }
+
+    /// Runs a call as the seam does: validated first, `None` when it is refused there.
+    #[unconfined]
+    #[partial]
+    fn ask(&mut self, given: &Map) -> Option<String> {
+        let args = match self.catalog.validate_arguments("history", &Value::Object(given.clone())) {
+            Ok(Value::Object(map)) => map,
+            _ => return None,
+        };
+        if exo_mcp::rules::check("history", given).is_err() {
+            return None;
+        }
+        Some(self.call(&args, given))
+    }
+
+    /// Runs a call and follows its cursor for at most `pages` pages. Every call must
+    /// pass the seam: a refused one would compare nothing.
+    #[unconfined]
+    #[partial]
+    fn follow(&mut self, text: &str, pages: usize) -> Vec<String> {
+        let mut given = object(text);
+        let mut answers: Vec<String> = Vec::new();
+        for _ in 0..pages {
+            let answer = match self.ask(&given) {
+                Some(answer) => answer,
+                None => {
+                    self.report.push_str(&format!("REFUSED {text}\n"));
+                    keep(self.file, &self.report);
+                    panic!("the seam refuses {text}");
+                }
+            };
+            let cursor = cursor_of(&answer);
+            answers.push(answer);
+            match cursor {
+                Some(cursor) => {
+                    given.insert("cursor", Value::String(cursor));
+                }
+                None => break,
+            }
+        }
+        answers
+    }
+
+    /// Each call as given, with `verbosity` `detailed`, and with `limit` 1 or 3.
+    #[unconfined]
+    #[partial]
+    fn corpus(&mut self, texts: &[String]) {
+        for text in texts.iter() {
+            let open = &text[..text.len() - 1];
+            self.follow(text, 3);
+            self.follow(&format!("{open},\"verbosity\":\"detailed\",\"limit\":3}}"), 4);
+            self.follow(&format!("{open},\"limit\":1}}"), 4);
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn finish(&self, wanted: &[&str]) {
+        keep(self.file, &self.report);
+        for text in wanted.iter() {
+            assert!(self.report.contains(text), "no answer holds {text}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The corpus
+// ---------------------------------------------------------------------------
+
+/// Ranges, refs and people of `more` and `tiny`, one per call.
+#[unconfined]
+#[partial]
+fn filters(f: &Fixture, more: &More) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for text in [
+        "",
+        r#","ref":"main""#,
+        r#","ref":"refs/heads/side""#,
+        r#","ref":"feature""#,
+        r#","ref":"nope""#,
+        r#","since":"2023-12-10""#,
+        r#","since":"2000-01-01""#,
+        r#","since":"2100-01-01""#,
+        r#","until":"2024-01-01T00:00:00Z""#,
+        r#","until":"2000-01-01""#,
+        r#","until":" 2100-01-01 ""#,
+        r#","until":"side""#,
+        r#","until":"nope""#,
+        r#","since":"side","until":"main""#,
+        r#","since":"main","until":"side""#,
+        r#","since":"0123456789abcdef0123456789abcdef01234567""#,
+        r#","until":"main~1""#,
+    ] {
+        out.push(text.to_string());
+    }
+    out.push(format!(r#","since":"{}""#, &more.root.to_hex()[..8]));
+    out.push(format!(r#","until":"{}""#, more.side.to_hex()));
+    out.push(format!(r#","until":"{}""#, more.side.to_hex().to_uppercase()));
+    out.push(format!(r#","since":"{}","until":"{}""#, more.side.to_hex(), more.merge.to_hex()));
+    out.push(format!(r#","until":"{}""#, f.feature.to_hex()));
+    out
+}
+
+const AUTHORS: [&str; 13] = [
+    r#","author":{"person":"alex@example.test"}"#,
+    r#","author":{"person":"ALEX@work.test"}"#,
+    r#","author":{"person":"Blake Example <blake@example.test>"}"#,
+    r#","author":{"person":"nobody"}"#,
+    r#","author":{"kind":"ai"}"#,
+    r#","author":{"kind":"human"}"#,
+    r#","author":{"kind":"mixed"}"#,
+    r#","author":{"kind":"unknown"}"#,
+    r#","author":{"agent":"claude"}"#,
+    r#","author":{"agent":"cursor","model":"gpt-5"}"#,
+    r#","author":{"model":"claude-opus"}"#,
+    r#","author":{"id":"709757d4"}"#,
+    r#","author":{"principal":"person:alex"}"#,
+];
+
+const REPOS: [&str; 3] = [
+    r#""repo":["example.test/acme/more"]"#,
+    r#""repo":["example.test/acme/tiny","example.test/acme/more"]"#,
+    r#""repo":["example.test/acme/t*","example.test/acme/m*"]"#,
+];
+
+/// Runs `texts` on a synced root of its own; every one of `wanted` must be in some
+/// answer.
+#[unconfined]
+#[partial]
+fn compare(what: &str, file: &'static str, f: &Fixture, texts: &[String], wanted: &[&str]) {
+    let mut pair = Pair::new(f, Some("person:alex"), file);
+    pair.corpus(texts);
+    pair.finish(wanted);
+    // Each text is three calls; what is past that are pages a cursor led to.
+    assert!(pair.compared > 3 * texts.len(), "{what}: no cursor was followed");
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_log_of_a_range_answers_as_the_twin() {
+    let (f, more) = root("history-log-range", true, 3);
+    let mut texts: Vec<String> = Vec::new();
+    for filter in filters(&f, &more).iter() {
+        texts.push(format!(r#"{{"op":"log",{}{filter}}}"#, REPOS[0]));
+        texts.push(format!(r#"{{"op":"log",{}{filter}}}"#, REPOS[2]));
+    }
+    compare(
+        "ranges",
+        "history-log-range.txt",
+        &f,
+        &texts,
+        &["\"cut\":true", "\"parents\":[]", "\"touch\":\"", "\"resolved\":[", "does not track ref nope"],
+    );
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_log_of_an_author_answers_as_the_twin() {
+    let (f, _) = root("history-log-author", true, 3);
+    let mut texts: Vec<String> = Vec::new();
+    for author in AUTHORS.iter() {
+        for repo in [REPOS[0], REPOS[1]] {
+            texts.push(format!(r#"{{"op":"log",{repo}{author}}}"#));
+            texts.push(format!(r#"{{"op":"log",{repo}{author},"path":"src/**"}}"#));
+        }
+    }
+    compare(
+        "authors",
+        "history-log-author.txt",
+        &f,
+        &texts,
+        &["\"signals\":{", "\"signal\":\"git-ai-note\"", "\"signal\":\"co-authored-by\"", "author.id"],
+    );
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_log_of_a_path_or_symbol_answers_as_the_twin() {
+    let (f, _) = root("history-log-path", true, 3);
+    let mut texts: Vec<String> = Vec::new();
+    let one = REPOS[1];
+    for path in ["src/a.rs", "src/b.rs", "src", "**/*.rs", "bulk/**", "odd*name.txt", "none.txt", "bin.dat"] {
+        texts.push(format!(r#"{{"op":"log",{one},"path":"{path}"}}"#));
+        texts.push(format!(r#"{{"op":"log",{one},"path":"{path}","first_parent":true}}"#));
+        texts.push(format!(r#"{{"op":"log",{},"path":"{path}","ref":"side"}}"#, REPOS[0]));
+    }
+    texts.push(format!(r#"{{"op":"log",{one},"first_parent":false}}"#));
+    for symbol in ["f0", "B::go", "B", "add", "nope"] {
+        texts.push(format!(r#"{{"op":"log",{one},"path":"src/*","symbol":"{symbol}"}}"#));
+        texts.push(format!(r#"{{"op":"log",{one},"path":"src/a.rs","symbol":"{symbol}","first_parent":true}}"#));
+    }
+    compare("paths", "history-log-path.txt", &f, &texts, &["\"commits\":[]"]);
+    // The second merge took one parent's tree: a log of a path leaves it out.
+    let mut pair = Pair::new(&f, Some("person:alex"), "history-log-merges.txt");
+    let merges = pair.follow(&format!(r#"{{"op":"log",{},"path":"src/b.rs","limit":50}}"#, REPOS[0]), 1);
+    assert!(merges[0].contains("\"Merge side\"") && !merges[0].contains("Merge side again"));
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn blame_answers_as_the_twin() {
+    let (f, more) = root("history-blame", true, 3);
+    let mut texts: Vec<String> = Vec::new();
+    for path in ["src/a.rs", "src/b.rs", "odd*name.txt", "src/*.rs", "none.txt", "bin.dat", "src", ".mailmap"] {
+        texts.push(format!(r#"{{"op":"blame","repo":["{MORE}"],"path":"{path}"}}"#));
+        texts.push(format!(r#"{{"op":"blame","repo":["{MORE}"],"path":"{path}","ref":"side"}}"#));
+    }
+    for lines in ["[1,2]", "[3,3]", "[2,99]", "[99,100]"] {
+        texts.push(format!(r#"{{"op":"blame","repo":["{MORE}"],"path":"src/a.rs","lines":{lines}}}"#));
+    }
+    for filter in filters(&f, &more).iter() {
+        if !filter.contains("since") {
+            texts.push(format!(r#"{{"op":"blame","repo":["{MORE}"],"path":"src/a.rs"{filter}}}"#));
+            texts.push(format!(r#"{{"op":"blame","repo":["{TINY}"],"path":"src/lib.rs"{filter}}}"#));
+        }
+    }
+    compare(
+        "blame",
+        "history-blame.txt",
+        &f,
+        &texts,
+        &["\"blame\":[{", "not a glob", "is past the end of", "is as old as 2000-01-01"],
+    );
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn activity_answers_as_the_twin() {
+    let (f, more) = root("history-activity", true, 3);
+    let mut texts: Vec<String> = Vec::new();
+    for by in ["repo", "path", "author", "month", "kind"] {
+        for repo in [REPOS[0], REPOS[1]] {
+            texts.push(format!(r#"{{"op":"activity",{repo},"group_by":"{by}"}}"#));
+            texts.push(format!(r#"{{"op":"activity",{repo},"group_by":"{by}","path":"src/*"}}"#));
+            texts.push(format!(r#"{{"op":"activity",{repo},"group_by":"{by}","first_parent":false}}"#));
+        }
+    }
+    for author in AUTHORS.iter() {
+        texts.push(format!(r#"{{"op":"activity",{},"group_by":"month"{author}}}"#, REPOS[1]));
+    }
+    for filter in filters(&f, &more).iter() {
+        texts.push(format!(r#"{{"op":"activity",{},"group_by":"author"{filter}}}"#, REPOS[2]));
+    }
+    compare(
+        "activity",
+        "history-activity.txt",
+        &f,
+        &texts,
+        &["\"key\":\"example.test/acme/more/src/a.rs\"", "\"key\":\"2024-0", "\"authors\":2", "\"signals\":{"],
+    );
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_pickaxe_answers_as_the_twin() {
+    let (f, _) = root("history-pickaxe", true, 3);
+    let mut texts: Vec<String> = Vec::new();
+    for query in [
+        r#""query":"needle""#,
+        r#""query":"needle é""#,
+        r#""query":"Needle""#,
+        r#""query":"f0()""#,
+        r#""query":"(""#,
+        r#""query":"nothing holds this""#,
+        r#""query":"f[0-3]\\(\\)","mode":"regex""#,
+        r#""query":"^pub struct","mode":"regex""#,
+        r#""query":"(","mode":"regex""#,
+        r#""query":"add|needle","mode":"regex""#,
+        r#""query":"(?i)NEEDLE$","mode":"regex""#,
+        r#""query":"go(&self)","mode":"literal""#,
+    ] {
+        texts.push(format!(r#"{{"op":"pickaxe",{},{query}}}"#, REPOS[1]));
+        texts.push(format!(r#"{{"op":"pickaxe",{},{query},"path":"src/**"}}"#, REPOS[2]));
+        texts.push(format!(r#"{{"op":"pickaxe",{},{query},"first_parent":false}}"#, REPOS[0]));
+    }
+    compare(
+        "queries",
+        "history-pickaxe.txt",
+        &f,
+        &texts,
+        &["Drop f0 and f1", "not a valid regular expression", "\"commits\":[]"],
+    );
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_pickaxe_of_a_range_or_an_author_answers_as_the_twin() {
+    let (f, more) = root("history-pickaxe-range", true, 3);
+    let mut texts: Vec<String> = Vec::new();
+    for filter in filters(&f, &more).iter() {
+        texts.push(format!(r#"{{"op":"pickaxe",{},"query":"pub fn"{filter}}}"#, REPOS[1]));
+    }
+    for author in AUTHORS.iter() {
+        texts.push(format!(r#"{{"op":"pickaxe",{},"query":"pub fn"{author}}}"#, REPOS[1]));
+    }
+    compare("scans", "history-pickaxe-range.txt", &f, &texts, &["\"signals\":{", "\"subject\":\"Bulk\""]);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The ways to select repositories, most of them without an index.
+const SELECTIONS: [&str; 7] = [
+    "",
+    r#","repo":["example.test/acme/more"]"#,
+    r#","repo":["example.test/acme/absent"]"#,
+    r#","repo":["example.test/gone/*"]"#,
+    r#","repo":["example.test/gone/a","example.test/gone/b"]"#,
+    r#","repo":["example.test/acme/unknown"]"#,
+    r#","repo":["nothing/*"]"#,
+];
+
+#[unconfined]
+#[partial]
+fn calls(repo: &str) -> Vec<String> {
+    vec![
+        format!(r#"{{"op":"log"{repo}}}"#),
+        format!(r#"{{"op":"log"{repo},"ref":"nope"}}"#),
+        format!(r#"{{"op":"log"{repo},"since":"nope"}}"#),
+        format!(r#"{{"op":"pickaxe","query":"x"{repo}}}"#),
+        format!(r#"{{"op":"activity","group_by":"repo"{repo}}}"#),
+    ]
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_root_without_an_index_answers_as_the_twin() {
+    let (unsynced, _) = root("history-unsynced", false, 3);
+    let mut pair = Pair::new(&unsynced, Some("person:alex"), "history-unsynced.txt");
+    for repo in SELECTIONS.iter() {
+        for text in calls(repo).iter() {
+            pair.follow(text, 1);
+        }
+    }
+    pair.follow(&format!(r#"{{"op":"blame","path":"src/a.rs","repo":["{MORE}"]}}"#), 1);
+    pair.finish(&["6 of the 6 selected", " and 5 more; status lists them", "has not been indexed yet"]);
+    let _ = std::fs::remove_dir_all(&unsynced.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_session_without_a_caller_answers_as_the_twin() {
+    let (synced, _) = root("history-nobody", true, 3);
+    let mut pair = Pair::new(&synced, None, "history-nobody.txt");
+    for repo in SELECTIONS.iter() {
+        for text in calls(repo).iter() {
+            pair.follow(text, 2);
+        }
+    }
+    pair.finish(&["\"commits\":[{", "no such repository"]);
+    let _ = std::fs::remove_dir_all(&synced.dir);
+}
+
+/// Arguments the seam refuses, handed to the tool all the same: the checks the tool
+/// makes itself, and their order.
+#[unconfined]
+#[partial]
+#[test]
+fn a_call_the_seam_did_not_check_is_refused_as_the_twin_refuses_it() {
+    let (f, _) = root("history-raw", true, 3);
+    let mut pair = Pair::new(&f, Some("person:alex"), "history-raw.txt");
+    let long = "a".repeat(5000);
+    let mut texts: Vec<String> = Vec::new();
+    for text in [
+        r#"{}"#,
+        r#"{"op":"sideways \"é\""}"#,
+        r#"{"op":7}"#,
+        r#"{"op":"blame","since":"2020-01-01","author":{"person":"a"}}"#,
+        r#"{"op":"blame","author":{"person":"a"},"first_parent":false}"#,
+        r#"{"op":"blame","first_parent":false}"#,
+        r#"{"op":"blame"}"#,
+        r#"{"op":"blame","repo":["example.test/acme/more"]}"#,
+        r#"{"op":"blame","repo":["example.test/acme/more","example.test/acme/tiny"],"path":"src/a.rs"}"#,
+        r#"{"op":"blame","repo":["example.test/acme/more"],"path":"src/a.rs","lines":[0,2]}"#,
+        r#"{"op":"blame","repo":["example.test/acme/more"],"path":"src/a.rs","lines":[3,2]}"#,
+        r#"{"op":"blame","repo":["example.test/acme/more"],"path":"src/a.rs","lines":[3]}"#,
+        r#"{"op":"log","author":{"id":"abc","principal":"x"}}"#,
+        r#"{"op":"log","author":{"principal":"abc"}}"#,
+        r#"{"op":"log","author":{"kind":"robot"}}"#,
+        r#"{"op":"log","repo":["example.test/acme/more"],"author":{"kind":3,"person":4}}"#,
+        r#"{"op":"log","repo":["example.test/acme/more"],"author":"alex"}"#,
+        r#"{"op":"pickaxe"}"#,
+        r#"{"op":"pickaxe","query":""}"#,
+        r#"{"op":"pickaxe","query":"(","mode":"regex"}"#,
+        r#"{"op":"pickaxe","query":"[","mode":"words","repo":["example.test/acme/more"]}"#,
+        r#"{"op":"activity"}"#,
+        r#"{"op":"activity","group_by":"week \"x\"","repo":["example.test/acme/more"]}"#,
+        r#"{"op":"log","repo":["example.test/acme/more"],"limit":0}"#,
+        r#"{"op":"pickaxe","query":"fn","repo":["example.test/acme/more"],"limit":0}"#,
+        r#"{"op":"log","repo":["example.test/acme/more"],"cursor":"!!"}"#,
+        r#"{"op":"log","repo":["example.test/acme/more"],"cursor":""}"#,
+    ] {
+        texts.push(text.to_string());
+    }
+    texts.push(format!(r#"{{"op":"pickaxe","query":"{long}"}}"#));
+    for text in texts.iter() {
+        let args = object(text);
+        pair.call(&args, &args);
+    }
+    pair.finish(&["None is not one of log", "unknown variant `robot`", "one of repo, path, author, month, kind"]);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+// ---------------------------------------------------------------------------
+// Cursors
+// ---------------------------------------------------------------------------
+
+/// A cursor's JSON with `from` replaced by `to`, as a cursor again.
+#[unconfined]
+#[partial]
+fn forged(cursor: &str, from: &str, to: &str) -> String {
+    let text = String::from_utf8(crate::cursor::base64url_decode(cursor).unwrap()).unwrap();
+    assert!(text.contains(from), "{from} is not in {text}");
+    crate::cursor::base64url_encode(text.replace(from, to).as_bytes())
+}
+
+/// Cursors are not signed: whatever one says that this server did not write is read, or
+/// refused, as the twin does.
+#[unconfined]
+#[partial]
+#[test]
+fn a_forged_cursor_is_read_as_the_twin_reads_it() {
+    let (f, more) = root("history-forged", true, 3);
+    let mut pair = Pair::new(&f, Some("person:alex"), "history-forged.txt");
+    let head = more.head.to_hex();
+    let after = format!("\"s\":{{\"c\":\"{head}\",\"k\":\"after\",\"r\":\"{MORE}\"}}");
+    let root_hex = more.root.to_hex();
+    let states = [
+        "\"s\":null".to_string(),
+        "\"s\":[]".to_string(),
+        "\"s\":{}".to_string(),
+        "\"s\":\"x\"".to_string(),
+        "\"s\":{\"k\":\"start\"}".to_string(),
+        "\"s\":{\"k\":\"start\",\"r\":\"r/zz\"}".to_string(),
+        format!("\"s\":{{\"k\":\"start\",\"r\":\"{TINY}\"}}"),
+        format!("\"s\":{{\"k\":\"start\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"k\":\"sideways\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"xyz\",\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{}\",\"k\":\"after\",\"r\":\"{MORE}\"}}", &root_hex[..39]),
+        format!("\"s\":{{\"c\":\"{}\",\"k\":\"after\",\"r\":\"{MORE}\"}}", head.to_uppercase()),
+        format!("\"s\":{{\"c\":\"{root_hex}\",\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{root_hex}\",\"k\":\"after\",\"r\":\"{TINY}\"}}"),
+        format!("\"s\":{{\"c\":\"{root_hex}{}\",\"k\":\"after\",\"r\":\"{MORE}\"}}", &root_hex[..24]),
+        format!("\"s\":{{\"c\":\"{}\",\"k\":\"after\",\"r\":\"{MORE}\"}}", more.side.to_hex()),
+        format!("\"s\":{{\"c\":\"{root_hex}\",\"k\":\"from\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{head}\",\"g\":null,\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{head}\",\"g\":[1],\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{head}\",\"g\":[1,-2],\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{head}\",\"g\":[1,2.0],\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{head}\",\"g\":\"x\",\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+        format!("\"s\":{{\"c\":\"{head}\",\"g\":[18446744073709551615,7],\"k\":\"after\",\"r\":\"{MORE}\"}}"),
+    ];
+    for call in [
+        format!(r#"{{"op":"log","limit":1,"repo":["{TINY}","{MORE}"]}}"#),
+        format!(r#"{{"op":"pickaxe","query":"a","limit":1,"repo":["{TINY}","{MORE}"]}}"#),
+    ] {
+        let first = pair.follow(&call, 1);
+        let cursor = cursor_of(&first[0]).unwrap();
+        let mut cursors: Vec<String> = Vec::new();
+        for state in states.iter() {
+            // The pickaxe's first hit need not be the head: take the state as it is.
+            let text = String::from_utf8(crate::cursor::base64url_decode(&cursor).unwrap()).unwrap();
+            let at = text.find("\"s\":").unwrap();
+            let end = text.rfind('}').unwrap();
+            cursors.push(forged(&cursor, &text[at..end], state));
+        }
+        cursors.push(forged(&cursor, "\"o\":1", "\"o\":18446744073709551615"));
+        cursors.push(forged(&cursor, "\"o\":1", "\"o\":-1"));
+        cursors.push(forged(&cursor, "\"o\":1", "\"o\":1.5"));
+        for cursor in cursors.iter() {
+            let mut given = object(&call);
+            given.insert("cursor", Value::String(cursor.clone()));
+            assert!(pair.ask(&given).is_some());
+        }
+    }
+    let first = pair.follow(&format!(r#"{{"op":"log","limit":1,"repo":["{MORE}"]}}"#), 1);
+    let text = crate::cursor::base64url_decode(&cursor_of(&first[0]).unwrap()).unwrap();
+    assert!(String::from_utf8(text).unwrap().contains(&after), "the cursor names the commit served");
+    // `blame` and `activity` skip what was served, whatever the count says.
+    for call in [
+        format!(r#"{{"op":"blame","limit":1,"path":"src/a.rs","repo":["{MORE}"]}}"#),
+        format!(r#"{{"op":"activity","group_by":"path","limit":1,"repo":["{MORE}"]}}"#),
+    ] {
+        let first = pair.follow(&call, 1);
+        let cursor = cursor_of(&first[0]).unwrap();
+        for offset in ["\"o\":0", "\"o\":2", "\"o\":400", "\"o\":18446744073709551615"] {
+            let mut given = object(&call);
+            given.insert("cursor", Value::String(forged(&cursor, "\"o\":1", offset)));
+            assert!(pair.ask(&given).is_some());
+        }
+    }
+    pair.finish(&["is not a cursor this server issued", "\"with_signal\":7"]);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// A head that moves between pages expires the cursor; the other repositories' do not.
+#[unconfined]
+#[partial]
+#[test]
+fn a_cursor_expires_with_its_head_as_the_twin_expires_it() {
+    let (mut f, _) = root("history-moved", true, 3);
+    let tiny = format!(r#"{{"op":"log","limit":1,"repo":["{TINY}"]}}"#);
+    let more = format!(r#"{{"op":"log","limit":1,"repo":["{MORE}"]}}"#);
+    let (of_tiny, of_more) = {
+        let mut pair = Pair::new(&f, Some("person:alex"), "history-moved-before.txt");
+        let a = pair.follow(&tiny, 1);
+        let b = pair.follow(&more, 1);
+        (cursor_of(&a[0]).unwrap(), cursor_of(&b[0]).unwrap())
+    };
+    f.extend_main(&["Later"]);
+    resync(&f);
+    let mut pair = Pair::new(&f, Some("person:alex"), "history-moved.txt");
+    for (call, cursor) in [(&tiny, &of_tiny), (&more, &of_more), (&tiny, &of_more)] {
+        let mut given = object(call);
+        given.insert("cursor", Value::String(cursor.clone()));
+        assert!(pair.ask(&given).is_some());
+    }
+    pair.follow(&tiny, 4);
+    pair.finish(&["cursor_expired", "belongs to another call", "\"subject\":\"Later\""]);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+// ---------------------------------------------------------------------------
+// The caps
+// ---------------------------------------------------------------------------
+
+/// Scans past the 5,000 changed paths one may read: a scan cut inside a commit, one that
+/// goes on from there, one that cannot get past the commit it starts at (alone, and after
+/// commits of an earlier repository were served).
+#[unconfined]
+#[partial]
+#[test]
+fn a_cut_scan_goes_on_as_the_twin_goes_on() {
+    let (mut f, _) = root("history-caps", false, WIDE_PATHS);
+    f.extend_main_changing(5_100, "Turn");
+    resync(&f);
+    let mut pair = Pair::new(&f, Some("person:alex"), "history-caps.txt");
+    // No commit matches until the scan is past its first 5,000 changes.
+    let start = pair.follow(&format!(r#"{{"op":"pickaxe","query":"Adds","repo":["{TINY}"]}}"#), 4);
+    assert!(start.len() == 2, "one cut, then the end");
+    assert!(start[0].contains("\"commits\":[]") && start[1].contains("\"subject\":\"Start\""));
+    pair.follow(&format!(r#"{{"op":"pickaxe","query":"nothing holds this","repo":["{TINY}"]}}"#), 4);
+    pair.follow(&format!(r#"{{"op":"pickaxe","query":"twice","limit":200,"repo":["{TINY}"]}}"#), 2);
+    let stuck = pair.follow(&format!(r#"{{"op":"pickaxe","query":"nothing holds this","repo":["{WIDE}"]}}"#), 2);
+    assert!(stuck[0].contains("cannot go on from there"));
+    // Along every parent the scan does not say where it starts, so it is cut once more.
+    let any = format!(r#"{{"op":"pickaxe","query":"nothing holds this","first_parent":false,"repo":["{WIDE}"]}}"#);
+    let any = pair.follow(&any, 3);
+    assert!(any.len() == 2 && any[1].contains("cannot go on from there"));
+    // `more` is served first; the next call says that `wide` is stuck.
+    let after = pair.follow(&format!(r#"{{"op":"pickaxe","query":"needle","repo":["{MORE}","{WIDE}"]}}"#), 3);
+    assert!(after.len() == 2 && after[0].contains("\"commits\":[{") && after[1].contains("cannot go on from there"));
+    pair.follow(&format!(r#"{{"op":"pickaxe","query":"a line","repo":["{WIDE}"],"path":"top.txt"}}"#), 3);
+    pair.finish(&[]);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
