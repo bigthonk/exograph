@@ -1,0 +1,91 @@
+//! A note, or a span of it, among the vaults the caller may read. The twin's
+//! `read_note` (`read.rs`).
+//!
+//! `drift`: a derived note lists every `code://` anchor in the span read whose drift is
+//! not `none`, and the `anchors` of a detailed line give each anchor of the line with
+//! its drift.
+
+use exo_json_rt::{ObjectBuilder, Value};
+
+use super::code::Asked;
+use super::run::Env;
+use crate::shared::drift::{DriftEngine, drift_json, is_none};
+use crate::shared::err::{self, Result, text};
+use crate::shared::noteline::{note_locs, obs_line_json};
+use crate::shared::out;
+
+/// The vaults a read of a note looks in: the one it names when the caller may read it,
+/// else every one the caller may read.
+pub fn listed(readable: &[String], vault: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in readable.iter() {
+        let wanted = match vault {
+            Some(vault) => name.as_str() == vault && out.is_empty(),
+            None => true,
+        };
+        if wanted {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+pub fn read_note(env: &mut Env<'_>, vault: Option<&str>, note: &str, asked: Asked) -> Result<Value> {
+    let vaults = listed(env.readable.as_slice(), vault);
+    let gate = env.gate()?;
+    let wanted = match vault {
+        Some(vault) => Some(vault.as_bytes()),
+        None => None,
+    };
+    let result =
+        match exo_notes_gate_rt::read(&gate, wanted, note.as_bytes(), asked.lines, asked.max_lines, asked.detailed) {
+            Ok(result) => result,
+            Err(e) => return Err(err::notes(&e)),
+        };
+    // A whole note is named as a whole file is: without lines. A span is kept, and a
+    // cut note keeps its first part.
+    let loc = if asked.lines.is_none() && !result.truncated { result.loc.with_lines(None) } else { result.loc };
+    let mut answer = ObjectBuilder::new()
+        .field("loc", out::note_loc(&loc))
+        .field("text", text(result.text.as_slice()))
+        .field("truncated", result.truncated);
+    match result.next {
+        Some(next) => answer = answer.field("next", out::lines(next)),
+        None => {}
+    }
+    // For a derived note: every anchor in the span whose drift is not `none`.
+    let mut engine = DriftEngine::new(env.root_dir, env.config, &mut *env.views, &mut *env.drift);
+    match &result.anchors {
+        Some(anchors) => {
+            let mut list: Vec<Value> = Vec::new();
+            for anchor in anchors.iter() {
+                let drift = engine.of(anchor);
+                if !is_none(drift.state) {
+                    list.push(drift_json(anchor, &drift));
+                }
+            }
+            answer = answer.field("drift", Value::Array(list));
+        }
+        None => {}
+    }
+    if !result.superseded.is_empty() {
+        let mut list: Vec<Value> = Vec::with_capacity(result.superseded.len());
+        for s in result.superseded.iter() {
+            list.push(ObjectBuilder::new().field("line", s.line).field("by", note_locs(s.by.as_slice())).build());
+        }
+        answer = answer.field("superseded", Value::Array(list));
+    }
+    match &result.lines {
+        Some(lines) => {
+            let mut list: Vec<Value> = Vec::with_capacity(lines.len());
+            for line in lines.iter() {
+                list.push(obs_line_json(line, &mut engine));
+            }
+            answer = answer.field("lines", Value::Array(list));
+        }
+        None => {}
+    }
+    Ok(answer.field("vaults", out::strings(vaults.as_slice())).build())
+}

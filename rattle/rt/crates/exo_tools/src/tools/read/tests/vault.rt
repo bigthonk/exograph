@@ -1,0 +1,177 @@
+#![dialect(Rust)]
+
+//! Part of the reference's fixture vault (`fixtures/vault/`), file for file: a derived
+//! note with a line that supersedes another, a note a review contradicts, the review,
+//! the authors and writes behind them, and two sources.
+
+/// `(path relative to the vault, content)`.
+pub const FILES: [(&str, &str); 11] = [
+    (
+        ".exograph/authors/21087dc5.md",
+        r###"---
+type: author
+id: 21087dc5
+kind: human
+actor: person:alex
+chain: person:alex
+identity_trust: local
+created: 2026-12-02
+---
+"###,
+    ),
+    (
+        ".exograph/authors/565b99a4.md",
+        r###"---
+type: author
+id: 565b99a4
+kind: ai
+actor: agent:research-bot
+chain: person:alex > agent:research-bot
+owners: agent:research-bot=person:alex
+identity_trust: local
+model: example/research-1
+model_trust: configured
+harness: research-harness
+harness_trust: configured
+created: 2026-10-03
+---
+"###,
+    ),
+    (
+        ".exograph/authors/5d4553b9.md",
+        r###"---
+type: author
+id: 5d4553b9
+kind: ai
+actor: agent:claude-code
+chain: person:alex > agent:claude-code
+owners: agent:claude-code=person:alex
+identity_trust: local
+model: anthropic/claude-fable-5-2
+model_trust: client-reported
+harness: claude-code 2.1.332
+harness_trust: client-reported
+created: 2026-09-15
+---
+"###,
+    ),
+    (
+        ".exograph/authors/d27ebabf.md",
+        r###"---
+type: author
+id: d27ebabf
+kind: ai
+actor: agent:claude-code
+chain: person:alex > agent:claude-code
+owners: agent:claude-code=person:alex
+identity_trust: local
+model: anthropic/claude-fable-5-2
+model_trust: client-reported
+harness: claude-code 2.2.0
+harness_trust: client-reported
+created: 2026-11-29
+---
+"###,
+    ),
+    (
+        ".exograph/writes/2026-09/a1a1a1a1a1a1.jsonl",
+        r###"{"v":1,"id":"a1a1a1a1a1a1.1","order":1,"time":"2026-09-15T09:30:00Z","session":"a1a1a1a1a1a1","author":"5d4553b9","vault":"person/alex","note":"decisions/refund-window.md","before":null,"after":"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a","lines":["- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)","- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)","- applies_to [[Payments Platform]]"],"served":{"code":[],"commits":[],"notes":[{"path":"sources/meetings/payments-sync-2026-09-14.md","checksum":"sha256:a7eaa93f1ddca5b6e8aa598ea9d59d94dbcf3e18526199ee0990f587e21939b1"},{"path":"sources/docs/refund-policy.md","checksum":"sha256:982cff79a63c9d0f0543f9b3e3cc3cf5a4f455700523a27eeb0d425e2b9ebe60"}],"tools":{"read":2,"search":2}}}
+"###,
+    ),
+    (
+        ".exograph/writes/2026-11/c3c3c3c3c3c3.jsonl",
+        r###"{"v":1,"id":"c3c3c3c3c3c3.1","order":3,"time":"2026-11-29T08:10:00Z","session":"c3c3c3c3c3c3","author":"d27ebabf","vault":"person/alex","note":"projects/q1-plan.md","before":null,"after":"sha256:acac75c32d47fa06875dc170f13e2b830c0f28e39cb12602f02f0089f0ec16b3","lines":["- [plan] Finish the migration in [[Ledger Migration]] before the refund window changes #inferred (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)","- follows [[Ledger Migration]]"],"served":{"code":[],"commits":[],"notes":[{"path":"projects/ledger-migration.md","checksum":"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0"}],"tools":{"read":1,"search":4}}}
+{"v":1,"id":"c3c3c3c3c3c3.2","order":4,"time":"2026-11-29T08:15:00Z","session":"c3c3c3c3c3c3","author":"d27ebabf","vault":"person/alex","note":"decisions/refund-window.md","before":"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a","after":"sha256:ef8f64e09791c065c529857eccb59e6f8acd139eac6312d03ddd3a45c400ace8","lines":["- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)"],"served":{"code":[],"commits":[],"notes":[{"path":"projects/ledger-migration.md","checksum":"sha256:dde3680f1639bec1578b39b835c225239e1eb818ba8db03b4d11e0ebc77808a0"},{"path":"decisions/refund-window.md","checksum":"sha256:80a0d30168661095fabc3d4925bc3062baaa7d101d82705391125af54fc3496a"}],"tools":{"read":2,"search":4}}}
+"###,
+    ),
+    (
+        "decisions/refund-window.md",
+        r###"---
+title: Refund window
+type: decision
+derived: true
+author: claude-code
+created: 2026-09-15
+---
+# Refund window
+
+## Observations
+
+- [decision] @effective:2026-09-14 The refund window is 30 days #stated (by:claude-code@5d4553b9 2026-09-15) src:[[Payments sync 2026-09-14]] @m1 (2026-09-14)
+- [rule] A refund request older than the window is declined automatically, in code://example.test/acme/payments/src/refund.rs#RefundService.check_window@3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d #inferred (by:claude-code@5d4553b9 2026-09-15) src:[[Refund policy handbook]] p.7 (2026-09-15)
+- [supersedes] @effective:2027-01-01 The window becomes 45 days, replacing [[Refund window#^d7e2abc9b87a]] #stated (by:claude-code@d27ebabf 2026-11-29) src:[[Pricing review 2026-11-28]] @m4 (2026-11-28)
+
+## Relations
+
+- applies_to [[Payments Platform]]
+"###,
+    ),
+    (
+        "projects/ledger-migration.md",
+        r###"---
+title: Ledger Migration
+type: project
+derived: true
+author: research-bot
+created: 2026-10-03
+---
+# Ledger Migration
+
+## Observations
+
+- [fact] Refunds will be computed from ledger entries after the migration #inferred (by:research-bot@565b99a4 2026-10-03) src:[[Payments sync 2026-09-14]] @m4 (2026-09-14)
+- [status] Card payments are dual-written to the new ledger #stated (by:research-bot@565b99a4 2026-10-03) src:[[Ledger thread 2026-10-02]] @m1 (2026-10-02)
+- [risk] The 30 day window in [[Refund window]] is checked against order data that the migration removes #hunch (by:research-bot@565b99a4 2026-10-03) src:[[sources/meetings/payments-sync-2026-09-14.md]] @m4 (2026-10-03)
+
+## Relations
+
+- depends_on [[Refund window]]
+- part_of [[Payments Platform]]
+"###,
+    ),
+    (
+        "reviews/2026-12-review.md",
+        r###"---
+title: Review 2026-12
+type: review
+derived: true
+author: alex
+created: 2026-12-02
+---
+# Review 2026-12
+
+## Observations
+
+- [endorsed] Checked against the refund handler [[Refund window#^3db758c219f4]] #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)
+- [contradiction] Bank transfers are not dual-written, so [[Ledger Migration#^caad44fd638d]] holds for cards only #stated (by:alex@21087dc5 2026-12-02) src:[[Ledger thread 2026-10-02]] @m2 (2026-12-02)
+- [endorsed] The order of work in [[projects/q1-plan.md#^26d1f3b6c03b]] is right #stated (by:alex@21087dc5 2026-12-02) (unsourced - owner fiat, review 2026-12-02) (2026-12-02)
+"###,
+    ),
+    (
+        "sources/docs/refund-policy.md",
+        r###"---
+title: Refund policy handbook
+type: document
+---
+# Refund policy handbook
+
+p.3 Refunds are issued to the original payment method.
+p.7 A refund request older than the refund window is declined automatically.
+p.12 Partial refunds are allowed once per order.
+"###,
+    ),
+    (
+        "sources/meetings/pricing-review-2026-11-28.md",
+        r###"---
+title: "Pricing review 2026-11-28"
+type: meeting
+---
+# Pricing review 2026-11-28
+
+m1 Alex: every price lookup goes through the pricing client.
+m2 Priya: quotes were served from the legacy cache from June 10 until July 27.
+m3 Sam: the cache was switched off on July 27.
+m4 Alex: the refund window becomes 45 days on January 1.
+"###,
+    ),
+];

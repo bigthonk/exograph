@@ -1,0 +1,599 @@
+//! A span of a file, or one symbol of it, at a commit. The twin's `read_code` and what
+//! it stands on (`read.rs`).
+//!
+//! The text comes from git, never from the index, so any commit a tracked ref reaches
+//! can be read. `loc` says what was served, because the read set is recorded from it:
+//! the symbol when a whole symbol was returned, the file when a whole file was, else
+//! the line span returned.
+
+use exo_git_rt::Oid;
+use exo_json_rt::{Map, ObjectBuilder, Value};
+use exo_mcp_rt::ToolError;
+use exo_notes_gate_rt::{Gate, NoteLoc};
+use exo_vault_rt::Fragment;
+
+use super::lines::{cut, decimal, joined, line_starts, overlaps, past_end, slice_lines, total_lines};
+use crate::shared::err::{self, Result, ambiguous, internal, not_found, not_indexed, text};
+use crate::shared::out;
+use crate::shared::store::RepoView;
+
+/// The largest file `read` loads to serve a span of it.
+pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// What part of a file the call names.
+#[derive(Clone, Drop)]
+pub enum Want {
+    File,
+    /// A span written in an anchor.
+    Lines(u32, u32),
+    /// The qualified name written in an anchor: matched exactly.
+    AnchoredSymbol(String),
+    /// The `symbol` argument: a qualified or bare name.
+    NamedSymbol(String),
+}
+
+impl Want {
+    fn is_file(&self) -> bool {
+        match self {
+            Want::File => true,
+            _ => false,
+        }
+    }
+
+    fn is_symbol(&self) -> bool {
+        match self {
+            Want::AnchoredSymbol(_) => true,
+            Want::NamedSymbol(_) => true,
+            Want::File => false,
+            Want::Lines(_, _) => false,
+        }
+    }
+}
+
+/// One symbol of a file, as `outline` gives it.
+#[derive(Clone, Drop)]
+pub struct SymbolInfo {
+    pub qname: String,
+    pub kind: String,
+    pub name: String,
+    pub lines: (u32, u32),
+    pub signature: Option<String>,
+    pub parent: Option<String>,
+    pub refs: Option<u64>,
+}
+
+fn symbol_json(repo: &str, path: &str, commit: &Oid, symbol: &SymbolInfo) -> Value {
+    let mut out = ObjectBuilder::new()
+        .field("loc", out::code_loc(repo, path, commit, Some(symbol.lines), Some(symbol.qname.as_str())))
+        .field("kind", symbol.kind.as_str())
+        .field("name", symbol.name.as_str());
+    match &symbol.signature {
+        Some(signature) => out = out.field("signature", signature.as_str()),
+        None => {}
+    }
+    match &symbol.parent {
+        Some(parent) => out = out.field("parent", parent.as_str()),
+        None => {}
+    }
+    match symbol.refs {
+        Some(refs) => out = out.field("refs", refs),
+        None => {}
+    }
+    out.build()
+}
+
+/// What `cited_by` is asked about: the file, the span served and the file's symbols.
+#[derive(Clone, Drop)]
+pub struct Citing {
+    pub path: String,
+    /// `None` when the whole file was served.
+    pub span: Option<(u32, u32)>,
+    pub symbols: Vec<SymbolInfo>,
+}
+
+fn check_size(size: u64, what: &str) -> Result<()> {
+    if size > MAX_FILE_BYTES {
+        return Err(not_indexed(
+            joined(&[
+                what, " is ", decimal(size).as_str(), " bytes; read serves files up to ",
+                decimal(MAX_FILE_BYTES).as_str(), " bytes",
+            ])
+            .as_str(),
+        ));
+    }
+    Ok(())
+}
+
+/// The file as text, or why it cannot be served as text.
+pub fn as_text(bytes: &[u8], what: &str) -> Result<String> {
+    if exo_diff_rt::is_binary(bytes) {
+        let n = decimal(bytes.len() as u64);
+        return Err(not_indexed(
+            joined(&[what, " is a binary file (", n.as_str(), " bytes); read serves text only"]).as_str(),
+        ));
+    }
+    match core::str::from_utf8(bytes) {
+        Ok(text) => Ok(String::from(text)),
+        Err(e) => {
+            let at = decimal(e.valid_up_to() as u64);
+            Err(not_indexed(
+                joined(&[
+                    what, " is not UTF-8 (first bad byte at offset ", at.as_str(), "); read serves UTF-8 text only",
+                ])
+                .as_str(),
+            ))
+        }
+    }
+}
+
+/// The symbols of a file in a graph; `None` when the graph has no such file.
+fn graph_symbols(graph: &exo_graph_rt::csr::Graph, path: &str, detailed: bool) -> Option<Vec<SymbolInfo>> {
+    let file = match graph.file_by_path(path) {
+        Some(file) => file,
+        None => return None,
+    };
+    let mut out: Vec<SymbolInfo> = Vec::new();
+    for node in graph.outline(file, usize::MAX).iter() {
+        let sym = match graph.symbol(*node) {
+            Some(sym) => sym,
+            None => continue,
+        };
+        let mut info = SymbolInfo {
+            qname: String::from(graph.string(sym.qname)),
+            kind: String::from(graph.string(sym.kind)),
+            name: String::from(graph.string(sym.name)),
+            lines: (sym.start_line, sym.end_line),
+            signature: None,
+            parent: None,
+            refs: None,
+        };
+        if detailed {
+            info.signature = match graph.string_opt(sym.signature) {
+                Some(text) => Some(String::from(text)),
+                None => None,
+            };
+            info.parent = match graph.symbol(sym.parent) {
+                Some(parent) => Some(String::from(graph.string(parent.qname))),
+                None => None,
+            };
+            info.refs = Some(graph.ref_count(*node).0);
+        }
+        out.push(info);
+    }
+    Some(out)
+}
+
+/// The symbols of the file in the index of a head whose commit is `commit`; `None`
+/// when no head is at that commit or the head's tree has no such path.
+#[unconfined]
+#[partial]
+fn indexed_symbols(view: &mut RepoView, path: &str, commit: &Oid, detailed: bool) -> Result<Option<Vec<SymbolInfo>>> {
+    let mut found: Option<usize> = None;
+    for at in 0..view.heads.len() {
+        if view.heads[at].commit == *commit {
+            found = Some(at);
+            break;
+        }
+    }
+    let head = match found {
+        Some(head) => head,
+        None => return Ok(None),
+    };
+    let (graph, _, _) = view.graph_parts(head)?;
+    Ok(graph_symbols(graph, path, detailed))
+}
+
+/// The symbols of a file from its text; none when no parser reads it.
+pub fn parsed_symbols(path: &str, text: &str, detailed: bool) -> Vec<SymbolInfo> {
+    let lang = match exo_code_rt::detect_lang(path, text.as_bytes()) {
+        Some(lang) => lang,
+        None => return Vec::new(),
+    };
+    let extracted = match exo_syntax_rt::extract(lang.name(), text.as_bytes()) {
+        Ok(extracted) => extracted,
+        Err(_) => return Vec::new(),
+    };
+    let mut out: Vec<SymbolInfo> = Vec::with_capacity(extracted.syms.len());
+    for sym in extracted.syms.iter() {
+        let end = if sym.end_line > sym.start_line { sym.end_line } else { sym.start_line };
+        let mut info = SymbolInfo {
+            qname: sym.qname.clone(),
+            kind: String::from(sym.kind.as_str()),
+            name: sym.name.clone(),
+            lines: (sym.start_line, end),
+            signature: None,
+            parent: None,
+            refs: None,
+        };
+        if detailed {
+            info.signature = sym.signature.clone();
+            info.parent = match sym.parent {
+                Some(parent) => match extracted.syms.get(parent as usize) {
+                    Some(parent) => Some(parent.qname.clone()),
+                    None => None,
+                },
+                None => None,
+            };
+        }
+        out.push(info);
+    }
+    out
+}
+
+/// The symbols of a file at a commit, in file order: from the index when `commit` is
+/// an indexed head and it has rows for the file, else from parsing the text.
+#[unconfined]
+#[partial]
+fn file_symbols(view: &mut RepoView, path: &str, commit: &Oid, text: &str, detailed: bool) -> Result<Vec<SymbolInfo>> {
+    match indexed_symbols(view, path, commit, detailed)? {
+        Some(symbols) => {
+            if !symbols.is_empty() {
+                return Ok(symbols);
+            }
+        }
+        None => {}
+    }
+    Ok(parsed_symbols(path, text, detailed))
+}
+
+/// A name as a caller may write it, as the index spells it: `A::b` and `A.b` are both
+/// `A.b`, and so is `A->b`.
+pub fn dotted(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    // The `:` or `-` read last, which the next character may make a separator.
+    let mut held: Option<char> = None;
+    for c in name.chars() {
+        match held {
+            Some(first) => {
+                if (first == ':' && c == ':') || (first == '-' && c == '>') {
+                    out.push('.');
+                    held = None;
+                    continue;
+                }
+                out.push(first);
+            }
+            None => {}
+        }
+        if c == ':' || c == '-' {
+            held = Some(c);
+        } else {
+            out.push(c);
+            held = None;
+        }
+    }
+    match held {
+        Some(first) => out.push(first),
+        None => {}
+    }
+    out
+}
+
+/// The symbol a read names, among the symbols of its file.
+pub fn find_symbol(symbols: &[SymbolInfo], want: &Want, what: &str, repo: &str, path: &str, commit: &Oid) -> Result<usize> {
+    let why = if symbols.is_empty() {
+        " (no symbols were found in the file: no parser for it, or it did not parse)"
+    } else {
+        ""
+    };
+    match want {
+        Want::AnchoredSymbol(name) => {
+            for at in 0..symbols.len() {
+                if symbols[at].qname.as_str() == name.as_str() {
+                    return Ok(at);
+                }
+            }
+            Err(not_found(joined(&["no symbol ", name.as_str(), " in ", what, why]).as_str()))
+        }
+        Want::NamedSymbol(written) => {
+            let name = dotted(written.trim());
+            let mut found: Vec<usize> = Vec::new();
+            for at in 0..symbols.len() {
+                if symbols[at].qname.as_str() == name.as_str() {
+                    found.push(at);
+                }
+            }
+            if found.is_empty() {
+                let tail = joined(&[".", name.as_str()]);
+                for at in 0..symbols.len() {
+                    if symbols[at].name.as_str() == name.as_str() || symbols[at].qname.ends_with(tail.as_str()) {
+                        found.push(at);
+                    }
+                }
+            }
+            if found.len() > 1 {
+                let mut candidates: Vec<Value> = Vec::with_capacity(found.len());
+                for at in found.iter() {
+                    match symbols.get(*at) {
+                        Some(s) => {
+                            candidates.push(out::code_loc(repo, path, commit, Some(s.lines), Some(s.qname.as_str())));
+                        }
+                        None => {}
+                    }
+                }
+                let many = decimal(found.len() as u64);
+                return Err(ambiguous(
+                    joined(&[
+                        many.as_str(), " symbols in ", what, " are named ", written.as_str(),
+                        "; read one by its qualified name or its lines",
+                    ])
+                    .as_str(),
+                    candidates,
+                ));
+            }
+            match found.first() {
+                Some(at) => Ok(*at),
+                None => Err(not_found(joined(&["no symbol ", written.as_str(), " in ", what, why]).as_str())),
+            }
+        }
+        Want::File => Err(internal("this read names no symbol")),
+        Want::Lines(_, _) => Err(internal("this read names no symbol")),
+    }
+}
+
+/// The path as the tree spells it: without empty segments.
+pub fn tree_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for part in path.split('/') {
+        if part.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('/');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+fn no_file(repo: &str, path: &str, commit: &Oid) -> ToolError {
+    not_found(joined(&[repo, " has no file ", path, " at commit ", commit.to_hex().as_str()]).as_str())
+}
+
+/// The lines a read names in a file of `total` lines, and the symbol when it names one:
+/// `None` for an empty file, which has no line to return.
+fn target_of(
+    want: &Want,
+    total: u32,
+    symbols: &[SymbolInfo],
+    what: &str,
+    repo: &str,
+    path: &str,
+    commit: &Oid,
+) -> Result<(Option<(u32, u32)>, Option<usize>)> {
+    match want {
+        Want::File => Ok((if total > 0 { Some((1, total)) } else { None }, None)),
+        Want::Lines(first, last) => {
+            let (first, last) = (*first, *last);
+            if first > total {
+                let (n, at) = (decimal(total as u64), decimal(first as u64));
+                return Err(not_found(
+                    joined(&[what, " has ", n.as_str(), " lines; the anchor's span starts at line ", at.as_str()])
+                        .as_str(),
+                ));
+            }
+            Ok((Some((first, if last < total { last } else { total })), None))
+        }
+        _ => {
+            let at = find_symbol(symbols, want, what, repo, path, commit)?;
+            let found = match symbols.get(at) {
+                Some(found) => found,
+                None => return Err(internal("a found symbol left its list")),
+            };
+            let (first, last) = found.lines;
+            if first == 0 || first > total {
+                let (start, n) = (decimal(first as u64), decimal(total as u64));
+                return Err(internal(
+                    joined(&[
+                        "symbol ", found.qname.as_str(), " of ", what, " starts at line ", start.as_str(), " of ",
+                        n.as_str(),
+                    ])
+                    .as_str(),
+                ));
+            }
+            let last = if last < total { last } else { total };
+            Ok((Some((first, if last > first { last } else { first })), Some(at)))
+        }
+    }
+}
+
+/// How a read of a file is cut and reported.
+#[derive(Clone, Copy, Drop)]
+pub struct Asked {
+    pub lines: Option<(u32, u32)>,
+    pub max_lines: u32,
+    pub detailed: bool,
+}
+
+/// The answer to a read of a file whose text and symbols are known. The second value is
+/// what `cited_by` needs, at `detailed`.
+pub fn serve(
+    repo: &str,
+    path: &str,
+    commit: &Oid,
+    what: &str,
+    body: &str,
+    symbols: Vec<SymbolInfo>,
+    want: &Want,
+    asked: Asked,
+) -> Result<(Map, Option<Citing>)> {
+    let starts = line_starts(body);
+    let total = total_lines(starts.as_slice());
+    let (target, symbol) = target_of(want, total, symbols.as_slice(), what, repo, path, commit)?;
+
+    let mut span: Option<(u32, u32)> = None;
+    let mut truncated = false;
+    let mut next: Option<(u32, u32)> = None;
+    let mut served = String::new();
+    // What was served: the symbol, the file, or the lines.
+    let mut lines: Option<(u32, u32)> = None;
+    let mut served_symbol: Option<String> = None;
+    match target {
+        Some(target) => {
+            let part = cut(target, total, asked.lines, asked.max_lines, what)?;
+            served = String::from(slice_lines(body, starts.as_slice(), part.first, part.last));
+            span = Some((part.first, part.last));
+            truncated = part.truncated;
+            next = part.next;
+            if part.first == target.0 && part.last == target.1 {
+                served_symbol = match symbol {
+                    Some(at) => match symbols.get(at) {
+                        Some(found) => Some(found.qname.clone()),
+                        None => None,
+                    },
+                    None => None,
+                };
+            }
+            if !(want.is_file() && asked.lines.is_none() && !part.truncated) {
+                lines = Some((part.first, part.last));
+            }
+        }
+        // An empty file has no line to return, and none to ask for.
+        None => match asked.lines {
+            Some((first, _)) => return Err(past_end(what, 0, first)),
+            None => {}
+        },
+    }
+
+    let mut answer = Map::new();
+    let name = match &served_symbol {
+        Some(name) => Some(name.as_str()),
+        None => None,
+    };
+    let _old = answer.insert("loc", out::code_loc(repo, path, commit, lines, name));
+    let _old = answer.insert("text", served);
+    let _old = answer.insert("truncated", truncated);
+    match next {
+        Some(next) => {
+            let _old = answer.insert("next", out::lines(next));
+        }
+        None => {}
+    }
+    if !asked.detailed {
+        return Ok((answer, None));
+    }
+    let mut outline: Vec<Value> = Vec::new();
+    match span {
+        Some(span) => {
+            for sym in symbols.iter() {
+                if overlaps(sym.lines, span) {
+                    outline.push(symbol_json(repo, path, commit, sym));
+                }
+            }
+        }
+        None => {}
+    }
+    let _old = answer.insert("outline", Value::Array(outline));
+    Ok((answer, Some(Citing { path: String::from(path), span: lines, symbols })))
+}
+
+/// A span of a file, or one symbol of it, at a commit.
+#[unconfined]
+#[partial]
+pub fn read_code(
+    view: &mut RepoView,
+    path: &str,
+    commit: Oid,
+    want: &Want,
+    asked: Asked,
+) -> Result<(Map, Option<Citing>)> {
+    let repo = view.repo_id.clone();
+    let repo = repo.as_str();
+    let entry = match view.git.repo.entry_at(&commit, path.as_bytes()) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return Err(no_file(repo, path, &commit)),
+        Err(exo_git_rt::Error::NotFound(_)) => return Err(no_file(repo, path, &commit)),
+        Err(e) => return Err(err::git(&e)),
+    };
+    // A directory or a submodule is not a file.
+    if entry.is_tree() || entry.is_gitlink() {
+        return Err(no_file(repo, path, &commit));
+    }
+    let path = tree_path(path);
+    let path = path.as_str();
+    let what = joined(&[path, " of ", repo, " at ", commit.to_hex().as_str()]);
+    let what = what.as_str();
+    let size = match view.git.repo.blob_size(&entry.oid) {
+        Ok(size) => size,
+        Err(e) => return Err(err::git(&e)),
+    };
+    check_size(size, what)?;
+    let bytes = match view.git.repo.blob(&entry.oid) {
+        Ok(bytes) => bytes,
+        Err(e) => return Err(err::git(&e)),
+    };
+    let body = as_text(bytes.as_slice(), what)?;
+    let symbols = if want.is_symbol() || asked.detailed {
+        file_symbols(view, path, &commit, body.as_str(), asked.detailed)?
+    } else {
+        Vec::new()
+    };
+    serve(repo, path, &commit, what, body.as_str(), symbols, want, asked)
+}
+
+/// Whether an anchor with `fragment` points into the span of a file that was served.
+pub fn points_into(fragment: Option<&Fragment>, span: Option<(u32, u32)>, symbols: &[SymbolInfo]) -> bool {
+    let span = match span {
+        Some(span) => span,
+        // The whole file was served: every anchor to it points into it.
+        None => return true,
+    };
+    match fragment {
+        None => true,
+        Some(Fragment::Lines(first, last)) => overlaps((*first, *last), span),
+        Some(Fragment::Symbol(name)) => {
+            for s in symbols.iter() {
+                if s.qname.as_str() == name.as_str() {
+                    return overlaps(s.lines, span);
+                }
+            }
+            // No symbols at all: the file did not parse, and nothing says where the
+            // symbol is, so the anchor is kept.
+            symbols.is_empty()
+        }
+    }
+}
+
+/// Whether two places are the same line of the same note.
+fn same_loc(a: &NoteLoc, b: &NoteLoc) -> bool {
+    let same_lines = match (a.lines(), b.lines()) {
+        (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1,
+        (None, None) => true,
+        _ => false,
+    };
+    let same_id = match (a.line_id(), b.line_id()) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    };
+    same_lines && same_id && a.vault() == b.vault() && a.note() == b.note() && a.checksum() == b.checksum()
+}
+
+/// The observation lines of the notes the caller may read whose anchors point into
+/// what was served, in vault, note path and line order, each line once.
+pub fn cited_by(gate: &Gate, repo: &str, citing: &Citing) -> Vec<NoteLoc> {
+    let mut out: Vec<NoteLoc> = Vec::new();
+    for (loc, anchor) in exo_notes_gate_rt::readset::anchors(gate, None, None).into_iter() {
+        // Only observation lines carry a line id.
+        if loc.line_id().is_none()
+            || anchor.repo.as_slice() != repo.as_bytes()
+            || anchor.path.as_slice() != citing.path.as_bytes()
+        {
+            continue;
+        }
+        let fragment = match &anchor.fragment {
+            Some(written) => Some(Fragment::from_text(text(written.as_slice()).as_str())),
+            None => None,
+        };
+        if !points_into(fragment.as_ref(), citing.span, citing.symbols.as_slice()) {
+            continue;
+        }
+        let repeated = match out.last() {
+            Some(last) => same_loc(last, &loc),
+            None => false,
+        };
+        if !repeated {
+            out.push(loc);
+        }
+    }
+    out
+}
