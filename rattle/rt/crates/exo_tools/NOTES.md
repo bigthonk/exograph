@@ -7,12 +7,13 @@ the Rust-dialect twin beside it.
 
 ## What is native and what stays in the twin
 
-The twin is 16,272 lines. Most of them read the index and the vault: `store`, `sync`,
-`indexer`, `remote`, `drift`, `localtime`, and the bodies of `search`, `read`,
+The twin is 16,272 lines. Most of them read or write the index and the vault: `store`,
+`sync`, `indexer`, `remote`, `drift`, `localtime`, and the bodies of `search`, `read`,
 `symbol`, `map`, `history` and `links` that walk git objects and index rows. That IO
 layer is being ported tool by tool onto the native crates: the helpers the tools share
-(`shared/`) and `search` (`tools/search/`) are native now, and the other tools still
-run in the twin (see "The native dispatch").
+(`shared/`), `sync`, the indexer (`indexing/`) and the ported tools are native now, and
+the tools whose module calls `tools::delegate` still run in the twin (see "The native
+dispatch").
 
 The rest of this section is the part of every handler that touches no IO. A call
 goes through three stages (`src/lib.rt`):
@@ -42,8 +43,8 @@ the native dispatch (`tools.rt`), one module per tool under `tools/`. See "The t
 behind exo_cli_rt's seam" and "The native dispatch".
 
 The helpers the tool modules share are native, over the native crates, in `shared/`
-(see "The shared helpers"). `search` runs on them natively (see "search"); the other
-tool modules still delegate.
+(see "The shared helpers"). The ported tools run on them natively; the modules of the
+others still delegate.
 
 JSON is held in an arena, `doc::Doc`: a `Vec` of nodes that refer to their children
 by index. It is not a recursive type, so it is `Drop` and every walk over it is a
@@ -66,15 +67,15 @@ session id (`tools.rt`) takes `exo_write_rt`'s `random_hex` over `exo_access_rt`
 `OsRandom`, or `exo_hash_rt`'s digest.
 
 `source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
-`exo_access_rt` (its types). Then come the Rust-dialect crates of the tools
-not ported yet (all but `search`) and of `sync`: `exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements,
-through which its `Source` opens sessions, syncs and serves), `exo_config` (the config
-the tools run on) and `exo_access` (its errors). `twin.rt`, the conversions it uses,
+`exo_access_rt` (its types). Then come the Rust-dialect crates of the
+tools not ported yet (those whose module calls `tools::delegate`): `exo_tools`, `exo_config` (the config they run
+on) and `exo_access` (its errors). `twin.rt`, the conversions it uses,
 also names `exo_json`, `exo_mcp` and `exo_write` (the twin's read set), and `tools.rt`
 names `exo_tools` and `exo_write` (the twin's per-session state, which the twin's tools
 take); the tool modules under `tools/` reach the twin only through `tools::delegate`.
 Outside the tests, `source.rt`, `twin.rt` and `tools.rt` are the only files that name a
-dialect crate, and nothing of `exo_cli_rt` is used but its seam and its answer cut.
+dialect crate. Of `exo_cli_rt` the crate uses the seam, the answer cut, the helpers in
+its `status` module, `status_plan::repo_glob_match` and `tools::tool_error`.
 
 The shared helpers (`shared/`) and the tool modules once they are ported take the
 native crates the twin's tools take the dialect ones of: `exo_code_rt` (the facts of
@@ -82,41 +83,36 @@ blobs, and its record cache), `exo_graph_rt` (the call graph), `exo_history_rt`,
 `exo_text_rt` (trigram indexes), `exo_search_rt` (a commit's code index and the
 queries over it), `exo_notes_rt` (the vault index) and `exo_notes_gate_rt` (the gate
 over it), `exo_syntax_rt` (symbol spans), `exo_regex_rt` (`search`'s patterns),
-and, for tools not ported yet, `exo_diff_rt` (`read`'s diffs) and `exo_smart_rt`, `exo_fetch_rt` and `exo_trust_rt` (`status`'s word on a remote). All
-of them are deps of the crate now, so a tool's port adds no dependency.
+and, for tools not ported yet, `exo_diff_rt` (`read`'s diffs). `indexing/` writes the
+indexes with the same crates, and clones, fetches and asks remotes with `exo_smart_rt`,
+`exo_fetch_rt` and `exo_trust_rt`. All of them are deps of the crate now, so a tool's
+port adds no dependency.
 
 The tests also use these dialect crates as the twins the differential tests compare
-with and the executor they plug in; `exo_git`, `exo_history`, `exo_notes` and
-`exo_text`, which only the tests name, are `test_deps`.
+with and the executor they plug in; `exo_cli`, `exo_git`, `exo_history`, `exo_notes`,
+`exo_search`, `exo_smart` and `exo_text`, which only the tests name, are `test_deps`.
 
 ## The tools behind exo_cli_rt's seam
 
-`exo_cli_rt`'s `ToolSet` and `ToolSource` take native values; the tools not ported yet
-(all but `search`), `sync` and the indexer are the twin's.
-`source::Source` wraps `exo_tools::Source`, and the `Set` it opens holds the native
-dispatch's session state and keeps, for its role, the `exo_tools::Tools` that source
-opens:
+`exo_cli_rt`'s `ToolSet` and `ToolSource` take native values. `source::Source` holds the
+background work of the server it runs, if one runs, and the `Set` it opens holds the
+native dispatch's session state and that background work:
 
 - `call` converts the caller to the twin's (`twin.rt`), gives the client as its
   harness string, and runs the native dispatch (`tools::run`, below), which does
   what the twin's `Tools::run` does. A caller that does not convert is answered
   `internal`, never dropped.
-- `role` is the twin's: the `Set` keeps the twin's `Tools` that the twin's source
-  opens only for it, since only that set knows whether the running server holds the
-  indexer lease.
-- `sync`, `start_serving` and `stop_serving` hand on to the twin's source; `sync`'s
-  report and errors are converted back.
-- The config cannot be converted: `exo_config::Config` is only made by parsing. So the
-  shell reads `exograph.toml` again (`twin_config`) when a session opens, a `sync`
-  runs or a server starts, and uses it only if it says what the native config says
+- `role` is `indexer` while the server the session is of holds the indexer lease, else
+  `reader`.
+- `sync`, `start_serving` and `stop_serving` are native (see "sync and the indexer") and
+  run on the config they are handed.
+- For the tools not ported yet, the config cannot be converted: `exo_config::Config` is
+  only made by parsing. So the shell reads `exograph.toml` again (`twin_config`) when a
+  session opens, and uses it only if it says what the native config says
   (`same_config`: the organisation, the limits, the repositories with their URLs and
   refs, the people and their teams, the agents' owner, kind, teams, ceiling, model and
   harness, and the legacy names). Otherwise, as when the file changed in between, the
-  session answers every call `internal` with the reason, `sync` fails with it, and the
-  server serves as a reader without the indexer. A session whose own read fails
-  still has the twin's role (`exo_tools`'s `open` ignores the config): the running
-  server's, through the config that server started on, or that of a set of no server
-  when none runs.
+  session answers every call `internal` with the reason.
 
 The three stages above are the native port of the stages of a call, tested against
 the same twin. They are not yet what `Source` runs: the tool modules below are.
@@ -147,8 +143,8 @@ because `exo_access_rt`'s `Reach` has no public empty value; `gate` then builds
 `exo_notes_gate_rt`'s `Gate::refused`, which shows no vault, as the twin's gate of an
 empty reach does.
 
-Every tool module but `search` still hands its call to the twin's module of the same name through
-`tools::delegate`, the one place the twin's context is built: it converts the call's
+The module of a tool not ported yet hands its call to the twin's module of the same name
+through `tools::delegate`, the one place the twin's context is built: it converts the call's
 arguments and the session's read set to the twin's values, runs the twin's tool, and
 converts the answer or error back. The twin's answer is sorted, cut and recorded by
 `tools::run`, as the twin's `Tools::run` would.
@@ -174,8 +170,8 @@ crates:
   (`RepoView`: its mirror as `exo_search_rt`'s `RepoSource`, its heads, and per head
   the code index and the history index, loaded on first use) and the repositories a
   session keeps open (`Views`, at most 32, opened again when the state file or the
-  mirror changes). The write side (`write_state`, the sync lease) is `sync`'s, which
-  is not one of the tools.
+  mirror changes). The write side (`write_state`, the sync lease) is in
+  `indexing/files.rt`.
 - `notes.rt`: the notes of a session (`NotesState`): the vault index `sync` wrote
   while the vault files are as it saw them, else an index built in memory, and the
   bytes of every note. `exo_notes_rt`'s `Index` has no `Clone` and
@@ -193,9 +189,37 @@ crates:
 - `cursor.rt`: `CursorScope` and `Position` over `exo_json_rt` values, on the crate's
   own cursor code (`cursor.rt` at the crate root).
 
-What reads the disk or git is `#[unconfined]` and `#[partial]`. A few functions that
-only format an error are `#[partial]` alone (`err::git`, `err::io`,
-`support::found_nothing_yet` and the like), and the rest is total.
+What reads the disk, git or the clock is `#[unconfined]` and `#[partial]`, and so are
+`err::access`, `support::expand_repos` and `Views::clear`. Some functions that word an
+error or read an argument are `#[partial]` alone (`err::git`, `err::io`,
+`support::found_nothing_yet`, `WhenArg::check`, `RepoView::head` and the like), and the
+rest is total.
+
+## sync and the indexer
+
+`indexing/` ports the twin's `sync.rs`, `indexer.rs`, the write side of `store.rs` and
+that of `remote.rs`:
+
+- `files.rt`: files replaced whole by rename, the indexer lease (`sync.lock`), the state
+  file and the set of contents as text, and the sweep of files no head names.
+- `report.rt`: what a sync did, and its JSON.
+- `remote.rt`: the write side of a repository's `remote` file, over the format and
+  read side in `tools/status/remote.rt`; asking a remote for its refs (`Lister`), and the
+  decision whether a repository is behind.
+- `sync.rt`: one run over the repositories and the vaults, with clones and fetches.
+- `indexer.rt`: the background work of a server, one tick at a time.
+- `background.rt`: the thread that ticks the indexer, and how a server stops it. It is
+  in the Rust dialect because it waits on a condition variable with a time limit, and
+  native std's `Condvar` has no `wait_timeout`.
+
+`exo_config_rt`'s `Config` has no `Clone`, so `indexer::copy_config` builds the thread's
+copy, with the organisation built again from the same people and agents. Should that
+fail, `start` logs why and the process serves as a reader; the config it was given
+parsed, so it built the same organisation before.
+
+What reads or writes files, git or the network is `#[unconfined]` and `#[partial]`. The
+texts, the decisions on refs and remotes, the counts and the waits are total. None of
+it has a contract; it is tested against the twin (see "Tests").
 
 ## search
 
@@ -243,7 +267,8 @@ That test fails if the contract file changes without the catalog.
 `bazel build //rt/crates/exo_tools:exo_tools_rt` checks every contract. The crate is
 `#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
 (`source.rt`, `twin.rt`, `tools.rt` and `tools/*.rt`, which run the twin's tools or
-hand a call to native code), the
+hand a call to native code, and `indexing/background.rt`), the
+`#[unconfined]` and `#[partial]` functions of `indexing/` (see "sync and the indexer"), the
 `#[unconfined]` and `#[partial]` functions of `shared/` (see "The shared helpers"), the
 `#[unconfined]` and `#[partial]` functions of the native `search` in `tools/search/`
 (see "search"), and those of `tools/note_append/localtime.rt` and
@@ -322,7 +347,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 51 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 94 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -339,9 +364,9 @@ Unit tests (`src/tests.rt`):
 - search plans;
 - the answer cut.
 
-Differential tests (`src/differential.rt`), using the dialect `exo_tools`, `exo_cli`,
+Differential tests (`src/differential.rt`), using the dialect `exo_tools`,
 `exo_config`, `exo_json` and `exo_mcp` (deps of the crate, for `source.rt` and
-`twin.rt`) and the test_deps `exo_git`, `exo_history` and `exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
+`twin.rt`) and the test_deps `exo_cli`, `exo_history` and `exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
 values and errors across the executor seam to and from `exo_json_rt` and `exo_mcp_rt`
 through their JSON text, which both JSON crates print alike. The tests are:
 
@@ -439,7 +464,7 @@ through their JSON text, which both JSON crates print alike. The tests are:
   writes must be numbered 1 and 2 in both (the write count and the twin's write-log
   state carry from call to call), and each write's note, vault, author, number of
   lines and recorded read set (`served`) must match. That is the read set reaching
-  the twin's `note_append` through `delegate`.
+  `note_append`.
 - **`the_call_reads_its_arguments_as_the_twin_does`.** Every accessor of `call::Call`
   against the twin's `Call` on the same arguments, including values past `u32`,
   negative numbers, non-strings in a string list, and absent keys.
@@ -451,7 +476,7 @@ through their JSON text, which both JSON crates print alike. The tests are:
   file (with an agent and without) and fails for a changed organisation, list of refs
   or agent ceiling. A set opened on a changed file answers `internal` with the reason;
   it is the indexer while a server this source started runs, and a reader otherwise.
-  `sync` fails with the same reason.
+  `sync` runs on the config it was handed.
 
 Planted in `source.rt`: dropping the caller failed
 `the_source_answers_through_the_native_seam_as_the_twin`, and a `same_config` that
@@ -580,6 +605,48 @@ An idf of `ln((N - n + 0.5) / (n + 1.5))` in place of `n + 0.5` failed it too
 failed no test, and changes no answer: `run.rt` sorts every entry again by share and
 place.
 
+`sync` and the indexer (`src/indexing/tests.rt`) are compared with the twin's on two
+roots that take the same changes. The reports must be the same, and every file of the
+two indexes byte for byte (times of the run, modification times and the roots' own
+paths aside):
+
+- **`sync_writes_the_index_the_twin_writes_1`** to **`_3`.** 21 steps, among them a head
+  that moved, a ref that went and came back, missing and damaged index files, two changes
+  of `max_text_bytes`, notes with defects, other tracked refs, stale files, and a mirror
+  gone and back. The two sides swap roots at every step, so each also goes on from an
+  index the other wrote.
+- **`sync_options_and_urls_are_taken_as_the_twin_takes_them`**,
+  **`limits_and_trust_stores_are_the_twins`**: one repository, an unknown one, URLs this
+  build cannot fetch from and one where nothing answers; the transfer limit's setting,
+  and a missing trust store.
+- **`the_lease_excludes_the_twin_and_is_excluded_by_it`**: held by either side, lost with
+  its file, and not to be had.
+- **`a_poll_asks_records_and_decides_as_the_twin`**,
+  **`a_sync_is_recorded_as_the_twin_records_it`**,
+  **`names_and_listings_are_the_twins`**, **`the_state_file_is_written_as_the_twin_writes_it`**:
+  the remote file, what a remote is asked, and the texts.
+- **`the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back`**,
+  **`the_indexer_logs_the_lines_the_twin_logs`**, **`the_waits_are_the_twins`**,
+  **`a_failing_repository_is_counted_and_not_polled`**,
+  **`servers_of_both_builds_hand_the_lease_over`**: the indexer's ticks, each line it
+  logs, its waits, a repository that keeps failing, and servers of both builds taking
+  over from each other and from a second start.
+- **`a_sync_clones_and_fetches_over_http_as_the_twin`**: a clone, a fetch that has nothing
+  to do and one that moves a head, from a git server on the loopback interface. (The
+  test target is tagged `needs_loopback` for it.)
+
+Planted in `indexing/`, each failed the test named: a kept head's time set to now and an
+index of another `max_text_bytes` gone on from (`sync_writes_..._1` and `_2`), ref
+directories nobody names left behind (`_3`), another wording of the unfetched note
+(`sync_options_...`), a limit of 0 taken (`limits_...`), a lease that outlives its lock
+file (`the_lease_...`), `behind_since` started again at every check (`a_poll_...`), a
+failure kept after an unfetched sync (`a_sync_is_recorded_...`), `refs/tags/` not tried
+for a short name (`names_and_listings_...`), the first backoff doubled (`the_waits_...`),
+the unfetched note logged every time (`the_indexer_logs_...`), a clone not reported
+(`a_sync_clones_...`), a failing repository polled (`a_failing_repository_...`), names
+that are not UTF-8 left out of the counts (`_3`), and a first server not stopped by a
+second start (`servers_of_both_builds_...`).
+
 ## Open
 
 - **Not proved: that the executor's answer is correct.** The executor of the three
@@ -593,13 +660,14 @@ place.
 - **The executor is the only code of the stages that may do IO, panic or loop.** An
   impl that reads the index marks its method `#[unconfined]` and `#[partial]`.
   Whenever `run` returns, its text is bounded. `source.rt`, `twin.rt`, `tools.rt` and
-  the tool modules under `tools/` are the other such code: they run the twin's tools
-  (through `tools::delegate`) and convert its values, or, for `search`, run natively
-  over `shared/`, and are tested, not proved.
-- **Every tool but `search` still runs in the twin.** See "The native dispatch": the
-  dispatch, the cut, the read set and the call are native, and so are the helpers the
-  tools share (`shared/`) and `search`, but the other tool modules delegate. The
-  shared helpers and `search` do IO and are tested against the twin, not proved.
+  the tool modules under `tools/` are the other such code, with `indexing/`: they run
+  the twin's tools (through `tools::delegate`) and convert its values, or run natively
+  (the ported tools over `shared/`, `sync` and the indexer), and are tested, not proved.
+- **Some tools still run in the twin.** See "The native dispatch": the dispatch, the
+  cut, the read set and the call are native, and so are the helpers the tools share
+  (`shared/`), `sync`, the indexer and the ported tools, but the modules that call
+  `tools::delegate` hand their call on. What is native does IO and is tested against the
+  twin, not proved.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
   a file that changes between the two reads is refused, not served.
 - **The search plan has no functional contract.** It is compared with the twin only
@@ -764,10 +832,7 @@ Group 5 of the tool port: `note_append` (the twin's `note_append.rs`, with its c
 `localtime.rs`) and `status` (the twin's `status.rs`, with the read side of its mirror
 state, `remote.rs`). Both tools are native now: their arms are gone from
 `tools::delegate`, and `tools::run` reaches `tools/note_append.rt` and
-`tools/status.rt`, which no longer call the twin. Where a section above, or a doc
-comment of `src/lib.rt`, `src/source.rt` or `src/differential.rt`, says that every tool
-module but `search` delegates, or that a session's read set reaches the twin's
-`note_append`, these two are native as well. `delegate` still converts the read set and
+`tools/status.rt`, which no longer call the twin. `delegate` still converts the read set and
 passes the session's id, start, writes and `RootState`, because the twin's `Ctx` has
 those fields, but no tool left in it reads them; they go with the last tool that
 delegates.
@@ -821,8 +886,8 @@ The twin's clock and remote file came first, as their own modules:
   transitions at 4096.
 - `src/tools/status/remote.rt`: what `status` reads of `<index>/repos/<id>/remote`,
   namely `RemoteState`, `decode`, `read`, `lag_seconds` and `seconds_since`, plus
-  `encode` for the tests. Only `read` is IO. The writers (`record_sync`, `poll`)
-  belong to the indexer and stay in the twin. The path is the twin's
+  `encode`. Only `read` is IO. The writers (`record_sync`, `poll`) belong to the
+  indexer and are in `indexing/remote.rt`. The path is the twin's
   `store::repo_dir(root, id).join("remote")`, written out here.
 
 Differential tests (`src/tools/note_append/differential.rt`,

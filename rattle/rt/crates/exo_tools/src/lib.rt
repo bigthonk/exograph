@@ -29,9 +29,9 @@
 //! native dispatch ([`tools::run`], `tools.rt`): the tool's module under `tools/`, then
 //! the sort and cut ([`answer::finish`]), then the session's read set
 //! ([`readset::SessionReads`]), which records what was served after the cut. The
-//! arguments are read through [`call::Call`]. `search` answers natively, and the
-//! differential tests compare its answers with the twin's. Every other tool module
-//! still hands its call to the twin's module of the same name ([`tools::delegate`],
+//! arguments are read through [`call::Call`]. The ported tools answer natively, and
+//! the differential tests compare their answers with the twin's. The module of a tool
+//! not ported yet hands its call to the twin's module of the same name ([`tools::delegate`],
 //! converting with `twin.rt`), so for those a program runs the code the Rust binary
 //! runs; a tool ported to the native crates replaces its module's body. The shell and
 //! the tool modules are `#[unconfined]`, as the twin is; the stages above, the read
@@ -47,6 +47,7 @@ pub mod cursor;
 pub mod doc;
 pub mod error;
 pub mod fit;
+pub mod indexing;
 pub mod page;
 pub mod plan;
 pub mod readset;

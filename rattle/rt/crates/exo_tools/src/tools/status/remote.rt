@@ -3,9 +3,8 @@
 //! repository; the reference's `state` columns of `repo_ref` (`remote_head`,
 //! `checked_at`, `behind_since`) and its `sync_error:<repository>` rows.
 //!
-//! Only the indexer writes the file (the twin's `record_sync` and `poll`, which stay
-//! in the twin with the rest of the index layer); `status` reads it. [`encode`] is the
-//! twin's writer's format, kept here so that the tests can round-trip it.
+//! Only the holder of the indexer lease writes the file (`record_sync` and `poll` in
+//! [`crate::indexing::remote`]); `status` reads it. [`encode`] is the format they write.
 //!
 //! All of it is total but [`read`], which reads the file.
 

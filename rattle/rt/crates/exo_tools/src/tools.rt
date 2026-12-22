@@ -6,10 +6,9 @@
 //! [`run`] picks the tool's module, then [`crate::answer::finish`] sorts and cuts the
 //! answer, then the session's read set ([`crate::readset`]) takes what was served after
 //! the cut. Each tool module has a `run(ctx, call)` over the native [`Ctx`] and
-//! [`Call`]. `search`, `status` and `note_append` answer natively; each of the others
-//! hands the call to the twin's module of the same name through [`delegate`], which is
-//! the only place the twin's per-call state is put together. A tool ported to the
-//! native crates replaces its module's body and leaves [`delegate`].
+//! [`Call`]. A ported tool answers natively; the module of one that is not hands the call
+//! to the twin's module of the same name through [`delegate`], which is the only place
+//! the twin's per-call state is put together.
 //!
 //! A session keeps two copies of the per-session state the tools read: the native one
 //! ([`State`]'s views, notes, drift cache and write-log state, over the helpers in

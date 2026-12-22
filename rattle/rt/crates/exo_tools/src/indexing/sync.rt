@@ -1,0 +1,629 @@
+//! `sync`: brings the index under a root in line with what its mirrors and vaults
+//! hold. The reference's `store::indexer::sync`, a port of the twin's `sync.rs`. With
+//! fetching asked for, a missing mirror is cloned and an existing one fetched first,
+//! in process (`exo_fetch_rt` over `exo_smart_rt` and `exo_tls_rt`), for repositories
+//! at `https://` and `http://` URLs; a repository at another URL (a local path, ssh) is
+//! indexed as its mirror is on disk, with a note, since this build starts no process to
+//! run git.
+//!
+//! Per repository: the tracked refs are resolved in the mirror; for a ref whose head
+//! moved, the files of the new head are read through the facts cache (a content seen
+//! before is not read again), the graph is built and written, the trigram index of
+//! the ref takes the new contents and drops the old, and the history index is
+//! extended from the old head. The state file is written last.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use exo_code_rt::{CacheDir, Inputs, Options, TextClass};
+use exo_config_rt::{Config, RepoConfig};
+use exo_git_rt::{Oid, Repo};
+use exo_history_rt::model::Index as History;
+use exo_mcp_rt::ToolError;
+use exo_search_rt::RepoSource;
+use exo_trust_rt::TrustStore;
+
+use crate::indexing::files::{self, Lease, write_replacing};
+use crate::indexing::remote::{differs, has_ref};
+use crate::indexing::report::{RefSync, RepoSync, SyncReport, VaultSync};
+use crate::shared::drift::{DriftCache, DriftEngine, Target, drifted};
+use crate::shared::err::{self, Result, git, internal, not_found, not_indexed};
+use crate::shared::store::{self, Counts, Head, RepoState};
+
+/// What `sync` is asked to do.
+#[derive(Drop, Clone)]
+pub struct SyncOptions {
+    /// Only this repository; the vaults are indexed either way.
+    pub repo: Option<String>,
+    /// Clone missing mirrors and fetch the others first.
+    pub fetch: bool,
+}
+
+/// How long a transfer may go without a byte before it is given up, as the reference
+/// tells git (`http.lowSpeedTime=30`).
+const STALL_SECONDS: u64 = 30;
+
+/// How long one connection of a clone or a fetch may take, unless
+/// `EXOGRAPH_GIT_TIMEOUT_SECONDS` names another whole number of seconds above zero (the
+/// reference's `transfer_limit`).
+const TRANSFER_SECONDS: u64 = 3600;
+
+/// The limit `EXOGRAPH_GIT_TIMEOUT_SECONDS` sets: its whole number of seconds, when it
+/// is above zero.
+pub fn limit_seconds(setting: Option<&str>) -> u64 {
+    match setting {
+        Some(text) => match store::parse_u64(text.trim()) {
+            Some(n) => if n > 0 { n } else { TRANSFER_SECONDS },
+            None => TRANSFER_SECONDS,
+        },
+        None => TRANSFER_SECONDS,
+    }
+}
+
+#[unconfined]
+#[partial]
+fn transfer_limit() -> Duration {
+    match std::env::var("EXOGRAPH_GIT_TIMEOUT_SECONDS") {
+        Ok(v) => Duration::from_secs(limit_seconds(Some(v.as_str()))),
+        Err(_) => Duration::from_secs(limit_seconds(None)),
+    }
+}
+
+/// Opens connections for clones, fetches and remote checks, with the system trust
+/// store, read once.
+#[derive(Drop)]
+pub struct Fetcher {
+    store: Option<core::result::Result<TrustStore, String>>,
+}
+
+impl Fetcher {
+    /// A fetcher that reads the trust store when it first connects.
+    pub fn new() -> Fetcher {
+        Fetcher { store: None }
+    }
+
+    /// A connector for a repository at an https (`secure`) or http URL. Without a system
+    /// trust store, https is refused; http goes on with an empty store, so that only a
+    /// redirect to https fails (no server can be checked against it).
+    #[unconfined]
+    #[partial]
+    pub fn connector(&mut self, secure: bool) -> Result<exo_smart_rt::NetConnector> {
+        if self.store.is_none() {
+            self.store = Some(match TrustStore::system() {
+                Ok(store) => Ok(store),
+                Err(e) => Err(e.to_string()),
+            });
+        }
+        let store = match &self.store {
+            Some(loaded) => store_for(loaded, secure)?,
+            None => TrustStore::default(),
+        };
+        Ok(exo_smart_rt::NetConnector { store, timeout: Duration::from_secs(STALL_SECONDS), limit: transfer_limit() })
+    }
+}
+
+/// The trust store a connection uses, from the system's (`loaded`): refused for https
+/// when there is none, empty for http.
+pub fn store_for(loaded: &core::result::Result<TrustStore, String>, secure: bool) -> Result<TrustStore> {
+    match loaded {
+        Ok(store) => Ok(store.clone()),
+        Err(why) => {
+            if secure {
+                let mut message = String::from("no trust store to check https servers with: ");
+                message.push_str(why.as_str());
+                return Err(git_failure(message.as_str()));
+            }
+            Ok(TrustStore::default())
+        }
+    }
+}
+
+/// A clone or fetch failure, worded as the reference's `Error::Git` (`git: ...`, which
+/// its report prints as it is).
+fn git_failure(message: &str) -> ToolError {
+    let mut text = String::from("git: ");
+    text.push_str(message);
+    ToolError::new("internal", text.as_str())
+}
+
+/// Indexes the configured repositories (or the one `options.repo` names) and the
+/// vaults. A repository that fails is reported and the rest go on; the error returned
+/// is for what stops the whole run: an unknown repository, or the lease (held by a server
+/// or another `sync`).
+#[unconfined]
+#[partial]
+pub fn sync(root_dir: &Path, config: &Config, options: &SyncOptions) -> Result<SyncReport> {
+    match &options.repo {
+        Some(only) => {
+            if config.repo(only.as_str()).is_none() {
+                return Err(not_found(format!("no such repository: {only}").as_str()));
+            }
+        }
+        None => {}
+    }
+    let lease = match Lease::try_acquire(root_dir)? {
+        Some(lease) => lease,
+        None => {
+            return Err(err::refused(
+                "another exograph process is indexing this root; it holds index/rattle-v1/sync.lock",
+            ));
+        }
+    };
+    let mut repos: Vec<RepoSync> = Vec::new();
+    let mut fetcher = Fetcher::new();
+    for repo in config.repos.iter() {
+        let wanted = match &options.repo {
+            Some(only) => only.as_str() == repo.id.as_str(),
+            None => true,
+        };
+        if !wanted {
+            continue;
+        }
+        let fetching = if options.fetch { Some(&mut fetcher) } else { None };
+        repos.push(sync_one(root_dir, config, &lease, repo, fetching));
+    }
+    let vault = match sync_vault(root_dir, config) {
+        Ok(done) => done,
+        Err(e) => {
+            let mut failed = VaultSync::new();
+            failed.error = Some(e.message);
+            failed
+        }
+    };
+    Ok(SyncReport { repos, vault })
+}
+
+/// Syncs one repository under the lease, fetching through `fetcher` when one is given,
+/// and records for `status` what the run learnt of its remote
+/// ([`crate::indexing::remote::record_sync`]). A failure is the repository's `error`.
+#[unconfined]
+#[partial]
+pub fn sync_one(
+    root_dir: &Path,
+    config: &Config,
+    _lease: &Lease,
+    repo: &RepoConfig,
+    fetcher: Option<&mut Fetcher>,
+) -> RepoSync {
+    let done = match sync_repo(root_dir, config, repo, fetcher) {
+        Ok(done) => done,
+        Err(e) => {
+            let mut failed = RepoSync::new(repo.id.as_str());
+            failed.error = Some(e.message);
+            failed
+        }
+    };
+    crate::indexing::remote::record_sync(root_dir, &done, store::now_unix());
+    done
+}
+
+/// Indexes the vaults: the index and the stamp of the files it was built from.
+#[unconfined]
+#[partial]
+pub fn sync_vault(root_dir: &Path, config: &Config) -> Result<VaultSync> {
+    // The stamp is taken first: a file that changes while the vaults are read then
+    // leaves a stamp that no longer matches, and sessions build their own index.
+    let stamp = crate::shared::notes::vault_stamp(root_dir);
+    let loaded = crate::shared::notes::load(root_dir, config)?;
+    let index = &loaded.index;
+    let mut out = VaultSync::new();
+    out.notes = index.notes().len() as u64;
+    for obs in index.obs().iter() {
+        out.lines = out.lines.saturating_add(1);
+        if obs.provenance == 0 || !obs.has_evidence {
+            out.defects = out.defects.saturating_add(1);
+        }
+    }
+    out.skipped_oversize = index.oversize().len() as u64;
+    for vault in index.vaults().iter() {
+        out.skipped_unreadable = out.skipped_unreadable.saturating_add(vault.unreadable);
+    }
+    // The repositories were indexed before the vaults, so the heads are this run's.
+    let tables = index.tables();
+    let mut targets: Vec<Target> = Vec::with_capacity(tables.links.len());
+    for link in tables.links.iter() {
+        targets.push(target_of(link));
+    }
+    let mut views = store::Views::new();
+    let mut cache = DriftCache::new();
+    {
+        let mut engine = DriftEngine::new(root_dir, config, &mut views, &mut cache);
+        out.drifted = drifted(&mut engine, targets.as_slice());
+    }
+    let bytes = exo_notes_rt::codec::encode(index);
+    // The stamp goes away first and comes back last, so a stamp never sits beside
+    // another run's index.
+    let _ = std::fs::remove_file(store::vault_stamp_path(root_dir));
+    write_replacing(&store::vault_index_path(root_dir), bytes.as_slice())?;
+    write_replacing(&store::vault_stamp_path(root_dir), stamp.as_bytes())?;
+    Ok(out)
+}
+
+/// The target of a `link` row, for a caller that indexes every vault and reads for
+/// nobody: `sync` counts the drifted anchors of a root.
+pub fn target_of(row: &exo_notes_rt::tables::TLink) -> Target {
+    Target {
+        repo: err::text(row.repo.as_slice()),
+        repo_known: row.repo_known,
+        path: err::text(row.path.as_slice()),
+        fragment: match &row.fragment {
+            Some(fragment) => Some(err::text(fragment.as_slice())),
+            None => None,
+        },
+        commit: err::text(row.commit.as_slice()),
+    }
+}
+
+/// Clones or fetches the mirror of `repo`, as the reference's `sync_repo_once` does
+/// with fetching: a missing mirror is cloned (with the tracked refs outside branches,
+/// tags and notes), an existing one fetched. A URL this build cannot fetch from leaves
+/// the mirror as it is, with a note in the report.
+#[unconfined]
+#[partial]
+fn fetch_mirror(
+    root_dir: &Path,
+    repo: &RepoConfig,
+    mirror: &Path,
+    fetcher: &mut Fetcher,
+    report: &mut RepoSync,
+) -> Result<()> {
+    let url = repo.clone_url(root_dir);
+    let secure = match exo_smart_rt::parse_url(url.as_str()) {
+        Ok(parsed) => parsed.secure,
+        Err(exo_smart_rt::FetchError::Unsupported(why)) => {
+            if !mirror.join("HEAD").exists() {
+                return Err(not_indexed(format!("repository {} has no mirror yet, and {why}", repo.id).as_str()));
+            }
+            report.unfetched = Some(format!("{}: {why}; its mirror was indexed as it is on disk", repo.id));
+            return Ok(());
+        }
+        Err(e) => return Err(git_failure(e.to_string().as_str())),
+    };
+    let options = exo_fetch_rt::Options::DEFAULT;
+    let connector = fetcher.connector(secure)?;
+    let cloned = match exo_fetch_rt::ensure(mirror, url.as_str(), connector, repo.refs.as_slice(), &options) {
+        Ok(cloned) => cloned,
+        Err(e) => return Err(git_failure(e.to_string().as_str())),
+    };
+    if !cloned {
+        let connector = fetcher.connector(secure)?;
+        match exo_fetch_rt::fetch(mirror, url.as_str(), connector, repo.refs.as_slice(), &options) {
+            Ok(()) => {}
+            Err(e) => return Err(git_failure(e.to_string().as_str())),
+        }
+    }
+    report.cloned = cloned;
+    report.fetched = true;
+    Ok(())
+}
+
+/// Counts one content of a head: in the repository's `counts`, and, when the index did
+/// not hold it before (`fresh`), in the report of the run.
+pub fn count_content(
+    counts: &mut Counts,
+    report: &mut RepoSync,
+    fresh: bool,
+    meta: Option<(TextClass, u64)>,
+    symbols: u64,
+) {
+    if fresh {
+        report.new_blobs = report.new_blobs.saturating_add(1);
+    }
+    counts.blobs = counts.blobs.saturating_add(1);
+    match meta {
+        Some((TextClass::Text, size)) => counts.text_bytes = counts.text_bytes.saturating_add(size),
+        Some((TextClass::Binary, _)) => {
+            counts.skipped_binary = counts.skipped_binary.saturating_add(1);
+            if fresh {
+                report.skipped_binary = report.skipped_binary.saturating_add(1);
+            }
+        }
+        Some((TextClass::Oversize, _)) => {
+            counts.skipped_oversize = counts.skipped_oversize.saturating_add(1);
+            if fresh {
+                report.skipped_oversize = report.skipped_oversize.saturating_add(1);
+            }
+        }
+        Some((TextClass::NotUtf8, _)) => {
+            counts.skipped_not_utf8 = counts.skipped_not_utf8.saturating_add(1);
+            if fresh {
+                report.skipped_not_utf8 = report.skipped_not_utf8.saturating_add(1);
+            }
+        }
+        Some((TextClass::Unreadable, _)) => {}
+        None => {}
+    }
+    counts.symbols = counts.symbols.saturating_add(symbols);
+}
+
+/// Why the graph of a head could not be built, as the twin's derived `Debug` prints it.
+fn input_error_text(error: &exo_graph_rt::facts::InputError) -> String {
+    match error {
+        exo_graph_rt::facts::InputError::DuplicatePath(path) => format!("DuplicatePath({path:?})"),
+        exo_graph_rt::facts::InputError::DuplicateBlob(id) => format!("DuplicateBlob({id:?})"),
+        exo_graph_rt::facts::InputError::DuplicateLocalId(id) => format!("DuplicateLocalId({id:?})"),
+        exo_graph_rt::facts::InputError::TooLarge => String::from("TooLarge"),
+        exo_graph_rt::facts::InputError::Reserved(id) => format!("Reserved({id:?})"),
+    }
+}
+
+/// The files of one head of a repository's index.
+#[derive(Drop)]
+struct HeadFiles {
+    refs: PathBuf,
+    graph: PathBuf,
+    history: PathBuf,
+    text: PathBuf,
+}
+
+fn head_files(dir: &Path, name: &str, commit: &Oid) -> HeadFiles {
+    let refs = store::ref_dir(dir, name);
+    HeadFiles {
+        graph: store::graph_path(&refs, commit),
+        history: store::history_path(&refs, commit),
+        text: store::text_dir(&refs, commit),
+        refs,
+    }
+}
+
+/// The history index in a file, when it can be read.
+#[unconfined]
+#[partial]
+fn read_history(file: &Path) -> Option<History> {
+    match std::fs::read(file) {
+        Ok(bytes) => match exo_history_rt::codec::decode(bytes.as_slice()) {
+            Ok(index) => Some(index),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
+}
+
+/// The history index of a head: the one on disk, or the old head's extended, or one
+/// built from the start; written when it was not there.
+#[unconfined]
+#[partial]
+fn sync_history(
+    source: &mut RepoSource,
+    files: &HeadFiles,
+    name: &str,
+    commit: &Oid,
+    old_head: Option<Oid>,
+    max_text_bytes: u64,
+) -> Result<History> {
+    if files.history.exists() {
+        match read_history(&files.history) {
+            Some(index) => return Ok(index),
+            None => {}
+        }
+    }
+    let previous = match old_head {
+        Some(old) => match read_history(&store::history_path(&files.refs, &old)) {
+            Some(index) => if index.max_text_bytes == max_text_bytes { Some(index) } else { None },
+            None => None,
+        },
+        None => None,
+    };
+    let mut git_source = exo_history_rt::repository::GitRepository::new(&mut source.repo);
+    let mut extractor = exo_history_rt::delta::SyntaxExtractor;
+    let head = exo_history_rt::gitload::from_git(commit);
+    let built = match previous {
+        Some(index) => exo_history_rt::rows::extend(index, &mut git_source, &mut extractor, &head),
+        None => exo_history_rt::rows::build(&mut git_source, &mut extractor, &head, max_text_bytes),
+    };
+    let index = match built {
+        Ok((index, _)) => index,
+        Err(e) => return Err(err::history(&e)),
+    };
+    let bytes = match exo_history_rt::codec::encode(&index) {
+        Ok(bytes) => bytes,
+        Err(e) => return Err(internal(format!("encode the history of {name}: {e:?}").as_str())),
+    };
+    write_replacing(&files.history, bytes.as_slice())?;
+    Ok(index)
+}
+
+/// The text index of a head: a copy of the old head's, which then takes the new
+/// contents and drops the ones that went. The old head's stays as it is until the state
+/// file names the new head.
+#[unconfined]
+#[partial]
+fn sync_text(
+    source: &mut RepoSource,
+    files: &HeadFiles,
+    name: &str,
+    inputs: &Inputs,
+    moved_from: Option<Oid>,
+) -> Result<()> {
+    if !files.text.exists() {
+        match moved_from {
+            Some(old) => files::copy_flat_dir(&store::text_dir(&files.refs, &old), &files.text),
+            None => {}
+        }
+    }
+    let first = match exo_search_rt::sync_text_dir(&files.text, inputs, source, 8) {
+        Ok(_) => return Ok(()),
+        Err(e) => e.to_string(),
+    };
+    // A copy that cannot be continued is dropped and the index built whole.
+    let _ = std::fs::remove_dir_all(&files.text);
+    match exo_search_rt::sync_text_dir(&files.text, inputs, source, 8) {
+        Ok(_) => Ok(()),
+        Err(again) => {
+            Err(internal(format!("the text index of {name}: {first}; and built anew: {again}").as_str()))
+        }
+    }
+}
+
+/// The head an index held for this ref, with the time it was written.
+pub fn old_head_of(heads: &[Head], name: &str) -> Option<(Oid, i64)> {
+    let mut found: Option<(Oid, i64)> = None;
+    for head in heads.iter() {
+        if head.ref_name.as_str() == name {
+            found = Some((head.commit, head.indexed_at));
+        }
+    }
+    found
+}
+
+/// The tracked refs, in config order, each resolved to a full name and a commit; the
+/// ones the mirror lacks go to the report.
+#[unconfined]
+#[partial]
+fn resolve_targets(source: &mut RepoSource, repo: &RepoConfig, report: &mut RepoSync) -> Result<Vec<(String, Oid)>> {
+    let mut targets: Vec<(String, Oid)> = Vec::new();
+    for name in repo.refs.iter() {
+        match source.repo.resolve_ref(name.as_str()) {
+            Ok((full, commit)) => {
+                if !has_ref(targets.as_slice(), full.as_str()) {
+                    targets.push((full, commit));
+                }
+            }
+            Err(exo_git_rt::Error::NotFound(_)) => report.missing_refs.push(name.clone()),
+            Err(e) => return Err(git(&e)),
+        }
+    }
+    Ok(targets)
+}
+
+#[unconfined]
+#[partial]
+fn sync_repo(root_dir: &Path, config: &Config, repo: &RepoConfig, fetcher: Option<&mut Fetcher>) -> Result<RepoSync> {
+    let mut report = RepoSync::new(repo.id.as_str());
+    let mirror = store::mirror_path(root_dir, repo.id.as_str());
+    match fetcher {
+        Some(fetcher) => fetch_mirror(root_dir, repo, &mirror, fetcher, &mut report)?,
+        None => {}
+    }
+    if !mirror.join("HEAD").exists() {
+        return Err(not_indexed(
+            format!("repository {} has no mirror yet; sync it with fetching enabled", repo.id).as_str(),
+        ));
+    }
+    let git_repo = match Repo::open(&mirror) {
+        Ok(repo) => repo,
+        Err(e) => return Err(git(&e)),
+    };
+    let mut source = RepoSource::new(git_repo, exo_search_rt::DEFAULT_CACHE_BYTES);
+    let targets = resolve_targets(&mut source, repo, &mut report)?;
+
+    let dir = store::repo_dir(root_dir, repo.id.as_str());
+    // An index made with another `max_text_bytes` is made again.
+    let old_heads: Vec<Head> = match store::read_state(root_dir, repo.id.as_str()) {
+        Some(state) => if state.max_text_bytes == config.max_text_bytes { state.heads } else { Vec::new() },
+        None => Vec::new(),
+    };
+
+    // Is anything to do? A ref moved, came or went, the order changed, or a file a
+    // head names is gone.
+    let mut changed = differs(targets.as_slice(), old_heads.as_slice());
+    for target in targets.iter() {
+        let files = head_files(&dir, target.0.as_str(), &target.1);
+        if !files.graph.exists() || !files.history.exists() || !files.text.exists() {
+            changed = true;
+        }
+    }
+    if !changed {
+        for target in targets.iter() {
+            report.refs.push(RefSync {
+                ref_name: target.0.clone(),
+                old_head: Some(target.1),
+                new_head: target.1,
+                files: 0,
+            });
+        }
+        return Ok(report);
+    }
+
+    let options = Options { max_text_bytes: config.max_text_bytes };
+    let mut cache = CacheDir::new(&store::facts_dir(&dir));
+    let now = store::now_unix();
+    let old_blobs = files::read_blob_set(&dir);
+    let mut blobs: BTreeSet<String> = BTreeSet::new();
+    let mut commits: BTreeSet<exo_history_rt::Oid> = BTreeSet::new();
+    let mut counts = Counts::default();
+    let mut heads: Vec<Head> = Vec::with_capacity(targets.len());
+
+    for target in targets.iter() {
+        let name = target.0.as_str();
+        let commit = &target.1;
+        let old = old_head_of(old_heads.as_slice(), name);
+        let (old_head, indexed_at) = match old {
+            Some((at, when)) => (Some(at), if at == *commit { when } else { now }),
+            None => (None, now),
+        };
+        let moved = old_head != Some(*commit);
+        let files = head_files(&dir, name, commit);
+        let indexed =
+            match exo_code_rt::index_commit(&mut source.repo, commit, Inputs::default(), &mut cache, &options) {
+                Ok(indexed) => indexed,
+                Err(exo_code_rt::Error::Git(e)) => return Err(git(&e)),
+            };
+        if heads.is_empty() {
+            // As the reference counts them: with the contents that are not UTF-8.
+            counts.skipped_not_utf8 = counts.skipped_not_utf8.saturating_add(indexed.skipped_non_utf8);
+        }
+        let inputs = indexed.indexed.inputs;
+
+        // Counts and the set of contents, over every tracked tree.
+        for i in 0..inputs.oids.len() {
+            let hex = inputs.oids[i].to_hex();
+            let fresh = !old_blobs.contains(&hex);
+            if !blobs.insert(hex) {
+                continue;
+            }
+            let meta = match inputs.metas.get(i) {
+                Some(meta) => Some((meta.class, meta.size)),
+                None => None,
+            };
+            let symbols = match inputs.facts.get(i) {
+                Some(facts) => facts.syms.len() as u64,
+                None => 0,
+            };
+            count_content(&mut counts, &mut report, fresh, meta, symbols);
+        }
+
+        if moved || !files.graph.exists() {
+            let graph = match exo_code_rt::build(&inputs) {
+                Ok(graph) => graph,
+                Err(e) => return Err(internal(format!("build the graph of {name}: {}", input_error_text(&e)).as_str())),
+            };
+            write_replacing(&files.graph, exo_graph_rt::codec::encode(&graph).as_slice())?;
+        }
+        sync_text(&mut source, &files, name, &inputs, if moved { old_head } else { None })?;
+        let history = sync_history(&mut source, &files, name, commit, old_head, config.max_text_bytes)?;
+        for row in history.graph.commits().iter() {
+            commits.insert(row.oid);
+        }
+        counts.skipped_commits = counts.skipped_commits.saturating_add(history.skipped.len() as u64);
+
+        heads.push(Head { ref_name: target.0.clone(), commit: *commit, indexed_at });
+        report.refs.push(RefSync {
+            ref_name: target.0.clone(),
+            old_head,
+            new_head: *commit,
+            files: if moved { inputs.files.len() as u64 } else { 0 },
+        });
+    }
+    counts.commits = commits.len() as u64;
+    for hex in old_blobs.iter() {
+        if !blobs.contains(hex) {
+            report.removed_blobs = report.removed_blobs.saturating_add(1);
+        }
+    }
+
+    files::write_blob_set(&dir, &blobs)?;
+    let state = RepoState { heads, counts, max_text_bytes: config.max_text_bytes };
+    files::write_state(root_dir, repo.id.as_str(), &state)?;
+
+    // What no head names any more.
+    let mut kept: Vec<PathBuf> = Vec::with_capacity(targets.len());
+    for target in targets.iter() {
+        let refs = store::ref_dir(&dir, target.0.as_str());
+        files::sweep_ref_dir(&refs, &target.1);
+        kept.push(refs);
+    }
+    files::sweep_refs(&dir, kept.as_slice());
+    Ok(report)
+}

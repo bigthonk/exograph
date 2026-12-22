@@ -1,0 +1,268 @@
+//! The write side of the index on disk (the layout is [`crate::shared::store`]'s): the
+//! atomic replacement of a file, the indexer lease, the state file, the set of a
+//! repository's contents, and the files of heads that went.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use exo_git_rt::Oid;
+
+use crate::shared::err::{Result, io};
+use crate::shared::store::{RepoState, index_dir, repo_dir, state_magic};
+
+/// Writes a file whole: a temporary file beside it (`<name>.tmp`), renamed into place.
+#[unconfined]
+#[partial]
+pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<()> {
+    match path.parent() {
+        Some(dir) => match std::fs::create_dir_all(dir) {
+            Ok(()) => {}
+            Err(e) => return Err(io(format!("create {}", dir.display()).as_str(), &e)),
+        },
+        None => {}
+    }
+    let mut tmp = path.as_os_str().to_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    match std::fs::write(&tmp, bytes) {
+        Ok(()) => {}
+        Err(e) => return Err(io(format!("write {}", tmp.display()).as_str(), &e)),
+    }
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(io(format!("rename to {}", path.display()).as_str(), &e))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The indexer lease
+// ---------------------------------------------------------------------------
+
+/// `<index dir>/sync.lock`: the file the indexer lease locks.
+pub fn lease_path(root_dir: &Path) -> PathBuf {
+    index_dir(root_dir).join("sync.lock")
+}
+
+/// The indexer lease: an exclusive lock on `<index dir>/sync.lock`, the reference's
+/// `Lease` over this build's index. The process that holds it is the only one that
+/// fetches mirrors and writes the index: `exograph sync` for the length of its run, a
+/// server for as long as it serves. The operating system releases the lock when the
+/// value is dropped or the process ends, however it ends.
+pub struct Lease {
+    file: std::fs::File,
+    path: PathBuf,
+}
+
+impl Drop for Lease {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl Lease {
+    /// Takes the lease without waiting. `Ok(None)` when another process holds it.
+    #[unconfined]
+    #[partial]
+    pub fn try_acquire(root_dir: &Path) -> Result<Option<Lease>> {
+        let dir = index_dir(root_dir);
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => {}
+            Err(e) => return Err(io(format!("create {}", dir.display()).as_str(), &e)),
+        }
+        let path = lease_path(root_dir);
+        let file = match std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path) {
+            Ok(file) => file,
+            Err(e) => return Err(io(format!("open {}", path.display()).as_str(), &e)),
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Lease { file, path })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(e)) => Err(io(format!("lock {}", path.display()).as_str(), &e)),
+        }
+    }
+
+    /// True while the lock file is still the file this lease locked. `rm -rf index/`
+    /// is always safe, and it takes the lock file away from under its holder: the
+    /// next process to ask then locks a new file. A holder that finds this false
+    /// gives the lease up and asks again, as the reference's does.
+    #[unconfined]
+    #[partial]
+    pub fn still_held(&self) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let mine = match self.file.metadata() {
+            Ok(meta) => meta,
+            Err(_) => return false,
+        };
+        let named = match std::fs::metadata(&self.path) {
+            Ok(meta) => meta,
+            Err(_) => return false,
+        };
+        mine.dev() == named.dev() && mine.ino() == named.ino()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The state file and the set of contents
+// ---------------------------------------------------------------------------
+
+/// The text of a state file, which [`crate::shared::store::decode_state`] reads.
+pub fn encode_state(state: &RepoState) -> String {
+    let mut out = state_magic();
+    out.push('\n');
+    out.push_str(format!("max_text_bytes {}\n", state.max_text_bytes).as_str());
+    let c = &state.counts;
+    out.push_str(
+        format!(
+            "counts {} {} {} {} {} {} {} {}\n",
+            c.blobs,
+            c.text_bytes,
+            c.symbols,
+            c.commits,
+            c.skipped_binary,
+            c.skipped_oversize,
+            c.skipped_not_utf8,
+            c.skipped_commits
+        )
+        .as_str(),
+    );
+    for head in state.heads.iter() {
+        out.push_str(format!("head {} {} {}\n", head.indexed_at, head.commit.to_hex(), head.ref_name).as_str());
+    }
+    out.push_str("end\n");
+    out
+}
+
+#[unconfined]
+#[partial]
+pub fn write_state(root_dir: &Path, repo_id: &str, state: &RepoState) -> Result<()> {
+    write_replacing(&repo_dir(root_dir, repo_id).join("state"), encode_state(state).as_bytes())
+}
+
+/// The contents the index of a repository described at its last sync: the ids of
+/// `blobs`, as hex.
+#[unconfined]
+#[partial]
+pub fn read_blob_set(dir: &Path) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    match std::fs::read_to_string(dir.join("blobs")) {
+        Ok(text) => {
+            for line in text.lines() {
+                match Oid::from_hex(line) {
+                    Some(oid) => {
+                        out.insert(oid.to_hex());
+                    }
+                    None => {}
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+pub fn write_blob_set(dir: &Path, blobs: &BTreeSet<String>) -> Result<()> {
+    let mut text = String::new();
+    for hex in blobs.iter() {
+        text.push_str(hex.as_str());
+        text.push('\n');
+    }
+    write_replacing(&dir.join("blobs"), text.as_bytes())
+}
+
+// ---------------------------------------------------------------------------
+// The files of a ref
+// ---------------------------------------------------------------------------
+
+/// Whether `name` is a file of a ref directory that belongs to another commit than the
+/// one whose hex is `keep`.
+pub fn is_stale(name: &str, keep: &str) -> bool {
+    for prefix in ["graph-", "history-", "text-"] {
+        match name.strip_prefix(prefix) {
+            Some(rest) => return rest != keep,
+            None => {}
+        }
+    }
+    false
+}
+
+/// Removes the files of a ref directory that belong to another commit than `keep`.
+#[unconfined]
+#[partial]
+pub fn sweep_ref_dir(dir: &Path, keep: &Oid) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    let hex = keep.to_hex();
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        let name = String::from(entry.file_name().to_string_lossy());
+        if is_stale(name.as_str(), hex.as_str()) {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Removes the ref directories under `<repo dir>/refs` that are not in `kept`.
+#[unconfined]
+#[partial]
+pub fn sweep_refs(repo_dir: &Path, kept: &[PathBuf]) {
+    let entries = match std::fs::read_dir(repo_dir.join("refs")) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        let mut keep = false;
+        for have in kept.iter() {
+            if *have == path {
+                keep = true;
+            }
+        }
+        if !keep {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// Copies the files of `from` (no directories) into `to`. Best effort: what cannot
+/// be copied is left out, and the caller copes with a partial copy.
+#[unconfined]
+#[partial]
+pub fn copy_flat_dir(from: &Path, to: &Path) {
+    let entries = match std::fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    match std::fs::create_dir_all(to) {
+        Ok(()) => {}
+        Err(_) => return,
+    }
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        if path.is_file() {
+            let _ = std::fs::copy(&path, to.join(entry.file_name()));
+        }
+    }
+}

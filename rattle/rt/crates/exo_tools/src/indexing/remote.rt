@@ -1,0 +1,518 @@
+//! What the remotes were last seen at: the write side of `<index dir>/repos/<repo
+//! id>/remote`, whose format and read side are `status`'s
+//! ([`crate::tools::status::remote`]). A port of the rest of the twin's `remote.rs`.
+//! Only the lease holder writes it.
+//!
+//! Two writers, as in the reference:
+//!
+//! - [`record_sync`], after each repository of a sync (`exograph sync` or a pass of the
+//!   server's indexer): a fetch that worked means the remote is at the indexed heads
+//!   (`lag_seconds` 0); a failure is recorded, with the time it was first seen.
+//! - [`poll`], the server's check of the remotes every `[fetch] poll_seconds`: it lists
+//!   each remote's tracked refs (`ls-refs`, the reference's `git ls-remote`), records
+//!   what it saw, and says which repositories are behind and should be synced.
+//!
+//! What the two record and decide is total; reading and writing the file, the mirror
+//! and the remote is not.
+
+use std::path::Path;
+
+use exo_config_rt::{Config, RepoConfig};
+use exo_git_rt::{Oid, Repo};
+
+use crate::indexing::files::{Lease, write_replacing};
+use crate::indexing::report::RepoSync;
+use crate::indexing::sync::Fetcher;
+use crate::shared::err::Result;
+use crate::shared::store::{self, Head};
+use crate::tools::status::remote::{RemoteRef, RemoteState, encode, read};
+
+/// The first line of a message, as Rust's `str::lines` splits it: without its `\n` or
+/// `\r\n`.
+pub fn first_line(message: &str) -> &str {
+    match message.lines().next() {
+        Some(line) => line,
+        None => "",
+    }
+}
+
+/// Records a failure seen at `now`: the time of the first failure in a row is kept,
+/// the message is the latest.
+pub fn fail(state: &mut RemoteState, now: i64, message: &str) {
+    let since = match &state.error {
+        Some((since, _)) => *since,
+        None => now,
+    };
+    state.error = Some((since, String::from(first_line(message))));
+}
+
+/// Keeps only the entries of refs the index holds, as the reference deletes the
+/// `repo_ref` rows of heads that went.
+pub fn keep_heads(state: &mut RemoteState, heads: &[Head]) {
+    let mut kept: Vec<RemoteRef> = Vec::with_capacity(state.refs.len());
+    for r in state.refs.iter() {
+        let mut indexed = false;
+        for head in heads.iter() {
+            if head.ref_name.as_str() == r.ref_name.as_str() {
+                indexed = true;
+            }
+        }
+        if indexed {
+            kept.push(r.clone());
+        }
+    }
+    state.refs = kept;
+}
+
+/// When a ref now seen at `remote` was first seen behind: `None` while the remote is
+/// where the index is, else the earlier time while it stayed ahead, else `now`.
+pub fn behind_since(behind: bool, earlier: Option<i64>, now: i64) -> Option<i64> {
+    if behind {
+        match earlier {
+            Some(since) => Some(since),
+            None => Some(now),
+        }
+    } else {
+        None
+    }
+}
+
+/// Sets what the remote of `ref_name` was seen at, at `now`. `behind_since` is kept
+/// from an earlier check while the remote stays ahead, and cleared when the two are
+/// equal again.
+pub fn saw(state: &mut RemoteState, ref_name: &str, remote: Oid, indexed: Oid, now: i64) {
+    let mut earlier: Option<i64> = None;
+    let mut found = false;
+    let mut refs: Vec<RemoteRef> = Vec::with_capacity(state.refs.len());
+    for r in state.refs.iter() {
+        if r.ref_name.as_str() == ref_name {
+            earlier = r.behind_since;
+            found = true;
+        }
+    }
+    let entry = RemoteRef {
+        ref_name: String::from(ref_name),
+        remote,
+        checked_at: now,
+        behind_since: behind_since(remote != indexed, earlier, now),
+    };
+    // Each name is in the list once: `decode` refuses a file that repeats one, and
+    // this adds a name only when it is not there.
+    for r in state.refs.iter() {
+        if r.ref_name.as_str() == ref_name {
+            refs.push(entry.clone());
+        } else {
+            refs.push(r.clone());
+        }
+    }
+    if !found {
+        refs.push(entry);
+    }
+    state.refs = refs;
+}
+
+/// Replaces the remote file of a repository, by rename. A failure is left to the next
+/// run: the file only feeds `status`.
+#[unconfined]
+#[partial]
+pub fn write(root_dir: &Path, repo_id: &str, state: &RemoteState) -> Result<()> {
+    write_replacing(&store::repo_dir(root_dir, repo_id).join("remote"), encode(state).as_bytes())
+}
+
+/// What a sync of one repository says of its remote, on what was known before.
+///
+/// A sync that was to fetch, but found a URL this build cannot fetch from and indexed
+/// the mirror as it is (`unfetched`), also clears a failure: it did all this build can
+/// do, where the reference's git would have fetched. It says nothing of the remote.
+pub fn after_sync(before: &RemoteState, done: &RepoSync, heads: &[Head], now: i64) -> RemoteState {
+    let mut state = before.clone();
+    match &done.error {
+        Some(message) => fail(&mut state, now, message.as_str()),
+        None => {
+            if done.fetched {
+                state.error = None;
+                for head in heads.iter() {
+                    saw(&mut state, head.ref_name.as_str(), head.commit, head.commit, now);
+                }
+            } else if done.unfetched.is_some() {
+                state.error = None;
+            }
+        }
+    }
+    keep_heads(&mut state, heads);
+    state
+}
+
+/// What one repository's sync tells about its remote, recorded as the reference's
+/// `sync_catalog` records it: a failure is kept (since when, and the message); a fetch
+/// that worked clears it and sets every indexed head's remote to the indexed commit,
+/// checked now. Entries of refs the index no longer holds go. Best effort.
+#[unconfined]
+#[partial]
+pub fn record_sync(root_dir: &Path, done: &RepoSync, now: i64) {
+    let before = read(root_dir, done.repo_id.as_str());
+    let heads = match store::read_state(root_dir, done.repo_id.as_str()) {
+        Some(indexed) => indexed.heads,
+        None => Vec::new(),
+    };
+    let state = after_sync(&before, done, heads.as_slice(), now);
+    // A message is one line, so two states are the same when their files are.
+    if encode(&state) != encode(&before) {
+        let _ = write(root_dir, done.repo_id.as_str(), &state);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Asking the remotes
+// ---------------------------------------------------------------------------
+
+/// What a remote lists: each ref's full name and the commit it leads to (the peeled
+/// object of an annotated tag), and the branch its `HEAD` names.
+#[derive(Drop, Clone)]
+pub struct Listing {
+    pub refs: Vec<(String, Oid)>,
+    pub head: Option<String>,
+}
+
+/// Lists the refs of a remote: `git ls-remote` in the reference.
+pub trait Lister {
+    /// The refs of the repository at `url` under `prefixes` (full ref names or their
+    /// beginnings), and its `HEAD`. `Ok(None)` when this build cannot ask a remote at
+    /// such a URL (a local path, ssh); `Err` with the message when asking failed.
+    fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String>;
+
+    /// What clones and fetches mirrors in a sync, when this lister can; `None` indexes
+    /// the mirrors as they are on disk.
+    fn fetcher(&mut self) -> Option<&mut Fetcher>;
+}
+
+impl Lister for Fetcher {
+    /// Over git's smart HTTP protocol (`exo_smart_rt`), with the stall timeout and the
+    /// transfer limit of a fetch.
+    #[unconfined]
+    #[partial]
+    fn list(&mut self, url: &str, prefixes: &[&str]) -> core::result::Result<Option<Listing>, String> {
+        let secure = match exo_smart_rt::parse_url(url) {
+            Ok(parsed) => parsed.secure,
+            Err(exo_smart_rt::FetchError::Unsupported(_)) => return Ok(None),
+            Err(e) => return Err(format!("git: {e}")),
+        };
+        let connector = match self.connector(secure) {
+            Ok(connector) => connector,
+            Err(e) => return Err(e.message),
+        };
+        let mut remote = match exo_smart_rt::Remote::open(connector, url) {
+            Ok(remote) => remote,
+            Err(e) => return Err(format!("git: {e}")),
+        };
+        let listed = match remote.ls_refs(prefixes) {
+            Ok(listed) => listed,
+            Err(e) => return Err(format!("git: {e}")),
+        };
+        Ok(Some(listing_of(listed.as_slice())))
+    }
+
+    fn fetcher(&mut self) -> Option<&mut Fetcher> {
+        Some(self)
+    }
+}
+
+/// A listing from what `ls-refs` answered: a ref with an object id (an unborn `HEAD`
+/// has none), peeled when it is an annotated tag.
+pub fn listing_of(listed: &[exo_smart_rt::RemoteRef]) -> Listing {
+    let mut out = Listing { refs: Vec::new(), head: None };
+    for r in listed.iter() {
+        if r.name.as_str() == "HEAD" {
+            match &r.symref_target {
+                Some(target) => out.head = Some(target.clone()),
+                None => {}
+            }
+        }
+        let hex: &String = match &r.peeled {
+            Some(peeled) => peeled,
+            None => match &r.oid {
+                Some(oid) => oid,
+                None => continue,
+            },
+        };
+        match Oid::from_hex(hex.as_str()) {
+            Some(oid) => out.refs.push((r.name.clone(), oid)),
+            None => {}
+        }
+    }
+    out
+}
+
+/// True when `short`, a ref as the config writes it, names the ref `full` by the
+/// reference's rules: the name itself, or the name under `refs/`, `refs/tags/`,
+/// `refs/heads/` or `refs/remotes/`.
+pub fn names_ref(short: &str, full: &str) -> bool {
+    if full == short {
+        return true;
+    }
+    for prefix in ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"] {
+        match full.strip_prefix(prefix) {
+            Some(rest) => {
+                if rest == short {
+                    return true;
+                }
+            }
+            None => {}
+        }
+    }
+    false
+}
+
+/// Whether the list holds the name.
+pub fn holds(names: &[String], name: &str) -> bool {
+    for have in names.iter() {
+        if have.as_str() == name {
+            return true;
+        }
+    }
+    false
+}
+
+/// The prefixes that ask a remote for whatever `short` could name ([`names_ref`]).
+pub fn prefixes_naming(short: &str, out: &mut Vec<String>) {
+    // `HEAD` is always listed; a name outside `refs/` is no prefix of a ref.
+    if short.starts_with("refs/") && !holds(out.as_slice(), short) {
+        out.push(String::from(short));
+    }
+    for prefix in ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"] {
+        let mut wanted = String::from(prefix);
+        wanted.push_str(short);
+        if !holds(out.as_slice(), wanted.as_str()) {
+            out.push(wanted);
+        }
+    }
+}
+
+/// What one round of asking the remotes found.
+#[derive(Drop)]
+pub struct Polled {
+    /// Repositories that are behind and should be synced, in config order.
+    pub behind: Vec<String>,
+    /// Repositories whose remote could not be asked, with the reason.
+    pub failed: Vec<(String, String)>,
+}
+
+/// Asks the remote of every configured repository but those in `skip` for its tracked
+/// refs, records what it saw in the repository's remote file, and says which
+/// repositories are behind: the reference's `poll_remotes_except`. A remote that
+/// cannot be asked is recorded as a failure and does not stop the others.
+///
+/// A repository is also behind when its mirror's tracked refs are not the indexed
+/// heads (another program fetched it), which is all that can be checked for a
+/// repository whose remote this build cannot ask.
+#[unconfined]
+#[partial]
+pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &[String], lister: &mut L) -> Polled {
+    let mut polled = Polled { behind: Vec::new(), failed: Vec::new() };
+    for repo in config.repos.iter() {
+        if holds(skip, repo.id.as_str()) {
+            continue;
+        }
+        let now = store::now_unix();
+        match poll_one(root_dir, repo, lister, now) {
+            Ok(true) => polled.behind.push(repo.id.clone()),
+            Ok(false) => {}
+            Err(message) => {
+                let mut state = read(root_dir, repo.id.as_str());
+                fail(&mut state, now, message.as_str());
+                let _ = write(root_dir, repo.id.as_str(), &state);
+                polled.failed.push((repo.id.clone(), message));
+            }
+        }
+    }
+    polled
+}
+
+/// The tracked refs of a repository in its mirror: the full names with their commits,
+/// each once, and the config's names of those the mirror does not have.
+#[derive(Drop)]
+pub struct Tracked {
+    pub refs: Vec<(String, Oid)>,
+    pub absent: Vec<String>,
+}
+
+/// Whether the list has a ref of this name.
+pub fn has_ref(refs: &[(String, Oid)], name: &str) -> bool {
+    for have in refs.iter() {
+        if have.0.as_str() == name {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the tracked refs, in order, are not the indexed heads: one moved, came or
+/// went, or the order changed.
+pub fn differs(tracked: &[(String, Oid)], heads: &[Head]) -> bool {
+    if tracked.len() != heads.len() {
+        return true;
+    }
+    for i in 0..tracked.len() {
+        match heads.get(i) {
+            Some(head) => {
+                if head.ref_name.as_str() != tracked[i].0.as_str() || head.commit != tracked[i].1 {
+                    return true;
+                }
+            }
+            None => return true,
+        }
+    }
+    false
+}
+
+/// What to ask a remote for: the full names of the tracked refs, and for a tracked ref
+/// the mirror does not have, all it could name. Without a prefix a server lists every
+/// ref, so `HEAD` is asked for when there is none.
+pub fn asked_for(tracked: &Tracked) -> Vec<String> {
+    let mut prefixes: Vec<String> = Vec::new();
+    for r in tracked.refs.iter() {
+        if !holds(prefixes.as_slice(), r.0.as_str()) {
+            prefixes.push(r.0.clone());
+        }
+    }
+    for name in tracked.absent.iter() {
+        prefixes_naming(name.as_str(), &mut prefixes);
+    }
+    if prefixes.is_empty() {
+        prefixes.push(String::from("HEAD"));
+    }
+    prefixes
+}
+
+/// Records what a remote listed in `state`, and says whether the listing shows the
+/// repository behind.
+pub fn record_listing(
+    state: &mut RemoteState,
+    tracked: &Tracked,
+    heads: &[Head],
+    listing: &Listing,
+    now: i64,
+) -> bool {
+    let mut behind = false;
+    for r in tracked.refs.iter() {
+        let name = r.0.as_str();
+        let mut seen: Option<Oid> = None;
+        for listed in listing.refs.iter() {
+            if listed.0.as_str() == name {
+                seen = Some(listed.1);
+            }
+        }
+        let mut head: Option<Oid> = None;
+        for h in heads.iter() {
+            if h.ref_name.as_str() == name {
+                head = Some(h.commit);
+            }
+        }
+        match (seen, head) {
+            (Some(seen), Some(head)) => {
+                if seen != head {
+                    behind = true;
+                }
+                saw(state, name, seen, head, now);
+            }
+            // In the mirror and never indexed: a sync indexes it.
+            (Some(_), None) => behind = true,
+            // The remote dropped a ref the index still describes: a sync prunes it.
+            (None, Some(_)) => behind = true,
+            (None, None) => {}
+        }
+    }
+    // A tracked ref the mirror does not have yet is worth a fetch once the remote has
+    // it.
+    for name in tracked.absent.iter() {
+        for listed in listing.refs.iter() {
+            if names_ref(name.as_str(), listed.0.as_str()) {
+                behind = true;
+            }
+        }
+    }
+    behind
+}
+
+/// The tracked refs of `names` in the mirror.
+#[unconfined]
+#[partial]
+fn tracked_in(mirror: &mut Repo, names: &[String]) -> Tracked {
+    let mut out = Tracked { refs: Vec::new(), absent: Vec::new() };
+    for name in names.iter() {
+        match mirror.resolve_ref(name.as_str()) {
+            Ok((full, commit)) => {
+                if !has_ref(out.refs.as_slice(), full.as_str()) {
+                    out.refs.push((full, commit));
+                }
+            }
+            Err(_) => out.absent.push(name.clone()),
+        }
+    }
+    out
+}
+
+/// Asks one remote. True when the repository is behind.
+#[unconfined]
+#[partial]
+fn poll_one<L: Lister>(
+    root_dir: &Path,
+    repo: &RepoConfig,
+    lister: &mut L,
+    now: i64,
+) -> core::result::Result<bool, String> {
+    let mirror_path = store::mirror_path(root_dir, repo.id.as_str());
+    if !mirror_path.join("HEAD").exists() {
+        return Ok(true);
+    }
+    let indexed = match store::read_state(root_dir, repo.id.as_str()) {
+        Some(state) => state,
+        // Never indexed, or an index of another version: a sync builds it.
+        None => return Ok(true),
+    };
+    let mut mirror = match Repo::open(&mirror_path) {
+        Ok(mirror) => mirror,
+        Err(e) => return Err(format!("git: {e}")),
+    };
+    let tracked = tracked_in(&mut mirror, repo.refs.as_slice());
+    // The mirror moved past the index, or the refs it tracks changed.
+    let mut behind = differs(tracked.refs.as_slice(), indexed.heads.as_slice());
+
+    let prefixes = asked_for(&tracked);
+    let mut asked: Vec<&str> = Vec::with_capacity(prefixes.len());
+    for p in prefixes.iter() {
+        asked.push(p.as_str());
+    }
+    let url = repo.clone_url(root_dir);
+    let listing = match lister.list(url.as_str(), asked.as_slice())? {
+        Some(listing) => listing,
+        // No way to ask this remote: what the mirror says is all there is.
+        None => return Ok(behind),
+    };
+
+    let mut state = read(root_dir, repo.id.as_str());
+    if record_listing(&mut state, &tracked, indexed.heads.as_slice(), &listing, now) {
+        behind = true;
+    }
+    // The remote made another branch its default: the fetch of a sync follows it.
+    if holds(repo.refs.as_slice(), "HEAD") {
+        match &listing.head {
+            Some(branch) => {
+                let same = match mirror.head() {
+                    Ok(exo_git_rt::Head::Branch { name, target: _ }) => name.as_str() == branch.as_str(),
+                    _ => false,
+                };
+                if !same {
+                    behind = true;
+                }
+            }
+            None => {}
+        }
+    }
+    state.error = None;
+    keep_heads(&mut state, indexed.heads.as_slice());
+    match write(root_dir, repo.id.as_str(), &state) {
+        Ok(()) => Ok(behind),
+        Err(e) => Err(e.message),
+    }
+}

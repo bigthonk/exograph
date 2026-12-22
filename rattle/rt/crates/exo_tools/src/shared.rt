@@ -16,9 +16,10 @@
 //!
 //! Ports of the twin's `store.rs` (its read side), `notes.rs`, `drift.rs` (with the
 //! `Target` and `Drift` of the dialect `exo_notes::drift`), `support.rs`, `out.rs`,
-//! `noteline.rs`, `err.rs` and `cursor.rs`. What reads the disk is `#[unconfined]`
-//! and `#[partial]`. Some functions that only word an error or read an argument are
-//! `#[partial]` too, and `err::access` is both; the rest is total.
+//! `noteline.rs`, `err.rs` and `cursor.rs`. What reads the disk, git or the clock
+//! is `#[unconfined]` and `#[partial]`, and so are `err::access`,
+//! `support::expand_repos` and `Views::clear`. Some functions that word an error or
+//! read an argument are `#[partial]` alone; the rest is total.
 
 pub mod cursor;
 pub mod drift;

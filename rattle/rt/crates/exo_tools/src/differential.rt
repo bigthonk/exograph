@@ -1200,23 +1200,26 @@ fn the_source_answers_through_the_native_seam_as_the_twin() {
     assert!(compared > 100, "{compared}");
 }
 
-/// A session, a `sync` or a server whose `exograph.toml` changed between the native
-/// read and the shell's own read does not run on either: every call is `internal`
-/// with why and `sync` fails with it. The set is still the twin's: the indexer while
-/// a server runs, else a reader.
+/// A session whose `exograph.toml` changed between the native read and the shell's own
+/// read does not run on either: every call is `internal` with why. Its role is still
+/// the indexer while a server runs, else a reader. `sync` and the server are native
+/// and run on the config they are handed.
 #[unconfined]
 #[partial]
 #[test]
 fn a_config_that_changed_while_opening_is_not_used() {
     let dir = root("changed");
+    // URLs this build cannot fetch from, so that the server's first pass asks no network.
+    let config = CONFIG.replace("https://example.test/", "../upstream/");
+    std::fs::write(dir.join("exograph.toml"), &config).unwrap();
     let native_config = exo_config_rt::Config::load(&dir).ok().unwrap();
     assert!(crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
-    std::fs::write(dir.join("exograph.toml"), CONFIG.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
+    std::fs::write(dir.join("exograph.toml"), config.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
     assert!(!crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
-    std::fs::write(dir.join("exograph.toml"), CONFIG.replace("refs = [\"HEAD\", \"feature\"]", "refs = [\"HEAD\"]")).unwrap();
+    std::fs::write(dir.join("exograph.toml"), config.replace("refs = [\"HEAD\", \"feature\"]", "refs = [\"HEAD\"]")).unwrap();
     assert!(!crate::source::same_config(&native_config, &exo_config::Config::load(&dir).unwrap()));
     // An agent: the same file is the same, and a ceiling that changed is not.
-    let with_agent = format!("{CONFIG}\n[agents.bot]\nowner = \"person:alex\"\nceiling = [\"org\", \"person\"]\n");
+    let with_agent = format!("{config}\n[agents.bot]\nowner = \"person:alex\"\nceiling = [\"org\", \"person\"]\n");
     std::fs::write(dir.join("exograph.toml"), &with_agent).unwrap();
     let agent_config = exo_config_rt::Config::load(&dir).ok().unwrap();
     assert_eq!(agent_config.agents.len(), 1);
@@ -1225,10 +1228,10 @@ fn a_config_that_changed_while_opening_is_not_used() {
     assert!(!crate::source::same_config(&agent_config, &exo_config::Config::load(&dir).unwrap()));
     // While a server runs, a session whose read fails is still the server's: it has
     // the indexer's role.
-    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    std::fs::write(dir.join("exograph.toml"), &config).unwrap();
     let source = crate::Source::new();
     exo_cli_rt::ToolSource::start_serving(&source, &dir, &native_config);
-    std::fs::write(dir.join("exograph.toml"), CONFIG.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
+    std::fs::write(dir.join("exograph.toml"), config.replace("organisation = \"alex\"", "organisation = \"blake\"")).unwrap();
     let serving_role = exo_cli_rt::ToolSet::role(&exo_cli_rt::ToolSource::open(&source, &dir, &native_config));
     exo_cli_rt::ToolSource::stop_serving(&source);
     assert_eq!(serving_role, "indexer");
@@ -1246,12 +1249,10 @@ fn a_config_that_changed_while_opening_is_not_used() {
         _ => panic!("a changed config was used"),
     }
     assert_eq!(exo_cli_rt::ToolSet::role(&set), "reader");
+    crate::indexing::tests::wait_for_lease(&dir);
     match exo_cli_rt::ToolSource::sync(&source, &dir, &native_config, false, None) {
-        Some(Err(e)) => {
-            assert_eq!(e.code, "internal");
-            assert_eq!(e.message, format!("config: {}", crate::source::CONFIG_CHANGED));
-        }
-        _ => panic!("sync ran on a changed config"),
+        Some(Ok(_)) => {}
+        _ => panic!("sync did not run on the config it was handed"),
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

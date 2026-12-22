@@ -80,7 +80,7 @@ fn adler32(bytes: &[u8]) -> u32 {
 /// A zlib stream of stored blocks: valid, and needs no compressor.
 #[unconfined]
 #[partial]
-fn zlib_stored(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn zlib_stored(bytes: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     let mut start = 0usize;
     loop {
