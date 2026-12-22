@@ -1271,12 +1271,12 @@ paths, for the `Debug` text.
 The twin's unit tests of `links.rs` are ported beside them, with one of `line_at`.
 
 Planted, one at a time, and caught: lines of a visited note passed over always; the
-sort without the far end's `Debug` text; the identity without the anchor; a note that is
-absent told at no hop; an anchor's commit left abbreviated; a path that only starts like
-a file's taken as above it; a changed byte in the vault digest; a line's `\r` kept; the
-derived edges never derived again. Two changes no test can catch, since what they skip
-only finds edges already reported: a line of a visited note expanded, and the subject's
-own place expanded again.
+sort without the far end's `Debug` text; the identity without the anchor; the call
+ended by a note that a later hop meets and that is not there; an anchor's commit left
+abbreviated; a path that only starts like a file's taken as above it; a changed byte in
+the vault digest; a line's `\r` kept; the derived edges never derived again. Two changes
+no test can catch, since what they skip only finds edges already reported: a line of a
+visited note expanded, and the subject's own place expanded again.
 
 ### Open
 
