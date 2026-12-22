@@ -631,8 +631,6 @@ paths aside):
   to do and one that moves a head, from a git server on the loopback interface. (The
   test target is tagged `needs_loopback` for it.)
 
-@@PLANTS@@
-
 ## Open
 
 - **Not proved: that the executor's answer is correct.** The executor of the three

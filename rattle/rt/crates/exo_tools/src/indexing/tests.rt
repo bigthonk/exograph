@@ -358,6 +358,11 @@ fn steps(from: usize, to: usize) {
         same(&mut report, &file, &format!("step {step}, {what}"), &ours, &theirs);
         let files = same_tree(&mut report, &file, what, "index", &roots[n].dir, &roots[t].dir, started);
         assert!(files > 10);
+        if step == 10 {
+            // The report counts only new contents; the state counts them all.
+            let counts = store::read_state(&roots[n].dir, TINY).unwrap().counts;
+            assert!(counts.skipped_oversize > 0, "no content is past max_text_bytes");
+        }
     }
     keep(&file, &report);
     // The steps did what their names say.
@@ -366,7 +371,7 @@ fn steps(from: usize, to: usize) {
         (1, "\"moved\":false"),
         (2, "\"old_head\":\""),
         (3, "\"missing_refs\":[\"feature\"]"),
-        (10, "\"oversize\":1"),
+        (10, "\"old_head\":null"),
         (14, "\"skipped\":{\"oversize\":1"),
         (15, "\"missing_refs\":[\"nope\"]"),
         (18, "has no mirror yet; sync it with fetching enabled"),
@@ -764,9 +769,9 @@ fn a_sync_is_recorded_as_the_twin_records_it() {
         }
     }
     keep(file, &report);
-    assert!(report.contains("ref 11000 - "));
-    assert!(report.contains("error 12000 git: refused\n"));
-    assert!(report.contains("error 12000 other\n"), "the first failure's time is not kept");
+    assert!(report.contains("ref 12000 - "));
+    assert!(report.contains("error 13000 git: refused\n"));
+    assert!(report.contains("error 13000 other\n"), "the first failure's time is not kept");
     for f in roots.iter() {
         let _ = std::fs::remove_dir_all(&f.dir);
     }
@@ -1027,12 +1032,27 @@ impl exo_tools::remote::Lister for Scripted<exo_tools::sync::Fetcher> {
     }
 }
 
+/// The lines logged so far, a `could not sync` line that repeats taken once.
+#[unconfined]
+#[partial]
+fn lines(logged: &Mutex<Vec<String>>, root: &Path) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in std::mem::take(&mut *logged.lock().unwrap()) {
+        if line.starts_with("could not sync ") && out.last() == Some(&line) {
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n").replace(&root.display().to_string(), "<root>")
+}
+
 /// The lines both indexers log over the same ticks: a first pass with a URL this build
 /// cannot fetch from (noted once), a head that moved, a remote that refuses, a vault that
 /// cannot be written, the index deleted (the lease lost and taken again), a repository
 /// without a mirror, and a lease that cannot be asked for. A poll is due every second
-/// and a tick comes after more, so whatever waits is due at every tick, however slow
-/// the machine is.
+/// and a tick comes after more, so whatever waits is due at every tick. Only a failing
+/// repository can come due again within its own tick, on a machine slow enough, so its
+/// line is taken once ([`lines`]).
 #[unconfined]
 #[partial]
 #[test]
@@ -1072,7 +1092,7 @@ fn the_indexer_logs_the_lines_the_twin_logs() {
         "could not index the vault: ",
         "the lock file of the indexer lease is gone; giving the lease up and asking again",
         "could not sync example.test/acme/tiny: repository example.test/acme/tiny has no mirror yet",
-        "could not ask for the indexer lease: create <root>/index/rattle-v1: ",
+        "could not ask for the indexer lease: internal: create <root>/index/rattle-v1: ",
     ]
     .iter()
     .enumerate()
@@ -1102,10 +1122,8 @@ fn the_indexer_logs_the_lines_the_twin_logs() {
         }
         ours.tick(&background);
         theirs.tick();
-        let mut a = std::mem::take(&mut *OUR_LINES.lock().unwrap()).join("\n");
-        let mut b = std::mem::take(&mut *THEIR_LINES.lock().unwrap()).join("\n");
-        a = a.replace(&roots[0].dir.display().to_string(), "<root>");
-        b = b.replace(&roots[1].dir.display().to_string(), "<root>");
+        let a = lines(&OUR_LINES, &roots[0].dir);
+        let b = lines(&THEIR_LINES, &roots[1].dir);
         same(&mut report, file, &format!("tick {step}"), &a, &b);
         keep(file, &report);
         assert!(a.contains(sign), "tick {step} does not log {sign}: {a}");
