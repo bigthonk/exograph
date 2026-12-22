@@ -1129,11 +1129,12 @@ The mirror and the vault are written by the tests.
 
 Seven planted bugs were each caught, then taken out: an outline that drops a symbol
 starting before the span, and `ref` recorded as `as_of`, which reorders `resolved`
-(`files_read_...`); hunks six lines apart not joined (`diffs_read_...`, `random_diffs_...`); a capped diff
-read to its end by `lines` and called whole, and a commit's lists not cut at 500
-(`diffs_past_the_caps_...`); anchors without drift listed (`notes_read_...`); and a line
+(`files_read_...`); hunks six lines apart not joined (`diffs_read_...`,
+`random_diffs_...`); a capped diff read to its end by `lines` and called whole, and a
+commit's lists not cut at 500 (`diffs_past_the_caps_...`); anchors without drift listed (`notes_read_...`); and a line
 that cites a file twice listed twice (`files_read_...`, `anchors_read_...`).
 
 **Open.** The answers have no functional contract: that the text is the file's, that
 `loc` names what was served, and that the diff applies are tested against the twin, not
-proved.
+proved. No caller needs them, and this port was held to the twin's behaviour first;
+`lines::cut` and `lines::cut_diff`, pure and small, are the ones to state first.
