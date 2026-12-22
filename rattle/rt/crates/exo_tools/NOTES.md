@@ -12,7 +12,8 @@ The twin is 16,272 lines. Most of them read or write the index and the vault: `s
 `symbol`, `map`, `history` and `links` that walk git objects and index rows. That IO
 layer is being ported tool by tool onto the native crates: the helpers the tools share
 (`shared/`), `sync`, the indexer (`indexing/`) and the ported tools are native now, and
-the tools `tools::delegate` lists still run in the twin (see "The native dispatch").
+the tools whose module calls `tools::delegate` still run in the twin (see "The native
+dispatch").
 
 The rest of this section is the part of every handler that touches no IO. A call
 goes through three stages (`src/lib.rt`):
@@ -67,7 +68,7 @@ session id (`tools.rt`) takes `exo_write_rt`'s `random_hex` over `exo_access_rt`
 
 `source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
 `exo_access_rt` (its types). Then come the Rust-dialect crates of the
-tools not ported yet (those in `tools::delegate`): `exo_tools`, `exo_config` (the config they run
+tools not ported yet (those whose module calls `tools::delegate`): `exo_tools`, `exo_config` (the config they run
 on) and `exo_access` (its errors). `twin.rt`, the conversions it uses,
 also names `exo_json`, `exo_mcp` and `exo_write` (the twin's read set), and `tools.rt`
 names `exo_tools` and `exo_write` (the twin's per-session state, which the twin's tools
@@ -365,7 +366,7 @@ Unit tests (`src/tests.rt`):
 
 Differential tests (`src/differential.rt`), using the dialect `exo_tools`,
 `exo_config`, `exo_json` and `exo_mcp` (deps of the crate, for `source.rt` and
-`twin.rt`) and the test_deps `exo_cli`, `exo_git`, `exo_history` and `exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
+`twin.rt`) and the test_deps `exo_cli`, `exo_history` and `exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
 values and errors across the executor seam to and from `exo_json_rt` and `exo_mcp_rt`
 through their JSON text, which both JSON crates print alike. The tests are:
 
@@ -664,7 +665,7 @@ second start (`servers_of_both_builds_...`).
   (the ported tools over `shared/`, `sync` and the indexer), and are tested, not proved.
 - **Some tools still run in the twin.** See "The native dispatch": the dispatch, the
   cut, the read set and the call are native, and so are the helpers the tools share
-  (`shared/`), `sync`, the indexer and the ported tools, but the modules of the tools in
+  (`shared/`), `sync`, the indexer and the ported tools, but the modules that call
   `tools::delegate` hand their call on. What is native does IO and is tested against the
   twin, not proved.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
