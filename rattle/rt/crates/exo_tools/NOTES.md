@@ -1122,9 +1122,9 @@ The mirror and the vault are written by the tests.
 - **`random_diffs_are_the_twins`**: 160 commits of random edits to three files.
 - **`diffs_past_the_caps_are_the_twins`**: a diff of exactly 200,000 lines, alone and
   with a file to come, one past it, 2,000,000 lines of work reached after eleven files,
-  501 files and 501 symbols.
+  513 files and 501 symbols.
 - **`files_at_the_size_limit_are_the_twins`**: a file of 64 MiB and one a byte longer.
-- The twin's unit cases, and `dotted` and `octal` against `str::replace` and `{:o}`.
+- The twin's unit cases (`diff_work`'s are `exo_diff_rt`'s), and `dotted` and `octal` against `str::replace` and `{:o}`.
 
 **Open.** The answers have no functional contract: that the text is the file's, that
 `loc` names what was served, and that the diff applies are tested against the twin, not

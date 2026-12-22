@@ -924,9 +924,20 @@ fn calls_the_seam_refuses_are_answered_alike() {
         r#"{"note":"Cited","vault":"Not A Vault"}"#.to_string(),
         r#"{"note":"","vault":"org"}"#.to_string(),
     ] {
-        assert!(s.both(&call, true).is_some());
+        assert!(s.both(&call, false).is_none());
+        let _ = s.both(&call, true);
     }
     s.keep();
+    for wanted in [
+        "give exactly one target",
+        "with repo, give path to read a file or commit to read a diff",
+        "not a code:// anchor",
+        "is not a vault",
+        "lines 9 to 3 lie outside the span read",
+        "lines is [first, last], 1-based",
+    ] {
+        s.saw(wanted);
+    }
     root.remove();
 }
 
@@ -1035,7 +1046,7 @@ fn diffs_past_the_caps_are_the_twins() {
     }
     let before = git.commit(&wide, &[past_cap], who, "Wide");
     let work = git.commit(&wider, &[before], who, "Much work");
-    // 501 files, one of them with 501 symbols.
+    // More than 500 files (501 added, 12 removed), one of them with 501 symbols.
     let mut many: Files = BTreeMap::new();
     for i in 0..500 {
         git.put(&mut many, &format!("f{i}"), FILE, b"f\n");
@@ -1183,7 +1194,7 @@ fn a_capped_diff_says_truncated_at_its_end_and_refuses_what_is_past_it() {
     assert_eq!(past(true), "not_indexed");
     assert_eq!(past(false), "invalid_argument");
     assert!(lines::cut_diff("", false, None, 10, "d").is_ok());
-    assert!(lines::cut_diff("", false, Some((1, 1)), 10, "d").is_err());
+    assert_eq!(lines::cut_diff("", false, Some((1, 1)), 10, "d").err().unwrap().field(), Some("lines"));
 }
 
 #[unconfined]
@@ -1214,6 +1225,7 @@ fn a_symbol_is_found_by_qualified_name_then_by_bare_name() {
     assert_eq!(named(" go ").ok(), Some(3));
     let many = named("run").err().unwrap();
     assert_eq!(many.code, "ambiguous");
+    assert_eq!(many.extra.get("candidates").and_then(|c| c.as_array()).map(|c| c.len()), Some(2));
     assert_eq!(anchored("B.run").ok(), Some(2));
     assert_eq!(anchored("run").err().unwrap().message, "no symbol run in f");
     let none = code::find_symbol(&[], &code::Want::NamedSymbol("x".to_string()), "f", "r", "p", &c).err().unwrap();
@@ -1248,6 +1260,10 @@ fn an_anchor_points_into_a_span_by_its_fragment() {
 #[test]
 fn a_hunk_carries_three_lines_of_context_and_says_a_missing_newline() {
     let hunk = |old_start, old_lines, new_start, new_lines| exo_diff_rt::LineHunk { old_start, old_lines, new_start, new_lines };
+    assert!(diff::split_lines(b"").is_empty());
+    assert_eq!(diff::split_lines(b"a\nb\n"), [b"a".as_slice(), b"b"]);
+    assert_eq!(diff::split_lines(b"a\nb"), [b"a".as_slice(), b"b"]);
+    assert_eq!(diff::split_lines(b"\n\n"), [b"".as_slice(), b""]);
     let old = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n";
     let new = b"1\n2\n3\n4\nfive\n6\n7\n8\n9";
     let mut out = String::new();
@@ -1256,6 +1272,20 @@ fn a_hunk_carries_three_lines_of_context_and_says_a_missing_newline() {
         out,
         "@@ -2,8 +2,8 @@\n 2\n 3\n 4\n-5\n+five\n 6\n 7\n 8\n-9\n+9\n\\ No newline at end of file\n"
     );
+    // Far changes get their own hunks.
+    let mut long = String::new();
+    let mut changed = String::new();
+    for i in 1..=30 {
+        long.push_str(&format!("{i}\n"));
+        if i == 2 {
+            changed.push_str("two\n");
+        } else if i != 20 {
+            changed.push_str(&format!("{i}\n"));
+        }
+    }
+    let mut far = String::new();
+    diff::write_hunks(&mut far, long.as_bytes(), changed.as_bytes(), &[hunk(2, 1, 2, 1), hunk(20, 1, 20, 0)]);
+    assert!(far.starts_with("@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n@@ -17,7 +17,6 @@\n 17\n"));
     assert_eq!(diff::hunk_range(0, 0), "0,0");
     assert_eq!(diff::hunk_range(4, 1), "5");
     // A new file: no old lines.
