@@ -103,7 +103,7 @@ fn split_class(lo: &[u32], hi: &[u32]) -> Vec<(u32, u32)>
 
 /// `\w`: regex-syntax's `PERL_WORD` (`specs.perl_word`), which with Unicode 16 is
 /// Alphabetic, the marks (M), Nd, Pc and the join controls U+200C and U+200D. Its ranges
-/// are already sorted and apart, as a `ClassSet` keeps them.
+/// are already as a `ClassSet` keeps them: sorted (proved) and not touching (tested).
 #[total]
 pub fn perl_word() -> ClassSet
     ensures exact { result.ranges ≡ specs.perl_word }

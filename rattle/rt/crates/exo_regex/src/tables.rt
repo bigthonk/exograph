@@ -1,8 +1,9 @@
 //! Unicode data for the classes and the case folding of the engine.
 //!
 //! GENERATED, do not edit: written by the generator described in NOTES.md from the tables
-//! of regex-syntax 0.8.12 (Unicode 16.0.0), the version the Rust reference links. Every
-//! table is sorted by code point.
+//! of regex-syntax 0.8.12 (Unicode 16.0.0), the version the Rust reference links. The
+//! last two, `PERL_WORD_LO` and `PERL_WORD_HI`, are written by the script under "The word
+//! table" there. Every table is sorted by code point.
 
 /// The Unicode version of every table in this file.
 pub const UNICODE_VERSION: (u8, u8, u8) = (16, 0, 0);

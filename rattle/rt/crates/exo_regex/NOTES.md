@@ -16,7 +16,8 @@ The crate mixes the two dialects, as Rattle allows (`tests/dialect/README.md`). 
 confined callers (such as `exo_mcp_rt`) can call it. The parser, the lowering, the
 compiler and the matcher are plain Rattle with contracts, and everything they call is
 plain Rattle too: the class sets, the Unicode lookups, the syntax tree's helpers and the
-error constructors are `#[total]`, with no contract beyond that. Every function from
+error constructors are `#[total]`, with no contract beyond that but for the word
+characters (property 20). Every function from
 the text of a pattern to its matches is `#[total]`, `Regex::new` included. The error
 type is plain Rattle too, and its text (`Error::text`, what `Display` writes) is
 `#[total]`; the constant tables and `Debug` for the trees (`show.rt`) are plain Rattle
@@ -164,7 +165,8 @@ Changes from the twin's code, none of them visible from outside:
   spaces before a caret are pushed in one go where the twin loops, and the line and
   column counts are `saturating_add`s. `Error`, `ErrorInner` and `ErrorKind` derive
   `Drop`, and `kind`, `span` and `message` are `#[total]`. `tables.rt` is the twin's
-  generated `tables.rs` as it is, constant data that plain code reads.
+  generated `tables.rs` as it is, constant data that plain code reads, and
+  regex-syntax's `PERL_WORD` after it (see "The word table").
 - `search` is `search_counted` without the count: `search_counted` adds up the turns of
   every loop of the search (a `saturating_add` per turn), and `add_thread` returns its
   own turns for it. The matches are the same. `reset` now gives a list exactly one mark
@@ -588,12 +590,13 @@ Changes from the twin's code, none of them visible from outside:
    `specs.word_at`, which is `unicode_word` with Unicode on, `ascii_word`
    (`[0-9A-Za-z_]`) with Unicode off, and no at an end of the text. So `LookHolds` has
    one answer for each assertion and context, and `look_holds` gives it (`holds` and
-   `complete`): `\b` and `\B` never both hold. `unicode::perl_word`, the class `\w`,
-   ensures `exact`: its ranges are `specs.perl_word`. The parts:
+   `complete`): `\b` and `\B` never both hold, which follows but is not stated as a
+   lemma. `unicode::perl_word`, the class `\w`, ensures `exact`: its ranges are `specs.perl_word`. The parts:
    - **The table.** The code keeps it as two arrays of numbers, `PERL_WORD_LO` and
      `PERL_WORD_HI`, whose values the specs can name; `code-is-perl-word` checks by
      computation that they are `specs.perl_word`, and `perl-word-sorted` that its
-     ranges are in order and apart.
+     ranges are in order. That no two touch, as a `ClassSet` keeps its ranges, is
+     tested, not proved.
    - **The search.** `in_split_ranges` ensures of the two arrays what `in_ranges` does
      of a table of ranges (property 16): what it finds is there, and on a sorted table
      it finds every range that holds the character.
@@ -746,7 +749,8 @@ twin's on texts with letters, marks, digits, connectors and join controls beyond
 - **Word characters beyond ASCII.** They are pinned (property 20), and `look_holds`
   answers every assertion exactly. The search's completeness and its leftmost start
   (properties 18 and 19) still take the premise `specs.AsciiWords`, a pattern without
-  Unicode word assertions, which nothing needs any more; the next step (11c3) drops it.
+  Unicode word assertions. The pinned word characters should let it go; dropping it is
+  open (step 11c4).
   That `PERL_WORD` is what Unicode 16 says is not proved: it is regex-syntax's
   generated table, and the test compares it with the twin's `is_word`, computed from
   the general categories and Other_Alphabetic, at every character.
@@ -827,9 +831,9 @@ a series of pull requests, each after the previous one merges:
      theirs early, and then for all once the word characters beyond ASCII are pinned
      down (see "Word characters beyond ASCII"). In two parts: 11c1 (#273), the
      pieces (property 17); 11c2 (#292), the search loop and the `None` and `false`
-     clauses for patterns without Unicode word assertions (property 18). Then 11c3: the
-     word characters pinned (this one, property 20), and the premise dropped from
-     properties 18 and 19 (next).
+     clauses for patterns without Unicode word assertions (property 18). Then 11c3 (#315):
+     the word characters pinned (property 20). 11c4, dropping the premise from properties
+     18 and 19, is open.
    - 11d: the match found is the leftmost-first one. 11d1 (#307): it starts at the
      leftmost boundary a match starts at (property 19). 11d2: from there, it is the one
      the priority of the threads gives.
@@ -916,10 +920,10 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `tables` 1,378 (generated), `compile` 878, `equal` 727, `vm` 630, `hir` 597, `lib` 523, `error` 435, `ast` 391, `class` 348, `unicode` 245, `show` 146, `utf8` 117, `ranges` 113, `word` 72, `raise` 31 | 8,207 |
+| plain Rattle: `parse` 1,576, `tables` 1,379 (generated), `compile` 878, `equal` 727, `vm` 630, `hir` 597, `lib` 523, `error` 435, `ast` 391, `class` 348, `unicode` 245, `show` 146, `utf8` 117, `ranges` 113, `word` 72, `raise` 31 | 8,208 |
 | dialect code: the tests, the twin's 3,535 (1,723 generated, 296 added), `differential.rt` 824 and `words.rt` 81 | 4,440 |
-| specs (`specs/Lib.antt` 1,072, `specs/Words.antt` 228, mostly the table) | 1,300 |
-| proofs (`proofs/Checker.antt` 928, `proofs/Searched.antt` 816, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Lib.antt` 650, `proofs/Invariants.antt` 619, `proofs/Covers.antt` 508, `proofs/First.antt` 426, `proofs/Words.antt` 315, `proofs/Complete.antt` 313, `proofs/Match.antt` 239, `proofs/Sorted.antt` 206, `proofs/Compile.antt` 164, `proofs/Order.antt` 163, `proofs/Search.antt` 152, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 7,215 |
+| specs (`specs/Lib.antt` 1,072, `specs/Words.antt` 231, mostly the table) | 1,303 |
+| proofs (`proofs/Checker.antt` 928, `proofs/Searched.antt` 816, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Lib.antt` 650, `proofs/Invariants.antt` 619, `proofs/Covers.antt` 508, `proofs/First.antt` 426, `proofs/Words.antt` 315, `proofs/Complete.antt` 313, `proofs/Match.antt` 231, `proofs/Sorted.antt` 206, `proofs/Compile.antt` 164, `proofs/Order.antt` 163, `proofs/Search.antt` 152, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 7,207 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 90 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run

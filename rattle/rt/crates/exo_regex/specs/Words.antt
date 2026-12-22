@@ -1,10 +1,13 @@
 -- The word characters with Unicode on: what `\w` stands for, and what `\b`, `\B` and
 -- the other word assertions take a neighbour to be. The table is regex-syntax 0.8.12's
 -- `PERL_WORD` (`ucd-generate perl-word ucd-16.0.0`: Alphabetic, the marks, Nd, Pc and
--- the two join controls), the data the twin's tables come from, as inclusive ranges of
--- code points, written out by the script in NOTES.md ("The word table"). The code's
--- table (`tables::PERL_WORD_LO` and `PERL_WORD_HI`) is checked to be it by computation
--- (`code-is-perl-word`), and so is that the ranges are sorted (`perl-word-sorted`).
+-- the two join controls), as inclusive ranges of code points, written out by the script
+-- in NOTES.md ("The word table"). It is of the same release and Unicode version as the
+-- twin's tables, which come from others (the general categories and Other_Alphabetic), so
+-- the tests' comparison with the twin is a check of it. The code's table
+-- (`tables::PERL_WORD_LO` and `PERL_WORD_HI`) is checked to be it by computation
+-- (`code-is-perl-word`), and so is that the ranges are sorted
+-- (`perl-word-sorted`).
 
 from RattleGenerated.Prelude use Bool, List, [], false, true, ℕ, refl, ◌∷◌, ◌≡◌
 from native.Bool use leb, ltb
