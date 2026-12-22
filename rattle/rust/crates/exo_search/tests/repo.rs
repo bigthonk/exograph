@@ -213,15 +213,21 @@ fn this_repository_at_head() {
         assert!(lower.contains("search") || lower.contains("index"), "{line:?}");
         assert!(hit.refs.is_none() || hit.symbol.is_some());
     }
-    // While the Rust reference is in the tree: its fold is found, defined and used.
+    // While the Rust reference is in the tree: its fold is found, defined and used, and
+    // only another definition of the same function (the port in `rattle/rust` copies it,
+    // and may be referred to more) can come before it.
     if by_path.contains_key("src/text/fold.rs") {
         let mut request = Request::new(pattern("fold_char", SearchMode::Literal, true));
         request.detailed = true;
         let answer = search(&mut opened.index, &mut opened.source, &request).unwrap();
-        let top = &answer.hits.as_ref().unwrap()[0];
-        assert_eq!((top.path.as_str(), top.symbol.as_deref(), top.score), ("src/text/fold.rs", Some("fold_char"), 1.0));
-        assert_eq!(top.signature.as_deref(), Some("pub fn fold_char(c: char) -> char"));
-        assert!(top.refs.unwrap_or(0) > 0 && top.tier.is_some());
+        let hits = answer.hits.as_ref().unwrap();
+        assert_eq!(hits[0].score, 1.0);
+        let at = hits.iter().position(|hit| hit.path == "src/text/fold.rs").unwrap();
+        for hit in &hits[..=at] {
+            assert_eq!(hit.symbol.as_deref(), Some("fold_char"), "{hit:?}");
+            assert_eq!(hit.signature.as_deref(), Some("pub fn fold_char(c: char) -> char"), "{hit:?}");
+            assert!(hit.refs.unwrap_or(0) > 0 && hit.tier.is_some(), "{hit:?}");
+        }
     }
 
     // Opened again, the index directory has nothing to take in.
