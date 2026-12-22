@@ -1124,7 +1124,15 @@ The mirror and the vault are written by the tests.
   with a file to come, one past it, 2,000,000 lines of work reached after eleven files,
   513 files and 501 symbols.
 - **`files_at_the_size_limit_are_the_twins`**: a file of 64 MiB and one a byte longer.
-- The twin's unit cases (`diff_work`'s are `exo_diff_rt`'s), and `dotted` and `octal` against `str::replace` and `{:o}`.
+- The twin's unit cases (`diff_work`'s are `exo_diff_rt`'s), and `dotted` and `octal`
+  against `str::replace` and `{:o}`.
+
+Seven planted bugs were each caught, then taken out: an outline that drops a symbol
+starting before the span, and `ref` recorded as `as_of`, which reorders `resolved`
+(`files_read_...`); hunks six lines apart not joined (`diffs_read_...`, `random_diffs_...`); a capped diff
+read to its end by `lines` and called whole, and a commit's lists not cut at 500
+(`diffs_past_the_caps_...`); anchors without drift listed (`notes_read_...`); and a line
+that cites a file twice listed twice (`files_read_...`, `anchors_read_...`).
 
 **Open.** The answers have no functional contract: that the text is the file's, that
 `loc` names what was served, and that the diff applies are tested against the twin, not
