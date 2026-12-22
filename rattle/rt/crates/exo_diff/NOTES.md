@@ -127,8 +127,8 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
     index `first`, `count`, `next` and the token lists directly. `populate` and `clear`
     no longer return a `Result`. The `b_past`/`a_past` `checked_add`s are plain
     additions, proved in range by the region bounds. `fill_in` marks a range the caller
-    proved in bounds. The old `fill`, `elem`, `put` and `bump` stay for the passes
-    that still use them.
+    proved in bounds. The old `fill`, `elem`, `put` and `bump` stay for the Myers pass,
+    the only one that still uses them.
   - `raw_diff` scans the common ends with direct indexing and plain subtraction.
     `whole` requires its hunk to fit in `2^63` and adds plainly. `work` is
     `max_work - budget.left()`: `Budget::new` ensures `left ≡ steps` and `mark` ensures
@@ -146,6 +146,10 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
   behaviour and stay:
   - `Indents` carries a ghost field: its cache is as long as its line list. `of`
     indexes both directly.
+  - `split_score` requires `at ≤ |tokens|`, and `range_score` requires both of its
+    edges within `tokens`, so the scan above the split indexes `tokens` directly.
+    `indents_are_gits` in `tests.rt` asserts the length of the list it builds, which
+    gives its calls that bound.
   - `split_score` ensures its indent lies in `-255 ..= 255` and its penalty in
     `-2000 ..= 2000`, and `range_score` ensures twice that. The bounds are deliberately
     loose: the indent is in `-1 ..= 200` and the penalty about `-1108 ..= 46`. `is_improvement` requires
@@ -157,6 +161,27 @@ bazel run   //rt/crates/exo_diff:exo_diff_rt.dev
     `find_hunk_start` index the marks and tokens directly and move the cursors plainly.
     The cursors stay inside their sides: `post_paired`, part of the `specs.post_weak`
     and `specs.post_strong` they require and keep.
+- Interning, the ordered map and the blame heap index and add plainly too:
+  - `intern_hashed` and `intern_sorted` require fewer than `i32::MAX` lines, which
+    `intern` checks before it calls them, as the twin does. `intern_sorted` returns its tokens, not an
+    `Option`. `same_line` requires both indexes inside `all`.
+  - `intern_hashed`'s probe loop keeps the table `capacity` long with
+    `mask + 1 ≡ capacity`, and every slot at most the number of lines hashed so far
+    (`specs.slots_below`). A slot then names an earlier line, so `hashes[first]` and
+    `all[first]` are in bounds, and the token counter stays below the line count. The
+    twin's own `checked_mul` on the capacity and its probe limit stay.
+  - `intern_sorted` sorts a permutation of `0..|all|` (the sort ensures `moves`), so
+    every entry of `order` is a line index (`specs.toks_below`). `first`, `tokens` and
+    the token counter are then indexed and counted plainly.
+  - `OrdMap::get` keeps `lo ≤ hi ≤ |run|` in its binary search, and `merge` reads `a`
+    and `b` below their lengths. Both are the twin's code, apart from the capacity
+    noted under "Differences".
+  - The blame `Heap`'s `sift_up` requires `pos < |data|` and `sift_down_to_bottom`
+    requires a non-empty heap. The sift loops keep the position inside `data`, and
+    `sift_down_to_bottom` keeps `child ≡ 2 * pos + 1`. The heap is the twin's code.
+  `the_table_and_the_sort_give_the_same_tokens` and
+  `a_flooded_table_gives_way_to_the_sort` in `tests.rt` assert their line counts, which
+  gives their calls the line bound.
 - `diff_lines_limited` ensures `result.work ≤ limits.max_work`. That bound holds
   because `raw_diff` computes `work` as `max_work` less what is left in the budget,
   whatever the passes spent. It is not a proof of the algorithm's cost; the loop
@@ -251,18 +276,22 @@ tests, the results match the twin.
   arithmetic on sizes uses `checked_*` or `saturating_*`. The twin uses the same saturating forms in
   several places, and plain arithmetic elsewhere. Where the twin would overflow, this
   crate stops or saturates.
-- `intern_sorted` and several index paths return `None` instead of panicking when an
-  index does not fit.
+- `intern_sorted`'s sort comparator reads the two lines with `get`, falling back to
+  comparing the indexes. The comparator only sees entries of `order`, which are all line
+  indexes, but a closure passed to the sort cannot carry that fact, so the fallback
+  stays. It is never taken.
+- `intern_sorted` starts `first[i]` at `i` where the twin starts it at 0, and numbers a
+  line afresh when `first[i] ≥ i` where the twin asks `first[i] == i`. The sort puts the
+  first of equal lines first, so `first[i] ≤ i` and the two tests agree, but the sort
+  ensures only a permutation, not the order. Every `first[i]` is overwritten by the
+  leader loop.
+- `merge` in `ordmap.rt` sizes its output with `a.len().saturating_add(b.len())`; the
+  twin adds plainly. The lengths are bounded by memory unless `(K, V)` takes no space,
+  so the sum cannot be proved below `usize::MAX` for every key type. The capacity is
+  only a hint and the result is the same.
 - `line_counts` adds with `saturating_add`; the twin adds plainly. The sum is over the
   caller's slice, which can hold enough hunks to pass `u64::MAX`, so this difference is
   reachable and stays.
-- `split_score`'s scan above the split stops when it would read past the end of
-  `tokens`, which happens only when `at` is past the end; the twin panics there. A
-  precondition `at ≤ |tokens|` would replace the check, but the twin test
-  `indents_are_gits` calls `split_score` on a list it builds in a loop, and a test's
-  loop cannot carry an invariant (the invariant file is read by every build, and test
-  functions exist only in test builds). The test's calls stay inside `tokens`, but that
-  cannot be proved there, so the check stays.
 - `Post::run` counts its slides down with `saturating_add` for a `prove!`; the twin has
   no such counter.
 - `Myers::run` marks the kept lines by their place among the kept lines, in two arrays
@@ -282,8 +311,8 @@ tests, the results match the twin.
   The loop checks in `process_changes`, `hunks_of`, `Post::run`, `Post::next_hunk` and
   Myers `step`, `checked_diff`'s reconstruction fallback, and `histogram::diff`'s
   stretch check were all proved unreachable and removed (see "Proved"), as were the
-  histogram, `raw_diff`, line hunk, `diff_work`, `map_line`, `intern_fits` and
-  post-processing fallbacks.
+  histogram, `raw_diff`, line hunk, `diff_work`, `map_line`, `intern_fits`,
+  post-processing, interning, `OrdMap` and blame heap fallbacks.
   The other `checked_*` and index fallbacks listed above remain, and are not proved
   unreachable.
 
@@ -334,7 +363,7 @@ differential tests are what checks them:
 
 ## Size
 
-About 3952 lines of code, 1677 lines of tests, 522 lines of specs, and 9868 lines of
+About 3825 lines of code, 1680 lines of tests, 526 lines of specs, and 9994 lines of
 proofs. The latest proved build and test run of `exo_diff_rt` and `exo_history_rt`
-exited 0 in 69s.
+exited 0 in 95s.
 The test target exited 0 with 30 tests passed.

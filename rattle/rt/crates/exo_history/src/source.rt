@@ -223,6 +223,26 @@ pub fn first_parent_chain(source: &Source, head: &Oid, stop: Option<&Oid>) -> Re
     Ok((commits, false))
 }
 
+/// The commits `tip` reaches and `hidden` does not, as a flag per position of the source
+/// (the twin's `reachable`, which returns them as a set). A hidden commit the source does
+/// not hold hides nothing. `not_found` when `tip` is not in the source.
+pub fn reachable(source: &Source, tip: &Oid, hidden: Option<&Oid>) -> Result<Vec<bool>> {
+    let mut wanted = ancestors(source, tip)?;
+    if let Some(hidden) = hidden {
+        if source.has_commit(hidden) {
+            let hide = ancestors(source, hidden)?;
+            'hide: for i in 0..hide.len() {
+                if hide[i] {
+                    if i < wanted.len() {
+                        wanted[i] = false;
+                    }
+                }
+            }
+        }
+    }
+    Ok(wanted)
+}
+
 /// A flag per position of the source: `tip` reaches it, itself included. `not_found`
 /// when `tip` is not in the source.
 pub fn ancestors(source: &Source, tip: &Oid) -> Result<Vec<bool>> {

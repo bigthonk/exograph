@@ -17,7 +17,7 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 
 | This crate | The twin | What |
 | --- | --- | --- |
-| `source.rt`: `Source`, `SourceCommit`, `first_parent_chain`, `ancestors`, `Error` (`invalid`, `code`, `message`) | `source.rs` | The commits a walk reads, and the two walks over them |
+| `source.rt`: `Source`, `SourceCommit`, `first_parent_chain`, `ancestors`, `reachable`, `Error` (`invalid`, `code`, `message`) | `source.rs` | The commits a walk reads, the two walks over them, and what one tip reaches past another |
 | `repository.rt`: `Repository`, `GitRepository`, `Person`, `CommitInfo` (`subject`, `body`), `subject_of`, `body_of`, `Change`, `FileRef`, `changes_of_commit`, `SMALL_FILE_MAX_BYTES`, `small_file`, `load_mailmap`, `load_codeowners`, `map_err` | `source.rs` (the trait), `gitsource.rs` (`RepoSource`) | What the queries read from git beyond the graph, as a trait, and its implementation over `exo_git_rt` |
 | `ingest.rt`: `build`, `extend`, `RefStats` | `ingest.rs` | Numbering: the chain, the commits each chain commit brings in, `by_oid` |
 | `graph.rt`: `Graph`, `CommitRow` | `model.rs` (`Index`) | The commit rows: id, parents, committer time; the chain; `by_oid` |
@@ -34,7 +34,7 @@ Rattle (`.rt`) with contracts, AnTT specs and proofs. Its crate and Bazel target
 | `text.rt`: `lines` | `str::lines` | Lines as the twin's parsers split them |
 | `model.rt`: `PARSER_SET`, `AI_NOTES_REF`, `DEFAULT_MAX_TEXT_BYTES`, `Strings` (`len`, `is_empty`, `get`, `push`, and `find`), `People`, `ChangeStatus`, `ChangeRow`, `SymKey`, `Touch` (`letter`, `code`, `from_code`), `TouchRow`, `ContribRow`, `AttrRow`, `NoteRows`, `Index` (`new`, `head`, `commit_seq`, `parents_of`, `changes_of`, `change_at`, `touches_of`, `trailers_of`, `note_contribs_of`, `attrs_of`, `symkey`, `cmp_symkeys`) | `model.rs` | The index's rows, the string pool and the lookups by commit |
 | `codec.rt`: `FORMAT_VERSION`, `CodecError` (`message`), `encode`, `decode`, `fnv1a` | `codec.rs` (with `exo_text::run::fnv1a`) | The index as bytes, the same bytes as the twin's, and every check of `decode` |
-| `postings.rt`: `RUN_KIND`, `path_key`, `symbol_key`, `run_from` (as `Postings`) | `postings.rs` | The commits of a path or a symbol as sorted-run postings |
+| `postings.rt`: `RUN_KIND`, `path_key`, `symbol_key`, `run_from` (as `Postings`), `run_data`, `encoded_len` | `postings.rs` (with `exo_text::run::encode_run`) | The commits of a path or a symbol as sorted-run postings |
 | `delta.rt`: `SymbolSpan`, `Extractor`, `NoSymbols`, `SyntaxExtractor`, `Opaque`, `Content`, `Contents` (`new`, `sides`, `text`, `delta`), `MAX_DIFF_BYTES`, `Delta` (`none`), `is_binary`, `line_hunks`, `symbol_touches` | `delta.rs` | One changed path's two contents, line counts and touched symbols, with `exo_diff_rt`'s line diff |
 | `query.rt`: `CHURN_DAYS`, `DETAIL_MAX_FILES`, `DETAIL_MAX_SYMBOLS`, `SymbolLookup`, `View`, `AuthorFilter`, `HistoryQuery`, `FileChange`, `SymbolTouch`, `Contrib`, `Commit`, `Signals`, `ActivityGroup`, `ActivityTally`, `Churn`, `ResolvedAs`, `Resolved`, `WhenBound`, `resolve_when`, `range_of`, `range_of_log`, `walk_source`, `walk_of`, `PathSpec`, `changes_matching`, `author_filter_unsupported`, `person_key`, `Filter` (`build`, `kind_of`, `has_signal`, `accepts_symbol`, `accepts_author`, `accepts_scope`, `accepts`, `accepts_scope_any_parent`, `accepts_any_parent`, `person`), `bound_detail`, `without_detail`, `to_commit`, `commit`, `log`, `signals`, `activity_tallies`, `activity`, `churn`, `owners`, `author_keys` | `query.rs` | The queries: a `When` resolved, the filters of a `history` call, and the answers built from index rows |
 | `rows.rt`: `RefStats`, `build`, `extend`, `refresh_notes` | `ingest.rs` | The whole index from a `Repository` and an `Extractor`: the graph (by `ingest.rt`), then each new commit's people, changes, symbol touches, trailer rows, the sorted symbol keys and the note rows |
@@ -53,16 +53,18 @@ with `GitRepository`, `delta.rs` with `NoSymbols`, and the queries of `query.rs`
 `exo_diff_rt`'s line diff, `//rt/crates/exo_diff:exo_diff_rt`) (PR #169), the rest of
 `ingest.rs` (`rows.rt`: `build`, `extend` and `refresh_notes` fill every row of the
 index, with `NoSymbols` or any `Extractor`; PR #215), the diffing functions made total
-once `exo_diff_rt` was (PR #226), `blame.rs` and `pickaxe.rs` (PR #276), and in this
-PR the twin's `SyntaxExtractor`: the language of a path (or of a `#!` line) from
+once `exo_diff_rt` was (PR #226), `blame.rs` and `pickaxe.rs` (PR #276), and the
+twin's `SyntaxExtractor` (PR #296): the language of a path (or of a `#!` line) from
 `exo_code_rt::detect_lang` (`//rt/crates/exo_code:exo_code_rt`) and the definitions
 from `exo_syntax_rt::extract` (`//rt/crates/exo_syntax:exo_syntax_rt`, all eleven
 languages since its PR #186), where the twin reads the Rust `exo_code` and
-`exo_syntax`. Until this PR the ingest here was tested with the twin's extractor
-wrapped as an `Extractor` (decided with the coordinator, issue #10). With it the port
-is complete: every public function of the twin has a counterpart here but
-`source::reachable` (which nothing in the twin calls) and `postings::encoded_len`, and
-every public type but `RepoSource` (here `GitRepository`). Its `testkit` (the
+`exo_syntax`. Until then the ingest here was tested with the twin's extractor
+wrapped as an `Extractor` (decided with the coordinator, issue #10). The last two
+public functions, `source::reachable` (which nothing in the twin calls) and
+`postings::encoded_len` (on `exo_text_rt::run::encode_run`,
+`//rt/crates/exo_text:exo_text_rt`), followed in their own PR. Every public function of
+the twin now has a counterpart here, and every public type but `RepoSource` (here
+`GitRepository`). Its `testkit` (the
 in-memory `MemRepo`) has none either: the tests here use the twin's. The twin's
 `ingest::build` and `extend` are `rows::build` and `extend` here; `ingest.rt` keeps
 the commit graph's numbering, which they call.
@@ -263,8 +265,8 @@ With a contract it also proves:
 ## Not proved
 
 - **The walks' results have no functional spec.** Which commits `ensure` numbers in
-  which order, what `Walk::next` yields for a range, and what `first_parent_chain` and
-  `ancestors` return are not tied to a spec; they are proved to end and to be safe, and
+  which order, what `Walk::next` yields for a range, and what `first_parent_chain`,
+  `ancestors` and `reachable` return are not tied to a spec; they are proved to end and to be safe, and
   the differential tests check them against the twin (see Tests). A spec of
   reachability in AnTT (the least set closed under parents) and of the numbering would
   be the next step; the walks' invariants would then say "the flags are what the
@@ -405,8 +407,11 @@ except where a point below names an input on which they differ.
   of a trait method is, which is how the queries call a `Repository`).
   `change_at` returns the row by value (rows are `Copy`).
 - **Postings** are returned as `Postings { ids, entries }`, the parts of the twin's
-  `exo_text::run::RunData` (its `kind` is `RUN_KIND`, `removed` is empty), so that this
-  crate does not depend on `exo_text`; `encoded_len` is not ported.
+  `exo_text::run::RunData` (its `kind` is `RUN_KIND`, `removed` is empty); `run_data`
+  makes them an `exo_text_rt::run::RunData`, which `encoded_len` takes as the twin's
+  takes its `RunData`.
+- **`reachable`** returns a flag per position of the source, as `ancestors` does here,
+  where the twin returns a `HashSet<Oid>`; the same commits are flagged.
 - **Notes**: the twin keeps a `HashMap` from (path, first line) to the entry kept, and
   `HashMap`s naming each path and contributor once. Here the paths and contributors are
   lists with a second list of their positions in sorted order, searched by halving, and
@@ -527,7 +532,8 @@ except where a point below names an input on which they differ.
   `//rust/crates/exo_history` (`test_deps`), the twin reading it with `TwinSource`, an
   implementation of its `Source` trait. For each history, from every id (every commit,
   every parent, and two ids that are nowhere): `first_parent_chain` with three stops
-  and `ancestors`; then `build`, comparing every row, parent, the chain, `by_oid`,
+  and `ancestors`, and `reachable` hiding nothing and hiding each id in turn (commits,
+  parents the source lacks, ids nowhere); then `build`, comparing every row, parent, the chain, `by_oid`,
   `chain_ord`, `by_time`, `ord_of`, `commit_seq`, `parents_of` and `reached` from every
   number, and errors by code and message; then the walks of 27 ranges (3 fixed, 24
   random `since`/`until`/`after`/`at`/`first_parent`/`merges`) and every commit as an
@@ -551,7 +557,10 @@ except where a point below names an input on which they differ.
     both ways).
 
 Planting a bug in the walk (`> 1` parents for a merge made `> 2`) failed 8 of the 17
-tests of the first version, 4 of them differential.
+tests of the first version, 4 of them differential. In `reachable`, a hidden commit the source does not
+hold looked up anyway, and the hidden commits not taken out, each failed all four
+differential history tests; an `encoded_len` of 1 for a run the writer refuses, and a
+`run_data` of another kind, each failed `run_postings_match_the_twin`.
 
 - `src/tests_text.rt` (30): the twin's unit tests of `when.rs`, `glob.rs`,
   `contrib.rs`, `trailers.rs`, `mailmap.rs` and `owners.rs`, ported, plus the ends of
@@ -611,7 +620,9 @@ Planting a bug in `?` of a `CODEOWNERS` pattern, and dropping the `//` test of
   string pools, a repeat named before a broken offset). Also the empty index's bytes,
   ids of two lengths (`Unencodable`), the message of every `CodecError` variant against
   the twin's `Display`, the twin's `strings_are_named_by_position`, the time casts at the ends of
-  `i64`, `run_from` from six starting commits of every index, with the keys, and every
+  `i64`, `run_from` from six starting commits of every index, with the keys and
+  `encoded_len` (never 0 for a run of an index), `encoded_len` of four runs the writer
+  refuses (0 on both sides), and every
   index with its ids widened to SHA-256 (encoded here, decoded and encoded back by the
   twin to the same bytes, then 200 resealed damages each).
 
@@ -910,7 +921,7 @@ expressions (the same test).
   (`MAX_NAME_BYTES` is 200) in nested modules, a byte that is not UTF-8 and a BOM:
   over 30 give symbols and over 15 none (refused, or blank), alike.
   The ingest tests of `differential_rows.rt` build with this extractor on this side
-  and the twin's on the other (they used the twin's on both until this PR), so the
+  and the twin's on the other (they used the twin's on both until PR #296), so the
   symbol keys and touches of over 300 indexes are compared too.
 
 Each of these bugs, planted alone in `SyntaxExtractor`, was caught: another tag (by the
@@ -978,18 +989,18 @@ and six ingest tests); after review, the symbols past the 45,000th dropped
 
 | Part | Files | Lines | Without blanks and comments |
 | --- | --- | ---: | ---: |
-| Code | `src/` (26 files, tests aside) | 9,536 | 7,671 |
+| Code | `src/` (26 files, tests aside) | 9,572 | 7,697 |
 | Specs | `specs/*.antt` | 177 | 112 |
 | Proofs | `proofs/*.antt` | 1,100 | 905 |
-| Tests | `src/tests*.rt`, `src/differential*.rt` | 6,676 | 5,884 |
+| Tests | `src/tests*.rt`, `src/differential*.rt` | 6,717 | 5,921 |
 
 The crate is past the thousand lines `CONVENTIONS.md` asks for. The clean split is
 along the twin's modules: the text parsers (`when`, `glob`, `contrib`, `trailers`,
 `mailmap`, `owners`, `text`) need nothing from the commit graph and can be their own
 crate, `exo_history_text_rt`, which this crate (the ingest and the queries read them)
 would then depend on. Of these, the text parsers are 1,994 lines of code, 76 of specs, 264 of proofs (nearly
-all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,705
-lines of code, 19 of specs, 66 of proofs and 761 of tests; they read the commit graph's
+all loop invariants) and 1,198 of tests. The rows, the codec and the postings are 1,721
+lines of code, 19 of specs, 66 of proofs and 780 of tests; they read the commit graph's
 rows, so they stay in this crate. The notes are 640 lines of code, 10 of specs, 65 of
 proofs and 375 of tests. The `Repository` trait, the deltas and the queries
 (`repository.rt`, `delta.rt`, `query.rt`) are 2,434 lines of code, 92 of proofs (loop

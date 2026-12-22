@@ -3805,44 +3805,6 @@ appends_length R old originals new (clones, are, whole) =
 
 -- `intern` keeps one token per line: `before` and `after` together hold as many tokens
 -- as both contents have lines.
-pub lines-intern-returns-clause-sized {𝓁} : lines-intern-returns-clause-sized-goal {𝓁}
-lines-intern-returns-clause-sized known input is =
-    let old_n : length known.split_lines-old_lines.result ≡ length (split_lines known.args.old.now) =
-      sym (length_lines_now known.split_lines-old_lines.result)
-        ∙ ap length known.split_lines-old_lines.ensures.value in
-    let new_n : length known.split_lines-new_lines.result ≡ length (split_lines known.args.new.now) =
-      sym (length_lines_now known.split_lines-new_lines.result)
-        ∙ ap length known.split_lines-new_lines.ensures.value in
-    let all_n : length known.borrow-extend_from_slice.new
-        ≡ length known.split_lines-old_lines.result + length known.split_lines-new_lines.result =
-      appends_length _ known.split_lines-old_lines.result known.deref.result.now
-          known.borrow-extend_from_slice.new known.extend_from_slice.ensures.value
-        ∙ ap (length known.split_lines-old_lines.result +◌) (ap length known.deref.ensures.value) in
-    let tokens_n : length known.match-intern_hashed.tokens ≡ length known.borrow-extend_from_slice.new =
-      elim known.match-intern_hashed.branch [
-      | inl way ↦
-          ap length way.tokens-is
-            ∙ known.intern_hashed.ensures.sized way.in-Some.field-0 way.in-Some.is
-            ∙ ap length known.deref-2.ensures.value
-      | inr way ↦
-          ap length way.tokens-is
-            ∙ way.intern_sorted.ensures.sized way.in-Some-intern_sorted.field-0 way.in-Some-intern_sorted.is
-            ∙ ap length way.deref-in-None.ensures.value
-      ] in
-    let split_n : length known.split_lines-old_lines.result ≡ known.len-split.result =
-      sym known.len-split.ensures.value in
-    let parts : length known.borrow-split_off.new + length known.split_off-after.result
-        ≡ length known.match-intern_hashed.tokens =
-      ap (◌+ length known.split_off-after.result) known.split_off-after.ensures.keeps
-        ∙ sym known.split_off-after.ensures.takes in
-    let built = some-injective _ input is in
-    subst (λ r. length r.before + length r.after
-        ≡ length (split_lines known.args.old.now) + length (split_lines known.args.new.now))
-      built
-      (parts ∙ tokens_n ∙ all_n
-        ∙ ap (◌+ length known.split_lines-new_lines.result) old_n
-        ∙ ap (length (split_lines known.args.old.now) +◌) new_n)
-
 -- One more common entry at the front of both token lists.
 pub prefix_step : (b a : List ℕ) (p x y : ℕ) →
     get_elem? b p ≡ Some x → get_elem? a p ≡ Some y → x ≡ y →
@@ -3914,3 +3876,41 @@ hunks-raw_diff-loop-suffix-preserved known =
         known.loop-suffix.invariant.2 in
     subst (λ q. (p + q ≤ length b) × (p + q ≤ length a) × (drop (length b - q) b ≡ drop (length a - q) a))
       (sym known.suffix.is) (lb, la, drops)
+
+pub lines-intern-returns-clause-sized {𝓁} : lines-intern-returns-clause-sized-goal {𝓁}
+lines-intern-returns-clause-sized known input is =
+    let old_n : length known.split_lines-old_lines.result ≡ length (split_lines known.args.old.now) =
+      sym (length_lines_now known.split_lines-old_lines.result)
+        ∙ ap length known.split_lines-old_lines.ensures.value in
+    let new_n : length known.split_lines-new_lines.result ≡ length (split_lines known.args.new.now) =
+      sym (length_lines_now known.split_lines-new_lines.result)
+        ∙ ap length known.split_lines-new_lines.ensures.value in
+    let all_n : length known.borrow-extend_from_slice.new
+        ≡ length known.split_lines-old_lines.result + length known.split_lines-new_lines.result =
+      appends_length _ known.split_lines-old_lines.result known.deref.result.now
+          known.borrow-extend_from_slice.new known.extend_from_slice.ensures.value
+        ∙ ap (length known.split_lines-old_lines.result +◌) (ap length known.deref.ensures.value) in
+    let tokens_n : length known.match-intern_hashed.tokens ≡ length known.borrow-extend_from_slice.new =
+      elim known.match-intern_hashed.branch [
+      | inl way ↦
+          ap length way.tokens-is
+            ∙ known.intern_hashed.ensures.sized way.in-Some.field-0 way.in-Some.is
+            ∙ ap length known.deref-2.ensures.value
+      | inr way ↦
+          ap length way.tokens-is
+            ∙ way.intern_sorted-tokens.ensures.sized
+            ∙ ap length way.deref-in-None.ensures.value
+      ] in
+    let split_n : length known.split_lines-old_lines.result ≡ known.len-split.result =
+      sym known.len-split.ensures.value in
+    let parts : length known.borrow-split_off.new + length known.split_off-after.result
+        ≡ length known.match-intern_hashed.tokens =
+      ap (◌+ length known.split_off-after.result) known.split_off-after.ensures.keeps
+        ∙ sym known.split_off-after.ensures.takes in
+    let built = some-injective _ input is in
+    subst (λ r. length r.before + length r.after
+        ≡ length (split_lines known.args.old.now) + length (split_lines known.args.new.now))
+      built
+      (parts ∙ tokens_n ∙ all_n
+        ∙ ap (◌+ length known.split_lines-new_lines.result) old_n
+        ∙ ap (length (split_lines known.args.old.now) +◌) new_n)

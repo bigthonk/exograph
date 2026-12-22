@@ -5,8 +5,6 @@
 //! Equal lines get equal tokens, numbered from 0 in order of first appearance, the old
 //! content first.
 
-use crate::budget::{elem, put};
-
 /// The lines of `data`, each with its `\n` when it has one. Empty content has none.
 pub fn split_lines(data: &[u8]) -> Vec<&[u8]>
     ensures { specs.lines_now result ≡ specs.split_lines data.now }
@@ -73,10 +71,7 @@ pub fn intern<'a>(old: &'a [u8], new: &'a [u8]) -> Option<Interned<'a>>
     let max_probes = all.len().saturating_mul(PROBES_PER_LINE).saturating_add(64);
     let tokens = match intern_hashed(&all, max_probes) {
         Some(tokens) => tokens,
-        None => match intern_sorted(&all) {
-            Some(tokens) => tokens,
-            None => return None,
-        },
+        None => intern_sorted(&all),
     };
     let mut lines: Vec<&'a [u8]> = Vec::new();
     for i in 0..all.len() {
@@ -106,16 +101,14 @@ fn hash_line(line: &[u8]) -> u64 {
     h ^ (h >> 29)
 }
 
-/// Whether lines `i` and `j` of `all` are the same bytes. `None` when either is outside `all`.
-fn same_line(all: &[&[u8]], i: usize, j: usize) -> Option<bool>
+/// Whether lines `i` and `j` of `all` are the same bytes.
+fn same_line(all: &[&[u8]], i: usize, j: usize) -> bool
+    requires { (i < length all.now) × (j < length all.now) }
     ensures same {
-        result ≡ Some true → specs.line_at (specs.lines_now all.now) i ≡ specs.line_at (specs.lines_now all.now) j
+        result ≡ true → specs.line_at (specs.lines_now all.now) i ≡ specs.line_at (specs.lines_now all.now) j
     }
 {
-    match (all.get(i), all.get(j)) {
-        (Some(left), Some(right)) => Some(left == right),
-        _ => None,
-    }
+    all[i] == all[j]
 }
 
 /// Tokens by an open-addressing table with linear probing. The table never grows: it is
@@ -123,6 +116,7 @@ fn same_line(all: &[&[u8]], i: usize, j: usize) -> Option<bool>
 /// tried in all, which at [`PROBES_PER_LINE`] a line only lines built to collide can
 /// cause; the caller then sorts instead, so the time stays bounded.
 pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>>
+    requires { length all.now < 2147483647 }
     ensures sized { (tokens : List ℕ) → result ≡ Some tokens → length tokens ≡ length all.now }
     ensures sound {
         (tokens : List ℕ) → result ≡ Some tokens → specs.tokens_sound (specs.lines_now all.now) tokens
@@ -133,7 +127,7 @@ pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>
     while capacity < all.len().saturating_mul(2) {
         capacity = capacity.checked_mul(2)?;
     }
-    let mask = capacity.saturating_sub(1);
+    let mask = capacity - 1;
     // A slot holds the index in `all` of a token's first line, plus one; 0 is empty.
     let mut slots: Vec<u32> = vec![0; capacity];
     let mut hashes: Vec<u64> = Vec::with_capacity(all.len());
@@ -141,11 +135,7 @@ pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>
     let mut next_token = 0u32;
     let mut probes_left = max_probes;
     for i in 0..all.len() {
-        let line = match all.get(i) {
-            Some(line) => *line,
-            None => return None,
-        };
-        let hash = hash_line(line);
+        let hash = hash_line(all[i]);
         hashes.push(hash);
         let mut slot = (hash as usize) & mask;
         loop {
@@ -153,68 +143,37 @@ pub(crate) fn intern_hashed(all: &[&[u8]], max_probes: usize) -> Option<Vec<u32>
                 return None;
             }
             probes_left -= 1;
-            let held = match elem(&slots, slot) {
-                Ok(held) => held,
-                Err(_) => return None,
-            };
+            let held = slots[slot];
             if held == 0 {
-                let stored = match u32::try_from(i) {
-                    Ok(n) => match n.checked_add(1) {
-                        Some(stored) => stored,
-                        None => return None,
-                    },
-                    Err(_) => return None,
-                };
-                if put(&mut slots, slot, stored).is_err() {
-                    return None;
-                }
+                slots[slot] = (i as u32) + 1;
                 tokens.push(next_token);
-                next_token = match next_token.checked_add(1) {
-                    Some(next) => next,
-                    None => return None,
-                };
+                next_token += 1;
                 break;
             }
-            let first = held.saturating_sub(1) as usize;
-            let same_hash = match elem(&hashes, first) {
-                Ok(seen) => seen == hash,
-                Err(_) => return None,
-            };
-            let same_line = match same_line(all, first, i) {
-                Some(same) => same,
-                None => return None,
-            };
-            if same_hash && same_line {
-                match elem(&tokens, first) {
-                    Ok(token) => tokens.push(token),
-                    Err(_) => return None,
-                }
+            let first = (held - 1) as usize;
+            if hashes[first] == hash && same_line(all, first, i) {
+                tokens.push(tokens[first]);
                 break;
             }
-            slot = slot.saturating_add(1) & mask;
+            slot = (slot + 1) & mask;
         }
     }
     Some(tokens)
 }
 
 /// The same tokens by sorting the lines: no hashing, `O(n log n)` comparisons.
-pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
-    ensures sized { (tokens : List ℕ) → result ≡ Some tokens → length tokens ≡ length all.now }
-    ensures sound {
-        (tokens : List ℕ) → result ≡ Some tokens → specs.tokens_sound (specs.lines_now all.now) tokens
-    }
-    ensures numbered { (tokens : List ℕ) → result ≡ Some tokens → specs.numbered tokens 0 ≡ true }
+pub(crate) fn intern_sorted(all: &[&[u8]]) -> Vec<u32>
+    requires { length all.now < 2147483647 }
+    ensures sized { length result ≡ length all.now }
+    ensures sound { specs.tokens_sound (specs.lines_now all.now) result }
+    ensures numbered { specs.numbered result 0 ≡ true }
 {
     let mut order: Vec<u32> = Vec::with_capacity(all.len());
     // `first[i]`: the first line equal to line `i`. Each line starts as its own.
     let mut first: Vec<u32> = Vec::with_capacity(all.len());
     for i in 0..all.len() {
-        let at = match u32::try_from(i) {
-            Ok(at) => at,
-            Err(_) => return None,
-        };
-        order.push(at);
-        first.push(at);
+        order.push(i as u32);
+        first.push(i as u32);
     }
     order.sort_unstable_by(|x, y| {
         let (i, j) = (*x as usize, *y as usize);
@@ -225,51 +184,29 @@ pub(crate) fn intern_sorted(all: &[&[u8]]) -> Option<Vec<u32>>
     });
     let mut leader = 0u32;
     for n in 0..order.len() {
-        let at = match elem(&order, n) {
-            Ok(at) => at,
-            Err(_) => return None,
-        };
+        let at = order[n];
         let i = at as usize;
         let changed = if n == 0 {
             true
         } else {
-            match same_line(all, i, leader as usize) {
-                Some(same) => !same,
-                None => return None,
-            }
+            !same_line(all, i, leader as usize)
         };
         if changed {
             leader = at;
         }
-        if put(&mut first, i, leader).is_err() {
-            return None;
-        }
+        first[i] = leader;
     }
     let mut tokens: Vec<u32> = vec![0; all.len()];
     let mut next_token = 0u32;
     for i in 0..all.len() {
-        let lead = match elem(&first, i) {
-            Ok(lead) => lead as usize,
-            Err(_) => return None,
-        };
+        let lead = first[i] as usize;
         // The sort puts the first of equal lines first, so `lead ≤ i`.
         if lead >= i {
-            if put(&mut tokens, i, next_token).is_err() {
-                return None;
-            }
-            next_token = match next_token.checked_add(1) {
-                Some(next) => next,
-                None => return None,
-            };
+            tokens[i] = next_token;
+            next_token += 1;
         } else {
-            let token = match elem(&tokens, lead) {
-                Ok(token) => token,
-                Err(_) => return None,
-            };
-            if put(&mut tokens, i, token).is_err() {
-                return None;
-            }
+            tokens[i] = tokens[lead];
         }
     }
-    Some(tokens)
+    tokens
 }

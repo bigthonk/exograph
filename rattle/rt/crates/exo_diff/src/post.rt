@@ -82,6 +82,7 @@ pub(crate) struct Score {
 
 /// git's `measure_split` and `score_add_split` for a split before `tokens[at]`.
 pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) -> Score
+    requires { at ≤ length tokens.now }
     ensures fits { specs.within_z result.indent 255 × specs.within_z result.penalty 2000 }
 {
     let mut leading_blanks = at.min(tokens.len());
@@ -93,12 +94,7 @@ pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) 
             prev_indent = 0;
             break;
         }
-        // Past the end of `tokens` only when `at` is: the twin would panic there.
-        let token = match tokens.get(at - 1 - i) {
-            Some(token) => *token,
-            None => break,
-        };
-        let level = indents.of(token);
+        let level = indents.of(tokens[at - 1 - i]);
         if level != BLANK {
             leading_blanks = i;
             prev_indent = level;
@@ -188,6 +184,7 @@ pub(crate) fn split_score(tokens: &[u32], at: usize, indents: &mut Indents<'_>) 
 
 /// The score of a run of changed lines occupying `start..end`: both of its edges.
 fn range_score(tokens: &[u32], start: usize, end: usize, indents: &mut Indents<'_>) -> Score
+    requires { (start ≤ length tokens.now) × (end ≤ length tokens.now) }
     ensures fits { specs.within_z result.indent 510 × specs.within_z result.penalty 4000 }
 {
     let top = split_score(tokens, start, indents);

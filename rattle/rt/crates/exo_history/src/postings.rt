@@ -5,9 +5,11 @@
 //! NUL, the qualified name, NUL, the kind (a NUL byte is in no git path and in no name).
 //! Commit numbers only grow and old commits never change, so every push is one new run
 //! that removes nothing. The twin returns an `exo_text::run::RunData`; this crate returns
-//! its parts, [`Postings`], which the caller hands to the run writer.
+//! its parts, [`Postings`], and [`run_data`] makes them the `exo_text_rt` run the run
+//! writer takes.
 
 use crate::model::Index;
+use exo_text_rt::run::{RunData, encode_run};
 
 /// `RunData::kind` of a history run: "HST1".
 pub const RUN_KIND: u32 = 0x4853_5431;
@@ -42,6 +44,20 @@ pub fn symbol_key(path: &str, qname: &str, kind: &str) -> Vec<u8> {
 pub struct Postings {
     pub ids: Vec<u64>,
     pub entries: Vec<(Vec<u8>, Vec<u64>)>,
+}
+
+/// The run of `postings`, as `exo_text_rt`'s run writer takes it: kind [`RUN_KIND`],
+/// nothing removed.
+pub fn run_data(postings: &Postings) -> RunData {
+    RunData { kind: RUN_KIND, removed: Vec::new(), ids: postings.ids.clone(), entries: postings.entries.clone() }
+}
+
+/// The size of a run as a file; 0 when it cannot be encoded.
+pub fn encoded_len(data: &RunData) -> usize {
+    match encode_run(data) {
+        Ok(bytes) => bytes.len(),
+        Err(_) => 0,
+    }
 }
 
 /// The run for the commits numbered `from` and up: one document per commit, posted under

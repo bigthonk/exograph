@@ -497,96 +497,56 @@ impl<K: Copy + Ord, V: Copy> Heap<K, V> {
 
     pub(crate) fn push(&mut self, key: K, value: V) {
         self.data.push((key, value));
-        self.sift_up(0, self.data.len().saturating_sub(1));
+        self.sift_up(0, self.data.len() - 1);
     }
 
     pub(crate) fn pop(&mut self) -> Option<(K, V)> {
         let mut item = self.data.pop()?;
         if !self.data.is_empty() {
-            match self.data.get_mut(0) {
-                Some(root) => std::mem::swap(&mut item, root),
-                None => return Some(item),
-            }
+            std::mem::swap(&mut item, &mut self.data[0]);
             self.sift_down_to_bottom();
         }
         Some(item)
     }
 
     /// Moves the element at `pos` up while it is greater than its parent.
-    fn sift_up(&mut self, start: usize, pos: usize) {
+    fn sift_up(&mut self, start: usize, pos: usize)
+        requires { pos < length self.old.data }
+    {
         let mut pos = pos;
-        let element = match self.data.get(pos) {
-            Some(element) => *element,
-            None => return,
-        };
+        let element = self.data[pos];
         while pos > start {
-            let parent = pos.saturating_sub(1) / 2;
-            let parent_key = match self.data.get(parent) {
-                Some(entry) => entry.0,
-                None => break,
-            };
-            if element.0 <= parent_key {
+            let parent = (pos - 1) / 2;
+            if element.0 <= self.data[parent].0 {
                 break;
             }
-            let parent_value = match self.data.get(parent) {
-                Some(entry) => *entry,
-                None => break,
-            };
-            if let Some(slot) = self.data.get_mut(pos) {
-                *slot = parent_value;
-            }
+            self.data[pos] = self.data[parent];
             pos = parent;
         }
-        if let Some(slot) = self.data.get_mut(pos) {
-            *slot = element;
-        }
+        self.data[pos] = element;
     }
 
     /// Moves the root to the bottom along the greater children, then back up.
-    fn sift_down_to_bottom(&mut self) {
+    fn sift_down_to_bottom(&mut self)
+        requires { 0 < length self.old.data }
+    {
         let end = self.data.len();
-        let element = match self.data.get(0) {
-            Some(element) => *element,
-            None => return,
-        };
+        let element = self.data[0];
         let mut pos = 0usize;
         let mut child = 1usize;
         while child <= end.saturating_sub(2) {
-            let left = match self.data.get(child) {
-                Some(entry) => entry.0,
-                None => break,
-            };
-            let right_at = child.saturating_add(1);
-            let right = match self.data.get(right_at) {
-                Some(entry) => entry.0,
-                None => break,
-            };
-            if left <= right {
-                child = right_at;
+            if self.data[child].0 <= self.data[child + 1].0 {
+                child += 1;
             }
-            let moved = match self.data.get(child) {
-                Some(entry) => *entry,
-                None => break,
-            };
-            if let Some(slot) = self.data.get_mut(pos) {
-                *slot = moved;
-            }
+            self.data[pos] = self.data[child];
             pos = child;
-            child = pos.saturating_mul(2).saturating_add(1);
+            child = 2 * pos + 1;
         }
-        if child == end.saturating_sub(1) {
-            let moved = match self.data.get(child) {
-                Some(entry) => *entry,
-                None => return,
-            };
-            if let Some(slot) = self.data.get_mut(pos) {
-                *slot = moved;
-            }
+        if child == end - 1 {
+            self.data[pos] = self.data[child];
             pos = child;
         }
-        if let Some(slot) = self.data.get_mut(pos) {
-            *slot = element;
-        }
+        self.data[pos] = element;
         self.sift_up(0, pos);
     }
 }
