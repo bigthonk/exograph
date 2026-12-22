@@ -1,11 +1,15 @@
 //! Where the index of a root lives on disk, and how a session opens it: a port of the
-//! twin's `store.rs` over the native crates, the read side only. The twin's `sync`
-//! writes the index, and keeps the indexer lease; a session only reads.
+//! twin's `store.rs` over the native crates, the read side only. `sync` and a
+//! server's indexer write the index, under the indexer lease ([`crate::indexing`]); a
+//! session only reads.
 //!
 //! ```text
 //! <root>/mirrors/<repo id>.git                  the bare repository (never written here)
 //! <root>/index/rattle-v1/
+//!     sync.lock                                 the file the indexer lease locks
 //!     repos/<repo id>/state                     the indexed heads and the counts `status` prints
+//!     repos/<repo id>/blobs                     the ids of the contents at the last sync
+//!     repos/<repo id>/remote                    what the remote was last seen at
 //!     repos/<repo id>/facts/                    exo_code's cache: one record per file content
 //!     repos/<repo id>/refs/<16 hex>/graph-<commit>     exo_graph::encode
 //!     repos/<repo id>/refs/<16 hex>/history-<commit>   exo_history::encode

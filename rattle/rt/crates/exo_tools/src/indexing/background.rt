@@ -4,8 +4,9 @@
 //! share: whether this process is the indexer now, and the request to stop. A port of
 //! the twin's `indexer::Background` and `indexer::start`.
 //!
-//! In the Rust dialect because it waits on a condition variable, which only the
-//! dialect's std has: the thread sleeps between ticks and a stop wakes it at once.
+//! In the Rust dialect because it waits on a condition variable with a time limit, which
+//! only the dialect's `Condvar` has: the thread sleeps between ticks and a stop wakes it
+//! at once.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -156,7 +157,7 @@ pub fn start(root_dir: &Path, config: &exo_config_rt::Config) -> Arc<Background>
         }
     };
     background.set_indexer(lease.is_some());
-    let mut indexer = Indexer::new(root_dir, own, lease, Fetcher::new());
+    let mut indexer = Indexer::new(root_dir, own, lease, Fetcher::new(), log_stderr);
     let shared = background.clone();
     let thread = std::thread::Builder::new()
         .name("exograph-indexer".to_string())

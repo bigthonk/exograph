@@ -10,11 +10,11 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::indexing::background::Background;
 use crate::indexing::files::{self, Lease};
-use crate::indexing::indexer::{Indexer, copy_config};
+use crate::indexing::indexer::{Indexer, copy_config, log_stderr};
 use crate::indexing::remote::{self, Lister, Listing};
 use crate::indexing::report::RepoSync;
 use crate::indexing::sync::{Fetcher, SyncOptions, sync};
@@ -901,7 +901,7 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     background.set_indexer(true);
     let lease = rt_lease(&f.dir);
     let fake = FakeRemote { answer: Ok(None), asked: Vec::new() };
-    let mut indexer = Indexer::new(&f.dir, copy_config(&f.rt_config).ok().unwrap(), lease, fake);
+    let mut indexer = Indexer::new(&f.dir, copy_config(&f.rt_config).ok().unwrap(), lease, fake, log_stderr);
 
     // The first tick syncs everything: the mirror and the vault are indexed, and the
     // repository without a mirror waits before it is tried again.
@@ -966,12 +966,159 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
     // A process that does not hold the lease is a reader and writes nothing.
     let reader_background = Background::new();
     let fake = FakeRemote { answer: Ok(None), asked: Vec::new() };
-    let mut reader = Indexer::new(&f.dir, copy_config(&f.rt_config).ok().unwrap(), None, fake);
+    let mut reader = Indexer::new(&f.dir, copy_config(&f.rt_config).ok().unwrap(), None, fake, log_stderr);
     std::fs::remove_dir_all(tiny_dir(&f)).unwrap();
     reader.tick(&reader_background);
     assert!(!reader_background.is_indexer());
     assert!(store::read_state(&f.dir, TINY).is_none());
     let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// What a scripted remote says next, for a lister that an indexer owns.
+static SCRIPT: Mutex<Result<Option<(Vec<(String, String)>, Option<String>)>, String>> = Mutex::new(Ok(None));
+static OUR_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static THEIR_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[unconfined]
+#[partial]
+fn log_ours(line: &str) {
+    OUR_LINES.lock().unwrap().push(line.to_string());
+}
+
+#[unconfined]
+#[partial]
+fn log_theirs(line: &str) {
+    THEIR_LINES.lock().unwrap().push(line.to_string());
+}
+
+/// A remote that answers as [`SCRIPT`] says, with a fetcher, so that a sync notes the
+/// URLs this build cannot fetch from.
+struct Scripted<F> {
+    fetcher: F,
+}
+
+impl Lister for Scripted<Fetcher> {
+    #[unconfined]
+    #[partial]
+    fn list(&mut self, url: &str, prefixes: &[&str]) -> Result<Option<Listing>, String> {
+        let mut fake = FakeRemote { answer: SCRIPT.lock().unwrap().clone(), asked: Vec::new() };
+        Lister::list(&mut fake, url, prefixes)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn fetcher(&mut self) -> Option<&mut Fetcher> {
+        Some(&mut self.fetcher)
+    }
+}
+
+impl exo_tools::remote::Lister for Scripted<exo_tools::sync::Fetcher> {
+    #[unconfined]
+    #[partial]
+    fn list(&mut self, url: &str, prefixes: &[&str]) -> Result<Option<exo_tools::remote::Listing>, String> {
+        let mut fake = FakeRemote { answer: SCRIPT.lock().unwrap().clone(), asked: Vec::new() };
+        exo_tools::remote::Lister::list(&mut fake, url, prefixes)
+    }
+
+    #[unconfined]
+    #[partial]
+    fn fetcher(&mut self) -> Option<&mut exo_tools::sync::Fetcher> {
+        Some(&mut self.fetcher)
+    }
+}
+
+/// The lines both indexers log over the same ticks: a first pass with a URL this build
+/// cannot fetch from (noted once), a head that moved, a remote that refuses, a vault that
+/// cannot be written, the index deleted (the lease lost and taken again), a repository
+/// without a mirror, and a lease that cannot be asked for. A poll is due every second
+/// and a tick comes after more, so whatever waits is due at every tick, however slow
+/// the machine is.
+#[unconfined]
+#[partial]
+#[test]
+fn the_indexer_logs_the_lines_the_twin_logs() {
+    let file = "indexer-lines.txt";
+    let mut roots = pair("lines");
+    for f in roots.iter_mut() {
+        let text = config_text(f).replace("https://example.test/acme/tiny.git", "../upstream/tiny.git");
+        let from = text.find("[[repo]]").unwrap();
+        let to = from + 8 + text[from + 8..].find("[[repo]]").unwrap();
+        // The repository without a mirror goes: its tries again would come at any tick.
+        set_config(f, &format!("{}[fetch]\npoll_seconds = 1\n\n{}", &text[..from], &text[to..]));
+    }
+    let background = Background::new();
+    let their_background = Arc::new(exo_tools::indexer::Background::default());
+    let mut ours = Indexer::new(
+        &roots[0].dir,
+        copy_config(&roots[0].rt_config).ok().unwrap(),
+        None,
+        Scripted { fetcher: Fetcher::new() },
+        log_ours,
+    );
+    let mut theirs = exo_tools::indexer::Indexer::new(
+        &roots[1].dir,
+        &roots[1].config,
+        their_background.clone(),
+        None,
+        Scripted { fetcher: exo_tools::sync::Fetcher::new() },
+        log_theirs,
+    );
+    let mut report = String::new();
+    for (step, sign) in [
+        "took the indexer lease; this process indexes now",
+        "indexed example.test/acme/tiny: 1 ref(s) moved, 1 new file content(s)",
+        "could not ask the remote of example.test/acme/tiny: git: refused",
+        "",
+        "could not index the vault: ",
+        "the lock file of the indexer lease is gone; giving the lease up and asking again",
+        "could not sync example.test/acme/tiny: repository example.test/acme/tiny has no mirror yet",
+        "could not ask for the indexer lease: create <root>/index/rattle-v1: ",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for f in roots.iter_mut() {
+            let index = store::index_dir(&f.dir);
+            match step {
+                1 => {
+                    let tree = f.git.tree(&[("README.md", false, f.git.blob(b"# tiny, again\n"))]);
+                    let next = f.git.commit(tree, &[f.main], ALEX, "Again");
+                    f.git.set_ref("refs/heads/main", &next);
+                }
+                2 => *SCRIPT.lock().unwrap() = Err("git: refused".to_string()),
+                3 => *SCRIPT.lock().unwrap() = Ok(None),
+                4 => {
+                    std::fs::remove_dir_all(index.join("vault")).unwrap();
+                    std::fs::write(index.join("vault"), b"no directory").unwrap();
+                }
+                5 => std::fs::remove_dir_all(f.dir.join("index")).unwrap(),
+                6 => std::fs::remove_dir_all(&f.git.dir).unwrap(),
+                7 => {
+                    std::fs::remove_dir_all(f.dir.join("index")).unwrap();
+                    std::fs::write(f.dir.join("index"), b"no directory").unwrap();
+                }
+                _ => {}
+            }
+        }
+        ours.tick(&background);
+        theirs.tick();
+        let mut a = std::mem::take(&mut *OUR_LINES.lock().unwrap()).join("\n");
+        let mut b = std::mem::take(&mut *THEIR_LINES.lock().unwrap()).join("\n");
+        a = a.replace(&roots[0].dir.display().to_string(), "<root>");
+        b = b.replace(&roots[1].dir.display().to_string(), "<root>");
+        same(&mut report, file, &format!("tick {step}"), &a, &b);
+        keep(file, &report);
+        assert!(a.contains(sign), "tick {step} does not log {sign}: {a}");
+        assert_eq!(a.is_empty(), sign.is_empty(), "tick {step}: {a}");
+        assert_eq!(background.is_indexer(), their_background.is_indexer());
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+    }
+    let noted = "this build fetches over https:// and http:// only";
+    assert_eq!(report.matches("its mirror was indexed as it is on disk").count(), 1, "{report}");
+    assert!(report.contains(noted), "{report}");
+    for f in roots.iter() {
+        let _ = std::fs::remove_dir_all(&f.dir);
+    }
 }
 
 /// The waits between two tries of a repository that keeps failing, and between ticks:
@@ -989,6 +1136,19 @@ fn the_waits_are_the_twins() {
             assert_eq!(backoff_seconds(poll, count), expected, "{poll} {count}");
         }
         assert_eq!(tick_seconds(poll), poll.clamp(1, 5));
+    }
+}
+
+/// Waits up to 20 seconds for the lease to be free: a stop gives a running pass only
+/// [`SHUTDOWN_GRACE`](crate::indexing::background::SHUTDOWN_GRACE), and a busy machine may
+/// need longer.
+#[unconfined]
+#[partial]
+pub(crate) fn wait_for_lease(dir: &Path) {
+    let started = std::time::Instant::now();
+    while rt_lease(dir).is_none() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "the lease is not given back");
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -1042,7 +1202,7 @@ fn servers_of_both_builds_hand_the_lease_over() {
     exo_cli::ToolSource::stop_serving(&theirs);
     wait_for_role(&ours, &f, "indexer");
     exo_cli_rt::ToolSource::stop_serving(&ours);
-    assert!(rt_lease(&f.dir).is_some(), "the lease is given back");
+    wait_for_lease(&f.dir);
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 

@@ -338,8 +338,6 @@ pub fn count_content(
 }
 
 /// Why the graph of a head could not be built, as the twin's derived `Debug` prints it.
-#[unconfined]
-#[partial]
 fn input_error_text(error: &exo_graph_rt::facts::InputError) -> String {
     match error {
         exo_graph_rt::facts::InputError::DuplicatePath(path) => format!("DuplicatePath({path:?})"),
@@ -351,6 +349,7 @@ fn input_error_text(error: &exo_graph_rt::facts::InputError) -> String {
 }
 
 /// The files of one head of a repository's index.
+#[derive(Drop)]
 struct HeadFiles {
     refs: PathBuf,
     graph: PathBuf,
@@ -358,14 +357,6 @@ struct HeadFiles {
     text: PathBuf,
 }
 
-impl Drop for HeadFiles {
-    #[unconfined]
-    #[partial]
-    fn drop(&mut self);
-}
-
-#[unconfined]
-#[partial]
 fn head_files(dir: &Path, name: &str, commit: &Oid) -> HeadFiles {
     let refs = store::ref_dir(dir, name);
     HeadFiles {

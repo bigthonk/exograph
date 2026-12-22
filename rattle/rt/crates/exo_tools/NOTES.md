@@ -206,8 +206,9 @@ that of `remote.rs`:
   decision whether a repository is behind.
 - `sync.rt`: one run over the repositories and the vaults, with clones and fetches.
 - `indexer.rt`: the background work of a server, one tick at a time.
-- `background.rt`, in the Rust dialect because only the dialect's std has a condition
-  variable: the thread that ticks the indexer, and how a server stops it.
+- `background.rt`: the thread that ticks the indexer, and how a server stops it. It is
+  in the Rust dialect because it waits on a condition variable with a time limit, and
+  native std's `Condvar` has no `wait_timeout`.
 
 `exo_config_rt`'s `Config` has no `Clone`, so `indexer::copy_config` builds the thread's
 copy, with the organisation built again from the same people and agents. Should that
@@ -264,7 +265,8 @@ That test fails if the contract file changes without the catalog.
 `bazel build //rt/crates/exo_tools:exo_tools_rt` checks every contract. The crate is
 `#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
 (`source.rt`, `twin.rt`, `tools.rt` and `tools/*.rt`, which run the twin's tools or
-hand a call to native code), the
+hand a call to native code, and `indexing/background.rt`), the
+`#[unconfined]` and `#[partial]` functions of `indexing/` (see "sync and the indexer"), the
 `#[unconfined]` and `#[partial]` functions of `shared/` (see "The shared helpers"), the
 `#[unconfined]` and `#[partial]` functions of the native `search` in `tools/search/`
 (see "search"), and those of `tools/note_append/localtime.rt` and
@@ -343,7 +345,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 51 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 66 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -360,9 +362,9 @@ Unit tests (`src/tests.rt`):
 - search plans;
 - the answer cut.
 
-Differential tests (`src/differential.rt`), using the dialect `exo_tools`, `exo_cli`,
+Differential tests (`src/differential.rt`), using the dialect `exo_tools`,
 `exo_config`, `exo_json` and `exo_mcp` (deps of the crate, for `source.rt` and
-`twin.rt`) and the test_deps `exo_git`, `exo_history` and `exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
+`twin.rt`) and the test_deps `exo_cli`, `exo_git`, `exo_history` and `exo_text`. The corpus is held in the twin's `exo_json` values. `src/tests.rt` moves
 values and errors across the executor seam to and from `exo_json_rt` and `exo_mcp_rt`
 through their JSON text, which both JSON crates print alike. The tests are:
 
@@ -601,6 +603,36 @@ An idf of `ln((N - n + 0.5) / (n + 1.5))` in place of `n + 0.5` failed it too
 failed no test, and changes no answer: `run.rt` sorts every entry again by share and
 place.
 
+`sync` and the indexer (`src/indexing/tests.rt`) are compared with the twin's on two
+roots that take the same changes. The reports must be the same, and every file of the
+two indexes byte for byte (times of the run, modification times and the roots' own
+paths aside):
+
+- **`sync_writes_the_index_the_twin_writes_1`** to **`_3`.** 21 steps, among them a head
+  that moved, a ref that went and came back, missing and damaged index files, two changes
+  of `max_text_bytes`, notes with defects, other tracked refs, stale files, and a mirror
+  gone and back. The two sides swap roots at every step, so each also goes on from an
+  index the other wrote.
+- **`sync_options_and_urls_are_taken_as_the_twin_takes_them`**,
+  **`limits_and_trust_stores_are_the_twins`**: one repository, an unknown one, URLs this
+  build cannot fetch from and one where nothing answers; the transfer limit's setting,
+  and a missing trust store.
+- **`the_lease_excludes_the_twin_and_is_excluded_by_it`**: held by either side, lost with
+  its file, and not to be had.
+- **`a_poll_asks_records_and_decides_as_the_twin`**,
+  **`a_sync_is_recorded_as_the_twin_records_it`**,
+  **`names_and_listings_are_the_twins`**, **`the_state_file_is_written_as_the_twin_writes_it`**:
+  the remote file, what a remote is asked, and the texts.
+- **`the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back`**,
+  **`the_indexer_logs_the_lines_the_twin_logs`**, **`the_waits_are_the_twins`**,
+  **`servers_of_both_builds_hand_the_lease_over`**: the indexer's ticks, each line it
+  logs, its waits, and servers of both builds taking over from each other.
+- **`a_sync_clones_and_fetches_over_http_as_the_twin`**: a clone, a fetch that has nothing
+  to do and one that moves a head, from a git server on the loopback interface. (The
+  test target is tagged `needs_loopback` for it.)
+
+@@PLANTS@@
+
 ## Open
 
 - **Not proved: that the executor's answer is correct.** The executor of the three
@@ -614,9 +646,9 @@ place.
 - **The executor is the only code of the stages that may do IO, panic or loop.** An
   impl that reads the index marks its method `#[unconfined]` and `#[partial]`.
   Whenever `run` returns, its text is bounded. `source.rt`, `twin.rt`, `tools.rt` and
-  the tool modules under `tools/` are the other such code: they run the twin's tools
-  (through `tools::delegate`) and convert its values, or, for `search`, run natively
-  over `shared/`, and are tested, not proved.
+  the tool modules under `tools/` are the other such code, with `indexing/`: they run
+  the twin's tools (through `tools::delegate`) and convert its values, or run natively
+  (`search` over `shared/`, `sync` and the indexer), and are tested, not proved.
 - **Every tool but `search` still runs in the twin.** See "The native dispatch": the
   dispatch, the cut, the read set and the call are native, and so are the helpers the
   tools share (`shared/`) and `search`, but the other tool modules delegate. The

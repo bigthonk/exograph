@@ -73,8 +73,8 @@ rattle_library(
     # (src/tests.rt, src/differential.rt, src/shared/tests.rt, src/indexing/tests.rt)
     # also use exo_cli, exo_git, exo_history, exo_notes, exo_search, exo_smart and
     # exo_text.
-    # The twins they compare with (exo_tools, exo_mcp's validation, exo_cli's answer
-    # cut, exo_config, exo_json values and exo_mcp errors) are deps already.
+    # The other twins they compare with (exo_tools, exo_mcp's validation, exo_config,
+    # exo_json values and exo_mcp errors) are deps already.
     test_deps = [
         "//rust/crates/exo_cli",
         "//rust/crates/exo_git",
