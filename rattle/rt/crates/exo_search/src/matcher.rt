@@ -438,7 +438,7 @@ impl Matcher {
     }
 
     /// Whether `term` matches `line`: the needle when the expression is a literal,
-    /// otherwise `exo_regex_rt`'s `is_match_with`, which has no contract to carry. Only
+    /// otherwise `exo_regex_rt`'s `is_match_with`, whose contracts are not carried: only
     /// `terms_matching` uses it, whose contract is a bound. The owed tests hold
     /// `terms_matching` against `is_match` on the same line.
     fn term_matches(term: &Term, scratch: &mut Scratch, line: &str) -> bool {
@@ -784,9 +784,9 @@ impl Matcher {
     /// `complete`: for a pattern with ASCII word assertions, every character boundary
     /// where a match of its pattern starts (`specs.WholeHit`) has its line among the
     /// pairs added. A search from `at` returns the leftmost match from there
-    /// (`find_at_with`'s `leftmost`), the rest of its line is on the line just
-    /// reported, and a search that returns `None` leaves no match from `at` on
-    /// (`complete`).
+    /// (`find_at_with`'s `leftmost`), any later match start before that line's end is on
+    /// the line just reported, and a search that returns `None` leaves no match from `at`
+    /// on (`complete`).
     fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
         ensures grows { length found.old ≤ length found.new }
         ensures keeps { take (length found.old) found.new ≡ found.old }

@@ -149,7 +149,7 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   `accepts`); for a literal, its needle occurs in the line (`specs.Occurs`, from
   `Needle::find`'s `sound`). Each line is tested by `line_at_matches`, which runs
   `exo_regex_rt`'s `find_at_with` from the line's start rather than its
-  `is_match_with` (which has no contract to carry); both run the same `vm::search`
+  `is_match_with` (which has no `accepts` clause to carry); both run the same `vm::search`
   from the same place and differ only in where they stop (see "Deliberate
   differences"). `next_line` is proved to cut lines that
   way (`line`: `LineEnd`, and `specs.LineNext`: a next start inside the text is just
@@ -218,7 +218,8 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   match of the compiled program does. `Matcher` sends an expression here only when it is
   a literal or a word without a line break and the literal fast path is off (it is then
   its `escape`d text, run as in the reference); a free-form regular expression goes to
-  `line_pass` or `required_pass`. `term_pass` and `match_text` do not rely on that: they
+  `line_pass` or `required_pass`, or, when it is itself a literal and the fast path is
+  on (`regex_literal`), is searched for by its needle. `term_pass` and `match_text` do not rely on that: they
   take the pass from the term's fields.
 - **The needle finds exactly the occurrences of its spellings** (`specs/Needle.antt`,
   `proofs/Needle.antt`). `specs.Occurs needle hay at` says the needle occurs at byte
@@ -266,9 +267,11 @@ is left open, no contract was weakened to close one, and nothing uses `proved = 
   characters stay open in `exo_regex_rt`). `required_pass` is proved sound, not complete,
   and `specs.HitAt` is empty for its terms: it would need that every line the pattern
   matches in holds one of the term's required literals (`required_literals` has no such
-  spec). `whole_pass` is proved against match starts in the whole text; that `line_safe`
-  is right (no match of such an expression holds a line end, so those are the lines with
-  a match inside them) is not proved. That
+  spec). `whole_pass` is proved against match starts in the whole text. That these are
+  the lines `line_pass` would report is not proved: it needs that no match of a
+  `line_safe` expression holds a line end, and that no match depends on the text around
+  its line (both hold for the `escape`d literals `Matcher` sends there; an empty match
+  after a final line feed is on a line `line_pass` never sees). That
   a regex term matches the lines `exo_regex_rt` matches is checked by the owed tests:
   every generated expression that compiles, on every line, against the twin's
   independent Rust `exo_regex` engine (and both engines refuse the same expressions).
@@ -310,8 +313,8 @@ All give the same results on the same inputs; the differential tests check it.
 - `line_pass` and `required_pass` test a regular expression on a line with
   `exo_regex_rt`'s `find_at_with` from the line's start (`line_at_matches`), where the
   twin calls `is_match_with` on its Rust `exo_regex` engine, since `exo_regex_rt`'s
-  `is_match_with` has no contract. `exo_regex_rt`'s two run the same `vm::search` from
-  the same place; `is_match_with` stops at the first thread that matches, so they
+  `is_match_with` has no `accepts` clause, which `specs.LineAccepts` needs.
+  `exo_regex_rt`'s two run the same `vm::search` from the same place; `is_match_with` stops at the first thread that matches, so they
   agree on whether there is a match. The owed and differential tests hold the result
   against the twin's engine.
 - `required_pass` counts the line feeds before a start from the last start counted,
@@ -427,8 +430,9 @@ All give the same results on the same inputs; the differential tests check it.
 - `specs/Lines.antt`: `lf_count`, `line_of`, `FoundAt`, `FoundFrom`, `AllPositive`,
   `StartsMatch`, the lines as `next_line` cuts them (`NoLf`, `LineStart`, `LineEnd`,
   `LineNext`), what a line test proves (`LineAccepts`, `TermHolds`, `LineHolds`),
-  `AllLineStarts`, `Within`, and the merge (`AtFor`, `TermAt`, `Reported`, `Rising`,
-  `Climbing`).
+  `AllLineStarts`, `Within`, the merge (`AtFor`, `TermAt`, `Reported`, `Rising`,
+  `Climbing`), and what is proved to be found (`TermHits`, `MatchStarts`, `WholeHit`,
+  `HitAt`, `TermHit`, `AllFound`, `Covers`).
 - `proofs/Lines.antt`: line-feed counts (`lf-take-split`, `lf-take-at`, `lf-nolf`, …),
   pushes (`pushed`, `found-push`, `keeps-push`, `starts-push`, `within-push`,
   `reported-push`, `rising-push`, `last-of-push`), permutations (`starts-moves`,
@@ -467,8 +471,8 @@ All give the same results on the same inputs; the differential tests check it.
   `IndexError` drop without IO.
 - A contract cannot name `Regex::is_match_with` or `find_at_with`, only what their
   contracts give over the field `program`. `find_at_with` has `accepts`
-  (`specs.Accepts`); `is_match_with` has no contract, so the passes that report lines
-  call `find_at_with`.
+  (`specs.Accepts`); `is_match_with` speaks only of the tree (`pattern`, `complete`), so
+  the passes that report lines call `find_at_with`.
 - `exo_regex_rt`'s `Error` `Display` is not marked total, so `format!("{error}")` is
   not total; `regex_error_text` calls `Error::text`, which is total and is the text
   `Display` writes. `Term` cannot derive `Debug`: `Regex::fmt` may panic or loop.
