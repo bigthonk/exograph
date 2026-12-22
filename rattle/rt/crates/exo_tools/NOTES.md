@@ -631,6 +631,16 @@ paths aside):
   to do and one that moves a head, from a git server on the loopback interface. (The
   test target is tagged `needs_loopback` for it.)
 
+Planted in `indexing/`, each failed the test named: a kept head's time set to now and an
+index of another `max_text_bytes` gone on from (`sync_writes_..._1` and `_2`), ref
+directories nobody names left behind (`_3`), another wording of the unfetched note
+(`sync_options_...`), a limit of 0 taken (`limits_...`), a lease that outlives its lock
+file (`the_lease_...`), `behind_since` started again at every check (`a_poll_...`), a
+failure kept after an unfetched sync (`a_sync_is_recorded_...`), `refs/tags/` not tried
+for a short name (`names_and_listings_...`), the first backoff doubled (`the_waits_...`),
+the unfetched note logged every time (`the_indexer_logs_...`), and a clone not reported
+(`a_sync_clones_...`).
+
 ## Open
 
 - **Not proved: that the executor's answer is correct.** The executor of the three
