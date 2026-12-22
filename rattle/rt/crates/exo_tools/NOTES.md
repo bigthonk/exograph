@@ -1240,13 +1240,14 @@ row; the digest is of the same bytes as the twin's.
 `src/tools/links/tests.rt` runs each call through the native dispatch (`tools::run`) and
 the twin's `Tools::run`; the answers or errors, each printed by its own JSON crate, must
 be the same text, every call of the corpus is followed to its last page on both sides,
-and the two sessions' read sets must be equal at the end. The root has four configured
+and the two sessions' read sets must be equal at the end. That the native tool ran is
+seen in its session, which holds the derived edges. The root has four configured
 repositories, one without a mirror, whose manifests, routes and protos name each other
 in a circle, and notes in four vaults, one closed to the caller. The notes hold anchors
 of every drift state and basis with whole, abbreviated and unknown commits, several on
-one line; relations, wiki links and pointers to lines; and two writes, one in `org`,
-whose read-sets name a note deleted since and a private one. A file's path and a note's
-title have quotes and `é`, for the `Debug` text.
+one line; relations, wiki links and pointers to lines; and two writes, one by an agent
+in `org`, whose read-sets name a note deleted since and a private one. A file's path and
+a note's title have quotes and `é`, for the `Debug` text.
 
 - **`links_of_code_answer_as_the_twin`** and **`links_of_notes_answer_as_the_twin`**.
   Every subject (each repository, files, directories, symbols; each note by path, by
@@ -1273,13 +1274,14 @@ title have quotes and `é`, for the `Debug` text.
 
 The twin's unit tests of `links.rs` are ported beside them, with one of `line_at`.
 
-Planted, one at a time, and caught: lines of a visited note passed over always; the
-sort without the far end's `Debug` text; the identity without the anchor; the call
-ended by a note that a later hop meets and that is not there; an anchor's commit left
-abbreviated; a path that only starts like a file's taken as above it; a changed byte in
-the vault digest; a line's `\r` kept; the derived edges never derived again. Two changes
-no test can catch, since what they skip only finds edges already reported: a line of a
-visited note expanded, and the subject's own place expanded again.
+Planted, one at a time, and caught: the tool handed back to the twin; lines of a visited
+note passed over always; the sort without the far end's `Debug` text; the identity
+without the anchor; the call ended by a note that a later hop meets and that is not
+there; an anchor's commit left abbreviated; a path that only starts like a file's taken
+as above it; a changed byte in the vault digest; a line's `\r` kept; the derived edges
+never derived again. Two changes no test can catch, since what they skip only finds
+edges already reported: a line of a visited note expanded, and the subject's own place
+expanded again.
 
 ### Open
 

@@ -3,8 +3,8 @@
 //! The native `links` against the twin's, call by call: calls through the native
 //! dispatch (`tools::run`) and through the twin's `Tools::run`, on one root with four
 //! repositories that name each other and four vaults of notes. Each answer, cursor
-//! included, or each error must print alike, and every cursor is followed on both
-//! sides.
+//! included, or each error must print alike, and `Pair::follow`, which asks the corpus,
+//! goes on to the last page on both sides.
 
 use std::path::{Path, PathBuf};
 
@@ -370,7 +370,7 @@ fn fixture(what: &str, sync: bool) -> Fixture {
         // Several on one line, told apart by symbol, by lines and by how the commit
         // is written.
         format!(
-            "{t}/src/lib.rs#twice@{b} {t}/src/lib.rs#add@{b} {t}/src/lib.rs@{b} {t}/src/lib.rs@{} {t}/src/lib.rs@{} {t}@{b} {t}/README.md@0123457",
+            "{t}/src/lib.rs#twice@{b} {t}/src/lib.rs#add@{b} {t}/src/lib.rs@{b} {t}/src/lib.rs@{} {t}/src/lib.rs@{} {t}@{b} {t}/README.md@0123457 {t}/src/lib.rs#L1-L2@{b} {t}/src/lib.rs#L1-L4@{b}",
             &b[..10],
             &b[..8]
         ),
@@ -379,7 +379,7 @@ fn fixture(what: &str, sync: bool) -> Fixture {
     for anchor in anchors.iter() {
         body.push_str(&format!("- [fact] Pinned {anchor} #stated (by:alex 2026-12-02) (unsourced - read) (2026-12-02)\n"));
     }
-    body.push_str("- [decision] Said by an agent. #hunch (by:agent:claude-code 2026-12-03) (2026-12-03)\n");
+    body.push_str(&format!("- [decision] Said by an agent {t}/server.py@{b} #hunch (by:agent:claude-code 2026-12-03) (2026-12-03)\n"));
     body.push_str("\n## Relations\n\n- relates_to [[Ledger]]\n- follows [[Pointers]]\n");
     put(&dir, "person/alex", "notes/cited.md", &note("Cited", "note", &body));
     put(
@@ -416,6 +416,7 @@ fn fixture(what: &str, sync: bool) -> Fixture {
             ("read", format!(r#"{{"repo":"{TINY}","path":"src/lib.rs"}}"#)),
             ("read", format!(r#"{{"repo":"{TINY}","path":"src/lib.rs","symbol":"twice"}}"#)),
             ("read", format!(r#"{{"repo":"{TINY}","path":"server.py","lines":[1,2]}}"#)),
+            ("read", format!(r#"{{"repo":"{TINY}","path":"server.py","lines":[1,3]}}"#)),
             ("read", format!(r#"{{"repo":"{TINY}","commit":"{b}"}}"#)),
             ("read", r#"{"vault":"person/alex","note":"decisions/ledger.md"}"#.to_string()),
             ("read", r#"{"vault":"org","note":"decisions/plan.md"}"#.to_string()),
@@ -430,13 +431,13 @@ fn fixture(what: &str, sync: bool) -> Fixture {
             "note_append",
             r#"{"vault":"person/alex","note":"decisions/written.md","title":"Written","type":"decision","observations":[{"category":"fact","text":"Written after reading [[Cited]].","provenance":"stated","unsourced":"read"},{"category":"rule","text":"Another line.","provenance":"inferred","unsourced":"read"}],"relations":[{"type":"applies_to","target":"Plan"}]}"#,
         );
-        // One that others read, after reading what they may not.
+        // One by an agent that others read, after reading what they may not.
         let _ = ask(&mut writer, &dir, "person:alex", "read", r#"{"vault":"person/alex","note":"decisions/ledger.md"}"#);
         let _ = ask(&mut writer, &dir, "person:alex", "read", r#"{"vault":"org","note":"decisions/plan.md"}"#);
         let _ = ask(
             &mut writer,
             &dir,
-            "person:alex",
+            "person:alex > agent:claude-code",
             "note_append",
             r#"{"vault":"org","note":"decisions/shared.md","title":"Shared","type":"decision","observations":[{"category":"fact","text":"Shared after reading more.","provenance":"stated","unsourced":"read"}]}"#,
         );
@@ -494,6 +495,8 @@ struct Pair {
     file: String,
     report: String,
     compared: usize,
+    /// A later page may fail too: the root is damaged.
+    broken: bool,
 }
 
 impl Drop for Pair {
@@ -524,6 +527,7 @@ impl Pair {
             file: file.to_string(),
             report: String::new(),
             compared: 0,
+            broken: false,
         }
     }
 
@@ -580,22 +584,37 @@ impl Pair {
         theirs
     }
 
-    /// The call, then its next pages to the last one.
+    /// The call, then its next pages to the last one, which must all answer; how many
+    /// edges or groups they gave.
     #[unconfined]
     #[partial]
-    fn follow(&mut self, text: &str) {
+    fn follow(&mut self, text: &str) -> usize {
         let mut args = object(text);
         let mut cursors: Vec<String> = Vec::new();
+        let mut given = 0usize;
         loop {
             assert!(cursors.len() < 400);
             let answer = self.call(&args, true);
+            if answer.starts_with("error") {
+                assert!(cursors.is_empty() || self.broken);
+                return 0;
+            }
+            let value = exo_json::parse(&answer).unwrap();
+            for list in ["edges", "groups"] {
+                match value.get(list) {
+                    Some(Value::Array(items)) => given += items.len(),
+                    _ => {}
+                }
+            }
+            let more = matches!(value.get("more"), Some(Value::Bool(true)));
+            assert!(more == cursor_of(&answer).is_some());
             match cursor_of(&answer) {
                 Some(cursor) => {
                     assert!(!cursors.contains(&cursor));
                     cursors.push(cursor.clone());
                     args.insert("cursor", Value::String(cursor));
                 }
-                None => return,
+                None => return given,
             }
         }
     }
@@ -711,7 +730,7 @@ const REPO_SHAPES: [&str; 9] = [
 fn ask_all(pair: &mut Pair, subjects: &[String], shapes: &[&str]) {
     for subject in subjects.iter() {
         for shape in shapes.iter() {
-            pair.follow(&format!("{{{subject}{shape}}}"));
+            let _ = pair.follow(&format!("{{{subject}{shape}}}"));
         }
     }
 }
@@ -753,6 +772,9 @@ fn links_of_code_answer_as_the_twin() {
     let subjects = code_subjects();
     ask_all(&mut pair, &subjects, &SHAPES);
     ask_all(&mut pair, &subjects, &REPO_SHAPES);
+    // The native tool ran: it left its derived edges in the native session, which the
+    // twin's never touches.
+    assert!(pair.state.views.xedges.is_some());
     let compared = pair.compared;
     let report = pair.close();
     let _ = std::fs::remove_dir_all(&f.dir);
@@ -791,6 +813,8 @@ fn links_of_notes_answer_as_the_twin() {
             "\"drift\":\"none\"", "\"drift\":\"changed\"", "\"drift\":\"gone\"", "\"drift\":\"unresolved\"",
             "\"basis\":\"symbol\"", "\"basis\":\"lines\"", "\"basis\":\"blob\"",
             "\"name\":\"applies_to\"", "\"line_id\":", "\"to\":{\"commit\":", "\"to\":{\"repo\":\"example.test/other/unknown\"}",
+            "\"lines\":[1,2],\"path\":\"server.py\"", "\"lines\":[1,3],\"path\":\"server.py\"",
+            "\"actor\":\"agent:claude-code\"", "\"key\":\"claude-code@",
             "\"code\":\"ambiguous\"", "\"code\":\"not_found\"", "\"depth\":4", "\"cursor\":",
         ],
     );
@@ -894,6 +918,7 @@ fn links_of_a_broken_mirror_fail_as_the_twin() {
     let hex = exo_git::hash_object(exo_git::Kind::Blob, APP_CARGO.as_bytes()).to_hex();
     std::fs::remove_file(mirror.join("objects").join(&hex[..2]).join(&hex[2..])).unwrap();
     let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-lost-blob.txt");
+    pair.broken = true;
     ask_all(&mut pair, &subjects, &shapes);
     let report = pair.close();
     let app = format!("same {{\"repo\":\"{APP}\"");
@@ -903,6 +928,7 @@ fn links_of_a_broken_mirror_fail_as_the_twin() {
     std::fs::remove_dir_all(mirror.join("objects")).unwrap();
     std::fs::remove_file(mirror.join("HEAD")).unwrap();
     let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-no-repository.txt");
+    pair.broken = true;
     ask_all(&mut pair, &subjects, &shapes);
     let report = pair.close();
     // The cursor is read before the edges are.
@@ -957,7 +983,7 @@ fn a_session_of_links_follows_the_root_as_the_twin() {
     sync_now(&f.dir);
     assert!(pair.call(&args, true).contains("cursor_expired"));
     assert!(cursor_of(&pair.call(&object(&routes), true)).is_none());
-    pair.follow(anchors);
+    let _ = pair.follow(anchors);
     let _ = pair.close();
     let _ = std::fs::remove_dir_all(&f.dir);
 }
@@ -1058,9 +1084,12 @@ fn links_at_the_caps_answer_as_the_twin() {
         ",\"group_by\":\"drift\"",
         ",\"group_by\":\"kind\"",
     ] {
-        pair.follow(&format!("{{\"note\":\"Bulk\"{shape}}}"));
+        let given = pair.follow(&format!("{{\"note\":\"Bulk\"{shape}}}"));
+        // An anchor and a link on each of 230 lines, all told when no page groups them
+        // and no hop adds to them.
+        assert!(given == 460 || shape.contains("depth") || shape.contains("group_by"));
     }
-    pair.follow(&format!("{{\"repo\":\"{TINY}\",\"direction\":\"in\",\"limit\":200}}"));
+    let _ = pair.follow(&format!("{{\"repo\":\"{TINY}\",\"direction\":\"in\",\"limit\":200}}"));
     let report = pair.close();
     let mut largest = 0usize;
     for line in report.lines() {
