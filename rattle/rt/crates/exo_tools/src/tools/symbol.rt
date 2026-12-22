@@ -1,7 +1,23 @@
 #![dialect(Rust)]
 
-//! The `symbol` tool. Not ported yet: it hands the call to the twin's
-//! `exo_tools::symbol` ([`super::delegate`]).
+//! The `symbol` tool, native: definitions, references, callers, callees, or the outline
+//! of a file. The twin's `exo_tools::symbol`.
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `symbol/request.rt` | the call read once (`Request`), and the path of an outline |
+//! | `symbol/rows.rt` | what one graph gives: definitions, edges and their JSON, over `exo_graph_rt` |
+//! | `symbol/run.rt` | the repositories, the merge, the page |
+//!
+//! Those files name no dialect crate. This one only hands them the parts of [`Ctx`]
+//! they read.
+
+pub mod request;
+pub mod rows;
+pub mod run;
+
+#[cfg(test)]
+mod tests;
 
 use exo_json_rt::Value;
 use exo_mcp_rt::ToolError;
@@ -11,5 +27,6 @@ use super::{Call, Ctx};
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    super::delegate(ctx, call)
+    let mut env = run::Env { root_dir: ctx.root_dir, config: ctx.config, views: &mut *ctx.views };
+    run::run(&mut env, call)
 }

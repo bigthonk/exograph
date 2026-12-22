@@ -1,0 +1,145 @@
+//! A `symbol` call read once: the twin's `Request`, `read_request` and `one_file`.
+
+use crate::call::Call;
+use crate::shared::err::{Result, invalid};
+
+/// Every kind a symbol can have (`sym.kind`).
+pub const KINDS: [&str; 13] = [
+    "function",
+    "method",
+    "class",
+    "struct",
+    "enum",
+    "interface",
+    "trait",
+    "module",
+    "type",
+    "const",
+    "var",
+    "field",
+    "macro",
+];
+
+#[derive(Clone, Copy, Debug, Drop, PartialEq, Eq)]
+pub enum Op {
+    Definitions,
+    References,
+    Callers,
+    Callees,
+    Outline,
+}
+
+pub fn parse_op(op: &str) -> Option<Op> {
+    if op == "definitions" {
+        Some(Op::Definitions)
+    } else if op == "references" {
+        Some(Op::References)
+    } else if op == "callers" {
+        Some(Op::Callers)
+    } else if op == "callees" {
+        Some(Op::Callees)
+    } else if op == "outline" {
+        Some(Op::Outline)
+    } else {
+        None
+    }
+}
+
+#[derive(Drop)]
+pub struct Request<'a> {
+    pub op: Op,
+    pub name: &'a str,
+    pub path: Option<&'a str>,
+    pub kinds: Vec<String>,
+    pub depth: u32,
+    pub limit: usize,
+    pub wanted_ref: Option<&'a str>,
+    pub detailed: bool,
+}
+
+fn is_kind(kind: &str) -> bool {
+    for known in KINDS.iter() {
+        if *known == kind {
+            return true;
+        }
+    }
+    false
+}
+
+/// The kinds, as the refusal of an unknown one lists them.
+fn kinds_text() -> String {
+    let mut out = String::new();
+    for known in KINDS.iter() {
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(known);
+    }
+    out
+}
+
+pub fn read_request<'a>(call: &Call<'a>) -> Result<Request<'a>> {
+    let op = match call.str("op") {
+        Some(text) => parse_op(text),
+        None => None,
+    };
+    let op = match op {
+        Some(op) => op,
+        None => return Err(invalid("op", "is not an op of symbol")),
+    };
+    let kinds = match call.strings("kind") {
+        Some(kinds) => kinds,
+        None => Vec::new(),
+    };
+    for kind in kinds.iter() {
+        if !is_kind(kind.as_str()) {
+            return Err(invalid(
+                "kind",
+                format!("{:?} is not a symbol kind; the kinds are {}", kind.as_str(), kinds_text()).as_str(),
+            ));
+        }
+    }
+    Ok(Request {
+        op,
+        name: match call.str("name") {
+            Some(name) => name,
+            None => "",
+        },
+        path: call.str("path"),
+        kinds,
+        depth: match call.u32("depth") {
+            Some(depth) => depth,
+            None => 1,
+        },
+        limit: call.limit(),
+        wanted_ref: call.str("ref"),
+        detailed: call.detailed(),
+    })
+}
+
+impl<'a> Request<'a> {
+    pub fn is_filtered(&self) -> bool {
+        self.path.is_some() || !self.kinds.is_empty()
+    }
+}
+
+/// The one file an outline reads: the path without empty and `.` segments.
+/// `invalid_argument` for a glob and for a path that names a directory.
+pub fn one_file(path: &str) -> Result<String> {
+    if path.contains('*') {
+        return Err(invalid("path", "op outline reads one file: give its path, not a glob"));
+    }
+    let mut out = String::new();
+    for segment in path.split('/') {
+        if !segment.is_empty() && segment != "." {
+            if !out.is_empty() {
+                out.push('/');
+            }
+            out.push_str(segment);
+        }
+    }
+    if out.is_empty() || path.ends_with('/') {
+        return Err(invalid("path", format!("op outline reads one file: {path:?} names a directory").as_str()));
+    }
+    Ok(out)
+}

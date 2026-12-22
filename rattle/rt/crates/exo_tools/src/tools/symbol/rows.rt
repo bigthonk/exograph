@@ -1,0 +1,283 @@
+//! What one repository's graph gives a `symbol` call, as the reference shapes it: the
+//! definitions a name means, the edges of a walk and their JSON. The part of the
+//! twin's `symbol.rs` between a loaded graph and the list of items. Every function
+//! here is total and does no IO.
+//!
+//! `exo_graph_rt`'s `Graph::definitions` takes no path: with a `path` argument the
+//! definitions are asked for without a limit and filtered here.
+
+use core::cmp::Ordering;
+
+use exo_code_rt::Inputs;
+use exo_git_rt::Oid;
+use exo_graph_rt::csr::{Graph, NONE};
+use exo_graph_rt::linker::tier_label;
+use exo_graph_rt::queries::{MAX_FRONTIER, WalkEdge};
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_search_rt::PathGlob;
+
+use super::request::{Op, Request};
+use crate::shared::err::{self, Result, invalid};
+use crate::shared::out;
+
+/// How many definitions an `ambiguous` error lists.
+pub const CANDIDATES: usize = 20;
+
+/// One item of an answer: a symbol or an edge, in concise form.
+#[derive(Drop)]
+pub struct Item {
+    pub depth: u32,
+    /// `None` for a symbol.
+    pub tier: Option<u8>,
+    pub concise: Value,
+}
+
+/// What one repository gave: its items, and whether the name is defined there at all
+/// (under the filters asked for).
+#[derive(Drop)]
+pub struct Found {
+    pub items: Vec<Item>,
+    pub defined: bool,
+}
+
+/// The definitions `name` means under the request's `kind` and `path`, at most
+/// `limit`: the reference's `find` and its `take(limit)`. `filtered` false asks for
+/// the name alone.
+pub fn find(graph: &Graph, request: &Request<'_>, filtered: bool, limit: usize) -> Result<Vec<u32>> {
+    let mut kinds: Vec<&str> = Vec::new();
+    let mut path: Option<&str> = None;
+    if filtered {
+        for kind in request.kinds.iter() {
+            kinds.push(kind.as_str());
+        }
+        path = request.path;
+    }
+    let ask = if path.is_some() { usize::MAX } else { limit };
+    let nodes = match graph.definitions(request.name, kinds.as_slice(), ask) {
+        Some(nodes) => nodes,
+        None => return Err(invalid("name", "a symbol name is needed")),
+    };
+    let glob = match path {
+        Some(pattern) => PathGlob::new(pattern),
+        None => return Ok(nodes),
+    };
+    let mut kept: Vec<u32> = Vec::new();
+    for node in nodes.iter() {
+        if kept.len() >= limit {
+            break;
+        }
+        let file = match graph.symbol(*node) {
+            Some(sym) => sym.file,
+            None => continue,
+        };
+        if glob.matches(graph.path(file)) {
+            kept.push(*node);
+        }
+    }
+    Ok(kept)
+}
+
+/// A symbol's location: its file, its span and its qualified name.
+pub fn symbol_loc(graph: &Graph, repo: &str, commit: &Oid, node: u32) -> Value {
+    match graph.symbol(node) {
+        Some(sym) => out::code_loc(
+            repo,
+            graph.path(sym.file),
+            commit,
+            Some((sym.start_line, sym.end_line)),
+            Some(graph.string(sym.qname)),
+        ),
+        None => Value::Null,
+    }
+}
+
+/// `SymbolInfo`: (concise, detailed).
+pub fn info(graph: &Graph, repo: &str, commit: &Oid, node: u32) -> (Value, Value) {
+    let sym = match graph.symbol(node) {
+        Some(sym) => *sym,
+        None => return (Value::Null, Value::Null),
+    };
+    let base = ObjectBuilder::new()
+        .field("loc", symbol_loc(graph, repo, commit, node))
+        .field("kind", graph.string(sym.kind))
+        .field("name", graph.string(sym.name));
+    let concise = base.clone().build();
+    let mut detailed = base;
+    if sym.signature != NONE {
+        match graph.string_opt(sym.signature) {
+            Some(signature) => detailed = detailed.field("signature", signature),
+            None => {}
+        }
+    }
+    if sym.parent != NONE {
+        match graph.symbol(sym.parent) {
+            Some(parent) => detailed = detailed.field("parent", graph.string(parent.qname)),
+            None => {}
+        }
+    }
+    detailed = detailed.field("refs", graph.ref_count(node).0);
+    (concise, detailed.build())
+}
+
+pub fn edge_kind(kind: &str) -> &'static str {
+    if kind == "import" {
+        "import"
+    } else if kind == "type" {
+        "type"
+    } else {
+        "call"
+    }
+}
+
+/// A `SymbolEdge` without `text`, and the file and line the reference is written at.
+#[derive(Drop)]
+pub struct EdgeRow {
+    pub built: ObjectBuilder,
+    pub file: u32,
+    pub line: u32,
+}
+
+pub fn edge(graph: &Graph, repo: &str, commit: &Oid, found: &WalkEdge) -> Option<EdgeRow> {
+    let site = match graph.site(found.site) {
+        Some(site) => *site,
+        None => return None,
+    };
+    let symbol = match found.from {
+        Some(from) => match graph.symbol(from) {
+            Some(sym) => Some(graph.string(sym.qname)),
+            None => None,
+        },
+        None => None,
+    };
+    let from = out::code_loc(repo, graph.path(site.file), commit, Some((site.line, site.line)), symbol);
+    let built = ObjectBuilder::new()
+        .field("provenance", "extracted")
+        .field("resolver", tier_label(found.resolver))
+        .field("tier", found.resolver as u32)
+        .field("from", from)
+        .field("to", symbol_loc(graph, repo, commit, found.to))
+        .field("kind", edge_kind(graph.string(site.kind)))
+        .field("depth", found.depth);
+    Some(EdgeRow { built, file: site.file, line: site.line })
+}
+
+/// The byte offsets at which the lines of a file start.
+pub fn line_starts(bytes: &[u8]) -> Vec<usize> {
+    let mut starts: Vec<usize> = Vec::new();
+    starts.push(0);
+    for at in 0..bytes.len() {
+        if bytes[at] == b'\n' {
+            starts.push(at + 1);
+        }
+    }
+    starts
+}
+
+/// Line `line` (from 1) without its line ending.
+pub fn line_text(bytes: &[u8], starts: &[usize], line: u32) -> Option<String> {
+    if line == 0 {
+        return None;
+    }
+    let index = (line - 1) as usize;
+    let start = match starts.get(index) {
+        Some(start) => *start,
+        None => return None,
+    };
+    let end = match starts.get(index.saturating_add(1)) {
+        Some(next) => next.saturating_sub(1),
+        None => bytes.len(),
+    };
+    let raw = match bytes.get(start..end) {
+        Some(raw) => raw,
+        None => return None,
+    };
+    let raw = match raw.strip_suffix(b"\r") {
+        Some(stripped) => stripped,
+        None => raw,
+    };
+    Some(err::text(raw))
+}
+
+/// The first `limit` edges of the request's walk, from at most `MAX_FRONTIER`
+/// definitions.
+pub fn walk(graph: &Graph, request: &Request<'_>, limit: usize) -> Result<Vec<WalkEdge>> {
+    let mut start = find(graph, request, true, MAX_FRONTIER)?;
+    start.truncate(MAX_FRONTIER);
+    match request.op {
+        Op::References => Ok(graph.references(start.as_slice(), limit)),
+        Op::Callers => Ok(graph.callers(start.as_slice(), request.depth, limit)),
+        Op::Callees => Ok(graph.callees(start.as_slice(), request.depth, limit)),
+        Op::Definitions | Op::Outline => Err(err::internal("this op has no edges")),
+    }
+}
+
+/// The first `limit` items of one repository, concise.
+pub fn find_items(graph: &Graph, repo: &str, commit: &Oid, request: &Request<'_>, limit: usize) -> Result<Found> {
+    let mut items: Vec<Item> = Vec::new();
+    match request.op {
+        Op::Definitions => {
+            for node in find(graph, request, true, limit)?.iter() {
+                items.push(Item { depth: 0, tier: None, concise: info(graph, repo, commit, *node).0 });
+            }
+            let defined = !items.is_empty();
+            return Ok(Found { items, defined });
+        }
+        _ => {}
+    }
+    // The walk starts from at most MAX_FRONTIER definitions and would leave the rest
+    // out without a word. A name that broad is refused instead.
+    let definitions = find(graph, request, true, MAX_FRONTIER + 1)?;
+    if definitions.len() > MAX_FRONTIER {
+        let mut candidates: Vec<Value> = Vec::new();
+        for node in definitions.iter() {
+            if candidates.len() >= CANDIDATES {
+                break;
+            }
+            candidates.push(symbol_loc(graph, repo, commit, *node));
+        }
+        return Err(err::ambiguous(
+            format!(
+                "{:?} names more than {MAX_FRONTIER} definitions in {repo}, which is more than one call walks; the first {CANDIDATES} are listed; narrow it with a qualified name, path or kind",
+                request.name
+            )
+            .as_str(),
+            candidates,
+        ));
+    }
+    if definitions.is_empty() {
+        return Ok(Found { items, defined: false });
+    }
+    for found in walk(graph, request, limit)?.iter() {
+        match edge(graph, repo, commit, found) {
+            Some(row) => {
+                items.push(Item { depth: found.depth, tier: Some(found.resolver), concise: row.built.build() });
+            }
+            None => {}
+        }
+    }
+    Ok(Found { items, defined: true })
+}
+
+/// The content of the file at `path`: `files` is in path order.
+pub fn file_oid(inputs: &Inputs, path: &str) -> Option<Oid> {
+    let found = inputs.files.binary_search_by(|listed| -> Ordering { listed.path.as_str().cmp(path) });
+    match found {
+        Ok(at) => match inputs.files.get(at) {
+            Some(listed) => Some(listed.oid),
+            None => None,
+        },
+        Err(_) => None,
+    }
+}
+
+/// True when some file of the tree is under `path/`.
+pub fn is_directory(inputs: &Inputs, path: &str) -> bool {
+    let mut prefix = String::from(path);
+    prefix.push('/');
+    // `files` is in path order: the first path not below the prefix decides.
+    let at = inputs.files.partition_point(|listed| -> bool { listed.path.as_str() < prefix.as_str() });
+    match inputs.files.get(at) {
+        Some(listed) => listed.path.as_str().starts_with(prefix.as_str()),
+        None => false,
+    }
+}
