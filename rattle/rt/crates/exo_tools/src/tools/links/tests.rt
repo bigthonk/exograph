@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 
 use exo_json::{Map, Value};
 
+use exo_notes_gate_rt::{CodeLoc, LinkEnd, LinkSubject};
+
+use super::repos::line_at;
+use super::request::{Request, Subject};
+use super::walk::{Node, end_debug};
 use crate::tests::{rt_map, twin_error, twin_value};
 
 const CONFIG: &str = r#"schema       = 2
@@ -608,10 +613,10 @@ fn code_subjects() -> Vec<String> {
     for repo in [TINY, APP, CORE, ABSENT, "example.test/acme/unknown"] {
         out.push(format!("\"repo\":\"{repo}\""));
     }
-    for path in ["src", "/src/", "/", "src/lib.rs", "src/li", "server.py", "Cargo.toml", "items", "nope"] {
+    for path in ["src", "/src/", "/", "src/lib.rs", "src/li", "server.py", "serv", "Cargo.toml", "items", "nope"] {
         out.push(format!("\"repo\":\"{TINY}\",\"path\":\"{path}\""));
     }
-    for path in ["src", "src/client.py", "src/calls.py", "proto/app.proto", "odd \\\"q\\\" é"] {
+    for path in ["src", "src/client.py", "src/cl", "Cargo", "src/calls.py", "proto/app.proto", "odd \\\"q\\\" é"] {
         out.push(format!("\"repo\":\"{APP}\",\"path\":\"{path}\""));
     }
     out.push(format!("\"repo\":\"{TINY}\",\"symbol\":\"add\""));
@@ -844,6 +849,40 @@ fn links_answer_without_an_index_as_the_twin() {
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 
+/// Errors that are no missing index: the content of a file that states an edge gone from
+/// its mirror, then a mirror that is no repository. They end the call, where a mirror or
+/// an index that is not there is passed over.
+#[unconfined]
+#[partial]
+#[test]
+fn links_of_a_broken_mirror_fail_as_the_twin() {
+    let f = fixture("broken", true);
+    let subjects = [format!("\"repo\":\"{TINY}\""), format!("\"repo\":\"{APP}\""), "\"note\":\"Cited\"".to_string()];
+    let mut shapes: Vec<&str> = SHAPES.to_vec();
+    shapes.push(",\"verbosity\":\"detailed\"");
+    shapes.push(",\"cursor\":\"bm90IGEgY3Vyc29y\"");
+    let mirror = f.dir.join("mirrors/example.test/acme/app.git");
+    let hex = exo_git::hash_object(exo_git::Kind::Blob, APP_CARGO.as_bytes()).to_hex();
+    std::fs::remove_file(mirror.join("objects").join(&hex[..2]).join(&hex[2..])).unwrap();
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-lost-blob.txt");
+    ask_all(&mut pair, &subjects, &shapes);
+    let report = pair.close();
+    let app = format!("same {{\"repo\":\"{APP}\"");
+    assert!(report.contains(&format!("{app},\"verbosity\":\"detailed\"}}: error {{\"error\":{{\"code\":\"internal\"")));
+    assert!(report.contains(&format!("{app}}}: {{\"edges\":[{{")));
+
+    std::fs::remove_dir_all(mirror.join("objects")).unwrap();
+    std::fs::remove_file(mirror.join("HEAD")).unwrap();
+    let mut pair = Pair::open(&f.dir, Some("person:alex"), "links-no-repository.txt");
+    ask_all(&mut pair, &subjects, &shapes);
+    let report = pair.close();
+    // The cursor is read before the edges are.
+    assert!(report.contains(&format!("{app}}}: error {{\"error\":{{\"code\":\"")));
+    assert!(!report.contains(&format!("{app}}}: error {{\"error\":{{\"code\":\"invalid_argument")));
+    assert!(report.contains(&format!("{app},\"cursor\":\"bm90IGEgY3Vyc29y\"}}: error {{\"error\":{{\"code\":\"invalid_argument")));
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
 /// One session over changes: a cursor and the derived edges go stale when a head
 /// moves, and a cursor does when a readable note changes, not when a closed one does.
 #[unconfined]
@@ -945,7 +984,7 @@ fn links_refuse_as_the_twin() {
     for text in raw.iter() {
         let _ = pair.call(&object(text), false);
     }
-    // Cursors past the end and far past it, of the right scope.
+    // Cursors cut short, then whole ones that ask for a page past the end and far past it.
     let base = r#"{"note":"notes/cited.md","limit":2}"#;
     let mut args = object(base);
     let answer = pair.call(&args, true);
@@ -953,6 +992,14 @@ fn links_refuse_as_the_twin() {
     for cut in [1, 5, cursor.len() / 2, cursor.len() - 1] {
         args.insert("cursor", Value::String(cursor[..cut].to_string()));
         let _ = pair.call(&args, true);
+    }
+    let wire = String::from_utf8(exo_tools::cursor::base64url_decode(&cursor).unwrap()).unwrap();
+    assert!(wire.ends_with("\"o\":2}"));
+    for offset in ["0", "1", "30", "4096", "4294967298", "18446744073709551615"] {
+        let moved = format!("{}{offset}}}", &wire[..wire.len() - 2]);
+        args.insert("cursor", Value::String(exo_tools::cursor::base64url_encode(moved.as_bytes())));
+        let answer = pair.call(&args, true);
+        assert!(!answer.starts_with("error") && answer.contains("\"edges\":[]") == (offset.len() > 2));
     }
     let _ = pair.close();
     let _ = std::fs::remove_dir_all(&f.dir);
@@ -1006,4 +1053,108 @@ fn links_at_the_caps_answer_as_the_twin() {
         assert!(report.contains("\"text\":\"core_lib = \\\"1\\\"\"") == cargo);
     }
     let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+// ---------------------------------------------------------------------------
+// The twin's unit tests
+// ---------------------------------------------------------------------------
+
+#[unconfined]
+#[partial]
+fn request(text: &str) -> Result<Request, exo_mcp_rt::ToolError> {
+    let args = rt_map(&object(text));
+    Request::read(&crate::tools::Call { tool: "links", args: &args, given: &args })
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_subject_and_its_kinds() {
+    let r = request(r#"{"repo":"r/a","path":"/src/","direction":"in","depth":9}"#).ok().unwrap();
+    match &r.subject {
+        Subject::Code { repo, path, symbol } => {
+            assert!(repo == "r/a" && path.as_deref() == Some("src") && symbol.is_none());
+        }
+        _ => panic!("a note"),
+    }
+    assert!(!r.outgoing && r.incoming && r.depth == 5);
+    assert!(r.kinds.package && r.kinds.schema && r.kinds.route);
+    assert!(r.kinds.anchor && r.kinds.relation && r.kinds.evidence);
+    // "/" is the repository.
+    let root = request(r#"{"repo":"r/a","path":"/"}"#).ok().unwrap();
+    assert!(matches!(&root.subject, Subject::Code { path: None, symbol: None, .. }));
+    // A note, or a symbol, has no repository edges: left out when not named.
+    let note = request(r#"{"note":"a.md","vault":"org"}"#).ok().unwrap();
+    assert!(!note.kinds.any_repo() && note.kinds.any_vault());
+    let symbol = request(r#"{"repo":"r/a","symbol":"f"}"#).ok().unwrap();
+    assert!(!symbol.kinds.any_repo() && symbol.kinds.anchor && symbol.kinds.relation && symbol.kinds.evidence);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_repository_kind_named_where_none_can_be_is_an_error_on_kind() {
+    let json = |text: &str| exo_json::to_string(&twin_error(&request(text).err().unwrap()).to_json());
+    let e = json(r#"{"note":"a.md","kind":["anchor","route","package"]}"#);
+    assert!(e.contains("\"field\":\"kind\"") && e.contains("kind: package edges run between repositories"));
+    let e = json(r#"{"repo":"r/a","symbol":"f","kind":["schema"]}"#);
+    assert!(e.contains("kind: schema edges are recorded for files, not symbols"));
+    assert!(json(r#"{"note":"a.md","vault":"no such kind/x"}"#).contains("invalid_argument"));
+    assert!(json("{}").contains("\"field\":\"repo|note\""));
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_far_end_reads_as_the_references_debug_text() {
+    let commit = "3c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d";
+    let bare = end_debug(&LinkEnd::Repo(b"r/a".to_vec()));
+    assert_eq!(bare, "Repo(RepoRef { repo: \"r/a\" })");
+    let whole = end_debug(&LinkEnd::Commit { repo: b"r".to_vec(), commit: commit.as_bytes().to_vec() });
+    assert_eq!(whole, format!("Loc(Commit(CommitLoc {{ repo: \"r\", commit: Oid({commit}) }}))"));
+    let code = end_debug(&LinkEnd::Code(CodeLoc {
+        repo: b"r".to_vec(),
+        path: b"a \"b\".rs".to_vec(),
+        commit: commit.as_bytes().to_vec(),
+        lines: Some((3, 9)),
+        symbol: None,
+    }));
+    assert_eq!(
+        code,
+        format!("Loc(Code(CodeLoc {{ repo: \"r\", path: \"a \\\"b\\\".rs\", commit: Oid({commit}), lines: Some([3, 9]), symbol: None }}))")
+    );
+    // A file sorts before the commit, the commit before the bare repository.
+    assert!(code < whole && whole < bare);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn nodes_of_subjects() {
+    let line = Subject::Note { vault: None, note: "T".to_string(), line_id: Some("0123456789ab".to_string()) };
+    let node = Node::of_subject(&line);
+    assert!(!node.is_code());
+    match node.vault_subject() {
+        LinkSubject::Note { vault, note, line_id } => {
+            assert!(vault.is_none() && note == b"T".to_vec() && line_id == Some(b"0123456789ab".to_vec()));
+        }
+        _ => panic!("code"),
+    }
+    let symbol = Subject::Code { repo: "r".to_string(), path: None, symbol: Some("f".to_string()) };
+    assert!(matches!(Node::of_subject(&symbol), Node::Code { .. }));
+    let repo = Subject::Code { repo: "r".to_string(), path: None, symbol: None };
+    assert!(matches!(Node::of_subject(&repo), Node::Repo { .. }));
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_line_is_cut_out_of_its_file() {
+    let file = b"one\r\n\ntwo\r";
+    let lines: [(u32, Option<&[u8]>); 6] =
+        [(0, None), (1, Some(b"one")), (2, Some(b"")), (3, Some(b"two")), (4, None), (u32::MAX, None)];
+    for (line, wanted) in lines {
+        assert!(line_at(file, line) == wanted);
+    }
+    assert!(line_at(b"a\n", 2) == Some(b"") && line_at(b"", 1) == Some(b"") && line_at(b"", 2).is_none());
 }

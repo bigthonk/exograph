@@ -1209,7 +1209,8 @@ gives tiers 2 to 4.
 `links` runs natively. `src/tools/links.rt` (Rust dialect) only builds `run::Env` from
 `Ctx`; the rest is plain Rattle in `src/tools/links/`, one file per part of the twin's
 `links.rs`. `tools::delegate` keeps its `links` arm, which nothing reaches now; the PR
-that drops the twin's state removes it.
+that drops the twin's state removes it. What the sections above say of tool modules that
+delegate no longer covers `links`.
 
 - `request.rt`: the call read once (`Request`), with the twin's checks, order and
   messages. The twin's set of kind names is a struct of six flags.
@@ -1258,13 +1259,28 @@ paths, for the `Debug` text.
 - **`a_session_of_links_follows_the_root_as_the_twin`**. Cursors and derived edges over
   a changed note, a changed closed note (which expires nothing) and a head that moved;
   a cursor of another call.
+- **`links_of_a_broken_mirror_fail_as_the_twin`**. A file that states an edge gone from
+  its mirror, and a mirror that is no repository: errors, where a missing one is passed
+  over, and a bad cursor is told first.
 - **`links_refuse_as_the_twin`**. Arguments the schema would refuse, given to the tool
-  as they are, its own refusals, and cut cursors.
+  as they are, its own refusals, cut cursors, and cursors past the end.
 - **`links_at_the_caps_answer_as_the_twin`**. A note of 460 edges in pages of 200, a
   detailed page cut to the contract's size, and a text limit at and one byte under the
   size of a file that states an edge.
 
+The twin's unit tests of `links.rs` are ported beside them, with one of `line_at`.
+
+Planted, one at a time, and caught: lines of a visited note passed over always; the
+sort without the far end's `Debug` text; the identity without the anchor; a note that is
+absent told at no hop; an anchor's commit left abbreviated; a path that only starts like
+a file's taken as above it; a changed byte in the vault digest; a line's `\r` kept; the
+derived edges never derived again. Two changes no test can catch, since what they skip
+only finds edges already reported: a line of a visited note expanded, and the subject's
+own place expanded again.
+
 ### Open
 
-- The walk, the order and the groups have no functional contract against a
-  specification; they are total and tested against the twin.
+- Nothing under `src/tools/links/` has a functional contract: it is total where it does
+  no IO, and tested against the twin.
+- That an edge keeps the checksum its note was read at when it is told from another
+  (two entries of one read-set for one note, at two checksums) is not tested.
