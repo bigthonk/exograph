@@ -318,18 +318,29 @@ fn search_answers_as_the_twin_on_a_synced_root() {
     let _ = std::fs::remove_dir_all(&f.dir);
 }
 
-/// The queries `FILTERED[part]` under every filter on a synced root. Each half has to
-/// compare groups, and a merge of two vaults' rankings in which a later vault's line
-/// comes first.
+/// The queries `FILTERED[part]` under every filter on a synced root, and the report.
+/// Each half has to compare groups.
 #[unconfined]
 #[partial]
-fn filters_on_a_synced_root(part: usize) {
+fn filters_on_a_synced_root(part: usize) -> String {
     let mut f = fixture(&format!("search-filters-{part}"), true);
     widen(&mut f, true);
     let mut report = String::new();
     let texts = variants(&filter_bases(&f, &FILTERED[part]));
     let n = run_calls(&f, Some("person:alex"), &texts, &format!("search-filters-{part}.txt"), &mut report);
     assert!(report.contains("\"groups\":[{"));
+    assert!(n > 500);
+    let _ = std::fs::remove_dir_all(&f.dir);
+    report
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn filtered_searches_answer_as_the_twin_on_a_synced_root_1() {
+    let report = filters_on_a_synced_root(0);
+    // A merge of two vaults' rankings was compared in which a later vault's line comes
+    // first (`ledger` over `org` and `person/*`; no query of the other half has one).
     let mut merged = false;
     for line in report.lines() {
         if !line.contains("\"vault\":[\"org\",\"person/*\"]") {
@@ -344,22 +355,13 @@ fn filters_on_a_synced_root(part: usize) {
         }
     }
     assert!(merged, "no merge put person/alex before org");
-    assert!(n > 500);
-    let _ = std::fs::remove_dir_all(&f.dir);
-}
-
-#[unconfined]
-#[partial]
-#[test]
-fn filtered_searches_answer_as_the_twin_on_a_synced_root_1() {
-    filters_on_a_synced_root(0);
 }
 
 #[unconfined]
 #[partial]
 #[test]
 fn filtered_searches_answer_as_the_twin_on_a_synced_root_2() {
-    filters_on_a_synced_root(1);
+    let _ = filters_on_a_synced_root(1);
 }
 
 /// The whole corpus on one root with one caller.

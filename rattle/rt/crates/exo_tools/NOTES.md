@@ -555,8 +555,8 @@ that a busy machine still finishes:
   were ranked.
 - **`filtered_searches_answer_as_the_twin_on_a_synced_root_1`** and **`_2`.** The
   filters, with two of the 4 queries each, and the same caller. Each asserts that
-  groups, and a merge of two vaults that put `person/alex`'s line before `org`'s, were
-  among the answers compared.
+  groups were among the answers compared, and the first that a merge of two vaults that
+  put `person/alex`'s line before `org`'s was (only `ledger` gives one).
 - **`search_answers_as_the_twin_without_an_index`.** The corpus on a root never synced.
 - **`search_answers_as_the_twin_without_a_caller`.** The corpus on a synced root with
   no caller (no vault readable).
