@@ -1120,10 +1120,10 @@ The mirror and the vault are written by the tests.
 - **`calls_the_seam_refuses_are_answered_alike`**: 20 calls the schema or the rules
   refuse, given to both tools anyway.
 - **`random_diffs_are_the_twins`**: 160 commits of random edits to three files.
-- **`diffs_past_the_caps_are_the_twins`**: a diff of exactly 200,000 lines and one past
-  it, 2,000,000 lines of work reached after eleven files, 501 files and 501 symbols.
-- **`files_at_the_size_limit_are_the_twins`**: a file of 64 MiB, and one whose
-  object's header says a byte more (nothing past the header is read).
+- **`diffs_past_the_caps_are_the_twins`**: a diff of exactly 200,000 lines, alone and
+  with a file to come, one past it, 2,000,000 lines of work reached after eleven files,
+  501 files and 501 symbols.
+- **`files_at_the_size_limit_are_the_twins`**: a file of 64 MiB and one a byte longer.
 - The twin's unit cases, and `dotted` and `octal` against `str::replace` and `{:o}`.
 
 **Open.** The answers have no functional contract: that the text is the file's, that

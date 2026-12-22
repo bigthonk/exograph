@@ -286,7 +286,8 @@ struct Sessions<'a> {
     catalog: exo_mcp::Catalog,
     file: String,
     report: String,
-    compared: usize,
+    /// The answers and errors alone, without the calls.
+    answers: String,
 }
 
 impl Drop for Sessions<'_> {
@@ -314,7 +315,7 @@ fn sessions<'a>(root: &'a Root, chain: Option<&str>, file: &str) -> Sessions<'a>
         catalog: exo_mcp::Catalog::contract().unwrap(),
         file: file.to_string(),
         report: String::new(),
-        compared: 0,
+        answers: String::new(),
     }
 }
 
@@ -376,7 +377,8 @@ impl Sessions<'_> {
             panic!("different");
         }
         self.report.push_str(&format!("same {text}: {a}\n"));
-        self.compared += 1;
+        self.answers.push_str(&a);
+        self.answers.push('\n');
         Some(a)
     }
 
@@ -440,7 +442,7 @@ impl Sessions<'_> {
     #[unconfined]
     #[partial]
     fn saw(&self, wanted: &str) {
-        if !self.report.contains(wanted) {
+        if !self.answers.contains(wanted) {
             keep(&format!("{}.missing", self.file), wanted);
             panic!("nothing held it");
         }
@@ -852,7 +854,7 @@ fn notes_read_as_the_twin_reads_them() {
     ] {
         s.saw(wanted);
     }
-    assert!(!s.report.contains(r#""note":"notes/private.md""#));
+    assert!(!s.answers.contains(r#""note":"notes/private.md""#));
     // A note changed since the index was made is read as it is now, by both.
     root.write("person/alex", "notes/crlf.md", format!("# Now\n\n- [fact] At code://{REPO}@{} #stated\n", ids.first).as_bytes());
     s.follow(r#"{"note":"notes/crlf.md","verbosity":"detailed"}"#);
@@ -925,7 +927,6 @@ fn calls_the_seam_refuses_are_answered_alike() {
         assert!(s.both(&call, true).is_some());
     }
     s.keep();
-    assert_eq!(s.compared, 20);
     root.remove();
 }
 
@@ -981,9 +982,8 @@ fn random_diffs_are_the_twins() {
         s.follow(&format!(r#"{{"repo":"{REPO}","commit":"{commit}","max_lines":2000,"verbosity":"detailed"}}"#));
     }
     s.keep();
-    // Some diff has several hunks in one file.
-    assert!(s.compared >= 160);
-    assert!(s.report.contains("\\n@@ -"));
+    // Some file's diff has several hunks.
+    assert!(s.answers.split("diff --git").any(|file| file.matches("\\n@@ -").count() > 1));
     root.remove();
 }
 
@@ -1009,17 +1009,21 @@ fn diffs_past_the_caps_are_the_twins() {
     let who = "A <a@example.test>";
     let mut files: Files = BTreeMap::new();
     git.put(&mut files, "a.txt", FILE, b"first\n");
-    // 199,988 lines and 6 of header, after a.txt's 6 + 1: exactly at the cap; then past.
+    // 199,987 lines and 6 of header, after a.txt's 6 + 1: exactly at the cap; then past.
     git.put(&mut files, "m.txt", FILE, "x\n".repeat(199_987).as_bytes());
     let at_cap = git.commit(&files, &[], who, "At the cap");
-    let mut over = files.clone();
-    over.clear();
+    // The same with another file to come, for which no line is left.
+    let mut full = files.clone();
+    git.put(&mut full, "z.txt", FILE, b"never shown\n");
+    let mut over: Files = BTreeMap::new();
     git.put(&mut over, "a.txt", FILE, b"first\n");
     git.put(&mut over, "m.txt", FILE, "x\n".repeat(199_988).as_bytes());
     git.put(&mut over, "z.txt", FILE, b"never shown\n");
     git.put(&mut over, "gone.txt", FILE, b"gone\n");
     let start = git.commit(&Files::new(), &[at_cap], who, "Empty");
-    let past_cap = git.commit(&over, &[start], who, "Past the cap");
+    let full_cap = git.commit(&full, &[start], who, "At the cap, and a file more");
+    let again = git.commit(&Files::new(), &[full_cap], who, "Empty again");
+    let past_cap = git.commit(&over, &[again], who, "Past the cap");
     // The first and last of 99,000 lines change in 12 files: little text, much work.
     let mut wide: Files = BTreeMap::new();
     let mut wider: Files = BTreeMap::new();
@@ -1052,6 +1056,9 @@ fn diffs_past_the_caps_are_the_twins() {
         (&at_cap, r#","lines":[199999,200000]"#),
         (&at_cap, r#","lines":[200000,200001]"#),
         (&at_cap, r#","lines":[200001,200001]"#),
+        (&full_cap, ""),
+        (&full_cap, r#","lines":[199999,200000]"#),
+        (&full_cap, r#","lines":[200001,200001]"#),
         (&past_cap, ""),
         (&past_cap, r#","lines":[199999,200000]"#),
         (&past_cap, r#","lines":[199999,199999]"#),
@@ -1074,6 +1081,8 @@ fn diffs_past_the_caps_are_the_twins() {
     assert!(last.contains("b/w10.txt") && !last.contains("b/w11.txt") && last.contains(r#""truncated":true"#));
     let end = s.both(&ask(&past_cap, r#","lines":[199999,200000]"#), false).unwrap();
     assert!(end.contains(r#""truncated":true"#) && !end.contains(r#""next""#));
+    let full = s.both(&ask(&full_cap, r#","lines":[199999,200000]"#), false).unwrap();
+    assert!(full.contains(r#""truncated":true"#) && !full.contains(r#""next""#));
     let whole = s.both(&ask(&at_cap, r#","lines":[199999,200000]"#), false).unwrap();
     assert!(whole.contains(r#""truncated":false"#));
     root.remove();
@@ -1096,9 +1105,11 @@ fn files_at_the_size_limit_are_the_twins() {
     git.set_ref("refs/heads/main", &head);
     git.set_ref("refs/heads/feature", &head);
     root.sync();
-    // One byte more, once the index is made: a read looks at the header only, so the
-    // object holds little else.
-    std::fs::write(git.object_path(&files["over.txt"].1), zlib_stored(b"blob 67108865\0over")).unwrap();
+    // One byte more, once the index is made: the size of an object is read without its
+    // id being checked, and this way nothing indexes the file.
+    let mut over = b"blob 67108865\0b".to_vec();
+    over.extend_from_slice(&body);
+    std::fs::write(git.object_path(&files["over.txt"].1), zlib_stored(&over)).unwrap();
     let mut s = sessions(&root, None, "read-size.txt");
     let _ = s.both(&format!(r#"{{"repo":"{REPO}","path":"full.txt","lines":[65536,65536]}}"#), false);
     let _ = s.both(&format!(r#"{{"repo":"{REPO}","path":"over.txt"}}"#), false);
