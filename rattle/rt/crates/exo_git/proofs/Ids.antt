@@ -1,0 +1,98 @@
+-- The goals of src/id.rt that the tactic leaves: `Oid::from_bytes` holds the bytes it was
+-- given, padded with zeros, under the hash of that length (specs/Objects.antt).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Ids ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, None, Some, [], length, ◌*◌, ◌++◌, ◌-◌, ◌≡◌
+from native.List use drop, drop-replicate, replicate
+from std.Logic use inl, inr
+from std.Path use ap, subst, sym, ◌∙◌
+from Rattle.exo_git_rt.specs use IdOf, id_len, unhex_onto
+from Rattle.exo_git_rt.crate.proofs.Bytes use
+    id-lengths, is-sha1, is-sha256, length-hex_of, unhex-complete, unhex-exact
+from Rattle.exo_git_rt.crate.needs use
+    id-impl-Oid-from_bytes-returns-clause-exact-goal, id-impl-Oid-from_bytes-returns-clause-complete-goal,
+    id-impl-Oid-from_hex_bytes-returns-clause-exact-goal,
+    id-impl-Oid-from_hex_bytes-returns-clause-complete-goal,
+    id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete-goal,
+    id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete-goal
+
+-- The copy fills the first `length raw` of the 32 zeros, and the length picks the hash.
+pub id-impl-Oid-from_bytes-returns-clause-exact {𝓁} : id-impl-Oid-from_bytes-returns-clause-exact-goal {𝓁}
+id-impl-Oid-from_bytes-returns-clause-exact known o same =
+  let raw = known.args.raw.now in
+  let n2 = known.len-2.result in
+  let lent = known.index.ensures.value in
+  let copied : known.index.result.new ≡ raw = known.copy_from_slice.ensures.value in
+  let bytes : known.borrow-index.new ≡ raw ++ replicate (32 - length raw) 0 =
+    lent.1
+      ∙ ap (λ p. p ++ drop n2 (replicate 32 0)) copied
+      ∙ ap (λ t. raw ++ t) (drop-replicate n2 32 0)
+      ∙ ap (λ m. raw ++ replicate (32 - m) 0) known.len-2.ensures.value in
+  let width : id_len known.if-len-eq20.kind ≡ length raw =
+    elim known.if-len-eq20.branch [
+      inl way ↦ ap id_len way.kind-is ∙ sym way.if-len-eq20.is ∙ known.len.ensures.value
+    | inr way ↦
+        ap id_len way.kind-is ∙ sym way.if-len-eq32.is ∙ way.len-else-len-eq20.ensures.value
+    ] in
+  let fields : record {bytes = known.borrow-index.new; kind = known.if-len-eq20.kind} ≡ o = cc same in
+  subst (λ q. IdOf raw q) fields (width, bytes)
+
+-- An id of these bytes is the one the code builds: the same padded bytes, and the hash
+-- the length picks.
+pub id-impl-Oid-from_bytes-returns-clause-complete {𝓁} : id-impl-Oid-from_bytes-returns-clause-complete-goal {𝓁}
+id-impl-Oid-from_bytes-returns-clause-complete known o is =
+  let raw = known.args.raw.now in
+  let n2 = known.len-2.result in
+  let lent = known.index.ensures.value in
+  let copied : known.index.result.new ≡ raw = known.copy_from_slice.ensures.value in
+  let bytes : known.borrow-index.new ≡ raw ++ replicate (32 - length raw) 0 =
+    lent.1
+      ∙ ap (λ p. p ++ drop n2 (replicate 32 0)) copied
+      ∙ ap (λ t. raw ++ t) (drop-replicate n2 32 0)
+      ∙ ap (λ m. raw ++ replicate (32 - m) 0) known.len-2.ensures.value in
+  let kind : known.if-len-eq20.kind ≡ o.kind =
+    elim known.if-len-eq20.branch [
+      inl way ↦
+        way.kind-is ∙ sym (is-sha1 o.kind (is.0 ∙ sym known.len.ensures.value ∙ way.if-len-eq20.is))
+    | inr way ↦
+        way.kind-is
+          ∙ sym (is-sha256 o.kind (is.0 ∙ sym way.len-else-len-eq20.ensures.value ∙ way.if-len-eq32.is))
+    ] in
+  cc only (bytes, is.1, kind)
+
+-- The text is the hex of the bytes that `unhex` read, and those are the id's.
+pub id-impl-Oid-from_hex_bytes-returns-clause-exact {𝓁} : id-impl-Oid-from_hex_bytes-returns-clause-exact-goal {𝓁}
+id-impl-Oid-from_hex_bytes-returns-clause-exact known o is =
+  let r = known.in-Some.field-0 in
+  let un : unhex_onto [] known.args.hex.now ≡ Some r = sym known.unhex.ensures.value ∙ known.in-Some.is in
+  let parts = unhex-exact [] known.args.hex.now r un in
+  let idof : IdOf known.deref.result.now o = known.from_bytes.ensures.exact o is in
+  let same : known.deref.result.now ≡ parts.0 = known.deref.ensures.value ∙ parts.1 in
+  (parts.0, subst (λ x. IdOf x o) same idof, parts.2)
+
+-- The hex of an id's bytes reads back as those bytes, and they make that id.
+pub id-impl-Oid-from_hex_bytes-returns-clause-complete {𝓁} : id-impl-Oid-from_hex_bytes-returns-clause-complete-goal {𝓁}
+id-impl-Oid-from_hex_bytes-returns-clause-complete known raw o bytes idof hex =
+  let un : unhex_onto [] known.args.hex.now ≡ Some raw =
+    ap (λ t. unhex_onto [] t) hex ∙ unhex-complete [] raw bytes in
+  let r-is : known.in-Some.field-0 ≡ raw = cc only (known.in-Some.is, known.unhex.ensures.value, un) in
+  let idof2 : IdOf known.deref.result.now o =
+    subst (λ x. IdOf x o) (sym (known.deref.ensures.value ∙ r-is)) idof in
+  known.from_bytes.ensures.complete o idof2
+
+pub id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete {𝓁} : id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete-goal {𝓁}
+id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete known raw o bytes idof hex =
+  let un : unhex_onto [] known.args.hex.now ≡ Some raw =
+    ap (λ t. unhex_onto [] t) hex ∙ unhex-complete [] raw bytes in
+  absurd (cc only (known.in-None.is, known.unhex.ensures.value, un))
+
+-- An id's hex has 40 or 64 digits, so the length check passes it.
+pub id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete {𝓁} : id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete-goal {𝓁}
+id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete known raw o bytes idof hex =
+  let n : length known.args.hex.now ≡ 2 * length raw = ap length hex ∙ length-hex_of raw in
+  elim (id-lengths o.kind) [
+    inl w ↦ absurd (known.if-len.is (omega only (known.len.ensures.value, n, idof.0, w)))
+  | inr w ↦ absurd (known.if-len-then-len.is (omega only (known.len-then-len.ensures.value, n, idof.0, w)))
+  ]

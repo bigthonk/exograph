@@ -93,16 +93,48 @@ or an axiom.
   safe name is relative and has no part that is empty, `.` or `..`, and joined to the git
   directory it stays under it (the twin's `NOTES.md`, property 7). `ref_candidates` is
   empty exactly when the name is not safe.
+- **Ids, kinds and loose headers have functional contracts** (`specs/Objects.antt`), stated
+  against git's formats rather than the code:
+  - `specs.IdOf raw o`: `o` is the id of the raw bytes `raw`, which means its hash has that length
+    (`id_len`, 20 or 32) and it holds `raw` padded with zeros to 32 bytes. `Oid::from_bytes`
+    is `exact` (`Some o` only for such an `o`) and `complete` (every such `o` is returned).
+    `as_bytes` returns `specs.id_bytes o`, the first `id_len` bytes.
+  - `specs.hex_of`: two lowercase digits per byte, high nibble first, as git writes ids.
+    `Oid::from_hex_bytes` is `exact` (`Some o` gives `specs.HexId hex o`: the text is the
+    `hex_of` of bytes that `o` is the id of) and `complete` (the `hex_of` of the bytes of an
+    id reads back as that id). With `as_bytes` this is the round trip from bytes to hex
+    and back.
+  - `Kind::name` returns `specs.kind_name k`; `Kind::from_name` is `named` and `complete`
+    against it.
+  - `specs.HeaderIs bytes k n`: `bytes` is `<kind name> <digits>\0` with digits that are
+    `specs.IsSize n`, meaning core's `IsNumeral` with no leading zero. `parse_decimal` is
+    `exact` and `complete` for `IsSize` below 2^64. `parse_loose_header` is `exact` (the
+    first `r.2` bytes are a header of kind `r.0` and size `r.1`) and `complete` (a header of
+    a size below 2^64 that fits in 32 bytes, followed by anything, reads as that kind, size
+    and length). `parse_loose` is `exact` (the bytes before the content are a header whose
+    size is the content's length) and `complete`.
+  - Round trip: `specs.header_of k n` is the header git writes, with core's `of_natural`
+    for the size. The spec lemma `header_of-reads` proves that it is a `HeaderIs` of
+    `k` and `n` and at most 32 bytes long when `n < 2^64`, so with `complete` it reads
+    back.
+  - `cut(data, b)` splits at the first `b` (`found`), or says that there is none
+    (`missing`). `proofs/Bytes.antt` proves that the split is unique (`cut-at`).
+  The hand proofs are in `proofs/Ids.antt` and `proofs/Loose.antt`. The loops of
+  `unhex` and `size_digits` walk the bytes with `split_first`. Their hand-written
+  invariants in `proofs/Invariants.antt` say that a recursive model
+  (`specs.unhex_onto`, `specs.size_from`) gives the same answer on what is left; the
+  default tactic proves their goals.
 - **`hash_object` and `inflate_loose` are total.** They call `exo_hash_rt::Sha1` and
   `exo_inflate_rt::decompress_to_vec`, both total, so the two functions are no longer
   `#[unconfined]` or `#[partial]`.
 
 ## Open goals
 
-- **Equality with the twin is tested, not proved, for everything but ref names.** The
-  parsers' contracts give totality and the bounds above, not a functional spec of each
-  field (a spec of commit headers, signatures and trees as functions on lists would be the
-  next step, as `exo_der_rt` did for DER). The differential tests compare every field and
+- **Equality with the twin is tested, not proved, for everything but ref names, ids and
+  loose headers.** The contracts of the commit, tag, signature and tree parsers give
+  totality and the bounds above. They are not yet functional specs of each field; a spec
+  of commit headers, signatures and trees as functions on lists would be the next step,
+  as `exo_der_rt` did for DER. The differential tests compare every field and
   every error text with the twin (for `inflate_loose`, with `exo_inflate_rt` and this crate's
   two pinned texts; see "Deliberate differences").
 - **`apply_delta` writes exactly the declared size, and each copy lies in the base.** The
@@ -125,8 +157,9 @@ or an axiom.
   the result is sorted and unique, not that it is a permutation of the sound input entries
   with the last of each name kept. The differential tests compare it with the twin's
   algorithm on every tree they parse.
-- **Id round trips** (`Oid::from_hex(to_hex(x)) = x`, `Prefix::matches` against the hex
-  digits) are tested, not proved; `Oid` has no model yet.
+- **`to_hex` and abbreviations.** `Oid::from_hex_bytes(hex_of(bytes))` is proved to
+  give back the id. That `to_hex` writes `hex_of(as_bytes)`, and what `Prefix` and
+  `Prefix::matches` mean against the hex digits, are tested, not proved.
 - **The tests are proved safe only.** `src/tests.rt`, `src/differential.rt` and
   `src/fixtures.rt` are in the Rust dialect (`#![dialect(Rust)]`), `#[partial]` and
   `#[unconfined]`: their arithmetic checks at run time, and `assert_eq!` prints its values.
@@ -177,7 +210,12 @@ Except for the OFS_DELTA overflow below, these give the same results on the same
   order cost quadratic time, where the twin's sort is `n log n`. The callers bound a tree's
   entries (`max_tree_entries`), and the proof needs only the neighbours of each insertion.
 - **`parse_loose_header`** looks for the first NUL in the first 32 bytes and then the first
-  space before it; the twin scans for both in one loop and stops at the NUL. Same result.
+  space before it, both with `cut`; the twin scans for both in one loop and stops at the
+  NUL. Same result. `parse_decimal` reads the digits with `split_first` (`size_digits`).
+- **`Oid::from_hex_bytes`** checks for 40 or 64 digits, as the twin does, then reads
+  pairs of digits into a `Vec` (`unhex`) and calls `from_bytes`, which picks the hash by
+  length. The twin writes into the array. The results are the same: `None` unless there
+  are 40 or 64 lowercase digits. `from_bytes` copies with `copy_from_slice` in place of a loop.
 - **`parse_tree`** reads a mode with the twin's `(mode << 3) | digit` in a helper
   (`parse_mode`), and checks the room for the id by subtraction where the twin uses
   `saturating_add` and `get`.

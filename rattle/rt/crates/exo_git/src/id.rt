@@ -65,7 +65,9 @@ const BLOB: &[u8] = b"blob";
 const TAG: &[u8] = b"tag";
 
 impl Kind {
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str
+        ensures { result.now ≡ specs.kind_name self }
+    {
         match self {
             Kind::Commit => "commit",
             Kind::Tree => "tree",
@@ -74,7 +76,10 @@ impl Kind {
         }
     }
 
-    pub fn from_name(name: &[u8]) -> Option<Kind> {
+    pub fn from_name(name: &[u8]) -> Option<Kind>
+        ensures named { (k : _) → result ≡ Some k → name.now ≡ specs.kind_name k }
+        ensures complete { (k : _) → name.now ≡ specs.kind_name k → result ≡ Some k }
+    {
         if name == COMMIT {
             Some(Kind::Commit)
         } else if name == TREE {
@@ -92,6 +97,7 @@ impl Kind {
 /// The value of one hex digit. Uppercase only when `upper` allows it.
 fn nibble(c: u8, upper: bool) -> Option<u8>
     ensures { (v : ℕ) → result ≡ Some v → v < 16 }
+    ensures lower { upper ≡ false → result ≡ cond (specs.is_hex c) (Some (specs.hex_value c)) None }
 {
     if c >= b'0' && c <= b'9' {
         Some(c - b'0')
@@ -101,6 +107,35 @@ fn nibble(c: u8, upper: bool) -> Option<u8>
         Some(c - b'A' + 10)
     } else {
         None
+    }
+}
+
+/// Pairs of lowercase hex digits as the bytes they write: `None` at any other byte or
+/// an odd digit out.
+fn unhex(text: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.unhex_onto [] text.now }
+{
+    let mut raw: Vec<u8> = Vec::new();
+    let mut rest = text;
+    'pairs: loop {
+        match rest.split_first() {
+            None => return Some(raw),
+            Some((&hi, after)) => match after.split_first() {
+                None => return None,
+                Some((&lo, next)) => {
+                    let h = match nibble(hi, false) {
+                        Some(h) => h,
+                        None => return None,
+                    };
+                    let l = match nibble(lo, false) {
+                        Some(l) => l,
+                        None => return None,
+                    };
+                    raw.push(h * 16 + l);
+                    rest = next;
+                }
+            },
+        }
     }
 }
 
@@ -124,6 +159,8 @@ impl Oid {
         ensures sized {
             ((length raw.now ≡ 20) ⊎ (length raw.now ≡ 32)) → result ≢ None
         }
+        ensures exact { (o : _) → result ≡ Some o → specs.IdOf raw.now o }
+        ensures complete { (o : _) → specs.IdOf raw.now o → result ≡ Some o }
     {
         let kind = if raw.len() == SHA1_LEN {
             HashKind::Sha1
@@ -133,11 +170,7 @@ impl Oid {
             return None;
         };
         let mut bytes = [0u8; MAX_LEN];
-        let mut i = 0;
-        while i < raw.len() && i < MAX_LEN {
-            bytes[i] = raw[i];
-            i += 1;
-        }
+        bytes[..raw.len()].copy_from_slice(raw);
         Some(Oid { bytes, kind })
     }
 
@@ -156,25 +189,23 @@ impl Oid {
         Oid::from_hex_bytes(hex.as_bytes())
     }
 
-    /// [`Oid::from_hex`] over bytes, for the parsers.
-    pub fn from_hex_bytes(hex: &[u8]) -> Option<Oid> {
-        let kind = if hex.len() == 2 * SHA1_LEN {
-            HashKind::Sha1
-        } else if hex.len() == 2 * SHA256_LEN {
-            HashKind::Sha256
-        } else {
-            return None;
-        };
-        let n = hex.len() / 2;
-        let mut bytes = [0u8; MAX_LEN];
-        let mut i = 0;
-        while i < n {
-            let hi = nibble(hex[2 * i], false)?;
-            let lo = nibble(hex[2 * i + 1], false)?;
-            bytes[i] = (hi << 4) | lo;
-            i += 1;
+    /// [`Oid::from_hex`] over bytes, for the parsers: the id that the text is the
+    /// lowercase hex of (specs/Objects.antt), and that id whenever the text is one.
+    pub fn from_hex_bytes(hex: &[u8]) -> Option<Oid>
+        ensures exact { (o : _) → result ≡ Some o → specs.HexId hex.now o }
+        ensures complete {
+            (raw : _) → (o : _) → specs.AreBytes raw → specs.IdOf raw o → hex.now ≡ specs.hex_of raw
+            → result ≡ Some o
         }
-        Some(Oid { bytes, kind })
+    {
+        if hex.len() != 2 * SHA1_LEN && hex.len() != 2 * SHA256_LEN {
+            return None;
+        }
+        let raw = match unhex(hex) {
+            Some(r) => r,
+            None => return None,
+        };
+        Oid::from_bytes(&raw)
     }
 
     pub fn kind(&self) -> HashKind {
@@ -184,6 +215,7 @@ impl Oid {
     /// The 20 or 32 bytes.
     pub fn as_bytes(&self) -> &[u8]
         ensures { (20 ≤ length result.now) × (length result.now ≤ 32) }
+        ensures bytes { result.now ≡ specs.id_bytes self.now }
     {
         match self.kind {
             HashKind::Sha1 => &self.bytes[..SHA1_LEN],

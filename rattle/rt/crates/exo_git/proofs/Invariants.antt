@@ -7,13 +7,13 @@ from RattleGenerated.Prelude use
     length, ltb, not, take, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌&&◌, ◌∷◌,
     ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, refl
 from native.List use get_elem?, get_or
-from Rattle.exo_git_rt.specs use FieldsWithin, Rising, has_lock, name_cmp, scan
+from Rattle.exo_git_rt.specs use FieldsWithin, Rising, has_lock, name_cmp, scan, unhex_onto, Lacks, size_from
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.std.specs.System.Fs.Clauses use no_claim
 from Rattle.exo_git_rt.crate.given use
-    codec-decimal-given, id-impl-Oid-from_bytes-given, id-impl-Oid-from_hex_bytes-given,
+    codec-decimal-given, id-unhex-given,
     id-impl-Oid-from_sha1-given, id-impl-Prefix-cmp_id-given, id-impl-Prefix-from_hex-given,
-    id-impl-Prefix-to_hex-given, loose-loose_path-given, loose-parse_loose_header-given,
+    id-impl-Prefix-to_hex-given, loose-loose_path-given, loose-cut-given, loose-size_digits-given,
     object-find_byte-given, object-parse_commit-given, object-parse_headers-given,
     object-parse_signature-given, object-parse_tag-given, object-parse_tree-given, object-trim_ascii-given,
     order-by_name-given, order-compare_names-given, order-insert_by_name-given,
@@ -41,23 +41,18 @@ from Rattle.exo_git_rt.crate.given use
 
 -- ---- id.rt
 
-abbrev pub id-impl-Oid-from_bytes {𝓁} : id-impl-Oid-from_bytes-given {𝓁, _}
-id-impl-Oid-from_bytes = record {
-  loop-i = λ now. length now.bytes ≡ 32;
-  loop-i-measure = λ now. length now.raw - now.i;
-}
-
 abbrev pub id-impl-Oid-from_sha1 {𝓁} : id-impl-Oid-from_sha1-given {𝓁, _}
 id-impl-Oid-from_sha1 = record {
   loop-i = λ now. (now.i ≤ 20) × (length now.bytes ≡ 32) × (length now.raw ≡ 20);
   loop-i-measure = λ now. 20 - now.i;
 }
 
-abbrev pub id-impl-Oid-from_hex_bytes {𝓁} : id-impl-Oid-from_hex_bytes-given {𝓁, _}
-id-impl-Oid-from_hex_bytes = record {
-  loop-i = λ now.
-    (now.i ≤ now.n) × (now.n ≤ 32) × (2 * now.n ≤ length now.hex.now) × (length now.bytes ≡ 32);
-  loop-i-measure = λ now. now.n - now.i;
+abbrev pub id-unhex {𝓁} : id-unhex-given {𝓁, _}
+id-unhex = record {
+  pairs = λ now.
+    (unhex_onto [] now.text.now ≡ unhex_onto now.raw now.rest.now)
+    × (2 * length now.raw + length now.rest.now ≡ length now.text.now);
+  pairs-measure = λ now. length now.rest;
 }
 
 abbrev pub id-impl-Prefix-from_hex {𝓁} : id-impl-Prefix-from_hex-given {𝓁, _}
@@ -81,13 +76,16 @@ id-impl-Prefix-cmp_id = record {
 
 -- ---- loose.rt and codec.rt
 
-abbrev pub loose-parse_loose_header {𝓁} : loose-parse_loose_header-given {𝓁, _}
-loose-parse_loose_header = record {
-  loop-nul = λ now. (now.nul ≤ now.limit) × (now.limit ≤ length now.data.now) × (now.limit ≤ 32);
-  loop-nul-measure = λ now. now.limit - now.nul;
-  loop-space = λ now.
-    (now.space ≤ now.nul) × (now.nul < now.limit) × (now.limit ≤ length now.data.now) × (now.limit ≤ 32);
-  loop-space-measure = λ now. now.nul - now.space;
+abbrev pub loose-cut {𝓁} : loose-cut-given {𝓁, _}
+loose-cut = record {
+  loop-i = λ now. (now.i ≤ length now.data.now) × Lacks now.wanted (take now.i now.data.now);
+  loop-i-measure = λ now. length now.data - now.i;
+}
+
+abbrev pub loose-size_digits {𝓁} : loose-size_digits-given {𝓁, _}
+loose-size_digits = record {
+  digits = λ now. size_from 0 now.digits.now ≡ size_from now.value now.rest.now;
+  digits-measure = λ now. length now.rest;
 }
 
 abbrev pub loose-loose_path {𝓁} : loose-loose_path-given {𝓁, _}

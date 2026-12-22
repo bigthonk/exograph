@@ -3,57 +3,98 @@
 use crate::error::Error;
 use crate::id::{Kind, Oid};
 
-/// A header is a kind, a space, a decimal size and a NUL: at most 4 + 1 + 20 + 1 bytes.
+/// A header is a kind, a space, a decimal size and a NUL: at most 6 + 1 + 20 + 1 bytes.
 const MAX_HEADER: usize = 32;
 
+/// The bytes before the first `wanted` and the bytes after it; `None` when there is none.
+pub(crate) fn cut(data: &[u8], wanted: u8) -> Option<(&[u8], &[u8])>
+    ensures found {
+        (p : _) → result ≡ Some p
+        → (data.now ≡ p.0.now ++ (wanted ∷ p.1.now)) × specs.Lacks wanted p.0.now
+    }
+    ensures missing { result ≡ None → specs.Lacks wanted data.now }
+{
+    let mut i = 0;
+    while i < data.len() {
+        if data[i] == wanted {
+            return Some((&data[..i], &data[i + 1..]));
+        }
+        i += 1;
+    }
+    None
+}
+
 /// The kind, the declared size and the length of the header (NUL included) at the start
-/// of an inflated loose object. The header is found in the first 32 bytes or not at all.
+/// of an inflated loose object: `<kind> <size>\0` (specs/Objects.antt), found in the first
+/// 32 bytes or not at all. Every header of a size below 2^64 that fits in them is read.
 pub fn parse_loose_header(data: &[u8]) -> Result<(Kind, u64, usize), Error>
     ensures bounded {
         (r : _) → result ≡ Ok r → (0 < r.2) × (r.2 ≤ 32) × (r.2 ≤ length data.now)
+    }
+    ensures exact { (r : _) → result ≡ Ok r → specs.HeaderIs (take r.2 data.now) r.0 r.1 }
+    ensures complete {
+        (header : _) → (rest : _) → (k : _) → (n : ℕ)
+        → specs.HeaderIs header k n → n < 2 ^ 64 → length header ≤ 32 → data.now ≡ header ++ rest
+        → result ≡ Ok (k, n, length header)
     }
 {
     let limit = if data.len() < MAX_HEADER { data.len() } else { MAX_HEADER };
     // The twin scans for the first space and the first NUL together and stops at the
     // NUL: the same as the first NUL in the first 32 bytes, then the first space before it.
-    let mut nul = 0;
-    while nul < limit && data[nul] != 0 {
-        nul += 1;
-    }
-    if nul >= limit {
-        return Err(Error::corrupt("loose object: no header"));
-    }
-    let mut space = 0;
-    while space < nul && data[space] != b' ' {
-        space += 1;
-    }
-    if space >= nul {
-        return Err(Error::corrupt("loose object: no header"));
-    }
-    let kind = match Kind::from_name(&data[..space]) {
+    let head = match cut(&data[..limit], 0) {
+        Some((head, _)) => head,
+        None => return Err(Error::corrupt("loose object: no header")),
+    };
+    let (name, digits) = match cut(head, b' ') {
+        Some(parts) => parts,
+        None => return Err(Error::corrupt("loose object: no header")),
+    };
+    let kind = match Kind::from_name(name) {
         Some(k) => k,
         None => return Err(Error::corrupt("loose object: unknown kind")),
     };
-    let size = match parse_decimal(&data[space + 1..nul]) {
+    let size = match parse_decimal(digits) {
         Some(s) => s,
         None => return Err(Error::corrupt("loose object: bad size")),
     };
-    Ok((kind, size, nul + 1))
+    Ok((kind, size, head.len() + 1))
 }
 
 /// A decimal number as git writes one: digits only, no sign, no leading zero.
-pub(crate) fn parse_decimal(digits: &[u8]) -> Option<u64> {
+pub(crate) fn parse_decimal(digits: &[u8]) -> Option<u64>
+    ensures exact { (v : ℕ) → result ≡ Some v → specs.IsSize digits.now v }
+    ensures complete { (v : ℕ) → specs.IsSize digits.now v → v < 2 ^ 64 → result ≡ Some v }
+{
     if digits.is_empty() || (digits.len() > 1 && digits[0] == b'0') {
         return None;
     }
+    size_digits(digits)
+}
+
+/// The digits as a number below 2^64; `None` at a byte that is no digit or on overflow.
+fn size_digits(digits: &[u8]) -> Option<u64>
+    ensures { result ≡ specs.size_from 0 digits.now }
+{
     let mut value: u64 = 0;
-    for &d in digits {
-        if d < b'0' || d > b'9' {
-            return None;
+    let mut rest = digits;
+    'digits: loop {
+        match rest.split_first() {
+            None => return Some(value),
+            Some((&d, next)) => {
+                if d < b'0' || d > b'9' {
+                    return None;
+                }
+                value = match value.checked_mul(10) {
+                    Some(scaled) => match scaled.checked_add((d - b'0') as u64) {
+                        Some(sum) => sum,
+                        None => return None,
+                    },
+                    None => return None,
+                };
+                rest = next;
+            }
         }
-        value = value.checked_mul(10)?.checked_add((d - b'0') as u64)?;
     }
-    Some(value)
 }
 
 /// Splits an inflated loose object into its kind and its content, and checks that the
@@ -63,6 +104,15 @@ pub fn parse_loose(data: &[u8]) -> Result<(Kind, &[u8]), Error>
         (r : _) → result ≡ Ok r
         → (length r.1.now < length data.now) × (length data.now ≤ length r.1.now + 32)
           × (r.1.now ≡ drop (length data.now - length r.1.now) data.now)
+    }
+    ensures exact {
+        (r : _) → result ≡ Ok r
+        → specs.HeaderIs (take (length data.now - length r.1.now) data.now) r.0 (length r.1.now)
+    }
+    ensures complete {
+        (header : _) → (body : _) → (k : _)
+        → specs.HeaderIs header k (length body) → length header ≤ 32 → data.now ≡ header ++ body
+        → (r : _) × (result ≡ Ok r) × (r.0 ≡ k) × (r.1.now ≡ body)
     }
 {
     let (kind, size, header) = parse_loose_header(data)?;

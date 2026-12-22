@@ -1,0 +1,168 @@
+-- Object ids, kinds and the loose object header, as the contracts of src/id.rt and
+-- src/loose.rt state them.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, take, true, ⊤,
+    ◌%◌, ◌&&◌, ◌||◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.Bool use ltb-eq-false_iff, ltb-eq-true_iff
+from native.List use length-append, replicate
+from std.Path use refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Numbers.Decimal use IsNumeral, digit, digits_within, of_natural
+from Rattle.core.specs.Lemmas.Numbers.Decimal use few_digits, is_numeral, last_digit
+from Rattle.exo_git_rt.types use id-HashKind as HashKind, id-Kind as Kind, id-Oid as Oid,
+    Sha1, Sha256, Commit, Tree, Blob, Tag
+
+-- ---- Ids
+
+-- Bytes in one id of the hash.
+abbrev pub id_len : HashKind → ℕ
+id_len Sha1 = 20
+id_len Sha256 = 32
+
+-- The bytes an id stands for: its first 20 or 32.
+abbrev pub id_bytes : Oid → List ℕ
+id_bytes o = take (id_len o.kind) o.bytes
+
+-- `o` is the id of the raw bytes `raw`: its hash is the one of that length, and it
+-- holds `raw` padded with zeros to 32 bytes (so ids of the same bytes are equal).
+abbrev pub IdOf : List ℕ → Oid → Type 0
+IdOf raw o = (id_len o.kind ≡ length raw) × (o.bytes ≡ raw ++ replicate (32 - length raw) 0)
+
+-- Every item is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = ⊤
+AreBytes (b ∷ rest) = (b < 256) × AreBytes rest
+
+-- ---- Hex, as git writes ids
+
+-- The lowercase digit of a nibble.
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit n = cond (ltb n 10) (48 + n) (87 + n)
+
+-- Two lowercase digits for each byte, the high nibble first.
+abbrev pub hex_of : List ℕ → List ℕ
+hex_of [] = []
+hex_of (b ∷ rest) = hex_digit (b / 16) ∷ hex_digit (b % 16) ∷ hex_of rest
+
+-- `text` names the id `o`: it is the hex of the bytes `o` holds.
+abbrev pub HexId : List ℕ → Oid → Type 0
+HexId text o = (raw : List ℕ) × IdOf raw o × (text ≡ hex_of raw)
+
+-- Reading hex, as the code does: whether a byte is a lowercase hex digit, its value, and
+-- the bytes of pairs of digits put after `raw` (`None` at any other byte or an odd one out).
+abbrev pub is_hex : ℕ → Bool
+is_hex c = (leb 48 c && leb c 57) || (leb 97 c && leb c 102)
+
+abbrev pub hex_value : ℕ → ℕ
+hex_value c = cond (leb c 57) (c - 48) (c - 87)
+
+abbrev pub unhex_onto : List ℕ → List ℕ → Option (List ℕ)
+unhex_onto raw [] = Some raw
+unhex_onto raw (a ∷ []) = None
+unhex_onto raw (a ∷ b ∷ rest) =
+  cond (is_hex a && is_hex b) (unhex_onto (raw ++ ((hex_value a * 16 + hex_value b) ∷ [])) rest) None
+
+-- ---- Kinds
+
+-- `commit`, `tree`, `blob` or `tag`.
+abbrev pub kind_name : Kind → List ℕ
+kind_name Commit = 99 ∷ 111 ∷ 109 ∷ 109 ∷ 105 ∷ 116 ∷ []
+kind_name Tree = 116 ∷ 114 ∷ 101 ∷ 101 ∷ []
+kind_name Blob = 98 ∷ 108 ∷ 111 ∷ 98 ∷ []
+kind_name Tag = 116 ∷ 97 ∷ 103 ∷ []
+
+-- ---- Bytes up to a byte
+
+-- `b` is not among `bytes`.
+abbrev pub Lacks : ℕ → List ℕ → Type 0
+Lacks b [] = ⊤
+Lacks b (x ∷ rest) = (eqb x b ≡ false) × Lacks b rest
+
+-- ---- The loose object header
+
+-- A size as git writes it: decimal digits, no sign, no leading zero.
+abbrev pub IsSize : List ℕ → ℕ → Type 0
+IsSize digits n = IsNumeral digits n × ((rest : List ℕ) → digits ≡ 48 ∷ rest → rest ≡ [])
+
+-- Reading decimal digits after `value`, as the code does: `None` at a byte that is no
+-- digit or once the number reaches 2^64.
+abbrev pub size_from : ℕ → List ℕ → Option ℕ
+size_from value [] = Some value
+size_from value (b ∷ rest) =
+  cond (leb 48 b && leb b 57 && ltb (value * 10 + (b - 48)) (2 ^ 64))
+    (size_from (value * 10 + (b - 48)) rest) None
+
+-- `bytes` is a header `<kind> <size>\0` of kind `k` and size `n`: the size as git writes
+-- one (no leading zero).
+abbrev pub HeaderIs : List ℕ → Kind → ℕ → Type 0
+HeaderIs bytes k n = (digits : List ℕ) × (bytes ≡ kind_name k ++ (32 ∷ (digits ++ (0 ∷ [])))) × IsSize digits n
+
+-- `<kind> <size>\0`, the header in front of a loose object's content and of the bytes
+-- its id hashes.
+abbrev pub header_of : Kind → ℕ → List ℕ
+header_of k n = kind_name k ++ (32 ∷ (of_natural n ++ (0 ∷ [])))
+
+-- ---- The header git writes reads back
+
+-- With `parse_loose_header`'s `complete` clause, `header_of-reads` says that the header
+-- git writes for any kind and any size below 2^64 parses back to that kind and size.
+
+by_bool : {P : Type 0} (b : Bool) → (b ≡ true → P) → (b ≡ false → P) → P
+by_bool true t _ = t refl
+by_bool false _ f = f refl
+
+head-of : (xs ys rest : List ℕ) (x : ℕ) → (xs ≡ [] → ⊥) → xs ++ ys ≡ x ∷ rest → (zs : List ℕ) × (xs ≡ x ∷ zs)
+head-of [] ys rest x ne e = absurd (ne refl)
+head-of (y ∷ xs) ys rest x ne e = (xs, cc only e)
+
+-- The digits of a number above zero do not start with `0`.
+no-lead : (fuel m : ℕ) → m ≤ fuel → 1 ≤ m → (rest : List ℕ) → of_natural m ≡ 48 ∷ rest → ⊥
+no-lead zero m bound pos rest e = omega only (bound, pos)
+no-lead (suc fuel) m bound pos rest e =
+  let shape : cond (ltb m 10) [] (of_natural (m / 10)) ++ (digit (m % 10) ∷ []) ≡ 48 ∷ rest =
+    sym (last_digit m) ∙ e in
+  by_bool (ltb m 10)
+    (λ lt.
+      let below : m < 10 = (ltb-eq-true_iff m 10).0 lt in
+      let one : [] ++ (digit (m % 10) ∷ []) ≡ 48 ∷ rest =
+        subst (λ c. cond c [] (of_natural (m / 10)) ++ (digit (m % 10) ∷ []) ≡ 48 ∷ rest) lt shape in
+      let d : 48 + m % 10 ≡ 48 = cc only one in
+      omega only (below, d, pos))
+    (λ ge.
+      let above : 10 ≤ m = omega only ((ltb-eq-false_iff m 10).0 ge) in
+      let more : of_natural (m / 10) ++ (digit (m % 10) ∷ []) ≡ 48 ∷ rest =
+        subst (λ c. cond c [] (of_natural (m / 10)) ++ (digit (m % 10) ∷ []) ≡ 48 ∷ rest) ge shape in
+      let h = head-of (of_natural (m / 10)) (digit (m % 10) ∷ []) rest 48 (is_numeral (m / 10)).0 more in
+      no-lead fuel (m / 10) (omega only (bound, above)) (omega only above) h.0 h.1)
+
+-- `of_natural n` is the size `n` as git writes it.
+pub size-of_natural : (n : ℕ) → IsSize (of_natural n) n
+size-of_natural zero = (is_numeral zero, λ rest e. sym (cc only e))
+size-of_natural (suc n) =
+  (is_numeral (suc n), λ rest e. absurd (no-lead (suc n) (suc n) (omega only) (omega only) rest e))
+
+digits-length : (fuel n : ℕ) → length (digits_within fuel n) ≤ suc fuel
+digits-length zero n = omega only
+digits-length (suc fuel) n =
+  by_bool (ltb n 10)
+    (λ lt. subst (λ c. length (cond c [] (digits_within fuel (n / 10)) ++ (digit (n % 10) ∷ [])) ≤ suc (suc fuel))
+      (sym lt) (omega only))
+    (λ ge.
+      let l = length-append (digits_within fuel (n / 10)) (digit (n % 10) ∷ []) in
+      subst (λ c. length (cond c [] (digits_within fuel (n / 10)) ++ (digit (n % 10) ∷ [])) ≤ suc (suc fuel))
+        (sym ge) (omega only (l, digits-length fuel (n / 10))))
+
+kind-length : (k : Kind) → length (kind_name k) ≤ 6
+kind-length Commit = omega only
+kind-length Tree = omega only
+kind-length Blob = omega only
+kind-length Tag = omega only
+
+pub header_of-reads : (k : Kind) (n : ℕ) → n < 2 ^ 64 → HeaderIs (header_of k n) k n × (length (header_of k n) ≤ 32)
+header_of-reads k n small =
+  let few : of_natural n ≡ digits_within 19 n = few_digits 19 n (omega only small) in
+  let dl : length (of_natural n) ≤ 20 = subst (λ ds. length ds ≤ 20) (sym few) (digits-length 19 n) in
+  let l1 = length-append (kind_name k) (32 ∷ (of_natural n ++ (0 ∷ []))) in
+  let l2 = length-append (of_natural n) (0 ∷ []) in
+  ((of_natural n, refl, size-of_natural n), omega only (dl, kind-length k, l1, l2))

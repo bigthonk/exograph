@@ -406,7 +406,13 @@ fn loose_objects_match_the_twin() {
             }
         }
     }
-    let headers: [&[u8]; 9] = [
+    // The first NUL at bytes 30 to 33: around the end of the 32-byte window, where the
+    // error text tells whether the NUL was seen.
+    let headers: [&[u8]; 13] = [
+        b"blob 1111111111111111111111111\0",
+        b"blob 11111111111111111111111111\0",
+        b"blob 111111111111111111111111111\0",
+        b"blob 1111111111111111111111111111\0",
         b"blob 0\0",
         b"blob 3\0abc",
         b"commit 1234\0",

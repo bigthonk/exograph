@@ -1,0 +1,321 @@
+-- The goals of src/loose.rt that the tactic leaves: `cut` splits at the first byte
+-- wanted, `parse_decimal` reads sizes as git writes them (specs/Objects.antt).
+
+from RattleGenerated.Prelude use ThisTarget
+mod Loose ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    List, Ok, None, Some, [], drop, ℕ, ◌≢◌, length, take, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.Bool use eqb-eq-false_iff
+from native.List use
+    drop_left, get_elem?, length-append, take-append, take-append-drop, take-append_of_le,
+    take_of_length-le
+from Rattle.core.specs.Numbers.Decimal use AreDigits
+from Rattle.exo_git_rt.types use id-Kind as Kind
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, is_nil, take_next
+from std.List use append_assoc
+from Rattle.exo_git_rt.specs use HeaderIs, IsSize, Lacks, kind_name
+from Rattle.exo_git_rt.crate.proofs.Bytes use
+    cut-at, cut-none, digits-lack, header-take, kind-lacks, lacks-append, lacks-snoc, size-complete,
+    size-exact
+from Rattle.exo_git_rt.crate.needs use
+    loose-parse_loose_header-returns-in-None-clause-complete-goal,
+    loose-parse_loose_header-returns-in-None-2-clause-complete-goal,
+    loose-parse_loose_header-returns-in-None-3-clause-complete-goal,
+    loose-parse_loose_header-returns-in-None-4-clause-complete-goal,
+    loose-parse_loose_header-returns-clause-complete-goal,
+    loose-parse_loose_header-returns-clause-exact-goal,
+    loose-parse_loose-returns-in_err-kind-clause-complete-goal,
+    loose-parse_loose-returns-then-len-size-clause-complete-goal,
+    loose-parse_loose-returns-clause-complete-goal,
+    loose-cut-returns-then-data-wanted-clause-found-goal, loose-cut-loop-i-preserved-goal,
+    loose-cut-returns-clause-missing-goal, loose-parse_decimal-returns-clause-exact-goal,
+    loose-parse_decimal-returns-clause-complete-goal
+
+-- ---- cut
+
+pub loose-cut-returns-then-data-wanted-clause-found {𝓁} : loose-cut-returns-then-data-wanted-clause-found-goal {𝓁}
+loose-cut-returns-then-data-wanted-clause-found known (a, b) is =
+  let d = known.args.data.now in
+  let w = known.args.wanted in
+  let i = known.loop-i.i in
+  let front : known.index.result.now ≡ take i d = known.index.ensures.value in
+  let back : known.index-then-data-wanted.result.now ≡ drop (i + 1) d =
+    known.index-then-data-wanted.ensures.value in
+  let at : drop i d ≡ w ∷ drop (i + 1) d =
+    drop_next d i (known.element-data.is ∙ ap Some known.if-data-wanted.is) in
+  let whole : d ≡ known.index.result.now ++ (w ∷ known.index-then-data-wanted.result.now) =
+    sym (take-append-drop i d)
+      ∙ ap (λ t. take i d ++ t) at
+      ∙ ap (λ f. f ++ (w ∷ drop (i + 1) d)) (sym front)
+      ∙ ap (λ b. known.index.result.now ++ (w ∷ b)) (sym back) in
+  let lacks : Lacks w known.index.result.now = subst (λ x. Lacks w x) (sym front) known.loop-i.invariant.1 in
+  let ea : known.index.result ≡ a = cc only is in
+  let eb : known.index-then-data-wanted.result ≡ b = cc only is in
+  let fa : known.index.result.now ≡ a.now = cc only ea in
+  (whole ∙ cc only (ea, eb), subst (λ t. Lacks w t) fa lacks)
+
+pub loose-cut-loop-i-preserved {𝓁} : loose-cut-loop-i-preserved-goal {𝓁}
+loose-cut-loop-i-preserved known =
+  let d = known.args.data.now in
+  let w = known.args.wanted in
+  let i = known.loop-i.i in
+  let x = known.element-data.value in
+  let step : take (i + 1) d ≡ take i d ++ (x ∷ []) = take_next d i known.element-data.is in
+  let ne = (eqb-eq-false_iff x w).1 known.if-data-wanted.is in
+  let more : Lacks w (take (i + 1) d) =
+    subst (λ t. Lacks w t) (sym step) (lacks-snoc w (take i d) x known.loop-i.invariant.1 ne) in
+  subst (λ j. (j ≤ length d) × Lacks w (take j d)) (sym known.i.is)
+    (omega only (known.loop-i-test.is, known.len.ensures.value), more)
+
+pub loose-cut-returns-clause-missing {𝓁} : loose-cut-returns-clause-missing-goal {𝓁}
+loose-cut-returns-clause-missing known _ =
+  let d = known.args.data.now in
+  let i = known.loop-i.i in
+  let all : take i d ≡ d =
+    take_of_length-le d (omega only (known.loop-i-test.is, known.len.ensures.value)) in
+  subst (λ t. Lacks known.args.wanted t) all known.loop-i.invariant.1
+
+-- ---- parse_decimal
+
+pub loose-parse_decimal-returns-clause-exact {𝓁} : loose-parse_decimal-returns-clause-exact-goal {𝓁}
+loose-parse_decimal-returns-clause-exact known v is =
+  let ds = known.args.digits.now in
+  let got = size-exact 0 ds v (sym known.size_digits.ensures.value ∙ is) in
+  let nonempty : ds ≢ [] = λ e. grind only (known.if-is_empty.is, known.is_empty.ensures.value, ap length e) in
+  let lead : (rest : List ℕ) → ds ≡ 48 ∷ rest → rest ≡ [] = λ rest e.
+    elim known.not-then-len-gt1.branch [
+      inl way ↦
+        is_nil rest (omega only (way.if-len-gt1.is, known.len.ensures.value, ap length e))
+    | inr way ↦
+        let at : get_elem? ds 0 ≡ Some 48 = ap (λ l. get_elem? l 0) e in
+        absurd (way.if-digits-eq48.is (cc only (way.element-digits.is, at)))
+    ] in
+  ((nonempty, got.0, got.1), lead)
+
+pub loose-parse_decimal-returns-clause-complete {𝓁} : loose-parse_decimal-returns-clause-complete-goal {𝓁}
+loose-parse_decimal-returns-clause-complete known v is small =
+  let ds = known.args.digits.now in
+  let num = is.0 in
+  known.size_digits.ensures.value
+    ∙ size-complete 0 ds num.1 (subst (λ x. x < 2 ^ 64) (sym num.2) small)
+    ∙ ap Some num.2
+
+-- ---- parse_loose_header
+
+-- The bytes the first cut sees, when a header fits in them: its name, space and digits,
+-- then its NUL.
+window-of : (k : Kind) (digits rest bs window : List ℕ) (limit : ℕ)
+  → length (kind_name k ++ (32 ∷ (digits ++ (0 ∷ [])))) ≤ limit
+  → bs ≡ (kind_name k ++ (32 ∷ (digits ++ (0 ∷ [])))) ++ rest
+  → window ≡ take limit bs
+  → window
+    ≡ (kind_name k ++ (32 ∷ digits))
+      ++ (0 ∷ take (limit - length (kind_name k ++ (32 ∷ (digits ++ (0 ∷ []))))) rest)
+window-of k digits rest bs window limit fits whole w =
+  w ∙ ap (λ x. take limit x) whole ∙ header-take k digits rest limit fits
+
+-- The name and space and digits hold no NUL.
+lacks-nul : (k : Kind) (digits : List ℕ) → AreDigits digits → Lacks 0 (kind_name k ++ (32 ∷ digits))
+lacks-nul k digits ad =
+  lacks-append 0 (kind_name k) (32 ∷ digits) (kind-lacks k).0 (refl, digits-lack 0 digits (omega only) ad)
+
+-- `take` of a list up to and with its first `w`.
+take-cut : (a b : List ℕ) (w : ℕ) → take (length a + 1) (a ++ (w ∷ b)) ≡ a ++ (w ∷ [])
+take-cut [] b w = refl
+take-cut (x ∷ a) b w =
+  ap (λ j. take j (x ∷ (a ++ (w ∷ b)))) {x = length (x ∷ a) + 1} {y = suc (length a + 1)} (omega only)
+    ∙ ap (λ t. x ∷ t) (take-cut a b w)
+
+pub loose-parse_loose_header-returns-in-None-clause-complete {𝓁} : loose-parse_loose_header-returns-in-None-clause-complete-goal {𝓁}
+loose-parse_loose_header-returns-in-None-clause-complete known header rest k n hs small short whole =
+  let bs = known.args.data.now in
+  let D = hs.0 in
+  let H = kind_name k ++ (32 ∷ (D ++ (0 ∷ []))) in
+  let limit = known.if-len-lt32.limit in
+  let sizes : length bs ≡ length header + length rest = ap length whole ∙ length-append header rest in
+  let hlen : length header ≡ length H = ap length hs.1 in
+  let fits : length H ≤ limit = elim known.if-len-lt32.branch [
+      inl way ↦ omega only (way.limit-is, way.len-limit.ensures.value, sizes, hlen)
+    | inr way ↦ omega only (way.limit-is, short, hlen) ] in
+  let window = window-of k D rest bs known.index.result.now limit fits
+    (whole ∙ ap (λ h. h ++ rest) hs.1) known.index.ensures.value in
+  let none : Lacks 0 known.index.result.now = known.cut.ensures.missing known.in-None.is in
+  absurd (cut-none 0 (kind_name k ++ (32 ∷ D)) (take (limit - length H) rest) (subst (λ x. Lacks 0 x) window none))
+
+pub loose-parse_loose_header-returns-in-None-2-clause-complete {𝓁} : loose-parse_loose_header-returns-in-None-2-clause-complete-goal {𝓁}
+loose-parse_loose_header-returns-in-None-2-clause-complete known header rest k n hs small short whole =
+  let bs = known.args.data.now in
+  let D = hs.0 in
+  let H = kind_name k ++ (32 ∷ (D ++ (0 ∷ []))) in
+  let limit = known.if-len-lt32.limit in
+  let sizes : length bs ≡ length header + length rest = ap length whole ∙ length-append header rest in
+  let hlen : length header ≡ length H = ap length hs.1 in
+  let fits : length H ≤ limit = elim known.if-len-lt32.branch [
+      inl way ↦ omega only (way.limit-is, way.len-limit.ensures.value, sizes, hlen)
+    | inr way ↦ omega only (way.limit-is, short, hlen) ] in
+  let window = window-of k D rest bs known.index.result.now limit fits
+    (whole ∙ ap (λ h. h ++ rest) hs.1) known.index.ensures.value in
+  let f = known.in-Some.field-0 in
+  let found = known.cut.ensures.found f known.in-Some.is in
+  let hd = cut-at 0 f.0.now f.1.now (kind_name k ++ (32 ∷ D)) (take (limit - length H) rest)
+    (sym found.0 ∙ window) found.1 (lacks-nul k D hs.2.0.1) in
+  let none : Lacks 32 f.0.now = known.cut-2.ensures.missing known.in-None-cut.is in
+  absurd (cut-none 32 (kind_name k) D (subst (λ x. Lacks 32 x) hd.0 none))
+
+pub loose-parse_loose_header-returns-in-None-3-clause-complete {𝓁} : loose-parse_loose_header-returns-in-None-3-clause-complete-goal {𝓁}
+loose-parse_loose_header-returns-in-None-3-clause-complete known header rest k n hs small short whole =
+  let bs = known.args.data.now in
+  let D = hs.0 in
+  let H = kind_name k ++ (32 ∷ (D ++ (0 ∷ []))) in
+  let limit = known.if-len-lt32.limit in
+  let sizes : length bs ≡ length header + length rest = ap length whole ∙ length-append header rest in
+  let hlen : length header ≡ length H = ap length hs.1 in
+  let fits : length H ≤ limit = elim known.if-len-lt32.branch [
+      inl way ↦ omega only (way.limit-is, way.len-limit.ensures.value, sizes, hlen)
+    | inr way ↦ omega only (way.limit-is, short, hlen) ] in
+  let window = window-of k D rest bs known.index.result.now limit fits
+    (whole ∙ ap (λ h. h ++ rest) hs.1) known.index.ensures.value in
+  let f = known.in-Some.field-0 in
+  let found = known.cut.ensures.found f known.in-Some.is in
+  let hd = cut-at 0 f.0.now f.1.now (kind_name k ++ (32 ∷ D)) (take (limit - length H) rest)
+    (sym found.0 ∙ window) found.1 (lacks-nul k D hs.2.0.1) in
+  let g = known.in-Some-cut.field-0 in
+  let found2 = known.cut-2.ensures.found g known.in-Some-cut.is in
+  let nd = cut-at 32 g.0.now g.1.now (kind_name k) D (sym found2.0 ∙ hd.0) found2.1 (kind-lacks k).1 in
+  let some = known.from_name.ensures.complete k nd.0 in
+  absurd (cc only (some, known.in-None-from_name.is))
+
+pub loose-parse_loose_header-returns-in-None-4-clause-complete {𝓁} : loose-parse_loose_header-returns-in-None-4-clause-complete-goal {𝓁}
+loose-parse_loose_header-returns-in-None-4-clause-complete known header rest k n hs small short whole =
+  let bs = known.args.data.now in
+  let D = hs.0 in
+  let H = kind_name k ++ (32 ∷ (D ++ (0 ∷ []))) in
+  let limit = known.if-len-lt32.limit in
+  let sizes : length bs ≡ length header + length rest = ap length whole ∙ length-append header rest in
+  let hlen : length header ≡ length H = ap length hs.1 in
+  let fits : length H ≤ limit = elim known.if-len-lt32.branch [
+      inl way ↦ omega only (way.limit-is, way.len-limit.ensures.value, sizes, hlen)
+    | inr way ↦ omega only (way.limit-is, short, hlen) ] in
+  let window = window-of k D rest bs known.index.result.now limit fits
+    (whole ∙ ap (λ h. h ++ rest) hs.1) known.index.ensures.value in
+  let f = known.in-Some.field-0 in
+  let found = known.cut.ensures.found f known.in-Some.is in
+  let hd = cut-at 0 f.0.now f.1.now (kind_name k ++ (32 ∷ D)) (take (limit - length H) rest)
+    (sym found.0 ∙ window) found.1 (lacks-nul k D hs.2.0.1) in
+  let g = known.in-Some-cut.field-0 in
+  let found2 = known.cut-2.ensures.found g known.in-Some-cut.is in
+  let nd = cut-at 32 g.0.now g.1.now (kind_name k) D (sym found2.0 ∙ hd.0) found2.1 (kind-lacks k).1 in
+  let sz = known.parse_decimal.ensures.complete n (subst (λ x. IsSize x n) (sym nd.1) hs.2) small in
+  absurd (cc only (sz, known.in-None-parse_decimal.is))
+
+pub loose-parse_loose_header-returns-clause-complete {𝓁} : loose-parse_loose_header-returns-clause-complete-goal {𝓁}
+loose-parse_loose_header-returns-clause-complete known header rest k n hs small short whole =
+  let bs = known.args.data.now in
+  let D = hs.0 in
+  let H = kind_name k ++ (32 ∷ (D ++ (0 ∷ []))) in
+  let limit = known.if-len-lt32.limit in
+  let sizes : length bs ≡ length header + length rest = ap length whole ∙ length-append header rest in
+  let hlen : length header ≡ length H = ap length hs.1 in
+  let fits : length H ≤ limit = elim known.if-len-lt32.branch [
+      inl way ↦ omega only (way.limit-is, way.len-limit.ensures.value, sizes, hlen)
+    | inr way ↦ omega only (way.limit-is, short, hlen) ] in
+  let window = window-of k D rest bs known.index.result.now limit fits
+    (whole ∙ ap (λ h. h ++ rest) hs.1) known.index.ensures.value in
+  let f = known.in-Some.field-0 in
+  let found = known.cut.ensures.found f known.in-Some.is in
+  let hd = cut-at 0 f.0.now f.1.now (kind_name k ++ (32 ∷ D)) (take (limit - length H) rest)
+    (sym found.0 ∙ window) found.1 (lacks-nul k D hs.2.0.1) in
+  let g = known.in-Some-cut.field-0 in
+  let found2 = known.cut-2.ensures.found g known.in-Some-cut.is in
+  let nd = cut-at 32 g.0.now g.1.now (kind_name k) D (sym found2.0 ∙ hd.0) found2.1 (kind-lacks k).1 in
+  let some = known.from_name.ensures.complete k nd.0 in
+  let sz = known.parse_decimal.ensures.complete n (subst (λ x. IsSize x n) (sym nd.1) hs.2) small in
+  let ek : known.in-Some-from_name.field-0 ≡ k = cc only (some, known.in-Some-from_name.is) in
+  let en : known.in-Some-parse_decimal.field-0 ≡ n = cc only (sz, known.in-Some-parse_decimal.is) in
+  let l1 : length (kind_name k ++ (32 ∷ D)) ≡ length (kind_name k) + suc (length D) =
+    length-append (kind_name k) (32 ∷ D) in
+  let l2 : length H ≡ length (kind_name k) + suc (length (D ++ (0 ∷ []))) =
+    length-append (kind_name k) (32 ∷ (D ++ (0 ∷ []))) in
+  let l3 : length (D ++ (0 ∷ [])) ≡ length D + 1 = length-append D (0 ∷ []) in
+  let el : known.len-2.result + 1 ≡ length header =
+    omega only (known.len-2.ensures.value, ap length hd.0, l1, l2, l3, hlen) in
+  cc only (ek, en, el)
+
+pub loose-parse_loose_header-returns-clause-exact {𝓁} : loose-parse_loose_header-returns-clause-exact-goal {𝓁}
+loose-parse_loose_header-returns-clause-exact known (a, b, c) is =
+  let bs = known.args.data.now in
+  let limit = known.if-len-lt32.limit in
+  let f = known.in-Some.field-0 in
+  let found = known.cut.ensures.found f known.in-Some.is in
+  let g = known.in-Some-cut.field-0 in
+  let found2 = known.cut-2.ensures.found g known.in-Some-cut.is in
+  let kind = known.in-Some-from_name.field-0 in
+  let size = known.in-Some-parse_decimal.field-0 in
+  let named : g.0.now ≡ kind_name kind = known.from_name.ensures.named kind known.in-Some-from_name.is in
+  let sized : IsSize g.1.now size = known.parse_decimal.ensures.exact size known.in-Some-parse_decimal.is in
+  let n = known.len-2.result + 1 in
+  let n-is : n ≡ length f.0.now + 1 = ap (λ m. m + 1) known.len-2.ensures.value in
+  let w : known.index.result.now ≡ take limit bs = known.index.ensures.value in
+  let wl : length known.index.result.now ≡ length f.0.now + suc (length f.1.now) =
+    ap length found.0 ∙ length-append f.0.now (0 ∷ f.1.now) in
+  let in-window : n ≤ length (take limit bs) = omega only (n-is, wl, ap length w) in
+  let cut-data : take n bs ≡ f.0.now ++ (0 ∷ []) =
+    ap (λ d. take n d) (sym (take-append-drop limit bs))
+      ∙ take-append_of_le n (take limit bs) (drop limit bs) in-window
+      ∙ ap (λ d. take n d) (sym w ∙ found.0)
+      ∙ ap (λ j. take j (f.0.now ++ (0 ∷ f.1.now))) n-is
+      ∙ take-cut f.0.now f.1.now 0 in
+  let shape : take n bs ≡ kind_name kind ++ (32 ∷ (g.1.now ++ (0 ∷ []))) =
+    cut-data
+      ∙ ap (λ x. x ++ (0 ∷ [])) (found2.0 ∙ ap (λ x. x ++ (32 ∷ g.1.now)) named)
+      ∙ append_assoc (kind_name kind) (32 ∷ g.1.now) (0 ∷ []) in
+  let here : HeaderIs (take n bs) kind size = (g.1.now, shape, sized) in
+  let ea : kind ≡ a = cc only is in
+  let eb : size ≡ b = cc only is in
+  let ec : n ≡ c = cc only is in
+  subst (λ j. HeaderIs (take j bs) a b) ec
+    (subst (λ x. HeaderIs (take n bs) x b) ea (subst (λ y. HeaderIs (take n bs) kind y) eb here))
+
+-- ---- parse_loose
+
+-- A body shorter than the address space has a size below 2^64.
+body-small : (header body bs : List ℕ) (space : ℕ)
+  → bs ≡ header ++ body → 2 * length bs < space → space ≡ 2 ^ 64 → length body < 2 ^ 64
+body-small header body bs space whole within wide =
+  omega only (ap length whole ∙ length-append header body, within, wide)
+
+pub loose-parse_loose-returns-in_err-kind-clause-complete {𝓁} : loose-parse_loose-returns-in_err-kind-clause-complete-goal {𝓁}
+loose-parse_loose-returns-in_err-kind-clause-complete known header body k hs short whole =
+  let small = body-small header body known.args.data.now _ whole known.ranges.data-length known.wide_words.address_space in
+  let ok = known.parse_loose_header-kind.ensures.complete header body k (length body) hs small short whole in
+  absurd (cc only (ok, known.in_err-kind.is))
+
+pub loose-parse_loose-returns-then-len-size-clause-complete {𝓁} : loose-parse_loose-returns-then-len-size-clause-complete-goal {𝓁}
+loose-parse_loose-returns-then-len-size-clause-complete known header body k hs short whole =
+  let bs = known.args.data.now in
+  let small = body-small header body bs _ whole known.ranges.data-length known.wide_words.address_space in
+  let ok = known.parse_loose_header-kind.ensures.complete header body k (length body) hs small short whole in
+  let f = known.in_ok-kind.field-0 in
+  let e1 : f.1 ≡ length body = cc only (ok, known.in_ok-kind.is) in
+  let e2 : f.2 ≡ length header = cc only (ok, known.in_ok-kind.is) in
+  let b : known.index-body.result.now ≡ body =
+    known.index-body.ensures.value ∙ ap (λ j. drop j bs) e2 ∙ ap (λ d. drop (length header) d) whole
+      ∙ drop_left header body in
+  absurd (known.if-len-size.is (known.len.ensures.value ∙ ap length b ∙ sym e1))
+
+pub loose-parse_loose-returns-clause-complete {𝓁} : loose-parse_loose-returns-clause-complete-goal {𝓁}
+loose-parse_loose-returns-clause-complete known header body k hs short whole =
+  let bs = known.args.data.now in
+  let small = body-small header body bs _ whole known.ranges.data-length known.wide_words.address_space in
+  let ok = known.parse_loose_header-kind.ensures.complete header body k (length body) hs small short whole in
+  let f = known.in_ok-kind.field-0 in
+  let e0 : f.0 ≡ k = cc only (ok, known.in_ok-kind.is) in
+  let e2 : f.2 ≡ length header = cc only (ok, known.in_ok-kind.is) in
+  let b : known.index-body.result.now ≡ body =
+    known.index-body.ensures.value ∙ ap (λ j. drop j bs) e2 ∙ ap (λ d. drop (length header) d) whole
+      ∙ drop_left header body in
+  ((f.0, known.index-body.result), refl, e0, b)

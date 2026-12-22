@@ -1,7 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Bytes
 pub mod Fields
+pub mod Ids
+pub mod Loose
 pub mod Names
 pub mod Refs
 
@@ -16,8 +19,22 @@ from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
 from native.List use drop-drop, length-drop
 from std.List use append-nil, append_assoc
-
-
+pub from Rattle.exo_git_rt.crate.proofs.Ids use
+    id-impl-Oid-from_bytes-returns-clause-exact, id-impl-Oid-from_bytes-returns-clause-complete,
+    id-impl-Oid-from_hex_bytes-returns-clause-exact, id-impl-Oid-from_hex_bytes-returns-clause-complete,
+    id-impl-Oid-from_hex_bytes-returns-in-None-clause-complete,
+    id-impl-Oid-from_hex_bytes-returns-then-len-clause-complete
+pub from Rattle.exo_git_rt.crate.proofs.Loose use
+    loose-cut-returns-then-data-wanted-clause-found, loose-cut-loop-i-preserved,
+    loose-cut-returns-clause-missing, loose-parse_decimal-returns-clause-exact,
+    loose-parse_decimal-returns-clause-complete,
+    loose-parse_loose_header-returns-in-None-clause-complete,
+    loose-parse_loose_header-returns-in-None-2-clause-complete,
+    loose-parse_loose_header-returns-in-None-3-clause-complete,
+    loose-parse_loose_header-returns-in-None-4-clause-complete,
+    loose-parse_loose_header-returns-clause-complete, loose-parse_loose_header-returns-clause-exact,
+    loose-parse_loose-returns-in_err-kind-clause-complete,
+    loose-parse_loose-returns-then-len-size-clause-complete, loose-parse_loose-returns-clause-complete
 
 use Rattle.exo_git_rt.crate.needs as needs
 from native.List use get_elem?, length, set
