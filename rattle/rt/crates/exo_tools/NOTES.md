@@ -66,8 +66,8 @@ session id (`tools.rt`) takes `exo_write_rt`'s `random_hex` over `exo_access_rt`
 `OsRandom`, or `exo_hash_rt`'s digest.
 
 `source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
-`exo_access_rt` (its types). Then come the Rust-dialect crates that are the tools
-themselves: `exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements,
+`exo_access_rt` (its types). Then come the Rust-dialect crates of the tools
+not ported yet (all but `search`) and of `sync`: `exo_tools`, the dialect `exo_cli` (the seam `exo_tools` implements,
 through which its `Source` opens sessions, syncs and serves), `exo_config` (the config
 the tools run on) and `exo_access` (its errors). `twin.rt`, the conversions it uses,
 also names `exo_json`, `exo_mcp` and `exo_write` (the twin's read set), and `tools.rt`
@@ -91,7 +91,8 @@ with and the executor they plug in; `exo_git`, `exo_history`, `exo_notes` and
 
 ## The tools behind exo_cli_rt's seam
 
-`exo_cli_rt`'s `ToolSet` and `ToolSource` take native values; the tools are the twin's.
+`exo_cli_rt`'s `ToolSet` and `ToolSource` take native values; the tools not ported yet
+(all but `search`), `sync` and the indexer are the twin's.
 `source::Source` wraps `exo_tools::Source`, and the `Set` it opens holds the native
 dispatch's session state and keeps, for its role, the `exo_tools::Tools` that source
 opens:
@@ -243,7 +244,7 @@ That test fails if the contract file changes without the catalog.
 `#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
 (`source.rt`, `twin.rt`, `tools.rt` and `tools/*.rt`, which run the twin's tools or
 hand a call to native code), the
-functions of `shared/` that read the disk (see "The shared helpers"), the
+`#[unconfined]` and `#[partial]` functions of `shared/` (see "The shared helpers"), the
 `#[unconfined]` and `#[partial]` functions of the native `search` in `tools/search/`
 (see "search"), and those of `tools/note_append/localtime.rt` and
 `tools/status/remote.rt` (see "G5: note_append and status"), there is no
@@ -581,11 +582,14 @@ place.
 
 ## Open
 
-- **Not proved: that the executor's answer is correct.** The executor is the twin's
-  IO layer, so the answers to calls past validation are only tested, through the
-  twin. The test root's repositories are unfetched, so those answers come mostly
-  from the twin's handling of a repository with no index. Their content is not
-  compared on real indexes; the twin's own tests cover that.
+- **Not proved: that the executor's answer is correct.** The executor of the three
+  stages is the twin's IO layer, so the answers to calls past validation are only
+  tested, through the twin. The root of those tests has unfetched repositories, so the
+  answers come mostly from the twin's handling of a repository with no index. For the
+  tools not ported yet their content is not compared on real indexes; the twin's own
+  tests cover that. `search`'s answers are compared with the twin's on a synced root
+  (`src/tools/search/tests.rt`), but that root has one indexed repository, so the merge
+  of code hits across repositories is not tested.
 - **The executor is the only code of the stages that may do IO, panic or loop.** An
   impl that reads the index marks its method `#[unconfined]` and `#[partial]`.
   Whenever `run` returns, its text is bounded. `source.rt`, `twin.rt`, `tools.rt` and
