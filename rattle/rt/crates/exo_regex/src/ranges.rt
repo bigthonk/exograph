@@ -27,6 +27,35 @@ pub(crate) fn in_ranges(table: &[(u32, u32)], c: u32) -> bool
     false
 }
 
+/// Whether `c` is in one of the inclusive ranges whose first code points are `lo` and
+/// whose last are `hi`, item by item (as many as the shorter has): `in_ranges` for a table
+/// kept as two arrays (`specs.pairs`), which the specs can name. On a sorted table it
+/// finds every range that holds `c`.
+#[total]
+pub(crate) fn in_split_ranges(lo: &[u32], hi: &[u32], c: u32) -> bool
+    ensures found { result ≡ true → specs.InRanges (specs.pairs lo.now hi.now) c }
+    ensures every {
+        specs.SortedRanges (specs.pairs lo.now hi.now) → specs.InRanges (specs.pairs lo.now hi.now) c → result ≡ true
+    }
+{
+    let n = if lo.len() < hi.len() { lo.len() } else { hi.len() };
+    let mut a = 0usize;
+    let mut b = n;
+    while a < b {
+        let mid = a + (b - a) / 2;
+        let start = lo[mid];
+        let end = hi[mid];
+        if c < start {
+            b = mid;
+        } else if c > end {
+            a = mid + 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether `c` is in one of the inclusive ranges of `table`, by a scan of the whole
 /// table: slower than `in_ranges`, and complete on any table, sorted or not. The
 /// compiler builds its ASCII tables with it.

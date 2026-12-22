@@ -6,11 +6,11 @@
 use crate::class::{ClassSet, MAX_CODE_POINT};
 use crate::ranges::{in_ranges, partition_id};
 use crate::word::{
-    GC_CN, GC_LETTER, GC_LL, GC_LU, GC_MC, GC_ME, GC_MN, GC_ND, GC_NL, GC_NO, GC_PC, gc_bit,
+    GC_CN, GC_LETTER, GC_LL, GC_LU, GC_ND, GC_NL, GC_NO, gc_bit,
 };
 use crate::tables::{
-    GC_SHORT, GC_VALUES, GENERAL_CATEGORY, OTHER_ALPHABETIC, OTHER_LOWERCASE, OTHER_UPPERCASE, SCRIPT,
-    SCRIPT_VALUES, WHITE_SPACE,
+    GC_SHORT, GC_VALUES, GENERAL_CATEGORY, OTHER_ALPHABETIC, OTHER_LOWERCASE, OTHER_UPPERCASE, PERL_WORD_HI,
+    PERL_WORD_LO, SCRIPT, SCRIPT_VALUES, WHITE_SPACE,
 };
 
 /// Why a `\p{..}` class has no meaning.
@@ -88,18 +88,27 @@ pub fn perl_space() -> ClassSet {
     ClassSet::from_ranges(WHITE_SPACE)
 }
 
-/// `\w`: Alphabetic, marks (M), decimal digits (Nd), connector punctuation (Pc) and the
-/// two join controls.
+/// The ranges whose first and last code points are `lo[i]` and `hi[i]`, in turn.
 #[total]
-pub fn perl_word() -> ClassSet {
-    let mut ranges = partition_class(
-        GENERAL_CATEGORY,
-        GC_LETTER | GC_NL | GC_MN | GC_MC | GC_ME | GC_ND | GC_PC,
-        None,
-    );
-    ranges.extend_from_slice(OTHER_ALPHABETIC);
-    ranges.push((0x200C, 0x200D));
-    ClassSet::from_vec(ranges)
+fn split_class(lo: &[u32], hi: &[u32]) -> Vec<(u32, u32)>
+    ensures ranges { result ≡ specs.pairs lo.now hi.now }
+{
+    let n = if lo.len() < hi.len() { lo.len() } else { hi.len() };
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    'ranges: for i in 0..n {
+        out.push((lo[i], hi[i]));
+    }
+    out
+}
+
+/// `\w`: regex-syntax's `PERL_WORD` (`specs.perl_word`), which with Unicode 16 is
+/// Alphabetic, the marks (M), Nd, Pc and the join controls U+200C and U+200D. Its ranges
+/// are already sorted and apart, as a `ClassSet` keeps them.
+#[total]
+pub fn perl_word() -> ClassSet
+    ensures exact { result.ranges ≡ specs.perl_word }
+{
+    ClassSet { ranges: split_class(&PERL_WORD_LO, &PERL_WORD_HI) }
 }
 
 /// A property name as UAX44-LM3 compares it: without case, spaces, `_`, `-`, anything

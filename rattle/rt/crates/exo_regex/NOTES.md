@@ -31,20 +31,21 @@ they call the twin.
 | `src/compile.rt` | plain, contracts | the Thompson construction, the checker that reads the code back, `first_bytes`, the ASCII table |
 | `src/vm.rt` | plain, contracts | the Pike VM: `search`, `search_counted`, `add_thread`, the thread sets, assertions, class lookup |
 | `src/utf8.rt` | plain, contracts | `decode`, `char_before`, `is_continuation`, `next_boundary` |
-| `src/ranges.rt` | plain, contracts | binary searches over range tables and `(start, id)` partitions, a scan of a range table that finds every range (`in_ranges_scan`), and a check that a table is sorted (`ranges_sorted`) |
+| `src/ranges.rt` | plain, contracts | binary searches over range tables, a table kept as two arrays (`in_split_ranges`) and `(start, id)` partitions, a scan of a range table that finds every range (`in_ranges_scan`), and a check that a table is sorted (`ranges_sorted`) |
 | `src/word.rt` | plain, contracts | `is_word`, `is_word_ascii`, the general-category bits, from the tables |
 | `src/parse.rt` | plain, contracts | the parser: `Config`, `parse_with`, `Parser` |
 | `src/hir.rt` | plain, contracts | the lowering: `Hir`, `Look`, `Lowering`, `lower_with` |
 | `src/class.rt` | plain, `#[total]` | `ClassSet`: canonical ranges, the set operations, case folding |
-| `src/unicode.rt` | plain, `#[total]` | property names and values, the Perl classes, from the tables |
+| `src/unicode.rt` | plain, `#[total]`, a contract on `perl_word` | property names and values, the Perl classes, from the tables |
 | `src/ast.rt` | plain, `#[total]` | the syntax tree's types and helpers |
 | `src/raise.rt` | plain, `#[total]` | `Error::new`, `with_aux`, `limit`, so that total code can build an error |
 | `src/error.rt` | plain, `#[total]` | `Error`, `ErrorKind`, the message, `Error::text` (what `Display` writes) |
-| `src/tables.rt` | plain | the twin's Unicode tables, constant data |
+| `src/tables.rt` | plain | the twin's Unicode tables and regex-syntax's `PERL_WORD`, constant data |
 | `src/show.rt` | plain | `Debug` for `Hir`, `Look` and the syntax tree's node types, written out as the derives would |
 | `src/equal.rt` | plain, contracts | `PartialEq` and `Eq` for `Hir`, `Lowered` and the syntax tree's node types: `same_hir`, `same_ast` and their parts, each ensuring its spec |
 | `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
 | `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `RunsIn`, `Confined`, `TablesOk`, `Frag`, `Frag2`, `forks`, `Means`, `InTurnL`, `OneOfL`, `RepeatMeans`, `Copies`, `CopiesBetween`, `CharInst`, `ClassInst`, `LookInst`, `MatchInst`, `ReadsBack`, `AsciiOk`, `CompiledFrom` (the compiled code against the pattern); `TablesHave`, `Covers`, `Covers2`, `AsciiFull`, `AsciiFullTo` (the pattern against the compiled code); `SortedRanges`, `ClassesSorted` (sorted classes); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries); `hir_eq`, `hirs_eq`, `lowered_eq`, `ast_eq`, `bracketed_eq`, `node_eq`, `item_eq` and their leaves (`==` on the trees); `Marked`, `Listed`, `FirstBytesOk`, `AnchoredOk`, `AsciiWords`, `AsciiLooks`, `Searchable`, `LiveIn`, `DeadFrom`, `NoneBefore`, `NoneFrom`, `Covered`, `Stepped`, `Moving` (the search's completeness); `HeldIn`, `Held`, `Ascending`, `ClosedFrom`, `bound`, `Leftmost` (the leftmost start) |
+| `specs/Words.antt` | | the word characters with Unicode on: `perl_word` (regex-syntax's table), `unicode_word`, and the checks that the code's table is it and is sorted |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
 | `proofs/Lib.antt` | | the tactic's rule set, the matcher's lemmas, the answers for the matcher's loops |
 | `proofs/Compile.antt` | | the compiler's lemmas (sizes, `Step` is a preorder, patching) and one answer |
@@ -58,6 +59,7 @@ they call the twin.
 | `proofs/Covers.antt` | | fragments the other way (`Covers`, `Covers2`): runs put together, lists and repetitions taken apart, and a lemma for each shape of code the checker accepts |
 | `proofs/Complete.antt` | | the checker's `covers` answers, and `compiled-complete` |
 | `proofs/Sorted.antt` | | sorted tables (`sorted-lt`), the binary search's invariant, the checks that tables are sorted, and the class lookup's `every` |
+| `proofs/Words.antt` | | the binary search over the two halves of the word table, `is_word` and `is_word_char` against `specs.word_at`, and the ranges of `\w` |
 | `proofs/Search.antt` | | the pieces of the search's completeness: marks below the generation (`Threads`' invariant), and the closure's walk listing every instruction it marks (`closing-mark`) |
 | `proofs/Order.antt` | | the closure start by start: its walk keeps the starts in order and adds, for every instruction it must, a thread no younger (`earliest-pop`, `earliest-mark`, `earliest-done`) |
 | `proofs/Searched.antt` | | the search's completeness: runs move forwards and stay on boundaries, the context is unique, a run passes every boundary on its way (`runs-through`), a set closed start by start absorbs the moves that read nothing (`absorb`), the stop of the loop over the threads (`after-loop`), the search loop's answers (`Covered`, `Moving`), `ascii_words` and `ascii_looks`, and the `None`, `false` and `leftmost` answers of `find_at_with` and `is_match_with` |
@@ -97,6 +99,10 @@ Changes from the twin's code, none of them visible from outside:
 - Reads that the twin knows are in range (`pcs[i]`, `starts[i]`, `bytes[at]` after a
   check) are `get`s with a fallback that never runs, and `index * 128 + code` in the class
   lookup is checked, so that no fact about the compiled program is needed for totality.
+- `is_word` searches regex-syntax's `PERL_WORD` where the twin computes the same set from
+  the general categories, Other_Alphabetic and the join controls, and `perl_word` (`\w`)
+  is built from that table: one table that a spec can state (property 20). The answers and
+  the lowered classes are the same (tested on every character).
 - `class_contains` moved from `compile.rs` to `vm.rt`, and `is_word` (`compile.rs`) and
   `in_ranges`, `partition_id`, `gc_bit`, `is_word`, `is_word_ascii` (`unicode.rs`) moved
   to `ranges.rt` and `word.rt`, so that the matcher only calls total functions.
@@ -324,8 +330,7 @@ Changes from the twin's code, none of them visible from outside:
      before `at + its width`.
    - **The assertions.** `look_holds` ensures `specs.LookHolds`, which mirrors it with
      the word characters on either side; `is_word_char` ensures `specs.WordIs`, which
-     pins the ASCII ones (`[0-9A-Za-z_]`) and leaves the others open (see the open
-     goals).
+     says exactly which characters those are (property 20).
    - **The closure.** `add_thread` ensures `specs.AddsReached`: of any program with
      these instructions, on any text that the context is of, if every thread in the list
      before was reached by a run from its start, and `pc` is too, then so is every
@@ -346,10 +351,9 @@ Changes from the twin's code, none of them visible from outside:
    reports). `Empty` matches the empty span; `Char c` the character `c` where it
    is the text's first at `s` (`CharAt`, the library's `IsFirst`); `Class i` a
    character in the ranges of `classes[i]`; `Look` the empty span where `LookHolds` of
-   the characters on either side (the matcher's own spec, `ContextAt`; which non-ASCII
-   characters are word characters is left open, see "Word characters beyond ASCII");
-   `Capture` what
-   its part matches; `Concat` its parts in turn (`InTurn`); `Alt` any one branch
+   the characters on either side (the matcher's own spec, `ContextAt`; which characters
+   are word characters is property 20); `Capture` what its part matches; `Concat` its
+   parts in turn (`InTurn`); `Alt` any one branch
    (`OneOf`); `Repeat min max` its part `n` times in a row (`Times`) for some
    `min ≤ n`, and `n ≤ max` when there is a bound. Greediness only orders matches, so it
    does not appear. `proofs/Pattern.antt` checks it on small cases (`a` matches "a" and
@@ -499,9 +503,9 @@ Changes from the twin's code, none of them visible from outside:
      a thread that started no later. The walk's invariant (`Earliest` in
      `proofs/Order.antt`) says that each instruction it must add has such a thread or is
      still on the stack.
-   - **Moves are taken.** `look_holds` ensures `complete` for assertions that take word
-     characters to be ASCII (`specs.look_unicode` false), and `steps_over` ensures
-     `every` on sorted classes (from property 16).
+   - **Moves are taken.** `look_holds` ensures `complete`: it says yes to every
+     assertion that holds (`specs.LookHolds`). And `steps_over` ensures `every` on
+     sorted classes (from property 16).
    - **Decoding stops only at the end.** `decode_next` ensures `end`: at a boundary of
      UTF-8 text, no character only past its end.
    - **The skip and the stop.** `first_bytes` ensures `starts`: when the table is not
@@ -576,6 +580,26 @@ Changes from the twin's code, none of them visible from outside:
    `is_match` searches with `earliest`, which stops at any match, and has no such
    clause. Which match from that start is reported (the leftmost-first one, by the
    priority of the threads) is open (step 11d2).
+20. **The word characters are regex-syntax's.** `specs.perl_word` (`specs/Words.antt`)
+   is the table `PERL_WORD` of regex-syntax 0.8.12 (Unicode 16; the script is in "The
+   word table"), 796 inclusive ranges, and `specs.unicode_word c` says whether one of
+   them holds `c`. `is_word` ensures `word`: its answer is `specs.unicode_word c`, on
+   every character. `is_word_char` ensures `specs.WordIs`: its answer is
+   `specs.word_at`, which is `unicode_word` with Unicode on, `ascii_word`
+   (`[0-9A-Za-z_]`) with Unicode off, and no at an end of the text. So `LookHolds` has
+   one answer for each assertion and context, and `look_holds` gives it (`holds` and
+   `complete`): `\b` and `\B` never both hold. `unicode::perl_word`, the class `\w`,
+   ensures `exact`: its ranges are `specs.perl_word`. The parts:
+   - **The table.** The code keeps it as two arrays of numbers, `PERL_WORD_LO` and
+     `PERL_WORD_HI`, whose values the specs can name; `code-is-perl-word` checks by
+     computation that they are `specs.perl_word`, and `perl-word-sorted` that its
+     ranges are in order and apart.
+   - **The search.** `in_split_ranges` ensures of the two arrays what `in_ranges` does
+     of a table of ranges (property 16): what it finds is there, and on a sorted table
+     it finds every range that holds the character.
+   - **The fast path.** `is_word` answers for ASCII with `is_word_ascii`. The table's
+     first four ranges are `[0-9A-Z_a-z]` and the others start at 0x80 or above, so
+     the two agree there (`ascii-is-unicode-word`).
 
 Each claim was checked against planted bugs: claiming `m.end ≤ m.start` in `find`,
 swapping the pair in `matched = Some((thread_start, at))`, and a loop that never ends in
@@ -627,7 +651,11 @@ the proof still holds) fails the differential test of `==`; so does a `\B` code 
 ignores the Unicode bit, which also fails the test of values that differ in one leaf.
 For property 19, a search that returns at the first match when `earliest` is false
 fails at its `leftmost` clause, and a `specs.Leftmost` that also rules out a match from
-the start of the one found fails at the answers that give it.
+the start of the one found fails at the answers that give it. For property 20, a last
+code point one too low in `PERL_WORD_HI` fails at `code-is-perl-word`, a search that
+moves past one range too many (`a = mid + 2`) fails at its loop invariant, a fast path
+that takes in Latin-1 (`code < 0x100`) fails at `is_word`'s clause, and a `\w` built from
+the second range on fails at its loop's invariant.
 
 ## Agreement with the Rust twin
 
@@ -695,6 +723,12 @@ Its test of leftmost-first order (`leftmost_first_not_leftmost_longest`) has fou
 cases where a match from a later start is seen first while an earlier attempt is still
 alive, one with a two-byte character (`abc|b` on `abc` is `(0, 3)`; property 19).
 
+`words.rt` (property 20) compares `is_word`, and `is_word_char` with Unicode on and off,
+with the twin on every character, and counts the word characters (144,667); checks that
+`\w` holds exactly those, in 796 ranges in order and apart, and that `\w`, `\W` and
+classes made with them lower as the twin's do; and compares every word assertion with the
+twin's on texts with letters, marks, digits, connectors and join controls beyond ASCII.
+
 ## Open goals and what is not proved
 
 - **The order of matches.** A search finds a match when there is one, for patterns
@@ -709,18 +743,13 @@ alive, one with a two-byte character (`abc|b` on `abc` is `(0, 3)`; property 19)
   a pattern that fits its limit, is tested (every pattern of the differential tests),
   not proved. If it failed, the pattern would be refused as too big, never matched
   wrongly.
-- **Word characters beyond ASCII.** `specs.WordIs` pins `is_word_char` on ASCII
-  characters and on `None`, and leaves which non-ASCII characters are word characters
-  open (the Unicode tables are the twin's data, with no contract). So for
-  `\b` and the like with Unicode on, property 11 holds whichever answer the tables
-  give for a non-ASCII neighbour. The same looseness is in property 12: a proof of
-  `HirMatches` picks the word-ness of a non-ASCII neighbour, so with Unicode on, `\b`
-  and `\B` can both hold beside `é` (`é\ba` "matches" "éa" by the spec, and no search
-  reports it). Soundness (property 13) is unaffected, since a looser spec only has
-  more matches, and so is property 15, whose runs take the `Look` the match took. The
-  search's completeness (property 18) is proved for patterns without Unicode word
-  assertions (`specs.AsciiWords`); for the others it needs the word characters pinned,
-  by a contract on the Unicode tables.
+- **Word characters beyond ASCII.** They are pinned (property 20), and `look_holds`
+  answers every assertion exactly. The search's completeness and its leftmost start
+  (properties 18 and 19) still take the premise `specs.AsciiWords`, a pattern without
+  Unicode word assertions, which nothing needs any more; the next step (11c3) drops it.
+  That `PERL_WORD` is what Unicode 16 says is not proved: it is regex-syntax's
+  generated table, and the test compares it with the twin's `is_word`, computed from
+  the general categories and Other_Alphabetic, at every character.
 - **The cost of a turn.** The work bound counts loop turns; that each turn costs a
   bounded time (property 2) is argued, as are the costs of `reset` and of the wrap.
 - **Boundaries from `find_iter`.** `Matches::next` returns the same matches as
@@ -753,9 +782,9 @@ alive, one with a two-byte character (`abc|b` on `abc` is `(0, 3)`; property 19)
   (property 16); that it never refuses one is tested.
 - **Completeness of the searches in the Unicode tables** is not stated; only their
   totality is: `partition_id` (the `(start, id)` partitions), and `in_ranges` on the
-  constant tables (`OTHER_ALPHABETIC` in `word.rt` and `unicode.rt`, `WHITE_SPACE`),
-  whose `every` clause needs `SortedRanges` of the table, which nothing states or checks
-  yet. Pinning the word characters beyond ASCII (step 11c) will need it.
+  constant tables (`OTHER_ALPHABETIC` in `unicode.rt`, `WHITE_SPACE`), whose `every`
+  clause needs `SortedRanges` of the table, which nothing states or checks yet. The word
+  table's search is the exception (property 20).
 
 ## Plan
 
@@ -798,10 +827,43 @@ a series of pull requests, each after the previous one merges:
      theirs early, and then for all once the word characters beyond ASCII are pinned
      down (see "Word characters beyond ASCII"). In two parts: 11c1 (#273), the
      pieces (property 17); 11c2 (#292), the search loop and the `None` and `false`
-     clauses for patterns without Unicode word assertions (property 18).
-   - 11d: the match found is the leftmost-first one. 11d1 (this one): it starts at the
+     clauses for patterns without Unicode word assertions (property 18). Then 11c3: the
+     word characters pinned (this one, property 20), and the premise dropped from
+     properties 18 and 19 (next).
+   - 11d: the match found is the leftmost-first one. 11d1 (#307): it starts at the
      leftmost boundary a match starts at (property 19). 11d2: from there, it is the one
      the priority of the threads gives.
+
+## The word table
+
+`PERL_WORD_LO` and `PERL_WORD_HI` in `src/tables.rt`, and `perl_word` in
+`specs/Words.antt`, are what this script prints, given the path of
+`src/unicode_tables/perl_word.rs` of regex-syntax 0.8.12 (`ucd-generate perl-word
+ucd-16.0.0`):
+
+```python
+import re, sys
+
+def code_point(x):  # "a", "\\" or "\u{1d7cb}"
+    return int(x[3:-1], 16) if x.startswith("\\u{") else ord(x[-1])
+
+def fill(items, indent):
+    line, out = indent, []
+    for item in items:
+        if len(line) + len(item) > 100:
+            out.append(line.rstrip())
+            line = indent
+        line += item + " "
+    return "\n".join(out + [line.rstrip(" ,")])
+
+item = r"'(\\u\{[0-9a-f]+\}|\\?.)'"
+pairs = re.findall(rf"\({item}, {item}\)", open(sys.argv[1], encoding="utf-8").read())
+table = [(code_point(a), code_point(b)) for a, b in pairs]
+for k, name in enumerate(("PERL_WORD_LO", "PERL_WORD_HI")):
+    print(f"pub(crate) const {name}: [u32; {len(table)}] = [")
+    print(fill([f"0x{r[k]:X}," for r in table], "    ") + "\n];")
+print("perl_word = [\n" + fill([f"(0x{a:X}, 0x{b:X})," for a, b in table], "    ") + "\n  ]")
+```
 
 ## Rattle library gaps met
 
@@ -854,10 +916,10 @@ Counted with `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| plain Rattle: `parse` 1,576, `tables` 1,225 (generated), `compile` 878, `equal` 727, `vm` 631, `hir` 597, `lib` 523, `error` 435, `ast` 391, `class` 348, `unicode` 236, `show` 146, `utf8` 117, `ranges` 84, `word` 76, `raise` 31 | 8,021 |
-| dialect code: the tests, the twin's 3,534 (1,723 generated, 295 added) and `differential.rt` 824 | 4,358 |
-| specs (`specs/Lib.antt`) | 1,066 |
-| proofs (`proofs/Checker.antt` 928, `proofs/Searched.antt` 816, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Lib.antt` 649, `proofs/Invariants.antt` 604, `proofs/Covers.antt` 508, `proofs/First.antt` 426, `proofs/Complete.antt` 313, `proofs/Sorted.antt` 206, `proofs/Match.antt` 190, `proofs/Compile.antt` 164, `proofs/Order.antt` 163, `proofs/Search.antt` 152, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 6,835 |
+| plain Rattle: `parse` 1,576, `tables` 1,378 (generated), `compile` 878, `equal` 727, `vm` 630, `hir` 597, `lib` 523, `error` 435, `ast` 391, `class` 348, `unicode` 245, `show` 146, `utf8` 117, `ranges` 113, `word` 72, `raise` 31 | 8,207 |
+| dialect code: the tests, the twin's 3,535 (1,723 generated, 296 added), `differential.rt` 824 and `words.rt` 81 | 4,440 |
+| specs (`specs/Lib.antt` 1,072, `specs/Words.antt` 228, mostly the table) | 1,300 |
+| proofs (`proofs/Checker.antt` 928, `proofs/Searched.antt` 816, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Lib.antt` 650, `proofs/Invariants.antt` 619, `proofs/Covers.antt` 508, `proofs/First.antt` 426, `proofs/Words.antt` 315, `proofs/Complete.antt` 313, `proofs/Match.antt` 239, `proofs/Sorted.antt` 206, `proofs/Compile.antt` 164, `proofs/Order.antt` 163, `proofs/Search.antt` 152, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 7,215 |
 
 A proved build of the crate and its tests, with Rattle's standard library already built,
 takes about 60 to 90 seconds on four cores; a `.dev` recheck about 30 seconds. The tests run
