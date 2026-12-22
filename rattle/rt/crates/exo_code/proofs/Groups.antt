@@ -1,0 +1,123 @@
+-- The groups behind `xlink.rt`'s joins: `add` is `add_to`.
+
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_code_rt.specs use add_to, find_from, group_is, members
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, false, true, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?, set
+from std.Logic use inl, inr
+from std.Option use none-ne-some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌
+use Rattle.exo_code_rt.types as types
+
+-- What `find_from` answers is no smaller than where it starts.
+pub find_from-from : (a : ℕ) (f s : List ℕ) (c : ℕ) (gs : List types.xlink-Group) (j : ℕ)
+    → find_from a f s c gs ≡ Some j → a ≤ j
+unfolding Rattle.exo_code_rt.specs.Xlink.find_from
+find_from-from a f s c [] j e = absurd (none-ne-some j e)
+find_from-from a f s c (g ∷ gs) j e =
+    let cases : (group_is f s c g ≡ true) ⊎ (group_is f s c g ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ omega (some-injective a j (grind (e, hit)))
+    | inr miss ↦ omega (find_from-from (a + 1) f s c gs j (grind (e, miss)))
+    ]
+
+-- The group `find_from` found gets the provider at the end of its list.
+pub add_to-found : (a : ℕ) (f s : List ℕ) (c : ℕ) (p : types.xlink-Provider) (gs : List types.xlink-Group) (k : ℕ)
+    {g : types.xlink-Group}
+    → find_from a f s c gs ≡ Some (a + k) → get_elem? gs k ≡ Some g
+    → set gs k (record { first = g.first; second = g.second; count = g.count; list = g.list ++ (p ∷ []) })
+        ≡ add_to gs f s c p
+unfolding Rattle.exo_code_rt.specs.Xlink.find_from Rattle.exo_code_rt.specs.Xlink.add_to
+add_to-found a f s c p [] k {g} e at = absurd (none-ne-some g at)
+add_to-found a f s c p (h ∷ gs) zero {g} e at =
+    let same : h ≡ g = some-injective h g at in
+    let cases : (group_is f s c h ≡ true) ⊎ (group_is f s c h ≡ false) = grind in
+    elim cases [
+    | inl hit ↦
+        subst (λ x. set (h ∷ gs) zero (record { first = x.first; second = x.second; count = x.count; list = x.list ++ (p ∷ []) })
+            ≡ add_to (h ∷ gs) f s c p)
+          same (rw hit refl)
+    | inr miss ↦ absurd (omega (find_from-from (a + 1) f s c gs (a + zero) (grind (e, miss))))
+    ]
+add_to-found a f s c p (h ∷ gs) (suc k) {g} e at =
+    let cases : (group_is f s c h ≡ true) ⊎ (group_is f s c h ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ absurd (omega (some-injective a (a + suc k) (grind (e, hit))))
+    | inr miss ↦
+        let shift : a + suc k ≡ (a + 1) + k = omega in
+        let rest : find_from (a + 1) f s c gs ≡ Some ((a + 1) + k) =
+          subst (λ n. find_from (a + 1) f s c gs ≡ Some n) shift (grind (e, miss)) in
+        rw miss (ap (λ t. h ∷ t) (add_to-found (a + 1) f s c p gs k rest at))
+    ]
+
+-- With no group of the key, a new group of one provider goes at the end.
+pub add_to-none : (a : ℕ) (f s : List ℕ) (c : ℕ) (p : types.xlink-Provider) (gs : List types.xlink-Group)
+    → find_from a f s c gs ≡ None
+    → gs ++ (record { first = f; second = s; count = c; list = p ∷ [] } ∷ []) ≡ add_to gs f s c p
+unfolding Rattle.exo_code_rt.specs.Xlink.find_from Rattle.exo_code_rt.specs.Xlink.add_to
+add_to-none a f s c p [] e = refl
+add_to-none a f s c p (h ∷ gs) e =
+    let cases : (group_is f s c h ≡ true) ⊎ (group_is f s c h ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ absurd (none-ne-some a (sym (grind (e, hit))))
+    | inr miss ↦ rw miss (ap (λ t. h ∷ t) (add_to-none (a + 1) f s c p gs (grind (e, miss))))
+    ]
+
+-- The two, for a search from the start, as `add` makes it.
+pub add_to-found0 : (f s : List ℕ) (c : ℕ) (p : types.xlink-Provider) (gs : List types.xlink-Group) (k : ℕ)
+    {g : types.xlink-Group}
+    → find_from 0 f s c gs ≡ Some k → get_elem? gs k ≡ Some g
+    → set gs k (record { first = g.first; second = g.second; count = g.count; list = g.list ++ (p ∷ []) })
+        ≡ add_to gs f s c p
+add_to-found0 f s c p gs k e at =
+    let z : k ≡ 0 + k = omega in
+    add_to-found 0 f s c p gs k (subst (λ n. find_from 0 f s c gs ≡ Some n) z e) at
+
+pub add_to-none0 : (f s : List ℕ) (c : ℕ) (p : types.xlink-Provider) (gs : List types.xlink-Group)
+    → find_from 0 f s c gs ≡ None
+    → gs ++ (record { first = f; second = s; count = c; list = p ∷ [] } ∷ []) ≡ add_to gs f s c p
+add_to-none0 f s c p gs e = add_to-none 0 f s c p gs e
+
+-- The group `find_from` found holds the key's providers; with none found, there are none.
+pub members-found : (a : ℕ) (f s : List ℕ) (c : ℕ) (gs : List types.xlink-Group) (k : ℕ) {g : types.xlink-Group}
+    → find_from a f s c gs ≡ Some (a + k) → get_elem? gs k ≡ Some g → members f s c gs ≡ g.list
+unfolding Rattle.exo_code_rt.specs.Xlink.find_from Rattle.exo_code_rt.specs.Xlink.members
+members-found a f s c [] k {g} e at = absurd (none-ne-some g at)
+members-found a f s c (h ∷ gs) zero {g} e at =
+    let same : h ≡ g = some-injective h g at in
+    let cases : (group_is f s c h ≡ true) ⊎ (group_is f s c h ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ rw hit (ap (λ x. x.list) same)
+    | inr miss ↦ absurd (omega (find_from-from (a + 1) f s c gs (a + zero) (grind (e, miss))))
+    ]
+members-found a f s c (h ∷ gs) (suc k) {g} e at =
+    let cases : (group_is f s c h ≡ true) ⊎ (group_is f s c h ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ absurd (omega (some-injective a (a + suc k) (grind (e, hit))))
+    | inr miss ↦
+        let shift : a + suc k ≡ (a + 1) + k = omega in
+        let rest : find_from (a + 1) f s c gs ≡ Some ((a + 1) + k) =
+          subst (λ n. find_from (a + 1) f s c gs ≡ Some n) shift (grind (e, miss)) in
+        rw miss (members-found (a + 1) f s c gs k rest at)
+    ]
+
+pub members-none : (a : ℕ) (f s : List ℕ) (c : ℕ) (gs : List types.xlink-Group)
+    → find_from a f s c gs ≡ None → members f s c gs ≡ []
+unfolding Rattle.exo_code_rt.specs.Xlink.find_from Rattle.exo_code_rt.specs.Xlink.members
+members-none a f s c [] e = refl
+members-none a f s c (h ∷ gs) e =
+    let cases : (group_is f s c h ≡ true) ⊎ (group_is f s c h ≡ false) = grind in
+    elim cases [
+    | inl hit ↦ absurd (none-ne-some a (sym (grind (e, hit))))
+    | inr miss ↦ rw miss (members-none (a + 1) f s c gs (grind (e, miss)))
+    ]
+
+pub members-found0 : (f s : List ℕ) (c : ℕ) (gs : List types.xlink-Group) (k : ℕ) {g : types.xlink-Group}
+    → find_from 0 f s c gs ≡ Some k → get_elem? gs k ≡ Some g → members f s c gs ≡ g.list
+members-found0 f s c gs k e at =
+    let z : k ≡ 0 + k = omega in
+    members-found 0 f s c gs k (subst (λ n. find_from 0 f s c gs ≡ Some n) z e) at
+
+pub members-none0 : (f s : List ℕ) (c : ℕ) (gs : List types.xlink-Group)
+    → find_from 0 f s c gs ≡ None → members f s c gs ≡ []
+members-none0 f s c gs e = members-none 0 f s c gs e

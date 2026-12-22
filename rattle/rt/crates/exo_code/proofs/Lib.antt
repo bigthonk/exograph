@@ -6,6 +6,8 @@ pub mod Lines
 pub mod Nul
 pub mod Pushes
 pub mod Reading
+pub mod Xlink
+pub mod Groups
 
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same, drop_next
@@ -23,6 +25,7 @@ from Rattle.exo_code_rt.crate.needs use
     index-distinct_contents-loop-n-preserved-goal,
     index-update-loop-e-preserved-goal,
     xlink-allowed_repos-cap-preserved-goal,
+    xlink-sort_rows-returns-clause-sorted-goal,
     xedge-cargo_key-walk-preserved-goal,
     xedge-lower_key-returns-goal,
     xedge-lower_key-walk-preserved-goal,
@@ -38,15 +41,32 @@ from Rattle.exo_code_rt.specs use FitsMeta, Holders, KeptOne
 from Rattle.std.contracts use string-String-read-Hidden
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.exo_code_rt.crate.proofs.Reading use occurs_lower-step, starts_lower-empty
+from Rattle.exo_code_rt.crate.proofs.Groups use add_to-found0, add_to-none0, members-found0, members-none0
+from Rattle.exo_code_rt.crate.proofs.Xlink use key-not_utf8, key-utf8, rows-not_utf8, some-utf8, some-not_utf8
+from Rattle.exo_code_rt.crate.proofs.Xlink use
+    adds-append, package_rows-end, package_rows-step, provided_from-end, provided_from-step, provides_of-end,
+    provides_of-step, puts-append, requires_from-end, requires_from-step, requires_of-end, requires_of-step,
+    adds-cons, adds-nil, has_own-nil, package_rows-nil, puts-cons, puts-nil
+from Rattle.exo_code_rt.crate.proofs.Xlink use
+    capped-end, capped-step, contains-end, contains-step, find_from-end, find_from-step, has_key-end, has_key-step,
+    has_own-end, has_own-step
+from Rattle.exo_code_rt.crate.proofs.Xlink use
+    rpcs_of-step, rpcs_of-end, routes_of-step, routes_of-end, rpcs_from-step, rpcs_from-end, routes_from-step, routes_from-end, schema_rows-step, schema_rows-end, route_hits-step, route_hits-end, groups_hits-step, groups_hits-end, insert_by-cons, insert_by-nil, sorted_by-cons, route_rows-step, route_rows-end, urls_cands-step, urls_cands-end, clients_from-step, clients_from-end, schema_rows-nil, route_rows-nil, groups_hits-nil, sorted_by-nil
+from Rattle.exo_code_rt.crate.proofs.Xlink use
+    insert_rank-step, insert_rank-end, ranks-step, ranks-zero, any_import-step, any_import-end, slash_from-step, slash_from-end, has_service-step, has_service-end, services_walk-step, services_walk-end, service_rows-step, service_rows-end, files_rows-step, files_rows-end, providers_rows-step, providers_rows-end, imports_cands-step, imports_cands-end, imports_from-step, imports_from-end
+from Rattle.exo_code_rt.crate.proofs.Xlink use to_edges-nil, to_edges-cons
+from Rattle.exo_code_rt.crate.proofs.Xlink use row_total
+from Rattle.core.specs.Traits.Cmp use IsSorted
+from std.List use append_assoc, append-nil
 from Rattle.exo_code_rt.crate.proofs.Nul use nul_found, nul_shorter, nul_step, nul_whole
-from Rattle.exo_code_rt.specs use same_code, same_bytes, eq_ignore_case, binary_prefix, cargo_key, has_nul_in, is_separator, lower_key, newlines, open_after, pypi_go
+from Rattle.exo_code_rt.specs use row_order, capped, contains, same_code, same_bytes, eq_ignore_case, binary_prefix, cargo_key, has_nul_in, is_separator, lower_key, newlines, open_after, pypi_go
 from Rattle.exo_code_rt.crate.proofs.Keys use
     cargo-cons, cargo-nil, lower-cons, lower-nil, pypi-dash, pypi-nil, pypi-plain, pypi-sep, walk-end, walk-push, walk-push2
 from Rattle.core.specs.Text.Char use to_ascii_lowercase
 from Rattle.exo_code_rt.crate.proofs.Lines use gets-some, newlines-cons, newlines-nil, open-cons, open-nil
 from native.List use get_elem?-eq-none
 from Rattle.core.specs.Sequences.Slice use Gets
-from RattleGenerated.Prelude use List, None, Option, Some, [], cond, eqb, false, not, true, ℕ, ◌∷◌, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use List, None, Option, Some, [], cond, drop, eqb, false, ltb, not, true, ℕ, ◌∷◌, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌≢◌, ◌<◌, ◌≤◌
 from std.Logic use inl, inr
 from std.Option use some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌
@@ -76,6 +96,96 @@ pub ruleset default_tactic = (
     same_code-refl,
     starts_lower-empty,
     occurs_lower-step,
+    has_key-step,
+    has_own-step,
+    contains-step,
+    find_from-step,
+    capped-step,
+    has_key-end,
+    has_own-end,
+    contains-end,
+    find_from-end,
+    capped-end,
+    add_to-found0,
+    add_to-none0,
+    key-utf8,
+    key-not_utf8,
+    members-found0,
+    members-none0,
+    puts-append,
+    adds-append,
+    provides_of-step,
+    provides_of-end,
+    package_rows-step,
+    package_rows-end,
+    requires_of-step,
+    requires_of-end,
+    provided_from-step,
+    provided_from-end,
+    requires_from-step,
+    requires_from-end,
+    puts-nil,
+    puts-cons,
+    adds-nil,
+    adds-cons,
+    has_own-nil,
+    package_rows-nil,
+    rpcs_of-step,
+    rpcs_of-end,
+    routes_of-step,
+    routes_of-end,
+    rpcs_from-step,
+    rpcs_from-end,
+    routes_from-step,
+    routes_from-end,
+    schema_rows-step,
+    schema_rows-end,
+    route_hits-step,
+    route_hits-end,
+    groups_hits-step,
+    groups_hits-end,
+    insert_by-cons,
+    insert_by-nil,
+    sorted_by-cons,
+    route_rows-step,
+    route_rows-end,
+    urls_cands-step,
+    urls_cands-end,
+    clients_from-step,
+    clients_from-end,
+    schema_rows-nil,
+    route_rows-nil,
+    groups_hits-nil,
+    sorted_by-nil,
+    append_assoc,
+    append-nil,
+    rows-not_utf8,
+    some-utf8,
+    some-not_utf8,
+    to_edges-nil,
+    to_edges-cons,
+    insert_rank-step,
+    insert_rank-end,
+    ranks-step,
+    ranks-zero,
+    any_import-step,
+    any_import-end,
+    slash_from-step,
+    slash_from-end,
+    has_service-step,
+    has_service-end,
+    services_walk-step,
+    services_walk-end,
+    service_rows-step,
+    service_rows-end,
+    files_rows-step,
+    files_rows-end,
+    providers_rows-step,
+    providers_rows-end,
+    imports_cands-step,
+    imports_cands-end,
+    imports_from-step,
+    imports_from-end,
 )
 
 -- A successful decode reads its rows from the payload, which is the input after the header.
@@ -484,6 +594,13 @@ index-update-loop-e-preserved generics known =
     , kept-push known.loop-e.inputs-oids known.borrow-push.new known.loop-e.inputs-metas known.borrow-push-2.new
         files max row.0 meta po pm (inv.1 ∙ sym inv.2) one inv.5 )
 
+-- `sort_unstable_by` with `by_key` sorts by `row_order`, a total order.
+pub xlink-sort_rows-returns-clause-sorted {𝓁} : xlink-sort_rows-returns-clause-sorted-goal {𝓁}
+xlink-sort_rows-returns-clause-sorted known =
+    let sorted = known.sort_unstable_by.ensures.sorts row_order (row_total, λ it args result after reaches post. grind (post)) in
+    let same : known.borrow.new ≡ known.borrow-as_mut_slice.new = sym (known.as_mut_slice.ensures.after ∙ known.end-value) in
+    subst (IsSorted row_order) same sorted
+
 -- A repository is pushed only while fewer than 8 are kept, and only from a match.
 pub xlink-allowed_repos-cap-preserved {𝓁} : xlink-allowed_repos-cap-preserved-goal {𝓁}
 xlink-allowed_repos-cap-preserved known =
@@ -493,7 +610,12 @@ xlink-allowed_repos-cap-preserved known =
     let p = known.element-value.value in
     let at_p : get_elem? matches known.cap.m ≡ Some p =
         subst (λ l. get_elem? l known.cap.m ≡ Some p) known.deref-repo.ensures.value known.element-value.is in
-    let next : (length known.if-not-known-2.allowed ≤ 8) × FromMatches known.if-not-known-2.allowed matches =
+    let step = capped-step 8 old matches known.cap.m at_p in
+    let flag = known.contains_usize-known.ensures.value in
+    let m1 : known.m.result ≡ known.cap.m + 1 = known.m.is in
+    let rest : drop known.m.result matches ≡ drop (known.cap.m + 1) matches = ap (λ n. drop n matches) m1 in
+    let next : (length known.if-not-known-2.allowed ≤ 8) × FromMatches known.if-not-known-2.allowed matches
+        × (capped 8 known.if-not-known-2.allowed (drop known.m.result matches) ≡ capped 8 [] matches) =
       elim known.if-not-known-2.branch [
       | inl way ↦
           let push = way.push.ensures.value in
@@ -503,11 +625,23 @@ xlink-allowed_repos-cap-preserved known =
             | inr w ↦ absurd (grind_qf (w.if-not-known.is, way.if-not-known-2.is))
             ] in
           let len = pushed-length old way.borrow-push.new p.repo push in
-          subst (λ a. (length a ≤ 8) × FromMatches a matches) (sym way.allowed-is)
-            (omega (len, small), from-push old way.borrow-push.new matches p known.cap.m push at_p inv.2)
+          let fresh : contains old p.repo ≡ false = grind (flag, way.if-not-known-2.is) in
+          let below : ltb (length old) 8 ≡ true = grind small in
+          let walk : capped 8 (old ++ (p.repo ∷ [])) (drop (known.cap.m + 1) matches) ≡ capped 8 [] matches =
+            grind (step, fresh, below, inv.3) in
+          subst (λ a. (length a ≤ 8) × FromMatches a matches × (capped 8 a (drop known.m.result matches) ≡ capped 8 [] matches))
+            (sym way.allowed-is)
+            ( omega (len, small)
+            , from-push old way.borrow-push.new matches p known.cap.m push at_p inv.2
+            , ap (λ d. capped 8 way.borrow-push.new d) rest
+                ∙ subst (λ a. capped 8 a (drop (known.cap.m + 1) matches) ≡ capped 8 [] matches) (sym push) walk )
       | inr way ↦
-          subst (λ a. (length a ≤ 8) × FromMatches a matches) (sym way.allowed-is) (inv.1, inv.2)
+          let seen : contains old p.repo ≡ true = grind (flag, way.if-not-known-2.is) in
+          let walk : capped 8 old (drop (known.cap.m + 1) matches) ≡ capped 8 [] matches = grind (step, seen, inv.3) in
+          subst (λ a. (length a ≤ 8) × FromMatches a matches × (capped 8 a (drop known.m.result matches) ≡ capped 8 [] matches))
+            (sym way.allowed-is) (inv.1, inv.2, ap (λ d. capped 8 old d) rest ∙ walk)
       ] in
     ( omega (known.cap-test.is, known.len.ensures.value, known.m.is)
     , next.0
-    , next.1 )
+    , next.1
+    , next.2 )

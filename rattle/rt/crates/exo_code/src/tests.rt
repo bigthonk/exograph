@@ -1607,6 +1607,42 @@ fn deriving_in_another_order_gives_the_same_rows() {
     assert!(first == xedges(reversed));
 }
 
+/// An imported file of two services gives one row per service, each at its first rpc, and
+/// a second rpc of a service adds none.
+#[test]
+#[unconfined]
+#[partial]
+fn an_imported_proto_of_two_services_gives_a_row_for_each() {
+    let two = "syntax = \"proto3\";\npackage bank;\nservice Ledger {\n  rpc Post (A) returns (B);\n  rpc Read (A) returns (B);\n}\nservice Audit {\n  rpc List (A) returns (B);\n  rpc Read (A) returns (B);\n}\n";
+    let found = xedges(&[
+        ("example.test/acme/bank", &[("proto/bank.proto", two)]),
+        ("example.test/acme/web", &[("api/web.proto", "syntax = \"proto3\";\nimport \"proto/bank.proto\";\n")]),
+    ]);
+    assert!(found.len() == 2);
+    assert!(found[0] == "example.test/acme/web -> example.test/acme/bank schema bank.Audit at api/web.proto:2 to proto/bank.proto:8 [proto 2]");
+    assert!(found[1] == "example.test/acme/web -> example.test/acme/bank schema bank.Ledger at api/web.proto:2 to proto/bank.proto:4 [proto 2]");
+}
+
+/// A route whose first segment is a parameter matches on either side: the called route's
+/// parameter meets every first segment, and the served route's is met by any.
+#[test]
+#[unconfined]
+#[partial]
+fn a_parameter_as_first_segment_matches_any_segment() {
+    let found = xedges(&[
+        (
+            "example.test/acme/api",
+            &[("srv.py", "@app.get(\"/v1/ledgers\")\ndef a():\n    pass\n\n@app.get(\"/{tenant}/ledgers\")\ndef b():\n    pass\n\n@app.get(\"/v1/accounts\")\ndef c():\n    pass\n")],
+        ),
+        ("example.test/acme/any", &[("web.js", "export const a = (t) => fetch(`https://x.test/${t}/ledgers`);\n")]),
+        ("example.test/acme/one", &[("web.js", "export const b = () => fetch(\"https://x.test/v2/ledgers\");\n")]),
+    ]);
+    assert!(found.len() == 3);
+    assert!(found[0] == "example.test/acme/any -> example.test/acme/api route /v1/ledgers at web.js:1 to srv.py:1 [route-literal 4]");
+    assert!(found[1] == "example.test/acme/any -> example.test/acme/api route /{}/ledgers at web.js:1 to srv.py:5 [route-literal 4]");
+    assert!(found[2] == "example.test/acme/one -> example.test/acme/api route /{}/ledgers at web.js:1 to srv.py:5 [route-literal 4]");
+}
+
 #[test]
 #[unconfined]
 #[partial]

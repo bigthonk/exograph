@@ -24,20 +24,23 @@ manifest tables) through `test_deps`.
 ## Layout
 
 Every module except the two test modules (`tests.rt`, `differential.rt`, in the
-dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (651 lines), the cross-repository join `derive`,
+dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (1079 lines), the cross-repository join `derive`,
 moved to plain Rattle on `exo_syntax_rt`'s route helpers (`grpc_method`,
-`normalized_route`, `route_is_specific`, `routes_match`), and is total, as are the
-facts it reads (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and
-`segments` in `xedge.rt`).
+`route_is_specific`, `routes_match`), and is total, as are the facts it reads
+(`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and `segments` in
+`xedge.rt`). `from_inputs` stores each client URL's `normalized_route` next to the
+literal, so `derive` reads it as a fact. If the crate is split, `xedge.rt` and `xlink.rt`
+with `specs/Xlink.antt` and `specs/Keys.antt` are the clean cut: they read only
+`Inputs`, `exo_graph_rt`'s rows and `exo_syntax_rt`'s route helpers, and nothing else in the crate uses them.
 
 Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for issue #10):
 
-| | before (PR 46) | before PR 230 | PR 230 | PR 237 | PR 264 | now |
-|---|---|---|---|---|---|---|
-| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 |
-| `#[total]` fns | 73 | 146 | 172 | 180 | 189 | 195 |
-| `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 | 10 |
-| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 | 0 |
+| | before (PR 46) | before PR 230 | PR 230 | PR 237 | PR 264 | PR 291 | now |
+|---|---|---|---|---|---|---|---|
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 | 0 of 5314 |
+| `#[total]` fns | 73 | 146 | 172 | 180 | 189 | 195 | 222 |
+| `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 | 10 | 10 |
+| fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 The 10 unconfined fns are the IO edges. `repo.rt` has `size`, `read`, `index_commit`,
 `update_repo` and `index_repo`, which open and read git objects. `store.rt` has `new`,
@@ -211,15 +214,45 @@ The pipeline:
   record's id, and the record fits `j`'s path. The loop answers for `holders` and
   `kept` are in `proofs/Lib.antt`, with the push lemmas in `proofs/Pushes.antt`.
 
-`xlink`:
+`xlink` (specs in `specs/Xlink.antt`, step lemmas in `proofs/Xlink.antt` and
+`proofs/Groups.antt`):
 
-- `allowed_repos(matches)` is the route cap. Proved: it keeps at most 8
-  (`ROUTE_PROVIDER_CAP`) repositories (`cap`), each the repository of one of the
-  matches (`from_matches`). Not proved: that they are distinct, that they are the
-  first 8 distinct ones in the order of `matches`, and that there are 8 when 8 or
-  more match (an empty list meets both clauses). `client_edges` (no contract) puts a
-  route row only for a provider whose repository is in that list.
-- `find_group` returns an index in range.
+- `derive(repos)` is exact up to the order of equal keys: its result is
+  `specs.to_edges rows` for some `rows` that is a permutation (`Perm`) of
+  `specs.derived_rows repos`, sorted by `specs.row_order` (the key, field by field, text
+  in byte order). `derived_rows` is `derive_rows`'s exact contract.
+- `derived_rows repos` is `specs.puts [] (all_cands repos (repo_ranks repos))`: every
+  candidate row, in the order `derive` finds them, with the first value of each key
+  kept (`put`, exact: `put_row` appends a row only when no row has its key).
+- `repo_ranks` is the repository order (`sort_repos`, exact): positions by name in
+  byte order, then by position, inserted one by one (`insert_rank`).
+- The candidates (`all_cands`) are the package rows, then the interface rows, then the
+  proto-import rows, each a walk over the repositories by rank:
+  - Packages (`package_cands`): each `provides` row of rank `i` joins the group of its
+    ecosystem and package key (`specs.package_key_text`); each `requires` row of rank
+    `i` gives a row to every provider of its group, unless rank `i` is one of them.
+  - Interfaces (`interface_cands`): `rpc` rows join a group per method; `route` rows a
+    group per segment count and first segment. A client URL that `is_grpc_method` gives
+    a schema row to every declaration of its method (`/` cut off), unless its own
+    repository declares it. Otherwise its normalised route, when `any_specific`, gives a
+    route row to each matching route (`all_match` of the segments, same count, same
+    first segment or `{}` on either side), unless its own repository serves a match.
+    The matches are taken in provider order (an insertion sort, `sorted_by`), and only
+    those of the repositories `capped 8 []` keeps: walking the matches, each new
+    repository is kept while fewer than 8 are, and the walk stops at the first new one
+    past 8.
+  - Proto imports (`import_cands_all`): an import of rank `i` gives nothing when a
+    proto file of rank `i` is the imported path or ends with `/` and it; otherwise, for
+    every other rank and each of its proto files that is, one row per service the file
+    declares (by the line of its first rpc), or one row naming the import at line 0
+    when it declares none.
+- The helpers have exact contracts too: `put`, `find_group`, `add`, `has_own`,
+  `contains_usize`, `allowed_repos` (also `cap`: at most 8, and `from_matches`),
+  `key_cmp`, `provider_cmp`, `repo_cmp`, `name_at`, `first_segment`, the insertion
+  sorts, and `xedge::segments` (`specs.segments`, as `str::split('/')` gives them).
+- Planted faults the proved build catches: an inverted insertion test in
+  `insert_rank`, `derive` without its sort, `has_own(&matches, index + 1)` in
+  `route_edges`, and a cap of 7 in `specs.route_cands`.
 
 ## Open goals
 
@@ -270,19 +303,36 @@ The pipeline:
   - The test `a_run_on_earlier_runs_gives_what_a_fresh_run_gives` checks the
     statement itself: 200 rounds of random histories,
     with each run compared to a fresh one (below).
-- **`xlink::derive` exactness: tested, not proved.** The statement: for every pair of
-  distinct repositories `s` and `d` (by name), `derive` has a `package` edge for each
-  dependency row of `s` whose package key `d` provides, a `schema` edge for each gRPC
-  method literal of `s` whose method `d`'s proto declares and for each proto import of
-  `s` that `d` holds, and a `route` edge for each client URL of `s` that matches a
-  route of `d`, when `d` is among the first 8 such repositories in id order; none
-  when `s` provides the same name itself; one row per key, the first found; sorted by
-  key. Proved so far: the two `allowed_repos` clauses (at most 8, each from a match).
-  Not proved: which repositories the cap keeps, the joins, the
-  own-provider rule, the one-row-per-key rule (`put`) and the order. `key_cmp` and
-  `provider_cmp` have no contracts, and `exo_syntax_rt`'s `routes_match` and
-  `normalized_route` have none. The `xedges` and `generated_xedges` differential tests
-  check the whole statement against the twin.
+- **`xlink::derive` exactness: proved against a spec of its own code**
+  (above), not against the twin; the `xedges` and `generated_xedges` differential tests
+  check it against the twin. What is open:
+  - `exo_syntax_rt::normalized_route` has no contract. `RepoFacts::from_inputs` stores
+    its result with each client URL, and the spec of `derive` takes that stored route as
+    given; `from_inputs` itself has no functional contract.
+  - That the sorted permutation is unique, which needs three facts that are not
+    written: the keys of `derived_rows` are distinct (`put_row` keeps them distinct by
+    construction); `row_order a b ≡ Equal` only when the keys are equal (true of
+    `text_cmp` and `nat_cmp`, but `IsTotalOrder` does not say it); and a uniqueness
+    lemma for sorted permutations, which the library does not have.
+  - The declarative reading of the spec is not proved: for distinct repositories `s` and
+    `d`, an edge exists exactly when a row of `s` uses what `d` provides, `s` does not
+    provide it itself, and (for a route) `d` is among the first 8 such repositories. The
+    spec says it as walks that follow the code.
+  - That no edge points at the repository it starts in. Each join skips the consumer's own
+    rank, so it holds of the names when the caller's repositories have distinct names.
+    Neither is proved; two repositories of one name can give an edge with `src` equal to
+    `dst`, as in the twin.
+  - That the insertion sorts sort: no lemma says that `specs.repo_ranks` or
+    `specs.sorted_by []` is an ordered permutation of its input. The contracts say that
+    the code computes these insertion walks, not that a walk's result is in order.
+  - No named test has two repositories of one name; the generated edge rounds can draw
+    one name twice, but do not assert that they do.
+  - The spec mirrors branches that cannot run, so that it says what the code does. The
+    method and service names are cut at an ASCII `/`, so `String::from_utf8` never fails
+    (`is_utf8`); the `/` that `slash_at` finds is never past the end (`ltb`); a literal
+    that `is_grpc_method` accepts starts with `/` (`method_cands`); and ranks and
+    positions are always in range (`repo_order`, and the `None` arms of `at_rank` and
+    the `*_in` walks).
 - **Library gaps:**
   - `exo_graph_rt`'s rows (`SymFact`, `RefFact`, `DepFact`, `ApiFact`, `BlobFacts`)
     derive only `Drop`. Record and inputs comparison and copying are therefore
@@ -310,20 +360,32 @@ The pipeline:
   as the twin's.
 - `xlink::derive` keeps its maps as vectors of groups searched in order (the twin:
   `BTreeMap`s), works on the positions of the repositories in id order instead of
-  references, and sorts with `sort_unstable_by` and hand-written comparisons where the
-  twin sorts by derived `Ord`: row keys are distinct (`put` keeps the first value of
-  each), equal providers are equal in every field, and repositories with the same name
-  are ordered by their place in the caller's list, as the twin's stable sort leaves
-  them. Interface row ids past `u32::MAX` end the list (`interface_rows`), where the
+  references, and sorts with hand-written comparisons where the twin sorts by derived
+  `Ord`. Repositories and route matches are sorted by insertion (`insert_rank`,
+  `insert_provider`), which has an exact spec; positions never compare equal, and
+  equal providers are equal in every field, so any sort gives the same list. The
+  insertion sort of a URL's route matches takes a number of moves that grows with their
+  square (it copies no text), where the twin's sort takes n log n. The rows
+  are sorted with `sort_unstable_by`: their keys are distinct (`put` keeps the first
+  value of each). Repositories with the same name are ordered by their place in the
+  caller's list, as the twin's stable sort leaves them. A service name is the text
+  before the first `/` of the rpc name, found byte by byte, where the twin uses
+  `split_once('/')`. Interface row ids past `u32::MAX` end the list (`interface_rows`), where the
   twin writes `as u32`; a content of at most 4 MiB never has that many rows.
+
+- `RepoFacts.client_urls` has a fourth field that the twin's lacks: the URL's
+  normalised route, computed once in `from_inputs` instead of in `derive`.
 
 ## Tests
 
-`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 49 tests.
+`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 51 tests.
 
-30 tests are ported from the twin's `tests.rs`. Five more are native only:
+30 tests are ported from the twin's `tests.rs`. Seven more are native only:
+`an_imported_proto_of_two_services_gives_a_row_for_each` and
+`a_parameter_as_first_segment_matches_any_segment` (edge cases of `derive`, compared
+with the twin's rows too),
 `resealed_damage_reaches_the_payload_reader`, the three described below, and
-`same_tells_records_and_inputs_apart` (further below). These 35 tests cover:
+`same_tells_records_and_inputs_apart` (further below). These 37 tests cover:
 
 - Detection, classification and extraction.
 - The codec, including resealed hostile payloads.
@@ -422,4 +484,4 @@ bazel run //rt/crates/exo_code:exo_code_rt.dev
 On a warm output base, with the dependencies already built:
 
 - The proved build of the crate and the test target took about 40 to 60 seconds
-  together, and the tests passed all 49.
+  together, and the tests passed all 51.

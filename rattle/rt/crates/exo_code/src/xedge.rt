@@ -12,6 +12,7 @@
 //! `xlink.rt` (also total), which calls `exo_syntax_rt`'s route helpers.
 
 use exo_graph_rt::facts::{ApiFact, DepFact, RefFact};
+use exo_syntax_rt::normalized_route;
 
 use crate::index::{Inputs, Listed};
 
@@ -28,8 +29,9 @@ pub struct RepoFacts {
     pub(crate) deps: Vec<(String, String, String, String, u32)>,
     /// Provided interfaces: (kind, name, path, line or 0), by path and `local_id`.
     pub(crate) apis: Vec<(String, String, String, u32)>,
-    /// (literal, path, line), by path and `local_id`.
-    pub(crate) client_urls: Vec<(String, String, u32)>,
+    /// (literal, path, line, route), by path and `local_id`: `route` is what
+    /// `exo_syntax_rt::normalized_route` makes of the literal.
+    pub(crate) client_urls: Vec<(String, String, u32, Option<String>)>,
     /// Imports written in `.proto` files: (imported path, path, line).
     pub(crate) proto_imports: Vec<(String, String, u32)>,
     /// Every `.proto` path in the tree.
@@ -148,7 +150,8 @@ fn push_refs(facts: &mut RepoFacts, refs: &[RefFact], path: &str, proto: bool) {
     while k < order.len() {
         if let Some(reference) = refs.get(order[k]) {
             if is_text(&reference.kind, "client_url") {
-                facts.client_urls.push((reference.name.clone(), String::from(path), reference.line));
+                let route = normalized_route(reference.name.as_str());
+                facts.client_urls.push((reference.name.clone(), String::from(path), reference.line, route));
             } else if proto && is_text(&reference.kind, "import") {
                 facts.proto_imports.push((reference.name.clone(), String::from(path), reference.line));
             }
@@ -318,7 +321,8 @@ pub fn package_key_bytes(ecosystem: &str, name: &[u8]) -> Vec<u8>
 
 /// The spelling under which two manifests name the same package. Only ASCII bytes
 /// change, so the key is UTF-8 whenever the name is; the `Err` arm keeps the package
-/// as written, and is never taken (that is tested, not proved: `NOTES.md`).
+/// as written, and is never taken (that is tested, not proved: `NOTES.md`). `exact`
+/// says both arms in one clause, as the joins in `xlink.rt` name the key.
 #[total]
 pub fn package_key(ecosystem: &str, name: &str) -> String
     ensures key {
@@ -329,6 +333,7 @@ pub fn package_key(ecosystem: &str, name: &str) -> String
         ¬ (specs.utf8.IsUtf8 (specs.package_key_bytes ecosystem.now name.now))
             → result ≡ name.now
     }
+    ensures exact { result ≡ specs.package_key_text ecosystem.now name.now }
 {
     match String::from_utf8(package_key_bytes(ecosystem, name.as_bytes())) {
         Ok(key) => key,
@@ -338,20 +343,20 @@ pub fn package_key(ecosystem: &str, name: &str) -> String
 
 /// The segments of a normalised route, as `str::split('/')` gives them.
 #[total]
-pub(crate) fn segments(route: &str) -> Vec<&str> {
-    let mut out: Vec<&str> = Vec::new();
-    let mut rest = route;
-    loop {
-        match rest.split_once('/') {
-            Some((part, after)) => {
-                out.push(part);
-                rest = after;
-            }
-            None => {
-                out.push(rest);
-                return out;
-            }
+pub(crate) fn segments(route: &[u8]) -> Vec<Vec<u8>>
+    ensures { result ≡ specs.segments route.now }
+{
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    let mut current: Vec<u8> = Vec::new();
+    for &c in route {
+        if c == b'/' {
+            out.push(current);
+            current = Vec::new();
+        } else {
+            current.push(c);
         }
     }
+    out.push(current);
+    out
 }
 

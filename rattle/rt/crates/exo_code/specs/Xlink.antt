@@ -1,0 +1,532 @@
+-- What `xlink.rt`'s `derive` computes: the rows it keeps (`put`), the joins, the
+-- own-provider rule, the route cap and the order of the result.
+
+from RattleGenerated.Prelude use Bool, List, None, Option, Some, [], cond, eqb, false, length, ltb, true, ℕ, ◌∷◌, ◌++◌, ◌+◌, ◌-◌, ◌≡◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Traits.Cmp use Equal, Greater, Less, Ordering, nat_cmp, text_cmp, text_eq
+pub from Rattle.core.specs.Traits.Cmp use and_then, is_eq
+from native.List use get_elem?, get_or, drop, take
+from Prim.Native.Nat use suc, zero
+from Rattle.exo_syntax_rt.specs use all_match, any_specific, is_grpc_method, segments
+from Rattle.core.specs.Text.Str use is_utf8
+from text.TextBytes use bytes
+from Rattle.exo_code_rt.specs.Keys use package_key_text
+use Rattle.exo_code_rt.types as types
+
+-- ---- Rows
+
+-- The twin's derived `Ord` on its key tuple: field by field, text in byte order.
+abbrev pub key_order : types.xlink-Key → types.xlink-Key → Ordering
+key_order a b =
+    and_then (text_cmp a.src b.src)
+      (and_then (text_cmp a.dst b.dst)
+        (and_then (text_cmp a.kind.now b.kind.now)
+          (and_then (text_cmp a.name b.name)
+            (and_then (text_cmp a.src_path b.src_path) (nat_cmp a.src_line b.src_line)))))
+
+-- Rows by key.
+abbrev pub row_order : types.xlink-Row → types.xlink-Row → Ordering
+row_order a b = key_order a.key b.key
+
+-- Some row of `rows` has the key `k`.
+unfoldable pub has_key : types.xlink-Key → List types.xlink-Row → Bool
+has_key _ [] = false
+has_key k (r ∷ rs) = cond (is_eq (key_order r.key k)) true (has_key k rs)
+
+-- `put`: the first value found for a key is the one kept.
+abbrev pub put_row : List types.xlink-Row → types.xlink-Key → types.xlink-Value → List types.xlink-Row
+put_row rows k v = cond (has_key k rows) rows (rows ++ (record { key = k; value = v } ∷ []))
+
+-- ---- Providers
+
+-- The twin's tuple order on `(usize, String, String, u32)`.
+abbrev pub provider_order : types.xlink-Provider → types.xlink-Provider → Ordering
+provider_order a b =
+    and_then (nat_cmp a.repo b.repo)
+      (and_then (text_cmp a.name b.name) (and_then (text_cmp a.path b.path) (nat_cmp a.line b.line)))
+
+-- Some provider of `list` is the repository `index`: the consumer provides it itself.
+unfoldable pub has_own : List types.xlink-Provider → ℕ → Bool
+has_own [] _ = false
+has_own (p ∷ ps) index = cond (eqb p.repo index) true (has_own ps index)
+
+unfoldable pub contains : List ℕ → ℕ → Bool
+contains [] _ = false
+contains (x ∷ xs) want = cond (eqb x want) true (contains xs want)
+
+-- The repositories a route's edges may go to: walking the matches in order, each one's
+-- repository, when not yet `kept`, is added while fewer than `cap` are kept; the walk
+-- stops at the first new one past the cap.
+unfoldable pub capped : ℕ → List ℕ → List types.xlink-Provider → List ℕ
+capped _ kept [] = kept
+capped cap kept (p ∷ ps) =
+    cond (contains kept p.repo) (capped cap kept ps)
+      (cond (ltb (length kept) cap) (capped cap (kept ++ (p.repo ∷ [])) ps) kept)
+
+-- ---- Groups
+
+-- The group's key is `(first, second, count)`.
+abbrev pub group_is : List ℕ → List ℕ → ℕ → types.xlink-Group → Bool
+group_is first second count g =
+    cond (eqb g.count count) (cond (text_eq g.first first) (text_eq g.second second) false) false
+
+-- The place of the first group with this key.
+unfoldable pub find_from : ℕ → List ℕ → List ℕ → ℕ → List types.xlink-Group → Option ℕ
+find_from _ _ _ _ [] = None
+find_from at first second count (g ∷ gs) =
+    cond (group_is first second count g) (Some at) (find_from (at + 1) first second count gs)
+
+-- `add`: the provider joins the first group with its key, or starts a group.
+unfoldable pub add_to : List types.xlink-Group → List ℕ → List ℕ → ℕ → types.xlink-Provider → List types.xlink-Group
+add_to [] first second count p = record { first = first; second = second; count = count; list = p ∷ [] } ∷ []
+add_to (g ∷ gs) first second count p =
+    cond (group_is first second count g)
+      (record { first = g.first; second = g.second; count = g.count; list = g.list ++ (p ∷ []) } ∷ gs)
+      (g ∷ add_to gs first second count p)
+
+-- The providers of the first group with this key; none when there is no such group.
+unfoldable pub members : List ℕ → List ℕ → ℕ → List types.xlink-Group → List types.xlink-Provider
+members _ _ _ [] = []
+members first second count (g ∷ gs) = cond (group_is first second count g) g.list (members first second count gs)
+
+-- One provided entry: the group key `(first, second, count)` and the provider.
+abbrev pub Entry : Type 0
+Entry = List ℕ × List ℕ × ℕ × types.xlink-Provider
+
+-- The groups made by adding `entries` in order.
+unfoldable pub adds : List types.xlink-Group → List Entry → List types.xlink-Group
+adds groups [] = groups
+adds groups (e ∷ es) = adds (add_to groups e.0 e.1 e.2 e.3) es
+
+-- The rows `put` keeps from `cands`, in order, after `rows`.
+unfoldable pub puts : List types.xlink-Row → List types.xlink-Row → List types.xlink-Row
+puts rows [] = rows
+puts rows (c ∷ cs) = puts (put_row rows c.key c.value) cs
+
+-- ---- Repositories by rank
+
+-- The repository `order` puts at rank `i`.
+abbrev pub repo_of : List types.xedge-RepoFacts → Option ℕ → Option types.xedge-RepoFacts
+repo_of repos (Some j) = get_elem? repos j
+repo_of _ None = None
+
+abbrev pub at_rank : List types.xedge-RepoFacts → List ℕ → ℕ → Option types.xedge-RepoFacts
+at_rank repos order i = repo_of repos (get_elem? order i)
+
+abbrev pub name_of : Option types.xedge-RepoFacts → List ℕ
+name_of (Some r) = r.name
+name_of None = []
+
+-- `name_at`: the name of the repository at rank `i`, or nothing.
+abbrev pub rank_name : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ
+rank_name repos order i = name_of (at_rank repos order i)
+
+
+-- ---- Packages
+
+-- A row of `RepoFacts::deps`: (ecosystem, package as written, role, path, line).
+abbrev pub Dep : Type 0
+Dep = List ℕ × List ℕ × List ℕ × List ℕ × ℕ
+
+-- The `provides` rows of the repository at rank `at`, as entries keyed by ecosystem and
+-- package key.
+unfoldable pub provides_of : ℕ → List Dep → List Entry
+provides_of _ [] = []
+provides_of at (d ∷ ds) =
+    cond (text_eq d.2 (bytes "provides"))
+      ((d.0, package_key_text d.0 d.1, 0, record { repo = at; name = d.1; path = d.3; line = d.4 }) ∷ provides_of at ds)
+      (provides_of at ds)
+
+abbrev pub provides_in : ℕ → Option types.xedge-RepoFacts → List Entry
+provides_in at (Some r) = provides_of at r.deps
+provides_in _ None = []
+
+-- The entries of every repository, by rank from `at`.
+unfoldable pub provided_from : List types.xedge-RepoFacts → ℕ → List ℕ → List Entry
+provided_from _ _ [] = []
+provided_from repos at (j ∷ js) = provides_in at (get_elem? repos j) ++ provided_from repos (at + 1) js
+
+-- The package groups: every `provides` row, by rank.
+abbrev pub package_groups : List types.xedge-RepoFacts → List ℕ → List types.xlink-Group
+package_groups repos order = adds [] (provided_from repos 0 order)
+
+-- The package row from a requirement of `src` at `path`:`line` to the provider `p`.
+abbrev pub package_row : List types.xedge-RepoFacts → List ℕ → List ℕ → List ℕ → ℕ → types.xlink-Provider → types.xlink-Row
+package_row repos order src path line p = record {
+    key = record {
+        src = src; dst = rank_name repos order p.repo; kind = record { now = bytes "package" }; name = p.name;
+        src_path = path; src_line = line };
+    value = record { dst_path = p.path; dst_line = p.line; resolver = record { now = bytes "manifest" }; tier = 1 } }
+
+unfoldable pub package_rows : List types.xedge-RepoFacts → List ℕ → List ℕ → List ℕ → ℕ → List types.xlink-Provider → List types.xlink-Row
+package_rows _ _ _ _ _ [] = []
+package_rows repos order src path line (p ∷ ps) =
+    package_row repos order src path line p ∷ package_rows repos order src path line ps
+
+-- One dependency row `d` of the repository at rank `index`, named `src`: a `requires`
+-- row gets a row to every provider of its package, unless the repository is one of them.
+abbrev pub require_cands : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List types.xlink-Group → Dep → List types.xlink-Row
+require_cands repos order index src groups d =
+    cond (text_eq d.2 (bytes "requires"))
+      (cond (has_own (members d.0 (package_key_text d.0 d.1) 0 groups) index) []
+        (package_rows repos order src d.3 d.4 (members d.0 (package_key_text d.0 d.1) 0 groups)))
+      []
+
+unfoldable pub requires_of : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List types.xlink-Group → List Dep → List types.xlink-Row
+requires_of _ _ _ _ _ [] = []
+requires_of repos order index src groups (d ∷ ds) =
+    require_cands repos order index src groups d ++ requires_of repos order index src groups ds
+
+abbrev pub requires_in : List types.xedge-RepoFacts → List ℕ → ℕ → List types.xlink-Group → Option types.xedge-RepoFacts → List types.xlink-Row
+requires_in repos order at groups (Some r) = requires_of repos order at r.name groups r.deps
+requires_in _ _ _ _ None = []
+
+-- The package rows of every repository, by rank from `at`.
+unfoldable pub requires_from : List types.xedge-RepoFacts → List ℕ → ℕ → List types.xlink-Group → List ℕ → List types.xlink-Row
+requires_from _ _ _ _ [] = []
+requires_from repos order at groups (j ∷ js) =
+    requires_in repos order at groups (get_elem? repos j) ++ requires_from repos order (at + 1) groups js
+
+-- What `package_edges` puts, in order.
+abbrev pub package_cands : List types.xedge-RepoFacts → List ℕ → List types.xlink-Row
+package_cands repos order = requires_from repos order 0 (package_groups repos order) order
+
+-- ---- Interfaces
+
+-- A row of `RepoFacts::apis`: (kind, name, path, line).
+abbrev pub Api : Type 0
+Api = List ℕ × List ℕ × List ℕ × ℕ
+
+-- The segment after a route's leading `/`, or nothing.
+abbrev pub first_part : List ℕ → List ℕ
+first_part route = get_or (segments route) 1 []
+
+-- The `rpc` rows of the repository at rank `at`, keyed by the method.
+abbrev pub rpc_of : ℕ → Api → List Entry
+rpc_of at a =
+    cond (text_eq a.0 (bytes "rpc")) ((a.1, [], 0, record { repo = at; name = []; path = a.2; line = a.3 }) ∷ []) []
+
+unfoldable pub rpcs_of : ℕ → List Api → List Entry
+rpcs_of _ [] = []
+rpcs_of at (a ∷ xs) = rpc_of at a ++ rpcs_of at xs
+
+-- The `route` rows of the repository at rank `at`, keyed by segment count and first
+-- segment.
+abbrev pub route_of : ℕ → Api → List Entry
+route_of at a =
+    cond (text_eq a.0 (bytes "rpc")) []
+      (cond (text_eq a.0 (bytes "route"))
+        ((first_part a.1, [], length (segments a.1), record { repo = at; name = a.1; path = a.2; line = a.3 }) ∷ [])
+        [])
+
+unfoldable pub routes_of : ℕ → List Api → List Entry
+routes_of _ [] = []
+routes_of at (a ∷ xs) = route_of at a ++ routes_of at xs
+
+abbrev pub rpcs_in : ℕ → Option types.xedge-RepoFacts → List Entry
+rpcs_in at (Some r) = rpcs_of at r.apis
+rpcs_in _ None = []
+
+abbrev pub routes_in : ℕ → Option types.xedge-RepoFacts → List Entry
+routes_in at (Some r) = routes_of at r.apis
+routes_in _ None = []
+
+unfoldable pub rpcs_from : List types.xedge-RepoFacts → ℕ → List ℕ → List Entry
+rpcs_from _ _ [] = []
+rpcs_from repos at (j ∷ js) = rpcs_in at (get_elem? repos j) ++ rpcs_from repos (at + 1) js
+
+unfoldable pub routes_from : List types.xedge-RepoFacts → ℕ → List ℕ → List Entry
+routes_from _ _ [] = []
+routes_from repos at (j ∷ js) = routes_in at (get_elem? repos j) ++ routes_from repos (at + 1) js
+
+abbrev pub rpc_groups : List types.xedge-RepoFacts → List ℕ → List types.xlink-Group
+rpc_groups repos order = adds [] (rpcs_from repos 0 order)
+
+abbrev pub route_groups : List types.xedge-RepoFacts → List ℕ → List types.xlink-Group
+route_groups repos order = adds [] (routes_from repos 0 order)
+
+-- A schema row from the literal of `src` at `path`:`line` to the declaration `p` of
+-- `method`.
+abbrev pub schema_row : List types.xedge-RepoFacts → List ℕ → List ℕ → List ℕ → List ℕ → ℕ → types.xlink-Provider → types.xlink-Row
+schema_row repos order src method path line p = record {
+    key = record {
+        src = src; dst = rank_name repos order p.repo; kind = record { now = bytes "schema" }; name = method;
+        src_path = path; src_line = line };
+    value = record { dst_path = p.path; dst_line = p.line; resolver = record { now = bytes "proto" }; tier = 2 } }
+
+unfoldable pub schema_rows : List types.xedge-RepoFacts → List ℕ → List ℕ → List ℕ → List ℕ → ℕ → List types.xlink-Provider → List types.xlink-Row
+schema_rows _ _ _ _ _ _ [] = []
+schema_rows repos order src method path line (p ∷ ps) =
+    schema_row repos order src method path line p ∷ schema_rows repos order src method path line ps
+
+-- A gRPC method literal: a row to every repository whose proto declares the method,
+-- unless the repository at rank `index` does.
+abbrev pub grpc_cands : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List ℕ → List ℕ → ℕ → List types.xlink-Group → List types.xlink-Row
+grpc_cands repos order index src method path line rpcs =
+    cond (has_own (members method [] 0 rpcs) index) []
+      (schema_rows repos order src method path line (members method [] 0 rpcs))
+
+-- The method a gRPC literal names: what follows its leading `/`.
+abbrev pub method_cands : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List ℕ → List ℕ → ℕ → List types.xlink-Group → List types.xlink-Row
+method_cands repos order index src literal path line rpcs =
+    cond (eqb (get_or literal 0 0) 47)
+      (cond (is_utf8 (drop 1 literal)) (grpc_cands repos order index src (drop 1 literal) path line rpcs) [])
+      []
+
+-- The providers of `ps` whose route matches `route`.
+abbrev pub route_hit : List ℕ → types.xlink-Provider → List types.xlink-Provider
+route_hit route p = cond (all_match (segments p.name) (segments route)) (p ∷ []) []
+
+unfoldable pub route_hits : List ℕ → List types.xlink-Provider → List types.xlink-Provider
+route_hits _ [] = []
+route_hits route (p ∷ ps) = route_hit route p ++ route_hits route ps
+
+-- A group of `count` segments, whose first segment is `first` (or any, with `any`).
+abbrev pub group_hit : ℕ → List ℕ → Bool → types.xlink-Group → Bool
+group_hit count first any g = cond (eqb g.count count) (cond any true (text_eq g.first first)) false
+
+unfoldable pub groups_hits : ℕ → List ℕ → Bool → List ℕ → List types.xlink-Group → List types.xlink-Provider
+groups_hits _ _ _ _ [] = []
+groups_hits count first any route (g ∷ gs) =
+    cond (group_hit count first any g) (route_hits route g.list) [] ++ groups_hits count first any route gs
+
+-- The provided routes a route matches: of as many segments, with the same first
+-- segment or `{}` on either side.
+abbrev pub route_matches : List ℕ → List types.xlink-Group → List types.xlink-Provider
+route_matches route routes =
+    cond (text_eq (first_part route) (bytes "{}")) (groups_hits (length (segments route)) [] true route routes)
+      (groups_hits (length (segments route)) (first_part route) false route routes
+        ++ groups_hits (length (segments route)) (bytes "{}") false route routes)
+
+abbrev pub lt_ord : Ordering → Bool
+lt_ord Less = true
+lt_ord Equal = false
+lt_ord Greater = false
+
+-- Insertion by `provider_order`, after the providers it does not come before.
+unfoldable pub insert_by : List types.xlink-Provider → types.xlink-Provider → List types.xlink-Provider
+insert_by [] p = p ∷ []
+insert_by (x ∷ xs) p = cond (lt_ord (provider_order p x)) (p ∷ x ∷ xs) (x ∷ insert_by xs p)
+
+-- `ps` in provider order: by rank, then name, path and line.
+unfoldable pub sorted_by : List types.xlink-Provider → List types.xlink-Provider → List types.xlink-Provider
+sorted_by acc [] = acc
+sorted_by acc (p ∷ ps) = sorted_by (insert_by acc p) ps
+
+-- A route row from the literal of `src` at `path`:`line` to the provided route `p`.
+abbrev pub route_row : List types.xedge-RepoFacts → List ℕ → List ℕ → List ℕ → ℕ → types.xlink-Provider → types.xlink-Row
+route_row repos order src path line p = record {
+    key = record {
+        src = src; dst = rank_name repos order p.repo; kind = record { now = bytes "route" }; name = p.name;
+        src_path = path; src_line = line };
+    value = record { dst_path = p.path; dst_line = p.line; resolver = record { now = bytes "route-literal" }; tier = 4 } }
+
+-- The rows to the matches whose repository is `allowed`.
+abbrev pub route_row_if : List types.xedge-RepoFacts → List ℕ → List ℕ → List ℕ → ℕ → List ℕ → types.xlink-Provider → List types.xlink-Row
+route_row_if repos order src path line allowed p =
+    cond (contains allowed p.repo) (route_row repos order src path line p ∷ []) []
+
+unfoldable pub route_rows : List types.xedge-RepoFacts → List ℕ → List ℕ → List ℕ → ℕ → List ℕ → List types.xlink-Provider → List types.xlink-Row
+route_rows _ _ _ _ _ _ [] = []
+route_rows repos order src path line allowed (p ∷ ps) =
+    route_row_if repos order src path line allowed p ++ route_rows repos order src path line allowed ps
+
+-- A specific route: rows to its matches in provider order, to the first 8 repositories
+-- of them, unless the repository at rank `index` provides a match itself.
+abbrev pub route_cands : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List ℕ → List ℕ → ℕ → List types.xlink-Group → List types.xlink-Row
+route_cands repos order index src route path line routes =
+    cond (any_specific (segments route))
+      (cond (has_own (route_matches route routes) index) []
+        (route_rows repos order src path line (capped 8 [] (sorted_by [] (route_matches route routes)))
+          (sorted_by [] (route_matches route routes))))
+      []
+
+-- A row of `RepoFacts::client_urls`: (literal, path, line, normalised route).
+abbrev pub Url : Type 0
+Url = List ℕ × List ℕ × ℕ × Option (List ℕ)
+
+abbrev pub routed_cands : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List ℕ → ℕ → List types.xlink-Group → Option (List ℕ) → List types.xlink-Row
+routed_cands repos order index src path line routes (Some route) = route_cands repos order index src route path line routes
+routed_cands _ _ _ _ _ _ _ None = []
+
+-- One client URL: a gRPC method literal, or a route.
+abbrev pub url_cands : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List types.xlink-Group → List types.xlink-Group → Url → List types.xlink-Row
+url_cands repos order index src rpcs routes u =
+    cond (is_grpc_method u.0) (method_cands repos order index src u.0 u.1 u.2 rpcs)
+      (routed_cands repos order index src u.1 u.2 routes u.3)
+
+unfoldable pub urls_cands : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List types.xlink-Group → List types.xlink-Group → List Url → List types.xlink-Row
+urls_cands _ _ _ _ _ _ [] = []
+urls_cands repos order index src rpcs routes (u ∷ us) =
+    url_cands repos order index src rpcs routes u ++ urls_cands repos order index src rpcs routes us
+
+abbrev pub clients_in : List types.xedge-RepoFacts → List ℕ → ℕ → List types.xlink-Group → List types.xlink-Group → Option types.xedge-RepoFacts → List types.xlink-Row
+clients_in repos order at rpcs routes (Some r) = urls_cands repos order at r.name rpcs routes r.client_urls
+clients_in _ _ _ _ _ None = []
+
+unfoldable pub clients_from : List types.xedge-RepoFacts → List ℕ → ℕ → List types.xlink-Group → List types.xlink-Group → List ℕ → List types.xlink-Row
+clients_from _ _ _ _ _ [] = []
+clients_from repos order at rpcs routes (j ∷ js) =
+    clients_in repos order at rpcs routes (get_elem? repos j) ++ clients_from repos order (at + 1) rpcs routes js
+
+-- What `interface_edges` puts, in order.
+abbrev pub interface_cands : List types.xedge-RepoFacts → List ℕ → List types.xlink-Row
+interface_cands repos order = clients_from repos order 0 (rpc_groups repos order) (route_groups repos order) order
+
+-- ---- Proto imports
+
+-- `hay` ends with `needle`.
+abbrev pub ends_with : List ℕ → List ℕ → Bool
+ends_with hay needle =
+    cond (ltb (length hay) (length needle)) false (text_eq (drop (length hay - length needle) hay) needle)
+
+-- `file` is the imported path, or ends with `suffix` (`/` and it).
+abbrev pub is_import_of : List ℕ → List ℕ → List ℕ → Bool
+is_import_of file import suffix = cond (text_eq file import) true (ends_with file suffix)
+
+-- Some file of `files` is the imported one.
+unfoldable pub any_import : List ℕ → List ℕ → List (List ℕ) → Bool
+any_import _ _ [] = false
+any_import import suffix (f ∷ fs) = cond (is_import_of f import suffix) true (any_import import suffix fs)
+
+-- The position of the first `/` of a text, counting from `k`.
+unfoldable pub slash_from : ℕ → List ℕ → Option ℕ
+slash_from _ [] = None
+slash_from k (c ∷ cs) = cond (eqb c 47) (Some k) (slash_from (k + 1) cs)
+
+-- The service of an rpc name `service/method`: the text before its first `/`.
+abbrev pub service_in : List ℕ → Option ℕ → Option (List ℕ)
+service_in name (Some k) = cond (ltb (length name) k) None (cond (is_utf8 (take k name)) (Some (take k name)) None)
+service_in _ None = None
+
+-- A service and the line of its first rpc.
+abbrev pub Service : Type 0
+Service = List ℕ × ℕ
+
+unfoldable pub has_service : List ℕ → List Service → Bool
+has_service _ [] = false
+has_service name (s ∷ ss) = cond (text_eq s.0 name) true (has_service name ss)
+
+abbrev pub add_service : List Service → Option (List ℕ) → ℕ → List Service
+add_service ss (Some name) line = cond (has_service name ss) ss (ss ++ ((name, line) ∷ []))
+add_service ss None _ = ss
+
+-- An api row of the proto file `file` adds the service of its rpc, if new.
+abbrev pub api_service : List ℕ → List Service → Api → List Service
+api_service file ss a =
+    cond (text_eq a.0 (bytes "rpc"))
+      (cond (text_eq a.2 file) (add_service ss (service_in a.1 (slash_from 0 a.1)) a.3) ss)
+      ss
+
+unfoldable pub services_walk : List ℕ → List Service → List Api → List Service
+services_walk _ ss [] = ss
+services_walk file ss (a ∷ rest) = services_walk file (api_service file ss a) rest
+
+-- The services the proto file `file` declares; the import itself at line 0 when none.
+abbrev pub services : List ℕ → List ℕ → List Api → List Service
+services file import apis =
+    cond (eqb (length (services_walk file [] apis)) 0) ((import, 0) ∷ []) (services_walk file [] apis)
+
+-- A schema row from the import of `src` at `path`:`line` to the service `s` of `file` in `dst`.
+abbrev pub import_row : List ℕ → List ℕ → List ℕ → ℕ → List ℕ → Service → types.xlink-Row
+import_row src dst path line file s = record {
+    key = record {
+        src = src; dst = dst; kind = record { now = bytes "schema" }; name = s.0; src_path = path; src_line = line };
+    value = record { dst_path = file; dst_line = s.1; resolver = record { now = bytes "proto" }; tier = 2 } }
+
+unfoldable pub service_rows : List ℕ → List ℕ → List ℕ → ℕ → List ℕ → List Service → List types.xlink-Row
+service_rows _ _ _ _ _ [] = []
+service_rows src dst path line file (s ∷ ss) = import_row src dst path line file s ∷ service_rows src dst path line file ss
+
+abbrev pub file_rows : List ℕ → types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List ℕ → List ℕ → List types.xlink-Row
+file_rows src other path line import suffix file =
+    cond (is_import_of file import suffix)
+      (service_rows src other.name path line file (services file import other.apis))
+      []
+
+unfoldable pub files_rows : List ℕ → types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List ℕ → List (List ℕ) → List types.xlink-Row
+files_rows _ _ _ _ _ _ [] = []
+files_rows src other path line import suffix (f ∷ fs) =
+    file_rows src other path line import suffix f ++ files_rows src other path line import suffix fs
+
+abbrev pub other_rows : List ℕ → List ℕ → ℕ → List ℕ → List ℕ → Option types.xedge-RepoFacts → List types.xlink-Row
+other_rows src path line import suffix (Some other) = files_rows src other path line import suffix other.proto_files
+other_rows _ _ _ _ _ None = []
+
+-- Every other repository, by rank, that holds the imported file.
+unfoldable pub providers_rows : List types.xedge-RepoFacts → ℕ → List ℕ → List ℕ → ℕ → List ℕ → List ℕ → ℕ → List ℕ → List types.xlink-Row
+providers_rows _ _ _ _ _ _ _ _ [] = []
+providers_rows repos index src path line import suffix at (j ∷ js) =
+    cond (eqb at index) [] (other_rows src path line import suffix (get_elem? repos j))
+      ++ providers_rows repos index src path line import suffix (at + 1) js
+
+-- A row of `RepoFacts::proto_imports`: (imported path, path, line).
+abbrev pub Import : Type 0
+Import = List ℕ × List ℕ × ℕ
+
+-- One proto import of the repository `repo` at rank `index`: rows to every other repository
+-- that holds the imported file, unless `repo` holds it too.
+abbrev pub import_cands : List types.xedge-RepoFacts → List ℕ → ℕ → types.xedge-RepoFacts → Import → List types.xlink-Row
+import_cands repos order index repo im =
+    cond (any_import im.0 (47 ∷ im.0) repo.proto_files) []
+      (providers_rows repos index repo.name im.1 im.2 im.0 (47 ∷ im.0) 0 order)
+
+unfoldable pub imports_cands : List types.xedge-RepoFacts → List ℕ → ℕ → types.xedge-RepoFacts → List Import → List types.xlink-Row
+imports_cands _ _ _ _ [] = []
+imports_cands repos order index repo (im ∷ ims) =
+    import_cands repos order index repo im ++ imports_cands repos order index repo ims
+
+abbrev pub imports_in : List types.xedge-RepoFacts → List ℕ → ℕ → Option types.xedge-RepoFacts → List types.xlink-Row
+imports_in repos order at (Some r) = imports_cands repos order at r r.proto_imports
+imports_in _ _ _ None = []
+
+unfoldable pub imports_from : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ → List types.xlink-Row
+imports_from _ _ _ [] = []
+imports_from repos order at (j ∷ js) = imports_in repos order at (get_elem? repos j) ++ imports_from repos order (at + 1) js
+
+-- What the proto-import loop of `derive` puts, in order.
+abbrev pub import_cands_all : List types.xedge-RepoFacts → List ℕ → List types.xlink-Row
+import_cands_all repos order = imports_from repos order 0 order
+
+-- ---- Repository order
+
+-- By name in byte order, then position; positions past the end by position alone.
+abbrev pub repo_order : List types.xedge-RepoFacts → ℕ → ℕ → Ordering
+repo_order repos a b =
+    cond (ltb a (length repos))
+      (cond (ltb b (length repos))
+        (and_then (text_cmp (name_of (get_elem? repos a)) (name_of (get_elem? repos b))) (nat_cmp a b))
+        (nat_cmp a b))
+      (nat_cmp a b)
+
+-- Insertion by `repo_order`, after the positions it does not come before.
+unfoldable pub insert_rank : List types.xedge-RepoFacts → List ℕ → ℕ → List ℕ
+insert_rank _ [] i = i ∷ []
+insert_rank repos (x ∷ xs) i = cond (lt_ord (repo_order repos i x)) (i ∷ x ∷ xs) (x ∷ insert_rank repos xs i)
+
+-- Positions `0 .. n` in repository order, inserted one by one.
+unfoldable pub ranks : List types.xedge-RepoFacts → ℕ → List ℕ
+ranks _ zero = []
+ranks repos (suc n) = insert_rank repos (ranks repos n) n
+
+abbrev pub repo_ranks : List types.xedge-RepoFacts → List ℕ
+repo_ranks repos = ranks repos (length repos)
+
+-- ---- derive
+
+-- Every candidate row of `derive`, in the order it puts them.
+abbrev pub all_cands : List types.xedge-RepoFacts → List ℕ → List types.xlink-Row
+all_cands repos order = package_cands repos order ++ interface_cands repos order ++ import_cands_all repos order
+
+-- The rows `derive` keeps, before it sorts them.
+abbrev pub derived_rows : List types.xedge-RepoFacts → List types.xlink-Row
+derived_rows repos = puts [] (all_cands repos (repo_ranks repos))
+
+abbrev pub to_edge : types.xlink-Row → types.xedge-XEdge
+to_edge r = record {
+    src = r.key.src; dst = r.key.dst; kind = r.key.kind; name = r.key.name; src_path = r.key.src_path;
+    src_line = r.key.src_line; dst_path = r.value.dst_path; dst_line = r.value.dst_line; resolver = r.value.resolver;
+    tier = r.value.tier }
+
+unfoldable pub to_edges : List types.xlink-Row → List types.xedge-XEdge
+to_edges [] = []
+to_edges (r ∷ rs) = to_edge r ∷ to_edges rs
