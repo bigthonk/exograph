@@ -6,7 +6,7 @@
 //! vault and with none. Each answer, cursor included, or each error must print alike,
 //! and every cursor is followed for a few pages on both sides.
 
-use exo_json::{Map, Value};
+use exo_json::Value;
 
 use crate::shared::tests::{ABSENT, Fixture, TINY, fixture, keep, same};
 use crate::tests::{rt_map, twin_error, twin_value};

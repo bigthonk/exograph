@@ -224,9 +224,10 @@ file per part of the twin's `search.rs`:
 The twin sorts with stable sorts and insertion sorts. Each is a `sort_unstable` here
 on a key that ends in the entry's position, so ties keep the twin's order, and float
 scores are keyed through `exo_search_rt::total_key`. What reads the disk or git is
-`#[unconfined]` and `#[partial]`. The sorts, the BM25 sums, the hits' JSON, the
-reading of the call into a `Plan` and `run::count` are `#[partial]` (pure, not proved
-to end). The scope tables, the phrase splitting, the message match, the vault
+`#[unconfined]` and `#[partial]`. These are `#[partial]` alone (pure, not proved to
+end): the sorts, the BM25 sums, the hits' JSON, the reading of the call into a `Plan`,
+`run::count`, `commits::Terms::of`, `commits::git_oid`, `code::git_error`, and in
+`notes.rt` `expressions`, `rank`, `groups` and `Ranking::build`. The scope tables, the phrase splitting, the message match, the vault
 selection and the envelope are total.
 
 `catalog.rt` is generated from `docs/contract/tools-v2.json`, with its `$ref`s
@@ -242,8 +243,10 @@ That test fails if the contract file changes without the catalog.
 `#![total]`, and nothing uses `proved = False`. Outside the Rust-dialect modules
 (`source.rt`, `twin.rt`, `tools.rt` and `tools/*.rt`, which run the twin's tools or
 hand a call to native code), the
-functions of `shared/` that read the disk (see "The shared helpers") and the
-`#[partial]` functions of the native `search` in `tools/search/` (see "search"), there is no
+functions of `shared/` that read the disk (see "The shared helpers"), the
+`#[unconfined]` and `#[partial]` functions of the native `search` in `tools/search/`
+(see "search"), and those of `tools/note_append/localtime.rt` and
+`tools/status/remote.rt` (see "G5: note_append and status"), there is no
 `#[unconfined]` or `#[partial]` in the library: that covers the three stages, the
 read set (`readset.rt`, whose walk has its size in `proofs/Invariants.antt`), the
 cut (`answer.rt`) and the call's accessors (`call.rt`). The checker shows every

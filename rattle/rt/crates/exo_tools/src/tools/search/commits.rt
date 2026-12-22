@@ -24,7 +24,6 @@ use exo_json_rt::{ObjectBuilder, Value};
 use exo_regex_rt::Regex;
 use exo_search_rt::Needle;
 use exo_text_rt::plan::{Pattern, SearchMode, query_words};
-use exo_text_rt::rank::total_cmp;
 
 use super::plan::{AuthorArg, Scope};
 use crate::shared::err::{self, Result};
