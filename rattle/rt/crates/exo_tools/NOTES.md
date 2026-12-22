@@ -641,8 +641,10 @@ directories nobody names left behind (`_3`), another wording of the unfetched no
 file (`the_lease_...`), `behind_since` started again at every check (`a_poll_...`), a
 failure kept after an unfetched sync (`a_sync_is_recorded_...`), `refs/tags/` not tried
 for a short name (`names_and_listings_...`), the first backoff doubled (`the_waits_...`),
-the unfetched note logged every time (`the_indexer_logs_...`), and a clone not reported
-(`a_sync_clones_...`).
+the unfetched note logged every time (`the_indexer_logs_...`), a clone not reported
+(`a_sync_clones_...`), a failing repository polled (`a_failing_repository_...`), names
+that are not UTF-8 left out of the counts (`_3`), and a first server not stopped by a
+second start (`servers_of_both_builds_...`).
 
 ## Open
 
