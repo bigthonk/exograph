@@ -1,10 +1,31 @@
-#![dialect(Rust)]
+//! The `status` tool, native: index freshness, sizes and the caller's vaults. The
+//! twin's `status.rs` (the reference's `src/mcp/tools/status.rs`).
+//!
+//! `exo_cli_rt::status` gives the parts that need no index (`server`, `author`); this
+//! module gives `repos`, `totals` and `vault` from the index files.
+//!
+//! `lag_seconds` is how long a ref has been behind its remote, from the repository's
+//! remote file ([`remote`]), as the reference reads its poller's columns:
+//!
+//! | State of a ref | `indexed` | `lag_seconds` | Behind |
+//! |---|---|---|---|
+//! | configured, not indexed yet | absent | `null` | yes |
+//! | indexed, remote never checked | set | `null` | no |
+//! | indexed, the remote's head is the indexed one | set | `0` | no |
+//! | indexed, the remote's head differs | set | seconds since that was first seen, at least 1 | yes |
+//!
+//! A repository is behind when any of its refs is, and when its last clone, fetch,
+//! remote check or index pass failed: its `lag_seconds` is then at least the time since
+//! that failure was first seen. At `detailed`, an entry whose remote was checked also
+//! says what the remote was at (`remote`) and when (`checked_at`).
+//!
+//! What a repository's entries say is [`repo_entries`], total, over what [`run`]
+//! read of its state and remote files.
 
-//! The `status` tool. Not ported yet: it hands the call to the twin's
-//! `exo_tools::status` ([`super::delegate`]).
-
-use exo_json_rt::Value;
+use exo_json_rt::{ObjectBuilder, Value};
 use exo_mcp_rt::ToolError;
+
+use crate::shared::store::{self, Counts, RepoState, find_head};
 
 use super::{Call, Ctx};
 
@@ -12,9 +33,195 @@ pub mod remote;
 
 #[cfg(test)]
 mod differential;
+#[cfg(test)]
+mod answers;
 
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    super::delegate(ctx, call)
+    let who = exo_cli_rt::status::Session { role: ctx.role, caller: ctx.caller, client: ctx.client.as_deref() };
+    let base = exo_cli_rt::status::run(ctx.config, &who, call.args)?;
+    let patterns = call.strings("repo");
+    let selected = crate::shared::support::expand_repos(ctx.config, patterns.as_deref())?;
+    let named = patterns.is_some();
+    let detailed = call.detailed();
+
+    let mut ids: Vec<&str> = Vec::with_capacity(ctx.config.repos.len());
+    for repo in &ctx.config.repos {
+        ids.push(repo.id.as_str());
+    }
+    ids.sort();
+    let mut repos: Vec<Value> = Vec::new();
+    let mut behind = 0u64;
+    let mut max_lag = 0u64;
+    let now = store::now_unix();
+    for id in &ids {
+        let configured = match ctx.config.repo(id) {
+            Some(repo) => repo,
+            None => continue,
+        };
+        let is_selected = selected.iter().any(|s| s.as_str() == *id);
+        let state = store::read_state(ctx.root_dir, id);
+        let seen = remote::read(ctx.root_dir, id);
+        let facts = repo_entries(id, &configured.refs, state.as_ref(), &seen, now, detailed && is_selected);
+        if facts.behind {
+            behind = behind.saturating_add(1);
+        }
+        if facts.max_lag > max_lag {
+            max_lag = facts.max_lag;
+        }
+        if is_selected && (detailed || named || facts.behind) {
+            for entry in facts.entries {
+                repos.push(entry);
+            }
+        }
+    }
+
+    // The vault counts are of the vaults the caller may read.
+    ctx.notes.refresh(ctx.root_dir, ctx.config)?;
+    let repo_ids = ctx.repo_ids();
+    let snapshot = ctx.notes.snapshot(&repo_ids)?;
+    let gate = ctx.gate(snapshot);
+    let counts = gate.counts();
+    // Anchors whose drift is not `none`, among the notes the caller may read.
+    let mut targets = Vec::new();
+    for (_, anchor) in exo_notes_gate_rt::readset::anchors(&gate, None, None) {
+        targets.push(crate::shared::drift::Target::of_anchor(&anchor));
+    }
+    let mut engine = ctx.drift_engine();
+    let drifted = crate::shared::drift::drifted(&mut engine, &targets);
+    let vault = ObjectBuilder::new()
+        .field("notes", counts.notes)
+        .field("lines", counts.lines)
+        .field("defects", counts.defects)
+        .field("drifted", drifted)
+        .field("rejected_authors", counts.rejected_authors)
+        .field(
+            "skipped",
+            ObjectBuilder::new().field("oversize", counts.oversize).field("unreadable", counts.unreadable).build(),
+        )
+        .build();
+
+    let totals = ObjectBuilder::new()
+        .field("repos", ids.len())
+        .field("behind", behind)
+        .field("max_lag_seconds", max_lag)
+        .build();
+    finish(base, totals, Value::Array(repos), vault)
+}
+
+/// The base object with `totals`, `repos` and `vault` set.
+fn finish(base: Value, totals: Value, repos: Value, vault: Value) -> Result<Value, ToolError> {
+    let mut out = match base {
+        Value::Object(map) => map,
+        _ => return Err(ToolError::internal("status is not an object")),
+    };
+    let _old = out.insert("totals", totals);
+    let _old = out.insert("repos", repos);
+    let _old = out.insert("vault", vault);
+    Ok(Value::Object(out))
+}
+
+/// What one repository's entries say: the entries, whether it is behind, and its
+/// largest lag.
+#[derive(Drop)]
+pub struct RepoFacts {
+    pub entries: Vec<Value>,
+    pub behind: bool,
+    pub max_lag: u64,
+}
+
+/// The skipped counts of a repository's first entry.
+fn counts_json(entry: ObjectBuilder, c: &Counts) -> ObjectBuilder {
+    let mut skipped = ObjectBuilder::new()
+        .field("binary", c.skipped_binary)
+        .field("oversize", c.skipped_oversize)
+        .field("not_utf8", c.skipped_not_utf8);
+    if c.skipped_commits > 0 {
+        skipped = skipped.field("commits", c.skipped_commits);
+    }
+    entry
+        .field("blobs", c.blobs)
+        .field("text_bytes", c.text_bytes)
+        .field("symbols", c.symbols)
+        .field("commits", c.commits)
+        .field("skipped", skipped.build())
+}
+
+/// The entries of repository `id`: one per indexed head (`state`), then one per
+/// configured ref (`refs`) that is not indexed. `remote` is what its remote was last
+/// seen at, `now` the time, and `detail` whether the entries say when and what was
+/// indexed and seen (`detailed`, for a selected repository).
+pub fn repo_entries(id: &str, refs: &[String], state: Option<&RepoState>, remote: &remote::RemoteState, now: i64, detail: bool) -> RepoFacts {
+    let empty: Vec<store::Head> = Vec::new();
+    let (heads, counts) = match state {
+        Some(state) => (state.heads.as_slice(), Some(state.counts)),
+        None => (empty.as_slice(), None),
+    };
+    let failing_since = match &remote.error {
+        Some((since, _)) => Some(*since),
+        None => None,
+    };
+    let mut entries: Vec<Value> = Vec::new();
+    let mut behind = failing_since.is_some();
+    let mut max_lag = 0u64;
+    let mut position = 0usize;
+    for head in heads {
+        let seen = remote.find(head.ref_name.as_str());
+        let mut lag = remote::lag_seconds(&head.commit, seen, now);
+        if let Some(since) = failing_since {
+            // The remote could not be asked or fetched since then, so the index
+            // may be that far behind it.
+            let unknown_for = remote::seconds_since(since, now);
+            let known = match lag {
+                Some(lag) => lag,
+                None => 0,
+            };
+            lag = Some(if known > unknown_for { known } else { unknown_for });
+        }
+        if let Some(lag) = lag {
+            if lag > 0 {
+                behind = true;
+            }
+            if lag > max_lag {
+                max_lag = lag;
+            }
+        }
+        let mut entry = ObjectBuilder::new()
+            .field("repo", id)
+            .field("ref", head.ref_name.as_str())
+            .field("indexed", head.commit.to_hex())
+            .field("lag_seconds", match lag {
+                Some(lag) => Value::from(lag),
+                None => Value::Null,
+            });
+        if detail {
+            entry = entry.field("indexed_at", exo_history_rt::when::format_rfc3339(head.indexed_at));
+            if let Some(seen) = seen {
+                entry = entry
+                    .field("remote", seen.remote.to_hex())
+                    .field("checked_at", exo_history_rt::when::format_rfc3339(seen.checked_at));
+            }
+            if position == 0 {
+                if let Some(c) = &counts {
+                    entry = counts_json(entry, c);
+                }
+            }
+        }
+        entries.push(entry.build());
+        position = position.saturating_add(1);
+    }
+    for name in refs {
+        if find_head(heads, Some(name.as_str())).is_none() {
+            behind = true;
+            entries.push(
+                ObjectBuilder::new()
+                    .field("repo", id)
+                    .field("ref", name.as_str())
+                    .field("lag_seconds", Value::Null)
+                    .build(),
+            );
+        }
+    }
+    RepoFacts { entries, behind, max_lag }
 }
