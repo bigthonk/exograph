@@ -1203,3 +1203,89 @@ Not reached by a test: a call that starts over because the index moved while it 
 (the three attempts, and `detailed_page` finding another list). `exhaustive` is always
 false on a real graph, on both sides, since it takes an edge of tier 1 and the linker
 gives tiers 2 to 4.
+
+## G4b: links
+
+`links` runs natively. `src/tools/links.rt` (Rust dialect) only builds `run::Env` from
+`Ctx`; the rest is plain Rattle in `src/tools/links/`, one file per part of the twin's
+`links.rs`. `tools::delegate` keeps its `links` arm, which nothing reaches now; the PR
+that drops the twin's state removes it. What the sections above say of tool modules that
+delegate no longer covers `links`.
+
+- `request.rt`: the call read once (`Request`), with the twin's checks, order and
+  messages. The twin's set of kind names is a struct of six flags.
+- `walk.rt`: the walk (`depth` hops, breadth first), what tells two edges apart
+  (`Identity`), and the answer's order (`SortKey`, whose last keys are the `Debug` text
+  of the reference's `LinkEnd` and the anchor as written). The edges at a note or at code come from
+  `exo_notes_gate_rt::links`, one subject and one hop at a time, through the gate.
+- `repos.rt`: the edges between repositories (`exo_code_rt::derive_xedges`, kept in the
+  session's `Views` until a default head moves), and the consumer's line that states
+  one, read from its mirror.
+- `run.rt`: the order of the twin's `links::run`, the heads and the vault digest a
+  cursor is bound to, the groups, the page and the JSON.
+
+Outside the tests everything is total but what reads the disk, git or the drift engine,
+which is `#[unconfined]` and `#[partial]`: `links::run`, `run::run`,
+`run::indexed_heads`, `run::groups_by_drift`, `run::edges_json`, `walk::run`,
+`walk::vault_edges`, `repos::repository_edges`, `SourceReader::line` and
+`repos::read_file`. What an edge adds to the walk, the sorts, the groups, the digest and
+the JSON are total.
+
+Text is bytes, as the gate gives it; bytes sort as the twin's strings do. The digest
+takes a note's checksum from its location (`sha256:` and hex), since the gate shows no
+row; the digest is of the same bytes as the twin's.
+
+### Tests
+
+`src/tools/links/tests.rt` runs each call through the native dispatch (`tools::run`) and
+the twin's `Tools::run`; the answers or errors, each printed by its own JSON crate, must
+be the same text, every call of the corpus is followed to its last page on both sides,
+and the two sessions' read sets must be equal at the end. That the native tool ran is
+seen in its session, which holds the derived edges. The root has four configured
+repositories, one without a mirror, whose manifests, routes and protos name each other
+in a circle, and notes in four vaults, one closed to the caller. The notes hold anchors
+of every drift state and basis with whole, abbreviated and unknown commits, several on
+one line; relations, wiki links and pointers to lines; and two writes, one by an agent
+in `org`, whose read-sets name a note deleted since and a private one. A file's path and
+a note's title have quotes and `é`, for the `Debug` text.
+
+- **`links_of_code_answer_as_the_twin`** and **`links_of_notes_answer_as_the_twin`**.
+  Every subject (each repository, files, directories, symbols; each note by path, by
+  title and by each of its lines, an ambiguous title, a closed note, none) with 13
+  shapes of `direction`, `kind`, `depth`, `group_by`, `limit` and `verbosity`, and code
+  with 9 more that name the repository kinds. The tests assert that every kind of edge,
+  every drift state and basis, every resolver and hops 3 and 4 were among the answers.
+- **`links_answer_other_callers_as_the_twin`**. A caller who reads other vaults (and
+  not that a write in `org` read a private note), one the organisation does not know, and
+  none.
+- **`links_answer_without_an_index_as_the_twin`**. A root never synced; a mirror that
+  goes away before and after the session derived the edges; an index without its graph.
+- **`a_session_of_links_follows_the_root_as_the_twin`**. Cursors and derived edges over
+  a changed note, a changed closed note (which expires nothing) and a head that moved;
+  a cursor of another call.
+- **`links_of_a_broken_mirror_fail_as_the_twin`**. A file that states an edge gone from
+  its mirror, which fails only the page that shows its line, and a mirror that is no
+  repository: errors, where a missing one is passed over, and a bad cursor is told first.
+- **`links_refuse_as_the_twin`**. Arguments the schema would refuse, given to the tool
+  as they are, its own refusals, cut cursors, and cursors past the end.
+- **`links_at_the_caps_answer_as_the_twin`**. A note of 460 edges in pages of 200, a
+  detailed page cut to the contract's size, and a text limit at and one byte under the
+  size of a file that states an edge.
+
+The twin's unit tests of `links.rs` are ported beside them, with one of `line_at`.
+
+Planted, one at a time, and caught: the tool handed back to the twin; lines of a visited
+note passed over always; the sort without the far end's `Debug` text; the identity
+without the anchor; the call ended by a note that a later hop meets and that is not
+there; an anchor's commit left abbreviated; a path that only starts like a file's taken
+as above it; a changed byte in the vault digest; a line's `\r` kept; the derived edges
+never derived again. Two changes no test can catch, since what they skip only finds
+edges already reported: a line of a visited note expanded, and the subject's own place
+expanded again.
+
+### Open
+
+- Nothing under `src/tools/links/` has a functional contract: outside the tests it is
+  total where it does no IO, and tested against the twin.
+- That an edge keeps the checksum its note was read at when it is told from another
+  (two entries of one read-set for one note, at two checksums) is not tested.

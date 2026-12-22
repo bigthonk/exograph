@@ -1,0 +1,463 @@
+#![dialect(Rattle)]
+
+//! The `links` tool over the native crates: the checks, the heads a cursor is bound
+//! to, the page or the groups, and the JSON of the edges. The twin's `links::run`.
+//!
+//! A cursor expires when an indexed head moves, and when a note of a readable vault
+//! changes.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use exo_config_rt::Config;
+use exo_git_rt::Oid;
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_mcp_rt::ToolError;
+use exo_notes_gate_rt::{Gate, Group, Link, LinkEnd, LinkKind, LinkSubject, line_texts, link_groups, link_groups_by_drift, links};
+use exo_notes_rt::drift::DriftState;
+
+use super::repos::{SourceReader, repository_edges};
+use super::request::{GroupBy, Request, Subject};
+use super::walk::{self, Edge, Found, RepoEdges, RepoLink, kind_name};
+use crate::call::Call;
+use crate::cursor::HeadKey;
+use crate::shared::cursor::{CursorScope, Position, head_key};
+use crate::shared::drift::{DriftCache, DriftEngine, drift_json};
+use crate::shared::err::{self, Result, internal, not_found, not_indexed, text};
+use crate::shared::noteline::author_kind_name;
+use crate::shared::notes::NotesState;
+use crate::shared::out;
+use crate::shared::store::{Views, read_state};
+use crate::shared::support;
+
+/// What a call runs with: the parts of the session's context it reads.
+#[derive(Drop)]
+pub struct Env<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a Config,
+    pub views: &'a mut Views,
+    pub notes: &'a mut NotesState,
+    pub drift: &'a mut DriftCache,
+    /// The vaults the caller may read, as text, sorted.
+    pub readable: Vec<String>,
+    /// The caller's reach; `None` reaches nothing.
+    pub reach: Option<exo_access_rt::Reach>,
+    /// The configured repository ids.
+    pub repo_ids: Vec<&'a str>,
+}
+
+#[unconfined]
+#[partial]
+pub fn run(env: &mut Env<'_>, call: &Call<'_>) -> core::result::Result<Value, ToolError> {
+    let request = Request::read(call)?;
+    match &request.subject {
+        Subject::Code { repo, .. } => {
+            if env.config.repo(repo.as_str()).is_none() {
+                return Err(not_found(format!("no such repository: {repo}").as_str()));
+            }
+        }
+        Subject::Note { .. } => {}
+    }
+    env.notes.refresh(env.root_dir, env.config)?;
+    let snapshot = env.notes.snapshot(env.repo_ids.as_slice())?;
+    let gate = match &env.reach {
+        Some(reach) => Gate::new(snapshot, reach),
+        None => Gate::refused(snapshot),
+    };
+
+    let mut heads = indexed_heads(env.root_dir, env.config);
+    let between_repositories = match &request.subject {
+        Subject::Code { repo, .. } => {
+            if request.kinds.any_repo() && !has_default(heads.as_slice(), repo.as_str()) {
+                return Err(not_indexed(
+                    format!(
+                        "repository {repo} has no indexed head yet, so its package, schema and route edges are not known; ask for kind anchor and evidence to get the links the vault holds"
+                    )
+                    .as_str(),
+                ));
+            }
+            request.kinds.any_repo()
+        }
+        Subject::Note { .. } => {
+            // `not_found`, `ambiguous` and `not_indexed` for the note and its line,
+            // whatever kinds and direction were asked for.
+            let subject: LinkSubject = walk::Node::of_subject(&request.subject).vault_subject();
+            match links(&gate, &subject, false, false, false) {
+                Ok(_) => {}
+                Err(e) => return Err(err::notes(&e)),
+            }
+            false
+        }
+    };
+    match vault_digest(&gate) {
+        Some(digest) => heads.push(head_key("", "vault", &digest)),
+        None => {}
+    }
+    let scope = CursorScope::new(call.tool, call.args, heads.as_slice());
+    let start = match call.cursor() {
+        Some(text) => match usize::try_from(scope.decode(text)?.offset) {
+            Ok(offset) => offset,
+            Err(_) => usize::MAX,
+        },
+        None => 0,
+    };
+    let limit = call.limit();
+
+    let repos = if between_repositories {
+        repository_edges(env.root_dir, env.config, &mut *env.views)?
+    } else {
+        RepoEdges { edges: Vec::new(), derived: BTreeMap::new() }
+    };
+    let found = {
+        let mut engine = DriftEngine::new(env.root_dir, env.config, &mut *env.views, &mut *env.drift);
+        walk::run(&gate, &request, &mut engine, &repos)?
+    };
+    let result = match request.group_by {
+        Some(by) => {
+            let groups = match by {
+                GroupBy::Repo => groups_by_repo(found.as_slice()),
+                GroupBy::Drift => {
+                    let mut engine = DriftEngine::new(env.root_dir, env.config, &mut *env.views, &mut *env.drift);
+                    groups_by_drift(found, &mut engine)
+                }
+                GroupBy::Kind => groups_of(&gate, found, by)?,
+                GroupBy::Tier => groups_of(&gate, found, by)?,
+                GroupBy::Author => groups_of(&gate, found, by)?,
+            };
+            let (page, more) = support::page(groups, start, limit);
+            paged(&scope, start, page.len(), more).field("groups", groups_json(page.as_slice()))
+        }
+        None => {
+            let (page, more) = support::page(found, start, limit);
+            let head = paged(&scope, start, page.len(), more);
+            head.field("edges", Value::Array(edges_json(env, &gate, page.as_slice(), call.detailed())?))
+        }
+    };
+    Ok(result.field("vaults", out::strings(env.readable.as_slice())).build())
+}
+
+/// The start of an answer: whether more follows the `shown` items from `start`, and the
+/// cursor of what does.
+fn paged(scope: &CursorScope, start: usize, shown: usize, more: bool) -> ObjectBuilder {
+    let result = ObjectBuilder::new().field("more", more);
+    if more {
+        result.field("cursor", scope.encode(&Position::at(start.saturating_add(shown) as u64)))
+    } else {
+        result
+    }
+}
+
+// ---------------------------------------------------------------------------
+// What a cursor is bound to
+// ---------------------------------------------------------------------------
+
+/// Every indexed head of every repository, then under an empty ref name its default
+/// one: what the reference calls the head its edges were derived from.
+#[unconfined]
+#[partial]
+fn indexed_heads(root_dir: &Path, config: &Config) -> Vec<HeadKey> {
+    let mut heads: Vec<HeadKey> = Vec::new();
+    for repo in config.repos.iter() {
+        match read_state(root_dir, repo.id.as_str()) {
+            Some(state) => {
+                for head in state.heads.iter() {
+                    heads.push(head_key(repo.id.as_str(), head.ref_name.as_str(), &head.commit));
+                }
+                match state.heads.first() {
+                    Some(first) => heads.push(head_key(repo.id.as_str(), "", &first.commit)),
+                    None => {}
+                }
+            }
+            None => {}
+        }
+    }
+    heads
+}
+
+/// Whether the repository has an indexed default head.
+fn has_default(heads: &[HeadKey], repo: &str) -> bool {
+    for head in heads.iter() {
+        if head.repo.as_str() == repo && head.ref_name.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
+/// The 32 bytes of a checksum as the gate writes it: `sha256:` and hex digits.
+fn checksum_bytes(checksum: &[u8]) -> Vec<u8> {
+    let digits: &[u8] = match checksum.get(7..) {
+        Some(digits) => digits,
+        None => &[],
+    };
+    match Oid::from_hex_bytes(digits) {
+        Some(sum) => sum.as_bytes().to_vec(),
+        None => Vec::new(),
+    }
+}
+
+/// A digest of every note the caller may read, by vault, path and checksum, as a head
+/// that moves when any of them changes.
+fn vault_digest(gate: &Gate) -> Option<Oid> {
+    let mut rows: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = Vec::new();
+    for vault in gate.vaults().into_iter() {
+        for note in gate.notes(vault).into_iter() {
+            match gate.loc(note) {
+                Some(loc) => rows.push((loc.vault().to_vec(), loc.note().to_vec(), checksum_bytes(loc.checksum()))),
+                None => {}
+            }
+        }
+    }
+    rows.sort_by(|a, b| a.cmp(b));
+    let mut text: Vec<u8> = Vec::new();
+    for (vault, path, checksum) in rows.iter() {
+        text.extend_from_slice(vault.as_slice());
+        text.push(0);
+        text.extend_from_slice(path.as_slice());
+        text.push(0);
+        text.extend_from_slice(checksum.as_slice());
+        text.push(b'\n');
+    }
+    Oid::from_bytes(&exo_hash_rt::sha256(text.as_slice()))
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+// ---------------------------------------------------------------------------
+
+type Counted = (Vec<u8>, u64);
+
+fn add(counts: &mut BTreeMap<Vec<u8>, u64>, key: Vec<u8>, count: u64) {
+    let total = match counts.get(&key) {
+        Some(known) => known.saturating_add(count),
+        None => count,
+    };
+    let _old = counts.insert(key, total);
+}
+
+/// The groups in contract order: count descending, then key ascending.
+fn in_order(counts: BTreeMap<Vec<u8>, u64>) -> Vec<Counted> {
+    let mut out: Vec<Counted> = Vec::with_capacity(counts.len());
+    for (key, count) in counts.into_iter() {
+        out.push((key, count));
+    }
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
+}
+
+fn groups_by_repo(found: &[Found]) -> Vec<Counted> {
+    let mut counts: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+    for f in found.iter() {
+        add(&mut counts, f.far_repo.clone(), 1);
+    }
+    in_order(counts)
+}
+
+/// Group counts from the vault's grouping and the keys of the repository edges.
+fn merge_groups(groups: Vec<Group>, keys: Vec<Vec<u8>>) -> Vec<Counted> {
+    let mut counts: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+    for group in groups.into_iter() {
+        add(&mut counts, group.key, group.count);
+    }
+    for key in keys.into_iter() {
+        add(&mut counts, key, 1);
+    }
+    in_order(counts)
+}
+
+/// Only an anchor has a drift; every other edge counts under the empty key.
+#[unconfined]
+#[partial]
+fn groups_by_drift(found: Vec<Found>, engine: &mut DriftEngine<'_>) -> Vec<Counted> {
+    let mut vault: Vec<Link> = Vec::with_capacity(found.len());
+    let mut states: Vec<Option<DriftState>> = Vec::with_capacity(found.len());
+    let mut repo_keys: Vec<Vec<u8>> = Vec::new();
+    for f in found.into_iter() {
+        match f.edge {
+            Edge::Vault(link) => {
+                states.push(match (link.kind, &link.anchor) {
+                    (LinkKind::Anchor, Some(anchor)) => Some(engine.of(anchor).state),
+                    _ => None,
+                });
+                vault.push(link);
+            }
+            Edge::Repo(_) => repo_keys.push(Vec::new()),
+        }
+    }
+    merge_groups(link_groups_by_drift(vault.as_slice(), states.as_slice()), repo_keys)
+}
+
+/// Groups by `kind`, `tier` or `author`: a repository edge has a kind and a tier, and
+/// no author.
+fn groups_of(gate: &Gate, found: Vec<Found>, by: GroupBy) -> Result<Vec<Counted>> {
+    let mut vault: Vec<Link> = Vec::with_capacity(found.len());
+    let mut repo_keys: Vec<Vec<u8>> = Vec::new();
+    for f in found.into_iter() {
+        match f.edge {
+            Edge::Vault(link) => vault.push(link),
+            Edge::Repo(link) => repo_keys.push(match by {
+                GroupBy::Kind => link.kind.as_bytes().to_vec(),
+                GroupBy::Tier => format!("{}", link.tier).into_bytes(),
+                _ => Vec::new(),
+            }),
+        }
+    }
+    let name: &[u8] = match by {
+        GroupBy::Kind => b"kind",
+        GroupBy::Tier => b"tier",
+        GroupBy::Author => b"author",
+        GroupBy::Repo => b"repo",
+        GroupBy::Drift => b"drift",
+    };
+    match link_groups(gate, vault.as_slice(), name) {
+        Ok(groups) => Ok(merge_groups(groups, repo_keys)),
+        Err(e) => Err(err::notes(&e)),
+    }
+}
+
+fn groups_json(groups: &[Counted]) -> Value {
+    let mut list: Vec<Value> = Vec::with_capacity(groups.len());
+    for (key, count) in groups.iter() {
+        list.push(ObjectBuilder::new().field("key", text(key.as_slice())).field("count", *count).build());
+    }
+    Value::Array(list)
+}
+
+// ---------------------------------------------------------------------------
+// Edges
+// ---------------------------------------------------------------------------
+
+/// The edges of a page. The text of the line that states an edge is read now, for the
+/// edges of this page only: a vault edge's from the note it starts at, a repository
+/// edge's from the consumer's mirror.
+#[unconfined]
+#[partial]
+fn edges_json(env: &mut Env<'_>, gate: &Gate, page: &[Found], detailed: bool) -> Result<Vec<Value>> {
+    // Vault edges first, while the drift engine holds the session's views.
+    let mut shown: Vec<Value> = Vec::with_capacity(page.len());
+    {
+        let mut engine = DriftEngine::new(env.root_dir, env.config, &mut *env.views, &mut *env.drift);
+        for f in page.iter() {
+            match &f.edge {
+                Edge::Vault(link) => {
+                    let line = if detailed { line_text(gate, link) } else { None };
+                    let drift = match (link.kind, &link.anchor) {
+                        (LinkKind::Anchor, Some(anchor)) => {
+                            let drift = engine.of(anchor);
+                            Some(drift_json(anchor, &drift))
+                        }
+                        _ => None,
+                    };
+                    shown.push(link_json(link, line, drift));
+                }
+                Edge::Repo(_) => {}
+            }
+        }
+    }
+    let mut shown = shown.into_iter();
+    let mut reader = SourceReader::new();
+    let mut edges: Vec<Value> = Vec::with_capacity(page.len());
+    for f in page.iter() {
+        match &f.edge {
+            Edge::Vault(_) => match shown.next() {
+                Some(value) => edges.push(value),
+                None => return Err(internal("a vault edge was not shown")),
+            },
+            Edge::Repo(link) => {
+                let line = match (&link.source, detailed) {
+                    (Some(source), true) => reader.line(env.root_dir, env.config, &mut *env.views, source)?,
+                    _ => None,
+                };
+                edges.push(repo_link_json(link, line));
+            }
+        }
+    }
+    Ok(edges)
+}
+
+/// The text of the note line a vault edge starts at.
+fn line_text(gate: &Gate, link: &Link) -> Option<String> {
+    let texts = line_texts(gate, std::array::from_ref(&link.from).as_slice());
+    match texts.first() {
+        Some(Some(line)) => Some(text(line.as_slice())),
+        _ => None,
+    }
+}
+
+fn end_json(end: &LinkEnd) -> Value {
+    match end {
+        LinkEnd::Note(loc) => out::note_loc(loc),
+        LinkEnd::Repo(repo) => ObjectBuilder::new().field("repo", text(repo.as_slice())).build(),
+        LinkEnd::Commit { repo, commit } => ObjectBuilder::new()
+            .field("repo", text(repo.as_slice()))
+            .field("commit", text(commit.as_slice()))
+            .build(),
+        LinkEnd::Code(c) => {
+            let mut o = ObjectBuilder::new()
+                .field("repo", text(c.repo.as_slice()))
+                .field("path", text(c.path.as_slice()))
+                .field("commit", text(c.commit.as_slice()));
+            match c.lines {
+                Some(lines) => o = o.field("lines", out::lines(lines)),
+                None => {}
+            }
+            match &c.symbol {
+                Some(symbol) => o = o.field("symbol", text(symbol.as_slice())),
+                None => {}
+            }
+            o.build()
+        }
+    }
+}
+
+/// A repository edge as the reference serialises its `Link`: with a `label` and, at
+/// `detailed`, the consumer's line.
+fn repo_link_json(link: &RepoLink, line: Option<String>) -> Value {
+    let label = ObjectBuilder::new()
+        .field("provenance", "extracted")
+        .field("resolver", link.resolver)
+        .field("tier", link.tier as u64)
+        .build();
+    let o = ObjectBuilder::new()
+        .field("kind", link.kind)
+        .field("from", end_json(&link.from))
+        .field("to", end_json(&link.to))
+        .field("depth", link.depth)
+        .field("name", link.name.as_str())
+        .field("label", label);
+    match line {
+        Some(line) => o.field("text", line).build(),
+        None => o.build(),
+    }
+}
+
+fn link_json(link: &Link, line: Option<String>, drift: Option<Value>) -> Value {
+    let mut o = ObjectBuilder::new()
+        .field("kind", kind_name(link.kind))
+        .field("from", out::note_loc(&link.from))
+        .field("to", end_json(&link.to))
+        .field("depth", link.depth);
+    match &link.name {
+        Some(name) => o = o.field("name", text(name.as_slice())),
+        None => {}
+    }
+    match drift {
+        Some(drift) => o = o.field("drift", drift),
+        None => {}
+    }
+    match &link.by {
+        Some(by) => {
+            let who = ObjectBuilder::new()
+                .field("actor", text(by.actor.as_slice()))
+                .field("kind", author_kind_name(by.kind))
+                .build();
+            o = o.field("by", who);
+        }
+        None => {}
+    }
+    match line {
+        Some(line) => o = o.field("text", line),
+        None => {}
+    }
+    o.build()
+}

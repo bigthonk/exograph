@@ -1,0 +1,256 @@
+#![dialect(Rattle)]
+
+//! A `links` call read once: its subject, directions, kinds, depth and grouping. The
+//! twin's `Request::read`, with its checks in its order and its messages.
+
+use exo_access_rt::VaultId;
+use exo_mcp_rt::ToolError;
+
+use crate::call::Call;
+use crate::shared::err::{Result, invalid};
+
+/// The kinds of edges between repositories, in the reference's order of kinds.
+pub const REPO_KINDS: [&str; 3] = ["package", "schema", "route"];
+
+#[derive(Clone, Drop)]
+pub enum Subject {
+    Code { repo: String, path: Option<String>, symbol: Option<String> },
+    Note { vault: Option<String>, note: String, line_id: Option<String> },
+}
+
+/// The kinds reported and followed.
+#[derive(Clone, Copy, Drop)]
+pub struct Kinds {
+    pub package: bool,
+    pub schema: bool,
+    pub route: bool,
+    pub anchor: bool,
+    pub relation: bool,
+    pub evidence: bool,
+}
+
+impl Kinds {
+    pub fn all() -> Kinds {
+        Kinds { package: true, schema: true, route: true, anchor: true, relation: true, evidence: true }
+    }
+
+    /// The kinds a list names; a name that is no kind is passed over.
+    pub fn named(list: &[String]) -> Kinds {
+        let mut kinds =
+            Kinds { package: false, schema: false, route: false, anchor: false, relation: false, evidence: false };
+        for name in list.iter() {
+            let name = name.as_str();
+            if name == "package" {
+                kinds.package = true;
+            } else if name == "schema" {
+                kinds.schema = true;
+            } else if name == "route" {
+                kinds.route = true;
+            } else if name == "anchor" {
+                kinds.anchor = true;
+            } else if name == "relation" {
+                kinds.relation = true;
+            } else if name == "evidence" {
+                kinds.evidence = true;
+            }
+        }
+        kinds
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        if name == "package" {
+            self.package
+        } else if name == "schema" {
+            self.schema
+        } else if name == "route" {
+            self.route
+        } else if name == "anchor" {
+            self.anchor
+        } else if name == "relation" {
+            self.relation
+        } else if name == "evidence" {
+            self.evidence
+        } else {
+            false
+        }
+    }
+
+    /// Whether an edge between repositories is wanted.
+    pub fn any_repo(&self) -> bool {
+        self.package || self.schema || self.route
+    }
+
+    /// Whether an edge of the vault tables is wanted.
+    pub fn any_vault(&self) -> bool {
+        self.anchor || self.relation || self.evidence
+    }
+
+    /// The same kinds without those between repositories.
+    fn without_repo(self) -> Kinds {
+        Kinds {
+            package: false,
+            schema: false,
+            route: false,
+            anchor: self.anchor,
+            relation: self.relation,
+            evidence: self.evidence,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Drop)]
+pub enum GroupBy {
+    Repo,
+    Kind,
+    Tier,
+    Drift,
+    Author,
+}
+
+#[derive(Clone, Drop)]
+pub struct Request {
+    pub subject: Subject,
+    pub outgoing: bool,
+    pub incoming: bool,
+    pub kinds: Kinds,
+    pub depth: u32,
+    pub group_by: Option<GroupBy>,
+}
+
+fn copied(text: Option<&str>) -> Option<String> {
+    match text {
+        Some(text) => Some(String::from(text)),
+        None => None,
+    }
+}
+
+/// `src/` and `/src` name the directory `src`; `/` is the repository.
+fn directory(path: Option<&str>) -> Option<String> {
+    let trimmed = path?.trim_matches('/');
+    if trimmed.is_empty() { None } else { Some(String::from(trimmed)) }
+}
+
+/// A vault id that is not one, as the twin's `err::access` words it.
+fn bad_vault(error: &exo_access_rt::Error) -> ToolError {
+    match error {
+        exo_access_rt::Error::InvalidArgument { field, message } => invalid(field.as_str(), message.as_str()),
+        other => ToolError::new(other.code(), other.message().as_str()),
+    }
+}
+
+/// Why no walk from this subject can meet an edge between repositories, when none can.
+fn no_repo_edges(subject: &Subject) -> Option<&'static str> {
+    match subject {
+        Subject::Note { .. } => Some(
+            "run between repositories, and the subject is a note: give repo, or ask for kind anchor, relation and evidence",
+        ),
+        Subject::Code { symbol, .. } => match symbol {
+            Some(_) => {
+                Some("are recorded for files, not symbols: leave symbol out, or ask for kind anchor and evidence")
+            }
+            None => None,
+        },
+    }
+}
+
+fn subject_of(call: &Call<'_>) -> Result<Subject> {
+    match (call.str("repo"), call.str("note")) {
+        (Some(repo), _) => Ok(Subject::Code {
+            repo: String::from(repo),
+            path: directory(call.str("path")),
+            symbol: copied(call.str("symbol")),
+        }),
+        (None, Some(note)) => {
+            let vault = match call.str("vault") {
+                Some(text) => match VaultId::parse(text) {
+                    Ok(id) => Some(id.text()),
+                    Err(e) => return Err(bad_vault(&e)),
+                },
+                None => None,
+            };
+            Ok(Subject::Note { vault, note: String::from(note), line_id: copied(call.str("line_id")) })
+        }
+        // The rules refuse this before a tool runs.
+        (None, None) => Err(invalid("repo|note", "give exactly one subject: repo, or note")),
+    }
+}
+
+/// The kinds asked for. Where no walk from the subject can meet a repository edge
+/// (`no_repo` says why), leaving `kind` out means the kinds the subject can have, and
+/// naming one of the others is a mistake to point out, not an empty list to return.
+fn kinds_of(call: &Call<'_>, no_repo: Option<&str>) -> Result<Kinds> {
+    let (kinds, named) = match call.strings("kind") {
+        Some(list) => (Kinds::named(list.as_slice()), true),
+        None => (Kinds::all(), false),
+    };
+    let why = match no_repo {
+        Some(why) => why,
+        None => return Ok(kinds),
+    };
+    if named {
+        for kind in REPO_KINDS {
+            if kinds.has(kind) {
+                let mut message = String::from(kind);
+                message.push_str(" edges ");
+                message.push_str(why);
+                return Err(invalid("kind", message.as_str()));
+            }
+        }
+    }
+    Ok(kinds.without_repo())
+}
+
+fn group_of(call: &Call<'_>) -> Result<Option<GroupBy>> {
+    let name = match call.str("group_by") {
+        Some(name) => name,
+        None => return Ok(None),
+    };
+    if name == "repo" {
+        Ok(Some(GroupBy::Repo))
+    } else if name == "kind" {
+        Ok(Some(GroupBy::Kind))
+    } else if name == "tier" {
+        Ok(Some(GroupBy::Tier))
+    } else if name == "drift" {
+        Ok(Some(GroupBy::Drift))
+    } else if name == "author" {
+        Ok(Some(GroupBy::Author))
+    } else {
+        // The schema refuses this before a tool runs.
+        let message = format!("links are grouped by kind, repo, tier, drift or author, not by {:?}", name);
+        Err(invalid("group_by", message.as_str()))
+    }
+}
+
+impl Request {
+    pub fn read(call: &Call<'_>) -> Result<Request> {
+        let subject = subject_of(call)?;
+        let (outgoing, incoming) = match call.str("direction") {
+            Some(direction) => {
+                if direction == "out" {
+                    (true, false)
+                } else if direction == "in" {
+                    (false, true)
+                } else {
+                    (true, true)
+                }
+            }
+            None => (true, true),
+        };
+        let kinds = kinds_of(call, no_repo_edges(&subject))?;
+        let group_by = group_of(call)?;
+        let depth = match call.u32("depth") {
+            Some(depth) => {
+                if depth < 1 {
+                    1
+                } else if depth > 5 {
+                    5
+                } else {
+                    depth
+                }
+            }
+            None => 1,
+        };
+        Ok(Request { subject, outgoing, incoming, kinds, depth, group_by })
+    }
+}
