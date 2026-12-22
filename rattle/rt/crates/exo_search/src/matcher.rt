@@ -8,12 +8,12 @@
 //! lines of such match starts, `line_pass` and `required_pass` lines in which the
 //! program accepts a match, and `match_text` merges them into rising lines that some
 //! pass reported; each says so in its contract. For a literal term, and a regular
-//! expression that `line_pass` runs (its `required` list is empty) with ASCII word
-//! assertions, the passes are also complete: every line it hits is reported
-//! (`complete`). Compiling is total too: a refused pattern is printed with the
-//! engine's total `Error::text`, the text its `Display` writes. The query is read by
-//! `query::expressions`, a literal is searched for by `Needle`, and lines are found by
-//! `lines::next_line` and `lines::needle_pass`.
+//! expression with ASCII word assertions that `whole_pass` or `line_pass` runs (every
+//! one but those `required_pass` runs), the passes are also complete: every line it
+//! hits is reported (`complete`). Compiling is total too: a refused pattern is printed
+//! with the engine's total `Error::text`, the text its `Display` writes. The query is
+//! read by `query::expressions`, a literal is searched for by `Needle`, and lines are
+//! found by `lines::next_line` and `lines::needle_pass`.
 
 use exo_regex_rt::{Config, Hir, Regex, Scratch, case_fold_partners, escape, lower_with};
 use exo_text_rt::plan::{Pattern, SearchMode};
@@ -438,7 +438,7 @@ impl Matcher {
     }
 
     /// Whether `term` matches `line`: the needle when the expression is a literal,
-    /// otherwise `exo_regex_rt`'s `is_match_with`, which has no contract to carry. Only
+    /// otherwise `exo_regex_rt`'s `is_match_with`, whose contracts are not carried: only
     /// `terms_matching` uses it, whose contract is a bound. The owed tests hold
     /// `terms_matching` against `is_match` on the same line.
     fn term_matches(term: &Term, scratch: &mut Scratch, line: &str) -> bool {
@@ -541,11 +541,13 @@ impl Matcher {
     ///
     /// `complete`: no hit is dropped. Every position some term hits (`specs.TermHit`:
     /// for a literal, where its needle occurs, or a line start whose line holds it; for
-    /// a regular expression that `line_pass` runs (its `required` list is empty) with
-    /// ASCII word assertions, a line start whose line its pattern matches in) has its
-    /// line among the merged lines (`specs.Covers`). `none`: `None` only when some term
-    /// hits nowhere. The other regular expressions have no `TermHit` yet (NOTES, open
-    /// goals), so `none` constrains only queries made of the terms above.
+    /// a regular expression with ASCII word assertions, where a match of its pattern
+    /// starts if `whole_pass` runs it, or a line start whose line its pattern matches in
+    /// if `line_pass` does) has its line among the merged lines (`specs.Covers`).
+    /// `none`: `None` only when some term hits nowhere. The other regular expressions
+    /// (those `required_pass` runs, and those with Unicode word assertions) have no
+    /// `TermHit` yet (NOTES, open goals), so `none` constrains only queries made of the
+    /// terms above.
     pub fn match_text(&self, text: &str) -> Option<TextMatch>
         ensures some {
             (matched : _) → result ≡ Some matched
@@ -777,14 +779,23 @@ impl Matcher {
     /// (the 1-based line that holds byte `p`, capped at `u32::MAX`) for some `p` where a
     /// match of the term's compiled program starts: a character boundary of the text
     /// from which that program accepts the text up to some `e` (`specs.StartsMatch`,
-    /// from `find_at_with`'s `boundaries` and `accepts` contracts). Not proved: that
-    /// every line holding a match is reported (`find_at_with` is not proved leftmost).
+    /// from `find_at_with`'s `boundaries` and `accepts` contracts).
+    ///
+    /// `complete`: for a pattern with ASCII word assertions, every character boundary
+    /// where a match of its pattern starts (`specs.WholeHit`) has its line among the
+    /// pairs added. A search from `at` returns the leftmost match from there
+    /// (`find_at_with`'s `leftmost`), any later match start before that line's end is on
+    /// the line just reported, and a search that returns `None` leaves no match from `at`
+    /// on (`complete`).
     fn whole_pass(term: &Term, scratch: &mut Scratch, text: &str, bit: u32, found: &mut Vec<(u32, u32)>)
         ensures grows { length found.old ≤ length found.new }
         ensures keeps { take (length found.old) found.new ≡ found.old }
         ensures lines {
             specs.FoundFrom (λ p. specs.StartsMatch term.now.regex.program text.now p) text.now bit
               (length found.old) found.new
+        }
+        ensures complete {
+            specs.AllFound (λ p. specs.WholeHit term.now.regex text.now p) text.now bit (length found.old) found.new
         }
     {
         let bytes = text.as_bytes();
