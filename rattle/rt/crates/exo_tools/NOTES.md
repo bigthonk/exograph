@@ -347,7 +347,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 85 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 94 tests.
 
 Unit tests (`src/tests.rt`):
 
