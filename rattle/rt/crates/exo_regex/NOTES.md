@@ -44,7 +44,7 @@ they call the twin.
 | `src/tables.rt` | plain | the twin's Unicode tables and regex-syntax's `PERL_WORD`, constant data |
 | `src/show.rt` | plain | `Debug` for `Hir`, `Look` and the syntax tree's node types, written out as the derives would |
 | `src/equal.rt` | plain, contracts | `PartialEq` and `Eq` for `Hir`, `Lowered` and the syntax tree's node types: `same_hir`, `same_ast` and their parts, each ensuring its spec |
-| `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, and `differential.rt` |
+| `src/tests.rt`, `src/tests/*.rt` | Rust | the twin's tests, `differential.rt` and `words.rt` |
 | `specs/Lib.antt` | | `unmarked`, `AllIn`, `Fits`, `Fitted` (the matcher); `ContextOk`, `LookHolds`, `InClass`, `MovesBy`, `Reaches`, `Accepts`, `ThreadsReach`, `AddsReached` (what a program accepts); `HirMatches`, `InTurn`, `OneOf`, `Times`, `PatternMatches` (what a pattern means); `hir_size`, `Step`, `Closed`, `Compiled` (the compiler); `RunsIn`, `Confined`, `TablesOk`, `Frag`, `Frag2`, `forks`, `Means`, `InTurnL`, `OneOfL`, `RepeatMeans`, `Copies`, `CopiesBetween`, `CharInst`, `ClassInst`, `LookInst`, `MatchInst`, `ReadsBack`, `AsciiOk`, `CompiledFrom` (the compiled code against the pattern); `TablesHave`, `Covers`, `Covers2`, `AsciiFull`, `AsciiFullTo` (the pattern against the compiled code); `SortedRanges`, `ClassesSorted` (sorted classes); `matches_left` (`find_iter`); `ast_size`, `bracketed_size`, `ClassesBelow` (the lowering); `Moved`, `Advances`, `left` (the parser); `lead_width`, `AllBoundaries` (boundaries); `hir_eq`, `hirs_eq`, `lowered_eq`, `ast_eq`, `bracketed_eq`, `node_eq`, `item_eq` and their leaves (`==` on the trees); `Marked`, `Listed`, `FirstBytesOk`, `AnchoredOk`, `AsciiWords`, `AsciiLooks`, `Searchable`, `LiveIn`, `DeadFrom`, `NoneBefore`, `NoneFrom`, `Covered`, `Stepped`, `Moving` (the search's completeness); `HeldIn`, `Held`, `Ascending`, `ClosedFrom`, `bound`, `Leftmost` (the leftmost start) |
 | `specs/Words.antt` | | the word characters with Unicode on: `perl_word` (regex-syntax's table), `unicode_word`, and the checks that the code's table is it and is sorted |
 | `proofs/Invariants.antt` | | every loop invariant and measure, and the recursion's sizes |
@@ -591,7 +591,9 @@ Changes from the twin's code, none of them visible from outside:
    (`[0-9A-Za-z_]`) with Unicode off, and no at an end of the text. So `LookHolds` has
    one answer for each assertion and context, and `look_holds` gives it (`holds` and
    `complete`): `\b` and `\B` never both hold, which follows but is not stated as a
-   lemma. `unicode::perl_word`, the class `\w`, ensures `exact`: its ranges are `specs.perl_word`. The parts:
+   lemma. `unicode::perl_word`, the class `\w`, ensures `exact`: its ranges are
+   `specs.perl_word`. That `\w` holds what `is_word` accepts follows too, and is tested.
+   The parts:
    - **The table.** The code keeps it as two arrays of numbers, `PERL_WORD_LO` and
      `PERL_WORD_HI`, whose values the specs can name; `code-is-perl-word` checks by
      computation that they are `specs.perl_word`, and `perl-word-sorted` that its
@@ -921,7 +923,7 @@ Counted with `wc -l`, comments included.
 | | lines |
 |---|---|
 | plain Rattle: `parse` 1,576, `tables` 1,379 (generated), `compile` 878, `equal` 727, `vm` 630, `hir` 597, `lib` 523, `error` 435, `ast` 391, `class` 348, `unicode` 245, `show` 146, `utf8` 117, `ranges` 113, `word` 72, `raise` 31 | 8,208 |
-| dialect code: the tests, the twin's 3,535 (1,723 generated, 296 added), `differential.rt` 824 and `words.rt` 81 | 4,440 |
+| dialect code: the tests, the twin's 3,535 (1,723 generated, 296 added), `differential.rt` 824 and `words.rt` 82 | 4,441 |
 | specs (`specs/Lib.antt` 1,072, `specs/Words.antt` 231, mostly the table) | 1,303 |
 | proofs (`proofs/Checker.antt` 928, `proofs/Searched.antt` 816, `proofs/Impls/Equal.antt` 725, `proofs/Fragments.antt` 666, `proofs/Lib.antt` 650, `proofs/Invariants.antt` 619, `proofs/Covers.antt` 508, `proofs/First.antt` 426, `proofs/Words.antt` 315, `proofs/Complete.antt` 313, `proofs/Match.antt` 231, `proofs/Sorted.antt` 206, `proofs/Compile.antt` 164, `proofs/Order.antt` 163, `proofs/Search.antt` 152, `proofs/Utf8.antt` 132, `proofs/Pattern.antt` 61, `proofs/Classes.antt` 44, `proofs/Work.antt` 38, `proofs/Same.antt` 30, `proofs/Impls.antt` 20) | 7,207 |
 

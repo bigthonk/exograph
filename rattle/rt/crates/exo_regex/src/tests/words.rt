@@ -48,6 +48,7 @@ fn the_class_holds_exactly_the_word_characters() {
         assert_eq!(class.contains(c), crate::is_word(c), "\\w {:#x}", c as u32);
     }
     for pattern in [r"\w", r"\W", r"[\w]", r"[^\w]", r"[\w--\d]", r"(?i)\w", r"(?-u:\w)", r"\b", r"\B"] {
+        assert!(crate::lower(pattern).is_ok(), "{pattern:?}");
         let a = format!("{:?}", crate::lower(pattern));
         let b = format!("{:?}", exo_regex::lower(pattern));
         assert_eq!(a, b, "lower {pattern:?}");
@@ -70,7 +71,7 @@ fn word_boundaries_beyond_ascii_agree_with_the_twin() {
     for pattern in patterns {
         let ours = Regex::new(pattern);
         let twin = exo_regex::Regex::new(pattern);
-        assert_eq!(ours.is_ok(), twin.is_ok(), "{pattern:?}");
+        assert!(ours.is_ok() && twin.is_ok(), "{pattern:?}");
         let (Ok(ours), Ok(twin)) = (ours, twin) else { continue };
         for text in texts {
             let theirs: Vec<(usize, usize)> = twin.find_iter(text).map(|m| (m.start(), m.end())).collect();
