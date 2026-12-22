@@ -3,47 +3,12 @@
 
 use exo_notes_rt::strings::bytes_eq;
 
-use crate::gate::{NoteLoc, hex_digit, put_bytes};
+use crate::gate::{NoteLoc, put_bytes};
 
-/// Rust's `Debug` for a `str`, for the names the queries' messages quote. Bytes from
-/// 0x80 up are copied through; Rust also escapes the non-printing characters among
-/// them (NOTES.md).
+/// Rust's `Debug` for a `str`, for the names the queries' messages quote.
 pub(crate) fn push_debug(out: &mut Vec<u8>, s: &[u8]) {
-    out.push(b'"');
-    let mut i = 0usize;
-    while i < s.len() {
-        let b = s[i];
-        if b == b'"' || b == b'\\' {
-            out.push(b'\\');
-            out.push(b);
-        } else if b == b'\t' {
-            out.push(b'\\');
-            out.push(b't');
-        } else if b == b'\n' {
-            out.push(b'\\');
-            out.push(b'n');
-        } else if b == b'\r' {
-            out.push(b'\\');
-            out.push(b'r');
-        } else if b == 0 {
-            out.push(b'\\');
-            out.push(b'0');
-        } else if b < 32 || b == 127 {
-            // Rust's `Debug` writes these as `\u{..}`, with no leading zero.
-            out.push(b'\\');
-            out.push(b'u');
-            out.push(b'{');
-            if b >= 16 {
-                out.push(hex_digit(b / 16));
-            }
-            out.push(hex_digit(b % 16));
-            out.push(b'}');
-        } else {
-            out.push(b);
-        }
-        i += 1;
-    }
-    out.push(b'"');
+    let text = String::from_utf8_lossy(s).into_owned();
+    put_bytes(out, format!("{:?}", text).as_bytes());
 }
 
 /// `n` in decimal.

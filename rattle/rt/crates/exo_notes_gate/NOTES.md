@@ -553,15 +553,10 @@ No goal is open. What the contracts leave unsaid:
 
 - The queries take and give bytes (`&[u8]`, `Vec<u8>`) where the twin has `&str` and
   `String`, and an `Option<(u32, u32)>` where it has `Option<[u32; 2]>`. Their error
-  messages are the twin's, byte for byte, when the names in them are ASCII: a name
-  is quoted as Rust's `Debug` quotes it for ASCII (`\t`, `\"`, `\\`, `\u{1}`, ...),
-  and bytes from 0x80 up are copied through. Rust's `Debug` escapes some characters
-  past ASCII that this crate copies: grapheme extenders (a combining accent, as in a
-  decomposed `e\u{301}`), and those Rust's `is_printable` refuses (separators other
-  than the space, such as U+00A0, U+2028, U+2029, format characters such as U+00AD,
-  U+200B, U+FEFF, private-use and unassigned code points). Leading and trailing white
-  space is trimmed before quoting, but such a character inside a name is quoted
-  differently. Porting Rust's printable and grapheme-extend tables would close it.
+  messages are the twin's, byte for byte: a name is quoted by the standard library's
+  `Debug` of a `String`, whose tables of the characters to escape agree with Rust's on
+  every scalar value (`quoted_names_are_the_twins`). A name that is not UTF-8, which
+  the twin cannot be given, is quoted as `from_utf8_lossy` reads it.
 - `PathGlob` matches a segment against a `*` pattern by a table of prefixes, where the
   twin backtracks to the last star; both accept the same paths (compared on 21
   patterns and 17 paths).
@@ -703,15 +698,20 @@ And for every chain:
   each note's path (with and without `.md`), title (exact, in upper case, padded with
   Unicode white space), the oversize note, two titles of one vault that differ only in
   case, names with the ASCII characters `Debug` escapes (`\t`, `\n`, `\r`, `\0`, `"`,
-  `\\`, and other controls as `\u{..}`) and with `'`, and names that mean nothing: the
-  same note, or the same error code, field, message and candidates (ambiguities of
-  both kinds, within a vault and across vaults, and oversize notes, each counted);
+  `\\`, and other controls as `\u{..}`), some it escapes past ASCII, and with `'`, and
+  names that mean nothing: the same note, or the same error code, field, message and
+  candidates (ambiguities of both kinds, within a vault and across vaults, and oversize
+  notes, each counted);
 - `notes_citing` for each repository, every anchored path and its directories (also
   with slashes around them), and spans touching, inside and just past each anchored
   line span; `notes_citing_repos` for several repository lists;
 - `read_set` for every write id asked in every vault, and missing ones: the same
   answer, every field, or the same error; `anchors` with and without a vault and with
   several globs.
+
+`quoted_names_are_the_twins` asks `named` for names that hold, between them, every
+Unicode scalar value, and those below U+0800 each on its own, first and after a letter:
+the messages are the twin's.
 
 A planted off-by-one in the span overlap of `notes_citing` was caught.
 
