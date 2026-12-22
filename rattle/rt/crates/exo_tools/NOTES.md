@@ -758,6 +758,77 @@ repositories in an error (`a_session_without_a_caller`); one letter of a refusal
   move one between a call's plan and its queries. A blame cut at its limit on work
   (`cut` on a span) is not reached either.
 
+## G2: read
+
+`read` runs natively: `tools/read.rt` (Rust dialect) only builds `run::Env` from `Ctx`,
+and the rest is plain Rattle in `tools/read/`, one file per part of the twin's `read.rs`
+and `read/diff.rs`:
+
+- `run.rt`: which target a call names, how `ref`, `commit` and `as_of` resolve, then
+  `cited_by`, `vaults` and `resolved` on the answer.
+- `lines.rt`: the lines of a text, `cut` (the span asked for, cut at `max_lines`, and
+  `next`) and `cut_diff` (the same for a diff that stopped at its own limit).
+- `code.rt`: a file or a symbol at a commit, its text from git, its symbols from the
+  graph of a head at that commit or from parsing the text, `outline`, and the
+  observation lines whose anchors point into what was served.
+- `commit.rt`: a commit's diff as text, and the commit in full at `detailed`.
+- `diff.rt`: the unified diff against the first parent, over `exo_history_rt`'s
+  `Repository` trait and `Contents`, with `exo_diff_rt`'s hunks.
+- `note.rt`: a note through `exo_notes_gate_rt`'s gate, with the drift of its anchors.
+
+`tools::delegate` keeps its `read` arm, which nothing reaches now; the change that drops
+the twin's state drops it.
+
+**What is total.** Everything but the functions that read the disk or git, which are
+`#[unconfined]` and `#[partial]`: `run`, `Env::gate`, `resolve_point`, `at_anchor`,
+`in_repo`, `read_code`, `indexed_symbols`, `file_symbols`, `read_diff` and `read_note`.
+`diff_text_limited` is total over any `Repository`, `serve` (the whole answer of a file
+read, given the file's text and symbols) is total, and so are the anchor's reading, the
+symbol search, `points_into`, `cited_by` and the JSON. Messages are built with `joined`.
+
+The proved build checks memory safety throughout and totality of the functions above. No
+function of `read` states a contract of its own, and none needed a hand proof.
+
+**Tests** (`tools/read/tests.rt`). Each call goes through the native dispatch and the
+twin's `Tools::run` in one session a side, and the answer or error must print alike.
+Every base call is made as given, `detailed`, with `max_lines` 1 and 3, and with four
+`lines`; a cut answer is called again with `lines` set to its `next`, up to four calls.
+The mirror and the vault are written by the tests.
+
+- **`files_read_as_the_twin_reads_them`**, **`anchors_read_as_the_twin_reads_them`**,
+  **`diffs_read_as_the_twin_reads_them`**, **`notes_read_as_the_twin_reads_them`**: the
+  four targets on a synced root. The files are binary, not UTF-8 (from the first line
+  and from a later one), empty, one blank line, past `max_text_bytes`, a symbolic link, a
+  submodule, broken source, source no parser reads, and one whose content is missing
+  from the mirror; the commits change modes, types, a missing last newline and all of
+  the above, merge, are reached by no tracked ref, or were fetched after the index was
+  made. The notes cite the code from three vaults (one the caller may not read), and
+  include part of the reference's fixture vault for `superseded` and `write_id`. Each
+  test asserts that the outcomes it is there for were among those compared.
+- **`reads_without_a_caller_or_an_index_are_the_twins`**: no caller, an agent's chain,
+  unknown people, and a root never synced.
+- **`calls_the_seam_refuses_are_answered_alike`**: 20 calls the schema or the rules
+  refuse, given to both tools anyway.
+- **`random_diffs_are_the_twins`**: 160 commits of random edits to three files.
+- **`diffs_past_the_caps_are_the_twins`**: a diff of exactly 200,000 lines, alone and
+  with a file to come, one past it, 2,000,000 lines of work reached after eleven files,
+  513 files and 501 symbols.
+- **`files_at_the_size_limit_are_the_twins`**: a file of 64 MiB and one a byte longer.
+- The twin's unit cases (`diff_work`'s are `exo_diff_rt`'s), and `dotted` and `octal`
+  against `str::replace` and `{:o}`.
+
+Seven planted bugs were each caught, then taken out: an outline that drops a symbol
+starting before the span, and `ref` recorded as `as_of`, which reorders `resolved`
+(`files_read_...`); hunks six lines apart not joined (`diffs_read_...`,
+`random_diffs_...`); a capped diff read to its end by `lines` and called whole, and a
+commit's lists not cut at 500 (`diffs_past_the_caps_...`); anchors without drift listed (`notes_read_...`); and a line
+that cites a file twice listed twice (`files_read_...`, `anchors_read_...`).
+
+**Open.** The answers have no functional contract: that the text is the file's, that
+`loc` names what was served, and that the diff applies are tested against the twin, not
+proved. No caller needs them, and this port was held to the twin's behaviour first;
+`lines::cut` and `lines::cut_diff`, pure and small, are the ones to state first.
+
 ## G5: note_append and status
 
 Group 5 of the tool port: `note_append` (the twin's `note_append.rs`, with its clock,
@@ -1067,74 +1138,3 @@ Not reached by a test: a call that starts over because the index moved while it 
 (the three attempts, and `detailed_page` finding another list). `exhaustive` is always
 false on a real graph, on both sides, since it takes an edge of tier 1 and the linker
 gives tiers 2 to 4.
-
-## G2: read
-
-`read` runs natively: `tools/read.rt` (Rust dialect) only builds `run::Env` from `Ctx`,
-and the rest is plain Rattle in `tools/read/`, one file per part of the twin's `read.rs`
-and `read/diff.rs`:
-
-- `run.rt`: which target a call names, how `ref`, `commit` and `as_of` resolve, then
-  `cited_by`, `vaults` and `resolved` on the answer.
-- `lines.rt`: the lines of a text, `cut` (the span asked for, cut at `max_lines`, and
-  `next`) and `cut_diff` (the same for a diff that stopped at its own limit).
-- `code.rt`: a file or a symbol at a commit, its text from git, its symbols from the
-  graph of a head at that commit or from parsing the text, `outline`, and the
-  observation lines whose anchors point into what was served.
-- `commit.rt`: a commit's diff as text, and the commit in full at `detailed`.
-- `diff.rt`: the unified diff against the first parent, over `exo_history_rt`'s
-  `Repository` trait and `Contents`, with `exo_diff_rt`'s hunks.
-- `note.rt`: a note through `exo_notes_gate_rt`'s gate, with the drift of its anchors.
-
-`tools::delegate` keeps its `read` arm, which nothing reaches now; the change that drops
-the twin's state drops it.
-
-**What is total.** Everything but the functions that read the disk or git, which are
-`#[unconfined]` and `#[partial]`: `run`, `Env::gate`, `resolve_point`, `at_anchor`,
-`in_repo`, `read_code`, `indexed_symbols`, `file_symbols`, `read_diff` and `read_note`.
-`diff_text_limited` is total over any `Repository`, `serve` (the whole answer of a file
-read, given the file's text and symbols) is total, and so are the anchor's reading, the
-symbol search, `points_into`, `cited_by` and the JSON. Messages are built with `joined`.
-
-The proved build checks memory safety throughout and totality of the functions above. No
-function of `read` states a contract of its own, and none needed a hand proof.
-
-**Tests** (`tools/read/tests.rt`). Each call goes through the native dispatch and the
-twin's `Tools::run` in one session a side, and the answer or error must print alike.
-Every base call is made as given, `detailed`, with `max_lines` 1 and 3, and with four
-`lines`; a cut answer is called again with `lines` set to its `next`, up to four calls.
-The mirror and the vault are written by the tests.
-
-- **`files_read_as_the_twin_reads_them`**, **`anchors_read_as_the_twin_reads_them`**,
-  **`diffs_read_as_the_twin_reads_them`**, **`notes_read_as_the_twin_reads_them`**: the
-  four targets on a synced root. The files are binary, not UTF-8 (from the first line
-  and from a later one), empty, one blank line, past `max_text_bytes`, a symbolic link, a
-  submodule, broken source, source no parser reads, and one whose content is missing
-  from the mirror; the commits change modes, types, a missing last newline and all of
-  the above, merge, are reached by no tracked ref, or were fetched after the index was
-  made. The notes cite the code from three vaults (one the caller may not read), and
-  include part of the reference's fixture vault for `superseded` and `write_id`. Each
-  test asserts that the outcomes it is there for were among those compared.
-- **`reads_without_a_caller_or_an_index_are_the_twins`**: no caller, an agent's chain,
-  unknown people, and a root never synced.
-- **`calls_the_seam_refuses_are_answered_alike`**: 20 calls the schema or the rules
-  refuse, given to both tools anyway.
-- **`random_diffs_are_the_twins`**: 160 commits of random edits to three files.
-- **`diffs_past_the_caps_are_the_twins`**: a diff of exactly 200,000 lines, alone and
-  with a file to come, one past it, 2,000,000 lines of work reached after eleven files,
-  513 files and 501 symbols.
-- **`files_at_the_size_limit_are_the_twins`**: a file of 64 MiB and one a byte longer.
-- The twin's unit cases (`diff_work`'s are `exo_diff_rt`'s), and `dotted` and `octal`
-  against `str::replace` and `{:o}`.
-
-Seven planted bugs were each caught, then taken out: an outline that drops a symbol
-starting before the span, and `ref` recorded as `as_of`, which reorders `resolved`
-(`files_read_...`); hunks six lines apart not joined (`diffs_read_...`,
-`random_diffs_...`); a capped diff read to its end by `lines` and called whole, and a
-commit's lists not cut at 500 (`diffs_past_the_caps_...`); anchors without drift listed (`notes_read_...`); and a line
-that cites a file twice listed twice (`files_read_...`, `anchors_read_...`).
-
-**Open.** The answers have no functional contract: that the text is the file's, that
-`loc` names what was served, and that the diff applies are tested against the twin, not
-proved. No caller needs them, and this port was held to the twin's behaviour first;
-`lines::cut` and `lines::cut_diff`, pure and small, are the ones to state first.
