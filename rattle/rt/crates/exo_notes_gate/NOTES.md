@@ -553,10 +553,14 @@ No goal is open. What the contracts leave unsaid:
 
 - The queries take and give bytes (`&[u8]`, `Vec<u8>`) where the twin has `&str` and
   `String`, and an `Option<(u32, u32)>` where it has `Option<[u32; 2]>`. Their error
-  messages are the twin's, byte for byte: a name is quoted by the standard library's
-  `Debug` of a `String`, whose tables of the characters to escape agree with Rust's on
-  every scalar value (`quoted_names_are_the_twins`). A name that is not UTF-8, which
-  the twin cannot be given, is quoted as `from_utf8_lossy` reads it.
+  messages are those of the twin built by Rattle, byte for byte: a name is quoted by
+  the standard library's `Debug` of a `String`, as the twin's `{name:?}` is
+  (`quoted_names_are_the_twins`). The twin built by cargo has rustc's own tables. A
+  list of what each escapes past ASCII, made once by hand and not a test, found one
+  kind of difference: Rattle's tables are Unicode 17's, so it escapes 12,970 code
+  points that rustc 1.100.1, whose tables are Unicode 18's, writes as they are
+  (`TOOLCHAIN.md`). A name that is not UTF-8, which the twin cannot be given, is
+  quoted as `from_utf8_lossy` reads it.
 - `PathGlob` matches a segment against a `*` pattern by a table of prefixes, where the
   twin backtracks to the last star; both accept the same paths (compared on 21
   patterns and 17 paths).
@@ -710,8 +714,9 @@ And for every chain:
   several globs.
 
 `quoted_names_are_the_twins` asks `named` for names that hold, between them, every
-Unicode scalar value, and those below U+0800 each on its own, first and after a letter:
-the messages are the twin's.
+Unicode scalar value, and those below U+0800 each in names of its own, first (where
+white space is trimmed) and after a letter: the messages are the twin's. Copying the
+bytes past ASCII, as `push_debug` did before, fails it and `named_is_the_twins`.
 
 A planted off-by-one in the span overlap of `notes_citing` was caught.
 

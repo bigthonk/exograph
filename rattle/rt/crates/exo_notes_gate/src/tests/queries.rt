@@ -197,7 +197,8 @@ fn named_is_the_twins() {
 }
 
 /// The messages quote a name as the twin's do, for every character there is, in names of
-/// many; the lowest also each in names of their own, first and after a letter.
+/// many; the lowest also each in names of their own, first (white space there is trimmed)
+/// and after a letter. The twin here is the one Rattle builds.
 #[test]
 #[unconfined]
 #[partial]
@@ -237,7 +238,8 @@ fn quoted_names_are_the_twins() {
         match (named(&gate, None, name.as_bytes()), exo_notes::names::named(&rs, None, name)) {
             (Err(e), Err(e_rs)) => {
                 let (mine, twin) = (error_text(&e), error_text_rs(&e_rs));
-                assert!(mine == twin, "from {:?}", name.chars().nth(1));
+                let differs = mine.chars().zip(twin.chars()).position(|(a, b)| a != b);
+                assert!(mine == twin, "from {:?}, at {differs:?} of the message", name.chars().nth(1));
                 if text(e.message()).contains("\\u{") {
                     escaped += 1;
                 }
@@ -246,6 +248,9 @@ fn quoted_names_are_the_twins() {
         }
     }
     assert!(escaped > 200, "{escaped}");
+    // Bytes that are not UTF-8, which the twin cannot be given, become U+FFFD.
+    let odd = named(&gate, None, b"a\xffb").err().unwrap();
+    assert!(text(odd.message()).contains("the title \"a\u{fffd}b\" ("));
 }
 
 #[test]
