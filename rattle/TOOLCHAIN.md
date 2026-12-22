@@ -1,10 +1,12 @@
 # Building and testing these crates with Rattle
 
-**Status on 2026-12-19: nothing here has been run with Rattle.** The compiler is still
-bootstrapping, so every command below that calls `bazel` or `rattle` is **untested**. The
-commands come from Rattle's own docs, which are cited for each step. The only check that
-has run is cargo: `cargo test --workspace -j 4` (now run in `rust/`) passes 1,256 tests
-with no warnings.
+**Status on 2026-12-22.** On a native x86-64 Linux builder with AVX2, with the compiler
+bootstrapped from source, `bazel build //...` and `bazel test //...` pass from this folder:
+every crate of both rewrites builds proved, and every test target passes (section 6).
+Four dialect crates (exo_config, exo_graph, exo_notes, exo_syntax) leave their test
+modules unproved (`unproved_tests`, section 5); no native crate does.
+The Docker route of sections 1 and 2 was written for a Mac and has not been run end to
+end. The commands come from Rattle's own docs, which are cited for each step.
 
 Rattle runs only on x86-64 Linux with AVX2 (Rattle `README.md`, "Limitations" and
 "Getting started"). On this Mac that means a Docker container that QEMU emulates.
@@ -199,6 +201,44 @@ If proofs block the bring-up:
 - There is **no `rattle test` command**. The CLI's steps are `build`, `interface`,
   `test-list` and the like, and only the Bazel `rattle_test` rule runs tests.
 
+## 6. The native crates, and both rewrites together
+
+The native crates in `rt/crates/` build only with Bazel. Each folder's library is
+`NAME_rt` and its tests are `NAME_rt_test` (`rt/crates/README.md`). `exograph` is a
+program, so its `exograph_rt` is a `rattle_binary`:
+
+```sh
+cd $EXO
+python3 rt/check.py                    # every native crate keeps the rules (below)
+bazel build //rt/crates/...            # proves every native crate, tests included
+bazel test //rt/crates/...             # runs them, differential tests against the twins included
+bazel build //rt/crates/exo_hash:exo_hash_rt && bazel test //rt/crates/exo_hash:exo_hash_rt_test
+bazel run //rt/crates/exo_hash:exo_hash_rt.dev   # rechecks what changed while editing; no verdict
+bazel build //... && bazel test //...  # both rewrites
+python3 rt/check.py --bazel bazel      # the rules, then a build and a test of every native crate by label
+```
+
+`rt/check.py` needs only Python 3. It fails a crate that turns proving off (`unproved`,
+`unproved_tests`, or any `proved` but a literal `True`), lacks a `rattle_test` of its
+library (or binary) or its root file, has a root in the Rust dialect, depends on
+anything but Rattle and the native crates outside its `test_deps`, keeps anything but
+`.antt` in `proofs/` or `lemmas/`, or has a `NOTES.md` with no section on open goals (a
+heading `## Open`, `## Open goals ...` or `## Not proved ...`). It also fails a
+`BUILD.bazel` that is more than rule calls and constants, such as one that calls a
+macro, since a macro could hide a setting; a folder of `rt/crates/` with no
+`BUILD.bazel`; and any `.rs` file under `rt/`. `--table` prints the size table of
+`COMPARISON.md`, and `--missing` lists the dialect crates that have no native crate yet.
+Its own tests are `python3 rt/check_test.py`. With `--bazel`, startup options go in the
+command and the options of `build` and `test` in `--bazel-flags`, as in
+`python3 rt/check.py --bazel 'bazel --output_base=OUT' --bazel-flags=--disk_cache=CACHE`.
+
+A build of `//...` leaves more than 13 GB in Bazel's output base. Where that is too much,
+build and test the packages in parts with one `--disk_cache`, and delete the output base
+between them.
+
+A Rattle checkout that is not at `../../rattle/rattle` can be named on the command line
+with `--override_module=rattle=/path/to/rattle/rattle`, after the verb.
+
 ## What changed in this workspace for Rattle (2026-12-19)
 
 - Tests that only cargo can run (they start `git`, use `env!("CARGO_MANIFEST_DIR")`, or
@@ -244,7 +284,8 @@ If proofs block the bring-up:
   unproved too.
 - **Loopback sockets in the sandbox.** The tests of exo_cli, exo_http, exo_mcp,
   exo_smart and exo_tools open loopback sockets, and their `rattle_test`s carry the tag
-  `needs_loopback`, as Rattle's do. `.bazelrc` turns the sandbox's network off, as
+  `needs_loopback`, as Rattle's do. So do the native `exo_cli_rt_test`,
+  `exo_http_rt_test`, `exo_mcp_rt_test`, `exo_smart_rt_test` and `exo_tools_rt_test`. `.bazelrc` turns the sandbox's network off, as
   Rattle's does. If those tests fail for that reason, run them with
   `--sandbox_default_allow_network=true`.
 - **exo_write's module named `core`.** In a `.rs` root, `core` is also a name for `std`.

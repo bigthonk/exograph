@@ -459,40 +459,55 @@ the index, rebuild it, and get identical answers.
 
 Every guess made where the contract was silent is in `docs/ASSUMPTIONS.md`.
 
-## The Rattle rewrite
+## The Rattle rewrites
 
-`rattle/` is Exograph written again for [Rattle](https://github.com/anthropics/rattle),
-on the `rattle` branch. Rattle is a language with a Rust dialect and a proof assistant,
-AnTT. A proved Rattle build compiles a crate and proves it, memory safety included, and
-Bazel drives those builds. Rattle's own language is written in `.rt` files, with
-contracts and functional-correctness proofs in `.antt` files (`specs/*.antt`,
-`proofs/*.antt`), as in its example `examples/exprc`. The crates here are plain `.rs`
-files in the Rust dialect, with no contracts yet, so that each crate builds and its tests
-run both with Rattle, through Bazel, and with ordinary `cargo`. Contracts and proofs can
-come later.
+`rattle/` holds Exograph written again for [Rattle](https://github.com/anthropics/rattle),
+twice. Rattle is a language with a Rust dialect and a proof assistant, AnTT. A proved
+Rattle build compiles a crate and proves it, memory safety included, and Bazel drives
+those builds. The two rewrites sit side by side in one Bazel module:
+
+- **`rattle/rust/`: the Rust-dialect rewrite.** 36 crates of plain `.rs` files, std only,
+  with no contracts. Each builds and runs its tests both with Rattle, through Bazel, and
+  with ordinary `cargo` (workspace `rattle/rust/Cargo.toml`). Rattle proves them free of
+  undefined behaviour. Overflow and bad indices still panic, as in Rust.
+- **`rattle/rt/`: the native rewrite.** Crates in plain Rattle (`.rt`) with contracts, AnTT
+  specs (`specs/*.antt`) and proofs (`proofs/*.antt`), as in Rattle's `examples/exprc`.
+  Only Bazel builds them. Each is the twin of a crate in `rattle/rust/` (and
+  `exo_notes_gate` a second one for part of `exo_notes`), is checked against it by
+  differential tests, and proves totality and functional properties that its `NOTES.md`
+  lists, along with its open goals. The native program and libraries link only native
+  crates; the dialect ones appear in their tests, as the twins.
+
+[`rattle/COMPARISON.md`](rattle/COMPARISON.md) puts the root Rust, the dialect rewrite and
+the native rewrite side by side for `exo_hash` and `exo_graph`. It also covers what each
+version guarantees, sizes and build times, what every native crate proves and leaves
+open, and the weak spots the work found.
 
 What is in git:
 
 - `rattle/MODULE.bazel`, `rattle/.bazelversion` and `rattle/.bazelrc`: the Bazel module,
   which finds the Rattle compiler in a checkout of Rattle beside this repository.
-- `rattle/TOOLCHAIN.md`: how to bootstrap the compiler and build and test these crates,
+- `rattle/TOOLCHAIN.md`: how to bootstrap the compiler and build and test both rewrites,
   and what is still unknown.
 - `rattle/CONVENTIONS.md`: the rules the crates are written to.
-- 36 crates under `rattle/rust/crates/`, with their cargo workspace in
-  `rattle/rust/Cargo.toml`. Each has a `BUILD.bazel` that declares a
-  `rattle_library` or, for the two programs, a `rattle_binary`, and a `rattle_test`
-  that runs the crate's `#[test]` functions. Some set `const_eval = True`, and four
-  leave their test modules unproved with `unproved_tests`.
-- `rattle/rt/crates/`: the place for the native rewrite, crates in plain Rattle (`.rt`)
-  with contracts, `specs/*.antt` and `proofs/*.antt`, built only by Bazel. None is written
-  yet; `rattle/rt/crates/README.md` says how one is added.
+- `rattle/rust/crates/`: each crate has a `BUILD.bazel` that declares a `rattle_library`
+  or, for the two programs, a `rattle_binary`, and a `rattle_test` that runs the crate's
+  `#[test]` functions. Some set `const_eval = True`, and four leave their test modules
+  unproved with `unproved_tests`.
+- `rattle/rt/crates/`: one folder per native crate, named after its twin. The crate is
+  `NAME_rt` (a library, or a binary for `exograph`), so that its differential tests can
+  link the twin beside it.
+  `rattle/rt/crates/README.md` says how a crate is added. `python3 rattle/rt/check.py`
+  checks that none turns proving off or links a dialect crate outside its tests, and that
+  each NOTES.md has a section on open goals.
 - The theorems and other build outputs are not committed: Bazel writes them under its
   output directory, reached through the `bazel-*` links.
 
 What has been checked: on a native x86-64 Linux machine, with the compiler bootstrapped
 from source, the unproved builds of `TOOLCHAIN.md` pass, `/tmp/exograph --version`
-prints `exograph 0.1.0`, every crate builds proved, and `bazel test //rust/crates/...`
-passes all 36 test targets.
+prints `exograph 0.1.0`, and `bazel build //...` and `bazel test //...` pass: every crate
+of both rewrites builds proved (four dialect crates leave their test modules unproved, as
+above), and every test target passes.
 
 ## Development
 
@@ -530,7 +545,8 @@ rules, including "no feature without a failing eval question".
 | `docs/audits/` | The audit specification, its findings with evidence and reproducers, and what has been fixed |
 | `docs/landscape/` | Other memory and code-search tools: what each documents about itself, and how each scored |
 | `docs/archive/` | Historical documents: the design research of November 2026 and the report on the unattended build |
-| `rattle/TOOLCHAIN.md`, `rattle/CONVENTIONS.md` | The Rattle rewrite: how to build and test it, and how its crates are written |
+| `rattle/COMPARISON.md` | The root Rust, the Rattle-dialect rewrite and the native Rattle rewrite, side by side |
+| `rattle/TOOLCHAIN.md`, `rattle/CONVENTIONS.md` | The Rattle rewrites: how to build and test them, and how their crates are written |
 | `CONTRIBUTING.md`, `SECURITY.md` | How to contribute, and how to report a vulnerability |
 
 ## Licence
