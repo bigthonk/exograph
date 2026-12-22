@@ -24,7 +24,7 @@ manifest tables) through `test_deps`.
 ## Layout
 
 Every module except the two test modules (`tests.rt`, `differential.rt`, in the
-dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (1073 lines), the cross-repository join `derive`,
+dialect) is plain Rattle, and no module calls a Rust twin. `xlink.rt` (1079 lines), the cross-repository join `derive`,
 moved to plain Rattle on `exo_syntax_rt`'s route helpers (`grpc_method`,
 `route_is_specific`, `routes_match`), and is total, as are the facts it reads
 (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and `segments` in
@@ -35,7 +35,7 @@ Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for iss
 
 | | before (PR 46) | before PR 230 | PR 230 | PR 237 | PR 264 | PR 291 | now |
 |---|---|---|---|---|---|---|---|
-| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 | 0 of 5308 |
+| lines in the dialect | 1797 of 3695 | 579 of 4387 (`xlink.rt`) | 0 of 4426 | 0 of 4371 | 0 of 4752 | 0 of 4881 | 0 of 5314 |
 | `#[total]` fns | 73 | 146 | 172 | 180 | 189 | 195 | 222 |
 | `#[unconfined]` fns | 41 | 22 | 20 | 10 | 10 | 10 | 10 |
 | fns with neither `#[total]` nor `#[partial]` | 54 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -312,10 +312,20 @@ The pipeline:
     construction); `row_order a b ≡ Equal` only when the keys are equal (true of
     `text_cmp` and `nat_cmp`, but `IsTotalOrder` does not say it); and a uniqueness
     lemma for sorted permutations, which the library does not have.
-  - The spec mirrors three branches that cannot run: the method and service names are
-    cut at an ASCII `/`, so `String::from_utf8` never fails, and the `/` that
-    `slash_at` finds is never past the end. They are in the spec (`is_utf8`, `ltb`) so
-    that it says what the code does.
+  - The declarative reading of the spec is not proved: for distinct repositories `s` and
+    `d`, an edge exists exactly when a row of `s` uses what `d` provides, `s` does not
+    provide it itself, and (for a route) `d` is among the first 8 such repositories. The
+    spec says it as walks that follow the code.
+  - That no edge points at the repository it starts in. Each join skips the consumer's own
+    rank, so it holds of the names when the caller's repositories have distinct names.
+    Neither is proved; two repositories of one name can give an edge with `src` equal to
+    `dst`, as in the twin.
+  - The spec mirrors branches that cannot run, so that it says what the code does. The
+    method and service names are cut at an ASCII `/`, so `String::from_utf8` never fails
+    (`is_utf8`); the `/` that `slash_at` finds is never past the end (`ltb`); a literal
+    that `is_grpc_method` accepts starts with `/` (`method_cands`); and ranks and
+    positions are always in range (`repo_order`, and the `None` arms of `at_rank` and
+    the `*_in` walks).
 - **Library gaps:**
   - `exo_graph_rt`'s rows (`SymFact`, `RefFact`, `DepFact`, `ApiFact`, `BlobFacts`)
     derive only `Drop`. Record and inputs comparison and copying are therefore
@@ -346,7 +356,9 @@ The pipeline:
   references, and sorts with hand-written comparisons where the twin sorts by derived
   `Ord`. Repositories and route matches are sorted by insertion (`insert_rank`,
   `insert_provider`), which has an exact spec; positions never compare equal, and
-  equal providers are equal in every field, so any sort gives the same list. The rows
+  equal providers are equal in every field, so any sort gives the same list. The
+  insertion sort of a URL's route matches takes a number of moves that grows with their
+  square (it copies no text), where the twin's sort takes n log n. The rows
   are sorted with `sort_unstable_by`: their keys are distinct (`put` keeps the first
   value of each). Repositories with the same name are ordered by their place in the
   caller's list, as the twin's stable sort leaves them. A service name is the text
@@ -354,13 +366,19 @@ The pipeline:
   `split_once('/')`. Interface row ids past `u32::MAX` end the list (`interface_rows`), where the
   twin writes `as u32`; a content of at most 4 MiB never has that many rows.
 
+- `RepoFacts.client_urls` has a fourth field that the twin's lacks: the URL's
+  normalised route, computed once in `from_inputs` instead of in `derive`.
+
 ## Tests
 
-`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 49 tests.
+`bazel test //rt/crates/exo_code:exo_code_rt_test` runs 51 tests.
 
-30 tests are ported from the twin's `tests.rs`. Five more are native only:
+30 tests are ported from the twin's `tests.rs`. Seven more are native only:
+`an_imported_proto_of_two_services_gives_a_row_for_each` and
+`a_parameter_as_first_segment_matches_any_segment` (edge cases of `derive`, compared
+with the twin's rows too),
 `resealed_damage_reaches_the_payload_reader`, the three described below, and
-`same_tells_records_and_inputs_apart` (further below). These 35 tests cover:
+`same_tells_records_and_inputs_apart` (further below). These 37 tests cover:
 
 - Detection, classification and extraction.
 - The codec, including resealed hostile payloads.
@@ -459,4 +477,4 @@ bazel run //rt/crates/exo_code:exo_code_rt.dev
 On a warm output base, with the dependencies already built:
 
 - The proved build of the crate and the test target took about 40 to 60 seconds
-  together, and the tests passed all 49.
+  together, and the tests passed all 51.

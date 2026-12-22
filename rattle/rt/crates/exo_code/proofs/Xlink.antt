@@ -311,26 +311,19 @@ pub groups_hits-end : (count : ℕ) (first : List ℕ) (any : Bool) (route : Lis
 unfolding Rattle.exo_code_rt.specs.Xlink.groups_hits
 groups_hits-end count first any route gs r past = rw (drop_of_length-le gs {i = r} past) refl
 
-pub insert_by-step : (xs : List types.xlink-Provider) (i : ℕ) (p : types.xlink-Provider) {x : types.xlink-Provider}
-    → get_elem? xs i ≡ Some x
-    → insert_by (drop i xs) p
-        ≡ cond (lt_ord (provider_order p x)) (p ∷ x ∷ drop (i + 1) xs) (x ∷ insert_by (drop (i + 1) xs) p)
+pub insert_by-cons : (x p : types.xlink-Provider) (xs : List types.xlink-Provider)
+    → insert_by (x ∷ xs) p ≡ cond (lt_ord (provider_order p x)) (p ∷ x ∷ xs) (x ∷ insert_by xs p)
 unfolding Rattle.exo_code_rt.specs.Xlink.insert_by
-insert_by-step xs i p found = rw (drop_next xs i found) refl
+insert_by-cons x p xs = refl
 
-pub insert_by-end : (xs : List types.xlink-Provider) (i : ℕ) (p : types.xlink-Provider)
-    → length xs ≤ i → insert_by (drop i xs) p ≡ p ∷ []
+pub insert_by-nil : (p : types.xlink-Provider) → insert_by [] p ≡ p ∷ []
 unfolding Rattle.exo_code_rt.specs.Xlink.insert_by
-insert_by-end xs i p past = rw (drop_of_length-le xs {i = i} past) refl
+insert_by-nil p = refl
 
-pub sorted_by-step : (acc ps : List types.xlink-Provider) (k : ℕ) {p : types.xlink-Provider}
-    → get_elem? ps k ≡ Some p → sorted_by acc (drop k ps) ≡ sorted_by (insert_by acc p) (drop (k + 1) ps)
+pub sorted_by-cons : (acc ps : List types.xlink-Provider) (p : types.xlink-Provider)
+    → sorted_by acc (p ∷ ps) ≡ sorted_by (insert_by acc p) ps
 unfolding Rattle.exo_code_rt.specs.Xlink.sorted_by
-sorted_by-step acc ps k found = rw (drop_next ps k found) refl
-
-pub sorted_by-end : (acc ps : List types.xlink-Provider) (k : ℕ) → length ps ≤ k → sorted_by acc (drop k ps) ≡ acc
-unfolding Rattle.exo_code_rt.specs.Xlink.sorted_by
-sorted_by-end acc ps k past = rw (drop_of_length-le ps {i = k} past) refl
+sorted_by-cons acc ps p = refl
 
 pub route_rows-step : (repos : List types.xedge-RepoFacts) (order : List ℕ) (src path : List ℕ) (line : ℕ)
     (allowed : List ℕ) (ps : List types.xlink-Provider) (m : ℕ) {p : types.xlink-Provider}

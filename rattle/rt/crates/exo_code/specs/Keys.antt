@@ -45,4 +45,3 @@ package_key_bytes ecosystem name =
 abbrev pub package_key_text : List ℕ → List ℕ → List ℕ
 package_key_text ecosystem name =
     cond (is_utf8 (package_key_bytes ecosystem name)) (package_key_bytes ecosystem name) name
-

@@ -735,22 +735,16 @@ xlink-matching_routes = record {
 
 abbrev pub xlink-insert_provider {𝓁} : xlink-insert_provider-given {𝓁, _}
 xlink-insert_provider = record {
-  before = λ now.
-    (now.out ++ insert_by (drop now.i now.sorted.now) now.args.provider ≡ insert_by now.sorted.now now.args.provider)
-      × (now.i ≤ length now.sorted.now);
-  before-measure = λ now. length now.sorted - now.i;
-  after = λ now.
-    (now.out ++ drop now.i now.sorted.now ≡ insert_by now.sorted.now now.args.provider)
-      × (now.i ≤ length now.sorted.now);
-  after-measure = λ now. length now.sorted - now.i;
+  before = λ now. now.out ++ insert_by now.rest now.args.provider ≡ insert_by now.args.sorted now.args.provider;
+  before-measure = λ now. length now.rest;
+  after = λ now. now.out ++ now.after-iterator ≡ insert_by now.args.sorted now.args.provider;
+  after-measure = λ now. length now.after-iterator;
 }
 
 abbrev pub xlink-sorted_providers {𝓁} : xlink-sorted_providers-given {𝓁, _}
 xlink-sorted_providers = record {
-  insert = λ now.
-    (sorted_by now.sorted (drop now.k now.providers.now) ≡ sorted_by [] now.providers.now)
-      × (now.k ≤ length now.providers.now);
-  insert-measure = λ now. length now.providers - now.k;
+  insert = λ now. sorted_by now.sorted now.insert-iterator ≡ sorted_by [] now.args.providers;
+  insert-measure = λ now. length now.insert-iterator;
 }
 
 abbrev pub xlink-route_rows {𝓁} : xlink-route_rows-given {𝓁, _}

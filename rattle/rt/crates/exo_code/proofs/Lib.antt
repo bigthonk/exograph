@@ -51,7 +51,7 @@ from Rattle.exo_code_rt.crate.proofs.Xlink use
     capped-end, capped-step, contains-end, contains-step, find_from-end, find_from-step, has_key-end, has_key-step,
     has_own-end, has_own-step
 from Rattle.exo_code_rt.crate.proofs.Xlink use
-    rpcs_of-step, rpcs_of-end, routes_of-step, routes_of-end, rpcs_from-step, rpcs_from-end, routes_from-step, routes_from-end, schema_rows-step, schema_rows-end, route_hits-step, route_hits-end, groups_hits-step, groups_hits-end, insert_by-step, insert_by-end, sorted_by-step, sorted_by-end, route_rows-step, route_rows-end, urls_cands-step, urls_cands-end, clients_from-step, clients_from-end, schema_rows-nil, route_rows-nil, groups_hits-nil, sorted_by-nil
+    rpcs_of-step, rpcs_of-end, routes_of-step, routes_of-end, rpcs_from-step, rpcs_from-end, routes_from-step, routes_from-end, schema_rows-step, schema_rows-end, route_hits-step, route_hits-end, groups_hits-step, groups_hits-end, insert_by-cons, insert_by-nil, sorted_by-cons, route_rows-step, route_rows-end, urls_cands-step, urls_cands-end, clients_from-step, clients_from-end, schema_rows-nil, route_rows-nil, groups_hits-nil, sorted_by-nil
 from Rattle.exo_code_rt.crate.proofs.Xlink use
     insert_rank-step, insert_rank-end, ranks-step, ranks-zero, any_import-step, any_import-end, slash_from-step, slash_from-end, has_service-step, has_service-end, services_walk-step, services_walk-end, service_rows-step, service_rows-end, files_rows-step, files_rows-end, providers_rows-step, providers_rows-end, imports_cands-step, imports_cands-end, imports_from-step, imports_from-end
 from Rattle.exo_code_rt.crate.proofs.Xlink use to_edges-nil, to_edges-cons
@@ -144,10 +144,9 @@ pub ruleset default_tactic = (
     route_hits-end,
     groups_hits-step,
     groups_hits-end,
-    insert_by-step,
-    insert_by-end,
-    sorted_by-step,
-    sorted_by-end,
+    insert_by-cons,
+    insert_by-nil,
+    sorted_by-cons,
     route_rows-step,
     route_rows-end,
     urls_cands-step,

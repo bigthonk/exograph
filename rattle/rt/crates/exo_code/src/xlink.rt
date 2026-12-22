@@ -1,7 +1,8 @@
 //! The edges between repositories (`xedge.rt` says what each kind means): the
 //! reference's `links`, as a pure function of every repository's `RepoFacts`.
 //!
-//! An edge never points at the repository it starts in. A consumer that itself provides
+//! No join pairs a repository with itself, by its place in the list (repositories of one
+//! name could still give an edge from the name to itself). A consumer that itself provides
 //! what it uses (the same route, the same rpc, the imported file) is taken to be using
 //! its own, and gets no edge.
 //!
@@ -592,38 +593,43 @@ fn copy_provider(provider: &Provider) -> Provider
     Provider { repo: provider.repo, name: provider.name.clone(), path: provider.path.clone(), line: provider.line }
 }
 
-/// `sorted` with `provider` put after every provider it does not come before.
+/// `sorted` with `provider` put after every provider it does not come before. The
+/// providers are moved, not copied.
 #[total]
-fn insert_provider(sorted: &Vec<Provider>, provider: Provider) -> Vec<Provider>
-    ensures { result ≡ specs.insert_by sorted.now provider }
+fn insert_provider(sorted: Vec<Provider>, provider: Provider) -> Vec<Provider>
+    ensures { result ≡ specs.insert_by sorted provider }
 {
-    let mut out: Vec<Provider> = Vec::new();
-    let mut i = 0;
-    'before: while i < sorted.len() {
-        if is_less(provider_cmp(&provider, &sorted[i])) {
-            break 'before;
+    let mut out: Vec<Provider> = Vec::with_capacity(sorted.len().saturating_add(1));
+    let mut rest = sorted.into_iter();
+    'before: loop {
+        match rest.next() {
+            Some(next) => {
+                if is_less(provider_cmp(&provider, &next)) {
+                    out.push(provider);
+                    out.push(next);
+                    'after: for later in rest {
+                        out.push(later);
+                    }
+                    return out;
+                }
+                out.push(next);
+            }
+            None => {
+                out.push(provider);
+                return out;
+            }
         }
-        out.push(copy_provider(&sorted[i]));
-        i += 1;
     }
-    out.push(provider);
-    'after: while i < sorted.len() {
-        out.push(copy_provider(&sorted[i]));
-        i += 1;
-    }
-    out
 }
 
 /// `providers` in provider order: by rank, then name, path and line.
 #[total]
-fn sorted_providers(providers: &Vec<Provider>) -> Vec<Provider>
-    ensures { result ≡ specs.sorted_by [] providers.now }
+fn sorted_providers(providers: Vec<Provider>) -> Vec<Provider>
+    ensures { result ≡ specs.sorted_by [] providers }
 {
     let mut sorted: Vec<Provider> = Vec::new();
-    let mut k = 0;
-    'insert: while k < providers.len() {
-        sorted = insert_provider(&sorted, copy_provider(&providers[k]));
-        k += 1;
+    'insert: for provider in providers {
+        sorted = insert_provider(sorted, provider);
     }
     sorted
 }
@@ -700,7 +706,7 @@ fn route_edges(
         return;
     }
     // Providers in repository-id order (the order of `order`), then file order.
-    let sorted = sorted_providers(&matches);
+    let sorted = sorted_providers(matches);
     let allowed = allowed_repos(&sorted);
     route_rows(repos, order, src, path, line, &allowed, &sorted, rows);
 }
