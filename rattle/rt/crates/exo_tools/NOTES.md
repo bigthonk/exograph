@@ -834,3 +834,78 @@ more in `note_append` (a failed write that always keeps its number, a free numbe
 for in every vault but `org`, a written line answered with the note's checksum as its
 id) and two in `status` (every anchor counted as drifted, the client left out) failed
 the test of their own tool.
+
+## G4a: map
+
+`map` (the twin's `map.rs` and `map/`) is native: `src/tools/map.rt` builds `run::Env`
+from `Ctx` and no longer calls `tools::delegate`, whose `map` arm nothing reaches now
+(the change that drops the twin's state drops it). What "The native dispatch" and
+"Open" say of tool modules that delegate no longer covers it, and the functions named
+below join those that "Proved" lists as `#[unconfined]` or `#[partial]`. In
+`src/tools/map/`:
+
+- `node.rt`: what `node` names (`Node::parse`), the repositories below a node, the
+  children of the root and of a group.
+- `head.rt`: the lists of one loaded head: `children`, `languages`, `manifests`,
+  `routes`, `top_modules`, `churn` and `owners` as JSON, and the totals.
+- `entry.rt`: `entry_points`, and what a `package.json` names.
+- `owners.rt`: which `CODEOWNERS` rules can apply at or below a directory.
+- `budget.rt`: the whole answer and its cut to `budget_tokens`.
+- `run.rt`: the order of a call, the repositories, the notes through the gate.
+
+What opens a repository, its history or the vaults, or reads a `package.json`, is
+`#[unconfined]` and `#[partial]`: `run.rt`'s `run`, `notes_of`, `add_repository`,
+`above_repositories`, `churn_and_owners` and `in_repository`, `entry.rt`'s
+`entry_points`, and `map.rt`'s `run`. Everything else is total and does no IO.
+There are no functional contracts: the lists, the reach of a `CODEOWNERS` rule and the
+cut being the largest that fits are tested against the twin, not proved.
+
+Written differently from the twin, with the same answers:
+
+- The twin gathers children, languages and entry points in `BTreeMap`s and a
+  `BTreeSet`. Ported that way, those functions did not check as total, so these are
+  `Vec`s. Children are sorted by
+  name and then place, and equal neighbours added up, so the first of equals decides a
+  child's kind as in the twin. Entry points are sorted and repeats left out. Languages
+  (at most 11) are added up by a linear search and then sorted.
+- `routes` are sorted by `local_id` and then place, for the twin's stable sort.
+- `owners::segment_match` keeps, for each byte of the text, which starts of the pattern
+  match so far. The twin goes back to the last `*`. The relation is the same, without
+  a loop that needs a measure.
+- The searches (`largest_fitting`, `has_file`) and the cut inside a character
+  (`shown`) are `for` loops over a fixed number of rounds: 64 halvings of a `usize`,
+  and 4 bytes back, since no character is longer.
+
+### Tests
+
+`src/tools/map/tests.rt`, on a root of its own: four mirrors (`app` with a second
+tracked ref, `app/plugin` whose id continues `app`'s, `beta/lib` and the one-segment
+`solo`), three configured repositories without one, and notes in three vaults. `app` has
+entry points of every kind, manifests, routes from five kinds of file (JavaScript,
+Rust, Python, `.proto` and OpenAPI), 24 `CODEOWNERS` lines, 400 files in one directory,
+25 files that others depend on (`top_modules` lists 20), three languages of equal size,
+one content at two paths, and names that sort differently as names and as paths. The
+config lists the repositories out of id order.
+
+- **`map_answers_as_the_twin_on_a_synced_root`.** 72 nodes (the root, groups,
+  repositories, directories, files, what is none of these, and texts an error cuts at
+  200 bytes) by 5 refs, both verbosities and 6 budgets, through the native dispatch and
+  through the twin's `Tools::run`: answers and errors must print alike. The test also
+  asserts that each list was reached and not empty, that budgets cut children and
+  detail, and that the churn window holds a commit on its first second and not the one
+  before. Then budgets and members the seam refuses, given to the tool directly, and
+  two other callers. `map` has no cursor, so there are no pages to follow.
+- **`map_answers_as_the_twin_without_a_caller_or_an_index`.** The corpus on a root never
+  synced, and a third of it (no budget, and the largest) on a synced root with no caller.
+- **`map_fails_as_the_twin_on_a_damaged_repository`.** One after the other: the content of
+  a `package.json` gone, which then names no entry point (one over 16 MiB takes the same
+  way and is not tested); a history gone; the graphs gone; a mirror that is no
+  repository: `brief` above a broken repository
+  counts nothing for it, `detailed` fails with its error, the first by id. That an error
+  of the notes comes before the repositories' above them, and after a repository's own
+  inside it, is the twin's order but not tested: loading the notes counts what it cannot
+  read and goes on, and no files were found that make it fail.
+- **`a_segment_matches_as_the_twin_matches_it`.** `segment_match` against a copy of the
+  twin's (private to it) on every pattern over `a b * ?` and every text over `a b *` of
+  up to 5 bytes.
+- **`the_cut_is_the_largest_that_fits`**, and the twin's unit tests of `map` and `map/`.

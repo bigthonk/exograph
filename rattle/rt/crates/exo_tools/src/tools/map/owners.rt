@@ -1,0 +1,106 @@
+//! Which `CODEOWNERS` rules can apply at or below a directory: the twin's
+//! `map/owners.rs`.
+
+/// A pattern as written, without its backslash escapes.
+fn unescape(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut escaped = false;
+    for c in pattern.chars() {
+        if escaped {
+            out.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The segments of a path or a pattern that are not empty.
+fn segments(text: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = Vec::new();
+    for s in text.split('/') {
+        if !s.is_empty() {
+            out.push(s);
+        }
+    }
+    out
+}
+
+/// Whether a rule with `pattern` can match a path at or below `dir` (no slashes at its
+/// ends; empty for the whole repository). A pattern without a slash before its end
+/// matches at any depth. An anchored one is compared segment by segment with the
+/// directory until one of them ends or the pattern says `**`.
+pub fn can_apply_under(pattern: &str, dir: &str) -> bool {
+    if dir.is_empty() {
+        return true;
+    }
+    let pattern = unescape(pattern);
+    if !pattern.trim_end_matches('/').contains('/') {
+        return true;
+    }
+    let wanted = segments(pattern.as_str());
+    let names = segments(dir);
+    for i in 0..wanted.len() {
+        let segment = wanted[i];
+        if segment == "**" {
+            return true;
+        }
+        let name = match names.get(i) {
+            Some(name) => *name,
+            // The pattern goes deeper than the directory: it matches inside it.
+            None => return true,
+        };
+        if !segment_match(segment.as_bytes(), name.as_bytes()) {
+            return false;
+        }
+    }
+    // The pattern ended at or above the directory. As a directory it covers everything
+    // below; a final `*` matches files of its own level only.
+    match wanted.last() {
+        Some(last) => *last != "*",
+        None => true,
+    }
+}
+
+/// `*` and `?` within one path segment. The twin tries one `*` at a time and goes back
+/// to the last; this holds, for each byte of the text, which starts of the pattern
+/// match the text so far, which is the same relation.
+pub fn segment_match(pattern: &[u8], text: &[u8]) -> bool {
+    // `now[p]`: the first `p` bytes of the pattern match the text read so far.
+    let mut now: Vec<bool> = Vec::with_capacity(pattern.len().saturating_add(1));
+    now.push(true);
+    let mut open = true;
+    for b in pattern.iter() {
+        open = open && *b == b'*';
+        now.push(open);
+    }
+    for t in text.iter() {
+        let mut next: Vec<bool> = Vec::with_capacity(now.len());
+        next.push(false);
+        // `next` at the place before the one being decided.
+        let mut before = false;
+        for p in 0..pattern.len() {
+            let here = pattern[p];
+            let matched = if here == b'*' {
+                // The star takes nothing, or this byte too.
+                before || at(now.as_slice(), p.saturating_add(1))
+            } else {
+                (here == b'?' || here == *t) && at(now.as_slice(), p)
+            };
+            next.push(matched);
+            before = matched;
+        }
+        now = next;
+    }
+    at(now.as_slice(), pattern.len())
+}
+
+fn at(row: &[bool], i: usize) -> bool {
+    match row.get(i) {
+        Some(set) => *set,
+        None => false,
+    }
+}

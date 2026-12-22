@@ -1,0 +1,191 @@
+//! The whole answer of `map` and its cut to `budget_tokens`: the end of the twin's
+//! `map.rs`.
+//!
+//! The answer is at most `budget_tokens`, counted as the bytes of its compact JSON
+//! divided by 4, rounded up: `children` and `notes` are cut to the largest common
+//! length that fits with the detailed lists empty, then the detailed lists to the
+//! largest length that still fits; `truncated` says so.
+
+use exo_json_rt::{Map, Value};
+
+use crate::shared::out;
+use crate::shared::support::json_len;
+
+/// `budget_tokens` when the call gives none (tools-v2.json).
+pub const DEFAULT_BUDGET_TOKENS: u64 = 2000;
+
+/// No item of any list of the response is shorter than this in JSON. The shortest is a
+/// language entry, `{"lang":"c","bytes":1}`.
+const MIN_ITEM_BYTES: u64 = 16;
+
+/// The lists only `detailed` adds; `None` for one the answer does not have.
+#[derive(Drop)]
+pub struct Detail {
+    pub languages: Option<Vec<Value>>,
+    pub manifests: Option<Vec<Value>>,
+    pub entry_points: Option<Vec<Value>>,
+    pub routes: Option<Vec<Value>>,
+    pub top_modules: Option<Vec<Value>>,
+    pub owners: Option<Vec<Value>>,
+}
+
+impl Detail {
+    pub fn none() -> Detail {
+        Detail { languages: None, manifests: None, entry_points: None, routes: None, top_modules: None, owners: None }
+    }
+
+    /// Each list with its key, in the order the answer is built.
+    fn lists(&self) -> [(&'static str, &Option<Vec<Value>>); 6] {
+        [
+            ("languages", &self.languages),
+            ("manifests", &self.manifests),
+            ("entry_points", &self.entry_points),
+            ("routes", &self.routes),
+            ("top_modules", &self.top_modules),
+            ("owners", &self.owners),
+        ]
+    }
+
+    /// The length of the longest list.
+    fn longest(&self) -> usize {
+        let mut longest = 0usize;
+        for (_, list) in self.lists().iter() {
+            match list {
+                Some(list) => {
+                    if list.len() > longest {
+                        longest = list.len();
+                    }
+                }
+                None => {}
+            }
+        }
+        longest
+    }
+}
+
+/// The whole answer, before the budget cuts it.
+#[derive(Drop)]
+pub struct Whole {
+    pub resolved: Option<Value>,
+    pub node: String,
+    pub kind: &'static str,
+    pub children: Vec<Value>,
+    pub notes: Vec<Value>,
+    pub detail: Detail,
+    pub churn: Option<Value>,
+    pub vaults: Vec<String>,
+}
+
+/// The size of a response as `budget_tokens` counts it: the UTF-8 bytes of its compact
+/// JSON divided by 4, rounded up.
+pub fn json_tokens(value: &Value) -> u64 {
+    let bytes = json_len(value) as u64;
+    if bytes % 4 == 0 { bytes / 4 } else { bytes / 4 + 1 }
+}
+
+/// Whether the response fits with `n` items: of `children` and `notes` and no detail
+/// (`main` not yet chosen), or of each detailed list beside `main` items of those two.
+fn fits(whole: &Whole, main: Option<usize>, n: usize, budget_tokens: u64) -> bool {
+    let cut_to = match main {
+        None => cut(whole, n, 0),
+        Some(main) => cut(whole, main, n),
+    };
+    json_tokens(&cut_to) <= budget_tokens
+}
+
+/// The largest `n` in `0..=max` for which `fits(n)` is true, found in about `log2(max)`
+/// calls. `fits` is monotone: if it holds for `n` it holds for everything smaller.
+/// Returns 0 when nothing fits, which is the smallest cut there is.
+fn largest_fitting(max: usize, whole: &Whole, main: Option<usize>, budget_tokens: u64) -> usize {
+    if fits(whole, main, max, budget_tokens) {
+        return max;
+    }
+    // `low` fits (or is 0), `high` does not.
+    let mut low = 0usize;
+    let mut high = max;
+    // Each round halves the distance, rounded up, and 64 bring any `usize` down to 1.
+    for _ in 0..64u32 {
+        if high.saturating_sub(low) <= 1 {
+            break;
+        }
+        let middle = low.saturating_add(high.saturating_sub(low) / 2);
+        if fits(whole, main, middle, budget_tokens) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    low
+}
+
+/// The length of the longer of the two lists every answer has.
+fn longest_main(whole: &Whole) -> usize {
+    if whole.children.len() > whole.notes.len() { whole.children.len() } else { whole.notes.len() }
+}
+
+/// The first `n` items.
+fn first(list: &[Value], n: usize) -> Value {
+    let mut out: Vec<Value> = Vec::new();
+    for item in list.iter() {
+        if out.len() >= n {
+            break;
+        }
+        out.push(item.clone());
+    }
+    Value::Array(out)
+}
+
+/// `whole` with `children` and `notes` cut to their first `main` items and every list of
+/// `detailed` to its first `detail` items, and `truncated` saying whether that left
+/// anything out.
+pub fn cut(whole: &Whole, main: usize, detail: usize) -> Value {
+    let mut out = Map::new();
+    match &whole.resolved {
+        Some(resolved) => {
+            out.insert("resolved", resolved.clone());
+        }
+        None => {}
+    }
+    out.insert("node", whole.node.as_str());
+    out.insert("kind", whole.kind);
+    out.insert("children", first(whole.children.as_slice(), main));
+    out.insert("notes", first(whole.notes.as_slice(), main));
+    out.insert("truncated", main < longest_main(whole) || detail < whole.detail.longest());
+    for (key, list) in whole.detail.lists().iter() {
+        match list {
+            Some(list) => {
+                out.insert(*key, first(list.as_slice(), detail));
+            }
+            None => {}
+        }
+    }
+    match &whole.churn {
+        Some(churn) => {
+            out.insert("churn", churn.clone());
+        }
+        None => {}
+    }
+    out.insert("vaults", out::strings(whole.vaults.as_slice()));
+    Value::Object(out)
+}
+
+fn smaller(a: usize, b: usize) -> usize {
+    if a < b { a } else { b }
+}
+
+/// Cuts a response to `budget_tokens`: first the largest number of `children` and
+/// `notes` that fits with the lists of `detailed` empty, then, with those kept, the
+/// largest number of items of each `detailed` list that still fits.
+pub fn cut_to_budget(whole: &Whole, budget_tokens: u64) -> Value {
+    let all = cut(whole, usize::MAX, usize::MAX);
+    if json_tokens(&all) <= budget_tokens {
+        return all;
+    }
+    // A list of more items than this is over the budget by itself, so there is no need
+    // to try: it keeps the search from copying a directory of a hundred thousand files.
+    let most = budget_tokens.saturating_mul(4) / MIN_ITEM_BYTES;
+    let most = if most >= usize::MAX as u64 { usize::MAX } else { (most as usize).saturating_add(1) };
+    let main = largest_fitting(smaller(longest_main(whole), most), whole, None, budget_tokens);
+    let detail = largest_fitting(smaller(whole.detail.longest(), most), whole, Some(main), budget_tokens);
+    cut(whole, main, detail)
+}
