@@ -10,17 +10,9 @@
 //! `sync`, the indexer thread of a server and the role a session has are native
 //! ([`crate::indexing`]), and run on the config they are handed.
 //!
-//! A call comes in native values and goes to the native dispatch ([`crate::tools::run`]):
-//! the tool's module, the sort and cut, and the session's read set. A tool module that
-//! is not ported yet hands the call to the twin's module of the same name, in the
-//! twin's values ([`crate::tools::delegate`], [`crate::twin`]). The client is its
-//! harness string, as the dialect seam gives it.
-//!
-//! The one thing that does not convert for those tools is the config: `exo_config`'s
-//! `Config` can only be made by parsing. So the shell reads `exograph.toml` again with
-//! `exo_config` when a session opens, and checks that it says what the native config it
-//! was handed says ([`same_config`]). A file that changed in between (or cannot be read
-//! now) is not used: the session answers every call `internal` with why.
+//! A call goes to the native dispatch ([`crate::tools::run`]): the tool's module, the
+//! sort and cut, and the session's read set. The client is its harness string, as the
+//! dialect seam gives it.
 //!
 //! Everything here does IO, so it is `#[unconfined]` and `#[partial]`;
 //! nothing is proved. The tests (`src/tests.rt`, `src/differential.rt`, and
@@ -34,11 +26,6 @@ use crate::indexing::background::{self, Background, SHUTDOWN_GRACE};
 use crate::indexing::sync::{SyncOptions, sync};
 use crate::shared::err::bare_message;
 use crate::tools;
-use crate::twin::{CALLER_NOT_PASSED, caller_from_rt};
-
-/// The message of a session whose `exograph.toml` no longer says what it said when the
-/// native config was read.
-pub const CONFIG_CHANGED: &str = "exograph.toml changed while it was being opened; try again";
 
 /// The tools a program serves, and the background work of the server it runs: what
 /// `exograph_rt` runs with.
@@ -75,12 +62,10 @@ impl Source {
     }
 }
 
-/// The tools of one session: the native dispatch's state, the config the twin's tools
-/// run on, or why there is none, and the background work of the server the session is
-/// of, which knows whether this process holds the indexer lease.
+/// The tools of one session: the dispatch's state, and the background work of the
+/// server the session is of, which knows whether this process holds the indexer lease.
 pub struct Set {
     state: tools::State,
-    config: Result<exo_config::Config, String>,
     background: Option<Arc<Background>>,
 }
 
@@ -106,75 +91,6 @@ impl Set {
     }
 }
 
-/// `exograph.toml` as `exo_config` reads it now, when it says what `native` says.
-#[unconfined]
-#[partial]
-pub fn twin_config(root_dir: &Path, native: &exo_config_rt::Config) -> Result<exo_config::Config, exo_access::Error> {
-    let config = exo_config::Config::load(root_dir)?;
-    if same_config(native, &config) {
-        Ok(config)
-    } else {
-        Err(exo_access::Error::config(CONFIG_CHANGED.to_string()))
-    }
-}
-
-/// Whether the two configs say the same: the organisation, the limits, the
-/// repositories (ids, URLs and refs, in order), the people and their teams, the agents
-/// (owner, kind, teams, ceiling, model and harness) and the legacy names.
-#[unconfined]
-#[partial]
-pub fn same_config(native: &exo_config_rt::Config, twin: &exo_config::Config) -> bool {
-    if native.principal != twin.principal
-        || native.max_text_bytes != twin.max_text_bytes
-        || native.poll_seconds != twin.poll_seconds
-        || native.commit_seconds != twin.commit_seconds
-        || native.repos.len() != twin.repos.len()
-        || native.people.len() != twin.people.len()
-        || native.agents.len() != twin.agents.len()
-        || native.legacy.len() != twin.legacy.len()
-    {
-        return false;
-    }
-    for (ours, theirs) in native.repos.iter().zip(twin.repos.iter()) {
-        if ours.id != theirs.id || ours.url != theirs.url || ours.refs != theirs.refs {
-            return false;
-        }
-    }
-    for (name, person) in native.people.iter() {
-        match twin.people.get(name) {
-            Some(theirs) if theirs.teams == person.teams => {}
-            _ => return false,
-        }
-    }
-    for (name, agent) in native.agents.iter() {
-        match twin.agents.get(name) {
-            Some(theirs) => {
-                if theirs.kind.as_str() != agent.kind.as_str()
-                    || theirs.owner.to_string() != agent.owner.text()
-                    || theirs.teams != agent.teams
-                    || theirs.ceiling.allows(exo_access::VaultKind::Org) != agent.ceiling.allows(exo_access_rt::VaultKind::Org)
-                    || theirs.ceiling.allows(exo_access::VaultKind::Team) != agent.ceiling.allows(exo_access_rt::VaultKind::Team)
-                    || theirs.ceiling.allows(exo_access::VaultKind::Person)
-                        != agent.ceiling.allows(exo_access_rt::VaultKind::Person)
-                    || theirs.ceiling.allows(exo_access::VaultKind::Agent) != agent.ceiling.allows(exo_access_rt::VaultKind::Agent)
-                    || theirs.model != agent.model
-                    || theirs.harness != agent.harness
-                {
-                    return false;
-                }
-            }
-            None => return false,
-        }
-    }
-    for (name, kind) in native.legacy.iter() {
-        match twin.legacy.get(name) {
-            Some(theirs) if theirs.as_str() == kind.as_str() => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
 impl exo_cli_rt::ToolSet for Set {
     #[unconfined]
     #[partial]
@@ -186,28 +102,15 @@ impl exo_cli_rt::ToolSet for Set {
         context: &exo_mcp_rt::CallContext<'_>,
         session: &exo_cli_rt::SessionInfo<'_>,
     ) -> Option<exo_mcp_rt::ToolResult> {
-        let role = self.role_now();
-        let config = match &self.config {
-            Ok(config) => config,
-            Err(why) => return Some(Err(exo_mcp_rt::ToolError::new("internal", why))),
-        };
-        let twin_caller = match caller {
-            Some(caller) => match caller_from_rt(caller) {
-                Some(twin) => Some(twin),
-                None => return Some(Err(exo_mcp_rt::ToolError::new("internal", CALLER_NOT_PASSED))),
-            },
-            None => None,
-        };
         let client = match context.client {
             Some(client) => client.harness(),
             None => None,
         };
+        let role = self.role_now();
         let given = tools::Given {
             root_dir: session.root_dir,
             config: session.config,
-            twin_config: config,
             caller,
-            twin_caller: twin_caller.as_ref(),
             client,
             role,
         };
@@ -227,12 +130,9 @@ impl exo_cli_rt::ToolSource for Source {
 
     #[unconfined]
     #[partial]
-    fn open(&self, root_dir: &Path, config: &exo_config_rt::Config) -> Set {
-        let twin = match twin_config(root_dir, config) {
-            Ok(twin) => Ok(twin),
-            Err(e) => Err(e.to_string()),
-        };
-        Set { state: tools::State::new(), background: self.running(), config: twin }
+    fn open(&self, _root_dir: &Path, _config: &exo_config_rt::Config) -> Set {
+        let background = self.running();
+        Set { state: tools::State::new(), background }
     }
 
     /// Indexes the root (`repo` limits the run to one repository), cloning and fetching
