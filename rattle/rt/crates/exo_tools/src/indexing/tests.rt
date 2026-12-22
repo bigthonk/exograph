@@ -326,12 +326,21 @@ fn change(f: &mut Fixture, step: usize) -> &'static str {
         }
         _ => {
             std::fs::rename(mirror.with_extension("away"), &mirror).unwrap();
-            // A tree with a name that is not UTF-8 and a file that is not.
+            // A tree with a name that is not UTF-8 and a file that is not, at both heads.
             let odd = f.git.blob(b"fn caf\xe9() {}\n");
-            let tree = f.git.tree(&[("odd.rs", false, odd), ("plain.txt", false, f.git.blob(b"plain\n"))]);
+            let plain = f.git.blob(b"plain\n");
+            let mut body = Vec::new();
+            for (name, blob) in [(b"caf\xe9.txt" as &[u8], &plain), (b"odd.rs" as &[u8], &odd)] {
+                body.extend_from_slice(b"100644 ");
+                body.extend_from_slice(name);
+                body.push(0);
+                body.extend_from_slice(blob.as_bytes());
+            }
+            let tree = f.git.object(exo_git::Kind::Tree, &body);
             let next = f.git.commit(tree, &[f.main], ALEX, "Odd bytes");
             f.git.set_ref("refs/heads/main", &next);
-            "the mirror back, with a file that is not UTF-8"
+            f.git.set_ref("refs/heads/feature", &next);
+            "the mirror back, with a file and a name that are not UTF-8"
         }
     }
 }
@@ -366,6 +375,10 @@ fn steps(from: usize, to: usize) {
             // The report counts only new contents; the state counts them all.
             let counts = store::read_state(&roots[n].dir, TINY).unwrap().counts;
             assert!(counts.skipped_oversize > 0, "no content is past max_text_bytes");
+        }
+        if step == 20 {
+            // The content, and the name at the first head only.
+            assert_eq!(store::read_state(&roots[n].dir, TINY).unwrap().counts.skipped_not_utf8, 2);
         }
     }
     keep(&file, &report);
@@ -991,6 +1004,8 @@ fn the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back(
 
 /// What a scripted remote says next, for a lister that an indexer owns.
 static SCRIPT: Mutex<Result<Option<(Vec<(String, String)>, Option<String>)>, String>> = Mutex::new(Ok(None));
+/// How often [`SCRIPT`] was asked for.
+static ASKED: Mutex<usize> = Mutex::new(0);
 static OUR_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static THEIR_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -1016,6 +1031,7 @@ impl Lister for Scripted<Fetcher> {
     #[unconfined]
     #[partial]
     fn list(&mut self, url: &str, prefixes: &[&str]) -> Result<Option<Listing>, String> {
+        *ASKED.lock().unwrap() += 1;
         let mut fake = FakeRemote { answer: SCRIPT.lock().unwrap().clone(), asked: Vec::new() };
         Lister::list(&mut fake, url, prefixes)
     }
@@ -1040,6 +1056,36 @@ impl exo_tools::remote::Lister for Scripted<exo_tools::sync::Fetcher> {
     fn fetcher(&mut self) -> Option<&mut exo_tools::sync::Fetcher> {
         Some(&mut self.fetcher)
     }
+}
+
+/// A repository that keeps failing is counted up, which is what makes its waits grow
+/// ([`the_waits_are_the_twins`]), and while it fails a poll does not ask its remote.
+#[unconfined]
+#[partial]
+#[test]
+fn a_failing_repository_is_counted_and_not_polled() {
+    let mut f = fixture("failing", false);
+    // URLs this build cannot fetch from, so that nothing goes to the network.
+    let text = config_text(&f).replace("https://example.test/", "../upstream/");
+    set_config(&mut f, &text);
+    let background = Background::new();
+    let own = copy_config(&f.rt_config).ok().unwrap();
+    let mut indexer = Indexer::new(&f.dir, own, None, Scripted { fetcher: Fetcher::new() }, log_stderr);
+    for count in 1..4u32 {
+        indexer.tick(&background);
+        assert_eq!(indexer.failures(), vec![(ABSENT.to_string(), count)]);
+        assert_eq!(indexer.backing_off(), vec![ABSENT.to_string()]);
+        indexer.retry_next_tick();
+    }
+    indexer.tick(&background);
+    *SCRIPT.lock().unwrap() = Err("git: refused".to_string());
+    for _ in 0..2 {
+        indexer.poll_next_tick();
+        indexer.tick(&background);
+        assert_eq!(indexer.failures(), vec![(ABSENT.to_string(), 4), (TINY.to_string(), 1)]);
+        assert_eq!(*ASKED.lock().unwrap(), 1, "a failing repository's remote was asked again");
+    }
+    let _ = std::fs::remove_dir_all(&f.dir);
 }
 
 /// The lines logged so far, a `could not sync` line that repeats taken once.
@@ -1228,6 +1274,10 @@ fn servers_of_both_builds_hand_the_lease_over() {
     }
     exo_cli_rt::ToolSource::start_serving(&ours, &f.dir, &f.rt_config);
     exo_cli::ToolSource::stop_serving(&theirs);
+    wait_for_role(&ours, &f, "indexer");
+    // Started again without a stop: the first thread is stopped, and the new one takes
+    // the lease.
+    exo_cli_rt::ToolSource::start_serving(&ours, &f.dir, &f.rt_config);
     wait_for_role(&ours, &f, "indexer");
     exo_cli_rt::ToolSource::stop_serving(&ours);
     wait_for_lease(&f.dir);

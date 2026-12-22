@@ -73,7 +73,8 @@ also names `exo_json`, `exo_mcp` and `exo_write` (the twin's read set), and `too
 names `exo_tools` and `exo_write` (the twin's per-session state, which the twin's tools
 take); the tool modules under `tools/` reach the twin only through `tools::delegate`.
 Outside the tests, `source.rt`, `twin.rt` and `tools.rt` are the only files that name a
-dialect crate, and nothing of `exo_cli_rt` is used but its seam and its answer cut.
+dialect crate. Of `exo_cli_rt` the crate uses the seam, the answer cut, the helpers in
+its `status` module, `status_plan::repo_glob_match` and `tools::tool_error`.
 
 The shared helpers (`shared/`) and the tool modules once they are ported take the
 native crates the twin's tools take the dialect ones of: `exo_code_rt` (the facts of
@@ -345,7 +346,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 72 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 73 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -625,8 +626,10 @@ paths aside):
   the remote file, what a remote is asked, and the texts.
 - **`the_indexer_syncs_follows_its_mirrors_and_the_vault_and_takes_the_lease_back`**,
   **`the_indexer_logs_the_lines_the_twin_logs`**, **`the_waits_are_the_twins`**,
+  **`a_failing_repository_is_counted_and_not_polled`**,
   **`servers_of_both_builds_hand_the_lease_over`**: the indexer's ticks, each line it
-  logs, its waits, and servers of both builds taking over from each other.
+  logs, its waits, a repository that keeps failing, and servers of both builds taking
+  over from each other and from a second start.
 - **`a_sync_clones_and_fetches_over_http_as_the_twin`**: a clone, a fetch that has nothing
   to do and one that moves a head, from a git server on the loopback interface. (The
   test target is tagged `needs_loopback` for it.)

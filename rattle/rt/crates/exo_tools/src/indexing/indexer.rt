@@ -432,6 +432,29 @@ impl<L: Lister> Indexer<L> {
         self.last_poll = None;
     }
 
+    /// Makes every failing repository due for its next try.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn retry_next_tick(&mut self) {
+        let now = Instant::now();
+        for failing in self.failing.iter_mut() {
+            failing.retry_at = now;
+        }
+    }
+
+    /// The failing repositories, and how often in a row each failed.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn failures(&self) -> Vec<(String, u32)> {
+        let mut out: Vec<(String, u32)> = Vec::new();
+        for failing in self.failing.iter() {
+            out.push((failing.repo_id.clone(), failing.count));
+        }
+        out
+    }
+
     /// Repositories that failed lately and are not due for another try yet.
     #[unconfined]
     #[partial]
