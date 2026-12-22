@@ -121,16 +121,29 @@ abbrev pub AtFor : Option needle-Needle → compile-Program → List ℕ → ℕ
 AtFor None program text p = StartsMatch program text p ⊎ LineHolds (LineAccepts program) text p
 AtFor (Some n) program text p = Occurs n text p ⊎ LineHolds (TermHolds (Some n) program) text p
 
+-- A match of `regex`'s pattern starts at `p`: `p` is a character boundary of `text`
+-- from which the lowered tree the `Regex` keeps matches up to some `e` (`HirMatches`,
+-- what `find_at_with`'s `pattern`, `complete` and `leftmost` speak of).
+abbrev pub MatchStarts : Regex → List ℕ → ℕ → Type 0
+MatchStarts regex text p = IsBoundary text p × ((e : ℕ) × HirMatches regex.program.classes text regex.hir p e)
+
+-- What `whole_pass` is proved to find: a match start of a pattern whose word assertions
+-- take word characters to be ASCII (`AsciiWords`, the premise of `exo_regex_rt`'s
+-- `complete` and `leftmost`).
+abbrev pub WholeHit : Regex → List ℕ → ℕ → Type 0
+WholeHit regex text p = AsciiWords regex.hir × MatchStarts regex text p
+
 -- What `match_text` is proved to report for a term (`line_safe`, whether its
 -- `required` list is empty, needle, regex): a literal that holds no line break is
 -- found wherever its needle occurs in the text (`needle_pass`); any other literal, and
 -- a regular expression with an empty `required` list (no required literal, or the
 -- literal fast path off), on each line it is proved to accept (`TermHits`:
--- `line_pass`). A regular expression that cannot match a line end (`whole_pass`) or
--- that has required literals (`required_pass`) has nothing yet.
+-- `line_pass`); a regular expression that cannot match a line end wherever a match of
+-- it starts (`WholeHit`: `whole_pass`). One that has required literals
+-- (`required_pass`) has nothing yet.
 abbrev pub HitAt : Bool → Bool → Option needle-Needle → Regex → List ℕ → ℕ → Type 0
 HitAt true plain (Some n) regex text p = Occurs n text p
-HitAt true plain None regex text p = false ≡ true
+HitAt true plain None regex text p = WholeHit regex text p
 HitAt false plain (Some n) regex text p = LineHolds (TermHits (Some n) regex) text p
 HitAt false true None regex text p = LineHolds (TermHits None regex) text p
 HitAt false false None regex text p = false ≡ true

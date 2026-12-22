@@ -9,7 +9,7 @@ from RattleGenerated.Prelude use
     min, not, take, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_elem?, get_or, take
 from Rattle.core.specs.Text.Str use IsBoundary
-from Rattle.exo_search_rt.specs use line_of, Covers, AllFound, TermHit, TermHits, AllLineStarts, AllPositive, Reported, Rising, FoundFrom, LineHolds, Within, LineStart, NoLf, StartsMatch, TermHolds, lf_count,
+from Rattle.exo_search_rt.specs use WholeHit, line_of, Covers, AllFound, TermHit, TermHits, AllLineStarts, AllPositive, Reported, Rising, FoundFrom, LineHolds, Within, LineStart, NoLf, StartsMatch, TermHolds, lf_count,
     Segments, any_flag, bytes_of_refs, char_count, collapse, falses, glob_exact, glob_from, glob_go,
     keep_seg, reading_ok, row_after, seg_match, settled, shortest, split_segments, step_row, step_upto
 from Rattle.std.contracts use string-String-read-Hidden, collections-btree_map-BTreeMap-read-Hidden
@@ -361,7 +361,10 @@ matcher-impl-Matcher-whole_pass = record {
     × (now.line ≡ lf_count (take now.at now.bytes.now))
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
     × FoundFrom (λ p. StartsMatch now.term.now.regex.program now.text.now p) now.text.now now.bit
-        (length now.args.found.old) now.found.old;
+        (length now.args.found.old) now.found.old
+    × LineStart now.text.now now.at
+    × ((p : ℕ) → p < now.at → WholeHit now.term.now.regex now.text.now p
+       → (i : ℕ) × (length now.args.found.old ≤ i) × (get_elem? now.found.old i ≡ Some (line_of now.text.now p, now.bit)));
   matches-measure = λ now. length now.bytes + 1 - now.at;
   eol = λ now.
     (now.bytes.now ≡ now.text.now)
@@ -370,7 +373,11 @@ matcher-impl-Matcher-whole_pass = record {
     × (now.line ≡ lf_count (take now.k now.bytes.now))
     × (take (length now.args.found.old) now.found.old ≡ now.args.found.old)
     × FoundFrom (λ p. StartsMatch now.term.now.regex.program now.text.now p) now.text.now now.bit
-        (length now.args.found.old) now.found.old;
+        (length now.args.found.old) now.found.old
+    × ((i : ℕ) × (length now.args.found.old ≤ i)
+       × (get_elem? now.found.old i ≡ Some (min (now.line + 1) 4294967295, now.bit)))
+    × ((p : ℕ) → p ≤ now.k → WholeHit now.term.now.regex now.text.now p
+       → (i : ℕ) × (length now.args.found.old ≤ i) × (get_elem? now.found.old i ≡ Some (line_of now.text.now p, now.bit)));
   eol-measure = λ now. length now.bytes - now.k;
 }
 
