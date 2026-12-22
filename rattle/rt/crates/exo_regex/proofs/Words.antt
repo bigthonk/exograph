@@ -12,7 +12,7 @@ from native.Nat use mod-eq_of_lt
 from RattleLanguage.Target use address_space
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from std.Path use ap, refl, subst, sym, ◌∙◌
-from Rattle.exo_regex_rt.specs use InRanges, SortedRanges, ascii_word, pairs, unicode_word, word_at
+from Rattle.exo_regex_rt.specs use InRanges, SortedRanges, ascii_word, pairs, unicode_word
 from Rattle.exo_regex_rt.specs.Words use all_from, in_table, perl_word, sorted_b, code-is-perl-word,
     perl-word-sorted, perl-word-ascii, perl-word-past-ascii
 from Rattle.exo_regex_rt.types use tables-PERL_WORD_LO, tables-PERL_WORD_HI

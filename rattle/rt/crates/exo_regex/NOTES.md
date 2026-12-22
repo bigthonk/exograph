@@ -831,7 +831,7 @@ a series of pull requests, each after the previous one merges:
      and `false` of `find_at_with` and `is_match_with`; first for patterns without
      Unicode word assertions, so that the crates that search with this one can state
      theirs early, and then for all once the word characters beyond ASCII are pinned
-     down (see "Word characters beyond ASCII"). In two parts: 11c1 (#273), the
+     down (see "Word characters beyond ASCII"). In four parts: 11c1 (#273), the
      pieces (property 17); 11c2 (#292), the search loop and the `None` and `false`
      clauses for patterns without Unicode word assertions (property 18). Then 11c3 (#315):
      the word characters pinned (property 20). 11c4, dropping the premise from properties
