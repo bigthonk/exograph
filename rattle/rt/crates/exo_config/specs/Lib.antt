@@ -783,6 +783,10 @@ abbrev pub flat_tokens : List FlatLine → ℕ → List lexer-Token
 flat_tokens [] o = token_at types.lexer-TokenKind.Eof o o ∷ []
 flat_tokens (line ∷ rest) o = line_tokens line o ++ flat_tokens rest (o + line_length line)
 
+-- Line `i`.
+abbrev pub nth_line : List FlatLine → ℕ → Option FlatLine
+nth_line lines i = get_elem? lines i
+
 -- The byte at `i`.
 abbrev pub nth_byte : List ℕ → ℕ → Option ℕ
 nth_byte bytes i = get_elem? bytes i
@@ -817,6 +821,10 @@ events_after_key w1 eq w2 s n =
 -- `tokens` are what `lex` gives for `text` when it is lines of the subset.
 abbrev pub Lexes : List ℕ → List lexer-Token → Type 0
 Lexes text tokens = (lines : List FlatLine) → FlatOk lines → text ≡ render lines → tokens ≡ flat_tokens lines 0
+
+-- No line has the key of a line before it.
+abbrev pub KeysDistinct : List FlatLine → Type 0
+KeysDistinct lines = (d : ℕ) (line : FlatLine) → get_elem? lines d ≡ Some line → flat_find line.0 (take d lines) ≡ None
 
 -- `text` parses to `table`: when the text is lines of the subset, the table holds
 -- their strings under their keys, and nothing else.

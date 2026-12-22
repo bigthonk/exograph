@@ -24,6 +24,9 @@
 //! and no other key (`specs.Parses`). The lexer, `parse_events` and the builder
 //! each prove their part: the lexer gives the lines' tokens (`specs.Lexes`), the
 //! event parser their events, and the builder the table.
+//! `parse_toml` also ensures that such lines are accepted when their keys are
+//! distinct (`accepts`, `specs.KeysDistinct`), and that a repeated key is refused
+//! (`distinct`).
 //!
 //! A `Config` from `parse` carries the table it was read from as a ghost
 //! (`Config::document`, a `Seen<Table>` that takes no space at run time). A

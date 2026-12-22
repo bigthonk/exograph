@@ -497,7 +497,9 @@ fn empty_settings_tables() {
 
 /// Lines of the subset that `specs.Parses` names: `key = 'text'` and a line feed.
 /// The table holds each line's string under its key. `parse_tokens` ensures it for
-/// the tokens these lines lex to; this runs the lexer too.
+/// the tokens these lines lex to; this runs the lexer too. `parse_toml` accepts
+/// such lines when their keys are distinct (`accepts`) and refuses a repeated key
+/// (`distinct`).
 #[test]
 #[partial]
 #[unconfined]
@@ -507,6 +509,8 @@ fn lines_of_the_flat_subset() {
         toml_answer("a = 'x y'\nB-2_c = ''\nz = '\"#~'\n"),
         "ok {\"B-2_c\"=s\"\",\"a\"=s\"x y\",\"z\"=s\"\\\"#~\",}"
     );
+    let repeated = toml_answer("a = 'x'\nb = 'y'\na = 'z'\n");
+    assert!(repeated.starts_with("err TOML parse error at line 3, column 1") && repeated.contains("duplicate key"), "{repeated}");
 }
 
 /// Keys with dots and white space between their parts (`on_key`), and the

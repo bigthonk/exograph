@@ -131,6 +131,7 @@ impl<'a> Parser<'a> {
         ensures kept { self.new.tokens.now ≡ self.old.tokens.now }
         ensures got { (token : _) → result ≡ Some token → specs.nth_token self.old.tokens.now self.old.at ≡ Some token }
         ensures ended { result ≡ None → specs.nth_token self.old.tokens.now self.old.at ≡ None }
+        ensures same { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth) }
     {
         match self.tokens.get(self.at) {
             Some(token) => {
@@ -172,6 +173,7 @@ impl<'a> Parser<'a> {
               → token.kind ≡ types.lexer-TokenKind.Equals → kind ≡ types.lexer-TokenKind.Equals
               → result ≡ Some token
         }
+        ensures same { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth) }
     {
         match self.tokens.get(self.at) {
             Some(token) => {
@@ -234,6 +236,7 @@ impl<'a> Parser<'a> {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
         ensures pushed { self.new.events ≡ self.old.events ++ (specs.event_at kind encoding span.start span.end ∷ []) }
+        ensures same { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth) }
     {
         self.events.push(Event {
             kind,
@@ -261,6 +264,7 @@ impl<'a> Parser<'a> {
             (self.new.at ≡ self.old.at) × (self.new.tokens.now ≡ self.old.tokens.now)
         }
         ensures pushed { self.new.events ≡ self.old.events ++ (specs.event_at kind types.events-Encoding.Bare span.start span.end ∷ []) }
+        ensures same { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth) }
     {
         self.push(kind, Encoding::Bare, span);
     }
@@ -278,6 +282,8 @@ impl<'a> Parser<'a> {
             (r : _) → result ≡ Ok r
               → self.new.events ≡ self.old.events ++ (specs.event_at types.events-EventKind.SimpleKey encoding span.start span.end ∷ [])
         }
+        ensures same { self.new.input ≡ self.old.input }
+        ensures accepts { self.old.key_depth ≡ 0 → result ≡ Ok tt }
     {
         let depth = self.key_depth;
         self.key_depth = self.key_depth.saturating_add(1);
@@ -310,6 +316,7 @@ impl<'a> Parser<'a> {
         ensures pushed {
             self.new.events ≡ self.old.events ++ (specs.event_at types.events-EventKind.KeyValSep types.events-Encoding.Bare span.start span.end ∷ [])
         }
+        ensures reset { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ 0) }
     {
         self.key_depth = 0;
         self.plain(EventKind::KeyValSep, span);
@@ -395,8 +402,14 @@ impl<'a> Parser<'a> {
             (r : _) → result ≡ Ok r
               → self.new.events ≡ self.old.events ++ (specs.event_at types.events-EventKind.Newline types.events-Encoding.Bare span.start span.end ∷ [])
         }
+        ensures same { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth) }
+        ensures accepts { specs.nth_byte self.old.input.now span.start ≡ Some 10 → result ≡ Ok tt }
     {
-        if self.input.get(span.start..span.end) == Some(b"\r") {
+        let lone_cr = match self.input.get(span.start..span.end) {
+            Some(bytes) => bytes == b"\r",
+            None => false,
+        };
+        if lone_cr {
             return Err(fail(
                 "carriage return must be followed by newline",
                 &[Expected::Literal("\n")],
@@ -422,6 +435,7 @@ impl<'a> Parser<'a> {
             (t : _) → specs.nth_token self.old.tokens.now self.old.at ≡ Some t → t.kind ≡ types.lexer-TokenKind.Equals
               → (self.new.events ≡ self.old.events) × (self.new.at ≡ self.old.at)
         }
+        ensures same { (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth) }
     {
         if let Some(token) = self.next_if(TokenKind::Whitespace) {
             self.plain(EventKind::Whitespace, token.span);
@@ -441,6 +455,11 @@ impl<'a> Parser<'a> {
         ensures flat {
             (lines : _) (r : _) → self.old.tokens.now ≡ specs.flat_tokens lines 0 → self.old.at ≡ 0
               → result ≡ Ok r → self.new.events ≡ self.old.events ++ specs.flat_events lines 0
+        }
+        ensures accepts {
+            (lines : _) → specs.FlatOk lines → self.old.tokens.now ≡ specs.flat_tokens lines 0 → self.old.at ≡ 0
+              → self.old.input.now ≡ specs.render lines → self.old.key_depth ≡ 0
+              → result ≡ Ok tt
         }
     {
         while let Some(token) = self.next() {
@@ -503,6 +522,11 @@ impl<'a> Parser<'a> {
               → (self.new.events ≡ self.old.events ++ specs.events_after_key w1 eq w2 s n)
                 × (self.new.at ≡ self.old.at + 5)
         }
+        ensures accepts {
+            (w1 eq w2 s n : _) → specs.TokensAfterKey self.old.tokens.now self.old.at w1 eq w2 s n
+              → specs.nth_byte self.old.input.now n.span.start ≡ Some 10
+              → (result ≡ Ok tt) × (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ 0)
+        }
     {
         self.opt_dot_keys()?;
         self.opt_whitespace();
@@ -542,6 +566,14 @@ impl<'a> Parser<'a> {
                     ∷ specs.event_of_token types.events-EventKind.Scalar types.events-Encoding.LiteralString s
                     ∷ specs.event_of_token types.events-EventKind.Newline types.events-Encoding.Bare n ∷ []))
                 × (self.new.at ≡ self.old.at + 3)
+        }
+        ensures accepts {
+            (w2 s n : _)
+              → specs.nth_token self.old.tokens.now self.old.at ≡ Some w2 → w2.kind ≡ types.lexer-TokenKind.Whitespace
+              → specs.nth_token self.old.tokens.now (self.old.at + 1) ≡ Some s → s.kind ≡ types.lexer-TokenKind.LiteralString
+              → specs.nth_token self.old.tokens.now (self.old.at + 2) ≡ Some n → n.kind ≡ types.lexer-TokenKind.Newline
+              → specs.nth_byte self.old.input.now n.span.start ≡ Some 10
+              → (result ≡ Ok tt) × (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ 0)
         }
     {
         self.key_val_sep(eq.span);
@@ -751,6 +783,12 @@ impl<'a> Parser<'a> {
               → (self.new.events ≡ self.old.events ++ (specs.event_of_token types.events-EventKind.Whitespace types.events-Encoding.Bare t ∷ []))
                 × (self.new.at ≡ self.old.at + 1)
         }
+        ensures accepts {
+            (t e : _)
+              → specs.nth_token self.old.tokens.now self.old.at ≡ Some t → t.kind ≡ types.lexer-TokenKind.Whitespace
+              → specs.nth_token self.old.tokens.now (self.old.at + 1) ≡ Some e → e.kind ≡ types.lexer-TokenKind.Equals
+              → (result ≡ Ok true) × (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth)
+        }
     {
         self.opt_whitespace();
         while let Some(dot) = self.next_if(TokenKind::Dot) {
@@ -776,6 +814,10 @@ impl<'a> Parser<'a> {
               → result ≡ Ok r
               → (self.new.events ≡ self.old.events ++ (specs.event_of_token types.events-EventKind.Scalar types.events-Encoding.LiteralString t ∷ []))
                 × (self.new.at ≡ self.old.at + 1)
+        }
+        ensures accepts {
+            (t : _) → specs.nth_token self.old.tokens.now self.old.at ≡ Some t → t.kind ≡ types.lexer-TokenKind.LiteralString
+              → (result ≡ Ok tt) × (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth)
         }
     {
         let token = match self.next() {
@@ -837,6 +879,10 @@ impl<'a> Parser<'a> {
             scalar.kind ≡ types.lexer-TokenKind.LiteralString
               → (self.new.events ≡ self.old.events ++ (specs.event_of_token types.events-EventKind.Scalar types.events-Encoding.LiteralString scalar ∷ []))
                 × (self.new.at ≡ self.old.at)
+        }
+        ensures same {
+            scalar.kind ≡ types.lexer-TokenKind.LiteralString
+              → (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth)
         }
     {
         let mut span = scalar.span;
@@ -1122,6 +1168,11 @@ impl<'a> Parser<'a> {
               → (self.new.events ≡ self.old.events ++ (specs.event_of_token types.events-EventKind.Newline types.events-Encoding.Bare t ∷ []))
                 × (self.new.at ≡ self.old.at + 1)
         }
+        ensures accepts {
+            (t : _) → specs.nth_token self.old.tokens.now self.old.at ≡ Some t → t.kind ≡ types.lexer-TokenKind.Newline
+              → specs.nth_byte self.old.input.now t.span.start ≡ Some 10
+              → (result ≡ Ok tt) × (self.new.input ≡ self.old.input) × (self.new.key_depth ≡ self.old.key_depth)
+        }
     {
         while let Some(token) = self.next() {
             match token.kind {
@@ -1206,6 +1257,10 @@ pub fn parse_events(input: &str, tokens: &[Token]) -> Result<Vec<Event>, TomlErr
     ensures flat {
         (lines : _) (events : _) → tokens.now ≡ specs.flat_tokens lines 0 → result ≡ Ok events
           → events ≡ specs.flat_events lines 0
+    }
+    ensures accepts {
+        (lines : _) → specs.FlatOk lines → tokens.now ≡ specs.flat_tokens lines 0 → input.now ≡ specs.render lines
+          → (events : _) × (result ≡ Ok events)
     }
 {
     let mut parser = Parser {

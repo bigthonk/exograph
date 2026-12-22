@@ -385,7 +385,10 @@ pub fn ls_refs_response<R: Read + Drop>(body: R) -> Result<Vec<RemoteRef>, Fetch
 /// ones those lines name, in order, each as `ref_line_of` reads it. `ReadsGave` says
 /// only as much as `R`'s `read_gives` does: for a `&[u8]` body the bytes are its own
 /// (`specs.slice_gave`); for a generic `R` (or `Body`, as `Remote::ls_refs` passes) they
-/// are some response's, not tied to the stream (see NOTES.md).
+/// are some response's, not tied to the stream (see NOTES.md). The refs depend only on
+/// those bytes: two responses the spec accepts at the start of the same bytes list the
+/// same refs (`specs.lists-prefix-unique`), so for a `&[u8]` body any response the spec
+/// accepts at the start of the body lists these refs (`specs.slice-lists-unique`).
 #[total]
 pub fn ls_refs_response_within<R: Read + Drop>(
     body: R,

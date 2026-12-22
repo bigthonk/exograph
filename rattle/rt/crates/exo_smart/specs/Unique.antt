@@ -1,0 +1,222 @@
+-- `ListsRefs` pins the refs: bytes list at most one list of refs (`lists-unique`), and
+-- two responses at the start of the same bytes list the same refs (`lists-prefix-unique`).
+-- A pkt-line's four length bytes give its head (its kind and, for data, its length), so
+-- two lines framed at the start of the same bytes are one line, and the ref lines and
+-- flush of a response cut it one way.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from RattleGenerated.Prelude use
+    Err, List, Ok, Result, Some, [], length, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌, inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from native.List use lengths
+from Rattle.exo_smart_rt.types use
+    protocol-RemoteRef, pktline-Pkt, pktline-Head, pktline-HeadError, Data, Flush, Delim, ResponseEnd,
+    Line, HeadData, HeadFlush, HeadDelim, HeadEnd
+from Rattle.exo_smart_rt.specs.Pkt use Framed, frame_of, head_for, head_of4, split_from, split_of
+from Rattle.exo_smart_rt.specs.Build use without_nl
+from Rattle.exo_smart_rt.specs.Refs use ref_line_of
+from Rattle.exo_smart_rt.specs.Reads use ReadsGave, slice_gave
+from Rattle.std.specs.Lemmas.InMemory use Slice, slice_reads
+from Rattle.exo_smart_rt.specs.Listing use
+    RefLines, no_lines, one_line, ListsRefs
+
+-- ---- Lists
+
+assoc : (a b c : List ℕ) → (a ++ b) ++ c ≡ a ++ (b ++ c)
+assoc [] b c = refl
+assoc (x ∷ a) b c = ap (λ t. x ∷ t) (assoc a b c)
+
+nil-right : (a : List ℕ) → a ++ [] ≡ a
+nil-right [] = refl
+nil-right (x ∷ a) = ap (λ t. x ∷ t) (nil-right a)
+
+-- Equal lists cut at the same length give equal pieces.
+cut : (a b c d : List ℕ) → length a ≡ length c → a ++ b ≡ c ++ d → (a ≡ c) × (b ≡ d)
+cut [] b [] d l e = (refl, e)
+cut [] b (y ∷ c) d l e = absurd (grind only l)
+cut (x ∷ a) b [] d l e = absurd (grind only l)
+cut (x ∷ a) b (y ∷ c) d l e =
+  let xy : x ≡ y = grind only e in
+  let more = cut a b c d (grind only l) (grind only e) in
+  (grind only (xy, more.0), more.1)
+
+-- ---- Frames
+
+-- What a line adds after its length bytes.
+abbrev body_of : pktline-Pkt → List ℕ
+body_of (Data d) = d
+body_of Flush = []
+body_of Delim = []
+body_of ResponseEnd = []
+
+frame-body : (h : List ℕ) (p : pktline-Pkt) → frame_of h p ≡ h ++ body_of p
+frame-body h (Data d) = refl
+frame-body h Flush = sym (nil-right h)
+frame-body h Delim = sym (nil-right h)
+frame-body h ResponseEnd = sym (nil-right h)
+
+four : (h : List ℕ) → length h ≡ 4 → (a b c d : ℕ) × (h ≡ a ∷ b ∷ c ∷ d ∷ [])
+four [] l = absurd (grind only l)
+four (a ∷ []) l = absurd (grind only l)
+four (a ∷ b ∷ []) l = absurd (grind only l)
+four (a ∷ b ∷ c ∷ []) l = absurd (grind only l)
+four (a ∷ b ∷ c ∷ d ∷ []) l = (a, b, c, d, refl)
+four (a ∷ b ∷ c ∷ d ∷ e ∷ t) l = absurd (grind only l)
+
+-- A line split off its bytes has the head its length bytes give.
+split-head : (len : ℕ) (x : Result pktline-Head pktline-HeadError) (hd : pktline-Head) (used : ℕ)
+    → split_from len x ≡ Ok (Line hd used) → x ≡ Ok hd
+split-head len (Err e) hd used s = absurd (grind only s)
+split-head len (Ok (HeadData n)) hd used s = grind s
+split-head len (Ok HeadFlush) hd used s = grind only s
+split-head len (Ok HeadDelim) hd used s = grind only s
+split-head len (Ok HeadEnd) hd used s = grind only s
+
+split-four : (a b c d : ℕ) (rest : List ℕ)
+    → split_of (a ∷ b ∷ c ∷ d ∷ rest) ≡ split_from (length rest + 4) (head_of4 a b c d)
+unfolding split_of
+split-four a b c d rest = grind
+
+-- The length bytes of a framed line announce it.
+pub framed-head : (a b c d : ℕ) (p : pktline-Pkt) → Framed (a ∷ b ∷ c ∷ d ∷ []) p
+    → head_of4 a b c d ≡ Ok (head_for p)
+framed-head a b c d p f =
+  split-head (length (body_of p) + 4) (head_of4 a b c d) (head_for p) _
+    (sym (split-four a b c d (body_of p))
+      ∙ ap split_of (sym (frame-body (a ∷ b ∷ c ∷ d ∷ []) p)) ∙ f.1)
+
+-- Two lines with the same head, whose bodies followed by `r1` and `r2` are equal, are one
+-- line, and `r1 ≡ r2`.
+same-line : (p1 p2 : pktline-Pkt) (r1 r2 : List ℕ) → head_for p1 ≡ head_for p2
+    → body_of p1 ++ r1 ≡ body_of p2 ++ r2 → (p1 ≡ p2) × (r1 ≡ r2)
+same-line (Data d1) (Data d2) r1 r2 hd e =
+  let parts = cut d1 r1 d2 r2 (grind only hd) e in (ap Data parts.0, parts.1)
+same-line (Data d1) Flush r1 r2 hd e = absurd (grind only hd)
+same-line (Data d1) Delim r1 r2 hd e = absurd (grind only hd)
+same-line (Data d1) ResponseEnd r1 r2 hd e = absurd (grind only hd)
+same-line Flush (Data d2) r1 r2 hd e = absurd (grind only hd)
+same-line Flush Flush r1 r2 hd e = (refl, e)
+same-line Flush Delim r1 r2 hd e = absurd (grind only hd)
+same-line Flush ResponseEnd r1 r2 hd e = absurd (grind only hd)
+same-line Delim (Data d2) r1 r2 hd e = absurd (grind only hd)
+same-line Delim Flush r1 r2 hd e = absurd (grind only hd)
+same-line Delim Delim r1 r2 hd e = (refl, e)
+same-line Delim ResponseEnd r1 r2 hd e = absurd (grind only hd)
+same-line ResponseEnd (Data d2) r1 r2 hd e = absurd (grind only hd)
+same-line ResponseEnd Flush r1 r2 hd e = absurd (grind only hd)
+same-line ResponseEnd Delim r1 r2 hd e = absurd (grind only hd)
+same-line ResponseEnd ResponseEnd r1 r2 hd e = (refl, e)
+
+-- Two framed lines at the start of the same bytes are one line, with the same bytes after.
+pub frame-unique : (h1 h2 : List ℕ) (p1 p2 : pktline-Pkt) (r1 r2 : List ℕ)
+    → Framed h1 p1 → Framed h2 p2 → frame_of h1 p1 ++ r1 ≡ frame_of h2 p2 ++ r2
+    → (h1 ≡ h2) × (p1 ≡ p2) × (r1 ≡ r2)
+frame-unique h1 h2 p1 p2 r1 r2 f1 f2 e =
+  let e' : h1 ++ (body_of p1 ++ r1) ≡ h2 ++ (body_of p2 ++ r2) =
+    sym (assoc h1 (body_of p1) r1) ∙ ap (λ x. x ++ r1) (sym (frame-body h1 p1)) ∙ e
+      ∙ ap (λ x. x ++ r2) (frame-body h2 p2) ∙ assoc h2 (body_of p2) r2 in
+  let parts = cut h1 (body_of p1 ++ r1) h2 (body_of p2 ++ r2) (f1.0 ∙ sym f2.0) e' in
+  let w1 = four h1 f1.0 in
+  let w2 = four h2 f2.0 in
+  let a1 : head_of4 w1.0 w1.1 w1.2 w1.3 ≡ Ok (head_for p1) =
+    framed-head w1.0 w1.1 w1.2 w1.3 p1 (subst (λ h. Framed h p1) w1.4 f1) in
+  let a2 : head_of4 w2.0 w2.1 w2.2 w2.3 ≡ Ok (head_for p2) =
+    framed-head w2.0 w2.1 w2.2 w2.3 p2 (subst (λ h. Framed h p2) w2.4 f2) in
+  let same : (w1.0 ≡ w2.0) × (w1.1 ≡ w2.1) × (w1.2 ≡ w2.2) × (w1.3 ≡ w2.3) =
+    grind only (w1.4, w2.4, parts.0) in
+  let hd : head_for p1 ≡ head_for p2 = grind only (a1, a2, same) in
+  let line = same-line p1 p2 r1 r2 hd parts.1 in
+  (parts.0, line.0, line.1)
+
+-- ---- Ref lines from the front
+
+-- Ref lines are none, or a first line and ref lines after it.
+pub lines-front : (bytes : List ℕ) (refs : List protocol-RemoteRef) → RefLines bytes refs
+    → ((bytes ≡ []) × (refs ≡ []))
+      ⊎ ((h d rest : List ℕ) × (found : protocol-RemoteRef × ℕ) × (later : List protocol-RemoteRef)
+         × Framed h (Data d) × (ref_line_of (without_nl d) ≡ Some found) × RefLines rest later
+         × (bytes ≡ frame_of h (Data d) ++ rest) × (refs ≡ found.0 ∷ later))
+lines-front _ _ no_lines = inl (refl, refl)
+lines-front _ _ (one_line bytes head d refs found lines framed named) =
+  let last = frame_of head (Data d) in
+  elim (lines-front bytes refs lines) [
+    inl e ↦ inr (head, d, [], found, [], framed, named, no_lines,
+      ap (λ b. b ++ last) e.0 ∙ sym (nil-right last), ap (λ r. r ++ [ found.0 ]) e.1)
+  | inr w ↦ inr (w.0, w.1, w.2 ++ last, w.3, w.4 ++ [ found.0 ], w.5, w.6,
+      one_line w.2 head d w.4 found w.7 framed named,
+      ap (λ b. b ++ last) w.8 ∙ assoc (frame_of w.0 (Data w.1)) w.2 last,
+      ap (λ r. r ++ [ found.0 ]) w.9)
+  ]
+
+-- ---- Unique
+
+-- Ref lines at the start of bytes that start with a flush are none: a flush is not a
+-- data line.
+no-lines-before-flush : (lines h1 t1 rest : List ℕ) (refs : List protocol-RemoteRef)
+    → RefLines lines refs → Framed h1 Flush
+    → h1 ++ t1 ≡ lines ++ rest → refs ≡ []
+no-lines-before-flush lines h1 t1 rest refs a f1 e =
+  elim (lines-front lines refs a) [
+    inl w ↦ w.1
+  | inr w ↦
+      let e' : frame_of h1 Flush ++ t1 ≡ frame_of w.0 (Data w.1) ++ (w.2 ++ rest) =
+        e ∙ ap (λ b. b ++ rest) w.8 ∙ assoc (frame_of w.0 (Data w.1)) w.2 rest in
+      absurd (grind only ((frame-unique h1 w.0 Flush (Data w.1) t1 _ f1 w.5 e').1))
+  ]
+
+-- Ref lines then a flush, at the start of the same bytes, name the same refs. `RefLines`
+-- is built from the back, so recursion on it would peel the last line. This peels the
+-- first (`lines-front`) and recurses on `k`, a bound on `length l1`, which drops by at
+-- least 4 per line.
+lines-unique : (k : ℕ) (l1 l2 h1 h2 t1 t2 : List ℕ) (r1 r2 : List protocol-RemoteRef)
+    → length l1 ≤ k → RefLines l1 r1 → RefLines l2 r2 → Framed h1 Flush → Framed h2 Flush
+    → l1 ++ (h1 ++ t1) ≡ l2 ++ (h2 ++ t2) → r1 ≡ r2
+lines-unique zero l1 l2 h1 h2 t1 t2 r1 r2 le a b f1 f2 e =
+  elim (lines-front l1 r1 a) [
+    inl w ↦ w.1 ∙ sym (no-lines-before-flush l2 h1 t1 (h2 ++ t2) r2 b f1 (ap (λ x. x ++ (h1 ++ t1)) (sym w.0) ∙ e))
+  | inr w ↦
+      let long : length l1 ≡ length (frame_of w.0 (Data w.1)) + length w.2 = grind only (w.8, lengths) in
+      absurd (omega (le, long, w.5.2))
+  ]
+lines-unique (suc k) l1 l2 h1 h2 t1 t2 r1 r2 le a b f1 f2 e =
+  elim (lines-front l1 r1 a) [
+    inl w ↦ w.1 ∙ sym (no-lines-before-flush l2 h1 t1 (h2 ++ t2) r2 b f1 (ap (λ x. x ++ (h1 ++ t1)) (sym w.0) ∙ e))
+  | inr w ↦ elim (lines-front l2 r2 b) [
+      inl v ↦ no-lines-before-flush l1 h2 t2 (h1 ++ t1) r1 a f2 (ap (λ x. x ++ (h2 ++ t2)) (sym v.0) ∙ sym e) ∙ sym v.1
+    | inr v ↦
+        let e' : frame_of w.0 (Data w.1) ++ (w.2 ++ (h1 ++ t1)) ≡ frame_of v.0 (Data v.1) ++ (v.2 ++ (h2 ++ t2)) =
+          sym (assoc (frame_of w.0 (Data w.1)) w.2 (h1 ++ t1)) ∙ ap (λ x. x ++ (h1 ++ t1)) (sym w.8) ∙ e
+            ∙ ap (λ x. x ++ (h2 ++ t2)) v.8 ∙ assoc (frame_of v.0 (Data v.1)) v.2 (h2 ++ t2) in
+        let one = frame-unique w.0 v.0 (Data w.1) (Data v.1) (w.2 ++ (h1 ++ t1)) (v.2 ++ (h2 ++ t2)) w.5 v.5 e' in
+        let dd : w.1 ≡ v.1 = grind only (one.1) in
+        let ff : w.3 ≡ v.3 = grind only (w.6, v.6, dd) in
+        let long : length l1 ≡ length (frame_of w.0 (Data w.1)) + length w.2 = grind only (w.8, lengths) in
+        let rest = lines-unique k w.2 v.2 h1 h2 t1 t2 w.4 v.4 (omega (le, long, w.5.2)) w.7 v.7 f1 f2 one.2 in
+        w.9 ∙ grind only (ff, rest) ∙ sym v.9
+    ]
+  ]
+
+-- Two responses at the start of the same bytes list the same refs.
+pub lists-prefix-unique : (b1 b2 t1 t2 : List ℕ) (r1 r2 : List protocol-RemoteRef)
+    → ListsRefs b1 r1 → ListsRefs b2 r2 → b1 ++ t1 ≡ b2 ++ t2 → r1 ≡ r2
+lists-prefix-unique b1 b2 t1 t2 r1 r2 a b same =
+  let e : a.0 ++ (a.1 ++ t1) ≡ b.0 ++ (b.1 ++ t2) =
+    sym (assoc a.0 a.1 t1) ∙ ap (λ x. x ++ t1) (sym a.4) ∙ same
+      ∙ ap (λ x. x ++ t2) b.4 ∙ assoc b.0 b.1 t2 in
+  lines-unique (length a.0) a.0 b.0 a.1 b.1 t1 t2 r1 r2 (omega) a.2 b.2 a.3 b.3 e
+
+-- Bytes list at most one list of refs.
+pub lists-unique : (bytes : List ℕ) (r1 r2 : List protocol-RemoteRef)
+    → ListsRefs bytes r1 → ListsRefs bytes r2 → r1 ≡ r2
+lists-unique bytes r1 r2 a b = lists-prefix-unique bytes bytes [] [] r1 r2 a b refl
+
+-- For a `&[u8]` body: the refs that `ls_refs_response`'s `lists` gives (a response the
+-- reads gave, `ListsRefs bytes refs`) are the refs of any response the spec accepts at
+-- the start of the body.
+pub slice-lists-unique : (before after : Slice) (bytes : List ℕ) (refs : List protocol-RemoteRef)
+    → ReadsGave slice_reads before bytes after → ListsRefs bytes refs
+    → (other rest : List ℕ) (others : List protocol-RemoteRef)
+    → before.now ≡ other ++ rest → ListsRefs other others → refs ≡ others
+slice-lists-unique before after bytes refs gave lists other rest others whole listed =
+  lists-prefix-unique bytes other after.now rest refs others lists listed
+    (sym (slice_gave before after bytes gave) ∙ whole)

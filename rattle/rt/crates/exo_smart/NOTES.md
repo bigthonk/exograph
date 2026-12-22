@@ -80,7 +80,7 @@ the stream readers included.
   default `⊤` it names no bytes (see Library gaps).
 
 **What `ls-refs` returns and sends (`src/protocol.rt`, `src/lib.rt`; `specs/Refs.antt`,
-`specs/Http.antt`).**
+`specs/Listing.antt`, `specs/Unique.antt`, `specs/Http.antt`).**
 
 - `is_oid` equals the spec `oid_text` (40 lower-case hex digits), and
   `is_listable_name` equals `listable` (1 to 4096 bytes, none below a space, no DEL).
@@ -118,6 +118,22 @@ the stream readers included.
   one way, as `exact` does: the spec has neither the limits (`max_refs`, `max_bytes`)
   nor UTF-8 validity, so some responses it accepts are refused (as are read errors);
   an `ERR` line, a delimiter and an empty data line it refuses as the code does.
+- **`ListsRefs` pins the refs** (`specs/Unique.antt`): bytes list at most one list of
+  refs (`lists-unique`: `ListsRefs bytes r1 → ListsRefs bytes r2 → r1 ≡ r2`), and two
+  responses at the start of the same bytes list the same refs (`lists-prefix-unique`:
+  `ListsRefs b1 r1 → ListsRefs b2 r2 → b1 ++ t1 ≡ b2 ++ t2 → r1 ≡ r2`). A pkt-line's
+  four length bytes give its head (`framed-head`), so two `Framed` lines at the start of
+  the same bytes are one line with the same bytes after it (`frame-unique`); a flush is
+  not a data line, so ref lines before a leading flush are none
+  (`no-lines-before-flush`, private); and since `ref_line_of` is a function, equal lines
+  name equal refs. `RefLines` is built from the back, so `lines-front` first reads it
+  from the front. For a `&[u8]` body, `slice-lists-unique` puts this together with
+  `slice_gave`: the refs `lists` gives are those of any whole response the spec accepts
+  at the start of the body, so they depend only on the body. For a generic `R` or
+  `Remote::ls_refs` the bytes are existential, so this adds nothing for callers until
+  the stream names its bytes. The `pub` lemmas (`framed-head`, `frame-unique`,
+  `lines-front`, `lists-prefix-unique`, `lists-unique`, `slice-lists-unique`) are in
+  `specs/` so dependents can use them.
 - `Remote::post`'s `sent`: on `Ok`, `specs.Posted`: some states of the connector's
   stream type are related, by its own `write_all_gives` and `flush_gives`, through one
   successful `write_all` of exactly `request_of` with the method `POST`, the target
@@ -298,9 +314,6 @@ empty data line instead of a flush.
 - That a response `ls_refs_response` refuses is one the spec refuses (`lists` runs one
   way). This needs the spec to gain the limits and UTF-8 validity first. The whole parse
   is also covered by the differential tests.
-- That `ListsRefs` pins the refs: one list of refs for given bytes. It holds (data heads
-  announce at least 4, a flush 0, so the frames split the bytes one way, and
-  `ref_line_of` is a function) but is not proved.
 
 ## Differences from the twin
 

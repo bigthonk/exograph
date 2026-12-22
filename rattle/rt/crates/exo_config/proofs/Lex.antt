@@ -45,15 +45,15 @@ drop_get [] (suc _) _ = refl
 drop_get (x ∷ xs) (suc s) k = drop_get xs s k ∙ ap (get_elem? (x ∷ xs)) (let z : suc (s + k) ≡ suc s + k = omega in z)
 
 -- The byte `k` places after `s`, when the bytes from `s` are `ys`.
-byte_after : (xs ys : List ℕ) (s k : ℕ) → drop s xs ≡ ys → get_elem? xs (s + k) ≡ get_elem? ys k
+pub byte_after : (xs ys : List ℕ) (s k : ℕ) → drop s xs ≡ ys → get_elem? xs (s + k) ≡ get_elem? ys k
 byte_after xs ys s k is = sym (drop_get xs s k) ∙ ap (λ l. get_elem? l k) is
 
-all_at : (ok : ℕ → Bool) (xs : List ℕ) (k c : ℕ) → AllBytes ok xs → get_elem? xs k ≡ some c → ok c ≡ true
+pub all_at : (ok : ℕ → Bool) (xs : List ℕ) (k c : ℕ) → AllBytes ok xs → get_elem? xs k ≡ some c → ok c ≡ true
 all_at _ [] _ c _ found = absurd (none-ne-some c found)
 all_at ok (x ∷ _) zero c all found = let same : x ≡ c = cc found in subst (λ b. ok b ≡ true) same all.0
 all_at ok (_ ∷ rest) (suc k) c all found = all_at ok rest k c all.1 found
 
-lt_or_eq : (d n : ℕ) → d ≤ n → (d < n) ⊎ (d ≡ n)
+pub lt_or_eq : (d n : ℕ) → d ≤ n → (d < n) ⊎ (d ≡ n)
 lt_or_eq zero zero _ = inr refl
 lt_or_eq zero (suc _) _ = inl omega
 lt_or_eq (suc _) zero le = let no : ⊥ = omega in absurd no
@@ -376,7 +376,7 @@ split6 (suc i) =
     ]
 
 -- What the subset says about line `d`.
-ok_at : (lines : List FlatLine) (d : ℕ) (key text : List ℕ) → FlatOk lines → get_elem? lines d ≡ some (key, text)
+pub ok_at : (lines : List FlatLine) (d : ℕ) (key text : List ℕ) → FlatOk lines → get_elem? lines d ≡ some (key, text)
     → (0 < length key) × AllBytes bare_byte key × AllBytes text_byte text
 ok_at [] _ key text _ found = absurd (none-ne-some (key, text) found)
 ok_at ((k, x) ∷ rest) zero key text ok found =
@@ -385,7 +385,7 @@ ok_at ((k, x) ∷ rest) zero key text ok found =
 ok_at ((k, x) ∷ rest) (suc d) key text ok found = ok_at rest d key text ok.3 found
 
 -- The bytes from the start of line `d`.
-line_bytes : (lines : List FlatLine) (d : ℕ) (key text : List ℕ) → get_elem? lines d ≡ some (key, text)
+pub line_bytes : (lines : List FlatLine) (d : ℕ) (key text : List ℕ) → get_elem? lines d ≡ some (key, text)
     → drop (length (render (take d lines))) (render lines)
       ≡ key ++ (32 ∷ (61 ∷ (32 ∷ (39 ∷ (text ++ (39 ∷ (10 ∷ render (drop (suc d) lines))))))))
 line_bytes lines d key text found =

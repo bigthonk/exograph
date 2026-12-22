@@ -17,7 +17,9 @@ fn fail(base: usize, description: &str, expected: &[Expected], start: usize, end
     )
 }
 
-fn is_literal_char(b: u8) -> bool {
+fn is_literal_char(b: u8) -> bool
+    ensures text { specs.text_byte b ≡ true → result ≡ true }
+{
     b == 0x09 || (0x20..=0x26).contains(&b) || (0x28..=0x7E).contains(&b) || b >= 0x80
 }
 
@@ -66,6 +68,9 @@ fn between(
     ensures place {
         (pair : _) → result ≡ Ok pair → (pair.0 ≡ length open.now) × (pair.1 ≡ length raw.now - length close.now)
     }
+    ensures accepts {
+        (text : _) → specs.Ascii raw.now → raw.now ≡ open.now ++ (text ++ close.now) → (pair : _) × (result ≡ Ok pair)
+    }
 {
     let expected = [Expected::Literal(quote)];
     if !raw.starts_with(open) {
@@ -105,6 +110,10 @@ fn after_first_newline(bytes: &[u8], at: usize, end: usize) -> usize
 pub fn decode_literal_string(raw: &str, base: usize) -> Decoded
     ensures inner {
         (text : _) → result ≡ Ok text → specs.Ascii raw.now → text ≡ specs.slice_of raw.now 1 (length raw.now - 1)
+    }
+    ensures accepts {
+        (text : _) → specs.Ascii raw.now → raw.now ≡ 39 ∷ (text ++ (39 ∷ [])) → specs.AllBytes specs.text_byte text
+          → (s : _) × (result ≡ Ok s)
     }
 {
     const INVALID: &str = "invalid literal string";
@@ -430,12 +439,15 @@ const KEY_CHARS: [Expected; 4] = [
     Expected::Literal("_"),
 ];
 
-fn is_unquoted_char(b: u8) -> bool {
+fn is_unquoted_char(b: u8) -> bool
+    ensures bare { specs.bare_byte b ≡ true → result ≡ true }
+{
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
 pub fn decode_unquoted_key(raw: &str, base: usize) -> Decoded
     ensures same { (text : _) → result ≡ Ok text → text ≡ raw.now }
+    ensures accepts { 0 < length raw.now → specs.AllBytes specs.bare_byte raw.now → (s : _) × (result ≡ Ok s) }
 {
     let bytes = raw.as_bytes();
     if bytes.is_empty() {
@@ -458,6 +470,10 @@ pub fn decode_unquoted_key(raw: &str, base: usize) -> Decoded
 /// A key, by how it is written. A multi-line string is never a key.
 pub fn decode_key(raw: &str, encoding: Encoding, base: usize) -> Decoded
     ensures bare { (text : _) → encoding ≡ types.events-Encoding.Bare → result ≡ Ok text → text ≡ raw.now }
+    ensures accepts {
+        encoding ≡ types.events-Encoding.Bare → 0 < length raw.now → specs.AllBytes specs.bare_byte raw.now
+          → (s : _) × (result ≡ Ok s)
+    }
 {
     let quoted = [
         Expected::Description("basic string"),

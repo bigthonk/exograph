@@ -542,6 +542,86 @@ step_key lines at at' e table table' ok start got done Q flat =
      subst (λ n. (n ≤ length lines) × ((at' ≡ 6 * n) ⊎ ((0 < n) × (at' + 1 ≡ 6 * n))) × FlatTable (take n lines) table')
        (sym q) (omega, inr (omega, let m = res.1 in omega), tbl))
 
+-- A key event at a line's start: the line, and where its key and its string are.
+pub key_line : (lines : List FlatLine) (at : ℕ) (e : events-Event) → FlatOk lines
+    → at ≡ 6 * ((at + 1) / 6) → get_elem? (flat_events lines 0) at ≡ some e
+    → (key : List ℕ) × (text : List ℕ) × (get_elem? lines ((at + 1) / 6) ≡ some (key, text))
+      × (span : error-Span) × (e.encoding ≡ types.events-Encoding.Bare) × SpanIn (render lines) e.span
+      × RestOfLine (flat_events lines 0) (at + 1) (render lines) span
+      × (slice_of (render lines) e.span.start e.span.end ≡ key)
+      × (slice_of (render lines) span.start span.end ≡ 39 ∷ (text ++ (39 ∷ [])))
+key_line lines at e ok start got =
+    let d = (at + 1) / 6 in
+    let events = flat_events lines 0 in
+    let count = events_len lines 0 in
+    let below : at < length events = within _ at e got in
+    let d_lt : d < length lines = omega in
+    let picked = get_below lines d d_lt in
+    let key = picked.0.0 in
+    let text = picked.0.1 in
+    let found : get_elem? lines d ≡ some (key, text) = picked.1 in
+    let o = length (render (take d lines)) in
+    let at_i : (i j : ℕ) → j < 6 → i ≡ j + 6 * d → get_elem? events i ≡ get_elem? (line_events (key, text) o) j =
+        λ i j small place. ap (get_elem? events) place ∙ events_at0 lines d j (key, text) found small in
+    let here : get_elem? (line_events (key, text) o) 0 ≡ some e = sym (at_i at 0 omega omega) ∙ got in
+    let e_is : event_at types.events-EventKind.SimpleKey types.events-Encoding.Bare o (o + length key) ≡ e = cc here in
+    let whole = render_at lines d (key, text) found in
+    let before = render (take d lines) in
+    let after = render (drop (suc d) lines) in
+    let size : length (render lines) ≡ o + (length key + length text + 6 + length after) =
+        let a = len_app before (render_line (key, text) ++ after) in
+        let b = len_app (render_line (key, text)) after in
+        let c = line_len (key, text) in
+        ap length whole ∙ omega in
+    let span : error-Span = record { start = o + length key + 3; end = o + length key + length text + 5 } in
+    let span_in : SpanIn (render lines) span = (omega, omega) in
+    let rest : RestOfLine events (at + 1) (render lines) span =
+        (ap kind_of (at_i (at + 1) 1 omega omega),
+         ap kind_of (at_i (at + 1 + 1) 2 omega omega),
+         ap kind_of (at_i (at + 1 + 2) 3 omega omega),
+         at_i (at + 1 + 3) 4 omega omega, span_in) in
+    let bare : e.encoding ≡ types.events-Encoding.Bare = ap (λ x. x.encoding) (sym e_is) in
+    let key_in : SpanIn (render lines) e.span =
+        subst (λ x. SpanIn (render lines) x.span) e_is (let p : SpanIn (render lines) (record { start = o; end = o + length key }) = (omega, omega) in p) in
+    let key_text : slice_of (render lines) e.span.start e.span.end ≡ key =
+        ap (λ x. slice_of (render lines) x.span.start x.span.end) (sym e_is)
+          ∙ ap (λ x. slice_of x o (o + length key)) whole ∙ key_slice before after key text in
+    let lit : slice_of (render lines) span.start span.end ≡ 39 ∷ (text ++ (39 ∷ [])) =
+        ap (λ x. slice_of x span.start span.end) whole ∙ string_slice before after key text in
+    (key, text, found, span, bare, key_in, rest, key_text, lit)
+
+le_split : (d n : ℕ) → d ≤ n → (d < n) ⊎ (d ≡ n)
+le_split zero zero _ = inr refl
+le_split zero (suc _) _ = inl omega
+le_split (suc _) zero le = let no : ⊥ = omega in absurd no
+le_split (suc d) (suc n) le = elim (le_split d n omega) [
+  | inl small ↦ inl omega
+  | inr same ↦ inr (ap suc same)
+]
+
+found_none : (o : Option (List ℕ)) → found_text o ≡ none → o ≡ none
+found_none none _ = refl
+found_none (some t) is = absurd (cc is)
+
+-- No event left: the builder is past every line.
+pub exit_count : (lines : List FlatLine) (at : ℕ) (table : TableM)
+    → LinesDone lines at table → get_elem? (flat_events lines 0) at ≡ none → (at + 1) / 6 ≡ length lines
+exit_count lines at table done ended =
+    let count = events_len lines 0 in
+    let bound = done.0 in
+    let gone : (at < length (flat_events lines 0)) → ⊥ = λ inside.
+        let p = get_below (flat_events lines 0) at inside in
+        none-ne-some p.0 (sym ended ∙ p.1) in
+    elim done.1 [
+      | inl start ↦
+          let cases : ((at + 1) / 6 < length lines) ⊎ (length lines ≤ (at + 1) / 6) = omega in
+          elim cases [
+            | inl less ↦ absurd (gone omega)
+            | inr more ↦ omega
+          ]
+      | inr end ↦ let e = end.1 in absurd (gone omega)
+    ]
+
 -- A line feed read: the builder is at the next line.
 pub step_end : (lines : List FlatLine) (at at' : ℕ) (table : TableM)
     → (0 < (at + 1) / 6) × (at + 1 ≡ 6 * ((at + 1) / 6)) → (at + 1) / 6 ≤ length lines
@@ -707,6 +787,88 @@ document-impl-Builder-a-document-loop-self-preserved known =
                    subst (λ t. LinesDone lines known.match-kind.self.at t) (sym way.current_table-is)
                      (subst (λ x. LinesDone lines x.at known.loop-self.current_table) (sym way.self-is)
                        (step_end lines s.at b.at known.loop-self.current_table end done.0 done.2 moved)))
+            ]
+      ] in
+      goal,
+     λ lines ok input_is at0 events_is d0 line0 below0 got0.
+      let f = inv.5 lines ok input_is at0 events_is in
+      let seen = inv.6 lines ok input_is at0 events_is in
+      let done = f.2 in
+      let events_now : s.events.now ≡ flat_events lines 0 = inv.1 ∙ events_is in
+      let input_now : s.input.now ≡ render lines = f.1 in
+      let got : get_elem? (flat_events lines 0) s.at ≡ some e =
+          ap (λ es. get_elem? es s.at) (sym events_now) ∙ known.next.ensures.got e known.in-Some.is in
+      let b_events : b.events.now ≡ flat_events lines 0 = known.next.ensures.kept ∙ events_now in
+      let b_input : b.input.now ≡ render lines = ap (λ i. i.now) known.next.ensures.same_input ∙ input_now in
+      let goal : flat_find line0.0 (take d0 lines) ≡ none = elim known.match-kind.branch [
+        | inl way ↦
+            let key : e.kind ≡ types.events-EventKind.SimpleKey → ⊥ = λ kind.
+                elim way.in-StdTableOpen.is [
+                  | inl c ↦ cc (sym c.is ∙ kind)
+                  | inr c ↦ cc (sym c.is ∙ kind)
+                ] in
+            let line : e.kind ≡ types.events-EventKind.Newline → ⊥ = λ kind.
+                elim way.in-StdTableOpen.is [
+                  | inl c ↦ cc (sym c.is ∙ kind)
+                  | inr c ↦ cc (sym c.is ∙ kind)
+                ] in
+            absurd (elim done.1 [
+              | inl start ↦ key (kind_start lines s.at ((s.at + 1) / 6) e start got)
+              | inr end ↦ line (kind_end lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got)
+            ])
+        | inr (inl way) ↦
+            elim done.1 [
+              | inl start ↦
+                  let pk = key_line lines s.at e ok start got in
+                  let span = pk.3 in
+                  let a_b = subst Ascii (sym b_input) (render_ascii lines ok) in
+                  let k_b = subst (λ i. SpanIn i e.span) (sym b_input) pk.5 in
+                  let r_b = subst (λ es. RestOfLine es b.at b.input.now span) (sym b_events)
+                      (subst (λ i. RestOfLine (flat_events lines 0) b.at i span) (sym b_input)
+                        (subst (λ a. RestOfLine (flat_events lines 0) a (render lines) span) (sym moved) pk.6)) in
+                  let r = way.key_value.ensures.flat span way.in_ok-key_value.field-0 pk.4 a_b k_b r_b way.in_ok-key_value.is in
+                  let at_new : known.match-kind.self.at ≡ s.at + 1 + 4 = ap (λ x. x.at) way.self-is ∙ r.1 ∙ ap (λ a. a + 4) moved in
+                  elim (le_split d0 ((s.at + 1) / 6) omega) [
+                    | inl less ↦ seen d0 line0 less got0
+                    | inr same ↦
+                        let fr = way.key_value.ensures.fresh span way.in_ok-key_value.field-0 pk.4 a_b k_b r_b way.in_ok-key_value.is in
+                        let fr_r : table_find (slice_of (render lines) e.span.start e.span.end) known.loop-self.current_table ≡ none =
+                            subst (λ i. table_find (slice_of i e.span.start e.span.end) known.loop-self.current_table ≡ none) b_input fr in
+                        let key_none : table_find pk.0 known.loop-self.current_table ≡ none =
+                            subst (λ k. table_find k known.loop-self.current_table ≡ none) pk.7 fr_r in
+                        let ff : flat_find pk.0 (take ((s.at + 1) / 6) lines) ≡ none =
+                            found_none _ (sym (done.2 pk.0) ∙ key_none) in
+                        let l_is : (pk.0, pk.1) ≡ line0 =
+                            cc (sym pk.2 ∙ ap (get_elem? lines) (sym same) ∙ got0) in
+                        subst (λ (l : FlatLine). flat_find l.0 (take d0 lines) ≡ none) l_is
+                          (subst (λ m. flat_find pk.0 (take m lines) ≡ none) (sym same) ff)
+                  ]
+              | inr end ↦
+                  absurd (cc (sym (kind_end lines s.at ((s.at + 1) / 6) e end.1 end.0 done.0 got) ∙ way.in-SimpleKey.is))
+            ]
+        | inr (inr way) ↦
+            elim done.1 [
+              | inl start ↦
+                  let kind = kind_start lines s.at ((s.at + 1) / 6) e start got in
+                  absurd (elim way.in_default.is [
+                      | inl c ↦ cc (sym c.is ∙ kind)
+                      | inr (inl c) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inl c)) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inl c))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inl c)))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inl c))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inl c)))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inl c))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c)))))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl c))))))))))) ↦ cc (sym c.is ∙ kind)
+                      | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr c))))))))))) ↦ cc (sym c.is ∙ kind)
+                    ])
+              | inr end ↦
+                  let at_new : known.match-kind.self.at ≡ s.at + 1 = ap (λ x. x.at) way.self-is ∙ moved in
+                  let e1 = end.1 in
+                  seen d0 line0 omega got0
             ]
       ] in
       goal)

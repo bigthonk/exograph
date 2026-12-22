@@ -10,9 +10,9 @@ Dependencies: the native `//rt/crates/exo_access:exo_access_rt` and
 `exo_vault_rt`. No Rust crate is a dependency of the library. The differential tests
 use `test_deps` on `//rust/crates/exo_config` and the Rust crates its arguments need.
 
-The crate is 6,767 lines of code (unit tests inside source files counted as code)
-besides the tests in `src/tests.rt` (1,170), the differential tests (839) and the
-corpus (1,287). The specs are 824 lines and the proofs 4,799. A later
+The crate is 6,925 lines of code (unit tests inside source files counted as code)
+besides the tests in `src/tests.rt` (1,174), the differential tests (839) and the
+corpus (1,287). The specs are 832 lines and the proofs 5,552. A later
 split that keeps each piece near a thousand lines is the TOML reader (`lexer`,
 `strings`, `scalar`, `datetime`, `events`, `document`, `value`, `error`) apart from
 the typed config (`raw`, `plain`, `config`, `init`).
@@ -191,6 +191,42 @@ the tests theorem. No goal uses `proved = False`.
   after the quote were each refused. `lines_of_the_flat_subset` (`src/tests.rt`)
   runs the whole reader on such lines, and the lexer test of the same name checks
   their tokens.
+- **The subset is accepted (`accepts`), and a repeated key refused (`distinct`).**
+  `specs.KeysDistinct lines` says no line has the key of a line before it.
+  `parse_toml` ensures (`accepts`) that lines of the subset with distinct keys give
+  an `Ok` table, and (`distinct`) that lines whose text gives `Ok` have distinct
+  keys, so a repeated key is an error. With `parses`, an `Ok` on the subset is the
+  table of the lines, and lines with distinct keys always give it. `parse_tokens`
+  ensures the same on the lines' tokens; `parse_toml` adds `lex`'s `flat`.
+  - *The event parser.* `parse_events` ensures (`accepts`) that the tokens of
+    lines over their text give `Ok`. `Parser::document`'s loop adds "the input is
+    the one it started with and `key_depth` is 0", and `rest_of_expression`,
+    `key_value_from`, `opt_dot_keys`, `value`, `ws_comment_newline`,
+    `simple_key` and `newline` each say that they return `Ok` on a line's tokens
+    (`accepts`; `simple_key` when `key_depth` is 0) and keep the input (`same`).
+    `key_depth` is kept (`same` on `next`, `next_if`, `push`, `plain`,
+    `opt_whitespace`, `on_scalar` and the others), except that `simple_key`
+    raises it and `key_val_sep`'s `reset` sets it to 0, so a line ends at 0. The
+    line feed is byte 10, so `newline`'s lone-CR check passes (`newline_byte`).
+    The eleven error returns of the loop are answered in `proofs/Accept.antt`.
+  - *The builder.* `Builder::document` ensures (`accepts`) that the events of
+    lines with distinct keys give an `Ok` root and (`distinct`) that an `Ok` root
+    means distinct keys. The decoders say they accept a line's bytes
+    (`is_literal_char`'s `text`, `is_unquoted_char`'s `bare`, and `accepts` on
+    `between`, `decode_literal_string`, `decode_unquoted_key`, `decode_key`,
+    `decode_scalar`, `on_scalar`, `value`, `close_key`, `on_key`, `descend_path`,
+    `finish_table`, `key_value`). `capture_key_value` ensures `accepts` (a key the
+    table has not got is stored) and `fresh` (an `Ok` means the table had not got
+    the key), and `key_value` lifts `fresh` to the line's key. The loop keeps
+    "line `d` before the place has a key no line before it has" (with `LinesDone`,
+    the table before line `d` holds the keys of its first `d` lines). `key_line`
+    (`proofs/Flat.antt`) unpacks a line at the place; the error returns are
+    answered in `proofs/Accept.antt`.
+  Plants: `parse_toml`'s `accepts` without `KeysDistinct` was refused,
+  `capture_key_value` checking an empty key instead of the line's key was refused
+  (`accepts` and `fresh`), and `newline` refusing a line feed instead of a lone
+  carriage return was refused. `lines_of_the_flat_subset` checks that a repeated
+  key is refused at its line.
 - **Agreement with the twin** is checked, not proved. `src/differential.rt`
   compares the TOML dump (integers by radix and digits, floats by their stored
   text, plus spans, `of_tables`, and the table flags) and a full typed dump
@@ -346,11 +382,10 @@ No goal uses `proved = False`. These are things the contracts do not say:
   holds, not that a file with good settings is returned. `schema` goes through
   the same reader; no contract of `Config::parse` names it beyond `schema = 2`
   being required.
-- **`Parses` is soundness only, and only for the subset.** It says what an `Ok`
-  table holds, not that the lines give `Ok` (a repeated key is refused, and
-  nothing proves that distinct keys are accepted), and it says nothing of text
-  outside the subset (tables, dotted keys, other values, comments). The
-  differential tests compare every table with the twin's on the corpus.
+- **`Parses`, `accepts` and `distinct` cover only the subset.** They say nothing of
+  text outside `key = 'text'` lines (tables, dotted keys, other values, other
+  strings, comments, white space other than the one space on each side of `=`).
+  The differential tests compare every table with the twin's on the corpus.
 
 ## Library gaps
 
