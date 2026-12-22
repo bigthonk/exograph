@@ -909,3 +909,80 @@ config lists the repositories out of id order.
   twin's (private to it) on every pattern over `a b * ?` and every text over `a b *` of
   up to 5 bytes.
 - **`the_cut_is_the_largest_that_fits`**, and the twin's unit tests of `map` and `map/`.
+
+## G3b: symbol
+
+`tools/symbol.rt` (Rust dialect) only builds `run::Env` from `Ctx`: the root, the native
+config and the session's views. The rest is native, in `tools/symbol/`, one file per part
+of the twin's `symbol.rs`:
+
+- `request.rt`: the call read once (`Request`), its `op` and `kind` checks, and the one
+  file an outline reads (`one_file`).
+- `rows.rt`: what one repository's graph gives, over `exo_graph_rt`'s queries: the
+  definitions a name means under `kind` and `path` (`find`), the edges of a walk, the
+  refusal of a name with more definitions than a walk starts from, the JSON of symbols
+  and edges, and the lines of a file. It takes the graph and does no IO.
+- `run.rt`: the order of the twin's `run`, `by_name` and `outline`: the repositories, the
+  cursor's offset, the merge by depth, the page, the second look at the repositories
+  on the page for `detailed`, and the envelope. A call whose index moved under it
+  starts over, three times at most.
+
+Total and confined: all of `request.rt` and `rows.rt`, and in `run.rt` the merge, the
+page, the comparison of the two looks and the envelope. `#[unconfined]` and `#[partial]`:
+`run`, `by_name`, `outline`, `revisit`, `view_items` and `detail_items`, which open a
+repository, load a head's index or read a file from the mirror. `delegate` keeps its
+`symbol` arm, which nothing reaches now; the change that drops the twin's state drops it.
+
+So where the sections above name the native tools or the ones that delegate, `symbol` is
+native too; the test target runs the 9 tests below besides those they count; and those
+six functions are a further exception to what "Proved" says of the library.
+
+The twin's stable sort of the merge is std's stable `sort_by` here too, and the page is
+the crate's own `page::page`, whose contract says it is `take limit (drop offset items)`.
+There are no other functional contracts: that the answers are the twin's is tested, not
+proved.
+
+The tests (`src/tools/symbol/tests.rt`) are the twin's five unit tests and four
+differential ones, which run each call through the native dispatch (`tools::run`, so the
+sort, the cut and the read set too) and through the twin's `Tools::run`, and compare the
+answers, cursors included, or the errors byte for byte. Arguments go through the twin's
+validation first; those it refuses are given to both tools as they are, so the tool's
+own checks are compared too. The root is written by the test: `core` (Rust with a chain
+of calls six deep, a recursive function, a trait and its impl, a module, a macro and
+`\r\n` lines; Python; TypeScript; a C header and its source; a branch `feature`),
+`alpha` (names `core` has too), `wide` (1,025 Python classes) and `absent`, which has no
+mirror.
+
+- **`symbol_answers_as_the_twin_on_a_synced_root`.** About 7,400 comparisons: 30 names
+  (qualified, ambiguous between repositories, unknown, empty) under each of four ops
+  with 25 filters (`path`, `kind`, `repo`, `ref`, alone and together), and with `depth`,
+  `limit` and `verbosity` varied; a `path` whose match comes after more definitions than
+  the limit asks for; outlines of 26 paths under 15 selections; 32 calls most of which
+  the schema refuses or whose names and paths hold characters a message escapes; and
+  cursors that are damaged or belong to another call. Cursors are followed for up to
+  four pages (two or three for the refused calls and the damaged cursors). The test
+  asserts that every op answered with items, and that the optional members, all three
+  resolvers, an edge five calls deep and the refusals it lists were among the answers
+  compared.
+- **`symbol_answers_as_the_twin_at_its_caps`.** Pages of 200, a walk from 1,024
+  definitions, the refusal at 1,025, `depth` 5, and detailed pages of 3,000-character
+  lines, which the answer's cut shortens (asserted, as `"cut":true`).
+- **`symbol_answers_as_the_twin_without_a_caller_or_an_index`.** A root never synced, then
+  the same root synced, with no caller.
+- **`symbol_follows_an_index_that_moves_as_the_twin`.** One session before and after a
+  commit and a second `sync`: a cursor of the old head has expired, and the new head
+  answers. Then a file's text is gone from the mirror, and its edges come without
+  `text`. Then the graphs are cut short: the open session still answers from memory
+  and a new one says the index cannot be read.
+
+Planted in `tools/symbol/`, each failed the differential tests: the merge not sorted by
+depth; the refusal of a broad name one definition early; a `\r` left on a line's text; an
+edge of tier 2 counted as exact; a glob in `repo` taken as naming a repository outright; a
+name defined only outside the filters called unknown; the detailed page's reach one item
+short; an outline's cursor without its head; and the limit applied before `path`, which
+no call caught until the corpus had `price` under `tools/**`.
+
+Not reached by a test: a call that starts over because the index moved while it ran
+(the three attempts, and `detailed_page` finding another list). `exhaustive` is always
+false on a real graph, on both sides, since it takes an edge of tier 1 and the linker
+gives tiers 2 to 4.

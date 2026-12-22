@@ -1,0 +1,947 @@
+#![dialect(Rust)]
+
+//! The native `symbol` against the twin's, call by call: a corpus of calls through the
+//! native dispatch (`tools::run`) and through the twin's `Tools::run`, on a root of
+//! three repositories the twin's `sync` indexed and one it could not, on that root
+//! never synced, and with a caller and with none. Each answer, cursor included, or each
+//! error must print alike, and cursors are followed on both sides for a few pages.
+
+use std::path::{Path, PathBuf};
+
+use exo_json::{Map, Value};
+
+use super::request::{KINDS, Op, Request, one_file, parse_op, read_request};
+use super::rows::{edge_kind, is_directory, line_starts, line_text};
+use super::run::nothing_answers;
+use crate::shared::tests::{GitDir, keep};
+use crate::tests::{rt_map, twin_error, twin_value};
+
+const CONFIG: &str = r#"schema       = 2
+organisation = "alex"
+
+[[repo]]
+url = "https://example.test/acme/absent.git"
+id  = "example.test/acme/absent"
+
+[[repo]]
+url = "https://example.test/acme/alpha.git"
+id  = "example.test/acme/alpha"
+
+[[repo]]
+url  = "https://example.test/acme/core.git"
+id   = "example.test/acme/core"
+refs = ["HEAD", "feature"]
+
+[[repo]]
+url = "https://example.test/acme/wide.git"
+id  = "example.test/acme/wide"
+
+[people.alex]
+"#;
+
+/// Repository `core`: a trait, a struct with methods, a chain of calls six deep and a
+/// recursive function.
+const CHAIN_RS: &str = "use crate::ledger::Ledger;
+
+/// The bottom.
+pub fn a0(x: i32) -> i32 {
+    x
+}
+pub fn a1(x: i32) -> i32 {
+    a0(x) + a0(x + 1)
+}
+pub fn a2(x: i32) -> i32 { a1(x) }
+pub fn a3(x: i32) -> i32 { a2(x) }
+pub fn a4(x: i32) -> i32 { a3(x) }
+pub fn a5(x: i32) -> i32 { a4(x) }
+pub fn a6(x: i32) -> i32 { a5(x) + a0(x) }
+pub fn again(n: i32) -> i32 { if n == 0 { 0 } else { again(n - 1) + a0(n) } }
+pub fn total(ledger: &Ledger) -> i32 { ledger.price(1) + a1(2) }
+";
+
+const LEDGER_RS: &str = "pub const LIMIT: i32 = 4;
+
+pub trait Priced {
+    fn price(&self, n: i32) -> i32;
+}
+
+pub enum Side { Debit, Credit }
+
+pub struct Ledger {
+    pub rows: Vec<i32>,
+    pub side: Side,
+}
+
+impl Ledger {
+    pub fn new() -> Ledger { Ledger { rows: Vec::new(), side: Side::Debit } }
+    pub fn add(&mut self, n: i32) { self.rows.push(n); }
+}
+
+impl Priced for Ledger {
+    fn price(&self, n: i32) -> i32 { crate::chain::a0(n) * LIMIT }
+}
+
+pub mod inner {
+    pub fn price(n: i32) -> i32 { crate::chain::a0(n) }
+}
+
+macro_rules! twice { ($e:expr) => { $e + $e }; }
+";
+
+const TOOL_PY: &str = "from web import client\nimport os\n\nclass Client:\n    \"\"\"A client.\"\"\"\n    def price(self, name):\n        return helper(name)\n\n    def ask(self):\n        return self.price('x')\n\ndef helper(name):\n    return 'hello ' + name  # caf\u{e9} \u{1f600}\n";
+const APP_TS: &str = "import { fetchPrice, Price } from './lib';\n\nexport class App {\n  total: Price;\n  run(p: Price): Price {\n    return fetchPrice(p);\n  }\n}\nexport function start(): void { new App().run({ amount: 1 }); }\n";
+const LIB_TS: &str = "export interface Price { amount: number }\nexport type Alias = Price;\nexport function fetchPrice(p: Price): Price {\n  return p;\n}\n";
+const A_H: &str = "int measure(int n);\n";
+const A_C: &str = "#include \"a.h\"\n\nstatic int helper(int n) { return n; }\n\nint measure(int n) {\n    return helper(n);\n}\n\nint outer(int n) { return measure(n); }\n";
+
+/// Lines that end in `\r\n`, and a last line that ends in nothing.
+const CRLF_RS: &str = "use crate::chain::a0;\r\n\r\npub fn windows(x: i32) -> i32 {\r\n    a0(x)\r\n}\r\npub fn last(x: i32) -> i32 { a0(x) }";
+
+/// Repository `alpha`: names that `core` has too, and names only it has.
+const ALPHA_RS: &str = "pub fn price(n: i32) -> i32 { a0(n) }\npub fn a0(n: i32) -> i32 { n }\npub fn a1(n: i32) -> i32 { a0(n) }\npub struct Ledger { pub rows: Vec<i32> }\npub fn only_alpha() -> i32 { price(3) }\n";
+
+const REPOS: [&str; 4] = [
+    "example.test/acme/absent",
+    "example.test/acme/alpha",
+    "example.test/acme/core",
+    "example.test/acme/wide",
+];
+
+// ---------------------------------------------------------------------------
+// The root
+// ---------------------------------------------------------------------------
+
+/// The tree of `(path, text)` files, sorted by path, below `prefix`.
+#[unconfined]
+#[partial]
+fn tree(git: &GitDir, files: &[(String, String)], prefix: &str) -> exo_git::Oid {
+    let mut entries: Vec<(String, bool, exo_git::Oid)> = Vec::new();
+    for (path, text) in files.iter() {
+        let rest = match path.strip_prefix(prefix) {
+            Some(rest) => rest,
+            None => continue,
+        };
+        match rest.split_once('/') {
+            None => entries.push((rest.to_string(), false, git.blob(text.as_bytes()))),
+            Some((dir, _)) => {
+                if !entries.iter().any(|entry| entry.0 == dir) {
+                    let below = tree(git, files, &format!("{prefix}{dir}/"));
+                    entries.push((dir.to_string(), true, below));
+                }
+            }
+        }
+    }
+    let mut given: Vec<(&str, bool, exo_git::Oid)> = Vec::new();
+    for entry in entries.iter() {
+        given.push((entry.0.as_str(), entry.1, entry.2));
+    }
+    git.tree(&given)
+}
+
+/// A commit of `files` on `parents`, that `branch` then points at.
+#[unconfined]
+#[partial]
+fn commit(git: &mut GitDir, files: &[(&str, &str)], parents: &[exo_git::Oid], branch: &str) -> exo_git::Oid {
+    let mut sorted: Vec<(String, String)> = Vec::new();
+    for (path, text) in files.iter() {
+        sorted.push((path.to_string(), text.to_string()));
+    }
+    sorted.sort();
+    let top = tree(git, &sorted, "");
+    let oid = git.commit(top, parents, "Alex Example <alex@example.test>", "A commit");
+    git.set_ref(&format!("refs/heads/{branch}"), &oid);
+    oid
+}
+
+struct Root {
+    dir: PathBuf,
+    core: GitDir,
+    head: exo_git::Oid,
+    config: exo_config::Config,
+    rt_config: exo_config_rt::Config,
+}
+
+/// `hub`, and 230 functions that call it.
+#[unconfined]
+#[partial]
+fn hub() -> String {
+    let mut out = String::from("pub fn hub(n: i32) -> i32 { n }\n");
+    for i in 0..230 {
+        out.push_str(&format!("pub fn spoke_{i}(n: i32) -> i32 {{ hub(n) }}\n"));
+    }
+    out
+}
+
+/// `heavy`, and 200 calls of it on lines of 3,000 characters: a detailed page of them
+/// is past the answer's cap. Each is followed by 16 empty lines, since a file whose lines
+/// average more than 200 bytes is not read as code.
+#[unconfined]
+#[partial]
+fn heavy() -> String {
+    let mut out = String::from("pub fn heavy(n: i32) -> i32 { n }\n");
+    let tail = "x".repeat(3000);
+    for i in 0..200 {
+        out.push_str(&format!("pub fn lift_{i}(n: i32) -> i32 {{ heavy(n) }} // {tail}{}", "\n".repeat(17)));
+    }
+    out
+}
+
+/// 1,025 classes: `many` is a method of each, and `just` of all but the last, so one
+/// name is past the most definitions a walk starts from and the other is at it. Each
+/// `just` calls `sink`.
+#[unconfined]
+#[partial]
+fn crowd() -> String {
+    let mut out = String::from("def sink():\n    pass\n\n");
+    for i in 0..1025 {
+        out.push_str(&format!("class C{i}:\n    def many(self):\n        pass\n"));
+        if i < 1024 {
+            out.push_str("    def just(self):\n        sink()\n");
+        }
+    }
+    out.push_str("def user(c):\n    just()\n");
+    out
+}
+
+#[unconfined]
+#[partial]
+fn core_files(extra: &str) -> Vec<(&'static str, String)> {
+    let mut files: Vec<(&'static str, String)> = Vec::new();
+    files.push(("Cargo.toml", String::from("[package]\nname = \"core\"\n")));
+    files.push(("c/a.c", String::from(A_C)));
+    files.push(("c/a.h", String::from(A_H)));
+    files.push(("src/chain.rs", String::from(CHAIN_RS)));
+    files.push(("src/crlf.rs", String::from(CRLF_RS)));
+    files.push(("src/heavy.rs", heavy()));
+    files.push(("src/hub.rs", hub()));
+    files.push(("src/ledger.rs", String::from(LEDGER_RS)));
+    files.push((
+        "src/lib.rs",
+        format!("pub mod chain;\npub mod crlf;\npub mod heavy;\npub mod hub;\npub mod ledger;\n{extra}"),
+    ));
+    files.push(("tools/tool.py", String::from(TOOL_PY)));
+    files.push(("web/app.ts", String::from(APP_TS)));
+    files.push(("web/lib.ts", String::from(LIB_TS)));
+    files
+}
+
+#[unconfined]
+#[partial]
+fn commit_core(core: &mut GitDir, extra: &str, parents: &[exo_git::Oid], branch: &str) -> exo_git::Oid {
+    let files = core_files(extra);
+    let mut given: Vec<(&str, &str)> = Vec::new();
+    for (path, text) in files.iter() {
+        given.push((*path, text.as_str()));
+    }
+    commit(core, &given, parents, branch)
+}
+
+#[unconfined]
+#[partial]
+fn sync(dir: &Path, config: &exo_config::Config) {
+    let report = exo_tools::sync::sync(dir, config, &exo_tools::sync::SyncOptions::default()).unwrap();
+    for i in 1..4 {
+        assert!(report.repos[i].error.is_none());
+    }
+}
+
+#[unconfined]
+#[partial]
+fn root(what: &str, synced: bool) -> Root {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-symbol-{}-{what}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG).unwrap();
+    let mut alpha = GitDir::create(&dir.join(format!("mirrors/{}.git", REPOS[1])));
+    commit(&mut alpha, &[("src/lib.rs", ALPHA_RS)], &[], "main");
+    let mut core = GitDir::create(&dir.join(format!("mirrors/{}.git", REPOS[2])));
+    let head = commit_core(&mut core, "", &[], "main");
+    commit_core(&mut core, "pub fn featured() -> i32 { chain::a0(7) }\n", &[head], "feature");
+    let mut wide = GitDir::create(&dir.join(format!("mirrors/{}.git", REPOS[3])));
+    commit(&mut wide, &[("crowd.py", &crowd())], &[], "main");
+    let config = exo_config::Config::load(&dir).unwrap();
+    let rt_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    if synced {
+        sync(&dir, &config);
+    }
+    Root { dir, core, head, config, rt_config }
+}
+
+// ---------------------------------------------------------------------------
+// Both sides
+// ---------------------------------------------------------------------------
+
+/// One side's answer or error, as text.
+#[unconfined]
+#[partial]
+fn outcome_text(outcome: &Option<Result<Value, exo_mcp::ToolError>>) -> String {
+    match outcome {
+        Some(Ok(value)) => exo_json::to_string(value),
+        Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+        None => String::from("none"),
+    }
+}
+
+#[unconfined]
+#[partial]
+fn cursor_of(text: &str) -> Option<String> {
+    match exo_json::parse(text) {
+        Ok(value) => match value.get("cursor") {
+            Some(Value::String(cursor)) => Some(cursor.clone()),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
+/// A session on each side, and what they were compared on.
+struct Pair {
+    /// The answers and errors alone, without the calls: what a test looks in to see
+    /// that something was among what was compared.
+    answers: String,
+    state: crate::tools::State,
+    twin: exo_tools::Tools,
+    twin_caller: Option<exo_access::Caller>,
+    native_caller: Option<exo_access_rt::Caller>,
+    file: &'static str,
+    report: String,
+    compared: usize,
+}
+
+impl Drop for Pair {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl Pair {
+    #[unconfined]
+    #[partial]
+    fn new(chain: Option<&str>, file: &'static str) -> Pair {
+        Pair {
+            state: crate::tools::State::new(),
+            twin: exo_tools::Tools::new(),
+            twin_caller: match chain {
+                Some(chain) => Some(exo_access::Caller::local(exo_access::Chain::parse(chain).unwrap())),
+                None => None,
+            },
+            native_caller: match chain {
+                Some(chain) => Some(exo_access_rt::Caller::local(exo_access_rt::Chain::parse(chain).ok().unwrap())),
+                None => None,
+            },
+            file,
+            report: String::new(),
+            answers: String::new(),
+            compared: 0,
+        }
+    }
+
+    /// One call on both sides, which must answer alike: the answer. The arguments are
+    /// validated as the seam does; those it refuses are run as they are, so that the
+    /// tool's own checks are compared too.
+    #[unconfined]
+    #[partial]
+    fn ask(&mut self, root: &Root, args: &Map) -> String {
+        let catalog = exo_mcp::Catalog::contract().unwrap();
+        let validated = match catalog.validate_arguments("symbol", &Value::Object(args.clone())) {
+            Ok(Value::Object(map)) => map,
+            _ => args.clone(),
+        };
+        let native = {
+            let given = crate::tools::Given {
+                root_dir: &root.dir,
+                config: &root.rt_config,
+                twin_config: &root.config,
+                caller: self.native_caller.as_ref(),
+                twin_caller: self.twin_caller.as_ref(),
+                client: None,
+                role: "reader",
+            };
+            let rt_args = rt_map(&validated);
+            let rt_given = rt_map(args);
+            let call = crate::tools::Call { tool: "symbol", args: &rt_args, given: &rt_given };
+            match crate::tools::run(&mut self.state, given, &call) {
+                Some(Ok(value)) => Some(Ok(twin_value(&value))),
+                Some(Err(e)) => Some(Err(twin_error(&e))),
+                None => None,
+            }
+        };
+        let theirs =
+            self.twin.run("symbol", &validated, args, self.twin_caller.as_ref(), None, &root.dir, &root.config);
+        let ours = outcome_text(&native);
+        let theirs = outcome_text(&theirs);
+        let what = exo_json::to_string(&Value::Object(args.clone()));
+        if ours != theirs {
+            self.report.push_str(&format!("DIFFERENT {what}\n  native: {ours}\n  twin:   {theirs}\n"));
+            keep(self.file, &self.report);
+            panic!("different");
+        }
+        self.report.push_str(&format!("same {what}: {ours}\n"));
+        self.answers.push_str(&ours);
+        self.answers.push('\n');
+        self.compared += 1;
+        theirs
+    }
+
+    /// A call and the pages after it, at most `pages`.
+    #[unconfined]
+    #[partial]
+    fn follow(&mut self, root: &Root, text: &str, pages: usize) -> usize {
+        let mut args = match exo_json::parse(text) {
+            Ok(Value::Object(map)) => map,
+            _ => panic!("not an object: {text}"),
+        };
+        for page in 0..pages {
+            let answer = self.ask(root, &args);
+            match cursor_of(&answer) {
+                Some(cursor) => {
+                    args.insert("cursor", Value::String(cursor));
+                }
+                None => return page + 1,
+            }
+        }
+        pages
+    }
+
+    #[unconfined]
+    #[partial]
+    fn done(&self) {
+        keep(self.file, &self.report);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The corpus
+// ---------------------------------------------------------------------------
+
+const NAMES: [&str; 30] = [
+    "a0", "a1", "a6", "again", "total", "price", "Ledger.price", "Ledger::price", "inner.price", "Client.price",
+    "Ledger", "Priced", "Side", "LIMIT", "rows", "twice", "Price", "fetchPrice", "App", "App.run", "helper", "measure",
+    "outer", "windows", "last", "only_alpha", "featured", "nobody", "A0", "",
+];
+
+const FILTERS: [&str; 25] = [
+    "",
+    r#","path":"src""#,
+    r#","path":"src/*.rs""#,
+    r#","path":"**/ledger.rs""#,
+    r#","path":"nowhere/**""#,
+    r#","kind":["function"]"#,
+    r#","kind":["method","struct","interface"]"#,
+    r#","kind":["macro"]"#,
+    r#","path":"src/ledger.rs","kind":["method"]"#,
+    r#","repo":["example.test/acme/core"]"#,
+    r#","repo":["example.test/acme/alpha","example.test/acme/core"]"#,
+    r#","repo":["example.test/acme/c*","example.test/acme/alpha"]"#,
+    r#","repo":["example.test/acme/absent"]"#,
+    r#","repo":["example.test/acme/abs*"]"#,
+    r#","repo":["example.test/acme/nobody"]"#,
+    r#","repo":["example.test/none/*"]"#,
+    r#","ref":"feature""#,
+    r#","ref":"main""#,
+    r#","ref":"refs/heads/feature","repo":["example.test/acme/core"]"#,
+    r#","ref":"feature","repo":["example.test/acme/alpha"]"#,
+    r#","ref":"nope""#,
+    r#","ref":"nope","repo":["example.test/acme/core","example.test/acme/alph*"]"#,
+    r#","ref":"feature","repo":["example.test/acme/al*"]"#,
+    r#","ref":"nope","repo":["example.test/acme/cor*","example.test/acme/al*"]"#,
+    r#","ref":"HEAD","kind":["function"]"#,
+];
+
+/// The calls by name: every op, name and filter, in some of the forms a call takes.
+#[unconfined]
+#[partial]
+fn by_name_calls() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut n = 0usize;
+    for name in NAMES.iter() {
+        for filter in FILTERS.iter() {
+            for op in ["definitions", "references", "callers", "callees"] {
+                let base = format!("\"op\":\"{op}\",\"name\":\"{name}\"{filter}");
+                out.push(format!("{{{base}}}"));
+                let forms = [
+                    r#","verbosity":"detailed""#,
+                    r#","limit":1"#,
+                    r#","limit":2,"verbosity":"detailed""#,
+                    r#","depth":2"#,
+                    r#","depth":5,"verbosity":"detailed""#,
+                    r#","depth":5,"limit":3"#,
+                    r#","depth":3,"limit":3,"verbosity":"detailed""#,
+                ];
+                // Every form with no filter; one form in turn with one.
+                if filter.is_empty() {
+                    for form in forms.iter() {
+                        out.push(format!("{{{base}{form}}}"));
+                    }
+                } else {
+                    out.push(format!("{{{base}{}}}", forms[n % forms.len()]));
+                    n += 1;
+                }
+            }
+        }
+    }
+    // `core` defines `price` three times in `src/ledger.rs` before `tools/tool.py`'s, and
+    // `limit` 1 asks a repository for two: a limit applied before `path` finds none.
+    for op in ["definitions", "references", "callers", "callees"] {
+        for form in ["", r#","verbosity":"detailed""#] {
+            out.push(format!("{{\"op\":\"{op}\",\"name\":\"price\",\"path\":\"tools/**\",\"limit\":1{form}}}"));
+        }
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn outline_calls() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let paths = [
+        "src/ledger.rs", "src/chain.rs", "./src//crlf.rs", "/c/a.h", "c/a.c", "tools/tool.py", "web/app.ts", "web/lib.ts",
+        "src/lib.rs", "Cargo.toml", "crowd.py", "src", "src/", "sr", "src/ledger", "web/zzz.ts", "zzz", "a", "./", ".", "/", "",
+        "src/*.rs", "**", "src/ledger.rs/", "\\u0000",
+    ];
+    let rest = [
+        r#","repo":["example.test/acme/core"]"#,
+        r#","repo":["example.test/acme/core"],"verbosity":"detailed""#,
+        r#","repo":["example.test/acme/core"],"limit":2"#,
+        r#","repo":["example.test/acme/core"],"limit":3,"verbosity":"detailed","ref":"feature""#,
+        r#","repo":["example.test/acme/core"],"kind":["method","field"]"#,
+        r#","repo":["example.test/acme/core"],"kind":["macro"],"ref":"HEAD""#,
+        r#","repo":["example.test/acme/core"],"ref":"nope""#,
+        r#","repo":["example.test/acme/cor*"]"#,
+        r#","repo":["example.test/acme/alpha"],"ref":"main""#,
+        r#","repo":["example.test/acme/alpha"],"ref":"feature""#,
+        r#","repo":["example.test/acme/absent"]"#,
+        r#","repo":["example.test/acme/nobody"]"#,
+        r#","repo":["example.test/acme/*"]"#,
+        r#","repo":["example.test/none/*"]"#,
+        "",
+    ];
+    for path in paths.iter() {
+        for tail in rest.iter() {
+            out.push(format!("{{\"op\":\"outline\",\"path\":\"{path}\"{tail}}}"));
+        }
+    }
+    out
+}
+
+/// Calls most of which the seam's schema or rules refuse; run as they are, the tool
+/// makes its own checks.
+const HOSTILE: [&str; 32] = [
+    "{}",
+    r#"{"op":"outline"}"#,
+    r#"{"op":"outline","repo":["example.test/acme/core"]}"#,
+    r#"{"op":"outlines","name":"a0"}"#,
+    r#"{"op":"Definitions","name":"a0"}"#,
+    r#"{"op":7,"name":"a0"}"#,
+    r#"{"name":"a0"}"#,
+    r#"{"op":"definitions"}"#,
+    r#"{"op":"callers"}"#,
+    r#"{"op":"definitions","name":9}"#,
+    r#"{"op":"definitions","name":"::"}"#,
+    r#"{"op":"definitions","name":"."}"#,
+    r#"{"op":"definitions","name":"caf\u00e9 \"q\"\n"}"#,
+    r#"{"op":"definitions","name":"a0","kind":["function","thing"]}"#,
+    r#"{"op":"definitions","name":"a0","kind":["th\"ing\u00e9"]}"#,
+    r#"{"op":"definitions","name":"a0","kind":[]}"#,
+    r#"{"op":"definitions","name":"a0","kind":"function"}"#,
+    r#"{"op":"definitions","name":"a0","repo":[]}"#,
+    r#"{"op":"definitions","name":"a0","repo":["nope"]}"#,
+    r#"{"op":"definitions","name":"a0","limit":0}"#,
+    r#"{"op":"references","name":"a0","limit":0,"verbosity":"detailed"}"#,
+    r#"{"op":"references","name":"hub","limit":500,"verbosity":"detailed"}"#,
+    r#"{"op":"callers","name":"a0","depth":0}"#,
+    r#"{"op":"callers","name":"a0","depth":9}"#,
+    r#"{"op":"callers","name":"a0","depth":4294967296}"#,
+    r#"{"op":"definitions","name":"a0","path":""}"#,
+    // Characters the messages escape, past ASCII too: a zero-width space, a combining
+    // accent alone and after a letter, a private one, a line separator, a delete.
+    r#"{"op":"definitions","name":"z\u200b\u0301e\u0301\ue000\u2028\u007f\u0000\u0085\t'\\"}"#,
+    r#"{"op":"callers","name":"\u0301\ufeff\u00ad\ud83d\ude00\u4e2d\udb40\udd00","repo":["example.test/acme/core"]}"#,
+    r#"{"op":"callees","name":"\u200bnobody","repo":["example.test/none/*"]}"#,
+    r#"{"op":"definitions","name":"a0","kind":["\u200b\u0301\ue000\u007f"]}"#,
+    r#"{"op":"outline","path":"d\u200b\u0301\ue000/","repo":["example.test/acme/core"]}"#,
+    r#"{"op":"outline","path":"d\u200b\u0301\ue000","repo":["example.test/acme/core"]}"#,
+];
+
+/// Cursors that are none, and one of another call.
+#[unconfined]
+#[partial]
+fn cursors(pair: &mut Pair, root: &Root) {
+    let first = pair.ask(root, &args_of(r#"{"op":"references","name":"a0","limit":2}"#));
+    let good = cursor_of(&first).unwrap();
+    let texts = [
+        String::from(r#"{"op":"references","name":"a0","cursor":"x"}"#),
+        String::from(r#"{"op":"references","name":"a0","cursor":""}"#),
+        String::from(r#"{"op":"references","name":"a0","cursor":"AAAA"}"#),
+        // `limit` and `verbosity` may change from page to page; nothing else may.
+        format!(r#"{{"op":"references","name":"a0","cursor":"{good}"}}"#),
+        format!(r#"{{"op":"references","name":"a0","cursor":"{good}","verbosity":"detailed","limit":3}}"#),
+        format!(r#"{{"op":"references","name":"a1","cursor":"{good}"}}"#),
+        format!(r#"{{"op":"callers","name":"a0","cursor":"{good}"}}"#),
+        format!(r#"{{"op":"references","name":"a0","ref":"main","cursor":"{good}"}}"#),
+        format!(r#"{{"op":"references","name":"a0","repo":["example.test/acme/core"],"cursor":"{good}"}}"#),
+        format!(r#"{{"op":"references","name":"a0","cursor":"{}"}}"#, &good[..good.len() - 2]),
+        format!(
+            r#"{{"op":"outline","path":"src/chain.rs","repo":["example.test/acme/core"],"cursor":"{good}"}}"#
+        ),
+    ];
+    for text in texts.iter() {
+        pair.follow(root, text, 3);
+    }
+}
+
+#[unconfined]
+#[partial]
+fn args_of(text: &str) -> Map {
+    match exo_json::parse(text) {
+        Ok(Value::Object(map)) => map,
+        _ => panic!("not an object: {text}"),
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn symbol_answers_as_the_twin_on_a_synced_root() {
+    let root = root("synced", true);
+    let mut pair = Pair::new(Some("person:alex"), "symbol-synced.txt");
+    let mut paged = 0usize;
+    for text in by_name_calls().iter() {
+        if pair.follow(&root, text, 4) > 1 {
+            paged += 1;
+        }
+    }
+    for text in outline_calls().iter() {
+        pair.follow(&root, text, 4);
+    }
+    for text in HOSTILE.iter() {
+        pair.follow(&root, text, 2);
+    }
+    cursors(&mut pair, &root);
+    pair.done();
+    // What was compared was not only refusals: every op answered with items, the optional
+    // members of an item appeared, and so did the refusals listed here.
+    for op in ["definitions", "references", "callers", "callees"] {
+        let list = if op == "definitions" { "symbols" } else { "edges" };
+        let mut any = false;
+        for line in pair.report.lines() {
+            if line.starts_with(&format!("same {{\"op\":\"{op}\"")) && line.contains(&format!("\"{list}\":[{{")) {
+                any = true;
+            }
+        }
+        assert!(any, "no items of {op}");
+    }
+    assert!(pair.report.contains("same {\"op\":\"outline\",\"path\":\"src/ledger.rs\",\"repo\":[\"example.test/acme/core\"]}: {\"exhaustive\":false,\"more\":false,\"symbols\":[{"));
+    assert!(pair.compared > 5000);
+    assert!(paged > 100);
+    for part in [
+        "\"symbols\":[{",
+        "\"edges\":[{",
+        "\"signature\":\"",
+        "\"parent\":\"",
+        "\"refs\":",
+        "\"text\":\"    a0(x)\"",
+        "\"text\":\"pub fn last(x: i32) -> i32 { a0(x) }\"",
+        "\"kind\":\"import\",\"provenance\":",
+        "\"kind\":\"type\",\"provenance\":",
+        "\"kind\":\"call\",\"provenance\":",
+        "\"depth\":5,\"from\":",
+        "\"provenance\":\"extracted\"",
+        "\"tier\":4,\"to\":{",
+        "\"resolver\":\"import\"",
+        "\"resolver\":\"unique-name\"",
+        "\"resolver\":\"fuzzy\"",
+        "\"resolved\":[{",
+        "\"exhaustive\":false",
+        "\"edges\":[]",
+        "\"symbols\":[]",
+        "names a directory",
+        "is a directory of",
+        "has no file",
+        "give exactly one repository id",
+        "not a glob",
+        "is not a symbol kind; the kinds are",
+        "is not an op of symbol",
+        "a symbol name is needed",
+        "tracks ref nope",
+        "does not track ref feature",
+        "was looked for nowhere",
+        "without the ref asked for",
+        "repository is not indexed yet",
+        "has not been fetched yet",
+        "no such repository",
+        "not a cursor this server issued",
+        "belongs to another call",
+        "in the 1 selected repository",
+        "in the 2 selected repositories",
+    ] {
+        assert!(pair.answers.contains(part), "nothing said {part}");
+    }
+    let _ = std::fs::remove_dir_all(&root.dir);
+}
+
+/// The caps: a page of 200, a name with 1,025 definitions and one with 1,024, and
+/// pages past the answer's size.
+#[unconfined]
+#[partial]
+#[test]
+fn symbol_answers_as_the_twin_at_its_caps() {
+    let root = root("caps", true);
+    let mut pair = Pair::new(Some("person:alex"), "symbol-caps.txt");
+    for name in ["hub", "heavy", "many", "just", "sink"] {
+        for op in ["definitions", "references", "callers", "callees"] {
+            for form in [
+                r#","limit":200"#,
+                r#","limit":200,"verbosity":"detailed""#,
+                r#","limit":199"#,
+                r#","limit":115,"depth":5"#,
+                r#","limit":200,"path":"crowd.py""#,
+                r#","limit":200,"kind":["class"]"#,
+                r#","limit":200,"repo":["example.test/acme/wide"],"path":"crowd.py","kind":["method"]"#,
+            ] {
+                pair.follow(&root, &format!("{{\"op\":\"{op}\",\"name\":\"{name}\"{form}}}"), 7);
+            }
+        }
+    }
+    for form in ["", r#","verbosity":"detailed""#, r#","kind":["class"]"#] {
+        pair.follow(
+            &root,
+            &format!(r#"{{"op":"outline","path":"crowd.py","repo":["example.test/acme/wide"],"limit":200{form}}}"#),
+            20,
+        );
+    }
+    pair.done();
+    assert!(pair.answers.contains("names more than 1024 definitions in example.test/acme/wide"));
+    // A page of the long lines was cut.
+    assert!(pair.answers.contains("\"cut\":true"));
+    // The name at the cap is walked.
+    assert!(pair.report.contains("same {\"op\":\"callees\",\"name\":\"just\",\"limit\":200}: {\"cursor\""));
+    let _ = std::fs::remove_dir_all(&root.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn symbol_answers_as_the_twin_without_a_caller_or_an_index() {
+    let unsynced = root("unsynced", false);
+    let mut pair = Pair::new(Some("person:alex"), "symbol-unsynced.txt");
+    let mut calls: Vec<String> = Vec::new();
+    for name in ["a0", "price", "nobody"] {
+        for filter in FILTERS.iter() {
+            for op in ["definitions", "callers"] {
+                calls.push(format!("{{\"op\":\"{op}\",\"name\":\"{name}\"{filter}}}"));
+                calls.push(format!("{{\"op\":\"{op}\",\"name\":\"{name}\"{filter},\"verbosity\":\"detailed\",\"limit\":2}}"));
+            }
+        }
+    }
+    for text in calls.iter() {
+        pair.follow(&unsynced, text, 2);
+    }
+    for text in outline_calls().iter() {
+        pair.follow(&unsynced, text, 2);
+    }
+    pair.done();
+    assert!(pair.answers.contains("has not been indexed yet"));
+    assert!(pair.answers.contains("selected repositories can answer yet"));
+    // The same root and calls once it is synced, and nobody asking.
+    sync(&unsynced.dir, &unsynced.config);
+    let mut nobody = Pair::new(None, "symbol-nobody.txt");
+    for text in calls.iter() {
+        nobody.follow(&unsynced, text, 3);
+    }
+    nobody.done();
+    assert!(nobody.answers.contains("\"edges\":[{"));
+    let _ = std::fs::remove_dir_all(&unsynced.dir);
+}
+
+/// One session before and after a commit and a `sync`: the cursor of the old head has
+/// expired, and the new head answers. Then the index of a head is damaged: the open
+/// session still answers, and a new one says so.
+#[unconfined]
+#[partial]
+#[test]
+fn symbol_follows_an_index_that_moves_as_the_twin() {
+    let mut root = root("moved", true);
+    let mut pair = Pair::new(Some("person:alex"), "symbol-moved.txt");
+    let calls = [
+        r#"{"op":"references","name":"a0","limit":2}"#,
+        r#"{"op":"callers","name":"a0","limit":2,"verbosity":"detailed","depth":3}"#,
+        r#"{"op":"outline","path":"src/lib.rs","repo":["example.test/acme/core"],"limit":2}"#,
+        r#"{"op":"definitions","name":"moved"}"#,
+    ];
+    let mut continued: Vec<Map> = Vec::new();
+    for text in calls.iter() {
+        let mut args = args_of(text);
+        let answer = pair.ask(&root, &args);
+        match cursor_of(&answer) {
+            Some(cursor) => {
+                args.insert("cursor", Value::String(cursor));
+                continued.push(args);
+            }
+            None => {}
+        }
+    }
+    assert!(continued.len() == 3);
+    let head = root.head;
+    root.head = commit_core(&mut root.core, "pub fn moved() -> i32 { chain::a0(9) }\n", &[head], "main");
+    // The mirror moved and the index did not.
+    for text in calls.iter() {
+        pair.follow(&root, text, 3);
+    }
+    sync(&root.dir, &root.config);
+    for args in continued.iter() {
+        pair.ask(&root, args);
+    }
+    let before = pair.answers.len();
+    for text in calls.iter() {
+        pair.follow(&root, text, 3);
+    }
+    pair.done();
+    assert!(pair.answers.contains("cursor_expired"));
+    assert!(pair.answers[before..].contains("\"symbols\":[{\"kind\":\"function\""));
+    // The text of `src/chain.rs` gone from the mirror: its edges come without `text`, the
+    // others with theirs.
+    let blob = exo_git::hash_object(exo_git::Kind::Blob, CHAIN_RS.as_bytes()).to_hex();
+    std::fs::remove_file(root.core.dir.join("objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+    let mut textless = Pair::new(Some("person:alex"), "symbol-textless.txt");
+    let core = r#"{"op":"references","name":"a0","repo":["example.test/acme/core"],"limit":200,"verbosity":"detailed"}"#;
+    let answer = textless.ask(&root, &args_of(core));
+    textless.done();
+    assert!(answer.contains("\"text\":\"    a0(x)\""));
+    assert!(!answer.contains("\"text\":\"    a0(x) + a0(x + 1)\""));
+    assert!(answer.contains("\"path\":\"src/chain.rs\""));
+    // Every graph of `core` cut short.
+    let refs = root.dir.join("index/rattle-v1/repos/example.test/acme/core/refs");
+    let mut cut = 0usize;
+    for entry in std::fs::read_dir(&refs).unwrap() {
+        for file in std::fs::read_dir(entry.unwrap().path()).unwrap() {
+            let file = file.unwrap();
+            if file.file_name().to_str().unwrap().starts_with("graph-") {
+                let bytes = std::fs::read(file.path()).unwrap();
+                std::fs::write(file.path(), &bytes[..bytes.len() / 2]).unwrap();
+                cut += 1;
+            }
+        }
+    }
+    assert!(cut >= 2);
+    let before = pair.answers.len();
+    for text in calls.iter() {
+        pair.follow(&root, text, 2);
+    }
+    pair.done();
+    assert!(!pair.answers[before..].contains("error "));
+    let mut fresh = Pair::new(Some("person:alex"), "symbol-damaged.txt");
+    for text in calls.iter() {
+        fresh.follow(&root, text, 2);
+    }
+    fresh.done();
+    assert!(fresh.answers.contains("cannot be read (graph"));
+    let _ = std::fs::remove_dir_all(&root.dir);
+}
+
+// ---------------------------------------------------------------------------
+// The twin's unit tests
+// ---------------------------------------------------------------------------
+
+#[unconfined]
+#[partial]
+#[test]
+fn an_outline_reads_one_file() {
+    assert!(one_file("src/./a.rs").ok().unwrap() == "src/a.rs");
+    assert!(one_file("/src//a.rs").ok().unwrap() == "src/a.rs");
+    for (path, says) in [
+        ("src/*.rs", "path: op outline reads one file: give its path, not a glob"),
+        ("src/", "path: op outline reads one file: \"src/\" names a directory"),
+        ("./", "path: op outline reads one file: \"./\" names a directory"),
+        ("", "path: op outline reads one file: \"\" names a directory"),
+    ] {
+        let e = one_file(path).err().unwrap();
+        assert!(e.code == "invalid_argument");
+        assert!(e.field() == Some("path"));
+        assert!(e.message == says);
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn lines_are_cut_at_their_endings() {
+    let bytes = b"one\r\ntwo\n\nlast";
+    let starts = line_starts(bytes);
+    assert!(starts == vec![0, 5, 9, 10]);
+    assert!(line_text(bytes, &starts, 1).as_deref() == Some("one"));
+    assert!(line_text(bytes, &starts, 2).as_deref() == Some("two"));
+    assert!(line_text(bytes, &starts, 3).as_deref() == Some(""));
+    assert!(line_text(bytes, &starts, 4).as_deref() == Some("last"));
+    assert!(line_text(bytes, &starts, 5).is_none());
+    assert!(line_text(bytes, &starts, 0).is_none());
+    let ended = b"a\n";
+    let starts = line_starts(ended);
+    assert!(line_text(ended, &starts, 2).as_deref() == Some(""));
+    assert!(line_text(b"\xff\n", &[0, 2], 1).as_deref() == Some("\u{fffd}"));
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn nothing_answers_says_why() {
+    let request = Request {
+        op: Op::Definitions,
+        name: "f",
+        path: None,
+        kinds: Vec::new(),
+        depth: 1,
+        limit: 20,
+        wanted_ref: Some("v9"),
+        detailed: false,
+    };
+    let e = nothing_answers(&request, 0, 0, 0);
+    assert!(e.code == "not_found");
+    assert!(e.message == "no configured repository matches repo, so \"f\" was looked for nowhere");
+    let e = nothing_answers(&request, 2, 0, 2);
+    assert!(e.message == "none of the 2 selected repositories tracks ref v9");
+    let e = nothing_answers(&request, 3, 2, 1);
+    assert!(e.code == "not_indexed");
+    assert!(
+        e.message
+            == "none of the 3 selected repositories can answer yet: 2 not indexed, 1 without the ref asked for"
+    );
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn the_directory_test_reads_the_sorted_paths() {
+    let oid = exo_git_rt::Oid::from_hex("a70eb0895e30dc63b738ec01d29e48dbf32fcd96").unwrap();
+    let mut inputs = exo_code_rt::Inputs::default();
+    for path in ["a.rs", "src-old/x.rs", "src/a.rs", "src/b/c.rs", "srcs.rs"] {
+        inputs.files.push(exo_code_rt::Listed { path: path.to_string(), oid });
+    }
+    assert!(is_directory(&inputs, "src"));
+    assert!(is_directory(&inputs, "src/b"));
+    assert!(is_directory(&inputs, "src-old"));
+    assert!(!is_directory(&inputs, "sr"));
+    assert!(!is_directory(&inputs, "src/a.rs"));
+    assert!(!is_directory(&inputs, "zzz"));
+    assert!(super::rows::file_oid(&inputs, "src/b/c.rs").is_some());
+    assert!(super::rows::file_oid(&inputs, "src/b").is_none());
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn every_kind_is_known_and_an_unknown_one_is_named() {
+    assert!(KINDS.len() == exo_tools::symbol::KINDS.len());
+    for i in 0..KINDS.len() {
+        assert!(KINDS[i] == exo_tools::symbol::KINDS[i]);
+    }
+    assert!(super::rows::CANDIDATES == exo_tools::symbol::CANDIDATES);
+    assert!(edge_kind("type") == "type");
+    assert!(edge_kind("import") == "import");
+    assert!(edge_kind("route") == "call");
+    assert!(parse_op("outline") == Some(Op::Outline));
+    assert!(parse_op("map").is_none());
+    let args = rt_map(&args_of(r#"{"op":"definitions","name":"a","kind":["thing"]}"#));
+    let call = crate::tools::Call { tool: "symbol", args: &args, given: &args };
+    assert!(read_request(&call).is_err());
+}

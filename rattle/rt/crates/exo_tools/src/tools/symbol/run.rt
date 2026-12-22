@@ -1,0 +1,570 @@
+//! The `symbol` tool over the native crates: the repositories, the merge, the page. The
+//! twin's `symbol.rs` (`run`, `by_name`, `outline`).
+//!
+//! Order: depth, then repository, then the graph's own order (path and line). The
+//! cursor is an offset into the merged list. Every repository is asked for its first
+//! `offset + limit + 1` items in concise form; the page is cut from the merge, and only
+//! the repositories with an item on the page are asked again for detail.
+//!
+//! What opens a repository or loads its index is `#[unconfined]` and `#[partial]`; the
+//! rest is total.
+
+use std::path::Path;
+
+use exo_code_rt::BlobSource;
+use exo_config_rt::Config;
+use exo_git_rt::Oid;
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_mcp_rt::ToolError;
+
+use super::request::{Op, Request, one_file, read_request};
+use super::rows::{Found, Item, edge, file_oid, find, find_items, info, is_directory, line_starts, line_text, walk};
+use crate::call::Call;
+use crate::cursor::HeadKey;
+use crate::page::page;
+use crate::shared::cursor::{CursorScope, Position, head_key};
+use crate::shared::err::{self, Result, invalid, not_found, not_indexed};
+use crate::shared::store::{Head, RepoView, Views, find_head};
+use crate::shared::support::{expand_repos, found_nothing_yet, resolved_ref};
+
+/// How often a call starts over when the index moved under it.
+const ATTEMPTS: usize = 3;
+
+/// What a `symbol` call runs with: the parts of the session's context it reads.
+#[derive(Drop)]
+pub struct Env<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a Config,
+    pub views: &'a mut Views,
+}
+
+/// A repository that answers, at the head it is read at.
+#[derive(Drop)]
+struct Target {
+    repo: String,
+    head: Head,
+}
+
+impl Target {
+    fn key(&self) -> HeadKey {
+        head_key(self.repo.as_str(), self.head.ref_name.as_str(), &self.head.commit)
+    }
+}
+
+/// The place of the target's head among `heads` now, when it is still that head.
+fn still_at(heads: &[Head], target: &Target, wanted_ref: Option<&str>) -> Option<usize> {
+    let at = match find_head(heads, wanted_ref) {
+        Some(at) => at,
+        None => return None,
+    };
+    match heads.get(at) {
+        Some(head) => {
+            if head.commit == target.head.commit && head.ref_name == target.head.ref_name {
+                Some(at)
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// The view of a target, when its head has not moved since the call first saw it.
+#[unconfined]
+#[partial]
+fn revisit<'c>(env: &'c mut Env<'_>, target: &Target, wanted_ref: Option<&str>) -> Option<(&'c mut RepoView, usize)> {
+    let view = match env.views.repo(env.root_dir, env.config, target.repo.as_str()) {
+        Ok(view) => view,
+        Err(_) => return None,
+    };
+    match still_at(view.heads.as_slice(), target, wanted_ref) {
+        Some(head) => Some((view, head)),
+        None => None,
+    }
+}
+
+fn commit_at(view: &RepoView, head: usize) -> Result<Oid> {
+    match view.heads.get(head) {
+        Some(h) => Ok(h.commit),
+        None => Err(err::internal("no such head")),
+    }
+}
+
+/// The first `limit` items of one repository, concise.
+#[unconfined]
+#[partial]
+fn view_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: usize) -> Result<Found> {
+    let repo = view.repo_id.clone();
+    let commit = commit_at(view, head)?;
+    let (graph, _, _) = view.graph_parts(head)?;
+    find_items(graph, repo.as_str(), &commit, request, limit)
+}
+
+/// A file a page's edges are written in: its bytes and where its lines start, when it
+/// could be read.
+#[derive(Drop)]
+struct Text {
+    file: u32,
+    read: Option<(Vec<u8>, Vec<usize>)>,
+}
+
+fn text_of(texts: &[Text], file: u32, line: u32) -> Option<String> {
+    for text in texts.iter() {
+        if text.file == file {
+            return match &text.read {
+                Some((bytes, starts)) => line_text(bytes.as_slice(), starts.as_slice(), line),
+                None => None,
+            };
+        }
+    }
+    None
+}
+
+fn is_known(texts: &[Text], file: u32) -> bool {
+    for text in texts.iter() {
+        if text.file == file {
+            return true;
+        }
+    }
+    false
+}
+
+/// The first `limit` items of one repository as (concise, detailed).
+#[unconfined]
+#[partial]
+fn detail_items(view: &mut RepoView, head: usize, request: &Request<'_>, limit: usize) -> Result<Vec<(Value, Value)>> {
+    let repo = view.repo_id.clone();
+    let commit = commit_at(view, head)?;
+    let (graph, inputs, source) = view.graph_parts(head)?;
+    let mut out_items: Vec<(Value, Value)> = Vec::new();
+    if request.op == Op::Definitions {
+        for node in find(graph, request, true, limit)?.iter() {
+            out_items.push(info(graph, repo.as_str(), &commit, *node));
+        }
+        return Ok(out_items);
+    }
+    // Each file is read once and its line starts found once.
+    let mut texts: Vec<Text> = Vec::new();
+    for found in walk(graph, request, limit)?.iter() {
+        let row = match edge(graph, repo.as_str(), &commit, found) {
+            Some(row) => row,
+            None => continue,
+        };
+        if !is_known(texts.as_slice(), row.file) {
+            let read = match file_oid(inputs, graph.path(row.file)) {
+                Some(oid) => match source.read(&oid) {
+                    Ok(bytes) => {
+                        let starts = line_starts(bytes.as_slice());
+                        Some((bytes, starts))
+                    }
+                    Err(_) => None,
+                },
+                None => None,
+            };
+            texts.push(Text { file: row.file, read });
+        }
+        let concise = row.built.clone().build();
+        let detailed = match text_of(texts.as_slice(), row.file, row.line) {
+            Some(text) => row.built.field("text", text).build(),
+            None => row.built.build(),
+        };
+        out_items.push((concise, detailed));
+    }
+    Ok(out_items)
+}
+
+// ---------------------------------------------------------------------------
+// The call
+// ---------------------------------------------------------------------------
+
+/// Whether an entry of `repo` names `id` outright, not by a glob.
+fn names_outright(patterns: &[String], id: &str) -> bool {
+    for pattern in patterns.iter() {
+        if !pattern.contains('*') && exo_cli_rt::status_plan::repo_glob_match(pattern.as_str(), id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A selected repository. One that the caller named outright must answer; one that a
+/// glob or the default brought in may be left out.
+#[derive(Drop)]
+struct Selected {
+    id: String,
+    outright: bool,
+}
+
+#[unconfined]
+#[partial]
+pub fn run(env: &mut Env<'_>, call: &Call<'_>) -> Result<Value> {
+    let request = read_request(call)?;
+    let patterns = call.strings("repo");
+    let ids = expand_repos(env.config, patterns.as_deref())?;
+    if request.op == Op::Outline {
+        return outline(env, call, &request, ids.as_slice());
+    }
+    let mut selected: Vec<Selected> = Vec::with_capacity(ids.len());
+    for id in ids.into_iter() {
+        let outright = match &patterns {
+            Some(patterns) => names_outright(patterns.as_slice(), id.as_str()),
+            None => false,
+        };
+        selected.push(Selected { id, outright });
+    }
+    for _ in 0..ATTEMPTS {
+        match by_name(env, call, &request, selected.as_slice())? {
+            Some(result) => return Ok(result),
+            None => {}
+        }
+    }
+    Err(not_indexed("the index changed under this call several times in a row; make the call again"))
+}
+
+/// The error when no selected repository can answer.
+pub fn nothing_answers(request: &Request<'_>, selected: usize, not_indexed_count: usize, untracked: usize) -> ToolError {
+    if selected == 0 {
+        return not_found(
+            format!("no configured repository matches repo, so {:?} was looked for nowhere", request.name).as_str(),
+        );
+    }
+    if not_indexed_count == 0 {
+        let wanted = match request.wanted_ref {
+            Some(wanted) => wanted,
+            None => "HEAD",
+        };
+        return not_found(format!("none of the {untracked} selected repositories tracks ref {wanted}").as_str());
+    }
+    not_indexed(
+        format!(
+            "none of the {selected} selected repositories can answer yet: {not_indexed_count} not indexed, {untracked} without the ref asked for"
+        )
+        .as_str(),
+    )
+}
+
+/// The offset a call's cursor continues from; 0 without one.
+fn offset_of(call: &Call<'_>, scope: &CursorScope) -> Result<usize> {
+    match call.cursor() {
+        Some(text) => match usize::try_from(scope.decode(text)?.offset) {
+            Ok(offset) => Ok(offset),
+            Err(_) => Ok(usize::MAX),
+        },
+        None => Ok(0),
+    }
+}
+
+/// One item of the merged list, with where it came from: the target, and the position
+/// in that target's list.
+#[derive(Drop)]
+struct Merged {
+    target: usize,
+    position: usize,
+    item: Item,
+}
+
+/// Repositories were visited in id order and each list is in its own contract order,
+/// so a stable sort by depth alone gives depth, repository, path, line.
+fn merge(found: Vec<Found>) -> Vec<Merged> {
+    let mut merged: Vec<Merged> = Vec::new();
+    let mut target = 0usize;
+    for f in found.into_iter() {
+        let mut position = 0usize;
+        for item in f.items.into_iter() {
+            merged.push(Merged { target, position, item });
+            position = position.saturating_add(1);
+        }
+        target = target.saturating_add(1);
+    }
+    merged.sort_by(|a, b| a.item.depth.cmp(&b.item.depth));
+    merged
+}
+
+fn all_tier_one(merged: &[Merged]) -> bool {
+    for entry in merged.iter() {
+        match entry.item.tier {
+            Some(tier) => {
+                if tier != 1 {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+    }
+    !merged.is_empty()
+}
+
+/// How far into each of `targets` lists the page reaches.
+fn reach_of(on_page: &[Merged], targets: usize) -> Vec<usize> {
+    let mut reach: Vec<usize> = vec![0; targets];
+    for entry in on_page.iter() {
+        match reach.get_mut(entry.target) {
+            Some(needed) => {
+                let wanted = entry.position.saturating_add(1);
+                if wanted > *needed {
+                    *needed = wanted;
+                }
+            }
+            None => {}
+        }
+    }
+    reach
+}
+
+/// The page in detailed form. `None` when the second look at a repository found
+/// another list: the index moved in between.
+fn detailed_page(on_page: &[Merged], details: &[Vec<(Value, Value)>]) -> Option<Vec<Value>> {
+    let mut values: Vec<Value> = Vec::with_capacity(on_page.len());
+    for entry in on_page.iter() {
+        let pair = match details.get(entry.target) {
+            Some(list) => match list.get(entry.position) {
+                Some(pair) => pair,
+                None => return None,
+            },
+            None => return None,
+        };
+        if !pair.0.equals(&entry.item.concise) {
+            return None;
+        }
+        values.push(pair.1.clone());
+    }
+    Some(values)
+}
+
+/// The members every answer starts with: `resolved`, `more` and `cursor`.
+fn envelope(resolved: Vec<Value>, more: bool, scope: &CursorScope, offset: usize, served: usize) -> ObjectBuilder {
+    let mut result = ObjectBuilder::new();
+    if !resolved.is_empty() {
+        result = result.field("resolved", Value::Array(resolved));
+    }
+    result = result.field("more", more);
+    if more {
+        let next = offset.saturating_add(served) as u64;
+        result = result.field("cursor", scope.encode(&Position::at(next)));
+    }
+    result
+}
+
+/// `Ok(None)` when the index moved under the call: the caller starts over.
+#[unconfined]
+#[partial]
+fn by_name(env: &mut Env<'_>, call: &Call<'_>, request: &Request<'_>, selected: &[Selected]) -> Result<Option<Value>> {
+    // Without a cursor the first visit of a repository can already ask it for the
+    // first page. With one, every head must be known before the cursor can be read.
+    let first_page = call.cursor().is_none();
+    let first_want = request.limit.saturating_add(1);
+
+    let mut targets: Vec<Target> = Vec::new();
+    let mut resolved: Vec<Value> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
+    let mut untracked = 0usize;
+    let mut unindexed: Vec<String> = Vec::new();
+    for repo in selected.iter() {
+        let view = match env.views.repo(env.root_dir, env.config, repo.id.as_str()) {
+            Ok(view) => view,
+            Err(e) => {
+                if err::is(&e, "not_indexed") && !repo.outright {
+                    unindexed.push(repo.id.clone());
+                    continue;
+                }
+                return Err(e);
+            }
+        };
+        let head = match view.head(request.wanted_ref) {
+            Ok(head) => head,
+            Err(e) => {
+                if err::is(&e, "not_found") && !repo.outright {
+                    untracked = untracked.saturating_add(1);
+                    continue;
+                }
+                return Err(e);
+            }
+        };
+        match request.wanted_ref {
+            Some(input) => resolved.push(resolved_ref(view, head, input)?.to_json()),
+            None => {}
+        }
+        if first_page {
+            found.push(view_items(view, head, request, first_want)?);
+        }
+        match view.heads.get(head) {
+            Some(h) => targets.push(Target { repo: repo.id.clone(), head: h.clone() }),
+            None => return Err(err::internal("no such head")),
+        }
+    }
+    if targets.is_empty() {
+        return Err(nothing_answers(request, selected.len(), unindexed.len(), untracked));
+    }
+
+    let mut heads: Vec<HeadKey> = Vec::with_capacity(targets.len());
+    for target in targets.iter() {
+        heads.push(target.key());
+    }
+    let scope = CursorScope::new(call.tool, call.args, heads.as_slice());
+    let offset = offset_of(call, &scope)?;
+    if !first_page {
+        let want = offset.saturating_add(request.limit).saturating_add(1);
+        for target in targets.iter() {
+            let (view, head) = match revisit(env, target, request.wanted_ref) {
+                Some(parts) => parts,
+                None => return Ok(None),
+            };
+            found.push(view_items(view, head, request, want)?);
+        }
+    }
+
+    let mut any_defined = false;
+    for f in found.iter() {
+        if f.defined {
+            any_defined = true;
+        }
+    }
+    if !any_defined {
+        // Nothing matched. A name that is defined, only not under `path` or with
+        // `kind`, is an empty answer; a name nobody defines is `not_found`.
+        let mut defined = false;
+        if request.is_filtered() {
+            for target in targets.iter() {
+                let (view, head) = match revisit(env, target, request.wanted_ref) {
+                    Some(parts) => parts,
+                    None => return Ok(None),
+                };
+                let (graph, _, _) = view.graph_parts(head)?;
+                if !find(graph, request, false, 1)?.is_empty() {
+                    defined = true;
+                    break;
+                }
+            }
+        }
+        // "Nobody defines it" cannot be said while some repositories were left out.
+        if !defined && !unindexed.is_empty() {
+            return Err(found_nothing_yet(
+                format!("no symbol named {:?}", request.name).as_str(),
+                unindexed.as_slice(),
+                false,
+            ));
+        }
+        if !defined {
+            let repositories = if targets.len() == 1 { "repository" } else { "repositories" };
+            return Err(not_found(
+                format!("no symbol named {:?} in the {} selected {repositories}", request.name, targets.len()).as_str(),
+            ));
+        }
+    }
+
+    let merged = merge(found);
+    let tier_one = all_tier_one(merged.as_slice());
+    let (on_page, more) = page(merged, offset, request.limit);
+
+    let values = if request.detailed {
+        let reach = reach_of(on_page.as_slice(), targets.len());
+        let mut details: Vec<Vec<(Value, Value)>> = Vec::with_capacity(targets.len());
+        for index in 0..targets.len() {
+            let needed = match reach.get(index) {
+                Some(needed) => *needed,
+                None => 0,
+            };
+            if needed == 0 {
+                details.push(Vec::new());
+                continue;
+            }
+            let (view, head) = match revisit(env, &targets[index], request.wanted_ref) {
+                Some(parts) => parts,
+                None => return Ok(None),
+            };
+            details.push(detail_items(view, head, request, needed)?);
+        }
+        match detailed_page(on_page.as_slice(), details.as_slice()) {
+            Some(values) => values,
+            None => return Ok(None),
+        }
+    } else {
+        let mut values: Vec<Value> = Vec::with_capacity(on_page.len());
+        for entry in on_page.into_iter() {
+            values.push(entry.item.concise);
+        }
+        values
+    };
+
+    let list = if request.op == Op::Definitions { "symbols" } else { "edges" };
+    let result = envelope(resolved, more, &scope, offset, values.len())
+        .field(list, Value::Array(values))
+        .field("exhaustive", tier_one && !more && unindexed.is_empty());
+    Ok(Some(result.build()))
+}
+
+fn wants_kind(kinds: &[String], kind: &str) -> bool {
+    if kinds.is_empty() {
+        return true;
+    }
+    for wanted in kinds.iter() {
+        if wanted.as_str() == kind {
+            return true;
+        }
+    }
+    false
+}
+
+#[unconfined]
+#[partial]
+fn outline(env: &mut Env<'_>, call: &Call<'_>, request: &Request<'_>, selected: &[String]) -> Result<Value> {
+    let path = one_file(match request.path {
+        Some(path) => path,
+        None => "",
+    })?;
+    if selected.len() != 1 {
+        return Err(invalid(
+            "repo",
+            "op outline reads one file: give exactly one repository id, without '*'",
+        ));
+    }
+    let repo = selected[0].as_str();
+    let view = env.views.repo(env.root_dir, env.config, repo)?;
+    let head = view.head(request.wanted_ref)?;
+    let target = match view.heads.get(head) {
+        Some(h) => Target { repo: String::from(repo), head: h.clone() },
+        None => return Err(err::internal("no such head")),
+    };
+    let mut symbols: Vec<Value> = Vec::new();
+    {
+        let (graph, inputs, _) = view.graph_parts(head)?;
+        let file = match graph.file_by_path(path.as_str()) {
+            Some(file) => file,
+            None => {
+                if is_directory(inputs, path.as_str()) {
+                    return Err(invalid(
+                        "path",
+                        format!("op outline reads one file: {:?} is a directory of {repo}", path.as_str()).as_str(),
+                    ));
+                }
+                return Err(not_found(format!("{repo} has no file {path} at {}", target.head.ref_name).as_str()));
+            }
+        };
+        for node in graph.outline(file, usize::MAX).iter() {
+            let kind = match graph.symbol(*node) {
+                Some(sym) => graph.string(sym.kind),
+                None => continue,
+            };
+            if !wants_kind(request.kinds.as_slice(), kind) {
+                continue;
+            }
+            let (concise, detailed) = info(graph, repo, &target.head.commit, *node);
+            symbols.push(if request.detailed { detailed } else { concise });
+        }
+    }
+    let mut resolved: Vec<Value> = Vec::new();
+    match request.wanted_ref {
+        Some(input) => resolved.push(resolved_ref(view, head, input)?.to_json()),
+        None => {}
+    }
+
+    let mut heads: Vec<HeadKey> = Vec::with_capacity(1);
+    heads.push(target.key());
+    let scope = CursorScope::new(call.tool, call.args, heads.as_slice());
+    let offset = offset_of(call, &scope)?;
+    let (symbols, more) = page(symbols, offset, request.limit);
+    let result = envelope(resolved, more, &scope, offset, symbols.len())
+        .field("symbols", Value::Array(symbols))
+        .field("exhaustive", false);
+    Ok(result.build())
+}
