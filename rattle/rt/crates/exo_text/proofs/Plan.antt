@@ -33,7 +33,7 @@ from Rattle.exo_text_rt.types use trigram-TrigramQuery, trigram-TrigramQuery-lis
     trigram-TrigramQuery-list-view, trigram-TrigramQuery-list-cons, trigram-TrigramQuery-list-nil, All, Tri, And, Or
 from Rattle.core.specs.Text.Str.Pattern use NoneStarts, IsFirstMatch, StartsWith
 from Rattle.core.specs.Text.Str use is_utf8
-from Rattle.core.specs.Text.Utf8 use IsFirst, Takes, encode, encode_all
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsFirst, Takes, encode, encode_all
 from Rattle.core.specs.Lemmas.Text.Str use test_out
 from Rattle.core.specs.Lemmas.Text.Characters use characters_back
 from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length
@@ -537,6 +537,10 @@ trigram-impl-TrigramQuery-limited-loop-part-2-preserved known = λ text h.
 
 -- ---- `fold_str`
 
+scalars_snoc : (xs : List ℕ) (d : ℕ) → AreScalars xs → IsScalar d → AreScalars (xs ++ [ d ])
+scalars_snoc [] d h s = (s, tt)
+scalars_snoc (x ∷ xs) d h s = (h.0, scalars_snoc xs d h.1 s)
+
 folds_snoc : (cs ds : List ℕ) (c d : ℕ)
     → FoldsChars cs ds → (c < 128 → d ≡ fold_ascii c) → FoldsChars (cs ++ [ c ]) (ds ++ [ d ])
 folds_snoc [] [] _ _ _ h = (h, tt)
@@ -546,7 +550,7 @@ folds_snoc (_ ∷ xs) (_ ∷ ys) c d f h = (f.0, folds_snoc xs ys c d f.1 h)
 
 pub fold-fold_str-loop-c-preserved {𝓁} : fold-fold_str-loop-c-preserved-goal {𝓁}
 fold-fold_str-loop-c-preserved known =
-  let (cs, ds, read, out, f) = known.loop-c.invariant in
+  let (cs, ds, read, out, f, sc) = known.loop-c.invariant in
   let st = (subst (λ o. Lifted (Takes IsFirst) known.loop-c.c-iterator o known.borrow-next.new) known.in-Some.is
     known.next.ensures.value).lower in
   let c = known.in-Some.field-0 in
@@ -556,7 +560,8 @@ fold-fold_str-loop-c-preserved known =
     ∙ grind (append_assoc (encode_all cs) (encode c), st.1, read, append-nil (encode c))
   , known.push.ensures.value ∙ ap (λ l. l ++ encode d) out
     ∙ grind (encode_all_append ds [ d ], append-nil (encode d))
-  , folds_snoc cs ds c d f known.fold_char.ensures.ascii )
+  , folds_snoc cs ds c d f known.fold_char.ensures.ascii
+  , scalars_snoc cs c sc st.0 )
 
 -- ---- `plan`, for `words`
 

@@ -1,0 +1,994 @@
+-- The regex reader reads what specs/Regex.antt's grammar says, and its query is implied
+-- by what it read: the parser's goals, a method at a time.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Regex ⦃this_target : ThisTarget⦄ where
+
+from Rattle.exo_text_rt.crate.needs use
+    plan-impl-Parser-class-returns-in_93-clause-reads-goal, plan-impl-Parser-class-loop-self-preserved-goal,
+    plan-impl-Parser-escape-loop-self-preserved-goal, plan-impl-Parser-escape-returns-clause-reads-goal,
+    plan-impl-Parser-repetition-loop-self-init-goal, plan-impl-Parser-repetition-loop-self-preserved-goal,
+    plan-impl-Parser-group-loop-c-preserved-goal, plan-impl-Parser-group-loop-self-preserved-goal,
+    plan-impl-Parser-group-returns-in_41-clause-reads-goal, plan-impl-Parser-group-returns-clause-reads-goal,
+    plan-impl-Parser-concat-loop-self-init-goal, plan-impl-Parser-concat-loop-self-preserved-goal,
+    plan-impl-Parser-concat-returns-clause-reads-goal,
+    plan-impl-Parser-alternation-loop-self-init-goal, plan-impl-Parser-alternation-loop-self-preserved-goal,
+    plan-regex_query-loop-c-preserved-goal, plan-regex_query-returns-clause-regex-goal
+from Rattle.core.specs.Traits.Iterator use Lifted
+from Rattle.core.specs.Text.Utf8 use IsFirst, Takes
+from Rattle.exo_text_rt.specs.Plan use Spells
+from Rattle.exo_text_rt.specs.Regex use CatSoFar
+from Rattle.exo_text_rt.specs.Plan use Occurs, holds, every, some_of
+from Rattle.exo_text_rt.specs.Text use Folds, FoldsChars, fold_ascii
+from Rattle.exo_text_rt.types use trigram-TrigramQuery
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode, encode_all
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back
+from Rattle.core.specs.Text.Characters use characters_of
+from std.List use append-nil, append_assoc
+from Rattle.exo_text_rt.specs.Digits use number
+from Rattle.exo_text_rt.types use plan-Atom, Char, Any, Empty, Group, plan-Repeat, Once, AtLeastOnce, MaybeAbsent
+from Rattle.exo_text_rt.specs.Regex use
+    Rx, eps, lit, gap, seq, alt, star, Matches, repeated, lits, Implies, has, is_at, past, is_op, op_at, plain,
+    name_char, is_flag, in_class, is_assertion, is_class_escape, is_property, FoldChar, Ends, Stops,
+    Op, op_star, op_maybe, op_plus, op_exactly, op_at_least, op_between, stacked, OpsFrom, ops_none, ops_more,
+    Name, name_end, name_more, Flags, flags_group, flags_setting, flags_more,
+    Opens, opens_plain, opens_named, opens_flags, Members, members_end, members_escape, members_char, Class,
+    Braced, braced_end, braced_more, Escape, escape_assertion, escape_boundary, escape_class, escape_tab,
+    escape_braced, escape_letter, escape_char, Atom, atom_char, atom_dot, atom_start, atom_end, atom_class,
+    atom_escape, atom_group, atom_setting, CatFrom, cat_none, cat_more, AltFrom, alt_first, alt_more, Reads,
+    repeat_of, AtomIs
+from RattleTyping.Scalars use IsNoneOf, IsOneOf, int_sort, key_value
+from native.List use get_elem?, length
+from Rattle.core.specs.Text.Char use is_ascii_alphanumeric
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, ltb, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌,
+    ◌≤◌, ◌⊎◌
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- ---- Places in the pattern
+
+-- A character is there only before the end.
+get_lt : (xs : List ℕ) (k c : ℕ) → get_elem? xs k ≡ Some c → k < length xs
+get_lt [] _ _ e = absurd (grind only e)
+get_lt (_ ∷ _) zero _ _ = grind
+get_lt (_ ∷ xs) (suc k) c e = grind (get_lt xs k c e)
+
+-- The two shapes of an `Option`.
+opt_cases : (o : Option ℕ) → (o ≡ None) ⊎ ((d : ℕ) × (o ≡ Some d))
+opt_cases None = inl refl
+opt_cases (Some d) = inr (d, refl)
+
+abbrev get_or : {A : Type 0} → A → Option A → A
+get_or d None = d
+get_or _ (Some x) = x
+
+some_inj : {A : Type 0} (x y : A) → Some x ≡ Some y → x ≡ y
+some_inj x y e = ap (get_or x) e
+
+has_true : (o : Option ℕ) (c : ℕ) → has o c ≡ true → o ≡ Some c
+has_true None _ e = absurd (grind only (e))
+has_true (Some d) c e = ap Some (grind only (e))
+
+is_at_true : (cs : List ℕ) (k c : ℕ) → is_at cs k c ≡ true → get_elem? cs k ≡ Some c
+is_at_true cs k c e = has_true (get_elem? cs k) c e
+
+bool_cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+lt_or_ge : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+lt_or_ge a b = elim (bool_cases (ltb a b)) [
+    | inl e ↦ inl (grind only (e))
+    | inr e ↦ inr (grind only (e))
+  ]
+
+-- An atom's reading, moved to where the reader says it ends and to the atom it says.
+atom_at : (cs : List ℕ) (i j k : ℕ) (x y : plan-Atom) → Some x ≡ Some y → k ≡ j → AtomIs cs i k x → AtomIs cs i j y
+atom_at cs i j k x y e p h = subst (AtomIs cs i j) (some_inj x y e) (subst (λ m. AtomIs cs i m x) p h)
+
+-- ---- `class`
+
+pub plan-impl-Parser-class-returns-in_93-clause-reads {𝓁} : plan-impl-Parser-class-returns-in_93-clause-reads-goal {𝓁}
+plan-impl-Parser-class-returns-in_93-clause-reads known = λ h _ _.
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let inv = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let ca : known.borrow-advance.new.chars.now ≡ cs = ap (λ x. x.now) known.advance.ensures.same.0 in
+  let ce : known.borrow-eat.new.chars.now ≡ cs = ap (λ x. x.now) known.eat.ensures.same.0 ∙ ca in
+  let start : known.borrow-eat-2.new.pos ≡ past cs 93 (past cs 94 (i + 1)) =
+    grind (known.eat-2.ensures.past, ce, known.eat.ensures.past, ca, known.advance.ensures.on (get_lt cs i 91 h)) in
+  let lc : L.chars.now ≡ cs = ap (λ x. x.now) inv.0 in
+  let b = known.bump.ensures.on known.in_ok-bump.field-0 known.in_ok-bump.is in
+  let g : get_elem? cs L.pos ≡ Some 93 = grind (b.2, lc, known.in_93.is) in
+  let m = inv.3 (L.pos + 1) (members_end L.pos g) in
+  let fin : known.args.self.new.pos ≡ L.pos + 1 = ap (λ s. s.pos) known.end-self ∙ b.1 in
+  subst (λ q. Members cs (past cs 93 (past cs 94 (i + 1))) q) (sym fin)
+    (subst (λ p. Members cs p (L.pos + 1)) start m)
+
+pub plan-impl-Parser-class-loop-self-preserved {𝓁} : plan-impl-Parser-class-loop-self-preserved-goal {𝓁}
+unfolding IsNoneOf key_value int_sort
+plan-impl-Parser-class-loop-self-preserved known =
+  let cs = known.args.self.old.chars.now in
+  let inv = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let B = known.borrow-bump.new in
+  let c = known.in_ok-bump.field-0 in
+  let b = known.bump.ensures.on c known.in_ok-bump.is in
+  let bs = known.bump.ensures.same in
+  let bc : B.chars ≡ known.args.self.old.chars = bs.0 ∙ inv.0 in
+  let g : get_elem? cs L.pos ≡ Some c = grind (b.2, inv.0) in
+  elim known.match-bump.branch [
+    | inl way ↦
+        let B2 = way.borrow-bump-in_92.new in
+        let c2 = way.in_ok-bump-2.field-0 in
+        let b2 = way.bump-in_92.ensures.on c2 way.in_ok-bump-2.is in
+        let s2 = way.bump-in_92.ensures.same in
+        let at : known.match-bump.self.pos ≡ L.pos + 2 = grind (way.self-is, b2.1, b.1) in
+        let g92 : get_elem? cs L.pos ≡ Some 92 = grind (g, way.in_92.is) in
+        let g2 : get_elem? cs (L.pos + 1) ≡ Some c2 = grind (b2.2, bc, b.1) in
+        ( ap (λ s. s.chars) way.self-is ∙ s2.0 ∙ bc
+        , ap (λ s. s.depth) way.self-is ∙ s2.1 ∙ bs.1 ∙ inv.1
+        , grind (inv.2, at)
+        , λ j h. inv.3 j (members_escape L.pos j c2 g92 g2 (subst (λ p. Members cs p j) at h)) )
+    | inr way ↦
+        let at : known.match-bump.self.pos ≡ L.pos + 1 = grind (way.self-is, b.1) in
+        let ok : in_class c ≡ true = grind only (way.in_default.is) in
+        ( ap (λ s. s.chars) way.self-is ∙ bc
+        , ap (λ s. s.depth) way.self-is ∙ bs.1 ∙ inv.1
+        , grind (inv.2, at)
+        , λ j h. inv.3 j (members_char L.pos j c g ok (subst (λ p. Members cs p j) at h)) )
+  ]
+
+-- ---- `escape`
+
+pub plan-impl-Parser-escape-loop-self-preserved {𝓁} : plan-impl-Parser-escape-loop-self-preserved-goal {𝓁}
+plan-impl-Parser-escape-loop-self-preserved known =
+  let cs = known.args.self.old.chars.now in
+  let inv = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let N = known.borrow-bump-then-eat.new in
+  let c = known.in_ok-bump.field-0 in
+  let b = known.bump.ensures.on c known.in_ok-bump.is in
+  let bs = known.bump.ensures.same in
+  let g : get_elem? cs L.pos ≡ Some c = grind (b.2, inv.0) in
+  let ne : eqb c 125 ≡ false = grind only (known.loop-self-test.is) in
+  ( bs.0 ∙ inv.0
+  , bs.1 ∙ inv.1
+  , grind (inv.2, b.1)
+  , λ j h. inv.3 j (braced_more L.pos j c g ne (subst (λ p. Braced cs p j) b.1 h)) )
+
+pub plan-impl-Parser-escape-returns-clause-reads {𝓁} : plan-impl-Parser-escape-returns-clause-reads-goal {𝓁}
+unfolding IsNoneOf IsOneOf key_value int_sort
+plan-impl-Parser-escape-returns-clause-reads known = λ h a ea.
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let ca : known.borrow-advance.new.chars.now ≡ cs = ap (λ x. x.now) known.advance.ensures.same.0 in
+  let p1 : known.borrow-advance.new.pos ≡ i + 1 = known.advance.ensures.on (get_lt cs i 92 h) in
+  let c = known.in_ok-c.field-0 in
+  let b1 = known.bump-c.ensures.on c known.in_ok-c.is in
+  let g1 : get_elem? cs (i + 1) ≡ Some c = grind (b1.2, ca, p1) in
+  let bc : known.borrow-bump.new.chars.now ≡ cs = ap (λ x. x.now) known.bump-c.ensures.same.0 ∙ ca in
+  let p2 : known.borrow-bump.new.pos ≡ i + 2 = grind (b1.1, p1) in
+  let J = known.args.self.new.pos in
+  elim known.match-c.branch [
+    | inl way ↦
+        let ok : is_assertion c ≡ true = grind only (way.in_60.is) in
+        atom_at cs i J (i + 2) Empty a (sym way.value-is ∙ ea) (sym (ap (λ s. s.pos) way.end-self ∙ p2))
+          (atom_escape i (i + 2) eps h (escape_assertion c g1 ok))
+    | inr (inl way) ↦
+        let pk : way.peek.result ≡ get_elem? cs (i + 2) = grind (way.peek.ensures.value, bc, p2) in
+        let no : is_at cs (i + 2) 123 ≡ false =
+          elim (opt_cases (get_elem? cs (i + 2))) [
+            | inl n ↦ grind (n)
+            | inr (d, s) ↦ grind (s, pk, way.eq.ensures.value, way.if-eq.is)
+          ] in
+        let g98 : get_elem? cs (i + 1) ≡ Some 98 = grind (g1, way.in_98.is) in
+        atom_at cs i J (i + 2) Empty a (sym way.value-is ∙ ea) (sym (ap (λ s. s.pos) way.end-self ∙ p2))
+          (atom_escape i (i + 2) eps h (escape_boundary g98 no))
+    | inr (inr (inl way)) ↦
+        let ok : is_class_escape c ≡ true = grind only (way.in_100.is) in
+        atom_at cs i J (i + 2) Any a (sym way.value-is ∙ ea) (sym (ap (λ s. s.pos) way.end-self ∙ p2))
+          (atom_escape i (i + 2) gap h (escape_class c g1 ok))
+    | inr (inr (inr (inl way))) ↦
+        let g116 : get_elem? cs (i + 1) ≡ Some 116 = grind (g1, way.in_116.is) in
+        atom_at cs i J (i + 2) (Char 9) a (sym way.value-is ∙ ea) (sym (ap (λ s. s.pos) way.end-self ∙ p2))
+          (λ d f. atom_escape i (i + 2) (lit d) h (escape_tab d g116 f))
+    | inr (inr (inr (inr (inl way)))) ↦
+        let ok : is_property c ≡ true = grind only (way.in_112.is) in
+        let es = way.eat.ensures in
+        let ec : way.borrow-eat.new.chars.now ≡ cs = ap (λ x. x.now) es.same.0 ∙ bc in
+        elim way.if-eat.branch [
+          | inl w ↦
+              let g123 : get_elem? cs (i + 2) ≡ Some 123 =
+                is_at_true cs (i + 2) 123 (grind (es.value, w.if-eat.is, bc, p2)) in
+              let start : way.borrow-eat.new.pos ≡ i + 3 = grind ((es.ate w.if-eat.is).1, p2) in
+              let inv = w.loop-self.invariant in
+              let L = w.loop-self.self in
+              let b = w.bump.ensures.on w.in_ok-bump.field-0 w.in_ok-bump.is in
+              let g : get_elem? cs L.pos ≡ Some 125 = grind (b.2, inv.0, w.loop-self-test.is) in
+              let br = subst (λ p. Braced cs p (L.pos + 1)) start (inv.3 (L.pos + 1) (braced_end L.pos g)) in
+              atom_at cs i J (L.pos + 1) Any a (sym way.value-is ∙ ea) (sym (ap (λ s. s.pos) w.end-self ∙ b.1))
+                (atom_escape i (L.pos + 1) gap h (escape_braced c (L.pos + 1) g1 ok g123 br))
+          | inr w ↦
+              let no : is_at cs (i + 2) 123 ≡ false = grind (es.value, w.if-eat.is, bc, p2) in
+              let at : way.borrow-eat.new.pos ≡ i + 2 = grind (es.past, no, bc, p2) in
+              let e = w.in_ok-bump-2.field-0 in
+              let b = w.bump-else-eat.ensures.on e w.in_ok-bump-2.is in
+              let ge : get_elem? cs (i + 2) ≡ Some e = grind (b.2, ec, at) in
+              let ne : eqb e 123 ≡ false = grind (no, ge) in
+              atom_at cs i J (i + 3) Any a (sym way.value-is ∙ ea) (sym (grind (b.1, at)))
+                (atom_escape i (i + 3) gap h (escape_letter c e g1 ok ge ne))
+        ]
+    | inr (inr (inr (inr (inr way)))) ↦
+        let none : is_assertion c ≡ false = grind only (way.in_default.is) in
+        elim way.after-if-is_ascii.branch [
+          | inl w ↦
+              let ascii : c < 128 = grind (w.if-is_ascii.is, way.is_ascii.ensures.value) in
+              let alnum : is_ascii_alphanumeric c ≡ false = grind (w.if-not-is_ascii_alphanumeric.is, w.is_ascii_alphanumeric.ensures.value) in
+              atom_at cs i J (i + 2) (Char c) a (sym (way.value-is ∙ w.value-is) ∙ ea)
+                (sym (ap (λ s. s.pos) way.end-self ∙ p2))
+                (λ d f. atom_escape i (i + 2) (lit d) h (escape_char c d g1 ascii alnum none f))
+          | inr w ↦ absurd (grind (way.value-is, w.value-is, ea))
+        ]
+  ]
+
+-- ---- `repetition`
+
+op_to : (cs : List ℕ) (j k k' : ℕ) (p p' : Bool) → Op cs j k p → k' ≡ k → p' ≡ p → Op cs j k' p'
+op_to cs j k k' p p' h ek ep = subst (λ x. Op cs j k' x) (sym ep) (subst (λ y. Op cs j y p) (sym ek) h)
+
+pub plan-impl-Parser-repetition-loop-self-init {𝓁} : plan-impl-Parser-repetition-loop-self-init-goal {𝓁}
+plan-impl-Parser-repetition-loop-self-init known = (refl, refl, grind, ops_none)
+
+pub plan-impl-Parser-repetition-loop-self-preserved {𝓁} : plan-impl-Parser-repetition-loop-self-preserved-goal {𝓁}
+plan-impl-Parser-repetition-loop-self-preserved known =
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let inv = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let M = known.after-match-peek.self in
+  let K = M.pos in
+  let P = known.after-match-peek.at_least_once in
+  let c = known.in-Some.field-0 in
+  let lt : L.pos < length L.chars.now = known.peek.ensures.at c known.in-Some.is in
+  let gc : get_elem? cs L.pos ≡ Some c = grind (known.peek.ensures.value, known.in-Some.is, inv.0) in
+  let read : Op cs L.pos K P × (M.chars ≡ L.chars) × (M.depth ≡ L.depth) × (L.pos < K) =
+    elim known.after-match-peek.branch [
+      | inl way ↦
+          let a = way.advance.ensures in
+          let at : K ≡ L.pos + 1 = ap (λ s. s.pos) way.self-is ∙ a.on lt in
+          let op : Op cs L.pos (L.pos + 1) false =
+            elim way.after-match-peek-in-Some.branch [
+              | inl x ↦ op_star L.pos (grind (gc, x.if-peek-eq42.is))
+              | inr x ↦ op_maybe L.pos (grind (gc, x.if-peek-eq63.is))
+            ] in
+          ( op_to cs L.pos (L.pos + 1) K false P op at way.at_least_once-is
+          , ap (λ s. s.chars) way.self-is ∙ a.same.0, ap (λ s. s.depth) way.self-is ∙ a.same.1, grind (at) )
+      | inr (inl way) ↦
+          let a = way.advance-in_43.ensures in
+          let at : K ≡ L.pos + 1 = ap (λ s. s.pos) way.self-is ∙ a.on lt in
+          ( op_to cs L.pos (L.pos + 1) K true P (op_plus L.pos (grind (gc, way.in_43.is))) at way.at_least_once-is
+          , ap (λ s. s.chars) way.self-is ∙ a.same.0, ap (λ s. s.depth) way.self-is ∙ a.same.1, grind (at) )
+      | inr (inr way) ↦
+          let g123 : get_elem? cs L.pos ≡ Some 123 = grind (gc, way.in_123.is) in
+          let a = way.advance-in_123.ensures in
+          let A = way.borrow-advance-in_123.new in
+          let pa : A.pos ≡ L.pos + 1 = a.on lt in
+          let N = way.borrow-number.new in
+          let n = way.in_ok-min.field-0 in
+          let ns = way.number-min.ensures in
+          let nv : number cs (L.pos + 1) ≡ Some (n, N.pos) = grind (ns.value n way.in_ok-min.is, a.same.0, inv.0, pa) in
+          let nlt : A.pos < N.pos = (ns.on n way.in_ok-min.is).0 in
+          let nc : N.chars ≡ L.chars = ns.same.0 ∙ a.same.0 in
+          let nd : N.depth ≡ L.depth = ns.same.1 ∙ a.same.1 in
+          let E = way.borrow-eat.new in
+          let es = way.eat.ensures in
+          let S = way.if-eat.self in
+          let F = way.borrow-eat-in_123.new in
+          let fs = way.eat-in_123.ensures in
+          let MA = way.match-max.max_allows in
+          let alo : P ≡ (leb 1 n && MA) =
+            elim way.after-if-min-ge1.branch [
+              | inl z ↦ grind (way.at_least_once-is, z.at_least_once-is, z.if-min-ge1.is, z.if-max_allows.is)
+              | inr z ↦ elim z.not-then-min-ge1.branch [
+                  | inl q ↦ grind (way.at_least_once-is, z.at_least_once-is, q.if-min-ge1.is)
+                  | inr q ↦ grind (way.at_least_once-is, z.at_least_once-is, q.if-max_allows.is)
+                ]
+            ] in
+          let ma_none : way.if-eat.max ≡ None → MA ≡ true =
+            λ e. elim way.match-max.branch [
+              | inl z ↦ z.max_allows-is
+              | inr z ↦ absurd (grind (e, z.in-Some-max.is))
+            ] in
+          let ma_some : (m : ℕ) → way.if-eat.max ≡ Some m → MA ≡ leb 1 m =
+            λ m e. elim way.match-max.branch [
+              | inl z ↦ absurd (grind (e, z.in-None-max.is))
+              | inr z ↦ grind (e, z.in-Some-max.is, z.max_allows.is, z.max_allows-is)
+            ] in
+          let fin : K ≡ S.pos + 1 = ap (λ s. s.pos) way.self-is ∙ (fs.ate way.if-not-eat.is).1 in
+          let mc : S.chars ≡ L.chars → M.chars ≡ L.chars = λ sc. ap (λ s. s.chars) way.self-is ∙ fs.same.0 ∙ sc in
+          let md : S.depth ≡ L.depth → M.depth ≡ L.depth = λ sd. ap (λ s. s.depth) way.self-is ∙ fs.same.1 ∙ sd in
+          elim way.if-eat.branch [
+            | inl y ↦
+                let g44 : get_elem? cs N.pos ≡ Some 44 = is_at_true cs N.pos 44 (grind (es.value, y.if-eat.is, nc, inv.0)) in
+                let pe : E.pos ≡ N.pos + 1 = (es.ate y.if-eat.is).1 in
+                let ec : E.chars ≡ L.chars = es.same.0 ∙ nc in
+                elim y.if-eq.branch [
+                  | inl z ↦
+                      let pk : y.peek-then-eat.result ≡ get_elem? cs (N.pos + 1) =
+                        grind (y.peek-then-eat.ensures.value, ec, inv.0, pe) in
+                      let g125 : get_elem? cs (N.pos + 1) ≡ Some 125 =
+                        elim (opt_cases (get_elem? cs (N.pos + 1))) [
+                          | inl o ↦ absurd (grind (o, pk, y.eq.ensures.value, z.if-eq.is))
+                          | inr (d, o) ↦ grind (o, pk, y.eq.ensures.value, z.if-eq.is)
+                        ] in
+                      let sp : S.pos ≡ N.pos + 1 = grind (y.self-is, z.self-is, pe) in
+                      let mx : way.if-eat.max ≡ None = grind (y.max-is, z.max-is) in
+                      ( op_to cs L.pos (N.pos + 2) K (leb 1 n) P (op_at_least L.pos n N.pos g123 nv g44 g125)
+                          (grind (fin, sp)) (grind (alo, ma_none mx))
+                      , mc (ap (λ s. s.chars) (y.self-is ∙ z.self-is) ∙ ec)
+                      , md (ap (λ s. s.depth) (y.self-is ∙ z.self-is) ∙ es.same.1 ∙ nd), grind (fin, sp, pa, nlt) )
+                  | inr z ↦
+                      let R = z.borrow-number-else-eq.new in
+                      let m = z.in_ok-number.field-0 in
+                      let rs = z.number.ensures in
+                      let nv2 : number cs (N.pos + 1) ≡ Some (m, R.pos) = grind (rs.value m z.in_ok-number.is, ec, inv.0, pe) in
+                      let sp : S ≡ R = y.self-is ∙ z.self-is in
+                      let rc : R.chars ≡ L.chars = rs.same.0 ∙ ec in
+                      let g125 : get_elem? cs R.pos ≡ Some 125 =
+                        is_at_true cs R.pos 125 (grind (fs.value, way.if-not-eat.is, sp, rc, inv.0)) in
+                      let mx : way.if-eat.max ≡ Some m = grind (y.max-is, z.max-is) in
+                      ( op_to cs L.pos (R.pos + 1) K (leb 1 n && leb 1 m) P
+                          (op_between L.pos n N.pos m R.pos g123 nv g44 nv2 g125)
+                          (grind (fin, sp)) (grind (alo, ma_some m mx))
+                      , mc (ap (λ s. s.chars) sp ∙ rc), md (ap (λ s. s.depth) sp ∙ rs.same.1 ∙ es.same.1 ∙ nd)
+                      , grind (fin, sp, (rs.on m z.in_ok-number.is).0, pe, pa, nlt) )
+                ]
+            | inr y ↦
+                let no : is_at cs N.pos 44 ≡ false = grind (es.value, y.if-eat.is, nc, inv.0) in
+                let sp : S.pos ≡ N.pos = grind (y.self-is, es.past, no, nc, inv.0) in
+                let g125 : get_elem? cs N.pos ≡ Some 125 =
+                  is_at_true cs N.pos 125 (grind (fs.value, way.if-not-eat.is, y.self-is, es.same.0, nc, inv.0, sp)) in
+                let mx : way.if-eat.max ≡ Some n = y.max-is in
+                ( op_to cs L.pos (N.pos + 1) K (leb 1 n) P (op_exactly L.pos n N.pos g123 nv g125)
+                    (grind (fin, sp)) (grind (alo, ma_some n mx))
+                , mc (ap (λ s. s.chars) y.self-is ∙ es.same.0 ∙ nc), md (ap (λ s. s.depth) y.self-is ∙ es.same.1 ∙ nd)
+                , grind (fin, sp, pa, nlt) )
+          ]
+    ] in
+  let (op, mc, md, mlt) = read in
+  let es2 = known.eat-2.ensures in
+  let V = known.after-if-present.value in
+  let rv : repeat_of V ≡ stacked (repeat_of known.loop-self.result) P =
+    elim known.match-result.branch [
+      | inl w ↦ elim known.after-if-present.branch [
+          | inl x ↦ absurd (grind (w.present-is, x.if-present.is))
+          | inr x ↦ grind (w.in-MaybeAbsent.is, x.value-is)
+        ]
+      | inr w ↦ elim known.after-if-present.branch [
+          | inl x ↦ elim w.in_default-result.is [
+              | inl o ↦ grind (o.is, x.value-is, x.if-at_least_once.is)
+              | inr o ↦ grind (o.is, x.value-is, x.if-at_least_once.is)
+            ]
+          | inr x ↦ elim x.not-then-present.branch [
+              | inl y ↦ absurd (grind (w.present-is, y.if-present.is))
+              | inr y ↦ elim w.in_default-result.is [
+                  | inl o ↦ grind (o.is, x.value-is, y.if-at_least_once.is)
+                  | inr o ↦ grind (o.is, x.value-is, y.if-at_least_once.is)
+                ]
+            ]
+        ]
+    ] in
+  let ep : known.borrow-eat-2.new.pos ≡ past cs 63 K = grind (es2.past, mc, inv.0) in
+  ( es2.same.0 ∙ mc ∙ inv.0
+  , es2.same.1 ∙ md ∙ inv.1
+  , grind (inv.2, mlt, es2.moves)
+  , subst (λ v. OpsFrom cs i known.borrow-eat-2.new.pos v) (sym rv)
+      (subst (λ e. OpsFrom cs i e (stacked (repeat_of known.loop-self.result) P)) (sym ep)
+        (ops_more L.pos K (repeat_of known.loop-self.result) P inv.3 op)) )
+
+-- ---- `group`
+
+-- A capture name: one character more.
+pub plan-impl-Parser-group-loop-c-preserved {𝓁} : plan-impl-Parser-group-loop-c-preserved-goal {𝓁}
+plan-impl-Parser-group-loop-c-preserved known =
+  let cs = known.args.self.old.chars.now in
+  let inv = known.loop-c.invariant in
+  let L = known.loop-c.self in
+  let c = known.in_ok-c.field-0 in
+  let b = known.bump-c.ensures.on c known.in_ok-c.is in
+  let bs = known.bump-c.ensures.same in
+  let g : get_elem? cs L.pos ≡ Some c = grind (b.2, inv.0) in
+  let named = known.after-if-is_alphanumeric.named in
+  let ok : name_char c ≡ true =
+    elim known.after-if-is_alphanumeric.branch [
+      | inl way ↦
+          elim way.after-if-is_alphanumeric-then-eat.branch [
+            | inl w1 ↦ elim w1.after-if-is_alphanumeric-then-eat-2.branch [
+                | inl w2 ↦ elim w2.after-if-is_alphanumeric-then-eat-3.branch [
+                    | inl w3 ↦ elim w3.after-if-is_alphanumeric-then-eat-4.branch [
+                        | inl w4 ↦ elim (lt_or_ge c 128) [
+                            | inl l ↦ grind (l, known.is_alphanumeric.ensures.value l, w4.if-is_alphanumeric.is)
+                            | inr l ↦ grind (l)
+                          ]
+                        | inr w4 ↦ grind (w4.if-c-eq95.is)
+                      ]
+                    | inr w3 ↦ grind (w3.if-c-eq46.is)
+                  ]
+                | inr w2 ↦ grind (w2.if-c-eq91.is)
+              ]
+            | inr w1 ↦ grind (w1.if-c-eq93.is)
+          ]
+      | inr way ↦ absurd (grind (way.named-is, known.if-not-named.is))
+    ] in
+  ( bs.0 ∙ inv.0
+  , bs.1 ∙ inv.1
+  , grind (inv.2, b.1)
+  , λ j h. inv.3 j (name_more L.pos j c g ok (subst (λ p. Name cs p j) b.1 h)) )
+
+-- A flag: one character more.
+pub plan-impl-Parser-group-loop-self-preserved {𝓁} : plan-impl-Parser-group-loop-self-preserved-goal {𝓁}
+unfolding IsOneOf key_value int_sort
+plan-impl-Parser-group-loop-self-preserved known =
+  let cs = known.args.self.old.chars.now in
+  let inv = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let c = known.in_ok-bump.field-0 in
+  let b = known.bump.ensures.on c known.in_ok-bump.is in
+  let bs = known.bump.ensures.same in
+  let g : get_elem? cs L.pos ≡ Some c = grind (b.2, inv.0) in
+  let ok : is_flag c ≡ true = grind only (known.in_105.is) in
+  ( bs.0 ∙ inv.0
+  , bs.1 ∙ inv.1
+  , grind (inv.2, b.1)
+  , λ j s h. inv.3 j s (flags_more L.pos j c s g ok (subst (λ p. Flags cs p j s) b.1 h)) )
+
+-- A setting such as `(?i)`.
+pub plan-impl-Parser-group-returns-in_41-clause-reads {𝓁} : plan-impl-Parser-group-returns-in_41-clause-reads-goal {𝓁}
+plan-impl-Parser-group-returns-in_41-clause-reads known = λ h a ea.
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let A = known.borrow-advance.new in
+  let ac : A.chars.now ≡ cs = ap (λ x. x.now) known.advance.ensures.same.0 in
+  let pa : A.pos ≡ i + 1 = known.advance.ensures.on (get_lt cs i 40 h) in
+  let E = known.borrow-eat.new in
+  let es = known.eat.ensures in
+  let ec : E.chars.now ≡ cs = ap (λ x. x.now) es.same.0 ∙ ac in
+  let g63 : get_elem? cs (i + 1) ≡ Some 63 = is_at_true cs (i + 1) 63 (grind (es.value, known.if-eat.is, ac, pa)) in
+  let pe : E.pos ≡ i + 2 = grind ((es.ate known.if-eat.is).1, pa) in
+  let P = known.borrow-eat-then-eat.new in
+  let ps = known.eat-then-eat.ensures in
+  let pc : P.chars.now ≡ cs = ap (λ x. x.now) ps.same.0 ∙ ec in
+  let T = known.borrow-eat-then-eat-2.new in
+  let ts = known.eat-then-eat-2.ensures in
+  let lt_ : is_at cs P.pos 60 ≡ false = grind (ts.value, known.if-eat-then-eat-2.is, pc) in
+  let noP : is_at cs (i + 2) 80 ≡ false =
+    elim known.not-then-eat.branch [
+      | inl w ↦ grind (ps.value, w.if-eat-then-eat.is, ec, pe)
+      | inr w ↦
+          let pk : w.peek.result ≡ get_elem? cs P.pos = grind (w.peek.ensures.value, pc) in
+          let g : get_elem? cs P.pos ≡ Some 60 =
+            elim (opt_cases (get_elem? cs P.pos)) [
+              | inl o ↦ absurd (grind (o, pk, w.eq.ensures.value, w.if-not-eq.is))
+              | inr (d, o) ↦ grind (o, pk, w.eq.ensures.value, w.if-not-eq.is)
+            ] in
+          absurd (grind (g, lt_))
+    ] in
+  let pp : P.pos ≡ i + 2 = grind (ps.past, noP, ec, pe) in
+  let no60 : is_at cs (i + 2) 60 ≡ false = grind (lt_, pp) in
+  let pt : T.pos ≡ i + 2 = grind (ts.past, lt_, pc, pp) in
+  let inv = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let b = known.bump.ensures.on known.in_ok-bump.field-0 known.in_ok-bump.is in
+  let g41 : get_elem? cs L.pos ≡ Some 41 = grind (b.2, inv.0, known.in_41.is) in
+  let fl = subst (λ p. Flags cs p (L.pos + 1) true) pt (inv.3 (L.pos + 1) true (flags_setting L.pos g41)) in
+  atom_at cs i known.args.self.new.pos (L.pos + 1) Empty a ea (sym (ap (λ s. s.pos) known.end-self ∙ b.1))
+    (atom_setting i (L.pos + 1) h (opens_flags (L.pos + 1) true g63 noP no60 fl))
+
+-- A group, read whole.
+pub plan-impl-Parser-group-returns-clause-reads {𝓁} : plan-impl-Parser-group-returns-clause-reads-goal {𝓁}
+plan-impl-Parser-group-returns-clause-reads known = λ h a ea.
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let A = known.borrow-advance.new in
+  let ac : A.chars.now ≡ cs = ap (λ x. x.now) known.advance.ensures.same.0 in
+  let pa : A.pos ≡ i + 1 = known.advance.ensures.on (get_lt cs i 40 h) in
+  let E = known.borrow-eat.new in
+  let es = known.eat.ensures in
+  let ec : E.chars.now ≡ cs = ap (λ x. x.now) es.same.0 ∙ ac in
+  let S = known.if-eat.self in
+  let opened : (S.chars.now ≡ cs) × Opens cs i S.pos false =
+    elim known.if-eat.branch [
+      | inr way ↦
+          let no : is_at cs (i + 1) 63 ≡ false = grind (es.value, way.if-eat.is, ac, pa) in
+          let at : S.pos ≡ i + 1 = grind (way.self-is, es.past, no, ac, pa) in
+          ( ap (λ s. s.chars.now) way.self-is ∙ ec
+          , subst (λ p. Opens cs i p false) (sym at) (opens_plain no) )
+      | inl way ↦
+          let g63 : get_elem? cs (i + 1) ≡ Some 63 = is_at_true cs (i + 1) 63 (grind (es.value, way.if-eat.is, ac, pa)) in
+          let pe : E.pos ≡ i + 2 = grind ((es.ate way.if-eat.is).1, pa) in
+          let P = way.borrow-eat-then-eat.new in
+          let ps = way.eat-then-eat.ensures in
+          let pc : P.chars.now ≡ cs = ap (λ x. x.now) ps.same.0 ∙ ec in
+          let pp : P.pos ≡ past cs 80 (i + 2) = grind (ps.past, ec, pe) in
+          let T = way.borrow-eat-then-eat-2.new in
+          let ts = way.eat-then-eat-2.ensures in
+          let tc : T.chars.now ≡ cs = ap (λ x. x.now) ts.same.0 ∙ pc in
+          elim way.if-eat-then-eat-2.branch [
+            | inl w ↦
+                let g60 : get_elem? cs (past cs 80 (i + 2)) ≡ Some 60 =
+                  is_at_true cs (past cs 80 (i + 2)) 60 (grind (ts.value, w.if-eat-then-eat-2.is, pc, pp)) in
+                let pt : T.pos ≡ past cs 80 (i + 2) + 1 = grind ((ts.ate w.if-eat-then-eat-2.is).1, pp) in
+                let inv = w.loop-c.invariant in
+                let L = w.loop-c.self in
+                let b = w.bump-c.ensures.on w.in_ok-c.field-0 w.in_ok-c.is in
+                let g62 : get_elem? cs L.pos ≡ Some 62 = grind (b.2, inv.0, w.if-c-eq62.is) in
+                let nm = subst (λ p. Name cs p (L.pos + 1)) pt (inv.3 (L.pos + 1) (name_end L.pos g62)) in
+                let at : S.pos ≡ L.pos + 1 = grind (way.self-is, w.self-is, b.1) in
+                ( ap (λ s. s.chars.now) (way.self-is ∙ w.self-is) ∙ ap (λ x. x.now) (w.bump-c.ensures.same.0 ∙ inv.0)
+                , subst (λ p. Opens cs i p false) (sym at) (opens_named (L.pos + 1) g63 g60 nm) )
+            | inr w ↦
+                let lt_ : is_at cs P.pos 60 ≡ false = grind (ts.value, w.if-eat-then-eat-2.is, pc) in
+                let noP : is_at cs (i + 2) 80 ≡ false =
+                  elim way.not-then-eat.branch [
+                    | inl x ↦ grind (ps.value, x.if-eat-then-eat.is, ec, pe)
+                    | inr x ↦
+                        let pk : x.peek.result ≡ get_elem? cs P.pos = grind (x.peek.ensures.value, pc) in
+                        let g : get_elem? cs P.pos ≡ Some 60 =
+                          elim (opt_cases (get_elem? cs P.pos)) [
+                            | inl o ↦ absurd (grind (o, pk, x.eq.ensures.value, x.if-not-eq.is))
+                            | inr (d, o) ↦ grind (o, pk, x.eq.ensures.value, x.if-not-eq.is)
+                          ] in
+                        absurd (grind (g, lt_))
+                  ] in
+                let pp2 : P.pos ≡ i + 2 = grind (pp, noP) in
+                let no60 : is_at cs (i + 2) 60 ≡ false = grind (lt_, pp2) in
+                let pt : T.pos ≡ i + 2 = grind (ts.past, lt_, pc, pp2) in
+                let inv = w.loop-self.invariant in
+                let L = w.loop-self.self in
+                let b = w.bump.ensures.on w.in_ok-bump.field-0 w.in_ok-bump.is in
+                let g58 : get_elem? cs L.pos ≡ Some 58 = grind (b.2, inv.0, w.in_58.is) in
+                let fl = subst (λ p. Flags cs p (L.pos + 1) false) pt (inv.3 (L.pos + 1) false (flags_group L.pos g58)) in
+                let at : S.pos ≡ L.pos + 1 = grind (way.self-is, w.self-is, b.1) in
+                ( ap (λ s. s.chars.now) (way.self-is ∙ w.self-is) ∙ ap (λ x. x.now) (w.bump.ensures.same.0 ∙ inv.0)
+                , subst (λ p. Opens cs i p false) (sym at) (opens_flags (L.pos + 1) false g63 noP no60 fl) )
+          ]
+    ] in
+  let (sc, op) = opened in
+  let q = known.in_ok-inner.field-0 in
+  let (r, ar, _, imp) = known.alternation-inner.ensures.reads q known.in_ok-inner.is in
+  let R = known.borrow-alternation.new in
+  let ar2 : AltFrom cs S.pos R.pos r = subst (λ l. AltFrom l S.pos R.pos r) sc ar in
+  let e2 = known.eat-2.ensures in
+  let g41 : get_elem? cs R.pos ≡ Some 41 = is_at_true cs R.pos 41 (grind (e2.value, known.if-not-eat.is, sc, known.alternation-inner.ensures.kept q known.in_ok-inner.is)) in
+  let fin : known.args.self.new.pos ≡ R.pos + 1 = (e2.ate known.if-not-eat.is).1 in
+  atom_at cs i known.args.self.new.pos (R.pos + 1) (Group q) a ea (sym fin)
+    (r, atom_group i S.pos R.pos r h op ar2 g41, imp)
+
+-- ---- `concat`: matches, folds and runs
+
+occurs_left : (text u v : List ℕ) → Occurs text (u ++ v) → Occurs text u
+occurs_left text u v o = let (b, a, e) = o in (b, v ++ a, e ∙ ap (λ m. b ++ m) (append_assoc u v a))
+
+occurs_right : (text u v : List ℕ) → Occurs text (u ++ v) → Occurs text v
+occurs_right text u v o =
+  let (b, a, e) = o in (b ++ u, a, e ∙ ap (λ m. b ++ m) (append_assoc u v a) ∙ sym (append_assoc b u (v ++ a)))
+
+every_snoc : (text : List ℕ) (xs : List trigram-TrigramQuery) (x : trigram-TrigramQuery)
+    → every text xs → holds text x → every text (xs ++ [ x ])
+every_snoc _ [] _ _ h = (h, tt)
+every_snoc text (y ∷ ys) x e h = (e.0, every_snoc text ys x e.1 h)
+
+every_app : (text : List ℕ) (xs ys : List trigram-TrigramQuery) → every text xs → every text ys → every text (xs ++ ys)
+every_app _ [] _ _ h = h
+every_app text (x ∷ xs) ys e h = (e.0, every_app text xs ys e.1 h)
+
+encode_all_append : (xs ys : List ℕ) → encode_all (xs ++ ys) ≡ encode_all xs ++ encode_all ys
+encode_all_append [] _ = refl
+encode_all_append (x ∷ xs) ys =
+    ap (λ r. encode x ++ r) (encode_all_append xs ys) ∙ sym (append_assoc (encode x) (encode_all xs) (encode_all ys))
+
+scalars_snoc : (xs : List ℕ) (d : ℕ) → AreScalars xs → IsScalar d → AreScalars (xs ++ [ d ])
+scalars_snoc [] d h s = (s, tt)
+scalars_snoc (x ∷ xs) d h s = (h.0, scalars_snoc xs d h.1 s)
+
+-- A character of the type `char` is a scalar.
+char_scalar : (n : ℕ) → (n < 0x110000) × (0xd800 ≤ n → 0xe000 ≤ n) → IsScalar n
+char_scalar n h = elim (lt_or_ge n 0xd800) [
+    | inl l ↦ inl l
+    | inr g ↦ inr (h.1 g, h.0)
+  ]
+
+-- Text has one spelling in scalars.
+chars_inj : (a b : List ℕ) → AreScalars a → AreScalars b → encode_all a ≡ encode_all b → a ≡ b
+chars_inj a b sa sb e = sym (characters_back a sa) ∙ ap characters_of e ∙ characters_back b sb
+
+folds_nil : (fs : List ℕ) → FoldsChars [] fs → fs ≡ []
+folds_nil [] _ = refl
+folds_nil (_ ∷ _) h = absurd h
+
+folds_unsnoc : (xs : List ℕ) (c : ℕ) (ys : List ℕ) → FoldsChars (xs ++ [ c ]) ys
+    → (fs : List ℕ) × (d : ℕ) × (ys ≡ fs ++ [ d ]) × FoldsChars xs fs × FoldChar c d
+folds_unsnoc [] c [] h = absurd h
+folds_unsnoc [] c (d ∷ []) h = ([], d, refl, tt, h.0)
+folds_unsnoc [] c (d ∷ e ∷ es) h = absurd h.1
+folds_unsnoc (x ∷ xs) c [] h = absurd h
+folds_unsnoc (x ∷ xs) c (y ∷ ys) h =
+  let (fs, d, e, f, k) = folds_unsnoc xs c ys h.1 in (y ∷ fs, d, ap (λ l. y ∷ l) e, (h.0, f), k)
+
+lits_snoc : (r : Rx) (fs : List ℕ) (d : ℕ) → lits r (fs ++ [ d ]) ≡ seq (lits r fs) (lit d)
+lits_snoc r [] d = refl
+lits_snoc r (f ∷ fs) d = lits_snoc (seq r (lit f)) fs d
+
+-- A match of `r` and then characters is a match of `r` and then their UTF-8.
+lits_match : (r : Rx) (fs w : List ℕ) → Matches (lits r fs) w → (u : List ℕ) × (w ≡ u ++ encode_all fs) × Matches r u
+lits_match r [] w m = (w, sym (append-nil w), m)
+lits_match r (f ∷ fs) w m =
+  let (u', e, m') = lits_match (seq r (lit f)) fs w m in
+  let (u, v, e2, mu, mv) = m' in
+  (u, e ∙ ap (λ x. x ++ encode_all fs) (e2 ∙ ap (λ y. u ++ y) mv) ∙ append_assoc u (encode f) (encode_all fs), mu)
+
+-- A literal character joins the run.
+sofar_char : (cs : List ℕ) (i p l j : ℕ) (bytes bytes' : List ℕ) (parts : List trigram-TrigramQuery) (c : ℕ)
+    → CatSoFar cs i p bytes parts → IsScalar c → ((d : ℕ) → FoldChar c d → Atom cs p l (lit d))
+    → OpsFrom cs l j None → op_at (get_elem? cs j) ≡ false → bytes' ≡ bytes ++ encode c
+    → CatSoFar cs i j bytes' parts
+sofar_char cs i p l j bytes bytes' parts c so s at ops nop e =
+  let (r, rcs, re, sc, cps, imp) = so in
+  ( r, rcs ++ [ c ]
+  , e ∙ ap (λ x. x ++ encode c) re
+    ∙ sym (encode_all_append rcs [ c ] ∙ ap (λ x. encode_all rcs ++ x) (append-nil (encode c)))
+  , scalars_snoc rcs c sc s
+  , λ fs' f'.
+      let (fs, d, ef, f, fc) = folds_unsnoc rcs c fs' f' in
+      subst (λ x. CatFrom cs i j (lits r x)) (sym ef)
+        (subst (CatFrom cs i j) (sym (lits_snoc r fs d)) (cat_more i p l j (lits r fs) (lit d) None (cps fs f) (at d fc) ops nop))
+  , imp )
+
+-- The run is cut into a part, and an item follows.
+sofar_cut : (cs : List ℕ) (i p l j : ℕ) (bytes bytes' : List ℕ) (parts parts' extra : List trigram-TrigramQuery)
+    (lq : trigram-TrigramQuery) (a : Rx) (m : Option Bool)
+    → CatSoFar cs i p bytes parts
+    → (folded : List ℕ) → Folds bytes folded → ((text : List ℕ) → Occurs text folded → holds text lq)
+    → Atom cs p l a → OpsFrom cs l j m → op_at (get_elem? cs j) ≡ false
+    → ((text w : List ℕ) → Matches (repeated m a) w → Occurs text w → every text extra)
+    → parts' ≡ (parts ++ [ lq ]) ++ extra → bytes' ≡ []
+    → CatSoFar cs i j bytes' parts'
+sofar_cut cs i p l j bytes bytes' parts parts' extra lq a m so folded fo holdsq at ops nop ex ep eb =
+  let (r, rcs, re, sc, cps, imp) = so in
+  let (ch, folds, e1, e2, fc0, sc0) = fo in
+  let same : ch ≡ rcs = chars_inj ch rcs sc0 sc (sym e1 ∙ re) in
+  let fc : FoldsChars rcs folds = subst (λ x. FoldsChars x folds) same fc0 in
+  let r1 = lits r folds in
+  ( seq r1 (repeated m a), [], eb, tt
+  , λ fs f. subst (λ x. CatFrom cs i j (lits (seq r1 (repeated m a)) x)) (sym (folds_nil fs f))
+      (cat_more i p l j r1 a m (cps folds fc) at ops nop)
+  , λ text w mw o.
+      let (u, v, ew, mu, mv) = mw in
+      let ou = occurs_left text u v (subst (Occurs text) ew o) in
+      let ov = occurs_right text u v (subst (Occurs text) ew o) in
+      let (u1, eu, mr) = lits_match r folds u mu in
+      let o1 = subst (Occurs text) eu ou in
+      subst (every text) (sym ep)
+        (every_app text (parts ++ [ lq ]) extra
+          (every_snoc text parts lq (imp text u1 mr (occurs_left text u1 (encode_all folds) o1))
+            (holdsq text (subst (Occurs text) (sym e2) (occurs_right text u1 (encode_all folds) o1))))
+          (ex text v mv ov)) )
+
+-- The end: the run is cut into the last part.
+sofar_end : (cs : List ℕ) (i p : ℕ) (bytes : List ℕ) (parts parts' : List trigram-TrigramQuery) (lq : trigram-TrigramQuery)
+    → CatSoFar cs i p bytes parts
+    → (folded : List ℕ) → Folds bytes folded → ((text : List ℕ) → Occurs text folded → holds text lq)
+    → parts' ≡ parts ++ [ lq ]
+    → (r : Rx) × CatFrom cs i p r × ((text w : List ℕ) → Matches r w → Occurs text w → every text parts')
+sofar_end cs i p bytes parts parts' lq so folded fo holdsq ep =
+  let (r, rcs, re, sc, cps, imp) = so in
+  let (ch, folds, e1, e2, fc0, sc0) = fo in
+  let same : ch ≡ rcs = chars_inj ch rcs sc0 sc (sym e1 ∙ re) in
+  let fc : FoldsChars rcs folds = subst (λ x. FoldsChars x folds) same fc0 in
+  ( lits r folds, cps folds fc
+  , λ text w mw o.
+      let (u1, eu, mr) = lits_match r folds w mw in
+      let o1 = subst (Occurs text) eu o in
+      subst (every text) (sym ep)
+        (every_snoc text parts lq (imp text u1 mr (occurs_left text u1 (encode_all folds) o1))
+          (holdsq text (subst (Occurs text) (sym e2) (occurs_right text u1 (encode_all folds) o1)))) )
+
+repeat_cases : (r : plan-Repeat) → (r ≡ Once) ⊎ ((r ≡ AtLeastOnce) ⊎ (r ≡ MaybeAbsent))
+repeat_cases Once = inl refl
+repeat_cases AtLeastOnce = inr (inl refl)
+repeat_cases MaybeAbsent = inr (inr refl)
+
+-- A group that must occur: a match of the item holds the group's query.
+group_extra : (rep : plan-Repeat) (ra : Rx) (q : trigram-TrigramQuery) → Implies ra q → (rep ≡ MaybeAbsent → ⊥)
+    → (text w : List ℕ) → Matches (repeated (repeat_of rep) ra) w → Occurs text w → every text [ q ]
+group_extra Once ra q imp _ text w m o = (imp text w m o, tt)
+group_extra AtLeastOnce ra q imp _ text w m o =
+  let (u, v, e, mu, _) = m in (imp text u mu (occurs_left text u v (subst (Occurs text) e o)), tt)
+group_extra MaybeAbsent _ _ _ nma _ _ _ _ = absurd (nma refl)
+
+atom_move : (cs : List ℕ) (i j k : ℕ) (x y : plan-Atom) → x ≡ y → j ≡ k → AtomIs cs i j x → AtomIs cs i k y
+atom_move cs i j k x y e p h = subst (AtomIs cs i k) e (subst (λ m. AtomIs cs i m x) p h)
+
+-- ---- `concat`: the goals
+
+pub plan-impl-Parser-concat-loop-self-init {𝓁} : plan-impl-Parser-concat-loop-self-init-goal {𝓁}
+plan-impl-Parser-concat-loop-self-init known =
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  ( refl, refl, grind
+  , ( eps, [], known.new-run.ensures.value, tt
+    , λ fs f. subst (λ x. CatFrom cs i i (lits eps x)) (sym (folds_nil fs f)) (cat_none i)
+    , λ text w m o. subst (every text) (sym known.new-parts.ensures.value) tt ) )
+
+pub plan-impl-Parser-concat-loop-self-preserved {𝓁} : plan-impl-Parser-concat-loop-self-preserved-goal {𝓁}
+unfolding IsNoneOf IsOneOf key_value int_sort
+plan-impl-Parser-concat-loop-self-preserved known =
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let inv = known.loop-self.invariant in
+  let SF = inv.3 in
+  let L = known.loop-self.self in
+  let lc : L.chars.now ≡ cs = ap (λ x. x.now) inv.0 in
+  let c = known.in-Some.field-0 in
+  let lt : L.pos < length L.chars.now = known.peek.ensures.at c known.in-Some.is in
+  let gl : get_elem? L.chars.now L.pos ≡ Some c = grind (known.peek.ensures.value, known.in-Some.is) in
+  let gc : get_elem? cs L.pos ≡ Some c = grind (gl, lc) in
+  let MS = known.match-c.self in
+  let A = known.match-c.atom in
+  let read : AtomIs cs L.pos MS.pos A × (MS.chars ≡ L.chars) × (MS.depth ≡ L.depth) × (L.pos < MS.pos) =
+    elim known.match-c.branch [
+      | inl way ↦
+          let a = way.in_ok-atom.field-0 in
+          let k = way.group-atom.ensures.kept a way.in_ok-atom.is in
+          let ai = way.group-atom.ensures.reads (grind (gl, way.in_40.is)) a way.in_ok-atom.is in
+          ( atom_move cs L.pos way.borrow-group.new.pos MS.pos a A (sym way.atom-is) (sym (ap (λ s. s.pos) way.self-is))
+              (subst (λ l. AtomIs l L.pos way.borrow-group.new.pos a) lc ai)
+          , ap (λ s. s.chars) way.self-is ∙ k.0, ap (λ s. s.depth) way.self-is ∙ k.1
+          , grind (way.self-is, k.2) )
+      | inr (inl way) ↦
+          let x = way.in_ok-class.field-0 in
+          let ce = way.class.ensures in
+          let cl = ce.reads (grind (gl, way.in_91.is)) x way.in_ok-class.is in
+          ( atom_move cs L.pos way.borrow-class.new.pos MS.pos Any A (sym way.atom-is) (sym (ap (λ s. s.pos) way.self-is))
+              (atom_class L.pos way.borrow-class.new.pos (grind (gc, way.in_91.is)) (subst (λ l. Class l L.pos way.borrow-class.new.pos) lc cl))
+          , ap (λ s. s.chars) way.self-is ∙ ce.same.0, ap (λ s. s.depth) way.self-is ∙ ce.same.1
+          , grind (way.self-is, ce.on x way.in_ok-class.is) )
+      | inr (inr (inl way)) ↦
+          let a = way.in_ok-atom-2.field-0 in
+          let ee = way.escape-atom.ensures in
+          let ai = ee.reads (grind (gl, way.in_92.is)) a way.in_ok-atom-2.is in
+          ( atom_move cs L.pos way.borrow-escape.new.pos MS.pos a A (sym way.atom-is) (sym (ap (λ s. s.pos) way.self-is))
+              (subst (λ l. AtomIs l L.pos way.borrow-escape.new.pos a) lc ai)
+          , ap (λ s. s.chars) way.self-is ∙ ee.same.0, ap (λ s. s.depth) way.self-is ∙ ee.same.1
+          , grind (way.self-is, ee.on a way.in_ok-atom-2.is) )
+      | inr (inr (inr (inl way))) ↦
+          let ae = way.advance.ensures in
+          ( atom_move cs L.pos (L.pos + 1) MS.pos Any A (sym way.atom-is) (sym (ap (λ s. s.pos) way.self-is ∙ ae.on lt))
+              (atom_dot L.pos (grind (gc, way.in_46.is)))
+          , ap (λ s. s.chars) way.self-is ∙ ae.same.0, ap (λ s. s.depth) way.self-is ∙ ae.same.1
+          , grind (way.self-is, ae.on lt) )
+      | inr (inr (inr (inr (inl way)))) ↦
+          let ae = way.advance-in_94.ensures in
+          let an : Atom cs L.pos (L.pos + 1) eps =
+            elim way.in_94.is [
+              | inl e ↦ atom_start L.pos (grind (gc, e))
+              | inr e ↦ atom_end L.pos (grind (gc, e))
+            ] in
+          ( atom_move cs L.pos (L.pos + 1) MS.pos Empty A (sym way.atom-is) (sym (ap (λ s. s.pos) way.self-is ∙ ae.on lt)) an
+          , ap (λ s. s.chars) way.self-is ∙ ae.same.0, ap (λ s. s.depth) way.self-is ∙ ae.same.1
+          , grind (way.self-is, ae.on lt) )
+      | inr (inr (inr (inr (inr way)))) ↦
+          let ae = way.advance-in_default.ensures in
+          let ok : plain c ≡ true = grind only (way.in_default.is) in
+          ( atom_move cs L.pos (L.pos + 1) MS.pos (Char c) A (sym way.atom-is) (sym (ap (λ s. s.pos) way.self-is ∙ ae.on lt))
+              (λ d f. atom_char L.pos c d gc ok f)
+          , ap (λ s. s.chars) way.self-is ∙ ae.same.0, ap (λ s. s.depth) way.self-is ∙ ae.same.1
+          , grind (way.self-is, ae.on lt) )
+    ] in
+  let (ai, mc, md, mlt) = read in
+  let mcn : MS.chars.now ≡ cs = ap (λ x. x.now) (mc ∙ inv.0) in
+  let R = known.borrow-repetition.new in
+  let rep = known.in_ok-repeat.field-0 in
+  let re = known.repetition-repeat.ensures in
+  let rr = re.reads rep known.in_ok-repeat.is in
+  let ops : OpsFrom cs MS.pos R.pos (repeat_of rep) = subst (λ l. OpsFrom l MS.pos R.pos (repeat_of rep)) mcn rr.0 in
+  let nop : op_at (get_elem? cs R.pos) ≡ false = grind (rr.1, mcn) in
+  let run = known.loop-self.run in
+  let parts = known.loop-self.parts in
+  let MA = known.match-atom in
+  let sofar : CatSoFar cs i R.pos MA.run MA.parts =
+    elim MA.branch [
+      | inl way ↦
+          let cc = way.in-Char.field-0 in
+          let ac : AtomIs cs L.pos MS.pos (Char cc) = subst (AtomIs cs L.pos MS.pos) way.in-Char.is ai in
+          elim way.if-eq.branch [
+            | inl w ↦
+                let once : rep ≡ Once =
+                  elim (repeat_cases rep) [
+                    | inl e ↦ e
+                    | inr (inl e) ↦ absurd (grind (e, way.eq.ensures.value, w.if-eq.is))
+                    | inr (inr e) ↦ absurd (grind (e, way.eq.ensures.value, w.if-eq.is))
+                  ] in
+                let ops0 : OpsFrom cs MS.pos R.pos None = subst (λ x. OpsFrom cs MS.pos R.pos (repeat_of x)) once ops in
+                subst (λ ps. CatSoFar cs i R.pos MA.run ps) (sym (way.parts-is ∙ w.parts-is))
+                  (sofar_char cs i L.pos MS.pos R.pos run MA.run parts cc SF (char_scalar cc way.ranges-c-2.c-is_char) ac ops0 nop
+                    (way.run-is ∙ w.run-is ∙ w.push.ensures.value))
+            | inr w ↦
+                let dr : w.deref.result.now ≡ run = grind (w.deref.ensures.value) in
+                let (folded, fo, holdsq) = w.literal.ensures.sound in
+                sofar_cut cs i L.pos MS.pos R.pos run MA.run parts MA.parts [] w.literal.result (lit (fold_ascii cc)) (repeat_of rep)
+                  SF folded (subst (λ t. Folds t folded) dr fo) holdsq (ac (fold_ascii cc) (λ _. refl)) ops nop (λ _ _ _ _. tt)
+                  (way.parts-is ∙ w.parts-is ∙ w.push-else-eq.ensures.value ∙ sym (append-nil (parts ++ [ w.literal.result ])))
+                  (way.run-is ∙ w.run-is ∙ w.clear.ensures.value)
+          ]
+      | inr (inl way) ↦
+          let q = way.in-Group.field-0 in
+          let (ra, atm, imp) = subst (AtomIs cs L.pos MS.pos) way.in-Group.is ai in
+          let dr : way.deref-in-Group.result.now ≡ run = grind (way.deref-in-Group.ensures.value) in
+          let (folded, fo, holdsq) = way.literal-in-Group.ensures.sound in
+          let lq = way.literal-in-Group.result in
+          let fo2 = subst (λ t. Folds t folded) dr fo in
+          let pushed : way.borrow-push-in-Group.new ≡ parts ++ [ lq ] = way.push-in-Group.ensures.value in
+          elim way.if-not-eq.branch [
+            | inl w ↦
+                let notma : rep ≡ MaybeAbsent → ⊥ = λ e. absurd (grind (e, way.eq-in-Group.ensures.value, w.if-not-eq.is)) in
+                sofar_cut cs i L.pos MS.pos R.pos run MA.run parts MA.parts [ q ] lq ra (repeat_of rep)
+                  SF folded fo2 holdsq atm ops nop (group_extra rep ra q imp notma)
+                  (way.parts-is ∙ w.parts-is ∙ w.push-then-not-eq.ensures.value ∙ ap (λ l. l ++ [ q ]) pushed)
+                  (way.run-is ∙ way.clear-in-Group.ensures.value)
+            | inr w ↦
+                sofar_cut cs i L.pos MS.pos R.pos run MA.run parts MA.parts [] lq ra (repeat_of rep)
+                  SF folded fo2 holdsq atm ops nop (λ _ _ _ _. tt)
+                  (way.parts-is ∙ w.parts-is ∙ pushed ∙ sym (append-nil (parts ++ [ lq ])))
+                  (way.run-is ∙ way.clear-in-Group.ensures.value)
+          ]
+      | inr (inr way) ↦
+          let dr : way.deref-in-Any.result.now ≡ run = grind (way.deref-in-Any.ensures.value) in
+          let (folded, fo, holdsq) = way.literal-in-Any.ensures.sound in
+          let lq = way.literal-in-Any.result in
+          let fo2 = subst (λ t. Folds t folded) dr fo in
+          let pe : MA.parts ≡ (parts ++ [ lq ]) ++ [] = way.parts-is ∙ way.push-in-Any.ensures.value ∙ sym (append-nil (parts ++ [ lq ])) in
+          let rc : MA.run ≡ [] = way.run-is ∙ way.clear-in-Any.ensures.value in
+          elim way.in-Any.is [
+            | inl o ↦
+                sofar_cut cs i L.pos MS.pos R.pos run MA.run parts MA.parts [] lq gap (repeat_of rep)
+                  SF folded fo2 holdsq (subst (AtomIs cs L.pos MS.pos) o.is ai) ops nop (λ _ _ _ _. tt) pe rc
+            | inr o ↦
+                sofar_cut cs i L.pos MS.pos R.pos run MA.run parts MA.parts [] lq eps (repeat_of rep)
+                  SF folded fo2 holdsq (subst (AtomIs cs L.pos MS.pos) o.is ai) ops nop (λ _ _ _ _. tt) pe rc
+          ]
+    ] in
+  ( re.same.0 ∙ mc ∙ inv.0
+  , re.same.1 ∙ md ∙ inv.1
+  , grind (inv.2, mlt, re.moves)
+  , sofar )
+
+pub plan-impl-Parser-concat-returns-clause-reads {𝓁} : plan-impl-Parser-concat-returns-clause-reads-goal {𝓁}
+unfolding IsOneOf key_value int_sort
+plan-impl-Parser-concat-returns-clause-reads known = λ q eq.
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let inv = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let lc : L.chars.now ≡ cs = ap (λ x. x.now) inv.0 in
+  let dr : known.deref-2.result.now ≡ known.loop-self.run = grind (known.deref-2.ensures.value) in
+  let (folded, fo, holdsq) = known.literal-2.ensures.sound in
+  let (r, cf, imp) = sofar_end cs i L.pos known.loop-self.run known.loop-self.parts known.borrow-push-2.new known.literal-2.result
+    inv.3 folded (subst (λ t. Folds t folded) dr fo) holdsq known.push-2.ensures.value in
+  let qe : known.and.result ≡ q = some_inj _ _ eq in
+  let at : known.args.self.new.pos ≡ L.pos = ap (λ s. s.pos) known.end-self in
+  let stop : Stops cs L.pos =
+    elim known.after-loop-self.branch [
+      | inl w ↦ inl (inl (grind (w.in-None.is, known.peek.ensures.value, lc)))
+      | inr w ↦
+          let g : get_elem? cs L.pos ≡ Some w.in-Some.field-0 = grind (w.in-Some.is, known.peek.ensures.value, lc) in
+          elim w.in_124.is [
+            | inl e ↦ inr (grind (g, e))
+            | inr e ↦ inl (inr (grind (g, e)))
+          ]
+    ] in
+  ( r
+  , subst (λ p. CatFrom cs i p r) (sym at) cf
+  , subst (Stops cs) (sym at) stop
+  , λ text w m o. subst (holds text) qe (known.and.ensures.sound text (imp text w m o)) )
+
+-- ---- `alternation`
+
+some_of_left : (text : List ℕ) (xs ys : List trigram-TrigramQuery) → some_of text xs → some_of text (xs ++ ys)
+some_of_left _ [] _ h = absurd h
+some_of_left text (x ∷ xs) ys h = elim h [
+    | inl a ↦ inl a
+    | inr b ↦ inr (some_of_left text xs ys b)
+  ]
+
+some_of_last : (text : List ℕ) (xs : List trigram-TrigramQuery) (x : trigram-TrigramQuery)
+    → holds text x → some_of text (xs ++ [ x ])
+some_of_last _ [] _ h = inl h
+some_of_last text (_ ∷ xs) x h = inr (some_of_last text xs x h)
+
+pub plan-impl-Parser-alternation-loop-self-init {𝓁} : plan-impl-Parser-alternation-loop-self-init-goal {𝓁}
+plan-impl-Parser-alternation-loop-self-init known =
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let q = known.vec!in_ok-concat.field-0 in
+  let k = known.vec!concat.ensures.kept q known.vec!in_ok-concat.is in
+  let (r, cf, st, imp) = known.vec!concat.ensures.reads q known.vec!in_ok-concat.is in
+  ( k.0, k.1, k.2, r, alt_first i known.vec!borrow-concat.new.pos r cf, st
+  , λ text w m o. subst (some_of text) (sym known.vec!from_array-branches.ensures.value) (inl (imp text w m o)) )
+
+pub plan-impl-Parser-alternation-loop-self-preserved {𝓁} : plan-impl-Parser-alternation-loop-self-preserved-goal {𝓁}
+plan-impl-Parser-alternation-loop-self-preserved known =
+  let cs = known.args.self.old.chars.now in
+  let i = known.args.self.old.pos in
+  let (c0, d0, le0, r, alts, _, imp) = known.loop-self.invariant in
+  let L = known.loop-self.self in
+  let es = known.eat.ensures in
+  let E = known.borrow-eat.new in
+  let g124 : get_elem? cs L.pos ≡ Some 124 = is_at_true cs L.pos 124 (grind (es.value, known.loop-self-test.is, c0)) in
+  let pe : E.pos ≡ L.pos + 1 = (es.ate known.loop-self-test.is).1 in
+  let q = known.in_ok-concat.field-0 in
+  let k = known.concat.ensures.kept q known.in_ok-concat.is in
+  let (s, cf, st, imp2) = known.concat.ensures.reads q known.in_ok-concat.is in
+  let ec : E.chars.now ≡ cs = ap (λ x. x.now) (es.same.0 ∙ c0) in
+  let B = known.borrow-concat.new in
+  let cf2 : CatFrom cs (L.pos + 1) B.pos s = subst (λ p. CatFrom cs p B.pos s) pe (subst (λ l. CatFrom l E.pos B.pos s) ec cf) in
+  ( k.0 ∙ es.same.0 ∙ c0
+  , k.1 ∙ es.same.1 ∙ d0
+  , grind (le0, pe, k.2)
+  , alt r s
+  , alt_more i L.pos B.pos r s alts g124 cf2
+  , subst (λ l. Stops l B.pos) ec st
+  , λ text w m o. subst (some_of text) (sym known.push.ensures.value)
+      (elim m [
+        | inl mr ↦ some_of_left text known.loop-self.branches [ q ] (imp text w mr o)
+        | inr ms ↦ some_of_last text known.loop-self.branches q (imp2 text w ms o)
+      ]) )
+
+-- ---- `regex_query`
+
+-- The characters of a slice of `char`s are scalars.
+each_scalars : (xs : List ℕ) → ((k c : ℕ) → get_elem? xs k ≡ Some c → (c < 0x110000) × (0xd800 ≤ c → 0xe000 ≤ c))
+    → AreScalars xs
+each_scalars [] _ = tt
+each_scalars (x ∷ xs) h = (char_scalar x (h 0 x refl), each_scalars xs (λ k c e. h (suc k) c e))
+
+pub plan-regex_query-loop-c-preserved {𝓁} : plan-regex_query-loop-c-preserved-goal {𝓁}
+plan-regex_query-loop-c-preserved known =
+  let st = (subst (λ o. Lifted (Takes IsFirst) known.loop-c.c-iterator o known.borrow-next.new) known.in-Some.is
+    known.next.ensures.value).lower in
+  let c = known.in-Some.field-0 in
+  ap (λ l. encode_all l ++ known.borrow-next.new) known.push.ensures.value
+  ∙ ap (λ l. l ++ known.borrow-next.new) (encode_all_append known.loop-c.chars [ c ])
+  ∙ grind (append_assoc (encode_all known.loop-c.chars) (encode c), st.1, known.loop-c.invariant, append-nil (encode c))
+
+pub plan-regex_query-returns-clause-regex {𝓁} : plan-regex_query-returns-clause-regex-goal {𝓁}
+plan-regex_query-returns-clause-regex known = λ chars sp.
+  let V = known.loop-c.chars in
+  let st = (subst (λ o. Lifted (Takes IsFirst) known.loop-c.c-iterator o known.borrow-next.new) known.in-None.is
+    known.next.ensures.value).lower in
+  let whole : encode_all V ≡ known.args.source.now =
+    sym (append-nil (encode_all V)) ∙ ap (λ l. encode_all V ++ l) (sym st.2) ∙ known.loop-c.invariant in
+  let dv : known.deref.result.now ≡ V = grind (known.deref.ensures.value) in
+  let scal : AreScalars known.deref.result.now = each_scalars known.deref.result.now known.deref.range-items-is_char in
+  let same : known.deref.result.now ≡ chars =
+    chars_inj known.deref.result.now chars scal sp.0 (ap encode_all dv ∙ whole ∙ sp.1) in
+  let R = known.match-alternation.value in
+  elim known.match-alternation.branch [
+    | inl way ↦
+        elim way.if-pos-len.branch [
+          | inl w ↦
+              let q = way.in-Some-alternation.field-0 in
+              let (r, ar, _, imp) = known.alternation.ensures.reads q way.in-Some-alternation.is in
+              let B = known.borrow-alternation.new in
+              let at : B.pos ≡ length chars = w.if-pos-len.is ∙ way.len.ensures.value ∙ ap length (sym dv ∙ same) in
+              let vq : R ≡ q = way.value-is ∙ w.value-is in
+              inr ( r
+                  , subst (λ p. AltFrom chars 0 p r) at (subst (λ l. AltFrom l 0 B.pos r) same ar)
+                  , λ text w2 m o. subst (holds text) (sym vq) (imp text w2 m o) )
+          | inr w ↦ inl (λ text. subst (holds text) (sym (way.value-is ∙ w.value-is)) tt)
+        ]
+    | inr way ↦ inl (λ text. subst (holds text) (sym way.value-is) tt)
+  ]

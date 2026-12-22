@@ -402,6 +402,232 @@ fn literal_plans_accept_every_text_that_contains_the_literal() {
     assert!(checked > 4000, "{checked}");
 }
 
+/// A random item of the syntax `regex_query` reads, and a text it matches under the
+/// reading of specs/Regex.antt (each construct matches at least what the engine's does).
+fn sample_item(rng: &mut Rng, depth: usize) -> (String, String) {
+    let alphabet: Vec<char> = "abcskxyzXYZ_é語-".chars().collect();
+    let kinds = if depth >= 3 { 7 } else { 9 };
+    match rng.below(kinds) {
+        0 | 1 | 2 => {
+            let c = *rng.pick(&alphabet);
+            (c.to_string(), c.to_string())
+        }
+        3 => (".".to_string(), rng.pick(&alphabet).to_string()),
+        4 => (r"\d".to_string(), rng.below(10).to_string()),
+        5 => {
+            let (item, text) = *rng.pick(&[
+                ("^", ""),
+                ("$", ""),
+                (r"\b", ""),
+                (r"\B", ""),
+                (r"\A", ""),
+                (r"\z", ""),
+                (r"\<", ""),
+                (r"\>", ""),
+                ("(?i)", ""),
+                ("(?-s)", ""),
+                ("(?U)", ""),
+                ("(?R)", ""),
+                ("(?u)", ""),
+                ("()", ""),
+                (r"\.", "."),
+                (r"\-", "-"),
+                (r"\*", "*"),
+                (r"\|", "|"),
+                (r"\(", "("),
+                (r"\t", "\t"),
+                (r"\n", "\n"),
+                (r"\r", "\r"),
+                (r"\a", "\u{7}"),
+                (r"\f", "\u{C}"),
+                (r"\v", "\u{B}"),
+                ("]", "]"),
+                ("}", "}"),
+                ("[a-c]", "b"),
+                ("[^x]", "q"),
+                ("[]a]", "]"),
+                (r"[\]é]", "é"),
+            ]);
+            (item.to_string(), text.to_string())
+        }
+        6 => {
+            let (item, text) = *rng.pick(&[(r"\p{L}", "q"), (r"\P{L}", "7"), (r"\pL", "é"), (r"\w", "_"), (r"\D", "x"), (r"\W", "-"), (r"\s", " "), (r"\S", "é")]);
+            (item.to_string(), text.to_string())
+        }
+        _ => {
+            let (inner, text) = sample_alternation(rng, depth + 1);
+            let open = *rng.pick(&["(", "(?:", "(?P<n>", "(?<m>", "(?i:", "(?s-m:"]);
+            (format!("{open}{inner})"), text)
+        }
+    }
+}
+
+/// Items with their repetition operators.
+fn sample_concat(rng: &mut Rng, depth: usize) -> (String, String) {
+    let mut source = String::new();
+    let mut text = String::new();
+    for _ in 0..1 + rng.below(4) {
+        if rng.below(3) == 0 {
+            // A run of literal characters, which the query keeps.
+            let alphabet: Vec<char> = "abcskxyzXYZ_é語-".chars().collect();
+            for _ in 0..3 + rng.below(3) {
+                let c = *rng.pick(&alphabet);
+                source.push(c);
+                text.push(c);
+            }
+            continue;
+        }
+        let (item, sample) = sample_item(rng, depth);
+        let (op, least, most) = *rng.pick(&[
+            ("", 1, 1),
+            ("", 1, 1),
+            ("", 1, 1),
+            ("*", 0, 2),
+            ("+", 1, 3),
+            ("?", 0, 1),
+            ("{2}", 2, 2),
+            ("{1,3}", 1, 3),
+            ("{0,2}", 0, 2),
+            ("{2,}", 2, 4),
+            ("{0,}", 0, 2),
+            ("{0}", 0, 0),
+            ("{0,0}", 0, 0),
+            ("{2,5}", 2, 5),
+            ("+*", 0, 2),
+            ("*+", 0, 2),
+            ("{2}+", 2, 2),
+        ]);
+        source.push_str(&item);
+        source.push_str(op);
+        if !op.is_empty() && rng.below(3) == 0 {
+            source.push('?');
+        }
+        for _ in 0..least + rng.below(most - least + 1) {
+            text.push_str(&sample);
+        }
+    }
+    (source, text)
+}
+
+/// Branches; the text matches one of them.
+fn sample_alternation(rng: &mut Rng, depth: usize) -> (String, String) {
+    let count = 1 + rng.below(3);
+    let chosen = rng.below(count);
+    let mut branches: Vec<String> = Vec::new();
+    let mut text = String::new();
+    for k in 0..count {
+        // Now and then an empty branch, which matches the empty text.
+        let (branch, sample) = if count > 1 && rng.below(10) == 0 {
+            (String::new(), String::new())
+        } else {
+            sample_concat(rng, depth)
+        };
+        if k == chosen {
+            text = sample;
+        }
+        branches.push(branch);
+    }
+    (branches.join("|"), text)
+}
+
+/// The model of specs/Regex.antt's claim: a text that contains a match of the pattern
+/// (here, one drawn with the pattern, its case changed at random where the upper case is
+/// one character, which the fold undoes) is accepted by the regex-mode plan.
+///
+/// The texts are also run through the regex engine as exo_search configures it (case
+/// insensitive, `^` and `$` at line ends), on the built text and on texts not built from
+/// the reading (the built text with a character dropped or added, and random texts): wherever the
+/// engine finds a match, the plan accepts. That checks the plan against the engine end to
+/// end, which specs/Regex.antt does not claim.
+// Unconfined: the Rust-dialect `exo_regex::Regex`'s `Drop` is not marked confined.
+#[test]
+#[unconfined]
+fn regex_plans_accept_every_text_that_contains_a_match() {
+    let mut rng = Rng(7);
+    let mut selective = 0;
+    let config = exo_regex::Config { case_insensitive: true, multi_line: true, ..exo_regex::Config::default() };
+    let alphabet: Vec<char> = "abcxyzXYZ_é語-.\t\n ]qsk7\u{17F}\u{212A}".chars().collect();
+    let mut compiled = 0;
+    let mut engine_built = 0;
+    let mut engine_other = 0;
+    let mut engine_selective = 0;
+    for _ in 0..3000 {
+        let (source, sample) = sample_alternation(&mut rng, 0);
+        let context = rng.below(2) == 0;
+        let mut text = String::new();
+        if context {
+            text.push_str("zz ");
+        }
+        for c in sample.chars() {
+            let upper: Vec<char> = c.to_uppercase().collect();
+            if rng.below(2) == 0 && upper.len() == 1 {
+                text.push(upper[0]);
+            } else {
+                text.push(c);
+            }
+        }
+        if context {
+            text.push_str(" qq");
+        }
+        let query = plan(&pattern(&source, SearchMode::Regex));
+        if !query.is_all() {
+            selective += 1;
+        }
+        assert!(query.accepts(&text), "{source:?} in {text:?}");
+        let engine = match exo_regex::Regex::with_config(&source, &config) {
+            Ok(engine) => engine,
+            Err(_) => continue,
+        };
+        compiled += 1;
+        if engine.is_match(&text) {
+            engine_built += 1;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut others: Vec<String> = Vec::new();
+        if !chars.is_empty() {
+            let cut = rng.below(chars.len());
+            others.push(chars.iter().enumerate().filter(|(k, _)| *k != cut).map(|(_, c)| *c).collect());
+        }
+        let mut grown = chars.clone();
+        grown.insert(rng.below(chars.len() + 1), *rng.pick(&alphabet));
+        others.push(grown.into_iter().collect());
+        for _ in 0..3 {
+            let length = rng.below(12);
+            others.push((0..length).map(|_| *rng.pick(&alphabet)).collect());
+        }
+        for other in &others {
+            if engine.is_match(other) {
+                engine_other += 1;
+                if !query.is_all() {
+                    engine_selective += 1;
+                }
+                assert!(query.accepts(other), "engine: {source:?} in {other:?}");
+            }
+        }
+    }
+    assert!(selective > 1000, "{selective}");
+    // Most patterns compile, the engine matches nearly every built text (all but some
+    // with assertions that do not hold where they fall), and hundreds of the engine's matches in the
+    // other texts are under plans that are not `All`.
+    assert!(compiled > 2000, "{compiled}");
+    assert!(engine_built * 20 > compiled * 19, "{engine_built} of {compiled}");
+    assert!(engine_other > 3000, "{engine_other}");
+    assert!(engine_selective > 300, "{engine_selective}");
+    // Characters beyond ASCII that the engine's `(?i)` treats as ASCII letters: the long
+    // s and the Kelvin sign fold to `s` and `k`.
+    for (source, text) in [
+        ("(?i)sskk", "a \u{17F}s\u{212A}K b"),
+        ("(?i:kiss)+", "\u{212A}i\u{17F}\u{17F}"),
+        ("x(?i)\u{e9}t\u{e9}", "x\u{c9}T\u{c9} "),
+    ] {
+        let query = plan(&pattern(source, SearchMode::Regex));
+        assert!(!query.is_all(), "{source:?}");
+        assert!(query.accepts(text), "{source:?} in {text:?}");
+        let engine = exo_regex::Regex::with_config(source, &config);
+        assert!(engine.is_ok_and(|engine| engine.is_match(text)), "engine: {source:?} in {text:?}");
+    }
+}
+
 #[test]
 fn needs_trees_become_queries() {
     let needs = Needs::All(vec![
