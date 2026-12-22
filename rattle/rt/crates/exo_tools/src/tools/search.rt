@@ -1,7 +1,27 @@
 #![dialect(Rust)]
 
-//! The `search` tool. Not ported yet: it hands the call to the twin's
-//! `exo_tools::search` ([`super::delegate`]).
+//! The `search` tool, native: one query over code, notes, commit messages and diffs.
+//! The twin's `exo_tools::search`.
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `search/plan.rt` | the call read once (`Plan`), the vaults it selects |
+//! | `search/run.rt` | the repositories, the merge, the page |
+//! | `search/code.rt` | scope `code`: `exo_search_rt` at a head or at an `as_of` commit |
+//! | `search/commits.rt` | scopes `commits` and `diffs`: the message scan, the pickaxe |
+//! | `search/notes.rt` | scope `notes`: `exo_notes_gate_rt` behind its gate |
+//!
+//! Those files name no dialect crate. This one only hands them the parts of [`Ctx`]
+//! they read.
+
+pub mod code;
+pub mod commits;
+pub mod notes;
+pub mod plan;
+pub mod run;
+
+#[cfg(test)]
+mod tests;
 
 use exo_json_rt::Value;
 use exo_mcp_rt::ToolError;
@@ -11,5 +31,18 @@ use super::{Call, Ctx};
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    super::delegate(ctx, call)
+    let readable = ctx.readable_vaults();
+    let reach = ctx.reach();
+    let repo_ids = ctx.repo_ids();
+    let mut env = run::Env {
+        root_dir: ctx.root_dir,
+        config: ctx.config,
+        views: &mut *ctx.views,
+        notes: &mut *ctx.notes,
+        drift: &mut *ctx.drift,
+        readable,
+        reach,
+        repo_ids,
+    };
+    run::run(&mut env, call)
 }

@@ -34,8 +34,8 @@ kind  = "ai"
 owner = "person:alex"
 "#;
 
-const TINY: &str = "example.test/acme/tiny";
-const ABSENT: &str = "example.test/acme/absent";
+pub(crate) const TINY: &str = "example.test/acme/tiny";
+pub(crate) const ABSENT: &str = "example.test/acme/absent";
 const UNKNOWN: &str = "example.test/acme/unknown";
 
 const LIB_V1: &str = "/// Adds.\npub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n";
@@ -101,15 +101,15 @@ fn zlib_stored(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// A bare repository being written.
-struct GitDir {
-    dir: PathBuf,
-    clock: i64,
+pub(crate) struct GitDir {
+    pub(crate) dir: PathBuf,
+    pub(crate) clock: i64,
 }
 
 impl GitDir {
     #[unconfined]
     #[partial]
-    fn create(dir: &Path) -> GitDir {
+    pub(crate) fn create(dir: &Path) -> GitDir {
         std::fs::create_dir_all(dir.join("objects")).unwrap();
         std::fs::create_dir_all(dir.join("refs/heads")).unwrap();
         std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
@@ -119,7 +119,7 @@ impl GitDir {
 
     #[unconfined]
     #[partial]
-    fn object(&self, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
+    pub(crate) fn object(&self, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
         let oid = exo_git::hash_object(kind, body);
         let mut data = format!("{} {}\0", kind.name(), body.len()).into_bytes();
         data.extend_from_slice(body);
@@ -132,14 +132,14 @@ impl GitDir {
 
     #[unconfined]
     #[partial]
-    fn blob(&self, bytes: &[u8]) -> exo_git::Oid {
+    pub(crate) fn blob(&self, bytes: &[u8]) -> exo_git::Oid {
         self.object(exo_git::Kind::Blob, bytes)
     }
 
     /// A tree of entries `(name, is a directory, id)`, given in git's order.
     #[unconfined]
     #[partial]
-    fn tree(&self, entries: &[(&str, bool, exo_git::Oid)]) -> exo_git::Oid {
+    pub(crate) fn tree(&self, entries: &[(&str, bool, exo_git::Oid)]) -> exo_git::Oid {
         let mut body = Vec::new();
         for entry in entries {
             body.extend_from_slice(if entry.1 { b"40000 " as &[u8] } else { b"100644 " as &[u8] });
@@ -153,7 +153,7 @@ impl GitDir {
     /// A commit of `tree` on `parents`, a minute after the last one.
     #[unconfined]
     #[partial]
-    fn commit(&mut self, tree: exo_git::Oid, parents: &[exo_git::Oid], author: &str, message: &str) -> exo_git::Oid {
+    pub(crate) fn commit(&mut self, tree: exo_git::Oid, parents: &[exo_git::Oid], author: &str, message: &str) -> exo_git::Oid {
         self.clock += 60;
         let mut body = format!("tree {}\n", tree.to_hex());
         for parent in parents {
@@ -168,7 +168,7 @@ impl GitDir {
 
     #[unconfined]
     #[partial]
-    fn set_ref(&self, name: &str, oid: &exo_git::Oid) {
+    pub(crate) fn set_ref(&self, name: &str, oid: &exo_git::Oid) {
         let path = self.dir.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, format!("{}\n", oid.to_hex())).unwrap();
@@ -176,14 +176,14 @@ impl GitDir {
 }
 
 /// A synced root and both crates' configs of it.
-struct Fixture {
-    dir: PathBuf,
-    git: GitDir,
-    first: exo_git::Oid,
-    main: exo_git::Oid,
-    feature: exo_git::Oid,
-    config: exo_config::Config,
-    rt_config: exo_config_rt::Config,
+pub(crate) struct Fixture {
+    pub(crate) dir: PathBuf,
+    pub(crate) git: GitDir,
+    pub(crate) first: exo_git::Oid,
+    pub(crate) main: exo_git::Oid,
+    pub(crate) feature: exo_git::Oid,
+    pub(crate) config: exo_config::Config,
+    pub(crate) rt_config: exo_config_rt::Config,
 }
 
 /// The note of the twin's drift test: an anchor of every drift state and basis, against
@@ -227,7 +227,7 @@ fn cited_note(first: &str, main: &str, feature: &str) -> String {
 /// notes; synced by the twin when `sync` holds.
 #[unconfined]
 #[partial]
-fn fixture(what: &str, sync: bool) -> Fixture {
+pub(crate) fn fixture(what: &str, sync: bool) -> Fixture {
     let dir = std::env::temp_dir().join(format!("exo_tools_rt-shared-{}-{what}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -263,37 +263,77 @@ fn fixture(what: &str, sync: bool) -> Fixture {
     Fixture { dir, git, first, main, feature, config, rt_config }
 }
 
+impl Fixture {
+    /// Commits of `messages`, one after the other, on `main` with `main`'s tree, by
+    /// Alex; `main` moves to the last. `self.main` stays the commit the fixture made.
+    #[unconfined]
+    #[partial]
+    pub(crate) fn extend_main(&mut self, messages: &[&str]) {
+        let readme = self.git.blob(README.as_bytes());
+        let src = self.git.tree(&[("lib.rs", false, self.git.blob(LIB_V2.as_bytes()))]);
+        let bin = self.git.tree(&[("blob.bin", false, self.git.blob(&BINARY))]);
+        let tree = self.git.tree(&[("README.md", false, readme), ("bin", true, bin), ("src", true, src)]);
+        let mut head = self.main;
+        for message in messages.iter() {
+            head = self.git.commit(tree, &[head], "Alex Example <alex@example.test>", message);
+        }
+        self.git.set_ref("refs/heads/main", &head);
+    }
+
+    /// `n` commits on `main`, by Alex, whose trees take `src/lib.rs` back to its first
+    /// text and forward again in turn, so that each one changes it; the message of the
+    /// `i`th is `"{word} {i}"`. `main` moves to the last.
+    #[unconfined]
+    #[partial]
+    pub(crate) fn extend_main_changing(&mut self, n: usize, word: &str) {
+        let readme = self.git.blob(README.as_bytes());
+        let bin = self.git.tree(&[("blob.bin", false, self.git.blob(&BINARY))]);
+        let v1 = self.git.tree(&[("lib.rs", false, self.git.blob(LIB_V1.as_bytes()))]);
+        let v2 = self.git.tree(&[("lib.rs", false, self.git.blob(LIB_V2.as_bytes()))]);
+        let trees = [
+            self.git.tree(&[("README.md", false, readme), ("bin", true, bin), ("src", true, v1)]),
+            self.git.tree(&[("README.md", false, readme), ("bin", true, bin), ("src", true, v2)]),
+        ];
+        let mut head = self.main;
+        for i in 0..n {
+            let message = format!("{word} {i}");
+            head = self.git.commit(trees[i % 2], &[head], "Alex Example <alex@example.test>", &message);
+        }
+        self.git.set_ref("refs/heads/main", &head);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Printing either side's outcomes alike
 // ---------------------------------------------------------------------------
 
 #[unconfined]
 #[partial]
-fn rt_oid(oid: &exo_git::Oid) -> exo_git_rt::Oid {
+pub(crate) fn rt_oid(oid: &exo_git::Oid) -> exo_git_rt::Oid {
     exo_git_rt::Oid::from_hex(&oid.to_hex()).unwrap()
 }
 
 #[unconfined]
 #[partial]
-fn rt_err(error: &exo_mcp_rt::ToolError) -> String {
+pub(crate) fn rt_err(error: &exo_mcp_rt::ToolError) -> String {
     format!("error {}", exo_json::to_string(&twin_error(error).to_json()))
 }
 
 #[unconfined]
 #[partial]
-fn twin_err(error: &exo_mcp::ToolError) -> String {
+pub(crate) fn twin_err(error: &exo_mcp::ToolError) -> String {
     format!("error {}", exo_json::to_string(&error.to_json()))
 }
 
 #[unconfined]
 #[partial]
-fn rt_json(value: &exo_json_rt::Value) -> String {
+pub(crate) fn rt_json(value: &exo_json_rt::Value) -> String {
     exo_json::to_string(&twin_value(value))
 }
 
 #[unconfined]
 #[partial]
-fn twin_json(value: &Value) -> String {
+pub(crate) fn twin_json(value: &Value) -> String {
     exo_json::to_string(value)
 }
 
@@ -355,7 +395,7 @@ fn twin_state(state: &Option<exo_tools::store::RepoState>) -> String {
 /// that a test panicked.
 #[unconfined]
 #[partial]
-fn keep(name: &str, report: &str) {
+pub(crate) fn keep(name: &str, report: &str) {
     let dir = match std::env::var("TEST_UNDECLARED_OUTPUTS_DIR") {
         Ok(dir) => PathBuf::from(dir),
         Err(_) => std::env::temp_dir(),
@@ -366,7 +406,7 @@ fn keep(name: &str, report: &str) {
 /// Compares one outcome of both sides; on a difference, keeps the report and panics.
 #[unconfined]
 #[partial]
-fn same(report: &mut String, file: &str, what: &str, ours: &str, theirs: &str) {
+pub(crate) fn same(report: &mut String, file: &str, what: &str, ours: &str, theirs: &str) {
     if ours != theirs {
         report.push_str(&format!("DIFFERENT {what}\n  native: {ours}\n  twin:   {theirs}\n"));
         keep(file, report);

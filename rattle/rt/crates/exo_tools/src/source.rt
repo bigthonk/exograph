@@ -2,8 +2,9 @@
 
 //! The eight tools behind `exo_cli_rt`'s seam: the IO shell of this crate.
 //!
-//! The tools themselves, the index and `sync` are still `//rust/crates/exo_tools`, a
-//! Rust-dialect crate written against the dialect `exo_cli`'s copy of the seam.
+//! The tools not ported yet (all but `search`) and `sync` are still
+//! `//rust/crates/exo_tools`, a Rust-dialect crate written against the dialect
+//! `exo_cli`'s copy of the seam.
 //! [`Source`] and [`Set`] put them behind `exo_cli_rt`'s seam ([`exo_cli_rt::ToolSource`],
 //! [`exo_cli_rt::ToolSet`]), which is written in the native types, so that a program
 //! (`exograph_rt`) plugs the tools in without naming a dialect crate.

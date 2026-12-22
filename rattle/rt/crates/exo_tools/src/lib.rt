@@ -11,11 +11,10 @@
 //!    the argument ranges as invariants, or the twin's error.
 //! 2. An [`Executor`]: what reads the index and the vault, the IO shell. It only ever
 //!    sees a call that stage 1 accepted, since [`run`] has no other way to reach it.
-//!    Its values are `exo_json_rt`'s and its errors `exo_mcp_rt`'s. The executor is
-//!    the twin's index layer (`store`, `sync`, the sibling crates), which issue #10
-//!    leaves in the Rust-dialect crates, so the impl that wraps it is `#[unconfined]`
-//!    and `#[partial]`. Nothing in this crate is, but [`run`] does what its executor
-//!    does.
+//!    Its values are `exo_json_rt`'s and its errors `exo_mcp_rt`'s. The executor
+//!    the tests plug in is the twin's index layer (`store`, `sync`, the sibling
+//!    crates), so the impl that wraps it is `#[unconfined]` and `#[partial]`. Nothing
+//!    in stages 1 and 3 is, but [`run`] does what its executor does.
 //! 3. [`fit::finish`] (total): keys sorted, the answer cut to the contract's cap and
 //!    printed. [`run`] returns that text, or an error answer's text, and either is
 //!    at most `ANSWER_MAX_BYTES` bytes.
@@ -30,12 +29,13 @@
 //! native dispatch ([`tools::run`], `tools.rt`): the tool's module under `tools/`, then
 //! the sort and cut ([`answer::finish`]), then the session's read set
 //! ([`readset::SessionReads`]), which records what was served after the cut. The
-//! arguments are read through [`call::Call`]. Each tool module still hands its call to
-//! the twin's module of the same name ([`tools::delegate`], converting with
-//! `twin.rt`), so a program serves exactly what the Rust binary serves; a tool ported
-//! to the native crates replaces its module's body. The shell and the tool modules are
-//! `#[unconfined]`, as the twin is; the stages above, the read set, the cut and the
-//! call's accessors are native.
+//! arguments are read through [`call::Call`]. `search` answers natively, and the
+//! differential tests compare its answers with the twin's. Every other tool module
+//! still hands its call to the twin's module of the same name ([`tools::delegate`],
+//! converting with `twin.rt`), so for those a program runs the code the Rust binary
+//! runs; a tool ported to the native crates replaces its module's body. The shell and
+//! the tool modules are `#[unconfined]`, as the twin is; the stages above, the read
+//! set, the cut and the call's accessors are native.
 
 #![targets("x86_64-linux")]
 #![total]

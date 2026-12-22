@@ -1,0 +1,773 @@
+//! The `search` tool over the native crates: the repositories, the merge of the
+//! scopes, the page. The twin's `search.rs` (`run`, `repositories`, `finish`).
+//!
+//! Each scope scores its own hits as a share of its best one; the answer orders the
+//! shares, then repository, vault, path and line, then the scope in contract order.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use exo_config_rt::Config;
+use exo_json_rt::{Map, ObjectBuilder, Value};
+use exo_mcp_rt::ToolError;
+use exo_notes_gate_rt::Gate;
+use exo_search_rt::Matcher;
+use exo_text_rt::plan::SearchMode;
+use exo_text_rt::rank::{CodeSearch, GroupBy, Ranked};
+
+use super::code;
+use super::commits;
+use super::notes;
+use super::plan::{Grouping, Plan, Scope, Selection, Skipped, selected_vaults};
+use crate::call::Call;
+use crate::cursor::HeadKey;
+use crate::shared::cursor::{CursorScope, Position, head_key};
+use crate::shared::drift::{DriftCache, DriftEngine};
+use crate::shared::err::{self, Result};
+use crate::shared::notes::NotesState;
+use crate::shared::store::{Views, find_head};
+use crate::shared::support::{
+    Bound, ResolvedSet, WHEN_AS_OF, WHEN_REF, WHEN_SINCE, WHEN_UNTIL, WhenArg, expand_repos, found_nothing_yet,
+    resolved_ref,
+};
+
+/// The key of hits that have nothing to be grouped under.
+const NO_KEY: &str = "";
+
+/// What a search runs with: the parts of the session's context it reads.
+#[derive(Drop)]
+pub struct Env<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a Config,
+    pub views: &'a mut Views,
+    pub notes: &'a mut NotesState,
+    pub drift: &'a mut DriftCache,
+    /// The vaults the caller may read, as text, sorted.
+    pub readable: Vec<String>,
+    /// The caller's reach; `None` reaches nothing.
+    pub reach: Option<exo_access_rt::Reach>,
+    /// The configured repository ids.
+    pub repo_ids: Vec<&'a str>,
+}
+
+#[unconfined]
+#[partial]
+pub fn run(env: &mut Env<'_>, call: &Call<'_>) -> core::result::Result<Value, ToolError> {
+    let plan = Plan::of(call)?;
+    let found = repositories(env, &plan)?;
+
+    let scope = CursorScope::new(call.tool, call.args, found.heads.as_slice());
+    let offset = match call.cursor() {
+        Some(text) => match usize::try_from(scope.decode(text)?.offset) {
+            Ok(offset) => offset,
+            Err(_) => usize::MAX,
+        },
+        None => 0,
+    };
+
+    if !plan.notes {
+        return finish(env, &plan, found, &scope, offset, None);
+    }
+    let vaults = match &plan.vaults {
+        Some(patterns) => selected_vaults(env.readable.as_slice(), Some(patterns.as_slice())),
+        None => selected_vaults(env.readable.as_slice(), None),
+    };
+    env.notes.refresh(env.root_dir, env.config)?;
+    let snapshot = env.notes.snapshot(env.repo_ids.as_slice())?;
+    let gate = match &env.reach {
+        Some(reach) => Gate::new(snapshot, reach),
+        None => Gate::refused(snapshot),
+    };
+    let scope_notes = NotesScope { gate: &gate, vaults };
+    finish(env, &plan, found, &scope, offset, Some(&scope_notes))
+}
+
+// ---------------------------------------------------------------------------
+// The repositories
+// ---------------------------------------------------------------------------
+
+/// A cut scan: what it found is served, and the answer says where it stopped.
+#[derive(Drop)]
+struct Partial {
+    repo: Option<String>,
+    stopped_at: Option<exo_history_rt::Oid>,
+}
+
+/// What the selected repositories gave.
+#[derive(Drop)]
+struct Found {
+    heads: Vec<HeadKey>,
+    resolved: ResolvedSet,
+    code: Vec<code::Run>,
+    searches: Vec<CodeSearch>,
+    commit_hits: Vec<commits::Hit>,
+    diff_hits: Vec<commits::Hit>,
+    groups: BTreeMap<String, u64>,
+    /// What a glob or the default selected and no index can answer for yet.
+    unindexed: Vec<String>,
+    partial: Vec<Partial>,
+}
+
+#[partial]
+fn count(groups: &mut BTreeMap<String, u64>, key: &str, n: u64) {
+    if n == 0 {
+        return;
+    }
+    match groups.get_mut(key) {
+        Some(slot) => *slot = slot.saturating_add(n),
+        None => {
+            groups.insert(String::from(key), n);
+        }
+    }
+}
+
+fn is_nothing(bound: &Bound) -> bool {
+    match bound {
+        Bound::Nothing => true,
+        _ => false,
+    }
+}
+
+/// A `when` bound as the history index names commits.
+fn history_bound(bound: &Bound) -> Option<exo_history_rt::Oid> {
+    match bound {
+        Bound::At(commit) => Some(exo_history_rt::gitload::from_git(commit)),
+        _ => None,
+    }
+}
+
+#[unconfined]
+#[partial]
+fn repositories(env: &mut Env<'_>, plan: &Plan) -> Result<Found> {
+    // A repository id that is not configured is `not_found`, whatever the scopes.
+    let selected = match &plan.repos {
+        Some(patterns) => expand_repos(env.config, Some(patterns.as_slice()))?,
+        None => expand_repos(env.config, None)?,
+    };
+    // The entries of `repo` that name one repository instead of matching several.
+    let mut named: Vec<String> = Vec::new();
+    match &plan.repos {
+        Some(patterns) => {
+            for pattern in patterns.iter() {
+                if !pattern.contains('*') {
+                    named.push(pattern.clone());
+                }
+            }
+        }
+        None => {}
+    }
+    let mut found = Found {
+        heads: Vec::new(),
+        resolved: ResolvedSet::new(),
+        code: Vec::new(),
+        searches: Vec::new(),
+        commit_hits: Vec::new(),
+        diff_hits: Vec::new(),
+        groups: BTreeMap::new(),
+        unindexed: Vec::new(),
+        partial: Vec::new(),
+    };
+    if !plan.uses_repos() {
+        return Ok(found);
+    }
+    let matcher = match Matcher::new(&plan.pattern) {
+        Ok(matcher) => matcher,
+        Err(e) => return Err(err::search(&e)),
+    };
+    let terms = commits::Terms::of(&plan.pattern)?;
+    let mut since = WhenArg::new(WHEN_SINCE, "since", plan.since.as_deref());
+    let mut until = WhenArg::new(WHEN_UNTIL, "until", plan.until.as_deref());
+    let mut as_of = WhenArg::new(WHEN_AS_OF, "as_of", plan.as_of.as_deref());
+    let path_glob = match &plan.path {
+        Some(path) => Some(exo_history_rt::glob::PathGlob::new(path.as_str())),
+        None => None,
+    };
+    let root_dir = env.root_dir;
+    let config = env.config;
+    let mut indexed = 0usize;
+    let mut tracking = 0usize;
+    for id in selected.iter() {
+        let mut is_named = false;
+        for name in named.iter() {
+            if exo_cli_rt::status_plan::repo_glob_match(name.as_str(), id.as_str()) {
+                is_named = true;
+            }
+        }
+        let view = match env.views.repo(root_dir, config, id.as_str()) {
+            Ok(view) => view,
+            Err(e) => {
+                // Not fetched or not indexed yet, and not asked for by name: `status`
+                // reports it, and the search covers what there is.
+                if e.code.as_str() == "not_indexed" && !is_named {
+                    found.unindexed.push(id.clone());
+                    continue;
+                }
+                return Err(e);
+            }
+        };
+        indexed += 1;
+        // `ref` is a condition on hits: a repository that does not track it has none
+        // at it.
+        let head = match find_head(view.heads.as_slice(), plan.ref_name.as_deref()) {
+            Some(head) => head,
+            None => {
+                if is_named {
+                    let wanted = match &plan.ref_name {
+                        Some(name) => name.as_str(),
+                        None => "HEAD",
+                    };
+                    return Err(err::not_found(format!("repository {id} does not track ref {wanted}").as_str()));
+                }
+                continue;
+            }
+        };
+        tracking += 1;
+        match view.heads.get(head) {
+            Some(h) => found.heads.push(head_key(id.as_str(), h.ref_name.as_str(), &h.commit)),
+            None => return Err(err::internal("no such head")),
+        }
+        match &plan.ref_name {
+            Some(input) => found.resolved.add(WHEN_REF, resolved_ref(view, head, input.as_str())?),
+            None => {}
+        }
+
+        if plan.code {
+            let at = as_of.resolve(view, head, &mut found.resolved)?;
+            if !is_nothing(&at) {
+                let (run, search) = code::collect(root_dir, view, head, plan, &matcher, at.commit())?;
+                found.code.push(run);
+                found.searches.push(search);
+            }
+        }
+
+        if plan.commits || plan.diffs {
+            // Both are resolved before either is used, so that `resolved` lists both
+            // whatever the other came to.
+            let from = since.resolve(view, head, &mut found.resolved)?;
+            let to = until.resolve(view, head, &mut found.resolved)?;
+            if is_nothing(&from) || is_nothing(&to) {
+                continue;
+            }
+            let query = commits::Query {
+                pattern: &plan.pattern,
+                terms: &terms,
+                messages: plan.commits,
+                diffs: plan.diffs,
+                path: plan.path.as_deref(),
+                author: plan.author.as_ref(),
+                since: history_bound(&from),
+                until: history_bound(&to),
+            };
+            let scan = commits::scan(view, head, &query)?;
+            if scan.truncated {
+                found.partial.push(Partial { repo: Some(id.clone()), stopped_at: scan.resume });
+            }
+            match plan.group_by {
+                None => {
+                    for hit in scan.messages.into_iter() {
+                        found.commit_hits.push(hit);
+                    }
+                    for hit in scan.diffs.into_iter() {
+                        found.diff_hits.push(hit);
+                    }
+                }
+                Some(Grouping::Repo) => {
+                    let n = scan.messages.len().saturating_add(scan.diffs.len());
+                    count(&mut found.groups, id.as_str(), n as u64);
+                }
+                Some(Grouping::Path) => {
+                    let mut seqs: Vec<u32> = Vec::new();
+                    for hit in scan.messages.iter() {
+                        seqs.push(hit.seq);
+                    }
+                    for hit in scan.diffs.iter() {
+                        seqs.push(hit.seq);
+                    }
+                    for paths in commits::changed_paths(view, scan.head, seqs.as_slice())?.iter() {
+                        let mut any = false;
+                        for path in paths.iter() {
+                            let wanted = match &path_glob {
+                                Some(glob) => glob.matches(path.as_str()),
+                                None => true,
+                            };
+                            if wanted {
+                                count(&mut found.groups, path.as_str(), 1);
+                                any = true;
+                            }
+                        }
+                        if !any {
+                            count(&mut found.groups, NO_KEY, 1);
+                        }
+                    }
+                }
+                Some(Grouping::Author) => {
+                    let mut oids: Vec<exo_history_rt::Oid> = Vec::new();
+                    for hit in scan.messages.iter() {
+                        oids.push(hit.oid);
+                    }
+                    for hit in scan.diffs.iter() {
+                        oids.push(hit.oid);
+                    }
+                    for key in commits::author_keys(view, scan.head, oids.as_slice())?.iter() {
+                        count(&mut found.groups, key.as_str(), 1);
+                    }
+                }
+                // `lang` and `kind`: the scope was skipped.
+                Some(Grouping::Lang) => {}
+                Some(Grouping::Kind) => {}
+            }
+        }
+    }
+    match &plan.ref_name {
+        Some(wanted) => {
+            if indexed > 0 && tracking == 0 {
+                return Err(err::not_found(format!("no selected repository tracks ref {wanted}").as_str()));
+            }
+        }
+        None => {}
+    }
+    since.check()?;
+    until.check()?;
+    as_of.check()?;
+    Ok(found)
+}
+
+// ---------------------------------------------------------------------------
+// The merge and the page
+// ---------------------------------------------------------------------------
+
+/// The notes of a call: the gate they are read through and the vaults searched.
+#[derive(Drop)]
+struct NotesScope<'g> {
+    gate: &'g Gate,
+    vaults: Selection,
+}
+
+#[derive(Clone, Copy, Drop)]
+enum Item {
+    Code(Ranked),
+    /// A place in the notes ranking.
+    Note(usize),
+    /// A place in the commit hits or the diff hits, as the entry's scope says.
+    Commit(usize),
+}
+
+/// One hit of the merged list, small enough to sort by the thousand.
+#[derive(Clone, Copy, Drop)]
+struct Entry {
+    /// The share of the best score of its scope.
+    score: f64,
+    scope: Scope,
+    /// The position within its scope, for a stable order between equal hits.
+    seq: usize,
+    item: Item,
+}
+
+/// Repository, path and line: where a hit that is no note sorts among equal scores.
+fn place<'a>(entry: &Entry, searches: &'a [CodeSearch], commit_hits: &'a [commits::Hit], diff_hits: &'a [commits::Hit]) -> (&'a str, &'a str, u32) {
+    match &entry.item {
+        Item::Code(ranked) => match searches.get(ranked.search) {
+            Some(search) => match search.files.get(ranked.file) {
+                Some(file) => match file.lines.get(ranked.line) {
+                    Some(line) => (search.repo.as_str(), file.path.as_str(), line.line),
+                    None => (search.repo.as_str(), file.path.as_str(), 0),
+                },
+                None => (search.repo.as_str(), "", 0),
+            },
+            None => ("", "", 0),
+        },
+        Item::Commit(at) => {
+            let list = if entry.scope == Scope::Diffs { diff_hits } else { commit_hits };
+            match list.get(*at) {
+                Some(hit) => (hit.repo.as_str(), "", 0),
+                None => ("", "", 0),
+            }
+        }
+        Item::Note(_) => ("", "", 0),
+    }
+}
+
+fn is_note(entry: &Entry) -> bool {
+    match entry.item {
+        Item::Note(_) => true,
+        _ => false,
+    }
+}
+
+/// Each score as a share of the best finite one.
+fn normalise(scores: &mut Vec<f64>) {
+    let mut best = 0.0_f64;
+    for score in scores.iter() {
+        if score.is_finite() && *score > best {
+            best = *score;
+        }
+    }
+    for score in scores.iter_mut() {
+        *score = exo_search_rt::score_share(*score, best);
+    }
+}
+
+fn commit_entries(hits: &[commits::Hit], scope: Scope, out: &mut Vec<Entry>) {
+    let mut scores: Vec<f64> = Vec::with_capacity(hits.len());
+    for hit in hits.iter() {
+        scores.push(hit.score);
+    }
+    normalise(&mut scores);
+    for seq in 0..scores.len() {
+        out.push(Entry { score: scores[seq], scope, seq, item: Item::Commit(seq) });
+    }
+}
+
+fn note_entries(ranking: &notes::Ranking, out: &mut Vec<Entry>) {
+    for seq in 0..ranking.len() {
+        out.push(Entry { score: ranking.score(seq), scope: Scope::Notes, seq, item: Item::Note(seq) });
+    }
+}
+
+/// The twin's `entries.sort_by(...)`: share descending by `total_cmp`; then notes
+/// first, among themselves in ranking order; the rest by repository, path and line,
+/// then scope in contract order, then place in their scope.
+#[partial]
+fn sort_entries(entries: &mut Vec<Entry>, searches: &[CodeSearch], commit_hits: &[commits::Hit], diff_hits: &[commits::Hit]) {
+    let mut keys: Vec<(u64, u8, String, String, u32, u8, usize, usize)> = Vec::with_capacity(entries.len());
+    for i in 0..entries.len() {
+        let entry = &entries[i];
+        let share = u64::MAX - exo_search_rt::total_key(entry.score);
+        if is_note(entry) {
+            keys.push((share, 0, String::new(), String::new(), 0, 0, entry.seq, i));
+        } else {
+            let (repo, path, line) = place(entry, searches, commit_hits, diff_hits);
+            keys.push((share, 1, String::from(repo), String::from(path), line, entry.scope.rank(), entry.seq, i));
+        }
+    }
+    keys.sort_unstable();
+    let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
+    for key in keys.iter() {
+        match entries.get(key.7) {
+            Some(entry) => out.push(*entry),
+            None => {}
+        }
+    }
+    *entries = out;
+}
+
+fn skipped_json(skipped: &[Skipped]) -> Value {
+    let mut out: Vec<Value> = Vec::with_capacity(skipped.len());
+    for entry in skipped.iter() {
+        out.push(ObjectBuilder::new().field("scope", entry.scope).field("filter", entry.filter).build());
+    }
+    Value::Array(out)
+}
+
+fn partial_json(partial: &[Partial], notes_stopped: bool) -> Option<Value> {
+    if partial.is_empty() && !notes_stopped {
+        return None;
+    }
+    let mut out: Vec<Value> = Vec::with_capacity(partial.len().saturating_add(1));
+    for entry in partial.iter() {
+        let mut one = ObjectBuilder::new();
+        match &entry.repo {
+            Some(repo) => one = one.field("repo", repo.as_str()),
+            None => {}
+        }
+        match &entry.stopped_at {
+            Some(commit) => one = one.field("stopped_at", commit.to_hex()),
+            None => {}
+        }
+        out.push(one.build());
+    }
+    if notes_stopped {
+        // The sibling says that the notes scan stopped, and not at which note.
+        out.push(ObjectBuilder::new().build());
+    }
+    Some(Value::Array(out))
+}
+
+/// The members every answer has, hits or groups.
+fn envelope(
+    plan: &Plan,
+    resolved: ResolvedSet,
+    more: bool,
+    cursor: Option<String>,
+    vaults: Option<&Selection>,
+    unindexed: &[String],
+    partial: Option<Value>,
+) -> Map {
+    let mut out = Map::new();
+    if !resolved.is_empty() {
+        out.insert("resolved", resolved.into_json());
+    }
+    out.insert("more", more);
+    match cursor {
+        Some(cursor) => {
+            out.insert("cursor", cursor);
+        }
+        None => {}
+    }
+    if !plan.skipped.is_empty() {
+        out.insert("skipped", skipped_json(plan.skipped.as_slice()));
+    }
+    match vaults {
+        Some(vaults) => {
+            out.insert("vaults", crate::shared::out::strings(vaults.names.as_slice()));
+        }
+        None => {}
+    }
+    if !unindexed.is_empty() {
+        out.insert("unindexed", ObjectBuilder::new().field("repos", crate::shared::out::strings(unindexed)).build());
+    }
+    match partial {
+        Some(partial) => {
+            out.insert("partial", partial);
+        }
+        None => {}
+    }
+    out
+}
+
+/// `group_by`'s counts, count descending, then key ascending (contract 3.2).
+#[partial]
+fn sorted_groups(groups: BTreeMap<String, u64>) -> Vec<(String, u64)> {
+    let mut keys: Vec<(u64, String)> = Vec::with_capacity(groups.len());
+    for (key, n) in groups.into_iter() {
+        keys.push((u64::MAX - n, key));
+    }
+    keys.sort_unstable();
+    let mut out: Vec<(String, u64)> = Vec::with_capacity(keys.len());
+    for (k, key) in keys.into_iter() {
+        out.push((key, u64::MAX - k));
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn finish(
+    env: &mut Env<'_>,
+    plan: &Plan,
+    found: Found,
+    cursor: &CursorScope,
+    offset: usize,
+    notes_scope: Option<&NotesScope<'_>>,
+) -> Result<Value> {
+    let Found { heads: _, resolved, code: code_runs, searches, commit_hits, diff_hits, mut groups, unindexed, partial } =
+        found;
+    let vaults = match notes_scope {
+        Some(scope) => Some(&scope.vaults),
+        None => None,
+    };
+    let root_dir = env.root_dir;
+    let config = env.config;
+
+    // The notes hits in compact form: only those of the page are built, below.
+    let mut ranking: Option<notes::Ranking> = None;
+    let mut notes_stopped = false;
+    match notes_scope {
+        Some(scope) => match plan.group_by {
+            None => {
+                let ranked = notes::rank(scope.gate, plan, &scope.vaults, false)?;
+                notes_stopped = ranked.stopped();
+                ranking = Some(ranked);
+            }
+            Some(by) => {
+                let by = match by {
+                    Grouping::Path => "path",
+                    Grouping::Kind => "kind",
+                    _ => "author",
+                };
+                for (key, n) in notes::groups(scope.gate, plan, &scope.vaults, by)?.iter() {
+                    count(&mut groups, key.as_str(), *n);
+                }
+            }
+        },
+        None => {}
+    }
+
+    match plan.group_by {
+        Some(by) => {
+            let by_code = match by {
+                Grouping::Repo => Some(GroupBy::Repo),
+                Grouping::Path => Some(GroupBy::Path),
+                Grouping::Lang => Some(GroupBy::Lang),
+                Grouping::Kind => Some(GroupBy::Kind),
+                Grouping::Author => None,
+            };
+            match by_code {
+                Some(by_code) => {
+                    // `group_counts` gives the key of "no language" and "defines
+                    // nothing" as the empty string already.
+                    for group in exo_search_rt::group_counts(searches.as_slice(), by_code).iter() {
+                        count(&mut groups, group.key.as_str(), group.count);
+                    }
+                }
+                None => {}
+            }
+            let all = sorted_groups(groups);
+            if all.is_empty() && partial.is_empty() && !unindexed.is_empty() {
+                return Err(found_nothing_yet("nothing matched", unindexed.as_slice(), false));
+            }
+            let (page, more) = crate::shared::support::page(all, offset, plan.limit);
+            let next = if more { Some(cursor.encode(&Position::at(offset.saturating_add(page.len()) as u64))) } else { None };
+            let mut list: Vec<Value> = Vec::with_capacity(page.len());
+            for (key, n) in page.iter() {
+                list.push(ObjectBuilder::new().field("key", key.as_str()).field("count", *n).build());
+            }
+            let mut out = envelope(plan, resolved, more, next, vaults, unindexed.as_slice(), partial_json(partial.as_slice(), false));
+            out.insert("groups", Value::Array(list));
+            return Ok(Value::Object(out));
+        }
+        None => {}
+    }
+
+    // One list: each scope's scores as a share of its best, then the contract's order.
+    let mut entries: Vec<Entry> = Vec::new();
+    let ordered = exo_search_rt::order(searches.as_slice());
+    for seq in 0..ordered.len() {
+        let ranked = ordered[seq];
+        entries.push(Entry { score: ranked.score, scope: Scope::Code, seq, item: Item::Code(ranked) });
+    }
+    match &ranking {
+        Some(ranking) => note_entries(ranking, &mut entries),
+        None => {}
+    }
+    commit_entries(commit_hits.as_slice(), Scope::Commits, &mut entries);
+    commit_entries(diff_hits.as_slice(), Scope::Diffs, &mut entries);
+
+    // No hit holds every word: the notes lines that hold the most of them, marked as
+    // such, spare the caller a round of retries with fewer words. Only notes, and only
+    // the vaults already searched.
+    let mut words: Option<usize> = None;
+    let mut some_partial = !partial.is_empty() || notes_stopped;
+    if entries.is_empty() && !some_partial && ranking.is_some() {
+        match notes_scope {
+            Some(scope) => {
+                if plan.pattern.mode == SearchMode::Words && plan.terms >= 2 {
+                    let ranked = notes::rank(scope.gate, plan, &scope.vaults, true)?;
+                    if ranked.len() > 0 {
+                        words = Some(plan.terms);
+                        note_entries(&ranked, &mut entries);
+                        notes_stopped = ranked.stopped();
+                        some_partial = notes_stopped;
+                        ranking = Some(ranked);
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+    // An empty list would say "there is none" about repositories nobody searched.
+    if entries.is_empty() && !some_partial && !unindexed.is_empty() {
+        return Err(found_nothing_yet("nothing matched", unindexed.as_slice(), false));
+    }
+    sort_entries(&mut entries, searches.as_slice(), commit_hits.as_slice(), diff_hits.as_slice());
+    let (entries, more) = crate::shared::support::page(entries, offset, plan.limit);
+
+    // The hits of the page, and only those, are built now.
+    let mut built: Vec<Option<Value>> = Vec::with_capacity(entries.len());
+    for _ in 0..entries.len() {
+        built.push(None);
+    }
+    // Code: repository by repository, each search once.
+    let mut wanted: Vec<Vec<(usize, Ranked)>> = Vec::with_capacity(searches.len());
+    for _ in 0..searches.len() {
+        wanted.push(Vec::new());
+    }
+    for at in 0..entries.len() {
+        match entries[at].item {
+            Item::Code(ranked) => match wanted.get_mut(ranked.search) {
+                Some(list) => list.push((at, ranked)),
+                None => {}
+            },
+            _ => {}
+        }
+    }
+    let mut runs = code_runs.into_iter();
+    let mut lists = wanted.into_iter();
+    for search in searches.into_iter() {
+        let (run, list) = match (runs.next(), lists.next()) {
+            (Some(run), Some(list)) => (run, list),
+            _ => return Err(err::internal("a code search lost its repository")),
+        };
+        if list.is_empty() {
+            continue;
+        }
+        let mut ranked: Vec<Ranked> = Vec::with_capacity(list.len());
+        for entry in list.iter() {
+            ranked.push(entry.1);
+        }
+        let repo = search.repo.clone();
+        let view = env.views.repo(root_dir, config, repo.as_str())?;
+        let hits = code::hits(view, run, search, ranked.as_slice(), plan.detailed)?;
+        if hits.len() != list.len() {
+            return Err(err::internal("a hit of the page was not built"));
+        }
+        for i in 0..list.len() {
+            let at = list[i].0;
+            let hit = &hits[i];
+            let score = match entries.get(at) {
+                Some(entry) => entry.score,
+                None => hit.score,
+            };
+            match built.get_mut(at) {
+                Some(slot) => *slot = Some(code::hit_json(hit, score, plan.detailed)),
+                None => {}
+            }
+        }
+    }
+    for at in 0..entries.len() {
+        let entry = entries[at];
+        match entry.item {
+            Item::Code(_) => {}
+            Item::Note(i) => {
+                let (scope, ranking) = match (notes_scope, &ranking) {
+                    (Some(scope), Some(ranking)) => (scope, ranking),
+                    _ => return Err(err::internal("a notes hit has no ranking")),
+                };
+                let hit = ranking.build(scope.gate, i, plan.detailed)?;
+                let mut engine = DriftEngine::new(root_dir, config, &mut *env.views, &mut *env.drift);
+                let json = notes::hit_json(&hit, entry.score, &mut engine);
+                match built.get_mut(at) {
+                    Some(slot) => *slot = Some(json),
+                    None => {}
+                }
+            }
+            Item::Commit(i) => {
+                let list = if entry.scope == Scope::Diffs { &diff_hits } else { &commit_hits };
+                let hit = match list.get(i) {
+                    Some(hit) => hit,
+                    None => return Err(err::internal("a hit of the page was not built")),
+                };
+                let view = env.views.repo(root_dir, config, hit.repo.as_str())?;
+                let json = commits::hit_json(view, hit, entry.scope, entry.score, plan.detailed)?;
+                match built.get_mut(at) {
+                    Some(slot) => *slot = Some(json),
+                    None => {}
+                }
+            }
+        }
+    }
+    let mut hits: Vec<Value> = Vec::with_capacity(built.len());
+    for slot in built.into_iter() {
+        match slot {
+            Some(hit) => hits.push(hit),
+            None => return Err(err::internal("a hit of the page was not built")),
+        }
+    }
+
+    let next = if more { Some(cursor.encode(&Position::at(offset.saturating_add(hits.len()) as u64))) } else { None };
+    // A search of partial matches replaces what was cut before it: there was nothing.
+    let partial_value = match words {
+        Some(_) => partial_json(&[], notes_stopped),
+        None => partial_json(partial.as_slice(), notes_stopped),
+    };
+    let mut out = envelope(plan, resolved, more, next, vaults, unindexed.as_slice(), partial_value);
+    out.insert("hits", Value::Array(hits));
+    match words {
+        Some(words) => {
+            out.insert("match", "partial");
+            out.insert("words", words as u64);
+        }
+        None => {}
+    }
+    Ok(Value::Object(out))
+}

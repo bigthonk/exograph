@@ -1,0 +1,321 @@
+//! Scope `notes`: the lines and titles of the notes the caller may read, through
+//! `exo_notes_gate_rt`'s gate. The twin's `search/notes.rs`.
+//!
+//! Everything the caller may read is searched in one pass. A `vault` argument that
+//! selects several vaults and not all is one pass per vault: the scores of the passes
+//! are then made shares of the best of all, and ordered with vault, note and line. The
+//! hits and their places are those of one pass, but the full-text weight of a `words`
+//! query is taken over each vault instead of over the selection.
+
+use exo_json_rt::{ObjectBuilder, Value};
+use exo_notes_gate_rt::{AuthorFilter, Gate, LineFilter, MAX_RANKED_HITS, Matcher, NoteQuery};
+use exo_notes_gate_rt::out::Hit;
+use exo_regex_rt::Regex;
+use exo_text_rt::plan::SearchMode;
+
+use super::plan::{Plan, Selection};
+use crate::shared::drift::DriftEngine;
+use crate::shared::err::{self, Result, text};
+use crate::shared::noteline::{author_kind_name, note_locs, obs_line_json};
+use crate::shared::out::{byte_strings, note_loc};
+
+#[derive(Drop)]
+enum Expression {
+    Literal(exo_notes_gate_rt::Literal),
+    Regex(Regex),
+}
+
+impl Matcher for Expression {
+    fn is_match(&self, text: &[u8]) -> bool {
+        match self {
+            Expression::Literal(literal) => literal.is_match(text),
+            Expression::Regex(regex) => match core::str::from_utf8(text) {
+                Ok(text) => regex.is_match(text),
+                Err(_) => false,
+            },
+        }
+    }
+}
+
+#[partial]
+fn expressions(plan: &Plan) -> Result<Vec<Expression>> {
+    let mut out: Vec<Expression> = Vec::new();
+    if plan.pattern.mode == SearchMode::Regex {
+        let config = exo_search_rt::engine_config(plan.pattern.case_sensitive);
+        match Regex::with_config(plan.pattern.query.as_str(), &config) {
+            Ok(regex) => out.push(Expression::Regex(regex)),
+            Err(e) => return Err(err::invalid("query", format!("not a valid regular expression: {e}").as_str())),
+        }
+        return Ok(out);
+    }
+    match exo_notes_gate_rt::matchers(&plan.pattern) {
+        Ok(literals) => {
+            for literal in literals.into_iter() {
+                out.push(Expression::Literal(literal));
+            }
+            Ok(out)
+        }
+        Err(e) => Err(err::notes(&e)),
+    }
+}
+
+fn bytes_of(text: &Option<String>) -> Option<Vec<u8>> {
+    match text {
+        Some(text) => Some(text.as_bytes().to_vec()),
+        None => None,
+    }
+}
+
+fn query_of(plan: &Plan, vault: Option<String>) -> NoteQuery {
+    let author = match &plan.author {
+        Some(author) => Some(AuthorFilter {
+            id: bytes_of(&author.id),
+            kind: match &author.kind {
+                Some(kind) => match exo_write_rt::AuthorKind::parse(kind.as_str()) {
+                    Some(exo_write_rt::AuthorKind::Human) => Some(exo_notes_rt::codes::AuthorKind::Human),
+                    Some(exo_write_rt::AuthorKind::Ai) => Some(exo_notes_rt::codes::AuthorKind::Ai),
+                    Some(exo_write_rt::AuthorKind::Mixed) => Some(exo_notes_rt::codes::AuthorKind::Mixed),
+                    Some(exo_write_rt::AuthorKind::Unknown) => Some(exo_notes_rt::codes::AuthorKind::Unknown),
+                    None => None,
+                },
+                None => None,
+            },
+            principal: bytes_of(&author.principal),
+            agent: bytes_of(&author.agent),
+            model: bytes_of(&author.model),
+            person: bytes_of(&author.person),
+        }),
+        None => None,
+    };
+    let mut kinds: Vec<Vec<u8>> = Vec::with_capacity(plan.kinds.len());
+    for kind in plan.kinds.iter() {
+        kinds.push(kind.as_bytes().to_vec());
+    }
+    NoteQuery {
+        pattern: plan.pattern.clone(),
+        vault: bytes_of(&vault),
+        path: bytes_of(&plan.path),
+        filter: LineFilter {
+            kinds,
+            provenance: Vec::new(),
+            author,
+            since: plan.note_since.day(),
+            until: plan.note_until.day(),
+            as_of: plan.note_as_of.day(),
+        },
+        limit: 0,
+        detailed: plan.detailed,
+    }
+}
+
+/// The passes of a selection: one over everything readable, or one per vault.
+pub fn passes(selection: &Selection) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = Vec::new();
+    if selection.all {
+        out.push(None);
+        return out;
+    }
+    for name in selection.names.iter() {
+        out.push(Some(name.clone()));
+    }
+    out
+}
+
+#[derive(Clone, Copy, Drop)]
+struct Slot {
+    pass: usize,
+    at: usize,
+    score: f64,
+}
+
+/// The ranked lines of every pass, in the order of the answer.
+#[derive(Drop)]
+pub struct Ranking {
+    passes: Vec<exo_notes_gate_rt::Ranking>,
+    order: Vec<Slot>,
+    stopped: bool,
+}
+
+impl Ranking {
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn score(&self, i: usize) -> f64 {
+        match self.order.get(i) {
+            Some(slot) => slot.score,
+            None => 0.0,
+        }
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// The hit at place `i`.
+    #[partial]
+    pub fn build(&self, gate: &Gate, i: usize, detailed: bool) -> Result<Hit> {
+        let slot = match self.order.get(i) {
+            Some(slot) => slot,
+            None => return Err(err::internal("a hit of the page was not built")),
+        };
+        let ranking = match self.passes.get(slot.pass) {
+            Some(ranking) => ranking,
+            None => return Err(err::internal("a hit of the page was not built")),
+        };
+        let (mut hits, _) = match ranking.page(gate, detailed, slot.at, 1) {
+            Ok(page) => page,
+            Err(e) => return Err(err::notes(&e)),
+        };
+        match hits.pop() {
+            Some(hit) => Ok(hit),
+            None => Err(err::internal("a hit of the page was not built")),
+        }
+    }
+}
+
+/// A place in the merged order of several passes: share, vault, note, line, then the
+/// pass and the place in it.
+#[derive(Clone, Drop)]
+struct Place {
+    score: f64,
+    vault: Vec<u8>,
+    note: Vec<u8>,
+    line: u32,
+    pass: usize,
+    at: usize,
+}
+
+/// The twin's `places.sort_by(...)`: share descending by `total_cmp`, then vault,
+/// note and line ascending, stable.
+#[partial]
+fn sort_places(places: &mut Vec<Place>) {
+    let mut keys: Vec<(u64, Vec<u8>, Vec<u8>, u32, usize)> = Vec::with_capacity(places.len());
+    for i in 0..places.len() {
+        let p = &places[i];
+        keys.push((u64::MAX - exo_search_rt::total_key(p.score), p.vault.clone(), p.note.clone(), p.line, i));
+    }
+    keys.sort_unstable();
+    let mut out: Vec<Place> = Vec::with_capacity(places.len());
+    for key in keys.iter() {
+        match places.get(key.4) {
+            Some(place) => out.push(place.clone()),
+            None => {}
+        }
+    }
+    *places = out;
+}
+
+#[partial]
+pub fn rank(gate: &Gate, plan: &Plan, selection: &Selection, any: bool) -> Result<Ranking> {
+    let expressions = expressions(plan)?;
+    let mut out = Ranking { passes: Vec::new(), order: Vec::new(), stopped: false };
+    let passes = passes(selection);
+    let single = passes.len() == 1;
+    let mut places: Vec<Place> = Vec::new();
+    let mut pass = 0usize;
+    for vault in passes.into_iter() {
+        let query = query_of(plan, vault);
+        let mut ranking = exo_notes_gate_rt::rank_with(gate, &query, expressions.as_slice(), any, MAX_RANKED_HITS);
+        if ranking.stopped() {
+            out.stopped = true;
+        }
+        if single {
+            ranking.sort_by_share();
+            let hits = ranking.hits();
+            for at in 0..hits.len() {
+                out.order.push(Slot { pass, at, score: hits[at].score });
+            }
+        } else {
+            ranking.sort();
+            let n = ranking.len();
+            let (hits, _) = match ranking.page(gate, false, 0, n) {
+                Ok(page) => page,
+                Err(e) => return Err(err::notes(&e)),
+            };
+            if hits.len() != n {
+                return Err(err::internal("a ranked note could not be read"));
+            }
+            for at in 0..hits.len() {
+                let hit = &hits[at];
+                places.push(Place {
+                    score: hit.score,
+                    vault: hit.loc.vault().to_vec(),
+                    note: hit.loc.note().to_vec(),
+                    line: hit.loc.first_line(),
+                    pass,
+                    at,
+                });
+            }
+        }
+        out.passes.push(ranking);
+        pass = pass.saturating_add(1);
+    }
+    if !single {
+        let mut best = 0.0_f64;
+        for place in places.iter() {
+            if place.score.is_finite() && place.score > best {
+                best = place.score;
+            }
+        }
+        for place in places.iter_mut() {
+            place.score = exo_search_rt::score_share(place.score, best);
+        }
+        sort_places(&mut places);
+        for place in places.iter() {
+            out.order.push(Slot { pass: place.pass, at: place.at, score: place.score });
+        }
+    }
+    Ok(out)
+}
+
+/// The counts of `group_by` over the notes, pass by pass.
+#[partial]
+pub fn groups(gate: &Gate, plan: &Plan, selection: &Selection, by: &str) -> Result<Vec<(String, u64)>> {
+    let expressions = expressions(plan)?;
+    let mut out: Vec<(String, u64)> = Vec::new();
+    for vault in passes(selection).into_iter() {
+        let query = query_of(plan, vault);
+        match exo_notes_gate_rt::search_groups_with(gate, &query, expressions.as_slice(), by.as_bytes()) {
+            Ok(groups) => {
+                for group in groups.iter() {
+                    out.push((text(group.key.as_slice()), group.count));
+                }
+            }
+            Err(e) => return Err(err::notes(&e)),
+        }
+    }
+    Ok(out)
+}
+
+/// One hit as the answer holds it, with `score` its place in the merged list.
+#[unconfined]
+#[partial]
+pub fn hit_json(hit: &Hit, score: f64, engine: &mut DriftEngine<'_>) -> Value {
+    let mut out = ObjectBuilder::new().field("loc", note_loc(&hit.loc)).field("scope", "notes").field("score", score);
+    match &hit.by {
+        Some(by) => {
+            out = out.field(
+                "by",
+                ObjectBuilder::new().field("actor", text(by.actor.as_slice())).field("kind", author_kind_name(by.kind)).build(),
+            );
+        }
+        None => {}
+    }
+    match &hit.text {
+        Some(lines) => out = out.field("text", byte_strings(lines.as_slice())),
+        None => {}
+    }
+    match &hit.line {
+        Some(line) => out = out.field("line", obs_line_json(line, engine)),
+        None => {}
+    }
+    match hit.matched {
+        Some(matched) => out = out.field("matched", matched),
+        None => {}
+    }
+    if !hit.superseded_by.is_empty() {
+        out = out.field("superseded_by", note_locs(hit.superseded_by.as_slice()));
+    }
+    out.build()
+}

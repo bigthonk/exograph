@@ -1,0 +1,448 @@
+#![dialect(Rust)]
+
+//! The native `search` against the twin's, call by call: a corpus of calls through
+//! the native dispatch (`tools::run`) and through the twin's `Tools::run`, on a root
+//! the twin's `sync` indexed and on one never synced, with a caller who reads the
+//! vault and with none. Each answer, cursor included, or each error must print alike,
+//! and every cursor is followed for a few pages on both sides.
+
+use exo_json::Value;
+
+use crate::shared::tests::{ABSENT, Fixture, TINY, fixture, keep, same};
+use crate::tests::{rt_map, twin_error, twin_value};
+
+/// The commits `widen` adds on `main`. Two hold both `pear` and `plum`, and the rest
+/// make `plum` common: the order of the two turns on the words' idf, and taking every
+/// idf as 1 swaps them.
+const ORCHARD: [&str; 14] = [
+    "pear plum plum",
+    "pear pear pear pear pear plum",
+    "plum x",
+    "plum x",
+    "plum x",
+    "plum x",
+    "plum x",
+    "plum x",
+    "quince",
+    "quince",
+    "quince",
+    "quince",
+    "quince",
+    "quince",
+];
+
+/// The fixture widened for search: the commits of `ORCHARD` on `main`, and notes in
+/// two more vaults the caller reads (`org` and `agent/claude-code`), so that a `vault`
+/// filter picking two of three runs one ranking per vault and merges them; then the
+/// twin's `sync` again when `sync` holds. Their lines rank below and above
+/// `person/alex`'s, so the merge's order is not the vaults' order.
+#[unconfined]
+#[partial]
+fn widen(f: &mut Fixture, sync: bool) {
+    f.extend_main(&ORCHARD);
+    let org = f.dir.join("vaults/org/decisions");
+    std::fs::create_dir_all(&org).unwrap();
+    std::fs::write(
+        org.join("wide.md"),
+        "---\ntitle: Wide\ntype: decision\n---\n# Wide\n\n- [decision] A long line that names the ledger once, among many other words about a tool, a cache and a greeting, to rank low. #design\n- [fact] Ledger ledger add. #design\n",
+    )
+    .unwrap();
+    let agent = f.dir.join("vaults/agent/claude-code/notes");
+    std::fs::create_dir_all(&agent).unwrap();
+    std::fs::write(
+        agent.join("seen.md"),
+        "---\ntitle: Seen\ntype: note\n---\n# Seen\n\n- [fact] The add tool and a ledger, seen by an agent. #hunch\n- [fact] Twice calls add. #stated\n",
+    )
+    .unwrap();
+    if sync {
+        let report = exo_tools::sync::sync(&f.dir, &f.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+        assert!(report.repos[1].error.is_none());
+    }
+}
+
+/// The corpus's calls of every query in every scope, before `verbosity` and `limit`
+/// are varied.
+#[unconfined]
+#[partial]
+fn query_bases() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let queries = [
+        r#""query":"add""#,
+        r#""query":"twice""#,
+        r#""query":"add twice""#,
+        r#""query":"ledger""#,
+        r#""query":"ledger zebra""#,
+        // A word of one commit's message beside a word of two: the ranking turns on
+        // the words' idf.
+        r#""query":"start add""#,
+        r#""query":"tool twice calls""#,
+        r#""query":"pear plum""#,
+        r#""query":"pinned code""#,
+        r#""query":"nothing at all here""#,
+        r#""query":"a + b","mode":"literal""#,
+        r#""query":"Add","mode":"literal","case_sensitive":true"#,
+        r#""query":"fn\\s+\\w+","mode":"regex""#,
+        r#""query":"^-","mode":"regex""#,
+        r#""query":"(","mode":"regex""#,
+        r#""query":"hello","mode":"words""#,
+        r#""query":"tool""#,
+    ];
+    let scopes = [
+        "",
+        r#","scope":["code"]"#,
+        r#","scope":["notes"]"#,
+        r#","scope":["commits"]"#,
+        r#","scope":["diffs"]"#,
+        r#","scope":["diffs","commits","notes","code"]"#,
+    ];
+    for query in queries.iter() {
+        for scope in scopes.iter() {
+            out.push(format!("{{{query}{scope}}}"));
+        }
+    }
+    out
+}
+
+/// The queries the corpus's filters are tried with, two a test.
+const FILTERED: [[&str; 2]; 2] = [
+    ["\"query\":\"add\"", "\"query\":\"ledger\""],
+    ["\"query\":\"cache add tool greet pinned\"", "\"query\":\"a\",\"mode\":\"literal\""],
+];
+
+/// The corpus's calls of `queries` under every filter, before `verbosity` and `limit`
+/// are varied.
+#[unconfined]
+#[partial]
+fn filter_bases(f: &Fixture, queries: &[&str]) -> Vec<String> {
+    let first = f.first.to_hex();
+    let main = f.main.to_hex();
+    let feature = f.feature.to_hex();
+    let mut out: Vec<String> = Vec::new();
+    let all = r#""scope":["code","notes","commits","diffs"]"#;
+    let filters = [
+        String::from(r#""path":"src/*""#),
+        String::from(r#""path":"tools/**""#),
+        String::from(r#""lang":["rust"]"#),
+        String::from(r#""lang":["python"]"#),
+        String::from(r#""kind":["function"]"#),
+        String::from(r#""kind":["fact"]"#),
+        String::from(r#""author":{"person":"alex"}"#),
+        String::from(r#""author":{"person":"Blake Example"}"#),
+        String::from(r#""author":{"kind":"human"}"#),
+        String::from(r#""author":{"kind":"ai"}"#),
+        String::from(r#""author":{"id":"709757d4"}"#),
+        String::from(r#""author":{"agent":"claude-code"}"#),
+        String::from(r#""since":"2023-11-14""#),
+        String::from(r#""since":"2023-11-14T22:14:30Z""#),
+        String::from(r#""until":"2023-11-14T22:15:00Z""#),
+        String::from(r#""since":"2026-12-03""#),
+        String::from(r#""until":"main""#),
+        String::from(r#""until":"feature""#),
+        format!(r#""since":"{}""#, &first[..7]),
+        format!(r#""until":"{feature}""#),
+        String::from(r#""since":"nope""#),
+        format!(r#""as_of":"{first}""#),
+        format!(r#""as_of":"{}""#, &main[..9]),
+        String::from(r#""as_of":"feature""#),
+        String::from(r#""as_of":"2023-11-14T22:14:30Z""#),
+        String::from(r#""as_of":"2020-01-01""#),
+        String::from(r#""ref":"feature""#),
+        String::from(r#""ref":"refs/heads/main""#),
+        String::from(r#""ref":"nope""#),
+        format!(r#""repo":["{TINY}"]"#),
+        format!(r#""repo":["{ABSENT}"]"#),
+        String::from(r#""repo":["example.test/*"]"#),
+        String::from(r#""repo":["example.test/acme/unknown"]"#),
+        String::from(r#""vault":["person/alex"]"#),
+        String::from(r#""vault":["person/*"]"#),
+        String::from(r#""vault":["team/*"]"#),
+        String::from(r#""vault":["org","person/*"]"#),
+        String::from(r#""vault":["agent/*","org"]"#),
+        String::from(r#""vault":["agent/claude-code","org","person/alex"]"#),
+        String::from(r#""group_by":"repo""#),
+        String::from(r#""group_by":"path""#),
+        String::from(r#""group_by":"lang""#),
+        String::from(r#""group_by":"kind""#),
+        String::from(r#""group_by":"author""#),
+        String::from(r#""path":"src/*","group_by":"path""#),
+    ];
+    for query in queries.iter() {
+        for filter in filters.iter() {
+            out.push(format!("{{{query},{all},{filter}}}"));
+            out.push(format!("{{{query},{filter}}}"));
+        }
+    }
+    out
+}
+
+/// One side's answer or error, as text.
+#[unconfined]
+#[partial]
+fn twin_text(outcome: &Option<Result<Value, exo_mcp::ToolError>>) -> String {
+    match outcome {
+        Some(Ok(value)) => exo_json::to_string(value),
+        Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+        None => "none".to_string(),
+    }
+}
+
+/// The cursor of an answer, when it has one.
+#[unconfined]
+#[partial]
+fn cursor_of(text: &str) -> Option<String> {
+    let value = match exo_json::parse(text) {
+        Ok(value) => value,
+        Err(_) => return None,
+    };
+    match value.get("cursor") {
+        Some(Value::String(cursor)) => Some(cursor.clone()),
+        _ => None,
+    }
+}
+
+/// Each call as given, with `verbosity` `detailed` and with `limit` 2.
+#[unconfined]
+#[partial]
+fn variants(bases: &[String]) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for base in bases.iter() {
+        texts.push(base.clone());
+        let trimmed = &base[..base.len() - 1];
+        texts.push(format!("{trimmed},\"verbosity\":\"detailed\"}}"));
+        texts.push(format!("{trimmed},\"limit\":2}}"));
+    }
+    texts
+}
+
+/// Calls on one root with one caller: each call validated as the seam does, then run
+/// on both sides, then its cursor followed.
+#[unconfined]
+#[partial]
+fn run_calls(f: &Fixture, chain: Option<&str>, texts: &[String], file: &str, report: &mut String) -> usize {
+    let catalog = exo_mcp::Catalog::contract().unwrap();
+    let mut state = crate::tools::State::new();
+    let mut twin = exo_tools::Tools::new();
+    let twin_caller = match chain {
+        Some(chain) => Some(exo_access::Caller::local(exo_access::Chain::parse(chain).unwrap())),
+        None => None,
+    };
+    let native_caller = match chain {
+        Some(chain) => Some(exo_access_rt::Caller::local(exo_access_rt::Chain::parse(chain).ok().unwrap())),
+        None => None,
+    };
+    let mut compared = 0usize;
+    for (done, text) in texts.iter().enumerate() {
+        // `same` keeps the report on a difference; this keeps it now and then for a
+        // test that ends otherwise. (Each write is of the whole report.)
+        if done % 200 == 199 {
+            keep(file, report);
+        }
+        let mut args = match exo_json::parse(text) {
+            Ok(Value::Object(map)) => map,
+            _ => panic!("not an object: {text}"),
+        };
+        for page in 0..4 {
+            let validated = match catalog.validate_arguments("search", &Value::Object(args.clone())) {
+                Ok(Value::Object(map)) => map,
+                _ => break,
+            };
+            if exo_mcp::rules::check("search", &args).is_err() {
+                break;
+            }
+            let native = {
+                let given = crate::tools::Given {
+                    root_dir: &f.dir,
+                    config: &f.rt_config,
+                    twin_config: &f.config,
+                    caller: native_caller.as_ref(),
+                    twin_caller: twin_caller.as_ref(),
+                    client: None,
+                    role: "reader",
+                };
+                let rt_args = rt_map(&validated);
+                let rt_given = rt_map(&args);
+                let call = crate::tools::Call { tool: "search", args: &rt_args, given: &rt_given };
+                match crate::tools::run(&mut state, given, &call) {
+                    Some(Ok(value)) => Some(Ok(twin_value(&value))),
+                    Some(Err(e)) => Some(Err(twin_error(&e))),
+                    None => None,
+                }
+            };
+            let theirs = twin.run("search", &validated, &args, twin_caller.as_ref(), None, &f.dir, &f.config);
+            let a = twin_text(&native);
+            let b = twin_text(&theirs);
+            same(report, file, &format!("{text} page {page}"), &a, &b);
+            compared += 1;
+            match cursor_of(&b) {
+                Some(cursor) => {
+                    args.insert("cursor", Value::String(cursor));
+                }
+                None => break,
+            }
+        }
+    }
+    keep(file, report);
+    compared
+}
+
+// The corpus is split over the tests below, because each test is a process with a
+// minute to run, also on a busy machine.
+
+/// Every query in every scope on a synced root.
+#[unconfined]
+#[partial]
+#[test]
+fn search_answers_as_the_twin_on_a_synced_root() {
+    let mut f = fixture("search-synced", true);
+    widen(&mut f, true);
+    let mut report = String::new();
+    let n = run_calls(&f, Some("person:alex"), &variants(&query_bases()), "search-synced.txt", &mut report);
+    // Hits of every scope were compared, not only refusals.
+    // (A hit prints its score after its scope; a `skipped` entry does not.)
+    for scope in ["code", "notes", "commits", "diffs"] {
+        let hit = format!("\"scope\":\"{scope}\",\"score\":");
+        assert!(report.contains(&hit), "no hit of {scope}");
+    }
+    assert!(report.contains("\"match\":\"partial\""));
+    // Both commits of `ORCHARD` that hold `pear` and `plum` were ranked.
+    let mut ranked = false;
+    for line in report.lines() {
+        if line.starts_with("same {\"query\":\"pear plum\",\"scope\":[\"commits\"]} page 0: {")
+            && line.matches("\"scope\":\"commits\"").count() == 2
+        {
+            ranked = true;
+        }
+    }
+    assert!(ranked, "pear plum did not rank two commits");
+    assert!(n > 300);
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// The queries `FILTERED[part]` under every filter on a synced root, and the report.
+/// Each half has to compare groups.
+#[unconfined]
+#[partial]
+fn filters_on_a_synced_root(part: usize) -> String {
+    let mut f = fixture(&format!("search-filters-{part}"), true);
+    widen(&mut f, true);
+    let mut report = String::new();
+    let texts = variants(&filter_bases(&f, &FILTERED[part]));
+    let n = run_calls(&f, Some("person:alex"), &texts, &format!("search-filters-{part}.txt"), &mut report);
+    assert!(report.contains("\"groups\":[{"));
+    assert!(n > 500);
+    let _ = std::fs::remove_dir_all(&f.dir);
+    report
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn filtered_searches_answer_as_the_twin_on_a_synced_root_1() {
+    let report = filters_on_a_synced_root(0);
+    // A merge of two vaults' rankings was compared in which a later vault's line comes
+    // first (`ledger` over `org` and `person/*`; no query of the other half has one).
+    let mut merged = false;
+    for line in report.lines() {
+        if !line.contains("\"vault\":[\"org\",\"person/*\"]") {
+            continue;
+        }
+        let person = line.find("\"vault\":\"person/alex\"},\"scope\":\"notes\"");
+        let org = line.find("\"vault\":\"org\"},\"scope\":\"notes\"");
+        if let (Some(person), Some(org)) = (person, org) {
+            if person < org {
+                merged = true;
+            }
+        }
+    }
+    assert!(merged, "no merge put person/alex before org");
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn filtered_searches_answer_as_the_twin_on_a_synced_root_2() {
+    let _ = filters_on_a_synced_root(1);
+}
+
+/// The whole corpus on one root with one caller.
+#[unconfined]
+#[partial]
+fn whole_corpus(f: &Fixture, chain: Option<&str>, file: &str, report: &mut String) {
+    let mut bases = query_bases();
+    for queries in FILTERED.iter() {
+        bases.append(&mut filter_bases(f, queries));
+    }
+    run_calls(f, chain, &variants(&bases), file, report);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn search_answers_as_the_twin_without_an_index() {
+    let mut f = fixture("search-unsynced", false);
+    widen(&mut f, false);
+    let mut report = String::new();
+    whole_corpus(&f, Some("person:alex"), "search-unsynced.txt", &mut report);
+    assert!(report.contains("not_indexed"));
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn search_answers_as_the_twin_without_a_caller() {
+    let f = fixture("search-nobody", true);
+    let mut report = String::new();
+    whole_corpus(&f, None, "search-nobody.txt", &mut report);
+    assert!(report.contains("\"scope\":\"code\",\"score\":"), "no hit of code");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}
+
+/// A root past search's caps: 20,005 commits on `main` that each change `src/lib.rs`
+/// (past the 20,000 messages a commit scan reads and the 5,000 changes a diff scan
+/// examines) and 101 notes of 1,000 lines holding `zz` (past the gate's 100,000
+/// ranked lines). Every `partial` path of the answer: a scan cut with its
+/// `stopped_at`, the notes' `{}`, a cut scan that found nothing (so no
+/// `not_indexed`), and the words fallback over notes that stops.
+#[unconfined]
+#[partial]
+#[test]
+fn search_answers_as_the_twin_past_its_caps() {
+    let mut f = fixture("search-caps", false);
+    f.extend_main_changing(20_005, "zz");
+    let bulk = f.dir.join("vaults/person/alex/bulk");
+    std::fs::create_dir_all(&bulk).unwrap();
+    for n in 0..101 {
+        let mut text = format!("---\ntitle: Bulk {n}\ntype: note\n---\n# Bulk {n}\n\n");
+        for i in 0..1000 {
+            text.push_str(&format!("- [fact] zz {n} {i}.\n"));
+        }
+        std::fs::write(bulk.join(format!("b{n}.md")), text).unwrap();
+    }
+    let sync = exo_tools::sync::sync(&f.dir, &f.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+    assert!(sync.repos[1].error.is_none());
+    let bases = [
+        r#"{"query":"zz","scope":["commits"]}"#,
+        r#"{"query":"zz","mode":"regex","scope":["commits"]}"#,
+        r#"{"query":"qqq","mode":"regex","scope":["commits"]}"#,
+        r#"{"query":"twice","scope":["diffs"]}"#,
+        r#"{"query":"zz","scope":["notes"]}"#,
+        r#"{"query":"zz nope","scope":["notes"]}"#,
+        r#"{"query":"zz"}"#,
+        r#"{"query":"zz","scope":["notes","commits"],"group_by":"kind"}"#,
+    ];
+    let mut texts: Vec<String> = Vec::new();
+    for base in bases.iter() {
+        texts.push(base.to_string());
+        let trimmed = &base[..base.len() - 1];
+        texts.push(format!("{trimmed},\"limit\":2}}"));
+    }
+    let mut report = String::new();
+    let file = "search-caps.txt";
+    run_calls(&f, Some("person:alex"), &texts, file, &mut report);
+    keep(file, &report);
+    assert!(report.contains("\"stopped_at\":\""), "no scan was cut");
+    assert!(report.contains("\"partial\":[{}]"), "the notes did not stop");
+    assert!(report.contains("\"match\":\"partial\""), "no words fallback");
+    let _ = std::fs::remove_dir_all(&f.dir);
+}

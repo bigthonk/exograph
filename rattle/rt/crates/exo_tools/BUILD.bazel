@@ -56,7 +56,8 @@ rattle_library(
         "//rt/crates/exo_syntax:exo_syntax_rt",
         "//rt/crates/exo_text:exo_text_rt",
         "//rt/crates/exo_trust:exo_trust_rt",
-        # ... and the tools themselves, which are still Rust-dialect: exo_tools, the
+        # ... and what is still Rust-dialect, the tools not ported yet (all but
+        # `search`) and `sync`: exo_tools, the
         # dialect exo_cli whose copy of the seam it implements, exo_config and
         # exo_access for the config it runs on, exo_json and exo_mcp for the values
         # and errors src/twin.rt converts, and exo_write for the read set and the
