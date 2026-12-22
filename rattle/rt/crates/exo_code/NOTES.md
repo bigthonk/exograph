@@ -29,7 +29,9 @@ moved to plain Rattle on `exo_syntax_rt`'s route helpers (`grpc_method`,
 `route_is_specific`, `routes_match`), and is total, as are the facts it reads
 (`RepoFacts::from_inputs`, `package_key`, `is_proto_path` and `segments` in
 `xedge.rt`). `from_inputs` stores each client URL's `normalized_route` next to the
-literal, so `derive` reads it as a fact.
+literal, so `derive` reads it as a fact. If the crate is split, `xedge.rt` and `xlink.rt`
+with `specs/Xlink.antt` and `specs/Keys.antt` are the clean cut: they read only
+`Inputs`, `exo_graph_rt`'s rows and `exo_syntax_rt`'s route helpers, and nothing else in the crate uses them.
 
 Audit of `src/` without `tests.rt` and `differential.rt` (the audit used for issue #10):
 
@@ -320,6 +322,11 @@ The pipeline:
     rank, so it holds of the names when the caller's repositories have distinct names.
     Neither is proved; two repositories of one name can give an edge with `src` equal to
     `dst`, as in the twin.
+  - That the insertion sorts sort: no lemma says that `specs.repo_ranks` or
+    `specs.sorted_by []` is an ordered permutation of its input. The contracts say that
+    the code computes these insertion walks, not that a walk's result is in order.
+  - No named test has two repositories of one name; the generated edge rounds can draw
+    one name twice, but do not assert that they do.
   - The spec mirrors branches that cannot run, so that it says what the code does. The
     method and service names are cut at an ASCII `/`, so `String::from_utf8` never fails
     (`is_utf8`); the `/` that `slash_at` finds is never past the end (`ltb`); a literal
