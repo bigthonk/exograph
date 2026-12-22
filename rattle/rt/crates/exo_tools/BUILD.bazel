@@ -40,9 +40,10 @@ rattle_library(
         # the indexes a synced root holds (exo_code_rt's facts, exo_graph_rt's call
         # graph, exo_history_rt's history, exo_text_rt's trigrams, exo_notes_rt's
         # vault index, bound by exo_notes_gate_rt), exo_search_rt's queries over them,
-        # exo_syntax_rt for symbol spans, exo_diff_rt and exo_regex_rt for read's
-        # diffs and search's patterns, and exo_smart_rt, exo_fetch_rt and
-        # exo_trust_rt for what status says of a repo's remote.
+        # exo_syntax_rt for symbol spans, and exo_diff_rt and exo_regex_rt for read's
+        # diffs and search's patterns. `sync` and the indexer (src/indexing/) write
+        # those indexes, and clone, fetch and ask remotes with exo_smart_rt,
+        # exo_fetch_rt and exo_trust_rt.
         "//rt/crates/exo_code:exo_code_rt",
         "//rt/crates/exo_diff:exo_diff_rt",
         "//rt/crates/exo_fetch:exo_fetch_rt",
@@ -57,13 +58,11 @@ rattle_library(
         "//rt/crates/exo_text:exo_text_rt",
         "//rt/crates/exo_trust:exo_trust_rt",
         # ... and what is still Rust-dialect, the tools not ported yet (all but
-        # `search`) and `sync`: exo_tools, the
-        # dialect exo_cli whose copy of the seam it implements, exo_config and
-        # exo_access for the config it runs on, exo_json and exo_mcp for the values
-        # and errors src/twin.rt converts, and exo_write for the read set and the
-        # write-log state the twin's tools take (src/tools.rt).
+        # `search`): exo_tools, exo_config and exo_access for the config it runs on,
+        # exo_json and exo_mcp for the values and errors src/twin.rt converts, and
+        # exo_write for the read set and the write-log state the twin's tools take
+        # (src/tools.rt).
         "//rust/crates/exo_access",
-        "//rust/crates/exo_cli",
         "//rust/crates/exo_config",
         "//rust/crates/exo_json",
         "//rust/crates/exo_mcp",
@@ -71,15 +70,18 @@ rattle_library(
         "//rust/crates/exo_write",
     ],
     # Crates only the tests name, beside the dialect deps above: the tests
-    # (src/tests.rt, src/differential.rt, src/shared/tests.rt) also use exo_git,
-    # exo_history, exo_notes, exo_search and exo_text.
+    # (src/tests.rt, src/differential.rt, src/shared/tests.rt, src/indexing/tests.rt)
+    # also use exo_cli, exo_git, exo_history, exo_notes, exo_search, exo_smart and
+    # exo_text.
     # The twins they compare with (exo_tools, exo_mcp's validation, exo_cli's answer
     # cut, exo_config, exo_json values and exo_mcp errors) are deps already.
     test_deps = [
+        "//rust/crates/exo_cli",
         "//rust/crates/exo_git",
         "//rust/crates/exo_history",
         "//rust/crates/exo_notes",
         "//rust/crates/exo_search",
+        "//rust/crates/exo_smart",
         "//rust/crates/exo_text",
     ],
     visibility = ["//visibility:public"],
@@ -90,4 +92,6 @@ rattle_test(
     name = "exo_tools_rt_test",
     size = "large",
     crate = ":exo_tools_rt",
+    # The clone and fetch test opens a loopback socket (Rattle tags its own such tests so).
+    tags = ["needs_loopback"],
 )

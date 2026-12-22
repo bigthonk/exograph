@@ -1200,10 +1200,10 @@ fn the_source_answers_through_the_native_seam_as_the_twin() {
     assert!(compared > 100, "{compared}");
 }
 
-/// A session, a `sync` or a server whose `exograph.toml` changed between the native
-/// read and the shell's own read does not run on either: every call is `internal`
-/// with why and `sync` fails with it. The set is still the twin's: the indexer while
-/// a server runs, else a reader.
+/// A session whose `exograph.toml` changed between the native read and the shell's own
+/// read does not run on either: every call is `internal` with why. Its role is still
+/// the indexer while a server runs, else a reader. `sync` and the server are native
+/// and run on the config they are handed.
 #[unconfined]
 #[partial]
 #[test]
@@ -1247,11 +1247,8 @@ fn a_config_that_changed_while_opening_is_not_used() {
     }
     assert_eq!(exo_cli_rt::ToolSet::role(&set), "reader");
     match exo_cli_rt::ToolSource::sync(&source, &dir, &native_config, false, None) {
-        Some(Err(e)) => {
-            assert_eq!(e.code, "internal");
-            assert_eq!(e.message, format!("config: {}", crate::source::CONFIG_CHANGED));
-        }
-        _ => panic!("sync ran on a changed config"),
+        Some(Ok(_)) => {}
+        _ => panic!("sync did not run on the config it was handed"),
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

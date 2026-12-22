@@ -2,87 +2,86 @@
 
 //! The eight tools behind `exo_cli_rt`'s seam: the IO shell of this crate.
 //!
-//! The tools not ported yet (all but `search`) and `sync` are still
-//! `//rust/crates/exo_tools`, a Rust-dialect crate written against the dialect
-//! `exo_cli`'s copy of the seam.
-//! [`Source`] and [`Set`] put them behind `exo_cli_rt`'s seam ([`exo_cli_rt::ToolSource`],
-//! [`exo_cli_rt::ToolSet`]), which is written in the native types, so that a program
-//! (`exograph_rt`) plugs the tools in without naming a dialect crate.
+//! [`Source`] and [`Set`] put the tools and the index layer behind `exo_cli_rt`'s seam
+//! ([`exo_cli_rt::ToolSource`], [`exo_cli_rt::ToolSet`]), as the twin's `Source` and
+//! `Tools` stand behind the dialect `exo_cli`'s, so that a program (`exograph_rt`) plugs
+//! the tools in without naming a dialect crate.
+//!
+//! `sync`, the indexer thread of a server and the role a session has are native
+//! ([`crate::indexing`]), and run on the config they are handed.
 //!
 //! A call comes in native values and goes to the native dispatch ([`crate::tools::run`]):
 //! the tool's module, the sort and cut, and the session's read set. A tool module that
 //! is not ported yet hands the call to the twin's module of the same name, in the
 //! twin's values ([`crate::tools::delegate`], [`crate::twin`]). The client is its
-//! harness string, as the dialect seam gives it. The role is the twin's: its set, as
-//! its source opens it, knows whether the running server holds the indexer lease.
+//! harness string, as the dialect seam gives it.
 //!
-//! The one thing that does not convert is the config: `exo_config`'s `Config` can only
-//! be made by parsing. So the shell reads `exograph.toml` again with `exo_config` when
-//! a session opens, when `sync` runs and when a server starts, and checks that it says
-//! what the native config it was handed says ([`same_config`]). A file that changed in
-//! between (or cannot be read now) is not used: the session answers every call
-//! `internal` with why, `sync` fails, and the server serves without the indexer.
+//! The one thing that does not convert for those tools is the config: `exo_config`'s
+//! `Config` can only be made by parsing. So the shell reads `exograph.toml` again with
+//! `exo_config` when a session opens, and checks that it says what the native config it
+//! was handed says ([`same_config`]). A file that changed in between (or cannot be read
+//! now) is not used: the session answers every call `internal` with why.
 //!
-//! Everything here calls `exo_tools`, so it is `#[unconfined]` and `#[partial]`;
+//! Everything here does IO, so it is `#[unconfined]` and `#[partial]`;
 //! nothing is proved. The tests (`src/tests.rt`, `src/differential.rt`, and
 //! `exograph_rt`'s, which run the binary against the Rust twin) check that every call
 //! is answered as the twin answers it.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use exo_cli::ToolSource as _;
+use crate::indexing::background::{self, Background, SHUTDOWN_GRACE};
+use crate::indexing::sync::{SyncOptions, sync};
+use crate::shared::err::bare_message;
 use crate::tools;
-use crate::twin::{CALLER_NOT_PASSED, caller_from_rt, tool_error_to_rt, value_to_rt};
+use crate::twin::{CALLER_NOT_PASSED, caller_from_rt};
 
-/// The message of a session, a `sync` or a server whose `exograph.toml` no longer says
-/// what it said when the native config was read.
+/// The message of a session whose `exograph.toml` no longer says what it said when the
+/// native config was read.
 pub const CONFIG_CHANGED: &str = "exograph.toml changed while it was being opened; try again";
 
-/// `exo_tools::Source` behind `exo_cli_rt`'s seam: what `exograph_rt` runs with.
+/// The tools a program serves, and the background work of the server it runs: what
+/// `exograph_rt` runs with.
 pub struct Source {
-    inner: exo_tools::Source,
-    /// The config the last server started on ([`exo_cli_rt::ToolSource::start_serving`]),
-    /// so that a session whose own read of the config fails still opens the twin's
-    /// set, which knows the server's role.
-    serving: Mutex<Option<exo_config::Config>>,
+    /// The background work of the running server, if one runs.
+    running: Mutex<Option<Arc<Background>>>,
 }
 
 impl Source {
-    /// The tools as the Rust binary opens them: `exo_tools::Source::new()`.
+    /// The tools as the Rust binary opens them, with no server running.
     #[unconfined]
     #[partial]
     pub fn new() -> Source {
-        Source { inner: exo_tools::Source::new(), serving: Mutex::new(None) }
+        Source { running: Mutex::new(None) }
     }
 
-    /// The config the running server started on, if one did.
     #[unconfined]
     #[partial]
-    fn serving_config(&self) -> Option<exo_config::Config> {
-        match self.serving.lock() {
+    fn running(&self) -> Option<Arc<Background>> {
+        match self.running.lock() {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         }
     }
 
+    /// Sets the running server's background work, and returns the earlier one.
     #[unconfined]
     #[partial]
-    fn set_serving_config(&self, config: Option<exo_config::Config>) {
-        match self.serving.lock() {
-            Ok(mut guard) => *guard = config,
-            Err(poisoned) => *poisoned.into_inner() = config,
+    fn replace(&self, next: Option<Arc<Background>>) -> Option<Arc<Background>> {
+        match self.running.lock() {
+            Ok(mut guard) => std::mem::replace(&mut *guard, next),
+            Err(poisoned) => std::mem::replace(&mut *poisoned.into_inner(), next),
         }
     }
 }
 
 /// The tools of one session: the native dispatch's state, the config the twin's tools
-/// run on, or why there is none, and the twin's set as its source opens it, which is
-/// kept for its role.
+/// run on, or why there is none, and the background work of the server the session is
+/// of, which knows whether this process holds the indexer lease.
 pub struct Set {
     state: tools::State,
     config: Result<exo_config::Config, String>,
-    roles: exo_tools::Tools,
+    background: Option<Arc<Background>>,
 }
 
 impl Set {
@@ -91,6 +90,19 @@ impl Set {
     #[partial]
     pub fn read_set(&self) -> &exo_write_rt::types::ReadSet {
         &self.state.reads.read_set
+    }
+
+    /// `indexer` while this process holds the indexer lease, else `reader`, as the
+    /// twin's `Tools::role`.
+    #[unconfined]
+    #[partial]
+    fn role_now(&self) -> &'static str {
+        match &self.background {
+            Some(background) => {
+                if background.is_indexer() { "indexer" } else { "reader" }
+            }
+            None => "reader",
+        }
     }
 }
 
@@ -174,6 +186,7 @@ impl exo_cli_rt::ToolSet for Set {
         context: &exo_mcp_rt::CallContext<'_>,
         session: &exo_cli_rt::SessionInfo<'_>,
     ) -> Option<exo_mcp_rt::ToolResult> {
+        let role = self.role_now();
         let config = match &self.config {
             Ok(config) => config,
             Err(why) => return Some(Err(exo_mcp_rt::ToolError::new("internal", why))),
@@ -196,7 +209,7 @@ impl exo_cli_rt::ToolSet for Set {
             caller,
             twin_caller: twin_caller.as_ref(),
             client,
-            role: self.roles.role(),
+            role,
         };
         let call = tools::Call { tool: name, args, given: context.given };
         tools::run(&mut self.state, given, &call)
@@ -205,7 +218,7 @@ impl exo_cli_rt::ToolSet for Set {
     #[unconfined]
     #[partial]
     fn role(&self) -> &'static str {
-        self.roles.role()
+        self.role_now()
     }
 }
 
@@ -215,23 +228,17 @@ impl exo_cli_rt::ToolSource for Source {
     #[unconfined]
     #[partial]
     fn open(&self, root_dir: &Path, config: &exo_config_rt::Config) -> Set {
-        match twin_config(root_dir, config) {
-            Ok(twin) => Set { state: tools::State::new(), roles: self.inner.open(root_dir, &twin), config: Ok(twin) },
-            // `exo_tools` opens a session without reading the config (its `open` takes
-            // one and ignores it), so the role is still the twin's: that of a set of
-            // the running server, opened with the config that server started on, or,
-            // when no server runs, of a set of no server, which is what the twin's
-            // `open` gives then.
-            Err(e) => {
-                let roles = match self.serving_config() {
-                    Some(started) => self.inner.open(root_dir, &started),
-                    None => exo_tools::Tools::new(),
-                };
-                Set { state: tools::State::new(), roles, config: Err(e.to_string()) }
-            }
-        }
+        let twin = match twin_config(root_dir, config) {
+            Ok(twin) => Ok(twin),
+            Err(e) => Err(e.to_string()),
+        };
+        Set { state: tools::State::new(), background: self.running(), config: twin }
     }
 
+    /// Indexes the root (`repo` limits the run to one repository), cloning and fetching
+    /// mirrors first when `fetch` is asked for. A repository whose URL this build cannot
+    /// fetch from is indexed as it is, and its note follows the report. An error carries
+    /// the bare message the reference prints.
     #[unconfined]
     #[partial]
     fn sync(
@@ -241,34 +248,31 @@ impl exo_cli_rt::ToolSource for Source {
         fetch: bool,
         repo: Option<&str>,
     ) -> Option<Result<exo_cli_rt::SyncDone, exo_mcp_rt::ToolError>> {
-        let twin = match twin_config(root_dir, config) {
-            Ok(twin) => twin,
-            Err(e) => return Some(Err(exo_mcp_rt::ToolError::new(e.code(), &e.to_string()))),
-        };
-        match self.inner.sync(root_dir, &twin, fetch, repo) {
-            None => None,
-            Some(Err(e)) => Some(Err(tool_error_to_rt(&e))),
-            Some(Ok(done)) => Some(Ok(exo_cli_rt::SyncDone { report: value_to_rt(&done.report), notes: done.notes })),
+        let options = SyncOptions { repo: repo.map(String::from), fetch };
+        match sync(root_dir, config, &options) {
+            Ok(report) => Some(Ok(exo_cli_rt::SyncDone { report: report.to_json(), notes: report.notes() })),
+            Err(e) => Some(Err(exo_mcp_rt::ToolError::new(e.code.as_str(), bare_message(&e)))),
         }
     }
 
+    /// Takes the indexer lease when it is free and starts the indexer thread
+    /// ([`background::start`]).
     #[unconfined]
     #[partial]
     fn start_serving(&self, root_dir: &Path, config: &exo_config_rt::Config) {
-        match twin_config(root_dir, config) {
-            Ok(twin) => {
-                self.inner.start_serving(root_dir, &twin);
-                self.set_serving_config(Some(twin));
-            }
-            Err(e) => eprintln!("exograph: could not start the indexer: {e}"),
+        let started = background::start(root_dir, config);
+        if let Some(earlier) = self.replace(Some(started)) {
+            earlier.stop(SHUTDOWN_GRACE);
         }
     }
 
+    /// Stops the indexer thread, giving a running pass [`SHUTDOWN_GRACE`].
     #[unconfined]
     #[partial]
     fn stop_serving(&self) {
-        self.inner.stop_serving();
-        self.set_serving_config(None);
+        if let Some(running) = self.replace(None) {
+            running.stop(SHUTDOWN_GRACE);
+        }
     }
 }
 

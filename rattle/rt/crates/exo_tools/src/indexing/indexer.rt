@@ -1,0 +1,465 @@
+//! The background work of a server process: the reference's indexer thread
+//! (`src/mcp/server.rs`, `Indexer`), a port of the twin's `indexer.rs`.
+//!
+//! ```text
+//! serve
+//! └── the indexer thread (background.rt)
+//!     ├── with the lease:   sync everything once, then every tick
+//!     │   ├── [fetch] poll_seconds have passed     -> remote::poll, sync each
+//!     │   │                                           repository that is behind
+//!     │   ├── a failing repository is due again    -> sync it
+//!     │   └── the vault's files changed            -> sync_vault
+//!     └── without it:       try to take the lease, in case its holder went away
+//! ```
+//!
+//! A tick is `[fetch] poll_seconds`, at most [`VAULT_CHECK_SECONDS`]. One thread does
+//! everything in turn, where the reference syncs on a worker thread while it keeps
+//! checking the vault, and retries a failing repository on a thread of its own. Here a
+//! long pass delays the next vault check, which costs no answer: a session builds the
+//! notes index from the files whenever the stored one is not of the files as they are.
+//! A remote that stalls is given up after `exo_smart_rt`'s 30-second stall timeout.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use exo_config_rt::{AgentConfig, Config, RepoConfig};
+
+use crate::indexing::background::Background;
+use crate::indexing::files::Lease;
+use crate::indexing::remote::{Lister, holds, poll};
+use crate::indexing::report::RepoSync;
+use crate::indexing::sync::{sync_one, sync_vault};
+use crate::shared::err::{Result, internal};
+use crate::shared::store;
+
+/// How often the indexer looks at the vault's files, at most. A shorter
+/// `[fetch] poll_seconds` shortens it further.
+pub const VAULT_CHECK_SECONDS: u64 = 5;
+
+/// The longest a repository that keeps failing waits for its next try.
+pub const LONGEST_BACKOFF_SECONDS: u64 = 900;
+
+/// The seconds between two ticks: `poll_seconds`, at least 1 and at most
+/// [`VAULT_CHECK_SECONDS`].
+pub fn tick_seconds(poll_seconds: u64) -> u64 {
+    if poll_seconds < 1 {
+        1
+    } else if poll_seconds > VAULT_CHECK_SECONDS {
+        VAULT_CHECK_SECONDS
+    } else {
+        poll_seconds
+    }
+}
+
+/// How long a repository that has now failed `count + 1` times in a row waits for its
+/// next try: `poll_seconds` times 1, 2, 4, 8, ... up to [`LONGEST_BACKOFF_SECONDS`]
+/// (or `poll_seconds`, if that is longer).
+pub fn backoff_seconds(poll_seconds: u64, count: u32) -> u64 {
+    let poll = if poll_seconds < 1 { 1 } else { poll_seconds };
+    let longest = if poll > LONGEST_BACKOFF_SECONDS { poll } else { LONGEST_BACKOFF_SECONDS };
+    let times: u64 = match count {
+        0 => 1,
+        1 => 2,
+        2 => 4,
+        3 => 8,
+        4 => 16,
+        5 => 32,
+        6 => 64,
+        7 => 128,
+        8 => 256,
+        9 => 512,
+        _ => 1024,
+    };
+    let wait = poll.saturating_mul(times);
+    if wait > longest { longest } else { wait }
+}
+
+/// Writes one line to standard error, after `exograph: `. A line that cannot be
+/// written is dropped.
+#[unconfined]
+#[partial]
+pub fn log_stderr(line: &str) {
+    use std::io::Write as _;
+    let mut whole = String::from("exograph: ");
+    whole.push_str(line);
+    whole.push('\n');
+    let _ = std::io::stderr().write_all(whole.as_bytes());
+}
+
+/// A copy of a config for the indexer thread to own. `exo_config_rt`'s `Config` has no
+/// `Clone`, because its organisation has none; the organisation is built again from
+/// the same people and agents, as [`Config::write_config`] builds it.
+pub fn copy_config(config: &Config) -> Result<Config> {
+    let org = match config.write_config() {
+        Ok(write_config) => write_config.org,
+        Err(e) => return Err(internal(e.message().as_str())),
+    };
+    let mut agents = std::collections::BTreeMap::new();
+    for (name, agent) in config.agents.iter() {
+        agents.insert(
+            name.clone(),
+            AgentConfig {
+                kind: agent.kind,
+                owner: agent.owner.copy(),
+                teams: agent.teams.clone(),
+                ceiling: agent.ceiling,
+                model: agent.model.clone(),
+                harness: agent.harness.clone(),
+            },
+        );
+    }
+    Ok(Config {
+        principal: config.principal.clone(),
+        max_text_bytes: config.max_text_bytes,
+        poll_seconds: config.poll_seconds,
+        commit_seconds: config.commit_seconds,
+        repos: config.repos.clone(),
+        people: config.people.clone(),
+        agents,
+        legacy: config.legacy.clone(),
+        org,
+        document: config.document.clone(),
+    })
+}
+
+/// A repository whose last sync or remote check failed.
+#[derive(Drop, Clone)]
+struct Failing {
+    repo_id: String,
+    /// How often in a row.
+    count: u32,
+    /// When to try again.
+    retry_at: Instant,
+}
+
+/// The background work of one server process.
+pub struct Indexer<L: Lister> {
+    root_dir: PathBuf,
+    config: Config,
+    lease: Option<Lease>,
+    /// Asks the remotes, and clones and fetches mirrors when it is a
+    /// [`crate::indexing::sync::Fetcher`].
+    lister: L,
+    /// True once every repository and the vaults went through a first pass.
+    synced: bool,
+    last_poll: Option<Instant>,
+    /// In repository id order.
+    failing: Vec<Failing>,
+    /// Repositories whose note "indexed as it is on disk" was already logged.
+    noted: Vec<String>,
+}
+
+impl<L: Lister + Drop> Drop for Indexer<L> {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+impl<L: Lister> Indexer<L> {
+    #[unconfined]
+    #[partial]
+    pub fn new(root_dir: &Path, config: Config, lease: Option<Lease>, lister: L) -> Indexer<L> {
+        Indexer {
+            root_dir: root_dir.to_path_buf(),
+            config,
+            lease,
+            lister,
+            synced: false,
+            last_poll: None,
+            failing: Vec::new(),
+            noted: Vec::new(),
+        }
+    }
+
+    /// The pause between two ticks.
+    pub fn tick_length(&self) -> Duration {
+        Duration::from_secs(tick_seconds(self.config.poll_seconds))
+    }
+
+    #[unconfined]
+    #[partial]
+    fn poll_due(&self) -> bool {
+        let every = if self.config.poll_seconds < 1 { 1 } else { self.config.poll_seconds };
+        match &self.last_poll {
+            None => true,
+            Some(at) => at.elapsed() >= Duration::from_secs(every),
+        }
+    }
+
+    /// Gives the lease back, for a thread that ends.
+    #[unconfined]
+    #[partial]
+    pub fn give_up_lease(&mut self) {
+        self.lease = None;
+    }
+
+    /// One turn of the loop.
+    #[unconfined]
+    #[partial]
+    pub fn tick(&mut self, background: &Background) {
+        let lost = match &self.lease {
+            Some(lease) => !lease.still_held(),
+            None => false,
+        };
+        if lost {
+            // `index/` was deleted under this process, lock file included. Whoever
+            // locks the new file is the indexer now; this process asks like any other.
+            log_stderr("the lock file of the indexer lease is gone; giving the lease up and asking again");
+            self.lease = None;
+            background.set_indexer(false);
+            self.synced = false;
+            self.last_poll = None;
+        }
+        if self.lease.is_none() {
+            match Lease::try_acquire(&self.root_dir) {
+                Ok(Some(lease)) => {
+                    self.lease = Some(lease);
+                    background.set_indexer(true);
+                    log_stderr("took the indexer lease; this process indexes now");
+                }
+                Ok(None) => return,
+                Err(e) => {
+                    log_stderr(format!("could not ask for the indexer lease: {}", e.message).as_str());
+                    return;
+                }
+            }
+        }
+        if !self.synced {
+            // A first pass that failed is tried again at the pace of the poll, not at
+            // every tick: it fetches every repository.
+            if self.poll_due() {
+                self.first_sync(background);
+            }
+            // The vault does not wait for a first pass that keeps failing.
+            if !self.synced && !background.stopped() {
+                self.check_vault();
+            }
+            return;
+        }
+        if self.poll_due() {
+            self.poll_remotes(background);
+        }
+        self.retry(background);
+        self.check_vault();
+    }
+
+    #[unconfined]
+    #[partial]
+    fn first_sync(&mut self, background: &Background) {
+        self.last_poll = Some(Instant::now());
+        let mut ids: Vec<String> = Vec::with_capacity(self.config.repos.len());
+        for repo in self.config.repos.iter() {
+            ids.push(repo.id.clone());
+        }
+        if self.sync(ids.as_slice(), background) {
+            self.synced = true;
+            self.last_poll = Some(Instant::now());
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn poll_remotes(&mut self, background: &Background) {
+        self.last_poll = Some(Instant::now());
+        // A repository that failed is not asked here: it is tried again on its own
+        // schedule ([`Indexer::retry`]).
+        let mut skip: Vec<String> = Vec::with_capacity(self.failing.len());
+        for failing in self.failing.iter() {
+            skip.push(failing.repo_id.clone());
+        }
+        let polled = match &self.lease {
+            Some(lease) => poll(&self.root_dir, &self.config, lease, skip.as_slice(), &mut self.lister),
+            None => return,
+        };
+        for failed in polled.failed.iter() {
+            log_stderr(format!("could not ask the remote of {}: {}", failed.0, failed.1).as_str());
+            self.note_outcome(failed.0.as_str(), true);
+        }
+        if !polled.behind.is_empty() {
+            self.sync(polled.behind.as_slice(), background);
+        }
+    }
+
+    /// Syncs the first failing repository whose next try is due, if any.
+    #[unconfined]
+    #[partial]
+    fn retry(&mut self, background: &Background) {
+        if background.stopped() {
+            return;
+        }
+        let now = Instant::now();
+        let mut due: Option<String> = None;
+        for failing in self.failing.iter() {
+            if failing.retry_at <= now {
+                due = Some(failing.repo_id.clone());
+                break;
+            }
+        }
+        match due {
+            Some(id) => self.sync_repos(&[id], background),
+            None => {}
+        }
+    }
+
+    /// Syncs the repositories named, in config order, then the vaults. False when it
+    /// was stopped or the vaults could not be indexed.
+    #[unconfined]
+    #[partial]
+    fn sync(&mut self, ids: &[String], background: &Background) -> bool {
+        self.sync_repos(ids, background);
+        if background.stopped() {
+            return false;
+        }
+        match sync_vault(&self.root_dir, &self.config) {
+            Ok(_) => true,
+            Err(e) => {
+                log_stderr(format!("could not index the vault: {}", e.message).as_str());
+                false
+            }
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn sync_repos(&mut self, ids: &[String], background: &Background) {
+        let mut repos: Vec<RepoConfig> = Vec::new();
+        for repo in self.config.repos.iter() {
+            if holds(ids, repo.id.as_str()) {
+                repos.push(repo.clone());
+            }
+        }
+        for repo in repos.iter() {
+            if background.stopped() {
+                return;
+            }
+            let done = match &self.lease {
+                Some(lease) => sync_one(&self.root_dir, &self.config, lease, repo, self.lister.fetcher()),
+                None => return,
+            };
+            self.report(&done);
+            self.note_outcome(done.repo_id.as_str(), done.error.is_some());
+        }
+    }
+
+    /// Logs what a sync of one repository did, as the reference's `sync_one` does.
+    #[unconfined]
+    #[partial]
+    fn report(&mut self, done: &RepoSync) {
+        match &done.error {
+            Some(e) => {
+                log_stderr(format!("could not sync {}: {e}", done.repo_id).as_str());
+                return;
+            }
+            None => {}
+        }
+        match &done.unfetched {
+            Some(note) => {
+                if !holds(self.noted.as_slice(), done.repo_id.as_str()) {
+                    self.noted.push(done.repo_id.clone());
+                    log_stderr(note.as_str());
+                }
+            }
+            None => {}
+        }
+        let mut moved = 0usize;
+        for r in done.refs.iter() {
+            if r.moved() {
+                moved = moved.saturating_add(1);
+            }
+        }
+        if moved > 0 || done.cloned {
+            log_stderr(
+                format!("indexed {}: {moved} ref(s) moved, {} new file content(s)", done.repo_id, done.new_blobs)
+                    .as_str(),
+            );
+        }
+    }
+
+    /// Notes which repositories failed and which recovered. One that keeps failing is
+    /// tried less and less often ([`backoff_seconds`]).
+    #[unconfined]
+    #[partial]
+    fn note_outcome(&mut self, repo_id: &str, failed: bool) {
+        let mut kept: Vec<Failing> = Vec::with_capacity(self.failing.len().saturating_add(1));
+        let mut count = 0u32;
+        for failing in self.failing.iter() {
+            if failing.repo_id.as_str() == repo_id {
+                count = failing.count;
+            } else {
+                kept.push(failing.clone());
+            }
+        }
+        if failed {
+            let now = Instant::now();
+            let wait = backoff_seconds(self.config.poll_seconds, count);
+            let retry_at = match now.checked_add(Duration::from_secs(wait)) {
+                Some(at) => at,
+                None => now,
+            };
+            let entry = Failing { repo_id: String::from(repo_id), count: count.saturating_add(1), retry_at };
+            let mut at = kept.len();
+            for i in 0..kept.len() {
+                if kept[i].repo_id.as_str() > repo_id {
+                    at = i;
+                    break;
+                }
+            }
+            kept.insert(at, entry);
+        }
+        self.failing = kept;
+    }
+
+    /// Replaces what asks the remotes.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn set_lister(&mut self, lister: L)
+    where
+        L: Drop,
+    {
+        self.lister = lister;
+    }
+
+    /// Makes the next tick poll the remotes, whenever the last poll was.
+    #[cfg(test)]
+    #[unconfined]
+    #[partial]
+    pub(crate) fn poll_next_tick(&mut self) {
+        self.last_poll = None;
+    }
+
+    /// Repositories that failed lately and are not due for another try yet.
+    #[unconfined]
+    #[partial]
+    pub fn backing_off(&self) -> Vec<String> {
+        let now = Instant::now();
+        let mut out: Vec<String> = Vec::new();
+        for failing in self.failing.iter() {
+            if failing.retry_at > now {
+                out.push(failing.repo_id.clone());
+            }
+        }
+        out
+    }
+
+    /// Indexes the vaults when their files are not the ones the stored index was
+    /// built from.
+    #[unconfined]
+    #[partial]
+    fn check_vault(&mut self) {
+        let current = match std::fs::read_to_string(store::vault_stamp_path(&self.root_dir)) {
+            Ok(stamp) => {
+                stamp == crate::shared::notes::vault_stamp(&self.root_dir)
+                    && store::vault_index_path(&self.root_dir).is_file()
+            }
+            Err(_) => false,
+        };
+        if current {
+            return;
+        }
+        match sync_vault(&self.root_dir, &self.config) {
+            Ok(_) => {}
+            Err(e) => log_stderr(format!("could not index the vault: {}", e.message).as_str()),
+        }
+    }
+}

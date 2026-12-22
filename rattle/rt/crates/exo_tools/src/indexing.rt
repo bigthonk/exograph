@@ -1,0 +1,22 @@
+//! The index layer: what brings the index under a root in line with its mirrors and
+//! vaults, and keeps it so while a server runs. A port of the twin's `sync.rs`,
+//! `indexer.rs`, the write side of `store.rs` and that of `remote.rs`, over the native
+//! crates. What a session reads of the index is in [`crate::shared::store`] and
+//! [`crate::shared::notes`].
+//!
+//! - [`files`]: the files a sync writes, and the indexer lease.
+//! - [`report`]: what a sync did, and its JSON.
+//! - [`remote`]: what the remotes were last seen at, and asking them.
+//! - [`sync`]: one run over the repositories and the vaults.
+//! - [`indexer`]: the background work of a server, one tick at a time.
+//! - [`background`]: the thread that ticks it, and how a server stops it.
+
+pub mod background;
+pub mod files;
+pub mod indexer;
+pub mod remote;
+pub mod report;
+pub mod sync;
+
+#[cfg(test)]
+mod tests;

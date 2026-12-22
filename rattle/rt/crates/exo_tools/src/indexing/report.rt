@@ -1,0 +1,205 @@
+//! What a sync did: per repository, for the vaults, and as the JSON that
+//! `exograph sync` prints. All of it is total.
+
+use exo_git_rt::Oid;
+use exo_json_rt::{ObjectBuilder, Value};
+
+/// What happened to one tracked ref.
+#[derive(Drop, Clone)]
+pub struct RefSync {
+    pub ref_name: String,
+    /// The head the index described before; `None` the first time.
+    pub old_head: Option<Oid>,
+    pub new_head: Oid,
+    /// Files at the new head; 0 when the head did not move.
+    pub files: u64,
+}
+
+impl RefSync {
+    pub fn moved(&self) -> bool {
+        match &self.old_head {
+            Some(old) => *old != self.new_head,
+            None => true,
+        }
+    }
+}
+
+/// What happened to one repository.
+#[derive(Drop, Clone)]
+pub struct RepoSync {
+    pub repo_id: String,
+    pub refs: Vec<RefSync>,
+    /// Tracked refs, as the config writes them, that the mirror does not have.
+    pub missing_refs: Vec<String>,
+    /// The mirror was cloned in this run.
+    pub cloned: bool,
+    /// The mirror was fetched (or cloned) in this run.
+    pub fetched: bool,
+    /// Fetching was asked for, but this build cannot fetch from the repository's URL:
+    /// the note to print (not part of the report).
+    pub unfetched: Option<String>,
+    pub new_blobs: u64,
+    pub removed_blobs: u64,
+    /// Of the added contents, how many are not text, by reason.
+    pub skipped_binary: u64,
+    pub skipped_oversize: u64,
+    pub skipped_not_utf8: u64,
+    /// The failure that stopped this repository; the others were still synced.
+    pub error: Option<String>,
+}
+
+impl RepoSync {
+    /// A sync of `repo_id` that did nothing yet.
+    pub fn new(repo_id: &str) -> RepoSync {
+        RepoSync {
+            repo_id: String::from(repo_id),
+            refs: Vec::new(),
+            missing_refs: Vec::new(),
+            cloned: false,
+            fetched: false,
+            unfetched: None,
+            new_blobs: 0,
+            removed_blobs: 0,
+            skipped_binary: 0,
+            skipped_oversize: 0,
+            skipped_not_utf8: 0,
+            error: None,
+        }
+    }
+}
+
+/// What happened to the vaults.
+#[derive(Drop, Clone)]
+pub struct VaultSync {
+    pub notes: u64,
+    pub lines: u64,
+    pub defects: u64,
+    /// Anchors whose drift is not `none`, against the heads this run indexed.
+    pub drifted: u64,
+    pub skipped_oversize: u64,
+    pub skipped_unreadable: u64,
+    pub error: Option<String>,
+}
+
+impl VaultSync {
+    pub fn new() -> VaultSync {
+        VaultSync {
+            notes: 0,
+            lines: 0,
+            defects: 0,
+            drifted: 0,
+            skipped_oversize: 0,
+            skipped_unreadable: 0,
+            error: None,
+        }
+    }
+}
+
+#[derive(Drop, Clone)]
+pub struct SyncReport {
+    pub repos: Vec<RepoSync>,
+    pub vault: VaultSync,
+}
+
+fn optional(text: &Option<String>) -> Value {
+    match text {
+        Some(text) => Value::from(text.as_str()),
+        None => Value::Null,
+    }
+}
+
+fn ref_json(r: &RefSync) -> Value {
+    ObjectBuilder::new()
+        .field("ref", r.ref_name.as_str())
+        .field("old_head", match &r.old_head {
+            Some(oid) => Value::from(oid.to_hex()),
+            None => Value::Null,
+        })
+        .field("new_head", r.new_head.to_hex())
+        .field("moved", r.moved())
+        .field("files", r.files)
+        .build()
+}
+
+fn repo_json(repo: &RepoSync) -> Value {
+    let mut refs: Vec<Value> = Vec::with_capacity(repo.refs.len());
+    for r in repo.refs.iter() {
+        refs.push(ref_json(r));
+    }
+    let mut missing: Vec<Value> = Vec::with_capacity(repo.missing_refs.len());
+    for name in repo.missing_refs.iter() {
+        missing.push(Value::from(name.as_str()));
+    }
+    ObjectBuilder::new()
+        .field("repo", repo.repo_id.as_str())
+        .field("cloned", repo.cloned)
+        .field("fetched", repo.fetched)
+        .field("refs", Value::Array(refs))
+        .field("missing_refs", Value::Array(missing))
+        .field("new_blobs", repo.new_blobs)
+        .field("removed_blobs", repo.removed_blobs)
+        .field(
+            "skipped",
+            ObjectBuilder::new()
+                .field("binary", repo.skipped_binary)
+                .field("oversize", repo.skipped_oversize)
+                .field("not_utf8", repo.skipped_not_utf8)
+                .build(),
+        )
+        .field("error", optional(&repo.error))
+        .build()
+}
+
+impl SyncReport {
+    /// True when every repository and the vaults were indexed.
+    pub fn ok(&self) -> bool {
+        for repo in self.repos.iter() {
+            if repo.error.is_some() {
+                return false;
+            }
+        }
+        self.vault.error.is_none()
+    }
+
+    /// The notes to print after the report: one per repository that was indexed as it
+    /// is on disk although fetching was asked for.
+    pub fn notes(&self) -> Vec<String> {
+        let mut notes: Vec<String> = Vec::new();
+        for repo in self.repos.iter() {
+            match &repo.unfetched {
+                Some(note) => notes.push(note.clone()),
+                None => {}
+            }
+        }
+        notes
+    }
+
+    /// The report as the reference's `sync` prints it.
+    pub fn to_json(&self) -> Value {
+        let mut repos: Vec<Value> = Vec::with_capacity(self.repos.len());
+        for repo in self.repos.iter() {
+            repos.push(repo_json(repo));
+        }
+        let mut vault = ObjectBuilder::new()
+            .field("notes", self.vault.notes)
+            .field("lines", self.vault.lines)
+            .field("defects", self.vault.defects)
+            .field("drifted", self.vault.drifted)
+            .field(
+                "skipped",
+                ObjectBuilder::new()
+                    .field("oversize", self.vault.skipped_oversize)
+                    .field("unreadable", self.vault.skipped_unreadable)
+                    .build(),
+            );
+        match &self.vault.error {
+            Some(e) => vault = vault.field("error", e.as_str()),
+            None => {}
+        }
+        ObjectBuilder::new()
+            .field("ok", self.ok())
+            .field("repos", Value::Array(repos))
+            .field("vault", vault.build())
+            .build()
+    }
+}

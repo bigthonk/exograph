@@ -47,6 +47,7 @@ pub mod cursor;
 pub mod doc;
 pub mod error;
 pub mod fit;
+pub mod indexing;
 pub mod page;
 pub mod plan;
 pub mod readset;
