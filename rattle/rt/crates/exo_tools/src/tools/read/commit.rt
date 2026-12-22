@@ -1,0 +1,165 @@
+//! A commit's diff served as text, and the commit itself at `detailed`. The twin's
+//! `read_diff` and `commit_json` (`read.rs`).
+
+use exo_git_rt::Oid;
+use exo_history_rt::gitload::from_git;
+use exo_history_rt::query::{Commit, View};
+use exo_history_rt::repository::GitRepository;
+use exo_history_rt::when::format_rfc3339;
+use exo_json_rt::{Map, ObjectBuilder, Value};
+
+use super::code::Asked;
+use super::diff::{DIFF_TEXT_MAX_LINES, diff_text_limited};
+use super::lines::{cut_diff, joined};
+use crate::shared::err::{self, Result};
+use crate::shared::out;
+use crate::shared::store::RepoView;
+use crate::shared::support::tracked_ref_reaching;
+
+/// A commit as `read` describes it at `detailed`; `oid` is its id.
+pub fn commit_json(repo: &str, oid: &Oid, commit: &Commit) -> Value {
+    let mut out = ObjectBuilder::new()
+        .field("loc", out::commit_loc(repo, oid))
+        .field("time", format_rfc3339(commit.time))
+        .field("subject", commit.subject.as_str());
+    match &commit.author {
+        Some((name, email)) => {
+            out = out.field(
+                "author",
+                ObjectBuilder::new().field("name", name.as_str()).field("email", email.as_str()).build(),
+            );
+        }
+        None => {}
+    }
+    match &commit.parents {
+        Some(parents) => {
+            let mut list: Vec<Value> = Vec::with_capacity(parents.len());
+            for parent in parents.iter() {
+                list.push(Value::from(parent.to_hex()));
+            }
+            out = out.field("parents", Value::Array(list));
+        }
+        None => {}
+    }
+    match &commit.body {
+        Some(body) => out = out.field("body", body.as_str()),
+        None => {}
+    }
+    match &commit.files {
+        Some(files) => {
+            let mut list: Vec<Value> = Vec::with_capacity(files.len());
+            for file in files.iter() {
+                let mut item =
+                    ObjectBuilder::new().field("path", file.path.as_str()).field("status", file.status.letter());
+                match file.added {
+                    Some(added) => item = item.field("added", added),
+                    None => {}
+                }
+                match file.deleted {
+                    Some(deleted) => item = item.field("deleted", deleted),
+                    None => {}
+                }
+                list.push(item.build());
+            }
+            out = out.field("files", Value::Array(list));
+        }
+        None => {}
+    }
+    match &commit.symbols {
+        Some(symbols) => {
+            let mut list: Vec<Value> = Vec::with_capacity(symbols.len());
+            for touch in symbols.iter() {
+                list.push(
+                    ObjectBuilder::new()
+                        .field("path", touch.path.as_str())
+                        .field("symbol", touch.symbol.as_str())
+                        .field("touch", touch.touch.letter())
+                        .build(),
+                );
+            }
+            out = out.field("symbols", Value::Array(list));
+        }
+        None => {}
+    }
+    match &commit.contrib {
+        Some(contribs) => {
+            let mut list: Vec<Value> = Vec::with_capacity(contribs.len());
+            for c in contribs.iter() {
+                let mut item = ObjectBuilder::new().field("kind", c.kind.as_str());
+                match &c.name {
+                    Some(name) => item = item.field("name", name.as_str()),
+                    None => {}
+                }
+                match &c.tool {
+                    Some(tool) => item = item.field("tool", tool.as_str()),
+                    None => {}
+                }
+                match &c.model {
+                    Some(model) => item = item.field("model", model.as_str()),
+                    None => {}
+                }
+                list.push(item.field("signal", c.signal).field("tier", c.tier as u64).build());
+            }
+            out = out.field("contrib", Value::Array(list));
+        }
+        None => {}
+    }
+    if commit.cut {
+        out = out.field("cut", true);
+    }
+    out.build()
+}
+
+/// The unified diff of a commit against its first parent, or a span of it.
+#[unconfined]
+#[partial]
+pub fn read_diff(view: &mut RepoView, commit: Oid, path: Option<&str>, asked: Asked) -> Result<Map> {
+    let repo = view.repo_id.clone();
+    let repo = repo.as_str();
+    let max_text_bytes = view.max_text_bytes;
+    // The history of the tracked ref that reaches the commit describes it.
+    let head = match tracked_ref_reaching(view, 0, &commit)? {
+        Some(head) => head,
+        None => 0,
+    };
+    let parts = view.history_parts(head)?;
+    let wanted = from_git(&commit);
+    let mut source = GitRepository::new(parts.repo);
+    let (diff, capped) = match diff_text_limited(&mut source, &wanted, path, max_text_bytes, DIFF_TEXT_MAX_LINES) {
+        Ok(done) => done,
+        Err(e) => return Err(err::history(&e)),
+    };
+    let hex = commit.to_hex();
+    let what = match path {
+        Some(path) => joined(&["the diff of ", hex.as_str(), " in ", repo, " under ", path]),
+        None => joined(&["the diff of ", hex.as_str(), " in ", repo]),
+    };
+    let (body, truncated, next) = cut_diff(diff.as_str(), capped, asked.lines, asked.max_lines, what.as_str())?;
+    let mut answer = Map::new();
+    let _old = answer.insert("loc", out::commit_loc(repo, &commit));
+    let _old = answer.insert("text", body);
+    let _old = answer.insert("truncated", truncated);
+    match next {
+        Some(next) => {
+            let _old = answer.insert("next", out::lines(next));
+        }
+        None => {}
+    }
+    if asked.detailed {
+        let mut history = View {
+            index: parts.index,
+            lookup: parts.lookup,
+            symbols: parts.symbols,
+            repo: &mut source,
+            repo_id: parts.repo_id,
+            ref_name: parts.ref_name,
+        };
+        let mut described = match exo_history_rt::query::commit(&mut history, &wanted, true) {
+            Ok(described) => described,
+            Err(e) => return Err(err::history(&e)),
+        };
+        exo_history_rt::query::bound_detail(&mut described);
+        let _old = answer.insert("commit", commit_json(repo, &commit, &described));
+    }
+    Ok(answer)
+}

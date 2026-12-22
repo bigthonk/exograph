@@ -1,0 +1,1301 @@
+#![dialect(Rust)]
+
+//! The native `read` against the twin's, call by call: a corpus of calls through the
+//! native dispatch (`tools::run`) and through the twin's `Tools::run`, over a mirror
+//! written object by object here (binary, not-UTF-8, empty, oversize, moved-mode and
+//! type-changed files, a submodule, a merge, a commit no tracked ref reaches, commits
+//! fetched after the index was made) and a vault that cites it. Each answer or error
+//! must print alike; a cut answer is followed through its `next`.
+
+mod vault;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use exo_json::{Map, Value};
+
+use super::{code, diff, lines, run};
+use crate::tests::{rt_map, twin_error, twin_value};
+
+const REPO: &str = "example.test/acme/tiny";
+
+const CONFIG: &str = r#"schema       = 2
+organisation = "alex"
+
+[index]
+max_text_bytes = MAX_TEXT
+
+[[repo]]
+url = "https://example.test/acme/absent.git"
+id  = "example.test/acme/absent"
+
+[[repo]]
+url  = "https://example.test/acme/tiny.git"
+id   = "example.test/acme/tiny"
+refs = ["HEAD", "feature"]
+
+[people.alex]
+
+[people.blake]
+
+[agents.claude-code]
+kind  = "ai"
+owner = "person:alex"
+
+[agents.research-bot]
+kind  = "ai"
+owner = "person:alex"
+"#;
+
+const LIB_V1: &str = "/// Adds.\npub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n";
+const LIB_V2: &str = "/// Adds.\npub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\npub fn twice(a: i32) -> i32 {\n    add(a, a)\n}\n\npub struct One;\n\nimpl One {\n    pub fn run(&self) -> i32 {\n        twice(1)\n    }\n}\n\npub struct Two;\n\nimpl Two {\n    pub fn run(&self) -> i32 {\n        One.run()\n    }\n}\n";
+const TOOL_PY: &str = "def greet(name):\n    return 'hello ' + name\n\nclass Tool:\n    def greet(self):\n        return greet('x')\n";
+const FILE: u32 = 0o100644;
+const EXEC: u32 = 0o100755;
+const LINK: u32 = 0o120000;
+const MODULE: u32 = 0o160000;
+
+// ---------------------------------------------------------------------------
+// The mirror
+// ---------------------------------------------------------------------------
+
+#[unconfined]
+#[partial]
+fn adler32(bytes: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    // Sums of 5,552 bytes stay below 2^32.
+    for chunk in bytes.chunks(5552) {
+        for byte in chunk {
+            a += u32::from(*byte);
+            b += a;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    (b << 16) | a
+}
+
+/// A zlib stream of stored blocks: valid, and needs no compressor.
+#[unconfined]
+#[partial]
+fn zlib_stored(bytes: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let mut start = 0usize;
+    loop {
+        let end = if bytes.len() - start > 65535 { start + 65535 } else { bytes.len() };
+        let last = end == bytes.len();
+        out.push(if last { 1 } else { 0 });
+        let len = u16::try_from(end - start).unwrap();
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(&bytes[start..end]);
+        start = end;
+        if last {
+            break;
+        }
+    }
+    out.extend_from_slice(&adler32(bytes).to_be_bytes());
+    out
+}
+
+/// The files of a tree: path to mode and id.
+type Files = BTreeMap<String, (u32, exo_git::Oid)>;
+
+/// A bare repository being written.
+struct Mirror {
+    dir: PathBuf,
+    clock: i64,
+}
+
+impl Mirror {
+    #[unconfined]
+    #[partial]
+    fn create(dir: &Path) -> Mirror {
+        std::fs::create_dir_all(dir.join("objects")).unwrap();
+        std::fs::create_dir_all(dir.join("refs/heads")).unwrap();
+        std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(dir.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n").unwrap();
+        Mirror { dir: dir.to_path_buf(), clock: 1_700_000_000 }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn object(&self, kind: exo_git::Kind, body: &[u8]) -> exo_git::Oid {
+        let oid = exo_git::hash_object(kind, body);
+        let path = self.object_path(&oid);
+        if path.exists() {
+            return oid;
+        }
+        let mut data = format!("{} {}\0", kind.name(), body.len()).into_bytes();
+        data.extend_from_slice(body);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, zlib_stored(&data)).unwrap();
+        oid
+    }
+
+    #[unconfined]
+    #[partial]
+    fn object_path(&self, oid: &exo_git::Oid) -> PathBuf {
+        let hex = oid.to_hex();
+        self.dir.join("objects").join(&hex[..2]).join(&hex[2..])
+    }
+
+    #[unconfined]
+    #[partial]
+    fn put(&self, files: &mut Files, path: &str, mode: u32, bytes: &[u8]) {
+        let oid = self.object(exo_git::Kind::Blob, bytes);
+        files.insert(path.to_string(), (mode, oid));
+    }
+
+    /// The tree of `files`, whose paths all start with `prefix`.
+    #[unconfined]
+    #[partial]
+    fn tree(&self, files: &Files, prefix: &str) -> exo_git::Oid {
+        // Entries by git's order: a directory sorts as its name and a slash.
+        let mut entries: BTreeMap<String, (u32, exo_git::Oid)> = BTreeMap::new();
+        for (path, (mode, oid)) in files.iter() {
+            let rest = match path.strip_prefix(prefix) {
+                Some(rest) => rest,
+                None => continue,
+            };
+            match rest.split_once('/') {
+                Some((dir, _)) => {
+                    let key = format!("{dir}/");
+                    if !entries.contains_key(&key) {
+                        let sub = self.tree(files, &format!("{prefix}{key}"));
+                        entries.insert(key, (0o040000, sub));
+                    }
+                }
+                None => {
+                    entries.insert(rest.to_string(), (*mode, *oid));
+                }
+            }
+        }
+        let mut body = Vec::new();
+        for (name, (mode, oid)) in entries.iter() {
+            body.extend_from_slice(format!("{mode:o} {}", name.trim_end_matches('/')).as_bytes());
+            body.push(0);
+            body.extend_from_slice(oid.as_bytes());
+        }
+        self.object(exo_git::Kind::Tree, &body)
+    }
+
+    /// A commit of `files` on `parents`, a minute after the last one.
+    #[unconfined]
+    #[partial]
+    fn commit(&mut self, files: &Files, parents: &[exo_git::Oid], author: &str, message: &str) -> exo_git::Oid {
+        self.clock += 60;
+        let mut body = format!("tree {}\n", self.tree(files, "").to_hex());
+        for parent in parents {
+            body.push_str(&format!("parent {}\n", parent.to_hex()));
+        }
+        body.push_str(&format!(
+            "author {author} {} +0000\ncommitter {author} {} +0000\n\n{message}\n",
+            self.clock, self.clock
+        ));
+        self.object(exo_git::Kind::Commit, body.as_bytes())
+    }
+
+    #[unconfined]
+    #[partial]
+    fn set_ref(&self, name: &str, oid: &exo_git::Oid) {
+        let path = self.dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("{}\n", oid.to_hex())).unwrap();
+    }
+}
+
+/// A root and both crates' configs of it.
+struct Root {
+    dir: PathBuf,
+    config: exo_config::Config,
+    rt_config: exo_config_rt::Config,
+}
+
+/// An empty root with this `max_text_bytes`.
+#[unconfined]
+#[partial]
+fn root(what: &str, max_text_bytes: usize) -> (Root, Mirror) {
+    let dir = std::env::temp_dir().join(format!("exo_tools_rt-read-{}-{what}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("exograph.toml"), CONFIG.replace("MAX_TEXT", &max_text_bytes.to_string())).unwrap();
+    let mirror = Mirror::create(&dir.join("mirrors/example.test/acme/tiny.git"));
+    let config = exo_config::Config::load(&dir).unwrap();
+    let rt_config = exo_config_rt::Config::load(&dir).ok().unwrap();
+    (Root { dir, config, rt_config }, mirror)
+}
+
+impl Root {
+    #[unconfined]
+    #[partial]
+    fn sync(&self) {
+        let report = exo_tools::sync::sync(&self.dir, &self.config, &exo_tools::sync::SyncOptions::default()).unwrap();
+        assert!(report.repos[1].error.is_none());
+    }
+
+    #[unconfined]
+    #[partial]
+    fn write(&self, vault: &str, path: &str, bytes: &[u8]) {
+        let path = self.dir.join("vaults").join(vault).join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[unconfined]
+    #[partial]
+    fn remove(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Both sides of a call
+// ---------------------------------------------------------------------------
+
+/// Keeps a report where Bazel keeps a test's outputs: the harness prints only that a
+/// test panicked.
+#[unconfined]
+#[partial]
+fn keep(name: &str, report: &str) {
+    let dir = match std::env::var("TEST_UNDECLARED_OUTPUTS_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => std::env::temp_dir(),
+    };
+    let _ = std::fs::write(dir.join(name), report);
+}
+
+#[unconfined]
+#[partial]
+fn outcome_text(outcome: &Option<Result<Value, exo_mcp::ToolError>>) -> String {
+    match outcome {
+        Some(Ok(value)) => exo_json::to_string(value),
+        Some(Err(e)) => format!("error {}", exo_json::to_string(&e.to_json())),
+        None => "none".to_string(),
+    }
+}
+
+/// One session on each side, and what they answered so far.
+struct Sessions<'a> {
+    root: &'a Root,
+    native: crate::tools::State,
+    twin: exo_tools::Tools,
+    native_caller: Option<exo_access_rt::Caller>,
+    twin_caller: Option<exo_access::Caller>,
+    catalog: exo_mcp::Catalog,
+    file: String,
+    report: String,
+    /// The answers and errors alone, without the calls.
+    answers: String,
+}
+
+impl Drop for Sessions<'_> {
+    #[unconfined]
+    #[partial]
+    fn drop(&mut self);
+}
+
+#[unconfined]
+#[partial]
+fn sessions<'a>(root: &'a Root, chain: Option<&str>, file: &str) -> Sessions<'a> {
+    let (native_caller, twin_caller) = match chain {
+        Some(chain) => (
+            Some(exo_access_rt::Caller::local(exo_access_rt::Chain::parse(chain).ok().unwrap())),
+            Some(exo_access::Caller::local(exo_access::Chain::parse(chain).unwrap())),
+        ),
+        None => (None, None),
+    };
+    Sessions {
+        root,
+        native: crate::tools::State::new(),
+        twin: exo_tools::Tools::new(),
+        native_caller,
+        twin_caller,
+        catalog: exo_mcp::Catalog::contract().unwrap(),
+        file: file.to_string(),
+        report: String::new(),
+        answers: String::new(),
+    }
+}
+
+impl Sessions<'_> {
+    /// One call on both sides, not validated first when `raw` holds; the outcome, which
+    /// is the same on both.
+    #[unconfined]
+    #[partial]
+    fn both(&mut self, text: &str, raw: bool) -> Option<String> {
+        let args = match exo_json::parse(text) {
+            Ok(Value::Object(map)) => map,
+            _ => panic!("not an object: {text}"),
+        };
+        let validated = if raw {
+            args.clone()
+        } else {
+            let validated = match self.catalog.validate_arguments("read", &Value::Object(args.clone())) {
+                Ok(Value::Object(map)) => map,
+                _ => return None,
+            };
+            if exo_mcp::rules::check("read", &args).is_err() {
+                return None;
+            }
+            validated
+        };
+        let native = {
+            let given = crate::tools::Given {
+                root_dir: &self.root.dir,
+                config: &self.root.rt_config,
+                twin_config: &self.root.config,
+                caller: self.native_caller.as_ref(),
+                twin_caller: self.twin_caller.as_ref(),
+                client: None,
+                role: "reader",
+            };
+            let rt_args = rt_map(&validated);
+            let rt_given = rt_map(&args);
+            let call = crate::tools::Call { tool: "read", args: &rt_args, given: &rt_given };
+            match crate::tools::run(&mut self.native, given, &call) {
+                Some(Ok(value)) => Some(Ok(twin_value(&value))),
+                Some(Err(e)) => Some(Err(twin_error(&e))),
+                None => None,
+            }
+        };
+        let theirs = self.twin.run(
+            "read",
+            &validated,
+            &args,
+            self.twin_caller.as_ref(),
+            None,
+            &self.root.dir,
+            &self.root.config,
+        );
+        let a = outcome_text(&native);
+        let b = outcome_text(&theirs);
+        if a != b {
+            self.report.push_str(&format!("DIFFERENT {text}\n  native: {a}\n  twin:   {b}\n"));
+            self.keep();
+            panic!("different");
+        }
+        self.report.push_str(&format!("same {text}: {a}\n"));
+        self.answers.push_str(&a);
+        self.answers.push('\n');
+        Some(a)
+    }
+
+    /// The call, then the call again with `lines` set to the answer's `next`, a few
+    /// times.
+    #[unconfined]
+    #[partial]
+    fn follow(&mut self, text: &str) {
+        let mut text = text.to_string();
+        for _ in 0..4 {
+            let answer = match self.both(&text, false) {
+                Some(answer) => answer,
+                None => panic!("the call does not validate: {text}"),
+            };
+            let next = match exo_json::parse(&answer) {
+                Ok(value) => match value.get("next") {
+                    Some(next) => next.clone(),
+                    None => return,
+                },
+                Err(_) => return,
+            };
+            let mut args: Map = match exo_json::parse(&text) {
+                Ok(Value::Object(map)) => map,
+                _ => return,
+            };
+            args.insert("lines", next);
+            text = exo_json::to_string(&Value::Object(args));
+        }
+    }
+
+    /// Each call as given, detailed, cut and narrowed.
+    #[unconfined]
+    #[partial]
+    fn corpus(&mut self, bases: &[String]) {
+        let with = [
+            "",
+            r#","verbosity":"detailed""#,
+            r#","max_lines":1"#,
+            r#","max_lines":3,"verbosity":"detailed""#,
+            r#","lines":[2,3],"verbosity":"detailed""#,
+            r#","lines":[3,900],"max_lines":2"#,
+            r#","lines":[5,5]"#,
+            r#","lines":[90000,90001]"#,
+        ];
+        for base in bases.iter() {
+            let open = &base[..base.len() - 1];
+            for more in with {
+                self.follow(&format!("{open}{more}}}"));
+            }
+            self.keep();
+        }
+    }
+
+    #[unconfined]
+    #[partial]
+    fn keep(&self) {
+        keep(&self.file, &self.report);
+    }
+
+    /// Fails unless some answer or error held `wanted`.
+    #[unconfined]
+    #[partial]
+    fn saw(&self, wanted: &str) {
+        if !self.answers.contains(wanted) {
+            keep(&format!("{}.missing", self.file), wanted);
+            panic!("nothing held it");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The rich root
+// ---------------------------------------------------------------------------
+
+/// The commits of the rich root, by name.
+struct Ids {
+    first: String,
+    second: String,
+    third: String,
+    merge: String,
+    feature: String,
+    side: String,
+    late: String,
+}
+
+#[unconfined]
+#[partial]
+fn numbered(n: usize, changed: &[usize]) -> String {
+    let mut out = String::new();
+    for i in 1..=n {
+        if changed.contains(&i) {
+            out.push_str(&format!("changed {i}\n"));
+        } else {
+            out.push_str(&format!("line {i}\n"));
+        }
+    }
+    out
+}
+
+/// A root whose history holds every kind of change and file `read` tells apart, and
+/// whose notes cite it. With `sync`, indexed by the twin; then `late` is committed on
+/// `main` and `gone.txt`'s second content removed from the mirror, unseen by the index.
+#[unconfined]
+#[partial]
+fn rich(what: &str, sync: bool) -> (Root, Ids) {
+    let (root, mut git) = root(what, 4096);
+    let alex = "Alex Example <alex@example.test>";
+    let blake = "Blake Example <blake@example.test>";
+    let mut files: Files = BTreeMap::new();
+    git.put(&mut files, "README.md", FILE, b"# tiny\n");
+    git.put(&mut files, "src/lib.rs", FILE, LIB_V1.as_bytes());
+    git.put(&mut files, "run.sh", FILE, b"#!/usr/bin/env python3\ndef main():\n    pass\n");
+    git.put(&mut files, "both.sh", FILE, b"echo one\n");
+    git.put(&mut files, "docs/old.txt", FILE, b"old\ntext");
+    git.put(&mut files, "long.txt", FILE, numbered(60, &[]).as_bytes());
+    git.put(&mut files, "open.txt", FILE, b"a\nb\nc");
+    git.put(&mut files, "gone.txt", FILE, b"here\n");
+    git.put(&mut files, "link", FILE, b"not yet a link\n");
+    let first = git.commit(&files, &[], alex, "Start");
+
+    git.put(&mut files, "src/lib.rs", FILE, LIB_V2.as_bytes());
+    git.put(&mut files, "bin/blob.bin", FILE, &[0, 159, 146, 150]);
+    git.put(&mut files, "latin1.txt", FILE, b"caf\xe9\nsecond\n");
+    git.put(&mut files, "late1.txt", FILE, b"ascii first\nthen \xff\xfe\n");
+    git.put(&mut files, "empty.txt", FILE, b"");
+    git.put(&mut files, "blank.txt", FILE, b"\n");
+    git.put(&mut files, "big.txt", FILE, numbered(700, &[]).as_bytes());
+    git.put(&mut files, "long.txt", FILE, numbered(60, &[2, 9, 17, 40, 60]).as_bytes());
+    git.put(&mut files, "open.txt", FILE, b"a\nb\nc\n");
+    git.put(&mut files, "docs/été notes.txt", FILE, "é\r\nligne 2\r\n\u{1F980}".as_bytes());
+    git.put(&mut files, "tools/broken.py", FILE, b"def (:\n  \n");
+    git.put(&mut files, "tools/none.xyz", FILE, b"fn add() {}\n");
+    let second = git.commit(
+        &files,
+        &[first],
+        alex,
+        "Add twice\n\nIt calls add.\n\nCo-Authored-By: Claude <noreply@anthropic.com>",
+    );
+
+    files.insert("run.sh".to_string(), (EXEC, files["run.sh"].1));
+    git.put(&mut files, "both.sh", EXEC, b"echo two\n");
+    files.remove("docs/old.txt");
+    git.put(&mut files, "link", LINK, b"README.md");
+    files.insert("module".to_string(), (MODULE, first));
+    git.put(&mut files, "bin/blob.bin", FILE, &[0, 1, 2]);
+    git.put(&mut files, "big.txt", FILE, numbered(700, &[5]).as_bytes());
+    git.put(&mut files, "gone.txt", FILE, b"here\nand gone\n");
+    git.put(&mut files, "open.txt", FILE, b"a\nB\nc");
+    git.put(&mut files, "empty.txt", FILE, b"no longer\n");
+    git.put(&mut files, "blank.txt", FILE, b"");
+    let gone = files["gone.txt"].1;
+    let third = git.commit(&files, &[second], blake, "Change every kind of thing");
+
+    let mut other: Files = files.clone();
+    git.put(&mut other, "tools/tool.py", FILE, TOOL_PY.as_bytes());
+    let feature = git.commit(&other, &[third], blake, "Add a tool");
+    let merge = git.commit(&other, &[third, feature], alex, "Merge feature");
+    let side = git.commit(&other, &[first], blake, "Reached by no tracked ref");
+    git.set_ref("refs/heads/main", &merge);
+    git.set_ref("refs/heads/feature", &feature);
+    git.set_ref("refs/heads/side", &side);
+    git.set_ref("refs/tags/v1", &first);
+
+    let (one, two) = (first.to_hex(), second.to_hex());
+    let t = format!("code://{REPO}");
+    let mut cited = String::from("---\ntitle: Cited\ntype: note\nauthor: alex\n---\n# Cited\n\n## Observations\n\n");
+    for anchor in [
+        format!("{t}/src/lib.rs#add@{one}"),
+        format!("{t}/src/lib.rs#One.run@{two}"),
+        format!("{t}/src/lib.rs#nope@{two}"),
+        format!("{t}/src/lib.rs#L1-L4@{one}"),
+        format!("{t}/src/lib.rs#L6-L8@{two}"),
+        format!("{t}/src/lib.rs@{two}"),
+        format!("{t}/src/lib.rs#add@{one} and {t}/src/lib.rs#twice@{two} and {t}/README.md@{one}"),
+        format!("{t}/README.md@{}", &one[..9]),
+        format!("{t}/tools/none.xyz#add@{two}"),
+        format!("{t}@{one}"),
+        "code://example.test/acme/absent/src/lib.rs#add@0123456789abcdef0123456789abcdef01234567".to_string(),
+    ] {
+        cited.push_str(&format!(
+            "- [fact] Pinned {anchor} #stated (by:alex 2026-12-02) (unsourced - read the code) (2026-12-02)\n"
+        ));
+    }
+    cited.push_str(&format!("\nIn no observation: {t}/src/lib.rs#add@{one}\n"));
+    root.write("person/alex", "notes/cited.md", cited.as_bytes());
+    root.write("org", "notes/cited.md", cited.replace("title: Cited", "title: Org cited").as_bytes());
+    root.write("person/blake", "notes/private.md", cited.replace("title: Cited", "title: Private").as_bytes());
+    root.write("org", "notes/twin.md", b"---\ntitle: Ledger Migration\ntype: note\n---\n# Another\n");
+    root.write("person/alex", "notes/latin.md", b"---\ntitle: Latin\ntype: note\n---\n# caf\xe9\n\n- [fact] caf\xe9 \xff. #stated\n");
+    root.write("person/alex", "notes/empty.md", b"");
+    root.write("person/alex", "notes/crlf.md", b"---\r\ntitle: Crlf\r\ntype: note\r\n---\r\n# Crlf\r\n\r\n- [fact] One. #stated\r\nend");
+    for (path, content) in vault::FILES.iter() {
+        root.write("person/alex", path, content.as_bytes());
+    }
+
+    if sync {
+        root.sync();
+    }
+    git.put(&mut other, "src/lib.rs", FILE, LIB_V1.as_bytes());
+    let late = git.commit(&other, &[merge], alex, "Fetched after the index\n\nNot indexed.");
+    if sync {
+        git.set_ref("refs/heads/main", &late);
+        std::fs::remove_file(git.object_path(&gone)).unwrap();
+    }
+    let ids = Ids {
+        first: one,
+        second: two,
+        third: third.to_hex(),
+        merge: merge.to_hex(),
+        feature: feature.to_hex(),
+        side: side.to_hex(),
+        late: late.to_hex(),
+    };
+    (root, ids)
+}
+
+#[unconfined]
+#[partial]
+fn anchors(ids: &Ids) -> Vec<String> {
+    let t = format!("code://{REPO}");
+    let (one, two) = (&ids.first, &ids.second);
+    let mut out = Vec::new();
+    for anchor in [
+        format!("{t}/src/lib.rs@{two}"),
+        format!("{t}/src/lib.rs#add@{one}"),
+        format!("{t}/src/lib.rs#One.run@{two}"),
+        format!("{t}/src/lib.rs#run@{two}"),
+        format!("{t}/src/lib.rs#nope@{}", ids.merge),
+        format!("{t}/src/lib.rs#L2-L4@{one}"),
+        format!("{t}/src/lib.rs#L2-L900@{one}"),
+        format!("{t}/src/lib.rs#L900-L901@{one}"),
+        format!("{t}/src/lib.rs#L3@{}", &one[..7]),
+        format!("{t}/README.md@{one} \t"),
+        format!("{t}/README.md@{one}) and more"),
+        format!("{t}/none.txt@{one}"),
+        format!("{t}/src@{one}"),
+        format!("{t}/module@{}", ids.third),
+        format!("{t}/docs/%C3%A9t%C3%A9%20notes.txt#L2-L3@{two}"),
+        format!("{t}/tools/none.xyz#add@{two}"),
+        format!("{t}/empty.txt#L1-L1@{two}"),
+        format!("{t}/bin/blob.bin@{two}"),
+        format!("{t}@{one}"),
+        format!("{t}@{}", &ids.third[..12]),
+        format!("{t}@{}", ids.side),
+        format!("{t}/README.md@{}", ids.side),
+        format!("{t}@{}", ids.late),
+        format!("{t}/README.md@0123456789abcdef0123456789abcdef01234567"),
+        format!("{t}/README.md@{}", one.to_uppercase()),
+        "code://".to_string(),
+        "code://example.test/acme/absent/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(),
+        "code://example.test/other/unknown/a.rs@0123456789abcdef0123456789abcdef01234567".to_string(),
+    ] {
+        out.push(exo_json::to_string(&one_member("anchor", &anchor)));
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn one_member(key: &str, value: &str) -> Value {
+    let mut map = Map::new();
+    map.insert(key, value);
+    Value::Object(map)
+}
+
+#[unconfined]
+#[partial]
+fn in_repo(ids: &Ids) -> Vec<String> {
+    let mut out = Vec::new();
+    for path in [
+        "README.md", "src/lib.rs", "/src//lib.rs/", "run.sh", "docs/old.txt", "docs/été notes.txt", "bin/blob.bin",
+        "latin1.txt", "late1.txt", "empty.txt", "blank.txt", "big.txt", "open.txt", "gone.txt", "link", "module",
+        "src", "/", "nope.rs", "tools/broken.py", "tools/none.xyz", "tools/tool.py",
+    ] {
+        out.push(format!(r#"{{"repo":"{REPO}","path":"{path}"}}"#));
+        out.push(format!(r#"{{"repo":"{REPO}","path":"{path}","as_of":"{}"}}"#, ids.second));
+    }
+    for (path, symbol) in [
+        ("src/lib.rs", "add"),
+        ("src/lib.rs", " twice "),
+        ("src/lib.rs", "run"),
+        ("src/lib.rs", "One::run"),
+        ("src/lib.rs", "Two->run"),
+        ("src/lib.rs", "Two.run"),
+        ("src/lib.rs", "::run"),
+        ("src/lib.rs", "nope"),
+        ("run.sh", "main"),
+        ("tools/tool.py", "greet"),
+        ("tools/tool.py", "Tool.greet"),
+        ("tools/none.xyz", "add"),
+        ("empty.txt", "x"),
+    ] {
+        for at in [String::new(), format!(r#","as_of":"{}""#, ids.second), format!(r#","as_of":"{}""#, ids.late)] {
+            out.push(format!(r#"{{"repo":"{REPO}","path":"{path}","symbol":"{symbol}"{at}}}"#));
+        }
+    }
+    for at in [
+        r#""ref":"feature""#.to_string(),
+        r#""ref":"refs/heads/main""#.to_string(),
+        r#""ref":"HEAD""#.to_string(),
+        r#""ref":"side""#.to_string(),
+        r#""ref":"feature","as_of":"main""#.to_string(),
+        format!(r#""ref":"feature","as_of":"{}""#, &ids.first[..8]),
+        format!(r#""as_of":"{}""#, ids.first.to_uppercase()),
+        format!(r#""as_of":"{}""#, ids.side),
+        format!(r#""as_of":"{}""#, ids.late),
+        r#""as_of":"side""#.to_string(),
+        r#""as_of":"v1""#.to_string(),
+        r#""as_of":" feature ""#.to_string(),
+        r#""as_of":"nope""#.to_string(),
+        r#""as_of":"2023-11-14""#.to_string(),
+        r#""as_of":"2023-11-14T22:15:00Z""#.to_string(),
+        r#""as_of":"2020-01-01""#.to_string(),
+        r#""as_of":"2030-01-01""#.to_string(),
+    ] {
+        out.push(format!(r#"{{"repo":"{REPO}","path":"src/lib.rs",{at}}}"#));
+    }
+    out.push(r#"{"repo":"example.test/acme/absent","path":"a"}"#.to_string());
+    out.push(r#"{"repo":"example.test/acme/unknown","path":"a"}"#.to_string());
+    out.push(r#"{"repo":"example.test/acme/absent","commit":"main"}"#.to_string());
+    out
+}
+
+#[unconfined]
+#[partial]
+fn commits(ids: &Ids) -> Vec<String> {
+    let mut out = Vec::new();
+    for rev in [
+        ids.first.clone(),
+        ids.second.clone(),
+        ids.third.clone(),
+        ids.merge[..10].to_string(),
+        ids.feature.clone(),
+        ids.side.clone(),
+        ids.late.clone(),
+        "main".to_string(),
+        "feature".to_string(),
+        "side".to_string(),
+        "v1".to_string(),
+        "nope".to_string(),
+        "2023-11-14".to_string(),
+        "x".repeat(600),
+    ] {
+        out.push(format!(r#"{{"repo":"{REPO}","commit":"{rev}"}}"#));
+    }
+    for path in ["src/lib.rs", "src/*", "**/*.txt", "docs/", "docs", "link", "gone.txt", "big.txt", "module", "nothing", "["] {
+        for commit in [&ids.second, &ids.third] {
+            out.push(format!(r#"{{"repo":"{REPO}","commit":"{commit}","path":"{path}"}}"#));
+        }
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+fn notes() -> Vec<String> {
+    let mut out = Vec::new();
+    for note in [
+        "notes/cited.md", "Cited", "Org cited", "Private", "notes/private.md", "Refund window",
+        "decisions/refund-window.md", "Ledger Migration", "projects/ledger-migration.md", "reviews/2026-12-review.md",
+        "sources/docs/refund-policy.md", "notes/latin.md", "notes/empty.md", "Crlf", "nope", "[[Refund window]]",
+        "../person/blake/notes/private.md", " ",
+    ] {
+        out.push(format!(r#"{{"note":"{note}"}}"#));
+        for vault in ["person/alex", "org", "person/blake", "team/none"] {
+            out.push(format!(r#"{{"note":"{note}","vault":"{vault}"}}"#));
+        }
+    }
+    out
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn files_read_as_the_twin_reads_them() {
+    let (root, ids) = rich("files", true);
+    let mut s = sessions(&root, Some("person:alex"), "read-files.txt");
+    s.corpus(&in_repo(&ids));
+    for wanted in [
+        r#""symbol":"One.run""#,
+        r#""refs":"#,
+        r#""parent":"#,
+        r#""cited_by":[{"#,
+        r#""resolved":[{"#,
+        r#""next":["#,
+        r#""candidates":["#,
+        "is a binary file (3 bytes)",
+        "is not UTF-8 (first bad byte at offset 3)",
+        "is not UTF-8 (first bad byte at offset 17)",
+        "or it did not parse)",
+        "has 0 lines; line",
+        "lie outside the span read",
+        "is past its end",
+        "is not a commit or a ref on a tracked ref",
+        "has not been fetched yet",
+        "no such repository",
+        "does not track ref side",
+        "no object ",
+    ] {
+        s.saw(wanted);
+    }
+    root.remove();
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn anchors_read_as_the_twin_reads_them() {
+    let (root, ids) = rich("anchors", true);
+    let mut s = sessions(&root, Some("person:alex"), "read-anchors.txt");
+    s.corpus(&anchors(&ids));
+    for wanted in [
+        "not a code:// anchor",
+        "the anchor ends at its commit (",
+        "(from the anchor)",
+        "of the anchor is not in the mirror",
+        "the anchor's span starts at line 900",
+        "no symbol nope in src/lib.rs",
+        r#""cited_by":[{"#,
+        r#""commit":{"#,
+    ] {
+        s.saw(wanted);
+    }
+    root.remove();
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn diffs_read_as_the_twin_reads_them() {
+    let (root, ids) = rich("diffs", true);
+    let mut s = sessions(&root, Some("person:alex"), "read-diffs.txt");
+    s.corpus(&commits(&ids));
+    for wanted in [
+        r#"old mode 100644\nnew mode 100755\n","truncated""#,
+        r"old mode 100644\nnew mode 100755\nindex",
+        "deleted file mode 100644",
+        "new file mode 120000",
+        "Binary files a/bin/blob.bin and b/bin/blob.bin differ",
+        "Binary files /dev/null and b/bin/blob.bin differ",
+        "(not shown: larger than max_text_bytes)",
+        "(not shown: content missing from the mirror)",
+        r"\\ No newline at end of file",
+        r#""contrib":[{"#,
+        r#""parents":["#,
+        r#""body":"It calls add."#,
+        r#""subject":"Fetched after the index""#,
+        r#""touch":"A""#,
+        r#""status":"T""#,
+    ] {
+        s.saw(wanted);
+    }
+    root.remove();
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn notes_read_as_the_twin_reads_them() {
+    let (root, ids) = rich("notes", true);
+    let mut s = sessions(&root, Some("person:alex"), "read-notes.txt");
+    s.corpus(&notes());
+    for wanted in [
+        r#""superseded":[{"#,
+        r#""superseded_by":[{"#,
+        r#""drift":[{"#,
+        r#""drift":"gone""#,
+        r#""lines":[{"anchors":[],"#,
+        r#""write_id":"#,
+        "\u{FFFD}",
+        r#""code":"ambiguous""#,
+        r#""code":"not_found""#,
+    ] {
+        s.saw(wanted);
+    }
+    assert!(!s.answers.contains(r#""note":"notes/private.md""#));
+    // A note changed since the index was made is read as it is now, by both.
+    root.write("person/alex", "notes/crlf.md", format!("# Now\n\n- [fact] At code://{REPO}@{} #stated\n", ids.first).as_bytes());
+    s.follow(r#"{"note":"notes/crlf.md","verbosity":"detailed"}"#);
+    s.saw("# Now");
+    root.remove();
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn reads_without_a_caller_or_an_index_are_the_twins() {
+    let (synced, ids) = rich("nobody", true);
+    let mut nobody = sessions(&synced, None, "read-nobody.txt");
+    let mut calls = notes();
+    calls.extend(anchors(&ids));
+    calls.push(format!(r#"{{"repo":"{REPO}","path":"src/lib.rs"}}"#));
+    nobody.corpus(&calls);
+    nobody.saw(r#""cited_by":[]"#);
+    nobody.saw(r#""vaults":[]"#);
+    // An agent that works for alex, and one the organisation does not know.
+    for chain in ["person:alex > agent:claude-code", "agent:claude-code", "person:nobody"] {
+        let mut other = sessions(&synced, Some(chain), "read-chain.txt");
+        for call in ["Cited", "Private", "Org cited"] {
+            other.follow(&format!(r#"{{"note":"{call}","verbosity":"detailed"}}"#));
+        }
+        other.follow(&format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","verbosity":"detailed"}}"#));
+    }
+    synced.remove();
+    let (unsynced, ids) = rich("unsynced", false);
+    let mut s = sessions(&unsynced, Some("person:alex"), "read-unsynced.txt");
+    let mut calls = notes();
+    calls.extend(anchors(&ids));
+    calls.extend(commits(&ids));
+    calls.push(format!(r#"{{"repo":"{REPO}","path":"src/lib.rs"}}"#));
+    s.corpus(&calls);
+    s.saw("has not been indexed yet");
+    s.saw(r#""text":"---"#);
+    unsynced.remove();
+}
+
+/// Calls the seam refuses before a tool sees them, given to both tools all the same.
+#[unconfined]
+#[partial]
+#[test]
+fn calls_the_seam_refuses_are_answered_alike() {
+    let (root, ids) = rich("raw", true);
+    let mut s = sessions(&root, Some("person:alex"), "read-raw.txt");
+    for call in [
+        "{}".to_string(),
+        r#"{"verbosity":"detailed"}"#.to_string(),
+        format!(r#"{{"repo":"{REPO}"}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"README.md","max_lines":0}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","lines":[9,3]}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","lines":[0,3]}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","lines":[0,0]}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","lines":[1]}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","lines":[2,4294967296]}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","lines":[2,4294967295],"max_lines":4294967295}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"","as_of":""}}"#),
+        format!(r#"{{"repo":"{REPO}","path":"src/lib.rs","symbol":""}}"#),
+        format!(r#"{{"repo":"{REPO}","commit":""}}"#),
+        format!(r#"{{"repo":"{REPO}","commit":"main","lines":[4,2]}}"#),
+        r#"{"anchor":"https://example.test"}"#.to_string(),
+        format!(r#"{{"anchor":"  code://{REPO}/README.md@{} "}}"#, ids.first),
+        r#"{"note":"Cited","lines":[9,3]}"#.to_string(),
+        r#"{"note":"Cited","lines":[0,3]}"#.to_string(),
+        r#"{"note":"Cited","vault":"Not A Vault"}"#.to_string(),
+        r#"{"note":"","vault":"org"}"#.to_string(),
+    ] {
+        assert!(s.both(&call, false).is_none());
+        let _ = s.both(&call, true);
+    }
+    s.keep();
+    for wanted in [
+        "give exactly one target",
+        "with repo, give path to read a file or commit to read a diff",
+        "not a code:// anchor",
+        "is not a vault",
+        "lines 9 to 3 lie outside the span read",
+        "lines is [first, last], 1-based",
+    ] {
+        s.saw(wanted);
+    }
+    root.remove();
+}
+
+/// Random edits of random files, committed one after the other: every diff, whole.
+#[unconfined]
+#[partial]
+#[test]
+fn random_diffs_are_the_twins() {
+    let (root, mut git) = root("random", 2_097_152);
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut files: Files = BTreeMap::new();
+    let mut texts: Vec<Vec<String>> = vec![Vec::new(); 3];
+    let mut head: Option<exo_git::Oid> = None;
+    let mut all: Vec<String> = Vec::new();
+    for n in 0..160 {
+        for which in 0..texts.len() {
+            let text = &mut texts[which];
+            // A run of edits: lines out of a small alphabet put in, taken out, changed.
+            for _ in 0..next(&mut seed) % 6 {
+                let at = (next(&mut seed) as usize) % (text.len() + 1);
+                let line = ["a", "b", "", "\r", "é", "a long line"][(next(&mut seed) % 6) as usize].to_string();
+                match next(&mut seed) % 4 {
+                    0 if at < text.len() => {
+                        text.remove(at);
+                    }
+                    1 if at < text.len() => text[at] = line,
+                    _ => {
+                        for _ in 0..1 + next(&mut seed) % 5 {
+                            text.insert(at, line.clone());
+                        }
+                    }
+                }
+            }
+            let mut bytes = text.join("\n").into_bytes();
+            if next(&mut seed) % 2 == 0 {
+                bytes.push(b'\n');
+            }
+            git.put(&mut files, &format!("f{which}"), FILE, &bytes);
+        }
+        let parents = match head {
+            Some(head) => vec![head],
+            None => Vec::new(),
+        };
+        let commit = git.commit(&files, &parents, "A <a@example.test>", &format!("Edit {n}"));
+        all.push(commit.to_hex());
+        head = Some(commit);
+    }
+    git.set_ref("refs/heads/main", &head.unwrap());
+    git.set_ref("refs/heads/feature", &head.unwrap());
+    root.sync();
+    let mut s = sessions(&root, None, "read-random.txt");
+    for commit in all.iter() {
+        s.follow(&format!(r#"{{"repo":"{REPO}","commit":"{commit}","max_lines":2000,"verbosity":"detailed"}}"#));
+    }
+    s.keep();
+    // Some file's diff has several hunks.
+    assert!(s.answers.split("diff --git").any(|file| file.matches("\\n@@ -").count() > 1));
+    root.remove();
+}
+
+/// xorshift64*.
+#[unconfined]
+#[partial]
+fn next(seed: &mut u64) -> u64 {
+    let mut x = *seed;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *seed = x;
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 16
+}
+
+/// The caps of a diff: the 200,000 lines served, the 2,000,000 lines compared, and the
+/// files and symbols a detailed commit lists.
+#[unconfined]
+#[partial]
+#[test]
+fn diffs_past_the_caps_are_the_twins() {
+    let (root, mut git) = root("caps", 2_097_152);
+    let who = "A <a@example.test>";
+    let mut files: Files = BTreeMap::new();
+    git.put(&mut files, "a.txt", FILE, b"first\n");
+    // 199,987 lines and 6 of header, after a.txt's 6 + 1: exactly at the cap; then past.
+    git.put(&mut files, "m.txt", FILE, "x\n".repeat(199_987).as_bytes());
+    let at_cap = git.commit(&files, &[], who, "At the cap");
+    // The same with another file to come, for which no line is left.
+    let mut full = files.clone();
+    git.put(&mut full, "z.txt", FILE, b"never shown\n");
+    let mut over: Files = BTreeMap::new();
+    git.put(&mut over, "a.txt", FILE, b"first\n");
+    git.put(&mut over, "m.txt", FILE, "x\n".repeat(199_988).as_bytes());
+    git.put(&mut over, "z.txt", FILE, b"never shown\n");
+    git.put(&mut over, "gone.txt", FILE, b"gone\n");
+    let start = git.commit(&Files::new(), &[at_cap], who, "Empty");
+    let full_cap = git.commit(&full, &[start], who, "At the cap, and a file more");
+    let again = git.commit(&Files::new(), &[full_cap], who, "Empty again");
+    let past_cap = git.commit(&over, &[again], who, "Past the cap");
+    // The first and last of 99,000 lines change in 12 files: little text, much work.
+    let mut wide: Files = BTreeMap::new();
+    let mut wider: Files = BTreeMap::new();
+    let old = numbered(99_000, &[]);
+    let new = numbered(99_000, &[1, 99_000]);
+    for i in 0..12 {
+        git.put(&mut wide, &format!("w{i:02}.txt"), FILE, old.as_bytes());
+        git.put(&mut wider, &format!("w{i:02}.txt"), FILE, new.as_bytes());
+    }
+    let before = git.commit(&wide, &[past_cap], who, "Wide");
+    let work = git.commit(&wider, &[before], who, "Much work");
+    // More than 500 files (501 added, 12 removed), one of them with 501 symbols.
+    let mut many: Files = BTreeMap::new();
+    for i in 0..500 {
+        git.put(&mut many, &format!("f{i}"), FILE, b"f\n");
+    }
+    let mut defs = String::new();
+    for i in 0..501 {
+        defs.push_str(&format!("def f{i}():\n    pass\n"));
+    }
+    git.put(&mut many, "defs.py", FILE, defs.as_bytes());
+    let listed = git.commit(&many, &[work], who, "Many files");
+    git.set_ref("refs/heads/main", &listed);
+    git.set_ref("refs/heads/feature", &at_cap);
+    root.sync();
+    let mut s = sessions(&root, None, "read-caps.txt");
+    let ask = |commit: &exo_git::Oid, more: &str| format!(r#"{{"repo":"{REPO}","commit":"{}"{more}}}"#, commit.to_hex());
+    for (commit, more) in [
+        (&at_cap, ""),
+        (&at_cap, r#","lines":[199999,200000]"#),
+        (&at_cap, r#","lines":[200000,200001]"#),
+        (&at_cap, r#","lines":[200001,200001]"#),
+        (&full_cap, ""),
+        (&full_cap, r#","lines":[199999,200000]"#),
+        (&full_cap, r#","lines":[200001,200001]"#),
+        (&past_cap, ""),
+        (&past_cap, r#","lines":[199999,200000]"#),
+        (&past_cap, r#","lines":[199999,199999]"#),
+        (&past_cap, r#","lines":[200000,200009]"#),
+        (&past_cap, r#","lines":[200001,200001]"#),
+        (&past_cap, r#","path":"z.txt""#),
+        (&work, r#","max_lines":2000"#),
+        (&work, r#","path":"w1*","max_lines":2000"#),
+        (&listed, r#","path":"defs.py","verbosity":"detailed""#),
+        (&start, r#","path":"a.txt""#),
+    ] {
+        s.follow(&ask(commit, more));
+        s.keep();
+    }
+    s.saw(r#""cut":true"#);
+    s.saw("is longer than the 200000 lines read serves of one diff");
+    // The twelfth file is past the work: the first eleven are all there is.
+    s.saw("b/w10.txt");
+    let last = s.both(&ask(&work, r#","max_lines":2000"#), false).unwrap();
+    assert!(last.contains("b/w10.txt") && !last.contains("b/w11.txt") && last.contains(r#""truncated":true"#));
+    let end = s.both(&ask(&past_cap, r#","lines":[199999,200000]"#), false).unwrap();
+    assert!(end.contains(r#""truncated":true"#) && !end.contains(r#""next""#));
+    let full = s.both(&ask(&full_cap, r#","lines":[199999,200000]"#), false).unwrap();
+    assert!(full.contains(r#""truncated":true"#) && !full.contains(r#""next""#));
+    let whole = s.both(&ask(&at_cap, r#","lines":[199999,200000]"#), false).unwrap();
+    assert!(whole.contains(r#""truncated":false"#));
+    root.remove();
+}
+
+/// The largest file `read` serves, and one byte more.
+#[unconfined]
+#[partial]
+#[test]
+fn files_at_the_size_limit_are_the_twins() {
+    let (root, mut git) = root("size", 4096);
+    let mut files: Files = BTreeMap::new();
+    let mut body = vec![b'a'; 64 * 1024 * 1024];
+    for i in 1..body.len() / 1024 {
+        body[i * 1024 - 1] = b'\n';
+    }
+    git.put(&mut files, "full.txt", FILE, &body);
+    git.put(&mut files, "over.txt", FILE, b"over");
+    let head = git.commit(&files, &[], "A <a@example.test>", "Large");
+    git.set_ref("refs/heads/main", &head);
+    git.set_ref("refs/heads/feature", &head);
+    root.sync();
+    // One byte more, once the index is made: the size of an object is read without its
+    // id being checked, and this way nothing indexes the file.
+    let mut over = b"blob 67108865\0b".to_vec();
+    over.extend_from_slice(&body);
+    std::fs::write(git.object_path(&files["over.txt"].1), zlib_stored(&over)).unwrap();
+    let mut s = sessions(&root, None, "read-size.txt");
+    let _ = s.both(&format!(r#"{{"repo":"{REPO}","path":"full.txt","lines":[65536,65536]}}"#), false);
+    let _ = s.both(&format!(r#"{{"repo":"{REPO}","path":"over.txt"}}"#), false);
+    s.keep();
+    s.saw(r#""lines":[65536,65536]"#);
+    s.saw(r#""truncated":false"#);
+    s.saw("is 67108865 bytes; read serves files up to 67108864 bytes");
+    root.remove();
+}
+
+// ---------------------------------------------------------------------------
+// The twin's unit cases
+// ---------------------------------------------------------------------------
+
+#[unconfined]
+#[partial]
+fn spans(target: (u32, u32), total: u32, asked: Option<(u32, u32)>, max_lines: u32) -> (u32, u32, bool, Option<(u32, u32)>) {
+    let s = lines::cut(target, total, asked, max_lines, "f").ok().unwrap();
+    (s.first, s.last, s.truncated, s.next)
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn lines_are_counted_as_the_reference_counts_them() {
+    assert!(lines::line_starts("").is_empty());
+    assert_eq!(lines::line_starts("a"), [0]);
+    assert_eq!(lines::line_starts("a\n"), [0]);
+    assert_eq!(lines::line_starts("a\nb"), [0, 2]);
+    assert_eq!(lines::line_starts("a\n\n"), [0, 2]);
+    let text = "one\ntwo\nthree\n";
+    let starts = lines::line_starts(text);
+    assert_eq!(lines::slice_lines(text, &starts, 1, 1), "one\n");
+    assert_eq!(lines::slice_lines(text, &starts, 2, 3), "two\nthree\n");
+    assert_eq!(lines::slice_lines(text, &starts, 3, 99), "three\n");
+    assert_eq!(lines::slice_lines(text, &starts, 9, 99), "");
+    assert_eq!(lines::slice_lines(text, &starts, 0, 1), "one\n");
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_span_is_narrowed_then_cut() {
+    assert_eq!(spans((1, 10), 10, None, 400), (1, 10, false, None));
+    assert_eq!(spans((1, 10), 10, None, 4), (1, 4, true, Some((5, 10))));
+    assert_eq!(spans((3, 8), 10, Some((1, 5)), 2), (3, 4, true, Some((5, 5))));
+    let past = lines::cut((1, 10), 10, Some((11, 12)), 5, "f").err().unwrap();
+    assert_eq!(past.message, "lines: f has 10 lines; line 11 is past its end");
+    let outside = lines::cut((3, 4), 10, Some((6, 7)), 5, "f").err().unwrap();
+    assert_eq!(outside.message, "lines: lines 6 to 7 lie outside the span read, lines 3 to 4 of f");
+    // max_lines 0 is one line, and a huge one does not overflow.
+    assert_eq!(spans((1, 10), 10, None, 0).1, 1);
+    assert_eq!(spans((u32::MAX - 1, u32::MAX), u32::MAX, None, u32::MAX).1, u32::MAX);
+}
+
+#[unconfined]
+#[partial]
+fn cut_diff(capped: bool, asked: Option<(u32, u32)>, max_lines: u32) -> (String, bool, Option<(u32, u32)>) {
+    lines::cut_diff("a\nb\nc\n", capped, asked, max_lines, "d").ok().unwrap()
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_capped_diff_says_truncated_at_its_end_and_refuses_what_is_past_it() {
+    assert_eq!(cut_diff(false, None, 10), ("a\nb\nc\n".to_string(), false, None));
+    assert_eq!(cut_diff(true, None, 10), ("a\nb\nc\n".to_string(), true, None));
+    assert_eq!(cut_diff(true, Some((2, 3)), 10), ("b\nc\n".to_string(), true, None));
+    assert_eq!(cut_diff(true, None, 2), ("a\nb\n".to_string(), true, Some((3, 3))));
+    let past = |capped: bool| lines::cut_diff("a\nb\nc\n", capped, Some((4, 9)), 10, "d").err().unwrap().code;
+    assert_eq!(past(true), "not_indexed");
+    assert_eq!(past(false), "invalid_argument");
+    assert!(lines::cut_diff("", false, None, 10, "d").is_ok());
+    assert_eq!(lines::cut_diff("", false, Some((1, 1)), 10, "d").err().unwrap().field(), Some("lines"));
+}
+
+#[unconfined]
+#[partial]
+fn sym(qname: &str, name: &str, lines: (u32, u32)) -> code::SymbolInfo {
+    code::SymbolInfo {
+        qname: qname.to_string(),
+        kind: "function".to_string(),
+        name: name.to_string(),
+        lines,
+        signature: None,
+        parent: None,
+        refs: None,
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_symbol_is_found_by_qualified_name_then_by_bare_name() {
+    let c = exo_git_rt::Oid::from_hex("a70eb0895e30dc63b738ec01d29e48dbf32fcd96").unwrap();
+    let symbols =
+        [sym("A", "A", (1, 9)), sym("A.run", "run", (2, 3)), sym("B.run", "run", (5, 6)), sym("go", "go", (8, 8))];
+    let named = |name: &str| code::find_symbol(&symbols, &code::Want::NamedSymbol(name.to_string()), "f", "r", "p", &c);
+    let anchored =
+        |name: &str| code::find_symbol(&symbols, &code::Want::AnchoredSymbol(name.to_string()), "f", "r", "p", &c);
+    assert_eq!(named("A::run").ok(), Some(1));
+    assert_eq!(named(" go ").ok(), Some(3));
+    let many = named("run").err().unwrap();
+    assert_eq!(many.code, "ambiguous");
+    assert_eq!(many.extra.get("candidates").and_then(|c| c.as_array()).map(|c| c.len()), Some(2));
+    assert_eq!(anchored("B.run").ok(), Some(2));
+    assert_eq!(anchored("run").err().unwrap().message, "no symbol run in f");
+    let none = code::find_symbol(&[], &code::Want::NamedSymbol("x".to_string()), "f", "r", "p", &c).err().unwrap();
+    assert!(none.message.ends_with("or it did not parse)"));
+    for name in ["a::b", ":::", "::::", "a->b", "-->", "a-:b", ":->", "-::>", "-:", "é::é->x:", ""] {
+        assert_eq!(code::dotted(name), name.replace("::", ".").replace("->", "."));
+    }
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn an_anchor_points_into_a_span_by_its_fragment() {
+    use exo_vault_rt::Fragment;
+    let symbols = [sym("A.run", "run", (2, 3))];
+    let named = |name: &str| Fragment::Symbol(name.to_string());
+    assert!(code::points_into(None, Some((5, 6)), &symbols));
+    assert!(code::points_into(Some(&Fragment::Lines(1, 2)), None, &symbols));
+    assert!(code::points_into(Some(&Fragment::Lines(6, 9)), Some((5, 6)), &symbols));
+    assert!(!code::points_into(Some(&Fragment::Lines(7, 9)), Some((5, 6)), &symbols));
+    assert!(code::points_into(Some(&named("A.run")), Some((3, 4)), &symbols));
+    assert!(!code::points_into(Some(&named("A.run")), Some((4, 4)), &symbols));
+    assert!(!code::points_into(Some(&named("gone")), Some((1, 9)), &symbols));
+    assert!(code::points_into(Some(&named("gone")), Some((1, 9)), &[]));
+    assert_eq!(code::tree_path("/a//b/"), "a/b");
+    let target = run::anchor_target(&["r/r/r"], "code://r/r/r@0123456").ok().unwrap();
+    assert!(target.want.is_none());
+}
+
+#[unconfined]
+#[partial]
+#[test]
+fn a_hunk_carries_three_lines_of_context_and_says_a_missing_newline() {
+    let hunk = |old_start, old_lines, new_start, new_lines| exo_diff_rt::LineHunk { old_start, old_lines, new_start, new_lines };
+    assert!(diff::split_lines(b"").is_empty());
+    assert_eq!(diff::split_lines(b"a\nb\n"), [b"a".as_slice(), b"b"]);
+    assert_eq!(diff::split_lines(b"a\nb"), [b"a".as_slice(), b"b"]);
+    assert_eq!(diff::split_lines(b"\n\n"), [b"".as_slice(), b""]);
+    let old = b"1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    let new = b"1\n2\n3\n4\nfive\n6\n7\n8\n9";
+    let mut out = String::new();
+    diff::write_hunks(&mut out, old, new, &[hunk(5, 1, 5, 1), hunk(9, 1, 9, 1)]);
+    assert_eq!(
+        out,
+        "@@ -2,8 +2,8 @@\n 2\n 3\n 4\n-5\n+five\n 6\n 7\n 8\n-9\n+9\n\\ No newline at end of file\n"
+    );
+    // Far changes get their own hunks.
+    let mut long = String::new();
+    let mut changed = String::new();
+    for i in 1..=30 {
+        long.push_str(&format!("{i}\n"));
+        if i == 2 {
+            changed.push_str("two\n");
+        } else if i != 20 {
+            changed.push_str(&format!("{i}\n"));
+        }
+    }
+    let mut far = String::new();
+    diff::write_hunks(&mut far, long.as_bytes(), changed.as_bytes(), &[hunk(2, 1, 2, 1), hunk(20, 1, 20, 0)]);
+    assert!(far.starts_with("@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n@@ -17,7 +17,6 @@\n 17\n"));
+    assert_eq!(diff::hunk_range(0, 0), "0,0");
+    assert_eq!(diff::hunk_range(4, 1), "5");
+    // A new file: no old lines.
+    let mut added = String::new();
+    diff::write_hunks(&mut added, b"", b"x\ny\n", &[hunk(1, 0, 1, 2)]);
+    assert_eq!(added, "@@ -0,0 +1,2 @@\n+x\n+y\n");
+    assert_eq!(diff::first_lines("a\nb\nc\n", 2), "a\nb\n");
+    assert_eq!(diff::first_lines("a", 1), "a");
+    assert_eq!(diff::first_lines("a\n", 0), "");
+    for mode in [0u32, 7, 8, 0o644, 0o100644, 0o100755, 0o120000, 0o160000, u32::MAX] {
+        assert_eq!(diff::octal(mode), format!("{mode:o}"));
+    }
+}

@@ -1,0 +1,294 @@
+//! The `read` tool over the native crates: the target a call names, how its `ref`,
+//! `commit` and `as_of` resolve, and what is added to the answer. The twin's `run`,
+//! `anchor_target` and `resolve_point` (`read.rs`).
+//!
+//! | Target | `loc` | `text` |
+//! |---|---|---|
+//! | `anchor` to a file, a symbol or a line span | a code location at the pinned commit | that span of the file |
+//! | `anchor` to a whole commit | a commit location | the commit's diff |
+//! | `repo` with `path` (and `symbol`, `ref`, `as_of`) | a code location at the commit read | the file, or the symbol's span |
+//! | `repo` with `commit` (and `path`) | a commit location | the unified diff against the first parent |
+//! | `note` | a note location with the file's checksum | the note |
+
+use std::path::Path;
+
+use exo_config_rt::Config;
+use exo_history_rt::query::WhenBound;
+use exo_history_rt::when::format_rfc3339;
+use exo_json_rt::{Map, Value};
+use exo_mcp_rt::ToolError;
+use exo_notes_gate_rt::{Gate, NoteLoc};
+use exo_vault_rt::Fragment;
+
+use super::code::{Asked, Citing, Want, cited_by, read_code};
+use super::commit::read_diff;
+use super::lines::joined;
+use super::note::read_note;
+use crate::call::Call;
+use crate::shared::drift::DriftCache;
+use crate::shared::err::{self, Result, internal, invalid, not_found};
+use crate::shared::notes::NotesState;
+use crate::shared::out;
+use crate::shared::store::{RepoView, Views};
+use crate::shared::support::{
+    Resolved, ResolvedSet, WHEN_AS_OF, WHEN_COMMIT, WHEN_REF, history_resolve_when, resolved_ref, resolved_rev,
+    tracked_ref_reaching, untracked,
+};
+
+/// `max_lines` when the call gives none (tools-v2.json).
+const DEFAULT_MAX_LINES: u32 = 400;
+
+/// What a read runs with: the parts of the session's context it reads.
+#[derive(Drop)]
+pub struct Env<'a> {
+    pub root_dir: &'a Path,
+    pub config: &'a Config,
+    pub views: &'a mut Views,
+    pub notes: &'a mut NotesState,
+    pub drift: &'a mut DriftCache,
+    /// The vaults the caller may read, as text, sorted.
+    pub readable: Vec<String>,
+    /// The caller's reach; `None` reaches nothing.
+    pub reach: Option<exo_access_rt::Reach>,
+    /// The configured repository ids.
+    pub repo_ids: Vec<&'a str>,
+}
+
+impl Env<'_> {
+    /// The notes as they are now, behind the caller's reach.
+    #[unconfined]
+    #[partial]
+    pub fn gate(&mut self) -> Result<Gate> {
+        self.notes.refresh(self.root_dir, self.config)?;
+        let snapshot = self.notes.snapshot(self.repo_ids.as_slice())?;
+        match &self.reach {
+            Some(reach) => Ok(Gate::new(snapshot, reach)),
+            None => Ok(Gate::refused(snapshot)),
+        }
+    }
+}
+
+/// How a call wants its text cut: `max_lines` is at least 1.
+fn asked_of(call: &Call<'_>) -> Asked {
+    let max_lines = match call.u32("max_lines") {
+        Some(n) => {
+            if n == 0 {
+                1
+            } else {
+                n
+            }
+        }
+        None => DEFAULT_MAX_LINES,
+    };
+    Asked { lines: call.lines("lines"), max_lines, detailed: call.detailed() }
+}
+
+/// A `code://` anchor as a target.
+#[derive(Clone, Drop)]
+pub struct AnchorTarget {
+    pub repo: String,
+    pub path: String,
+    /// The commit as written: 7 to 64 lowercase hex digits.
+    pub commit: String,
+    /// `None` for an anchor to a whole commit.
+    pub want: Option<Want>,
+}
+
+/// The target an `anchor` argument names. Only an anchor that is all of the argument
+/// (blanks around it aside) and names a configured repository is one.
+pub fn anchor_target(repo_ids: &[&str], argument: &str) -> Result<AnchorTarget> {
+    let argument = argument.trim();
+    let parsed = match exo_vault_rt::anchor::parse(argument, repo_ids) {
+        Some(parsed) => parsed,
+        None => {
+            return Err(invalid(
+                "anchor",
+                "not a code:// anchor: expected code://<repository>/<path>[#<symbol> or #L<first>-L<last>]@<commit> or code://<repository>@<commit>, with a commit of 7 to 64 hex digits",
+            ));
+        }
+    };
+    if parsed.raw.as_str() != argument {
+        return Err(invalid(
+            "anchor",
+            joined(&["the anchor ends at its commit (", parsed.raw.as_str(), "); remove what follows it"]).as_str(),
+        ));
+    }
+    if !parsed.repo_known {
+        return Err(not_found(joined(&["no such repository: ", parsed.repo.as_str(), " (from the anchor)"]).as_str()));
+    }
+    let want = if parsed.path.is_empty() {
+        None
+    } else {
+        match &parsed.fragment {
+            None => Some(Want::File),
+            Some(Fragment::Lines(first, last)) => Some(Want::Lines(*first, *last)),
+            Some(Fragment::Symbol(name)) => Some(Want::AnchoredSymbol(name.clone())),
+        }
+    };
+    Ok(AnchorTarget { repo: parsed.repo.clone(), path: parsed.path.clone(), commit: parsed.commit.clone(), want })
+}
+
+/// Resolves `commit` (`dates` false) or `as_of` (`dates` true) against one head.
+/// History resolves what the index holds, so that a date and a tracked ref read as
+/// they do everywhere else; a commit that is fetched but not indexed yet falls back to
+/// the mirror, since reading a file needs only the commit to be there.
+#[unconfined]
+#[partial]
+fn resolve_point(view: &mut RepoView, head: usize, input: &str, dates: bool) -> Result<Resolved> {
+    if dates {
+        match history_resolve_when(view, head, input, WhenBound::Upper) {
+            Ok(entry) => {
+                return Ok(Resolved {
+                    input: entry.input,
+                    as_: entry.as_,
+                    repo: view.repo_id.clone(),
+                    ref_name: entry.ref_name,
+                    commit: entry.commit,
+                    commit_time: format_rfc3339(entry.commit_time),
+                });
+            }
+            Err(exo_history_rt::Error::NotIndexed(_)) => {}
+            Err(e) => return Err(err::history(&e)),
+        }
+    }
+    resolved_rev(view, head, input)
+}
+
+/// What a read of a repository found: the repository, the answer so far, and what
+/// `cited_by` is asked about.
+#[derive(Drop)]
+struct Found {
+    repo: String,
+    answer: Map,
+    citing: Option<Citing>,
+}
+
+#[unconfined]
+#[partial]
+fn at_anchor(env: &mut Env<'_>, argument: &str, asked: Asked) -> Result<Found> {
+    let target = anchor_target(env.repo_ids.as_slice(), argument)?;
+    let view = env.views.repo(env.root_dir, env.config, target.repo.as_str())?;
+    let commit = match view.git.repo.resolve_rev(target.commit.as_str()) {
+        Ok(commit) => commit,
+        Err(exo_git_rt::Error::NotFound(_) | exo_git_rt::Error::Ambiguous(_) | exo_git_rt::Error::Unsupported(_)) => {
+            return Err(not_found(
+                joined(&[
+                    "commit ", target.commit.as_str(), " of the anchor is not in the mirror of ", target.repo.as_str(),
+                ])
+                .as_str(),
+            ));
+        }
+        Err(e) => return Err(err::git(&e)),
+    };
+    // An anchor names its commit by id; only one a tracked ref reaches is served, as
+    // for `commit` and `as_of`.
+    if tracked_ref_reaching(view, 0, &commit)?.is_none() {
+        return Err(untracked(target.commit.as_str(), target.repo.as_str()));
+    }
+    let (answer, citing) = match &target.want {
+        None => (read_diff(view, commit, None, asked)?, None),
+        Some(want) => read_code(view, target.path.as_str(), commit, want, asked)?,
+    };
+    Ok(Found { repo: target.repo.clone(), answer, citing })
+}
+
+#[unconfined]
+#[partial]
+fn in_repo(env: &mut Env<'_>, call: &Call<'_>, asked: Asked, resolved: &mut ResolvedSet) -> Result<Found> {
+    let repo = match call.str("repo") {
+        Some(repo) => repo,
+        None => {
+            return Err(invalid(
+                "anchor|repo|note",
+                "give exactly one target: anchor; repo with path; repo with commit; or note",
+            ));
+        }
+    };
+    let view = env.views.repo(env.root_dir, env.config, repo)?;
+    match call.str("commit") {
+        Some(rev) => {
+            let at = resolve_point(view, 0, rev, false)?;
+            let commit = at.commit;
+            resolved.add(WHEN_COMMIT, at);
+            let answer = read_diff(view, commit, call.str("path"), asked)?;
+            return Ok(Found { repo: String::from(repo), answer, citing: None });
+        }
+        None => {}
+    }
+    let path = match call.str("path") {
+        Some(path) => path,
+        None => {
+            return Err(invalid("path|commit", "with repo, give path to read a file or commit to read a diff"));
+        }
+    };
+    let head = view.head(call.str("ref"))?;
+    match call.str("ref") {
+        Some(name) => resolved.add(WHEN_REF, resolved_ref(view, head, name)?),
+        None => {}
+    }
+    let commit = match call.str("as_of") {
+        Some(when) => {
+            let at = resolve_point(view, head, when, true)?;
+            let commit = at.commit;
+            resolved.add(WHEN_AS_OF, at);
+            commit
+        }
+        None => match view.heads.get(head) {
+            Some(h) => h.commit,
+            None => return Err(internal("no such head")),
+        },
+    };
+    let want = match call.str("symbol") {
+        Some(name) => Want::NamedSymbol(String::from(name)),
+        None => Want::File,
+    };
+    let (answer, citing) = read_code(view, path, commit, &want, asked)?;
+    Ok(Found { repo: String::from(repo), answer, citing })
+}
+
+#[unconfined]
+#[partial]
+pub fn run(env: &mut Env<'_>, call: &Call<'_>) -> core::result::Result<Value, ToolError> {
+    let asked = asked_of(call);
+    match call.str("note") {
+        Some(note) => {
+            let vault = match call.str("vault") {
+                Some(given) => match exo_access_rt::VaultId::parse(given) {
+                    Ok(id) => Some(id.text()),
+                    Err(e) => return Err(err::access(&e)),
+                },
+                None => None,
+            };
+            let vault = match &vault {
+                Some(vault) => Some(vault.as_str()),
+                None => None,
+            };
+            return read_note(env, vault, note, asked);
+        }
+        None => {}
+    }
+
+    let mut resolved = ResolvedSet::new();
+    let found = match call.str("anchor") {
+        Some(argument) => at_anchor(env, argument, asked)?,
+        None => in_repo(env, call, asked, &mut resolved)?,
+    };
+    let Found { repo, mut answer, citing } = found;
+    match citing {
+        Some(citing) => {
+            let gate = env.gate()?;
+            let cited: Vec<NoteLoc> = cited_by(&gate, repo.as_str(), &citing);
+            let mut list: Vec<Value> = Vec::with_capacity(cited.len());
+            for loc in cited.iter() {
+                list.push(out::note_loc(loc));
+            }
+            let _old = answer.insert("cited_by", Value::Array(list));
+            let _old = answer.insert("vaults", out::strings(env.readable.as_slice()));
+        }
+        None => {}
+    }
+    if !resolved.is_empty() {
+        let _old = answer.insert("resolved", resolved.into_json());
+    }
+    Ok(Value::Object(answer))
+}

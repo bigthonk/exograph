@@ -1,7 +1,29 @@
 #![dialect(Rust)]
 
-//! The `read` tool. Not ported yet: it hands the call to the twin's
-//! `exo_tools::read` ([`super::delegate`]).
+//! The `read` tool, native: verbatim text, a span of a file at any commit, a symbol, a
+//! note, or a commit's diff. The twin's `exo_tools::read`.
+//!
+//! | File | Holds |
+//! |---|---|
+//! | `read/run.rt` | the target a call names, `resolved`, the envelope |
+//! | `read/lines.rt` | the lines of a text, the span asked for, the cut at `max_lines` |
+//! | `read/code.rt` | a file or a symbol at a commit, its outline, the notes citing it |
+//! | `read/commit.rt` | a commit's diff served as text, and the commit at `detailed` |
+//! | `read/diff.rt` | the unified diff of a commit against its first parent |
+//! | `read/note.rt` | a note, behind `exo_notes_gate_rt`'s gate |
+//!
+//! Those files name no dialect crate. This one only hands them the parts of [`Ctx`]
+//! they read.
+
+pub mod code;
+pub mod commit;
+pub mod diff;
+pub mod lines;
+pub mod note;
+pub mod run;
+
+#[cfg(test)]
+mod tests;
 
 use exo_json_rt::Value;
 use exo_mcp_rt::ToolError;
@@ -11,5 +33,18 @@ use super::{Call, Ctx};
 #[unconfined]
 #[partial]
 pub fn run(ctx: &mut Ctx<'_>, call: &Call<'_>) -> Result<Value, ToolError> {
-    super::delegate(ctx, call)
+    let readable = ctx.readable_vaults();
+    let reach = ctx.reach();
+    let repo_ids = ctx.repo_ids();
+    let mut env = run::Env {
+        root_dir: ctx.root_dir,
+        config: ctx.config,
+        views: &mut *ctx.views,
+        notes: &mut *ctx.notes,
+        drift: &mut *ctx.drift,
+        readable,
+        reach,
+        repo_ids,
+    };
+    run::run(&mut env, call)
 }

@@ -1,0 +1,416 @@
+//! The unified diff of a commit against its first parent, as text: the reference's
+//! `history::diff::diff_text_limited`, byte for byte. The twin's `read/diff.rs`. The
+//! lines come from git at query time; the index holds only which paths changed.
+//!
+//! Everything here is total over a [`Repository`]; what reads the disk is the
+//! repository's.
+
+use exo_diff_rt::LineHunk;
+use exo_history_rt::Oid;
+use exo_history_rt::delta::{Content, Contents, MAX_DIFF_BYTES, Opaque, line_hunks};
+use exo_history_rt::model::ChangeStatus;
+use exo_history_rt::query::PathSpec;
+use exo_history_rt::repository::{Change, Repository, changes_of_commit};
+
+use super::lines::{decimal, joined};
+
+/// Unchanged lines shown on each side of a change.
+const CONTEXT_LINES: usize = 3;
+
+/// The most lines of difference one diff computes (`SCAN_MAX_DIFF_LINES`).
+pub const SCAN_MAX_DIFF_LINES: usize = 2_000_000;
+
+/// The most lines of one diff that `read` serves (`DIFF_TEXT_MAX_LINES`).
+pub const DIFF_TEXT_MAX_LINES: usize = 200_000;
+
+/// The lines of a content, without their newlines; a last line without one counts.
+pub fn split_lines(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut lines: Vec<&[u8]> = Vec::new();
+    for line in exo_diff_rt::split_lines(bytes).iter() {
+        let line: &[u8] = *line;
+        match line.split_last() {
+            Some((last, rest)) => lines.push(if *last == b'\n' { rest } else { line }),
+            None => lines.push(line),
+        }
+    }
+    lines
+}
+
+fn ends_without_newline(bytes: &[u8]) -> bool {
+    match bytes.last() {
+        Some(b) => *b != b'\n',
+        None => false,
+    }
+}
+
+/// One side of a hunk's `@@` line.
+pub fn hunk_range(start: usize, count: usize) -> String {
+    let from = decimal(start.saturating_add(1) as u64);
+    if count == 0 {
+        joined(&[decimal(start as u64).as_str(), ",0"])
+    } else if count == 1 {
+        from
+    } else {
+        joined(&[from.as_str(), ",", decimal(count as u64).as_str()])
+    }
+}
+
+/// A line of the diff: line `i` of `lines` after `sign`. `open` says the content does
+/// not end in a newline, which its last line then says.
+fn push_line(out: &mut String, sign: char, lines: &[&[u8]], i: usize, open: bool) {
+    match lines.get(i) {
+        Some(line) => {
+            out.push(sign);
+            out.push_str(&String::from_utf8_lossy(line));
+            out.push('\n');
+            if open && i.saturating_add(1) == lines.len() {
+                out.push_str("\\ No newline at end of file\n");
+            }
+        }
+        None => {}
+    }
+}
+
+/// 0-based, half-open ranges of a hunk on both sides, kept inside the contents.
+#[derive(Clone, Copy, Drop)]
+struct Ranges {
+    old_begin: usize,
+    old_end: usize,
+    new_begin: usize,
+    new_end: usize,
+}
+
+fn ranges(h: &LineHunk, old_len: usize, new_len: usize) -> Ranges {
+    let old_begin = (h.old_start as usize).saturating_sub(1).min(old_len);
+    let new_begin = (h.new_start as usize).saturating_sub(1).min(new_len);
+    Ranges {
+        old_begin,
+        old_end: old_begin.saturating_add(h.old_lines as usize).min(old_len),
+        new_begin,
+        new_end: new_begin.saturating_add(h.new_lines as usize).min(new_len),
+    }
+}
+
+/// The two contents of a diff as lines.
+#[derive(Drop)]
+struct Sides<'a> {
+    old: Vec<&'a [u8]>,
+    new: Vec<&'a [u8]>,
+    /// Whether each content is without a newline at its end.
+    old_open: bool,
+    new_open: bool,
+}
+
+/// One hunk of the text: the changes `group`, whose contexts touch.
+fn write_group(out: &mut String, sides: &Sides<'_>, group: &[Ranges]) {
+    let (first, last) = match (group.first(), group.last()) {
+        (Some(first), Some(last)) => (*first, *last),
+        _ => return,
+    };
+    let lead = first.old_begin.min(CONTEXT_LINES);
+    let old_from = first.old_begin.saturating_sub(lead);
+    let new_from = first.new_begin.saturating_sub(lead);
+    let old_to = last.old_end.saturating_add(CONTEXT_LINES).min(sides.old.len());
+    let new_to = last.new_end.saturating_add(old_to.saturating_sub(last.old_end)).min(sides.new.len());
+    out.push_str(
+        joined(&[
+            "@@ -",
+            hunk_range(old_from, old_to.saturating_sub(old_from)).as_str(),
+            " +",
+            hunk_range(new_from, new_to.saturating_sub(new_from)).as_str(),
+            " @@\n",
+        ])
+        .as_str(),
+    );
+    let mut cursor = old_from;
+    for change in group.iter() {
+        for i in cursor..change.old_begin {
+            push_line(out, ' ', sides.old.as_slice(), i, sides.old_open);
+        }
+        for i in change.old_begin..change.old_end {
+            push_line(out, '-', sides.old.as_slice(), i, sides.old_open);
+        }
+        for i in change.new_begin..change.new_end {
+            push_line(out, '+', sides.new.as_slice(), i, sides.new_open);
+        }
+        cursor = change.old_end;
+    }
+    for i in cursor..old_to {
+        push_line(out, ' ', sides.old.as_slice(), i, sides.old_open);
+    }
+}
+
+/// The hunks as text. Changes whose context would touch or overlap share one hunk.
+pub fn write_hunks(out: &mut String, old: &[u8], new: &[u8], hunks: &[LineHunk]) {
+    let sides = Sides {
+        old: split_lines(old),
+        new: split_lines(new),
+        old_open: ends_without_newline(old),
+        new_open: ends_without_newline(new),
+    };
+    let mut group: Vec<Ranges> = Vec::new();
+    for hunk in hunks.iter() {
+        let next = ranges(hunk, sides.old.len(), sides.new.len());
+        let joins = match group.last() {
+            Some(last) => next.old_begin <= last.old_end.saturating_add(2 * CONTEXT_LINES),
+            None => true,
+        };
+        if !joins {
+            write_group(out, &sides, group.as_slice());
+            group = Vec::new();
+        }
+        group.push(next);
+    }
+    write_group(out, &sides, group.as_slice());
+}
+
+/// The first seven hex digits of an id; zeros for a side that is not there.
+fn short(oid: &Option<Oid>) -> String {
+    match oid {
+        Some(oid) => {
+            let hex = oid.to_hex();
+            match hex.as_str().get(..7) {
+                Some(head) => String::from(head),
+                None => hex,
+            }
+        }
+        None => String::from("0000000"),
+    }
+}
+
+/// A file mode in octal.
+pub fn octal(mode: u32) -> String {
+    let mut digits: Vec<u8> = Vec::new();
+    let mut rest = mode;
+    // The digits of a u32 from the last: at most eleven, and one for 0.
+    for _ in 0..11 {
+        digits.push((rest % 8) as u8);
+        rest = rest / 8;
+        if rest == 0 {
+            break;
+        }
+    }
+    let mut out = String::new();
+    for i in 0..digits.len() {
+        match digits[digits.len() - 1 - i] {
+            0 => out.push('0'),
+            1 => out.push('1'),
+            2 => out.push('2'),
+            3 => out.push('3'),
+            4 => out.push('4'),
+            5 => out.push('5'),
+            6 => out.push('6'),
+            _ => out.push('7'),
+        }
+    }
+    out
+}
+
+fn opaque_of(content: Content) -> Option<Opaque> {
+    match content {
+        Content::Opaque(why) => Some(why),
+        _ => None,
+    }
+}
+
+fn is_modified(status: ChangeStatus) -> bool {
+    match status {
+        ChangeStatus::Modified => true,
+        _ => false,
+    }
+}
+
+fn same_id(a: &Option<Oid>, b: &Option<Oid>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => exo_history_rt::same_oid(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The line hunks of a change; none for contents past what a diff reads, which
+/// [`Contents`] never gives as text.
+fn hunks_of(status: ChangeStatus, old: &[u8], new: &[u8]) -> Vec<LineHunk> {
+    if (old.len() as u64) < MAX_DIFF_BYTES && (new.len() as u64) < MAX_DIFF_BYTES {
+        line_hunks(status, old, new)
+    } else {
+        Vec::new()
+    }
+}
+
+/// The diff of one file: git's header, then the hunks, or why there are none.
+fn write_file_diff(out: &mut String, change: &Change, contents: &Contents, old: Content, new: Content) {
+    let path = change.path.as_str();
+    out.push_str(joined(&["diff --git a/", path, " b/", path, "\n"]).as_str());
+    let mut same_mode = String::new();
+    match (change.old_mode, change.new_mode) {
+        (None, Some(mode)) => out.push_str(joined(&["new file mode ", octal(mode).as_str(), "\n"]).as_str()),
+        (Some(mode), None) => out.push_str(joined(&["deleted file mode ", octal(mode).as_str(), "\n"]).as_str()),
+        (Some(a), Some(b)) => {
+            if a != b {
+                out.push_str(
+                    joined(&["old mode ", octal(a).as_str(), "\nnew mode ", octal(b).as_str(), "\n"]).as_str(),
+                );
+            } else {
+                same_mode = joined(&[" ", octal(a).as_str()]);
+            }
+        }
+        (None, None) => {}
+    }
+    if same_id(&change.old, &change.new) {
+        // Only the mode changed.
+        return;
+    }
+    out.push_str(
+        joined(&[
+            "index ",
+            short(&change.old).as_str(),
+            "..",
+            short(&change.new).as_str(),
+            same_mode.as_str(),
+            "\n",
+        ])
+        .as_str(),
+    );
+    let old_name = match &change.old {
+        Some(_) => joined(&["a/", path]),
+        None => String::from("/dev/null"),
+    };
+    let new_name = match &change.new {
+        Some(_) => joined(&["b/", path]),
+        None => String::from("/dev/null"),
+    };
+    let (old_text, new_text) = match (contents.text(old), contents.text(new)) {
+        (Some(old_text), Some(new_text)) => (old_text, new_text),
+        _ => {
+            let why = match opaque_of(old) {
+                Some(why) => Some(why),
+                None => opaque_of(new),
+            };
+            let (files, end) = match why {
+                Some(Opaque::Binary) | None => ("Binary files ", " differ\n"),
+                Some(Opaque::Oversize) => ("Files ", " differ (not shown: larger than max_text_bytes)\n"),
+                Some(Opaque::Missing) => ("Files ", " differ (not shown: content missing from the mirror)\n"),
+            };
+            out.push_str(joined(&[files, old_name.as_str(), " and ", new_name.as_str(), end]).as_str());
+            return;
+        }
+    };
+    let hunks = hunks_of(change.status, old_text, new_text);
+    if hunks.is_empty() {
+        return;
+    }
+    out.push_str(joined(&["--- ", old_name.as_str(), "\n+++ ", new_name.as_str(), "\n"]).as_str());
+    write_hunks(out, old_text, new_text, hunks.as_slice());
+}
+
+fn count_newlines(text: &str) -> usize {
+    let mut n = 0usize;
+    for b in text.bytes() {
+        if b == b'\n' {
+            n = n.saturating_add(1);
+        }
+    }
+    n
+}
+
+/// The start of `text` up to its `n`th newline (from 1), that newline included; all of
+/// it when there are fewer, and nothing for 0.
+pub fn first_lines(text: &str, n: usize) -> &str {
+    if n == 0 {
+        return "";
+    }
+    let bytes = text.as_bytes();
+    let mut seen = 0usize;
+    for i in 0..bytes.len() {
+        if bytes[i] == b'\n' {
+            seen = seen.saturating_add(1);
+            if seen == n {
+                return match text.get(..i + 1) {
+                    Some(head) => head,
+                    None => text,
+                };
+            }
+        }
+    }
+    text
+}
+
+/// The unified diff of `commit` against its first parent (a root commit against the
+/// empty tree), only for the paths `path` matches when it is given. At most
+/// `max_lines` lines; the flag says the diff was cut there (or at the cap on work).
+pub fn diff_text_limited<R: Repository>(
+    source: &mut R,
+    commit: &Oid,
+    path: Option<&str>,
+    max_text_bytes: u64,
+    max_lines: usize,
+) -> exo_history_rt::Result<(String, bool)> {
+    let spec = match path {
+        Some(path) => Some(PathSpec::new(path)),
+        None => None,
+    };
+    let info = source.commit(commit)?;
+    let changes = changes_of_commit(source, &info)?;
+    let mut contents = Contents::new(max_text_bytes);
+    let mut out = String::new();
+    let mut lines = 0usize;
+    let mut diffed = 0usize;
+    for change in changes.iter() {
+        let wanted = match &spec {
+            Some(spec) => spec.matches(change.path.as_str()),
+            None => true,
+        };
+        if !wanted {
+            continue;
+        }
+        if diffed >= SCAN_MAX_DIFF_LINES {
+            return Ok((out, true));
+        }
+        let (old, new) = contents.sides(source, change)?;
+        let mut text = String::new();
+        match change.status {
+            ChangeStatus::TypeChanged => {
+                // As git shows it: the old entry is deleted, then the new one is added.
+                let gone = Change {
+                    path: change.path.clone(),
+                    status: ChangeStatus::Deleted,
+                    old: change.old,
+                    new: None,
+                    old_mode: change.old_mode,
+                    new_mode: None,
+                };
+                let born = Change {
+                    path: change.path.clone(),
+                    status: ChangeStatus::Added,
+                    old: None,
+                    new: change.new,
+                    old_mode: None,
+                    new_mode: change.new_mode,
+                };
+                write_file_diff(&mut text, &gone, &contents, old, Content::Absent);
+                write_file_diff(&mut text, &born, &contents, Content::Absent, new);
+            }
+            _ => {
+                if is_modified(change.status) {
+                    match (contents.text(old), contents.text(new)) {
+                        (Some(old_text), Some(new_text)) => {
+                            diffed = diffed.saturating_add(exo_diff_rt::diff_work(old_text, new_text));
+                        }
+                        _ => {}
+                    }
+                }
+                write_file_diff(&mut text, change, &contents, old, new);
+            }
+        }
+        let added = count_newlines(text.as_str());
+        if lines.saturating_add(added) > max_lines {
+            // Keep whole lines up to the limit.
+            out.push_str(first_lines(text.as_str(), max_lines.saturating_sub(lines)));
+            return Ok((out, true));
+        }
+        out.push_str(text.as_str());
+        lines = lines.saturating_add(added);
+    }
+    Ok((out, false))
+}
