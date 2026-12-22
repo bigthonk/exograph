@@ -13,7 +13,7 @@ from Rattle.exo_notes_gate_rt.crate.given use
     gate-impl-Gate-is_oversize-given,
     gate-impl-Gate-served-given, gate-checksum_text-given, gate-put_bytes-given,
     words-lossy-given, words-impl-Snapshot-word_docs-given, words-impl-Gate-word_candidates-given,
-    citing-at_or_below-given, citing-notes_citing_repos-given, citing-notes_citing-given, glob-falses-given, glob-impl-PathGlob-matches-given, glob-impl-PathGlob-new-given, glob-impl-PathGlob-settle-given, glob-segment_match-given, glob-segments-given, msg-push_debug-given, msg-push_decimal-given, msg-trim_byte-given, msg-trim-given, names-is_note_path-given, names-named_in-given, names-named-given, readset-anchors-given, readset-read_set-given,
+    citing-at_or_below-given, citing-notes_citing_repos-given, citing-notes_citing-given, glob-falses-given, glob-impl-PathGlob-matches-given, glob-impl-PathGlob-new-given, glob-impl-PathGlob-settle-given, glob-segment_match-given, glob-segments-given, msg-push_decimal-given, msg-trim_byte-given, msg-trim-given, names-is_note_path-given, names-named_in-given, names-named-given, readset-anchors-given, readset-read_set-given,
     lines-line_passes-given, lines-obs_line-given, lines-superseded_by-given, out-name_of-given, lines-author_out-given,
     lines-has_place-given, lines-split_once-given, lines-is_review-given, lines-observations-given, lines-sorted-given,
     lines-author_matches-given, lines-split_on-given, lines-supersession_chain-given, lines-walk-given, lines-step-given,
@@ -309,12 +309,6 @@ abbrev pub glob-segments {𝓁} : glob-segments-given {𝓁, _}
 glob-segments = record {
   loop-i = λ now. ⊤;
   loop-i-measure = λ now. (length now.s + 1) - now.i;
-}
-
-abbrev pub msg-push_debug {𝓁} : msg-push_debug-given {𝓁, _}
-msg-push_debug = record {
-  loop-i = λ now. ⊤;
-  loop-i-measure = λ now. length now.s - now.i;
 }
 
 abbrev pub msg-push_decimal {𝓁} : msg-push_decimal-given {𝓁, _}

@@ -133,6 +133,8 @@ fn names_to_ask(all: &exo_notes_rt::rows::Index) -> Vec<String> {
         String::from("a\u{7f}b"),
         String::from("a\"b\\c'd"),
         String::from("a\nb\rc\0d\u{1b}e"),
+        // And characters past ASCII it escapes, among some it does not.
+        String::from("a\u{9f}b\u{a0}c\u{ad}d\u{200b}e\u{301}f\u{2028}g\u{e000}h\u{10ffff}é 日本 😀"),
     ];
     for n in all.notes() {
         let path = text(all.str(n.path));
@@ -192,6 +194,63 @@ fn named_is_the_twins() {
         }
     }
     assert!(ok > 50 && titles > 0 && vaults > 0 && oversize > 0, "{ok} {titles} {vaults} {oversize}");
+}
+
+/// The messages quote a name as the twin's do, for every character there is, in names of
+/// many; the lowest also each in names of their own, first (white space there is trimmed)
+/// and after a letter. The twin here is the one Rattle builds.
+#[test]
+#[unconfined]
+#[partial]
+fn quoted_names_are_the_twins() {
+    let bytes = twin_file();
+    let docs = documents();
+    let snapshot = twin_snapshot(&bytes, &docs);
+    let (reach_rs, reach_rt) = reaches(CHAINS[0]);
+    let rs = RsGate::new(&snapshot, &reach_rs);
+    let gate = gate_of(&bytes, &reach_rt);
+    let mut names: Vec<String> = Vec::new();
+    let mut run = String::from("x");
+    let mut n = 0u32;
+    for code in 0u32..0x110000 {
+        match char::from_u32(code) {
+            Some(c) => {
+                run.push(c);
+                n += 1;
+                if code < 0x800 {
+                    names.push(format!("{c}y"));
+                    names.push(format!("x{c}y"));
+                }
+            }
+            None => {}
+        }
+        if run.len() > 4000 {
+            run.push('x');
+            names.push(run);
+            run = String::from("x");
+        }
+    }
+    run.push('x');
+    names.push(run);
+    assert_eq!(n, 0x110000 - 0x800);
+    let mut escaped = 0;
+    for name in &names {
+        match (named(&gate, None, name.as_bytes()), exo_notes::names::named(&rs, None, name)) {
+            (Err(e), Err(e_rs)) => {
+                let (mine, twin) = (error_text(&e), error_text_rs(&e_rs));
+                let differs = mine.chars().zip(twin.chars()).position(|(a, b)| a != b);
+                assert!(mine == twin, "from {:?}, at {differs:?} of the message", name.chars().nth(1));
+                if text(e.message()).contains("\\u{") {
+                    escaped += 1;
+                }
+            }
+            _ => panic!("{name:?} names a note"),
+        }
+    }
+    assert!(escaped > 200, "{escaped}");
+    // Bytes that are not UTF-8, which the twin cannot be given, become U+FFFD.
+    let odd = named(&gate, None, b"a\xffb").err().unwrap();
+    assert!(text(odd.message()).contains("the title \"a\u{fffd}b\" ("));
 }
 
 #[test]
