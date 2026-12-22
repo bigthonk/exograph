@@ -556,11 +556,12 @@ No goal is open. What the contracts leave unsaid:
   messages are those of the twin built by Rattle, byte for byte: a name is quoted by
   the standard library's `Debug` of a `String`, as the twin's `{name:?}` is
   (`quoted_names_are_the_twins`). The twin built by cargo has rustc's own tables. A
-  list of what each escapes past ASCII, made once by hand and not a test, found one
-  kind of difference: Rattle's tables are Unicode 17's, so it escapes 12,970 code
-  points that rustc 1.100.1, whose tables are Unicode 18's, writes as they are
-  (`TOOLCHAIN.md`). A name that is not UTF-8, which the twin cannot be given, is
-  quoted as `from_utf8_lossy` reads it.
+  list of what each escapes past ASCII, made once by hand and not a test (every scalar
+  value after an `x`, through `{:?}` in a program of each), found one kind of
+  difference: Rattle's tables are Unicode 17's, so it escapes 12,970 code points that
+  rustc 1.100.1, whose tables are Unicode 18's, writes as they are (`TOOLCHAIN.md`). A
+  name that is not UTF-8, which the twin cannot be given, is quoted as
+  `from_utf8_lossy` reads it.
 - `PathGlob` matches a segment against a `*` pattern by a table of prefixes, where the
   twin backtracks to the last star; both accept the same paths (compared on 21
   patterns and 17 paths).
@@ -838,7 +839,7 @@ equal score ordered backwards, a partial floor rounded down, the raw-text pre-ch
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
 
-There are 27 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+There are 28 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -863,10 +864,10 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,349 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,628 |
+| Code (`src/*.rt` without tests) | 6,314 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,687 |
 | Specs (`specs/*.antt`) | 612 |
-| Proofs (`proofs/*.antt`) | 1,257 |
+| Proofs (`proofs/*.antt`) | 1,251 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
