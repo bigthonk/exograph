@@ -11,8 +11,8 @@ The twin is 16,272 lines. Most of them read or write the index and the vault: `s
 `sync`, `indexer`, `remote`, `drift`, `localtime`, and the bodies of `search`, `read`,
 `symbol`, `map`, `history` and `links` that walk git objects and index rows. That IO
 layer is being ported tool by tool onto the native crates: the helpers the tools share
-(`shared/`), `sync` and the indexer (`indexing/`) and `search` (`tools/search/`) are
-native now, and the other tools still run in the twin (see "The native dispatch").
+(`shared/`), `sync`, the indexer (`indexing/`) and the ported tools are native now, and
+the tools `tools::delegate` lists still run in the twin (see "The native dispatch").
 
 The rest of this section is the part of every handler that touches no IO. A call
 goes through three stages (`src/lib.rt`):
@@ -42,8 +42,8 @@ the native dispatch (`tools.rt`), one module per tool under `tools/`. See "The t
 behind exo_cli_rt's seam" and "The native dispatch".
 
 The helpers the tool modules share are native, over the native crates, in `shared/`
-(see "The shared helpers"). `search` runs on them natively (see "search"); the other
-tool modules still delegate.
+(see "The shared helpers"). The ported tools run on them natively; the modules of the
+others still delegate.
 
 JSON is held in an arena, `doc::Doc`: a `Vec` of nodes that refer to their children
 by index. It is not a recursive type, so it is `Drop` and every walk over it is a
@@ -67,7 +67,7 @@ session id (`tools.rt`) takes `exo_write_rt`'s `random_hex` over `exo_access_rt`
 
 `source.rt`, the IO shell, also needs `exo_cli_rt` (the seam), `exo_config_rt` and
 `exo_access_rt` (its types). Then come the Rust-dialect crates of the
-tools not ported yet (all but `search`): `exo_tools`, `exo_config` (the config they run
+tools not ported yet (those in `tools::delegate`): `exo_tools`, `exo_config` (the config they run
 on) and `exo_access` (its errors). `twin.rt`, the conversions it uses,
 also names `exo_json`, `exo_mcp` and `exo_write` (the twin's read set), and `tools.rt`
 names `exo_tools` and `exo_write` (the twin's per-session state, which the twin's tools
@@ -141,8 +141,8 @@ because `exo_access_rt`'s `Reach` has no public empty value; `gate` then builds
 `exo_notes_gate_rt`'s `Gate::refused`, which shows no vault, as the twin's gate of an
 empty reach does.
 
-Every tool module but `search` still hands its call to the twin's module of the same name through
-`tools::delegate`, the one place the twin's context is built: it converts the call's
+The module of a tool not ported yet hands its call to the twin's module of the same name
+through `tools::delegate`, the one place the twin's context is built: it converts the call's
 arguments and the session's read set to the twin's values, runs the twin's tool, and
 converts the answer or error back. The twin's answer is sorted, cut and recorded by
 `tools::run`, as the twin's `Tools::run` would.
@@ -345,7 +345,7 @@ The recursions have sizes in `proofs/Invariants.antt`:
 
 ## Tests
 
-`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 66 tests.
+`bazel test //rt/crates/exo_tools:exo_tools_rt_test` runs 72 tests.
 
 Unit tests (`src/tests.rt`):
 
@@ -462,7 +462,7 @@ through their JSON text, which both JSON crates print alike. The tests are:
   writes must be numbered 1 and 2 in both (the write count and the twin's write-log
   state carry from call to call), and each write's note, vault, author, number of
   lines and recorded read set (`served`) must match. That is the read set reaching
-  the twin's `note_append` through `delegate`.
+  `note_append`.
 - **`the_call_reads_its_arguments_as_the_twin_does`.** Every accessor of `call::Call`
   against the twin's `Call` on the same arguments, including values past `u32`,
   negative numbers, non-strings in a string list, and absent keys.
@@ -656,11 +656,12 @@ the unfetched note logged every time (`the_indexer_logs_...`), and a clone not r
   Whenever `run` returns, its text is bounded. `source.rt`, `twin.rt`, `tools.rt` and
   the tool modules under `tools/` are the other such code, with `indexing/`: they run
   the twin's tools (through `tools::delegate`) and convert its values, or run natively
-  (`search` over `shared/`, `sync` and the indexer), and are tested, not proved.
-- **Every tool but `search` still runs in the twin.** See "The native dispatch": the
-  dispatch, the cut, the read set and the call are native, and so are the helpers the
-  tools share (`shared/`) and `search`, but the other tool modules delegate. The
-  shared helpers and `search` do IO and are tested against the twin, not proved.
+  (the ported tools over `shared/`, `sync` and the indexer), and are tested, not proved.
+- **Some tools still run in the twin.** See "The native dispatch": the dispatch, the
+  cut, the read set and the call are native, and so are the helpers the tools share
+  (`shared/`), `sync`, the indexer and the ported tools, but the modules of the tools in
+  `tools::delegate` hand their call on. What is native does IO and is tested against the
+  twin, not proved.
 - **`source.rt` reads the config twice.** See "The tools behind exo_cli_rt's seam":
   a file that changes between the two reads is refused, not served.
 - **The search plan has no functional contract.** It is compared with the twin only
@@ -744,10 +745,7 @@ Group 5 of the tool port: `note_append` (the twin's `note_append.rs`, with its c
 `localtime.rs`) and `status` (the twin's `status.rs`, with the read side of its mirror
 state, `remote.rs`). Both tools are native now: their arms are gone from
 `tools::delegate`, and `tools::run` reaches `tools/note_append.rt` and
-`tools/status.rt`, which no longer call the twin. Where a section above, or a doc
-comment of `src/lib.rt`, `src/source.rt` or `src/differential.rt`, says that every tool
-module but `search` delegates, or that a session's read set reaches the twin's
-`note_append`, these two are native as well. `delegate` still converts the read set and
+`tools/status.rt`, which no longer call the twin. `delegate` still converts the read set and
 passes the session's id, start, writes and `RootState`, because the twin's `Ctx` has
 those fields, but no tool left in it reads them; they go with the last tool that
 delegates.

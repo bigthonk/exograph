@@ -57,8 +57,8 @@ rattle_library(
         "//rt/crates/exo_syntax:exo_syntax_rt",
         "//rt/crates/exo_text:exo_text_rt",
         "//rt/crates/exo_trust:exo_trust_rt",
-        # ... and what is still Rust-dialect, the tools not ported yet (all but
-        # `search`): exo_tools, exo_config and exo_access for the config it runs on,
+        # ... and what is still Rust-dialect, the tools not ported yet (those in
+        # tools::delegate): exo_tools, exo_config and exo_access for the config it runs on,
         # exo_json and exo_mcp for the values and errors src/twin.rt converts, and
         # exo_write for the read set and the write-log state the twin's tools take
         # (src/tools.rt).
