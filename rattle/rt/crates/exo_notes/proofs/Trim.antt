@@ -1,4 +1,5 @@
--- Lemmas that cite no goal: `trim`, `trim_start` and `trim_end` leave one text only.
+-- Lemmas that cite no goal: `trim`, `trim_start` and `trim_end` leave one text only, and
+-- `rs.trimmed` and `rs.trimmed_end` keep to the laws.
 -- Their contracts are relations (`Trims`, `TrimsStart`, `TrimsEnd` of the core specs);
 -- what any two texts that one relates a text to are, is the same.
 
@@ -13,6 +14,17 @@ from native.List use drop, length, lengths, take
 from std.Bool use true
 from std.Option use none, some
 from std.Path use ap, subst, sym, ◌∙◌
+from std.List use append_assoc, append-nil, reverse, reverse-cons, reverse-reverse, ◌++◌, ◌∷◌, []
+from native.List use drop_left, take_left
+from Rattle.core.specs.Lemmas.Traits.Cmp use by_bool
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Text.Char use is_whitespace
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use AreScalars, encode_all
+from std.Bool use cond, false
+use Rattle.exo_notes_rt.specs.Resolve as rs
 
 mod _ (m : Matcher) (cut : ℕ → List ℕ → List ℕ) where
   -- A run of cuts from `whole` cuts nothing, or cuts first what `m` finds in `whole`.
@@ -102,3 +114,105 @@ mod _ (test : ℕ → Bool) where
       let same = trims_start_once whole middle other_middle start other_start in
       trims_end_once other_middle one other
         (subst (λ t. TrimsEnd test t one) same end) other_end
+
+-- ---- `rs.trimmed` and `rs.trimmed_end` keep to the laws
+
+encode_all-append : (xs ys : List ℕ) → encode_all (xs ++ ys) ≡ encode_all xs ++ encode_all ys
+encode_all-append [] ys = refl
+encode_all-append (x ∷ xs) ys =
+    ap (λ t. encode x ++ t) (encode_all-append xs ys) ∙ sym (append_assoc (encode x) (encode_all xs) (encode_all ys))
+
+scalars-append : (xs ys : List ℕ) → AreScalars xs → AreScalars ys → AreScalars (xs ++ ys)
+scalars-append [] ys _ h = h
+scalars-append (x ∷ xs) ys h k = (h.0, scalars-append xs ys h.1 k)
+
+scalars-reverse : (xs : List ℕ) → AreScalars xs → AreScalars (reverse xs)
+scalars-reverse [] _ = tt
+scalars-reverse (x ∷ xs) h =
+    subst AreScalars (sym (reverse-cons x xs)) (scalars-append (reverse xs) [ x ] (scalars-reverse xs h.1) (h.0, tt))
+
+scalars-skip : (test : ℕ → Bool) (xs : List ℕ) → AreScalars xs → AreScalars (rs.skip_while test xs)
+scalars-skip test [] _ = tt
+scalars-skip test (x ∷ xs) h =
+    by_bool (test x)
+      (λ yes.
+        let skips : rs.skip_while test (x ∷ xs) ≡ rs.skip_while test xs = grind only yes in
+        subst AreScalars (sym skips) (scalars-skip test xs h.1))
+      (λ no.
+        let skips : rs.skip_while test (x ∷ xs) ≡ x ∷ xs = grind only no in
+        subst AreScalars (sym skips) h)
+
+-- The bytes of characters given from their end, with `c` the last.
+encode_snoc : (back : List ℕ) (c : ℕ) → encode_all (reverse (c ∷ back)) ≡ encode_all (reverse back) ++ encode c
+encode_snoc back c =
+    ap encode_all (reverse-cons c back)
+    ∙ encode_all-append (reverse back) [ c ]
+    ∙ ap (λ t. encode_all (reverse back) ++ t) (append-nil (encode c))
+
+no_first : (c : ℕ) (rest : List ℕ) → IsFirst [] c rest → ⊥
+no_first c rest first = grind only (first.1, lengths, encode_length c)
+
+no_last : (c : ℕ) (rest : List ℕ) → IsLast [] c rest → ⊥
+no_last c rest last = grind only (last.1, lengths, encode_length c)
+
+mod _ (test : ℕ → Bool) where
+  start_from : (whole cs : List ℕ) → AreScalars cs
+      → Strips (EndIs IsFirst λ c. test c ≡ true) drop whole (encode_all cs)
+      → TrimsStart test whole (encode_all (rs.skip_while test cs))
+  start_from whole [] _ run = (run, inl (λ c rest first _. no_first c rest first))
+  start_from whole (c ∷ cs) h run =
+      by_bool (test c)
+        (λ yes.
+          let step = another (encode_all (c ∷ cs)) (length (encode c)) run (c, encode_all cs, (h.0, refl), yes, refl) in
+          let next = subst (Strips (EndIs IsFirst λ c. test c ≡ true) drop whole) (drop_left (encode c) (encode_all cs)) step in
+          let skips : rs.skip_while test (c ∷ cs) ≡ rs.skip_while test cs = grind only yes in
+          subst (λ t. TrimsStart test whole (encode_all t)) (sym skips) (start_from whole cs h.1 next))
+        (λ no.
+          let skips : rs.skip_while test (c ∷ cs) ≡ c ∷ cs = grind only no in
+          subst (λ t. TrimsStart test whole (encode_all t)) (sym skips)
+            (run, inl (λ c' rest' first' sought.
+              let same = first_once c' c rest' (encode_all cs) first' (h.0, refl) in
+              grind only (no, sought, same.0))))
+
+  -- `back` is the characters from the end.
+  end_from : (whole back : List ℕ) → AreScalars back
+      → Strips (EndIs IsLast λ c. test c ≡ true) drop_last whole (encode_all (reverse back))
+      → TrimsEnd test whole (encode_all (reverse (rs.skip_while test back)))
+  end_from whole [] _ run = (run, inl (λ c rest last _. no_last c rest last))
+  end_from whole (c ∷ back) h run =
+      let bytes = encode_snoc back c in
+      by_bool (test c)
+        (λ yes.
+          let step = another (encode_all (reverse (c ∷ back))) (length (encode c)) run
+              (c, encode_all (reverse back), (h.0, bytes), yes, refl) in
+          let cut : drop_last (length (encode c)) (encode_all (reverse (c ∷ back))) ≡ encode_all (reverse back) =
+            ap (drop_last (length (encode c))) bytes
+            ∙ grind only (lengths, take_left (encode_all (reverse back)) (encode c)) in
+          let next = subst (Strips (EndIs IsLast λ c. test c ≡ true) drop_last whole) cut step in
+          let skips : rs.skip_while test (c ∷ back) ≡ rs.skip_while test back = grind only yes in
+          subst (λ t. TrimsEnd test whole (encode_all (reverse t))) (sym skips) (end_from whole back h.1 next))
+        (λ no.
+          let skips : rs.skip_while test (c ∷ back) ≡ c ∷ back = grind only no in
+          subst (λ t. TrimsEnd test whole (encode_all (reverse t))) (sym skips)
+            (run, inl (λ c' rest' last' sought.
+              let same = last_once c' c rest' (encode_all (reverse back)) last' (h.0, bytes) in
+              grind only (no, sought, same.0))))
+
+pub trimmed_end_law : rs.TrimEndLaw rs.trimmed_end
+trimmed_end_law s text =
+    let (scalars, is) = has_its_characters s (test_out s text) in
+    let cs = characters_of s in
+    let run : Strips (EndIs IsLast λ c. is_whitespace c ≡ true) drop_last s (encode_all (reverse (reverse cs))) =
+      subst (Strips (EndIs IsLast λ c. is_whitespace c ≡ true) drop_last s) (is ∙ ap encode_all (sym (reverse-reverse cs))) nothing in
+    end_from is_whitespace s (reverse cs) (scalars-reverse cs scalars) run
+
+pub trimmed_law : rs.TrimLaw rs.trimmed
+trimmed_law s text =
+    let (scalars, is) = has_its_characters s (test_out s text) in
+    let cs = characters_of s in
+    let run : Strips (EndIs IsFirst λ c. is_whitespace c ≡ true) drop s (encode_all cs) =
+      subst (Strips (EndIs IsFirst λ c. is_whitespace c ≡ true) drop s) is nothing in
+    let middle = rs.trimmed_start s in
+    let utf8 : is_utf8 middle ≡ true =
+      test_in (rs.skip_while is_whitespace cs, scalars-skip is_whitespace cs scalars, refl) in
+    (middle, start_from is_whitespace s cs scalars run, trimmed_end_law middle utf8)
