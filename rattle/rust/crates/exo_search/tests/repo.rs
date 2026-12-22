@@ -2,8 +2,9 @@
 //! path comes from `CARGO_MANIFEST_DIR`. Skips when there is no git metadata to read (a
 //! source archive, a shallow or partial clone that lacks the objects).
 //!
-//! Nothing here depends on what the repository holds: every answer of the index is
-//! held against a scan of every text file of the commit.
+//! The answers of the index are held against a scan of every text file of the commit,
+//! whatever the repository holds. Only the last check names a function of it
+//! (`fold_char`), while the file that defines it is there.
 //!
 //! An integration test, outside `src/`, so Rattle never reads it (its rules take only
 //! `src/**`, and `env!` there sees only a rule's `crate_env`).
@@ -213,15 +214,31 @@ fn this_repository_at_head() {
         assert!(lower.contains("search") || lower.contains("index"), "{line:?}");
         assert!(hit.refs.is_none() || hit.symbol.is_some());
     }
-    // While the Rust reference is in the tree: its fold is found, defined and used.
-    if by_path.contains_key("src/text/fold.rs") {
+    // While the Rust reference is in the tree: its fold is found, defined and used. In
+    // `src` it is the best hit; in the whole repository only the port's copy of it can
+    // come before it (a shorter file with more matching lines).
+    let (reference, port) = ("src/text/fold.rs", "rattle/rust/crates/exo_text/src/fold.rs");
+    if by_path.contains_key(reference) {
+        let signature = "pub fn fold_char(c: char) -> char";
         let mut request = Request::new(pattern("fold_char", SearchMode::Literal, true));
         request.detailed = true;
-        let answer = search(&mut opened.index, &mut opened.source, &request).unwrap();
-        let top = &answer.hits.as_ref().unwrap()[0];
-        assert_eq!((top.path.as_str(), top.symbol.as_deref(), top.score), ("src/text/fold.rs", Some("fold_char"), 1.0));
-        assert_eq!(top.signature.as_deref(), Some("pub fn fold_char(c: char) -> char"));
-        assert!(top.refs.unwrap_or(0) > 0 && top.tier.is_some());
+        for path in [Some("src"), None] {
+            request.query.path = path.map(String::from);
+            let answer = search(&mut opened.index, &mut opened.source, &request).unwrap();
+            let hits = answer.hits.as_ref().unwrap();
+            let at = hits.iter().position(|hit| hit.path == reference);
+            let at = at.expect("the reference's fold on the first page");
+            let before: Vec<&str> = hits[..at].iter().map(|hit| hit.path.as_str()).collect();
+            assert!(before.is_empty() || (path.is_none() && before == [port]), "{before:?} in {path:?}");
+            assert_eq!(hits[0].score, 1.0);
+            assert!(hits.windows(2).all(|w| w[0].score >= w[1].score), "{hits:?}");
+            for hit in &hits[..=at] {
+                let line = by_path[hit.path.as_str()].lines().nth(hit.line as usize - 1).unwrap();
+                assert!(line.starts_with(signature), "{hit:?}");
+                assert_eq!((hit.symbol.as_deref(), hit.signature.as_deref()), (Some("fold_char"), Some(signature)));
+                assert!(hit.refs.unwrap_or(0) > 0 && hit.tier.is_some(), "{hit:?}");
+            }
+        }
     }
 
     // Opened again, the index directory has nothing to take in.
