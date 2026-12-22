@@ -450,7 +450,7 @@ Two limits:
 written for this crate, and nothing ties it to what the matcher in `exo_regex` runs.
 
 - **The expressions.** `Rx` has `eps`, `lit d` (one folded character), `gap` (any text),
-  `seq`, `alt` and `star`. `Matches r w` says that the bytes `w` (UTF-8) match `r`; for
+  `seq`, `alt` and `star`. `Matches r w` says that the bytes `w` (a run of the folded text) match `r`; for
   `star` there are pieces `ws` with `w ≡ joined ws`, each of which matches. A repeated
   item reads as itself, as `seq r (star r)` (at least once) or as `star r` (maybe absent).
 - **The reading over-approximates the engine**: a class (`[...]`, `\d`, `\p{L}`, `.`)

@@ -546,7 +546,7 @@ fn regex_plans_accept_every_text_that_contains_a_match() {
     let mut rng = Rng(7);
     let mut selective = 0;
     let config = exo_regex::Config { case_insensitive: true, multi_line: true, ..exo_regex::Config::default() };
-    let alphabet: Vec<char> = "abcxyzXYZ_é語-.\t\n ]qk7\u{17F}\u{212A}".chars().collect();
+    let alphabet: Vec<char> = "abcxyzXYZ_é語-.\t\n ]qsk7\u{17F}\u{212A}".chars().collect();
     let mut compiled = 0;
     let mut engine_built = 0;
     let mut engine_other = 0;
@@ -607,7 +607,7 @@ fn regex_plans_accept_every_text_that_contains_a_match() {
     }
     assert!(selective > 1000, "{selective}");
     // Most patterns compile, the engine matches nearly every built text (all but some
-    // whose assertions the context breaks), and hundreds of the engine's matches in the
+    // with assertions that do not hold where they fall), and hundreds of the engine's matches in the
     // other texts are under plans that are not `All`.
     assert!(compiled > 2000, "{compiled}");
     assert!(engine_built * 20 > compiled * 19, "{engine_built} of {compiled}");
