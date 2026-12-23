@@ -6,6 +6,8 @@
 //! vault and with none. Each answer, cursor included, or each error must print alike,
 //! and every cursor is followed for a few pages on both sides.
 
+mod repos;
+
 use exo_json::Value;
 
 use crate::shared::tests::{ABSENT, Fixture, TINY, fixture, keep, same};

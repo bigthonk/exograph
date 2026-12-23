@@ -1,3 +1,5 @@
+#![dialect(Rust)]
+
 //! Scopes `commits` and `diffs`: commit messages and changed lines along the
 //! first-parent chain of one tracked ref. The twin's `search/commits.rs`.
 //!

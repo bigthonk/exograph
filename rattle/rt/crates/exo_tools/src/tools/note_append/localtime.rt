@@ -276,13 +276,13 @@ impl<'a> Cursor<'a> {
                 return None;
             }
             let d = self.number(1)?;
-            if m < 1 || m > 12 || w < 1 || w > 5 || d > 6 {
+            if m < 1 || m > 12 || w < 1 || w > 5 || d < 0 || d > 6 {
                 return None;
             }
             RuleDay::Month(m as u8, w as u8, d as u8)
         } else {
             let n = self.number(3)?;
-            if n > 365 {
+            if n < 0 || n > 365 {
                 return None;
             }
             RuleDay::Julian0(n as u16)
@@ -375,7 +375,7 @@ fn be_i64(bytes: &[u8], at: usize) -> Option<i64> {
         let b = byte(bytes, at.checked_add(k)?)?;
         value = (value << 8) | b as u64;
     }
-    Some(value as i64)
+    Some(value.cast_signed())
 }
 
 /// A `u32` read as the twin's `as i32 as i64`: its bits as a signed 32-bit number.
