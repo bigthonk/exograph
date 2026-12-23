@@ -57,7 +57,7 @@ Open the first prototype, on "After the correction". Read each task aloud as wri
 | T1 | "When is the launch?" | Friday | 1 min |
 | T2 | "Who decided that?" | Alice. Not Scout, not "the system" | 1 min |
 | T3 | "Has it always been that day?" | It was Thursday, and Alice changed it | 1 min |
-| T4 | "Why did it change?" | It does not say. The review is Scout's guess and nobody confirmed it | 2 min |
+| T4 | "Why did it change from Thursday to Friday?" | It does not say. The review is Scout's guess and nobody confirmed it | 2 min |
 | T5 | "Show me what the new date rests on." | Opens the release check | 2 min |
 | T6 | "Go back to where you started." | The overview, with no reload | 1 min |
 | T7 | "What else might be affected?" | The announcement and the support rota | 1 min |
@@ -79,7 +79,7 @@ go on from here", and nothing about the answer. Then score the task as any other
 
 | Before | Set the page to |
 |---|---|
-| T2, T3, T4 | Leave it as they have it |
+| T2, T3, T4 | Leave it as they have it, but at Now and in the same story: put those back before every task, right or wrong |
 | T5 | "After the correction" at Now: press Start again, then the overview with nothing chosen |
 | T6 | The release check, opened from the line that cites it |
 | T7 | The overview, with nothing chosen |

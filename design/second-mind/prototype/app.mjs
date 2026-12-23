@@ -393,7 +393,7 @@ const keepFocus = () => {
 addEventListener('resize', keepFocus);
 
 // Under a drawer the page is out of reach, and so is what is outside it: Tab goes round.
-panel.addEventListener('keydown', (event) => {
+document.addEventListener('keydown', (event) => {
   if (event.key !== 'Tab' || !covered()) return;
   const all = [
     .../** @type {NodeListOf<HTMLElement>} */ (
@@ -401,9 +401,13 @@ panel.addEventListener('keydown', (event) => {
     ),
   ].filter((el) => el.checkVisibility());
   // The first and last that Tab would reach from here: the heading can hold focus too.
-  const here = /** @type {HTMLElement} */ (document.activeElement);
+  // After a press on plain text nothing in it has focus: Tab starts from its edge then.
+  const at = document.activeElement;
+  const here = at && panel.contains(at) ? at : null;
   const [back, on] = [Node.DOCUMENT_POSITION_PRECEDING, Node.DOCUMENT_POSITION_FOLLOWING];
-  const more = all.some((el) => here.compareDocumentPosition(el) & (event.shiftKey ? back : on));
+  const more = all.some(
+    (el) => here && here.compareDocumentPosition(el) & (event.shiftKey ? back : on),
+  );
   const to = more ? undefined : event.shiftKey ? all.at(-1) : all[0];
   if (!to) return;
   event.preventDefault();
@@ -464,6 +468,11 @@ function opened() {
 
 /** @param {boolean} travel */
 function draw(travel) {
+  // The same story and selection in the other view: that is the point of the shared state.
+  for (const el of document.querySelectorAll('.bar a[data-view]')) {
+    const link = /** @type {HTMLAnchorElement} */ (el);
+    link.href = `${link.dataset['view']}.html${location.search}`;
+  }
   const empty = memory.lines.length === 0;
   document.body.dataset['level'] = empty ? 'empty' : shown.level;
   const past = shown.selection.asOf !== null;
@@ -545,11 +554,6 @@ function draw(travel) {
       cancel: closeDraft,
     }),
   );
-  // The same selection in the other view: that is the point of the shared state.
-  for (const el of document.querySelectorAll('.bar a[data-view]')) {
-    const link = /** @type {HTMLAnchorElement} */ (el);
-    link.href = `${link.dataset['view']}.html${location.search}`;
-  }
   const over = covered();
   for (const el of [main, ...document.querySelectorAll('.bar, .skip')]) {
     /** @type {HTMLElement} */ (el).inert = over;

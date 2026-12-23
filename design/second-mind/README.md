@@ -25,7 +25,8 @@ python3 -m http.server 4371 --bind 127.0.0.1
 
 Then open <http://127.0.0.1:4371/design/second-mind/prototype/>. The bar at the top is not
 part of the design: it changes the story, the theme and the motion. A correction is kept in
-the tab only, and Start again forgets it.
+the tab only, and Start again forgets it. The links between the two prototypes hold the story
+and the selection, but not corrections: in a new tab, a line written in this one is missing.
 
 ## The fixture
 

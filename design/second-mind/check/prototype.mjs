@@ -251,6 +251,15 @@ for (const view of ['map', 'list']) {
         .click();
       assert.equal(await focused(page), 'panel-heading');
       await held();
+      // From plain text, where a press leaves focus nowhere.
+      for (const key of ['Tab', 'Shift+Tab']) {
+        await panel(page).locator('p').last().click();
+        await page.keyboard.press(key);
+        assert.ok(
+          await page.evaluate(() => !!document.activeElement.closest('.panel')),
+          `${key} after a press on text left the drawer`,
+        );
+      }
       await page.keyboard.press('Escape');
       assert.equal(await level(page), 'line');
       await page.keyboard.press('Escape');
@@ -900,6 +909,20 @@ for (const view of ['map', 'list']) {
 check('the page that opens the prototypes does not give the answers away', async () => {
   const html = readFileSync(new URL('../prototype/index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /Thursday|Friday|Alice|Scout|launch/i);
+});
+
+check('both: the other view keeps the story, also the empty one', async () => {
+  for (const [view, other] of [
+    ['map', 'List first'],
+    ['list', 'Map first'],
+  ]) {
+    await visit(view, '?story=empty', {}, async (page) => {
+      await page.getByRole('link', { name: other }).click();
+      await page.locator('html[data-ready]').waitFor();
+      assert.equal(new URL(page.url()).search, '?story=empty');
+      await page.getByRole('button', { name: 'See an example' }).waitFor();
+    });
+  }
 });
 
 check('map: a window has one layout, whatever its size was before', () =>
