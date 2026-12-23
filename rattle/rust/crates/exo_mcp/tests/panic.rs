@@ -94,7 +94,7 @@ fn a_tool_that_panics_is_answered_and_gives_its_turn_on() {
         post(&hosted, &issued.token, id.as_deref(), &body).1
     };
     let failed = call("status", "{}");
-    assert!(failed.contains(r#""code":"internal","message":"the call did not finish""#), "{failed}");
+    assert!(failed.contains(r#""code":"internal","message":"internal: the call did not finish""#), "{failed}");
     let next = call("read", r#"{"note":"a"}"#);
     assert!(next.contains(r#""isError":false"#), "{next}");
     assert!(hosted.wait_idle(Duration::from_secs(20)));
