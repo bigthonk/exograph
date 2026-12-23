@@ -125,7 +125,7 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   bytes when it succeeds.
 - **A successful `seal` keeps the rows it is given.** For every `Ok i` that
   `Index::seal(parts)` returns, `i.parts ≡ parts` (clause `kept`). Clause `each` says
-  the same part by part, as `rows.SameParts i.parts parts` (`specs/Rows.antt`): the
+  the same part by part, as `rowspec.SameParts i.parts parts` (`specs/Rows.antt`): the
   string table's text and its ends, and the `vaults`, `notes`, `obs`, `rels`, `links`,
   `authors`, `writes`, `reads` and `oversize` arrays. Each array is equal as a list of
   rows, so sealing adds, drops, moves or changes no row and no field of a row.
@@ -144,10 +144,14 @@ panic. The proofs show that each one is in bounds. Beyond that, the contracts sa
   first of the three facts about `seal` that the whole-index round trip needs (open
   goal 2), and it is not that round trip. `decode` and `Tables::seal` call `seal` and
   do not state what they give it, so neither has a contract from this clause yet.
-  The clauses were checked against changed rows: with a row of `obs` or of `authors`
-  changed in `seal` before the index is made, with the last note row dropped, and
-  with an empty string table put in place of the given one, the proved build fails
-  at `kept` and `each` (the PR that added the clauses lists the runs).
+  The clauses were checked by hand against changed rows, each change planted in
+  `seal` just before the index is made and taken out again. With the first `obs`
+  row's `line` set to 0 or the first `authors` row's `kind` set to 255 (each
+  under a test that the array has a row), with the last `notes` row popped, and
+  with `Strings::new()` put in place of the given table, the proved build fails
+  at `kept` and `each`. With an entry pushed onto `rels_in` and onto `vault_notes`
+  it passes, because the derived arrays are outside the equality. No test in the
+  build repeats these runs.
 - **Drift.** `symbol_bytes` returns `drift.symbol` (the first span with that name,
   clipped to the content), and returns `None` exactly when no span has the name.
   `line_span` returns at most `last − first + 1` lines, and the number of lines it
@@ -506,7 +510,10 @@ a part not ported yet. No goal is closed by weakening a contract.
    parts it was given (clauses `kept` and `each`, see What is proved). What remains:
    - **Rejection.** No clause says which parts `seal` refuses, that a broken rule is
      refused, which message a refusal carries, or that parts keeping every rule are
-     accepted. The differential test compares each refusal's message with the twin's.
+     accepted. The differential test compares the message with the twin's for the
+     refusals it provokes (see Tests), which are not all of them: among others it
+     does not reach `a table has too many rows`, and `a derived order names no row`
+     is a message the twin does not have.
    - **Row rules.** The `Index` invariant does not record the row rules themselves
      (references that name a row or a string, codes that name a variant, a note's
      layer and lines, vault names, used strings), and `seal` has no contract that an
@@ -551,9 +558,10 @@ a part not ported yet. No goal is closed by weakening a contract.
      bytes. A write's `time` is also an `i64` here, and `i64_bits` and `u64_bits`, which
      turn it into its 64 bits and back, have no contract.
 
-   Three pieces that the codec uses are proved: a `u32` or a `u64` reads back as it was
-   written, a header reads back when its counts give the body's length, and
-   `Strings::from_parts` accepts the parts of every table and returns them. That the
+   Four pieces that the codec uses are proved: a `u32` or a `u64` reads back as it was
+   written, a header reads back when its counts give the body's length,
+   `Strings::from_parts` accepts the parts of every table and returns them, and an index
+   that `seal` returns holds the parts it was given. That the
    counts `encode` writes give its body's length is not proved. Nor is anything about the
    string bytes: `encode` does not call `encode_strings`, and `decode` does not call
    `decode_strings`.

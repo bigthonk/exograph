@@ -9,7 +9,7 @@ use crate::codes::{
 use crate::strings::{bytes_eq, Strings, NONE};
 
 ghost { use Rattle.exo_notes_rt.specs.Resolve as rs };
-ghost { use Rattle.exo_notes_rt.specs.Rows as rows };
+ghost { use Rattle.exo_notes_rt.specs.Rows as rowspec };
 
 /// `write_read.kind` lives in `codes`; re-exported so callers of rows can name it.
 pub use crate::codes::ReadKind;
@@ -355,7 +355,7 @@ impl Index {
     #[total]
     pub fn seal(parts: Parts) -> Result<Index, Vec<u8>>
         ensures kept { (i : _) → result ≡ Ok i → i.parts ≡ parts }
-        ensures each { (i : _) → result ≡ Ok i → rows.SameParts i.parts parts }
+        ensures each { (i : _) → result ≡ Ok i → rowspec.SameParts i.parts parts }
     {
         let slen = parts.strings.len();
         let mut used: Vec<bool> = Vec::new();
