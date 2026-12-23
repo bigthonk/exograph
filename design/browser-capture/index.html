@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reading room · Exograph</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="capture.js"></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <strong>
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="currentColor" aria-hidden="true">
+          <path d="M5 8L14 22L23 8Z" stroke="currentColor" fill="none" stroke-width="2"/>
+          <circle cx="5" cy="8" r="4"/><circle cx="23" cy="8" r="4"/><circle cx="14" cy="22" r="4"/>
+        </svg>
+        Exograph
+      </strong>
+      <span>Offline prototype</span>
+    </div>
+  </header>
+  <main>
+    <article>
+      <div class="bar sample">
+        <select aria-label="Sample page" id="sample" autocomplete="off">
+          <option value="public">Public article</option>
+          <option value="private">Private journal</option>
+        </select>
+        <span id="address"></span>
+      </div>
+      <p role="alert" id="warning" hidden>Private page. This journal may contain personal information. Saving is off for this sample.</p>
+      <img src="orchard.svg" alt="" width="720" height="174">
+      <div class="paper">
+        <div class="label">Field notes &nbsp; / &nbsp; Spring</div>
+        <h1>Before the orchard wakes</h1>
+        <div id="passage">
+          <p>The first bees arrived before the sun reached the orchard floor. They worked the upper branches, where the white petals caught the light.</p>
+          <p>At ground level, the air was still cool enough to see my breath. I counted just two bees on the lower blossoms in the first ten minutes.</p>
+          <p>By eight, the difference had all but disappeared. A survey taken after breakfast would have missed the early shift entirely.</p>
+        </div>
+      </div>
+    </article>
+
+    <aside aria-label="Capture">
+      <section>
+        <h2>
+          <svg width="20" height="23" viewBox="0 0 20 23" aria-hidden="true">
+            <path d="M3 21V4Q3 2 5 2H15Q17 2 17 4V21L10 16Z" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/>
+          </svg>
+          Save evidence
+        </h2>
+        <div id="start">
+          <p>Highlight a passage in the article to preview just those words and the source URL.</p>
+          <button id="preview" class="primary">Preview selection</button>
+          <button id="manual">Enter manually</button>
+          <button id="select" class="link">Select the first paragraph</button>
+        </div>
+
+        <form id="draft" hidden autocomplete="off">
+          <label>Source URL<input id="url" type="url" spellcheck="false" required></label>
+          <label>Quote<textarea id="quote" rows="4" spellcheck="false" required></textarea></label>
+          <label>Your comment <span>(optional)</span>
+            <textarea id="comment" rows="2" spellcheck="false" placeholder="Why keep this?"></textarea>
+          </label>
+          <div class="destination">
+            <strong>Destination · person/alice</strong>
+            <div>Private to Alice and assistants acting for her</div>
+            <div>Source copy · <code id="source"></code></div>
+            <div>Optional comment by Alice · <code>notes/orchard.md</code></div>
+          </div>
+          <label class="consent"><input type="checkbox" id="consent" required>
+            I agree to keep these details in this demo until reload.</label>
+          <div class="actions">
+            <button id="save" class="primary" disabled>Save to demo</button>
+            <button type="button" id="cancel">Cancel</button>
+          </div>
+        </form>
+        <div role="status" id="status"></div>
+      </section>
+      <section>
+        <h2>Saved this visit <span id="count">0</span></h2>
+        <p>Reload to clear. No files are written.</p>
+        <div id="saved"></div>
+      </section>
+    </aside>
+  </main>
+  <template id="receipt">
+    <details open>
+      <summary></summary>
+      <div></div>
+      <blockquote></blockquote>
+      <p></p>
+    </details>
+  </template>
+</body>
+</html>
