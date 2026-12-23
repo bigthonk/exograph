@@ -635,12 +635,12 @@ paths aside):
   with the bytes of the copied runs; an index set to 0755 and 0644 with a temporary
   file left in it, then a sync (the directories keep their modes, what is written is
   0600, what is made 0700); an `index/` the owner made at 0750; and the owner's vault,
-  mirror and root unchanged. The first checks what the test's own umask gives, as the
-  twin's test of the same name does; the second fails on a build that leaves the
-  modes to the umask whatever it is.
+  mirror and root unchanged. They check what the test's own umask gives, as the twin's
+  tests of the same names do: under 077 a build that leaves the modes to the umask
+  passes them, but for the temporary file left behind and the copies of 0644 runs.
   **`a_copy_is_private_and_replaces_nothing`**: `copy_private` from a 0644 file, onto
-  a file that is there and onto a link, and a copy that fails part way. The program
-  itself runs under umask 022 in the `sync` and `sync-open-index` cases of
+  a file that is there and onto a link, and a copy that fails part way. The programs
+  themselves run under umask 022 in the `sync` and `sync-open-index` cases of
   `//rt/crates/exograph:exograph_rt_vs_rust`, on roots without a repository.
 - **`a_session_runs_on_the_config_a_call_is_handed`**,
   **`a_sync_runs_on_the_config_it_is_handed`**, **`a_server_runs_on_the_config_it_is_handed`**:

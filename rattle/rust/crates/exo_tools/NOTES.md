@@ -104,8 +104,8 @@ with `O_EXCL`, after what a stopped run left under that name is removed, so it n
 takes the mode of an older file and is never opened through a link. After a creation
 that fails a call cleans nothing up: what is under the name then is not its own. The
 copies of a head's text runs are new files (`copy_private`, which leaves what is
-there already, and leaves no part of a copy): `fs::copy` would give them the mode of
-their source. `exo_code` (the facts cache), `exo_text` (the runs and `CURRENT`) and
+there already, and removes the file of a copy that fails part way if it can):
+`fs::copy` would give them the mode of their source. `exo_code` (the facts cache), `exo_text` (the runs and `CURRENT`) and
 `exo_search` (the text directory) do the same for what they make.
 
 A directory or a file that is there already keeps its mode until a file is rewritten,
@@ -432,10 +432,11 @@ index set to 0755 and 0644 with a temporary file left in it, then a sync: every
 directory that was there keeps its mode, what is written is 0600 and what is made
 0700; an `index/` the owner made at 0750), and
 `a_copy_is_private_and_replaces_nothing`. A test cannot set its umask with the
-standard library alone, so the first checks what the process's umask gives: under 022
-or 002 it fails on a build that leaves the modes to it. The others, and the cases of
-a looser temporary file left behind in `exo_code` and `exo_text`, fail on such a
-build under any umask. `exograph/tests/modes.rs` (cargo only) starts the program from
+standard library alone, so these check what the process's umask gives: under 022 or
+002 they fail on a build that leaves the modes to it, and under 077 they cannot tell
+it from this one. What fails under any umask is a build that writes into a looser
+file that is there or copies its mode: the temporary file left behind (here, and in
+`exo_code` and `exo_text`) and the copy of a 0644 file. `exograph/tests/modes.rs` (cargo only) starts the program from
 a shell with umask 022, on a new root and on an index made at 0755, each with a
 repository whose head moves. The `sync` and `sync-open-index` cases of
 `//rt/crates/exograph:exograph_rt_vs_rust` do so for the two programs Rattle builds,

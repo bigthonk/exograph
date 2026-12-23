@@ -142,6 +142,8 @@ fn an_index_made_at_0755_keeps_its_modes_and_what_is_written_is_private() {
     assert!(exograph(&dir, &["sync", "--root", "r", "--no-fetch"]).contains("\"ok\": true"));
     assert_eq!(mode_of(&index), 0o755);
     assert_eq!(mode_of(&index.join("rattle-v1")), 0o755);
+    // The lock file is opened, not written again.
+    assert_eq!(mode_of(&index.join("rattle-v1/sync.lock")), 0o644);
     // A directory that was there has the mode it had, a file that or 0600, and what is
     // new is private. The vault's pair and the repository's state were written again.
     let mut written = 0;

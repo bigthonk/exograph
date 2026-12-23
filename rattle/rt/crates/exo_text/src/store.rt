@@ -634,6 +634,7 @@ impl RunDir {
         options.mode(0o600);
         let mut file = options.open(&tmp)?;
         file.write_all(bytes)?;
+        drop(file);
         std::fs::rename(&tmp, self.dir.join(name))?;
         Ok(())
     }

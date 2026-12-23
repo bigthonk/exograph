@@ -278,6 +278,8 @@ fn an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private()
     assert!(sync(&root.dir, &config, &SyncOptions::default()).unwrap().repos[1].error.is_none());
     assert_eq!(mode_of(&index), 0o755);
     assert_eq!(mode_of(&store::index_dir(&root.dir)), 0o755);
+    // The lock file is opened, not written again.
+    assert_eq!(mode_of(&store::lease_path(&root.dir)), 0o644);
     assert!(!left.exists());
     // What this run wrote is private, the copies of the old head's text runs too.
     let repo = store::repo_dir(&root.dir, TINY);

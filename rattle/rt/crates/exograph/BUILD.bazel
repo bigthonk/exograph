@@ -136,7 +136,8 @@ _SCRIPT = "\n".join([
     # A genrule's bash stops at the first failing command; here most steps fail on purpose.
     "set +e -u",
     "umask 022",
-    "T=$(mktemp -d)",
+    # Without the setgid bit a directory would hand down to what is made in it.
+    'T=$(mktemp -d); chmod g-s "$T"',
     "start() {",
     '  rm -rf "$T/s"; mkdir -p "$T/s/x" "$T/s/home" "$T/s/work" "$T/s/empty"',
     '  cp "$2" "$T/s/x/exograph"; printf \'' + _SESSION + '\' >"$T/s/work/in"',

@@ -66,7 +66,7 @@ fn new_private_file(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Copies the file `from` to a new file `to` that only its owner can read and write
 /// (0600), whatever the mode of `from`. What is at `to` already is left as it is, and
-/// the copy fails. A copy that fails part way leaves no file.
+/// the copy fails. The file of a copy that fails part way is removed, if it can be.
 #[unconfined]
 #[partial]
 pub(crate) fn copy_private(from: &Path, to: &Path) -> std::io::Result<()> {

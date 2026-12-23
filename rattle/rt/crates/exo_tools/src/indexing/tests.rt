@@ -657,6 +657,8 @@ fn an_index_of_an_earlier_build_keeps_its_modes_and_what_is_written_is_private()
     let _ = rt_sync(&f, false, None);
     assert_eq!(mode_of(&index), 0o755);
     assert_eq!(mode_of(&store::index_dir(&f.dir)), 0o755);
+    // The lock file is opened, not written again.
+    assert_eq!(mode_of(&files::lease_path(&f.dir)), 0o644);
     assert!(!left.exists());
     // What this run wrote is private, the copies of the old head's text runs too.
     for written in [
