@@ -1073,6 +1073,31 @@ class CompleteRuns(Module):
         self.assertEqual([path for path in found if "/two/" in path], ["rt/crates/two/BUILD.bazel", "rt/crates/two/NOTES.md", "rt/crates/two/back"])
         with mock.patch.object(proof_report, "WALK_LIMIT", 2):
             self.assertIsNone(proof_report.files_under(self.module, "rt/crates"))
+        # The limit counts folders too: ten empty ones are ten entries.
+        for number in range(10):
+            os.mkdir(os.path.join(self.module, "rt", "empty", str(number)) if number else os.path.join(self.module, "rt", "empty"))
+        self.assertEqual(proof_report.files_under(self.module, "rt/empty"), [])
+        with mock.patch.object(proof_report, "WALK_LIMIT", 2):
+            self.assertIsNone(proof_report.files_under(self.module, "rt/empty"))
+
+    def test_an_ordinary_folder_that_is_a_folder_above_it_leaves_the_inputs_unknown(self):
+        # A mount of rt/crates onto an ignored, empty rt/crates/local: the rules check
+        # finds a crate `local` there that a clean checkout lacks. No link says where
+        # this leads, and what the folder holds under that name cannot be told.
+        base = os.path.join(self.module, "rt", "crates")
+        os.mkdir(os.path.join(base, "local"))
+        self.assertIsNotNone(proof_report.files_under(self.module, "rt/crates"))
+        real_stat = os.stat
+
+        def same(path, **how):
+            seen = real_stat(path, **how)
+            if str(path) == os.path.join(base, "local"):
+                top = real_stat(base)
+                return os.stat_result((seen.st_mode, top.st_ino, top.st_dev, *tuple(seen)[3:10]))
+            return seen
+
+        with mock.patch.object(os, "stat", same):
+            self.assertIsNone(proof_report.files_under(self.module, "rt/crates"))
 
     def test_a_folder_that_cannot_be_read_leaves_the_inputs_unknown(self):
         locked = os.path.join(self.module, "rt", "crates", "one", "locked")
@@ -1853,7 +1878,10 @@ class Running(unittest.TestCase):
             real_communicate = subprocess.Popen.communicate
 
             def communicate(process, *more, **how):
+                deadline = time.monotonic() + 60
                 while not os.path.exists(mark):
+                    if process.poll() is not None or time.monotonic() > deadline:
+                        raise AssertionError("the command did not start")
                     time.sleep(0.02)
                 os.kill(os.getpid(), signal.SIGTERM)
                 os.remove(mark)
@@ -1871,6 +1899,25 @@ class Running(unittest.TestCase):
         self.assertEqual((code, runner.interrupted, runner.cut), (1, True, False))
         # After the interruption nothing else starts.
         self.assertEqual(runner.call([sys.executable, "-c", "pass"], os.getcwd()), (None, "", ""))
+
+    def test_a_second_signal_during_the_first_does_not_interrupt_twice(self):
+        told, runners = [], []
+
+        def kill(group, number):
+            told.append(number)
+            if len(told) == 1:
+                # Another signal arrives while the first is being passed on.
+                runners[0]._on_signal(signal.SIGHUP, None)
+
+        real_init = proof_report.Runner.__init__
+
+        def init(runner):
+            real_init(runner)
+            runners.append(runner)
+
+        with mock.patch.object(proof_report.Runner, "__init__", init):
+            runner, code = self.run_one(kill)
+        self.assertEqual((told, runner.interrupted, runner.cut), ([signal.SIGINT], True, True))
 
     def test_a_command_that_was_told_to_stop_has_no_result(self):
         told = []

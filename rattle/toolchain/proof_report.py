@@ -281,7 +281,8 @@ def inputs_not_in_git(labels, roots):
 
 
 # Folders that links lead to under several names are walked under each, so the count of
-# paths can be far above the count of files. Past this, the walk gives up.
+# entries looked at (files, links and folders) can be far above the count of files. Past
+# this, the walk gives up.
 WALK_LIMIT = 1000000
 
 
@@ -289,18 +290,23 @@ def files_under(folder, inside):
     """The files under a folder of the module, links followed, as paths from the module's
     root, with every link as a path of its own. A folder that two names lead to (a link,
     a mount) is walked under each: each name is a path that the rules check may read,
-    and that a clean checkout may lack. Only a folder that is inside itself is not
-    walked again. None when something there could not be read, or is beyond counting: a
-    list with a hole is no list."""
-    found = []
+    and that a clean checkout may lack. A link back to a folder above is listed and not
+    followed. None when something there could not be read, when an ordinary folder is
+    one of the folders above it (a mount: what it holds cannot be told from here), or
+    when there is more than the walk counts: a list with a hole is no list."""
+    found, entries = [], [0]
 
-    def walk(here, above):
-        # The folder itself, whatever name led here: among those above, it is a cycle.
+    def walk(here, above, by_link):
         seen = os.stat(here)
         me = (seen.st_dev, seen.st_ino)
         if me in above:
-            return
+            if by_link:
+                return
+            raise OSError("a folder that is inside itself, and no link says so")
         for name in sorted(os.listdir(here)):
+            entries[0] += 1
+            if entries[0] > WALK_LIMIT:
+                raise OSError("more entries than the walk counts")
             path = os.path.join(here, name)
             kind = os.lstat(path).st_mode
             link = stat.S_ISLNK(kind)
@@ -313,9 +319,7 @@ def files_under(folder, inside):
             if link or not stat.S_ISDIR(kind):
                 found.append(os.path.relpath(path, folder))
             if stat.S_ISDIR(kind):
-                walk(path, above | {me})
-            if len(found) > WALK_LIMIT:
-                raise OSError("more files than the walk counts")
+                walk(path, above | {me}, link)
 
     try:
         try:
@@ -323,7 +327,7 @@ def files_under(folder, inside):
             os.lstat(os.path.join(folder, inside))
         except FileNotFoundError:
             return []
-        walk(os.path.join(folder, inside), frozenset())
+        walk(os.path.join(folder, inside), frozenset(), False)
     except (OSError, RecursionError):
         return None
     return sorted(found)
@@ -1392,12 +1396,14 @@ class Runner:
     def _tell(self):
         child = self.child
         if child is not None and child.returncode is None and self.told is not child:
+            # Marked first, so that a second signal that arrives during the call does not
+            # send a second interruption; unmarked again if the system refuses.
+            self.told = child
             try:
                 os.killpg(child.pid, signal.SIGINT)
             except OSError:
                 # Not told: whatever it ends with is its own result.
-                return
-            self.told = child
+                self.told = None
 
     def call(self, argv, cwd, capture=False, always=False):
         """(exit code, stdout, stderr) of a command; the code is None if it did not start.
