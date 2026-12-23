@@ -114,7 +114,7 @@ fn every_route_answers_its_method_alone() {
             "/api/graph?vault=org&folder=a+b",
             r#"{"vault":"org","folder":"a b"}"#,
         ),
-        ("/api/review?kind=hunch", r#"{"kind":"hunch"}"#),
+        ("/api/review?kind=inference", r#"{"kind":"inference"}"#),
         (
             "/api/activity?agent=juno&limit=5",
             r#"{"agent":"juno","limit":"5"}"#,
@@ -213,6 +213,11 @@ fn nothing_under_api_is_answered_without_the_token_and_the_own_origin() {
             "",
         );
         assert_eq!(own.status, 200);
+        let same = [("origin", "http://127.0.0.1")];
+        for path in ["/api/status", "/api/session/new"] {
+            assert_eq!(f.post(path, good, &same, "{}").status, 200, "{path}");
+        }
+        assert_eq!(f.post("/api/note_append", good, &same, NOTE).status, 200);
     }
 }
 
@@ -318,6 +323,8 @@ fn a_named_session_is_the_one_asked_for() {
 fn a_draft_keeps_its_write_session_and_a_triage_ends_it() {
     let f = Fixture::hosted();
     let alice = f.token("person:alice");
+    assert_eq!(f.post("/api/status", &alice, &[], "{}").status, 200);
+    let browsing = f.seen()[0].session;
     for action in ["accept", "correct", "dismiss"] {
         let id = open(&f, &alice);
         let named = [("exograph-session", id.as_str())];
@@ -336,6 +343,21 @@ fn a_draft_keeps_its_write_session_and_a_triage_ends_it() {
             404,
             "{action}"
         );
+        let seen = f.seen();
+        let [first, second, triage] = &seen[seen.len() - 3..] else {
+            panic!("{seen:?}")
+        };
+        assert_eq!(
+            [first.name.as_str(), second.name.as_str()],
+            ["review/draft"; 2]
+        );
+        assert_eq!(triage.name, format!("review/{action}"));
+        assert_eq!(
+            [first.session, second.session],
+            [triage.session; 2],
+            "{action}"
+        );
+        assert!(triage.session != browsing, "{action}");
     }
 }
 

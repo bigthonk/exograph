@@ -170,6 +170,23 @@ impl Server {
         self.send("POST", path, Some(token), more, body)
     }
 
+    /// Stops the server. Its whole log says once that the pages are missing, or never
+    /// when they were built.
+    fn logged_a_missing_ui(mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        // The reader ends, and with it this loop, when the program's stderr is closed.
+        while let Ok(line) = self.log.recv_timeout(WAIT) {
+            self.said.push(line);
+        }
+        let times = self
+            .said
+            .iter()
+            .filter(|line| line.contains(MISSING))
+            .count();
+        assert_eq!(times, usize::from(!cfg!(feature = "ui")), "{:?}", self.said);
+    }
+
     /// An MCP session opens for `token`.
     fn initializes(&self, token: &str) {
         let answer = self.post("/mcp", token, INITIALIZE);
@@ -184,16 +201,7 @@ impl Server {
     }
 
     /// The pages, the token and one write, which both ways of serving the UI share.
-    fn serves_the_ui(&mut self, token: &str, mode: &str) {
-        let missing = |line: &String| line.contains(MISSING);
-        if cfg!(feature = "ui") {
-            // Written before the server answers, so it would be here by now.
-            assert_eq!(self.send("GET", "/", None, "", "").status, 200);
-            self.said.extend(self.log.try_iter());
-            assert!(!self.said.iter().any(missing), "{:?}", self.said);
-        } else if !self.said.iter().any(missing) {
-            self.until(MISSING);
-        }
+    fn serves_the_ui(&self, token: &str, mode: &str) {
         for path in ["/", "/index.html", "/notes/org/x"] {
             let page = self.send("GET", path, None, "", "");
             assert_eq!(page.status, 200, "{path}");
@@ -208,7 +216,16 @@ impl Server {
                     "{path}: {}",
                     page.body
                 );
-                assert!(page.body.contains("/assets/"), "{path}: {}", page.body);
+                let script = page.body.split_once("src=\"/assets/").unwrap().1;
+                let script = script.split('"').next().unwrap();
+                let file = self.send("GET", &format!("/assets/{script}"), None, "", "");
+                assert_eq!(file.status, 200, "{script}");
+                assert!(
+                    file.head.contains("content-type: text/javascript"),
+                    "{}",
+                    file.head
+                );
+                assert!(!file.body.is_empty(), "{script}");
             } else {
                 assert!(page.body.contains(MISSING), "{path}: {}", page.body);
                 assert!(page.body.contains("npm run build"), "{}", page.body);
@@ -234,7 +251,12 @@ impl Server {
             session.body
         );
         let note = r#"{"vault":"person/dan","note":"smoke.md","title":"Smoke","observations":[{"category":"fact","text":"written in the browser","provenance":"stated","unsourced":"a test"}]}"#;
-        let written = self.post("/api/note_append", token, note);
+        // As a browser sends it: from the page's own origin.
+        let more = format!(
+            "Content-Type: application/json\r\nOrigin: http://{}\r\n",
+            self.addr
+        );
+        let written = self.send("POST", "/api/note_append", Some(token), &more, note);
         assert_eq!(written.status, 200, "{}", written.body);
         let graph = self.send("GET", "/api/graph?vault=person/dan", Some(token), "", "");
         assert_eq!(graph.status, 200, "{}", graph.body);
@@ -268,6 +290,7 @@ fn exograph_ui_serves_one_person_and_outlives_a_browser_that_does_not_start() {
     server.until(why);
     server.serves_the_ui(&token, "local");
     assert_eq!(server.post("/mcp", &token, INITIALIZE).status, 404);
+    server.logged_a_missing_ui();
 }
 
 #[test]
@@ -287,7 +310,8 @@ fn a_hosted_server_serves_the_ui_only_when_asked_and_mcp_either_way() {
             );
         }
     }
-    let mut server = sandbox.serve(&["serve", "--http", "127.0.0.1:0", "--ui"], ready);
+    let server = sandbox.serve(&["serve", "--http", "127.0.0.1:0", "--ui"], ready);
     server.initializes(&token);
     server.serves_the_ui(&token, "hosted");
+    server.logged_a_missing_ui();
 }
