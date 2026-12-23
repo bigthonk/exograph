@@ -1,17 +1,22 @@
 """capture-1. Simulate replies and inspect a real, disposable memory."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from collections import Counter
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import capture
 
 BINARY = capture.replay.find_binary(os.environ.get("EXOGRAPH_BINARY"))
 EDIT = "Tuesday is the Juniper rollback rehearsal"
 NOTE = "person/alice/decisions/juniper/rollback-rehearsal.md"
+
+
+def accept(prompt):
+    return re.search(r"Type (save \d+-[0-9a-f]{4}) to confirm", prompt).group(1)
 
 
 class Capture(unittest.TestCase):
@@ -24,11 +29,19 @@ class Capture(unittest.TestCase):
         self.counts = Counter()
 
     def offer(self, *replies, **options):
-        ask = Mock(side_effect=replies)
+        answers, prompts = iter(replies), []
+
+        def ask(prompt):
+            prompts.append(prompt)
+            reply = next(answers)
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply(prompt) if callable(reply) else reply
+
         args = dict(enabled_project="juniper", handoff=True, decision=capture.REHEARSAL)
         args.update(options)
         result = capture.offer(BINARY, self.root, self.counts, ask=ask, **args)
-        return result, [call.args[0] for call in ask.call_args_list]
+        return result, prompts
 
     def disk(self):
         return capture.replay.on_disk(self.root)
@@ -47,6 +60,24 @@ class Capture(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("interactive terminal", run.stderr)
 
+    @unittest.skipUnless(hasattr(os, "openpty"), "needs a pseudo-terminal")
+    def test_multiline_paste_cannot_approve_an_edit(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        args = [sys.executable, capture.__file__, "--enable", "juniper", "--binary", BINARY]
+        os.write(master, b"edit\nMove the rehearsal to Friday\nsave\n")
+        subprocess.run(args, stdin=slave, stdout=slave, stderr=slave, check=True, timeout=30)
+        os.set_blocking(master, False)
+        output = b""
+        try:
+            while chunk := os.read(master, 4096):
+                output += chunk
+        except BlockingIOError:
+            pass
+        self.assertIn(b"Type save 2-", output)
+        self.assertIn(b"shown=1 accepted=0 annoying=0 dismissed=1 saved=0", output)
+
     def test_dismiss_never_sends_the_draft(self):
         calls = []
         call = capture.replay.Client.call
@@ -61,27 +92,44 @@ class Capture(unittest.TestCase):
         self.assertNotIn(capture.REHEARSAL.text, str(calls))
         self.assertNotIn(EDIT, str(calls))
 
-    def test_accept(self):
-        result, prompts = self.offer("save")
-        self.assertEqual(len(prompts), 1)
-        for field in ("The Juniper rollback rehearsal is on Tuesday", "person:alice", "agent:codex",
+    def check_preview_and_note(self, prompt, text):
+        for field in (text, "person:alice", "agent:codex",
                       "person/alice", "decisions/juniper/rollback-rehearsal.md", "stated", "unsourced",
                       "the user, during this task"):
-            self.assertIn(field, prompts[0])
+            self.assertIn(field, prompt)
+        disk = self.disk()
+        self.assertEqual(list(disk), [NOTE])
+        normalized = re.sub(r" \(\d{4}-\d\d-\d\d\)\n\Z", " (DAY)\n", disk[NOTE])
+        self.assertEqual(normalized,
+                         "---\ntitle: juniper rollback-rehearsal\ntype: note\nderived: true\n"
+                         "author: codex\ncreated: DAY\n---\n# juniper rollback-rehearsal\n\n"
+                         f"## Observations\n\n- [decision] {text} #stated (by:codex) "
+                         "(unsourced - owner fiat, the user, during this task) (DAY)\n")
+
+    def test_accept(self):
+        result, prompts = self.offer(accept)
+        self.assertEqual(len(prompts), 1)
+        self.check_preview_and_note(prompts[0], "The Juniper rollback rehearsal is on Tuesday")
         self.assertIn("person/alice decisions/juniper/rollback-rehearsal.md line 12", result)
         self.assertEqual(self.counts, {"shown": 1, "accepted": 1, "saved": 1})
-        self.assertEqual(list(self.disk()), [NOTE])
-        self.assertIn("- [decision] The Juniper rollback rehearsal is on Tuesday #stated (by:codex) "
-                      "(unsourced - owner fiat, the user, during this task)", self.disk()[NOTE])
+
+    def test_read_back_must_match(self):
+        read = capture.replay.Client.read_line
+
+        def changed(client, loc):
+            return dict(read(client, loc), provenance="inferred")
+
+        with patch.object(capture.replay.Client, "read_line", changed):
+            with self.assertRaisesRegex(capture.replay.Stop, "differs"):
+                self.offer(accept)
+        self.assertEqual(self.counts["saved"], 0)
+        self.assertEqual(self.offer()[1], [])
 
     def test_edit_then_replay_in_fresh_session(self):
-        _, prompts = self.offer("edit", EDIT, "save")
-        self.assertIn(EDIT, prompts[-1])
+        _, prompts = self.offer("edit", EDIT, accept)
+        self.check_preview_and_note(prompts[-1], EDIT)
         self.assertNotIn(capture.REHEARSAL.text, prompts[-1])
         disk = self.disk()
-        self.assertIn(f"- [decision] {EDIT} #stated", disk[NOTE])
-        self.assertNotIn(capture.REHEARSAL.text, disk[NOTE])
-        self.assertEqual(disk[NOTE].count("- [decision]"), 1)
         self.counts.clear()
         self.assertEqual(self.offer()[1], [])
         self.assertEqual(self.counts, {})
@@ -104,17 +152,17 @@ class Capture(unittest.TestCase):
 
     def test_same_text_already_in_another_note(self):
         other = capture.OwnerDecision("juniper", "another-topic", EDIT)
-        self.offer("save", decision=other)
+        self.offer(accept, decision=other)
         disk = self.disk()
-        result, _ = self.offer("edit", EDIT, "save")
+        result, _ = self.offer("edit", EDIT, accept)
         self.assertIn("Already at", result)
         self.assertEqual(self.disk(), disk)
         self.assertEqual(self.counts, {"shown": 2, "accepted": 2, "saved": 1})
 
     def test_another_session_saved_during_review(self):
-        def concurrent_save(_):
-            self.offer("edit", EDIT, "save")
-            return "save"
+        def concurrent_save(prompt):
+            self.offer("edit", EDIT, accept)
+            return accept(prompt)
 
         capture.offer(BINARY, self.root, self.counts, enabled_project="juniper", handoff=True,
                       decision=capture.REHEARSAL, ask=concurrent_save)
@@ -131,12 +179,12 @@ class Capture(unittest.TestCase):
             if tool == "note_append":
                 requests.append(args)
                 if len(requests) == 1:
-                    self.offer("edit", EDIT, "save")
+                    self.offer("edit", EDIT, accept)
             return call(client, tool, **args)
 
         with patch.object(capture.replay.Client, "call", race):
             with self.assertRaisesRegex(capture.replay.Stop, "note_append"):
-                self.offer("save")
+                self.offer(accept)
         self.assertEqual(len(requests), 2)
         self.assertEqual(self.counts["saved"], 1)
         self.assertIn(EDIT, self.disk()[NOTE])

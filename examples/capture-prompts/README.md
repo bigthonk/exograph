@@ -11,7 +11,7 @@ Save this decision?
   Private: person/alice / decisions/juniper/rollback-rehearsal.md
   Source: unsourced (the user, during this task)
   Uncertainty: stated
-Type save to confirm this is your decision, edit, dismiss [default], or annoying:
+Type save 1-b73a to confirm this is your decision, edit, dismiss [default], or annoying:
 ```
 
 ## Try it on a disposable memory
@@ -28,7 +28,9 @@ python3 examples/capture-prompts/capture_test.py -v
 ```
 
 The first invocation is off. The second simulates one handoff for Juniper.
-Try `edit`, type a new sentence, then type `save` at the revised preview.
+Try `edit`, type a new sentence, then type `save` with the code shown on
+the revised preview. Each preview has a fresh code so a pasted second
+line saying `save` or an earlier confirmation cannot approve an edit.
 Only that last step authorizes a write. Pressing Enter, losing input or
 typing anything unrecognized at the preview cancels. A pipe cannot approve.
 
@@ -96,5 +98,7 @@ Counters live only in this process. Divide each of `accepted` and
 An edit stays within one prompt. `annoying` is explicit negative feedback
 that closes the prompt. Ordinary skips count as `dismissed`. A confirmed
 suggestion counts as `accepted` even if a duplicate check prevents saving.
-`saved` counts successful appends. These are test interactions, with no
-claim about how often people would welcome the prompt.
+`saved` counts appends verified by reading them back. A failed verification
+can leave an unverified write, so the example never retries it. These are
+test interactions, with no claim about how often people would welcome
+the prompt.

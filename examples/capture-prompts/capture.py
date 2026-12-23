@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -31,23 +32,34 @@ def valid(text):
     return 0 < len(text) <= 2000 and text.isprintable() and text == text.strip()
 
 
+def terminal(prompt):
+    # Keep the preview on the same terminal output checked by offer.
+    print(prompt, end="", flush=True)
+    return input()
+
+
 def review(note, text, ask):
     """Only an explicit save of the last preview gives consent."""
+    revision = 0
     try:
         while valid(text):
+            # A pasted second line or a reply to an earlier preview isn't consent.
+            revision += 1
+            confirm = f"save {revision}-{secrets.token_hex(2)}"
             choice = ask(
                 f"Save this decision?\n  {text}\n"
                 f"  Author: {' > '.join(CHAIN)}\n  Private: {VAULT} / {note}\n"
                 f"  Source: unsourced ({SOURCE})\n  Uncertainty: stated\n"
-                "Type save to confirm this is your decision, edit, dismiss [default], or annoying: "
+                f"Type {confirm} to confirm this is your decision, edit, dismiss [default], or annoying: "
             )
-            if choice == "save":
+            if choice == confirm:
                 return "accepted", text
             if choice == "annoying":
                 return "annoying", None
             if choice != "edit":
                 break
-            text = ask("Your decision in one line (empty cancels): ").strip()
+            text = ask("One plain sentence without tags, stamps, citations or a closing date "
+                       "(empty cancels): ").strip()
     except (EOFError, KeyboardInterrupt):
         pass
     return "dismissed", None
@@ -67,13 +79,29 @@ def observation(text):
     return {"category": "decision", "text": text, "provenance": "stated", "unsourced": SOURCE}
 
 
+def verify(client, body, note, line):
+    if (body["vault"] != VAULT or body["note"] != note or body["author"]["chain"] != CHAIN
+            or len(body["written"]) != 1):
+        raise replay.Stop("The append result differs from the approved request.")
+    written = body["written"][0]
+    loc = {"vault": VAULT, "note": note, "lines": [written["line"]] * 2, "line_id": written["line_id"]}
+    back = client.read_line(loc)
+    expected = replay.rendered(CHAIN, dict(line, date=back["date"]))
+    if (any(back["loc"].get(k) != v for k, v in loc.items())
+            or back["author"]["chain"] != CHAIN or back["category"] != line["category"]
+            or back["provenance"] != line["provenance"] or back.get("unsourced") != SOURCE
+            or back["sources"] or replay.unstamped(back["text"]) != expected):
+        raise replay.Stop("The line read back differs from the approved decision.")
+    return replay.place(loc)
+
+
 def offer(binary, root, counts, *, decision, enabled_project=None, handoff=False, ask=None):
     if not handoff or decision is None or decision.project != enabled_project:
         return None
     if ask is None:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             raise replay.Stop("Review needs an interactive terminal.")
-        ask = input
+        ask = terminal
     if not valid(decision.text):
         raise ValueError("Use one printable decision of up to 2000 characters.")
     if not all(re.fullmatch("[a-z][a-z0-9-]*", key) for key in (decision.project, decision.topic)):
@@ -95,18 +123,17 @@ def offer(binary, root, counts, *, decision, enabled_project=None, handoff=False
         found = existing(client, note)
         if found:
             return found
-        there = client.already(VAULT, observation(text))
+        line = observation(text)
+        there = client.already(VAULT, line)
         if there:
             return f"Already at {replay.place(there)}."
         # Create only. Even if the note appeared after the check, never append
         # to an existing decision or retry a refused or uncertain write.
-        body = client.must("note_append", vault=VAULT, note=note, observations=[observation(text)],
+        body = client.must("note_append", vault=VAULT, note=note, observations=[line],
                            title=f"{decision.project} {decision.topic}")
+        place = verify(client, body, note, line)
         counts["saved"] += 1
-        written = body["written"][0]
-        back = client.read_line({"vault": VAULT, "note": note, "lines": [written["line"]] * 2,
-                                 "line_id": written["line_id"]})
-        return f"Saved at {replay.place(back['loc'])}."
+        return f"Saved at {place}."
 
 
 def main():
@@ -129,7 +156,7 @@ def main():
         try:
             print(offer(binary, root, counts, decision=REHEARSAL, enabled_project=args.enable, handoff=True))
         except (replay.Stop, replay.Incomplete, RuntimeError) as why:
-            sys.exit(f"Stopped. Check the note before trying again. {why}")
+            sys.exit(f"Stopped. The disposable memory will be discarded. {why}")
         finally:
             print(" ".join(f"{key}={counts[key]}" for key in
                            ("shown", "accepted", "annoying", "dismissed", "saved")))
