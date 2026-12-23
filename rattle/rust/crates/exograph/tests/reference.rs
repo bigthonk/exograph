@@ -141,13 +141,12 @@ fn marks(node: &Value, found: &mut BTreeSet<String>) {
     match node {
         Value::Array(items) => items.iter().for_each(|item| marks(item, found)),
         Value::Object(map) => {
+            for mark in exo_compat::marks(node) {
+                found.extend(mark["why"].as_str().map(str::to_string));
+            }
             for (key, value) in map.iter() {
-                match (key, value["why"].as_str()) {
-                    ("differs", Some(why)) => {
-                        found.insert(why.to_string());
-                    }
-                    ("expect", _) => {}
-                    _ => marks(value, found),
+                if !matches!(key, "expect" | "differs") {
+                    marks(value, found);
                 }
             }
         }

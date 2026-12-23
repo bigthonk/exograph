@@ -19,10 +19,10 @@ pub from Cap use FitsCap, PrintsIn
 pub from Credential use credential_json, credential_keys, strings_onto, text_or_null, with_token
 pub from Texts use
     agent_identity, cannot_start, usage_error, comma_after, command_failed, could_not,
-    dq, error_line, exists_already, give_another_name, http_serving_line, listen_on,
+    dq, error_line, exists_already, get_failed, give_another_name, http_serving_line, listen_on,
     log_line, log_prefix, may_not_act, names_no_address, names_onto, nl, no_root_message,
     no_such_repository, not_a_host, not_a_name, not_an_address, not_built_message, not_json,
-    not_listed, not_loopback, or_no_person, output_failed_line, people_names,
+    not_listed, not_loopback, or_no_person, other_server, output_failed_line, people_names,
     person_identity, refused_at, say_which_person, schemas_unreadable, service_stopped,
     serving_line, skipped_line, stopping_line, too_far, version_line, too_big_message, removed_line,
     column, outcome_text, row_text, has_server, any_server, rows_onto, report_head, clients_head,

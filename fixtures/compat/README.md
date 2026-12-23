@@ -54,6 +54,8 @@ differences" in `rattle/rust/crates/exo_cli/NOTES.md`. There, `kind` is `deliber
 a difference that stays, and `gap` for something the rewrite still lacks, with the
 `issue` that adds it. A mark with `"only": "skeleton"` is about the skeleton binary of
 `exo_cli` alone, which lacks, as a Rattle build does, what only cargo's build can do.
+Where the two programs differ from the original each in their own way, `differs` is a
+list: the rewrite's mark, then the skeleton's.
 One that no fixture shows says why in `not_recorded`.
 
 The rewrite has to do exactly what a mark says. When it comes to do what the original

@@ -157,22 +157,23 @@ has indexed it is not, and the tools crate answers `status` itself through the s
 
 Rattle's std has no `process::Command`; cargo's has. `init` registers Claude Desktop and Cursor by
 editing their JSON file, which needs none. Claude Code and Codex are registered by
-running `claude mcp add ...` and `codex mcp add ...`; that goes through
+running `claude mcp add ...` and `codex mcp add ...` (after `codex mcp get`, difference
+15); that goes through
 
 ```rust
 pub trait Runner { fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>; }
 ```
 
 The program cargo builds gives it `exo_platform::Programs` (`std::process::Command`, no
-input) and registers both as the reference does
+input) and registers both
 (`crates/exograph/tests/platform.rs`). A Rattle build has `NoRunner`, which answers "this
 build of exograph cannot start another program". `init` then prints, as the reference does for any registration that failed,
 `not registered: could not run <path>: ...` with the line to add by hand, and exits 1.
 So with `NoRunner`, `exograph init` on a machine that has `claude` or `codex` on `PATH`
 makes the root, registers the JSON clients, and exits 1 for the one it could not start;
 `--no-clients` or `--client cursor` avoids that. The arguments (`command_args`) and the reading of
-the command's answer (`command_outcome`, "already exists" included) are pure functions
-and are tested.
+the command's answers (`command_outcome`, "already exists" included, and
+`codex_outcome`) are pure functions and are tested.
 
 ## Other duties from exo_mcp's NOTES.md
 
@@ -206,6 +207,7 @@ Command::{Serve, ServeHttp, Ui, Sync, Call, CredentialIssue, CredentialRevoke, C
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
           Outcome, Runner, RunOutput, NoRunner, installed, register, command_args, command_outcome,
+          codex_outcome, server_entry, existing_outcome,
           json_config_place, json_config_path, add_server(old text, launch) -> Result<Option<new text>, String>,
           write_replacing, json_error_text}
 init::{InitOptions, InitEnv, InitReport{text, failed}, init, open_root -> OpenRoot{dir, config},
@@ -283,6 +285,20 @@ which the skeleton never is.
 14. **An HTTP server that cannot bind its address** leaves the vaults as they are. The
     reference starts committing before it binds, so it commits what was uncommitted and
     then fails.
+15. **`init` and a client that has a server named `exograph`.** The reference runs
+    `codex mcp add`, which replaces the entry without asking (seen with Codex 0.179.0).
+    Here `codex mcp get exograph --json` is asked first, and only its "No MCP server
+    named" leads to `mcp add`; any other failure registers nothing and exits 1. For
+    every client an entry with the same command and arguments is `already registered`,
+    but for one that is turned off in Codex. Any other is left as it is, and the report
+    says what it runs (never its environment) and how to replace it, where the reference
+    says only `already has a server named exograph`. Such a client does not count as
+    registered.
+    Claude Code's own `mcp add` refuses the name; its entry is then read from
+    `.claude.json`, in `CLAUDE_CONFIG_DIR` or the home directory. When a client has the server, the report
+    gives the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
+    `tests/first_prompt.rs`), where the reference ends with "ask it to remember
+    something": Claude Code took that for its own memory.
 
 ## std APIs
 

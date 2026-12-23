@@ -4,7 +4,7 @@
 
 from Rattle.exo_cli_rt.specs.Parse use Text, client_names
 from Rattle.exo_cli_rt.types use
-    AlreadyThere, ClaudeCode, ClaudeDesktop, Codex, Cursor, Failed, NotFound, Registered, clients-Client,
+    AlreadyThere, ClaudeCode, ClaudeDesktop, Codex, Cursor, Different, Failed, NotFound, Registered, clients-Client,
     clients-Outcome, init_plan-ClientRow
 from RattleGenerated.Prelude use Bool, cond, eqb, false, true
 from Rattle.exo_cli_rt.specs.Quote use quote_debug
@@ -86,7 +86,10 @@ column Codex = bytes "Codex          "
 
 abbrev pub outcome_text : Bool → Text → clients-Outcome → Text
 outcome_text _ _ (Registered at) = bytes "registered (" ++ at ++ bytes ")"
-outcome_text _ _ (AlreadyThere at) = bytes "already has a server named exograph, left as it is (" ++ at ++ bytes ")"
+outcome_text _ _ (AlreadyThere at) = bytes "already registered (" ++ at ++ bytes ")"
+outcome_text _ _ (Different at other) =
+    bytes "already has a server named exograph, left as it is (" ++ at ++ bytes ")" ++ nl
+      ++ bytes "      " ++ other
 outcome_text named _ NotFound = cond named (bytes "not found on this machine") (bytes "not installed")
 outcome_text _ by_hand (Failed why) =
     bytes "not registered: " ++ why ++ nl ++ bytes "      To add it by hand, have it run: " ++ by_hand
@@ -94,10 +97,11 @@ outcome_text _ by_hand (Failed why) =
 abbrev pub row_text : Bool → init_plan-ClientRow → Text
 row_text named row = bytes "  " ++ column row.client ++ bytes " " ++ outcome_text named row.by_hand row.outcome ++ nl
 
--- Whether the client has the server after `init`.
+-- Whether the client has this root's server after `init`.
 abbrev pub has_server : clients-Outcome → Bool
 has_server (Registered _) = true
 has_server (AlreadyThere _) = true
+has_server (Different _ _) = false
 has_server NotFound = false
 has_server (Failed _) = false
 
@@ -121,7 +125,9 @@ clients_head [] = []
 clients_head (_ ∷ _) = nl ++ bytes "Clients:" ++ nl
 
 abbrev pub report_end : Bool → Text → Text
-report_end true _ = nl ++ bytes "Restart a client to load the server, then ask it to remember something." ++ nl
+report_end true _ =
+    nl ++ bytes "Restart a client to load the server, then tell it something, naming Exograph:" ++ nl
+      ++ bytes "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03." ++ nl
 report_end false connect =
     nl ++ bytes "No client was registered. A client connects by running this, with its own agent" ++ nl
       ++ bytes "(" ++ client_names ++ bytes ") after --as:" ++ nl ++ bytes "  " ++ connect ++ nl
@@ -236,6 +242,13 @@ command_failed command said = bytes "`" ++ command ++ bytes " mcp add` failed: "
 
 abbrev pub could_not : Text → Text → Text → Text
 could_not verb what why = bytes "could not " ++ verb ++ bytes " " ++ what ++ bytes ": " ++ why
+
+abbrev pub get_failed : Text → Text
+get_failed said = bytes "`codex mcp get` failed: " ++ said
+
+abbrev pub other_server : Text → Text → Text
+other_server what remove =
+    what ++ nl ++ bytes "      To replace it, " ++ remove ++ bytes ", then run `exograph init` again with the same --root and --name, without --repo or --org."
 
 abbrev pub refused_at : Text → Text → Text
 refused_at shown why = shown ++ bytes ": " ++ why
