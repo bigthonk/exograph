@@ -3,22 +3,27 @@
 #
 #   packaging/homebrew/formula.sh v0.1.0 SHA256SUMS > Formula/exograph.rb
 #
+# A third argument is the version, where it is not the tag without its v: the builds that
+# packaging/homebrew/test.sh installs can be named after a commit.
+#
 # The formula installs the prebuilt archives of .github/workflows/release.yml, so
 # `brew install` downloads one binary and builds nothing. .github/workflows/publish.yml
 # runs this when a release is published and pushes the result to the tap,
 # bigthonk/homebrew-tap, where `brew install bigthonk/tap/exograph` finds it.
+# EXOGRAPH_DOWNLOAD_URL replaces https://github.com/bigthonk/exograph/releases, as in
+# install.sh: packaging/homebrew/test.sh installs a release that is not published yet.
 
 set -eu
 
-[ $# -eq 2 ] || { echo "usage: $0 <tag> <SHA256SUMS>" >&2; exit 2; }
+{ [ $# -eq 2 ] || [ $# -eq 3 ]; } || { echo "usage: $0 <tag> <SHA256SUMS> [<version>]" >&2; exit 2; }
 tag=$1
 sums=$2
 case "$tag" in
     v[0-9]*) ;;
     *) echo "$0: the tag must look like v0.1.0, not $tag" >&2; exit 2 ;;
 esac
-version=${tag#v}
-base="https://github.com/bigthonk/exograph/releases/download/$tag"
+version=${3:-${tag#v}}
+base="${EXOGRAPH_DOWNLOAD_URL:-https://github.com/bigthonk/exograph/releases}/download/$tag"
 
 # sha <target>: the checksum of that target's archive.
 sha() {

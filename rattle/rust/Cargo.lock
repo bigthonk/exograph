@@ -32,7 +32,7 @@ dependencies = [
 
 [[package]]
 name = "exo_cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "exo_access",
  "exo_config",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "exograph"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "exo_cli",
  "exo_platform",

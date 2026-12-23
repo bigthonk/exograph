@@ -2,6 +2,7 @@
 //! library.
 //!
 //! ```text
+//! exograph demo  [--same-client] [--without-correction] [--json]
 //! exograph init  [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]... [--client <name>]... [--no-clients]
 //! exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]
 //! exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]... [--ui]
@@ -14,10 +15,12 @@
 //! exograph --version
 //! ```
 //!
-//! `--root` may be left out of every command: the root is then `$EXOGRAPH_ROOT`, or
-//! `~/exograph` when that is unset.
+//! Commands that take `--root` default to `$EXOGRAPH_ROOT`, or `~/exograph` when
+//! that is unset. The demo always creates its own temporary root.
 
 #![forbid(unsafe_code)]
+
+mod demo;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -36,6 +39,9 @@ const USAGE: &str = "\
 exograph: an MCP-first, code-aware memory engine
 
 Usage:
+  exograph demo [--same-client] [--without-correction] [--json]
+      Replay a launch decision offline with simulated clients in a temporary root.
+      Use a new session of the same client, omit the correction or print the JSON replay.
   exograph init [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]...
                 [--client <name>]... [--no-clients]
       Make a root, then register it with the MCP clients on this machine. The root
@@ -82,7 +88,7 @@ Usage:
   exograph --help
 
 <dir> is a root: a directory with an exograph.toml (docs/CONTRACT.md, sections 1 and 7).
-Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.
+Commands with --root default to $EXOGRAPH_ROOT, or ~/exograph when that is unset.
 --as names who is calling: person:<name> or agent:<name>. --for names who the work is
 for, and is given once for each earlier identity of the chain, in order:
   --as agent:review-bot --for person:alice --for agent:alice-assistant
@@ -136,6 +142,7 @@ impl Who {
 /// A parsed command line.
 #[derive(Debug, PartialEq)]
 enum Command {
+    Demo(demo::Options),
     Serve {
         root: PathBuf,
         who: Who,
@@ -210,6 +217,20 @@ fn parse_args(
     let (command, rest) = match first.as_str() {
         "--version" | "-V" => return Ok(Command::Version),
         "--help" | "-h" | "help" => return Ok(Command::Help),
+        "demo" => {
+            // No root, identity, client registration or repository options apply.
+            let mut options = demo::Options::default();
+            for arg in rest {
+                match arg.as_str() {
+                    "--same-client" => options.same_client = true,
+                    "--without-correction" => options.without_correction = true,
+                    "--json" => options.json = true,
+                    "--help" | "-h" => return Ok(Command::Help),
+                    _ => return Err(format!("unexpected demo argument {arg:?}")),
+                }
+            }
+            return Ok(Command::Demo(options));
+        }
         "init" | "serve" | "sync" | "call" | "ui" => (first.clone(), rest),
         "credential" => match rest.split_first() {
             Some((sub, rest)) if matches!(sub.as_str(), "issue" | "revoke" | "list") => {
@@ -782,6 +803,7 @@ fn init(
 
 fn run(command: Command) -> std::result::Result<ExitCode, Failure> {
     match command {
+        Command::Demo(options) => demo::run(options),
         Command::Init {
             root,
             name,
