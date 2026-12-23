@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Checks of the evaluation itself, with git and no exograph:
+
+    python3 eval/repo_scale/run_test.py
+"""
+
+import copy
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corpus  # noqa: E402
+import run  # noqa: E402
+
+
+class Corpus(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.root = os.path.join(cls.temp.name, "root")
+        os.mkdir(cls.root)
+        cls.pins = corpus.build(cls.root, 8)
+        cls.heads = [cls.pins[corpus.CHANGED]]
+        for revision in (1, 2, 3):
+            heads = list(cls.pins)
+            heads[corpus.CHANGED] = cls.heads[-1]
+            cls.heads.append(corpus.change(cls.root, revision, heads))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def show(self, i, commit, path):
+        done = subprocess.run(["git", "-C", corpus.mirror(self.root, i), "show", "%s:%s" % (commit, path)],
+                              capture_output=True, text=True)
+        return done.stdout if done.returncode == 0 else None
+
+    def test_the_commits_are_the_same_everywhere_and_at_every_size(self):
+        self.assertEqual(corpus.digest(self.pins), corpus.DIGESTS[8])
+        with tempfile.TemporaryDirectory() as other:
+            more = corpus.build(other, 32)
+        self.assertEqual(more[:8], self.pins)
+        self.assertEqual(corpus.digest(more), corpus.DIGESTS[32])
+
+    def test_git_agrees_with_what_the_change_is_said_to_do(self):
+        """`drift_of` against the bytes git has at the pin and at each new head."""
+        states = set()
+        for d in corpus.decisions(8, self.pins):
+            for a in d.anchors:
+                path = a.url.split(corpus.repo_id(a.service) + "/")[1].split("@")[0].split("#")[0]
+                name = a.url.split("@")[0].partition("#")[2]
+                self.assertIn(a.text, self.show(a.service, a.pin, path))
+                for revision, commit in enumerate(self.heads):
+                    text = self.show(a.service, commit if a.service == corpus.CHANGED else a.pin, path)
+                    if text is None:
+                        state = "gone"
+                    else:
+                        now = {"symbol": lambda: corpus.cut(text, *corpus.span(text, name)),
+                               "lines": lambda: corpus.cut(text, 3, 4), "blob": lambda: text}[a.basis]()
+                        state = "none" if now == a.text else "changed"
+                    self.assertEqual(corpus.drift_of(a, revision), state, (a.url, revision))
+                    states.add((a.service == corpus.CHANGED, a.kind, state))
+        for kind, state in (("quote", "changed"), ("limits", "changed"), ("legacy", "gone"),
+                            ("settle", "none"), ("manifest", "none")):
+            self.assertIn((True, kind, state), states)
+
+    def test_only_the_changed_repository_changes_answers(self):
+        old = run.expected(8, self.pins, 0, self.pins[3])
+        new = run.expected(8, self.pins, 1, self.heads[1])
+        moved = run.differing(old, new)
+        self.assertEqual({q for q in moved if q.startswith("note of")},
+                         {"note of decision %s" % corpus.codename(i) for i in (3, 4, 6, 7)})
+        self.assertEqual([q for q in moved if q.startswith(("search for", "text at"))], [])
+        self.assertEqual([q for q in moved if q.startswith("anchors into")], ["anchors into example.test/scale/svc-003"])
+        self.assertEqual(new["status"]["drifted"], 3)
+
+    def test_each_decision_has_a_word_of_its_own(self):
+        words = [corpus.codename(i) for i in range(100)]
+        self.assertEqual(len(set(words)), 100)
+        self.assertFalse([(a, b) for a in words for b in words if a != b and a in b])
+
+
+class Judging(unittest.TestCase):
+    """`run.py` compares with `expected`; a wrong answer to any one question must fail it."""
+
+    def setUp(self):
+        pins = ["%040x" % i for i in range(8)]
+        self.right = run.expected(8, pins, 1, "f" * 40)
+        self.profile = run.Profile("exograph", "root", 8, 1)
+
+    def test_right_answers_pass(self):
+        self.profile.judge("then", copy.deepcopy(self.right), self.right)
+        self.assertEqual(self.profile.questions, len(self.right))
+
+    def test_any_wrong_or_missing_answer_fails(self):
+        for question in self.right:
+            for wrong in ("another answer", None):
+                given = dict(self.right)
+                if wrong is None:
+                    del given[question]
+                else:
+                    given[question] = wrong
+                with self.assertRaises(run.Failed) as failed:
+                    self.profile.judge("then", given, self.right)
+                self.assertIn("1 of %d answers are wrong" % len(self.right), str(failed.exception))
+                self.assertIn(question, str(failed.exception))
+
+    def test_an_answer_to_a_question_nobody_expects_fails(self):
+        with self.assertRaises(run.Failed):
+            self.profile.judge("then", dict(self.right, more=None), self.right)
+
+
+MEASURED = {
+    "decisions": 5, "text_bytes": 1000, "mirror_bytes": 2000, "index_bytes": {"after the first sync": 3000},
+    "sync_seconds": {"from nothing": [3.0, 1.0, 2.0]}, "new_server_to_first_search_ms": [10, 30, 20],
+    "search_ms": {"one": {"p50": 1.25, "p95": 2.5}}, "drift_ms": {"two": {"p50": 3, "p95": 4}},
+}
+
+
+class Report(unittest.TestCase):
+    def test_a_size_that_was_not_run_is_reported_as_missing(self):
+        profiles = run.run_profiles([8], lambda size: (MEASURED, None))
+        self.assertEqual([(p["repositories"], p["status"]) for p in profiles],
+                         [(8, "passed"), (32, "not run"), (100, "not run")])
+        self.assertIn("--sizes 32", profiles[1]["reason"])
+        self.assertEqual(run.summary(profiles), "PASS  (repositories passed: 8; not run: 32, 100)")
+        for line in run.table(profiles)[1:]:
+            self.assertEqual(line[2:], ["not run", "not run"])
+        self.assertIn(["Sync, from nothing, s", "2.00 (1.00 to 3.00)", "not run", "not run"], run.table(profiles))
+
+    def test_a_profile_that_failed_keeps_its_figures_out_of_the_table(self):
+        def one(size):
+            return MEASURED, "a wrong answer" if size == 32 else None
+        profiles = run.run_profiles([8, 32, 100], one)
+        self.assertEqual(profiles[1]["reason"], "a wrong answer")
+        self.assertEqual(profiles[1]["decisions"], 5)
+        self.assertEqual({line[2] for line in run.table(profiles)[1:]}, {"failed"})
+        self.assertEqual(run.summary(profiles), "FAIL  (repositories passed: 8, 100; failed: 32)")
+
+    def test_what_an_interrupt_kept_from_running_is_missing_too(self):
+        profiles = run.run_profiles([8, 32], lambda size: ({}, run.INTERRUPTED))
+        self.assertEqual([p["status"] for p in profiles], ["failed", "not run", "not run"])
+        self.assertIn("interrupted", profiles[1]["reason"])
+        self.assertIn("not asked for", profiles[2]["reason"])
+        self.assertTrue(run.summary(profiles).startswith("FAIL"))
+
+
+if __name__ == "__main__":
+    unittest.main()
