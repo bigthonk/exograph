@@ -157,6 +157,7 @@ class Files(unittest.TestCase):
         for now in ({**before, NOTE: after[NOTE]},                              # the note before its entry
                     {p: c for p, c in after.items() if p != log},               # no entry at all
                     {**after, log: after[log][:-9]},                            # a cut entry, and more after it
+                    {**after, NOTE: after[NOTE][:-9]},                          # a cut note
                     {**before, "team/dock/other.md": b"x"}):
             with self.assertRaises(ValueError):
                 durable.reached(before, now, "team/dock", "berths/log.md")

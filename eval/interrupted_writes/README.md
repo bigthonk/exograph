@@ -13,7 +13,7 @@ python3 eval/interrupted_writes/run_test.py         # checks the evaluation itse
 ```
 
 The last line is `PASS` or `FAIL`, and a failure exits 1. A run takes from five seconds to
-a minute: the original looks at the vault every few seconds, and the evaluation waits for
+about a minute: the original looks at the vault every few seconds, and the evaluation waits for
 that. Every root is a disposable copy of one small synthetic one. `--keep DIR` leaves
 them for you to look at.
 
@@ -26,7 +26,7 @@ An answer that never came says nothing. Read the note again, then:
 | has the checksum the call was sent with, or is still not there | the write is not in it | send **the same call** again |
 | changed, and has one new line with your words and your author id | taken as your write; the line has its `write_id` | nothing |
 | changed, and has several such lines, or one by your actor under another author id, or a new line that stays without a `write_id` | one may be yours, and no answer says so | ask a person |
-| changed, and has none of these | someone else wrote | send the call with the new checksum |
+| changed, and has none of these | your write is not in it now | send the call with the new checksum |
 
 - **"New" means a `write_id` that you had not seen before the write.** The words alone prove
   nothing. The same line may be there from an earlier write, on purpose.
@@ -66,12 +66,15 @@ read line in the log of any other vault whose notes the entry may not name, and 
 6. **A client that comes back changed.** After an upgrade it has another author id: it must leave
    the line it finds alone and ask. If its call named a `model`, it must still know its line.
 
-After each interruption, and again after the client reconciled, three sessions are asked: one
-opened before the write, a new one, and a new one of another person. Then `index/` is deleted
-with the first still open, rebuilt, and all three are asked again. Each time a new note is laid
-first. Once a session finds that note its answers must be right, with no second try. An index
-that nobody has updated yet would otherwise pass, since most interrupted writes change no answer.
-While a write has not landed, its line may not be seen even before that.
+In 1 to 4, after the interruption and again after the client reconciled, three sessions are
+asked: one opened before the write, a new one, and a new one of another person. Then `index/` is
+deleted with the first still open, rebuilt, and all three are asked again. 5 and 6 ask them
+once, at the end.
+
+Each time a new note is laid first. Once a session finds that note its answers must be right,
+with no second try. An index that nobody has updated yet would otherwise pass, since most
+interrupted writes change no answer. While a write has not landed, its line may not be seen even
+before that.
 
 ## What is checked
 
@@ -94,6 +97,8 @@ For a write that landed, the lost answer is also held against what `read` says n
 - **Known limit: the same words by the same author, from another session.** A write stops after
   its log entry, another session with the same author id writes the same line, and the client
   takes that line as its own. The log files tell the two apart; no tool does.
+- **Known limit: a line that was deleted by hand.** The write landed, and someone took the line
+  out before the client came back. No tool says so, and the client writes it again.
 - **Known limit: a hand edit before the repeat.** A write stops after its log entry, someone
   edits the note by hand, and the client sends the write again. The line is there once, but
   `read` gives it the `write_id` of the write that did *not* land. The edit broke the chain of

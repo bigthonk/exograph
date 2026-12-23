@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A client disappears during `note_append`: how does the next one know whether it landed?
 
-    python3 eval/interrupted_writes/run.py [--binary target/release/exograph] [--jobs 8]
+    python3 eval/interrupted_writes/run.py [--binary target/release/exograph] [--jobs 12]
                                            [--out report.json] [--keep DIR]
 
 Python standard library only. No model, no network, no key. Every root is a disposable copy
@@ -183,7 +183,8 @@ def reconcile(client, request, seen):
     - It has several, or one by the same actor under another author id, which a new version
       of the client gives, or a new line that stays without a write, which may be this one
       changed by hand: nothing the server says settles it. A person does.
-    - It has none of these: someone else wrote. The call goes again on the new checksum."""
+    - It has none of these: the write is not in the note now. The call goes again on the new
+      checksum."""
     ok, status = client.call("status", {"verbosity": "detailed"})
     if not ok:
         raise RuntimeError("status: %r" % status)
@@ -374,16 +375,22 @@ class Evaluation:
 
     def told(self, root, old, note, when, steady=False):
         """The old session and two new ones, before and after the index is rebuilt."""
-        problems = []
-        for index in ("", ", index rebuilt"):
-            mark = self.mark(root)
-            if index:
-                self.rebuild(root)
-            problems += self.differs(old, root, note, "%s%s, old session" % (when, index), mark, steady)
-            for name, who in (("new session", PILOT), ("new session of someone else", BOB)):
+        def ask(client, name, mark):
+            return self.differs(client, root, note, "%s, %s" % (when, name), mark, steady)
+
+        def ask_new(name, mark):
+            problems = []
+            for whose, who in (("", PILOT), (" of someone else", BOB)):
                 with self.client(root, who) as new:
-                    problems += self.differs(new, root, note, "%s%s, %s" % (when, index, name), mark, steady)
-        return problems
+                    problems += ask(new, name + whose, mark)
+            return problems
+        mark = self.mark(root)
+        problems = ask(old, "old session", mark) + ask_new("new session", mark)
+        mark = self.mark(root)
+        self.rebuild(root)
+        # The old session may have seen that mark in the index it still holds, now deleted.
+        return problems + ask_new("index rebuilt, new session", mark) + ask(
+            old, "index rebuilt, old session", self.mark(root))
 
     def recover(self, root, old, request, seen, first=None, client=None):
         """After an interruption: what readers are told, then the client's reconciliation,
@@ -494,8 +501,11 @@ class Evaluation:
                 time.sleep(HELD)
                 if durable.files(root) != before:
                     problems.append("the write did not wait for its turn")
-                problems += self.differs(old, root, request["note"], "while the write waits", self.mark(root),
-                                         steady=True, wait=PATIENCE)
+                mark = self.mark(root)
+                with self.client(root, PILOT) as new:
+                    for client in (old, new):
+                        problems += self.differs(client, root, request["note"], "while the write waits", mark,
+                                                 steady=True, wait=PATIENCE / 2)
             writer.server.proc.wait(timeout=self.deadline)
             made = {e["id"] for e in durable.log(durable.files(root))[0]} - {e["id"] for e in durable.log(before)[0]}
             if len(made) != 1:
@@ -570,6 +580,21 @@ class Evaluation:
         with self.client(root, PILOT) as new:
             return problems + self.told(root, new, LOG, "written by another session")
 
+    def deleted(self, request):
+        """A known limit (README.md): the write landed, and then someone deleted its line by
+        hand. Nothing tells the client, which writes the line again."""
+        root = self.copy(self.base)
+        answer, states, seen = self.finished(root, request)
+        durable.lay(root, dict(states)["note"])
+        path = os.path.join(root, "vaults", VAULT, LOG)
+        with open(path) as f:
+            kept = [x for x in f if WANTED not in x]
+        with open(path, "w") as f:
+            f.writelines(kept + ["\nWe talked about it again.\n"])
+        with self.client(root, PILOT, "2") as writer:
+            end, ident = reconcile(writer, request, seen)
+        return [] if end == "landed" and ident != answer["write_id"] else ["the client ended with %s %s" % (end, ident)]
+
     def edited(self, request):
         """The known limit (README.md): a hand edit between an interrupted write and its
         repeat breaks the chain of checksums, and the line is credited to the write that did
@@ -593,7 +618,8 @@ class Evaluation:
         return problems
 
     def parts(self):
-        """[(name, what to run)]. What runs returns its problems, or those and a count."""
+        """[(name, what to run)]. What runs returns its problems, or those and a count. What
+        cannot run here is None."""
         out = []
         for what, note in (("append", LOG), ("new note", NEW)):
             request = self.request(self.base, note, WANTED)
@@ -603,17 +629,16 @@ class Evaluation:
         request = self.request(self.base, LOG, WANTED)
         paths = {durable.step_of(p, VAULT, LOG): p for p in dict(self.finished(self.base, request)[1])["note"]}
         out += [("killed at: %s" % step, lambda a=(step, request, paths[step]): self.killed(*a)) for step in durable.STEPS]
-        if os.geteuid() == 0:
-            print("not run: the steps that fail, since nothing is unwritable for root")
-        else:
-            month = os.path.dirname(paths["log entry"])
-            out += [("cannot write: %s" % step, lambda a=(step, folder, request): self.failed(*a)) for step, folder in (
-                ("log entry", month), ("read line", PRIVATE), ("note", os.path.dirname(paths["note"])))]
+        month = os.path.dirname(paths["log entry"])
+        for step, folder in (("log entry", month), ("read line", PRIVATE), ("note", os.path.dirname(paths["note"]))):
+            out.append(("cannot write: %s" % step, None if os.geteuid() == 0 else     # who can write anywhere
+                        lambda a=(step, folder, request): self.failed(*a)))
         return out + [("client gone, write still waiting", lambda: self.left(request)),
                       ("the same line five times on purpose", self.identical),
                       ("landed, and a new version comes back", lambda: self.came_back(request, "3", {}, "ambiguous")),
                       ("landed with a model named in the call", lambda: self.came_back(request, "2", {"model": MODEL}, "found")),
                       ("known limit: another session wrote the same words", lambda: self.twin(request)),
+                      ("known limit: the line was deleted by hand", lambda: self.deleted(request)),
                       ("known limit: a hand edit before the repeat", lambda: self.edited(request))]
 
 
@@ -622,6 +647,8 @@ STEP_BEFORE = dict(zip(durable.STEPS[1:], durable.STEPS))
 
 def judge(act):
     """Runs a part. What stops it is a problem like any other."""
+    if act is None:
+        return None, None
     try:
         result = act()
     except Exception as e:
@@ -632,12 +659,14 @@ def judge(act):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--binary", default=os.path.join(REPO_ROOT, "target", "release", "exograph"))
-    parser.add_argument("--jobs", type=int, default=8, help="parts run at once, each in roots of its own")
+    parser.add_argument("--jobs", type=int, default=12, help="parts run at once, each in roots of its own")
     parser.add_argument("--kills", type=int, default=20, help="tries to stop a server right after one step")
     parser.add_argument("--deadline", type=float, default=60, help="seconds for one call, or for the index to follow")
     parser.add_argument("--out", help="write the report as JSON")
     parser.add_argument("--keep", help="build the roots in this new directory and leave them there")
     args = parser.parse_args()
+    if args.kills < 1 or args.jobs < 1:
+        parser.error("--kills and --jobs are at least 1")
     binary = os.path.abspath(args.binary)
     work = os.path.abspath(args.keep) if args.keep else tempfile.mkdtemp(prefix="exograph-interrupted-")
     report, kills, version = [], collections.Counter(), None
@@ -653,6 +682,10 @@ def main():
             parts = [("the root and one finished write", lambda x=x: ["it stopped: %s: %s" % (type(x).__name__, x)])]
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             for (name, _), (problems, counts) in zip(parts, pool.map(lambda p: judge(p[1]), parts)):
+                if problems is None:
+                    report.append({"part": name, "problems": [], "not run": "root can write anywhere"})
+                    print("skip  %s: root can write anywhere" % name)
+                    continue
                 kills.update(counts or {})
                 report.append({"part": name, "problems": problems, **({"stopped after": counts} if counts else {})})
                 print("%-5s %s%s" % ("FAIL" if problems else "ok", name, "  %s" % counts if counts else ""))

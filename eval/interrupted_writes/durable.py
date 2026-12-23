@@ -127,7 +127,7 @@ def reached(before, now, vault, note):
             raise ValueError("the write also changed %s" % path)
         found[step] = new.endswith(b"\n")       # whole, down to its line end
     present = [s for s in STEPS if s in found]
-    if present != STEPS[:len(present)] or not all(found[s] for s in present[:-1]):
+    if present != STEPS[:len(present)] or not all(found[s] for s in present[:-1] + ["note"] if s in found):
         raise ValueError("the steps are out of order: %r" % found)
     whole = [s for s in present if found[s]]
     return whole[-1] if whole else "nothing"
