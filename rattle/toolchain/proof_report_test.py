@@ -717,6 +717,13 @@ class Judging(Module):
                 self.assertNotEqual(judged["result"], "all clear")
                 self.assertTrue(judged["reasons"])
 
+    def test_a_bazel_that_was_killed_is_incomplete_not_failed(self):
+        report = self.complete()
+        for code, result in ((-9, "incomplete"), (8, "incomplete"), (1, "failed"), (37, "failed"), (4, "passed with exceptions")):
+            with self.subTest(code=code):
+                report["build"]["exit"] = code
+                self.assertEqual(proof_report.judge(report)["result"], result)
+
     def test_an_edited_report_is_refused(self):
         report = self.complete()
         with open(self.out, encoding="utf-8") as f:
@@ -828,6 +835,11 @@ class Events(unittest.TestCase):
         self.assertEqual(read["targets"]["//a:b"]["build"], "failed")
         self.assertEqual((read["targets"]["//a:c"]["build"], read["targets"]["//a:c"]["build_detail"]), ("not run", "SKIPPED"))
         self.assertEqual(read["targets"]["//a:c_test"]["test"], "not run")
+
+    def test_a_dropped_dependency_is_no_target(self):
+        read = self.read([aborted("configuredLabel", "//a:a.tests", "ANALYSIS_FAILURE"), aborted("unconfiguredLabel", "@rattle//library/std:std", "LOADING_FAILURE"),
+                          aborted("targetCompleted", "//a:a", "ANALYSIS_FAILURE")])
+        self.assertEqual(sorted(read["targets"]), ["//a:a"])
 
     def test_one_failed_configuration_fails_the_target(self):
         other = completed("//a:a")

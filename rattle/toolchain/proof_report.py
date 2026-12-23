@@ -317,10 +317,12 @@ def read_events(path):
             read["actions"] = {"executed": int(summary.get("actionsExecuted", 0))}
             read["actions"].update({r["name"]: int(r.get("count", 0)) for r in summary.get("runnerCount", []) if r.get("name") != "total"})
         elif label and "aborted" in event:
+            # Bazel also drops labels that no pattern named (a dependency it could not
+            # analyse). The target that needed one is dropped under its own label.
             reason = event["aborted"].get("reason", "UNKNOWN")
             if kind in ("testSummary", "testResult"):
                 at(label).setdefault("test", NOT_RUN)
-            elif at(label).get("build") != FAILED:
+            elif kind in ("targetConfigured", "targetCompleted") and at(label).get("build") != FAILED:
                 at(label).update(build=FAILED if reason in FAILED_ABORTS else NOT_RUN, build_detail=" ".join([reason, event["aborted"].get("description", "")]).strip())
         elif kind == "targetConfigured" and label:
             at(label)["rule"] = event.get("configured", {}).get("targetKind", "").removesuffix(" rule")
@@ -471,6 +473,8 @@ def judge(report):
                 incomplete.append("Bazel's exit code is unknown")
             elif code == 8:
                 incomplete.append("Bazel was interrupted (exit code 8)")
+            elif code < 0:
+                incomplete.append(f"Bazel was killed by signal {-code}")
             elif code == 4:
                 exceptions.append("Bazel found no test among the targets (exit code 4)")
             elif code != 0:
@@ -479,7 +483,7 @@ def judge(report):
                 incomplete.append("Bazel's build events stop early, so results may be missing")
         bad = {t["label"] for t in asked if t.get("build") == FAILED}
         unrun = {t["label"] for t in asked if t.get("build") not in (FAILED, BUILT)}
-        tests = [t for t in asked if t.get("role") == TEST and t.get("build") == BUILT]
+        tests = [t for t in asked if t.get("role") == TEST]
         bad_tests = {t["label"] for t in tests if t.get("test") == FAILED}
         unrun_tests = {t["label"] for t in tests if t.get("test") not in (FAILED, "passed")}
         if bad:
@@ -642,8 +646,8 @@ def _proving_words(target):
     if not isinstance(proving, dict):
         return "proof settings unknown"
     if proving.get("proved") is not True:
-        return "NOT PROVED (proving is off)"
-    words = "proved"
+        return "PROVING OFF"
+    words = "proving on"
     if proving.get("unproved_modules"):
         words += ", but for the modules " + ", ".join(proving["unproved_modules"])
     if proving.get("unproved_test_modules"):
@@ -691,7 +695,7 @@ def render(report, everything=False):
     lines += [f"  - {reason}" for reason in verdict["reasons"]]
     what = "the checker only (bazel run NAME.dev): no verdict, nothing proved" if checker else "the proved build and the tests (bazel test)"
     ended = {"running": "did not end", "interrupted": f"interrupted {report.get('ended')}"}.get(report.get("state"), f"finished {report.get('ended')}")
-    exit_words = "did not run" if not build.get("ran") else f"exit code {build.get('exit')}" + (f" {build['exit_name']}" if build.get("exit_name") else "")
+    exit_words = "ran the checkers" if checker else "did not run" if not build.get("ran") else f"exit code {build.get('exit')}" + (f" {build['exit_name']}" if build.get("exit_name") else "")
     avx2 = {True: "yes", False: "NO"}.get(host_of.get("avx2"), "unknown")
     actions = build.get("actions") or {}
     how = ", ".join(f"{count} {name}" for name, count in actions.items() if name != "executed")
@@ -705,8 +709,9 @@ def render(report, everything=False):
         f"Bazel:       {tools.get('bazel') or 'unknown'} (.bazelversion {tools.get('bazelversion_file') or 'unknown'}), {exit_words}",
         f"Machine:     {host_of.get('system')} {host_of.get('machine')}, AVX2 {avx2}",
         f"Asked for:   {' '.join(scope.get('patterns') or [])}" + (f", but for {' '.join(scope['exclude'])}" if scope.get("exclude") else ""),
-        f"Options:     {' '.join(build.get('options') or []) or 'none recorded'}",
     ]
+    if not checker:
+        lines.append(f"Options:     {' '.join(build.get('options') or []) or 'none recorded'}")
     if actions:
         lines.append(f"Actions:     {actions.get('executed', 0)} in all" + (f" ({how})" if how else ""))
     check_words = "did not run" if not check.get("ran") else check.get("summary") or f"exit code {check.get('exit')}"
@@ -741,7 +746,7 @@ def render(report, everything=False):
 
     if not checker:
         section("Failed", [t for t in asked if FAILED in (t.get("build"), t.get("test"))], outcome)
-        section("Not run", [t for t in asked if t.get("build") not in (BUILT, FAILED) or (t.get("role") == TEST and t.get("build") == BUILT and t.get("test") not in ("passed", FAILED))], outcome)
+        section("Not run", [t for t in asked if t.get("build") not in (BUILT, FAILED) or (t.get("role") == TEST and t.get("test") not in ("passed", FAILED))], outcome)
     section("Left out", left, lambda t: t.get("left_out") or "left out")
     section("Ran, though the plan lacks them", [t for t in asked if t.get("planned") is False], outcome)
     harnesses = [t for t in asked if t.get("role") == HARNESS and (t.get("proving") or {}).get("proved") is not True]
