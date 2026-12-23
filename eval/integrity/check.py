@@ -89,9 +89,10 @@ RECOVER = {
         "which vault held the note, so do not infer it. The line may never have been "
         "written: the write may have been interrupted, or the note's vault gone by then.",
     "read_line_twice":
-        "The logs of these vaults name the same place of one write, and that is one note in "
-        "one vault. Nothing is lost by that. Compare both logs with a backup to see which line "
-        "is a copy, and keep both files until you know.",
+        "The logs of all these vaults name the same places of one write, and a place is one "
+        "note in one vault. A line may have been copied or edited, and a copied file may have "
+        "replaced another. Compare this session's file in each of these vaults with a backup, "
+        "and keep them all until you know.",
     "unlogged_lines":
         "Compare the logs with a backup and " + COPY_LOG + "If the lines were copied or edited "
         "by hand, there is nothing to recover.",
@@ -558,12 +559,13 @@ def check(root):
             places[write] |= read["places"]
             for at in read["places"]:
                 holders[write, at].add(name)
-    twice = defaultdict(set)
-    for (write, _), names in holders.items():
+    twice = defaultdict(list)
+    for (write, at), names in sorted(holders.items()):
         if len(names) > 1:
-            twice[write] |= names
-    for (name, write), names in sorted(twice.items()):
-        unexplained.append(finding("read_line_twice", name, write=write, holders=sorted(names)))
+            twice[write, tuple(sorted(names))].append(at)
+    for ((name, write), names), shared in sorted(twice.items()):
+        unexplained.append(finding("read_line_twice", name, write=write, holders=list(names),
+                                   places=shared))
 
     for name, vault in held.items():
         stamps = Counter(author for note in vault["notes"].values()

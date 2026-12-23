@@ -62,7 +62,7 @@ python3 eval/integrity/run.py --fixture-binary target/release/exograph \
 | A line stamped with an author id that no write entry holds, or whose record is absent when no entry names it | Someone edited or pasted the line |
 | An absent author record or a gap in the `order`, when the entries are older and do not name their vault | The log was copied from another vault |
 | A line without an entry, in which a code anchor touches a stamp or a link with a stamp. The checker does not decide which stamp counts | Someone edited the line |
-| Read lines in two vaults for the same place of one write. The checker names both vaults and cannot tell which is the copy | A log was copied to another vault |
+| Read lines in several vaults for the same place of one write. The checker names the vaults and the places, and cannot tell which line is right | A log was copied to a vault where it replaced nothing |
 | A number missing from a session. Sessions number their writes across vaults | The server skipped a number after a failed write |
 | A record or log line that is not as a server writes it, a write logged twice, or an entry in the folder of another vault than it names | An append was cut short and lost no write, or someone reformatted the file |
 | More log than Exograph reads: about 512 MiB of entries in a vault, or 128 MiB of read lines in all, by the size it counts them as | Nothing is lost on disk, but the index leaves out the rest |

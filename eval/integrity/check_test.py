@@ -167,6 +167,21 @@ class CheckTest(unittest.TestCase):
                              sorted([other, "person/sam"]))
             copy.unlink()
 
+    def test_read_lines_in_conflict_are_grouped_by_the_vaults_that_share_them(self):
+        self.note(stamped("a"))
+        self.log(self.entry(1, 1, stamped("a"), redacted=3))
+        for vault, places in (("person/alice", (0, 2)), ("person/bob", (0, 2)),
+                              ("team/bakers", (1,)), ("team/ovens", (1,))):
+            self.log(self.read(1, *places), vault=vault)
+        self.assertEqual(self.found(), ([], ["read_line_twice"] * 2))
+        self.assertEqual([(item["holders"], item["places"]) for item in self.report["unexplained"]],
+                         [(["person/alice", "person/bob"], [0, 2]),
+                          (["team/bakers", "team/ovens"], [1])])
+        # A copy that replaced the only line for place 1 leaves that note unnamed as well.
+        for vault in ("team/bakers", "team/ovens"):
+            self.log(self.read(1, 0, 2), vault=vault)
+        self.assertEqual(self.found(), ([], ["read_line_twice", "read_line"]))
+
     def test_no_read_line_is_kept_in_org(self):
         # Everyone reads `org`, so a write never leaves out one of its notes.
         self.log(self.read(1, 0, vault="person/alex"))
