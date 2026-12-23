@@ -630,7 +630,24 @@ fn open_stream(
     last_event_id: Option<&str>,
     method: &str,
 ) -> (u16, Vec<(String, String)>, Receiver<Frame>) {
-    let mut stream = TcpStream::connect(addr).unwrap();
+    read_stream(
+        TcpStream::connect(addr).unwrap(),
+        addr,
+        token,
+        path,
+        last_event_id,
+        method,
+    )
+}
+
+fn read_stream(
+    mut stream: TcpStream,
+    addr: &str,
+    token: Option<&str>,
+    path: &str,
+    last_event_id: Option<&str>,
+    method: &str,
+) -> (u16, Vec<(String, String)>, Receiver<Frame>) {
     stream.set_read_timeout(Some(ANSWER)).unwrap();
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     if let Some(token) = token {
@@ -661,8 +678,10 @@ fn open_stream(
         .any(|(n, v)| n == "transfer-encoding" && v.eq_ignore_ascii_case("chunked"));
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let mut text = String::new();
+        let mut frame = Vec::new();
         let mut line = String::new();
+        let mut buf = [0u8; 4096];
+        let mut chunk = Vec::new();
         loop {
             let piece = if chunked {
                 line.clear();
@@ -675,24 +694,25 @@ fn open_stream(
                 if size == 0 {
                     break;
                 }
-                let mut chunk = vec![0u8; size + 2];
+                chunk.resize(size + 2, 0);
                 if reader.read_exact(&mut chunk).is_err() {
                     break;
                 }
-                String::from_utf8_lossy(&chunk[..size]).into_owned()
+                &chunk[..size]
             } else {
-                let mut buf = [0u8; 4096];
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => String::from_utf8_lossy(&buf[..n]).into_owned(),
+                    Ok(n) => &buf[..n],
                 }
             };
-            text.push_str(&piece);
-            while let Some(at) = text.find("\n\n") {
-                let frame = text[..at + 2].to_string();
-                text.drain(..at + 2);
-                if tx.send(Some((Instant::now(), frame))).is_err() {
-                    return;
+            // A read or HTTP chunk can end in the middle of a UTF-8 character.
+            for &byte in piece {
+                frame.push(byte);
+                if frame.ends_with(b"\n\n") {
+                    let text = String::from_utf8(std::mem::take(&mut frame)).unwrap();
+                    if tx.send(Some((Instant::now(), text))).is_err() {
+                        return;
+                    }
                 }
             }
         }
@@ -1167,11 +1187,13 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
     let read = &page["events"][0];
     assert_eq!(read["tool"], "read");
     assert_eq!(read["ok"], false);
+    // The owner sees the code. Only the calling chain sees the message.
+    assert_eq!(read["error"], json!({"code": "not_found"}));
     assert!(
         read["subject"]["note"] == note,
         "the failed target must be intact"
     );
-    assert_eq!(read["args_summary"].as_str().unwrap().chars().count(), 200);
+    assert_eq!(read["args_summary"], format!("{}…", "n".repeat(199)));
     let before = page["older"].as_str().unwrap();
     let (status, older) = trace(&server.addr, &alice, &format!("?before={before}"));
     assert_eq!(status, 200);
@@ -1179,7 +1201,9 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
     assert_eq!(older["events"][0]["tool"], "status");
     assert!(older.get("older").is_none());
 
-    let (status, _, rx) = open_stream(
+    let connection = TcpStream::connect(&server.addr).unwrap();
+    let (status, _, rx) = read_stream(
+        connection.try_clone().unwrap(),
         &server.addr,
         Some(&alice),
         "/api/events?from=oldest",
@@ -1187,9 +1211,19 @@ fn a_large_failed_read_at_stdio_eof_replays_on_trace_and_the_stream() {
         "GET",
     );
     assert_eq!(status, 200);
-    let (_, _, first) = next_call(&rx, ANSWER).unwrap();
+    let (_, first_id, first) = next_call(&rx, ANSWER).unwrap();
     assert_eq!(older["events"][0], serde_json::to_value(first).unwrap());
-    let (_, id, last) = next_call(&rx, ANSWER).unwrap();
+    connection.shutdown(std::net::Shutdown::Both).unwrap();
+    drop(rx);
+    let (status, _, resumed) = open_stream(
+        &server.addr,
+        Some(&alice),
+        "/api/events",
+        Some(&first_id),
+        "GET",
+    );
+    assert_eq!(status, 200);
+    let (_, id, last) = next_call(&resumed, ANSWER).unwrap();
     assert_eq!(page["newest"], id);
     assert_eq!(before, id);
     assert!(

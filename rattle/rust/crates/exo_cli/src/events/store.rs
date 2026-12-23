@@ -11,7 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use exo_access::{OsRandom, RandomSource};
@@ -371,9 +371,9 @@ fn publish(
     result
 }
 
-struct Job {
-    root: PathBuf,
-    payload: String,
+enum Job {
+    Call { root: PathBuf, payload: String },
+    Barrier(SyncSender<()>),
 }
 
 // Bound bytes as well as job count. A slow disk never blocks a tool call.
@@ -390,7 +390,7 @@ pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
     }
     let Some(tx) = QUEUE.get_or_init(|| {
         let (tx, rx) = sync_channel(4096);
-        match std::thread::Builder::new().spawn(move || run(rx)) {
+        match std::thread::Builder::new().spawn(move || run(rx, &PENDING)) {
             Ok(_) => Some(tx),
             Err(_) => {
                 let _ = std::io::stderr().lock().write_all(
@@ -406,7 +406,7 @@ pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
     let before = PENDING.fetch_add(size, Ordering::AcqRel);
     if before > QUEUE_BYTES.saturating_sub(size)
         || tx
-            .try_send(Job {
+            .try_send(Job::Call {
                 root: root.to_path_buf(),
                 payload,
             })
@@ -417,14 +417,23 @@ pub(super) fn enqueue(root: &Path, time: u64, session: &str, body: &Value) {
     }
 }
 
-fn run(rx: Receiver<Job>) {
+fn run(rx: Receiver<Job>, pending: &AtomicUsize) {
     let mut warned = BTreeMap::<PathBuf, Instant>::new();
     while let Ok(first) = rx.recv() {
         let mut groups: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
         let mut size = 0usize;
+        let mut barrier = None;
         for job in std::iter::once(first).chain(rx.try_iter().take(511)) {
-            size = size.saturating_add(job.payload.len());
-            groups.entry(job.root).or_default().push(job.payload);
+            match job {
+                Job::Call { root, payload } => {
+                    size = size.saturating_add(payload.len());
+                    groups.entry(root).or_default().push(payload);
+                }
+                Job::Barrier(done) => {
+                    barrier = Some(done);
+                    break;
+                }
+            }
         }
         for (root, batch) in groups {
             if append(&root, &batch).is_err() {
@@ -438,19 +447,49 @@ fn run(rx: Receiver<Job>) {
                 }
             }
         }
-        PENDING.fetch_sub(size, Ordering::AcqRel);
+        pending.fetch_sub(size, Ordering::AcqRel);
+        if let Some(done) = barrier {
+            let _ = done.try_send(());
+        }
+    }
+}
+
+/// Publish calls queued before this GET. Calls arriving after the barrier
+/// must not keep a reader waiting for the whole queue to become empty.
+pub(super) fn wait_for_snapshot() {
+    if PENDING.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    if let Some(Some(tx)) = QUEUE.get() {
+        wait_for_writer(tx);
+    }
+}
+
+fn wait_for_writer(tx: &SyncSender<Job>) {
+    let budget = Duration::from_millis(500);
+    let start = Instant::now();
+    let (done, ready) = sync_channel(1);
+    let mut marker = Job::Barrier(done);
+    loop {
+        match tx.try_send(marker) {
+            Ok(()) => {
+                let _ = ready.recv_timeout(budget.saturating_sub(start.elapsed()));
+                return;
+            }
+            Err(TrySendError::Full(job)) if start.elapsed() < budget => {
+                marker = job;
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(_) => return,
+        }
     }
 }
 
 /// Drain the recorder before a short-lived process exits. The index is disposable,
 /// so a broken or locked file must not hold up shutdown indefinitely.
 pub fn flush() {
-    drain(Duration::from_secs(3));
-}
-
-pub(super) fn drain(timeout: Duration) {
     let start = Instant::now();
-    while PENDING.load(Ordering::Acquire) != 0 && start.elapsed() < timeout {
+    while PENDING.load(Ordering::Acquire) != 0 && start.elapsed() < Duration::from_secs(3) {
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -459,6 +498,45 @@ pub(super) fn drain(timeout: Duration) {
 mod tests {
     use super::*;
     use crate::events::tests::root;
+
+    #[test]
+    fn a_trace_waits_only_for_earlier_calls_and_times_out_with_history_intact() {
+        let dir = root();
+        let other = root();
+        let guard = lock(&other.join("index")).unwrap();
+        let (tx, rx) = sync_channel(4);
+        let (done, ready) = sync_channel(1);
+        let payload = format!("{}\t\"session\"\t{{}}", millis());
+        let call = |root: &Path| Job::Call {
+            root: root.to_path_buf(),
+            payload: payload.clone(),
+        };
+        // Queue both calls before starting the writer. The second must
+        // not enter the first call's batch or hold up its reader.
+        tx.send(call(&dir)).unwrap();
+        tx.send(Job::Barrier(done)).unwrap();
+        tx.send(call(&other)).unwrap();
+        let pending = AtomicUsize::new(2 * payload.len());
+        let writer = std::thread::spawn(move || run(rx, &pending));
+        ready.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(newest(&dir).unwrap().unwrap().seq, 1);
+
+        // A subsequent reader does wait for the second call, but can
+        // still use the published snapshot if that writer stays locked.
+        let start = Instant::now();
+        wait_for_writer(&tx);
+        let elapsed = start.elapsed();
+        assert!(elapsed >= Duration::from_millis(500));
+        assert!(elapsed < Duration::from_millis(1500));
+        assert_eq!(newest(&dir).unwrap().unwrap().seq, 1);
+        assert!(newest(&other).unwrap().is_none());
+        drop(guard);
+        drop(tx);
+        writer.join().unwrap();
+        assert_eq!(newest(&other).unwrap().unwrap().seq, 1);
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(other).unwrap();
+    }
 
     #[test]
     fn a_deleted_index_cannot_publish_over_a_new_generation() {
