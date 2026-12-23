@@ -1134,6 +1134,8 @@ struct Indexer {
     /// The failing repository that is being tried again right now, on a thread of its
     /// own, and where its result will arrive.
     retrying: Option<(String, std::sync::mpsc::Receiver<RepoSync>)>,
+    /// The URL that retry asks.
+    retry_url: Option<String>,
     /// Set when the config drops or replaces the entry that retry runs for: the retry
     /// then ends early and leaves the shard as it was, unless it had replaced it by an
     /// empty one ([`sync_repo`]). Each retry has one of its own.
@@ -1220,6 +1222,7 @@ impl Indexer {
             recovered: BTreeMap::new(),
             repair_again: None,
             retrying: None,
+            retry_url: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
             unlisted: false,
@@ -1386,13 +1389,17 @@ impl Indexer {
             removed.len()
         ));
         for id in changed.iter().chain(&removed) {
-            // What is known of it was of the old entry. What the remote answered holds
-            // while the URL is the same.
-            self.failing.remove(id);
             let old = before.iter().find(|repo| repo.id == *id);
             let new = self.root.config.repo(id);
             if old.map(|repo| &repo.url) != new.map(|repo| &repo.url) {
+                // What is known of it was of another remote.
+                self.failing.remove(id);
                 self.recovered.remove(id);
+            } else if let Some(failing) = self.failing.get_mut(id) {
+                // The same remote is asked for other refs: at once, and if it fails
+                // again, it has failed since then.
+                failing.times = 0;
+                failing.retry_at = Instant::now();
             }
         }
         // A pass that failed waits for the poll; one over a new list does not.
@@ -1473,6 +1480,7 @@ impl Indexer {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let (root, lease, signal) = (self.root.clone(), lease.clone(), self.signal.clone());
         let id = repo.id.clone();
+        self.retry_url = Some(repo.url.clone());
         self.given_up = Arc::default();
         let given_up = self.given_up.clone();
         let started = std::thread::Builder::new()
@@ -1511,7 +1519,14 @@ impl Indexer {
             // The config dropped or replaced its entry, or the lease was lost: the
             // result counts for nothing, and the passes after this see to what is
             // listed now, a full pass that is owed at once.
-            if self.root.config.repo(&done.repo_id).is_some() {
+            if let Some(repo) = self.root.config.repo(&done.repo_id) {
+                // One that had committed before that: what its remote answered holds.
+                if done.error.is_none()
+                    && lease.still_held()
+                    && self.retry_url.as_ref() == Some(&repo.url)
+                {
+                    self.recovered.insert(done.repo_id.clone(), done.asked_at);
+                }
                 self.changed.insert(done.repo_id);
             } else {
                 self.unlisted = true;
@@ -2739,6 +2754,7 @@ mod tests {
             recovered: BTreeMap::new(),
             repair_again: None,
             retrying: None,
+            retry_url: None,
             given_up: Arc::default(),
             changed: BTreeSet::new(),
             unlisted: false,
@@ -3150,6 +3166,48 @@ mod tests {
         ));
         indexer.follow_config();
         assert_eq!(indexer.recovered.get("x/one"), Some(&Some(2000)));
+        // So does the time since when it has failed; it is due at once.
+        indexer.recovered.clear();
+        let stalls = Failing {
+            times: 5,
+            retry_at: Instant::now() + Duration::from_secs(3600),
+            since: 1000,
+            error: "it stalls".into(),
+        };
+        indexer.failing.insert("x/one".into(), stalls);
+        // And so does the answer to a retry that ended before the change was seen.
+        two.write("b.txt", "b, and more\n");
+        two.commit("Change b");
+        indexer.failing.get_mut("x/one").unwrap().retry_at = Instant::now();
+        let lease = indexer.lease.clone().unwrap();
+        indexer.start_retry(&lease);
+        let (id, result) = indexer.retrying.take().unwrap();
+        let mut done = result.recv().unwrap();
+        assert_eq!((&done.error, done.asked_at.is_some()), (&None, true));
+        done.asked_at = Some(3000);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        done_tx.send(done).unwrap();
+        indexer.retrying = Some((id, done_rx));
+        let failing = indexer.failing.get_mut("x/one").unwrap();
+        failing.retry_at = Instant::now() + Duration::from_secs(3600);
+        write(format!("{head}{}", table("x/one", two.url(), "[\"HEAD\"]")));
+        let (upstream, gone) = (tmp.path().join("two"), tmp.path().join("two-gone"));
+        let newest = two.head();
+        std::fs::rename(&upstream, &gone).unwrap();
+        indexer.tick();
+        std::fs::rename(&gone, &upstream).unwrap();
+        let failing = &indexer.failing["x/one"];
+        assert_eq!((failing.times, failing.since), (1, 1000));
+        let conn = crate::store::Catalog::open_ro(&t.root).unwrap().conn;
+        let sql = "SELECT remote_head, checked_at FROM repo_ref WHERE ref_name = 'refs/heads/main'";
+        let told: (Option<crate::util::Oid>, Option<i64>) = conn
+            .query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(told, (Some(newest), Some(3000)));
+        let since = crate::store::db::sync_errors(&conn).unwrap()["x/one"].0;
+        assert_eq!(since, 1000);
+        drop(conn);
+        indexer.recovered.insert("x/one".into(), Some(2000));
         write(format!(
             "{head}{}",
             table("x/one", one.url(), "[\"HEAD\", \"dev\"]")
