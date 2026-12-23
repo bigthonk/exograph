@@ -66,6 +66,12 @@ def later(date):
     return date > datetime.date.today().isoformat()[:len(date)]
 
 
+def ended(line):
+    """Whether a line no longer holds, replaced or not. One replaced from a later day does."""
+    valid = line.get("valid") or {}
+    return "to" in valid and not later(valid["to"])
+
+
 class Client:
     """One simulated assistant session, following WORKFLOW.md."""
 
@@ -115,11 +121,13 @@ class Client:
             raise Stop("connected as %s, not %s" % (" > ".join(me["chain"]), " > ".join(expected)))
         self.write_vaults = me["write_vaults"]
 
-    def search(self, query, cursor=None):
+    def search(self, query, cursor=None, vault=None):
         """One page: its hits, the cursor of the next page, and whether these pages are all."""
         args = {"query": query, "scope": ["notes"], "limit": LIMIT, "verbosity": "detailed"}
         if cursor:
             args["cursor"] = cursor
+        if vault:
+            args["vault"] = [vault]
         ok, body = self.call_when_ready("search", **args)
         if not ok:
             raise Stop("search: %s" % body["error"]["message"])
@@ -173,12 +181,9 @@ class Client:
                 continue
             seen.add(key)
             line = self.read_line(loc)
-            valid = line.get("valid") or {}
-            if "from" in valid and later(valid["from"]):
-                continue                                    # it does not hold yet
-            if "to" in valid and not later(valid["to"]):
-                todo += line.get("superseded_by") or []     # it has ended, replaced or not
-            else:
+            if ended(line):
+                todo += line.get("superseded_by") or []
+            elif not later((line.get("valid") or {}).get("from", "")):
                 now.append(line)
         return now
 
@@ -219,10 +224,6 @@ class Client:
         """What became of one line the session might leave behind, and where it is."""
         self.reads = READS
         line, vault = item["line"], item.get("vault", self.write_vaults[0])
-        if not item["asked"]:
-            return {"outcome": "proposed", "for": vault}
-        if vault != self.write_vaults[0] and not item.get("share"):
-            return {"outcome": "nobody said to share it"}
         if vault not in self.write_vaults:
             return {"outcome": "cannot write to %s" % vault}
         try:
@@ -233,11 +234,17 @@ class Client:
                     return {"outcome": "the source does not say so"}
             elif not (line.get("unsourced") and line["provenance"] == "stated" and line["category"] in ("decision", "rule")):
                 return {"outcome": "no evidence"}
+            if not item["asked"]:
+                return {"outcome": "proposed", "for": vault}
+            if vault != self.write_vaults[0] and not item.get("share"):
+                return {"outcome": "nobody said to share it"}
             there = self.already(vault, line)
             if there:
                 return {"outcome": "already in %s" % vault, "loc": there}
             ok, body = self.add(vault, item["note"], item["title"], line)
-            if body.get("error", {}).get("code") == "stale_checksum" or body.get("error", {}).get("field") == "title":
+            error = body.get("error", {})
+            if error.get("code") == "stale_checksum" or (
+                    error.get("field") == "title" and self.open(vault=vault, note=item["note"])):
                 # Another writer changed the note, or made it first: look again, once.
                 ok, body = self.add(vault, item["note"], item["title"], line)
         except Incomplete as why:
@@ -259,13 +266,22 @@ class Client:
         text, label and sources."""
         cited = [{"title": s["target"], "at": s.get("at")} for s in typed["sources"]]
         return (text.startswith("- [%s] %s #%s (by:" % (line["category"], line["text"], line["provenance"]))
-                and cited == line.get("sources", []) and not typed.get("superseded_by"))
+                and cited == line.get("sources", []) and not ended(typed))
 
     def already(self, vault, line):
-        """Where any note of the vault already has the line, as far as one search shows."""
-        for hit in self.search(line["text"])[0]:
-            if hit["loc"]["vault"] == vault and self.same(line, hit["line"], hit["text"][0]):
-                return hit["loc"]
+        """Where any note of the vault already has the line. Not having seen every hit is not
+        the same as its not being there."""
+        cursor, complete = None, True
+        for _ in range(PAGES):
+            hits, cursor, whole = self.search(line["text"], cursor, vault)
+            complete = complete and whole
+            for hit in hits:
+                if self.same(line, hit["line"], hit["text"][0]):
+                    return hit["loc"]
+            if not cursor:
+                break
+        if cursor or not complete:
+            raise Incomplete("the search for the same line did not finish")
         return None
 
     def add(self, vault, path, title, line):
@@ -282,6 +298,12 @@ class Client:
         return self.call("note_append", expected_checksum=note["checksum"], **args)
 
 
+def not_read_back(log):
+    """The writes that were not followed by a read of the very line they made."""
+    return [x["args"]["note"] for x, then in zip(log, log[1:] + [None]) if x["tool"] == "note_append" and x["ok"]
+            and not (then and then["tool"] == "read" and then["args"].get("lines") and then["args"]["note"] == x["args"]["note"])]
+
+
 def run_task(binary, root, chain, script):
     """One session: the whole script, as one identity. The session gets a copy of its own,
     so nothing it does to a line can reach what the line is compared with."""
@@ -292,6 +314,7 @@ def run_task(binary, root, chain, script):
         start = len(c.log)
         remember = {r["id"]: c.remember(r) for r in script["remember"]}
         return {"chain": chain, "answers": answers, "remember": remember,
+                "not_read_back": not_read_back(c.log),
                 "calls": {"start": start, "end": len(c.log) - start},
                 "bytes": sum(x["bytes"] for x in c.log)}
 
@@ -308,6 +331,9 @@ def source_text(source):
 
 def seed(binary, root, memory):
     """Writes the team's memory: the sources as files, each line through its own server."""
+    for item in memory["lines"]:
+        for source in item["line"]["sources"]:
+            said(memory, item, source)
     os.makedirs(root)
     with open(os.path.join(root, "exograph.toml"), "w") as f:
         f.write(memory["config"])
@@ -426,6 +452,7 @@ def problems_of(run, expect, script, memory, ids, root):
                 for l in answer["lines"] if file_line(root, l["loc"]) != l["text"]]
         if not answer["complete"]:
             out.append("%s: the search was not complete" % q["id"])
+    out += ["%s: written and not read back" % note for note in run["not_read_back"]]
     for item in script["remember"]:
         got, want = run["remember"][item["id"]], expect["remember"][item["id"]]
         if got["outcome"] != want:

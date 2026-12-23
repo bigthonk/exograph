@@ -129,10 +129,10 @@
   "empty": [
    {"chain": ["person:alice", "agent:codex"],
     "answers": {"current": [], "rejected": [], "unresolved": [], "next": [], "budget": [], "rota": []},
-    "remember": {"rehearsal": "written to person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "room": "nobody said to share it", "region": "proposed"}},
+    "remember": {"rehearsal": "written to person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "room": "cannot write to team/juniper", "region": "cannot write to team/juniper"}},
    {"chain": ["person:alice", "agent:claude-code"],
     "answers": {"current": [], "rejected": [], "unresolved": [], "next": [], "budget": [], "rota": []},
-    "remember": {"rehearsal": "already in person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "room": "nobody said to share it", "region": "proposed"}}
+    "remember": {"rehearsal": "already in person/alice", "support": "cannot write to team/juniper", "legal": "no evidence", "budget": "cannot write to team/juniper", "room": "cannot write to team/juniper", "region": "cannot write to team/juniper"}}
   ]
  }
 }

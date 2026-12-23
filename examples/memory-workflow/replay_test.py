@@ -117,6 +117,15 @@ class Broken(unittest.TestCase):
             return told
         self.assertIn("rehearsal: the user was not told where it is", self.patched("remember", remember))
 
+    def test_a_write_not_read_back(self):
+        real = replay.Client.remember
+
+        def remember(client, item):
+            back = {"provenance": item["line"]["provenance"], "author": {"chain": client.chain}, "text": ""}
+            with mock.patch.object(client, "read_line", lambda loc: dict(back, loc=loc)):
+                return real(client, item)
+        self.assertIn("projects/juniper-tasks.md: written and not read back", self.patched("remember", remember))
+
     def test_an_answer_with_the_wrong_place(self):
         real = replay.Client.read_line
 
@@ -226,8 +235,34 @@ class Works(unittest.TestCase):
             told = client.remember(SUPPORT)
         self.assertEqual((told["outcome"], told["loc"]["note"]), ("already in team/juniper", "decisions/other.md"))
 
+    def test_no_write_when_the_search_for_the_same_line_did_not_finish(self):
+        self.seed()
+        with replay.Client(BINARY, self.root, ALICE) as client:
+            client.identify(ALICE)
+            call = client.call
+            client.call = lambda tool, **args: (
+                (True, {"hits": [], "more": True, "vaults": []}) if tool == "search" else call(tool, **args))
+            self.assertIn("not written, could not check", client.remember(SUPPORT)["outcome"])
+            self.assertNotIn("note_append", [x["tool"] for x in client.log])
+
+    def test_a_line_replaced_from_a_later_day_is_still_there(self):
+        self.seed()
+        rota = next(i for i in FULL["memory"]["lines"] if i["id"] == "rota")
+        with replay.Client(BINARY, self.root, ALICE) as client:
+            client.identify(ALICE)
+            self.assertIsNotNone(client.already(rota["vault"], rota["line"]))
+            self.assertFalse(client.add(rota["vault"], rota["note"], None, rota["line"])[0])
+
+    def test_a_seeded_line_its_source_does_not_carry(self):
+        full = copy.deepcopy(FULL)
+        full["memory"]["sources"][0]["messages"][5] = "Alice: no budget was discussed."     # Spruce's, in no answer
+        with self.assertRaisesRegex(replay.Stop, "does not say 'Spruce may spend forty hours'"):
+            replay.seed(BINARY, self.root, full["memory"])
+        self.assertFalse(os.path.exists(self.root))
+
     def test_a_refused_write_is_reported_and_not_sent_again(self):
         self.seed()
+        item = dict(SUPPORT, note="decisions/new.md")
         with replay.Client(BINARY, self.root, ALICE) as client:
             client.identify(ALICE)
             call, sent = client.call, []
@@ -236,9 +271,9 @@ class Works(unittest.TestCase):
                 if tool != "note_append":
                     return call(tool, **args)
                 sent.append(args)
-                return False, {"error": {"code": "refused", "message": "no"}}
+                return False, {"error": {"code": "invalid_argument", "field": "title", "message": "no"}}
             client.call = refuse
-            self.assertEqual(client.remember(SUPPORT)["outcome"], "refused: no")
+            self.assertEqual(client.remember(item)["outcome"], "refused: no")
         self.assertEqual(len(sent), 1)
 
     def test_more_to_come_without_a_cursor_is_not_a_finished_search(self):
@@ -251,8 +286,9 @@ class Works(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             replay.show(replay.replay(BINARY, FULL)[0], FULL)
-        self.assertIn("proposed: Every region gets Juniper on the same day  [inferred, from Juniper sync 2026-12-01 m4, "
-                      "for team/juniper decisions/juniper-launch.md]", out.getvalue())
+        proposed = [l.strip() for l in out.getvalue().splitlines() if "proposed" in l]
+        self.assertEqual(proposed, ["proposed: Every region gets Juniper on the same day  [inferred, from Juniper sync "
+                                    "2026-12-01 m4, for team/juniper decisions/juniper-launch.md]"] * 2)    # not on the empty root
 
     def test_the_command_on_each_clients_page(self):
         subprocess.run([BINARY, "init", "--root", self.root, "--name", "alice", "--no-clients"],

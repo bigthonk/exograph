@@ -59,7 +59,7 @@ in turn, every time in a server process of its own:
 
 It then runs the script on the empty memory that `exograph init` makes, as two assistants
 of one person. No question has an answer, the first one's note is found by the second, and
-the line for the team is not written, because there is no team.
+nothing for the team is written or proposed, because there is no team.
 
 The answers, and the whole text of every note and source in the vaults, are compared with what
 script.json expects. The files are read directly, not through the server. The author ids
