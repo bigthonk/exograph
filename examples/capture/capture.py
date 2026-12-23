@@ -84,7 +84,8 @@ class Session:
                         raise NoAnswer("%s: %s" % (method, json.dumps(answer.get("error"))))
                     return answer["result"]
         except ValueError as why:
-            raise NoAnswer("%s: %s" % (method, why)) from None
+            if not late.is_set():       # else it was stopped in the middle of a line
+                raise NoAnswer("%s: %s" % (method, why)) from None
         except OSError:
             pass            # its input is closed: it has ended, and may have said why
         finally:
@@ -327,6 +328,8 @@ def show_change(say, path, before, after):
 
 def confirmed(say, question):
     """True only for a `yes` typed after the question. The end of the input is not a yes."""
+    if sys.stdin is None:       # closed: nobody can answer
+        return False
     if termios and sys.stdin.isatty():
         # What was typed before this question was not an answer to it.
         termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
@@ -358,7 +361,7 @@ def moved(error, note):
 
 def unstamped(line):
     """A line without the author id and the day of its stamp, which are the server's to choose."""
-    return re.sub(r"\(by:([A-Za-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
+    return re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
 
 
 def locate(after, before, plan, answer):
@@ -542,7 +545,10 @@ def arguments(argv):
     for name in ("title", "source", "i_decided"):
         if getattr(args, name) is not None:
             setattr(args, name, getattr(args, name).strip())
-    if not re.fullmatch(r"person:[a-z0-9][A-Za-z0-9-]*", args.who):
+    if re.fullmatch(r"person:[a-z0-9][A-Za-z0-9-]*", args.who) and args.who != args.who.lower():
+        p.error("--as %s: a name with a capital has a vault no tool call can name (person/<name> is "
+                "lowercase there), and this client always names the vault" % args.who)
+    if not re.fullmatch(r"person:[a-z0-9][a-z0-9-]*", args.who):
         p.error("--as takes person:<name>: this client writes for a person at the terminal, not for an agent")
     if args.vault and not re.fullmatch(r"org|(team|person|agent)/[a-z0-9][a-z0-9-]*", args.vault):
         p.error("--vault takes a vault's id: org, team/<name>, person/<name> or agent/<name>")
@@ -588,7 +594,9 @@ def main(argv=None):
         try:
             if stream is None:
                 return False
-            print(text, end=end, file=stream, flush=True)
+            # A character the terminal's encoding lacks is shown by its number, not refused.
+            encoding = getattr(stream, "encoding", None) or "utf-8"
+            print(text.encode(encoding, "backslashreplace").decode(encoding), end=end, file=stream, flush=True)
             return True
         except (OSError, ValueError):
             try:

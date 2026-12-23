@@ -222,6 +222,16 @@ class Preview(Case):
         self.assertIn("Cancelled. Nothing was written.", shown)
         self.assertEqual(self.file("person/alice", "decisions/launch.md").splitlines(), text)
 
+    def test_a_terminal_without_the_character_shows_its_number_and_the_line_is_whole(self):
+        text = "The launch moves \u2014 to Friday"
+        run = Run(self.root, MINE[:-1] + [text], json=False, env=dict(os.environ, PYTHONIOENCODING="ascii"))
+        shown = run.until_asked()
+        self.assertIn("Line         - [decision] The launch moves \\u2014 to Friday #stated", shown)
+        code, errors, shown = run.end("yes")
+        self.assertEqual((code, errors), (0, ""), shown)
+        self.assertIn("Written, and read back by a second client.", shown)
+        self.assertIn("- [decision] %s #stated" % text, self.file("person/alice", "decisions/launch.md"))
+
     def test_a_source_cited_whole_is_shown_by_how_it_starts(self):
         run = Run(self.root, ["--note", "a.md", "--title", "A", "--category", "fact",
                               "--source", "sources/notebook.md", "Thursday was still open on the 20th"])
@@ -424,6 +434,14 @@ class Cancelled(Case):
         self.cancelled(["--note", "decisions/launch.md", "--i-decided", CALL, FRIDAY], ["no"])
         self.cancelled(["--vault", "team/juniper", "--note", "launch.md", "--title", "Juniper launch",
                         "--source", "Launch call 2026-12-21", "--at", "m2", FRIDAY], ["no"])
+
+    def test_a_closed_input_leaves_no_record(self):
+        before = record(self.root)
+        argv = [sys.executable, "-B", CAPTURE, "--binary", BINARY, "--root", self.root, "--as", "person:alice",
+                "--json", "--wait", str(WAIT)] + MINE
+        proc = subprocess.run(argv, capture_output=True, timeout=WAIT, preexec_fn=lambda: os.close(0))     # `<&-`
+        self.assertEqual((proc.returncode, json.loads(proc.stdout)), (1, {"outcome": "cancelled"}), proc.stderr)
+        self.assertEqual(record(self.root), before)
 
     def test_an_interrupt_at_the_question_leaves_no_record(self):
         before = record(self.root)
@@ -652,6 +670,9 @@ class Refused(Case):
 
     def test_an_assistant_is_not_a_person_at_the_terminal(self):
         self.refused(MINE, "not for an agent", who="agent:alice-assistant", code=2)
+
+    def test_a_name_with_a_capital_is_refused_with_the_reason(self):
+        self.refused(MINE, "a name with a capital has a vault no tool call can name", who="person:mcKay", code=2)
 
     def test_a_person_the_root_does_not_know(self):
         self.refused(MINE, "person:mallory", who="person:mallory")

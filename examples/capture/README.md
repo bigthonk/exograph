@@ -67,12 +67,12 @@ where you said it, and works for no other category. With neither, the client sto
   server does keep is under `index/`: its derived index, and in the Rust implementation a
   file of live activity that says for 24 hours which tools you called and which note you
   asked about (contract 7.8, row 100). The questions were asked, and that is recorded.
-- **The note changed.** The write carries the checksum of the note you were shown. If someone
-  wrote to it meanwhile, the server refuses, the client reads it again, shows every line
-  that changed and asks again. The first `yes` does not count for the changed note, and at a terminal
-  neither does anything typed before the question appeared. Piped input is read line by
-  line, one line for each question. The same happens when someone made the note first, and
-  a note that went away is not made again without `--title`.
+- **The note changed.** The write carries the checksum of the note you were shown. If
+  someone wrote to it meanwhile, the server refuses, the client reads it again, shows every
+  line that changed and asks again. The first `yes` does not count for the changed note,
+  and at a terminal neither does anything typed before the question appeared. Piped input
+  is read line by line, one line for each question. The same happens when someone made the
+  note first, and a note that went away is not made again without `--title`.
 - **No answer.** If the server ends or hangs at the write (`--timeout`, 60 seconds), the
   client stops it and looks at the note with the second client. It says "written" when the
   line is there. It says nothing was written to the note only when the note is exactly as
@@ -82,7 +82,8 @@ where you said it, and works for no other category. With neither, the client sto
   `.exograph/`, a new folder, a new vault. The client does not look there.
 - **Nobody is reading.** If what you have to see cannot be printed, because the output is
   closed or is a pipe whose reader has gone, no question is asked and nothing is written.
-  A reader that stops reading later is not noticed. After `yes` it changes nothing.
+  A reader that is still there and does not read is not noticed. Once the write is sent, a
+  reader that goes away changes nothing about it.
 
 ## Exit codes, and `--json`
 
@@ -125,6 +126,8 @@ These are the rules issue #375 sets for quick capture in the web UI: a person al
 
 ## Limits
 
+- A person whose name has a capital cannot use it: the tools take `person/<name>` in
+  lowercase only, and the client always names the vault.
 - One line at a time, with one source. `--at` takes a message number only (`m2`), because
   that is what the client can show you.
 - The author record names this client as its harness (`capture-example 1`), as every client
@@ -146,8 +149,9 @@ python3 examples/capture/test_capture.py --binary target/release/exograph       
 python3 examples/capture/test_capture.py --binary rattle/rust/target/release/exograph    # the portable rewrite
 ```
 
-64 tests. All but two run the client on a copy of `fixture/`, and those that get past the
-command line run a real server.
+67 tests. Two call one function of the client on made-up lines, and one runs it on the
+root that `exograph init` makes. The others run it on a copy of `fixture/`, and those that
+get past the command line run a real server.
 They read the files themselves and use clients of their own, from `eval/mcp.py`: another
 person reads a shared line and cannot read a private one. `flaky_server.py` stands in for
 the program where the server must stop answering, or answer something else than it did.
