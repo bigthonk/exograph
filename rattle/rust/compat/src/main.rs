@@ -181,7 +181,7 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
             println!("{place}: no longer differs");
         } else if own
             .as_ref()
-            .is_some_and(|m| m.get("rewrite").is_none() && matches(m))
+            .is_some_and(|m| exo_compat::is_compact(m) && matches(m))
         {
             // Preserve a compact mark when it still describes the change.
             continue;

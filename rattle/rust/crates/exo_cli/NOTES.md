@@ -365,8 +365,8 @@ which the skeleton never is.
       `--ref x` when the remote has only `refs/heads/a/x`, which no sync would index.
       Here that is said: `<url> has no ref x now`.
     - With `NoRunner` (the Rattle build, and the skeleton) there is no git to look at a
-      directory with: a path is refused with `git: this build of exograph cannot start
-      another program`. The Rattle build asks a remote over http and https in process
+      directory with: a path, or a `file://` URL of this machine, is refused with
+      `git: this build of exograph cannot start another program`. The Rattle build asks a remote over http and https in process
       and says of any other URL that `this build of exograph asks a remote over http
       and https only`; with `NoTools` (the skeleton) no remote is asked (`this build of
       exograph asks no remote`). Either is a note after `does not answer now`, and the

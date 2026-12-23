@@ -277,7 +277,8 @@ pub fn seconds_since(since: i64, now: i64) -> u64 {
 // ---------------------------------------------------------------------------
 
 /// What a remote lists: each ref's full name and the commit it leads to (the peeled
-/// object of an annotated tag), and the branch its `HEAD` names.
+/// object of an annotated tag), and the branch its `HEAD` names, in full too
+/// (`refs/heads/main`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listing {
     pub refs: Vec<(String, Oid)>,

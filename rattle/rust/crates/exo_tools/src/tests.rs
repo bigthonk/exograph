@@ -1069,7 +1069,10 @@ fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
         exo_git::Oid::from_hex(&"1a".repeat(20)).unwrap(),
         exo_git::Oid::from_hex(&"2b".repeat(20)).unwrap(),
     );
-    let mut listing = tiny_listing(main, feature, "main");
+    // The branch of `HEAD` in full, as both listers give it (`ref: refs/heads/main` of
+    // `git ls-remote --symref`, `symref-target:` of `ls-refs`): `repo add` compares it
+    // with `refs/heads/<the branch of the checkout>`.
+    let mut listing = tiny_listing(main, feature, "refs/heads/main");
     listing.refs.push(("refs/tags/v1".to_string(), main));
     let mut remote = FakeRemote {
         answer: Ok(Some(listing)),
@@ -1091,7 +1094,7 @@ fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
         answer,
         Some(exo_cli::RemoteRefs {
             has: vec![true, true, true, true, true, false, false, false],
-            default_branch: Some("main".to_string()),
+            default_branch: Some("refs/heads/main".to_string()),
         })
     );
     assert_eq!(remote.asked.len(), 1);
@@ -1117,14 +1120,14 @@ fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
     }
     // No name: the default branch alone is asked for.
     let mut remote = FakeRemote {
-        answer: Ok(Some(tiny_listing(main, feature, "trunk"))),
+        answer: Ok(Some(tiny_listing(main, feature, "refs/heads/trunk"))),
         asked: Vec::new(),
     };
     assert_eq!(
         crate::remote::asked(&mut remote, "u", &[]),
         Ok(Some(exo_cli::RemoteRefs {
             has: Vec::new(),
-            default_branch: Some("trunk".to_string()),
+            default_branch: Some("refs/heads/trunk".to_string()),
         }))
     );
     assert_eq!(remote.asked, [("u".to_string(), Vec::new())]);

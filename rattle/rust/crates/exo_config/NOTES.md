@@ -180,6 +180,10 @@ edit::{add(root_dir, &RepoConfig, random), remove(root_dir, id, random) -> RepoC
    (`a_file_saved_while_the_command_runs_is_left_as_it_was_saved`, a test the original
    has not: the test's random source saves the file when the name of the temporary
    file is asked for).
+   That the owner and the group are kept is not tested, here or in the original: a
+   test would need a second account. When the system's random source fails, the
+   refusal is the write crate's (`the system's random source failed: ...`) where the
+   original says `make a temporary name: ...`.
    What `repo` prints of a URL or an id never holds a query or a password
    (`shown_url`, `shown_id`). The comment `init` writes above the `[[repo]]` tables
    names the command, as the original's does now; the fixtures that show a new

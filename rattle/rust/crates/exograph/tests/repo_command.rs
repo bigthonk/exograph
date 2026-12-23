@@ -4,6 +4,7 @@
 //! `tests/git.rs`, these tests start programs and run only under Cargo.
 #![cfg(unix)]
 
+use exo_cli::repo::ADDED;
 use exo_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -293,8 +294,15 @@ fn one_command_adds_a_checkout_that_a_server_then_serves() {
         exo_json::parse(r#"["HEAD"]"#).unwrap(),
         "{added}"
     );
-    assert!(said.contains("no remote called origin"), "{said}");
-    assert!(said.contains("added to exograph.toml"), "{said}");
+    // All of standard error: the note of what is tracked, and what happens next.
+    assert_eq!(
+        said,
+        format!(
+            "exograph: tracking the local repository itself, {here}, because it has no remote \
+             called origin; commits are indexed without a push\nexograph: {ADDED}\n",
+            here = text(&checkout)
+        )
+    );
     assert_eq!(
         machine.config(),
         format!(
@@ -356,24 +364,37 @@ fn a_checkout_of_a_remote_is_tracked_at_its_origin() {
     );
     let head = exo_json::parse(r#"["HEAD"]"#).unwrap();
     assert_eq!(added["refs"], head, "on the default branch");
-    assert!(said.contains("the origin of"), "{said}");
-    assert!(!said.contains("t0ken"), "{said}");
+    // All of standard error, and so nothing of the password.
+    let tracking = format!(
+        "exograph: tracking https://example.test/acme/pay.git, the origin of {here}: what is \
+         pushed there is indexed. To index the local repository instead, unpushed commits \
+         included, add file://{here}\n",
+        here = text(&checkout)
+    );
+    assert_eq!(said, format!("{tracking}exograph: {ADDED}\n"));
 
     // A tag of the same name does not hide a branch.
     machine.git(&checkout, &["tag", "feature"]);
     for (branch, refs, why) in [
-        ("local", r#"["HEAD"]"#, "is not on the origin"),
+        (
+            "local",
+            r#"["HEAD"]"#,
+            "the branch you are on, local, is not on the origin, so it is not indexed",
+        ),
         (
             "feature",
             r#"["HEAD","feature"]"#,
-            "beside the default branch",
+            "tracking the branch you are on, feature, beside the default branch",
         ),
     ] {
         machine.git(&checkout, &["checkout", "-q", "-B", branch]);
         machine.json(&["repo", "remove", "example.test/acme/pay"], None);
         let (added, said) = machine.json(&["repo", "add", "work/pay"], None);
         assert_eq!(added["refs"], exo_json::parse(refs).unwrap());
-        assert!(said.contains(why), "{said}");
+        assert_eq!(
+            said,
+            format!("{tracking}exograph: {why}\nexograph: {ADDED}\n")
+        );
     }
     assert!(!machine.config().contains("t0ken"));
 
@@ -456,8 +477,14 @@ fn a_directory_is_added_only_when_git_takes_it_for_a_repository() {
         format!("file://{}", hollow.display()),
         text(&hollow).to_string(),
     ] {
-        let said = refused(&value);
-        assert!(said.starts_with("exograph: git: "), "{said}");
+        // The whole line: the command by its first word, how it ended, and what git
+        // wrote, as the original's `run_git` words it.
+        assert_eq!(
+            refused(&value),
+            "exograph: git: git rev-parse failed (exit status: 128): fatal: not a git \
+             repository (or any of the parent directories): .git\n",
+            "{value}"
+        );
     }
 
     // A path that holds the separator of path lists: git cannot be told where to stop

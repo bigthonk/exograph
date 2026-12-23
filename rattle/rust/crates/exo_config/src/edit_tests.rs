@@ -415,7 +415,7 @@ fn a_url_is_printed_and_kept_without_what_may_be_a_secret() {
         assert!(is_http(url), "{url}");
     }
     for url in ["ssh://h/a", "httpx://h/a", "/srv/http://a", "http:/h", ""] {
-        assert!(!is_http(url) || url == "/srv/http://a", "{url}");
+        assert!(!is_http(url), "{url}");
     }
     let e = refuse_query("https://h/a?token=s3cret").unwrap_err();
     assert_eq!(e.code(), "refused");

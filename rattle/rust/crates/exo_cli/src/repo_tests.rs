@@ -33,6 +33,8 @@ struct FakeGit {
     /// The same of the user's own configuration.
     rewrites_user: Vec<(String, String)>,
     branch: String,
+    /// What `git ls-remote --get-url` fails with, when it is to fail.
+    get_url_fails: Option<String>,
     /// Every command, as `<dir or -> <args joined by spaces>`.
     ran: Vec<String>,
 }
@@ -92,6 +94,9 @@ impl Runner for FakeGit {
             }
             ["config", "--list", "-z"] => Ok(self.config.clone()),
             ["ls-remote", "--get-url", "--", origin] => {
+                if let Some(why) = &self.get_url_fails {
+                    return Err(why.clone());
+                }
                 let here = if dir.is_some() {
                     rewritten(origin, &self.rewrites_here)
                 } else {
@@ -644,6 +649,39 @@ fn the_origin_is_the_one_git_fetches_from() {
         "{:?}",
         git.ran
     );
+}
+
+/// git is given the origin as the checkout has it, before a password or a query in it
+/// is refused or taken away. When that command fails, what is printed is `git: ` and
+/// the runner's own words (`Runner::git` names a command by its first argument only),
+/// and this command adds nothing of the origin to them.
+#[test]
+fn a_git_that_fails_on_the_origin_is_not_told_with_the_origin() {
+    let place = place();
+    let before = place.text();
+    let why =
+        "git ls-remote failed (exit status: 128): fatal: bad config line 1 in file .git/config";
+    for origin in [
+        "https://someone:t0ken@example.test/acme/pay.git",
+        "https://example.test/acme/pay.git?token=s3cret",
+    ] {
+        let mut git = FakeGit::with_repository(&place.code).origin(origin);
+        git.get_url_fails = Some(why.to_string());
+        let remotes = FakeRemotes::with("https://example.test/acme/pay.git", &[], None);
+        let (code, message) = failed(place.add("code", &[], None, &remotes, &mut git));
+        assert_eq!(
+            (code.as_str(), message),
+            ("internal", format!("git: {why}"))
+        );
+        assert_eq!(place.text(), before);
+        assert!(remotes.asked().is_empty());
+        // It failed at the first question about the origin.
+        let last = git.ran.last().unwrap();
+        assert!(
+            last.ends_with(&format!(" ls-remote --get-url -- {origin}")),
+            "{last}"
+        );
+    }
 }
 
 #[test]

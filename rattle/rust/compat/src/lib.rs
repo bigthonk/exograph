@@ -247,6 +247,24 @@ pub fn reasons(mark: &Value) -> Vec<&str> {
     ids
 }
 
+/// The ids a mark gives that `differences` (`differences.json`) does not list. A mark
+/// without `why` gives the empty id, which is never listed: a difference that nothing
+/// explains is reported like one that names an unknown reason.
+fn unlisted<'a>(mark: &'a Value, differences: &Value) -> Vec<&'a str> {
+    let mut ids = vec![text(mark, "why").unwrap_or("")];
+    for id in items(mark, "also") {
+        ids.push(id.as_str().expect("the id of a difference"));
+    }
+    ids.retain(|id| differences["differences"].get(id).is_none());
+    ids
+}
+
+/// Whether the mark says what the rewrite does by what it changes in what is recorded
+/// (`after_usage`, `lines`, `after`), and not by a whole `rewrite`.
+pub fn is_compact(mark: &Value) -> bool {
+    COMPACT.iter().any(|key| mark.get(key).is_some())
+}
+
 /// What `differs` holds: one mark, or the rewrite's and then the skeleton's.
 pub fn marks(node: &Value) -> &[Value] {
     match node.get("differs") {
@@ -267,7 +285,7 @@ const COMPACT: [&str; 3] = ["after_usage", "lines", "after"];
 /// holds pairs of a recorded line and the lines the rewrite prints after it. Every
 /// line a pair names has to be in what is recorded.
 pub fn rewrite<'a>(original: &Value, mark: &'a Value) -> std::borrow::Cow<'a, Value> {
-    if !COMPACT.iter().any(|key| mark.get(key).is_some()) {
+    if !is_compact(mark) {
         return std::borrow::Cow::Borrowed(&mark["rewrite"]);
     }
     assert!(mark.get("rewrite").is_none());
@@ -390,10 +408,8 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             continue;
         };
         let why = text(marked, "why").unwrap_or("");
-        for id in reasons(marked) {
-            if differences["differences"].get(id).is_none() {
-                wrong.push(format!("{}: differences.json has no {id:?}", place()));
-            }
+        for id in unlisted(marked, &differences) {
+            wrong.push(format!("{}: differences.json has no {id:?}", place()));
         }
         if first_difference(&node["expect"], found, "").is_none() {
             wrong.push(format!(
@@ -584,6 +600,17 @@ mod tests {
         let full = json(r#"{"why":"a/1","rewrite":{"exit":1}}"#);
         assert_eq!(*rewrite(&original, &full), json(r#"{"exit":1}"#));
         assert_eq!(reasons(&full), ["a/1"]);
+        assert!(is_compact(&mark) && !is_compact(&full));
+        // Each id a mark gives has to be listed, and a mark that gives no `why` is
+        // reported too, whatever else it holds.
+        let listed = json(r#"{"differences":{"a/1":{}}}"#);
+        assert_eq!(unlisted(&full, &listed), [""; 0]);
+        assert_eq!(unlisted(&mark, &listed), ["a/2"]);
+        for nameless in [r#"{"lines":[["two","2"]]}"#, r#"{"rewrite":{"exit":1}}"#] {
+            assert_eq!(unlisted(&json(nameless), &listed), [""], "{nameless}");
+        }
+        let both = json(r#"{"also":["a/1","a/3"],"lines":[["two","2"]]}"#);
+        assert_eq!(unlisted(&both, &listed), ["", "a/3"]);
         // A line that is not recorded, and a mark that is of both kinds.
         for wrong in [
             r#"{"lines":[["four","4"]]}"#,

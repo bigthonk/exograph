@@ -86,7 +86,8 @@ pub fn local_git(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
     run(dir, args, LIMIT)
 }
 
-/// Where a command given no directory runs: one that is in no repository.
+/// Where a command given no directory runs: one that is in no repository, the
+/// reference's `neutral_dir` on Unix.
 const NEUTRAL_DIR: &str = "/";
 
 fn run(dir: Option<&Path>, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
@@ -337,7 +338,31 @@ mod tests {
         let inside = dir.join("src");
         std::fs::create_dir(&inside).unwrap();
         assert!(local_git(Some(&dir), &["rev-parse", "--git-dir"]).is_ok());
-        assert!(local_git(Some(&inside), &["rev-parse", "--git-dir"]).is_err());
+        // The whole message, as the reference's `run_git` words it: the command by its
+        // first argument, how it ended, and what git wrote.
+        assert_eq!(
+            local_git(Some(&inside), &["rev-parse", "--git-dir"]),
+            Err("git rev-parse failed (exit status: 128): fatal: not a git repository (or any of the parent directories): .git".to_string())
+        );
+        // No other argument is named: one may be a URL with a token in it.
+        let secret = "https://someone:t0ken@example.test/a.git?token=s3cret";
+        assert_eq!(
+            shown(&["ls-remote", "--get-url", "--", secret]),
+            "ls-remote"
+        );
+        let failed = local_git(
+            Some(&dir),
+            &["ls-remote", "--get-url", "--no-such-option", secret],
+        )
+        .unwrap_err();
+        assert!(
+            failed.starts_with("git ls-remote failed (exit status: 129): "),
+            "{failed}"
+        );
+        assert!(
+            !failed.contains("t0ken") && !failed.contains("s3cret"),
+            "{failed}"
+        );
         // git cannot be told to stop above a directory whose path reads as two.
         let odd = temp.0.join("team:work/code");
         std::fs::create_dir_all(&odd).unwrap();
@@ -349,9 +374,11 @@ mod tests {
     fn a_git_that_does_not_end_is_stopped() {
         let temp = Temp::new("slow");
         let dir = temp.repository("vault");
-        git(&dir, &["config", "alias.nap", "!sleep 20"]);
+        // The `#` keeps the arguments from `sleep`.
+        git(&dir, &["config", "alias.nap", "!sleep 20 #"]);
         let started = Instant::now();
-        let ended = run(Some(&dir), &["nap"], Duration::from_millis(200));
+        let secret = "https://someone:t0ken@example.test/a.git?token=s3cret";
+        let ended = run(Some(&dir), &["nap", secret], Duration::from_millis(200));
         assert_eq!(ended, Err("git nap did not finish within 0 seconds and was stopped".to_string()));
         assert!(started.elapsed() < Duration::from_secs(10));
     }
