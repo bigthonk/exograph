@@ -1,0 +1,52 @@
+#!/bin/sh
+# Installs a built release on this machine with Homebrew, from the formula that
+# packaging/homebrew/formula.sh writes for it, runs the formula's own test, and takes it
+# off again.
+#
+#   packaging/homebrew/test.sh <name> <dir>
+#
+# <dir> has the four archives and SHA256SUMS. The formula goes in a tap of its own,
+# exograph-test/local, and downloads from <dir>. Meant for a CI runner: it refuses to run
+# where Homebrew already has an exograph.
+
+set -eu
+
+[ $# -eq 2 ] || { echo "usage: $0 <name> <dir>" >&2; exit 2; }
+name=$1
+dir=$(cd "$2" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+tap=exograph-test/local
+version=$("$here/../version.sh")
+
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+if brew list --formula 2>/dev/null | grep -qx exograph; then
+    echo "$0: exograph is already installed with Homebrew" >&2
+    exit 1
+fi
+
+tmp=$(mktemp -d)
+cleanup() {
+    brew uninstall --force "$tap/exograph" >/dev/null 2>&1 || true
+    brew untap --force "$tap" >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+# As GitHub serves a release: <base>/download/<name>/<file>.
+mkdir -p "$tmp/download"
+ln -s "$dir" "$tmp/download/$name"
+
+brew tap-new --no-git "$tap"
+formula="$(brew --repository "$tap")/Formula/exograph.rb"
+EXOGRAPH_DOWNLOAD_URL="file://$tmp" "$here/formula.sh" "$name" "$dir/SHA256SUMS" > "$formula"
+brew install --formula "$tap/exograph"
+brew test --verbose "$tap/exograph"
+
+installed="$(brew --prefix "$tap/exograph")/bin/exograph"
+reported=$("$installed" --version)
+[ "$reported" = "exograph $version" ] || {
+    echo "$0: $installed reports \"$reported\", not \"exograph $version\"" >&2
+    exit 1
+}
+echo "Homebrew installed $reported"

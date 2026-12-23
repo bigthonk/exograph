@@ -18,9 +18,10 @@ use exo_config::Config;
 use exo_json::{Map, ObjectBuilder, Value};
 use exo_mcp::ToolError;
 
-/// The version the reference reports (its `CARGO_PKG_VERSION`): in `--version`, in
-/// `serverInfo` and in `status`.
-pub const VERSION: &str = "0.1.0";
+/// Exograph's version, reported in `--version`, in `serverInfo` and in `status`: the
+/// workspace's (`rust/Cargo.toml`). Rattle's build takes it from `crate_env` in
+/// `BUILD.bazel`, which `tests/version.rs` compares with the workspace's.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The reference's `store::SCHEMA_VERSION`: the version of the index schema.
 pub const INDEX_SCHEMA: u32 = 1;

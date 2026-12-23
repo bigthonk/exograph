@@ -7,6 +7,8 @@
 # `brew install` downloads one binary and builds nothing. .github/workflows/publish.yml
 # runs this when a release is published and pushes the result to the tap,
 # bigthonk/homebrew-tap, where `brew install bigthonk/tap/exograph` finds it.
+# EXOGRAPH_DOWNLOAD_URL replaces https://github.com/bigthonk/exograph/releases, as in
+# install.sh: packaging/homebrew/test.sh installs a release that is not published yet.
 
 set -eu
 
@@ -17,8 +19,10 @@ case "$tag" in
     v[0-9]*) ;;
     *) echo "$0: the tag must look like v0.1.0, not $tag" >&2; exit 2 ;;
 esac
+# A build that is not of a tag is named v<version>-dev.<commit> (packaging/version.sh).
 version=${tag#v}
-base="https://github.com/bigthonk/exograph/releases/download/$tag"
+version=${version%%-dev.*}
+base="${EXOGRAPH_DOWNLOAD_URL:-https://github.com/bigthonk/exograph/releases}/download/$tag"
 
 # sha <target>: the checksum of that target's archive.
 sha() {
