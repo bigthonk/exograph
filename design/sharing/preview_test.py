@@ -442,8 +442,11 @@ class Destination(Root):
         spaced = json.dumps({"v": 1, "lines": [LINE + " \u00a0\t"]})
         twice = '{"lines": ' + json.dumps([LINE]) + ', "lines": []}'
         nested = json.dumps({"outer": [1, {"inner": [[{"lines": [LINE]}]]}]})
+        # A line that is no JSON ends nothing: the entry after it is read, and the
+        # words NaN and Infinity inside a string are only words.
+        after = '{"order": Infinity}\n' + json.dumps({"lines": [LINE], "note": "NaN Infinity"})
         for text in (entry, spelled, "not json\n" + spelled + "\n12\n{\"lines\": 3}",
-                     spaced, "\u00a0 " + entry + "\u2003\r", twice, nested):
+                     spaced, "\u00a0 " + entry + "\u2003\r", twice, nested, after):
             for name in (log, log.with_suffix(".txt")):
                 name.write_text(text + "\n")
                 shown = preview(self.root, DRAFT)
