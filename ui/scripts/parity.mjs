@@ -40,6 +40,7 @@ import {
   listedTests,
   revisionsOf,
   tripleOf,
+  playwrightEnv,
 } from './parity/judge.mjs';
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -86,15 +87,13 @@ function options() {
 }
 
 const opts = options();
-const isClean = () =>
-  git([
-    'status',
-    '--porcelain',
-    '--untracked-files=all',
-    '--',
-    '.',
-    ...APART.map((p) => `:!${p}`),
-  ]) === '';
+/** What a build takes in although git ignores it: a file here is of no commit. */
+const TAKEN = ['src', 'ui/src', 'ui/public', 'ui/.env*'];
+const isClean = () => {
+  const status = ['status', '--porcelain', '--untracked-files=all'];
+  const ignored = git([...status, '--ignored=matching', '--', ...TAKEN]);
+  return git([...status, '--', '.', ...APART.map((p) => `:!${p}`)]) === '' && ignored === '';
+};
 const harnessClean = isClean();
 const head = git(['rev-parse', 'HEAD']);
 
@@ -299,12 +298,12 @@ for (const name of listedTests(scenarioList) ?? []) {
   scenarioRuns.set(name, { done, starts: readFileSync(starts, 'utf8').split('\n') });
 }
 
-/** @type {NodeJS.ProcessEnv} */
-const env = { ...process.env, EXOGRAPH_BIN: binary, E2E_STRICT: '1', E2E_OUT: RUN };
-// The budget of the design spec, whatever the caller's shell loosened it to.
-delete env['E2E_FRAME_P95_MS'];
-// Where the caller's own Playwright runs write; this one's list goes to its output.
-for (const name of Object.keys(env)) if (name.startsWith('PLAYWRIGHT_JSON_')) delete env[name];
+const env = {
+  ...playwrightEnv(process.env),
+  EXOGRAPH_BIN: binary,
+  E2E_STRICT: '1',
+  E2E_OUT: RUN,
+};
 const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
 const playwright = [cli, 'test', '-c', 'e2e/playwright.config.ts'];
 const list = [...playwright, '--list', '--reporter=json'];

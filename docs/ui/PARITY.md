@@ -86,7 +86,8 @@ The runner exits 0 only when every journey passed. It fails, and says why, when:
 - the matrix is out of date: it lacks a test that a suite holds, names one that none holds
   or a check twice, or a `mode` other than `local` or `hosted`, or has an omission that is over or covers
   nothing it lists;
-- the checkout has uncommitted changes or changed during the run, or Playwright ended in a way no journey explains.
+- the checkout has uncommitted changes, or files that git ignores where a build takes them
+  in, or changed during the run, or Playwright ended in a way no journey explains.
 
 ## The matrix
 

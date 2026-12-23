@@ -31,6 +31,7 @@ import {
   scenarioKey,
   scenarioOutcome,
   tripleOf,
+  playwrightEnv,
 } from './judge.mjs';
 
 const UI = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -557,16 +558,30 @@ describe('the report', () => {
 
   it('leaves what was said in a folder that git ignores', () => {
     const args = ['check-ignore', '-q', 'target/ui-parity/original-x/raw.log'];
-    expect(spawnSync('git', args, { cwd: join(UI, '..') }).status).toBe(0);
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
+    );
+    expect(spawnSync('git', args, { cwd: join(UI, '..'), env }).status).toBe(0);
+  });
+});
+
+describe('the environment of the journeys', () => {
+  it('keeps nothing of how the caller set up Playwright but its browsers', () => {
+    const kept = { PATH: '/bin', PLAYWRIGHT_BROWSERS_PATH: '/browsers' };
+    const theirs = {
+      PLAYWRIGHT_JSON_OUTPUT_FILE: 'results.json',
+      PLAYWRIGHT_HTML_OUTPUT_DIR: 'report',
+      PLAYWRIGHT_HTML_OPEN: 'always',
+      PW_TEST_HTML_REPORT_OPEN: 'always',
+      E2E_FRAME_P95_MS: '100',
+    };
+    expect(playwrightEnv({ ...theirs, ...kept })).toEqual(kept);
   });
 });
 
 describe('ui/e2e/parity.json', () => {
   it('lists each journey of the suite once, and only those', { timeout: 60_000 }, () => {
-    const env = { ...process.env };
-    // It is part of a title: parity.mjs keeps it out too.
-    delete env['E2E_FRAME_P95_MS'];
-    for (const name of Object.keys(env)) if (name.startsWith('PLAYWRIGHT_JSON_')) delete env[name];
+    const env = playwrightEnv(process.env);
     const cli = join(UI, 'node_modules', '@playwright', 'test', 'cli.js');
     const args = [cli, 'test', '-c', 'e2e/playwright.config.ts', '--list', '--reporter=json'];
     const suite = listedJourneys(

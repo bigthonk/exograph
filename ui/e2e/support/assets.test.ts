@@ -134,14 +134,20 @@ describe('the built UI', () => {
       expect(namedByPage(`<img srcset="${set}">`), set).toEqual(urls);
     }
     const css = join(dist, 'assets', 'odd.css');
-    writeFileSync(css, "a { background: url('../large.PNG') } b { background: url(small.png) }");
+    for (const [rule, missing] of [
+      ["a { background: url('../large.PNG') } b { background: url(small.png) }", 'small.png'],
+      ['@import "theme.css" print;', 'theme.css'],
+      ['a { background: image-set("../large.PNG" 1x, "x2.png" 2x) }', 'x2.png'],
+    ] as const) {
+      writeFileSync(css, rule);
+      expect(() => {
+        expectWholeBuild(dist, rest);
+      }).toThrow(`/assets/odd.css names /assets/${missing}`);
+    }
+    writeFileSync(css, '/* @import "retired.css"; */ a { background: url(../large.PNG) }');
     expect(() => {
       expectWholeBuild(dist, rest);
-    }).toThrow('/assets/odd.css names /assets/small.png');
-    writeFileSync(css, '@import "theme.css" print;');
-    expect(() => {
-      expectWholeBuild(dist, rest);
-    }).toThrow('/assets/odd.css names /assets/theme.css');
+    }).not.toThrow();
     rmSync(css);
   });
 });

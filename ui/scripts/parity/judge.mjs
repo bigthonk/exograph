@@ -70,6 +70,20 @@ export const PROBLEMS = {
  * }} Raw what a run saw, as it saw it
  */
 
+/**
+ * The environment for Playwright here: without the caller's own settings of it, which can
+ * send its reports elsewhere or open them, but for where the browsers are.
+ * @param {NodeJS.ProcessEnv} env @returns {NodeJS.ProcessEnv}
+ */
+export function playwrightEnv(env) {
+  const own = Object.entries(env).filter(
+    ([name]) => !/^(PLAYWRIGHT|PW)_/.test(name) || name === 'PLAYWRIGHT_BROWSERS_PATH',
+  );
+  // The budget of the design spec, whatever the caller's shell loosened it to. It is part
+  // of a title too.
+  return Object.fromEntries(own.filter(([name]) => name !== 'E2E_FRAME_P95_MS'));
+}
+
 /** The key of a journey: what an omission names and a result is matched by. */
 export const journeyKey = (/** @type {string} */ file, /** @type {string} */ title) =>
   `ui/e2e/${file}: ${title}`;

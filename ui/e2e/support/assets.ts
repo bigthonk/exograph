@@ -4,6 +4,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
+import { transform } from 'lightningcss';
+
 /**
  * The type of each kind of file, as the server gives it (src/mcp/api/assets.rs), which
  * calls any other `application/octet-stream`.
@@ -77,11 +79,8 @@ export function expectWholeBuild(dist: string, named: string[]): void {
   const all = named.map((name): [string, string] => [name, '/']);
   for (const [path, { body }] of files) {
     if (!path.toLowerCase().endsWith('.css')) continue;
-    for (const [, name = ''] of body
-      .toString()
-      .matchAll(/(?:url\(\s*["']?|@import\s*["'])([^"')]+)/gi)) {
-      all.push([name, path]);
-    }
+    const { dependencies } = transform({ filename: path, code: body, analyzeDependencies: true });
+    for (const found of dependencies ?? []) if ('url' in found) all.push([found.url, path]);
   }
   const here = 'http://ui.invalid';
   for (const [name, by] of all) {
