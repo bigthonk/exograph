@@ -46,8 +46,8 @@ every one of them was restarted, in apps the user may not want to touch.
 6. **A hosted server still refuses requests while the file is bad.** It checks each caller
    against `[people]` and `[agents]`, and answering from an older copy could let in someone
    the owner has just removed. So `config_error` never appears over HTTP, and the web UI's
-   `api-v1.json` does not list it. The caller is judged by the file as it was when the
-   request arrived, and the call uses the list in force when it runs, which can be newer:
+   `api-v1.json` does not list it. The caller is judged by the file as it is read when
+   the request is authenticated, and the call uses the list in force when it runs, which can be newer:
    a repository carries no access rule, so the two need not come from one read. A file
    that goes bad in between is reported by the refusal of the next request.
 7. **A repository is its id.** When the URL of an id changes, the index of the old URL is

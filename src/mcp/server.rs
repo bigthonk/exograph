@@ -1219,7 +1219,7 @@ impl Indexer {
             // What a retry finds now is the new holder's to index. Should that be this
             // process, it builds everything again, whatever failed before.
             self.given_up.give_up();
-            self.failing.clear();
+            self.try_failing_now();
         }
         self.follow_config();
         if self.signal.take_damage()
@@ -1503,6 +1503,15 @@ impl Indexer {
         self.failing.insert(repo_id.clone(), failing);
     }
 
+    /// Ends the wait of every repository that failed: the index lost files, and the pass
+    /// that builds them again leaves none out. That they failed, and since when, stays.
+    fn try_failing_now(&mut self) {
+        let now = Instant::now();
+        for failing in self.failing.values_mut() {
+            failing.retry_at = now;
+        }
+    }
+
     /// Repositories that failed lately and are not due for another try yet.
     #[cfg(test)]
     fn backing_off(&self) -> Vec<String> {
@@ -1597,22 +1606,25 @@ impl Indexer {
                     log("the catalog was damaged; it was deleted and is being rebuilt");
                 }
                 for repo_id in &removed.shards {
-                    // Not left out of that pass, even if it failed lately.
-                    self.failing.remove(repo_id);
                     log(format!(
                         "the index of {repo_id} was damaged; it was deleted and is being rebuilt"
                     ));
                 }
                 // A full pass: unchanged repositories cost a fetch and nothing more.
+                self.try_failing_now();
                 self.synced = false;
                 self.last_poll = None;
             }
             Err(e) => {
                 log(format!("could not remove a damaged index file: {e}"));
                 // It does not say which ones it did remove; none of those is to wait. A
-                // full pass, at the pace of the poll, sees to them and to what failed.
-                self.failing.clear();
+                // full pass sees to them, at the pace of the poll unless the config
+                // changed too.
+                self.try_failing_now();
                 self.synced = false;
+                if !self.changed.is_empty() || self.unlisted {
+                    self.last_poll = None;
+                }
             }
         }
     }
@@ -3102,11 +3114,10 @@ mod tests {
     }
 
     /// A repair that could not delete everything still owes the repositories that waited:
-    /// their back-off may stand for a config change that no pass has caught up with.
-    #[cfg(unix)]
+    /// their back-off may stand for a config change that no pass has caught up with. Nor
+    /// does it hold up a change of the config, or forget since when something fails.
     #[test]
     fn a_repair_that_fails_leaves_a_full_pass_to_do() {
-        use std::os::unix::fs::PermissionsExt as _;
         let tmp = tempfile::tempdir().unwrap();
         let mut repo = TestRepo::init(tmp.path().join("upstream"));
         repo.write("a.txt", "a\n");
@@ -3114,31 +3125,34 @@ mod tests {
         let id = "example.test/acme/payments";
         let t = TestRoot::new(tmp.path().join("root"), &[(id, &repo)]);
         drop(t.lease());
-        let (mut indexer, _shared, _signal) = leased_indexer(&t.root);
+        let (mut indexer, _shared, signal) = leased_indexer(&t.root);
         indexer.tick();
-        let lease = indexer.lease.clone().unwrap();
         indexer.note_outcome(&RepoSync {
             repo_id: id.into(),
             error: Some("it stalls".into()),
+            failing_since: Some(1000),
             ..Default::default()
         });
+        // A shard that is no database and cannot be deleted as a file.
         let shard = t.root.shard_path(id);
         crate::store::db::remove_index_files(&shard).unwrap();
-        std::fs::write(&shard, "no database").unwrap();
-        let mode = |mode| {
-            let dir = shard.parent().unwrap();
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
-        };
-        mode(0o500);
-        indexer.repair(&lease);
-        mode(0o700);
-        assert!(shard.exists(), "it could not be deleted");
-        assert!(!indexer.synced && indexer.failing.is_empty());
+        std::fs::create_dir(&shard).unwrap();
+        let config = std::fs::read_to_string(t.root.config_path()).unwrap();
+        let second = format!("\n[[repo]]\nurl = {:?}\nid = \"x/two\"\n", repo.url());
+        std::fs::write(t.root.config_path(), format!("{config}{second}")).unwrap();
+        signal.report_damage();
+        assert!(!indexer.poll_due());
+        indexer.tick();
+        assert!(!indexer.synced && shard.is_dir());
+        assert_eq!(indexed_head(&t.root, "x/two"), Some(repo.head()));
+        let failing = &indexer.failing[id];
+        assert_eq!((failing.times, failing.since), (2, 1000), "{failing:?}");
+
+        std::fs::remove_dir(&shard).unwrap();
+        indexer.try_failing_now();
         indexer.last_poll = None;
         indexer.tick();
-        indexer.last_poll = None;
-        indexer.tick();
-        assert!(indexer.synced);
+        assert!(indexer.synced && indexer.failing.is_empty());
         assert_eq!(indexed_head(&t.root, id), Some(repo.head()));
     }
 
