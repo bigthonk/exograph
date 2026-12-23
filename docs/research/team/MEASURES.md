@@ -186,11 +186,12 @@ absence of use as a choice the team made.
 - **What a later run may change.** Every run prints every week so far. Where it shows
   *more* for an earlier week than the sheet holds (the earlier run was made on a backup
   older than the week's end), the row is corrected, and `notes` says so. Where it shows
-  *less*, what happened between the two runs decides. If a vault of that member was
+  *less*, what happened since the run that gave the row the value it has decides: that
+  run, and not merely the one before this. If since then a vault of that member was
   removed (the record of removals says), or the root was restored from a backup (the
-  recovery row of the series says, with what was lost), the later run has fewer files
-  than the earlier one had, and the row stays: those writes were made. If neither
-  happened, the later run knows more about the same files (a write the earlier one took
+  recovery row of the series says, with what was lost), this run has fewer files than
+  that one had, and the row stays, at this run and at every later one: those writes
+  were made. If neither happened, the later run knows more about the same files (a write the earlier one took
   for landed turned out to be an abandoned attempt, by the retry that followed it), and
   the row is corrected, with a note. The rows of the last run, at the end of week 8 or at the
   stop, are checked this way before anything is reported.

@@ -90,7 +90,7 @@ not how a team will behave.
 ## Checking the rehearsal itself
 
 ```sh
-python3 docs/research/team/measure_test.py          # 46 tests, no binary
+python3 docs/research/team/measure_test.py          # 47 tests, no binary
 python3 docs/research/team/rehearsal/run_test.py    # 27 tests; 15 need a binary
 ```
 

@@ -66,9 +66,9 @@ before.
 - *Your team* sees what you write to the team's vault, with your name, the assistant
   that wrote it and when, and which of the team's notes that session had been given
   before. Which of your private notes it had been given is kept in your own vault, where
-  your colleagues are not answered from. In weeks 2, 3 and 4 the
-  team looks together at 15 lines from the team's vault, and you say whether those
-  written for you carry the right names.
+  your colleagues are not answered from. In weeks 2, 3 and 4 the team looks together at
+  15 lines it wrote to the team's vault in the week before, and in week 4 also at 15 of
+  that week, and you say whether those written for you carry the right names.
 - *The host* can see the above and the files, and so everything on the server.
 
 The sheets are kept at [place], can be opened by [people], and are deleted by [date].

@@ -310,6 +310,19 @@ class Use(Case):
             finally:
                 os.chmod(folder, 0o700)
         self.assertEqual(self.rows(), {("person:mina", 1): (1, 1, 1, 0)})
+        # Names that can be listed and not looked at: the vault would pass for no folder.
+        folder = os.path.join(self.root.dir, "vaults", "team")
+        os.chmod(folder, 0o400)
+        try:
+            with self.assertRaises(OSError):
+                self.use()
+            with self.assertRaises(OSError):
+                measure.census(self.root.dir)
+        finally:
+            os.chmod(folder, 0o700)
+
+    def test_a_pipe_is_no_note_and_a_file_is_no_place_for_vaults(self):
+        self.root.write("team/harbour", "a.md", "kept", "aaaaaaa1", "2027-03-01T09:00:00")
         # A note that is a pipe would never answer: it is no note, and nothing waits on it.
         entry = self.root.write("team/harbour", "pipe.md", "never there", "aaaaaaa1",
                                 "2027-03-01T09:05:00", lands=False)
@@ -324,16 +337,6 @@ class Use(Case):
         with self.assertRaisesRegex(measure.Problem, "agent is not a folder"):
             measure.census(self.root.dir)
         os.remove(os.path.join(self.root.dir, "vaults", "agent"))
-        # Names that can be listed and not looked at: the vault would pass for no folder.
-        folder = os.path.join(self.root.dir, "vaults", "team")
-        os.chmod(folder, 0o400)
-        try:
-            with self.assertRaises(OSError):
-                self.use()
-            with self.assertRaises(OSError):
-                measure.census(self.root.dir)
-        finally:
-            os.chmod(folder, 0o700)
 
     def test_a_retry_with_the_same_lines_counts_once(self):
         first = self.root.write("team/harbour", "a.md", "once", "aaaaaaa1",
