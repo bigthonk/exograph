@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Offline runner checks. Pass a real rewrite to also exercise the full evaluation."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import run
+
+HERE = Path(__file__).resolve().parent
+BINARY = Path(sys.argv.pop()).resolve() if len(sys.argv) == 2 and not sys.argv[1].startswith("-") else None
+
+
+class Runner(unittest.TestCase):
+    def invoke(self, *args):
+        return subprocess.run([sys.executable, HERE / "run.py", "--revision", "test", *args],
+                              capture_output=True, text=True)
+
+    def test_no_default_or_path_lookup(self):
+        self.assertIn("--binary", self.invoke().stderr)
+        self.assertNotEqual(self.invoke("--binary", "python3").returncode, 0)
+
+    def test_no_launch_is_not_a_measurement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "check.py"
+            script.write_text('print("PASS")\n')
+            done = subprocess.run([sys.executable, HERE / "checked.py", sys.executable, script],
+                                  capture_output=True, text=True)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("did not launch", done.stderr)
+
+    def test_fallback_never_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            marker = path / "ran"
+            other = path / "exograph"
+            other.write_text(f'#!/bin/sh\ntouch "{marker}"\n')
+            other.chmod(0o755)
+            script = path / "check.py"
+            script.write_text(f'import subprocess\nsubprocess.run([{str(other)!r}, "sync"])\n')
+            done = subprocess.run([sys.executable, HERE / "checked.py", sys.executable, script],
+                                  capture_output=True, text=True)
+            self.assertFalse(marker.exists())
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("unexpected executable", done.stderr)
+
+    def test_version_alone_cannot_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fake"
+            path.write_text("""#!/bin/sh
+case "$1" in
+    --version) echo "exograph 0.1.0" ;;
+    sync) echo '{"ok":true}' ;;
+esac
+""")
+            path.chmod(0o755)
+            done = self.invoke("--binary", path)
+            self.assertNotEqual(done.returncode, 0)
+            setup = json.loads(done.stdout)["classes"]["setup"]
+            self.assertEqual(setup["status"], "error")
+            self.assertIn("did not build the rewrite index", setup["detail"])
+
+    def test_partial_access_results_cannot_pass(self):
+        output = "owner  8 ok  0 wrong\nchain  9 ok  0 wrong\naccess-person 11 ok 1 wrong\n"
+        done = subprocess.CompletedProcess([], 1, output, "failure")
+        rows = run.access_results(done, {"owner": 8, "chain": 10, "access-person": 12})
+        self.assertEqual(rows["set2/owner"]["status"], "pass")
+        self.assertEqual(rows["set2/access-person"]["wrong"], 1)
+        for name in ("chain", "access-person", "access-delegated", "access2"):
+            self.assertEqual(rows["set2/" + name]["status"], "error")
+
+    @unittest.skipUnless(BINARY, "supply a rewrite binary for integration")
+    def test_selected_rewrite(self):
+        done = self.invoke("--binary", BINARY)
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        report = json.loads(done.stdout)
+        self.assertEqual(report["binary"]["path"], str(BINARY))
+        self.assertEqual(report["binary"]["revision_as_given"], "test")
+        self.assertTrue(report["platform"])
+        rows = report["classes"]
+        for name in ("source_read", "write", "rebuild", "current", "time_axes"):
+            self.assertEqual(rows[name]["status"], "pass")
+        self.assertGreater(rows["rebuild"]["identical"], 0)
+        self.assertEqual(rows["set2/seed"]["writes"], 529)
+        self.assertEqual(sum(row["correct"] for row in rows.values() if "correct" in row), 54)
+        self.assertEqual(rows["set2/code"]["status"], "skip")
+
+
+if __name__ == "__main__":
+    unittest.main()
