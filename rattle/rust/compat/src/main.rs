@@ -186,9 +186,12 @@ fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
             // Preserve a compact mark when it still describes the change.
             continue;
         } else {
+            // A second difference that the place shows stays named.
+            let also = own.as_ref().and_then(|m| m.get("also")).cloned();
             let mark = ObjectBuilder::new()
                 .field("why", why)
                 .field_if(skeleton, "only", "skeleton")
+                .field_if(also.is_some(), "also", also.unwrap_or(Value::Null))
                 .field("rewrite", value)
                 .build();
             // The rewrite's mark goes first.

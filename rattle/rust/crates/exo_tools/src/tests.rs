@@ -1074,6 +1074,11 @@ fn a_remote_is_asked_about_refs_as_the_config_writes_them() {
     // with `refs/heads/<the branch of the checkout>`.
     let mut listing = tiny_listing(main, feature, "refs/heads/main");
     listing.refs.push(("refs/tags/v1".to_string(), main));
+    // A branch under another: `nope` does not name it, though it ends with `/nope`
+    // (a pattern of `git ls-remote`, which the reference asks with, would match it).
+    listing
+        .refs
+        .push(("refs/heads/a/nope".to_string(), feature));
     let mut remote = FakeRemote {
         answer: Ok(Some(listing)),
         asked: Vec::new(),

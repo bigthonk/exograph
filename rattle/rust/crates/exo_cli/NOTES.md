@@ -196,8 +196,8 @@ available until shutdown unless the opener fails at startup (difference 16).
 would fetch from it, and the branch it is on. `Programs` runs it as `exo_platform`
 runs git for a vault (an environment of its own, no hooks, no prompt, a time limit, and
 no repository above the directory), and in `/` when no directory is given, where only
-the user's own configuration counts. With `NoRunner` a path cannot be added
-(difference 18).
+the user's and the system's configuration count. With `NoRunner` a path cannot be
+added (difference 18).
 
 ## Other duties from exo_mcp's NOTES.md
 

@@ -121,8 +121,10 @@ cargo run --release -p exo_compat -- mark --why exo_tools/1 --binary target/rele
 
 takes away the marks `exo_tools/1` where nothing differs any more (`--only <text>` keeps
 it to the places whose description has that text). It also marks what still differs, so
-read the diff: a new mark needs a reason that is written down. When no mark of a gap is
-left, take it out of `differences.json` and the NOTES.md.
+read the diff: a new mark needs a reason that is written down. A mark it writes again
+keeps its `also`; whether the place still shows that second difference is for the
+reader of the diff to check. When no mark of a gap is left, take it out of
+`differences.json` and the NOTES.md.
 
 ## Format
 

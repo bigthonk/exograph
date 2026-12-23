@@ -80,7 +80,8 @@ pub fn vault_git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 
 /// Runs git for `exograph repo add`, which looks at a local repository before it is
 /// configured: in `dir`, for the repository there only, or, with no `dir`, in a
-/// directory that is no repository, where only the user's own configuration counts.
+/// directory that is no repository, where only the user's and the system's
+/// configuration count.
 /// As [`vault_git`] otherwise. `exo_cli`'s `Runner::git`.
 pub fn local_git(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
     run(dir, args, LIMIT)

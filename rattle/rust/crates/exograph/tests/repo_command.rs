@@ -412,6 +412,36 @@ fn a_remote_that_does_not_answer_and_one_that_has_no_ref_yet() {
     );
 }
 
+/// A ref is there when a sync would fetch it under that name. The original asks
+/// `git ls-remote` with the name as a pattern, which also matches a ref that ends with
+/// `/<name>`, and is silent in the first case here (difference 18 of `exo_cli`).
+#[test]
+fn a_ref_is_there_only_when_a_sync_would_fetch_it() {
+    let machine = Machine::new("refs");
+    let upstream = machine.repo("remote/acme/deep.git", "render_wombat");
+    machine.git(&upstream, &["branch", "a/x"]);
+    machine.git(&upstream, &["tag", "a/t"]);
+    let origin = "https://example.test/acme/deep.git";
+    for (id, refs, notes) in [
+        ("d/1", &["x"][..], &["x"][..]),
+        ("d/2", &["a/x", "heads/a/x", "main", "a/t"][..], &[][..]),
+        ("d/3", &["t", "a/x", "x"][..], &["t", "x"][..]),
+    ] {
+        let mut add = vec!["repo", "add", origin, "--id", id];
+        for name in refs {
+            add.extend(["--ref", name]);
+        }
+        let (added, said) = machine.json(&add, None);
+        assert_eq!(added["refs"].as_array().unwrap().len(), refs.len());
+        let mut expected = String::new();
+        for name in notes {
+            expected.push_str(&format!("exograph: {origin} has no ref {name} now\n"));
+        }
+        expected.push_str(&format!("exograph: {ADDED}\n"));
+        assert_eq!(said, expected, "{refs:?}");
+    }
+}
+
 /// A checkout of a remote is tracked at the remote, with the branch it is on when that
 /// was pushed.
 #[test]
@@ -565,8 +595,18 @@ fn a_directory_is_added_only_when_git_takes_it_for_a_repository() {
     // A path that holds the separator of path lists: git cannot be told where to stop
     // its search for a repository.
     let odd = machine.repo("team:work/code", "render_numbat");
-    let said = refused(text(&odd));
-    assert!(said.contains("the separator of path lists"), "{said}");
+    for value in [text(&odd).to_string(), format!("file://{}", odd.display())] {
+        assert_eq!(
+            refused(&value),
+            format!(
+                "exograph: git: {above}: git cannot be told to stop its search for a repository \
+                 at this directory, as its path holds the separator of path lists; move the \
+                 root to a path without it\n",
+                above = machine.dir.join("team:work").display()
+            ),
+            "{value}"
+        );
+    }
 
     // A `file://` URL of a repository under a directory with a `%` that git leaves as
     // it is, with a branch that is named: nothing is said of HEAD.
