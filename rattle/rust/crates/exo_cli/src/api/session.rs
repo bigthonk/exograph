@@ -542,6 +542,79 @@ mod tests {
     }
 
     #[test]
+    fn a_composer_expires_after_five_idle_minutes_from_the_end_of_its_call() {
+        let sessions = Sessions::new();
+        let busy = sessions.open("one", "line", tools()).unwrap();
+        let idle = sessions.open("one", "line", tools()).unwrap();
+        let busy_id = busy["session"].as_str().unwrap();
+        let idle_id = idle["session"].as_str().unwrap();
+        assert_eq!(WRITE_IDLE, Duration::from_secs(300));
+        let age_both = |seconds| {
+            let past = Instant::now() - Duration::from_secs(seconds);
+            for entry in lock(&sessions.entries).iter_mut() {
+                entry.used = past;
+            }
+        };
+        age_both(240);
+        sessions.reap();
+        // Inspect the table directly because count() would sweep it again.
+        assert_eq!(lock(&sessions.entries).len(), 2);
+        sessions
+            .run("one", Some(busy_id), false, Ok(()), tools, |_| {
+                // Both composers were last used five minutes ago. Only this
+                // one's call is still running when the reaper visits.
+                age_both(300);
+                sessions.reap();
+                assert_eq!(lock(&sessions.entries).len(), 1);
+                assert_eq!(sessions.close("one", idle_id), Err(missing()));
+                Ok(Value::Null)
+            })
+            .unwrap();
+        // Ending the read restarts the idle timer. The expired id must not
+        // fall back to a new browsing session of the same credential.
+        sessions.reap();
+        assert_eq!(lock(&sessions.entries).len(), 1);
+        let write = |id| sessions.run("one", Some(id), true, Ok(()), tools, |_| Ok(Value::Null));
+        assert_eq!(write(idle_id), Err((404, missing())));
+        assert_eq!(lock(&sessions.entries).len(), 1);
+        write(busy_id).unwrap();
+        assert_eq!(sessions.count("line"), (0, 0));
+    }
+
+    #[test]
+    fn simultaneous_composers_reserve_only_their_own_write() {
+        let sessions = Arc::new(Sessions::new());
+        let first = sessions.open("one", "line", tools()).unwrap();
+        let second = sessions.open("one", "line", tools()).unwrap();
+        let first_id = first["session"].as_str().unwrap();
+        let second_id = second["session"].as_str().unwrap();
+
+        let (entered, started) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let other = sessions.clone();
+        let id = first_id.to_string();
+        let writer = std::thread::spawn(move || {
+            other.run("one", Some(&id), true, Ok(()), tools, |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(30)).unwrap();
+                Ok(Value::Null)
+            })
+        });
+        started.recv_timeout(Duration::from_secs(30)).unwrap();
+        let submit = |id| sessions.run("one", Some(id), true, Ok(()), tools, |_| Ok(Value::Null));
+        let duplicate = submit(first_id).unwrap_err();
+        assert_eq!(duplicate.0, 403);
+        assert_eq!(duplicate.1.code, "refused");
+        submit(second_id).unwrap();
+        assert_eq!(submit(second_id), Err((404, missing())));
+        assert_eq!(sessions.count("line"), (1, 1));
+        release.send(()).unwrap();
+        writer.join().unwrap().unwrap();
+        assert_eq!(submit(first_id), Err((404, missing())));
+        assert_eq!(sessions.count("line"), (0, 0));
+    }
+
+    #[test]
     fn a_refusal_allows_retry_but_cancel_and_success_close_the_session() {
         let sessions = Sessions::new();
         let opened = sessions.open("one", "line", tools()).unwrap();
