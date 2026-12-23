@@ -1,0 +1,573 @@
+#!/usr/bin/env python3
+"""Replays one task as two identities, against a real `exograph serve`.
+
+    python3 examples/memory-workflow/replay.py [--binary <exograph>] [--json]
+    python3 examples/memory-workflow/replay.py --seed <new folder>   # only make the team's root
+
+The client here is SIMULATED: it follows WORKFLOW.md by fixed rules, with no model. It
+shows what the server does with those calls, not how well an assistant follows the text.
+
+The same script (`ask` and `remember` in script.json) runs four times: as Alice's and as
+Bob's assistant on a team's memory, then as two of Alice's assistants on the empty root
+that `exograph init` makes. Each run is its own server process, given only its identity.
+Then the answers, and the text of every note and source in the vaults, read from the
+files, are compared with `memory` and `expect` in script.json. The author ids and days the
+server stamps are left out, and so are its own records under `.exograph/`. Exits 1 if
+anything differs.
+
+Python 3.9 or later, standard library only. Temporary roots, removed at the end; no
+network, no account, no client settings touched.
+"""
+import argparse
+import copy
+import datetime
+import difflib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, "eval"))
+import mcp  # noqa: E402
+
+LIMIT = 5       # hits asked for: a page to read, not a dump of the memory
+PAGES = 3       # of one search
+READS = 20      # lines and sources opened for one question
+START_WAIT = 10  # seconds a new root may answer `not_indexed`
+SESSION = 60    # seconds before a server that does not answer is killed
+
+
+class Stop(Exception):
+    """The client may not go on, and has written nothing since."""
+
+
+def words(text):
+    return set(re.findall(r"[^\W_]+", text.lower()))
+
+
+def own_words(line):
+    """The words of a line itself: not of its links, its stamp or the notes it cites."""
+    return words(re.sub(r"\[\[.*?\]\]|\(by:[^)]*\)|\(unsourced[^)]*\)", " ", line))
+
+
+class Incomplete(Exception):
+    """An answer came shortened, or a question used up what it may open."""
+
+
+def later(date):
+    """Whether a date of a line (a year, a month or a day) is still to come."""
+    return date > datetime.date.today().isoformat()[:len(date)]
+
+
+def ended(line):
+    """Whether a line no longer holds, replaced or not. One replaced from a later day does."""
+    valid = line.get("valid") or {}
+    return "to" in valid and not later(valid["to"])
+
+
+class Client:
+    """One simulated assistant session, following WORKFLOW.md."""
+
+    def __init__(self, binary, root, chain):
+        self.chain = chain
+        flags = ["--as", chain[-1]] + [x for who in chain[:-1] for x in ("--for", who)]
+        self.server = mcp.Server(binary, root, flags)
+        self.timer = threading.Timer(SESSION, self.server.proc.kill)
+        self.timer.start()
+        self.log = []
+        self.reads = READS
+
+    def __enter__(self):
+        self.server.handshake("simulated-client", "1")
+        return self
+
+    def __exit__(self, *_):
+        self.server.close()
+        self.server.proc.stdout.close()
+        self.timer.cancel()
+
+    def call(self, tool, **args):
+        ok, body, _ = self.server.call(tool, args)
+        text = json.dumps(body)     # the log has a copy: nothing the client does to an answer reaches it
+        self.log.append({"tool": tool, "args": args, "ok": ok, "body": json.loads(text), "bytes": len(text)})
+        return ok, body
+
+    def call_when_ready(self, tool, **args):
+        """A call on a memory whose first index may still be in the making."""
+        deadline = time.monotonic() + START_WAIT
+        while True:
+            ok, body = self.call(tool, **args)
+            if ok or body["error"]["code"] != "not_indexed" or time.monotonic() > deadline:
+                return ok, body
+            time.sleep(0.2)
+
+    def must(self, tool, **args):
+        ok, body = self.call(tool, **args)
+        if not ok:
+            raise Stop("%s: %s" % (tool, body["error"]["message"]))
+        return body
+
+    # ---- when a task starts
+
+    def identify(self, expected):
+        me = self.must("status")["server"]
+        if me["chain"] != expected:
+            raise Stop("connected as %s, not %s" % (" > ".join(me["chain"]), " > ".join(expected)))
+        self.write_vaults = me["write_vaults"]
+
+    def search(self, query, cursor=None, vault=None):
+        """One page: its hits, the cursor of the next page, and whether these pages are all."""
+        args = {"query": query, "scope": ["notes"], "limit": LIMIT, "verbosity": "detailed"}
+        if cursor:
+            args["cursor"] = cursor
+        if vault:
+            args["vault"] = [vault]
+        ok, body = self.call_when_ready("search", **args)
+        if not ok:
+            raise Stop("search: %s" % body["error"]["message"])
+        whole = not (body.get("partial") or body.get("unindexed") or body.get("cut")
+                     or any(h.get("cut") for h in body["hits"])
+                     or (body["more"] and not body.get("cursor")))
+        return [h for h in body["hits"] if "line_id" in h["loc"]], body.get("cursor"), whole
+
+    def open(self, **args):
+        """A `read` that counts against the limit. None when there is no such note."""
+        if self.reads == 0:
+            raise Incomplete("nothing more may be opened")
+        self.reads -= 1
+        ok, body = self.call_when_ready("read", **args)
+        if not ok and body["error"]["code"] == "not_found":
+            return None
+        if not ok:
+            raise Stop("read: %s" % body["error"]["message"])
+        if body.get("cut"):
+            raise Incomplete("the text came shortened")
+        return body
+
+    def whole(self, vault, note):
+        """A whole note: its checksum, its text by line number, and its typed lines."""
+        body = self.open(vault=vault, note=note, verbosity="detailed")
+        if body is None:
+            return None
+        checksum, text, typed = body["loc"]["checksum"], body["text"].splitlines(), body.get("lines") or []
+        while body["truncated"]:
+            body = self.open(vault=vault, note=note, verbosity="detailed", lines=body["next"])
+            if body is None or body["loc"]["checksum"] != checksum:
+                raise Incomplete("the note changed while it was read")
+            text, typed = text + body["text"].splitlines(), typed + (body.get("lines") or [])
+        return {"checksum": checksum, "text": text, "lines": typed}
+
+    def read_line(self, loc):
+        body = self.open(vault=loc["vault"], note=loc["note"], lines=loc["lines"], verbosity="detailed")
+        for line in (body or {}).get("lines") or []:
+            if line["loc"]["line_id"] == loc["line_id"]:
+                return dict(line, text=body["text"].strip())
+        raise Stop("the line %s is no longer there" % loc["line_id"])
+
+    def holds_now(self, loc):
+        """The lines that hold today in place of the one at `loc`: more than one when two
+        replacements disagree."""
+        todo, seen, now = [loc], set(), []
+        while todo:
+            loc = todo.pop(0)
+            key = loc["vault"], loc["note"], loc["line_id"]
+            if key in seen:
+                continue
+            seen.add(key)
+            line = self.read_line(loc)
+            if ended(line):
+                todo += line.get("superseded_by") or []
+            elif not later((line.get("valid") or {}).get("from", "")):
+                now.append(line)
+        return now
+
+    def answer(self, query):
+        """The current lines that answer, and whether the search was complete: without that,
+        finding none does not mean there is none. A hit that only shares some words, or has
+        them from the title of a source, does not answer."""
+        self.reads = READS
+        found, cursor, complete = {}, None, True
+        try:
+            for _ in range(PAGES):
+                hits, cursor, whole = self.search(query, cursor)
+                complete = complete and whole
+                for hit in hits:
+                    if words(query) <= own_words("\n".join(hit["text"])):
+                        for line in self.holds_now(hit["loc"]):
+                            key = line["loc"]["vault"], line["loc"]["note"], line["loc"]["line_id"]
+                            if key not in found:
+                                found[key] = dict(line, evidence=self.evidence(line))
+                if not cursor:
+                    break
+        except Incomplete:
+            complete = False
+        return {"lines": list(found.values()), "complete": complete and not cursor}
+
+    def says(self, vault, source):
+        """What a source says at the place cited."""
+        note = self.whole(vault, source["title"])
+        return [l for l in note["text"] if l.startswith("%s " % source.get("at"))] if note else []
+
+    def evidence(self, line):
+        cited = [{"title": s["target"], "at": s.get("at")} for s in line["sources"]]
+        return [dict(s, says=self.says(line["loc"]["vault"], s)) for s in cited]
+
+    # ---- when a task ends
+
+    def remember(self, item):
+        """What became of one line the session might leave behind, and where it is."""
+        self.reads = READS
+        line, vault = item["line"], item.get("vault", self.write_vaults[0])
+        if vault not in self.write_vaults:
+            return {"outcome": "cannot write to %s" % vault}
+        try:
+            if line.get("sources"):
+                # The assistant says what its source says; it must be there, at each place cited.
+                quote = item.get("source_says")
+                if not quote or not all(any(quote in l for l in self.says(vault, s)) for s in line["sources"]):
+                    return {"outcome": "the source does not say so"}
+            elif not (line.get("unsourced") and line["provenance"] == "stated" and line["category"] in ("decision", "rule")):
+                return {"outcome": "no evidence"}
+            if not item["asked"]:
+                return {"outcome": "proposed", "for": vault}
+            if vault != self.write_vaults[0] and not item.get("share"):
+                return {"outcome": "nobody said to share it"}
+            there = self.already(vault, line)
+            if there:
+                return {"outcome": "already in %s" % vault, "loc": there}
+            ok, body = self.add(vault, item["note"], item["title"], line)
+            error = body.get("error", {})
+            if error.get("code") == "stale_checksum" or (
+                    error.get("field") == "title" and self.open(vault=vault, note=item["note"])):
+                # Another writer changed the note, or made it first: look again, once.
+                ok, body = self.add(vault, item["note"], item["title"], line)
+        except Incomplete as why:
+            return {"outcome": "not written, could not check: %s" % why}
+        if "error" in body:
+            return {"outcome": "refused: %s" % body["error"]["message"]}
+        if not ok:
+            return {"outcome": "already in %s" % vault, "loc": body}
+        written = body["written"][0]
+        self.reads = 1      # what was written is always read back
+        back = self.read_line({"vault": vault, "note": item["note"], "lines": [written["line"]] * 2, "line_id": written["line_id"]})
+        if back["provenance"] != line["provenance"] or back["author"]["chain"] != self.chain:
+            raise Stop("the line did not read back as it was sent: %s" % back["text"])
+        return {"outcome": "written to %s" % vault, "loc": back["loc"]}
+
+    @staticmethod
+    def same(line, typed, text):
+        """Whether a line of the memory already says this, as current: the same category,
+        text, label and sources."""
+        cited = [{"title": s["target"], "at": s.get("at")} for s in typed["sources"]]
+        return (text.startswith("- [%s] %s #%s (by:" % (line["category"], line["text"], line["provenance"]))
+                and cited == line.get("sources", []) and not ended(typed))
+
+    def already(self, vault, line):
+        """Where any note of the vault already has the line. Not having seen every hit is not
+        the same as its not being there."""
+        cursor, complete = None, True
+        for _ in range(PAGES):
+            hits, cursor, whole = self.search(line["text"], cursor, vault)
+            complete = complete and whole
+            for hit in hits:
+                if self.same(line, hit["line"], hit["text"][0]):
+                    return hit["loc"]
+            if not cursor:
+                break
+        if cursor or not complete:
+            raise Incomplete("the search for the same line did not finish")
+        return None
+
+    def add(self, vault, path, title, line):
+        """Appends the line unless the note has it. The checksum sent is that of the very
+        text that was looked through, so a line added since then makes the write fail.
+        Returns (written, the answer), or (False, the place) when the line is there."""
+        note = self.whole(vault, path)
+        args = {"vault": vault, "note": path, "observations": [line]}
+        if note is None:
+            return self.call("note_append", title=title, **args)
+        for there in note["lines"]:
+            if self.same(line, there, note["text"][there["loc"]["lines"][0] - 1]):
+                return False, there["loc"]
+        return self.call("note_append", expected_checksum=note["checksum"], **args)
+
+
+def not_read_back(log):
+    """The notes of the writes whose very next call did not return the line they made."""
+    out = []
+    for x, then in zip(log, log[1:] + [None]):
+        if x["tool"] == "note_append" and x["ok"]:
+            read = then["body"].get("lines") or [] if then and then["tool"] == "read" and then["ok"] else []
+            seen = [(l["loc"]["vault"], l["loc"]["note"], l["loc"]["line_id"]) for l in read]
+            if (x["args"]["vault"], x["args"]["note"], x["body"]["written"][0]["line_id"]) not in seen:
+                out.append(x["args"]["note"])
+    return out
+
+
+def run_task(binary, root, chain, script):
+    """One session: the whole script, as one identity. The session gets a copy of its own,
+    so nothing it does to a line can reach what the line is compared with."""
+    script = copy.deepcopy(script)
+    with Client(binary, root, chain) as c:
+        c.identify(chain)
+        answers = {q["id"]: c.answer(q["words"]) for q in script["ask"]}
+        start = len(c.log)
+        remember = {r["id"]: c.remember(r) for r in script["remember"]}
+        return {"chain": chain, "answers": answers, "remember": remember,
+                "not_read_back": not_read_back(c.log),
+                "calls": {"start": start, "end": len(c.log) - start},
+                "bytes": sum(x["bytes"] for x in c.log)}
+
+
+# ---- the memory the team already has, and what must be true afterwards
+
+
+TITLE = "Juniper launch"    # of the note that holds the replaced lines
+
+
+def source_text(source):
+    return "# %s\n\n%s" % (source["title"], "".join("m%d %s\n" % (n, m) for n, m in enumerate(source["messages"], 1)))
+
+
+def seed(binary, root, memory):
+    """Writes the team's memory: the sources as files, each line through its own server."""
+    for item in memory["lines"]:
+        for source in item["line"]["sources"]:
+            said(memory, item, source)
+    os.makedirs(root)
+    with open(os.path.join(root, "exograph.toml"), "w") as f:
+        f.write(memory["config"])
+    for s in memory["sources"]:
+        path = os.path.join(root, "vaults", s["vault"], s["path"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(source_text(s))
+    ids = {}
+    for item in memory["lines"]:
+        with Client(binary, root, item["by"]) as c:
+            line = dict(item["line"])
+            if "supersedes" in item:
+                line["text"] = line["text"].replace("{old}", "[[%s#^%s]]" % (TITLE, ids[item["supersedes"]]))
+            ok, body = c.add(item["vault"], item["note"], item.get("title"), line)
+            if not ok:
+                raise Stop("seeding %s: %s" % (item["id"], json.dumps(body)))
+            ids[item["id"]] = body["written"][0]["line_id"]
+    return ids
+
+
+def rendered(by, line, replaced=None):
+    """A line as contract 4.2 writes it, without the stamp's author id and day."""
+    text = line["text"].replace("{old}", "[[%s#^%s]]" % (TITLE, replaced))
+    start = ""
+    if "effective_to" in line:
+        start = "@effective[%s,%s) " % (line["effective_from"], line["effective_to"])
+    elif "effective_from" in line:
+        start = "@effective:%s " % line["effective_from"]
+    proof = "".join(" src:[[%s]] @%s" % (s["title"], s["at"]) for s in line.get("sources", []))
+    proof = proof or " (unsourced - owner fiat, %s)" % line["unsourced"]
+    return "- [%s] %s%s #%s (by:%s)%s (%s)" % (
+        line["category"], start, text, line["provenance"], by[-1].split(":")[1], proof, line["date"])
+
+
+def unstamped(line):
+    """A line of a file without what differs from day to day."""
+    line = re.sub(r"\(by:([a-z0-9-]+)@[0-9a-f]{8} \d{4}-\d\d-\d\d\)", r"(by:\1)", line)
+    return re.sub(r"^created: \d{4}-\d\d-\d\d$", "created: DAY", line, flags=re.M)
+
+
+def on_disk(root):
+    """The text of every note and source by path, read from the files, no server."""
+    out, vaults = {}, os.path.join(root, "vaults")
+    for folder, dirs, files in os.walk(vaults):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for name in files:
+            path = os.path.join(folder, name)
+            with open(path) as f:
+                out[os.path.relpath(path, vaults)] = "".join(unstamped(l) for l in f)
+    return out
+
+
+def files_expected(expects, script, memory, ids):
+    """What the files must hold: the memory, and only the lines a run may write."""
+    out = {os.path.join(s["vault"], s["path"]): source_text(s) for s in memory["sources"]}
+
+    def add(vault, note, title, by, line, replaced=None):
+        path = os.path.join(vault, note)
+        out.setdefault(path, "---\ntitle: %s\ntype: note\nderived: true\nauthor: %s\ncreated: DAY\n---\n# %s\n\n"
+                             "## Observations\n\n" % (title, by[-1].split(":")[1], title))
+        out[path] += rendered(by, line, replaced) + "\n"
+    for i in memory["lines"]:
+        add(i["vault"], i["note"], i.get("title"), i["by"], i["line"], ids.get(i.get("supersedes")))
+    for expect in expects:
+        for item in script["remember"]:
+            outcome = expect["remember"][item["id"]]
+            if outcome.startswith("written to "):
+                add(outcome[len("written to "):], item["note"], item["title"], expect["chain"], item["line"])
+    return out
+
+
+def file_problems(disk, want):
+    """Every line that differs between the files and what they must hold."""
+    out = []
+    for path in sorted(set(disk) | set(want)):
+        for l in difflib.unified_diff(want.get(path, "").splitlines(), disk.get(path, "").splitlines(), n=0, lineterm=""):
+            if not l.startswith(("---", "+++", "@@")) or l[3:4] == "-":
+                out.append("%s %s: %s" % ("on disk and not expected:" if l[0] == "+" else "expected on disk:", path, l[1:]))
+    if disk != want and not out:
+        out.append("the files differ from what is expected")
+    return out
+
+
+def said(memory, item, source):
+    """What the memory's source says at the place an item cites, from script.json, where
+    each item also has the words that carry it."""
+    text = next(source_text(s) for s in memory["sources"] if s["title"] == source["title"])
+    lines = [l for l in text.splitlines() if l.startswith(source["at"] + " ")]
+    if not any(item["source_says"] in l for l in lines):
+        raise Stop("script.json: %s %s does not say %r" % (source["title"], source["at"], item["source_says"]))
+    return lines
+
+
+def file_line(root, loc):
+    """The line of the file at a place the client reported."""
+    with open(os.path.join(root, "vaults", loc["vault"], loc["note"])) as f:
+        return dict(enumerate(f.read().splitlines(), 1)).get(loc["lines"][0])
+
+
+def problems_of(run, expect, script, memory, ids, root):
+    """How a run's answers and outcomes differ from what script.json says they are."""
+    out = []
+    items = {i["id"]: i for i in memory["lines"]}
+    for q in script["ask"]:
+        answer = run["answers"][q["id"]]
+        got = sorted((l["loc"]["vault"], unstamped(l["text"]), l["provenance"], l["author"]["chain"], l["evidence"])
+                     for l in answer["lines"])
+        want = sorted((items[k]["vault"], rendered(items[k]["by"], items[k]["line"], ids.get(items[k].get("supersedes"))),
+                       items[k]["line"]["provenance"], items[k]["by"],
+                       [dict(s, says=said(memory, items[k], s)) for s in items[k]["line"]["sources"]])
+                      for k in expect["answers"][q["id"]])
+        if got != want:
+            out.append("%s: answered %s, expected %s" % (q["id"], json.dumps(got), json.dumps(want)))
+        out += ["%s: reported at %s, where the file has something else" % (q["id"], place(l["loc"]))
+                for l in answer["lines"] if file_line(root, l["loc"]) != l["text"]]
+        if not answer["complete"]:
+            out.append("%s: the search was not complete" % q["id"])
+    out += ["%s: written and not read back" % note for note in run["not_read_back"]]
+    for item in script["remember"]:
+        got, want = run["remember"][item["id"]], expect["remember"][item["id"]]
+        if got["outcome"] != want:
+            out.append("%s: %s, expected %s" % (item["id"], got["outcome"], want))
+        if want.startswith(("written", "already")):
+            told = got.get("loc")
+            if (not told or (told["vault"], told["note"]) != (want.split()[2], item["note"])
+                    or " %s #" % item["line"]["text"] not in (file_line(root, told) or "")):
+                out.append("%s: the user was not told where it is" % item["id"])
+    return out
+
+
+def replay(binary, full):
+    """Both roots, two identities each. The client's runs get the script without `expect`
+    and `memory`."""
+    script = {k: full[k] for k in ("ask", "remember")}
+    results, problems = {}, []
+    tmp = tempfile.mkdtemp(prefix="exograph-workflow-")
+    try:
+        for name, expects in full["expect"].items():
+            root = os.path.join(tmp, name)
+            memory, ids = {"sources": [], "lines": []}, {}
+            if name == "empty":
+                subprocess.run([binary, "init", "--root", root, "--name", "alice", "--no-clients"],
+                               check=True, capture_output=True)
+            else:
+                memory = full["memory"]
+                ids = seed(binary, root, memory)
+            want = files_expected(expects, script, memory, ids)
+            results[name] = []
+            for expect in expects:
+                run = run_task(binary, root, expect["chain"], script)
+                results[name].append(run)
+                problems += ["%s, %s: %s" % (name, expect["chain"][-1], p)
+                             for p in problems_of(run, expect, script, memory, ids, root)]
+            problems += ["%s: %s" % (name, p) for p in file_problems(on_disk(root), want)]
+    finally:
+        shutil.rmtree(tmp)
+    return results, problems
+
+
+def place(loc):
+    return "%s %s line %d" % (loc["vault"], loc["note"], loc["lines"][0])
+
+
+def show(results, full):
+    print("Simulated client, no model. One script, two identities on each root.")
+    for name, runs in results.items():
+        for run in runs:
+            print("\n%s root, as %s   (calls: %d to start, %d to end; %d bytes)" % (
+                name, " > ".join(run["chain"]), run["calls"]["start"], run["calls"]["end"], run["bytes"]))
+            for q in full["ask"]:
+                print("  %s" % q["question"])
+                answer = run["answers"][q["id"]]
+                for l in answer["lines"]:
+                    text = re.sub(r"^- \[[^]]*\] | #(stated|inferred|hunch) .*$|; replaces \[\[.*?\]\]", "", l["text"])
+                    notes = "; replaces an earlier line" if any(p["type"] == "supersedes" for p in l["pointers"]) else ""
+                    notes += "; until %s" % l["valid"]["to"] if l.get("superseded_by") else ""
+                    print("    %s: %s  [%s, by %s, %s]%s" % (l["provenance"], text, place(l["loc"]), l["author"]["actor"],
+                          ", ".join("%s %s" % (e["title"], e["at"]) for e in l["evidence"]), notes))
+                if not answer["lines"]:
+                    print("    %s" % ("not recorded in what I can read" if answer["complete"]
+                                      else "not found, but the search was not complete"))
+            for item in full["remember"]:
+                done = run["remember"][item["id"]]
+                about = "  [%s]" % place(done["loc"]) if "loc" in done else ""
+                if "for" in done:   # what the user would say yes to: the label, the source, the vault and the note
+                    about = "  [%s, from %s, for %s %s]" % (item["line"]["provenance"], ", ".join(
+                        "%s %s" % (x["title"], x["at"]) for x in item["line"]["sources"]), done["for"], item["note"])
+                print("  %s: %s%s" % (done["outcome"], item["line"]["text"], about))
+
+
+def find_binary(given):
+    for candidate in ([given] if given else [os.path.join(REPO, "target", "release", "exograph"), shutil.which("exograph")]):
+        if candidate and os.path.isfile(candidate):
+            return os.path.abspath(candidate)
+    sys.exit("no exograph binary: run `cargo build --release`, or give --binary <path>")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--binary", help="default: target/release/exograph, else the one on PATH")
+    parser.add_argument("--json", action="store_true", help="print the runs as JSON")
+    parser.add_argument("--seed", metavar="DIR", help="make the team's root in a new folder, to try a real client on, and stop")
+    args = parser.parse_args()
+    with open(os.path.join(HERE, "script.json")) as f:
+        full = json.load(f)
+    binary = find_binary(args.binary)
+    if args.seed:
+        if os.path.exists(args.seed):
+            sys.exit("%s exists already: give a new folder" % args.seed)
+        seed(binary, os.path.abspath(args.seed), full["memory"])
+        print("made %s, for person:alice > agent:alice-assistant and person:bob > agent:bob-assistant" % args.seed)
+        return 0
+    try:
+        results, problems = replay(binary, full)
+    except Stop as why:
+        print("FAIL: %s" % why)
+        return 1
+    if args.json:
+        print(json.dumps({"client": "simulated", "runs": results, "problems": problems}, indent=1))
+    else:
+        show(results, full)
+        for p in problems:
+            print("PROBLEM %s" % p)
+        print("\n%s" % ("FAIL" if problems else "PASS"))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

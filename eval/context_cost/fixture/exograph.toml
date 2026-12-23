@@ -1,0 +1,11 @@
+schema = 2
+organisation = "print-shop"
+
+[people.alice]
+[people.bob]
+
+[agents.scout]
+owner = "person:alice"
+
+[agents.relay]
+owner = "person:bob"
