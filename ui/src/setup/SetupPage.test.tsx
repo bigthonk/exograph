@@ -142,8 +142,11 @@ it('checks the copied decision against the real writer and destination, with no 
   await user.click(check);
   expect(await screen.findByRole('alert')).toHaveTextContent('Read failed');
   expect(screen.getByRole('alert')).toHaveTextContent('internal');
-  await user.click(check);
+  expect(screen.getByRole('alert').closest('[aria-live]')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBe(check);
+  await user.keyboard('{Enter}');
   expect(await screen.findByText(/index is not ready/)).toBeVisible();
+  expect(check).toHaveFocus();
   answer('agent:cursor');
   await user.click(check);
   expect(await screen.findByText(/Unverified.*agent:codex/)).toBeVisible();

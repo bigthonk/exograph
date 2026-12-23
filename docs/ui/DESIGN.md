@@ -62,7 +62,7 @@ read. The composers are hidden. Live follows the chain rule in section
 | `/activity` | Agent Activity | M3, live in M4 |
 | `/review` | Review Inbox | M3 |
 | `/status` | Identity, vaults, index freshness | M1 |
-| `/setup` | Connect one assistant and check its saved note | Activation |
+| `/setup` | Connect one assistant and check its saved note | Activation (#376) |
 
 Query strings are part of the view and are restored by Back:
 
@@ -1046,6 +1046,19 @@ so and keeps the field.
 Starting: the mark and "Opening the inspector".
 
 Unreachable: the server could not be reached, the message, and Try again.
+
+### 8.8 Setup
+
+Choose one operating system and one assistant. Check the existing registration
+against this root, person and agent before adding anything. A missing client or
+a different registration stops the checklist. The page explains how to undo a
+new entry without deleting the notes.
+
+The assistant saves the test decision. Setup only reads it. A detailed `read`
+must show the exact stated decision in the requested personal vault and note,
+an AI author matching the chosen agent, the two-entry chain from this person
+to that agent, and an indexed `write_id`. Until indexing catches up, check
+again without repeating the write. A verified line opens in Inspector.
 
 ## 9. Empty, loading and error states
 

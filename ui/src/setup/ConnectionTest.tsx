@@ -125,6 +125,7 @@ function Attempt({
     'read',
     checking ? { vault: test.vault, note: test.note, verbosity: 'detailed' } : null,
   );
+  const alert = error && error.code !== 'not_found' && error.code !== 'not_indexed' ? error : null;
 
   async function copyPrompt() {
     try {
@@ -173,20 +174,16 @@ function Attempt({
           else setChecking(true);
         }}
       >
-        Check saved note
+        {alert ? 'Try again' : 'Check saved note'}
       </Button>
+      {loading ? <LoadingState label="Reading the test note" lines={2} /> : null}
+      {alert ? <ErrorState error={alert} /> : null}
       <div aria-live="polite">
-        {loading ? (
-          <LoadingState label="Reading the test note" lines={2} />
-        ) : error ? (
-          error.code === 'not_found' ? (
-            'No test note yet. Check the root, agent and vault in the client, then try again.'
-          ) : error.code === 'not_indexed' ? (
-            'The vault index is not ready. Wait a few seconds and check again.'
-          ) : (
-            <ErrorState error={error} onRetry={reload} />
-          )
-        ) : data ? (
+        {error?.code === 'not_found' ? (
+          'No test note yet. Check the root, agent and vault in the client, then try again.'
+        ) : error?.code === 'not_indexed' ? (
+          'The vault index is not ready. Wait a few seconds and check again.'
+        ) : !loading && data ? (
           <>
             <Receipt data={data} test={test} actor={actor} agent={agent} />
             <Button className="mt-3" onClick={restart}>
