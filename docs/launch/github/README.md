@@ -27,7 +27,8 @@ only after the owner approves a public URL and checks its demo and install links
 | Stable contract | The [v2 tool contract](../../CONTRACT.md) is frozen. No release has stable support yet. |
 | Shipped in v0.1.0 | Use MCP over stdio to append attributed notes and search notes, code and Git history. Local mode trusts the identity supplied at startup. |
 | Preview in v0.1.0 | Hosted MCP over HTTP uses credentials. It has no built-in TLS. |
-| Source only | The [Brain Inspector](../../../ui/README.md) is a preview. Its pages need a frontend build and the `ui` Cargo feature. The v0.1.0 binaries have no `exograph ui` command. |
+| Source only | The [Brain Inspector](../../../ui/README.md) preview needs a frontend build and the `ui` Cargo feature for its pages. Both `exograph ui` and `exograph serve --http <addr> --ui` are absent from v0.1.0. |
+| Source only | The [Rattle rewrites](../../../rattle/COMPARISON.md) are separate builds. The release archives contain the Rust implementation from the repository root. |
 
 **Client setup in v0.1.0** — `exograph init` looks for Claude Code and Codex on
 the command path and for the Claude Desktop and Cursor configuration directories.
@@ -55,12 +56,16 @@ Keep security reports private. See the [security policy](../../../SECURITY.md).
 ## Owner checklist
 
 - [ ] Confirm [the latest release](https://github.com/bigthonk/exograph/releases/latest)
-      still matches the matrix and [draft release notes](release-notes.md).
+      still matches the matrix. Reconcile the contribution guide’s “still a draft”
+      wording with the frozen v2 contract.
 - [ ] Approve the About text, homepage and topics. Approve or replace the placeholder
       before uploading any artwork.
-- [ ] Verify a private reporting channel before enabling the forms. On 23 December
-      2026 GitHub reported private vulnerability reporting disabled, although the
-      security policy directs reporters there.
+- [ ] Verify a private reporting channel before enabling forms or publishing notes.
+      On 23 December 2026 GitHub reported private vulnerability reporting disabled,
+      although the security policy directs reporters there.
+- [ ] Approve the [draft release notes](release-notes.md) before updating the
+      v0.1.0 release description. Keep the installation and checksum instructions.
 - [ ] Review the [bug report](ISSUE_TEMPLATE/bug.yml) and
       [feature request](ISSUE_TEMPLATE/feature.yml). Only approved forms belong in
-      `.github/ISSUE_TEMPLATE/`. These drafts are inactive.
+      `.github/ISSUE_TEMPLATE/`. These drafts are inactive. The proposal keeps blank
+      issues available for questions that fit neither form.
