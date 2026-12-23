@@ -46,13 +46,18 @@ session via [eval/mcp.py](../../eval/mcp.py). Local identities are asserted
 by the caller. The server determines visibility. Share a report only with
 readers who can see the same data.
 
+Paths containing nonprinting characters, double quotes or backslashes
+appear as JSON strings after the vault name. Decode those strings before
+passing the path to `--note`.
+
 ## Reading the report
 
 - **Observation** quotes the line and gives its author, chain from principal
   to actor, observation date, stamp date and provenance. An implicit author
   comes from the note. Missing dates and provenance remain unknown.
 - **Explicit citations** lists the line's `src:` references, including
-  unresolved ones, and code anchors with their drift. A stated reason for
+  unresolved ones, and code anchors with their drift and comparison basis
+  (symbol, lines or whole file). A stated reason for
   omitting a source appears here too. Resolved source locations come from
   outgoing `src` relations and show current checksums. Their order need
   not match the titles. If fewer targets than resolved titles come back,

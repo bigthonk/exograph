@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+import json
 from pathlib import Path
 import re
 import sys
@@ -151,7 +152,11 @@ def printable_anchor(anchor):
 
 def location(loc):
     if "note" in loc:
-        path = f"{loc['vault']}:{loc['note']}"
+        note = loc["note"]
+        # Quote literal escapes as well as controls so distinct paths stay distinct.
+        if not note.isprintable() or "\\" in note or '"' in note:
+            note = json.dumps(note, ensure_ascii=True)
+        path = f"{loc['vault']}:{note}"
         if "line_id" in loc:
             path += f"#^{loc['line_id']} (line {loc['lines'][0]})"
         return f"{path}  {loc['checksum']}"
@@ -188,7 +193,8 @@ def sections(obs, quote, sources, served):
         state = "" if source["resolved"] else " (unresolved)"
         citations.append(f"src  {source['target']}{at}{state}")
     for anchor in obs["anchors"]:
-        citations.append(f"{printable_anchor(anchor['anchor'])} (drift {anchor['drift']})")
+        citations.append(f"{printable_anchor(anchor['anchor'])} "
+                         f"(drift {anchor['drift']}, basis {anchor['basis']})")
     if "unsourced" in obs:
         citations.append("Marked unsourced  " + obs["unsourced"])
     resolved = {s["target"] for s in obs["sources"] if s["resolved"]}

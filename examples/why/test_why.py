@@ -69,8 +69,9 @@ class GardenWalk(unittest.TestCase):
             self.assertNotIn(checksum(demo.PRIVATE), citations)
             for version in (demo.FIRST, demo.SECOND, demo.PRIVATE):
                 row, = [line for line in served.splitlines() if checksum(version) in line]
-                self.assertEqual("changed" in row, version == demo.FIRST)
-            self.assertIn("person/alice", served)
+                vault = "person/alice" if version == demo.PRIVATE else "org"
+                warning = " (source changed since this version)" if version == demo.FIRST else ""
+                self.assertEqual(row.strip(), f"{vault}:{demo.SOURCE}  {checksum(version)}{warning}")
 
             bob = self.report("person:bob", *options)
             self.assertNotIn("person/alice", bob)
@@ -193,18 +194,29 @@ class Pages(unittest.TestCase):
         file = dict(repo="example.test/team/lib", path="src/a\u200bb.rs", commit=commit)
         edge = self.edge(file)
         self.obs["anchors"] = [dict(anchor="code://example.test/team/lib/src/a\u200bb.rs@" + commit,
-                                    drift="none")]
+                                    drift="none", basis="blob")]
         for markdown in (False, True):
             self.answers = iter([self.read, dict(self.links, edges=[edge])])
             report = why.inspect(self, "org", "plan.md", self.line, markdown)
             anchor = "code://example.test/team/lib/src/a%E2%80%8Bb.rs@" + commit
             self.assertEqual(report.count(anchor), 2)
 
+    def test_distinct_note_paths(self):
+        paths = ["sources/a\u00a0b.md", r"sources/a\xa0b.md", "a\x1b.md"]
+        edges = [self.edge(dict(self.loc, note=path)) for path in paths]
+        for markdown in (False, True):
+            self.answers = iter([self.read, dict(self.links, edges=edges)])
+            report = why.inspect(self, "org", "plan.md", self.line, markdown)
+            self.assertIn(r'org:"sources/a\u00a0b.md"  a', report)
+            self.assertIn(r'org:"sources/a\\xa0b.md"  a', report)
+            self.assertIn(r'org:"a\u001b.md"  a', report)
+            self.assertNotIn("\x1b", report)
+
     def test_unresolved_and_code(self):
         commit = "a" * 40
         anchor = f"code://example.test/team/lib/lib.rs#L1@{commit}"
         self.obs.update(sources=[dict(target="Missing note", resolved=False)],
-                        anchors=[dict(anchor=anchor, drift="gone")])
+                        anchors=[dict(anchor=anchor, drift="gone", basis="lines")])
         repo = dict(repo="example.test/team/lib", commit=commit)
         locations = [repo, dict(repo, path="lib.rs", symbol="run"),
                      dict(repo, path="lib.rs", lines=[2, 4]), {"repo": "example.test/other"}]
@@ -212,7 +224,7 @@ class Pages(unittest.TestCase):
         cited, served = self.inspect(self.read, dict(self.links, edges=edges)).split(
             "Served to the writer’s session")
         self.assertIn("Missing note (unresolved)", cited)
-        self.assertIn(anchor + " (drift gone)", cited)
+        self.assertIn(anchor + " (drift gone, basis lines)", cited)
         self.assertIn("code://example.test/team/lib@" + commit, served)
         self.assertIn("code://example.test/team/lib/lib.rs#run@" + commit, served)
         self.assertIn("code://example.test/team/lib/lib.rs#L2-L4@" + commit, served)
