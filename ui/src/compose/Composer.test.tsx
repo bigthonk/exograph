@@ -8,11 +8,20 @@ import type { AppendResult, NoteAppendArgs, ReadResult, Session } from '../api/g
 import type { ComposeRequest } from '../provenance';
 import { CHECKSUM, LINES, NOTE, NOTE_READ, NOTE_TEXT, VAULT } from '../provenance/testing';
 import { Composer } from './Composer';
-import { fakeApi, fakeTransport, signedIn, WRITER, type FakeTransport } from './testing';
+import {
+  appendResult,
+  fakeApi,
+  fakeTransport,
+  signedIn,
+  WRITER,
+  type FakeTransport,
+} from './testing';
 import { SESSION_REFRESH_MS } from './useComposer';
 import { forgetVaultSources } from './useVaultSources';
 
 const RAW = NOTE_TEXT.split('\n');
+/** The first part of a long note: the usual note, and words up to line 400. */
+const LONG_TEXT = `${[...RAW, ...Array.from({ length: 400 }, () => 'words')].slice(0, 400).join('\n')}\n`;
 const NEW_CHECKSUM = `sha256:${'5'.repeat(64)}`;
 
 afterEach(() => {
@@ -82,7 +91,7 @@ async function opened(transport: FakeTransport) {
   });
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Append' })).not.toHaveAccessibleDescription(
-      'Opening a write session…',
+      /Opening a write session…|Reading the whole note/,
     );
   });
 }
@@ -240,6 +249,31 @@ describe('Endorse', () => {
       },
     ]);
     expectHumanWrites(transport);
+  });
+});
+
+describe('An endorsement the note holds already', () => {
+  it('is shown before the same words are written again', async () => {
+    const pointer = '[[Refund window#^d7e2abc9b87a]]';
+    const held = `- [endorsed] ${pointer} #stated (by:ada@1a2b3c4d 2026-12-18) (2026-12-18)\n`;
+    const transport = fakeTransport({
+      read: () => ({ ...NOTE_READ, text: `${NOTE_READ.text}${held}` }),
+    });
+    const { user, onDone } = setup(request('endorse', 0), { transport });
+    await opened(transport);
+    expect(screen.getByLabelText('Text')).toHaveValue(pointer);
+    await user.click(screen.getByRole('radio', { name: 'Unsourced' }));
+    await user.type(screen.getByLabelText('Where the owner stated it'), 'standup');
+    const append = screen.getByRole('button', { name: 'Append' });
+    await user.click(append);
+    expect(await screen.findByRole('region', { name: 'What changed' })).toHaveTextContent(
+      'holds a line with these words already',
+    );
+    expect(transport.appends()).toEqual([]);
+    await user.click(append);
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
   });
 });
 
@@ -599,10 +633,16 @@ describe('write sessions are never leaked', () => {
       read: () => NOTE_READ,
       append: () => new ApiError(0, 'network', 'The Exograph server could not be reached.'),
     });
-    const { user } = setup(request('replace', 1), { transport });
+    const { user, view } = setup(request('replace', 1), { transport });
     await opened(transport);
     await user.click(screen.getByRole('button', { name: 'Append' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('could not be reached');
+    // The note is read again in a session of its own, and that one ends with the composer.
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('as it was before it');
+    });
+    expect(leaked(transport)).toEqual(['s2']);
+    view.unmount();
     expect(leaked(transport)).toEqual([]);
   });
 
@@ -707,12 +747,13 @@ describe('write errors', () => {
     });
     expect(text).toHaveValue(draft);
     expect(onDone).not.toHaveBeenCalled();
-    // A new write session read the note again.
+    // A new write session read the note again; the refused write had left the first open.
     await waitFor(() => {
       expect(transport.calls.map((c) => `${c.op}:${c.session}`)).toEqual([
         'open:s1',
         'read:s1',
         'append:s1',
+        'close:s1',
         'open:s2',
         'read:s2',
       ]);
@@ -725,6 +766,224 @@ describe('write errors', () => {
     expect(appended[1]?.expected_checksum).toBe(NEW_CHECKSUM);
     expect(transport.appends()[1]?.session).toBe('s2');
     expectHumanWrites(transport);
+  });
+
+  it('on stale_checksum shows what changed in the note beside the draft, over every page of it', async () => {
+    let raced = false;
+    const line = '- [fact] Refunds are logged #stated (by:bob@5e6f7a8b 2026-12-18) (2026-12-18)';
+    const transport = fakeTransport({
+      read: (args) => {
+        const checksum = raced ? NEW_CHECKSUM : CHECKSUM;
+        const end = raced ? 402 : 401;
+        const loc = { vault: VAULT, note: NOTE, checksum };
+        return args.lines
+          ? {
+              loc: { ...loc, lines: [401, end] },
+              text: raced ? `- [note] Tail\n${line}\n` : '- [note] Tail\n',
+              truncated: false,
+            }
+          : {
+              loc: { ...loc, lines: [1, 400] },
+              text: LONG_TEXT,
+              truncated: true,
+              next: [401, end],
+            };
+      },
+      append: () => {
+        raced = true;
+        return new ApiError(409, 'stale_checksum', 'the note changed');
+      },
+    });
+    const { user } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    const comparison = await screen.findByRole('region', { name: 'What changed' });
+    const added = within(comparison).getByRole('list', { name: 'Added to the note' });
+    expect(within(added).getAllByRole('listitem')).toHaveLength(1);
+    expect(added).toHaveTextContent('Refunds are logged');
+    expect(added).toHaveTextContent('bob');
+  });
+
+  it('sends nothing for a line that is gone', async () => {
+    const req = request('replace', 1);
+    const without = NOTE_READ.text.replace(req.raw ?? '', '- [note] Another line');
+    let edited = false;
+    const transport = fakeTransport({
+      read: () =>
+        edited
+          ? {
+              loc: { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM },
+              text: without,
+              truncated: false,
+            }
+          : NOTE_READ,
+      append: () => {
+        edited = true;
+        return new ApiError(409, 'stale_checksum', 'the note changed');
+      },
+    });
+    const { user, onDone } = setup(req, { transport });
+    await opened(transport);
+    const append = screen.getByRole('button', { name: 'Append' });
+    await user.click(append);
+    await screen.findByRole('region', { name: 'What changed' });
+    expect(screen.getByRole('alert')).toHaveTextContent('not in its note any more');
+    expect(append).toHaveAccessibleDescription(/not in its note any more/);
+    await user.click(append);
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(transport.appends()).toHaveLength(1);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it.each(['replace', 'endorse'] as const)(
+    'sends nothing to %s a line nobody can find again, as its words are not known',
+    async (kind) => {
+      const req = { ...request(kind, 1), raw: undefined };
+      const loc = { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM };
+      const transport = fakeTransport({ read: () => ({ ...NOTE_READ, loc }) });
+      const { user } = setup(req, { transport });
+      await opened(transport);
+      const append = screen.getByRole('button', { name: 'Append' });
+      expect(append).toHaveAccessibleDescription(/not in its note any more/);
+      await user.click(append);
+      expect(transport.appends()).toEqual([]);
+    },
+  );
+
+  it.each(['replace', 'endorse'] as const)(
+    'points at the line to %s by the title the note has now',
+    async (kind) => {
+      const renamed = NOTE_READ.text.replaceAll('Refund window', 'Refunds');
+      const req = { ...request(kind, 1) };
+      const line = req.raw ?? '';
+      const loc = { vault: VAULT, note: NOTE, checksum: NEW_CHECKSUM };
+      const text = renamed.includes(line) ? renamed : `${renamed}${line}\n`;
+      const transport = fakeTransport({ read: () => ({ loc, text, truncated: false }) });
+      const { user, onDone } = setup(req, { transport });
+      await opened(transport);
+      const field = screen.getByLabelText('Text');
+      await waitFor(() => {
+        expect((field as HTMLTextAreaElement).value).toContain('[[Refunds#^');
+      });
+      if (kind === 'endorse') {
+        await user.click(screen.getByRole('radio', { name: 'Unsourced' }));
+        await user.type(screen.getByLabelText('Where the owner stated it'), 'standup');
+      }
+      await user.click(screen.getByRole('button', { name: 'Append' }));
+      await waitFor(() => {
+        expect(onDone).toHaveBeenCalled();
+      });
+      const sent = transport.appends()[0]?.args.observations?.[0]?.text;
+      expect(sent).toContain('[[Refunds#^');
+      expect(sent).not.toContain('[[Refund window#^');
+    },
+  );
+
+  it('holds Append back while a long note is read, and when it cannot be read whole', async () => {
+    let parts: Array<(part: ReadResult | Error) => void> = [];
+    const transport = fakeTransport();
+    const read = transport.read.bind(transport);
+    const loc = { vault: VAULT, note: NOTE, checksum: CHECKSUM };
+    transport.read = async (args, session) => {
+      await read(args, session);
+      if (!args.lines) {
+        return {
+          loc: { ...loc, lines: [1, 400] },
+          text: LONG_TEXT,
+          truncated: true,
+          next: [401, 450],
+        };
+      }
+      return new Promise((resolve, reject) => {
+        parts.push((part) => {
+          if (part instanceof Error) reject(part);
+          else resolve(part);
+        });
+      });
+    };
+    const { user, onDone } = setup(request('replace', 1), { transport });
+    const append = await screen.findByRole('button', { name: 'Append' });
+    await waitFor(() => {
+      expect(append).toHaveAccessibleDescription('Reading the whole note first: 400 of 450 lines…');
+    });
+    const text = screen.getByLabelText('Text');
+    await user.type(text, ' and the ledger');
+    const draft = (text as HTMLTextAreaElement).value;
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    await user.click(append);
+    act(() => {
+      for (const answer of parts) answer(new ApiError(503, 'refused', 'busy'));
+      parts = [];
+    });
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    expect(append).toHaveAccessibleDescription(/until the whole note was read/);
+    await user.click(append);
+    expect(transport.appends()).toEqual([]);
+    await user.click(again);
+    expect(text).toHaveFocus();
+    await waitFor(() => {
+      expect(parts).toHaveLength(1);
+    });
+    act(() => {
+      for (const answer of parts) {
+        answer({
+          loc: { ...loc, lines: [401, 450] },
+          text: 'words\n'.repeat(50),
+          truncated: false,
+        });
+      }
+    });
+    await waitFor(() => {
+      expect(append).not.toHaveAttribute('aria-disabled');
+    });
+    expect(text).toHaveValue(draft);
+    await user.click(append);
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
+  });
+
+  it('does not close on Cancel or Escape once the line was sent', async () => {
+    let finish: (value: AppendResult) => void = () => undefined;
+    const transport = fakeTransport({ read: () => NOTE_READ });
+    transport.append = () =>
+      new Promise<AppendResult>((resolve) => {
+        finish = resolve;
+      });
+    const { user, onDone, onCancel } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await screen.findByRole('button', { name: 'Appending' });
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(onCancel).not.toHaveBeenCalled();
+    finish(appendResult({ note: NOTE }));
+    await waitFor(() => {
+      expect(onDone).toHaveBeenCalled();
+    });
+  });
+
+  it('sends nothing when cancelled while the note is read again before a late write', async () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    let answer: (read: ReadResult) => void = () => undefined;
+    const transport = fakeTransport({ read: () => NOTE_READ });
+    const { user, onCancel } = setup(request('replace', 1), { transport });
+    await opened(transport);
+    transport.read = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    now.mockReturnValue(1_000_000 + SESSION_REFRESH_MS + 1);
+    await user.click(screen.getByRole('button', { name: 'Append' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      answer(NOTE_READ);
+      await Promise.resolve();
+    });
+    expect(transport.appends()).toEqual([]);
+    now.mockRestore();
   });
 
   it('shows an invalid_line reason next to the field it names', async () => {
@@ -789,7 +1048,7 @@ describe('write errors', () => {
       checksum: NEW_CHECKSUM,
       write_id: 'w',
       author: LINES[0]?.author ?? ({} as never),
-      written: [],
+      written: [{ line: 13, line_id: 'abcabcabcabc' }],
     });
     await waitFor(() => {
       expect(onDone).toHaveBeenCalled();
@@ -810,10 +1069,16 @@ describe('write errors', () => {
     const { user } = setup(request('replace', 1), { transport });
     await opened(transport);
     await user.click(screen.getByRole('button', { name: 'Append' }));
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('reading it again failed');
+    await screen.findByRole('button', { name: 'Try again' });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('so nothing was written');
+    expect(alert).toHaveTextContent('is gone, or was never readable');
     expect(alert).not.toHaveTextContent('It has been read again');
-    // s1 ended on the server with its note_append; s2, whose read failed, is ended here.
-    expect(leaked(transport)).toEqual(['s1']);
+    const append = screen.getByRole('button', { name: 'Append' });
+    expect(append).toHaveAttribute('aria-disabled', 'true');
+    await user.click(append);
+    expect(transport.appends()).toHaveLength(1);
+    // The server ends a session with a write, not with a refusal: both are ended here.
+    expect(leaked(transport)).toEqual([]);
   });
 });

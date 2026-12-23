@@ -67,62 +67,6 @@
        "--agent <name> means --as agent:<name>.",
        ""
       ]
-     },
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {
-       "exit": 0,
-       "stdout": [
-        "exograph: an MCP-first, code-aware memory engine",
-        "",
-        "Usage:",
-        "  exograph init [--root <dir>] [--name <name>] [--org <name>] [--repo <url or path>]...",
-        "                [--client <name>]... [--no-clients]",
-        "      Make a root, then register it with the MCP clients on this machine. The root",
-        "      has you as its one person (--name, else your login name), an organisation",
-        "      (--org, else your name), an agent for each client, and the repositories given",
-        "      with --repo: a clone URL, or the path of a local repository, such as `.`.",
-        "      Clients: claude-code, claude-desktop, cursor, codex. Without --client, every one",
-        "      that is installed; --no-clients registers none. Run again on an existing root,",
-        "      it leaves exograph.toml as it is and registers the clients only.",
-        "  exograph serve --root <dir> [--as <identity> [--for <identity>]... | --agent <name>]",
-        "      Serve the eight tools to one MCP client over stdio.",
-        "  exograph serve --root <dir> --http <addr> [--allow-remote] [--allowed-host <name>]...",
-        "      Preview. Serve the eight tools over streamable HTTP at http://<addr>/mcp. Every request",
-        "      carries Authorization: Bearer <token>, and the token alone says who is calling.",
-        "      Only a loopback address is served unless --allow-remote is given; TLS must then",
-        "      be terminated in front of the server. A request's Host must be localhost,",
-        "      127.0.0.1, [::1], the bound address, or a name given with --allowed-host",
-        "      (name for any port, name:port for one; repeat the flag for more), with or",
-        "      without --allow-remote; behind a proxy, pass its public name. A request with an",
-        "      Origin header is refused. Writes are committed to each vault's git every",
-        "      [hosted] commit_seconds (default 30).",
-        "  exograph credential issue --root <dir> --as <identity> [--for <identity>]... [--expires <duration>]",
-        "      Issue a credential for the chain and print its token, once. The duration is",
-        "      like 90s, 45m, 12h or 30d; without one the credential does not expire.",
-        "  exograph credential revoke --root <dir> <id>",
-        "      Revoke a credential, and with it every credential exchanged from it.",
-        "  exograph credential list --root <dir>",
-        "      List the credentials, without tokens.",
-        "  exograph sync --root <dir> [--no-fetch] [--repo <id>]",
-        "      Fetch the configured repositories and bring the index up to date.",
-        "      Prints a JSON report. --no-fetch indexes what the mirrors already hold.",
-        "  exograph call --root <dir> [--as <identity> [--for <identity>]... | --agent <name>] <tool> ['<json arguments>']",
-        "      Run one tool and print its JSON result.",
-        "  exograph --version",
-        "  exograph --help",
-        "",
-        "<dir> is a root: a directory with an exograph.toml (docs/CONTRACT.md, sections 1 and 7).",
-        "Without --root a command uses $EXOGRAPH_ROOT, or ~/exograph when that is unset.",
-        "--as names who is calling: person:<name> or agent:<name>. --for names who the work is",
-        "for, and is given once for each earlier identity of the chain, in order:",
-        "  --as agent:review-bot --for person:alice --for agent:alice-assistant",
-        "A --for value may also hold several identities, 'person:alice > agent:alice-assistant'.",
-        "The server refuses to start when the chain may not act (docs/CONTRACT.md, section 7.3).",
-        "--agent <name> means --as agent:<name>.",
-        ""
-       ]
-      }
      }
     },
     {"run":["-h"],"expect":{"exit":0,"stdout":["{usage}",""]}},
@@ -482,23 +426,13 @@
        "exograph: config: {S}/home/exograph has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
        ""
       ]
-     },
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
+     }
     },
-    {
-     "run": ["ui","--root"],
-     "expect": {"exit":2,"stderr":["exograph: --root needs a value","","{usage}",""]},
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
-    },
-    {
-     "run": ["ui","--help"],
-     "expect": {"exit":0,"stdout":["{usage}",""]},
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
-    },
+    {"run":["ui","--root"],"expect":{"exit":2,"stderr":["exograph: --root needs a value","","{usage}",""]}},
+    {"run":["ui","--help"],"expect":{"exit":0,"stdout":["{usage}",""]}},
     {
      "run": ["ui","--root","/r","--port","x"],
-     "expect": {"exit":2,"stderr":["exograph: --port takes a port number, not \"x\"","","{usage}",""]},
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
+     "expect": {"exit":2,"stderr":["exograph: --port takes a port number, not \"x\"","","{usage}",""]}
     },
     {
      "run": ["ui","--root","{S}/work/none"],
@@ -508,27 +442,18 @@
        "exograph: config: {S}/work/none has no exograph.toml: run `exograph init` to make a root there, or give --root <dir>",
        ""
       ]
-     },
-     "differs": {"why":"exograph/ui","rewrite":{"exit":2,"stderr":["exograph: unknown command \"ui\"","","{usage}",""]}}
+     }
     },
     {
      "run": ["serve","--root","/r","--ui"],
      "expect": {
       "exit": 2,
       "stderr": ["exograph: --ui needs --http; to serve the UI to yourself, run `exograph ui`","","{usage}",""]
-     },
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui\"","","{usage}",""]}
      }
     },
     {
      "run": ["serve","--root","/r","--http","127.0.0.1:0","--ui=1"],
-     "expect": {"exit":2,"stderr":["exograph: --ui takes no value","","{usage}",""]},
-     "differs": {
-      "why": "exograph/ui",
-      "rewrite": {"exit":2,"stderr":["exograph: unknown option \"--ui=1\"","","{usage}",""]}
-     }
+     "expect": {"exit":2,"stderr":["exograph: --ui takes no value","","{usage}",""]}
     },
     {"files":".","expect":{"home/":"","work/":""}}
    ]
