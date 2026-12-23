@@ -11,6 +11,7 @@ import {
   removeRoot,
   run,
   startUi,
+  startUis,
   sync,
   tempRoot,
   type UiServer,
@@ -77,7 +78,7 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
   page,
 }) => {
   const root = tempRoot('welcome');
-  const servers: UiServer[] = [];
+  let servers: UiServer[] = [];
   try {
     const vault = join(root, 'vaults', 'person', 'bob');
     mkdirSync(vault, { recursive: true });
@@ -89,8 +90,10 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
     sync(root);
     const before = vaultDigest(root);
     expect(before).toHaveProperty(['person/bob/budget.md']);
-    const alice = await startUi(root, 'person:alice');
-    servers.push(alice);
+    // Hosted, both sign in to one server, so that what alice did could reach bob's page.
+    servers = await startUis(root, ['person:alice', 'person:bob']);
+    const [alice, bob] = servers;
+    if (!alice || !bob) throw new Error('a server for each person');
     const seen = recordApi(page);
     await open(page, alice, '/');
     await trySample(page);
@@ -98,6 +101,7 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
 
     // A shared server's page sends the person to its administrator, not to their files.
     const hosted = identityTrust() === 'credential';
+    expect(bob.origin === alice.origin).toBe(hosted);
     await page.keyboard.press('Tab');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog', { name: 'Connect a client' })).toContainText(
@@ -129,8 +133,6 @@ test('first run by keyboard, reset leaves real vaults alone, existing memory ope
     expect(answers.some(({ url, body }) => url === '/api/status' && body.length > 0)).toBe(true);
     for (const { body } of answers) expect(body).not.toMatch(privateNote);
 
-    const bob = await startUi(root, 'person:bob');
-    servers.push(bob);
     await open(page, bob, '/');
     await expect(page.getByRole('treeitem', { name: /^person\/bob, 1 note/ })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Try the sample' })).toHaveCount(0);

@@ -325,6 +325,10 @@ describe('the reports it reads', () => {
     expect(listedTests({ status: 0, stdout })).toEqual(['a', 'in::b']);
     expect(listedTests({ status: 127, stdout: '' })).toBeNull();
     expect(listedTests({ status: null, stdout })).toBeNull();
+    // As spawnSync answers for a program that cannot be started.
+    const never = { status: null, stdout: null };
+    expect(listedTests(never)).toBeNull();
+    expect(scenarioOutcome('a', never, ['']).status).toBe('failed');
   });
 
   it('reports an end of Playwright that no journey explains', () => {
@@ -371,6 +375,9 @@ describe('the reports it reads', () => {
         expect(text).not.toContain('opaque');
       }
     }
+    for (const end of ['\r', '\u2028', '\u2029']) {
+      expect(clean(`token=first${end}access_token=opaque-1`)).toBe('token=<redacted>');
+    }
     expect(clean('Invalid Bearer "token": "opaque-1"')).toBe('Invalid Bearer <redacted>');
     expect(clean("Invalid Basic access_token: 'opaque-1'")).toBe('Invalid Basic <redacted>');
     expect(clean('ECONNREFUSED [2001:db8::10]:8080')).toBe('ECONNREFUSED <host>:8080');
@@ -394,8 +401,13 @@ describe('the reports it reads', () => {
  * The tests a Rust test file holds, whatever other attributes they have. It reads text, so
  * that `npm test` needs no build; parity.mjs asks the built program.
  */
-const testsOf = (/** @type {string} */ source) =>
-  [...source.matchAll(/^\s*(?:#\[.*?\]\s*)*#\[test\][\s\S]*?\bfn (\w+)/gm)].map((m) => m[1]);
+function testsOf(/** @type {string} */ source) {
+  // Raw strings, strings, characters and comments: none of them holds a test.
+  const inert =
+    /\br(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'|\/\*[\s\S]*?\*\/|\/\/.*/g;
+  const code = source.replace(inert, ' ');
+  return [...code.matchAll(/#\[test\][\s\S]*?\bfn (\w+)/g)].map((m) => m[1]);
+}
 
 describe('ui/e2e/parity.json', () => {
   it('lists each journey of the suite once, and only those', { timeout: 60_000 }, () => {
@@ -436,11 +448,23 @@ describe('ui/e2e/parity.json', () => {
   });
 
   it('lists every scenario of tests/ui_acceptance.rs, and no other', () => {
-    expect(
-      testsOf(
-        '//! Uses #[test].\nfn no() {}\n/* As #[test] */\nfn no() {} // #[test]\nfn no() {}\n#[test]\n#[allow(unused)]\nfn a() {}\nfn no() {}\n#[cfg(unix)] #[test]\nfn b() {}',
-      ),
-    ).toEqual(['a', 'b']);
+    const source = `//! Uses #[test].
+      fn no() {}
+      /* As #[test] */ fn no() {} // #[test]
+      /*
+      #[test]
+      fn no() {}
+      */
+      const NO: (&str, &str, char) = ("#[test] /*", r#"a " #[test]"#, '"');
+      #[test]
+      #[allow(unused)]
+      fn a() {}
+      fn no() {}
+      #[cfg(unix)] #[test]
+      fn b() {}
+      #[cfg(unix)] /* Unix only */ #[test] // why
+      fn c() {}`;
+    expect(testsOf(source)).toEqual(['a', 'b', 'c']);
     // Named here, not taken from the matrix: a matrix without scenarios is wrong too.
     const written = testsOf(readFileSync(join(UI, '..', 'tests', 'ui_acceptance.rs'), 'utf8'));
     expect(written.length).toBeGreaterThan(0);

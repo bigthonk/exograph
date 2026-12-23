@@ -128,12 +128,14 @@ export function readPlaywright(report) {
  * test that started another, or passed with none, says nothing about the binary under
  * test. One that failed before it started any is a failure, and so is one whose program
  * did not end as its result says.
- * @param {string} name @param {{ status: number | null, stdout: string }} done
+ * @param {string} name
+ * @param {{ status: number | null, stdout: string | null }} done `stdout` is null when the
+ *   program could not be started
  * @param {string[]} starts
  * @returns {Outcome}
  */
 export function scenarioOutcome(name, done, starts) {
-  const result = done.stdout
+  const result = (done.stdout ?? '')
     .split('\n')
     .find((l) => l.startsWith(`test ${name} ... `))
     ?.slice(`test ${name} ... `.length);
@@ -155,10 +157,10 @@ export function scenarioOutcome(name, done, starts) {
 
 /**
  * The tests a test program says it holds (`--list`), or null when it does not say.
- * @param {{ status: number | null, stdout: string }} done
+ * @param {{ status: number | null, stdout: string | null }} done
  */
 export function listedTests(done) {
-  if (done.status !== 0) return null;
+  if (done.status !== 0 || done.stdout === null) return null;
   return Array.from(done.stdout.matchAll(/^(.+): test$/gm), (m) => m[1] ?? '');
 }
 
@@ -199,7 +201,7 @@ export function clean(text) {
   const line = lines.slice(0, lines[0]?.endsWith(':') ? 2 : 1).join(' ');
   const out = line
     // Nothing after a credential's label stays: what follows can take any form.
-    .replace(/(\b(?:bearer|basic)\b\s*|token["']?\s*[=:]\s*).+/i, '$1<redacted>')
+    .replace(/(\b(?:bearer|basic)\b\s*|token["']?\s*[=:]\s*).+/is, '$1<redacted>')
     .replace(/\b(ENOTFOUND|EAI_AGAIN)\s+\S+/g, '$1 <host>')
     // An IPv6 address: `::` somewhere, or all eight groups.
     .replace(
