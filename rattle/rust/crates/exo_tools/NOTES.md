@@ -82,7 +82,8 @@ too, so until the server's next tick it and a new `sync` can both write there; f
 same reason a temporary name holds the process id (a process killed while writing the
 notes index leaves one such file, until `index/` is deleted). The indexer writes the pair again when the
 lengths differ. It does not read the index on every tick, so another index of the same
-length stays until the vault changes, and sessions build theirs in memory until then.
+length stays until the vaults are next indexed (a file in them or a repository changed, a
+server started, or `exograph sync` ran), and sessions build theirs in memory until then.
 
 **Incremental.** A second `sync` with nothing moved reads only refs and `state`
 (7 ms on the test root). When a head moves: contents already in the facts cache are

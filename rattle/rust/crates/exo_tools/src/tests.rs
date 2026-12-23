@@ -1054,6 +1054,11 @@ fn an_index_beside_the_stamp_of_another_is_not_used_and_is_written_again() {
     indexer.tick();
     assert_eq!(std::fs::read(&path).unwrap(), new);
     assert_eq!(opened(), (true, Some(2)));
+    // A tick compares the length only.
+    std::fs::write(&path, &other).unwrap();
+    indexer.tick();
+    assert_eq!(std::fs::read(&path).unwrap(), other);
+    assert_eq!(opened(), (false, Some(2)));
 }
 
 #[test]

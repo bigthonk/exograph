@@ -8,7 +8,8 @@
 //!     │   ├── [fetch] poll_seconds have passed     -> remote::poll, sync each
 //!     │   │                                           repository that is behind
 //!     │   ├── a failing repository is due again    -> sync it
-//!     │   └── the vault's files changed            -> sync_vault
+//!     │   └── the vault's files changed, or the index
+//!     │       is not of its stamp's length         -> sync_vault
 //!     └── without it:       try to take the lease, in case its holder went away
 //! ```
 //!
