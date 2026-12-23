@@ -6,6 +6,21 @@
 
 use crate::args::{parse_args, Command, Who};
 
+// Only the dialect twin has the Inspector. The executable comparison pins
+// both exact help hunks. Here the complete usage suffix must be present,
+// and every byte before it (including usage diagnostics) must still match.
+#[unconfined]
+fn native_usage(bytes: Vec<u8>) -> Vec<u8> {
+    if let Some(prefix) = bytes.strip_suffix(exo_cli::USAGE.as_bytes()) {
+        let mut expected = prefix.to_vec();
+        expected.extend_from_slice(crate::USAGE.as_bytes());
+        expected
+    } else {
+        assert!(!bytes.ends_with(crate::USAGE.as_bytes()));
+        bytes
+    }
+}
+
 fn owned(args: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     for arg in args {
@@ -203,8 +218,8 @@ fn same_run(args: &[&str]) {
         &mut theirs_err,
     );
     assert!(ours == theirs);
-    assert!(ours_out == theirs_out);
-    assert!(ours_err == theirs_err);
+    assert!(ours_out == native_usage(theirs_out));
+    assert!(ours_err == native_usage(theirs_err));
 }
 
 #[test]
@@ -1264,7 +1279,8 @@ fn load_native(root: &std::path::Path, id: &str) -> exo_access_rt::Credential {
 fn the_run_lines_are_the_twins() {
     use crate::run_plan::*;
     for text in ["", "no command given", "unknown command \"index\"", "é\n"] {
-        assert!(usage_error(text, crate::args::USAGE) == format!("exograph: {text}\n\n{}", exo_cli::USAGE));
+        let twin = format!("exograph: {text}\n\n{}", exo_cli::USAGE);
+        assert_eq!(usage_error(text, crate::args::USAGE).into_bytes(), native_usage(twin.into_bytes()));
         assert!(error_line(text) == format!("exograph: {text}\n"));
         assert!(skipped_line(text) == format!("exograph: skipped: {text}\n"));
         assert!(output_failed_line(text) == format!("exograph: could not write the output: {text}\n"));
