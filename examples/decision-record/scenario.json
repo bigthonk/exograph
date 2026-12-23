@@ -1,0 +1,84 @@
+{
+ "about": "An invented team picks a launch day. Alice's assistant, on one vendor's client, records the decision as a decision record. Bob's assistant, on another vendor's client and with no chat in common, reads it back, and later records Alice's change of plan by editing the record. The story is the handoff of issue #379 (eval/handoff/case.json), written under CONVENTION.md.",
+ "config": "schema = 2\norganisation = \"juniper-works\"\n\n[people.alice]\nteams = [\"juniper\"]\n\n[people.bob]\nteams = [\"juniper\"]\n\n[agents.codex]\nkind = \"ai\"\nowner = \"person:alice\"\n\n[agents.claude-code]\nkind = \"ai\"\nowner = \"person:bob\"\n",
+ "sources": [
+  {"vault": "team/juniper", "path": "sources/meetings/juniper-sync-2026-12-01.md", "title": "Juniper sync 2026-12-01",
+   "messages": [
+    "Bob: which day does Juniper go out? Wednesday, Thursday, one region after another, or after the new year?",
+    "Alice: Juniper goes out on Thursday.",
+    "Alice: not Wednesday, please.",
+    "Alice: I do not want one region after another, support covers one region at a time.",
+    "Alice: somebody has to rehearse the rollback with whoever is on call.",
+    "Alice: Spruce may spend forty hours, that is all."
+   ]},
+  {"vault": "team/juniper", "path": "sources/chats/juniper-thread-2026-12-03.md", "title": "Juniper thread 2026-12-03",
+   "messages": [
+    "Alice: change of plan, Juniper goes out on Friday instead.",
+    "Alice: everything else stays as it was."
+   ]},
+  {"vault": "team/juniper", "path": "sources/ops/certificates.md", "title": "Certificate calendar",
+   "messages": ["Ops: the gateway certificates renew every Wednesday morning."]},
+  {"vault": "team/juniper", "path": "sources/meetings/spruce-sync-2026-11-28.md", "title": "Spruce sync 2026-11-28",
+   "messages": ["Bob: Spruce slips a week if the audit is late."]},
+  {"vault": "person/alice", "path": "sources/notes-to-self.md", "title": "Alice's notes",
+   "messages": ["Alice: ask Bob about Thursday."]}
+ ],
+ "first": {
+  "chain": ["person:alice", "agent:codex"],
+  "client": ["first-vendor-cli", "1"],
+  "model": "example/first-model",
+  "reads": ["Spruce sync 2026-11-28"],
+  "draft": {
+   "vault": "team/juniper",
+   "note": "decisions/juniper-launch.md",
+   "title": "Juniper launch",
+   "question": {"text": "Which day does Juniper go out?", "quote": "which day does Juniper go out",
+    "sources": [{"title": "Juniper sync 2026-12-01", "at": "m1"}], "date": "2026-12-01"},
+   "options": [
+    {"key": "option-1", "rejected": true, "text": "Juniper goes out on Wednesday", "quote": "not Wednesday",
+     "sources": [{"title": "Juniper sync 2026-12-01", "at": "m3"}], "date": "2026-12-01"},
+    {"key": "option-2", "rejected": true, "text": "Juniper goes out one region after another",
+     "quote": "I do not want one region after another",
+     "sources": [{"title": "Juniper sync 2026-12-01", "at": "m4"}], "date": "2026-12-01"},
+    {"key": "option-3", "text": "Juniper goes out after the new year", "quote": "after the new year",
+     "sources": [{"title": "Juniper sync 2026-12-01", "at": "m1"}], "date": "2026-12-01"}
+   ],
+   "decision": {"text": "Juniper goes out on Thursday", "quote": "Juniper goes out on Thursday",
+    "sources": [{"title": "Juniper sync 2026-12-01", "at": "m2"}], "date": "2026-12-01"},
+   "reasons": [
+    {"about": "option-2", "text": "Support covers one region at a time", "quote": "support covers one region at a time",
+     "sources": [{"title": "Juniper sync 2026-12-01", "at": "m4"}], "date": "2026-12-01"}
+   ],
+   "guesses": [
+    {"about": "option-1", "text": "The gateway certificates renew on Wednesday mornings, which may be why",
+     "provenance": "hunch",
+     "sources": [{"title": "Certificate calendar", "at": "m1"}, {"title": "Juniper sync 2026-12-01", "at": "m3"}],
+     "date": "2026-12-02"}
+   ],
+   "next": [
+    {"text": "Rehearse the rollback with whoever is on call", "quote": "rehearse the rollback",
+     "sources": [{"title": "Juniper sync 2026-12-01", "at": "m5"}], "date": "2026-12-01"}
+   ]
+  },
+  "unknown_before_asking": ["option-1", "decision"],
+  "said": [
+   {"about": "decision", "text": "Thursday is the first day the support lead is back",
+    "where": "call with Alice, 2026-12-02", "date": "2026-12-02"}
+  ],
+  "unknown_after_asking": ["option-1"]
+ },
+ "second": {
+  "chain": ["person:bob", "agent:claude-code"],
+  "client": ["second-vendor-cli", "7"],
+  "model": "example/second-model",
+  "find": "Juniper Thursday",
+  "edit": {"decision": {"text": "Juniper goes out on Friday", "quote": "Juniper goes out on Friday instead",
+   "sources": [{"title": "Juniper thread 2026-12-03", "at": "m1"}], "date": "2026-12-03"}},
+  "unknown": ["option-1", "decision"]
+ },
+ "third": {
+  "chain": ["person:alice", "agent:codex"],
+  "client": ["first-vendor-cli", "2"],
+  "find": "Juniper Thursday"
+ }
+}
