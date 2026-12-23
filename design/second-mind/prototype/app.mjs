@@ -299,20 +299,14 @@ addEventListener('popstate', () => update());
 addEventListener('pageshow', (event) => {
   if (event.persisted) location.reload();
 });
+// The panel becomes a drawer, or stops being one, as it is: a draft, its selection, what is
+// unfolded and what has focus all stay.
 narrow.addEventListener('change', () => {
   const had = document.activeElement;
-  const inPanel = panel.contains(had);
-  draw(false);
-  // What had focus in the panel was drawn again; under a drawer nothing else may have it.
-  const item = had instanceof HTMLElement ? had.dataset['item'] : undefined;
-  const same = had?.id ? `#${CSS.escape(had.id)}` : item && `[data-item="${CSS.escape(item)}"]`;
-  const again =
-    inPanel && same ? /** @type {HTMLElement | null} */ (panel.querySelector(same)) : null;
-  again?.focus();
-  if (had instanceof HTMLTextAreaElement && again instanceof HTMLTextAreaElement) {
-    again.setSelectionRange(had.selectionStart, had.selectionEnd, had.selectionDirection);
-  }
-  if ((inPanel || covered()) && !panel.contains(document.activeElement)) readPanel();
+  drawer();
+  // What the page has to say has moved, and dropped focus from its button.
+  if (had instanceof HTMLElement && notice.contains(had)) had.focus();
+  if (covered() && !panel.contains(document.activeElement)) readPanel();
 });
 
 /**
@@ -543,6 +537,7 @@ function draw(travel) {
       ),
     );
     panel.hidden = true;
+    drawer();
     return;
   }
   if (!usual.every((el) => surface.contains(el))) surface.replaceChildren(...usual);
@@ -569,6 +564,11 @@ function draw(travel) {
       cancel: closeDraft,
     }),
   );
+  drawer();
+}
+
+/** On a narrow page an open line lies over the rest, which is out of reach then. */
+function drawer() {
   const over = covered();
   for (const el of [main, ...document.querySelectorAll('.bar, .skip')]) {
     /** @type {HTMLElement} */ (el).inert = over;

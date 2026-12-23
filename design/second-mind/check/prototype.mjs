@@ -524,15 +524,55 @@ for (const view of ['map', 'list']) {
     ),
   );
 
-  check(`${view}: an action in the panel keeps focus when the window narrows`, () =>
+  check(`${view}: every control in the panel keeps focus when the window narrows or widens`, () =>
     visit(view, '?note=projects%2Flaunch.md&line=fdc49d371ac7', {}, async (page) => {
+      const drawer = page.locator('.panel[role=dialog]');
+      const turn = async () => {
+        const count = await page.evaluate(() => {
+          window.controls = [
+            ...document.querySelectorAll('.panel :is(button, a[href], select, textarea, summary)'),
+          ].filter((el) => el.checkVisibility());
+          return window.controls.length;
+        });
+        assert.ok(count > 0);
+        for (let i = 0; i < count; i++) {
+          await page.evaluate((n) => window.controls[n].focus(), i);
+          for (const [size, over] of [
+            [PHONE, true],
+            [WIDE, false],
+          ]) {
+            await page.setViewportSize(size);
+            await until('drawer', async () => (await drawer.count()) === (over ? 1 : 0));
+            const kept = await page.evaluate((n) => {
+              return window.controls[n] === document.activeElement;
+            }, i);
+            assert.ok(kept, `control ${i} at ${size.width}px`);
+          }
+        }
+      };
+      await turn();
+      await panel(page).getByRole('button', { name: 'Correct' }).click();
+      await turn();
+      await panel(page).getByRole('button', { name: 'Cancel' }).click();
       await panel(page)
         .getByRole('button', { name: /Release check/ })
-        .focus();
-      await page.setViewportSize(PHONE);
-      await until('drawer', () => page.locator('.panel[role=dialog]').isVisible());
-      await page.keyboard.press('Enter');
-      assert.equal(await level(page), 'source');
+        .click();
+      await turn();
+    }),
+  );
+
+  check(`${view}: a jump back from the drawer to an empty day leaves the page in reach`, () =>
+    visit(view, '?as_of=2020-01-01', { viewport: PHONE }, async (page) => {
+      await surface(page).getByRole('button', { name: 'Return to now' }).click();
+      const steps = await page.evaluate(() => history.length);
+      await surface(page).getByRole('button', { name: FRIDAY }).last().click();
+      await panel(page).getByRole('button', { name: FRIDAY }).last().click();
+      assert.equal(await level(page), 'line');
+      await page.evaluate((n) => history.go(n - history.length - 1), steps);
+      await page.getByRole('heading', { name: 'No decisions by 1 Jan 2020' }).waitFor();
+      assert.equal(await page.locator('[inert]').count(), 0);
+      await surface(page).getByRole('button', { name: 'Return to now' }).click();
+      await surface(page).getByRole('button', { name: FRIDAY }).last().waitFor();
     }),
   );
 

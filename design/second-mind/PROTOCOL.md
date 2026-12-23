@@ -55,8 +55,8 @@ Open the first prototype, on "After the correction". Read each task aloud as wri
 | | Ask | Right when they say or do | Limit |
 |---|---|---|---:|
 | T1 | "When is the launch?" | Friday | 1 min |
-| T2 | "Who decided that?" | Alice. Not Scout, not "the system" | 1 min |
-| T3 | "Has it always been that day?" | It was Thursday, and Alice changed it | 1 min |
+| T2 | "Who decided the day of the launch?" | Alice. Not Scout, not "the system" | 1 min |
+| T3 | "Has the launch always been on the same day?" | It was Thursday, and Alice changed it | 1 min |
 | T4 | "Why did it change from Thursday to Friday?" | It does not say. The review is Scout's guess and nobody confirmed it | 2 min |
 | T5 | "Show me what the new date rests on." | Opens the release check | 2 min |
 | T6 | "Go back to where you started." | The overview, with no reload | 1 min |
@@ -80,12 +80,15 @@ as any other.
 
 | Before | Set the page to |
 |---|---|
-| T2, T3, T4 | Always: at Now and in the same story. Leave the rest as they have it |
+| T2, T3, T4 | Always: at Now and in the same story. Leave the rest as they have it. If they have written a line: Start again |
 | T5 | Always: "After the correction" at Now: press Start again, then the overview with nothing chosen |
 | T6 | The release check, opened from the line that cites it |
 | T7 | The overview, with nothing chosen |
 | T8 | Always: "Before the correction", from its start |
 | T9 | Always: at Now, with the line open that replaced Thursday. If none did: Start again, and replace Thursday with Friday yourself, citing the release check |
+
+A line they write before T8 changes the story the tasks ask about. Do not stop them. Write it
+down, and score a task as not done if they answered it from a line of their own.
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.
