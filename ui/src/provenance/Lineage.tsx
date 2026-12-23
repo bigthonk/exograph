@@ -692,7 +692,7 @@ function StepRow({
       )}
       {step.line?.valid ? (
         <span className="text-sm text-fg-muted tabular-nums">
-          Current {currentText(step.line, step.raw)}
+          {`Current ${currentText(step.line, step.raw)}`.replace(/^Current never/, 'Never current')}
         </span>
       ) : null}
       <span className="text-sm text-fg-muted">

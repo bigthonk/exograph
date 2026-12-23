@@ -113,7 +113,7 @@ describe('whether a line is current', () => {
     });
     // With the text unread, `to` may be the line's own end, so no day is named for it.
     expect(standing(replaced, '2026-12-23').text).toBe(
-      'A newer line replaces this one: see Replacement. This line’s own dates run from 2026-11-01 until 2026-11-28.',
+      'A newer line replaces this one: see Replacement. Its dates run from 2026-11-01 until 2026-11-28.',
     );
     expect(standing(replaced, '2026-11-10').state).toBe('current');
     // A start the note does give counts all the same, as in the list.
@@ -192,6 +192,58 @@ describe('whether a line is current', () => {
     expect(
       standing({ superseded_by: by1 }, '2026-12-23', { startOf: () => '2027-01-01' }).text,
     ).toBe('No date says when this became current. A newer line replaces it from 2027-01-01.');
+  });
+
+  it('says a line replaced before it would start is never current', () => {
+    const early = { valid: { from: '2027-03-01', to: '2026-12-20' }, superseded_by: by1 };
+    const raw = '- [plan] @effective:2027-03-01 Price goes to 20 #stated';
+    expect(standing(early, '2026-12-23', { raw }).text).toBe(
+      'Replaced on 2026-12-20. It was never current: it would have started on 2027-03-01.',
+    );
+    expect(standing(early, '2026-12-10', { raw }).text).toBe(
+      'Not current, and not going to be: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01.',
+    );
+    expect(currentText(early, raw)).toBe(
+      'never: a newer line replaces it from 2026-12-20, and it would start on 2027-03-01',
+    );
+  });
+
+  it('agrees with the dates themselves, for every order of start, end, replacement and day', () => {
+    const days = ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01', '2026-05-01'];
+    let checked = 0;
+    for (const from of days)
+      for (const own of [undefined, ...days.filter((d) => d > from)])
+        for (const start of [undefined, ...days])
+          for (const day of days)
+            for (const startOf of [undefined, () => start]) {
+              // As the server fills them in (contract 4.2).
+              const to = own ?? start;
+              const line = {
+                valid: { from, ...(to ? { to } : {}) },
+                superseded_by: start ? by1 : [],
+              };
+              const raw = own ? `- [fact] @effective[${from},${own}) x` : `- [fact] x (${from})`;
+              const { state, text } = standing(line, day, { raw, startOf });
+              const at = `${from} own ${own ?? '-'} start ${start ?? '-'} on ${day}: ${text}`;
+              checked += 1;
+              const end = [own, start].filter((d) => d !== undefined).sort()[0];
+              // A replacement in another note leaves its start unknown: no date is claimed.
+              if (own && start && !startOf) {
+                expect(text, at).not.toMatch(/Replaced on/);
+              } else {
+                expect(state === 'current', at).toBe(from <= day && (!end || day < end));
+                expect(state === 'replaced', at).toBe(start !== undefined && start <= day);
+                const never = end !== undefined && end <= from;
+                expect(/It starts on/.test(text), at).toBe(
+                  day < from && state === 'later' && !never,
+                );
+                const claimed = /(?:Replaced on|replaces it from) ([\d-]+)/.exec(text)?.[1];
+                if (claimed) expect(claimed, at).toBe(start);
+              }
+              const range = /^([\d-]+) until ([\d-]+)/.exec(currentText(line, raw));
+              if (range) expect((range[1] ?? '') < (range[2] ?? ''), at).toBe(true);
+            }
+    expect(checked).toBe(900);
   });
 
   it('says when no date is known, when a line starts later, and when it is open', () => {

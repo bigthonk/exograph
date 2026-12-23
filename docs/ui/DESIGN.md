@@ -788,7 +788,10 @@ not an account of why a line was written.
    marker if present; each `code://` anchor as a link, with drift in words, and
    in a disclosure its basis, pinned and head commit.
 3. **Time.** Observation date, written date, `@effective` range, and the
-   range the line is current (`valid.from` to `valid.to`).
+   range the line is current (`valid.from` to `valid.to`). For a replaced
+   line: an end of its own is "at the latest", an undated replacement is
+   "until a newer line replaces it", and one replaced on or before the day it
+   would start was "never" current. It never contradicts the sentence above.
 4. **Replacement.** The `[supersedes]` / `superseded_by` chain, oldest
    first, each step a link to that line by its words, with its author and
    dates, at most 20 steps with a control to load more. Unresolved pointers

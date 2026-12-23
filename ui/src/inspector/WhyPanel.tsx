@@ -4,7 +4,7 @@
 // until asked for. Everything here is a field of the line's record or an answer of `links`
 // and `read`: it gives no reasons, because the record holds none.
 
-import { useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router';
 
 import type { NoteLoc, ObsLine } from '../api/generated';
@@ -42,15 +42,15 @@ function StandingNote({
   asOf,
   now,
   startOf,
-  heading,
+  onFollow,
 }: {
   line: ObsLine;
   raw: string | undefined;
   asOf: string | undefined;
   now: string;
   startOf: ((loc: NoteLoc) => string | undefined) | undefined;
-  /** The panel's heading: it keeps the focus when following the link removes the link. */
-  heading: RefObject<HTMLHeadingElement | null>;
+  /** The link was followed here, not in a new tab. */
+  onFollow: () => void;
 }) {
   const { state, text } = standing(line, asOf?.slice(0, 10) ?? now, { raw, startOf });
   // One replacement has one place to go; several are listed under Replacement.
@@ -69,7 +69,9 @@ function StandingNote({
           <RouterLink
             to={inspectLineHref(replacement, asOf)}
             className={LINK}
-            onClick={() => heading.current?.focus()}
+            onClick={(event) => {
+              if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) onFollow();
+            }}
           >
             {text.startsWith('Replaced on')
               ? 'Open the line that replaced it'
@@ -104,7 +106,15 @@ export function WhyPanel({
   /** What can be done about the line: Correct or Supersede, and Endorse. */
   actions?: ReactNode;
 }) {
+  // Following the link to a line of the same note removes the link: once the panel shows
+  // that line, its heading takes the focus, so the new sentence is the one read out.
   const heading = useRef<HTMLHeadingElement>(null);
+  const followed = useRef(false);
+  const lineId = line.loc.line_id;
+  useEffect(() => {
+    if (followed.current) heading.current?.focus();
+    followed.current = false;
+  }, [lineId]);
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-3">
@@ -131,7 +141,9 @@ export function WhyPanel({
           asOf={asOf}
           now={now}
           startOf={startOf}
-          heading={heading}
+          onFollow={() => {
+            followed.current = true;
+          }}
         />
         {actions}
       </header>
