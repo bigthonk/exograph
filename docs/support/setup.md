@@ -76,7 +76,7 @@ jq --arg p "$person" --arg a "$agent" '
 | `"old config"` | Configuration **schema 1** was withdrawn. Review the [conversion notes](../decisions/2026-12-11-schema-1-withdrawn.md) before making changes. A healthy `exograph.toml` uses **schema 2**. |
 | `"config error"` | The root didn't open. Compare the file locally with the [schema 2 example](../GUIDE.md#teams-and-access-by-hand). Even `schema = 2` alone fails without an organisation. |
 | `"schema": 1` on success | This is `server.schema`, the **index** schema. Leave the config at 2. |
-| `refused`, `invalid_argument` or a caller mismatch | Check spelling, the order of the chain, the person under `[people]` and the agent's owner under `[agents]`. Confirm the delegation with the root owner. |
+| `refused`, `invalid_argument` or `"chain_accepted": false` | Check spelling, the order of the chain, the person under `[people]` and the agent's owner under `[agents]`. Confirm the delegation with the root owner. |
 | `"private_writable": false` | Check the agent's `ceiling` and the intended vault with the owner. Don't fall back to a shared vault. |
 | `not_indexed` | SQLite may be waiting for a damaged or incompatible catalog to be rebuilt. Confirm the binary, check its indexer's log and retry after the rebuild. Leave index files in place. |
 | `"partial answer"` | Some fields are unavailable. Narrow the JSON argument to `{"verbosity":"detailed","repo":["<id>"]}` with one configured repository ID. The totals still cover all repositories. |
@@ -126,7 +126,8 @@ one tracked ref. Detailed status includes current refs too.
 
 - **No repos** is normal for notes alone. If you expected code, check the
   selected root's `[[repo]]` entries.
-- **`indexed: false`** means no indexed head was available. Check the source
+- **`indexed: false`** means no indexed head was available. Check that each
+  configured `refs` name exists in the repository, then check the source
   type above and the existing server's latest fetch or mirror error locally.
   One unindexed fixture had `behind: 1` even with `max_lag_seconds: 0` in the
   original totals.
@@ -143,7 +144,8 @@ one tracked ref. Detailed status includes current refs too.
 
 Report only whether the saved launch entry matched the intended root and
 chain, whether the private vault was writable by policy, whether registration
-was present, the observed role and the freshness category.
+was present, the role from the client's live session (or **unknown**) and
+the freshness category.
 Mark anything you couldn't check **unknown**. The call can't discover which
 process owns a lease, tell which settings a client loaded or verify a saved
 note.
