@@ -67,7 +67,7 @@ Open `http://localhost:5173/#token=<the token>` to sign the dev page in.
 | `src/command/`    | The command palette (Cmd+K or Ctrl+K): ranking, keyboard, built-in commands                                                   |
 | `src/theme/`      | Light and dark design tokens (`tokens.css`) and the theme switch                                                              |
 | `src/components/` | Shared pieces: buttons, icons, page frame, empty, loading and error states                                                    |
-| `src/<view>/`     | One folder per view: `atlas`, `search`, `inspector`, `activity`, `review`, `status`, `setup`                                  |
+| `src/<view>/`     | One folder per view: `atlas`, `search`, `inspector`, `activity`, `review`, `status`, `setup`, `briefing`                      |
 | `src/timeline/`   | The scrubber's comparison: one change of a note as a before and after pair, with its dates of effect apart from its stamps    |
 
 **Adding a view** touches its own folder and one line of `src/app/features.ts`. A view's
