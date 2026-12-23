@@ -34,12 +34,13 @@ import { dateWords, madeBy, nameOf, stateOf, whoShort } from './words.mjs';
 const LONGEST = 2000;
 
 /**
- * How far a draft is over the limit, which counts the pointer at the line it replaces.
+ * How far a draft is over the limit, in characters rather than UTF-16 units. The limit
+ * counts the pointer at the line it replaces.
  *
  * @param {Memory} memory @param {ObsLine} old @param {string} words
  */
 export const excess = (memory, old, words) =>
-  words.length + pointerTo(memory.title(old.loc.note), idOf(old)).length - LONGEST;
+  [...words, ...pointerTo(memory.title(old.loc.note), idOf(old))].length - LONGEST;
 
 /** The words as the line will hold them. @param {Draft} draft */
 export const asWritten = (draft) => draft.text.trim().replace(/\s+/g, ' ');

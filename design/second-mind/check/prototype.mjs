@@ -234,15 +234,25 @@ for (const view of ['map', 'list']) {
       assert.equal(await panel(page).getAttribute('aria-modal'), 'true');
       await still(page, `${view}-phone-line`);
       await axe(page, 'phone line');
-      for (const key of ['Tab', 'Shift+Tab']) {
-        for (let i = 0; i < 12; i++) {
-          await page.keyboard.press(key);
-          const inside = await page.evaluate(() =>
-            Boolean(document.activeElement.closest('.panel')),
-          );
-          assert.ok(inside, `${key} left the drawer`);
+      const held = async () => {
+        for (const key of ['Tab', 'Shift+Tab']) {
+          for (let i = 0; i < 12; i++) {
+            await page.keyboard.press(key);
+            const inside = await page.evaluate(() =>
+              Boolean(document.activeElement.closest('.panel')),
+            );
+            assert.ok(inside, `${key} left the drawer`);
+          }
         }
-      }
+      };
+      await held();
+      await panel(page)
+        .getByRole('button', { name: /Release check/ })
+        .click();
+      assert.equal(await focused(page), 'panel-heading');
+      await held();
+      await page.keyboard.press('Escape');
+      assert.equal(await level(page), 'line');
       await page.keyboard.press('Escape');
       assert.equal(await level(page), 'decision');
       assert.match(await focused(page), /^line:/);
@@ -532,6 +542,18 @@ for (const view of ['map', 'list']) {
     }),
   );
 
+  check(`${view}: a new line is marked until it is indexed, in the panel and the graph`, () =>
+    visit(view, '?story=before', {}, async (page) => {
+      await surface(page).getByRole('button', { name: THURSDAY }).last().click();
+      await panel(page).getByRole('button', { name: THURSDAY }).last().click();
+      await correct(page, 'The launch is Friday.', 'Release check');
+      const marks = page.locator('.badge.new, .badge.pending');
+      assert.equal(await marks.count(), 2);
+      await until('both marks go', async () => (await marks.count()) === 0);
+      assert.equal(await focused(page), 'panel-heading');
+    }),
+  );
+
   check(`${view}: 2,000 characters are taken, and one more is refused`, () =>
     visit(view, '?story=before', {}, async (page) => {
       await surface(page).getByRole('button', { name: THURSDAY }).last().click();
@@ -543,7 +565,7 @@ for (const view of ['map', 'list']) {
       await panel(page).getByText('Shorten it by 1 character.').waitFor();
       assert.equal(await focused(page), 'draft-text');
       // Counted as the line will hold it, with single spaces.
-      await page.locator('#draft-text').fill(`${'a'.repeat(2000 - POINTER - 2)}   b`);
+      await page.locator('#draft-text').fill(`${'a'.repeat(2000 - POINTER - 2)}   😀`);
       await panel(page).getByRole('button', { name: 'Append' }).click();
       await panel(page).getByText('Replaces', { exact: true }).waitFor();
       // One word that long stays inside the panel, and the way back to it is in sight.

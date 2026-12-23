@@ -382,8 +382,11 @@ panel.addEventListener('keydown', (event) => {
       panel.querySelectorAll('button, a[href], select, textarea, summary')
     ),
   ].filter((el) => el.checkVisibility());
-  const at = all.indexOf(/** @type {HTMLElement} */ (document.activeElement));
-  const to = event.shiftKey ? (at <= 0 ? all.at(-1) : null) : at === all.length - 1 ? all[0] : null;
+  // The first and last that Tab would reach from here: the heading can hold focus too.
+  const here = /** @type {HTMLElement} */ (document.activeElement);
+  const [back, on] = [Node.DOCUMENT_POSITION_PRECEDING, Node.DOCUMENT_POSITION_FOLLOWING];
+  const more = all.some((el) => here.compareDocumentPosition(el) & (event.shiftKey ? back : on));
+  const to = more ? undefined : event.shiftKey ? all.at(-1) : all[0];
   if (!to) return;
   event.preventDefault();
   to.focus();
@@ -501,8 +504,7 @@ function draw(travel) {
   if (VIEW === 'list') drawRows();
   const drawn = VIEW === 'map' || shown.level !== 'overview';
   graph.el.hidden = !drawn;
-  const scene = sceneOf(memory, shown, { others: VIEW === 'map', fresh });
-  if (drawn) graph.draw(scene, travel);
+  if (drawn) graph.draw(scene(), travel);
 
   panel.replaceChildren(
     ...panelContent({
@@ -534,6 +536,8 @@ function draw(travel) {
     panel.removeAttribute('aria-modal');
   }
 }
+
+const scene = () => sceneOf(memory, shown, { others: VIEW === 'map', fresh });
 
 /** The list: what changed first, then what nobody has confirmed, then the rest. */
 function drawRows() {
@@ -632,8 +636,11 @@ async function append() {
   status.textContent = `Appended 1 line to ${memory.title(c.note)}.`;
   // The real page waits here for the index (docs/ui/DESIGN.md, section 8.4).
   setTimeout(() => {
+    if (pending !== id) return;
     pending = null;
+    fresh.clear();
     panel.querySelector('.badge.pending')?.remove();
+    if (!graph.el.hidden) graph.draw(scene(), false);
   }, 1500);
 }
 

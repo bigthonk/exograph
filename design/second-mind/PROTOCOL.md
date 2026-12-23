@@ -50,7 +50,7 @@ Open the first prototype, on "After the correction". Read each task aloud as wri
 
 | | Ask | Right when they say or do | Limit |
 |---|---|---|---:|
-| T1 | "When is the launch, and how do you know?" | Friday | 1 min |
+| T1 | "When is the launch?" | Friday | 1 min |
 | T2 | "Who decided that?" | Alice. Not Scout, not "the system" | 1 min |
 | T3 | "Has it always been that day?" | It was Thursday, and Alice changed it | 1 min |
 | T4 | "Why did it change?" | It does not say. The review is Scout's guess and nobody confirmed it | 2 min |
@@ -68,6 +68,11 @@ Then open the same prototype on "Before the correction":
 Then the second prototype. Press Start again, close that tab, and open the other one's own
 address in a new tab, on "After the correction" and with nothing chosen. Let the person look
 for two minutes, and ask for T5, T6 and T8 again, each from its own story as before. Score nothing here.
+
+A task starts from where a right answer to the one before it leaves the page. When a task is
+not right, score it, say "Let us go on from here", and bring the page there yourself: for
+T6, open the release check; for T9, write Friday and cite the release check. The later task
+is then scored as any other, with a note that you set it up.
 
 T4 matters most. A person who answers "because of the accessibility review" has been
 misled by the page, however quick they were.
