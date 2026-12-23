@@ -26,7 +26,7 @@ several meanings ([example](glossary.json)):
 
 It works one way, from the term to the wording, and one step deep. It is read from the
 path you give and from nowhere else: not from a vault, and nothing is written to one. At
-most 200 terms with four wordings each, in 64 KiB; a wording that only repeats its term
+most 200 terms, of up to eight words and with up to four wordings each, in 64 KiB; a wording that only repeats its term
 is refused.
 
 ## What the client does
@@ -36,16 +36,17 @@ is refused.
 2. It looks for the glossary's terms in the question, as whole words in any case (a term
    in capitals, such as `IT`, only in capitals). Names are left as written: `kestrel-api`,
    `KESTREL_URL`, `src/kestrel.rs`, `.kestrel`, `kestrel()`, and anything between a pair of
-   quotation marks or backticks.
+   quotation marks or backticks. A name that is itself a term of your glossary is replaced:
+   you said so. (A plural possessive, ‘the teams’ plan’, ends a single quotation early.)
 3. It asks again with the terms replaced, at most eight times, changing only `query`. The
    identity, vaults, path and dates stay those of the question, so an expansion looks
    nowhere the question did not.
 4. It answers with five hits (`--limit`): first the full matches of the question as asked,
    in the server's order; then the full matches of each other wording in turn; then
    partial matches, by the share of the words they hold. If the question has a name in it,
-   such as `kestrel-api` or `queue_url`, its own partial matches come before the others'.
-   As in the server's `words` search, a full match is a line or title of a note that holds
-   every word.
+   such as `kestrel-api` or `queue_url`, all of its own hits come first. As in the
+   server's `words` search, a full match is a line or title of a note that holds every
+   word.
 
 Each search made is listed under `searches` with what it replaced, and a hit found in
 other words says so in `via`. When full matches of the question fill the answer, nothing

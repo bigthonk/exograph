@@ -83,6 +83,10 @@ class Terms(unittest.TestCase):
         self.assertEqual(asked("Sam's kestrel isn't here", {"Kestrel": "Harrier"}),
                          ["Sam's Harrier isn't here"])
 
+    def test_a_name_that_is_itself_a_term_is_replaced(self):
+        self.assertEqual(asked("kestrel-api port", {"kestrel-api": "harrier-api"}),
+                         ["harrier-api port"])
+
     def test_capitals_only_match_capitals(self):
         self.assertEqual(asked("can it wait", {"IT": "information technology"}), [])
         self.assertEqual(asked("ask IT", {"IT": "information technology"}),
@@ -121,7 +125,7 @@ class Glossary(unittest.TestCase):
     def test_what_is_refused(self):
         for text in ("", "[]", '[["a", "b"]]', '"a"', "{", {"a": []}, {"a": ""}, {"a": 1},
                      {"a": {"b": "c"}}, {" ": "a"}, {"?": "a"}, {"a": list("bcdef")},
-                     {"a": "A"}, {"a": ["b", "B"]}, {"a?": "a"}, {"a": "?"},
+                     {"a": "A"}, {"a": ["b", "B"]}, {"a?": "a"}, {"a": "?"}, {"a " * 9: "b"},
                      '{"ab": "c", "Ab": "d"}',
                      {str(n): "a" for n in range(recall.MAX_TERMS + 1)},
                      {"a": "b" * recall.MAX_BYTES}):
@@ -177,12 +181,15 @@ class Answers(unittest.TestCase):
         self.assertEqual(notes(body), ["4", "3", "1", "2"])
         self.assertNotIn("via", body["hits"][3])
 
-    def test_a_name_in_the_question_keeps_its_partial_matches_first(self):
+    def test_a_name_in_the_question_keeps_its_own_hits_first(self):
         def some(note, held, words):
             return {"match": "partial", "words": words, "hits": [hit(note, matched=held)]}
         for name, order in (("kestrel-api", ["1", "2"]), ("kestrel", ["2", "1"])):
             _, _, body = ask({name + " x": some("1", 1, 2), name + " y z": some("2", 2, 3)},
                              name + " x", {"x": "y z"})
+            self.assertEqual(notes(body), order, name)
+            _, _, body = ask({name + " x": some("1", 1, 2), name + " y z": ["2"]}, name + " x",
+                             {"x": "y z"})
             self.assertEqual(notes(body), order, name)
 
     def test_what_the_server_says_of_a_search_is_kept(self):
@@ -256,11 +263,28 @@ class Runner(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     pinned(line, "-")
             pinned("2", "-")
-            for hidden in (["person"], ["person/.."], ["../x"], ["org"], ["person/lee"], []):
-                write("caller.json", json.dumps({"as": "person:alex", "for": [], "readable": ["org"],
-                                                 "hidden": hidden}))
+            def refused(readable, hidden):
+                write("caller.json", json.dumps({"as": "person:alex", "for": [],
+                                                 "readable": readable, "hidden": hidden}))
                 with self.assertRaises(ValueError, msg=str(hidden)):
                     run.run("no such binary", folder, {})
+
+            for hidden in (["person"], ["person/.."], ["../x"], ["org"], ["person/lee"], []):
+                refused(["org"], hidden)
+            refused(["person/alex"], ["person/sam"])   # the pin is in org
+            os.symlink("../person/sam/b.md", os.path.join(folder, "vaults/org/c.md"))
+            refused(["org"], ["person/sam"])
+
+    def test_the_searches_are_kept_and_not_only_the_answer(self):
+        def session(last):
+            fake = Fake({"b": list("12345"), "c": list("6789") + [last]})
+            fake.search, fake.check = lambda a: (fake.log.append((a, fake(a)[1])), fake(a))[1], \
+                lambda *_: None
+            return fake
+        one, other = (run.ask(session(last), "aliases", "a", glossary({"a": ["b", "c"]}))
+                      for last in "xy")
+        self.assertEqual(one["body"], other["body"])
+        self.assertNotEqual(one["log"], other["log"])
 
 
 class Practice(unittest.TestCase):

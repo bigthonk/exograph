@@ -25,6 +25,7 @@ MAX_TRIED = 64        # replacements considered to find them
 MAX_READINGS = 4      # other wordings of one term
 MAX_QUERY = 4096      # bytes: the server searches for no longer a query
 MAX_TERMS = 200
+MAX_WORDS = 8         # in one term
 MAX_BYTES = 64 * 1024
 
 # What is in quotes or backticks is meant as written.
@@ -74,6 +75,8 @@ def load_glossary(path):
                 or not 1 <= len(readings) <= MAX_READINGS
                 or not all(isinstance(r, str) and any(map(bare, r.split())) for r in readings)):
             raise GlossaryError("%r needs one to %d other wordings" % (term, MAX_READINGS))
+        if len(normal(term)) > MAX_WORDS:
+            raise GlossaryError("a term of over %d words: %.60r" % (MAX_WORDS, term))
         # Search ignores case, so these would only ask the same again.
         same = {tuple(bare(w).casefold() for w in text.split()) for text in [term] + readings}
         if len(same) <= len(readings):
@@ -122,7 +125,8 @@ def expansions(query, glossary):
     out, seen, too_long = [], {query.casefold()}, False
     for via in itertools.islice(every, MAX_TRIED):
         spans = sorted((span, word) for term, word in via.items() for span in found[term])
-        if len(query) + sum(len(w) - (b - a) for (a, b), w in spans) > MAX_QUERY:
+        longer = sum(len(w.encode()) - len(query[a:b].encode()) for (a, b), w in spans)
+        if len(query.encode()) + longer > MAX_QUERY:
             too_long = True
             continue
         parts, at = [], 0
@@ -130,9 +134,7 @@ def expansions(query, glossary):
             parts += [query[at:start], word]
             at = end
         text = "".join(parts) + query[at:]
-        if len(text.encode()) > MAX_QUERY:
-            too_long = True
-        elif text.casefold() not in seen:
+        if text.casefold() not in seen:
             if len(out) == MAX_EXPANSIONS:
                 return out, True
             seen.add(text.casefold())
@@ -155,19 +157,19 @@ def merge(answers, limit, named=False):
     """The hits of [(body, via)], the question as asked first: its full matches, the full
     matches of the other wordings, then every partial match by the share of words held.
 
-    With a name in the question, its own partial matches stay before the others: a line
-    that holds the name must not give way to one that holds more of the other words.
+    With a name in the question, all of its own hits come first: a line that holds the name
+    must not give way to one that holds more of the other words.
     """
-    full, partial = [], []
+    own, full, partial = [], [], []
     for body, via in answers:
         hits = [dict(hit, via=via) if via else hit for hit in body["hits"]]
-        if body.get("match") == "partial":
-            first = named and not via
-            partial.append([((first, h["matched"] / body["words"]), h) for h in hits])
+        if not via and (named or body.get("match") != "partial"):
+            own = hits
+        elif body.get("match") == "partial":
+            partial.append([(h["matched"] / body["words"], h) for h in hits])
         else:
-            full.append((via, hits))
-    ordered = [h for via, hits in full if not via for h in hits]
-    ordered += in_turn([hits for via, hits in full if via])
+            full.append(hits)
+    ordered = own + list(in_turn(full))
     ordered += [h for _, h in sorted(in_turn(partial), key=lambda x: x[0], reverse=True)]
     first = {}
     for hit in ordered:

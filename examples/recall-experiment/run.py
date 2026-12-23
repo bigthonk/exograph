@@ -134,7 +134,7 @@ def ask(session, way, query, glossary):
     if not ok:
         raise Broken("%s %r: %s" % (way, query, body))
     session.check(args, body)
-    return {"body": body, "calls": len(session.log), "seconds": took,
+    return {"body": body, "log": session.log, "calls": len(session.log), "seconds": took,
             "served": sum(size(b) for _, b in session.log), "bytes": size(body)}
 
 
@@ -172,7 +172,8 @@ def check_guarantees(session, query, words, aliases, glossary):
 
 
 def evaluate(binary, root, asked, glossary, caller, timed=0):
-    """[{question fields, way: {outcome, rank, calls, bytes, served, ms}}], every body.
+    """[{question fields, way: {outcome, rank, calls, bytes, served, ms}}], and for every
+    question and way the answer and the searches it was made of.
 
     The answers are held against the contract's shapes, except when they are timed.
     """
@@ -198,7 +199,7 @@ def evaluate(binary, root, asked, glossary, caller, timed=0):
                             "bytes": one["bytes"], "served": one["served"],
                             "ms": statistics.median(one["ms"])}
             rows.append(row)
-            bodies.append({way: one["body"] for way, one in got.items()})
+            bodies.append({way: (one["body"], one["log"]) for way, one in got.items()})
         if session.server.violations:
             raise Broken("not the contract's shapes: %s" % session.server.violations[:3])
     return rows, bodies
@@ -245,6 +246,13 @@ def run(binary, folder, glossary, caller_folder=None, repeat=1):
     hidden = [os.path.join("vaults", *vault.split("/")) for vault in caller["hidden"]]
     if not hidden or not all(os.path.isdir(os.path.join(folder, v)) for v in hidden):
         raise ValueError("the set needs a vault that the caller may not read")
+    for pin in (question[k] for question in asked for k in ("pin", "outdated")):
+        if pin and pin[0] not in caller["readable"]:
+            raise ValueError("the caller may not read %s/%s, which is pinned" % pin[:2])
+    for here, folders, files in os.walk(os.path.join(folder, "vaults")):
+        # A copy of what a link points to could be in a vault where the original is not.
+        if any(os.path.islink(os.path.join(here, name)) for name in folders + files):
+            raise ValueError("a symbolic link in %s" % here)
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "root")
         os.mkdir(root)
