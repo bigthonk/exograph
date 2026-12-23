@@ -334,6 +334,73 @@ class TheNextAction(unittest.TestCase):
                 seen.add(objection["line"] in kinds)
         self.assertEqual(seen, {True, False})        # with the objection beside it, and without
 
+    def test_replacing_only_the_objection_keeps_the_dispute(self):
+        # A sharper wording of the objection, or its withdrawal: the words are not read, so
+        # the line that replaces it stands for it.
+        decision, objection, again = (line(words) for words in (
+            "Counts sync when the tablet", "The boat's network drops", "spare tablet is kept"))
+
+        def only_objection(body):
+            if body.get("lines"):
+                replace(body, "spare tablet is kept", "The boat's network drops")
+                observation(body, "spare tablet is kept")["valid"]["from"] = "2026-11-20"
+                observation(body, "The boat's network drops")["valid"]["to"] = "2026-11-20"
+        parsed = reader.parse(copy(client=Changed(only_objection)).text)
+        found = reader.answer(parsed, "Disputed")["items"]
+        self.assertEqual([item["line"] for item in found], [decision["line"], again["line"]])
+        self.assertEqual(found[0]["cite"][-1], "objected to at L%d" % again["line"])
+        self.assertEqual(found[1]["cite"][-2:], ["replaces L%d" % objection["line"],
+                                                 "replaces an objection to L%d" % decision["line"]])
+        self.assertEqual(reader.answer(parsed, "Decision")["items"], [])
+        self.assertEqual(reader.answer(parsed, "Correction")["items"], [])
+
+    def test_an_objection_follows_a_chain_of_replacements(self):
+        # The decision is replaced, and its replacement again, by lines written above them
+        # in the file; the objection is replaced twice as well. Neither chain touches the other.
+        def chains(body):
+            if not body.get("lines"):
+                return
+            replace(body, "Syncing over mobile data would drain", "Counts sync when the tablet")
+            replace(body, "Who signs off a count", "Syncing over mobile data would drain")
+            replace(body, "spare tablet is kept", "The boat's network drops")
+            replace(body, "Raise the retry limit", "spare tablet is kept")
+            observation(body, "Raise the retry limit")["provenance"] = "stated"
+            for words in ("Syncing over mobile data would drain", "Who signs off a count",
+                          "spare tablet is kept", "Raise the retry limit"):
+                observation(body, words)["valid"]["from"] = "2026-11-20"
+        parsed = reader.parse(copy(client=Changed(chains)).text)
+        found = reader.answer(parsed, "Disputed")["items"]
+        self.assertEqual([item["line"] for item in found],
+                         [line("Who signs off a count")["line"], line("Raise the retry limit")["line"]])
+        self.assertIn("replaces a line objected to at L%d" % line("Raise the retry limit")["line"],
+                      found[0]["cite"])
+        self.assertIn("replaces an objection to L%d" % line("Counts sync when the tablet")["line"],
+                      found[1]["cite"])
+        self.assertEqual(reader.answer(parsed, "Decision")["items"], [])
+
+    def test_a_dropped_dispute_keeps_every_answer_open(self):
+        # The only current decision is disputed; when it does not fit, "no decision" is not an answer.
+        seen = set()
+        for budget in range(1000, copy().bytes + 1, 3):
+            try:
+                parsed = reader.parse(copy(budget=budget).text)
+            except ce.Nothing:
+                continue
+            found = reader.answer(parsed, "Decision")
+            fits = line("Counts sync when the tablet")["line"] in [item["line"] for item in parsed["items"]]
+            self.assertEqual(found["items"], [])
+            if not fits:
+                self.assertEqual((found["complete"], "Disputed" in found["left_out_unsettled"]), (False, True))
+            seen.add(fits)
+        self.assertEqual(seen, {True, False})
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(out):
+            path = os.path.join(directory, "c.md")
+            ce.write(path, copy(budget=1200).text)
+            self.assertEqual(reader.main([path, "Decision"]), 1)
+        self.assertIn("The copy left out items that are not settled (Disputed, Unconfirmed). "
+                      "One of them can be of this kind.", out.getvalue())
+
     def test_a_dispute_is_not_hidden_by_a_guessed_replacement(self):
         def guessed(body):
             if body.get("lines"):
@@ -416,7 +483,7 @@ class Omitted(unittest.TestCase):
                         except ce.Nothing:
                             continue
                         made_copies += 1
-                        counts = [int(n) for n in re.findall(r"(\d+) (?:replaced|not|of|over)",
+                        counts = [int(n) for n in re.findall(r"(\d+) (?:replaced|not|of|holding|over)",
                                                              reader.parse(made.text)["left_out"])]
                         self.assertEqual(len(reader.parse(made.text)["items"]) + sum(counts),
                                          len(OBSERVATIONS))
@@ -463,6 +530,27 @@ class Omitted(unittest.TestCase):
         self.assertEqual(only["outside_scope"], len(OBSERVATIONS) - 2)
         self.assertFalse(reader.answer(only, "Next action")["complete"])
 
+    def test_one_line_through_the_command(self):
+        action = line("Rehearse a full day offline")
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "one.md")
+            code, shown, _ = run("--decision", action["line_id"], "--out", out, answer="export\n")
+            self.assertEqual(code, 0)
+            with open(out, encoding="utf-8", newline="") as f:
+                parsed = reader.parse(f.read())
+        self.assertEqual([item["line"] for item in parsed["items"]], [action["line"]])
+        self.assertIn("1 line of projects/tern.md, word for word, with the tags written on it", shown)
+        self.assertIn("9 other observation lines of the note", shown)
+        code, shown, err = run("--decision", "0" * 12)
+        self.assertEqual((code, shown), (2, ""))
+        self.assertIn("no observation line with the id 000000000000", err)
+
+    def test_a_line_is_trimmed_as_the_server_trims_it(self):
+        # U+001C is white space to Python and not to the server, which hashes it with the line.
+        ending = "[todo] Raise the limit #inferred (by:wren 2026-11-06) (2026-11-06)\x1c"
+        made = copy(client=Changed(lambda body: body.get("lines") and reword(body, "Raise the retry limit", ending)))
+        self.assertIn("1 holding a line break (Unconfirmed)", made.text)
+
     def test_one_line_alone(self):
         action = line("Rehearse a full day offline")
         made = copy(decision=action["line_id"])
@@ -507,7 +595,7 @@ class Omitted(unittest.TestCase):
                 observation(body, "Raise the retry limit")["loc"]["line_id"] = "0" * 12
 
         for change, page, why in ((moved, SMALL_PAGE, "changed while"),
-                                  (other_words, ce.PAGE, "does not agree with itself")):
+                                  (other_words, ce.PAGE, "is not the id of the words it gave")):
             with self.subTest(why):
                 with self.assertRaisesRegex(ce.ExportError, why):
                     ce.read_note(Changed(change), "Tern", page=page)
@@ -549,7 +637,11 @@ class Omitted(unittest.TestCase):
             parsed = reader.parse(made.text)
             self.assertEqual(len(parsed["items"]), len(HOLDS) - 1)
             self.assertFalse(reader.answer(parsed, "Unconfirmed")["complete"])
-            self.assertTrue(reader.answer(parsed, "Next action")["complete"])
+            # A guess can be about anything, so no answer from this copy is the whole one.
+            found = reader.answer(parsed, "Next action")
+            self.assertEqual((len(found["items"]), found["complete"], found["left_out_unsettled"]),
+                             (1, False, ["Unconfirmed"]))
+            self.assertTrue(reader.answer(parsed, "Unconfirmed")["left_out_for_line_breaks"])
         action = "[supersedes] Rehearse\u2028 offline [[Tern#^%s]] #stated (by:mira 2026-11-12) (2026-11-12)" % (
             line("Load test the sync")["line_id"])
         found = read(copy(client=Changed(lambda body: body.get("lines") and reword(
@@ -561,7 +653,7 @@ class Budget(unittest.TestCase):
         note = ce.read_note(Replay(ce.RESPONSES), "Tern")
         full = copy()
         action = line("Rehearse a full day offline")["line_id"]
-        sizes = set()
+        sizes, complete = set(), 0
         for budget in range(ce.BUDGETS[0], full.bytes + 40):
             try:
                 made = ce.Export(note, DAY, DAY, "person:mira", budget)
@@ -575,16 +667,28 @@ class Budget(unittest.TestCase):
             parsed = reader.parse(made.text)
             over = len(HOLDS) - len(parsed["items"])
             self.assertIn("%d over the byte budget" % over, parsed["left_out"])
-            held = [kind for kind, _ in HOLDS[:0]] + [item["kind"] for item in parsed["items"]]
+            held = [item["kind"] for item in parsed["items"]]
             self.assertEqual(sorted(parsed["over_budget"]),
                              sorted({kind for kind, _ in HOLDS if [k for k, _ in HOLDS].count(kind)
                                      > held.count(kind)}))
-            # The next tool is never handed a wrong action, or a silence that reads as none.
+            # The next tool is never handed a wrong action, or a silence that reads as none,
+            # and is told whenever something that could be an action did not fit.
             found = reader.answer(parsed, "Next action")
-            self.assertTrue([item["line_id"] for item in found["items"]] == [action] and found["complete"]
-                            or not found["items"] and found["left_out_for_space"])
+            self.assertIn([item["line_id"] for item in found["items"]], ([action], []))
+            self.assertEqual(found["left_out_for_space"], not found["items"])
+            self.assertEqual(found["left_out_unsettled"],
+                             sorted(set(parsed["over_budget"]) & set(reader.ANY_CATEGORY)))
+            self.assertEqual(found["complete"], bool(found["items"]) and not found["left_out_unsettled"])
+            decisions = reader.answer(parsed, "Decision")
+            self.assertEqual(decisions["items"], [])
+            self.assertEqual(decisions["complete"], "Disputed" not in parsed["over_budget"]
+                             and "Unconfirmed" not in parsed["over_budget"])
+            complete += found["complete"]
         self.assertEqual(max(sizes), full.bytes)
         self.assertGreater(len(sizes), len(HOLDS) - 1)
+        # Complete at the 40 budgets that hold everything, and where only a file or a
+        # rejected alternative did not fit; not where a dispute or a guess did not.
+        self.assertTrue(40 < complete < len(range(min(sizes), full.bytes + 40)))
 
     def test_the_budget_counts_bytes(self):
         full = copy()
@@ -698,6 +802,23 @@ class WrittenOnlyWhenConfirmed(unittest.TestCase):
                          [(odd, True)])
         self.assertNotIn("a terminal does not show", run()[1])
 
+    def test_errors_and_the_reader_spell_out_the_same_characters(self):
+        code, out, err = run("--decision", "ab\x1b[8m")
+        self.assertEqual(code, 2)
+        self.assertIn("no observation line with the id ab\\u{1b}[8m", err)
+        self.assertNotIn("\x1b", err)
+        hidden = "[next] Go \x1b[8mnowhere\x1b[0m #stated (by:mira 2026-11-20) (2026-11-20)"
+        made = copy("2027-02-01", client=Changed(lambda body: body.get("lines") and reword(
+            body, "Book the January boat days", hidden)))
+        shown = io.StringIO()
+        ce.write(self.out, made.text)
+        with contextlib.redirect_stdout(shown):
+            reader.main([self.out])
+            reader.main([self.out, "--json"])
+        self.assertIn("Go \\u{1b}[8mnowhere\\u{1b}[0m #stated", shown.getvalue())
+        self.assertIn("Go \\u001b[8mnowhere", shown.getvalue())
+        self.assertNotIn("\x1b", shown.getvalue())
+
     def test_a_recording_that_is_not_one_is_an_error_and_no_traceback(self):
         broken = os.path.join(self.directory, "responses.json")
         with open(broken, "w", encoding="utf-8") as f:
@@ -783,8 +904,8 @@ class TheCopyIsOnItsOwn(unittest.TestCase):
         self.assertEqual((len(found["items"]), found["altered_lines"]), (2, []))
 
     def test_no_network_module_and_no_tool_but_read(self):
-        allowed = {"argparse", "datetime", "hashlib", "os", "re", "shutil", "sys", "json", "subprocess",
-                   "unicodedata", "tool_client"}
+        allowed = {"argparse", "contextlib", "datetime", "hashlib", "os", "re", "shutil", "sys", "json",
+                   "subprocess", "unicodedata", "tool_client"}
         for name in ("context_export.py", "tool_client.py", "reader.py"):
             with open(os.path.join(HERE, name), encoding="utf-8") as f:
                 tree = ast.parse(f.read())

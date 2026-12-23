@@ -5,6 +5,7 @@ and `ok` is false for an error answer, and `who`, the caller the server was star
 Python standard library only.
 """
 
+import contextlib
 import json
 import subprocess
 
@@ -26,10 +27,14 @@ class Session:
             [binary, "serve", "--root", root] + list(who),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.last_id = 0
-        self._request("initialize", {
-            "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "context-export-example", "version": "1"}})
-        self._send({"method": "notifications/initialized"})
+        try:
+            self._request("initialize", {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "context-export-example", "version": "1"}})
+            self._send({"method": "notifications/initialized"})
+        except BaseException:
+            self.close()
+            raise
 
     def _send(self, message):
         self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
@@ -54,7 +59,8 @@ class Session:
         return not result.get("isError", False), result["structuredContent"]
 
     def close(self):
-        self.proc.stdin.close()
+        with contextlib.suppress(OSError):
+            self.proc.stdin.close()
         try:
             self.proc.wait(timeout=30)
         except subprocess.TimeoutExpired:

@@ -48,6 +48,9 @@ BLANKS = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160)
           (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 POINTS = {"supersedes": "replaces", "contradicts": "objects to", "endorses": "endorses"}
 AUTHORS = {"human": "human", "ai": "AI", "mixed": "mixed", "unknown": "unknown author"}
+# What Rust's `trim` takes off a line, which is what the server hashes (contract 4.4).
+# Python's own idea of white space also holds U+001C to U+001F.
+SPACE = "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 OWN_END = re.compile(r"@effective\[\d{4}(?:-\d\d){0,2},(\d{4}(?:-\d\d){0,2})\)")
 MENTION = re.compile(r"\[\[([^\[\]]+)\]\]")
 
@@ -135,10 +138,13 @@ class Note:
         for obs in observations:
             at = obs["loc"]
             first, last = at.get("lines") or (0, -1)
-            text = re.sub(r"^\s*- ", "", raw.get(first, "")).rstrip()
+            text = raw.get(first, "").lstrip(SPACE)
+            text = (text[2:] if text.startswith("- ") else text).rstrip(SPACE)
             if (first != last or not self.holds(at) or line_id(text) != at.get("line_id")):
-                raise ExportError("the server's answer does not agree with itself about line %s "
-                                  "of %s; run `exograph sync` and try again" % (first, self.path))
+                raise ExportError("the server's id for line %s of %s is not the id of the words it "
+                                  "gave; run `exograph sync` and try again. If it stays, the line "
+                                  "starts or ends in white space this example trims differently"
+                                  % (first, self.path))
             self.lines.append(Line(obs, text))
         self.at = {line.number: line for line in self.lines}
         self.by_id = {}
@@ -232,11 +238,26 @@ class Selection:
                 kept.append(line)
         # An objection anywhere in the note keeps its target from reading as settled, also
         # when the objection itself is outside the thread or over the budget.
+        replaced = [(line, self.replaces(line)) for line in note.lines]
+        # A line that replaces an objection and not what it objected to stands for the
+        # objection: nothing here can tell a withdrawal from a sharper wording.
+        self.carried = {line.number: {p["line_id"] for p in line.obs["pointers"] if p["type"] == "contradicts"}
+                        for line in note.lines}    # line number -> ids of the lines it objects to
+        spreading = True
+        while spreading:
+            spreading = False
+            for line, olds in replaced:
+                found = set().union(*(self.carried[old.number] for old in olds)) - {old.id for old in olds}
+                if not found <= self.carried[line.number]:
+                    self.carried[line.number] |= found
+                    spreading = True
         self.reviews = {}                      # line id -> [(what a line that holds says of it, that line)]
         for line in note.lines:
             if states[line.number] in ("holds", "unverified"):
+                for target in sorted(self.carried[line.number]):
+                    self.reviews.setdefault(target, []).append(("contradicts", line))
                 for p in line.obs["pointers"]:
-                    if p["type"] in ("contradicts", "endorses"):
+                    if p["type"] == "endorses":
                         self.reviews.setdefault(p["line_id"], []).append((p["type"], line))
         # A line that replaces an objected-to line and not the objection is objected to as
         # well: replacing the target alone settles nothing.
@@ -244,7 +265,6 @@ class Selection:
                            for target, reviews in self.reviews.items()}
         self.objections = {target: at for target, at in self.objections.items() if at}
         self.inherited = {}                    # line id -> lines objecting to something it replaces
-        replaced = [(line, self.replaces(line)) for line in note.lines]
         spreading = True
         while spreading:
             spreading = False
@@ -323,7 +343,8 @@ class Selection:
 
     def kind(self, line):
         obs = line.obs
-        if obs["category"] == "contradiction" or line.id in self.objections or line.id in self.inherited:
+        if (obs["category"] == "contradiction" or self.carried[line.number]
+                or line.id in self.objections or line.id in self.inherited):
             return "Disputed"
         if self.states[line.number] == "unverified":
             return "Replacement unverified"
@@ -395,6 +416,10 @@ class Selection:
             where = sorted({by.number for kind_of, by in self.reviews.get(line.id, []) if kind_of == word})
             if where:
                 parts.append("%s %s" % (said, ", ".join("L%d" % n for n in where)))
+        stands_for = self.carried[line.number] - {p["line_id"] for p in obs["pointers"]}
+        if stands_for:
+            parts.append("replaces an objection to %s" % ", ".join(
+                "L%d" % t.number for target in sorted(stands_for) for t in note.by_id.get(target, [])))
         if self.inherited.get(line.id):
             parts.append("replaces a line objected to at %s"
                          % ", ".join("L%d" % n for n in sorted(self.inherited[line.id])))
@@ -635,7 +660,7 @@ def main(argv=None, stdin=None, stdout=None, today=None):
             return 0
         if not args.approve:
             print('Type "export" to write these %d bytes to %s. Anything else cancels: '
-                  % (made.bytes, args.out), end="", file=stdout, flush=True)
+                  % (made.bytes, visible(args.out)[0]), end="", file=stdout, flush=True)
             try:
                 answer = stdin.readline()
             except KeyboardInterrupt:
@@ -644,13 +669,13 @@ def main(argv=None, stdin=None, stdout=None, today=None):
                 say("", "Cancelled. Nothing was written.")
                 return 1
         write(args.out, made.text)
-        say("Wrote %d bytes to %s." % (made.bytes, args.out))
+        say("Wrote %d bytes to %s." % (made.bytes, visible(args.out)[0]))
         return 0
     except Nothing as nothing:
-        print("Nothing was written: %s." % nothing, file=sys.stderr)
+        print("Nothing was written: %s." % visible(str(nothing))[0], file=sys.stderr)
         return 1
     except (ExportError, OSError, RuntimeError, LookupError, ValueError, TypeError) as error:
-        print("context_export: %s" % error, file=sys.stderr)
+        print("context_export: %s" % visible(str(error))[0], file=sys.stderr)
         return 2
 
 
