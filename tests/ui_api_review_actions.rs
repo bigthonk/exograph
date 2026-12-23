@@ -164,6 +164,7 @@ fn each_action_adds_one_line_of_its_person_and_keeps_the_agents_line() {
             .as_str()
             .unwrap()
             .replace("Batch", "Never batch");
+        assert!(edited.contains("Never batch"), "{edited}");
         draft["text"] = json!(edited);
         let got = tab.act(action, &draft);
         assert_eq!(got.status, 200, "{action}: {}", got.body);
@@ -172,7 +173,10 @@ fn each_action_adds_one_line_of_its_person_and_keeps_the_agents_line() {
         assert_eq!(answer["author"]["chain"], json!(["person:carol"]));
         assert!(answer["author"].get("model").is_none(), "{answer}");
         let author = answer["author"]["id"].as_str().unwrap();
-        assert!(!author.is_empty(), "{answer}");
+        // The id the log keeps is that of the person's own record.
+        let record = text_of(&o, &format!(".exograph/authors/{author}.md"));
+        assert!(record.contains("person:carol"), "{record}");
+        assert!(record.contains("kind: human"), "{record}");
         written.push((note.clone(), author.to_string()));
 
         // The one new line is the person's. Without it the note is what it was.
