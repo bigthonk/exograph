@@ -352,19 +352,19 @@ pub fn status(
 ) -> Result<StatusResult> {
     let selected: BTreeSet<String> = expand_repos(&root.config, patterns)?.into_iter().collect();
     let named = patterns.is_some();
-    let mut states = match catalog {
-        Some(conn) => ref_states(conn)?,
-        None => BTreeMap::new(),
-    };
-    let moved = match catalog {
-        Some(conn) => moved_repos(root, conn)?,
-        None => BTreeSet::new(),
+    // One snapshot, so that no answer of a remote is shown for the URL of another.
+    let (mut states, moved, failing) = match catalog {
+        Some(conn) => {
+            let snapshot = conn.unchecked_transaction()?;
+            (
+                ref_states(&snapshot)?,
+                moved_repos(root, &snapshot)?,
+                db::sync_errors(&snapshot)?,
+            )
+        }
+        None => Default::default(),
     };
     states.retain(|(id, _), _| !moved.contains(id));
-    let failing = match catalog {
-        Some(conn) => db::sync_errors(conn)?,
-        None => BTreeMap::new(),
-    };
 
     let mut configured: Vec<_> = root.config.repos.iter().collect();
     configured.sort_by(|a, b| a.id.cmp(&b.id));

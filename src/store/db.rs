@@ -316,16 +316,6 @@ fn stale_creation(name: &str) -> bool {
 /// The largest write-ahead log SQLite leaves on disk after a checkpoint.
 const JOURNAL_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The heads of the shard that is at `path` now, for a holder of an open one, which may
-/// have been deleted and made again since. None when there is no file.
-pub(crate) fn heads_at(path: &Path) -> Result<Vec<Head>> {
-    match open_read_only(path) {
-        Ok(conn) => heads(&conn),
-        Err(Error::NotIndexed(_)) => Ok(Vec::new()),
-        Err(e) => Err(e),
-    }
-}
-
 /// Whether the index file is a shard that describes a ref. One that is damaged, or has no
 /// such table, does not; when it cannot be told, that is an error.
 fn has_heads(conn: &Connection) -> Result<bool> {

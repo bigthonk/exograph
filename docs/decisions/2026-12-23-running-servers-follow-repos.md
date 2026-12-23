@@ -58,7 +58,10 @@ every one of them was restarted, in apps the user may not want to touch.
    served until the sync of the new one is done, as it was after a restart. The usual
    reason is another way to reach the same repository (`https` to `ssh`), and hiding its
    code until the new URL answers would cost more than it saves. If that sync fails,
-   `status` shows the repository as behind. The same holds for refs: until
+   `status` shows the repository as behind. (Not when the catalog took the new URL with
+   the outcome of another repository, and then could not be written when this sync failed:
+   `status` misses the failure until the catalog can be written, and standard error has
+   it.) The same holds for refs: until
    the entry with the new `refs` has been synced, the refs of the old one are served, the
    first of them as the default. This holds while the old index can be used: one made by
    another version or under other `[index]` settings is deleted when the next sync opens

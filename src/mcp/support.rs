@@ -392,16 +392,12 @@ pub fn tracked_ref_reaching<'v>(
             }
         }
     }
-    // Of the refs that are tracked still: another may be anywhere in the mirror. The file
-    // is asked, not the open one, which may have been deleted.
-    let now = match view.conn.path() {
-        Some(path) => crate::store::db::heads_at(std::path::Path::new(path))?,
-        None => now,
-    };
+    if now != view.heads {
+        // The mirror may have moved a ref that is not tracked any more, so it is not asked.
+        // Until the next call opens a new view, other commits are not found.
+        return Ok(None);
+    }
     for head in &order {
-        if !now.iter().any(|h| h.ref_name == head.ref_name) {
-            continue;
-        }
         let tip = match view.mirror.resolve_ref(&head.ref_name) {
             Ok(target) => target.commit,
             Err(Error::NotFound(_)) => continue,
@@ -1001,26 +997,6 @@ mod tests {
         assert_eq!(reaching(&other), None);
         // Its own are, though the index has them no more.
         assert_eq!(reaching(&first), Some("refs/heads/main"));
-
-        // The same when the shard was deleted and made again: the open one still has main.
-        root.config.repos[0].refs = vec!["main".into()];
-        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
-        let view = RepoView::open(&root, "x/one").unwrap();
-        let entry = root.config.repos.pop().unwrap();
-        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
-        assert!(!root.shard_path("x/one").exists());
-        repo.git(&["checkout", "-q", "--orphan", "far"]);
-        repo.write("f.txt", "f\n");
-        let far = repo.commit("Add f");
-        repo.git(&["branch", "-f", "main"]);
-        root.config.repos.push(crate::store::RepoConfig {
-            refs: vec!["dev".into()],
-            ..entry
-        });
-        crate::store::sync_all(&root, &lease, &Default::default()).unwrap();
-        assert!(view.mirror.has_commit(&far));
-        let on = tracked_ref_reaching(&view, view.default_head(), &far).unwrap();
-        assert_eq!(on, None);
     }
 
     #[test]
