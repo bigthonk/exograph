@@ -40,6 +40,8 @@ describe('the built UI', () => {
     expect(filesOf(html, `${ORIGIN}/`).slice(3)).toEqual([`${ORIGIN}/a.png`, `${ORIGIN}/b.png`]);
     serve(['/app.js', '/app.css', '/icon.svg', '/a.png'], html);
     await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('own page: /b.png');
+    serve(['/app.js', '/app.css', '/icon.svg'], `${PAGE}<img srcset=/c.png>`);
+    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('own page: /c.png');
     const redirects: unknown[] = [];
     const answer = globalThis.fetch as (url: string) => Promise<Response>;
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
@@ -66,7 +68,7 @@ describe('the built UI', () => {
   it('is not the page of a build without it, nor one with files from elsewhere', async () => {
     serve([], '<p>UI not built</p>', "default-src 'none'");
     await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('does not have the UI built in');
-    serve(['/app.js', '/app.css'], `${PAGE}<img src="https://example.test/a.png">`);
-    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow(/own page|a file of/);
+    serve(['/app.js', '/app.css', '/icon.svg'], `${PAGE}<img src="https://example.test/a.png">`);
+    await expect(expectBuiltUi(ORIGIN)).rejects.toThrow('a file of https://example.test');
   });
 });

@@ -2,8 +2,8 @@
 
 A real browser (Playwright's headless Chromium) against the real `exograph` binary,
 built with the UI embedded, on loopback. Nothing is mocked: every journey starts
-`exograph ui` (and, where it needs one, `exograph serve` over stdio or `--http --ui`)
-on a fixture root, and reads what a write left on disk from the vault files.
+`exograph ui` or `exograph serve --http --ui` (and, where it needs one, an agent's
+`exograph serve` over stdio) on a fixture root, and reads what a write left on disk from the vault files.
 `docs/ui/ACCEPTANCE.md` maps each acceptance criterion of issue 34 to these journeys
 and to the Rust and unit tests.
 

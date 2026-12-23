@@ -44,8 +44,8 @@ import {
 const UI = join(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(UI, '..');
 const OUT = join(REPO, 'target', 'ui-parity');
-/** What the checks and both programs are built from: a report on them names a commit. */
-const SOURCES = ['Cargo.toml', 'Cargo.lock', 'src', 'tests', 'docs/contract', 'ui', 'rattle/rust'];
+/** What may differ from HEAD: the reports themselves, and what Bazel leaves behind. */
+const APART = ['docs/ui/parity', 'rattle/bazel-*', 'rattle/MODULE.bazel.lock'];
 
 /** @param {string} message @returns {never} */
 function fail(message) {
@@ -80,11 +80,12 @@ function options() {
 }
 
 const opts = options();
-const harnessClean = git(['status', '--porcelain', '--', ...SOURCES]) === '';
+const harnessClean =
+  git(['status', '--porcelain', '--', '.', ...APART.map((p) => `:!${p}`)]) === '';
 const head = git(['rev-parse', 'HEAD']);
 /** @type {string[]} */
 const problems = [];
-if (!harnessClean) problems.push('the checkout has uncommitted changes to the journeys or sources');
+if (!harnessClean) problems.push('the checkout has uncommitted changes');
 
 /** The commit asked for, in full. */
 let revision = head;
@@ -155,10 +156,10 @@ if (opts.binary !== undefined) {
 // This run's own files: a copy of those bytes, which nothing else replaces, and what the
 // tests write. Two runs at once never read each other's.
 mkdirSync(OUT, { recursive: true });
-const RUN = mkdtempSync(join(OUT, 'run-'));
+const target = `${opts.original ? 'original' : 'rewrite'}-${triple}`;
+const RUN = mkdtempSync(join(OUT, `${target}-`));
 const binary = join(RUN, 'exograph');
 writeFileSync(binary, bytes, { mode: 0o755 });
-const target = `${opts.original ? 'original' : 'rewrite'}-${triple}`;
 
 const started = spawnSync(binary, ['--version'], { encoding: 'utf8', timeout: 30_000 });
 if (started.status !== 0) {
@@ -185,10 +186,9 @@ const programs = new Map();
 if (matrix.scenarios.length > 0) {
   console.error('parity: building the process scenarios');
   const tests = [...new Set(matrix.scenarios.map((s) => s.test))].flatMap((t) => ['--test', t]);
-  const target = join(RUN, 'cargo');
   try {
     const built = cargoBuilt(['test', '--no-run', '--locked', ...tests], {
-      CARGO_TARGET_DIR: target,
+      CARGO_TARGET_DIR: join(RUN, 'cargo'),
       CARGO_INCREMENTAL: '0',
       CARGO_PROFILE_DEV_DEBUG: '0',
     });
@@ -238,12 +238,15 @@ const journeys = spawnSync(process.execPath, [cli, 'test', '-c', 'e2e/playwright
   env,
 });
 let playwright = 'no Playwright report';
+/** @type {string[]} */
+let errors = [];
 try {
   const report = JSON.parse(readFileSync(join(RUN, 'results.json'), 'utf8'));
   playwright = `Playwright ${report.config.version}`;
   const read = readPlaywright(report);
   for (const [key, outcome] of read.outcomes) outcomes.set(key, outcome);
-  problems.push(...read.errors.map(clean));
+  errors = read.errors.map(clean);
+  problems.push(...errors);
 } catch {
   problems.push('the browser journeys left no report');
 }
@@ -252,7 +255,7 @@ for (const outcome of outcomes.values()) {
   if (outcome.reason !== undefined) outcome.reason = clean(outcome.reason);
 }
 const verdict = judge(matrix, target, outcomes, problems);
-verdict.problems.push(...playwrightEnd(journeys, verdict.items));
+verdict.problems.push(...playwrightEnd(journeys, verdict.items, errors));
 const ok = passes(verdict, opts['accept-omissions']);
 
 const command = [
@@ -275,11 +278,9 @@ const run = {
   tools: `Node ${process.version}, ${playwright}`,
   command,
 };
-const dir = join(OUT, target);
-mkdirSync(dir, { recursive: true });
 const text = markdown(matrix, run, verdict, ok);
-writeFileSync(join(dir, 'report.md'), text);
-writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ ok, run, ...verdict }, null, 2)}\n`);
+writeFileSync(join(RUN, 'report.md'), text);
+writeFileSync(join(RUN, 'report.json'), `${JSON.stringify({ ok, run, ...verdict }, null, 2)}\n`);
 if (opts.record) {
   const kept = join(REPO, 'docs', 'ui', 'parity');
   mkdirSync(kept, { recursive: true });
@@ -287,7 +288,5 @@ if (opts.record) {
 }
 console.log(text);
 rmSync(binary);
-console.error(
-  `parity: ${ok ? 'passed' : 'NOT passed'}: target/ui-parity/${target}/report.md; the raw output: ${relative(REPO, RUN)}`,
-);
+console.error(`parity: ${ok ? 'passed' : 'NOT passed'}: ${relative(REPO, join(RUN, 'report.md'))}`);
 process.exit(ok ? 0 : 1);

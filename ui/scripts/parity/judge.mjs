@@ -54,8 +54,14 @@ export function tripleOf(bytes) {
     for (let i = 0; i < bytes.readUInt16LE(56); i++) {
       const header = at + i * bytes.readUInt16LE(54);
       if (header + 56 > bytes.length || bytes.readUInt32LE(header) !== 3) continue;
-      const offset = Number(bytes.readBigUInt64LE(header + 8));
-      libc = bytes.toString('latin1', offset, offset + 64).includes('ld-linux') ? 'gnu' : 'musl';
+      const from = Number(bytes.readBigUInt64LE(header + 8));
+      const loader = bytes.toString(
+        'latin1',
+        from,
+        from + Number(bytes.readBigUInt64LE(header + 32)),
+      );
+      libc = /\/ld-linux-/.test(loader) ? 'gnu' : /\/ld-musl-/.test(loader) ? 'musl' : '';
+      if (libc === '') return null;
     }
     libc ||= bytes.includes('glibc.malloc.') ? 'gnu' : 'musl';
     return `${arch}-unknown-linux-${libc}`;
@@ -77,6 +83,7 @@ export function readPlaywright(report) {
   const outcomes = new Map();
   /** @type {string[]} */
   const errors = [];
+  const setups = new Set();
   /** @param {any} suite @param {string[]} titles */
   const walk = (suite, titles) => {
     for (const spec of suite.specs ?? []) {
@@ -89,7 +96,8 @@ export function readPlaywright(report) {
         const why = result?.error?.message ?? test.annotations?.at(-1)?.description;
         // `setup <mode>` starts the UI in that mode before its journeys (mode.setup.ts).
         if (test.projectName.startsWith('setup ')) {
-          if (ran && !passed) errors.push(`${test.projectName}: ${why}`);
+          setups.add(test.projectName);
+          if (!passed) errors.push(`${test.projectName}: ${why ?? 'did not run'}`);
           continue;
         }
         outcomes.set(`${test.projectName} ${key}`, {
@@ -102,6 +110,9 @@ export function readPlaywright(report) {
   };
   // The outermost suites are the files.
   for (const file of report.suites ?? []) walk(file, []);
+  for (const mode of MODES) {
+    if (!setups.has(`setup ${mode}`)) errors.push(`setup ${mode}: did not run`);
+  }
   for (const e of report.errors ?? []) errors.push(String(e.message ?? e.value));
   return { outcomes, errors };
 }
@@ -109,7 +120,8 @@ export function readPlaywright(report) {
 /**
  * The outcome of one test that a test program ran by itself (`--exact`), by the programs
  * the test started: `given`, the binary under test, or `other`, the one cargo built. A
- * test that started another, or none, says nothing about the binary under test.
+ * test that started another, or passed with none, says nothing about the binary under
+ * test. One that failed before it started any is a failure.
  * @param {string} name @param {{ status: number | null, stdout: string }} done
  * @param {string[]} starts
  * @returns {Outcome}
@@ -122,7 +134,8 @@ export function scenarioOutcome(name, done, starts) {
   if (result === undefined) {
     return { status: 'failed', reason: `the test did not run (status ${done.status})` };
   }
-  if (!starts.includes('given') || starts.includes('other')) {
+  const other = starts.includes('other');
+  if (other || (result === 'ok' && !starts.includes('given'))) {
     const reason = 'it does not run only the binary in EXOGRAPH_UI_TEST_BIN';
     return { status: 'not run', reason };
   }
@@ -130,13 +143,15 @@ export function scenarioOutcome(name, done, starts) {
 }
 
 /**
- * What is wrong with how Playwright ended, if its results do not explain it.
- * @param {{ status: number | null, signal: string | null }} end @param {Item[]} items
+ * What is wrong with how Playwright ended, if no journey that failed and no error it
+ * reported explains it.
+ * @param {{ status: number | null, signal: string | null }} end
+ * @param {Item[]} items @param {string[]} errors
  */
-export function playwrightEnd(end, items) {
+export function playwrightEnd(end, items, errors) {
   if (end.status === 0) return [];
-  const missed = items.some((i) => i.how !== 'process' && i.status !== 'passed');
-  if (end.status === 1 && missed) return [];
+  const failed = items.some((i) => i.how !== 'process' && i.status === 'failed');
+  if (end.status === 1 && (failed || errors.length > 0)) return [];
   return [
     `Playwright ended with ${end.signal ?? `status ${end.status}`}, not explained by a journey`,
   ];
@@ -147,7 +162,7 @@ const isUi = (/** @type {string} */ path) =>
   /^\/(api|assets|mcp|atlas|search|inspect|activity|review|status)\b/.test(path);
 
 /**
- * The first line of a message, as a report may hold it: no colours, credentials or file
+ * The first line of a message, and the next if it ends in a colon, as a report may hold it: no colours, credentials or file
  * paths. Paths of the UI's own server stay.
  * @param {string} text
  */
@@ -164,13 +179,14 @@ export function clean(text) {
     .replace(/token=[^\s"'&]+/gi, 'token=<redacted>')
     .replace(/\b(bearer|basic)\s+[^\s"']+/gi, '$1 <redacted>')
     .replace(/\bexg(ui)?_\w+/g, '<redacted>')
-    // A path in quotes may hold spaces; any other ends at one. A URL is no path.
+    // A path in quotes may hold spaces; any other ends at one. Only a loopback URL stays.
     .replace(/(["'`])(?:file:\/\/)?[/~](?!\w+\1)[^"'`]*\1/g, (all) =>
       isUi(all.slice(1)) ? all : '<path>',
     )
-    .replace(/(https?:\/\/[^\s"'`]+)|(?<![\w<>.-])(?:file:\/\/)?[/~][^\s"'`,;)]+/g, (all, url) =>
-      url || isUi(all) ? all : '<path>',
-    );
+    .replace(/(\w+:\/\/[^\s"'`]+)|(?<![\w<>.-]|<\/)(-\w)?[/~][^\s"'`,;)]+/g, (all, url, flag) => {
+      if (url) return /^http:\/\/127\.0\.0\.1[:/]/.test(url) ? all : '<url>';
+      return isUi(all) ? all : `${flag ?? ''}<path>`;
+    });
   return out.length > 300 ? `${out.slice(0, 300)}…` : out;
 }
 

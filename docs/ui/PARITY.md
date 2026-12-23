@@ -21,10 +21,11 @@ npm run parity -- --original                        # the original, built here f
 | `--accept-omissions` | Exits 0 although journeys recorded as omitted did not pass |
 | `--record` | Also writes the report to `docs/ui/parity/<target>.md`, to commit |
 
-The report is `target/ui-parity/<target>/report.md`, with the same in `report.json`. It
-keeps the first line of each error, with credentials and file paths taken out. What the
-tests wrote is in `target/ui-parity/run-*`, a folder for each run; its traces, HTML
-report and raw output may hold sign-in tokens (`ui/e2e/README.md`): do not share those.
+Each run has a folder of its own, `target/ui-parity/<target>-*/`, with `report.md` and the
+same in `report.json`. A report keeps the first line of each error, or two when it ends in
+a colon, with credentials and file paths taken out. The traces, HTML
+report and raw output beside it may hold sign-in tokens (`ui/e2e/README.md`): do not
+share those.
 
 ## The binary has to say what it is
 

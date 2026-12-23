@@ -58,21 +58,26 @@ async function seenAt(page: Page, marker: string): Promise<number> {
 
 /**
  * The time the server recorded as the end of the search for `marker`, from /api/trace.
- * The record is written after the call is answered, so it is asked for until it is there.
+ * The record is written after the call is answered, so a good answer without it is asked
+ * for again; anything but a good answer fails.
  */
 async function finishedAt(
-  get: (route: string, query?: Record<string, string>) => Promise<{ body: unknown }>,
+  get: (
+    route: string,
+    query?: Record<string, string>,
+  ) => Promise<{ status: number; body: unknown }>,
   marker: string,
 ) {
-  let finished = Number.NaN;
-  await expect(async () => {
-    const { body } = await get('trace', { limit: '50' });
-    const events = (body as { events?: Array<{ t: string; args_summary?: string }> }).events ?? [];
+  const until = Date.now() + 10_000;
+  for (;;) {
+    const { status, body } = await get('trace', { limit: '50' });
+    expect(status, `GET /api/trace: ${JSON.stringify(body)}`).toBe(200);
+    const { events } = body as { events: Array<{ t: string; args_summary?: string }> };
     const event = events.find((e) => e.args_summary?.includes(marker));
-    if (!event) throw new Error(`no traced call for ${marker}`);
-    finished = Date.parse(event.t);
-  }).toPass({ timeout: 10_000 });
-  return finished;
+    if (event) return Date.parse(event.t);
+    if (Date.now() > until) throw new Error(`no traced call for ${marker}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 /** Whether an MCP tools/call answer is a result, not an error. */

@@ -37,6 +37,7 @@ function elf(/** @type {number} */ machine, /** @type {string | null} */ loader)
   bytes.writeUInt16LE(1, 56);
   bytes.writeUInt32LE(loader === null ? 1 : 3, 64);
   bytes.writeBigUInt64LE(128n, 72);
+  bytes.writeBigUInt64LE(BigInt(loader?.length ?? 0), 96);
   bytes.write(loader ?? '', 128);
   return bytes;
 }
@@ -55,6 +56,9 @@ describe('the evidence in a binary', () => {
     expect(tripleOf(elf(183, null))).toBe('aarch64-unknown-linux-musl');
     const still = Buffer.concat([elf(62, null), Buffer.from('glibc.malloc.arena_max')]);
     expect(tripleOf(still)).toBe('x86_64-unknown-linux-gnu');
+    const nix = `/nix/store/${'h'.repeat(32)}-glibc-2.40-123/lib/ld-linux-x86-64.so.2`;
+    expect(tripleOf(elf(62, nix))).toBe('x86_64-unknown-linux-gnu');
+    expect(tripleOf(elf(62, '/lib/ld-other.so'))).toBeNull();
     // What a program says of its loader goes before any text it holds.
     const text = Buffer.concat([elf(62, '/lib/ld-musl-x86_64.so.1'), Buffer.from('glibc.malloc.')]);
     expect(tripleOf(text)).toBe('x86_64-unknown-linux-musl');
@@ -218,16 +222,31 @@ describe('the reports it reads', () => {
       ['local ui/e2e/a.e2e.ts: group › bad', { status: 'failed', reason: 'why' }],
       ['local ui/e2e/a.e2e.ts: group › never', { status: 'not run' }],
     ]);
-    expect(errors).toEqual(['setup']);
+    expect(errors).toEqual(['setup local: did not run', 'setup hosted: did not run', 'setup']);
   });
 
-  it('reports a mode whose setup failed, and lists no setup as a journey', () => {
-    const result = { status: 'failed', error: { message: 'no UI' } };
-    const setup = { projectName: 'setup local', status: 'unexpected', results: [result] };
-    const specs = [{ file: 'mode.setup.ts', title: 'serves', tests: [setup] }];
-    const read = readPlaywright({ suites: [{ title: 'mode.setup.ts', specs }] });
-    expect(read.errors).toEqual(['setup local: no UI']);
-    expect(read.outcomes.size).toBe(0);
+  it('wants a setup that passed in each mode, and lists none as a journey', () => {
+    const setup = (
+      /** @type {string} */ mode,
+      /** @type {string} */ status,
+      /** @type {object} */ r,
+    ) => ({
+      projectName: `setup ${mode}`,
+      status,
+      results: [r],
+    });
+    const read = (/** @type {object[]} */ ...tests) =>
+      readPlaywright({
+        suites: [{ title: 'mode.setup.ts', specs: [{ file: 'mode.setup.ts', title: 'x', tests }] }],
+      });
+    const good = setup('local', 'expected', { status: 'passed' });
+    const bad = { status: 'failed', error: { message: 'no UI' } };
+    expect(read(good, setup('hosted', 'expected', { status: 'passed' })).errors).toEqual([]);
+    expect(read(good, setup('hosted', 'unexpected', bad)).errors).toEqual(['setup hosted: no UI']);
+    const skipped = setup('hosted', 'skipped', { status: 'skipped' });
+    expect(read(good, skipped).errors).toEqual(['setup hosted: did not run']);
+    expect(read(good).errors).toEqual(['setup hosted: did not run']);
+    expect(read(good).outcomes.size).toBe(0);
   });
 
   it('counts a scenario only when it started the binary it was given, and no other', () => {
@@ -241,6 +260,7 @@ describe('the reports it reads', () => {
     expect(ran(0, 'test a ... ok\n', ['given', 'other', ''])).toBe('not run');
     expect(ran(101, 'test a ... FAILED\n', ['other', ''])).toBe('not run');
     expect(ran(101, 'test a ... FAILED\n')).toBe('failed');
+    expect(ran(101, 'test a ... FAILED\n', [''])).toBe('failed');
     expect(ran(101, 'test a ... ok\n')).toBe('failed');
     expect(ran(0, 'running 0 tests\n')).toBe('failed');
   });
@@ -252,11 +272,14 @@ describe('the reports it reads', () => {
       { ...item, how: 'local', status: 'passed' },
       { ...item, how: 'process', status: 'not run' },
     ];
-    expect(playwrightEnd({ status: 0, signal: null }, items)).toEqual([]);
-    expect(playwrightEnd({ status: 1, signal: null }, items)).toHaveLength(1);
+    expect(playwrightEnd({ status: 0, signal: null }, items, [])).toEqual([]);
+    expect(playwrightEnd({ status: 1, signal: null }, items, [])).toHaveLength(1);
+    expect(playwrightEnd({ status: 1, signal: null }, items, ['setup'])).toEqual([]);
+    items.push({ ...item, how: 'hosted', status: 'not run' });
+    expect(playwrightEnd({ status: 1, signal: null }, items, [])).toHaveLength(1);
     items.push({ ...item, how: 'hosted', status: 'failed' });
-    expect(playwrightEnd({ status: 1, signal: null }, items)).toEqual([]);
-    expect(playwrightEnd({ status: null, signal: 'SIGKILL' }, items)).toHaveLength(1);
+    expect(playwrightEnd({ status: 1, signal: null }, items, [])).toEqual([]);
+    expect(playwrightEnd({ status: null, signal: 'SIGKILL' }, items, [])).toHaveLength(1);
   });
 
   it('keeps credentials and file paths out of a message', () => {
@@ -271,9 +294,11 @@ describe('the reports it reads', () => {
     expect(clean('goto http://127.0.0.1:1/atlas#token=abc failed')).toBe(
       'goto http://127.0.0.1:1/atlas#token=<redacted> failed',
     );
-    expect(clean('exgui_12ab at file:///x/y and ~/z')).toBe('<redacted> at <path> and <path>');
+    expect(clean('exgui_12ab at file:///x/y and ~/z')).toBe('<redacted> at <url> and <path>');
     expect(clean('error:/Users/example/private/file.rs')).toBe('error:<path>');
     expect(clean("open '/Users/example/My Files/a b.rs' failed")).toBe('open <path> failed');
+    expect(clean('linker failed: -L/Users/example/private/lib')).toBe('linker failed: -L<path>');
+    expect(clean('get https://build.example.test/x failed')).toBe('get <url> failed');
     expect(clean("goto '/atlas?vault=org' and /api/read")).toBe(
       "goto '/atlas?vault=org' and /api/read",
     );

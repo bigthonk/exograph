@@ -3,11 +3,11 @@
 /** The files a page names in a `src`, `href` or `srcset`, in any quoting, as absolute URLs. */
 export function filesOf(html: string, page: string): string[] {
   const values = [...html.matchAll(/\s(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)];
-  const sets = [...html.matchAll(/\ssrcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)];
+  const sets = [...html.matchAll(/\ssrcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)];
   const names = [
     ...values.map((m) => m[1] ?? m[2] ?? m[3] ?? ''),
     ...sets.flatMap((m) =>
-      (m[1] ?? m[2] ?? '').split(',').map((s) => s.trim().split(/\s+/)[0] ?? ''),
+      (m[1] ?? m[2] ?? m[3] ?? '').split(',').map((s) => s.trim().split(/\s+/)[0] ?? ''),
     ),
   ];
   return [...new Set(names.map((name) => new URL(name, page).href))];
