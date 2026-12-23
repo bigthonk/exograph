@@ -827,6 +827,75 @@ fn over_http_a_write_is_accepted_or_refused_alike_in_every_vault() {
 }
 
 #[test]
+fn a_hosted_session_loses_team_access_on_the_next_request() {
+    let o = org();
+    let root = o.t.root.dir();
+    let token = issue(root, "person:alice");
+    let server = Server::hosted(root, true);
+    let args = json!({"note":"oncall.md","vault":"team/platform"});
+    let before = server.api(&token, "read", &args, &[]);
+    assert_eq!(before.status, 200, "{}", before.body);
+    assert!(before.json()["text"].as_str().unwrap().contains("teamword"));
+
+    let path = root.join("exograph.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    let changed = config.replacen(
+        "[people.alice]\nteams = [\"platform\"]",
+        "[people.alice]",
+        1,
+    );
+    std::fs::write(path, changed).unwrap();
+
+    let after = server.api(&token, "read", &args, &[]);
+    assert_eq!(after.status, 404, "{}", after.body);
+    assert_eq!(after.json()["error"]["code"], "not_found");
+    let session = server.session(&token);
+    assert_eq!(session.status, 200);
+    let readable = strings(&session.json()["vaults"]["read"]);
+    assert!(!readable.iter().any(|vault| vault == "team/platform"));
+    assert!(readable.iter().any(|vault| vault == "person/alice"));
+}
+
+#[test]
+fn api_success_and_error_bodies_keep_the_byte_budget_with_multibyte_text() {
+    use exograph::mcp::support::ANSWER_MAX_BYTES;
+
+    // Fewer characters than the cap, more bytes. Both answers have to shorten
+    // the text without breaking UTF-8 or losing the rest of the envelope.
+    let long = "é".repeat(ANSWER_MAX_BYTES * 3 / 4);
+    let note = format!("# Large\n\n{long}\n");
+    let tmp = tempfile::tempdir().unwrap();
+    let t = TestRoot::with_config(tmp.path(), ORG);
+    write_file(&t, "person/alice", "large.md", &note);
+    let sync = Command::new(ui_binary::binary())
+        .args(["sync", "--root"])
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    assert!(sync.status.success(), "{sync:?}");
+
+    let token = issue(tmp.path(), "person:alice");
+    let server = Server::hosted(tmp.path(), true);
+    let read = server.api(&token, "read", &json!({"note":"large.md"}), &[]);
+    assert_eq!(read.status, 200);
+    assert!(read.body.len() <= ANSWER_MAX_BYTES);
+    let body = read.json();
+    assert_eq!(body["cut"], true);
+    assert_eq!(body["loc"]["vault"], "person/alice");
+    let text = body["text"].as_str().unwrap();
+    assert!(text.contains('é') && note.starts_with(text));
+
+    let args = json!({"observations":[{"provenance":long}]});
+    let refused = server.api(&token, "note_append", &args, &[]);
+    assert_eq!(refused.status, 400);
+    assert!(refused.body.len() <= ANSWER_MAX_BYTES);
+    let error = &refused.json()["error"];
+    assert_eq!(error["code"], "invalid_argument");
+    assert_eq!(error["field"], "observations[0].provenance");
+    assert!(error["message"].as_str().unwrap().ends_with("..."));
+}
+
+#[test]
 fn a_person_writing_through_the_ui_is_a_human_author_with_the_uis_harness() {
     let o = org();
     let root = o.t.root.dir().to_path_buf();
