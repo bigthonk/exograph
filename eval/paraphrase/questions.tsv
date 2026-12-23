@@ -1,0 +1,35 @@
+id	class	query	task
+01	synonym	weekly rotation	When does the weekly support rotation change?
+02	synonym	expense receipts	When do staff need to turn in expense receipts?
+03	synonym	release freeze	When is the release freeze in effect?
+04	synonym	visitor badges	Where can visitors get their badges?
+05	synonym	delete customer records	How long after closing an account do we delete customer records?
+06	synonym	laptop replacement	When can I request a replacement laptop?
+07	acronym	RTO payments	How quickly must payments recover under the RTO?
+08	acronym	PTO carryover	How much unused PTO can I carry into next year?
+09	acronym	SSO rollout	Which team gets SSO first?
+10	acronym	recovery point objective	What recovery point objective applies to the database?
+11	acronym	SLA refunds	What response time does the refund SLA promise?
+12	acronym	accessibility quality assurance	What accessibility check must quality assurance perform?
+13	rename	Orchard cutover	When is the Orchard production cutover?
+14	rename	Harbor dashboard	Who owns the live dashboard for the project we called Harbor?
+15	rename	Meteor handoff	Who receives the Meteor handoff?
+16	rename	Thistle export	Which delimiter does the Thistle export use?
+17	rename	Marble launch	When will the project we called Marble launch?
+18	rename	Acorn budget	How much did we budget for Acorn?
+19	exact	build escrow	Who receives build escrow?
+20	exact	taxi allowance	How much is the employee taxi allowance per trip?
+21	exact	kiosk calibration	How many cards do we need for kiosk calibration?
+22	exact	annual inventory	When does the annual inventory start?
+23	exact	staging cleanup	When does staging cleanup run?
+24	exact	dispute intake	Where should we route dispute intake?
+25	distractor	current incident lead	Who is the current incident lead?
+26	distractor	payments retry limit	What retry limit applies to payments today?
+27	distractor	Paris office keys	Who issues keys for the Paris office?
+28	distractor	night shift meals	Where do night shift meals arrive?
+29	distractor	current beta seats	How many beta seats were approved?
+30	distractor	warehouse pickup window	When can we pick up outgoing parcels from the warehouse now?
+31	unavailable	mulberry stipend	What does the mulberry stipend cover?
+32	unavailable	Berlin office keys	Who issues keys for the Berlin office?
+33	unavailable	lunar observatory	Who maintains the lunar observatory?
+34	unavailable	contractor taxi allowance	How much can a contractor claim for taxi rides?
