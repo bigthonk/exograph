@@ -7,6 +7,14 @@
 resolver = "3"
 members = ["crates/*", "platform"]
 
+# The version of Exograph, in this one place for everything cargo builds: `exograph
+# --version`, `serverInfo` and `status` (exo_cli's VERSION), and the archives of
+# packaging/build.sh. The two copies that Bazel needs are checked against it by
+# crates/exo_cli/tests/version.rs. The crates that are only parts of the program stay at
+# 0.0.0.
+[workspace.package]
+version = "0.1.0"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
