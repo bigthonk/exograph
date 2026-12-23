@@ -541,6 +541,36 @@ fn the_snapshot_binds_what_the_twin_binds() {
     assert_eq!(snap.words_key(), twin.words_key());
 }
 
+/// Check the sealed row ids directly, without asking the twin's listing or binding text.
+#[test]
+#[unconfined]
+#[partial]
+fn notes_returns_every_row_of_the_admitted_vault() {
+    let config = config();
+    let mut world = exo_notes::build::World::new(&config);
+    let reach = reaches("person:alex").1.unwrap();
+    world.add_vault("person/alex").unwrap();
+    let bytes = exo_notes::codec::encode(&world.index().unwrap());
+    let gate = Gate::new(snapshot_of(&bytes, false), &reach);
+    assert!(gate.notes(gate.vault(b"person/alex").unwrap()).is_empty());
+
+    // An admitted neighbour before the requested vault and a hidden one after it.
+    world.set_note("org", "a.md", b"# Shared".to_vec()).unwrap();
+    world.set_note("team/ops", "a.md", b"# Private".to_vec()).unwrap();
+    world.set_note("person/alex", "b.md", b"# B".to_vec()).unwrap();
+    world.set_note("person/alex", "a.md", b"# A".to_vec()).unwrap();
+    let bytes = exo_notes::codec::encode(&world.index().unwrap());
+    let gate = Gate::new(snapshot_of(&bytes, false), &reach);
+    let shared = gate.notes(gate.vault(b"org").unwrap());
+    assert_eq!(shared.iter().map(|n| n.id).collect::<Vec<_>>(), vec![0]);
+    let own = gate.notes(gate.vault(b"person/alex").unwrap());
+    assert_eq!(own.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 2]);
+    let bob = Gate::new(snapshot_of(&bytes, false), &reaches("person:bob").1.unwrap());
+    let ops = bob.vault(b"team/ops").unwrap();
+    assert_eq!(bob.notes(ops).iter().map(|n| n.id).collect::<Vec<_>>(), vec![3]);
+    assert!(gate.notes(ops).is_empty());
+}
+
 #[test]
 #[unconfined]
 #[partial]

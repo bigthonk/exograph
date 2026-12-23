@@ -59,7 +59,11 @@ module, no axiom.
      exists, and `admits read` of its id string is true); `vault`'s row has the name
      asked for, and `vault_of`'s is the note's own vault;
    - `notes`, `note_at`: every `VNote` is a note of the vault asked about (`NoteOf`),
-     which is `Visible`, and `note_at`'s has the path asked for; `target`, `incoming`:
+     which is `Visible`, and `note_at`'s has the path asked for. For a `Visible` vault
+     `v`, `notes` also returns exactly `notes_from v 0 (parts g).notes`. This selects
+     every position whose row has vault column `v`, once each in storage order,
+     whether or not the snapshot has the note's bytes.
+   - `target`, `incoming`:
      every `VNote` is `NoteSeen` (its row exists and its vault is `Visible`), and
      `target`'s is in the vault of the note asked about (which is `NoteSeen` too);
    - `obs`, `rels`, `links`, `obs_at`, `incoming`, `authors`, `author`, `reads`: every
@@ -334,6 +338,16 @@ spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
 - The gate holds a `Snapshot`, which holds `exo_notes_rt`'s `Index`. Each method takes
   `self.snap.index.parts()` (whose contract is `result ≡ index.parts`) and reads the
   tables there. Specs name the parts as `specs.parts g = g.snap.index.parts`.
+- `admit_at` proves both directions of the cached decision. A `Visible` vault must
+  pass, so `notes` cannot take its early return for one. At row `i`, the output so
+  far followed by `notes_from` on the remaining rows equals the selection from the
+  whole table. At the end the remaining selection is empty.
+- Omission check for #429 on x86-64 Linux with Bazel 9.3.1 and Rattle/AnTT
+  `3237c1496bb7566637d2bacf51c67d8c984d4e56`. In `Gate::notes`, change the
+  push condition to `i != 0 && p.notes[i].vault == vault.v`. From `rattle/`,
+  `bazel build //rt/crates/exo_notes_gate:exo_notes_gate_rt` accepted that change
+  under the old contract at `0daa01b4b`. It now fails at
+  `gate-impl-Gate-notes`'s `loop-i-preserved`. Restoring the condition closes the goal.
 - The views' loops are index loops (`while i < len`), so each row they return is known
   to be at an index of its table (`In`). The lookups that use the index's sorted orders
   (`incoming` through `rels_to`, `links_into`, `code_reads` and `served_to` through
@@ -389,10 +403,10 @@ spec `vis_at` / `note_vis`, and true gives `Visible` / `NoteSeen`.
 
 No goal is open. What the contracts leave unsaid:
 
-- **What a view shows of its own vault is not claimed complete.** The contracts say that
-  nothing of an unread vault leaks, and which rows are returned. They do not say that
-  `notes` lists every note of the vault, that `obs` gives every line, or that
-  `code_reads` finds every line. The differential tests compare that with the twin.
+- **Completeness.** The listing proof covers only `Gate::notes` for a single admitted
+  vault in the sealed snapshot. It makes no completeness claim for search or the
+  server as a whole. Whether `obs` gives every line and `code_reads` finds every
+  line is checked against the twin in tests.
 - **Where `bind`'s bytes come from.** `bind`'s contract keeps the index and the ids;
   that each bound slot came from a document of the same vault and path is not claimed.
   What is claimed (`Bound`) is what a reader relies on: a slot's bytes hash to its
@@ -400,9 +414,9 @@ No goal is open. What the contracts leave unsaid:
 - **Loop invariants with no content.** `served`'s, `author_by_id`'s and `collect`'s
   loops need only their measure: each returns, or pushes, a row only after checking
   every property of its contract on that row.
-- **Order.** Views give rows in storage order, and the lookups in the index's orders
-  (`code_reads` and `served_to` sort as the twin does); no contract says so. The
-  differential tests compare the order with the twin's.
+- **Order.** Apart from `notes`, the views' storage order and the lookups' index
+  order are checked against the twin in tests. `code_reads` and `served_to` sort
+  as the twin does.
 - **The index codec round trip** is no longer proved here. PR #56 proved
   `decode (encode p) ≡ Ok p` for its own copy of the codec; that copy is deleted, and
   `exo_notes_rt` lists the round trip of its codec as its open goal 2 (its differential
@@ -625,6 +639,11 @@ No goal is open. What the contracts leave unsaid:
 
 ## Differential tests
 
+`notes_returns_every_row_of_the_admitted_vault` in `src/tests.rt` checks row ids
+directly on two synthetic snapshots with no text bound. An admitted empty vault
+gives no notes. In a mixed table, Alex sees row 0 in `org` and rows 1 and 2 in
+`person/alex`. Bob sees row 3 in `team/ops`, and Alex gets nothing with Bob's handle.
+
 `src/tests.rt` builds an index with the Rust twin (`exo_write` writes the reference's
 fixture vaults, and one sparse note over the size limit; `exo_notes` loads, seals and
 encodes them), decodes it with `exo_notes_rt`, binds both snapshots to the same
@@ -839,7 +858,7 @@ equal score ordered backwards, a partial floor rounded down, the raw-text pre-ch
 run on a note with carriage returns, or on one that is not UTF-8 (the test root has one
 of each, `misc/crlf.md` and `misc/latin-lf.md`, beside `misc/latin.md`, which is both).
 
-There are 28 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
+There are 29 tests. The codec tests of PR #56 left with the codec; `exo_notes_rt` tests
 its codec against the twin's.
 
 ## Library gaps met
@@ -864,17 +883,17 @@ its codec against the twin's.
 
 | | Lines |
 |---|---|
-| Code (`src/*.rt` without tests) | 6,314 |
-| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,687 |
-| Specs (`specs/*.antt`) | 612 |
-| Proofs (`proofs/*.antt`) | 1,251 |
+| Code (`src/*.rt` without tests) | 6,319 |
+| Tests (`src/tests.rt`, `src/tests/*.rt`) | 3,717 |
+| Specs (`specs/*.antt`) | 619 |
+| Proofs (`proofs/*.antt`) | 1,261 |
 
 The proved `bazel build` of the crate took 5 to 25 s after an edit, with `exo_notes_rt`,
 `exo_access_rt` and `exo_hash_rt` in the shared disk cache; `bazel test
 //rt/crates/exo_notes_gate:exo_notes_gate_rt_test` about 20 s; `.dev` checks about 20 s.
 
 The code is past the conventions' thousand lines, in sixteen modules; `links.rt` is
-1,349, `search.rt` 1,050, `gate.rt` 1,021 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
+1,349, `search.rt` 1,050, `gate.rt` 1,026 and `lines.rt` 894. If it grows, the clean split is a crate for `snapshot.rt` and `gate.rt` (the
 views) and one for the rest: `lookups.rt`, `words.rt` and the query modules (`read.rt`, `links.rt` and `search.rt` among them). That split needs the gate's `pub(crate)` items that `lookups.rt` uses made
 public to it: the fields `snap` and `read`, `VNote`'s `id`, and `note`, `row`, `obs_at`,
 `write`, `admit_v`, `admit_note`, `admits`, `copy_bytes`, `put_bytes` and the `READ_*` kinds,
