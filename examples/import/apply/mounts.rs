@@ -2,16 +2,20 @@
 //! gives a directory or a file a second path that no look at the files reveals. Two rules
 //! keep them apart, and Linux can answer for both:
 //!
-//! - All that an import touches in the vault is on the mount the vault itself is on. The
-//!   kernel says which mount an open file is on, so no path is compared.
-//! - The place of the vault on its file system, and the places of the collection and of all
-//!   that is mounted in it, do not contain one another. These are compared without regard
-//!   to letter case, as [`fold`] has it: at worst two directories are held to be one.
+//! - All that an import writes to or takes for a copy is on the mount of the vault itself.
+//!   The kernel says which mount an open file is on, so no path is compared.
+//! - The vault is not to be seen in the collection through another mount, nor the other
+//!   way round. The table of mounts says where on its file system each one starts. A file
+//!   system can hold several spellings to be one name, so the names in the table are only
+//!   compared to pick the mounts to look at, and roughly, as [`rough`] has it.
 
-use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+#[cfg(target_os = "linux")]
+use std::fs;
+use std::fs::File;
+use std::path::{Component, Path, PathBuf};
 
-use super::copy::fold;
+use super::copy::{fold, is_or_holds};
 
 /// What the system knows of its mounts; the tests have others.
 pub trait Mounts {
@@ -62,8 +66,9 @@ impl Mounts for System {
     }
 }
 
-/// The path of the collection, or of a mount in it, whose place is the vault's, in it, or
-/// around it. An error when it cannot be told.
+/// The path of the collection, or of a mount in it, through which it and the vault are one
+/// place or one is in the other. An error when it cannot be told. The caller has compared
+/// the two directories themselves by [`is_or_holds`], which is enough on one mount.
 pub fn meeting(
     mounts: &dyn Mounts,
     collection: &Path,
@@ -72,11 +77,19 @@ pub fn meeting(
     let Some(table) = mounts.table()? else {
         return Ok(None);
     };
-    let ids = [mounts.id_of(collection)?, mounts.id_of(vault)?];
-    parse(&table)
-        .and_then(|table| met(&table, (collection, &ids[0]), (vault, &ids[1])))
-        .ok_or_else(|| format!("{TABLE} could not be understood"))
-        .map(|met| met.first().cloned())
+    let (ours, theirs) = (mounts.id_of(collection)?, mounts.id_of(vault)?);
+    let odd = || format!("{TABLE} could not be understood");
+    let table = parse(&table).ok_or_else(odd)?;
+    let their_place = place(&table, vault, &theirs).ok_or_else(odd)?;
+    let our_place = place(&table, collection, &ours).ok_or_else(odd)?;
+    if ours != theirs && our_place.meets(&their_place) {
+        return Ok(Some(collection.to_path_buf()));
+    }
+    let others = table.into_iter().filter(|m| m.id != ours && m.id != theirs);
+    let mut suspects = others.filter(|mount| mount.place(&[]).meets(&their_place));
+    // One that cannot be looked at, such as one that another hides, may be in it.
+    let inside = suspects.find(|mount| is_or_holds(collection, &mount.point).unwrap_or(true));
+    Ok(inside.map(|mount| mount.point))
 }
 
 /// A line of the table: `root`, a directory or file of the file system `device`, is seen
@@ -88,7 +101,47 @@ struct Mount {
     point: PathBuf,
 }
 
-/// `None` when a line has another form than it should.
+impl Mount {
+    /// The place of a path on this mount, from its names below the mount point.
+    fn place(&self, inside: &[Component<'_>]) -> Place {
+        let path = inside
+            .iter()
+            .fold(self.root.clone(), |place, part| place.join(part));
+        Place {
+            device: self.device.clone(),
+            path: rough(&path),
+        }
+    }
+}
+
+/// A path on a file system, wherever that is mounted.
+#[derive(Debug, PartialEq, Eq)]
+struct Place {
+    device: String,
+    path: String,
+}
+
+impl Place {
+    fn meets(&self, other: &Place) -> bool {
+        let holds = |outer: &str, inner: &str| {
+            let rest = inner.strip_prefix(outer.trim_end_matches('/'));
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        self.device == other.device
+            && (holds(&self.path, &other.path) || holds(&other.path, &self.path))
+    }
+}
+
+/// The same for all spellings that a file system may hold to be one name, and for more:
+/// only what is left in ASCII of the folded names. Some file systems ignore characters
+/// that cannot be seen, and none of those is in ASCII.
+fn rough(path: &Path) -> String {
+    let mut name = fold(&path.to_string_lossy());
+    name.retain(|c| c.is_ascii());
+    name
+}
+
+/// `None` when a line has another form than it should, or two mounts have one number.
 fn parse(table: &[u8]) -> Option<Vec<Mount>> {
     let lines = table.split(|b| *b == b'\n').filter(|line| !line.is_empty());
     let mounts = lines.map(|line| {
@@ -100,11 +153,11 @@ fn parse(table: &[u8]) -> Option<Vec<Mount>> {
         };
         let dash = rest.iter().position(|field| *field == b"-")?;
         let source = fields.len() - 2;
-        let empty = fields.iter().position(|field| field.is_empty());
+        let mut filled = fields.iter().enumerate().filter(|(i, _)| *i != source);
         let number = |field: &[u8]| !field.is_empty() && field.iter().all(u8::is_ascii_digit);
         let point = unescaped(point);
         let sound = rest.len() == dash + 4
-            && empty.is_none_or(|field| field == source)
+            && filled.all(|(_, field)| !field.is_empty())
             && number(id)
             && number(parent)
             && device.split(|b| *b == b':').map(number).eq([true, true])
@@ -116,56 +169,18 @@ fn parse(table: &[u8]) -> Option<Vec<Mount>> {
             point,
         })
     });
-    mounts.collect()
+    let mounts: Vec<Mount> = mounts.collect::<Option<_>>()?;
+    let ids: HashSet<&str> = mounts.iter().map(|mount| &*mount.id).collect();
+    (ids.len() == mounts.len()).then_some(mounts)
 }
 
-/// Where a path of the mount `id` is on its file system. `None` when that makes no sense.
-fn place<'a>(table: &'a [Mount], path: &Path, id: &str) -> Option<(&'a str, String)> {
-    let mut with_id = table.iter().filter(|mount| mount.id == id);
-    let (mount, None) = (with_id.next()?, with_id.next()) else {
-        return None;
-    };
+/// Where a path on the mount `id` is on its file system. `None` when that makes no sense.
+fn place(table: &[Mount], path: &Path, id: &str) -> Option<Place> {
+    let mount = table.iter().find(|mount| mount.id == id)?;
+    let parts: Vec<Component<'_>> = path.components().collect();
     // By number and not by name: the table can spell the names on the way another way.
-    let above = mount.point.components().count();
-    let inside = path.components().skip(above);
-    if path.components().count() < above {
-        return None;
-    }
-    let place = inside.fold(mount.root.clone(), |place, part| place.join(part));
-    Some((&mount.device, folded(&place)))
-}
-
-/// The collection and the mounts in it, those that meet the vault. Both directories come
-/// with the number of the mount they are on.
-fn met(table: &[Mount], collection: (&Path, &str), vault: (&Path, &str)) -> Option<Vec<PathBuf>> {
-    let theirs = place(table, vault.0, vault.1)?;
-    let ours = place(table, collection.0, collection.1)?;
-    let top = folded(collection.0);
-    // A mount that another hides is here too, which is the safe mistake.
-    let inside = table
-        .iter()
-        .filter(|mount| holds(&top, &folded(&mount.point)))
-        .map(|mount| (&mount.point, (&*mount.device, folded(&mount.root))));
-    let meets = |(device, place): &(&str, String)| {
-        *device == theirs.0 && (holds(place, &theirs.1) || holds(&theirs.1, place))
-    };
-    let own = collection.0.to_path_buf();
-    let all = [(&own, ours)].into_iter().chain(inside);
-    Some(
-        all.filter(|(_, place)| meets(place))
-            .map(|(path, _)| path.clone())
-            .collect(),
-    )
-}
-
-fn folded(path: &Path) -> String {
-    fold(&path.to_string_lossy())
-}
-
-/// Whether the path `inner` is `outer` or below it.
-fn holds(outer: &str, inner: &str) -> bool {
-    let rest = inner.strip_prefix(outer.trim_end_matches('/'));
-    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    let inside = parts.get(mount.point.components().count()..)?;
+    Some(mount.place(inside))
 }
 
 /// The table writes a space, tab, newline or backslash as `\` and three octal digits.
@@ -193,68 +208,32 @@ fn unescaped(field: &[u8]) -> PathBuf {
 mod tests {
     use super::*;
 
-    const ROOT: &str = "1 0 8:1 / / rw - ext4 /dev/sda rw\n";
-
-    /// Where `/collection` meets `/vault`, with these mounts besides `/`, when they are on
-    /// the mounts of these numbers.
-    fn meet(mounts: &str, on: [&str; 2]) -> Vec<PathBuf> {
-        let table = parse(format!("{ROOT}{mounts}").as_bytes()).unwrap();
-        let [collection, vault] = [Path::new("/collection"), Path::new("/vault")];
-        met(&table, (collection, on[0]), (vault, on[1])).unwrap()
+    fn at(path: &str) -> Place {
+        let (device, path) = path.split_once(' ').unwrap();
+        let path = rough(Path::new(path));
+        let device = device.to_string();
+        Place { device, path }
     }
 
     #[test]
-    fn directories_that_only_look_alike_do_not_meet() {
-        assert!(meet("", ["1", "1"]).is_empty());
-        for (mount, on) in [
-            // Another file system, a neighbour whose name starts alike, a mount elsewhere.
-            ("8:2 /vault /collection/x", ["1", "1"]),
-            ("8:1 /vault2 /collection/x", ["1", "1"]),
-            ("8:1 /vault /mnt", ["1", "1"]),
-            ("8:2 /collection /vault", ["1", "2"]),
-            ("8:1 /collection2 /vault", ["1", "2"]),
+    fn places_meet_when_one_holds_the_other() {
+        for (one, other, meet) in [
+            ("8:1 /a", "8:1 /a", true),
+            ("8:1 /a", "8:1 /a/b/c", true),
+            ("8:1 /", "8:1 /a", true),
+            ("8:1 /a", "8:1 /ab", false),
+            ("8:1 /a/b", "8:1 /a/c", false),
+            ("8:1 /a", "8:2 /a", false),
+            // Spellings that a file system can hold to be one.
+            ("8:1 /Vault/x", "8:1 /vAULT", true),
+            ("8:1 /va\u{200d}ult", "8:1 /vault/x", true),
+            ("8:1 /stra\u{df}e", "8:1 /STRASSE", true),
+            ("8:1 /caf\u{e9}", "8:1 /cafe\u{301}", true),
+            // It looks no closer than this, as nothing is refused for it alone.
+            ("8:1 /\u{6771}", "8:1 /\u{4eac}/x", true),
         ] {
-            let line = format!("2 1 {mount} rw - ext4 /dev/sda rw");
-            assert!(meet(&line, on).is_empty(), "{mount}");
-        }
-    }
-
-    #[test]
-    fn a_mount_of_one_in_the_other_is_found() {
-        for (mount, on, at) in [
-            // The vault is the collection, a directory of it, or one that it is in.
-            ("8:1 /collection /vault", ["1", "2"], "/collection"),
-            (
-                "8:1 /collection/.private/old /vault",
-                ["1", "2"],
-                "/collection",
-            ),
-            ("8:1 / /vault", ["1", "2"], "/collection"),
-            ("8:1 /vault /collection", ["2", "1"], "/collection"),
-            // The vault, a directory or a file of it, or one that it is in, is mounted in
-            // the collection.
-            ("8:1 /vault /collection/x", ["1", "1"], "/collection/x"),
-            (
-                "8:1 /vault/sources/n /collection/.x/y",
-                ["1", "1"],
-                "/collection/.x/y",
-            ),
-            (
-                "8:1 /vault/a.md /collection/a.md",
-                ["1", "1"],
-                "/collection/a.md",
-            ),
-            ("8:1 / /collection/x", ["1", "1"], "/collection/x"),
-            // Spelled another way.
-            (
-                "8:1 /VAULT/Sources /Collection/x",
-                ["1", "1"],
-                "/Collection/x",
-            ),
-            ("8:1 /Collection /Vault", ["1", "2"], "/collection"),
-        ] {
-            let line = format!("2 1 {mount} rw shared:1 master:2 - ext4 /dev/sda rw");
-            assert_eq!(meet(&line, on)[0], Path::new(at), "{mount}");
+            assert_eq!(at(one).meets(&at(other)), meet, "{one} {other}");
+            assert_eq!(at(other).meets(&at(one)), meet, "{other} {one}");
         }
     }
 
@@ -264,12 +243,9 @@ mod tests {
 2 1 8:2 /data\040x /mnt/a rw - tmpfs  rw";
         let table = parse(mounts).unwrap();
         let of = |path: &str, id: &str| place(&table, Path::new(path), id);
-        assert_eq!(
-            of("/mnt/A/b/c", "2"),
-            Some(("8:2", "/data x/b/c".to_string()))
-        );
-        assert_eq!(of("/mnt/a", "2"), Some(("8:2", "/data x".to_string())));
-        assert_eq!(of("/mnt", "1"), Some(("8:1", "/mnt".to_string())));
+        assert_eq!(of("/mnt/A/b/c", "2"), Some(at("8:2 /data x/b/c")));
+        assert_eq!(of("/mnt/a", "2"), Some(at("8:2 /data x")));
+        assert_eq!(of("/mnt", "1"), Some(at("8:1 /mnt")));
         // Above its own mount, or on one that is not in the table.
         assert_eq!(of("/mnt", "2"), None);
         assert_eq!(of("/mnt", "3"), None);
@@ -277,6 +253,7 @@ mod tests {
 
     #[test]
     fn a_table_that_makes_no_sense_is_not_used() {
+        const ROOT: &str = "1 0 8:1 / / rw - ext4 /dev/sda rw\n";
         let good = |line: &str| parse(format!("{ROOT}{line}").as_bytes()).is_some();
         assert!(good("2 1 0:4 net:[1] /run/n rw shared:1 - nsfs nsfs rw"));
         for line in [
@@ -284,6 +261,7 @@ mod tests {
             "2 1 8:1 /collection /vault rw",
             "2 1 8:1 /collection /vault rw - ext4 /dev/sda",
             "2 1 8:1 /collection /vault rw - ext4 /dev/sda ",
+            "2 1 8:1 /collection /vault rw - ext4  ",
             "2 1 8:1 /collection /vault rw -  /dev/sda rw",
             "2 1 8:1 /collection /vault  - ext4 /dev/sda rw",
             "2 1 8:1  /vault rw - ext4 /dev/sda rw",
@@ -293,12 +271,11 @@ mod tests {
             "2 1 8 /collection /vault rw - ext4 /dev/sda rw",
             "2 1 8:1:1 /collection /vault rw - ext4 /dev/sda rw",
             "2 1 8:1 /collection vault rw - ext4 /dev/sda rw",
+            // The number is taken.
+            "1 1 8:1 /collection /vault rw - ext4 /dev/sda rw",
         ] {
             assert!(!good(line), "{line}");
         }
-        // Two mounts of one number.
-        let table = parse(format!("{ROOT}{ROOT}").as_bytes()).unwrap();
-        assert_eq!(place(&table, Path::new("/x"), "1"), None);
     }
 
     #[test]
@@ -311,17 +288,16 @@ mod tests {
     #[test]
     fn the_mounts_of_this_machine_are_understood() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path().canonicalize().unwrap();
-        let [a, b] = ["a", "b"].map(|name| dir.join(name));
+        // `rough` leaves nothing of these names, which must not matter on one mount.
+        let [a, b] = ["\u{6771}", "\u{4eac}"].map(|name| dir.path().join(name));
         for dir in [&a, &b] {
             fs::create_dir(dir).unwrap();
         }
         assert_eq!(meeting(&System, &a, &b), Ok(None));
-        assert_eq!(meeting(&System, &dir, &b), Ok(Some(dir.clone())));
         // /proc is always a mount of its own.
         let id = |path: &Path| System.id_of(path).unwrap();
         assert_eq!(id(&a), id(&b));
         assert_ne!(id(&a), id(Path::new("/proc")));
-        assert!(System.id_of(&dir.join("gone")).is_err());
+        assert!(System.id_of(&dir.path().join("gone")).is_err());
     }
 }

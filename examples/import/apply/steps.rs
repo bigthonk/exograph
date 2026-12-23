@@ -162,28 +162,24 @@ fn directories_that_are_one_under_two_names_are_not_checked_further() {
 }
 
 /// The mounts as they are, but with something mounted at every path in the vault that ends
-/// in `at`, and a line more in the table.
-struct Mounted {
-    at: &'static str,
-    line: String,
-}
+/// in `at`.
+struct Mounted(&'static str);
 
 impl Mounts for Mounted {
     fn table(&self) -> Result<Option<Vec<u8>>, String> {
-        let real = mounts::System.table()?;
-        Ok(real.map(|table| [&table[..], self.line.as_bytes()].concat()))
+        mounts::System.table()
     }
 
     fn id_of(&self, path: &Path) -> Result<String, String> {
         let real = mounts::System.id_of(path)?;
         let path = path.to_str().unwrap();
-        let other = !self.at.is_empty() && path.contains("/vault/") && path.ends_with(self.at);
+        let other = !self.0.is_empty() && path.contains("/vault/") && path.ends_with(self.0);
         Ok(if other { real + "0000" } else { real })
     }
 }
 
 #[test]
-fn nothing_that_is_mounted_in_the_vault_is_used() {
+fn nothing_that_is_mounted_in_the_vault_is_taken_for_a_copy() {
     let desk = Desk::new();
     let plan = desk.plan();
     desk.copy(|| {}).unwrap();
@@ -198,8 +194,7 @@ fn nothing_that_is_mounted_in_the_vault_is_used() {
         ("/sources", &["field/Herons.md", "index.md", "sluice.md"]),
         ("/notebook", &["field/Herons.md", "index.md", "sluice.md"]),
     ] {
-        let line = String::new();
-        let mounted = Mounted { at, line };
+        let mounted = Mounted(at);
         let work = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
         let outcomes = work.unwrap().outcomes;
         let found: Vec<&str> = NOTES
@@ -210,33 +205,116 @@ fn nothing_that_is_mounted_in_the_vault_is_used() {
             .collect();
         assert_eq!(found, refused, "{at}");
     }
-    let line = String::new();
-    let mounted = Mounted { at: ".json", line };
-    let error = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
+    let error = copy::check_with(&Mounted(".json"), &plan, &desk.collection, &desk.vault);
     let error = error.err().unwrap();
     assert!(error.contains("something is mounted there"), "{error}");
 }
 
-#[cfg(target_os = "linux")]
+/// A table of our own: the collection is on the mount `on.0` and the vault on `on.1`.
+struct Table {
+    on: (&'static str, &'static str),
+    table: String,
+}
+
+impl Mounts for Table {
+    fn table(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.table.clone().into_bytes()))
+    }
+
+    fn id_of(&self, path: &Path) -> Result<String, String> {
+        let in_vault = path.components().any(|part| part.as_os_str() == "vault");
+        let id = if in_vault { self.on.1 } else { self.on.0 };
+        Ok(id.to_string())
+    }
+}
+
 #[test]
-fn a_vault_that_is_mounted_in_the_collection_is_not_written_to() {
+fn a_collection_and_a_vault_that_meet_through_a_mount_are_kept_apart() {
     let desk = Desk::new();
     let plan = desk.plan();
-    let table = String::from_utf8(mounts::System.table().unwrap().unwrap()).unwrap();
-    // The device and root of the mount the vault is on, as if it were mounted once more.
-    let id = mounts::System.id_of(&desk.vault).unwrap();
-    let own = table
-        .lines()
-        .find(|line| line.starts_with(&format!("{id} ")));
-    let own: Vec<&str> = own.unwrap().split(' ').collect();
-    let line = format!(
-        "999999 {id} {} {} {}/.view rw - x x rw\n",
-        own[2],
-        own[3],
-        desk.collection.display()
-    );
-    let mounted = Mounted { at: "", line };
-    let error = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
-    let error = error.err().unwrap();
-    assert!(error.contains("/.view and "), "{error}");
+    let base = desk.vault.parent().unwrap();
+    fs::create_dir(desk.collection.join(".view")).unwrap();
+    fs::create_dir(base.join("other")).unwrap();
+    let path = |path: &Path| path.to_str().unwrap().replace(' ', "\\040");
+    let (ours, theirs, base) = (path(&desk.collection), path(&desk.vault), path(base));
+    // Where on the disk 8:1 the mount 2 starts, and where it is.
+    for (on, start, at, meet) in [
+        // Something of the vault is seen in the collection, or what holds the vault.
+        (("1", "1"), theirs.clone(), format!("{ours}/.view"), true),
+        (
+            ("1", "1"),
+            format!("{theirs}/sources"),
+            format!("{ours}/.view"),
+            true,
+        ),
+        (("1", "1"), "/".into(), format!("{ours}/.view"), true),
+        (
+            ("1", "1"),
+            theirs.to_uppercase(),
+            format!("{ours}/.view"),
+            true,
+        ),
+        // The same elsewhere, or something else in the collection.
+        (("1", "1"), theirs.clone(), format!("{base}/other"), false),
+        (
+            ("1", "1"),
+            format!("{base}/other"),
+            format!("{ours}/.view"),
+            false,
+        ),
+        // It cannot be looked at.
+        (("1", "1"), theirs.clone(), format!("{base}/gone"), true),
+        // The vault is a mount of the collection or of a directory in it, or the reverse.
+        (("1", "2"), ours.clone(), theirs.clone(), true),
+        (
+            ("1", "2"),
+            format!("{ours}/.private/old"),
+            theirs.clone(),
+            true,
+        ),
+        (("2", "1"), format!("{theirs}/sources"), ours.clone(), true),
+        (("1", "2"), "/elsewhere".into(), theirs.clone(), false),
+    ] {
+        let table = format!(
+            "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:1 {start} {at} rw shared:1 - ext4 /dev/sda rw\n"
+        );
+        let mounts = Table { on, table };
+        let found = copy::check_with(&mounts, &plan, &desk.collection, &desk.vault);
+        let met = found.err().is_some_and(|error| {
+            assert!(error.contains("through a mount"), "{error}");
+            true
+        });
+        assert_eq!(met, meet, "{start} at {at}");
+    }
+}
+
+/// Mounts that cannot be told at the first look at a path that ends in this.
+struct Failing(&'static str, std::cell::Cell<bool>);
+
+impl Mounts for Failing {
+    fn table(&self) -> Result<Option<Vec<u8>>, String> {
+        mounts::System.table()
+    }
+
+    fn id_of(&self, path: &Path) -> Result<String, String> {
+        if path.ends_with(self.0) && !self.1.replace(true) {
+            return Err("no answer".to_string());
+        }
+        mounts::System.id_of(path)
+    }
+}
+
+#[test]
+fn a_history_that_could_not_be_read_is_not_taken_for_none() {
+    let desk = Desk::new();
+    desk.copy(|| {}).unwrap();
+    // Another version, where only the manifest remembers the first.
+    fs::remove_file(desk.imported("index.md")).unwrap();
+    write(&desk.collection.join("index.md"), "# Changed\n");
+    let plan = desk.plan();
+    for at in ["vault/sources", "vault/sources/notebook"] {
+        let mounts = Failing(at, std::cell::Cell::new(false));
+        let work = copy::check_with(&mounts, &plan, &desk.collection, &desk.vault);
+        assert_eq!(work.err().as_deref(), Some("no answer"), "{at}");
+    }
 }

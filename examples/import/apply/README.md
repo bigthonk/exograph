@@ -35,8 +35,9 @@ read the vault can read the copies, so choose the vault with that in mind.
   the form of the name.
 - **It writes nothing to the originals.** On Linux a mount can give a directory a second
   path. The import stops when the collection, or something mounted in it, is the vault, is
-  in it, or holds it. It also uses nothing in the vault that is on another mount than the
-  vault itself, so `sources/` cannot be a disk of its own.
+  in it, or holds it, and when that cannot be told. It also puts nothing on another mount
+  than the vault itself, and takes nothing there for a copy, so `sources/` cannot be a
+  disk of its own.
 - **It copies what was planned.** A file is compared with its checksum in the plan
   before it is accepted, and again when it is copied. A file that changed or went away since
   is refused. A file added since is not in the plan and not in the report: plan again.
@@ -119,8 +120,9 @@ and text written like a link is taken for one.
 ## Limits
 
 Linux and macOS, on a file system with hard links. The vault must exist, and neither
-directory may be named through a symbolic link. A directory that is shared under two
-identities, as over a network or with bindfs, cannot be told from two directories.
+directory may be named through a symbolic link. A file system that shows files of
+another as its own, such as a network share, bindfs or an overlay, cannot be told from a
+separate one, so do not use one that shows the vault as the collection, or the reverse.
 
 ## Tests
 

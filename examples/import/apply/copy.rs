@@ -231,7 +231,7 @@ impl<'a> Checks<'a> {
         let path = vault.join(&file.destination);
         let meta = match spot(vault, &file.destination, &mut self.listings) {
             Spot::Free => return Outcome::Copy,
-            Spot::NoWay(why) => return refused(why),
+            Spot::NoWay(why) | Spot::Unknown(why) => return refused(why),
             Spot::Directory | Spot::Other => {
                 return refused("the vault has something other than a file there");
             }
@@ -239,7 +239,11 @@ impl<'a> Checks<'a> {
         };
         // The size first, so that a huge file is not read to be refused.
         let there = if meta.len() == file.size {
-            fs::read(&path)
+            match self.listings.is_elsewhere(&path) {
+                Ok(false) => fs::read(&path).map_err(|e| e.to_string()),
+                Ok(true) => return refused(ELSEWHERE),
+                Err(why) => Err(why),
+            }
         } else {
             Ok(Vec::new())
         };
@@ -250,7 +254,6 @@ impl<'a> Checks<'a> {
             Ok(there) if meta.len() != file.size || there != bytes => refused(
                 "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
             ),
-            Ok(_) if self.listings.is_elsewhere(&path) != Ok(false) => refused(ELSEWHERE),
             Ok(_) if has_other_names(&path, &meta, &mut self.listings) => refused(
                 "the vault's file there has another name somewhere (a hard link), so an edit under that name would change it too; replace it with a copy",
             ),
@@ -280,8 +283,11 @@ impl History {
     fn read(plan: &Plan, vault: &Path, listings: &mut Listings<'_>) -> Result<History, String> {
         let mut history = History::default();
         // With something else in place of the directory every file is refused, and says so.
-        if !matches!(spot(vault, &plan.subtree, listings), Spot::Directory) {
-            return Ok(history);
+        match spot(vault, &plan.subtree, listings) {
+            Spot::Directory => {}
+            // There may be manifests that this look did not find.
+            Spot::Unknown(why) => return Err(why),
+            Spot::Free | Spot::File(_) | Spot::Other | Spot::NoWay(_) => return Ok(history),
         }
         let dir = vault.join(&plan.subtree);
         for entry in sorted_dir(&dir).map_err(|e| at(&dir, &e))? {
@@ -404,7 +410,7 @@ pub fn read_source(file: &PlannedFile, collection: &Path) -> Result<Vec<u8>, Str
 /// Whether `inner` is the directory `outer`, or in it, by the device and inode of each
 /// directory on the way.
 #[cfg(unix)]
-fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
+pub fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
     use std::os::unix::fs::MetadataExt;
     let id = |dir: &Path| {
         let meta = fs::metadata(dir).map_err(|e| at(dir, &e))?;
@@ -420,7 +426,7 @@ fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
 }
 
 #[cfg(not(unix))]
-fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
+pub fn is_or_holds(outer: &Path, inner: &Path) -> Result<bool, String> {
     Ok(inner.starts_with(outer))
 }
 
@@ -461,6 +467,8 @@ enum Spot {
     /// The path cannot be used, and why: a directory on the way is not one, or something
     /// on it is spelled another way.
     NoWay(String),
+    /// It could not be looked at, and why. Another look may find anything.
+    Unknown(String),
 }
 
 fn spot(vault: &Path, rel: &str, listings: &mut Listings<'_>) -> Spot {
@@ -469,7 +477,7 @@ fn spot(vault: &Path, rel: &str, listings: &mut Listings<'_>) -> Spot {
     while let Some(part) = parts.next() {
         match listings.other_spelling(&path, part) {
             Ok(None) => {}
-            Err(why) => return Spot::NoWay(why),
+            Err(why) => return Spot::Unknown(why),
             Ok(Some(other)) => {
                 return Spot::NoWay(format!(
                     "the vault has {other:?} where this needs {part:?}: the names differ only in letter case or Unicode form"
@@ -480,13 +488,13 @@ fn spot(vault: &Path, rel: &str, listings: &mut Listings<'_>) -> Spot {
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Spot::Free,
-            Err(e) => return Spot::NoWay(at(&path, &e)),
+            Err(e) => return Spot::Unknown(at(&path, &e)),
         };
         if meta.is_dir() {
             match listings.is_elsewhere(&path) {
                 Ok(false) => {}
                 Ok(true) => return Spot::NoWay(format!("{part:?} in the vault: {ELSEWHERE}")),
-                Err(why) => return Spot::NoWay(why),
+                Err(why) => return Spot::Unknown(why),
             }
         }
         if parts.peek().is_none() {
