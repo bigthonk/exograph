@@ -7,8 +7,8 @@ count means and how it is reported.
     measure.py census --root <dir> [--vault <id>]... [--list]
     measure.py sample --root <dir> --start <YYYY-MM-DD> --week <n> --seed <series>
                       [--n 15] [--vault <id>]... [--session-day <YYYY-MM-DD>]...
-    measure.py strip  <filled sample sheet>
-    measure.py rate   <sheet>...
+    measure.py strip  --series <series> <filled sample sheet>
+    measure.py rate   [--weeks 4] <sheet>...
 
 Python standard library only. It reads files and changes none. Run it on the host, on
 a root whose server is stopped, or on a copy. `use` with `--codes`, `census` without
@@ -40,6 +40,8 @@ LEFT_OUT = "-"                                      # for someone who asked to b
 SERIES = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 STAMP = re.compile(rf"\(by:({NAME})(?:@([0-9a-f]{{8}}))? \d{{4}}(?:-\d{{2}}(?:-\d{{2}})?)?\)")
 OBSERVATION = re.compile(r"^\s*- \[([^\]]+)\] ")
+CHECKSUM = re.compile(r"^sha256:[0-9a-f]{64}$")
+TIME = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$")
 PROVENANCE = re.compile(r"(?<!\S)#(stated|inferred|hunch)\b")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 CHECKBOXES = {" ", "x", "-"}
@@ -138,10 +140,11 @@ def read_authors(vault_dir):
                 or author_id(fields) != fields["id"]):
             rejected += 1
             continue
+        # A version 1 record does not hash a trust label, and is read as `local` (7.5).
+        trust = fields.get("identity_trust", "local") if "chain" in fields else "local"
         authors[fields["id"]] = {
             "chain": chain, "actor": chain[-1], "owners": fields.get("owners", ""),
-            "kind": fields.get("kind", "unknown"),
-            "identity_trust": fields.get("identity_trust", "local"),
+            "kind": fields.get("kind", "unknown"), "identity_trust": trust,
         }
     return authors, rejected
 
@@ -159,18 +162,22 @@ def is_write(entry):
     the type and range contract 5.2 gives it. Anything else that is no read line counts
     as damaged."""
     def text(value):
-        return isinstance(value, str)
+        return isinstance(value, str) and bool(value.strip())
 
     def whole(value):
         return isinstance(value, int) and not isinstance(value, bool)
 
+    def checksum(value):
+        return isinstance(value, str) and bool(CHECKSUM.match(value))
+
     return (isinstance(entry, dict) and text(entry.get("id")) and text(entry.get("note"))
             and text(entry.get("author")) and parse_time(entry.get("time")) is not None
             and isinstance(entry.get("lines"), list) and len(entry["lines"]) > 0
-            and all(map(text, entry["lines"]))
+            and all(text(line) and "\n" not in line for line in entry["lines"])
             and (entry.get("order") is None
                  or whole(entry["order"]) and 0 <= entry["order"] <= MAX_ORDER)
-            and all(entry.get(key) is None or text(entry[key]) for key in ("before", "after")))
+            and checksum(entry.get("after"))
+            and (entry.get("before") is None or checksum(entry["before"])))
 
 
 def is_read_line(entry):
@@ -255,10 +262,12 @@ class Vault:
 
 
 def parse_time(text):
-    """A log time (RFC 3339, UTC) as a datetime, or None."""
+    """A log time (RFC 3339, UTC, with or without a fraction of a second) as a datetime
+    to the second, or None."""
+    match = TIME.match(text) if isinstance(text, str) else None
     try:
-        return datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
-    except (TypeError, ValueError):
+        return datetime.datetime.strptime(match.group(1), "%Y-%m-%dT%H:%M:%S") if match else None
+    except ValueError:
         return None
 
 
@@ -278,7 +287,8 @@ def week_of(entry, start, weeks):
 def read_codes(path):
     """`identity,code` rows: the pilot's code for each person, and for an agent that acts
     alone (`person:mina,M01`). A code is a capital letter and two or three digits, so
-    that no name can be given as one, or `-` for someone who asked to be left out."""
+    that no name can be given as one, or `-` for someone who asked to be left out:
+    nothing of theirs is counted, and no count says how much that was."""
     codes = {}
     with open(path, encoding="utf-8", newline="") as file:
         for row in csv.reader(file):
@@ -349,21 +359,23 @@ def use(root, start, weeks, codes=None, session_days=()):
     left_out = {identity for identity, code in (codes or {}).items() if code == LEFT_OUT}
     rows, pairs = {}, {}
     skipped = dict.fromkeys(("abandoned", "damaged", "rejected_authors", "unknown_author",
-                             "outside", "session_day", "left_out"), 0)
+                             "outside", "session_day"), 0)
     for vault in vaults.values():
         skipped["abandoned"] += vault.abandoned
         skipped["damaged"] += vault.damaged
         skipped["rejected_authors"] += vault.rejected_authors
         for entry in vault.landed:
             who, week = vault.first_identity(entry), week_of(entry, start, weeks)
+            if who is not None:
+                coded(who, codes)       # everyone who ever wrote has a code, counted or not
+            if who in left_out:
+                continue                # not counted, and not counted as skipped either
             if who is None:
                 skipped["unknown_author"] += 1
             elif week is None:
                 skipped["outside"] += 1
             elif parse_time(entry["time"]).date() in session_days:
                 skipped["session_day"] += 1
-            elif who in left_out:
-                skipped["left_out"] += 1
             else:
                 row = rows.setdefault((who, week), {"days": set(), "writes": 0,
                                                     "shared_writes": 0, "colleague_notes": 0})
@@ -371,7 +383,9 @@ def use(root, start, weeks, codes=None, session_days=()):
                 row["writes"] += 1
                 row["shared_writes"] += is_shared(vault.id)
                 others = colleagues_served(entry, vault, vaults, reads) - left_out
-                row["colleague_notes"] += bool(others)
+                # A colleague is a person: a note only an agent acting alone wrote in
+                # is no colleague's, though the host's list of pairs names it.
+                row["colleague_notes"] += any(other.startswith("person:") for other in others)
                 for other in others:
                     pairs[(week, who, other)] = pairs.get((week, who, other), 0) + 1
     listed = {who for who, _ in rows} | (set(codes or ()) - left_out)
@@ -387,7 +401,8 @@ def use(root, start, weeks, codes=None, session_days=()):
                         "colleague_notes": row["colleague_notes"]})
     # Pairs of people, from week 2 on: week 1 holds the kick-off, when everyone was asked.
     first = 2 if weeks > 1 else 1
-    people = {who for who in listed if who.startswith("person:")}
+    seen = listed | {who for (_, reader, author) in pairs for who in (reader, author)}
+    people = {who for who in seen if who.startswith("person:")}
     distinct = {(reader, author) for (week, reader, author) in pairs
                 if week >= first and reader in people and author in people}
     result = {
@@ -429,6 +444,12 @@ def body_lines(lines):
             fence = None
 
 
+def is_observation(line):
+    """An observation line (contract 4.2): `- [category] ...`, a checkbox apart."""
+    match = OBSERVATION.match(line)
+    return bool(match) and match.group(1) not in CHECKBOXES
+
+
 def observations(vault_dir):
     """Every observation line of the vault's derived notes: (note, line)."""
     found = []
@@ -441,16 +462,16 @@ def observations(vault_dir):
                 continue
             note = name if relative == "." else "/".join(relative.split(os.sep) + [name])
             data = note_bytes(vault_dir, note) or b""
-            for line in body_lines(data.decode("utf-8", "replace").split("\n")):
-                match = OBSERVATION.match(line)
-                if match and match.group(1) not in CHECKBOXES:
-                    found.append((note, line))
+            found += [(note, line)
+                      for line in body_lines(data.decode("utf-8", "replace").split("\n"))
+                      if is_observation(line)]
     return found
 
 
 def defects_of(vault, note, line, logged):
     """What the files show to be wrong with the line's attribution, by name. `logged`
-    maps (note, line) to the author ids of the landed log entries that hold the line."""
+    is the author id of a landed log entry that holds this occurrence of the line, or
+    None when no entry is left for it."""
     found = []
     stamps = STAMP.findall(line)
     name, ident = stamps[-1] if stamps else ("", "")
@@ -466,9 +487,9 @@ def defects_of(vault, note, line, logged):
             found.append("stamp_mismatch")
         if author["identity_trust"] != "credential":
             found.append("local_identity")
-    if (note, line) not in logged:
+    if logged is None:
         found.append("unlogged")
-    elif ident and ident not in logged[(note, line)]:
+    elif ident and ident != logged:
         found.append("log_mismatch")
     if not PROVENANCE.search(line):
         found.append("no_provenance")
@@ -484,12 +505,19 @@ def census(root, wanted=None, listed=False):
     for ident in chosen(root, wanted):
         vault = Vault(root, ident)
         counts["rejected_authors"] += vault.rejected_authors
+        # Each landed entry answers for one occurrence of each of its lines: a line
+        # copied by hand, stamp and all, has no entry left for its second occurrence.
         logged = {}
         for entry in vault.landed:
             for text in entry["lines"]:
-                logged.setdefault((entry["note"], text), set()).add(entry["author"])
+                logged.setdefault((entry["note"], text), []).append(entry["author"])
         for note, line in observations(vault.dir):
-            found = defects_of(vault, note, line, logged)
+            entries = logged.get((note, line), [])
+            stamped = (STAMP.findall(line) or [("", "")])[-1][1]
+            took = stamped if stamped in entries else (entries[0] if entries else None)
+            if took is not None:
+                entries.remove(took)
+            found = defects_of(vault, note, line, took)
             counts["lines"] += 1
             counts["clean"] += not found
             for defect in found:
@@ -519,7 +547,7 @@ def sample(root, start, week, seed, count, wanted=None, session_days=()):
                 continue
             author = vault.authors.get(entry["author"])
             for line in entry["lines"]:
-                if OBSERVATION.match(line):
+                if is_observation(line):
                     universe.append((ident, entry, author, line))
     universe.sort(key=lambda item: (item[0], item[1]["id"], item[3]))
     drawn = random.Random(f"{seed}/{week}").sample(universe, min(count, len(universe)))
@@ -582,21 +610,27 @@ def read_sheet(path):
     return rows
 
 
-def strip(path):
+def strip(path, series):
     """The supervisor's sheet from the team's filled one: the codes, and of each line only
-    what kind of vault and author it had. No name, path, id, text or free-text note."""
+    what kind of vault and author it had. No name, path, id, text or free-text note. The
+    series is given by the caller, and every row must carry it: a cell of that column
+    is free text like any other, and is not what goes out."""
+    if not SERIES.match(series):
+        raise Problem("the series is lowercase letters, digits and -")
     rows = []
     for row in read_sheet(path):
         missing = [column for column in TEAM_SHEET if row.get(column) is None]
         if missing:
             raise Problem(f"{path} is not a team sheet: it has no column {missing[0]}")
         where = f"{path}, row {row['row']}"
+        if row["series"] != series:
+            raise Problem(f"{where}: the series is not {series}")
         chain = [part for part in row["chain"].split(" > ") if part]
         kind, actor = row["vault"].split("/")[0], row["actor"].split(":")[0]
         if kind not in VAULT_KINDS or actor not in ("person", "agent", ""):
             raise Problem(f"{where}: the vault or the actor is not one the script wrote")
         rows.append({
-            "series": row["series"], "week": row["week"], "week_lines": row["week_lines"],
+            "series": series, "week": row["week"], "week_lines": row["week_lines"],
             "row": row["row"], "vault_kind": kind, "actor_kind": actor,
             "chain_length": len(chain), "identity_trust": row["identity_trust"],
             "provenance": row["provenance"], "judged_by": row["judged_by"],
@@ -627,12 +661,13 @@ def interval(errors, judged, level=0.95):
     return [round(lower, 4), round(upper, 4)]
 
 
-def rate(paths):
+def rate(paths, expected_weeks=4):
     """Errors of lines judged, week by week, for the sheets of one series. Each week's
     draw is a random sample of that week's lines, so each week has an interval of its
-    own; a week whose every line was drawn is `whole`, and its count is then exact for
-    the lines judged. Weeks differ in how many lines they had: the rate over the whole
-    pilot weighs each week by its lines, and has no interval here."""
+    own, under a binomial model and for the lines that were judged; a week whose every
+    line was drawn is `whole`. Weeks differ in how many lines they had: the rate over
+    the pilot weighs each week by its lines, covers only the weeks with a line judged
+    (`weighted_covers` says how many lines of how many), and has no interval here."""
     rows = [row for path in paths for row in read_sheet(path)]
     if len({row["series"] for row in rows}) > 1:
         raise Problem("the sheets are of more than one series: counts of two are never added")
@@ -669,7 +704,13 @@ def rate(paths):
         "weeks": by_week,
         "weighted_rate": round(sum(week["week_lines"] * week["errors"] / week["judged"]
                                    for week in weighed) / lines, 4) if lines else None,
+        "weighted_covers": {"lines": lines,
+                            "of_lines": sum(week["week_lines"] for week in by_week)},
         "weeks_with_nothing_judged": [week["week"] for week in by_week if not week["judged"]],
+        # No row for a week: nothing was written in it, or its sheet was not given. The
+        # host's `sample` said which, on standard error, when it drew.
+        "weeks_without_rows": [week for week in range(1, expected_weeks + 1)
+                               if week not in weeks],
         "cannot_tell": counts["cannot_tell"], "not_judged": blank,
         "codes": counts, "causes": causes,
     }
@@ -693,7 +734,9 @@ def main(argv=None):
     commands.choices["sample"].add_argument("--seed", required=True)
     commands.choices["sample"].add_argument("--n", type=int, default=15)
     commands.add_parser("strip").add_argument("sheet")
+    commands.choices["strip"].add_argument("--series", required=True)
     commands.add_parser("rate").add_argument("sheets", nargs="+")
+    commands.choices["rate"].add_argument("--weeks", type=int, default=4)
     args = parser.parse_args(argv)
     try:
         codes = read_codes(args.codes) if getattr(args, "codes", None) else None
@@ -715,10 +758,10 @@ def main(argv=None):
                   "days left out", file=sys.stderr)
             return 0
         elif args.command == "strip":
-            write_sheet(strip(args.sheet), SHEET, sys.stdout)
+            write_sheet(strip(args.sheet, args.series), SHEET, sys.stdout)
             return 0
         else:
-            result = rate(args.sheets)
+            result = rate(args.sheets, args.weeks)
     except Problem as problem:
         print(f"measure.py: {problem}", file=sys.stderr)
         return 2

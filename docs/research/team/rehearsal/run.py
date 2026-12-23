@@ -6,7 +6,8 @@
 It plays the four parts of the pilot (membership, handoff, departure, recovery) against
 a real hosted server on a loopback address, in a temporary root, and then holds the
 pilot's counting script (../measure.py) against what it knows it wrote. Python standard
-library, git and an Exograph binary; no network, no model, no key.
+library, git and an Exograph binary; no network beyond the loopback address, no model,
+no key.
 
 **A run of this is a rehearsal, never a result.** No person takes part. It shows that
 the steps of the kit can be carried out and what the server does at each; it says
@@ -53,14 +54,15 @@ def expect(got, want, what):
 
 
 def eventually(probe, what, seconds=60):
-    """Wait for something the server does in the background: indexing, or a commit."""
+    """Wait for something the server does in the background: indexing, or a commit. What
+    a probe finds counts only if the probe came back within the limit."""
     deadline = time.monotonic() + seconds
     while True:
         got = probe()
-        if got:
-            return got
         if time.monotonic() > deadline:
             raise Failed(f"{what}: not within {seconds} s")
+        if got:
+            return got
         time.sleep(0.2)
 
 
@@ -130,33 +132,32 @@ class Server:
 
     def __init__(self, host, command=None, patience=60):
         self.said = []
+        self.address = None
         self.proc = subprocess.Popen(
             command or [host.binary, "serve", "--root", host.root, "--http", "127.0.0.1:0"],
             stderr=subprocess.PIPE, encoding="utf-8", errors="replace")
-        # A server that never names its address is killed, which ends the loop below. One
-        # that closes its standard error and stays is killed after the loop. Either way
-        # no process is left behind, and none is waited for without a limit.
-        timer = threading.Timer(patience, self.proc.kill)
-        timer.start()
-        self.address = None
+        # Standard error is read on a thread of its own, from the first line on, so that
+        # the server never waits on a full pipe and this never waits on a silent one: not
+        # on a server that says nothing, nor on one whose pipe a child of it holds open.
+        named = threading.Event()
+        self.reader = threading.Thread(target=self._read, args=(named,), daemon=True)
+        self.reader.start()
+        if not named.wait(patience) or self.address is None:
+            self.proc.kill()
+            self.proc.wait(timeout=30)
+            self._close(patience=2)
+            raise Failed("the server named no address: " + "".join(self.said)[-800:])
+
+    def _read(self, named):
         try:
             for line in self.proc.stderr:
                 self.said.append(line)
-                if " over HTTP at http://" in line:
+                if self.address is None and " over HTTP at http://" in line:
                     self.address = line.split(" over HTTP at http://")[1].split("/")[0]
-                    break
-        finally:
-            timer.cancel()
-            if self.address is None:
-                self.proc.kill()
-                self.proc.wait(timeout=30)
-                self.proc.stderr.close()
-        if self.address is None:
-            raise Failed("the server named no address: " + "".join(self.said)[-800:])
-        # Keep reading, so that the server never waits on a full pipe.
-        self.reader = threading.Thread(target=lambda: self.said.extend(self.proc.stderr),
-                                       daemon=True)
-        self.reader.start()
+                    named.set()
+        except ValueError:      # the pipe was closed under the read
+            pass
+        named.set()             # the end of the output, address or not
 
     def stop(self):
         """SIGTERM: the graceful stop of contract 7.4. Returns the exit status."""
@@ -171,9 +172,12 @@ class Server:
         self.proc.wait(timeout=30)
         self._close()
 
-    def _close(self):
-        self.reader.join(timeout=10)
-        self.proc.stderr.close()
+    def _close(self, patience=10):
+        """Close the pipe once its reader is done. A reader still held by a pipe that
+        something else keeps open is left to end with it: closing under it would wait."""
+        self.reader.join(timeout=patience)
+        if not self.reader.is_alive():
+            self.proc.stderr.close()
 
 
 class Refused(Exception):
@@ -334,12 +338,15 @@ def restore(backup, destination):
                             symlinks=True)
 
 
-def holds(folder, needles):
-    """Which of the byte strings occur in any file under the folder, `.git` included. A
-    file that a running server takes away while this reads is passed over."""
+def holds(folder, needles, named=""):
+    """Which of the byte strings occur in any file under the folder, `.git` included, or
+    only in the files whose names start with `named`. A file that a running server
+    takes away while this reads is passed over."""
     found = set()
     for parent, _, files in os.walk(folder):
         for name in files:
+            if not name.startswith(named):
+                continue
             try:
                 with open(os.path.join(parent, name), "rb") as file:
                     data = file.read()
@@ -364,7 +371,7 @@ class Rehearsal:
         self.log = []           # (stage, what was checked), in order
         self.stage = None
         self.seen = {}          # things one stage keeps for a later one
-        self.removals = []      # the host's record of what left the root, kept outside it
+        self.record = os.path.join(work, "removals.txt")   # the host's, outside the root
         self.timings = {}       # what the run timed, for the report: never a field result
 
     def checked(self, what):
@@ -374,13 +381,22 @@ class Rehearsal:
         self.servers.append(Server(host))
         return self.servers[-1]
 
+    def removed(self, vault):
+        """The host writes down that a vault left the root."""
+        with open(self.record, "a", encoding="utf-8") as file:
+            file.write(vault + "\n")
+
     def reconcile(self, host):
-        """After a restore, before a server starts: what the host's record says left the
-        root since the backup was made leaves it again."""
-        for vault in self.removals:
-            folder = os.path.join(host.root, "vaults", *vault.split("/"))
-            if os.path.isdir(folder):
-                shutil.rmtree(folder)
+        """After a restore, before a server starts: every removal the host's record holds
+        is done again, whatever the age of the backup. One the backup already reflects
+        changes nothing."""
+        if not os.path.isfile(self.record):
+            return
+        with open(self.record, encoding="utf-8") as file:
+            for vault in file.read().split():
+                folder = os.path.join(host.root, "vaults", *vault.split("/"))
+                if os.path.isdir(folder):
+                    shutil.rmtree(folder)
 
     def close(self):
         """Stop whatever a failed step left running."""
@@ -402,12 +418,17 @@ class Rehearsal:
             args["expected_checksum"] = self.checksums[key]
         else:
             args["title"] = title or note
+        before = datetime.datetime.now(datetime.timezone.utc).date()
         answer = client.call("note_append", args)
         if not isinstance(answer, dict):
             raise Failed(f"the write of {text!r} was refused: {answer}")
         self.checksums[key] = answer["checksum"]
+        after = datetime.datetime.now(datetime.timezone.utc).date()
         self.writes.append({"vault": answer["vault"], "id": answer["write_id"],
-                            "line_id": answer["written"][0]["line_id"], "really": really})
+                            "line_id": answer["written"][0]["line_id"], "really": really,
+                            "for": answer["author"]["chain"][0],
+                            # The UTC day of the write, or None when midnight passed in it.
+                            "day": before if before == after else None})
         return answer
 
     def lines_of(self, reader, vault, note, count=None):
@@ -443,8 +464,11 @@ class Rehearsal:
                 for name in os.listdir(folder)}, {0o600}, "modes of the credential files")
         tokens = [key["token"] for key in self.keys.values()]
         expect(holds(host.root, tokens), set(), "tokens kept in the root")
-        expect("token" in host.run("credential", "list", "--root", host.root).stdout, False,
-               "a token in `credential list`")
+        listed = host.run("credential", "list", "--root", host.root).stdout
+        expect((sorted(key["id"] for key in self.keys.values()),
+                [token for token in tokens if token in listed], "token" in listed),
+               (sorted(item["id"] for item in json.loads(listed)), [], False),
+               "the credentials `credential list` shows, and any token in it")
         self.checked("credential files are private, and the root keeps no token")
 
         self.server = self.serve(host)
@@ -520,13 +544,15 @@ class Rehearsal:
         words = "where is the harbour wifi password"
         ivo.call("search", {"query": words})
         index = os.path.join(host.root, "index")
-        eventually(lambda: holds(index, [words]), "the words of a search under index/")
+        eventually(lambda: holds(index, [words], named="events-v1"),
+                   "the words of a search in the record of calls under index/")
         expect(holds(os.path.join(host.root, "vaults"), [words]), set(),
                "the words of a search in any vault")
-        expect(holds(index, [NINTH]), set(), "the text of a note in the record of calls")
+        expect(holds(index, [NINTH], named="events-v1"), set(),
+               "the text of a note in the record of calls")
         self.checked("a search that wrote nothing is in no vault and no write log, but its "
-                     "words are in the server's record of recent calls under `index/`, "
-                     "which the host can read")
+                     "words are in the server's record of recent calls (`index/events-v1*`), "
+                     "which the host can read; the text of the note it was served is not")
 
         # Priya is not a member yet: there is nothing to issue a credential for.
         expect(host.issue("person:priya", check=False), None,
@@ -721,7 +747,7 @@ class Rehearsal:
         export = os.path.join(self.work, "export-mina")
         os.mkdir(export, 0o700)
         shutil.move(os.path.join(vaults, "person", "mina"), export)
-        self.removals.append("person/mina")       # the host writes it down, outside the root
+        self.removed("person/mina")
         host.sync()
         expect(self.answers(host), told, "what the others are told once her vault is gone")
         self.seen["told at the stop"] = told
@@ -774,12 +800,34 @@ class Rehearsal:
         expect(tree(restored.root, skip=("index", ".lock")), files,
                "the files of the restored root once it is indexed")
         expect(self.answers(restored), told, "what each caller is told from the restored root")
-        self.timings["recovery_seconds"] = round(time.monotonic() - lost, 1)
-        self.timings["backup_age_seconds"] = round(lost - backed_up, 1)
         self.checked("restored into an empty destination and indexed again, the root has the "
                      "same files, modes and git history, and gives each caller the same "
-                     "answers: text, authors, write ids, and refusals. The time it took and "
-                     "the age of the backup are in the report")
+                     "answers: text, authors, write ids, and refusals")
+
+        # Credentials are not in the backup: the old tokens are dead, and new ones are issued.
+        restored.configure(self.people, self.agents, commit_seconds=1)
+        server = self.serve(restored)
+        expect(refusal(lambda: Client(server, self.keys["tomas"])), 401,
+               "a token of the lost host, on the restored one")
+        priya = Client(server, restored.issue("person:priya", "agent:priya-assistant"))
+        expect(self.lines_of(priya, TEAM, FREEZE)[-1]["write_id"], last["write_id"],
+               "the last write, read by a member with a new credential")
+        # From the loss to a member reading her team's last line from the restored server.
+        self.timings["recovery_seconds"] = round(time.monotonic() - lost, 1)
+        self.timings["backup_age_seconds"] = round(lost - backed_up, 1)
+        restored_team = os.path.join(restored.root, "vaults", "team", "harbour")
+        eventually(lambda: last["write_id"] in committed_writes(restored_team),
+                   "the restored server commits the write the kill left pending", COMMIT_WITHIN)
+        expect(server.stop(), 0, "the exit status of the restored server")
+        hosted_commits(restored_team, "the restored vault")
+        expect(sorted(committed_writes(restored_team)),
+               sorted(write["id"] for write in self.writes if write["vault"] == TEAM),
+               "the writes the restored vault's commits name")
+        self.checked("the old tokens are refused, a member with a new credential reads the "
+                     "last write, and the restored server commits it with its trailer. The "
+                     "time from the loss to that read, and the age of the backup, are in "
+                     "the report")
+        self.host = restored
 
         # An older backup brings back what left the host since: the removal is done again.
         older = Host(host.binary, os.path.join(self.work, "restored-early"))
@@ -795,28 +843,8 @@ class Rehearsal:
         expect(holds(older.root, ["Ask Tomas about the staging freeze"]), set(),
                "a line of her private vault anywhere in the reconciled root")
         self.checked("a restore of a backup made before her vault was removed has the vault "
-                     "again; removing it again from the host's record, before any server "
-                     "starts, leaves none of it and changes nobody else's answers")
-
-        # Credentials are not in the backup: the old tokens are dead, and new ones are issued.
-        restored.configure(self.people, self.agents, commit_seconds=1)
-        server = self.serve(restored)
-        expect(refusal(lambda: Client(server, self.keys["tomas"])), 401,
-               "a token of the lost host, on the restored one")
-        priya = Client(server, restored.issue("person:priya", "agent:priya-assistant"))
-        expect(self.lines_of(priya, TEAM, FREEZE)[-1]["write_id"], last["write_id"],
-               "the last write, read by a member with a new credential")
-        restored_team = os.path.join(restored.root, "vaults", "team", "harbour")
-        eventually(lambda: last["write_id"] in committed_writes(restored_team),
-                   "the restored server commits the write the kill left pending", COMMIT_WITHIN)
-        expect(server.stop(), 0, "the exit status of the restored server")
-        hosted_commits(restored_team, "the restored vault")
-        expect(sorted(committed_writes(restored_team)),
-               sorted(write["id"] for write in self.writes if write["vault"] == TEAM),
-               "the writes the restored vault's commits name")
-        self.checked("the old tokens are refused, members get new credentials, and the "
-                     "restored server commits the pending write with its trailer")
-        self.host = restored
+                     "again; doing every removal of the host's record again, before any "
+                     "server starts, leaves none of it and changes nobody else's answers")
 
     # ---- the measures ----
 
@@ -827,9 +855,15 @@ class Rehearsal:
             "who": who, "week": 1, "writes": writes, "shared_writes": shared,
             "colleague_notes": notes}
 
-        def counts(result):
+        def counts(result, removed=()):
             for found in result["rows"]:
-                expect(found.pop("write_days") in (1, 2), True, "days with a write")
+                # The days the script itself saw a write made for this person. A write
+                # made across midnight has no known day, and then one more may count.
+                days = [write["day"] for write in self.writes
+                        if write["for"] == found["who"] and write["vault"] not in removed]
+                known = len({day for day in days if day})
+                expect(found.pop("write_days") in range(known or 1, known + 1 + days.count(None)),
+                       True, f"the days with a write for {found['who']}")
             expect((result["skipped"]["rejected_authors"], result["skipped"]["damaged"],
                     result["skipped"]["unknown_author"]), (0, 0, 0),
                    "author records or log lines the script could not take")
@@ -846,7 +880,7 @@ class Rehearsal:
                ([row("person:mina", 3, 2, 0), row("person:priya", 5, 4, 3),
                  row("person:tomas", 1, 1, 1)], pairs),
                "the counts of use before the stop")
-        expect(counts(measure.use(root, self.start, 1)),
+        expect(counts(measure.use(root, self.start, 1), removed=("person/mina",)),
                ([row("person:mina", 2, 2, 0), row("person:priya", 5, 4, 3),
                  row("person:tomas", 2, 2, 1)], pairs),
                "the counts of use on the restored root")
@@ -861,9 +895,12 @@ class Rehearsal:
         sent = json.dumps(measure.use(root, self.start, 1, codes))
         expect([word for word in ("mina", "tomas", "priya", "ivo", "harbour", "pairs\"")
                 if word in sent], [], "names, or who read whom, in the supervisor's counts")
-        # Mina's first count stands: the one taken before her private vault was removed.
-        expect(measure.use(root, self.start, 1, dict(codes, **{"person:mina": "-"}))
-               ["skipped"]["left_out"], 2, "the writes of someone who asked to be left out")
+        # Someone who had their counts deleted: no row, no pair, and no number left over.
+        without = measure.use(root, self.start, 1, dict(codes, **{"person:mina": "-"}))
+        expect(([found["who"] for found in without["rows"]], without["pair_counts"]["distinct"],
+                sorted(without["skipped"])),
+               (["A01", "M02", "M03", "M04"], 1, sorted(asked["skipped"])),
+               "the counts once someone asked to be left out")
         self.checked("the counting script gives the numbers the rehearsal wrote, on the "
                      "restored root too, where a write of the private vault that was "
                      "removed is gone; the borrowed token counts for the wrong person")
@@ -884,7 +921,7 @@ class Rehearsal:
         with open(sheet, "w", encoding="utf-8", newline="") as file:
             measure.write_sheet(rows, measure.TEAM_SHEET, file)
         with open(stripped, "w", encoding="utf-8", newline="") as file:
-            measure.write_sheet(measure.strip(sheet), measure.SHEET, file)
+            measure.write_sheet(measure.strip(sheet, "rehearsal"), measure.SHEET, file)
         with open(stripped, encoding="utf-8") as file:
             sent = file.read()
         expect([word for word in ("mina", "tomas", "priya", "harbour", "Juniper", "decisions")

@@ -30,8 +30,8 @@ of these. [`CHECKLIST.md`](CHECKLIST.md) has the same list with what to check.
 - [ ] How members reach it: a loopback address through SSH, or a proxy with TLS on the server's own machine. Never a public address without one
 - [ ] The Exograph build, and that hosted mode, a preview, may be used by people for the first time
 - [ ] The consent form with its blanks filled in, and whether sessions are recorded
-- [ ] What the team may put in the memory: its own work, or invented content only
-- [ ] How teammates share: an explicit write to the team's vault, which is all there is today, or what the sharing decision of #421 says once it is made
+- [ ] What the team may put in the memory: its own work, or invented content only. With invented content only, the exercises and the attribution checks can be run and **the pilot's question cannot be answered**: repeat use is use for one's own work ([`MEASURES.md`](MEASURES.md#the-four-counts-that-are-reported))
+- [ ] How teammates share: an explicit write to the team's vault or the organisation's, which is all there is today, or what the sharing decision of #421 says once it is made
 - [ ] Where the filled sheets are kept, who can open them, and when they are deleted
 - [ ] What may be published afterwards
 - [ ] Payment, or none
@@ -56,7 +56,7 @@ Three roles, held by different people where the team's size allows:
 | Role | Does | Sees |
 |---|---|---|
 | Supervisor | Runs the sessions and the weekly questions, keeps the sheets | Counts, codes, and what members show. Never the server, a vault or a token |
-| Host | A member of the team, or its administrator. Runs the server, issues and revokes credentials, makes backups, keeps the record of removals, runs `measure.py` | Everything on the machine: every vault is a folder of text files there, private ones too, and for a day the words each assistant searched for |
+| Host | A member of the team, or its administrator. Runs the server, issues and revokes credentials, makes backups, keeps the record of removals, runs `measure.py` | Everything on the machine: every vault is a folder of text files there, private ones too, and the words each assistant recently searched for |
 | Member | Uses Exograph in their own work, and judges their own lines in the weekly sample | Their own vault, the team's, the organisation's, and those of the agents they own |
 
 ## What happens
@@ -103,8 +103,9 @@ A result belongs to one team, one Exograph build and one config of people. They 
   with the hosted differences listed in the checklist. A date of "last verified recovery"
   is written down only when a drill measured one.
 - **#421** is designing a preview of what will be shared, and asks for a sharing-policy
-  decision. This pilot adds no way of sharing. Members share by writing to the team's
-  vault and by nothing else, and the consent form says what that means.
+  decision. This pilot adds no way of sharing. Members share by naming the team's vault
+  or the organisation's in a write, and by nothing else, and the consent form says what
+  that means.
 - [`eval/team_turnover/`](../../../eval/team_turnover/README.md) checks who reaches what
   across a change of membership, for seven agents, in local mode. The rehearsal here does
   not repeat it: it adds the hosted server, credentials, and the backup.
@@ -123,8 +124,9 @@ stopped this one. It cannot say how many teams would.
 - The exercises teach the product. A member who replaced a date in week 2 knows how to
   do it in week 6; someone who installs Exograph alone does not.
 - The sample of lines can bound how often attribution is wrong, not find rare errors:
-  no error in the 15 judged lines of a week still fits a true rate of up to 22% for that
-  week (95% interval), and the four weeks together give an estimate with no interval.
-- Reading is in no vault, and the pilot does not use the server's one-day record of
+  no error in 15 judged lines of a week still fits a rate of up to 22% among that week's
+  lines (95% interval), it says nothing of the lines nobody could judge, and the four
+  weeks together give an estimate with no interval.
+- Reading is in no vault, and the pilot does not use the server's record of recent
   calls. A member who only ever reads is seen through what they say or show, and through
   nothing else.

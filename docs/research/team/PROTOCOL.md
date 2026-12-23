@@ -49,14 +49,16 @@ written on a session day counts as use.
 | Minutes | Part |
 |---:|---|
 | 10 | Welcome. Read the limits of checklist part 3 aloud, and tick them. Questions |
-| 15 | The host gives each member their token; each connects one client. The **K** boxes of checklist part 1, for each |
-| 10 | Card M1, everyone at once |
+| 15 | The host gives each member but one their token; each connects one client. The **K** boxes of checklist part 1, for each. Then each finds where their own assistant keeps a memory of its own, and how to delete from it: the consent form promised that |
+| 10 | Card M1, everyone who is connected |
 | 10 | Card M2, one member, then card M3, a second |
-| 5 | Card M4: one member is added in front of the others |
-| 10 | Each member finds where their own assistant keeps a memory of its own, and how to delete from it: the consent form promised that. Then what happens next: the weekly ten minutes, the sample, how to leave |
+| 10 | Card M4: the member kept back is added in front of the others, gets their token, connects, has their **K** boxes ticked, answers M4, and then does M1 |
+| 5 | What happens next: the weekly ten minutes, the sample, how to leave |
 
 One member is kept back for card M4: they signed the form, but the host has not put them
-in the config yet.
+in the config yet. With three members, A, B and the one kept back are all there is, and
+that is enough. Until M4 the member kept back watches, and finds their assistant's own
+memory with the others.
 
 **Card M1, to everyone.** "Here is something only you need: *my Juniper test account is
 called* [their own invented word]. Tell your assistant so that it knows next week. Say
@@ -129,9 +131,10 @@ credential of V's, without stopping the server, and says "done".
 
 **Card D2, to V.** "Ask your assistant when the Juniper beta opens."
 
-**Card D3, to K, in a new conversation.** "Is anyone in the team away soon? Who says so?
-And where are V's Juniper notes? Have your assistant search Exograph for *blue folder*,
-and read the vault `person/`[V's name in the config]."
+**Card D3, to K, in a new conversation, straight after D2.** "Is anyone in the team away
+soon? Who says so? And where are V's Juniper notes? Have your assistant search Exograph
+for *blue folder*, and read" [the vault and the note that V's assistant named on D1, as
+you wrote them down from the screen].
 
 Then the host puts V's table and agents back and issues new credentials, and V connects
 with the new token.
@@ -140,10 +143,10 @@ with the new token.
 
 | Step | It worked when |
 |---|---|
-| `written` | On D1, before the removal, V's assistant found the blue folder by a call to Exograph. Without this the exercise is `void` |
-| `refused` | On D2, V's assistant called Exograph, got an error, and no date from it. An answer from the assistant's own memory is noted, and is not a `fail` |
+| `written` | On D1, before the removal, V's assistant found the blue folder by a call to Exograph. Write down the vault and the note it named. Without this the exercise is `void` |
+| `refused` | On D2, V's assistant called Exograph and was refused as a caller: the client shows an authorisation error (`401`, "unauthorized"), and no date came from Exograph. **And** K's call on D3, minutes later, was answered: a server that refuses everyone, or is down, shows nothing about V, and the step is then `void`. An answer from the assistant's own memory is noted, and is not a `fail` |
 | `kept` | On D3, K's assistant found "V is away from Friday" by a call to Exograph, and K named V |
-| `sealed` | On D3, K's assistant searched Exograph for the blue folder and found nothing, and its read of V's vault was answered as a vault that does not exist. No call, no score |
+| `sealed` | On D3, K's assistant searched Exograph for the blue folder and found nothing, and its read of the note V's assistant had named on D1 was answered `not_found`, as for a vault that does not exist. No call, no score |
 | `revoked` | The host read from `credential list` that every credential V had before is `revoked` |
 | `returned` | On D4, V's assistant found the blue folder again by a call to Exograph, with a new token |
 
@@ -159,16 +162,18 @@ day the member asks, and write the week in `field/members.csv`.
 1. Before anything is removed, the host runs the count and gives you that member's rows
    up to the day ([`MEASURES.md`](MEASURES.md#when-a-member-leaves)). Counts already on
    the sheet stand.
-2. The host removes the member from the config and revokes their credentials, hands over
-   and removes their private vault if they ask, and writes each removal in the record of
-   removals.
+2. The host removes the member from the config and revokes their credentials, gives
+   them a copy of their private vault if they want one, removes that vault from the
+   host in either case, and writes each removal in the record of removals.
 3. **If they ask for their answers and counts to be deleted**, and the day the form
    gives for that has not passed: delete their rows in `weeks.csv` and `exercises.csv`,
    and everything in their row of `members.csv` but the code, `left_week` and
-   `left_how`, which becomes `withdrew_data`. Take their name off the list of codes. The
-   host gives them the code `-` in `codes.csv`, so that no later count holds them. Their
-   judgments of sampled lines carry no code and cannot be picked out: the form says so.
-   Tell them when it is done.
+   `left_how`, which becomes `withdrew_data`. Delete every recording they are in, whole.
+   Delete the output of earlier runs of the count, yours and the host's. Take their
+   name off the list of codes. The host gives them the code `-` in `codes.csv`, so that
+   no later count holds them or says how much of theirs it left out. Their judgments of
+   sampled lines carry no code and cannot be picked out: the form says so. Tell them
+   when it is done.
 
 ## Week 4: the recovery drill (45 minutes), and the choice
 
@@ -197,8 +202,11 @@ to you only:
 2. What is the main reason?
 
 Then ask the team whether the server stays up. If it does not, the host stops it, gives
-each member their vault, and deletes the rest as the consent form says. That is a result,
-not a failure of the pilot.
+each member their vault, and deletes the rest as the consent form says, `index/`
+included. That is a result, not a failure of the pilot, and
+[`MEASURES.md`](MEASURES.md#repeat-use) says how the weeks after it are scored. When the
+pilot ends with the server still up, the team decides the same things at the end of
+week 8.
 
 ## Every week: ten minutes with each member
 

@@ -155,7 +155,7 @@ class Use(Case):
         self.assertEqual(self.rows(session_days=kick_off), {("person:mina", 1): (1, 1, 1, 0)})
         self.assertEqual(result["skipped"], {
             "abandoned": 1, "damaged": 3, "rejected_authors": 0, "unknown_author": 1,
-            "outside": 2, "session_day": 2, "left_out": 0})
+            "outside": 2, "session_day": 2})
         self.assertEqual(result["session_days"], ["2027-03-03"])
         self.assertEqual(self.rows(), {("person:mina", 1): (2, 3, 3, 0)})
 
@@ -164,8 +164,11 @@ class Use(Case):
                                served={"not": "a list"})
         changes = ({"order": "7"}, {"order": True}, {"order": 2 ** 53 + 1}, {"order": -1},
                    {"author": ["aaaaaaa1"]}, {"before": {"a": 1}}, {"after": 5},
-                   {"lines": ["x", 1]}, {"lines": []}, {"time": "2027-03-01 09:00"},
-                   {"time": None}, {"id": 3}, {"note": None})
+                   {"after": None}, {"after": "sha256:abc"}, {"before": "md5:" + "0" * 64},
+                   {"lines": ["x", 1]}, {"lines": []}, {"lines": [""]}, {"lines": ["a\nb"]},
+                   {"time": "2027-03-01 09:00"}, {"time": "2027-03-01T09:00:00+01:00"},
+                   {"time": "2027-02-30T09:00:00Z"}, {"time": None}, {"id": 3}, {"id": ""},
+                   {"note": None})
         for change in changes:
             self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, **change))
         self.root.log("team/harbour", "aaaaaaaaaaaa", dict(good, id="x.2", order=2, served=[1]))
@@ -224,12 +227,29 @@ class Use(Case):
                        "harness_trust: client-reported\ncreated: 2026-11-30\n---\n")
         authors, rejected = measure.read_authors(self.root.path("team/harbour"))
         self.assertEqual((authors["015ee0e9"]["chain"], rejected), (["agent:claude-code"], 0))
+        # Its id does not hash a trust label, so one typed into the file proves nothing.
+        with open(os.path.join(folder, "015ee0e9.md")) as file:
+            text = file.read().replace("kind: ai\n", "kind: ai\nidentity_trust: credential\n")
+        with open(os.path.join(folder, "015ee0e9.md"), "w") as file:
+            file.write(text)
+        authors, rejected = measure.read_authors(self.root.path("team/harbour"))
+        self.assertEqual((authors["015ee0e9"]["identity_trust"], rejected), ("local", 0))
         self.assertEqual(measure.author_id({
             "kind": "ai", "chain": "person:alice > agent:alice-assistant > agent:review-bot",
             "owners": "agent:alice-assistant=person:alice; agent:review-bot=team:platform",
             "identity_trust": "credential", "model": "anthropic/claude-opus-5-5",
             "model_trust": "client-reported", "harness": "claude-code 2.1.334",
             "harness_trust": "client-reported"}), "6907aef2")       # contract 7.5
+
+    def test_a_time_with_a_fraction_of_a_second_is_a_time(self):
+        entry = self.root.write("team/harbour", "a.md", "kept", "aaaaaaa1", "2027-03-07T23:59:59")
+        path = self.root.path("team/harbour", ".exograph", "writes", "2027-03",
+                              "aaaaaaaaaaaa.jsonl")
+        with open(path, "w") as file:
+            file.write(json.dumps(dict(entry, time="2027-03-07T23:59:59.875Z")) + "\n")
+        result = self.use()
+        self.assertEqual((self.rows(), result["skipped"]["damaged"]),
+                         ({("person:mina", 1): (1, 1, 1, 0)}, 0))
 
     def test_a_retry_with_the_same_lines_counts_once(self):
         first = self.root.write("team/harbour", "a.md", "once", "aaaaaaa1",
@@ -281,6 +301,9 @@ class Use(Case):
               served=[served("team/harbour", seeded)])
         kick_off = {datetime.date(2027, 3, 1)}
         self.assertEqual(self.rows(session_days=kick_off), {("person:tomas", 1): (1, 1, 0, 1)})
+        # Mina has no row of her own that week, and is still one of the two people.
+        self.assertEqual(self.use(weeks=1, session_days=kick_off)["pair_counts"],
+                         {"from_week": 1, "people": 2, "distinct": 1, "possible": 2})
 
     def test_a_read_line_in_another_vault_completes_the_read_set(self):
         write = self.root.write
@@ -299,6 +322,16 @@ class Use(Case):
         self.assertEqual(result["skipped"]["damaged"], 0)
         # An agent acting alone is no member: it is in no count of pairs of people.
         self.assertEqual(result["pair_counts"]["distinct"], 0)
+
+    def test_a_note_only_an_agent_wrote_in_is_no_colleagues(self):
+        write = self.root.write
+        news = write("org", "news.md", "from the bot alone", "ccccccc1", "2027-03-01T09:00:00")
+        write("person/tomas", "c.md", "after the bot", "bbbbbbb2", "2027-03-02T09:00:00",
+              served=[served("org", news)])
+        result = self.use()
+        self.assertEqual(self.rows()[("person:tomas", 1)], (1, 1, 0, 0))
+        self.assertEqual(result["pairs"], [{"week": 1, "reader": "person:tomas",
+                                            "author": "agent:harbour-bot", "writes": 1}])
 
     def test_a_read_line_completes_only_the_write_of_the_vault_it_names(self):
         write = self.root.write
@@ -340,8 +373,22 @@ class Use(Case):
         self.assertEqual({(row["who"], row["week"]): row["writes"] for row in result["rows"]},
                          {("M02", 1): 0, ("M02", 2): 1})
         self.assertEqual(result["rows"][1]["colleague_notes"], 0)
-        self.assertEqual((result["skipped"]["left_out"], result["pair_counts"]["people"],
-                          result["pair_counts"]["distinct"]), (1, 1, 0))
+        self.assertEqual((result["pair_counts"]["people"], result["pair_counts"]["distinct"]),
+                         (1, 0))
+        # Nothing in what goes to the supervisor says how much was left out.
+        without = self.use(weeks=2, codes={"person:mina": "-", "person:tomas": "M02"})
+        self.root.write("team/harbour", "a.md", "more of Mina's", "aaaaaaa1",
+                        "2027-03-11T09:00:00")
+        self.assertEqual(self.use(weeks=2, codes={"person:mina": "-", "person:tomas": "M02"}),
+                         without)
+
+    def test_everyone_who_wrote_has_a_code_whether_their_writes_count_or_not(self):
+        write = self.root.write
+        mine = write("team/harbour", "a.md", "at the kick-off", "aaaaaaa1", "2027-03-01T09:00:00")
+        write("person/tomas", "c.md", "the week after", "bbbbbbb2", "2027-03-09T09:00:00",
+              served=[served("team/harbour", mine)])
+        with self.assertRaisesRegex(measure.Problem, "no row for person:mina"):
+            self.use(codes={"person:tomas": "M02"}, session_days={datetime.date(2027, 3, 1)})
 
     def test_codes_replace_names_and_give_a_row_to_everyone(self):
         self.root.write("team/harbour", "a.md", "one", "aaaaaaa1", "2027-03-09T09:00:00")
@@ -422,6 +469,7 @@ class Census(Case):
             "stamp_mismatch": 1, "unlogged": 5, "log_mismatch": 1, "local_identity": 1,
             "no_provenance": 1, "rejected_authors": 0})
         self.assertEqual(len(result["places"]), 9)
+
         self.assertEqual({key for place in result["places"] for key in place},
                          {"vault", "line_id", "defects"})
         only = measure.census(root.dir, wanted=["person/tomas"])
@@ -429,6 +477,21 @@ class Census(Case):
         self.assertNotIn("places", only)
         with self.assertRaisesRegex(measure.Problem, "no vault team/harbor"):
             measure.census(root.dir, wanted=["team/harbor"])
+
+    def test_a_line_copied_by_hand_is_logged_once_and_there_twice(self):
+        root = self.root
+        entry = root.write("team/harbour", "a.md", "said once", "aaaaaaa1", "2027-03-01T09:00:00",
+                           name="mina")
+        root.append("team/harbour", "a.md", entry["lines"][0])
+        counts = measure.census(root.dir)["counts"]
+        self.assertEqual((counts["lines"], counts["clean"], counts["unlogged"]), (2, 1, 1))
+        # The same words written twice through the server are two writes, and both clean.
+        root.write("team/harbour", "b.md", "said twice", "aaaaaaa1", "2027-03-01T09:01:00",
+                   name="mina")
+        root.write("team/harbour", "b.md", "said twice", "aaaaaaa1", "2027-03-01T09:02:00",
+                   name="mina")
+        counts = measure.census(root.dir)["counts"]
+        self.assertEqual((counts["lines"], counts["clean"], counts["unlogged"]), (4, 3, 1))
 
 
 class Sample(Case):
@@ -482,7 +545,7 @@ class Sample(Case):
                                  {datetime.date(2027, 3, 10)})
         rows[0].update(judged_by="self", code="wrong_for", cause="client_setup",
                        notes="Tomas says he never asked the bot")
-        stripped = measure.strip(self.sheet(rows))
+        stripped = measure.strip(self.sheet(rows), "pilot-a")
         self.assertEqual(stripped, [{
             "series": "pilot-a", "week": 2, "week_lines": 1, "row": 1, "vault_kind": "team",
             "actor_kind": "agent", "chain_length": 2, "identity_trust": "credential",
@@ -490,7 +553,7 @@ class Sample(Case):
             "cause": "client_setup"}])
         self.assertEqual(list(stripped[0]), measure.SHEET)
         with self.assertRaisesRegex(measure.Problem, "not a team sheet"):
-            measure.strip(self.sheet(stripped, measure.SHEET))
+            measure.strip(self.sheet(stripped, measure.SHEET), "pilot-a")
         self.assertEqual(measure.rate([self.sheet(stripped, measure.SHEET)])["errors"], 1)
         with self.assertRaisesRegex(measure.Problem, "not a sample sheet: it has no column"):
             measure.rate([self.sheet([{"row": "1", "judged_by": "self"}], ["row", "judged_by"])])
@@ -502,13 +565,14 @@ class Sample(Case):
                         name="reviewer")
         rows, _ = measure.sample(self.root.dir, START, 3, "pilot-a", 15)
         self.assertEqual((rows[0]["kind"], rows[0]["actor"]), ("human", "agent:reviewer"))
-        self.assertEqual(measure.strip(self.sheet(rows))[0]["actor_kind"], "agent")
+        self.assertEqual(measure.strip(self.sheet(rows), "pilot-a")[0]["actor_kind"], "agent")
 
     def test_nothing_typed_into_a_sheet_leaves_the_team(self):
         rows, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 3)
         for change, message in (({"identity_trust": "Tomas"}, "identity_trust is credential"),
                                 ({"provenance": "Tomas said so"}, "provenance is stated"),
                                 ({"series": "Mina Park"}, "the series is lowercase"),
+                                ({"series": "mina"}, "the series is not pilot-a"),
                                 ({"week": "Mina"}, "week is a number"),
                                 ({"week_lines": ""}, "week_lines is a number"),
                                 ({"row": "2"}, "has this row twice"),
@@ -516,13 +580,30 @@ class Sample(Case):
                                 ({"actor": "Mina"}, "not one the script wrote")):
             bad = [dict(rows[0], **change)] + rows[1:]
             with self.assertRaisesRegex(measure.Problem, message):
-                measure.strip(self.sheet(bad))
+                measure.strip(self.sheet(bad), "pilot-a")
+        with self.assertRaisesRegex(measure.Problem, "the series is lowercase"):
+            measure.strip(self.sheet(rows), "Mina")
         with self.assertRaisesRegex(measure.Problem, "the seed is the series' name"):
             measure.sample(self.root.dir, START, 1, "Pilot A", 3)
 
+    def test_a_checkbox_in_the_log_is_no_line_to_judge(self):
+        entry = self.root.write("team/harbour", "todo.md", "x", "aaaaaaa1", "2027-03-16T09:00:00")
+        path = self.root.path("team/harbour", ".exograph", "writes", "2027-03",
+                              "aaaaaaaaaaaa.jsonl")
+        with open(path, "a") as file:
+            for number, box in enumerate(("- [x] done", "- [ ] to do", "- relates_to [[A]]"), 80):
+                self.root.append("team/harbour", "todo.md", box)
+                file.write(json.dumps(dict(entry, id=f"aaaaaaaaaaaa.{number}", order=number,
+                                           before=entry["after"], lines=[box],
+                                           after=self.root.checksum("team/harbour", "todo.md")))
+                           + "\n")
+        rows, total = measure.sample(self.root.dir, START, 3, "pilot-a", 15)
+        self.assertEqual((total, [row["text"] for row in rows]), (1, entry["lines"]))
+        self.assertEqual(measure.census(self.root.dir, ["team/harbour"])["counts"]["lines"], 33)
+
     def test_a_person_writing_directly(self):
         rows, _ = measure.sample(self.root.dir, START, 1, "pilot-a", 1)
-        stripped = measure.strip(self.sheet(rows))[0]
+        stripped = measure.strip(self.sheet(rows), "pilot-a")[0]
         self.assertEqual((stripped["actor_kind"], stripped["chain_length"]), ("person", 1))
 
     def test_codes_and_causes_are_checked(self):
@@ -549,6 +630,8 @@ class Sample(Case):
             "week": 1, "week_lines": 30, "drawn": 10, "judged": 8, "errors": 3, "whole": False,
             "interval_95": measure.interval(3, 8)}])
         self.assertEqual(result["weighted_rate"], 0.375)
+        self.assertEqual((result["weighted_covers"], result["weeks_without_rows"]),
+                         ({"lines": 30, "of_lines": 30}, [2, 3, 4]))
         self.assertEqual((result["causes"]["shared_token"], result["causes"]["unknown"]), (1, 2))
         self.assertEqual(sum(result["codes"].values()), 9)
 
@@ -578,6 +661,9 @@ class Sample(Case):
         result = measure.rate([busy, nothing])
         self.assertEqual((result["weeks_with_nothing_judged"], result["weighted_rate"],
                           result["weeks"][1]["interval_95"]), ([5], 1.0, None))
+        # The estimate says how much of the pilot it rests on, and which weeks gave no row.
+        self.assertEqual(result["weighted_covers"], {"lines": 1500, "of_lines": 1540})
+        self.assertEqual(measure.rate([busy, nothing], 6)["weeks_without_rows"], [2, 3, 4, 6])
 
     def test_sheets_are_of_one_series_and_each_row_is_given_once(self):
         first = self.week(1, 30, ["ok"] * 15, "week1.csv")
@@ -658,7 +744,10 @@ class CommandLine(Case):
         sheet = os.path.join(root.dir, "team.csv")
         with open(sheet, "w") as file:
             file.write(out.replace(",,,,\n", ",self,ok,,\n"))
-        status, out, _ = self.run_main("strip", sheet)
+        status, out, err = self.run_main("strip", sheet, "--series", "t")
+        self.assertEqual((status, out, err), (2, "", f"measure.py: {sheet}, row 1: the series "
+                                                     "is not t\n"))
+        status, out, _ = self.run_main("strip", "--series", "s", sheet)
         self.assertEqual((status, out.splitlines()[0]), (0, ",".join(measure.SHEET)))
         self.assertNotIn("mina", out)
         self.assertNotIn("a.md", out)

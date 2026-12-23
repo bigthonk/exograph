@@ -232,7 +232,8 @@ them to. `docs/research/team/` is the kit for a pilot with one engineering team 
 hosted server: a checklist for the host, the supervisor's guide, how repeat use and
 attribution errors are counted, and blank sheets. It has not been run with anyone. Its
 rehearsal is a script that plays membership, handoff, departure and recovery against a
-local hosted server with invented people. No model, no network, a few seconds:
+local hosted server with invented people. No model, no network beyond the loopback
+address, a few seconds:
 
 ```sh
 python3 docs/research/team/rehearsal/run.py --binary rattle/rust/target/debug/exograph

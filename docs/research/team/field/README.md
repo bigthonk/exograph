@@ -31,7 +31,7 @@ invented people, and is never copied, added or averaged into anything here.
 | `members.csv` | each member who joined | Supervisor | below |
 | `weeks.csv` | each member in each week | Supervisor, from `measure.py use` and the weekly ten minutes | [`MEASURES.md`](../MEASURES.md#repeat-use) |
 | `exercises.csv` | each step of each exercise | Supervisor | [`PROTOCOL.md`](../PROTOCOL.md) |
-| `census.csv` | each week | Supervisor, from `measure.py census` | [`MEASURES.md`](../MEASURES.md#1-the-census-what-the-files-alone-show) |
+| `census.csv` | each run of the counts: the end of weeks 1 to 4 and of week 8 | Supervisor, from `measure.py census` | [`MEASURES.md`](../MEASURES.md#1-the-census-what-the-files-alone-show) |
 | `attribution.csv` | each sampled line | The output of `measure.py strip`, as it is | [`MEASURES.md`](../MEASURES.md#2-the-sample-what-only-people-can-say) |
 | `incidents.csv` | each thing that went wrong | Supervisor | [`MEASURES.md`](../MEASURES.md#incidents) |
 
@@ -53,9 +53,9 @@ invented people, and is never copied, added or averaged into anything here.
 | Column | Holds |
 |---|---|
 | `member` | `M01` and so on: a capital letter and two or three digits, never a name |
-| `joined_day`, `clients` | The day of their first credential, and the clients they connected, with versions |
+| `joined_day`, `clients` | The day of their first credential, and the clients they connected, with versions, and for each whether it keeps an MCP session (`session` or `sessionless`) |
 | `in_first_use_study` | `y` if they took part in the first-use study |
-| `left_week`, `left_how` | The week they left, and `withdrew`, `left_team` or `team_stopped`; `withdrew_data` when they also had their answers and counts deleted, and the rest of the row is then empty. Empty if they stayed |
+| `left_week`, `left_how` | The week they left, and `withdrew` or `left_team`; `withdrew_data` when they also had their answers and counts deleted, and the rest of the row is then empty. Empty if they stayed, also when the team stopped the server: that is in `server_running_week8` and in the weeks' `reason` |
 | `came_back`, `kept` | `y`, `n`, or `-` when too few of the weeks count |
 | `choice`, `choice_reason` | `keep`, `stop` or `not_sure` at the end of week 4, and the reason in a few of their words |
 | `still_connected_week8` | `y` or `n`, as they said at the end |

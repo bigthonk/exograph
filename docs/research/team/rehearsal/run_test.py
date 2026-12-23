@@ -10,6 +10,7 @@ those tests are skipped, and say so.
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -84,8 +85,11 @@ class Tools(unittest.TestCase):
         self.assertEqual(sorted(run.tree(self.root, skip)), ["exograph.toml", log, head, note])
         self.assertEqual(sorted(run.tree(self.root, skip, git=False)),
                          ["exograph.toml", log, note])
+        def other_mode(path):
+            os.chmod(path, stat.S_IMODE(os.stat(path).st_mode) ^ 0o100)
+
         for path, change in ((note, lambda path: put(path, "another note\n")),
-                             (note, lambda path: os.chmod(path, 0o600)),
+                             (note, other_mode),
                              (head, lambda path: put(path, "another ref\n")),
                              (head, os.remove)):
             before = run.tree(self.root, skip)
@@ -134,14 +138,17 @@ class Tools(unittest.TestCase):
             run.hosted_commits(vault, "a vault")
 
     def test_a_server_that_never_names_its_address_is_not_waited_for(self):
-        # One closes its standard error and stays; one keeps it open and says nothing.
+        # One closes its standard error and stays; one keeps it open and says nothing;
+        # one dies and leaves a child of its own holding the pipe open.
+        child = ("import subprocess, sys; "
+                 "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])")
         for code, patience in (("import os, time; os.close(2); time.sleep(600)", 60),
-                               ("import time; time.sleep(600)", 1)):
+                               ("import time; time.sleep(600)", 1), (child, 1)):
             started = time.monotonic()
             with mock.patch.object(subprocess, "Popen", wraps=subprocess.Popen) as started_as:
                 with self.assertRaisesRegex(run.Failed, "the server named no address"):
                     run.Server(None, [sys.executable, "-c", code], patience)
-            self.assertLess(time.monotonic() - started, 30)
+            self.assertLess(time.monotonic() - started, 15)
             self.assertEqual(started_as.call_count, 1)
 
     def test_expect_and_eventually(self):
@@ -152,6 +159,18 @@ class Tools(unittest.TestCase):
         self.assertEqual(run.eventually(lambda: next(seen), "third time"), "now")
         with self.assertRaisesRegex(run.Failed, "never: not within 0 s"):
             run.eventually(lambda: None, "never", seconds=0)
+
+        def slow():
+            time.sleep(0.3)
+            return "found, and too late"
+
+        with self.assertRaisesRegex(run.Failed, "late: not within 0.1 s"):
+            run.eventually(slow, "late", seconds=0.1)
+
+    def test_holds_can_be_kept_to_the_files_of_one_name(self):
+        put(os.path.join(self.root, "index", "events-v1.sqlite"), "a search for herons\n")
+        self.assertEqual(run.holds(os.path.join(self.root, "index"), ["herons", "derived"],
+                                   named="events-v1"), {"herons"})
 
     def test_a_missing_binary_and_a_used_folder_are_refused(self):
         with mock.patch("sys.stderr"):
@@ -239,8 +258,50 @@ class Controls(unittest.TestCase):
         self.damaged_restore(lambda vault: run.git(vault, "update-ref", "-d", "HEAD"))
 
     def test_a_restore_that_changes_a_files_mode(self):
-        self.damaged_restore(lambda vault: os.chmod(
-            os.path.join(vault, *run.RELEASE.split("/")), 0o644))
+        def other_mode(vault):
+            note = os.path.join(vault, *run.RELEASE.split("/"))
+            os.chmod(note, stat.S_IMODE(os.stat(note).st_mode) ^ 0o040)
+
+        self.damaged_restore(other_mode)
+
+    def test_a_credential_list_that_shows_a_token(self):
+        ran = run.Host.run
+
+        def leaky(host, *args, check=True):
+            done = ran(host, *args, check=check)
+            if args[:2] == ("credential", "list"):
+                listed = run.json.loads(done.stdout)
+                with open(os.path.join(host.root, "leak"), encoding="utf-8") as file:
+                    listed[0]["secret"] = file.read()
+                done.stdout = run.json.dumps(listed)
+            return done
+
+        issue = run.Host.issue
+
+        def noted(host, *chain, check=True):
+            credential = issue(host, *chain, check=check)
+            if credential and not os.path.exists(os.path.join(host.root, "leak")):
+                with open(os.path.join(host.root, "leak"), "w", encoding="utf-8") as file:
+                    file.write(credential["token"])
+            return credential
+
+        with mock.patch.object(run.Host, "run", leaky), \
+                mock.patch.object(run.Host, "issue", noted):
+            with self.assertRaisesRegex(run.Failed, "tokens kept in the root|any token in it"):
+                self.rehearse()
+
+    def test_a_count_that_sees_a_day_too_many(self):
+        use = run.measure.use
+
+        def generous(*args, **kwargs):
+            result = use(*args, **kwargs)
+            for row in result["rows"]:
+                row["write_days"] += 1
+            return result
+
+        with mock.patch.object(run.measure, "use", generous):
+            with self.assertRaisesRegex(run.Failed, "the days with a write for person:mina"):
+                self.rehearse()
 
     def test_a_restore_of_an_older_backup_that_is_not_reconciled(self):
         with mock.patch.object(run.Rehearsal, "reconcile", lambda self, host: None):

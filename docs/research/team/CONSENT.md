@@ -27,7 +27,10 @@ before.
 **What to know first.** These are how the program works today.
 
 - **A write is private unless you say otherwise.** It goes to a vault only you can be
-  answered from. It goes to your team's vault when you or your assistant name it.
+  answered from. It goes to your team's vault, or to the one for everyone on this
+  server, when you or your assistant name it. [If the team has an assistant of its own:
+  what that assistant writes when it acts for nobody goes to a vault the whole team can
+  read.]
 - **The person who runs the server can read everything on it**, your private vault
   included, and so can anyone with administrator access to that machine. The program's
   access rules decide what it answers to your colleagues; they do not lock the files.
@@ -39,9 +42,11 @@ before.
   Theirs do the same with yours.
 - **Your assistant may also keep things in a memory of its own.** At the first session
   you will be given time to find where yours keeps it, and how to delete from it.
-- **The server keeps its last day of requests.** For about a day it holds which tool
-  your assistant called and the words it searched for, though not the notes it got back.
-  The person who runs the server can read that. It is not used for the pilot.
+- **The server keeps its recent requests.** It holds which tool your assistant called
+  and the words it searched for, though not the notes it got back. While the server is
+  in use it drops what is older than a day; when it is stopped, what is there stays
+  until the host deletes it, which the host does when the pilot ends. The person who
+  runs the server can read it. It is not used for the pilot.
 - Use nothing in the memory that [your employer] has not allowed there, and write no
   personal information about anyone.
 - Do not give your token to anyone. A line written with it carries your name.
@@ -66,7 +71,8 @@ before.
 The sheets are kept at [place], can be opened by [people], and are deleted by [date].
 The list that links your name to your code is kept apart and deleted by [date]. Backups
 of the server are kept at [place] by [the host] and deleted by [date]. A recording is
-made only if you agree below.
+made only if everyone in the session agreed, each on their own form. Recordings are kept
+at [place], can be opened by [people], and are deleted by [date].
 
 **What we publish.** Counts and findings, with no name and no employer. In a team of
 your size, someone who knows the team might still guess who did what. Your words are
@@ -84,8 +90,9 @@ leave:
 - what you wrote to the team's vault stays, under your name;
 - until [date, before results are combined] you can ask us to delete the answers and
   counts we hold under your code, and later counts then leave you out; after that date
-  your part cannot be taken out of the totals. Your judgments of the sampled lines are
-  kept without your code, so they cannot be picked out and stay.
+  your part cannot be taken out of the totals. Every recording you are in is deleted
+  with them, whole. Your judgments of the sampled lines are kept without your code, so
+  they cannot be picked out and stay.
 
 **Payment.** [Amount and when, or "None".]
 
