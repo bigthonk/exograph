@@ -1,6 +1,8 @@
 """Offline check of eval/drift_review.md against the portable binary."""
 
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -100,6 +102,7 @@ class ReviewTest(unittest.TestCase):
                             self.assertEqual(row["current"]["text"], "\n\n")
                         continue
                     self.assertEqual(row["decision"]["line_id"], want["line_id"])
+                    self.assertEqual(row["valid"], {"from": want["from"]})
                     self.assertEqual(pin["drift"], state)
                     self.assertEqual(pin["anchor"], want["anchor"])
                     self.assertEqual(row["pinned"]["text"], want["pinned_text"])
@@ -141,6 +144,7 @@ class ReviewTest(unittest.TestCase):
             return {p: p.read_bytes() for p in vault.rglob("*") if p.is_file()}
 
         before = files()
+        uncorrected = self.report()
         text = self.cli()
         for fragment in ("org/retries.md:13 #^36cd3fcafaac by person:mara",
                          EXPECTED["decision"]["anchor"], "lines 6–7", "lines 12–14",
@@ -154,6 +158,12 @@ class ReviewTest(unittest.TestCase):
         rev = sample.REVISIONS["doubled"]
         self.root.index(rev)
         result = self.report()
+
+        def delivery(report):
+            return [row for group in report["groups"].values() for row in group
+                    if row["decision"]["note"] == "delivery.md"]
+
+        self.assertEqual(delivery(result), delivery(uncorrected))
         decision, = [row for row in result["groups"]["changed"]
                      if row["decision"]["note"] == "retries.md"]
         by, = decision["superseded_by"]
@@ -178,12 +188,29 @@ class ReviewTest(unittest.TestCase):
         for extra in ({"partial": [{}]}, {"unindexed": {"notes": True}}):
             with patch.object(review, "call", return_value={"more": False, "hits": [], **extra}):
                 self.assertTrue(review.review(args)["incomplete"])
+        loc = {"vault": "org", "note": "delivery.md", "lines": [12, 12],
+               "line_id": "2620405d64f6"}
         cut = {"more": True, "cursor": "next", "hits": [
-            {"line": {"cut": True, "category": "decision", "anchors": []}}]}
+            {"loc": loc, "line": {"cut": True, "category": "decision", "loc": loc,
+                                  "anchors": [{"drift": "none"}]}}]}
         with patch.object(review, "call", return_value=cut):
             result = review.review(args)
         self.assertIsNone(result["cursor"])
         self.assertIn("search cut", " ".join(result["reasons"]))
+        self.assertFalse(any(result["groups"].values()))
+        self.assertEqual(result["inspect"], [loc])
+        output = StringIO()
+        with redirect_stdout(output):
+            review.show(result)
+        self.assertIn("org/delivery.md:12 #^2620405d64f6", output.getvalue())
+
+    def test_distinct_code_excerpts(self):
+        output = StringIO()
+        with redirect_stdout(output):
+            review.show_code("pinned", {"loc": {"lines": [6, 7]}, "truncated": False,
+                                        "text": 'return r"\\t"\nreturn r"\t"\n'})
+        self.assertEqual(output.getvalue().splitlines()[1:],
+                         ['       6 | return r"\\\\t"', '       7 | return r"\\t"'])
 
     def test_oversized_decision(self):
         # The second hit alone exceeds a one-anchor budget.

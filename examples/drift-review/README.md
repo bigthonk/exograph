@@ -76,6 +76,8 @@ python3 examples/drift-review/review.py --root myroot --as person:alex --limit 1
   File pins show file contents and whole-commit pins show commit diffs.
   The client never syncs, fetches or writes. JSON includes full note
   locations, author records, dates, replacement links and code excerpts.
+  Terminal output escapes control characters and doubles backslashes.
+  Use JSON for the original strings.
 - One invocation scans one page of up to 20 decision hits by default
   (`--limit` accepts 1–50). `INCOMPLETE` gives the reasons. If `more`
   is true and a cursor is available, repeat with the same options and
@@ -83,8 +85,10 @@ python3 examples/drift-review/review.py --root myroot --as person:alex --limit 1
   pages omit earlier hits. Start again if the project changes during review.
 - A page shows at most 50 drifted anchors and 40 lines per read.
   A cut search or anchor limit can omit entries within a page. The client
-  withholds the next cursor in that case. Retry with fewer hits or a
-  narrower scope before advancing. If a single decision still exceeds
+  withholds the next cursor in that case. It lists affected note locations
+  it received under `inspect`, even when no drift row survived the cut.
+  Retry with fewer hits or a narrower scope before advancing.
+  If a single decision still exceeds
   the budget at `--limit 1`, inspect the cited note directly. To move
   past it, repeat that page with `--allow-skip`. This returns the next
   cursor while still marking the omitted details as incomplete. Leave

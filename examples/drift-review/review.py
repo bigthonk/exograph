@@ -71,19 +71,24 @@ def review(args):
         return {"anchor": anchor, **result}
 
     groups = {name: [] for name in GROUP.values()}
+    inspect = []
     count = 0
     for hit in page["hits"]:
         line = hit.get("line")
         if not line or line["category"] != "decision":
             reasons.add("missing decision detail")
+            inspect.append(hit["loc"])
             cursor = None
             continue
+        # A cut can leave only unchanged anchors, with no row to cite the note.
+        omitted = was_cut(hit)
         for pin in line["anchors"]:
             state = pin["drift"]
             if state == "none":
                 continue
             if count >= MAX_ANCHORS:
                 reasons.add("anchor limit reached, narrow the scope or reduce --limit")
+                omitted = True
                 cursor = None
                 break
             count += 1
@@ -98,6 +103,8 @@ def review(args):
                 "valid": line.get("valid"), "superseded_by": line.get("superseded_by", []),
                 "pin": pin, "pinned": pinned, "current": current,
             })
+        if omitted:
+            inspect.append(hit["loc"])
     if cursor is None and page.get("cursor") and args.limit == 1:
         if args.allow_skip:
             cursor = page["cursor"]
@@ -105,7 +112,7 @@ def review(args):
         else:
             reasons.add("inspect the note, then retry with --allow-skip to skip omitted details")
     return {"incomplete": bool(reasons), "reasons": sorted(reasons),
-            "more": page["more"], "cursor": cursor, "groups": groups}
+            "more": page["more"], "cursor": cursor, "inspect": inspect, "groups": groups}
 
 
 def location(loc):
@@ -118,7 +125,8 @@ def location(loc):
 
 
 def display(value):
-    # Notes and code may contain terminal control characters.
+    # Distinguish literal escape sequences from escaped terminal controls.
+    value = value.replace("\\", "\\\\")
     return "".join(c if c.isprintable() else repr(c)[1:-1] for c in value)
 
 
@@ -138,6 +146,8 @@ def show_code(label, result):
 def show(report):
     if report["incomplete"]:
         print("INCOMPLETE — " + ", ".join(report["reasons"]))
+    for loc in report["inspect"]:
+        print("Inspect " + display(location(loc)) + " directly")
     print("Review prompts only. Drift alone cannot invalidate a decision.")
     for name, rows in report["groups"].items():
         print(f"\n{name.upper()} ({len(rows)})")
