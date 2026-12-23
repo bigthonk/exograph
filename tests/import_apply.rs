@@ -174,7 +174,8 @@ impl Desk {
     }
 }
 
-/// An example's binary. `cargo test` builds the examples beside the server's binary.
+/// An example's binary, beside the server's. A whole `cargo test` builds the examples first;
+/// `cargo test --test import_apply` does not, and runs what the last build left.
 fn example(name: &str) -> PathBuf {
     let path = Path::new(env!("CARGO_BIN_EXE_exograph")).with_file_name("examples");
     let path = path.join(name);
@@ -727,12 +728,61 @@ fn a_note_and_a_directory_cannot_trade_places() {
 }
 
 #[test]
-fn a_hard_link_to_the_original_is_not_a_copy() {
+fn a_hard_link_to_an_original_is_not_a_copy() {
+    // To its own original, and to another one with the same content.
+    for other in ["index.md", "twin.md"] {
+        let desk = Desk::new();
+        let text = fs::read_to_string(desk.collection.join("index.md")).unwrap();
+        desk.write("twin.md", &text);
+        desk.plan();
+        fs::create_dir_all(desk.imported("")).unwrap();
+        fs::hard_link(desk.collection.join(other), desk.imported("index.md")).unwrap();
+        desk.refuses("index.md: the vault has an original itself there");
+    }
+}
+
+#[test]
+fn manifests_that_disagree_stop_the_import() {
+    // Two vaults, each with a true manifest, merged without the note.
+    let (one, two) = (Desk::new(), Desk::new());
+    two.write("index.md", "# Index\nAnother version.\n");
+    for desk in [&one, &two] {
+        desk.plan();
+        desk.copy();
+    }
+    for (desk, from) in [(&one, &two), (&two, &one)] {
+        let manifest = from.manifests().remove(0);
+        fs::copy(
+            &manifest,
+            desk.imported(manifest.file_name().unwrap().to_str().unwrap()),
+        )
+        .unwrap();
+        fs::remove_file(desk.imported("index.md")).unwrap();
+        desk.fails("disagree about \"sources/notebook/index.md\"");
+        // The other desk is yet to get its copy of one manifest.
+        fs::remove_file(desk.imported(manifest.file_name().unwrap().to_str().unwrap())).unwrap();
+    }
+}
+
+#[test]
+fn a_file_of_the_vault_that_cannot_be_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
     let desk = Desk::new();
     desk.plan();
-    fs::create_dir_all(desk.imported("")).unwrap();
-    fs::hard_link(desk.collection.join("index.md"), desk.imported("index.md")).unwrap();
-    desk.refuses("index.md: the vault has the original itself there");
+    let there = desk.imported("index.md");
+    let same_size = fs::read_to_string(desk.collection.join("index.md")).unwrap();
+    write(&there, &same_size);
+    fs::set_permissions(&there, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&there).is_ok() {
+        return; // The tests run as root.
+    }
+    let (report, accepted) = desk.apply(&["--copy", "--skip-refused"]).unwrap();
+    assert!(!accepted);
+    assert!(
+        report.contains("index.md: the vault has a file there that cannot be read"),
+        "{report}"
+    );
+    assert!(report.contains("     2 copied"), "{report}");
 }
 
 #[test]
@@ -1016,4 +1066,38 @@ fn a_whole_path_goes_before_the_end_of_another() {
     let link =
         "links.md:1 [[Reeds/x]] -> sources/notebook/b/Reeds/x.md, sources/notebook/c/Reeds/x.md";
     assert!(several.contains(&link), "{report}");
+}
+
+#[test]
+fn a_refused_note_goes_before_a_copied_one_that_only_ends_like_it() {
+    let desk = Desk::new();
+    desk.write("Weir.md", "# The weir\n");
+    desk.write("archive/Weir.md", "# An old weir\n");
+    desk.write("links.md", "[[Weir]]\n");
+    desk.plan();
+    desk.write("Weir.md", "# Rewritten\n");
+    let (report, _) = desk.apply(&["--skip-refused"]).unwrap();
+    let left_out = section(&report, "The file is not copied");
+    assert!(
+        left_out.contains(&"links.md:1 [[Weir]] -> Weir.md"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_link_that_could_mean_several_notes_is_reported() {
+    let desk = Desk::new();
+    // One title, but a file name of six.
+    desk.write("a/Twin.md", "# Twin\n");
+    for dir in ["b", "c", "d", "e", "f"] {
+        desk.write(&format!("{dir}/Twin.md"), &format!("# Different {dir}\n"));
+    }
+    desk.write("links.md", "[[Twin]]\n");
+    desk.plan();
+    let several = |flags: &[&str]| {
+        let (report, _) = desk.apply(flags).unwrap();
+        section(&report, "Several notes have this name").join("")
+    };
+    assert!(several(&[]).ends_with("sources/notebook/e/Twin.md and 1 more"));
+    assert!(several(&["--full"]).ends_with("sources/notebook/f/Twin.md"));
 }

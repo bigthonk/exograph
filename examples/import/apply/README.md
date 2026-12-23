@@ -28,8 +28,8 @@ read the vault can read the copies, so choose the vault with that in mind.
 - **It replaces nothing.** A file with other content at the place is refused,
   and so is a name that differs from a neighbour's only in letter case, or in how Unicode
   spells the same letter.
-- **It copies what was planned.** Every file is compared with its checksum in the plan
-  when it is checked, and again when it is copied. A file that changed or went away since
+- **It copies what was planned.** A file is compared with its checksum in the plan
+  before it is accepted, and again when it is copied. A file that changed or went away since
   is refused. A file added since is not in the plan and not in the report: plan again.
 - **One refusal stops the whole copy.** Every file is checked before the first is
   written. With `--skip-refused` the other files are copied and the report lists the

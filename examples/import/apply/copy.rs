@@ -129,7 +129,7 @@ pub fn lock(vault: &Path) -> Result<File, String> {
 /// Decides what happens to each file, from the files as they are now. The plan's word
 /// that a file can be copied is not taken: both sides may have changed since.
 pub fn check(plan: &Plan, collection: &Path, vault: &Path) -> Result<Work, String> {
-    let mut checks = Checks::new(plan, vault)?;
+    let mut checks = Checks::new(plan, collection, vault)?;
     let mut outcomes = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
         outcomes.push(checks.outcome(file, collection, vault)?);
@@ -143,20 +143,29 @@ struct Checks<'a> {
     history: History,
     /// The spellings of each path and directory the plan has, by [`fold`].
     spellings: HashMap<String, BTreeSet<&'a str>>,
+    /// Every file of the collection that the plan names. A hard link to any of them in the
+    /// vault would change with it.
+    originals: HashSet<FileId>,
 }
 
 impl<'a> Checks<'a> {
-    fn new(plan: &'a Plan, vault: &Path) -> Result<Checks<'a>, String> {
+    fn new(plan: &'a Plan, collection: &Path, vault: &Path) -> Result<Checks<'a>, String> {
         let mut listings = Listings::default();
         let history = History::read(plan, vault, &mut listings)?;
         let mut spellings: HashMap<String, BTreeSet<&str>> = HashMap::new();
         for prefix in plan.files.iter().flat_map(|f| prefixes(&f.destination)) {
             spellings.entry(fold(prefix)).or_default().insert(prefix);
         }
+        let sources = plan.files.iter().map(|file| &file.source);
+        let sources = sources.chain(plan.ignored.iter().map(|ignored| &ignored.source));
+        let originals = sources
+            .filter_map(|source| file_id(&collection.join(source)))
+            .collect();
         Ok(Checks {
             listings,
             history,
             spellings,
+            originals,
         })
     }
 
@@ -189,8 +198,39 @@ impl<'a> Checks<'a> {
             return Ok(refused(why));
         }
         match read_source(file, collection) {
-            Ok(bytes) => destination(file, &bytes, collection, vault, &mut self.listings),
+            Ok(bytes) => Ok(self.destination(file, &bytes, vault)),
             Err(why) => Ok(refused(why)),
+        }
+    }
+
+    /// What the vault holds where `file`, whose bytes are given, would go.
+    fn destination(&mut self, file: &PlannedFile, bytes: &[u8], vault: &Path) -> Outcome {
+        let path = vault.join(&file.destination);
+        let size = match spot(vault, &file.destination, &mut self.listings) {
+            Spot::Free => return Outcome::Copy,
+            Spot::NoWay(why) => return refused(why),
+            Spot::Directory | Spot::Other => {
+                return refused("the vault has something other than a file there");
+            }
+            Spot::File(size) => size,
+        };
+        // The size first, so that a huge file is not read to be refused.
+        let there = if size == file.size {
+            fs::read(&path)
+        } else {
+            Ok(Vec::new())
+        };
+        match there {
+            Err(e) => refused(format!(
+                "the vault has a file there that cannot be read: {e}"
+            )),
+            Ok(there) if size != file.size || there != bytes => refused(
+                "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
+            ),
+            Ok(_) if file_id(&path).is_some_and(|id| self.originals.contains(&id)) => refused(
+                "the vault has an original itself there (a hard link), so an edit of one would change the other; replace it with a copy",
+            ),
+            Ok(_) => Outcome::Present,
         }
     }
 }
@@ -208,7 +248,7 @@ impl History {
     fn read(plan: &Plan, vault: &Path, listings: &mut Listings) -> Result<History, String> {
         let mut history = History::default();
         // With something else in place of the directory every file is refused, and says so.
-        if !matches!(spot(vault, &plan.subtree, listings)?, Spot::Directory) {
+        if !matches!(spot(vault, &plan.subtree, listings), Spot::Directory) {
             return Ok(history);
         }
         let dir = vault.join(&plan.subtree);
@@ -219,7 +259,21 @@ impl History {
                 for (path, imported) in manifest.files {
                     let dirs = prefixes(&path).filter(|dir| **dir != path).map(fold);
                     history.dirs.extend(dirs);
-                    history.files.insert(fold(&path), (path, imported.sha256));
+                    let folded = fold(&path);
+                    let record = (path, imported.sha256);
+                    // Two vaults that were merged can each have a true manifest.
+                    if history
+                        .files
+                        .get(&folded)
+                        .is_some_and(|other| *other != record)
+                    {
+                        return Err(format!(
+                            "the manifests in {} disagree about {:?}; keep those of one import, or plan under another name",
+                            dir.display(),
+                            record.0
+                        ));
+                    }
+                    history.files.insert(folded, record);
                 }
             }
         }
@@ -313,54 +367,19 @@ pub fn read_source(file: &PlannedFile, collection: &Path) -> Result<Vec<u8>, Str
     Ok(bytes)
 }
 
-/// What the vault holds where `file`, whose bytes are given, would go.
-fn destination(
-    file: &PlannedFile,
-    bytes: &[u8],
-    collection: &Path,
-    vault: &Path,
-    listings: &mut Listings,
-) -> Result<Outcome, String> {
-    let path = vault.join(&file.destination);
-    let size = match spot(vault, &file.destination, listings)? {
-        Spot::Free => return Ok(Outcome::Copy),
-        Spot::NoWay(why) => return Ok(refused(why)),
-        Spot::Directory | Spot::Other => {
-            return Ok(refused("the vault has something other than a file there"));
-        }
-        Spot::File(size) => size,
-    };
-    // The size first, so that a huge file is not read to be refused.
-    if size != file.size || fs::read(&path).map_err(|e| at(&path, &e))? != bytes {
-        return Ok(refused(
-            "the vault already has a file there with other content, and sources never change; to keep both, plan under another name",
-        ));
-    }
-    if same_file(&path, &collection.join(&file.source)) {
-        return Ok(refused(
-            "the vault has the original itself there (a hard link), so an edit of one would change the other; replace it with a copy",
-        ));
-    }
-    Ok(Outcome::Present)
+type FileId = (u64, u64);
+
+/// The device and inode of a file, which its hard links share.
+#[cfg(unix)]
+fn file_id(path: &Path) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
 }
 
-/// Whether two paths are hard links to one file.
-fn same_file(a: &Path, b: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let id = |path| {
-            fs::symlink_metadata(path)
-                .map(|meta| (meta.dev(), meta.ino()))
-                .ok()
-        };
-        id(a).is_some() && id(a) == id(b)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (a, b);
-        false
-    }
+#[cfg(not(unix))]
+fn file_id(_: &Path) -> Option<FileId> {
+    None
 }
 
 /// What is at a path of the vault.
@@ -376,37 +395,39 @@ enum Spot {
     NoWay(String),
 }
 
-fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Result<Spot, String> {
+fn spot(vault: &Path, rel: &str, listings: &mut Listings) -> Spot {
     let mut path = vault.to_path_buf();
     let mut parts = rel.split('/').peekable();
     while let Some(part) = parts.next() {
-        if let Some(other) = listings.other_spelling(&path, part)? {
-            return Ok(Spot::NoWay(format!(
-                "the vault has {other:?} where this needs {part:?}: the names differ only in letter case or Unicode form"
-            )));
+        match listings.other_spelling(&path, part) {
+            Ok(None) => {}
+            Err(why) => return Spot::NoWay(why),
+            Ok(Some(other)) => {
+                return Spot::NoWay(format!(
+                    "the vault has {other:?} where this needs {part:?}: the names differ only in letter case or Unicode form"
+                ));
+            }
         }
         path.push(part);
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Spot::Free),
-            Err(e) => return Err(at(&path, &e)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Spot::Free,
+            Err(e) => return Spot::NoWay(at(&path, &e)),
         };
         if parts.peek().is_none() {
-            return Ok(if meta.is_file() {
+            return if meta.is_file() {
                 Spot::File(meta.len())
             } else if meta.is_dir() {
                 Spot::Directory
             } else {
                 Spot::Other
-            });
+            };
         }
         if !meta.is_dir() {
-            return Ok(Spot::NoWay(format!(
-                "{part:?} in the vault is not a plain directory"
-            )));
+            return Spot::NoWay(format!("{part:?} in the vault is not a plain directory"));
         }
     }
-    Ok(Spot::Free)
+    Spot::Free
 }
 
 /// The names in the directories of the vault, by [`fold`], each directory read once.
@@ -486,7 +507,7 @@ pub fn copy(plan: &Plan, work: &Work, collection: &Path, vault: &Path) -> Result
     }
     // The manifest says that the vault has what the collection has. Someone may have
     // worked in either since the check.
-    let mut checks = Checks::new(plan, vault)?;
+    let mut checks = Checks::new(plan, collection, vault)?;
     let mut files = BTreeMap::new();
     for (file, _) in accepted() {
         match checks.outcome(file, collection, vault)? {
@@ -540,7 +561,8 @@ fn make_dirs(vault: &Path, destination: &str) -> Result<(), String> {
 }
 
 /// Writes `bytes` to a temporary file beside `target`, lets `place` put it there, and
-/// flushes both to disk. The name is random and new, and the server does not read it.
+/// flushes both to disk. The name is random and new, and the server does not read it. That
+/// nobody else moves files under that name in the meantime is taken for granted.
 fn with_temporary(
     target: &Path,
     bytes: &[u8],
@@ -575,8 +597,10 @@ fn write_manifest(
     bytes.push(b'\n');
     let manifest = format!("{}/{}", plan.subtree, manifest_name(&bytes));
     let path = vault.join(&manifest);
-    // One that is there was read with the history, so it holds these very bytes.
-    if fs::symlink_metadata(&path).is_ok() {
+    // An earlier import of the same notes left it, unless it was edited just now.
+    if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
+        && fs::read(&path).is_ok_and(|there| there == bytes)
+    {
         return Ok(Written {
             manifest,
             new: false,

@@ -96,6 +96,8 @@ pub struct Survey {
 /// entries of a kind are kept.
 pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: usize) -> Survey {
     let mut survey = Survey::default();
+    // An entry about a link names a few notes, or all when all entries are asked for.
+    let few = if limit == usize::MAX { limit } else { 5 };
     let mut names = Names::default();
     for (file, outcome) in plan.files.iter().zip(&work.outcomes) {
         if matches!(outcome, Outcome::Refused(_)) {
@@ -148,7 +150,7 @@ pub fn survey(plan: &Plan, work: &Work, collection: &Path, vault: &Path, limit: 
             };
             survey.links.entry(trouble).or_default().push(limit, || {
                 let place = match &lead {
-                    Lead::Several(paths) => Some(list_of(paths, 5)),
+                    Lead::Several(paths) => Some(list_of(paths, few)),
                     _ => place.map(|place| shown(place)),
                 };
                 let place = place.map_or(String::new(), |place| format!(" -> {place}"));
@@ -221,8 +223,8 @@ impl Obsidian {
     }
 
     /// `name` is in lower case.
-    fn get(&self, name: &str) -> Option<&BTreeSet<String>> {
-        self.whole.get(name).or_else(|| self.ends.get(name))
+    fn has(&self, name: &str) -> bool {
+        self.whole.contains_key(name) || self.ends.contains_key(name)
     }
 }
 
@@ -300,7 +302,7 @@ impl Names {
     fn meant(&self, name: &str, path: &String) -> Lead<'_> {
         match self.in_collection(&name.to_lowercase()) {
             Some(Lead::OtherName(meant)) if meant != path => Lead::OtherName(meant),
-            Some(Lead::Several(notes)) if !notes.contains(path) => Lead::Several(notes),
+            Some(Lead::Several(notes)) => Lead::Several(notes),
             Some(Lead::LeftOut(source)) => Lead::LeftOut(source),
             _ => self.found(path),
         }
@@ -308,17 +310,25 @@ impl Names {
 
     /// What Obsidian finds by `name`, which is in lower case.
     fn in_collection(&self, name: &str) -> Option<Lead<'_>> {
-        if let Some(notes) = self.copied.get(name) {
-            return match notes.first() {
-                Some(only) if notes.len() == 1 => Some(Lead::OtherName(only)),
-                _ => Some(Lead::Several(notes)),
-            };
-        }
         // Itself, or a directory it is in.
-        let ends = name.match_indices('/').map(|(i, _)| i).chain([name.len()]);
-        ends.rev()
-            .find_map(|end| self.left_out.get(&name[..end])?.first())
-            .map(Lead::LeftOut)
+        let dirs = || {
+            let ends = name.match_indices('/').map(|(i, _)| i).chain([name.len()]);
+            ends.rev().map(|end| &name[..end])
+        };
+        let of = [
+            (&self.copied.whole, &self.left_out.whole),
+            (&self.copied.ends, &self.left_out.ends),
+        ];
+        of.into_iter().find_map(|(copied, left_out)| {
+            if let Some(notes) = copied.get(name) {
+                return match notes.first() {
+                    Some(only) if notes.len() == 1 => Some(Lead::OtherName(only)),
+                    _ => Some(Lead::Several(notes)),
+                };
+            }
+            let source = dirs().find_map(|dir| left_out.get(dir)?.first())?;
+            Some(Lead::LeftOut(source))
+        })
     }
 
     fn wiki(&self, target: &str, source: &str, subtree: &str) -> Lead<'_> {
@@ -363,7 +373,7 @@ impl Names {
     fn other_name(&self, name: &str) -> Option<Lead<'_>> {
         let name = name.to_lowercase();
         if let Some(notes) = self.folded_titles.get(&name)
-            && self.copied.get(&name).is_none()
+            && !self.copied.has(&name)
         {
             return match notes.first() {
                 Some(only) if notes.len() == 1 => Some(match self.found(only) {
