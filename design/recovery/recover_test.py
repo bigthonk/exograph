@@ -652,6 +652,19 @@ class RecoverTest(unittest.TestCase):
         self.assertIn("is incomplete and is not a root", str(caught.exception))
         self.assertFalse((other / "exograph.toml").exists())
 
+        # A config that someone else put there meanwhile is not taken away.
+        raced = self.work / "raced"
+
+        def late(source, target):
+            if target.endswith("exograph.toml"):
+                Path(target).write_text("theirs\n")
+            copy_file(source, target)
+
+        with mock.patch.object(recover, "copy_file", late):
+            with self.assertRaises(recover.Failed):
+                recover.restore(self.backup, raced)
+        self.assertEqual((raced / "exograph.toml").read_text(), "theirs\n")
+
         # Files that cannot be read back are no root either.
         third = self.work / "third"
         compare = recover.compare_copy
@@ -870,6 +883,16 @@ class RecoverTest(unittest.TestCase):
             code, said = self.cli("rehearse", self.backup, "--binary", "exograph")
             self.assertEqual(code, 1, said)
             self.assertIn("differ from the first measured recovery", said)
+        # A variable that was never set names no program, and is not "no measurement".
+        dest = self.work / "dest"
+        for command in (("rehearse", self.backup), ("restore", self.backup, dest)):
+            code, said = self.cli(*command, "--binary", "")
+            self.assertEqual((code, "--binary names no program" in said), (2, True), said)
+        self.assertFalse(dest.exists())
+        self.assertEqual(recover.status(self.backup)["recoveries"], 2)
+        # Nor is an empty id the id.
+        code, said = self.cli("verify", self.backup, "--id", "")
+        self.assertEqual((code, "NOT VERIFIED  This manifest is not" in said), (1, True), said)
 
     def test_a_receipt_starts_on_a_line_of_its_own(self):
         self.made()
@@ -880,12 +903,21 @@ class RecoverTest(unittest.TestCase):
         self.assertTrue(recover.rehearse(self.backup, self.binary(), receipts=elsewhere)["ok"])
         shown = recover.status(self.backup, receipts=elsewhere)
         self.assertEqual((shown["recoveries"], shown["other_receipts"]), (2, 0))
+        # A copy of the backup's own receipts that lost its line end is still a copy.
+        self.assertTrue(recover.rehearse(self.backup, self.binary())["ok"])
+        own = (self.backup / "recoveries.jsonl").read_bytes()
+        (self.work / "copied.jsonl").write_bytes(own.rstrip(b"\n"))
+        self.assertEqual(recover.status(self.backup,
+                                        receipts=self.work / "copied.jsonl")["recoveries"], 1)
 
     def test_a_note_that_is_not_utf8_is_compared_as_it_is_served(self):
         (self.root / "vaults/org/odd.md").write_bytes(b"# Odd \xff\xfe bytes\n")
         # A file whose name is not UTF-8 is no note to Exograph: it is not asked about.
-        (Path(os.fsdecode(os.fsencode(self.root / "vaults/org") + b"/caf\xe9.md"))
-         ).write_text("# Odd name\n")
+        try:
+            (Path(os.fsdecode(os.fsencode(self.root / "vaults/org") + b"/caf\xe9.md"))
+             ).write_text("# Odd name\n")
+        except OSError:
+            self.skipTest("this file system takes no name that is not UTF-8")
         manifest = self.made()
         self.assertEqual(len([path for path in manifest["files"] if path.endswith(".md")
                               and recover.kind_of(path) == "notes"]), 4)

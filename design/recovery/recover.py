@@ -178,6 +178,8 @@ def write_tree(source, target, dirs, files, links, modes=True):
     if CONFIG in files:
         try:
             copy(CONFIG)
+        except FileExistsError:
+            raise  # not ours: nothing that was there is replaced or removed
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(join(target, CONFIG))
@@ -705,7 +707,8 @@ def verified(backup, expect=None):
     report = dict(compare_copy(top, manifest, modes=False), id=ident,
                   created=manifest["created"], totals=totals(manifest),
                   carried=carried(manifest), cautions=manifest["cautions"])
-    if expect and not (len(expect) >= 12 and ident.startswith(expect.lower())):
+    # An id that was given and is empty is not the id either.
+    if expect is not None and not (len(expect) >= 12 and ident.startswith(expect.lower())):
         report.update(ok=False, other_manifest=expect)
     return manifest, report
 
@@ -928,6 +931,7 @@ def read_receipts(backup, receipts, ident, files):
         with open(path, "rb") as file:
             lines = file.readlines()
         # A line that the other file has too is one recovery, copied.
+        lines = [line.rstrip(b"\r\n") for line in lines]
         copied, seen = seen, seen | set(lines)
         for line in lines:
             try:
@@ -977,6 +981,8 @@ def ready(binary, backup, target, receipts, max_notes):
         raise Refused("--notes must be at least 1: a recovery that reads no note is not "
                       "measured. Nothing was written.")
     binary = os.fspath(binary)
+    if not binary:
+        raise Refused("--binary names no program: it is empty. Nothing was written.")
     program = os.path.abspath(binary) if os.sep in binary else shutil.which(binary)
     try:
         version = subprocess.run([program or binary, "--version"], capture_output=True)
@@ -1018,7 +1024,7 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
     receipt. Returns a report; `ok` says whether the folder is the root that was backed up."""
     backup, target = Path(backup), Path(os.path.abspath(target))
     load(backup)
-    if binary:
+    if binary is not None:
         binary = ready(binary, backup, target, receipts, max_notes)
     fresh(target, backup)
     manifest, archive = verified(backup, expect)
@@ -1055,7 +1061,7 @@ def restore(backup, target, binary=None, expect=None, max_notes=25, receipts=Non
         with contextlib.suppress(FileNotFoundError):
             os.unlink(target / "exograph.toml")
         return report
-    if binary:
+    if binary is not None:
         try:
             measured, answers, problems = measure(binary, target, manifest, max_notes)
         except Failed as error:
@@ -1325,8 +1331,9 @@ def show_compare(found, where):
 def show_verify(report):
     print(f"Backup {report['id'][:12]}, created {report['created']}: "
           f"{show_totals(report['totals'])}.")
-    if report.get("other_manifest"):
-        print(f"NOT VERIFIED  This manifest is not {report['other_manifest']}: it is another "
+    if "other_manifest" in report:
+        given = report["other_manifest"] or "the id that was given, which is empty"
+        print(f"NOT VERIFIED  This manifest is not {given}: it is another "
               "one, or it was changed. An id is compared by its first 12 digits or more.")
     elif report["ok"]:
         print("ARCHIVE VERIFIED  Every file was read and is as the manifest says. No name is "
