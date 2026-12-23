@@ -74,10 +74,20 @@ function TabBar({ hrefOf }: { hrefOf: (path: string) => string }) {
   const bar = useRef<HTMLElement>(null);
   // The bar scrolls sideways: a view reached by a key or the palette may have its tab out
   // of sight, and then nothing on a narrow screen would say where the person is.
+  // The same when the window narrows, or the bar appears at all.
   useEffect(() => {
-    bar.current
-      ?.querySelector('[aria-current="page"]')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const show = () => {
+      bar.current
+        ?.querySelector('[aria-current="page"]')
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    show();
+    if (!bar.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(show);
+    observer.observe(bar.current);
+    return () => {
+      observer.disconnect();
+    };
   }, [pathname]);
   return (
     <nav

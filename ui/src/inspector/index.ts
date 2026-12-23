@@ -11,8 +11,8 @@ export const inspector: Feature = {
   path: '/inspect',
   chord: 'i',
   icon: InspectorIcon,
-  // With no note named (a code anchor, a new note, nothing yet) it shows no selection.
-  selects: (params) => params.has('note'),
+  // It shows a selection when it shows a note: not a code anchor, a new note, or nothing yet.
+  selects: (params) => !params.get('anchor') && Boolean(params.get('note')),
   page: lazy(() => import('./InspectorPage')),
   commands: [
     {

@@ -4,10 +4,31 @@
 
 import type { Page } from '@playwright/test';
 
+import type { UiServer } from './support/exograph.ts';
 import { expect, open, test } from './support/test.ts';
 import { HANDBOOK } from './support/vaults.ts';
 
 const NOTE = `vault=${HANDBOOK.vault}&note=${encodeURIComponent(HANDBOOK.path)}`;
+/** Its second line: the Inspector never comes to it without being told which line. */
+const LINE = /A deploy needs one approving review/;
+/** The source that line cites. */
+const SOURCE = 'Release notes';
+
+/** The line's address in the Inspector, with the line named. */
+const INSPECTED = new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}&line=[^&]+$`);
+
+/** The Inspector shows the note with the line selected. */
+async function lineIsOpen(page: Page) {
+  await expect(page).toHaveURL(INSPECTED);
+  await expect(page.locator('[role="option"][aria-selected="true"]')).toHaveText(LINE);
+}
+
+/** Finds the line in Search and opens it in the Inspector. */
+async function openLine(page: Page, server: UiServer) {
+  await open(page, server, '/search?q=approving');
+  await page.getByRole('main').getByRole('link', { name: LINE }).first().click();
+  await lineIsOpen(page);
+}
 
 /** The handbook note is the one selected on the Atlas: its row in the tree. */
 function onTheMap(page: Page) {
@@ -32,16 +53,8 @@ test.describe('one note across the views', () => {
     world,
   }) => {
     const views = page.getByRole('navigation', { name: 'Views' });
-    const line = page.getByRole('option', { name: new RegExp(HANDBOOK.line) });
-    await open(page, world.alice, '/search?q=Thursday');
-    await page
-      .getByRole('main')
-      .getByRole('link', { name: new RegExp(HANDBOOK.line) })
-      .first()
-      .click();
-    await expect(line).toBeVisible();
+    await openLine(page, world.alice);
     const inspected = address(page);
-    expect(inspected).toContain(`/inspect?${NOTE}`);
 
     await views.getByRole('link', { name: 'Atlas' }).click();
     await expect(onTheMap(page)).toBeVisible();
@@ -52,7 +65,7 @@ test.describe('one note across the views', () => {
     await expect(heading(page, 'Status')).toBeVisible();
     expect(address(page)).toBe('/status');
     await views.getByRole('link', { name: 'Inspector' }).click();
-    await expect(line).toBeVisible();
+    await lineIsOpen(page);
     expect(address(page)).toBe(inspected);
 
     await page.goBack();
@@ -61,14 +74,14 @@ test.describe('one note across the views', () => {
     await expect(onTheMap(page)).toBeVisible();
     expect(address(page)).toBe(mapped);
     await page.goBack();
-    await expect(line).toBeVisible();
+    await lineIsOpen(page);
     expect(address(page)).toBe(inspected);
     await page.goBack();
     await expect(page.getByRole('textbox', { name: 'Search notes, code and history' })).toHaveValue(
-      'Thursday',
+      'approving',
     );
     await page.goForward();
-    await expect(line).toBeVisible();
+    await lineIsOpen(page);
   });
 
   test('by keyboard alone, from the first page to a line, its evidence and its place on the map', async ({
@@ -80,28 +93,28 @@ test.describe('one note across the views', () => {
     await page.keyboard.press('/');
     const palette = page.getByRole('combobox', { name: 'Search commands, views and notes' });
     await expect(palette).toBeFocused();
-    await page.keyboard.type('Thursday afternoons');
-    const hit = page
-      .getByRole('listbox', { name: 'Commands' })
-      .getByRole('option', { name: new RegExp(HANDBOOK.line) });
+    await page.keyboard.type('approving review');
+    const hit = page.getByRole('listbox', { name: 'Commands' }).getByRole('option', { name: LINE });
     await expect(hit).toBeVisible();
     for (let i = 0; i < 10 && (await hit.getAttribute('aria-selected')) !== 'true'; i++) {
       await page.keyboard.press('ArrowDown');
     }
     await page.keyboard.press('Enter');
     await expect(heading(page, 'Inspector')).toBeFocused();
-    await expect(page).toHaveURL(new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}`));
-    await expect(page.getByRole('option', { name: new RegExp(HANDBOOK.line) })).toBeVisible();
+    await lineIsOpen(page);
+    await expect(page.getByRole('region', { name: 'Evidence' })).toContainText(SOURCE);
+    const inspected = address(page);
 
     await page.keyboard.press('g');
     await page.keyboard.press('a');
     await expect(onTheMap(page)).toBeVisible();
-    // The palette's own "Inspector" keeps the note too.
+    expect(address(page)).toBe(inspected.replace('/inspect', '/atlas'));
+    // The palette's own "Inspector" keeps the line too.
     await page.keyboard.press('ControlOrMeta+k');
     await expect(palette).toBeFocused();
     await page.keyboard.type('inspector');
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('option', { name: new RegExp(HANDBOOK.line) })).toBeVisible();
+    await lineIsOpen(page);
     // The browser's own Back key belongs to its window, which a headless one has not.
     await page.goBack();
     await expect(onTheMap(page)).toBeVisible();
@@ -115,7 +128,7 @@ test.describe('on a narrow display', () => {
     page,
     world,
   }) => {
-    await open(page, world.alice, `/inspect?${NOTE}`);
+    await openLine(page, world.alice);
     const tabs = page.getByRole('navigation', { name: 'Views' });
     await expect(tabs).toHaveCount(1);
     // By key, so the bar is not scrolled by the press itself.
@@ -139,12 +152,21 @@ test.describe('on a narrow display', () => {
       );
       expect(spill, `${title} is no wider than the screen`).toBeLessThanOrEqual(0);
     }
-    await expect(page).toHaveURL(new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}`));
+    await lineIsOpen(page);
     // And by the tab itself, then Back. The tree is folded away here: the note's panel
     // says which one is selected.
     await tabs.getByRole('link', { name: 'Atlas' }).click();
     await expect(page.getByRole('heading', { level: 2, name: HANDBOOK.title })).toBeVisible();
     await page.goBack();
-    await expect(page.getByRole('option', { name: new RegExp(HANDBOOK.line) })).toBeVisible();
+    await lineIsOpen(page);
+  });
+
+  test('a window made narrow brings the current tab into sight', async ({ page, world }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, world.alice, '/status');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(
+      page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Status' }),
+    ).toBeInViewport({ ratio: 0.95 });
   });
 });

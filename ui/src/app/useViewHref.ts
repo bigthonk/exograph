@@ -1,14 +1,13 @@
 import { useCallback, useState } from 'react';
-import { useLocation } from 'react-router';
+import { matchPath, useLocation } from 'react-router';
 
 import type { Feature } from './feature';
 import { FEATURES } from './features';
 import { selectionAfter } from './selection';
 
-/** The view an address is, such as `/atlas`; not one of the pages below it. */
+/** The view an address is, as the router matches it; not one of the pages below it. */
 function viewAt(pathname: string): Feature | undefined {
-  const path = pathname.replace(/\/+$/, '');
-  return FEATURES.find((feature) => feature.path === path);
+  return FEATURES.find((feature) => matchPath(feature.path, pathname) !== null);
 }
 
 /**

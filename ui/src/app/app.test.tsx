@@ -333,12 +333,22 @@ describe('what is selected', () => {
     expect(sidebarHref('Inspector')).toBe('/inspect');
   });
 
-  it('waits behind the Inspector while it reads code or writes a note', async () => {
+  it.each([
+    ['reads code', 'anchor=code%3A%2F%2Fpayments'],
+    ['reads code cited by a note', 'anchor=code%3A%2F%2Fpayments&note=b.md'],
+    ['writes a new note', 'note=&compose=new'],
+  ])('waits behind the Inspector while it %s', async (_, params) => {
     const router = renderApp(fakeClient(), `/atlas${NOTE}`);
     await screen.findByRole('heading', { name: 'Atlas', level: 1 });
-    await act(() => router.navigate('/inspect?anchor=code%3A%2F%2Fpayments&as_of=2026-11-02'));
+    await act(() => router.navigate(`/inspect?${params}&as_of=2026-11-02`));
     await screen.findByRole('heading', { name: 'Inspector', level: 1 });
     expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE}`);
+  });
+
+  it('is read from an address however the router matches it to the view', async () => {
+    renderApp(fakeClient(), `/ATLAS/${NOTE}`);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    expect(sidebarHref('Inspector')).toBe(`/inspect${NOTE}`);
   });
 
   it('is not taken from a page below a view, such as the synthetic fixture', async () => {

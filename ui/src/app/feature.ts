@@ -24,7 +24,8 @@ export interface Feature {
   /**
    * For a view that shows the shared selection (selection.ts) and keeps it in its
    * address: whether these parameters of its address choose something, or choose nothing
-   * on purpose, as the Atlas's overview does. False leaves what was selected as it was.
+   * on purpose, as the Atlas's overview does. False leaves what was selected as it was,
+   * but for the day, which always follows the address.
    * The frame's links hand the selection to every view that has this.
    */
   selects?: (params: URLSearchParams) => boolean;
