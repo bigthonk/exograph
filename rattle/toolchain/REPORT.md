@@ -72,7 +72,9 @@ after each:
    plan, the list of inputs and the build are of the recorded checkout, whatever a
    `.bazelrc` says or the given path comes to name. After the plan Bazel is asked once
    more where Rattle is, with the options the queries had: another answer than the
-   recorded checkout means that the plan is not of it, and the run is incomplete.
+   recorded checkout means that the plan is not of it, and the run is incomplete. (The
+   checkout is the folder that Bazel's answer names, not the folder of a file that the
+   BUILD file there may be a link to.)
 6. It checks that the build read the Rattle checkout of step 3: the build's own
    effective options have to name it last, and what Bazel's output base holds
    (`bazel info output_base`) must not be another.
@@ -279,7 +281,7 @@ evidence:
 | `built` | A target of another kind that was built | yes |
 | `built, not proved` | A crate or harness that was built with proving off, a program that no verdict covers, or a sliced crate | no |
 | `checked only` | A crate whose checker trials passed in a checker run | no |
-| `unclear` | It was built, or its tests passed, but the report cannot say of what exactly: a checkout had uncommitted changes, an unknown revision or changed during the run, the build reads a file that git does not track, the Rattle checkout was not confirmed, the run's options are unknown or one of them is not known to leave the build and the tests whole, or the plan lacks the target | no |
+| `unclear` | It was built, or its tests passed, but the report cannot say of what exactly: a checkout had uncommitted changes, an unknown revision or changed during the run, the build reads a file that git does not track, the Rattle checkout was not confirmed, the run's options are unknown or one of them is not known to leave the build and the tests whole, the plan lacks the target, or the plan as a whole is not good (Bazel could not list the targets or their proof settings, or listed them from another Rattle checkout than the one recorded) | no |
 | `failed` | It failed to build, or its tests failed | no |
 | `not run` | It has no result: left out, or the run did not reach it | no |
 | `not in the report` | The report has no such target | no |

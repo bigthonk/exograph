@@ -34,6 +34,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -281,23 +282,35 @@ def inputs_not_in_git(labels, roots):
 
 def files_under(folder, inside):
     """The files under a folder of the module, links followed, as paths from the module's
-    root, with every link to a folder on the way as a path of its own: a folder that was
-    walked under another name is not walked again, but the link that names it is looked
-    at. None when a folder could not be read: a list with a hole is no list."""
+    root, with every link as a path of its own: a folder that was walked under another
+    name is not walked again, but the link that names it is looked at. None when
+    something there could not be read: a list with a hole is no list."""
     found, walked = [], set()
 
-    def stop(error):
-        raise error
+    def walk(here):
+        real = os.path.realpath(here)
+        if real in walked:
+            return
+        walked.add(real)
+        for name in sorted(os.listdir(here)):
+            path = os.path.join(here, name)
+            kind = os.lstat(path).st_mode
+            if stat.S_ISLNK(kind):
+                found.append(os.path.relpath(path, folder))
+                try:
+                    kind = os.stat(path).st_mode
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISDIR(kind):
+                    walk(path)
+            elif stat.S_ISDIR(kind):
+                walk(path)
+            else:
+                found.append(os.path.relpath(path, folder))
 
     try:
-        for here, folders, files in os.walk(os.path.join(folder, inside), followlinks=True, onerror=stop):
-            real = os.path.realpath(here)
-            if real in walked:
-                folders[:] = []
-                continue
-            walked.add(real)
-            found += [os.path.relpath(os.path.join(here, name), folder) for name in files]
-            found += [os.path.relpath(os.path.join(here, name), folder) for name in folders if os.path.islink(os.path.join(here, name))]
+        if os.path.lexists(os.path.join(folder, inside)):
+            walk(os.path.join(folder, inside))
     except OSError:
         return None
     return sorted(found)
@@ -499,7 +512,11 @@ def plan_targets(rules, asked, patterns):
     twins = {r["with_tests"] for r in rules.values() if r["with_tests"] in rules}
     # By what the tests name, and by the macro that made it: either says harness.
     harnesses = {h for r in rules.values() for h in r["harnesses"]}
-    harnesses |= {rules[h]["with_tests"] for h in harnesses if h in rules and rules[h]["with_tests"]}
+    for harness in sorted(harnesses):
+        # With its tests it is a harness too. One with foreign code is made of a crate
+        # (NAME.crate), which has the twin.
+        made_of = [rules[harness], rules.get(rules[harness]["crate"])] if harness in rules else []
+        harnesses |= {name for part in made_of if part for name in (part["crate"], part["with_tests"]) if name}
     explicit = _explicit(patterns)
     targets = []
     for label in sorted(rules):
@@ -1039,6 +1056,9 @@ def evidence(report, target):
     if _is_test(target) and target.get("test") != "passed":
         return NOT_RUN
     build = report.get("build") or {}
+    if (report.get("plan") or {}).get("ok") is not True:
+        # Nothing says that the proof settings in the report are those of what was built.
+        return UNCLEAR
     if target.get("planned") is False or source_problems(report) or not isinstance(build.get("options"), list) or any(unknown_option(o) for o in build["options"]):
         return UNCLEAR
     if target.get("role") not in _roles(target.get("rule")):
@@ -1389,6 +1409,14 @@ def _last_lines(text, redact, count=6):
     return redact("\n".join(text.strip().splitlines()[-count:]))[:1200]
 
 
+def _folder_named(location):
+    """The folder of the file that `bazel query --output=location` names, with the links
+    on the way to the folder followed. Not the folder of what the file itself may link
+    to: a BUILD file that is a link into another checkout is still this folder's."""
+    path = location.strip().split(":", 1)[0]
+    return os.path.realpath(os.path.dirname(path)) if os.path.isabs(path) else None
+
+
 def destination(path):
     """Where a report goes: the folder that the path names now, with its links followed
     as the system follows them, and the file's name in it."""
@@ -1462,7 +1490,7 @@ def _run(args, runner, module, out):
     # Rattle's folder and its state come before the plan, which Rattle's macros make: a
     # checkout that moves after this is one that changed during the run.
     code, said, _ = runner.call(base + ["query", *query_flags, "--output=location", "@rattle//:BUILD.bazel"], module, capture=True)
-    rattle = os.path.dirname(os.path.realpath(said.split(":", 1)[0])) if code == 0 and said.strip() else None
+    rattle = _folder_named(said) if code == 0 else None
     redact.add(rattle, "$RATTLE")
     report["source"]["rattle"] = dict(rattle_state(rattle), changed_during_run=None, inputs_not_in_git=None, confirmed_by_build=None)
     save(report, out)
@@ -1520,7 +1548,7 @@ def _run(args, runner, module, out):
             # repository override in a .bazelrc, say) can point them at another checkout
             # than the one recorded, so they are asked again, with the options they had.
             code, said, _ = runner.call(base + ["query", *query_flags, "--output=location", "@rattle//:BUILD.bazel"], module, capture=True)
-            still = os.path.dirname(os.path.realpath(said.split(":", 1)[0])) if code == 0 and said.strip() else None
+            still = _folder_named(said) if code == 0 else None
             if still != rattle:
                 report["plan"].update(ok=False, error=report["plan"]["error"] or "the queries that gave the plan did not read the recorded Rattle checkout: asked again, Bazel "
                                       + (f"names {redact(still)}" if still else "could not say where Rattle is"))
@@ -1548,16 +1576,19 @@ def _run(args, runner, module, out):
                         os.remove(events)
                     code, _, _ = runner.call(base + ["run", *flags, *bound, f"--build_event_json_file={events}", dev], module)
                     started = started or code is not None
+                    # Looked at once, when the trial has ended: a signal that comes after
+                    # this is of the next step, and this trial keeps its outcome.
+                    ended = code is not None and not runner.interrupted
                     if code is not None:
                         # A trial that was interrupted says nothing, its options included.
-                        effective = None if runner.interrupted else read_events(events)["options"]
+                        effective = read_events(events)["options"] if ended else None
                         trials.append(effective)
                         if effective is None:
                             seen_options = None
                         elif seen_options is not None:
                             seen_options += [o for o in effective if o not in seen_options and not o.startswith("--build_event_json_file=")]
                         report["build"]["options"] = None if seen_options is None else [redact(o) for o in seen_options]
-                    if code is not None and not runner.interrupted:
+                    if ended:
                         # A pass is a trial that ran the checker: its own events give its
                         # options, and all of them are known to leave it whole
                         # (`--script_path` in a .bazelrc makes `bazel run` write a script,
