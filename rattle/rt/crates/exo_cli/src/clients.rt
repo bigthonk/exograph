@@ -6,6 +6,8 @@
 //! answer means, where a client keeps its JSON config, and the failure texts are total
 //! too, and so is `json_error_text`. The rest of this module looks at the process,
 //! the file system, or other programs, so those functions are `#[unconfined]`.
+//! A client that already has a server named `exograph` is left as it is
+//! ([`existing_outcome`]); Codex, whose `mcp add` replaces one, is asked first.
 
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
@@ -193,6 +195,8 @@ pub fn shell_quote(word: &str) -> String {
 pub struct Env {
     pub home: PathBuf,
     pub path: Option<OsString>,
+    /// `CLAUDE_CONFIG_DIR`: where Claude Code keeps `.claude.json` when not in `home`.
+    pub claude_dir: Option<PathBuf>,
 }
 
 impl Env {
@@ -206,7 +210,17 @@ impl Env {
         if home.as_os_str().is_empty() {
             return None;
         }
-        Some(Env { home, path: std::env::var_os("PATH") })
+        let claude_dir = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+            Some(dir) => {
+                if dir.is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(dir))
+                }
+            }
+            None => None,
+        };
+        Some(Env { home, path: std::env::var_os("PATH"), claude_dir })
     }
 
     /// The first file called `name` in a directory of `PATH`.
@@ -268,6 +282,9 @@ pub fn stable_exe(current: &Path, path: Option<&OsStr>) -> PathBuf {
 pub enum Outcome {
     Registered(String),
     AlreadyThere(String),
+    /// The client has a server named `exograph` that is another one, or that could not
+    /// be read, and was left as it is: where, then what it runs and how to replace it.
+    Different(String, String),
     NotFound,
     Failed(String),
 }
@@ -339,7 +356,15 @@ pub fn installed(client: Client, env: &Env) -> bool {
 #[unconfined]
 pub fn register<R: Runner>(client: Client, launch: &Launch, env: &Env, runner: &mut R) -> Outcome {
     match add_by_command(client) {
-        Some((command, args, where_)) => register_by_command(env, runner, command, &args, launch, where_),
+        Some((command, args, where_)) => {
+            if client == Client::Codex {
+                return register_with_codex(env, runner, &args, launch, where_);
+            }
+            match register_by_command(env, runner, command, &args, launch, where_) {
+                Outcome::AlreadyThere(at) => existing_outcome(at, claude_entry(env).as_ref(), launch, REMOVE_FROM_CLAUDE),
+                outcome => outcome,
+            }
+        }
         None => match json_config_path(client, &env.home) {
             Some(path) => register_in_json(&path, launch),
             None => Outcome::NotFound,
@@ -399,16 +424,23 @@ pub fn refused_at(shown: &str, why: &str) -> String
     out
 }
 
+/// What a command that failed said: its standard error, else its standard output.
+#[total]
+fn words_of(output: &RunOutput) -> String {
+    let said = String::from(String::from_utf8_lossy(&output.stderr).trim());
+    if said.is_empty() {
+        return String::from(String::from_utf8_lossy(&output.stdout).trim());
+    }
+    said
+}
+
 /// What a finished `<command> mcp add` means.
 #[total]
 pub fn command_outcome(command: &str, output: &RunOutput, where_: &str) -> Outcome {
     if output.success {
         return Outcome::Registered(String::from(where_));
     }
-    let mut said = String::from(String::from_utf8_lossy(&output.stderr).trim());
-    if said.is_empty() {
-        said = String::from(String::from_utf8_lossy(&output.stdout).trim());
-    }
+    let said = words_of(output);
     if said.to_lowercase().contains("already exists") {
         Outcome::AlreadyThere(String::from(where_))
     } else {
@@ -433,6 +465,169 @@ fn register_by_command<R: Runner>(
         Err(e) => Outcome::Failed(could_not("run", &program.display().to_string(), &e)),
         Ok(output) => command_outcome(command, &output, where_),
     }
+}
+
+/// How to take the server out of each client, as [`existing_outcome`] says it.
+const REMOVE_FROM_CLAUDE: &str = "run `claude mcp remove --scope user exograph`";
+const REMOVE_FROM_CODEX: &str = "run `codex mcp remove exograph`";
+const REMOVE_FROM_JSON: &str = "remove `exograph` from `mcpServers` in that file";
+
+/// Where Codex keeps its servers, for the report.
+const CODEX_CONFIG: &str = "~/.codex/config.toml";
+
+/// `codex mcp get` failed for another reason than that there is no server, and said
+/// `said`.
+#[total]
+pub fn get_failed(said: &str) -> String
+    ensures { result ≡ specs.get_failed said.now }
+{
+    let mut out = String::from("`codex mcp get` failed: ");
+    out.push_str(said);
+    out
+}
+
+/// Registers with Codex when it has no server of the name. `codex mcp add` would
+/// replace one, so an answer that is neither the server nor "there is none" registers
+/// nothing.
+#[unconfined]
+fn register_with_codex<R: Runner>(env: &Env, runner: &mut R, add_args: &[&str], launch: &Launch, at: &str) -> Outcome {
+    let program = match env.find_command("codex") {
+        Some(program) => program,
+        None => return Outcome::NotFound,
+    };
+    let mut args = Vec::new();
+    for arg in ["mcp", "get", SERVER_NAME, "--json"] {
+        args.push(String::from(arg));
+    }
+    let output = match runner.run(&program, &args) {
+        Err(e) => return Outcome::Failed(could_not("run", &program.display().to_string(), &e)),
+        Ok(output) => output,
+    };
+    if output.success {
+        return codex_outcome(&output, launch);
+    }
+    let said = words_of(&output);
+    if !said.to_lowercase().contains("no mcp server named") {
+        return Outcome::Failed(get_failed(&said));
+    }
+    match register_by_command(env, runner, "codex", add_args, launch, at) {
+        Outcome::AlreadyThere(at) => existing_outcome(at, None, launch, REMOVE_FROM_CODEX),
+        outcome => outcome,
+    }
+}
+
+/// What the server `codex mcp get exograph --json` printed comes to. One that is turned
+/// off is not the server `init` would register.
+#[total]
+pub fn codex_outcome(output: &RunOutput, launch: &Launch) -> Outcome {
+    let at = CODEX_CONFIG.to_string();
+    let doc = match exo_json_rt::parse(&String::from_utf8_lossy(&output.stdout)) {
+        Ok(doc) => doc,
+        Err(_) => return existing_outcome(at, None, launch, REMOVE_FROM_CODEX),
+    };
+    let entry = doc.get("transport");
+    if let Some(Value::Bool(false)) = doc.get("enabled") {
+        let mut what = String::from("It is turned off. ");
+        what.push_str(&entry_text(entry));
+        return Outcome::Different(at, other_server(&what, REMOVE_FROM_CODEX));
+    }
+    existing_outcome(at, entry, launch, REMOVE_FROM_CODEX)
+}
+
+/// The server Claude Code has at user scope, where its `mcp add` puts it.
+#[unconfined]
+fn claude_entry(env: &Env) -> Option<Value> {
+    let dir = match &env.claude_dir {
+        Some(dir) => dir,
+        None => &env.home,
+    };
+    match std::fs::read_to_string(dir.join(".claude.json")) {
+        Ok(text) => server_entry(&text),
+        Err(_) => None,
+    }
+}
+
+/// `mcpServers.exograph` of a client's JSON config.
+#[total]
+pub fn server_entry(text: &str) -> Option<Value> {
+    let doc = match exo_json_rt::parse(text) {
+        Ok(doc) => doc,
+        Err(_) => return None,
+    };
+    match doc.get("mcpServers") {
+        Some(servers) => servers.get(SERVER_NAME).cloned(),
+        None => None,
+    }
+}
+
+/// The command line of an entry: its `command` and `args`.
+#[total]
+fn entry_launch(entry: &Value) -> Option<Launch> {
+    let command = match entry.get("command") {
+        Some(Value::String(command)) => PathBuf::from(command),
+        _ => return None,
+    };
+    let mut args = Vec::new();
+    match entry.get("args") {
+        None => {}
+        Some(Value::Array(words)) => {
+            for word in words {
+                match word {
+                    Value::String(word) => args.push(word.clone()),
+                    _ => return None,
+                }
+            }
+        }
+        Some(_) => return None,
+    }
+    Some(Launch { command, args })
+}
+
+/// What an entry runs, or the address it connects to, as a sentence. Its environment
+/// is not named, as it may hold secrets; arguments and an address are printed whole.
+#[total]
+fn entry_text(entry: Option<&Value>) -> String {
+    if let Some(entry) = entry {
+        if let Some(found) = entry_launch(entry) {
+            let mut what = String::from("It runs: ");
+            what.push_str(&found.shell_line());
+            return what;
+        }
+        if let Some(Value::String(url)) = entry.get("url") {
+            let mut what = String::from("It connects to: ");
+            what.push_str(url);
+            return what;
+        }
+    }
+    "What it runs could not be read.".to_string()
+}
+
+/// What to say of another server: what it is, then how to replace it.
+#[total]
+pub fn other_server(what: &str, remove: &str) -> String
+    ensures { result ≡ specs.other_server what.now remove.now }
+{
+    let mut out = String::from(what);
+    out.push('\n');
+    out.push_str("      To replace it, ");
+    out.push_str(remove);
+    out.push_str(", then run `exograph init` again with the same --root and --name, without --repo or --org.");
+    out
+}
+
+/// What a server named `exograph` that is in a client already comes to: the one `init`
+/// would register when `entry` has the same command line, whatever else it has, else
+/// another one, which stays.
+#[total]
+pub fn existing_outcome(at: String, entry: Option<&Value>, launch: &Launch, remove: &str) -> Outcome {
+    if let Some(entry) = entry {
+        if let Some(found) = entry_launch(entry) {
+            if found.command.to_string_lossy() == launch.command.to_string_lossy() && found.args == launch.args {
+                return Outcome::AlreadyThere(at);
+            }
+        }
+    }
+    Outcome::Different(at, other_server(&entry_text(entry), remove))
 }
 
 /// The directory and file a client keeps its servers in, for the system called `os`.
@@ -481,7 +676,13 @@ fn register_in_json(path: &Path, launch: &Launch) -> Outcome {
     };
     let merged = match add_server(text.as_deref(), launch) {
         Ok(Some(merged)) => merged,
-        Ok(None) => return Outcome::AlreadyThere(shown),
+        Ok(None) => {
+            let entry = match &text {
+                Some(text) => server_entry(text),
+                None => None,
+            };
+            return existing_outcome(shown, entry.as_ref(), launch, REMOVE_FROM_JSON);
+        }
         Err(why) => return Outcome::Failed(refused_at(&shown, &why)),
     };
     match write_replacing(path, &merged) {

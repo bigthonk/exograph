@@ -161,7 +161,7 @@ describe('after an append', () => {
     expect(screen.getByText('Superseded (indexing…)')).toBeInTheDocument();
     expect(screen.getByText('Appended 1 line to Refund window.')).toBeInTheDocument();
     // The lineage and the actions follow the focused row: the new line, not yet listed.
-    const lineage = screen.getByRole('complementary', { name: 'Lineage' });
+    const lineage = screen.getByRole('complementary', { name: 'Why this line' });
     expect(
       within(lineage).getByText(
         'This line is written and waits for the index. Its lineage appears once it is listed.',
@@ -183,6 +183,23 @@ describe('after an append', () => {
     expect(within(list).getAllByRole('option', { selected: true })).toHaveLength(1);
   });
 
+  it('opens no drawer for a line still to be indexed, then or once it is listed', async () => {
+    setViewportWidth(900);
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    const { router } = setup(1);
+    const list = await screen.findByRole('listbox', { name: 'Lines of Refund window' });
+    await user.click(list.querySelector('[data-line-id="7eb7bae91f7a"]') as HTMLElement);
+    await user.click(await screen.findByRole('button', { name: /^Supersede/ }));
+    await user.click(await screen.findByRole('button', { name: 'Append' }));
+    await screen.findByText('Appended (indexing…)');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    list.focus();
+    await user.keyboard('{Enter}');
+    await tick(3);
+    expect(new URLSearchParams(router.state.location.search).get('line')).toBe('eeeeeeeeeeee');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('follows the selected line at a past day, not the provisional row it hides', async () => {
     const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
     const { router } = setup(100);
@@ -200,8 +217,10 @@ describe('after an append', () => {
     expect(option).not.toBeNull();
     expect(within(list).getAllByRole('option', { selected: true })).toEqual([option]);
     expect(list).toHaveAttribute('aria-activedescendant', option?.id);
-    const lineage = screen.getByRole('complementary', { name: 'Lineage' });
-    expect(within(lineage).getByRole('heading', { name: 'Line 7eb7bae91f7a' })).toBeInTheDocument();
+    const lineage = screen.getByRole('complementary', { name: 'Why this line' });
+    expect(
+      within(lineage).getByRole('heading', { name: 'cursor-ada, an AI assistant, inferred this' }),
+    ).toBeInTheDocument();
     expect(within(lineage).queryByText(/waits for the index/)).toBeNull();
     // The actions describe that line, off for the day.
     const supersede = screen.getByRole('button', { name: /^Supersede/ });

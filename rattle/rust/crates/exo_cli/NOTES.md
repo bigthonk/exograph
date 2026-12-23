@@ -11,7 +11,7 @@ index. Depends on `exo_access`, `exo_config`, `exo_http`, `exo_json`, `exo_mcp` 
 
 ## State
 
-Works under cargo: 29 tests in `src/tests.rs` and 5 in `tests/reference.rs` pass, no
+Works under cargo: 30 tests in `src/tests.rs` and 4 in `tests/reference.rs` pass, no
 warning. Not built with Bazel here (no Rattle toolchain on this machine). `BUILD.bazel`
 declares the `rattle_library` (all of `src/`) and its `rattle_test`; the `rattle_binary`
 `exograph_skeleton` is its own package, `skeleton/` (`skeleton/src/main.rs`, which cargo
@@ -83,10 +83,8 @@ fn main() -> std::process::ExitCode { exo_cli::run_process(its_crate::Source::ne
 Nothing in this crate changes. `run_process_with(Platform { tools, runner, shutdown })`
 also takes the two other seams below. `a_tools_crate_plugs_in_through_the_seam` tests it.
 
-What `serve` does not do, because it belongs to crates that are not built yet: the
-read set, closing running calls with a grace on stdio (calls
-run one at a time on the reading thread, so the end of input is seen after the last
-answer).
+Over stdio calls run one at a time on the reading thread, so the end of input is seen
+after the last answer.
 
 ## `status` without an index
 
@@ -113,10 +111,11 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   pub trait Shutdown: Send + 'static {
       fn listen(&mut self) -> Result<()> { Ok(()) }
       fn wait(&mut self) -> Option<String>;
+      fn exit(&self) {}
   }
   ```
 
-  `serve_http` calls `listen` once, before anything else; no other command does, so a
+  The two servers call `listen` once, before anything else; no other command does, so a
   signal ends them on the spot. `HttpServer::run`
   gives `wait` a thread; when it returns a name, the line `<name>: stopping` is logged
   and `Hosted::shutdown` runs (refuse new requests, wait up to 35 s for calls in flight,
@@ -139,8 +138,12 @@ has indexed it is not, and the tools crate answers `status` itself through the s
   }
   ```
 
-- Over stdio the end of input is the ordinary end. A stop signal ends the process;
-  nothing is half-written, because no tool of this build writes.
+- Over stdio the end of input is the ordinary end, and a stop acts like it: the input
+  reads as ended from then on (`StoppableInput`), and the message being handled gets up to
+  35 s. A thread that waits for input cannot be interrupted, so then the waiting thread
+  stops the background work and calls `Shutdown::exit`. After the 35 s
+  `ToolSource::end_writes` closes the writes first. The native twin (`rt/crates/exo_cli`)
+  has no such stop.
 - No panic hook is installed (the reference prints `exograph: thread ... panicked`):
   Rattle's `panic::set_hook` takes a boxed closure, which the conventions steer away
   from, and nothing here is meant to panic.
@@ -149,22 +152,23 @@ has indexed it is not, and the tools crate answers `status` itself through the s
 
 Rattle's std has no `process::Command`; cargo's has. `init` registers Claude Desktop and Cursor by
 editing their JSON file, which needs none. Claude Code and Codex are registered by
-running `claude mcp add ...` and `codex mcp add ...`; that goes through
+running `claude mcp add ...` and `codex mcp add ...` (after `codex mcp get`, difference
+15); that goes through
 
 ```rust
 pub trait Runner { fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String>; }
 ```
 
 The program cargo builds gives it `exo_platform::Programs` (`std::process::Command`, no
-input) and registers both as the reference does
+input) and registers both
 (`crates/exograph/tests/platform.rs`). A Rattle build has `NoRunner`, which answers "this
 build of exograph cannot start another program". `init` then prints, as the reference does for any registration that failed,
 `not registered: could not run <path>: ...` with the line to add by hand, and exits 1.
 So with `NoRunner`, `exograph init` on a machine that has `claude` or `codex` on `PATH`
 makes the root, registers the JSON clients, and exits 1 for the one it could not start;
 `--no-clients` or `--client cursor` avoids that. The arguments (`command_args`) and the reading of
-the command's answer (`command_outcome`, "already exists" included) are pure functions
-and are tested.
+the command's answers (`command_outcome`, "already exists" included, and
+`codex_outcome`) are pure functions and are tested.
 
 ## Other duties from exo_mcp's NOTES.md
 
@@ -198,6 +202,7 @@ Command::{Serve, ServeHttp, Sync, Call, CredentialIssue, CredentialRevoke, Crede
 Who { agent, as_, for_ }
 clients::{Client, Launch::{serve, shell_line, json_entry}, shell_quote, Env, find_on_path, stable_exe,
           Outcome, Runner, RunOutput, NoRunner, installed, register, command_args, command_outcome,
+          codex_outcome, server_entry, existing_outcome,
           json_config_place, json_config_path, add_server(old text, launch) -> Result<Option<new text>, String>,
           write_replacing, json_error_text}
 init::{InitOptions, InitEnv, InitReport{text, failed}, init, open_root -> OpenRoot{dir, config},
@@ -217,25 +222,18 @@ run::{run_main(args, default_root, platform, stdin, &mut out, &mut err) -> u8,
 
 ## Agreement with the reference
 
-`tests/reference.rs` runs both binaries in turn in one sandbox (an empty environment, a
-home of its own, nothing on `PATH`) and compares standard output, standard error, the
-exit code and every file left behind. It is outside `src/`, so only cargo builds it; it
-does nothing when `<repository>/target/release/exograph` is absent.
+`tests/reference.rs` plays the groups `usage`, `init`, `status` and `credential` of
+`fixtures/compat/` (its `README.md`) with the skeleton binary: each command line runs in
+a sandbox (an empty environment, a home of its own), and standard output, standard
+error, the exit code and what is left in the sandbox (files, directories, links, and
+which of them only their owner may read) have to be what the original did. It is
+outside `src/`, so only cargo builds it. It does not need the original, and a missing
+fixture fails it. The places that differ are marked there with a number of the next
+section.
 
-| Group | Compared | Same |
-|---|---|---|
-| `--help`, `--version`, usage errors, not-a-root, arguments that are not JSON | 53 command lines | 53 |
-| `init`: new roots, existing roots, names, repositories, Cursor and Claude Desktop configs in a temp home | 25 scenarios (30 runs) | 25 |
-| `call status` and its errors: no caller, chains, `--agent`, `repo` globs, unknown tool, bad arguments, repositories not indexed, a team's agent with a pinned model | 3 scenarios (27 calls) | 3 |
-| `credential` and `serve` refusals | 2 scenarios (10 runs after `init`) | 2 |
-
-The stdio session (initialize, tools/list, status, two failed calls, ping) is compared
-with the complete program instead, in `crates/exograph/tests/reference.rs`: like the
-reference, it serves as the `indexer`, which the skeleton never is.
-
-By hand, with a shell script in the scratchpad, 77 more scenario lines were compared;
-the four that differ are differences 1, 3 and 8 below (three `serve` lines and one
-`credential list`).
+The stdio and HTTP sessions, and these groups again, are played with the complete program
+in `crates/exograph/tests/reference.rs`: like the reference, it serves as the `indexer`,
+which the skeleton never is.
 
 ## Deliberate differences
 
@@ -281,6 +279,20 @@ the four that differ are differences 1, 3 and 8 below (three `serve` lines and o
 14. **An HTTP server that cannot bind its address** leaves the vaults as they are. The
     reference starts committing before it binds, so it commits what was uncommitted and
     then fails.
+15. **`init` and a client that has a server named `exograph`.** The reference runs
+    `codex mcp add`, which replaces the entry without asking (seen with Codex 0.179.0).
+    Here `codex mcp get exograph --json` is asked first, and only its "No MCP server
+    named" leads to `mcp add`; any other failure registers nothing and exits 1. For
+    every client an entry with the same command and arguments is `already registered`,
+    but for one that is turned off in Codex. Any other is left as it is, and the report
+    says what it runs (never its environment) and how to replace it, where the reference
+    says only `already has a server named exograph`. Such a client does not count as
+    registered.
+    Claude Code's own `mcp add` refuses the name; its entry is then read from
+    `.claude.json`, in `CLAUDE_CONFIG_DIR` or the home directory. When a client has the server, the report
+    gives the README's first prompt, which names Exograph (`init::FIRST_PROMPT`,
+    `tests/first_prompt.rs`), where the reference ends with "ask it to remember
+    something": Claude Code took that for its own memory.
 
 ## std APIs
 

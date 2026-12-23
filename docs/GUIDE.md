@@ -99,8 +99,16 @@ When some clients run a source build and any runs 0.1.0, restart them all as wel
 
 `init` prints what it did for each client. One that already has a server named `exograph`
 is left as it is, so it may point at another memory: to connect it to this one, remove that
-server in the client and run `init` again. Running `init` again only registers
-clients: it never rewrites `exograph.toml`. `exograph init --help` lists the options.
+server in the client and run `init` again. Codex is the exception in 0.1.0: that `init`
+replaces the entry without asking (seen with Codex 0.179.0), so run
+`codex mcp get exograph` first. The rewrite in `rattle/rust`, which releases do not build
+yet, leaves Codex's entry too, and says for each client what the server that is there runs
+and how to replace it. Running `init` again only registers clients: it never rewrites
+`exograph.toml`. `exograph init --help` lists the options.
+
+What an assistant should do with the memory when a task starts and ends is one page of
+instructions for any client, with steps for registering by hand:
+[examples/memory-workflow](../examples/memory-workflow/README.md).
 
 **Which memory a command uses:** the folder given with `--root`, else the one
 `EXOGRAPH_ROOT` names, else `~/exograph`. If yours is in another folder, give the same

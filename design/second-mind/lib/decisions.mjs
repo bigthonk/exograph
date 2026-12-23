@@ -1,0 +1,176 @@
+// @ts-check
+// What the two prototypes mean by "a decision", worked out from the lines `read` returns
+// at `detailed`. Pure functions, no DOM. SELECTION.md, section 2, is the prose.
+//
+// `read` takes no `as_of` for a note, so a view always has a note's lines whole and works
+// out itself how they stood on a day. "Now" is today's date, passed in like any other.
+
+/**
+ * @import { NoteLoc, ObsLine } from '../../../ui/src/api/generated.ts'
+ *
+ * @typedef {object} Decision
+ * @property {string} id       The line id of its first line. A correction never changes it;
+ *   being made one with another decision can, and `firsts` still holds the old one.
+ * @property {{ note: string, id: string }[]} firsts The ids of every decision it began from: more than one when
+ *   a line replaced two decisions and so made them one. `id` is the first of them.
+ * @property {string} vault
+ * @property {string} note     The note of its first line. A later line can be in another.
+ * @property {ObsLine[]} lines What was replaced before what replaced it.
+ *
+ * @typedef {'current' | 'replaced' | 'ended' | 'later'} Standing
+ * @typedef {'stated' | 'unconfirmed' | 'confirmed' | 'untagged'} Support
+ */
+
+/** The line's id. A line `read` returns always has one. @param {ObsLine} line */
+export const idOf = (line) => line.loc.line_id ?? '';
+
+/**
+ * The day a line starts to hold. A line the server gives no range has always held, as in
+ * the Atlas (`holdsOn` of ui/src/provenance/model.ts).
+ *
+ * @param {ObsLine} line
+ */
+export const startOf = (line) => line.valid?.from ?? '';
+
+/** @param {Pick<NoteLoc, 'vault' | 'note' | 'line_id'>} loc */
+const keyOf = (loc) => JSON.stringify([loc.vault, loc.note, loc.line_id]);
+
+/** Whether two answers hold the same line. @param {ObsLine} a @param {ObsLine} b */
+export const sameLine = (a, b) => keyOf(a.loc) === keyOf(b.loc);
+
+/** Whether two answers hold the same decision. @param {Decision} a @param {Decision} b */
+export const sameDecision = (a, b) => a.vault === b.vault && a.note === b.note && a.id === b.id;
+
+/**
+ * The decisions among `lines`, which are whole notes in file order: every set of lines
+ * joined by `superseded_by` that began from a line of the category `decision`. What
+ * replaced what gives the order, never the dates: a correction may carry an earlier one.
+ *
+ * @param {readonly ObsLine[]} lines
+ * @returns {Decision[]}
+ */
+export function decisionsOf(lines) {
+  const byKey = new Map(lines.map((line) => [keyOf(line.loc), line]));
+  /** @type {Map<ObsLine, ObsLine[]>} The loaded lines that replace each line. */
+  const next = new Map();
+  /** @type {Map<ObsLine, ObsLine[]>} The loaded lines each line replaces. */
+  const previous = new Map(lines.map((line) => [line, []]));
+  for (const line of lines) {
+    const by = (line.superseded_by ?? []).flatMap((loc) => byKey.get(keyOf(loc)) ?? []);
+    next.set(line, by);
+    for (const other of by) previous.get(other)?.push(line);
+  }
+  // Only what came of a decision is part of one: a reason replaced along with one is not,
+  // and does not join two decisions either.
+  const roots = lines.filter((l) => previous.get(l)?.length === 0 && l.category === 'decision');
+  const part = new Set(roots);
+  for (const member of part) for (const other of next.get(member) ?? []) part.add(other);
+  /** @type {Set<ObsLine>} */
+  const seen = new Set();
+  /** @type {Decision[]} */
+  const out = [];
+  for (const line of lines) {
+    if (seen.has(line) || !part.has(line)) continue;
+    const members = new Set([line]);
+    for (const member of members) {
+      for (const other of [...(next.get(member) ?? []), ...(previous.get(member) ?? [])]) {
+        if (part.has(other)) members.add(other);
+      }
+    }
+    for (const member of members) seen.add(member);
+    // By note path, then file order, so the order the notes were loaded in does not show.
+    const inFile = lines
+      .filter((l) => members.has(l))
+      .sort((a, b) => (a.loc.note < b.loc.note ? -1 : a.loc.note > b.loc.note ? 1 : 0));
+    const firsts = inFile.filter((l) => roots.includes(l));
+    const [first] = firsts;
+    if (!first) continue;
+    // Kahn's order. There is no cycle to meet: a line's id is a hash of its text, which
+    // holds the ids of the lines it replaces.
+    /** @type {ObsLine[]} */
+    const ordered = [];
+    while (ordered.length < members.size) {
+      const ready = inFile.find(
+        (l) =>
+          !ordered.includes(l) &&
+          (previous.get(l) ?? []).every((p) => !members.has(p) || ordered.includes(p)),
+      );
+      if (!ready) break;
+      ordered.push(ready);
+    }
+    out.push({
+      id: idOf(first),
+      firsts: firsts.map((l) => ({ note: l.loc.note, id: idOf(l) })),
+      vault: first.loc.vault,
+      note: first.loc.note,
+      lines: ordered,
+    });
+  }
+  return out;
+}
+
+/**
+ * Where a line stands on `day`: replaced by a line that had started by then, not started yet,
+ * past its end, or current.
+ *
+ * @param {ObsLine} line
+ * @param {string} day YYYY-MM-DD, as the server resolved it; today's date for a view of now.
+ * @param {readonly ObsLine[]} lines The loaded lines, to date the replacements.
+ * @returns {Standing}
+ */
+export function standingOf(line, day, lines) {
+  const end = line.valid?.to;
+  const over = end !== undefined && end <= day;
+  const replaced = (line.superseded_by ?? []).some((by) => {
+    const other = lines.find((l) => keyOf(l.loc) === keyOf(by));
+    // One in a note still to be loaded has no date here. The server ends a line where its
+    // first replacement starts, unless the line gives its own end, so that end tells.
+    return other ? startOf(other) <= day : end === undefined || over;
+  });
+  // Before its start too: a line replaced by an earlier-dated one will never hold.
+  if (replaced) return 'replaced';
+  if (startOf(line) > day) return 'later';
+  return over ? 'ended' : 'current';
+}
+
+/**
+ * How far a line can be relied on. Only a person's endorsement confirms an agent's
+ * inference, from the day that endorsement holds: another agent repeating it does not.
+ *
+ * @param {ObsLine} line
+ * @param {string} day
+ * @param {readonly ObsLine[]} lines
+ * @param {string} title The title of the line's note: a pointer names a note by its title
+ *   or its path, and a line id is only unique within a note.
+ * @returns {Support}
+ */
+export function supportOf(line, day, lines, title) {
+  if (line.provenance === null) return 'untagged';
+  if (line.provenance === 'stated') return 'stated';
+  const endorsed = lines.some(
+    (other) =>
+      other.author.kind === 'human' &&
+      standingOf(other, day, lines) === 'current' &&
+      other.loc.vault === line.loc.vault &&
+      other.pointers.some(
+        (p) =>
+          p.type === 'endorses' &&
+          p.resolved &&
+          p.line_id === idOf(line) &&
+          (p.target === title || p.target === line.loc.note),
+      ),
+  );
+  return endorsed ? 'confirmed' : 'unconfirmed';
+}
+
+/**
+ * The lines of a decision that hold on `day`: one as a rule, two when two lines replaced
+ * the same one and neither replaced the other, none before it was made.
+ *
+ * @param {Decision} decision
+ * @param {string} day
+ * @param {readonly ObsLine[]} lines
+ */
+export function currentOf(decision, day, lines) {
+  return decision.lines.filter((line) => standingOf(line, day, lines) === 'current');
+}

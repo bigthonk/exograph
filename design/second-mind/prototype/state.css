@@ -1,0 +1,33 @@
+/*
+ * Proposed state tokens: how a line stands, over the colours docs/ui/DESIGN.md has.
+ * SPEC.md, section 5, says what each is for. No new colour is added.
+ *
+ * Hue already says who wrote a line and how sure they were (stated, inferred, human, AI),
+ * so a state is told by ink, border and a word. Only `unconfirmed` keeps a hue, because it
+ * is the provenance hue: it says the same thing.
+ */
+:root {
+  /* Holds now. The strongest ink on the page. */
+  --state-current: var(--surface);
+  --state-current-fill: var(--fg);
+  --state-current-border: var(--fg);
+  /* Held before; a later line replaced it. */
+  --state-replaced: var(--fg-muted);
+  --state-replaced-fill: var(--surface-2);
+  --state-replaced-border: var(--line-control);
+  /* Inferred or a hunch, and no person has confirmed it. */
+  --state-unconfirmed: var(--prov-inferred);
+  --state-unconfirmed-fill: var(--warning-soft);
+  --state-unconfirmed-border: var(--prov-inferred);
+  /* Written here a moment ago; the index has not caught up. */
+  --state-pending: var(--accent-soft-fg);
+  --state-pending-fill: var(--accent-soft);
+  --state-pending-border: var(--accent);
+  /* What the panel shows. */
+  --state-chosen-fill: var(--accent-soft);
+  --state-chosen-border: var(--accent);
+  /* Not part of the chosen decision: still readable, no elevation. */
+  --state-quiet: var(--fg-muted);
+  --state-quiet-fill: var(--land);
+  --state-quiet-border: var(--line);
+}

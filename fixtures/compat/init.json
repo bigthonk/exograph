@@ -1,0 +1,2101 @@
+{
+ "about": "exograph init: new roots, existing roots, names, repositories, and registration with each client. The files left behind are compared too.",
+ "scenarios": [
+  {
+   "name": "plain",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "every client, none installed",
+   "steps": [
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          not installed",
+       "  Codex           not installed",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "name and organisation",
+   "steps": [
+    {
+     "run": ["init","--root","{S}/work/r","--name","alice","--org","acme","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:alice.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:alice",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"acme\"",
+       "",
+       "# You. Your private notes are in vaults/person/alice.",
+       "[people.alice]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:alice.",
+       "[agents.claude-code]",
+       "owner = \"person:alice\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:alice\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:alice\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:alice\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a bad name",
+   "steps": [
+    {
+     "run": ["init","--root","r","--name","Not A Name","--no-clients"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: name: \"Not A Name\" is not a name: a lowercase letter or digit, then letters, digits or '-'",
+       ""
+      ]
+     }
+    },
+    {"files":".","expect":{"home/":"","work/":""}}
+   ]
+  },
+  {
+   "name": "repositories, then again",
+   "steps": [
+    {
+     "run": [
+      "init",
+      "--root",
+      "r",
+      "--name",
+      "alice",
+      "--repo",
+      "https://github.com/a/b.git",
+      "--repo",
+      "git@github.com:c/d.git",
+      "--no-clients"
+     ],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:alice.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:alice",
+       "A running server clones and indexes the 2 repositories in the background; `exograph sync` does it now.",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Using the root at {S}/work/r as person:alice; its exograph.toml is unchanged.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:alice",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["init","--root","r","--org","x","--no-clients"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: r/exograph.toml exists already, and --org and --repo only shape a new root: edit the file instead",
+       ""
+      ]
+     }
+    },
+    {
+     "run": ["init","--root","r","--name","bob","--no-clients"],
+     "expect": {"exit":1,"stderr":["exograph: name: {S}/work/r/exograph.toml has no [people.bob]",""]}
+    },
+    {
+     "run": ["init","--root","r","--name","alice"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Using the root at {S}/work/r as person:alice; its exograph.toml is unchanged.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          not installed",
+       "  Codex           not installed",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:alice",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"alice\"",
+       "",
+       "# You. Your private notes are in vaults/person/alice.",
+       "[people.alice]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:alice.",
+       "[agents.claude-code]",
+       "owner = \"person:alice\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:alice\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:alice\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:alice\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "[[repo]]",
+       "url = \"https://github.com/a/b.git\"",
+       "",
+       "[[repo]]",
+       "url = \"git@github.com:c/d.git\"",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a client named and missing",
+   "steps": [
+    {
+     "run": ["init","--root","r","--client","cursor"],
+     "expect": {
+      "exit": 1,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Cursor          not found on this machine",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "four clients named",
+   "steps": [
+    {
+     "run": [
+      "init",
+      "--root",
+      "r",
+      "--client",
+      "cursor",
+      "--client",
+      "codex",
+      "--client",
+      "claude-code",
+      "--client",
+      "claude-desktop"
+     ],
+     "expect": {
+      "exit": 1,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Cursor          not found on this machine",
+       "  Codex           not found on this machine",
+       "  Claude Code     not found on this machine",
+       "  Claude Desktop  not found on this machine",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor, twice",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+       "  Codex           not installed",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "run": ["init","--root","r","--client","cursor"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Using the root at {S}/work/r as person:dan; its exograph.toml is unchanged.",
+       "",
+       "Clients:",
+       "  Cursor          already has a server named exograph, left as it is ({S}/home/.cursor/mcp.json)",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Using the root at {S}/work/r as person:dan; its exograph.toml is unchanged.",
+        "",
+        "Clients:",
+        "  Cursor          already registered ({S}/home/.cursor/mcp.json)",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": [
+       "{",
+       "  \"mcpServers\": {",
+       "    \"exograph\": {",
+       "      \"command\": \"{S}/x/exograph\",",
+       "      \"args\": [",
+       "        \"serve\",",
+       "        \"--root\",",
+       "        \"{S}/work/r\",",
+       "        \"--as\",",
+       "        \"agent:cursor\",",
+       "        \"--for\",",
+       "        \"person:dan\"",
+       "      ]",
+       "    }",
+       "  }",
+       "}",
+       ""
+      ],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor with a config",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {
+     "file": "home/.cursor/mcp.json",
+     "text": ["{\"a\": 1, \"mcpServers\": {\"z\": {\"command\": \"q\"}}, \"b\": [1,2.50,{\"k\":null}]}",""]
+    },
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+       "  Codex           not installed",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": [
+       "{",
+       "  \"a\": 1,",
+       "  \"mcpServers\": {",
+       "    \"z\": {",
+       "      \"command\": \"q\"",
+       "    },",
+       "    \"exograph\": {",
+       "      \"command\": \"{S}/x/exograph\",",
+       "      \"args\": [",
+       "        \"serve\",",
+       "        \"--root\",",
+       "        \"{S}/work/r\",",
+       "        \"--as\",",
+       "        \"agent:cursor\",",
+       "        \"--for\",",
+       "        \"person:dan\"",
+       "      ]",
+       "    }",
+       "  },",
+       "  \"b\": [",
+       "    1,",
+       "    2.5,",
+       "    {",
+       "      \"k\": null",
+       "    }",
+       "  ]",
+       "}",
+       ""
+      ],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor with numbers and escapes",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {
+     "file": "home/.cursor/mcp.json",
+     "text": "{\"a\":\"é\\u00e9\\ud83d\\ude00\\u0007\\/\",\"n\":[1.0,-0,1E5,0.1e-7,-12,18446744073709551615],\"e\":{},\"l\":[]}"
+    },
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+       "  Codex           not installed",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": [
+       "{",
+       "  \"a\": \"éé😀\\u0007/\",",
+       "  \"n\": [",
+       "    1.0,",
+       "    -0.0,",
+       "    100000.0,",
+       "    1e-8,",
+       "    -12,",
+       "    18446744073709551615",
+       "  ],",
+       "  \"e\": {},",
+       "  \"l\": [],",
+       "  \"mcpServers\": {",
+       "    \"exograph\": {",
+       "      \"command\": \"{S}/x/exograph\",",
+       "      \"args\": [",
+       "        \"serve\",",
+       "        \"--root\",",
+       "        \"{S}/work/r\",",
+       "        \"--as\",",
+       "        \"agent:cursor\",",
+       "        \"--for\",",
+       "        \"person:dan\"",
+       "      ]",
+       "    }",
+       "  }",
+       "}",
+       ""
+      ],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor with a key twice",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {"file":"home/.cursor/mcp.json","text":"{\"a\":1,\"mcpServers\":{\"z\":{\"command\":\"q\"}},\"a\":2}"},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+       "  Codex           not installed",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "files": "home",
+     "expect": {
+      ".cursor/": "",
+      ".cursor/mcp.json": [
+       "{",
+       "  \"a\": 1,",
+       "  \"mcpServers\": {",
+       "    \"z\": {",
+       "      \"command\": \"q\"",
+       "    },",
+       "    \"exograph\": {",
+       "      \"command\": \"{S}/x/exograph\",",
+       "      \"args\": [",
+       "        \"serve\",",
+       "        \"--root\",",
+       "        \"{S}/work/r\",",
+       "        \"--as\",",
+       "        \"agent:cursor\",",
+       "        \"--for\",",
+       "        \"person:dan\"",
+       "      ]",
+       "    }",
+       "  },",
+       "  \"a\": 2",
+       "}",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/7",
+      "rewrite": {
+       ".cursor/": "",
+       ".cursor/mcp.json": [
+        "{",
+        "  \"a\": 2,",
+        "  \"mcpServers\": {",
+        "    \"z\": {",
+        "      \"command\": \"q\"",
+        "    },",
+        "    \"exograph\": {",
+        "      \"command\": \"{S}/x/exograph\",",
+        "      \"args\": [",
+        "        \"serve\",",
+        "        \"--root\",",
+        "        \"{S}/work/r\",",
+        "        \"--as\",",
+        "        \"agent:cursor\",",
+        "        \"--for\",",
+        "        \"person:dan\"",
+        "      ]",
+        "    }",
+        "  }",
+        "}",
+        ""
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor: a list",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {"file":"home/.cursor/mcp.json","text":["[1]",""]},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 1,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          not registered: {S}/home/.cursor/mcp.json: the file does not hold a JSON object",
+       "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:cursor --for person:dan",
+       "  Codex           not installed",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": ["[1]",""],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor: mcpServers is a number",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {"file":"home/.cursor/mcp.json","text":["{\"mcpServers\": 3}",""]},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 1,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          not registered: {S}/home/.cursor/mcp.json: mcpServers is not a JSON object",
+       "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:cursor --for person:dan",
+       "  Codex           not installed",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": ["{\"mcpServers\": 3}",""],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor: not JSON",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {"file":"home/.cursor/mcp.json","text":["{\"mcpServers\": {",""]},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 1,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          not registered: {S}/home/.cursor/mcp.json: not valid JSON: EOF while parsing an object at line 2 column 0",
+       "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:cursor --for person:dan",
+       "  Codex           not installed",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": ["{\"mcpServers\": {",""],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor: white space",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {"file":"home/.cursor/mcp.json","text":["   ",""]},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+       "  Codex           not installed",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          registered ({S}/home/.cursor/mcp.json)",
+        "  Codex           not installed",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": [
+       "{",
+       "  \"mcpServers\": {",
+       "    \"exograph\": {",
+       "      \"command\": \"{S}/x/exograph\",",
+       "      \"args\": [",
+       "        \"serve\",",
+       "        \"--root\",",
+       "        \"{S}/work/r\",",
+       "        \"--as\",",
+       "        \"agent:cursor\",",
+       "        \"--for\",",
+       "        \"person:dan\"",
+       "      ]",
+       "    }",
+       "  }",
+       "}",
+       ""
+      ],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "cursor: there already",
+   "steps": [
+    {"dir":"home/.cursor"},
+    {"file":"home/.cursor/mcp.json","text":["{\"mcpServers\": {\"exograph\": {}}}",""]},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          already has a server named exograph, left as it is ({S}/home/.cursor/mcp.json)",
+       "  Codex           not installed",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Code     not installed",
+        "  Claude Desktop  not installed",
+        "  Cursor          already has a server named exograph, left as it is ({S}/home/.cursor/mcp.json)",
+        "      What it runs could not be read.",
+        "      To replace it, remove `exograph` from `mcpServers` in that file, then run `exograph init` again with the same --root and --name, without --repo or --org.",
+        "  Codex           not installed",
+        "",
+        "No client was registered. A client connects by running this, with its own agent",
+        "(claude-code, claude-desktop, cursor, codex) after --as:",
+        "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "home/.cursor/mcp.json": ["{\"mcpServers\": {\"exograph\": {}}}",""],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "claude desktop, both places, a root with a space",
+   "steps": [
+    {"dir":"home/Library/Application Support/Claude"},
+    {"dir":"home/.config/Claude"},
+    {
+     "run": ["init","--root","r with space","--client","claude-desktop"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r with space, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Desktop  registered ({S}/home/.config/Claude/claude_desktop_config.json)",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": {
+      "why": "exo_cli/15",
+      "rewrite": {
+       "exit": 0,
+       "stdout": [
+        "Made a root at {S}/work/r with space, with you as person:dan.",
+        "",
+        "Clients:",
+        "  Claude Desktop  registered ({S}/home/.config/Claude/claude_desktop_config.json)",
+        "",
+        "Restart a client to load the server, then tell it something, naming Exograph:",
+        "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+        ""
+       ]
+      }
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.config/": "",
+      "home/.config/Claude/": "",
+      "home/.config/Claude/claude_desktop_config.json": [
+       "{",
+       "  \"mcpServers\": {",
+       "    \"exograph\": {",
+       "      \"command\": \"{S}/x/exograph\",",
+       "      \"args\": [",
+       "        \"serve\",",
+       "        \"--root\",",
+       "        \"{S}/work/r with space\",",
+       "        \"--as\",",
+       "        \"agent:claude-desktop\",",
+       "        \"--for\",",
+       "        \"person:dan\"",
+       "      ]",
+       "    }",
+       "  }",
+       "}",
+       ""
+      ],
+      "home/Library/": "",
+      "home/Library/Application Support/": "",
+      "home/Library/Application Support/Claude/": "",
+      "work/": "",
+      "work/r with space/": "",
+      "work/r with space/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "the default root",
+   "steps": [
+    {
+     "run": ["init","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/home/exograph, with you as person:dan.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/home/exograph --as agent:claude-code --for person:dan",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/exograph/": "",
+      "home/exograph/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ],
+      "work/": ""
+     }
+    }
+   ]
+  },
+  {
+   "name": "no login name",
+   "user": "",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {"exit":1,"stderr":["exograph: name: no name could be made from your login name; give --name <name>",""]}
+    },
+    {"files":".","expect":{"home/":"","work/":""}}
+   ]
+  },
+  {
+   "name": "a login name with a space",
+   "user": "Dan C.",
+   "steps": [
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan-c.",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan-c",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan-c\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan-c.",
+       "[people.dan-c]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan-c.",
+       "[agents.claude-code]",
+       "owner = \"person:dan-c\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan-c\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan-c\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan-c\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a schema 1 file",
+   "steps": [
+    {"dir":"work/r"},
+    {"file":"work/r/exograph.toml","text":["schema = 1",""]},
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 1,
+      "stderr": [
+       "exograph: config: schema = 1 was withdrawn before the first release; this binary reads schema = 2. docs/decisions/2026-12-11-schema-1-withdrawn.md says how to convert a root",
+       ""
+      ]
+     }
+    },
+    {"files":".","expect":{"home/":"","work/":"","work/r/":"","work/r/exograph.toml":["schema = 1",""]}}
+   ]
+  },
+  {
+   "name": "two people",
+   "steps": [
+    {"dir":"work/r"},
+    {"file":"work/r/exograph.toml","text":["schema = 2","organisation = \"o\"","[people.a]","[people.b]",""]},
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 1,
+      "stderr": ["exograph: name: say which person you are with --name: {S}/work/r/exograph.toml names a, b",""]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": ["schema = 2","organisation = \"o\"","[people.a]","[people.b]",""]
+     }
+    }
+   ]
+  },
+  {
+   "name": "no person",
+   "steps": [
+    {"dir":"work/r"},
+    {"file":"work/r/exograph.toml","text":["schema = 2","organisation = \"o\"",""]},
+    {
+     "run": ["init","--root","r","--no-clients"],
+     "expect": {
+      "exit": 1,
+      "stderr": ["exograph: name: say which person you are with --name: {S}/work/r/exograph.toml names no person",""]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {"home/":"","work/":"","work/r/":"","work/r/exograph.toml":["schema = 2","organisation = \"o\"",""]}
+    }
+   ]
+  },
+  {
+   "name": "a person with no agents, and cursor",
+   "steps": [
+    {"dir":"work/r"},
+    {"file":"work/r/exograph.toml","text":["schema = 2","organisation = \"o\"","[people.a]",""]},
+    {"dir":"home/.cursor"},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 1,
+      "stdout": [
+       "Using the root at {S}/work/r as person:a; its exograph.toml is unchanged.",
+       "",
+       "Clients:",
+       "  Claude Code     not installed",
+       "  Claude Desktop  not installed",
+       "  Cursor          not registered: exograph.toml does not let agent:cursor act for person:a (agent \"cursor\" is not listed under [agents] in exograph.toml, so it cannot act); add",
+       "      [agents.cursor]",
+       "      owner = \"person:a\"",
+       "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:cursor --for person:a",
+       "  Codex           not installed",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:a",
+       ""
+      ]
+     }
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/.cursor/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": ["schema = 2","organisation = \"o\"","[people.a]",""]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a local path that is no repository",
+   "steps": [
+    {"dir":"work/g"},
+    {
+     "run": ["init","--root","r","--repo","g","--no-clients"],
+     "expect": {"exit":1,"stderr":["exograph: repo: {S}/work/g is not a git repository",""]}
+    },
+    {"files":".","expect":{"home/":"","work/":"","work/g/":""}}
+   ]
+  },
+  {
+   "name": "a path that is not there",
+   "steps": [
+    {
+     "run": ["init","--root","r","--repo","nowhere","--no-clients"],
+     "expect": {"exit":1,"stderr":["exograph: repository {S}/work/nowhere: No such file or directory (os error 2)",""]}
+    },
+    {"files":".","expect":{"home/":"","work/":""}}
+   ]
+  },
+  {
+   "name": "claude and codex are installed",
+   "steps": [
+    {
+     "file": "bin/claude",
+     "text": ["#!/bin/sh","echo \"$0 $*\" >> \"$HOME/asked\"","echo \"Added exograph\"",""],
+     "runs": true
+    },
+    {
+     "file": "bin/codex",
+     "text": [
+      "#!/bin/sh",
+      "echo \"$0 $*\" >> \"$HOME/asked\"",
+      "[ \"$2\" = get ] && { echo \"Error: No MCP server named 'exograph' found.\" >&2; exit 1; }",
+      "echo \"Added exograph\"",
+      ""
+     ],
+     "runs": true
+    },
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     registered (user scope)",
+       "  Claude Desktop  not installed",
+       "  Cursor          not installed",
+       "  Codex           registered (~/.codex/config.toml)",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "exit": 0,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     registered (user scope)",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           registered (~/.codex/config.toml)",
+         "",
+         "Restart a client to load the server, then tell it something, naming Exograph:",
+         "  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     not registered: could not run {S}/bin/claude: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           not registered: could not run {S}/bin/codex: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "home/asked": [
+       "{S}/bin/claude mcp add --scope user exograph -- {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       "{S}/bin/codex mcp add exograph -- {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+       ""
+      ],
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     },
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "home/": "",
+        "home/asked": [
+         "{S}/bin/claude mcp add --scope user exograph -- {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         "{S}/bin/codex mcp get exograph --json",
+         "{S}/bin/codex mcp add exograph -- {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+         ""
+        ],
+        "work/": "",
+        "work/r/": "",
+        "work/r/exograph.toml": [
+         "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+         "# section 7.1, has every key.",
+         "schema       = 2",
+         "organisation = \"dan\"",
+         "",
+         "# You. Your private notes are in vaults/person/dan.",
+         "[people.dan]",
+         "",
+         "# One agent per AI client, owned by you. A client connects as its agent",
+         "# acting for you: --as agent:<name> --for person:dan.",
+         "[agents.claude-code]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.claude-desktop]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.cursor]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.codex]",
+         "owner = \"person:dan\"",
+         "",
+         "# Code to index. Add a [[repo]] table for each repository; a running server",
+         "# fetches them, or run `exograph sync`. Private repositories need the same",
+         "# ssh key or credential helper that `git clone` uses.",
+         "# [[repo]]",
+         "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+         "# refs = [\"HEAD\"]",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "home/": "",
+        "work/": "",
+        "work/r/": "",
+        "work/r/exograph.toml": [
+         "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+         "# section 7.1, has every key.",
+         "schema       = 2",
+         "organisation = \"dan\"",
+         "",
+         "# You. Your private notes are in vaults/person/dan.",
+         "[people.dan]",
+         "",
+         "# One agent per AI client, owned by you. A client connects as its agent",
+         "# acting for you: --as agent:<name> --for person:dan.",
+         "[agents.claude-code]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.claude-desktop]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.cursor]",
+         "owner = \"person:dan\"",
+         "",
+         "[agents.codex]",
+         "owner = \"person:dan\"",
+         "",
+         "# Code to index. Add a [[repo]] table for each repository; a running server",
+         "# fetches them, or run `exograph sync`. Private repositories need the same",
+         "# ssh key or credential helper that `git clone` uses.",
+         "# [[repo]]",
+         "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+         "# refs = [\"HEAD\"]",
+         ""
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "claude knows an exograph already",
+   "steps": [
+    {"file":"bin/claude","text":["#!/bin/sh","echo \"MCP server exograph already exists\" >&2","exit 1",""],"runs":true},
+    {
+     "run": ["init","--root","r"],
+     "expect": {
+      "exit": 0,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Claude Code     already has a server named exograph, left as it is (user scope)",
+       "  Claude Desktop  not installed",
+       "  Cursor          not installed",
+       "  Codex           not installed",
+       "",
+       "Restart a client to load the server, then ask it to remember something.",
+       ""
+      ]
+     },
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "exit": 0,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     already has a server named exograph, left as it is (user scope)",
+         "      What it runs could not be read.",
+         "      To replace it, run `claude mcp remove --scope user exograph`, then run `exograph init` again with the same --root and --name, without --repo or --org.",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           not installed",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Claude Code     not registered: could not run {S}/bin/claude: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         "  Claude Desktop  not installed",
+         "  Cursor          not installed",
+         "  Codex           not installed",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "codex fails",
+   "steps": [
+    {"file":"bin/codex","text":["#!/bin/sh","echo \"cannot write the config\" >&2","exit 3",""],"runs":true},
+    {
+     "run": ["init","--root","r","--client","codex"],
+     "expect": {
+      "exit": 1,
+      "stdout": [
+       "Made a root at {S}/work/r, with you as person:dan.",
+       "",
+       "Clients:",
+       "  Codex           not registered: `codex mcp add` failed: cannot write the config",
+       "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+       "",
+       "No client was registered. A client connects by running this, with its own agent",
+       "(claude-code, claude-desktop, cursor, codex) after --as:",
+       "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+       ""
+      ]
+     },
+     "differs": [
+      {
+       "why": "exo_cli/15",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Codex           not registered: `codex mcp get` failed: cannot write the config",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
+      },
+      {
+       "why": "exo_cli/5",
+       "only": "skeleton",
+       "rewrite": {
+        "exit": 1,
+        "stdout": [
+         "Made a root at {S}/work/r, with you as person:dan.",
+         "",
+         "Clients:",
+         "  Codex           not registered: could not run {S}/bin/codex: this build of exograph cannot start another program",
+         "      To add it by hand, have it run: {S}/x/exograph serve --root {S}/work/r --as agent:codex --for person:dan",
+         "",
+         "No client was registered. A client connects by running this, with its own agent",
+         "(claude-code, claude-desktop, cursor, codex) after --as:",
+         "  {S}/x/exograph serve --root {S}/work/r --as agent:claude-code --for person:dan",
+         ""
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "files": ".",
+     "expect": {
+      "home/": "",
+      "work/": "",
+      "work/r/": "",
+      "work/r/exograph.toml": [
+       "# Written by `exograph init`. The file is yours to edit: docs/CONTRACT.md,",
+       "# section 7.1, has every key.",
+       "schema       = 2",
+       "organisation = \"dan\"",
+       "",
+       "# You. Your private notes are in vaults/person/dan.",
+       "[people.dan]",
+       "",
+       "# One agent per AI client, owned by you. A client connects as its agent",
+       "# acting for you: --as agent:<name> --for person:dan.",
+       "[agents.claude-code]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.claude-desktop]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.cursor]",
+       "owner = \"person:dan\"",
+       "",
+       "[agents.codex]",
+       "owner = \"person:dan\"",
+       "",
+       "# Code to index. Add a [[repo]] table for each repository; a running server",
+       "# fetches them, or run `exograph sync`. Private repositories need the same",
+       "# ssh key or credential helper that `git clone` uses.",
+       "# [[repo]]",
+       "# url  = \"https://github.com/BurntSushi/memchr.git\"",
+       "# refs = [\"HEAD\"]",
+       ""
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

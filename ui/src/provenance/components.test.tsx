@@ -143,14 +143,21 @@ function lineageClient(
 }
 
 describe('the lineage panel (spec 8.3)', () => {
-  it('has the five sections, headed as the spec names them', async () => {
+  it('has the six sections, headed as the spec names them', async () => {
     render(
       withSession(
         <LineagePanel line={line(0)} raw={rawLine(NOTE_READ, line(0))} />,
         lineageClient(),
       ),
     );
-    for (const name of ['Author', 'Evidence', 'Time', 'Replacement', 'Cited by']) {
+    for (const name of [
+      'Author',
+      'Evidence',
+      'Time',
+      'Replacement',
+      'Cited by',
+      'Served to the session',
+    ]) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument();
     }
     await screen.findByText('No line you can read points at this one.');
@@ -205,7 +212,7 @@ describe('the lineage panel (spec 8.3)', () => {
       ),
     );
     const evidence = screen.getByRole('region', { name: 'Evidence' });
-    const read = await within(evidence).findByRole('list', { name: 'Had read' });
+    const read = await screen.findByRole('list', { name: 'Served to the session' });
     expect(within(read).getByRole('link', { name: 'pricing-review' })).toHaveAttribute(
       'href',
       '/inspect?vault=team%2Fplatform&note=sources%2Fpricing-review.md&line=aaaaaaaaaaaa&as_of=2026-11-15',
@@ -255,8 +262,11 @@ describe('the lineage panel (spec 8.3)', () => {
     expect(anchor).toHaveAttribute('href', `/inspect?anchor=${encodeURIComponent(ANCHOR)}`);
     expect(evidence.querySelector('[data-drift]')).toHaveTextContent('Code anchor changed');
     expect(within(evidence).getByText('basis symbol')).toBeInTheDocument();
-    expect(await within(evidence).findByText('2 notes')).toBeInTheDocument();
-    const read = within(evidence).getByRole('list', { name: 'Had read' });
+    // What was served is counted and listed apart from the evidence.
+    const served = screen.getByRole('region', { name: 'Served to the session' });
+    expect(await within(served).findByText('3')).toBeInTheDocument();
+    const read = within(served).getByRole('list', { name: 'Served to the session' });
+    expect(within(evidence).queryByText('pricing-review')).not.toBeInTheDocument();
     expect(within(read).getByRole('link', { name: 'pricing-review' })).toHaveAttribute(
       'href',
       '/inspect?vault=team%2Fplatform&note=sources%2Fpricing-review.md&line=aaaaaaaaaaaa',
@@ -283,9 +293,12 @@ describe('the lineage panel (spec 8.3)', () => {
         lineageClient(),
       ),
     );
-    expect(await screen.findByText('0 notes')).toBeInTheDocument();
+    const served = screen.getByRole('region', { name: 'Served to the session' });
+    expect(await within(served).findByText('0')).toBeInTheDocument();
     expect(
-      screen.getByText('Nothing you can read was served to the writer before this line.'),
+      within(served).getByText(
+        'Nothing you can read was served to the writer’s session before this line.',
+      ),
     ).toBeInTheDocument();
   });
 
@@ -296,8 +309,11 @@ describe('the lineage panel (spec 8.3)', () => {
         lineageClient(),
       ),
     );
-    expect(screen.getByText(/cites no source, anchors no code/)).toBeInTheDocument();
-    expect(await screen.findByText(/not written through note_append/)).toBeInTheDocument();
+    expect(screen.getByText(/cites no source and no code/)).toBeInTheDocument();
+    // No record is not a count of none.
+    expect(await screen.findByText(/^No write was recorded for this line/)).toBeInTheDocument();
+    const served = screen.getByRole('region', { name: 'Served to the session' });
+    expect(within(served).queryByText('0')).not.toBeInTheDocument();
   });
 
   it('shows the error of a failed evidence call, and retries it', async () => {
@@ -327,8 +343,13 @@ describe('the lineage panel (spec 8.3)', () => {
       ),
     );
     const time = screen.getByRole('region', { name: 'Time' });
-    // Effective and valid agree here.
-    expect(within(time).getAllByText('2026-06-10 to 2026-07-27 (exclusive)')).toHaveLength(2);
+    expect(within(time).getByText('Takes effect').nextElementSibling).toHaveTextContent(
+      /^2026-06-10 until 2026-07-27$/,
+    );
+    // The end is the line's own, and a newer line replaces it: that can come sooner.
+    expect(within(time).getByText('Current').nextElementSibling).toHaveTextContent(
+      /^2026-06-10 until 2026-07-27 at the latest: a newer line replaces it$/,
+    );
     expect(within(time).getByText('2026-11-01')).toBeInTheDocument();
   });
 
@@ -344,15 +365,18 @@ describe('the lineage panel (spec 8.3)', () => {
       expect(within(chain).getAllByRole('listitem')).toHaveLength(2);
     });
     const [first, second] = within(chain).getAllByRole('listitem');
-    expect(first).toHaveTextContent('#d7e2abc9b87a');
+    expect(first).toHaveTextContent('The refund window is 30 days');
     expect(first).toHaveTextContent('this line');
+    expect(first).toHaveTextContent('Current 2026-11-01 until 2026-11-28');
+    // Named by its words, not its id, and by who wrote it.
+    expect(second).not.toHaveTextContent('a1b2c3d4e5f6');
+    expect(second).toHaveTextContent('human ada');
     expect(
-      within(second as HTMLElement).getByRole('link', { name: '#a1b2c3d4e5f6' }),
+      within(second as HTMLElement).getByRole('link', { name: /^The window becomes 45 days/ }),
     ).toHaveAttribute(
       'href',
       '/inspect?vault=team%2Fplatform&note=decisions%2Frefund-window.md&line=a1b2c3d4e5f6',
     );
-    expect(second).toHaveTextContent('The window becomes 45 days');
   });
 
   it('walks back from a replacement to what it replaced', async () => {
@@ -367,8 +391,9 @@ describe('the lineage panel (spec 8.3)', () => {
       expect(within(chain).getAllByRole('listitem')).toHaveLength(2);
     });
     const [first, second] = within(chain).getAllByRole('listitem');
-    expect(first).toHaveTextContent('#d7e2abc9b87a');
-    expect(first).toHaveTextContent('The refund window is 30 days');
+    expect(
+      within(first as HTMLElement).getByRole('link', { name: 'The refund window is 30 days' }),
+    ).toHaveAttribute('href', expect.stringMatching(/&line=d7e2abc9b87a$/));
     expect(second).toHaveTextContent('this line');
   });
 
@@ -382,7 +407,8 @@ describe('the lineage panel (spec 8.3)', () => {
     });
     render(withSession(<LineagePanel line={broken} raw={undefined} />, lineageClient()));
     const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
-    expect(await within(chain).findByText('does not resolve')).toBeInTheDocument();
+    expect(await within(chain).findByText('not found here')).toBeInTheDocument();
+    expect(chain).toHaveTextContent('A line of Gone note');
   });
 
   it('loads at most 20 steps of a long chain, then offers more', async () => {
@@ -478,7 +504,7 @@ describe('the lineage panel (spec 8.3)', () => {
 });
 
 describe('the lineage, read the way the server answers', () => {
-  it('shows a page locator as written, and other locators after @', () => {
+  it('says where in a source a citation points, and that a missing source is unavailable', () => {
     const cited = obsLine({
       loc: noteLoc(8, 'd7e2abc9b87a'),
       sources: [
@@ -488,9 +514,16 @@ describe('the lineage, read the way the server answers', () => {
     });
     render(withSession(<LineagePanel line={cited} raw={undefined} />, lineageClient()));
     const sources = screen.getByRole('list', { name: 'Sources' });
-    expect(sources).toHaveTextContent(/Handbook\s*p\.41/);
-    expect(sources).toHaveTextContent(/Thread\s*@m4/);
-    expect(sources).toHaveTextContent('does not resolve');
+    const [handbook, thread] = within(sources).getAllByRole('listitem');
+    if (!handbook || !thread) throw new Error('two sources');
+    expect(handbook).toHaveTextContent(/Handbook\s*page 41/);
+    expect(within(handbook).getByRole('link', { name: 'Open source Handbook' })).toHaveAttribute(
+      'href',
+      '/inspect?vault=team%2Fplatform&note=Handbook',
+    );
+    expect(thread).toHaveTextContent(/Thread\s*message 4/);
+    expect(thread).toHaveTextContent('Source unavailable');
+    expect(within(thread).queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('looks for a pointed-at line only in the pointing note’s vault, span by span', async () => {
@@ -542,7 +575,7 @@ describe('the lineage, read the way the server answers', () => {
     const alert = within(chain).getByRole('alert');
     expect(alert).toHaveTextContent('The server is busy.');
     expect(alert).toHaveTextContent('internal');
-    expect(within(chain).queryByText('does not resolve')).not.toBeInTheDocument();
+    expect(within(chain).queryByText('not found here')).not.toBeInTheDocument();
     fail = false;
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
     expect(await within(chain).findByText('The refund window is 30 days')).toBeInTheDocument();
@@ -572,7 +605,7 @@ describe('the lineage, read the way the server answers', () => {
     render(withSession(<LineagePanel line={pointing} raw={undefined} />, client));
     const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
     expect(await within(chain).findByText('At the end')).toBeInTheDocument();
-    expect(within(chain).queryByText('does not resolve')).not.toBeInTheDocument();
+    expect(within(chain).queryByText('not found here')).not.toBeInTheDocument();
     expect(client.calls.filter((c) => c.tool === 'read')).toHaveLength(SPANS);
   });
 
@@ -599,7 +632,7 @@ describe('the lineage, read the way the server answers', () => {
     render(withSession(<LineagePanel line={pointing} raw={undefined} />, client));
     const chain = await screen.findByRole('list', { name: 'Replacement chain, oldest first' });
     expect(await within(chain).findByText('names more than one note')).toBeInTheDocument();
-    expect(within(chain).queryByText('does not resolve')).not.toBeInTheDocument();
+    expect(within(chain).queryByText('not found here')).not.toBeInTheDocument();
     expect(within(chain).getByRole('alert')).toHaveTextContent('ambiguous');
     const picks = within(chain).getByRole('list', { name: 'Notes with this title' });
     expect(within(picks).getByRole('link', { name: 'b/pricing.md' })).toHaveAttribute(
@@ -699,7 +732,7 @@ describe('the lineage, read the way the server answers', () => {
     expect(restarted).toHaveAttribute('role', 'status');
     expect(screen.getByRole('link', { name: /^n1/ })).toBeInTheDocument();
     const cursors = client.calls
-      .filter((c) => c.tool === 'links' && !(c.args['kind'] as string[]).includes('evidence'))
+      .filter((c) => c.tool === 'links' && c.args['direction'] === 'in')
       .map((c) => c.args['cursor']);
     expect(cursors).toEqual([undefined, 'next', undefined]);
   });

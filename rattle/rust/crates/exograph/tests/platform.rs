@@ -95,7 +95,7 @@ fn client_line(report: &str, label: &str) -> String {
 fn init_registers_claude_code_and_codex_with_their_own_commands() {
     let sandbox = Sandbox::new("init");
     sandbox.install("claude", "echo Added");
-    sandbox.install("codex", "echo Added");
+    sandbox.install("codex", CODEX);
     let ran = sandbox.run(&["init", "--root", "r"]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
@@ -110,16 +110,47 @@ fn init_registers_claude_code_and_codex_with_their_own_commands() {
     assert_eq!(claude, format!("mcp\nadd\n--scope\nuser\nexograph\n--\n{}", launch("claude-code")));
     let codex = std::fs::read_to_string(sandbox.path("codex.args")).unwrap();
     assert_eq!(codex, format!("mcp\nadd\nexograph\n--\n{}", launch("codex")));
+}
 
-    // Again, on the root that is there now: a client that says so has the server already.
+/// What Codex 0.179.0 does, with its entry in `~/entry.json`: `get` prints it or says
+/// there is none, and `add` replaces it without asking.
+const CODEX: &str = r#"
+case "$2" in
+  get) cat "$HOME/entry.json" 2>/dev/null || { echo "Error: No MCP server named 'exograph' found." >&2; exit 1; } ;;
+  add) shift 4; command=$1; shift; args=$(printf ',"%s"' "$@")
+       printf '{"enabled": true, "transport": {"command": "%s", "args": [%s]}}\n' "$command" "${args#,}" > "$HOME/entry.json" ;;
+esac"#;
+
+#[test]
+fn init_leaves_another_server_and_knows_its_own() {
+    let sandbox = Sandbox::new("init-again");
+    sandbox.install("codex", CODEX);
+    let old = "{\"enabled\": true, \"transport\": {\"command\": \"/old\", \"args\": [\"serve\"], \"env\": {\"A\": \"secret\"}}}\n";
+    std::fs::write(sandbox.path("home/entry.json"), old).unwrap();
+    // Claude Code's own `mcp add` refuses a name that is taken.
     sandbox.install("claude", "echo 'MCP server exograph already exists in user config' >&2; exit 1");
-    sandbox.install("codex", "echo 'Error: exograph Already Exists'; exit 1");
-    let ran = sandbox.run(&["init", "--root", "r"]);
+    std::fs::write(sandbox.path("home/.claude.json"), "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\", \"args\": [\"serve\"]}}}").unwrap();
+
+    // A root with a repository, which only the first `init` can be given.
+    let ran = sandbox.run(&["init", "--root", "r", "--repo", "https://example.com/a/b.git"]);
     let report = text(&ran.stdout);
     assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
-    let there = "already has a server named exograph, left as it is";
-    assert_eq!(client_line(&report, "Claude Code"), format!("{there} (user scope)"));
-    assert_eq!(client_line(&report, "Codex"), format!("{there} (~/.codex/config.toml)"));
+    let other = |label: &str, at: &str, remove: &str| {
+        format!("  {label:<15} already has a server named exograph, left as it is ({at})\n      It runs: /old serve\n      To replace it, run `{remove}`, then run `exograph init` again with the same --root and --name, without --repo or --org.\n")
+    };
+    assert!(report.contains(&other("Claude Code", "user scope", "claude mcp remove --scope user exograph")), "{report}");
+    assert!(report.contains(&other("Codex", "~/.codex/config.toml", "codex mcp remove exograph")), "{report}");
+    assert!(!report.contains("secret"), "{report}");
+    assert_eq!(std::fs::read_to_string(sandbox.path("home/entry.json")).unwrap(), old);
+
+    // Taken out as the report says, then registered, then known.
+    std::fs::remove_file(sandbox.path("home/entry.json")).unwrap();
+    for said in ["registered (~/.codex/config.toml)", "already registered (~/.codex/config.toml)"] {
+        let ran = sandbox.run(&["init", "--root", "r", "--client", "codex"]);
+        let report = text(&ran.stdout);
+        assert_eq!(ran.status.code(), Some(0), "{report}{}", text(&ran.stderr));
+        assert_eq!(client_line(&report, "Codex"), said);
+    }
 }
 
 /// The program's own path reaches the client's command byte for byte.
@@ -165,6 +196,8 @@ fn member(json: &str, key: &str) -> String {
     let at = json.find(&start).unwrap_or_else(|| panic!("no {key} in {json}")) + start.len();
     json[at..].split('"').next().unwrap().to_string()
 }
+
+const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
 
 /// A running `serve --http` of the root `r`, and what it has said on standard error.
 struct Server {
@@ -260,7 +293,7 @@ impl Server {
     fn open_session(&self) -> String {
         let answer = read_all(self.send(
             None,
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+            INITIALIZE,
         ));
         for line in answer.lines() {
             if let Some((name, value)) = line.split_once(':')
@@ -377,25 +410,132 @@ fn a_stopping_server_refuses_new_requests() {
     assert!(!sandbox.path("r/vaults/person/dan").join("late.md").exists());
 }
 
-/// Only an HTTP server catches the signals: any other command, a stdio server too, is
-/// ended by one on the spot.
-#[test]
-fn a_signal_ends_a_stdio_server_as_before() {
-    use std::os::unix::process::ExitStatusExt;
-    let sandbox = Sandbox::new("stdio");
-    assert!(sandbox.run(&["init", "--root", "r", "--no-clients"]).status.success());
+/// `serve` over stdio on the root `r`, past its `initialize`, and what it says on
+/// standard error after the line that it serves.
+fn serve_stdio(sandbox: &Sandbox) -> (Child, BufReader<std::process::ChildStdout>, BufReader<std::process::ChildStderr>) {
     let mut child = sandbox
         .command(&["serve", "--root", "r", "--as", "person:dan"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
-    BufReader::new(child.stderr.take().unwrap()).read_line(&mut line).unwrap();
+    err.read_line(&mut line).unwrap();
     assert!(line.starts_with("exograph: serving "), "{line}");
+    writeln!(child.stdin.as_ref().unwrap(), "{INITIALIZE}").unwrap();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    assert!(line.contains("protocolVersion"), "{line}");
+    (child, out, err)
+}
+
+#[test]
+fn a_signal_stops_an_idle_stdio_server_with_exit_code_0() {
+    let sandbox = Sandbox::new("stdio");
+    init(&sandbox);
+    for name in ["TERM", "INT"] {
+        let (mut child, _out, mut err) = serve_stdio(&sandbox);
+        // `wait` would close the server's standard input, which must stay open.
+        let input = child.stdin.take();
+        assert!(Command::new("kill").args(["-s", name, &child.id().to_string()]).status().unwrap().success());
+        assert_eq!(child.wait().unwrap().code(), Some(0), "SIG{name}");
+        drop(input);
+        let mut said = String::new();
+        err.read_to_string(&mut said).unwrap();
+        assert_eq!(said, format!("exograph: SIG{name}: stopping\n"));
+    }
+}
+
+/// Until the server waits for the root's write lock: once it has opened its file.
+fn wait_for_lock_waiter(child: &Child) {
+    let files = PathBuf::from(format!("/proc/{}/fd", child.id()));
+    if files.exists() {
+        let waits = || {
+            let mut open = std::fs::read_dir(&files).unwrap().filter_map(|file| std::fs::read_link(file.ok()?.path()).ok());
+            open.any(|file| file.ends_with("r/.lock"))
+        };
+        assert!(eventually(waits), "the write never began");
+    } else {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Reads what the server says until it waits for the call that runs, which it says once
+/// it has begun to stop.
+fn wait_for_stop(err: &mut BufReader<std::process::ChildStderr>) {
+    let mut said = String::new();
+    while !said.contains("waiting up to 35 seconds for 1 running tool call(s) to finish") {
+        assert_ne!(err.read_line(&mut said).unwrap(), 0, "{said}");
+    }
+}
+
+/// A second call read in one piece with the first does not run after the signal: it is
+/// answered `refused`.
+#[test]
+fn a_signal_refuses_the_call_a_stdio_server_has_read_and_not_begun() {
+    let sandbox = Sandbox::new("stdio-both");
+    init(&sandbox);
+    let (mut child, mut out, mut err) = serve_stdio(&sandbox);
+    let lock = write_lock(&sandbox.path("r"));
+    let both = format!("{}\n{}\n", append(2, "first.md"), append(3, "second.md"));
+    child.stdin.as_ref().unwrap().write_all(both.as_bytes()).unwrap();
+    wait_for_lock_waiter(&child);
     assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
-    assert_eq!(child.wait().unwrap().signal(), Some(15));
+    wait_for_stop(&mut err);
+    drop(lock);
+    let input = child.stdin.take();
+    let mut answers = String::new();
+    out.read_to_string(&mut answers).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    drop(input);
+    let second = answers.lines().find(|line| line.contains(r#""id":3,"#)).unwrap_or_else(|| panic!("{answers}"));
+    assert!(second.contains(r#""code":"refused","message":"the call was cancelled before it ran; nothing was done""#), "{second}");
+    assert!(sandbox.path("r/vaults/person/dan/first.md").exists());
+    assert!(!sandbox.path("r/vaults/person/dan/second.md").exists());
+}
+
+/// A client that is gone does not make the stop a failure.
+#[test]
+fn a_signal_stops_a_stdio_server_whose_client_is_gone() {
+    let sandbox = Sandbox::new("stdio-gone");
+    init(&sandbox);
+    let (mut child, out, mut err) = serve_stdio(&sandbox);
+    let lock = write_lock(&sandbox.path("r"));
+    writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "first.md")).unwrap();
+    wait_for_lock_waiter(&child);
+    drop(out);
+    assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
+    wait_for_stop(&mut err);
+    drop(lock);
+    let input = child.stdin.take();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    drop(input);
+    assert!(sandbox.path("r/vaults/person/dan/first.md").exists());
+}
+
+#[test]
+fn a_signal_waits_for_the_write_of_a_stdio_server() {
+    let sandbox = Sandbox::new("stdio-write");
+    init(&sandbox);
+    let (mut child, _out, mut err) = serve_stdio(&sandbox);
+    let lock = write_lock(&sandbox.path("r"));
+    writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "late.md")).unwrap();
+    wait_for_lock_waiter(&child);
+    // One sent behind it does not run any more.
+    writeln!(child.stdin.as_ref().unwrap(), "{}", append(3, "later.md")).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
+    wait_for_stop(&mut err);
+    assert!(child.try_wait().unwrap().is_none());
+    drop(lock);
+    let input = child.stdin.take();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    drop(input);
+    assert!(sandbox.path("r/vaults/person/dan/late.md").exists());
+    assert!(!sandbox.path("r/vaults/person/dan/later.md").exists());
 }
 
 fn init(sandbox: &Sandbox) {
@@ -591,4 +731,53 @@ fn a_git_lock_older_than_the_server_is_removed() {
     server.wait_for("exograph: removed .git/index.lock of vault person/dan: it is older than this server, so the git that left it is gone");
     server.wait_for("exograph: committed 1 write to vault person/dan");
     assert!(!lock.exists());
+}
+
+/// While a write waits for the root's lock, its session answers `ping`, gives a cancelled
+/// call no answer and never runs it, runs a call whose client hung up, and refuses the
+/// call after 32 waiting ones.
+#[test]
+fn a_session_queues_its_calls_and_answers_while_one_runs() {
+    let sandbox = Sandbox::new("queue");
+    let server = Server::start(&sandbox);
+    let session = server.open_session();
+    let lock = write_lock(&sandbox.path("r"));
+    let post = |message: &str| server.send(Some(&session), message);
+    let first = post(&append(1, "first.md"));
+    // Its stream has opened once the first event is here, and its number is 0.
+    let mut started = BufReader::new(first);
+    let mut line = String::new();
+    while line != "id: 0/0\n" {
+        line.clear();
+        assert_ne!(started.read_line(&mut line).unwrap(), 0);
+    }
+    let ping = read_all(post(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#));
+    assert!(ping.contains(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#), "{ping}");
+
+    let mut waiting = Vec::new();
+    for n in 0..32 {
+        let mut stream = BufReader::new(post(&append(10 + n, &format!("n{n}.md"))));
+        while !line.starts_with(&format!("id: 0/{}", n + 2)) {
+            line.clear();
+            assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+        }
+        waiting.push(stream);
+    }
+    let over = read_all(post(&append(50, "over.md")));
+    assert!(over.contains("this session already has 32 tool calls waiting behind the one running"), "{over}");
+    let cancelled = read_all(post(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":10}}"#));
+    assert!(cancelled.starts_with("HTTP/1.1 202 "), "{cancelled}");
+    let mut none = String::new();
+    waiting.remove(0).read_to_string(&mut none).unwrap();
+    assert!(!none.contains("jsonrpc"), "{none}");
+    // The client of `n1.md` hangs up.
+    drop(waiting.remove(0));
+
+    drop(lock);
+    let mut answer = String::new();
+    waiting.pop().unwrap().read_to_string(&mut answer).unwrap();
+    assert!(answer.contains(r#"{"jsonrpc":"2.0","id":41,"#), "{answer}");
+    let vault = sandbox.path("r/vaults/person/dan");
+    assert!(vault.join("first.md").exists() && vault.join("n1.md").exists());
+    assert!(!vault.join("n0.md").exists() && !vault.join("over.md").exists());
 }

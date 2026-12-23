@@ -55,6 +55,36 @@ async function until(done: () => boolean) {
 }
 
 describe('the atlas data', () => {
+  it('keeps listings started while a rejected date is pending', async () => {
+    const world = makeFixtureWorld(['eng'], 3);
+    let rejectDate: (() => void) | undefined;
+    let finish: (() => void) | undefined;
+    const source = recordingSource((query) => {
+      if (query.as_of) {
+        return new Promise<Graph>((_, reject) => {
+          rejectDate = () => reject(new ApiError(400, 'invalid_argument', 'Invalid date'));
+        });
+      }
+      if (!query.vault) return answerFromWorld(world, query);
+      if (finish) throw new ApiError(503, 'internal', 'Duplicate request');
+      return new Promise<Graph>((resolve) => {
+        finish = () => resolve(answerFromWorld(world, query));
+      });
+    });
+    const store = new AtlasStore(source, ['eng']);
+    await store.load();
+    const date = store.setAsOf('main');
+    await until(() => !!rejectDate);
+    store.ensureVault('eng');
+    await until(() => !!finish);
+    rejectDate?.();
+    expect(await date).toBe(false);
+    finish?.();
+    await settle(store);
+    expect(source.queries.filter((q) => q.vault === 'eng')).toHaveLength(1);
+    expect(store.getSnapshot().vaults.get('eng')?.status).toBe('ready');
+  });
+
   it('loads the overview without notes, then a vault page by page until more is false', async () => {
     const world = makeFixtureWorld(['eng', 'shared'], 300);
     const source = recordingSource((q) => answerFromWorld(world, q, { pageSize: 40 }));
