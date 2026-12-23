@@ -311,6 +311,9 @@ test('an id that two decisions share is not used while another tells them apart'
     const beside = show({ ...address, decision: x }, now);
     assert.deepEqual([beside.level, beside.missing, beside.decision], ['line', false, null]);
     assert.equal(levelOf(step(beside.selection, { type: 'up' })), 'note');
+    // A line of one of the two says which is meant.
+    const own = show({ ...address, decision: x, line: idOf(one) }, now);
+    assert.deepEqual([own.level, own.missing, own.decision], ['line', false, seen.decision]);
   }
 });
 
