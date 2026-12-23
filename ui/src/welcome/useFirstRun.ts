@@ -45,19 +45,17 @@ export function useFirstRun(
   const check =
     empty && !overview?.cut && snapshot.asOf === null && (enabled || retry !== undefined);
   const failure = retry === 'requested' ? undefined : retry;
-  const {
-    data,
-    loading,
-    error: statusError,
-    reload,
-  } = useToolQuery('status', check && !failure ? {} : null);
+  // An explicit retry owns its request until it settles, even while a vault
+  // listing temporarily makes the overview ineligible for Welcome.
+  const query = retry === 'requested' || (check && !failure);
+  const { data, loading, error: statusError, reload } = useToolQuery('status', query ? {} : null);
   if (statusError) setRetry(statusError);
-  else if (retry === 'requested' && !loading) setRetry(undefined);
+  else if (retry === 'requested' && !loading && data) setRetry(undefined);
   useEffect(() => {
     // A disabled query keeps its previous answer. Invalidate it without a
     // request so returning from a deep link waits for fresh counts.
-    if (!check) reload();
-  }, [check, reload]);
+    if (!query) reload();
+  }, [query, reload]);
 
   // After the first automatic attempt, manual retry remains available
   // between failures, never while the prior request is still in flight.
@@ -67,6 +65,7 @@ export function useFirstRun(
   return {
     show:
       enabled &&
+      check &&
       !loading &&
       data?.vault.notes === 0 &&
       data.vault.skipped.unreadable === 0 &&
@@ -77,7 +76,7 @@ export function useFirstRun(
       void store.load();
     },
     preparing,
-    loading: preparing || loading,
+    loading: preparing || (check && loading),
     check,
     error: failure,
     reload: () => {

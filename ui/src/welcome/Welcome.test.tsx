@@ -244,13 +244,13 @@ it('waits for an open vault to refresh after returning from a past date', async 
 });
 
 it('recovers an interrupted vault refresh when the server rejects the next date', async () => {
-  let finish: (() => void) | undefined;
+  const listings: Array<() => void> = [];
   const client = graphClient({
     answer: (query) => {
       if (query.as_of === 'main') throw new ApiError(400, 'invalid_argument', 'Invalid date');
-      if (!query.vault || query.as_of || finish) return empty;
+      if (!query.vault || query.as_of) return empty;
       return new Promise<typeof empty>((resolve) => {
-        finish = () => resolve(empty);
+        listings.push(() => resolve(empty));
       });
     },
     tools: { status: fresh },
@@ -261,12 +261,45 @@ it('recovers an interrupted vault refresh when the server rejects the next date'
   );
   await screen.findByText('No notes you can read yet.');
   await act(() => router.navigate('/atlas'));
-  await waitFor(() => expect(finish).toBeDefined());
+  await waitFor(() => expect(listings).toHaveLength(1));
   await act(() => router.navigate('/atlas?as_of=main'));
   const dismiss = await screen.findByRole('button', { name: 'Dismiss' });
-  finish?.();
+  await waitFor(() => expect(listings).toHaveLength(2));
+  listings[0]?.();
   await userEvent.click(dismiss);
+  expect(screen.queryByText('Try the sample')).toBeNull();
+  expect(client.calls.some((call) => call.tool === 'status')).toBe(false);
+  listings[1]?.();
   expect(await screen.findByText('Try the sample')).toBeVisible();
+});
+
+it('keeps an explicit status retry pending while a filtered Atlas lists a vault', async () => {
+  const client = graphClient({ answer: () => empty, tools: { status: fresh } });
+  let finish: (() => void) | undefined;
+  const pending = new Promise<typeof fresh>((resolve) => {
+    finish = () => resolve(fresh);
+  });
+  const call = vi
+    .spyOn(client, 'call')
+    .mockRejectedValueOnce(new ApiError(503, 'internal', 'Busy'))
+    .mockReturnValue(pending);
+  const router = renderApp(client);
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  await userEvent.click(screen.getByRole('button', { name: 'Live firing' }));
+  await userEvent.click(retry);
+  expect(call).toHaveBeenCalledTimes(2);
+  const signal = call.mock.calls[1]?.[2]?.signal;
+  await act(() => router.navigate('/atlas?live=1&vault=eng'));
+  await waitFor(() => expect(client.graphCalls).toContainEqual({ vault: 'eng' }));
+  const vault = await screen.findByRole('treeitem', { name: /^eng, / });
+  await waitFor(() => expect(vault).not.toHaveAttribute('aria-busy'));
+  expect(signal?.aborted).toBe(false);
+  expect(screen.queryByText('No notes you can read yet.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'New note' })).toBeNull();
+  finish?.();
+  expect(await screen.findByText('No notes you can read yet.')).toBeVisible();
+  expect(screen.queryByText('Try the sample')).toBeNull();
+  expect(call).toHaveBeenCalledTimes(2);
 });
 
 it('honours a status retry delay across Live firing changes and local filters', async () => {

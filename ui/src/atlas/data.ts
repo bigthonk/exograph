@@ -351,6 +351,7 @@ export class AtlasStore {
    */
   async load(asOf: string | null = this.snapshot.asOf, keepError = false): Promise<boolean> {
     const generation = ++this.generation;
+    const previousListings = new Map(this.listings);
     this.set({
       pendingAsOf: asOf,
       ...(this.snapshot.overview ? {} : { status: 'loading' as const }),
@@ -397,9 +398,10 @@ export class AtlasStore {
         // map yet, the last good date is Now.
         this.set({ pendingAsOf: undefined, asOfError: failure });
         if (!this.snapshot.overview) return this.load(null, true).then(() => false);
-        // Changing the date invalidated any in-flight listings. We kept
-        // the last good map, so finish those listings at its accepted date.
+        // Only listings invalidated by this date change need restarting.
+        // Those begun while the date was pending still use the accepted map.
         for (const [id, state] of this.snapshot.vaults) {
+          if (previousListings.get(id) !== this.listings.get(id)) continue;
           if (state.refreshing || state.status === 'loading') {
             void this.fetchVault(id, state.folder, state.refreshing === true);
           }
