@@ -192,7 +192,16 @@ fn run<S: ToolSource, R: Runner, D: Shutdown, I: Read, O: Write, E: Write>(
         Command::Serve { root, who } => {
             let root = open_root(&root)?;
             let caller = caller_of(&who, &root)?;
-            serve_stdio(&root.dir, root.config, caller, &platform.tools, stdin, out, err)?;
+            serve_stdio(
+                &root.dir,
+                root.config,
+                caller,
+                std::sync::Arc::new(platform.tools),
+                stdin,
+                out,
+                err,
+                platform.shutdown,
+            )?;
             Ok(EXIT_OK)
         }
         Command::ServeHttp { root, addr, allow_remote, allowed_hosts } => {

@@ -530,11 +530,14 @@ fn sync_repo(
     }
 
     let dir = store::repo_dir(root_dir, &repo.id);
+    // An index built with another size limit is built again, and reported as new.
+    let mut rebuilt = false;
     let old = match store::read_state(root_dir, &repo.id) {
         Some(state) => {
             if state.max_text_bytes == config.max_text_bytes {
                 state
             } else {
+                rebuilt = true;
                 RepoState::default()
             }
         }
@@ -571,7 +574,7 @@ fn sync_repo(
     let options = Options { max_text_bytes: config.max_text_bytes };
     let mut cache = exo_code::CacheDir::new(&store::facts_dir(&dir));
     let now = store::now_unix();
-    let old_blobs = read_blob_set(&dir);
+    let old_blobs = if rebuilt { BTreeSet::new() } else { read_blob_set(&dir) };
     let mut blobs: BTreeSet<Oid> = BTreeSet::new();
     let mut commits: BTreeSet<Oid> = BTreeSet::new();
     let mut counts = Counts::default();
@@ -661,10 +664,14 @@ fn sync_repo(
             }
         }
 
-        // History: the old index of the ref, extended; built when there is none.
+        // History: the old index of the ref, extended; built when there is none, or none
+        // with this size limit.
         let history = if history_file.exists() {
             match std::fs::read(&history_file) {
-                Ok(bytes) => exo_history::decode(&bytes).ok(),
+                Ok(bytes) => match exo_history::decode(&bytes) {
+                    Ok(index) if index.max_text_bytes == config.max_text_bytes => Some(index),
+                    _ => None,
+                },
                 Err(_) => None,
             }
         } else {

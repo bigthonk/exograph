@@ -16,6 +16,7 @@ reference's `src/mcp/tools/*.rs`, `src/mcp/{support,cursor,readset,views}.rs` an
 | the seam, one call from validation to read set | `lib.rs` (`Source`, `Tools`, `Ctx`) | exo_cli (`ToolSet`, `fit::fit_or_size`), exo_mcp (`ToolError`, `CallContext`) |
 | where the index lives; a repository opened for reading | `store.rs` (`RepoView`, `Views`, `RepoState`) | exo_git `Repo`, exo_code (`index_commit` through the facts cache, read only), exo_graph `decode`, exo_history `decode` + `Lookup`, exo_text `TrigramDir`, exo_search (`CodeIndex`, `RepoSource`) |
 | the indexer of a server: the lease, polls, passes | `indexer.rs` (`start`, `Indexer`, `Background`) | `sync.rs`, `remote.rs`; `store::Lease` |
+| commits of hosted writes, the end of writing | `commits.rs` (`start`, `Hosting`, `Pending`, `VaultGit`) | exo_write (`Root`, `RootState`, `WriteLock`), exo_notes `vaults_on_disk` |
 | what the remotes were seen at; asking them | `remote.rs` (`RemoteState`, `record_sync`, `poll`, `Lister`) | exo_smart (`Remote::ls_refs`), exo_git (`resolve_ref`, `head`) |
 | `sync` | `sync.rs` | exo_code (`CacheDir`, `index_commit`, `build`), exo_graph `encode`, exo_search `sync_text_dir`, exo_history (`build`, `extend`, `encode`, `SyntaxExtractor`), exo_notes (`load_root`, `World::index`, `codec::encode`) |
 | the notes of a session | `notes.rs` (`NotesState`) | exo_notes (`codec::decode`, `load_root`, `Snapshot::bind`), exo_write (`Root`, `walk_notes`) |
@@ -94,7 +95,7 @@ never writes.
 | state with no head | `not_indexed` "repository X has no indexed ref yet" | same |
 | mirror moved since the last sync | tools answer from the **indexed** head; a commit the mirror has and no index holds resolves through `tracked_ref_reaching` as in the reference | same |
 | an index file of a head missing or unreadable | `not_indexed` "the index of repository X cannot be read (...); run `exograph sync`" | the reference deletes and rebuilds a damaged shard when it is the indexer; a reader answers an error |
-| `max_text_bytes` changed in the config | next sync rebuilds the repository's index | same idea (parser set / meta mismatch) |
+| `max_text_bytes` changed in the config | next sync rebuilds the repository's index, its history included, and reports its contents as new | same idea (parser set / meta mismatch) |
 | `exo_code::RULES_VERSION` differs from the state's | `not_indexed` "has not been indexed yet" until the next sync, which rebuilds | same idea |
 | vault files changed since sync, or never synced | **the session builds the notes index in memory from the files as they are** and serves it; nothing is written | the reference reads its catalog as of the last sync and the files as they are now, and reports notes as unindexed before the first sync |
 
@@ -147,6 +148,24 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
   `max_lag_seconds` and `behind` follow. At `detailed`, a checked ref also has `remote`
   and `checked_at`.
 
+## Hosted commits
+
+`commits.rs` is the reference's `src/mcp/commits.rs`: the same git commands, message,
+`Exograph-Write` trailers, log lines and failure counts. git is a function the program
+passes in, `Source::new().with_vault_git(git)`; cargo's `exograph` passes
+`exo_platform::vault_git`, and a Rattle build passes none.
+
+- `ToolSource::start_hosting` (HTTP only) removes a `.git/index.lock` older than the
+  server, marks every vault, and starts the thread that commits every
+  `[hosted] commit_seconds`. A `note_append` marks its vault and those of the notes the
+  session was served, and holds `Pending::writing` for the whole call, as a commit does.
+- All sessions of one HTTP server share one `RootState`, and so one write gate.
+  `ToolSource::stop_hosting` closes it, git or no git: a call left behind after the 35
+  seconds makes no write it has not begun, and one under way gets 10 seconds more
+  (`WRITE_GRACE`). Then the last commit is made. As in the reference, when a vault is
+  waiting to be committed it first waits for a `note_append` that has not returned; when
+  none is, a write that outlasts the 10 seconds is cut off by the exit.
+
 ## Deliberate differences from the reference
 
 1. **Fetching is in process, over https and http only.** With fetching asked for,
@@ -190,9 +209,11 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
    it could still part from `jiff`: a `TZ` that is neither a readable file nor a valid
    rule (jiff's fallback was not checked), and zone files in directories other than
    those four.
-5. **`note_append` commits nothing to git**: no process spawning. A new vault gets a
+5. **Only a program that can run git commits hosted writes**: see "Hosted commits". A
+   Rattle build starts no process, so its HTTP server leaves the vaults uncommitted and
+   its `status` has no `failed_commits`. A new vault gets a
    `.git` via `exo_write::GitSkeleton` (the skeleton of an empty repository, written
-   as files, no commits), where the reference runs `git init` and commits in its hosted mode.
+   as files), where the reference runs `git init`.
 6. **One history index per tracked ref**, where the reference has one commits table per
    repository. `support::history_resolve_when` and `history::index_head` give the
    reference's answers for a name or commit that only another tracked ref holds; a
@@ -246,7 +267,12 @@ of its catalog (`poll_remotes_except`, the `state` columns of `repo_ref`, the
 
 ## The differential harness
 
-Outside the tree: `scratchpad/exo_tools_work/harness`. `mkroot.sh` makes a root (this
+What is kept of it is in the tree: `rust/compat/src/generate.rs` makes
+calls of the same kinds, and what the reference answered to them is in
+`fixtures/compat/tools-*.json` (its `README.md`), which `crates/exograph/tests/reference.rs`
+compares with this build. The rest of this section is about the harness those came from.
+
+It was outside the tree: `scratchpad/exo_tools_work/harness`. `mkroot.sh` makes a root (this
 repository and a small synthetic one as mirrors, the fixture vault, a repository that
 was never fetched); the reference's `sync --no-fetch` and this crate's `sync` index the
 same root; `drive.py <generator> <count>` starts both binaries as stdio MCP servers on
@@ -303,7 +329,6 @@ harness has not been run again since.
 
 ## Not done
 
-- The reference's hosted-mode vault commits and `vault.failed_commits`.
 - Paths never reached by a differential call, ported line for line and unit-tested
   only where pure: `symbol` `ambiguous` past 1024 definitions; the 256 MiB pickaxe scan
   cap and its "stuck" cursor; `read` of a file over 64 MiB and the 200,000-line diff

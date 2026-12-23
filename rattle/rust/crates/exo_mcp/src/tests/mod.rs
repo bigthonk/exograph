@@ -40,10 +40,43 @@ pub struct Stub {
     pub calls: usize,
     /// A tool of this name fails with `not_found`.
     pub failing: Option<String>,
+    pub gate: CallGate,
+}
+
+/// Lets a test keep the calls of its tools from ending, and see which ones ran.
+#[derive(Clone, Default)]
+pub struct CallGate(std::sync::Arc<(std::sync::Mutex<(bool, Vec<String>)>, std::sync::Condvar)>);
+
+impl CallGate {
+    fn at(&self) -> std::sync::MutexGuard<'_, (bool, Vec<String>)> {
+        self.0.0.lock().unwrap()
+    }
+
+    pub fn shut(&self) {
+        self.at().0 = true;
+    }
+
+    pub fn open(&self) {
+        self.at().0 = false;
+        self.0.1.notify_all();
+    }
+
+    /// The names of the tools called so far.
+    pub fn called(&self) -> Vec<String> {
+        self.at().1.clone()
+    }
+
+    fn pass(&self, name: &str) {
+        let mut at = self.at();
+        at.1.push(name.to_string());
+        while at.0 {
+            at = self.0.1.wait(at).unwrap();
+        }
+    }
 }
 
 pub fn stub() -> Stub {
-    Stub { catalog: Catalog::contract().unwrap(), calls: 0, failing: None }
+    Stub { catalog: Catalog::contract().unwrap(), calls: 0, failing: None, gate: CallGate::default() }
 }
 
 impl Tools for Stub {
@@ -53,6 +86,7 @@ impl Tools for Stub {
 
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
         self.calls = self.calls.saturating_add(1);
+        self.gate.pass(name);
         if self.failing.as_deref() == Some(name) {
             return Err(ToolError::not_found("no such thing").with("candidates", j(r#"["b","a"]"#)));
         }

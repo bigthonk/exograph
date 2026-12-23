@@ -4,6 +4,7 @@
 //! The comparisons with the reference binary are in `tests/reference.rs`, which only
 //! cargo builds.
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,6 +19,7 @@ use crate::fit::{ANSWER_MAX_BYTES, fit_answer};
 use crate::init::{InitEnv, InitOptions, init, open_root};
 use crate::run::{EXIT_FAILED, EXIT_OK, EXIT_USAGE, Platform, run_main};
 use crate::serve::{HttpServer, Log, NoSignals, Shutdown, serve_stdio};
+use crate::status::VERSION;
 use crate::tools::{NoTools, SessionInfo, ToolSet, ToolSource};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -276,7 +278,7 @@ fn help_and_version() {
         assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (EXIT_OK, USAGE, ""));
     }
     let ran = run(&["--version"]);
-    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (EXIT_OK, "exograph 0.1.0\n", ""));
+    assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (EXIT_OK, format!("exograph {VERSION}\n").as_str(), ""));
     // The usage text names every command and ends with a line end.
     assert!(USAGE.starts_with("exograph: an MCP-first, code-aware memory engine\n\nUsage:\n"));
     assert!(USAGE.ends_with("--agent <name> means --as agent:<name>.\n"));
@@ -326,7 +328,7 @@ fn a_directory_that_is_no_root_is_answered_with_how_to_make_one() {
 /// An environment with a home of its own, no `PATH`, and the login name `dan`.
 fn init_env(home: &Path) -> InitEnv {
     InitEnv {
-        clients: Some(Env { home: home.to_path_buf(), path: None }),
+        clients: Some(Env { home: home.to_path_buf(), path: None, claude_dir: None }),
         exe: PathBuf::from("/opt/bin/exograph"),
         cwd: home.to_path_buf(),
         login: Some("dan".to_string()),
@@ -462,12 +464,12 @@ fn init_names_and_repositories() {
 
 /// A runner that records what it was asked to run and answers as it was told.
 struct Recorder {
-    ran: Vec<(PathBuf, Vec<String>)>,
+    ran: Vec<(PathBuf, Vec<OsString>)>,
     answer: Result<RunOutput, String>,
 }
 
 impl Runner for Recorder {
-    fn run(&mut self, program: &Path, args: &[String]) -> Result<RunOutput, String> {
+    fn run(&mut self, program: &Path, args: &[OsString]) -> Result<RunOutput, String> {
         self.ran.push((program.to_path_buf(), args.to_vec()));
         self.answer.clone()
     }
@@ -483,7 +485,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     std::fs::write(home.join(".cursor/mcp.json"), "{\"z\": 1, \"mcpServers\": {\"other\": {\"command\": \"q\"}}}\n").unwrap();
     let root = home.join("root");
     let env = InitEnv {
-        clients: Some(Env { home: home.clone(), path: Some(bin.clone().into_os_string()) }),
+        clients: Some(Env { home: home.clone(), path: Some(bin.clone().into_os_string()), claude_dir: None }),
         exe: PathBuf::from("/opt/bin/exograph"),
         cwd: home.clone(),
         login: Some("dan".to_string()),
@@ -495,7 +497,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     assert_eq!(
         report.text,
         format!(
-            "Made a root at {shown}, with you as person:dan.\n\nClients:\n  Claude Code     registered (user scope)\n  Claude Desktop  not installed\n  Cursor          registered ({})\n  Codex           not installed\n\nRestart a client to load the server, then ask it to remember something.\n",
+            "Made a root at {shown}, with you as person:dan.\n\nClients:\n  Claude Code     registered (user scope)\n  Claude Desktop  not installed\n  Cursor          registered ({})\n  Codex           not installed\n\nRestart a client to load the server, then tell it something, naming Exograph:\n  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.\n",
             cursor.display()
         )
     );
@@ -523,7 +525,7 @@ fn init_registers_with_the_clients_of_a_home_of_its_own() {
     assert_eq!(
         report.text,
         format!(
-            "Using the root at {shown} as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Cursor          already has a server named exograph, left as it is ({})\n  Codex           not found on this machine\n  Claude Code     not registered: could not run {}: this build of exograph cannot start another program\n      To add it by hand, have it run: /opt/bin/exograph serve --root {shown} --as agent:claude-code --for person:dan\n\nRestart a client to load the server, then ask it to remember something.\n",
+            "Using the root at {shown} as person:dan; its exograph.toml is unchanged.\n\nClients:\n  Cursor          already registered ({})\n  Codex           not found on this machine\n  Claude Code     not registered: could not run {}: this build of exograph cannot start another program\n      To add it by hand, have it run: /opt/bin/exograph serve --root {shown} --as agent:claude-code --for person:dan\n\nRestart a client to load the server, then tell it something, naming Exograph:\n  Remember in Exograph: Kestrel launches on Thursday 2027-06-03.\n",
             cursor.display(),
             bin.join("claude").display()
         )
@@ -550,6 +552,144 @@ fn what_a_clients_command_says_decides_the_outcome() {
         clients::command_outcome("codex", &said(false, "ignored", " no such subcommand \n"), "x"),
         Outcome::Failed("`codex mcp add` failed: no such subcommand".into())
     );
+}
+
+/// Answers each run with the next of `answers`, and records the arguments.
+struct Script {
+    ran: Vec<Vec<OsString>>,
+    answers: Vec<RunOutput>,
+}
+
+impl Runner for Script {
+    fn run(&mut self, _program: &Path, args: &[OsString]) -> Result<RunOutput, String> {
+        self.ran.push(args.to_vec());
+        Ok(self.answers.remove(0))
+    }
+}
+
+/// What `codex mcp get exograph --json` of 0.179.0 prints, cut to what differs.
+fn codex_entry(enabled: bool, transport: &str) -> RunOutput {
+    let doc = format!("{{\"name\": \"exograph\", \"enabled\": {enabled}, \"transport\": {transport}}}\n");
+    RunOutput { success: true, stdout: doc.into_bytes(), stderr: b"WARNING: something\n".to_vec() }
+}
+
+fn refused(words: &str) -> RunOutput {
+    RunOutput { success: false, stdout: Vec::new(), stderr: words.as_bytes().to_vec() }
+}
+
+#[test]
+fn codex_is_asked_before_it_is_told() {
+    let home = temp_dir("codex");
+    std::fs::write(home.join("codex"), "").unwrap();
+    let env = Env { home: home.clone(), path: Some(home.clone().into_os_string()), claude_dir: None };
+    let launch = Launch::serve(Path::new("/opt/exograph"), Path::new("/r"), "codex", "dan");
+    let get = vec!["mcp", "get", "exograph", "--json"];
+    let at = || "~/.codex/config.toml".to_string();
+    let run = |answers: Vec<RunOutput>| {
+        let mut runner = Script { ran: Vec::new(), answers };
+        let outcome = clients::register(Client::Codex, &launch, &env, &mut runner);
+        assert_eq!(runner.ran[0], get);
+        (outcome, runner.ran.len())
+    };
+    let other = |what: &str| {
+        let text = format!("{what}\n      To replace it, run `codex mcp remove exograph`, then run `exograph init` again with the same --root and --name, without --repo or --org.");
+        (Outcome::Different(at(), text), 1)
+    };
+
+    // None there: it is added.
+    let added = RunOutput { success: true, ..RunOutput::default() };
+    assert_eq!(run(vec![refused("WARNING: x\nError: No MCP server named 'exograph' found.\n"), added]), (Outcome::Registered(at()), 2));
+    // Taken between the two answers.
+    assert_eq!(
+        run(vec![refused("Error: No MCP server named 'exograph' found."), refused("exograph already exists")]),
+        (other("What it runs could not be read.").0, 2)
+    );
+    // The same server, also with an environment of its own.
+    let same = r#"{"type": "stdio", "command": "/opt/exograph", "args": ["serve", "--root", "/r", "--as", "agent:codex", "--for", "person:dan"], "env": {"A": "b"}}"#;
+    assert_eq!(run(vec![codex_entry(true, same)]), (Outcome::AlreadyThere(at()), 1));
+    // Any other is left, and said without its environment.
+    assert_eq!(
+        run(vec![codex_entry(false, same)]),
+        other("It is turned off. It runs: /opt/exograph serve --root /r --as agent:codex --for person:dan")
+    );
+    assert_eq!(
+        run(vec![codex_entry(true, r#"{"type": "stdio", "command": "/old", "args": ["serve", "--root", "/a b"], "env": {"A": "secret"}}"#)]),
+        other("It runs: /old serve --root '/a b'")
+    );
+    assert_eq!(run(vec![codex_entry(true, r#"{"type": "streamable_http", "url": "https://h/mcp"}"#)]), other("It connects to: https://h/mcp"));
+    assert_eq!(run(vec![codex_entry(true, r#"{"command": "/old", "args": [1]}"#)]), other("What it runs could not be read."));
+    let odd = RunOutput { success: true, stdout: b"exograph\n  enabled: true\n".to_vec(), stderr: Vec::new() };
+    assert_eq!(run(vec![odd]), other("What it runs could not be read."));
+    // An answer that says neither adds nothing.
+    assert_eq!(
+        run(vec![refused("error: unrecognized subcommand 'get'")]),
+        (Outcome::Failed("`codex mcp get` failed: error: unrecognized subcommand 'get'".into()), 1)
+    );
+}
+
+#[test]
+fn a_server_in_a_json_config_is_compared_and_left() {
+    let home = temp_dir("others");
+    std::fs::write(home.join("claude"), "").unwrap();
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    let mut env = Env { home: home.clone(), path: Some(home.clone().into_os_string()), claude_dir: None };
+    let launch = Launch::serve(Path::new("/opt/exograph"), Path::new("/r"), "cursor", "dan");
+    let same = "{\"mcpServers\": {\"exograph\": {\"command\": \"/opt/exograph\", \"args\": [\"serve\", \"--root\", \"/r\", \"--as\", \"agent:cursor\", \"--for\", \"person:dan\"]}}}";
+    let old = "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\"}}}";
+    let cursor = home.join(".cursor/mcp.json");
+    let shown = cursor.display().to_string();
+    let in_file = |what: &str| {
+        let text = format!("{what}\n      To replace it, remove `exograph` from `mcpServers` in that file, then run `exograph init` again with the same --root and --name, without --repo or --org.");
+        Outcome::Different(shown.clone(), text)
+    };
+    for (text, expected) in [
+        (same, Outcome::AlreadyThere(shown.clone())),
+        (old, in_file("It runs: /old")),
+        ("{\"mcpServers\": {\"exograph\": {}}}", in_file("What it runs could not be read.")),
+    ] {
+        std::fs::write(&cursor, text).unwrap();
+        assert_eq!(clients::register(Client::Cursor, &launch, &env, &mut NoRunner), expected);
+        assert_eq!(std::fs::read_to_string(&cursor).unwrap(), text);
+    }
+
+    // Claude Code refuses the name itself; its own file says what is there.
+    let claude = |env: &Env| {
+        let mut runner = Script { ran: Vec::new(), answers: vec![refused("MCP server exograph already exists in user config\n")] };
+        clients::register(Client::ClaudeCode, &launch, env, &mut runner)
+    };
+    let at_user = |what: &str| {
+        let text = format!("{what}\n      To replace it, run `claude mcp remove --scope user exograph`, then run `exograph init` again with the same --root and --name, without --repo or --org.");
+        Outcome::Different("user scope".to_string(), text)
+    };
+    assert_eq!(claude(&env), at_user("What it runs could not be read."));
+    std::fs::write(home.join(".claude.json"), old).unwrap();
+    assert_eq!(claude(&env), at_user("It runs: /old"));
+    let dir = home.join("elsewhere");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".claude.json"), same).unwrap();
+    env.claude_dir = Some(dir);
+    assert_eq!(claude(&env), Outcome::AlreadyThere("user scope".into()));
+}
+
+#[test]
+fn a_client_with_another_server_is_not_told_to_restart() {
+    let home = temp_dir("only-other");
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    std::fs::write(home.join(".cursor/mcp.json"), "{\"mcpServers\": {\"exograph\": {\"command\": \"/old\"}}}").unwrap();
+    let env = InitEnv {
+        clients: Some(Env { home: home.clone(), path: None, claude_dir: None }),
+        exe: PathBuf::from("/opt/bin/exograph"),
+        cwd: home.clone(),
+        login: Some("dan".to_string()),
+    };
+    let report = init(&options(&home.join("root")), &env, &mut NoRunner).unwrap();
+    let line = format!(
+        "  Cursor          already has a server named exograph, left as it is ({})\n      It runs: /old\n      To replace it, remove",
+        home.join(".cursor/mcp.json").display()
+    );
+    assert!(report.text.contains(&line), "{}", report.text);
+    assert!(report.text.contains("\nNo client was registered. "), "{}", report.text);
+    assert!(!report.failed);
 }
 
 #[test]
@@ -715,7 +855,12 @@ fn json(text: &str) -> Value {
     exo_json::parse(text).unwrap()
 }
 
-const DAN_STATUS: &str = "{\n  \"repos\": [],\n  \"server\": {\n    \"agent\": \"claude-code\",\n    \"chain\": [\n      \"person:dan\",\n      \"agent:claude-code\"\n    ],\n    \"identity_trust\": \"local\",\n    \"principal\": \"dan\",\n    \"role\": \"reader\",\n    \"schema\": 1,\n    \"vaults\": [\n      \"agent/claude-code\",\n      \"agent/claude-desktop\",\n      \"agent/codex\",\n      \"agent/cursor\",\n      \"org\",\n      \"person/dan\"\n    ],\n    \"version\": \"0.1.0\",\n    \"write_vaults\": [\n      \"person/dan\",\n      \"org\"\n    ]\n  },\n  \"totals\": {\n    \"behind\": 0,\n    \"max_lag_seconds\": 0,\n    \"repos\": 0\n  },\n  \"vault\": {\n    \"defects\": 0,\n    \"drifted\": 0,\n    \"lines\": 0,\n    \"notes\": 0,\n    \"rejected_authors\": 0,\n    \"skipped\": {\n      \"oversize\": 0,\n      \"unreadable\": 0\n    }\n  }\n}\n";
+/// `{version}` stands for [`VERSION`].
+const DAN_STATUS: &str = "{\n  \"repos\": [],\n  \"server\": {\n    \"agent\": \"claude-code\",\n    \"chain\": [\n      \"person:dan\",\n      \"agent:claude-code\"\n    ],\n    \"identity_trust\": \"local\",\n    \"principal\": \"dan\",\n    \"role\": \"reader\",\n    \"schema\": 1,\n    \"vaults\": [\n      \"agent/claude-code\",\n      \"agent/claude-desktop\",\n      \"agent/codex\",\n      \"agent/cursor\",\n      \"org\",\n      \"person/dan\"\n    ],\n    \"version\": \"{version}\",\n    \"write_vaults\": [\n      \"person/dan\",\n      \"org\"\n    ]\n  },\n  \"totals\": {\n    \"behind\": 0,\n    \"max_lag_seconds\": 0,\n    \"repos\": 0\n  },\n  \"vault\": {\n    \"defects\": 0,\n    \"drifted\": 0,\n    \"lines\": 0,\n    \"notes\": 0,\n    \"rejected_authors\": 0,\n    \"skipped\": {\n      \"oversize\": 0,\n      \"unreadable\": 0\n    }\n  }\n}\n";
+
+fn dan_status() -> String {
+    DAN_STATUS.replace("{version}", VERSION)
+}
 
 #[test]
 fn call_status_prints_what_the_reference_prints() {
@@ -724,7 +869,7 @@ fn call_status_prints_what_the_reference_prints() {
     // The text below is the reference binary's output for the same root and flags.
     let ran = run(&["call", "--root", &shown, "--as", "agent:claude-code", "--for", "person:dan", "status"]);
     assert_eq!((ran.code, ran.err.as_str()), (EXIT_OK, ""));
-    assert_eq!(ran.out, DAN_STATUS);
+    assert_eq!(ran.out, dan_status());
 
     let ran = run(&["call", "--root", &shown, "--as", "agent:claude-code", "--for", "person:dan", "status", "{\"verbosity\":\"detailed\"}"]);
     let detailed = json(&ran.out);
@@ -940,11 +1085,11 @@ fn a_stdio_session_through_the_command() {
     let answers = lines(ran.out.as_bytes());
     assert_eq!(answers.len(), 3);
     assert_eq!(answers[0].pointer("/result/serverInfo/name").unwrap().as_str(), Some("exograph"));
-    assert_eq!(answers[0].pointer("/result/serverInfo/version").unwrap().as_str(), Some("0.1.0"));
+    assert_eq!(answers[0].pointer("/result/serverInfo/version").unwrap().as_str(), Some(VERSION));
     assert_eq!(answers[0].pointer("/result/protocolVersion").unwrap().as_str(), Some("2025-06-18"));
     assert_eq!(answers[1].pointer("/result/tools").unwrap().as_array().unwrap().len(), 8);
     let body = answers[2].pointer("/result/structuredContent").unwrap();
-    assert_eq!(format!("{}\n", exo_json::to_string_pretty(body)), DAN_STATUS);
+    assert_eq!(format!("{}\n", exo_json::to_string_pretty(body)), dan_status());
 }
 
 #[test]
@@ -961,7 +1106,7 @@ fn a_stdio_session_in_process() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), Some(caller), &NoTools, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), Some(caller), Arc::new(NoTools), input.as_bytes(), &mut output, &mut log, NoSignals).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as reader\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);
@@ -982,7 +1127,7 @@ fn a_stdio_session_in_process() {
     let body = status.pointer("/result/structuredContent").unwrap();
     let mut concise = body.clone();
     concise.as_object_mut().unwrap().remove("author");
-    assert_eq!(format!("{}\n", exo_json::to_string_pretty(&concise)), DAN_STATUS);
+    assert_eq!(format!("{}\n", exo_json::to_string_pretty(&concise)), dan_status());
     assert_eq!(body.pointer("/author/harness").unwrap().as_str(), Some("test-client 1.2"));
     assert_eq!(body.pointer("/author/harness_trust").unwrap().as_str(), Some("client-reported"));
     assert_eq!(
@@ -1062,6 +1207,10 @@ impl ToolSource for HookSource {
     fn stop_serving(&self) {
         self.note("stop");
     }
+
+    fn end_writes(&self, _root_dir: &Path, _config: &exo_config::Config) {
+        self.note("end writes");
+    }
 }
 
 /// Stops a server as soon as it starts.
@@ -1084,7 +1233,7 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     let input = format!("{INITIALIZE}\n{INITIALIZED}\n{}\n", call_line(2, "status", "{}"));
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), None, &source, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), None, Arc::new(source.clone()), input.as_bytes(), &mut output, &mut log, NoSignals).unwrap();
     assert_eq!(source.events(), vec!["start", "open", "stop"]);
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {shown} as indexer\n"));
     let answers = lines(&output);
@@ -1113,6 +1262,186 @@ fn a_server_starts_the_sources_background_work_first_and_stops_it_last() {
     assert!(said[0].starts_with(&format!("serving {shown} as indexer over HTTP at http://127.0.0.1:")), "{said:?}");
 }
 
+/// Input that stays open: a read blocks until the test sends something, or drops it.
+struct OpenInput(std::sync::mpsc::Receiver<Vec<u8>>);
+
+impl Read for OpenInput {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let Ok(bytes) = self.0.recv() else { return Ok(0) };
+        buf[..bytes.len()].copy_from_slice(&bytes);
+        Ok(bytes.len())
+    }
+}
+
+/// Stops a server when the test says so, and tells it when the process would end.
+struct StopWhenTold {
+    told: std::sync::mpsc::Receiver<()>,
+    ended: std::sync::mpsc::Sender<()>,
+}
+
+impl Shutdown for StopWhenTold {
+    fn wait(&mut self) -> Option<String> {
+        self.told.recv().ok().map(|()| "SIGTERM".to_string())
+    }
+
+    fn exit(&self) {
+        let _ = self.ended.send(());
+    }
+}
+
+/// A server that waits for input is ended by the thread that was told to stop. One that
+/// handles a message finishes it, reads no more, and returns.
+#[test]
+fn a_stop_ends_a_stdio_server_that_waits_for_input_and_one_that_works() {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    for busy in [false, true] {
+        let (say, input) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        let (ended, exits) = std::sync::mpsc::channel();
+        let (answer, answers) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let source = HookSource::default();
+        let (dir, config, tools) = (opened.dir.clone(), opened.config.clone(), Arc::new(source.clone()));
+        let serving = std::thread::spawn(move || {
+            let mut output = HeldOutput { answer, wait, hold: busy };
+            serve_stdio(&dir, config, None, tools, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended })
+        });
+        say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+        answers.recv_timeout(patience).unwrap();
+        if !busy {
+            // Until the server waits for the next message.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        tell.send(()).unwrap();
+        if busy {
+            assert!(exits.recv_timeout(std::time::Duration::from_millis(100)).is_err(), "it still works");
+            go.send(()).unwrap();
+            // Its next read finds the stop, or, if that came late, the end of the input.
+            drop(say);
+            serving.join().unwrap().unwrap();
+            assert!(exits.try_recv().is_err(), "it ends by returning");
+        } else {
+            exits.recv_timeout(patience).unwrap();
+            drop(say);
+            serving.join().unwrap().unwrap();
+        }
+        assert_eq!(source.events()[..3], ["start", "open", "stop"], "{busy}");
+    }
+}
+
+/// After the grace what the server still does is left behind: writes are closed, then the
+/// background work ends, then the process.
+#[test]
+fn a_stdio_server_whose_work_outlasts_the_grace_is_ended_all_the_same() {
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    let (say, input) = std::sync::mpsc::channel();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (ended, exits) = std::sync::mpsc::channel();
+    let (answer, answers) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let source = HookSource::default();
+    let tools = Arc::new(source.clone());
+    let (dir, config) = (opened.dir.clone(), opened.config.clone());
+    let serving = std::thread::spawn(move || {
+        let mut output = HeldOutput { answer, wait, hold: true };
+        let grace = std::time::Duration::from_millis(20);
+        crate::serve::serve_stdio_within(&dir, config, None, tools, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended }, grace)
+    });
+    say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+    answers.recv_timeout(patience).unwrap();
+    tell.send(()).unwrap();
+    exits.recv_timeout(patience).unwrap();
+    assert_eq!(source.events(), ["start", "open", "end writes", "stop"]);
+    go.send(()).unwrap();
+    serving.join().unwrap().unwrap();
+}
+
+/// The input may close, or a message that outlasted the grace be done, while the thread
+/// that stops the server still ends the background work: the server must not return, and
+/// so end the process, before that is done.
+#[test]
+fn a_stdio_server_that_is_over_during_a_stop_waits_for_the_stop() {
+    /// Its background work takes until the test lets it end.
+    struct Slow {
+        inner: HookSource,
+        stopping: Mutex<std::sync::mpsc::Sender<()>>,
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+    impl ToolSource for Slow {
+        type Set = HookSet;
+
+        fn open(&self, root_dir: &Path, config: &exo_config::Config) -> HookSet {
+            self.inner.open(root_dir, config)
+        }
+
+        fn stop_serving(&self) {
+            // The server's own thread finds the work ended already.
+            if self.stopping.lock().unwrap().send(()).is_ok() && self.inner.events().last() == Some(&"open") {
+                let _ = self.go.lock().unwrap().recv();
+                self.inner.stop_serving();
+            }
+        }
+    }
+    let root = new_root(&[]);
+    let opened = open_root(&root).unwrap();
+    let patience = std::time::Duration::from_secs(20);
+    for busy in [false, true] {
+        let (say, input) = std::sync::mpsc::channel();
+        let (tell, told) = std::sync::mpsc::channel();
+        let (ended, exits) = std::sync::mpsc::channel();
+        let (answer, answers) = std::sync::mpsc::channel();
+        let (held, wait) = std::sync::mpsc::channel::<()>();
+        let (stops, stopping) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel();
+        let source = Arc::new(Slow { inner: HookSource::default(), stopping: Mutex::new(stops), go: Mutex::new(gone) });
+        let (dir, config) = (opened.dir.clone(), opened.config.clone());
+        let serving = std::thread::spawn(move || {
+            let mut output = HeldOutput { answer, wait, hold: busy };
+            let grace = if busy { std::time::Duration::from_millis(20) } else { patience };
+            crate::serve::serve_stdio_within(&dir, config, None, source, OpenInput(input), &mut output, &mut Vec::new(), StopWhenTold { told, ended }, grace)
+        });
+        say.send(format!("{INITIALIZE}\n").into_bytes()).unwrap();
+        answers.recv_timeout(patience).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        tell.send(()).unwrap();
+        stopping.recv_timeout(patience).unwrap();
+        if busy {
+            held.send(()).unwrap();
+        }
+        drop(say);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!serving.is_finished(), "the background work has not ended");
+        go.send(()).unwrap();
+        serving.join().unwrap().unwrap();
+        exits.recv_timeout(patience).unwrap();
+    }
+}
+
+/// Output whose first line, once passed on, is held back until the test lets it go.
+struct HeldOutput {
+    answer: std::sync::mpsc::Sender<()>,
+    wait: std::sync::mpsc::Receiver<()>,
+    hold: bool,
+}
+
+impl Write for HeldOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let _ = self.answer.send(());
+        if self.hold {
+            let _ = self.wait.recv();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[test]
 fn a_tools_crate_plugs_in_through_the_seam() {
     let root = new_root(&[]);
@@ -1126,7 +1455,7 @@ fn a_tools_crate_plugs_in_through_the_seam() {
     );
     let mut output = Vec::new();
     let mut log = Vec::new();
-    serve_stdio(&opened.dir, opened.config.clone(), None, &OneSource, input.as_bytes(), &mut output, &mut log).unwrap();
+    serve_stdio(&opened.dir, opened.config.clone(), None, Arc::new(OneSource), input.as_bytes(), &mut output, &mut log, NoSignals).unwrap();
     assert_eq!(String::from_utf8(log).unwrap(), format!("exograph: serving {} as indexer\n", root.display()));
     let answers = lines(&output);
     assert_eq!(answers.len(), 5);

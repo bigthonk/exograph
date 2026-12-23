@@ -1,16 +1,30 @@
 [package]
 name = "exograph"
-version = "0.0.0"
+version.workspace = true
 edition = "2024"
 publish = false
 
+# The program cargo builds has the platform seams filled in (NOTES.md, "The two mains").
 [[bin]]
 name = "exograph"
+path = "cargo/main.rs"
+
+# The main Rattle builds (BUILD.bazel): cargo compiles it and runs its tests, so that a
+# change that breaks it shows here too.
+[[test]]
+name = "rattle_main"
 path = "src/main.rs"
 
 [dependencies]
 exo_cli = { path = "../exo_cli" }
+# Cargo only, and used by cargo/main.rs alone: not in BUILD.bazel.
+exo_platform = { path = "../../platform" }
 exo_tools = { path = "../exo_tools" }
+
+# For tests/reference.rs alone, which only cargo builds.
+[dev-dependencies]
+exo_compat = { path = "../../compat" }
+exo_json = { path = "../exo_json" }
 
 [lints]
 workspace = true

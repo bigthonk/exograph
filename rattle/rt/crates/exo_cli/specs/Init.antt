@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, zero, ℕ
 from Rattle.core.types use option-Option, result-Result
 from Rattle.exo_cli_rt.types use
-    AlreadyThere, Failed, NotFound, NotListed, Registered, Unclear, clients-Outcome, init_plan-ClientRow,
+    AlreadyThere, Different, Failed, NotFound, NotListed, Registered, Unclear, clients-Outcome, init_plan-ClientRow,
     init_plan-NoPerson
 from RattleGenerated.Prelude use Bool, Err, List, None, Ok, Some, [], cond, false, not, true, ◌&&◌, ◌||◌, ◌∷◌
 from Rattle.exo_cli_rt.specs.Parse use Text, contains_name
@@ -30,6 +30,7 @@ choose_person people None login = without_name people login
 abbrev pub outcome_fails : Bool → clients-Outcome → Bool
 outcome_fails _ (Registered _) = false
 outcome_fails _ (AlreadyThere _) = false
+outcome_fails _ (Different _ _) = false
 outcome_fails named NotFound = named
 outcome_fails _ (Failed _) = true
 

@@ -7,7 +7,8 @@ server over stdio; `serve --http`, `call`, `status`, `init`, `credential ...` ar
 
 ## What is wired to what
 
-`src/main.rs` is the whole crate: `exo_cli::run_process(exo_tools::Source::new())`.
+The whole crate is a `main`: `exo_cli::run_process(exo_tools::Source::new())`, and for
+cargo the same with the platform's seams filled in (below).
 `Source` is an `exo_cli::ToolSource`; it opens one `exo_tools::Tools` per session and
 answers `sync` through the seam's `ToolSource::sync` (`exo_cli/src/tools.rs`), which
 `exo_cli`'s `Command::Sync` arm calls after opening the root. The report is printed as
@@ -16,11 +17,27 @@ against the reference binary for a missing root, a directory without `exograph.t
 an unknown `--repo`, an unfetched repository, a bad flag and a real run: standard
 output, standard error and exit code are the same (`gaps_work/harness/cli_sync.sh`).
 
+## The two mains
+
+| | Built by | `Runner` | `Shutdown` | git in hosted vaults |
+|---|---|---|---|---|
+| `src/main.rs` | Rattle (`BUILD.bazel`) | `NoRunner` | `NoSignals` | none: not committed |
+| `cargo/main.rs` | cargo: the product | `exo_platform::Programs` | `exo_platform::StopSignals` | `exo_platform::vault_git` |
+
+Rattle's std can start no process, and has a `Signals` that Rust's std lacks, so no one
+file can do both. `exo_platform` (`rattle/rust/platform/`, cargo only) holds the parts
+that need more than the dialect, and the second `main` is all that names it. With it
+`init` registers Claude Code and Codex with their own commands, and SIGTERM and SIGINT
+stop an HTTP server as they stop the reference's: `SIGTERM: stopping`, no new requests,
+up to 35 seconds for the calls in flight, exit code 0. What still differs in that stop is
+difference 13 of `../exo_cli/NOTES.md`. cargo compiles `src/main.rs` as
+the test target `rattle_main`, so a change that breaks it fails `cargo test` too.
+
 ## The binaries
 
 This crate builds the one binary named `exograph` (the complete program). `exo_cli`'s
 own skeleton (no tools; `status` only) is now the binary `exograph-skeleton`, kept
-because `exo_cli/tests/reference.rs` compares it with the reference; no two targets of
+because `exo_cli/tests/reference.rs` compares it with what the reference did; no two targets of
 the workspace share a name, and cargo gives no output-collision warning. Bazel:
 `//rust/crates/exograph:exograph` and `//rust/crates/exo_cli/skeleton:exograph_skeleton`.
 
@@ -33,6 +50,11 @@ the workspace share a name, and cargo gives no output-collision warning. Bazel:
   leave. A repository at another URL (a local path, ssh) is indexed as its mirror is on
   disk, with a note on standard error, or reported as having no mirror if it has
   none. Credentials come from the URL only (no credential helpers).
+- **There is no web UI**: no `exograph ui`, no `serve --http --ui`, no `/api/*` (issue
+  #350).
+
+`fixtures/compat/differences.json` lists these and the differences the other crates'
+notes number.
 
 ## The indexer
 
@@ -54,11 +76,15 @@ their files change. `status` fills `lag_seconds` from what the checks and fetche
 ## Tests
 
 `cargo test -p exograph`: that `exo_tools::Source` satisfies the seam's trait, and
-(`tests/reference.rs`, cargo only, skipped without `<repository>/target/release/exograph`)
-that one stdio session gives the reference's answers line for line, `server.role`
-`indexer` included, with the same first line on standard error. The
-seam itself is tested in `exo_cli` (`sync_goes_through_the_seam`), `sync` in
-`exo_tools`.
+(`tests/reference.rs`, cargo only) that the program does what the original did, as
+recorded in `fixtures/compat/`: command lines, `sync`, stdio and HTTP sessions, and
+calls of the eight tools. `../../compat/` (the crate `exo_compat`) records those
+fixtures, and `fixtures/compat/README.md` says how. `tests/platform.rs` (cargo only)
+runs the program with a `claude` and a `codex` of its own on `PATH` (added, there
+already, failing, not startable), and stops HTTP servers with SIGTERM and SIGINT, idle
+and with a write in flight. It also checks what a hosted server commits: on its timer,
+once more at a signal, after a failure and past a stale git lock. The seam itself is tested in `exo_cli`
+(`sync_goes_through_the_seam`), `sync` in `exo_tools`.
 
 ## Standard library
 

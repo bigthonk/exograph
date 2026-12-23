@@ -15,6 +15,7 @@ export const atlas: Feature = {
   path: '/atlas',
   chord: 'a',
   icon: AtlasIcon,
+  selects: () => true,
   page: lazy(() => import('./AtlasPage')),
   commands: [
     {

@@ -82,7 +82,7 @@ class Check(unittest.TestCase):
 
 
 class Committed(unittest.TestCase):
-    """The set-2 runs in results/2026-12-06 give the rows of the README and of
+    """The set-2 runs in results/2026-12-06 give the rows of
     docs/landscape/matrix.md: exact answers of 199 and input tokens per exact answer."""
 
     PUBLISHED = {"exograph2": (198, 21869), "baseline": (180, 7011), "cognee2": (127, 42590),

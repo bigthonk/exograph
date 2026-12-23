@@ -1,0 +1,1578 @@
+{
+ "binary": "exograph 0.1.0",
+ "states": {
+  "empty": {
+   "graph": {
+    "edges": [],
+    "more": false,
+    "reefs": [],
+    "ticks": [],
+    "vaults": [
+     {
+      "folder_index": [],
+      "folders": [],
+      "id": "person/alice",
+      "notes": 0,
+      "sources": []
+     }
+    ]
+   },
+   "reads": {},
+   "evidence": {},
+   "sources": {}
+  },
+  "before": {
+   "graph": {
+    "edges": [
+     {
+      "from": {
+       "note": "business/launch-measure.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/launch-announcement.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/launch-announcement.md",
+       "vault": "person/alice"
+      },
+      "kind": "relation",
+      "name": "depends_on",
+      "to": {
+       "note": "projects/launch.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/launch.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/support-rota.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/support-rota.md",
+       "vault": "person/alice"
+      },
+      "kind": "relation",
+      "name": "depends_on",
+      "to": {
+       "note": "projects/launch.md",
+       "vault": "person/alice"
+      }
+     }
+    ],
+    "more": false,
+    "reefs": [],
+    "ticks": [
+     "2026-12-02",
+     "2026-12-14",
+     "2026-12-15"
+    ],
+    "vaults": [
+     {
+      "folder_index": [
+       {
+        "notes": 2,
+        "path": "business"
+       },
+       {
+        "notes": 3,
+        "path": "projects"
+       }
+      ],
+      "folders": [
+       {
+        "notes": [
+         {
+          "anchored": false,
+          "categories": [
+           "decision"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 1,
+           "human": 0
+          },
+          "lines": 1,
+          "path": "business/launch-measure.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 1,
+           "none": 0,
+           "stated": 0
+          },
+          "superseded": 0,
+          "title": "Launch measure",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         },
+         {
+          "anchored": false,
+          "categories": [
+           "decision"
+          ],
+          "cites": false,
+          "drifted": 0,
+          "kinds": {
+           "ai": 0,
+           "human": 1
+          },
+          "lines": 1,
+          "path": "business/pricing.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 0,
+           "none": 0,
+           "stated": 1
+          },
+          "superseded": 0,
+          "title": "Pricing",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         }
+        ],
+        "path": "business"
+       },
+       {
+        "notes": [
+         {
+          "anchored": false,
+          "categories": [
+           "plan"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 0,
+           "human": 1
+          },
+          "lines": 1,
+          "path": "projects/launch-announcement.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 0,
+           "none": 0,
+           "stated": 1
+          },
+          "superseded": 0,
+          "title": "Launch announcement",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         },
+         {
+          "anchored": false,
+          "categories": [
+           "decision",
+           "reason"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 1,
+           "human": 1
+          },
+          "lines": 2,
+          "path": "projects/launch.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 1,
+           "none": 0,
+           "stated": 1
+          },
+          "superseded": 0,
+          "title": "Launch",
+          "valid_lines": 2,
+          "vault": "person/alice"
+         },
+         {
+          "anchored": false,
+          "categories": [
+           "decision"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 0,
+           "human": 1
+          },
+          "lines": 1,
+          "path": "projects/support-rota.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 0,
+           "none": 0,
+           "stated": 1
+          },
+          "superseded": 0,
+          "title": "Support rota",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         }
+        ],
+        "path": "projects"
+       }
+      ],
+      "id": "person/alice",
+      "notes": 5,
+      "sources": [
+       {
+        "path": "sources/launch-plan.md",
+        "title": "Launch plan"
+       },
+       {
+        "path": "sources/release-check.md",
+        "title": "Release check"
+       }
+      ]
+     }
+    ]
+   },
+   "reads": {
+    "business/launch-measure.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "agent:scout",
+        "chain": [
+         "person:alice",
+         "agent:scout"
+        ],
+        "harness": "e2e-stdio-agent 1.0.0",
+        "harness_trust": "client-reported",
+        "id": "bf2b7303",
+        "identity_trust": "local",
+        "kind": "ai",
+        "origin": "record",
+        "owners": {
+         "agent:scout": "person:alice"
+        }
+       },
+       "category": "decision",
+       "date": "2026-12-15",
+       "loc": {
+        "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+        "line_id": "371ad3e3a520",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/launch-measure.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "inferred",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-15"
+       },
+       "write_id": "e3c6cbf99f72.2",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+      "note": "business/launch-measure.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Launch measure\ntype: note\nderived: true\nauthor: scout\ncreated: 2026-12-23\n---\n# Launch measure\n\n## Observations\n\n- [decision] Weekly returning users is the number to watch. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "business/pricing.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "decision",
+       "date": "2026-12-02",
+       "loc": {
+        "checksum": "sha256:cb4627237f165ede08f791ff3411d1aa30464686dc62ebf5efd4e47feb1059d6",
+        "line_id": "8f796dbf3d08",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/pricing.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": false,
+         "target": "Pricing call"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-02"
+       },
+       "write_id": "c886affa2be9.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:cb4627237f165ede08f791ff3411d1aa30464686dc62ebf5efd4e47feb1059d6",
+      "note": "business/pricing.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Pricing\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Pricing\n\n## Observations\n\n- [decision] The starter plan stays free. #stated (by:alice@8f5c015b 2026-12-23) src:[[Pricing call]] (2026-12-02)\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "projects/launch-announcement.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "plan",
+       "date": "2026-12-14",
+       "loc": {
+        "checksum": "sha256:977b2783cc85bf0805f4af8d2fffb8b4f19885d246d3e6653720453ee81398f3",
+        "line_id": "e4c9e767870a",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "projects/launch-announcement.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-14"
+       },
+       "write_id": "446c461db946.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:977b2783cc85bf0805f4af8d2fffb8b4f19885d246d3e6653720453ee81398f3",
+      "note": "projects/launch-announcement.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Launch announcement\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Launch announcement\n\n## Observations\n\n- [plan] The announcement goes out on launch morning. #stated (by:alice@8f5c015b 2026-12-23) src:[[Launch plan]] (2026-12-14)\n\n## Relations\n\n- depends_on [[Launch]]\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "projects/launch.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "decision",
+       "date": "2026-12-14",
+       "loc": {
+        "checksum": "sha256:89b1aa5041518911152026f7693324af3dfc1f9d7e811be2c8079ebb51f0a819",
+        "line_id": "fb86963a4323",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-14"
+       },
+       "write_id": "5a42125b3c03.1",
+       "written": "2026-12-23"
+      },
+      {
+       "anchors": [],
+       "author": {
+        "actor": "agent:scout",
+        "chain": [
+         "person:alice",
+         "agent:scout"
+        ],
+        "harness": "e2e-stdio-agent 1.0.0",
+        "harness_trust": "client-reported",
+        "id": "bf2b7303",
+        "identity_trust": "local",
+        "kind": "ai",
+        "origin": "record",
+        "owners": {
+         "agent:scout": "person:alice"
+        }
+       },
+       "category": "reason",
+       "date": "2026-12-15",
+       "loc": {
+        "checksum": "sha256:89b1aa5041518911152026f7693324af3dfc1f9d7e811be2c8079ebb51f0a819",
+        "line_id": "b8ea0907602f",
+        "lines": [
+         13,
+         13
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "inferred",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-15"
+       },
+       "write_id": "e3c6cbf99f72.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:89b1aa5041518911152026f7693324af3dfc1f9d7e811be2c8079ebb51f0a819",
+      "note": "projects/launch.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Launch\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Launch\n\n## Observations\n\n- [decision] The launch is Thursday. #stated (by:alice@8f5c015b 2026-12-23) src:[[Launch plan]] (2026-12-14)\n- [reason] The launch may depend on the accessibility review. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "projects/support-rota.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "decision",
+       "date": "2026-12-14",
+       "loc": {
+        "checksum": "sha256:66da2ef1b9d621bccbc537cd8b1db0dc5030cd5fce5285bb30224f610d3b290e",
+        "line_id": "5054be79eb2b",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "projects/support-rota.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-14"
+       },
+       "write_id": "0250de70e6ce.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:66da2ef1b9d621bccbc537cd8b1db0dc5030cd5fce5285bb30224f610d3b290e",
+      "note": "projects/support-rota.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Support rota\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Support rota\n\n## Observations\n\n- [decision] Two people cover support on launch day. #stated (by:alice@8f5c015b 2026-12-23) src:[[Launch plan]] (2026-12-14)\n\n## Relations\n\n- depends_on [[Launch]]\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    }
+   },
+   "evidence": {
+    "business/launch-measure.md": {
+     "edges": [
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+        "line_id": "371ad3e3a520",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/launch-measure.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [decision] Weekly returning users is the number to watch. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:628c645150c034ef069fbe7a940308380d806b66867554dcd7a50e1a263eea71",
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       }
+      },
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+        "line_id": "371ad3e3a520",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/launch-measure.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [decision] Weekly returning users is the number to watch. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:56e42c584007a321511779cca800469bbfa1a22477dcfdddecc5759ba0dd7c38",
+        "note": "sources/launch-plan.md",
+        "vault": "person/alice"
+       }
+      }
+     ],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "business/pricing.md": {
+     "edges": [],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "projects/launch-announcement.md": {
+     "edges": [],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "projects/launch.md": {
+     "edges": [
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:89b1aa5041518911152026f7693324af3dfc1f9d7e811be2c8079ebb51f0a819",
+        "line_id": "b8ea0907602f",
+        "lines": [
+         13,
+         13
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [reason] The launch may depend on the accessibility review. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:628c645150c034ef069fbe7a940308380d806b66867554dcd7a50e1a263eea71",
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       }
+      },
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:89b1aa5041518911152026f7693324af3dfc1f9d7e811be2c8079ebb51f0a819",
+        "line_id": "b8ea0907602f",
+        "lines": [
+         13,
+         13
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [reason] The launch may depend on the accessibility review. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:56e42c584007a321511779cca800469bbfa1a22477dcfdddecc5759ba0dd7c38",
+        "note": "sources/launch-plan.md",
+        "vault": "person/alice"
+       }
+      }
+     ],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "projects/support-rota.md": {
+     "edges": [],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    }
+   },
+   "sources": {
+    "sources/launch-plan.md": {
+     "loc": {
+      "checksum": "sha256:56e42c584007a321511779cca800469bbfa1a22477dcfdddecc5759ba0dd7c38",
+      "note": "sources/launch-plan.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Launch plan\ntype: source\n---\n# Launch plan\n\nAlice: the launch is Thursday.\n\nThe accessibility review is still open. Support needs two people on the day.\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "sources/release-check.md": {
+     "loc": {
+      "checksum": "sha256:c715f81fcc9ef7f208cae5117b2287d685761ca03d88c256e84b2375fec7c32e",
+      "note": "sources/release-check.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Release check\ntype: source\n---\n# Release check\n\nAlice: the launch moves to Friday.\n\nNobody gave a reason in this meeting.\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    }
+   }
+  },
+  "after": {
+   "graph": {
+    "edges": [
+     {
+      "from": {
+       "note": "business/launch-measure.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/launch-announcement.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/launch-announcement.md",
+       "vault": "person/alice"
+      },
+      "kind": "relation",
+      "name": "depends_on",
+      "to": {
+       "note": "projects/launch.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/launch.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/launch.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/release-check.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/support-rota.md",
+       "vault": "person/alice"
+      },
+      "kind": "citation",
+      "to": {
+       "note": "sources/launch-plan.md",
+       "vault": "person/alice"
+      }
+     },
+     {
+      "from": {
+       "note": "projects/support-rota.md",
+       "vault": "person/alice"
+      },
+      "kind": "relation",
+      "name": "depends_on",
+      "to": {
+       "note": "projects/launch.md",
+       "vault": "person/alice"
+      }
+     }
+    ],
+    "more": false,
+    "reefs": [],
+    "ticks": [
+     "2026-12-02",
+     "2026-12-14",
+     "2026-12-15",
+     "2026-12-16"
+    ],
+    "vaults": [
+     {
+      "folder_index": [
+       {
+        "notes": 2,
+        "path": "business"
+       },
+       {
+        "notes": 3,
+        "path": "projects"
+       }
+      ],
+      "folders": [
+       {
+        "notes": [
+         {
+          "anchored": false,
+          "categories": [
+           "decision"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 1,
+           "human": 0
+          },
+          "lines": 1,
+          "path": "business/launch-measure.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 1,
+           "none": 0,
+           "stated": 0
+          },
+          "superseded": 0,
+          "title": "Launch measure",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         },
+         {
+          "anchored": false,
+          "categories": [
+           "decision"
+          ],
+          "cites": false,
+          "drifted": 0,
+          "kinds": {
+           "ai": 0,
+           "human": 1
+          },
+          "lines": 1,
+          "path": "business/pricing.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 0,
+           "none": 0,
+           "stated": 1
+          },
+          "superseded": 0,
+          "title": "Pricing",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         }
+        ],
+        "path": "business"
+       },
+       {
+        "notes": [
+         {
+          "anchored": false,
+          "categories": [
+           "plan"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 0,
+           "human": 1
+          },
+          "lines": 1,
+          "path": "projects/launch-announcement.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 0,
+           "none": 0,
+           "stated": 1
+          },
+          "superseded": 0,
+          "title": "Launch announcement",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         },
+         {
+          "anchored": false,
+          "categories": [
+           "decision",
+           "reason",
+           "supersedes"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 1,
+           "human": 2
+          },
+          "lines": 3,
+          "path": "projects/launch.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 1,
+           "none": 0,
+           "stated": 2
+          },
+          "superseded": 1,
+          "title": "Launch",
+          "valid_lines": 2,
+          "vault": "person/alice"
+         },
+         {
+          "anchored": false,
+          "categories": [
+           "decision"
+          ],
+          "cites": true,
+          "drifted": 0,
+          "kinds": {
+           "ai": 0,
+           "human": 1
+          },
+          "lines": 1,
+          "path": "projects/support-rota.md",
+          "prov": {
+           "hunch": 0,
+           "inferred": 0,
+           "none": 0,
+           "stated": 1
+          },
+          "superseded": 0,
+          "title": "Support rota",
+          "valid_lines": 1,
+          "vault": "person/alice"
+         }
+        ],
+        "path": "projects"
+       }
+      ],
+      "id": "person/alice",
+      "notes": 5,
+      "sources": [
+       {
+        "path": "sources/launch-plan.md",
+        "title": "Launch plan"
+       },
+       {
+        "path": "sources/release-check.md",
+        "title": "Release check"
+       }
+      ]
+     }
+    ]
+   },
+   "reads": {
+    "business/launch-measure.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "agent:scout",
+        "chain": [
+         "person:alice",
+         "agent:scout"
+        ],
+        "harness": "e2e-stdio-agent 1.0.0",
+        "harness_trust": "client-reported",
+        "id": "bf2b7303",
+        "identity_trust": "local",
+        "kind": "ai",
+        "origin": "record",
+        "owners": {
+         "agent:scout": "person:alice"
+        }
+       },
+       "category": "decision",
+       "date": "2026-12-15",
+       "loc": {
+        "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+        "line_id": "371ad3e3a520",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/launch-measure.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "inferred",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-15"
+       },
+       "write_id": "e3c6cbf99f72.2",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+      "note": "business/launch-measure.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Launch measure\ntype: note\nderived: true\nauthor: scout\ncreated: 2026-12-23\n---\n# Launch measure\n\n## Observations\n\n- [decision] Weekly returning users is the number to watch. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "business/pricing.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "decision",
+       "date": "2026-12-02",
+       "loc": {
+        "checksum": "sha256:cb4627237f165ede08f791ff3411d1aa30464686dc62ebf5efd4e47feb1059d6",
+        "line_id": "8f796dbf3d08",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/pricing.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": false,
+         "target": "Pricing call"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-02"
+       },
+       "write_id": "c886affa2be9.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:cb4627237f165ede08f791ff3411d1aa30464686dc62ebf5efd4e47feb1059d6",
+      "note": "business/pricing.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Pricing\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Pricing\n\n## Observations\n\n- [decision] The starter plan stays free. #stated (by:alice@8f5c015b 2026-12-23) src:[[Pricing call]] (2026-12-02)\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "projects/launch-announcement.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "plan",
+       "date": "2026-12-14",
+       "loc": {
+        "checksum": "sha256:977b2783cc85bf0805f4af8d2fffb8b4f19885d246d3e6653720453ee81398f3",
+        "line_id": "e4c9e767870a",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "projects/launch-announcement.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-14"
+       },
+       "write_id": "446c461db946.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:977b2783cc85bf0805f4af8d2fffb8b4f19885d246d3e6653720453ee81398f3",
+      "note": "projects/launch-announcement.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Launch announcement\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Launch announcement\n\n## Observations\n\n- [plan] The announcement goes out on launch morning. #stated (by:alice@8f5c015b 2026-12-23) src:[[Launch plan]] (2026-12-14)\n\n## Relations\n\n- depends_on [[Launch]]\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "projects/launch.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "decision",
+       "date": "2026-12-14",
+       "loc": {
+        "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+        "line_id": "fb86963a4323",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "superseded_by": [
+        {
+         "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+         "line_id": "fdc49d371ac7",
+         "lines": [
+          14,
+          14
+         ],
+         "note": "projects/launch.md",
+         "vault": "person/alice"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-14",
+        "to": "2026-12-16"
+       },
+       "write_id": "5a42125b3c03.1",
+       "written": "2026-12-23"
+      },
+      {
+       "anchors": [],
+       "author": {
+        "actor": "agent:scout",
+        "chain": [
+         "person:alice",
+         "agent:scout"
+        ],
+        "harness": "e2e-stdio-agent 1.0.0",
+        "harness_trust": "client-reported",
+        "id": "bf2b7303",
+        "identity_trust": "local",
+        "kind": "ai",
+        "origin": "record",
+        "owners": {
+         "agent:scout": "person:alice"
+        }
+       },
+       "category": "reason",
+       "date": "2026-12-15",
+       "loc": {
+        "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+        "line_id": "b8ea0907602f",
+        "lines": [
+         13,
+         13
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "inferred",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-15"
+       },
+       "write_id": "e3c6cbf99f72.1",
+       "written": "2026-12-23"
+      },
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "supersedes",
+       "date": "2026-12-16",
+       "loc": {
+        "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+        "line_id": "fdc49d371ac7",
+        "lines": [
+         14,
+         14
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "pointers": [
+        {
+         "line_id": "fb86963a4323",
+         "resolved": true,
+         "target": "Launch",
+         "type": "supersedes"
+        }
+       ],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Release check"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-16"
+       },
+       "write_id": "5a6f75ea9b38.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+      "note": "projects/launch.md",
+      "vault": "person/alice"
+     },
+     "superseded": [
+      {
+       "by": [
+        {
+         "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+         "line_id": "fdc49d371ac7",
+         "lines": [
+          14,
+          14
+         ],
+         "note": "projects/launch.md",
+         "vault": "person/alice"
+        }
+       ],
+       "line": 12
+      }
+     ],
+     "text": "---\ntitle: Launch\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Launch\n\n## Observations\n\n- [decision] The launch is Thursday. #stated (by:alice@8f5c015b 2026-12-23) src:[[Launch plan]] (2026-12-14)\n- [reason] The launch may depend on the accessibility review. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)\n- [supersedes] The launch is Friday. [[Launch#^fb86963a4323]] #stated (by:alice@8f5c015b 2026-12-23) src:[[Release check]] (2026-12-16)\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "projects/support-rota.md": {
+     "drift": [],
+     "lines": [
+      {
+       "anchors": [],
+       "author": {
+        "actor": "person:alice",
+        "chain": [
+         "person:alice"
+        ],
+        "id": "8f5c015b",
+        "identity_trust": "local",
+        "kind": "human",
+        "origin": "record",
+        "owners": {}
+       },
+       "category": "decision",
+       "date": "2026-12-14",
+       "loc": {
+        "checksum": "sha256:66da2ef1b9d621bccbc537cd8b1db0dc5030cd5fce5285bb30224f610d3b290e",
+        "line_id": "5054be79eb2b",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "projects/support-rota.md",
+        "vault": "person/alice"
+       },
+       "pointers": [],
+       "provenance": "stated",
+       "sources": [
+        {
+         "resolved": true,
+         "target": "Launch plan"
+        }
+       ],
+       "valid": {
+        "from": "2026-12-14"
+       },
+       "write_id": "0250de70e6ce.1",
+       "written": "2026-12-23"
+      }
+     ],
+     "loc": {
+      "checksum": "sha256:66da2ef1b9d621bccbc537cd8b1db0dc5030cd5fce5285bb30224f610d3b290e",
+      "note": "projects/support-rota.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Support rota\ntype: note\nderived: true\nauthor: alice\ncreated: 2026-12-23\n---\n# Support rota\n\n## Observations\n\n- [decision] Two people cover support on launch day. #stated (by:alice@8f5c015b 2026-12-23) src:[[Launch plan]] (2026-12-14)\n\n## Relations\n\n- depends_on [[Launch]]\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    }
+   },
+   "evidence": {
+    "business/launch-measure.md": {
+     "edges": [
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+        "line_id": "371ad3e3a520",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/launch-measure.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [decision] Weekly returning users is the number to watch. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:628c645150c034ef069fbe7a940308380d806b66867554dcd7a50e1a263eea71",
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       }
+      },
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:e38354950edbaf06d3e9731bce917537d7c2978d7b08d2a131bcd62cfc67d694",
+        "line_id": "371ad3e3a520",
+        "lines": [
+         12,
+         12
+        ],
+        "note": "business/launch-measure.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [decision] Weekly returning users is the number to watch. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:56e42c584007a321511779cca800469bbfa1a22477dcfdddecc5759ba0dd7c38",
+        "note": "sources/launch-plan.md",
+        "vault": "person/alice"
+       }
+      }
+     ],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "business/pricing.md": {
+     "edges": [],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "projects/launch-announcement.md": {
+     "edges": [],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "projects/launch.md": {
+     "edges": [
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+        "line_id": "b8ea0907602f",
+        "lines": [
+         13,
+         13
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [reason] The launch may depend on the accessibility review. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:628c645150c034ef069fbe7a940308380d806b66867554dcd7a50e1a263eea71",
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       }
+      },
+      {
+       "by": {
+        "actor": "agent:scout",
+        "kind": "ai"
+       },
+       "depth": 1,
+       "from": {
+        "checksum": "sha256:b69d47507bf909b66bb96b47ce1b37aba9e3216ca3f74204dd826c5e629a5aeb",
+        "line_id": "b8ea0907602f",
+        "lines": [
+         13,
+         13
+        ],
+        "note": "projects/launch.md",
+        "vault": "person/alice"
+       },
+       "kind": "evidence",
+       "text": "- [reason] The launch may depend on the accessibility review. #inferred (by:scout@bf2b7303 2026-12-23) src:[[Launch plan]] (2026-12-15)",
+       "to": {
+        "checksum": "sha256:56e42c584007a321511779cca800469bbfa1a22477dcfdddecc5759ba0dd7c38",
+        "note": "sources/launch-plan.md",
+        "vault": "person/alice"
+       }
+      }
+     ],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    },
+    "projects/support-rota.md": {
+     "edges": [],
+     "more": false,
+     "vaults": [
+      "agent/scout",
+      "org",
+      "person/alice"
+     ]
+    }
+   },
+   "sources": {
+    "sources/launch-plan.md": {
+     "loc": {
+      "checksum": "sha256:56e42c584007a321511779cca800469bbfa1a22477dcfdddecc5759ba0dd7c38",
+      "note": "sources/launch-plan.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Launch plan\ntype: source\n---\n# Launch plan\n\nAlice: the launch is Thursday.\n\nThe accessibility review is still open. Support needs two people on the day.\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    },
+    "sources/release-check.md": {
+     "loc": {
+      "checksum": "sha256:c715f81fcc9ef7f208cae5117b2287d685761ca03d88c256e84b2375fec7c32e",
+      "note": "sources/release-check.md",
+      "vault": "person/alice"
+     },
+     "text": "---\ntitle: Release check\ntype: source\n---\n# Release check\n\nAlice: the launch moves to Friday.\n\nNobody gave a reason in this meeting.\n",
+     "truncated": false,
+     "vaults": [
+      "person/alice"
+     ]
+    }
+   }
+  }
+ }
+}

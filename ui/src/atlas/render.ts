@@ -4,8 +4,8 @@
 
 import type { Camera, Viewport } from './camera';
 import type { Island, PlacedNote, VaultKind } from './layout';
-import type { FramePlan, Label } from './lod';
-import type { SceneEdge, SceneEdgeKind } from './model';
+import { edgeEnd, type FramePlan, type Label } from './lod';
+import type { SceneEdgeKind } from './model';
 
 export interface Palette {
   sea: string;
@@ -151,13 +151,6 @@ function coastPath(island: Island): Path2D {
     coastCache.set(island, path);
   }
   return path;
-}
-
-function edgeEnd(edge: SceneEdge): { x: number; y: number } | null {
-  if (edge.toNote) return edge.toNote;
-  if (edge.toReef) return edge.toReef;
-  if (edge.toShelf) return { x: edge.toShelf.x + edge.toShelf.w / 2, y: edge.toShelf.y };
-  return null;
 }
 
 /** A gentle arc, so edges between near neighbours do not hide behind discs. */
@@ -643,22 +636,15 @@ export function drawFrame(ctx: CanvasRenderingContext2D, input: DrawInput) {
     const strong = note.key === input.selected || note.key === input.hovered;
     drawLabel(ctx, label, `${strong ? 600 : 500} 12px ${sans}`, p.fg, p.land);
   }
-  // Relation types along the selection's and hovered note's edges.
-  for (const edge of plan.edges) {
-    if (edge.kind !== 'relation' || !edge.toNote || !edge.name) continue;
-    const touches = [input.selected, input.hovered].some(
-      (k) => k !== null && (edge.from.key === k || edge.toNote?.key === k),
-    );
-    if (!touches) continue;
-    const mx = ((edge.from.x + edge.toNote.x) / 2 - camera.x) * zoom + viewport.width / 2;
-    const my = ((edge.from.y + edge.toNote.y) / 2 - camera.y) * zoom + viewport.height / 2;
-    drawLabel(
-      ctx,
-      { text: edge.name, x: mx, y: my, width: 200, height: 14 },
-      `500 11px ${sans}`,
-      p.fgMuted,
-      p.land,
-    );
-  }
   ctx.globalAlpha = 1;
+  for (const label of plan.edgeLabels) {
+    if (!label.leader) continue;
+    ctx.beginPath();
+    ctx.moveTo(label.leader.x, label.leader.y);
+    ctx.lineTo(label.x, label.y);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = p.fg;
+    ctx.stroke();
+  }
+  for (const label of plan.edgeLabels) drawLabel(ctx, label, `500 12px ${sans}`, p.fg, p.land);
 }

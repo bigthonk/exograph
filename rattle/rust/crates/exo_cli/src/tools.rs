@@ -62,6 +62,12 @@ pub trait ToolSource: Send + Sync + 'static {
 
     fn open(&self, root_dir: &Path, config: &Config) -> Self::Set;
 
+    /// No write of the sessions it opened may begin after this, and one under way is
+    /// waited for a moment. A stdio server that gave up waiting for its call asks for it
+    /// before the process ends; over HTTP, [`ToolSource::stop_hosting`] does as much.
+    /// Nothing to do by default.
+    fn end_writes(&self, _root_dir: &Path, _config: &Config) {}
+
     /// `exograph sync` for a root already opened: `fetch` is false under
     /// `--no-fetch`, `repo` is `--repo`. `None` (the default) for a source that does not
     /// index: the command is then refused as not built. `Some(Err(e))` is a failure that
@@ -83,6 +89,18 @@ pub trait ToolSource: Send + Sync + 'static {
     /// The server that [`ToolSource::start_serving`] started is over: background work
     /// stops (a pass under way gets a moment to finish) and the lease is given back.
     fn stop_serving(&self) {}
+
+    /// `exograph serve --http` starts on `root_dir`, after [`ToolSource::start_serving`]
+    /// and before any session opens: a source that writes commits what its sessions
+    /// write from here on (contract 7.7). Nothing by default, and never called over
+    /// stdio, where the vault is the owner's to commit.
+    fn start_hosting(&self, _root_dir: &Path, _config: &Config) {}
+
+    /// The HTTP server has waited for its calls and is about to end, before
+    /// [`ToolSource::stop_serving`]: a call that still runs may begin no write from here
+    /// on, and what was written is committed. The server's log says so to the operator
+    /// (`exo_mcp`'s `Hosted::shutdown`), so a source that writes must do it.
+    fn stop_hosting(&self) {}
 }
 
 /// What a [`ToolSource::sync`] that ran gives back.
@@ -242,6 +260,10 @@ impl<S: ToolSet> SessionTools<S> {
 impl<S: ToolSet> Tools for SessionTools<S> {
     fn catalog(&self) -> &Catalog {
         &self.catalog
+    }
+
+    fn shared_catalog(&self) -> Arc<Catalog> {
+        self.catalog.clone()
     }
 
     fn call(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
