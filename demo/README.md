@@ -17,10 +17,11 @@ since? The answers depend on who is asking, and each is checked against a real s
 
 ## Run the tour
 
-You need Rust 1.100 or later, `git` and Python 3.9 or later. From the repository root:
+You need `git`, Python 3.9 or later and Exograph: installed and on your `PATH`, or built
+here with Rust 1.100 or later. From the repository root:
 
 ```sh
-cargo build --release
+cargo build --release  # skip this if exograph is installed
 demo/setup --fresh     # seeds demo/.root, its plain-folder twin and demo/as-*/.mcp.json
 demo/tour              # the beats in two columns; add --pace 3 to read along
 ```
@@ -98,8 +99,10 @@ To see it:
 
 ```sh
 demo/viz/run --root demo/.root-full/exo-root-v2 --open
-target/release/exograph call --root demo/.root-full/exo-root-v2 --as person:amara status '{}'
+exograph call --root demo/.root-full/exo-root-v2 --as person:amara status '{}'
 ```
+
+If you built it here instead of installing it, use `target/release/exograph`.
 
 As `person:amara` the page draws 441 of the 529 lines. The Claude Code folders
 `demo/as-*` point at `demo/.root`, not at this root.

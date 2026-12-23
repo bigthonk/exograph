@@ -7,6 +7,11 @@ use std::path::Path;
 
 use exo_json::Value;
 
+fn check(group: &str) {
+    let program = Path::new(env!("CARGO_BIN_EXE_exograph"));
+    exo_compat::check(program, exo_compat::Program::Rewrite, group);
+}
+
 macro_rules! groups {
     ($($test:ident $group:literal)*) => {
         /// The groups of fixtures, one test each.
@@ -14,7 +19,7 @@ macro_rules! groups {
         $(
             #[test]
             fn $test() {
-                exo_compat::check(Path::new(env!("CARGO_BIN_EXE_exograph")), $group);
+                check($group);
             }
         )*
     };
@@ -71,7 +76,7 @@ fn every_fixture_is_listed_and_played() {
 #[test]
 #[should_panic(expected = "nosuch.json cannot be read")]
 fn a_missing_fixture_is_a_failure() {
-    exo_compat::check(Path::new(env!("CARGO_BIN_EXE_exograph")), "nosuch");
+    check("nosuch");
 }
 
 /// Every difference `differences.json` lists is marked somewhere, or it says why none

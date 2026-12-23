@@ -46,7 +46,9 @@ original does:
 `why` is an id in `differences.json`: `exo_cli/10` is number 10 under "Deliberate
 differences" in `rattle/rust/crates/exo_cli/NOTES.md`. There, `kind` is `deliberate` for
 a difference that stays, and `gap` for something the rewrite still lacks, with the
-`issue` that adds it. One that no fixture shows says why in `not_recorded`.
+`issue` that adds it. A mark with `"only": "skeleton"` is about the skeleton binary of
+`exo_cli` alone, which lacks, as a Rattle build does, what only cargo's build can do.
+One that no fixture shows says why in `not_recorded`.
 
 The rewrite has to do exactly what a mark says. When it comes to do what the original
 does, the test fails until the mark is taken away; anything else that differs is a

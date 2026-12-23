@@ -6,7 +6,8 @@
 use std::path::Path;
 
 fn check(group: &str) {
-    exo_compat::check(Path::new(env!("CARGO_BIN_EXE_exograph-skeleton")), group);
+    let skeleton = Path::new(env!("CARGO_BIN_EXE_exograph-skeleton"));
+    exo_compat::check(skeleton, exo_compat::Program::Skeleton, group);
 }
 
 #[test]

@@ -8,7 +8,7 @@ use super::{INIT, answer, j, opened, say, server, stub, tool_error};
 use crate::jsonrpc::{Incoming, decode};
 use crate::session::{ClientInfo, Session, handle, negotiate};
 
-const META_2026: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
+pub const META_2026: &str = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#;
 const SUPPORTED: &str = r#"["2024-11-05","2025-03-26","2025-06-18","2025-11-25","2026-07-28"]"#;
 
 /// Runs lines through one session; the answers, in order, and whether it is open.

@@ -10,7 +10,8 @@ and is the behavioural reference.
   proof assistant in `antt/`, skills in `skills/`).
 - Read once: `rattle/docs/GUIDE.md`, `rattle/tests/dialect/README.md`, `skills/rattle/SKILL.md`.
 - The Rust reference: `../src`, `../tests`, `../docs/contract/`, `../docs/CONTRACT.md`.
-- The crates: `rust/crates/NAME`, Bazel label `//rust/crates/NAME`. This folder is the
+- The crates: `rust/crates/NAME`, Bazel label `//rust/crates/NAME`. `rust/platform` is
+  built by cargo only. This folder is the
   Bazel module; the cargo workspace is `rust/Cargo.toml`. The native `.rt` crates go in
   `rt/crates/NAME` (`//rt/crates/NAME`, no cargo), as `rt/crates/README.md` says.
 
@@ -33,6 +34,12 @@ and `proofs/` filled in (`rt/crates/README.md`).
 - **std only.** No dependencies outside this workspace, no `build.rs`, no procedural
   macros. Built-in derives (`Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`,
   `Ord`, `Hash`, `Default`) are fine.
+- **The Cargo-only platform crate.** `rust/platform/` (`exo_platform`) is the one
+  exception to "std only": what the program cargo builds must do and Rattle's std cannot,
+  such as starting a program or waiting for a signal. It implements a seam that a dialect
+  crate defines (`exo_cli`'s `Runner` and `Shutdown`), whose default keeps the Rattle
+  build working. It has no `BUILD.bazel`, only `rust/crates/exograph/cargo/main.rs` names
+  it, and a crate from crates.io it uses is recorded in `../docs/DEPENDENCIES.md`.
 - **No `unsafe`.** The workspace forbids it.
 - **A panic aborts the process in Rattle.** There is no unwinding. Library code returns
   `Result` or `Option` for every failure an input can cause; never `unwrap`, `expect`,

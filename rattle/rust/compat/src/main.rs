@@ -13,6 +13,8 @@
 //!
 //! Without a group, every group of `manifest.json`. `--binary` for `record` and
 //! `generate` is the original, built from its tag.
+//!
+//! `--skeleton` with `check` or `mark`: the binary is `exograph-skeleton` of `exo_cli`.
 
 mod generate;
 
@@ -25,14 +27,16 @@ use exo_json::{Map, ObjectBuilder, Value};
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_default();
-    let (mut binary, mut why, mut only, mut original) = (None, None, String::new(), false);
+    let (mut binary, mut why, mut only) = (None, None, String::new());
+    let mut program = Program::Rewrite;
     let mut groups = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--binary" => binary = args.next().map(PathBuf::from),
             "--why" => why = args.next(),
             "--only" => only = args.next().unwrap_or_default(),
-            "--original" => original = true,
+            "--original" => program = Program::Original,
+            "--skeleton" => program = Program::Skeleton,
             _ => groups.push(arg),
         }
     }
@@ -64,17 +68,15 @@ fn main() -> ExitCode {
         match command.as_str() {
             "record" => {}
             "check" => {
-                let program = if original {
-                    Program::Original
-                } else {
-                    Program::Rewrite
-                };
                 let places = compare(&binary, program, group);
                 places.iter().for_each(|place| println!("{place}"));
                 println!("{group}: {} differ", places.len());
                 wrong += places.len();
             }
-            "mark" => mark(&binary, group, why.as_deref().expect("--why <id>"), &only),
+            "mark" => {
+                let why = why.as_deref().expect("--why <id>");
+                mark(&binary, program, group, why, &only);
+            }
             _ => panic!("no command {command:?}"),
         }
     }
@@ -137,7 +139,7 @@ fn record(binary: &Path, mut fixtures: Vec<(String, Value)>) {
     write("manifest.json", &listed);
 }
 
-fn mark(binary: &Path, group: &str, why: &str, only: &str) {
+fn mark(binary: &Path, program: Program, group: &str, why: &str, only: &str) {
     assert!(
         load("differences.json")["differences"].get(why).is_some(),
         "differences.json has no {why:?}"
@@ -149,7 +151,11 @@ fn mark(binary: &Path, group: &str, why: &str, only: &str) {
             continue;
         }
         let node = object(&mut fixture, &at);
-        let theirs = node.get("differs").map(|d| d["why"].as_str() == Some(why));
+        // A mark is changed only with the program that it is about.
+        let skeleton = program == Program::Skeleton;
+        let theirs = node
+            .get("differs")
+            .map(|d| d["why"].as_str() == Some(why) && d.get("only").is_some() == skeleton);
         let same = node.get("expect").map(exo_json::to_string) == Some(exo_json::to_string(&value));
         match theirs {
             Some(false) => {}
@@ -163,6 +169,7 @@ fn mark(binary: &Path, group: &str, why: &str, only: &str) {
                     "differs",
                     ObjectBuilder::new()
                         .field("why", why)
+                        .field_if(skeleton, "only", "skeleton")
                         .field("rewrite", value)
                         .build(),
                 );

@@ -21,9 +21,8 @@
    "not_recorded": "The complete program has them all."
   },
   "exo_cli/5": {
-   "kind": "gap",
-   "issue": 349,
-   "what": "init starts neither claude nor codex: it prints the commands to run instead."
+   "kind": "deliberate",
+   "what": "A Rattle build starts neither claude nor codex: init prints the commands to run instead. SIGTERM and SIGINT end its HTTP server on the spot. The program cargo builds does as the original. Over stdio a signal ends the process on the spot in both."
   },
   "exo_cli/6": {
    "kind": "deliberate",
@@ -46,7 +45,7 @@
   "exo_cli/10": {
    "kind": "gap",
    "issue": 349,
-   "what": "A server does not catch SIGTERM or SIGINT, commits no hosted write to its vault's git, counts no descriptors and has no panic hook."
+   "what": "There is no panic hook and no count of descriptors, and no hosted write is committed to its vault's git."
   },
   "exo_cli/11": {
    "kind": "deliberate",
@@ -57,6 +56,11 @@
    "kind": "deliberate",
    "what": "A file's temporary copy is removed also when writing it failed.",
    "not_recorded": "It takes a disk that fails."
+  },
+  "exo_cli/13": {
+   "kind": "deliberate",
+   "what": "While an HTTP server stops, a new connection is answered 503, and calls that are running or not yet counted are treated in another way at the edges.",
+   "not_recorded": "It takes requests that come while a server stops. rattle/rust/crates/exograph/tests/platform.rs stops a server with a write in flight."
   },
   "exo_mcp/1": {
    "kind": "deliberate",

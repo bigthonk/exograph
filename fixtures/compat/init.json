@@ -1555,6 +1555,7 @@
      },
      "differs": {
       "why": "exo_cli/5",
+      "only": "skeleton",
       "rewrite": {
        "exit": 1,
        "stdout": [
@@ -1621,6 +1622,7 @@
      },
      "differs": {
       "why": "exo_cli/5",
+      "only": "skeleton",
       "rewrite": {
        "home/": "",
        "work/": "",
@@ -1684,6 +1686,7 @@
      },
      "differs": {
       "why": "exo_cli/5",
+      "only": "skeleton",
       "rewrite": {
        "exit": 1,
        "stdout": [
@@ -1768,6 +1771,7 @@
      },
      "differs": {
       "why": "exo_cli/5",
+      "only": "skeleton",
       "rewrite": {
        "exit": 1,
        "stdout": [

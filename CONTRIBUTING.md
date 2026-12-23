@@ -40,6 +40,22 @@ installs it the first time you run `cargo` in the repository. To switch a lint o
 `#[expect(lint, reason = "why")]`: clippy rejects `#[allow]` and an attribute without a
 reason, and an expectation that suppresses nothing is a warning.
 
+The web UI is built with Node 22.12 or later, in `ui/` (`ui/README.md`):
+
+```sh
+cd ui && npm ci && npm run check   # lint, typecheck, test, build into ui/dist
+cargo build --features ui          # embeds ui/dist; without the feature, pages say how to build it
+```
+
+The audit's reproducers of findings still open are `#[ignore]`d tests in
+`tests/audit_p0_*.rs` and `tests/audit_p1_*.rs`. `cargo test --locked --test
+audit_p0_<tag> -- --ignored` runs them, and they are expected to fail until their
+finding is fixed.
+
+The evaluation is in `eval/` (`docs/EVAL.md`). Its checks against git and the
+recomputing of the published tables cost nothing. A new comparison run
+(`eval/compare/`) calls a model, so it costs real money.
+
 - **Tests carry correctness.** Every behaviour change comes with a test that fails before
   the change and passes after it. The standing test must keep passing: delete the index,
   rebuild, and get identical answers.

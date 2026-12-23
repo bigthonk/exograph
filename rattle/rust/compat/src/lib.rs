@@ -196,6 +196,20 @@ pub enum Program {
     Original,
     /// Expected to do the same, but where a fixture marks a difference (`differs`).
     Rewrite,
+    /// The rewrite as Rattle builds it, without the seams that only cargo's build fills:
+    /// expected to do what the rewrite does, but where a mark is `"only": "skeleton"`.
+    Skeleton,
+}
+
+impl Program {
+    /// Whether a mark is about this program.
+    pub fn is_marked_by(self, differs: &Value) -> bool {
+        match self {
+            Program::Original => false,
+            Program::Rewrite => differs.get("only").is_none(),
+            Program::Skeleton => true,
+        }
+    }
 }
 
 /// Plays every scenario of `group` with `binary` and says where it does something else
@@ -232,10 +246,10 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
             wrong.push(format!("{}: nothing is recorded for it", place()));
             continue;
         }
-        let marked = node.get("differs").filter(|_| program == Program::Rewrite);
+        let marked = node.get("differs").filter(|d| program.is_marked_by(d));
         let found = seen.iter().find(|(a, _)| a == at).map(|(_, v)| v);
         let Some(found) = found else {
-            if program == Program::Original || !server_is_marked(&fixture, at) {
+            if !server_is_marked(&fixture, at, program) {
                 wrong.push(format!("{}: nothing was seen", place()));
             }
             continue;
@@ -270,8 +284,8 @@ pub fn compare(binary: &Path, program: Program, group: &str) -> Vec<String> {
 }
 
 /// Fails, with the first places, when [`compare`] finds any.
-pub fn check(binary: &Path, group: &str) {
-    let wrong = compare(binary, Program::Rewrite, group);
+pub fn check(binary: &Path, program: Program, group: &str) {
+    let wrong = compare(binary, program, group);
     let shown = wrong
         .iter()
         .take(20)
@@ -286,13 +300,15 @@ pub fn check(binary: &Path, group: &str) {
 }
 
 /// Whether the requests at `at` belong to a server that is marked as not starting.
-fn server_is_marked(fixture: &Value, at: &str) -> bool {
+fn server_is_marked(fixture: &Value, at: &str, program: Program) -> bool {
     let step = at
         .rsplit_once("/requests/")
         .and_then(|(step, _)| fixture.pointer(step));
     step.is_some_and(|s| {
         // It ended by itself; one that was stopped has answered first.
-        s.pointer("/differs/rewrite/exit")
+        s.get("differs")
+            .filter(|d| program.is_marked_by(d))
+            .and_then(|d| d.pointer("/rewrite/exit"))
             .and_then(Value::as_i64)
             .is_some_and(|exit| exit != 0)
     })
