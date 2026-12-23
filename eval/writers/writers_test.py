@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -139,28 +140,28 @@ for line in sys.stdin:
         os.kill(os.getppid(), 9)
     if step in ("die", "kill the client"):
         sys.exit(1)
+    after = None
+    if isinstance(step, list):
+        step, after = step
+    if after == "slowly":
+        time.sleep(1.5)
     if step == "hang":
         time.sleep(600)
     result = {} if step == "ready" else {"structuredContent": step, "isError": "error" in step,
                                          "content": [{"type": "text", "text": json.dumps(step)}]}
     print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": result}), flush=True)
+    if after == "then kill the client":
+        time.sleep(0.5)
+        os.kill(os.getppid(), 9)
 """ % sys.executable
 READ = {"loc": {"checksum": "seen"}, "text": "", "truncated": False}
 STALE, INTERNAL = error("stale_checksum")[1], error("internal")[1]
 
 
 class Pipe(list):
+    """A writer's end of its pipe, when everyone else is always at the barrier."""
     send, close = list.append, lambda self: None
-
-
-class Barrier:
-    aborted = False
-
-    def wait(self, _):
-        pass
-
-    def abort(self):
-        self.aborted = True
+    poll, recv = lambda self, _: True, lambda self: "go"
 
 
 class Client(unittest.TestCase):
@@ -184,14 +185,13 @@ class Client(unittest.TestCase):
 
     def report(self, steps):
         """What the writer's process would send."""
-        pipe, barrier = Pipe(), Barrier()
+        pipe = Pipe()
         setpgrp, os.setpgrp = os.setpgrp, lambda: None
         try:
-            writer.main(self.task(steps), barrier, pipe)
+            writer.main(self.task(steps), pipe)
         finally:
             os.setpgrp = setpgrp
-        [report] = pipe
-        self.assertEqual(barrier.aborted, report["end"] == "failed")
+        [report] = [said for said in pipe if said != "ready"]
         return report
 
     def test_the_server_is_gone_after_an_uncertain_write(self):
@@ -239,15 +239,28 @@ class Client(unittest.TestCase):
         self.assertEqual(memory.lost_reads, ["timeout"])
         memory.end()
 
-    def test_the_others_report_their_tries_when_a_writer_is_killed(self):
+    def pair(self, cutting, drilling):
+        """Two real writer processes, each with a server that gives its own (read, write)."""
         self.task([])
-        for name, write in (("cutting", "kill the client"), ("drilling", STALE)):
+        for name, (read, write) in (("cutting", cutting), ("drilling", drilling)):
             with open(os.path.join(self.dir.name, "steps-" + name), "w") as f:
-                json.dump({"read": READ, "note_append": write}, f)
+                json.dump({"read": read, "note_append": write}, f)
         workers = [dict(w, chain=["agent:" + w["name"]]) for w in run.workers(TITLE)[:2]]
-        cutting, drilling = run.together(self.binary, self.dir.name, [(w, PATH, {}) for w in workers], 5)
-        self.assertEqual((cutting["end"], cutting["why"]), ("failed", "the process died"))
-        self.assertEqual((drilling["end"], [t["outcome"] for t in drilling["tries"]]), ("failed", ["stale"]))
+        began = time.monotonic()
+        one, other = run.together(self.binary, self.dir.name, [(w, PATH, {}) for w in workers], 5)
+        self.assertLess(time.monotonic() - began, 40, "it waited for a dead writer")
+        self.assertEqual((one["end"], one["why"]), ("failed", "the process died"))
+        self.assertEqual(other["end"], "failed")
+        return [t["outcome"] for t in other["tries"]]
+
+    def test_a_writer_killed_while_it_writes(self):
+        self.assertEqual(self.pair((READ, "kill the client"), (READ, STALE)), ["stale"])
+
+    def test_a_writer_killed_while_it_waits_at_the_first_barrier(self):
+        self.assertEqual(self.pair(([READ, "then kill the client"], STALE), ([READ, "slowly"], STALE)), [])
+
+    def test_a_writer_killed_while_it_waits_at_the_second_barrier(self):
+        self.assertEqual(self.pair((READ, [STALE, "then kill the client"]), (READ, [STALE, "slowly"])), ["stale"])
 
     def test_a_server_that_never_starts_has_a_deadline_too(self):
         open(os.path.join(self.dir.name, "slow-start"), "w").close()

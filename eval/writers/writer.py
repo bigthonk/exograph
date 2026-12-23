@@ -1,8 +1,8 @@
 """One factory worker: a process of its own, with its own `exograph serve` over stdio, that
 has one observation to add to a note others are writing to.
 
-Python standard library only, no model. `run.py` starts seven of these and gives each a
-barrier. The rule each one follows is `land`:
+Python standard library only, no model. `run.py` starts seven of these and keeps a
+barrier for them. The rule each one follows is `land`:
 
 1. Read the note, then write with the checksum just read as `expected_checksum`.
 2. `stale_checksum`: someone else was first and nothing was written. Read the note again
@@ -180,17 +180,25 @@ def land(memory, holds_mine, retries, meet, tries, blind=False):
             return "gave up"
 
 
-def main(task, barrier, pipe):
+def meet(pipe, patience):
+    """The barrier: says that this writer is there, and waits for the word to go on. `run.py`
+    keeps it, over the pipe each writer has of its own, so that a writer that dies while it
+    waits leaves no shared lock behind."""
+    pipe.send("ready")
+    if not pipe.poll(patience) or pipe.recv() != "go":
+        raise RuntimeError("the others did not all come to the barrier")
+
+
+def main(task, pipe):
     """The process. Sends its report through `pipe`, with every try made, whatever stopped it."""
     os.setpgrp()        # so that `run.py` can end this process and its server together
     memory = Memory(task)
     report = {"name": task["name"], "tries": [], "lost_reads": memory.lost_reads}
     try:
         report["end"] = land(memory, lambda text: holds(text, task["observation"], task["name"]), task["retries"],
-                             lambda: barrier.wait(task["patience"]), report["tries"], task.get("blind", False))
+                             lambda: meet(pipe, task["patience"]), report["tries"], task.get("blind", False))
         memory.close()
     except Exception as e:
-        barrier.abort()     # the others stop waiting for this one
         memory.end()
         report.update(end="failed", why="%s: %s" % (type(e).__name__, e))
     pipe.send(report)

@@ -43,7 +43,7 @@ the same commands, such as the Rust rewrite (`cargo build --release -p exograph`
 | any other error | the request is wrong | stops; repeating it would not help |
 
 A writer ends its own stdio server before it looks, so no write can still be under way. A
-read changes nothing, so one without an answer is made again, three times at most.
+read changes nothing, so one without an answer is made again, up to three times in all.
 
 Retries are bounded. A stale answer means that another writer landed since the last read,
 and the six others land once each, so six retries are always enough. Each write that the

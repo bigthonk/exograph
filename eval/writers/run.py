@@ -44,6 +44,7 @@ STATIONS = ["cutting", "drilling", "welding", "painting", "assembly", "inspectio
 SOURCE = "Shift log 2026-12-01"
 CLIENT = ("exograph-eval-writers", "1")
 OWNER = "person:alice"
+MEETINGS = 2        # of the writers at the barrier: before the first try, and after it
 
 
 # ---- the root ----
@@ -114,37 +115,48 @@ def open_note(binary, root, deadline, path, title):
 
 def together(binary, root, jobs, deadline):
     """Starts one process per job, a (writer, note path, extras), and returns their reports.
-    They share a barrier and nothing else but the root."""
+    They share nothing but the root. This process keeps their barrier: when all are there it
+    tells each to go, and when one can no longer come it tells the others to stop."""
     uncertain = sum("fault" in e for _, _, e in jobs)
     # Far more than a round needs, at the barrier or as a whole: past it something hangs.
     patience = 4 * deadline + 60
     until = time.monotonic() + patience
     context = multiprocessing.get_context("spawn")
-    barrier = context.Barrier(len(jobs))
     running = []
     for w, path, extras in jobs:
         caller = ["--as", w["chain"][-1]] + [x for c in w["chain"][:-1] for x in ("--for", c)]
         task = dict(extras, name=w["name"], binary=binary, root=root, caller=caller, client=w["client"],
                     vault=VAULT, note=path, observation=w["observation"], deadline=deadline,
                     retries=len(jobs) - 1 + uncertain, patience=patience)
-        mine, theirs = context.Pipe(duplex=False)
-        process = context.Process(target=writer.main, args=(task, barrier, theirs), daemon=True)
+        mine, theirs = context.Pipe()
+        process = context.Process(target=writer.main, args=(task, theirs), daemon=True)
         process.start()
         theirs.close()
         running.append((w["name"], process, mine))
-    reports, waiting = {}, {pipe: name for name, _, pipe in running}
-    while waiting:
-        ready = connection.wait(list(waiting), max(0, until - time.monotonic()))
-        for pipe in ready or list(waiting):
-            name = waiting.pop(pipe)
+    reports, names = {}, {pipe: name for name, _, pipe in running}     # `names`: who has yet to report
+    here, meetings, broken = [], 0, False
+    while names:
+        ready = connection.wait(list(names), max(0, until - time.monotonic()))
+        for pipe in ready or list(names):
             try:
                 if not ready:
                     raise EOFError("no report in time")
-                reports[name] = pipe.recv()
-            except EOFError as e:
-                barrier.abort()     # the others stop waiting for this one, and report
-                reports[name] = {"name": name, "tries": [], "lost_reads": [], "end": "failed",
-                                 "why": str(e) or "the process died"}
+                said = pipe.recv()
+            except (EOFError, OSError) as e:
+                said = {"name": names[pipe], "tries": [], "lost_reads": [], "end": "failed",
+                        "why": str(e) or "the process died"}
+            if said == "ready":
+                here.append(pipe)
+            else:
+                reports[names.pop(pipe)] = said
+                broken = broken or meetings < MEETINGS      # it will not come to the next one
+        if broken or len(here) == len(jobs):
+            for pipe in here:
+                try:
+                    pipe.send("stop" if broken else "go")
+                except OSError:
+                    pass        # it died waiting; its closed pipe says so next
+            here, meetings = [], meetings + (not broken)
     for _, process, _ in running:
         process.join(5)
         if process.is_alive():
