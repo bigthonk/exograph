@@ -1,5 +1,3 @@
-#![dialect(Rust)]
-
 //! The `read` tool, native: verbatim text, a span of a file at any commit, a symbol, a
 //! note, or a commit's diff. The twin's `exo_tools::read`.
 //!
