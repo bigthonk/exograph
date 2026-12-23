@@ -16,10 +16,12 @@ containing both `antt/` and `rattle/`. Stay on the revision with the script.
 bash rattle/examples/graph-proof/reproduce.sh "$RATTLE_CHECKOUT"
 ```
 
-The script checks the checkout revision and tracked changes, creates a temporary
-worktree and builds `//rt/crates/exo_graph:exo_graph_rt` three times.
+The script checks the compiler checkout’s revision and tracked changes.
+It cannot tell which sources produced an existing compiler binary.
+It creates a temporary worktree and builds `//rt/crates/exo_graph:exo_graph_rt` three times.
 It removes the worktree and its private Bazel output on exit.
-The run below used a shared disk cache and two Bazel jobs.
+The run below used a shared disk cache and two Bazel jobs. We did
+not time a cold build.
 
 | Decoder | Observed on the builder |
 | --- | --- |
@@ -51,10 +53,12 @@ establishes that equal defining arrays determine the rest of the graph.
 ## Owner review
 
 Before publishing in the first person, rerun the example and confirm
-the wording against the [table of memory guarantees](https://github.com/bigthonk/exograph/blob/3ae795bfe6be4694cd0e89d692dff12ed1e2fbc5/rattle/assurance/README.md).
+the wording against the [earlier table of memory guarantees](https://github.com/bigthonk/exograph/blob/3ae795bfe6be4694cd0e89d692dff12ed1e2fbc5/rattle/assurance/README.md)
+and the article’s later listing and seal contracts at `e8d359922`.
 The graph source at the script’s base matches the article’s
 [`49129306a` snapshot](https://github.com/bigthonk/exograph/tree/49129306ac77f2f51ff7157567289a31d88d95c6).
 The [comparison table](../../rattle/COMPARISON.md#the-three-at-a-glance)
-lists the compiler, proof assistant and specifications under “What stays trusted”.
+lists the compiler, proof assistant, library contracts, tests and
+specifications under “What stays trusted”.
 The codec proof cannot say whether the linker chose the right edges. The
 [fictional handoff](README.md) exercises a separate Cargo build.

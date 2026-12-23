@@ -67,14 +67,21 @@ vault and [the caller may read that vault](https://github.com/bigthonk/exograph/
 The gate reads a sealed index and checks visibility against the caller’s
 read list. It [rechecks each row reference it follows](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/NOTES.md#open-goals-and-what-is-not-claimed)
 for bounds and vault membership.
-**That clause leaves room for omissions.**
+**The visibility clause alone leaves room for omissions.**
 [Tests compare the listing with the Rust twin](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/src/tests.rt#L547),
-while [the contract makes no claim of completeness](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/NOTES.md#open-goals-and-what-is-not-claimed).
+but [that version had no completeness clause](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes_gate/NOTES.md#open-goals-and-what-is-not-claimed).
 
-Even within storage I have to be precise. If I take a note index apart
-and seal its tables again, do I get the same parts back?
-[Tests check examples](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes/src/differential.rt#L2078).
-[The general guarantee is open](https://github.com/bigthonk/exograph/blob/49129306ac77f2f51ff7157567289a31d88d95c6/rattle/rt/crates/exo_notes/NOTES.md#open-goals).
+I checked again at `e8d359922`. Now [a second clause](https://github.com/bigthonk/exograph/blob/e8d359922f4ccc53cc096173fd6c3f7d9e9857d1/rattle/rt/crates/exo_notes_gate/src/gate.rt#L463-L471)
+requires the whole list of matching rows for one visible vault in that
+snapshot. Returning an empty list when Alice has a note there would
+break the contract.
+
+I still have to ask how the rows got there. A successful
+[`Index::seal`](https://github.com/bigthonk/exograph/blob/e8d359922f4ccc53cc096173fd6c3f7d9e9857d1/rattle/rt/crates/exo_notes/src/rows.rt#L356-L359)
+keeps the parts it receives. If I take an existing index apart into
+tables and seal those tables again, do I get the original parts back?
+[Tests check examples](https://github.com/bigthonk/exograph/blob/e8d359922f4ccc53cc096173fd6c3f7d9e9857d1/rattle/rt/crates/exo_notes/src/differential.rt#L2078).
+[The general guarantee is still open at that revision](https://github.com/bigthonk/exograph/blob/e8d359922f4ccc53cc096173fd6c3f7d9e9857d1/rattle/rt/crates/exo_notes/NOTES.md#L598-L601).
 The graph proof covers a different data structure.
 
 The [three builds](../RATTLE.md) matter here. The v0.1.0 archives and
