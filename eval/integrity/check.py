@@ -37,7 +37,8 @@ STAMP = re.compile(rf"\(by:{NAME}(?:@([0-9a-f]{{8}}))? "
                    r"([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?\)")
 OBSERVATION = re.compile(rf"[{SPACE}]*- \[(?!(?:[{SPACE}]*|[xX-])\])[^\]]+\]( .*[^{SPACE}].*)")
 LINK = re.compile(r"\[\[([^\[\]]+)\]\]")
-ANCHOR = re.compile(rf"(?<![^\W_])code://[^{SPACE}]*@[0-9a-fA-F]{{7,64}}")
+RELATION = re.compile(r"- [a-z][a-z0-9_]* \[\[[^\[\]|\n]+\]\]")
+GLUED = re.compile(rf"code://[^{SPACE}]*\(by:")
 FENCE = re.compile(rf"[{SPACE}]*(`{{3,}}(?!.*`)|~{{3,}})(.*)")
 AUTHOR = re.compile("[0-9a-f]{8}")
 WRITE = re.compile(r"([0-9a-f]{12})\.([1-9][0-9]{0,18})")
@@ -84,6 +85,9 @@ RECOVER = {
     "unlogged_lines":
         "Compare the logs with a backup and " + COPY_LOG + "If the lines were copied or edited "
         "by hand, there is nothing to recover.",
+    "unclear_stamp":
+        "No server writes such a line: it has a code anchor and a stamp inside a link or right "
+        "after the anchor. Compare the note with a backup to see who wrote it.",
     "unfamiliar_record":
         "Compare with a backup, and copy the record back if the backup's is another. `status` "
         "counts it under rejected_authors if Exograph does not take it.",
@@ -156,32 +160,26 @@ def is_date(year, month, day):
         return False
 
 
-def masked(text, anchors):
-    """`text` without its links, in which no stamp is read. What only looks like a link
-    stays: one with no target, or one that overlaps one of the `anchors`."""
-    def blank(link):
-        target = re.sub(r"#\^[0-9a-f]{12}$", "", link[1].split("|")[0].strip(SPACE)).strip(SPACE)
-        if not target or any(start < link.end() and link.start() < end for start, end in anchors):
-            return link[0]
-        return " " * len(link[0])
-
-    return LINK.sub(blank, text)
+def blank(link):
+    """Spaces for a link, in which no stamp is read. One with no target is not a link."""
+    target = re.sub(r"#\^[0-9a-f]{12}$", "", link[1].split("|")[0].strip(SPACE)).strip(SPACE)
+    return " " * len(link[0]) if target else link[0]
 
 
-def stamp_author(line):
-    """The author id of an observation's last stamp: "" when the stamp has none, None when
-    there is no stamp, False when the line is no observation."""
+def stamp_ids(text):
+    return [stamp[1] or "" for stamp in STAMP.finditer(text) if is_date(*stamp.group(2, 3, 4))]
+
+
+def read_line(line):
+    """None when the line is no observation. Else the author id of its last stamp, "" when
+    that has none, None when there is no stamp; and whether that is unclear. It is when a
+    code anchor and a stamp are so close that the form of the anchor decides."""
     found = OBSERVATION.fullmatch(line)
     if not found:
-        return False
-    # Whether a code anchor is well formed is not decided here. If that decides which stamp
-    # is the last, an author id in either reading is one to look for.
-    last = []
-    for anchors in [], [anchor.span() for anchor in ANCHOR.finditer(found[1])]:
-        ids = [stamp[1] or "" for stamp in STAMP.finditer(masked(found[1], anchors))
-               if is_date(*stamp.group(2, 3, 4))]
-        last.append(ids[-1] if ids else None)
-    return last[0] or last[1] or (last[0] if last[1] is None else last[1])
+        return None
+    ids = stamp_ids(LINK.sub(blank, found[1]))
+    unclear = "code://" in line and (ids != stamp_ids(found[1]) or bool(GLUED.search(line)))
+    return ids[-1] if ids else None, unclear
 
 
 def text_lines(lines):
@@ -203,17 +201,19 @@ def text_lines(lines):
 
 
 def read_note(data):
-    """Where each line of a note is, and for each observation its `stamp_author`."""
+    """Where each line of a note is, the author id of each observation's stamp as in
+    `read_line`, and how many of these are unclear."""
     lines = [line.removesuffix("\r") for line in data.decode("utf-8", "replace").split("\n")]
-    places, stamps = defaultdict(list), {}
+    places, stamps, unclear = defaultdict(list), {}, 0
     for number, line in enumerate(lines):
         places[line.rstrip(SPACE)].append(number)
     for number, line in text_lines(lines):
-        author = stamp_author(line)
-        if author is not False:
-            stamps[number] = author
+        found = read_line(line)
+        if found:
+            stamps[number] = found[0]
+            unclear += found[1]
     return dict(checksum="sha256:" + hashlib.sha256(data).hexdigest(), places=places,
-                stamps=stamps)
+                stamps=stamps, unclear=unclear)
 
 
 def need(ok):
@@ -377,8 +377,9 @@ def parse(data, vault, log):
         need(line["lines"] and isinstance(served["notes"], list))
         for values in (line["lines"], served["code"], served["commits"]):
             texts(values)
-        # The server stamps the lines it writes with the author of the entry.
-        need({*map(stamp_author, line["lines"])} <= {line["author"], "", None, False})
+        # A server writes relations, and observations stamped with the author of the entry.
+        need(all(RELATION.fullmatch(text) or read_line(text) == (line["author"], False)
+                 for text in line["lines"]))
         for note in served["notes"]:
             need_fields(note, ["vault?", "path", "checksum"])
             texts(list(note.values()))
@@ -389,6 +390,7 @@ def parse(data, vault, log):
         numbers([line.get("order", 1), served.get("redacted", 1), *served["tools"].values()])
         return "entry", dict(
             id=line["id"], n=(session, n), order=line.get("order"), time=line["time"],
+            placed="vault" in line,
             author=line["author"], note=line["note"], before=line["before"], after=line["after"],
             lines=line["lines"], redacted=redacted,
             served=len(served["notes"]) + redacted, size=entry_size(line, served))
@@ -423,7 +425,8 @@ def write_order(entries):
 
 def read_vault(name, path):
     """The derived notes of a vault, and its records and log where the server reads them."""
-    vault = dict(notes={}, records={}, entries=[], reads=[], unfamiliar=0, oversize=0)
+    vault = dict(notes={}, records={}, entries=[], reads=[], read_size=0, unfamiliar=0,
+                 oversize=0)
     ids = set()  # of writes; with the vault for a read line, which has one for each write
     for file in walk(path):
         parts = file.relative_to(path).parts
@@ -433,6 +436,8 @@ def read_vault(name, path):
         elif parts[:2] == (".exograph", "writes") and len(parts) == 4 and file.suffix == ".jsonl":
             for line in log_lines(file):
                 kind, fields = parse(line, name, file.stem) or (None, None)
+                if kind == "read":
+                    vault["read_size"] += fields["size"]
                 if kind == "entry":
                     # No server writes an id twice. Which one counts is for `credited`.
                     vault["unfamiliar"] += fields["id"] in ids
@@ -522,13 +527,15 @@ def check(root):
         stamps = Counter(author for note in vault["notes"].values()
                          for author in note["stamps"].values())
         logged = Counter(entry["author"] for entry in vault["entries"])
+        # An entry from before the vault was recorded may be a copy from another vault.
+        proved = {entry["author"] for entry in vault["entries"] if entry["placed"]}
         for author in sorted({*filter(None, stamps), *logged, *vault["records"]}):
             facts = dict(author=author, entries=logged[author], lines=stamps[author],
                          file=f"vaults/{name}/.exograph/authors/{author}.md")
             if author not in vault["records"]:
                 # The server writes the record before the entry that names it. A stamp alone
                 # may have been typed or pasted.
-                (missing if logged[author] else unexplained).append(
+                (missing if author in proved else unexplained).append(
                     finding("author_record", name, **facts))
             elif not vault["records"][author]:
                 unexplained.append(finding("unfamiliar_record", name, **facts))
@@ -544,6 +551,9 @@ def check(root):
         if extra:
             unexplained.append(finding("unlogged_lines", name, lines=sum(extra.values()),
                                        notes=dict(extra)))
+        unclear = sum(note["unclear"] for note in vault["notes"].values())
+        if unclear:
+            unexplained.append(finding("unclear_stamp", name, lines=unclear))
         if vault["unfamiliar"]:
             unexplained.append(finding("unfamiliar_log_lines", name, lines=vault["unfamiliar"]))
         if sum(entry["size"] for entry in vault["entries"]) > MAX_ENTRIES:
@@ -569,12 +579,13 @@ def check(root):
         if gaps or orphans:
             lost = sum(end - start + 1 for start, end in gaps)
             # A line that is not understood may be the one that seems to be missing.
-            sure = name not in held or not held[name]["unfamiliar"]
+            sure = name not in held or not held[name]["unfamiliar"] and all(
+                entry["placed"] for entry in entries if entry["order"])
             (missing if sure else unexplained).append(
                 finding("write_entry", name, at_least=max(lost, len(orphans)), orders=gaps,
                         writes=orphans))
 
-    if sum(read["size"] for vault in held.values() for read in vault["reads"]) > MAX_READS:
+    if sum(vault["read_size"] for vault in held.values()) > MAX_READS:
         unexplained.append(finding("log_limit", None, over="read lines of all vaults"))
 
     sessions = defaultdict(set)
@@ -598,14 +609,16 @@ def listed(root):
 
 
 def describe(path, first=None):
-    """Size, checksum and line count of a file, or of its first bytes."""
-    size, lines, digest = 0, 0, hashlib.sha256()
+    """Size, checksum and line count of a file, or of its first bytes. A last line counts
+    without its line end."""
+    size, lines, digest, end = 0, 0, hashlib.sha256(), b"\n"
     with open(path, "rb") as file:
         while block := file.read(1 << 20 if first is None else min(1 << 20, first - size)):
             size += len(block)
             lines += block.count(b"\n")
             digest.update(block)
-    return dict(bytes=size, sha256=digest.hexdigest(), lines=lines)
+            end = block[-1:]
+    return dict(bytes=size, sha256=digest.hexdigest(), lines=lines + (end != b"\n"))
 
 
 def inventory(root):

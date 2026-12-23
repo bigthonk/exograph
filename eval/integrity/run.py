@@ -184,7 +184,13 @@ def check_baseline(root, answers, private, writes, anchor):
                  owners={"agent:scout": "person:alice"})
     bob = dict(client, kind="human", actor="person:bob", chain=["person:bob"], owners={})
     for write, author in zip(writes, (scout, scout, scout, bob)):
-        expect(write["author"], dict(author, id=write["author"]["id"]), "author")
+        # The id is the hash of the fields (contract 7.5).
+        block = (f"exograph-author/2\nkind={author['kind']}\nchain={' > '.join(author['chain'])}\n"
+                 f"owners={'; '.join(f'{a}={b}' for a, b in author['owners'].items())}\n"
+                 "identity_trust=local\nmodel=\nmodel_trust=\n"
+                 f"harness={author['harness']}\nharness_trust=client-reported\n")
+        expect(write["author"], dict(author, id=hashlib.sha256(block.encode()).hexdigest()[:8]),
+               "author")
 
 
 def without_writes(answers, note, lost):

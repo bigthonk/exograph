@@ -110,12 +110,24 @@ class CheckTest(unittest.TestCase):
                   "- [fact] Around a link (by:alex@deadbeef[[Example]]2026)")
         self.assertEqual(self.found(), ([], []))
         for line in (stamped("a") + " (by:claude 2026-02-30)",
-                     f"- [fact] No target [[#^0123456789ab|(by:alex@{ALEX} 2026)]]",
-                     f"- [fact] [[See code://h/o/r/a.rs@4f2a9c0 (by:alex@{ALEX} 2026)]]",
-                     stamped("a") + " [[barcode://h/o/r/a.rs@abcdef0|(by:claude 2026)]]",
-                     stamped("a") + " [[code://h@abcdef0|(by:claude 2026)]]"):
+                     f"- [fact] No target [[#^0123456789ab|(by:alex@{ALEX} 2026)]]"):
             self.note(line)
             self.assertEqual(self.found(), ([], ["unlogged_lines"]), line)
+
+    def test_a_stamp_too_close_to_an_anchor_is_unclear(self):
+        # Which of these stamps counts depends on whether the server takes the anchor.
+        seen = f"[[code://h/o/r/a.rs@abcdef0 (by:alex@{ALEX} 2026)]]"
+        for line in (f"- [fact] {seen}", f"- [fact] {seen} [[code://h/b@ABCDEF0 (by:claude 2026)]]",
+                     "- [fact] code://h/o/r/a.rs@abcdef0(by:claude 2026)",
+                     f"- [fact] (by:claude 2026) code://h/o/r@abcdef0(by:alex@{ALEX} 2026)"):
+            self.note(line)
+            self.assertIn("unclear_stamp", self.found()[1], line)
+        self.note(stamped("a") + " [[barcode://h/o/r/a.rs@abcdef0|(by:claude 2026)]]")
+        self.assertEqual(self.found(), ([], ["unlogged_lines", "unclear_stamp"]))
+        line = stamped("At code://h/o/r/a.rs@abcdef0 and [[Example]].")
+        self.note(line)
+        self.log(self.entry(1, 1, line))
+        self.assertEqual(self.found(), ([], []))
 
     def test_a_pasted_line_is_unexplained_and_not_missing(self):
         self.note(stamped("pasted", "00000000"))
@@ -333,10 +345,24 @@ class CheckTest(unittest.TestCase):
         log.rename(log.with_name("c" * 12 + ".jsonl"))
         self.assertEqual(self.found(), ([], ["unfamiliar_log_lines"]))
 
+    def test_an_older_entry_may_be_a_copy_from_another_vault(self):
+        self.note(stamped("a", SAM))
+        self.record("sam")
+        entry = self.entry(1, 3, stamped("a", SAM), author=SAM)
+        del entry["vault"]
+        self.log(entry)
+        self.log(entry, vault="person/alex")
+        self.assertEqual(self.found()[0], [])
+        self.assertEqual([(item["kind"], item["vault"]) for item in self.report["unexplained"]],
+                         [("author_record", "person/alex"), ("write_entry", "org"),
+                          ("write_entry", "person/alex")])
+
     def test_an_entry_that_contradicts_its_own_lines_proves_nothing(self):
         self.note(stamped("a"))
-        self.log(self.entry(1, 1, stamped("a"), author=SAM))
-        self.assertEqual(self.found(), ([], ["unlogged_lines", "unfamiliar_log_lines"]))
+        for line in (stamped("a"), "- [fact] a #stated (2026-12-02)", "a",
+                     "- [fact] a (by:sam 2026-12-02)"):
+            self.log(self.entry(1, 1, line, author=SAM))
+            self.assertEqual(self.found(), ([], ["unlogged_lines", "unfamiliar_log_lines"]), line)
         # A relation has no stamp to compare with.
         self.note("- depends_on [[Oven]]")
         self.log(self.entry(1, 1, "- depends_on [[Oven]]"))
@@ -376,6 +402,16 @@ class CheckTest(unittest.TestCase):
                      self.entry(3, 3, stamped("b")))
             self.assertEqual(self.found(), ([], ["unfamiliar_log_lines", "write_entry",
                                                  "session_number"]))
+
+    def test_a_repeated_read_line_takes_room_too(self):
+        self.note(stamped("a"), stamped("b"))
+        self.log(self.entry(1, 1, stamped("a"), redacted=1),
+                 self.entry(2, 2, stamped("b"), before=SUM, redacted=1))
+        self.log(self.read(1, 0), self.read(1, 0), self.read(2, 0), vault="person/alex")
+        size = check.read_size(self.read(1, 0))
+        for room, found in ((3 * size, []), (3 * size - 1, ["log_limit"])):
+            with mock.patch.object(check, "MAX_READS", room):
+                self.assertEqual(self.found(), ([], ["unfamiliar_log_lines", *found]))
 
     def test_a_log_larger_than_the_server_reads_is_for_review(self):
         self.note(stamped("a"))
@@ -421,7 +457,10 @@ class CheckTest(unittest.TestCase):
         self.assertIn((log.name, "changed"), differs()[1])
         # Without its last line end a log still holds every line.
         log.write_text(compact(self.entry(1, 1, stamped("a"))))
-        self.assertIn((log.name, "changed"), differs()[1])
+        change, = (item for item in check.compare(self.root, before)[1]
+                   if item["file"].endswith(log.name))
+        self.assertEqual((change["state"], change["lines_before"], change["lines_now"]),
+                         ("changed", 1, 1))
 
     def test_the_command(self):
         self.note(stamped("a"))
