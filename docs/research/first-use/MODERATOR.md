@@ -104,11 +104,11 @@ grep -rl Juniper ~/exograph/vaults --include='*.md'
 grep -rh '^harness:' ~/exograph/vaults
 ```
 
-On a Linux without `shasum`, use `sha256sum "$X"`. The last command gives each client that
-wrote, with its version. The `Juniper` one names the note. Open it to see what was really saved: a line with 9 March, and a
-`[supersedes]` line with 11 March that points at the first as `[[...#^...]]`. If they chose
-another folder, use that one. Read a client's version from the client itself when it has
-written nothing.
+On a Linux without `shasum`, use `sha256sum "$X"`. The last command gives each client
+that wrote, with its version. The `Juniper` one names the note. Open it to see what was
+really saved: a line with 9 March, and a `[supersedes]` line with 11 March that points
+at the first as `[[...#^...]]`. If they chose another folder, use that one. Read a
+client's version from the client itself when it has written nothing.
 
 **A right answer does not prove that Exograph gave it.** Some clients have a memory of
 their own, save the fact there too, and answer from it. For cards 3 and 5, look in the
@@ -138,8 +138,8 @@ questions must not give away the later ones.
 3. Is Exograph still set up?
 4. Have you used it since the session, other than for the Juniper date? Tell me about the
    last time. On which days?
-5. *If not on any day after the session:* how come? What did you do instead? *If they removed it:* what happened just
-   before?
+5. *If not on any day after the session:* how come? What did you do instead? *If they
+   removed it:* what happened just before?
 6. Card 5 again: "A colleague asks when the Juniper beta opens. Find out what to tell
    them." Skip it if Exograph is gone.
 7. If it disappeared tomorrow, what would you do?

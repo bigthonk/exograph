@@ -129,8 +129,8 @@ call itself.
 | `blocker` | A short name, given after the last session |
 
 Two failed steps make no row: leaving the demo early, and a right answer from Exograph
-that names no source. On card 1, "I'd stop here" means "I have seen
-enough", and makes no row unless they name something that stopped them.
+that names no source. On card 1, "I'd stop here" means "I have seen enough", and makes
+no row unless they name something that stopped them.
 
 On day seven, a row at `return` needs something that got in the way: `3` if they gave up on
 it for that, else `2`. The other reasons stay in `return_reason`.
@@ -179,9 +179,9 @@ five who reached `recall` stopped there. Both qualify, and `recall` ranks first.
 
 Start with where people stopped: for each step, how many reached it, how many it worked
 for with no hint, and how many said "I'd stop here" (not for `demo`, where it means
-something else). Beside the top blockers, give how many
-did not come back and why, in counts of `return_reason`. If most had no need of it, no
-blocker explains that, and it is the main finding.
+something else). Beside the top blockers, give how many did not come back and why, in
+counts of `return_reason`. If most had no need of it, no blocker explains that, and it
+is the main finding.
 
 Say how many people were in each arm, each Exograph build, each client and version, and
 how many finished. Use no names or employers, and nothing that would point to one person:
