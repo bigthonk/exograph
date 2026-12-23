@@ -62,6 +62,7 @@ read. The composers are hidden. Live follows the chain rule in section
 | `/activity` | Agent Activity | M3, live in M4 |
 | `/review` | Review Inbox | M3 |
 | `/status` | Identity, vaults, index freshness | M1 |
+| `/setup` | Connect one assistant and check its saved note | Activation (#376) |
 
 Query strings are part of the view and are restored by Back:
 
@@ -70,6 +71,7 @@ Query strings are part of the view and are restored by Back:
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
 - `/review?kind=defect|drift|inference`
+- `/setup?os=<platform>&client=<client>` restores the picker. Check the registration again before testing.
 
 On Atlas and Inspector, `as_of` is a date `YYYY-MM-DD` or an RFC 3339
 time. A ref or a commit id on those views is `invalid_argument`. Search
@@ -78,6 +80,21 @@ server resolved it to.
 
 Inspector URLs always carry `vault` when the note's vault is known, because
 the same path in two vaults is two notes.
+
+**The selection goes along.** `vault`, `note`, `decision`, `line`, `source` and
+`as_of` are the selection. They mean the same in every view that shows it, today
+the Atlas and the Inspector. (`decision` and `source` come from the selection
+contract, `design/second-mind/SELECTION.md`; no view writes them yet, and the
+frame only passes them on.)
+
+- The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
+  such a view on what is selected. The other parameters stay with their view.
+- The selection outlives a visit to a view that has none, such as Status, but
+  not the tab's sign-out or a reload there. It is kept in memory, never stored.
+- A link to the view already shown goes to its bare path, which clears its
+  address. On the Atlas that clears the selection too.
+- An Inspector address that names no note (its bare path, a code anchor, a new
+  note) leaves the selection as it was. Only the day follows the address.
 
 ## 3. Design tokens
 
@@ -393,6 +410,7 @@ width as a split of note and lineage.
 | Activity                                                  |
 | Review |                                                  |
 | Status |                                                  |
+| Setup  |                                                  |
 |        |                                                  |
 | caption|                                                  |
 +--------+--------------------------------------------------+
@@ -403,7 +421,8 @@ width as a split of note and lineage.
 Measurements:
 
 - Sidebar width 240px from 768px viewport width up. Below that the sidebar
-  hides and a tab bar of the six views sits under the top bar.
+  hides and a tab bar of the seven views sits under the top bar. The bar scrolls
+  sideways, and the current view's tab is brought into sight.
 - Top bar height 56px. Sidebar brand row 56px, aligned with it.
 - View padding 24px, 16px below 768px.
 - Right inspector drawer 400px, overlay below 1100px.
@@ -411,7 +430,7 @@ Measurements:
   handle.
 - Scrubber 48px, always visible on Atlas and Inspector.
 
-The sidebar lists the six views in the order of section 2, each with its
+The sidebar lists the seven views in the order of section 2, each with its
 icon and title. The current view uses `--accent-soft`, `--accent-soft-fg`, a 2px
 `--accent` bar on the leading edge, and weight 600. Colour is not the
 only cue. The foot of the sidebar holds one sentence: "Every line
@@ -445,7 +464,7 @@ The palette is a modal dialog, 560px wide, 12vh from the top, `--radius-xl`,
 Empty query, in order:
 
 - Recent notes the person opened this session (at most 5).
-- Go to: the six views.
+- Go to: the seven views.
 - Actions: New observation, New note, Toggle live firing, Open trace drawer.
 - Theme: light, dark, system.
 
@@ -492,6 +511,7 @@ toolbar to have focus. `Cmd+K` and `Escape` always work.
 | `g` then `y` | Activity |
 | `g` then `r` | Review |
 | `g` then `t` | Status |
+| `g` then `c` | Setup |
 | `Escape` | Close the topmost overlay; else clear selection; else leave neighbourhood focus |
 | `Cmd+Enter` | Submit the open composer (append, correct, supersede) |
 | Atlas: drag, or Shift+arrows | Pan |
@@ -747,29 +767,69 @@ observation and relation in file order. Each observation row shows:
 - provenance chip
 - author chip: actor, kind, and "for <person>" when the chain has one
 - written date and observation date
-- superseded mark when `superseded_by` is non-empty
+- superseded mark once a line of `superseded_by` has started, on the day shown,
+  or when its start is not known here
 
-Selecting a line fills the lineage column:
+Selecting a line fills the right column with the **Why panel** (issue 373). It
+answers "was this my decision or an assistant's guess?" before anything else,
+in this order:
 
-1. **Author.** Full chain, each agent's owner, model and harness with their
-   trust labels, identity trust, author id, origin (`record` or
-   `implicit`).
-2. **Evidence.** Each `src:` source, resolved or not; the unsourced marker
-   if present; each `code://` anchor as a link, with drift, basis and
-   head commit;
-   evidence edges from `links` `kind: ["evidence"]`, labelled "Had read".
-   Only notes the viewer may read are listed. The page says nothing, not
-   even a count, about read-set entries the viewer cannot read. "Had read
-   <n> notes" counts visible notes only.
-3. **Time.** Observation date, `@effective` range, `valid.from` and
-   `valid.to`.
+- **One sentence** as its heading: who wrote the line and how it is known.
+  "You stated this", "ada stated this", "cursor-ada, an AI assistant,
+  inferred this". "You" is only the signed-in person, and only when an
+  author record names them. An AI never "stated" a line: with `#stated` it
+  "recorded this as stated".
+- **The exact words** of the line, its category and provenance, and what the
+  sentence means: whom the writer acted for, and that this person did not
+  write it.
+- **Whether it is current** on the day shown: "Current since", "Replaced on"
+  with a link to the line that replaced it, "Ended on", or "Not current yet".
+  A replacement dated later has not happened yet, so the line is still
+  current and the sentence names the coming date. When the replacement is in
+  another note and this line has an end of its own, its start is not known
+  here: the sentence claims no date and points to Replacement.
+- **The actions** below.
+- **The lineage**, in the six sections that follow.
+- **Technical details**, closed until opened: line id, path, checksum, write
+  id, and the line as the file holds it.
+
+Ids, versions and trust labels are never needed to read the panel; each sits
+in a closed disclosure after the facts it backs. The panel states what the
+record holds and gives no reasons: a list of what was served to a session is
+not an account of why a line was written.
+
+1. **Author.** Who wrote it and what kind of writer that is, and apart from
+   that, whom they acted for and through which agents. Whether the server
+   proved the identity, applied it, or took the name from the note. In "Author
+   record": the full chain, each agent's owner, model and harness with their
+   trust labels, identity trust, author id, origin (`record` or `implicit`).
+2. **Evidence.** Only what the line cites: each `src:` source with Open
+   source, or "Source unavailable" when it does not resolve; the unsourced
+   marker if present; each `code://` anchor as a link, with drift in words, and
+   in a disclosure its basis, pinned and head commit.
+3. **Time.** Observation date, written date, `@effective` range, and the
+   range the line is current (`valid.from` to `valid.to`). For a replaced
+   line: an end of its own is "at the latest", as is the start of one
+   replacement when another's is not known; an undated replacement is
+   "until a newer line replaces it", one replaced before it would start was
+   "never" current, and one replaced the day it started was current "on" that
+   day "only", or "at most" when another start is not known. It never
+   contradicts the sentence above.
 4. **Replacement.** The `[supersedes]` / `superseded_by` chain, oldest
-   first, each step a link to that line, at most 20 steps with a control
-   to load more. Unresolved pointers say so.
+   first, each step a link to that line by its words, with its author and
+   dates, at most 20 steps with a control to load more. Unresolved pointers
+   say so.
 5. **Cited by.** Lines that point at this one, including endorsements and
    contradictions, from `links` with `direction: "in"`.
+6. **Served to the session.** Evidence edges from `links` `kind:
+   ["evidence"]`, without what the line cites; another part or version of a
+   cited file is listed and marked so. It says that the server sent
+   these to the writer's session before the line was written, and that nothing
+   records whether they were read or used. Only notes the viewer may read are
+   listed. The page says nothing, not even a count, about read-set entries
+   the viewer cannot read.
 
-With no line selected, the lineage column says "Select a line to see who
+With no line selected, the column says "Select a line to see who
 wrote it, on what evidence, and what replaced it."
 
 Actions on the selected line, when `as_of` is Now and the line's vault is
@@ -883,8 +943,8 @@ left out, filtered to vaults the caller reads, ordered by write time,
 paged. Each row: time, agent, chain, vault, note, category, provenance,
 and the line text. Filters: agent, vault, provenance, date.
 
-A row opens the inspector on that line. "What it had read" opens the
-evidence section.
+A row opens the inspector on that line, and so does "What it had read": what
+was served to the session is the Why panel's last section.
 
 When M4 lands, a live event that carries `write` makes the page re-fetch
 `GET /api/activity?since=<last t>` and merge the rows. Activity rows are
@@ -1043,6 +1103,19 @@ Starting: the mark and "Opening the inspector".
 
 Unreachable: the server could not be reached, the message, and Try again.
 
+### 8.8 Setup
+
+Choose one operating system and one assistant. Check the existing registration
+against this root, person and agent before adding anything. A missing client or
+a different registration stops the checklist. The page explains how to undo a
+new entry without deleting the notes.
+
+The assistant saves the test decision. Setup only reads it. A detailed `read`
+must show the exact stated decision in the requested personal vault and note,
+an AI author matching the chosen agent, the two-entry chain from this person
+to that agent, and an indexed `write_id`. Until indexing catches up, check
+again without repeating the write. A verified line opens in Inspector.
+
 ## 9. Empty, loading and error states
 
 Every view uses the same three patterns. Loading is a `role="status"`
@@ -1062,6 +1135,7 @@ Try again when a retry can help.
 | Activity | "No agent writes yet." | "Loading activity". | Alert above the list. |
 | Review | "Nothing to review." | "Loading the inbox". | Alert above the queue. |
 | Status | n/a | Skeleton cards. | Alert above the cards; Refresh remains. |
+| Setup | “No test note yet” for `not_found`. | “Reading the test note” below the check button. | `not_indexed` asks the person to check again after indexing. Other errors use the shared alert with retry. |
 | Live | "No calls yet. Live firing starts when an agent uses this memory." | "Connecting to live activity". | "Live connection lost", with Retry. |
 | Trace | "No steps in this session." | Same as Live. | Same as Live. |
 | Sign-in | n/a | "Opening the inspector". | Rejected token, or unreachable, with Try again. |
@@ -1121,8 +1195,9 @@ Nothing in the product depends on motion to be understood.
 - Trace drawer: `role="log"`, name "Live trace". Pause: "Pause the live
   trace". Replay: "Replay this session".
 - As-of banner: `role="status"`.
-- Lineage headings: "Author", "Evidence", "Time", "Replacement",
-  "Cited by".
+- Why panel: region (below 1100px, dialog) "Why this line". Its heading is
+  the sentence of section 8.3. Section headings: "Author", "Evidence",
+  "Time", "Replacement", "Cited by", "Served to the session".
 - Activity list: name "Agent writes". Review list: name "Review inbox".
 - Composer: each field labelled; error summary `role="alert"` linked to
   invalid fields.
@@ -1224,19 +1299,21 @@ once a second except for the event stream.
 
 ```
 +--------+-------------------------------+--------------------------+
-| Inspect| Refund window                 | Line d7e2abc9b87a        |
-|        | team/platform  sha256:ab12... |                          |
-|        |                               | Author                   |
-|        | [decision] stated             | person:ada               |
-|        | The refund window is 30 days  | kind human  trust local  |
-|        |                               |                          |
-|        | [supersedes] stated           | Evidence                 |
-|        | The window becomes 45 days    | src Payments sync        |
-|        | replaces #d7e2abc9b87a        | Had read  3 visible notes|
-|        |                               |                          |
-|        |                               | Replacement              |
-|        | [New observation]             | superseded by  a1b2...   |
-|        | [Correct] [Endorse]           |                          |
+| Inspect| Refund window                 | ada stated this          |
+|        | team/platform  sha256:ab12... | | The refund window is   |
+|        |                               | | 30 days                |
+|        | [decision] stated             | [decision] stated        |
+|        | The refund window is 30 days  | Replaced on 2026-11-28.  |
+|        |                               | [Correct] [Endorse]      |
+|        | [supersedes] stated           |                          |
+|        | The window becomes 45 days    | Author                   |
+|        | replaces #d7e2abc9b87a        | Written by ada, a person |
+|        |                               | Evidence                 |
+|        |                               | Payments sync Open source|
+|        |                               | Time / Replacement /     |
+|        |                               | Cited by                 |
+|        |                               | Served to the session  3 |
+|        | [New observation]             | > Technical details      |
 +--------+-------------------------------+--------------------------+
 ```
 

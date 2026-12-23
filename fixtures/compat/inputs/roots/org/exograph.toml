@@ -1,0 +1,48 @@
+schema       = 2
+organisation = "larkspur"
+
+[index]
+max_text_bytes = 8192
+
+[[repo]]
+url  = "https://example.test/acme/ledger.git"
+refs = ["HEAD", "dev"]
+
+[[repo]]
+url  = "https://example.test/acme/web.git"
+
+[[repo]]
+url  = "https://example.test/acme/services.git"
+
+[[repo]]
+url  = "https://example.test/acme/unfetched.git"
+
+[people.alex]
+teams = ["platform"]
+
+[people.priya]
+teams = ["platform", "finance"]
+
+[people.sam]
+teams = ["finance"]
+
+[agents.alex-assistant]
+owner = "person:alex"
+
+[agents.juno]
+owner = "team:platform"
+teams = ["platform"]
+
+[agents.auditor]
+owner   = "team:finance"
+teams   = ["finance"]
+ceiling = ["org", "team"]
+model   = "example/auditor-2"
+harness = "audit-runner 4"
+
+[agents.orphan]
+owner = "person:dave"
+
+[legacy]
+claude = "ai"
+alex   = "human"

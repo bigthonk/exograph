@@ -191,6 +191,20 @@ python3 eval/handoff/run.py
 
 `eval/handoff/README.md` says what is scored and what is not. CI does not run it yet.
 
+## When it applied and when it was written
+
+`eval/time_axes/` asks what applied in February and what the notes said in February, before
+and after a correction written in March and backdated to February. `search` with `as_of`
+answers the first. No call answers the second, and the nearest ones are pinned as giving
+another answer, as is the refusal of `read` for a note with `as_of`. No model, no network,
+about a second:
+
+```sh
+python3 eval/time_axes/run.py
+```
+
+`eval/time_axes/README.md` has the answers and dated examples. CI does not run it.
+
 ## First use, with people
 
 Nothing above says whether a person gets through setup or comes back the next day.
