@@ -67,6 +67,8 @@ read. The composers are hidden. Live follows the chain rule in section
 Query strings are part of the view and are restored by Back:
 
 - `/atlas?vault=<id>&folder=<path>&note=<path>&line=<line_id>&as_of=<when>&live=1`
+- `/atlas#bookmark=<id>` opens a local bookmark. Hosted sessions can also open
+  `/atlas#view=1&…` (section 8.1). Both resolve to the ordinary Atlas address.
 - `/search?q=<query>&scope=notes,code&prov=stated&author=<id>&vault=<id>&since=&until=&as_of=&drift=1&defect=1`
 - `/inspect?vault=<id>&note=<path>&line=<line_id>&as_of=<when>`
 - `/activity?session=<id>&event=<seq>`
@@ -647,6 +649,20 @@ Pan and zoom:
 Filters, in a left atlas panel 240px wide, collapsible: vault, folder,
 provenance, author kind, category, drifted anchors, superseded lines.
 Filters hide notes; they do not change layout.
+
+**Saved views**
+
+Open Saved views above the vault tree, pin up to twelve notes, then name and
+save the view. The bookmark keeps the filters, selection, neighbourhood, time
+and Live setting. It belongs to this browser profile, origin, mode and caller
+chain. Return on the same port after restart. Removing a bookmark leaves the
+vault alone. The name is stored on this device, so choose one suitable for
+anyone with access to the browser profile.
+
+On a hosted server, use Share current view and copy the View reference field.
+It opens after sign-in and shows only items still readable by that reader.
+The regular address bar can contain private paths. Share only the generated
+reference. See the [storage and reference decision](../decisions/2026-12-23-saved-views.md).
 
 **Time-travel scrubber**
 
@@ -1555,7 +1571,7 @@ once a second except for the event stream.
 | Trace drawer and replay | Section 8.6: drawer fields match the event schema; replay redraws recorded events. |
 | Time-travel `as_of` | Section 8.1: scrubber, valid time, writes off while not Now. |
 | Agent Activity and Review Inbox | Section 8.5 and the routes in section 16. |
-| Disposable index loses no vault data | The page stores only theme, motion and shortcut preferences. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
+| Disposable index loses no vault data | The page stores theme, motion and shortcut preferences and explicit local bookmarks. Event files sit outside the rebuilt catalog. During a rebuild the page shows `not_indexed` and does not treat a cached note as truth. |
 | Keyboard, focus, contrast, reduced motion, empty/loading/error | Sections 3.6, 6, 7, 9, 10 and 11. |
 | Atlas at 1,000+ notes, Cmd+K, provenance inspector | Sections 5, 8.1, 8.2 and 8.3. |
 

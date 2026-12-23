@@ -1,0 +1,127 @@
+import { expect, it } from 'vitest';
+import { ApiError } from '../api/client';
+import { answerFromWorld, makeFixtureWorld } from '../atlas/fixture';
+import { NO_FILTERS, topFolder } from '../atlas/model';
+import { graphClient } from '../atlas/test-helpers';
+import { SESSION } from '../test/fixtures';
+import { reference, resolveView, type View } from './reference';
+
+const world = makeFixtureWorld(SESSION.vaults.read, 30);
+const target = world.vaults[0]?.notes.at(-1);
+const pin = world.vaults[1]?.notes[1];
+if (!target || !pin) throw new Error('Missing fixtures');
+target.categories = ['private category'];
+const focus = { vault: target.vault, path: target.path };
+const other = { vault: pin.vault, path: pin.path };
+const session = { ...SESSION, mode: 'hosted' as const };
+const view: View = {
+  loc: {
+    vault: focus.vault,
+    folder: topFolder(focus.path),
+    note: focus.path,
+    line: '0123456789ab',
+    asOf: '2026-12-10T00:00:00Z',
+    live: true,
+  },
+  filters: {
+    hiddenVaults: new Set(['shared']),
+    folder: topFolder(focus.path),
+    kinds: new Set(['ai']),
+    categories: new Set(target.categories),
+    prov: new Set(['inferred', 'stated']),
+    drifted: true,
+    superseded: true,
+  },
+  pins: [focus, other],
+  centre: focus,
+};
+const encode = () => reference(view, 'hosted', [focus.vault]);
+const signal = new AbortController().signal;
+
+it('atlas-return-2 reconstructs all facets and a paged note from the reader’s graph', async () => {
+  const fragment = await encode();
+  for (const label of [
+    focus.path,
+    other.path,
+    'private category',
+    target.title,
+    'shared',
+    'eng',
+    'person:alice',
+  ]) {
+    expect(decodeURIComponent(fragment.replaceAll('+', ' '))).not.toContain(label);
+  }
+  expect(await encode()).not.toBe(fragment);
+  const api = graphClient({ world, session, pageSize: 2 });
+  expect(await resolveView(fragment, api, session, signal)).toEqual({ ...view, missing: false });
+  expect(api.graphCalls.some((q) => !!q.cursor)).toBe(true);
+});
+
+it('drops a removed note without dropping other pins or substituting a different note', async () => {
+  const remaining = {
+    ...world,
+    vaults: world.vaults.map((v) => ({ ...v, notes: v.notes.filter((n) => n !== target) })),
+  };
+  const api = graphClient({ world: remaining, session });
+  const result = await resolveView(await encode(), api, session, signal);
+  expect(result.missing).toBe(true);
+  expect(result.loc.note).toBeNull();
+  expect(result.loc.line).toBeNull();
+  expect(result.centre).toBeNull();
+  expect(result.pins).toEqual([other]);
+});
+
+it('never asks for a vault outside current reach, even when the overview still lists it', async () => {
+  const reader = { ...session, vaults: { read: ['shared'], write: [] } };
+  const api = graphClient({ world, session: reader });
+  const result = await resolveView(await encode(), api, reader, signal);
+  expect(result.loc.vault).toBeNull();
+  expect(result.pins).toEqual([other]);
+  expect(result.filters.categories.size).toBe(0);
+  expect(result.missing).toBe(true);
+  expect(api.graphCalls.some((q) => q.vault === focus.vault)).toBe(false);
+});
+
+it('discards partial results if a vault is refused during pagination', async () => {
+  const api = graphClient({
+    session,
+    answer: (q) => {
+      if (q.vault === focus.vault && q.cursor) throw new ApiError(404, 'not_found', 'Unavailable');
+      return answerFromWorld(world, q, { pageSize: 1 });
+    },
+  });
+  const result = await resolveView(await encode(), api, session, signal);
+  expect(result.loc.vault).toBeNull();
+  expect(result.filters.folder).toBeNull();
+  expect(result.pins).toEqual([other]);
+  expect(result.missing).toBe(true);
+});
+
+it('rejects corrupt, cross-origin and cross-mode references before any graph request', async () => {
+  const fragment = await encode();
+  const api = graphClient({ world, session });
+  for (const bad of [
+    fragment.replace('server=', 'server=wrong'),
+    fragment.replace('as_of=', 'as_of=private'),
+    'view=1',
+    'x'.repeat(8193),
+  ]) {
+    await expect(resolveView(bad, api, session, signal)).rejects.toThrow();
+  }
+  await expect(resolveView(fragment, api, SESSION, signal)).rejects.toThrow();
+  expect(api.graphCalls).toEqual([]);
+});
+
+it('keeps unrelated address fields and free-form text out of a reference', async () => {
+  const fragment = await reference(
+    {
+      ...view,
+      filters: NO_FILTERS,
+      loc: { ...view.loc, line: 'private label', asOf: 'private label' },
+    },
+    'hosted',
+    [],
+  );
+  expect(new URLSearchParams(fragment).has('line')).toBe(false);
+  expect(new URLSearchParams(fragment).has('as_of')).toBe(false);
+});
