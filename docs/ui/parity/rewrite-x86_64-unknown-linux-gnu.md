@@ -6,10 +6,10 @@
 |---|---|
 | When | 2026-12-23 |
 | Command | `npm run parity -- --binary <path>` |
-| Binary | given with --binary, 8410248 bytes, SHA-256 `241915208ce17d8e5fda2b87c06500caac4e7a552e64fe584139a8c17dd0b23e` |
+| Binary | given with --binary, 8410248 bytes, SHA-256 `d959533e38d4010bf61a00b9a04bb8aa6ce13ed232faa2f5e8db9ed740179eee` |
 | Says it is | exograph 0.1.0 |
-| Revision | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` (read from the binary) |
-| Journeys from | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` |
+| Revision | `1070e7a359f589687e8a2667f091a322bb9bcdd7` (read from the binary) |
+| Journeys from | `1070e7a359f589687e8a2667f091a322bb9bcdd7` |
 | Machine | linux x64; Node v26.15.1, Playwright 1.66.1 |
 
 | Area | Local (`exograph ui`) | Hosted (`serve --http --ui`) | Process scenarios |

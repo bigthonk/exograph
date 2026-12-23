@@ -8,8 +8,8 @@
 | Command | `npm run parity -- --original` |
 | Binary | built by this run, 46289832 bytes, SHA-256 `86ff9487dcc3a9ed7d3346fb79128fe3127a8d1efaff566ff42fbabdbe06c8f1` |
 | Says it is | exograph 0.1.0 |
-| Revision | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` (built from it by this run) |
-| Journeys from | `3f8c2a80ddd3c61974cf0aac0734b4b834f31047` |
+| Revision | `1070e7a359f589687e8a2667f091a322bb9bcdd7` (built from it by this run) |
+| Journeys from | `1070e7a359f589687e8a2667f091a322bb9bcdd7` |
 | Machine | linux x64; Node v26.15.1, Playwright 1.66.1 |
 
 | Area | Local (`exograph ui`) | Hosted (`serve --http --ui`) | Process scenarios |
