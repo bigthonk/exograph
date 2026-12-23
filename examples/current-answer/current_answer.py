@@ -79,6 +79,11 @@ def note_of(loc):
     return "%s:%s" % (loc["vault"], loc["note"])
 
 
+def each_once(locs):
+    """`locs` without repeats: links name the ends of a line written twice more than once."""
+    return list({key_of(loc) if "line_id" in loc else note_of(loc): loc for loc in reversed(locs)}.values())[::-1]
+
+
 def once(rule):
     """Works a rule out once per line, the newest lines first. What a line is depends on what
     replaced or endorsed it, along very many paths and deeper than Python's call stack."""
@@ -120,10 +125,11 @@ class Line:
                     out[edge["name"]].append(edge["to"])
                 else:
                     into[edge["name"]].append(edge["from"])
-        self.replaces, self.contradicts = out["supersedes"], out["contradicts"]
-        self.endorses = out["endorses"]
-        self.replaced_by = obs.get("superseded_by") or []
-        self.contradicted_by, self.endorsed_by = into["contradicts"], into["endorses"]
+        self.source_notes = each_once(self.source_notes)
+        self.replaces, self.contradicts = each_once(out["supersedes"]), each_once(out["contradicts"])
+        self.endorses = each_once(out["endorses"])
+        self.replaced_by = each_once(obs.get("superseded_by") or [])
+        self.contradicted_by, self.endorsed_by = each_once(into["contradicts"]), each_once(into["endorses"])
         valid = obs.get("valid") or {}
         self.start = valid.get("from")
         # A line about another line starts, without a date of its own, when it was
@@ -239,6 +245,22 @@ class Reader:
                     self.full = True
         self.lines[key] = line
         return line
+
+    def places(self, line):
+        """Every line number the line is written at. Equal lines of a note share an id, and
+        what is said of one is said of each (contract 4.4), but links name only the first."""
+        loc = line.obs["loc"]
+        hits, whole = self.pages("search", {
+            "query": re.sub(r"^\s*- ", "", line.quote).rstrip(), "mode": "literal", "case_sensitive": True,
+            "scope": ["notes"], "vault": [loc["vault"]], "path": loc["note"], "limit": PAGE}, "hits")
+        self.full |= not whole
+        found = [hit["loc"] for hit in hits if "line_id" in hit["loc"] and key_of(hit["loc"]) == line.key]
+        for same in found:
+            self.same(same)
+        numbers = sorted({same["lines"][0] for same in found})
+        if whole and loc["lines"][0] not in numbers:
+            raise Moved(line.key)
+        return numbers or loc["lines"][:1]
 
     def read_all(self, locs):
         return [line for line in map(self.line, locs) if line]
@@ -419,21 +441,31 @@ class Answer:
 
     def counts(self, line):
         """True for a line that bears on the answer until a confirmed line replaces it."""
-        return (self.confirmed(line) or self.objects(line)
+        return (self.confirmed(line) or self.objects(line) or line.key in self.rival
                 or line.start is None and bool(line.contradicts or line.replaces))
+
+    def rivals(self, claims):
+        """The keys of the matches that, stated or not, claim something else than `claims`,
+        the confirmed lines that hold. They share a category with one of `claims` that the
+        matches lead to, or with a line it goes back to, and are none of these."""
+        history = self.closure([x for x in claims if x.key in self.answers], lambda x: x.replaces)
+        kinds = {x.obs["category"] for x in history.values()}
+        return {x.key for x in self.seeds if x.obs["category"] in kinds and x.key not in history}
 
     def _sort(self):
         self.leads += [{"loc": x.obs["loc"]} for x in self.seeds if x.obs["category"] == "endorsed"]
         related = self.related(self.seeds)
-        self.unsettled = [x for x in related.values() if (x.start is None or x.started(self.on))
-                          and self.replaced(x) and not self.settled(x) and self.counts(x)]
         lines = {k: x for k, x in related.items()
                  if x.obs["category"] != "endorsed"}   # a review of a line, not an answer
         holding = {k: x for k, x in lines.items() if self.holds(x)}
         claims = {k for k, x in holding.items() if self.confirmed(x)}
-        if claims:   # an objection nobody stated can open a dispute, and is no answer
-            claims |= {k for k, x in holding.items() if self.objects(x)}
-        self.direct = claims <= self.answerable(self.seeds)
+        self.answers = self.answerable(self.seeds)
+        self.rival = self.rivals([holding[k] for k in claims])
+        if claims:   # an objection or a rival nobody stated can open a dispute, and is no answer
+            claims |= {k for k, x in holding.items() if self.objects(x) or k in self.rival}
+        self.unsettled = [x for x in related.values() if (x.start is None or x.started(self.on))
+                          and self.replaced(x) and not self.settled(x) and self.counts(x)]
+        self.direct = claims <= self.answers
         self.current = [x for k, x in holding.items() if k in claims]
         self.unconfirmed = [x for k, x in holding.items() if k not in claims]
         self.undated = [x for x in lines.values() if x.start is None and self.replaced(x) is None]
@@ -480,9 +512,10 @@ class Answer:
     def receipt(self, line):
         obs, loc = line.obs, line.obs["loc"]
         sources = list(self.sources(line))
+        places = self.reader.places(line)
         anchors = [{"anchor": a["anchor"], "drift": a["drift"]} for a in obs["anchors"]]
         return {
-            "id": line.key, "vault": loc["vault"], "note": loc["note"], "line": loc["lines"][0],
+            "id": line.key, "vault": loc["vault"], "note": loc["note"], "line": places[0], "copies": places[1:],
             "checksum": loc["checksum"], "quote": line.quote, "category": obs["category"],
             "provenance": obs["provenance"],
             "by": {k: obs["author"][k] for k in ("actor", "kind", "chain")},
@@ -609,8 +642,11 @@ def show_line(receipt, indent):
     said = receipt["provenance"] or "no provenance tag"
     for by in receipt["endorsed_by"]:
         said += ", endorsed by %s" % by["actor"]
+    place = "%(vault)s:%(note)s line %(line)d" % receipt
+    if receipt["copies"]:
+        place += ", and the same again on line %s" % ", ".join(map(str, receipt["copies"]))
     rows = [receipt["quote"],
-            "  at: %(vault)s:%(note)s line %(line)d" % receipt,
+            "  at: " + place,
             "  by: %s (%s), %s; %s" % (receipt["by"]["actor"], receipt["by"]["kind"], said, span)]
     return [indent + row for row in rows + ["  " + e for e in evidence(receipt)]]
 

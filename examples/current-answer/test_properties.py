@@ -30,13 +30,18 @@ class Line:
 
 
 class Model:
-    """The tools over one note, n.md, titled N, in the vault org."""
+    """The tools over one note, n.md, titled N, in the vault org. `again` are lines of it
+    that are written a second time, at the end."""
 
-    def __init__(self, lines):
+    def __init__(self, lines, again=()):
         self.lines = list({line.id: line for line in lines}.values())
+        self.rows = self.lines + list(again)
 
-    def loc(self, line):
-        at = self.lines.index(line) + 1
+    def places(self, line):
+        return [at for at, row in enumerate(self.rows, 1) if row is line]
+
+    def loc(self, line, at=None):
+        at = at or self.places(line)[0]
         return {"vault": "org", "note": "n.md", "checksum": "c", "lines": [at, at], "line_id": line.id}
 
     def into(self, line, category):
@@ -55,20 +60,21 @@ class Model:
 
     def search(self, args):
         hits = []
-        for line in self.lines:
+        for at, line in enumerate(self.rows, 1):
             valid = self.valid(line)
             if args["query"] in line.text and ("as_of" not in args or valid and (
                     valid["from"] <= args["as_of"] and args["as_of"] < valid.get("to", "9"))):
-                hits.append({"loc": self.loc(line), "text": [line.text],
+                hits.append({"loc": self.loc(line, at), "text": [line.text],
                              "superseded_by": [self.loc(x) for x in self.into(line, "supersedes")]})
         return {"hits": hits, "more": False, "vaults": ["org"]}
 
     def read(self, args):
-        line = self.lines[args["lines"][0] - 1]
+        at = args["lines"][0]
+        line = self.rows[at - 1]
         points = POINTS.get(line.category)
-        return {"loc": {k: v for k, v in self.loc(line).items() if k != "line_id"},
+        return {"loc": {k: v for k, v in self.loc(line, at).items() if k != "line_id"},
                 "text": line.text + "\n", "truncated": False, "lines": [{
-                    "loc": self.loc(line), "category": line.category, "provenance": line.provenance,
+                    "loc": self.loc(line, at), "category": line.category, "provenance": line.provenance,
                     "author": {"actor": line.kind, "kind": line.kind, "chain": [line.kind]},
                     "written": line.start, "valid": self.valid(line),
                     "sources": [], "anchors": [],
@@ -81,7 +87,8 @@ class Model:
         pairs = [(line, t) for t in line.targets] + [
             (x, line) for x in self.lines if line in x.targets]
         return {"more": False, "vaults": ["org"], "edges": [
-            {"name": POINTS[a.category], "from": self.loc(a), "to": self.loc(b)} for a, b in pairs]}
+            {"name": POINTS[a.category], "from": self.loc(a, at), "to": self.loc(b)}
+            for a, b in pairs for at in self.places(a)]}
 
 
 def day(rng):
@@ -89,10 +96,10 @@ def day(rng):
 
 
 def random_line(rng, earlier, provenance=None):
-    category = rng.choice(["fact", "fact", "supersedes", "supersedes", "contradiction", "endorsed"])
+    category = rng.choice(["fact", "fact", "reason", "supersedes", "supersedes", "contradiction", "endorsed"])
     if not earlier:
         category = "fact"
-    targets = [] if category == "fact" else rng.sample(earlier, min(len(earlier), rng.choice([1, 1, 2])))
+    targets = [] if category in ("fact", "reason") else rng.sample(earlier, min(len(earlier), rng.choice([1, 1, 2])))
     start = day(rng)
     dated = rng.random() < 0.9
     end = max(day(rng), start) if dated and rng.random() < 0.4 else None
@@ -108,8 +115,8 @@ def random_vault(rng):
     return lines
 
 
-def ask(lines, query="apple"):
-    return ca.current_answer(Model(lines), query, ON, waits=())
+def ask(lines, query="apple", again=()):
+    return ca.current_answer(Model(lines, again), query, ON, waits=())
 
 
 class Truth:
@@ -130,6 +137,11 @@ class Truth:
         """Those that took effect: started, and not replaced earlier by a confirmed line."""
         return [x for x in self.pointing(line, "supersedes") if x.start <= ON and not any(
             y.start < x.start and self.confirmed(y) for y in self.replacements(x))]
+
+    def history(self, line):
+        """A line and all that it goes back to by replacements."""
+        older = line.targets if line.category == "supersedes" else []
+        return [line] + [x for target in older for x in self.history(target)]
 
     def may_answer(self, words):
         """What the words match, what that endorsed or replaced if it names one line only,
@@ -187,7 +199,7 @@ class Properties(unittest.TestCase):
         self.assertGreater(held_back, VAULTS // 100)
 
     def test_a_line_that_answers_alone_holds_and_nothing_disputes_it(self):
-        seen = 0
+        seen = beside = 0
         for lines, _, alone in self.answers():
             if not alone:
                 continue
@@ -204,7 +216,24 @@ class Properties(unittest.TestCase):
                     self.assertNotIn(alone, other.targets, self.vault + "\nagainst\n" + other.text)
                     self.assertFalse(truth.confirmed(other) and "apple" in other.text,
                                      self.vault + "\nagainst\n" + other.text)
+                    history = truth.history(alone)
+                    if "apple" in other.text and "apple" in alone.text and other not in history:
+                        self.assertNotIn(other.category, [x.category for x in history],
+                                         self.vault + "\nagainst\n" + other.text)
+                        beside += 1
         self.assertGreater(seen, VAULTS // 10)
+        self.assertGreater(beside, VAULTS // 100)
+
+    def test_a_line_written_twice_is_the_same_line(self):
+        for lines, answer, _ in self.answers():
+            again = self.rng.sample(lines, self.rng.randrange(1, len(lines) + 1))
+            twice = ask(lines, again=again)
+            for name in ("current", "previous", "upcoming", "unconfirmed", "undated"):
+                for receipt in twice[name]:
+                    self.assertEqual(receipt["copies"], [len(lines) + n for n, x in enumerate(again, 1)
+                                                         if receipt["id"].endswith(x.id)], self.vault)
+                    receipt["copies"] = []
+            self.assertEqual({**twice, "leads": None}, {**answer, "leads": None}, self.vault)
 
     def test_an_answer_stays_the_answer_when_asked_in_its_own_words(self):
         seen = 0
@@ -226,6 +255,20 @@ class Properties(unittest.TestCase):
                         seen += 1
                         self.assertEqual(ids, [alone.id], self.vault + "\nasked for\n" + line.text)
         self.assertGreater(seen, VAULTS // 20)
+
+    def test_what_is_no_rival(self):
+        def line(category, words, provenance, day, *targets):
+            return Line(category, words, provenance, "ai", "2026-12-0%d" % day, None, list(targets))
+        first = line("fact", "apple", "inferred", 1)   # a line the answer goes back to
+        planned = line("supersedes", "pear", "inferred", 7, first)
+        withdrawn = line("supersedes", "apple", "stated", 5, planned)
+        answer = ask([first, planned, withdrawn])
+        self.assertEqual((answer["state"], len(answer["unconfirmed"])), ("current", 1))
+        seen = line("endorsed", "plum", "stated", 2, first)   # a line that the matches do not lead to
+        other = line("fact", "pear", "stated", 2)
+        joint = line("supersedes", "pear", "stated", 3, seen, other)
+        answer = ask([first, seen, other, joint])
+        self.assertEqual((answer["state"], answer["reason"], len(answer["current"])), ("unknown", "indirect", 1))
 
     def test_a_long_history_is_answered(self):
         """Quickly, and without deep recursion: older Pythons stop at 1,000 calls."""

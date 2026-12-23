@@ -55,7 +55,7 @@ class Answers(unittest.TestCase):
     def test_the_first_hit_alone_does_not_do(self):
         scores = baseline.score(Replay(RESPONSES), DOCUMENT).values()
         self.assertEqual((sum(p for p, _ in scores), sum(d for _, d in scores), len(scores)),
-                         (16, 31, 82))
+                         (19, 34, 89))
 
     def test_receipts_match_the_files(self):
         seen = set()
@@ -64,8 +64,11 @@ class Answers(unittest.TestCase):
                 with self.subTest(case["id"], line=receipt["id"]):
                     path = os.path.join(FIXTURE, "vaults", receipt["vault"], receipt["note"])
                     with open(path, encoding="utf-8") as f:
-                        quote = f.read().split("\n")[receipt["line"] - 1]
+                        rows = f.read().split("\n")
+                    quote = rows[receipt["line"] - 1]
                     self.assertEqual(receipt["quote"], quote)
+                    self.assertEqual([receipt["line"]] + receipt["copies"],
+                                     [n for n, row in enumerate(rows, 1) if row == quote])
                     stamp = re.search(r"^- \[(\w+)\].* #(\w+)(?: \(by:(\w+) .*)?$", quote)
                     self.assertEqual((receipt["category"], receipt["provenance"]), stamp.group(1, 2))
                     who = stamp.group(3) or "alice"   # unstamped lines are the note author's
@@ -137,6 +140,15 @@ class Answers(unittest.TestCase):
     def test_a_line_that_goes_on_after_a_withdrawn_change_shows_no_end(self):
         answer = ask(CASES["withdrawn-change-on-its-day"])
         self.assertEqual([x["to"] for x in answer["current"]], [None, None])
+
+    def test_a_line_written_twice_is_cited_in_both_places(self):
+        for name in ("line-written-twice", "line-written-twice-other-words"):
+            answer = ask(CASES[name])
+            for receipt in answer["current"] + answer["previous"]:
+                self.assertEqual(len(receipt["copies"]), 1)
+                self.assertTrue(receipt["has_source"])
+            self.assertEqual(answer["previous"][0]["replaced_by"], [answer["current"][0]["id"]])
+            self.assertIn("line 22, and the same again on line 23", "\n".join(ca.show(answer)))
 
     def test_raw_history_search_still_leads_with_the_old_wording(self):
         ok, body = Replay(RESPONSES).call("search", {
@@ -254,6 +266,24 @@ class Trust(unittest.TestCase):
                 body["loc"]["checksum"] = "sha256:" + "0" * 64
         with self.assertRaises(ca.Moved):
             ask(self.case, Changed(change), waits=(0, 0))
+
+    def test_places_that_do_not_hold_the_line_are_refused(self):
+        def nowhere(tool, args, body):
+            if tool == "search" and args.get("mode") == "literal":
+                body["hits"] = []
+
+        def moved(tool, args, body):
+            if tool == "search" and args.get("mode") == "literal":
+                for hit in body["hits"]:
+                    hit["loc"]["checksum"] = "sha256:" + "0" * 64
+        self.assert_refused("changed-wording", nowhere)
+        self.assert_refused("changed-wording", moved)
+
+    def test_a_search_for_places_that_is_cut_short(self):
+        def change(tool, args, body):
+            if tool == "search" and args.get("mode") == "literal":
+                body.update(hits=[], partial=True)
+        self.assert_incomplete(ask(self.case, Changed(change)))
 
     def test_a_quote_that_is_not_the_line_is_refused(self):
         def change(tool, args, body):

@@ -31,7 +31,7 @@ LISTS = ("current", "previous", "upcoming", "unconfirmed", "undated")
 def cited(answer, name):
     """The lines of one list, an entry for each place the line is written at."""
     return sorted(((x["vault"] + "/" + x["note"], line, x["checksum"], x["quote"], x["from"], x["to"])
-                   for x in answer[name] for line in [x["line"]] + x.get("copies", [])))
+                   for x in answer[name] for line in [x["line"]] + x["copies"]))
 
 
 def check(label, got, want):

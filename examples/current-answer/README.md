@@ -31,7 +31,8 @@ line would hold, not a sentence.
 | `unknown` | The record does not settle it. `reason` says why: nothing matches, only an inference matches or replaced the stated line, the line that holds is tied to the match only by an objection, an inference or a planned change, a line has no date, several projects share the name, or there was too much to read. |
 
 An `unknown` answer can still list lines it found, so read `state` first. Each line comes
-with its exact text, vault, file, line number, note checksum, author and dates. The end date
+with its exact text, vault, file, line number, note checksum, author and dates. A line
+written more than once in a note is shown once, with every line number. The end date
 is the line's own or that of a confirmed replacement; one nobody confirmed is named as such.
 The evidence is a cited source with its file, code, or a plain `NO SOURCE` or
 `SOURCE NOT FOUND`. Lines that start later are listed as upcoming, and inferences that nobody
@@ -51,8 +52,10 @@ The client calls `search`, `read` and `links` as they are. It never writes.
 4. Sort by date. A line stops holding on the day a replacement starts, not the day the
    replacement was written. A stated line counts. An inference counts once a person has
    endorsed it. Until then it can keep an answer back and never give one: it cannot be the
-   answer, settle a dispute or withdraw a change, but marked `[contradiction]` it opens
-   a dispute with a line that holds.
+   answer, settle a dispute or withdraw a change. It does open a dispute with a line that
+   holds when it is marked `[contradiction]`, or when it matches your words too and has the
+   category of that line or of one that line replaced. So an inferred `[decision]` disputes
+   a stated `[decision]`, and an inferred `[reason]` beside it does not.
 5. Check that the calls agree: note checksums, the line id against the quote, replacements in
    the search, the read and the links, and the dated search against the dates read. If they
    do not, ask again, then stop with an error.
@@ -66,7 +69,8 @@ that line carries its own later `@effective` end date.
 - It does not understand text. Two matching lines that could both be true are reported as
   `disputed`. Narrow the words, or name the project.
 - It finds a contradiction only when a line says `[contradiction]` and points at the other,
-  or when both lines match your words.
+  or when both lines match your words. An inference of another category is listed as
+  unconfirmed, even if it says something else than the answer.
 - To settle a dispute, write one `[supersedes]` line that points at both. Replacing only
   the line objected to leaves the objection open, since the client cannot tell whether the
   new line answers it.
@@ -75,7 +79,7 @@ that line carries its own later `@effective` end date.
 
 ## Fixture and checks
 
-`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 82
+`fixture/` is an invented organisation with hand-dated notes. `cases.json` holds 89
 questions with the expected lines and citations, and `responses.json` what a real server
 answered.
 
@@ -84,16 +88,21 @@ python3 examples/current-answer/test_current_answer.py                          
 python3 examples/current-answer/test_properties.py                                          # random vaults, offline
 python3 examples/current-answer/record.py --binary target/release/exograph --check          # a real server
 python3 examples/current-answer/launch_replay.py --binary target/release/exograph           # the launch handoff
+python3 examples/current-answer/eval_replay.py --binary target/release/exograph             # two evaluations
 python3 examples/current-answer/baseline.py                                                 # the first observation hit alone
 ```
 
-Taking the first observation hit as the answer is right on 16 of the 82, and on 31 with a
+Taking the first observation hit as the answer is right on 19 of the 89, and on 34 with a
 dated search. The cases were chosen to be hard for it, so these are not rates to expect in
 general.
 
 `launch_replay.py` writes the [launch handoff](../../eval/memory.md) and checks both of its
 answer keys: with the correction the answer is Friday, without it Thursday.
-`test_properties.py` checks four rules on random vaults: adding an inference never produces an
-answer that was not there, a line that answers alone holds and has no open objection, it is
-still the answer when asked for in its own words, and no other line in effect, endorsements
-aside, leads to a dispute about it.
+`eval_replay.py` asks the 14 dated questions of [eval/current](../../eval/current/README.md)
+and the five of [eval/disagreement](../../eval/disagreement/README.md). It checks the place,
+text and dates of each line against the answer keys kept there, and for the five its author
+and source too.
+`test_properties.py` checks five rules on random vaults: adding an inference never produces an
+answer that was not there, a line that answers alone holds and nothing disputes it, it is
+still the answer when asked for in its own words, no other line in effect, endorsements
+aside, leads to a dispute about it, and writing a line twice changes only the places shown.
