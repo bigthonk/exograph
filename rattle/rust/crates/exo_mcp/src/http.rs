@@ -384,7 +384,7 @@ pub struct Stream<T: Tools> {
     _in_flight: Option<Arc<InFlight>>,
 }
 
-fn priming(id: &str) -> Event {
+pub(crate) fn priming(id: &str) -> Event {
     Event { event: None, data: Some(String::new()), id: Some(id.to_string()), retry: Some(RETRY_MS) }
 }
 
@@ -492,8 +492,8 @@ impl<T: Tools> EventStream for Stream<T> {
                 if let Some(event) = priming.take() {
                     return Next::Event(event);
                 }
+                let started = Instant::now();
                 let mut signal = lock(&live.signal);
-                let mut waited = false;
                 loop {
                     {
                         let part = lock(&asked.part);
@@ -510,14 +510,15 @@ impl<T: Tools> EventStream for Stream<T> {
                             };
                         }
                     }
-                    if waited {
+                    // Other requests of the session wake it too.
+                    let left = wait.saturating_sub(started.elapsed());
+                    if left.is_zero() {
                         return Next::Idle;
                     }
-                    signal = match live.changed.wait_timeout(signal, wait) {
+                    signal = match live.changed.wait_timeout(signal, left) {
                         Ok((signal, _)) => signal,
                         Err(poisoned) => poisoned.into_inner().0,
                     };
-                    waited = true;
                 }
             }
             Kind::Standing { priming, live } => {

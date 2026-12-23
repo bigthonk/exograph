@@ -166,6 +166,8 @@ fn member(json: &str, key: &str) -> String {
     json[at..].split('"').next().unwrap().to_string()
 }
 
+const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#;
+
 /// A running `serve --http` of the root `r`, and what it has said on standard error.
 struct Server {
     child: Child,
@@ -260,7 +262,7 @@ impl Server {
     fn open_session(&self) -> String {
         let answer = read_all(self.send(
             None,
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#,
+            INITIALIZE,
         ));
         for line in answer.lines() {
             if let Some((name, value)) = line.split_once(':')
@@ -377,25 +379,60 @@ fn a_stopping_server_refuses_new_requests() {
     assert!(!sandbox.path("r/vaults/person/dan").join("late.md").exists());
 }
 
-/// Only an HTTP server catches the signals: any other command, a stdio server too, is
-/// ended by one on the spot.
-#[test]
-fn a_signal_ends_a_stdio_server_as_before() {
-    use std::os::unix::process::ExitStatusExt;
-    let sandbox = Sandbox::new("stdio");
-    assert!(sandbox.run(&["init", "--root", "r", "--no-clients"]).status.success());
+/// `serve` over stdio on the root `r`, past its `initialize`, and what it says on
+/// standard error after the line that it serves.
+fn serve_stdio(sandbox: &Sandbox) -> (Child, BufReader<std::process::ChildStdout>, BufReader<std::process::ChildStderr>) {
     let mut child = sandbox
         .command(&["serve", "--root", "r", "--as", "person:dan"])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let mut out = BufReader::new(child.stdout.take().unwrap());
     let mut line = String::new();
-    BufReader::new(child.stderr.take().unwrap()).read_line(&mut line).unwrap();
+    err.read_line(&mut line).unwrap();
     assert!(line.starts_with("exograph: serving "), "{line}");
+    writeln!(child.stdin.as_ref().unwrap(), "{INITIALIZE}").unwrap();
+    line.clear();
+    out.read_line(&mut line).unwrap();
+    assert!(line.contains("protocolVersion"), "{line}");
+    (child, out, err)
+}
+
+#[test]
+fn a_signal_stops_an_idle_stdio_server_with_exit_code_0() {
+    let sandbox = Sandbox::new("stdio");
+    init(&sandbox);
+    for name in ["TERM", "INT"] {
+        let (mut child, _out, mut err) = serve_stdio(&sandbox);
+        assert!(Command::new("kill").args(["-s", name, &child.id().to_string()]).status().unwrap().success());
+        // Its standard input is still open.
+        assert_eq!(child.wait().unwrap().code(), Some(0), "SIG{name}");
+        let mut said = String::new();
+        err.read_to_string(&mut said).unwrap();
+        assert_eq!(said, format!("exograph: SIG{name}: stopping\n"));
+    }
+}
+
+#[test]
+fn a_signal_waits_for_the_write_of_a_stdio_server() {
+    let sandbox = Sandbox::new("stdio-write");
+    init(&sandbox);
+    let (mut child, _out, mut err) = serve_stdio(&sandbox);
+    let lock = write_lock(&sandbox.path("r"));
+    writeln!(child.stdin.as_ref().unwrap(), "{}", append(2, "late.md")).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
     assert!(Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status().unwrap().success());
-    assert_eq!(child.wait().unwrap().signal(), Some(15));
+    let mut said = String::new();
+    while !said.contains("waiting up to 35 seconds for 1 running tool call(s) to finish") {
+        assert_ne!(err.read_line(&mut said).unwrap(), 0, "{said}");
+    }
+    assert!(child.try_wait().unwrap().is_none());
+    drop(lock);
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    assert!(sandbox.path("r/vaults/person/dan/late.md").exists());
 }
 
 fn init(sandbox: &Sandbox) {
@@ -591,4 +628,53 @@ fn a_git_lock_older_than_the_server_is_removed() {
     server.wait_for("exograph: removed .git/index.lock of vault person/dan: it is older than this server, so the git that left it is gone");
     server.wait_for("exograph: committed 1 write to vault person/dan");
     assert!(!lock.exists());
+}
+
+/// While a write waits for the root's lock, its session answers `ping`, gives a cancelled
+/// call no answer and never runs it, runs a call whose client hung up, and refuses the
+/// call after 32 waiting ones.
+#[test]
+fn a_session_queues_its_calls_and_answers_while_one_runs() {
+    let sandbox = Sandbox::new("queue");
+    let server = Server::start(&sandbox);
+    let session = server.open_session();
+    let lock = write_lock(&sandbox.path("r"));
+    let post = |message: &str| server.send(Some(&session), message);
+    let first = post(&append(1, "first.md"));
+    // Its stream has opened once the first event is here, and its number is 0.
+    let mut started = BufReader::new(first);
+    let mut line = String::new();
+    while line != "id: 0/0\n" {
+        line.clear();
+        assert_ne!(started.read_line(&mut line).unwrap(), 0);
+    }
+    let ping = read_all(post(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#));
+    assert!(ping.contains(r#"{"jsonrpc":"2.0","id":2,"result":{}}"#), "{ping}");
+
+    let mut waiting = Vec::new();
+    for n in 0..32 {
+        let mut stream = BufReader::new(post(&append(10 + n, &format!("n{n}.md"))));
+        while !line.starts_with(&format!("id: 0/{}", n + 2)) {
+            line.clear();
+            assert_ne!(stream.read_line(&mut line).unwrap(), 0);
+        }
+        waiting.push(stream);
+    }
+    let over = read_all(post(&append(50, "over.md")));
+    assert!(over.contains("this session already has 32 tool calls waiting behind the one running"), "{over}");
+    let cancelled = read_all(post(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":10}}"#));
+    assert!(cancelled.starts_with("HTTP/1.1 202 "), "{cancelled}");
+    let mut none = String::new();
+    waiting.remove(0).read_to_string(&mut none).unwrap();
+    assert!(!none.contains("jsonrpc"), "{none}");
+    // The client of `n1.md` hangs up.
+    drop(waiting.remove(0));
+
+    drop(lock);
+    let mut answer = String::new();
+    waiting.pop().unwrap().read_to_string(&mut answer).unwrap();
+    assert!(answer.contains(r#"{"jsonrpc":"2.0","id":41,"#), "{answer}");
+    let vault = sandbox.path("r/vaults/person/dan");
+    assert!(vault.join("first.md").exists() && vault.join("n1.md").exists());
+    assert!(!vault.join("n0.md").exists() && !vault.join("over.md").exists());
 }

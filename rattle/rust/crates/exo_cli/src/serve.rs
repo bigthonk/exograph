@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use exo_access::{Caller, DirStore, Error, Org, OsRandom, Result};
 use exo_config::Config;
@@ -87,29 +87,141 @@ impl<W: Write> Write for Prefixed<'_, W> {
 /// ends. `caller` is fixed for the whole session. One line per event goes to `log`,
 /// each starting `exograph: `.
 ///
+/// `shutdown` stops it as the end of the input does: no message is read after it, and
+/// the call that runs gets [`CALLS_GRACE`](exo_mcp::limits::CALLS_GRACE) to end. The
+/// input may never end by itself then, so the process is ended from the thread that
+/// waits for `shutdown` ([`Shutdown::exit`]) while this one still reads.
+///
 /// `Ok` when the client closed the input. A client that opens with anything but a
 /// request ends the session with `internal: the MCP handshake failed: ...`.
-pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write>(
+pub fn serve_stdio<S: ToolSource, R: Read, W: Write, L: Write, D: Shutdown>(
     root_dir: &Path,
     config: Config,
     caller: Option<Caller>,
-    source: &S,
+    source: Arc<S>,
     input: R,
     output: &mut W,
     log: &mut L,
+    shutdown: D,
 ) -> Result<()> {
     let catalog = contract_catalog()?;
+    let mut shutdown = shutdown;
+    shutdown.listen()?;
+    let turn = Arc::new(StdioTurn { at: Mutex::new(StdioAt::default()), changed: Condvar::new() });
+    let stop = StdioStop { turn: turn.clone(), source: source.clone(), root_dir: root_dir.to_path_buf(), config: config.clone() };
+    std::thread::spawn(move || {
+        if let Some(name) = shutdown.wait() {
+            StderrLog.line(&format!("{name}: stopping"));
+            if stop.stop(exo_mcp::limits::CALLS_GRACE) {
+                shutdown.exit();
+            }
+        }
+    });
     source.start_serving(root_dir, &config);
     let set = source.open(root_dir, &config);
     let mut log = Prefixed::new(log);
     let _ = writeln!(log, "serving {} as {}", root_dir.display(), set.role());
     let mut tools = SessionTools::new(catalog, root_dir, config, set);
+    let input = StoppableInput { inner: input, turn };
     let ended = stdio::serve(input, output, &mut log, server_info(), caller.as_ref(), &mut tools);
     source.stop_serving();
     match ended {
         End::Closed => Ok(()),
         End::Fatal(why) => Err(Error::internal(why)),
         End::Io(e) => Err(Error::internal(format!("the MCP service stopped: {e}"))),
+    }
+}
+
+/// What the thread that serves over stdio is doing, for the one that stops it.
+struct StdioTurn {
+    at: Mutex<StdioAt>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct StdioAt {
+    /// Waiting for input: nothing runs.
+    reading: bool,
+    /// Has read input, and is not waiting for more.
+    handling: bool,
+    /// A stop was asked for: no more input is given out.
+    stopping: bool,
+    /// Has seen the stop, and ends by itself.
+    over: bool,
+}
+
+/// Standard input that ends when the server is told to stop.
+struct StoppableInput<R> {
+    inner: R,
+    turn: Arc<StdioTurn>,
+}
+
+impl<R: Read> Read for StoppableInput<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        {
+            let mut at = lock(&self.turn.at);
+            at.handling = false;
+            if at.stopping {
+                at.over = true;
+                self.turn.changed.notify_all();
+                return Ok(0);
+            }
+            at.reading = true;
+        }
+        let read = self.inner.read(buf);
+        let mut at = lock(&self.turn.at);
+        if at.stopping {
+            // The process is being ended meanwhile; what came too late is not served.
+            return Ok(0);
+        }
+        at.reading = false;
+        at.handling = true;
+        read
+    }
+}
+
+/// What a stop of a stdio server needs.
+struct StdioStop<S> {
+    turn: Arc<StdioTurn>,
+    source: Arc<S>,
+    root_dir: PathBuf,
+    config: Config,
+}
+
+impl<S: ToolSource> StdioStop<S> {
+    /// Stops the server: waits up to `grace` for what it is doing. True when the process
+    /// has yet to be ended, false when the serving thread ends it by returning.
+    fn stop(&self, grace: Duration) -> bool {
+        let started = Instant::now();
+        let mut at = lock(&self.turn.at);
+        at.stopping = true;
+        if at.handling {
+            StderrLog.line(&format!(
+                "waiting up to {} seconds for 1 running tool call(s) to finish",
+                grace.as_secs()
+            ));
+        }
+        while !at.reading && !at.over {
+            let left = grace.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            at = match self.turn.changed.wait_timeout(at, left) {
+                Ok((at, _)) => at,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
+        if at.over {
+            return false;
+        }
+        let late = !at.reading;
+        drop(at);
+        if late {
+            StderrLog.line("1 tool call(s) still running; a write among them that has not begun will not be made");
+            self.source.end_writes(&self.root_dir, &self.config);
+        }
+        self.source.stop_serving();
+        true
     }
 }
 
@@ -138,7 +250,7 @@ impl Log for StderrLog {
     }
 }
 
-/// What tells a running HTTP server to stop: SIGTERM and SIGINT in the reference.
+/// What tells a running server to stop: SIGTERM and SIGINT in the reference.
 ///
 /// Rust's std cannot wait for a signal, and Rattle's can only through its own
 /// `std::signal::Signals`, which must be made before any thread starts. So the value
@@ -146,9 +258,9 @@ impl Log for StderrLog {
 pub trait Shutdown: Send + 'static {
     /// Starts to listen, before the server starts any work a stop must clean up: what
     /// asks from now on is told by [`Shutdown::wait`] instead of ending the process.
-    /// [`serve_http`] calls it, once; [`HttpServer::run`] does not, so whoever calls that
-    /// one calls this first. No other command does, so that a signal ends them on the
-    /// spot. Nothing to do by default.
+    /// [`serve_http`] and [`serve_stdio`] call it, once; [`HttpServer::run`] does not, so
+    /// whoever calls that one calls this first. No other command does, so that a signal
+    /// ends them on the spot. Nothing to do by default.
     fn listen(&mut self) -> Result<()> {
         Ok(())
     }
@@ -157,6 +269,11 @@ pub trait Shutdown: Send + 'static {
     /// `SIGTERM`. `None` when nothing will ever ask: the server then runs until the
     /// process is killed.
     fn wait(&mut self) -> Option<String>;
+
+    /// Ends the process with status 0. A stdio server is stopped with it while its main
+    /// thread still waits for input, which nothing can interrupt. Whoever's
+    /// [`Shutdown::wait`] gives a name must do it; by default nothing happens.
+    fn exit(&self) {}
 }
 
 /// Nothing asks: the default disposition of SIGTERM and SIGINT ends the process.

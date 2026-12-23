@@ -59,6 +59,7 @@ pub struct TestHost {
     pub readable: Arc<AtomicBool>,
     pub with_helper: Arc<AtomicBool>,
     pub log: Arc<Mutex<Vec<String>>>,
+    pub gate: super::CallGate,
 }
 
 fn org(with_helper: bool) -> Org {
@@ -93,7 +94,9 @@ impl Host for TestHost {
         }
     }
     fn open(&self) -> Stub {
-        stub()
+        let mut tools = stub();
+        tools.gate = self.gate.clone();
+        tools
     }
     fn log(&self, line: &str) {
         self.log.lock().unwrap().push(line.to_string());
@@ -127,6 +130,7 @@ pub fn fixture_with(change: fn(&mut Settings)) -> Fixture {
         readable: Arc::new(AtomicBool::new(true)),
         with_helper: Arc::new(AtomicBool::new(true)),
         log: Arc::new(Mutex::new(Vec::new())),
+        gate: super::CallGate::default(),
     };
     let (token, id) = issue(&host, "person:alex > agent:claude-code");
     let mut settings = Settings::contract(server(), "127.0.0.1".parse().unwrap(), &[]);
@@ -702,6 +706,194 @@ fn a_stop_leaves_a_call_that_outlasts_the_grace() {
         assert_eq!(fixture.logged(), said, "{method}");
         drop(held);
     }
+}
+
+// ---------------------------------------------------------------------------
+// The calls of one session
+// ---------------------------------------------------------------------------
+
+type Events = crate::http::Stream<Stub>;
+
+impl Fixture {
+    /// The event stream that answers one request of a session, not read yet.
+    fn stream(&self, session: &str, method: &str, resume: Option<&str>, body: &str) -> Events {
+        let auth = self.auth();
+        let mut headers = vec![("Authorization", auth.as_str()), ACCEPT, JSON, ("Mcp-Session-Id", session)];
+        if let Some(last) = resume {
+            headers.push(("Last-Event-ID", last));
+        }
+        let bytes = request_bytes(method, "/mcp", &headers, body.as_bytes());
+        let (request, _) = exo_http::parse::parse_request(&bytes, Limits::standard(), usize::MAX).unwrap().unwrap();
+        let response = match self.hosted.admit(&request.head, peer()) {
+            Admission::Accept { ticket, .. } => self.hosted.handle(ticket, request, peer()),
+            Admission::Reject(response) => response,
+        };
+        assert_eq!(response.status, 200);
+        match response.body {
+            Body::Events(events) => events,
+            Body::Full(_) => panic!("no stream"),
+        }
+    }
+
+    fn call(&self, session: &str, id: u32, tool: &str) -> Events {
+        let args = match tool {
+            "read" => r#"{"note":"a"}"#,
+            "search" => r#"{"query":"x"}"#,
+            _ => "{}",
+        };
+        self.stream(session, "POST", None, &format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"{tool}","arguments":{args}}}}}"#))
+    }
+
+    fn cancel(&self, session: &str, id: u32) {
+        let reply = self.post(Some(session), &format!(r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{id}}}}}"#));
+        assert_eq!((reply.status, reply.body.as_str()), (202, ""));
+    }
+
+    /// Waits until `count` calls have run or run now; their names.
+    fn called(&self, count: usize) -> Vec<String> {
+        let started = Instant::now();
+        loop {
+            let called = self.hosted.host().gate.called();
+            if called.len() >= count || started.elapsed() > PATIENCE {
+                return called;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// The ids and data of what a stream still gives, up to its end.
+fn rest(events: &mut Events) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    loop {
+        match events.next(PATIENCE) {
+            Next::Event(event) => out.push((event.id.unwrap_or_default(), event.data.unwrap_or_default())),
+            Next::Idle => panic!("still waiting after {out:?}"),
+            Next::End => return out,
+        }
+    }
+}
+
+fn ids(events: &mut Events) -> Vec<String> {
+    rest(events).into_iter().map(|(id, _)| id).collect()
+}
+
+#[test]
+fn a_session_answers_other_requests_while_its_calls_wait_their_turn() {
+    let fixture = fixture();
+    let gate = &fixture.hosted.host().gate;
+    let session = fixture.open();
+    gate.shut();
+    let mut first = fixture.call(&session, 1, "status");
+    assert_eq!(fixture.called(1), ["status"]);
+    let mut waiting: Vec<Events> = (0..32).map(|n| fixture.call(&session, 10 + n, "status")).collect();
+    let ping = fixture.post(Some(&session), r#"{"jsonrpc":"2.0","id":50,"method":"ping"}"#);
+    assert!(ping.body.contains(r#"{"jsonrpc":"2.0","id":50,"result":{}}"#), "{}", ping.body);
+    let list = fixture.post(Some(&session), r#"{"jsonrpc":"2.0","id":51,"method":"tools/list"}"#);
+    assert!(list.body.contains("note_append"));
+
+    // One more is refused at once, and so is a call that is none; another session is free.
+    let over = rest(&mut fixture.call(&session, 52, "status"));
+    assert_eq!(over.len(), 2);
+    let (_, message) = super::tool_error(&over[1].1);
+    assert_eq!(message, "this session already has 32 tool calls waiting behind the one running; send this call again once one of them has been answered");
+    assert!(over[1].1.contains(r#""code":"refused""#), "{}", over[1].1);
+    let malformed = fixture.post(Some(&session), r#"{"jsonrpc":"2.0","id":53,"method":"tools/call","params":{"name":5}}"#);
+    assert!(malformed.body.contains("the tool name must be a string"), "{}", malformed.body);
+    let other = fixture.open();
+    let mut beside = fixture.call(&other, 1, "read");
+    assert_eq!(fixture.called(2), ["status", "read"]);
+    assert_eq!(first.next(Duration::ZERO), Next::Event(crate::http::priming("0/0")));
+    assert_eq!(first.next(Duration::from_millis(5)), Next::Idle, "a quiet stream lets the transport ping");
+
+    gate.open();
+    assert_eq!(ids(&mut first), ["1/0"]);
+    for (n, events) in waiting.iter_mut().enumerate() {
+        let answer = rest(events);
+        assert_eq!(answer[1].0, format!("1/{}", n + 1));
+        assert!(answer[1].1.starts_with(&format!(r#"{{"jsonrpc":"2.0","id":{},"#, 10 + n)), "{}", answer[1].1);
+    }
+    assert_eq!(ids(&mut beside).len(), 2);
+    // There is room again.
+    assert_eq!(ids(&mut fixture.call(&session, 60, "status")).len(), 2);
+    assert_eq!(fixture.called(35).len(), 35, "the refused call never ran");
+}
+
+#[test]
+fn a_cancelled_call_gets_no_answer_and_does_not_run_if_it_waited() {
+    let fixture = fixture();
+    let gate = &fixture.hosted.host().gate;
+    let session = fixture.open();
+    gate.shut();
+    let mut running = fixture.call(&session, 1, "status");
+    let mut cancelled = fixture.call(&session, 2, "read");
+    let mut last = fixture.call(&session, 3, "search");
+    assert_eq!(fixture.called(1), ["status"]);
+    fixture.cancel(&session, 2);
+    assert_eq!(ids(&mut cancelled), ["0/1"], "its stream ends at once");
+    fixture.cancel(&session, 1);
+    assert_eq!(ids(&mut running), ["0/0"], "and so does a running call's");
+    fixture.cancel(&session, 99);
+    assert_eq!(gate.called(), ["status"], "which still has its turn");
+    gate.open();
+    assert_eq!(ids(&mut last), ["0/2", "1/2"]);
+    assert_eq!(gate.called(), ["status", "search"]);
+    let mut again = fixture.stream(&session, "GET", Some("0/1"), "");
+    assert_eq!(ids(&mut again), ["0/1"]);
+}
+
+#[test]
+fn a_call_whose_client_is_gone_runs_and_its_stream_can_be_resumed() {
+    let fixture = fixture();
+    let gate = &fixture.hosted.host().gate;
+    let session = fixture.open();
+    gate.shut();
+    let mut first = fixture.call(&session, 1, "status");
+    drop(fixture.call(&session, 2, "read"));
+    assert_eq!(fixture.called(1), ["status"]);
+    assert!(!fixture.hosted.wait_idle(Duration::ZERO));
+
+    let mut resumed = fixture.stream(&session, "GET", Some("0/1"), "");
+    assert_eq!(resumed.next(PATIENCE), Next::Event(crate::http::priming("0/1")));
+    assert_eq!(resumed.next(Duration::from_millis(5)), Next::Idle);
+    // A stream that is resumed gives way to the new one.
+    let mut taken = fixture.stream(&session, "GET", Some("1/0"), "");
+    assert_eq!(ids(&mut first), ["0/0"]);
+    drop(first);
+
+    gate.open();
+    assert_eq!(ids(&mut taken), ["1/0"]);
+    let answer = rest(&mut resumed);
+    assert!(answer.len() == 1 && answer[0].1.contains(r#""id":2,"#), "{answer:?}");
+    assert_eq!(gate.called(), ["status", "read"]);
+    assert!(fixture.hosted.wait_idle(PATIENCE), "a stop waits for no more than the calls");
+    assert_eq!(ids(&mut fixture.stream(&session, "GET", Some("0/9"), "")), Vec::<String>::new());
+}
+
+/// A stop waits for the calls in the queue too, whose turn comes meanwhile, and for one
+/// whose client is gone.
+#[test]
+fn a_stop_waits_for_the_calls_in_the_queue() {
+    let fixture = fixture();
+    let session = fixture.open();
+    fixture.hosted.host().gate.shut();
+    let mut first = fixture.call(&session, 1, "status");
+    drop(fixture.call(&session, 2, "read"));
+    assert_eq!(fixture.called(1), ["status"]);
+    let hosted = fixture.hosted.clone();
+    let stopper = exo_http::Server::bind("127.0.0.1:0".parse().unwrap()).unwrap().stopper();
+    let stopping = std::thread::spawn(move || hosted.shutdown(&stopper));
+    let line = "waiting up to 35 seconds for 2 running tool call(s) to finish".to_string();
+    let asked = Instant::now();
+    while !fixture.logged().contains(&line) {
+        assert!(asked.elapsed() < PATIENCE, "{:?}", fixture.logged());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    fixture.hosted.host().gate.open();
+    assert_eq!(ids(&mut first).len(), 2);
+    drop(first);
+    assert!(stopping.join().unwrap());
+    assert_eq!(fixture.hosted.host().gate.called(), ["status", "read"]);
 }
 
 // ---------------------------------------------------------------------------
