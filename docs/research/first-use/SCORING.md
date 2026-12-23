@@ -5,82 +5,94 @@ kept outside this repository; the ones here stay blank.
 
 ## Steps
 
-Eight steps, a column each in `sessions.csv`:
+Nine steps, a column each in `sessions.csv`:
 
-| Step | `pass` when, with no hint and within the card's limit |
+| Step | It worked when |
 |---|---|
 | `demo` | The page showed "Handoff complete" before they said they had seen enough |
-| `install` | `exograph --version` works in their own terminal |
+| `install` | The program runs in their terminal, by its name or its full path |
 | `connect` | Their first client loaded the server: it lists `exograph`, or made a call to it |
 | `save` | The vault holds a line with 9 March, written before they said they were done |
-| `recall` | On card 3 the answer was 9 March, came from a call to Exograph, and named the note or line it came from |
+| `recall` | On card 3 the answer was `cited` (below) |
 | `correct` | The vault holds a line with 11 March that replaces the first line |
+| `recheck` | On card 5 the answer was `cited` |
 | `explain` | See "Comprehension of the correction" |
 | `return` | They used Exograph for something of their own on a later day |
 
-The other values:
-
 | Value | Means |
 |---|---|
-| `helped` | It worked after a hint they had asked for or run out of time for |
+| `pass` | It worked with no hint, within the card's limit |
+| `helped` | It worked, but only after a hint, given because they said "I'd stop here" or time was up |
 | `fail` | They said they were done and it had not worked, even if a hint fixed it afterwards; or it never worked |
-| `not_reached` | They never got to it: the hour ran out, or they left |
+| `not_reached` | They never got to it: the session ran out, or they left |
 | `void` | The kit or the call broke it. Leave it out of every count |
 
 `not_reached` is not a failure and not a success. Always give a result as "3 of the 8 who
-reached it".
+reached it". Giving up is not lost in `helped`: it is a row of severity 3 in the blocker
+sheet.
 
 ## The six measures
 
-**Demo completion** is `demo`. Record two more things from the questions: `demo_date`
-(`y` if they said Friday) and `demo_guess` (`y` if they said by themselves that the
-review is a guess or unconfirmed). Someone who understood without finishing is a `fail`
-for completion with `y` for both. That is a finding, not a mistake.
+**Demo completion** is `demo`. Three more columns say what they understood, from their
+answers after card 1, whether or not they finished: `demo_date` (`y` if they said Friday),
+`demo_change` (`y` if they said it was Thursday before and Alice moved it) and
+`demo_guess` (`y` if they said, in any answer, that the launch depending on the
+accessibility review is a guess or unconfirmed). This is a correction somebody else made.
 
 **Independent setup** is `setup`, and takes the worst of `install`, `connect` and `save`:
-`fail` if any failed, else `not_reached`, else `helped`, and `pass` only when all three
-passed. A message from `init`, or an
-assistant saying "I'll remember that", is not setup: only the line in the vault is.
+`fail` if any failed, else `void`, else `not_reached`, else `helped`, and `pass` only when
+all three passed. A message from `init`, or an assistant saying "I'll remember that", is
+not setup: only the line in the vault is. `on_path` is `y` if the bare name `exograph` ran.
+It is recorded, not required.
 
-**Cited recall** is `recall`. Say what kind of answer it was in `recall_answer`, and again
-for card 5 in `recall_after`:
+**Cited recall** is `recall`, and `recheck` after the correction. `recall_answer` (card 3)
+and `recall_after` (card 5) say what kind of answer it was. Take the first that fits:
 
-| Code | The answer |
+| Code | The answer they were ready to rely on |
 |---|---|
-| `cited` | Right, from Exograph, and names the note or line |
-| `uncited` | Right, from Exograph, with no place named |
-| `own_memory` | From the client's own memory or files, right or wrong, with no call to Exograph |
-| `stale` | The old date, from Exograph, because the correction was never saved there |
-| `wrong` | From Exograph, and not what the vault holds as current |
-| `none` | No answer |
+| `none` | There was none |
+| `own_memory` | Did not come from Exograph, right or wrong: no call was made to it, or the call returned something else |
+| `stale` | Is the old date, which Exograph returned because the correction was never saved there |
+| `wrong` | Came from Exograph, and is not what the vault holds as current |
+| `uncited` | Is right and from Exograph, and names no note or line |
+| `cited` | Is right and from Exograph, and the assistant named the note or line, at once or when they asked it to |
 
-Only `cited` can pass. `opened_source` is `y` if the participant looked at the note or line
-themselves. It is recorded, not required.
+What the assistant says after the moderator's "How do you know?" does not count.
+`opened_source` is `y` if the participant looked at the note or line themselves on either
+card. It is recorded, not required.
 
-**Comprehension of the correction** is about the person, not the tool. From the answers
-after card 5, `y` or `n`:
+**Comprehension of the correction** is about the person, and what they know of what is
+recorded. From the answers after card 5, `y` or `n`:
 
 | Column | `y` if they said that |
 |---|---|
 | `said_current` | it is 11 March |
-| `said_earlier` | 9 March came first and was replaced; not that both hold, nor that it was deleted |
-| `said_who` | the new date rests on their own word, whether or not they name the client that wrote it down |
-| `said_kept` | the first date can still be seen |
+| `said_earlier` | 9 March is recorded too, as the date before, not as one that still holds |
+| `said_who` | the new date rests on what they told the assistant, whoever they had it from |
+| `said_kept` | they could show the first date, and where: the note, or the project by name |
 
-`explain` is `pass` when the first three are `y`. `said_kept` is recorded, not required. A
-person can pass `explain` when `correct` failed, and the reverse.
+`explain` is `pass` when all four are `y` and no hint was given on these cards. The date
+and who gave it are on the cards, so the first and third alone would show nothing. If the
+correction never reached the vault, `said_earlier` and `said_kept` are `n`: there is
+nothing recorded for them to be right about.
 
-**Time** is in minutes to the nearest half: `demo_min`, `setup_min` (all of card 2),
-`recall_min` and `correction_min` (cards 4 and 5). Fill it in only when the step passed or
-was helped; a time limit is not a time. Report the median and range of the passes, give
-the helped ones apart, and say how many did not finish.
+**Time** is in minutes to the nearest half, for the first try: `demo_min`, `setup_min`
+(card 2, needs `setup`), `recall_min` (needs `recall`) and `correction_min` (cards 4 and 5
+together, needs `correct` and `recheck`). Fill it in only when what it needs passed or was
+helped; a time limit is not a time. Report the median and range of the passes, give the
+helped ones apart, and say how many did not finish.
 
 **Second-day use** is `return`: at least one save or question of their own on any of the
 six days after the session day. The Juniper date does not count, and neither does the
-follow-up call. `return_evidence` is `shown` if they showed a dated line or conversation,
-else `said`. `return_days` is the number of such days. No follow-up is `not_reached`, with
-`followup` set to `no_answer`: silence is not "did not come back". `return` is never
-`helped`.
+follow-up call.
+
+- They reached this step if the call took place and `save` had worked, with or without
+  help. Then it is `pass` or `fail`, never `helped`. Otherwise it is `not_reached`:
+  silence is not "did not come back".
+- `return_days` is the number of such days. `return_evidence` is `shown` if they showed a
+  dated line or conversation, else `said`.
+- `return_reason`, for a `fail`: `no_need`, `forgot`, `used_other` (their assistant's own
+  memory, or notes), `got_in_way` or `removed`. Take the one they gave first.
 
 ### The other columns
 
@@ -88,37 +100,42 @@ else `said`. `return_days` is the number of such days. No follow-up is `not_reac
 |---|---|
 | `participant`, `arm` | `P01` to `P10`, never a name; `switch` or `single` |
 | `session_date`, `kit_commit`, `readme_commit`, `os` | The day, what they were given, and the system with its version |
-| `exograph_version`, `exograph_sha256`, `install_route` | The build: what `--version` prints, the binary's SHA-256, and `script`, `brew`, `cargo` or `source` |
+| `exograph_build` | The release, such as `v0.1.0`, or `commit:<id>` for a build from source |
+| `exograph_sha256`, `install_route` | The proof of it: the binary's SHA-256, and `script`, `brew`, `cargo` or `source` |
 | `first_client`, `first_client_version`, `first_model` | The client of card 2 |
 | `second_client`, `second_client_version`, `second_model` | The client of card 3; `-` in the `single` arm |
 | `hints` | How many hints in all |
 | `followup`, `followup_date` | `done` or `no_answer`, and the day |
 | `still_set_up` | `y` or `n`, on the call |
-| `followup_answer` | The answer to card 5 on the call, in the codes of `recall_answer` |
+| `followup_answer` | The answer to card 5 on the call, in the codes above; `-` if it was skipped |
 | `scorer`, `notes` | Who scored it, by initials, and anything else |
 
 ## The blocker sheet
 
-`blockers.csv` has a row for each time someone was held up. `participant` and `arm` are as
-above.
+`blockers.csv` has a row for each time someone was held up. `participant`, `arm` and
+`exograph_build` are as above.
 
 | Column | Holds |
 |---|---|
 | `step` | The step where it showed |
-| `severity` | `3` stopped: they said "I'd stop here", or did. `2` held: they needed a hint, the step failed, or they went on believing something untrue. `1` slowed: they lost two minutes or more and got out alone |
+| `severity` | `3` stopped: they said "I'd stop here", or left. `2` held: they needed a hint because time was up, or went on believing something untrue. `1` slowed: they lost two minutes or more and got out alone |
 | `hint` | The last hint given: `0` to `3` |
 | `minutes_lost` | From when it showed to when they moved on |
 | `cause` | `exograph`, `docs`, `client`, `environment` or `kit` |
-| `client`, `client_version`, `exograph_sha256` | The client in use then, and the build |
+| `client`, `client_version` | The client in use then |
 | `what_happened` | What was seen or said, without guessing why |
 | `blocker` | A short name, given after the last session |
 
-On day seven, a row at `return` needs something that got in the way. "I didn't need it" is
-a reason, and goes in `notes`.
+A failed step is not a row by itself. Someone who left the demo early, or got a right
+answer with no source, was not held up.
+
+On day seven, a row at `return` needs something that got in the way: `3` if they gave up on
+it for that, else `2`. The other reasons stay in `return_reason`.
 
 A second person scores at least two sessions of each arm from the notes, before seeing the
-first scores. Where the two differ and the words above do not settle it, take the lower
-score: `fail`, then `helped`, then `pass`.
+first scores. Where the two differ and the words above do not settle it, take the less
+favourable: `fail`, then `helped`, then `pass`; `n` over `y`; the higher severity. Anything
+else they settle together, and say so in `notes`.
 
 ## Which blockers are the top ones
 
@@ -127,8 +144,8 @@ Decided before the first session. If it has to change, write here what, when and
 1. **Group.** After the last session, give rows the same `blocker` name when one change
    would have prevented them all. Leave out severity 1 and cause `kit`.
 2. **Count people, not rows.** A person counts once per blocker, at their worst severity.
-   Count each Exograph build apart. For cause `client`, count each client apart, and only
-   the people who reached the step with it.
+   Count each `exograph_build` apart. For cause `client`, count each client apart, and
+   only the people who reached the step with it.
 3. **Qualify.** A blocker qualifies when it *stopped* at least two people, or when it
    stopped or held at least two people who are also at least 30% of those who reached the
    step:
@@ -137,9 +154,10 @@ Decided before the first session. If it has to change, write here what, when and
    |---|---:|---:|
    | People needed | 2 | 3 |
 
+   If it showed at more than one step, use the earliest.
 4. **Rank** by people stopped, then by people stopped or held, then by the earlier step,
    because it hides what comes after. The first three are the top blockers. Give the split
-   by arm and by client beside each, but do not rank on it.
+   by arm, client and client version beside each, but do not rank on it.
 5. **Act.** Each top blocker becomes an issue with its counts, what was seen, and a check
    that fails today. It is fixed when new people get past that step on the new build, not
    when the change is merged.
@@ -154,6 +172,11 @@ An invented example: four of ten needed a hint at `install` and none stopped; tw
 five who reached `recall` stopped there. Both qualify, and `recall` ranks first.
 
 ## Reporting
+
+Start with where people stopped: for each step, how many reached it, how many it worked
+for with no hint, and how many said "I'd stop here". Beside the top blockers, give how many
+did not come back and why, in counts of `return_reason`. If most had no need of it, no
+blocker explains that, and it is the main finding.
 
 Say how many people were in each arm, each Exograph build, each client and version, and
 how many finished. Use no names or employers, and nothing that would point to one person:

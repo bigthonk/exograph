@@ -11,14 +11,17 @@
 **Why.** To see where people get stuck when they first use Exograph, an open-source
 program that keeps notes for AI assistants. We are testing the program, not you.
 
-**What you will do.** One session of about 60 minutes, sharing your screen while you try
-the program on your own computer, and one call of about 15 minutes a week later. In the
-session you will install software that has not reached a stable release. We will show you
-how to remove it.
+**What you will do.** One session of about 75 minutes, sharing your screen while you try
+the program on your own computer, and one call of about 15 minutes a week later, in which
+we may ask you to share your screen again. One or two of us will be there: someone who
+asks, and someone who takes notes. In the session you will install software that has not
+reached a stable release. We will show you how to remove it.
 
 **What to know first.**
 
 - The program saves notes as files on your computer. The study adds no tracking to it.
+- Your assistant may also save the invented facts of the session in a memory of its own.
+  We will help you find and delete them.
 - Your assistant sends what you type, and what it reads from the notes, to the company that
   runs it, under your own account and terms. The session uses a small part of your
   allowance with it, or may cost you a little.
@@ -26,10 +29,11 @@ how to remove it.
   confidential, yours or your employer's. If your computer belongs to your employer,
   check that you may install software on it.
 
-**What we keep.** Notes and scores under a code such as P04, not your name; the versions of
-the programs used; and a recording, only if you agree below. They are kept at [place], can
-be opened by [people], and are deleted by [date]. The list that links your name to your
-code is kept apart and deleted by [date].
+**What we keep.** Notes and scores under a code such as P04, not your name; the versions
+of the programs used; the days on which you say or show you used Exograph; and a
+recording, only if you agree below. They are kept at [place], can be opened by [people],
+and are deleted by [date]. The list that links your name to your code is kept apart and
+deleted by [date].
 
 **What we publish.** Counts and findings, with no name or employer. In a group of ten,
 someone who knows you took part might still guess. Your words are quoted only if you agree

@@ -14,7 +14,7 @@ one prompt per conversation (`claude -p`).
 |---|---|
 | Card 1's page | Its own tests, at phone and desktop size, offline: passed. The zip was packed |
 | Cards 2 to 5, `single` | While the kit was being written, with prompts close to the cards |
-| Cards 2 to 5, `switch` | With the finished cards. The second client was simulated: Claude Code again, in another home folder, connected as `agent:cursor` |
+| Cards 2 to 5, `switch` | With the cards as they are now. The second client was simulated: Claude Code again, in another home folder, connected as `agent:cursor` |
 | The checks, the day count, removal from Claude Code | Run as written |
 
 ## What it changed in the kit
@@ -27,10 +27,11 @@ one prompt per conversation (`claude -p`).
   Thursday 11 March 2027", with no mention of Exograph, was saved only in the second
   client's own memory. The first client then gave 9 March, citing the Exograph note. The
   hint rule would have repaired this before anyone could see whether a person notices, so
-  card 4 is now an exception, and `stale` is a code of its own.
+  cards 4 and 5 are now an exception, and `stale` is a code of its own.
 - **`exograph demo` is not in 0.1.0**, though a source build has it. Card 1 uses the page
   in `site/demo/` instead.
-- **One version string, several builds.** Hence the SHA-256 beside `--version`.
+- **One version string, several builds.** Hence the SHA-256. The installed binary had the
+  hash of the one in the release's archive for that platform.
 
 These are what one client did once with one set of words. They say what to watch for, not
 how often it happens.

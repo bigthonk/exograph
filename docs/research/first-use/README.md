@@ -1,7 +1,7 @@
 # First use: a pilot with ten engineers
 
 Where do people abandon Exograph? This is the kit for finding out by watching: ten
-engineers, one hour each, and a short call a week later.
+engineers, 75 minutes each, and a short call a week later.
 
 **Status: nothing has been observed.** Nobody has been recruited or contacted. The sheets
 are blank. The only run so far is a [rehearsal of the kit](REHEARSAL.md) by an AI agent,
@@ -48,10 +48,13 @@ assistants they used and when, before saying which answer you are looking for.
 A result belongs to one Exograph build and to one version of each client. Both go in the
 sheet, in columns of their own, and are never merged into one "version".
 
-- **Exograph.** Everyone uses the same published release. Record its version *and* the
-  SHA-256 of the binary: builds from source also call themselves `0.1.0`. The README's
-  install line fetches the *latest* release, so a release during the pilot changes the
-  build.
+- **Exograph.** A build is a published release, or one commit built from source. Everyone
+  is meant to use the same release. `exograph --version` cannot tell them apart, because
+  builds from source also say `0.1.0`, so record the binary's SHA-256 as proof. A release
+  has a binary, and so a hash, for each of four platforms: they are one build. Before the
+  first session, note the four hashes from the release's archives. `cargo install` gives a
+  hash of its own; it counts as the release it was built from. The README's install line
+  fetches the *latest* release, so a release during the pilot changes the build.
 - **Clients.** Record name, version and model for the first and the second client. People
   keep the version they have.
 - **What they read.** Record the commit of the kit, which fixes the demo page, and of the
