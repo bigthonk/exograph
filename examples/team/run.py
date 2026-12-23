@@ -189,12 +189,12 @@ def searched(session, detail, known):
     for hit in body["hits"]:
         loc = hit["loc"]
         place = loc["vault"], loc["note"]
-        lines = names(place, hit)
-        found |= lines
+        found |= names(place, hit)
         if "line_id" not in loc:
             titles.add(place)
             continue
-        here = lines & set(LINES)       # the line that is this hit, not one quoted from elsewhere
+        # The line that is this hit is in its text. One quoted in another field is not it.
+        here = names(place, hit.get("text")) & set(LINES)
         if detail == "detailed":
             known[place, loc["line_id"]] = here
         else:

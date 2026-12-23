@@ -164,6 +164,22 @@ class Broken(Root):
         self.assertRegex(found, "(?m)^agent:release-bot: what a detailed search gives: got .*, notes/plans.md in person/alice")
         self.assertNotRegex(found, "(?m)^agent:release-bot: .* a (concise search|concise read|detailed read)")
 
+    def test_a_line_that_only_the_concise_search_leaves_out(self):
+        """Also when the detailed search quotes it in the hit of another line of the note."""
+        text, ids = LINES["the decision"][5], set()
+
+        def leak(tool, args, ok, body):
+            if tool != "search":
+                return ok, body
+            ids.update(hit["loc"]["line_id"] for hit in body["hits"] if text in hit.get("text", [""])[0])
+            if args["verbosity"] == "detailed":
+                return ok, dict(body, hits=[dict(hit, extra=text) if hit["loc"]["note"] == "decisions/deploys.md" else hit
+                                            for hit in body["hits"]])
+            return ok, dict(body, hits=[hit for hit in body["hits"] if hit["loc"].get("line_id") not in ids])
+        found = self.leaky(leak)
+        self.assertRegex(found, "(?m)^agent:release-bot: what a concise search gives: got bob's addition, the bot's own, ")
+        self.assertNotRegex(found, "(?m)^agent:release-bot: .* a (detailed search|concise read|detailed read)")
+
     def test_an_error_that_quotes_the_callers_own_line(self):
         def leak(tool, args, ok, body):
             if tool == "read" and args["note"] == "notes/reminder.md":
