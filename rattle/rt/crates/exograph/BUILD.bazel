@@ -90,7 +90,7 @@ _CASES = [
     ("sync", [_INIT, "sync --root r", "sync --root r --repo nosuch"], [0, 0, 1]),
     ("sync-open-index", [_INIT, "sync --root r"], [0, 0]),
     ("stdio-session", [_INIT, "serve --root r --as agent:cursor --for person:dan <in"], [0, 0]),
-    ("config-is-a-pipe", ["credential list --root r", "call --root r status", "sync --root r"], [1, 1, 1]),
+    ("config-is-a-pipe", ["credential list --root r", "call --root r status", "sync --root r", "serve --root r --as agent:cursor --for person:dan <in"], [1, 1, 1, 1]),
 ]
 
 _STEP = ('  env -i HOME="$T/s/home" USER=dan PATH="$T/s/empty" "$T/s/x/exograph" ' +
@@ -106,7 +106,7 @@ _PIPE = "  mkdir r && mkfifo r/exograph.toml"
 _PIPE_STEP = "  timeout 20" + _STEP[1:]
 _SAID = '  sed "s/^/said: $1: /" "$T/$1.err" >>"$REPORT"'
 _SAID_CASES = {
-    "config-is-a-pipe": ["exograph: read r/exograph.toml: it is not a regular file"] * 3,
+    "config-is-a-pipe": ["exograph: read r/exograph.toml: it is not a regular file"] * 4,
 }
 
 # After the steps of these cases, the report lists what is under the index of each

@@ -6,8 +6,7 @@
 //! Every function is total except the six that do IO: `Config::load` and
 //! `Config::read`, and `default_root`, `login_name`, `repo_url` and `write_config`
 //! in `init`. Each of the six but `read` wraps a total function that takes what it
-//! read.
-//! Plain Rattle makes overflow, indices and slices proof obligations.
+//! read. Plain Rattle makes overflow, indices and slices proof obligations.
 //!
 //! `DEPTH_LIMIT` (80) bounds the arrays and inline tables open at once, and each
 //! dotted key. The event parser refuses the 81st open, and `events::parse_events`

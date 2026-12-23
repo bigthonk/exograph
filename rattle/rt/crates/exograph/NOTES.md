@@ -149,7 +149,7 @@ list`/`revoke`/`issue` without `--as`, five `call`s (one after `--`), three `syn
 is under the index is listed with its modes at the end of that case and of the other) and a
 whole stdio MCP session (`initialize`, `tools/list`, three `tools/call`s, `ping`). In the
 last case the root's `exograph.toml` is a named pipe (`mkfifo`), and `credential list`,
-`call` and `sync` must each refuse it at once: the three run under `timeout`, so a program
+`call`, `sync` and `serve` must each refuse it at once: the four run under `timeout`, so a program
 that waited at the pipe would exit 124 where 1 is required, and the report holds what each
 program said (`read r/exograph.toml: it is not a regular file`), since both also exit 1
 for other reasons (with no pipe made, each would say that there is no such file). Each

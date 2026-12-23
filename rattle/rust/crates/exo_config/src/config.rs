@@ -660,7 +660,8 @@ fn read_failed(path: &Path, e: std::io::Error) -> Error {
 /// What a message calls the `[[repo]]` table after `before` others. An id made from the
 /// URL is not shown: it holds what the URL has after its host, which may be a secret,
 /// and `status` and logs show these messages. Nor is one that is unusable, which may be
-/// the URL itself.
+/// the URL itself. A usable id of the owner's is shown as written, also where they wrote
+/// an scp-like URL there.
 fn table_name(id: &Option<String>, before: usize) -> String {
     let place = format!("[[repo]] table {} of the file", before.saturating_add(1));
     match id {

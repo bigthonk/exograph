@@ -8,8 +8,8 @@ side that `exograph init` uses. Ported from the reference's `src/store/config.rs
 
 ## State
 
-Done and tested: 41 unit tests and `tests/read.rs` pass under cargo with no warning. `specs/` and
-`proofs/` are empty.
+Done and tested: 41 unit tests and `tests/read.rs` pass under cargo with no warning.
+`specs/` and `proofs/` are empty.
 
 ## What it reads
 
@@ -147,7 +147,9 @@ init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, r
    tag's.** The message names the table by an `id` the owner wrote (`repository
    "acme/pay": ...`), else by its place (`[[repo]] table 2 of the file: ...`), and never
    quotes the URL or an id made from it: either can hold a password or a token, and
-   `status` and logs show these messages. This holds for what `Config::parse` says of
+   `status` and logs show these messages. An id the owner wrote is shown as written
+   when it is usable, also where they wrote an scp-like URL there (`git@h:x/y` passes
+   for an id; a URL with `://` has an empty segment and does not). This holds for what `Config::parse` says of
    a table's id and its refs. A message that begins `exograph.toml: TOML parse error`
    still shows the line it is about, URL and all, as in the original: a fault of
    syntax, and a key or a value that the tables do not take (a `url` that is a list, a
@@ -159,7 +161,8 @@ init::{NewRoot{organisation, person, agents, repos}::config_text, toml_string, r
    (`read <path>: it is not a regular file`), where the tag would wait at a named pipe
    for a writer. `tests/read.rs` (cargo only: it starts `mkfifo`) checks the pipe, and
    the case `config-is-a-pipe` of `//rt/crates/exograph:exograph_rt_vs_rust` checks it
-   for the program Bazel builds from this crate.
+   for the program Bazel builds from this crate: `credential list`, `call`, `sync` and
+   `serve`.
 
 ## std APIs
 
@@ -174,8 +177,8 @@ number by `OS` at run time: 0o4000 on Linux and Android, 4 elsewhere (macOS and 
 BSDs). That is right for the targets exograph is built for (x86-64 and aarch64, Linux
 and macOS). Linux on mips, sparc, alpha and parisc numbers the flag otherwise, and
 there the pipe would be waited at, as at the tag; a port to one of them must add its
-number. It is behind `#[cfg(unix)]`, which the dialect takes as true. `%` is used rather than `is_multiple_of` (which
-exists too, `library/core/src/num/unsigned/dividing.rt:143`). `Debug for str` (`{:?}`),
+number. It is behind `#[cfg(unix)]`, which the dialect takes as true. `%` is used
+rather than `is_multiple_of` (which exists too, `library/core/src/num/unsigned/dividing.rt:143`). `Debug for str` (`{:?}`),
 once listed here as not found, exists as `impl Debug for &str`
 (`library/std/src/fmt.rt:330`; corrected 2026-12-19).
 
