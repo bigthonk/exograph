@@ -67,6 +67,21 @@ describe('the app shell', () => {
     expect(await screen.findByText('The server could not be reached')).toBeInTheDocument();
   });
 
+  it('brings the tab of the current view into sight on a narrow screen', async () => {
+    const shown: Array<string | null> = [];
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+    ) {
+      shown.push(this.textContent);
+    });
+    const user = userEvent.setup();
+    renderApp(fakeClient({ status: STATUS }));
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('gt');
+    expect(shown.at(-1)).toBe('Status');
+    scroll.mockRestore();
+  });
+
   it('switches theme from the sidebar and remembers it', async () => {
     const user = userEvent.setup();
     renderApp(fakeClient());
@@ -264,6 +279,90 @@ describe('the keyboard', () => {
     await user.keyboard('{Control>}k{/Control}');
     expect(screen.getByRole('dialog', { name: 'Command palette' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Keyboard map' })).not.toBeInTheDocument();
+  });
+});
+
+describe('what is selected', () => {
+  const NOTE = '?vault=eng&note=ops%2Fdeploy.md&line=k7&as_of=2026-11-02';
+
+  /** Where the sidebar's link to a view leads. */
+  function sidebarHref(name: string) {
+    const [nav] = screen.getAllByRole('navigation', { name: 'Views' });
+    if (!nav) throw new Error('no navigation');
+    return within(nav).getByRole('link', { name }).getAttribute('href');
+  }
+
+  it('goes along from the Atlas to the Inspector and back, by link and by key', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient(), `/atlas${NOTE}`);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    expect(sidebarHref('Inspector')).toBe(`/inspect${NOTE}`);
+    // Every tab of the narrow bar leads where the sidebar does.
+    const [side, tabs] = screen.getAllByRole('navigation', { name: 'Views' }).map((nav) =>
+      within(nav)
+        .getAllByRole('link')
+        .map((a) => a.getAttribute('href')),
+    );
+    expect(tabs).toEqual(side);
+
+    await user.keyboard('gi');
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(router.state.location.search).toBe(NOTE);
+    await user.keyboard('ga');
+    expect(router.state.location.pathname + router.state.location.search).toBe(`/atlas${NOTE}`);
+  });
+
+  it('is there again after a view that has none, and from the palette', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient({ status: STATUS }), `/inspect${NOTE}`);
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    await user.keyboard('gt');
+    await screen.findByRole('heading', { name: 'Status', level: 1 });
+    // Status has no selection of its own to put in its address.
+    expect(router.state.location.search).toBe('');
+    expect(sidebarHref('Search')).toBe('/search');
+    await user.keyboard('{Control>}k{/Control}atlas{Enter}');
+    expect(router.state.location.pathname + router.state.location.search).toBe(`/atlas${NOTE}`);
+  });
+
+  it('is let go by a link to the view it is shown on', async () => {
+    const user = userEvent.setup();
+    const router = renderApp(fakeClient(), `/atlas${NOTE}`);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await user.keyboard('ga');
+    expect(router.state.location.pathname + router.state.location.search).toBe('/atlas');
+    expect(sidebarHref('Inspector')).toBe('/inspect');
+  });
+
+  it.each([
+    ['reads code', 'anchor=code%3A%2F%2Fpayments'],
+    ['reads code cited by a note', 'anchor=code%3A%2F%2Fpayments&note=b.md'],
+    ['writes a new note', 'compose=new'],
+    ['is given an empty note', 'note=&compose=new'],
+    ['has nothing to show yet', ''],
+  ])('waits behind the Inspector while it %s', async (_, params) => {
+    const router = renderApp(fakeClient(), `/atlas${NOTE}`);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    await act(() =>
+      router.navigate(`/inspect?${[params, 'as_of=2026-11-02'].filter(Boolean).join('&')}`),
+    );
+    await screen.findByRole('heading', { name: 'Inspector', level: 1 });
+    expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE}`);
+    // At Now, only the day is gone.
+    await act(() => router.navigate(params ? `/inspect?${params}` : '/inspect'));
+    expect(sidebarHref('Atlas')).toBe(`/atlas${NOTE.replace('&as_of=2026-11-02', '')}`);
+  });
+
+  it.each(['/ATLAS/', '/%61tlas'])('is read from %s, which the router opens too', async (path) => {
+    renderApp(fakeClient(), `${path}${NOTE}`);
+    await screen.findByRole('heading', { name: 'Atlas', level: 1 });
+    expect(sidebarHref('Inspector')).toBe(`/inspect${NOTE}`);
+  });
+
+  it('is not taken from a page below a view, such as the synthetic fixture', async () => {
+    renderApp(fakeClient(), `/atlas/fixture/map${NOTE}`);
+    await screen.findAllByRole('navigation', { name: 'Views' });
+    expect(sidebarHref('Inspector')).toBe('/inspect');
   });
 });
 

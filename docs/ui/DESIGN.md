@@ -81,6 +81,21 @@ server resolved it to.
 Inspector URLs always carry `vault` when the note's vault is known, because
 the same path in two vaults is two notes.
 
+**The selection goes along.** `vault`, `note`, `decision`, `line`, `source` and
+`as_of` are the selection. They mean the same in every view that shows it, today
+the Atlas and the Inspector. (`decision` and `source` come from the selection
+contract, `design/second-mind/SELECTION.md`; no view writes them yet, and the
+frame only passes them on.)
+
+- The sidebar, the tab bar, the `g` chords and the palette's Go to rows open
+  such a view on what is selected. The other parameters stay with their view.
+- The selection outlives a visit to a view that has none, such as Status, but
+  not the tab's sign-out or a reload there. It is kept in memory, never stored.
+- A link to the view already shown goes to its bare path, which clears its
+  address. On the Atlas that clears the selection too.
+- An Inspector address that names no note (its bare path, a code anchor, a new
+  note) leaves the selection as it was. Only the day follows the address.
+
 ## 3. Design tokens
 
 Components use the semantic names below. Raw hex values live only in the
@@ -406,7 +421,8 @@ width as a split of note and lineage.
 Measurements:
 
 - Sidebar width 240px from 768px viewport width up. Below that the sidebar
-  hides and a tab bar of the seven views sits under the top bar.
+  hides and a tab bar of the seven views sits under the top bar. The bar scrolls
+  sideways, and the current view's tab is brought into sight.
 - Top bar height 56px. Sidebar brand row 56px, aligned with it.
 - View padding 24px, 16px below 768px.
 - Right inspector drawer 400px, overlay below 1100px.
