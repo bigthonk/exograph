@@ -595,6 +595,9 @@ fn projection_drops_unknown_fields_even_inside_places_and_writes() {
     assert!(!event.to_string().contains("extra"));
     for bad in [
         row.body.replace("abcdef012345", "one"),
+        row.body
+            .replace("org", "team/private")
+            .replace(r#""abcdef012345""#, "7"),
         row.body.replace(r#""person:alice""#, r#""person:alice",7"#),
     ] {
         assert!(viewer.event(&store::Row { body: &bad, ..row }).is_none());
@@ -604,6 +607,11 @@ fn projection_drops_unknown_fields_even_inside_places_and_writes() {
 
 #[test]
 fn a_new_viewer_does_not_replay_previously_filtered_calls() {
+    check_filtered_tail(false);
+    check_filtered_tail(true);
+}
+
+fn check_filtered_tail(poll_before_transfer: bool) {
     let dir = root();
     fs::write(
         dir.join("exograph.toml"),
@@ -615,11 +623,16 @@ fn a_new_viewer_does_not_replay_previously_filtered_calls() {
     call(&dir, "agent:bot", "http", "map", "{}", "{}");
     flush();
     assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("status"));
-    assert_eq!(stream.next(Duration::ZERO), Next::Idle);
+    // The trailing hidden row is already consumed, even for a slow viewer.
+    assert!(stream.pending.is_empty());
+    if poll_before_transfer {
+        assert_eq!(stream.next(Duration::ZERO), Next::Idle);
+    }
     let position = stream.cursor.clone();
     fs::write(dir.join("exograph.toml"), ORG).unwrap();
     call(&dir, "person:alice", "http", "read", "{}", "{}");
     flush();
+    stream.checked = Instant::now() - RECHECK;
     let mut unread = store::read(&dir, position.as_ref()).unwrap().unwrap();
     assert_eq!(unread.lines().count(), 1);
     assert_eq!(data(next(&mut stream))["tool"].as_str(), Some("read"));

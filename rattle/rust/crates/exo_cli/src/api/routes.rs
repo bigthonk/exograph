@@ -295,10 +295,15 @@ impl<S: ToolSource, L: Log> Inspector<S, L> {
                 match value {
                     Value::Object(args) => run(tools, name, Ok(&args), caller),
                     other if triage => run(tools, name, Err(triage_shape(name, &other)), caller),
-                    _ => Err(ToolError::invalid(
-                        "arguments",
-                        "tool arguments must be a JSON object",
-                    )),
+                    _ => run(
+                        tools,
+                        name,
+                        Err(ToolError::invalid(
+                            "arguments",
+                            "tool arguments must be a JSON object",
+                        )),
+                        caller,
+                    ),
                 }
             });
         match result {
@@ -354,7 +359,7 @@ fn run<T: crate::ToolSet>(
         protocol_version: None,
         request_id: &RequestId::Number(0),
     };
-    if TOOL_NAMES.contains(&name) {
+    if invalid.is_none() && TOOL_NAMES.contains(&name) {
         exo_mcp::session::run_tool(tools, name, args, Some(caller), &context)
     } else {
         tools.ui_route(name, args, caller, &context, invalid)

@@ -186,8 +186,10 @@ impl Viewer {
         if !touched.is_empty() {
             event.insert("touched", Value::Array(touched));
         }
-        if self.reads(&body["write"]["vault"]) {
-            let write = body["write"].as_object()?;
+        if let Some(stored) = m.get("write") {
+            let write = stored.as_object()?;
+            let vault = text(write, "vault")?;
+            let note = text(write, "note")?;
             let ids = write.get("line_ids")?.as_array()?;
             if !ids.iter().all(|item| {
                 item.as_str()
@@ -195,14 +197,16 @@ impl Viewer {
             }) {
                 return None;
             }
-            event.insert(
-                "write",
-                ObjectBuilder::new()
-                    .field("vault", text(write, "vault")?)
-                    .field("note", text(write, "note")?)
-                    .field("line_ids", Value::Array(ids.to_vec()))
-                    .build(),
-            );
+            if self.reads(&stored["vault"]) {
+                event.insert(
+                    "write",
+                    ObjectBuilder::new()
+                        .field("vault", vault)
+                        .field("note", note)
+                        .field("line_ids", Value::Array(ids.to_vec()))
+                        .build(),
+                );
+            }
         }
         if let Some(error) = body["error"].as_object() {
             let mut out = Map::new();

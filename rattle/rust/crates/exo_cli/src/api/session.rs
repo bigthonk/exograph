@@ -59,13 +59,21 @@ pub(crate) struct CallSlots {
 }
 
 impl CallSlots {
-    pub(crate) fn admit(&self, name: &str) -> Option<Permit<'_>> {
+    // MCP names are untrusted until after admission. An unknown name that
+    // happens to be an Inspector route is still an ordinary MCP read.
+    pub(crate) fn admit_tool(&self, name: &str) -> Permit<'_> {
+        if name == "note_append" {
+            self.writes.take()
+        } else {
+            self.reads.take()
+        }
+    }
+
+    pub(crate) fn admit_ui(&self, name: &str) -> Option<Permit<'_>> {
         match name {
             "graph" | "activity" | "review" => None,
-            "note_append" | "review/accept" | "review/correct" | "review/dismiss" => {
-                Some(self.writes.take())
-            }
-            _ => Some(self.reads.take()),
+            "review/accept" | "review/correct" | "review/dismiss" => Some(self.writes.take()),
+            _ => Some(self.admit_tool(name)),
         }
     }
 }
@@ -368,13 +376,16 @@ mod tests {
             "review/dismiss",
         ]
         .iter()
-        .map(|name| calls.admit(name).unwrap())
+        .map(|name| calls.admit_ui(name).unwrap())
         .collect();
         assert_eq!(*lock(&calls.writes.used), calls.writes.limit);
-        let _read = calls.admit("review/draft").unwrap();
-        let _status = calls.admit("status").unwrap();
-        assert!(calls.admit("graph").is_none());
+        let _read = calls.admit_ui("review/draft").unwrap();
+        let _status = calls.admit_ui("status").unwrap();
+        assert!(calls.admit_ui("graph").is_none());
         assert_eq!(*lock(&calls.reads.used), 2);
+        let _unknown = calls.admit_tool("graph");
+        let _unknown_write = calls.admit_tool("review/accept");
+        assert_eq!(*lock(&calls.reads.used), 4);
         drop(permits);
         assert_eq!(*lock(&calls.writes.used), 0);
     }

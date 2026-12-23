@@ -260,9 +260,9 @@ impl<S: ToolSet> SessionTools<S> {
     pub(crate) fn ui_route(
         &mut self, name: &str, args: &Map, caller: &Caller, context: &CallContext<'_>, invalid: Option<ToolError>,
     ) -> ToolResult {
-        let started = std::time::Instant::now();
         let slots = self.slots.clone();
-        let _permit = slots.as_ref().and_then(|s| s.admit(name));
+        let _permit = slots.as_ref().and_then(|s| s.admit_ui(name));
+        let started = std::time::Instant::now();
         let outcome = match invalid {
             Some(error) => Err(error),
             None => self.run(name, args, Some(caller), context),
@@ -270,6 +270,12 @@ impl<S: ToolSet> SessionTools<S> {
         let tool = match name {
             "review/draft" => "read",
             "review/accept" | "review/correct" | "review/dismiss" => "note_append",
+            // Ordinary tools arrive here only for a non-object JSON body.
+            // They still use a permit and record the failed call.
+            _ if exo_mcp::TOOL_NAMES.contains(&name) => {
+                self.completed(name, Some(caller), context, &outcome, started.elapsed());
+                return outcome;
+            }
             _ => return outcome,
         };
         // The review operation records only the underlying note location, even
@@ -310,7 +316,7 @@ impl<S: ToolSet> SessionTools<S> {
 impl<S: ToolSet> Tools for SessionTools<S> {
     fn dispatch(&mut self, name: &str, args: &Map, caller: Option<&Caller>, context: &CallContext<'_>) -> ToolResult {
         let slots = self.slots.clone();
-        let _permit = slots.as_ref().and_then(|s| s.admit(name));
+        let _permit = slots.as_ref().map(|s| s.admit_tool(name));
         exo_mcp::session::run_admitted(self, name, args, caller, context)
     }
 

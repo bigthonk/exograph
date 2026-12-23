@@ -137,11 +137,9 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 const RECHECK: Duration = Duration::from_secs(1);
 const POLL: Duration = Duration::from_millis(35);
 
-/// Queue the raw rows until delivery. An access change can therefore narrow
-/// even a batch a slow browser has already started receiving.
-enum Pending {
-    Marker(&'static str, String),
-    Call(String),
+fn marker(name: &str, id: String) -> Event {
+    let data = ObjectBuilder::new().field("cursor", &id).build();
+    frame(name, Some(id), data)
 }
 
 enum Start {
@@ -164,7 +162,9 @@ pub struct Stream {
     // Resume at the last delivered item (or the original position) if reach changes.
     delivered: Option<Cursor>,
     snapshot: Option<store::Replay>,
-    pending: VecDeque<Pending>,
+    // Project a complete batch for the current viewer. A reach change
+    // invalidates only the visible events still waiting for delivery.
+    pending: VecDeque<Event>,
 }
 
 pub fn subscribe(
@@ -262,7 +262,7 @@ impl Stream {
                 (c.seq.min(head.seq), true)
             }
             Some(_) => {
-                self.pending.push_back(Pending::Marker("reset", head.id(0)));
+                self.pending.push_back(marker("reset", head.id(0)));
                 (0, false)
             }
             None => (0, false),
@@ -280,13 +280,15 @@ impl Stream {
                 continue;
             }
             if resume && row.seq > last.saturating_add(1) {
-                self.pending
-                    .push_back(Pending::Marker("gap", head.id(row.seq - 1)));
+                self.pending.push_back(marker("gap", head.id(row.seq - 1)));
             }
             resume = true;
             last = row.seq;
             bytes = bytes.saturating_add(row.line.len());
-            self.pending.push_back(Pending::Call(row.line.to_string()));
+            if let Some(data) = self.viewer.event(&row) {
+                self.pending
+                    .push_back(frame("call", Some(head.id(row.seq)), data));
+            }
             count += 1;
             if count == 256 || bytes >= 1024 * 1024 {
                 break;
@@ -295,8 +297,7 @@ impl Stream {
         self.snapshot = file.remaining(visited);
         if count == 0 && head.seq > last {
             if resume {
-                self.pending
-                    .push_back(Pending::Marker("gap", head.id(head.seq)));
+                self.pending.push_back(marker("gap", head.id(head.seq)));
             }
             last = head.seq;
         }
@@ -305,20 +306,6 @@ impl Stream {
             seq: last,
         });
         Ok(())
-    }
-
-    fn frame(&self, pending: Pending) -> Option<Event> {
-        match pending {
-            Pending::Marker(name, id) => {
-                let data = ObjectBuilder::new().field("cursor", &id).build();
-                Some(frame(name, Some(id), data))
-            }
-            Pending::Call(line) => {
-                let row = store::Row::parse(&line)?;
-                let data = self.viewer.event(&row)?;
-                Some(frame("call", Some(self.cursor.as_ref()?.id(row.seq)), data))
-            }
-        }
     }
 
     fn poll(&mut self, wait: Duration) -> Result<Next, ToolError> {
@@ -344,11 +331,12 @@ impl Stream {
                 self.recheck()?;
                 continue;
             }
-            if let Some(item) = self.pending.pop_front() {
-                if let Some(event) = self.frame(item) {
-                    self.delivered = event.id.as_deref().and_then(Cursor::parse);
-                    return Ok(Next::Event(event));
-                }
+            if let Some(event) = self.pending.pop_front() {
+                self.delivered = event.id.as_deref().and_then(Cursor::parse);
+                return Ok(Next::Event(event));
+            }
+            // A fully hidden batch can still have newer calls to replay.
+            if self.snapshot.is_some() && start.elapsed() < wait {
                 continue;
             }
             let left = wait.saturating_sub(start.elapsed());
