@@ -17,10 +17,11 @@ sharer adds: where it was decided. Its author is the sharer. Nothing else of the
 note is read into the request: not the stamp, the provenance tag, the sources, the
 unsourced marker, the other lines, the title or the path.
 
-It is deliberately narrower than the server, so that what it lets through is written as
-shown. It blocks what it cannot be sure of: a link that is not the exact path of a team
-note, a code anchor, a date in brackets, a note with a fenced code block, a destination
-that does not exist yet. README.md lists these limits.
+It is deliberately narrower than the server. It blocks what it cannot be sure of: a link
+that is not the exact path of a team note, a code anchor, a date in brackets, a note
+with a fenced code block, a destination that does not exist yet, a character that is
+hard to see. The server stays the judge: it can still refuse a previewed request, and
+then nothing is written. PROPOSAL.md lists the limits.
 
 Python 3.11 or later, standard library only, with the evaluation's reach model
 (eval/compare/reach.py) and author id (eval/session.py).
@@ -47,21 +48,24 @@ FIXTURE = HERE / "fixture"
 MAX_TEXT_CHARS = 2000
 MAX_WHERE_CHARS = 500
 MAX_NOTE_BYTES = 8 * 1024 * 1024
+MAX_LINE_BYTES = 64 * 1024
 MAX_PATH_BYTES = 1024
+MAX_SOURCES = 20
 DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
 # Unicode White_Space, which is what the server trims.
 SPACE = (" \t\n\x0b\x0c\r\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
          "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
 
 # The line `note_append` writes (contract 4.2): category, @effective, text, provenance,
-# stamp, sources or the unsourced marker, observation date. Only a line of this form is
-# taken apart. Of any other line nothing is carried.
+# stamp, sources or the unsourced marker, observation date. `taken_apart` reads a line
+# with it, and checks what a pattern cannot.
+CATEGORY = r"[a-z][a-z0-9_-]*"
 CANONICAL = re.compile(
-    r"- \[(?P<category>[^\]]+)\] "
-    rf"(?:@effective(?::(?P<at>{DATE})|\[(?P<from>{DATE}),(?P<to>{DATE})?\)) )?"
+    rf"- \[(?P<category>{CATEGORY})\] "
+    rf"(?:@effective(?::(?P<at>{DATE})|\[(?P<from>{DATE}),(?P<to>{DATE})\)) )?"
     r"(?P<text>.+?)"
     r" #(?P<provenance>stated|inferred|hunch)"
-    rf" \(by:(?P<by>[a-z0-9][A-Za-z0-9-]*(?:@[0-9a-f]{{8}})? {DATE})\)"
+    rf" \(by:(?P<by>[a-z0-9][A-Za-z0-9-]*@[0-9a-f]{{8}} {DATE})\)"
     rf"(?P<sources>(?: src:\[\[[^\[\]]+\]\](?: @m[0-9]+| @{DATE}| p\.[0-9]+)?)*)"
     r"(?: \(unsourced - owner fiat, (?P<where>[^)]*)\))?"
     rf" \((?P<date>{DATE})\)"
@@ -76,6 +80,7 @@ SERVER_TOKENS = [
     (re.compile(r"src:"), "a src: citation"),
     (re.compile(r"@effective"), "an @effective qualifier"),
     (re.compile(r"\(unsourced"), "an unsourced marker"),
+    # The next two are words the server may write, and the preview does not carry.
     (re.compile(rf"\({DATE}\)"), "a date in brackets"),
     (re.compile(r"code://"), "a code anchor, which is evidence (PROPOSAL.md, decision 9)"),
 ]
@@ -84,26 +89,38 @@ SOURCE_NOTE = ("a note under sources/ is an immutable source: only an observatio
                "a derived note is shared this way")
 UNREADABLE = ("this prototype does not read that note as the server would (a fenced code "
               "block, or bytes that are not UTF-8)")
+SCHEMA = "this prototype reads a root whose exograph.toml says schema = 2"
 
 RECALL = [
-    "The line stays in the team note. Exograph never edits or removes a line (contract 4).",
-    "The team vault's write log keeps the line, and so does its git history once the "
-    "vault is committed (contract 5.2, 7.7).",
+    "The line stays in the note. Exograph never edits or removes a line (contract 4).",
+    "The vault's write log keeps the line, and so does its git history once the vault "
+    "is committed (contract 5.2, 7.7).",
     "Everyone who reads the vault may already have it in an answer, a transcript, a note "
     "of their own, a clone or a backup.",
     "You can replace it with a new line that supersedes it. Readers then see both.",
 ]
-AFTER = [
-    "A correction in your private note does not reach the team line. Correct the team "
-    "line with a second share that supersedes it.",
-    "If a reader leaves the team, new sessions of theirs no longer find the line. What "
-    "they were served before stays with them.",
-    "If you leave, the line stays, with you as its author. New sessions of yours are "
-    "refused. Any member of the team can supersede the line. Nobody reaches your private "
-    "note.",
-    "A local server that was already running, a reader's or yours, goes on reading and "
-    "writing until it is closed.",
-]
+
+
+def afterwards(vault):
+    """What happens after a share into a team's vault, or into the organisation's."""
+    if vault == "org":
+        leaving = ("Everyone in the organisation reads this vault. Someone who leaves a "
+                   "team still reads the line. Someone who leaves the organisation no "
+                   "longer finds it in new sessions.")
+        members = "Anyone in the organisation"
+    else:
+        leaving = "If a reader leaves the team, new sessions of theirs no longer find the line."
+        members = "Any member of the team"
+    return [
+        "A correction in your private note does not reach the shared line. Correct the "
+        "shared line with a second share that supersedes it.",
+        leaving + " What they were served before stays with them.",
+        "If you leave the organisation, the line stays, with you as its author. New "
+        f"sessions of yours are refused. {members} can supersede the line. Nobody reaches "
+        "your private note.",
+        "A local server that was already running, a reader's or yours, goes on reading and "
+        "writing until it is closed.",
+    ]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -136,6 +153,10 @@ class Preview:
     destination: dict | None = None
     readers: dict | None = None
     links: list = dataclasses.field(default_factory=list)
+    # What the sharer is told with it.
+    assumptions: list = dataclasses.field(default_factory=list)
+    cannot_be_recalled: list = dataclasses.field(default_factory=list)
+    afterwards: list = dataclasses.field(default_factory=list)
 
     @property
     def ok(self):
@@ -143,8 +164,11 @@ class Preview:
 
 
 def organisation(root):
+    """People and agents of a root, as its config names them. The config is taken to be
+    one the server starts on: of its rules only the schema is checked here."""
     config = tomllib.loads((Path(root) / "exograph.toml").read_text(encoding="utf-8"))
-    return {"people": config.get("people", {}), "agents": config.get("agents", {})}
+    return {"people": config.get("people", {}), "agents": config.get("agents", {}),
+            "schema": config.get("schema")}
 
 
 def line_id(line):
@@ -159,31 +183,59 @@ def checksum(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
+def listed(directory, name):
+    """The entry of a directory with exactly this name, or None. The name is looked for
+    in the listing and never opened as given, so that on a file system that folds names
+    `aLice` is not taken for `alice` (contract 7.2, row 90)."""
+    try:
+        with os.scandir(directory) as entries:
+            return next((entry for entry in entries if entry.name == name), None)
+    except OSError:
+        return None
+
+
+def directory_of(root, *names):
+    """The directory `names` lead to from the root, or None: each a real directory of
+    exactly that name, none a symbolic link."""
+    directory = Path(root)
+    for name in names:
+        entry = listed(directory, name)
+        if entry is None or entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+            return None
+        directory = Path(entry.path)
+    return directory
+
+
+def read_file(entry):
+    with os.fdopen(os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as file:
+        return file.read()
+
+
 def notes_of(root, vault):
     """{path: bytes} of a vault's notes, walked as the server walks it (`walk_from` in
     src/vault/index.rs): no symbolic link is followed, here or on the way down from the
     root, and directories whose name starts with a dot are left out. Notes over 8 MiB,
-    which the server does not index, are left out too."""
-    directory = Path(root)
-    for part in ("vaults", *vault.split("/")):
-        directory = directory / part
-        if directory.is_symlink() or not directory.is_dir():
-            return {}
-    found, pending = {}, [(directory, "")]
+    which the server does not index, are left out too, and so is what cannot be read."""
+    start = directory_of(root, "vaults", *vault.split("/"))
+    found, pending = {}, [] if start is None else [(start, "")]
     while pending:
         directory, prefix = pending.pop()
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                if entry.is_symlink():
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    if not entry.name.startswith("."):
-                        pending.append((Path(entry.path), prefix + entry.name + "/"))
-                elif (entry.is_file(follow_symlinks=False) and entry.name.endswith(".md")
-                      and entry.stat(follow_symlinks=False).st_size <= MAX_NOTE_BYTES):
-                    with os.fdopen(os.open(entry.path, os.O_RDONLY | os.O_NOFOLLOW),
-                                   "rb") as file:
-                        found[prefix + entry.name] = file.read()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if not entry.name.startswith("."):
+                            pending.append((Path(entry.path), prefix + entry.name + "/"))
+                    elif (entry.is_file(follow_symlinks=False) and entry.name.endswith(".md")
+                          and entry.stat(follow_symlinks=False).st_size <= MAX_NOTE_BYTES):
+                        try:
+                            found[prefix + entry.name] = read_file(entry)
+                        except OSError:
+                            pass
+        except OSError:
+            pass
     return found
 
 
@@ -223,12 +275,52 @@ def observations(data):
             if category_of(line)]
 
 
-def unsafe(char):
-    """A character the server refuses in a line: controls, line separators, text-direction
-    marks and the invisible U+200B, U+2060 and U+FEFF."""
-    return (unicodedata.category(char) == "Cc"
-            or char in "\u2028\u2029\u200e\u200f\u200b\u2060\ufeff"
-            or "\u202a" <= char <= "\u202e" or "\u2066" <= char <= "\u2069")
+def hard_to_see(char):
+    """A character a person reading the preview may not see, or may take for a space.
+    Everything the server refuses in a line (`unsafe_in_a_line`: controls, line
+    separators, text-direction marks, U+200B, U+2060, U+FEFF) and more, which the server
+    writes: every other format character, such as the joiners and the tag characters,
+    spaces other than U+0020, variation selectors, blank letters, and code points that
+    are unassigned or for private use. No such list is complete, so `render` also spells
+    out every character outside ASCII."""
+    code = ord(char)
+    return (unicodedata.category(char) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
+            or (unicodedata.category(char) == "Zs" and char != " ")
+            or 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
+            or 0x180B <= code <= 0x180F
+            or code in (0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0))
+
+
+def unseen(what, value):
+    codes = sorted({f"U+{ord(char):04X}" for char in value if hard_to_see(char)})
+    return [f"{what} hold a line break, a control character or a character that is hard "
+            f"to see ({', '.join(codes)})"] if codes else []
+
+
+def taken_apart(line):
+    """The parts of a line in the form `note_append` writes, or None for any other
+    line, of which nothing is carried. The form is the writer's, whole: a category it
+    writes, a stamp with an author id and a real day, real dates, a validity that ends
+    after it starts, and either sources or the unsourced marker, not both and not
+    neither."""
+    match = CANONICAL.fullmatch(line)
+    if not match:
+        return None
+    parts = match.groupdict()
+    stamp_day = parts["by"].rsplit(" ", 1)[1]
+    dates = [parts[key] for key in ("at", "from", "to", "date") if parts[key]]
+    sources = re.findall(r" src:\[\[", parts["sources"])
+    where = parts["where"]
+    sound = (parts["category"] not in ("x", "superseded")
+             and len(stamp_day) == 10 and first_day(stamp_day) is not None
+             and all(first_day(date) is not None for date in dates)
+             and (not parts["to"] or first_day(parts["to"]) > first_day(parts["from"]))
+             and (0 < len(sources) <= MAX_SOURCES) != (where is not None)
+             and (where is None or (where == where.strip(SPACE) and not check_where(where)))
+             and parts["text"] == parts["text"].strip(SPACE)
+             # The writer refuses words that hold a token of its own.
+             and not any(token.search(parts["text"]) for token, _ in SERVER_TOKENS[:5]))
+    return parts if sound else None
 
 
 def first_day(value):
@@ -278,13 +370,57 @@ def readers_of(org, vault):
             "acting": {a: firsts for a, firsts in acting.items() if firsts}}
 
 
+def one_line(value):
+    """What the server keeps of a client's name (`one_line` in src/vault/authors.rs):
+    controls become spaces, runs of whitespace collapse, and nothing is None."""
+    cleaned = "".join(" " if unicodedata.category(char) == "Cc" else char for char in value)
+    return " ".join(cleaned.split()) or None
+
+
 def author_of(sharer, client):
     """The author record of a person writing directly over stdio (contract 7.5)."""
     record = {"actor": "person:" + sharer, "chain": ["person:" + sharer], "owners": {},
               "identity_trust": "local", "kind": "human", "origin": "record"}
+    client = one_line(client or "")
     if client:
         record.update(harness=client, harness_trust="client-reported")
     return dict(record, id=author_id(record))
+
+
+def record_of(author):
+    """The record file the server writes for this author, up to its `created` day."""
+    lines = ["---", "type: author", f"id: {author['id']}", f"kind: {author['kind']}",
+             f"actor: {author['actor']}", f"chain: {' > '.join(author['chain'])}",
+             f"identity_trust: {author['identity_trust']}"]
+    if "harness" in author:
+        lines += [f"harness: {author['harness']}", f"harness_trust: {author['harness_trust']}"]
+    return "\n".join(lines) + "\n"
+
+
+def check_record(root, vault, author):
+    """An author record of this id that the vault already holds must be this author's,
+    byte for byte. Any other is one the server would refuse, or answer with another id."""
+    refusal = [f"{vault} already holds an author record {author['id']} that is not exactly "
+               "the one this share would be written under: the server would refuse the "
+               "write, or give the line another author id"]
+    held = directory_of(root, "vaults", *vault.split("/"))
+    for name in (".exograph", "authors"):
+        if held is None or listed(held, name) is None:
+            return []  # No vault, or no record yet.
+        held = directory_of(held, name)
+        if held is None:
+            return refusal  # A link, or a file, where the server keeps a directory.
+    entry = listed(held, author["id"] + ".md")
+    if entry is None:
+        return []
+    try:
+        mine = (not entry.is_symlink() and entry.is_file(follow_symlinks=False)
+                and re.fullmatch(re.escape(record_of(author).encode())
+                                 + rb"created: [0-9]{4}-[0-9]{2}-[0-9]{2}\n---\n",
+                                 read_file(entry)) is not None)
+    except OSError:
+        mine = False
+    return [] if mine else refusal
 
 
 def tokens_in(what, value):
@@ -295,23 +431,19 @@ def tokens_in(what, value):
 def check_text(text):
     if not text:
         return ["the words to share are empty"]
-    if any(unsafe(char) for char in text):
-        return ["the words hold a line break, a control character or an invisible or "
-                "text-direction character"]
     if len(text) > MAX_TEXT_CHARS:
         return [f"the words are longer than {MAX_TEXT_CHARS} characters"]
-    return tokens_in("the words", text)
+    return unseen("the words", text) or tokens_in("the words", text)
 
 
 def check_where(where):
     if where is None:
         return ["say where this was decided (--where): the team line carries your own "
                 "words for it, and nothing of the private line's evidence"]
-    if (not where or len(where) > MAX_WHERE_CHARS
-            or any(unsafe(char) or char in "()[]" for char in where)):
+    if not where or len(where) > MAX_WHERE_CHARS or any(char in "()[]" for char in where):
         return [f"--where is one line of at most {MAX_WHERE_CHARS} characters, without "
                 "brackets"]
-    return tokens_in("the words of --where", where)
+    return unseen("the words of --where", where) or tokens_in("the words of --where", where)
 
 
 def plain_path(note):
@@ -347,6 +479,8 @@ def preview(root, draft):
     """The preview of one share. Reads files under `root` and changes none."""
     org = organisation(root)
     sharer = draft.sharer
+    if org["schema"] != 2:
+        return Preview([SCHEMA])
     if sharer not in org["people"]:
         return Preview([f"{sharer!r} is not a person of this organisation: a share is "
                         "confirmed by a person, acting directly"])
@@ -368,8 +502,7 @@ def preview(root, draft):
     number, line = chosen[0]
     result.selected = {"vault": mine, "note": draft.note, "line": number,
                        "line_id": draft.line, "text": line.strip(SPACE)}
-    match = CANONICAL.fullmatch(line.strip(SPACE))
-    parts = match.groupdict() if match else None
+    parts = taken_apart(line.strip(SPACE))
     result.stays_private = left_behind(parts, draft.note, len(lines) - len(chosen))
 
     # The destination: a note that exists in a vault the sharer writes, other than the
@@ -389,6 +522,10 @@ def preview(root, draft):
     elif draft.to_note not in team_notes:
         result.blocks.append(f"{draft.to_note} is not a note of {vault}: this prototype "
                              "shares into a note the team already has")
+    elif observations(team_notes[draft.to_note]) is None:
+        # The server writes the line where the note's own lines are, and refuses when
+        # that is inside a fence.
+        result.blocks.append(f"{draft.to_note}: {UNREADABLE}")
     else:
         result.destination = {"vault": vault, "note": draft.to_note}
 
@@ -407,7 +544,7 @@ def preview(root, draft):
             result.blocks.append(
                 f"{link['link']} is not the path of a note, or a line, that {vault} holds: "
                 "say it in plain words, leave it out, or link by the note's path")
-    if not re.fullmatch(r"[a-z][a-z0-9_-]*", category) or category == "x":
+    if not re.fullmatch(CATEGORY, category) or category == "x":
         result.blocks.append(f"category {category!r} is not one the server writes")
     category = "supersedes" if category == "superseded" else category
     where = draft.where.strip(SPACE) if draft.where is not None else None
@@ -419,13 +556,9 @@ def preview(root, draft):
             carried["effective_to"] = parts["to"]
     if first_day(draft.today) is None or len(draft.today) != 10:
         result.blocks.append(f"today {draft.today!r} is not a day")
-    days = {field: first_day(value) for field, value in carried.items()}
-    for field, value in carried.items():
-        if days[field] is None:
-            result.blocks.append(f"the selected line's {field} {value!r} is not a date")
-    if (days.get("effective_to") and days.get("effective_from")
-            and days["effective_to"] <= days["effective_from"]):
-        result.blocks.append("the selected line's validity ends before it starts")
+    author = author_of(sharer, draft.client)
+    result.blocks += unseen("the client's name", author.get("harness", ""))
+    result.blocks += check_record(root, vault, author)
     if result.blocks:
         return result
 
@@ -435,7 +568,6 @@ def preview(root, draft):
     request = {"vault": vault, "note": draft.to_note,
                "expected_checksum": checksum(team_notes[draft.to_note]),
                "observations": [observation]}
-    author = author_of(sharer, draft.client)
     effective = ""
     if "effective_to" in carried:
         effective = f"@effective[{carried['effective_from']},{carried['effective_to']}) "
@@ -444,8 +576,25 @@ def preview(root, draft):
     written = (f"- [{category}] {effective}{text} #stated (by:{sharer}@{author['id']} "
                f"{draft.today}) (unsourced - owner fiat, {where}) "
                f"({carried.get('date', draft.today)})")
+    size = len(written.encode())
+    if size > MAX_LINE_BYTES:
+        result.blocks.append(f"the line would be {size} bytes long: a line is at most "
+                             f"{MAX_LINE_BYTES}")
+    elif len(team_notes[draft.to_note]) + size + 64 > MAX_NOTE_BYTES:
+        # The line, its line end and a heading the server may add (insert_block).
+        result.blocks.append(f"{draft.to_note} would grow past {MAX_NOTE_BYTES} bytes")
+    if result.blocks:
+        return result
     result.request, result.line, result.line_id, result.author = (
         request, written, line_id(written), author)
+    client = author.get("harness", "a client that reports no name")
+    result.assumptions = [
+        "The server sets both ids and the day. They are as shown only if "
+        f"{client} sends the request on {draft.today}, over stdio.",
+        "The server is the judge. It can still refuse this request, and then nothing is "
+        "written."]
+    result.cannot_be_recalled = RECALL
+    result.afterwards = afterwards(vault)
     return result
 
 
@@ -462,7 +611,7 @@ def team_view(result):
         f"line id {result.line_id}, author id {author['id']}"])
 
 
-def render(result, today=None):
+def render(result):
     """The preview as the sharer reads it."""
     out = ["SHARE PREVIEW. Nothing has been written.", ""]
     if result.selected:
@@ -484,19 +633,20 @@ def render(result, today=None):
     for link in result.links:
         out.append(f"  {link['link']} opens {result.request['vault']} · {link['opens']}"
                    " for them, whatever it opens in your own notes")
-    out += ["  The server sets both ids and the day. They are as shown only if that "
-            "client sends",
-            f"  the request on {today or 'the day given'}, over stdio, and no other "
-            "record of the vault holds the author id.",
-            "", "Who can read it once written",
+    if not result.line.isascii():
+        out.append("  with every character outside ASCII spelled out:")
+        out.append("  " + result.line.encode("ascii", "backslashreplace").decode())
+    out += ["  " + line for line in result.assumptions]
+    out += ["", "Who can read it once written",
             "  people                 " + ", ".join(readers["people"]),
             "  agents, as themselves  " + (", ".join(readers["agents"]) or "none"),
             "  agents, for another    " + (", ".join(acting) or "none"),
             "  and whoever is given access to this vault later.",
             "", "Stays in your private notes (not sent)"]
     out += ["  - " + item for item in result.stays_private]
-    out += ["", "Cannot be recalled once written"] + ["  - " + item for item in RECALL]
-    out += ["", "Afterwards"] + ["  - " + item for item in AFTER]
+    out += ["", "Cannot be recalled once written"]
+    out += ["  - " + item for item in result.cannot_be_recalled]
+    out += ["", "Afterwards"] + ["  - " + item for item in result.afterwards]
     out += ["", "To share, a person sends exactly this as note_append, in a new session:",
             json.dumps(result.request, indent=2, ensure_ascii=False)]
     return "\n".join(out)
@@ -522,8 +672,8 @@ def main():
         data = (notes_of(args.root, "person/" + args.sharer).get(args.note)
                 if args.sharer in org["people"] else None)
         lines = observations(data) if data is not None else None
-        if lines is None:
-            print(NOT_FOUND if data is None else UNREADABLE)
+        if lines is None or org["schema"] != 2:
+            print(SCHEMA if org["schema"] != 2 else NOT_FOUND if data is None else UNREADABLE)
             return 2
         for number, line in lines:
             print(f"{line_id(line)}  line {number}: {line.strip(SPACE)}")
@@ -535,7 +685,7 @@ def main():
         to_note=args.to_note, today=args.today, where=args.where, text=args.text,
         category=args.category, client=args.client))
     print(json.dumps({"ok": result.ok, **dataclasses.asdict(result)}, indent=2,
-                     ensure_ascii=False) if args.json else render(result, args.today))
+                     ensure_ascii=False) if args.json else render(result))
     return 0 if result.ok else 2
 
 

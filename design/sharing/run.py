@@ -152,6 +152,14 @@ def files(directory):
             if file.is_file() and ".git" not in file.relative_to(directory).parts}
 
 
+def tree(root):
+    """Every file, directory and link under a root, git's own included: the checksum of
+    a file, and the kind of anything else."""
+    return {path.relative_to(root).as_posix(): (
+        "link" if path.is_symlink() else checksum(path.read_bytes()) if path.is_file() else "dir")
+        for path in sorted(Path(root).rglob("*"))}
+
+
 def under(tree, vault):
     return {path: value for path, value in tree.items() if path.startswith(vault + "/")}
 
@@ -175,25 +183,38 @@ def check_no_private_words(root):
                     raise AssertionError(f"{file.relative_to(root)} holds {word!r}")
 
 
-def find(server, query):
-    """Every notes hit of a literal search, as (vault, note, line id, actor, kind). A hit
-    on a line that is no observation has no line id and no author. The search covers
+def search(server, query):
+    """The whole answer of a literal search of the notes. It is complete, and covers
     exactly the vaults the caller reads."""
     page = call(server, "search", {"query": query, "scope": ["notes"], "mode": "literal",
                                    "limit": 50})
     if any(page.get(key) for key in ("more", "partial", "unindexed", "skipped", "cut")):
         raise AssertionError(f"incomplete search for {query!r}: {page}")
     check(f"vaults searched for {query!r}", page["vaults"], server.reads)
+    for hit in page["hits"]:
+        check(f"a hit for {query!r} is in reach", hit["loc"]["vault"] in server.reads, True)
+    return page
+
+
+def hits(page):
+    """The hits of a search, as (vault, note, line id, actor, kind). A hit on a line that
+    is no observation has no line id and no author."""
     return sorted((hit["loc"]["vault"], hit["loc"]["note"], hit["loc"].get("line_id", ""),
                    hit.get("by", {}).get("actor", ""), hit.get("by", {}).get("kind", ""))
                   for hit in page["hits"])
 
 
+def find(server, query):
+    return hits(search(server, query))
+
+
 def check_hidden(server, vault, note):
-    """A note out of reach answers as a vault that never existed (7.3)."""
-    got = error(server, "read", {"vault": vault, "note": note}, "not_found")
+    """A note out of reach answers as a vault that never existed (7.3). The answer."""
+    args = {"vault": vault, "note": note}
+    got = error(server, "read", args, "not_found")
     absent = error(server, "read", {"vault": "team/nowhere", "note": note}, "not_found")
     check(f"{vault} hidden", got, absent.replace("team/nowhere", vault))
+    return {"hidden": server.call("read", args)[1]}
 
 
 def read_team(server):
@@ -202,27 +223,42 @@ def read_team(server):
 
 def view(binary, root, chain):
     """Everything one caller is answered about the shared note, the private note and the
-    words of both, in a session of its own; or the refusal, for a caller that reaches
-    nothing. None stands for a note that answers as one that never existed."""
+    words of both, in a session of its own: the answers themselves, whole. For a caller
+    that reaches nothing, the refusal."""
     if not reach.reach(organisation(root), list(chain)):
         return {"refused": refused(binary, root, chain)}
     with session(binary, root, chain) as server:
-        seen = {"vaults": call(server, "status", {})["server"]["vaults"]}
-        check(f"{chain} vaults", seen["vaults"], server.reads)
+        # The caller the server says it serves is the whole chain, not its first link.
+        status = call(server, "status", {})["server"]
+        seen = {"status": {key: status[key] for key in ("chain", "identity_trust", "vaults")}}
+        check(f"{chain} served as", seen["status"], {
+            "chain": identities(chain), "identity_trust": "local", "vaults": server.reads})
         for name, vault in (("team", TEAM), ("private", "person/alice")):
-            if vault in server.reads:
-                seen[name] = call(server, "read", {"vault": vault, "note": NOTE,
-                                                   "verbosity": "detailed"})
-            else:
-                check_hidden(server, vault, NOTE)
-                seen[name] = None
-        seen["found"] = {query: find(server, query) for query in SEARCHES}
+            if vault not in server.reads:
+                seen[name] = check_hidden(server, vault, NOTE)
+                continue
+            # The note as it is on disk, whole, and nothing with it.
+            page = seen[name] = call(server, "read", {"vault": vault, "note": NOTE,
+                                                      "verbosity": "detailed"})
+            data = (root / "vaults" / vault / NOTE).read_bytes()
+            check(f"{chain} reads {vault} whole",
+                  (page["text"], page["truncated"], page["vaults"], page["loc"]),
+                  (data.decode(), False, [vault],
+                   {"vault": vault, "note": NOTE, "checksum": checksum(data)}))
+            for line in page["lines"]:
+                check(f"{chain} line of {vault}", (line["loc"]["vault"], line["loc"]["note"]),
+                      (vault, NOTE))
+        seen["found"] = {query: search(server, query) for query in SEARCHES}
     if chain[0] != "alice":
         # Nobody but Alice, or an agent acting for her, reads or finds what she kept.
-        check(f"{chain} private", seen["private"], None)
+        check(f"{chain} private", list(seen["private"]), ["hidden"])
         for word in PRIVATE:
-            check(f"{chain} search {word!r}", seen["found"][word], [])
+            check(f"{chain} search {word!r}", seen["found"][word]["hits"], [])
     return seen
+
+
+def reads_team(seen):
+    return "lines" in seen.get("team", {})
 
 
 def views(binary, root, callers):
@@ -257,13 +293,16 @@ def confirm(binary, root, shown, after_reading=None):
     answer and every byte that changed under vaults/ must be what was shown.
     `after_reading` names a private note to read first, which a control does."""
     before = files(root / "vaults")
+    earlier = [entry["order"] for entry in log_lines(root, TEAM)]
     note = shown.request["note"]
     file = root / "vaults" / TEAM / note
     old = file.read_bytes()
+    started = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
     with session(binary, root, ("alice",)) as server:
         if after_reading:
             call(server, "read", {"vault": "person/alice", "note": after_reading})
         body = call(server, "note_append", {**shown.request, "verbosity": "detailed"})
+    ended = datetime.datetime.now(datetime.timezone.utc)
     new = file.read_bytes()
     after = files(root / "vaults")
     check("served before the write", body["served"], NOTHING_SERVED)
@@ -279,16 +318,17 @@ def confirm(binary, root, shown, after_reading=None):
         "written": [{"line": new[:at].count(b"\n") + 1, "line_id": shown.line_id}]})
 
     # The sharer's author record: written whole on her first share, untouched after.
-    session_id = body["write_id"].split(".")[0]
+    session_id, number = body["write_id"].split(".")
+    check("the session's first write", (len(session_id), number), (12, "1"))
     record = f"{TEAM}/.exograph/authors/{shown.author['id']}.md"
     if record in before:
         check("author record", after[record], before[record])
     else:
-        check("author record", (root / "vaults" / record).read_text(), "\n".join([
+        check("author record", (root / "vaults" / record).read_bytes(), "\n".join([
             "---", "type: author", f"id: {shown.author['id']}", "kind: human",
             "actor: person:alice", "chain: person:alice", "identity_trust: local",
             f"harness: {' '.join(CLIENT)}", "harness_trust: client-reported",
-            f"created: {today()}", "---", ""]))
+            f"created: {today()}", "---", ""]).encode())
 
     # The write log: one new file for the session, with one line, which is this write.
     log = f"{TEAM}/.exograph/writes/{today()[:7]}/{session_id}.jsonl"
@@ -296,12 +336,19 @@ def confirm(binary, root, shown, after_reading=None):
           {f"{TEAM}/{note}", log} | ({record} - set(before)))
     check("files removed", set(before) - set(after), set())
     check("the log file is new", log in before, False)
-    entry, = [json.loads(line) for line in (root / "vaults" / log).read_text().splitlines()]
-    check("log order and time", (type(entry.pop("order")), type(entry.pop("time"))), (int, str))
-    check("write log", entry, {
-        "v": 1, "id": body["write_id"], "session": session_id, "author": shown.author["id"],
-        "vault": TEAM, "note": note, "before": shown.request["expected_checksum"],
-        "after": checksum(new), "lines": [shown.line], "served": NOTHING_SERVED})
+    # Its bytes: the fields in the order of contract 5.2, the next order of the vault,
+    # and a time within the call.
+    logged = (root / "vaults" / log).read_bytes()
+    entry = json.loads(logged)
+    written_at = datetime.datetime.strptime(entry["time"], "%Y-%m-%dT%H:%M:%S%z")
+    check("log order", entry["order"], max(earlier, default=0) + 1)
+    check("log time", started <= written_at <= ended, True)
+    check("write log", logged, (json.dumps({
+        "v": 1, "id": body["write_id"], "order": entry["order"], "time": entry["time"],
+        "session": session_id, "author": shown.author["id"], "vault": TEAM, "note": note,
+        "before": shown.request["expected_checksum"], "after": checksum(new),
+        "lines": [shown.line], "served": NOTHING_SERVED},
+        separators=(",", ":"), ensure_ascii=False) + "\n").encode())
     check("the note that was previewed", checksum(old), shown.request["expected_checksum"])
     check_no_private_words(root)
     return body
@@ -372,6 +419,7 @@ def share(binary, root):
 
     # Cancelled: a preview that is never confirmed leaves every file as it was, and the
     # team finds nothing.
+    whole = tree(root)
     shown = preview(root, draft)
     check("preview blocks", shown.blocks, [])
     for line in (GREEN, RUNBOOK):
@@ -379,6 +427,7 @@ def share(binary, root):
         # resolve as the server would.
         hidden = preview(root, dataclasses.replace(draft, line=line))
         check("hidden link", (hidden.ok, hidden.request, hidden.line), (False, None, None))
+    check("cancelled: the root, config, index and git included", tree(root), whole)
     with session(binary, root, ("bob",)) as server:
         check("cancelled: nothing to find", find(server, "blue queue"), [])
     check("cancelled: files", files(root / "vaults"), before)
@@ -432,7 +481,7 @@ def share(binary, root):
               | {(first, a) for a, firsts in shown.readers["acting"].items() for first in firsts})
     callers = callers_of(org)
     seen = views(binary, root, callers)
-    check("readers", {chain for chain in callers if seen[chain].get("team")}, listed)
+    check("readers", {chain for chain in callers if reads_team(seen[chain])}, listed)
     for chain in callers:
         got = seen[chain]
         if chain in listed:
@@ -440,10 +489,10 @@ def share(binary, root):
                                     if o["loc"]["line_id"] == shown.line_id], [expected])
             check(f"{chain} text", got["team"]["text"].split("\n")[line - 1], shown.line)
             # Alice, and an agent acting for her, also find her own notes.
-            check(f"{chain} finds it", [h for h in got["found"]["blue queue"] if not (
+            check(f"{chain} finds it", [h for h in hits(got["found"]["blue queue"]) if not (
                 chain[0] == "alice" and h[0] == "person/alice")], [hit])
         elif "refused" not in got:
-            check(f"{chain} finds nothing", (got["team"], got["found"]["blue queue"]), (None, []))
+            check(f"{chain} finds nothing", got["found"]["blue queue"]["hits"], [])
     check_after_rebuild(binary, root, seen)
     served = [chain for chain in callers if "refused" not in seen[chain]]
     print(f"  shared: {len(listed)} callers read the line as previewed, "
@@ -536,9 +585,10 @@ def depart(binary, root, seen, callers):
     sync(binary, root)
     mine = [("person/bob", "kept.md", kept["written"][0]["line_id"], "person:bob", "human")]
     left = view(binary, root, ("bob",))
-    check("bob after leaving", (left["vaults"], left["team"], left["found"]["amber queue"],
-                                left["found"]["Peregrine"]),
-          (["org", "person/bob"], None, mine, mine))
+    check("bob after leaving", (left["status"]["vaults"], reads_team(left),
+                                hits(left["found"]["amber queue"]),
+                                hits(left["found"]["Peregrine"])),
+          (["org", "person/bob"], False, mine, mine))
     check("bob is no longer listed", preview(root, Draft(
         sharer="alice", note=NOTE, line=BLUE, to_vault=TEAM, to_note=NOTE, where=WHERE,
         today="2026-12-10")).readers["people"], ["alice", "cara"])
@@ -572,14 +622,14 @@ def depart(binary, root, seen, callers):
           private)
 
     # Whoever joins the team later reads every line shared before.
-    check("before joining", view(binary, root, ("ivy",))["team"], None)
+    check("before joining", reads_team(view(binary, root, ("ivy",))), False)
     edit_config(root, "[people.ivy]\n", '[people.ivy]\nteams = ["platform"]\n')
     sync(binary, root)
     check_no_private_words(root)
 
     # Every caller of the fixture, as things now stand, and again after a rebuild.
     final = views(binary, root, callers)
-    readers = {chain for chain in callers if final[chain].get("team")}
+    readers = {chain for chain in callers if reads_team(final[chain])}
     check("who reads the team note now", readers, {
         chain for chain in callers if TEAM in reach.reach(organisation(root), list(chain))})
     check("people who read it now", sorted(c[0] for c in readers if len(c) == 1 and c[0] in PEOPLE),

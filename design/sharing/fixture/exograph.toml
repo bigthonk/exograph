@@ -19,6 +19,7 @@ owner = "person:alice"
 
 [agents.build-bot]
 kind  = "ai"
+ceiling = ["team", "agent"]
 owner = "team:platform"
 teams = ["platform"]
 

@@ -27,8 +27,8 @@ sharing one of them. It prints the line as the team would read it, who reads tha
 what stays private and what cannot be recalled, and ends with the `note_append` request
 that would make the share. It writes nothing and sends nothing. Try line `1bf1d4d38ea5`,
 which links to a private note: the preview is blocked and holds no request, and the exit
-status is 2. `--text` replaces the words, `--json` prints the whole preview, and `--root`
-names another root. `--client` names the client that will send the request, as it names
+status is 2. `--text` replaces the words, `--json` prints the whole preview (what it
+says about recall and afterwards included), and `--root` names another root. `--client` names the client that will send the request, as it names
 itself to the server: the author id on the line depends on it.
 
 ## Run the checks
@@ -57,13 +57,16 @@ CI does not run these.
 | A colleague who leaves | The readers listed follow `exograph.toml`, alone and as pairs. A sharer who left shares nothing | The reader who leaves loses the vault in new sessions, and keeps a note of their own. The sharer who leaves stays the author of the line. A later member reads it. A server that was running before either left still reads and writes |
 
 After a confirmed share `run.py` compares bytes, not words: the note is the old note
-with the previewed line added, the author record and the one new log line are exactly
-those expected, and no other file under `vaults/` changed. It then asks all 25 callers
-of the fixture (each person and agent alone, and each agent acting for each other
-identity): those the preview listed read the line as previewed, the others cannot tell
-the note exists or get no server, and every search covers exactly the vaults the caller
-reads. The same is asked after the departures, and both times again with the index
-deleted and rebuilt.
+with the previewed line added, the author record and the one new log line are the bytes
+expected (the log line with the vault's next order and a time within the call), and no
+other file under `vaults/` changed. It then asks all 25 callers of the fixture (each
+person and agent alone, and each agent acting for each other identity; one agent has a
+ceiling, so that acting through it is not the same as acting alone). The server must
+say it serves that whole chain. Those the preview listed read the note as it is on
+disk, whole, with the line as previewed; the others get the answer of a vault that
+never existed, or no server; and every search covers exactly the vaults the caller
+reads. The same is asked after the departures. Both times every answer is kept whole
+and must come back identical with the index deleted and rebuilt.
 
 `run.py` also proves its own checks: the copy by hand fails the check for private
 words, and the previewed request sent from a session that has read a private note
@@ -76,10 +79,12 @@ fails the check on what was served.
   author another id (`identity_trust: credential`).
 - It takes apart only a line in the form `note_append` writes. Of any other line
   nothing is carried: the sharer types the words and the category.
-- It is narrower than the server, so that what it lets through is written as shown. It
-  blocks a link that is not the path of a team note, a code anchor, a date in brackets,
-  a destination that does not exist yet, and a note with a fenced code block.
-- It follows no symbolic link, as the server's index does not.
+- It is narrower than the server. It blocks a link that is not the path of a team note,
+  a code anchor, a date in brackets, a destination that does not exist yet, a note with
+  a fenced code block, and a character that is hard to see. It is still a second
+  program: the server can refuse a request it lets through, and then nothing is written.
+- It follows no symbolic link, as the server's index does not, and takes a vault only
+  by its exact name.
 - `PROPOSAL.md` lists the rest under Limits.
 
 The names follow the team handoff of #402 (`eval/team_turnover/`) and the team example

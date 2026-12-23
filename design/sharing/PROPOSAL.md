@@ -45,8 +45,8 @@ What the team will see
   - [decision] Peregrine exports go through the blue queue #stated (by:alice@fe6f4814 2026-12-10) (unsourced - owner fiat, platform planning 2026-12-09) (2026-11-30)
   written by person:alice (human), acting directly, local identity, sent with share-preview 1
   line id 3f866298dc1e, author id fe6f4814
-  The server sets both ids and the day. They are as shown only if that client sends
-  the request on 2026-12-10, over stdio, and no other record of the vault holds the author id.
+  The server sets both ids and the day. They are as shown only if share-preview 1 sends the request on 2026-12-10, over stdio.
+  The server is the judge. It can still refuse this request, and then nothing is written.
 
 Who can read it once written
   people                 alice, bob, cara
@@ -69,7 +69,9 @@ The rules the preview keeps:
   selected line) and from what you add. Nothing else of the private note is read into
   the request. Changing the private line's writer, tag, sources or neighbours changes
   nothing that is sent (`preview_test.py`). Of a line that is not in the form
-  `note_append` writes, nothing is carried: you type the words and the category.
+  `note_append` writes, whole, nothing is carried: you type the words and the category.
+  A line that only looks like one (a stamp without an author id, a date that is no
+  date, no evidence, or two kinds of it) is such a line.
 - **A clear author.** The team line is written by a person, acting directly, and is
   `#stated` by them. Who wrote the private line, with what model, is not carried. The
   author is the record of [7.5](../../docs/CONTRACT.md#75-author-records): actor,
@@ -87,13 +89,25 @@ The rules the preview keeps:
   vault, which the server knows and a second reader of the files should not guess.
 - **Into a note the team already has.** A new note takes a title and a path, and so can
   change what links already in the vault open. The prototype does not create one.
-- **Only what the server reads.** A symbolic link is not followed, a directory whose
-  name starts with a dot is not entered, and a note over 8 MiB is no note, as in the
-  server's index. A note with a fenced code block is refused: the prototype does not
-  write the server's rules for fences again.
+- **Only what the server reads.** A vault is the directory of exactly its name (row
+  90). A symbolic link is not followed, a directory whose name starts with a dot is
+  not entered, and a note over 8 MiB is no note, as in the server's index. A note with
+  a fenced code block is refused, as the selection, as the destination or as the
+  target of a pointer: the prototype does not write the server's rules for fences
+  again.
+- **The server is the judge.** The preview blocks what it knows the server would
+  refuse: a line over 64 KiB, a note that would grow past 8 MiB, an author record of
+  the sharer's id that is already in the vault and is not exactly hers. It does not
+  know everything the server checks. A request the server refuses writes nothing, and
+  the preview says so.
 - **Shown as written.** The preview shows the line's own characters, not a rendering
-  of them, so Markdown that a viewer would hide is in plain sight. Invisible and
-  text-direction characters block the share, as they do in the server.
+  of them, so Markdown that a viewer would hide is in plain sight. The server refuses
+  controls, text-direction marks and three invisible characters, and writes the rest.
+  The prototype blocks more that a reader may not see: every format character (the
+  joiners and the tag characters among them), spaces other than the ordinary one,
+  variation selectors, blank letters, and unassigned and private-use code points. No
+  such list is complete, so a line with any character outside ASCII is also printed
+  with each of them spelled out (`\xe9`, `\u2014`).
 - **The note you saw is the note you write.** The request names the note's checksum. If
   the note changed since the preview, the server refuses (`stale_checksum`) and nothing
   is written.
@@ -129,7 +143,7 @@ fixture again, with the index deleted and rebuilt, and compares the answers.
 |---|---|
 | You correct your private note | Nothing changes for the team. The team line is not marked, and no reader can tell there was a private original. Pointers resolve inside one vault (row 39) |
 | You share the correction | Sharing your correcting line as it stands is blocked: it points at your private line. Pointing it at the team line instead, the team sees both lines, the first with `superseded_by` |
-| A reader leaves the team | Their new sessions answer `not_found` for the team note, as for a vault that never existed, and search finds nothing there. A note of their own that repeats the decision is still theirs. A local server they left running still reads the team note, and writes in the team vault, until it is closed. A hosted server checks the config on every request (row 52), which is not tested here |
+| A reader leaves the team (for a share into the organisation's vault: the organisation) | Their new sessions answer `not_found` for the team note, as for a vault that never existed, and search finds nothing there. A note of their own that repeats the decision is still theirs. A local server they left running still reads the team note, and writes in the team vault, until it is closed. A hosted server checks the config on every request (row 52), which is not tested here |
 | You leave the organisation | The line stays, with the same author record: `person:alice`, by id. A new server of yours no longer starts, nor does your assistant's, so a new session of yours cannot correct the line. A local server of yours that was already running still reads and writes until it is closed. Nobody reaches your private note, which stays on disk. Any member of the team can supersede the line |
 | Someone joins the team later | They read every line shared before they joined |
 
@@ -168,11 +182,15 @@ Not part of this proposal, and nothing is started.
 
 ## Limits
 
-- **The prototype is narrower than the server, on purpose.** Whatever it lets through is
-  written as shown, for the cases `run.py` plays. It blocks things the server accepts: a
-  link by title, file name, heading or `./`; a code anchor; a date in brackets; a new
-  note; a note path with other than plain ASCII names; a private or linked note with a
-  fenced code block. A preview made in the server (decision 7) would not need these.
+- **The prototype is narrower than the server, on purpose.** It blocks things the
+  server accepts: a link by title, file name, heading or `./`; a code anchor; a date in
+  brackets; a new note; a note path with other than plain ASCII names; a note with a
+  fenced code block; a joiner or an unusual space in the words. What it lets through,
+  the server wrote exactly as shown in every case `run.py` plays. That is evidence for
+  those cases and no proof for all: the two are separate programs, and only a preview
+  made in the server (decision 7) can promise that what is shown is what is written.
+- **It trusts the config.** It reads `exograph.toml` as one the server starts on, and
+  checks only that it says `schema = 2`.
 - **Only the destination note is pinned.** The request names its checksum, so a note
   that changed is not written. Nothing pins the rest: between the preview and the
   confirmation a linked note can be changed or removed, and people can join or leave the
@@ -195,4 +213,6 @@ Not part of this proposal, and nothing is started.
 - The author id is that of one client, by name and version, over stdio: another client
   gives another id. An id that another record of the vault already holds gets a salt
   ([7.5](../../docs/CONTRACT.md#75-author-records)), which no preview outside the
-  server can know. The date on the line is the server's. The preview says so.
+  server can know: the prototype blocks the share when the vault holds a record of that
+  id that is not exactly the sharer's. The date on the line is the server's. The
+  preview says so.
