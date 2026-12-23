@@ -11,8 +11,6 @@ import { HANDBOOK } from './support/vaults.ts';
 const NOTE = `vault=${HANDBOOK.vault}&note=${encodeURIComponent(HANDBOOK.path)}`;
 /** Its second line: the Inspector never comes to it without being told which line. */
 const LINE = /A deploy needs one approving review/;
-/** The source that line cites, at the page only it names. */
-const SOURCE = /Release notes\s*p\.2/;
 
 /** The line's address in the Inspector, with the line named. */
 const INSPECTED = new RegExp(`/inspect\\?${NOTE.replace(/[.]/g, '\\.')}&line=[^&]+$`);
@@ -112,7 +110,12 @@ test.describe('one note across the views', () => {
     await page.keyboard.press('Enter');
     await expect(heading(page, 'Inspector')).toBeFocused();
     await lineIsOpen(page);
-    await expect(page.getByRole('region', { name: 'Evidence' })).toContainText(SOURCE);
+    // The fixture's p.2 is rendered in plain language beside its source title.
+    const citation = page
+      .getByRole('region', { name: 'Evidence' })
+      .getByRole('listitem')
+      .filter({ has: page.getByText('Release notes', { exact: true }) });
+    await expect(citation.getByText('page 2', { exact: true })).toBeVisible();
     const inspected = address(page);
 
     await page.keyboard.press('g');
