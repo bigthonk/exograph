@@ -53,6 +53,8 @@ MAX_LINE_BYTES = 64 * 1024
 MAX_PATH_BYTES = 1024
 DATE = r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?"
 # Unicode White_Space, which is what the server trims.
+# The largest number of a vault's write order (`MAX_ORDER` in src/vault/writelog.rs).
+MAX_ORDER = 1 << 53
 SPACE = (" \t\n\x0b\x0c\r\x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
          "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000")
 
@@ -462,20 +464,37 @@ def check_record(root, vault, author, notes):
 
 
 def logged(root, vault):
-    """Every line the vault's write log says was written, as the server reads the log
-    (`log_files` and `entry_of` in src/vault/writelog.rs): the regular `.jsonl` files of
-    the directories under `.exograph/writes`, a JSON value a line. None when something
-    there is not what the server keeps (a link, a file where it keeps a directory, a
-    file that cannot be read): the server may then refuse the write, after it has
-    created the author record."""
+    """Every line the vault's write log may say was written, without the space at its
+    end, which the server leaves out when it gives a line of a note to a write
+    (`index_one` in src/vault/index.rs). This reads more than the server does, never
+    less: every regular file of every directory under `.exograph/writes`, whatever its
+    name, and every string of every `lines` of every JSON value a line, whatever else
+    the value holds. None when the share must not go on: something there is not what
+    the server keeps (a link, a pipe, a file where it keeps a directory, a name that
+    differs only in case, bytes that are not UTF-8), so that it may read another log
+    than this or refuse the write; or the log's write order has no number left."""
     held = directory_of(root, "vaults", *vault.split("/"))
     for name in (".exograph", "writes"):
-        if held is not None and listed(held, name) is None:
+        if held is None:
+            return None
+        entry, clash = spelled(held, name)
+        if clash:
+            return None
+        if entry is None:
             return set()  # No log yet.
-        held = held and directory_of(held, name)
+        held = directory_of(held, name)
     if held is None:
         return None
     lines = set()
+
+    def take(pairs):
+        for key, value in pairs:
+            if key == "lines" and isinstance(value, list):
+                lines.update(line.rstrip(SPACE) for line in value if isinstance(line, str))
+            if key == "order" and isinstance(value, (int, float)) and value >= MAX_ORDER:
+                raise OverflowError
+        return None
+
     try:
         with os.scandir(held) as months:
             for month in list(months):
@@ -485,17 +504,12 @@ def logged(root, vault):
                     for file in list(files):
                         if file.is_symlink() or not file.is_file(follow_symlinks=False):
                             return None
-                        if not file.name.endswith(".jsonl"):
-                            continue
-                        for entry in read_file(file).split(b"\n"):
+                        for entry in read_file(file).decode("utf-8").split("\n"):
                             try:
-                                entry = json.loads(entry)
+                                json.loads(entry.strip(SPACE), object_pairs_hook=take)
                             except ValueError:
-                                continue  # The server takes no such line as a write.
-                            wrote = entry.get("lines") if isinstance(entry, dict) else None
-                            lines.update(line for line in wrote if isinstance(line, str)
-                                         ) if isinstance(wrote, list) else None
-    except OSError:
+                                pass  # The server takes no such line as a write.
+    except (OSError, UnicodeDecodeError, OverflowError, RecursionError):
         return None
     return lines
 
@@ -675,8 +689,9 @@ def preview(root, draft):
     if before is None:
         result.blocks.append(
             f"what {vault} holds under .exograph/writes is not the write log the server "
-            "keeps (a link, or something that is no directory or file): the server may "
-            "refuse the write")
+            "keeps (a link, something that is no directory or file, a name in another "
+            "case, bytes that are no text), or its write order is used up: the server "
+            "may read another log than this prototype, or refuse the write")
     elif any(body in data or pointer in data for data in team_notes.values()) or written in before:
         result.blocks.append(
             f"{vault} already holds this exact line, in a note or in its write log, or a "

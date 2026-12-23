@@ -88,9 +88,13 @@ The rules the preview keeps:
   earlier write, with that write's id and whatever that session had been served.
   `run.py` plays one such case on a real server: a line written in a working session
   that had read a private note, edited out, and written again in a session of its own,
-  is served as the first write's. Which write the server picks depends on what else
-  changed in between (an identical retry on identical bytes goes to the later one);
-  the prototype does not work that out, and blocks.
+  is served to everyone as the first write's. The private note is then evidence of the
+  team line for the sharer, who reads it; a teammate is served the earlier write's id
+  and no evidence, as [7.5](../../docs/CONTRACT.md#75-author-records) keeps evidence
+  within reach. Which write the server picks depends on what else changed in between
+  (an identical retry on identical bytes goes to the later one); the prototype does
+  not work that out. It reads the log for more than the server does (every file, every
+  line a JSON value names) and blocks on any match.
 - **A decision, a rule, or a correction of one.** The line's only evidence is the
   sharer's word for where it was decided. The tool keeps that marker "for a rule or
   decision the owner states directly"
@@ -152,7 +156,9 @@ The rules the preview keeps:
 - **Nothing is written in your vault.** The request goes in a session that has been
   served nothing, so the team's log holds no count of private notes and your vault's
   log gains no line. Your notes are the same bytes before and after.
-- **A vault you do not write reads as one that does not exist**, as in 7.3.
+- **A destination out of reach is refused as one that does not exist.** A write to a
+  vault you cannot write is refused in the same words whether or not the vault exists
+  (row 36), and the preview blocks it the same way.
 
 ## What cannot be recalled once copied
 
@@ -198,7 +204,7 @@ can run. None is decided.
 | 4 | May the team line say where it came from? | No. It holds no pointer to the private line, and the private note gains no "shared" line | A private receipt, appended to the private note. It tells the sharer what to correct later, and it is a write in the private vault |
 | 5 | Does a correction travel? | No, in either direction. The sharer corrects the team line with a second share | Tell the sharer when a shared original is superseded. That needs the receipt of decision 4 |
 | 6 | Can a share be undone? | No. The preview says so before the write | Suppression from normal recall, which is the open question of the forgetting proposal |
-| 7 | Where is the preview made? | Offline, by a second formatter that is given the client and the date, that takes nothing from the selected line, and that blocks what it cannot be sure of: a link by title, a new note, a note with fenced code | In the server, by the code that writes, so that the author id, the date and the note are exact, and a confirmation that would write another line is refused. The server also has the write log, which records the lines it wrote and what each session had been served. That is a start for carrying a line's category and dates, not proof of who wrote a line: a line edited out and typed back in is given to the first write that claims it. A new route or argument changes the frozen contract and needs a decision note |
+| 7 | Where is the preview made? | Offline, by a second formatter that is given the client and the date, that takes nothing from the selected line, and that blocks what it cannot be sure of: a link by title, a new note, a note with fenced code | In the server, by the code that writes, so that the author id, the date and the note are exact, and a confirmation that would write another line is refused. The server also has the write log, which records the lines it wrote and what each session had been served. That is a start for carrying a line's category and dates, not proof of who wrote a line: a line edited out and typed back in can be given to an earlier write of the same words. A new route or argument changes the frozen contract and needs a decision note |
 | 8 | Does a copy by hand stay possible? | Yes. `note_append` with a `vault` is unchanged | Warn in the tool's description, or refuse a write into a wider vault from a session that was served narrower notes. Both change the contract |
 | 9 | May the words carry a code anchor? | No. An anchor is evidence: it names a repository, a path and a commit, and the server reads it as such. The share is blocked until the sharer says it in plain words | Show each anchor in the preview as evidence, with its repository and commit, and carry it when the sharer confirms it. The team may not read that repository, and the preview would have to say so |
 

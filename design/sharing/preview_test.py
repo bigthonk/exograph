@@ -436,16 +436,39 @@ class Destination(Root):
         entry = json.dumps({"v": 1, "id": "0123456789ab.1", "lines": ["- [a] x", LINE]})
         spelled = entry.replace("Peregrine", "\\u0050eregrine")
         self.assertNotIn(LINE, spelled)
-        for text in (entry, spelled, "not json\n" + spelled + "\n[1]\n{\"lines\": 3}"):
+        # So is the line with space at its end, which the server leaves out when it
+        # matches; an entry with space around it, which the server trims (a no-break
+        # space too); an entry that names `lines` twice; and a file of any name.
+        spaced = json.dumps({"v": 1, "lines": [LINE + " \u00a0\t"]})
+        twice = '{"lines": ' + json.dumps([LINE]) + ', "lines": []}'
+        for text in (entry, spelled, "not json\n" + spelled + "\n[1]\n{\"lines\": 3}",
+                     spaced, "\u00a0 " + entry + "\u2003\r", twice):
+            for name in (log, log.with_suffix(".txt")):
+                name.write_text(text + "\n")
+                shown = preview(self.root, DRAFT)
+                self.assertEqual((shown.ok, shown.request), (False, None), text)
+                self.assertIn("in its write log", shown.blocks[0])
+                name.unlink()
+        for text in (entry[:-5], "\ufeff" + entry, json.dumps({"lines": [" " + LINE]}),
+                     json.dumps({"lines": LINE}), json.dumps({"order": (1 << 53) - 1})):
+            # A torn line and a line after a byte-order mark are no JSON, and the
+            # server takes neither as a write. Space before a line is another line.
             log.write_text(text + "\n")
+            self.assertEqual(preview(self.root, DRAFT).line, LINE, text)
+        # What the server would refuse to write after, or read differently: a write
+        # order with no number left, bytes that are no text, the log under a name in
+        # another case.
+        for make, undo in (
+                (lambda: log.write_text(json.dumps({"v": 1, "order": 1 << 53}) + "\n"), None),
+                (lambda: log.write_bytes(b"\xff\n"), None),
+                (lambda: log.parent.parent.rename(log.parent.parent.with_name("Writes")),
+                 lambda: log.parent.parent.with_name("Writes").rename(log.parent.parent))):
+            make()
             shown = preview(self.root, DRAFT)
             self.assertEqual((shown.ok, shown.request), (False, None))
-            self.assertIn("in its write log", shown.blocks[0])
-        log.write_text(entry[:-5] + "\n")
-        self.assertEqual(preview(self.root, DRAFT).line, LINE, "a torn line is no write")
-        log.rename(log.with_suffix(".txt"))
-        self.assertEqual(preview(self.root, DRAFT).line, LINE)
-        log.with_suffix(".txt").unlink()
+            self.assertIn("is not the write log the server keeps", shown.blocks[0])
+            undo and undo()
+        log.unlink()
         # What is not the log the server keeps: the server may refuse the write. A
         # pipe would also make a reader wait, and is not opened.
         for make in (lambda: log.symlink_to(team / "runbook.md"), lambda: os.mkfifo(log),
