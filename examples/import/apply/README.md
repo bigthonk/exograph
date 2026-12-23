@@ -116,7 +116,7 @@ neither directory may be named through a symbolic link.
 
 ```sh
 cargo build --example import --example import-apply
-cargo test --test import_apply
+cargo test --test import_apply --test import_apply_steps
 cargo build --bin exograph && python3 eval/import_apply.py
 ```
 

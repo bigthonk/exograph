@@ -14,14 +14,6 @@ use exograph::store::testkit::{AGENT, TestRoot};
 use exograph::util::sha256_hex;
 use serde_json::{Value, json};
 
-// The steps of the example, for what happens between them.
-#[path = "../examples/import/apply/copy.rs"]
-#[expect(dead_code, reason = "these tests use only part of it")]
-mod copy;
-#[path = "../examples/import/apply/plan.rs"]
-#[expect(dead_code, reason = "these tests use only part of it")]
-mod plan;
-
 const PARAGRAPH: &str = "The heron counts at Quillmere doubled after the sluice was repaired.";
 
 /// A collection of an invented notebook and a root whose vault `person/alex` is empty.
@@ -814,75 +806,6 @@ fn a_file_in_place_of_a_directory_is_refused_in_the_report() {
     }
     fs::write(&desk.plan, plan.to_string()).unwrap();
     desk.refuses("index.md: \"sources\" in the vault is not a plain directory");
-}
-
-/// The copy of `desk`, with `change` made between its check and its first write.
-fn changed_meanwhile(desk: &Desk, change: impl FnOnce()) -> Result<(), String> {
-    let plan = plan::Plan::parse(&fs::read_to_string(&desk.plan).unwrap()).unwrap();
-    let (collection, vault) = copy::directories(&desk.collection, &desk.vault).unwrap();
-    let work = copy::check(&plan, &collection, &vault).unwrap();
-    assert_eq!(work.refused(), 0);
-    change();
-    copy::copy(&plan, &work, &collection, &vault).map(|_| ())
-}
-
-#[test]
-fn a_file_that_appears_during_the_copy_is_not_replaced() {
-    let desk = Desk::new();
-    desk.plan();
-    let mine = desk.imported("index.md");
-    let error = changed_meanwhile(&desk, || write(&mine, "# Mine\n")).unwrap_err();
-    assert!(error.contains("a file appeared in the vault"), "{error}");
-    assert_eq!(fs::read_to_string(&mine).unwrap(), "# Mine\n");
-    let is_temporary = |path: &PathBuf| path.extension().is_some_and(|e| e == "tmp");
-    assert!(!contents(&desk.vault).keys().any(is_temporary));
-}
-
-#[test]
-fn an_original_that_changes_during_the_copy_stops_it_there() {
-    let desk = Desk::new();
-    desk.plan();
-    let change = || desk.write("index.md", "# Index\nChanged meanwhile.\n");
-    let error = changed_meanwhile(&desk, change).unwrap_err();
-    assert!(error.contains("it changed since the plan"), "{error}");
-    assert!(error.contains("2 files were copied"), "{error}");
-    assert!(!desk.imported("index.md").exists());
-    // Planning again goes on from there.
-    desk.plan();
-    desk.copy();
-    assert_eq!(
-        fs::read(desk.imported("index.md")).unwrap(),
-        fs::read(desk.collection.join("index.md")).unwrap()
-    );
-}
-
-#[test]
-fn a_note_already_there_is_looked_at_again() {
-    for lose_the_copy in [true, false] {
-        let desk = Desk::new();
-        desk.plan();
-        let there = desk.imported("field/Herons.md");
-        let original = desk.collection.join("field/Herons.md");
-        write(&there, &fs::read_to_string(&original).unwrap());
-        let error = changed_meanwhile(&desk, || {
-            fs::remove_file(if lose_the_copy { &there } else { &original }).unwrap();
-        })
-        .unwrap_err();
-        assert!(error.contains("stopped at \"field/Herons.md\""), "{error}");
-        assert!(desk.manifests().is_empty());
-    }
-}
-
-#[test]
-fn another_spelling_that_appears_during_the_copy_leaves_no_manifest() {
-    let desk = Desk::new();
-    desk.plan();
-    let other = desk.imported("Index.md");
-    let error = changed_meanwhile(&desk, || write(&other, "# Mine\n")).unwrap_err();
-    // Which of the two checks meets it depends on the file system.
-    assert!(error.contains("stopped at \"index.md\""), "{error}");
-    assert!(desk.manifests().is_empty());
-    assert_eq!(fs::read_to_string(&other).unwrap(), "# Mine\n");
 }
 
 #[test]
