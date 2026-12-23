@@ -43,7 +43,8 @@ const story = /** @type {keyof typeof STORIES} */ (asked in STORIES ? asked : 'a
 
 // ---- what is remembered in this tab ----
 
-const KEPT = `second-mind.${story}`;
+const keptFor = (/** @type {string} */ name) => `second-mind.${name}`;
+const KEPT = keptFor(story);
 /** @type {Correction[]} */
 const corrections = JSON.parse(sessionStorage.getItem(KEPT) ?? '[]');
 
@@ -52,9 +53,12 @@ const { states } = /** @type {{ states: Record<string, Answers> }} */ (await fil
 const answers = /** @type {Answers} */ (states[story]);
 
 let memory = new Memory(answers, corrections);
-/** @type {Shown} */
+/** A date, or an RFC 3339 time (docs/ui/DESIGN.md, section 3). */
+const WHEN = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?$/i;
+
 /** The day the address asks for that does not exist, as the server would refuse it. */
 let refused = '';
+/** @type {Shown} */
 let shown = show(addressed(null), memory);
 /** @type {Map<string, Draft>} */
 const drafts = new Map();
@@ -167,7 +171,8 @@ function bar() {
       {
         type: 'button',
         onclick: () => {
-          sessionStorage.removeItem(KEPT);
+          // Every story: the next person must not meet a correction made in another one.
+          for (const name of Object.keys(STORIES)) sessionStorage.removeItem(keptFor(name));
           location.assign(`?story=${story}`);
         },
       },
@@ -278,7 +283,11 @@ function addressed(last) {
   const s = readSelection(params());
   const date = s.asOf?.slice(0, 10) ?? '';
   const at = new Date(`${date}T00:00:00Z`);
-  const real = !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === date;
+  const real =
+    WHEN.test(s.asOf ?? '') &&
+    !Number.isNaN(Date.parse(s.asOf ?? '')) &&
+    !Number.isNaN(at.getTime()) &&
+    at.toISOString().slice(0, 10) === date;
   refused = s.asOf !== null && !real ? s.asOf : '';
   if (!refused) return s;
   // In this entry of the history too, so that Back and a reload show the same day.
@@ -429,8 +438,9 @@ function draw(travel) {
     }),
   );
   const over = covered();
-  main.inert = over;
-  /** @type {HTMLElement} */ (document.querySelector('.bar')).inert = over;
+  for (const el of [main, ...document.querySelectorAll('.bar, .skip')]) {
+    /** @type {HTMLElement} */ (el).inert = over;
+  }
   if (over) {
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');

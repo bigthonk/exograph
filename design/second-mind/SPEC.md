@@ -29,6 +29,8 @@ Rules for both:
   returning never move a card in the plane. A new note can.
 - Every line in the graph has a word on it once a decision is chosen, and the cards or the
   panel say the same thing. The drawn lines are hidden from assistive technology.
+- One earlier line stands beside what holds: the one that is open, else the latest. When
+  others lie between, the drawn line says "2 changes later", not "replaced by".
 - A line beside the decision is joined by "same note". It is never drawn or told as a cause.
 
 The prototypes hold five notes, so every card is a button in reading order and the arrow

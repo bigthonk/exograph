@@ -10,7 +10,8 @@ the list get them there more often?
 
 ## People and order
 
-- Ten people who write software and have never seen Exograph, or at least five.
+- Ten people who write software and have never seen Exograph. Five to nine make a pilot: it
+  finds faults, and does not choose between the designs.
 - Each uses both prototypes, half starting with each. Assign the order before they arrive.
 - **Only the first prototype a person sees is scored for understanding.** By the second they
   know the story. The second gives a preference and comments.
@@ -19,8 +20,13 @@ the list get them there more often?
 
 ## Setting
 
-Serve the repository as `README.md` says. Use a 1440 by 900 window; with at least two people
-of each order, a phone. Press Start again before each person. Ask those who use a screen
+Serve the repository as `README.md` says. Use a 1440 by 900 window. With at least two people
+of each order, use the browser's device mode at 390 by 844, with touch, and write that down
+as "phone, emulated". A real phone works only where the page is at a loopback address or
+over HTTPS, because a correction needs `crypto.subtle`. For Android, that is
+`adb reverse tcp:4371 tcp:4371` over USB and the address in `README.md`.
+
+Press Start again before each person. It forgets the corrections of every story. Ask those who use a screen
 reader, the keyboard alone or reduced motion to keep their own settings. Record the
 revision, the browser, the window and the order.
 
@@ -70,8 +76,8 @@ sentence, what was that page for?", and which they would open tomorrow, and why.
    since they share a selection, and look at the preferences.
 4. Both fail: choose neither.
 
-With fewer than ten people, apply rules 1 and 2 as counts of the people there are, and
-treat rule 3 as open.
+A pilot of fewer than ten people applies rule 1 only. Report its counts for each design
+with the number of first views, and choose nothing from them.
 
 ## What to write down
 

@@ -170,6 +170,8 @@ export function sceneOf(memory, shown, { others, fresh }) {
       lines.set(line, {
         ...lineNode(line),
         key: i === current.length - 1 ? `main:${d.id}` : `line:${idOf(line)}`,
+        // The decision itself is open: the card that holds now stands for it.
+        chosen: shown.level === 'decision' || shown.selection.line === idOf(line),
         x,
         y: y - (current.length - 1 - i) * 130,
       });
@@ -203,13 +205,17 @@ export function sceneOf(memory, shown, { others, fresh }) {
       const main = current[current.length - 1];
       const mainNode = main && lines.get(main);
       if (line === old && mainNode) {
-        edges.push({ from: node.key, to: mainNode.key, kind: 'replaced', label: 'replaced by' });
+        const n = changesBetween(d, line, main);
+        const label = n === 1 ? 'replaced by' : `${n} changes later`;
+        edges.push({ from: node.key, to: mainNode.key, kind: 'replaced', label });
       }
       if (rank(line) === 2 && mainNode) {
         edges.push({ from: node.key, to: mainNode.key, kind: 'beside', label: 'same note' });
       }
     }
     for (const [line, node] of ordered) {
+      // A line beside the decision shows what it cites only while it is open.
+      if (rank(line) === 2 && !node.chosen) continue;
       for (const cite of line.sources) {
         const path = memory.sourcePath(memory.vault, cite.target);
         const key = path ? `source:${path}` : `gone:${cite.target}`;
@@ -226,13 +232,25 @@ export function sceneOf(memory, shown, { others, fresh }) {
           });
           focus.push(key);
         }
-        // A line beside the decision shows its citation only while it is open.
-        if (lines.get(line) === node && (rank(line) < 2 || node.chosen)) {
-          edges.push({ from: node.key, to: key, kind: 'cites', label: 'cites' });
-        }
+        edges.push({ from: node.key, to: key, kind: 'cites', label: 'cites' });
       }
     }
   }
+}
+
+/**
+ * How many replacements lead from one line of a decision to a later one.
+ *
+ * @param {Decision} d @param {ObsLine} from @param {ObsLine} to
+ */
+function changesBetween(d, from, to) {
+  let reached = [from];
+  for (let n = 1; n < d.lines.length; n++) {
+    const ids = reached.flatMap((l) => (l.superseded_by ?? []).map((by) => by.line_id));
+    reached = d.lines.filter((l) => ids.includes(idOf(l)));
+    if (reached.includes(to)) return n;
+  }
+  return 1;
 }
 
 /** @type {Node} */

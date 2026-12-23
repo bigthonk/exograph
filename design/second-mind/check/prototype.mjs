@@ -47,6 +47,9 @@ async function visit(view, query, options, walk) {
     await page.locator('html[data-ready]').waitFor();
     await walk(page);
     assert.deepEqual(errors, []);
+  } catch (error) {
+    // What the page said of itself tells more than what it then did not do.
+    throw errors.length ? new Error(`the page reports: ${errors.join('; ')}`) : error;
   } finally {
     await context.close();
   }
@@ -73,6 +76,18 @@ async function tabTo(page, text, most = 40) {
     if (text.test(now)) return i;
   }
   assert.fail(`Tab does not reach ${text}`);
+}
+/** Appends a correction of the open line by pointer, and waits for the new line. */
+async function correct(page, words, source) {
+  await panel(page)
+    .getByRole('button', { name: /^(Correct|Supersede)$/ })
+    .click();
+  await page.locator('#draft-text').fill(words);
+  await page.locator('#draft-source').selectOption({ label: source });
+  await panel(page).getByRole('button', { name: 'Append' }).click();
+  await until('the new line is open', async () =>
+    (await heading(page).innerText()).includes(words),
+  );
 }
 async function axe(page, what) {
   const { violations } = await new AxeBuilder({ page }).analyze();
@@ -173,6 +188,14 @@ for (const view of ['map', 'list']) {
         assert.equal(await level(page), 'line');
         await panel(page).getByText('Replaces', { exact: true }).waitFor();
         await still(page, `${view}-corrected-${motion}`);
+        // The new line's own source, and back to the line.
+        await tabTo(page, /Release check/);
+        await press('Enter');
+        assert.equal(await level(page), 'source');
+        await panel(page).getByText('Nobody gave a reason in this meeting.').waitFor();
+        await press('Escape');
+        assert.equal(await level(page), 'line');
+        assert.equal(await focused(page), 'source:sources/release-check.md');
         // The way back: the line, the decision, the overview.
         await press('Escape');
         assert.equal(await level(page), 'decision');
@@ -203,7 +226,9 @@ for (const view of ['map', 'list']) {
       for (let i = 0; i < 12; i++) {
         await page.keyboard.press('Tab');
         const out = await page.evaluate(() =>
-          Boolean(document.activeElement.closest('main, .bar')),
+          Boolean(
+            !document.activeElement.closest('.panel') && document.activeElement !== document.body,
+          ),
         );
         assert.ok(!out, 'Tab reached the page under the panel');
       }
@@ -212,6 +237,97 @@ for (const view of ['map', 'list']) {
       assert.match(await focused(page), /^line:/);
       const wide = await page.evaluate(() => document.documentElement.scrollWidth);
       assert.ok(wide <= PHONE.width, `the page is ${wide}px wide`);
+    }),
+  );
+
+  for (const [size, viewport] of Object.entries({ wide: WIDE, phone: PHONE })) {
+    check(`${view}: pointer, ${size}: correct, open the new source, and return`, () =>
+      visit(view, '?story=before', { viewport }, async (page) => {
+        await surface(page).getByRole('button', { name: THURSDAY }).last().click();
+        await panel(page).getByRole('button', { name: THURSDAY }).last().click();
+        await correct(page, 'The launch is Friday.', 'Release check');
+        await panel(page)
+          .getByRole('button', { name: /Release check/ })
+          .click();
+        await panel(page).getByText('Nobody gave a reason in this meeting.').waitFor();
+        await panel(page)
+          .getByRole('button', { name: /Back to the line/ })
+          .click();
+        await panel(page)
+          .getByRole('button', { name: /Back to the decision/ })
+          .click();
+        assert.equal(await level(page), 'decision');
+        assert.match(await heading(page).innerText(), FRIDAY);
+        await page.getByRole('button', { name: 'Overview' }).click();
+        const card = await surface(page).getByRole('button', { name: FRIDAY }).innerText();
+        assert.match(card, /Was: The launch is Thursday/);
+      }),
+    );
+  }
+
+  check(`${view}: corrected again: the evidence and the history are those of each line`, () =>
+    visit(view, '?story=before', {}, async (page) => {
+      await surface(page).getByRole('button', { name: THURSDAY }).last().click();
+      await panel(page).getByRole('button', { name: THURSDAY }).last().click();
+      await correct(page, 'The launch is Friday.', 'I am stating it myself');
+      await panel(page)
+        .getByText(/No source: Alice/)
+        .waitFor();
+      await correct(page, 'The launch is Saturday.', 'Release check');
+      assert.equal(
+        await panel(page)
+          .getByText(/No source/)
+          .count(),
+        0,
+      );
+      await panel(page)
+        .getByRole('button', { name: /Back to the decision/ })
+        .click();
+      // The decision's own card is marked as what is open.
+      const main = page.locator('.graph').getByRole('button', { name: /Saturday/ });
+      assert.equal(await main.getAttribute('aria-pressed'), 'true');
+      await panel(page).getByRole('button', { name: THURSDAY }).click();
+      await page.locator('.graph').getByText('2 changes later').waitFor();
+      assert.equal(await page.locator('.graph').getByText('replaced by').count(), 0);
+    }),
+  );
+
+  check(`${view}: every source card in the graph opens`, () =>
+    visit(view, '?story=before', {}, async (page) => {
+      await surface(page).getByRole('button', { name: THURSDAY }).last().click();
+      await panel(page)
+        .getByRole('button', { name: /accessibility review/ })
+        .click();
+      await correct(page, 'The launch does not depend on the review.', 'Release check');
+      await page.keyboard.press('Escape');
+      const cards = page.locator('.graph [data-item^="source:"]');
+      const count = await cards.count();
+      assert.ok(count > 0);
+      for (let i = 0; i < count; i++) {
+        await cards.nth(i).click();
+        assert.equal(await level(page), 'source');
+        await page.goBack();
+      }
+    }),
+  );
+
+  check(`${view}: Start again forgets the corrections of every story`, () =>
+    visit(view, '?story=before', {}, async (page) => {
+      await surface(page).getByRole('button', { name: THURSDAY }).last().click();
+      await panel(page).getByRole('button', { name: THURSDAY }).last().click();
+      await correct(page, 'The launch is Friday.', 'Release check');
+      const to = async (story) => {
+        await page.getByLabel('Story').selectOption(story);
+        await page.waitForURL(`**?story=${story}`);
+        await page.locator('html[data-ready]').waitFor();
+      };
+      await to('after');
+      await page.getByRole('button', { name: 'Start again' }).click();
+      await page.waitForLoadState();
+      await page.locator('html[data-ready]').waitFor();
+      await to('before');
+      await surface(page).getByRole('button', { name: THURSDAY }).first().waitFor();
+      assert.equal(await surface(page).getByRole('button', { name: FRIDAY }).count(), 0);
     }),
   );
 
@@ -228,18 +344,19 @@ for (const view of ['map', 'list']) {
     }),
   );
 
-  check(`${view}: a day that does not exist leaves the last good one in place`, () =>
-    visit(view, '?as_of=2026-02-30', {}, async (page) => {
-      await page.locator('.notice').getByText('“2026-02-30” is not a date.').waitFor();
-      await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
-      // Back from an earlier day is Now again, not that day.
-      await page.getByLabel('View as of').selectOption('2026-12-14');
-      await page.getByRole('button', { name: 'Return to now' }).waitFor();
-      assert.equal(await surface(page).getByRole('button', { name: FRIDAY }).count(), 0);
-      await page.goBack();
-      await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
-    }),
-  );
+  for (const bad of ['2026-02-30', '2026-12-15garbage'])
+    check(`${view}: ${bad} is not a day, and leaves the last good one in place`, () =>
+      visit(view, `?as_of=${bad}`, {}, async (page) => {
+        await page.locator('.notice').getByText(`“${bad}” is not a date.`).waitFor();
+        await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
+        // Back from an earlier day is Now again, not that day.
+        await page.getByLabel('View as of').selectOption('2026-12-14');
+        await page.getByRole('button', { name: 'Return to now' }).waitFor();
+        assert.equal(await surface(page).getByRole('button', { name: FRIDAY }).count(), 0);
+        await page.goBack();
+        await surface(page).getByRole('button', { name: FRIDAY }).waitFor();
+      }),
+    );
 
   check(`${view}: empty, missing and unavailable are each said in words`, async () => {
     await visit(view, '?story=empty', {}, async (page) => {
@@ -354,7 +471,7 @@ check('tokens: the proposal names no colour of its own', () => {
 let failed = 0;
 const queue = [...checks];
 await Promise.all(
-  Array.from({ length: 4 }, async () => {
+  Array.from({ length: 6 }, async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, run] = next;
       try {

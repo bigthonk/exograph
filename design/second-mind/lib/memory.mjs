@@ -182,7 +182,8 @@ export class Memory {
     const old = this.lines[at];
     const author = this.writer;
     if (!old || !author) return;
-    const { superseded_by: _, write_id: __, ...rest } = old;
+    // What was said of the old line's evidence and writing is not true of the new one.
+    const { superseded_by: _, write_id: __, unsourced: ___, ...rest } = old;
     /** @type {NoteLoc} */
     const loc = { ...old.loc, line_id: c.id };
     /** @type {ObsLine} */
