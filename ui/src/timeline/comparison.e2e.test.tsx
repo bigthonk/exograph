@@ -313,10 +313,11 @@ it('keeps the comparison and drops the pair when another note is selected, and c
   const user = userEvent.setup();
   const router = renderApp(
     harborClient(),
-    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
+    `/atlas?${NOTE}&decision=${HARBOR_LINES.first}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
   );
   await side(/^After/);
-  // The next note of the folder, from the atlas's toolbar.
+  // The next note of the folder, from the atlas's toolbar: the decision in view, the
+  // pair and the open source were this note's, and go with it.
   screen.getByRole('button', { name: 'Zoom in' }).focus();
   await user.keyboard(']');
   await waitFor(() => {

@@ -871,10 +871,10 @@ function OpenComparison({
   const selected = focus === null ? undefined : lines.find((l) => l.line.loc.line_id === focus);
   const alone = change || stale ? undefined : selected;
 
-  // The decision in view is named in the address by its line id, in the same history
-  // entry and before the note is read: a change of day goes through the atlas, which
-  // keeps `compare` and not `decision`, and what is on show must not change with the day.
-  // A line named alone stands for its change, or for itself when it is part of none.
+  // The decision in view is named in `compare` by its line id, in the same history
+  // entry and before the note is read, so that the address says what is compared. A
+  // line named alone stands for its change, or for itself when it is part of none. The
+  // atlas keeps both `compare` and `decision` on a change of day.
   const byDecision = at.line === null && decision !== null && at.compare === COMPARE_OPEN;
   useEffect(() => {
     if (byDecision) set({ compare: decision }, 'replace');
