@@ -163,7 +163,10 @@ fn directories_that_are_one_under_two_names_are_not_checked_further() {
 
 /// The mounts as they are, but with something mounted at every path in the vault that ends
 /// in `at`.
-struct Mounted(&'static str);
+struct Mounted {
+    vault: PathBuf,
+    at: &'static str,
+}
 
 impl Mounts for Mounted {
     fn table(&self) -> Result<Option<Vec<u8>>, String> {
@@ -172,8 +175,9 @@ impl Mounts for Mounted {
 
     fn id_of(&self, path: &Path) -> Result<String, String> {
         let real = mounts::System.id_of(path)?;
-        let path = path.to_str().unwrap();
-        let other = !self.0.is_empty() && path.contains("/vault/") && path.ends_with(self.0);
+        let inside = path.strip_prefix(&self.vault).ok().and_then(Path::to_str);
+        let other = !self.at.is_empty()
+            && inside.is_some_and(|inside| format!("/{inside}").ends_with(self.at));
         Ok(if other { real + "0000" } else { real })
     }
 }
@@ -194,7 +198,8 @@ fn nothing_that_is_mounted_in_the_vault_is_taken_for_a_copy() {
         ("/sources", &["field/Herons.md", "index.md", "sluice.md"]),
         ("/notebook", &["field/Herons.md", "index.md", "sluice.md"]),
     ] {
-        let mounted = Mounted(at);
+        let vault = desk.vault.clone();
+        let mounted = Mounted { vault, at };
         let work = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
         let outcomes = work.unwrap().outcomes;
         let found: Vec<&str> = NOTES
@@ -205,7 +210,9 @@ fn nothing_that_is_mounted_in_the_vault_is_taken_for_a_copy() {
             .collect();
         assert_eq!(found, refused, "{at}");
     }
-    let error = copy::check_with(&Mounted(".json"), &plan, &desk.collection, &desk.vault);
+    let vault = desk.vault.clone();
+    let mounted = Mounted { vault, at: ".json" };
+    let error = copy::check_with(&mounted, &plan, &desk.collection, &desk.vault);
     let error = error.err().unwrap();
     assert!(error.contains("something is mounted there"), "{error}");
 }
@@ -213,16 +220,17 @@ fn nothing_that_is_mounted_in_the_vault_is_taken_for_a_copy() {
 /// A table of our own: the collection is on the mount `on.0` and the vault on `on.1`.
 struct Table {
     on: (&'static str, &'static str),
-    table: String,
+    vault: PathBuf,
+    table: Vec<u8>,
 }
 
 impl Mounts for Table {
     fn table(&self) -> Result<Option<Vec<u8>>, String> {
-        Ok(Some(self.table.clone().into_bytes()))
+        Ok(Some(self.table.clone()))
     }
 
     fn id_of(&self, path: &Path) -> Result<String, String> {
-        let in_vault = path.components().any(|part| part.as_os_str() == "vault");
+        let in_vault = path.starts_with(&self.vault);
         let id = if in_vault { self.on.1 } else { self.on.0 };
         Ok(id.to_string())
     }
@@ -278,7 +286,11 @@ fn a_collection_and_a_vault_that_meet_through_a_mount_are_kept_apart() {
         let table = format!(
             "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:1 {start} {at} rw shared:1 - ext4 /dev/sda rw\n"
         );
-        let mounts = Table { on, table };
+        let mounts = Table {
+            on,
+            vault: desk.vault.clone(),
+            table: table.into_bytes(),
+        };
         let found = copy::check_with(&mounts, &plan, &desk.collection, &desk.vault);
         let met = found.err().is_some_and(|error| {
             assert!(error.contains("through a mount"), "{error}");
@@ -317,4 +329,68 @@ fn a_history_that_could_not_be_read_is_not_taken_for_none() {
         let work = copy::check_with(&mounts, &plan, &desk.collection, &desk.vault);
         assert_eq!(work.err().as_deref(), Some("no answer"), "{at}");
     }
+}
+
+/// A name that is not UTF-8 is not mistaken for the one it is shown as.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mount_below_a_name_that_is_not_utf8_is_found() {
+    use std::os::unix::ffi::OsStrExt;
+    let desk = Desk::new();
+    let plan = desk.plan();
+    let base = desk.vault.parent().unwrap();
+    let odd = base.join(std::ffi::OsStr::from_bytes(b"c\xff"));
+    fs::rename(&desk.collection, &odd).unwrap();
+    fs::create_dir(odd.join(".view")).unwrap();
+    fs::create_dir_all(base.join("c\u{fffd}/.view")).unwrap();
+    let escaped = |path: &Path| {
+        let bytes = path.as_os_str().as_bytes().iter();
+        let bytes = bytes.flat_map(|b| match b {
+            b' ' => b"\\040".to_vec(),
+            b => vec![*b],
+        });
+        bytes.collect::<Vec<u8>>()
+    };
+    let table = [
+        &b"1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:1 "[..],
+        &escaped(&desk.vault),
+        b" ",
+        &escaped(&odd.join(".view")),
+        b" rw - ext4 /dev/sda rw\n",
+    ];
+    let mounts = Table {
+        on: ("1", "1"),
+        vault: desk.vault.clone(),
+        table: table.concat(),
+    };
+    let error = copy::check_with(&mounts, &plan, &odd, &desk.vault);
+    let error = error.err().unwrap();
+    assert!(error.contains("through a mount"), "{error}");
+}
+
+/// The mounts as they are, but a look at the note writes to it.
+struct Writing(PathBuf);
+
+impl Mounts for Writing {
+    fn table(&self) -> Result<Option<Vec<u8>>, String> {
+        mounts::System.table()
+    }
+
+    fn id_of(&self, path: &Path) -> Result<String, String> {
+        if *path == self.0 {
+            fs::write(path, "# Indes\n").unwrap();
+        }
+        mounts::System.id_of(path)
+    }
+}
+
+#[test]
+fn a_note_is_read_after_its_mount_is_known() {
+    let desk = Desk::new();
+    let plan = desk.plan();
+    let note = desk.imported("index.md");
+    write(&note, NOTES[1].1);
+    let mounts = Writing(note);
+    let work = copy::check_with(&mounts, &plan, &desk.collection, &desk.vault);
+    assert_eq!(work.unwrap().refused(), 1);
 }

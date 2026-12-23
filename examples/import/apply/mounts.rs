@@ -114,31 +114,31 @@ impl Mount {
     }
 }
 
-/// A path on a file system, wherever that is mounted.
+/// A path on a file system, wherever that is mounted, as [`rough`] has it.
 #[derive(Debug, PartialEq, Eq)]
 struct Place {
     device: String,
-    path: String,
+    path: Vec<String>,
 }
 
 impl Place {
     fn meets(&self, other: &Place) -> bool {
-        let holds = |outer: &str, inner: &str| {
-            let rest = inner.strip_prefix(outer.trim_end_matches('/'));
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
         self.device == other.device
-            && (holds(&self.path, &other.path) || holds(&other.path, &self.path))
+            && (self.path.starts_with(&other.path) || other.path.starts_with(&self.path))
     }
 }
 
-/// The same for all spellings that a file system may hold to be one name, and for more:
-/// only what is left in ASCII of the folded names. Some file systems ignore characters
-/// that cannot be seen, and none of those is in ASCII.
-fn rough(path: &Path) -> String {
-    let mut name = fold(&path.to_string_lossy());
-    name.retain(|c| c.is_ascii());
-    name
+/// The names of a path, the same for all spellings that a file system may hold to be one,
+/// and for more: only what is left in ASCII of the folded names. Some file systems ignore
+/// characters that cannot be seen, and none of those is in ASCII. A name with nothing left
+/// is still a name.
+fn rough(path: &Path) -> Vec<String> {
+    let names = path.components().map(|name| {
+        let mut name = fold(&name.as_os_str().to_string_lossy());
+        name.retain(|c| c.is_ascii());
+        name
+    });
+    names.collect()
 }
 
 /// `None` when a line has another form than it should, or two mounts have one number.
@@ -200,7 +200,19 @@ fn unescaped(field: &[u8]) -> PathBuf {
             rest = tail;
         }
     }
-    // Paths are only compared, so what is not UTF-8 may be replaced.
+    path_of(bytes)
+}
+
+/// The path is one to look at, so a name that is not UTF-8 stays as it is.
+#[cfg(unix)]
+fn path_of(bytes: Vec<u8>) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    std::ffi::OsString::from_vec(bytes).into()
+}
+
+/// Only Linux has a table.
+#[cfg(not(unix))]
+fn path_of(bytes: Vec<u8>) -> PathBuf {
     String::from_utf8_lossy(&bytes).into_owned().into()
 }
 
@@ -229,8 +241,10 @@ mod tests {
             ("8:1 /va\u{200d}ult", "8:1 /vault/x", true),
             ("8:1 /stra\u{df}e", "8:1 /STRASSE", true),
             ("8:1 /caf\u{e9}", "8:1 /cafe\u{301}", true),
-            // It looks no closer than this, as nothing is refused for it alone.
+            // It looks no closer than this at names, but a name is not nothing.
             ("8:1 /\u{6771}", "8:1 /\u{4eac}/x", true),
+            ("8:1 /data/\u{6771}", "8:1 /data/vault", false),
+            ("8:1 /data/\u{6771}", "8:1 /data", true),
         ] {
             assert_eq!(at(one).meets(&at(other)), meet, "{one} {other}");
             assert_eq!(at(other).meets(&at(one)), meet, "{other} {one}");
@@ -282,6 +296,12 @@ mod tests {
     fn names_in_the_table_are_read_as_they_are_escaped() {
         let field = br"/a\040b\134040\011c\9";
         assert_eq!(unescaped(field), Path::new("/a b\\040\tc\\9"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let path = unescaped(b"/c\xff");
+            assert_eq!(path.as_os_str().as_bytes(), b"/c\xff");
+        }
     }
 
     #[cfg(target_os = "linux")]
