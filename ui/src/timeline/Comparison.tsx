@@ -20,7 +20,7 @@ import { Link } from 'react-router';
 
 import type { NoteLoc, ReadResult } from '../api/generated';
 import { useToolQuery, type ToolQuery } from '../api/hooks';
-import { useReadySession } from '../app/session-context';
+import { useApi, useReadySession } from '../app/session-context';
 import { asOfDay } from '../atlas/day';
 import { decisionText } from '../atlas/decisionText';
 import { Button } from '../components/Button';
@@ -51,7 +51,7 @@ import { locatorText } from '../provenance/plain';
 import { useComparisonAddress } from './address';
 import {
   COMPARE_OPEN,
-  barePath,
+  DIFF_WORDS,
   changedWords,
   changesOf,
   compareValue,
@@ -65,7 +65,10 @@ import {
   readCompare,
   recording,
   recordingText,
+  replacesElsewhere,
   stampText,
+  unmarked,
+  unnamedChanges,
   type Side,
   type WordPart,
 } from './model';
@@ -164,6 +167,60 @@ function useCovered() {
 
 // ---- the open source ----
 
+/** The note each citation's name stands for: its path, or null when asking failed. */
+type Paths = ReadonlyMap<string, string | null>;
+
+/**
+ * The note each of `names` stands for, from the server: a `read` of a name answers with
+ * the path of the note it names. Only that says which citation an open source belongs
+ * to; a title rebuilt from a source's first lines does not. Asked while a source is
+ * open, once for each name.
+ */
+function usePaths(vault: string, names: readonly string[], wanted: boolean) {
+  const api = useApi();
+  const [paths, setPaths] = useState<Paths>(new Map());
+  const [round, setRound] = useState(0);
+  const asked = useRef(new Set<string>());
+  const key = names.join('\n');
+  useEffect(() => {
+    if (!wanted || key === '') return;
+    for (const name of key.split('\n')) {
+      if (asked.current.has(name)) continue;
+      asked.current.add(name);
+      const put = (path: string | null) => {
+        setPaths((known) => new Map(known).set(name, path));
+      };
+      api.call('read', { vault, note: name, max_lines: 1 }).then(
+        ({ loc }) => {
+          put('note' in loc && loc.vault === vault ? loc.note : null);
+        },
+        () => {
+          put(null);
+        },
+      );
+    }
+  }, [api, vault, key, wanted, round]);
+  /** What the server answered for a name asked elsewhere. */
+  const learn = useCallback((name: string, path: string) => {
+    asked.current.add(name);
+    setPaths((known) => (known.get(name) === path ? known : new Map(known).set(name, path)));
+  }, []);
+  /** Asks again for the names that failed. */
+  const retry = useCallback(() => {
+    setPaths((known) => {
+      const kept = new Map(known);
+      for (const [name, path] of known) {
+        if (path !== null) continue;
+        kept.delete(name);
+        asked.current.delete(name);
+      }
+      return kept;
+    });
+    setRound((n) => n + 1);
+  }, []);
+  return { paths, learn, retry };
+}
+
 interface Quote {
   /** What the address names: a path, or a title as a line cites it. */
   source: string | null;
@@ -172,9 +229,9 @@ interface Quote {
   data: ReadResult | undefined;
   /** The note the answer is of. */
   path: string | undefined;
+  /** The source's title, for show: its first lines may not hold it. */
   title: string | undefined;
-  /** The paths the server gave for the names citations were opened by, this visit. */
-  paths: ReadonlyMap<string, string>;
+  paths: Paths;
 }
 
 /**
@@ -186,7 +243,7 @@ interface Quote {
 function useQuote(
   vault: string | null,
   source: string | null,
-  paths: ReadonlyMap<string, string>,
+  paths: Paths,
   onPath: (asked: string, path: string) => void,
 ) {
   const read = useToolQuery(
@@ -212,19 +269,16 @@ function useQuote(
 }
 
 /**
- * Whether a citation names the open source: by the name in the address, by the path
- * the server gave for the citation's name, or by the title the source's beginning
- * gives. A source that no citation shown is known to name is still shown, under the
- * pair (`OpenSource`), so its text and a failure to read it are never out of sight.
+ * Whether a citation names the open source: it is the name in the address, as right after
+ * it was opened, or the server gave the open source's path for it. Nothing else counts,
+ * so a source's text is never put under a citation that does not name it.
  */
 function cites(target: string, quote: Quote): boolean {
-  const { source, path, title, paths } = quote;
+  const { source, path, paths } = quote;
   if (source === null) return false;
-  if (target === source || barePath(target) === barePath(source)) return true;
+  if (target === source) return true;
   const known = paths.get(target);
-  if (known !== undefined) return known === source || known === path;
-  if (path !== undefined && barePath(target) === barePath(path)) return true;
-  return title !== undefined && title.toLowerCase() === target.trim().toLowerCase();
+  return typeof known === 'string' && (known === source || known === path);
 }
 
 /** A source's words, without its frontmatter. */
@@ -530,22 +584,6 @@ function jumps(before: Side, after: Side | undefined, today: string) {
 const CAVEAT =
   'These dates are read from the lines as the vault holds them today. A stamp is the day a line says it was written down: it does not prove when the vault first held the line, and a line without one is given no date from anywhere else. This is not the note as it stood on an earlier day: a line edited or removed since does not appear.';
 
-/** The open source when no citation shown is known to name it: its text, or why not. */
-function OpenSource({ quote, vault, asOf }: { quote: Quote; vault: string; asOf: string | null }) {
-  const heading = useId();
-  return (
-    <section
-      aria-labelledby={heading}
-      className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3"
-    >
-      <h4 id={heading} className="text-xs text-fg-subtle uppercase">
-        Open source
-      </h4>
-      <QuoteText quote={quote} vault={vault} at={undefined} asOf={asOf} />
-    </section>
-  );
-}
-
 function OpenComparison({
   asOf,
   resolved,
@@ -592,17 +630,38 @@ function OpenComparison({
     return answer && line ? { line, raw: rawLine(answer, line) } : undefined;
   }, [here, change, elsewhere.loading, elsewhere.data]);
 
-  // The path the server gave for each name a citation was opened by, so the citation
-  // still counts as open once the address holds the path.
-  const [paths, setPaths] = useState<ReadonlyMap<string, string>>(new Map());
+  const compared = readCompare(at.compare);
+  // A pair the address names that is not among the changes: said, not replaced by another.
+  const stale = data !== undefined && compared !== null && !change;
+  const selected = at.line === null ? undefined : lines.find((l) => l.line.loc.line_id === at.line);
+  const alone = change || stale ? undefined : selected;
+
+  // Which note each citation on show names, asked of the server while a source is open:
+  // that alone says which citation holds the open source.
+  const names = useMemo(() => {
+    const sides = [change?.before, change ? after : alone];
+    const targets = sides.flatMap((side) => side?.line.sources ?? []);
+    return [...new Set(targets.filter((s) => s.resolved).map((s) => s.target))];
+  }, [change, after, alone]);
+  const unasked = names.filter((name) => name !== at.source);
+  const { paths, learn, retry } = usePaths(vault, unasked, at.source !== null);
   const onPath = useCallback(
     (asked: string, path: string) => {
-      setPaths((known) => (known.get(asked) === path ? known : new Map(known).set(asked, path)));
+      learn(asked, path);
       set({ source: path }, 'replace');
     },
-    [set],
+    [learn, set],
   );
   const quote = useQuote(vault, at.source, paths, onPath);
+  const cited = names.some((name) => cites(name, quote));
+  // Not yet known whether a citation names the open source, or it could not be asked.
+  const finding = at.source !== null && !cited && unasked.some((name) => !paths.has(name));
+  const unfound =
+    at.source !== null && !cited && !finding && unasked.some((name) => paths.get(name) === null);
+  // A source in the address that no citation on show names is not shown, and says
+  // nothing (design/second-mind/SELECTION.md, section 4).
+  const openSource = cited || finding || unfound;
+
   // The citation a source was opened from, to give the focus back to.
   const opener = useRef<HTMLElement | null>(null);
   // Opening a source names both sides too, so the address alone restores what is shown.
@@ -614,28 +673,38 @@ function OpenComparison({
   const stated = asOf === null ? null : (resolved ?? asOf);
   const day = stated === null ? null : (asOfDay(stated) ?? stated.slice(0, 10));
   const today = currentDay(lines.map((l) => l.line.written));
-  const alone = change ? undefined : lines.find((l) => l.line.loc.line_id === at.line);
   const title = data ? noteTitle(textByLine(data), note) : null;
   const heading = useId();
   const { ref, room } = useCovered();
 
+  // Opened from the scrubber's button, the sheet takes the focus at its heading: it
+  // stands before the button, so Tab would otherwise pass it by. Opened from the address,
+  // it leaves the focus where it is.
+  const top = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (document.activeElement?.id === TOGGLE_ID) top.current?.focus();
+  }, []);
+
   // Escape steps back one level wherever the focus is, as the atlas's own does: the open
   // source first, then the comparison. It is heard before the atlas hears it (on
   // `window`), so the note stays selected; an open dialog takes it first.
-  const openSource = at.source !== null;
   useEffect(() => {
     if (overlayOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       event.preventDefault();
       if (openSource) {
-        const from = opener.current?.isConnected ? opener.current : null;
-        const opened =
-          from ??
-          ref.current?.querySelector<HTMLElement>('button[data-source][aria-expanded="true"]');
+        // Back to the citation it was opened from, if that one is open now; else to the
+        // first that is; else to the heading.
+        const open = [
+          ...(ref.current?.querySelectorAll<HTMLElement>(
+            'button[data-source][aria-expanded="true"]',
+          ) ?? []),
+        ];
+        const to = open.find((button) => button === opener.current) ?? open[0] ?? top.current;
         opener.current = null;
         set({ source: null });
-        opened?.focus();
+        to?.focus();
       } else {
         set({ compare: null, source: null });
         document.getElementById(TOGGLE_ID)?.focus();
@@ -648,11 +717,6 @@ function OpenComparison({
   }, [overlayOpen, openSource, set, ref]);
 
   const shared = { day, today, asOf, viewer: session.caller.actor, quote, onSource };
-  // Whether a citation on show holds the open source; if none does, it is shown below.
-  const shown = [change?.before, change ? after : alone].flatMap(
-    (side) => side?.line.sources ?? [],
-  );
-  const cited = shown.some((source) => source.resolved && cites(source.target, quote));
   const part = data?.truncated ? 'the part of this note that was read' : 'this note';
   let body: ReactNode;
   if (read.error && !read.loading) {
@@ -661,9 +725,12 @@ function OpenComparison({
     body = <LoadingState label="Reading the note’s lines" lines={3} />;
   } else if (change) {
     const beforeText = decisionText(change.before);
-    const words = after
-      ? changedWords(beforeText, decisionText(after))
-      : { before: [{ text: beforeText, changed: false }], after: [] };
+    // Words are compared only where both lines' text was read: a placeholder is no text.
+    const both = change.before.raw !== undefined && after?.raw !== undefined;
+    const words =
+      after && both
+        ? changedWords(beforeText, decisionText(after))
+        : unmarked(beforeText, after ? decisionText(after) : undefined);
     const sides = [
       { role: 'earlier line' as const, line: change.before.line },
       ...(after ? [{ role: 'replacement' as const, line: after.line }] : []),
@@ -694,6 +761,13 @@ function OpenComparison({
             </Button>
           ))}
         </div>
+        {after && !words.marked ? (
+          <p className="text-fg-muted">
+            {both
+              ? `The words that differ are not marked: a line is longer than ${String(DIFF_WORDS)} words.`
+              : 'The words that differ are not marked: the text of a line was not read.'}
+          </p>
+        ) : null}
         <div className="grid items-start gap-3 md:grid-cols-2">
           <SideCard
             label="Before"
@@ -733,13 +807,38 @@ function OpenComparison({
       </>
     );
   } else {
+    const unnamed = unnamedChanges(lines);
+    const elsewhere = alone ? replacesElsewhere(alone.line, lines) : [];
+    let none: string;
+    if (stale) {
+      none =
+        'The pair this address names is not among the changes read from this note: one of its lines may have been edited or removed since.';
+    } else if (at.line !== null && !selected) {
+      none = `The selected line is not among the lines read from ${part}, so nothing is said here about what replaced it.`;
+    } else if (alone?.line.cut) {
+      none =
+        'The server cut some details of the selected line, so whether a line replaced it is not known here.';
+    } else if (alone && (alone.line.superseded_by?.length ?? 0) > 0) {
+      none =
+        'The selected line is marked as replaced, but its replacement cannot be named here, so there is no pair to show.';
+    } else if (alone) {
+      none = `Nothing has replaced the selected line, and it replaces no line of ${part}.`;
+    } else if (unnamed > 0) {
+      none = `${unnamed === 1 ? 'A line' : `${String(unnamed)} lines`} of ${part} ${unnamed === 1 ? 'is' : 'are'} marked as replaced, but the replacement cannot be named here, so there is no pair to show.`;
+    } else if (lines.some((l) => l.line.cut)) {
+      none = `No replaced line was found in ${part}, but the server cut some details of its lines, so one may be missing.`;
+    } else {
+      none = `No line of ${part} has been replaced, so there is no before and after to compare.`;
+    }
     body = (
       <>
-        <p className="text-md text-fg">
-          {changes.length === 0
-            ? `No line of ${part} has been replaced, so there is no before and after to compare.`
-            : `Nothing has replaced the selected line, and it replaces no line of ${part}.`}
-        </p>
+        <p className="text-md text-fg">{none}</p>
+        {elsewhere.length > 0 ? (
+          <p className="text-md text-fg">
+            It replaces a line of {elsewhere.map((name) => `“${name}”`).join(' and ')}, which is not
+            this note: select that note to see the two side by side.
+          </p>
+        ) : null}
         {changes.length > 0 ? (
           <p>
             <Button
@@ -779,7 +878,7 @@ function OpenComparison({
       className="absolute inset-x-0 bottom-full z-30 flex h-[60vh] flex-col gap-3 overflow-y-auto border-t border-line bg-surface-2 p-4 text-sm wrap-anywhere text-fg"
     >
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h3 id={heading} className="text-md font-semibold text-fg">
+        <h3 id={heading} ref={top} tabIndex={-1} className="text-md font-semibold text-fg">
           Before and after{title ? ` · ${title}` : ''}
         </h3>
         {change && changes.length > 1 ? (
@@ -821,8 +920,21 @@ function OpenComparison({
         </Button>
       </div>
       {body}
-      {data && at.source !== null && !cited ? (
-        <OpenSource quote={quote} vault={vault} asOf={asOf} />
+      {data && finding ? (
+        <p role="status" className="text-fg-muted">
+          Finding which citation names the open source…
+        </p>
+      ) : null}
+      {data && unfound ? (
+        <p role="alert" className="flex flex-wrap items-center gap-2">
+          <span>
+            A cited source could not be read, so it is not known which citation names the open
+            source.
+          </span>
+          <Button className="h-7 text-sm" onClick={retry}>
+            Try again
+          </Button>
+        </p>
       ) : null}
       {data?.truncated ? (
         <p className="text-fg-muted">

@@ -9,7 +9,7 @@ import { HARBOR_LINES, HARBOR_READ } from './harbor';
 import { without } from './test-helpers';
 import {
   COMPARE_OPEN,
-  barePath,
+  DIFF_WORDS,
   changedWords,
   changesOf,
   compareValue,
@@ -24,9 +24,12 @@ import {
   readCompare,
   recording,
   recordingText,
+  replacesElsewhere,
   span,
   stampedBy,
   stampText,
+  unmarked,
+  unnamedChanges,
   type Side,
 } from './model';
 
@@ -66,6 +69,27 @@ describe('changes of a note', () => {
     expect(changesOf([twice]).map((c) => c.after.line_id)).toEqual(['aaa', 'ccc']);
     // A line the server gives no id cannot be named in the address.
     expect(changesOf([{ raw: undefined, line: { ...twice.line, loc: noId } }])).toEqual([]);
+    // Replaced, with no pair to show, is not the same as not replaced.
+    const unnamed: Side = { raw: undefined, line: { ...first, superseded_by: [noId] } };
+    expect(changesOf([unnamed])).toEqual([]);
+    expect(unnamedChanges([unnamed])).toBe(1);
+    expect(unnamedChanges([twice])).toBe(0);
+    expect(unnamedChanges(sides)).toBe(0);
+  });
+
+  it('knows a line that replaces a line of another note', () => {
+    const late = sides.find((s) => s.line.loc.line_id === HARBOR_LINES.late);
+    if (!late) throw new Error('the fixture has no late line');
+    // The line it replaces is here.
+    expect(replacesElsewhere(late.line, sides)).toEqual([]);
+    // The same pointer, with the replaced line in a note that was not read.
+    const others = sides.filter((s) => s.line.loc.line_id !== HARBOR_LINES.first);
+    expect(replacesElsewhere(late.line, others)).toEqual(['Harbor refunds']);
+    const unresolved = {
+      ...late.line,
+      pointers: late.line.pointers.map((p) => ({ ...p, resolved: false })),
+    };
+    expect(replacesElsewhere(unresolved, others)).toEqual([]);
   });
 });
 
@@ -118,8 +142,9 @@ describe('the address', () => {
     // The selected line, as the line replaced or as its replacement.
     expect(pickChange(changes, null, HARBOR_LINES.first)).toBe(0);
     expect(pickChange(changes, null, HARBOR_LINES.late)).toBe(0);
-    // A pair the note no longer holds falls back to the selection.
-    expect(pickChange(changes, { before: 'gone', after: 'gone' }, HARBOR_LINES.late)).toBe(0);
+    // A pair the note no longer holds is not another pair: nothing is shown under its name.
+    expect(pickChange(changes, { before: 'gone', after: 'gone' }, HARBOR_LINES.late)).toBe(-1);
+    expect(pickChange(changes, { ...pair, note: 'decisions/west.md' }, null)).toBe(-1);
     expect(pickChange(changes, null, HARBOR_LINES.unstamped)).toBe(-1);
     expect(pickChange(changes, null, null)).toBe(0);
     expect(pickChange([], pair, null)).toBe(-1);
@@ -189,6 +214,17 @@ describe('a line’s stamp, against when it took effect', () => {
       recordingText('replacement', { written: '2026-03-10', valid: { from: '2026-02' } }),
     ).toBe('The replacement took effect on 2026-02 and is stamped 2026-03-10, which is later.');
     expect(recording({ written: '2026', valid: { from: '2027-01-05' } }).kind).toBe('ahead');
+    // A start written as a month stands for its first day, as it does for the day shown:
+    // a stamp later in that month is after it.
+    const month = { written: '2026-02-16', valid: { from: '2026-02' } };
+    expect(effectOn(month, '2026-02-10')).toBe('applies');
+    expect(recording(month)).toEqual({ kind: 'late', written: '2026-02-16', from: '2026-02' });
+    expect(recordingText('replacement', month)).toBe(
+      'The replacement took effect on 2026-02 and is stamped 2026-02-16, which is later.',
+    );
+    expect(hindsight('2026-02-10', [{ role: 'replacement', line: month }])).toMatch(
+      /whose stamp is 2026-02-16, 6 days later\.$/,
+    );
     // A stamp of the month its start is in is neither before it nor after it.
     expect(recording({ written: '2026-02', valid: { from: '2026-02-16' } })).toEqual({
       kind: 'stamped',
@@ -248,7 +284,13 @@ describe('a date that is a month or a year', () => {
     expect(span('2026-02')).toEqual({ first: '2026-02-01', last: '2026-02-28' });
     expect(span('2028-02')).toEqual({ first: '2028-02-01', last: '2028-02-29' });
     expect(span('2026')).toEqual({ first: '2026-01-01', last: '2026-12-31' });
-    for (const none of [undefined, '', '2026-13', '2026-02-30', 'soon', '2026-2']) {
+    // Years below 100 are years, not the 1900s.
+    expect(span('0099-02')).toEqual({ first: '0099-02-01', last: '0099-02-28' });
+    expect(span('0096-02')).toEqual({ first: '0096-02-01', last: '0096-02-29' });
+    expect(span('1900-02')?.last).toBe('1900-02-28');
+    expect(span('2000-02')?.last).toBe('2000-02-29');
+    expect(span('2026-04')?.last).toBe('2026-04-30');
+    for (const none of [undefined, '', '2026-13', '2026-00', '2026-02-30', 'soon', '2026-2']) {
       expect(span(none)).toBeUndefined();
     }
   });
@@ -391,16 +433,22 @@ describe('changed words', () => {
     }
   });
 
-  it('shows a very long line whole, unmarked', () => {
-    const long = Array.from({ length: 400 }, (_, i) => `w${String(i)}`).join(' ');
-    expect(changedWords(long, 'short').before).toEqual([{ text: long, changed: false }]);
-  });
-});
-
-describe('a cited source', () => {
-  it('compares a title or a path without ./ and .md', () => {
-    expect(barePath('./sources/call.md')).toBe('sources/call');
-    expect(barePath('sources/call')).toBe('sources/call');
-    expect(barePath(' Harbor call 2026-02-13 ')).toBe('Harbor call 2026-02-13');
+  it('shows a line of more than 300 words whole, unmarked, and says so', () => {
+    const of = (count: number) =>
+      Array.from({ length: count }, (_, i) => `w${String(i)}`).join(' ');
+    expect(DIFF_WORDS).toBe(300);
+    const long = changedWords(of(301), 'short');
+    expect(long.marked).toBe(false);
+    expect(long.before).toEqual([{ text: of(301), changed: false }]);
+    expect(long.after).toEqual([{ text: 'short', changed: false }]);
+    // Words are counted, not the spaces between them.
+    const fits = changedWords(of(300), `${of(299)} other`);
+    expect(fits.marked).toBe(true);
+    expect(marked(fits.before)).toEqual(['w299']);
+    expect(unmarked('a', undefined)).toEqual({
+      before: [{ text: 'a', changed: false }],
+      after: [],
+      marked: false,
+    });
   });
 });

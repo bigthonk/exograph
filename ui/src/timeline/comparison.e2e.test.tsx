@@ -243,7 +243,7 @@ it('says what is unknown about a replacement with no stamp or no dates', async (
   ).toBeVisible();
   expect(after.getByText('No effective date: cannot be placed on 2026-02-20')).toBeVisible();
   expect(screen.queryByText('Backdated')).toBeNull();
-  expect(screen.queryByRole('button', { name: /the replacement took effect/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /start of the replacement/ })).toBeNull();
 });
 
 it('closes the quote, then the comparison, with Escape, and leaves the selection', async () => {
@@ -542,34 +542,112 @@ it('keeps a quote open whose title its beginning does not give', async () => {
   });
   expect(await after.findByText(/eighty from the 16th, as agreed/)).toBeVisible();
   expect(citation).toHaveAttribute('aria-expanded', 'true');
-  expect(screen.queryByRole('region', { name: 'Open source' })).toBeNull();
 });
 
-it('shows an open source that no citation is known to name, from the address alone', async () => {
-  const user = userEvent.setup();
+it('finds the citation of an open source from the address alone, by asking what each names', async () => {
   const NOTES = 'sources/notes-17.md';
   const untitled: ReadResult = {
     loc: { vault: 'team/harbor', note: NOTES, checksum: `sha256:${'7'.repeat(64)}` },
     text: 'm1 Alice: eighty from the 16th, as agreed.\n',
     truncated: true,
   };
-  const router = renderApp(
-    harborClient(HARBOR_READ, { [NOTES]: untitled }),
-    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(NOTES)}`,
-  );
-  const open = within(await screen.findByRole('region', { name: 'Open source' }));
-  expect(await open.findByText(/eighty from the 16th, as agreed/)).toBeVisible();
-  expect((await side(/^Before/)).getByText('50', { selector: 'mark' })).toBeVisible();
-  // Escape closes it first, as any open source.
-  await user.keyboard('{Escape}');
-  await waitFor(() => {
-    expect(address(router)['source']).toBeUndefined();
+  const client = harborClient(HARBOR_READ, {
+    'Harbor call 2026-02-13': untitled,
+    [NOTES]: untitled,
   });
-  expect(address(router)['compare']).toBe(PAIR);
-  expect(screen.queryByRole('region', { name: 'Open source' })).toBeNull();
+  renderApp(client, `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(NOTES)}`);
+  const after = await side(/^After/);
+  // Nothing in the source's first lines gives its title: the server says what the citation names.
+  expect(await after.findByText(/eighty from the 16th, as agreed/)).toBeVisible();
+  expect(after.getByRole('button', { name: 'Harbor call 2026-02-13' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(client.asked).toContainEqual({
+    vault: 'team/harbor',
+    note: 'Harbor call 2026-02-13',
+    max_lines: 1,
+  });
+  // The other side's citation names another note, and stays closed.
+  expect(
+    (await side(/^Before/)).getByRole('button', { name: 'Harbor sync 2026-02-02' }),
+  ).toHaveAttribute('aria-expanded', 'false');
 });
 
-it('shows why an open source could not be read, and offers to try again', async () => {
+it('puts a source under the citation that names it, and under no other', async () => {
+  const user = userEvent.setup();
+  // The earlier line cites a path whose note gives no title in its first lines, so its
+  // file name stands in for one; the replacement cites that very word, which is the
+  // title of another note.
+  const DISPATCH = 'sources/dispatch.md';
+  const OTHER = 'sources/other.md';
+  const loc = (note: string) => ({
+    vault: 'team/harbor',
+    note,
+    checksum: `sha256:${'8'.repeat(64)}`,
+  });
+  const dispatch: ReadResult = {
+    loc: loc(DISPATCH),
+    text: 'm1 Bo: fifty for now.\n',
+    truncated: true,
+  };
+  const other: ReadResult = {
+    loc: loc(OTHER),
+    text: '# dispatch\n\nm1 Cy: eighty.\n',
+    truncated: false,
+  };
+  const note: ReadResult = {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? []).map((line) =>
+      line.loc.line_id === HARBOR_LINES.first
+        ? { ...line, sources: [{ target: DISPATCH, resolved: true }] }
+        : line.loc.line_id === HARBOR_LINES.late
+          ? { ...line, sources: [{ target: 'dispatch', resolved: true }] }
+          : line,
+    ),
+  };
+  const client = harborClient(note, { [DISPATCH]: dispatch, dispatch: other, [OTHER]: other });
+  const router = renderApp(client, `/atlas?${NOTE}&compare=open`);
+  const before = await side(/^Before/);
+  const after = await side(/^After/);
+  await user.click(before.getByRole('button', { name: DISPATCH }));
+  expect(await before.findByText(/fifty for now/)).toBeVisible();
+  await waitFor(() => {
+    expect(client.reads).toContain('dispatch');
+  });
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(DISPATCH);
+  });
+  // The replacement's citation names the other note: it holds no text of this one.
+  expect(after.getByRole('button', { name: 'dispatch' })).toHaveAttribute('aria-expanded', 'false');
+  expect(after.queryByText(/fifty for now/)).toBeNull();
+  expect(screen.getAllByText(/fifty for now/)).toHaveLength(1);
+});
+
+it('shows nothing for a source in the address that neither side cites', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(
+    harborClient(),
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(SHIPPING_NOTE)}`,
+  );
+  const panel = await comparison();
+  await side(/^After/);
+  await waitFor(() => {
+    expect(panel.queryByText(/Finding which citation/)).toBeNull();
+  });
+  expect(screen.queryByText(/Parcels leave on weekdays/)).toBeNull();
+  for (const button of panel.getAllByRole('button', { name: /^Harbor (call|sync)/ })) {
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+  }
+  // No source is open, so Escape closes the comparison.
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(screen.queryByRole('region', { name: /^Before and after/ })).toBeNull();
+  });
+  expect(address(router)['source']).toBeUndefined();
+});
+
+it('shows why an open source could not be read, under its citation, and offers to try again', async () => {
   const user = userEvent.setup();
   // The citation names the source by its title; the address holds its path.
   const client = harborClient(HARBOR_READ, {
@@ -579,16 +657,161 @@ it('shows why an open source could not be read, and offers to try again', async 
     client,
     `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
   );
-  const open = within(await screen.findByRole('region', { name: 'Open source' }));
-  expect(await open.findByRole('alert')).toBeVisible();
-  expect(open.getByRole('button', { name: /again|Retry/i })).toBeVisible();
+  const after = await side(/^After/);
+  expect(await after.findByRole('alert')).toBeVisible();
+  expect(after.getByRole('button', { name: 'Harbor call 2026-02-13' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
   // Both sides are still there, and Escape closes the source that is seen to be open.
-  expect((await side(/^After/)).getByText('80', { selector: 'mark' })).toBeVisible();
+  expect((await side(/^Before/)).getByText('50', { selector: 'mark' })).toBeVisible();
   await user.keyboard('{Escape}');
   await waitFor(() => {
     expect(address(router)['source']).toBeUndefined();
   });
   expect(address(router)['compare']).toBe(PAIR);
+});
+
+it('says so when it cannot ask which citation names the open source', async () => {
+  const user = userEvent.setup();
+  const down = new ApiError(503, 'not_indexed', 'the index is being rebuilt');
+  const client = harborClient(HARBOR_READ, { 'Harbor call 2026-02-13': down, [CALL]: down });
+  const router = renderApp(
+    client,
+    `/atlas?${NOTE}&compare=${PAIR}&source=${encodeURIComponent(CALL)}`,
+  );
+  const panel = await comparison();
+  expect(
+    await panel.findByText(/A cited source could not be read, so it is not known which citation/),
+  ).toBeVisible();
+  const before = client.reads.filter((name) => name === 'Harbor call 2026-02-13').length;
+  await user.click(panel.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => {
+    expect(client.reads.filter((name) => name === 'Harbor call 2026-02-13').length).toBe(
+      before + 1,
+    );
+  });
+  // It counts as open: Escape closes it first.
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  expect(address(router)['compare']).toBe(PAIR);
+});
+
+it('says that a pair the address names is not there, and shows no other in its place', async () => {
+  const user = userEvent.setup();
+  // The replacement the address names was in another note, and is gone; the note's own
+  // change, with the same two ids, is not that pair.
+  const gone = `${PAIR}@decisions/west.md`;
+  const router = renderApp(harborClient(), `/atlas?${NOTE}&compare=${encodeURIComponent(gone)}`);
+  const panel = await comparison();
+  expect(
+    await panel.findByText(
+      /The pair this address names is not among the changes read from this note/,
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole('article', { name: /^Before/ })).toBeNull();
+  expect(address(router)['compare']).toBe(gone);
+  await user.click(panel.getByRole('button', { name: 'Show the change this note records' }));
+  await waitFor(() => {
+    expect(address(router)['compare']).toBe(PAIR);
+  });
+  expect((await side(/^After/)).getByText('80', { selector: 'mark' })).toBeVisible();
+});
+
+it('takes the focus at its heading when opened from the scrubber, and not from the address', async () => {
+  const user = userEvent.setup();
+  renderApp(harborClient(), `/atlas?${NOTE}`);
+  const toggle = await screen.findByRole('button', { name: 'Compare' });
+  toggle.focus();
+  await user.keyboard('{Enter}');
+  const panel = await comparison();
+  await waitFor(() => {
+    expect(panel.getByRole('heading', { name: /^Before and after/ })).toHaveFocus();
+  });
+  // Closed, the focus is back on the button.
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(toggle).toHaveFocus();
+  });
+});
+
+it('leaves the focus alone when the address opens the comparison', async () => {
+  renderApp(harborClient(), `/atlas?${NOTE}&compare=open`);
+  const panel = await comparison();
+  await side(/^After/);
+  expect(panel.getByRole('heading', { name: /^Before and after/ })).not.toHaveFocus();
+});
+
+it('gives the focus to the citation of the source that Back reopened', async () => {
+  const user = userEvent.setup();
+  const router = renderApp(harborClient(), `/atlas?${NOTE}&compare=open`);
+  const call = (await side(/^After/)).getByRole('button', { name: 'Harbor call 2026-02-13' });
+  const sync = (await side(/^Before/)).getByRole('button', { name: 'Harbor sync 2026-02-02' });
+  await user.click(call);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe(CALL);
+  });
+  await user.click(sync);
+  await waitFor(() => {
+    expect(address(router)['source']).toBe('sources/meetings/harbor-sync-2026-02-02.md');
+  });
+  await router.navigate(-1);
+  await waitFor(() => {
+    expect(call).toHaveAttribute('aria-expanded', 'true');
+  });
+  expect(sync).toHaveAttribute('aria-expanded', 'false');
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(address(router)['source']).toBeUndefined();
+  });
+  // The last one clicked was the other citation, which is closed: not that one.
+  expect(call).toHaveFocus();
+});
+
+it('marks no words when the text of a line was not read', async () => {
+  const LIMITS = 'decisions/harbor-limits.md';
+  const moved = {
+    ...lateLine(),
+    loc: { ...lateLine().loc, note: LIMITS, lines: [3, 3] as [number, number] },
+  };
+  const here = withFirst(() => ({ superseded_by: [moved.loc] }));
+  here.lines = (here.lines ?? []).filter((line) => line.loc.line_id !== HARBOR_LINES.late);
+  // The answer holds the line's record, and not the text of its line.
+  const there: ReadResult = {
+    loc: { vault: 'team/harbor', note: LIMITS, checksum: moved.loc.checksum },
+    text: '',
+    truncated: false,
+    lines: [moved],
+  };
+  renderApp(harborClient(here, { [LIMITS]: there }), `/atlas?${NOTE}&compare=open`);
+  const panel = await comparison();
+  expect(
+    await panel.findByText(
+      'The words that differ are not marked: the text of a line was not read.',
+    ),
+  ).toBeVisible();
+  expect((await side(/^After/)).getByText('Backdated')).toBeVisible();
+  expect(document.querySelector('mark')).toBeNull();
+});
+
+it('says that a line replaces a line of another note, where the pair is shown', async () => {
+  // The replacement alone: the line it replaces is in a note that is not this one.
+  const only: ReadResult = {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? []).filter((line) => line.loc.line_id === HARBOR_LINES.late),
+  };
+  renderApp(harborClient(only), `/atlas?${NOTE}&compare=open&line=${HARBOR_LINES.late}`);
+  const panel = await comparison();
+  expect(
+    await panel.findByText(
+      'Nothing has replaced the selected line, and it replaces no line of this note.',
+    ),
+  ).toBeVisible();
+  expect(
+    panel.getByText(/It replaces a line of “Harbor refunds”, which is not this note/),
+  ).toBeVisible();
 });
 
 it('writes only its own two parameters: the rest of the address stays', async () => {
@@ -669,17 +892,11 @@ it('shows the range the server gave, and holds the day against the same range', 
 });
 
 it('says what was not read: a note cut short, and a line whose details were cut', async () => {
-  const short: ReadResult = {
-    ...HARBOR_READ,
-    truncated: true,
-    lines: (HARBOR_READ.lines ?? [])
-      .filter((line) => line.loc.line_id !== HARBOR_LINES.late)
-      .map((line) => ({ ...without(line, 'superseded_by'), cut: true as const, sources: [] })),
-  };
-  const router = renderApp(
-    harborClient(short),
-    `/atlas?${NOTE}&compare=open&line=${HARBOR_LINES.first}`,
-  );
+  const lines = (HARBOR_READ.lines ?? [])
+    .filter((line) => line.loc.line_id !== HARBOR_LINES.late)
+    .map((line) => without(line, 'superseded_by'));
+  const short: ReadResult = { ...HARBOR_READ, truncated: true, lines };
+  const router = renderApp(harborClient(short), `/atlas?${NOTE}&compare=open`);
   const panel = await comparison();
   // Nothing is claimed about the lines that were not read.
   expect(
@@ -688,7 +905,53 @@ it('says what was not read: a note cut short, and a line whose details were cut'
     ),
   ).toBeVisible();
   expect(panel.getByText(/only its beginning was compared/)).toBeVisible();
+  expect(address(router)['compare']).toBe('open');
+  // A selected line that the read did not reach is not said to be unreplaced.
+  await router.navigate(`/atlas?${NOTE}&compare=open&line=ffffffffffff`);
+  expect(
+    await panel.findByText(
+      'The selected line is not among the lines read from the part of this note that was read, so nothing is said here about what replaced it.',
+    ),
+  ).toBeVisible();
+});
+
+it('claims no absence from a line whose details the server cut', async () => {
+  const cut: ReadResult = {
+    ...HARBOR_READ,
+    lines: (HARBOR_READ.lines ?? [])
+      .filter((line) => line.loc.line_id !== HARBOR_LINES.late)
+      .map((line) => ({ ...without(line, 'superseded_by'), cut: true as const, sources: [] })),
+  };
+  const router = renderApp(
+    harborClient(cut),
+    `/atlas?${NOTE}&compare=open&line=${HARBOR_LINES.first}`,
+  );
+  const panel = await comparison();
+  expect(
+    await panel.findByText(
+      'The server cut some details of the selected line, so whether a line replaced it is not known here.',
+    ),
+  ).toBeVisible();
   expect(panel.getByText(/The server cut some details of this line/)).toBeVisible();
   expect(panel.queryByText('This line cites no source and no code.')).toBeNull();
-  expect(address(router)['compare']).toBe('open');
+  // With no line selected, the note is not said to hold no change either.
+  await router.navigate(`/atlas?${NOTE}&compare=open`);
+  expect(
+    await panel.findByText(
+      'No replaced line was found in this note, but the server cut some details of its lines, so one may be missing.',
+    ),
+  ).toBeVisible();
+});
+
+it('says that a line is replaced when its replacement cannot be named', async () => {
+  const unnamed = withFirst((line) => ({
+    superseded_by: (line.superseded_by ?? []).map((loc) => without(loc, 'line_id')),
+  }));
+  renderApp(harborClient(unnamed), `/atlas?${NOTE}&compare=open`);
+  const panel = await comparison();
+  expect(
+    await panel.findByText(
+      'A line of this note is marked as replaced, but the replacement cannot be named here, so there is no pair to show.',
+    ),
+  ).toBeVisible();
 });

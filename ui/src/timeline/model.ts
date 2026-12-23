@@ -36,6 +36,28 @@ export function changesOf(lines: readonly Side[]): Change[] {
   );
 }
 
+/**
+ * How many lines are marked as replaced by a line that cannot be named here (no line id,
+ * or another vault): replaced, with no pair to show.
+ */
+export function unnamedChanges(lines: readonly Side[]): number {
+  const named = new Set(changesOf(lines).map((change) => change.before));
+  return lines.filter((side) => (side.line.superseded_by?.length ?? 0) > 0 && !named.has(side))
+    .length;
+}
+
+/**
+ * The notes a line says it replaces a line of, when that line is not among `lines`: the
+ * pair is then shown from that note, where the replaced line is.
+ */
+export function replacesElsewhere(line: ObsLine, lines: readonly Side[]): string[] {
+  const here = new Set(lines.map((side) => side.line.loc.line_id));
+  const notes = line.pointers
+    .filter((p) => p.type === 'supersedes' && p.resolved && !here.has(p.line_id))
+    .map((p) => p.target);
+  return [...new Set(notes)];
+}
+
 // ---- the address ----
 
 /** `compare` while the comparison is open and names no pair. */
@@ -70,10 +92,11 @@ export function compareValue(change: Change | null): string {
 }
 
 /**
- * Which change to show: the pair the address names; else the first change of the
- * selected line, as the line replaced or as the replacement in the same note; with no
- * line selected, the note's first. -1 when there is none: the note records no change, or
- * none of the selected line.
+ * Which change to show. A pair the address names is that pair or nothing: -1 when it is
+ * not among the changes, so that another change is never shown under its name. With no
+ * pair named: the first change of the selected line, as the line replaced or as the
+ * replacement in the same note; with no line selected, the note's first. -1 when there is
+ * none.
  */
 export function pickChange(
   changes: readonly Change[],
@@ -82,13 +105,12 @@ export function pickChange(
 ): number {
   const before = (change: Change) => change.before.line.loc;
   if (compared) {
-    const exact = changes.findIndex(
+    return changes.findIndex(
       (c) =>
         before(c).line_id === compared.before &&
         c.after.line_id === compared.after &&
         c.after.note === (compared.note ?? before(c).note),
     );
-    if (exact >= 0) return exact;
   }
   if (line !== null) {
     const replaced = changes.findIndex((c) => before(c).line_id === line);
@@ -120,10 +142,14 @@ export function span(date: string | undefined): { first: string; last: string } 
   if (DAY.test(text)) return isDay(text) ? { first: text, last: text } : undefined;
   const m = /^(\d{4})(?:-(\d{2}))?$/.exec(text);
   if (!m?.[1]) return undefined;
-  const month = m[2] === undefined ? undefined : Number(m[2]);
-  if (month !== undefined && (month < 1 || month > 12)) return undefined;
-  const last = new Date(Date.UTC(Number(m[1]), month ?? 12, 0)).toISOString().slice(0, 10);
-  return { first: `${m[1]}-${m[2] ?? '01'}-01`, last };
+  if (m[2] === undefined) return { first: `${m[1]}-01-01`, last: `${m[1]}-12-31` };
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return undefined;
+  // Counted here, as `Date.UTC` reads a year below 100 as one of the 1900s.
+  const year = Number(m[1]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 31;
+  return { first: `${m[1]}-${m[2]}-01`, last: `${m[1]}-${m[2]}-${String(days)}` };
 }
 
 /** Whole days from `from` to `to`; undefined unless both are days. */
@@ -142,12 +168,21 @@ export function dayCount(days: number): string {
 type Dates = Pick<ObsLine, 'written' | 'valid'>;
 
 /**
+ * The day a range's start or end stands for. The server gives both as days; a month or a
+ * year stands for its first day, as validity dates do everywhere (the first-day
+ * convention the decision record keeps). What is no date is held as written.
+ */
+function boundary(date: string): string {
+  return span(date)?.first ?? date;
+}
+
+/**
  * Whether a range holds no day: it ends on or before its start, as when a line that
  * would start later is replaced from an earlier day. Such a line never applied.
  */
 export function neverApplied(valid: ObsLine['valid']): boolean {
   if (valid?.to === undefined) return false;
-  return (span(valid.to)?.first ?? valid.to) <= (span(valid.from)?.first ?? valid.from);
+  return boundary(valid.to) <= boundary(valid.from);
 }
 
 /**
@@ -166,11 +201,11 @@ export function rangeText(valid: ObsLine['valid'], replaced = false): string | n
 }
 
 /**
- * A line's stamp against the start of its effective range. `late` is a backdated line:
- * its stamp is after its start. `days` is there when both are days; a month or a year
- * can still be before or after. `unknown` has no stamp, and `stamped` a stamp with no
- * start to hold it against: no range, a range that never applied, or two dates of
- * which neither is wholly before the other.
+ * A line's stamp against the start of its effective range, which is the day `effectOn`
+ * holds a day against. `late` is a backdated line: its stamp is after its start. `days`
+ * is there when both are written as days. `unknown` has no stamp, and `stamped` a stamp
+ * with no start to hold it against: no range, a range that never applied, or a stamp of a
+ * month or a year that the start falls in.
  */
 export type Recording =
   | { kind: 'unknown' }
@@ -183,15 +218,14 @@ export function recording(line: Dates): Recording {
   const { written, valid } = line;
   if (written === undefined) return { kind: 'unknown' };
   const stamp = span(written);
-  const start = span(valid?.from);
-  if (!valid || !stamp || !start || neverApplied(valid)) return { kind: 'stamped', written };
+  if (!valid || !stamp || neverApplied(valid)) return { kind: 'stamped', written };
   const { from } = valid;
+  const start = boundary(from);
   const days = daysBetween(from, written);
-  if (days === 0) return { kind: 'same', written };
   const count = days === undefined ? {} : { days: Math.abs(days) };
-  if (stamp.first > start.last) return { kind: 'late', written, from, ...count };
-  if (stamp.last < start.first) return { kind: 'ahead', written, from, ...count };
-  return { kind: 'stamped', written };
+  if (stamp.first > start) return { kind: 'late', written, from, ...count };
+  if (stamp.last < start) return { kind: 'ahead', written, from, ...count };
+  return stamp.first === stamp.last ? { kind: 'same', written } : { kind: 'stamped', written };
 }
 
 /**
@@ -205,8 +239,8 @@ export function effectOn(line: Pick<ObsLine, 'valid'>, day: string): Effect {
   const { valid } = line;
   if (!valid) return 'undated';
   if (neverApplied(valid)) return 'never';
-  if (day < (span(valid.from)?.first ?? valid.from)) return 'not-yet';
-  if (valid.to !== undefined && day >= (span(valid.to)?.first ?? valid.to)) return 'ended';
+  if (day < boundary(valid.from)) return 'not-yet';
+  if (valid.to !== undefined && day >= boundary(valid.to)) return 'ended';
   return 'applies';
 }
 
@@ -403,32 +437,30 @@ function mark(own: readonly string[], kept: ReadonlySet<number>): WordPart[] {
   return parts;
 }
 
-/** The longest line the word comparison runs on; a longer one is shown unmarked. */
-const DIFF_WORDS = 600;
+/** The most words of a line the word comparison runs on; a longer one is shown unmarked. */
+export const DIFF_WORDS = 300;
 
-/** Both lines' words, each marked where the other line does not have it. */
+/**
+ * Both lines' words, each marked where the other line does not have it. `marked` is false
+ * when the lines were too long to compare: both are then given whole, unmarked.
+ */
 export function changedWords(
   before: string,
   after: string,
-): { before: WordPart[]; after: WordPart[] } {
+): { before: WordPart[]; after: WordPart[]; marked: boolean } {
   const a = tokens(before);
   const b = tokens(after);
-  if (a.length > DIFF_WORDS || b.length > DIFF_WORDS) {
-    return {
-      before: [{ text: before, changed: false }],
-      after: [{ text: after, changed: false }],
-    };
-  }
-  const [keptA, keptB] = align(words(a), words(b));
-  return { before: mark(a, keptA), after: mark(b, keptB) };
+  const [wordsA, wordsB] = [words(a), words(b)];
+  if (wordsA.length > DIFF_WORDS || wordsB.length > DIFF_WORDS) return unmarked(before, after);
+  const [keptA, keptB] = align(wordsA, wordsB);
+  return { before: mark(a, keptA), after: mark(b, keptB), marked: true };
 }
 
-// ---- sources ----
-
-/** A citation's target or a note's path, as either is compared: no `./`, no `.md`. */
-export function barePath(target: string): string {
-  return target
-    .trim()
-    .replace(/^\.?\//, '')
-    .replace(/\.md$/i, '');
+/** Both lines whole, with nothing marked: there is nothing to compare them by. */
+export function unmarked(before: string, after: string | undefined) {
+  return {
+    before: [{ text: before, changed: false }],
+    after: after === undefined ? [] : [{ text: after, changed: false }],
+    marked: false,
+  };
 }

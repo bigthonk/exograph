@@ -31,16 +31,22 @@ that differ are marked), its author, what it cites, and three dates that are nev
 | Stamp   | `written`, the stamp's day                                        | "None: when the line was written down is unknown"                 |
 
 A line whose stamp is after the start of its range is marked **Backdated**, with the days
-between. On the scrubber's day each side says whether it applies, and whether its stamp is
-of that day or before, or after it. When a side applies on a day before its stamp, the sheet
-says that the view of that day is what is now recorded as applying then, not what had been
-written. A line with no stamp gets no such claim either way. The buttons under the summary
-move the scrubber, through its own `onChange`, to the days the pair names.
+between when both are written as days. On the scrubber's day each side says whether it
+applies, and whether its stamp is of that day or before, or after it. When a side applies
+on a day before its stamp, the sheet says that the view of that day is what is now recorded
+as applying then, not what had been written. A line with no stamp gets no such claim either
+way. The buttons under the summary move the scrubber, through its own `onChange`, to the
+days the pair names.
 
 The range shown is the one the server gave, and the same one the day is held against. A
-range that ends on or before its start holds no day: the line never applied, and no start
-is claimed for it. A stamp that is a month or a year is held against a day only when the
-whole of it is before or after that day; otherwise the sheet says that it does not tell.
+start or an end written as a month or a year stands for its first day, as validity dates
+do everywhere. A range that ends on or before its start holds no day: the line never
+applied, and no start is claimed for it. A stamp that is a month or a year is held against
+a day only when the whole of it is before or after that day; otherwise the sheet says that
+it does not tell.
+
+Words are marked on lines of up to 300 words whose text was read; otherwise both lines are
+shown whole and the sheet says that nothing is marked.
 
 A selected line that is part of no change is shown alone, with the same rows.
 
@@ -62,24 +68,30 @@ what could have been known is specified, not built, in
 - `compare` is `open` until an action names a pair. Opening a source, stepping to another
   change and choosing the note's change write both line ids. A replacement in another note
   is written as `<before id>..<after id>@<its note>`, since a line id is unique only within
-  a note.
+  a note. A pair that is not among the note's changes is said to be missing: no other
+  change is shown under its name.
 - `source` is the selection contract's (`design/second-mind/SELECTION.md`): the path of the
   open source in the note's vault. A citation that names its source by title is written
   as cited, and replaced by the path once `read` has answered, in the same history entry.
-  An open source that no citation on show is known to name, as after a reload when its
-  title is not in its first lines, is shown under the pair, with any failure to read it.
-- The comparison writes these two parameters and leaves every other one as it is. The Atlas
-  keeps both (`src/atlas/url.ts`). When the vault, the note or the line changes, `compare`
-  goes back to `open` and `source` is dropped; with no note selected the comparison is
-  closed.
-- Escape closes the open source, then the comparison, before the Atlas lets go of the line.
-  Focus returns to the citation the source was opened from.
+  Which citation holds the open source is asked of the server, with a `read` of one line for
+  each name cited on the sides shown: a title rebuilt from a source's first lines is not
+  taken for it. A source that neither side cites is not shown.
+- The comparison's own writes set these two parameters and leave every other one as it is.
+  A change of day goes through the scrubber, which writes the address as the Atlas does on
+  any of its own actions (`src/atlas/url.ts`), keeping the parameters the Atlas reads.
+- When the vault, the note or the line changes, `compare` goes back to `open` and `source`
+  is dropped; with no note selected the comparison is closed.
+- Opened from the scrubber's button, the sheet takes the focus at its heading. Escape closes
+  the open source, then the comparison, before the Atlas lets go of the line. Focus returns
+  to the citation the source was opened from, and then to the button.
 
 ## Limits
 
 - The before side is a line of the selected note. A replacement in another note of the same
-  vault is read from there; a line that replaces a line of another note is not paired from
-  its own note.
+  vault is read from there. A line that replaces a line of another note is not paired from
+  its own note: the sheet names that note, where the pair is shown.
+- A line marked as replaced by a line the server gives no id is said to be replaced, with
+  no pair to show.
 - A note longer than one `read` (2,000 lines) is compared over what was read, and the sheet
   says so.
 - While the sheet is open the map and its panels are inert. Close it to choose another note
