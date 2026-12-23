@@ -62,11 +62,33 @@ function VaultChips({ vaults, empty }: { vaults: readonly string[]; empty: strin
   );
 }
 
+/**
+ * How current a ref is. A repository whose last sync failed says so whatever its lag
+ * is: the lag of an indexed ref is then at least the time since the failure (longer
+ * if the ref was behind before), and a ref that was never indexed has none. "Not
+ * checked yet" is a ref with no lag and no failure on record.
+ */
 function lag(repo: RepoStatus): string {
+  if (repo.sync_error) return 'sync failing';
   if (repo.lag_seconds === null) return 'not checked yet';
   if (repo.lag_seconds === 0) return 'up to date';
   const minutes = Math.round(repo.lag_seconds / 60);
   return minutes < 60 ? `${minutes} min behind` : `${Math.round(minutes / 60)} h behind`;
+}
+
+/** Why a repository's last sync failed, and since when, under its name. */
+function SyncFailure({ error }: { error: NonNullable<RepoStatus['sync_error']> }) {
+  const since = new Date(error.since);
+  const valid = !Number.isNaN(since.getTime());
+  return (
+    <div className="mt-1 max-w-prose text-sm break-words text-fg-muted">
+      {error.message ? <p>{error.message}</p> : null}
+      <p>
+        Failing since{' '}
+        <time dateTime={error.since}>{valid ? since.toLocaleString() : error.since}</time>
+      </p>
+    </div>
+  );
 }
 
 function Repositories({ status }: { status: StatusResult }) {
@@ -91,14 +113,27 @@ function Repositories({ status }: { status: StatusResult }) {
           </tr>
         </thead>
         <tbody>
-          {status.repos.map((repo) => (
-            <tr key={`${repo.repo} ${repo.ref}`} className="border-b border-line last:border-0">
-              <td className="px-4 py-2 font-mono text-mono text-fg">{repo.repo}</td>
+          {status.repos.map((repo, at) => (
+            <tr
+              key={`${repo.repo} ${repo.ref}`}
+              className="border-b border-line align-top last:border-0"
+            >
+              <td className="px-4 py-2">
+                <span className="font-mono text-mono text-fg">{repo.repo}</span>
+                {/* The failure is the repository's: said once, on its first ref. */}
+                {repo.sync_error && status.repos[at - 1]?.repo !== repo.repo ? (
+                  <SyncFailure error={repo.sync_error} />
+                ) : null}
+              </td>
               <td className="px-3 py-2 font-mono text-mono text-fg-muted">{repo.ref}</td>
               <td className="px-3 py-2 font-mono text-mono text-fg-muted">
                 {repo.indexed ? repo.indexed.slice(0, 10) : '—'}
               </td>
-              <td className="px-4 py-2 text-right text-fg-muted tabular-nums">{lag(repo)}</td>
+              <td
+                className={`px-4 py-2 text-right whitespace-nowrap tabular-nums ${repo.sync_error ? 'text-warning' : 'text-fg-muted'}`}
+              >
+                {lag(repo)}
+              </td>
             </tr>
           ))}
         </tbody>

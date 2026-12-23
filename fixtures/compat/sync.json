@@ -448,6 +448,42 @@
         "skipped": {"oversize":0,"unreadable":0}
        }
       }
+     },
+     "differs": {
+      "why": "exo_tools/13",
+      "rewrite": {
+       "exit": 0,
+       "json": {
+        "repos": [
+         {
+          "indexed": "6c8eb345d6acaf1ccee1e350113adfcf16acc554",
+          "lag_seconds": null,
+          "ref": "refs/heads/main",
+          "repo": "example.test/acme/ledger"
+         },
+         {"lag_seconds":null,"ref":"dev","repo":"example.test/acme/ledger"},
+         {
+          "lag_seconds": null,
+          "ref": "HEAD",
+          "repo": "example.test/acme/unfetched",
+          "sync_error": {
+           "message": "repository example.test/acme/unfetched has no mirror yet; sync it with fetching enabled",
+           "since": "{now}"
+          }
+         }
+        ],
+        "server": {"principal":"larkspur","role":"reader","schema":1,"vaults":[],"version":"0.1.0","write_vaults":[]},
+        "totals": {"behind":2,"max_lag_seconds":0,"repos":4},
+        "vault": {
+         "defects": 0,
+         "drifted": 0,
+         "lines": 0,
+         "notes": 0,
+         "rejected_authors": 0,
+         "skipped": {"oversize":0,"unreadable":0}
+        }
+       }
+      }
      }
     },
     {

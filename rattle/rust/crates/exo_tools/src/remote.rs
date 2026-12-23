@@ -11,7 +11,8 @@
 //! was not synced since the change: what the record saw of the refs is of the remote
 //! before, and `status` shows none of that and counts the repository as behind
 //! ([`RemoteState::is_of_another`]). A failure the record holds is the repository's
-//! whichever URL it was, and `status` still shows since when.
+//! whichever URL it was, and `status` still shows since when, and why
+//! ([`sync_error`]).
 //!
 //! Two writers, as in the reference:
 //!
@@ -21,6 +22,10 @@
 //! - [`poll`], the server's check of the remotes every `[fetch] poll_seconds`: it lists
 //!   each remote's tracked refs (`ls-refs`, the reference's `git ls-remote`), records
 //!   what it saw, and says which repositories are behind and should be synced.
+//!
+//! Neither writes where the root is: a failure's message goes into the record with
+//! `<root>` for the root's directory ([`placeless`], [`forget_place`]), because
+//! `status` shows it later, when the root may be somewhere else.
 
 use std::path::Path;
 
@@ -332,7 +337,7 @@ pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option
         None => Vec::new(),
     };
     match &done.error {
-        Some(message) => state.fail(now, message),
+        Some(message) => state.fail(now, &placeless(root_dir, message)),
         None => {
             if done.fetched {
                 state.error = None;
@@ -349,9 +354,38 @@ pub fn record_sync(root_dir: &Path, url: &str, done: &RepoSync, asked_at: Option
         }
     }
     state.keep_heads(&heads);
+    forget_place(root_dir, &mut state);
     if state != before {
         let _ = write(root_dir, &done.repo_id, &state);
     }
+}
+
+/// `message` with `<root>` for each text the root's directory is known by now
+/// (`exo_cli::tools::root_texts`), as a tool's error says it. The writers call it on a
+/// failure's whole message, before [`RemoteState::fail`] keeps its first line: a
+/// directory's name may hold a line break, and half a name is not found.
+///
+/// `status` shows the record to callers who are not told where the root is, and it
+/// takes the same texts out again ([`shown_message`]). That alone is not enough: the
+/// record outlives a move of the root, and the texts of the day it is shown are then
+/// not the ones in it.
+pub fn placeless(root_dir: &Path, message: &str) -> String {
+    exo_cli::tools::without_root(message, &exo_cli::tools::root_texts(root_dir))
+}
+
+/// [`placeless`] for the failure `state` already holds, which a writer may keep as it
+/// is (a sync that neither fetched nor failed): a record that a build before this one
+/// wrote with the root's place in it loses the place the root has now at the next sync
+/// or failed poll, so that a later move does not show it.
+///
+/// A place the root has left is not known to anyone, and stays in such a record until
+/// a later failure replaces the message or the failure ends.
+pub fn forget_place(root_dir: &Path, state: &mut RemoteState) {
+    let said = match &state.error {
+        Some((since, message)) => Some((*since, placeless(root_dir, message))),
+        None => None,
+    };
+    state.error = said;
 }
 
 /// `lag_seconds` of an indexed ref (the reference's `status::lag_seconds`): `None`
@@ -373,6 +407,48 @@ pub fn lag_seconds(indexed: &Oid, seen: Option<&RemoteRef>, now: i64) -> Option<
 pub fn seconds_since(since: i64, now: i64) -> u64 {
     let elapsed = now.saturating_sub(since);
     if elapsed < 1 { 1 } else { elapsed as u64 }
+}
+
+/// The most characters of a failure's message that `status` shows, as many as of a
+/// config error (`exo_cli::follow::CONFIG_ERROR_MAX_CHARS`).
+pub const SYNC_ERROR_MAX_CHARS: usize = 500;
+
+/// A recorded failure's message as `status` shows it: where it names the root by its
+/// place on this machine (`roots`, `exo_cli::tools::root_texts`) it says `<root>`, as a
+/// tool's error does; then at most [`SYNC_ERROR_MAX_CHARS`] characters of it, with a
+/// space for each control character and line separator. The record holds one line
+/// ([`RemoteState::fail`]) without the root's place ([`placeless`]), but a file can be
+/// written by anything, and by a build that kept the place. Of such a record only the
+/// texts the root is known by now are taken out: one written before the root was moved
+/// still names the old place, until a later failure replaces the message or the
+/// failure ends.
+pub fn shown_message(message: &str, roots: &[String]) -> String {
+    let said = exo_cli::tools::without_root(message, roots);
+    let mut out = String::new();
+    let mut taken = 0usize;
+    for c in said.chars() {
+        if taken >= SYNC_ERROR_MAX_CHARS {
+            break;
+        }
+        if c.is_control() || c == '\u{2028}' || c == '\u{2029}' {
+            out.push(' ');
+        } else {
+            out.push(c);
+        }
+        taken += 1;
+    }
+    out
+}
+
+/// `sync_error` of a repository's `status` entries: why its last clone, fetch, remote
+/// check or index pass failed (`message`, [`shown_message`]) and when the first failure
+/// of that run of failures was seen (`since`, RFC 3339). Left out of the entries of a
+/// repository that has no failure on record.
+pub fn sync_error(since: i64, message: &str, roots: &[String]) -> exo_json::Value {
+    exo_json::ObjectBuilder::new()
+        .field("message", shown_message(message, roots))
+        .field("since", exo_history::when::format_rfc3339(since))
+        .build()
 }
 
 // ---------------------------------------------------------------------------
@@ -560,7 +636,8 @@ pub fn poll<L: Lister>(root_dir: &Path, config: &Config, _lease: &Lease, skip: &
                 // asked: it was read before the remote was, and is not trusted to be
                 // the same record still.
                 let mut state = read(root_dir, &repo.id).of_url(&repo.url);
-                state.fail(now, &message);
+                state.fail(now, &placeless(root_dir, &message));
+                forget_place(root_dir, &mut state);
                 let _ = write(root_dir, &repo.id, &state);
                 polled.failed.push((repo.id.clone(), message));
             }
@@ -813,6 +890,36 @@ mod tests {
         };
         assert_eq!(lag_seconds(&head, Some(&stale), 100), Some(10));
         assert_eq!(seconds_since(i64::MIN, i64::MAX), u64::try_from(i64::MAX).unwrap());
+    }
+
+    #[test]
+    fn a_failure_is_shown_on_one_line_without_the_root_and_cut_at_the_cap() {
+        let roots = vec!["/srv/exograph/root".to_string(), "/data".to_string()];
+        assert_eq!(shown_message("git: HTTP 503: unavailable", &roots), "git: HTTP 503: unavailable");
+        assert_eq!(
+            shown_message("read /srv/exograph/root/index/a: no; /data/mirrors/b too", &roots),
+            "read <root>/index/a: no; <root>/mirrors/b too"
+        );
+        assert_eq!(shown_message("read /srv/exograph/root/index/a", &[]), "read /srv/exograph/root/index/a");
+        assert_eq!(shown_message("a\tb\rc\u{0}d\u{7f}e\u{85}f\u{2028}g\u{2029}h\ni", &[]), "a b c d e f g h i");
+        assert_eq!(shown_message("", &roots), "");
+        // The cap counts characters, and the root is taken out before it is applied.
+        assert_eq!(SYNC_ERROR_MAX_CHARS, 500);
+        assert_eq!(shown_message(&"x".repeat(500), &[]), "x".repeat(500));
+        assert_eq!(shown_message(&"x".repeat(501), &[]), "x".repeat(500));
+        assert_eq!(shown_message(&"\u{1f600}".repeat(600), &[]), "\u{1f600}".repeat(500));
+        let long = format!("{}/data", "y".repeat(494));
+        assert_eq!(shown_message(&long, &roots), format!("{}<root>", "y".repeat(494)));
+
+        assert_eq!(
+            exo_json::to_string(&sync_error(1_000, "git: refused in /data/x", &roots)),
+            r#"{"message":"git: refused in <root>/x","since":"1970-01-01T00:16:40Z"}"#
+        );
+        // A time no clock gives is still written, as `checked_at` is.
+        for since in [i64::MIN, -1, 0, i64::MAX] {
+            let shown = sync_error(since, "", &[]);
+            assert!(shown.get("since").and_then(exo_json::Value::as_str).is_some_and(|when| when.ends_with('Z')), "{since}");
+        }
     }
 
     #[test]
