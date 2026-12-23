@@ -37,6 +37,7 @@ ROLES = {"decision": "Decision", "question": "Open question", "rejected": "Rejec
          "next": "Next action", "todo": "Next action", "follow-up": "Next action"}
 # A stated correction of a stated action or decision says so. Of anything else it is a Correction.
 CORRECTED = {"Next action": "Corrected next action", "Decision": "Corrected decision"}
+OBJECTION = "Objection"
 # What ends a line for some reader of text. A line that holds one cannot be quoted whole
 # and inert, so it is left out and counted.
 BREAKS = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
@@ -236,44 +237,51 @@ class Selection:
                 self.past += 1
             else:
                 kept.append(line)
-        # An objection anywhere in the note keeps its target from reading as settled, also
-        # when the objection itself is outside the thread or over the budget.
-        replaced = [(line, self.replaces(line)) for line in note.lines]
-        # A line that replaces an objection and not what it objected to stands for the
-        # objection: nothing here can tell a withdrawal from a sharper wording.
-        self.carried = {line.number: {p["line_id"] for p in line.obs["pointers"] if p["type"] == "contradicts"}
-                        for line in note.lines}    # line number -> ids of the lines it objects to
-        spreading = True
-        while spreading:
-            spreading = False
-            for line, olds in replaced:
-                found = set().union(*(self.carried[old.number] for old in olds)) - {old.id for old in olds}
-                if not found <= self.carried[line.number]:
-                    self.carried[line.number] |= found
-                    spreading = True
-        self.reviews = {}                      # line id -> [(what a line that holds says of it, that line)]
+        # One rule for disputes. A line's successors are the lines that replace it and the
+        # lines that replace those. An objection is settled by a stated line in force that
+        # succeeds both the objection and the line objected to: a correction replaced them
+        # together, at whatever remove. Until then every line that holds and is, or succeeds,
+        # either of the two is disputed. Nothing here reads the words, so a line that replaces
+        # the objection alone cannot be told from a sharper wording of it. The whole note is
+        # looked at, also when the objection is outside the thread or over the budget.
+        newer = {}                             # line number -> the lines that replace it
         for line in note.lines:
-            if states[line.number] in ("holds", "unverified"):
-                for target in sorted(self.carried[line.number]):
-                    self.reviews.setdefault(target, []).append(("contradicts", line))
+            for old in self.replaces(line):
+                newer.setdefault(old.number, []).append(line)
+
+        def succeeding(lines):
+            seen, todo = {line.number for line in lines}, list(lines)
+            while todo:
+                for line in newer.get(todo.pop().number, ()):
+                    if line.number not in seen:
+                        seen.add(line.number)
+                        todo.append(line)
+            return seen
+
+        live = {number for number, state in states.items() if state in ("holds", "unverified")}
+        self.objected = {}                     # line number -> lines that hold an objection to it
+        self.inherited = {}                    # line number -> the same, to a line it succeeds
+        self.stands = {}                       # line number -> ids objected to by an objection it succeeds
+        self.endorsed = {}                     # line id -> lines that hold and endorse it
+        for line in note.lines:
+            if line.number in live:
                 for p in line.obs["pointers"]:
                     if p["type"] == "endorses":
-                        self.reviews.setdefault(p["line_id"], []).append((p["type"], line))
-        # A line that replaces an objected-to line and not the objection is objected to as
-        # well: replacing the target alone settles nothing.
-        self.objections = {target: {by.number for word, by in reviews if word == "contradicts"}
-                           for target, reviews in self.reviews.items()}
-        self.objections = {target: at for target, at in self.objections.items() if at}
-        self.inherited = {}                    # line id -> lines objecting to something it replaces
-        spreading = True
-        while spreading:
-            spreading = False
-            for line, olds in replaced:
-                for old in olds:
-                    found = self.objections.get(old.id, set()) | self.inherited.get(old.id, set())
-                    if not found <= self.inherited.get(line.id, set()):
-                        self.inherited.setdefault(line.id, set()).update(found)
-                        spreading = True
+                        self.endorsed.setdefault(p["line_id"], set()).add(line.number)
+            targets = sorted({p["line_id"] for p in line.obs["pointers"] if p["type"] == "contradicts"})
+            if not targets and line.obs["category"] != "contradiction":
+                continue
+            voices = succeeding([line])
+            held = voices & live
+            for target in targets or [None]:
+                heirs = succeeding(note.by_id.get(target, []))
+                if not held or any(self.settles(note.at[number]) for number in voices & heirs):
+                    continue
+                for number in held - {line.number}:
+                    self.stands.setdefault(number, set()).add(target)
+                for number in heirs & live:
+                    where = self.objected if note.at[number].id == target else self.inherited
+                    where.setdefault(number, set()).update(held - {number})
         self.roles = {}
         self.items, self.unsafe = [], []       # what can be copied, and the kinds of what cannot
         for line in kept:
@@ -315,6 +323,10 @@ class Selection:
                 if any(self.note.holds(loc) and (loc.get("lines") or [0])[0] == line.number
                        for loc in old.obs.get("superseded_by") or [])]
 
+    def settles(self, line):
+        """Whether a line replaces what it points at on the day: the test `state` applies."""
+        return bool(line.obs["provenance"] == "stated" and line.start and line.start <= self.day)
+
     def state(self, line):
         """`later`, `replaced`, `ended`, `unverified` (a replacement nobody stated, or one this
         note does not hold) or `holds`, on the day. Dates compare as text: `2026-11` starts
@@ -343,8 +355,9 @@ class Selection:
 
     def kind(self, line):
         obs = line.obs
-        if (obs["category"] == "contradiction" or self.carried[line.number]
-                or line.id in self.objections or line.id in self.inherited):
+        if (obs["category"] == "contradiction" or any(p["type"] == "contradicts" for p in obs["pointers"])
+                or line.number in self.stands
+                or self.objected.get(line.number) or self.inherited.get(line.number)):
             return "Disputed"
         if self.states[line.number] == "unverified":
             return "Replacement unverified"
@@ -362,13 +375,16 @@ class Selection:
         """What a stated line is or, for a correction, what the stated lines of this note it
         replaces all were, directly or as corrections; None when they differ, when one is a
         guess or when one is elsewhere. An objection replaced along with its target is
-        settled by the correction and says nothing of what it is."""
+        settled by the correction and says nothing of what it is, and neither does a line
+        that replaced nothing but objections."""
         todo = [line]                          # a long chain of corrections is deeper than Python's stack
         while todo:
             at = todo[-1]
             obs = at.obs
             if self.roles.get(at.number, ...) is not ...:
                 todo.pop()
+            elif obs["category"] == "contradiction":
+                self.roles[at.number] = OBJECTION
             elif obs["provenance"] != "stated":
                 self.roles[at.number] = None
             elif obs["category"] != "supersedes":
@@ -376,14 +392,16 @@ class Selection:
             elif not all(p["resolved"] and self.replaces(at, p) for p in obs["pointers"]):
                 self.roles[at.number] = None
             else:
-                olds = [old for old in self.replaces(at) if old.obs["category"] != "contradiction"]
+                olds = self.replaces(at)
                 unknown = [old for old in olds if old.number not in self.roles]
                 if at.number not in self.roles and unknown:
                     self.roles[at.number] = ...            # being worked out: a circle ends here
                     todo += unknown
                 else:
                     roles = {self.roles.get(old.number, ...) for old in olds}
-                    self.roles[at.number] = roles.pop() if len(roles) == 1 and ... not in roles else None
+                    told = roles - {OBJECTION}
+                    self.roles[at.number] = (OBJECTION if roles == {OBJECTION} else
+                                             told.pop() if len(told) == 1 and ... not in told else None)
         return self.roles[line.number]
 
     def cite(self, kind, line):
@@ -412,17 +430,16 @@ class Selection:
                 parts.append("%s %s of another note" % (word, name("#^" + p["line_id"])))
             else:
                 parts.append("%s %s, which is not there" % (word, name("#^" + p["line_id"])))
-        for word, said in (("contradicts", "objected to at"), ("endorses", "endorsed at")):
-            where = sorted({by.number for kind_of, by in self.reviews.get(line.id, []) if kind_of == word})
+        for said, where in (("objected to at", self.objected.get(line.number)),
+                            ("endorsed at", self.endorsed.get(line.id)),
+                            ("replaces a line objected to at", self.inherited.get(line.number))):
             if where:
-                parts.append("%s %s" % (said, ", ".join("L%d" % n for n in where)))
-        stands_for = self.carried[line.number] - {p["line_id"] for p in obs["pointers"]}
-        if stands_for:
-            parts.append("replaces an objection to %s" % ", ".join(
-                "L%d" % t.number for target in sorted(stands_for) for t in note.by_id.get(target, [])))
-        if self.inherited.get(line.id):
-            parts.append("replaces a line objected to at %s"
-                         % ", ".join("L%d" % n for n in sorted(self.inherited[line.id])))
+                parts.append("%s %s" % (said, ", ".join("L%d" % number for number in sorted(where))))
+        if line.number in self.stands:
+            aims = [("L%d" % t.number for t in note.by_id[target]) if target in note.by_id
+                    else [name("#^" + target)] for target in sorted(filter(None, self.stands[line.number]))]
+            parts.append("replaces an objection" + (" to " if aims else "")
+                         + ", ".join(aim for some in aims for aim in some))
         for source in obs["sources"]:
             if not source["resolved"]:
                 parts.append("source not found: %s" % name(source["target"]))

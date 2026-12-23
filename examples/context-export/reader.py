@@ -26,10 +26,10 @@ ITEM = re.compile(r"- \*\*(?P<kind>[A-Za-z ]+)\*\* · L(?P<line>\d+) `#\^(?P<id>
 TEXT = re.compile(r"  (`+) (.*) \1")
 REPORT = re.compile(r"Left out: (?P<left>.*)\. Unresolved above: (?P<unresolved>\d+)\. Not copied: .*\.")
 OVER = re.compile(r"(\d+) over the byte budget(?: \(([A-Za-z, ]+)\))?$")
-UNRESOLVED = ("Open question", "Disputed", "Replacement unverified", "Needs review", "Unconfirmed")
-# Kinds that say a line is not settled and not what it is about: an item under one of them
-# can be an action or a decision as well as anything else.
-ANY_CATEGORY = ("Disputed", "Replacement unverified", "Needs review", "Unconfirmed")
+# Kinds that do not say what a line is about: an item under one of them can be an action
+# or a decision as well as anything else. A Correction replaced lines of more than one
+# kind, or lines nobody stated.
+ANY_CATEGORY = ("Correction", "Disputed", "Replacement unverified", "Needs review", "Unconfirmed")
 UNSAFE = re.compile(r"(\d+) holding a line break \(([A-Za-z, ]+)\)")
 THREAD = re.compile(r"(\d+) not tied to the chosen line")
 
@@ -43,6 +43,22 @@ def unquote(code):
     fence = re.match(r"`+", code).group()
     inner = code[len(fence):-len(fence)]
     return inner[1:-1] if len(fence) > 1 else inner      # a name with a backtick in it is padded
+
+
+def cite_parts(cite):
+    """The cite at its ` · ` marks, those inside a code span left alone."""
+    parts, start, at = [], 0, 0
+    while at < len(cite):
+        if cite[at] == "`":
+            run = len(cite) - at - len(cite[at:].lstrip("`"))
+            close = re.compile(r"(?<!`)`{%d}(?!`)" % run).search(cite, at + run)
+            at = close.end() if close else len(cite)
+        elif cite.startswith(" · ", at):
+            parts.append(cite[start:at])
+            start = at = at + 3
+        else:
+            at += 1
+    return parts + [cite[start:]]
 
 
 def parse(text):
@@ -63,7 +79,7 @@ def parse(text):
         words = quoted[2]
         copy["items"].append({
             "kind": item["kind"], "line": int(item["line"]), "line_id": item["id"],
-            "cite": item["cite"].split(" · "), "text": words,
+            "cite": cite_parts(item["cite"]), "text": words,
             "intact": hashlib.sha256(words.encode()).hexdigest()[:12] == item["id"]})
         at += 2
     tail = rest[at + 1:]                     # an empty line, the report, and the last line feed
@@ -88,8 +104,9 @@ def shown(text):
 
 def answer(copy, kind):
     """The items of one kind, with those the copy calls corrected ones of that kind, and
-    whether the copy can be taken as holding all of them. It cannot when items of that kind
-    were left out, or items of a kind that does not say what they are about."""
+    whether the copy left none of them out. It may have when items of that kind were left
+    out, or items of a kind that does not say what they are about. Items of such a kind
+    that are in the copy are named, since one of them can be of the kind asked for."""
     kinds = (kind.lower(), "corrected " + kind.lower())
     wanted = [item for item in copy["items"] if item["kind"].lower() in kinds]
     altered = [item for item in copy["items"] if not item["intact"]]
@@ -97,12 +114,14 @@ def answer(copy, kind):
     over = copy["over_budget"] is None or any(k.lower() in kinds for k in copy["over_budget"])
     breaks = any(k.lower() in kinds for k in copy["line_breaks"])
     unsettled = sorted({k for k in left if k in ANY_CATEGORY and k.lower() not in kinds})
+    here = sorted({item["kind"] for item in copy["items"]})
     return {"kind": kind, "as_of": copy["day"], "copied": copy["copied"],
             "note": copy["note"], "vault": copy["vault"], "checksum": copy["checksum"],
-            "items": wanted, "kinds": sorted({item["kind"] for item in copy["items"]}),
+            "items": wanted, "kinds": here,
+            "of_any_kind_here": [k for k in here if k in ANY_CATEGORY and k.lower() not in kinds],
             "complete": not (over or breaks or unsettled or altered or copy["outside_scope"]),
             "left_out_for_space": over, "left_out_for_line_breaks": breaks,
-            "left_out_unsettled": unsettled, "outside_scope": copy["outside_scope"],
+            "of_any_kind_left_out": unsettled, "outside_scope": copy["outside_scope"],
             "altered_lines": [item["line"] for item in altered]}
 
 
@@ -113,10 +132,12 @@ def main(argv=None):
                         help='the kind of item to read; default "Next action"')
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
-    with open(args.copy, encoding="utf-8", newline="") as f:
-        text = f.read()
     try:
-        found = answer(parse(text), args.kind)
+        with open(args.copy, encoding="utf-8", newline="") as f:
+            found = answer(parse(f.read()), args.kind)
+    except UnicodeDecodeError:
+        print("reader: the copy is not UTF-8 text, or was cut inside a character", file=sys.stderr)
+        return 2
     except NotACopy as error:
         print("reader: %s" % error, file=sys.stderr)
         return 2
@@ -135,12 +156,12 @@ def main(argv=None):
         if found["left_out_for_space"] or found["left_out_for_line_breaks"]:
             print("  The copy says items of this kind were left out, for space or because they "
                   "hold a line break. This is not all of them.")
-        open_kinds = [kind for kind in found["kinds"] if kind in UNRESOLVED and kind.lower() != args.kind.lower()]
-        if open_kinds:
-            print("  Not settled in this copy, whatever they are about: %s." % ", ".join(open_kinds))
-        if found["left_out_unsettled"]:
-            print("  The copy left out items that are not settled (%s). One of them can be of this kind."
-                  % ", ".join(found["left_out_unsettled"]))
+        if found["of_any_kind_here"]:
+            print("  In this copy under a kind that does not say what a line is about: %s. "
+                  "One of them can be of this kind." % ", ".join(found["of_any_kind_here"]))
+        if found["of_any_kind_left_out"]:
+            print("  Left out of this copy under such a kind: %s. One of them can be of this kind. "
+                  "This may not be all of them." % ", ".join(found["of_any_kind_left_out"]))
         if found["outside_scope"]:
             print("  The copy covers one line and what is tied to it. %d other lines of the note "
                   "were not looked at." % found["outside_scope"])

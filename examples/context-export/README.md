@@ -39,7 +39,7 @@ Only the file. The preview lists what is in it, from the copy itself:
 
 | In the copy | Not in the copy |
 |---|---|
-| The chosen lines, word for word, with the tags written on them: category, provenance, author stamp, source names, code anchors, dates | Lines that were replaced or have ended, that start later, that are stated facts or of another category without a code anchor, or that hold a line break; they are counted, and none of their words is copied. For a line with a line break the report names its kind |
+| The chosen lines, word for word, with the tags written on them: category, provenance, author stamp, source names, code anchors, dates | Lines that were replaced or have ended, that start later, that are stated facts or of another category without a code anchor, or that hold a line break; they are counted, and none of their words is copied. For a line with a line break the report names its kind. A copied correction carries the id of the line it replaced, which lets a holder test a guess at that line's words |
 | For each line its number and id, who wrote it and whether a person or an AI, from when it holds, and what it replaces or objects to | The note's other text and its relation lines |
 | The names of sources and notes those lines mention | The text of any source or linked note |
 | Code locations as repository, path and commit | Code |
@@ -78,9 +78,9 @@ copied when it holds on the day and is one of these, in this order:
 | Corrected decision | is a stated `supersedes` of stated decisions of this note |
 | Correction | is a stated `supersedes` of anything else: a question, a rejected alternative, a guess, lines of different kinds, or a line of another note |
 | Open question | is a stated `question` |
-| Disputed | is an objection (`contradiction`), has an objection that holds, replaces a line that has one without replacing the objection too, or replaces an objection without replacing what it objected to |
+| Disputed | is an objection (`contradiction`), or is on either side of one that is not settled: the line objected to, or a line that replaced it or the objection |
 | Replacement unverified | was replaced only by a line nobody stated, or by a line of another note |
-| Needs review | has no date, no provenance tag, or a pointer that does not resolve. A line that points at another and has no date of its own starts on the day it was written |
+| Needs review | has no date, no provenance tag, or a pointer that does not resolve, or is a `supersedes` that points at nothing. A line that points at another and has no date of its own starts on the day it was written |
 | Affected file | is stated, of another category, and has a code anchor |
 | Rejected | is a stated `rejected` |
 | Unconfirmed | is an inference or a hunch, of any category |
@@ -91,10 +91,11 @@ kept apart from an action because nothing here reads the words: "do not load tes
 all" replaces an action and is not one. The reader gives both kinds when asked for the
 next action, each under its name. A guess is never an action or a decision, and a
 correction of a guess is only a `Correction`. A guessed correction replaces nothing: the
-stated line stays, marked `Replacement unverified`. One correction that replaces a line
-and the objection to it settles the objection. A line that replaces only the objection
-stands for it, since a sharper wording and a withdrawal look the same here; to withdraw
-an objection, replace it together with its target. An endorsement is shown on the line
+stated line stays, marked `Replacement unverified`. One stated correction that replaces a line
+and the objection to it settles the objection; it may replace either through the lines
+that replaced them. Until then both sides stay `Disputed`, and so does whatever replaces
+one side alone: a line that replaces only the objection stands for it, since a sharper
+wording and a withdrawal look the same here. An endorsement is shown on the line
 it endorses and promotes nothing. Categories are matched as written, in lower case.
 
 Each item is the line as the file has it, without the list marker. Its id is the first
@@ -116,8 +117,9 @@ default is 4096 and `--budget` takes 256 to 65536. Items go in by kind in the or
 above; one that does not fit is skipped and a smaller one after it may still go in. The
 last line of the copy counts what was left out and names the kinds left out for space,
 so the next tool knows when "no next action here" only means "it did not fit". A
-disputed, unverified, unreviewed or guessed line can be about anything, so when one of
-those is left out the reader calls no answer complete. The
+`Correction` and a disputed, unverified, unreviewed or guessed line can be about
+anything. When one of those is left out the reader calls no answer complete, and when
+one is in the copy the reader names its kind beside every answer. The
 heading, warning and report take about 700 bytes; when no item fits beside them, nothing
 is written and the message gives the sizes.
 
@@ -180,6 +182,8 @@ preview asks for (#421). Neither is needed to run this.
   and so does a note that would take more than 2000 reads.
 - Pointers are followed by line id. An objection or an endorsement aimed at an identical
   line of another note is taken as aimed at the line here.
+- A correction holds from its own date, also when the line it replaces was not yet in
+  force.
 - A line edited by hand gets a new id, so an objection written against the old words no
   longer reaches it and the line reads as settled. The objection is still listed.
 - The reader in this folder is a fixed rule, not a model. It shows that the answer is in

@@ -19,7 +19,8 @@ no root, no transcript.
   existing file must stay as it was.
 - **What is left out.** The copy must count the lines it leaves out and must
   not hold their words, the note's own prose, a source's text or the other
-  project. The preview must list every name the copy does hold.
+  project. The preview must show the whole copy, and list the linked names,
+  writers and files in it.
 - **The byte budget.** For every budget from 256 bytes up to the whole copy,
   the file is never larger than the budget, and the reader either gets the
   right action or is told that actions were left out for space. A decision

@@ -25,6 +25,12 @@ DAY = "2026-12-01"
 # As `note_append` writes a correction that is given no date of its own: it starts on its stamp's day.
 CORRECTION = ("- [supersedes] Rehearse on the boat itself, not on the spare tablet [[Tern#^%s]] "
               "#stated (by:mira 2026-11-20) (unsourced - owner fiat, standup 2026-11-20)\n")
+# A sharper wording of the objection to the decision, which replaces the objection alone,
+# and a line that ends in a character Python calls white space and Rust does not.
+REWORDED = ("- [supersedes] The network drops in the whole harbour, not only the outer part [[Tern#^%s]] "
+            "#stated (by:mira 2026-11-21) (unsourced - owner fiat, trip report 2026-11-21)\n")
+ODD_END = ("- [question] Does the spare tablet take the new case #stated (by:mira 2026-11-21) "
+           "(unsourced - owner fiat, standup 2026-11-21) (2026-11-21)\x1f\n")
 
 
 def command(binary, root, who, *more):
@@ -42,10 +48,19 @@ def check(what, ok, detail=""):
         sys.exit("FAIL: %s\n%s" % (what, detail))
 
 
-def actions(path):
+def items(path, kind):
     with open(path, encoding="utf-8", newline="") as f:
-        found = reader.answer(reader.parse(f.read()), "Next action")
-    return [item["text"] for item in found["items"] if item["intact"]]
+        return reader.answer(reader.parse(f.read()), kind)["items"]
+
+
+def actions(path):
+    return [item["text"] for item in items(path, "Next action") if item["intact"]]
+
+
+def line_id(note, start):
+    """The id of the observation line of `note` that starts with `start`."""
+    found = re.search(r"^- (%s.*)$" % re.escape(start), note, re.M)[1]
+    return hashlib.sha256(found.encode()).hexdigest()[:12]
 
 
 def main():
@@ -94,8 +109,7 @@ def main():
         check("her preview is of her own text, not of his", code == 0 and mine and mine[1] != digest[1], shown)
         with open(os.path.join(root, NOTE), encoding="utf-8", newline="") as f:
             note = f.read()
-        current = re.search(r"^- (\[supersedes\] Rehearse a full day offline.*)$", note, re.M)[1]
-        added = CORRECTION % hashlib.sha256(current.encode()).hexdigest()[:12]
+        added = CORRECTION % line_id(note, "[supersedes] Rehearse a full day offline")
         with open(os.path.join(root, NOTE), "w", encoding="utf-8", newline="") as f:
             f.write(note.replace("\n## Relations", added + "\n## Relations"))
         sync(args.binary, root)
@@ -112,6 +126,34 @@ def main():
         with open(copy, "rb") as f:
             check("the earlier copy still gives the action that was replaced",
                   f.read() == first and actions(copy) == before != after)
+
+        print("4. Mira words the objection to the decision again, and asks a question that ends oddly")
+        with open(os.path.join(root, NOTE), encoding="utf-8", newline="") as f:
+            note = f.read()
+        added = REWORDED % line_id(note, "[contradiction] The boat's network drops") + ODD_END
+        with open(os.path.join(root, NOTE), "w", encoding="utf-8", newline="") as f:
+            f.write(note.replace("\n## Relations", added + "\n## Relations"))
+        sync(args.binary, root)
+        reworded = os.path.join(os.path.dirname(root), "mira-reworded.md")
+        code, shown = command(args.binary, root, "person:mira")
+        now = re.search(r"^Digest of the copy: (sha256:[0-9a-f]{64})$", shown, re.M)
+        check("the preview spells out the odd ending", code == 0 and now and "\\u{1f}" in shown, shown)
+        code, shown = command(args.binary, root, "person:mira", "--out", reworded, "--approve", now[1])
+        check("the copy is written", code == 0, shown)
+        disputed = {item["text"].split(" #stated")[0]: " · ".join(item["cite"])
+                    for item in items(reworded, "Disputed") if item["intact"]}
+        decision = re.search(r"^- (\[decision\] Counts sync.*?) #stated", note, re.M)[1]
+        again = "[supersedes] The network drops in the whole harbour, not only the outer part [[Tern#^%s]]" % (
+            line_id(note, "[contradiction] The boat's network drops"))
+        check("the decision is still disputed, by the new wording of the objection",
+              sorted(disputed) == sorted([decision, again]) and "objected to at" in disputed[decision]
+              and "replaces an objection to" in disputed[again], disputed)
+        check("no decision reads as settled", items(reworded, "Decision") == [])
+        with open(reworded, encoding="utf-8", newline="") as f:
+            odd = [(item["kind"], item["intact"]) for item in reader.parse(f.read())["items"]
+                   if item["text"].endswith("\x1f")]
+        check("the server's id for the odd line is the id of the words copied, ending included",
+              len(odd) == 1 and odd[0][1], odd)
     print("PASS")
 
 

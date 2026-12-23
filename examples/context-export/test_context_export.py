@@ -390,7 +390,7 @@ class TheNextAction(unittest.TestCase):
             fits = line("Counts sync when the tablet")["line"] in [item["line"] for item in parsed["items"]]
             self.assertEqual(found["items"], [])
             if not fits:
-                self.assertEqual((found["complete"], "Disputed" in found["left_out_unsettled"]), (False, True))
+                self.assertEqual((found["complete"], "Disputed" in found["of_any_kind_left_out"]), (False, True))
             seen.add(fits)
         self.assertEqual(seen, {True, False})
         out = io.StringIO()
@@ -398,8 +398,110 @@ class TheNextAction(unittest.TestCase):
             path = os.path.join(directory, "c.md")
             ce.write(path, copy(budget=1200).text)
             self.assertEqual(reader.main([path, "Decision"]), 1)
-        self.assertIn("The copy left out items that are not settled (Disputed, Unconfirmed). "
-                      "One of them can be of this kind.", out.getvalue())
+        self.assertIn("Left out of this copy under such a kind: Disputed, Unconfirmed. "
+                      "One of them can be of this kind. This may not be all of them.", out.getvalue())
+
+    def test_an_inherited_dispute_is_settled_by_replacing_both_ends(self):
+        # The decision was replaced while objected to, so its replacement is disputed. One
+        # stated line then replaces that replacement and the objection: nothing is left open.
+        def replaced_first(body):
+            if body.get("lines"):
+                replace(body, "spare tablet is kept", "Counts sync when the tablet")
+                observation(body, "spare tablet is kept")["valid"]["from"] = "2026-11-20"
+
+        def settled(body):
+            if body.get("lines"):
+                replaced_first(body)
+                observation(body, "Raise the retry limit").update(
+                    provenance="stated", valid={"from": "2026-11-21"})
+                replace(body, "Raise the retry limit", "spare tablet is kept", "The boat's network drops")
+        parsed = reader.parse(copy(client=Changed(replaced_first)).text)
+        self.assertEqual([item["line"] for item in reader.answer(parsed, "Disputed")["items"]],
+                         [line("spare tablet is kept")["line"], line("The boat's network drops")["line"]])
+        parsed = reader.parse(copy(client=Changed(settled)).text)
+        self.assertEqual(reader.answer(parsed, "Disputed")["items"], [])
+        found = reader.answer(parsed, "Decision")
+        self.assertEqual([(item["kind"], item["line"]) for item in found["items"]],
+                         [("Corrected decision", line("Raise the retry limit")["line"])])
+        self.assertTrue(found["complete"])
+        self.assertNotIn("objected", " ".join(found["items"][0]["cite"]))
+
+    def test_only_a_stated_line_in_force_settles_a_dispute(self):
+        # A guess that replaces the decision and the objection settles nothing, and neither
+        # does a stated line before its day.
+        decision, objection, guess = (line(words)["line"] for words in (
+            "Counts sync when the tablet", "The boat's network drops", "Raise the retry limit"))
+
+        def by(provenance, start):
+            def change(body):
+                if body.get("lines"):
+                    observation(body, "Raise the retry limit").update(provenance=provenance, valid={"from": start})
+                    replace(body, "Raise the retry limit", "Counts sync when the tablet", "The boat's network drops")
+            return Changed(change)
+        for client, held in ((by("inferred", "2026-11-21"), [decision, guess, objection]),
+                             (by("stated", "2026-12-02"), [decision, objection]),
+                             (by("stated", "2026-12-01"), [])):
+            parsed = reader.parse(copy(client=client).text)
+            self.assertEqual([item["line"] for item in reader.answer(parsed, "Disputed")["items"]], held)
+            self.assertEqual([item["line"] for item in reader.answer(parsed, "Decision")["items"]],
+                             [] if held else [guess])
+
+    def test_a_reworded_objection_is_settled_with_the_decision(self):
+        # The objection is replaced alone, and its replacement then together with the decision.
+        def both(body):
+            if body.get("lines"):
+                replace(body, "spare tablet is kept", "The boat's network drops")
+                observation(body, "spare tablet is kept")["valid"]["from"] = "2026-11-20"
+                observation(body, "Raise the retry limit").update(
+                    provenance="stated", valid={"from": "2026-11-21"})
+                replace(body, "Raise the retry limit", "spare tablet is kept", "Counts sync when the tablet")
+        parsed = reader.parse(copy(client=Changed(both)).text)
+        self.assertEqual(reader.answer(parsed, "Disputed")["items"], [])
+        self.assertEqual([(item["kind"], item["line"]) for item in reader.answer(parsed, "Decision")["items"]],
+                         [("Corrected decision", line("Raise the retry limit")["line"])])
+
+    def test_an_objection_to_a_line_elsewhere_is_named_by_its_id(self):
+        def elsewhere(body):
+            if body.get("lines"):
+                gone = observation(body, "The boat's network drops")["pointers"][0]
+                gone.update(line_id="0123456789ab")
+                replace(body, "spare tablet is kept", "The boat's network drops")
+                observation(body, "spare tablet is kept")["valid"]["from"] = "2026-11-20"
+        parsed = reader.parse(copy(client=Changed(elsewhere)).text)
+        found = reader.answer(parsed, "Disputed")["items"]
+        self.assertEqual([item["line"] for item in found], [line("spare tablet is kept")["line"]])
+        self.assertEqual(found[0]["cite"][-1], "replaces an objection to `#^0123456789ab`")
+
+    def test_a_correction_of_mixed_lines_keeps_the_answer_open(self):
+        # A stated line replaces the action and a question. The copy cannot call it an
+        # action, and the reader does not call "no action" the whole answer.
+        def mixed(body):
+            if body.get("lines"):
+                replace(body, "spare tablet is kept", "Rehearse a full day offline", "Who signs off a count")
+                observation(body, "spare tablet is kept")["valid"]["from"] = "2026-11-20"
+        whole = copy(client=Changed(mixed))
+        parsed = reader.parse(whole.text)
+        found = reader.answer(parsed, "Next action")
+        self.assertEqual((found["items"], found["of_any_kind_here"], found["complete"]),
+                         ([], ["Correction", "Disputed", "Unconfirmed"], True))
+        self.assertEqual(reader.answer(parsed, "Correction")["of_any_kind_here"], ["Disputed", "Unconfirmed"])
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(out):
+            ce.write(os.path.join(directory, "c.md"), whole.text)
+            self.assertEqual(reader.main([os.path.join(directory, "c.md")]), 1)
+        self.assertIn("In this copy under a kind that does not say what a line is about: Correction, "
+                      "Disputed, Unconfirmed. One of them can be of this kind.", out.getvalue())
+        dropped = 0
+        for budget in range(700, whole.bytes):
+            try:
+                parsed = reader.parse(copy(budget=budget, client=Changed(mixed)).text)
+            except ce.Nothing:
+                continue
+            if "Correction" in parsed["over_budget"]:
+                found = reader.answer(parsed, "Next action")
+                self.assertEqual((found["complete"], "Correction" in found["of_any_kind_left_out"]), (False, True))
+                dropped += 1
+        self.assertGreater(dropped, 100)
 
     def test_a_dispute_is_not_hidden_by_a_guessed_replacement(self):
         def guessed(body):
@@ -639,7 +741,7 @@ class Omitted(unittest.TestCase):
             self.assertFalse(reader.answer(parsed, "Unconfirmed")["complete"])
             # A guess can be about anything, so no answer from this copy is the whole one.
             found = reader.answer(parsed, "Next action")
-            self.assertEqual((len(found["items"]), found["complete"], found["left_out_unsettled"]),
+            self.assertEqual((len(found["items"]), found["complete"], found["of_any_kind_left_out"]),
                              (1, False, ["Unconfirmed"]))
             self.assertTrue(reader.answer(parsed, "Unconfirmed")["left_out_for_line_breaks"])
         action = "[supersedes] Rehearse\u2028 offline [[Tern#^%s]] #stated (by:mira 2026-11-12) (2026-11-12)" % (
@@ -676,9 +778,9 @@ class Budget(unittest.TestCase):
             found = reader.answer(parsed, "Next action")
             self.assertIn([item["line_id"] for item in found["items"]], ([action], []))
             self.assertEqual(found["left_out_for_space"], not found["items"])
-            self.assertEqual(found["left_out_unsettled"],
+            self.assertEqual(found["of_any_kind_left_out"],
                              sorted(set(parsed["over_budget"]) & set(reader.ANY_CATEGORY)))
-            self.assertEqual(found["complete"], bool(found["items"]) and not found["left_out_unsettled"])
+            self.assertEqual(found["complete"], bool(found["items"]) and not found["of_any_kind_left_out"])
             decisions = reader.answer(parsed, "Decision")
             self.assertEqual(decisions["items"], [])
             self.assertEqual(decisions["complete"], "Disputed" not in parsed["over_budget"]
@@ -818,6 +920,24 @@ class WrittenOnlyWhenConfirmed(unittest.TestCase):
         self.assertIn("Go \\u{1b}[8mnowhere\\u{1b}[0m #stated", shown.getvalue())
         self.assertIn("Go \\u001b[8mnowhere", shown.getvalue())
         self.assertNotIn("\x1b", shown.getvalue())
+
+    def test_a_name_with_the_cite_mark_in_it_stays_one_part(self):
+        def named(body):
+            if body.get("lines"):
+                observation(body, "Who signs off a count").update(
+                    sources=[{"target": "plan · v2 `draft`", "at": None, "resolved": False}], unsourced=None)
+        parsed = reader.parse(copy(client=Changed(named)).text)
+        cite = reader.answer(parsed, "Open question")["items"][0]["cite"]
+        self.assertEqual(cite[-1], "source not found: `` plan · v2 `draft` ``")
+        self.assertEqual(reader.cite_parts("a `x · y` · b ``c ` · d`` · e ` f"), ["a `x · y`", "b ``c ` · d``", "e ` f"])
+
+    def test_a_copy_cut_inside_a_character_is_refused_in_words(self):
+        with open(self.out, "wb") as f:
+            f.write(copy().text.encode()[:-40] + "ø".encode()[:1])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(reader.main([self.out]), 2)
+        self.assertEqual(err.getvalue(), "reader: the copy is not UTF-8 text, or was cut inside a character\n")
 
     def test_a_recording_that_is_not_one_is_an_error_and_no_traceback(self):
         broken = os.path.join(self.directory, "responses.json")
